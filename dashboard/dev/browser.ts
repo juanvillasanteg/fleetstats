@@ -7,12 +7,15 @@ import { availableParallelism, homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core'
+import type { FleetSnapshot } from '../../src/model.ts'
 import type { FakeOptions } from './fake-orca.ts'
-import { THEMES, type Theme } from './themes.ts'
+import { dress, THEMES, type Theme } from './themes.ts'
 
 /** The repository this file is in. */
 export const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 export const ORIGIN = 'http://panel.test'
+/** The built panel, in a repository. */
+export const PANEL = 'dashboard/dist/index.html'
 
 function chromiumPath(): string {
   if (process.env.CHROMIUM) return process.env.CHROMIUM
@@ -41,29 +44,36 @@ const stopped = (at: number): string => `{
   window.setInterval = () => 0
   window.setTimeout = (act, ms, ...given) => (ms > 0 ? 0 : soon(act, 0, ...given))
 };`
+/** One that makes the worker say something else of the fleet than it does. */
+const saying = (said: Partial<FleetSnapshot>): string => `{
+  const { plugin } = window.orca
+  const { request } = plugin
+  plugin.request = (name, ...given) => request(name, ...given).then((answer) => (name === 'fleet.snapshot' ? { ...answer, ...${JSON.stringify(said)} } : answer))
+};`
 
 export type Shown = FakeOptions & { theme?: Theme; width?: number; height?: number; /** Pixels of the screen for each of the page's. */ scale?: number; calm?: boolean; prefs?: Record<string, unknown>
   /** The time it is, ms, with the clock stopped. */
   at?: number
-  /** The repository whose panel and invented hosts are shown, when it is not this one. */
-  root?: string }
+  /** What the worker says of the fleet, in place of what the invented one does. */
+  said?: Partial<FleetSnapshot>
+  /** The repositories whose panel and whose invented hosts are shown, when it is not this one. */
+  panel?: string
+  hosts?: string }
 
 /** Serves the panel as an Orca frame would in `context`: its page, with the theme and `window.orca`. */
-export async function serve(context: BrowserContext, { theme = 'dark', prefs, width: _w, height: _h, scale: _s, calm: _c, at, root = ROOT, ...options }: Shown): Promise<void> {
-  const tokens = Object.entries(THEMES[theme]).map(([name, value]) => `--orca-${name}:${value}`).join(';')
-  const script = `${at === undefined ? '' : stopped(at)}${await fakeScript(root)};window.fake=fakeOrca(${JSON.stringify(options)});window.orca=window.fake.orca;${prefs ? `if(!localStorage.length)for(const [k,v] of Object.entries(${JSON.stringify(prefs)}))localStorage.setItem(k,JSON.stringify(v))` : ''}`
-  const shell = `<style>:root{${tokens}}</style><script>document.documentElement.classList.add('${theme}');${script}</script>`
-  const panel = readFileSync(join(root, 'dashboard/dist/index.html'), 'utf8').replace('<head>', (head) => head + shell)
+export async function serve(context: BrowserContext, { theme = 'dark', prefs, width: _w, height: _h, scale: _s, calm: _c, at, said, panel: root = ROOT, hosts = ROOT, ...options }: Shown): Promise<void> {
+  const script = `${at === undefined ? '' : stopped(at)}${await fakeScript(hosts)};window.fake=fakeOrca(${JSON.stringify(options)});window.orca=window.fake.orca;${said ? saying(said) : ''}${prefs ? `if(!localStorage.length)for(const [k,v] of Object.entries(${JSON.stringify(prefs)}))localStorage.setItem(k,JSON.stringify(v))` : ''}`
+  const shell = `<script>(${dress})(${JSON.stringify([theme, THEMES[theme]])});${script}</script>`
+  const panel = readFileSync(join(root, PANEL), 'utf8').replace('<head>', (head) => head + shell)
   await context.route(`${ORIGIN}/**`, (route) => (new URL(route.request().url()).pathname === '/' ? route.fulfill({ contentType: 'text/html', body: panel }) : route.fulfill({ status: 404 })))
 }
 
 /** Opens the panel in a page of its own, once it has drawn. */
 export async function show(browser: Browser, shown: Shown = {}): Promise<Page> {
-  const context = await browser.newContext({ viewport: { width: shown.width ?? 406, height: shown.height ?? 1060 }, deviceScaleFactor: shown.scale ?? 1, reducedMotion: shown.calm ? 'reduce' : 'no-preference', ...(shown.at === undefined ? {} : { timezoneId: 'UTC' }) })
+  const context = await browser.newContext({ viewport: { width: shown.width ?? 406, height: shown.height ?? 1060 }, deviceScaleFactor: shown.scale ?? 1, reducedMotion: shown.calm ? 'reduce' : 'no-preference' })
   await serve(context, shown)
   const page = await context.newPage()
-  // With the clock stopped nothing is measured, so a busy computer can take as long as it needs.
-  page.setDefaultTimeout(shown.at === undefined ? 10_000 : 90_000)
+  page.setDefaultTimeout(10_000)
   page.on('pageerror', (error) => console.error('page error:', error))
   page.on('console', (message) => ['error', 'warning'].includes(message.type()) && console.error('console:', message.text()))
   await page.goto(ORIGIN)

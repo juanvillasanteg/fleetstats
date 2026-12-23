@@ -1,37 +1,40 @@
 // The page that compare.ts leaves: the parts of each screen that change, before and after. A change
 // that is in many screens is shown in the first one only.
-import type { Change, Part, Result, Stretch } from './compare.ts'
-import { fileOf, SHOTS, type Shot } from './screens.ts'
+import type { Change, Listed, Part, Result, Stretch } from './compare.ts'
+import { fileOf, nameOf, type Shot } from './screens.ts'
 
-/** Rows that are the same and are shown around a part. Two parts nearer than that are one. */
+/** Rows that are the same and are shown around a part. Two parts nearer than twice that are one. */
 export const AROUND = 24
 
 /** What was compared, in words. */
-export type About = { before: string; after: string; only: readonly string[]; /** The files of the invented hosts that have changed too. */ invented: readonly string[] }
+export type About = { before: string; after: string; only: readonly string[] }
+
+/** What no image can show, whatever screens there are. */
+const NEVER = ['how things move', 'what is cut or scrolls when there is no room', 'the fonts of other systems', 'screens with more than one pixel for each of the page']
 
 const safe = (text: string): string => text.replace(/[&<>"]/g, (letter) => `&#${letter.charCodeAt(0)};`)
-const nameOf = ({ width, theme }: Shot): string => `${width} px, ${theme}`
+const count = (many: number, what: string): string => `${many} ${what}${many === 1 ? '' : 's'}`
 
 type Seen = Change['shots'][number]
 
 /** The screens with something that is not in one before them, each with only that; and the others. */
-function fresh(changed: readonly Change[]): { shown: Change[]; rest: string[] } {
+function fresh(changed: readonly Change[]): { shown: (Change & { more: string })[]; rest: string[] } {
   const seen = new Set<string>()
-  const shown: Change[] = []
+  const shown: (Change & { more: string })[] = []
   const rest: string[] = []
-  for (const { screen, shots } of changed) {
-    const left = shots.map((shot) => ({ ...shot, parts: shot.parts.filter(({ key }) => !seen.has(key)) })).filter(({ parts }) => parts.length)
+  for (const change of changed) {
+    const left = change.shots.map((shot) => ({ ...shot, parts: shot.parts.filter(({ key }) => !seen.has(key)) })).filter(({ parts }) => parts.length)
     for (const { parts } of left) for (const { key } of parts) seen.add(key)
-    if (left.length) shown.push({ screen, shots: left })
-    else rest.push(screen)
+    if (left.length) shown.push({ ...change, shots: left, more: whereOf(change) })
+    else rest.push(change.screen)
   }
   return { shown, rest }
 }
 
-/** In which of SHOTS, when it is not in all of them: "only in dark". */
-function whereOf(shots: readonly Shot[]): string {
+/** In which of its images, when it is not in all of them: "only in dark". */
+function whereOf({ shots, of }: Change): string {
   const [widths, themes] = [new Set(shots.map(({ width }) => width)), new Set(shots.map(({ theme }) => theme))]
-  if (shots.length === SHOTS.length) return ''
+  if (shots.length === of) return ''
   if (shots.length === 2 && themes.size === 1) return `only in ${[...themes][0]}`
   if (shots.length === 2 && widths.size === 1) return `only at ${[...widths][0]} px`
   return `only at ${shots.map(nameOf).join('; ')}`
@@ -40,7 +43,7 @@ function whereOf(shots: readonly Shot[]): string {
 /** "12 px taller, 340 pixels by up to 6 of 255". */
 function wordsOf({ heights: [was, is], pixels, most }: Seen): string {
   const grown = is - was
-  const said = [grown && `${Math.abs(grown)} px ${grown > 0 ? 'taller' : 'shorter'}`, pixels && `${pixels} pixel${pixels === 1 ? '' : 's'} by up to ${most} of 255`].filter(Boolean)
+  const said = [grown && `${Math.abs(grown)} px ${grown > 0 ? 'taller' : 'shorter'}`, pixels && `${count(pixels, 'pixel')} by up to ${most} of 255`].filter(Boolean)
   return said.join(', ') || 'something is higher or lower'
 }
 
@@ -63,8 +66,8 @@ function section({ screen, shots: [shot, ...others] }: Change): string {
   return `<section id="${fileOf(screen)}"><h2>${safe(screen)}</h2>${compared(screen, shot!)}${more}</section>`
 }
 
-function whole(side: 'before' | 'after', screen: string): string {
-  const all = SHOTS.map((shot) => `<figure><figcaption>${nameOf(shot)}</figcaption><a href="${side}/${fileOf(screen, shot)}"><img src="${side}/${fileOf(screen, shot)}" width="${shot.width}" loading="lazy" alt=""></a></figure>`)
+function whole(side: 'before' | 'after', { screen, shots }: Listed): string {
+  const all = shots.map((shot) => `<figure><figcaption>${nameOf(shot)}</figcaption><a href="${side}/${fileOf(screen, shot)}"><img src="${side}/${fileOf(screen, shot)}" width="${shot.width}" loading="lazy" alt=""></a></figure>`)
   return `<section id="${fileOf(screen)}"><h2>${safe(screen)} <small>${side === 'after' ? 'new' : 'gone'}</small></h2><div class="row">${all.join('')}</div></section>`
 }
 
@@ -84,28 +87,54 @@ const STYLE = `
   img { display: block; }
   .row span { position: absolute; inset: 0; visibility: hidden; }
   .row a:hover span { visibility: visible; }
-  summary { cursor: pointer; }`
+  summary { cursor: pointer; }
+  ul { margin: 6px 0; padding-left: 20px; max-width: 1240px; font: 12px/1.5 ui-monospace, monospace; overflow-wrap: anywhere; }
+  .bad { padding: 12px 14px; border: 1px solid #d33; border-radius: 8px; }`
+
+const list = (items: readonly string[]): string => `<ul>${items.map((item) => `<li>${safe(item)}</li>`).join('')}</ul>`
 
 /** The page, and what is said of it in the terminal. */
-export function reportOf({ count, changed, added, gone }: Result, { before, after, only, invented }: About): { page: string; text: string } {
+export function reportOf({ count: looked, total, changed, added, gone, failed, unseen, same, files }: Result, { before, after, only }: About): { page: string; text: string } {
   const { shown, rest } = fresh(changed)
   const are = (many: number, what: string): string => (many ? `${many} ${many === 1 ? 'is' : 'are'} ${what}` : '')
   const said = [are(changed.length, 'different'), are(added.length, 'new'), are(gone.length, 'gone')].filter(Boolean)
-  const sum = said.length ? `Of ${count} screens, ${said.join(', ')}.` : `Nothing is different in ${count} screen${count === 1 ? '' : 's'}.`
-  const what = `${after}, against ${before}${only.length ? `, only the screens with ${only.join(' or ')} in the name` : ''}. Each one at ${[...new Set(SHOTS.map(({ width }) => width))].join(' and ')} px and in both themes.`
-  const note = said.length && invented.length ? `The invented hosts have changed too (${invented.join(', ')}), and each side has its own: some of this may come from them.` : ''
+  // With nothing to see, all that has changed is what no image shows.
+  const hidden = unseen.changed.filter(({ used }) => !used || !said.length).map(({ what }) => what)
+  const used = said.length ? unseen.changed.filter(({ used }) => used).map(({ what }) => what) : []
+  const sum = [
+    failed.length && `${count(new Set(failed.map(({ screen }) => screen)).size, 'screen')} could not be looked at.`,
+    said.length && `Of ${count(looked, 'screen')}, ${said.join(', ')}.`,
+    !said.length && !failed.length && !hidden.length && (same ? `Nothing is different in ${count(looked, 'screen')}, and the built panel is the same file.` : `No screen looks different, of ${looked}.`),
+    hidden.length && `${said.length ? 'Something else' : 'Something'} has changed that no image shows.`
+  ].filter(Boolean).join(' ')
+  const what = `${after}, against ${before}. ${only.length ? `Only the screens with ${only.join(' or ')} in the name: ${looked} of ${total}, and the rest has not been looked at.` : `All the ${total} screens there are.`}`
+  const off = changed.filter(({ shots }) => shots.some(({ off }) => off)).map(({ screen }) => screen)
+  const rounded = off.length ? `Something that has moved is one level of 255 off, which a gradient does by itself and is not shown, in ${off.join(', ')}.` : ''
+  const never = `No image${only.length ? ' of these' : ''} shows ${NEVER.join(', ')}, nor ${count(unseen.styles.length, 'style')} and ${count(unseen.words.length, 'text')} of the panel`
   const others = rest.length ? `${rest.length} more change${rest.length === 1 ? 's' : ''} only in ways that are in these` : ''
-  const where = new Map(changed.map(({ screen, shots }) => [screen, whereOf(shots)]))
+  const code = files.length ? `The code of the panel has changed in ${files.join(', ')}: see that the images show what it does.` : ''
   const lines = [
-    ...shown.map(({ screen }) => ({ screen, more: where.get(screen) })),
-    ...added.map((screen) => ({ screen, more: 'new' })),
-    ...gone.map((screen) => ({ screen, more: 'gone' }))
+    ...shown,
+    ...added.map(({ screen }) => ({ screen, more: 'new' })),
+    ...gone.map(({ screen }) => ({ screen, more: 'gone' }))
   ]
   const page = `<!doctype html><html lang="en"><meta charset="utf-8"><title>${safe(sum)}</title><style>${STYLE}</style>
-<h1>What changes in the panel</h1><p>${safe(what)}</p><p class="sum">${safe(sum)}</p>${note ? `<p>${safe(note)}</p>` : ''}
+<h1>What changes in the panel</h1><p>${safe(what)}</p><p class="sum">${safe(sum)}</p>
+${failed.length ? `<section class="bad"><h2>Could not be looked at</h2>${list(failed.map(({ screen, why }) => `${screen}: ${why}`))}</section>` : ''}
+${hidden.length ? `<section class="bad"><h2>Has changed, and no image shows it</h2>${list(hidden)}</section>` : ''}
 <nav>${lines.map(({ screen, more }) => `<a href="#${fileOf(screen)}">${safe(screen)}${more ? ` <small>${safe(more)}</small>` : ''}</a>`).join('')}</nav>
-${others ? `<details><summary>${others}</summary><p>${safe(rest.join(', '))}</p></details>` : ''}${shown.length ? '<p>From left to right: before, after (with the pointer over it, before) and what is different. Each one opens whole.</p>' : ''}
-${[...shown.map(section), ...added.map((screen) => whole('after', screen)), ...gone.map((screen) => whole('before', screen))].join('\n')}
+${others ? `<details><summary>${others}</summary><p>${safe(rest.join(', '))}</p></details>` : ''}${rounded ? `<p>${safe(rounded)}</p>` : ''}${code ? `<p>${safe(code)}</p>` : ''}
+${used.length ? `<details><summary>${count(used.length, 'change')} of its styles and texts, in use in these images</summary>${list(used)}</details>` : ''}
+<details><summary>${safe(never)}</summary>${list(unseen.words)}${list(unseen.styles)}</details>
+${shown.length ? '<p>From left to right: before, after (with the pointer over it, before) and what is different. Each one opens whole.</p>' : ''}
+${[...shown.map(section), ...added.map((one) => whole('after', one)), ...gone.map((one) => whole('before', one))].join('\n')}
 </html>\n`
-  return { page, text: [what, sum, note, ...lines.map(({ screen, more }) => `  ${screen}${more ? ` (${more})` : ''}`), others && `  ${others}: ${rest.join(', ')}`].filter(Boolean).join('\n') }
+  const text = [
+    what, sum,
+    ...failed.map(({ screen, why }) => `  could not be looked at: ${screen}: ${why}`),
+    ...hidden.slice(0, 20).map((one) => `  has changed, and no image shows it: ${one}`), hidden.length > 20 && `  and ${hidden.length - 20} more, in the page`,
+    ...lines.map(({ screen, more }) => `  ${screen}${more ? ` (${more})` : ''}`),
+    others && `  ${others}: ${rest.join(', ')}`, rounded, code, `${never}: they are in the page.`
+  ]
+  return { page, text: text.filter(Boolean).join('\n') }
 }

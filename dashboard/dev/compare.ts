@@ -2,19 +2,23 @@
 // and a page with only the ones that are different, dashboard/changes/index.html.
 //   npm run compare                       this checkout, with what is not committed, against main
 //   npm run compare -- settings /cpu      only the screens with one of these in their name
-//   npm run compare -- --from v0.1.0      against another version
+//   npm run compare -- --from <commit>    against another version
 // Both sides are captured now and on this computer, because each one draws the fonts in its own way:
-// that is why there are no images to compare with in the repository. One pixel is enough to count.
+// that is why there are no images to compare with in the repository. One pixel is enough to count, and
+// what could not be looked at is an error: that nothing is different is only said of what was seen.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
-import type { Browser, Page } from 'playwright-core'
-import { ROOT } from './browser.ts'
+import type { Page } from 'playwright-core'
+import { PANEL, ROOT } from './browser.ts'
+import { capture, inBrowsers, type Taken } from './capture.ts'
 import { AROUND, reportOf } from './report.ts'
-import { capture, fileOf, inBrowsers, named, screensOf, SHOTS, type Shot } from './screens.ts'
+import { fileOf, named, screensOf, type Screen, type Shot } from './screens.ts'
+import { unseenOf, watched, type Unseen, type Watched } from './unseen.ts'
 
 /** Some rows of pixels: where they start, and how many they are. */
 export type Stretch = { top: number; rows: number }
@@ -31,9 +35,29 @@ export type Found = {
    *  the red, the green or the blue of one of them changes. */
   pixels: number
   most: number
+  /** How many of what has only moved are one level off, which is not taken for a change: the colours
+   *  of a gradient are rounded by where it is. */
+  off: number
 }
-export type Change = { screen: string; shots: (Shot & Found)[] }
-export type Result = { count: number; changed: Change[]; added: string[]; gone: string[] }
+/** A screen and how it was taken. */
+export type Listed = { screen: string; shots: readonly Shot[] }
+/** One that has changed, only as it was taken where it has; `of` is in how many it could. */
+export type Change = { screen: string; shots: readonly (Shot & Found)[]; of: number }
+export type Result = {
+  /** How many screens were looked at, in one version at least, and how many there are. */
+  count: number
+  total: number
+  changed: Change[]
+  added: Listed[]
+  gone: Listed[]
+  /** What could not be looked at, and why. */
+  failed: { screen: string; why: string }[]
+  unseen: Unseen
+  /** The built panel is the same file in both. */
+  same: boolean
+  /** The files of its code that are not. */
+  files: string[]
+}
 
 /**
  * What changes from an image to another, and an image of it; null when every pixel is the same. As
@@ -79,7 +103,7 @@ async function differ(page: Page, before: Buffer, after: Buffer): Promise<(Found
     drawing.drawImage(b.image, 0, 0)
     drawing.globalAlpha = 1
     drawing.fillStyle = '#ff00e6'
-    let [pixels, most] = [0, 0]
+    let [pixels, most, off] = [0, 0, 0]
     const parts: { before: Stretch; after: Stretch; left: number; right: number }[] = []
 
     /** A run of rows that are not in the other image: `was` from `i` on, `is` from `j` on. */
@@ -98,8 +122,7 @@ async function differ(page: Page, before: Buffer, after: Buffer): Promise<(Found
           else runs.push({ x, end: x + 1, y })
         }
       }
-      // The colours of a gradient are rounded by where it is, and come out one off when it moves.
-      if (i !== j && was === is && by <= 1) return
+      if (i !== j && was === is && by <= 1) return void (off += runs.reduce((sum, { x, end }) => sum + end - x, 0))
       most = Math.max(most, by)
       let part = parts.at(-1)
       if (!part || i - part.before.top - part.before.rows > around * 2) parts.push((part = { before: { top: i, rows: 0 }, after: { top: j, rows: 0 }, left: width, right: 0 }))
@@ -145,50 +168,125 @@ async function differ(page: Page, before: Buffer, after: Buffer): Promise<(Found
     return {
       heights: [a.height, b.height] as [number, number],
       parts: parts.map(({ before, after, left, right }) => ({ before, after, key: `${cut(a, before, left, right)} ${cut(b, after, left, right)}` })),
-      pixels, most, image: drawing.canvas.toDataURL().split(',')[1]!
+      pixels, most, off, image: drawing.canvas.toDataURL().split(',')[1]!
     }
   }, [[before.toString('base64'), after.toString('base64')], AROUND] as const)
   return found && { ...found, parts: found.parts.map((part) => ({ ...part, key: createHash('sha256').update(part.key).digest('hex') })), image: Buffer.from(found.image, 'base64') }
 }
 
+/** The screens that a version has in its own list, if it is not from before there was one: how to
+ *  get to them may be another there, and some may not be in the list of now. */
+async function listOf(root: string): Promise<Map<string, Screen>> {
+  const file = join(root, 'dashboard/dev/screens.ts')
+  return existsSync(file) ? ((await import(pathToFileURL(file).href)) as { screensOf: typeof screensOf }).screensOf(root) : new Map()
+}
+
+/** The files of the panel's code that are not the same in two versions. */
+function filesIn(...roots: [string, string]): string[] {
+  const [was, is] = roots.map((root) => {
+    const code = join(root, 'dashboard/src')
+    return new Map(readdirSync(code, { recursive: true, withFileTypes: true }).filter((one) => one.isFile()).map((one) => [relative(code, join(one.parentPath, one.name)).replaceAll('\\', '/'), readFileSync(join(one.parentPath, one.name), 'utf8')]))
+  }) as [Map<string, string>, Map<string, string>]
+  return [...new Set([...was.keys(), ...is.keys()])].filter((name) => was.get(name) !== is.get(name)).sort()
+}
+
+/** The variations that show nothing: with them, every screen where they are tried is as without them.
+ *  `prints` has what tells the images of each screen apart. */
+function idle(screens: Map<string, Screen>, prints: Map<string, string[]>): Result['failed'] {
+  const tried = new Map<string, boolean[]>()
+  for (const [name, { like, shots }] of screens) {
+    if (!like) continue
+    const [mine, base] = [prints.get(name), prints.get(like.name)]
+    const other = screens.get(like.name)?.shots ?? []
+    const both = shots.map((shot, i) => [mine?.[i], base?.[other.findIndex(({ width, theme }) => width === shot.width && theme === shot.theme)]]).filter(([one, two]) => one && two)
+    // Without all of them to look at, nothing can be said.
+    tried.set(like.how, [...(tried.get(like.how) ?? []), !both.length || both.some(([one, two]) => one !== two)])
+  }
+  return [...tried].filter(([, differs]) => !differs.includes(true)).map(([how]) => ({ screen: how, why: 'it looks the same as without it, so it shows nothing. Try it in dashboard/dev/screens.ts where it does' }))
+}
+
 /** Compares two checkouts of the repository, each with its panel built, and leaves in `folder` the
  *  images of every screen that is not the same in both. */
 export async function compare(before: string, after: string, folder: string, only: readonly string[] = []): Promise<Result> {
-  const [old, now] = await Promise.all([screensOf(before), screensOf(after)])
-  const names = named(new Set([...now.keys(), ...old.keys()]), only)
+  const [list, old, now, seenBefore, seenNow] = await Promise.all([listOf(before), screensOf(before), screensOf(after), watched(before), watched(after)])
+  for (const [name, screen] of list) if (!old.has(name)) old.set(name, screen)
+  const every = new Set([...now.keys(), ...old.keys()])
+  const names = named(every, only)
+  const same = readFileSync(join(before, PANEL)).equals(readFileSync(join(after, PANEL)))
+  // Not sooner: with a mistake in a name, what there is stays.
+  rmSync(folder, { recursive: true, force: true })
   for (const side of ['before', 'after', 'difference']) mkdirSync(join(folder, side), { recursive: true })
   const save = (side: string, screen: string, shot: Shot, image: Buffer): void => writeFileSync(join(folder, side, fileOf(screen, shot)), image)
-  const take = async (screens: typeof now, screen: string, browser: Browser, root: string): Promise<Buffer[] | null> => (screens.has(screen) ? capture(browser, screens.get(screen)!, root) : null)
+  const prints = new Map<string, string[]>()
 
-  const all = await inBrowsers(names, async (screen, browser) => {
-    const [was, is] = await Promise.all([take(old, screen, browser, before), take(now, screen, browser, after)])
-    const shots: Change['shots'] = []
-    if (!was && !is && !now.get(screen)?.maybe) throw new Error(`Neither version has the screen "${screen}": say in dashboard/dev/screens.ts how to get to it now`)
-    if (was && is) {
-      // The same file is the same image, which is nearly always.
-      const other = SHOTS.map((shot, i) => ({ shot, was: was[i]!, is: is[i]! })).filter(({ was, is }) => !was.equals(is))
-      const page = other.length ? await browser.newPage() : null
-      for (const { shot, was, is } of other) {
-        const found = await differ(page!, was, is)
+  const all = await inBrowsers(names, async (name, browser) => {
+    const out: Pick<Result, 'changed' | 'added' | 'gone' | 'failed'> & { looked: boolean } = { looked: false, changed: [], added: [], gone: [], failed: [] }
+    const look = async (screen: Screen | undefined, side: Watched, hosts = side.root): Promise<Taken | null> => (screen ? capture(browser, screen, { panel: side.root, hosts, watched: side }) : null)
+    const fail = (screen: string, side: string, why: string | null | undefined): void => void (why && out.failed.push({ screen, why: `${side}, ${why}` }))
+    /** Notes how a screen changes, if it does. */
+    const pair = async (screen: string, shots: readonly Shot[], a: Taken | null, b: Taken | null): Promise<void> => {
+      if (!a?.images || !b?.images) return
+      const changed: (Shot & Found)[] = []
+      let page: Page | undefined
+      for (const [i, shot] of shots.entries()) {
+        const [from, to] = [a.images[i]!, b.images[i]!]
+        // The same file is the same image, which is nearly always.
+        if (from.equals(to)) continue
+        const found = await differ((page ??= await browser.newPage()), from, to)
         if (!found) continue
         const { image, ...rest } = found
-        shots.push({ ...shot, ...rest })
-        save('before', screen, shot, was)
-        save('after', screen, shot, is)
+        changed.push({ ...shot, ...rest })
+        save('before', screen, shot, from)
+        save('after', screen, shot, to)
         save('difference', screen, shot, image)
       }
       await page?.close()
-    } else {
-      was?.forEach((image, i) => save('before', screen, SHOTS[i]!, image))
-      is?.forEach((image, i) => save('after', screen, SHOTS[i]!, image))
+      if (changed.length) out.changed.push({ screen, shots: changed, of: shots.length })
     }
-    return { screen, was: Boolean(was), is: Boolean(is), shots }
+
+    const [is, own] = [now.get(name), list.get(name)]
+    let was = old.get(name)
+    let [a, b] = await Promise.all([look(was, seenBefore), look(is, seenNow)])
+    // It may have been somewhere else then.
+    if (a?.missing && was && own && own !== was) a = await look((was = { ...own, shots: was.shots, data: was.data }), seenBefore)
+    fail(name, 'before', a?.wrong)
+    fail(name, 'after', b?.wrong)
+    out.looked = Boolean(a?.images || b?.images)
+    if (b?.images) prints.set(name, b.images.map((image) => createHash('sha256').update(image).digest('hex')))
+    // Before, it may not have been there; now it is in the list, and it has to be.
+    const lost = is ? b?.missing : a?.missing
+    if (lost) out.failed.push({ screen: name, why: `${lost}. If it is not a mistake, change dashboard/dev/screens.ts` })
+
+    if (was && is && a?.images && b?.images) {
+      // With the hosts changed too, one change could cover another: both panels with the same ones,
+      // first those of before and then the new ones, say what is of the panel.
+      if (was.data !== is.data && !same) {
+        const [c, d] = await Promise.all([look(is, seenNow, before), look(was, seenBefore, after)])
+        const [those, these] = [`${name} (same hosts, those of before)`, `${name} (same hosts, the new ones)`]
+        fail(those, 'after', c?.wrong ?? c?.missing)
+        fail(these, 'before', d?.wrong ?? d?.missing)
+        await pair(those, is.shots, a, c)
+        await pair(these, is.shots, d, b)
+      }
+      await pair(name, is.shots, a, b)
+    } else if (is && b?.images && !a?.wrong) {
+      out.added.push({ screen: name, shots: is.shots })
+      b.images.forEach((image, i) => save('after', name, is.shots[i]!, image))
+    } else if (was && a?.images && !is) {
+      const { shots } = was
+      out.gone.push({ screen: name, shots })
+      a.images.forEach((image, i) => save('before', name, shots[i]!, image))
+    }
+    return out
   })
   return {
-    count: all.filter(({ was, is }) => was || is).length,
-    changed: all.filter(({ shots }) => shots.length).map(({ screen, shots }) => ({ screen, shots })),
-    added: all.filter(({ was, is }) => is && !was).map(({ screen }) => screen),
-    gone: all.filter(({ was, is }) => was && !is).map(({ screen }) => screen)
+    count: all.filter(({ looked }) => looked).length, total: every.size, same,
+    changed: all.flatMap(({ changed }) => changed),
+    added: all.flatMap(({ added }) => added),
+    gone: all.flatMap(({ gone }) => gone),
+    failed: [...all.flatMap(({ failed }) => failed), ...idle(now, prints)],
+    unseen: unseenOf(seenBefore, seenNow),
+    files: filesIn(before, after)
   }
 }
 
@@ -206,12 +304,13 @@ if (import.meta.main) {
     // Its panel comes built, and the CI sees that it is what its source builds.
     git('archive', '--format=tar', `--output=${join(before, 'all.tar')}`, commit, 'package.json', 'src', 'dashboard')
     execFileSync('tar', ['-xf', 'all.tar'], { cwd: before })
-    rmSync(folder, { recursive: true, force: true })
+    // A version from before there was this file answers with the one of now.
+    if (!existsSync(join(before, 'dashboard/dev/version.ts'))) cpSync(join(ROOT, 'dashboard/dev/version.ts'), join(before, 'dashboard/dev/version.ts'))
     const result = await compare(before, ROOT, folder, positionals)
-    const invented = ['samples.ts', 'fake-orca.ts'].filter((name) => readFileSync(join(before, 'dashboard/dev', name), 'utf8') !== readFileSync(join(ROOT, 'dashboard/dev', name), 'utf8'))
-    const { page, text } = reportOf(result, { before: `${values.from ?? 'main'} (${commit.slice(0, 7)})`, after: `${git('branch', '--show-current') || git('rev-parse', '--short', 'HEAD')}${git('status', '--porcelain') && ', with what is not committed'}`, only: positionals, invented })
+    const { page, text } = reportOf(result, { before: `${values.from ?? 'main'} (${commit.slice(0, 7)})`, after: `${git('branch', '--show-current') || git('rev-parse', '--short', 'HEAD')}${git('status', '--porcelain') && ', with what is not committed'}`, only: positionals })
     writeFileSync(join(folder, 'index.html'), page)
     console.log(`${text}\n${Math.round((performance.now() - start) / 1_000)} s. The page is dashboard/changes/index.html, or /changes/ with npm run dev:panel.`)
+    if (result.failed.length) process.exitCode = 1
   } finally {
     rmSync(before, { recursive: true, force: true })
   }
