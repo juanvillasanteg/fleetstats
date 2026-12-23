@@ -94,10 +94,10 @@ const STYLE = `
 const list = (items: readonly string[]): string => `<ul>${items.map((item) => `<li>${safe(item)}</li>`).join('')}</ul>`
 
 /** The page, and what is said of it in the terminal. */
-export function reportOf({ count: looked, total, changed, added, gone, failed, unseen, same, files }: Result, { before, after, only }: About): { page: string; text: string } {
+export function reportOf({ count: looked, total, different, changed, added, gone, failed, unseen, same, files }: Result, { before, after, only }: About): { page: string; text: string } {
   const { shown, rest } = fresh(changed)
   const are = (many: number, what: string): string => (many ? `${many} ${many === 1 ? 'is' : 'are'} ${what}` : '')
-  const said = [are(changed.length, 'different'), are(added.length, 'new'), are(gone.length, 'gone')].filter(Boolean)
+  const said = [are(different, 'different'), are(added.length, 'new'), are(gone.length, 'gone')].filter(Boolean)
   // With nothing to see, all that has changed is what no image shows.
   const hidden = unseen.changed.filter(({ used }) => !used || !said.length).map(({ what }) => what)
   const used = said.length ? unseen.changed.filter(({ used }) => used).map(({ what }) => what) : []

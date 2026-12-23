@@ -47,6 +47,8 @@ export type Result = {
   /** How many screens were looked at, in one version at least, and how many there are. */
   count: number
   total: number
+  /** How many are different. One can be more than once in `changed`, with other hosts. */
+  different: number
   changed: Change[]
   added: Listed[]
   gone: Listed[]
@@ -281,6 +283,7 @@ export async function compare(before: string, after: string, folder: string, onl
   })
   return {
     count: all.filter(({ looked }) => looked).length, total: every.size, same,
+    different: all.filter(({ changed }) => changed.length).length,
     changed: all.flatMap(({ changed }) => changed),
     added: all.flatMap(({ added }) => added),
     gone: all.flatMap(({ gone }) => gone),
