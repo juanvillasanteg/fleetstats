@@ -1,0 +1,90 @@
+# What is checked before a change gets into main, and once it is there. Orca updates plugins by
+# itself, so a mistake in main reaches everyone.
+#
+# While the repository is private its minutes are paid for, and a Mac's cost ten times a Linux
+# one's: a pull request is checked on Linux, and the other systems only on main and by hand
+# (Actions > CI > Run workflow). Once it is public they are free, and every pull request runs on
+# all of them: the condition of `systems` looks at that, so there is nothing to change.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push stops the run of the one before.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  linux:
+    name: Linux, and the panel
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      # Mostly waiting between two readings, so the rest goes on meanwhile. The job still fails if
+      # it does.
+      - &read
+        name: Read this computer
+        run: node tools/smoke-system.ts
+        background: true
+      - &packages
+        name: Get the tools
+        run: npm ci --no-audit --no-fund
+      - &orca
+        name: Get Orca
+        run: .github/orca.sh
+      - name: The manifest
+        run: npm run validate
+      - name: Types
+        run: npm run typecheck
+      - &unit
+        name: Unit tests
+        run: npm test
+      - name: dashboard/dist is what its source builds
+        run: |
+          npm run build:panel
+          git diff --exit-code --stat -- dashboard/dist || { echo "::error::Run npm run build:panel and commit dashboard/dist"; exit 1; }
+      - name: Get Chromium
+        run: node node_modules/playwright-core/cli.js install --no-shell chromium
+      - name: Browser tests
+        run: npm run test:panel
+
+  # The readers on the real system, and the unit tests, some of which depend on it.
+  systems:
+    if: github.event_name != 'pull_request' || !github.event.repository.private
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - windows-latest
+          - macos-latest # Apple silicon
+          - macos-26-intel
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - *checkout
+      - *node
+      - *read
+      - *packages
+      - *orca
+      - *unit
