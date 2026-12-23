@@ -4,6 +4,9 @@ import { defineConfig, type Plugin } from 'vite'
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 
+/** For whoever opens the built file, which is not made to be read. Orca's directory looks at it too. */
+const ORIGIN = '<!-- Built from dashboard/src of https://github.com/juanvillasanteg/fleetstats with "npm run build:panel". Do not edit it. -->'
+
 /**
  * Puts the script and the styles inside index.html. Orca's desktop app would load them as files,
  * but in a browser client (`orca serve`) a panel is one document that can load nothing else.
@@ -26,7 +29,7 @@ function oneFile(): Plugin {
         html = html.replace(tag, '').replace(inside.before, () => `  ${inside.text}\n  ${inside.before}`)
         delete bundle[name]
       }
-      page.source = html
+      page.source = html.replace(/^<!doctype html>\n/i, (doctype) => `${doctype}${ORIGIN}\n`)
     }
   }
 }
