@@ -8,7 +8,7 @@
 //
 // For Linux and Macs, which is what can be read. It needs `sshd`, which both have or can install.
 import { execFileSync, spawn } from 'node:child_process'
-import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
@@ -44,7 +44,13 @@ process.env.PATH = `${folder}:${process.env.PATH}`
 const sshd = spawn('/usr/sbin/sshd', ['-D', '-e', '-f', at('sshd_config')], { stdio: ['ignore', 'ignore', 'pipe'] })
 let said = ''
 sshd.stderr.on('data', (text) => (said += String(text)))
-await sleep(500)
+for (const until = Date.now() + 20_000; !said.includes('Server listening') && Date.now() < until; ) await sleep(20)
+
+// A program with a new line in its name, which anyone on a host can have, on a shell and an `ls`
+// that are not those of the tests. Node itself: a Mac does not run a copy of what is its own.
+writeFileSync(at('wait.js'), 'setTimeout(() => undefined, 120_000)')
+copyFileSync(process.execPath, at('mi\nner'))
+const odd = spawn(at('mi\nner'), [at('wait.js')], { stdio: 'ignore' })
 
 /** How many processes the connection has running here. */
 function onHost(): number {
@@ -93,7 +99,7 @@ async function main(): Promise<void> {
   }
   const { beacon } = last
   console.log(`each reading: ${took.join(', ')} ms; running on the host: ${onHost()} processes`)
-  
+
   const after = cpuNow()
   const busy = after.reduce((sum, core, i) => sum + 1 - (core.idle - own[i]!.idle) / Math.max(1, core.all - own[i]!.all), 0) / after.length
   check(beacon.platform === process.platform && beacon.arch === os.arch() && beacon.release === os.release(), 'the system is this one')
@@ -132,6 +138,8 @@ async function main(): Promise<void> {
   check(near(self?.start, Date.now() / 1000 - process.uptime(), 0, 5), 'processes: when it started')
   check(rows.filter(({ mem }) => mem !== null && mem > 0).length > rows.length / 2, 'processes: their memory')
   check(rows.every(({ name }) => name !== '' && !name.startsWith('/')), 'processes: no name is a path')
+  const two = rows.find(({ pid }) => pid === odd.pid)
+  check(two?.name === 'mi ner' && two.user === os.userInfo().username, `processes: one with a new line in its name (${two?.name})`)
   if (mac) check(rows.some(({ energy }) => energy !== null), 'processes: their energy')
 
   reader.close()
@@ -147,6 +155,7 @@ await run(
   }),
   () => {
     reader.close()
+    odd.kill()
     sshd.kill()
     rmSync(folder, { recursive: true, force: true })
   }

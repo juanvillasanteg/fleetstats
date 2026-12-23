@@ -77,7 +77,9 @@ export type PsRow = {
 
 const MONTHS: Record<string, number> = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 }
 const PS_LINE =
-  /^\s*(\d{1,10})\s+(\d{1,10})\s+(\d{1,10})\s+(\S{1,64})\s+([\d:.-]{4,24})\s+[A-Z][a-z]{2}\s+([A-Z][a-z]{2})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})\s+(\d{4})\s+(.+?)\s*$/
+  /^\s*(\d{1,10})\s+(\d{1,10})\s+(\d{1,10})\s+(\S{1,64})\s+([\d:.-]{4,24})\s+[A-Z][a-z]{2}\s+([A-Z][a-z]{2})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})\s+(\d{4})(?:\s(.*))?$/s
+/** A line that is a process's, in shape or not, and not what follows a new line in a name. */
+const PS_ROW = /^\s*\d+\s+\d+\s+\d+\s/
 
 /** `ps`'s `time` column, `[[dd-]hh:]mm:ss.cc` (macOS counts minutes past 59: `2288:59.69`), in
  *  hundredths of a second; null when out of shape. */
@@ -106,15 +108,23 @@ export function oneLineName(text: string, max: number): string {
 }
 
 /** Every process in `ps -axww -o pid=,ppid=,uid=,user=,time=,lstart=,ucomm=` (PS_ENV). A line
- *  out of shape is skipped; so is a second line for a pid. */
+ *  out of shape is skipped; so is a second line for a pid. A name can be of more than one line, or
+ *  have nothing in it to show, and its process is there all the same: a name is 16 letters at most,
+ *  too few to pass for a line of another. */
 export function parsePs(text: unknown): PsRow[] | null {
   if (typeof text !== 'string' || text.length > PS_MAX_BYTES) return null
   const out: PsRow[] = []
   const seen = new Set<number>()
+  let last: PsRow | null = null
   for (const line of text.split('\n')) {
-    if (out.length >= MAX_PROCESSES) break
     const m = PS_LINE.exec(line)
-    if (!m) continue
+    if (!m) {
+      if (PS_ROW.test(line)) last = null
+      else if (last) last.name = processName(`${last.name} ${line}`)
+      continue
+    }
+    if (out.length >= MAX_PROCESSES) break
+    last = null
     const pid = Number(m[1])
     const month = Object.hasOwn(MONTHS, m[6]!) ? MONTHS[m[6]!]! : -1
     const cpuCs = parseCpuTime(m[5]!)
@@ -122,8 +132,10 @@ export function parsePs(text: unknown): PsRow[] | null {
     const start = Date.UTC(Number(m[11]), month, Number(m[7]), Number(m[8]), Number(m[9]), Number(m[10])) / 1000
     if (!Number.isFinite(start)) continue
     seen.add(pid)
-    out.push({ pid, ppid: Number(m[2]), uid: Number(m[3]), user: oneLineName(m[4]!, USER_MAX), cpuCs, start: Math.round(start), name: processName(m[12]!) })
+    last = { pid, ppid: Number(m[2]), uid: Number(m[3]), user: oneLineName(m[4]!, USER_MAX), cpuCs, start: Math.round(start), name: processName(m[12] ?? '') }
+    out.push(last)
   }
+  for (const row of out) row.name ||= String(row.pid)
   return out
 }
 

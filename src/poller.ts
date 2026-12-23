@@ -540,6 +540,9 @@ export class FleetPoller {
   }
 
   private hasRoom(lane: Lane): boolean {
+    // Each host over SSH has a connection of its own, so none waits for another. No process is
+    // started for a reading, which is what the other lanes keep few of.
+    if (lane === 'ssh') return true
     const limit =
       lane === 'main'
         ? (this.deps.maxConcurrent ?? DEFAULT_MAX_CONCURRENT)

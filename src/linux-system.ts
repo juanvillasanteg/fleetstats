@@ -851,6 +851,9 @@ export type LinuxSystemOptions = {
   /** A WSL machine's Windows host, asked for the CPU's temperature and energy count. */
   hostTemp?: HostTemp
   mono?: () => number
+  /** What times a program, where `mono` is the clock of another computer, which stands still
+   *  while its answers come. */
+  timer?: () => number
   statfs?: StatFs | StatFsAsync
   /** For the list of disks: statfs off the worker's thread. */
   statfsAsync?: StatFsAsync
@@ -872,6 +875,7 @@ export class LinuxSystemReader {
   private readonly exec: ExecFile
   private readonly askHostTemp: HostTemp
   private readonly mono: () => number
+  private readonly timer: () => number
   /** At once for this computer's own; a promise for a host's over SSH. */
   private readonly statfs: StatFs | StatFsAsync
   private readonly platform: string
@@ -932,6 +936,7 @@ export class LinuxSystemReader {
     this.exec = options.exec ?? linuxSystemRunBounded
     this.askHostTemp = options.hostTemp ?? createWslHostTemp()
     this.mono = options.mono ?? (() => performance.now())
+    this.timer = options.timer ?? this.mono
     this.statfs = options.statfs ?? realStatfs
     const sync = options.statfs
     this.statfsVolume = options.statfsAsync ?? (sync ? async (path) => sync(path) : realStatfsAsync)
@@ -1127,7 +1132,7 @@ export class LinuxSystemReader {
 
   private async readGpu(now: number): Promise<void> {
     this.gpuTriedAt = now
-    const started = this.mono()
+    const started = this.timer()
     // One after the other, as every read of a driver's file here is: see `readSupply`.
     const drm = await this.readDrmBusy()
     const smi = await this.readNvidia()
@@ -1138,7 +1143,7 @@ export class LinuxSystemReader {
     // A run that gives no watts carries the last figure until it is too old.
     const watts = parseNvidiaSmiPower(smi)
     if (watts !== null) this.nvidiaPower = { value: watts, at: this.mono() }
-    const took = this.mono() - started
+    const took = this.timer() - started
     this.gpuQuick = took >= 0 && took <= this.gpuQuickMs
   }
 

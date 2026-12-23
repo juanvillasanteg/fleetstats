@@ -79,6 +79,9 @@ jobs:
         run: npm run validate
       - name: Types
         run: npm run typecheck
+      # What a host may have as its `sh`: the unit tests run in each what a host is sent.
+      - name: Get the shells
+        run: sudo apt-get update -q && sudo apt-get install -y -q zsh ksh mksh busybox-static
       - &unit
         name: Unit tests
         run: npm test

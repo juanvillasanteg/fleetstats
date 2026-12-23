@@ -329,8 +329,9 @@ export function buildProcessTable(current: ProcReading, previous: ProcReading | 
 
 export type LinuxProcessSamplerDeps = {
   readFile?: ReadFile
-  /** Every process, for a computer whose /proc is not read here. Null when they cannot be read. */
-  readProcesses?: () => Promise<FoundProcess[] | null>
+  /** Every process, for a computer whose /proc is not read here, and how many there are if these
+   *  are not all. Null when they cannot be read. */
+  readProcesses?: () => Promise<{ found: FoundProcess[]; total: number } | null>
   /** For /proc/self/auxv, which is not text. */
   readBytes?: (path: string) => Promise<Uint8Array | null>
   /** The page size, where it is not read from /proc/self/auxv. */
@@ -384,7 +385,7 @@ export type FoundProcess = { stat: ProcStat; uid: number | null; exe: string | n
  */
 export class LinuxProcessSampler {
   private readonly readFile: ReadFile
-  private readonly readProcesses: () => Promise<FoundProcess[] | null>
+  private readonly readProcesses: () => Promise<{ found: FoundProcess[]; total?: number } | null>
   private readonly readPageBytes: () => Promise<number | null>
   private readonly readDir: ReadDir
   private readonly statUid: (path: string) => Promise<number | null>
@@ -405,7 +406,7 @@ export class LinuxProcessSampler {
 
   constructor(deps: LinuxProcessSamplerDeps = {}) {
     this.readFile = deps.readFile ?? ((path) => readTextBounded(path))
-    this.readProcesses = deps.readProcesses ?? (() => this.processesInProc())
+    this.readProcesses = deps.readProcesses ?? (async () => ({ found: await this.processesInProc() }))
     const readBytes = deps.readBytes ?? ((path) => readBytesBounded(path, AUXV_MAX_BYTES))
     this.readPageBytes = deps.readPageBytes ?? (async () => parseAuxvPageSize(await readBytes(AUXV_PATH)))
     this.readDir = deps.readDir ?? listDir
@@ -476,7 +477,8 @@ export class LinuxProcessSampler {
     // Before the listing: whatever starts from here on is new to the next reading.
     const sinceBootTicks = parseUptimeTicks(await this.file(PROC_UPTIME_PATH))
     const [pageBytes, bootSeconds] = await Promise.all([this.pageBytesNow(), this.bootSecondsNow()])
-    const found = (await this.readProcesses())?.slice(0, MAX_PROCESSES) ?? []
+    const read = await this.readProcesses()
+    const found = read?.found.slice(0, MAX_PROCESSES) ?? []
     if (found.length === 0) return null
     const at = this.mono()
     const wallAt = this.wall()
@@ -510,6 +512,7 @@ export class LinuxProcessSampler {
     // Found out only now: the last reading's uptime was on that clock too, and is not used either.
     const previous = this.current && this.otherClock ? { ...this.current, sinceBootTicks: null } : this.current
     const table = buildProcessTable(reading, previous, safeCores(this.cores))
+    table.total = read?.total ?? table.total
     this.current = reading
     this.table = { table, at }
     return table

@@ -358,3 +358,14 @@ describe('after a pause', () => {
     sampler.stop()
   })
 })
+
+test('nobody hides a process, or changes the name of another, with a name that is not one line', () => {
+  const row = (pid: number, name: string) => `${pid}     1   501 example          0:10.00 Sun Jan  3 18:20:00 2027     ${name}`
+  const names = (text: string) => parsePs(text)!.map(({ pid, name }) => [pid, name])
+  assert.deepEqual(names([row(10, 'one'), row(20, 'mi\nner'), row(30, 'two')].join('\n')), [[10, 'one'], [20, 'mi ner'], [30, 'two']])
+  assert.deepEqual(names([row(10, 'a\rb'), row(20, 'a\u2028b'), row(30, 'a\u0085b')].join('\n')), [[10, 'a b'], [20, 'a b'], [30, 'a b']])
+  // With nothing to show, its id stands in, as on Linux.
+  assert.deepEqual(names([row(10, ''), row(20, '   '), row(30, '\n'), row(40, '\nafter')].join('\n')), [[10, '10'], [20, '20'], [30, '30'], [40, 'after']])
+  // What looks like a row and is not one belongs to nobody.
+  assert.deepEqual(names([row(10, 'one'), '20     1   501 example   nonsense', 'more', row(30, 'two')].join('\n')), [[10, 'one'], [30, 'two']])
+})

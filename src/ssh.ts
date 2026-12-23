@@ -32,17 +32,21 @@ const startSsh: StartSsh = (args) => {
   if (process.platform === 'win32' && !env.ProgramData && !env.PROGRAMDATA) {
     env.ProgramData = `${env.SystemDrive || env.SYSTEMDRIVE || 'C:'}\\ProgramData`
   }
-  return spawn('ssh', args, { env, windowsHide: true, stdio: 'pipe' })
+  // A host on the way to another (ProxyJump) is another `ssh`, which SSH_ARGS does not reach and
+  // would ask for a password: in a window, or in the terminal Orca was started from, which it does
+  // not have when it is `detached`. On Windows that would open a console instead.
+  env.SSH_ASKPASS_REQUIRE = 'never'
+  return spawn('ssh', args, { env, windowsHide: true, detached: process.platform !== 'win32', stdio: 'pipe' })
 }
 
-export function sshReaders(config: unknown, version: string | null = null, start = startSsh, stuckMs = STUCK_MS): Map<string, RemoteReader> {
+export function sshReaders(config: unknown, version: string | null = null, start = startSsh, patience: Partial<Patience> = {}): Map<string, RemoteReader> {
   if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('Expected an SSH alias map')
   const readers = new Map<string, RemoteReader>()
   for (const [id, alias] of Object.entries(config)) {
     if (!isEnvironmentId(id) || typeof alias !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(alias)) {
       throw new Error('Invalid environment ID or SSH alias in ssh-hosts.json')
     }
-    readers.set(id, new SshReader(alias, version, start, stuckMs))
+    readers.set(id, new SshReader(alias, version, start, { ...PATIENCE, ...patience }))
   }
   return readers
 }
@@ -58,33 +62,38 @@ export function loadSshReaders(version: string | null, file: string | URL = new 
   }
 }
 
-/** What `ssh` is started with, before the host's alias. It never asks anything, never takes a key
- *  it does not know, and forwards nothing. ControlMaster=no: were this the connection others
- *  share, ending it would end theirs. RemoteCommand=none: ours is the command. */
+/** What `ssh` is started with, before the host's alias. It asks nothing, takes no key it does not
+ *  know, forwards nothing, and shares no connection; src/programs.ts says why each. */
 export const SSH_ARGS = [
   '-T',
   '-o', 'BatchMode=yes',
   '-o', 'StrictHostKeyChecking=yes',
+  '-o', 'UpdateHostKeys=no',
+  '-o', 'ControlPath=none',
   '-o', 'ConnectTimeout=6',
   '-o', 'ServerAliveInterval=15',
   '-o', 'ClearAllForwardings=yes',
   '-o', 'ForwardAgent=no',
   '-o', 'ForwardX11=no',
-  '-o', 'ControlMaster=no',
   '-o', 'RemoteCommand=none'
 ] as const
 
-/** A reading that has not come after this long has failed. */
-const READ_DEADLINE_MS = 12_000
-/** What the host has been busy with for this long is stuck (a disk that does not answer, say), and
- *  every other question waits behind it: the connection is ended, and opened again. */
-const STUCK_MS = 8_000
-/** A question that got stuck twice in a row is not asked again for this long. */
-const HOLD_MS = 10 * 60_000
-/** A connection nobody asks anything for this long is closed. */
-const IDLE_MS = 90_000
-/** The host is told to stay this often: well within STAY_SECONDS (src/ssh-scripts.ts). */
-const STAY_MS = 60_000
+/** How long each thing is waited for, in ms. */
+export const PATIENCE = {
+  /** A reading that has not come after this long has failed. */
+  readMs: 12_000,
+  /** A question with nothing more of its answer for this long is stuck (a disk that does not
+   *  answer, say), and every other waits behind it: the connection is ended, and opened again. */
+  stuckMs: 8_000,
+  /** One that has had no answer twice in a row is not asked again for this long. */
+  holdMs: 10 * 60_000,
+  /** A connection nobody asks anything for this long is closed. */
+  idleMs: 90_000,
+  /** The host is told to stay this often: well within STAY_SECONDS (src/ssh-scripts.ts). */
+  stayMs: 60_000
+}
+type Patience = typeof PATIENCE
+
 /** A helper that has ended, or does not answer, is started again with a new connection after this
  *  long. */
 const HELPER_RETRY_MS = 10 * 60_000
@@ -92,27 +101,46 @@ const HELPER_RETRY_MS = 10 * 60_000
 const ANSWER_MAX = 1024 * 1024
 /** What the host's own start-up files may print before the script answers. */
 const NOISE_MAX = 64 * 1024
+/** What helpers and `top` say comes without being asked for. More than this since the last
+ *  question is not from them: `top` says some 400 KB of 8,000 processes. */
+const UNASKED_MAX = 16 * 1024 * 1024
 const FRAME_MAX = 4_096
+
+/** The most questions with no answer that are kept: a host chooses what some of them are about. */
+const HELD_MAX = 64
 
 type Question = { text: string; max: number; resolve: (answer: Answer) => void; reject: (error: Error) => void }
 
-/** The host was busy with `question` for too long. */
-class Stuck extends Error {
-  readonly question: string
+/** The first question of a connection, which nobody writes: greeting() answers it. */
+const HELLO = 'hello'
 
-  constructor(question: string) {
-    super(`the host did not answer ${question.split(' ')[0]}`)
-    this.question = question
+/** What tells a question from another where one has no answer: a disk can be stuck and the next one
+ *  not, but whose the processes are is asked of others each time. */
+const topicOf = (question: string): string => (question.startsWith('who ') ? 'who' : question)
+
+/** The host gave no answer to `question` that is of use. */
+class Unanswered extends Error {
+  readonly topic: string
+
+  constructor(question: string, what: string) {
+    super(`the host ${what} ${question.split(' ')[0]}`)
+    this.topic = topicOf(question)
   }
 }
 
-/** One `ssh` and the conversation over it (src/ssh-scripts.ts). Questions are answered in order. */
+/** One `ssh` and the conversation over it (src/ssh-scripts.ts). Questions are answered in order.
+ *
+ *  Whatever comes costs what it takes to look at it once, however small the pieces: a host that
+ *  could make this take longer would hold up everything else, the other hosts too. */
 export class SshConnection {
   /** What the host says it is: the answer of `uname -snrm`. */
   readonly greeted: Promise<string>
   /** The host has its script: before that, a question would be taken for a part of it. */
   started = false
   readonly mark = randomBytes(9).toString('hex')
+  /** The line that ends an answer, and the most letters it can have. */
+  private readonly closing = new RegExp(`\\n${this.mark} (\\d{1,3})\\n`)
+  private readonly closingMax = this.mark.length + 6
   /** Why it ended, once it has. */
   private ended: Error | null = null
   private readonly child: ChildProcessWithoutNullStreams
@@ -122,27 +150,36 @@ export class SshConnection {
   private readonly questions: Question[] = []
   /** Running while the host is busy with the first of them. */
   private patience?: ReturnType<typeof setTimeout>
-  /** What has come of the answer under way, and of a frame whose end has not come. Bytes, a
-   *  character each: a frame can fall in the middle of a letter. */
-  private text = ''
+  /** What has come of the answer under way, and its last letters, where its closing line can have
+   *  begun; and of a frame whose end has not come. Bytes, a character each: a frame can fall in the
+   *  middle of a letter. */
+  private parts: string[] = []
+  private size = 0
+  private tail = ''
   private cut = ''
-  private greet!: { resolve: (about: string) => void; reject: (error: Error) => void } | null
+  private unasked = 0
 
-  constructor(child: ChildProcessWithoutNullStreams, onFrame: (text: string) => void, onEnd: (why: Error) => void, stuckMs = STUCK_MS) {
+  constructor(child: ChildProcessWithoutNullStreams, onFrame: (text: string) => void, onEnd: (why: Error) => void, stuckMs = PATIENCE.stuckMs) {
     this.onFrame = onFrame
     this.onEnd = onEnd
     this.stuckMs = stuckMs
-    this.greeted = new Promise((resolve, reject) => (this.greet = { resolve, reject }))
-    this.greeted.catch(() => undefined)
     this.child = child
     for (const part of [child, child.stdin, child.stdout]) part.on('error', (error: Error) => this.end(error))
     child.stderr.resume()
     // 255 is ssh's own: it did not get as far as the host's shell.
-    child.on('close', (code) => this.end(new Error(this.greet && code !== 255 ? `the host could not run /bin/sh (${code}): only Linux and Macs can be read over SSH` : `ssh ended (${code})`)))
+    child.on('close', (code) => this.end(new Error(this.questions[0]?.text === HELLO && code !== 255 ? `the host could not run /bin/sh (${code}): only Linux and Macs can be read over SSH` : `ssh ended (${code})`)))
     child.stdout.setEncoding('latin1')
     child.stdout.on('data', (chunk: string) => {
-      if (!this.ended) this.take(chunk)
+      if (this.ended) return
+      try {
+        this.take(chunk)
+      } catch (error) {
+        this.end(error instanceof Error ? error : new Error(String(error)))
+      }
     })
+    const start = `\n${this.mark} hello `
+    this.greeted = this.await(HELLO, NOISE_MAX).then(({ text }) => text.slice(text.lastIndexOf(start) + start.length).trimEnd())
+    this.greeted.catch(() => undefined)
     child.stdin.write(`${greeting(this.mark)}\n`)
   }
 
@@ -156,75 +193,89 @@ export class SshConnection {
     if (this.ended) return Promise.reject(this.ended)
     // A question is one line.
     if (/[\r\n\0]/.test(text)) return Promise.reject(new Error('not a question'))
-    return new Promise((resolve, reject) => {
-      this.questions.push({ text, max, resolve, reject })
-      if (this.questions.length === 1) this.wait()
-      this.child.stdin.write(`${text}\n`)
-    })
+    this.unasked = 0
+    this.child.stdin.write(`${text}\n`)
+    return this.await(text, max)
   }
 
-  private wait(): void {
-    clearTimeout(this.patience)
+  /** What the host is busy with, as a question it is not going to answer. */
+  unanswered(): Error | null {
     const first = this.questions[0]
-    if (first) this.patience = setTimeout(() => this.end(new Stuck(first.text)), this.stuckMs)
+    return first && first.text !== HELLO ? new Unanswered(first.text, 'did not finish its answer to') : null
   }
 
   end(why: Error): void {
     if (this.ended) return
     this.ended = why
     clearTimeout(this.patience)
-    this.greet?.reject(why)
-    this.greet = null
     for (const question of this.questions.splice(0)) question.reject(why)
     this.child.kill()
     this.onEnd(why)
   }
 
+  private await(text: string, max: number): Promise<Answer> {
+    return new Promise((resolve, reject) => {
+      this.questions.push({ text, max, resolve, reject })
+      if (this.questions.length === 1) this.wait()
+    })
+  }
+
+  /** For the first of the questions, from now. What it takes to connect has its own limit. */
+  private wait(): void {
+    clearTimeout(this.patience)
+    const first = this.questions[0]
+    if (first && first.text !== HELLO) this.patience = setTimeout(() => this.end(new Unanswered(first.text, 'did not answer')), this.stuckMs)
+  }
+
   private take(chunk: string): void {
-    // Only what is new can have the end of the answer in it.
-    let from = Math.max(0, this.text.length - this.mark.length - 8)
-    this.text += this.withoutFrames(this.cut + chunk)
-    if (this.greet) {
-      const hello = new RegExp(`\\n${this.mark} hello (.*)\\n`).exec(this.text)
-      if (!hello) {
-        if (this.text.length > NOISE_MAX) this.end(new Error('the host says too much before it answers'))
+    let text = this.withoutFrames(this.cut + chunk)
+    this.unasked += chunk.length - text.length
+    if (text !== '') this.wait()
+    for (let question = this.questions[0]; question && text !== ''; question = this.questions[0]) {
+      const seen = this.tail + text
+      const found = this.closing.exec(seen)
+      // Where the answer ends, as far as is known.
+      const end = this.size + (found ? found.index - this.tail.length : text.length)
+      if (end > question.max) return this.end(new Unanswered(question.text, 'said too much to'))
+      if (!found) {
+        this.parts.push(text)
+        this.size += text.length
+        this.tail = seen.slice(-this.closingMax)
         return
       }
-      this.text = this.text.slice(hello.index + hello[0].length)
-      this.greet.resolve(utf8(hello[1]!))
-      this.greet = null
-      from = 0
-    }
-    for (let question = this.questions[0]; question; question = this.questions[0]) {
-      const end = new RegExp(`\\n${this.mark} (\\d{1,3})\\n`, 'g')
-      end.lastIndex = from
-      const found = end.exec(this.text)
-      if ((found?.index ?? this.text.length) > question.max + this.mark.length + 8) return this.end(new Error(`the host said too much to ${question.text.split(' ')[0]}`))
-      if (!found) return
-      const text = this.text.slice(0, found.index)
-      this.text = this.text.slice(found.index + found[0].length)
-      from = 0
+      const all = this.parts.join('') + text
+      this.parts = []
+      this.size = 0
+      this.tail = ''
+      text = all.slice(end + found[0].length)
       this.questions.shift()
       this.wait()
-      question.resolve({ text: utf8(text), status: Number(found[1]) })
+      question.resolve({ text: utf8(all.slice(0, end)), status: Number(found[1]) })
     }
-    // Nothing was asked: something else that the host's own files start.
-    this.text = ''
+    // Nobody asked for what is left: something else that the host's own files start.
+    this.unasked += text.length
+    if (this.unasked > UNASKED_MAX) this.end(new Error('the host keeps talking and nobody asked'))
   }
 
   /** `text` with its frames taken out and handed on; one that is not whole yet waits in `cut`. */
   private withoutFrames(text: string): string {
     const start = `\u0001${this.mark} `
-    const frames: string[] = []
-    const rest = text.replace(new RegExp(`${start}([^\u0002]*)\u0002`, 'g'), (_, said: string) => {
-      frames.push(utf8(said))
-      return ''
-    })
-    const open = rest.lastIndexOf('\u0001')
-    const tail = open < 0 ? '' : rest.slice(open)
-    this.cut = tail && tail.length < FRAME_MAX && (tail.startsWith(start) || start.startsWith(tail)) ? tail : ''
-    for (const frame of frames) this.onFrame(frame.replace(/\r$/, ''))
-    return this.cut ? rest.slice(0, open) : rest
+    let rest = ''
+    let from = 0
+    for (let at = text.indexOf(start); at >= 0; at = text.indexOf(start, from)) {
+      const end = text.indexOf('\u0002', at)
+      if (end < 0) break
+      // One that was cut short has the next one after it.
+      const own = text.lastIndexOf(start, end)
+      rest += text.slice(from, own)
+      this.onFrame(utf8(text.slice(own + start.length, end)).replace(/\r$/, ''))
+      from = end + 1
+    }
+    const last = text.slice(from)
+    const at = last.lastIndexOf('\u0001')
+    const begun = at >= 0 && last.length - at < FRAME_MAX && (last.startsWith(start, at) || start.startsWith(last.slice(at)))
+    this.cut = begun ? last.slice(at) : ''
+    return rest + (begun ? last.slice(0, at) : last)
   }
 }
 
@@ -236,7 +287,7 @@ class SshReader implements RemoteReader, HostLink {
   private readonly alias: string
   private readonly version: string | null
   private readonly startSsh: StartSsh
-  private readonly stuckMs: number
+  private readonly patience: Patience
   private readonly run = randomBytes(4).toString('hex')
   private seq = 0
   private connection: SshConnection | null = null
@@ -246,7 +297,7 @@ class SshReader implements RemoteReader, HostLink {
   private reading = false
   private idle?: ReturnType<typeof setTimeout>
   private stayedAt = 0
-  /** Questions that got stuck: how many times in a row, and until when they are not asked. */
+  /** Questions with no answer: how many times in a row, and until when they are not asked. */
   private readonly held = new Map<string, { times: number; until: number }>()
   private readonly helperAsked: ((answer: string | null) => void)[] = []
   private helperLostAt: number | null = null
@@ -256,11 +307,11 @@ class SshReader implements RemoteReader, HostLink {
   /** Whether the last list of processes asked for came: what a reading without one says. */
   private listable = true
 
-  constructor(alias: string, version: string | null, start: StartSsh, stuckMs: number) {
+  constructor(alias: string, version: string | null, start: StartSsh, patience: Patience) {
     this.alias = alias
     this.version = version
     this.startSsh = start
-    this.stuckMs = stuckMs
+    this.patience = patience
   }
 
   async read(processes = true, watched = false): Promise<{ line: string }[]> {
@@ -269,20 +320,20 @@ class SshReader implements RemoteReader, HostLink {
     clearTimeout(this.idle)
     try {
       const reading = this.readNow(processes, watched).catch((error) => {
-        // Something else got stuck and this reading was waiting behind it: once more, without it.
-        if (this.lastEnd instanceof Stuck) return this.readNow(processes, watched)
+        // This reading was waiting behind something else that had no answer: once more.
+        if (this.lastEnd instanceof Unanswered) return this.readNow(processes, watched)
         // Why the connection ended says more than what was missed for it.
         throw this.lastEnd ?? error
       })
-      const got = await withDeadline(reading, READ_DEADLINE_MS)
-      if (!got.done) throw new Error('the host did not answer in time')
+      const got = await withDeadline(reading, this.patience.readMs)
+      if (!got.done) throw this.connection?.unanswered() ?? new Error('the host did not answer in time')
       return got.value
     } catch (error) {
       this.disconnect(error instanceof Error ? error : new Error(String(error)))
       throw error
     } finally {
       this.reading = false
-      this.idle = setTimeout(() => this.close(), IDLE_MS)
+      this.idle = setTimeout(() => this.close(), this.patience.idleMs)
       this.idle.unref?.()
     }
   }
@@ -296,7 +347,7 @@ class SshReader implements RemoteReader, HostLink {
     if (this.helperLostAt !== null && performance.now() - this.helperLostAt >= HELPER_RETRY_MS) this.disconnect(new Error('starting again'))
     this.lastEnd = null
     const host = this.connection?.started && this.host ? this.host : await this.connect()
-    if (performance.now() - this.stayedAt >= STAY_MS) {
+    if (performance.now() - this.stayedAt >= this.patience.stayMs) {
       this.stayedAt = performance.now()
       void this.ask('stay')
     }
@@ -312,7 +363,7 @@ class SshReader implements RemoteReader, HostLink {
   private async connect(): Promise<Host> {
     const connection = new SshConnection(this.startSsh([...SSH_ARGS, this.alias, FIRST_COMMAND]), (text) => this.takeFrame(text), (why) => {
       if (this.connection === connection) this.disconnect(why)
-    }, this.stuckMs)
+    }, this.patience.stuckMs)
     this.connection = connection
     const about = await connection.greeted
     const kind = hostFor(about)
@@ -328,10 +379,11 @@ class SshReader implements RemoteReader, HostLink {
     const connection = this.connection
     this.connection = null
     this.lastEnd = why
-    // Once can be the network. Without `now` there is no reading, so it is always asked.
-    if (why instanceof Stuck && why.question !== 'now') {
-      const times = (this.held.get(why.question)?.times ?? 0) + 1
-      this.held.set(why.question, { times, until: times > 1 ? performance.now() + HOLD_MS : 0 })
+    // Once can be the network.
+    if (why instanceof Unanswered) {
+      const times = (this.held.get(why.topic)?.times ?? 0) + 1
+      this.held.set(why.topic, { times, until: times > 1 ? performance.now() + this.patience.holdMs : 0 })
+      if (this.held.size > HELD_MAX) this.held.delete(this.held.keys().next().value!)
     }
     connection?.end(why)
     this.helperLost()
@@ -341,12 +393,13 @@ class SshReader implements RemoteReader, HostLink {
 
   // --- what the host is asked through (HostLink) ------------------------------------------------
 
-  async ask(question: string, max?: number): Promise<Answer | null> {
-    const held = this.held.get(question)
-    if (!this.connection?.started || (held && performance.now() < held.until)) return null
+  async ask(question: string, { max, needed = false }: { max?: number; needed?: boolean } = {}): Promise<Answer | null> {
+    const topic = topicOf(question)
+    const held = this.held.get(topic)
+    if (!this.connection?.started || (!needed && held && performance.now() < held.until)) return null
     try {
       const answer = await this.connection.ask(question, max)
-      this.held.delete(question)
+      this.held.delete(topic)
       return answer
     } catch {
       return null

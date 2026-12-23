@@ -5,12 +5,14 @@
 // The conversation, over one connection kept open (src/ssh.ts):
 //
 //   1. `ssh` runs FIRST_COMMAND, which reads one line and runs it: greeting().
-//   2. That says what the system is, and takes a script: linuxScript() or MAC_SCRIPT.
+//   2. That says what the system is, as if it had been asked, and takes a script: linuxScript() or
+//      MAC_SCRIPT.
 //   3. The script waits. Each line it is sent is one question, and each answer is raw text and a
 //      closing line, `<mark> <status>`. Questions can be sent ahead: they are answered in order.
 //
 // The mark is random for each connection, so that nothing a host reads (the name of a process,
-// say) can pass for the end of an answer.
+// say) can pass for the end of an answer. Nor is it ever an argument of a program, which every user
+// of the host can see: the programs that need it find it in their environment.
 //
 // A helper is kept running beside the script where a question needs a program that is slow to
 // start: PowerShell in WSL, for what only its Windows knows, and `osascript` on a Mac, for the
@@ -32,22 +34,30 @@ import { macTempFunction, OSASCRIPT_PATH } from './mac-system.ts'
 import { TOP_ARGS, TOP_PATH } from './processes.ts'
 
 /** What `ssh` is asked to run. The host gives it to the person's own shell, whichever it is, so
- *  it has nothing that shells read in different ways. */
-export const FIRST_COMMAND = `exec /bin/sh -c 'read -r s; eval "$s"'`
+ *  it has nothing that shells read in different ways.
+ *
+ *  `env -i`: with nothing of the environment there. `ssh` sends the language of this computer, and
+ *  `ps` would write its dates in it; and the person's own files may set options for `grep`, or
+ *  have a function of theirs by the name of a program. */
+export const FIRST_COMMAND = `exec /usr/bin/env -i /bin/sh -c 'read -r s; eval "$s"'`
 
 /** How long a host waits without being told to stay before it ends by itself, and how often what
  *  counts that time looks whether the script is still there. */
-const STAY_SECONDS = 300
+export const STAY_SECONDS = 300
 export const CHECK_SECONDS = 30
+
+/** Where the programs are. The last is NixOS's. */
+const PROGRAMS_PATH = '/usr/bin:/bin:/usr/sbin:/sbin:/run/current-system/sw/bin'
 
 /** The first line: says the system, then runs what comes, up to a line with only the mark, which
  *  that finds in `N`. If the connection is cut on the way, nothing of it is run. */
 export function greeting(mark: string): string {
   return [
     `N=${mark}`,
+    `PATH=${PROGRAMS_PATH}`,
     'n=$(printf "\\nx")',
     'n=${n%x}',
-    'printf "\\n%s hello %s\\n" "$N" "$(uname -snrm)"',
+    'printf "\\n%s hello %s\\n\\n%s 0\\n" "$N" "$(uname -snrm)" "$N"',
     's=',
     'while IFS= read -r l; do [ "$l" = "$N" ] && { eval "$s"; exit; }; s=$s$l$n; done'
   ].join('; ')
@@ -132,14 +142,19 @@ export function linuxScript(wsl: boolean): string {
   const powershell = [WSL_POWERSHELL_PATH, ...WSL_HOST_TEMP_ARGS.map(quoted)].join(' ')
   return script(
     `
-export LC_ALL=C PATH=/usr/bin:/bin:/usr/sbin:/sbin:/run/current-system/sw/bin
+export LC_ALL=C PATH=${PROGRAMS_PATH}
 cd /proc
+escaped=
+ls -db / >/dev/null && escaped=1
 show() { for f; do v=; read -r v <"$f"; [ "$v" ] && printf '=%s\\t%s\\n' "$f" "$v"; done; }
 there() { for f; do [ -e "$f" ] && printf '=%s\\t\\n' "$f"; done; }
 awake() { show "$1/power/runtime_status"; case $v in suspend*) false ;; esac; }
 `,
     `
-      now) grep -Ev '^(intr|softirq) ' /proc/stat /proc/meminfo /proc/loadavg /proc/uptime /proc/net/dev ;;
+      now)
+        grep -Ev '^(intr|softirq) ' /proc/stat /proc/meminfo /proc/loadavg /proc/uptime /proc/net/dev
+        show /proc/sys/kernel/random/boot_id
+        ;;
       route) grep -E '^([^	]+	00000000	|0{32} 00 )' /proc/net/route /proc/net/ipv6_route ;;
       mounts)
         f=/proc/self/mountinfo
@@ -180,15 +195,41 @@ awake() { show "$1/power/runtime_status"; case $v in suspend*) false ;; esac; }
           [ "$v" = Device ] || show ${BATTERY_FILES.map((file) => `"$d/${file}"`).join(' ')}
         done
         ;;
-      # Not a kernel thread, nor what this script itself is running.
+      # Anyone can have a new line in the name of a process of theirs. What \`grep\` puts before each
+      # line, the file it is from, says which go together. Not a thread of the kernel, nor what this
+      # script itself is running.
       processes)
-        grep -h '' [0-9]*/stat | awk -v me="$me" '{ match($0, /.*\\)/); split(substr($0, RLENGTH + 2), f, " "); if (f[2] != me && (f[21] || ($1 != 2 && f[2] != 2))) print substr($0, 1, RLENGTH), f[1], f[2], f[12], f[13], f[20], f[21], f[22] }'
+        grep '' /dev/null [0-9]*/stat | awk -v me="$me" '
+          function tell() {
+            if (!match(text, /.*\\)/)) return
+            split(substr(text, RLENGTH + 2), f, " ")
+            if (f[2] == me || (!f[21] && (file + 0 == 2 || f[2] == 2))) return
+            print substr(text, 1, RLENGTH), f[1], f[2], f[12], f[13], f[20], f[21], f[22]
+          }
+          { i = index($0, ":"); from = substr($0, 1, i - 1); line = substr($0, i + 1) }
+          from == file { text = text " " line; next }
+          { tell(); file = from; text = line }
+          END { tell() }'
         show /proc/uptime
         ;;
+      # And in the folder of what it runs, or in its name, where they could pass for the line of
+      # another. \`ls -b\` writes it all in one line, but BusyBox has no \`-b\`: there, one by one.
       'who '*)
         set -- \${q#who }
-        for p; do set -- "$@" "$p/exe"; done
-        ls -ldn "$@" | awk '{ sub(/-> .*\\//, "-> /"); print }'
+        if [ "$escaped" ]; then
+          for p; do set -- "$@" "$p/exe"; done
+          ls -ldnb "$@"
+        else ls -ldn "$@"; fi | awk '
+          /^d/ { print $NF, $3 }
+          /^l/ && (i = index($0, "/exe -> ")) {
+            pid = substr($0, 1, i - 1); sub(/.* /, "", pid)
+            name = substr($0, i + 8); sub(/.*\\//, "", name)
+            print pid "=" name
+          }'
+        [ "$escaped" ] || for p; do
+          v=$(readlink "$p/exe") || continue
+          set -f; IFS=$n; set -- \${v##*/}; IFS=' '; printf '%s/%s\\n' "$p" "$*"; unset IFS; set +f
+        done
         ;;
       # An ARM processor does not say its name there.
       once) grep -m 1 '^model name' /proc/cpuinfo /dev/null || lscpu | awk '/^Model name/ { print "/proc/cpuinfo:" $0; exit }'; grep -m 1 '^KernelPageSize' /proc/self/smaps /dev/null ;;
@@ -210,7 +251,7 @@ const MAC_HELPER_ANSWERS = 5_000
  *   temps <keys>    `temps <JSON>`: what macTempFunction gives for those keys
  */
 export const MAC_HELPER_SCRIPT = `${macTempFunction('temps')}
-function run(argv) {
+function run() {
 ObjC.import('Foundation');
 ObjC.bindFunction('mach_task_self', ['unsigned int', []]);
 ObjC.bindFunction('mach_host_self', ['unsigned int', []]);
@@ -224,7 +265,7 @@ ObjC.bindFunction('exit', ['void', ['int']]);
 var A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 function view(d) { var s = ObjC.unwrap(d.base64EncodedStringWithOptions(0)).replace(/=+$/, ''), v = new DataView(new ArrayBuffer(s.length * 6 >> 3)); for (var i = 0, n = 0, at = 0; i < s.length; i++) { n = (n << 6 | A.indexOf(s[i])) & 65535; if (i % 4) v.setUint8(at++, n >> 6 - i % 4 * 2 & 255); } return v; }
 function room(size) { return $.NSMutableData.dataWithLength(size); }
-var host = $.mach_host_self(), task = $.mach_task_self(), count = room(4), where = room(8), size = room(4), loads = room(24), input = room(1024), held = '';
+var mark = ObjC.unwrap($.NSProcessInfo.processInfo.environment.objectForKey('N')), host = $.mach_host_self(), task = $.mach_task_self(), count = room(4), where = room(8), size = room(4), loads = room(24), input = room(1024), held = '';
 function now() {
   if ($.host_processor_info(host, 2, count.mutableBytes, where.mutableBytes, size.mutableBytes) !== 0) return 'now';
   var at = Date.now(), w = view(where), from = w.getUint32(0, true) + w.getUint32(4, true) * 4294967296, long = view(size).getUint32(0, true) * 4, copy = room(long), out = ['now', at];
@@ -248,7 +289,7 @@ for (var left = ${MAC_HELPER_ANSWERS}; left > 0 || held !== ''; ) {
   held = held.slice(end + 1);
   left--;
   try { said = asked === 'now' ? now() : 'temps ' + temps([asked.replace('temps ', '')]); } catch (e) {}
-  var answer = $('\\u0001' + argv[0] + ' ' + said + '\\u0002').dataUsingEncoding(4);
+  var answer = $('\\u0001' + mark + ' ' + said + '\\u0002').dataUsingEncoding(4);
   $.write(1, answer.bytes, answer.length);
 }
 }`
@@ -258,7 +299,7 @@ for (var left = ${MAC_HELPER_ANSWERS}; left > 0 || held !== ''; ) {
 export const MAC_SCRIPT = script(
     `
 unset LC_ALL LANG
-export LC_CTYPE=UTF-8 TZ=UTC PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export N LC_CTYPE=UTF-8 TZ=UTC PATH=${PROGRAMS_PATH}
 cd /
 `,
     `
@@ -277,9 +318,9 @@ J=${quoted(MAC_HELPER_SCRIPT)}
 {
   exec 5>&1
   serve 4>&1 >&3 | {
-    while ${OSASCRIPT_PATH} -l JavaScript -e "$J" "$N" >&3 5>&-; do :; done
+    while ${OSASCRIPT_PATH} -l JavaScript -e "$J" >&3 5>&-; do :; done
     ${GONE}
   }
-} | awk -v N="$N" '{ printf "\\001%s top %s\\002", N, $0; fflush() }' >&3
+} | awk '{ printf "\\001%s top %s\\002", ENVIRON["N"], $0; fflush() }' >&3
 `
 )

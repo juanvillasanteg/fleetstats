@@ -55,18 +55,34 @@ export const PROGRAMS: readonly Program[] = [
         '-T',
         '-o', 'BatchMode=yes',
         '-o', 'StrictHostKeyChecking=yes',
+        '-o', 'UpdateHostKeys=no',
+        '-o', 'ControlPath=none',
         '-o', 'ConnectTimeout=6',
         '-o', 'ServerAliveInterval=15',
         '-o', 'ClearAllForwardings=yes',
         '-o', 'ForwardAgent=no',
         '-o', 'ForwardX11=no',
-        '-o', 'ControlMaster=no',
         '-o', 'RemoteCommand=none',
         '<host>',
-        `exec /bin/sh -c 'read -r s; eval "$s"'`
+        `exec /usr/bin/env -i /bin/sh -c 'read -r s; eval "$s"'`
       ]
     ],
-    why: 'Only for the hosts you have put in ssh-hosts.json. The last line is what runs on the host: its own shell, with the script it is sent. OVER_SSH, below, says what is in that script.'
+    // What each option is for:
+    //   BatchMode, StrictHostKeyChecking   it never asks anything, and connects only to a host
+    //                    whose key you already have.
+    //   UpdateHostKeys   a host may offer more keys of its own, which `ssh` can learn by itself. One
+    //                    that has been broken into could leave there a key of somebody else's, good
+    //                    for after it has been cleaned.
+    //   ControlPath      no connection of yours is used, which may have been opened without looking
+    //                    at the key, nor is this one left for others: ending it would end theirs.
+    //   ClearAllForwardings, ForwardAgent, ForwardX11   nothing of this computer is within reach of
+    //                    the host.
+    //   RemoteCommand    a command of your own configuration does not run instead of this one.
+    //   ServerAliveInterval, ConnectTimeout   one that does not answer is noticed.
+    // A host on the way to another (ProxyJump) is another `ssh`, which these do not reach. It is
+    // started with SSH_ASKPASS_REQUIRE=never, so that it opens no window to ask for a password, and
+    // away from the terminal Orca may have been started from, so that it does not ask there.
+    why: 'Only for the hosts you have put in ssh-hosts.json. The last line is what runs on the host: its own shell, with nothing of your environment there and with the script it is sent. OVER_SSH, below, says what is in that script.'
   },
 
   // --- Windows -------------------------------------------------------------------------------
@@ -218,14 +234,14 @@ type HostScript = {
 export const OVER_SSH: readonly HostScript[] = [
   {
     on: 'Linux',
-    uses: ['/bin/sh', '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe', 'awk', 'df', 'grep', 'ls', 'lscpu', 'sleep', 'uname'],
-    why: "The same figures as on this computer when it runs Linux, from the same files: `grep` and `awk` read them, `ls` says whose a process is and the name of what it runs, `df` how full a disk is, `lscpu` the name of an ARM processor, and `sleep` counts the time after which the script ends by itself. PowerShell only in WSL. It can also be asked for the programs of Linux and WSL above, and for no other."
+    uses: ['/bin/sh', '/usr/bin/env', '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe', 'awk', 'df', 'grep', 'ls', 'lscpu', 'readlink', 'sleep', 'uname'],
+    why: "The same figures as on this computer when it runs Linux, from the same files: `grep` and `awk` read them, `ls` says whose a process is and the name of what it runs (`readlink` that name, with BusyBox), `df` how full a disk is, `lscpu` the name of an ARM processor, and `sleep` counts the time after which the script ends by itself. PowerShell only in WSL. It can also be asked for the programs of Linux and WSL above, and for no other."
   },
   {
     on: 'Mac',
-    uses: ['/bin/sh', '/usr/bin/osascript', '/usr/bin/top', 'awk', 'df', 'sleep', 'uname'],
+    uses: ['/bin/sh', '/usr/bin/env', '/usr/bin/osascript', '/usr/bin/top', 'awk', 'df', 'sleep', 'uname'],
     helper: [
-      'Foundation', 'IOKit', 'NSData', 'NSMakeRange', 'NSMutableData', 'NSString', 'mach_host_self', 'mach_task_self',
+      'Foundation', 'IOKit', 'NSData', 'NSMakeRange', 'NSMutableData', 'NSProcessInfo', 'NSString', 'mach_host_self', 'mach_task_self',
       'IOServiceMatching', 'IOServiceGetMatchingService', 'IOServiceOpen', 'IOServiceClose', 'IOObjectRelease', 'IOConnectCallStructMethod',
       'host_processor_info', 'getloadavg', 'vm_deallocate', 'memcpy', 'read', 'write', 'exit'
     ],

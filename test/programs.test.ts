@@ -4,13 +4,9 @@
 // network request.
 //
 // The readers of all three systems run here for real, down to where a program would start
-// (src/start.ts), and nothing is started: Node's own functions are replaced by ones that take note.
-import childProcess from 'node:child_process'
-import { EventEmitter } from 'node:events'
+// (src/start.ts), and nothing is started (started.ts).
 import { readdirSync, readFileSync } from 'node:fs'
-import { syncBuiltinESMExports } from 'node:module'
 import path from 'node:path'
-import { PassThrough } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { assert, describe, test } from 'orca/testing'
 import ts from 'typescript'
@@ -25,25 +21,14 @@ import { ProcessSampler, PS_ARGS, PS_PATH } from '../src/processes.ts'
 import { OVER_SSH, PROGRAMS, type Program } from '../src/programs.ts'
 import { readSettings } from '../src/settings.ts'
 import { hostFor } from '../src/ssh-host.ts'
-import { greeting, linuxScript, MAC_HELPER_SCRIPT, MAC_SCRIPT } from '../src/ssh-scripts.ts'
+import { FIRST_COMMAND, greeting, linuxScript, MAC_HELPER_SCRIPT, MAC_SCRIPT } from '../src/ssh-scripts.ts'
 import { loadSshReaders, sshReaders, type RemoteReader } from '../src/ssh.ts'
 import { allows, isListed, spawn } from '../src/start.ts'
 import { PowerShellHost } from '../src/win-host.ts'
 import { WindowsOwners } from '../src/win-owners.ts'
 import { WindowsSystemReader } from '../src/win-system.ts'
 import { diagnosticsFor, envelope, errorResult, FakeTime, fixtureText, localSample, okResult } from './helpers.ts'
-
-type Start = { file: string; args: readonly string[] }
-
-/** A program that says nothing and ends at once. */
-function silent(): childProcess.ChildProcess {
-  const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), exitCode: 0, signalCode: null, kill: () => true })
-  setImmediate(() => {
-    child.emit('exit', 0, null)
-    child.emit('close', 0, null)
-  })
-  return child as unknown as childProcess.ChildProcess
-}
+import { startedBy, type Start } from './started.ts'
 
 /** What a host over SSH was asked to run, by the readers of its system. */
 const askedOverSsh: Start[] = []
@@ -61,37 +46,6 @@ async function overSsh(about: string, answers: Record<string, string>): Promise<
   })
   await host.read(true, false)
   host.disconnected()
-}
-
-/** Every program that `use` starts, and what src/start.ts had to refuse. One at a time: it replaces
- *  functions the whole process shares. */
-async function startedBy(use: () => Promise<unknown>): Promise<{ started: Start[]; refused: string[] }> {
-  const started: Start[] = []
-  const refused: string[] = []
-  const real = { spawn: childProcess.spawn, execFile: childProcess.execFile, error: console.error }
-  Object.assign(childProcess, {
-    spawn: (file: string, args: readonly string[]) => {
-      started.push({ file, args })
-      return silent()
-    },
-    execFile: (file: string, args: readonly string[], _options: unknown, done: (error: Error | null, stdout: string) => void) => {
-      started.push({ file, args })
-      // Not there, so that the next place it could be in is tried; but a Mac needs an interface.
-      setImmediate(() => (file.endsWith('/route') ? done(null, '  interface: en0\n') : done(Object.assign(new Error('not here'), { code: 'ENOENT' }), '')))
-      return silent()
-    }
-  })
-  syncBuiltinESMExports()
-  // Only what src/start.ts says: Node writes warnings of its own there.
-  console.error = (text: unknown) => void (String(text).startsWith('fleetstats: ') && refused.push(String(text)))
-  try {
-    await use()
-  } finally {
-    Object.assign(childProcess, { spawn: real.spawn, execFile: real.execFile })
-    syncBuiltinESMExports()
-    console.error = real.error
-  }
-  return { started, refused }
 }
 
 const nothing = { statfs: () => null, statfsAsync: async () => null }
@@ -210,10 +164,10 @@ for (const [on, run] of Object.entries(RUNS)) {
 for (const { on, uses, helper } of OVER_SSH) {
   test(`the script for a host with ${on} uses what the list says, and nothing else`, () => {
     const scripts = on === 'Mac' ? [MAC_SCRIPT] : [linuxScript(false), linuxScript(true)]
-    const found = scripts.map((script) => inShell(`${greeting('m')}\n${script}`))
+    const found = scripts.map((script) => inShell(`${FIRST_COMMAND}\n${greeting('m')}\n${script}`))
     assert.deepEqual(sorted(found.flatMap((one) => one.uses)), [...uses].sort())
     // The script itself, and what it is asked to run: only what src/start.ts lets this side ask for.
-    for (const { odd } of found) assert.deepEqual(odd, ['eval "$s"', '"$@"', '"$@"'])
+    for (const { odd } of found) assert.deepEqual(odd, ['eval "$s"', 'eval "$s"', '"$@"', '"$@"'])
     // The other script of a Mac is in quotes in the first, where that does not look.
     if (on === 'Mac') assert.deepEqual(inJavaScript(MAC_HELPER_SCRIPT), { uses: sorted(helper!), odd: [] })
   })

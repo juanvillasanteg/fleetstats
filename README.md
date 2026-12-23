@@ -76,7 +76,7 @@ Most of the code that reads each system comes from Fleet Monitor, whose author m
 
 A paired host with Linux or macOS can be read over SSH instead of through the plugin's log, which gives its full list of processes. **Nothing has to be installed on it.** For now this is set up by hand, and it needs FleetStats loaded from a folder of yours (see [Develop](#develop)), because its configuration goes in that folder.
 
-1. You need an SSH alias for the host that connects without asking for anything: a key, and the host already in `known_hosts`. A Mac has to have **Remote Login** on, in System Settings > General > Sharing.
+1. You need an SSH alias for the host that connects without asking for anything: a key, and the host already in `known_hosts`. The same goes for any host on the way to it (`ProxyJump`). A Mac has to have **Remote Login** on, in System Settings > General > Sharing.
 2. Create `ssh-hosts.json` beside `orca-plugin.json`, with the id Orca gives the host (`orca environment list --json`) and its SSH alias. Git ignores this file.
 
    ```json

@@ -106,7 +106,7 @@ export function interfaceLabel(name: string): string {
 /** The interface of the default route, from `route -n get default`, or null. */
 export function parseDefaultRoute(text: unknown): string | null {
   if (typeof text !== 'string' || text.length > MAX_OUTPUT_BYTES) return null
-  const match = /^\s*interface:\s*(\S+)\s*$/m.exec(text)
+  const match = /^[ \t]*interface:[ \t]*(\S{1,16})[ \t]*$/m.exec(text)
   return match && isInterfaceName(match[1]) ? match[1] : null
 }
 
@@ -148,7 +148,7 @@ export function parseDiskStats(text: unknown): Map<string, { read: number; write
   const out = new Map<string, { read: number; write: number }>()
   let id: string | null = null
   for (const line of text.split('\n')) {
-    const object = /\+-o .*<class [A-Za-z0-9_]+, id (0x[0-9a-f]{1,16})\b/.exec(line)
+    const object = /^[ |]*\+-o [^<]*<class [A-Za-z0-9_]{1,128}, id (0x[0-9a-f]{1,16})\b/.exec(line)
     if (object) {
       id = object[1]!
       continue
@@ -449,10 +449,11 @@ export function parsePmset(text: unknown): BatteryReading | null {
   const line = text.split('\n').find((l) => /^\s*-InternalBattery-\d+/.test(l))
   const none: BatteryReading = { present: false, percent: null, state: null, source, minutesRemaining: null }
   if (!line || /present:\s*false/.test(line)) return none
-  const match = /\t\s*(\d{1,3})%;\s*([^;]*?)\s*;\s*(.*)$/.exec(line) ?? /\s(\d{1,3})%;\s*([^;]*?)\s*;\s*(.*)$/.exec(line)
+  const match = /\s(\d{1,3})%;([^;]*);(.*)$/s.exec(line)
   if (!match) return { ...none, present: true }
   const percent = Number(match[1])
-  let state = Object.hasOwn(STATE_OF, match[2]!.toLowerCase()) ? STATE_OF[match[2]!.toLowerCase()]! : null
+  const said = match[2]!.trim().toLowerCase()
+  let state = Object.hasOwn(STATE_OF, said) ? STATE_OF[said]! : null
   const rest = match[3]!
   if (/not charging/i.test(rest)) state = 'not-charging'
   const time = /\b(\d{1,3}):(\d{2}) remaining/.exec(rest)
@@ -589,9 +590,11 @@ export function parseMacMounts(text: unknown): { device: string; path: string; o
   if (typeof text !== 'string') return []
   const out: { device: string; path: string; options: string[] }[] = []
   for (const line of text.split('\n')) {
-    const m = /^(\S.*?) on (\/.*) \(([^()]*)\)$/.exec(line.trim())
-    if (!m) continue
-    out.push({ device: m[1]!, path: m[2]!, options: m[3]!.split(',').map((o) => o.trim()) })
+    const text = line.trim()
+    const on = text.indexOf(' on /')
+    const options = text.lastIndexOf(' (')
+    if (on < 1 || options < on + 5 || !/^[^()]*\)$/.test(text.slice(options + 2))) continue
+    out.push({ device: text.slice(0, on), path: text.slice(on + 4, options), options: text.slice(options + 2, -1).split(',').map((o) => o.trim()) })
     if (out.length >= 256) break
   }
   return out

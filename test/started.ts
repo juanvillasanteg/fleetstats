@@ -1,0 +1,49 @@
+// What the code would start, without starting it: Node's own functions are replaced by ones that take
+// note.
+import childProcess from 'node:child_process'
+import { EventEmitter } from 'node:events'
+import { syncBuiltinESMExports } from 'node:module'
+import { PassThrough } from 'node:stream'
+
+export type Start = { file: string; args: readonly string[]; env?: NodeJS.ProcessEnv; detached?: boolean }
+
+/** A program that says nothing and ends at once. */
+function silent(): childProcess.ChildProcess {
+  const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), exitCode: 0, signalCode: null, kill: () => true })
+  setImmediate(() => {
+    child.emit('exit', 0, null)
+    child.emit('close', 0, null)
+  })
+  return child as unknown as childProcess.ChildProcess
+}
+
+/** Every program that `use` starts, and what src/start.ts had to refuse. One at a time: it replaces
+ *  functions the whole process shares. */
+export async function startedBy(use: () => Promise<unknown>): Promise<{ started: Start[]; refused: string[] }> {
+  const started: Start[] = []
+  const refused: string[] = []
+  const real = { spawn: childProcess.spawn, execFile: childProcess.execFile, error: console.error }
+  Object.assign(childProcess, {
+    spawn: (file: string, args: readonly string[], options?: childProcess.SpawnOptions) => {
+      started.push({ file, args, env: options?.env, detached: options?.detached })
+      return silent()
+    },
+    execFile: (file: string, args: readonly string[], _options: unknown, done: (error: Error | null, stdout: string) => void) => {
+      started.push({ file, args })
+      // Not there, so that the next place it could be in is tried; but a Mac needs an interface.
+      setImmediate(() => (file.endsWith('/route') ? done(null, '  interface: en0\n') : done(Object.assign(new Error('not here'), { code: 'ENOENT' }), '')))
+      return silent()
+    }
+  })
+  syncBuiltinESMExports()
+  // Only what src/start.ts says: Node writes warnings of its own there.
+  console.error = (text: unknown) => void (String(text).startsWith('fleetstats: ') && refused.push(String(text)))
+  try {
+    await use()
+  } finally {
+    Object.assign(childProcess, { spawn: real.spawn, execFile: real.execFile })
+    syncBuiltinESMExports()
+    console.error = real.error
+  }
+  return { started, refused }
+}
