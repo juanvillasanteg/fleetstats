@@ -17,11 +17,12 @@
 //             read without nvidia-smi (see `temp`), so on a laptop too
 //   battery   `bat` about once a minute: power line, charge, charging or not, time remaining
 //   temp      `temp` about every 30 s: the hottest ACPI thermal zone, which may not be the CPU's
-//             own sensor; and, on a computer with no battery, nvidia-smi.exe about every 30 s, run
-//             by itself rather than through PowerShell: the hottest NVIDIA GPU. A laptop's is not
-//             asked: its NVIDIA GPU sleeps while the integrated one works, and nvidia-smi would
-//             wake it, which Windows gives no plain way to tell beforehand. Other GPUs' sensors
-//             are only reached through native code (see src/win-host.ts)
+//             own sensor, and is left out when too cold to be one (HOST_ZONE_MIN_C); and, on a
+//             computer with no battery, nvidia-smi.exe about every 30 s, run by itself rather
+//             than through PowerShell: the hottest NVIDIA GPU. A laptop's is not asked: its
+//             NVIDIA GPU sleeps while the integrated one works, and nvidia-smi would wake it,
+//             which Windows gives no plain way to tell beforehand. Other GPUs' sensors are only
+//             reached through native code (see src/win-host.ts)
 //   power     `pow` with every reading, a second apart at least: the energy the CPU has used,
 //             from which the watts between two answers; and an NVIDIA GPU's watts from the
 //             nvidia-smi run above
@@ -37,7 +38,7 @@
 // GPU figure matched Windows' own counters and nvidia-smi under load there (50% against 50%).
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
-import { NVIDIA_SMI_ARGS, NVIDIA_SMI_MAX_BYTES, parseNvidiaSmiPower, parseNvidiaSmiTemp } from './linux-system.ts'
+import { HOST_ZONE_MIN_C, NVIDIA_SMI_ARGS, NVIDIA_SMI_MAX_BYTES, parseNvidiaSmiPower, parseNvidiaSmiTemp } from './linux-system.ts'
 import { createRunBounded, type ExecFile, type ExecResult } from './mac-memory.ts'
 import { cadenceOf, diskSpaceOf, due, GPU_NAME_MAX, heldPower, heldTemp, interfaceLabel, MAX_VOLUMES, plausibleTemp, realStatfs, SYSTEM_CADENCE, systemSnapshot, tooSoonForRate, VOLUME_NAME_MAX, EnergyMeter, type EnergyCount, type Held, type HeldSystem, type StatFs } from './mac-system.ts'
 
@@ -114,10 +115,10 @@ export function parseGpuAnswer(answer: unknown): Omit<GpuReading, 'ageMs'> | nul
 }
 
 /** `temp`'s answer, `{ z }`: the hottest thermal zone, in kelvin, as a zone's figure (`cpuZone`);
- *  null when out of range. */
+ *  null when out of range, or too cold to be a CPU's (HOST_ZONE_MIN_C). */
 export function parseTempAnswer(answer: unknown): TempReading | null {
   const a = record(answer)
-  const zone = a && typeof a.z === 'number' ? plausibleTemp(a.z - 273.15) : null
+  const zone = a && typeof a.z === 'number' ? plausibleTemp(a.z - 273.15, HOST_ZONE_MIN_C) : null
   return zone === null ? null : { cpuC: zone, gpuC: null, cpuZone: true }
 }
 
@@ -458,8 +459,12 @@ export class WindowsSystemReader {
 
   private async readTemp(now: number): Promise<void> {
     this.tempTriedAt = now
-    const temp = parseTempAnswer(await this.ask('temp'))
-    if (temp) this.temp = { value: temp, at: this.mono() }
+    const answer = await this.ask('temp')
+    // No answer carries the last figure until it is too old. A zone that is not the CPU's does
+    // not: what it said before is dropped at once.
+    if (answer === null) return
+    const temp = parseTempAnswer(answer)
+    this.temp = temp ? { value: temp, at: this.mono() } : null
   }
 
   /** The CPU's watts between `pow`'s energy counts (EnergyMeter). */
