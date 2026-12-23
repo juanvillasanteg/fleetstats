@@ -1,0 +1,82 @@
+# Publishes the version that is in main. It is started by hand, in Actions > Release > Run workflow,
+# and unless "Publish" is ticked it is a rehearsal: it checks the same things and stops there.
+#
+# Orca's directory lists a new tag within the hour, and what it has listed cannot be changed. So the
+# tag is the last thing to be made, at the same time as the release, and only on a commit that every
+# system has just checked. That is why this runs here and not on somebody's computer.
+name: Release
+
+on:
+  # Only who can write to the repository can start it. A pull request never does.
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish. Without it, everything is checked and nothing is published.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# One at a time, and none is stopped halfway.
+concurrency:
+  group: release
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  version:
+    name: The version and its text
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Only main is published
+        if: inputs.publish && github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Only main can be published, and this is $GITHUB_REF_NAME"
+          exit 1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &text
+        name: The version is the next one, and the changelog has it
+        run: .github/release.sh >"$RUNNER_TEMP/text.md"
+      - name: Show what would be published
+        run: |
+          {
+            echo "# FleetStats $(jq -r .version orca-plugin.json)"
+            echo "Commit $GITHUB_SHA, with this text:"
+            echo
+            cat "$RUNNER_TEMP/text.md"
+          } >>"$GITHUB_STEP_SUMMARY"
+      - name: Get Orca
+        run: .github/orca.sh
+      - name: Orca can install this commit
+        run: orca plugin release-entry .
+
+  checks:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    name: Publish
+    if: inputs.publish
+    needs: [version, checks]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # The only job that can write, and it runs nothing that comes from outside this repository.
+    permissions:
+      contents: write
+    steps:
+      - *checkout
+      - *text
+      - name: Make the tag and the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -r .version orca-plugin.json)
+          gh release create "v$version" --target "$GITHUB_SHA" --title "FleetStats $version" --notes-file "$RUNNER_TEMP/text.md"
+          echo "Published. Its state in Orca's directory: https://orca.dev/plugins/$GITHUB_REPOSITORY" >>"$GITHUB_STEP_SUMMARY"

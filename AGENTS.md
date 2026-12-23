@@ -54,13 +54,28 @@ It does not check the panel inside Orca, a paired host, SSH, or what a virtual m
 
 ## How to publish
 
-Only when the maintainer asks:
+Only when the maintainer asks. Orca lists the newest `vX.Y.Z` tag within the hour, and a version it has listed cannot be changed, so the tag is the last thing to be made. `.github/workflows/release.yml` makes it, never a person.
 
-1. Raise `version` in `orca-plugin.json`. It is the only place that has it.
-2. Add the version to `CHANGELOG.md`, in words for the people who use it. Say so if the SSH collector has to be built and copied again.
-3. If the panel looks different, run `npm run media` for the cover and the screenshots.
-4. Build the panel and commit it all together, `dashboard/dist` included, in a pull request like any other.
-5. Once it is in `main` and the CI has passed there on every system, tag that commit of `main` as `vX.Y.Z`. Versions come only from those tags: Orca installs the newest.
+1. Choose the version (below). `git log --format=%s <last tag>..main` has the title of every change since the last one.
+2. Raise `version` in `orca-plugin.json`. It is the only place that has it.
+3. Add the version to `CHANGELOG.md`, in words for the people who use it: the titles are only a reminder. Say so if the SSH collector has to be built and copied again, or if Orca will ask to approve the update. This is also the text of the release.
+4. If the panel looks different, run `npm run media` for the cover and the screenshots.
+5. Build the panel and commit it all together, `dashboard/dist` included, in a pull request like any other.
+6. Once it is in `main`, rehearse: `gh workflow run release.yml`. It runs the CI on every system, checks the version and shows the text, and publishes nothing.
+7. Publish: `gh workflow run release.yml -f publish=true`. It checks everything again and makes the tag and the release. Within the hour, look at `https://orca.dev/plugins/juanvillasanteg/fleetstats`.
+
+**If a version is bad, publish another one.** Never move or delete a tag: Orca refuses a version whose commit has changed. Copies update by themselves only after twelve hours, so a quick fix spares most people the bad one.
+
+### Which number to raise
+
+- **The first**, with a `!` in the title: somebody loses something or has to do something. A setting or a figure goes away, or a host with an earlier version is no longer understood, which should never be needed.
+- **The second**, with `feat:`: there is something new. Also when it needs a newer Orca (`engines.orca`), or when Orca will ask to approve it.
+- **The third**, with `fix:` or `perf:`: the same as before, but right or cheaper.
+
+While the first is 0, what would raise it raises the second.
+
+- **Orca holds an update until it is approved**, on each host, when the manifest gains a capability, a command, a panel, a status bar item or a setting, or changes what a setting accepts or its default. Keep those together in one version.
+- **Hosts with different versions are normal**: each updates in its own time, and a paired one says only in its log that an update is waiting. A host says what its version knows, and the rest is left out.
 
 ## Security and privacy
 

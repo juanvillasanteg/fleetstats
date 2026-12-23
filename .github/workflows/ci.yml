@@ -13,13 +13,15 @@ on:
     branches: [main]
     paths-ignore: ['**.md']
   workflow_dispatch:
+  # Before a release, on the commit that will be tagged (release.yml).
+  workflow_call:
 
 permissions:
   contents: read
 
-# A new push stops the run of the one before.
+# A new push stops the run of the one before. A release has its own runs, so neither stops the other.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 defaults:
