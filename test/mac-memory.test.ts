@@ -314,7 +314,8 @@ describe('runBounded', () => {
     mock.timers.enable({ apis: ['setTimeout'] })
     const children: { kills: string[]; exitListeners: (() => void)[] }[] = []
     let spawned = 0
-    const run = createRunBounded((() => {
+    const run = createRunBounded(((_file: string, _args: string[], { timeout, killSignal }: { timeout: number; killSignal: string }) => {
+      assert.deepEqual([timeout, killSignal], [50, 'SIGKILL'], 'Node is told to kill it first')
       spawned += 1
       const child = { kills: [] as string[], exitListeners: [] as (() => void)[] }
       children.push(child)
@@ -344,14 +345,14 @@ describe('runBounded', () => {
 
   test('a real command that answers in time is read as usual, and one that does not is killed on time', async () => {
     if (process.platform === 'win32') return
+    // With this clock stopped only Node's own timeout can end them, as it should.
+    mock.timers.enable({ apis: ['setTimeout'] })
     // Neither is one of the programs in src/programs.ts, so they are started without src/start.ts.
     const run = createRunBounded(execFile as unknown as Parameters<typeof createRunBounded>[0])
     const ok = await run('/bin/echo', ['ok'], { timeout: 2_000, maxBuffer: 1024 })
     assert.equal(ok.error, null)
     assert.equal(ok.stdout, 'ok\n')
-    const started = Date.now()
-    const slow = await run('/bin/sleep', ['5'], { timeout: 200, maxBuffer: 1024 })
-    assert.ok(Date.now() - started < 1_500)
-    assert.equal(slow.error?.killed, true)
+    const slow = await run('/bin/sleep', ['20'], { timeout: 1, maxBuffer: 1024 })
+    assert.deepEqual([slow.error?.killed, (slow.error as { signal?: unknown } | null)?.signal], [true, 'SIGKILL'])
   })
 })

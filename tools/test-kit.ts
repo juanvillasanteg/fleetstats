@@ -3,6 +3,9 @@
 //
 //   npm run test:one -- test/cli.test.ts
 //   npm run test:one -- --test-name-pattern="a timeout" test/cli.test.ts
+//
+// DEP0205 is how the kit loads itself, which Node 26 warns about: test/programs.test.ts would take the
+// warning for a program that was refused.
 import { existsSync, realpathSync } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'

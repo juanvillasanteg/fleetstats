@@ -3,8 +3,9 @@
 // this computer's own /proc or /sys.
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { EventEmitter } from 'node:events'
+import { mock } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { assert, describe, test } from 'orca/testing'
+import { afterEach, assert, describe, test } from 'orca/testing'
 import {
   hwmonTemps,
   isCpuZone,
@@ -40,7 +41,7 @@ import {
 import type { ExecFile } from '../src/mac-memory.ts'
 import { heldTemp, SYSTEM_CADENCE, SYSTEM_MAX_AGE, WATCHED_CADENCE_MS } from '../src/mac-system.ts'
 import type { SystemReader } from '../src/sampler.ts'
-import { fixtureText, flush } from './helpers.ts'
+import { answered, fixtureText, flush } from './helpers.ts'
 
 const ROUTE_HEAD = 'Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT'
 const routeRow = (iface: string, destination = '00000000', flags = '0003', metric = 100, mask = '00000000'): string =>
@@ -410,6 +411,8 @@ function laptop(options: { platform?: string; heavyAllowed?: () => boolean } = {
 }
 
 describe('LinuxSystemReader', () => {
+  afterEach(() => mock.timers.reset())
+
   test('readings closer than half a second keep the last network rate, and measure over the whole time', async () => {
     const pc = laptop()
     await pc.reader.refresh()
@@ -715,7 +718,11 @@ describe('LinuxSystemReader', () => {
       statfs: () => null,
       platform: 'linux'
     })
-    await reader.refresh()
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const reading = reader.refresh().then(() => 'read')
+    await flush()
+    mock.timers.tick(1_000)
+    assert.equal(await answered(reading), 'read')
     assert.equal(reader.snapshot()?.temp ?? null, null)
     answer('zone 348')
     await flush()

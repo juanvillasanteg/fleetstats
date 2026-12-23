@@ -1,10 +1,11 @@
 // Every local volume: how each platform lists them and how a beacon carries them. Every value is invented.
-import { assert, describe, test } from 'orca/testing'
+import { mock } from 'node:test'
+import { afterEach, assert, beforeEach, describe, test } from 'orca/testing'
 import { decodeBeacon, encodeBeacon } from '../src/beacon.ts'
 import { LinuxSystemReader, linuxVolumePlaces, parseZfsList } from '../src/linux-system.ts'
 import { MacSystemReader, macMainVolumeName, macVolumePlaces, MAX_VOLUMES, MOUNT_PATH, parseMacMounts, readVolumes, systemSnapshot } from '../src/mac-system.ts'
 import { parseVolAnswer } from '../src/win-system.ts'
-import { flush, localSample } from './helpers.ts'
+import { answered, flush, localSample } from './helpers.ts'
 
 const statfs = (sizes: Record<string, [number, number]>) => async (path: string) => {
   const s = sizes[path]
@@ -96,6 +97,15 @@ describe('a Mac', () => {
 })
 
 describe('a disk that does not answer', () => {
+  beforeEach(() => mock.timers.enable({ apis: ['setTimeout'] }))
+  afterEach(() => mock.timers.reset())
+  /** What a reading has once the time it gives each disk, `ms`, is over; null if it goes on. */
+  async function after<T>(ms: number, reading: Promise<T>): Promise<T | null> {
+    await flush()
+    mock.timers.tick(ms)
+    return answered(reading)
+  }
+
   test('never holds the reading up, and is not asked again while it is still answering', async () => {
     const asked: string[] = []
     const stuck = async (path: string) => {
@@ -109,16 +119,10 @@ describe('a disk that does not answer', () => {
       { path: '/Volumes/Fine', name: 'Fine' }
     ]
     const pending = new Set<string>()
-    let ticks = 0
-    const timer = setInterval(() => (ticks += 1), 1)
-    const started = performance.now()
-    const first = await readVolumes(places, stuck, pending, 40)
-    const took = performance.now() - started
-    clearInterval(timer)
-    assert.deepEqual(first.map((v) => v.name), ['Macintosh HD', 'Fine'])
-    assert.ok(took < 1_000, `answered in ${took.toFixed(0)} ms`)
-    assert.ok(ticks > 0, 'timers ran while it waited: the worker was not held')
-    assert.deepEqual((await readVolumes(places, stuck, pending, 40)).map((v) => v.name), ['Macintosh HD', 'Fine'])
+    const reading = readVolumes(places, stuck, pending, 40)
+    assert.equal(await after(39, reading), null, 'it waits, and the worker goes on meanwhile')
+    assert.deepEqual((await after(1, reading))?.map((v) => v.name), ['Macintosh HD', 'Fine'])
+    assert.deepEqual((await answered(readVolumes(places, stuck, pending, 40)))?.map((v) => v.name), ['Macintosh HD', 'Fine'])
     assert.equal(asked.filter((p) => p === '/Volumes/Stuck').length, 1, 'asked once')
   })
 
@@ -134,9 +138,9 @@ describe('a disk that does not answer', () => {
     }
     const places = ['/', '/a', '/b', '/c', '/d'].map((path) => ({ path, name: path }))
     const pending = new Set<string>()
-    assert.deepEqual(await readVolumes(places, stuck, pending, 20), [])
+    assert.deepEqual(await after(20, readVolumes(places, stuck, pending, 20)), [])
     assert.equal(most, 2)
-    assert.deepEqual(await readVolumes(places, stuck, pending, 20), [])
+    assert.deepEqual(await answered(readVolumes(places, stuck, pending, 20)), [])
     assert.deepEqual(asked, ['/', '/a'], 'nothing more is asked while two are stuck')
   })
 
@@ -170,7 +174,7 @@ describe('a disk that does not answer', () => {
       // After the first reading, /c answers at once; /a and /b stay slow.
       if (n === 1) slowPaths.delete('/c')
       round = []
-      await readVolumes(places, noted, pending, 10, 2, slow)
+      assert.ok(await after(10, readVolumes(places, noted, pending, 10, 2, slow)))
       asked.push(round)
       // The slow reads finish before the next reading.
       await answer()
@@ -185,7 +189,7 @@ describe('a disk that does not answer', () => {
     const slow = new Set<string>()
     const seen: string[][] = []
     for (let round = 0; round < 3; round += 1) {
-      seen.push((await readVolumes(places, statfs, pending, 10, 2, slow)).map((v) => v.name))
+      seen.push((await after(10, readVolumes(places, statfs, pending, 10, 2, slow)))!.map((v) => v.name))
       // The slow reads finish before the next reading.
       await answer()
     }

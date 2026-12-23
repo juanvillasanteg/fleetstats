@@ -208,9 +208,11 @@ describe('cliProcessEnv', () => {
 describe('createProcessRunner (spawns the Node running these tests)', () => {
   const node = process.execPath
   let child: ChildProcess | undefined
+  /** The runner's own clock, for how long a call took. */
+  let now = 1_800_000_000_000
   // Node is not one of the programs in src/programs.ts, so it is started without src/start.ts.
   const start: Spawner = (file, args, options) => (child = spawn(file, args, options))
-  const runnerOf = (options: Parameters<typeof createProcessRunner>[1] = {}) => createProcessRunner(() => node, { spawn: start, ...options })
+  const runnerOf = (options: Parameters<typeof createProcessRunner>[1] = {}) => createProcessRunner(() => node, { spawn: start, now: () => now, ...options })
   afterEach(() => {
     mock.timers.reset()
     // Only a test that fails leaves it running.
@@ -254,9 +256,12 @@ describe('createProcessRunner (spawns the Node running these tests)', () => {
     return true
   }
 
-  test('captures stdout and the exit code', async () => {
+  test('captures stdout, the exit code and how long it took', async () => {
     const { run } = runnerOf()
-    const r = await run(['-e', 'process.stdout.write(JSON.stringify({ok:true,result:1})); process.exitCode = 3'])
+    const call = run(['-e', 'process.stdout.write(JSON.stringify({ok:true,result:1})); process.exitCode = 3'])
+    now += 1_250
+    const r = await call
+    assert.equal(r.durationMs, 1_250)
     assert.equal(r.code, 3)
     assert.equal(r.stdout, '{"ok":true,"result":1}')
     assert.equal(r.timedOut, false)
@@ -295,8 +300,11 @@ describe('createProcessRunner (spawns the Node running these tests)', () => {
     const { run } = runnerOf()
     const call = run(['-e', LAUNCHER], { timeoutMs: 700 })
     const grandchild = await ready()
+    now += 710
     mock.timers.tick(700)
-    assert.equal((await answered(call))?.timedOut, true)
+    const r = await answered(call)
+    assert.equal(r?.timedOut, true)
+    assert.deepEqual([r.durationMs, r.stdout], [710, `ready ${grandchild}\n`], 'how long it took, and what it had said')
     assert.ok(await gone(grandchild), 'the grandchild was killed too')
   })
 
@@ -318,8 +326,11 @@ describe('createProcessRunner (spawns the Node running these tests)', () => {
     const { run, stop, running } = runnerOf()
     const call = run(['-e', LAUNCHER], { timeoutMs: 30_000 })
     const grandchild = await ready()
+    now += 420
     stop()
-    assert.ok(await answered(call), 'settled right after stop()')
+    const r = await answered(call)
+    assert.ok(r, 'settled right after stop()')
+    assert.deepEqual([r.durationMs, r.stdout], [420, `ready ${grandchild}\n`], 'how long it took, and what it had said')
     assert.equal(running(), 0)
     assert.ok(await gone(grandchild), 'the grandchild was killed too')
   })
