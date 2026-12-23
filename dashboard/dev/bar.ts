@@ -7,6 +7,7 @@ import { after, before, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import type { Browser, FrameLocator, Page } from 'playwright-core'
 import { createServer, type ViteDevServer } from 'vite'
+import { en } from '../src/text/en.ts'
 import { launch } from './browser.ts'
 
 const configFile = fileURLToPath(new URL('../vite.config.ts', import.meta.url))
@@ -38,7 +39,7 @@ describe('the development page', () => {
   test('an address with only the hosts and the theme shows them, at the usual width', () =>
     on('?scene=macs&theme=light', async ({ page, panel }) => {
       await panel.locator('.host').nth(2).waitFor()
-      assert.deepEqual(await chosen(page), ['Three Macs', 'Overview', 'None'])
+      assert.deepEqual(await chosen(page), ['Three Macs', 'Overview', 'None', 'Works'])
       assert.deepEqual(await inFrame(page, () => [innerWidth, document.documentElement.className]), [406, 'light'])
     }))
 
@@ -46,34 +47,56 @@ describe('the development page', () => {
     on('?scene=three', async ({ page, panel, query }) => {
       await panel.locator('.host').first().waitFor()
       await inFrame(page, () => void Object.assign(window, { same: true }))
-      for (const name of ['Light', '300 px', 'Lines', 'Heatmap']) await page.getByRole('button', { name }).click()
+      for (const name of ['Light', '300 px wide', '700 px high', 'Lines', 'Heatmap']) await page.getByRole('button', { name }).click()
       await page.getByLabel('Page').selectOption('render-box')
       await panel.locator('[data-layer="page"]').waitFor()
       await page.getByLabel('Component').selectOption('GPU')
       await panel.locator('[data-layer="part"] h1', { hasText: 'GPU' }).waitFor()
-      const all = { scene: 'three', theme: 'light', width: '300', page: 'linux-amd', part: 'gpu', style: 'lines', colors: 'heat' }
+      const all = { scene: 'three', theme: 'light', width: '300', height: '700', page: 'linux-amd', part: 'gpu', style: 'lines', colors: 'heat' }
       await page.waitForURL((url) => url.searchParams.has('part'))
       assert.deepEqual(query(), all)
-      assert.deepEqual(await inFrame(page, () => [innerWidth, document.documentElement.className.includes('light'), 'same' in window]), [300, true, true])
+      assert.deepEqual(await inFrame(page, () => [innerWidth, innerHeight, document.documentElement.className.includes('light'), 'same' in window]), [300, 700, true, true])
 
       await page.reload()
       await panel.locator('[data-layer="part"] h1', { hasText: 'GPU' }).waitFor()
       assert.deepEqual(query(), all)
-      assert.deepEqual(await chosen(page), ['Laptop, WSL, workstation', 'render-box', 'GPU'])
+      assert.deepEqual(await chosen(page), ['Laptop, WSL, workstation', 'render-box', 'GPU', 'Works'])
 
       // Another host with the same component keeps it open, and other hosts start from the overview.
       await page.getByLabel('Page').selectOption('Windows')
       await panel.locator('[data-layer="part"] p', { hasText: 'Windows' }).waitFor()
       await page.getByLabel('Hosts').selectOption('One Mac')
       await panel.locator('[data-id="local"]').waitFor()
-      assert.deepEqual(query(), { scene: 'one', theme: 'light', width: '300', style: 'lines', colors: 'heat' })
+      assert.deepEqual(query(), { scene: 'one', theme: 'light', width: '300', height: '700', style: 'lines', colors: 'heat' })
+    }))
+
+  test('with a reader that fails or never answers there is no host to open, and what was open comes back', () =>
+    on('?scene=three&page=wsl', async ({ page, panel, query }) => {
+      await panel.locator('[data-layer="page"]').waitFor()
+      await page.getByLabel('Reader').selectOption('Fails with an error')
+      await panel.getByText('unavailable').waitFor()
+      assert.deepEqual([query().broken, await page.getByLabel('Page').isDisabled()], ['error', true])
+      await page.getByLabel('Reader').selectOption('Never answers')
+      await panel.getByText(en['fleet.connecting'], { exact: true }).waitFor()
+      assert.equal(query().broken, 'silent')
+      await page.getByLabel('Reader').selectOption('Works')
+      await panel.locator('[data-layer="page"]').waitFor()
+      assert.deepEqual(query(), { scene: 'three', page: 'wsl' })
+    }))
+
+  test('the bar takes two rows at 1000 px', () =>
+    on('?scene=three&page=linux-amd&part=temperature', async ({ page, panel }) => {
+      await page.setViewportSize({ width: 1_000, height: 700 })
+      await panel.locator('[data-layer="part"]').waitFor()
+      const tops = await page.locator('header > *').evaluateAll((all) => all.map((one) => Math.round(one.getBoundingClientRect().top + one.getBoundingClientRect().height / 2)))
+      assert.equal(new Set(tops).size, 2, tops.join())
     }))
 
   test('what is opened in the panel is said in the bar and in the address', () =>
     on('?scene=three', async ({ page, panel, query }) => {
       await panel.locator('[data-id="linux-amd"] .who').click()
       await page.waitForURL((url) => url.searchParams.get('page') === 'linux-amd')
-      assert.deepEqual(await chosen(page), ['Laptop, WSL, workstation', 'render-box', 'None'])
+      assert.deepEqual(await chosen(page), ['Laptop, WSL, workstation', 'render-box', 'None', 'Works'])
       await panel.locator('[data-layer="page"]').getByRole('button', { name: '5 min', exact: true }).click()
       await page.waitForURL((url) => url.searchParams.get('minutes') === '5')
       await page.keyboard.press('Escape')
