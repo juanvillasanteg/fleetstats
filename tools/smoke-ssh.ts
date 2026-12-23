@@ -103,7 +103,9 @@ try {
   check(beacon.platform === process.platform && beacon.arch === os.arch() && beacon.release === os.release(), 'the system is this one')
   check(beacon.cores === os.cpus().length && beacon.perCore?.length === os.cpus().length, `cores: ${beacon.cores}, each with its figure`)
   check(near(beacon.cpu, busy * 100, 0.5, 15), `processor: ${beacon.cpu}% against ${(busy * 100).toFixed(1)}%`)
-  check(beacon.cpuModel === (os.cpus()[0]?.model.trim() ?? ''), `processor: its name (${beacon.cpuModel})`)
+  // Node does not know every ARM processor by its name, and says so.
+  const model = os.cpus()[0]?.model.trim() ?? ''
+  check(beacon.cpuModel === model || model === 'unknown', `processor: its name (${beacon.cpuModel}; Node says ${model})`)
   check(near(beacon.uptimeSec, os.uptime(), 0, 5), `up for ${beacon.uptimeSec} s`)
   check(near(beacon.memTotal, os.totalmem(), 0.001), 'memory: how much there is')
   if (mac) check((beacon.macMemory?.used ?? 0) > 0 && beacon.macMemory!.pressure !== null, 'memory: in use, and its pressure')
