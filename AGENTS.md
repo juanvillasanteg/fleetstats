@@ -31,6 +31,7 @@ These are settled. Do not reopen them while working on something else.
 - Each topic is a GitHub issue. It gets a branch from `main` and a pull request back into it, which the maintainer merges. `main` is the only branch that stays. Something else you find broken is another issue.
 - A pull request is short: what changes, why, how it was tested, and `Closes #N`.
 - **Each pull request becomes one commit in `main`, with its title as the message.** The title starts with the kind of change, `feat:`, `fix:`, `perf:`, `refactor:`, `docs:`, `test:`, `build:`, `ci:` or `chore:`, with a `!` before the colon if it breaks something. Then comes a plain sentence: "fix: Leave out a thermal zone that never changes".
+- A branch is called `<kind>/<issue>-<what it is about>`, with the same kinds as the titles: `fix/33-refresh-rate-on-open`. Without an issue, it has no number.
 - **Never commit, push or publish anything unless the maintainer asks for it.** That includes tags, releases and catalogs.
 - The commits of a branch only have to be understood: one to three lines in plain language, with what changed and, if it is not obvious, why. No lists and no AI signatures, there or in the title.
 - Text and comments are in plain English. Comments say why, not what.
