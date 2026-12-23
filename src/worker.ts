@@ -99,7 +99,7 @@ export function realDeps(): MonitorDeps {
   const ownFile = workerFile()
   return {
     now: steadyClock(),
-    ssh: loadSshReaders(),
+    ssh: loadSshReaders(pluginVersion()),
     setInterval: (fn, ms) => unref(setInterval(fn, ms)),
     clearInterval: (handle) => clearInterval(handle as ReturnType<typeof setInterval>),
     setTimeout: (fn, ms) => unref(setTimeout(fn, ms)),

@@ -763,7 +763,8 @@ export function due(triedAt: number, now: number, interval: number): boolean {
 export class MacSystemReader {
   private readonly exec: ExecFile
   private readonly mono: () => number
-  private readonly statfs: StatFs
+  /** At once for this Mac's own; a promise for a host's over SSH. */
+  private readonly statfs: StatFs | StatFsAsync
   private readonly platform: string
   /** False while optional work should wait (macOS memory pressure critical): the I/O Kit and SMC
    *  reads are skipped then, and what they last read is carried until it is too old. */
@@ -803,7 +804,7 @@ export class MacSystemReader {
     options: {
       exec?: ExecFile
       mono?: () => number
-      statfs?: StatFs
+      statfs?: StatFs | StatFsAsync
       statfsAsync?: StatFsAsync
       platform?: string
       heavyAllowed?: () => boolean
@@ -852,7 +853,7 @@ export class MacSystemReader {
     const tempEvery = this.tempFailures >= TEMP_TRIES ? TEMP_RETRY_MS : SYSTEM_CADENCE.tempMs
     if (heavy && this.smcKeys && due(this.tempTriedAt, now, tempEvery)) jobs.push(this.readTemp(now, this.smcKeys))
     if (due(this.batteryTriedAt, now, SYSTEM_CADENCE.batteryMs)) jobs.push(this.readBattery(now))
-    if (due(this.spaceTriedAt, now, SYSTEM_CADENCE.spaceMs)) this.readSpace(now)
+    if (due(this.spaceTriedAt, now, SYSTEM_CADENCE.spaceMs)) jobs.push(this.readSpace(now))
     if (due(this.volumesTriedAt, now, SYSTEM_CADENCE.spaceMs)) jobs.push(this.readVolumes(now))
     await Promise.all(jobs)
   }
@@ -981,10 +982,10 @@ export class MacSystemReader {
     if (battery) this.battery = { value: battery, at: this.mono() }
   }
 
-  private readSpace(now: number): void {
+  private async readSpace(now: number): Promise<void> {
     this.spaceTriedAt = now
     for (const path of SPACE_PATHS) {
-      const space = diskSpaceOf(this.statfs(path))
+      const space = diskSpaceOf(await this.statfs(path))
       if (space) {
         this.space = { value: space, at: now }
         return

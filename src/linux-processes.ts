@@ -331,6 +331,8 @@ export type LinuxProcessSamplerDeps = {
   readFile?: ReadFile
   /** For /proc/self/auxv, which is not text. */
   readBytes?: (path: string) => Promise<Uint8Array | null>
+  /** The page size, where it is not read from /proc/self/auxv. */
+  readPageBytes?: () => Promise<number | null>
   readDir?: ReadDir
   /** The uid that owns `path`, or null when it cannot be read (the process has gone). */
   statUid?: (path: string) => Promise<number | null>
@@ -380,7 +382,7 @@ type FoundProcess = { stat: ProcStat; uid: number | null; exe: string | null }
  */
 export class LinuxProcessSampler {
   private readonly readFile: ReadFile
-  private readonly readBytes: (path: string) => Promise<Uint8Array | null>
+  private readonly readPageBytes: () => Promise<number | null>
   private readonly readDir: ReadDir
   private readonly statUid: (path: string) => Promise<number | null>
   private readonly readLink: (path: string) => Promise<string | null>
@@ -400,7 +402,8 @@ export class LinuxProcessSampler {
 
   constructor(deps: LinuxProcessSamplerDeps = {}) {
     this.readFile = deps.readFile ?? ((path) => readTextBounded(path))
-    this.readBytes = deps.readBytes ?? ((path) => readBytesBounded(path, AUXV_MAX_BYTES))
+    const readBytes = deps.readBytes ?? ((path) => readBytesBounded(path, AUXV_MAX_BYTES))
+    this.readPageBytes = deps.readPageBytes ?? (async () => parseAuxvPageSize(await readBytes(AUXV_PATH)))
     this.readDir = deps.readDir ?? listDir
     this.statUid = deps.statUid ?? realStatUid
     this.readLink = deps.readLink ?? realReadLink
@@ -567,7 +570,7 @@ export class LinuxProcessSampler {
   private async pageBytesNow(): Promise<number> {
     if (this.pageBytes === null) {
       try {
-        this.pageBytes = parseAuxvPageSize(await this.readBytes(AUXV_PATH))
+        this.pageBytes = await this.readPageBytes()
       } catch {
         this.pageBytes = null
       }

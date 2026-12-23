@@ -526,7 +526,7 @@ export type HwmonChip = { name: string; inputs: { label: string | null; milli: s
 const SOC_CPU_ZONE = /^(?:cpu\d{0,2}|soc|bigcore\d|littlecore)[-_]thermal$/
 const SOC_GPU_ZONE = /^gpu\d?[-_]thermal$/
 /** Chips whose temperatures are the CPU's: Intel's package and cores, AMD's die, a SoC's. */
-const CPU_CHIPS = new Set(['coretemp', 'k10temp', 'zenpower'])
+export const CPU_CHIPS = new Set(['coretemp', 'k10temp', 'zenpower'])
 /** Chips whose temperatures are a GPU's. NVIDIA's own driver has none: `nvidia-smi` gives it. */
 export const GPU_CHIPS = new Set(['amdgpu', 'radeon', 'nouveau', 'i915', 'xe'])
 const isCpuChip = (name: string) => CPU_CHIPS.has(name) || SOC_CPU_ZONE.test(name)
@@ -839,11 +839,13 @@ export type LinuxSystemOptions = {
   /** A WSL machine's Windows host, asked for the CPU's temperature and energy count. */
   hostTemp?: HostTemp
   mono?: () => number
-  statfs?: StatFs
+  statfs?: StatFs | StatFsAsync
   /** For the list of disks: statfs off the worker's thread. */
   statfsAsync?: StatFsAsync
   platform?: string
   heavyAllowed?: () => boolean
+  /** GPU_QUICK_MS, or more where the answer comes from another computer. */
+  gpuQuickMs?: number
 }
 
 /**
@@ -858,12 +860,14 @@ export class LinuxSystemReader {
   private readonly exec: ExecFile
   private readonly askHostTemp: HostTemp
   private readonly mono: () => number
-  private readonly statfs: StatFs
+  /** At once for this computer's own; a promise for a host's over SSH. */
+  private readonly statfs: StatFs | StatFsAsync
   private readonly platform: string
   /** False while optional work should wait: the GPU read (the only one that may start a child
    *  process) and the temperatures are skipped then, and what they last read is carried until it
    *  is too old. */
   private readonly heavyAllowed: () => boolean
+  private readonly gpuQuickMs: number
   private iface: { name: string; at: number } | null = null
   private netCounters: { iface: string; rx: number; tx: number; at: number } | null = null
   private net: Held<NetReading> | null = null
@@ -873,7 +877,7 @@ export class LinuxSystemReader {
   private gpu: HeldSystem['gpu'] = null
   private swap?: MemoryPair
   private gpuTriedAt = Number.NEGATIVE_INFINITY
-  /** Whether the last GPU read took no longer than GPU_QUICK_MS. */
+  /** Whether the last GPU read took no longer than `gpuQuickMs`. */
   private gpuQuick = true
   /** The hwmon chips' and thermal zones' figures, from the temperature part. */
   private sensorTemp: Held<TempReading> | null = null
@@ -921,6 +925,7 @@ export class LinuxSystemReader {
     this.statfsVolume = options.statfsAsync ?? (sync ? async (path) => sync(path) : realStatfsAsync)
     this.platform = options.platform ?? process.platform
     this.heavyAllowed = options.heavyAllowed ?? (() => true)
+    this.gpuQuickMs = options.gpuQuickMs ?? GPU_QUICK_MS
   }
 
   /** Reads what is due. A refresh still running is joined, not started again, until
@@ -976,8 +981,10 @@ export class LinuxSystemReader {
     // the temperature part is about to ask for both at once.
     else if (due(this.hostAskedAt, now, SYSTEM_CADENCE.powerMs) && this.heavy()) jobs.push(this.askHost())
     if (due(this.batteryTriedAt, now, SYSTEM_CADENCE.batteryMs)) jobs.push(this.part('battery', () => this.readBattery(now)))
-    if (due(this.spaceTriedAt, now, SYSTEM_CADENCE.spaceMs)) this.readSpace(now)
-    if (due(this.volumesTriedAt, now, SYSTEM_CADENCE.spaceMs)) jobs.push(this.part('volumes', () => this.readVolumes(now)))
+    const space = due(this.spaceTriedAt, now, SYSTEM_CADENCE.spaceMs) ? this.readSpace(now) : null
+    jobs.push(space)
+    // After the space: the disk it was read at is the main one of the list.
+    if (due(this.volumesTriedAt, now, SYSTEM_CADENCE.spaceMs)) jobs.push(this.part('volumes', () => (space ? space.then(() => this.readVolumes(now)) : this.readVolumes(now))))
     await Promise.all(jobs)
   }
 
@@ -1120,7 +1127,7 @@ export class LinuxSystemReader {
     const watts = parseNvidiaSmiPower(smi)
     if (watts !== null) this.nvidiaPower = { value: watts, at: this.mono() }
     const took = this.mono() - started
-    this.gpuQuick = took >= 0 && took <= GPU_QUICK_MS
+    this.gpuQuick = took >= 0 && took <= this.gpuQuickMs
   }
 
   /** The CPU's and the GPU's temperature from the hwmon chips (hwmonTemps), else the CPU's
@@ -1271,14 +1278,14 @@ export class LinuxSystemReader {
     return supply
   }
 
-  private readSpace(now: number): void {
+  private async readSpace(now: number): Promise<void> {
     this.spaceTriedAt = now
     let first: { total: number; used: number } | null = null
     let firstPath: string | null = null
     for (const path of LINUX_SPACE_PATHS) {
       let space: { total: number; used: number } | null = null
       try {
-        space = diskSpaceOf(this.statfs(path))
+        space = diskSpaceOf(await this.statfs(path))
       } catch {
         space = null
       }

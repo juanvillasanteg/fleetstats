@@ -10,7 +10,7 @@
 //
 // How it is kept true
 //   - src/start.ts is the only file that can start a program, and it refuses one that is not here
-//     or is asked something else.
+//     or is asked something else. A host over SSH is asked for one only after the same check.
 //   - test/programs.test.ts fails when the code starts a program that is not here, when one here
 //     is no longer used, when a script uses something its `uses` does not say, and when the code
 //     that is published could make a network request.
@@ -56,13 +56,17 @@ export const PROGRAMS: readonly Program[] = [
         '-o', 'BatchMode=yes',
         '-o', 'StrictHostKeyChecking=yes',
         '-o', 'ConnectTimeout=6',
+        '-o', 'ServerAliveInterval=15',
         '-o', 'ClearAllForwardings=yes',
         '-o', 'ForwardAgent=no',
+        '-o', 'ForwardX11=no',
+        '-o', 'ControlMaster=no',
+        '-o', 'RemoteCommand=none',
         '<host>',
-        'exec node "$HOME/.local/share/fleetstats/collector.mjs"'
+        `exec /bin/sh -c 'read -r s; eval "$s"'`
       ]
     ],
-    why: 'Only for the Linux hosts you have put in ssh-hosts.json. The last line is what runs on the host: the collector you copied there, with the Node of that host. The collector runs the programs of Linux and WSL below, and no other.'
+    why: 'Only for the hosts you have put in ssh-hosts.json. The last line is what runs on the host: its own shell, with the script it is sent. OVER_SSH, below, says what is in that script.'
   },
 
   // --- Windows -------------------------------------------------------------------------------
@@ -98,7 +102,7 @@ export const PROGRAMS: readonly Program[] = [
     why: "Ends Orca's command when it takes too long to answer: the one FleetStats itself started and what that one started, never another process."
   },
 
-  // --- Linux, and what the collector runs on a host over SSH ---------------------------------
+  // --- Linux ---------------------------------------------------------------------------------
   {
     on: 'Linux',
     files: ['/usr/bin/nvidia-smi'],
@@ -137,9 +141,10 @@ export const PROGRAMS: readonly Program[] = [
     files: ['/usr/sbin/sysctl'],
     asks: [
       ['-n', 'hw.memsize', 'vm.swapusage', 'kern.memorystatus_vm_pressure_level', 'kern.memorystatus_level'],
-      ['-n', 'hw.perflevel0.logicalcpu', 'hw.perflevel1.logicalcpu']
+      ['-n', 'hw.perflevel0.logicalcpu', 'hw.perflevel1.logicalcpu'],
+      ['-n', 'hw.logicalcpu', 'hw.memsize', 'kern.boottime', 'machdep.cpu.brand_string']
     ],
-    why: 'How much memory there is, its pressure and its swap; and how many cores are for performance and how many for efficiency.'
+    why: 'How much memory there is, its pressure and its swap; how many cores are for performance and how many for efficiency; and, of a host over SSH, its processor and when it started.'
   },
   {
     on: 'Mac',
@@ -195,5 +200,28 @@ export const PROGRAMS: readonly Program[] = [
       'IOServiceMatching', 'IOServiceGetMatchingService', 'IOServiceOpen', 'IOServiceClose', 'IOObjectRelease', 'IOConnectCallStructMethod'
     ],
     why: "The temperature of the processor and the GPU, from the Mac's own sensors. It only reads them."
+  }
+]
+
+/** What the script for a host over SSH can run there (src/ssh-scripts.ts). None of it is copied to
+ *  the host or changes anything on it. */
+export type HostScript = {
+  on: 'Linux' | 'Mac'
+  /** The commands in the script, from the system's own folders. Those of the shell itself, such as
+   *  `read` and `printf`, start nothing and are not here. */
+  uses: readonly string[]
+  why: string
+}
+
+export const OVER_SSH: readonly HostScript[] = [
+  {
+    on: 'Linux',
+    uses: ['/bin/sh', '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe', 'awk', 'cat', 'df', 'grep', 'ls', 'sleep', 'uname'],
+    why: "The same figures as on this computer when it runs Linux, from the same files: `cat`, `grep` and `awk` read them, `ls` says whose a process is and the name of what it runs, `df` how full a disk is, and `sleep` counts the time after which the script ends by itself. PowerShell only in WSL. It can also be asked for the programs of Linux and WSL above, and for no other."
+  },
+  {
+    on: 'Mac',
+    uses: ['/bin/sh', '/usr/bin/osascript', '/usr/bin/top', 'df', 'sleep', 'uname'],
+    why: "It is asked for the programs of Mac above, and for no other. `osascript` is kept running with the script in src/ssh-scripts.ts, which also says how busy each core is; `top` too, for the memory of each process."
   }
 ]

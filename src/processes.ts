@@ -27,6 +27,7 @@ import { spawn } from './start.ts'
 
 export const PS_PATH = '/bin/ps'
 export const TOP_PATH = '/usr/bin/top'
+export const TOP_ARGS = (seconds: string) => ['-l', '0', '-s', seconds, '-stats', 'pid,mem,power'] as const
 export const PS_ARGS = ['-axww', '-o', 'pid=,ppid=,uid=,user=,time=,lstart=,ucomm='] as const
 /** UTF-8 so names outside ASCII come through whole; UTC so start times never move when the
  *  machine's time zone changes (lstart is then UTC). */
@@ -278,7 +279,7 @@ export class TopStream {
     const seconds = String(this.intervalMs / 1000)
     let child: TopChild
     try {
-      child = this.spawnTop(TOP_PATH, ['-l', '0', '-s', seconds, '-stats', 'pid,mem,power'])
+      child = this.spawnTop(TOP_PATH, TOP_ARGS(seconds))
     } catch {
       this.scheduleRestart()
       return
@@ -469,6 +470,8 @@ export type ProcessSamplerDeps = {
   wall?: () => number
   platform?: string
   cores?: () => number
+  /** FIRST_SAMPLE_WAIT_MS, or less where the rest of a reading would wait too. */
+  firstSampleWaitMs?: number
 }
 
 /**
@@ -484,6 +487,7 @@ export class ProcessSampler {
   private readonly wall: () => number
   private readonly platform: string
   private readonly cores: () => number
+  private readonly firstSampleWaitMs: number
   readonly slow: TopStream
   readonly fast: TopStream
   private fastTimer: unknown = null
@@ -499,6 +503,7 @@ export class ProcessSampler {
     this.wall = deps.wall ?? Date.now
     this.platform = deps.platform ?? process.platform
     this.cores = deps.cores ?? (() => 0)
+    this.firstSampleWaitMs = deps.firstSampleWaitMs ?? FIRST_SAMPLE_WAIT_MS
     const streamDeps = { spawnTop: deps.spawnTop, timers: this.timers, mono: this.mono, wall: this.wall }
     this.slow = new TopStream(SLOW_TOP_SECONDS, streamDeps)
     this.fast = new TopStream(FAST_TOP_SECONDS, streamDeps)
@@ -521,7 +526,7 @@ export class ProcessSampler {
   async localTable(): Promise<ProcessTable | null> {
     if (!this.supported) return null
     this.keepFastRunning()
-    if (!this.fast.latest() && !this.slow.latest()) await this.fast.nextSample(FIRST_SAMPLE_WAIT_MS)
+    if (!this.fast.latest() && !this.slow.latest()) await this.fast.nextSample(this.firstSampleWaitMs)
     return this.tableNow()
   }
 
