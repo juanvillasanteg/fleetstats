@@ -1,12 +1,12 @@
 // The Mac memory reader (src/mac-memory.ts): vm_stat and sysctl parsing, Activity Monitor's
 // formula, swap rates, and the reader with a fake exec, so no command runs. Every value is invented.
+import { execFile } from 'node:child_process'
 import { assert, describe, test } from 'orca/testing'
 import {
   createRunBounded,
   MacMemoryReader,
   MAX_LINGERING,
   macMemoryOf,
-  runBounded,
   parseSysctl,
   parseVmStat,
   SUSTAINED_SWAP,
@@ -340,11 +340,13 @@ describe('runBounded', () => {
 
   test('a real command that answers in time is read as usual, and one that does not is killed on time', async () => {
     if (process.platform === 'win32') return
-    const ok = await runBounded('/bin/echo', ['ok'], { timeout: 2_000, maxBuffer: 1024 })
+    // Neither is one of the programs in src/programs.ts, so they are started without src/start.ts.
+    const run = createRunBounded(execFile as unknown as Parameters<typeof createRunBounded>[0])
+    const ok = await run('/bin/echo', ['ok'], { timeout: 2_000, maxBuffer: 1024 })
     assert.equal(ok.error, null)
     assert.equal(ok.stdout, 'ok\n')
     const started = Date.now()
-    const slow = await runBounded('/bin/sleep', ['5'], { timeout: 200, maxBuffer: 1024 })
+    const slow = await run('/bin/sleep', ['5'], { timeout: 200, maxBuffer: 1024 })
     assert.ok(Date.now() - started < 1_500)
     assert.equal(slow.error?.killed, true)
   })

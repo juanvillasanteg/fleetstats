@@ -1,0 +1,320 @@
+// The list of programs (src/programs.ts) against what the code does: every program the worker and
+// the SSH collector start is on it, asked what it says there; every one on it is still used; the
+// scripts use only what it says; and nothing that is published can make a network request.
+//
+// The readers of all three systems run here for real, down to where a program would start
+// (src/start.ts), and nothing is started: Node's own functions are replaced by ones that take note.
+import childProcess from 'node:child_process'
+import { EventEmitter } from 'node:events'
+import { readdirSync, readFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
+import path from 'node:path'
+import { PassThrough } from 'node:stream'
+import { fileURLToPath } from 'node:url'
+import { assert, describe, test } from 'orca/testing'
+import ts from 'typescript'
+import { createProcessRunner, killTree } from '../src/cli.ts'
+import { readCoreGroups } from '../src/core-groups.ts'
+import { LinuxSystemReader, NVIDIA_VERSION_PATH, PROC_MOUNTINFO_PATH, PROC_OSRELEASE_PATH } from '../src/linux-system.ts'
+import { MacMemoryReader } from '../src/mac-memory.ts'
+import { MacSystemReader } from '../src/mac-system.ts'
+import { openOwnPanel } from '../src/open-panel.ts'
+import { FleetPoller } from '../src/poller.ts'
+import { ProcessSampler, PS_ARGS, PS_PATH } from '../src/processes.ts'
+import { PROGRAMS, type Program } from '../src/programs.ts'
+import { readSettings } from '../src/settings.ts'
+import { sshReaders } from '../src/ssh.ts'
+import { allows, isListed, spawn } from '../src/start.ts'
+import { PowerShellHost } from '../src/win-host.ts'
+import { WindowsOwners } from '../src/win-owners.ts'
+import { WindowsSystemReader } from '../src/win-system.ts'
+import { diagnosticsFor, envelope, FakeTime, localSample, okResult } from './helpers.ts'
+
+type Start = { file: string; args: readonly string[] }
+
+/** A program that says nothing and ends at once. */
+function silent(): childProcess.ChildProcess {
+  const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), exitCode: 0, signalCode: null, kill: () => true })
+  setImmediate(() => {
+    child.emit('exit', 0, null)
+    child.emit('close', 0, null)
+  })
+  return child as unknown as childProcess.ChildProcess
+}
+
+/** Every program that `use` starts, and what src/start.ts had to refuse. One at a time: it replaces
+ *  functions the whole process shares. */
+async function startedBy(use: () => Promise<unknown>): Promise<{ started: Start[]; refused: string[] }> {
+  const started: Start[] = []
+  const refused: string[] = []
+  const real = { spawn: childProcess.spawn, execFile: childProcess.execFile, error: console.error }
+  Object.assign(childProcess, {
+    spawn: (file: string, args: readonly string[]) => {
+      started.push({ file, args })
+      return silent()
+    },
+    execFile: (file: string, args: readonly string[], _options: unknown, done: (error: Error | null, stdout: string) => void) => {
+      started.push({ file, args })
+      // Not there, so that the next place it could be in is tried; but a Mac needs an interface.
+      setImmediate(() => (file.endsWith('/route') ? done(null, '  interface: en0\n') : done(Object.assign(new Error('not here'), { code: 'ENOENT' }), '')))
+      return silent()
+    }
+  })
+  syncBuiltinESMExports()
+  console.error = (text: unknown) => void refused.push(String(text))
+  try {
+    await use()
+  } finally {
+    Object.assign(childProcess, { spawn: real.spawn, execFile: real.execFile })
+    syncBuiltinESMExports()
+    console.error = real.error
+  }
+  return { started, refused }
+}
+
+const nothing = { statfs: () => null, statfsAsync: async () => null }
+
+async function mac(): Promise<void> {
+  const processes = new ProcessSampler({ platform: 'darwin', cores: () => 10 })
+  processes.setPublishing(true)
+  await Promise.all([
+    new MacMemoryReader({ platform: 'darwin' }).read(),
+    new MacSystemReader({ ...nothing, platform: 'darwin', cpuModel: 'Apple M2', volumeName: () => null }).refresh(),
+    readCoreGroups('darwin', 10),
+    processes.publishTable()
+  ])
+  processes.stop()
+}
+
+/** A Linux computer with these `files`, and `wslLib` where WSL keeps its own. */
+function linux(files: Record<string, string>, wslLib: string[] | null = null): Promise<void> {
+  const readDir = async (dir: string) => (dir === '/usr/lib/wsl/lib' ? wslLib : null)
+  return new LinuxSystemReader({ ...nothing, platform: 'linux', readFile: async (file) => files[file] ?? null, readDir }).refresh()
+}
+
+async function windows(): Promise<void> {
+  const env = { SystemRoot: 'D:\\Windows', ProgramFiles: 'D:\\Program Files' }
+  const powershell = new PowerShellHost({ platform: 'win32', env })
+  // nvidia-smi is asked once it is known that there is no battery.
+  const host = { request: async (command: string) => (command === 'bat' ? { line: 1, flag: 128, pct: 100, secs: -1 } : null) }
+  const reader = new WindowsSystemReader({ ...nothing, host, platform: 'win32', env })
+  await Promise.all([powershell.request('mem', 50), new WindowsOwners({ env, me: null }).lookup(null), reader.refresh()])
+  await reader.refresh()
+  powershell.stop()
+  killTree({ pid: 4242, kill: () => true }, 'win32', { systemRoot: 'D:\\Windows' })
+}
+
+/** Everything asked of Orca's command: by the poller, for this computer and a paired one, and to
+ *  show the panel. */
+async function orca(): Promise<void> {
+  const cli = createProcessRunner(() => '/opt/orca/orca')
+  const time = new FakeTime(1_800_000_000_000)
+  const plugins = envelope({ plugins: [{ pluginKey: 'local.fleetstats', status: 'running', isDev: true }] })
+  const run = async (args: readonly string[]) => {
+    await cli.run(args)
+    if (args[0] === 'environment') return okResult(envelope({ environments: [{ id: 'env-a', name: 'Build Box' }] }))
+    if (args[0] === 'diagnostics') return okResult(diagnosticsFor({ collectedAt: time.now() }))
+    return okResult(args[1] === 'list' ? plugins : envelope({}))
+  }
+  const poller = new FleetPoller({ run, now: time.now, localSample: () => localSample({ t: time.now() }), localName: () => 'this-desktop', pluginIds: ['fleetstats'] }, readSettings({}))
+  poller.heartbeat()
+  for (let i = 0; i < 10; i += 1) {
+    await poller.whenIdle()
+    time.t += 5_000
+    poller.tick()
+  }
+  await poller.whenIdle()
+  poller.stop()
+  await openOwnPanel(run, 'fleetstats', null)
+}
+
+async function ssh(): Promise<void> {
+  await sshReaders({ 'env-a': 'build-box' }).get('env-a')!.read().catch(() => null)
+}
+
+/** What runs every program there is on each system. */
+const RUNS: Record<Program['on'], () => Promise<unknown>> = {
+  'every computer': () => Promise.all([orca(), ssh()]),
+  Windows: windows,
+  Linux: () => linux({ [NVIDIA_VERSION_PATH]: 'loaded', [PROC_MOUNTINFO_PATH]: '32 22 0:44 / /tank rw - zfs tank rw' }),
+  WSL: () => linux({ [PROC_OSRELEASE_PATH]: '6.6.0-microsoft-standard-WSL2' }, ['nvidia-smi']),
+  Mac: mac
+}
+
+for (const [on, run] of Object.entries(RUNS)) {
+  test(`the programs of ${on} are the ones on the list, asked what it says there`, async () => {
+    const listed = PROGRAMS.filter((program) => program.on === on)
+    const { started, refused } = await startedBy(run)
+    const isRun = (one: Pick<Program, 'files' | 'asks'>) => started.some(({ file, args }) => allows(one, file, args))
+
+    const strays = started.filter(({ file, args }) => !listed.some((program) => allows(program, file, args)))
+    assert.deepEqual([refused, strays], [[], []], 'add what is missing to src/programs.ts, or put its system or its arguments right there')
+
+    const unused = listed.flatMap(({ files, asks }) => [
+      ...files.filter((file) => !isRun({ files: [file], asks })),
+      ...asks.filter((ask) => !isRun({ files, asks: [ask] })).map((ask) => `${files[0]} ${ask.join(' ')}`)
+    ])
+    assert.deepEqual(unused, [], 'take it off src/programs.ts, or make RUNS reach what uses it')
+
+    for (const program of listed) {
+      const at = program.asks[0]!.findIndex((arg) => arg.startsWith('<the script'))
+      assert.equal(program.uses !== undefined, at >= 0, `${program.files[0]}: a script has uses, and nothing else does`)
+      if (!program.uses) continue
+      const { file, args } = started.find((start) => allows(program, start.file, start.args))!
+      const { uses, odd } = file.endsWith('osascript') ? inJavaScript(args[at]!) : inPowerShell(args[at]!)
+      assert.deepEqual([uses, odd], [[...program.uses].sort(), []], `what the script of ${program.files[0]} uses`)
+    }
+  })
+}
+
+describe('a program that is not on the list', () => {
+  test('is another file, another argument, one more or one less', () => {
+    assert.equal(isListed(PS_PATH, PS_ARGS), true)
+    assert.equal(isListed('/tmp/ps', PS_ARGS), false)
+    assert.equal(isListed('ps', PS_ARGS), false)
+    assert.equal(isListed(PS_PATH, ['-axww', '-o', 'args=']), false)
+    assert.equal(isListed(PS_PATH, [...PS_ARGS, '-E']), false)
+    assert.equal(isListed(PS_PATH, PS_ARGS.slice(0, 2)), false)
+  })
+
+  test('nor can a value be an option', () => {
+    assert.equal(isListed('/usr/sbin/netstat', ['-ibn', '-I', 'en0']), true)
+    assert.equal(isListed('/usr/sbin/netstat', ['-ibn', '-I', '-r']), false)
+    const zfs = ['list', '-Hp', '-o', 'name,used,available', '-d', '0']
+    assert.deepEqual([[], ['tank'], ['tank', 'backup'], ['tank', '-r']].map((pools) => isListed('/sbin/zfs', [...zfs, ...pools])), [false, true, true, false])
+  })
+
+  test('is not started, and says so once', async () => {
+    const { started, refused } = await startedBy(async () => {
+      for (let i = 0; i < 2; i += 1) assert.throws(() => spawn('/usr/bin/not-listed', ['--all'], {}), /src\/programs\.ts does not list it/)
+    })
+    assert.deepEqual(started, [])
+    assert.equal(refused.length, 1)
+  })
+})
+
+// --- what a script uses -----------------------------------------------------------------------
+
+const sorted = (words: Iterable<string>): string[] => [...new Set(words)].sort()
+const all = (text: string, pattern: RegExp): string[] => [...text.matchAll(pattern)].map((match) => match[1]!)
+
+/** What PowerShell itself has, which neither starts nor asks anything. */
+const PLAIN_TYPES = ['string', 'char', 'int', 'long', 'double', 'void', 'regex', 'uint32', 'Math', 'DateTime', 'Console']
+
+/** The commands, types, WMI classes and methods in a PowerShell script; and what would start a
+ *  program some other way: the call operator, a program's file name, a short name for a command. */
+function inPowerShell(script: string): { uses: string[]; odd: string[] } {
+  return {
+    uses: sorted([
+      ...all(script, /(?<![\w-])([A-Za-z]{3,}-[A-Za-z]{2,})\b/g),
+      ...all(script, /\[([A-Za-z][\w.]*)[\][]/g).filter((type) => !PLAIN_TYPES.includes(type)),
+      ...all(script, /New-Object ([\w.]+)/g),
+      ...all(script, /-(?:ClassName|MethodName) (\S+)/g)
+    ]),
+    odd: all(script, /(&|`|\.exe\b|\b(?:iex|iwr|irm|icm|saps|sajb|gwmi|curl|wget|cmd|wmiclass|scriptblock)\b)/gi)
+  }
+}
+
+/** The frameworks and functions in a script for osascript; and what would start a program or drive
+ *  another application. */
+function inJavaScript(script: string): { uses: string[]; odd: string[] } {
+  return {
+    uses: sorted([...all(script, /ObjC\.import\('(\w+)'\)/g), ...all(script, /ObjC\.bindFunction\('(\w+)'/g), ...all(script, /\$\.(\w+)/g)]),
+    odd: all(script, /(Application|doShellScript|\$\[|\beval\b|\bFunction\b)/g)
+  }
+}
+
+test('what a script uses is found', () => {
+  assert.deepEqual(inPowerShell("$x = Get-Item 'a'; [System.Net.WebClient]::new(); New-Object System.IO.File; if ($a -eq 1) { }"), { uses: ['Get-Item', 'New-Object', 'System.IO.File', 'System.Net.WebClient'], odd: [] })
+  assert.deepEqual(inPowerShell('start-process x; Invoke-CimMethod -ClassName Win32_Process -MethodName Create').uses, ['Create', 'Invoke-CimMethod', 'Win32_Process', 'start-process'])
+  assert.deepEqual(inPowerShell('& $x; whoami.exe; iwr y').odd, ['&', '.exe', 'iwr'])
+  assert.deepEqual(inJavaScript("ObjC.import('Cocoa'); $.NSTask.launch; Application('Finder')"), { uses: ['Cocoa', 'NSTask'], odd: ['Application'] })
+})
+
+// --- what the code could do some other way ------------------------------------------------------
+
+/** What Node offers that is used, and nothing with a network or a program in it. */
+const MODULES = ['node:crypto', 'node:fs', 'node:fs/promises', 'node:os', 'node:path', 'node:perf_hooks', 'node:readline', 'node:string_decoder', 'node:url']
+const NETWORK = ['fetch', 'WebSocket', 'WebSocketStream', 'EventSource', 'XMLHttpRequest', 'sendBeacon', 'WebTransport', 'RTCPeerConnection']
+/** Ways to reach a module or run code that the check of the imports would not see. */
+const DOORS = ['require', 'createRequire', 'getBuiltinModule', '_linkedBinding', 'dlopen', 'eval', 'Function', 'importScripts', 'Worker', 'SharedWorker']
+/** The names of the listed programs. Orca's own command goes by any of the last two. */
+const NAMES = [...PROGRAMS.flatMap(({ files }) => files.map((file) => nameOf(file))), 'orca', 'orca-ide']
+
+function nameOf(file: string): string {
+  return path.win32.basename(file).replace(/\.(exe|cmd|bat|com)$/i, '')
+}
+
+/** What in a file could start a program or make a request without src/start.ts. */
+function problemsIn(name: string, text: string): string[] {
+  const source = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true)
+  const problems: string[] = []
+  const note = (node: ts.Node, what: string) => void problems.push(`${name}:${source.getLineAndCharacterOfPosition(node.getStart()).line + 1} ${what}`)
+  const module = (node: ts.Node, from: ts.Expression) => {
+    const known = ts.isStringLiteralLike(from) && (from.text.startsWith('.') || MODULES.includes(from.text) || (from.text === 'node:child_process' && name === 'src/start.ts'))
+    if (!known) note(node, `imports ${from.getText()}`)
+  }
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node) && !node.importClause?.isTypeOnly) module(node, node.moduleSpecifier)
+    if (ts.isExportDeclaration(node) && !node.isTypeOnly && node.moduleSpecifier) module(node, node.moduleSpecifier)
+    if (ts.isCallExpression(node)) {
+      const [first] = node.arguments
+      if (node.expression.kind === ts.SyntaxKind.ImportKeyword && first) module(node, first)
+      if (/(^|\.)(spawn|execFile|exec|run)$/.test(node.expression.getText()) && first && ts.isStringLiteralLike(first) && !NAMES.includes(nameOf(first.text))) note(node, `runs ${first.text}`)
+    }
+    if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && [...NETWORK, ...DOORS].includes(node.text)) note(node, `uses ${node.text}`)
+    if (ts.isStringLiteralLike(node)) {
+      if (/(^|\/)s?bin\/[^/\s]+$|^[^\s]+\.(exe|cmd|bat|com|ps1|sh)$/i.test(node.text) && !NAMES.includes(nameOf(node.text))) note(node, `names the program ${node.text}`)
+      if (/\b(https?|wss?):\/\//.test(node.text) && !HARMLESS.test(node.text)) note(node, `has the address ${node.text}`)
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
+  return problems
+}
+
+/** Addresses that are only names (of SVG and the like) or part of what an error of Svelte says. */
+const HARMLESS = /^https?:\/\/(www\.w3\.org|svelte\.dev\/e)\//
+
+const root = fileURLToPath(new URL('..', import.meta.url))
+const read = (file: string): string => readFileSync(path.join(root, file), 'utf8')
+
+describe('nothing else starts a program or makes a network request', () => {
+  test('the worker, and the collector for a host over SSH', () => {
+    const files = readdirSync(path.join(root, 'src'), { recursive: true, encoding: 'utf8' }).filter((file) => file.endsWith('.ts')).map((file) => `src/${file.replaceAll('\\', '/')}`)
+    assert.ok(files.includes('src/worker.ts') && files.includes('src/locales/en.ts'))
+    assert.deepEqual([...files, 'tools/ssh-collector.ts'].flatMap((file) => problemsIn(file, read(file))), [])
+  })
+
+  test('the panel as it is built, its styles and its page included', () => {
+    const page = read('dashboard/dist/index.html')
+    const scripts = all(page, /<script\b[^>]*>([\s\S]*?)<\/script>/g)
+    assert.equal(scripts.length, 1)
+    assert.ok(scripts[0]!.length > 50_000, 'the whole panel')
+    assert.deepEqual(problemsIn('panel.js', scripts[0]!), [])
+    // What a page loads without a script: anything it points at that is not inside it.
+    assert.deepEqual(all(page.replace(scripts[0]!, ''), /((?:\b(?:src|srcset|href|action|data|poster)=|url\(|@import)\s*["']?(?!["']?(?:data:|#))[^\s"')>]+)/gi), [])
+    assert.deepEqual(all(scripts[0]!, /(<(?:script|link|iframe|img|object|embed|form)\b)/gi), [])
+  })
+
+  test('each way round it is found', () => {
+    const bad: [string, RegExp][] = [
+      ["import { spawn } from 'node:child_process'", /imports 'node:child_process'/],
+      ["export { request } from 'node:https'", /imports 'node:https'/],
+      ["import got from 'got'", /imports 'got'/],
+      ["const net = await import('node:net')", /imports 'node:net'/],
+      ['const any = await import(name)', /imports name/],
+      ["await fetch('/x')", /uses fetch/],
+      ["globalThis['WebSocket']", /uses WebSocket/],
+      ["process.getBuiltinModule('net')", /uses getBuiltinModule/],
+      ["new Function('return 1')", /uses Function/],
+      ["this.run('lscpu', [])", /runs lscpu/],
+      ["const LSOF = '/usr/sbin/lsof'", /names the program \/usr\/sbin\/lsof/],
+      ["path.win32.join(root, 'whoami.exe')", /names the program whoami\.exe/],
+      ["image.src = 'https://example.invalid/x.png'", /has the address/]
+    ]
+    for (const [code, says] of bad) assert.match(problemsIn('src/example.ts', code).join(), says, code)
+    const good = ["import type { ChildProcess } from 'node:child_process'", "import { readFile } from 'node:fs/promises'", "/^fetch$/.exec(text)", '// fetch https://example.invalid', "this.run(PS_PATH, PS_ARGS)"]
+    for (const code of good) assert.deepEqual(problemsIn('src/example.ts', code), [], code)
+  })
+})

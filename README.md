@@ -97,7 +97,8 @@ The collector runs as your SSH user, only while FleetStats is asking, and ends w
 - **What is read**: the figures above, the computer's name, its system, processor and uptime, and the name, process id, owner, start time and use of its processes. Never their arguments or their environment. Where a program's name comes from its path, only the name is kept.
 - **What leaves the computer**: FleetStats makes no network requests of its own and sends nothing to its author or to anyone else. So that a paired computer can show this one, it writes a reading to its own log in Orca every 5 seconds, and its busiest processes every 30. Any Orca paired with this computer can read that log, and so can anyone who can run Orca's command line on it. Turn off **Publish this computer's readings** in the plugin's settings to stop it.
 - **Over SSH**, only if you set it up, the host answers through your own connection.
-- **It only looks.** It never closes a process or changes anything on a host.
+- **It only looks.** It never changes anything on a host, and never closes a process other than the ones it starts itself.
+- **What it runs**: to read a computer it runs a few programs that are already there, such as PowerShell on Windows or `ps` on a Mac. [src/programs.ts](src/programs.ts) lists every one, on which system, what for and exactly what it is asked. FleetStats refuses to start any other, and a test fails when the code and the list do not agree. The list also says what that cannot see.
 
 The history is kept in memory for half an hour and is lost when Orca closes.
 

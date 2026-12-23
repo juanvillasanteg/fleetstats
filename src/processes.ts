@@ -19,11 +19,11 @@
 // Both are joined on pid. A footprint from a `top` sample taken before the process started (a
 // pid reused since) is not used. No path, argument or process title is read at all, so none can
 // be published, answered or logged.
-import { spawn as nodeSpawn } from 'node:child_process'
 import { performance } from 'node:perf_hooks'
 import { clipText } from './bounds.ts'
 import { createRunBounded, type ExecFile } from './mac-memory.ts'
 import type { ProcessRow } from './model.ts'
+import { spawn } from './start.ts'
 
 export const PS_PATH = '/bin/ps'
 export const TOP_PATH = '/usr/bin/top'
@@ -178,7 +178,7 @@ export type TopChild = {
 export type SpawnTop = (file: string, args: readonly string[]) => TopChild
 
 const realSpawnTop: SpawnTop = (file, args) =>
-  nodeSpawn(file, [...args], { stdio: ['ignore', 'pipe', 'ignore'], env: { LC_ALL: 'C' }, windowsHide: true }) as unknown as TopChild
+  spawn(file, [...args], { stdio: ['ignore', 'pipe', 'ignore'], env: { LC_ALL: 'C' }, windowsHide: true }) as unknown as TopChild
 
 /** Text a stream may hold before a sample is complete; `top` writes about 25 KB per sample. */
 const TOP_BUFFER_MAX = 4 * 1024 * 1024

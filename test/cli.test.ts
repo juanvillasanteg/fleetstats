@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process'
 import { assert, describe, test } from 'orca/testing'
 import { cliCandidates, cliProcessEnv, createProcessRunner, orcaDataDirFromPluginFile, resolveCli } from '../src/cli.ts'
 
@@ -203,9 +204,11 @@ describe('cliProcessEnv', () => {
 
 describe('createProcessRunner (spawns the Node running these tests)', () => {
   const node = process.execPath
+  // Node is not one of the programs in src/programs.ts, so it is started without src/start.ts.
+  const runnerOf = (options: Parameters<typeof createProcessRunner>[1] = {}) => createProcessRunner(() => node, { spawn, ...options })
 
   test('captures stdout and the exit code', async () => {
-    const { run } = createProcessRunner(() => node)
+    const { run } = runnerOf()
     const r = await run(['-e', 'process.stdout.write(JSON.stringify({ok:true,result:1})); process.exitCode = 3'])
     assert.equal(r.code, 3)
     assert.equal(r.stdout, '{"ok":true,"result":1}')
@@ -214,14 +217,14 @@ describe('createProcessRunner (spawns the Node running these tests)', () => {
   })
 
   test('kills a call that runs past its timeout', async () => {
-    const { run } = createProcessRunner(() => node)
+    const { run } = runnerOf()
     const r = await run(['-e', 'setTimeout(() => {}, 20000)'], { timeoutMs: 300 })
     assert.equal(r.timedOut, true)
     assert.ok(r.durationMs < 10_000)
   })
 
   test('stops reading at the output cap', async () => {
-    const { run } = createProcessRunner(() => node, { maxOutputBytes: 1_000 })
+    const { run } = runnerOf({ maxOutputBytes: 1_000 })
     const r = await run(['-e', 'process.stdout.write("x".repeat(200000))'])
     assert.equal(r.truncated, true)
     assert.ok(r.stdout.length <= 1_000)
@@ -229,8 +232,8 @@ describe('createProcessRunner (spawns the Node running these tests)', () => {
 
   test('reports a CLI that does not exist instead of throwing', async () => {
     const { run } = createProcessRunner(() => '/nonexistent/path/to/orca')
-    const r = await run(['--version'])
-    assert.ok(r.spawnError)
+    const r = await run(['host', 'list', '--json'])
+    assert.match(r.spawnError ?? '', /ENOENT/)
     const none = await createProcessRunner(() => null).run(['--version'])
     assert.equal(none.spawnError, 'Orca CLI not found')
   })
@@ -257,7 +260,7 @@ describe('createProcessRunner (spawns the Node running these tests)', () => {
   }
 
   test('a timeout kills the whole tree and settles at once, not when the grandchild lets go', async () => {
-    const { run } = createProcessRunner(() => node)
+    const { run } = runnerOf()
     const started = Date.now()
     const r = await run(['-e', LAUNCHER], { timeoutMs: 700 })
     const took = Date.now() - started
@@ -272,7 +275,7 @@ describe('createProcessRunner (spawns the Node running these tests)', () => {
     // This grandchild starts its own process group, so a group kill misses it, and it keeps the
     // pipes open: only settling at the timeout, without waiting for them, ends the call.
     const escaping = LAUNCHER.replace("{ stdio: 'inherit' }", "{ stdio: 'inherit', detached: true }")
-    const { run } = createProcessRunner(() => node)
+    const { run } = runnerOf()
     const started = Date.now()
     const r = await run(['-e', escaping], { timeoutMs: 700 })
     const took = Date.now() - started
@@ -289,7 +292,7 @@ describe('createProcessRunner (spawns the Node running these tests)', () => {
   })
 
   test('stop() kills whole trees and settles their calls', async () => {
-    const runner = createProcessRunner(() => node)
+    const runner = runnerOf()
     const pending = runner.run(['-e', LAUNCHER], { timeoutMs: 30_000 })
     await new Promise((resolve) => setTimeout(resolve, 500))
     const stoppedAt = Date.now()
@@ -302,7 +305,7 @@ describe('createProcessRunner (spawns the Node running these tests)', () => {
   })
 
   test('stop() kills what is still running', async () => {
-    const runner = createProcessRunner(() => node)
+    const runner = runnerOf()
     const pending = runner.run(['-e', 'setTimeout(() => {}, 20000)'], { timeoutMs: 30_000 })
     await new Promise((resolve) => setTimeout(resolve, 100))
     assert.equal(runner.running(), 1)

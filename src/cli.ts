@@ -6,10 +6,11 @@
 //   macOS    <resources>/bin/orca       (a bash wrapper)
 //   Linux    <resources>/bin/orca-ide   (Linux avoids `orca`, which GNOME's screen reader owns)
 //   Windows  <resources>\bin\orca.exe   (orca.cmd needs a shell, so it is never used here)
-import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process'
+import type { ChildProcess, SpawnOptions } from 'node:child_process'
 import { accessSync, constants, statSync } from 'node:fs'
 import path from 'node:path'
 import { t } from './i18n.ts'
+import { spawn } from './start.ts'
 
 export type CliCandidate = { path: string; source: string }
 

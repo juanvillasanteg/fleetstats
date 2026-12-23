@@ -67,11 +67,11 @@
 // processors, an RTX 4090 and about 430 processes: the first answer took 6 to 7 s, later ones 10
 // to 50 ms; the process held about 150 MB (130 MB private) and used 0.2% of one core with nobody
 // looking, 1.2% with this computer's process list asked for every 3 s.
-import { spawn as nodeSpawn } from 'node:child_process'
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { StringDecoder } from 'node:string_decoder'
 import type { Timers } from './processes.ts'
+import { spawn } from './start.ts'
 
 /** What the script answers to; anything else is answered `null`. */
 export const HOST_COMMANDS = ['mem', 'net', 'disk', 'vol', 'gpu', 'bat', 'proc', 'temp', 'pow'] as const
@@ -413,7 +413,7 @@ export type HostChild = {
 export type SpawnHost = (file: string, args: readonly string[], env: NodeJS.ProcessEnv) => HostChild
 
 const realSpawnHost: SpawnHost = (file, args, env) =>
-  nodeSpawn(file, [...args], { stdio: ['pipe', 'pipe', 'ignore'], env, shell: false, windowsHide: true }) as unknown as HostChild
+  spawn(file, [...args], { stdio: ['pipe', 'pipe', 'ignore'], env, shell: false, windowsHide: true }) as unknown as HostChild
 
 const realTimers: Timers = {
   setTimeout: (fn, ms) => {
