@@ -4,7 +4,7 @@ import { assert, describe, test } from 'orca/testing'
 import type { ExecFile } from '../src/mac-memory.ts'
 import { EnergyMeter, heldPower, isInterfaceName, SYSTEM_CADENCE, SYSTEM_MAX_AGE, WATCHED_CADENCE_MS, wattsBetween } from '../src/mac-system.ts'
 import type { SystemReader } from '../src/sampler.ts'
-import { NVIDIA_SMI_ARGS } from '../src/linux-system.ts'
+import { HOST_ZONE_MIN_C, NVIDIA_SMI_ARGS } from '../src/linux-system.ts'
 import { interfaceLabel, NVIDIA_RETRY_MS, NVIDIA_TRIES, nvidiaSmiEnv, nvidiaSmiPaths, parseBatteryAnswer, parseDiskAnswer, parseGpuAnswer, parseMemAnswer, parseNetAnswer, parsePowAnswer, parseTempAnswer, POWER_RETRY_MS, POWER_TRIES, systemDriveRoot, WindowsSystemReader } from '../src/win-system.ts'
 
 describe('watts from an energy counter', () => {
@@ -152,6 +152,9 @@ describe('answers', () => {
     // The counter's raw value is whole kelvin.
     assert.deepEqual(parseTempAnswer({ z: 334 }), { cpuC: 61, gpuC: null, cpuZone: true })
     assert.deepEqual(parseTempAnswer({ z: 301, g: 652 }), { cpuC: 28, gpuC: null, cpuZone: true }, 'a GPU figure is not asked for, nor taken')
+    assert.equal(parseTempAnswer({ z: 290 }), null, 'a board zone fixed at 17 °C is not the CPU')
+    assert.equal(parseTempAnswer({ z: 293 }), null, 'just under the minimum')
+    assert.equal(parseTempAnswer({ z: 294 })?.cpuC, HOST_ZONE_MIN_C + 1, 'just over it')
     assert.equal(parseTempAnswer({ z: null }), null, 'no thermal zone')
     assert.equal(parseTempAnswer({ z: 0 }), null, 'zero kelvin is no reading')
     assert.equal(parseTempAnswer({ z: 273.15 + 200 }), null, 'out of range')
@@ -357,6 +360,21 @@ describe('WindowsSystemReader', () => {
     win.state.t = SYSTEM_MAX_AGE.tempMs + 1
     await win.reader.refresh()
     assert.equal(win.reader.snapshot()!.temp, undefined, 'too old: gone')
+  })
+
+  test('a zone too cold to be the CPU: never shown, and the figure before it goes at once', async () => {
+    const win = fakeWindows()
+    win.state.temp = { z: 290 }
+    await win.reader.refresh()
+    assert.equal(win.reader.snapshot()!.temp, undefined, 'no temperature rather than a wrong one')
+    win.state.temp = { z: 330 }
+    win.state.t = SYSTEM_CADENCE.tempMs
+    await win.reader.refresh()
+    assert.equal(win.reader.snapshot()!.temp?.cpuC, 57)
+    win.state.temp = { z: 290 }
+    win.state.t = 2 * SYSTEM_CADENCE.tempMs
+    await win.reader.refresh()
+    assert.equal(win.reader.snapshot()!.temp, undefined, 'not carried')
   })
 
   /** A desktop (no battery) whose nvidia-smi answers `answers` in turn, the last one ever after;
