@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 import type { Browser, Page } from 'playwright-core'
-import { launch, ORIGIN, serve, show, type Shown } from './browser.ts'
+import { AT_ONCE, launch, ORIGIN, serve, show, type Shown } from './browser.ts'
 import type { FakeOrca } from './fake-orca.ts'
 import { SCENES, type Scene } from './samples.ts'
 
@@ -22,7 +22,6 @@ const PREFS = 'fleetstats:panel'
 /** Runs `use` on a panel of its own. */
 async function on(shown: Shown, use: (page: Page) => Promise<void>): Promise<void> {
   const page = await show(browser, shown)
-  page.setDefaultTimeout(4_000)
   try {
     if (!shown.broken && shown.scene !== 'none') await page.locator('.host, [data-layer="page"], [data-layer="part"]').first().waitFor()
     await use(page)
@@ -46,7 +45,7 @@ const rows = (page: Page): Promise<string[]> => page.locator('tr[data-pid]').eva
 const asked = (page: Page): Promise<number> => page.evaluate(() => window.fake.requests.filter(({ name }) => name === 'fleet.processes').length)
 const settled = (page: Page): Promise<void> => page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== 'running')).then(() => undefined)
 
-describe('the panel', { concurrency: 6 }, () => {
+describe('the panel', { concurrency: AT_ONCE }, () => {
   test('a host opens from the side and Escape goes back, with the focus where it was', () =>
     on({ live: false }, async (page) => {
       await page.locator('[data-id="wsl"] .who').focus()
@@ -599,35 +598,32 @@ describe('the panel', { concurrency: 6 }, () => {
     }
   })
 
-  test('nor of any page or panel', async () => {
-    const places: [Scene, string, string[]][] = [
-      ['one', 'local', ['cpu', 'memory', 'processes', 'gpu', 'temperature', 'battery']],
-      ['three', 'linux-amd', ['cpu', 'memory', 'processes', 'gpu', 'vram', 'power', 'network', 'disk']],
-      ['three', 'local', ['memory', 'temperature', 'battery']],
-      ['odd', 'local', ['cpu', 'vram', 'disk']],
-      ['odd', 'blocked', ['memory']]
-    ]
+  const places: [Scene, string, string[]][] = [
+    ['one', 'local', ['cpu', 'memory', 'processes', 'gpu', 'temperature', 'battery']],
+    ['three', 'linux-amd', ['cpu', 'memory', 'processes', 'gpu', 'vram', 'power', 'network', 'disk']],
+    ['three', 'local', ['memory', 'temperature', 'battery']],
+    ['odd', 'local', ['cpu', 'vram', 'disk']],
+    ['odd', 'blocked', ['memory']]
+  ]
+  for (const [scene, host, part] of places.flatMap(([scene, host, parts]) => [undefined, ...parts].map((part) => [scene, host, part] as const))) {
     for (const width of [406, 300, 240]) {
-      await Promise.all(
-        places.flatMap(([scene, host, parts]) => [undefined, ...parts].map((part) => ({ scene, host, part }))).map(({ scene, host, part }) =>
-          on({ ...at(host, part), scene, width, height: 900 }, async (page) => {
-            await page.waitForTimeout(150)
-            const out = await page.locator(part ? '[data-layer="part"]' : '[data-layer="page"]').evaluate((layer) => {
-              const { left, right } = layer.getBoundingClientRect()
-              const past = [...layer.querySelectorAll<HTMLElement>('*')].filter((el) => {
-                const box = el.getBoundingClientRect()
-                return box.width && !el.closest('svg, .hours, .tube') && (box.right > right + 1 || box.left < left - 1)
-              })
-              // Text cut short without saying so: its box is smaller than it and has no ellipsis.
-              const cut = [...layer.querySelectorAll<HTMLElement>('b, dd, p, h1, h2, td, th, small')].filter((el) => el.scrollWidth > el.clientWidth + 1 && el.clientWidth && getComputedStyle(el).display !== 'inline' && getComputedStyle(el).textOverflow !== 'ellipsis' && !el.querySelector('.cut, button'))
-              return [...past, ...cut].map((el) => `${el.tagName}.${el.className}: ${el.textContent!.slice(0, 40)}`)
+      test(`nor of ${scene}/${host} ${part ?? 'page'} at ${width}`, () =>
+        on({ ...at(host, part), scene, width, height: 900 }, async (page) => {
+          await page.waitForTimeout(150)
+          const out = await page.locator(part ? '[data-layer="part"]' : '[data-layer="page"]').evaluate((layer) => {
+            const { left, right } = layer.getBoundingClientRect()
+            const past = [...layer.querySelectorAll<HTMLElement>('*')].filter((el) => {
+              const box = el.getBoundingClientRect()
+              return box.width && !el.closest('svg, .hours, .tube') && (box.right > right + 1 || box.left < left - 1)
             })
-            assert.deepEqual(out, [], `${scene}/${host} ${part ?? 'page'} at ${width}`)
+            // Text cut short without saying so: its box is smaller than it and has no ellipsis.
+            const cut = [...layer.querySelectorAll<HTMLElement>('b, dd, p, h1, h2, td, th, small')].filter((el) => el.scrollWidth > el.clientWidth + 1 && el.clientWidth && getComputedStyle(el).display !== 'inline' && getComputedStyle(el).textOverflow !== 'ellipsis' && !el.querySelector('.cut, button'))
+            return [...past, ...cut].map((el) => `${el.tagName}.${el.className}: ${el.textContent!.slice(0, 40)}`)
           })
-        )
-      )
+          assert.deepEqual(out, [])
+        }))
     }
-  })
+  }
 
   test('it works in a frame with no storage, as Orca\'s in a browser', async () => {
     const context = await browser.newContext()

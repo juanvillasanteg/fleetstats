@@ -66,6 +66,8 @@ Everything is read without administrator rights, from what the system already of
 
 This panel has been used on real computers with **Windows and WSL 2 only**, three of them, one with an NVIDIA GPU. The rest has been tried only with invented data and automatic tests: Macs, Linux on its own hardware, AMD and Intel GPUs on Linux, and fleets of more than three hosts.
 
+The code that reads a computer also runs on GitHub's virtual machines, with Linux, Windows, and Macs with Apple and Intel processors, and works on all of them. Those machines have no battery, and hardly any has a GPU or a sensor to read.
+
 Most of the code that reads each system comes from Fleet Monitor, whose author measured it on Macs with an M1 Max and an M2 Max and on a Windows 11 desktop. If something looks wrong on your computer, please [open an issue](https://github.com/juanvillasanteg/fleetstats/issues).
 
 ## Linux hosts over SSH

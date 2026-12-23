@@ -3,7 +3,7 @@
 // captures. Chromium is Playwright's, or the one in the CHROMIUM variable.
 import { build } from 'esbuild'
 import { readdirSync, readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { availableParallelism, homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core'
@@ -21,6 +21,9 @@ function chromiumPath(): string {
   if (!newest) throw new Error(`No Chromium in ${cache}: set CHROMIUM to one`)
   return join(cache, newest, 'chrome-linux64/chrome')
 }
+
+/** How many pages to have open at once: each keeps a processor busy while it opens. */
+export const AT_ONCE = Math.min(6, availableParallelism())
 
 export const launch = (): Promise<Browser> => chromium.launch({ executablePath: chromiumPath(), args: ['--headless=new'] })
 
@@ -52,6 +55,7 @@ export async function show(browser: Browser, shown: Shown = {}): Promise<Page> {
   const context = await browser.newContext({ viewport: { width: shown.width ?? 406, height: shown.height ?? 1060 }, deviceScaleFactor: shown.scale ?? 1, reducedMotion: shown.calm ? 'reduce' : 'no-preference' })
   await serve(context, shown)
   const page = await context.newPage()
+  page.setDefaultTimeout(10_000)
   page.on('pageerror', (error) => console.error('page error:', error))
   page.on('console', (message) => ['error', 'warning'].includes(message.type()) && console.error('console:', message.text()))
   await page.goto(ORIGIN)

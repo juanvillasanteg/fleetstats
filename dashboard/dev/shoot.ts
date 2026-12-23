@@ -5,7 +5,7 @@
 // A page or a panel is captured whole, however long it is.
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { launch, show, type Theme } from './browser.ts'
+import { AT_ONCE, launch, show, type Theme } from './browser.ts'
 import { SCENES, type Scene } from './samples.ts'
 import { PARTS } from '../src/model/host.ts'
 
@@ -24,11 +24,11 @@ if (what === 'parts') jobs = hosts.flatMap(({ scene, host }) => PARTS.flatMap((p
 
 const browser = await launch()
 await Promise.all(
-  Array.from({ length: 8 }, async () => {
+  Array.from({ length: AT_ONCE }, async () => {
     for (let job = jobs.shift(); job; job = jobs.shift()) {
       const { name, host, part, ...shown } = job
       const page = await show(browser, { ...shown, live: false, ...(host ? { prefs: { 'fleetstats:panel': { page: host, ...(part ? { panel: { host, part } } : {}) } } } : {}) })
-      if (host) await page.locator(part ? '[data-layer="part"]' : '[data-layer="page"]').waitFor({ timeout: 4_000 })
+      if (host) await page.locator(part ? '[data-layer="part"]' : '[data-layer="page"]').waitFor()
       await page.waitForTimeout(250)
       if (host) {
         const more = await page.locator('[data-layer]:not([inert]) .scroll').evaluate((list) => list.scrollHeight - list.clientHeight)
