@@ -54,7 +54,7 @@ jobs:
       - &text
         name: The version is the next one, and the changelog has it
         env:
-          WITHOUT: ${{ inputs.without }}
+          WITHOUT: ${{ inputs.without || 'none' }}
         run: .github/release.sh >"$RUNNER_TEMP/text.md"
       - name: Show what would be published
         run: |
@@ -73,7 +73,7 @@ jobs:
     name: CI
     uses: ./.github/workflows/ci.yml
     with:
-      without: ${{ inputs.without }}
+      without: ${{ inputs.without || 'none' }}
 
   publish:
     name: Publish
