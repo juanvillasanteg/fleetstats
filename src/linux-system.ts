@@ -1180,13 +1180,16 @@ export class LinuxSystemReader {
       const count = parseHostEnergy(answer)
       const watts = count ? this.hostEnergy.note(count) : null
       if (watts !== null) this.cpuPower = { value: watts, at: this.mono() }
-      const temp = withTemp ? parseHostTemp(answer) : null
-      if (temp === null) return
-      this.hostTemp = { value: temp, at: this.mono() }
+      // No answer carries the last figure until it is too old. A zone that is not the CPU's does
+      // not: what it said before is dropped at once, as on Windows (src/win-system.ts).
+      if (!withTemp || answer === null) return
+      const temp = parseHostTemp(answer)
+      this.hostTemp = temp ? { value: temp, at: this.mono() } : null
       // A GPU figure the sensors gave stays, and the reading is as old as the older of the two.
       const sensors = this.sensorTemp
       const gpuC = sensors?.value.gpuC ?? null
-      this.sensorTemp = { value: hostReading(temp, gpuC), at: sensors && gpuC !== null ? Math.min(sensors.at, this.hostTemp.at) : this.hostTemp.at }
+      if (this.hostTemp) this.sensorTemp = { value: hostReading(this.hostTemp.value, gpuC), at: sensors && gpuC !== null ? Math.min(sensors.at, this.hostTemp.at) : this.hostTemp.at }
+      else this.sensorTemp = sensors && gpuC !== null ? { value: { cpuC: null, gpuC }, at: sensors.at } : null
     })()
       .catch(() => undefined)
       .finally(() => {
