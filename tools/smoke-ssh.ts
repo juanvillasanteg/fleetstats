@@ -13,19 +13,15 @@ import { createServer } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { decodeBeacon } from '../src/beacon.ts'
+import { parseProcStat, pidsOf } from '../src/linux-processes.ts'
 import { LinuxSystemReader } from '../src/linux-system.ts'
 import { MacSystemReader } from '../src/mac-system.ts'
 import type { MacSystem } from '../src/model.ts'
 import { decodeProcessLine } from '../src/process-line.ts'
 import { sshReaders } from '../src/ssh.ts'
+import { check, run, sleep } from './smoke.ts'
 
 const mac = process.platform === 'darwin'
-const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
-const failures: string[] = []
-const check = (ok: boolean, what: string): void => {
-  console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`)
-  if (!ok) failures.push(what)
-}
 const near = (a: number | null | undefined, b: number, share: number, least = 0): boolean => typeof a === 'number' && Math.abs(a - b) <= Math.max(least, Math.abs(b) * share)
 
 const folder = mkdtempSync(path.join(os.tmpdir(), 'fleetstats-ssh-'))
@@ -54,11 +50,11 @@ await sleep(500)
 function onHost(): number {
   const rows = mac
     ? execFileSync('ps', ['-axo', 'pid=,ppid='], { encoding: 'utf8' }).trim().split('\n').map((line) => line.trim().split(/\s+/).map(Number))
-    : readdirSync('/proc').filter((name) => /^\d+$/.test(name)).map((pid) => {
+    : pidsOf(readdirSync('/proc')).map((pid) => {
         try {
-          return [Number(pid), Number(readFileSync(`/proc/${pid}/stat`, 'utf8').replace(/^.*\) /, '').split(' ')[1])]
+          return [pid, parseProcStat(readFileSync(`/proc/${pid}/stat`, 'utf8'))?.ppid]
         } catch {
-          return [0, 0]
+          return [pid, 0]
         }
       })
   const inside = new Set([sshd.pid!])
@@ -80,7 +76,7 @@ const read = async (processes: boolean, watched: boolean) => {
 const direct = mac ? new MacSystemReader() : new LinuxSystemReader()
 const cpuNow = () => os.cpus().map(({ times }) => ({ idle: times.idle, all: times.user + times.nice + times.sys + times.idle + times.irq }))
 
-try {
+async function main(): Promise<void> {
   const [first] = await Promise.all([read(true, true), direct.refresh()])
   console.log(`first reading, connection included: ${first.ms} ms`)
   let own = cpuNow()
@@ -142,13 +138,16 @@ try {
   await sleep(1_500)
   const left = onHost()
   check(left === 0, `nothing is left on the host (${left})`)
-} catch (error) {
-  console.log(error, said)
-  failures.push('it did not work')
-} finally {
-  reader.close()
-  sshd.kill()
-  rmSync(folder, { recursive: true, force: true })
 }
-console.log(failures.length === 0 ? '\nall checks passed' : `\n${failures.length} check(s) failed:\n- ${failures.join('\n- ')}`)
-process.exit(failures.length === 0 ? 0 : 1)
+
+await run(
+  () => main().catch((error) => {
+    console.log(said)
+    throw error
+  }),
+  () => {
+    reader.close()
+    sshd.kill()
+    rmSync(folder, { recursive: true, force: true })
+  }
+)

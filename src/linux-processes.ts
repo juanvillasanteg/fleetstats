@@ -329,6 +329,8 @@ export function buildProcessTable(current: ProcReading, previous: ProcReading | 
 
 export type LinuxProcessSamplerDeps = {
   readFile?: ReadFile
+  /** Every process, for a computer whose /proc is not read here. Null when they cannot be read. */
+  readProcesses?: () => Promise<FoundProcess[] | null>
   /** For /proc/self/auxv, which is not text. */
   readBytes?: (path: string) => Promise<Uint8Array | null>
   /** The page size, where it is not read from /proc/self/auxv. */
@@ -372,7 +374,7 @@ const realTimers: Timers = {
 }
 
 /** What one process's step of a reading gives: `exe` is its executable's file name alone. */
-type FoundProcess = { stat: ProcStat; uid: number | null; exe: string | null }
+export type FoundProcess = { stat: ProcStat; uid: number | null; exe: string | null }
 
 /**
  * This Linux computer's processes, read from /proc when asked and at most every LIST_CACHE_MS.
@@ -382,6 +384,7 @@ type FoundProcess = { stat: ProcStat; uid: number | null; exe: string | null }
  */
 export class LinuxProcessSampler {
   private readonly readFile: ReadFile
+  private readonly readProcesses: () => Promise<FoundProcess[] | null>
   private readonly readPageBytes: () => Promise<number | null>
   private readonly readDir: ReadDir
   private readonly statUid: (path: string) => Promise<number | null>
@@ -402,6 +405,7 @@ export class LinuxProcessSampler {
 
   constructor(deps: LinuxProcessSamplerDeps = {}) {
     this.readFile = deps.readFile ?? ((path) => readTextBounded(path))
+    this.readProcesses = deps.readProcesses ?? (() => this.processesInProc())
     const readBytes = deps.readBytes ?? ((path) => readBytesBounded(path, AUXV_MAX_BYTES))
     this.readPageBytes = deps.readPageBytes ?? (async () => parseAuxvPageSize(await readBytes(AUXV_PATH)))
     this.readDir = deps.readDir ?? listDir
@@ -471,14 +475,8 @@ export class LinuxProcessSampler {
   private async readTable(): Promise<ProcessTable | null> {
     // Before the listing: whatever starts from here on is new to the next reading.
     const sinceBootTicks = parseUptimeTicks(await this.file(PROC_UPTIME_PATH))
-    const pids = pidsOf(await this.dir(PROC_PATH)).slice(0, MAX_PIDS_READ)
-    if (pids.length === 0) return null
     const [pageBytes, bootSeconds] = await Promise.all([this.pageBytesNow(), this.bootSecondsNow()])
-    const found: FoundProcess[] = []
-    for (let i = 0; i < pids.length && found.length < MAX_PROCESSES; i += READ_BATCH) {
-      const batch = await Promise.all(pids.slice(i, i + READ_BATCH).map((pid) => this.readProcess(pid)))
-      for (const one of batch) if (one && found.length < MAX_PROCESSES) found.push(one)
-    }
+    const found = (await this.readProcesses())?.slice(0, MAX_PROCESSES) ?? []
     if (found.length === 0) return null
     const at = this.mono()
     const wallAt = this.wall()
@@ -515,6 +513,16 @@ export class LinuxProcessSampler {
     this.current = reading
     this.table = { table, at }
     return table
+  }
+
+  private async processesInProc(): Promise<FoundProcess[]> {
+    const pids = pidsOf(await this.dir(PROC_PATH)).slice(0, MAX_PIDS_READ)
+    const found: FoundProcess[] = []
+    for (let i = 0; i < pids.length && found.length < MAX_PROCESSES; i += READ_BATCH) {
+      const batch = await Promise.all(pids.slice(i, i + READ_BATCH).map((pid) => this.readProcess(pid)))
+      for (const one of batch) if (one) found.push(one)
+    }
+    return found
   }
 
   /** One process, or null: a kernel thread, or one that ended between the listing of /proc and

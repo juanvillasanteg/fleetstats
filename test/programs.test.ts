@@ -25,13 +25,13 @@ import { ProcessSampler, PS_ARGS, PS_PATH } from '../src/processes.ts'
 import { OVER_SSH, PROGRAMS, type Program } from '../src/programs.ts'
 import { readSettings } from '../src/settings.ts'
 import { hostFor } from '../src/ssh-host.ts'
-import { greeting, linuxScript, macScript } from '../src/ssh-scripts.ts'
+import { greeting, linuxScript, MAC_HELPER_SCRIPT, MAC_SCRIPT } from '../src/ssh-scripts.ts'
 import { sshReaders } from '../src/ssh.ts'
 import { allows, isListed, spawn } from '../src/start.ts'
 import { PowerShellHost } from '../src/win-host.ts'
 import { WindowsOwners } from '../src/win-owners.ts'
 import { WindowsSystemReader } from '../src/win-system.ts'
-import { diagnosticsFor, envelope, FakeTime, localSample, okResult } from './helpers.ts'
+import { diagnosticsFor, envelope, FakeTime, fixtureText, localSample, okResult } from './helpers.ts'
 
 type Start = { file: string; args: readonly string[] }
 
@@ -107,7 +107,7 @@ async function mac(): Promise<void> {
     overSsh('Darwin mac.local 25.6.0 arm64', {
       '/usr/sbin/sysctl -n hw.logicalcpu': '10\n17179869184\n{ sec = 1799000000, usec = 0 }\nApple M2\n',
       '/usr/sbin/sysctl -n hw.memsize': '17179869184\ntotal = 0.00M  used = 0.00M  free = 0.00M\n1\n80\n',
-      '/usr/bin/vm_stat': ['Mach Virtual Memory Statistics: (page size of 16384 bytes)', ...['Pages free', 'Pages active', 'Pages inactive', 'Pages speculative', 'Pages wired down', 'File-backed pages', 'Anonymous pages', 'Pages occupied by compressor'].map((name) => `${name}: 1000.`)].join('\n'),
+      '/usr/bin/vm_stat': fixtureText('vm_stat-16k.txt'),
       '/sbin/route': '  interface: en0\n'
     })
   ])
@@ -207,13 +207,15 @@ for (const [on, run] of Object.entries(RUNS)) {
   })
 }
 
-for (const { on, uses } of OVER_SSH) {
+for (const { on, uses, helper } of OVER_SSH) {
   test(`the script for a host with ${on} uses what the list says, and nothing else`, () => {
-    const scripts = on === 'Mac' ? [macScript('m')] : [linuxScript('m', false), linuxScript('m', true)]
+    const scripts = on === 'Mac' ? [MAC_SCRIPT] : [linuxScript(false), linuxScript(true)]
     const found = scripts.map((script) => inShell(`${greeting('m')}\n${script}`))
     assert.deepEqual(sorted(found.flatMap((one) => one.uses)), [...uses].sort())
     // The script itself, and what it is asked to run: only what src/start.ts lets this side ask for.
     for (const { odd } of found) assert.deepEqual(odd, ['eval "$s"', '"$@"', '"$@"'])
+    // The other script of a Mac is in quotes in the first, where that does not look.
+    if (on === 'Mac') assert.deepEqual(inJavaScript(MAC_HELPER_SCRIPT), { uses: sorted(helper!), odd: [] })
   })
 }
 

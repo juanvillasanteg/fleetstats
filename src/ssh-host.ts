@@ -11,9 +11,11 @@
 import { EventEmitter } from 'node:events'
 import { performance } from 'node:perf_hooks'
 import { readCoreGroups } from './core-groups.ts'
-import { LinuxProcessSampler, PASSWD_PATH, PROC_PATH, PROC_UPTIME_PATH } from './linux-processes.ts'
+import { CLOCK_TICKS_PER_SECOND, exeName, FALLBACK_PAGE_BYTES, LinuxProcessSampler, PASSWD_PATH, PROC_UPTIME_PATH, type FoundProcess, type ProcStat } from './linux-processes.ts'
 import {
+  isWslRelease,
   LinuxSystemReader,
+  meminfoBytes,
   NVIDIA_GPUS_PATH,
   NVIDIA_VERSION_PATH,
   PROC_DISKSTATS_PATH,
@@ -27,16 +29,20 @@ import {
   SYS_HWMON_PATH,
   SYS_PCI_DEVICES_PATH,
   SYS_POWER_SUPPLY_PATH,
-  SYS_THERMAL_PATH
+  SYS_THERMAL_PATH,
+  WSL_HOST_TEMP_TIMEOUT_MS,
+  WSL_LIB_PATH
 } from './linux-system.ts'
 import { MacMemoryReader, SYSCTL_PATH, type ExecFile } from './mac-memory.ts'
-import { MacSystemReader, OSASCRIPT_PATH, withDeadline, type StatFsAsync } from './mac-system.ts'
+import { MacSystemReader, withDeadline, type StatFsAsync } from './mac-system.ts'
 import type { LocalSample } from './model.ts'
 import { MAX_PROCESSES, ProcessSampler, type ProcessTable, type SpawnTop, type TopChild } from './processes.ts'
 import { LocalSampler, type CpuInfo, type OsSource } from './sampler.ts'
-import type { Answer } from './ssh.ts'
-import { linuxScript, macScript } from './ssh-scripts.ts'
+import { linuxScript, MAC_SCRIPT } from './ssh-scripts.ts'
 import { isListed } from './start.ts'
+
+/** What a host prints for a question, and how what printed it ended. */
+export type Answer = { text: string; status: number }
 
 /** What a host is asked through, whichever connection is open. Null: there is no answer. */
 export interface HostLink {
@@ -53,11 +59,11 @@ export interface Host {
 }
 
 /** How to read a host that says it is `about` (`uname -snrm`); null for a system nothing reads. */
-export function hostFor(about: string): { script: (mark: string) => string; host: (link: HostLink) => Host } | null {
+export function hostFor(about: string): { script: string; host: (link: HostLink) => Host } | null {
   const [system, name = '', release = '', machine = ''] = about.split(' ')
   const is = { name, release, arch: ARCH[machine] ?? machine }
-  if (system === 'Linux') return { script: (mark) => linuxScript(mark, /microsoft/i.test(release)), host: (link) => new LinuxHost(link, is) }
-  if (system === 'Darwin') return { script: macScript, host: (link) => new MacHost(link, is) }
+  if (system === 'Linux') return { script: linuxScript(isWslRelease(release)), host: (link) => new LinuxHost(link, is) }
+  if (system === 'Darwin') return { script: MAC_SCRIPT, host: (link) => new MacHost(link, is) }
   return null
 }
 
@@ -69,17 +75,18 @@ const ARCH: Record<string, string> = { x86_64: 'x64', amd64: 'x64', i686: 'ia32'
 /** A program's answer, network included, is waited for at least this long. */
 const PROGRAM_DEADLINE_MS = 5_000
 /** nvidia-smi answers a question asked over a network within this, or it had to wake the driver. */
-const GPU_QUICK_MS = 1_000
-/** PowerShell takes seconds to start, more on a busy machine. */
-const POWERSHELL_DEADLINE_MS = 25_000
+const GPU_QUICK_OVER_SSH_MS = 1_000
 const MAC_HELPER_DEADLINE_MS = 5_000
 /** A Mac works out when it started from its clock, which is set right now and then. */
 const BOOT_MARGIN_MS = 60_000
+/** How long `top` has to be quiet for its sample to be whole: one cut in two by the network would
+ *  lose its second half. */
+const TOP_QUIET_OVER_SSH_MS = 1_000
 /** The most a list of processes may hold: 500 bytes for each of the most that are kept. */
 const LIST_MAX = 500 * MAX_PROCESSES
 /** Whose a process is and what it runs are asked once, and of every one again after this long:
  *  a process can change both. */
-const WHO_MAX_AGE_MS = 60_000
+const WHO_MAX_AGE_MS = 5 * 60_000
 
 /** The programs src/programs.ts lists, run on the host. One of its words cannot have a space. */
 function programsOf(link: HostLink): ExecFile {
@@ -127,28 +134,41 @@ export class HostFiles {
   }
 }
 
-/** The questions that bring files, each asked when its first path is wanted and answering for the
- *  others: a reader looks at that one first, and at the rest as it goes. */
+/** The questions that bring files, and where those are. Each is asked once a reading at most, when
+ *  the first of its paths is wanted. */
 const FILES: readonly (readonly [question: string, ...paths: string[]])[] = [
   ['route', PROC_NET_ROUTE_PATH, PROC_NET_IPV6_ROUTE_PATH],
   ['disk', SYS_BLOCK_PATH, PROC_DISKSTATS_PATH],
   ['mounts', PROC_MOUNTINFO_PATH, PROC_MOUNTS_PATH],
-  ['gpu', SYS_DRM_PATH, NVIDIA_VERSION_PATH, NVIDIA_GPUS_PATH, SYS_PCI_DEVICES_PATH, '/usr/lib/wsl/lib'],
+  ['gpu', SYS_DRM_PATH, NVIDIA_VERSION_PATH, NVIDIA_GPUS_PATH, SYS_PCI_DEVICES_PATH, WSL_LIB_PATH],
   ['temp', SYS_HWMON_PATH, SYS_THERMAL_PATH],
   ['battery', SYS_POWER_SUPPLY_PATH]
 ]
 
+const MS_PER_TICK = 1000 / CLOCK_TICKS_PER_SECOND
+
 /** `cpu<N>` in /proc/stat, as `os.cpus()` gives it: user, nice, system, idle and interrupts, in ms. */
 export function parseCpus(text: string | null, model: string): CpuInfo[] {
   return [...(text ?? '').matchAll(/^cpu\d+ (\d+) (\d+) (\d+) (\d+) \d+ (\d+)/gm)].map((found) => {
-    const [user, nice, sys, idle, irq] = found.slice(1).map((ticks) => Number(ticks) * 10) as [number, number, number, number, number]
+    const [user, nice, sys, idle, irq] = found.slice(1).map((ticks) => Number(ticks) * MS_PER_TICK) as [number, number, number, number, number]
     return { model, times: { user, nice, sys, idle, irq } }
   })
 }
 
-type Who = { uid: number | null; exe: string | null }
+/** A line of `processes`: `<pid> (<name>) <state> <parent> <user time> <system time> <start>
+ *  <address space> <resident pages>`, as /proc/<pid>/stat has them. */
+export function parseProcessLine(line: string): ProcStat | null {
+  const found = /^(\d{1,10}) \((.*)\) ([A-Za-z]) (\d{1,10}) (\d{1,16}) (\d{1,16}) (\d{1,16}) (\d{1,20}) (\d{1,16})$/.exec(line)
+  if (!found) return null
+  const [ppid, user, system, startTicks, vsize, rssPages] = found.slice(4).map(Number) as [number, number, number, number, number, number]
+  const cpuTicks = user + system
+  if (![cpuTicks, startTicks, rssPages].every(Number.isSafeInteger)) return null
+  return { pid: Number(found[1]), comm: found[2]!, state: found[3]!, ppid, cpuTicks, startTicks, vsize, rssPages }
+}
 
-export class LinuxHost implements Host {
+type Who = Pick<FoundProcess, 'uid' | 'exe'>
+
+class LinuxHost implements Host {
   private readonly link: HostLink
   private readonly is: Is
   /** What every reading brings: /proc/stat, meminfo, loadavg, uptime and net/dev. */
@@ -161,8 +181,8 @@ export class LinuxHost implements Host {
   private pageBytes: number | null = null
   /** /proc/uptime as last read: with every reading, and again after a list of processes. */
   private uptime: string | null = null
-  /** The processes of the last list by their id: a line of /proc/<pid>/stat, and whose it is. */
-  private processes = new Map<number, string>()
+  /** Whose each process of the last list is and what it runs; `key` tells it from another with the
+   *  same id. */
   private who = new Map<number, Who & { key: string }>()
   private whoAt = Number.NEGATIVE_INFINITY
   private sampler!: LocalSampler
@@ -178,7 +198,6 @@ export class LinuxHost implements Host {
   private begin(): void {
     this.now = new HostFiles()
     const mono = (): number => this.stamp + (performance.now() - this.stampedAt)
-    const space = spaceOf(this.link)
     const readFile = (path: string): Promise<string | null> => this.readFile(path)
     const readDir = (path: string): Promise<string[] | null> => this.readDir(path)
     const system = new LinuxSystemReader({
@@ -186,13 +205,12 @@ export class LinuxHost implements Host {
       readFile,
       readDir,
       exec: programsOf(this.link),
-      hostTemp: (question = 'temp') => this.link.askHelper(question, POWERSHELL_DEADLINE_MS),
+      hostTemp: (question = 'temp') => this.link.askHelper(question, WSL_HOST_TEMP_TIMEOUT_MS),
       mono,
-      statfs: space,
-      statfsAsync: space,
-      gpuQuickMs: GPU_QUICK_MS
+      statfs: spaceOf(this.link),
+      gpuQuickMs: GPU_QUICK_OVER_SSH_MS
     })
-    const memory = (key: string): number => Number(new RegExp(`^${key}:\\s+(\\d+) kB`, 'm').exec(this.now.file('/proc/meminfo') ?? '')?.[1] ?? Number.NaN) * 1024
+    const memory = (key: string): number => meminfoBytes(this.now.file('/proc/meminfo'), key)
     const source: OsSource = {
       cpus: () => parseCpus(this.now.file('/proc/stat'), this.model),
       totalmem: () => memory('MemTotal'),
@@ -211,16 +229,15 @@ export class LinuxHost implements Host {
     this.list = new LinuxProcessSampler({
       platform: 'linux',
       readFile,
-      readDir,
+      readProcesses: () => this.readProcesses(),
       readPageBytes: async () => this.pageBytes,
-      statUid: async (path) => this.who.get(pidOf(path))?.uid ?? null,
-      readLink: async (path) => this.who.get(pidOf(path))?.exe ?? null,
       mono,
       cores: () => source.cpus().length
     })
   }
 
   async read(processes: boolean, watched: boolean): Promise<{ sample: LocalSample; table: ProcessTable | null }> {
+    this.answers.clear()
     const once = this.pageBytes === null ? this.link.ask('once') : null
     const now = await this.link.ask('now')
     const files = new HostFiles(now?.text)
@@ -234,7 +251,8 @@ export class LinuxHost implements Host {
     if (once) {
       const known = new HostFiles((await once)?.text)
       this.model = /:\s*(.+)/.exec(known.file('/proc/cpuinfo') ?? '')?.[1]?.trim() ?? ''
-      this.pageBytes = Number(/(\d+) kB/.exec(known.file('/proc/self/smaps') ?? '')?.[1] ?? 4) * 1024
+      const kib = /(\d+) kB/.exec(known.file('/proc/self/smaps') ?? '')?.[1]
+      this.pageBytes = kib ? Number(kib) * 1024 : FALLBACK_PAGE_BYTES
     }
     const [table] = await Promise.all([processes ? this.list.publishTable() : null, this.sampler.prepare(watched)])
     return { sample: this.sampler.sample(), table }
@@ -243,8 +261,6 @@ export class LinuxHost implements Host {
   disconnected(): void {}
 
   private async readFile(path: string): Promise<string | null> {
-    const process = /^\/proc\/(\d+)\/stat$/.exec(path)
-    if (process) return this.processes.get(Number(process[1])) ?? null
     if (path === PASSWD_PATH) return (await this.link.ask('users'))?.text ?? null
     if (path === PROC_OSRELEASE_PATH) return this.is.release
     if (path === PROC_UPTIME_PATH) return this.uptime
@@ -252,51 +268,45 @@ export class LinuxHost implements Host {
   }
 
   private async readDir(path: string): Promise<string[] | null> {
-    if (path === PROC_PATH) return this.listProcesses()
     return (await this.answerWith(path))?.dir(path) ?? null
   }
 
-  /** The answer that has `path` in it: asked for now when it is the first of its question. */
+  /** The answer that has `path` in it. */
   private answerWith(path: string): Promise<HostFiles> | undefined {
-    const files = FILES.find(([, ...paths]) => paths.some((held) => path === held || path.startsWith(`${held}/`)))
-    if (!files) return undefined
-    const [question, first] = files
-    if (path === first) this.answers.set(question, this.link.ask(question).then((answer) => new HostFiles(answer?.text)))
-    return this.answers.get(question)
+    const question = FILES.find(([, ...roots]) => roots.some((root) => path === root || path.startsWith(`${root}/`)))?.[0]
+    if (!question) return undefined
+    let answer = this.answers.get(question)
+    if (!answer) this.answers.set(question, (answer = this.link.ask(question).then((got) => new HostFiles(got?.text))))
+    return answer
   }
 
-  /** The ids of the processes there are, once what each is has been read, and whose it is. */
-  private async listProcesses(): Promise<string[] | null> {
+  private async readProcesses(): Promise<FoundProcess[] | null> {
     const answer = await this.link.ask('processes', LIST_MAX)
     if (!answer) return null
     this.uptime = new HostFiles(answer.text).file(PROC_UPTIME_PATH)
-    this.processes = new Map()
-    const keys = new Map<number, string>()
-    for (const line of answer.text.split('\n')) {
-      const found = /^(\d{1,10}) (\(.*\)) ([A-Za-z]) (\d+) (\d+ \d+) (\d+) (\d+ \d+)$/.exec(line)
-      if (!found) continue
-      const [, pid, name, state, parent, used, start, size] = found
-      // As /proc/<pid>/stat has it, with nothing where the host left out what is not used.
-      this.processes.set(Number(pid), `${pid} ${name} ${state} ${parent}${' 0'.repeat(9)} ${used}${' 0'.repeat(6)} ${start} ${size}`)
-      keys.set(Number(pid), `${start} ${name}`)
-    }
+    const stats = answer.text.split('\n').flatMap((line) => parseProcessLine(line) ?? [])
+    const keyOf = (stat: ProcStat): string => `${stat.startTicks} ${stat.comm}`
     const all = performance.now() - this.whoAt >= WHO_MAX_AGE_MS
     if (all) this.whoAt = performance.now()
-    const known = new Map([...this.who].filter(([pid, { key }]) => !all && keys.get(pid) === key))
-    const asked = [...keys.keys()].filter((pid) => !known.has(pid))
-    if (asked.length > 0) {
-      const found = parseWho((await this.link.ask(`who ${asked.join(' ')}`, LIST_MAX))?.text ?? '')
-      for (const pid of asked) known.set(pid, { uid: null, exe: null, ...found.get(pid), key: keys.get(pid)! })
+    const who = new Map<number, Who & { key: string }>()
+    const unknown: ProcStat[] = []
+    for (const stat of stats) {
+      const known = this.who.get(stat.pid)
+      if (!all && known?.key === keyOf(stat)) who.set(stat.pid, known)
+      else unknown.push(stat)
     }
-    this.who = known
-    return [...this.processes.keys()].map(String)
+    if (unknown.length > 0) {
+      const found = parseWho((await this.link.ask(`who ${unknown.map(({ pid }) => pid).join(' ')}`, LIST_MAX))?.text ?? '')
+      // One there was no answer for is asked again with the next list.
+      for (const stat of unknown) who.set(stat.pid, { uid: null, exe: null, ...found.get(stat.pid), key: found.has(stat.pid) ? keyOf(stat) : '' })
+    }
+    this.who = who
+    return stats.map((stat) => ({ stat, ...who.get(stat.pid)! }))
   }
 }
 
-const pidOf = (path: string): number => Number(/^\/proc\/(\d+)/.exec(path)?.[1])
-
-/** `ls -ldn <pid>… <pid>/exe…`: whose each process is and what it runs, `/<name>` without the
- *  directory, which the host leaves out. */
+/** `ls -ldn <pid>… <pid>/exe…`: whose each process is, and the name of what it runs. The host
+ *  leaves out the folder it is in. */
 export function parseWho(text: string): Map<number, Who> {
   const all = new Map<number, Who>()
   for (const line of text.split('\n')) {
@@ -304,7 +314,7 @@ export function parseWho(text: string): Map<number, Who> {
     if (!found) continue
     const one = all.get(Number(found[2])) ?? { uid: null, exe: null }
     if (line.startsWith('d')) one.uid = Number(found[1])
-    else one.exe = found[3] ?? null
+    else one.exe = exeName(found[3])
     all.set(Number(found[2]), one)
   }
   return all
@@ -312,7 +322,7 @@ export function parseWho(text: string): Map<number, Who> {
 
 // --- Mac -----------------------------------------------------------------------------------------
 
-export const MAC_ONCE_ARGS = ['-n', 'hw.logicalcpu', 'hw.memsize', 'kern.boottime', 'machdep.cpu.brand_string'] as const
+const MAC_ONCE_ARGS = ['-n', 'hw.logicalcpu', 'hw.memsize', 'kern.boottime', 'machdep.cpu.brand_string'] as const
 
 /** What MAC_HELPER_SCRIPT answers to `now`: when, the load, and each core's time busy and idle. */
 export function parseMacNow(text: string | null): { at: number; load: number[]; cores: { busy: number; idle: number }[] } | null {
@@ -322,21 +332,22 @@ export function parseMacNow(text: string | null): { at: number; load: number[]; 
     at: Number(at),
     load: [one, five, fifteen].map(Number),
     cores: cores.map((core) => {
-      const [busy, idle] = core.split('.').map((ticks) => Number.parseInt(ticks, 36) * 10)
+      const [busy, idle] = core.split('.').map((ticks) => Number.parseInt(ticks, 36) * MS_PER_TICK)
       return { busy: busy!, idle: idle! }
     })
   }
 }
 
-export class MacHost implements Host {
+class MacHost implements Host {
   private readonly link: HostLink
   private readonly is: Is
   private readonly programs: ExecFile
+  /** What the helper said last. */
   private now: ReturnType<typeof parseMacNow> = null
   /** The host's clock when it gave `now` (this computer's without one), and when that came. */
   private stamp = 0
   private stampedAt = 0
-  private known: { cores: number; memory: number; bootedAt: number; model: string } | null = null
+  private known: { cores: number; memory: number; model: string } | null = null
   private readers: { sampler: LocalSampler; list: ProcessSampler } | null = null
   /** When it started, as last known. */
   private bootedAt = 0
@@ -344,17 +355,10 @@ export class MacHost implements Host {
   constructor(link: HostLink, is: Is) {
     this.link = link
     this.is = is
-    const programs = programsOf(link)
-    // The temperatures are the helper's: starting `osascript` for each reading costs far more.
-    this.programs = async (file, args, options) => {
-      if (file !== OSASCRIPT_PATH) return programs(file, args, options)
-      const answer = await link.askHelper(`temps ${args.at(-1)}`, MAC_HELPER_DEADLINE_MS)
-      return { error: answer === null ? new Error('no helper') : null, stdout: (answer ?? '').replace(/^temps /, '') }
-    }
+    this.programs = programsOf(link)
   }
 
   private begin(known: NonNullable<MacHost['known']>): NonNullable<MacHost['readers']> {
-    const space = spaceOf(this.link)
     const sampler: LocalSampler = new LocalSampler(
       {
         cpus: () => (this.now?.cores ?? []).map(({ busy, idle }) => ({ model: known.model, times: { user: busy, nice: 0, sys: 0, idle, irq: 0 } })),
@@ -362,7 +366,7 @@ export class MacHost implements Host {
         // Not read: what a Mac has free says little, and its own reading of the memory is used.
         freemem: () => 0,
         loadavg: () => this.now?.load ?? [],
-        uptime: () => (this.stamp - (this.known ?? known).bootedAt) / 1000,
+        uptime: () => (this.stamp - this.bootedAt) / 1000,
         hostname: () => this.is.name,
         platform: () => 'darwin',
         arch: () => this.is.arch,
@@ -377,9 +381,10 @@ export class MacHost implements Host {
         platform: 'darwin',
         exec: this.programs,
         mono: () => this.stamp,
-        statfs: space,
-        statfsAsync: space,
+        statfs: spaceOf(this.link),
         cpuModel: known.model,
+        // Starting `osascript` for each would cost far more: the helper is one already.
+        temps: async (keys) => (await this.link.askHelper(`temps ${keys}`, MAC_HELPER_DEADLINE_MS))?.replace(/^temps /, '') ?? null,
         volumeName: async () => (await this.link.ask('volume'))?.text.split('\n')[0] || null,
         heavyAllowed: () => sampler.latest()?.macMemory?.pressure !== 'critical'
       })
@@ -390,7 +395,8 @@ export class MacHost implements Host {
       spawnTop: this.top,
       wall: () => Math.round(this.stamp + (performance.now() - this.stampedAt)),
       cores: () => known.cores,
-      firstSampleWaitMs: 0
+      firstSampleWaitMs: 0,
+      topQuietMs: TOP_QUIET_OVER_SSH_MS
     })
     void readCoreGroups('darwin', known.cores, (file, args, options, done) => {
       void this.programs(file, args, { ...options, maxBuffer: 1024 }).then(({ error, stdout }) => done(error, stdout))
@@ -410,7 +416,7 @@ export class MacHost implements Host {
       // Started again, or another clock: the readers begin with nothing.
       if (Math.abs(bootedAt - this.bootedAt) > BOOT_MARGIN_MS) this.readers = null
       this.bootedAt = bootedAt
-      this.known = { cores: Number(cores), memory: Number(memory), bootedAt, model: model?.trim() ?? '' }
+      this.known = { cores: Number(cores), memory: Number(memory), model: model?.trim() ?? '' }
     }
     if (!this.readers) {
       // They take what there is as the reading before, and there is none.
@@ -440,32 +446,19 @@ export class MacHost implements Host {
     this.known = null
   }
 
-  /** `top` on the host. Its lines come one by one, and are handed on when no more do: a sample cut
-   *  in two by the network would lose its second half. */
+  /** `top` on the host. */
   private readonly top: SpawnTop = (_file, args) => {
-    const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), kill: () => true })
-    let lines = ''
-    let quiet: ReturnType<typeof setTimeout> | undefined
-    this.link.listenTop((line) => {
-      lines = lines.length < LIST_MAX ? `${lines}${line}\n` : ''
-      clearTimeout(quiet)
-      quiet = setTimeout(() => {
-        child.stdout.emit('data', lines)
-        lines = ''
-      }, TOP_QUIET_MS)
-    })
-    child.kill = () => {
-      clearTimeout(quiet)
+    const stdout = new EventEmitter()
+    const kill = (): boolean => {
       this.link.listenTop(null)
       void this.link.ask('top off')
       return true
     }
+    const child = Object.assign(new EventEmitter(), { stdout, kill })
+    this.link.listenTop((line) => stdout.emit('data', `${line}\n`))
     void this.link.ask(`top ${args[args.indexOf('-s') + 1]}`).then((answer) => {
       if (!answer) child.emit('exit', 1, null)
     })
     return child as unknown as TopChild
   }
 }
-
-/** How long `top` has to be quiet for its sample to be whole, over a slow network. */
-const TOP_QUIET_MS = 1_000

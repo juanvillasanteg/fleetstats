@@ -2,17 +2,17 @@
 // here: what they answer, what they leave alone, and that they end leaving nothing behind. Linux
 // and Macs; Windows has no shell to run them. tools/smoke-ssh.ts does it through `ssh` itself.
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { assert, describe, test } from 'orca/testing'
-import { MAC_TEMP_SCRIPT } from '../src/mac-system.ts'
+import { BATTERY_FILES, LinuxSystemReader, readTextBounded } from '../src/linux-system.ts'
 import { HostFiles, parseDf, parseMacNow, parseWho } from '../src/ssh-host.ts'
-import { CHECK_SECONDS, FIRST_COMMAND, greeting, linuxScript, MAC_HELPER_SCRIPT, macScript, quoted } from '../src/ssh-scripts.ts'
+import { CHECK_SECONDS, FIRST_COMMAND, greeting, linuxScript, MAC_HELPER_SCRIPT, MAC_SCRIPT, quoted } from '../src/ssh-scripts.ts'
 
 const MARK = 'm4rk'
 const mac = process.platform === 'darwin'
-const script = mac ? macScript(MARK) : linuxScript(MARK, false)
+const script = mac ? MAC_SCRIPT : linuxScript(false)
 const SHELLS = [
   ['/bin/sh'],
   ['/bin/dash'],
@@ -97,7 +97,7 @@ for (const shell of SHELLS) {
         assert.ok(new HostFiles(answers.mounts!.text).file('/proc/self/mountinfo'))
         const [who] = await talk.ask(`who ${process.pid} 999999999`)
         // Never the folder a program is in.
-        assert.deepEqual([...parseWho(who!.text)], [[process.pid, { uid: os.userInfo().uid, exe: `/${path.basename(process.execPath)}` }]])
+        assert.deepEqual([...parseWho(who!.text)], [[process.pid, { uid: os.userInfo().uid, exe: path.basename(process.execPath) }]])
       } finally {
         talk.end()
       }
@@ -139,10 +139,10 @@ if (SHELLS.length > 0) {
 
   // The one thing here that could do harm: with nothing to end, nothing is ended.
   test('what is ended is only what the script started', () => {
-    for (const text of [linuxScript(MARK, true), macScript(MARK)]) {
+    for (const text of [linuxScript(true), MAC_SCRIPT]) {
       const kills = [...text.matchAll(/\bkill\b(.*?)(?:;|'|$)/gm)].map((found) => found[1]!.trim())
       assert.ok(kills.length > 5)
-      for (const what of kills) assert.match(what, /^(-9 |-0 )?"\$(dog|job|top|nap|me)"( \|\| exit)?$/)
+      for (const what of kills) assert.match(what, /^(-9 |-0 )?"\$(dog|job|top|nap|me)"$/)
       assert.ok(text.includes('\ns= me= job= dog= top=\n'))
     }
   })
@@ -177,11 +177,12 @@ if (SHELLS.length > 0 && !mac) {
     put('/sys/class/power_supply/AC/type', 'Mains')
     put('/sys/class/power_supply/AC/online', '1')
     put('/sys/class/power_supply/BAT0/type', 'Battery')
-    put('/sys/class/power_supply/BAT0/capacity', '80')
+    for (const file of BATTERY_FILES) put(`/sys/class/power_supply/BAT0/${file}`, '80')
     put('/sys/class/power_supply/mouse/type', 'Battery')
     put('/sys/class/power_supply/mouse/scope', 'Device')
     put('/sys/class/power_supply/mouse/capacity', '30')
-    const talk = new Talk(SHELLS[0]!, script, (all) => all.replaceAll('/sys/', `${root}/sys/`).replaceAll('/proc/driver/', `${root}/proc/driver/`))
+    put('/usr/lib/wsl/lib/nvidia-smi', 'x')
+    const talk = new Talk(SHELLS[0]!, script, (all) => all.replaceAll(/\/(sys|proc\/driver|usr\/lib\/wsl)\//g, `${root}/$1/`))
     try {
       const [gpu, temp, battery] = (await talk.ask('gpu', 'temp', 'battery')).map(({ text }) => new HostFiles(text.replaceAll(root, '')))
       const drm = '/sys/class/drm'
@@ -195,6 +196,25 @@ if (SHELLS.length > 0 && !mac) {
       assert.deepEqual([temp!.file('/sys/class/thermal/thermal_zone0/temp'), temp!.file('/sys/class/thermal/thermal_zone1/temp')], ['51000\n', null])
       const supply = '/sys/class/power_supply'
       assert.deepEqual([battery!.file(`${supply}/AC/online`), battery!.file(`${supply}/BAT0/capacity`), battery!.file(`${supply}/mouse/capacity`)], ['1\n', '80\n', null])
+
+      // What the reader of this computer looks at, there has to be in what a host says. Nothing
+      // else would tell that it looks at a file the script knows nothing of.
+      const answers = [gpu!, temp!, battery!]
+      const missed: string[] = []
+      await new LinuxSystemReader({
+        platform: 'linux',
+        readFile: async (file) => {
+          if (!/^\/(sys|proc\/driver)\//.test(file)) return null
+          const text = await readTextBounded(path.join(root, file))
+          if (text !== null && !answers.some((answer) => answer.file(file) !== null)) missed.push(file)
+          return text
+        },
+        readDir: async (dir) => (dir === '/sys/block' || !existsSync(path.join(root, dir)) ? null : readdirSync(path.join(root, dir))),
+        exec: async () => ({ error: null, stdout: '' }),
+        hostTemp: async () => null,
+        statfs: () => null
+      }).refresh()
+      assert.deepEqual(missed, [])
     } finally {
       talk.end()
       rmSync(root, { recursive: true, force: true })
@@ -220,12 +240,6 @@ if (mac) {
     assert.equal(typeof JSON.parse(frames[1]!.replace('temps ', '')), 'object')
   })
 }
-
-test('the Mac\'s helper has the script that reads its temperatures, under another name', () => {
-  assert.ok(MAC_TEMP_SCRIPT.startsWith('function run('))
-  assert.equal([...MAC_HELPER_SCRIPT.matchAll(/^function run\(/gm)].length, 1)
-  assert.ok(MAC_HELPER_SCRIPT.startsWith('function temps('))
-})
 
 test('a text is one word of the shell, whatever it has', () => {
   assert.equal(quoted("it's $HOME"), `'it'\\''s $HOME'`)

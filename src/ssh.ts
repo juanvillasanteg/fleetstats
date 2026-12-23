@@ -13,7 +13,7 @@ import { BEACON_INTERVAL_MS, encodeBeacon } from './beacon.ts'
 import { isEnvironmentId } from './bounds.ts'
 import { withDeadline } from './mac-system.ts'
 import { encodeProcessLine } from './process-line.ts'
-import { hostFor, type Host, type HostLink } from './ssh-host.ts'
+import { hostFor, type Answer, type Host, type HostLink } from './ssh-host.ts'
 import { FIRST_COMMAND, greeting } from './ssh-scripts.ts'
 import { spawn } from './start.ts'
 
@@ -47,7 +47,7 @@ export function sshReaders(config: unknown, version: string | null = null, start
   return readers
 }
 
-export function loadSshReaders(version: string | null = null): Map<string, RemoteReader> {
+export function loadSshReaders(version: string | null): Map<string, RemoteReader> {
   try {
     return sshReaders(JSON.parse(readFileSync(new URL('../ssh-hosts.json', import.meta.url), 'utf8')), version)
   } catch (error) {
@@ -92,7 +92,6 @@ const ANSWER_MAX = 1024 * 1024
 const NOISE_MAX = 64 * 1024
 const FRAME_MAX = 4_096
 
-export type Answer = { text: string; status: number }
 type Question = { text: string; max: number; resolve: (answer: Answer) => void; reject: (error: Error) => void }
 
 /** The host was busy with `question` for too long. */
@@ -109,12 +108,14 @@ class Stuck extends Error {
 export class SshConnection {
   /** What the host says it is: the answer of `uname -snrm`. */
   readonly greeted: Promise<string>
-  /** Why it ended, once it has. */
-  ended: Error | null = null
+  /** The host has its script: before that, a question would be taken for a part of it. */
+  started = false
   readonly mark = randomBytes(9).toString('hex')
+  /** Why it ended, once it has. */
+  private ended: Error | null = null
   private readonly child: ChildProcessWithoutNullStreams
   private readonly onFrame: (text: string) => void
-  private readonly onEnd: () => void
+  private readonly onEnd: (why: Error) => void
   private readonly stuckMs: number
   private readonly questions: Question[] = []
   /** Running while the host is busy with the first of them. */
@@ -125,7 +126,7 @@ export class SshConnection {
   private cut = ''
   private greet!: { resolve: (about: string) => void; reject: (error: Error) => void } | null
 
-  constructor(child: ChildProcessWithoutNullStreams, onFrame: (text: string) => void, onEnd: () => void, stuckMs = STUCK_MS) {
+  constructor(child: ChildProcessWithoutNullStreams, onFrame: (text: string) => void, onEnd: (why: Error) => void, stuckMs = STUCK_MS) {
     this.onFrame = onFrame
     this.onEnd = onEnd
     this.stuckMs = stuckMs
@@ -146,6 +147,7 @@ export class SshConnection {
   /** Has the host run `script` from now on. */
   start(script: string): void {
     this.child.stdin.write(`${script}\n${this.mark}\n`)
+    this.started = true
   }
 
   ask(text: string, max = ANSWER_MAX): Promise<Answer> {
@@ -173,7 +175,7 @@ export class SshConnection {
     this.greet = null
     for (const question of this.questions.splice(0)) question.reject(why)
     this.child.kill()
-    this.onEnd()
+    this.onEnd(why)
   }
 
   private take(chunk: string): void {
@@ -236,8 +238,6 @@ class SshReader implements RemoteReader, HostLink {
   private readonly run = randomBytes(4).toString('hex')
   private seq = 0
   private connection: SshConnection | null = null
-  /** The host has the script: before that, a question would be taken for a part of it. */
-  private ready = false
   private host: Host | null = null
   /** What `host` said it was, to know another by. */
   private about = ''
@@ -293,7 +293,7 @@ class SshReader implements RemoteReader, HostLink {
   private async readNow(processes: boolean, watched: boolean): Promise<{ line: string }[]> {
     if (this.helperLostAt !== null && performance.now() - this.helperLostAt >= HELPER_RETRY_MS) this.disconnect(new Error('starting again'))
     this.lastEnd = null
-    const host = this.ready && this.host ? this.host : await this.connect()
+    const host = this.connection?.started && this.host ? this.host : await this.connect()
     if (performance.now() - this.stayedAt >= STAY_MS) {
       this.stayedAt = performance.now()
       void this.ask('stay')
@@ -308,15 +308,14 @@ class SshReader implements RemoteReader, HostLink {
   }
 
   private async connect(): Promise<Host> {
-    const connection = new SshConnection(this.startSsh([...SSH_ARGS, this.alias, FIRST_COMMAND]), (text) => this.takeFrame(text), () => {
-      if (this.connection === connection) this.disconnect(connection.ended!)
+    const connection = new SshConnection(this.startSsh([...SSH_ARGS, this.alias, FIRST_COMMAND]), (text) => this.takeFrame(text), (why) => {
+      if (this.connection === connection) this.disconnect(why)
     }, this.stuckMs)
     this.connection = connection
     const about = await connection.greeted
     const kind = hostFor(about)
     if (!kind) throw new Error(`it runs ${about.split(' ')[0]?.slice(0, 32) || 'an unknown system'}: only Linux and Macs can be read over SSH`)
-    connection.start(kind.script(connection.mark))
-    this.ready = true
+    connection.start(kind.script)
     this.stayedAt = performance.now()
     if (!this.host || this.about !== about) this.host = kind.host(this)
     this.about = about
@@ -326,7 +325,6 @@ class SshReader implements RemoteReader, HostLink {
   private disconnect(why: Error): void {
     const connection = this.connection
     this.connection = null
-    this.ready = false
     this.lastEnd = why
     // Once can be the network. Without `now` there is no reading, so it is always asked.
     if (why instanceof Stuck && why.question !== 'now') {
@@ -343,7 +341,7 @@ class SshReader implements RemoteReader, HostLink {
 
   async ask(question: string, max?: number): Promise<Answer | null> {
     const held = this.held.get(question)
-    if (!this.connection || !this.ready || (held && performance.now() < held.until)) return null
+    if (!this.connection?.started || (held && performance.now() < held.until)) return null
     try {
       const answer = await this.connection.ask(question, max)
       this.held.delete(question)
@@ -355,7 +353,7 @@ class SshReader implements RemoteReader, HostLink {
 
   async askHelper(question: string, deadlineMs: number): Promise<string | null> {
     const connection = this.connection
-    if (!connection || !this.ready || this.helperLostAt !== null) return null
+    if (!connection?.started || this.helperLostAt !== null) return null
     const answer = new Promise<string | null>((resolve) => this.helperAsked.push(resolve))
     void this.ask(`helper ${question}`).then((sent) => {
       if (sent?.status !== 0 && this.connection === connection) this.helperLost()

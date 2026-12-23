@@ -9,7 +9,8 @@ import { PassThrough } from 'node:stream'
 import { assert, describe, test } from 'orca/testing'
 import { decodeBeacon } from '../src/beacon.ts'
 import { decodeProcessLine } from '../src/process-line.ts'
-import { HostFiles, hostFor, parseCpus, parseDf, parseMacNow, parseWho, type HostLink } from '../src/ssh-host.ts'
+import { HostFiles, hostFor, parseCpus, parseDf, parseMacNow, parseProcessLine, parseWho, type HostLink } from '../src/ssh-host.ts'
+import { fixtureText } from './helpers.ts'
 import { SSH_ARGS, SshConnection, sshReaders, type StartSsh } from '../src/ssh.ts'
 
 /** An `ssh` that is not one: what it is sent, and a way to say what the host would. */
@@ -291,7 +292,7 @@ describe('a Mac', () => {
     const ticks = (part: number) => Math.round(((clock.at / 1000 - booted) * 100) * part).toString(36)
     const text = (question: string): string | null => {
       if (question === '/usr/sbin/sysctl -n hw.logicalcpu hw.memsize kern.boottime machdep.cpu.brand_string') return `4\n15032385536\n{ sec = ${booted}, usec = 0 } Sun Jan  3 18:13:20 2027\nIntel(R) Core(TM) i7-8700B CPU @ 3.20GHz\n`
-      if (question === '/usr/bin/vm_stat') return 'Mach Virtual Memory Statistics: (page size of 4096 bytes)\nPages free:                                  1137678.\nPages active:                                 699844.\nPages inactive:                               699923.\nPages speculative:                            200000.\nPages throttled:                                   0.\nPages wired down:                             500000.\nPages purgeable:                               10000.\nFile-backed pages:                            900000.\nAnonymous pages:                              690000.\nPages occupied by compressor:                  50000.\nSwapins:                                           0.\nSwapouts:                                          0.\n'
+      if (question === '/usr/bin/vm_stat') return fixtureText('vm_stat-4k.txt')
       if (question.startsWith('/usr/sbin/sysctl -n hw.memsize')) return '15032385536\ntotal = 1024.00M  used = 0.00M  free = 1024.00M  (encrypted)\n1\n81\n'
       if (question.startsWith('/sbin/route')) return '   route to: default\n  interface: en0\n'
       if (question === '/usr/sbin/netstat -ibn -I en0') return `Name       Mtu   Network       Address            Ipkts Ierrs     Ibytes    Opkts Oerrs     Obytes  Coll\nen0        1500  <Link#5>    02:00:00:00:00:01     7275     0    ${clock.at}     2573     0     ${clock.at / 2}     0\n`
@@ -374,7 +375,9 @@ describe('what a host says is not believed as it is', () => {
     assert.equal(parseDf('df: /x: No such file'), null)
     assert.deepEqual(parseDf('Filesystem 1024-blocks Used Available Capacity Mounted on\nC:\\ 100 400 60 40% /mnt/c 1 2 3% /x'), { bsize: 1024, blocks: 100, bavail: 60 })
     assert.deepEqual(parseCpus('cpu  1 1 1 1\ncpu0 1 2 3 4 5 6 7 8\nbtime 5\n', 'x'), [{ model: 'x', times: { user: 10, nice: 20, sys: 30, idle: 40, irq: 60 } }])
-    assert.deepEqual([...parseWho('dr-xr-xr-x    9 0        0                0 Dec 23 19:30 1\nlrwxrwxrwx    1 0        0                0 Dec 23 19:30 1/exe -> /a 2\ndr-xr-xr-x 9 5 5 0 Dec 23 19:30 oops')], [[1, { uid: 0, exe: '/a 2' }]])
+    assert.deepEqual([...parseWho('dr-xr-xr-x    9 0        0                0 Dec 23 19:30 1\nlrwxrwxrwx    1 0        0                0 Dec 23 19:30 1/exe -> /a 2\ndr-xr-xr-x 9 5 5 0 Dec 23 19:30 oops')], [[1, { uid: 0, exe: 'a 2' }]])
+    assert.deepEqual(parseProcessLine('7 (a) (b) S 1 2 3 4 5 6'), { pid: 7, comm: 'a) (b', state: 'S', ppid: 1, cpuTicks: 5, startTicks: 4, vsize: 5, rssPages: 6 })
+    for (const line of ['7 (a) S 1 2 3 4 5', '7 a S 1 2 3 4 5 6', '7 (a) S 1 2 3 -4 5 6', '=/proc/uptime\t1.0 1.0']) assert.equal(parseProcessLine(line), null, line)
     const files = new HostFiles('=/sys/bus/pci/devices/0000:01:00.0/power/runtime_status\tactive\n/proc/net/route:eth0\t00000000\t1\n/proc/net/route:eth1\nnoise')
     assert.deepEqual([files.dir('/sys/bus/pci/devices'), files.file('/proc/net/route'), files.dir('/proc/driver'), files.file('/etc/shadow')], [['0000:01:00.0'], 'eth0\t00000000\t1\neth1\n', null, null])
     assert.equal(hostFor('MINGW64_NT-10.0 pc 3.5 x86_64'), null)

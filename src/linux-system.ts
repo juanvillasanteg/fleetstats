@@ -87,6 +87,8 @@ export const SYS_THERMAL_PATH = '/sys/class/thermal'
 export const NVIDIA_VERSION_PATH = '/proc/driver/nvidia/version'
 export const NVIDIA_GPUS_PATH = '/proc/driver/nvidia/gpus'
 export const NVIDIA_SMI_PATH = '/usr/bin/nvidia-smi'
+/** Where WSL puts what comes from its Windows, `nvidia-smi` among it. */
+export const WSL_LIB_PATH = '/usr/lib/wsl/lib'
 /** Where OpenZFS installs `zfs`, for each pool's size and use (`zfs list`). */
 export const ZFS_PATHS = ['/usr/sbin/zfs', '/sbin/zfs', '/usr/local/sbin/zfs'] as const
 const ZFS_MAX_BYTES = 16 * 1024
@@ -152,7 +154,7 @@ export const WSL_HOST_TEMP_ARGS = [
   ].join(' ')
 ] as const
 /** PowerShell takes seconds to start, more on a busy machine. */
-const WSL_HOST_TEMP_TIMEOUT_MS = 25_000
+export const WSL_HOST_TEMP_TIMEOUT_MS = 25_000
 const WSL_HOST_TEMP_MAX_BYTES = 256
 /** How long a reading waits for the host's answer, so that it carries this reading's figures: a
  *  PowerShell that is running answers in tens of ms. Shorter than the wait of the reading itself
@@ -278,6 +280,16 @@ export async function readBytesBounded(path: string, maxBytes = MAX_FILE_BYTES):
 export async function readTextBounded(path: string, maxBytes = MAX_FILE_BYTES): Promise<string | null> {
   const bytes = await readBytesBounded(path, maxBytes)
   return bytes ? bytes.toString('utf8') : null
+}
+
+/** Whether a kernel's release (PROC_OSRELEASE_PATH) is WSL's. */
+export function isWslRelease(release: string): boolean {
+  return /microsoft/i.test(release)
+}
+
+/** One of /proc/meminfo's figures, in bytes; NaN when it is not there. */
+export function meminfoBytes(text: string | null, key: string): number {
+  return Number(new RegExp(`^${key}:\\s+(\\d+) kB`, 'm').exec(text ?? '')?.[1]) * 1024
 }
 
 /** The names in a directory, or null when it cannot be listed. Never throws. */
@@ -600,7 +612,7 @@ function isPciAddress(name: string): boolean {
 export type PowerSupply = Readonly<Record<string, string | null | undefined>>
 
 /** What is read of a battery that powers the computer. */
-const BATTERY_FILES = ['present', 'status', 'capacity', 'energy_now', 'energy_full', 'power_now', 'charge_now', 'charge_full', 'current_now'] as const
+export const BATTERY_FILES = ['present', 'status', 'capacity', 'energy_now', 'energy_full', 'power_now', 'charge_now', 'charge_full', 'current_now'] as const
 
 const STATE_OF: Record<string, BatteryReading['state']> = {
   charging: 'charging',
@@ -715,7 +727,7 @@ function isEntryName(name: string): boolean {
 /** Filesystems that hold a person's files on a disk of this machine. Network (nfs, cifs), virtual
  *  (proc, tmpfs, overlay, squashfs of a snap) and FUSE ones are left out: statfs of a stale network
  *  mount can block. */
-const DISK_FS = new Set(['ext2', 'ext3', 'ext4', 'xfs', 'btrfs', 'zfs', 'f2fs', 'jfs', 'reiserfs', 'bcachefs', 'vfat', 'exfat', 'ntfs', 'ntfs3', 'hfsplus', 'apfs'])
+export const DISK_FS = new Set(['ext2', 'ext3', 'ext4', 'xfs', 'btrfs', 'zfs', 'f2fs', 'jfs', 'reiserfs', 'bcachefs', 'vfat', 'exfat', 'ntfs', 'ntfs3', 'hfsplus', 'apfs'])
 /** Mounts no one counts as a disk of theirs: the system's own, boot partitions, snaps, containers,
  *  and the files a container is given by bind mounts (/etc/hostname, /etc/hosts). Disks a desktop
  *  mounts for a person under /run/media are theirs, though the rest of /run is not. */
@@ -981,10 +993,10 @@ export class LinuxSystemReader {
     // the temperature part is about to ask for both at once.
     else if (due(this.hostAskedAt, now, SYSTEM_CADENCE.powerMs) && this.heavy()) jobs.push(this.askHost())
     if (due(this.batteryTriedAt, now, SYSTEM_CADENCE.batteryMs)) jobs.push(this.part('battery', () => this.readBattery(now)))
-    const space = due(this.spaceTriedAt, now, SYSTEM_CADENCE.spaceMs) ? this.readSpace(now) : null
+    const space = due(this.spaceTriedAt, now, SYSTEM_CADENCE.spaceMs) ? this.readSpace(now) : Promise.resolve()
     jobs.push(space)
     // After the space: the disk it was read at is the main one of the list.
-    if (due(this.volumesTriedAt, now, SYSTEM_CADENCE.spaceMs)) jobs.push(this.part('volumes', () => (space ? space.then(() => this.readVolumes(now)) : this.readVolumes(now))))
+    if (due(this.volumesTriedAt, now, SYSTEM_CADENCE.spaceMs)) jobs.push(this.part('volumes', () => space.then(() => this.readVolumes(now))))
     await Promise.all(jobs)
   }
 
@@ -1108,8 +1120,8 @@ export class LinuxSystemReader {
 
   private async readSwap(): Promise<void> {
     const mem = await this.file('/proc/meminfo')
-    const total = Number(mem?.match(/^SwapTotal:\s+(\d+) kB/m)?.[1]) * 1024
-    const free = Number(mem?.match(/^SwapFree:\s+(\d+) kB/m)?.[1]) * 1024
+    const total = meminfoBytes(mem, 'SwapTotal')
+    const free = meminfoBytes(mem, 'SwapFree')
     this.swap = total >= free && free >= 0 ? { total, used: total - free } : undefined
   }
 
@@ -1171,7 +1183,7 @@ export class LinuxSystemReader {
     const answered = (async () => {
       if (this.wsl === null) {
         const release = await this.file(PROC_OSRELEASE_PATH)
-        if (release !== null) this.wsl = /microsoft/i.test(release)
+        if (release !== null) this.wsl = isWslRelease(release)
       }
       if (!this.wsl) return
       const withTemp = this.hostTempWanted
@@ -1238,8 +1250,8 @@ export class LinuxSystemReader {
   private async readNvidia(): Promise<string | null> {
     if ((await this.file(NVIDIA_VERSION_PATH)) === null) {
       // WSL exposes NVIDIA through /dev/dxg, not the native Linux driver.
-      if (!(await this.dir('/usr/lib/wsl/lib'))?.includes('nvidia-smi')) return null
-      return this.run('/usr/lib/wsl/lib/nvidia-smi', NVIDIA_SMI_ARGS, NVIDIA_SMI_MAX_BYTES)
+      if (!(await this.dir(WSL_LIB_PATH))?.includes('nvidia-smi')) return null
+      return this.run(`${WSL_LIB_PATH}/nvidia-smi`, NVIDIA_SMI_ARGS, NVIDIA_SMI_MAX_BYTES)
     }
     const addresses = ((await this.dir(NVIDIA_GPUS_PATH)) ?? []).filter(isPciAddress).slice(0, MAX_GPUS)
     if (addresses.length > 0) {

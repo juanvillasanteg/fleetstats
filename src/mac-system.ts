@@ -368,9 +368,10 @@ export function parseMacTemps(text: unknown, keys: SmcKeys): TempReading | null 
  * SMC only two things, a key's type and size (command 9) and its value (command 5), for each key
  * in its first argument, a JSON list of at most 64. Prints `{ key: °C }`; a key the SMC does not
  * have, or of a type that is not a temperature's (`flt ` on Apple silicon, `sp78` on Intel), is
- * left out.
+ * left out. A function of the name it is given: `run` is what `osascript` starts, and the helper of
+ * a Mac read over SSH (src/ssh-scripts.ts) has one of its own.
  */
-export const MAC_TEMP_SCRIPT = `function run(argv) {
+export const macTempFunction = (name: string): string => `function ${name}(argv) {
 ObjC.import('Foundation'); ObjC.import('IOKit');
 ObjC.bindFunction('mach_task_self', ['unsigned int', []]);
 ObjC.bindFunction('IOServiceMatching', ['id', ['char *']]);
@@ -420,6 +421,8 @@ for (var y = 0; y < keys.length && y < 64; y++) {
 $.IOServiceClose(conn);
 return JSON.stringify(out);
 }`
+/** The script by itself, for `osascript`. */
+export const MAC_TEMP_SCRIPT = macTempFunction('run')
 
 const STATE_OF: Record<string, BatteryReading['state']> = {
   charging: 'charging',
@@ -791,6 +794,7 @@ export class MacSystemReader {
   private spaceTriedAt = Number.NEGATIVE_INFINITY
   private volumes: Held<VolumeReading[]> | null = null
   private volumesTriedAt = Number.NEGATIVE_INFINITY
+  private readonly askTemps: (keys: string) => Promise<string | null>
   private readonly volumeName: () => Promise<string | null> | string | null
   private readonly statfsVolume: StatFsAsync
   private readonly volumesPending = new Set<string>()
@@ -809,6 +813,8 @@ export class MacSystemReader {
       platform?: string
       heavyAllowed?: () => boolean
       volumeName?: () => Promise<string | null> | string | null
+      /** Asks MAC_TEMP_SCRIPT's question some other way: `keys` is its argument. */
+      temps?: (keys: string) => Promise<string | null>
       /** The CPU's name, as `os.cpus()` gives it: which SMC keys are its temperatures. */
       cpuModel?: string
     } = {}
@@ -821,6 +827,7 @@ export class MacSystemReader {
     this.platform = options.platform ?? process.platform
     this.heavyAllowed = options.heavyAllowed ?? (() => true)
     this.volumeName = options.volumeName ?? (() => macMainVolumeName())
+    this.askTemps = options.temps ?? ((keys) => this.run(OSASCRIPT_PATH, ['-l', 'JavaScript', '-e', MAC_TEMP_SCRIPT, keys]))
     this.smcKeys = smcKeysFor(options.cpuModel ?? cpus()[0]?.model)
   }
 
@@ -861,7 +868,7 @@ export class MacSystemReader {
   /** The SMC's CPU and GPU temperatures, from the keys this Mac's chip has. */
   private async readTemp(now: number, keys: SmcKeys): Promise<void> {
     this.tempTriedAt = now
-    const answer = await this.run(OSASCRIPT_PATH, ['-l', 'JavaScript', '-e', MAC_TEMP_SCRIPT, JSON.stringify(smcKeyList(keys))])
+    const answer = await this.askTemps(JSON.stringify(smcKeyList(keys)))
     const reading = parseMacTemps(answer, keys)
     // An answer the script did not give is no sign that the SMC has none: tried again, less often.
     this.tempFailures = reading || isSmcAnswer(answer) ? 0 : this.tempFailures + 1

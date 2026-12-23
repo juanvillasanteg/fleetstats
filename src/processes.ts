@@ -206,6 +206,7 @@ const realTimers: Timers = {
  */
 export class TopStream {
   readonly intervalMs: number
+  private readonly quietMs: number
   private readonly spawnTop: SpawnTop
   private readonly timers: Timers
   private readonly mono: () => number
@@ -221,8 +222,9 @@ export class TopStream {
   private waiters: (() => void)[] = []
   private running = false
 
-  constructor(seconds: number, deps: { spawnTop?: SpawnTop; timers?: Timers; mono?: () => number; wall?: () => number } = {}) {
+  constructor(seconds: number, deps: { spawnTop?: SpawnTop; timers?: Timers; mono?: () => number; wall?: () => number; quietMs?: number } = {}) {
     this.intervalMs = Math.max(1, Math.round(seconds)) * 1000
+    this.quietMs = deps.quietMs ?? TOP_QUIET_MS
     this.spawnTop = deps.spawnTop ?? realSpawnTop
     this.timers = deps.timers ?? realTimers
     this.mono = deps.mono ?? (() => performance.now())
@@ -296,7 +298,7 @@ export class TopStream {
         return
       }
       this.timers.clearTimeout(this.quiet)
-      this.quiet = this.timers.setTimeout(() => this.takeSample(child), TOP_QUIET_MS)
+      this.quiet = this.timers.setTimeout(() => this.takeSample(child), this.quietMs)
     })
     const ended = (): void => {
       if (this.child !== child) return
@@ -472,6 +474,8 @@ export type ProcessSamplerDeps = {
   cores?: () => number
   /** FIRST_SAMPLE_WAIT_MS, or less where the rest of a reading would wait too. */
   firstSampleWaitMs?: number
+  /** TOP_QUIET_MS, or more where a network can hold up a part of a sample. */
+  topQuietMs?: number
 }
 
 /**
@@ -504,7 +508,7 @@ export class ProcessSampler {
     this.platform = deps.platform ?? process.platform
     this.cores = deps.cores ?? (() => 0)
     this.firstSampleWaitMs = deps.firstSampleWaitMs ?? FIRST_SAMPLE_WAIT_MS
-    const streamDeps = { spawnTop: deps.spawnTop, timers: this.timers, mono: this.mono, wall: this.wall }
+    const streamDeps = { spawnTop: deps.spawnTop, timers: this.timers, mono: this.mono, wall: this.wall, quietMs: deps.topQuietMs }
     this.slow = new TopStream(SLOW_TOP_SECONDS, streamDeps)
     this.fast = new TopStream(FAST_TOP_SECONDS, streamDeps)
   }
