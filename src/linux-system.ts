@@ -35,7 +35,7 @@
 // `nvidia-smi`, with a 2 s timeout, and only on a computer that has NVIDIA's driver. In a Linux
 // virtual machine on an Apple M1 Max (kernel 7.0, Node 24) a reading took about 1 ms of CPU, and
 // about 4 ms when every part was due; no GPU or battery was there to be read.
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { open, readdir, type FileHandle } from 'node:fs/promises'
 import { performance } from 'node:perf_hooks'
 import { createRunBounded, type ExecFile } from './mac-memory.ts'
@@ -69,6 +69,7 @@ import {
   VOLUME_READS_MAX
 } from './mac-system.ts'
 import type { BatteryReading, MacSystem, MemoryPair, NetReading, TempReading, VolumeReading } from './model.ts'
+import { spawn } from './start.ts'
 
 export const PROC_NET_ROUTE_PATH = '/proc/net/route'
 export const PROC_NET_IPV6_ROUTE_PATH = '/proc/net/ipv6_route'

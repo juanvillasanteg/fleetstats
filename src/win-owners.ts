@@ -20,10 +20,10 @@
 // printed is not used.
 //
 // Cost: about 40 ms for 430 processes on a desktop.
-import { execFile } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
+import { execFile } from './start.ts'
 import { systemRoot } from './win-host.ts'
 
 export const OWNER_REFRESH_MS = 10_000
