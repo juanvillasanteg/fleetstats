@@ -1,6 +1,6 @@
 // What hostile.test.ts runs in a thread of its own, which it can end: a reader that takes hours over
-// an answer does not let go of the thread it is in. It says what it is about to do, and how long
-// each thing took.
+// an answer does not let go of the thread it is in. It says what it is about to do, and what is wrong
+// with it.
 import { parentPort, workerData } from 'node:worker_threads'
 import { coreGroupsFrom } from '../src/core-groups.ts'
 import { commName, exeName, parseBootTime, parsePasswd, parseProcStat, parseUptimeTicks } from '../src/linux-processes.ts'
@@ -9,13 +9,47 @@ import { parseSysctl, parseVmStat } from '../src/mac-memory.ts'
 import * as mac from '../src/mac-system.ts'
 import { oneLineName, parseCpuTime, parsePs, parseTopMem, parseTopSample, processName } from '../src/processes.ts'
 import * as host from '../src/ssh-host.ts'
-import { SshConnection } from '../src/ssh.ts'
-import { FakeSsh, LINUX, linuxHost, type Answers, linuxNow, MAC, macHost, reading, WSL } from './fake-hosts.ts'
+import { PATIENCE, SshConnection } from '../src/ssh.ts'
+import { FakeSsh, inStoppedTime, LINUX, linuxHost, type Answers, linuxNow, MAC, macHost, reading, WSL } from './fake-hosts.ts'
 import { fixtureText } from './helpers.ts'
 
 type Part = 'parsers' | 'more parsers' | 'connection' | 'linux' | 'wsl' | 'mac'
 const part = workerData as Part
-const tell = (what: string, ms?: number): void => parentPort!.postMessage({ what, ms })
+/** What it is on now; and at the end, or in the middle, what is wrong with it if something is. */
+const tell = (what: string, wrong?: string): void => parentPort!.postMessage({ what, wrong })
+const done = (what: string, wrong?: string): void => parentPort!.postMessage({ what, wrong, done: true })
+
+/** Each thing is given a long text, and as much again in sixteen short ones. What looks at a text
+ *  once takes the same with both; what looks at all of it again from each place, sixteen times as long
+ *  with the long one. That holds on any computer, slow or busy, and a limit of time does not. */
+const PIECES = 16
+const TOO_MANY = 4
+/** The real one: a part of this stops the time. */
+const later = setTimeout
+
+async function took(run: () => unknown): Promise<number> {
+  const started = process.hrtime.bigint()
+  await run()
+  return Number(process.hrtime.bigint() - started) / 1e6
+}
+
+/** What is wrong with the time `run` takes with `size`, if something is. Of less than `least` ms
+ *  nothing has to be said. It has to be so ten times, some time apart: once can be this computer,
+ *  which was doing something else. */
+async function tooSlow(run: (size: number) => unknown, size: number, least: number): Promise<string | undefined> {
+  let long = Number.POSITIVE_INFINITY
+  let short = Number.POSITIVE_INFINITY
+  for (let i = 0; i < 10; i += 1) {
+    if (i > 0) await new Promise((resolve) => later(resolve, 50))
+    long = Math.min(long, await took(() => run(size)))
+    if (long < least) return undefined
+    short = Math.min(short, await took(async () => {
+      for (let i = 0; i < PIECES; i += 1) await run(size / PIECES)
+    }))
+    if (long / short <= TOO_MANY) return undefined
+  }
+  return `it takes ${(long / short).toFixed(1)} times as long as in ${PIECES} pieces`
+}
 
 const M2 = mac.smcKeysFor('Apple M2')!
 const macSays = (question: string): string => macHost().answers(question)!.replace(/^\u0001/, '')
@@ -75,132 +109,122 @@ const PARSERS: Record<string, [sample: string, read: (text: string) => unknown]>
 /** `sample` with a long run of something at each place where one kind of letter gives way to
  *  another, and with what follows as it was, not at all or only its end: what makes a reader that
  *  tries every way of understanding a text try them all. */
-function* stretched(sample: string, size: number): Generator<string> {
+function* stretched(sample: string): Generator<(size: number) => string> {
   const kind = (letter: string | undefined): string => (letter === undefined ? '' : /\d/.test(letter) ? '0' : /[a-z]/i.test(letter) ? 'a' : letter)
   const places = [...sample].flatMap((letter, i) => (kind(letter) !== kind(sample[i - 1]) ? [i] : [])).concat(sample.length)
-  const every = Math.ceil(places.length / (size > 100_000 ? 8 : 20))
+  const every = Math.ceil(places.length / 24)
   for (const at of places.filter((_, i) => i % every === 0)) {
     const runs = new Set([' ', '\n', '0', '\n\t', sample[at - 1] ?? '', sample.slice(at, at + 2), sample.slice(at, at + 5), sample.slice(at, at + 20)])
     runs.delete('')
     for (const run of runs) {
-      const long = run.repeat(Math.ceil(size / run.length))
-      yield sample.slice(0, at) + long + sample.slice(at)
+      const long = (size: number): string => sample.slice(0, at) + run.repeat(Math.ceil(size / run.length))
+      yield (size) => long(size) + sample.slice(at)
       // \r ends a line for some expressions and not for others.
-      yield `${sample.slice(0, at)}${long}\u0000\r`
-      yield `${sample.slice(0, at)}${long}${sample.trimEnd().at(-1)}`
+      yield (size) => `${long(size)}\u0000\r`
+      yield (size) => long(size) + sample.trimEnd().at(-1)
     }
   }
-}
-
-function* every(sample: string): Generator<string> {
-  for (const size of [60_000, 250_000]) yield* stretched(sample, size)
 }
 
 /** One of every two of them, so that two threads share the work. */
-function parsers(half: number): void {
+async function parsers(half: number): Promise<void> {
   for (const [name, [sample, read]] of Object.entries(PARSERS).filter((_, i) => i % 2 === half)) {
     tell(name)
-    read(sample)
-    let slowest = 0
-    let told = performance.now()
-    // Some take no more than 64 KB, and what is quick with that may not be with what others take.
-    for (const text of every(sample)) {
-      if (performance.now() - told > 1_000) {
-        tell(name)
-        told = performance.now()
-      }
-      let took = Number.POSITIVE_INFINITY
-      // The best of three: this computer may be doing something else.
-      for (let i = 0; i < 3 && took > 100; i += 1) {
-        const started = performance.now()
-        read(text)
-        took = Math.min(took, performance.now() - started)
-      }
-      slowest = Math.max(slowest, took)
+    const all: { text: (size: number) => string; ms: number }[] = []
+    for (const text of stretched(sample)) all.push({ text, ms: await took(() => read(text(15_000))) })
+    // What grows too fast is already among the slowest by then.
+    let wrong: string | undefined
+    for (const { text } of all.sort((a, b) => b.ms - a.ms).slice(0, 5)) {
+      tell(name)
+      // Within the 64 KB that some take at most.
+      wrong ??= await tooSlow((size) => read(text(size)), 64_000, 20)
     }
-    tell(name, slowest)
+    done(name, wrong)
   }
 }
 
-/** The bytes of a connection, cut and mixed in every way that could cost more than they are. */
+/** The bytes of a connection, cut and mixed in every way that could cost more than they are: as much
+ *  as comes at once, or an answer that comes little by little. */
 async function connection(): Promise<void> {
-  const size = 1_000_000
-  const cases: Record<string, (mark: string) => string[]> = {
-    'frames that never end': (mark) => Array.from({ length: size / 50_000 }, () => `\u0001${mark} x`.repeat(50_000 / 21)),
-    'frames that never begin': () => Array.from({ length: size / 50_000 }, () => '\u0002'.repeat(50_000)),
-    'an answer in small pieces': () => Array.from({ length: 40_000 }, () => 'x'.repeat(25)),
-    'closing lines that are not': (mark) => Array.from({ length: size / 50_000 }, () => `\n${mark} `.repeat(50_000 / 20)),
-    'a greeting that does not come': () => Array.from({ length: 60_000 }, () => '\n')
+  const AT_ONCE = 64_000
+  const cases: Record<string, [size: number, bytes: (mark: string, size: number) => string[]]> = {
+    'frames that never end': [AT_ONCE, (mark, size) => [`\u0001${mark} x`.repeat(size / 21)]],
+    'frames that never begin': [AT_ONCE, (_, size) => ['\u0002'.repeat(size)]],
+    'closing lines that are not': [AT_ONCE, (mark, size) => [`\n${mark} `.repeat(size / 20)]],
+    'an answer in small pieces': [800_000, (_, size) => Array.from({ length: size / 25 }, () => 'x'.repeat(25))],
+    'a greeting that does not come': [40_000, (_, size) => Array.from({ length: size }, () => '\n')]
   }
-  for (const [name, bytes] of Object.entries(cases)) {
+  for (const [name, [size, bytes]] of Object.entries(cases)) {
     tell(name)
-    const ssh = new FakeSsh()
-    const talk = new SshConnection(ssh.child, () => undefined, () => undefined)
-    if (!name.startsWith('a greeting')) await ssh.greet(talk.mark)
-    void talk.ask('now', 2 * size).catch(() => undefined)
-    const started = performance.now()
-    for (const piece of bytes(talk.mark)) ssh.stdout.emit('data', piece)
-    tell(name, performance.now() - started)
-    talk.end(new Error('done'))
+    done(name, await tooSlow(async (size) => {
+      const ssh = new FakeSsh()
+      const talk = new SshConnection(ssh.child, () => undefined, () => undefined)
+      if (!name.startsWith('a greeting')) await ssh.greet(talk.mark)
+      void talk.ask('now', 2 * size).catch(() => undefined)
+      for (const piece of bytes(talk.mark, size)) ssh.stdout.emit('data', piece)
+      talk.end(new Error('done'))
+    }, size, 20))
   }
 }
 
-const LONG = 200_000
-/** What a host could answer to anything. */
-const ANSWERS: Record<string, string | null> = {
-  nothing: '',
-  'new lines': '\n'.repeat(LONG),
-  'a line that never ends': 'a'.repeat(LONG),
-  digits: '9'.repeat(LONG),
-  'spaces and tabs': ' \t'.repeat(LONG / 2),
-  'files with no end': '=/sys/class/hwmon/hwmon1/name\tcoretemp\n/proc/stat:cpu0 9 9 9 9 9 9 9\n'.repeat(LONG / 70),
-  'a file each time': Array.from({ length: LONG / 20 }, (_, i) => `=/sys/block/x${i}\t${i}`).join('\n'),
-  'what is not text': '\u0000\u0001\u0002\u00ff\ud800'.repeat(LONG / 5),
-  JSON: '['.repeat(LONG),
-  'nothing, ever': null
+/** What a host could answer to anything, of some `size`. Null: it never does. */
+const ANSWERS: Record<string, (size: number) => string | null> = {
+  nothing: () => '',
+  'new lines': (size) => '\n'.repeat(size),
+  'a line that never ends': (size) => 'a'.repeat(size),
+  digits: (size) => '9'.repeat(size),
+  'spaces and tabs': (size) => ' \t'.repeat(size / 2),
+  'files with no end': (size) => '=/sys/class/hwmon/hwmon1/name\tcoretemp\n/proc/stat:cpu0 9 9 9 9 9 9 9\n'.repeat(size / 70),
+  'a file each time': (size) => Array.from({ length: size / 25 }, (_, i) => `=/sys/block/x${i}\t${i}`).join('\n'),
+  'what is not text': (size) => '\u0000\u0001\u0002\u00ff\ud800'.repeat(size / 5),
+  JSON: (size) => '['.repeat(size),
+  'nothing, ever': () => null
 }
 
 /** Every question of a kind of host answered with each of those, and the rest as it should be:
  *  whatever comes, a reading ends, and one of another host does not wait for it. */
 async function hostile(kind: string, about: string, make: (over: Record<string, string | null>) => { asked: string[]; answers: Answers }): Promise<void> {
-  const well = reading(linuxHost({ up: 1_000 }).answers)
-  const usual = make({})
-  const once = reading(usual.answers, about)
-  await once.reader.read(true, true)
-  once.reader.close()
-  // A program with what it is asked, and of anything else its first word.
-  const asked = new Set(usual.asked.map((question) => (question.startsWith('/') ? question : question.split(' ').slice(0, question.startsWith('helper') ? 2 : 1).join(' '))))
-  asked.delete('stay')
-  asked.delete('top')
-  for (const question of asked) {
-    const what = `${kind}, ${question.split(' ').slice(0, 3).join(' ')}`
-    tell(what)
-    const readers = Object.values(ANSWERS).map((text) => reading(make({ [question]: question.startsWith('helper') && text !== null ? `\u0001${text.replaceAll('\n', ' ')}` : text }).answers, about, { readMs: 200 }).reader)
-    let slowest = 0
-    for (let i = 0; i < 2; i += 1) {
-      const started = performance.now()
-      const theirs = readers.map((reader) => reader.read(true, true).catch(() => undefined))
-      await well.reader.read(false)
-      slowest = Math.max(slowest, performance.now() - started)
-      await Promise.all(theirs)
+  await inStoppedTime(async (pass) => {
+    const usual = make({})
+    const once = reading(usual.answers, about)
+    await Promise.all([once.reader.read(true, true), pass(1_000)])
+    once.reader.close()
+    // A program with what it is asked, and of anything else its first word.
+    const asked = new Set(usual.asked.map((question) => (question.startsWith('/') ? question : question.split(' ').slice(0, question.startsWith('helper') ? 2 : 1).join(' '))))
+    asked.delete('stay')
+    asked.delete('top')
+    for (const question of asked) {
+      const what = `${kind}, ${question.split(' ').slice(0, 3).join(' ')}`
+      tell(what)
+      done(what, await tooSlow(async (size) => {
+        const readers = Object.values(ANSWERS).map((answer) => {
+          const text = answer(size)
+          return reading(make({ [question]: question.startsWith('helper') && text !== null ? `\u0001${text.replaceAll('\n', ' ')}` : text }).answers, about).reader
+        })
+        const well = reading(linuxHost({ up: 1_000 }).answers).reader
+        let left = readers.length
+        for (const reader of readers) void reader.read(true, true).catch(() => undefined).then(() => (left -= 1))
+        let waits = true
+        void well.read(false).then(() => (waits = false))
+        await pass(100)
+        if (waits) tell(what, 'another host waits for it')
+        // A whole reading, and more.
+        await pass(PATIENCE.readMs + 1_000, 500)
+        if (left > 0) tell(what, `${left} readings do not end`)
+        for (const reader of [...readers, well]) reader.close()
+      }, 200_000, 500))
     }
-    for (const reader of readers) reader.close()
-    tell(what, slowest)
-  }
-  well.reader.close()
+  })
 }
 
-const parts: Record<Part, () => void | Promise<void>> = {
+const parts: Record<Part, () => Promise<void>> = {
   parsers: () => parsers(0),
   'more parsers': () => parsers(1),
   connection,
   linux: () => hostile('a Linux host', LINUX, (over) => linuxHost({ up: 1_000 }, over)),
-  // Only what it is asked besides.
+  // With no sensor of its own, so that its Windows is asked for the temperature.
   wsl: () => hostile('WSL', WSL, (over) => linuxHost({ up: 1_000 }, { temp: '', ...over })),
   mac: () => hostile('a Mac', MAC, (over) => macHost(undefined, over))
 }
-// The limits of time of a reading do not keep a thread going by themselves.
-const going = setInterval(() => undefined, 1_000)
 await parts[part]()
-clearInterval(going)
-tell('done')
+parentPort!.postMessage({ over: true })

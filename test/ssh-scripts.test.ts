@@ -2,7 +2,7 @@
 // here: what they answer, what they leave alone, and that they end leaving nothing behind. Linux
 // and Macs; Windows has no shell to run them. tools/smoke-ssh.ts does it through `ssh` itself.
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { assert, describe, test } from 'orca/testing'
@@ -17,17 +17,19 @@ const MARK = 'm4rk'
 const mac = process.platform === 'darwin'
 const script = mac ? MAC_SCRIPT : linuxScript(false)
 /** What `sh` can be on a host. */
-const EVERY_SHELL = [
-  ['/bin/sh'],
-  ['/bin/dash'],
-  ['/bin/bash', '--posix'],
-  ['/bin/zsh', '--emulate', 'sh'],
-  ['/bin/ksh'],
-  ['/bin/busybox', 'sh'],
-  ['/usr/bin/mksh']
-]
-const SHELLS = EVERY_SHELL.filter(([file]) => process.platform !== 'win32' && existsSync(file!))
-const missing = EVERY_SHELL.filter((shell) => !SHELLS.includes(shell)).map(([file]) => file!)
+const EVERY_SHELL = ['/bin/sh', '/bin/dash', '/bin/bash', '/bin/zsh', '/bin/ksh', '/bin/busybox', '/usr/bin/mksh']
+const here = EVERY_SHELL.filter((file) => process.platform !== 'win32' && existsSync(file))
+const missing = EVERY_SHELL.filter((file) => !here.includes(file))
+/** Each by the name of `sh`, as a host has it. By its own, bash first runs the person's .bashrc when
+ *  what it reads is a connection, and zsh the .zshenv: neither does as `sh`. */
+const links = mkdtempSync(path.join(os.tmpdir(), 'fleetstats-sh-'))
+process.on('exit', () => rmSync(links, { recursive: true, force: true }))
+const SHELLS = here.map((file) => {
+  const sh = path.join(links, path.basename(file), 'sh')
+  mkdirSync(path.dirname(sh))
+  symlinkSync(file, sh)
+  return { file, sh }
+})
 
 // In the CI of Linux all of them are installed for this (.github/workflows/ci.yml): there, one that
 // is missing is a fault, which nobody would see otherwise.
@@ -35,25 +37,26 @@ if (missing.length > 0 && process.platform !== 'win32') {
   test(`not tried, because it is not here: ${missing.join(', ')}`, () => assert.ok(!process.env.GITHUB_ACTIONS || mac, 'the CI has to install it'))
 }
 
-/** A conversation with a script, run by `shell` as `ssh` would have the host's own run it. */
+/** A conversation with a script, run by `sh` as `ssh` would have the host's own run it. */
 class Talk {
   readonly child: ChildProcess
   said = ''
   over: number | string | null = null
   private asked = 1
 
-  constructor(shell: readonly string[], text = script, change = (all: string): string => all, env: NodeJS.ProcessEnv = process.env) {
-    const all = change(text.replaceAll('/bin/sh', shell.join(' ')))
+  constructor(sh: string, text = script, change = (all: string): string => all, env: NodeJS.ProcessEnv = process.env) {
+    const all = change(text.replaceAll('/bin/sh', sh))
     // A group of its own, so that what it leaves running can be told.
-    this.child = spawn('/bin/sh', ['-c', FIRST_COMMAND.replace('/bin/sh', shell.join(' '))], { stdio: ['pipe', 'pipe', 'ignore'], detached: true, env })
+    this.child = spawn('/bin/sh', ['-c', FIRST_COMMAND.replace('/bin/sh', sh)], { stdio: ['pipe', 'pipe', 'ignore'], detached: true, env })
     this.child.stdout!.setEncoding('utf8').on('data', (text: string) => (this.said += text))
     this.child.stdin!.on('error', () => undefined)
     this.child.on('exit', (code, signal) => (this.over = code ?? signal))
     this.child.stdin!.write(`${greeting(MARK)}\n${all}\n${MARK}\n`)
   }
 
-  async until(done: () => boolean, ms = 10_000): Promise<boolean> {
-    for (const end = Date.now() + ms; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 10))) if (done()) return true
+  /** Waits for as long as a busy computer can need: it is not for telling whether it is fast. */
+  async until(done: () => boolean): Promise<boolean> {
+    for (const end = Date.now() + 60_000; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 10))) if (done()) return true
     return done()
   }
 
@@ -86,11 +89,11 @@ class Talk {
   }
 }
 
-for (const shell of SHELLS) {
-  describe(`the script, in ${shell.join(' ')}`, () => {
+for (const { file, sh } of SHELLS) {
+  describe(`the script, in ${file}`, () => {
     if (!mac) test('asks PowerShell in WSL, which answers when it can, and goes on without it', async () => {
       const powershell = `/bin/sh -c 'while read -r q && [ "$q" != end ]; do printf "%s of $#\\r\\n" "$q"; done' sh`
-      const talk = new Talk(shell, linuxScript(true), (all) => all.replace(WSL_POWERSHELL_PATH, () => powershell))
+      const talk = new Talk(sh, linuxScript(true), (all) => all.replace(WSL_POWERSHELL_PATH, () => powershell))
       try {
         const words = String(WSL_HOST_TEMP_ARGS.length)
         assert.deepEqual((await talk.ask('helper temp', 'helper power', 'nonsense')).map(({ status }) => status), [0, 0, 1])
@@ -105,7 +108,7 @@ for (const shell of SHELLS) {
     })
 
     test('says what the host is and answers in order', async () => {
-      const talk = new Talk(shell)
+      const talk = new Talk(sh)
       try {
         const questions = mac ? ['/usr/bin/vm_stat', 'volume', 'df /', 'nonsense', 'stay'] : ['now', 'processes', 'once', 'users', 'route', 'mounts', 'disk', 'gpu', 'temp', 'battery', 'df /', 'nonsense', 'stay']
         const answers = Object.fromEntries((await talk.ask(...questions)).map((answer, i) => [questions[i]!, answer]))
@@ -126,9 +129,10 @@ for (const shell of SHELLS) {
         assert.match(own!, new RegExp(`^\\d+ \\(.+\\) [A-Z] ${process.ppid} \\d+ \\d+ \\d+ \\d+ \\d+$`))
         assert.match(answers.users!.text, /^root::0:$/m)
         assert.ok(new HostFiles(answers.mounts!.text).file('/proc/self/mountinfo'))
-        const [who] = await talk.ask(`who ${process.pid} 999999999`)
+        const [who, owners] = await talk.ask(`who ${process.pid} 999999999`, `owners ${process.pid} 999999999`)
         // Never the folder a program is in.
         assert.deepEqual([...parseWho(who!.text)], [[process.pid, { uid: os.userInfo().uid, exe: path.basename(process.execPath) }]])
+        assert.deepEqual([...parseWho(owners!.text)], [[process.pid, { uid: os.userInfo().uid, exe: null }]])
       } finally {
         talk.end()
       }
@@ -141,15 +145,15 @@ if (SHELLS.length > 0) {
     // What `ssh` sends of the computer that reads, what the person has set there, and a function in
     // the place of a program, as bash passes them on.
     const env = { ...process.env, LANG: 'es_ES.UTF-8', LC_ALL: 'es_ES.UTF-8', LC_TIME: 'es_ES.UTF-8', LC_NUMERIC: 'es_ES.UTF-8', GREP_OPTIONS: '-c', TZ: 'Asia/Tokyo', 'BASH_FUNC_grep%%': '() { echo no; }' }
-    await Promise.all(SHELLS.map(async (shell) => {
-      const talk = new Talk(shell, script, (all) => all, env)
+    await Promise.all(SHELLS.map(async ({ file, sh }) => {
+      const talk = new Talk(sh, script, (all) => all, env)
       try {
         const [got] = await talk.ask('/usr/bin/env')
         const set = Object.fromEntries(got!.text.trim().split('\n').map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]))
         // What shells set by themselves.
         for (const own of ['PWD', 'OLDPWD', 'SHLVL', '_', 'A__z', 'KSH_VERSION', 'LOGNAME']) delete set[own]
         const PATH = '/usr/bin:/bin:/usr/sbin:/sbin:/run/current-system/sw/bin'
-        assert.deepEqual(set, mac ? { N: MARK, LC_CTYPE: 'UTF-8', TZ: 'UTC', PATH } : { LC_ALL: 'C', PATH }, shell[0])
+        assert.deepEqual(set, mac ? { N: MARK, LC_CTYPE: 'UTF-8', TZ: 'UTC', PATH } : { LC_ALL: 'C', PATH }, file)
       } finally {
         talk.end()
       }
@@ -160,19 +164,19 @@ if (SHELLS.length > 0) {
     // The one of WSL has PowerShell beside it: here, something else that listens until there is no more.
     const scripts = mac ? [script] : [script, linuxScript(true)]
     const soon = (seconds: number) => (all: string) => all.replaceAll(`sleep ${CHECK_SECONDS}`, `sleep ${seconds}`).replace(WSL_POWERSHELL_PATH, "/bin/sh -c 'exec cat' sh")
-    await Promise.all(SHELLS.flatMap((shell) => scripts.map(async (script) => {
+    await Promise.all(SHELLS.flatMap(({ file, sh }) => scripts.map(async (script) => {
       // Told to stay twice at once, what counted the time before can miss that it is over. It looks
       // for itself soon after.
-      const cut = new Talk(shell, script, soon(1))
-      const alone = new Talk(shell, script, soon(0.1))
+      const cut = new Talk(sh, script, soon(1))
+      const alone = new Talk(sh, script, soon(0.1))
       // Something that never answers when the time comes.
-      const busy = new Talk(shell, script, soon(0.1))
+      const busy = new Talk(sh, script, soon(0.1))
       try {
         await Promise.all([cut, alone].map((talk) => talk.ask(mac ? 'top 1' : 'nonsense', 'stay')))
         assert.ok(cut.left().length > 1, 'what counts the time is there')
         cut.child.stdin!.end()
         busy.child.stdin!.write('/bin/sleep 60\n')
-        for (const talk of [cut, alone, busy]) assert.ok(await talk.until(() => talk.over !== null && talk.left().length === 0), `${shell[0]}, ${talk.over}: ${talk.left().join()}`)
+        for (const talk of [cut, alone, busy]) assert.ok(await talk.until(() => talk.over !== null && talk.left().length === 0), `${file}, ${talk.over}: ${talk.left().join()}`)
       } finally {
         for (const talk of [cut, alone, busy]) talk.end()
       }
@@ -191,7 +195,7 @@ if (SHELLS.length > 0) {
     const root = mkdtempSync(path.join(os.tmpdir(), 'fleetstats-mark-'))
     const helper = path.join(root, 'osascript')
     writeFileSync(helper, '#!/bin/sh\nwhile read -r q; do printf "\\001%s said %s\\002" "$N" "$q"; done\n', { mode: 0o755 })
-    const talks = [new Talk(SHELLS[0]!), ...(mac ? [] : [new Talk(SHELLS[0]!, MAC_SCRIPT, (all) => all.replaceAll('/usr/bin/osascript', helper))])]
+    const talks = [new Talk(SHELLS[0]!.sh), ...(mac ? [] : [new Talk(SHELLS[0]!.sh, MAC_SCRIPT, (all) => all.replaceAll('/usr/bin/osascript', helper))])]
     try {
       for (const talk of talks) {
         await talk.ask('helper one', 'df /')
@@ -261,7 +265,7 @@ if (SHELLS.length > 0 && !mac) {
     put('/sys/class/power_supply/mouse/scope', 'Device')
     put('/sys/class/power_supply/mouse/capacity', '30')
     put('/usr/lib/wsl/lib/nvidia-smi', 'x')
-    const talk = new Talk(SHELLS[0]!, script, (all) => all.replaceAll(/\/(sys|proc\/driver|usr\/lib\/wsl)\//g, `${root}/$1/`))
+    const talk = new Talk(SHELLS[0]!.sh, script, (all) => all.replaceAll(/\/(sys|proc\/driver|usr\/lib\/wsl)\//g, `${root}/$1/`))
     try {
       const [gpu, temp, battery] = (await talk.ask('gpu', 'temp', 'battery')).map(({ text }) => new HostFiles(text.replaceAll(root, '')))
       const drm = '/sys/class/drm'
@@ -300,23 +304,25 @@ if (SHELLS.length > 0 && !mac) {
     }
   })
 
-  /** A program of anyone's, under a name of theirs. */
+  /** A program of anyone's, under a name of theirs, that waits until it is ended. It is a shell: the
+   *  `sleep` of some systems is one program with others, which looks at its name and does nothing
+   *  under another. */
   async function named(names: string[]): Promise<{ children: ChildProcess[]; end: () => void }> {
     const root = mkdtempSync(path.join(os.tmpdir(), 'fleetstats-names-'))
     const children = names.map((name) => {
       const file = path.join(root, name)
       mkdirSync(path.dirname(file), { recursive: true })
-      copyFileSync('/bin/sleep', file)
-      return spawn(file, ['60'], { argv0: 'sleep', stdio: 'ignore' })
+      copyFileSync('/bin/sh', file)
+      return spawn(file, ['-c', 'read -r x'], { argv0: 'sh', stdio: ['pipe', 'ignore', 'ignore'] })
     })
     await Promise.all(children.map((child) => new Promise((resolve, reject) => child.on('spawn', resolve).on('error', reject))))
-    return { children, end: () => { for (const child of children) child.kill(); rmSync(root, { recursive: true, force: true }) } }
+    return { children, end: () => { for (const child of children) child.kill('SIGKILL'); rmSync(root, { recursive: true, force: true }) } }
   }
 
-  /** A reader of this computer, as `shell` would have it answer, with `change` made to its script. */
-  function readBy(shell: readonly string[], change: (all: string) => string): RemoteReader {
+  /** A reader of this computer, as `sh` would have it answer, with `change` made to its script. */
+  function readBy(sh: string, change: (all: string) => string): RemoteReader {
     return sshReaders({ 'env-a': 'here' }, null, (args) => {
-      const child = spawn('/bin/sh', ['-c', args.at(-1)!.replace('/bin/sh', shell.join(' '))], { stdio: 'pipe' })
+      const child = spawn('/bin/sh', ['-c', args.at(-1)!.replace('/bin/sh', sh)], { stdio: ['pipe', 'pipe', 'ignore'] })
       const write = child.stdin.write.bind(child.stdin)
       child.stdin.write = ((text: string) => write(change(text))) as typeof child.stdin.write
       // As when an `ssh` ends: what is on the host has no more to read.
@@ -347,13 +353,21 @@ if (SHELLS.length > 0 && !mac) {
       '\n'
     ])
     try {
-      const own = (await new LinuxProcessSampler().localTable())!.rows
-      await Promise.all(SHELLS.map(async (shell) => {
-        const reader = readBy(shell, change)
-        const rows = decodeProcessLine((await reader.read(true).finally(() => reader.close()))[0]!.line, null, true)!.rows
-        const mine = os.userInfo().username
+      // Only these: the others take time, more so where the computer is busy.
+      const children = [...victim.children, ...tricks.children]
+      const only = (all: string): string => change(all).replace('[0-9]*/stat', children.map((child) => `${child.pid}/stat`).join(' '))
+      const own = (await new LinuxProcessSampler({ readDir: async () => children.map((child) => String(child.pid)) }).localTable())!.rows
+      const lists = await Promise.all(SHELLS.map(async ({ file, sh }) => {
+        const reader = readBy(sh, only)
+        return { file, rows: decodeProcessLine((await reader.read(true).finally(() => reader.close()))[0]!.line, null, true)!.rows }
+      }))
+      // One that has ended by itself is not missing from a list.
+      for (const child of children) assert.deepEqual([child.exitCode, child.signalCode], [null, null], child.spawnfile)
+      const mine = os.userInfo().username
+      for (const { file, rows } of lists) {
         const shown = (of: number) => rows.filter((row) => row.pid === of).map(({ name, user }) => [name, user])
-        assert.deepEqual(shown(pid), [['victim', mine]])
+        assert.equal(rows.length, children.length, file)
+        assert.deepEqual(shown(pid), [['victim', mine]], file)
         const [last] = tricks.children.slice(-1)
         assert.deepEqual(tricks.children.slice(0, -1).map((child) => shown(child.pid!)), ['mi ner', 'a 999999 (sshd', ') S 1 1 1 (', 'in here', 'z', 'sshd', 'c r', 'l s', 'Música 音楽', 'back\\n\\303 *'].map((name) => [[name, mine]]))
         // The one with nothing to show in its name is there too.
@@ -361,7 +375,7 @@ if (SHELLS.length > 0 && !mac) {
         assert.deepEqual(rows.filter((row) => row.pid === 999_999 || row.name.includes('/')), [])
         // And as the reader of this computer has them.
         for (const { pid } of tricks.children) assert.equal(shown(pid!)[0]![0], own.find((row) => row.pid === pid)!.name)
-      }))
+      }
     } finally {
       tricks.end()
       victim.end()
@@ -376,7 +390,7 @@ if (SHELLS.length > 0 && !mac) {
       mkdirSync(path.join(root, String(pid)))
       writeFileSync(path.join(root, String(pid), 'stat'), `${pid} (${name}) S ${parent} 0 0 0 0 0 0 0 0 0 5 6 0 0 20 0 1 0 700 ${space} 30 0 0 0\n`)
     }
-    const talk = new Talk(SHELLS[0]!, script, (all) => all.replace('cd /proc', `cd ${root}`).replace("awk -v me=\"$me\"", "awk -v me='$me'"))
+    const talk = new Talk(SHELLS[0]!.sh, script, (all) => all.replace('cd /proc', `cd ${root}`).replace("awk -v me=\"$me\"", "awk -v me='$me'"))
     try {
       const [got] = await talk.ask('processes')
       assert.deepEqual(got!.text.split('\n').filter((line) => /^\d/.test(line)).map((line) => Number(line.split(' ')[0])).sort((a, b) => a - b), [1, 77, 78])

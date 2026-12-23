@@ -2,62 +2,60 @@
 // reads of the others. A text that a reader takes seconds over holds everything: the limits of time
 // of a reading are on the same thread, and never get their turn. So everything that reads what a
 // host says is given here what would take it longest, in a thread that can be ended
-// (hostile-worker.ts). A new reader of an answer has to go on the list there.
+// (hostile-worker.ts), to see that its time grows as the text does and no faster. A new reader of
+// an answer has to go on the list there.
 import { readdirSync, readFileSync } from 'node:fs'
 import { Worker } from 'node:worker_threads'
 import { assert, test } from 'orca/testing'
 
-/** The longest one text may take to understand, in ms. The slowest takes some forty; the rest is for
- *  a computer that is doing something else. */
-const LIMIT_MS = 250
-/** Then it is not coming back. */
-const HUNG_MS = 10_000
+/** With nothing said for this long, in ms, it is not coming back: each thing takes a moment, and
+ *  this is not for telling whether it is fast. */
+const HUNG_MS = 20_000
 
-/** What took longer than `limit`, or never ended: after one of those nothing else is tried. */
-function slow(part: string, limit: number): Promise<{ slow: string[]; done: string[] }> {
-  const late: string[] = []
+/** What is wrong with something in `part`; after what never ends nothing else is tried. */
+function faults(part: string): Promise<{ wrong: string[]; done: string[] }> {
+  const wrong: string[] = []
   const done: string[] = []
   const worker = new Worker(new URL('./hostile-worker.ts', import.meta.url), { workerData: part })
-  let now = 'the start'
+  let on = 'the start'
   return new Promise<void>((resolve, reject) => {
     const hung = (): void => {
-      late.push(`${now}: never ends`)
+      wrong.push(`${on}: never ends`)
       resolve()
     }
     let timer = setTimeout(hung, HUNG_MS)
     worker.on('error', reject)
-    worker.on('message', ({ what, ms }: { what: string; ms?: number }) => {
+    worker.on('message', (said: { what: string; wrong?: string; done?: true; over?: true }) => {
       clearTimeout(timer)
-      if (what === 'done') return resolve()
-      now = what
+      if (said.over) return resolve()
+      on = said.what
       timer = setTimeout(hung, HUNG_MS)
-      if (ms === undefined) return
-      done.push(what)
-      if (ms > limit) late.push(`${what}: ${Math.round(ms)} ms`)
+      if (said.done) done.push(on)
+      if (said.wrong) wrong.push(`${on}: ${said.wrong}`)
     })
-  }).finally(() => worker.terminate()).then(() => ({ slow: late, done }))
+  }).finally(() => worker.terminate()).then(() => ({ wrong, done }))
 }
 
 // All at once: each is in a thread of its own.
-const hosts = (['linux', 'wsl', 'mac'] as const).map((part) => slow(part, 1_000))
-const parsers = ['parsers', 'more parsers'].map((part) => slow(part, LIMIT_MS))
-const connection = slow('connection', 1_000)
+const hosts = ['linux', 'wsl', 'mac'].map(faults)
+const parsers = ['parsers', 'more parsers'].map(faults)
+const connection = faults('connection')
 
 test('no answer takes long to understand, by any of its readers', async () => {
   const found = await Promise.all(parsers)
-  assert.deepEqual(found.flatMap((one) => one.slow), [])
+  assert.deepEqual(found.flatMap((one) => one.wrong), [])
   for (const { done } of found) assert.ok(done.length > 20, done.join())
 })
 
 test('nor the bytes of a connection, however they come', async () => {
   const found = await connection
-  assert.deepEqual(found.slow, [])
+  assert.deepEqual(found.wrong, [])
   assert.equal(found.done.length, 5)
 })
 
 test('and with any answer to any question a reading ends, and one of another host does not wait', async () => {
   const found = await Promise.all(hosts)
-  assert.deepEqual(found.flatMap((one) => one.slow), [])
+  assert.deepEqual(found.flatMap((one) => one.wrong), [])
   for (const { done } of found) assert.ok(done.length > 10, done.join())
 })
 
