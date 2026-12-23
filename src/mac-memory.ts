@@ -16,9 +16,9 @@
 //
 // Everything here is parsed defensively: a field that is missing or out of shape is left out
 // (or the whole reading is, when the formula would need it), never guessed.
-import { execFile } from 'node:child_process'
 import { performance } from 'node:perf_hooks'
 import type { MacMemory, PressureLevel } from './model.ts'
+import { execFile } from './start.ts'
 
 export const VM_STAT_PATH = '/usr/bin/vm_stat'
 export const SYSCTL_PATH = '/usr/sbin/sysctl'

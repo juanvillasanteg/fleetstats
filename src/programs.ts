@@ -1,0 +1,199 @@
+// Every program FleetStats may run, on which system, what for, and exactly what it is asked.
+// If you are deciding whether to install it, this is the list to read.
+//
+// How to read it
+//   files   where the program is, by its full path, so that nothing else with its name can be run
+//           in its place. `%SystemRoot%` and `%ProgramFiles%` are Windows' own folders.
+//   asks    its arguments, one list for each way it is run. `<this>` is a value filled in when it
+//           runs, never an option; `<these...>` is one or more.
+//   uses    for a program that is given a script: the commands, classes and functions in it.
+//
+// How it is kept true
+//   - src/start.ts is the only file that can start a program, and it refuses one that is not here
+//     or is asked something else.
+//   - test/programs.test.ts fails when the code starts a program that is not here, when one here
+//     is no longer used, when a script uses something its `uses` does not say, and when the code
+//     that is published could make a network request.
+//
+// What that cannot see
+//   - What a program does once it is running. `ssh` follows your own SSH configuration, and Orca's
+//     command is whatever file the settings name, when they name one.
+//   - Everything a script could do. A script is read as text, not understood: a command written
+//     some unusual way, or put together as it runs, would get past.
+//   - Someone who means to get round it. It is there for what slips in unnoticed.
+
+export type Program = {
+  on: 'every computer' | 'Windows' | 'Linux' | 'WSL' | 'Mac'
+  files: readonly string[]
+  asks: readonly (readonly string[])[]
+  uses?: readonly string[]
+  why: string
+}
+
+export const PROGRAMS: readonly Program[] = [
+  // --- Every computer ------------------------------------------------------------------------
+  {
+    on: 'every computer',
+    files: ["<Orca's own command, or the one the settings name>"],
+    asks: [
+      ['environment', 'list', '--json'],
+      ['host', 'list', '--json'],
+      ['diagnostics', 'memory', '--json'],
+      ['diagnostics', 'memory', '--json', '--environment', '<host>'],
+      ['plugin', 'list', '--json'],
+      ['plugin', 'list', '--environment', '<host>', '--json'],
+      ['plugin', 'logs', '<plugin>', '--environment', '<host>', '--json'],
+      ['plugin', 'open', '<plugin>', '--panel', 'fleet', '--json']
+    ],
+    why: 'Which hosts are paired, what they say about themselves, and showing the panel. Orca is what talks to the hosts.'
+  },
+  {
+    on: 'every computer',
+    files: ['ssh'],
+    asks: [
+      [
+        '-T',
+        '-o', 'BatchMode=yes',
+        '-o', 'StrictHostKeyChecking=yes',
+        '-o', 'ConnectTimeout=6',
+        '-o', 'ClearAllForwardings=yes',
+        '-o', 'ForwardAgent=no',
+        '<host>',
+        'exec node "$HOME/.local/share/fleetstats/collector.mjs"'
+      ]
+    ],
+    why: 'Only for the Linux hosts you have put in ssh-hosts.json. The last line is what runs on the host: the collector you copied there, with the Node of that host. The collector runs the programs of Linux and WSL below, and no other.'
+  },
+
+  // --- Windows -------------------------------------------------------------------------------
+  {
+    on: 'Windows',
+    files: ['%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'],
+    asks: [['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', '<the script in src/win-host.ts>']],
+    uses: [
+      'New-Object', 'Where-Object', 'ConvertTo-Json', 'Add-Type', 'Get-CimInstance', 'Win32_Volume', 'Win32_VideoController',
+      'System.Diagnostics.PerformanceCounter', 'System.Diagnostics.PerformanceCounterCategory', 'System.Diagnostics.CounterSampleCalculator',
+      'System.Net.NetworkInformation.NetworkInterface', 'System.Net.IPAddress', 'System.IO.DriveInfo', 'System.IO.DriveType',
+      'Microsoft.Win32.Registry', 'System.Windows.Forms.SystemInformation',
+      'System.IO.StreamWriter', 'System.Text.UTF8Encoding', 'System.Collections.ArrayList', 'System.Collections.Generic.List'
+    ],
+    why: "Memory, network, disks, GPU, battery, temperature, power and processes, from Windows' own counters. One is kept running, because starting it is what costs."
+  },
+  {
+    on: 'Windows',
+    files: ['%SystemRoot%\\System32\\nvidia-smi.exe', '%ProgramFiles%\\NVIDIA Corporation\\NVSMI\\nvidia-smi.exe'],
+    asks: [['--query-gpu=utilization.gpu,temperature.gpu,power.draw,memory.used,memory.total,name', '--format=csv,noheader,nounits']],
+    why: "An NVIDIA GPU's temperature and power. Not on a laptop, where asking would wake the GPU."
+  },
+  {
+    on: 'Windows',
+    files: ['%SystemRoot%\\System32\\qprocess.exe'],
+    asks: [['*']],
+    why: 'Whose each process is.'
+  },
+  {
+    on: 'Windows',
+    files: ['%SystemRoot%\\System32\\taskkill.exe'],
+    asks: [['/PID', '<process id>', '/T', '/F']],
+    why: "Ends Orca's command when it takes too long to answer: the one FleetStats itself started and what that one started, never another process."
+  },
+
+  // --- Linux, and what the collector runs on a host over SSH ---------------------------------
+  {
+    on: 'Linux',
+    files: ['/usr/bin/nvidia-smi'],
+    asks: [['--query-gpu=utilization.gpu,temperature.gpu,power.draw,memory.used,memory.total,name', '--format=csv,noheader,nounits']],
+    why: "An NVIDIA GPU's load, temperature, power, memory and name. Only where NVIDIA's driver is loaded and the GPU is awake."
+  },
+  {
+    on: 'Linux',
+    files: ['/usr/sbin/zfs', '/sbin/zfs', '/usr/local/sbin/zfs'],
+    asks: [['list', '-Hp', '-o', 'name,used,available', '-d', '0', '<pools...>']],
+    why: 'How full each ZFS pool is. Only where there is one.'
+  },
+  {
+    on: 'WSL',
+    files: ['/usr/lib/wsl/lib/nvidia-smi'],
+    asks: [['--query-gpu=utilization.gpu,temperature.gpu,power.draw,memory.used,memory.total,name', '--format=csv,noheader,nounits']],
+    why: "The same as on Linux, from where WSL has it."
+  },
+  {
+    on: 'WSL',
+    files: ['/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe'],
+    asks: [['-NoProfile', '-NonInteractive', '-Command', '<the script in src/linux-system.ts>']],
+    uses: ['New-Object', 'Get-CimInstance', 'Invoke-CimMethod', 'GSA1_ACPIMethod', 'ZFCGetCurrentTemp', 'System.Diagnostics.PerformanceCounterCategory'],
+    why: "The processor's temperature and power, which WSL does not have and its Windows does. GSA1_ACPIMethod is how a Gigabyte board says its temperature; other boards do not have it."
+  },
+
+  // --- Mac -----------------------------------------------------------------------------------
+  {
+    on: 'Mac',
+    files: ['/usr/bin/vm_stat'],
+    asks: [[]],
+    why: 'What the memory is made of.'
+  },
+  {
+    on: 'Mac',
+    files: ['/usr/sbin/sysctl'],
+    asks: [
+      ['-n', 'hw.memsize', 'vm.swapusage', 'kern.memorystatus_vm_pressure_level', 'kern.memorystatus_level'],
+      ['-n', 'hw.perflevel0.logicalcpu', 'hw.perflevel1.logicalcpu']
+    ],
+    why: 'How much memory there is, its pressure and its swap; and how many cores are for performance and how many for efficiency.'
+  },
+  {
+    on: 'Mac',
+    files: ['/bin/ps'],
+    asks: [['-axww', '-o', 'pid=,ppid=,uid=,user=,time=,lstart=,ucomm=']],
+    why: 'The processes: their short names, owners, start and processor time. Never their arguments.'
+  },
+  {
+    on: 'Mac',
+    files: ['/usr/bin/top'],
+    asks: [['-l', '0', '-s', '<seconds>', '-stats', 'pid,mem,power']],
+    why: 'The memory and the energy of each process.'
+  },
+  {
+    on: 'Mac',
+    files: ['/sbin/route'],
+    asks: [['-n', 'get', 'default']],
+    why: 'Which network interface is in use.'
+  },
+  {
+    on: 'Mac',
+    files: ['/usr/sbin/netstat'],
+    asks: [['-ibn', '-I', '<network interface>']],
+    why: 'How much that interface has received and sent.'
+  },
+  {
+    on: 'Mac',
+    files: ['/usr/sbin/ioreg'],
+    asks: [
+      ['-r', '-d', '1', '-w', '0', '-c', 'IOBlockStorageDriver'],
+      ['-r', '-d', '1', '-w', '0', '-c', 'IOAccelerator']
+    ],
+    why: 'How much the disks have read and written, and how busy the GPU is.'
+  },
+  {
+    on: 'Mac',
+    files: ['/usr/bin/pmset'],
+    asks: [['-g', 'batt']],
+    why: 'The battery.'
+  },
+  {
+    on: 'Mac',
+    files: ['/sbin/mount'],
+    asks: [[]],
+    why: 'Which disks there are.'
+  },
+  {
+    on: 'Mac',
+    files: ['/usr/bin/osascript'],
+    asks: [['-l', 'JavaScript', '-e', '<the script in src/mac-system.ts>', '<the sensors of this chip>']],
+    uses: [
+      'Foundation', 'IOKit', 'NSData', 'mach_task_self',
+      'IOServiceMatching', 'IOServiceGetMatchingService', 'IOServiceOpen', 'IOServiceClose', 'IOObjectRelease', 'IOConnectCallStructMethod'
+    ],
+    why: "The temperature of the processor and the GPU, from the Mac's own sensors. It only reads them."
+  }
+]
