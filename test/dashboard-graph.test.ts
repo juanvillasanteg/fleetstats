@@ -1,0 +1,154 @@
+// The graphs of the panel (dashboard/src/charts): readings by time into equal stretches, and
+// those as shapes in three styles. Every value is invented.
+import { assert, describe, test } from 'orca/testing'
+import { shapesOf, slotsFor, stopsOf, type Look, type Shape, type Spec } from '../dashboard/src/charts/plan.ts'
+import { frameOf, GAP_MS, slotAt, slotsOf, type Series } from '../dashboard/src/charts/slots.ts'
+import { divide, divideDemo, readAt } from '../dashboard/src/model/graph.ts'
+
+const SEC = 1_000
+const MIN = 60 * SEC
+/** A round moment, so that stretches start and end on it. */
+const NOW = 1_800_000_000_000
+
+/** One reading every `every` ms up to `end`: `value(i)`, the last one with i = 0. */
+function readings(count: number, every: number, value: (i: number) => number | null, end = NOW): Series {
+  const t = Array.from({ length: count }, (_, i) => end - (count - 1 - i) * every)
+  return { t, v: t.map((_, i) => value(count - 1 - i)) }
+}
+const means = (series: Series, period: number, n: number, now = NOW): (number | null)[] => slotsOf(series, frameOf(period, n, now)).map((slot) => slot && Math.round(slot.mean * 10) / 10)
+
+describe('stretches of time', () => {
+  test('they are aligned with the clock, so a new reading changes only the last one', () => {
+    const before = frameOf(30 * MIN, 15, NOW + 5 * SEC)
+    const after = frameOf(30 * MIN, 15, NOW + 65 * SEC)
+    assert.deepEqual(before, after)
+    assert.equal(before.end - NOW, 2 * MIN)
+    const series = readings(360, 5 * SEC, (i) => i % 50)
+    const longer: Series = { t: [...series.t, NOW + 5 * SEC], v: [...series.v, 99] }
+    const [a, b] = [slotsOf(series, before), slotsOf(longer, before)]
+    assert.deepEqual(a.slice(0, -1), b.slice(0, -1))
+    assert.notDeepEqual(a.at(-1), b.at(-1))
+  })
+
+  test('each has the average and the highest of its readings, and the one that stands out', () => {
+    const series = readings(8, 15 * SEC, (i) => (i === 2 ? 90 : 10))
+    const [first, last] = slotsOf(series, frameOf(2 * MIN, 2, NOW))
+    assert.deepEqual([first!.mean, first!.peak, first!.pick], [10, 10, 10])
+    assert.deepEqual([last!.mean, last!.peak, last!.pick, last!.at], [30, 90, 90, NOW - 30 * SEC])
+  })
+
+  test('a slow beat leaves no holes: a stretch with no reading takes what is between its neighbours', () => {
+    assert.deepEqual(means(readings(3, 60 * SEC, (i) => 30 - i * 10), 2 * MIN, 4), [12.5, 20, 22.5, 30])
+  })
+
+  test('a long silence is a gap, and so is the time before the first reading', () => {
+    const series: Series = { t: [NOW - 9 * MIN, NOW - 1 * MIN, NOW], v: [10, 40, 50] }
+    assert.deepEqual(means(series, 10 * MIN, 10), [10, null, null, null, null, null, null, null, 40, 50])
+  })
+
+  test('the newest reading holds until it is too old to be now', () => {
+    const series = readings(1, SEC, () => 20)
+    assert.deepEqual(means(series, 4 * MIN, 4, NOW + 2 * MIN), [null, 20, 20, 20])
+    assert.equal(means(series, 4 * MIN, 4, NOW + GAP_MS + MIN).at(-1), null)
+  })
+
+  test('missing values are passed over, and nothing at all draws nothing', () => {
+    const series: Series = { t: [NOW - 50 * SEC, NOW - 40 * SEC, NOW], v: [10, null, 30] }
+    assert.deepEqual(means(series, MIN, 1), [20])
+    assert.deepEqual(means({ t: [], v: [] }, MIN, 3), [null, null, null])
+    assert.deepEqual(means({ t: [NOW], v: [undefined] }, MIN, 2), [null, null])
+  })
+
+  test('the stretch under the pointer, never outside the graph', () => {
+    assert.deepEqual([slotAt(0, 150, 15), slotAt(74, 150, 15), slotAt(150, 150, 15), slotAt(-4, 150, 15)], [0, 7, 14, 0])
+  })
+})
+
+const SIZE = { width: 150, height: 100 }
+const spec = (over: Partial<Spec> = {}): Spec => ({ series: readings(360, 5 * SEC, (i) => (i < 24 ? 90 : 40)), top: 100, limit: 85, alarm: true, fills: false, ...over })
+function draw(style: Look['style'], over: Partial<Spec> = {}, lit: number | null = null, heat = false): Shape[] {
+  const s = spec(over)
+  const { frame, slots } = divide(s, style, SIZE.width, 30 * MIN, NOW)
+  return shapesOf(s, { style, heat }, slots, frame, SIZE, lit)
+}
+const inks = (shapes: Shape[]): string => shapes.map(({ ink }) => ink).sort().join(', ')
+
+describe('shapes', () => {
+  test('every style draws only finite numbers', () => {
+    for (const style of ['bars', 'lines', 'pixels'] as const) {
+      for (const over of [{}, { fills: true }, { series: { t: [], v: [] } }, { series: { t: [NOW], v: [50] } }, { limit: null }]) {
+        for (const { ink, d } of draw(style, over)) assert.match(d, /^[MLHVCqhvaZ\d\s.-]+$/, `${style} ${ink}`)
+      }
+    }
+  })
+
+  test('bars over the limit have an ink of their own, and so has the newest', () => {
+    assert.equal(inks(draw('bars')), 'mean, mean over now')
+    assert.equal(inks(draw('bars', { limit: 95, alarm: false })), 'mean, mean now')
+  })
+
+  test('something that fills is solid steps', () => {
+    assert.equal(inks(draw('bars', { fills: true })), 'body, body over, edge, edge over now')
+  })
+
+  test('an alarm without a limit marks the newest reading alone', () => {
+    const shapes = draw('bars', { limit: null })
+    assert.equal(inks(shapes), 'mean, mean over now')
+    assert.equal(shapes.find(({ ink }) => ink === 'mean')!.d.split('M').length - 1, 14)
+  })
+
+  test('a line has a dot when it ends over its limit, and where it is being read', () => {
+    assert.equal(inks(draw('lines')), 'area, dot over, line')
+    assert.equal(inks(draw('lines', { limit: 95, alarm: false })), 'area, line')
+    assert.equal(inks(draw('lines', { limit: 95, alarm: false }, 3)), 'area, dot, line, rule')
+  })
+
+  test('a gap breaks the line in two', () => {
+    const series = readings(360, 5 * SEC, (i) => (i > 100 && i < 200 ? null : 40))
+    const line = draw('lines', { series }).find(({ ink }) => ink === 'line')!
+    assert.equal(line.d.split('M').length - 1, 2)
+  })
+
+  test('pixels cross the limit exactly when the reading does', () => {
+    const tall = (value: number): number => {
+      const [shape] = draw('pixels', { series: readings(360, 5 * SEC, () => value) })
+      return Number(/v-([\d.]+)/.exec(shape!.d)![1]) / 4
+    }
+    assert.deepEqual([tall(84.9), tall(85)], [21, 22])
+    assert.equal(tall(0), 1, 'an idle host is a row of dots, and no reading is none')
+  })
+
+  test('a heatmap gives each bar the tone of its height, and leaves red for the limit', () => {
+    const series = readings(360, 5 * SEC, (i) => (i < 120 ? 90 : i < 240 ? 60 : 5))
+    assert.equal(inks(draw('bars', { series, alarm: false }, null, true)), 'mean h0, mean h2, mean over, mean over now')
+  })
+
+  test('the colour of a line turns to a warning at the limit, with a clean edge', () => {
+    assert.deepEqual(stopsOf(spec(), { style: 'lines', heat: false }, SIZE).map(({ at, ink }) => `${ink} ${at}`), ['tone 0', 'tone 0.85', 'over 0.85', 'over 1'])
+    assert.deepEqual(stopsOf(spec({ limit: null }), { style: 'lines', heat: true }, SIZE).map(({ ink }) => ink), ['cold', 'cold', 'warm', 'warm'])
+  })
+
+  test('nothing is drawn before the size is known', () => {
+    const s = spec()
+    const { frame, slots } = divide(s, 'pixels', 0, 30 * MIN, NOW)
+    assert.deepEqual(shapesOf(s, { style: 'pixels', heat: false }, slots, frame, { width: 0, height: 0 }, null), [])
+    assert.equal(slotsFor('pixels', 0), 12)
+  })
+})
+
+describe('reading a graph', () => {
+  const at = (value: string): RegExp => new RegExp(`^${value}$`)
+  test('a bar gives its average and its stretch, a line the moment of its reading', () => {
+    const s = spec()
+    const bars = readAt(divide(s, 'bars', 150, 30 * MIN, NOW), 'bars', 14)
+    assert.equal(bars.value, 90)
+    assert.match(bars.when, at('\\d\\d:\\d\\d-\\d\\d:\\d\\d'))
+    assert.match(readAt(divide(s, 'lines', 150, 5 * MIN, NOW), 'lines', 10).when, at('\\d\\d:\\d\\d:\\d\\d'))
+  })
+  test('where nothing was read there is no value', () => {
+    assert.equal(readAt(divide(spec({ series: { t: [NOW], v: [50] } }), 'bars', 150, 30 * MIN, NOW), 'bars', 0).value, null)
+  })
+  test('the sample of the settings fills any width', () => {
+    for (const style of ['bars', 'lines', 'pixels'] as const) assert.ok(divideDemo(style, 90).slots.every((slot) => slot !== null && slot.mean >= 14))
+  })
+})

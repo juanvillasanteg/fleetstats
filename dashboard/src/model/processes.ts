@@ -1,0 +1,160 @@
+// A host's processes: the worker's answer as rows, what is said when there is none, and the lists
+// the panel makes of them.
+import type { ProcessList as Answer, ProcessUnavailable, MachineView } from '../../../src/model.ts'
+import { lasting } from '../text/figures.ts'
+import { compare, say, type Key } from '../text/index.ts'
+import { sentences } from './view.ts'
+
+export type Process = {
+  pid: number
+  parent: number | null
+  name: string
+  user: string | null
+  /** Its share of the processor, in the scale the person chose, and of one core. */
+  cpu: number | null
+  core: number | null
+  memory: number | null
+  /** What it weighs on the energy, which only a Mac says. */
+  energy: number | null
+  /** When it started, epoch ms. */
+  started: number | null
+}
+
+/** A process's CPU as a share of the whole processor, or of one core. */
+export const SCALES = ['machine', 'core'] as const
+export type Scale = (typeof SCALES)[number]
+
+/** What binding.processes() gives: the worker's answer, or the error in its place. */
+export type ProcessAnswer = Answer | { state: 'error'; error: string; machineId: string }
+
+export type Processes = {
+  /** Why there is no list: it is on its way, or it cannot be had. Null when there is one. */
+  why: string | null
+  loading: boolean
+  rows: Process[]
+  /** How many run on the host; more than there are rows when only the busiest are given. */
+  total: number | null
+  complete: boolean
+  hasEnergy: boolean
+  takenAt: number | null
+  scale: Scale
+}
+
+const WHY: Record<ProcessUnavailable, Key> = {
+  'not-mac': 'processes.why.platform',
+  basic: 'processes.why.basic',
+  outdated: 'processes.why.outdated',
+  'no-reader': 'processes.why.noReader',
+  'publishing-off': 'processes.why.publishingOff',
+  'not-read-yet': 'processes.loading',
+  offline: 'story.neverSeen',
+  'unknown-machine': 'processes.why.failed',
+  failed: 'processes.why.failed'
+}
+
+/** Why a host gives no list, if it does not: what the answer says, or before one comes, the host. */
+function reasonOf(machine: MachineView, answer: Answer | null): ProcessUnavailable | null {
+  if (answer) return answer.reason
+  return machine.processes?.state === 'unavailable' ? machine.processes.reason : null
+}
+
+/** The list as the panel uses it. `answer` is null until the first one comes. */
+export function processesOf(machine: MachineView, answer: ProcessAnswer | null, scale: Scale): Processes {
+  const none = { rows: [], total: null, complete: false, hasEnergy: false, takenAt: null, scale }
+  const waiting = { ...none, why: say('processes.loading'), loading: true }
+  if (answer?.state === 'error') return { ...none, why: say('processes.why.error', { error: answer.error }), loading: false }
+  const reason = reasonOf(machine, answer)
+  if (reason && reason !== 'not-read-yet') return { ...none, why: say(WHY[reason]), loading: false }
+  if (answer?.state !== 'ok') return waiting
+  // The worker counts in cores on every system: 100 is one core busy.
+  const cores = machine.host.cores ?? machine.cpu.perCore?.length ?? null
+  const usable: Scale = cores ? scale : 'core'
+  const { columns: c } = answer
+  const seen = new Set<number>()
+  const rows = c.pid.flatMap((pid, i): Process[] => {
+    // One row for each: it is what tells them apart on screen.
+    if (seen.has(pid)) return []
+    seen.add(pid)
+    const core = c.cpu[i] ?? null
+    return [{
+      pid,
+      parent: c.ppid[i] ?? null,
+      name: c.name[i] ?? '',
+      user: c.user[i] ?? null,
+      cpu: core !== null && usable === 'machine' ? core / cores! : core,
+      core,
+      memory: c.mem[i] ?? null,
+      energy: c.energy[i] ?? null,
+      started: c.start[i] ? c.start[i]! * 1_000 : null
+    }]
+  })
+  return { why: null, loading: false, rows, total: answer.total, complete: answer.scope === 'full' && !answer.truncated, hasEnergy: rows.some((row) => row.energy !== null), takenAt: answer.takenAt, scale: usable }
+}
+
+export type Weight = 'cpu' | 'memory' | 'energy'
+/** The processes of one name, added up. */
+export type Group = { name: string; count: number } & Record<Weight, number>
+
+/** The heaviest `count` names. Null values count as nothing: they are of processes just started. */
+export function heaviest({ rows }: Pick<Processes, 'rows'>, by: Weight, count: number): Group[] {
+  const groups = new Map<string, Group>()
+  for (const row of rows) {
+    const group = groups.get(row.name) ?? { name: row.name, count: 0, cpu: 0, memory: 0, energy: 0 }
+    group.count += 1
+    group.cpu += row.cpu ?? 0
+    group.memory += row.memory ?? 0
+    group.energy += row.energy ?? 0
+    groups.set(row.name, group)
+  }
+  return [...groups.values()].sort((a, b) => b[by] - a[by] || compare(a.name, b.name)).slice(0, count)
+}
+
+export const SORTS = ['name', 'pid', 'user', 'cpu', 'memory', 'energy'] as const
+export type Sort = (typeof SORTS)[number]
+export type Listing = {
+  query: string
+  sort: Sort
+  /** The other way round. */
+  flipped: boolean
+  limit: number
+  /** Keeps this order (PIDs) whatever the figures do meanwhile. */
+  order: readonly number[] | null
+}
+export type Listed = { rows: Process[]; matched: number; order: number[] }
+
+/** Which of two goes first: names from A and PIDs from the lowest, everything else from the highest. */
+function byColumn(a: string | number, b: string | number, sort: Sort): number {
+  if (typeof a === 'string') return compare(a, String(b))
+  return sort === 'pid' ? a - Number(b) : Number(b) - a
+}
+
+/** The rows to show: those with `query` in their name or their PID, in order. Figures go from the
+ *  highest and names from A, and a process without the figure is the last either way. */
+export function listed({ rows }: Pick<Processes, 'rows'>, { query, sort, flipped, limit, order }: Listing): Listed {
+  const wanted = query.trim().toLowerCase()
+  const found = wanted ? rows.filter(({ name, pid }) => name.toLowerCase().includes(wanted) || String(pid).includes(wanted)) : rows.slice()
+  const way = flipped ? -1 : 1
+  const place = order && new Map(order.map((pid, i) => [pid, i]))
+  found.sort((a, b) => {
+    if (place) {
+      const by = (place.get(a.pid) ?? Number.MAX_SAFE_INTEGER) - (place.get(b.pid) ?? Number.MAX_SAFE_INTEGER)
+      if (by) return by
+    }
+    const [x, y] = [a[sort], b[sort]]
+    if (x === null || y === null) return Number(x === null) - Number(y === null) || compare(a.name, b.name) || a.pid - b.pid
+    return way * byColumn(x, y, sort) || compare(a.name, b.name) || a.pid - b.pid
+  })
+  return { rows: found.slice(0, limit), matched: found.length, order: found.map(({ pid }) => pid) }
+}
+
+/** A host that publishes its list does so every half minute: only an older one is worth telling. */
+const OLD_LIST_MS = 45_000
+
+/** How complete and how recent the list is, for under it. */
+export function aboutList({ rows, total, complete, takenAt, scale }: Processes, now: number): string {
+  const count = rows.length
+  const age = takenAt === null ? 0 : now - takenAt
+  let which = say('processes.all', { count })
+  if (!complete) which = total === null ? say('processes.some.unknown', { count }) : say('processes.some', { count, total })
+  return sentences(which, age > OLD_LIST_MS && say('processes.old', { ago: lasting(age) }), say(`processes.scale.${scale}`))
+}

@@ -1,0 +1,91 @@
+// Readings by time, put into the equal stretches of time a graph draws. No drawing and no DOM.
+
+/** Readings in columns: when each was taken (oldest first) and its value, missing where it was not read. */
+export type Series = { readonly t: readonly number[]; readonly v: readonly (number | null | undefined)[] }
+
+export const NOTHING: Series = { t: [], v: [] }
+
+/** The stretches a graph is divided into: `n` of them, `step` ms long, from `start` to `end`. */
+export type Frame = { n: number; step: number; start: number; end: number }
+
+/** What was read in one stretch. `mean` and `peak` are its bar; `pick`, read at `at`, is the
+ *  reading that stands out most, which a line goes through so that no spike is lost. */
+export type Slot = { mean: number; peak: number; pick: number; at: number }
+
+/** Readings further apart than this are not joined: there is a gap between them. Longer than the
+ *  worker's slowest beat (a minute by default), which it keeps for hosts that are not on screen. */
+export const GAP_MS = 150_000
+
+/** Whether something was read: a reading that is missing is null, or not there at all. */
+export const known = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
+
+/** `n` stretches over the last `period` ms, aligned with the clock and not with now: a new reading
+ *  then changes the last one only, until it is over and all of them move on by one. */
+export function frameOf(period: number, n: number, now: number): Frame {
+  const step = period / n
+  const end = Math.ceil(now / step) * step
+  return { n, step, end, start: end - n * step }
+}
+
+/** The series in the stretches of `frame`. One with no reading of its own takes the value between
+ *  its neighbours', or is null where they are too far apart to know. */
+export function slotsOf(series: Series, frame: Frame): (Slot | null)[] {
+  const { t, v } = series
+  const { n, step, start } = frame
+  const slots: (Slot | null)[] = new Array(n).fill(null)
+  const from: number[] = new Array(n).fill(-1)
+  const to: number[] = new Array(n).fill(-1)
+  let i = t.length - 1
+  for (; i >= 0 && t[i]! > start; i -= 1) {
+    const value = v[i]
+    if (!known(value)) continue
+    const k = Math.min(n - 1, Math.ceil((t[i]! - start) / step) - 1)
+    const slot = slots[k]
+    if (to[k] === -1) to[k] = i
+    from[k] = i
+    // `mean` is a sum, and `at` how many readings are in it, until all of them are in.
+    if (slot) {
+      slot.mean += value
+      slot.at += 1
+      if (value > slot.peak) slot.peak = value
+    } else slots[k] = { mean: value, peak: value, pick: value, at: 1 }
+  }
+  for (const slot of slots) if (slot) slot.mean /= slot.at
+  for (let k = 0; k < n; k += 1) {
+    const slot = slots[k]
+    if (!slot) continue
+    const around = (slot.mean + (slots[k - 1]?.mean ?? slot.mean) + (slots[k + 1]?.mean ?? slot.mean)) / 3
+    let best = to[k]!
+    for (let j = from[k]!; j < to[k]!; j += 1) {
+      const value = v[j]
+      if (known(value) && Math.abs(value - around) > Math.abs(v[best]! - around)) best = j
+    }
+    slot.pick = v[best]!
+    slot.at = t[best]!
+  }
+  while (i >= 0 && !known(v[i])) i -= 1
+  fill(slots, frame, i >= 0 ? { at: t[i]!, value: v[i]! } : null)
+  return slots
+}
+
+/** Gives the stretches with no reading a value, where the ones on either side are near enough.
+ *  `before` is the last reading ahead of the frame. */
+function fill(slots: (Slot | null)[], frame: Frame, before: { at: number; value: number } | null): void {
+  let last = before
+  for (let k = 0; k < slots.length; k += 1) {
+    const slot = slots[k]
+    if (slot) {
+      last = { at: slot.at, value: slot.pick }
+      continue
+    }
+    if (!last) continue
+    const next = slots.find((s, j) => j > k && s !== null)
+    const at = frame.start + (k + 0.5) * frame.step
+    if ((next ? next.at - last.at : at - last.at) > GAP_MS) continue
+    const value = next ? last.value + ((next.pick - last.value) * (at - last.at)) / (next.at - last.at) : last.value
+    slots[k] = { mean: value, peak: value, pick: value, at }
+  }
+}
+
+/** The stretch that holds the horizontal position `x` of a graph `width` wide. */
+export const slotAt = (x: number, width: number, n: number): number => Math.max(0, Math.min(n - 1, Math.floor((x / width) * n)))

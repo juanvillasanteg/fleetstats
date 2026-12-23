@@ -1,0 +1,211 @@
+// A series as a graph in one of three styles: which shapes it is made of, as SVG paths. Each shape
+// has the ink it is drawn with, a class of charts.css, so colours and themes stay in CSS and a new
+// reading rewrites only the few paths it changes. No DOM here.
+import { known, type Frame, type Series, type Slot } from './slots.ts'
+
+export type Style = 'lines' | 'bars' | 'pixels'
+export type Size = { width: number; height: number }
+
+export type Spec = {
+  series: Series
+  /** The value at the top of the graph. */
+  top: number
+  /** From here up it is drawn as a warning; null where nothing is. */
+  limit: number | null
+  /** It is over a limit of another kind now: only the newest reading is a warning. */
+  alarm: boolean
+  /** Something that fills up, drawn as solid steps, rather than something that comes and goes. */
+  fills: boolean
+}
+
+export type Look = {
+  style: Style
+  /** Coloured by how high it is, from green to amber. */
+  heat: boolean
+}
+
+/** One path and the classes it is drawn with. */
+export type Shape = { ink: string; d: string }
+/** One step of the colour that runs up a line or its area: `at`, from 0 (the bottom) to 1. */
+export type Stop = { at: number; ink: 'tone' | 'cold' | 'warm' | 'over'; opacity: number }
+
+/** The side of a pixel with the space after it. */
+const DOT = 4
+const DOT_INK = 2.5
+/** Where the colour of a heatmap starts to change and where it is fully warm, in %. */
+const COLD = 38
+const WARM = 74
+
+const round = (value: number): number => Math.round(value * 100) / 100
+const within = (value: number, low: number, high: number): number => Math.max(low, Math.min(high, value))
+
+/** How many stretches of time a graph this wide is divided into. */
+export function slotsFor(style: Style, width: number): number {
+  if (style === 'pixels') return Math.max(12, Math.floor(width / DOT))
+  const [narrow, wide] = style === 'bars' ? [15, 30] : [56, 120]
+  return width >= 200 ? wide : narrow
+}
+
+/** The class that gives something its colour by how high it is, or none without a heatmap. */
+export const heatOf = (value: number, look: Pick<Look, 'heat'>): string => (look.heat ? ` h${within(Math.round(((value - COLD) / (WARM - COLD)) * 4), 0, 4)}` : '')
+
+/** The graph's shapes. `lit` is the stretch being read with the pointer or the keys, or null. */
+export function shapesOf(spec: Spec, look: Look, slots: readonly (Slot | null)[], frame: Frame, size: Size, lit: number | null): Shape[] {
+  if (size.width < 1 || size.height < 1) return []
+  const paths = new Map<string, string>()
+  const add = (ink: string, d: string): void => void paths.set(ink, (paths.get(ink) ?? '') + d)
+  const last = slots.length - 1
+  const over = (value: number, k: number): boolean => (spec.limit === null ? spec.alarm && k === last : value >= spec.limit)
+  const draw = { bars: spec.fills ? steps : bars, lines, pixels }[look.style]
+  draw({ spec, look, slots, frame, ...size, lit, add, over })
+  return [...paths].map(([ink, d]) => ({ ink, d }))
+}
+
+type Pen = Size & {
+  spec: Spec
+  look: Look
+  slots: readonly (Slot | null)[]
+  frame: Frame
+  lit: number | null
+  add(ink: string, d: string): void
+  over(value: number, k: number): boolean
+}
+
+/** A bar's two parts: its average, strong, and up to its highest reading, faint. */
+function bars({ spec, look, slots, width, height, lit, add, over }: Pen): void {
+  const step = width / slots.length
+  const inset = step * 0.14
+  const bar = (k: number, tall: number): string => {
+    const x = round(k * step + inset)
+    const r = Math.min(2, tall)
+    const right = round((k + 1) * step - inset)
+    return `M${x} ${height}V${round(height - tall + r)}q0 ${-r} ${r} ${-r}H${round(right - r)}q${r} 0 ${r} ${r}V${height}Z`
+  }
+  slots.forEach((slot, k) => {
+    if (!slot) return
+    const high = (value: number): number => round((within(value / spec.top, 0, 1) * height))
+    const colour = over(slot.mean, k) ? ' over' : heatOf((slot.mean / spec.top) * 100, look)
+    const now = k === (lit ?? slots.length - 1) ? ' now' : ''
+    if (high(slot.peak) > high(slot.mean)) add(`peak${colour}${now && lit !== null ? ' now' : ''}`, bar(k, high(slot.peak)))
+    add(`mean${colour}${now}`, bar(k, Math.max(1.5, high(slot.mean))))
+  })
+}
+
+/** Solid steps with a line on top. */
+function steps({ spec, look, slots, width, height, lit, add, over }: Pen): void {
+  const x = (k: number): number => Math.round((k * width) / slots.length)
+  slots.forEach((slot, k) => {
+    if (!slot) return
+    const y = round(height - within(slot.mean / spec.top, 0, 1) * height)
+    const colour = over(slot.mean, k) ? ' over' : heatOf((slot.mean / spec.top) * 100, look)
+    const now = k === (lit ?? slots.length - 1) ? ' now' : ''
+    add(`body${colour}${now && lit !== null ? ' now' : ''}`, `M${x(k)} ${height}V${y}H${x(k + 1)}V${height}Z`)
+    add(`edge${colour}${now}`, `M${x(k)} ${y}h${x(k + 1) - x(k)}v1.5H${x(k)}Z`)
+  })
+}
+
+type Point = readonly [x: number, y: number]
+
+/** Through every point and never past one: flat at a peak or a dip. */
+function curve(points: readonly Point[]): string {
+  const slope = points.slice(1).map((q, k) => (q[1] - points[k]![1]) / (q[0] - points[k]![0] || 1e-6))
+  const at = points.map((_, k) => {
+    const a = slope[k - 1]
+    const b = slope[k]
+    return a === undefined || b === undefined || a * b <= 0 ? 0 : (2 * a * b) / (a + b)
+  })
+  let d = `M${round(points[0]![0])} ${round(points[0]![1])}`
+  for (let k = 1; k < points.length; k += 1) {
+    const p = points[k - 1]!
+    const q = points[k]!
+    const third = (q[0] - p[0]) / 3
+    d += `C${round(p[0] + third)} ${round(p[1] + at[k - 1]! * third)} ${round(q[0] - third)} ${round(q[1] - at[k]! * third)} ${round(q[0])} ${round(q[1])}`
+  }
+  return d
+}
+
+const dot = (x: number, y: number, r: number): string => `M${round(x - r)} ${round(y)}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`
+
+/** The newest reading of a series inside the frame. */
+function newest({ t, v }: Series, frame: Frame): { at: number; value: number } | null {
+  for (let i = t.length - 1; i >= 0 && t[i]! > frame.start; i -= 1) {
+    const value = v[i]
+    if (known(value)) return { at: t[i]!, value }
+  }
+  return null
+}
+
+function lines({ spec, slots, frame, width, height, lit, add, over, look }: Pen): void {
+  const x = (at: number): number => within((at - frame.start) / (frame.end - frame.start), 0, 1) * width
+  const y = (value: number): number => (1 - within(value / spec.top, 0, 1)) * height
+  // Stretches that follow one another are one line; a missing one breaks it.
+  const runs: Point[][] = []
+  slots.forEach((slot, k) => {
+    if (!slot) return
+    if (!slots[k - 1]) runs.push([])
+    runs.at(-1)!.push([x(slot.at), y(slot.pick)])
+  })
+  const end = newest(spec.series, frame)
+  const tip = slots.at(-1) ? runs.at(-1) : null
+  if (end && tip && x(end.at) > tip.at(-1)![0]) tip.push([x(end.at), y(end.value)])
+  // The graph starts at its left edge where it was read before that too.
+  if (slots[0]) runs[0]!.unshift([0, runs[0]![0]![1]])
+  for (const run of runs) {
+    if (run.length === 1) {
+      add('dot', dot(run[0]![0], run[0]![1], 1.25))
+      continue
+    }
+    const d = curve(run)
+    add('area', `${d}L${round(run.at(-1)![0])} ${height}L${round(run[0]![0])} ${height}Z`)
+    add('line', d)
+  }
+  const mark = (at: number, value: number, k: number): void => add(`dot${over(value, k) ? ' over' : heatOf((value / spec.top) * 100, look)}`, dot(x(at), y(value), 3.5))
+  const read = lit === null ? null : slots[lit]
+  if (read) {
+    add('rule', `M${round(x(read.at)) - 0.5} 0h1V${height}h-1Z`)
+    mark(read.at, read.pick, lit!)
+  } else if (end && tip && over(end.value, slots.length - 1)) mark(end.at, end.value, slots.length - 1)
+}
+
+/** A column of dots for each stretch, at least one where there was a reading. */
+function pixels({ spec, slots, width, height, lit, add }: Pen): void {
+  const rows = Math.max(3, Math.floor(height / DOT))
+  const limit = pixelLimit(spec, height)
+  slots.forEach((slot, k) => {
+    if (!slot) return
+    let tall = within(Math.round((slot.pick / spec.top) * rows), 1, rows)
+    // The limit falls between two rows: over it there is a dot of warning at least, under it none.
+    if (spec.limit !== null && limit !== null) tall = slot.pick >= spec.limit ? Math.max(tall, limit + 1) : Math.min(tall, limit)
+    const alarm = spec.limit === null && spec.alarm && k === slots.length - 1
+    const x = round(width - (slots.length - k) * DOT + 1.5)
+    add(`pixels${alarm ? ' over' : ''}${k === lit ? ' now' : ''}`, `M${x} ${height}v${-tall * DOT}`)
+  })
+}
+
+const pixelLimit = (spec: Spec, height: number): number | null => (spec.limit === null ? null : Math.round((spec.limit / spec.top) * Math.max(3, Math.floor(height / DOT))))
+
+/** The colour that runs up a line (or its pixels), and up the area under it when `area` is given:
+ *  its tone, or cold to warm in a heatmap, and the warning from the limit up. */
+export function stopsOf(spec: Spec, look: Look, size: Size, area = false): Stop[] {
+  const rows = look.style === 'pixels' ? pixelLimit(spec, size.height) : null
+  const limit = rows !== null ? (rows * DOT - (DOT - DOT_INK) / 2) / Math.max(1, size.height) : spec.limit === null ? null : spec.limit / spec.top
+  const opacity = (at: number): number => (area ? round((spec.fills ? 0.16 : 0.04) + at * (spec.fills ? 0.26 : 0.36)) : 1)
+  const inks: [number, Stop['ink']][] = look.heat
+    ? [
+        [0, 'cold'],
+        [COLD / 100, 'cold'],
+        [WARM / 100, 'warm'],
+        [1, 'warm']
+      ]
+    : [
+        [0, 'tone'],
+        [1, 'tone']
+      ]
+  const under = limit === null || limit >= 1 ? inks : inks.filter(([at]) => at < limit)
+  const stops = under.map(([at, ink]) => ({ at, ink, opacity: opacity(at) }))
+  if (under !== inks) {
+    const edge = round(limit!)
+    stops.push({ at: edge, ink: under.at(-1)![1], opacity: opacity(edge) }, { at: edge, ink: 'over', opacity: opacity(edge) }, { at: 1, ink: 'over', opacity: opacity(1) })
+  }
+  return stops
+}

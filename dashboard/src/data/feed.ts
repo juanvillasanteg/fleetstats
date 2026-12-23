@@ -1,0 +1,82 @@
+// The panel's line to the worker: binding.ts keeps the readings, this says when they
+// are worth drawing. Nothing arrives while the panel is hidden or paused, and nothing runs then.
+import type { PackedCores } from '../../../src/model.ts'
+import type { ProcessAnswer } from '../model/processes.ts'
+import { createFleetBinding, type FleetOrca, type FleetView, type Showing } from './binding.ts'
+
+/** With no reading for this long the hosts are drawn again anyway: "last seen 5 min ago" goes on. */
+const IDLE_MS = 15_000
+/** Processes are not asked for more often than this, however fast the rest is read. */
+const PROCESSES_MS = 1_000
+
+/** The part of the frame's `window.orca` the panel uses. */
+export type FrameOrca = FleetOrca & { readonly locale?: string }
+
+export type Feed = {
+  /** Tells the worker that something else is on screen, or that it is wanted at another pace. */
+  watch(showing: Showing): void
+  pause(paused: boolean): void
+  /** Asks for a host's processes now and again while they are on screen; returns what stops it.
+   *  Listing them costs the host more than all the rest of a reading. */
+  watchProcesses(id: string, intervalMs: number, onAnswer: (answer: ProcessAnswer) => void): () => void
+  /** Asks for what each core of a host has done while it is on screen: now, and when the panel is
+   *  shown again after being hidden, as nothing arrived meanwhile. Returns what stops it. */
+  watchCores(id: string, onAnswer: (cores: PackedCores | null) => void): () => void
+  /** Reads a host that is not answering now, without waiting for its next turn. */
+  retry(id: string): Promise<boolean>
+}
+
+/** `onView` gets every change with the worker's time, which its readings are dated by. */
+export function openFeed(orca: FrameOrca, showing: Showing, onView: (view: FleetView, now: number) => void): Feed {
+  let wanted = showing
+  let paused = false
+  let idle: ReturnType<typeof setTimeout> | undefined
+  const awake = new Set<() => void>()
+  const isVisible = (): boolean => !paused && document.visibilityState !== 'hidden'
+
+  const binding = createFleetBinding(orca, {
+    locale: () => orca.locale,
+    view: () => wanted,
+    isVisible,
+    onVisibilityChange(handler) {
+      awake.add(handler)
+      return () => awake.delete(handler)
+    }
+  })
+
+  function show(): void {
+    clearTimeout(idle)
+    if (!isVisible()) return
+    const view = binding.current()
+    onView(view, Date.now() + (view.ready ? view.clockOffsetMs : 0))
+    idle = setTimeout(show, IDLE_MS)
+  }
+  function onVisibility(): void {
+    for (const handler of awake) handler()
+    show()
+  }
+
+  document.addEventListener('visibilitychange', onVisibility)
+  binding.subscribe(show)
+  return {
+    watch(next) {
+      if (next.id === wanted.id && next.intervalMs === wanted.intervalMs) return
+      wanted = next
+      binding.heartbeat()
+    },
+    pause(next) {
+      paused = next
+      onVisibility()
+    },
+    watchProcesses: (id, intervalMs, onAnswer) => binding.watchProcesses(id, Math.max(PROCESSES_MS, intervalMs), onAnswer),
+    watchCores(id, onAnswer) {
+      const ask = (): void => {
+        if (isVisible()) void binding.cores(id).then((cores) => awake.has(ask) && onAnswer(cores))
+      }
+      awake.add(ask)
+      ask()
+      return () => awake.delete(ask)
+    },
+    retry: binding.retry
+  }
+}

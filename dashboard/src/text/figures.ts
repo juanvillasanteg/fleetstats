@@ -1,0 +1,89 @@
+// Readings as text: percentages, sizes, speeds, watts, temperatures and lengths of time.
+import { figure, LOCALE, say } from './index.ts'
+
+const GIB = 2 ** 30
+const MIB = 2 ** 20
+const SECOND = 1_000
+const MINUTE = 60 * SECOND
+const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
+
+/** One decimal below ten, none from there up: a figure of two or three digits. */
+const brief = (value: number): string => figure(value, Math.abs(value) < 9.95 ? 1 : 0)
+
+export const percent = (value: number): string => say('unit.percent', { value: figure(Math.round(value)) })
+
+/** A share that can be small: "31%", "7.4%", "<0.1%". */
+export function percentFine(value: number): string {
+  if (value > 0 && value < 0.1) return say('unit.percent.tiny')
+  return say('unit.percent', { value: value > 0 && value < 9.95 ? figure(value, 1) : figure(value) })
+}
+/** With its sign: "+16%", "−34%". */
+export function percentChange(value: number): string {
+  if (value === 0) return percent(0)
+  return `${value > 0 ? '+' : '−'}${percent(Math.abs(value))}`
+}
+
+/** Memory is counted in units of 1024, as every system's own tools do. */
+export const gib = (bytes: number): string => figure(bytes / GIB, 1)
+/** A machine's memory: "32", or "7.8" where a decimal tells something. */
+export const gibTotal = (bytes: number): string => (bytes / GIB < 9.95 && Math.abs(bytes / GIB - Math.round(bytes / GIB)) > 0.05 ? gib(bytes) : figure(bytes / GIB))
+export const memorySize = (bytes: number): string => (bytes >= GIB ? say('unit.gb', { value: gib(bytes) }) : say('unit.mb', { value: figure(bytes / MIB) }))
+/** "24 GB", for how much a computer has. */
+export const memoryTotal = (bytes: number): string => say('unit.gb', { value: gibTotal(bytes) })
+export const memoryOf = (used: number, total: number): string => say('note.of', { used: gib(used), total: gibTotal(total) })
+
+/** Disks are counted in units of 1000, as they are sold. */
+export function diskSize(bytes: number): string {
+  if (bytes >= 1e12) return say('unit.tb', { value: figure(bytes / 1e12, 1) })
+  return bytes >= 1e9 ? say('unit.gb', { value: figure(bytes / 1e9) }) : say('unit.mb', { value: figure(bytes / 1e6) })
+}
+
+const SPEEDS = [[1e9, 'G'], [1e6, 'M'], [1e3, 'K']] as const
+/** Bytes a second, for where there is hardly room: "46M", "1.1M", "29K". */
+export function speed(bytes: number): string {
+  const [size, letter] = SPEEDS.find(([size]) => bytes >= size) ?? SPEEDS.at(-1)!
+  return (size === 1e3 ? figure(bytes / size) : brief(bytes / size)) + letter
+}
+/** The same with its unit: "46 MB/s". */
+export const speedFull = (bytes: number): string => say('unit.perSecond', { value: say('unit.bytes', { value: speed(bytes).slice(0, -1), scale: speed(bytes).slice(-1) }) })
+/** What was moved in all: "82 MB", "1.4 TB", "920 KB". */
+export const traffic = (bytes: number): string => (bytes >= 1e6 ? diskSize(bytes) : say('unit.bytes', { value: speed(bytes).slice(0, -1), scale: 'K' }))
+
+/** A figure and its unit apart, to write them in two sizes: "46 MB/s" is "46" and "MB/s". */
+export function split(text: string): { value: string; unit: string } {
+  const [, value, unit] = /^([+−↓↑<\d.,]+)\s*(.*)$/.exec(text) ?? [null, text, '']
+  return { value: value!, unit: unit! }
+}
+
+export const watts = (value: number): string => say('unit.watts', { value: brief(value) })
+export const wattHours = (value: number): string => say('unit.wattHours', { value: brief(value) })
+/** A temperature where the scale goes without saying: "76°". */
+export const degreesShort = (celsius: number, fahrenheit: boolean): string => say('unit.degrees', { value: figure(fahrenheit ? (celsius * 9) / 5 + 32 : celsius) })
+/** What a process weighs on a Mac's energy: a figure of its own, with no unit. */
+export const impact = (value: number): string => figure(value, value < 99.95 ? 1 : 0)
+export const degrees = (celsius: number, fahrenheit: boolean): string =>
+  fahrenheit ? say('unit.fahrenheit', { value: figure((celsius * 9) / 5 + 32) }) : say('unit.celsius', { value: figure(celsius) })
+
+const clocks = [undefined, '2-digit'].map(
+  (second) => new Intl.DateTimeFormat(LOCALE, { hour: '2-digit', minute: '2-digit', second: second as '2-digit' | undefined, hourCycle: 'h23' })
+)
+/** The time of day, always in 24 hours: it is short and cannot be misread. */
+export const clock = (at: number, seconds = false): string => clocks[seconds ? 1 : 0]!.format(at)
+
+/** A length of time in little room: "40 s", "12 min", "2h 14m", "4d 7h". */
+export function lasting(ms: number): string {
+  if (ms < MINUTE) return say('time.seconds', { count: Math.max(0, Math.round(ms / SECOND)) })
+  if (ms < HOUR) return say('time.minutes', { count: Math.floor(ms / MINUTE) })
+  if (ms < DAY) return say('time.hours', { hours: Math.floor(ms / HOUR), minutes: Math.floor((ms % HOUR) / MINUTE) })
+  return say('time.days', { days: Math.floor(ms / DAY), hours: Math.floor((ms % DAY) / HOUR) })
+}
+
+/** The same inside a sentence: "a minute", "3 minutes". Never less than a minute. */
+export function inWords(ms: number): string {
+  const minutes = Math.max(1, Math.round(ms / MINUTE))
+  return minutes < 60 ? say('time.inWords.minutes', { count: minutes }) : say('time.inWords.hours', { count: Math.round(minutes / 60) })
+}
+
+/** How often, for the settings: "500 ms", "2 s". */
+export const pace = (ms: number): string => (ms < SECOND ? say('unit.ms', { value: figure(ms) }) : say('unit.seconds', { value: figure(ms / SECOND) }))

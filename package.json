@@ -1,0 +1,27 @@
+{
+  "name": "fleetstats",
+  "private": true,
+  "description": "Development tooling only: building the panel and the SSH collector, type-checking and tests. Orca runs the plugin from its source and installs nothing from here.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build:panel": "node node_modules/vite/bin/vite.js build --config dashboard/vite.config.ts",
+    "build:collector": "node --input-type=module -e \"import {build} from 'esbuild'; await build({entryPoints:['tools/ssh-collector.ts'], bundle:true, platform:'node', target:'node18', format:'esm', outfile:'.orca/collector.mjs'})\"",
+    "dev:panel": "node node_modules/vite/bin/vite.js --config dashboard/vite.config.ts",
+    "typecheck": "orca plugin types . && node node_modules/typescript/bin/tsc --noEmit -p . && node node_modules/svelte-check/bin/svelte-check --tsconfig dashboard/tsconfig.json",
+    "test": "orca plugin test .",
+    "test:panel": "npm run -s build:panel && node --test dashboard/dev/interactions.ts",
+    "validate": "orca plugin validate .",
+    "media": "npm run -s build:panel && node dashboard/dev/media.ts"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "7.4.0",
+    "@types/node": "24.19.2",
+    "esbuild": "0.28.2",
+    "playwright-core": "1.66.1",
+    "svelte": "5.63.0",
+    "svelte-check": "4.8.2",
+    "typescript": "6.0.3",
+    "vite": "8.4.5"
+  }
+}

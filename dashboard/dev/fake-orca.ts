@@ -1,0 +1,136 @@
+// A stand-in for the `window.orca` of an Orca frame: it answers as the worker does, with the hosts
+// of samples.ts, and posts new readings at the pace the panel asks for.
+import { CoreRing } from '../../src/core-history.ts'
+import type { FleetSnapshot, FleetUpdate, HistoryColumns, MachineView, PackedCores } from '../../src/model.ts'
+import { healthOf, processesFor, SCENES, THRESHOLDS, type Scene } from './samples.ts'
+
+export type FakeOptions = {
+  scene?: Scene
+  /** Time between readings in the half hour there already is, ms. */
+  every?: number
+  /** False: no new readings. */
+  live?: boolean
+  /** The worker is one from before it kept what each core does. */
+  old?: boolean
+  /** The worker answers with an error, or never. */
+  broken?: 'error' | 'silent'
+}
+
+export type FakeOrca = ReturnType<typeof fakeOrca>
+
+/** What each core of a host has done: its share of the load at each reading, going up and down. */
+function coresOf({ cpu, history }: MachineView): PackedCores | null {
+  if (!cpu.perCore || !cpu.percent) return null
+  const ring = new CoreRing(cpu.perCore.length)
+  history.t.forEach((at, k) => {
+    const scale = (history.cpu[k] ?? 0) / cpu.percent!
+    ring.add(cpu.perCore!.map((load, i) => Math.min(100, load * scale * (0.75 + 0.25 * Math.sin(at / 9e4 + i * 2.4)))), at)
+  })
+  return ring.pack()
+}
+
+export function fakeOrca({ scene = 'three', every, live = true, old = false, broken }: FakeOptions = {}) {
+  const listeners = new Map<string, Set<(payload: unknown) => void>>()
+  /** What the panel asked for, for the tests to look at. */
+  const requests: { name: string; input: unknown }[] = []
+  let machines: MachineView[] = SCENES[scene](Date.now(), every)
+  let seq = 1
+  let beat = 0
+  let timer: ReturnType<typeof setInterval> | undefined
+
+  const common = () => ({ v: 1 as const, seq, generatedAt: Date.now(), mode: 'fast' as const, intervalMs: beat, cli: { path: '/usr/bin/orca', source: null, error: null }, thresholds: THRESHOLDS, fahrenheit: false, historyRev: 0, run: 'sample' })
+  const emit = (event: string, payload: unknown): void => listeners.get(event)?.forEach((handler) => handler(payload))
+
+  /** One more reading of every host that answers. */
+  function read(): void {
+    const now = Date.now()
+    const appended: Record<string, HistoryColumns> = {}
+    const roll = (value: number | null | undefined, by: number, max = 100): number | null => (typeof value === 'number' ? Math.max(0, Math.min(max, value + (Math.random() - 0.5) * by)) : null)
+    machines = machines.map((machine) => {
+      if (!machine.online || machine.cpu.percent === null || !machine.memory) return machine
+      const { history, memory, system } = machine
+      const point: HistoryColumns = { t: [now], cpu: [roll(machine.cpu.percent, 6)], mem: [roll(history.mem.at(-1), 0.6)] }
+      if (history.ram) point.ram = [roll(history.ram.at(-1), 0.6)]
+      if (history.ce) point.ce = [1]
+      if (history.gpu) point.gpu = [roll(history.gpu.at(-1), 6)]
+      if (history.vram) point.vram = [history.vram.at(-1)!]
+      if (history.rx) Object.assign(point, { rx: [roll(history.rx.at(-1), 1e6, 1e9)], tx: [roll(history.tx!.at(-1), 1e5, 1e9)] })
+      if (history.dr) Object.assign(point, { dr: [roll(history.dr.at(-1), 1e6, 1e9)], dw: [roll(history.dw!.at(-1), 5e5, 1e9)] })
+      if (history.cw) point.cw = [roll(history.cw.at(-1), 4, 900)]
+      if (history.gw) point.gw = [roll(history.gw.at(-1), 12, 900)]
+      if (history.bat) point.bat = [history.bat.at(-1)!]
+      appended[machine.id] = point
+      // In place, so that a reading costs next to nothing here: what is measured is the panel.
+      for (const [key, values] of Object.entries(history)) (values as unknown[]).push(point[key as keyof HistoryColumns]?.[0] ?? null)
+      const percent = (point.ram ?? point.mem)[0]!
+      return {
+        ...machine, updatedAt: now, lastSeenAt: now,
+        cpu: { ...machine.cpu, percent: point.cpu[0]!, perCore: machine.cpu.perCore?.map((core) => roll(core, 12)!) ?? null },
+        memory: { ...memory, percent, used: (percent / 100) * memory.total, available: (1 - percent / 100) * memory.total },
+        health: healthOf(point.cpu[0]!, point.mem[0]!, machine.cpu.source === 'load'),
+        system: system && {
+          ...system,
+          net: system.net && { ...system.net, rxBytesPerSec: point.rx![0]!, txBytesPerSec: point.tx![0]! },
+          disk: system.disk && { ...system.disk, readBytesPerSec: point.dr?.[0] ?? null, writeBytesPerSec: point.dw?.[0] ?? null },
+          gpu: system.gpu && { ...system.gpu, percent: point.gpu![0]! },
+          power: system.power && { cpuW: point.cw?.[0] ?? null, gpuW: point.gw?.[0] ?? null }
+        }
+      }
+    })
+    seq += 1
+    const update: FleetUpdate = { ...common(), recentMs: 30_000, appended, machines: machines.map(({ history: _, ...state }) => state) }
+    emit('fleet.update', update)
+  }
+
+  /** As the worker, it reads what is on screen at the pace the panel says with each request. */
+  function pace(input: unknown): void {
+    const wanted = (input as { view?: { intervalMs?: number } } | undefined)?.view?.intervalMs ?? 5_000
+    if (!live || wanted === beat) return
+    beat = wanted
+    clearInterval(timer)
+    timer = setInterval(read, wanted)
+  }
+
+  const orca = {
+    api: { major: 1, minor: 6 },
+    locale: 'en',
+    host: { has: () => false },
+    on: () => ({ dispose() {} }),
+    plugin: {
+      request(name: string, input?: unknown): Promise<unknown> {
+        requests.push({ name, input })
+        if (broken === 'silent') return new Promise(() => {})
+        if (broken === 'error') return Promise.reject(Object.assign(new Error('The plugin worker is not running'), { code: 'unavailable' }))
+        if (name !== 'fleet.processes' && name !== 'fleet.cores') pace(input)
+        if (name === 'fleet.snapshot') return Promise.resolve<FleetSnapshot>({ ...common(), historyWindowMs: 30 * 60_000, machines: structuredClone(machines) })
+        if (name === 'fleet.heartbeat') return Promise.resolve({ ok: true, mode: 'fast', seq })
+        if (name === 'fleet.processes') {
+          const machine = machines.find(({ id }) => id === (input as { id: string }).id)
+          return machine ? Promise.resolve(processesFor(machine, Date.now())) : Promise.reject(new Error('unknown host'))
+        }
+        if (name === 'fleet.cores' && !old) {
+          const { id } = input as { id: string }
+          const machine = machines.find((one) => one.id === id)
+          return Promise.resolve({ machineId: id, cores: machine ? coresOf(machine) : null })
+        }
+        if (name === 'fleet.retry') return Promise.resolve({ ok: true })
+        return Promise.reject(Object.assign(new Error(`no handler for ${name}`), { code: 'unknown_method' }))
+      },
+      on(event: string, handler: (payload: unknown) => void) {
+        const set = listeners.get(event) ?? new Set()
+        listeners.set(event, set.add(handler))
+        return { dispose: () => void set.delete(handler) }
+      }
+    }
+  }
+  return {
+    orca,
+    requests,
+    read,
+    /** Changes the hosts from now on: for the tests, a GPU that arrives late or a host that leaves. */
+    change(edit: (machines: MachineView[]) => MachineView[]): void {
+      machines = edit(machines)
+      read()
+    }
+  }
+}

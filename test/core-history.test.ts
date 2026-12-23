@@ -1,0 +1,238 @@
+// What the worker keeps of each core (src/core-history.ts): how it is kept, that every way of
+// reading a machine fills it, and what travels when a panel asks. Every value is invented.
+import { assert, describe, test } from 'orca/testing'
+import type { OrcaWorkerApi } from 'orca/worker'
+import { encodeBeacon } from '../src/beacon.ts'
+import { estimateCloneBytes, PanelBridge, SNAPSHOT_MAX_BYTES } from '../src/bridge.ts'
+import { CORE_STEP_MS, CoreRing, MAX_CORES_KEPT } from '../src/core-history.ts'
+import type { PackedCores } from '../src/model.ts'
+import { startMonitor, type MonitorDeps } from '../src/monitor.ts'
+import { FleetPoller, LOCAL_ID, type PollerDeps } from '../src/poller.ts'
+import { readSettings } from '../src/settings.ts'
+import { beaconLogs, diagnosticsFor, envelope, FakeCli, FakeTime, flush, isEnvList, localSample, machineOf, okResult } from './helpers.ts'
+
+const SEC = 1_000
+const MIN = 60 * SEC
+/** A moment at which a stretch ends. */
+const NOW = 1_800_000_000_000
+
+/** The averages from `from` to `to`, a stretch each, or null where nothing was read. */
+function stretches(ring: CoreRing, from: number, to: number): (number[] | null)[] {
+  const out: (number[] | null)[] = []
+  for (let start = from; start < to; start += CORE_STEP_MS) out.push(ring.read(start) && [...ring.read(start)!])
+  return out
+}
+function unpacked(packed: PackedCores | null): CoreRing {
+  const ring = new CoreRing(packed!.count)
+  ring.take(packed!)
+  return ring
+}
+
+describe('CoreRing', () => {
+  test('keeps an average for each core and stretch, however many readings there are in it', () => {
+    const ring = new CoreRing(2)
+    for (let ms = 100; ms <= 10 * SEC; ms += 100) ring.add([ms <= 5 * SEC ? 20 : (ms / 100) % 2 ? 60 : 80, 7.4], NOW + ms)
+    assert.deepEqual(stretches(ring, NOW - 5 * SEC, NOW + 15 * SEC), [null, [20, 7], [70, 7], null])
+    assert.equal(ring.since, NOW)
+  })
+  test('a reading that is not newer than the last is left out', () => {
+    const ring = new CoreRing(1)
+    ring.add([50], NOW + 3 * SEC)
+    ring.add([90], NOW + 3 * SEC)
+    ring.add([90], NOW + 2 * SEC)
+    assert.deepEqual(stretches(ring, NOW, NOW + 5 * SEC), [[50]])
+  })
+  test('a reading stands for the time since the one before; a longer silence is a gap', () => {
+    const ring = new CoreRing(1)
+    ring.add([10], NOW)
+    ring.add([40], NOW + 20 * SEC)
+    assert.deepEqual(stretches(ring, NOW - 5 * SEC, NOW + 20 * SEC), [[10], [40], [40], [40], [40]])
+    ring.add([90], NOW + 20 * SEC + 151 * SEC)
+    assert.deepEqual(new Set(stretches(ring, NOW + 20 * SEC, NOW + 170 * SEC)), new Set([null]))
+    assert.deepEqual(stretches(ring, NOW + 170 * SEC, NOW + 175 * SEC), [[90]])
+  })
+  test('holds the last half hour and nothing older, also after a long silence', () => {
+    const ring = new CoreRing(1)
+    for (let at = NOW; at <= NOW + 50 * MIN; at += CORE_STEP_MS) ring.add([30], at)
+    assert.equal(ring.since, NOW + 20 * MIN - CORE_STEP_MS)
+    assert.equal(ring.read(NOW + 10 * MIN), null)
+    ring.add([60], NOW + 5 * 60 * MIN)
+    assert.equal(ring.since, NOW + 5 * 60 * MIN - CORE_STEP_MS)
+  })
+  test('what is sent is what is kept, and another goes on with it', () => {
+    const ring = new CoreRing(3)
+    assert.equal(ring.pack(), null)
+    for (let at = NOW; at <= NOW + 4 * MIN; at += CORE_STEP_MS) ring.add([(at / 1_000) % 100, 0, 100], at)
+    ring.add([50, 50, 50], NOW + 10 * MIN)
+    const copy = unpacked(JSON.parse(JSON.stringify(ring.pack())) as PackedCores)
+    assert.deepEqual(stretches(copy, NOW - MIN, NOW + 10 * MIN), stretches(ring, NOW - MIN, NOW + 10 * MIN))
+    assert.deepEqual([copy.since, copy.last], [ring.since, ring.last])
+    for (const one of [ring, copy]) one.add([10, 10, 10], NOW + 10 * MIN + 2 * SEC)
+    assert.deepEqual(copy.read(NOW + 10 * MIN), ring.read(NOW + 10 * MIN))
+  })
+  test('it is put in without losing what only this one has', () => {
+    const [worker, panel] = [new CoreRing(1), new CoreRing(1)]
+    for (let i = 0; i < 6; i += 1) worker.add([10], NOW + i * CORE_STEP_MS)
+    // The panel saw the end of that, and one reading more.
+    for (let i = 4; i < 7; i += 1) panel.add([20], NOW + i * CORE_STEP_MS)
+    panel.take(worker.pack()!)
+    assert.deepEqual(stretches(panel, NOW - CORE_STEP_MS, NOW + 6 * CORE_STEP_MS), [[10], [10], [10], [10], [10], [10], [20]])
+    assert.equal(panel.last, NOW + 6 * CORE_STEP_MS)
+  })
+  test('is small: 6 kB for 16 cores, 46 kB for 128, and a third more to send', () => {
+    const sizes = [16, 128, MAX_CORES_KEPT].map((count) => {
+      const ring = new CoreRing(count)
+      for (let at = NOW; at <= NOW + 31 * MIN; at += CORE_STEP_MS) ring.add(new Array<number>(count).fill(100), at)
+      return estimateCloneBytes({ machineId: 'a', cores: ring.pack() })
+    })
+    assert.ok(sizes[0]! < 8_000 && sizes[1]! < 62_000, String(sizes))
+    assert.ok(sizes[2]! < SNAPSHOT_MAX_BYTES, 'the most that are kept fit in an answer')
+  })
+})
+
+/** Remote clocks run an hour ahead. */
+const SKEW = 60 * MIN
+
+function setup(options: { ssh?: PollerDeps['ssh']; logs?: () => string } = {}) {
+  const time = new FakeTime(NOW)
+  const cli = new FakeCli(time, (args) => {
+    if (isEnvList(args)) return okResult(envelope({ environments: options.ssh || options.logs ? [{ id: 'env-a', name: 'A', runtimeId: 'rt-a' }] : [] }, { runtimeId: 'local' }))
+    if (args[0] === 'diagnostics') return okResult(diagnosticsFor({ collectedAt: time.now() + (machineOf(args) === 'local' ? 0 : SKEW), load1: 2, cores: 8 }))
+    if (args[0] === 'plugin' && args[1] === 'list') return okResult(envelope({ plugins: options.logs ? [{ pluginKey: 'local.fleetstats', status: 'running', isDev: true }] : [] }))
+    if (args[0] === 'plugin' && args[1] === 'logs') return okResult(options.logs!())
+    return okResult(envelope(null))
+  })
+  let sample = localSample({ t: time.now() })
+  const poller = new FleetPoller({ ssh: options.ssh, run: cli.run, now: time.now, localSample: () => sample, localName: () => 'desk', pluginIds: ['fleetstats', 'fleet-monitor'] }, readSettings({}))
+  const drain = async (): Promise<void> => {
+    for (let i = 0; i < 50; i += 1) {
+      await flush()
+      if (cli.held === 0 && poller.inFlight() === 0) return
+      cli.release()
+    }
+  }
+  return {
+    time, poller, drain,
+    ring: (id: string) => unpacked(poller.coresOf(id)),
+    local: (loads: number[]) => {
+      sample = localSample({ t: time.now(), cpu: { total: 10, perCore: loads } })
+      poller.onLocalSample()
+    }
+  }
+}
+/** An SSH machine whose cores are all at `load()`. */
+function sshMachine(now: () => number, load: () => number, fails: () => boolean = () => false): NonNullable<PollerDeps['ssh']> {
+  let seq = 0
+  return new Map([['env-a', {
+    read: async () => {
+      if (fails()) throw new Error('ssh: connect to host a port 22: Connection timed out')
+      seq += 1
+      return [{ line: encodeBeacon(localSample({ t: now() + SKEW, platform: 'linux', cpu: { total: load(), perCore: [load(), load()] } }), { run: 'linux', seq, intervalMs: 5_000 })! }]
+    },
+    close: () => {}
+  }]])
+}
+
+describe('the worker keeps what each core does', () => {
+  test('of this computer, with every sample and with no panel open', () => {
+    const t = setup()
+    for (let i = 1; i <= 6; i += 1) {
+      t.time.advance(5 * SEC)
+      t.local([i * 10, 5])
+      t.local([i * 10, 5]) // the same reading again adds nothing
+    }
+    assert.deepEqual(stretches(t.ring(LOCAL_ID), NOW + 10 * SEC, NOW + 30 * SEC), [[30, 5], [40, 5], [50, 5], [60, 5]])
+  })
+  test('of a machine with the plugin, back to the oldest beacon in its log, on this clock', async () => {
+    const t = setup({ logs: () => beaconLogs({ key: 'local.fleetstats', lastT: NOW + SKEW - 1_000, count: 100, cpu: 37 }) })
+    await t.poller.runOnce()
+    const ring = t.ring('env-a')
+    assert.ok(ring.since! <= NOW - 8 * MIN, 'a panel opened now has the last minutes of it')
+    assert.ok(ring.last <= NOW)
+    const read = stretches(ring, ring.since!, NOW - 5 * SEC)
+    assert.equal(read.includes(null), false)
+  })
+  test('of an SSH machine read once a minute, as nobody is looking: with no holes, and one while it does not answer', async () => {
+    let failing = false
+    let load = 20
+    const t: ReturnType<typeof setup> = setup({ ssh: sshMachine(() => t.time.now(), () => load, () => failing) })
+    const run = async (ms: number): Promise<void> => {
+      for (let s = 0; s < ms; s += SEC) {
+        t.time.advance(SEC)
+        t.poller.tick()
+        await t.drain()
+      }
+    }
+    await run(4 * MIN)
+    const quiet = t.time.now()
+    assert.equal(stretches(t.ring('env-a'), NOW + 5 * SEC, t.ring('env-a').last - 5 * SEC).includes(null), false)
+    failing = true
+    await run(8 * MIN)
+    failing = false
+    load = 70
+    t.poller.retry('env-a')
+    await run(3 * MIN)
+    const ring = t.ring('env-a')
+    assert.equal(ring.read(Math.floor((quiet + 4 * MIN) / 5_000) * 5_000), null, 'nothing is made up for the time it was silent')
+    assert.deepEqual([...ring.read(Math.floor((ring.last - 10 * SEC) / 5_000) * 5_000)!], [70, 70])
+    assert.deepEqual([...ring.read(NOW + 2 * MIN)!], [20, 20])
+  })
+  test('starts again when the machine has another number of cores, and keeps none without them', () => {
+    const t = setup()
+    assert.equal(t.poller.coresOf('nobody'), null)
+    t.time.advance(5 * SEC)
+    t.local([10, 20])
+    t.time.advance(5 * SEC)
+    t.local([10, 20, 30])
+    assert.deepEqual([t.ring(LOCAL_ID).count, t.ring(LOCAL_ID).since], [3, NOW + 5 * SEC])
+    t.time.advance(5 * SEC)
+    t.local(new Array<number>(MAX_CORES_KEPT + 1).fill(1))
+    assert.equal(t.ring(LOCAL_ID).last, NOW + 10 * SEC)
+  })
+  test('and sends none of it in a snapshot or a post', () => {
+    const t = setup()
+    const posts: unknown[] = []
+    const bridge = new PanelBridge({ source: t.poller, post: (payload) => posts.push(payload), now: t.time.now, cli: () => ({ path: null, source: null, error: null }), setTimeout: t.time.setTimeout, clearTimeout: t.time.clearTimeout })
+    t.poller.heartbeat()
+    t.local([10, 20])
+    const size = estimateCloneBytes(bridge.flush())
+    for (let i = 0; i < 6; i += 1) {
+      t.time.advance(5 * SEC)
+      t.poller.heartbeat()
+      t.local([10, 20])
+    }
+    assert.equal(JSON.stringify([bridge.snapshot(), bridge.flush()]).includes('"loads"'), false)
+    assert.ok(estimateCloneBytes(bridge.flush()) - size < 600, 'a post grows only with the history it repeats')
+  })
+})
+
+test('fleet.cores answers for one machine, null for one that gives none, and refuses a request with no id', async () => {
+  const time = new FakeTime(NOW)
+  const handlers = new Map<string, (input: unknown) => unknown>()
+  const none = { dispose() {} }
+  const orca = {
+    settings: { get: async () => ({}), onDidChange: () => none },
+    host: { call: async () => null },
+    panels: { handle: (name: string, handler: (input: unknown) => unknown) => (handlers.set(name, handler), none), post: () => {} },
+    commands: { register: () => none },
+    log: () => {}
+  } as unknown as OrcaWorkerApi
+  const cli = new FakeCli(time, () => okResult(envelope(null)))
+  let last: ReturnType<typeof localSample> | null = null
+  const deps: MonitorDeps = {
+    now: time.now, setInterval: time.setInterval, clearInterval: time.clearInterval, setTimeout: time.setTimeout, clearTimeout: time.clearTimeout,
+    sampler: { sample: () => (last = localSample({ t: time.now(), cpu: { total: 20, perCore: [20, 40] } })), latest: () => last },
+    resolveCli: () => ({ path: '/fake/orca', source: 'bundled', tried: [], error: null }),
+    createRunner: () => ({ run: cli.run, stop: () => {} }),
+    localName: () => 'desk', runId: () => 'cafe01', platform: 'linux'
+  }
+  const monitor = await startMonitor(orca, deps)
+  time.advance(MIN)
+  const ask = handlers.get('fleet.cores')!
+  const { machineId, cores } = ask({ id: LOCAL_ID }) as { machineId: string; cores: PackedCores }
+  assert.equal(machineId, LOCAL_ID)
+  assert.deepEqual(stretches(unpacked(cores), NOW, NOW + MIN), Array.from({ length: 12 }, () => [20, 40]))
+  assert.deepEqual(ask({ id: 'gone' }), { machineId: 'gone', cores: null })
+  assert.throws(() => ask(undefined), /needs \{ id \}/)
+  await monitor.stop()
+})

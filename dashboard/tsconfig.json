@@ -1,0 +1,21 @@
+// The panel's own types, checked by svelte-check (`npm run typecheck`). Stricter than the worker's.
+// It does not extend .orca/types/tsconfig.json: the build reads this file too, and has to come out
+// the same where `orca plugin types .` has not been run.
+{
+  "compilerOptions": {
+    "strict": true,
+    "noEmit": true,
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "allowImportingTsExtensions": true,
+    "typeRoots": ["../.orca/types", "../node_modules/@types"],
+    "types": ["orca", "orca-host", "orca-frame", "orca-worker", "orca-services", "orca-testing", "node"],
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "target": "ES2022",
+    "verbatimModuleSyntax": true,
+    "noUncheckedIndexedAccess": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true
+  },
+  "include": ["src", "dev", "vite.config.ts"]
+}

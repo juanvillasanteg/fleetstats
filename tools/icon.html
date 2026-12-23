@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en" data-ready>
+  <head>
+    <meta charset="utf-8" />
+    <title>FleetStats icon</title>
+    <!-- The plugin icon, drawn at 512×512: an orca’s fin above the water, whose surface is a pulse
+         line. `npm run media` saves it as media/icon.png. -->
+    <style>
+      html, body { margin: 0; background: transparent; }
+      svg { display: block; width: 512px; height: 512px; }
+    </style>
+  </head>
+  <body>
+    <svg id="icon" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="FleetStats">
+      <defs>
+        <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#22d3ee" />
+          <stop offset="1" stop-color="#1d4ed8" />
+        </linearGradient>
+        <clipPath id="shape"><rect x="16" y="16" width="480" height="480" rx="112" /></clipPath>
+      </defs>
+      <g clip-path="url(#shape)">
+        <rect x="16" y="16" width="480" height="480" fill="url(#tile)" />
+        <!-- The fin, the water, the pulse. -->
+        <path fill="#0b1120" d="M136 330C206.8 280 235.1 150 310.6 80C324 67 340 84 335 108C315.4 205 324.8 285 372 330Z" />
+        <path d="M16 330H496V496H16Z" fill="#0b1120" fill-opacity=".28" />
+        <path d="M16 330H150L182 330 214 392 262 262 304 366 328 330H496" fill="none" stroke="#fff" stroke-width="26" stroke-linecap="round" stroke-linejoin="round" />
+      </g>
+    </svg>
+  </body>
+</html>

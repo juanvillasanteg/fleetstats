@@ -1,0 +1,63 @@
+// A graph at the size it has on screen: its stretches of time, and what one of them says when it
+// is read with the pointer or the keys.
+import { slotsFor, type Spec, type Style } from '../charts/plan.ts'
+import { frameOf, slotsOf, type Frame, type Slot } from '../charts/slots.ts'
+import { clock } from '../text/figures.ts'
+
+const MINUTE = 60_000
+
+export type Divided = { frame: Frame; slots: (Slot | null)[] }
+
+export function divide(spec: Spec, style: Style, width: number, period: number, now: number): Divided {
+  const frame = frameOf(period, slotsFor(style, width), now)
+  return { frame, slots: slotsOf(spec.series, frame) }
+}
+
+/** `value` is null where nothing was read. `when` is the stretch a bar stands for ("13:44-13:46"),
+ *  or the moment of the reading a line goes through; `peak`, the highest in a bar's stretch. */
+export type Read = { value: number | null; peak: number | null; when: string }
+
+export function readAt({ frame, slots }: Divided, style: Style, k: number): Read {
+  const slot = slots[k] ?? null
+  if (style !== 'bars' && slot) return { value: slot.pick, peak: null, when: clock(slot.at, frame.step < MINUTE) }
+  return { value: slot?.mean ?? null, peak: slot?.peak ?? null, when: spanOf(frame, k) }
+}
+
+/** A stretch of time: "13:44-13:46", or when it starts, with its seconds, if it is short. */
+export function spanOf({ start, step }: Frame, k: number): string {
+  const from = start + k * step
+  return step < MINUTE ? clock(from, true) : `${clock(from)}-${clock(from + step)}`
+}
+
+/** The hours under a graph `width` wide: where each one is, in % of the width. */
+export function hoursOf(style: Style, width: number, period: number, now: number): { at: number; text: string }[] {
+  const { start, end } = frameOf(period, slotsFor(style, width), now)
+  const every = period <= 5 * MINUTE ? MINUTE : period / 3
+  const out: { at: number; text: string }[] = []
+  for (let t = Math.ceil(start / every) * every; t < end; t += every) out.push({ at: ((t - start) / (end - start)) * 100, text: clock(t) })
+  // The last one has no room for its text.
+  const room = 100 - (34 / Math.max(1, width)) * 100
+  return out.filter(({ at }) => at < room)
+}
+
+/** A rising series that ends over its limit, for the samples of the settings. */
+const RISING = [14, 22, 17, 33, 27, 44, 38, 56, 47, 62, 55, 71, 90, 94]
+export const DEMO: Spec = {
+  series: { t: RISING.map((_, k) => k + 0.5), v: RISING },
+  top: 100,
+  limit: 85,
+  alarm: true,
+  fills: false
+}
+
+/** The sample in as many stretches as the style draws in `width`. */
+export function divideDemo(style: Style, width: number): Divided {
+  const n = style === 'pixels' ? slotsFor(style, width) : RISING.length
+  const slots = Array.from({ length: n }, (_, k): Slot => {
+    const at = (k / (n - 1)) * (RISING.length - 1)
+    const [low, high] = [RISING[Math.floor(at)]!, RISING[Math.ceil(at)]!]
+    const value = low + (high - low) * (at % 1)
+    return { mean: value, peak: Math.min(100, value + 9), pick: value, at: k + 0.5 }
+  })
+  return { frame: { n, step: 1, start: 0, end: n }, slots }
+}

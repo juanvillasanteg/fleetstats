@@ -1,0 +1,42 @@
+/* The inks of plan.ts. A graph takes its tone from where it is (`--tone`, set in panel.css) and in a
+   heatmap from how high it is (.h0, cold, to .h4, warm). Red is only a warning.
+     --b1 strong (an average), --b2 faint (up to the highest), --b0 the newest or the one being read
+     --r0, --r1, --r2 the same, over a limit */
+.h0 { --tone: var(--cold); }
+.h1 { --tone: color-mix(in oklab, var(--warm) 25%, var(--cold)); }
+.h2 { --tone: color-mix(in oklab, var(--warm) 50%, var(--cold)); }
+.h3 { --tone: color-mix(in oklab, var(--warm) 75%, var(--cold)); }
+.h4 { --tone: var(--warm); }
+.tone, .h0, .h1, .h2, .h3, .h4 {
+  --b1: color-mix(in srgb, var(--tone) var(--strong), var(--card));
+  --b2: color-mix(in srgb, var(--tone) var(--faint), var(--card));
+  --b0: color-mix(in srgb, var(--tone) var(--lit), var(--hi));
+  --line: color-mix(in srgb, var(--tone) max(var(--strong), 78%), var(--card));
+}
+
+.graph { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.graph .mean, .graph .edge { fill: var(--b1); }
+.graph .peak, .graph .body { fill: var(--b2); }
+.graph :is(.mean, .edge).now { fill: var(--b0); }
+.graph .body.now { fill: var(--b1); }
+.graph :is(.mean, .edge).over { fill: var(--r1); }
+.graph :is(.peak, .body).over { fill: var(--r2); }
+.graph :is(.mean, .edge).over.now { fill: var(--red); }
+.graph .body.over.now { fill: var(--r1); }
+
+.graph .line { fill: none; stroke-width: 1.35; stroke-linejoin: round; stroke-linecap: round; }
+.graph .pixels { fill: none; stroke-width: 2.5; stroke-dasharray: 2.5 1.5; }
+.graph .pixels.over { stroke: var(--red); }
+.graph .dot { fill: var(--b0); stroke: var(--card); stroke-width: 2; paint-order: stroke; }
+.graph .dot.over { fill: var(--red); }
+.graph .rule { fill: color-mix(in srgb, var(--fg) 45%, transparent); }
+.graph .stop-tone { stop-color: var(--line); }
+.graph .stop-cold { stop-color: var(--cold); }
+.graph .stop-warm { stop-color: var(--warm); }
+.graph .stop-over { stop-color: var(--red); }
+
+/* The cores: how much each one could be loaded. */
+.graph .track { fill: var(--track); }
+
+/* While one stretch is read the others step back. */
+.graph.reading :is(.mean, .peak, .body, .edge, .pixels):not(.now) { opacity: .45; }

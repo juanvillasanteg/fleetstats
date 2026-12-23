@@ -1,0 +1,13 @@
+# Changelog
+
+## 0.1.0
+
+The first version of FleetStats, which starts from [Fleet Monitor](https://github.com/mswdev/orca-fleet-monitor) 1.6.1 and [Activity Monitor](https://github.com/aamonnaig4/orca-plugins).
+
+- A new panel: the overview of every host, a page for each host with a card for each component, and a panel for each component with its history, who uses it and its details.
+- Each graph covers the last 5, 15 or 30 minutes, as lines, bars or pixels, and in three sets of colours. Red is kept for what is over its limit.
+- What each core has done in the last half hour, on every host that reports its cores.
+- The GPU's name and memory on Windows, and the history of its memory.
+- The full list of processes, to search and sort, with each one's CPU as a share of the whole processor or of one core.
+- Linux hosts can be read over SSH.
+- Hosts that run Fleet Monitor are read too.

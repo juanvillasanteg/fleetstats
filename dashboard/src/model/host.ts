@@ -1,0 +1,180 @@
+// A host as its card on the overview shows it. Whatever is not read is left out: a card with no
+// GPU, no temperature or no battery is a card with fewer things, never one with holes.
+import type { BatteryReading, MachineView } from '../../../src/model.ts'
+import type { Spec } from '../charts/plan.ts'
+import { NOTHING } from '../charts/slots.ts'
+import { degrees, diskSize, memoryOf as usedOf, speed, watts } from '../text/figures.ts'
+import { figure, say, type Key } from '../text/index.ts'
+import { label, modelName, parentOf, seriesOf, tagOf, type Fleet } from './fleet.ts'
+import type { Read } from './graph.ts'
+import { isRead, limitOf, memoryOf, statusOf, type Level } from './status.ts'
+import { lastWords, storyOf } from './story.ts'
+import { joined, some } from './view.ts'
+
+/** Everything a host can have, in the order it is listed. Each one has its panel. */
+export const PARTS = ['cpu', 'memory', 'processes', 'gpu', 'vram', 'temperature', 'power', 'network', 'disk', 'battery'] as const
+export type Part = (typeof PARTS)[number]
+
+/** One component with its history. */
+export type Graph = Spec & {
+  part: 'cpu' | 'gpu' | 'memory'
+  name: string
+  /** What it is now, 0 to 100; null when only its history is known. */
+  value: number | null
+  /** Its figure is over a limit. */
+  red: boolean
+  /** The line under the graph. */
+  note: string
+}
+/** One figure with its name, and how full it is where it is something that fills up. */
+export type Fact = { part: Part; name: string; value: string; full: number | null }
+export type Battery = { percent: number; plugged: boolean; low: boolean; words: string }
+
+export type Card = {
+  id: string
+  name: string
+  tag: string
+  /** It has readings to show. */
+  live: boolean
+  level: Level
+  word: string
+  alarm: boolean
+  story: string
+  /** What it was doing when last read, for a host that is not. */
+  last: string | null
+  graphs: Graph[]
+  /** The figures under the graphs, each under the one in the same place. */
+  facts: (Fact | null)[]
+  watts: { value: string; words: string } | null
+  battery: Battery | null
+}
+
+const LOW_BATTERY = 20
+
+/** A GPU's name where there is little room: "RTX 4080", "Iris Xe". */
+export const gpuName = (name: string | null | undefined): string | null =>
+  modelName(name)?.replace(/^(?:NVIDIA |AMD |Intel |Apple )?(?:GeForce )?/i, '').replace(/ Graphics$/i, '') || null
+
+/** The watts its chips say they draw; null where neither says. Never the draw at the wall. */
+export function powerOf(machine: MachineView): { cpu: number | null; gpu: number | null; total: number } | null {
+  const { cpuW = null, gpuW = null } = machine.system?.power ?? {}
+  return cpuW === null && gpuW === null ? null : { cpu: cpuW, gpu: gpuW, total: (cpuW ?? 0) + (gpuW ?? 0) }
+}
+
+export function batteryOf(reading: BatteryReading | null | undefined): Battery | null {
+  if (!reading?.present || reading.percent === null) return null
+  const plugged = reading.source === 'ac' || reading.state === 'charging' || reading.state === 'charged'
+  return { percent: Math.round(reading.percent), plugged, low: !plugged && reading.percent <= LOW_BATTERY, words: say(batteryState(reading.state, plugged)) }
+}
+
+function batteryState(state: BatteryReading['state'], plugged: boolean): Key {
+  if (state === 'charging') return 'note.charging'
+  if (state === 'charged') return 'note.charged'
+  return plugged ? 'note.plugged' : 'note.onBattery'
+}
+
+function graphsOf(machine: MachineView, guest: boolean, fleet: Fleet): Graph[] {
+  const { system, cpu, health, host } = machine
+  const temp = guest ? null : system?.temp
+  const power = guest ? null : system?.power
+  const heat = (celsius: number | null | undefined): string | null => some(celsius, (value) => degrees(value, fleet.fahrenheit))
+  const bad = (level: string | null): boolean => level === 'strained' || level === 'critical'
+  const graphs: Graph[] = []
+
+  const load = seriesOf(machine, 'tot')
+  if (cpu.percent !== null || load) {
+    const estimated = cpu.source === 'load'
+    const cores = some(host.cores ?? cpu.perCore?.length, (count) => say('note.cores', { count }))
+    graphs.push({
+      part: 'cpu', name: say('part.cpu'), value: cpu.percent, red: bad(health.cpu), alarm: bad(health.cpu), limit: limitOf(machine, 'cpu', fleet.thresholds),
+      series: load ?? NOTHING, top: 100, fills: false,
+      note: joined(estimated ? [say('note.estimated'), cores] : [heat(temp?.cpuC), some(power?.cpuW, watts)]) || (cores ?? '')
+    })
+  }
+
+  const gpu = system?.gpu
+  const busy = seriesOf(machine, 'gpu')
+  if (gpu || busy) {
+    graphs.push({
+      part: 'gpu', name: say('part.gpu'), value: gpu?.percent ?? null, red: false, alarm: false, limit: null,
+      series: busy ?? NOTHING, top: 100, fills: false,
+      note: joined([heat(temp?.gpuC), some(power?.gpuW, watts)]) || (gpuName(gpu?.name) ?? '')
+    })
+  }
+
+  const memory = memoryOf(machine)
+  if (memory) {
+    graphs.push({
+      part: 'memory', name: say('part.memory'), value: memory.percent, red: bad(health.memory), alarm: bad(health.memory), limit: limitOf(machine, 'memory', fleet.thresholds),
+      series: seriesOf(machine, 'mem') ?? NOTHING, top: 100, fills: true,
+      // What Orca reads of a Mac is its memory pressure, which is not memory in use.
+      note: memory.kind === 'pressure' ? say('note.pressure') : usedOf(memory.used, memory.total)
+    })
+  }
+  return graphs
+}
+
+function diskOf(machine: MachineView, guest: boolean): Fact | null {
+  const disk = machine.system?.disk
+  if (!disk?.totalBytes || disk.usedBytes === null) return null
+  const name = say('part.disk')
+  // A WSL's disk is a file on its computer's: how full it is says nothing.
+  if (guest) return { part: 'disk', name, value: say('note.used', { size: diskSize(disk.usedBytes) }), full: null }
+  return { part: 'disk', name, value: say('note.free', { size: diskSize(disk.totalBytes - disk.usedBytes) }), full: (disk.usedBytes / disk.totalBytes) * 100 }
+}
+
+function vramOf(machine: MachineView): Fact | null {
+  const vram = machine.system?.gpu?.vram
+  if (!vram?.total) return null
+  return { part: 'vram', name: say(vram.shared ? 'part.shared' : 'part.vram'), value: usedOf(vram.used, vram.total), full: (vram.used / vram.total) * 100 }
+}
+
+function networkOf(machine: MachineView): Fact | null {
+  const net = machine.system?.net
+  if (!net) return null
+  return { part: 'network', name: say('part.network'), value: say('note.flow', { down: some(net.rxBytesPerSec, speed) ?? '–', up: some(net.txBytesPerSec, speed) ?? '–' }), full: null }
+}
+
+/** Each figure goes under the graph it is about: the disk first, the video memory under its GPU,
+ *  the network last. */
+function factsOf(machine: MachineView, guest: boolean, graphs: readonly Graph[]): (Fact | null)[] {
+  const under = { cpu: diskOf(machine, guest), gpu: vramOf(machine), memory: networkOf(machine) }
+  const facts = graphs.length > 1 ? graphs.map((graph) => under[graph.part]) : [under.cpu, under.memory].filter((fact) => fact !== null)
+  return facts.some(Boolean) ? facts : []
+}
+
+export function cardOf(machine: MachineView, fleet: Fleet): Card {
+  const status = statusOf(machine)
+  const live = isRead(machine)
+  const guest = parentOf(machine, fleet.machines) !== null
+  const graphs = live ? graphsOf(machine, guest, fleet) : []
+  const power = live && !guest ? powerOf(machine) : null
+  return {
+    id: machine.id,
+    name: label(machine),
+    tag: tagOf(machine, fleet.machines),
+    live,
+    level: status.level,
+    word: say(`state.${status.level}`),
+    alarm: status.alarm,
+    story: storyOf(machine, status, fleet),
+    last: live || machine.online ? null : lastWords(machine),
+    graphs,
+    facts: live ? factsOf(machine, guest, graphs) : [],
+    watts: power && {
+      value: watts(power.total),
+      words: joined([some(power.cpu, (value) => `${say('part.cpu')} ${watts(value)}`), some(power.gpu, (value) => `${say('part.gpu')} ${watts(value)}`)])
+    },
+    battery: live && !guest ? batteryOf(machine.system?.battery) : null
+  }
+}
+
+/** A graph's figure and the line under it, now or in the stretch being read. */
+export function shown(graph: Graph, read: Read | null): { figure: string; note: string; red: boolean } {
+  const value = read ? read.value : graph.value
+  return {
+    figure: value === null ? '–' : figure(Math.round(value)),
+    note: read ? read.when : graph.note,
+    red: read ? graph.limit !== null && value !== null && value >= graph.limit : graph.red
+  }
+}

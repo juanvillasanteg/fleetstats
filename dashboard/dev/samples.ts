@@ -1,0 +1,272 @@
+// Invented hosts of every kind, as the worker describes them (src/model.ts): what the panel is
+// developed, tested and measured with. Nothing here is a real machine.
+import type { GpuMemory, HealthLevel, HistoryColumns, MachineView, MacMemory, MacSystem, ProcessAvailability, ProcessList, WinMemory } from '../../src/model.ts'
+
+const GIB = 2 ** 30
+const MIN = 60_000
+const HOUR = 60 * MIN
+export const THRESHOLDS = { cpu: { busy: 70, strained: 85, critical: 95 }, memory: { busy: 75, strained: 88, critical: 95 }, ramUsedBusy: 90 }
+
+/** Numbers that look random and are the same every time. */
+function dice(seed: number): () => number {
+  let state = seed
+  return () => (state = (state * 1_664_525 + 1_013_904_223) >>> 0) / 2 ** 32
+}
+const within = (value: number, low: number, high: number): number => Math.max(low, Math.min(high, value))
+
+/** How a reading goes over the half hour: [minute, value] corners, and how much it shakes. */
+type Course = { at: readonly (readonly [number, number])[]; noise?: number; spikes?: number; max?: number }
+const flat = (value: number, noise = value * 0.1, spikes = 0, max = 100): Course => ({ at: [[0, value], [30, value]], noise, spikes, max })
+
+function column({ at, noise = 2, spikes = 0, max = 100 }: Course, times: readonly number[], end: number, seed: number): number[] {
+  const roll = dice(seed)
+  let drift = 0
+  return times.map((t) => {
+    const minute = 30 - (end - t) / MIN
+    const k = Math.max(0, Math.min(at.length - 2, at.findIndex(([m], i) => i > 0 && m >= minute) - 1))
+    const [from, to] = [at[k]!, at[k + 1]!]
+    const part = to[0] === from[0] ? 0 : within((minute - from[0]) / (to[0] - from[0]), 0, 1)
+    drift = drift * 0.7 + (roll() - 0.5) * noise
+    const spike = spikes && roll() < 0.04 ? spikes * (0.4 + roll() * 0.6) : 0
+    return within(from[1] + (to[1] - from[1]) * part + drift + spike, 0, max)
+  })
+}
+
+export type Kind = {
+  id: string
+  name: string
+  local?: boolean
+  platform: 'darwin' | 'linux' | 'win32' | null
+  hostname?: string
+  cpuModel?: string
+  cores: number
+  tier?: 'full' | 'basic'
+  /** GB in all, and what is used of it, in %. */
+  memory: [total: number, used: Course]
+  memoryKind?: 'used' | 'pressure'
+  cpu: Course
+  gpu?: { load: Course; name?: string; vram?: [used: number, total: number, shared?: true] }
+  net?: [down: Course, up: Course]
+  /** GB used and in all. */
+  disk?: [used: number, total: number]
+  temp?: [cpu: number | null, gpu: number | null]
+  watts?: [cpu: number | null, gpu: number | null]
+  battery?: [percent: number, state: 'charging' | 'discharging' | 'charged' | 'not-charging', minutes: number | null]
+  uptime?: number
+  /** An Apple chip's performance and efficiency cores. */
+  split?: [performance: number, efficiency: number]
+  /** The other disks: name, GB used and in all. */
+  disks?: [name: string, used: number, total: number][]
+  /** GB of swap used and in all. */
+  swap?: [number, number]
+  /** What it says of its processes; everything when not given. */
+  processes?: ProcessAvailability['reason'] | 'top'
+}
+
+/** The processes of a system: name, % of one core, MB, and who runs it. */
+type Running = [name: string, cpu: number, memory: number, user: string | null]
+const RUNNING: Record<'darwin' | 'linux' | 'win32', Running[]> = {
+  darwin: [['Google Chrome', 48, 1_434, 'ana'], ['Google Chrome', 21, 988, 'ana'], ['node', 86, 2_150, 'ana'], ['WindowServer', 33, 1_126, '_windowserver'], ['Xcode', 26, 3_277, 'ana'], ['swift-frontend', 18, 812, 'ana'], ['Finder', 1, 212, 'ana'], ['mds_stores', 3, 264, 'root'], ['kernel_task', 5, 942, 'root'], ['launchd', 0.3, 22, 'root'], ['Mail', 0.6, 388, 'ana'], ['Music', 4, 301, 'ana']],
+  linux: [['python3.12', 486, 25_390, 'ml'], ['python3.12', 58, 2_140, 'ml'], ['node', 31, 1_220, 'dev'], ['postgres', 12, 940, 'postgres'], ['dockerd', 3, 188, 'root'], ['Xorg', 7, 164, 'root'], ['nginx', 0.4, 18, 'www-data'], ['systemd', 0.04, 14, 'root'], ['sshd', 0, 9, 'root'], ['bash', 0, 6, 'dev']],
+  win32: [['MsMpEng', 131, 412, null], ['chrome', 62, 3_380, null], ['chrome', 24, 1_120, null], ['node', 48, 1_890, null], ['explorer', 9, 240, null], ['Teams', 22, 1_460, null], ['vmmemWSL', 14, 2_930, null], ['Code', 18, 1_080, null], ['svchost', 2, 96, null], ['System', 4, 12, null]]
+}
+
+/** The answer to `fleet.processes`, with quiet ones enough to fill a list. */
+export function processesFor(machine: MachineView, now: number): ProcessList {
+  const { state, reason } = machine.processes ?? { state: 'waiting', reason: null }
+  const none = { machineId: machine.id, scope: 'top' as const, takenAt: null, ageMs: null, cpuWindowMs: null, memAgeMs: null, energyWindowMs: null, total: null, columns: { pid: [], ppid: [], name: [], user: [], cpu: [], mem: [], energy: [], start: [] } }
+  if (state === 'unavailable') return { ...none, state, reason }
+  const platform = (machine.host.platform ?? 'linux') as keyof typeof RUNNING
+  const roll = dice(Math.floor(now / 1_000) + machine.id.length)
+  const fits = Math.min(1, (machine.memory?.used ?? 0) / (RUNNING[platform].reduce((sum, [, , size]) => sum + size, 0) * 2 ** 20 * 1.3))
+  const busy = (machine.cpu.percent ?? 0) / 40
+  const quiet = Array.from({ length: state === 'top' ? 28 : 240 }, (_, i): Running => [`${platform === 'win32' ? 'svchost' : 'worker'}${platform === 'win32' ? '' : `-${i % 40}`}`, i % 9 ? 0 : roll() * 0.4, 2 + ((i * 7_919) % 23), platform === 'win32' ? null : 'root'])
+  const rows = [...RUNNING[platform].map(([name, cpu, size, user]): Running => [name, cpu * busy * (0.9 + roll() * 0.2), size * fits, user]), ...quiet]
+  const mac = platform === 'darwin'
+  return {
+    machineId: machine.id, state: 'ok', reason: null, scope: state === 'top' ? 'top' : 'full', takenAt: now, ageMs: 0, cpuWindowMs: 2_000, memAgeMs: 0, energyWindowMs: mac ? 5_000 : null, total: state === 'top' ? 412 : rows.length,
+    columns: {
+      pid: rows.map((_, i) => 400 + i * 37), ppid: rows.map((_, i) => (i ? 400 : null)), name: rows.map(([name]) => name), user: rows.map(([, , , user]) => user), cpu: rows.map(([, cpu]) => Math.round(cpu * 10) / 10), mem: rows.map(([, , size]) => size * 2 ** 20),
+      energy: rows.map(([, cpu]) => (mac ? cpu * 0.6 : null)), start: rows.map((_, i) => Math.floor(now / 1_000) - 3_600 * (i + 1))
+    }
+  }
+}
+
+const level = (value: number, limits: { busy: number; strained: number; critical: number }): HealthLevel =>
+  value >= limits.critical ? 'critical' : value >= limits.strained ? 'strained' : value >= limits.busy ? 'busy' : 'ok'
+const RANKS: HealthLevel[] = ['ok', 'busy', 'strained', 'critical']
+
+export function healthOf(cpu: number | null, memory: number | null, estimated: boolean): MachineView['health'] {
+  const a = cpu === null || estimated ? null : level(cpu, THRESHOLDS.cpu)
+  const b = memory === null ? null : level(memory, THRESHOLDS.memory)
+  const worst = RANKS[Math.max(RANKS.indexOf(a ?? 'ok'), RANKS.indexOf(b ?? 'ok'))]!
+  return { level: worst, reasons: [], cpu: a, memory: b }
+}
+
+/** A host with half an hour of readings, one every `every` ms, the last one at `now`. */
+export function host(kind: Kind, now: number, every = 5_000): MachineView {
+  const seed = [...kind.id].reduce((sum, letter) => sum * 31 + letter.charCodeAt(0), 7)
+  const t: number[] = []
+  for (let at = now - 30 * MIN + every; at <= now; at += every) t.push(at)
+  const basic = kind.tier === 'basic'
+  const mac = kind.memoryKind === 'used'
+  const cpu = column(kind.cpu, t, now, seed)
+  const used = column(kind.memory[1], t, now, seed + 1)
+  // A Mac's memory in use is nearly all of it; its pressure is what is short or not.
+  const history: HistoryColumns = { t, cpu, mem: mac ? used.map((value) => value * 0.55) : used }
+  if (mac) history.ram = used
+  if (basic) history.ce = t.map(() => 1)
+  const gpu = kind.gpu && column(kind.gpu.load, t, now, seed + 2)
+  if (gpu) history.gpu = gpu
+  const vram = kind.gpu?.vram
+  if (vram) history.vram = t.map(() => (vram[0] / vram[1]) * 100)
+  if (kind.net) {
+    history.rx = column(kind.net[0], t, now, seed + 3)
+    history.tx = column(kind.net[1], t, now, seed + 4)
+  }
+  if (kind.disk) {
+    history.dr = column({ at: [[0, 1.1e6], [30, 1.3e6]], noise: 9e5, spikes: 2.2e7, max: 1e9 }, t, now, seed + 5)
+    history.dw = column({ at: [[0, 5e5], [30, 6e5]], noise: 4e5, spikes: 1.4e7, max: 1e9 }, t, now, seed + 6)
+  }
+  if (kind.watts?.[0]) history.cw = cpu.map((value) => kind.watts![0]! * (0.5 + value / 100))
+  if (kind.watts?.[1] && gpu) history.gw = gpu.map((value) => 11 + kind.watts![1]! * (value / 100))
+  if (kind.battery) history.bat = t.map((_, i) => kind.battery![0] + (kind.battery![1] === 'discharging' ? 1 : -1) * ((t.length - 1 - i) / t.length) * 12)
+
+  // Each core has its own share of the load, always the same.
+  const roll = dice(seed + 9)
+  const skew = Array.from({ length: kind.cores }, () => 0.3 + roll() * 1.4)
+  const total = kind.memory[0] * GIB
+  const percent = used.at(-1)!
+  const pressure = mac ? percent * 0.55 : percent
+  const last = (values: readonly (number | null)[] | undefined): number | null => values?.at(-1) ?? null
+  const system: MacSystem = {
+    net: kind.net ? { iface: 'eth0', rxBytesPerSec: last(history.rx), txBytesPerSec: last(history.tx) } : null,
+    disk: kind.disk ? { totalBytes: kind.disk[1] * 1e9, usedBytes: kind.disk[0] * 1e9, readBytesPerSec: last(history.dr), writeBytesPerSec: last(history.dw), volumes: [{ name: { darwin: 'Macintosh HD', win32: 'Windows (C:)', linux: '/' }[kind.platform ?? 'linux'], totalBytes: kind.disk[1] * 1e9, usedBytes: kind.disk[0] * 1e9, main: true }, ...(kind.disks ?? []).map(([name, used, size]) => ({ name, usedBytes: used * 1e9, totalBytes: size * 1e9 }))] } : null,
+    gpu: gpu
+      ? {
+          percent: last(gpu)!,
+          ...(kind.gpu!.name ? { name: kind.gpu!.name } : {}),
+          ...(vram ? { vram: { used: vram[0] * GIB, total: vram[1] * GIB, ...(vram[2] ? { shared: true } : {}) } as GpuMemory } : {})
+        }
+      : null,
+    battery: kind.battery
+      ? { present: true, percent: kind.battery[0], state: kind.battery[1], source: kind.battery[1] === 'discharging' ? 'battery' : 'ac', minutesRemaining: kind.battery[2] }
+      : { present: false, percent: null, state: null, source: 'ac', minutesRemaining: null },
+    temp: kind.temp ? { cpuC: kind.temp[0], gpuC: kind.temp[1] } : null,
+    power: kind.watts ? { cpuW: last(history.cw), gpuW: last(history.gw) } : null,
+    ...(kind.swap ? { swap: { used: kind.swap[0] * GIB, total: kind.swap[1] * GIB } } : {}),
+    ...(kind.platform === 'win32' ? { winMemory: { available: (1 - percent / 100) * total, committed: total * 0.9, commitLimit: total * 1.4, cached: total * 0.18, pagedPool: 0.9 * GIB, nonPagedPool: 0.7 * GIB } satisfies WinMemory } : {})
+  }
+  const used0 = (percent / 100) * total
+  const macMemory: MacMemory | null = mac
+    ? { total, used: used0, app: used0 * 0.62, wired: used0 * 0.2, compressed: used0 * 0.18, cached: (total - used0) * 0.8, swapUsed: 1.4 * GIB, swapTotal: 3 * GIB, pressure: 'normal', availablePercent: 100 - pressure, pageSize: 16_384, swapInsPerSec: 0, swapOutsPerSec: 0, sustainedSwapOutsPerSec: null }
+    : null
+  const processes: ProcessAvailability = { state: 'full', reason: null, takenAt: now }
+  if (basic) Object.assign(processes, { state: 'unavailable', reason: 'basic', takenAt: null })
+  else if (kind.processes === 'top') processes.state = 'top'
+  else if (kind.processes) Object.assign(processes, { state: 'unavailable', reason: kind.processes, takenAt: null })
+  return {
+    id: kind.id,
+    name: kind.name,
+    kind: kind.local ? 'local' : 'remote',
+    tier: kind.tier ?? 'full',
+    status: 'online',
+    online: true,
+    lastSeenAt: now,
+    latencyMs: kind.local ? null : 38,
+    error: null,
+    host: { hostname: kind.hostname ?? kind.id, platform: kind.platform, arch: kind.split ? 'arm64' : 'x64', cpuModel: kind.cpuModel ?? null, cores: kind.cores, uptimeSec: kind.uptime ?? 4 * 86_400 },
+    cpu: { percent: last(cpu), source: basic ? 'load' : kind.local ? 'sampler' : 'beacon', perCore: basic ? null : skew.map((share) => within(last(cpu)! * share, 0, 100)), groups: kind.split ? [{ kind: 'performance', start: kind.split[1], count: kind.split[0] }, { kind: 'efficiency', start: 0, count: kind.split[1] }] : null },
+    memory: {
+      total, used: (percent / 100) * total, available: (1 - percent / 100) * total, percent, source: basic ? 'orca' : 'beacon', reliable: true,
+      ...(kind.memoryKind ? { kind: kind.memoryKind, pressurePercent: pressure, ...(macMemory ? { mac: macMemory } : {}) } : {})
+    },
+    load: null,
+    health: healthOf(last(cpu), pressure, basic),
+    beacon: { state: basic ? 'absent' : 'fresh', ageMs: 1_000, seq: 1, pluginKey: null, remotePlugin: basic ? 'absent' : 'running' },
+    system: basic ? null : system,
+    processes,
+    updatedAt: now,
+    history
+  }
+}
+
+const M = 1e6
+const K = 1e3
+const quiet: [Course, Course] = [flat(24 * K, 2e4, 9e5, 1e9), flat(14 * K, 1e4, 2e5, 1e9)]
+const busyNet: [Course, Course] = [flat(42 * M, 1.6e7, 0, 1e9), flat(1.1 * M, 5e5, 0, 1e9)]
+
+export const KINDS = {
+  macbook: { id: 'local', name: 'Anas-MacBook', local: true, platform: 'darwin', cpuModel: 'Apple M4 Pro', cores: 14, split: [10, 4], memory: [24, flat(81, 0.6)], memoryKind: 'used', cpu: flat(17, 9, 24), gpu: { load: flat(12, 6, 18) }, net: quiet, disk: [612, 994], temp: [58, 47], battery: [82, 'charging', 38] },
+  macIntel: { id: 'mac-intel', name: 'editing-imac', platform: 'darwin', cpuModel: 'Intel(R) Core(TM) i7-10700K CPU @ 3.80GHz', cores: 16, memory: [64, { at: [[0, 52], [30, 63]], noise: 0.5 }], memoryKind: 'used', cpu: { at: [[0, 22], [16, 24], [17, 63], [30, 58]], noise: 9, spikes: 12 }, gpu: { load: flat(41, 14, 20), name: 'AMD Radeon Pro 5500 XT' }, net: busyNet, disk: [1_420, 2_000], temp: [71, 66] },
+  windows: { id: 'local', name: 'DESK-4', local: true, platform: 'win32', hostname: 'DESK-4', cpuModel: '12th Gen Intel(R) Core(TM) i7-1260P', cores: 16, memory: [31.7, { at: [[0, 68], [30, 73]], noise: 0.5 }], cpu: { at: [[0, 34], [25, 52], [26, 93], [30, 91]], noise: 6, spikes: 6, max: 99 }, gpu: { load: flat(4, 4, 14), name: 'Intel(R) Iris(R) Xe Graphics', vram: [1.1, 15.9, true] }, net: quiet, disk: [518, 1_015], disks: [['Data (D:)', 1_850, 1_999]], temp: [76, null], watts: [21, null], battery: [17, 'discharging', 41] },
+  wsl: { id: 'wsl', name: 'desk-wsl', platform: 'linux', hostname: 'desk-4', cpuModel: '12th Gen Intel(R) Core(TM) i7-1260P', cores: 16, memory: [15.5, flat(11, 0.4)], cpu: flat(3, 3, 12), net: [flat(400, 400, 0, 1e9), flat(300, 300, 0, 1e9)], disk: [108, 1_081], temp: [76, null], watts: [21, null] },
+  linuxAmd: { id: 'linux-amd', name: 'render-box', platform: 'linux', cpuModel: 'AMD Ryzen 9 7950X 16-Core Processor', cores: 32, memory: [62.7, { at: [[0, 34], [9, 36], [13, 72], [24, 87], [30, 90]], noise: 0.6 }], cpu: { at: [[0, 6], [9, 6], [10, 44], [30, 40]], noise: 9, spikes: 16 }, gpu: { load: { at: [[0, 1], [9, 1], [9.6, 97], [30, 98]], noise: 3 }, name: 'AMD Radeon RX 7900 XTX', vram: [21.4, 24] }, net: busyNet, disk: [1_310, 1_900], temp: [78, 71], watts: [96, 318], swap: [1.8, 12] },
+  server: { id: 'server', name: 'db-02', platform: 'linux', cpuModel: 'Intel(R) Xeon(R) Gold 6330 CPU @ 2.00GHz', cores: 56, memory: [251, flat(64, 0.3)], cpu: flat(31, 8, 14), net: busyNet, disk: [6_100, 7_600], uptime: 212 * 86_400 },
+  small: { id: 'small', name: 'pi-garage', platform: 'linux', cpuModel: 'Cortex-A76', cores: 4, memory: [1.9, flat(38, 1)], cpu: flat(5, 3, 9), net: quiet, disk: [14, 62], temp: [51, null] },
+  /** Many of everything. */
+  many: { id: 'many', name: 'epyc-node-1', platform: 'linux', cpuModel: 'AMD EPYC 9554 64-Core Processor', cores: 128, memory: [1_007, flat(57, 0.3)], cpu: { at: [[0, 41], [30, 58]], noise: 7 }, gpu: { load: flat(88, 6), name: 'NVIDIA H200', vram: [118, 141] }, net: busyNet, disk: [388, 960], disks: [['/data', 24_300, 30_720], ['/scratch', 7_100, 7_680], ['/home', 610, 3_840], ['/mnt/a-backup-with-a-long-name', 11_000, 16_000]], temp: [69, 63], watts: [288, 611], swap: [0, 8] },
+  laptop: { id: 'laptop', name: 'field-laptop', platform: 'linux', cpuModel: 'AMD Ryzen 7 PRO 7840U w/ Radeon 780M Graphics', cores: 16, memory: [30.6, { at: [[0, 41], [22, 43], [30, 71]], noise: 0.3 }], cpu: flat(14, 6, 16), net: quiet, disk: [210, 512], temp: [54, null], battery: [96, 'charged', null] },
+  blocked: { id: 'blocked', name: 'kiosk-3', platform: 'win32', cpuModel: 'Intel(R) Celeron(R) J4125 CPU @ 2.00GHz', cores: 4, memory: [7.8, flat(63, 0.5)], cpu: flat(22, 9), net: quiet, disk: [71, 119], processes: 'no-reader' },
+  top: { id: 'top', name: 'mac-studio', platform: 'darwin', cpuModel: 'Apple M2 Ultra', cores: 24, split: [16, 8], memory: [128, flat(58, 0.4)], memoryKind: 'used', cpu: flat(34, 9), gpu: { load: flat(61, 12) }, net: busyNet, disk: [1_420, 2_000], disks: [['Media', 3_100, 4_000]], temp: [71, null], processes: 'top' },
+  basic: { id: 'basic', name: 'ci-runner-07', platform: 'linux', cores: 8, tier: 'basic', memory: [15.6, flat(47, 1)], cpu: flat(26, 12) },
+  basicMac: { id: 'basic-mac', name: 'mac-mini-build', platform: 'darwin', cores: 10, tier: 'basic', memory: [16, flat(44, 1)], memoryKind: 'pressure', cpu: flat(18, 10) },
+  gamer: { id: 'gamer', name: 'tower-nvidia', platform: 'win32', cpuModel: 'AMD Ryzen 7 7800X3D 8-Core Processor', cores: 16, memory: [31.8, flat(42, 0.4)], cpu: flat(12, 6, 20), gpu: { load: flat(36, 16, 30), name: 'NVIDIA GeForce RTX 4070 Ti SUPER', vram: [6.8, 16] }, net: quiet, disk: [1_640, 1_999], temp: [62, 54], watts: [48, 210] }
+} satisfies Record<string, Kind>
+
+/** It answered until two hours ago. */
+function offline(kind: Kind, now: number): MachineView {
+  const seen = now - 2 * HOUR - 14 * MIN
+  const machine = host(kind, seen)
+  return { ...machine, status: 'offline', online: false, lastSeenAt: seen, error: 'ssh: connect to host lab-gpu-3 port 22: Connection timed out', cpu: { ...machine.cpu, percent: null }, memory: null, system: null, health: { level: 'unknown', reasons: ['offline'], cpu: null, memory: null }, updatedAt: now }
+}
+
+/** It answers, and nothing of it has been read yet. */
+function waiting(kind: Kind, now: number): MachineView {
+  const machine = host(kind, now)
+  return { ...machine, cpu: { percent: null, source: null, perCore: null, groups: null }, memory: null, system: null, health: { level: 'unknown', reasons: ['no data yet'], cpu: null, memory: null }, history: { t: [], cpu: [], mem: [] } }
+}
+
+/** It has only been read for the last `ms`: nothing before that, as after the worker starts. */
+export function young(kind: Kind, now: number, ms: number): MachineView {
+  const machine = host(kind, now)
+  const from = machine.history.t.findIndex((t) => t > now - ms)
+  const history = Object.fromEntries(Object.entries(machine.history).map(([key, values]) => [key, values.slice(from)])) as HistoryColumns
+  return { ...machine, history }
+}
+
+/** Its slower readings stopped a while ago. */
+function old(kind: Kind, now: number): MachineView {
+  const machine = host(kind, now)
+  const ageMs = 7 * MIN
+  const { system } = machine
+  return { ...machine, system: { ...system!, gpu: system!.gpu && { ...system!.gpu, ageMs }, disk: { ...system!.disk!, spaceAgeMs: ageMs }, temp: { ...system!.temp!, ageMs, gpuOff: true, gpuC: null }, power: null } }
+}
+
+const lab: Kind = { ...KINDS.server, id: 'lab', name: 'lab-gpu-3' }
+const fresh: Kind = { ...KINDS.server, id: 'new', name: 'new-host' }
+
+export type Scene = keyof typeof SCENES
+export const SCENES = {
+  /** A desk like many: a laptop with Windows, its WSL and a workstation. */
+  three: (now: number, every?: number) => [KINDS.windows, KINDS.wsl, KINDS.linuxAmd].map((kind) => host(kind, now, every)),
+  one: (now: number, every?: number) => [host(KINDS.macbook, now, every)],
+  macs: (now: number, every?: number) => [KINDS.macbook, KINDS.macIntel, KINDS.basicMac].map((kind) => host(kind, now, every)),
+  linux: (now: number, every?: number) => [host({ ...KINDS.gamer, local: true, id: 'local' }, now, every), host(KINDS.linuxAmd, now, every), host(KINDS.server, now, every)],
+  /** What can be missing: no GPU, hardly anything, not answering, not read yet. */
+  sparse: (now: number, every?: number) => [host({ ...KINDS.small, local: true, id: 'local' }, now, every), host(KINDS.basic, now, every), offline(lab, now), waiting(fresh, now)],
+  ten: (now: number, every?: number) => [
+    ...[KINDS.windows, KINDS.wsl, KINDS.linuxAmd, KINDS.macIntel, KINDS.server, KINDS.gamer, KINDS.small, KINDS.basic].map((kind) => host(kind, now, every)),
+    offline(lab, now),
+    waiting(fresh, now)
+  ],
+  /** Many cores, many disks; and what goes wrong with each: a short history, no permission, only
+   *  the busiest processes, readings that stopped. */
+  odd: (now: number, every?: number) => [host({ ...KINDS.many, local: true, id: 'local' }, now, every), young({ ...KINDS.gamer, id: 'started', name: 'just-paired' }, now, 5_000), host(KINDS.blocked, now, every), host(KINDS.top, now, every), old({ ...KINDS.gamer, id: 'old', name: 'old-tower' }, now), host(KINDS.laptop, now, every)],
+  /** The worker started 20 seconds ago. */
+  restarted: (now: number) => [KINDS.windows, KINDS.wsl, KINDS.linuxAmd].map((kind) => young(kind, now, 20_000)),
+  /** Ten hosts with everything to draw, for measuring. */
+  full: (now: number, every?: number) =>
+    Array.from({ length: 10 }, (_, i) => host(i === 0 ? KINDS.windows : { ...[KINDS.linuxAmd, KINDS.gamer, KINDS.macIntel][i % 3]!, id: `host-${i}`, name: `host-${i}` }, now, every)),
+  none: () => []
+}

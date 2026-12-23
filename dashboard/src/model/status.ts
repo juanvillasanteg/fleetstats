@@ -1,0 +1,40 @@
+// How a host is, in one level, and which of its components says so.
+import type { FleetThresholds, HealthLevel, MachineView } from '../../../src/model.ts'
+
+export type Level = 'idle' | HealthLevel | 'unknown' | 'waiting' | 'connecting' | 'offline'
+export type Status = {
+  level: Level
+  /** Worth a warning: strained, critical, or gone while its memory was short. */
+  alarm: boolean
+  /** The component that set the level, from busy up. */
+  metric: 'cpu' | 'memory' | null
+}
+
+const RANK: Record<HealthLevel, number> = { ok: 0, busy: 1, strained: 2, critical: 3 }
+const rank = (level: HealthLevel | null): number => (level === null ? 0 : RANK[level])
+
+/** Memory that can be shown. A host can say how much it has and nothing of how much it uses. */
+export const memoryOf = (machine: MachineView): NonNullable<MachineView['memory']> | null =>
+  machine.memory && machine.memory.kind !== 'unavailable' && machine.memory.total > 0 ? machine.memory : null
+
+/** Whether there is any reading of it to show now. */
+export const isRead = (machine: MachineView): boolean => machine.online && (machine.cpu.percent !== null || memoryOf(machine) !== null)
+
+export function statusOf(machine: MachineView): Status {
+  const quiet = { alarm: false, metric: null }
+  if (!machine.online) return { ...quiet, level: machine.status === 'connecting' ? 'connecting' : 'offline', alarm: Boolean(machine.lost) }
+  if (!isRead(machine)) return { ...quiet, level: 'waiting' }
+  const { level, cpu, memory } = machine.health
+  if (level === 'unknown') return { ...quiet, level }
+  if (level !== 'ok') return { level, alarm: rank(level) >= RANK.strained, metric: rank(memory) > rank(cpu) ? 'memory' : 'cpu' }
+  const idle = (machine.cpu.percent ?? 100) < 10 && (machine.system?.gpu?.percent ?? 0) < 10 && (memoryOf(machine)?.percent ?? 100) < 60
+  return { ...quiet, level: idle ? 'idle' : 'ok' }
+}
+
+/** The percentage from which a component is drawn as a warning, or null where it has none: an
+ *  estimated CPU is never judged, and neither is a Mac's memory in use, which is nearly full by
+ *  design (its pressure is judged instead). */
+export function limitOf(machine: MachineView, metric: 'cpu' | 'memory', thresholds: FleetThresholds): number | null {
+  if (metric === 'cpu') return machine.cpu.source === 'load' ? null : thresholds.cpu.strained
+  return machine.memory?.reliable && machine.memory.kind !== 'used' ? thresholds.memory.strained : null
+}
