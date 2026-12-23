@@ -46,18 +46,29 @@
     ask()
   })
 
+  /** What was chosen while the frame starts, which hears nothing until it has loaded. */
+  let waiting: Partial<Prefs> | null = {}
   /** The frame says what came of it (`onmessage`), as when it is changed in the panel itself. */
-  function ask(prefs?: Partial<Prefs>): void {
-    frame?.contentWindow?.postMessage({ theme: shown.theme, prefs } satisfies Asked, location.origin)
+  function ask(prefs: Partial<Prefs> = {}): void {
+    if (waiting) {
+      Object.assign(waiting, prefs)
+      Object.assign(shown.prefs, prefs)
+    } else frame?.contentWindow?.postMessage({ theme: shown.theme, prefs } satisfies Asked, location.origin)
+  }
+  function onload(): void {
+    const prefs = waiting ?? {}
+    waiting = null
+    ask(prefs)
   }
   function onmessage({ origin, source, data }: MessageEvent<Told>): void {
     if (origin !== location.origin || source !== frame?.contentWindow) return
-    shown.prefs = data.prefs
+    shown.prefs = { ...data.prefs, ...waiting }
     hosts = data.hosts
   }
 
   function restart(): void {
     hosts = []
+    waiting = {}
     start = writeAddress(shown)
   }
   function gather(scene: Address['scene']): void {
@@ -111,7 +122,7 @@
 </header>
 <main>
   {#key start}
-    <iframe bind:this={frame} title="FleetStats" src="./frame.html{start}" style:width="{shown.width}px" style:height={shown.height && `${shown.height}px`} onload={() => ask()}></iframe>
+    <iframe bind:this={frame} title="FleetStats" src="./frame.html{start}" style:width="{shown.width}px" style:height={shown.height && `${shown.height}px`} {onload}></iframe>
   {/key}
 </main>
 

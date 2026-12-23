@@ -2,8 +2,9 @@
 // them, the worker is started outside Orca in a process of its own (tools/local-worker.ts), and it
 // ends with the server. After a change to src/ it starts again, so that the change is seen.
 //
-// They are private: they only go to a server that this computer alone can reach, through the
-// connection Vite keeps with its own pages, which no other site can open.
+// They are private: only a server on 127.0.0.1 gives them, and only to its own pages. They go through
+// the connection Vite keeps with each page, and a browser says which site opened it: another one on
+// this computer, on another port, is not answered even if it has got hold of Vite's key.
 import { fork, type ChildProcess } from 'node:child_process'
 import { join, resolve } from 'node:path'
 import type { Plugin } from 'vite'
@@ -21,6 +22,8 @@ export function realReadings(): Plugin {
     configureServer({ config, httpServer, watcher, ws }) {
       const root = resolve(config.root, '..')
       const source = join(root, 'src')
+      /** The connections of its own pages. */
+      const own = new WeakSet<object>()
       let worker: ChildProcess | null = null
       let last = 0
       const waiting = new Map<number, (answer: Omit<Answer, 'id'>) => void>()
@@ -36,7 +39,10 @@ export function realReadings(): Plugin {
         const child = fork(join(root, 'tools/local-worker.ts'), { cwd: root })
         child.on('message', (said: Answer | Post) => {
           if (child !== worker) return
-          if ('event' in said) return ws.send('fleetstats:post', said)
+          if ('event' in said) {
+            for (const client of ws.clients) if (own.has(client.socket)) client.send('fleetstats:post', said)
+            return
+          }
           waiting.get(said.id)?.(said)
           waiting.delete(said.id)
         })
@@ -46,7 +52,11 @@ export function realReadings(): Plugin {
         return child
       }
 
+      ws.on('connection', (socket, { headers: { origin, host } }) => {
+        if (origin && URL.parse(origin)?.host === host) own.add(socket)
+      })
       ws.on('fleetstats:ask', ({ id, name, input }: Ask, client) => {
+        if (!own.has(client.socket)) return
         const answer = (what: Omit<Answer, 'id'>): void => client.send('fleetstats:answer', { ...what, id })
         const at = httpServer?.address()
         if (!at || typeof at === 'string' || !LOOPBACK.includes(at.address)) return answer({ error: { message: 'real readings are only shown by a server on 127.0.0.1' } })

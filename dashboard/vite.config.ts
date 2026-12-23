@@ -37,5 +37,7 @@ export default defineConfig({
   base: './',
   plugins: [svelte({ configFile: false }), oneFile(), realReadings()],
   build: { outDir: 'dist', emptyOutDir: true, assetsInlineLimit: Number.MAX_SAFE_INTEGER, modulePreload: false, reportCompressedSize: false },
-  server: { host: '127.0.0.1', port: 4196, fs: { allow: [here('..')] } }
+  // No CORS: Vite would let any page on this computer read what it serves, and with it the key to
+  // the connection that the real readings go through (dev/real-readings.ts).
+  server: { host: '127.0.0.1', port: 4196, cors: false, fs: { allow: [here('..')] } }
 })
