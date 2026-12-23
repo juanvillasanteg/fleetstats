@@ -346,6 +346,8 @@ export type LinuxProcessSamplerDeps = {
   wall?: () => number
   platform?: string
   cores?: () => number
+  /** READ_DEADLINE_MS, or more where the processes come over a network. */
+  deadlineMs?: number
 }
 
 const realStatUid = async (path: string): Promise<number | null> => {
@@ -395,6 +397,7 @@ export class LinuxProcessSampler {
   private readonly wall: () => number
   private readonly platform: string
   private readonly cores: () => number
+  private readonly deadlineMs: number
   private current: ProcReading | null = null
   /** /proc/uptime was seen to be on another clock than process start times (LXCFS): for good. */
   private otherClock = false
@@ -417,6 +420,7 @@ export class LinuxProcessSampler {
     this.wall = deps.wall ?? Date.now
     this.platform = deps.platform ?? process.platform
     this.cores = deps.cores ?? (() => 0)
+    this.deadlineMs = deps.deadlineMs ?? READ_DEADLINE_MS
   }
 
   get supported(): boolean {
@@ -460,12 +464,12 @@ export class LinuxProcessSampler {
     return this.withDeadline(this.reading)
   }
 
-  /** The reading's answer, or null once READ_DEADLINE_MS has passed. A reading that overruns is
+  /** The reading's answer, or null once `deadlineMs` has passed. A reading that overruns is
    *  left to finish (later callers join it, each for no longer than the deadline) rather than
    *  have a second one start beside it. */
   private withDeadline(reading: Promise<ProcessTable | null>): Promise<ProcessTable | null> {
     return new Promise((resolve) => {
-      const timer = this.timers.setTimeout(() => resolve(null), READ_DEADLINE_MS)
+      const timer = this.timers.setTimeout(() => resolve(null), this.deadlineMs)
       void reading.then((table) => {
         this.timers.clearTimeout(timer)
         resolve(table)

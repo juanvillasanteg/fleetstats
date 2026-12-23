@@ -49,7 +49,7 @@ Before calling something done:
 
 `.github/workflows/ci.yml` runs on GitHub's machines, with the release of Orca that `.github/orca.sh` names:
 
-- **On Linux**: the manifest, the types, the unit tests, the browser tests, that `dashboard/dist` is what its source builds, `tools/smoke-system.ts`, and `tools/smoke-ssh.ts` there and in a container with BusyBox.
+- **On Linux**: the manifest, the types, the unit tests, with every shell a host may have as its `sh`, the browser tests, that `dashboard/dist` is what its source builds, `tools/smoke-system.ts`, and `tools/smoke-ssh.ts` there and in a container with BusyBox.
 - **On Windows and on Macs with Apple and Intel processors**: the unit tests and `tools/smoke-system.ts`, and on the Macs `tools/smoke-ssh.ts`.
 
 It runs on each pull request, on `main` and by hand on any branch: `gh workflow run ci.yml --ref <branch>`. Only a release and its rehearsal have the Mac with Apple silicon: GitHub does not always have one to give, and a run that does not get it ends as failed. Before a change to what is read on a Mac is merged, ask for it by hand, with `-f without=none`.

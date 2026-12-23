@@ -139,7 +139,8 @@ async function main(): Promise<void> {
   check(rows.filter(({ mem }) => mem !== null && mem > 0).length > rows.length / 2, 'processes: their memory')
   check(rows.every(({ name }) => name !== '' && !name.startsWith('/')), 'processes: no name is a path')
   const two = rows.find(({ pid }) => pid === odd.pid)
-  check(two?.name === 'mi ner' && two.user === os.userInfo().username, `processes: one with a new line in its name (${two?.name})`)
+  // However the system writes the new line.
+  check(/^mi\W.*ner$/.test(two?.name ?? '') && two?.user === os.userInfo().username, `processes: one with a new line in its name (${two?.name})`)
   if (mac) check(rows.some(({ energy }) => energy !== null), 'processes: their energy')
 
   reader.close()

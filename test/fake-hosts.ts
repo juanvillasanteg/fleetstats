@@ -2,7 +2,9 @@
 // answer through it. Every name and figure is invented.
 import type childProcess from 'node:child_process'
 import { EventEmitter } from 'node:events'
+import { performance } from 'node:perf_hooks'
 import { PassThrough } from 'node:stream'
+import { mock } from 'node:test'
 import { sshReaders, type StartSsh } from '../src/ssh.ts'
 import { fixtureText } from './helpers.ts'
 
@@ -26,6 +28,33 @@ export class FakeSsh extends EventEmitter {
   async say(text: string): Promise<void> {
     this.stdout.write(text, 'latin1')
     await new Promise((resolve) => setImmediate(resolve))
+  }
+
+  /** What the host says before it is asked anything. */
+  greet(mark: string, about = LINUX): Promise<void> {
+    return this.say(`\n${mark} hello ${about}\n\n${mark} 0\n`)
+  }
+}
+
+/** Runs `use` with the time of this computer stopped: it goes on only with `pass`, and what takes
+ *  seconds takes none. One at a time: it replaces what the whole process shares. */
+export async function inStoppedTime(use: (pass: (ms: number) => Promise<void>) => Promise<void>): Promise<void> {
+  const STEP_MS = 50
+  let now = performance.now()
+  const clock = mock.method(performance, 'now', () => now)
+  mock.timers.enable({ apis: ['setTimeout'] })
+  try {
+    await use(async (ms) => {
+      for (let left = ms; left > 0; left -= STEP_MS) {
+        now += STEP_MS
+        mock.timers.tick(STEP_MS)
+        // What that has set going, as far as it goes without more time.
+        for (let i = 0; i < 10; i += 1) await new Promise((resolve) => setImmediate(resolve))
+      }
+    })
+  } finally {
+    mock.timers.reset()
+    clock.mock.restore()
   }
 }
 
@@ -58,7 +87,7 @@ export function reading(answers: Answers, about = LINUX, options: Options = {}) 
       for (const line of lines) {
         if (!mark) {
           mark = /^N=(\w+)/.exec(line)![1]!
-          setImmediate(() => ssh.stdout.write(`\n${mark} hello ${about}\n\n${mark} 0\n`))
+          setImmediate(() => void ssh.greet(mark, about))
         } else if (!script) script = line === mark
         else if (!stuck) {
           const text = answers(line)
@@ -94,22 +123,23 @@ export function linuxNow(up: number, boot = 'first'): string {
     '/proc/loadavg:0.50 0.40 0.30 1/300 4242',
     `/proc/uptime:${up}.00 1.00`,
     `/proc/net/dev:  eth0: ${up * 1_000} 0 0 0 0 0 0 0 ${up * 100} 0 0 0 0 0 0 0`,
-    `=/proc/sys/kernel/random/boot_id\t${boot}`
+    `/proc/sys/kernel/random/boot_id:${boot}`
   ].join('\n')
 }
 
-/** What came out of `over` stands for the host's own answer to the questions it starts with. */
-function instead(over: Record<string, string | null | undefined>, question: string): string | null | undefined {
-  const key = Object.keys(over).find((start) => question.startsWith(start))
-  return key === undefined ? undefined : over[key]
-}
-
-export function linuxHost(clock: { up: number; boot?: string }, over: Record<string, string | null | undefined> = {}) {
+/** A host that answers as `usual` does, but for the questions that start with a key of `over`. */
+function answering(usual: (question: string) => string, over: Record<string, string | null>) {
   const asked: string[] = []
   const answers = (question: string): string | null => {
     asked.push(question)
-    const other = instead(over, question)
-    if (other !== undefined) return other
+    const key = Object.keys(over).find((start) => question.startsWith(start))
+    return key === undefined ? usual(question) : over[key]!
+  }
+  return { asked, answers }
+}
+
+export function linuxHost(clock: { up: number; boot?: string }, over: Record<string, string | null> = {}) {
+  return answering((question) => {
     const [word, ...rest] = question.split(' ')
     if (word === 'now') return linuxNow(clock.up, clock.boot)
     if (word === 'once') return '/proc/cpuinfo:model name\t: Example CPU\n/proc/self/smaps:KernelPageSize:       16 kB'
@@ -125,8 +155,7 @@ export function linuxHost(clock: { up: number; boot?: string }, over: Record<str
     if (word === 'who') return rest.flatMap((pid) => [`${pid} ${pid === '1' ? 0 : 1000}`, ...(pid === '77' ? [`${pid}/firefox (deleted)`] : [])]).join('\n')
     if (question === 'helper temp') return '\u0001cpu 61 energy 100000 5000\r'
     return ''
-  }
-  return { asked, answers }
+  }, over)
 }
 
 /** When the Mac started, in seconds. */
@@ -134,12 +163,8 @@ const BOOTED = 1_799_000_000
 
 /** A Mac with four cores: one busy all the time, one half of it, and two not at all. A program that
  *  uses half a core. `clock.at` is its time, in ms. */
-export function macHost(clock = { at: (BOOTED + 5_000) * 1_000 }, over: Record<string, string | null | undefined> = {}) {
-  const asked: string[] = []
-  const answers = (question: string): string | null => {
-    asked.push(question)
-    const other = instead(over, question)
-    if (other !== undefined) return other
+export function macHost(clock = { at: (BOOTED + 5_000) * 1_000 }, over: Record<string, string | null> = {}) {
+  return answering((question) => {
     const up = clock.at / 1_000 - BOOTED
     const ticks = (part: number): string => Math.round(up * 100 * part).toString(36)
     if (question === 'helper now') return `\u0001now ${clock.at} 1.50 1.25 1.00 ${ticks(1)}.0 ${ticks(0.5)}.${ticks(0.5)} 0.${ticks(1)} 0.${ticks(1)}`
@@ -160,8 +185,7 @@ export function macHost(clock = { at: (BOOTED + 5_000) * 1_000 }, over: Record<s
       const used = Math.round(up / 2)
       return `    1     0     0 root             0:10.00 Sun Jan  3 18:13:25 2027     launchd\n  321     1   501 example          ${Math.floor(used / 60)}:${String(used % 60).padStart(2, '0')}.00 Sun Jan  3 18:20:00 2027     Example App\n`
     }
-    if (question === 'top 5' || question === 'top 120') return ['', 'top Processes: 2 total, 2 running', 'top ', 'top PID    MEM    POWER', 'top 321    300M   0.0', 'top 1      20M    0.0'].join('\n').replace(/^\n/, '\u0001')
+    if (question === 'top 5' || question === 'top 120') return `\u0001${['top Processes: 2 total, 2 running', 'top ', 'top PID    MEM    POWER', 'top 321    300M   0.0', 'top 1      20M    0.0'].join('\n')}`
     return ''
-  }
-  return { asked, answers }
+  }, over)
 }

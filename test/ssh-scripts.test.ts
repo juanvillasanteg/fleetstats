@@ -9,7 +9,7 @@ import { assert, describe, test } from 'orca/testing'
 import { BATTERY_FILES, LinuxSystemReader, readTextBounded, WSL_HOST_TEMP_ARGS, WSL_POWERSHELL_PATH } from '../src/linux-system.ts'
 import { decodeProcessLine } from '../src/process-line.ts'
 import { LinuxProcessSampler } from '../src/linux-processes.ts'
-import { sshReaders } from '../src/ssh.ts'
+import { sshReaders, type RemoteReader } from '../src/ssh.ts'
 import { HostFiles, parseDf, parseMacNow, parseWho } from '../src/ssh-host.ts'
 import { CHECK_SECONDS, FIRST_COMMAND, greeting, linuxScript, MAC_HELPER_SCRIPT, MAC_SCRIPT, quoted } from '../src/ssh-scripts.ts'
 
@@ -89,10 +89,8 @@ class Talk {
 for (const shell of SHELLS) {
   describe(`the script, in ${shell.join(' ')}`, () => {
     if (!mac) test('asks PowerShell in WSL, which answers when it can, and goes on without it', async () => {
-      const root = mkdtempSync(path.join(os.tmpdir(), 'fleetstats-wsl-'))
-      const powershell = path.join(root, 'powershell.exe')
-      writeFileSync(powershell, '#!/bin/sh\nwhile read -r q && [ "$q" != end ]; do printf "%s of $#\\r\\n" "$q"; done\n', { mode: 0o755 })
-      const talk = new Talk(shell, linuxScript(true), (all) => all.replaceAll(WSL_POWERSHELL_PATH, powershell))
+      const powershell = `/bin/sh -c 'while read -r q && [ "$q" != end ]; do printf "%s of $#\\r\\n" "$q"; done' sh`
+      const talk = new Talk(shell, linuxScript(true), (all) => all.replace(WSL_POWERSHELL_PATH, () => powershell))
       try {
         const words = String(WSL_HOST_TEMP_ARGS.length)
         assert.deepEqual((await talk.ask('helper temp', 'helper power', 'nonsense')).map(({ status }) => status), [0, 0, 1])
@@ -103,7 +101,6 @@ for (const shell of SHELLS) {
         assert.deepEqual([stay!.status, now!.status], [0, 0])
       } finally {
         talk.end()
-        rmSync(root, { recursive: true, force: true })
       }
     })
 
@@ -160,8 +157,10 @@ if (SHELLS.length > 0) {
   })
 
   test('it ends with the connection, or by itself, and leaves nothing', async () => {
-    const soon = (seconds: number) => (all: string) => all.replaceAll(`sleep ${CHECK_SECONDS}`, `sleep ${seconds}`)
-    await Promise.all(SHELLS.map(async (shell) => {
+    // The one of WSL has PowerShell beside it: here, something else that listens until there is no more.
+    const scripts = mac ? [script] : [script, linuxScript(true)]
+    const soon = (seconds: number) => (all: string) => all.replaceAll(`sleep ${CHECK_SECONDS}`, `sleep ${seconds}`).replace(WSL_POWERSHELL_PATH, "/bin/sh -c 'exec cat' sh")
+    await Promise.all(SHELLS.flatMap((shell) => scripts.map(async (script) => {
       // Told to stay twice at once, what counted the time before can miss that it is over. It looks
       // for itself soon after.
       const cut = new Talk(shell, script, soon(1))
@@ -177,7 +176,7 @@ if (SHELLS.length > 0) {
       } finally {
         for (const talk of [cut, alone, busy]) talk.end()
       }
-    }))
+    })))
   })
 
   test('it finds its programs by itself, whatever the shell looks through', () => {
@@ -300,11 +299,9 @@ if (SHELLS.length > 0 && !mac) {
       rmSync(root, { recursive: true, force: true })
     }
   })
-}
 
-if (SHELLS.length > 0 && !mac) {
   /** A program of anyone's, under a name of theirs. */
-  async function named(names: string[]): Promise<{ root: string; children: ChildProcess[]; end: () => void }> {
+  async function named(names: string[]): Promise<{ children: ChildProcess[]; end: () => void }> {
     const root = mkdtempSync(path.join(os.tmpdir(), 'fleetstats-names-'))
     const children = names.map((name) => {
       const file = path.join(root, name)
@@ -313,17 +310,19 @@ if (SHELLS.length > 0 && !mac) {
       return spawn(file, ['60'], { argv0: 'sleep', stdio: 'ignore' })
     })
     await Promise.all(children.map((child) => new Promise((resolve, reject) => child.on('spawn', resolve).on('error', reject))))
-    return { root, children, end: () => { for (const child of children) child.kill(); rmSync(root, { recursive: true, force: true }) } }
+    return { children, end: () => { for (const child of children) child.kill(); rmSync(root, { recursive: true, force: true }) } }
   }
 
   /** A reader of this computer, as `shell` would have it answer, with `change` made to its script. */
-  function readBy(shell: readonly string[], change = (all: string): string => all): ReturnType<typeof sshReaders> {
+  function readBy(shell: readonly string[], change: (all: string) => string): RemoteReader {
     return sshReaders({ 'env-a': 'here' }, null, (args) => {
       const child = spawn('/bin/sh', ['-c', args.at(-1)!.replace('/bin/sh', shell.join(' '))], { stdio: 'pipe' })
       const write = child.stdin.write.bind(child.stdin)
       child.stdin.write = ((text: string) => write(change(text))) as typeof child.stdin.write
+      // As when an `ssh` ends: what is on the host has no more to read.
+      child.kill = () => !!child.stdin.end()
       return child
-    })
+    }).get('env-a')!
   }
 
   // Not every `ls` can write a name in one line whatever it has: where it cannot, it goes another way.
@@ -349,8 +348,8 @@ if (SHELLS.length > 0 && !mac) {
     ])
     try {
       const own = (await new LinuxProcessSampler().localTable())!.rows
-      for (const shell of SHELLS) {
-        const reader = readBy(shell, change).get('env-a')!
+      await Promise.all(SHELLS.map(async (shell) => {
+        const reader = readBy(shell, change)
         const rows = decodeProcessLine((await reader.read(true).finally(() => reader.close()))[0]!.line, null, true)!.rows
         const mine = os.userInfo().username
         const shown = (of: number) => rows.filter((row) => row.pid === of).map(({ name, user }) => [name, user])
@@ -362,7 +361,7 @@ if (SHELLS.length > 0 && !mac) {
         assert.deepEqual(rows.filter((row) => row.pid === 999_999 || row.name.includes('/')), [])
         // And as the reader of this computer has them.
         for (const { pid } of tricks.children) assert.equal(shown(pid!)[0]![0], own.find((row) => row.pid === pid)!.name)
-      }
+      }))
     } finally {
       tricks.end()
       victim.end()

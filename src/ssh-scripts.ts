@@ -152,8 +152,7 @@ awake() { show "$1/power/runtime_status"; case $v in suspend*) false ;; esac; }
 `,
     `
       now)
-        grep -Ev '^(intr|softirq) ' /proc/stat /proc/meminfo /proc/loadavg /proc/uptime /proc/net/dev
-        show /proc/sys/kernel/random/boot_id
+        grep -Ev '^(intr|softirq) ' /proc/stat /proc/meminfo /proc/loadavg /proc/uptime /proc/net/dev /proc/sys/kernel/random/boot_id
         ;;
       route) grep -E '^([^	]+	00000000	|0{32} 00 )' /proc/net/route /proc/net/ipv6_route ;;
       mounts)
@@ -235,7 +234,8 @@ awake() { show "$1/power/runtime_status"; case $v in suspend*) false ;; esac; }
       once) grep -m 1 '^model name' /proc/cpuinfo /dev/null || lscpu | awk '/^Model name/ { print "/proc/cpuinfo:" $0; exit }'; grep -m 1 '^KernelPageSize' /proc/self/smaps /dev/null ;;
       users) awk -F : '{ print $1 "::" $3 ":" }' /etc/passwd ;;
 `,
-    wsl ? `serve 4>&1 >&3 | ${powershell} | { while IFS= read -r l; do ${FRAME} "$l" >&3; done; ${GONE}; }` : 'serve'
+    // ksh goes on as soon as the last part of a pipe ends, and PowerShell can end before the rest.
+    wsl ? `serve 4>&1 >&3 | ${powershell} | { while IFS= read -r l; do ${FRAME} "$l" >&3; done; ${GONE}; }; wait` : 'serve'
   )
 }
 

@@ -14,15 +14,8 @@ import { FakeSsh, LINUX, linuxHost, type Answers, linuxNow, MAC, macHost, readin
 import { fixtureText } from './helpers.ts'
 
 type Part = 'parsers' | 'more parsers' | 'connection' | 'linux' | 'wsl' | 'mac'
-const { part, after } = workerData as { part: Part; after: string | null }
+const part = workerData as Part
 const tell = (what: string, ms?: number): void => parentPort!.postMessage({ what, ms })
-let reached = after === null
-/** Whether `what` was done, or was what never ended, in the thread before this one. */
-function before(what: string): boolean {
-  if (reached) return false
-  reached = what === after
-  return true
-}
 
 const M2 = mac.smcKeysFor('Apple M2')!
 const macSays = (question: string): string => macHost().answers(question)!.replace(/^\u0001/, '')
@@ -106,7 +99,6 @@ function* every(sample: string): Generator<string> {
 /** One of every two of them, so that two threads share the work. */
 function parsers(half: number): void {
   for (const [name, [sample, read]] of Object.entries(PARSERS).filter((_, i) => i % 2 === half)) {
-    if (before(name)) continue
     tell(name)
     read(sample)
     let slowest = 0
@@ -141,11 +133,10 @@ async function connection(): Promise<void> {
     'a greeting that does not come': () => Array.from({ length: 60_000 }, () => '\n')
   }
   for (const [name, bytes] of Object.entries(cases)) {
-    if (before(name)) continue
     tell(name)
     const ssh = new FakeSsh()
     const talk = new SshConnection(ssh.child, () => undefined, () => undefined)
-    if (!name.startsWith('a greeting')) await ssh.say(`\n${talk.mark} hello ${LINUX}\n\n${talk.mark} 0\n`)
+    if (!name.startsWith('a greeting')) await ssh.greet(talk.mark)
     void talk.ask('now', 2 * size).catch(() => undefined)
     const started = performance.now()
     for (const piece of bytes(talk.mark)) ssh.stdout.emit('data', piece)
@@ -183,7 +174,6 @@ async function hostile(kind: string, about: string, make: (over: Record<string, 
   asked.delete('top')
   for (const question of asked) {
     const what = `${kind}, ${question.split(' ').slice(0, 3).join(' ')}`
-    if (before(what)) continue
     tell(what)
     const readers = Object.values(ANSWERS).map((text) => reading(make({ [question]: question.startsWith('helper') && text !== null ? `\u0001${text.replaceAll('\n', ' ')}` : text }).answers, about, { readMs: 200 }).reader)
     let slowest = 0

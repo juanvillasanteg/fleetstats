@@ -45,11 +45,14 @@ import { isListed } from './start.ts'
 /** What a host prints for a question, and how what printed it ended. */
 export type Answer = { text: string; status: number }
 
+export type AskOptions = { max?: number; needed?: boolean; topic?: string }
+
 /** What a host is asked through, whichever connection is open. Null: there is no answer. */
 export interface HostLink {
-  /** `max` is the most its answer may hold. One that is `needed` for any reading is asked however
-   *  many times it had no answer; another is left for a while. */
-  ask(question: string, options?: { max?: number; needed?: boolean }): Promise<Answer | null>
+  /** `max` is the most its answer may hold. One that has had no answer twice is left for a while,
+   *  and so are those of the same `topic` (itself, if it does not say); but not one that is
+   *  `needed` for any reading. */
+  ask(question: string, options?: AskOptions): Promise<Answer | null>
   askHelper(question: string, deadlineMs: number): Promise<string | null>
   /** Hands on what `top` says from now on, a line at a time. */
   listenTop(listener: ((line: string) => void) | null): void
@@ -88,18 +91,19 @@ const TOP_QUIET_OVER_SSH_MS = 1_000
 /** The most a list of processes may hold, at some 100 bytes each: far more of them than are kept,
  *  so that nobody can hide one behind many. */
 const LIST_MAX = 8 * 1024 * 1024
+/** A list of processes is long, and a slow network brings it little by little. Less than a whole
+ *  reading is waited for (src/ssh.ts), so that the rest still comes without it. */
+const LIST_DEADLINE_MS = 10_000
 /** Whose a process is and what it runs are asked once, and of every one again after this long:
  *  a process can change both. */
 const WHO_MAX_AGE_MS = 5 * 60_000
 
-type Options = Parameters<ExecFile>[2] & { needed?: boolean }
-
 /** The programs src/programs.ts lists, run on the host. One of its words cannot have a space. */
-function programsOf(link: HostLink): (file: string, args: readonly string[], options: Options) => ReturnType<ExecFile> {
+function programsOf(link: HostLink, needed = false): ExecFile {
   return async (file, args, options) => {
     const words = [file, ...args]
     if (!isListed(file, args) || words.some((word) => word === '' || /\s/.test(word))) return { error: new Error(`${file} was not asked for`), stdout: '' }
-    const got = await withDeadline(link.ask(words.join(' '), { max: options.maxBuffer, needed: options.needed }), Math.max(options.timeout, PROGRAM_DEADLINE_MS))
+    const got = await withDeadline(link.ask(words.join(' '), { max: options.maxBuffer, needed }), Math.max(options.timeout, PROGRAM_DEADLINE_MS))
     if (!got.done || !got.value) return { error: Object.assign(new Error(`${file} did not answer`), { killed: true }), stdout: '' }
     const { text, status } = got.value
     return { error: status === 0 ? null : Object.assign(new Error(`${file} ended with ${status}`), { code: status }), stdout: text }
@@ -197,6 +201,8 @@ function uptimeMs(text: string | null): number | null {
 }
 
 type Who = Pick<FoundProcess, 'uid' | 'exe'>
+/** Of a process that nothing is known of. */
+const NOBODY = { uid: null, exe: null, key: '' }
 
 class LinuxHost implements Host {
   private readonly link: HostLink
@@ -205,7 +211,7 @@ class LinuxHost implements Host {
   private now = new HostFiles()
   /** The host's uptime when it gave `now`, in ms, and what tells that start from another. */
   private stamp = 0
-  private boot: string | null = null
+  private boot?: string | null
   private readonly answers = new Map<string, Promise<HostFiles>>()
   private model = ''
   private pageBytes: number | null = null
@@ -221,10 +227,10 @@ class LinuxHost implements Host {
   constructor(link: HostLink, is: Is) {
     this.link = link
     this.is = is
-    this.begin()
   }
 
-  /** New readers, which know nothing yet: at the start, and when the host has started again. */
+  /** New readers, which know nothing yet: with the first reading, and when the host has started
+   *  again. */
   private begin(): void {
     this.now = new HostFiles()
     this.who.clear()
@@ -264,7 +270,8 @@ class LinuxHost implements Host {
       readPageBytes: async () => this.pageBytes,
       // A list is as old as the uptime that comes after it, however long the rest takes to come.
       mono: () => uptimeMs(this.uptime) ?? this.stamp,
-      cores: () => source.cpus().length
+      cores: () => source.cpus().length,
+      deadlineMs: LIST_DEADLINE_MS
     })
   }
 
@@ -329,22 +336,19 @@ class LinuxHost implements Host {
     // Of too many, those with the most memory and those that have worked the most.
     const stats = all.length <= MAX_PROCESSES ? all : selectTop(all.map((stat) => ({ ...stat, mem: stat.rssPages, cpu: stat.cpuTicks })), MAX_PROCESSES / 2, MAX_PROCESSES / 2)
     const keyOf = (stat: ProcStat): string => `${stat.startTicks} ${stat.comm}`
-    const again = performance.now() - this.whoAt >= WHO_MAX_AGE_MS
-    if (again) this.whoAt = performance.now()
-    const who = new Map<number, Who & { key: string }>()
-    const unknown: ProcStat[] = []
-    for (const stat of stats) {
-      const known = this.who.get(stat.pid)
-      if (!again && known?.key === keyOf(stat)) who.set(stat.pid, known)
-      else unknown.push(stat)
+    if (performance.now() - this.whoAt >= WHO_MAX_AGE_MS) {
+      this.who.clear()
+      this.whoAt = performance.now()
     }
+    const unknown = stats.filter((stat) => this.who.get(stat.pid)?.key !== keyOf(stat))
     if (unknown.length > 0) {
-      const found = parseWho((await this.link.ask(`who ${unknown.map(({ pid }) => pid).join(' ')}`, { max: LIST_MAX }))?.text ?? '')
+      const found = parseWho((await this.link.ask(`who ${unknown.map(({ pid }) => pid).join(' ')}`, { max: LIST_MAX, topic: 'who' }))?.text ?? '')
       // One there was no answer for is asked again with the next list.
-      for (const stat of unknown) who.set(stat.pid, { uid: null, exe: null, ...found.get(stat.pid), key: found.has(stat.pid) ? keyOf(stat) : '' })
+      for (const stat of unknown) this.who.set(stat.pid, { ...NOBODY, ...found.get(stat.pid), key: found.has(stat.pid) ? keyOf(stat) : '' })
     }
-    this.who = who
-    return { found: stats.map((stat) => ({ stat, ...who.get(stat.pid)! })), total: all.length }
+    // Without those that have ended.
+    this.who = new Map(stats.map(({ pid }) => [pid, this.who.get(pid) ?? NOBODY]))
+    return { found: stats.map((stat) => ({ stat, ...this.who.get(stat.pid)! })), total: all.length }
   }
 }
 
@@ -393,7 +397,7 @@ export function parseMacNow(text: string | null): { at: number; load: number[]; 
 class MacHost implements Host {
   private readonly link: HostLink
   private readonly is: Is
-  private readonly programs: ReturnType<typeof programsOf>
+  private readonly programs: ExecFile
   /** What the helper said last. */
   private now: ReturnType<typeof parseMacNow> = null
   /** The host's clock when it gave `now` (this computer's without one). */
@@ -458,7 +462,7 @@ class MacHost implements Host {
   }
 
   async read(processes: boolean, watched: boolean): Promise<{ sample: LocalSample; table: ProcessTable | null }> {
-    const once = this.known ? null : this.programs(SYSCTL_PATH, MAC_ONCE_ARGS, { timeout: 0, maxBuffer: 4_096, needed: true })
+    const once = this.known ? null : programsOf(this.link, true)(SYSCTL_PATH, MAC_ONCE_ARGS, { timeout: 0, maxBuffer: 4_096 })
     const now = parseMacNow(await this.link.askHelper('now', MAC_HELPER_DEADLINE_MS))
     this.stamp = now?.at ?? Date.now()
     this.latest = { at: this.stamp, here: performance.now() }
@@ -495,7 +499,7 @@ class MacHost implements Host {
 
   /** `ps`, and the time beside it: how long the network takes is not the host's. */
   private readonly listed: ExecFile = async (file, args, options) => {
-    const [out, now] = await Promise.all([this.programs(file, args, options), this.link.askHelper('now', options.timeout + MAC_HELPER_DEADLINE_MS)])
+    const [out, now] = await Promise.all([this.programs(file, args, { ...options, timeout: LIST_DEADLINE_MS }), this.link.askHelper('now', LIST_DEADLINE_MS + MAC_HELPER_DEADLINE_MS)])
     const at = parseMacNow(now)?.at
     if (at !== undefined) this.latest = { at, here: performance.now() }
     return out

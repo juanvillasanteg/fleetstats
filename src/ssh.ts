@@ -13,7 +13,7 @@ import { BEACON_INTERVAL_MS, encodeBeacon } from './beacon.ts'
 import { isEnvironmentId } from './bounds.ts'
 import { withDeadline } from './mac-system.ts'
 import { encodeProcessLine } from './process-line.ts'
-import { hostFor, type Answer, type Host, type HostLink } from './ssh-host.ts'
+import { hostFor, type Answer, type AskOptions, type Host, type HostLink } from './ssh-host.ts'
 import { FIRST_COMMAND, greeting } from './ssh-scripts.ts'
 import { spawn } from './start.ts'
 
@@ -109,22 +109,18 @@ const FRAME_MAX = 4_096
 /** The most questions with no answer that are kept: a host chooses what some of them are about. */
 const HELD_MAX = 64
 
-type Question = { text: string; max: number; resolve: (answer: Answer) => void; reject: (error: Error) => void }
+type Question = { text: string; topic: string; max: number; resolve: (answer: Answer) => void; reject: (error: Error) => void }
 
 /** The first question of a connection, which nobody writes: greeting() answers it. */
 const HELLO = 'hello'
-
-/** What tells a question from another where one has no answer: a disk can be stuck and the next one
- *  not, but whose the processes are is asked of others each time. */
-const topicOf = (question: string): string => (question.startsWith('who ') ? 'who' : question)
 
 /** The host gave no answer to `question` that is of use. */
 class Unanswered extends Error {
   readonly topic: string
 
-  constructor(question: string, what: string) {
-    super(`the host ${what} ${question.split(' ')[0]}`)
-    this.topic = topicOf(question)
+  constructor({ text, topic }: Question, what: string) {
+    super(`the host ${what} ${text.split(' ')[0]}`)
+    this.topic = topic
   }
 }
 
@@ -178,7 +174,7 @@ export class SshConnection {
       }
     })
     const start = `\n${this.mark} hello `
-    this.greeted = this.await(HELLO, NOISE_MAX).then(({ text }) => text.slice(text.lastIndexOf(start) + start.length).trimEnd())
+    this.greeted = this.await(HELLO, HELLO, NOISE_MAX).then(({ text }) => text.slice(text.lastIndexOf(start) + start.length).trimEnd())
     this.greeted.catch(() => undefined)
     child.stdin.write(`${greeting(this.mark)}\n`)
   }
@@ -189,19 +185,19 @@ export class SshConnection {
     this.started = true
   }
 
-  ask(text: string, max = ANSWER_MAX): Promise<Answer> {
+  ask(text: string, max = ANSWER_MAX, topic = text): Promise<Answer> {
     if (this.ended) return Promise.reject(this.ended)
     // A question is one line.
     if (/[\r\n\0]/.test(text)) return Promise.reject(new Error('not a question'))
     this.unasked = 0
     this.child.stdin.write(`${text}\n`)
-    return this.await(text, max)
+    return this.await(text, topic, max)
   }
 
   /** What the host is busy with, as a question it is not going to answer. */
   unanswered(): Error | null {
     const first = this.questions[0]
-    return first && first.text !== HELLO ? new Unanswered(first.text, 'did not finish its answer to') : null
+    return first && first.text !== HELLO ? new Unanswered(first, 'did not finish its answer to') : null
   }
 
   end(why: Error): void {
@@ -213,9 +209,9 @@ export class SshConnection {
     this.onEnd(why)
   }
 
-  private await(text: string, max: number): Promise<Answer> {
+  private await(text: string, topic: string, max: number): Promise<Answer> {
     return new Promise((resolve, reject) => {
-      this.questions.push({ text, max, resolve, reject })
+      this.questions.push({ text, topic, max, resolve, reject })
       if (this.questions.length === 1) this.wait()
     })
   }
@@ -224,7 +220,7 @@ export class SshConnection {
   private wait(): void {
     clearTimeout(this.patience)
     const first = this.questions[0]
-    if (first && first.text !== HELLO) this.patience = setTimeout(() => this.end(new Unanswered(first.text, 'did not answer')), this.stuckMs)
+    if (first && first.text !== HELLO) this.patience = setTimeout(() => this.end(new Unanswered(first, 'did not answer')), this.stuckMs)
   }
 
   private take(chunk: string): void {
@@ -236,7 +232,7 @@ export class SshConnection {
       const found = this.closing.exec(seen)
       // Where the answer ends, as far as is known.
       const end = this.size + (found ? found.index - this.tail.length : text.length)
-      if (end > question.max) return this.end(new Unanswered(question.text, 'said too much to'))
+      if (end > question.max) return this.end(new Unanswered(question, 'said too much to'))
       if (!found) {
         this.parts.push(text)
         this.size += text.length
@@ -393,12 +389,11 @@ class SshReader implements RemoteReader, HostLink {
 
   // --- what the host is asked through (HostLink) ------------------------------------------------
 
-  async ask(question: string, { max, needed = false }: { max?: number; needed?: boolean } = {}): Promise<Answer | null> {
-    const topic = topicOf(question)
+  async ask(question: string, { max, needed = false, topic = question }: AskOptions = {}): Promise<Answer | null> {
     const held = this.held.get(topic)
     if (!this.connection?.started || (!needed && held && performance.now() < held.until)) return null
     try {
-      const answer = await this.connection.ask(question, max)
+      const answer = await this.connection.ask(question, max, topic)
       this.held.delete(topic)
       return answer
     } catch {

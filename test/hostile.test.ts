@@ -13,31 +13,29 @@ const LIMIT_MS = 250
 /** Then it is not coming back. */
 const HUNG_MS = 10_000
 
-/** What took longer than `limit`, or never ended: after one of those, the rest goes on in another
- *  thread. */
-async function slow(part: string, limit: number): Promise<{ slow: string[]; done: string[] }> {
+/** What took longer than `limit`, or never ended: after one of those nothing else is tried. */
+function slow(part: string, limit: number): Promise<{ slow: string[]; done: string[] }> {
   const late: string[] = []
   const done: string[] = []
-  const run = (after: string | null): Promise<string | null> => {
-    const worker = new Worker(new URL('./hostile-worker.ts', import.meta.url), { workerData: { part, after } })
-    let now = 'the start'
-    return new Promise<string | null>((resolve, reject) => {
-      const hung = (): void => resolve(now)
-      let timer = setTimeout(hung, HUNG_MS)
-      worker.on('error', reject)
-      worker.on('message', ({ what, ms }: { what: string; ms?: number }) => {
-        clearTimeout(timer)
-        if (what === 'done') return resolve(null)
-        now = what
-        timer = setTimeout(hung, HUNG_MS)
-        if (ms === undefined) return
-        done.push(what)
-        if (ms > limit) late.push(`${what}: ${Math.round(ms)} ms`)
-      })
-    }).finally(() => worker.terminate())
-  }
-  for (let hung = await run(null); hung !== null; hung = await run(hung)) late.push(`${hung}: never ends`)
-  return { slow: late, done }
+  const worker = new Worker(new URL('./hostile-worker.ts', import.meta.url), { workerData: part })
+  let now = 'the start'
+  return new Promise<void>((resolve, reject) => {
+    const hung = (): void => {
+      late.push(`${now}: never ends`)
+      resolve()
+    }
+    let timer = setTimeout(hung, HUNG_MS)
+    worker.on('error', reject)
+    worker.on('message', ({ what, ms }: { what: string; ms?: number }) => {
+      clearTimeout(timer)
+      if (what === 'done') return resolve()
+      now = what
+      timer = setTimeout(hung, HUNG_MS)
+      if (ms === undefined) return
+      done.push(what)
+      if (ms > limit) late.push(`${what}: ${Math.round(ms)} ms`)
+    })
+  }).finally(() => worker.terminate()).then(() => ({ slow: late, done }))
 }
 
 // All at once: each is in a thread of its own.

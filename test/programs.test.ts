@@ -20,32 +20,25 @@ import { FleetPoller } from '../src/poller.ts'
 import { ProcessSampler, PS_ARGS, PS_PATH } from '../src/processes.ts'
 import { OVER_SSH, PROGRAMS, type Program } from '../src/programs.ts'
 import { readSettings } from '../src/settings.ts'
-import { hostFor } from '../src/ssh-host.ts'
 import { FIRST_COMMAND, greeting, linuxScript, MAC_HELPER_SCRIPT, MAC_SCRIPT } from '../src/ssh-scripts.ts'
 import { loadSshReaders, sshReaders, type RemoteReader } from '../src/ssh.ts'
 import { allows, isListed, spawn } from '../src/start.ts'
 import { PowerShellHost } from '../src/win-host.ts'
 import { WindowsOwners } from '../src/win-owners.ts'
 import { WindowsSystemReader } from '../src/win-system.ts'
-import { diagnosticsFor, envelope, errorResult, FakeTime, fixtureText, localSample, okResult } from './helpers.ts'
+import { diagnosticsFor, envelope, errorResult, FakeTime, localSample, okResult } from './helpers.ts'
+import { LINUX, linuxHost, MAC, macHost, reading, WSL } from './fake-hosts.ts'
 import { startedBy, type Start } from './started.ts'
 
 /** What a host over SSH was asked to run, by the readers of its system. */
 const askedOverSsh: Start[] = []
 
-/** A host that says it is `about` and answers `answers`, read once. */
-async function overSsh(about: string, answers: Record<string, string>): Promise<void> {
-  const host = hostFor(about)!.host({
-    ask: async (question) => {
-      const [file, ...args] = question.split(' ')
-      if (file!.startsWith('/')) askedOverSsh.push({ file: file!, args })
-      return { text: Object.entries(answers).find(([start]) => question.startsWith(start))?.[1] ?? '', status: 0 }
-    },
-    askHelper: async () => null,
-    listenTop: () => undefined
-  })
-  await host.read(true, false)
-  host.disconnected()
+/** `host`, which says it is `about`, read once. */
+async function overSsh(about: string, host: ReturnType<typeof macHost>): Promise<void> {
+  const { reader } = reading(host.answers, about)
+  await reader.read(true)
+  reader.close()
+  for (const [file, ...args] of host.asked.map((question) => question.split(' '))) if (file!.startsWith('/')) askedOverSsh.push({ file: file!, args })
 }
 
 const nothing = { statfs: () => null, statfsAsync: async () => null }
@@ -58,12 +51,7 @@ async function mac(): Promise<void> {
     new MacSystemReader({ ...nothing, platform: 'darwin', cpuModel: 'Apple M2', volumeName: () => null }).refresh(),
     readCoreGroups('darwin', 10),
     processes.publishTable(),
-    overSsh('Darwin mac.local 25.6.0 arm64', {
-      '/usr/sbin/sysctl -n hw.logicalcpu': '10\n17179869184\n{ sec = 1799000000, usec = 0 }\nApple M2\n',
-      '/usr/sbin/sysctl -n hw.memsize': '17179869184\ntotal = 0.00M  used = 0.00M  free = 0.00M\n1\n80\n',
-      '/usr/bin/vm_stat': fixtureText('vm_stat-16k.txt'),
-      '/sbin/route': '  interface: en0\n'
-    })
+    overSsh(MAC, macHost())
   ])
   processes.stop()
 }
@@ -114,19 +102,17 @@ async function ssh(): Promise<void> {
   await sshReaders({ 'env-a': 'build-box' }).get('env-a')!.read().catch(() => null)
 }
 
-const linuxNow = '/proc/stat:cpu0 1 1 1 1 1 1 1\n/proc/uptime:100.00 1.00\n/proc/meminfo:MemTotal: 1000 kB'
-
 /** What runs every program there is on each system. */
 const RUNS: Record<Program['on'], () => Promise<unknown>> = {
   'every computer': () => Promise.all([orca(), ssh()]),
   Windows: windows,
   Linux: () => Promise.all([
     linux({ [NVIDIA_VERSION_PATH]: 'loaded', [PROC_MOUNTINFO_PATH]: '32 22 0:44 / /tank rw - zfs tank rw' }),
-    overSsh('Linux box 6.1 x86_64', { now: linuxNow, gpu: `=${NVIDIA_VERSION_PATH}\t`, mounts: `${PROC_MOUNTINFO_PATH}:32 22 0:44 / /tank rw - zfs tank rw` })
+    overSsh(LINUX, linuxHost({ up: 1_000 }, { gpu: `=${NVIDIA_VERSION_PATH}\t`, mounts: `${PROC_MOUNTINFO_PATH}:32 22 0:44 / /tank rw - zfs tank rw` }))
   ]),
   WSL: () => Promise.all([
     linux({ [PROC_OSRELEASE_PATH]: '6.6.0-microsoft-standard-WSL2' }, ['nvidia-smi']),
-    overSsh('Linux box 6.6.0-microsoft-standard-WSL2 x86_64', { now: linuxNow, gpu: '=/usr/lib/wsl/lib/nvidia-smi\t' })
+    overSsh(WSL, linuxHost({ up: 1_000 }, { gpu: '=/usr/lib/wsl/lib/nvidia-smi\t' }))
   ]),
   Mac: mac
 }
