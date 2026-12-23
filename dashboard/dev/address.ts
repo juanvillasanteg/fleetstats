@@ -1,0 +1,72 @@
+// What the address of the development page says, which is all there is to know about what it shows:
+// a link opens the same for anyone, and nothing is kept in the browser.
+//
+//   scene   real (this computer), or the invented hosts of samples.ts: one, three, macs, linux,
+//           sparse, ten, odd, restarted, full, none; three when absent
+//   theme   dark (when absent) or light
+//   width   300, 406 (when absent) or 540
+//   page    the id of the host whose page is open
+//   part    the component whose panel is open over that page; over the overview when its host is
+//           said with `host` instead
+//   style, colors, rate, minutes, scale, sort, order
+//           what a person chooses in the panel, when it is not what it starts with (prefs.ts)
+//   live=0  no new readings
+//   broken  error or silent: the worker fails, or never answers
+import { DEFAULTS, loadPrefs, type Prefs } from '../src/data/prefs.ts'
+import type { FakeOptions } from './fake-orca.ts'
+import { SCENES, type Scene } from './samples.ts'
+import type { Theme } from './themes.ts'
+
+export const WIDTHS = [300, 406, 540] as const
+const WIDTH: number = 406
+
+export type Address = {
+  scene: Scene | 'real'
+  theme: Theme
+  width: number
+  live: boolean
+  broken: FakeOptions['broken']
+  prefs: Prefs
+}
+
+export function readAddress(search: string): Address {
+  const query = new URLSearchParams(search)
+  const scene = query.get('scene') ?? ''
+  const width = Number(query.get('width'))
+  const broken = query.get('broken')
+  const page = query.get('page')
+  const saved = {
+    ...Object.fromEntries(query),
+    rate: Number(query.get('rate')),
+    minutes: Number(query.get('minutes')),
+    order: query.getAll('order'),
+    page,
+    panel: { host: query.get('host') ?? page, part: query.get('part') }
+  }
+  return {
+    scene: scene === 'real' || Object.hasOwn(SCENES, scene) ? (scene as Address['scene']) : 'three',
+    theme: query.get('theme') === 'light' ? 'light' : 'dark',
+    width: WIDTHS.some((one) => one === width) ? width : WIDTH,
+    live: query.get('live') !== '0',
+    broken: broken === 'error' || broken === 'silent' ? broken : undefined,
+    // The panel's own rules say what of it is understood.
+    prefs: loadPrefs({ getItem: () => JSON.stringify(saved), setItem() {} })
+  }
+}
+
+/** The address that says this. What is as it starts is left out, but for the scene. */
+export function writeAddress({ scene, theme, width, live, broken, prefs }: Address): string {
+  const query = new URLSearchParams({ scene })
+  if (theme !== 'dark') query.set('theme', theme)
+  if (width !== WIDTH) query.set('width', String(width))
+  if (prefs.page !== null) query.set('page', prefs.page)
+  if (prefs.panel) {
+    if (prefs.panel.host !== prefs.page) query.set('host', prefs.panel.host)
+    query.set('part', prefs.panel.part)
+  }
+  for (const key of ['style', 'colors', 'rate', 'minutes', 'scale', 'sort'] as const) if (prefs[key] !== DEFAULTS[key]) query.set(key, String(prefs[key]))
+  for (const id of prefs.order) query.append('order', id)
+  if (!live) query.set('live', '0')
+  if (broken) query.set('broken', broken)
+  return `?${query}`
+}

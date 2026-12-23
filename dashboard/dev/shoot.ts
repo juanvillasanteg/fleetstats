@@ -5,8 +5,9 @@
 // A page or a panel is captured whole, however long it is.
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { AT_ONCE, launch, show, type Theme } from './browser.ts'
+import { AT_ONCE, launch, show } from './browser.ts'
 import { SCENES, type Scene } from './samples.ts'
+import type { Theme } from './themes.ts'
 import { PARTS } from '../src/model/host.ts'
 
 const [folder = 'dashboard/shots', what = 'overview', ...only] = process.argv.slice(2)

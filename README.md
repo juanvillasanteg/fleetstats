@@ -111,7 +111,7 @@ npm run build:panel       # builds dashboard/dist/index.html
 orca plugin dev load .    # loads this folder into Orca
 ```
 
-`npm run dev:panel` shows the panel in a browser with invented hosts, without Orca. [AGENTS.md](AGENTS.md) explains how the project is built, tested and published.
+`npm run dev:panel` shows the panel in a browser without Orca, at `http://127.0.0.1:4196/dev/`: with invented hosts, or with the real readings of the computer it runs on. [AGENTS.md](AGENTS.md) explains how the project is built, tested and published.
 
 ## Credits
 
