@@ -7,7 +7,7 @@ An Orca plugin that shows how this computer and every host paired with Orca are 
 Everyone who uses Orca, with nothing to set up: any mix of Windows, Mac and Linux, one host or many, with or without a GPU or a battery.
 
 - **Any figure may be missing.** What a host does not report is left out: no empty box, no zero, no guess. An average or a length of time is said only once enough has been read.
-- **Used on real computers only with Windows and WSL 2.** Macs, Linux on its own hardware, and AMD and Intel GPUs on Linux have been tried only with invented data and unit tests. Do not say that something works there because its tests pass, and keep "What has been tried" in the README true.
+- **Used on real computers only with Windows and WSL 2.** Macs, Linux on its own hardware, and AMD and Intel GPUs on Linux have been tried only with invented data, unit tests and the virtual machines of the CI. Do not say that something works there because its tests pass, and keep "What has been tried" in the README true.
 
 ## How it is built
 
@@ -28,7 +28,8 @@ These are settled. Do not reopen them while working on something else.
 
 ## How to work
 
-- Each topic is a GitHub issue, and each issue has its own branch. Something else you find broken is another issue.
+- Each topic is a GitHub issue. It gets a branch from `main` and a pull request back into it, which the maintainer merges. `main` is the only branch that stays. Something else you find broken is another issue.
+- A pull request is short: what changes, why, how it was tested, and `Closes #N`.
 - **Never commit, push or publish anything unless the maintainer asks for it.** That includes tags, releases and catalogs.
 - Commit messages are one to three lines in plain language: what changed and, if it is not obvious, why. No prefixes such as `fix:`, no lists and no AI signatures.
 - Text and comments are in plain English. Comments say why, not what.
@@ -41,6 +42,15 @@ Before calling something done:
 4. If you touched a reader, run `node tools/smoke-system.ts` on the system it reads. If you cannot, say so.
 5. If you touched the panel, `dashboard/dist` is built and goes in the same commit. Orca installs the repository as it is and builds nothing.
 
+### What the CI checks
+
+`.github/workflows/ci.yml` runs on GitHub's machines, with the release of Orca that `.github/orca.sh` names:
+
+- **On each pull request**, on Linux: the manifest, the types, the unit tests, the browser tests, that `dashboard/dist` is what its source builds, and `tools/smoke-system.ts`.
+- **On `main` and by hand**, also the unit tests and `tools/smoke-system.ts` on Windows and on Macs with Apple and Intel processors. Before a change to a reader is merged, run it by hand on its branch: `gh workflow run ci.yml --ref <branch>`.
+
+It does not check the panel inside Orca, a paired host, SSH, or what a virtual machine does not have: a GPU, a battery and most sensors. Those need a real computer.
+
 ## How to publish
 
 Only when the maintainer asks:
@@ -48,8 +58,8 @@ Only when the maintainer asks:
 1. Raise `version` in `orca-plugin.json`. It is the only place that has it.
 2. Add the version to `CHANGELOG.md`, in words for the people who use it. Say so if the SSH collector has to be built and copied again.
 3. If the panel looks different, run `npm run media` for the cover and the screenshots.
-4. Build the panel and commit it all together, `dashboard/dist` included.
-5. Tag that commit `vX.Y.Z`: Orca installs the newest tag.
+4. Build the panel and commit it all together, `dashboard/dist` included, in a pull request like any other.
+5. Once it is in `main` and the CI has passed there on every system, tag that commit of `main` as `vX.Y.Z`. Versions come only from those tags: Orca installs the newest.
 
 ## Security and privacy
 
