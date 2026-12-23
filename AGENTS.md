@@ -47,8 +47,10 @@ Before calling something done:
 
 `.github/workflows/ci.yml` runs on GitHub's machines, with the release of Orca that `.github/orca.sh` names:
 
-- **On each pull request**, on Linux: the manifest, the types, the unit tests, the browser tests, that `dashboard/dist` is what its source builds, and `tools/smoke-system.ts`.
-- **On `main` and by hand**, also the unit tests and `tools/smoke-system.ts` on Windows and on Macs with Apple and Intel processors. Before a change to a reader is merged, run it by hand on its branch: `gh workflow run ci.yml --ref <branch>`.
+- **On Linux**: the manifest, the types, the unit tests, the browser tests, that `dashboard/dist` is what its source builds, and `tools/smoke-system.ts`.
+- **On Windows and on Macs with Apple and Intel processors**: the unit tests and `tools/smoke-system.ts`.
+
+It runs on each pull request, on `main` and by hand on any branch: `gh workflow run ci.yml --ref <branch>`. GitHub does not always have a Mac with Apple silicon, so a pull request can be merged without it. If it changes a reader, see that it did run there.
 
 It does not check the panel inside Orca, a paired host, SSH, or what a virtual machine does not have: a GPU, a battery and most sensors. Those need a real computer.
 
@@ -62,11 +64,14 @@ Only when the maintainer asks. Orca lists the newest `vX.Y.Z` tag within the hou
 4. If the panel looks different, run `npm run media` for the cover and the screenshots.
 5. Build the panel and commit it all together, `dashboard/dist` included, in a pull request like any other.
 6. Once it is in `main`, rehearse: `gh workflow run release.yml`. It runs the CI on every system, checks the version and shows the text, and publishes nothing.
-7. Publish: `gh workflow run release.yml -f publish=true`. It checks everything again and makes the tag and the release. Within the hour, look at `https://orca.dev/plugins/juanvillasanteg/fleetstats`. If it says `under-review`, somebody at Orca has to look at it first: ask for it in an issue of `stablyai/orca-community-plugins`, with what the worker runs and why.
+7. Publish: `gh workflow run release.yml -f publish=true`. It checks everything again and makes the tag and the release, unless something has been merged since it started. Within the hour, look at `https://orca.dev/plugins/juanvillasanteg/fleetstats`. If it says `under-review`, somebody at Orca has to look at it first: ask for it in an issue of `stablyai/orca-community-plugins`, with what the worker runs and why.
 
-**When GitHub has no Mac to give**, its job is cancelled after a quarter of an hour and nothing is published. The maintainer decides whether to wait or to do without it, with `-f without=macos-latest` in both commands, and the run says that it was not checked there. A Mac that does run and fails is never left out.
+**When the job of a Mac ends up `cancelled`**, nothing is published, and `gh run view <run>` says why:
 
-**If a version is bad, publish another one.** Never move or delete a tag: Orca refuses a version whose commit has changed. Copies installed from Orca's directory update by themselves, but only after twelve hours, so a quick fix spares most people the bad one. Those installed from the repository wait for `orca plugin update`.
+- "Was not acquired by Runner": GitHub had none to give, and it never started. The maintainer decides whether to try later or to do without it, with `-f without=macos-latest` in both commands. The text of the release then says that it was not checked there.
+- "Has exceeded the maximum execution time": it started and hung. Try again. A Mac that hangs or fails is never left out.
+
+**If a version is bad, publish another one.** GitHub does not let a published tag be moved, nor its number be used again even if the release is deleted. Only the title and the text of a release can be corrected. Copies installed from Orca's directory update by themselves, but only after twelve hours, so a quick fix spares most people the bad one. Those installed from the repository wait for `orca plugin update`.
 
 ### Which number to raise
 
@@ -76,7 +81,7 @@ Only when the maintainer asks. Orca lists the newest `vX.Y.Z` tag within the hou
 
 While the first is 0, what would raise it raises the second.
 
-- **Orca holds an update until it is approved**, on each host, when the manifest gains a capability, a command, a panel, a status bar item or a setting, or changes what a setting accepts or its default. Keep those together in one version.
+- **Orca holds an update until it is approved**, on each host, when the manifest gains a capability, a higher `execution`, a command, a shortcut, an event to listen to, a panel, a status bar item or a setting, or changes what a setting accepts or its default. Keep those together in one version.
 - **Hosts with different versions are normal**: each updates in its own time, and a paired one says only in its log that an update is waiting. A host says what its version knows, and the rest is left out.
 
 ## Security and privacy

@@ -5,8 +5,9 @@
 # tag is the last thing to be made, at the same time as the release, and only on a commit that every
 # system has just checked. That is why this runs here and not on somebody's computer.
 #
-# GitHub does not always have a Mac to give. Then its job is cancelled after a quarter of an hour and
-# nothing is published, until whoever publishes decides to do without that Mac and starts it again.
+# GitHub does not always have a Mac to give. Then its job ends up cancelled and nothing is published,
+# until whoever publishes decides to do without that Mac and starts it again. A Mac that hangs also
+# ends up cancelled: AGENTS.md says how to tell them apart.
 name: Release
 
 on:
@@ -26,9 +27,10 @@ on:
 permissions:
   contents: read
 
-# One at a time, and none is stopped halfway.
+# One at a time. The others wait their turn, all of them, and none is stopped.
 concurrency:
   group: release
+  queue: max
 
 defaults:
   run:
@@ -51,14 +53,13 @@ jobs:
           persist-credentials: false
       - &text
         name: The version is the next one, and the changelog has it
-        run: .github/release.sh >"$RUNNER_TEMP/text.md"
-      - name: Show what would be published
         env:
           WITHOUT: ${{ inputs.without }}
+        run: .github/release.sh >"$RUNNER_TEMP/text.md"
+      - name: Show what would be published
         run: |
           {
             echo "# FleetStats $(jq -r .version orca-plugin.json)"
-            case $WITHOUT in macos-*) echo "**Not checked on $WITHOUT.**" && echo ;; esac
             echo "Commit $GITHUB_SHA, with this text:"
             echo
             cat "$RUNNER_TEMP/text.md"
@@ -90,6 +91,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # A run that is started again keeps its first commit, and main may have a fix since then.
+          tip=$(git ls-remote origin refs/heads/main | cut -f 1)
+          if [ "$tip" != "$GITHUB_SHA" ]; then
+            echo "::error::main is now at $tip and this run checked $GITHUB_SHA. Start a new one"
+            exit 1
+          fi
           version=$(jq -r .version orca-plugin.json)
           gh release create "v$version" --target "$GITHUB_SHA" --title "FleetStats $version" --notes-file "$RUNNER_TEMP/text.md"
           echo "Published. Its state in Orca's directory: https://orca.dev/plugins/$GITHUB_REPOSITORY" >>"$GITHUB_STEP_SUMMARY"
