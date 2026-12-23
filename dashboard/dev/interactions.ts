@@ -11,6 +11,7 @@ declare global {
   interface Window {
     fake: FakeOrca
     changes: number
+    moves: { what: string; how: 'moving' | 'ended' | 'cut short' }[]
   }
 }
 
@@ -48,12 +49,20 @@ const rows = (page: Page): Promise<string[]> => page.locator('tr[data-pid]').eva
 /** How many times the processes of a host were asked for. */
 const asked = (page: Page): Promise<number> => page.evaluate(() => window.fake.requests.filter(({ name }) => name === 'fleet.processes').length)
 const settled = (page: Page): Promise<void> => page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== 'running')).then(() => undefined)
-/** Until all that has been done so far is on screen: the frame after the next one. */
+/** Until all that has been done so far is on screen: the frame after the next one. For what should not
+ *  happen it is too soon: `later` gives that a second. */
 const drawn = (page: Page): Promise<void> => page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
-/** New readings of every host, one after another, until the panel has drawn them. */
+/** Moves the page's clock on by a second, with all that was left for then: it needs `clock: true`. */
+async function later(page: Page): Promise<void> {
+  assert.ok(await page.evaluate(() => !String(setTimeout).includes('[native code]')), 'clock: true')
+  await page.clock.runFor(1_000)
+}
+/** Stops the page's clock, for no list of processes to come between two looks: it needs `clock: true`. */
+const stop = async (page: Page): Promise<void> => page.clock.pauseAt(await page.evaluate(() => Date.now() + 10_000))
+/** New readings of every host, one after another, and all that the panel does with them. */
 async function read(page: Page, times = 1): Promise<void> {
   await page.evaluate((times) => { for (let i = 0; i < times; i += 1) window.fake.read() }, times)
-  await drawn(page)
+  await later(page)
 }
 
 describe('the panel', { concurrency: AT_ONCE }, () => {
@@ -91,7 +100,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }))
 
   test('a panel over a page closes on its own, and then the page', () =>
-    on({ live: false }, async (page) => {
+    on({ live: false, calm: false }, async (page) => {
       await page.locator('[data-id="local"] .who').click()
       await card(page, 'battery').locator('h2 button').click()
       await page.locator('[data-layer="part"] h1', { hasText: 'Battery' }).waitFor()
@@ -122,7 +131,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }))
 
   test('a new reading leaves the focus and an open menu alone', () =>
-    on({ live: false }, async (page) => {
+    on({ live: false, clock: true }, async (page) => {
       await page.locator('[data-id="local"] .who').click()
       await page.getByRole('button', { name: 'Host', exact: true }).focus()
       await page.keyboard.press('Enter')
@@ -137,7 +146,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }))
 
   test('the settings change every graph at once and are kept', () =>
-    on({ live: false }, async (page) => {
+    on({ live: false, calm: false }, async (page) => {
       await page.getByRole('button', { name: 'Options' }).click()
       await page.getByRole('menuitem', { name: 'Settings' }).click()
       const settings = page.locator('[data-layer="settings"]')
@@ -197,7 +206,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }))
 
   test('Alt and the arrows move a card, keep the focus on it and say where it is', () =>
-    on({ live: false }, async (page) => {
+    on({ live: false, calm: false }, async (page) => {
       await page.locator('[data-id="local"] .who').focus()
       await page.keyboard.press('Alt+ArrowDown')
       assert.deepEqual(await order(page), ['wsl', 'local', 'linux-amd'])
@@ -242,9 +251,10 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }))
 
   test('a graph on a page is read into its own card, and pressing it opens its panel', () =>
-    on(at('linux-amd'), async (page) => {
+    on({ ...at('linux-amd'), clock: true }, async (page) => {
       const texts = (): Promise<string[]> => page.locator('[data-layer="page"] section').evaluateAll((all) => all.map((one) => (one as HTMLElement).innerText))
       await card(page, 'cpu').locator('.heaviest, .cores').first().waitFor()
+      await stop(page)
       const before = await texts()
       const box = (await card(page, 'gpu').locator('.plot').boundingBox())!
       await page.mouse.move(box.x + 4, box.y + 20)
@@ -277,7 +287,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }))
 
   test('the map of cores has the last half hour as it opens, asked for once and only then', () =>
-    on(at('linux-amd'), async (page) => {
+    on({ ...at('linux-amd'), clock: true }, async (page) => {
       await read(page)
       assert.deepEqual(await askedCores(page), [], 'the page shows the cores as they are now')
       await card(page, 'cpu').click()
@@ -298,21 +308,21 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }))
 
   test('after being hidden, the map of cores asks for what it missed', () =>
-    on(at('linux-amd', 'cpu'), async (page) => {
+    on({ ...at('linux-amd', 'cpu'), clock: true }, async (page) => {
       await page.waitForFunction(() => document.querySelectorAll('.map g').length >= 59)
       for (const state of ['hidden', 'visible']) {
         await page.evaluate((value) => {
           Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => value })
           document.dispatchEvent(new Event('visibilitychange'))
         }, state)
-        await drawn(page)
+        await later(page)
         assert.equal((await askedCores(page)).length, state === 'hidden' ? 1 : 2)
       }
     }))
 
   test('with a worker that has just started, or one that keeps no cores, the map says since when it has them', async () => {
     for (const shown of [{ ...at('linux-amd', 'cpu'), scene: 'restarted' }, { ...at('linux-amd', 'cpu'), old: true }] as Shown[]) {
-      await on(shown, async (page) => {
+      await on({ ...shown, clock: true }, async (page) => {
         await sheet(page).getByText(/^There are readings of each core since \d\d:\d\d\.$/).waitFor()
         await sheet(page).getByText('now, and their range so far').waitFor()
         assert.ok((await columns(page)) <= 2)
@@ -443,9 +453,10 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }))
 
   test('the CPU of a process can be its share of one core, in every place it is said', () =>
-    on(at('linux-amd'), async (page) => {
+    on({ ...at('linux-amd'), clock: true }, async (page) => {
       const share = async (): Promise<number> => Number.parseFloat(await card(page, 'processes').locator('li .cpu').first().innerText())
       await card(page, 'processes').getByText('python3.12').waitFor()
+      await stop(page)
       const machine = await share()
       await page.locator('[data-layer="page"]').getByRole('button', { name: 'Options' }).click()
       await page.getByRole('menuitemcheckbox', { name: 'Share of one core' }).click()
@@ -454,7 +465,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }))
 
   test('a page is not touched while a panel covers it, and is up to date when it is back', () =>
-    on(at('linux-amd'), async (page) => {
+    on({ ...at('linux-amd'), calm: false, clock: true }, async (page) => {
       await card(page, 'disk').click()
       await settled(page)
       await page.evaluate(() => {
@@ -526,7 +537,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   })
 
   test('a reading writes only what it changes', () =>
-    on({ scene: 'ten', live: false }, async (page) => {
+    on({ scene: 'ten', live: false, clock: true }, async (page) => {
       const nodes = await page.evaluate(() => document.querySelectorAll('#app *').length)
       await count(page)
       await read(page)
@@ -535,7 +546,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }))
 
   test('the overview is not touched while a host covers it, and is up to date when it is back', () =>
-    on({ live: false }, async (page) => {
+    on({ live: false, clock: true }, async (page) => {
       await page.locator('[data-id="wsl"] .who').click()
       await settled(page)
       await page.evaluate(() => {
@@ -549,7 +560,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }))
 
   test('hidden or paused, no reading is drawn; back again, all of them are', () =>
-    on({ live: false }, async (page) => {
+    on({ live: false, clock: true }, async (page) => {
       const hide = (state: string): Promise<void> =>
         page.evaluate((value) => {
           Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => value })
@@ -575,8 +586,166 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await page.locator('[data-layer="page"]').waitFor()
       assert.equal(await page.evaluate(() => document.getAnimations().length), 0)
       await page.keyboard.press('Escape')
-      await page.locator('[data-layer="page"]').waitFor({ state: 'detached', timeout: 1_000 })
+      await drawn(page)
+      assert.deepEqual(await layers(page), ['overview'])
+      assert.equal(await page.locator('[data-layer="page"]').count(), 0)
     }))
+
+  /** Takes note of all that moves from now on: what it is, and how it ends. */
+  const noteMoves = (page: Page): Promise<void> =>
+    page.evaluate(() => {
+      window.moves = []
+      const note = (on: Element, name = '') => {
+        const layer = on.closest<HTMLElement>('[data-layer]')?.dataset.layer ?? 'panel'
+        const move: (typeof window.moves)[number] = { what: `${layer} ${on.localName}.${on.classList[0]} ${name}`.trim(), how: 'moving' }
+        window.moves.push(move)
+        return move
+      }
+      const { animate } = Element.prototype
+      Element.prototype.animate = function (...how) {
+        const animation = animate.apply(this, how)
+        // Svelte starts each one with another that lasts nothing.
+        if (animation.effect!.getComputedTiming().duration) {
+          const move = note(this)
+          animation.finished.then(() => void (move.how = 'ended'), () => void (move.how = 'cut short'))
+        }
+        return animation
+      }
+      // Those of the styles say it themselves.
+      const now = new Map<Element, Map<string, (typeof window.moves)[number]>>()
+      const listen = (event: string, how: 'moving' | 'ended' | 'cut short'): void =>
+        document.addEventListener(event, (said) => {
+          const on = said.target as Element
+          const name = said instanceof TransitionEvent ? said.propertyName : (said as AnimationEvent).animationName.replace(/^svelte-\w+-/, '')
+          const its = now.get(on) ?? new Map()
+          now.set(on, its)
+          if (how === 'moving') its.set(name, note(on, name))
+          else its.get(name)!.how = how
+        })
+      for (const event of ['transitionrun', 'animationstart']) listen(event, 'moving')
+      for (const event of ['transitionend', 'animationend']) listen(event, 'ended')
+      for (const event of ['transitioncancel', 'animationcancel']) listen(event, 'cut short')
+    })
+
+  const press = (page: Page, name: string): Promise<void> => page.getByRole('button', { name, exact: true }).press('Enter')
+  const pressSettings = async (page: Page): Promise<void> => {
+    await press(page, 'Options')
+    await page.getByRole('menuitem', { name: 'Settings' }).press('Enter')
+  }
+  const lift = async (page: Page): Promise<void> => {
+    const { x, y } = (await page.locator('[data-id="local"]').boundingBox())!
+    await page.mouse.move(x + 90, y + 45)
+    await page.mouse.down()
+    await page.mouse.move(x + 90, y + 420, { steps: 8 })
+  }
+  type Motion = {
+    /** What is open, and what is done before it. */
+    shown?: Shown
+    first?: (page: Page) => Promise<unknown>
+    act: (page: Page) => Promise<unknown>
+    moves: string[]
+    /** What is done once they have ended, and what is not there any more then. */
+    last?: (page: Page) => Promise<unknown>
+    gone?: string
+  }
+  /** Everything that moves in the panel. What is new goes here too. */
+  const motions: Record<string, Motion> = {
+    'a page comes in': {
+      act: (page) => page.locator('[data-id="wsl"] .who').press('Enter'),
+      moves: ['overview div.layer opacity ended', 'overview div.layer transform ended', 'overview div.layer visibility ended', 'page div.layer ended']
+    },
+    'a page goes': {
+      shown: at('wsl'),
+      act: (page) => page.keyboard.press('Escape'),
+      moves: ['overview div.layer opacity ended', 'overview div.layer transform ended', 'page div.layer ended'],
+      gone: '[data-layer="page"]'
+    },
+    'another host takes its page': {
+      shown: at('wsl'),
+      first: (page) => press(page, 'Host'),
+      act: (page) => page.locator('[role^=menuitem]', { hasText: 'render-box' }).press('Enter'),
+      moves: ['page main.scroll ended']
+    },
+    'a component comes up': {
+      act: (page) => graph(page, 'wsl', 'cpu').locator('.plot').press('Enter'),
+      moves: ['panel div.shade ended', 'part div.layer ended']
+    },
+    'a component goes': {
+      shown: at('wsl', 'cpu'),
+      act: (page) => page.keyboard.press('Escape'),
+      moves: ['panel div.shade ended', 'part div.layer ended'],
+      gone: '[data-layer="part"], .shade'
+    },
+    'another component takes its place': {
+      shown: at('wsl', 'cpu'),
+      act: (page) => press(page, 'Memory'),
+      moves: ['part main.scroll ended']
+    },
+    'the settings come up': {
+      first: (page) => press(page, 'Options'),
+      act: (page) => page.getByRole('menuitem', { name: 'Settings' }).press('Enter'),
+      moves: ['panel div.shade ended', 'settings div.layer ended']
+    },
+    'the settings go': {
+      first: pressSettings,
+      act: (page) => page.keyboard.press('Escape'),
+      moves: ['panel div.shade ended', 'settings div.layer ended'],
+      gone: '[data-layer="settings"], .shade'
+    },
+    'a menu opens': {
+      act: (page) => press(page, 'Options'),
+      moves: ['overview div.menu pop ended']
+    },
+    'a card shows that it can be dragged': {
+      act: (page) => page.locator('[data-id="local"]').hover(),
+      moves: ['overview i.grip opacity ended']
+    },
+    'the other cards make room for one': {
+      first: (page) => page.locator('[data-id="local"]').hover(),
+      act: lift,
+      moves: ['overview i.grip opacity ended', 'overview section.card transform ended']
+    },
+    'a card settles where it is put down': {
+      shown: { clock: true },
+      first: lift,
+      act: async (page) => {
+        // The list takes its new order by its own clock, a moment before the card is there.
+        await stop(page)
+        await page.mouse.up()
+      },
+      moves: ['overview section.card transform ended'],
+      last: later,
+      gone: '.lifted'
+    },
+    'cards change places with the keyboard': {
+      act: (page) => page.locator('[data-id="local"] .who').press('Alt+ArrowDown'),
+      moves: ['overview section.card ended']
+    },
+    'the graphs move on when a stretch of time is over': {
+      shown: { clock: true },
+      act: async (page) => {
+        for (let i = 0; i < 12 && !(await page.evaluate(() => window.moves.length)); i += 1) {
+          await page.clock.runFor(10_000)
+          await page.evaluate(() => window.fake.read())
+        }
+      },
+      moves: ['overview svg.graph ended']
+    }
+  }
+  for (const [what, { shown, first, act, moves, last, gone }] of Object.entries(motions)) {
+    test(`${what}, and that gets to its end`, () =>
+      on({ live: false, ...shown, calm: false }, async (page) => {
+        await first?.(page)
+        await settled(page)
+        await noteMoves(page)
+        await act(page)
+        // Until something has moved, and all that did has ended.
+        await page.waitForFunction(() => window.moves.length > 0 && window.moves.every(({ how }) => how !== 'moving'))
+        assert.deepEqual([...new Set(await page.evaluate(() => window.moves.map(({ what, how }) => `${what} ${how}`)))].sort(), moves)
+        await last?.(page)
+        await page.waitForFunction((gone) => !(gone && document.querySelector(gone)) && document.getAnimations().length === 0, gone)
+      }))
+  }
 
   test('Orca not answering is said, and so is that it has not answered yet', async () => {
     await on({ broken: 'error' }, async (page) => {

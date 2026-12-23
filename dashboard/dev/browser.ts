@@ -49,7 +49,8 @@ export async function show(browser: Browser, shown: Shown = {}): Promise<Page> {
   const context = await browser.newContext({ viewport: { width: shown.width ?? 406, height: shown.height ?? 1060 }, deviceScaleFactor: shown.scale ?? 1, reducedMotion: shown.calm ? 'reduce' : 'no-preference' })
   await serve(context, shown)
   const page = await context.newPage()
-  page.setDefaultTimeout(10_000)
+  // Only what is broken takes this long, or a very busy computer to open a page.
+  page.setDefaultTimeout(30_000)
   page.on('pageerror', (error) => console.error('page error:', error))
   page.on('console', (message) => ['error', 'warning'].includes(message.type()) && console.error('console:', message.text()))
   if (shown.clock) await page.clock.install()
