@@ -68,7 +68,7 @@ This panel has been used on real computers with **Windows and WSL 2 only**, thre
 
 The code that reads a computer also runs on GitHub's virtual machines, with Linux, Windows, and Macs with Apple and Intel processors, and works on all of them. Those machines have no battery, and hardly any has a GPU or a sensor to read.
 
-Over SSH, a real host has been read only with WSL 2, from Windows and from Linux. GitHub's Linux and Mac machines read themselves over SSH, with the same figures as without it, and so does a container with BusyBox. No Mac has been read over a network yet, and none with a sensor or a battery.
+Over SSH, a real host has been read only with WSL 2, from Windows and from Linux. GitHub's Linux and Mac machines read themselves over SSH, with the same figures as without it, and so does a container with BusyBox. No Mac has been read over a network yet, nor one with a battery.
 
 Most of the code that reads each system comes from Fleet Monitor, whose author measured it on Macs with an M1 Max and an M2 Max and on a Windows 11 desktop. If something looks wrong on your computer, please [open an issue](https://github.com/juanvillasanteg/fleetstats/issues).
 
@@ -88,7 +88,7 @@ A paired host with Linux or macOS can be read over SSH instead of through the pl
 FleetStats keeps one connection open while it reads the host, and sends it a script that the host's own `/bin/sh` runs from memory, as your SSH user. It copies nothing to the host and changes nothing on it. It does not matter which shell you use there.
 
 - **It ends with the connection**, and by itself some five minutes after a connection that was cut.
-- **It costs little.** On a desktop with 500 processes, a reading takes 2 ms of one core, and 14 ms with the list of processes, which is read only while you look at it and every 30 seconds otherwise. It takes about 9 MB of memory; a Mac, some 30 MB more.
+- **It costs little.** On a desktop with 450 processes, a reading takes 2 to 4 ms of one core, and up to 15 with the list of processes, which is read only while you look at it and every 30 seconds otherwise. It takes about 9 MB of memory; a Mac, some 30 MB more.
 - **Windows hosts cannot be read this way.** They are read through the plugin.
 
 [src/programs.ts](src/programs.ts) lists what the script runs on the host, and [src/ssh-scripts.ts](src/ssh-scripts.ts) is the script. If you copied the collector of an earlier version to a host, you can delete `~/.local/share/fleetstats` there.
