@@ -1,10 +1,13 @@
-# What is checked before a change gets into main, and once it is there. Orca updates plugins by
-# itself, so a mistake in main reaches everyone.
+# What is checked before a change gets into main, once it is there, and before a release. People get
+# what is tagged and not main, but every tag is a commit of main and Orca updates to it by itself.
 #
-# While the repository is private its minutes are paid for, and a Mac's cost ten times a Linux
-# one's: a pull request is checked on Linux, and the other systems only on main and by hand
-# (Actions > CI > Run workflow). Once it is public they are free, and every pull request runs on
-# all of them: the condition of `systems` looks at that, so there is nothing to change.
+# The repository is public, so GitHub's machines are free and every pull request runs on all the
+# systems. In a private one a Mac's minutes cost ten times a Linux one's: the condition of `systems`
+# would leave the pull requests with Linux alone.
+#
+# All but the Mac with Apple silicon, which only a release has, or a run by hand that asks for it with
+# `without=none`. GitHub does not always have one to give, and a run that is left waiting for it ends
+# as failed, even with `continue-on-error`, though nothing is wrong.
 name: CI
 
 on:
@@ -13,13 +16,21 @@ on:
     branches: [main]
     paths-ignore: ['**.md']
   workflow_dispatch:
+    inputs: &inputs
+      without:
+        description: The system to leave out, or none.
+        type: string
+        default: macos-latest
+  # Before a release, on the commit that will be tagged (release.yml).
+  workflow_call:
+    inputs: *inputs
 
 permissions:
   contents: read
 
-# A new push stops the run of the one before.
+# A new push stops the run of the one before. A release has its own runs, so neither stops the other.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 defaults:
@@ -90,8 +101,10 @@ jobs:
           - windows-latest
           - macos-latest # Apple silicon
           - macos-26-intel
+        exclude:
+          - os: ${{ inputs.without || 'macos-latest' }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 8
+    timeout-minutes: 15
     steps:
       - *checkout
       - *node

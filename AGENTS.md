@@ -32,6 +32,7 @@ These are settled. Do not reopen them while working on something else.
 - Each topic is a GitHub issue. It gets a branch from `main` and a pull request back into it, which the maintainer merges. `main` is the only branch that stays. Something else you find broken is another issue.
 - A pull request is short: what changes, why, how it was tested, and `Closes #N`.
 - **Each pull request becomes one commit in `main`, with its title as the message.** The title starts with the kind of change, `feat:`, `fix:`, `perf:`, `refactor:`, `docs:`, `test:`, `build:`, `ci:` or `chore:`, with a `!` before the colon if it breaks something. Then comes a plain sentence: "fix: Leave out a thermal zone that never changes".
+- A branch is called `<kind>/<what it is about>`, with the same kinds as the titles: `fix/refresh-rate-on-open`.
 - **Never commit, push or publish anything unless the maintainer asks for it.** That includes tags, releases and catalogs.
 - The commits of a branch only have to be understood: one to three lines in plain language, with what changed and, if it is not obvious, why. No lists and no AI signatures, there or in the title.
 - Text and comments are in plain English. Comments say why, not what.
@@ -40,28 +41,50 @@ Before calling something done:
 
 1. `npm run typecheck`, `npm test` and `npm run validate`. They use Orca's command line, so Orca has to be installed.
 2. `npm run test:panel` builds the panel and uses it in a real browser. It needs Chromium: `node node_modules/playwright-core/cli.js install chromium`.
-3. Look at what you changed, in both themes and in a narrow sidebar. `npm run dev:panel` shows it with invented hosts (the scenes are in `dashboard/dev/main.ts`), and `dashboard/dev/shoot.ts` captures every screen.
-4. If you touched a reader, run `node tools/smoke-system.ts` on the system it reads, and on Linux or a Mac `node tools/smoke-ssh.ts` too, which reads the same computer over SSH and compares both. If you cannot, say so.
+3. Look at what you changed, in both themes and in a narrow sidebar. `npm run dev:panel` shows it at `/dev/` with invented hosts, under a bar to choose them, the theme and the width; all of it is in the address, which `dashboard/dev/address.ts` explains. `dashboard/dev/shoot.ts` captures every screen.
+4. If you touched a reader, run `node tools/smoke-system.ts` on the system it reads, and on Linux or a Mac `node tools/smoke-ssh.ts` too, which reads the same computer over SSH and compares both. If you cannot, say so. `/dev/?scene=real` shows what it reads in the panel, and starts the worker again when `src/` changes.
 5. If you touched the panel, `dashboard/dist` is built and goes in the same commit. Orca installs the repository as it is and builds nothing.
 
 ### What the CI checks
 
 `.github/workflows/ci.yml` runs on GitHub's machines, with the release of Orca that `.github/orca.sh` names:
 
-- **On each pull request**, on Linux: the manifest, the types, the unit tests, the browser tests, that `dashboard/dist` is what its source builds, `tools/smoke-system.ts`, and `tools/smoke-ssh.ts` there and in a container with BusyBox.
-- **On `main` and by hand**, also the unit tests and `tools/smoke-system.ts` on Windows and on Macs with Apple and Intel processors, and `tools/smoke-ssh.ts` on the Macs. Before a change to a reader is merged, run it by hand on its branch: `gh workflow run ci.yml --ref <branch>`.
+- **On Linux**: the manifest, the types, the unit tests, the browser tests, that `dashboard/dist` is what its source builds, `tools/smoke-system.ts`, and `tools/smoke-ssh.ts` there and in a container with BusyBox.
+- **On Windows and on Macs with Apple and Intel processors**: the unit tests and `tools/smoke-system.ts`, and on the Macs `tools/smoke-ssh.ts`.
+
+It runs on each pull request, on `main` and by hand on any branch: `gh workflow run ci.yml --ref <branch>`. Only a release and its rehearsal have the Mac with Apple silicon: GitHub does not always have one to give, and a run that does not get it ends as failed. Before a change to what is read on a Mac is merged, ask for it by hand, with `-f without=none`.
 
 It does not check the panel inside Orca, a paired host, SSH over a network or from Windows, or what a virtual machine does not have: a GPU, a battery and most sensors. Those need a real computer.
 
 ## How to publish
 
-Only when the maintainer asks:
+Only when the maintainer asks. Orca lists the newest `vX.Y.Z` tag within the hour, and a version it has listed cannot be changed, so the tag is the last thing to be made. `.github/workflows/release.yml` makes it, never a person.
 
-1. Raise `version` in `orca-plugin.json`. It is the only place that has it.
-2. Add the version to `CHANGELOG.md`, in words for the people who use it.
-3. If the panel looks different, run `npm run media` for the cover and the screenshots.
-4. Build the panel and commit it all together, `dashboard/dist` included, in a pull request like any other.
-5. Once it is in `main` and the CI has passed there on every system, tag that commit of `main` as `vX.Y.Z`. Versions come only from those tags: Orca installs the newest.
+1. Choose the version (below). `git log --format=%s <last tag>..main` has the title of every change since the last one.
+2. Raise `version` in `orca-plugin.json`. It is the only place that has it.
+3. Add the version to `CHANGELOG.md`, in words for the people who use it: the titles are only a reminder. Say so if Orca will ask to approve the update. This is also the text of the release.
+4. If the panel looks different, run `npm run media` for the cover and the screenshots.
+5. Build the panel and commit it all together, `dashboard/dist` included, in a pull request like any other.
+6. Once it is in `main`, rehearse: `gh workflow run release.yml`. It runs the CI on every system, checks the version and shows the text, and publishes nothing.
+7. Publish: `gh workflow run release.yml -f publish=true`. It checks everything again and makes the tag and the release, unless something has been merged since it started. Within the hour, look at `https://orca.dev/plugins/juanvillasanteg/fleetstats`. If it says `under-review`, somebody at Orca has to look at it first: ask for it in an issue of `stablyai/orca-community-plugins`, with what the worker runs and why.
+
+**When the job of a Mac ends up `cancelled`**, nothing is published, and `gh run view <run>` says why:
+
+- "Was not acquired by Runner": GitHub had none to give, and it never started. The maintainer decides whether to try later or to do without it, with `-f without=macos-latest` in both commands. The text of the release then says that it was not checked there.
+- "Has exceeded the maximum execution time": it started and hung. Try again. A Mac that hangs or fails is never left out.
+
+**If a version is bad, publish another one.** GitHub does not let a published tag be moved, nor its number be used again even if the release is deleted. Only the title and the text of a release can be corrected. Copies installed from Orca's directory update by themselves, but only after twelve hours, so a quick fix spares most people the bad one. Those installed from the repository wait for `orca plugin update`.
+
+### Which number to raise
+
+- **The first**, with a `!` in the title: somebody loses something or has to do something. A setting or a figure goes away, or a host with an earlier version is no longer understood, which should never be needed.
+- **The second**, with `feat:`: there is something new. Also when it needs a newer Orca (`engines.orca`), or when Orca will ask to approve it.
+- **The third**, with `fix:` or `perf:`: the same as before, but right or cheaper.
+
+While the first is 0, what would raise it raises the second.
+
+- **Orca holds an update until it is approved**, on each host, when the manifest gains a capability, a higher `execution`, a command, a shortcut, an event to listen to, a panel, a status bar item or a setting, or changes what a setting accepts or its default. Keep those together in one version.
+- **Hosts with different versions are normal**: each updates in its own time, and a paired one says only in its log that an update is waiting. A host says what its version knows, and the rest is left out.
 
 ## Security and privacy
 

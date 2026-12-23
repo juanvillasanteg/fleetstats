@@ -4,8 +4,9 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import type { Browser } from 'playwright-core'
-import { launch, show, type Theme } from './browser.ts'
+import { launch, show } from './browser.ts'
 import type { Scene } from './samples.ts'
+import type { Theme } from './themes.ts'
 
 const root = (path: string): string => fileURLToPath(new URL(`../../${path}`, import.meta.url))
 /** What of the panel is on screen. */

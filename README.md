@@ -66,7 +66,7 @@ Everything is read without administrator rights, from what the system already of
 
 This panel has been used on real computers with **Windows and WSL 2 only**, three of them, one with an NVIDIA GPU. The rest has been tried only with invented data and automatic tests: Macs, Linux on its own hardware, AMD and Intel GPUs on Linux, and fleets of more than three hosts.
 
-The code that reads a computer also runs on GitHub's virtual machines, with Linux, Windows, and Macs with Apple and Intel processors, and works on all of them. Those machines have no battery, and hardly any has a GPU or a sensor to read.
+The code that reads a computer also runs on GitHub's virtual machines, and has worked on all of them: Linux, Windows and Macs with Intel processors with every change, and Macs with Apple ones before a version is published, unless its notes say otherwise. Those machines have no battery, and hardly any has a GPU or a sensor to read.
 
 Over SSH, a real host has been read only with WSL 2, from Windows and from Linux. GitHub's Linux and Mac machines read themselves over SSH, with the same figures as without it, and so does a container with BusyBox. No Mac has been read over a network yet, nor one with a battery.
 
@@ -113,7 +113,7 @@ npm run build:panel       # builds dashboard/dist/index.html
 orca plugin dev load .    # loads this folder into Orca
 ```
 
-`npm run dev:panel` shows the panel in a browser with invented hosts, without Orca. [AGENTS.md](AGENTS.md) explains how the project is built, tested and published.
+`npm run dev:panel` shows the panel in a browser without Orca, at `http://127.0.0.1:4196/dev/`: with invented hosts, or with the real readings of the computer it runs on. [AGENTS.md](AGENTS.md) explains how the project is built, tested and published.
 
 ## Credits
 
