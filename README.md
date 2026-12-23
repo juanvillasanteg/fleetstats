@@ -85,6 +85,8 @@ A paired host with Linux or macOS can be read over SSH instead of through the pl
 
 3. Reload the plugin.
 
+**It connects only to the hosts in that file.** Pairing one with Orca is not enough, and its name there is never taken for an alias.
+
 FleetStats keeps one connection open while it reads the host, and sends it a script that the host's own `/bin/sh` runs from memory, as your SSH user. It copies nothing to the host and changes nothing on it. It does not matter which shell you use there.
 
 - **It ends with the connection**, and by itself some five minutes after a connection that was cut.

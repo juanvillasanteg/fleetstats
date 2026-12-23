@@ -68,5 +68,6 @@ Only when the maintainer asks:
 - Never change anything on a host, or close a process that FleetStats did not start. It only looks.
 - Read only what is shown. Never read a process's arguments or environment, and never keep or publish its path.
 - To run another program, add it to `src/programs.ts` with the reason, and start it with `spawn` or `execFile` from `src/start.ts`. Nothing else may import `node:child_process`, and `test/programs.test.ts` has to reach the code that runs it.
-- No network requests. SSH is only for the hosts a person has set up, with strict host keys, no prompts and no forwarding. Do not loosen those options in `src/ssh.ts`. Nothing a host answers is ever run, there or here, and every answer has a limit to its size.
+- No network requests. SSH is only for the hosts a person has chosen, with strict host keys, no prompts and no forwarding. That a host is paired is not a choice, and its name in Orca is not an SSH alias: one may be suggested, but never connected to, not even to test it, until the person has chosen it. Do not loosen those options in `src/ssh.ts`. Nothing a host answers is ever run, there or here, and every answer has a limit to its size.
+- What Orca knows is asked of its command. Never read its database or its other private files.
 - This repository is public. Names of computers, personal paths, addresses, SSH aliases and real readings never go in it. Those in tests, samples and captures are invented.

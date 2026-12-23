@@ -47,9 +47,11 @@ export function sshReaders(config: unknown, version: string | null = null, start
   return readers
 }
 
-export function loadSshReaders(version: string | null): Map<string, RemoteReader> {
+/** The hosts the person has chosen, and no other: with no such file, none. That a host is paired
+ *  with Orca is not a choice, and its name there is not an SSH alias. */
+export function loadSshReaders(version: string | null, file: string | URL = new URL('../ssh-hosts.json', import.meta.url)): Map<string, RemoteReader> {
   try {
-    return sshReaders(JSON.parse(readFileSync(new URL('../ssh-hosts.json', import.meta.url), 'utf8')), version)
+    return sshReaders(JSON.parse(readFileSync(file, 'utf8')), version)
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return new Map()
     throw error

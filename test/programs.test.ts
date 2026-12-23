@@ -26,12 +26,12 @@ import { OVER_SSH, PROGRAMS, type Program } from '../src/programs.ts'
 import { readSettings } from '../src/settings.ts'
 import { hostFor } from '../src/ssh-host.ts'
 import { greeting, linuxScript, MAC_HELPER_SCRIPT, MAC_SCRIPT } from '../src/ssh-scripts.ts'
-import { sshReaders } from '../src/ssh.ts'
+import { loadSshReaders, sshReaders, type RemoteReader } from '../src/ssh.ts'
 import { allows, isListed, spawn } from '../src/start.ts'
 import { PowerShellHost } from '../src/win-host.ts'
 import { WindowsOwners } from '../src/win-owners.ts'
 import { WindowsSystemReader } from '../src/win-system.ts'
-import { diagnosticsFor, envelope, FakeTime, fixtureText, localSample, okResult } from './helpers.ts'
+import { diagnosticsFor, envelope, errorResult, FakeTime, fixtureText, localSample, okResult } from './helpers.ts'
 
 type Start = { file: string; args: readonly string[] }
 
@@ -219,6 +219,63 @@ for (const { on, uses, helper } of OVER_SSH) {
   })
 }
 
+/** Three hours of the poller, with `paired` hosts and these to be read over SSH: every one of them
+ *  opened in a panel with its processes, offline half of the time. What it started of `ssh`. */
+async function aliasesTried(paired: Record<string, string>, ssh: Map<string, RemoteReader>): Promise<string[]> {
+  const { started } = await startedBy(async () => {
+    const time = new FakeTime(1_800_000_000_000)
+    let round = 0
+    const run = async (args: readonly string[]) => {
+      if (args[0] === 'environment') return okResult(envelope({ environments: Object.entries(paired).map(([id, name]) => ({ id, name })) }))
+      if (args[0] === 'diagnostics') return round % 2 === 0 ? okResult(diagnosticsFor({ collectedAt: time.now() })) : errorResult('unreachable', 'no answer')
+      return okResult(envelope(args[1] === 'list' ? { plugins: [] } : {}))
+    }
+    const poller = new FleetPoller({ ssh, run, now: time.now, localSample: () => localSample({ t: time.now() }), localName: () => 'this-desktop', pluginIds: ['fleetstats'] }, readSettings({}))
+    for (const ids = Object.keys(paired); round < 180; round += 1) {
+      const id = ids[round % ids.length]!
+      poller.heartbeat()
+      poller.setView({ id, intervalMs: 1_000 })
+      poller.wantProcesses(id)
+      poller.tick()
+      await poller.whenIdle()
+      time.t += 60_000
+    }
+    poller.stop()
+  })
+  return sorted(started.filter(({ file }) => file === 'ssh').map(({ args }) => args.at(-2)!))
+}
+
+describe('ssh is started only for a host the person has chosen', () => {
+  // Names that would do as an alias, and one that is the alias of another host.
+  const paired = { 'env-a': 'Build Box', 'env-b': 'build-box', 'env-c': 'chosen-box', 'env-d': 'laptop.example' }
+
+  test('not for one that is only paired, whatever it is called', async () => {
+    assert.deepEqual(await aliasesTried(paired, sshReaders({ 'env-a': 'chosen-box' })), ['chosen-box'])
+    // Chosen once, and not paired any more.
+    assert.deepEqual(await aliasesTried({ 'env-b': 'build-box' }, sshReaders({ 'env-a': 'chosen-box' })), [])
+  })
+
+  test('for none when nobody has chosen, which is how it is installed', async () => {
+    const none = loadSshReaders(null, path.join(root, 'test', 'no-such-ssh-hosts.json'))
+    assert.equal(none.size, 0)
+    assert.deepEqual(await aliasesTried(paired, none), [])
+    assert.ok(read('.gitignore').split('\n').includes('ssh-hosts.json'), 'what is published has no hosts of anybody')
+  })
+
+  test('and choosing one does not connect to it: only reading it does', async () => {
+    const { started } = await startedBy(async () => void sshReaders({ 'env-a': 'chosen-box' }))
+    assert.deepEqual(started, [])
+  })
+
+  test('its file is the one place they come from', () => {
+    const asks = (word: RegExp) => files().filter((file) => word.test(read(file)))
+    assert.deepEqual(asks(/(?<!function )\bsshReaders\(/), ['src/ssh.ts'])
+    assert.deepEqual(asks(/(?<!function )\bloadSshReaders\(/), ['src/worker.ts'])
+    // What it reads that comes with it, or is put beside it by hand. The rest is the system's.
+    assert.deepEqual(sorted(files().flatMap((file) => all(read(file), /new URL\('([^']+)', import\.meta\.url\)/g))), ['../orca-plugin.json', '../ssh-hosts.json'])
+  })
+})
+
 describe('a program that is not on the list', () => {
   test('is another file, another argument, one more or one less', () => {
     assert.equal(isListed(PS_PATH, PS_ARGS), true)
@@ -353,6 +410,8 @@ function problemsIn(name: string, text: string): string[] {
     if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && [...NETWORK, ...DOORS].includes(node.text)) note(node, `uses ${node.text}`)
     if (ts.isStringLiteralLike(node)) {
       if (/(^|\/)s?bin\/[^/\s]+$|^[^\s]+\.(exe|cmd|bat|com|ps1|sh)$/i.test(node.text) && !NAMES.includes(nameOf(node.text))) note(node, `names the program ${node.text}`)
+      // Orca's own, among them: what it knows is asked of its command.
+      if (/\.(db|sqlite\d?|ldb)$/i.test(node.text)) note(node, `names the database ${node.text}`)
       if (/\b(https?|wss?):\/\//.test(node.text) && !HARMLESS.test(node.text)) note(node, `has the address ${node.text}`)
     }
     ts.forEachChild(node, visit)
@@ -366,12 +425,13 @@ const HARMLESS = /^https?:\/\/(www\.w3\.org|svelte\.dev\/e)\//
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const read = (file: string): string => readFileSync(path.join(root, file), 'utf8')
+/** Every file of the worker. */
+const files = (): string[] => readdirSync(path.join(root, 'src'), { recursive: true, encoding: 'utf8' }).filter((file) => file.endsWith('.ts')).map((file) => `src/${file.replaceAll('\\', '/')}`)
 
 describe('nothing else starts a program or makes a network request', () => {
   test('the worker', () => {
-    const files = readdirSync(path.join(root, 'src'), { recursive: true, encoding: 'utf8' }).filter((file) => file.endsWith('.ts')).map((file) => `src/${file.replaceAll('\\', '/')}`)
-    assert.ok(files.includes('src/worker.ts') && files.includes('src/locales/en.ts'))
-    assert.deepEqual(files.flatMap((file) => problemsIn(file, read(file))), [])
+    assert.ok(files().includes('src/worker.ts') && files().includes('src/locales/en.ts'))
+    assert.deepEqual(files().flatMap((file) => problemsIn(file, read(file))), [])
   })
 
   test('the panel as it is built, its styles and its page included', () => {
@@ -399,7 +459,9 @@ describe('nothing else starts a program or makes a network request', () => {
       ["this.run('lsusb', [])", /runs lsusb/],
       ["const LSOF = '/usr/sbin/lsof'", /names the program \/usr\/sbin\/lsof/],
       ["path.win32.join(root, 'whoami.exe')", /names the program whoami\.exe/],
-      ["image.src = 'https://example.invalid/x.png'", /has the address/]
+      ["image.src = 'https://example.invalid/x.png'", /has the address/],
+      ["import { DatabaseSync } from 'node:sqlite'", /imports 'node:sqlite'/],
+      ["path.join(data, 'orca.db')", /names the database orca\.db/]
     ]
     for (const [code, says] of bad) assert.match(problemsIn('src/example.ts', code).join(), says, code)
     const good = ["import type { ChildProcess } from 'node:child_process'", "import { readFile } from 'node:fs/promises'", "/^fetch$/.exec(text)", '// fetch https://example.invalid', "this.run(PS_PATH, PS_ARGS)"]
