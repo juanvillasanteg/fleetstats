@@ -2,8 +2,10 @@
 // it; a host that gets stuck, is not one of those that can be read, or says what it should not; and
 // what comes of a host's answers. The hosts are invented (fake-hosts.ts). src/ssh-scripts.ts is
 // tested in ssh-scripts.test.ts.
-import childProcess from 'node:child_process'
+import { spawn } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
+import path from 'node:path'
 import { assert, describe, test } from 'orca/testing'
 import { decodeBeacon } from '../src/beacon.ts'
 import { decodeProcessLine } from '../src/process-line.ts'
@@ -12,7 +14,7 @@ import { FleetPoller } from '../src/poller.ts'
 import { readSettings } from '../src/settings.ts'
 import { PATIENCE, SshConnection, sshReaders, type RemoteReader } from '../src/ssh.ts'
 import { STAY_SECONDS } from '../src/ssh-scripts.ts'
-import { envelope, FakeTime, localSample, okResult } from './helpers.ts'
+import { alive, envelope, FakeTime, gone, localSample, okResult } from './helpers.ts'
 import { startedBy } from './started.ts'
 import { sleep } from '../tools/smoke.ts'
 import { FakeSsh, inStoppedTime, LINUX, linuxHost, MAC, macHost, reading, WSL } from './fake-hosts.ts'
@@ -150,6 +152,29 @@ describe('a Linux host', () => {
     reader.close()
   }))
 
+  test('is asked what a process runs once, and every five minutes only whose each one is', () => inStoppedTime(async (pass) => {
+    const clock = { up: 1_000 }
+    let more = ''
+    // One has become somebody else's since.
+    const host = linuxHost(clock, { owners: '1 0\n77 0\n88 1000' })
+    const { reader } = reading((question) => `${question === 'processes' ? more : ''}${host.answers(question)}`)
+    const list = async (seconds: number) => {
+      for (let left = seconds; left > 0; left -= 30) {
+        await pass(30_000, 30_000)
+        clock.up += 30
+        await reader.read(false)
+      }
+      return decoded(await reader.read(true)).list!.rows.map(({ pid, name, user }) => [pid, name, user])
+    }
+    const first = await list(30)
+    assert.deepEqual(first, [[1, 'systemd', 'root'], [77, 'firefox', 'example'], [88, '(sd-pam)', 'example']])
+    more = '90 (new) S 1 0 0 9001 1000 1\n'
+    assert.deepEqual((await list(330)).slice(0, 3), [[90, 'new', 'example'], [1, 'systemd', 'root'], [77, 'firefox', 'root']])
+    assert.deepEqual((await list(60)).slice(0, 3), [[90, 'new', 'example'], [1, 'systemd', 'root'], [77, 'firefox', 'root']])
+    assert.deepEqual(host.asked.filter((question) => /^(who|owners)/.test(question)), ['who 1 77 88', 'who 90', 'owners 1 77 88'])
+    reader.close()
+  }))
+
   test('keeps what it knows when the connection is another', async () => {
     const clock = { up: 1_000 }
     const { reader, opened } = reading(linuxHost(clock).answers)
@@ -222,24 +247,25 @@ describe('a host that does not go well', () => {
   })
 
   test('what a reading cannot do without is asked for as long as it takes', async () => {
-    // Twice in a row it does not answer, as a computer that wakes and sleeps again.
-    let times = 0
+    const silentTwice = (host: { answers: (question: string) => string | null }, what: string) => {
+      let times = 0
+      return (question: string) => (question.includes(what) && ++times <= 2 ? null : host.answers(question))
+    }
+    for (const [about, host, needed, model] of [[LINUX, linuxHost({ up: 1_000 }), 'now', 'Example CPU'], [MAC, macHost(), 'brand_string', 'Apple M2']] as const) {
+      const { reader } = reading(silentTwice(host, needed), about, { stuckMs: 100 })
+      await reader.read(false).catch(() => undefined)
+      assert.equal(decoded(await reader.read(false)).beacon.cpuModel, model)
+      reader.close()
+    }
+
     const clock = { up: 1_000 }
-    const linux = linuxHost(clock)
-    const box = reading((question) => (question === 'once' && ++times <= 2 ? null : linux.answers(question)), LINUX, { stuckMs: 100 })
-    await box.reader.read(false).catch(() => undefined)
+    const { reader } = reading(silentTwice(linuxHost(clock), 'once'), LINUX, { stuckMs: 100 })
+    await reader.read(false).catch(() => undefined)
     clock.up += 5
-    const { beacon, list } = decoded(await box.reader.read(true))
-    box.reader.close()
+    const { beacon, list } = decoded(await reader.read(true))
+    reader.close()
     assert.equal(beacon.cpuModel, 'Example CPU')
     assert.equal(list!.rows[0]!.mem, 100 * 16_384, 'its pages are of 16 KB, and never taken for others')
-
-    times = 0
-    const mac = macHost()
-    const { reader } = reading((question) => (question.includes('brand_string') && ++times <= 2 ? null : mac.answers(question)), MAC, { stuckMs: 100 })
-    await reader.read(false).catch(() => undefined)
-    assert.equal(decoded(await reader.read(false)).beacon.cpuModel, 'Apple M2')
-    reader.close()
   })
 
   for (const [what, answer] of [
@@ -348,6 +374,107 @@ describe('a host that does not go well', () => {
     const read = well.asked.filter((question) => question === 'now').length
     assert.ok(read >= 4, `read ${read} times`)
   })
+})
+
+describe('of each host there is one ssh at most, and none once it is closed', () => {
+  /** What there is of `ssh` at each moment. What one does is `act`'s to say, with its number. */
+  function counted(act: (ssh: FakeSsh, nth: number) => void) {
+    const all: FakeSsh[] = []
+    const reader = sshReaders({ 'env-a': 'build-box' }, null, () => {
+      const ssh = new FakeSsh()
+      all.push(ssh)
+      act(ssh, all.length)
+      return ssh.child
+    }).get('env-a')!
+    return { reader, all, running: () => all.filter((ssh) => !ssh.killed).length }
+  }
+
+  test('also of one that answers little by little and never ends, and then does not greet', () => inStoppedTime(async (pass) => {
+    const { reader, all, running } = counted((ssh, nth) => {
+      if (nth % 2 === 0) return
+      ssh.talk(1_000)
+      ssh.host(LINUX, () => undefined)
+    })
+    for (let i = 0; i < 5; i += 1) {
+      await Promise.all([assert.rejects(reader.read()), pass(PATIENCE.readMs + 500, 500)])
+      // Nobody is waiting for anything of it until the next.
+      assert.equal(running(), 0, `${running()} of ${all.length} are running`)
+      await pass(4_000, 500)
+    }
+    reader.close()
+    await pass(60_000, 10_000)
+    assert.equal(running(), 0)
+  }))
+
+  // A host on the way to another (ProxyJump) is an `ssh` that the first one starts, and it waits for
+  // as long as that host says nothing.
+  if (process.platform !== 'win32') test('nor one that the first has started itself', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'fleetstats-ssh-'))
+    writeFileSync(path.join(root, 'ssh'), `#!/bin/sh\nsleep 600 &\necho $$ $! > '${root}/pids'\nwait\n`, { mode: 0o755 })
+    const { PATH } = process.env
+    process.env.PATH = `${root}:${PATH}`
+    const pids = (): number[] => (existsSync(path.join(root, 'pids')) ? readFileSync(path.join(root, 'pids'), 'utf8').trim().split(' ').map(Number) : [])
+    try {
+      const reader = sshReaders({ 'env-a': 'build-box' }).get('env-a')!
+      const reading = assert.rejects(reader.read(), /stopped/)
+      while (pids().length < 2) await sleep(10)
+      assert.deepEqual(pids().map(alive), [true, true])
+      reader.close()
+      await reading
+      for (const pid of pids()) assert.ok(await gone(pid))
+    } finally {
+      process.env.PATH = PATH
+      for (const pid of pids().filter(alive)) process.kill(pid, 'SIGKILL')
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test('whatever a host does, and whenever', () => inStoppedTime(async (pass) => {
+    const tooMuch = 'x'.repeat(1_100_000)
+    for (let seed = 1; seed <= 150; seed += 1) {
+      // The same each time, so that what fails can be seen again.
+      let state = seed
+      const chance = (most: number): number => (state = (state * 48_271) % 2_147_483_647) % most
+      const host = linuxHost({ up: 1_000 })
+      const { reader, all, running } = counted((ssh) => {
+        const manner = chance(8)
+        if (chance(3) === 0) setTimeout(() => ssh.emit('close', chance(2) * 255), chance(20_000))
+        if (manner === 0) return
+        const greeted = (): void => ssh.host(manner === 1 ? 'FreeBSD box 15.0 amd64' : manner === 2 ? MAC : LINUX, (question, mark) => {
+          const how = chance(manner === 3 ? 2 : 12)
+          const answer = (text = host.answers(question) ?? ''): void => void ssh.say(`${text}\n${mark} 0\n`)
+          if (how === 0) return
+          if (how === 1) ssh.talk(1 + chance(3_000))
+          else if (how === 2) setTimeout(answer, chance(15_000))
+          else if (how === 3) answer(tooMuch)
+          else answer()
+        })
+        if (manner === 4) setTimeout(greeted, chance(15_000))
+        else greeted()
+      })
+      let most = 0
+      const look = async (ms: number): Promise<void> => {
+        for (let left = ms; left > 0; left -= 500) {
+          await pass(500, 500)
+          most = Math.max(most, running())
+        }
+      }
+      for (let i = 0; i < 6; i += 1) {
+        const reading = reader.read(chance(2) === 0, chance(2) === 0).catch(() => undefined)
+        // Now and then it is closed in the middle of a reading.
+        if (chance(5) === 0) {
+          await look(500 + chance(12_000))
+          reader.close()
+        }
+        await Promise.all([reading, look(PATIENCE.readMs + 500)])
+        await look(500 + chance(8_000))
+      }
+      reader.close()
+      const opened = all.length
+      await pass(60_000, 10_000)
+      assert.deepEqual([most <= 1, running(), all.length - opened], [true, 0, 0], `seed ${seed}: up to ${most} at once, ${running()} at the end, ${all.length - opened} after it was closed`)
+    }
+  }))
 })
 
 describe('a Mac', () => {
@@ -459,12 +586,14 @@ test('ssh never asks, never trusts a key it does not know nor learns one, shares
   // window and without a terminal to ask in.
   assert.equal(started[0]!.env?.SSH_ASKPASS_REQUIRE, 'never')
   assert.equal(started[0]!.detached, process.platform !== 'win32')
+  // What it says of its errors nobody reads, and a host can fill it.
+  assert.deepEqual(started[0]!.stdio, ['pipe', 'pipe', 'ignore'])
   for (const alias of ['-oProxyCommand=x', 'a b', '', 'x;y']) assert.throws(() => sshReaders({ 'env-a': alias }))
 })
 
 if (process.platform !== 'win32') {
   test('this computer, through its own shell, as if it were a host', async () => {
-    const reader = sshReaders({ 'env-a': 'here' }, null, (args) => childProcess.spawn('/bin/sh', ['-c', args.at(-1)!], { stdio: 'pipe' })).get('env-a')!
+    const reader = sshReaders({ 'env-a': 'here' }, null, (args) => spawn('/bin/sh', ['-c', args.at(-1)!], { stdio: ['pipe', 'pipe', 'ignore'] })).get('env-a')!
     try {
       await reader.read(false)
       await sleep(1_000)

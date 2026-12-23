@@ -6,11 +6,11 @@
 //   macOS    <resources>/bin/orca       (a bash wrapper)
 //   Linux    <resources>/bin/orca-ide   (Linux avoids `orca`, which GNOME's screen reader owns)
 //   Windows  <resources>\bin\orca.exe   (orca.cmd needs a shell, so it is never used here)
-import type { ChildProcess, SpawnOptions } from 'node:child_process'
+import type { ChildProcess } from 'node:child_process'
 import { accessSync, constants, statSync } from 'node:fs'
 import path from 'node:path'
 import { t } from './i18n.ts'
-import { spawn } from './start.ts'
+import { killTree, spawn, type Spawner } from './start.ts'
 
 export type CliCandidate = { path: string; source: string }
 
@@ -237,60 +237,6 @@ export type CommandRunner = (args: readonly string[], options?: { timeoutMs?: nu
 export const DEFAULT_TIMEOUT_MS = 15_000
 /** A full 200-line log ring at 8 KiB a line is about 1.6 MiB of JSON. */
 export const DEFAULT_MAX_OUTPUT_BYTES = 8 * 1024 * 1024
-
-export type Spawner = (file: string, args: readonly string[], options: SpawnOptions) => ChildProcess
-
-/**
- * Ends a child and everything it started. A launcher may start the real CLI as its own child and
- * wait for it (Windows' `orca.exe` does), so killing the launcher alone leaves the CLI running,
- * still holding the output pipes. POSIX: the child leads its own process group (see `detached`
- * below), so the whole group is killed. Windows: `taskkill /T /F` ends the tree, run from the
- * system folder by its full path so nothing on PATH can stand in for it.
- */
-export function killTree(
-  child: Pick<ChildProcess, 'pid' | 'kill'>,
-  platform: string = process.platform,
-  deps: { spawn?: Spawner; kill?: (pid: number, signal: NodeJS.Signals) => void; systemRoot?: string | null } = {}
-): void {
-  const pid = child.pid
-  if (pid === undefined) return
-  if (platform === 'win32') {
-    // taskkill walks the tree from the launcher, so the launcher must still be there: kill it
-    // directly only if taskkill cannot run or fails.
-    const fallback = (): void => {
-      try {
-        child.kill()
-      } catch {
-        // already gone
-      }
-    }
-    const root = deps.systemRoot ?? process.env.SystemRoot ?? process.env.windir ?? 'C:\\Windows'
-    const taskkill = path.win32.join(root, 'System32', 'taskkill.exe')
-    try {
-      const killer = (deps.spawn ?? spawn)(taskkill, ['/PID', String(pid), '/T', '/F'], {
-        stdio: 'ignore',
-        windowsHide: true,
-        shell: false
-      })
-      killer.on('error', fallback)
-      killer.on('exit', (code) => {
-        if (code !== 0) fallback()
-      })
-    } catch {
-      fallback()
-    }
-    return
-  }
-  try {
-    ;(deps.kill ?? process.kill)(-pid, 'SIGKILL')
-  } catch {
-    try {
-      child.kill('SIGKILL')
-    } catch {
-      // already gone
-    }
-  }
-}
 
 /** Runs `file args...` without a shell. A call that times out, overflows the output cap or is
  *  stopped has its whole process tree killed and settles at once, without waiting for the

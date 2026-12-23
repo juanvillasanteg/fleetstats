@@ -1,5 +1,6 @@
 // Shared test doubles: a fake clock with timers, a scriptable fake Orca CLI and sample builders.
 // Every value here is invented.
+import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { encodeBeacon } from '../src/beacon.ts'
 import type { CommandResult, CommandRunner } from '../src/cli.ts'
@@ -183,6 +184,23 @@ export const isEnvList = (args: string[]) => args[0] === 'environment'
 /** Lets queued promise callbacks run. */
 export async function flush(times = 5): Promise<void> {
   for (let i = 0; i < times; i += 1) await new Promise((resolve) => setImmediate(resolve))
+}
+
+/** Whether a process is running. One that has ended and nobody has asked about (Z) is not: some
+ *  containers leave them so. */
+export function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+  } catch {
+    return false
+  }
+  return process.platform === 'win32' || /^[^Z]/.test(spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim())
+}
+
+/** Whether a process ends, for as long as a busy computer can need. */
+export async function gone(pid: number): Promise<boolean> {
+  for (let i = 0; i < 400 && alive(pid); i += 1) await new Promise((resolve) => setTimeout(resolve, 25))
+  return !alive(pid)
 }
 
 export function localSample(overrides: Partial<LocalSample> = {}): LocalSample {

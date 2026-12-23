@@ -24,7 +24,9 @@
 // so it also ends by itself STAY_SECONDS after it was last told to `stay`.
 //
 // Cost: a question and most files are read by the shell itself, which starts nothing. On Linux a
-// reading starts one `grep`, and a list of processes a `grep` and an `awk`. On a Mac a reading
+// reading starts one `grep`, and a list of processes a `grep` and an `awk`, and an `ls` and an `awk`
+// more when there are new ones. BusyBox, whose `ls` cannot write every name in one line, starts a
+// `readlink` for each of those besides: all of them the first time. On a Mac a reading
 // starts `vm_stat`, `sysctl` and `netstat`, as it does on this computer when it is one.
 //
 // It has to run in dash, bash (3.2 too), zsh, BusyBox and ksh, so it has only what they all do.
@@ -230,6 +232,7 @@ awake() { show "$1/power/runtime_status"; case $v in suspend*) false ;; esac; }
           set -f; IFS=$n; set -- \${v##*/}; IFS=' '; printf '%s/%s\\n' "$p" "$*"; unset IFS; set +f
         done
         ;;
+      'owners '*) ls -ldn \${q#owners } | awk '/^d/ { print $NF, $3 }' ;;
       # An ARM processor does not say its name there.
       once) grep -m 1 '^model name' /proc/cpuinfo /dev/null || lscpu | awk '/^Model name/ { print "/proc/cpuinfo:" $0; exit }'; grep -m 1 '^KernelPageSize' /proc/self/smaps /dev/null ;;
       users) awk -F : '{ print $1 "::" $3 ":" }' /etc/passwd ;;

@@ -1,18 +1,16 @@
 // Hosts over SSH that are not there: an `ssh` that is not one, and what a Linux host and a Mac would
 // answer through it. Every name and figure is invented.
-import type childProcess from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { performance } from 'node:perf_hooks'
 import { PassThrough } from 'node:stream'
 import { mock } from 'node:test'
-import { sshReaders, type StartSsh } from '../src/ssh.ts'
+import { sshReaders, type SshProcess, type StartSsh } from '../src/ssh.ts'
 import { fixtureText } from './helpers.ts'
 
 /** What it is sent, and a way to say what the host would. */
 export class FakeSsh extends EventEmitter {
   readonly stdin = new PassThrough()
   readonly stdout = new PassThrough()
-  readonly stderr = new PassThrough()
   killed = false
 
   kill(): boolean {
@@ -20,8 +18,8 @@ export class FakeSsh extends EventEmitter {
     return true
   }
 
-  get child(): childProcess.ChildProcessWithoutNullStreams {
-    return this as unknown as childProcess.ChildProcessWithoutNullStreams
+  get child(): SshProcess {
+    return this as unknown as SshProcess
   }
 
   /** Lets what was written arrive. */
@@ -34,20 +32,42 @@ export class FakeSsh extends EventEmitter {
   greet(mark: string, about = LINUX): Promise<void> {
     return this.say(`\n${mark} hello ${about}\n\n${mark} 0\n`)
   }
+
+  /** Does what a host would: says that it is `about`, takes the script, and hands on each question. */
+  host(about: string, asked: (question: string, mark: string) => void): void {
+    let mark = ''
+    let script = false
+    let held = ''
+    this.stdin.on('data', (chunk) => {
+      const lines = (held + String(chunk)).split('\n')
+      held = lines.pop()!
+      for (const line of lines) {
+        if (!mark) {
+          mark = /^N=(\w+)/.exec(line)![1]!
+          setImmediate(() => void this.greet(mark, about))
+        } else if (!script) script = line === mark
+        else asked(line, mark)
+      }
+    })
+  }
+
+  /** Says a little every so many ms, for as long as it is there. */
+  talk(every: number): void {
+    const talking = setInterval(() => (this.killed ? clearInterval(talking) : this.stdout.write('more ')), every)
+  }
 }
 
 /** Runs `use` with the time of this computer stopped: it goes on only with `pass`, and what takes
  *  seconds takes none. One at a time: it replaces what the whole process shares. */
-export async function inStoppedTime(use: (pass: (ms: number) => Promise<void>) => Promise<void>): Promise<void> {
-  const STEP_MS = 50
+export async function inStoppedTime(use: (pass: (ms: number, step?: number) => Promise<void>) => Promise<void>): Promise<void> {
   let now = performance.now()
   const clock = mock.method(performance, 'now', () => now)
-  mock.timers.enable({ apis: ['setTimeout'] })
+  mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
   try {
-    await use(async (ms) => {
-      for (let left = ms; left > 0; left -= STEP_MS) {
-        now += STEP_MS
-        mock.timers.tick(STEP_MS)
+    await use(async (ms, step = 50) => {
+      for (let left = ms; left > 0; left -= step) {
+        now += step
+        mock.timers.tick(step)
         // What that has set going, as far as it goes without more time.
         for (let i = 0; i < 10; i += 1) await new Promise((resolve) => setImmediate(resolve))
       }
@@ -75,33 +95,18 @@ export function reading(answers: Answers, about = LINUX, options: Options = {}) 
   const start: StartSsh = () => {
     const ssh = new FakeSsh()
     opened.push(ssh)
-    let mark = ''
-    let script = false
     let stuck = false
-    let held = ''
     let turn = Promise.resolve()
-    ssh.stdin.on('data', (chunk) => {
-      held += String(chunk)
-      const lines = held.split('\n')
-      held = lines.pop()!
-      for (const line of lines) {
-        if (!mark) {
-          mark = /^N=(\w+)/.exec(line)![1]!
-          setImmediate(() => void ssh.greet(mark, about))
-        } else if (!script) script = line === mark
-        else if (!stuck) {
-          const text = answers(line)
-          if (text === null) stuck = true
-          else {
-            // One after the other, as they were asked.
-            turn = turn.then(async () => {
-              const said = await text
-              const framed = said.startsWith('\u0001') ? said.slice(1).split('\n').map((one) => `\u0001${mark} ${one}\u0002`).join('') : said
-              setImmediate(() => ssh.stdout.write(`${framed}\n${mark} 0\n`, 'latin1'))
-            })
-          }
-        }
-      }
+    ssh.host(about, (question, mark) => {
+      if (stuck) return
+      const text = answers(question)
+      if (text === null) stuck = true
+      // One after the other, as they were asked.
+      else turn = turn.then(async () => {
+        const said = await text
+        const framed = said.startsWith('\u0001') ? said.slice(1).split('\n').map((one) => `\u0001${mark} ${one}\u0002`).join('') : said
+        setImmediate(() => ssh.stdout.write(`${framed}\n${mark} 0\n`, 'latin1'))
+      })
     })
     return ssh.child
   }
@@ -152,7 +157,7 @@ export function linuxHost(clock: { up: number; boot?: string }, over: Record<str
     if (word === 'temp') return '=/sys/class/hwmon/hwmon0/name\tcoretemp\n=/sys/class/hwmon/hwmon0/temp1_label\tPackage id 0\n=/sys/class/hwmon/hwmon0/temp1_input\t51000'
     if (word === 'battery') return '=/sys/class/power_supply\t\n=/sys/class/power_supply/BAT0/type\tBattery\n=/sys/class/power_supply/BAT0/status\tDischarging\n=/sys/class/power_supply/BAT0/capacity\t80'
     if (word === 'processes') return `1 (systemd) S 0 10 10 5 1000 100\n77 (Web Content) R 1 ${clock.up * 50} 0 9000 1000 300\n88 ((sd-pam)) S 1 0 0 9001 1000 1\n=/proc/uptime\t${clock.up}.00 1.00`
-    if (word === 'who') return rest.flatMap((pid) => [`${pid} ${pid === '1' ? 0 : 1000}`, ...(pid === '77' ? [`${pid}/firefox (deleted)`] : [])]).join('\n')
+    if (word === 'who' || word === 'owners') return rest.flatMap((pid) => [`${pid} ${pid === '1' ? 0 : 1000}`, ...(word === 'who' && pid === '77' ? [`${pid}/firefox (deleted)`] : [])]).join('\n')
     if (question === 'helper temp') return '\u0001cpu 61 energy 100000 5000\r'
     return ''
   }, over)

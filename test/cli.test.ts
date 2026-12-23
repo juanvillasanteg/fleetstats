@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { assert, describe, test } from 'orca/testing'
 import { cliCandidates, cliProcessEnv, createProcessRunner, orcaDataDirFromPluginFile, resolveCli } from '../src/cli.ts'
+import { gone } from './helpers.ts'
 
 // Invented install locations; nothing here is read from this machine.
 describe('cliCandidates', () => {
@@ -246,18 +247,6 @@ describe('createProcessRunner (spawns the Node running these tests)', () => {
     "process.stdout.write('grandchild ' + c.pid + '\\n')",
     'c.on("exit", (code) => process.exit(code ?? 1))'
   ].join('\n')
-  const alive = (pid: number): boolean => {
-    try {
-      process.kill(pid, 0)
-      return true
-    } catch {
-      return false
-    }
-  }
-  const gone = async (pid: number): Promise<boolean> => {
-    for (let i = 0; i < 40 && alive(pid); i += 1) await new Promise((resolve) => setTimeout(resolve, 25))
-    return !alive(pid)
-  }
 
   test('a timeout kills the whole tree and settles at once, not when the grandchild lets go', async () => {
     const { run } = runnerOf()

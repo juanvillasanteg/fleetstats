@@ -6,16 +6,17 @@
 // What the host runs is in src/ssh-scripts.ts, and what is done with its answers in
 // src/ssh-host.ts. Nothing a host says is run, here or there: it is text, with a limit to its
 // size, that the readers take figures from.
-import type { ChildProcessWithoutNullStreams } from 'node:child_process'
+import type { ChildProcessByStdio } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import type { Readable, Writable } from 'node:stream'
 import { BEACON_INTERVAL_MS, encodeBeacon } from './beacon.ts'
 import { isEnvironmentId } from './bounds.ts'
 import { withDeadline } from './mac-system.ts'
 import { encodeProcessLine } from './process-line.ts'
 import { hostFor, type Answer, type AskOptions, type Host, type HostLink } from './ssh-host.ts'
 import { FIRST_COMMAND, greeting } from './ssh-scripts.ts'
-import { spawn } from './start.ts'
+import { killTree, spawn } from './start.ts'
 
 export interface RemoteReader {
   /** One reading: its beacon, and before it the machine's process list unless `processes` is
@@ -24,8 +25,10 @@ export interface RemoteReader {
   close(): void
 }
 
+/** An `ssh`. What it says of its errors is not listened to: a host could fill it. */
+export type SshProcess = ChildProcessByStdio<Writable, Readable, null>
 /** Starts `ssh` (a test seam). */
-export type StartSsh = (args: readonly string[]) => ChildProcessWithoutNullStreams
+export type StartSsh = (args: readonly string[]) => SshProcess
 
 const startSsh: StartSsh = (args) => {
   const env = { ...process.env }
@@ -36,7 +39,15 @@ const startSsh: StartSsh = (args) => {
   // would ask for a password: in a window, or in the terminal Orca was started from, which it does
   // not have when it is `detached`. On Windows that would open a console instead.
   env.SSH_ASKPASS_REQUIRE = 'never'
-  return spawn('ssh', args, { env, windowsHide: true, detached: process.platform !== 'win32', stdio: 'pipe' })
+  const child = spawn('ssh', args, { env, windowsHide: true, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'ignore'] })
+  // That other one would wait for as long as its host says nothing, so they end together. One that has
+  // ended by itself has ended the other, and its number may already be somebody else's.
+  const alone = { pid: child.pid, kill: child.kill.bind(child) }
+  child.kill = () => {
+    if (child.exitCode === null && child.signalCode === null) killTree(alone, process.platform, { signal: 'SIGTERM' })
+    return true
+  }
+  return child
 }
 
 export function sshReaders(config: unknown, version: string | null = null, start = startSsh, patience: Partial<Patience> = {}): Map<string, RemoteReader> {
@@ -139,7 +150,7 @@ export class SshConnection {
   private readonly closingMax = this.mark.length + 6
   /** Why it ended, once it has. */
   private ended: Error | null = null
-  private readonly child: ChildProcessWithoutNullStreams
+  private readonly child: SshProcess
   private readonly onFrame: (text: string) => void
   private readonly onEnd: (why: Error) => void
   private readonly stuckMs: number
@@ -155,13 +166,12 @@ export class SshConnection {
   private cut = ''
   private unasked = 0
 
-  constructor(child: ChildProcessWithoutNullStreams, onFrame: (text: string) => void, onEnd: (why: Error) => void, stuckMs = PATIENCE.stuckMs) {
+  constructor(child: SshProcess, onFrame: (text: string) => void, onEnd: (why: Error) => void, stuckMs = PATIENCE.stuckMs) {
     this.onFrame = onFrame
     this.onEnd = onEnd
     this.stuckMs = stuckMs
     this.child = child
     for (const part of [child, child.stdin, child.stdout]) part.on('error', (error: Error) => this.end(error))
-    child.stderr.resume()
     // 255 is ssh's own: it did not get as far as the host's shell.
     child.on('close', (code) => this.end(new Error(this.questions[0]?.text === HELLO && code !== 255 ? `the host could not run /bin/sh (${code}): only Linux and Macs can be read over SSH` : `ssh ended (${code})`)))
     child.stdout.setEncoding('latin1')
@@ -314,10 +324,12 @@ class SshReader implements RemoteReader, HostLink {
     if (this.reading) throw new Error('SSH reading already in progress')
     this.reading = true
     clearTimeout(this.idle)
+    let over = false
     try {
       const reading = this.readNow(processes, watched).catch((error) => {
-        // This reading was waiting behind something else that had no answer: once more.
-        if (this.lastEnd instanceof Unanswered) return this.readNow(processes, watched)
+        // This reading was waiting behind something else that had no answer: once more, unless
+        // nobody is waiting for it any longer.
+        if (!over && this.lastEnd instanceof Unanswered) return this.readNow(processes, watched)
         // Why the connection ended says more than what was missed for it.
         throw this.lastEnd ?? error
       })
@@ -328,6 +340,7 @@ class SshReader implements RemoteReader, HostLink {
       this.disconnect(error instanceof Error ? error : new Error(String(error)))
       throw error
     } finally {
+      over = true
       this.reading = false
       this.idle = setTimeout(() => this.close(), this.patience.idleMs)
       this.idle.unref?.()

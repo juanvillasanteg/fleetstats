@@ -115,7 +115,7 @@ export const PROGRAMS: readonly Program[] = [
     on: 'Windows',
     files: ['%SystemRoot%\\System32\\taskkill.exe'],
     asks: [['/PID', '<process id>', '/T', '/F']],
-    why: "Ends Orca's command when it takes too long to answer: the one FleetStats itself started and what that one started, never another process."
+    why: "Ends Orca's command when it takes too long to answer, and a connection of `ssh`: the one FleetStats itself started and what that one started, never another process."
   },
 
   // --- Linux ---------------------------------------------------------------------------------

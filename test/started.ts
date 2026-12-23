@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events'
 import { syncBuiltinESMExports } from 'node:module'
 import { PassThrough } from 'node:stream'
 
-export type Start = { file: string; args: readonly string[]; env?: NodeJS.ProcessEnv; detached?: boolean }
+export type Start = { file: string; args: readonly string[]; env?: NodeJS.ProcessEnv; detached?: boolean; stdio?: childProcess.StdioOptions }
 
 /** A program that says nothing and ends at once. */
 function silent(): childProcess.ChildProcess {
@@ -25,7 +25,7 @@ export async function startedBy(use: () => Promise<unknown>): Promise<{ started:
   const real = { spawn: childProcess.spawn, execFile: childProcess.execFile, error: console.error }
   Object.assign(childProcess, {
     spawn: (file: string, args: readonly string[], options?: childProcess.SpawnOptions) => {
-      started.push({ file, args, env: options?.env, detached: options?.detached })
+      started.push({ file, args, env: options?.env, detached: options?.detached, stdio: options?.stdio })
       return silent()
     },
     execFile: (file: string, args: readonly string[], _options: unknown, done: (error: Error | null, stdout: string) => void) => {

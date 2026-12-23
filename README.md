@@ -90,7 +90,7 @@ A paired host with Linux or macOS can be read over SSH instead of through the pl
 FleetStats keeps one connection open while it reads the host, and sends it a script that the host's own `/bin/sh` runs from memory, as your SSH user. It copies nothing to the host and changes nothing on it. It does not matter which shell you use there.
 
 - **It ends with the connection**, and by itself some five minutes after a connection that was cut.
-- **It costs little.** On a desktop with 450 processes, a reading takes 2 to 4 ms of one core, and up to 15 with the list of processes, which is read only while you look at it and every 30 seconds otherwise. It takes about 9 MB of memory; a Mac, some 30 MB more.
+- **It costs little.** On a desktop with 450 processes, a reading takes 2 to 4 ms of one core, and up to 15 with the list of processes, which is read only while you look at it and every 30 seconds otherwise. The first list costs more, because it asks for the name of every program: some 20 ms, and with BusyBox, as in Alpine, about 0.7 ms for each process, which is a fifth of a second with 300. After that only the new ones are asked for. It takes about 9 MB of memory; a Mac, some 30 MB more.
 - **Windows hosts cannot be read this way.** They are read through the plugin.
 
 [src/programs.ts](src/programs.ts) lists what the script runs on the host, and [src/ssh-scripts.ts](src/ssh-scripts.ts) is the script. If you copied the collector of an earlier version to a host, you can delete `~/.local/share/fleetstats` there.

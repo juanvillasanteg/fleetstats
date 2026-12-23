@@ -1,9 +1,11 @@
-// The only file that starts a program: one in src/programs.ts, asked what it says there. Anything
-// else is refused before it starts, as a program that is not on this computer would be. Never
-// through a shell, which would read the arguments its own way.
+// The only file that starts a program, and ends one with whatever it has started. Only one in
+// src/programs.ts, asked what it says there: anything else is refused before it starts, as a program
+// that is not on this computer would be. Never through a shell, which would read the arguments its
+// own way.
 //
 // Cost: about a microsecond, where starting a program takes a thousand times that or more.
 import childProcess from 'node:child_process'
+import path from 'node:path'
 import { PROGRAMS, type Program } from './programs.ts'
 
 /** `%SystemRoot%\…` is the rest of the path in whichever folder Windows is; `<…>` is any file. */
@@ -53,3 +55,58 @@ export const execFile = ((file: string, args: readonly string[], options: childP
   check(file, args)
   return childProcess.execFile(file, args, { ...options, shell: false }, callback)
 }) as typeof childProcess.execFile
+
+export type Spawner = (file: string, args: readonly string[], options: childProcess.SpawnOptions) => childProcess.ChildProcess
+
+/**
+ * Ends a child and everything it started. A launcher may start the real CLI as its own child and
+ * wait for it (Windows' `orca.exe` does), so killing the launcher alone leaves the CLI running,
+ * still holding the output pipes. POSIX: the child has to lead its own process group, which is what
+ * `detached` gives it, and the whole group is killed, or gets `signal`. Windows: `taskkill /T /F`
+ * ends the tree, run from the system folder by its full path so nothing on PATH can stand in for it.
+ */
+export function killTree(
+  child: Pick<childProcess.ChildProcess, 'pid' | 'kill'>,
+  platform: string = process.platform,
+  options: { spawn?: Spawner; kill?: (pid: number, signal: NodeJS.Signals) => void; systemRoot?: string | null; signal?: NodeJS.Signals } = {}
+): void {
+  const pid = child.pid
+  const signal = options.signal ?? 'SIGKILL'
+  if (pid === undefined) return
+  if (platform === 'win32') {
+    // taskkill walks the tree from the launcher, so the launcher must still be there: kill it
+    // directly only if taskkill cannot run or fails.
+    const fallback = (): void => {
+      try {
+        child.kill()
+      } catch {
+        // already gone
+      }
+    }
+    const root = options.systemRoot ?? process.env.SystemRoot ?? process.env.windir ?? 'C:\\Windows'
+    const taskkill = path.win32.join(root, 'System32', 'taskkill.exe')
+    try {
+      const killer = (options.spawn ?? spawn)(taskkill, ['/PID', String(pid), '/T', '/F'], {
+        stdio: 'ignore',
+        windowsHide: true,
+        shell: false
+      })
+      killer.on('error', fallback)
+      killer.on('exit', (code) => {
+        if (code !== 0) fallback()
+      })
+    } catch {
+      fallback()
+    }
+    return
+  }
+  try {
+    ;(options.kill ?? process.kill)(-pid, signal)
+  } catch {
+    try {
+      child.kill(signal)
+    } catch {
+      // already gone
+    }
+  }
+}

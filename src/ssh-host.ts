@@ -94,9 +94,10 @@ const LIST_MAX = 8 * 1024 * 1024
 /** A list of processes is long, and a slow network brings it little by little. Less than a whole
  *  reading is waited for (src/ssh.ts), so that the rest still comes without it. */
 const LIST_DEADLINE_MS = 10_000
-/** Whose a process is and what it runs are asked once, and of every one again after this long:
- *  a process can change both. */
-const WHO_MAX_AGE_MS = 5 * 60_000
+/** Whose a process is and what it runs are asked once. Its owner can change, so that is asked again of
+ *  all of them after this long: it is one `ls`. What it runs can cost a program for each, and is not:
+ *  when that changes, so does the name the kernel has for it, and it is taken for a new one. */
+const OWNERS_MAX_AGE_MS = 5 * 60_000
 
 /** The programs src/programs.ts lists, run on the host. One of its words cannot have a space. */
 function programsOf(link: HostLink, needed = false): ExecFile {
@@ -220,7 +221,7 @@ class LinuxHost implements Host {
   /** Whose each process of the last list is and what it runs; `key` tells it from another with the
    *  same id. */
   private who = new Map<number, Who & { key: string }>()
-  private whoAt = Number.NEGATIVE_INFINITY
+  private ownersAt = Number.NEGATIVE_INFINITY
   private sampler!: LocalSampler
   private list!: LinuxProcessSampler
 
@@ -336,19 +337,24 @@ class LinuxHost implements Host {
     // Of too many, those with the most memory and those that have worked the most.
     const stats = all.length <= MAX_PROCESSES ? all : selectTop(all.map((stat) => ({ ...stat, mem: stat.rssPages, cpu: stat.cpuTicks })), MAX_PROCESSES / 2, MAX_PROCESSES / 2)
     const keyOf = (stat: ProcStat): string => `${stat.startTicks} ${stat.comm}`
-    if (performance.now() - this.whoAt >= WHO_MAX_AGE_MS) {
-      this.who.clear()
-      this.whoAt = performance.now()
-    }
-    const unknown = stats.filter((stat) => this.who.get(stat.pid)?.key !== keyOf(stat))
-    if (unknown.length > 0) {
-      const found = parseWho((await this.link.ask(`who ${unknown.map(({ pid }) => pid).join(' ')}`, { max: LIST_MAX, topic: 'who' }))?.text ?? '')
-      // One there was no answer for is asked again with the next list.
-      for (const stat of unknown) this.who.set(stat.pid, { ...NOBODY, ...found.get(stat.pid), key: found.has(stat.pid) ? keyOf(stat) : '' })
-    }
-    // Without those that have ended.
-    this.who = new Map(stats.map(({ pid }) => [pid, this.who.get(pid) ?? NOBODY]))
+    const isKnown = (stat: ProcStat): boolean => this.who.get(stat.pid)?.key === keyOf(stat)
+    const again = performance.now() - this.ownersAt >= OWNERS_MAX_AGE_MS
+    if (again) this.ownersAt = performance.now()
+    const [found, owners] = await Promise.all([this.whoOf('who', stats.filter((stat) => !isKnown(stat))), this.whoOf('owners', again ? stats.filter(isKnown) : [])])
+    // Without those that have ended. One there was no answer for is asked again with the next list.
+    this.who = new Map(stats.map((stat): [number, Who & { key: string }] => {
+      const { pid } = stat
+      const known = isKnown(stat) && this.who.get(pid)
+      if (known) return [pid, { ...known, uid: owners.get(pid)?.uid ?? known.uid }]
+      return [pid, { ...NOBODY, ...found.get(pid), key: found.has(pid) ? keyOf(stat) : '' }]
+    }))
     return { found: stats.map((stat) => ({ stat, ...this.who.get(stat.pid)! })), total: all.length }
+  }
+
+  /** What the host says of these processes, asked with `topic`. */
+  private async whoOf(topic: 'who' | 'owners', of: readonly ProcStat[]): Promise<Map<number, Who>> {
+    if (of.length === 0) return new Map()
+    return parseWho((await this.link.ask(`${topic} ${of.map(({ pid }) => pid).join(' ')}`, { max: LIST_MAX, topic }))?.text ?? '')
   }
 }
 
@@ -361,8 +367,8 @@ function unescaped(text: string): string {
   })
 }
 
-/** The answer to `who`: `<pid> <owner>`, and `<pid>/<name of what it runs>`, or `<pid>=<name>` as
- *  `ls -b` writes it. The host leaves out the folder that is in. */
+/** The answer to `who` and to `owners`: `<pid> <owner>`. And, to the first, `<pid>/<name of what it
+ *  runs>`, or `<pid>=<name>` as `ls -b` writes it. The host leaves out the folder that is in. */
 export function parseWho(text: string): Map<number, Who> {
   const all = new Map<number, Who>()
   for (const line of text.split('\n')) {
