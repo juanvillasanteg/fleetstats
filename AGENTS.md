@@ -64,6 +64,8 @@ Only when the maintainer asks. Orca lists the newest `vX.Y.Z` tag within the hou
 6. Once it is in `main`, rehearse: `gh workflow run release.yml`. It runs the CI on every system, checks the version and shows the text, and publishes nothing.
 7. Publish: `gh workflow run release.yml -f publish=true`. It checks everything again and makes the tag and the release. Within the hour, look at `https://orca.dev/plugins/juanvillasanteg/fleetstats`. If it says `under-review`, somebody at Orca has to look at it first: ask for it in an issue of `stablyai/orca-community-plugins`, with what the worker runs and why.
 
+**When GitHub has no Mac to give**, its job is cancelled after a quarter of an hour and nothing is published. The maintainer decides whether to wait or to do without it, with `-f without=macos-latest` in both commands, and the run says that it was not checked there. A Mac that does run and fails is never left out.
+
 **If a version is bad, publish another one.** Never move or delete a tag: Orca refuses a version whose commit has changed. Copies installed from Orca's directory update by themselves, but only after twelve hours, so a quick fix spares most people the bad one. Those installed from the repository wait for `orca plugin update`.
 
 ### Which number to raise

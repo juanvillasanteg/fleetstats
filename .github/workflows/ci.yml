@@ -15,6 +15,10 @@ on:
   workflow_dispatch:
   # Before a release, on the commit that will be tagged (release.yml).
   workflow_call:
+    inputs:
+      without:
+        description: One of the systems below, to leave it out.
+        type: string
 
 permissions:
   contents: read
@@ -81,6 +85,8 @@ jobs:
           - windows-latest
           - macos-latest # Apple silicon
           - macos-26-intel
+        exclude:
+          - os: ${{ inputs.without }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 8
     steps:

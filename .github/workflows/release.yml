@@ -4,6 +4,9 @@
 # Orca's directory lists a new tag within the hour, and what it has listed cannot be changed. So the
 # tag is the last thing to be made, at the same time as the release, and only on a commit that every
 # system has just checked. That is why this runs here and not on somebody's computer.
+#
+# GitHub does not always have a Mac to give. Then its job is cancelled after a quarter of an hour and
+# nothing is published, until whoever publishes decides to do without that Mac and starts it again.
 name: Release
 
 on:
@@ -14,6 +17,11 @@ on:
         description: Publish. Without it, everything is checked and nothing is published.
         type: boolean
         default: false
+      without:
+        description: Do without a Mac that GitHub does not give. Never because its checks fail.
+        type: choice
+        options: [none, macos-latest, macos-26-intel]
+        default: none
 
 permissions:
   contents: read
@@ -45,9 +53,12 @@ jobs:
         name: The version is the next one, and the changelog has it
         run: .github/release.sh >"$RUNNER_TEMP/text.md"
       - name: Show what would be published
+        env:
+          WITHOUT: ${{ inputs.without }}
         run: |
           {
             echo "# FleetStats $(jq -r .version orca-plugin.json)"
+            case $WITHOUT in macos-*) echo "**Not checked on $WITHOUT.**" && echo ;; esac
             echo "Commit $GITHUB_SHA, with this text:"
             echo
             cat "$RUNNER_TEMP/text.md"
@@ -60,6 +71,8 @@ jobs:
   checks:
     name: CI
     uses: ./.github/workflows/ci.yml
+    with:
+      without: ${{ inputs.without }}
 
   publish:
     name: Publish
