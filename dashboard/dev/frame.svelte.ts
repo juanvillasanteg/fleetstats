@@ -14,7 +14,7 @@ import '../src/charts/charts.css'
 import { readAddress, writeAddress } from './address.ts'
 import { fakeOrca } from './fake-orca.ts'
 import { realOrca } from './real-orca.ts'
-import { THEMES, type Theme } from './themes.ts'
+import { dress, THEMES, type Theme } from './themes.ts'
 
 /** What the bar can ask of the frame. */
 export type Asked = { theme: Theme; prefs: Partial<Prefs> }
@@ -23,14 +23,7 @@ export type Told = { prefs: Prefs; hosts: { id: string; name: string; parts: { p
 
 const address = readAddress(location.search)
 
-function dress(theme: Theme): void {
-  address.theme = theme
-  const root = document.documentElement
-  root.classList.remove('dark', 'light')
-  root.classList.add(theme)
-  for (const [name, value] of Object.entries(THEMES[theme])) root.style.setProperty(`--orca-${name}`, value)
-}
-dress(address.theme)
+dress([address.theme, THEMES[address.theme]])
 
 // The panel remembers what the address says, and the browser nothing: two tabs do not mix.
 Object.defineProperty(window, 'localStorage', { value: { getItem: () => JSON.stringify(address.prefs), setItem() {} } })
@@ -55,6 +48,7 @@ $effect.root(() => {
 })
 addEventListener('message', ({ origin, source, data }: MessageEvent<Asked>) => {
   if (origin !== location.origin || source !== parent || parent === window) return
-  dress(data.theme)
+  address.theme = data.theme
+  dress([data.theme, THEMES[data.theme]])
   panel.choose(data.prefs)
 })

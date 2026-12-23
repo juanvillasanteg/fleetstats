@@ -3,3 +3,6 @@ node_modules/
 .orca/
 # Which hosts are read over SSH: yours alone.
 ssh-hosts.json
+# Captures of the panel (dashboard/dev/shoot.ts) and what a branch changes in it (compare.ts).
+dashboard/shots/
+dashboard/changes/
