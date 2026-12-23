@@ -2,10 +2,10 @@
 // shows as real readings. dashboard/dev/real-readings.ts starts it, is the only one that can talk
 // to it, and takes it along when it ends. It publishes nothing, sends no alerts, reads no other
 // host and saves nothing.
-import os from 'node:os'
 import type { CommandRunner } from '../src/cli.ts'
 import { startMonitor, type WorkerOrca } from '../src/monitor.ts'
 import { realDeps } from '../src/worker.ts'
+import { cliAnswer } from './cli-answers.ts'
 
 type Ask = { id: number; name: string; input: unknown }
 
@@ -27,14 +27,9 @@ const orca = {
   log: (line: string) => console.log(line)
 } as unknown as WorkerOrca
 
-/** What Orca's command line would answer, with no host paired. */
-const answers: Record<string, () => unknown> = {
-  environment: () => ({ environments: [] }),
-  diagnostics: () => ({ collectedAt: Date.now(), host: { totalMemory: os.totalmem(), freeMemory: os.freemem(), cpuCoreCount: os.cpus().length, loadAverage1m: os.loadavg()[0] } })
-}
 const run: CommandRunner = async ([command]) => {
-  const result = answers[command!]?.() ?? null
-  return { code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: '', timedOut: false, truncated: false, durationMs: 0, spawnError: null }
+  const stdout = JSON.stringify({ ok: true, result: cliAnswer(command) })
+  return { code: 0, stdout, stderr: '', timedOut: false, truncated: false, durationMs: 0, spawnError: null }
 }
 
 const monitor = await startMonitor(orca, {

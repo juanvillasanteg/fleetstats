@@ -219,7 +219,7 @@ describe('the real readings', () => {
   test('start again when src/ changes, say nothing is wrong, and do not need the SSH hosts', async () => {
     // On a copy, so that nothing is written in the project.
     const copy = mkdtempSync(join(tmpdir(), 'fleetstats-'))
-    for (const path of ['src', 'tools/local-worker.ts', 'package.json', 'orca-plugin.json', 'dashboard/dev/real-orca.ts']) cpSync(join(root, path), join(copy, path), { recursive: true })
+    for (const path of ['src', 'tools', 'package.json', 'orca-plugin.json', 'dashboard/dev/real-orca.ts']) cpSync(join(root, path), join(copy, path), { recursive: true })
     writeFileSync(join(copy, 'ssh-hosts.json'), '{ not json')
     mkdirSync(join(copy, 'dashboard/dev'), { recursive: true })
     writeFileSync(join(copy, 'dashboard/index.html'), `<!doctype html><script type="module">import { realOrca } from './dev/real-orca.ts'; window.orca = realOrca()</script>`)
