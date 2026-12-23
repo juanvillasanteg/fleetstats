@@ -180,10 +180,16 @@ export const isDiag = (machine: string) => (args: string[]) => args[0] === 'diag
 export const isLogs = (machine: string) => (args: string[]) => args[0] === 'plugin' && args[1] === 'logs' && machineOf(args) === machine
 export const isEnvList = (args: string[]) => args[0] === 'environment'
 
-/** Lets queued promise callbacks run. */
-export async function flush(times = 5): Promise<void> {
-  for (let i = 0; i < times; i += 1) await new Promise((resolve) => setImmediate(resolve))
+/** Lets queued promise callbacks run, and all that they queue: twice, as the first may come before
+ *  them. Not with `setImmediate`: the simulations come here hundreds of thousands of times, and a turn
+ *  of the event loop takes a Mac with an Intel processor some 0.3 ms. What comes from outside, a
+ *  program or a file, is not waited for. */
+export async function flush(): Promise<void> {
+  for (let i = 0; i < 2; i += 1) await new Promise<void>((resolve) => process.nextTick(resolve))
 }
+
+/** What a promise has given by now; null if it is still waiting for something. */
+export const answered = <T>(promise: Promise<T>): Promise<T | null> => Promise.race([promise, flush().then(() => null)])
 
 export function localSample(overrides: Partial<LocalSample> = {}): LocalSample {
   return {

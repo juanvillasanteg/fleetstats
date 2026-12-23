@@ -146,7 +146,7 @@ describe('concurrency', () => {
       respond: (args, _time, fallback) => (machineOf(args) === 'env-slow' ? slow.then(() => fallback(args)) : fallback(args))
     })
     t.poller.heartbeat()
-    await flush(20)
+    await flush()
     assert.equal(t.machine('env-fast')?.state.status, 'online')
     assert.equal(t.machine('env-slow')?.state.status, 'connecting')
     releaseSlow()
@@ -798,7 +798,7 @@ test('stop() ends polling and ignores answers that arrive later', async () => {
   const callsAtStop = t.cli.calls.length
   t.poller.stop()
   t.cli.release()
-  await flush(10)
+  await flush()
   t.time.advance(60_000)
   t.poller.tick()
   assert.equal(t.cli.calls.length, callsAtStop)

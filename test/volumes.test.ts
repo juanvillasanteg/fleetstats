@@ -4,7 +4,7 @@ import { decodeBeacon, encodeBeacon } from '../src/beacon.ts'
 import { LinuxSystemReader, linuxVolumePlaces, parseZfsList } from '../src/linux-system.ts'
 import { MacSystemReader, macMainVolumeName, macVolumePlaces, MAX_VOLUMES, MOUNT_PATH, parseMacMounts, readVolumes, systemSnapshot } from '../src/mac-system.ts'
 import { parseVolAnswer } from '../src/win-system.ts'
-import { localSample } from './helpers.ts'
+import { flush, localSample } from './helpers.ts'
 
 const statfs = (sizes: Record<string, [number, number]>) => async (path: string) => {
   const s = sizes[path]
@@ -140,14 +140,28 @@ describe('a disk that does not answer', () => {
     assert.deepEqual(asked, ['/', '/a'], 'nothing more is asked while two are stuck')
   })
 
+  /** Disks of which those in `slow` answer only when told to: once a reading has given up on them. */
+  function disks(slow: ReadonlySet<string>) {
+    const late: (() => void)[] = []
+    const statfs = async (path: string) => {
+      if (slow.has(path)) await new Promise<void>((resolve) => late.push(resolve))
+      return { bsize: 4096, blocks: 1_000, bavail: 500 }
+    }
+    const answer = (): Promise<void> => {
+      for (const resolve of late.splice(0)) resolve()
+      return flush()
+    }
+    return { statfs, answer }
+  }
+
   test('a disk that has recovered is read again, however many others stay slow', async () => {
     const slowPaths = new Set(['/a', '/b', '/c'])
     const asked: string[][] = []
     let round: string[] = []
-    const statfs = async (path: string) => {
+    const { statfs, answer } = disks(slowPaths)
+    const noted = (path: string) => {
       round.push(path)
-      if (slowPaths.has(path)) await new Promise((resolve) => setTimeout(resolve, 30))
-      return { bsize: 4096, blocks: 1_000, bavail: 500 }
+      return statfs(path)
     }
     const places = ['/a', '/b', '/c'].map((path) => ({ path, name: path }))
     const pending = new Set<string>()
@@ -156,19 +170,16 @@ describe('a disk that does not answer', () => {
       // After the first reading, /c answers at once; /a and /b stay slow.
       if (n === 1) slowPaths.delete('/c')
       round = []
-      await readVolumes(places, statfs, pending, 10, 2, slow)
+      await readVolumes(places, noted, pending, 10, 2, slow)
       asked.push(round)
-      await new Promise((resolve) => setTimeout(resolve, 40))
+      // The slow reads finish before the next reading.
+      await answer()
     }
     assert.ok(asked.slice(1).some((r) => r.includes('/c')), JSON.stringify(asked))
   })
 
   test('two slow disks never keep a healthy one from being read', async () => {
-    const slowPaths = new Set(['/a', '/b'])
-    const statfs = async (path: string) => {
-      if (slowPaths.has(path)) await new Promise((resolve) => setTimeout(resolve, 30))
-      return { bsize: 4096, blocks: 1_000, bavail: 500 }
-    }
+    const { statfs, answer } = disks(new Set(['/a', '/b']))
     const places = ['/a', '/b', '/c'].map((path) => ({ path, name: path }))
     const pending = new Set<string>()
     const slow = new Set<string>()
@@ -176,7 +187,7 @@ describe('a disk that does not answer', () => {
     for (let round = 0; round < 3; round += 1) {
       seen.push((await readVolumes(places, statfs, pending, 10, 2, slow)).map((v) => v.name))
       // The slow reads finish before the next reading.
-      await new Promise((resolve) => setTimeout(resolve, 40))
+      await answer()
     }
     assert.ok(seen.slice(1).every((names) => names.includes('/c')), JSON.stringify(seen))
   })

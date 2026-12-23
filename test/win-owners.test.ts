@@ -3,6 +3,7 @@
 import { assert, describe, test } from 'orca/testing'
 import { OWNER_MIN_GAP_MS, OWNER_REFRESH_MS, OWNER_RETRY_MS, ownerName, parseQprocess, WindowsOwners, type QprocessRun } from '../src/win-owners.ts'
 import { buildWindowsTable, WindowsProcessSampler } from '../src/win-processes.ts'
+import { flush } from './helpers.ts'
 
 const OUTPUT = [
   ' USERNAME              SESSIONNAME         ID    PID  IMAGE',
@@ -168,9 +169,9 @@ describe('the process list with owners', () => {
     const owners = { lookup: () => new Promise<{ owners: ReadonlyMap<number, string>; readAt: number }>((resolve) => (release = () => resolve({ owners: new Map(), readAt: 0 }))) }
     const sampler = new WindowsProcessSampler({ host, platform: 'win32', owners, mono: () => 0 })
     const a = sampler.publishTable()
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await flush()
     const b = sampler.localTable()
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await flush()
     release()
     const [ta, tb] = await Promise.all([a, b])
     assert.equal(asked, 1, 'one proc request')

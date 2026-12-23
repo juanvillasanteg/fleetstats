@@ -75,7 +75,7 @@ function simulate(options: {
   const advance = async (ms: number) => {
     for (let done = 0; done < ms; done += 50) {
       time.advance(50)
-      await flush(2)
+      await flush()
     }
   }
   return {

@@ -1009,7 +1009,7 @@ describe('LinuxSystemReader', () => {
       platform: 'linux'
     })
     void reader.refresh()
-    await flush(20)
+    await flush()
     assert.equal(hangs, 1)
     assert.equal(reader.snapshot()?.gpu?.percent, 20)
     pc.files.set('/sys/class/drm/card0/device/gpu_busy_percent', '70\n')
@@ -1035,7 +1035,7 @@ describe('LinuxSystemReader', () => {
       platform: 'linux'
     })
     void reader.refresh()
-    await flush(20)
+    await flush()
     assert.deepEqual(reader.snapshot()?.temp, { cpuC: 50, gpuC: null })
     pc.files.set('/sys/class/hwmon/hwmon0/temp1_input', '64000\n')
     pc.state.t = REFRESH_DEADLINE_MS + SYSTEM_CADENCE.tempMs
@@ -1253,7 +1253,7 @@ describe('a Linux that does not behave', () => {
       platform: 'linux'
     })
     const first = reader.refresh()
-    await flush(20)
+    await flush()
     assert.equal(hangs, 1)
     assert.equal(reader.snapshot()?.net?.iface, 'enp3s0', 'the network was read all the same')
     // The refresh is still waiting on the battery: until the deadline, a new one joins it.

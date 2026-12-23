@@ -48,7 +48,7 @@ function fleet(options: { hang: () => boolean; writingUntil: () => number }) {
   time.setInterval(() => poller.tick(), 1_000)
   time.setInterval(() => { sample = sampleNow(); poller.onLocalSample() }, 5_000)
   poller.tick()
-  const advance = async (ms: number) => { for (let done = 0; done < ms; done += 50) { time.advance(50); await flush(2) } }
+  const advance = async (ms: number) => { for (let done = 0; done < ms; done += 50) { time.advance(50); await flush() } }
   return { time, lost, poller, settings, advance, machine: () => poller.entries().find((e: any) => e.state.id === 'env-mini')!.state }
 }
 
