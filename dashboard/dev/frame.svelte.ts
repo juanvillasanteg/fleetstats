@@ -1,0 +1,60 @@
+// The real panel without Orca, inside the frame of the development page (Page.svelte): on invented
+// hosts, or on the readings of this computer. It does what src/main.ts does, keeping hold of the
+// panel so that the bar can change it without starting it again.
+import { mount } from 'svelte'
+import type { FrameOrca } from '../src/data/feed.ts'
+import type { Prefs } from '../src/data/prefs.ts'
+import { label } from '../src/model/fleet.ts'
+import type { Part } from '../src/model/host.ts'
+import { partsOf } from '../src/model/page.ts'
+import App from '../src/ui/App.svelte'
+import { Panel } from '../src/ui/panel.svelte.ts'
+import '../src/ui/panel.css'
+import '../src/charts/charts.css'
+import { readAddress, writeAddress } from './address.ts'
+import { fakeOrca } from './fake-orca.ts'
+import { realOrca } from './real-orca.ts'
+import { THEMES, type Theme } from './themes.ts'
+
+/** What the bar can ask of the frame. */
+export type Asked = { theme: Theme; prefs: Partial<Prefs> }
+/** What the frame tells the bar: what is open and chosen, and what there is to open. */
+export type Told = { prefs: Prefs; hosts: { id: string; name: string; parts: { part: Part; name: string }[] }[] }
+
+const address = readAddress(location.search)
+
+function dress(theme: Theme): void {
+  address.theme = theme
+  const root = document.documentElement
+  root.classList.remove('dark', 'light')
+  root.classList.add(theme)
+  for (const [name, value] of Object.entries(THEMES[theme])) root.style.setProperty(`--orca-${name}`, value)
+}
+dress(address.theme)
+
+// The panel remembers what the address says, and the browser nothing: two tabs do not mix.
+Object.defineProperty(window, 'localStorage', { value: { getItem: () => JSON.stringify(address.prefs), setItem() {} } })
+const { scene, live, broken } = address
+const panel = new Panel(scene === 'real' ? realOrca() : (fakeOrca({ scene, live, broken }).orca as FrameOrca))
+mount(App, { target: document.getElementById('app')!, props: { panel } })
+
+let told = ''
+$effect.root(() => {
+  $effect(() => {
+    const hosts = panel.machines.map((machine) => ({ id: machine.id, name: label(machine), parts: partsOf(panel.hostOf(machine)).map(({ part, name }) => ({ part, name })) }))
+    const now: Told = { prefs: $state.snapshot(panel.prefs), hosts }
+    const text = JSON.stringify(now)
+    // Every reading comes this way, and hardly any changes this.
+    if (text === told) return
+    told = text
+    address.prefs = now.prefs
+    // Its own address too, so that it is the same after the code changes and it starts again.
+    history.replaceState(null, '', writeAddress(address))
+    parent.postMessage(now, location.origin)
+  })
+})
+addEventListener('message', ({ origin, source, data }: MessageEvent<Asked>) => {
+  if (origin !== location.origin || source !== parent || parent === window) return
+  dress(data.theme)
+  panel.choose(data.prefs)
+})

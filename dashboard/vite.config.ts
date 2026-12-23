@@ -1,6 +1,7 @@
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 import { fileURLToPath } from 'node:url'
 import { defineConfig, type Plugin } from 'vite'
+import { realReadings } from './dev/real-readings.ts'
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 
@@ -37,7 +38,9 @@ function oneFile(): Plugin {
 export default defineConfig({
   root: here('.'),
   base: './',
-  plugins: [svelte({ configFile: false }), oneFile()],
+  plugins: [svelte({ configFile: false }), oneFile(), realReadings()],
   build: { outDir: 'dist', emptyOutDir: true, assetsInlineLimit: Number.MAX_SAFE_INTEGER, modulePreload: false, reportCompressedSize: false },
-  server: { host: '127.0.0.1', port: 4196, fs: { allow: [here('..')] } }
+  // No CORS: Vite would let any page on this computer read what it serves, and with it the key to
+  // the connection that the real readings go through (dev/real-readings.ts).
+  server: { host: '127.0.0.1', port: 4196, cors: false, fs: { allow: [here('..')] } }
 })

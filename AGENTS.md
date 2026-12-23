@@ -40,8 +40,8 @@ Before calling something done:
 
 1. `npm run typecheck`, `npm test` and `npm run validate`. They use Orca's command line, so Orca has to be installed.
 2. `npm run test:panel` builds the panel and uses it in a real browser. It needs Chromium: `node node_modules/playwright-core/cli.js install chromium`.
-3. Look at what you changed, in both themes and in a narrow sidebar. `npm run dev:panel` shows it with invented hosts (the scenes are in `dashboard/dev/main.ts`), and `dashboard/dev/shoot.ts` captures every screen.
-4. If you touched a reader, run `node tools/smoke-system.ts` on the system it reads. If you cannot, say so.
+3. Look at what you changed, in both themes and in a narrow sidebar. `npm run dev:panel` shows it at `/dev/` with invented hosts, under a bar to choose them, the theme and the width; all of it is in the address, which `dashboard/dev/address.ts` explains. `dashboard/dev/shoot.ts` captures every screen.
+4. If you touched a reader, run `node tools/smoke-system.ts` on the system it reads. If you cannot, say so. `/dev/?scene=real` shows what it reads in the panel, and starts the worker again when `src/` changes.
 5. If you touched the panel, `dashboard/dist` is built and goes in the same commit. Orca installs the repository as it is and builds nothing.
 
 ### What the CI checks

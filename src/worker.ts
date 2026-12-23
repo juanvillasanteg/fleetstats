@@ -61,7 +61,7 @@ export function steadyClock(wall: () => number = Date.now, mono: () => number = 
 }
 
 /** The real clock, timers, sampler and CLI. Timers are unref'd so they never hold Node open. */
-export function realDeps(): MonitorDeps {
+export function realDeps(ssh = loadSshReaders()): MonitorDeps {
   const unref = (handle: ReturnType<typeof setTimeout>): ReturnType<typeof setTimeout> => {
     handle.unref?.()
     return handle
@@ -99,7 +99,7 @@ export function realDeps(): MonitorDeps {
   const ownFile = workerFile()
   return {
     now: steadyClock(),
-    ssh: loadSshReaders(),
+    ssh,
     setInterval: (fn, ms) => unref(setInterval(fn, ms)),
     clearInterval: (handle) => clearInterval(handle as ReturnType<typeof setInterval>),
     setTimeout: (fn, ms) => unref(setTimeout(fn, ms)),

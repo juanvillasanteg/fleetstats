@@ -97,9 +97,10 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
     host: { has: () => false },
     on: () => ({ dispose() {} }),
     plugin: {
-      request(name: string, input?: unknown): Promise<unknown> {
+      request(name: string, input?: unknown, { timeoutMs = 30_000 }: { timeoutMs?: number } = {}): Promise<unknown> {
         requests.push({ name, input })
-        if (broken === 'silent') return new Promise(() => {})
+        // Orca waits for a worker as long as it is told to, and then says so.
+        if (broken === 'silent') return new Promise((_, reject) => setTimeout(() => reject(Object.assign(new Error(`${name} timed out after ${timeoutMs}ms`), { code: 'timeout' })), timeoutMs))
         if (broken === 'error') return Promise.reject(Object.assign(new Error('The plugin worker is not running'), { code: 'unavailable' }))
         if (name !== 'fleet.processes' && name !== 'fleet.cores') pace(input)
         if (name === 'fleet.snapshot') return Promise.resolve<FleetSnapshot>({ ...common(), historyWindowMs: 30 * 60_000, machines: structuredClone(machines) })
