@@ -51,7 +51,7 @@ Before calling something done:
 - **On Linux**: the manifest, the types, the unit tests, the browser tests, that `dashboard/dist` is what its source builds, and `tools/smoke-system.ts`.
 - **On Windows and on Macs with Apple and Intel processors**: the unit tests and `tools/smoke-system.ts`.
 
-It runs on each pull request, on `main` and by hand on any branch: `gh workflow run ci.yml --ref <branch>`. GitHub does not always have a Mac with Apple silicon, so a pull request can be merged without it. If it changes a reader, see that it did run there.
+It runs on each pull request, on `main` and by hand on any branch: `gh workflow run ci.yml --ref <branch>`. Only a release and its rehearsal have the Mac with Apple silicon: GitHub does not always have one to give, and a run that does not get it ends as failed. Before a change to what is read on a Mac is merged, ask for it by hand, with `-f without=none`.
 
 It does not check the panel inside Orca, a paired host, SSH, or what a virtual machine does not have: a GPU, a battery and most sensors. Those need a real computer.
 
