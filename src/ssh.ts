@@ -1,8 +1,9 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { BEACON_MAX_CHARS, BEACON_PREFIX, decodeBeacon } from './beacon.ts'
 import { isEnvironmentId } from './bounds.ts'
 import { SSH_PROCESS_MAX_CHARS, PROCESS_PREFIX } from './process-line.ts'
+import { spawn } from './start.ts'
 
 export interface RemoteReader {
   /** One reading: its beacon, and before it the machine's process list unless `processes` is

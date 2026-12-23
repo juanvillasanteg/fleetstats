@@ -10,8 +10,8 @@
 //
 // Anything unexpected (another platform, an Intel Mac, a missing key, counts that do not add up to
 // the core count) means no split: the panel then draws one group of cores.
-import { execFile } from 'node:child_process'
 import type { CoreGroup } from './model.ts'
+import { execFile } from './start.ts'
 
 export const SYSCTL_PATH = '/usr/sbin/sysctl'
 export const SYSCTL_ARGS = ['-n', 'hw.perflevel0.logicalcpu', 'hw.perflevel1.logicalcpu'] as const

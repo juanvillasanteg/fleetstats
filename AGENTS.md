@@ -79,7 +79,8 @@ While the first is 0, what would raise it raises the second.
 
 ## Security and privacy
 
-- Never close a process or change anything on a host. FleetStats only looks.
+- Never change anything on a host, or close a process that FleetStats did not start. It only looks.
 - Read only what is shown. Never read a process's arguments or environment, and never keep or publish its path.
+- To run another program, add it to `src/programs.ts` with the reason, and start it with `spawn` or `execFile` from `src/start.ts`. Nothing else may import `node:child_process`, and `test/programs.test.ts` has to reach the code that runs it.
 - No network requests. SSH is only for the hosts a person has set up, with strict host keys, no prompts and no forwarding. Do not loosen those options in `src/ssh.ts`.
 - This repository is public. Names of computers, personal paths, addresses, SSH aliases and real readings never go in it. Those in tests, samples and captures are invented.
