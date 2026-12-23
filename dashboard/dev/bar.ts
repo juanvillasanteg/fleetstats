@@ -76,8 +76,12 @@ describe('the development page', () => {
       await page.getByLabel('Reader').selectOption('Fails with an error')
       await panel.getByText('unavailable').waitFor()
       assert.deepEqual([query().broken, await page.getByLabel('Page').isDisabled()], ['error', true])
+      await page.clock.install()
       await page.getByLabel('Reader').selectOption('Never answers')
       await panel.getByText(en['fleet.connecting'], { exact: true }).waitFor()
+      // As long as the panel tells Orca to wait.
+      await page.clock.fastForward(10_000)
+      await panel.getByText('It says: timeout').waitFor()
       assert.equal(query().broken, 'silent')
       await page.getByLabel('Reader').selectOption('Works')
       await panel.locator('[data-layer="page"]').waitFor()

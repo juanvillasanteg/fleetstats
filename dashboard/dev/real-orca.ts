@@ -12,7 +12,7 @@ export function realOrca(): FrameOrca {
   return {
     locale: 'en',
     plugin: {
-      request: (name, input, { timeoutMs = 10_000 } = {}) =>
+      request: (name, input, { timeoutMs = 30_000 } = {}) =>
         new Promise((resolve, reject) => {
           const id = (last += 1)
           const fail = ({ code, message }: NonNullable<Answer['error']>): void => reject(Object.assign(new Error(message), { code }))
