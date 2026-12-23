@@ -1,18 +1,21 @@
 // Reads this computer over SSH, as another would, for about 25 seconds: a real `ssh` to an `sshd`
-// started here only for this, on a port of this computer that nobody else can reach, with keys and
-// a configuration of its own in a folder that goes at the end. Yours are not touched. It says what
-// comes, compares it with what Node says of the same computer, and exits 1 when something every
-// computer has is missing or wrong.
+// started here only for this, on a port of this computer that no other can reach, with keys and a
+// configuration of its own in a folder that goes at the end. Yours are not touched. It says what
+// comes, compares it with what this computer reads of itself without SSH, and exits 1 when
+// something is missing or wrong.
 //
 //   node tools/smoke-ssh.ts
 //
 // For Linux and Macs, which is what can be read. It needs `sshd`, which both have or can install.
 import { execFileSync, spawn } from 'node:child_process'
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { decodeBeacon } from '../src/beacon.ts'
+import { LinuxSystemReader } from '../src/linux-system.ts'
+import { MacSystemReader } from '../src/mac-system.ts'
+import type { MacSystem } from '../src/model.ts'
 import { decodeProcessLine } from '../src/process-line.ts'
 import { sshReaders } from '../src/ssh.ts'
 
@@ -47,23 +50,23 @@ let said = ''
 sshd.stderr.on('data', (text) => (said += String(text)))
 await sleep(500)
 
-/** What the connection has running here, with the processor time of what has ended in it. */
-function onHost(): { cpuMs: number; count: number } {
-  const rows = execFileSync('ps', ['-axo', mac ? 'pid=,ppid=,time=' : 'pid=,ppid=,cputimes='], { encoding: 'utf8' }).trim().split('\n').map((line) => line.trim().split(/\s+/))
-  const inside = new Set([String(sshd.pid)])
+/** How many processes the connection has running here. */
+function onHost(): number {
+  const rows = mac
+    ? execFileSync('ps', ['-axo', 'pid=,ppid='], { encoding: 'utf8' }).trim().split('\n').map((line) => line.trim().split(/\s+/).map(Number))
+    : readdirSync('/proc').filter((name) => /^\d+$/.test(name)).map((pid) => {
+        try {
+          return [Number(pid), Number(readFileSync(`/proc/${pid}/stat`, 'utf8').replace(/^.*\) /, '').split(' ')[1])]
+        } catch {
+          return [0, 0]
+        }
+      })
+  const inside = new Set([sshd.pid!])
   for (let grew = true; grew; ) {
     grew = false
     for (const [pid, ppid] of rows) if (inside.has(ppid!) && !inside.has(pid!)) grew = !!inside.add(pid!)
   }
-  const ticks = mac ? 0 : [...inside].reduce((sum, pid) => {
-    try {
-      const fields = readFileSync(`/proc/${pid}/stat`, 'utf8').replace(/^.*\) /, '').split(' ')
-      return pid === String(sshd.pid) ? sum : sum + [11, 12, 13, 14].reduce((all, i) => all + Number(fields[i]), 0)
-    } catch {
-      return sum
-    }
-  }, 0)
-  return { cpuMs: ticks * 10, count: inside.size - 1 }
+  return inside.size - 1
 }
 
 const reader = sshReaders({ 'this-host': 'this-computer' }, '0.0.0').get('this-host')!
@@ -73,10 +76,12 @@ const read = async (processes: boolean, watched: boolean) => {
   const list = lines.length > 1 ? decodeProcessLine(lines[0], null, true) : null
   return { ms: Math.round(performance.now() - started), beacon: decodeBeacon(lines.at(-1))!, list }
 }
+/** The same readers, on this computer's own files and programs. */
+const direct = mac ? new MacSystemReader() : new LinuxSystemReader()
 const cpuNow = () => os.cpus().map(({ times }) => ({ idle: times.idle, all: times.user + times.nice + times.sys + times.idle + times.irq }))
 
 try {
-  const first = await read(true, true)
+  const [first] = await Promise.all([read(true, true), direct.refresh()])
   console.log(`first reading, connection included: ${first.ms} ms`)
   let own = cpuNow()
   let last = first
@@ -86,14 +91,13 @@ try {
     const until = performance.now() + 500
     while (performance.now() < until);
     await sleep(2_000)
-    last = await read(i % 2 === 0, true)
+    ;[last] = await Promise.all([read(i % 2 === 0, true), direct.refresh(true)])
     took.push(last.ms)
     if (i < 8) own = cpuNow()
   }
   const { beacon } = last
-  console.log(`each reading: ${took.join(', ')} ms; running on the host: ${onHost().count} processes`)
-  console.log(JSON.stringify({ ...beacon, hostname: '<this computer>', perCore: beacon.perCore?.length }, null, 1))
-
+  console.log(`each reading: ${took.join(', ')} ms; running on the host: ${onHost()} processes`)
+  
   const after = cpuNow()
   const busy = after.reduce((sum, core, i) => sum + 1 - (core.idle - own[i]!.idle) / Math.max(1, core.all - own[i]!.all), 0) / after.length
   check(beacon.platform === process.platform && beacon.arch === os.arch() && beacon.release === os.release(), 'the system is this one')
@@ -105,10 +109,20 @@ try {
   if (mac) check((beacon.macMemory?.used ?? 0) > 0 && beacon.macMemory!.pressure !== null, 'memory: in use, and its pressure')
   else check(near(beacon.memFree, os.freemem(), 0.2), 'memory: how much is free')
   check(near(beacon.load?.[0], os.loadavg()[0]!, 0.3, 2), `load: ${beacon.load?.join(' ')}`)
-  const { net, disk } = beacon.system ?? {}
-  check(!!net?.iface && net.rxBytesPerSec !== null && net.txBytesPerSec !== null, `network: ${net?.iface}, in and out`)
-  check((disk?.totalBytes ?? 0) > 2 ** 30 && disk!.usedBytes! <= disk!.totalBytes! && (disk?.volumes?.length ?? 0) > 0, 'disk: space, and the list of them')
-  check(disk?.readBytesPerSec !== null && disk?.writeBytesPerSec !== null, 'disk: read and written')
+  const nothing = { net: null, disk: null, gpu: null, battery: null }
+  const system: MacSystem = beacon.system ?? nothing
+  const here: MacSystem = direct.snapshot() ?? nothing
+  const { net, disk } = system
+  check(!!net?.iface && net.iface === here.net?.iface && net.rxBytesPerSec !== null && net.txBytesPerSec !== null, `network: ${net?.iface}, in and out`)
+  check(disk?.totalBytes === here.disk?.totalBytes && near(disk?.usedBytes, here.disk?.usedBytes ?? 0, 0.02), 'disk: its space')
+  const names = (one: typeof disk) => (one?.volumes ?? []).map(({ name, main }) => `${name}${main ? ' (main)' : ''}`).join(', ')
+  check(names(disk) === names(here.disk), `disk: the list of them (${names(disk) || 'none here'})`)
+  check(typeof disk?.readBytesPerSec === typeof here.disk?.readBytesPerSec && disk?.readBytesPerSec !== null, 'disk: read and written')
+  check(system.battery?.present === here.battery?.present && near(system.battery?.percent ?? 0, here.battery?.percent ?? 0, 0, 2), `battery: ${JSON.stringify(system.battery ?? null)}`)
+  check(system.gpu?.name === here.gpu?.name && (system.gpu === null) === (here.gpu === null), `GPU: ${JSON.stringify(system.gpu ?? null)}`)
+  check(near(system.temp?.cpuC ?? 0, here.temp?.cpuC ?? 0, 0, 20) && near(system.temp?.gpuC ?? 0, here.temp?.gpuC ?? 0, 0, 20), `temperature: ${JSON.stringify(system.temp ?? null)}`)
+  check((system.power?.cpuW == null) === (here.power?.cpuW == null) && (system.power?.gpuW == null) === (here.power?.gpuW == null), `power: ${JSON.stringify(system.power ?? null)}`)
+  if (!mac) check(near(system.swap?.total ?? 0, here.swap?.total ?? 0, 0), 'swap')
 
   const rows = last.list?.rows ?? []
   const self = rows.find(({ pid }) => pid === process.pid)
@@ -124,7 +138,7 @@ try {
 
   reader.close()
   await sleep(1_500)
-  const left = onHost().count
+  const left = onHost()
   check(left === 0, `nothing is left on the host (${left})`)
 } catch (error) {
   console.log(error, said)

@@ -24,14 +24,25 @@ export interface RemoteReader {
   close(): void
 }
 
-export function sshReaders(config: unknown, version: string | null = null): Map<string, RemoteReader> {
+/** Starts `ssh` (a test seam). */
+export type StartSsh = (args: readonly string[]) => ChildProcessWithoutNullStreams
+
+const startSsh: StartSsh = (args) => {
+  const env = { ...process.env }
+  if (process.platform === 'win32' && !env.ProgramData && !env.PROGRAMDATA) {
+    env.ProgramData = `${env.SystemDrive || env.SYSTEMDRIVE || 'C:'}\\ProgramData`
+  }
+  return spawn('ssh', args, { env, windowsHide: true, stdio: 'pipe' })
+}
+
+export function sshReaders(config: unknown, version: string | null = null, start = startSsh, stuckMs = STUCK_MS): Map<string, RemoteReader> {
   if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('Expected an SSH alias map')
   const readers = new Map<string, RemoteReader>()
   for (const [id, alias] of Object.entries(config)) {
     if (!isEnvironmentId(id) || typeof alias !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(alias)) {
       throw new Error('Invalid environment ID or SSH alias in ssh-hosts.json')
     }
-    readers.set(id, new SshReader(alias, version))
+    readers.set(id, new SshReader(alias, version, start, stuckMs))
   }
   return readers
 }
@@ -65,16 +76,16 @@ export const SSH_ARGS = [
 const READ_DEADLINE_MS = 12_000
 /** What the host has been busy with for this long is stuck (a disk that does not answer, say), and
  *  every other question waits behind it: the connection is ended, and opened again. */
-export const STUCK_MS = 8_000
+const STUCK_MS = 8_000
 /** A question that got stuck twice in a row is not asked again for this long. */
-export const HOLD_MS = 10 * 60_000
+const HOLD_MS = 10 * 60_000
 /** A connection nobody asks anything for this long is closed. */
 const IDLE_MS = 90_000
 /** The host is told to stay this often: well within STAY_SECONDS (src/ssh-scripts.ts). */
 const STAY_MS = 60_000
 /** A helper that has ended, or does not answer, is started again with a new connection after this
  *  long. */
-export const HELPER_RETRY_MS = 10 * 60_000
+const HELPER_RETRY_MS = 10 * 60_000
 /** The most one answer may hold, unless it says otherwise. */
 const ANSWER_MAX = 1024 * 1024
 /** What the host's own start-up files may print before the script answers. */
@@ -84,7 +95,7 @@ const FRAME_MAX = 4_096
 export type Answer = { text: string; status: number }
 type Question = { text: string; max: number; resolve: (answer: Answer) => void; reject: (error: Error) => void }
 
-/** The host was busy with `question` for STUCK_MS. */
+/** The host was busy with `question` for too long. */
 class Stuck extends Error {
   readonly question: string
 
@@ -104,6 +115,7 @@ export class SshConnection {
   private readonly child: ChildProcessWithoutNullStreams
   private readonly onFrame: (text: string) => void
   private readonly onEnd: () => void
+  private readonly stuckMs: number
   private readonly questions: Question[] = []
   /** Running while the host is busy with the first of them. */
   private patience?: ReturnType<typeof setTimeout>
@@ -113,16 +125,12 @@ export class SshConnection {
   private cut = ''
   private greet!: { resolve: (about: string) => void; reject: (error: Error) => void } | null
 
-  constructor(alias: string, onFrame: (text: string) => void, onEnd: () => void) {
+  constructor(child: ChildProcessWithoutNullStreams, onFrame: (text: string) => void, onEnd: () => void, stuckMs = STUCK_MS) {
     this.onFrame = onFrame
     this.onEnd = onEnd
+    this.stuckMs = stuckMs
     this.greeted = new Promise((resolve, reject) => (this.greet = { resolve, reject }))
     this.greeted.catch(() => undefined)
-    const env = { ...process.env }
-    if (process.platform === 'win32' && !env.ProgramData && !env.PROGRAMDATA) {
-      env.ProgramData = `${env.SystemDrive || env.SYSTEMDRIVE || 'C:'}\\ProgramData`
-    }
-    const child = spawn('ssh', [...SSH_ARGS, alias, FIRST_COMMAND], { env, windowsHide: true }) as ChildProcessWithoutNullStreams
     this.child = child
     for (const part of [child, child.stdin, child.stdout]) part.on('error', (error: Error) => this.end(error))
     child.stderr.resume()
@@ -154,7 +162,7 @@ export class SshConnection {
   private wait(): void {
     clearTimeout(this.patience)
     const first = this.questions[0]
-    if (first) this.patience = setTimeout(() => this.end(new Stuck(first.text)), STUCK_MS)
+    if (first) this.patience = setTimeout(() => this.end(new Stuck(first.text)), this.stuckMs)
   }
 
   end(why: Error): void {
@@ -223,9 +231,13 @@ const utf8 = (bytes: string): string => Buffer.from(bytes, 'latin1').toString('u
 class SshReader implements RemoteReader, HostLink {
   private readonly alias: string
   private readonly version: string | null
+  private readonly startSsh: StartSsh
+  private readonly stuckMs: number
   private readonly run = randomBytes(4).toString('hex')
   private seq = 0
   private connection: SshConnection | null = null
+  /** The host has the script: before that, a question would be taken for a part of it. */
+  private ready = false
   private host: Host | null = null
   /** What `host` said it was, to know another by. */
   private about = ''
@@ -242,9 +254,11 @@ class SshReader implements RemoteReader, HostLink {
   /** Whether the last list of processes asked for came: what a reading without one says. */
   private listable = true
 
-  constructor(alias: string, version: string | null) {
+  constructor(alias: string, version: string | null, start: StartSsh, stuckMs: number) {
     this.alias = alias
     this.version = version
+    this.startSsh = start
+    this.stuckMs = stuckMs
   }
 
   async read(processes = true, watched = false): Promise<{ line: string }[]> {
@@ -255,7 +269,8 @@ class SshReader implements RemoteReader, HostLink {
       const reading = this.readNow(processes, watched).catch((error) => {
         // Something else got stuck and this reading was waiting behind it: once more, without it.
         if (this.lastEnd instanceof Stuck) return this.readNow(processes, watched)
-        throw error
+        // Why the connection ended says more than what was missed for it.
+        throw this.lastEnd ?? error
       })
       const got = await withDeadline(reading, READ_DEADLINE_MS)
       if (!got.done) throw new Error('the host did not answer in time')
@@ -278,7 +293,7 @@ class SshReader implements RemoteReader, HostLink {
   private async readNow(processes: boolean, watched: boolean): Promise<{ line: string }[]> {
     if (this.helperLostAt !== null && performance.now() - this.helperLostAt >= HELPER_RETRY_MS) this.disconnect(new Error('starting again'))
     this.lastEnd = null
-    const host = this.connection && this.host ? this.host : await this.connect()
+    const host = this.ready && this.host ? this.host : await this.connect()
     if (performance.now() - this.stayedAt >= STAY_MS) {
       this.stayedAt = performance.now()
       void this.ask('stay')
@@ -293,14 +308,15 @@ class SshReader implements RemoteReader, HostLink {
   }
 
   private async connect(): Promise<Host> {
-    const connection = new SshConnection(this.alias, (text) => this.takeFrame(text), () => {
+    const connection = new SshConnection(this.startSsh([...SSH_ARGS, this.alias, FIRST_COMMAND]), (text) => this.takeFrame(text), () => {
       if (this.connection === connection) this.disconnect(connection.ended!)
-    })
+    }, this.stuckMs)
     this.connection = connection
     const about = await connection.greeted
     const kind = hostFor(about)
     if (!kind) throw new Error(`it runs ${about.split(' ')[0]?.slice(0, 32) || 'an unknown system'}: only Linux and Macs can be read over SSH`)
     connection.start(kind.script(connection.mark))
+    this.ready = true
     this.stayedAt = performance.now()
     if (!this.host || this.about !== about) this.host = kind.host(this)
     this.about = about
@@ -310,6 +326,7 @@ class SshReader implements RemoteReader, HostLink {
   private disconnect(why: Error): void {
     const connection = this.connection
     this.connection = null
+    this.ready = false
     this.lastEnd = why
     // Once can be the network. Without `now` there is no reading, so it is always asked.
     if (why instanceof Stuck && why.question !== 'now') {
@@ -326,7 +343,7 @@ class SshReader implements RemoteReader, HostLink {
 
   async ask(question: string, max?: number): Promise<Answer | null> {
     const held = this.held.get(question)
-    if (!this.connection || (held && performance.now() < held.until)) return null
+    if (!this.connection || !this.ready || (held && performance.now() < held.until)) return null
     try {
       const answer = await this.connection.ask(question, max)
       this.held.delete(question)
@@ -338,7 +355,7 @@ class SshReader implements RemoteReader, HostLink {
 
   async askHelper(question: string, deadlineMs: number): Promise<string | null> {
     const connection = this.connection
-    if (!connection || this.helperLostAt !== null) return null
+    if (!connection || !this.ready || this.helperLostAt !== null) return null
     const answer = new Promise<string | null>((resolve) => this.helperAsked.push(resolve))
     void this.ask(`helper ${question}`).then((sent) => {
       if (sent?.status !== 0 && this.connection === connection) this.helperLost()

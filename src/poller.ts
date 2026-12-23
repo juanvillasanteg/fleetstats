@@ -60,7 +60,7 @@ export const PROCESSES_WANTED_MS = 15_000
 export const VIEW_INTERVAL_MIN_MS = 100
 export const VIEW_INTERVAL_MAX_MS = 60_000
 /** The fastest a machine is read through Orca's CLI, which starts a process for every read: the
- *  fast interval's own minimum. Only an SSH collector and this computer's sampler go faster. */
+ *  fast interval's own minimum. Only a host over SSH and this computer's sampler go faster. */
 export const CLI_INTERVAL_MIN_MS = 2_000
 /** History keeps at most one reading per this long, so its 30 minutes fit at any pace
  *  (HISTORY_MAX_POINTS). A panel's figures still follow every reading. */
@@ -548,7 +548,7 @@ export class FleetPoller {
   }
 
   private nextFeed(slot: Slot, now: number): Feed | null {
-    // A configured collector is independent of the paired Orca runtime. Only fall back to
+    // A host over SSH is independent of the paired Orca runtime. Only fall back to
     // diagnostics if SSH fails; otherwise a slow CLI call can outlive the reading itself.
     if (slot.kind === 'remote' && this.deps.ssh?.has(slot.id)) {
       if (slot.due.beacon <= now) return 'beacon'
@@ -585,7 +585,7 @@ export class FleetPoller {
   }
 
   private beaconInterval(slot: Slot, now: number): number {
-    // An SSH collector answers over a connection already open; a log is read through the CLI.
+    // A host over SSH answers over a connection already open; a log is read through the CLI.
     const interval = this.deps.ssh?.has(slot.id) ? this.intervalOf(slot, now) : this.cliIntervalOf(slot, now)
     return !this.watches(slot.id, now) && this.alertFeed(slot) === 'beacon' ? Math.min(interval, ALERT_READ_MS) : interval
   }

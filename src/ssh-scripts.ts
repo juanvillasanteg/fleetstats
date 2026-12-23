@@ -25,8 +25,8 @@
 // reading starts one `grep`, and a list of processes a `cat` and an `awk`. On a Mac a reading
 // starts `vm_stat`, `sysctl` and `netstat`, as it does on this computer when it is one.
 //
-// It has to run in dash, bash (3.2 too), zsh, BusyBox and ksh: nothing that is not POSIX, and
-// `read` always from file 6, so that no program can take a question for itself.
+// It has to run in dash, bash (3.2 too), zsh, BusyBox and ksh, so it has only what they all do.
+// Questions are read from file 6, so that no program can take one for itself.
 import { CPU_CHIPS, GPU_CHIPS, WSL_HOST_TEMP_ARGS, WSL_POWERSHELL_PATH } from './linux-system.ts'
 import { MAC_TEMP_SCRIPT, OSASCRIPT_PATH } from './mac-system.ts'
 import { TOP_ARGS, TOP_PATH } from './processes.ts'
@@ -121,13 +121,14 @@ const GONE = `${FRAME} gone >&3`
 const either = (names: Iterable<string>): string => [...names].join('|')
 
 /**
-XX
- * a GPU that is asleep is not asked for its load or its temperature, which would wake it; nor a
- * mouse for its battery, which may ask the mouse itself; nor a sensor that is not the processor's
- * or a GPU's, which may be a disk's.
+ * The script for Linux. What `grep` reads comes as `<path>:<line>`, and what the shell reads by
+ * itself, the first line of each file, as `=<path><tab><text>`. Which of those may be read depends
+ * on what others say: a GPU that is asleep is not asked for its load or its temperature, which
+ * would wake it; nor a mouse for its battery, which may ask the mouse itself; nor a sensor that is
+ * not the processor's or a GPU's, which may be a disk's.
  */
 export function linuxScript(mark: string, wsl: boolean): string {
-  const powershell = [WSL_POWERSHELL_PATH, ...WSL_HOST_TEMP_ARGS].map(quoted).join(' ')
+  const powershell = [WSL_POWERSHELL_PATH, ...WSL_HOST_TEMP_ARGS.map(quoted)].join(' ')
   return script(
     `
 N=${mark}
@@ -180,7 +181,8 @@ awake() { show "$1/power/runtime_status"; case $v in suspend*) false ;; esac; }
         for p; do set -- "$@" "$p/exe"; done
         ls -ldn "$@" | awk '{ sub(/-> .*\\//, "-> /"); print }'
         ;;
-      once) grep -m 1 '^model name' /proc/cpuinfo /dev/null; grep -m 1 '^KernelPageSize' /proc/self/smaps /dev/null ;;
+      # An ARM processor does not say its name there.
+      once) grep -m 1 '^model name' /proc/cpuinfo /dev/null || lscpu | awk '/^Model name/ { print "/proc/cpuinfo:" $0; exit }'; grep -m 1 '^KernelPageSize' /proc/self/smaps /dev/null ;;
       users) awk -F : '{ print $1 "::" $3 ":" }' /etc/passwd ;;
 `,
     wsl ? `serve 4>&1 >&3 | ${powershell} | { while IFS= read -r l; do ${FRAME} "$l" >&3; done; ${GONE}; }` : 'serve'
@@ -256,7 +258,8 @@ cd /
       'top '*)
         [ "$top" ] && kill "$top"
         top=
-        [ "$q" = 'top off' ] || { ${TOP_PATH} ${TOP_ARGS('"${q#top }"').join(' ')} >&5 3>&- 4>&- 6<&- & top=$!; }
+        # Should the script be killed, writing to nobody is what ends it.
+        [ "$q" = 'top off' ] || { (trap - PIPE; exec ${TOP_PATH} ${TOP_ARGS('"${q#top }"').join(' ')}) >&5 3>&- 4>&- 6<&- & top=$!; }
         ;;
 `,
     `

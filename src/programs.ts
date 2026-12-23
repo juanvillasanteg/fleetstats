@@ -216,8 +216,8 @@ export type HostScript = {
 export const OVER_SSH: readonly HostScript[] = [
   {
     on: 'Linux',
-    uses: ['/bin/sh', '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe', 'awk', 'cat', 'df', 'grep', 'ls', 'sleep', 'uname'],
-    why: "The same figures as on this computer when it runs Linux, from the same files: `cat`, `grep` and `awk` read them, `ls` says whose a process is and the name of what it runs, `df` how full a disk is, and `sleep` counts the time after which the script ends by itself. PowerShell only in WSL. It can also be asked for the programs of Linux and WSL above, and for no other."
+    uses: ['/bin/sh', '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe', 'awk', 'cat', 'df', 'grep', 'ls', 'lscpu', 'sleep', 'uname'],
+    why: "The same figures as on this computer when it runs Linux, from the same files: `cat`, `grep` and `awk` read them, `ls` says whose a process is and the name of what it runs, `df` how full a disk is, `lscpu` the name of an ARM processor, and `sleep` counts the time after which the script ends by itself. PowerShell only in WSL. It can also be asked for the programs of Linux and WSL above, and for no other."
   },
   {
     on: 'Mac',

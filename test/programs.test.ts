@@ -1,6 +1,7 @@
-// The list of programs (src/programs.ts) against what the code does: every program the worker and
-// the SSH collector start is on it, asked what it says there; every one on it is still used; the
-// scripts use only what it says; and nothing that is published can make a network request.
+// The list of programs (src/programs.ts) against what the code does: every program the worker
+// starts, and every one it asks a host over SSH for, is on it, asked what it says there; every one
+// on it is still used; the scripts use only what it says; and nothing that is published can make a
+// network request.
 //
 // The readers of all three systems run here for real, down to where a program would start
 // (src/start.ts), and nothing is started: Node's own functions are replaced by ones that take note.
@@ -21,8 +22,10 @@ import { MacSystemReader } from '../src/mac-system.ts'
 import { openOwnPanel } from '../src/open-panel.ts'
 import { FleetPoller } from '../src/poller.ts'
 import { ProcessSampler, PS_ARGS, PS_PATH } from '../src/processes.ts'
-import { PROGRAMS, type Program } from '../src/programs.ts'
+import { OVER_SSH, PROGRAMS, type Program } from '../src/programs.ts'
 import { readSettings } from '../src/settings.ts'
+import { hostFor } from '../src/ssh-host.ts'
+import { greeting, linuxScript, macScript } from '../src/ssh-scripts.ts'
 import { sshReaders } from '../src/ssh.ts'
 import { allows, isListed, spawn } from '../src/start.ts'
 import { PowerShellHost } from '../src/win-host.ts'
@@ -40,6 +43,24 @@ function silent(): childProcess.ChildProcess {
     child.emit('close', 0, null)
   })
   return child as unknown as childProcess.ChildProcess
+}
+
+/** What a host over SSH was asked to run, by the readers of its system. */
+const askedOverSsh: Start[] = []
+
+/** A host that says it is `about` and answers `answers`, read once. */
+async function overSsh(about: string, answers: Record<string, string>): Promise<void> {
+  const host = hostFor(about)!.host({
+    ask: async (question) => {
+      const [file, ...args] = question.split(' ')
+      if (file!.startsWith('/')) askedOverSsh.push({ file: file!, args })
+      return { text: Object.entries(answers).find(([start]) => question.startsWith(start))?.[1] ?? '', status: 0 }
+    },
+    askHelper: async () => null,
+    listenTop: () => undefined
+  })
+  await host.read(true, false)
+  host.disconnected()
 }
 
 /** Every program that `use` starts, and what src/start.ts had to refuse. One at a time: it replaces
@@ -61,7 +82,8 @@ async function startedBy(use: () => Promise<unknown>): Promise<{ started: Start[
     }
   })
   syncBuiltinESMExports()
-  console.error = (text: unknown) => void refused.push(String(text))
+  // Only what src/start.ts says: Node writes warnings of its own there.
+  console.error = (text: unknown) => void (String(text).startsWith('fleetstats: ') && refused.push(String(text)))
   try {
     await use()
   } finally {
@@ -81,7 +103,13 @@ async function mac(): Promise<void> {
     new MacMemoryReader({ platform: 'darwin' }).read(),
     new MacSystemReader({ ...nothing, platform: 'darwin', cpuModel: 'Apple M2', volumeName: () => null }).refresh(),
     readCoreGroups('darwin', 10),
-    processes.publishTable()
+    processes.publishTable(),
+    overSsh('Darwin mac.local 25.6.0 arm64', {
+      '/usr/sbin/sysctl -n hw.logicalcpu': '10\n17179869184\n{ sec = 1799000000, usec = 0 }\nApple M2\n',
+      '/usr/sbin/sysctl -n hw.memsize': '17179869184\ntotal = 0.00M  used = 0.00M  free = 0.00M\n1\n80\n',
+      '/usr/bin/vm_stat': ['Mach Virtual Memory Statistics: (page size of 16384 bytes)', ...['Pages free', 'Pages active', 'Pages inactive', 'Pages speculative', 'Pages wired down', 'File-backed pages', 'Anonymous pages', 'Pages occupied by compressor'].map((name) => `${name}: 1000.`)].join('\n'),
+      '/sbin/route': '  interface: en0\n'
+    })
   ])
   processes.stop()
 }
@@ -132,19 +160,31 @@ async function ssh(): Promise<void> {
   await sshReaders({ 'env-a': 'build-box' }).get('env-a')!.read().catch(() => null)
 }
 
+const linuxNow = '/proc/stat:cpu0 1 1 1 1 1 1 1\n/proc/uptime:100.00 1.00\n/proc/meminfo:MemTotal: 1000 kB'
+
 /** What runs every program there is on each system. */
 const RUNS: Record<Program['on'], () => Promise<unknown>> = {
   'every computer': () => Promise.all([orca(), ssh()]),
   Windows: windows,
-  Linux: () => linux({ [NVIDIA_VERSION_PATH]: 'loaded', [PROC_MOUNTINFO_PATH]: '32 22 0:44 / /tank rw - zfs tank rw' }),
-  WSL: () => linux({ [PROC_OSRELEASE_PATH]: '6.6.0-microsoft-standard-WSL2' }, ['nvidia-smi']),
+  Linux: () => Promise.all([
+    linux({ [NVIDIA_VERSION_PATH]: 'loaded', [PROC_MOUNTINFO_PATH]: '32 22 0:44 / /tank rw - zfs tank rw' }),
+    overSsh('Linux box 6.1 x86_64', { now: linuxNow, gpu: `=${NVIDIA_VERSION_PATH}\t`, mounts: `${PROC_MOUNTINFO_PATH}:32 22 0:44 / /tank rw - zfs tank rw` })
+  ]),
+  WSL: () => Promise.all([
+    linux({ [PROC_OSRELEASE_PATH]: '6.6.0-microsoft-standard-WSL2' }, ['nvidia-smi']),
+    overSsh('Linux box 6.6.0-microsoft-standard-WSL2 x86_64', { now: linuxNow, gpu: '=/usr/lib/wsl/lib/nvidia-smi\t' })
+  ]),
   Mac: mac
 }
 
 for (const [on, run] of Object.entries(RUNS)) {
   test(`the programs of ${on} are the ones on the list, asked what it says there`, async () => {
     const listed = PROGRAMS.filter((program) => program.on === on)
-    const { started, refused } = await startedBy(run)
+    askedOverSsh.length = 0
+    const local = await startedBy(run)
+    const refused = local.refused
+    const started = [...local.started, ...askedOverSsh]
+    if (on !== 'every computer' && on !== 'Windows') assert.ok(askedOverSsh.length > 0, 'a host over SSH was asked for programs')
     const isRun = (one: Pick<Program, 'files' | 'asks'>) => started.some(({ file, args }) => allows(one, file, args))
 
     const strays = started.filter(({ file, args }) => !listed.some((program) => allows(program, file, args)))
@@ -164,6 +204,16 @@ for (const [on, run] of Object.entries(RUNS)) {
       const { uses, odd } = file.endsWith('osascript') ? inJavaScript(args[at]!) : inPowerShell(args[at]!)
       assert.deepEqual([uses, odd], [[...program.uses].sort(), []], `what the script of ${program.files[0]} uses`)
     }
+  })
+}
+
+for (const { on, uses } of OVER_SSH) {
+  test(`the script for a host with ${on} uses what the list says, and nothing else`, () => {
+    const scripts = on === 'Mac' ? [macScript('m')] : [linuxScript('m', false), linuxScript('m', true)]
+    const found = scripts.map((script) => inShell(`${greeting('m')}\n${script}`))
+    assert.deepEqual(sorted(found.flatMap((one) => one.uses)), [...uses].sort())
+    // The script itself, and what it is asked to run: only what src/start.ts lets this side ask for.
+    for (const { odd } of found) assert.deepEqual(odd, ['eval "$s"', '"$@"', '"$@"'])
   })
 }
 
@@ -224,22 +274,58 @@ function inJavaScript(script: string): { uses: string[]; odd: string[] } {
   }
 }
 
+/** What the shell does by itself, starting nothing. */
+const BUILT_IN = ['[', ':', 'break', 'cd', 'continue', 'echo', 'eval', 'exec', 'exit', 'export', 'false', 'kill', 'printf', 'read', 'return', 'set', 'trap', 'true', 'unset', 'wait']
+const RESERVED = ['if', 'then', 'else', 'elif', 'fi', 'while', 'until', 'do', 'done', 'esac', '{', '}', '!']
+
+/** The programs in a script for `sh`: what comes where a command does, or after the script's own
+ *  `run`, and is not the shell's or one of the script's functions; and what would run something
+ *  that is not written there. */
+function inShell(script: string): { uses: string[]; odd: string[] } {
+  const functions = all(script, /^([a-z]+)\(\) \{/gm)
+  // What is quoted is one word, except what a trap or another shell is given to run.
+  const text = script
+    .replace(/^\s*#.*$/gm, '')
+    .replace(/\btrap '([^']*)'[^;\n]*/g, '; $1 ;')
+    .replace(/ -c '([^']*)'/g, '; $1 ;')
+    .replace(/\$\(\(.*?\)\)/g, '0')
+    .replace(/'(?:[^']|'\\'')*'/g, "''")
+    .replace(/^[a-z]+\(\) \{/gm, '{')
+    .replace(/\bfor \w+(?: in [^;\n]*)?/g, '')
+    .replace(/\bcase [^\n]*? in\b/g, ';')
+    // The patterns of a \`case\`, which end like a subshell does.
+    .replace(/(^|;;?|\n)(\s*)[^\s()";]+(?:\|[^\s()";]+)*\)|(^|\n)\s*''\*?\)/g, '$1$2;')
+  const uses: string[] = []
+  const odd: string[] = []
+  for (const part of text.split(/\n|&&|\|\||\$\(|[;|()]|(?<![<>])&(?!-)/)) {
+    const words = part.trim().split(/\s+/).filter((word) => !/^\d?[<>]/.test(word) && word !== '/dev/null')
+    while (words.length > 0 && (RESERVED.includes(words[0]!) || /^\w+=/.test(words[0]!) || words[0] === 'exec' || words[0] === 'run')) words.shift()
+    const [command = ''] = words
+    // What is left of `"$(…)"` once it has been taken apart is a quote.
+    if (command === '' || command === '"' || functions.includes(command)) continue
+    if (command === 'eval' || /["$`]/.test(command)) odd.push(command === 'eval' ? words.join(' ') : command)
+    else if (!BUILT_IN.includes(command)) uses.push(command)
+  }
+  return { uses: sorted(uses), odd }
+}
+
 test('what a script uses is found', () => {
   assert.deepEqual(inPowerShell("$x = Get-Item 'a'; [System.Net.WebClient]::new(); New-Object System.IO.File; if ($a -eq 1) { }"), { uses: ['Get-Item', 'New-Object', 'System.IO.File', 'System.Net.WebClient'], odd: [] })
   assert.deepEqual(inPowerShell('start-process x; Invoke-CimMethod -ClassName Win32_Process -MethodName Create').uses, ['Create', 'Invoke-CimMethod', 'Win32_Process', 'start-process'])
   assert.deepEqual(inPowerShell('& $x; whoami.exe; iwr y').odd, ['&', '.exe', 'iwr'])
   assert.deepEqual(inJavaScript("ObjC.import('Cocoa'); $.NSTask.launch; Application('Finder')"), { uses: ['Cocoa', 'NSTask'], odd: ['Application'] })
+  assert.deepEqual(inShell(`x=1; ls -l | sort 2>/dev/null && { rm "$x"; }\nif [ "$x" ]; then curl y & fi\ncase $x in\n  a|b) nc z ;;\n  'c '*) $x ;;\nesac\ntrap 'reboot' EXIT\ny=$(whoami)`), { uses: ['curl', 'ls', 'nc', 'reboot', 'rm', 'sort', 'whoami'], odd: ['$x'] })
 })
 
 // --- what the code could do some other way ------------------------------------------------------
 
 /** What Node offers that is used, and nothing with a network or a program in it. */
-const MODULES = ['node:crypto', 'node:fs', 'node:fs/promises', 'node:os', 'node:path', 'node:perf_hooks', 'node:readline', 'node:string_decoder', 'node:url']
+const MODULES = ['node:crypto', 'node:events', 'node:fs', 'node:fs/promises', 'node:os', 'node:path', 'node:perf_hooks', 'node:readline', 'node:string_decoder', 'node:url']
 const NETWORK = ['fetch', 'WebSocket', 'WebSocketStream', 'EventSource', 'XMLHttpRequest', 'sendBeacon', 'WebTransport', 'RTCPeerConnection']
 /** Ways to reach a module or run code that the check of the imports would not see. */
 const DOORS = ['require', 'createRequire', 'getBuiltinModule', '_linkedBinding', 'dlopen', 'eval', 'Function', 'importScripts', 'Worker', 'SharedWorker']
 /** The names of the listed programs. Orca's own command goes by any of the last two. */
-const NAMES = [...PROGRAMS.flatMap(({ files }) => files.map((file) => nameOf(file))), 'orca', 'orca-ide']
+const NAMES = [...[...PROGRAMS.flatMap(({ files }) => files), ...OVER_SSH.flatMap(({ uses }) => uses)].map((file) => nameOf(file)), 'orca', 'orca-ide']
 
 function nameOf(file: string): string {
   return path.win32.basename(file).replace(/\.(exe|cmd|bat|com)$/i, '')
@@ -280,10 +366,10 @@ const root = fileURLToPath(new URL('..', import.meta.url))
 const read = (file: string): string => readFileSync(path.join(root, file), 'utf8')
 
 describe('nothing else starts a program or makes a network request', () => {
-  test('the worker, and the collector for a host over SSH', () => {
+  test('the worker', () => {
     const files = readdirSync(path.join(root, 'src'), { recursive: true, encoding: 'utf8' }).filter((file) => file.endsWith('.ts')).map((file) => `src/${file.replaceAll('\\', '/')}`)
     assert.ok(files.includes('src/worker.ts') && files.includes('src/locales/en.ts'))
-    assert.deepEqual([...files, 'tools/ssh-collector.ts'].flatMap((file) => problemsIn(file, read(file))), [])
+    assert.deepEqual(files.flatMap((file) => problemsIn(file, read(file))), [])
   })
 
   test('the panel as it is built, its styles and its page included', () => {
@@ -308,7 +394,7 @@ describe('nothing else starts a program or makes a network request', () => {
       ["globalThis['WebSocket']", /uses WebSocket/],
       ["process.getBuiltinModule('net')", /uses getBuiltinModule/],
       ["new Function('return 1')", /uses Function/],
-      ["this.run('lscpu', [])", /runs lscpu/],
+      ["this.run('lsusb', [])", /runs lsusb/],
       ["const LSOF = '/usr/sbin/lsof'", /names the program \/usr\/sbin\/lsof/],
       ["path.win32.join(root, 'whoami.exe')", /names the program whoami\.exe/],
       ["image.src = 'https://example.invalid/x.png'", /has the address/]

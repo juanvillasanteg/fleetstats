@@ -1274,7 +1274,7 @@ describe('a Linux that does not behave', () => {
     assert.equal(reader.snapshot()?.battery, null)
   })
 
-  test('disk space is the real disk where / is a small image that is always full', () => {
+  test('disk space is the real disk where / is a small image that is always full', async () => {
     const GIB = 2 ** 30
     const at = (volumes: Record<string, { bsize: number; blocks: number; bavail: number } | null>) => {
       const asked: string[] = []
@@ -1294,17 +1294,17 @@ describe('a Linux that does not behave', () => {
     const disk = { bsize: 4096, blocks: 100 * (GIB / 4096), bavail: 60 * (GIB / 4096) }
     // An ordinary machine: `/` is the disk, and nothing else is asked.
     const usual = at({ '/': disk })
-    void usual.reader.refresh()
+    await usual.reader.refresh()
     assert.deepEqual(usual.asked, ['/'])
     assert.deepEqual([usual.reader.snapshot()?.disk?.totalBytes, usual.reader.snapshot()?.disk?.usedBytes], [100 * GIB, 40 * GIB])
     // Fedora Atomic: the real disk is at /sysroot.
     const atomic = at({ '/': image, '/sysroot': disk, '/var': disk })
-    void atomic.reader.refresh()
+    await atomic.reader.refresh()
     assert.deepEqual(atomic.asked, ['/', '/sysroot'])
     assert.equal(atomic.reader.snapshot()?.disk?.totalBytes, 100 * GIB)
     // Nothing of a real size anywhere (a tiny container): `/` as it is, rather than nothing.
     const tiny = at({ '/': image })
-    void tiny.reader.refresh()
+    await tiny.reader.refresh()
     assert.deepEqual(tiny.asked, [...LINUX_SPACE_PATHS])
     assert.equal(tiny.reader.snapshot()?.disk?.totalBytes, 4096 * 2_000)
   })

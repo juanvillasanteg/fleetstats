@@ -1,5 +1,5 @@
 node_modules/
-# What Orca writes for development, and the built SSH collector.
+# What Orca writes for development.
 .orca/
 # Which hosts are read over SSH: yours alone.
 ssh-hosts.json

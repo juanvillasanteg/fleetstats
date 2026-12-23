@@ -68,39 +68,38 @@ This panel has been used on real computers with **Windows and WSL 2 only**, thre
 
 The code that reads a computer also runs on GitHub's virtual machines, with Linux, Windows, and Macs with Apple and Intel processors, and works on all of them. Those machines have no battery, and hardly any has a GPU or a sensor to read.
 
+Over SSH, a real host has been read only with WSL 2, from Windows and from Linux. GitHub's Linux and Mac machines read themselves over SSH, with the same figures as without it, and so does a container with BusyBox. No Mac has been read over a network yet, and none with a sensor or a battery.
+
 Most of the code that reads each system comes from Fleet Monitor, whose author measured it on Macs with an M1 Max and an M2 Max and on a Windows 11 desktop. If something looks wrong on your computer, please [open an issue](https://github.com/juanvillasanteg/fleetstats/issues).
 
-## Linux hosts over SSH
+## Hosts over SSH
 
-A paired Linux host can be read over SSH instead of through the plugin's log, which gives its full list of processes. For now this is set up by hand, and it needs FleetStats loaded from a folder of yours (see [Develop](#develop)), because its configuration goes in that folder.
+A paired host with Linux or macOS can be read over SSH instead of through the plugin's log, which gives its full list of processes. **Nothing has to be installed on it.** For now this is set up by hand, and it needs FleetStats loaded from a folder of yours (see [Develop](#develop)), because its configuration goes in that folder.
 
-1. The host needs Node 18 or newer, and an SSH alias that connects without asking for anything: a key, and the host already in `known_hosts`.
-2. Build the collector and copy it to the host:
-
-   ```bash
-   npm ci
-   npm run build:collector
-   ssh my-host 'mkdir -p ~/.local/share/fleetstats'
-   scp .orca/collector.mjs my-host:.local/share/fleetstats/collector.mjs
-   ```
-
-3. Create `ssh-hosts.json` beside `orca-plugin.json`, with the id Orca gives the host (`orca environment list --json`) and its SSH alias. Git ignores this file.
+1. You need an SSH alias for the host that connects without asking for anything: a key, and the host already in `known_hosts`. A Mac has to have **Remote Login** on, in System Settings > General > Sharing.
+2. Create `ssh-hosts.json` beside `orca-plugin.json`, with the id Orca gives the host (`orca environment list --json`) and its SSH alias. Git ignores this file.
 
    ```json
    { "<environment id>": "my-host" }
    ```
 
-4. Reload the plugin.
+3. Reload the plugin.
 
-The collector runs as your SSH user, only while FleetStats is asking, and ends when the connection closes. It installs no service. Build it and copy it again when you update FleetStats.
+FleetStats keeps one connection open while it reads the host, and sends it a script that the host's own `/bin/sh` runs from memory, as your SSH user. It copies nothing to the host and changes nothing on it. It does not matter which shell you use there.
+
+- **It ends with the connection**, and by itself some five minutes after a connection that was cut.
+- **It costs little.** On a desktop with 500 processes, a reading takes 2 ms of one core, and 14 ms with the list of processes, which is read only while you look at it and every 30 seconds otherwise. It takes about 9 MB of memory; a Mac, some 30 MB more.
+- **Windows hosts cannot be read this way.** They are read through the plugin.
+
+[src/programs.ts](src/programs.ts) lists what the script runs on the host, and [src/ssh-scripts.ts](src/ssh-scripts.ts) is the script. If you copied the collector of an earlier version to a host, you can delete `~/.local/share/fleetstats` there.
 
 ## Privacy
 
 - **What is read**: the figures above, the computer's name, its system, processor and uptime, and the name, process id, owner, start time and use of its processes. Never their arguments or their environment. Where a program's name comes from its path, only the name is kept.
 - **What leaves the computer**: FleetStats makes no network requests of its own and sends nothing to its author or to anyone else. So that a paired computer can show this one, it writes a reading to its own log in Orca every 5 seconds, and its busiest processes every 30. Any Orca paired with this computer can read that log, and so can anyone who can run Orca's command line on it. Turn off **Publish this computer's readings** in the plugin's settings to stop it.
-- **Over SSH**, only if you set it up, the host answers through your own connection.
+- **Over SSH**, only if you set it up, the host answers through your own connection. The folders its programs are in stay on it: only their names are sent.
 - **It only looks.** It never changes anything on a host, and never closes a process other than the ones it starts itself.
-- **What it runs**: to read a computer it runs a few programs that are already there, such as PowerShell on Windows or `ps` on a Mac. [src/programs.ts](src/programs.ts) lists every one, on which system, what for and exactly what it is asked. FleetStats refuses to start any other, and a test fails when the code and the list do not agree. The list also says what that cannot see.
+- **What it runs**: to read a computer it runs a few programs that are already there, such as PowerShell on Windows or `ps` on a Mac. [src/programs.ts](src/programs.ts) lists every one, on which system, what for and exactly what it is asked. FleetStats refuses to start any other, or to ask a host for it over SSH, and a test fails when the code and the list do not agree. The list also says what that cannot see.
 
 The history is kept in memory for half an hour and is lost when Orca closes.
 

@@ -27,19 +27,76 @@ defaults:
     shell: bash
 
 jobs:
-  # For trying what a Mac gives to a plain shell. Goes away before the pull request.
-  probe:
+  linux:
+    name: Linux, and the panel
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      # Mostly waiting between two readings, so the rest goes on meanwhile. The job still fails if
+      # it does.
+      - &read
+        name: Read this computer
+        run: node tools/smoke-system.ts
+        background: true
+      # As a host is read, with the `ssh` and the `sshd` of the runner. Windows cannot be a host.
+      - &read-ssh
+        name: Read this computer over SSH
+        if: runner.os != 'Windows'
+        run: node tools/smoke-ssh.ts
+        background: true
+      - name: Read a host with BusyBox over SSH
+        run: |
+          docker run --rm -v "$PWD:/plugin:ro" -w /plugin node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f \
+            sh -c 'apk add -q openssh && node tools/smoke-ssh.ts'
+        background: true
+      - &packages
+        name: Get the tools
+        run: npm ci --no-audit --no-fund
+      - &orca
+        name: Get Orca
+        run: .github/orca.sh
+      - name: The manifest
+        run: npm run validate
+      - name: Types
+        run: npm run typecheck
+      - &unit
+        name: Unit tests
+        run: npm test
+      - name: dashboard/dist is what its source builds
+        run: |
+          npm run build:panel
+          git diff --exit-code --stat -- dashboard/dist || { echo "::error::Run npm run build:panel and commit dashboard/dist"; exit 1; }
+      - name: Get Chromium
+        run: node node_modules/playwright-core/cli.js install --no-shell chromium
+      - name: Browser tests
+        run: npm run test:panel
+
+  # The readers on the real system, and the unit tests, some of which depend on it.
+  systems:
+    if: github.event_name != 'pull_request' || !github.event.repository.private
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, macos-26-intel, ubuntu-latest]
+        os:
+          - windows-latest
+          - macos-latest # Apple silicon
+          - macos-26-intel
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 6
+    timeout-minutes: 8
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-      - run: node tools/smoke-ssh.ts
+      - *checkout
+      - *node
+      - *read
+      - *read-ssh
+      - *packages
+      - *orca
+      - *unit

@@ -176,6 +176,7 @@ export class LinuxHost implements Host {
 
   /** New readers, which know nothing yet: at the start, and when the host has started again. */
   private begin(): void {
+    this.now = new HostFiles()
     const mono = (): number => this.stamp + (performance.now() - this.stampedAt)
     const space = spaceOf(this.link)
     const readFile = (path: string): Promise<string | null> => this.readFile(path)
@@ -399,8 +400,8 @@ export class MacHost implements Host {
 
   async read(processes: boolean, watched: boolean): Promise<{ sample: LocalSample; table: ProcessTable | null }> {
     const once = this.known ? null : this.programs(SYSCTL_PATH, MAC_ONCE_ARGS, { timeout: 0, maxBuffer: 4_096 })
-    this.now = parseMacNow(await this.link.askHelper('now', MAC_HELPER_DEADLINE_MS))
-    this.stamp = this.now?.at ?? Date.now()
+    const now = parseMacNow(await this.link.askHelper('now', MAC_HELPER_DEADLINE_MS))
+    this.stamp = now?.at ?? Date.now()
     this.stampedAt = performance.now()
     if (once) {
       const [cores, memory, booted, model] = (await once).stdout.split('\n')
@@ -411,7 +412,13 @@ export class MacHost implements Host {
       this.bootedAt = bootedAt
       this.known = { cores: Number(cores), memory: Number(memory), bootedAt, model: model?.trim() ?? '' }
     }
-    const { sampler, list } = (this.readers ??= this.begin(this.known!))
+    if (!this.readers) {
+      // They take what there is as the reading before, and there is none.
+      this.now = null
+      this.readers = this.begin(this.known!)
+    }
+    this.now = now
+    const { sampler, list } = this.readers
     const [table] = await Promise.all([processes ? this.listWith(list, watched) : null, sampler.prepare(watched)])
     const sample = sampler.sample()
     // Nothing at all answered: the connection is as good as gone.
@@ -440,7 +447,7 @@ export class MacHost implements Host {
     let lines = ''
     let quiet: ReturnType<typeof setTimeout> | undefined
     this.link.listenTop((line) => {
-      lines += `${line}\n`
+      lines = lines.length < LIST_MAX ? `${lines}${line}\n` : ''
       clearTimeout(quiet)
       quiet = setTimeout(() => {
         child.stdout.emit('data', lines)
