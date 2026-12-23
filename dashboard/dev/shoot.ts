@@ -1,44 +1,21 @@
-// Captures of the panel on every kind of host, in both themes and at both widths, to look at:
-//   node dashboard/dev/shoot.ts <folder> overview [scene …]
-//   node dashboard/dev/shoot.ts <folder> hosts [scene/host …]     the page of each host
-//   node dashboard/dev/shoot.ts <folder> parts [scene/host …]     each panel of a host
-// A page or a panel is captured whole, however long it is.
-import { mkdirSync } from 'node:fs'
+// Captures of every screen of the panel (screens.ts), whole, in both themes and at both widths, to
+// look at. After building it:
+//   node dashboard/dev/shoot.ts <folder> [part of a name …]      three, three/wsl, /cpu, settings …
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { AT_ONCE, launch, show } from './browser.ts'
-import { SCENES, type Scene } from './samples.ts'
-import type { Theme } from './themes.ts'
-import { PARTS } from '../src/model/host.ts'
+import { ROOT } from './browser.ts'
+import { capture, inBrowsers } from './capture.ts'
+import { fileOf, named, screensOf } from './screens.ts'
 
-const [folder = 'dashboard/shots', what = 'overview', ...only] = process.argv.slice(2)
+const [folder = 'dashboard/shots', ...only] = process.argv.slice(2)
+const screens = await screensOf(ROOT)
+const names = named(screens.keys(), only)
 mkdirSync(folder, { recursive: true })
-const SIZES = [{ width: 406, height: 1060 }, { width: 300, height: 900 }]
-const THEMES: Theme[] = ['dark', 'light']
-type Job = { name: string; scene: Scene; host?: string; part?: string; theme: Theme; width: number; height: number }
-
-const every = (job: Omit<Job, 'theme' | 'width' | 'height'>): Job[] => SIZES.flatMap((size) => THEMES.map((theme) => ({ ...job, ...size, theme })))
-const scenes = (Object.keys(SCENES) as Scene[]).filter((scene) => scene !== 'full')
-const hosts = scenes.flatMap((scene) => (scene === 'ten' ? [] : SCENES[scene](Date.now()).map(({ id }) => ({ scene, host: id })))).filter(({ scene, host }) => !only.length || only.includes(`${scene}/${host}`))
-let jobs: Job[] = scenes.filter((scene) => !only.length || only.includes(scene)).flatMap((scene) => every({ name: scene, scene }))
-if (what === 'hosts') jobs = hosts.flatMap(({ scene, host }) => every({ name: `${scene}-${host}`, scene, host }))
-if (what === 'parts') jobs = hosts.flatMap(({ scene, host }) => PARTS.flatMap((part) => every({ name: `${scene}-${host}-${part}`, scene, host, part })))
-
-const browser = await launch()
-await Promise.all(
-  Array.from({ length: AT_ONCE }, async () => {
-    for (let job = jobs.shift(); job; job = jobs.shift()) {
-      const { name, host, part, ...shown } = job
-      const page = await show(browser, { ...shown, live: false, ...(host ? { prefs: { 'fleetstats:panel': { page: host, ...(part ? { panel: { host, part } } : {}) } } } : {}) })
-      if (host) await page.locator(part ? '[data-layer="part"]' : '[data-layer="page"]').waitFor()
-      await page.waitForTimeout(250)
-      if (host) {
-        const more = await page.locator('[data-layer]:not([inert]) .scroll').evaluate((list) => list.scrollHeight - list.clientHeight)
-        if (more > 0) await page.setViewportSize({ width: job.width, height: job.height + more })
-        await page.waitForTimeout(80)
-      }
-      await page.screenshot({ path: join(folder, `${name}-${job.width}-${job.theme}.png`) })
-      await page.context().close()
-    }
-  })
-)
-await browser.close()
+await inBrowsers(names, async (name, browser) => {
+  const screen = screens.get(name)!
+  const { images, missing, wrong } = await capture(browser, screen)
+  images?.forEach((image, i) => writeFileSync(join(folder, fileOf(name, screen.shots[i]!)), image))
+  if (!wrong && !missing) return
+  console.error(`${name}: ${wrong ?? missing}`)
+  process.exitCode = 1
+})
