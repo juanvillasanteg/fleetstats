@@ -10,8 +10,8 @@ import * as mac from '../src/mac-system.ts'
 import { oneLineName, parseCpuTime, parsePs, parseTopMem, parseTopSample, processName } from '../src/processes.ts'
 import * as host from '../src/ssh-host.ts'
 import { PATIENCE, SshConnection } from '../src/ssh.ts'
-import { FakeSsh, inStoppedTime, LINUX, linuxHost, type Answers, linuxNow, MAC, macHost, reading, WSL } from './fake-hosts.ts'
-import { fixtureText } from './helpers.ts'
+import { FakeSsh, LINUX, linuxHost, type Answers, linuxNow, MAC, macHost, reading, WSL } from './fake-hosts.ts'
+import { fixtureText, inStoppedTime } from './helpers.ts'
 
 type Part = 'parsers' | 'more parsers' | 'connection' | 'linux' | 'wsl' | 'mac'
 const part = workerData as Part
@@ -184,7 +184,7 @@ const ANSWERS: Record<string, (size: number) => string | null> = {
 /** Every question of a kind of host answered with each of those, and the rest as it should be:
  *  whatever comes, a reading ends, and one of another host does not wait for it. */
 async function hostile(kind: string, about: string, make: (over: Record<string, string | null>) => { asked: string[]; answers: Answers }): Promise<void> {
-  await inStoppedTime(async (pass) => {
+  await inStoppedTime(async ({ pass }) => {
     const usual = make({})
     const once = reading(usual.answers, about)
     await Promise.all([once.reader.read(true, true), pass(1_000)])

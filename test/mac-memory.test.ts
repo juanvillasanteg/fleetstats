@@ -1,7 +1,8 @@
 // The Mac memory reader (src/mac-memory.ts): vm_stat and sysctl parsing, Activity Monitor's
 // formula, swap rates, and the reader with a fake exec, so no command runs. Every value is invented.
 import { execFile } from 'node:child_process'
-import { assert, describe, test } from 'orca/testing'
+import { mock } from 'node:test'
+import { afterEach, assert, describe, test } from 'orca/testing'
 import {
   createRunBounded,
   MacMemoryReader,
@@ -17,7 +18,7 @@ import {
   type ExecFile,
   type ExecResult
 } from '../src/mac-memory.ts'
-import { fixtureText } from './helpers.ts'
+import { answered, fixtureText } from './helpers.ts'
 
 const GIB = 2 ** 30
 const SYSCTL_16G = '17179869184\ntotal = 8192.00M  used = 6348.25M  free = 1843.75M  (encrypted)\n2\n18\n'
@@ -307,10 +308,14 @@ describe('MacMemoryReader', () => {
 })
 
 describe('runBounded', () => {
+  afterEach(() => mock.timers.reset())
+
   test('a child that never exits is answered for at its timeout, killed, and at most 4 are left waiting', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
     const children: { kills: string[]; exitListeners: (() => void)[] }[] = []
     let spawned = 0
-    const run = createRunBounded((() => {
+    const run = createRunBounded(((_file: string, _args: string[], { timeout, killSignal }: { timeout: number; killSignal: string }) => {
+      assert.deepEqual([timeout, killSignal], [50, 'SIGKILL'], 'Node is told to kill it first')
       spawned += 1
       const child = { kills: [] as string[], exitListeners: [] as (() => void)[] }
       children.push(child)
@@ -324,30 +329,30 @@ describe('runBounded', () => {
         once: (_event: 'exit', listener: () => void) => child.exitListeners.push(listener)
       }
     }) as never)
-    const started = Date.now()
-    const results = await Promise.all(Array.from({ length: MAX_LINGERING }, () => run('/usr/bin/vm_stat', [], { timeout: 50, maxBuffer: 1024 })))
-    const took = Date.now() - started
-    assert.ok(took >= 290 && took < 1_500, `answered after ${took} ms (timeout + 250 ms)`)
-    assert.ok(results.every((r) => r.error?.killed === true), 'as timed out')
+    const reads = Promise.all(Array.from({ length: MAX_LINGERING }, () => run('/usr/bin/vm_stat', [], { timeout: 50, maxBuffer: 1024 })))
+    mock.timers.tick(299)
+    assert.equal(await answered(reads), null, 'not before its timeout and 250 ms')
+    mock.timers.tick(1)
+    assert.ok((await answered(reads))?.every((r) => r.error?.killed === true), 'as timed out')
     assert.deepEqual(children.map((c) => c.kills), [['SIGKILL'], ['SIGKILL'], ['SIGKILL'], ['SIGKILL']])
     const busy = await run('/usr/bin/vm_stat', [], { timeout: 50, maxBuffer: 1024 })
     assert.equal(spawned, 4, 'no fifth child while four have not exited')
     assert.equal((busy.error as { code?: unknown } | null)?.code, 'EBUSY')
     children[0]!.exitListeners.forEach((l) => l())
-    await run('/usr/bin/vm_stat', [], { timeout: 50, maxBuffer: 1024 })
+    void run('/usr/bin/vm_stat', [], { timeout: 50, maxBuffer: 1024 })
     assert.equal(spawned, 5, 'one exited: room for one more')
   })
 
   test('a real command that answers in time is read as usual, and one that does not is killed on time', async () => {
     if (process.platform === 'win32') return
+    // With this clock stopped only Node's own timeout can end them, as it should.
+    mock.timers.enable({ apis: ['setTimeout'] })
     // Neither is one of the programs in src/programs.ts, so they are started without src/start.ts.
     const run = createRunBounded(execFile as unknown as Parameters<typeof createRunBounded>[0])
     const ok = await run('/bin/echo', ['ok'], { timeout: 2_000, maxBuffer: 1024 })
     assert.equal(ok.error, null)
     assert.equal(ok.stdout, 'ok\n')
-    const started = Date.now()
-    const slow = await run('/bin/sleep', ['5'], { timeout: 200, maxBuffer: 1024 })
-    assert.ok(Date.now() - started < 1_500)
-    assert.equal(slow.error?.killed, true)
+    const slow = await run('/bin/sleep', ['20'], { timeout: 1, maxBuffer: 1024 })
+    assert.deepEqual([slow.error?.killed, (slow.error as { signal?: unknown } | null)?.signal], [true, 'SIGKILL'])
   })
 })

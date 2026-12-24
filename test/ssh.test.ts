@@ -2,7 +2,6 @@
 // it; a host that gets stuck, is not one of those that can be read, or says what it should not; and
 // what comes of a host's answers. The hosts are invented (fake-hosts.ts). src/ssh-scripts.ts is
 // tested in ssh-scripts.test.ts.
-import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -14,16 +13,16 @@ import { FleetPoller } from '../src/poller.ts'
 import { readSettings } from '../src/settings.ts'
 import { PATIENCE, SshConnection, sshReaders, type RemoteReader } from '../src/ssh.ts'
 import { STAY_SECONDS } from '../src/ssh-scripts.ts'
-import { alive, envelope, FakeTime, gone, localSample, okResult } from './helpers.ts'
+import { alive, answered, envelope, FakeTime, gone, inStoppedTime, localSample, okResult, signal, until } from './helpers.ts'
 import { startedBy } from './started.ts'
 import { sleep } from '../tools/smoke.ts'
-import { FakeSsh, inStoppedTime, LINUX, linuxHost, MAC, macHost, reading, WSL } from './fake-hosts.ts'
+import { FakeSsh, LINUX, linuxHost, MAC, macHost, reading, WSL } from './fake-hosts.ts'
 
 describe('the conversation', () => {
-  function open(stuckMs?: number) {
+  function open() {
     const ssh = new FakeSsh()
     const frames: string[] = []
-    const connection = new SshConnection(ssh.child, (text) => frames.push(text), () => undefined, stuckMs)
+    const connection = new SshConnection(ssh.child, (text) => frames.push(text), () => undefined)
     return { ssh, frames, connection, mark: connection.mark }
   }
 
@@ -59,20 +58,25 @@ describe('the conversation', () => {
     await assert.rejects(connection.ask('now'), /too much/)
   })
 
-  test('does not take for stuck an answer that is still coming, only one that has stopped', async () => {
-    const { ssh, connection, mark } = open(200)
+  test('does not take for stuck an answer that is still coming, only one that has stopped', () => inStoppedTime(async ({ pass }) => {
+    const { ssh, connection, mark } = open()
     await ssh.greet(mark)
     const long = connection.ask('processes')
     for (let i = 0; i < 8; i += 1) {
-      await sleep(80)
+      await pass(PATIENCE.stuckMs - 1_000, 1_000)
       await ssh.say('a line\n')
     }
     await ssh.say(`\n${mark} 0\n`)
-    assert.equal((await long).text, 'a line\n'.repeat(8))
-    const never = connection.ask('battery')
+    assert.equal((await answered(long))?.text, 'a line\n'.repeat(8))
+    const never = assert.rejects(connection.ask('battery'), /did not answer battery/)
+    await pass(1_000)
     await ssh.say('some of it')
-    await assert.rejects(never, /did not answer battery/)
-  })
+    await pass(PATIENCE.stuckMs - 50)
+    assert.equal(ssh.killed, false)
+    await pass(50)
+    assert.equal(ssh.killed, true)
+    await never
+  }))
 
   test('ends when a host keeps talking and nobody has asked', async () => {
     const { ssh, connection, mark } = open()
@@ -135,7 +139,7 @@ describe('a Linux host', () => {
     }
   })
 
-  test('has its processes counted over its own time, however slow the network is', () => inStoppedTime(async (pass) => {
+  test('has its processes counted over its own time, however slow the network is', () => inStoppedTime(async ({ pass }) => {
     const clock = { up: 1_000 }
     const host = linuxHost(clock)
     // The first list takes a second to come whole, and the second does not.
@@ -152,7 +156,7 @@ describe('a Linux host', () => {
     reader.close()
   }))
 
-  test('is asked what a process runs once, and every five minutes only whose each one is', () => inStoppedTime(async (pass) => {
+  test('is asked what a process runs once, and every five minutes only whose each one is', () => inStoppedTime(async ({ pass }) => {
     const clock = { up: 1_000 }
     let more = ''
     // One has become somebody else's since.
@@ -215,7 +219,7 @@ describe('a host that does not go well', () => {
     for (const [code, says] of [[1, /could not run \/bin\/sh \(1\): only Linux and Macs/], [255, /ssh ended \(255\)/]] as const) {
       const ends = sshReaders({ 'env-a': 'pc' }, null, () => {
         const ssh = new FakeSsh()
-        setImmediate(() => ssh.emit('close', code))
+        process.nextTick(() => ssh.emit('close', code))
         return ssh.child
       }).get('env-a')!
       await assert.rejects(ends.read(), says)
@@ -228,73 +232,75 @@ describe('a host that does not go well', () => {
     assert.equal(opened[0]!.killed, true)
   })
 
-  test('gets stuck in one thing: the rest goes on, and it is asked once more and then left', async () => {
+  test('gets stuck in one thing: the rest goes on, and it is asked once more and then left', () => inStoppedTime(async ({ through }) => {
     const clock = { up: 1_000 }
     const host = linuxHost(clock, { battery: null })
-    const { reader, opened } = reading(host.answers, LINUX, { stuckMs: 400 })
-    assert.ok(await reader.read(false))
+    const { reader, opened } = reading(host.answers)
+    assert.ok(await through(reader.read(false)))
     clock.up += 70
     // It waits behind the battery for as long as that is given, and then goes without it.
-    assert.equal(decoded(await reader.read(false)).beacon.cpu, 75)
+    assert.equal(decoded(await through(reader.read(false))).beacon.cpu, 75)
     clock.up += 70
-    assert.equal(decoded(await reader.read(false)).beacon.cpu, 75)
+    assert.equal(decoded(await through(reader.read(false))).beacon.cpu, 75)
     const batteries = () => host.asked.filter((question) => question === 'battery').length
     assert.deepEqual([batteries(), opened.length], [2, 3])
     clock.up += 70
-    assert.equal(decoded(await reader.read(false)).beacon.cpu, 75)
+    assert.equal(decoded(await through(reader.read(false))).beacon.cpu, 75)
     assert.deepEqual([batteries(), opened.length], [2, 3])
     reader.close()
-  })
+  }))
 
-  test('what a reading cannot do without is asked for as long as it takes', async () => {
+  test('what a reading cannot do without is asked for as long as it takes', () => inStoppedTime(async ({ through }) => {
     const silentTwice = (host: { answers: (question: string) => string | null }, what: string) => {
       let times = 0
       return (question: string) => (question.includes(what) && ++times <= 2 ? null : host.answers(question))
     }
+    // Little patience, so that the connection is always the first to give up.
     for (const [about, host, needed, model] of [[LINUX, linuxHost({ up: 1_000 }), 'now', 'Example CPU'], [MAC, macHost(), 'brand_string', 'Apple M2']] as const) {
       const { reader } = reading(silentTwice(host, needed), about, { stuckMs: 100 })
-      await reader.read(false).catch(() => undefined)
-      assert.equal(decoded(await reader.read(false)).beacon.cpuModel, model)
+      await through(reader.read(false)).catch(() => undefined)
+      assert.equal(decoded(await through(reader.read(false))).beacon.cpuModel, model)
       reader.close()
     }
 
     const clock = { up: 1_000 }
     const { reader } = reading(silentTwice(linuxHost(clock), 'once'), LINUX, { stuckMs: 100 })
-    await reader.read(false).catch(() => undefined)
+    await through(reader.read(false)).catch(() => undefined)
     clock.up += 5
-    const { beacon, list } = decoded(await reader.read(true))
+    const { beacon, list } = decoded(await through(reader.read(true)))
     reader.close()
     assert.equal(beacon.cpuModel, 'Example CPU')
     assert.equal(list!.rows[0]!.mem, 100 * 16_384, 'its pages are of 16 KB, and never taken for others')
-  })
+  }))
 
   for (const [what, answer] of [
     ['says more than fits', 'x'.repeat(20_000_000)],
     ['never stops talking', null]
   ] as const) {
-    test(`that ${what} to one question is asked it twice, and the rest goes on without it`, async () => {
+    test(`that ${what} to one question is asked it twice, and the rest goes on without it`, () => inStoppedTime(async ({ through }) => {
       const clock = { up: 1_000 }
       const host = linuxHost(clock, { processes: answer })
-      const { reader, opened } = reading(host.answers, LINUX, { readMs: 600, stuckMs: 300 })
-      const talking = setInterval(() => answer === null && opened.at(-1)!.stdout.write('more '), 50)
-      const lists = () => host.asked.filter((question) => question === 'processes').length
-      for (let i = 0; i < 4 && lists() < 2; i += 1) {
+      const { reader, opened } = reading((question) => {
+        if (question === 'processes' && answer === null) opened.at(-1)!.talk(1_000)
+        return host.answers(question)
+      })
+      // One goes without the list, and the next waits behind it in vain.
+      for (let i = 0; i < 4; i += 1) {
         clock.up += 5
-        await reader.read(true).catch(() => undefined)
+        await through(reader.read(true)).catch(() => undefined)
       }
       for (let i = 0; i < 3; i += 1) {
         clock.up += 5
-        const { beacon } = decoded(await reader.read(true))
+        const { beacon } = decoded(await through(reader.read(true)))
         assert.deepEqual([beacon.cpu, beacon.cannotListProcesses], [75, true])
       }
-      clearInterval(talking)
-      assert.equal(lists(), 2)
+      assert.equal(host.asked.filter((question) => question === 'processes').length, 2)
       assert.ok(opened.length <= 3, `${opened.length} connections`)
       reader.close()
-    })
+    }))
   }
 
-  test('with a slow network has its list of processes all the same, on Linux and on a Mac', () => inStoppedTime(async (pass) => {
+  test('with a slow network has its list of processes all the same, on Linux and on a Mac', () => inStoppedTime(async ({ through }) => {
     // Six seconds of it, a little at a time: longer than a list takes to come from this computer.
     const slowly = async (ssh: FakeSsh, text: string): Promise<string> => {
       for (let i = 0; i < 12; i += 1) {
@@ -305,28 +311,28 @@ describe('a host that does not go well', () => {
     }
     for (const [about, host, list] of [[LINUX, linuxHost({ up: 1_000 }), 'processes'], [MAC, macHost(), '/bin/ps']] as const) {
       const { opened, reader } = reading((question) => (question.startsWith(list) ? slowly(opened[0]!, host.answers(question)!) : host.answers(question)), about)
-      const [lines] = await Promise.all([reader.read(true), pass(8_000)])
+      const lines = await through(reader.read(true))
       assert.ok(decoded(lines).list!.rows.length > 1, about)
       assert.equal(opened.length, 1)
       reader.close()
     }
   }))
 
-  test('that never says whose its processes are is asked twice, and lists them without that', async () => {
+  test('that never says whose its processes are is asked twice, and lists them without that', () => inStoppedTime(async ({ through }) => {
     const clock = { up: 1_000 }
     // There is always one more, so it is never quite the same question.
     let last = 100
     const host = linuxHost(clock, { who: null })
-    const { reader, opened } = reading((question) => (question === 'processes' ? `${host.answers(question)}\n${++last} (new) S 1 0 0 9001 1000 1` : host.answers(question)), LINUX, { stuckMs: 100 })
+    const { reader, opened } = reading((question) => (question === 'processes' ? `${host.answers(question)}\n${++last} (new) S 1 0 0 9001 1000 1` : host.answers(question)))
     for (let i = 0; i < 5; i += 1) {
       clock.up += 5
-      await reader.read(true).catch(() => undefined)
+      await through(reader.read(true)).catch(() => undefined)
     }
-    const { list } = decoded(await reader.read(true))
+    const { list } = decoded(await through(reader.read(true)))
     assert.deepEqual(list!.rows.map(({ name, user }) => [name, user]).slice(0, 2), [['systemd', null], ['Web Content', null]])
     assert.ok(opened.length <= 3, `${opened.length} connections`)
     reader.close()
-  })
+  }))
 
   test('with more processes than can be shown has the busiest of them, and says how many there are', async () => {
     const clock = { up: 1_000 }
@@ -342,20 +348,22 @@ describe('a host that does not go well', () => {
     reader.close()
   })
 
-  test('is told to stay for as long as it is read', async () => {
+  test('is told to stay for as long as it is read', () => inStoppedTime(async ({ pass }) => {
     const host = linuxHost({ up: 1_000 })
-    const { reader } = reading(host.answers, LINUX, { stayMs: 100 })
+    const { reader } = reading(host.answers)
+    const told: number[] = []
     for (let i = 0; i < 6; i += 1) {
       await reader.read(false)
-      await sleep(60)
+      told.push(host.asked.filter((question) => question === 'stay').length)
+      await pass(PATIENCE.stayMs / 2, 1_000)
     }
     reader.close()
-    const told = host.asked.filter((question) => question === 'stay').length
-    assert.ok(told >= 2, `told ${told} times`)
+    // The script counts from its start.
+    assert.deepEqual(told, [0, 0, 1, 1, 2, 2])
     assert.ok(PATIENCE.stayMs * 3 < STAY_SECONDS * 1_000, 'long before the script gives up')
-  })
+  }))
 
-  test('that never answers does not keep the others waiting, however many there are', async () => {
+  test('that never answers does not keep the others waiting, however many there are', () => inStoppedTime(async ({ pass }) => {
     const time = new FakeTime(1_800_000_000_000)
     const never = { read: () => new Promise<never>(() => undefined), close: () => undefined }
     const well = linuxHost({ up: 1_000 })
@@ -367,13 +375,13 @@ describe('a host that does not go well', () => {
     for (let i = 0; i < 6; i += 1) {
       poller.heartbeat()
       poller.tick()
-      await sleep(30)
+      await pass(1_000)
       time.t += 5_000
     }
     poller.stop()
     const read = well.asked.filter((question) => question === 'now').length
     assert.ok(read >= 4, `read ${read} times`)
-  })
+  }))
 })
 
 describe('of each host there is one ssh at most, and none once it is closed', () => {
@@ -389,7 +397,7 @@ describe('of each host there is one ssh at most, and none once it is closed', ()
     return { reader, all, running: () => all.filter((ssh) => !ssh.killed).length }
   }
 
-  test('also of one that answers little by little and never ends, and then does not greet', () => inStoppedTime(async (pass) => {
+  test('also of one that answers little by little and never ends, and then does not greet', () => inStoppedTime(async ({ pass }) => {
     const { reader, all, running } = counted((ssh, nth) => {
       if (nth % 2 === 0) return
       ssh.talk(1_000)
@@ -415,21 +423,22 @@ describe('of each host there is one ssh at most, and none once it is closed', ()
     process.env.PATH = `${root}:${PATH}`
     const pids = (): number[] => (existsSync(path.join(root, 'pids')) ? readFileSync(path.join(root, 'pids'), 'utf8').trim().split(' ').map(Number) : [])
     try {
-      const reader = sshReaders({ 'env-a': 'build-box' }).get('env-a')!
+      // Not given up before a busy computer has started them.
+      const reader = sshReaders({ 'env-a': 'build-box' }, null, undefined, { readMs: 120_000 }).get('env-a')!
       const reading = assert.rejects(reader.read(), /stopped/)
-      while (pids().length < 2) await sleep(10)
+      assert.ok(await until(() => pids().length === 2))
       assert.deepEqual(pids().map(alive), [true, true])
       reader.close()
       await reading
       for (const pid of pids()) assert.ok(await gone(pid))
     } finally {
       process.env.PATH = PATH
-      for (const pid of pids().filter(alive)) process.kill(pid, 'SIGKILL')
+      for (const pid of pids()) signal(pid, 'SIGKILL')
       rmSync(root, { recursive: true, force: true })
     }
   })
 
-  test('whatever a host does, and whenever', () => inStoppedTime(async (pass) => {
+  test('whatever a host does, and whenever', () => inStoppedTime(async ({ pass }) => {
     const tooMuch = 'x'.repeat(1_100_000)
     for (let seed = 1; seed <= 150; seed += 1) {
       // The same each time, so that what fails can be seen again.
@@ -465,6 +474,7 @@ describe('of each host there is one ssh at most, and none once it is closed', ()
         if (chance(5) === 0) {
           await look(500 + chance(12_000))
           reader.close()
+          assert.equal(running(), 0, `seed ${seed}: as it was closed`)
         }
         await Promise.all([reading, look(PATIENCE.readMs + 500)])
         await look(500 + chance(8_000))
@@ -478,7 +488,7 @@ describe('of each host there is one ssh at most, and none once it is closed', ()
 })
 
 describe('a Mac', () => {
-  test('comes whole, with each core and the memory of its processes', () => inStoppedTime(async (pass) => {
+  test('comes whole, with each core and the memory of its processes', () => inStoppedTime(async ({ pass }) => {
     const clock = { at: 1_799_005_000_000 }
     const mac = macHost(clock)
     const { reader } = reading(mac.answers, MAC)
@@ -506,7 +516,7 @@ describe('a Mac', () => {
     assert.equal(mac.asked.filter((question) => question.includes('brand_string')).length, 1)
   }))
 
-  test('has its processes counted over its own time, however slow the network is', () => inStoppedTime(async (pass) => {
+  test('has its processes counted over its own time, however slow the network is', () => inStoppedTime(async ({ pass }) => {
     const clock = { at: 1_800_000_000_000 }
     const host = macHost(clock)
     let slow = true
@@ -590,20 +600,3 @@ test('ssh never asks, never trusts a key it does not know nor learns one, shares
   assert.deepEqual(started[0]!.stdio, ['pipe', 'pipe', 'ignore'])
   for (const alias of ['-oProxyCommand=x', 'a b', '', 'x;y']) assert.throws(() => sshReaders({ 'env-a': alias }))
 })
-
-if (process.platform !== 'win32') {
-  test('this computer, through its own shell, as if it were a host', async () => {
-    const reader = sshReaders({ 'env-a': 'here' }, null, (args) => spawn('/bin/sh', ['-c', args.at(-1)!], { stdio: ['pipe', 'pipe', 'ignore'] })).get('env-a')!
-    try {
-      await reader.read(false)
-      await sleep(1_000)
-      const { beacon, list } = decoded(await reader.read(true))
-      assert.deepEqual([beacon.platform, beacon.arch, beacon.release, beacon.cores, beacon.perCore?.length], [process.platform, os.arch(), os.release(), os.cpus().length, os.cpus().length])
-      assert.ok(beacon.cpu !== null && beacon.cpu >= 0)
-      assert.equal(list?.rows.find(({ pid }) => pid === process.pid)?.user, os.userInfo().username)
-    } finally {
-      reader.close()
-      await sleep(5)
-    }
-  })
-}

@@ -3,8 +3,9 @@
 // this computer's own /proc or /sys.
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { EventEmitter } from 'node:events'
+import { mock } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { assert, describe, test } from 'orca/testing'
+import { afterEach, assert, describe, test } from 'orca/testing'
 import {
   hwmonTemps,
   isCpuZone,
@@ -40,7 +41,7 @@ import {
 import type { ExecFile } from '../src/mac-memory.ts'
 import { heldTemp, SYSTEM_CADENCE, SYSTEM_MAX_AGE, WATCHED_CADENCE_MS } from '../src/mac-system.ts'
 import type { SystemReader } from '../src/sampler.ts'
-import { fixtureText, flush } from './helpers.ts'
+import { answered, fixtureText, flush } from './helpers.ts'
 
 const ROUTE_HEAD = 'Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT'
 const routeRow = (iface: string, destination = '00000000', flags = '0003', metric = 100, mask = '00000000'): string =>
@@ -410,6 +411,8 @@ function laptop(options: { platform?: string; heavyAllowed?: () => boolean } = {
 }
 
 describe('LinuxSystemReader', () => {
+  afterEach(() => mock.timers.reset())
+
   test('readings closer than half a second keep the last network rate, and measure over the whole time', async () => {
     const pc = laptop()
     await pc.reader.refresh()
@@ -715,7 +718,11 @@ describe('LinuxSystemReader', () => {
       statfs: () => null,
       platform: 'linux'
     })
-    await reader.refresh()
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const reading = reader.refresh().then(() => 'read')
+    await flush()
+    mock.timers.tick(1_000)
+    assert.equal(await answered(reading), 'read')
     assert.equal(reader.snapshot()?.temp ?? null, null)
     answer('zone 348')
     await flush()
@@ -1033,7 +1040,7 @@ describe('LinuxSystemReader', () => {
       platform: 'linux'
     })
     void reader.refresh()
-    await flush(20)
+    await flush()
     assert.equal(hangs, 1)
     assert.equal(reader.snapshot()?.gpu?.percent, 20)
     pc.files.set('/sys/class/drm/card0/device/gpu_busy_percent', '70\n')
@@ -1059,7 +1066,7 @@ describe('LinuxSystemReader', () => {
       platform: 'linux'
     })
     void reader.refresh()
-    await flush(20)
+    await flush()
     assert.deepEqual(reader.snapshot()?.temp, { cpuC: 50, gpuC: null })
     pc.files.set('/sys/class/hwmon/hwmon0/temp1_input', '64000\n')
     pc.state.t = REFRESH_DEADLINE_MS + SYSTEM_CADENCE.tempMs
@@ -1277,7 +1284,7 @@ describe('a Linux that does not behave', () => {
       platform: 'linux'
     })
     const first = reader.refresh()
-    await flush(20)
+    await flush()
     assert.equal(hangs, 1)
     assert.equal(reader.snapshot()?.net?.iface, 'enp3s0', 'the network was read all the same')
     // The refresh is still waiting on the battery: until the deadline, a new one joins it.

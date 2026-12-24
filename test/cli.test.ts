@@ -1,7 +1,9 @@
-import { spawn } from 'node:child_process'
-import { assert, describe, test } from 'orca/testing'
+import { spawn, type ChildProcess } from 'node:child_process'
+import { mock } from 'node:test'
+import { afterEach, assert, describe, test } from 'orca/testing'
 import { cliCandidates, cliProcessEnv, createProcessRunner, orcaDataDirFromPluginFile, resolveCli } from '../src/cli.ts'
-import { gone } from './helpers.ts'
+import { killTree, type Spawner } from '../src/start.ts'
+import { answered, gone, signal } from './helpers.ts'
 
 // Invented install locations; nothing here is read from this machine.
 describe('cliCandidates', () => {
@@ -205,23 +207,63 @@ describe('cliProcessEnv', () => {
 
 describe('createProcessRunner (spawns the Node running these tests)', () => {
   const node = process.execPath
+  let child: ChildProcess | undefined
+  /** The runner's own clock, for how long a call took. */
+  let now = 1_800_000_000_000
   // Node is not one of the programs in src/programs.ts, so it is started without src/start.ts.
-  const runnerOf = (options: Parameters<typeof createProcessRunner>[1] = {}) => createProcessRunner(() => node, { spawn, ...options })
+  const start: Spawner = (file, args, options) => (child = spawn(file, args, options))
+  const runnerOf = (options: Parameters<typeof createProcessRunner>[1] = {}) => createProcessRunner(() => node, { spawn: start, now: () => now, ...options })
+  afterEach(() => {
+    mock.timers.reset()
+    // Only a test that fails leaves it running.
+    if (child && child.exitCode === null && child.signalCode === null) killTree(child)
+  })
 
-  test('captures stdout and the exit code', async () => {
+  // Each of these says which process has to end, once it is running, and then stays for longer than
+  // any test waits.
+  const STAYS = "process.stdout.write('ready ' + process.pid + '\\n'); setTimeout(() => {}, 60000)"
+  /** A launcher that starts the real work as its own child and waits for it, as Windows' orca.exe
+   *  does. The grandchild inherits the pipes, so they stay open until it ends. */
+  const LAUNCHER = [
+    "const { spawn } = require('node:child_process')",
+    "const c = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'inherit' })",
+    "process.stdout.write('ready ' + c.pid + '\\n')",
+    'c.on("exit", (code) => process.exit(code ?? 1))'
+  ].join('\n')
+  /** The PID it says, however long this computer takes to start it. */
+  const ready = (): Promise<number> =>
+    new Promise((resolve, reject) => {
+      let said = ''
+      child!.stdout!.on('data', (chunk) => {
+        said += chunk
+        const pid = /ready (\d+)\n/.exec(said)?.[1]
+        if (pid) resolve(Number(pid))
+      })
+      child!.once('close', () => reject(new Error(`it ended, and had only said ${JSON.stringify(said)}`)))
+    })
+
+  test('captures stdout, the exit code and how long it took', async () => {
     const { run } = runnerOf()
-    const r = await run(['-e', 'process.stdout.write(JSON.stringify({ok:true,result:1})); process.exitCode = 3'])
+    const call = run(['-e', 'process.stdout.write(JSON.stringify({ok:true,result:1})); process.exitCode = 3'])
+    now += 1_250
+    const r = await call
+    assert.equal(r.durationMs, 1_250)
     assert.equal(r.code, 3)
     assert.equal(r.stdout, '{"ok":true,"result":1}')
     assert.equal(r.timedOut, false)
     assert.equal(r.spawnError, null)
   })
 
-  test('kills a call that runs past its timeout', async () => {
+  test('kills a call that runs past its timeout, and not before', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
     const { run } = runnerOf()
-    const r = await run(['-e', 'setTimeout(() => {}, 20000)'], { timeoutMs: 300 })
-    assert.equal(r.timedOut, true)
-    assert.ok(r.durationMs < 10_000)
+    const call = run(['-e', STAYS], { timeoutMs: 300 })
+    const pid = await ready()
+    mock.timers.tick(299)
+    assert.equal(await answered(call), null)
+    mock.timers.tick(1)
+    assert.equal((await answered(call))?.timedOut, true)
+    assert.ok(await gone(pid))
   })
 
   test('stops reading at the output cap', async () => {
@@ -239,68 +281,54 @@ describe('createProcessRunner (spawns the Node running these tests)', () => {
     assert.equal(none.spawnError, 'Orca CLI not found')
   })
 
-  // A launcher that starts the real work as its own child and waits for it, as Windows' orca.exe
-  // does. The grandchild inherits the pipes, so they stay open until it ends.
-  const LAUNCHER = [
-    "const { spawn } = require('node:child_process')",
-    "const c = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 6000)'], { stdio: 'inherit' })",
-    "process.stdout.write('grandchild ' + c.pid + '\\n')",
-    'c.on("exit", (code) => process.exit(code ?? 1))'
-  ].join('\n')
-
   test('a timeout kills the whole tree and settles at once, not when the grandchild lets go', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
     const { run } = runnerOf()
-    const started = Date.now()
-    const r = await run(['-e', LAUNCHER], { timeoutMs: 700 })
-    const took = Date.now() - started
-    assert.equal(r.timedOut, true)
-    assert.ok(took < 3_000, `settled after ${took} ms`)
-    const pid = Number(/grandchild (\d+)/.exec(r.stdout)?.[1])
-    assert.ok(pid > 0, `the launcher said ${JSON.stringify(r.stdout)}`)
-    assert.ok(await gone(pid), 'the grandchild was killed too')
+    const call = run(['-e', LAUNCHER], { timeoutMs: 700 })
+    const grandchild = await ready()
+    now += 710
+    mock.timers.tick(700)
+    const r = await answered(call)
+    assert.equal(r?.timedOut, true)
+    assert.deepEqual([r.durationMs, r.stdout], [710, `ready ${grandchild}\n`], 'how long it took, and what it had said')
+    assert.ok(await gone(grandchild), 'the grandchild was killed too')
   })
 
   test('a call settles at its timeout even when a grandchild escaped the process group', async () => {
     // This grandchild starts its own process group, so a group kill misses it, and it keeps the
     // pipes open: only settling at the timeout, without waiting for them, ends the call.
     const escaping = LAUNCHER.replace("{ stdio: 'inherit' }", "{ stdio: 'inherit', detached: true }")
+    mock.timers.enable({ apis: ['setTimeout'] })
     const { run } = runnerOf()
-    const started = Date.now()
-    const r = await run(['-e', escaping], { timeoutMs: 700 })
-    const took = Date.now() - started
-    const pid = Number(/grandchild (\d+)/.exec(r.stdout)?.[1])
-    if (pid > 0) {
-      try {
-        process.kill(pid, 'SIGKILL')
-      } catch {
-        // already gone
-      }
-    }
-    assert.equal(r.timedOut, true)
-    assert.ok(took < 3_000, `settled after ${took} ms`)
+    const call = run(['-e', escaping], { timeoutMs: 700 })
+    const grandchild = await ready()
+    mock.timers.tick(700)
+    const r = await answered(call)
+    signal(grandchild, 'SIGKILL')
+    assert.equal(r?.timedOut, true)
   })
 
   test('stop() kills whole trees and settles their calls', async () => {
-    const runner = runnerOf()
-    const pending = runner.run(['-e', LAUNCHER], { timeoutMs: 30_000 })
-    await new Promise((resolve) => setTimeout(resolve, 500))
-    const stoppedAt = Date.now()
-    runner.stop()
-    const r = await pending
-    assert.ok(Date.now() - stoppedAt < 1_500, 'settled right after stop()')
-    assert.equal(runner.running(), 0)
-    const pid = Number(/grandchild (\d+)/.exec(r.stdout)?.[1])
-    if (pid > 0) assert.ok(await gone(pid), 'the grandchild was killed too')
+    const { run, stop, running } = runnerOf()
+    const call = run(['-e', LAUNCHER], { timeoutMs: 30_000 })
+    const grandchild = await ready()
+    now += 420
+    stop()
+    const r = await answered(call)
+    assert.ok(r, 'settled right after stop()')
+    assert.deepEqual([r.durationMs, r.stdout], [420, `ready ${grandchild}\n`], 'how long it took, and what it had said')
+    assert.equal(running(), 0)
+    assert.ok(await gone(grandchild), 'the grandchild was killed too')
   })
 
   test('stop() kills what is still running', async () => {
-    const runner = runnerOf()
-    const pending = runner.run(['-e', 'setTimeout(() => {}, 20000)'], { timeoutMs: 30_000 })
-    await new Promise((resolve) => setTimeout(resolve, 100))
-    assert.equal(runner.running(), 1)
-    runner.stop()
-    const r = await pending
-    assert.equal(r.timedOut, false)
-    assert.equal(runner.running(), 0)
+    const { run, stop, running } = runnerOf()
+    const call = run(['-e', STAYS], { timeoutMs: 30_000 })
+    const pid = await ready()
+    assert.equal(running(), 1)
+    stop()
+    assert.equal((await answered(call))?.timedOut, false)
+    assert.equal(running(), 0)
+    assert.ok(await gone(pid))
   })
 })

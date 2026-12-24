@@ -131,7 +131,7 @@ async function fleetWorker(remote: Remote = {}, settings: Record<string, JsonVal
     for (let done = 0; done < ms; done += 250) {
       if (panelOpen && done % 5_000 === 0) await mounted.request('fleet.heartbeat')
       time.advance(250)
-      await flush(2)
+      await flush()
     }
   }
   const statusBar = () => {

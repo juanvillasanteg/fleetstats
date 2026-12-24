@@ -6,12 +6,14 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, 
 import os from 'node:os'
 import path from 'node:path'
 import { assert, describe, test } from 'orca/testing'
+import { decodeBeacon } from '../src/beacon.ts'
 import { BATTERY_FILES, LinuxSystemReader, readTextBounded, WSL_HOST_TEMP_ARGS, WSL_POWERSHELL_PATH } from '../src/linux-system.ts'
 import { decodeProcessLine } from '../src/process-line.ts'
 import { LinuxProcessSampler } from '../src/linux-processes.ts'
 import { sshReaders, type RemoteReader } from '../src/ssh.ts'
 import { HostFiles, parseDf, parseMacNow, parseWho } from '../src/ssh-host.ts'
-import { CHECK_SECONDS, FIRST_COMMAND, greeting, linuxScript, MAC_HELPER_SCRIPT, MAC_SCRIPT, quoted } from '../src/ssh-scripts.ts'
+import { CHECK_SECONDS, FIRST_COMMAND, greeting, linuxScript, MAC_HELPER_SCRIPT, MAC_SCRIPT, quoted, STAY_SECONDS } from '../src/ssh-scripts.ts'
+import { signal, until } from './helpers.ts'
 
 const MARK = 'm4rk'
 const mac = process.platform === 'darwin'
@@ -54,12 +56,6 @@ class Talk {
     this.child.stdin!.write(`${greeting(MARK)}\n${all}\n${MARK}\n`)
   }
 
-  /** Waits for as long as a busy computer can need: it is not for telling whether it is fast. */
-  async until(done: () => boolean): Promise<boolean> {
-    for (const end = Date.now() + 60_000; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 10))) if (done()) return true
-    return done()
-  }
-
   /** What each of `questions` is answered, with its status. */
   async ask(...questions: string[]): Promise<{ text: string; status: number }[]> {
     // What it says before being asked is the first answer.
@@ -68,25 +64,21 @@ class Talk {
     // Without what helpers say, which can come in the middle of anything.
     const answers = () => this.said.replace(new RegExp(`\u0001${MARK} [^\u0002]*\u0002`, 'g'), '').split(new RegExp(`\\n${MARK} (\\d+)\\n`)).slice(2 * before)
     this.child.stdin!.write(questions.map((question) => `${question}\n`).join(''))
-    await this.until(() => answers().length > 2 * questions.length || this.over !== null)
+    await until(() => answers().length > 2 * questions.length || this.over !== null)
     const got = answers()
     return questions.map((_, i) => ({ text: got[2 * i] ?? '', status: Number(got[2 * i + 1]) }))
   }
 
-  /** The processes of its group that are still there. */
-  left(): string[] {
-    return execFileSync('ps', ['-axo', 'pgid=,stat=,args='], { encoding: 'utf8' })
-      .split('\n')
-      .filter((line) => new RegExp(`^\\s*${this.child.pid}\\s+[^Z]`).test(line))
-  }
-
   end(): void {
-    try {
-      process.kill(-this.child.pid!, 'SIGKILL')
-    } catch {
-      // Gone, all of it.
-    }
+    signal(-this.child.pid!, 'SIGKILL')
   }
+}
+
+/** The processes that these started, themselves too, and are still there. For all of them at once
+ *  where it can be: listing processes keeps a slow computer busy. */
+function left(...talks: Talk[]): string[] {
+  const groups = new RegExp(`^\\s*(${talks.map(({ child }) => child.pid).join('|')})\\s+[^Z]`)
+  return execFileSync('ps', ['-axo', 'pgid=,stat=,args='], { encoding: 'utf8' }).split('\n').filter((line) => groups.test(line))
 }
 
 for (const { file, sh } of SHELLS) {
@@ -97,9 +89,9 @@ for (const { file, sh } of SHELLS) {
       try {
         const words = String(WSL_HOST_TEMP_ARGS.length)
         assert.deepEqual((await talk.ask('helper temp', 'helper power', 'nonsense')).map(({ status }) => status), [0, 0, 1])
-        assert.ok(await talk.until(() => ['temp', 'power'].every((what) => talk.said.includes(`\u0001${MARK} ${what} of ${words}\r\u0002`))), talk.said)
+        assert.ok(await until(() => ['temp', 'power'].every((what) => talk.said.includes(`\u0001${MARK} ${what} of ${words}\r\u0002`))), talk.said)
         await talk.ask('helper end')
-        assert.ok(await talk.until(() => talk.said.includes(`\u0001${MARK} gone\u0002`)), talk.said)
+        assert.ok(await until(() => talk.said.includes(`\u0001${MARK} gone\u0002`)), talk.said)
         const [stay, now] = await talk.ask('stay', 'now')
         assert.deepEqual([stay!.status, now!.status], [0, 0])
       } finally {
@@ -140,7 +132,34 @@ for (const { file, sh } of SHELLS) {
   })
 }
 
+/** A reader of this computer, as `sh` would have it answer, with `change` made to its script. */
+function readBy(sh = '/bin/sh', change = (all: string): string => all): RemoteReader {
+  return sshReaders({ 'env-a': 'here' }, null, (args) => {
+    const child = spawn('/bin/sh', ['-c', args.at(-1)!.replace('/bin/sh', sh)], { stdio: ['pipe', 'pipe', 'ignore'] })
+    const write = child.stdin.write.bind(child.stdin)
+    child.stdin.write = ((text: string) => write(change(text))) as typeof child.stdin.write
+    // As when an `ssh` ends: what is on the host has no more to read.
+    child.kill = () => !!child.stdin.end()
+    return child
+  }).get('env-a')!
+}
+
 if (SHELLS.length > 0) {
+  test('this computer, as if it were a host', async () => {
+    const reader = readBy()
+    try {
+      let lines: { line: string }[] = []
+      // How busy it has been is known once its counters have moved.
+      assert.ok(await until(async () => decodeBeacon((lines = await reader.read(true)).at(-1)!.line)!.cpu !== null))
+      const beacon = decodeBeacon(lines.at(-1)!.line)!
+      assert.deepEqual([beacon.platform, beacon.arch, beacon.release, beacon.cores, beacon.perCore?.length], [process.platform, os.arch(), os.release(), os.cpus().length, os.cpus().length])
+      assert.ok(beacon.cpu! >= 0)
+      assert.equal(decodeProcessLine(lines[0]!.line, null, true)?.rows.find(({ pid }) => pid === process.pid)?.user, os.userInfo().username)
+    } finally {
+      reader.close()
+    }
+  })
+
   test('nothing of the environment it is started in gets to what it runs', async () => {
     // What `ssh` sends of the computer that reads, what the person has set there, and a function in
     // the place of a program, as bash passes them on.
@@ -163,24 +182,31 @@ if (SHELLS.length > 0) {
   test('it ends with the connection, or by itself, and leaves nothing', async () => {
     // The one of WSL has PowerShell beside it: here, something else that listens until there is no more.
     const scripts = mac ? [script] : [script, linuxScript(true)]
-    const soon = (seconds: number) => (all: string) => all.replaceAll(`sleep ${CHECK_SECONDS}`, `sleep ${seconds}`).replace(WSL_POWERSHELL_PATH, "/bin/sh -c 'exec cat' sh")
-    await Promise.all(SHELLS.flatMap(({ file, sh }) => scripts.map(async (script) => {
-      // Told to stay twice at once, what counted the time before can miss that it is over. It looks
-      // for itself soon after.
-      const cut = new Talk(sh, script, soon(1))
-      const alone = new Talk(sh, script, soon(0.1))
-      // Something that never answers when the time comes.
-      const busy = new Talk(sh, script, soon(0.1))
-      try {
-        await Promise.all([cut, alone].map((talk) => talk.ask(mac ? 'top 1' : 'nonsense', 'stay')))
-        assert.ok(cut.left().length > 1, 'what counts the time is there')
-        cut.child.stdin!.end()
-        busy.child.stdin!.write('/bin/sleep 60\n')
-        for (const talk of [cut, alone, busy]) assert.ok(await talk.until(() => talk.over !== null && talk.left().length === 0), `${file}, ${talk.over}: ${talk.left().join()}`)
-      } finally {
-        for (const talk of [cut, alone, busy]) talk.end()
+    const limit = (times: number): string => `-lt ${times} `
+    const checks = STAY_SECONDS / CHECK_SECONDS
+    assert.ok(scripts.every((text) => text.includes(limit(checks))), 'how many times it looks is said in another way')
+    const each = (seconds: number, times = checks) => SHELLS.flatMap(({ sh }) => scripts.map((text) => new Talk(sh, text, (all) =>
+      all.replaceAll(`sleep ${CHECK_SECONDS}`, `sleep ${seconds}`).replace(limit(checks), limit(times)).replace(WSL_POWERSHELL_PATH, "/bin/sh -c 'exec cat' sh"))))
+    // Told to stay twice at once, what counted the time before can miss that it is over. It looks
+    // for itself soon after. These have too long left to end by themselves.
+    const cut = each(1, 1_000)
+    const alone = each(0.1)
+    // Something that never answers when the time comes.
+    const busy = each(0.1)
+    const talks = [...cut, ...alone, ...busy]
+    try {
+      for (const { child } of busy) child.stdin!.write('/bin/sleep 600\n')
+      await Promise.all([...cut, ...alone].map((talk) => talk.ask(mac ? 'top 1' : 'nonsense', 'stay')))
+      const running = left(...cut)
+      for (const { child } of cut) {
+        assert.ok(running.filter((line) => Number.parseInt(line) === child.pid).length > 1, 'what counts the time is there')
+        child.stdin!.end()
       }
-    })))
+      let still: string[] = []
+      assert.ok(await until(() => talks.every(({ over }) => over !== null) && (still = left(...talks)).length === 0, 50), still.join('\n') || 'not all have ended')
+    } finally {
+      for (const talk of talks) talk.end()
+    }
   })
 
   test('it finds its programs by itself, whatever the shell looks through', () => {
@@ -199,11 +225,11 @@ if (SHELLS.length > 0) {
     try {
       for (const talk of talks) {
         await talk.ask('helper one', 'df /')
-        const seen = talk.left()
+        const seen = left(talk)
         assert.ok(seen.length > 1, seen.join('\n'))
         assert.deepEqual(seen.filter((line) => line.includes(MARK)), [])
       }
-      if (!mac) assert.ok(await talks[1]!.until(() => talks[1]!.said.includes(`\u0001${MARK} said one\u0002`)))
+      if (!mac) assert.ok(await until(() => talks[1]!.said.includes(`\u0001${MARK} said one\u0002`)))
     } finally {
       for (const talk of talks) talk.end()
       rmSync(root, { recursive: true, force: true })
@@ -317,18 +343,6 @@ if (SHELLS.length > 0 && !mac) {
     })
     await Promise.all(children.map((child) => new Promise((resolve, reject) => child.on('spawn', resolve).on('error', reject))))
     return { children, end: () => { for (const child of children) child.kill('SIGKILL'); rmSync(root, { recursive: true, force: true }) } }
-  }
-
-  /** A reader of this computer, as `sh` would have it answer, with `change` made to its script. */
-  function readBy(sh: string, change: (all: string) => string): RemoteReader {
-    return sshReaders({ 'env-a': 'here' }, null, (args) => {
-      const child = spawn('/bin/sh', ['-c', args.at(-1)!.replace('/bin/sh', sh)], { stdio: ['pipe', 'pipe', 'ignore'] })
-      const write = child.stdin.write.bind(child.stdin)
-      child.stdin.write = ((text: string) => write(change(text))) as typeof child.stdin.write
-      // As when an `ssh` ends: what is on the host has no more to read.
-      child.kill = () => !!child.stdin.end()
-      return child
-    }).get('env-a')!
   }
 
   // Not every `ls` can write a name in one line whatever it has: where it cannot, it goes another way.

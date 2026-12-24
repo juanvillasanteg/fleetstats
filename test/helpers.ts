@@ -1,7 +1,10 @@
-// Shared test doubles: a fake clock with timers, a scriptable fake Orca CLI and sample builders.
+// Shared test doubles: a fake clock with timers, a scriptable fake Orca CLI and sample builders. And
+// what waits for a real process.
 // Every value here is invented.
-import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import { performance } from 'node:perf_hooks'
+import { mock } from 'node:test'
+import { setTimeout } from 'node:timers/promises'
 import { encodeBeacon } from '../src/beacon.ts'
 import type { CommandResult, CommandRunner } from '../src/cli.ts'
 import type { LocalSample, MacMemory } from '../src/model.ts'
@@ -181,27 +184,89 @@ export const isDiag = (machine: string) => (args: string[]) => args[0] === 'diag
 export const isLogs = (machine: string) => (args: string[]) => args[0] === 'plugin' && args[1] === 'logs' && machineOf(args) === machine
 export const isEnvList = (args: string[]) => args[0] === 'environment'
 
-/** Lets queued promise callbacks run. */
-export async function flush(times = 5): Promise<void> {
-  for (let i = 0; i < times; i += 1) await new Promise((resolve) => setImmediate(resolve))
+/** Lets queued promise callbacks run, and all that they queue: twice, as the first may come before
+ *  them. Not with `setImmediate`: the simulations come here hundreds of thousands of times, and a turn
+ *  of the event loop takes a Mac with an Intel processor some 0.3 ms. What comes from outside, a
+ *  program or a file, is not waited for. */
+export async function flush(): Promise<void> {
+  for (let i = 0; i < 2; i += 1) await new Promise<void>((resolve) => process.nextTick(resolve))
+}
+
+/** What a promise has given by now; null if it is still waiting for something. */
+export const answered = <T>(promise: Promise<T>): Promise<T | null> => Promise.race([promise, flush().then(() => null)])
+
+/** The time of a test, which goes on only when it says so. */
+type StoppedTime = {
+  /** Lets `ms` pass, a `step` at a time. */
+  pass(ms: number, step?: number): Promise<void>
+  /** What comes of `promise`, with as much time as it needs. */
+  through<T>(promise: Promise<T>): Promise<T>
+}
+
+/** Runs `use` with the time of this computer stopped, for what cannot be given a FakeTime. One at a
+ *  time: it replaces what the whole process shares. */
+export async function inStoppedTime(use: (time: StoppedTime) => Promise<void>): Promise<void> {
+  // Whole, or what is added to it is rounded, and a minute can come out as a little less.
+  let now = Math.ceil(performance.now())
+  const clock = mock.method(performance, 'now', () => now)
+  mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
+  // What is under way goes as far as it can before each step: what comes at once takes no time.
+  const pass = async (ms: number, step = 50): Promise<void> => {
+    await flush()
+    for (let left = ms; left > 0; left -= step) {
+      now += step
+      mock.timers.tick(step)
+      await flush()
+    }
+  }
+  const through = async <T>(promise: Promise<T>): Promise<T> => {
+    let over = false
+    const end = (): void => void (over = true)
+    promise.then(end, end)
+    await flush()
+    for (let i = 0; i < 600 && !over; i += 1) await pass(100, 100)
+    if (!over) throw new Error('it has not ended in a minute')
+    return promise
+  }
+  try {
+    await use({ pass, through })
+  } finally {
+    mock.timers.reset()
+    clock.mock.restore()
+  }
+}
+
+/** False if the process is gone. Signal 0 only asks. */
+export function signal(pid: number, name: 'SIGKILL' | 0): boolean {
+  try {
+    return process.kill(pid, name)
+  } catch {
+    return false
+  }
 }
 
 /** Whether a process is running. One that has ended and nobody has asked about (Z) is not: some
  *  containers leave them so. */
 export function alive(pid: number): boolean {
+  if (!signal(pid, 0)) return false
+  if (process.platform !== 'linux') return true
   try {
-    process.kill(pid, 0)
+    return !/\) Z [^)]*$/.test(readFileSync(`/proc/${pid}/stat`, 'utf8'))
   } catch {
     return false
   }
-  return process.platform === 'win32' || /^[^Z]/.test(spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim())
 }
 
-/** Whether a process ends, for as long as a busy computer can need. */
-export async function gone(pid: number): Promise<boolean> {
-  for (let i = 0; i < 400 && alive(pid); i += 1) await new Promise((resolve) => setTimeout(resolve, 25))
-  return !alive(pid)
+/** Whether something outside, a process or a file, comes to be so, however long a busy computer needs:
+ *  only what is broken takes this long. It is looked at every so many ms of the real time, also while
+ *  a test has it stopped. */
+export async function until(so: () => boolean | Promise<boolean>, every = 10): Promise<boolean> {
+  for (const end = Date.now() + 60_000; !(await so()); await setTimeout(every)) if (Date.now() > end) return false
+  return true
 }
+
+/** Whether a process that was told to end does. One that does not is ended here. */
+export const gone = async (pid: number): Promise<boolean> => (await until(() => !alive(pid), 25)) || !signal(pid, 'SIGKILL')
 
 export function localSample(overrides: Partial<LocalSample> = {}): LocalSample {
   return {

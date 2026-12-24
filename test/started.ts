@@ -10,7 +10,7 @@ export type Start = { file: string; args: readonly string[]; env?: NodeJS.Proces
 /** A program that says nothing and ends at once. */
 function silent(): childProcess.ChildProcess {
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), exitCode: 0, signalCode: null, kill: () => true })
-  setImmediate(() => {
+  process.nextTick(() => {
     child.emit('exit', 0, null)
     child.emit('close', 0, null)
   })
@@ -31,7 +31,7 @@ export async function startedBy(use: () => Promise<unknown>): Promise<{ started:
     execFile: (file: string, args: readonly string[], _options: unknown, done: (error: Error | null, stdout: string) => void) => {
       started.push({ file, args })
       // Not there, so that the next place it could be in is tried; but a Mac needs an interface.
-      setImmediate(() => (file.endsWith('/route') ? done(null, '  interface: en0\n') : done(Object.assign(new Error('not here'), { code: 'ENOENT' }), '')))
+      process.nextTick(() => (file.endsWith('/route') ? done(null, '  interface: en0\n') : done(Object.assign(new Error('not here'), { code: 'ENOENT' }), '')))
       return silent()
     }
   })

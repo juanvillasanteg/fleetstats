@@ -1,11 +1,9 @@
 // Hosts over SSH that are not there: an `ssh` that is not one, and what a Linux host and a Mac would
 // answer through it. Every name and figure is invented.
 import { EventEmitter } from 'node:events'
-import { performance } from 'node:perf_hooks'
 import { PassThrough } from 'node:stream'
-import { mock } from 'node:test'
 import { sshReaders, type SshProcess, type StartSsh } from '../src/ssh.ts'
-import { fixtureText } from './helpers.ts'
+import { fixtureText, flush } from './helpers.ts'
 
 /** What it is sent, and a way to say what the host would. */
 export class FakeSsh extends EventEmitter {
@@ -25,7 +23,7 @@ export class FakeSsh extends EventEmitter {
   /** Lets what was written arrive. */
   async say(text: string): Promise<void> {
     this.stdout.write(text, 'latin1')
-    await new Promise((resolve) => setImmediate(resolve))
+    await flush()
   }
 
   /** What the host says before it is asked anything. */
@@ -44,7 +42,7 @@ export class FakeSsh extends EventEmitter {
       for (const line of lines) {
         if (!mark) {
           mark = /^N=(\w+)/.exec(line)![1]!
-          setImmediate(() => void this.greet(mark, about))
+          process.nextTick(() => void this.greet(mark, about))
         } else if (!script) script = line === mark
         else asked(line, mark)
       }
@@ -54,27 +52,6 @@ export class FakeSsh extends EventEmitter {
   /** Says a little every so many ms, for as long as it is there. */
   talk(every: number): void {
     const talking = setInterval(() => (this.killed ? clearInterval(talking) : this.stdout.write('more ')), every)
-  }
-}
-
-/** Runs `use` with the time of this computer stopped: it goes on only with `pass`, and what takes
- *  seconds takes none. One at a time: it replaces what the whole process shares. */
-export async function inStoppedTime(use: (pass: (ms: number, step?: number) => Promise<void>) => Promise<void>): Promise<void> {
-  let now = performance.now()
-  const clock = mock.method(performance, 'now', () => now)
-  mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
-  try {
-    await use(async (ms, step = 50) => {
-      for (let left = ms; left > 0; left -= step) {
-        now += step
-        mock.timers.tick(step)
-        // What that has set going, as far as it goes without more time.
-        for (let i = 0; i < 10; i += 1) await new Promise((resolve) => setImmediate(resolve))
-      }
-    })
-  } finally {
-    mock.timers.reset()
-    clock.mock.restore()
   }
 }
 
@@ -105,7 +82,7 @@ export function reading(answers: Answers, about = LINUX, options: Options = {}) 
       else turn = turn.then(async () => {
         const said = await text
         const framed = said.startsWith('\u0001') ? said.slice(1).split('\n').map((one) => `\u0001${mark} ${one}\u0002`).join('') : said
-        setImmediate(() => ssh.stdout.write(`${framed}\n${mark} 0\n`, 'latin1'))
+        ssh.stdout.write(`${framed}\n${mark} 0\n`, 'latin1')
       })
     })
     return ssh.child

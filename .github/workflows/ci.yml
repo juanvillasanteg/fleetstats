@@ -47,13 +47,24 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # What runs in the background goes on beside the steps after it, and the job still fails if it
+      # does.
+      - &orca
+        name: Get Orca
+        id: orca
+        run: .github/orca.sh
+        background: true
+      # What a host may have as its `sh`: the unit tests run in each what a host is sent.
+      - name: Get the shells
+        id: shells
+        run: sudo apt-get update -q && sudo apt-get install -y -q zsh ksh mksh busybox-static
+        background: true
       - &node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
-      # Mostly waiting between two readings, so the rest goes on meanwhile. The job still fails if
-      # it does.
+      # Mostly waiting between two readings.
       - &read
         name: Read this computer
         run: node tools/smoke-system.ts
@@ -72,29 +83,32 @@ jobs:
       - &packages
         name: Get the tools
         run: npm ci --no-audit --no-fund
-      - &orca
-        name: Get Orca
-        run: .github/orca.sh
-      - name: The manifest
-        run: npm run validate
-      - name: Types
-        run: npm run typecheck
-      # What a host may have as its `sh`: the unit tests run in each what a host is sent.
-      - name: Get the shells
-        run: sudo apt-get update -q && sudo apt-get install -y -q zsh ksh mksh busybox-static
-      - &unit
-        name: Unit tests
-        run: npm test
+      - name: Get Chromium
+        id: chromium
+        run: node node_modules/playwright-core/cli.js install --no-shell chromium
+        background: true
       - name: dashboard/dist is what its source builds
         run: |
           npm run build:panel
           git diff --exit-code --stat -- dashboard/dist || { echo "::error::Run npm run build:panel and commit dashboard/dist"; exit 1; }
-      - name: Get Chromium
-        run: node node_modules/playwright-core/cli.js install --no-shell chromium
+      # The `orca` command is on the PATH only from here on.
+      - &with-orca
+        wait: orca
+      - name: Types
+        run: npm run typecheck
+        background: true
+      - name: The manifest
+        run: npm run validate
+      - wait: shells
+      - &unit
+        name: Unit tests
+        run: npm test
+      - wait: chromium
       - name: Browser tests
         run: npm run test:panel
 
-  # The readers on the real system, and the unit tests, some of which depend on it.
+  # The readers on the real system, and the unit tests. Only some of these depend on it, but choosing
+  # them would save a few seconds, and nobody would notice that a new one had been left out.
   systems:
     if: github.event_name != 'pull_request' || !github.event.repository.private
     strategy:
@@ -110,9 +124,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - *checkout
+      - *orca
       - *node
       - *read
       - *read-ssh
       - *packages
-      - *orca
+      - *with-orca
       - *unit
