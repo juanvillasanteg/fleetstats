@@ -68,7 +68,7 @@ This panel has been used on real computers with **Windows and WSL 2 only**, thre
 
 The code that reads a computer also runs on GitHub's virtual machines, and has worked on all of them: Linux, Windows and Macs with Intel processors with every change, and Macs with Apple ones before a version is published, unless its notes say otherwise. Those machines have no battery, and hardly any has a GPU or a sensor to read.
 
-Over SSH, a real host has been read only with WSL 2, from Windows and from Linux. GitHub's Linux and Mac machines read themselves over SSH, with the same figures as without it, and so does a container with BusyBox. No Mac has been read over a network yet, nor one with a battery.
+Over SSH, a real host has been read only with WSL 2, from Windows and from Linux. GitHub's Linux and Mac machines read themselves over SSH, with the same figures as without it, and so does a container with BusyBox. There they are also made to fail to connect in most of the ways the panel tells apart. A log in in a browser, a security key and a gateway that blocks have only been tried with invented ones. No Mac has been read over a network yet, nor one with a battery.
 
 Most of the code that reads each system comes from Fleet Monitor, whose author measured it on Macs with an M1 Max and an M2 Max and on a Windows 11 desktop. If something looks wrong on your computer, please [open an issue](https://github.com/juanvillasanteg/fleetstats/issues).
 
@@ -79,11 +79,15 @@ A host with Linux or macOS can be read over SSH, which gives everything there is
 1. Open **Settings** in the panel and, under **Hosts**, press the host, or **Add a host over SSH** for one that Orca does not have.
 2. Choose the name you connect with: what you write after `ssh` in a terminal. The names in your `~/.ssh/config` are there to pick from, and the one most like the host comes first. Any other name or address can be written.
 3. **Test the connection**. It has to connect without asking for anything: with a key, and with the host already in `known_hosts`. The same goes for any host on the way to it (`ProxyJump`). A Mac has to have **Remote Login** on, in System Settings > General > Sharing.
-4. When it answers, FleetStats compares its cores and memory with what Orca says of the paired host, and tells you if they are not the same. You decide whether to keep it. One that Orca does not have cannot be compared: the panel says what it has found. If you pair it later, it becomes that host as soon as FleetStats can tell that they are the same.
+4. When it answers, FleetStats says how many cores and how much memory it has, what it calls itself, and whether that matches what Orca says of the paired host. Two computers can match, so you decide whether to keep it. If the host calls itself something else later, its page says so and it is still read.
+
+A host that you add without Orca and pair afterwards is there twice, until you say on its page that they are the same one. One that you pair again is another for Orca: remove the old one under **Settings > Hosts**.
 
 **It connects only to the hosts you have chosen**, and to test one, only when you press the button. Pairing a host with Orca is not enough, and its name there is never taken for an SSH one. It never accepts a key for you, nor a new one in place of the one that was known.
 
-When it cannot connect it says why and what to do, and tries again less and less often: from 10 seconds to 5 minutes when the host does not answer, and from 5 minutes to an hour when somebody has to do something, such as when it does not let you in. You can try again at any moment from the host's page.
+When it cannot connect it says why and what to do, and tries again less and less often: from 10 seconds to 5 minutes when the host does not answer, and from 5 minutes to an hour when somebody has to do something, such as when it does not let you in. No more than about three hosts can refuse this computer in ten minutes, so that a gateway they share does not block it; the others wait for their turn. You can try again at any moment from the host's page.
+
+On Windows, what you do in a terminal has to be done in PowerShell: WSL has another `ssh`, with keys and a configuration of its own.
 
 What you choose is kept by Orca, in this plugin's own data on this computer: an update leaves it alone, and uninstalling the plugin deletes it. If you had an `ssh-hosts.json` from before, its hosts are taken from it the first time and there is nothing to do.
 

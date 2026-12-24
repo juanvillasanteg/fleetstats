@@ -1,7 +1,7 @@
 // Choosing how a host is read over SSH: the name that is written or picked, the try and what came
 // of it. One of these for each time the sheet is opened.
 import type { SshSetup, SshTest } from '../../../src/model.ts'
-import type { SshLine } from '../data/ssh.ts'
+import type { Done, SshLine } from '../data/ssh.ts'
 import { isSshAlias } from '../model/ssh.ts'
 
 export class Setup {
@@ -18,8 +18,8 @@ export class Setup {
   alias = $derived(this.written.trim())
   /** What came of trying `alias`: null before, and 'lost' when the worker did not answer. */
   tried: SshTest | 'trying' | 'lost' | null = $state.raw(null)
-  /** Being kept or forgotten; or it was not. */
-  keeping: 'busy' | 'failed' | null = $state(null)
+  /** Being kept or forgotten; or why it was not. */
+  keeping: 'busy' | Exclude<Done, 'done'> | null = $state(null)
   /** What it is read with now. */
   chosen: string | null = $derived(this.known?.chosen.find(({ id }) => id === this.id)?.alias ?? null)
 
@@ -61,11 +61,11 @@ export class Setup {
     return this.#keep(() => this.#line.remove(this.id!))
   }
   /** One press is enough: another while it is on its way does nothing. */
-  async #keep(ask: () => Promise<boolean>): Promise<boolean> {
+  async #keep(ask: () => Promise<Done>): Promise<boolean> {
     if (this.keeping === 'busy') return false
     this.keeping = 'busy'
     const done = await ask()
-    this.keeping = done ? null : 'failed'
-    return done
+    this.keeping = done === 'done' ? null : done
+    return done === 'done'
   }
 }

@@ -1,6 +1,6 @@
 // The panel's state: what was read, what is open and what the person chose. The components show it
 // and call its methods; everything they show is worked out by the functions of model/.
-import type { MachineView } from '../../../src/model.ts'
+import type { MachineView, SshSetup } from '../../../src/model.ts'
 import type { FleetReadyView, FleetView } from '../data/binding.ts'
 import { coreHistory } from '../data/cores.ts'
 import { openFeed, type Feed, type FrameOrca } from '../data/feed.ts'
@@ -10,6 +10,7 @@ import { arrange, type Fleet } from '../model/fleet.ts'
 import { cardOf, type Card, type Part } from '../model/host.ts'
 import { isAlone, noticeOf } from '../model/notice.ts'
 import { hostOf } from '../model/page.ts'
+import { onWindows } from '../model/ssh.ts'
 import { processesOf, type ProcessAnswer } from '../model/processes.ts'
 import type { Host } from '../model/view.ts'
 import { Setup } from './setup.svelte.ts'
@@ -29,6 +30,8 @@ export class Panel {
   view: FleetView | null = $state.raw(null)
   now = $state(0)
   settings = $state(false)
+  /** The hosts that were chosen over SSH, as the settings ask for them. */
+  chosen: SshSetup['chosen'] = $state.raw([])
   /** How a host is connected to over SSH, while that is open. */
   setup: Setup | null = $state.raw(null)
   paused = $state(false)
@@ -47,6 +50,7 @@ export class Panel {
   })
   notice = $derived(noticeOf(this.view))
   alone = $derived(isAlone(this.view))
+  windows = $derived(onWindows(this.machines))
   /** The host whose page is open, and the one whose component is. One that left the fleet closes
    *  them, and opens them again if it was only the worker starting over. */
   page = $derived(this.#find(this.prefs.page))
@@ -134,11 +138,24 @@ export class Panel {
   connect(id: string | null): void {
     this.setup = new Setup(this.#ssh, id)
   }
+  /** With the hosts that were chosen over SSH: some may not be in Orca any more, and no reading has them. */
+  openSettings(): void {
+    this.settings = true
+    this.#ssh.setup().then(({ chosen }) => (this.chosen = chosen), () => (this.chosen = []))
+  }
+  /** The person says that a host is the paired one it looks the same as: that one opens in its place. */
+  async join(id: string): Promise<void> {
+    const paired = await this.#ssh.join(id)
+    if (paired !== null && this.prefs.page === id) this.open({ page: paired })
+  }
 
   /** Closes what is in front; false when that is the overview. */
   back(): boolean {
-    if (this.setup) this.setup = null
-    else if (this.settings) this.settings = false
+    if (this.setup) {
+      this.setup = null
+      // Back to them, with what has been done.
+      if (this.settings) this.openSettings()
+    } else if (this.settings) this.settings = false
     else if (this.place) this.choose({ panel: null })
     else if (this.page) this.choose({ page: null })
     else return false

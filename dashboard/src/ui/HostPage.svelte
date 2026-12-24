@@ -6,7 +6,7 @@
   import { label, parentOf, tagOf } from '../model/fleet.ts'
   import { aboutHost, cardsOf, factsOf, type PageCard } from '../model/page.ts'
   import { SCALES } from '../model/processes.ts'
-  import { canSsh, offersSsh, troubleOf } from '../model/ssh.ts'
+  import { canSsh, doubtOf, offersSsh, troubleOf } from '../model/ssh.ts'
   import { isRead, statusOf } from '../model/status.ts'
   import { lastWords, storyOf } from '../model/story.ts'
   import { say } from '../text/index.ts'
@@ -34,7 +34,8 @@
     return drawn.cards
   })
   let retrying = $state(false)
-  const trouble = $derived(troubleOf(machine, panel.now))
+  const trouble = $derived(troubleOf(machine, { now: panel.now, windows: panel.windows }))
+  const doubt = $derived(trouble ? null : doubtOf(machine, panel.machines))
 
   const hosts: (Item | 'line')[] = $derived([
     { text: say('menu.allHosts'), icon: 'hosts', act: () => void panel.back() },
@@ -47,7 +48,7 @@
   const options: (Item | Heading | 'line')[] = $derived([
     { text: say('menu.pause'), on: panel.paused, act: () => panel.pause() },
     ...(canSsh(machine) ? [{ text: say('menu.ssh'), act: () => panel.connect(machine.id) }] : []),
-    { text: say('menu.settings'), icon: 'settings', act: () => void (panel.settings = true) },
+    { text: say('menu.settings'), icon: 'settings', act: () => panel.openSettings() },
     'line',
     { heading: say('menu.scale') },
     ...SCALES.map((scale): Item => ({ text: say(`menu.scale.${scale}`), on: panel.prefs.scale === scale, act: () => panel.choose({ scale }) }))
@@ -83,6 +84,11 @@
           <button type="button" class="act" disabled={retrying} onclick={retry}>{say(retrying ? 'page.retrying' : 'page.retry')}</button>
           <button type="button" class="act" onclick={() => panel.connect(machine.id)}>{say('ssh.check')}</button>
         </div>
+      </SaidCard>
+    {/if}
+    {#if doubt}
+      <SaidCard said={doubt}>
+        <button type="button" class="act" onclick={() => (doubt.act === 'join' ? panel.join(machine.id) : panel.connect(machine.id))}>{say(doubt.act === 'join' ? 'ssh.like.act' : 'ssh.check')}</button>
       </SaidCard>
     {/if}
     {#if cards.length}

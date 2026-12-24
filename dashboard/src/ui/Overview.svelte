@@ -41,7 +41,7 @@
   const items: Item[] = $derived([
     { text: say('menu.pause'), on: panel.paused, act: () => panel.pause() },
     ...(panel.reordered ? [{ text: say('menu.order'), act: () => glide(list!, () => flushSync(() => panel.resetOrder())) }] : []),
-    { text: say('menu.settings'), icon: 'settings' as const, act: () => void (panel.settings = true) }
+    { text: say('menu.settings'), icon: 'settings' as const, act: () => panel.openSettings() }
   ])
 </script>
 

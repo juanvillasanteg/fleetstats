@@ -517,8 +517,10 @@ export type SshProblem =
   | 'no-answer'
   /** The computer is there, and nothing listens at that port. */
   | 'refused'
-  /** Neither the SSH configuration nor the network knows the name. */
+  /** Neither the network nor the SSH configuration knows the name. */
   | 'no-alias'
+  /** `ssh` is waiting, most likely for the person: to log in in a browser, or to touch a key. */
+  | 'waiting'
   | 'no-ssh'
   /** `ssh` does not accept its own configuration. */
   | 'bad-config'
@@ -526,13 +528,20 @@ export type SshProblem =
   | 'not-supported'
   /** It connects, and what comes then is cut short, too long or not what was asked for. */
   | 'broken'
+  /** None of these: `ssh` says why, and only the person can read it. */
+  | 'unclear'
 
 export type SshState = {
   /** It is not paired with Orca: SSH is all there is. */
   only?: true
-  /** Why the last try failed, or null; and when the next one is, on the worker's clock. */
+  /** Why the last try failed, or null; and when the next one is, on the worker's clock. One with no
+   *  problem and a time waits for its turn, as others are being refused (SSH_REFUSALS). */
   problem: SshProblem | null
   retryAt: number | null
+  /** The id of a paired host that this one, which Orca does not have, looks the same as. */
+  like?: string
+  /** What it called itself when it was chosen, when it calls itself something else now. */
+  was?: string
 }
 
 /** How the person connects to each host, and the names there are to choose from. Private to this
@@ -550,7 +559,7 @@ export type SshSize = { cores: number; memory: number }
  *  cores and its memory; `unknown` when Orca does not say them, and null for one it does not have. */
 export type SshTest =
   | { ok: false; problem: SshProblem }
-  | { ok: true; same: 'yes' | 'no' | 'unknown' | null; found: SshSize; known: SshSize | null }
+  | { ok: true; same: 'yes' | 'no' | 'unknown' | null; found: SshSize; known: SshSize | null; /** What it calls itself. */ name: string | null }
 
 /** A machine that stopped answering, or whose own readings stopped arriving, while its memory was
  *  elevated. Times are on the worker's clock. */

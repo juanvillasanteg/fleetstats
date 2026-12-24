@@ -49,7 +49,11 @@ const WRONG = {
   'key-changed': [`UserKnownHostsFile ${at('changed')}`],
   denied: [`IdentityFile ${at('other')}`, 'IdentityAgent none'],
   refused: [`Port ${await freePort()}`],
-  'no-alias': ['HostName no-such-host.invalid']
+  'no-alias': ['HostName no-such-host.invalid'],
+  // A program of the configuration that is not there; and one that asks for a log in, and waits.
+  unclear: ['ProxyCommand no-such-program %h'],
+  waiting: [`ProxyCommand sh -c "echo Open https://login.example.invalid >&2; exec sleep 30"`],
+  'no-answer': ['ProxyCommand sleep 30']
 }
 writeFileSync(at('config'), [block('this-computer'), ...Object.entries(WRONG).map(([alias, first]) => (alias === 'denied' ? block(alias, ...first).replace(`IdentityFile ${at('key')}\n`, '') : block(alias, ...first)))].join('\n\n'))
 writeFileSync(at('mistaken'), `${block('bad-config')}\n  Hostnme here\n`)

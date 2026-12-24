@@ -217,7 +217,7 @@ describe('a host that does not go well', () => {
     await assert.rejects(reader.read(), (error) => problemOf(error) === 'not-supported')
     assert.equal(opened[0]!.killed, true)
     // 255 is ssh's own: it did not get as far as a shell.
-    for (const [code, problem] of [[1, 'not-supported'], [255, 'no-answer']] as const) {
+    for (const [code, problem] of [[1, 'not-supported'], [255, 'unclear']] as const) {
       const ends = sshReader('pc', null, { start: () => {
         const ssh = new FakeSsh()
         process.nextTick(() => ssh.emit('close', code))
@@ -395,15 +395,23 @@ const SAID: Record<string, [problem: string, said: string]> = {
   'no key of yours is good': ['denied', 'me@box: Permission denied (publickey,password).\r\n'],
   'too many keys': ['denied', 'Received disconnect from 192.0.2.1 port 22:2: Too many authentication failures\r\n'],
   'a name nobody knows': ['no-alias', 'ssh: Could not resolve hostname box: Name or service not known\r\n'],
-  'the same on a computer in Spanish': ['no-alias', 'ssh: Could not resolve hostname box: Host desconocido. \r\n'],
+  'a name nobody knows, on a computer in Spanish': ['no-alias', 'ssh: Could not resolve hostname box: Host desconocido. \r\n'],
   'nobody listens': ['refused', 'ssh: connect to host box port 22: Connection refused\r\n'],
+  'nobody listens at the host on the way': ['no-answer', 'ssh: connect to host gate port 22: Connection refused\r\nConnection closed by UNKNOWN port 65535\r\n'],
+  'the host on the way is off': ['no-answer', 'Connection timed out during banner exchange\r\nConnection to UNKNOWN port 65535 timed out\r\n'],
+  'and says no more than that': ['no-answer', 'kex_exchange_identification: Connection closed by remote host\r\nConnection closed by UNKNOWN port 65535\r\n'],
+  'the host on the way does not reach it': ['no-answer', 'channel 0: open failed: connect failed: No route to host\r\nstdio forwarding failed\r\nConnection closed by UNKNOWN port 65535\r\n'],
   'nobody answers': ['no-answer', 'ssh: connect to host box port 22: Connection timed out\r\n'],
   'no way there, on a computer in German': ['no-answer', 'ssh: connect to host box port 22: Keine Route zum Zielrechner\r\n'],
-  'it hangs up': ['no-answer', 'kex_exchange_identification: Connection closed by remote host\r\nConnection closed by 192.0.2.1 port 22\r\n'],
+  'somebody has to log in, in a browser': ['waiting', 'A browser window should have opened at the following URL:\n\nhttps://login.example.invalid/x\n\nConnection timed out during banner exchange\r\n'],
+  'a program of the configuration is not there': ['unclear', '/bin/sh: 1: exec: cloudflared: not found\r\nConnection closed by UNKNOWN port 65535\r\n'],
+  'the same on a computer in Spanish': ['unclear', 'zsh:1: orden no encontrada: cloudflared\r\n'],
+  'too old to understand each other': ['unclear', 'Unable to negotiate with 192.0.2.1 port 22: no matching host key type found. Their offer: ssh-rsa,ssh-dss\r\n'],
+  'it hangs up': ['unclear', 'kex_exchange_identification: Connection closed by remote host\r\nConnection closed by 192.0.2.1 port 22\r\n'],
   'a word that is not an option': ['bad-config', '/home/me/.ssh/config: line 3: Bad configuration option: hostnme\r\n/home/me/.ssh/config: terminating, 1 bad configuration options\r\n'],
   'a value that is not one': ['bad-config', '/home/me/.ssh/config line 4: unsupported option "maybe".\r\n'],
   'a file anybody can write': ['bad-config', 'Bad owner or permissions on /home/me/.ssh/config\r\n'],
-  'nothing at all': ['no-answer', '']
+  'nothing at all': ['unclear', '']
 }
 
 describe('why ssh could not connect', () => {
@@ -465,6 +473,18 @@ describe('why ssh could not connect', () => {
     assert.equal(problemOf(await lost), 'no-answer')
     reader.close()
   })
+
+  test('is that it waits for somebody when it has not ended by the time a reading does', () => inStoppedTime(async ({ through }) => {
+    const reader = sshReader('box', null, { start: () => new FakeSsh().child })
+    assert.equal(problemOf(await through(reader.read().catch((error: unknown) => error))), 'waiting')
+    // And not when it had connected: it is the host that has stopped then.
+    const { reader: stuck } = reading(linuxHost({ up: 1_000 }, { now: null }).answers)
+    assert.equal(problemOf(await through(stuck.read(false).catch((error: unknown) => error))), 'broken')
+    // Nor when it answers all the time, only too slowly for a reading.
+    const { reader: slow } = reading((question) => sleep(3_000).then(() => linuxHost({ up: 1_000 }).answers(question)!))
+    assert.equal(problemOf(await through(slow.read(true).catch((error: unknown) => error))), 'broken')
+    for (const one of [reader, stuck, slow]) one.close()
+  }))
 
   test('is that there is none when it cannot be started', async () => {
     const reader = sshReader('box', null, { start: () => {
@@ -702,7 +722,8 @@ test('ssh never asks, never trusts a key it does not know nor learns one, shares
     'ClearAllForwardings=yes',
     'ForwardAgent=no',
     'ForwardX11=no',
-    'RemoteCommand=none'
+    'RemoteCommand=none',
+    'PermitLocalCommand=no'
   ]
   // By its full path, whichever comes first in the PATH: src/programs.ts says why.
   assert.ok(path.isAbsolute(started[0]!.file))

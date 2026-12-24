@@ -9,7 +9,7 @@ import { FleetPoller, SSH_RETRY } from '../src/poller.ts'
 import { readSettings } from '../src/settings.ts'
 import { isSameSize } from '../src/same-host.ts'
 import { SshFailure, type RemoteReader } from '../src/ssh.ts'
-import { SSH_HOSTS_MAX, SshHosts, type SshDeps } from '../src/ssh-hosts.ts'
+import { SSH_HOSTS_MAX, SshHosts, type SshDeps, type SshSaved } from '../src/ssh-hosts.ts'
 import { diagnosticsFor, envelope, errorResult, FakeCli, FakeTime, flush, localSample, okResult } from './helpers.ts'
 
 const GIB = 2 ** 30
@@ -29,6 +29,8 @@ function fakeSsh({ aliases = ['build', 'db'], before = () => null, free = 0.5, n
   const read: string[] = []
   const closed: string[] = []
   const ends = new Map<string, SshProblem>()
+  /** What each calls itself. */
+  const names = new Map<string, string>([['db', 'db-host']])
   let seq = 0
   const deps: SshDeps = {
     aliases: async () => aliases,
@@ -41,13 +43,13 @@ function fakeSsh({ aliases = ['build', 'db'], before = () => null, free = 0.5, n
           const problem = ends.get(alias)
           if (problem) throw new SshFailure(problem, `secret words about ${alias}`)
           seq += 1
-          return [{ line: beacon({ t: now(), seq, size: SIZE, free, hostname: alias === 'db' ? 'db-host' : undefined }) }]
+          return [{ line: beacon({ t: now(), seq, size: SIZE, free, hostname: names.get(alias) }) }]
         },
         close: () => void closed.push(alias)
       }
     }
   }
-  return { deps, made, read, closed, ends }
+  return { deps, made, read, closed, ends, names }
 }
 
 /** Orca's two files for a plugin. */
@@ -70,7 +72,7 @@ function fakeStore(first: Record<string, unknown> = {}, second: Record<string, u
 
 const same = async (): Promise<SshSize> => SIZE
 /** Chooses an alias as the panel does: it is tried, and then kept. */
-async function choose(hosts: SshHosts, id: string | null, alias: string): Promise<boolean> {
+async function choose(hosts: SshHosts, id: string | null, alias: string): Promise<SshSaved> {
   await hosts.test(id, alias, same)
   return hosts.save(id, alias, false)
 }
@@ -79,7 +81,7 @@ const chosenIn = async (hosts: SshHosts): Promise<Record<string, string>> => Obj
 describe('what was chosen is not lost', () => {
   test('when Orca starts again, or the plugin is another version', async () => {
     const { store } = fakeStore()
-    assert.equal(await choose(new SshHosts(fakeSsh().deps, store), 'env-a', 'build'), true)
+    assert.equal(await choose(new SshHosts(fakeSsh().deps, store), 'env-a', 'build'), 'kept')
     const ssh = fakeSsh()
     const hosts = new SshHosts(ssh.deps, store)
     await hosts.load()
@@ -108,12 +110,12 @@ describe('what was chosen is not lost', () => {
     for (const what of ['reading', 'both'] as const) {
       refuses.storage = refuses.settings = what
       await hosts.load()
-      assert.equal(await choose(hosts, 'env-b', 'db'), false, 'it says that it was not kept')
+      assert.equal(await choose(hosts, 'env-b', 'db'), 'failed', 'it says that it was not kept')
       assert.equal(hosts.readers.size, 0, 'and does not read what the next start would not')
       assert.deepEqual(files, kept, what)
     }
     refuses.storage = refuses.settings = false
-    assert.equal(await choose(hosts, 'env-b', 'db'), true)
+    assert.equal(await choose(hosts, 'env-b', 'db'), 'kept')
     assert.deepEqual(await chosenIn(hosts), { 'env-a': 'build', 'env-b': 'db' })
   })
 
@@ -150,9 +152,9 @@ describe('an alias is kept only once it has answered', () => {
     ]
     for (const [known, says] of cases) {
       const hosts = new SshHosts(fakeSsh().deps, fakeStore().store)
-      assert.deepEqual(await hosts.test('env-a', 'build', async () => known), { ok: true, same: says, found: { cores: 8, memory: 32 * GIB }, known })
-      assert.equal(await hosts.save('env-a', 'build', false), says === 'yes', `${says}, on its own`)
-      if (says !== 'yes') assert.equal(await hosts.save('env-a', 'build', true), true, `${says}, and the person is sure`)
+      assert.deepEqual(await hosts.test('env-a', 'build', async () => known), { ok: true, same: says, found: { cores: 8, memory: 32 * GIB }, known, name: 'test-host' })
+      assert.equal(await hosts.save('env-a', 'build', false), says === 'yes' ? 'kept' : 'untested', `${says}, on its own`)
+      if (says !== 'yes') assert.equal(await hosts.save('env-a', 'build', true), 'kept', `${says}, and the person is sure`)
     }
     assert.equal(isSameSize({ cores: 8, memory: 100 }, { cores: 8, memory: 99 }), true)
   })
@@ -167,30 +169,51 @@ describe('an alias is kept only once it has answered', () => {
     const ssh = fakeSsh()
     ssh.ends.set('db', 'denied')
     const hosts = new SshHosts(ssh.deps, fakeStore().store)
-    assert.equal(await hosts.save('env-a', 'build', true), false, 'not tried')
+    assert.equal(await hosts.save('env-a', 'build', true), 'untested')
     await hosts.test('env-a', 'build', same)
-    assert.deepEqual([await hosts.save('env-a', 'pi', true), await hosts.save('env-b', 'build', true), await hosts.save(null, 'build', true)], [false, false, false])
+    assert.deepEqual([await hosts.save('env-a', 'pi', true), await hosts.save('env-b', 'build', true), await hosts.save(null, 'build', true)], ['untested', 'untested', 'untested'])
     assert.deepEqual(await hosts.test('env-a', 'db', same), { ok: false, problem: 'denied' })
-    assert.deepEqual([await hosts.save('env-a', 'db', true), await hosts.save('env-a', 'build', true)], [false, false], 'the last try is the one that counts')
+    assert.equal(await hosts.save('env-a', 'db', true), 'untested')
+    ssh.ends.set('build', 'denied')
+    await hosts.test('env-a', 'build', same)
+    assert.equal(await hosts.save('env-a', 'build', true), 'untested', 'the last try of each is the one that counts')
   })
 
-  test('and trying one leaves no connection, and is one at a time', async () => {
+  test('and trying one leaves no connection, and those of two windows do not get in the way of each other', async () => {
     const ssh = fakeSsh()
     const hosts = new SshHosts(ssh.deps, fakeStore().store)
-    await Promise.all([hosts.test(null, 'build', same), hosts.test(null, 'db', same)])
-    assert.deepEqual([ssh.read, [...new Set(ssh.closed)].sort(), hosts.readers.size], [['build', 'db'], ['build', 'db'], 0])
-    assert.equal(ssh.closed.indexOf('build'), 0, 'the first is closed as the second begins')
-    assert.equal(await hosts.save(null, 'build', true), false, 'what the first said does not count')
+    const came = await Promise.all([hosts.test('env-a', 'build', same), hosts.test('env-b', 'db', same)])
+    assert.deepEqual(came.map(({ ok }) => ok), [true, true])
+    assert.deepEqual([ssh.read, ssh.closed, hosts.readers.size], [['build', 'db'], ['build', 'db'], 0])
+    assert.deepEqual([await hosts.save('env-a', 'build', false), await hosts.save('env-b', 'db', false)], ['kept', 'kept'])
+    // Nor one that begins once the other has ended.
+    for (const [id, alias] of [['env-c', 'build'], ['env-d', 'db']] as const) await hosts.test(id, alias, same)
+    assert.deepEqual([await hosts.save('env-c', 'build', false), await hosts.save('env-d', 'db', false)], ['kept', 'kept'])
+  })
+
+  test('with a few connections at most, however many are asked for: the oldest gives way', async () => {
+    const running = new Set<string>()
+    let most = 0
+    const hosts = new SshHosts({ aliases: async () => [], before: () => null, reader: (alias) => {
+      let end: (error: Error) => void
+      return { read: () => new Promise((_, reject) => { running.add(alias); most = Math.max(most, running.size); end = reject }), close: () => { running.delete(alias); end(new Error('closed')) } }
+    } }, fakeStore().store)
+    const tries = Array.from({ length: 10 }, (_, i) => hosts.test(null, `box${i}`, null))
+    await flush()
+    assert.ok(most > 1 && most <= 4, `${most} at once`)
+    hosts.stop()
+    await Promise.all(tries)
+    assert.equal(running.size, 0)
   })
 
   test('up to as many hosts as there can be, and the same one is added once', async () => {
     const many = Object.fromEntries(Array.from({ length: SSH_HOSTS_MAX - 1 }, (_, i) => [`env-${i}`, { alias: `box${i}` }]))
     const hosts = new SshHosts(fakeSsh().deps, fakeStore({ sshHosts: { rev: 1, hosts: many } }).store)
-    assert.equal(await choose(hosts, null, 'build'), true)
-    assert.equal(await choose(hosts, null, 'build'), true)
+    assert.equal(await choose(hosts, null, 'build'), 'kept')
+    assert.equal(await choose(hosts, null, 'build'), 'kept')
     assert.equal(hosts.readers.size, SSH_HOSTS_MAX)
-    assert.equal(await choose(hosts, null, 'db'), false)
-    assert.equal(await choose(hosts, 'env-0', 'db'), true, 'another alias for one of them is not one more')
+    assert.equal(await choose(hosts, null, 'db'), 'full')
+    assert.equal(await choose(hosts, 'env-0', 'db'), 'kept', 'another alias for one of them is not one more')
   })
 })
 
@@ -226,9 +249,13 @@ describe('a host that Orca did not have, and has now', () => {
     return { ...w, ssh, names, pair }
   }
 
-  test('is there once when it can be known that it is the same: with the plugin, or by its name', async () => {
+  test('is not taken for it, however alike: the person is asked, and then it is there once', async () => {
     for (const paired of [{ name: 'Anything', hostname: 'TEST-host' }, { name: 'Test Host' }]) {
       const { names, ask, pair, mounted, monitor } = await since(paired)
+      assert.deepEqual(names().sort(), [paired.name, 'box'].sort(), 'nothing is joined by itself')
+      assert.equal(monitor().poller.stateOf('ssh-1')!.ssh?.like, 'env-a')
+      assert.deepEqual(await ask('fleet.joinSsh', { id: 'env-a' }), { ok: false }, 'only the one that was added')
+      assert.deepEqual(await ask('fleet.joinSsh', { id: 'ssh-1' }), { ok: true, id: 'env-a' })
       assert.deepEqual(names(), [paired.name])
       assert.deepEqual((await ask<SshSetup>('fleet.ssh')).chosen, [{ id: 'env-a', alias: 'box' }], 'and is read as it was')
       assert.equal(monitor().poller.stateOf('env-a')!.ssh?.only, undefined)
@@ -242,11 +269,44 @@ describe('a host that Orca did not have, and has now', () => {
   test('and both are there when it is another, or that cannot be known', async () => {
     const others = [{ name: 'Build Box' }, { name: 'test-host', cores: 4 }, { name: 'Twin', hostname: 'test-host', cores: 4 }, { name: 'Twin', hostname: 'test-host', bootedMinutesAgo: 600 }, { name: 'test-host', hostname: 'another' }]
     for (const paired of others) {
-      const { names, mounted } = await since(paired)
+      const { names, ask, mounted, monitor } = await since(paired)
       assert.deepEqual(names().sort(), [paired.name, 'box'].sort(), JSON.stringify(paired))
+      assert.equal(monitor().poller.stateOf('ssh-1')!.ssh?.like, undefined, JSON.stringify(paired))
+      assert.deepEqual(await ask('fleet.joinSsh', { id: 'ssh-1' }), { ok: false })
       await mounted.deactivate()
     }
   })
+})
+
+test('a host that calls itself something else than when it was chosen is still read, and that is said', async () => {
+  const ssh = fakeSsh()
+  const { ask, settle, monitor, mounted } = await worker(ssh)
+  await ask('fleet.testSsh', { id: 'env-a', alias: 'build' })
+  await ask('fleet.saveSsh', { id: 'env-a', alias: 'build' })
+  await settle(5_000)
+  assert.equal(monitor().poller.stateOf('env-a')!.ssh!.was, undefined)
+  // The same name with another domain is the same: a Mac changes that with each network.
+  ssh.names.set('build', 'Test-Host.lan')
+  await settle(10_000)
+  assert.equal(monitor().poller.stateOf('env-a')!.ssh!.was, undefined)
+  ssh.names.set('build', 'web-2')
+  await settle(10_000)
+  assert.deepEqual([monitor().poller.stateOf('env-a')!.ssh!.was, monitor().poller.stateOf('env-a')!.online, monitor().poller.stateOf('env-a')!.host.hostname], ['test-host', true, 'web-2'])
+  // Trying it and saving it again is to say that it is right.
+  await ask('fleet.testSsh', { id: 'env-a', alias: 'build' })
+  assert.deepEqual(await ask('fleet.saveSsh', { id: 'env-a', alias: 'build' }), { ok: true })
+  await settle(5_000)
+  assert.equal(monitor().poller.stateOf('env-a')!.ssh!.was, undefined)
+  await mounted.deactivate()
+})
+
+test('a name that is not one is not told', async () => {
+  const ssh = fakeSsh()
+  for (const name of ['', 'call 555-0100 now', '<b>x</b>', 'x'.repeat(200), 'a\u202eb']) {
+    ssh.names.set('build', name)
+    const came = await new SshHosts(ssh.deps, fakeStore().store).test(null, 'build', null)
+    assert.equal(came.ok && came.name, null, name)
+  }
 })
 
 test('a host that is removed has its connection closed, and the others keep theirs', async () => {
@@ -265,7 +325,7 @@ test('a host that is removed has its connection closed, and the others keep thei
 
 describe('one that cannot be read', () => {
   /** A poller with a paired host over SSH, and one that Orca does not have, which both `end` so. */
-  function polled(end: { problem: SshProblem | null }) {
+  function polled(end: { problem: SshProblem | null }, ids = ['env-a', 'ssh-1']) {
     const time = new FakeTime()
     const tries: Record<string, number[]> = { 'env-a': [], 'ssh-1': [] }
     const reader = (id: string): RemoteReader => ({
@@ -281,8 +341,8 @@ describe('one that cannot be read', () => {
       return args[0] === 'diagnostics' ? okResult(diagnosticsFor({ collectedAt: time.now() })) : okResult(envelope({}))
     })
     const logs: string[] = []
-    const ssh = new Map([['env-a', reader('env-a')], ['ssh-1', reader('ssh-1')]])
-    const poller = new FleetPoller({ ssh, addedAs: (id) => (id === 'ssh-1' && ssh.has(id) ? 'pi' : undefined), run: cli.run, now: time.now, localSample: () => localSample({ t: time.now() }), localName: () => 'desk', pluginIds: ['fleetstats'], log: (line) => logs.push(line) }, readSettings({}))
+    const ssh = new Map(ids.map((id) => [id, reader(id)]))
+    const poller = new FleetPoller({ ssh, kept: (id) => (ssh.has(id) ? { alias: 'pi', only: id === 'ssh-1', name: null } : undefined), run: cli.run, now: time.now, localSample: () => localSample({ t: time.now() }), localName: () => 'desk', pluginIds: ['fleetstats'], log: (line) => logs.push(line) }, readSettings({}))
     /** Lets time go by with a panel that is closed and opened again now and then. */
     const pass = async (ms: number, step = 5_000): Promise<void> => {
       for (let gone = 0; gone < ms; gone += step) {
@@ -298,20 +358,69 @@ describe('one that cannot be read', () => {
 
   test('is tried less and less often, by what is wrong, however much the panel is opened', async () => {
     for (const [problem, { first, most }] of [['no-answer', SSH_RETRY.itself], ['denied', SSH_RETRY.somebody]] as const) {
-      const { tries, pass } = polled({ problem })
-      await pass(most * 4)
-      for (const [id, times] of Object.entries(tries)) {
-        const waits = gaps(times)
+      for (const id of ['env-a', 'ssh-1']) {
+        const { tries, pass } = polled({ problem }, [id])
+        await pass(most * 4)
+        const waits = gaps(tries[id]!)
         assert.ok(waits.length > 3, `${id}, ${problem}: ${waits.join()}`)
         assert.ok(waits[0]! >= first && waits[0]! <= first + 5_000, `${id}, ${problem}: ${waits.join()}`)
         assert.ok(waits.every((wait, i) => i === 0 || wait >= waits[i - 1]!), `${id}, ${problem}: ${waits.join()}`)
         assert.ok(waits.at(-1)! >= most && waits.at(-1)! <= most + 5_000, `${id}, ${problem}: ${waits.join()}`)
       }
     }
+    // A name that is not found is what there is with no network: it comes back with it.
+    const nameless = polled({ problem: 'no-alias' })
+    await nameless.pass(SSH_RETRY.itself.most * 4)
+    assert.ok(Math.max(...gaps(nameless.tries['env-a']!)) <= SSH_RETRY.itself.most + 5_000)
+    const waiting = polled({ problem: 'waiting' })
+    await waiting.pass(20 * 60_000)
+    assert.ok(waiting.tries['env-a']!.length <= 3, 'each can open a window of the browser')
     // Many hosts ban who is refused five times in ten minutes.
     const { tries, pass } = polled({ problem: 'denied' })
     await pass(10 * 60_000)
     assert.ok(tries['env-a']!.length < 5)
+  })
+
+  test('does not begin again from the shortest wait for having failed in another way: only for being read', async () => {
+    const end: { problem: SshProblem | null } = { problem: 'denied' }
+    const { tries, pass, poller } = polled(end)
+    await pass(30 * 60_000)
+    const wait = gaps(tries['env-a']!).at(-1)!
+    end.problem = 'no-answer'
+    poller.retry('env-a')
+    await pass(20_000)
+    end.problem = 'denied'
+    const before = tries['env-a']!.length
+    await pass(3 * SSH_RETRY.somebody.most)
+    const [refused, next] = tries['env-a']!.slice(before)
+    assert.ok(next! - refused! >= wait, `${next! - refused!} after ${wait}`)
+  })
+
+  test('with others behind the same gateway, they are not refused more than one of them alone may be', async () => {
+    const time = new FakeTime()
+    const refusals: number[] = []
+    const ids = Array.from({ length: 12 }, (_, i) => `env-${i}`)
+    const ssh = new Map<string, RemoteReader>(ids.map((id) => [id, { close: () => undefined, read: async () => { refusals.push(time.now()); throw new SshFailure('denied', 'x') } }]))
+    const run = async (args: readonly string[]) => okResult(args[0] === 'environment' ? envelope({ environments: ids.map((id) => ({ id, name: id })) }) : diagnosticsFor({ collectedAt: time.now() }))
+    const poller = new FleetPoller({ ssh, run, now: time.now, localSample: () => localSample({ t: time.now() }), localName: () => 'desk', pluginIds: ['fleetstats'] }, readSettings({}))
+    for (let gone = 0; gone < 3 * 60 * 60_000; gone += 10_000) {
+      time.t += 10_000
+      // The panel, opened and closed all the time.
+      if (Math.floor(gone / 60_000) % 2 === 0) poller.heartbeat()
+      poller.tick()
+      await poller.whenIdle()
+    }
+    const inTenMinutes = refusals.map((at) => refusals.filter((other) => other >= at && other < at + 10 * 60_000).length)
+    assert.ok(Math.max(...inTenMinutes) <= 4, `${Math.max(...inTenMinutes)} in ten minutes`)
+    assert.ok(refusals.length > 20, 'but they are all still tried')
+    // One that has not been tried yet says that it waits, and until when.
+    const { ssh: state } = poller.stateOf('env-11')!
+    assert.ok(state!.retryAt! > time.now())
+    // The person can always ask for one.
+    const before = refusals.length
+    poller.retry('env-11')
+    await poller.whenIdle()
+    assert.equal(refusals.length, before + 1)
   })
 
   test('says why and when it is next, is tried at once when the person asks, and starts over once it is read', async () => {
@@ -395,11 +504,20 @@ describe('the worker', () => {
     assert.deepEqual(await ask<SshSetup>('fleet.ssh'), { chosen: [], aliases: ['build', 'db'] })
     await settle(5_000)
     assert.deepEqual(ssh.made, [], 'looking at the names connects to none')
-    assert.deepEqual(await ask<SshTest>('fleet.testSsh', { id: 'env-a', alias: 'build' }), { ok: true, same: 'yes', found: { cores: 8, memory: 32 * GIB }, known: { cores: 8, memory: 32 * GIB } })
+    assert.deepEqual(await ask<SshTest>('fleet.testSsh', { id: 'env-a', alias: 'build' }), { ok: true, same: 'yes', found: { cores: 8, memory: 32 * GIB }, known: { cores: 8, memory: 32 * GIB }, name: 'test-host' })
     assert.deepEqual(await ask('fleet.saveSsh', { id: 'env-a', alias: 'build' }), { ok: true })
     await settle(5_000)
     assert.equal(monitor().poller.stateOf('env-a')!.ssh?.problem, null)
     assert.equal(monitor().poller.stateOf('env-a')!.online, true)
+    // Its key changes; the person mends that and saves the same name again: it is read there and then.
+    ssh.ends.set('build', 'key-changed')
+    await settle(20_000)
+    assert.equal(monitor().poller.stateOf('env-a')!.ssh!.problem, 'key-changed')
+    ssh.ends.delete('build')
+    await ask('fleet.testSsh', { id: 'env-a', alias: 'build' })
+    assert.deepEqual(await ask('fleet.saveSsh', { id: 'env-a', alias: 'build' }), { ok: true })
+    await settle(1_000)
+    assert.equal(monitor().poller.stateOf('env-a')!.ssh!.problem, null)
     assert.ok(host.data().storage.sshHosts, 'in the store of the plugin')
 
     await ask('fleet.testSsh', { id: null, alias: 'db' })
@@ -441,8 +559,8 @@ describe('the worker', () => {
     const { ask, mounted } = await worker(fakeSsh(), { reachable: false })
     const came = await ask<SshTest>('fleet.testSsh', { id: 'env-a', alias: 'build' })
     assert.ok(came.ok && came.same === 'unknown' && came.known === null)
-    assert.deepEqual(await ask('fleet.saveSsh', { id: 'env-a', alias: 'build' }), { ok: false })
-    assert.deepEqual(await ask('fleet.saveSsh', { id: 'env-a', alias: 'build', anyway: 'yes' }), { ok: false })
+    assert.deepEqual(await ask('fleet.saveSsh', { id: 'env-a', alias: 'build' }), { ok: false, why: 'untested' })
+    assert.deepEqual(await ask('fleet.saveSsh', { id: 'env-a', alias: 'build', anyway: 'yes' }), { ok: false, why: 'untested' })
     assert.deepEqual(await ask('fleet.saveSsh', { id: 'env-a', alias: 'build', anyway: true }), { ok: true })
     await mounted.deactivate()
   })

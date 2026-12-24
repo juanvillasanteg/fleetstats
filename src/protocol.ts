@@ -26,7 +26,10 @@ declare module 'orca' {
     'fleet.testSsh': { input: { id: string | null; alias: string }; output: SshTest }
     /** Keeps an alias that was tried and answered, and reads the host with it from now on.
      *  `anyway`: the person knows that it is not, or may not be, the same computer. */
-    'fleet.saveSsh': { input: { id: string | null; alias: string; anyway?: boolean }; output: { ok: boolean } }
+    'fleet.saveSsh': { input: { id: string | null; alias: string; anyway?: boolean }; output: { ok: boolean; why?: 'untested' | 'full' } }
+    /** The person says that a host added over SSH is the paired one it looks the same as (`like`): it
+     *  is there once from now on, as `id`. */
+    'fleet.joinSsh': { input: { id: string }; output: { ok: boolean; id?: string } }
     /** Forgets how a host is read over SSH, and ends its connection. */
     'fleet.removeSsh': { input: { id: string }; output: { ok: boolean } }
   }

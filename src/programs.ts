@@ -83,6 +83,7 @@ export const PROGRAMS: readonly Program[] = [
         '-o', 'ForwardAgent=no',
         '-o', 'ForwardX11=no',
         '-o', 'RemoteCommand=none',
+        '-o', 'PermitLocalCommand=no',
         '<host>',
         `exec /usr/bin/env -i /bin/sh -c 'read -r s; eval "$s"'`
       ]
@@ -99,6 +100,8 @@ export const PROGRAMS: readonly Program[] = [
     //   ClearAllForwardings, ForwardAgent, ForwardX11   nothing of this computer is within reach of
     //                    the host.
     //   RemoteCommand    a command of your own configuration does not run instead of this one.
+    //   PermitLocalCommand   nor one of it here, which it may have for each time you connect: this does it
+    //                    by itself, and again and again.
     //   ServerAliveInterval, ConnectTimeout   one that does not answer is noticed.
     // A host on the way to another (ProxyJump) is another `ssh`, which these do not reach. It is
     // started with SSH_ASKPASS_REQUIRE=never, so that it opens no window to ask for a password, and

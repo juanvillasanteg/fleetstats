@@ -197,7 +197,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await later(page)
       assert.deepEqual((await sshAsked(page)).map(({ name }) => name), ['fleet.ssh'], 'looking and choosing only ask for the names')
       await setup(page).getByRole('button', { name: 'Test the connection' }).click()
-      await setup(page).getByRole('heading', { name: 'It is the same computer' }).waitFor()
+      await setup(page).getByRole('heading', { name: 'It matches render-box' }).waitFor()
       assert.equal(await setup(page).getByRole('radio').count(), 0, 'the names make room for it')
       assert.deepEqual((await sshAsked(page)).slice(1), [{ name: 'fleet.testSsh', input: { id: 'linux-amd', alias: 'render' } }])
       // Pressed twice, as a double click does.
@@ -243,7 +243,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }))
 
   test('what comes of a try is said, and is kept only when it answers; a doubt has to be accepted', async () => {
-    for (const ssh of TRIES.filter((one) => one !== 'same' && one !== 'waiting')) {
+    for (const ssh of TRIES.filter((one) => one !== 'same' && one !== 'trying')) {
       await on({ ...at('linux-amd'), scene: 'three', ssh }, async (page) => {
         await connect(page)
         await tryName(page)
@@ -269,7 +269,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   })
 
   test('another name while one is tried forgets what comes of the first', () =>
-    on({ ...at('linux-amd'), scene: 'three', ssh: 'waiting', clock: true }, async (page) => {
+    on({ ...at('linux-amd'), scene: 'three', ssh: 'trying', clock: true }, async (page) => {
       await connect(page)
       await tryName(page)
       await setup(page).getByRole('heading', { name: 'Connecting to render…' }).waitFor()
@@ -278,6 +278,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await setup(page).getByRole('button', { name: 'Test the connection' }).waitFor()
       await setup(page).getByRole('textbox').fill('two words')
       await setup(page).getByText('Only a name or an address').waitFor()
+      // Where the rest goes, with something to begin from.
+      assert.match(await setup(page).locator('code').innerText(), /^Host my-server\n +HostName /)
       await setup(page).getByRole('textbox').press('Enter')
       await later(page)
       assert.equal((await sshAsked(page)).filter(({ name }) => name === 'fleet.testSsh').length, 1)
@@ -310,6 +312,48 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.deepEqual(await page.evaluate(() => window.fake.requests.filter(({ name }) => name === 'fleet.retry').map(({ input }) => input)), [{ id: 'server' }])
       await layer.getByRole('button', { name: 'Look at its connection' }).click()
       await setup(page).getByRole('heading', { name: 'Its key has changed' }).waitFor()
+    }))
+
+  test('a host that Orca does not have any more is in the settings, and can be removed', () =>
+    on({ scene: 'ssh', live: false }, async (page) => {
+      await page.getByRole('button', { name: 'Options' }).click()
+      await page.getByRole('menuitem', { name: 'Settings' }).click()
+      const row = page.locator('[data-layer="settings"]').getByRole('button', { name: /old-nas/ })
+      await row.click()
+      await setup(page).getByText('Orca does not have this host any more.').waitFor()
+      assert.equal(await setup(page).getByRole('textbox').count(), 0, 'which is all that can be done with it')
+      await setup(page).getByRole('button', { name: 'Remove this host' }).click()
+      await setup(page).waitFor({ state: 'detached' })
+      await row.waitFor({ state: 'detached' })
+      assert.deepEqual((await sshAsked(page)).filter(({ name }) => name === 'fleet.removeSsh'), [{ name: 'fleet.removeSsh', input: { id: 'gone' } }])
+    }))
+
+  test('that a host may be one that Orca has now is asked, and the person says it', () =>
+    on({ ...at('ssh-1'), scene: 'ssh' }, async (page) => {
+      const layer = page.locator('[data-layer="page"]')
+      await layer.getByRole('heading', { name: 'It may be db-02' }).waitFor()
+      assert.equal((await sshAsked(page)).length, 0, 'nothing is done by itself')
+      await layer.getByRole('button', { name: 'They are the same one' }).click()
+      await layer.locator('h1', { hasText: 'db-02' }).waitFor()
+      assert.deepEqual(await sshAsked(page), [{ name: 'fleet.joinSsh', input: { id: 'ssh-1' } }])
+      await page.keyboard.press('Escape')
+      await layer.waitFor({ state: 'detached' })
+      assert.equal(await page.locator('.host[data-id="ssh-1"]').count(), 0)
+    }))
+
+  test('a test that does not count any more, as after the plugin starts again, has to be done again', () =>
+    on({ ...at('linux-amd'), scene: 'three' }, async (page) => {
+      await connect(page)
+      await tryName(page)
+      await page.evaluate(() => {
+        const { plugin } = window.fake.orca
+        const usual = plugin.request
+        plugin.request = (name, ...rest) => (name === 'fleet.saveSsh' ? Promise.resolve({ ok: false, why: 'untested' }) : usual(name, ...rest))
+      })
+      await setup(page).getByRole('button', { name: 'Read render-box over SSH' }).click()
+      await setup(page).getByText('Test it again and then save it.').waitFor()
+      await setup(page).getByRole('button', { name: 'Test it again' }).waitFor()
+      assert.deepEqual(await layers(page), ['setup'])
     }))
 
   test('a worker that does not know about SSH, or does not answer, leaves the rest working', () =>

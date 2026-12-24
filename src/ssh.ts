@@ -52,14 +52,27 @@ const SAID: readonly (readonly [SshProblem, RegExp])[] = [
   ['denied', /Permission denied \(|Too many authentication failures|No supported authentication methods/i],
   ['no-alias', /Could not resolve hostname/i],
   ['bad-config', /Bad configuration option|Bad owner or permissions on|bad configuration options|\bline \d{1,9}: /i],
-  ['refused', /connect to (?:host|address) .{1,300} port \d{1,5}: Connection refused/i]
+  // An address to open in a browser: from a program of the person's configuration, to log in. (That of
+  // OpenSSH itself is only for reading more.)
+  ['waiting', /https:\/\/(?!(?:www\.)?openssh\.com)/i],
+  // The host on the way is there and does not reach it, or whatever is on the way says nothing.
+  ['no-answer', /\bopen failed: |timed out during banner exchange/i],
+  ['refused', /connect to (?:host|address) .{1,300} port \d{1,5}: Connection refused/i],
+  ['no-answer', /connect to (?:host|address) .{1,300} port \d{1,5}: /i]
 ]
 
 /** What was wrong, from what `ssh` wrote before it gave up. A host can write there too, but only
  *  once its key has been checked, and all it can choose is which of our own words are shown. */
 export function problemIn(said: string): SshProblem {
-  return SAID.find(([, words]) => words.test(said))?.[0] ?? 'no-answer'
+  const problem = SAID.find(([, words]) => words.test(said))?.[0]
+  // What was lost was a host on the way: this one was never spoken to.
+  const onTheWay = /UNKNOWN port \d/.test(said)
+  if (problem && !(problem === 'refused' && onTheWay)) return problem
+  return problem || (onTheWay && said.split('\n').every((line) => HANGS_UP.test(line))) ? 'no-answer' : 'unclear'
 }
+
+/** A line that only says that the connection ended. */
+const HANGS_UP = /^\s*$|^(?:kex_exchange_identification|ssh_exchange_identification|Connection (?:closed|reset|to)\b)/
 
 export type SshProcess = ChildProcessByStdio<Writable, Readable, Readable>
 /** Starts `ssh` (a test seam). */
@@ -119,7 +132,8 @@ export const SSH_ARGS = [
   '-o', 'ClearAllForwardings=yes',
   '-o', 'ForwardAgent=no',
   '-o', 'ForwardX11=no',
-  '-o', 'RemoteCommand=none'
+  '-o', 'RemoteCommand=none',
+  '-o', 'PermitLocalCommand=no'
 ] as const
 
 /** How long each thing is waited for, in ms. */
@@ -243,8 +257,9 @@ export class SshConnection {
 
   /** 255 is `ssh`'s own: it did not get as far as the host's shell, or lost it. */
   private whyEnded(code: number | null): SshFailure {
-    if (code === 255) return new SshFailure(problemIn(this.errors), 'ssh ended (255)')
-    if (this.questions[0]?.text === HELLO) return new SshFailure('not-supported', `the host could not run /bin/sh (${code}): only Linux and Macs can be read over SSH`)
+    const greeting = this.questions[0]?.text === HELLO
+    if (code === 255) return new SshFailure(greeting ? problemIn(this.errors) : 'no-answer', 'ssh ended (255)')
+    if (greeting) return new SshFailure('not-supported', `the host could not run /bin/sh (${code}): only Linux and Macs can be read over SSH`)
     return new SshFailure('broken', `ssh ended (${code})`)
   }
 
@@ -393,7 +408,7 @@ class SshReader implements RemoteReader, HostLink {
         throw this.lastEnd ?? error
       })
       const got = await withDeadline(reading, this.patience.readMs)
-      if (!got.done) throw this.connection?.unanswered() ?? new SshFailure('no-answer', 'the host did not answer in time')
+      if (!got.done) throw this.connection?.unanswered() ?? (this.connection?.started ? new SshFailure('broken', 'the reading did not end in time') : new SshFailure('waiting', 'ssh was still connecting'))
       return got.value
     } catch (error) {
       this.disconnect(error instanceof Error ? error : new Error(String(error)))

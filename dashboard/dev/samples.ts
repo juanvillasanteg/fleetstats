@@ -276,7 +276,10 @@ export const SCENES = {
     overSsh(host({ ...KINDS.basic, id: 'server', name: 'db-02', cores: 56, memory: [251, flat(64, 0.3)] }, now, every), { problem: 'key-changed', retryAt: now + 9 * MIN }),
     overSsh({ ...offline({ ...KINDS.small, name: 'pi' }, now), error: null }, { only: true, problem: 'no-answer', retryAt: now + 2 * MIN }),
     host(KINDS.basic, now, every),
-    host(KINDS.gamer, now, every)
+    host(KINDS.gamer, now, every),
+    overSsh(host({ ...KINDS.server, id: 'ssh-1', name: 'gitea' }, now, every), { only: true, like: 'server' }),
+    overSsh(host({ ...KINDS.laptop, name: 'web' }, now, every), { was: 'web-1' }),
+    overSsh(waiting(fresh, now), { retryAt: now + 6 * MIN })
   ],
   /** The worker started 20 seconds ago. */
   restarted: (now: number) => [KINDS.windows, KINDS.wsl, KINDS.linuxAmd].map((kind) => young(kind, now, 20_000)),

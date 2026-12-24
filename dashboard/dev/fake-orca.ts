@@ -6,7 +6,7 @@ import { ALIASES, healthOf, host, KINDS, processesFor, SCENES, THRESHOLDS, type 
 
 /** What comes of trying to connect to a host: it is the one that Orca has, it is another, that
  *  cannot be told, nothing yet, or why it cannot be read. */
-export const TRIES = ['same', 'other', 'unsure', 'waiting', 'key-unknown', 'key-changed', 'denied', 'no-answer', 'refused', 'no-alias', 'no-ssh', 'bad-config', 'not-supported', 'broken'] as const
+export const TRIES = ['same', 'other', 'unsure', 'trying', 'key-unknown', 'key-changed', 'denied', 'no-answer', 'refused', 'no-alias', 'no-ssh', 'bad-config', 'waiting', 'unclear', 'not-supported', 'broken'] as const
 export type Try = (typeof TRIES)[number]
 
 export type FakeOptions = {
@@ -47,14 +47,17 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
   let timer: ReturnType<typeof setInterval> | undefined
 
   const chosen = new Map(machines.filter((machine) => machine.ssh).map(({ id, name }) => [id, aliases.find((alias) => name.replaceAll('-', '').startsWith(alias)) ?? name]))
+  // One that was paired again since, which is another for Orca.
+  if (scene === 'ssh') chosen.set('gone', 'old-nas')
   function tryAlias(id: string | null): Promise<SshTest> {
-    if (ssh === 'waiting') return new Promise(() => {})
+    if (ssh === 'trying') return new Promise(() => {})
     if (ssh !== 'same' && ssh !== 'other' && ssh !== 'unsure') return Promise.resolve({ ok: false, problem: ssh })
     const machine = machines.find((one) => one.id === id)
+    const name = machine?.host.hostname ?? 'box'
     const own = { cores: machine?.host.cores ?? 4, memory: machine?.memory?.total ?? 3.8 * 2 ** 30 }
-    if (!machine) return Promise.resolve({ ok: true, same: null, found: own, known: null })
-    if (ssh === 'other') return Promise.resolve({ ok: true, same: 'no', found: { cores: 4, memory: 3.8 * 2 ** 30 }, known: own })
-    return Promise.resolve({ ok: true, same: ssh === 'same' ? 'yes' : 'unknown', found: own, known: ssh === 'same' ? own : null })
+    if (!machine) return Promise.resolve({ ok: true, same: null, found: own, known: null, name })
+    if (ssh === 'other') return Promise.resolve({ ok: true, same: 'no', found: { cores: 4, memory: 3.8 * 2 ** 30 }, known: own, name: 'pi-garage' })
+    return Promise.resolve({ ok: true, same: ssh === 'same' ? 'yes' : 'unknown', found: own, known: ssh === 'same' ? own : null, name })
   }
   /** As the worker does: from now on it is read with that alias, or not any more. */
   function keep(id: string | null, alias: string | null): { ok: boolean } {
@@ -153,6 +156,10 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
         const { id = null, alias = null } = (input ?? {}) as { id?: string | null; alias?: string }
         if (name === 'fleet.testSsh') return tryAlias(id)
         if (name === 'fleet.saveSsh') return Promise.resolve(keep(id, alias))
+        if (name === 'fleet.joinSsh') {
+          const like = machines.find((machine) => machine.id === id)?.ssh?.like
+          return Promise.resolve(like ? { ...keep(id, null), id: like } : { ok: false })
+        }
         if (name === 'fleet.removeSsh') return Promise.resolve(keep(id, null))
         if (name === 'fleet.retry') return Promise.resolve({ ok: true })
         return Promise.reject(Object.assign(new Error(`no handler for ${name}`), { code: 'unknown_method' }))

@@ -14,7 +14,8 @@
   let { panel }: { panel: Panel } = $props()
   const { style, colors, rate } = $derived(panel.prefs)
   const lookOf = (chosen: Look['style'], palette: Colors): Look => ({ style: chosen, heat: palette === 'heat' })
-  const hosts = $derived(rowsOf(panel.machines))
+  // Not while Orca does not say which hosts it has: all of them would be missing.
+  const hosts = $derived(rowsOf(panel.machines, panel.notice === null ? panel.chosen : []))
   const rates = RATES.map((value) => ({ value: value as number, text: figure(value / 1_000, value < 1_000 ? 1 : 0), label: say('settings.rate.every', { time: pace(value) }) }))
 </script>
 

@@ -5,6 +5,7 @@
   import { likeliest, offered, testSaid, troubleOf } from '../model/ssh.ts'
   import { label } from '../model/fleet.ts'
   import { say } from '../text/index.ts'
+  import Copyable from './Copyable.svelte'
   import Icon from './Icon.svelte'
   import type { Panel } from './panel.svelte.ts'
   import SaidCard from './SaidCard.svelte'
@@ -14,12 +15,14 @@
 
   const machine = $derived(panel.machines.find(({ id }) => id === setup.id) ?? null)
   const name = $derived(machine && label(machine))
+  /** Orca does not have it any more: all there is to do is to remove it. */
+  const gone = $derived(setup.id !== null && !machine)
   const aliases = $derived(setup.known?.aliases ?? [])
   const first = $derived(likeliest(machine, aliases))
   const names = $derived(offered(aliases, setup.alias, first))
   const trying = $derived(setup.tried === 'trying')
-  const said = $derived(setup.tried && typeof setup.tried === 'object' ? testSaid(setup.tried, setup.alias, setup.id === null ? null : (name ?? '')) : null)
-  const trouble = $derived(machine && troubleOf(machine, panel.now, setup.chosen))
+  const said = $derived(setup.tried && typeof setup.tried === 'object' ? testSaid(setup.tried, setup.alias, setup.id === null ? null : (name ?? ''), panel.windows) : null)
+  const trouble = $derived(machine && troubleOf(machine, { now: panel.now, windows: panel.windows, alias: setup.chosen }))
   /** What to say of the names there are, when there is nothing to choose. */
   const without = $derived.by(() => {
     if (setup.lost) return say('ssh.name.failed')
@@ -50,8 +53,8 @@
 
 <header class="head">
   <div class="names">
-    <h1>{name === null ? say('ssh.title.new') : say('ssh.title', { host: name })}</h1>
-    <p class="muted cut">{setup.tried ? say('ssh.with', { alias: setup.alias }) : say('ssh.about')}</p>
+    <h1 class={[gone && 'cut']}>{gone ? setup.chosen : name === null ? say('ssh.title.new') : say('ssh.title', { host: name })}</h1>
+    <p class="muted cut">{gone ? say('ssh.how.gone') : setup.tried ? say('ssh.with', { alias: setup.alias }) : say('ssh.about')}</p>
   </div>
   {#if setup.tried}<button type="button" class="act change" aria-label={say('ssh.name.changeIt')} onclick={change}>{say('ssh.name.change')}</button>{/if}
   <button type="button" class="round" data-first aria-label={say('nav.close')} onclick={() => panel.back()}><Icon name="close" /></button>
@@ -67,25 +70,26 @@
     {:else if setup.tried === 'lost'}
       <section class="card"><h2>{say('ssh.test.failed')}</h2></section>
     {/if}
-    {#if setup.keeping === 'failed'}<p class="about">{say('ssh.save.failed')}</p>{/if}
+    {#if setup.keeping && setup.keeping !== 'busy'}<p class="about">{say(`ssh.save.${setup.keeping}`)}</p>{/if}
   </div>
   {#if setup.tried}
-    {#if !trying && !said?.save}<button type="button" class="act again" onclick={test}>{say('ssh.test.again')}</button>{/if}
+    {#if !trying && (!said?.save || setup.keeping === 'untested')}<button type="button" class="act again" onclick={test}>{say('ssh.test.again')}</button>{/if}
   {:else}
     {#if setup.chosen !== null}
       {#if trouble}<SaidCard said={trouble} />{/if}
       <section class="card">
         <h2>{say('ssh.now', { alias: setup.chosen })}</h2>
-        {#if !machine}<p class="about">{say('ssh.now.gone')}</p>{/if}
-        <button type="button" class="act" aria-disabled={setup.keeping === 'busy'} onclick={remove}>{say(!machine || machine.ssh?.only ? 'ssh.remove.only' : 'ssh.remove')}</button>
+        {#if gone}<p class="about">{say('ssh.now.gone')}</p>{/if}
+        <button type="button" class="act" aria-disabled={setup.keeping === 'busy'} onclick={remove}>{say(gone || machine?.ssh?.only ? 'ssh.remove.only' : 'ssh.remove')}</button>
       </section>
     {/if}
-    <section class="card">
+    {#if !gone}<section class="card">
       <h2><label for="ssh-name">{say(setup.chosen === null ? 'ssh.name' : 'ssh.name.other')}</label></h2>
-      <p class="about">{say('ssh.name.about')}</p>
+      <p class="about">{say(panel.windows ? 'ssh.name.about.windows' : 'ssh.name.about')}</p>
       <input id="ssh-name" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="128" placeholder={say('ssh.name.field')} bind:this={field} value={setup.written} oninput={(event) => setup.write(event.currentTarget.value)} onkeydown={(event) => event.key === 'Enter' && test()} />
       {#if setup.alias && !setup.valid}
-        <p class="about">{say('ssh.name.wrong')}</p>
+        <p class="about">{say(panel.windows ? 'ssh.name.wrong.windows' : 'ssh.name.wrong')}</p>
+        <div class="example"><Copyable text={say('ssh.name.example')} /></div>
       {:else if names.length}
         <!-- Radios of the page itself: the arrows go through them, and Tab goes past. -->
         <div class="names-list" role="radiogroup" aria-label={say('ssh.name.list')}>
@@ -98,13 +102,14 @@
       {/if}
       <button type="button" class="act" aria-disabled={!setup.valid} onclick={test}>{say('ssh.test')}</button>
       <p class="about">{say('ssh.test.about')}</p>
-    </section>
+    </section>{/if}
   {/if}
 </main>
 
 <style>
   .card .about { margin-top: 3px; }
   input[type='text'] { margin-top: 9px; }
+  .example { margin-top: 7px; }
   .names-list { max-height: 201px; margin-top: 6px; overflow: hidden auto; scrollbar-width: thin; }
   .names-list label { display: flex; align-items: center; gap: 9px; min-height: 31px; padding: 3px 9px; border-radius: 9px; cursor: pointer; }
   .names-list label:hover { background: var(--press); }

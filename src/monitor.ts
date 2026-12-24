@@ -183,7 +183,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
    *  machine's name in it is on one line, after "fleetstats:". */
   const showAlert = async (notice: AlertNotice): Promise<void> => {
     // What a host that Orca does not have is called is its SSH alias, which is not for the log.
-    const about = ssh?.addedAs(notice.id) === undefined ? `"${notice.title}"` : `about ${notice.id}`
+    const about = !ssh?.keptAs(notice.id)?.only ? `"${notice.title}"` : `about ${notice.id}`
     const what = oneLine(`${notice.kind} alert ${about}`).slice(0, 200)
     try {
       // Only `title` and `body`: Orca refuses a field it does not know.
@@ -253,8 +253,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     {
       run: runner.run,
       ssh: ssh?.readers,
-      addedAs: (id) => ssh?.addedAs(id),
-      onSame: (added, paired) => void ssh?.join(added, paired),
+      kept: (id) => ssh?.keptAs(id),
       now: deps.now,
       localSample: () => deps.sampler.latest(),
       localName: deps.localName,
@@ -371,14 +370,25 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     }),
     orca.panels.handle('fleet.ssh', () => ssh?.setup() ?? { chosen: [], aliases: [] }),
     // The one request that connects to something new: the panel sends it when its button is pressed.
-    orca.panels.handle('fleet.testSsh', (input) => {
+    orca.panels.handle('fleet.testSsh', async (input) => {
       const { id, alias } = sshAsked(input)
       activePoller.heartbeat()
-      return ssh!.test(id, alias, id === null || activePoller.stateOf(id)?.ssh?.only ? null : () => activePoller.sizeOf(id))
+      const came = await ssh!.test(id, alias, id === null || activePoller.stateOf(id)?.ssh?.only ? null : () => activePoller.sizeOf(id))
+      if (!came.ok && came.problem === 'denied') activePoller.noteRefusal()
+      return came
     }),
     orca.panels.handle('fleet.saveSsh', async (input) => {
       const { id, alias } = sshAsked(input)
-      return { ok: await ssh!.save(id, alias, input.anyway === true) }
+      const saved = await ssh!.save(id, alias, input.anyway === true)
+      // It has just answered: what was wrong with it, when it is the same alias, is not any more.
+      if (saved === 'kept' && id !== null) activePoller.retry(id)
+      if (saved === 'kept') return { ok: true }
+      return saved === 'failed' ? { ok: false } : { ok: false, why: saved }
+    }),
+    orca.panels.handle('fleet.joinSsh', async (input) => {
+      const id = idAsked(input)
+      const like = activePoller.stateOf(id)?.ssh?.like
+      return like !== undefined && (await ssh?.join(id, like)) ? { ok: true, id: like } : { ok: false }
     }),
     orca.panels.handle('fleet.removeSsh', async (input) => {
       return { ok: (await ssh?.remove(idAsked(input))) ?? false }

@@ -35,14 +35,15 @@ import {
 import { clipText, isPluginKey, TEXT_LIMITS } from './bounds.ts'
 import type { CommandResult, CommandRunner } from './cli.ts'
 import { problemOf, type RemoteReader } from './ssh.ts'
-import { isSameHost, type Known } from './same-host.ts'
+import { isSameHost, isSameName, type Known } from './same-host.ts'
+import type { Kept } from './ssh-hosts.ts'
 import { MAC_FIGURES_MAX_AGE_MS, memoryElevated, memoryReasons, memorySummary, type HealthSettings, type MemoryRules } from './health.ts'
 import { CoreRing, MAX_CORES_KEPT } from './core-history.ts'
 import { HistoryRing } from './history.ts'
 import { beaconMemoryOf, beaconPoint, historyPointOf, mergeMachine } from './merge.ts'
 import { PROCESS_INTERVAL_MS, readProcessLog, type ProcessRecord } from './process-line.ts'
 import { t } from './i18n.ts'
-import type { BeaconRecord, DiagnosticsSample, FleetMode, HistoryPoint, LocalSample, LostReading, MacMemory, MachineState, PackedCores, SshProblem, SshSize } from './model.ts'
+import type { BeaconRecord, DiagnosticsSample, FleetMode, HistoryPoint, LocalSample, LostReading, MacMemory, MachineState, PackedCores, SshProblem, SshSize, SshState } from './model.ts'
 import {
   findPluginKeys,
   parseDiagnostics,
@@ -79,7 +80,11 @@ export const SSH_RETRY = {
   itself: { first: 10_000, most: MAX_BACKOFF_MS },
   somebody: { first: 5 * 60_000, most: 60 * 60_000 }
 }
-const BY_ITSELF: ReadonlySet<SshProblem> = new Set<SshProblem>(['no-answer', 'refused', 'broken'])
+const BY_ITSELF: ReadonlySet<SshProblem> = new Set<SshProblem>(['no-answer', 'refused', 'no-alias', 'broken', 'unclear'])
+/** And how many hosts can refuse this computer within a time, among all of them: they may be behind the
+ *  same gateway, which adds up what each is refused. One that has said nothing for `soonMs` is not going
+ *  to refuse: it is off, and does not keep the others waiting. */
+export const SSH_REFUSALS = { most: 3, withinMs: 10 * 60_000, soonMs: 4_000 }
 export const PLUGIN_LIST_INTERVAL_MS = 5 * 60_000
 /** While a panel is open, a machine without a live beacon has its plugin list re-read this often,
  *  so installing the plugin there shows up within about half a minute. */
@@ -140,9 +145,9 @@ export type PollerSettings = { fastIntervalMs: number; slowIntervalMs: number; h
 
 export type PollerDeps = {
   ssh?: ReadonlyMap<string, RemoteReader>
-  /** What to call a host over SSH that the person added, which is there whether Orca has it or not:
-   *  its alias. Undefined for any other. It is shown here, and never logged. */
-  addedAs?: (id: string) => string | undefined
+  /** How a host over SSH was chosen. One that the person added (`only`) is there whether Orca has it or
+   *  not, and is then called its alias: that is shown here, and never logged. */
+  kept?: (id: string) => Kept | undefined
   run: CommandRunner
   now: () => number
   /** The shared local sampler's newest reading. */
@@ -167,9 +172,6 @@ export type PollerDeps = {
   onMemoryLost?: (event: LostEvent) => void
   /** When this computer's newest process list was taken (worker clock); null before the first. */
   localProcessesAt?: () => number | null
-  /** A host over SSH that Orca did not have (`added`) is the same computer as one that it has
-   *  (`paired`): it should be read as that one. */
-  onSame?: (added: string, paired: string) => void
   log?: (message: string) => void
 }
 
@@ -222,8 +224,15 @@ type Slot = {
   quietReads: number
   /** `plugin logs` reads in a row that failed or timed out, for their back-off. */
   logFailures: number
-  /** Why it cannot be read over SSH, and how many times in a row that was so. */
-  ssh: { problem: SshProblem; times: number } | null
+  /** Why it cannot be read over SSH, and how many times that was for each of the two kinds there are
+   *  since it was last read. */
+  ssh: { problem: SshProblem; times: Record<keyof typeof SSH_RETRY, number> } | null
+  /** It waits because others are being refused (SSH_REFUSALS). */
+  held: boolean
+  /** The person has asked for it: it waits for nobody. */
+  asked: boolean
+  /** The paired host that it looks the same as, when Orca does not have it. */
+  like: string | null
   /** When the last good `plugin logs` read finished, and when the next one was then due. */
   logReadAt: number | null
   logPlannedAt: number | null
@@ -285,8 +294,8 @@ export class FleetPoller {
   private readonly slots = new Map<string, Slot>()
   /** The hosts Orca has, by the last list it gave. */
   private paired = new Map<string, EnvironmentEntry>()
-  /** The hosts that onSame has been told of since that list. */
-  private readonly told = new Set<string>()
+  /** When hosts over SSH refused this computer, the oldest first. */
+  private refusedAt: number[] = []
   private readonly running: Record<Lane, number> = { main: 0, probe: 0, ssh: 0 }
   private envBusy = false
   private envDue = 0
@@ -416,10 +425,9 @@ export class FleetPoller {
     slot.due.diag = Math.min(slot.due.diag, now)
     slot.due.keys = Math.min(slot.due.keys, now)
     slot.due.beacon = Math.min(slot.due.beacon, now)
-    if (slot.ssh) {
-      this.remerge(slot, false)
-      this.changed()
-    }
+    slot.asked = true
+    this.remerge(slot, false)
+    this.changed()
     this.tick()
     return true
   }
@@ -437,7 +445,8 @@ export class FleetPoller {
    *  again, with the history there was. */
   private settle(id: string, anew = false): void {
     const paired = this.paired.get(id)
-    const name = paired?.name ?? this.deps.addedAs?.(id)
+    const kept = this.deps.kept?.(id)
+    const name = paired?.name ?? (kept?.only ? kept.alias : undefined)
     const before = this.slots.get(id)
     if (name === undefined) this.slots.delete(id)
     else if (before && !anew) Object.assign(before, { name, runtimeId: paired?.runtimeId ?? null })
@@ -585,6 +594,7 @@ export class FleetPoller {
     due.sort((a, b) => a.at - b.at)
     for (const { slot, feed, at } of due) {
       const lane = this.laneOf(slot, feed)
+      if (lane === 'ssh' && !this.mayConnect(slot, now)) continue
       if (this.hasRoom(lane)) void this.startFeed(slot, feed, at, lane)
     }
     // Readings first; the display name can wait for a free slot.
@@ -672,10 +682,33 @@ export class FleetPoller {
     return null
   }
 
+  /** Another host has refused this computer: those that may do it too have to wait. */
+  noteRefusal(): void {
+    this.refusedAt.push(this.deps.now())
+  }
+
+  /** Whether to connect now to a host over SSH. One that was read the last time, always, and one that
+   *  the person asks for. Of the others, which may refuse, no more than what is left of SSH_REFUSALS,
+   *  counting those just begun; and else it is left for when there is more. */
+  private mayConnect(slot: Slot, now: number): boolean {
+    const unsure = (one: Slot): boolean => one.logReadAt === null || one.ssh !== null
+    if (slot.asked || !unsure(slot)) return true
+    this.refusedAt = this.refusedAt.filter((at) => now - at < SSH_REFUSALS.withinMs)
+    const begun = [...this.slots.values()].filter((one) => one.callStartedAt !== null && now - one.callStartedAt < SSH_REFUSALS.soonMs && unsure(one) && this.deps.ssh?.has(one.id)).length
+    if (this.refusedAt.length + begun < SSH_REFUSALS.most) return true
+    if (this.refusedAt.length >= SSH_REFUSALS.most) {
+      slot.held = true
+      slot.due.beacon = this.refusedAt.at(-SSH_REFUSALS.most)! + SSH_REFUSALS.withinMs
+      this.remerge(slot, false)
+      this.changed()
+    }
+    return false
+  }
+
   /** Has a read come no later than `at`. Not that of a host that cannot be read over SSH, which is left
-   *  alone until its turn (SSH_RETRY): only the person can hurry it (`retry`). */
+   *  alone until its turn (SSH_RETRY, SSH_REFUSALS): only the person can hurry it (`retry`). */
   private sooner(slot: Slot, feed: Feed, at: number): void {
-    if (feed === 'beacon' && slot.ssh) return
+    if (feed === 'beacon' && (slot.ssh || slot.held)) return
     slot.due[feed] = Math.min(slot.due[feed], at)
   }
 
@@ -731,7 +764,6 @@ export class FleetPoller {
       this.envError = null
       const before = this.paired
       this.paired = new Map(parseEnvironments(envelope, this.localRuntimeId).map((entry) => [entry.id, entry]))
-      this.told.clear()
       for (const id of new Set([...before.keys(), ...this.paired.keys()])) {
         this.settle(id)
         if (!this.slots.has(id)) this.deps.ssh?.get(id)?.close()
@@ -969,6 +1001,7 @@ export class FleetPoller {
     let latencyMs: number
     let problem: SshProblem | null = null
     if (ssh) {
+      Object.assign(slot, { held: false, asked: false })
       try {
         const processes = this.readsProcesses(slot, started)
         if (processes) slot.processesAskedAt = started
@@ -1079,13 +1112,16 @@ export class FleetPoller {
    *  of one that Orca has not paired is its alias. */
   private sshFailed(slot: Slot, problem: SshProblem, now: number): void {
     this.deps.log?.(`SSH ${slot.id}: ${problem}`)
-    const kind = (one: SshProblem): boolean => BY_ITSELF.has(one)
-    const times = slot.ssh && kind(slot.ssh.problem) === kind(problem) ? slot.ssh.times + 1 : 1
-    const { first, most } = kind(problem) ? SSH_RETRY.itself : SSH_RETRY.somebody
+    if (problem === 'denied') this.noteRefusal()
+    const kind = BY_ITSELF.has(problem) ? 'itself' : 'somebody'
+    const { first, most } = SSH_RETRY[kind]
+    // Only a good reading forgets them: a host that refuses is no less strict for having been off.
+    const times = { itself: 0, somebody: 0, ...slot.ssh?.times }
+    times[kind] += 1
     slot.ssh = { problem, times }
     slot.logFailures += 1
     slot.callFailed = true
-    slot.due.beacon = now + Math.min(most, first * 2 ** Math.min(20, times - 1))
+    slot.due.beacon = now + Math.min(most, first * 2 ** Math.min(20, times[kind] - 1))
     if (this.isOnly(slot)) this.missed(slot, now)
     else if (slot.logFailures === 1) slot.due.diag = now
     this.reassessBeacon(slot, now)
@@ -1339,6 +1375,9 @@ export class FleetPoller {
       quietReads: 0,
       logFailures: 0,
       ssh: null,
+      held: false,
+      asked: false,
+      like: null,
       logReadAt: null,
       logPlannedAt: null,
       latest: null,
@@ -1422,7 +1461,7 @@ export class FleetPoller {
       platform: slot.kind === 'local' ? (this.deps.localPlatform ?? null) : null,
       processesAt: (slot.kind === 'local' ? this.deps.localProcessesAt?.() : slot.processes?.takenAt) ?? null,
     })
-    if (this.deps.ssh?.has(slot.id)) slot.state.ssh = { ...(this.isOnly(slot) ? { only: true } : {}), problem: slot.ssh?.problem ?? null, retryAt: slot.ssh ? slot.due.beacon : null }
+    if (this.deps.ssh?.has(slot.id)) slot.state.ssh = this.sshStateOf(slot)
     // Watch mode follows the last reading; offline, it keeps what it was.
     if (slot.state.online) slot.watch = this.elevated(slot.state)
     if (pointAt !== null) {
@@ -1471,7 +1510,21 @@ export class FleetPoller {
     this.changed()
   }
 
-  /** Tells of the hosts over SSH that Orca did not have and now does, once for each list it gives. */
+  private sshStateOf(slot: Slot): SshState {
+    const { ssh, held, like, state, due } = slot
+    const was = this.deps.kept?.(slot.id)?.name
+    const now = state.host.hostname
+    return {
+      ...(this.isOnly(slot) ? { only: true } : {}),
+      problem: ssh?.problem ?? null,
+      retryAt: ssh || held ? due.beacon : null,
+      ...(like !== null ? { like } : {}),
+      ...(was && now && !isSameName(was, now) ? { was } : {})
+    }
+  }
+
+  /** Looks for the hosts over SSH that Orca did not have and now may. It is only said: two computers can
+   *  be alike in all that is known of them, and one would be shown as the other. */
   private findSame(): void {
     const known = (slot: Slot): Known => {
       const { state, latest, offsetMs } = slot
@@ -1479,11 +1532,11 @@ export class FleetPoller {
     }
     const there = [...this.slots.values()].filter((slot) => slot.kind === 'remote' && slot.state.online)
     for (const added of there) {
-      if (!this.isOnly(added) || this.told.has(added.id)) continue
-      const paired = there.find((slot) => !this.isOnly(slot) && isSameHost(known(added), known(slot)))
-      if (!paired) continue
-      this.told.add(added.id)
-      this.deps.onSame?.(added.id, paired.id)
+      if (!this.isOnly(added)) continue
+      const like = there.find((slot) => !this.isOnly(slot) && isSameHost(known(added), known(slot)))?.id ?? null
+      if (like === added.like) continue
+      added.like = like
+      this.remerge(added, false)
     }
   }
 
