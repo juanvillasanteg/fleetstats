@@ -36,6 +36,8 @@ export type Processes = {
   total: number | null
   complete: boolean
   hasEnergy: boolean
+  /** On Linux: the memory of each is only its own, and not also what it shares with others. */
+  own: boolean
   takenAt: number | null
   scale: Scale
 }
@@ -60,7 +62,7 @@ function reasonOf(machine: MachineView, answer: Answer | null): ProcessUnavailab
 
 /** The list as the panel uses it. `answer` is null until the first one comes. */
 export function processesOf(machine: MachineView, answer: ProcessAnswer | null, scale: Scale): Processes {
-  const none = { rows: [], total: null, complete: false, hasEnergy: false, takenAt: null, scale }
+  const none = { rows: [], total: null, complete: false, hasEnergy: false, own: false, takenAt: null, scale }
   const waiting = { ...none, why: say('processes.loading'), loading: true }
   if (answer?.state === 'error') return { ...none, why: say('processes.why.error', { error: answer.error }), loading: false }
   const reason = reasonOf(machine, answer)
@@ -88,7 +90,7 @@ export function processesOf(machine: MachineView, answer: ProcessAnswer | null, 
       started: c.start[i] ? c.start[i]! * 1_000 : null
     }]
   })
-  return { why: null, loading: false, rows, total: answer.total, complete: answer.scope === 'full' && !answer.truncated, hasEnergy: rows.some((row) => row.energy !== null), takenAt: answer.takenAt, scale: usable }
+  return { why: null, loading: false, rows, total: answer.total, complete: answer.scope === 'full' && !answer.truncated, hasEnergy: rows.some((row) => row.energy !== null), own: answer.own === true, takenAt: answer.takenAt, scale: usable }
 }
 
 export type Weight = 'cpu' | 'memory' | 'energy'

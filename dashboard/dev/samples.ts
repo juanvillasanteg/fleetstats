@@ -84,7 +84,7 @@ export function processesFor(machine: MachineView, now: number): ProcessList {
   const rows = [...RUNNING[platform].map(([name, cpu, size, user]): Running => [name, cpu * busy * (0.9 + roll() * 0.2), size * fits, user]), ...quiet]
   const mac = platform === 'darwin'
   return {
-    machineId: machine.id, state: 'ok', reason: null, scope: state === 'top' ? 'top' : 'full', takenAt: now, ageMs: 0, cpuWindowMs: 2_000, memAgeMs: 0, energyWindowMs: mac ? 5_000 : null, total: state === 'top' ? 412 : rows.length,
+    machineId: machine.id, state: 'ok', reason: null, scope: state === 'top' ? 'top' : 'full', takenAt: now, ageMs: 0, cpuWindowMs: 2_000, memAgeMs: 0, energyWindowMs: mac ? 5_000 : null, total: state === 'top' ? 412 : rows.length, ...(platform === 'linux' ? { own: true as const } : {}),
     columns: {
       pid: rows.map((_, i) => 400 + i * 37), ppid: rows.map((_, i) => (i ? 400 : null)), name: rows.map(([name]) => name), user: rows.map(([, , , user]) => user), cpu: rows.map(([, cpu]) => Math.round(cpu * 10) / 10), mem: rows.map(([, , size]) => size * 2 ** 20),
       energy: rows.map(([, cpu]) => (mac ? cpu * 0.6 : null)), start: rows.map((_, i) => Math.floor(now / 1_000) - 3_600 * (i + 1))

@@ -11,7 +11,7 @@ import { BATTERY_FILES, LinuxSystemReader, readTextBounded, WSL_HOST_TEMP_ARGS, 
 import { decodeProcessLine } from '../src/process-line.ts'
 import { LinuxProcessSampler } from '../src/linux-processes.ts'
 import { sshReader, type RemoteReader } from '../src/ssh.ts'
-import { HostFiles, parseDf, parseMacNow, parseWho } from '../src/ssh-host.ts'
+import { HostFiles, parseDf, parseMacNow, parseProcessLine, parseWho } from '../src/ssh-host.ts'
 import { CHECK_SECONDS, FIRST_COMMAND, greeting, linuxScript, MAC_HELPER_SCRIPT, MAC_SCRIPT, quoted, STAY_SECONDS } from '../src/ssh-scripts.ts'
 import { gpuFiles, signal, until } from './helpers.ts'
 
@@ -118,7 +118,7 @@ for (const { file, sh } of SHELLS) {
         assert.match(now.file('/proc/uptime')!, /^\d+\.\d+ /)
         assert.match(now.file('/proc/net/dev')!, /^ *lo:/m)
         const own = answers.processes!.text.split('\n').find((line) => line.startsWith(`${process.pid} (`))
-        assert.match(own!, new RegExp(`^\\d+ \\(.+\\) [A-Z] ${process.ppid} \\d+ \\d+ \\d+ \\d+ \\d+$`))
+        assert.match(own!, new RegExp(`^\\d+ \\(.+\\) [A-Z] ${process.ppid} \\d+ \\d+ \\d+ \\d+ \\d+ \\d+ \\d+ \\d+$`))
         assert.match(answers.users!.text, /^root::0:$/m)
         assert.ok(new HostFiles(answers.mounts!.text).file('/proc/self/mountinfo'))
         const [who, owners] = await talk.ask(`who ${process.pid} 999999999`, `owners ${process.pid} 999999999`)
@@ -433,7 +433,7 @@ if (SHELLS.length > 0 && !mac) {
     try {
       // Only these: the others take time, more so where the computer is busy.
       const children = [...victim.children, ...tricks.children]
-      const only = (all: string): string => change(all).replace('[0-9]*/stat', children.map((child) => `${child.pid}/stat`).join(' '))
+      const only = (all: string): string => change(all).replace('[0-9]*/statm [0-9]*/stat', ['statm', 'stat'].flatMap((file) => children.map((child) => `${child.pid}/${file}`)).join(' '))
       const own = (await new LinuxProcessSampler({ readDir: async () => children.map((child) => String(child.pid)) }).localTable())!.rows
       const lists = await Promise.all(SHELLS.map(async ({ file, sh }) => {
         const reader = readBy(sh, only)
@@ -448,6 +448,7 @@ if (SHELLS.length > 0 && !mac) {
         assert.deepEqual(shown(pid), [['victim', mine]], file)
         const [last] = tricks.children.slice(-1)
         assert.deepEqual(tricks.children.slice(0, -1).map((child) => shown(child.pid!)), ['mi ner', 'a 999999 (sshd', ') S 1 1 1 (', 'in here', 'z', 'sshd', 'c r', 'l s', 'Música 音楽', 'back\\n\\303 *'].map((name) => [[name, mine]]))
+        assert.deepEqual(rows.filter(({ mem }) => mem === null), [], `${file}: the memory of all of them`)
         // The one with nothing to show in its name is there too.
         assert.deepEqual(shown(last!.pid!).map(([, user]) => user), [mine])
         assert.deepEqual(rows.filter((row) => row.pid === 999_999 || row.name.includes('/')), [])
@@ -467,11 +468,13 @@ if (SHELLS.length > 0 && !mac) {
     for (const [pid, parent, name, space] of processes) {
       mkdirSync(path.join(root, String(pid)))
       writeFileSync(path.join(root, String(pid), 'stat'), `${pid} (${name}) S ${parent} 0 0 0 0 0 0 0 0 0 5 6 0 0 20 0 1 0 700 ${space} 30 0 0 0\n`)
+      if (pid !== 78) writeFileSync(path.join(root, String(pid), 'statm'), `40 30 ${pid === 1 ? 10 : 35} 1 0 9 0\n`)
     }
     const talk = new Talk(SHELLS[0]!.sh, script, (all) => all.replace('cd /proc', `cd ${root}`).replace("awk -v me=\"$me\"", "awk -v me='$me'"))
     try {
       const [got] = await talk.ask('processes')
-      assert.deepEqual(got!.text.split('\n').filter((line) => /^\d/.test(line)).map((line) => Number(line.split(' ')[0])).sort((a, b) => a - b), [1, 77, 78])
+      const listed = got!.text.split('\n').flatMap((line) => parseProcessLine(line) ?? []).sort((a, b) => a.pid - b.pid)
+      assert.deepEqual(listed.map(({ pid, pages }) => [pid, pages?.own]), [[1, 20], [77, 0], [78, undefined]], 'with what is only theirs, but for one that has just started')
     } finally {
       talk.end()
       rmSync(root, { recursive: true, force: true })

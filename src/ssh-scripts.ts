@@ -202,14 +202,15 @@ awake() { show "$1/power/runtime_status"; case $v in suspend*) false ;; esac; }
       # line, the file it is from, says which go together. Not a thread of the kernel, nor what this
       # script itself is running.
       processes)
-        grep '' /dev/null [0-9]*/stat | awk -v me="$me" '
+        grep '' /dev/null [0-9]*/statm [0-9]*/stat | awk -v me="$me" '
           function tell() {
             if (!match(text, /.*\\)/)) return
             split(substr(text, RLENGTH + 2), f, " ")
             if (f[2] == me || (!f[21] && (file + 0 == 2 || f[2] == 2))) return
-            print substr(text, 1, RLENGTH), f[1], f[2], f[12], f[13], f[20], f[21], f[22]
+            print substr(text, 1, RLENGTH), f[1], f[2], f[12], f[13], f[20], f[21], f[22], own[file + 0]
           }
           { i = index($0, ":"); from = substr($0, 1, i - 1); line = substr($0, i + 1) }
+          from ~ /statm$/ { split(line, m, " "); own[from + 0] = m[1] " " m[2] " " m[3]; next }
           from == file { text = text " " line; next }
           { tell(); file = from; text = line }
           END { tell() }'

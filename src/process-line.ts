@@ -9,7 +9,10 @@
 // Wire (version 1):
 //   FLEETPS1 {"v":1,"r":run,"q":seq,"t":epoch ms,"iv":interval ms,"n":processes on the machine,
 //             "cw":CPU window ms,"ma":memory age ms,"ew":energy window ms,"u":[user names],
-//             "p":[[pid, ppid, user index, name, CPU % ×10, footprint KiB, energy ×10, start s]]}
+//             "p":[[pid, ppid, user index, name, CPU % ×10, footprint KiB, energy ×10, start s]],
+//             "o":1}
+//   `o`, from Linux only: each row has a ninth entry, the KiB that are only of that process, by which
+//   they are chosen. The sixth counts there what it shares too, as it always has.
 //   Unknown figures are null; a user index of -1 means none. Readers take any extra entries in a
 //   row for later additions and ignore them.
 import { clipText, COUNT_LIMITS, lastEntries } from './bounds.ts'
@@ -33,11 +36,13 @@ const MAX_TIME_MS = 1e13
 const NAME_MAX = 64
 const USER_MAX = 32
 
-type WireRow = [number, number | null, number, string, number | null, number | null, number | null, number | null]
-type Wire = { v: number; r: string; q: number; t: number; iv: number; n: number; cw?: number; ma?: number; ew?: number; u: string[]; p: WireRow[] }
+type WireRow = [number, number | null, number, string, number | null, number | null, number | null, number | null, ...more: (number | null)[]]
+type Wire = { v: number; r: string; q: number; t: number; iv: number; n: number; cw?: number; ma?: number; ew?: number; u: string[]; p: WireRow[]; o?: 1 }
 
 export type ProcessRecord = {
   full?: true
+  /** The memory of each is only its own. */
+  own?: true
   run: string
   seq: number
   /** The remote's clock, epoch ms. */
@@ -54,6 +59,8 @@ export type ProcessRecord = {
 
 const opt = <K extends string>(key: K, value: number | null): { [P in K]?: number } => (value === null ? {} : { [key]: Math.round(value) }) as { [P in K]?: number }
 
+const kib = (bytes: number | null): number | null => (bytes === null ? null : Math.round(bytes / 1024))
+
 /** The process line for a table: its top list, or null when even a trimmed one will not fit. */
 export function encodeProcessLine(table: ProcessTable, meta: { run: string; seq: number; intervalMs: number; full?: boolean }, maxChars = PROCESS_MAX_CHARS): string | null {
   const rows = meta.full ? table.rows : selectTop(table.rows, PROCESS_TOP.byMemory, PROCESS_TOP.byCpu)
@@ -66,15 +73,16 @@ export function encodeProcessLine(table: ProcessTable, meta: { run: string; seq:
     return i
   }
   const wireRows = (nameMax: number): WireRow[] =>
-    rows.map((r) => [
+    rows.map((r): WireRow => [
       r.pid,
       r.ppid,
       userIndex(r.user === null ? null : clipText(r.user, USER_MAX)),
       clipText(r.name, nameMax),
       r.cpu === null ? null : Math.round(r.cpu * 10),
-      r.mem === null ? null : Math.round(r.mem / 1024),
+      kib(r.rss ?? r.mem),
       r.energy === null ? null : Math.round(r.energy * 10),
-      r.start
+      r.start,
+      ...(table.own ? [kib(r.mem)] : [])
     ])
   const head = {
     v: PROCESS_VERSION,
@@ -85,7 +93,8 @@ export function encodeProcessLine(table: ProcessTable, meta: { run: string; seq:
     n: table.total,
     ...opt('cw', table.cpuWindowMs),
     ...opt('ma', table.memAgeMs),
-    ...opt('ew', table.energyWindowMs)
+    ...opt('ew', table.energyWindowMs),
+    ...(table.own ? { o: 1 as const } : {})
   }
   const line = (p: WireRow[]): string => PROCESS_PREFIX + JSON.stringify({ ...head, u: users, p } satisfies Wire)
   if (meta.full) {
@@ -138,6 +147,7 @@ export function decodeProcessLine(line: unknown, loggedAt: number | null = null,
   const users = (Array.isArray(w.u) ? w.u.slice(0, userLimit) : []).map((u) => (typeof u === 'string' ? oneLineName(u, USER_MAX) : null))
   const rows: ProcessRow[] = []
   const seen = new Set<number>()
+  const own = w.o === 1
   for (const entry of w.p.slice(0, ssh ? MAX_PROCESSES : MAX_WIRE_ROWS)) {
     if (!Array.isArray(entry) || entry.length < 8) continue
     const pid = intIn(entry[0], 0, 2 ** 31)
@@ -145,7 +155,7 @@ export function decodeProcessLine(line: unknown, loggedAt: number | null = null,
     seen.add(pid)
     const userAt = intIn(entry[2], 0, userLimit - 1)
     const cpu = num(entry[4])
-    const memKiB = num(entry[5])
+    const memKiB = num(entry[own ? 8 : 5])
     const energy = num(entry[6])
     const name = oneLineName(entry[3], NAME_MAX) || String(pid)
     rows.push({
@@ -165,6 +175,7 @@ export function decodeProcessLine(line: unknown, loggedAt: number | null = null,
   }
   return {
     ...(ssh && rows.length === w.n ? { full: true as const } : {}),
+    ...(own ? { own: true as const } : {}),
     run: clipText(w.r, 16),
     seq,
     t,

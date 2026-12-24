@@ -1322,6 +1322,8 @@ describe('reading files', () => {
     assert.equal(await readTextBounded(path('beacon-1.1.0.ts'), Buffer.byteLength(long) - 1), null, 'one byte over')
     assert.equal(await readTextBounded(path('linux-net-dev.txt'), 100), null)
     assert.equal((await readBytesBounded(path('linux-stat-systemd.txt')))?.length, Buffer.byteLength(fixtureText('linux-stat-systemd.txt')))
+    assert.equal(await readTextBounded(path('linux-stat-systemd.txt'), undefined, true), fixtureText('linux-stat-systemd.txt'))
+    assert.equal(await readTextBounded(path('beacon-1.1.0.ts'), undefined, true), long, 'more than fits in one read')
     assert.equal(await readTextBounded(path('linux-no-such-file.txt')), null)
     assert.equal(await readTextBounded(path('')), null, 'a directory')
   })

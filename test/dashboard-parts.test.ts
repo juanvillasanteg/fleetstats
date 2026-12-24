@@ -32,6 +32,8 @@ function ready(machine: MachineView, others: readonly MachineView[] = [], scale:
   cores.record([machine])
   return hostOf(machine, fleetOf([machine, ...others]), cores.of(machine.id), processesOf(machine, processesFor(machine, NOW), scale))
 }
+/** The same with this list of processes. */
+const withList = (machine: MachineView, answer: ProcessList): Host => hostOf(machine, fleetOf([machine]), null, processesOf(machine, answer, 'machine'))
 function named(scene: keyof typeof SCENES, id: string): { machine: MachineView; host: Host } {
   const machines = SCENES[scene](NOW)
   const machine = machines.find((one) => one.id === id)!
@@ -229,7 +231,7 @@ describe('memory', () => {
     const sizes = Object.entries(has).flatMap(([name, all]) => all.map((size) => [name, size] as const))
     const answer = processesFor(machine, NOW)
     answer.columns = { ...answer.columns, pid: sizes.map((_, i) => 100 + i), name: sizes.map(([name]) => name), mem: sizes.map(([, size]) => size) }
-    const host = hostOf(machine, fleetOf([machine]), null, processesOf(machine, answer, 'machine'))
+    const host = withList(machine, answer)
     for (const blocks of [cardOf(host, 'memory')!.blocks, panelOf('memory', host).blocks]) {
       const { shares } = blockOf(blocks, 'shares')!
       assert.deepEqual(shares.map(({ name }) => name), ['database', 'node', 'Everything else', 'Free'], 'not the shell, which is lighter than the editor')
@@ -243,7 +245,7 @@ describe('memory', () => {
     const { machine } = named('three', 'wsl')
     const answer = processesFor(machine, NOW)
     answer.columns.mem[0] = machine.memory!.used * 3
-    const host = hostOf(machine, fleetOf([machine]), null, processesOf(machine, answer, 'machine'))
+    const host = withList(machine, answer)
     const { shares, about } = blockOf(panelOf('memory', host).blocks, 'shares')!
     assert.deepEqual(shares.map(({ name, value }) => [name, value]), [['In use', machine.memory!.used], ['Free', machine.memory!.available]])
     assert.ok(about)
@@ -254,6 +256,13 @@ describe('memory', () => {
     const full = { ...machine, memory: { ...machine.memory!, mac: { ...mac, cached: mac.total - mac.used + GIB } } }
     const { shares } = blockOf(panelOf('memory', ready(full)).blocks.filter((block) => 'title' in block && block.title === 'What it is made of'), 'shares')!
     assert.ok(Math.abs(shares.reduce((sum, { value }) => sum + value, 0) - mac.total) < 1_000)
+  })
+  test('on Linux it says what is counted of each process, which depends on its version', () => {
+    const { machine } = named('three', 'wsl')
+    const { own, ...before } = processesFor(machine, NOW)
+    const said = (answer: ProcessList): string => JSON.stringify(panelOf('memory', withList(machine, answer)).blocks.at(-1))
+    assert.match(said({ ...before, own: true }), /are counted in no process/)
+    assert.match(said(before), /is counted in each of them/)
   })
   test('with no processes to name, what is used and what is free', () => {
     const { host } = named('odd', 'blocked')

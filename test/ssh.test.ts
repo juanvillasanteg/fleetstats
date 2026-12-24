@@ -113,12 +113,12 @@ describe('a Linux host', () => {
     assert.deepEqual([net.rxBytesPerSec, net.txBytesPerSec], [1_000, 100])
     assert.deepEqual(beacon.system?.swap, { used: 0.5e6 * 1024, total: 2e6 * 1024 })
     assert.deepEqual([beacon.system?.disk?.totalBytes, beacon.system?.disk?.usedBytes, beacon.system?.disk?.volumes?.map(({ name }) => name)], [1e8 * 1024, 3e7 * 1024, ['/']])
-    assert.equal(list!.full, true)
+    assert.deepEqual([list!.full, list!.own], [true, true])
     assert.equal(list!.rows[1]!.cpu, 50)
     assert.deepEqual(list!.rows.map(({ pid, ppid, name, user, mem, start }) => ({ pid, ppid, name, user, mem, start })), [
-      { pid: 1, ppid: 0, name: 'systemd', user: 'root', mem: 100 * 16_384, start: 1_799_990_000 },
-      { pid: 77, ppid: 1, name: 'firefox', user: 'example', mem: 300 * 16_384, start: 1_799_990_090 },
-      { pid: 88, ppid: 1, name: '(sd-pam)', user: 'example', mem: 16_384, start: 1_799_990_090 }
+      { pid: 1, ppid: 0, name: 'systemd', user: 'root', mem: 60 * 16_384, start: 1_799_990_000 },
+      { pid: 77, ppid: 1, name: 'firefox', user: 'example', mem: 250 * 16_384, start: 1_799_990_090 },
+      { pid: 88, ppid: 1, name: '(sd-pam)', user: 'example', mem: 0, start: 1_799_990_090 }
     ])
     // What does not change is not asked again.
     assert.equal(host.asked.filter((question) => question.startsWith('who') || question === 'users' || question === 'once').length, 3)
@@ -172,7 +172,7 @@ describe('a Linux host', () => {
     }
     const first = await list(30)
     assert.deepEqual(first, [[1, 'systemd', 'root'], [77, 'firefox', 'example'], [88, '(sd-pam)', 'example']])
-    more = '90 (new) S 1 0 0 9001 1000 1\n'
+    more = '90 (new) S 1 0 0 9001 1000 1 9 1 0\n'
     assert.deepEqual((await list(330)).slice(0, 3), [[90, 'new', 'example'], [1, 'systemd', 'root'], [77, 'firefox', 'root']])
     assert.deepEqual((await list(60)).slice(0, 3), [[90, 'new', 'example'], [1, 'systemd', 'root'], [77, 'firefox', 'root']])
     assert.deepEqual(host.asked.filter((question) => /^(who|owners)/.test(question)), ['who 1 77 88', 'who 90', 'owners 1 77 88'])
@@ -291,7 +291,7 @@ describe('a host that does not go well', () => {
     const { beacon, list } = decoded(await through(reader.read(true)))
     reader.close()
     assert.equal(beacon.cpuModel, 'Example CPU')
-    assert.equal(list!.rows[0]!.mem, 100 * 16_384, 'its pages are of 16 KB, and never taken for others')
+    assert.equal(list!.rows[0]!.mem, 60 * 16_384, 'its pages are of 16 KB, and never taken for others')
   }))
 
   for (const [what, answer] of [
@@ -339,12 +339,22 @@ describe('a host that does not go well', () => {
     }
   }))
 
+  test('that does not tell what its processes share gives all that each has, and does not say otherwise', async () => {
+    // As gVisor writes it, and with nothing that could be read.
+    for (const pages of [' 900 100 0', ' ']) {
+      const { reader } = reading(linuxHost({ up: 1_000 }, { processes: `1 (init) S 0 10 10 5 1000 100${pages}\n=/proc/uptime\t1000.00 1.00` }).answers)
+      const { list } = decoded(await reader.read(true))
+      assert.deepEqual([Object.hasOwn(list!, 'own'), list!.rows.map(({ mem }) => mem)], [false, [100 * 16_384]])
+      reader.close()
+    }
+  })
+
   test('that never says whose its processes are is asked twice, and lists them without that', () => inStoppedTime(async ({ through }) => {
     const clock = { up: 1_000 }
     // There is always one more, so it is never quite the same question.
     let last = 100
     const host = linuxHost(clock, { who: null })
-    const { reader, opened } = reading((question) => (question === 'processes' ? `${host.answers(question)}\n${++last} (new) S 1 0 0 9001 1000 1` : host.answers(question)))
+    const { reader, opened } = reading((question) => (question === 'processes' ? `${host.answers(question)}\n${++last} (new) S 1 0 0 9001 1000 1 9 1 0` : host.answers(question)))
     for (let i = 0; i < 5; i += 1) {
       clock.up += 5
       await through(reader.read(true)).catch(() => undefined)
@@ -359,8 +369,8 @@ describe('a host that does not go well', () => {
     const clock = { up: 1_000 }
     const host = linuxHost(clock)
     // Its own come last: before them, enough to fill the list.
-    const many = Array.from({ length: 70_000 }, (_, i) => `${i + 100} (${'x'.repeat(15)}) S 1 0 0 900000 1000 1`).join('\n')
-    const { reader } = reading((question) => (question === 'processes' ? host.answers(question)!.replace('88 (', `${many}\n88 (`).replace(/^1 .*\n77 .*\n/, '').replace('\n=', '\n90000 (big) S 1 0 0 900000 1000 90000\n90001 (busy) R 1 50000 0 900000 1000 1\n=') : host.answers(question)))
+    const many = Array.from({ length: 70_000 }, (_, i) => `${i + 100} (${'x'.repeat(15)}) S 1 0 0 900000 1000 1 9 1 0`).join('\n')
+    const { reader } = reading((question) => (question === 'processes' ? host.answers(question)!.replace('88 (', `${many}\n88 (`).replace(/^1 .*\n77 .*\n/, '').replace('\n=', '\n90000 (big) S 1 0 0 900000 1000 90000 90000 90000 0\n90001 (busy) R 1 50000 0 900000 1000 1 9 1 0\n=') : host.answers(question)))
     const { list } = decoded(await reader.read(true))
     assert.equal(list!.total, 70_003)
     assert.deepEqual(['big', 'busy'].map((name) => list!.rows.some((row) => row.name === name)), [true, true])
@@ -779,8 +789,9 @@ describe('what a host says is not believed as it is', () => {
     assert.deepEqual(parseDf('Filesystem 1024-blocks Used Available Capacity Mounted on\nC:\\ 100 400 60 40% /mnt/c 1 2 3% /x'), { bsize: 1024, blocks: 100, bavail: 60 })
     assert.deepEqual(parseCpus('cpu  1 1 1 1\ncpu0 1 2 3 4 5 6 7 8\nbtime 5\n', 'x'), [{ model: 'x', times: { user: 10, nice: 20, sys: 30, idle: 40, irq: 60 } }])
     assert.deepEqual([...parseWho('1 0\n1/a 2 (deleted)\n77/\n/etc 5\n88 x\n9 1 2')], [[1, { uid: 0, exe: 'a 2' }], [77, { uid: null, exe: null }]])
-    assert.deepEqual(parseProcessLine('7 (a) (b) S 1 2 3 4 5 6'), { pid: 7, comm: 'a) (b', state: 'S', ppid: 1, cpuTicks: 5, startTicks: 4, vsize: 5, rssPages: 6 })
-    for (const line of ['7 (a) S 1 2 3 4 5', '7 a S 1 2 3 4 5 6', '7 (a) S 1 2 3 -4 5 6', '=/proc/uptime\t1.0 1.0']) assert.equal(parseProcessLine(line), null, line)
+    assert.deepEqual(parseProcessLine('7 (a) (b) S 1 2 3 4 5 6 9 6 2'), { pid: 7, comm: 'a) (b', state: 'S', ppid: 1, cpuTicks: 5, startTicks: 4, vsize: 5, rssPages: 6, pages: { own: 4, shared: 2 } })
+    assert.deepEqual(parseProcessLine('7 (a) S 1 2 3 4 5 6 ')!.pages, null, 'one that has just started')
+    for (const line of ['7 (a) S 1 2 3 4 5', '7 a S 1 2 3 4 5 6', '7 (a) S 1 2 3 -4 5 6', '7 (a) S 1 2 3 4 5 6 x', '=/proc/uptime\t1.0 1.0']) assert.equal(parseProcessLine(line), null, line)
     const files = new HostFiles('=/sys/bus/pci/devices/0000:01:00.0/power/runtime_status\tactive\n/proc/net/route:eth0\t00000000\t1\n/proc/net/route:eth1\nnoise')
     assert.deepEqual([files.dir('/sys/bus/pci/devices'), files.file('/proc/net/route'), files.dir('/proc/driver'), files.file('/etc/shadow')], [['0000:01:00.0'], 'eth0\t00000000\t1\neth1\n', null, null])
     assert.equal(hostFor('MINGW64_NT-10.0 pc 3.5 x86_64'), null)

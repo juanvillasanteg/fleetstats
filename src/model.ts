@@ -281,9 +281,13 @@ export type ProcessRow = {
   cpu: number | null
   /** Bytes, as the system's own tool shows a process's memory. A Mac: physical footprint, Activity
    *  Monitor's "Memory" column (`top`'s MEM). Windows: private working set, Task Manager's
-   *  "Memory" column. Linux: resident set size (`top`'s RES), which counts shared pages in every
+   *  "Memory" column. Linux: what only it has in RAM, without files and shared memory, when its
+   *  list says `own`; if not, its resident set size (`top`'s RES), which counts shared pages in every
    *  process that maps them. */
   mem: number | null
+  /** Its resident set size, on Linux: what is published for the hosts with an earlier version, which
+   *  know no other. */
+  rss?: number | null
   /** `top`'s POWER, which is meant to be Activity Monitor's "Energy Impact" (not checked). A Mac
    *  only; null elsewhere. */
   energy: number | null
@@ -328,6 +332,9 @@ export type ProcessList = {
   scope: 'full' | 'top'
   /** When the list was taken, on the worker's clock (a remote's time moved onto it). */
   takenAt: number | null
+  /** On Linux: the memory of each process is only its own. Without this, what several share is
+   *  counted in each of them: the host has an earlier version, or its system does not tell. */
+  own?: true
   /** How old it was when this answer was made. */
   ageMs: number | null
   /** What `cpu` is averaged over (the time between two process readings). */
