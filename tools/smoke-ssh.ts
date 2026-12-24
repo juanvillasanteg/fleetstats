@@ -2,7 +2,8 @@
 // started here only for this, on a port of this computer that no other can reach, with keys and a
 // configuration of its own in a folder that goes at the end. Yours are not touched. It says what
 // comes, compares it with what this computer reads of itself without SSH, and exits 1 when
-// something is missing or wrong.
+// something is missing or wrong. Then it makes the same connection fail in each way it can, for what
+// that `ssh` writes to be told apart (problemIn, src/ssh.ts).
 //
 //   node tools/smoke-ssh.ts
 //
@@ -18,7 +19,7 @@ import { LinuxSystemReader } from '../src/linux-system.ts'
 import { MacSystemReader } from '../src/mac-system.ts'
 import type { MacSystem } from '../src/model.ts'
 import { decodeProcessLine } from '../src/process-line.ts'
-import { sshReaders } from '../src/ssh.ts'
+import { problemOf, sshReader } from '../src/ssh.ts'
 import { check, run, sleep } from './smoke.ts'
 
 const mac = process.platform === 'darwin'
@@ -26,19 +27,35 @@ const near = (a: number | null | undefined, b: number, share: number, least = 0)
 
 const folder = mkdtempSync(path.join(os.tmpdir(), 'fleetstats-ssh-'))
 const at = (name: string): string => path.join(folder, name)
-const port = await new Promise<number>((resolve) => {
-  const server = createServer().listen(0, '127.0.0.1', () => {
-    const { port } = server.address() as { port: number }
-    server.close(() => resolve(port))
+/** A port of this computer where nothing listens. */
+const freePort = (): Promise<number> =>
+  new Promise((resolve) => {
+    const server = createServer().listen(0, '127.0.0.1', () => {
+      const { port } = server.address() as { port: number }
+      server.close(() => resolve(port))
+    })
   })
-})
-for (const key of ['host', 'key']) execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', at(key)])
+const port = await freePort()
+for (const key of ['host', 'key', 'other']) execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', at(key)])
 writeFileSync(at('sshd_config'), [`Port ${port}`, 'ListenAddress 127.0.0.1', `HostKey ${at('host')}`, `AuthorizedKeysFile ${at('key.pub')}`, 'PidFile none', 'StrictModes no', 'UsePAM no', 'PasswordAuthentication no', 'KbdInteractiveAuthentication no'].join('\n'))
 writeFileSync(at('known'), `[127.0.0.1]:${port} ${readFileSync(at('host.pub'), 'utf8')}`)
-writeFileSync(at('config'), [`Host this-computer`, 'HostName 127.0.0.1', `Port ${port}`, `User ${os.userInfo().username}`, `IdentityFile ${at('key')}`, 'IdentitiesOnly yes', `UserKnownHostsFile ${at('known')}`].join('\n'))
+writeFileSync(at('none'), '')
+writeFileSync(at('changed'), `[127.0.0.1]:${port} ${readFileSync(at('other.pub'), 'utf8')}`)
+/** A way to connect to this computer, where the first that says something is the one that counts. */
+const block = (alias: string, ...first: string[]): string => [`Host ${alias}`, ...first, 'HostName 127.0.0.1', `Port ${port}`, `User ${os.userInfo().username}`, `IdentityFile ${at('key')}`, 'IdentitiesOnly yes', `UserKnownHostsFile ${at('known')}`].join('\n')
+/** Each way that does not work, and what it has to be told as. */
+const WRONG = {
+  'key-unknown': [`UserKnownHostsFile ${at('none')}`],
+  'key-changed': [`UserKnownHostsFile ${at('changed')}`],
+  denied: [`IdentityFile ${at('other')}`, 'IdentityAgent none'],
+  refused: [`Port ${await freePort()}`],
+  'no-alias': ['HostName no-such-host.invalid']
+}
+writeFileSync(at('config'), [block('this-computer'), ...Object.entries(WRONG).map(([alias, first]) => (alias === 'denied' ? block(alias, ...first).replace(`IdentityFile ${at('key')}\n`, '') : block(alias, ...first)))].join('\n\n'))
+writeFileSync(at('mistaken'), `${block('bad-config')}\n  Hostnme here\n`)
 // The `ssh` the plugin finds first: the real one, with that configuration.
 const real = execFileSync('/bin/sh', ['-c', 'command -v ssh'], { encoding: 'utf8' }).trim()
-writeFileSync(at('ssh'), `#!/bin/sh\nexec '${real}' -F '${at('config')}' "$@"\n`)
+writeFileSync(at('ssh'), `#!/bin/sh\nexec '${real}' -F "\${FLEETSTATS_SMOKE_CONFIG:-${at('config')}}" "$@"\n`)
 chmodSync(at('ssh'), 0o755)
 process.env.PATH = `${folder}:${process.env.PATH}`
 const sshd = spawn('/usr/sbin/sshd', ['-D', '-e', '-f', at('sshd_config')], { stdio: ['ignore', 'ignore', 'pipe'] })
@@ -71,7 +88,7 @@ function onHost(): number {
   return inside.size - 1
 }
 
-const reader = sshReaders({ 'this-host': 'this-computer' }, '0.0.0').get('this-host')!
+const reader = sshReader('this-computer', '0.0.0')
 const read = async (processes: boolean, watched: boolean) => {
   const started = performance.now()
   const lines = (await reader.read(processes, watched)).map(({ line }) => line)
@@ -147,6 +164,19 @@ async function main(): Promise<void> {
   await sleep(1_500)
   const left = onHost()
   check(left === 0, `nothing is left on the host (${left})`)
+
+  await Promise.all(Object.keys(WRONG).map(fails))
+  process.env.FLEETSTATS_SMOKE_CONFIG = at('mistaken')
+  await fails('bad-config')
+  check(onHost() === 0, 'and nothing of those either')
+}
+
+/** That connecting as `alias` ends with the problem it is called after. */
+async function fails(alias: string): Promise<void> {
+  const one = sshReader(alias)
+  const problem = await one.read().then(() => 'none', problemOf)
+  one.close()
+  check(problem === alias, `a connection that fails: ${alias}${problem === alias ? '' : `, and it says ${problem}`}`)
 }
 
 await run(

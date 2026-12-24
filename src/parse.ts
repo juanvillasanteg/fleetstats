@@ -11,7 +11,7 @@ import {
   lastEntries,
   TEXT_LIMITS
 } from './bounds.ts'
-import type { DiagnosticsSample } from './model.ts'
+import type { DiagnosticsSample, SshSize } from './model.ts'
 import { t } from './i18n.ts'
 
 export type Envelope =
@@ -104,6 +104,12 @@ export function parseDiagnostics(envelope: Envelope): DiagnosticsSample | null {
       load1: boundedNumber(host.loadAverage1m, 0, MAX_LOAD, 0)
     }
   }
+}
+
+/** How much of a computer Orca says there is, from the same answer; null unless it says both. */
+export function parseSize(envelope: Envelope): SshSize | null {
+  const { cpuCoreCount: cores, totalMemory: memory } = record(envelope.ok ? record(envelope.result).host : null)
+  return typeof cores === 'number' && cores >= 1 && typeof memory === 'number' && memory > 0 ? { cores, memory } : null
 }
 
 export type EnvironmentEntry = { id: string; name: string; runtimeId: string | null }

@@ -2,7 +2,7 @@ import { assert, describe, test } from 'orca/testing'
 import { FAST_LINGER_MS, FleetPoller, LOCAL_ID, type PollerDeps } from '../src/poller.ts'
 import { readSettings } from '../src/settings.ts'
 import { encodeBeacon } from '../src/beacon.ts'
-import { sshReaders } from '../src/ssh.ts'
+import { sshReader } from '../src/ssh.ts'
 import {
   beaconLogs,
   diagnosticsFor,
@@ -493,7 +493,7 @@ describe('tiers and the beacon', () => {
   })
 
   test('SSH failure leaves basic diagnostics available; aliases cannot supply options', async () => {
-    assert.throws(() => sshReaders({ 'env-a': '-oProxyCommand=bad' }))
+    assert.throws(() => sshReader('-oProxyCommand=bad'))
     const ssh = new Map([['env-a', {
       read: async () => { throw new Error('unreachable') },
       close: () => {}

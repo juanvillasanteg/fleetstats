@@ -1,0 +1,233 @@
+// Which hosts are read over SSH: the ones the person has chosen in the panel, and no other. That a
+// host is paired with Orca is not a choice, nor is an alias that is like its name: one is only
+// connected to once it is here, or when the person presses the button that tests it.
+//
+// Where the choice is kept: in the store Orca gives each plugin (`storage:own`). An update leaves it
+// alone, only this computer has it, Orca writes it whole or not at all, and it goes when the plugin
+// is uninstalled. The folder of the plugin, where `ssh-hosts.json` was, is another one with each
+// version. But Orca takes a store it cannot understand for an empty one, and the next thing written
+// takes its place. So there is a second copy in the plugin's settings, which are another file, under
+// a name the manifest does not have, so that no settings page shows it. The newer of the two is the
+// good one, and mends the other.
+//
+// An alias is private to this computer. It is given only to the panel, when it asks for it: never to
+// the log, which any paired computer can read, nor in the error of anything.
+import { randomBytes } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
+import type { OrcaWorkerApi } from 'orca/worker'
+import { decodeBeacon } from './beacon.ts'
+import { COUNT_LIMITS, isEnvironmentId, isSshAlias } from './bounds.ts'
+import type { SshSetup, SshSize, SshTest } from './model.ts'
+import { problemOf, type RemoteReader } from './ssh.ts'
+
+type Kept = { alias: string; /** Orca has not paired it: SSH is all there is. */ only?: true }
+type Hosts = Map<string, Kept>
+type Copy = { rev: number; hosts: Hosts }
+
+export type SshStore = { storage: Pick<OrcaWorkerApi['storage'], 'get' | 'set'>; settings: Pick<OrcaWorkerApi['settings'], 'get' | 'set'> }
+
+export type SshDeps = {
+  /** Makes what reads the host the person connects to as `alias`; `name` for one Orca has none for. */
+  reader: (alias: string, name?: string) => RemoteReader
+  /** The names in the person's SSH configuration. */
+  aliases: () => Promise<string[]>
+  /** What `ssh-hosts.json` has, from before the choice was made in the panel. */
+  before: () => unknown
+}
+
+const KEY = 'sshHosts'
+const COPY_KEY = 'sshHostsCopy'
+/** Hosts there can be, as many as Orca's own that are read. */
+export const SSH_HOSTS_MAX = COUNT_LIMITS.environments
+/** The same memory: what a system keeps for itself can change a little with each start. */
+const SAME_MEMORY = 0.02
+
+const record = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {})
+
+/** The hosts in what was kept, leaving out only what is not one. */
+function hostsIn(value: unknown): Hosts {
+  const hosts: Hosts = new Map()
+  for (const [id, kept] of Object.entries(record(value))) {
+    // As it was in ssh-hosts.json, or as it is kept now.
+    const { alias, only } = typeof kept === 'string' ? { alias: kept, only: false } : record(kept)
+    if (hosts.size < SSH_HOSTS_MAX && isEnvironmentId(id) && isSshAlias(alias)) hosts.set(id, only === true ? { alias, only } : { alias })
+  }
+  return hosts
+}
+
+function copyIn(value: unknown): Copy | null {
+  const { rev, hosts } = record(value)
+  return Number.isSafeInteger(rev) && (rev as number) > 0 && hosts && typeof hosts === 'object' ? { rev: rev as number, hosts: hostsIn(hosts) } : null
+}
+
+/** What is in the file of before, beside the manifest of the copy that was loaded from a folder. */
+export function readBefore(file: string | URL = new URL('../ssh-hosts.json', import.meta.url)): unknown {
+  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null
+}
+
+/** Whether two computers are the same, going by how much of each there is. */
+export function isSame(found: SshSize, known: SshSize): boolean {
+  return found.cores === known.cores && Math.abs(found.memory - known.memory) <= known.memory * SAME_MEMORY
+}
+
+export class SshHosts {
+  /** What reads each chosen host. It is the same map for as long as this lives. */
+  readonly readers = new Map<string, RemoteReader>()
+  private readonly deps: SshDeps
+  private readonly store: SshStore
+  private readonly onChange: (id: string) => void
+  private readonly log: (message: string) => void
+  private kept: Copy = { rev: 0, hosts: new Map() }
+  /** One change after another, each from what the last one left. */
+  private turn: Promise<unknown> = Promise.resolve()
+  /** The one connection there can be to test an alias, and what came of the last that answered. */
+  private testing: RemoteReader | null = null
+  private answered: { id: string | null; alias: string; same: Extract<SshTest, { ok: true }>['same'] } | null = null
+  private stopped = false
+
+  constructor(deps: SshDeps, store: SshStore, { onChange = () => undefined, log = () => undefined }: { onChange?: (id: string) => void; log?: (message: string) => void } = {}) {
+    this.deps = deps
+    this.store = store
+    this.onChange = onChange
+    this.log = log
+  }
+
+  /** Has the readers of what was chosen before, connecting to none. What cannot be read now is read
+   *  when the panel asks. */
+  load(): Promise<void> {
+    return this.next(() => this.refresh()).catch(() => this.log('the hosts over SSH could not be read from the store'))
+  }
+
+  /** Everything the panel needs to choose. */
+  async setup(): Promise<SshSetup> {
+    const [aliases] = await Promise.all([this.deps.aliases().catch(() => []), this.load()])
+    return { chosen: [...this.kept.hosts].map(([id, { alias }]) => ({ id, alias })), aliases }
+  }
+
+  /** Connects to `alias` once, reads it and closes it. `known` is what Orca says of the host it is
+   *  for, null when it does not say; a null `id` is a host that Orca does not have. Another test
+   *  takes the place of one that is under way. */
+  async test(id: string | null, alias: string, known: () => Promise<SshSize | null>): Promise<SshTest> {
+    if (!isSshAlias(alias) || this.stopped) return { ok: false, problem: 'no-alias' }
+    this.testing?.close()
+    this.answered = null
+    const reader = this.deps.reader(alias)
+    this.testing = reader
+    try {
+      const paired = id !== null && !this.kept.hosts.get(id)?.only
+      const [lines, own] = await Promise.all([reader.read(false), paired ? known().catch(() => null) : null])
+      const beacon = decodeBeacon(lines.at(-1)?.line)
+      if (!beacon?.cores || beacon.memTotal <= 0) return { ok: false, problem: 'broken' }
+      const found = { cores: beacon.cores, memory: beacon.memTotal }
+      let same: Extract<SshTest, { ok: true }>['same'] = null
+      if (paired) same = own === null ? 'unknown' : isSame(found, own) ? 'yes' : 'no'
+      if (this.testing === reader) this.answered = { id, alias, same }
+      return { ok: true, same, found, known: own }
+    } catch (error) {
+      return { ok: false, problem: problemOf(error) }
+    } finally {
+      reader.close()
+      if (this.testing === reader) this.testing = null
+    }
+  }
+
+  /** Reads a host with an alias from now on: only one that has just answered a test, and that is the
+   *  same computer unless the person says that it does not matter. False when it was not kept. */
+  save(id: string | null, alias: string, anyway: boolean): Promise<boolean> {
+    return this.next(async () => {
+      const { answered } = this
+      if (!answered || answered.id !== id || answered.alias !== alias) return false
+      if ((answered.same === 'no' || answered.same === 'unknown') && !anyway) return false
+      await this.refresh()
+      // One that was added before is the same one.
+      const added = [...this.kept.hosts].find(([, kept]) => kept.only && kept.alias === alias)?.[0]
+      const own = id ?? added ?? `ssh-${randomBytes(6).toString('hex')}`
+      const only = id === null || this.kept.hosts.get(id)?.only
+      const hosts = new Map(this.kept.hosts).set(own, only ? { alias, only } : { alias })
+      if (hosts.size > SSH_HOSTS_MAX || !(await this.write(hosts))) return false
+      this.answered = null
+      return true
+    }).catch(() => false)
+  }
+
+  /** Forgets how a host is read, and ends its connection. */
+  remove(id: string): Promise<boolean> {
+    return this.next(async () => {
+      await this.refresh()
+      const hosts = new Map(this.kept.hosts)
+      return hosts.delete(id) && this.write(hosts)
+    }).catch(() => false)
+  }
+
+  /** Ends every connection there is. */
+  stop(): void {
+    this.stopped = true
+    this.testing?.close()
+    for (const reader of this.readers.values()) reader.close()
+  }
+
+  private next<T>(change: () => Promise<T>): Promise<T> {
+    const done = this.turn.then(change)
+    this.turn = done.catch(() => undefined)
+    return done
+  }
+
+  /** Takes the newest there is, here or in either copy, and mends a copy that does not have it. A
+   *  store that could not be read this once is not taken for an empty one. */
+  private async refresh(): Promise<void> {
+    const read = await Promise.allSettled([this.store.storage.get(KEY), this.store.settings.get(COPY_KEY)])
+    const [first, second] = read.map((one) => (one.status === 'fulfilled' ? copyIn(one.value) : null))
+    const newest = [first, second, this.kept].reduce<Copy>((best, one) => (one && one.rev > best.rev ? one : best), { rev: 0, hosts: new Map() })
+    if (newest.rev === 0) {
+      if (read.some(({ status }) => status === 'rejected')) throw new Error('the store could not be read')
+      // Nothing was ever chosen in the panel: what was in the file of before is, from now on.
+      const hosts = hostsIn(this.before())
+      if (hosts.size > 0) await this.write(hosts)
+      return
+    }
+    if (first?.rev !== newest.rev || second?.rev !== newest.rev) await this.put(newest)
+    this.take(newest)
+  }
+
+  private before(): unknown {
+    try {
+      return this.deps.before()
+    } catch {
+      this.log('ssh-hosts.json is not understood: choose the hosts in the panel')
+      return null
+    }
+  }
+
+  /** Keeps `hosts`, and reads them and no other. What could not be kept is not read either: it would
+   *  be lost with the next start. */
+  private async write(hosts: Hosts): Promise<boolean> {
+    const next = { rev: this.kept.rev + 1, hosts }
+    if (!(await this.put(next))) return false
+    this.take(next)
+    return true
+  }
+
+  /** One copy after the other, so that there is a whole one at every moment. */
+  private async put({ rev, hosts }: Copy): Promise<boolean> {
+    const value = { rev, hosts: Object.fromEntries(hosts) }
+    const done = await this.store.storage.set(KEY, value).then(() => true, () => false)
+    const copied = await this.store.settings.set(COPY_KEY, value).then(() => true, () => false)
+    if (!done) this.log('the hosts over SSH could not be written to the store')
+    return done || copied
+  }
+
+  /** Has a reader for each host and closes those of the others. */
+  private take(next: Copy): void {
+    const before = this.kept.hosts
+    this.kept = next
+    if (this.stopped) return
+    for (const id of new Set([...before.keys(), ...next.hosts.keys()])) {
+      const [was, is] = [before.get(id), next.hosts.get(id)]
+      if (was?.alias === is?.alias && was?.only === is?.only) continue
+      this.readers.get(id)?.close()
+      this.readers.delete(id)
+      if (is) this.readers.set(id, this.deps.reader(is.alias, is.only ? is.alias : undefined))
+      this.onChange(id)
+    }
+  }
+}

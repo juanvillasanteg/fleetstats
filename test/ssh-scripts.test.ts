@@ -10,7 +10,7 @@ import { decodeBeacon } from '../src/beacon.ts'
 import { BATTERY_FILES, LinuxSystemReader, readTextBounded, WSL_HOST_TEMP_ARGS, WSL_POWERSHELL_PATH } from '../src/linux-system.ts'
 import { decodeProcessLine } from '../src/process-line.ts'
 import { LinuxProcessSampler } from '../src/linux-processes.ts'
-import { sshReaders, type RemoteReader } from '../src/ssh.ts'
+import { sshReader, type RemoteReader } from '../src/ssh.ts'
 import { HostFiles, parseDf, parseMacNow, parseWho } from '../src/ssh-host.ts'
 import { CHECK_SECONDS, FIRST_COMMAND, greeting, linuxScript, MAC_HELPER_SCRIPT, MAC_SCRIPT, quoted, STAY_SECONDS } from '../src/ssh-scripts.ts'
 import { signal, until } from './helpers.ts'
@@ -134,14 +134,14 @@ for (const { file, sh } of SHELLS) {
 
 /** A reader of this computer, as `sh` would have it answer, with `change` made to its script. */
 function readBy(sh = '/bin/sh', change = (all: string): string => all): RemoteReader {
-  return sshReaders({ 'env-a': 'here' }, null, (args) => {
-    const child = spawn('/bin/sh', ['-c', args.at(-1)!.replace('/bin/sh', sh)], { stdio: ['pipe', 'pipe', 'ignore'] })
+  return sshReader('here', null, { start: (args) => {
+    const child = spawn('/bin/sh', ['-c', args.at(-1)!.replace('/bin/sh', sh)], { stdio: ['pipe', 'pipe', 'pipe'] })
     const write = child.stdin.write.bind(child.stdin)
     child.stdin.write = ((text: string) => write(change(text))) as typeof child.stdin.write
     // As when an `ssh` ends: what is on the host has no more to read.
     child.kill = () => !!child.stdin.end()
     return child
-  }).get('env-a')!
+  } })
 }
 
 if (SHELLS.length > 0) {

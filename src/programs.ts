@@ -3,7 +3,8 @@
 //
 // How to read it
 //   files   where the program is, by its full path, so that nothing else with its name can be run
-//           in its place. `%SystemRoot%` and `%ProgramFiles%` are Windows' own folders.
+//           in its place. `%SystemRoot%` and `%ProgramFiles%` are Windows' own folders, and
+//           `<PATH>` those of your PATH: only for `ssh`, which says why.
 //   asks    its arguments, one list for each way it is run. `<this>` is a value filled in when it
 //           runs, never an option; `<these...>` is one or more.
 //   uses    for a program that is given a script: the commands, classes and functions in it.
@@ -49,10 +50,28 @@ export const PROGRAMS: readonly Program[] = [
   },
   {
     on: 'every computer',
-    files: ['ssh'],
+    // The first `ssh` in the PATH (findSsh, src/ssh.ts), and after those the one of the system. Not
+    // that one before the others: many people use another, Git's or a newer one, because their keys are
+    // in its agent or only it knows how to use them, and would be left without their hosts.
+    //
+    // Who could put another one first, and whether that would give them something they do not have:
+    //   Linux, Mac   the system's folders are root's. The others in a PATH, such as ~/.local/bin or
+    //                Homebrew's, are of the person themselves. Whoever can write there is that person
+    //                already, and can as well change ~/.ssh/config, whose ProxyCommand `ssh` runs, or
+    //                what a terminal of Orca's starts with.
+    //   Windows      the system's folders are an administrator's, and come before the person's own.
+    //                An installer can have added one that anybody on the computer can write to: that
+    //                puts at risk everything that is found by the PATH, `git` in Orca itself first of all,
+    //                and going round it only here would mend nothing.
+    // What would give them something is the folder Orca was started from. Windows looks there before the
+    // PATH, and so does an entry of the PATH that is empty or not absolute, on any system: it can be a
+    // repository, with an `ssh` of whoever wrote it. So `ssh` is found here, only in absolute folders,
+    // and started by its full path; and the `ssh` of a host on the way (ProxyJump) is that same one.
+    files: ['<PATH>/ssh'],
     asks: [
       [
         '-T',
+        '-o', 'LogLevel=ERROR',
         '-o', 'BatchMode=yes',
         '-o', 'StrictHostKeyChecking=yes',
         '-o', 'UpdateHostKeys=no',
@@ -68,6 +87,7 @@ export const PROGRAMS: readonly Program[] = [
       ]
     ],
     // What each option is for:
+    //   LogLevel         it says only what goes wrong, and not what the host has to say as one connects.
     //   BatchMode, StrictHostKeyChecking   it never asks anything, and connects only to a host
     //                    whose key you already have.
     //   UpdateHostKeys   a host may offer more keys of its own, which `ssh` can learn by itself. One
@@ -82,7 +102,7 @@ export const PROGRAMS: readonly Program[] = [
     // A host on the way to another (ProxyJump) is another `ssh`, which these do not reach. It is
     // started with SSH_ASKPASS_REQUIRE=never, so that it opens no window to ask for a password, and
     // away from the terminal Orca may have been started from, so that it does not ask there.
-    why: 'Only for the hosts you have put in ssh-hosts.json. The last line is what runs on the host: its own shell, with nothing of your environment there and with the script it is sent. OVER_SSH, below, says what is in that script.'
+    why: 'Only for the hosts you have chosen in the panel, or to test one when you press the button for it. The last line is what runs on the host: its own shell, with nothing of your environment there and with the script it is sent. OVER_SSH, below, says what is in that script.'
   },
 
   // --- Windows -------------------------------------------------------------------------------

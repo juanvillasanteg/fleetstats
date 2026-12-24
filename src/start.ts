@@ -8,8 +8,13 @@ import childProcess from 'node:child_process'
 import path from 'node:path'
 import { PROGRAMS, type Program } from './programs.ts'
 
-/** `%SystemRoot%\…` is the rest of the path in whichever folder Windows is; `<…>` is any file. */
+/** `%SystemRoot%\…` is the rest of the path in whichever folder Windows is; `<PATH>/…` a program in
+ *  any folder, by its full path; any other `<…>` is any file. */
 function isFile(file: string, listed: string): boolean {
+  if (listed.startsWith('<PATH>/')) {
+    const { isAbsolute, basename } = process.platform === 'win32' ? path.win32 : path.posix
+    return isAbsolute(file) && basename(file, '.exe') === listed.slice('<PATH>/'.length)
+  }
   if (listed.startsWith('<')) return true
   if (listed.startsWith('%')) return file.endsWith(listed.replace(/^%\w+%/, ''))
   return file === listed

@@ -1,18 +1,21 @@
-// Hosts read over SSH: which ones (ssh-hosts.json), and the connection to each. One `ssh` is kept
-// open for each host while it is being read, because opening one costs about a second over a slow
-// network and a question over one already open, a few hundredths. (OpenSSH can share a connection
-// by itself, but not the one that comes with Windows.)
+// The connection to a host read over SSH; which hosts those are is in src/ssh-hosts.ts. One `ssh`
+// is kept open for each host while it is being read, because opening one costs about a second over
+// a slow network and a question over one already open, a few hundredths. (OpenSSH can share a
+// connection by itself, but not the one that comes with Windows.)
 //
 // What the host runs is in src/ssh-scripts.ts, and what is done with its answers in
 // src/ssh-host.ts. Nothing a host says is run, here or there: it is text, with a limit to its
-// size, that the readers take figures from.
+// size, that the readers take figures from. What `ssh` says of its errors is only looked at to tell
+// which of a few it was (problemIn), and goes no further.
 import type { ChildProcessByStdio } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { statSync } from 'node:fs'
+import path from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 import { BEACON_INTERVAL_MS, encodeBeacon } from './beacon.ts'
-import { isEnvironmentId } from './bounds.ts'
+import { isSshAlias } from './bounds.ts'
 import { withDeadline } from './mac-system.ts'
+import type { SshProblem } from './model.ts'
 import { encodeProcessLine } from './process-line.ts'
 import { hostFor, type Answer, type AskOptions, type Host, type HostLink } from './ssh-host.ts'
 import { FIRST_COMMAND, greeting } from './ssh-scripts.ts'
@@ -23,12 +26,68 @@ export interface RemoteReader {
    *  false (listing every process costs the machine far more than the rest of a reading). */
   read(processes?: boolean, watched?: boolean): Promise<{ line: string }[]>
   close(): void
+  /** What to call a host that Orca has not paired, which gives it no name: its alias. It is shown
+   *  here, and never logged. */
+  readonly name?: string
 }
 
-/** An `ssh`. What it says of its errors is not listened to: a host could fill it. */
-export type SshProcess = ChildProcessByStdio<Writable, Readable, null>
+/** Why a host could not be read. Its message can end up in the log, which paired computers read, so
+ *  it never has an alias, or anything that `ssh` or the host wrote. */
+export class SshFailure extends Error {
+  readonly problem: SshProblem
+
+  constructor(problem: SshProblem, message: string) {
+    super(message)
+    this.problem = problem
+  }
+}
+
+/** Which problem an error of a reading is. */
+export const problemOf = (error: unknown): SshProblem => (error instanceof SshFailure ? error.problem : 'broken')
+
+/** What OpenSSH says of each, which is in English on every computer: only the reason the system
+ *  gives after it can be in another language. The first that is found is the one: a key that has
+ *  changed also ends as one that could not be checked. */
+const SAID: readonly (readonly [SshProblem, RegExp])[] = [
+  ['key-changed', /HOST IDENTIFICATION HAS CHANGED|POSSIBLE DNS SPOOFING|REVOKED HOST KEY|host key .{0,300} revoked/i],
+  ['key-unknown', /Host key verification failed|host key is known for/i],
+  ['denied', /Permission denied \(|Too many authentication failures|No supported authentication methods/i],
+  ['no-alias', /Could not resolve hostname/i],
+  ['bad-config', /Bad configuration option|Bad owner or permissions on|bad configuration options|\bline \d{1,9}: /i],
+  ['refused', /connect to (?:host|address) .{1,300} port \d{1,5}: Connection refused/i]
+]
+
+/** What was wrong, from what `ssh` wrote before it gave up. A host can write there too, but only
+ *  once its key has been checked, and all it can choose is which of our own words are shown. */
+export function problemIn(said: string): SshProblem {
+  return SAID.find(([, words]) => words.test(said))?.[0] ?? 'no-answer'
+}
+
+export type SshProcess = ChildProcessByStdio<Writable, Readable, Readable>
 /** Starts `ssh` (a test seam). */
 export type StartSsh = (args: readonly string[]) => SshProcess
+
+/** The `ssh` to run: the first one in the PATH, by its full path, and after those the system's own.
+ *  src/programs.ts says why that one. Null when there is none. */
+export function findSsh(env: NodeJS.ProcessEnv = process.env, platform: string = process.platform, isFile = isRegularFile): string | null {
+  const windows = platform === 'win32'
+  const { join, isAbsolute, delimiter } = windows ? path.win32 : path.posix
+  const folders = (env.PATH ?? env.Path ?? '').split(delimiter)
+  folders.push(windows ? join(env.SystemRoot ?? env.windir ?? 'C:\\Windows', 'System32', 'OpenSSH') : '/usr/bin')
+  // One that is not absolute is wherever Orca was started from: a folder somebody else can have
+  // filled, such as a repository.
+  const files = folders.filter((folder) => isAbsolute(folder)).map((folder) => join(folder, windows ? 'ssh.exe' : 'ssh'))
+  return files.find(isFile) ?? null
+}
+
+function isRegularFile(file: string): boolean {
+  try {
+    const found = statSync(file)
+    return found.isFile() && (process.platform === 'win32' || (found.mode & 0o111) !== 0)
+  } catch {
+    return false
+  }
+}
 
 const startSsh: StartSsh = (args) => {
   const env = { ...process.env }
@@ -39,7 +98,11 @@ const startSsh: StartSsh = (args) => {
   // would ask for a password: in a window, or in the terminal Orca was started from, which it does
   // not have when it is `detached`. On Windows that would open a console instead.
   env.SSH_ASKPASS_REQUIRE = 'never'
-  const child = spawn('ssh', args, { env, windowsHide: true, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'ignore'] })
+  // For the reasons the system gives, which problemIn looks at, to be in English too.
+  env.LC_ALL = 'C'
+  const file = findSsh(env)
+  if (!file) throw new SshFailure('no-ssh', 'there is no ssh')
+  const child = spawn(file, args, { env, windowsHide: true, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] })
   // That other one would wait for as long as its host says nothing, so they end together. One that has
   // ended by itself has ended the other, and its number may already be somebody else's.
   const alone = { pid: child.pid, kill: child.kill.bind(child) }
@@ -50,33 +113,17 @@ const startSsh: StartSsh = (args) => {
   return child
 }
 
-export function sshReaders(config: unknown, version: string | null = null, start = startSsh, patience: Partial<Patience> = {}): Map<string, RemoteReader> {
-  if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('Expected an SSH alias map')
-  const readers = new Map<string, RemoteReader>()
-  for (const [id, alias] of Object.entries(config)) {
-    if (!isEnvironmentId(id) || typeof alias !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(alias)) {
-      throw new Error('Invalid environment ID or SSH alias in ssh-hosts.json')
-    }
-    readers.set(id, new SshReader(alias, version, start, { ...PATIENCE, ...patience }))
-  }
-  return readers
-}
-
-/** The hosts the person has chosen, and no other: with no such file, none. That a host is paired
- *  with Orca is not a choice, and its name there is not an SSH alias. */
-export function loadSshReaders(version: string | null, file: string | URL = new URL('../ssh-hosts.json', import.meta.url)): Map<string, RemoteReader> {
-  try {
-    return sshReaders(JSON.parse(readFileSync(file, 'utf8')), version)
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return new Map()
-    throw error
-  }
+/** Reads the host the person connects to as `alias`. Making it connects to nothing. */
+export function sshReader(alias: string, version: string | null = null, { start = startSsh, patience = {}, name }: { start?: StartSsh; patience?: Partial<Patience>; name?: string } = {}): RemoteReader {
+  if (!isSshAlias(alias)) throw new Error('Not an SSH alias')
+  return new SshReader(alias, version, start, { ...PATIENCE, ...patience }, name)
 }
 
 /** What `ssh` is started with, before the host's alias. It asks nothing, takes no key it does not
  *  know, forwards nothing, and shares no connection; src/programs.ts says why each. */
 export const SSH_ARGS = [
   '-T',
+  '-o', 'LogLevel=ERROR',
   '-o', 'BatchMode=yes',
   '-o', 'StrictHostKeyChecking=yes',
   '-o', 'UpdateHostKeys=no',
@@ -100,6 +147,9 @@ export const PATIENCE = {
   holdMs: 10 * 60_000,
   /** A connection nobody asks anything for this long is closed. */
   idleMs: 90_000,
+  /** How long an `ssh` that has ended is waited for to say why: one that it started itself may keep
+   *  that open. */
+  lastWordsMs: 1_000,
   /** The host is told to stay this often: well within STAY_SECONDS (src/ssh-scripts.ts). */
   stayMs: 60_000
 }
@@ -116,6 +166,9 @@ const NOISE_MAX = 64 * 1024
  *  question is not from them: `top` says some 400 KB of 8,000 processes. */
 const UNASKED_MAX = 16 * 1024 * 1024
 const FRAME_MAX = 4_096
+/** What is kept of what `ssh` says of its errors, and what ends a connection where it does not end. */
+const SAID_MAX = 16 * 1024
+const ERRORS_MAX = 1024 * 1024
 
 /** The most questions with no answer that are kept: a host chooses what some of them are about. */
 const HELD_MAX = 64
@@ -126,11 +179,11 @@ type Question = { text: string; topic: string; max: number; resolve: (answer: An
 const HELLO = 'hello'
 
 /** The host gave no answer to `question` that is of use. */
-class Unanswered extends Error {
+class Unanswered extends SshFailure {
   readonly topic: string
 
   constructor({ text, topic }: Question, what: string) {
-    super(`the host ${what} ${text.split(' ')[0]}`)
+    super('broken', `the host ${what} ${text.split(' ')[0]}`)
     this.topic = topic
   }
 }
@@ -165,28 +218,48 @@ export class SshConnection {
   private tail = ''
   private cut = ''
   private unasked = 0
+  /** What `ssh` has said of its errors, and how much that is in all. */
+  private errors = ''
+  private errorsSize = 0
 
   constructor(child: SshProcess, onFrame: (text: string) => void, onEnd: (why: Error) => void, stuckMs = PATIENCE.stuckMs) {
     this.onFrame = onFrame
     this.onEnd = onEnd
     this.stuckMs = stuckMs
     this.child = child
-    for (const part of [child, child.stdin, child.stdout]) part.on('error', (error: Error) => this.end(error))
-    // 255 is ssh's own: it did not get as far as the host's shell.
-    child.on('close', (code) => this.end(new Error(this.questions[0]?.text === HELLO && code !== 255 ? `the host could not run /bin/sh (${code}): only Linux and Macs can be read over SSH` : `ssh ended (${code})`)))
+    child.on('error', () => this.end(new SshFailure('no-ssh', 'ssh could not be started')))
+    child.stdout.on('error', () => this.end(new SshFailure('broken', 'the connection could not be read')))
+    // One that has ended before it was written to: why, it says as it closes.
+    child.stdin.on('error', () => undefined)
+    child.on('close', (code) => this.end(this.whyEnded(code)))
+    child.on('exit', (code) => setTimeout(() => this.end(this.whyEnded(code)), PATIENCE.lastWordsMs).unref())
+    child.stderr.setEncoding('latin1')
+    child.stderr.on('error', () => undefined)
+    child.stderr.on('data', (chunk: string) => {
+      if (this.errors.length < SAID_MAX) this.errors += chunk.slice(0, SAID_MAX - this.errors.length)
+      this.errorsSize += chunk.length
+      if (this.errorsSize > ERRORS_MAX) this.end(new SshFailure('broken', 'the host keeps saying errors'))
+    })
     child.stdout.setEncoding('latin1')
     child.stdout.on('data', (chunk: string) => {
       if (this.ended) return
       try {
         this.take(chunk)
-      } catch (error) {
-        this.end(error instanceof Error ? error : new Error(String(error)))
+      } catch {
+        this.end(new SshFailure('broken', 'what the host said could not be read'))
       }
     })
     const start = `\n${this.mark} hello `
     this.greeted = this.await(HELLO, HELLO, NOISE_MAX).then(({ text }) => text.slice(text.lastIndexOf(start) + start.length).trimEnd())
     this.greeted.catch(() => undefined)
     child.stdin.write(`${greeting(this.mark)}\n`)
+  }
+
+  /** 255 is `ssh`'s own: it did not get as far as the host's shell, or lost it. */
+  private whyEnded(code: number | null): SshFailure {
+    if (code === 255) return new SshFailure(problemIn(this.errors), 'ssh ended (255)')
+    if (this.questions[0]?.text === HELLO) return new SshFailure('not-supported', `the host could not run /bin/sh (${code}): only Linux and Macs can be read over SSH`)
+    return new SshFailure('broken', `ssh ended (${code})`)
   }
 
   /** Has the host run `script` from now on. */
@@ -260,7 +333,7 @@ export class SshConnection {
     }
     // Nobody asked for what is left: something else that the host's own files start.
     this.unasked += text.length
-    if (this.unasked > UNASKED_MAX) this.end(new Error('the host keeps talking and nobody asked'))
+    if (this.unasked > UNASKED_MAX) this.end(new SshFailure('broken', 'the host keeps talking and nobody asked'))
   }
 
   /** `text` with its frames taken out and handed on; one that is not whole yet waits in `cut`. */
@@ -290,6 +363,7 @@ const utf8 = (bytes: string): string => Buffer.from(bytes, 'latin1').toString('u
 /** Reads one host, for as long as it is asked to. What it knows of the host (the last counters,
  *  which rates are worked out from) outlives each connection. */
 class SshReader implements RemoteReader, HostLink {
+  readonly name?: string
   private readonly alias: string
   private readonly version: string | null
   private readonly startSsh: StartSsh
@@ -313,7 +387,8 @@ class SshReader implements RemoteReader, HostLink {
   /** Whether the last list of processes asked for came: what a reading without one says. */
   private listable = true
 
-  constructor(alias: string, version: string | null, start: StartSsh, patience: Patience) {
+  constructor(alias: string, version: string | null, start: StartSsh, patience: Patience, name?: string) {
+    this.name = name
     this.alias = alias
     this.version = version
     this.startSsh = start
@@ -334,7 +409,7 @@ class SshReader implements RemoteReader, HostLink {
         throw this.lastEnd ?? error
       })
       const got = await withDeadline(reading, this.patience.readMs)
-      if (!got.done) throw this.connection?.unanswered() ?? new Error('the host did not answer in time')
+      if (!got.done) throw this.connection?.unanswered() ?? new SshFailure('no-answer', 'the host did not answer in time')
       return got.value
     } catch (error) {
       this.disconnect(error instanceof Error ? error : new Error(String(error)))
@@ -376,7 +451,7 @@ class SshReader implements RemoteReader, HostLink {
     this.connection = connection
     const about = await connection.greeted
     const kind = hostFor(about)
-    if (!kind) throw new Error(`it runs ${about.split(' ')[0]?.slice(0, 32) || 'an unknown system'}: only Linux and Macs can be read over SSH`)
+    if (!kind) throw new SshFailure('not-supported', 'only Linux and Macs can be read over SSH')
     connection.start(kind.script)
     this.stayedAt = performance.now()
     if (!this.host || this.about !== about) this.host = kind.host(this)
