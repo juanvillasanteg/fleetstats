@@ -120,7 +120,9 @@
   .act { display: block; width: 100%; margin-top: 11px; }
   .card .act + .about { margin-top: 6px; }
   .came { display: grid; gap: 10px; outline: none; }
-  .came:empty { display: none; }
+  /* It takes no room while there is nothing in it, but it is there: a screen reader only says what
+     comes into what it had already. */
+  .came:not(:has(*)) { position: absolute; }
   .came .act { margin-top: 4px; }
   .came > .about { padding: 0 6px; }
   .again { margin: 0; background: var(--card); }
