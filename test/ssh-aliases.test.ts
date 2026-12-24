@@ -68,9 +68,8 @@ describe('a configuration has its limits', () => {
     const wide = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`w/${i}`, `Host w${i}`]))
     assert.ok((await inHome({ config: 'Include w/*\nInclude w/1*', ...wide })).length <= ALIAS_LIMITS.files)
 
-    const lines = Array.from({ length: 500 }, (_, i) => `Include one${i}`).join('\n')
-    const ones = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`one${i}`, `Host o${i}`]))
-    assert.ok((await inHome({ config: lines, ...ones })).length <= ALIAS_LIMITS.includes)
+    const looks = 'Include nothing/*\n'.repeat(ALIAS_LIMITS.includes)
+    assert.deepEqual(await inHome({ config: `${looks}Include one\nHost end`, one: 'Host one' }), ['end'], 'in how many times it looks for more')
 
     assert.equal((await inHome({ config: Array.from({ length: 5_000 }, (_, i) => `Host n${i}`).join('\n') })).length, ALIAS_LIMITS.aliases)
   })

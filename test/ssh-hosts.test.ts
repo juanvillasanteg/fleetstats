@@ -50,17 +50,18 @@ function fakeSsh({ aliases = ['build', 'db'], before = () => null, free = 0.5, n
   return { deps, made, read, closed, ends }
 }
 
-/** Orca's two files for a plugin. `broken`: how it takes one that it cannot understand. */
+/** Orca's two files for a plugin. */
 function fakeStore(first: Record<string, unknown> = {}, second: Record<string, unknown> = {}) {
   const files = { storage: first, settings: second }
-  const refuses = { storage: false, settings: false }
+  /** What Orca cannot do for a moment with each: read it, or neither that nor write it. */
+  const refuses: Record<keyof typeof files, false | 'reading' | 'both'> = { storage: false, settings: false }
   const api = (name: keyof typeof files) => ({
     get: async (key: string) => {
       if (refuses[name]) throw new Error('busy')
       return structuredClone(files[name][key]) ?? null
     },
     set: async (key: string, value: unknown) => {
-      if (refuses[name]) throw new Error('busy')
+      if (refuses[name] === 'both') throw new Error('busy')
       files[name][key] = structuredClone(value)
     }
   })
@@ -103,13 +104,15 @@ describe('what was chosen is not lost', () => {
     const { files, refuses, store } = fakeStore()
     await choose(new SshHosts(fakeSsh().deps, store), 'env-a', 'build')
     const kept = structuredClone(files)
-    refuses.storage = refuses.settings = true
     const hosts = new SshHosts(fakeSsh({ before: () => ({ 'env-z': 'old' }) }).deps, store)
-    await hosts.load()
-    assert.equal(await choose(hosts, 'env-b', 'db'), false, 'it says that it was not kept')
-    assert.equal(hosts.readers.size, 0, 'and does not read what the next start would not')
+    for (const what of ['reading', 'both'] as const) {
+      refuses.storage = refuses.settings = what
+      await hosts.load()
+      assert.equal(await choose(hosts, 'env-b', 'db'), false, 'it says that it was not kept')
+      assert.equal(hosts.readers.size, 0, 'and does not read what the next start would not')
+      assert.deepEqual(files, kept, what)
+    }
     refuses.storage = refuses.settings = false
-    assert.deepEqual(files, kept)
     assert.equal(await choose(hosts, 'env-b', 'db'), true)
     assert.deepEqual(await chosenIn(hosts), { 'env-a': 'build', 'env-b': 'db' })
   })
