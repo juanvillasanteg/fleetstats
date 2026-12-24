@@ -279,7 +279,7 @@ export const SCENES = {
     host(KINDS.gamer, now, every),
     overSsh(host({ ...KINDS.server, id: 'ssh-1', name: 'gitea' }, now, every), { only: true, like: 'server' }),
     overSsh(host({ ...KINDS.laptop, name: 'web' }, now, every), { was: 'web-1' }),
-    overSsh(waiting(fresh, now), { retryAt: now + 6 * MIN })
+    { ...overSsh(waiting(fresh, now), { only: true }), status: 'connecting' as const, online: false }
   ],
   /** The worker started 20 seconds ago. */
   restarted: (now: number) => [KINDS.windows, KINDS.wsl, KINDS.linuxAmd].map((kind) => young(kind, now, 20_000)),

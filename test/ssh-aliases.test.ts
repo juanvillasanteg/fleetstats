@@ -1,7 +1,7 @@
 // The names offered from the person's SSH configuration (src/ssh-aliases.ts): the aliases, whatever
 // the file is like, and nothing else of it. Every name is invented.
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { assert, describe, test } from 'orca/testing'
@@ -54,7 +54,7 @@ describe('the names in the SSH configuration', () => {
     const mark = path.join(os.tmpdir(), `fleetstats-ran-${process.pid}`)
     const config = `Match exec "touch ${mark}"\n  User somebody\nHost box\n  HostName 192.0.2.9\n  User somebody\n  Port 2222\n  IdentityFile ~/.ssh/secret\n  ProxyCommand touch ${mark}\n`
     assert.deepEqual(await inHome({ config }), ['box'])
-    assert.throws(() => execFileSync('test', ['-e', mark]))
+    assert.equal(existsSync(mark), false)
   })
 })
 

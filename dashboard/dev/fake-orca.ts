@@ -42,6 +42,7 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
   /** What the panel asked for, for the tests to look at. */
   const requests: { name: string; input: unknown }[] = []
   let machines: MachineView[] = SCENES[scene](Date.now(), every)
+  let listed = true
   let seq = 1
   let beat = 0
   let timer: ReturnType<typeof setInterval> | undefined
@@ -76,7 +77,7 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
     return { ok: true }
   }
 
-  const common = () => ({ v: 1 as const, seq, generatedAt: Date.now(), mode: 'fast' as const, intervalMs: beat, cli: { path: '/usr/bin/orca', source: null, error: null }, thresholds: THRESHOLDS, fahrenheit: false, historyRev: 0, run: 'sample' })
+  const common = () => ({ v: 1 as const, seq, generatedAt: Date.now(), mode: 'fast' as const, intervalMs: beat, cli: { path: '/usr/bin/orca', source: null, error: null, ...(listed ? { listed } : {}) }, thresholds: THRESHOLDS, fahrenheit: false, historyRev: 0, run: 'sample' })
   const emit = (event: string, payload: unknown): void => listeners.get(event)?.forEach((handler) => handler(payload))
 
   /** One more reading of every host that answers. */
@@ -178,6 +179,12 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
     /** Changes the hosts from now on: for the tests, a GPU that arrives late or a host that leaves. */
     change(edit: (machines: MachineView[]) => MachineView[]): void {
       machines = edit(machines)
+      read()
+    },
+    /** The worker starts over, and Orca has not said yet which hosts it has. */
+    startOver(): void {
+      listed = false
+      machines = machines.filter(({ kind, ssh }) => kind === 'local' || ssh?.only)
       read()
     }
   }

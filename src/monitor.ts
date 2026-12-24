@@ -132,7 +132,8 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     path: cli.path,
     source: cli.source,
     error: cli.error,
-    runError: poller?.environmentError() ?? null
+    runError: poller?.environmentError() ?? null,
+    ...(poller?.listed ? { listed: true } : {})
   })
   const runner = deps.createRunner(() => cli.path)
 
@@ -182,7 +183,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
    *  macOS's notification settings can still hide it). The line never starts like a beacon: the
    *  machine's name in it is on one line, after "fleetstats:". */
   const showAlert = async (notice: AlertNotice): Promise<void> => {
-    // What a host that Orca does not have is called is its SSH alias, which is not for the log.
+    // What a host that Orca does not have calls itself can be its SSH alias too, which is not for the log.
     const about = !ssh?.keptAs(notice.id)?.only ? `"${notice.title}"` : `about ${notice.id}`
     const what = oneLine(`${notice.kind} alert ${about}`).slice(0, 200)
     try {
@@ -373,9 +374,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     orca.panels.handle('fleet.testSsh', async (input) => {
       const { id, alias } = sshAsked(input)
       activePoller.heartbeat()
-      const came = await ssh!.test(id, alias, id === null || activePoller.stateOf(id)?.ssh?.only ? null : () => activePoller.sizeOf(id))
-      if (!came.ok && came.problem === 'denied') activePoller.noteRefusal()
-      return came
+      return ssh!.test(id, alias, id === null || activePoller.stateOf(id)?.ssh?.only ? null : () => activePoller.sizeOf(id))
     }),
     orca.panels.handle('fleet.saveSsh', async (input) => {
       const { id, alias } = sshAsked(input)

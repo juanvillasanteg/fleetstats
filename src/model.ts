@@ -519,7 +519,8 @@ export type SshProblem =
   | 'refused'
   /** Neither the network nor the SSH configuration knows the name. */
   | 'no-alias'
-  /** `ssh` is waiting, most likely for the person: to log in in a browser, or to touch a key. */
+  /** `ssh` does not get to its end: it waits for the person, to log in in a browser or to touch a key,
+   *  or for the network to find the name. It says nothing that tells one from the other. */
   | 'waiting'
   | 'no-ssh'
   /** `ssh` does not accept its own configuration. */
@@ -532,10 +533,9 @@ export type SshProblem =
   | 'unclear'
 
 export type SshState = {
-  /** It is not paired with Orca: SSH is all there is. */
+  /** Orca has said which hosts it has, and this is not one of them: SSH is all there is. */
   only?: true
-  /** Why the last try failed, or null; and when the next one is, on the worker's clock. One with no
-   *  problem and a time waits for its turn, as others are being refused (SSH_REFUSALS). */
+  /** Why the last try failed, or null; and when the next one is, on the worker's clock. */
   problem: SshProblem | null
   retryAt: number | null
   /** The id of a paired host that this one, which Orca does not have, looks the same as. */
@@ -586,6 +586,8 @@ export type CliInfo = {
   error: string | null
   /** The CLI was found, but listing paired machines with it failed: why. */
   runError?: string | null
+  /** Orca has said which hosts it has: until then, none can be said to be missing. */
+  listed?: true
 }
 
 /** The person's thresholds, so a panel can colour each metric and core the way health is judged.

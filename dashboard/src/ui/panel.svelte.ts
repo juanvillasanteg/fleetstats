@@ -8,7 +8,7 @@ import { DEFAULTS, loadPrefs, savePrefs, storeOf, type Place, type Prefs } from 
 import { sshLine, type SshLine } from '../data/ssh.ts'
 import { arrange, type Fleet } from '../model/fleet.ts'
 import { cardOf, type Card, type Part } from '../model/host.ts'
-import { isAlone, noticeOf } from '../model/notice.ts'
+import { isAlone, isListed, noticeOf } from '../model/notice.ts'
 import { hostOf } from '../model/page.ts'
 import { onWindows } from '../model/ssh.ts'
 import { processesOf, type ProcessAnswer } from '../model/processes.ts'
@@ -49,6 +49,8 @@ export class Panel {
     fahrenheit: this.#ready!.fahrenheit
   })
   notice = $derived(noticeOf(this.view))
+  /** Whether Orca has said which hosts it has: until then, none is said to be missing. */
+  listed = $derived(isListed(this.view))
   alone = $derived(isAlone(this.view))
   windows = $derived(onWindows(this.machines))
   /** The host whose page is open, and the one whose component is. One that left the fleet closes

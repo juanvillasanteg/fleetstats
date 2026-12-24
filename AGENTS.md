@@ -24,7 +24,7 @@ These are settled. Do not reopen them while working on something else.
 - Three levels: a sober overview, a page for each host, and a panel for each component that comes up over it. Only the component is a panel.
 - The page says how the host is now. The panel has the history and the detail.
 - Bars and cool colours come first. Lines, pixels and the other colours are a choice in Settings, and change every graph at once. The overview stays grey with the cool colours.
-- Red is only a warning: something is over its limit. Temperatures have no limit, because each chip has its own.
+- Red is only a warning: something is over its limit, or the key of a host over SSH has changed. Temperatures have no limit, because each chip has its own.
 - Pointing at a graph shows the figures of that graph and of no other.
 
 ## How to work
@@ -98,6 +98,6 @@ While the first is 0, what would raise it raises the second.
 - Never change anything on a host, or close a process that FleetStats did not start. It only looks.
 - Read only what is shown. Never read a process's arguments or environment, and never keep or publish its path.
 - To run another program, add it to `src/programs.ts` with the reason, and start it with `spawn` or `execFile` from `src/start.ts`. Nothing else may import `node:child_process`, and `test/programs.test.ts` has to reach the code that runs it.
-- No network requests. SSH is only for the hosts a person has chosen, with strict host keys, no prompts and no forwarding. That a host is paired is not a choice, and its name in Orca is not an SSH alias: one may be suggested, but never connected to, not even to test it, until the person has chosen it. An alias never goes in the log, which paired computers read, nor in a message that could end up there. What `ssh` writes is only told apart in `problemIn` and never shown. Do not loosen those options in `src/ssh.ts`. Nothing a host answers is ever run, there or here, and every answer has a limit to its size.
+- No network requests. SSH is only for the hosts a person has chosen, with strict host keys, no prompts and no forwarding. That a host is paired is not a choice, and its name in Orca is not an SSH alias: one may be suggested, but never connected to, not even to test it, until the person has chosen it. An alias never goes in the log, which paired computers read, nor in a message that could end up there, nor in an alert, which Orca hands on to paired phones. What `ssh` writes is only told apart in `problemIn` and never shown. Do not loosen those options in `src/ssh.ts`. Nothing a host answers is ever run, there or here, and every answer has a limit to its size.
 - What Orca knows is asked of its command. Never read its database or its other private files.
 - This repository is public. Names of computers, personal paths, addresses, SSH aliases and real readings never go in it. Those in tests, samples and captures are invented.

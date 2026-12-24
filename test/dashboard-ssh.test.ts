@@ -56,6 +56,11 @@ test('what to do is what helps, on the computer it has to be done', () => {
   const all = (problem: SshProblem, windows = false) => problemSaid(problem, 'render', windows).text.join(' ')
   assert.match(all('denied'), /cannot give a password/)
   assert.deepEqual([false, true].map((windows) => /open Orca from that terminal/.test(all('denied', windows))), [true, false], 'the agent of Windows is one for all')
+  assert.deepEqual([false, true].map((windows) => /service, which comes turned off/.test(all('denied', windows))), [false, true], 'and has to be turned on first')
+  // It may be that, or that the name is not being found; and whatever is there may ask for anything.
+  assert.match(all('waiting'), /security key.*network/)
+  assert.ok(!/do what it asks/.test(all('waiting')))
+  assert.match(all('waiting'), /only if you expected it/)
   assert.match(all('refused'), /Windows cannot be read this way/)
   assert.match(all('no-alias'), /^The network/, 'which is what it is most often')
   // A key accepted in WSL is no use to the ssh of Windows.
@@ -97,7 +102,7 @@ test('the settings say how each host is read, and this computer is not one of th
     ['tower-nvidia', 'Read through its plugin', false, false],
     ['gitea', 'Read over SSH', false, true],
     ['web', 'Read over SSH', false, true],
-    ['new-host', 'Waiting for its turn', false, true]
+    ['new-host', 'Connecting over SSH', false, true]
   ])
   // One that is paired again is another for Orca, and what was chosen for the first can be removed.
   assert.deepEqual(rows([{ id: 'linux-amd', alias: 'render' }, { id: 'before', alias: 'old-nas' }]).slice(8), [['old-nas', 'Not in Orca any more', false, true]])
@@ -105,7 +110,7 @@ test('the settings say how each host is read, and this computer is not one of th
 })
 
 test('what is wrong now, and when the next try is', () => {
-  const machine = (retryAt: number | null, online = true, problem: SshProblem | null = 'denied') => ({ online, ssh: { problem, retryAt } }) as MachineView
+  const machine = (retryAt: number | null, online = true) => ({ online, ssh: { problem: 'denied', retryAt } }) as MachineView
   const at = { now: NOW, windows: false }
   assert.equal(troubleOf(machine(NOW + 12 * 60_000), at)!.next!.replaceAll('\u00a0', ' '), 'The next try is in 12 min.')
   assert.equal(troubleOf(machine(NOW - 5), at)!.next, 'Trying again now.')
@@ -114,7 +119,6 @@ test('what is wrong now, and when the next try is', () => {
   assert.deepEqual([troubleStory(machine(null)), troubleStory(machine(null, false))], ['It does not let you in, so only what Orca tells is shown.', 'It does not let you in.'])
   const [, well, , , basic, windows] = SCENES.ssh(NOW)
   assert.deepEqual([troubleOf(well!, at), troubleStory(well!), troubleOf(basic!, at)], [null, null, null])
-  assert.equal(troubleOf(machine(NOW + 60_000, false, null), at)!.title, 'It is waiting for its turn', 'as others are refused')
   assert.deepEqual([well!, basic!, windows!].map(offersSsh), [false, true, false], 'only where there is more to see')
   // Orca does not say that a host without the plugin has Windows, but only Windows has no load; and
   // one with Linux that is idle has a load of zero.
@@ -123,11 +127,12 @@ test('what is wrong now, and when the next try is', () => {
 })
 
 test('this computer is alone when there is no other, and nothing says that one is missing', () => {
-  const view = (machines: MachineView[], error: string | null = null) => ({ ready: true, error, cli: null, omitted: 0, machines }) as unknown as FleetView
+  const view = (machines: MachineView[], error: string | null = null) => ({ ready: true, error, cli: { listed: true }, omitted: 0, machines }) as unknown as FleetView
   assert.equal(isAlone(view(SCENES.one(NOW))), true)
   assert.equal(isAlone(view(SCENES.one(NOW), 'the hosts could not be listed')), false)
   assert.equal(isAlone(view(SCENES.three(NOW))), false)
   assert.equal(isAlone(null), false)
+  assert.equal(isAlone({ ...view(SCENES.one(NOW)), cli: {} } as unknown as FleetView), false, 'nor before Orca has said which hosts it has')
 })
 
 test('what is not known for sure is asked of the person, and what has changed is told', () => {

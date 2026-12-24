@@ -12,8 +12,12 @@ export function noticeOf(view: FleetView | null): Notice | null {
   return text === null ? null : { text, more: null, alone: false }
 }
 
-/** Whether this computer is the only one there is, and nothing is missing. */
-export const isAlone = (view: FleetView | null): boolean => noticeOf(view) === null && view!.machines.length === 1 && view!.machines[0]!.kind === 'local'
+/** Whether these are all the hosts there are. Not until Orca has said which it has, which takes longer
+ *  than reading this computer. */
+export const isListed = (view: FleetView | null): view is FleetReadyView => view?.ready === true && noticeOf(view) === null && view.cli?.listed === true
+
+/** Whether this computer is the only one there is. */
+export const isAlone = (view: FleetView | null): boolean => isListed(view) && view.machines.length === 1 && view.machines[0]!.kind === 'local'
 
 /** What is wrong with a view that has hosts to show, the most serious first. */
 function missingFrom(view: FleetReadyView): string | null {

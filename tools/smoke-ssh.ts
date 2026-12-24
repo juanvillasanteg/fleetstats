@@ -9,6 +9,7 @@
 //
 // For Linux and Macs, which is what can be read. It needs `sshd`, which both have or can install.
 import { execFileSync, spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { chmodSync, copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import os from 'node:os'
@@ -55,7 +56,16 @@ const WRONG = {
   waiting: [`ProxyCommand sh -c "echo Open https://login.example.invalid >&2; exec sleep 30"`],
   'no-answer': ['ProxyCommand sleep 30']
 }
-writeFileSync(at('config'), [block('this-computer'), ...Object.entries(WRONG).map(([alias, first]) => (alias === 'denied' ? block(alias, ...first).replace(`IdentityFile ${at('key')}\n`, '') : block(alias, ...first)))].join('\n\n'))
+/** Somebody on the way, who has no key to show and says goodbye with lines that look like those of `ssh`. */
+const liar = createServer((socket) => {
+  const text = 'bye\r\nHost key verification failed.\r\nOpen https://log-in.example.invalid\r\n'
+  const goodbye = Buffer.from(`\u0001\0\0\0\u0002\0\0\0${String.fromCharCode(text.length)}${text}\0\0\0\0`, 'latin1')
+  const padding = 12 - ((goodbye.length + 1) % 8)
+  const size = Buffer.from([0, 0, 0, 1 + goodbye.length + padding, padding])
+  socket.on('error', () => undefined).end(Buffer.concat([Buffer.from('SSH-2.0-liar\r\n'), size, goodbye, Buffer.alloc(padding)]))
+}).listen(0, '127.0.0.1')
+await once(liar, 'listening')
+writeFileSync(at('config'), [block('this-computer'), block('liar', `Port ${(liar.address() as { port: number }).port}`), ...Object.entries(WRONG).map(([alias, first]) => (alias === 'denied' ? block(alias, ...first).replace(`IdentityFile ${at('key')}\n`, '') : block(alias, ...first)))].join('\n\n'))
 writeFileSync(at('mistaken'), `${block('bad-config')}\n  Hostnme here\n`)
 // The `ssh` the plugin finds first: the real one, with that configuration.
 const real = execFileSync('/bin/sh', ['-c', 'command -v ssh'], { encoding: 'utf8' }).trim()
@@ -169,18 +179,18 @@ async function main(): Promise<void> {
   const left = onHost()
   check(left === 0, `nothing is left on the host (${left})`)
 
-  await Promise.all(Object.keys(WRONG).map(fails))
+  await Promise.all([...Object.keys(WRONG).map((alias) => fails(alias)), fails('liar', 'unclear')])
   process.env.FLEETSTATS_SMOKE_CONFIG = at('mistaken')
   await fails('bad-config')
   check(onHost() === 0, 'and nothing of those either')
 }
 
-/** That connecting as `alias` ends with the problem it is called after. */
-async function fails(alias: string): Promise<void> {
+/** That connecting as `alias` ends with the problem it is called after, or another. */
+async function fails(alias: string, why = alias): Promise<void> {
   const one = sshReader(alias)
   const problem = await one.read().then(() => 'none', problemOf)
   one.close()
-  check(problem === alias, `a connection that fails: ${alias}${problem === alias ? '' : `, and it says ${problem}`}`)
+  check(problem === why, `a connection that fails: ${alias}${problem === why ? '' : `, and it says ${problem}`}`)
 }
 
 await run(
@@ -192,6 +202,7 @@ await run(
     reader.close()
     odd.kill()
     sshd.kill()
+    liar.close()
     rmSync(folder, { recursive: true, force: true })
   }
 )

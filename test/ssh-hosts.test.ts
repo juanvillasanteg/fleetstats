@@ -396,31 +396,19 @@ describe('one that cannot be read', () => {
     assert.ok(next! - refused! >= wait, `${next! - refused!} after ${wait}`)
   })
 
-  test('with others behind the same gateway, they are not refused more than one of them alone may be', async () => {
+  test('does not keep one that is well waiting, however many of them refuse', async () => {
     const time = new FakeTime()
-    const refusals: number[] = []
-    const ids = Array.from({ length: 12 }, (_, i) => `env-${i}`)
-    const ssh = new Map<string, RemoteReader>(ids.map((id) => [id, { close: () => undefined, read: async () => { refusals.push(time.now()); throw new SshFailure('denied', 'x') } }]))
+    const { deps, ends } = fakeSsh({ now: time.now })
+    const ids = [...Array.from({ length: 10 }, (_, i) => `env-${i}`), 'env-well']
+    for (const id of ids.slice(0, -1)) ends.set(id, 'denied')
+    const ssh = new Map(ids.map((id) => [id, deps.reader(id)]))
     const run = async (args: readonly string[]) => okResult(args[0] === 'environment' ? envelope({ environments: ids.map((id) => ({ id, name: id })) }) : diagnosticsFor({ collectedAt: time.now() }))
     const poller = new FleetPoller({ ssh, run, now: time.now, localSample: () => localSample({ t: time.now() }), localName: () => 'desk', pluginIds: ['fleetstats'] }, readSettings({}))
-    for (let gone = 0; gone < 3 * 60 * 60_000; gone += 10_000) {
-      time.t += 10_000
-      // The panel, opened and closed all the time.
-      if (Math.floor(gone / 60_000) % 2 === 0) poller.heartbeat()
-      poller.tick()
-      await poller.whenIdle()
-    }
-    const inTenMinutes = refusals.map((at) => refusals.filter((other) => other >= at && other < at + 10 * 60_000).length)
-    assert.ok(Math.max(...inTenMinutes) <= 4, `${Math.max(...inTenMinutes)} in ten minutes`)
-    assert.ok(refusals.length > 20, 'but they are all still tried')
-    // One that has not been tried yet says that it waits, and until when.
-    const { ssh: state } = poller.stateOf('env-11')!
-    assert.ok(state!.retryAt! > time.now())
-    // The person can always ask for one.
-    const before = refusals.length
-    poller.retry('env-11')
-    await poller.whenIdle()
-    assert.equal(refusals.length, before + 1)
+    await poller.runOnce()
+    assert.equal(poller.stateOf('env-well')!.online, true, 'without any time going by')
+    assert.equal(poller.stateOf('env-well')!.ssh!.problem, null)
+    // And those that refuse have what Orca tells of them.
+    assert.deepEqual([poller.stateOf('env-9')!.online, poller.stateOf('env-9')!.tier, poller.stateOf('env-9')!.ssh!.problem], [true, 'basic', 'denied'])
   })
 
   test('says why and when it is next, is tried at once when the person asks, and starts over once it is read', async () => {
@@ -470,12 +458,13 @@ describe('one that cannot be read', () => {
 })
 
 /** The whole worker with a paired host, `Build Box`, and what it writes and posts. */
-async function worker(ssh: ReturnType<typeof fakeSsh>, { storage = {}, reachable = true, time = new FakeTime(), respond }: { storage?: Record<string, unknown>; reachable?: boolean; time?: FakeTime; respond?: FakeCli['respond'] } = {}) {
+async function worker(ssh: ReturnType<typeof fakeSsh>, { storage = {}, reachable = true, hold = false, time = new FakeTime(), respond }: { storage?: Record<string, unknown>; reachable?: boolean; /** Orca does not answer yet. */ hold?: boolean; time?: FakeTime; respond?: FakeCli['respond'] } = {}) {
   const cli = new FakeCli(time, respond ?? ((args) => {
     if (args[0] === 'environment') return okResult(envelope({ environments: [{ id: 'env-a', name: 'Build Box' }] }))
     if (args[0] === 'diagnostics') return args.includes('--environment') && !reachable ? errorResult('unreachable', 'no answer') : okResult(diagnosticsFor({ collectedAt: time.now(), cores: 8 }))
     return okResult(envelope({}))
   }))
+  cli.hold = hold
   let monitor: Monitor | null = null
   const deps: MonitorDeps = {
     now: time.now, setInterval: time.setInterval, clearInterval: time.clearInterval, setTimeout: time.setTimeout, clearTimeout: time.clearTimeout,
@@ -487,9 +476,9 @@ async function worker(ssh: ReturnType<typeof fakeSsh>, { storage = {}, reachable
   }
   const host = mockHost({ storage: storage as never, settings: {} })
   const mounted = await mountWorker({ default: async (orca) => void (monitor = await startMonitor(orca, deps)), deactivate: async () => monitor?.stop() }, { host })
-  const settle = async (ms = 0): Promise<void> => {
-    for (let left = ms; left >= 0; left -= 1_000) {
-      time.advance(left > 0 ? 1_000 : 0)
+  const settle = async (ms = 0, step = 1_000): Promise<void> => {
+    for (let left = ms; left >= 0; left -= step) {
+      time.advance(left > 0 ? step : 0)
       for (let i = 0; i < 10; i += 1) await flush()
     }
   }
@@ -535,6 +524,21 @@ describe('the worker', () => {
     await mounted.deactivate()
   })
 
+  test('reads one that has just been added at once, whatever was tried before it', async () => {
+    const ssh = fakeSsh()
+    const { ask, settle, monitor, mounted } = await worker(ssh)
+    for (const alias of ['one', 'two', 'three', 'four', 'five']) {
+      ssh.ends.set(alias, 'denied')
+      assert.deepEqual(await ask('fleet.testSsh', { id: null, alias }), { ok: false, problem: 'denied' })
+    }
+    await ask('fleet.testSsh', { id: null, alias: 'db' })
+    await ask('fleet.saveSsh', { id: null, alias: 'db' })
+    await settle()
+    const { id } = (await ask<SshSetup>('fleet.ssh')).chosen[0]!
+    assert.deepEqual([monitor().poller.stateOf(id)!.online, monitor().poller.stateOf(id)!.ssh!.problem], [true, null])
+    await mounted.deactivate()
+  })
+
   test('takes nothing from a panel without looking at it, and connects to nothing for it', async () => {
     const ssh = fakeSsh()
     const { ask, mounted } = await worker(ssh)
@@ -565,28 +569,52 @@ describe('the worker', () => {
     await mounted.deactivate()
   })
 
-  test('never writes an alias where another computer could read it, whatever happens to the host', async () => {
+  test('never writes an alias where another computer could read it, whatever happens to the host and for how long', async () => {
     const storage = { sshHosts: { rev: 1, hosts: { 'env-a': { alias: 'secretalias' }, 'ssh-1': { alias: 'hiddenalias', only: true } } } }
-    for (const problem of [null, 'key-changed', 'no-answer'] as const) {
+    for (const [problem, name] of [[null, 'web-7'], [null, ''], ['key-changed', 'web-7'], ['no-answer', 'web-7']] as const) {
       const time = new FakeTime()
-      // Its memory is nearly full, so there are alerts about it, which are logged.
+      // Their memory is nearly full, so there are alerts about them.
       const ssh = fakeSsh({ free: 0.01, now: time.now })
-      const { ask, settle, mounted } = await worker(ssh, { storage, time })
+      for (const alias of ['secretalias', 'hiddenalias']) ssh.names.set(alias, name)
+      const { ask, settle, mounted, host } = await worker(ssh, { storage, time })
       await ask('fleet.snapshot')
       await settle(20_000)
       if (problem) for (const alias of ['secretalias', 'hiddenalias']) ssh.ends.set(alias, problem)
       await ask('fleet.testSsh', { id: null, alias: 'hiddenalias' })
-      await settle(120_000)
+      // Until there have been as many alerts as there can be in an hour, which is also written.
+      await settle(90 * 60_000, 5_000)
       const written = mounted.logs.join('\n')
-      assert.ok(written.length > 500, 'something was logged')
-      if (!problem) assert.match(written, /critical alert about ssh-1 sent/)
-      else assert.match(written, new RegExp(`SSH env-a: ${problem}`))
-      assert.ok(!/secretalias|hiddenalias/.test(written))
+      // Orca hands the alerts on to the phones that are paired with it.
+      const shown = host.callsOf('notifications.show') as { title: string; body: string }[]
+      if (problem) assert.match(written, new RegExp(`SSH env-a: ${problem}`))
+      else {
+        assert.match(written, /critical alert about ssh-1 sent/)
+        assert.match(written, /memory alert for ssh-1 held back/)
+        assert.ok(shown.some(({ title }) => title.startsWith(name || 'ssh-1')), shown.map(({ title }) => title).join('\n'))
+      }
+      assert.ok(shown.length > 1)
+      assert.ok(!/secretalias|hiddenalias/.test(written + JSON.stringify(shown)), written.split('\n').find((line) => /secretalias|hiddenalias/.test(line)) ?? JSON.stringify(shown))
       // What the panel is given for a paired host has no alias either: only the answer to `fleet.ssh`.
-      const shown = await ask<FleetSnapshot>('fleet.snapshot')
-      assert.ok(!/secretalias|hiddenalias/.test(JSON.stringify([shown.machines.filter(({ id }) => id !== 'ssh-1'), shown.cli])))
+      const snapshot = await ask<FleetSnapshot>('fleet.snapshot')
+      assert.ok(!/secretalias|hiddenalias/.test(JSON.stringify([snapshot.machines.filter(({ id }) => id !== 'ssh-1'), snapshot.cli])))
       assert.match(JSON.stringify(await ask('fleet.ssh')), /secretalias/)
       await mounted.deactivate()
     }
+  })
+
+  test('does not say which hosts are not in Orca before Orca has said which it has', async () => {
+    // One that was added without Orca, and one that turned out to be its `Build Box`.
+    const storage = { sshHosts: { rev: 1, hosts: { 'ssh-1': { alias: 'db', only: true }, 'env-a': { alias: 'build', only: true } } } }
+    const { ask, settle, cli, mounted } = await worker(fakeSsh(), { storage, hold: true })
+    const said = async () => {
+      const shown = await ask<FleetSnapshot>('fleet.snapshot')
+      return { listed: shown.cli.listed ?? false, only: shown.machines.filter(({ ssh }) => ssh?.only).map(({ id }) => id), there: shown.machines.length }
+    }
+    assert.deepEqual(await said(), { listed: false, only: [], there: 3 })
+    cli.hold = false
+    cli.release()
+    await settle()
+    assert.deepEqual(await said(), { listed: true, only: ['ssh-1'], there: 3 })
+    await mounted.deactivate()
   })
 })

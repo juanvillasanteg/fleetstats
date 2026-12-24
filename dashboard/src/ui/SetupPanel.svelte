@@ -16,7 +16,8 @@
   const machine = $derived(panel.machines.find(({ id }) => id === setup.id) ?? null)
   const name = $derived(machine && label(machine))
   /** Orca does not have it any more: all there is to do is to remove it. */
-  const gone = $derived(setup.id !== null && !machine)
+  const gone = $derived(setup.id !== null && !machine && panel.listed)
+  const title = $derived(name !== null ? say('ssh.title', { host: name }) : setup.id === null ? say('ssh.title.new') : (setup.chosen ?? say('menu.ssh')))
   const aliases = $derived(setup.known?.aliases ?? [])
   const first = $derived(likeliest(machine, aliases))
   const names = $derived(offered(aliases, setup.alias, first))
@@ -53,7 +54,7 @@
 
 <header class="head">
   <div class="names">
-    <h1 class={[gone && 'cut']}>{gone ? setup.chosen : name === null ? say('ssh.title.new') : say('ssh.title', { host: name })}</h1>
+    <h1 class={[name === null && 'cut']}>{title}</h1>
     <p class="muted cut">{gone ? say('ssh.how.gone') : setup.tried ? say('ssh.with', { alias: setup.alias }) : say('ssh.about')}</p>
   </div>
   {#if setup.tried}<button type="button" class="act change" aria-label={say('ssh.name.changeIt')} onclick={change}>{say('ssh.name.change')}</button>{/if}
@@ -83,7 +84,7 @@
         <button type="button" class="act" aria-disabled={setup.keeping === 'busy'} onclick={remove}>{say(gone || machine?.ssh?.only ? 'ssh.remove.only' : 'ssh.remove')}</button>
       </section>
     {/if}
-    {#if !gone}<section class="card">
+    {#if setup.id === null || machine}<section class="card">
       <h2><label for="ssh-name">{say(setup.chosen === null ? 'ssh.name' : 'ssh.name.other')}</label></h2>
       <p class="about">{say(panel.windows ? 'ssh.name.about.windows' : 'ssh.name.about')}</p>
       <input id="ssh-name" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="128" placeholder={say('ssh.name.field')} bind:this={field} value={setup.written} oninput={(event) => setup.write(event.currentTarget.value)} onkeydown={(event) => event.key === 'Enter' && test()} />

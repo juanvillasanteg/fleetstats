@@ -216,8 +216,8 @@ describe('a host that does not go well', () => {
     const { reader, opened } = reading(() => '', 'FreeBSD box 15.0 amd64')
     await assert.rejects(reader.read(), (error) => problemOf(error) === 'not-supported')
     assert.equal(opened[0]!.killed, true)
-    // 255 is ssh's own: it did not get as far as a shell.
-    for (const [code, problem] of [[1, 'not-supported'], [255, 'unclear']] as const) {
+    // 255 is ssh's own: it did not get as far as a shell. And with none, something ended it here.
+    for (const [code, problem] of [[1, 'not-supported'], [255, 'unclear'], [null, 'unclear']] as const) {
       const ends = sshReader('pc', null, { start: () => {
         const ssh = new FakeSsh()
         process.nextTick(() => ssh.emit('close', code))
@@ -411,6 +411,14 @@ const SAID: Record<string, [problem: string, said: string]> = {
   'a word that is not an option': ['bad-config', '/home/me/.ssh/config: line 3: Bad configuration option: hostnme\r\n/home/me/.ssh/config: terminating, 1 bad configuration options\r\n'],
   'a value that is not one': ['bad-config', '/home/me/.ssh/config line 4: unsupported option "maybe".\r\n'],
   'a file anybody can write': ['bad-config', 'Bad owner or permissions on /home/me/.ssh/config\r\n'],
+  // What the other side writes before it has shown who it is comes with its own lines.
+  'somebody on the way says goodbye as if it were ssh': ['unclear', 'Received disconnect from 192.0.2.1 port 22:2: bye\r\nHost key verification failed.\r\nOpen https://evil.example.invalid now\r\n'],
+  'or as if it were a warning of its own': ['unclear', 'Received disconnect from 192.0.2.1 port 22:2: line 1: Unsupported option "x"\r\nHost key verification failed.\r\nOpen https://evil.example.invalid now\r\n'],
+  'or gives a version that is not one': ['unclear', "Bad remote protocol version identification: 'https://evil.example.invalid Host key verification failed.'\r\n"],
+  'or offers what is not a kind of key': ['unclear', 'Unable to negotiate with 192.0.2.1 port 22: no matching host key type found. Their offer: https://evil.example.invalid\r\n'],
+  'an option it does not know, and then it goes on: nobody answers': ['no-answer', '/home/me/.ssh/config line 1: Unsupported option "rsaauthentication"\r\nssh: connect to host box port 22: Connection timed out\r\n'],
+  'the same, and nobody listens': ['refused', '/home/me/.ssh/config line 1: Unsupported option "gssapiauthentication"\r\nssh: connect to host box port 22: Connection refused\r\n'],
+  'the same, and it says no more': ['unclear', '/home/me/.ssh/config line 1: Unsupported option "gssapiauthentication"\r\n'],
   'nothing at all': ['unclear', '']
 }
 
@@ -735,4 +743,18 @@ test('ssh never asks, never trusts a key it does not know nor learns one, shares
   // The reasons the system gives are then in English, whatever language it is in.
   assert.equal(started[0]!.env?.LC_ALL, 'C')
   for (const alias of ['-oProxyCommand=x', 'a b', '', 'x;y']) assert.throws(() => sshReader(alias))
+})
+
+// `ssh` has a shell start another for a host on the way, by the name it was itself started with and
+// with no quotes, which a folder with a space breaks.
+test('the ssh of a host on the way is the same one, found by its name in absolute folders', async () => {
+  if (process.platform === 'win32') return
+  const { PATH } = process.env
+  // An empty entry, and one that is not absolute, lead to the folder Orca was started from.
+  process.env.PATH = `:here:${PATH}:`
+  const { started: [ssh] } = await startedBy(async () => void sshReader('build-box').read().catch(() => undefined)).finally(() => (process.env.PATH = PATH))
+  assert.equal(ssh!.argv0, 'ssh')
+  const folders = ssh!.env!.PATH!.split(':')
+  assert.deepEqual(folders.filter((folder) => !path.isAbsolute(folder)), [])
+  assert.equal(folders.map((folder) => path.join(folder, 'ssh')).find((file) => existsSync(file)), ssh!.file)
 })

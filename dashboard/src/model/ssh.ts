@@ -24,14 +24,13 @@ export type HostRow = { id: string; name: string; how: string; red: boolean; can
 
 function howOf(machine: MachineView): string {
   if (machine.ssh?.problem) return say(`ssh.${machine.ssh.problem}`)
-  if (machine.ssh?.retryAt) return say('ssh.how.turn')
   if (machine.ssh) return say(machine.online ? 'ssh.how.ssh' : 'ssh.how.connecting')
   if (!machine.online) return say(machine.status === 'connecting' ? 'state.connecting' : 'state.offline')
   return say(machine.tier === 'basic' ? 'ssh.how.basic' : 'ssh.how.plugin')
 }
 
 /** Every host, and last those that were chosen and Orca does not have any more: one that is paired
- *  again is another for it. `chosen` is only given when it is known that none is missing. */
+ *  again is another for it. `chosen` is only given once Orca has said which it has. */
 export function rowsOf(machines: readonly MachineView[], chosen: SshSetup['chosen'] = []): HostRow[] {
   const there = machines.filter(({ kind }) => kind === 'remote').map((machine) => ({ id: machine.id, name: label(machine), how: howOf(machine), red: machine.ssh?.problem === 'key-changed', can: canSsh(machine) }))
   const gone = chosen.filter(({ id }) => !machines.some((machine) => machine.id === id)).map(({ id, alias }) => ({ id, name: alias, how: say('ssh.how.gone'), red: false, can: true }))
@@ -94,10 +93,9 @@ export const onWindows = (machines: readonly MachineView[]): boolean => machines
 /** Why a host cannot be read over SSH. `alias` is null where it is not known; `windows`, whether it is
  *  this computer that has it. */
 export function problemSaid(problem: SshProblem, alias: string | null, windows: boolean): Said {
-  const text = [say(`ssh.${problem}.why`)]
-  if (problem === 'key-unknown' || problem === 'key-changed') text.push(say(`ssh.${problem}.more`))
-  // The agent of Windows is the same for everything that runs on it.
-  if (problem === 'denied' && !windows) text.push(say('ssh.denied.more'))
+  // The agent of Windows is a service, the same for everything that runs on it.
+  const text = [say(problem === 'denied' && windows ? 'ssh.denied.why.windows' : `ssh.${problem}.why`)]
+  if (problem === 'key-unknown' || problem === 'key-changed' || (problem === 'denied' && !windows)) text.push(say(`ssh.${problem}.more`))
   const terminal = IN_A_TERMINAL.has(problem)
   if (terminal && windows) text.push(say('ssh.powershell'))
   return { ...PLAIN, title: say(`ssh.${problem}`), text, command: terminal && alias !== null ? `ssh ${alias}` : null, tone: problem === 'key-changed' ? 'red' : 'plain' }
@@ -121,10 +119,10 @@ export function testSaid(test: SshTest, alias: string, host: string | null, wind
 /** What is wrong with how a host is read over SSH now, and when it will be tried again; null when it
  *  is well. A host's page does not know its `alias`. */
 export function troubleOf({ ssh }: MachineView, { now, windows, alias = null }: { now: number; windows: boolean; alias?: string | null }): Said | null {
-  if (!ssh || (!ssh.problem && ssh.retryAt === null)) return null
+  if (!ssh?.problem) return null
   const wait = ssh.retryAt === null ? null : ssh.retryAt - now
   const next = wait === null ? null : wait < 1_000 ? say('ssh.next.now') : say('ssh.next', { time: lasting(wait) })
-  return { ...(ssh.problem ? problemSaid(ssh.problem, alias, windows) : { ...PLAIN, title: say('ssh.turn'), text: [say('ssh.turn.why')] }), next }
+  return { ...problemSaid(ssh.problem, alias, windows), next }
 }
 
 /** What the person should know of a host that is read well: that it may be one that Orca has, or that

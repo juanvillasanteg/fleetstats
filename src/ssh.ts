@@ -51,24 +51,34 @@ const SAID: readonly (readonly [SshProblem, RegExp])[] = [
   ['key-unknown', /Host key verification failed|host key is known for/i],
   ['denied', /Permission denied \(|Too many authentication failures|No supported authentication methods/i],
   ['no-alias', /Could not resolve hostname/i],
-  ['bad-config', /Bad configuration option|Bad owner or permissions on|bad configuration options|\bline \d{1,9}: /i],
   // An address to open in a browser: from a program of the person's configuration, to log in. (That of
   // OpenSSH itself is only for reading more.)
   ['waiting', /https:\/\/(?!(?:www\.)?openssh\.com)/i],
   // The host on the way is there and does not reach it, or whatever is on the way says nothing.
   ['no-answer', /\bopen failed: |timed out during banner exchange/i],
   ['refused', /connect to (?:host|address) .{1,300} port \d{1,5}: Connection refused/i],
-  ['no-answer', /connect to (?:host|address) .{1,300} port \d{1,5}: /i]
+  ['no-answer', /connect to (?:host|address) .{1,300} port \d{1,5}: /i],
+  // After the others: with some of these `ssh` goes on, and then says why it could not connect.
+  ['bad-config', /Bad configuration option|Bad owner or permissions on|bad configuration options|\bline \d{1,9}: /i]
 ]
 
-/** What was wrong, from what `ssh` wrote before it gave up. A host can write there too, but only
- *  once its key has been checked, and all it can choose is which of our own words are shown. */
+/** An option that `ssh` knows of and was built without. It only says so, and goes on. */
+const WARNING = /^.*\bline \d{1,9}: Unsupported option .*\n?/gm
+/** After these comes what the other side wrote, as it wrote it, with its own line breaks; and before
+ *  its key has been checked, which is when anybody on the way can be the other side. */
+const THEIRS = /Received disconnect from|Unable to negotiate with|Bad remote protocol version/
+
+/** What was wrong, from what `ssh` wrote before it gave up. What the other side wrote tells nothing but
+ *  that it lets nobody in: it could have the person open an address, or accept a key. */
 export function problemIn(said: string): SshProblem {
-  const problem = SAID.find(([, words]) => words.test(said))?.[0]
+  const [first = '', theirs] = said.split(THEIRS)
+  const own = first.replace(WARNING, '')
+  const problem = SAID.find(([, words]) => words.test(own))?.[0]
   // What was lost was a host on the way: this one was never spoken to.
-  const onTheWay = /UNKNOWN port \d/.test(said)
+  const onTheWay = /UNKNOWN port \d/.test(own)
   if (problem && !(problem === 'refused' && onTheWay)) return problem
-  return problem || (onTheWay && said.split('\n').every((line) => HANGS_UP.test(line))) ? 'no-answer' : 'unclear'
+  if (theirs !== undefined) return /Too many authentication failures/.test(said) ? 'denied' : 'unclear'
+  return problem || (onTheWay && own.split('\n').every((line) => HANGS_UP.test(line))) ? 'no-answer' : 'unclear'
 }
 
 /** A line that only says that the connection ended. */
@@ -83,9 +93,13 @@ export type StartSsh = (args: readonly string[]) => SshProcess
 export function findSsh(env: NodeJS.ProcessEnv = process.env, platform: string = process.platform, runnable = isRunnable): string | null {
   const windows = platform === 'win32'
   const { join } = windows ? path.win32 : path.posix
-  const own = windows ? join(systemRoot(env), 'System32', 'OpenSSH') : '/usr/bin'
-  const folders = [...pathFolders(windows ? readEnv(env, 'PATH') : env.PATH, platform), own]
-  return folders.map((folder) => join(folder, windows ? 'ssh.exe' : 'ssh')).find((file) => runnable(file, platform)) ?? null
+  return sshFolders(env, platform).map((folder) => join(folder, windows ? 'ssh.exe' : 'ssh')).find((file) => runnable(file, platform)) ?? null
+}
+
+/** The folders it is looked for in: never the one Orca was started from. */
+function sshFolders(env: NodeJS.ProcessEnv, platform: string = process.platform): string[] {
+  const windows = platform === 'win32'
+  return [...pathFolders(windows ? readEnv(env, 'PATH') : env.PATH, platform), windows ? path.win32.join(systemRoot(env), 'System32', 'OpenSSH') : '/usr/bin']
 }
 
 const startSsh: StartSsh = (args) => {
@@ -101,7 +115,11 @@ const startSsh: StartSsh = (args) => {
   env.LC_ALL = 'C'
   const file = findSsh(env)
   if (!file) throw new SshFailure('no-ssh', 'there is no ssh')
-  const child = spawn(file, args, { env, windowsHide: true, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] })
+  // For a host on the way `ssh` has a shell start what it was itself started as, with no quotes, so a
+  // folder with a space would break it: it is told only its name, and the shell looks in the same folders.
+  const unix = process.platform !== 'win32'
+  if (unix) env.PATH = sshFolders(env).join(':')
+  const child = spawn(file, args, { argv0: unix ? 'ssh' : undefined, env, windowsHide: true, detached: unix, stdio: ['pipe', 'pipe', 'pipe'] })
   // That other one would wait for as long as its host says nothing, so they end together. One that has
   // ended by itself has ended the other, and its number may already be somebody else's.
   const alone = { pid: child.pid, kill: child.kill.bind(child) }
@@ -259,6 +277,8 @@ export class SshConnection {
   private whyEnded(code: number | null): SshFailure {
     const greeting = this.questions[0]?.text === HELLO
     if (code === 255) return new SshFailure(greeting ? problemIn(this.errors) : 'no-answer', 'ssh ended (255)')
+    // With no code, something ended it here, and the host has said nothing.
+    if (greeting && code === null) return new SshFailure('unclear', 'ssh was ended by a signal')
     if (greeting) return new SshFailure('not-supported', `the host could not run /bin/sh (${code}): only Linux and Macs can be read over SSH`)
     return new SshFailure('broken', `ssh ended (${code})`)
   }

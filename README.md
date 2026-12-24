@@ -68,7 +68,7 @@ This panel has been used on real computers with **Windows and WSL 2 only**, thre
 
 The code that reads a computer also runs on GitHub's virtual machines, and has worked on all of them: Linux, Windows and Macs with Intel processors with every change, and Macs with Apple ones before a version is published, unless its notes say otherwise. Those machines have no battery, and hardly any has a GPU or a sensor to read.
 
-Over SSH, a real host has been read only with WSL 2, from Windows and from Linux. GitHub's Linux and Mac machines read themselves over SSH, with the same figures as without it, and so does a container with BusyBox. There they are also made to fail to connect in most of the ways the panel tells apart. A log in in a browser, a security key and a gateway that blocks have only been tried with invented ones. No Mac has been read over a network yet, nor one with a battery.
+Over SSH, a real host has been read only with WSL 2, from Windows and from Linux. GitHub's Linux and Mac machines read themselves over SSH, with the same figures as without it, and so does a container with BusyBox. There they are also made to fail to connect in most of the ways the panel tells apart. A log in in a browser and a security key have only been tried with invented ones. No Mac has been read over a network yet, nor one with a battery.
 
 Most of the code that reads each system comes from Fleet Monitor, whose author measured it on Macs with an M1 Max and an M2 Max and on a Windows 11 desktop. If something looks wrong on your computer, please [open an issue](https://github.com/juanvillasanteg/fleetstats/issues).
 
@@ -85,7 +85,7 @@ A host that you add without Orca and pair afterwards is there twice, until you s
 
 **It connects only to the hosts you have chosen**, and to test one, only when you press the button. Pairing a host with Orca is not enough, and its name there is never taken for an SSH one. It never accepts a key for you, nor a new one in place of the one that was known.
 
-When it cannot connect it says why and what to do, and tries again less and less often: from 10 seconds to 5 minutes when the host does not answer, and from 5 minutes to an hour when somebody has to do something, such as when it does not let you in. No more than about three hosts can refuse this computer in ten minutes, so that a gateway they share does not block it; the others wait for their turn. You can try again at any moment from the host's page.
+When it cannot connect it says why and what to do, and tries again less and less often: from 10 seconds to 5 minutes when the host does not answer, and from 5 minutes to an hour when somebody has to do something, such as when it does not let you in. You can try again at any moment from the host's page.
 
 On Windows, what you do in a terminal has to be done in PowerShell: WSL has another `ssh`, with keys and a configuration of its own.
 
@@ -105,7 +105,7 @@ FleetStats keeps one connection open while it reads the host, and sends it a scr
 
 - **What is read**: the figures above, the computer's name, its system, processor and uptime, and the name, process id, owner, start time and use of its processes. Never their arguments or their environment. Where a program's name comes from its path, only the name is kept.
 - **What leaves the computer**: FleetStats makes no network requests of its own and sends nothing to its author or to anyone else. So that a paired computer can show this one, it writes a reading to its own log in Orca every 5 seconds, and its busiest processes every 30. Any Orca paired with this computer can read that log, and so can anyone who can run Orca's command line on it. Turn off **Publish this computer's readings** in the plugin's settings to stop it.
-- **Over SSH**, only for the hosts you choose, the host answers through your own connection. To offer you the names there are, FleetStats reads your `~/.ssh/config` and the files it includes when you open that part of the panel, and takes nothing but those names. The ones you choose stay on this computer: they are never written to the log. The folders its programs are in stay on it: only their names are sent.
+- **Over SSH**, only for the hosts you choose, the host answers through your own connection. To offer you the names there are, FleetStats reads your `~/.ssh/config` and the files it includes when you open that part of the panel, and takes nothing but those names. The ones you choose stay on this computer: they are never written to the log, nor said in an alert. The folders its programs are in stay on it: only their names are sent.
 - **It only looks.** It never changes anything on a host, and never closes a process other than the ones it starts itself.
 - **What it runs**: to read a computer it runs a few programs that are already there, such as PowerShell on Windows or `ps` on a Mac. [src/programs.ts](src/programs.ts) lists every one, on which system, what for and exactly what it is asked. FleetStats refuses to start any other, or to ask a host for it over SSH, and a test fails when the code and the list do not agree. The list also says what that cannot see.
 

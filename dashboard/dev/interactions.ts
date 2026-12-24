@@ -302,6 +302,30 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     await on({ scene: 'three', live: false }, async (page) => assert.equal(await page.getByText('Your other computers can be here too.').count(), 0))
   })
 
+  test('until Orca says which hosts it has, no host is missing and this computer is not alone', async () => {
+    await on({ scene: 'one', live: false }, async (page) => {
+      const others = page.getByText('Your other computers can be here too.')
+      await others.waitFor()
+      await page.evaluate(() => window.fake.startOver())
+      await others.waitFor({ state: 'detached' })
+    })
+    await on({ ...at('linux-amd'), scene: 'ssh', clock: true }, async (page) => {
+      await connect(page)
+      await page.evaluate(() => window.fake.startOver())
+      // How it is connected to can still be taken away, but there is nothing to try a name for.
+      await setup(page).getByRole('heading', { name: 'render', exact: true }).waitFor()
+      await setup(page).getByRole('button', { name: 'Stop reading it over SSH' }).waitFor()
+      assert.deepEqual([await setup(page).getByRole('textbox').count(), await setup(page).getByText(/any more/).count()], [0, 0])
+      await setup(page).getByRole('button', { name: 'Close' }).click()
+      await page.getByRole('button', { name: 'Options' }).click()
+      await page.getByRole('menuitem', { name: 'Settings' }).click()
+      const settings = page.locator('[data-layer="settings"]')
+      await settings.getByRole('button', { name: /gitea.*Read over SSH/ }).waitFor()
+      await later(page)
+      assert.equal(await settings.getByText('Not in Orca any more').count(), 0)
+    })
+  })
+
   test('a host whose SSH fails says why, what to do and when it is tried again, or now', () =>
     on({ ...at('server'), scene: 'ssh' }, async (page) => {
       const layer = page.locator('[data-layer="page"]')

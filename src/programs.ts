@@ -66,8 +66,9 @@ export const PROGRAMS: readonly Program[] = [
     // What would give them something is the folder Orca was started from: it can be a repository, with an
     // `ssh` of whoever wrote it. On Windows a program with no path is looked for there before the PATH,
     // and an entry of the PATH that is empty or not absolute leads there on any system. So `ssh` is found
-    // here, only in absolute folders, and started by its full path. On Linux and a Mac, that of a host on
-    // the way (ProxyJump) is then the same one.
+    // here, only in absolute folders, and started by its full path. On Linux and a Mac, a host on the way
+    // (ProxyJump) is another `ssh`, which a shell finds by its name: it is given the same folders and no
+    // other, so it is the same one.
     files: ['<PATH>/ssh'],
     asks: [
       [
