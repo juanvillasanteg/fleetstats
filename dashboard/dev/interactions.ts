@@ -464,6 +464,79 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.equal((await saved(page)).scale, 'core')
     }))
 
+  for (const scale of [1, 1.25, 1.5]) for (const theme of ['dark', 'light'] as const) {
+    test(`nothing shows between the parts of the memory, at ${scale * 100}% in the ${theme} theme`, async () => {
+      // Hardly anything and nearly everything taken, both with several tiny parts.
+      for (const [host, palettes] of [['wsl', ['cool', 'grey']], ['linux-amd', ['heat']]] as const) {
+        await on({ live: false, theme, scale, prefs: { [PREFS]: { page: host, panel: { host, part: 'memory' }, colors: palettes[0] } } }, async (page) => {
+          const shares = sheet(page).locator('.shares').first()
+          const parts = shares.locator('.parts')
+          await shares.locator('li').nth(6).waitFor()
+          // The line of the limit is over the bar.
+          await page.addStyleTag({ content: '.shares .bar s { visibility: hidden; }' })
+          for (const width of [406, 300, 540]) {
+            await page.setViewportSize({ width, height: 1060 })
+            const widths = await parts.locator('i').evaluateAll((all) => all.map((part) => part.clientWidth))
+            assert.ok(widths.every((part) => part >= 2), `each can be seen: ${widths}`)
+            const { x, y, width: wide, height } = (await parts.boundingBox())!
+            // If something behind them shows, its colour is seen: only at the ends, which are round.
+            const over = async (colour: string): Promise<Buffer> => {
+              await parts.evaluate((parts, colour) => void (parts.style.background = colour), colour)
+              return page.screenshot({ clip: { x: x + 6, y: y + 1, width: wide - 12, height: height - 2 } })
+            }
+            for (const colors of palettes) {
+              await parts.evaluate((parts, colors) => void (parts.closest<HTMLElement>('[data-colors]')!.dataset.colors = colors), colors)
+              assert.ok((await over('#fff')).equals(await over('#000')), `${host}, ${colors}, ${width}`)
+            }
+          }
+        })
+      }
+    })
+  }
+
+  for (const theme of ['dark', 'light'] as const) {
+    test(`two parts of the memory that touch differ in how light they are, in the ${theme} theme`, () =>
+      on({ ...at('wsl', 'memory'), theme }, async (page) => {
+        const shares = sheet(page).locator('.shares').first()
+        await shares.locator('li').nth(7).waitFor()
+        for (const [colors, heat] of [['grey', ''], ['cool', ''], ...[0, 1, 2, 3, 4].map((heat) => ['heat', `h${heat}`])] as [string, string][]) {
+          // L* of CIELAB, which is the same for whoever does not tell colours apart.
+          const light = await shares.evaluate((shares, [colors, heat]) => {
+            shares.closest<HTMLElement>('[data-colors]')!.dataset.colors = colors
+            shares.setAttribute('class', `${shares.getAttribute('class')!.replace(/\bh\d\b/, '')} ${heat}`)
+            const paper = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true })!
+            return [...shares.querySelectorAll('li i')].map((swatch) => {
+              paper.fillStyle = getComputedStyle(swatch).backgroundColor
+              paper.fillRect(0, 0, 1, 1)
+              const [r, g, b] = [...paper.getImageData(0, 0, 1, 1).data].map((value) => (value <= 10 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4))
+              return 116 * Math.cbrt(0.2126 * r! + 0.7152 * g! + 0.0722 * b!) - 16
+            })
+          }, [colors, heat] as const)
+          const [free, rest] = [light.pop()!, light.pop()!]
+          assert.equal(light.length, 6)
+          // The last program can be any of them, and there may be nothing between it and what is free.
+          const apart = [rest - free, ...light.flatMap((part, i) => [part - (light[i + 1] ?? rest), part - rest, part - free])].map(Math.abs)
+          assert.ok(Math.min(...apart) >= 6, `${colors} ${heat}: ${light.map(Math.round)}, then ${Math.round(rest)} and ${Math.round(free)}`)
+        }
+      }))
+  }
+
+  test('what the bar of the memory says when pointed at is what its list says', () =>
+    on(at('linux-amd'), async (page) => {
+      const memory = card(page, 'memory')
+      await memory.locator('.shares li').nth(5).waitFor()
+      const total = SCENES.three(Date.now()).find(({ id }) => id === 'linux-amd')!.memory!.total / 2 ** 30
+      for (const i of [0, 4, 5]) {
+        const [name, size] = [await memory.locator('li span').nth(i).innerText(), await memory.locator('li b').nth(i).innerText()]
+        await memory.locator('.parts i').nth(i).hover()
+        await memory.locator('li.now', { hasText: name }).waitFor()
+        await drawn(page)
+        const text = await memory.innerText()
+        const said = Number(/(\d+)\s*%/.exec(text)![1])
+        assert.ok(Math.abs(said - ((parseFloat(size) / (size.includes('MB') ? 1024 : 1)) / total) * 100) <= 1, `${name}: ${size}, ${said}%`)
+      }
+    }))
+
   test('a page is not touched while a panel covers it, and is up to date when it is back', () =>
     on({ ...at('linux-amd'), calm: false, clock: true }, async (page) => {
       await card(page, 'disk').click()

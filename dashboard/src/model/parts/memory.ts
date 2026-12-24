@@ -52,33 +52,40 @@ function sayPressure({ pressurePercent, mac }: Memory): string | null {
   return say('say.pressure', { value: percent(pressurePercent), level: say(`say.pressure.${mac?.pressure ?? 'normal'}`) })
 }
 
-/** The memory in use by who has it. With no processes to name, what is used and what is not. */
-function sharesOf({ processes }: Host, memory: Memory, count: number): Share[] {
+/** The memory in use by who has it, and whether somebody is left out. Processes can come to more than is
+ *  in use: Linux counts what they share in each of them and a Mac what is compressed at its full size,
+ *  and the list is a little older than the total. So the heaviest are named while they fit, each with
+ *  its figure of the list, and what is left of the memory in use is everything else. */
+function sharesOf({ processes }: Host, memory: Memory, count: number): { shares: Share[]; cut: boolean } {
   const top = heaviest(processes, 'memory', count).filter(({ memory: size }) => size > 0)
-  const named = top.reduce((sum, { memory: size }) => sum + size, 0)
-  const free: Share = { name: say('share.free'), value: memory.available, text: memorySize(memory.available), kind: 'free' }
-  if (!top.length) return [{ name: say('share.used'), value: memory.used, text: memorySize(memory.used), kind: 'part' }, free]
-  // Shared memory is counted in every process that has it, so together they can pass what is used:
-  // then they take what is used between them.
-  const fits = Math.min(1, memory.used / named)
-  const rest = Math.max(0, memory.used - named)
-  return [
-    ...top.map(({ name, memory: size }): Share => ({ name, value: size * fits, text: memorySize(size), kind: 'part' })),
-    ...(rest > 0 ? [{ name: say('share.rest'), value: rest, text: memorySize(rest), kind: 'rest' } as const] : []),
-    free
-  ]
+  const free = part(say('share.free'), memory.available, 'free')
+  const named: Share[] = []
+  let rest = memory.used
+  for (const { name, memory: size } of top) {
+    // Nor any after it: naming a lighter one would say that it has more than this one.
+    if (size > rest) break
+    named.push(part(name, size))
+    rest -= size
+  }
+  const cut = named.length < top.length
+  if (!named.length) return { shares: [part(say('share.used'), memory.used), free], cut }
+  return { shares: [...named, ...(rest > 0 ? [part(say('share.rest'), rest, 'rest')] : []), free], cut }
 }
 
 function sharesBlock(host: Host, memory: Memory, count: number, title: string | null): Block {
   const limit = limitOf(host.machine, 'memory', host.fleet.thresholds)
-  return { kind: 'shares', title, note: title ? say('block.now') : '', shares: sharesOf(host, memory, count), total: memory.total, limit, full: memory.percent, about: title && host.processes.why }
+  const { shares, cut } = sharesOf(host, memory, count)
+  return { kind: 'shares', title, note: title ? say('block.now') : '', shares, total: memory.total, limit, full: memory.percent, about: title && (host.processes.why ?? (cut ? say('about.shares') : null)) }
 }
 
 const part = (name: string, value: number, kind: Share['kind'] = 'part'): Share => ({ name, value, text: memorySize(value), kind })
 
-/** What a Mac's memory is made of, as Activity Monitor counts it. */
+/** What a Mac's memory is made of, as Activity Monitor counts it: what an app says can be thrown away is
+ *  both in its memory and in the cached files. Here it is only the app's, or there would be more than
+ *  there is. */
 function macShares(mac: MacMemory): Share[] {
-  const { app, wired, compressed, cached, total } = mac
+  const { app, wired, compressed, total } = mac
+  const cached = Math.min(mac.cached, Math.max(0, total - app - wired - compressed))
   return [part(say('share.app'), app), part(say('share.wired'), wired), part(say('share.compressed'), compressed), part(say('share.cached'), cached, 'rest'), part(say('share.free'), Math.max(0, total - app - wired - compressed - cached), 'free')]
 }
 
