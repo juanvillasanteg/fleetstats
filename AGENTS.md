@@ -12,7 +12,7 @@ Everyone who uses Orca, with nothing to set up: any mix of Windows, Mac and Linu
 ## How it is built
 
 - **The worker**, `src/`, is TypeScript that Orca runs as it is. The comment at the top of each reader (`win-*`, `linux-*`, `mac-*`) says what it reads, how often and what it costs.
-- **A host over SSH** is read by those same readers, on this side. `src/ssh.ts` keeps the connection, `src/ssh-scripts.ts` is what the host runs, plain `sh` that only prints raw text, and `src/ssh-host.ts` gives that text to the readers as if it were their files and programs. A reader that looks at a new file or program needs it in the script too.
+- **A host over SSH** is one the person has chosen: `src/ssh-hosts.ts` keeps which, and how to connect to each. It is read by those same readers, on this side. `src/ssh.ts` keeps the connection, `src/ssh-scripts.ts` is what the host runs, plain `sh` that only prints raw text, and `src/ssh-host.ts` gives that text to the readers as if it were their files and programs. A reader that looks at a new file or program needs it in the script too.
 - **The panel**, `dashboard/src/`, is Svelte 5 in three layers: `data/` is what comes in, `model/` is what it means (pure functions, with tests) and `ui/` draws it and decides nothing. `data/` and `model/` never use `ui/`. Every word is in `text/en.ts`.
 - **Hosts talk through lines in the plugin's log**, and other versions have to understand them: add optional keys, never change what one means. The prefixes are Fleet Monitor's, so that hosts with that plugin are read too. `test/fixtures/beacon-1.*.ts` are its first releases, frozen to check it.
 - **A reading must stay cheap**: it happens every few seconds on every host. Never wake a GPU that is asleep.
@@ -49,7 +49,7 @@ Before calling something done:
 1. `npm run typecheck`, `npm test` and `npm run validate`. They use Orca's command line, so Orca has to be installed.
 2. `npm run test:panel` builds the panel and uses it in a real browser. It needs Chromium: `node node_modules/playwright-core/cli.js install chromium`.
 3. Look at what you changed, in both themes and in a narrow sidebar. `npm run dev:panel` shows it at `/dev/` with invented hosts, under a bar to choose them, the theme and the width; all of it is in the address, which `dashboard/dev/address.ts` explains. `dashboard/dev/shoot.ts` captures every screen.
-4. If you touched a reader, run `node tools/smoke-system.ts` on the system it reads, and on Linux or a Mac `node tools/smoke-ssh.ts` too, which reads the same computer over SSH and compares both. If you cannot, say so. `/dev/?scene=real` shows what it reads in the panel, and starts the worker again when `src/` changes.
+4. If you touched a reader, run `node tools/smoke-system.ts` on the system it reads, and on Linux or a Mac `node tools/smoke-ssh.ts` too, which reads the same computer over SSH, compares both, and makes that connection fail in each way. If you cannot, say so. `/dev/?scene=real` shows what it reads in the panel, and starts the worker again when `src/` changes.
 5. If you touched the panel, `dashboard/dist` is built and goes in the same commit. Orca installs the repository as it is and builds nothing.
 
 ### What the CI checks
@@ -98,6 +98,6 @@ While the first is 0, what would raise it raises the second.
 - Never change anything on a host, or close a process that FleetStats did not start. It only looks.
 - Read only what is shown. Never read a process's arguments or environment, and never keep or publish its path.
 - To run another program, add it to `src/programs.ts` with the reason, and start it with `spawn` or `execFile` from `src/start.ts`. Nothing else may import `node:child_process`, and `test/programs.test.ts` has to reach the code that runs it.
-- No network requests. SSH is only for the hosts a person has chosen, with strict host keys, no prompts and no forwarding. That a host is paired is not a choice, and its name in Orca is not an SSH alias: one may be suggested, but never connected to, not even to test it, until the person has chosen it. Do not loosen those options in `src/ssh.ts`. Nothing a host answers is ever run, there or here, and every answer has a limit to its size.
+- No network requests. SSH is only for the hosts a person has chosen, with strict host keys, no prompts and no forwarding. That a host is paired is not a choice, and its name in Orca is not an SSH alias: one may be suggested, but never connected to, not even to test it, until the person has chosen it. An alias never goes in the log, which paired computers read, nor in a message that could end up there. What `ssh` writes is only told apart in `problemIn` and never shown. Do not loosen those options in `src/ssh.ts`. Nothing a host answers is ever run, there or here, and every answer has a limit to its size.
 - What Orca knows is asked of its command. Never read its database or its other private files.
 - This repository is public. Names of computers, personal paths, addresses, SSH aliases and real readings never go in it. Those in tests, samples and captures are invented.

@@ -34,6 +34,7 @@ import {
 import { clipText, isPluginKey, TEXT_LIMITS } from './bounds.ts'
 import type { CommandResult, CommandRunner } from './cli.ts'
 import { problemOf, type RemoteReader } from './ssh.ts'
+import { isSame } from './ssh-hosts.ts'
 import { MAC_FIGURES_MAX_AGE_MS, memoryElevated, memoryReasons, memorySummary, type HealthSettings, type MemoryRules } from './health.ts'
 import { CoreRing, MAX_CORES_KEPT } from './core-history.ts'
 import { HistoryRing } from './history.ts'
@@ -161,7 +162,28 @@ export type PollerDeps = {
   onMemoryLost?: (event: LostEvent) => void
   /** When this computer's newest process list was taken (worker clock); null before the first. */
   localProcessesAt?: () => number | null
+  /** A host read over SSH that Orca did not have (`added`) is the same computer as one that it has
+   *  (`paired`): it should be read as that one. It can be told more than once. */
+  onSame?: (added: string, paired: string) => void
   log?: (message: string) => void
+}
+
+/** Two computers that say they started within this long of each other did it at once: each says it
+ *  by its own clock. */
+const SAME_START_MS = 2 * 60_000
+
+/** Whether a host over SSH is one that Orca has paired. A paired one with the plugin says as much of
+ *  itself, up to when it started. Of any other Orca only tells its cores and its memory, which many
+ *  computers share, so its name in Orca has to be the one it gives itself too. */
+function isSameHost(added: MachineState, paired: MachineState, startedAt: (state: MachineState) => number | null): boolean {
+  const [one, other] = [added.host, paired.host]
+  const alike = (text: string | null): string => (text ?? '').split('.')[0]!.toLowerCase().replace(/[^a-z0-9]/g, '')
+  if (!one.hostname || !one.cores || !other.cores || !added.memory || !paired.memory) return false
+  if (!isSame({ cores: one.cores, memory: added.memory.total }, { cores: other.cores, memory: paired.memory.total })) return false
+  // Not until it is known that it has no plugin, which could say that its name is another.
+  if (!other.hostname) return paired.beacon.remotePlugin === 'absent' && alike(one.hostname) !== '' && alike(one.hostname) === alike(paired.name)
+  const [from, to] = [startedAt(added), startedAt(paired)]
+  return one.hostname.toLowerCase() === other.hostname.toLowerCase() && one.platform === other.platform && from !== null && to !== null && Math.abs(from - to) <= SAME_START_MS
 }
 
 /** A remote's newest process line, as the poller holds it. */
@@ -415,11 +437,13 @@ export class FleetPoller {
    *  begins again, with the history there was. One that Orca has not paired comes and goes with it. */
   sshChanged(id: string): void {
     const before = this.slots.get(id)
-    const own = this.deps.ssh?.get(id)?.name
-    if (!before && own === undefined) return
-    if (before?.only && own === undefined) this.slots.delete(id)
-    else {
-      const slot = this.newSlot(id, own ?? before!.name, 'remote', before?.runtimeId ?? null, own !== undefined)
+    const name = this.deps.ssh?.get(id)?.name
+    const only = !before || before.only
+    if (only && name === undefined) {
+      if (!before) return
+      this.slots.delete(id)
+    } else {
+      const slot = this.newSlot(id, only ? name! : before!.name, 'remote', before?.runtimeId ?? null, only)
       if (before) Object.assign(slot, { history: before.history, cores: before.cores })
       this.slots.set(id, slot)
     }
@@ -697,17 +721,19 @@ export class FleetPoller {
       this.envError = null
       const list = parseEnvironments(envelope, this.localRuntimeId)
       const keep = new Set([LOCAL_ID, ...list.map((e) => e.id)])
-      for (const id of [...this.slots.keys()]) {
-        if (!keep.has(id) && !this.slots.get(id)!.only) {
-          this.deps.ssh?.get(id)?.close()
-          this.slots.delete(id)
-        }
+      for (const [id, { only }] of [...this.slots]) {
+        if (keep.has(id) || only) continue
+        this.deps.ssh?.get(id)?.close()
+        this.slots.delete(id)
+        // One that was added by itself is still there without Orca.
+        this.sshChanged(id)
       }
       for (const entry of list) {
         const slot = this.slots.get(entry.id)
         if (slot) {
           slot.name = entry.name
           slot.runtimeId = entry.runtimeId
+          slot.only = false
         } else {
           this.slots.set(entry.id, this.newSlot(entry.id, entry.name, 'remote', entry.runtimeId))
         }
@@ -878,6 +904,7 @@ export class FleetPoller {
     // Without a fresh beacon, diagnostics are the only reading, so they make the history point.
     this.remerge(slot, slot.kind === 'remote' && !slot.beaconFresh)
     if (slot.kind === 'remote') this.diagReading(slot)
+    this.findSame()
     this.changed()
   }
 
@@ -1044,6 +1071,7 @@ export class FleetPoller {
     this.takeProcessLine(slot, lines, latest, now)
     this.remerge(slot, assessed.fresh && assessed.advanced)
     if (latest) this.judgeBeacons(slot, records, latest, now)
+    this.findSame()
     this.changed()
   }
 
@@ -1442,6 +1470,19 @@ export class FleetPoller {
     if (!slot) return
     this.remerge(slot, false)
     this.changed()
+  }
+
+  /** Tells of a host over SSH that Orca did not have and now does. */
+  private findSame(): void {
+    const slots = [...this.slots.values()]
+    const startedAt = ({ id, host }: MachineState): number | null => {
+      const slot = this.slots.get(id)
+      return slot?.latest && host.uptimeSec !== null ? slot.latest.t - (slot.offsetMs ?? 0) - host.uptimeSec * 1_000 : null
+    }
+    for (const added of slots.filter((slot) => slot.only && slot.state.online)) {
+      const paired = slots.find((slot) => slot.kind === 'remote' && !slot.only && slot.state.online && isSameHost(added.state, slot.state, startedAt))
+      if (paired) this.deps.onSame?.(added.id, paired.id)
+    }
   }
 
   private changed(): void {

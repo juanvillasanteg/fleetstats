@@ -253,6 +253,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     {
       run: runner.run,
       ssh: ssh?.readers,
+      onSame: (added, paired) => void ssh?.join(added, paired),
       now: deps.now,
       localSample: () => deps.sampler.latest(),
       localName: deps.localName,
@@ -369,7 +370,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     orca.panels.handle('fleet.testSsh', (input) => {
       const { id, alias } = sshAsked(input)
       activePoller.heartbeat()
-      return ssh!.test(id, alias, () => activePoller.sizeOf(id!))
+      return ssh!.test(id, alias, id === null || activePoller.stateOf(id)?.ssh?.only ? null : () => activePoller.sizeOf(id))
     }),
     orca.panels.handle('fleet.saveSsh', async (input) => {
       const { id, alias } = sshAsked(input)

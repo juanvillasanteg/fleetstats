@@ -53,7 +53,7 @@ describe('the development page', () => {
   test('an address with only the hosts and the theme shows them, at the usual width', () =>
     on('?scene=macs&theme=light', async ({ page, panel }) => {
       await panel.locator('.host').nth(2).waitFor()
-      assert.deepEqual(await chosen(page), ['Three Macs', 'Overview', 'None', 'Works'])
+      assert.deepEqual(await chosen(page), ['Three Macs', 'Overview', 'None', 'Nothing', 'Works'])
       assert.deepEqual(await inFrame(page, () => [innerWidth, document.documentElement.className]), [406, 'light'])
     }))
 
@@ -74,7 +74,7 @@ describe('the development page', () => {
       await page.reload()
       await panel.locator('[data-layer="part"] h1', { hasText: 'GPU' }).waitFor()
       assert.deepEqual(query(), all)
-      assert.deepEqual(await chosen(page), ['Laptop, WSL, workstation', 'render-box', 'GPU', 'Works'])
+      assert.deepEqual(await chosen(page), ['Laptop, WSL, workstation', 'render-box', 'GPU', 'Nothing', 'Works'])
 
       // Another host with the same component keeps it open, and other hosts start from the overview.
       await page.getByLabel('Page').selectOption('Windows')
@@ -131,7 +131,7 @@ describe('the development page', () => {
     on('?scene=three', async ({ page, panel, query }) => {
       await panel.locator('[data-id="linux-amd"] .who').click()
       await page.waitForURL((url) => url.searchParams.get('page') === 'linux-amd')
-      assert.deepEqual(await chosen(page), ['Laptop, WSL, workstation', 'render-box', 'None', 'Works'])
+      assert.deepEqual(await chosen(page), ['Laptop, WSL, workstation', 'render-box', 'None', 'Nothing', 'Works'])
       await panel.locator('[data-layer="page"]').getByRole('button', { name: '5 min', exact: true }).click()
       await page.waitForURL((url) => url.searchParams.get('minutes') === '5')
       await page.keyboard.press('Escape')

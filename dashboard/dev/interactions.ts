@@ -49,6 +49,11 @@ const rows = (page: Page): Promise<string[]> => page.locator('tr[data-pid]').eva
 const setup = (page: Page) => page.locator('[data-layer="setup"]')
 /** What the panel has asked the worker to do about SSH, in order. */
 const sshAsked = (page: Page): Promise<{ name: string; input: unknown }[]> => page.evaluate(() => window.fake.requests.filter(({ name }) => /ssh$/i.test(name)))
+/** Picks a name and tries it, as the person does. */
+async function tryName(page: Page, name = 'render'): Promise<void> {
+  await setup(page).getByRole('radio', { name }).click()
+  await setup(page).getByRole('button', { name: 'Test the connection' }).click()
+}
 /** Opens how a host is connected to, from its page, and waits for the names there are. */
 async function connect(page: Page): Promise<void> {
   await page.locator('[data-layer="page"]').getByRole('button', { name: 'Options' }).click()
@@ -186,13 +191,14 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       const names = await setup(page).getByRole('radio').evaluateAll((all) => all.map((one) => (one as HTMLInputElement).value))
       assert.equal(names[0], 'render', 'the one like render-box is the first')
       assert.equal(await setup(page).getByRole('radio', { checked: true }).count(), 0, 'and is not chosen for the person')
-      await setup(page).getByRole('button', { name: 'Test the connection' }).click()
+      await setup(page).getByRole('button', { name: 'Test the connection' }).press('Enter')
       await setup(page).getByRole('radio', { name: 'render' }).click()
       assert.equal(await setup(page).getByRole('textbox').inputValue(), 'render')
       await later(page)
       assert.deepEqual((await sshAsked(page)).map(({ name }) => name), ['fleet.ssh'], 'looking and choosing only ask for the names')
       await setup(page).getByRole('button', { name: 'Test the connection' }).click()
       await setup(page).getByRole('heading', { name: 'It is the same computer' }).waitFor()
+      assert.equal(await setup(page).getByRole('radio').count(), 0, 'the names make room for it')
       assert.deepEqual((await sshAsked(page)).slice(1), [{ name: 'fleet.testSsh', input: { id: 'linux-amd', alias: 'render' } }])
       await setup(page).getByRole('button', { name: 'Read render-box over SSH' }).click()
       await setup(page).waitFor({ state: 'detached' })
@@ -214,13 +220,20 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await setup(page).getByRole('radio').first().waitFor()
       assert.deepEqual(await layers(page), ['setup'], 'what is behind cannot be used')
       await page.keyboard.press('Tab')
-      await page.keyboard.type('gi')
+      await page.keyboard.type('git')
       assert.equal(await setup(page).getByRole('radio').count(), 1, 'what is written leaves only the names that have it')
       await page.keyboard.press('Tab')
       await page.keyboard.press('Space')
       assert.equal(await setup(page).getByRole('radio', { checked: true }).inputValue(), 'gitea')
       await setup(page).getByRole('textbox').press('Enter')
       await setup(page).getByRole('button', { name: 'Read ci-runner-07 over SSH' }).waitFor()
+      const inFront = (): Promise<string | null> => page.evaluate(() => document.activeElement!.getAttribute('role') ?? document.activeElement!.textContent)
+      assert.equal(await inFront(), 'status', 'the focus is on what came, which a screen reader says')
+      await page.keyboard.press('Tab')
+      assert.equal(await inFront(), 'Read ci-runner-07 over SSH', 'and then on what can be done')
+      await setup(page).getByRole('button', { name: 'Change the name' }).press('Enter')
+      await setup(page).getByRole('radio', { checked: true }).waitFor()
+      assert.deepEqual(await setup(page).getByRole('textbox').evaluate((field) => [field === document.activeElement, (field as HTMLInputElement).value]), [true, 'gitea'])
       await page.keyboard.press('Escape')
       await setup(page).waitFor({ state: 'detached' })
       assert.deepEqual(await layers(page), ['settings'])
@@ -231,13 +244,21 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     for (const ssh of TRIES.filter((one) => one !== 'same' && one !== 'waiting')) {
       await on({ ...at('linux-amd'), scene: 'three', ssh }, async (page) => {
         await connect(page)
-        await setup(page).getByRole('radio', { name: 'render' }).click()
-        await setup(page).getByRole('button', { name: 'Test the connection' }).click()
-        await setup(page).getByRole('button', { name: 'Test it again' }).waitFor()
+        await tryName(page)
+        await setup(page).getByRole('status').getByRole('heading').waitFor()
         assert.ok((await setup(page).getByRole('status').innerText()).length > 60, ssh)
+        // In the smallest window Orca has, and in a narrow sidebar, without going down to it.
+        for (const width of [406, 300]) {
+          await page.setViewportSize({ width, height: 300 })
+          await drawn(page)
+          const { y, height } = (await setup(page).locator('.said').boundingBox())!
+          assert.ok(y >= 0 && y + height <= 300, `${ssh}, ${width} wide: from ${y} to ${y + height}`)
+        }
         const sure = setup(page).getByRole('button', { name: 'I am sure it is the same one' })
-        assert.equal(await setup(page).getByRole('status').getByRole('button', { name: /over SSH|I am sure|Add/ }).count(), ssh === 'other' || ssh === 'unsure' ? 1 : 0, ssh)
-        if (ssh !== 'other' && ssh !== 'unsure') return
+        const doubt = ssh === 'other' || ssh === 'unsure'
+        assert.equal(await setup(page).getByRole('status').getByRole('button', { name: /over SSH|I am sure|Add/ }).count(), doubt ? 1 : 0, ssh)
+        assert.equal(await setup(page).getByRole('button', { name: 'Test it again' }).count(), doubt ? 0 : 1, ssh)
+        if (!doubt) return
         await sure.click()
         await setup(page).waitFor({ state: 'detached' })
         assert.deepEqual((await sshAsked(page)).at(-1), { name: 'fleet.saveSsh', input: { id: 'linux-amd', alias: 'render', anyway: true } })
@@ -248,9 +269,9 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   test('another name while one is tried forgets what comes of the first', () =>
     on({ ...at('linux-amd'), scene: 'three', ssh: 'waiting', clock: true }, async (page) => {
       await connect(page)
-      await setup(page).getByRole('radio', { name: 'render' }).click()
-      await setup(page).getByRole('button', { name: 'Test the connection' }).click()
-      await setup(page).getByRole('button', { name: 'Connecting to render…' }).waitFor()
+      await tryName(page)
+      await setup(page).getByRole('heading', { name: 'Connecting to render…' }).waitFor()
+      await setup(page).getByRole('button', { name: 'Change the name' }).click()
       await setup(page).getByRole('textbox').fill('me@192.0.2.7')
       await setup(page).getByRole('button', { name: 'Test the connection' }).waitFor()
       await setup(page).getByRole('textbox').fill('two words')
@@ -263,14 +284,13 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   test('who has only this computer is told that there can be others, and nobody else is', async () => {
     await on({ scene: 'one', live: false }, async (page) => {
       await page.getByText('Your other computers can be here too.').waitFor()
-      await page.getByRole('button', { name: 'Or add one over SSH' }).click()
+      await page.getByRole('button', { name: /^Or add one .* over SSH/ }).click()
       await setup(page).getByRole('heading', { name: 'Add a host over SSH' }).waitFor()
-      await setup(page).getByRole('radio', { name: 'nas' }).click()
-      await setup(page).getByRole('button', { name: 'Test the connection' }).click()
+      await tryName(page, 'nas')
       await setup(page).getByRole('button', { name: 'Add this host' }).click()
-      await page.locator('.host .who', { hasText: 'nas' }).waitFor()
+      await page.getByRole('button', { name: 'Open nas', exact: true }).waitFor()
       assert.equal(await page.getByText('Your other computers can be here too.').count(), 0)
-      await page.locator('.host .who', { hasText: 'nas' }).click()
+      await page.getByRole('button', { name: 'Open nas', exact: true }).click()
       await connect(page)
       await setup(page).getByRole('button', { name: 'Remove this host' }).click()
       await page.getByText('Your other computers can be here too.').waitFor()
@@ -964,14 +984,17 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     test(`nor of connecting to a host, when it is ${ssh}, or of the settings`, () =>
       on({ ...at('linux-amd'), scene: 'three', ssh, aliases: ['render', 'a-name-that-is-much-longer-than-any-panel-has-room-for-in-one-line.example.com'] }, async (page) => {
         await connect(page)
-        await setup(page).getByRole('radio', { name: 'render' }).click()
-        await setup(page).getByRole('button', { name: 'Test the connection' }).click()
-        await setup(page).getByRole('button', { name: 'Test it again' }).waitFor()
-        for (const width of [406, 300, 240]) {
-          await page.setViewportSize({ width, height: 900 })
-          await drawn(page)
-          assert.deepEqual(await spilt(page, 'setup'), [], `at ${width}`)
+        const fits = async (): Promise<void> => {
+          for (const width of [240, 300, 406]) {
+            await page.setViewportSize({ width, height: 900 })
+            await drawn(page)
+            assert.deepEqual(await spilt(page, 'setup'), [], `at ${width}`)
+          }
         }
+        await fits()
+        await tryName(page)
+        await setup(page).getByRole('status').getByRole('heading').waitFor()
+        await fits()
         await page.keyboard.press('Escape')
         await pressSettings(page)
         assert.deepEqual(await spilt(page, 'settings'), [])

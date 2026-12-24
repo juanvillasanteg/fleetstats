@@ -2,7 +2,7 @@
 // kept, that it is the same computer, what goes wrong and when it is tried again; and that nothing is
 // connected to, nor any alias told, beyond that. The hosts and their names are invented.
 import { assert, describe, mockHost, mountWorker, test } from 'orca/testing'
-import type { FleetSnapshot, SshProblem, SshSetup, SshSize, SshTest } from '../src/model.ts'
+import type { FleetSnapshot, LocalSample, SshProblem, SshSetup, SshSize, SshTest } from '../src/model.ts'
 import { encodeBeacon } from '../src/beacon.ts'
 import { startMonitor, type Monitor, type MonitorDeps } from '../src/monitor.ts'
 import { FleetPoller, SSH_RETRY } from '../src/poller.ts'
@@ -14,8 +14,11 @@ import { diagnosticsFor, envelope, errorResult, FakeCli, FakeTime, flush, localS
 const GIB = 2 ** 30
 
 /** A reading of a Linux host. */
-const beacon = ({ t = 1_800_000_000_000, seq, size: { cores, memory }, free = 0.5 }: { t?: number; seq: number; size: SshSize; free?: number }): string =>
-  encodeBeacon(localSample({ t, platform: 'linux', cores, memory: { total: memory, free: memory * free }, cpu: { total: 40, perCore: Array.from({ length: cores }, () => 40) } }), { run: 'abcd12', seq, intervalMs: 5_000 })!
+const beacon = ({ t = 1_800_000_000_000, seq, size: { cores, memory }, free = 0.5, hostname = 'test-host' }: { t?: number; seq: number; size: SshSize; free?: number; hostname?: string }): string =>
+  encodeBeacon(localSample({ t, hostname, platform: 'linux', cores, memory: { total: memory, free: memory * free }, cpu: { total: 40, perCore: Array.from({ length: cores }, () => 40) } }), { run: 'abcd12', seq, intervalMs: 5_000 })!
+/** One of a paired host that runs the plugin, with as much memory. */
+const beaconOf = (sample: Pick<LocalSample, 't' | 'hostname' | 'cores' | 'uptimeSec'>): string =>
+  encodeBeacon(localSample({ ...sample, memory: { total: 32 * GIB, free: 16 * GIB } }), { run: 'feed34', seq: Math.floor(sample.t / 1_000) % 1e6, intervalMs: 5_000 })!
 const SIZE: SshSize = { cores: 8, memory: 32 * GIB }
 
 /** Hosts over SSH that answer with a beacon, or do not: `ends` says why. What was made, read and
@@ -38,7 +41,7 @@ function fakeSsh({ aliases = ['build', 'db'], before = () => null, free = 0.5, n
           const problem = ends.get(alias)
           if (problem) throw new SshFailure(problem, `secret words about ${alias}`)
           seq += 1
-          return [{ line: beacon({ t: now(), seq, size: SIZE, free }) }]
+          return [{ line: beacon({ t: now(), seq, size: SIZE, free, hostname: alias === 'db' ? 'db-host' : undefined }) }]
         },
         close: () => void closed.push(alias)
       }
@@ -188,6 +191,61 @@ describe('an alias is kept only once it has answered', () => {
   })
 })
 
+describe('a host that Orca did not have, and has now', () => {
+  /** The worker reading `box` over SSH, added by hand, with these hosts paired in Orca since. */
+  async function since(paired: { name: string; hostname?: string; cores?: number; bootedMinutesAgo?: number }) {
+    const time = new FakeTime()
+    const ssh = fakeSsh({ now: time.now })
+    let there = false
+    const plugin = envelope({ plugins: [{ pluginKey: 'local.fleetstats', status: 'running', isDev: true }] })
+    const respond = (args: string[]) => {
+      if (args[0] === 'environment') return okResult(envelope({ environments: there ? [{ id: 'env-a', name: paired.name }] : [] }))
+      if (args[0] === 'diagnostics') return okResult(diagnosticsFor({ collectedAt: time.now(), cores: paired.cores ?? 8 }))
+      if (args[1] === 'logs') {
+        const line = beaconOf({ t: time.now(), hostname: paired.hostname!, cores: paired.cores ?? 8, uptimeSec: (paired.bootedMinutesAgo ?? 60) * 60 })
+        return okResult(envelope({ lines: [{ ts: time.now(), level: 'log', line }] }))
+      }
+      return okResult(args.includes('--environment') && paired.hostname ? plugin : envelope({}))
+    }
+    const w = await worker(ssh, { time, storage: { sshHosts: { rev: 1, hosts: { 'ssh-1': { alias: 'box', only: true } } } }, respond })
+    await w.ask('fleet.snapshot')
+    await w.settle(10_000)
+    const names = (): string[] => w.monitor().poller.entries().filter(({ state }) => state.kind === 'remote').map(({ state }) => state.name)
+    assert.deepEqual(names(), ['box'])
+    const pair = async (now: boolean): Promise<void> => {
+      there = now
+      for (let i = 0; i < 12; i += 1) {
+        await w.ask('fleet.heartbeat')
+        await w.settle(10_000)
+      }
+    }
+    await pair(true)
+    return { ...w, ssh, names, pair }
+  }
+
+  test('is there once when it can be known that it is the same: with the plugin, or by its name', async () => {
+    for (const paired of [{ name: 'Anything', hostname: 'TEST-host' }, { name: 'Test Host' }]) {
+      const { names, ask, pair, mounted, monitor } = await since(paired)
+      assert.deepEqual(names(), [paired.name])
+      assert.deepEqual((await ask<SshSetup>('fleet.ssh')).chosen, [{ id: 'env-a', alias: 'box' }], 'and is read as it was')
+      assert.equal(monitor().poller.stateOf('env-a')!.ssh?.only, undefined)
+      // It was added without Orca, and is still there without it.
+      await pair(false)
+      assert.deepEqual(names(), ['box'])
+      await mounted.deactivate()
+    }
+  })
+
+  test('and both are there when it is another, or that cannot be known', async () => {
+    const others = [{ name: 'Build Box' }, { name: 'test-host', cores: 4 }, { name: 'Twin', hostname: 'test-host', cores: 4 }, { name: 'Twin', hostname: 'test-host', bootedMinutesAgo: 600 }, { name: 'test-host', hostname: 'another' }]
+    for (const paired of others) {
+      const { names, mounted } = await since(paired)
+      assert.deepEqual(names().sort(), [paired.name, 'box'].sort(), JSON.stringify(paired))
+      await mounted.deactivate()
+    }
+  })
+})
+
 test('a host that is removed has its connection closed, and the others keep theirs', async () => {
   const ssh = fakeSsh()
   const changed: string[] = []
@@ -301,12 +359,12 @@ describe('one that cannot be read', () => {
 })
 
 /** The whole worker with a paired host, `Build Box`, and what it writes and posts. */
-async function worker(ssh: ReturnType<typeof fakeSsh>, { storage = {}, reachable = true, time = new FakeTime() }: { storage?: Record<string, unknown>; reachable?: boolean; time?: FakeTime } = {}) {
-  const cli = new FakeCli(time, (args) => {
+async function worker(ssh: ReturnType<typeof fakeSsh>, { storage = {}, reachable = true, time = new FakeTime(), respond }: { storage?: Record<string, unknown>; reachable?: boolean; time?: FakeTime; respond?: FakeCli['respond'] } = {}) {
+  const cli = new FakeCli(time, respond ?? ((args) => {
     if (args[0] === 'environment') return okResult(envelope({ environments: [{ id: 'env-a', name: 'Build Box' }] }))
     if (args[0] === 'diagnostics') return args.includes('--environment') && !reachable ? errorResult('unreachable', 'no answer') : okResult(diagnosticsFor({ collectedAt: time.now(), cores: 8 }))
     return okResult(envelope({}))
-  })
+  }))
   let monitor: Monitor | null = null
   const deps: MonitorDeps = {
     now: time.now, setInterval: time.setInterval, clearInterval: time.clearInterval, setTimeout: time.setTimeout, clearTimeout: time.clearTimeout,

@@ -150,7 +150,7 @@
   :global(body) { display: flex; flex-direction: column; height: 100vh; margin: 0; background: var(--page); color: var(--fg); font: 13px/20px system-ui, sans-serif; }
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 9px 14px; }
   label, header > div { display: flex; align-items: center; gap: 6px; color: var(--muted); }
-  select { max-width: 210px; padding: 3px 4px; border: 0; border-radius: 7px; background: color-mix(in srgb, var(--fg) 11%, var(--page)); color: var(--fg); font: inherit; }
+  select { max-width: 140px; padding: 3px 4px; border: 0; border-radius: 7px; background: color-mix(in srgb, var(--fg) 11%, var(--page)); color: var(--fg); font: inherit; }
   select:disabled { opacity: .5; }
   header :global(button) { border: 0; background: none; font: inherit; cursor: pointer; }
   main { flex: 1; min-height: 0; display: flex; overflow: auto; padding: 1px 14px 14px; }

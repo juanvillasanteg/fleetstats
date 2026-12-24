@@ -20,7 +20,8 @@ import { COUNT_LIMITS, isEnvironmentId, isSshAlias } from './bounds.ts'
 import type { SshSetup, SshSize, SshTest } from './model.ts'
 import { problemOf, type RemoteReader } from './ssh.ts'
 
-type Kept = { alias: string; /** Orca has not paired it: SSH is all there is. */ only?: true }
+/** `only`: the person added it without Orca having it, so it is there whether Orca has it or not. */
+type Kept = { alias: string; only?: true }
 type Hosts = Map<string, Kept>
 type Copy = { rev: number; hosts: Hosts }
 
@@ -104,23 +105,22 @@ export class SshHosts {
     return { chosen: [...this.kept.hosts].map(([id, { alias }]) => ({ id, alias })), aliases }
   }
 
-  /** Connects to `alias` once, reads it and closes it. `known` is what Orca says of the host it is
-   *  for, null when it does not say; a null `id` is a host that Orca does not have. Another test
-   *  takes the place of one that is under way. */
-  async test(id: string | null, alias: string, known: () => Promise<SshSize | null>): Promise<SshTest> {
+  /** Connects to `alias` once, reads it and closes it. `known` asks Orca how much there is of the host
+   *  it is for, which is null when it does not say; and it is null itself for one that Orca does not
+   *  have. Another test takes the place of one that is under way. */
+  async test(id: string | null, alias: string, known: (() => Promise<SshSize | null>) | null): Promise<SshTest> {
     if (!isSshAlias(alias) || this.stopped) return { ok: false, problem: 'no-alias' }
     this.testing?.close()
     this.answered = null
     const reader = this.deps.reader(alias)
     this.testing = reader
     try {
-      const paired = id !== null && !this.kept.hosts.get(id)?.only
-      const [lines, own] = await Promise.all([reader.read(false), paired ? known().catch(() => null) : null])
+      const [lines, own] = await Promise.all([reader.read(false), known?.().catch(() => null) ?? null])
       const beacon = decodeBeacon(lines.at(-1)?.line)
       if (!beacon?.cores || beacon.memTotal <= 0) return { ok: false, problem: 'broken' }
       const found = { cores: beacon.cores, memory: beacon.memTotal }
       let same: Extract<SshTest, { ok: true }>['same'] = null
-      if (paired) same = own === null ? 'unknown' : isSame(found, own) ? 'yes' : 'no'
+      if (known) same = own === null ? 'unknown' : isSame(found, own) ? 'yes' : 'no'
       if (this.testing === reader) this.answered = { id, alias, same }
       return { ok: true, same, found, known: own }
     } catch (error) {
@@ -147,6 +147,18 @@ export class SshHosts {
       if (hosts.size > SSH_HOSTS_MAX || !(await this.write(hosts))) return false
       this.answered = null
       return true
+    }).catch(() => false)
+  }
+
+  /** A host that was added without Orca having it is `to`, which Orca has now: it is read as that one,
+   *  so that it is not there twice. How it is read stays, unless that one had its own way already. */
+  join(from: string, to: string): Promise<boolean> {
+    return this.next(async () => {
+      await this.refresh()
+      const hosts = new Map(this.kept.hosts)
+      const added = hosts.get(from)
+      if (!added?.only || !hosts.delete(from)) return false
+      return this.write(hosts.set(to, { alias: hosts.get(to)?.alias ?? added.alias, only: true }))
     }).catch(() => false)
   }
 

@@ -26,8 +26,8 @@ export interface RemoteReader {
    *  false (listing every process costs the machine far more than the rest of a reading). */
   read(processes?: boolean, watched?: boolean): Promise<{ line: string }[]>
   close(): void
-  /** What to call a host that Orca has not paired, which gives it no name: its alias. It is shown
-   *  here, and never logged. */
+  /** Set for a host that is there whether Orca has it or not: what to call it when it has not, which
+   *  is its alias. It is shown here, and never logged. */
   readonly name?: string
 }
 

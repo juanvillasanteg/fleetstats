@@ -8,6 +8,7 @@ export class Setup {
   /** The host, or null for one that Orca does not have. */
   readonly id: string | null
   #line: SshLine
+  #turn = 0
   /** What the worker knows; null while it is on its way. */
   known: SshSetup | null = $state.raw(null)
   /** It did not come: a name can still be written. */
@@ -33,18 +34,24 @@ export class Setup {
     this.keeping = null
   }
 
+  /** Goes back to the names, with the one there was. */
+  forget(): void {
+    this.tried = null
+    this.keeping = null
+  }
+
   get valid(): boolean {
     return isSshAlias(this.alias.trim())
   }
 
   async test(): Promise<void> {
     if (!this.valid || this.tried === 'trying') return
-    const alias = this.alias
+    const turn = (this.#turn += 1)
     this.tried = 'trying'
     this.keeping = null
-    const came = await this.#line.test(this.id, alias.trim()).catch(() => 'lost' as const)
-    // Another name since then: this says nothing of it.
-    if (this.alias === alias) this.tried = came
+    const came = await this.#line.test(this.id, this.alias.trim()).catch(() => 'lost' as const)
+    // One that was left for another name says nothing of it.
+    if (this.#turn === turn && this.tried === 'trying') this.tried = came
   }
 
   save(anyway: boolean): Promise<boolean> {

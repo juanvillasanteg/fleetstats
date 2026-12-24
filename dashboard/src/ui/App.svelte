@@ -105,6 +105,7 @@
   .page { box-shadow: -14px 0 34px rgb(0 0 0 / .34); }
   .sheet { top: 58px; border-radius: 20px 20px 0 0; }
   .low { top: auto; max-height: calc(100% - 58px); }
+  @media (max-height: 420px) { .low { max-height: calc(100% - 10px); } }
   .shade { position: absolute; inset: 0; background: rgb(0 0 0 / .55); }
   .light-shade { background: rgb(0 0 0 / .28); }
   :global(.light) .shade { background: rgb(0 0 0 / .3); }
