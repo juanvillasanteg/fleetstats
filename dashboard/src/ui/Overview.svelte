@@ -62,6 +62,9 @@
   {#each cards as card (card.id)}
     <HostCard {card} {look} {period} {now} movable={cards.length > 1} onopen={(part) => open(card, part)} />
   {/each}
+  {#if panel.alone}
+    <p class="others">{say('fleet.alone')} <button type="button" onclick={() => panel.connect(null)}>{say('fleet.alone.ssh')}</button></p>
+  {/if}
 </main>
 <p class="spoken" role="status">{spoken}</p>
 
@@ -70,6 +73,9 @@
   .notice { padding: 2px 6px; font-size: 11px; line-height: 15px; color: var(--muted); overflow-wrap: anywhere; }
   .notice b { font-weight: 400; }
   .notice.alone { margin: auto; padding: 24px; display: grid; gap: 4px; text-align: center; font-size: 13px; line-height: 18px; }
+  .others { padding: 2px 20px 4px; font-size: 11px; line-height: 16px; text-align: center; color: var(--muted); text-wrap: pretty; }
+  .others button { text-decoration: underline; text-underline-offset: 2px; }
+  .others button:hover { color: var(--fg); }
   .notice.alone b { font-weight: 600; color: var(--fg); }
 
   main:global(.dragging), main:global(.dragging) :global(*) { cursor: grabbing !important; }

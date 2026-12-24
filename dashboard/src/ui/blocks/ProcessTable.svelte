@@ -155,8 +155,7 @@
 
 <style>
   .why { padding: 8px 0 4px; color: var(--muted); line-height: 18px; text-wrap: pretty; }
-  input { width: 100%; height: 32px; margin-bottom: 10px; padding: 0 12px; border: 0; border-radius: 10px; font: inherit; color: var(--fg); background: var(--track); user-select: text; -webkit-user-select: text; }
-  input::placeholder { color: var(--muted); }
+  input { margin-bottom: 10px; }
   table { width: 100%; border-collapse: collapse; table-layout: fixed; }
   th, td { padding: 5px 0; text-align: right; font-weight: 400; line-height: 17px; }
   th { padding-top: 0; color: var(--muted); }

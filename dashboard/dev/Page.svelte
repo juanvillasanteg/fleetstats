@@ -7,6 +7,7 @@
   import type { Part } from '../src/model/host.ts'
   import { say } from '../src/text/index.ts'
   import Segments from '../src/ui/Segments.svelte'
+  import { TRIES } from './fake-orca.ts'
   import { HEIGHTS, readAddress, WIDTHS, writeAddress, type Address } from './address.ts'
   import type { Asked, Told } from './frame.svelte.ts'
 
@@ -19,6 +20,7 @@
     sparse: 'With little to show',
     ten: 'Ten, of every kind',
     odd: 'With something odd',
+    ssh: 'Over SSH, well and badly',
     restarted: 'Just started',
     full: 'Ten, with everything',
     none: 'None'
@@ -81,6 +83,14 @@
     shown.broken = (how || undefined) as Address['broken']
     restart()
   }
+  /** What is over the page: the settings, or connecting over SSH, with what comes of it. */
+  function lay(what: string): void {
+    shown.over = what === 'settings' ? 'settings' : what ? 'ssh' : null
+    shown.try = TRIES.find((one) => one === what) ?? null
+    // How the host that is open is connected to; this computer has nothing to connect to.
+    if (shown.over === 'ssh' && shown.prefs.page === 'local') shown.prefs.page = null
+    restart()
+  }
   function visit(id: string): void {
     const same = hosts.find((one) => one.id === id)?.parts.find((one) => one.part === part)
     ask({ page: id || null, panel: same ? { host: id, part: same.part } : null })
@@ -105,6 +115,14 @@
     <select value={part} disabled={!parts.length} onchange={({ currentTarget: { value } }) => ask({ panel: value ? { host, part: value as Part } : null })}>
       <option value="">None</option>
       {#each parts as { part, name } (part)}<option value={part}>{name}</option>{/each}
+    </select>
+  </label>
+  <label>Over it
+    <select value={shown.try ?? shown.over ?? ''} disabled={shown.scene === 'real'} onchange={(event) => lay(event.currentTarget.value)}>
+      <option value="">Nothing</option>
+      <option value="settings">Settings</option>
+      <option value="ssh">SSH: choosing</option>
+      {#each TRIES as one (one)}<option value={one}>SSH: {one}</option>{/each}
     </select>
   </label>
   <label>Reader

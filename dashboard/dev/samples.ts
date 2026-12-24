@@ -1,6 +1,6 @@
 // Invented hosts of every kind, as the worker describes them (src/model.ts): what the panel is
 // developed, tested and measured with. Nothing here is a real machine.
-import type { GpuMemory, HealthLevel, HistoryColumns, MachineView, MacMemory, MacSystem, ProcessAvailability, ProcessList, WinMemory } from '../../src/model.ts'
+import type { GpuMemory, HealthLevel, HistoryColumns, MachineView, MacMemory, MacSystem, ProcessAvailability, ProcessList, SshState, WinMemory } from '../../src/model.ts'
 
 const GIB = 2 ** 30
 const MIN = 60_000
@@ -191,6 +191,9 @@ export function host(kind: Kind, now: number, every = 5_000): MachineView {
   }
 }
 
+/** The names in an invented SSH configuration. */
+export const ALIASES = ['bastion', 'ci-07', 'db02', 'gitea', 'nas', 'pi', 'render', 'staging-eu']
+
 const M = 1e6
 const K = 1e3
 const quiet: [Course, Course] = [flat(24 * K, 2e4, 9e5, 1e9), flat(14 * K, 1e4, 2e5, 1e9)]
@@ -243,6 +246,9 @@ function old(kind: Kind, now: number): MachineView {
   return { ...machine, system: { ...system!, gpu: system!.gpu && { ...system!.gpu, ageMs }, disk: { ...system!.disk!, spaceAgeMs: ageMs }, temp: { ...system!.temp!, ageMs, gpuOff: true, gpuC: null }, power: null } }
 }
 
+/** Read over SSH, and how that goes. One that is not paired with Orca has nothing else. */
+const overSsh = (machine: MachineView, ssh: Partial<SshState> = {}): MachineView => ({ ...machine, ssh: { problem: null, retryAt: null, ...ssh } })
+
 const lab: Kind = { ...KINDS.server, id: 'lab', name: 'lab-gpu-3' }
 const fresh: Kind = { ...KINDS.server, id: 'new', name: 'new-host' }
 
@@ -263,6 +269,15 @@ export const SCENES = {
   /** Many cores, many disks; and what goes wrong with each: a short history, no permission, only
    *  the busiest processes, readings that stopped. */
   odd: (now: number, every?: number) => [host({ ...KINDS.many, local: true, id: 'local' }, now, every), young({ ...KINDS.gamer, id: 'started', name: 'just-paired' }, now, 5_000), host(KINDS.blocked, now, every), host(KINDS.top, now, every), old({ ...KINDS.gamer, id: 'old', name: 'old-tower' }, now), host(KINDS.laptop, now, every)],
+  /** Every way of reading a host, and what can go wrong with SSH. */
+  ssh: (now: number, every?: number) => [
+    host(KINDS.windows, now, every),
+    overSsh(host(KINDS.linuxAmd, now, every)),
+    overSsh(host({ ...KINDS.basic, id: 'server', name: 'db-02', cores: 56, memory: [251, flat(64, 0.3)] }, now, every), { problem: 'key-changed', retryAt: now + 9 * MIN }),
+    overSsh({ ...offline({ ...KINDS.small, name: 'pi' }, now), error: null }, { only: true, problem: 'no-answer', retryAt: now + 2 * MIN }),
+    host(KINDS.basic, now, every),
+    host(KINDS.gamer, now, every)
+  ],
   /** The worker started 20 seconds ago. */
   restarted: (now: number) => [KINDS.windows, KINDS.wsl, KINDS.linuxAmd].map((kind) => young(kind, now, 20_000)),
   /** Ten hosts with everything to draw, for measuring. */

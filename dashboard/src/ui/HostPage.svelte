@@ -6,6 +6,7 @@
   import { label, parentOf, tagOf } from '../model/fleet.ts'
   import { aboutHost, cardsOf, factsOf, type PageCard } from '../model/page.ts'
   import { SCALES } from '../model/processes.ts'
+  import { canSsh, nextTry, problemSaid } from '../model/ssh.ts'
   import { isRead, statusOf } from '../model/status.ts'
   import { lastWords, storyOf } from '../model/story.ts'
   import { say } from '../text/index.ts'
@@ -15,6 +16,7 @@
   import type { Panel } from './panel.svelte.ts'
   import PartCard from './PartCard.svelte'
   import Periods from './Periods.svelte'
+  import SaidCard from './SaidCard.svelte'
 
   let { panel, machine, look }: { panel: Panel; machine: MachineView; look: Look } = $props()
 
@@ -32,6 +34,7 @@
     return drawn.cards
   })
   let retrying = $state(false)
+  const problem = $derived(machine.ssh?.problem ?? null)
 
   const hosts: (Item | 'line')[] = $derived([
     { text: say('menu.allHosts'), icon: 'hosts', act: () => void panel.back() },
@@ -43,6 +46,7 @@
   ])
   const options: (Item | Heading | 'line')[] = $derived([
     { text: say('menu.pause'), on: panel.paused, act: () => panel.pause() },
+    ...(canSsh(machine) ? [{ text: say('menu.ssh'), act: () => panel.connect(machine.id) }] : []),
     { text: say('menu.settings'), icon: 'settings', act: () => void (panel.settings = true) },
     'line',
     { heading: say('menu.scale') },
@@ -68,10 +72,20 @@
 {#if live}<div class="bar"><Periods {panel} /></div>{/if}
 {#key machine.id}
   <main class="scroll" in:fly={step()}>
-    <p class="hero">{storyOf(machine, status, panel.fleet)}</p>
+    <!-- What is wrong with its connection has a card of its own. -->
+    <p class="hero">{storyOf(problem ? { ...machine, ssh: undefined } : machine, status, panel.fleet)}</p>
     {#if !live}
       {#if lastWords(machine)}<p class="muted plain">{lastWords(machine)}</p>{/if}
-      {#if !machine.online}<button type="button" class="card retry" disabled={retrying} onclick={retry}>{say(retrying ? 'page.retrying' : 'page.retry')}</button>{/if}
+      {#if !machine.online && !problem}<button type="button" class="card retry" disabled={retrying} onclick={retry}>{say(retrying ? 'page.retrying' : 'page.retry')}</button>{/if}
+    {/if}
+    {#if problem}
+      <SaidCard said={problemSaid(problem, null)}>
+        {#if nextTry(machine, panel.now)}<p class="about">{nextTry(machine, panel.now)}</p>{/if}
+        <div class="acts">
+          <button type="button" class="act" disabled={retrying} onclick={retry}>{say(retrying ? 'page.retrying' : 'page.retry')}</button>
+          <button type="button" class="act" onclick={() => panel.connect(machine.id)}>{say('ssh.check')}</button>
+        </div>
+      </SaidCard>
     {/if}
     {#if cards.length}
       <div class="cards">
@@ -79,6 +93,9 @@
           <PartCard {card} {panel} host={name} {look} {by} onby={(next) => (chosen = { host: machine.id, by: next })} onopen={() => panel.open({ panel: { host: machine.id, part: card.part } })} />
         {/each}
       </div>
+    {/if}
+    {#if machine.online && machine.tier === 'basic' && !machine.ssh && canSsh(machine)}
+      <button type="button" class="card link" onclick={() => panel.connect(machine.id)}><span>{say('ssh.offer')}</span><Icon name="right" size={12} /></button>
     {/if}
     {#if parent}
       <button type="button" class="card link" onclick={() => panel.open({ page: parent.id })}><span>{say('page.parent', { host: label(parent) })}</span><Icon name="right" size={12} /></button>
@@ -101,6 +118,8 @@
   .link { display: flex; align-items: center; gap: 8px; }
   .link span { flex: 1; }
   button.card:hover { background: var(--press); }
+  .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
+  .acts button { flex: 1 1 130px; }
   .aside { padding: 2px 20px 4px; font-size: 11px; line-height: 16px; text-align: center; color: var(--muted); text-wrap: pretty; }
   @media (max-width: 350px) { .bar { padding: 0 7px 8px; } .cards { gap: 8px; } }
   @media (max-width: 270px) { .cards { grid-template-columns: minmax(0, 1fr); } }

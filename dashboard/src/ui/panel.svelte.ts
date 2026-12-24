@@ -5,12 +5,14 @@ import type { FleetReadyView, FleetView } from '../data/binding.ts'
 import { coreHistory } from '../data/cores.ts'
 import { openFeed, type Feed, type FrameOrca } from '../data/feed.ts'
 import { DEFAULTS, loadPrefs, savePrefs, storeOf, type Place, type Prefs } from '../data/prefs.ts'
+import { sshLine, type SshLine } from '../data/ssh.ts'
 import { arrange, type Fleet } from '../model/fleet.ts'
 import { cardOf, type Card, type Part } from '../model/host.ts'
 import { noticeOf } from '../model/notice.ts'
 import { hostOf } from '../model/page.ts'
 import { processesOf, type ProcessAnswer } from '../model/processes.ts'
 import type { Host } from '../model/view.ts'
+import { Setup } from './setup.svelte.ts'
 
 const MINUTE = 60_000
 /** The components whose panel names processes. */
@@ -22,10 +24,13 @@ export type Overview = { cards: Card[]; now: number; period: number }
 export class Panel {
   #store = storeOf(window)
   #feed: Feed
+  #ssh: SshLine
   prefs: Prefs = $state(loadPrefs(this.#store))
   view: FleetView | null = $state.raw(null)
   now = $state(0)
   settings = $state(false)
+  /** How a host is connected to over SSH, while that is open. */
+  setup: Setup | null = $state.raw(null)
   paused = $state(false)
   /** A card is being dragged: the overview stays as it is until it is put down. */
   held = $state(false)
@@ -41,6 +46,8 @@ export class Panel {
     fahrenheit: this.#ready!.fahrenheit
   })
   notice = $derived(noticeOf(this.view))
+  /** This computer is the only one there is, as far as is known. */
+  alone = $derived(this.notice === null && this.machines.length === 1 && this.machines[0]!.kind === 'local')
   /** The host whose page is open, and the one whose component is. One that left the fleet closes
    *  them, and opens them again if it was only the worker starting over. */
   page = $derived(this.#find(this.prefs.page))
@@ -97,6 +104,7 @@ export class Panel {
   })
 
   constructor(orca: FrameOrca) {
+    this.#ssh = sshLine(orca)
     this.#feed = openFeed(orca, this.#watching(), (view, now) => {
       this.#cores.record(view.machines)
       this.view = view
@@ -123,9 +131,15 @@ export class Panel {
     this.choose(place)
   }
 
+  /** Opens how a host is connected to over SSH, or with null how to add one. */
+  connect(id: string | null): void {
+    this.setup = new Setup(this.#ssh, id)
+  }
+
   /** Closes what is in front; false when that is the overview. */
   back(): boolean {
-    if (this.settings) this.settings = false
+    if (this.setup) this.setup = null
+    else if (this.settings) this.settings = false
     else if (this.place) this.choose({ panel: null })
     else if (this.page) this.choose({ page: null })
     else return false

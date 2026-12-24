@@ -1,5 +1,6 @@
 <!-- What is over what: the overview, the page of a host (it comes in from the side) and a panel (it
-     comes up from below), that of a component or the settings. Escape closes what is in front. -->
+     comes up from below): that of a component, the settings, or how a host is connected to. Escape
+     closes what is in front. -->
 <script lang="ts">
   import { untrack } from 'svelte'
   import { cubicOut } from 'svelte/easing'
@@ -13,14 +14,15 @@
   import type { Panel } from './panel.svelte.ts'
   import PartPanel from './PartPanel.svelte'
   import Settings from './Settings.svelte'
+  import SetupPanel from './SetupPanel.svelte'
 
   let { panel }: { panel: Panel } = $props()
 
   const look: Look = $derived({ style: panel.prefs.style, heat: panel.prefs.colors === 'heat' })
-  const { page, place, settings } = $derived(panel)
+  const { page, place, settings, setup } = $derived(panel)
   /** What is open, from the back to the front: only the last one can be used. As text, so that a
    *  reading, which makes every host anew, does not count as opening something. */
-  const open = $derived(['overview', page && 'page', place && 'part', settings && 'settings'].filter(Boolean).join(' '))
+  const open = $derived(['overview', page && 'page', place && 'part', settings && 'settings', setup && 'setup'].filter(Boolean).join(' '))
   const front = $derived(open.split(' ').at(-1)!)
 
   $effect(() => (panel.naming === null ? undefined : panel.nameProcesses(panel.naming)))
@@ -86,7 +88,12 @@
   {#if settings}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="shade light-shade" onclick={() => panel.back()} transition:fade={shade()}></div>
-    <div class="layer inside sheet low" data-layer="settings" role="dialog" aria-modal="true" aria-label={say('settings.title')} transition:fly={below()}><Settings {panel} /></div>
+    <div class="layer inside sheet low" data-layer="settings" role="dialog" aria-modal="true" aria-label={say('settings.title')} inert={front !== 'settings'} transition:fly={below()}><Settings {panel} /></div>
+  {/if}
+  {#if setup}
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+    <div class="shade" onclick={() => panel.back()} transition:fade={shade()}></div>
+    <div class="layer inside sheet low" data-layer="setup" role="dialog" aria-modal="true" aria-label={say('menu.ssh')} inert={front !== 'setup'} transition:fly={below()}><SetupPanel {panel} {setup} /></div>
   {/if}
 </div>
 
