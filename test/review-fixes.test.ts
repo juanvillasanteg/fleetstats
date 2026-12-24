@@ -1,6 +1,7 @@
 // Fixes from the 1.2 data-layer review, each with a test that the code before it failed. Every
 // value here is invented.
-import { assert, describe, test } from 'orca/testing'
+import { mock } from 'node:test'
+import { afterEach, assert, describe, test } from 'orca/testing'
 import { createRunBounded, runBounded, type ExecFile } from '../src/mac-memory.ts'
 import { MacSystemReader, systemRunBounded } from '../src/mac-system.ts'
 import type { MacSystem } from '../src/model.ts'
@@ -47,6 +48,8 @@ describe('1. names never carry arguments, tokens or paths', () => {
 })
 
 describe('2. the optional readers have their own bounded runners', () => {
+  afterEach(() => mock.timers.reset())
+
   test('separate from the memory reads\' runner, and from each other', () => {
     assert.notEqual(systemRunBounded, runBounded)
     assert.notEqual(processRunBounded, runBounded)
@@ -54,6 +57,7 @@ describe('2. the optional readers have their own bounded runners', () => {
   })
 
   test('children stuck in one runner never stop another from starting', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
     let spawned = 0
     const stuck = (() => {
       spawned += 1
@@ -61,11 +65,13 @@ describe('2. the optional readers have their own bounded runners', () => {
     }) as never
     const optional = createRunBounded(stuck)
     const memory = createRunBounded(stuck)
-    await Promise.all([1, 2, 3, 4].map(() => optional('/sbin/route', [], { timeout: 1, maxBuffer: 1 })))
+    const reads = Promise.all([1, 2, 3, 4].map(() => optional('/sbin/route', [], { timeout: 1, maxBuffer: 1 })))
+    mock.timers.tick(1_000)
+    await reads
     const refused = await optional('/usr/sbin/ioreg', [], { timeout: 1, maxBuffer: 1 })
     assert.equal(refused.error?.code, 'EBUSY', 'four stuck: no fifth')
     const before = spawned
-    await memory('/usr/bin/vm_stat', [], { timeout: 1, maxBuffer: 1 })
+    void memory('/usr/bin/vm_stat', [], { timeout: 1, maxBuffer: 1 })
     assert.equal(spawned, before + 1, 'the memory read still started')
   })
 })

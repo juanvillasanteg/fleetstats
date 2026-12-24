@@ -33,10 +33,10 @@ let fake: Promise<string> | undefined
 const fakeScript = (): Promise<string> =>
   (fake ??= build({ stdin: { contents: `import { fakeOrca } from './fake-orca.ts'\nwindow.fakeOrca = fakeOrca`, resolveDir: here('.') }, bundle: true, format: 'iife', write: false }).then(({ outputFiles }) => outputFiles[0]!.text))
 
-export type Shown = FakeOptions & { theme?: Theme; width?: number; height?: number; /** Pixels of the screen for each of the page's. */ scale?: number; calm?: boolean; prefs?: Record<string, unknown> }
+export type Shown = FakeOptions & { theme?: Theme; width?: number; height?: number; /** Pixels of the screen for each of the page's. */ scale?: number; calm?: boolean; /** The page's clock can be moved on: `page.clock`. */ clock?: boolean; prefs?: Record<string, unknown> }
 
 /** Serves the panel as an Orca frame would in `context`: its page, with the theme and `window.orca`. */
-export async function serve(context: BrowserContext, { theme = 'dark', prefs, width: _w, height: _h, scale: _s, calm: _c, ...options }: Shown): Promise<void> {
+export async function serve(context: BrowserContext, { theme = 'dark', prefs, width: _w, height: _h, scale: _s, calm: _c, clock: _k, ...options }: Shown): Promise<void> {
   const tokens = Object.entries(THEMES[theme]).map(([name, value]) => `--orca-${name}:${value}`).join(';')
   const script = `${await fakeScript()};window.fake=fakeOrca(${JSON.stringify(options)});window.orca=window.fake.orca;${prefs ? `if(!localStorage.length)for(const [k,v] of Object.entries(${JSON.stringify(prefs)}))localStorage.setItem(k,JSON.stringify(v))` : ''}`
   const shell = `<style>:root{${tokens}}</style><script>document.documentElement.classList.add('${theme}');${script}</script>`
@@ -49,9 +49,11 @@ export async function show(browser: Browser, shown: Shown = {}): Promise<Page> {
   const context = await browser.newContext({ viewport: { width: shown.width ?? 406, height: shown.height ?? 1060 }, deviceScaleFactor: shown.scale ?? 1, reducedMotion: shown.calm ? 'reduce' : 'no-preference' })
   await serve(context, shown)
   const page = await context.newPage()
-  page.setDefaultTimeout(10_000)
+  // Only what is broken takes this long, or a very busy computer to open a page.
+  page.setDefaultTimeout(30_000)
   page.on('pageerror', (error) => console.error('page error:', error))
   page.on('console', (message) => ['error', 'warning'].includes(message.type()) && console.error('console:', message.text()))
+  if (shown.clock) await page.clock.install()
   await page.goto(ORIGIN)
   return page
 }

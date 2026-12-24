@@ -36,6 +36,13 @@ These are settled. Do not reopen them while working on something else.
 - The commits of a branch only have to be understood: one to three lines in plain language, with what changed and, if it is not obvious, why. No lists and no AI signatures, there or in the title.
 - Text and comments are in plain English. Comments say why, not what.
 
+### Tests
+
+- **A test never waits for a time.** It waits for what is said or done: what a process writes, an element, another list. To let time pass it moves the clock on: `FakeTime` and `flush` in `test/helpers.ts`, Node's `mock.timers`, or `clock: true` and `page.clock` in the browser. That is quicker, and does not fail when the computer is busy.
+- **What should not happen is given time too:** a second of the page's clock, with `later` or `read` in `dashboard/dev/interactions.ts`. A frame is too soon for what comes late.
+- `on()` in that file opens the panel with no animations, unless a test is about something that moves, with `calm: false`. Everything that moves is in its list `motions`, whose tests fail if it does not get to its end. What is new goes there.
+- **One file or one test:** `npm run test:one -- --test-name-pattern="a timeout" test/cli.test.ts`. In the browser, once the panel is built: `node --test --test-name-pattern="keeps its order" dashboard/dev/interactions.ts`.
+
 Before calling something done:
 
 1. `npm run typecheck`, `npm test` and `npm run validate`. They use Orca's command line, so Orca has to be installed.

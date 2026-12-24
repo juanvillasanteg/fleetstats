@@ -185,6 +185,9 @@ describe('the real readings', () => {
     const site = createSite((_, answer) => answer.setHeader('content-type', 'text/html').end('<!doctype html>'))
     await new Promise<void>((resolve) => site.listen(0, '127.0.0.1', resolve))
     const own = await serve()
+    // After the readings' own handler, which was there first.
+    let asked = false
+    own.ws.on('fleetstats:ask', () => void (asked = true))
     const page = await browser.newPage()
     const before = workers.length
     try {
@@ -198,9 +201,10 @@ describe('the real readings', () => {
         line.onerror = reject
         line.onopen = () => {
           line.send(JSON.stringify({ type: 'custom', event: 'fleetstats:ask', data: { id: 1, name: 'fleet.snapshot' } }))
-          setTimeout(resolve, 500, all)
+          resolve(all)
         }
       }), `${originOf(own).replace('http', 'ws')}/?token=${own.config.webSocketToken}`)
+      await until(() => asked, 'the server hears it')
       assert.equal(workers.length, before, 'the worker is started')
       // And while a page of its own is getting readings.
       let post = (): void => {}

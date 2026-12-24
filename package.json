@@ -10,7 +10,8 @@
     "dev:panel": "node node_modules/vite/bin/vite.js --config dashboard/vite.config.ts",
     "typecheck": "orca plugin types . && node node_modules/typescript/bin/tsc --noEmit -p . && node node_modules/svelte-check/bin/svelte-check --tsconfig dashboard/tsconfig.json",
     "test": "orca plugin test .",
-    "test:panel": "npm run -s build:panel && node --test --test-concurrency=1 dashboard/dev/interactions.ts dashboard/dev/bar.ts",
+    "test:one": "node --enable-source-maps --disable-warning=DEP0205 --import ./tools/test-kit.ts --test",
+    "test:panel": "npm run -s build:panel && node --test dashboard/dev/interactions.ts dashboard/dev/bar.ts",
     "validate": "orca plugin validate .",
     "media": "npm run -s build:panel && node dashboard/dev/media.ts"
   },
