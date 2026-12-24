@@ -11,7 +11,7 @@
 //             devices listed in /sys/block, less those that only pass traffic on to another:
 //             loop, device mapper, md and the like, so traffic through LVM, LUKS or RAID is
 //             counted once)
-//   GPU       about every 30 s, the GPU with the most memory of its own, and no other:
+//   GPU       about every 30 s, of the GPU with the most memory of its own that gives any figure:
 //             /sys/class/drm/card<N>/device/gpu_busy_percent (AMD's driver) or, only where
 //             NVIDIA's driver is loaded, its line of `nvidia-smi`, which gives its name, its
 //             memory and its watts too. Intel's driver gives no figure without privileges, so
@@ -19,7 +19,9 @@
 //             not asked: asking would wake it. It does nothing while it sleeps, so it is at 0.
 //             How much memory it has does not wake it on AMD (`mem_info_vram_total`, a figure its
 //             driver keeps); on NVIDIA it does, and so does its name in /proc on the drivers up to
-//             550, so both are what they were when it was last awake
+//             550, so both are what they were when it was last awake. One that is awake and not
+//             shown is left alone where that is possible, so that it can go to sleep: see `readGpu`
+//             and `readTemp`. A host over SSH says it of all that are awake (src/ssh-scripts.ts)
 //   battery   /sys/class/power_supply about once a minute: power source, charge, state, and
 //             time remaining worked out from the battery's own energy and power figures
 //   temp      /sys/class/hwmon about every 30 s: the CPU's sensor (`coretemp`'s package,
@@ -65,6 +67,7 @@ import {
   SYSTEM_MAX_AGE,
   systemSnapshot,
   tooSoonForRate,
+  young,
   type CpuTemp,
   type EnergyCount,
   type GpuTemp,
@@ -830,9 +833,9 @@ export function parseZfsList(text: unknown): Map<string, { used: number; availab
 
 // --- the reader ------------------------------------------------------------------------------
 
-/** A GPU of this computer: what tells it from the others (`id`); the memory of its own in bytes, 0
- *  when it has none or it does not matter; its folder in /sys, null for NVIDIA's, whose driver has
- *  no figures there; and what nvidia-smi says of it, or said of what does not change. */
+/** A GPU of this computer: what tells it from the others (`id`); the memory of its own in bytes, as
+ *  far as it matters to choose one; its folder in /sys, null for NVIDIA's, whose driver has no
+ *  figures there; and what nvidia-smi says of it, or said of what does not change. */
 type FoundGpu = { id: string; own: number; asleep: boolean; device: string | null; says: Partial<NvidiaGpu> }
 
 export type LinuxSystemOptions = {
@@ -885,9 +888,9 @@ export class LinuxSystemReader {
    *  them, when there is no other GPU, and none for NVIDIA's, whose temperature nvidia-smi gives. */
   private readonly shown = new ShownGpu()
   private shownChips: readonly string[] | null = null
-  /** The memory and the name each NVIDIA GPU had when nvidia-smi was last asked, by its place:
-   *  while one sleeps it cannot be. */
-  private readonly nvidiaKnown = new Map<number | null, { own: number; name: string | null }>()
+  /** The memory and the name of each NVIDIA GPU, by its place, as nvidia-smi last said them: while
+   *  one sleeps it is not asked. */
+  private readonly nvidiaKnown = new Map<number | null, { own?: number; name: string | null }>()
   private swap?: MemoryPair
   private gpuTriedAt = Number.NEGATIVE_INFINITY
   /** Whether the last GPU read took no longer than `gpuQuickMs`. */
@@ -1124,35 +1127,44 @@ export class LinuxSystemReader {
     this.swap = total >= free && free >= 0 ? { total, used: total - free } : undefined
   }
 
-  /** The GPU with the most memory of its own: which it is, and what it does. No other is asked for
-   *  that, so that one that has nothing to do can go to sleep. */
+  /** The biggest GPU that says something of what it does, or that is asleep. No more are asked than
+   *  it takes to find it, so that the others can go to sleep. */
   private async readGpu(now: number): Promise<void> {
     this.gpuTriedAt = now
     const started = this.timer()
     // One after the other, as every read of a driver's file here is: see `readSupply`.
-    const nvidia = await this.readNvidia()
-    const cards = await this.readDrm(nvidia.length === 0)
-    const gpu = biggestGpu([...nvidia, ...cards.gpus])
-    if (gpu) await this.showGpu(gpu, cards.only)
+    const nvidia = await this.findNvidia()
+    const { cards, only } = await this.findCards(nvidia === null)
+    let smi = nvidia && !nvidia.gpus.some(({ asleep }) => asleep) ? nvidia.smi : null
+    let gpus = [...(nvidia?.gpus ?? []), ...cards]
+    for (let gpu = biggestGpu(gpus); gpu; gpu = biggestGpu(gpus)) {
+      const tried = gpu
+      if (smi && tried.device === null) {
+        // It answers for all of NVIDIA's at once, and says how big each is.
+        const asked = await this.askNvidia(smi)
+        if (asked.length > 0) gpus = [...asked, ...gpus.filter(({ device }) => device !== null)]
+        smi = null
+      } else if (await this.showGpu(tried, only)) break
+      else gpus = gpus.filter((other) => other !== tried)
+    }
     const took = this.timer() - started
     this.gpuQuick = took >= 0 && took <= this.gpuQuickMs
   }
 
-  /** `gpu` is the one that is shown; `only`, because there is no other. A figure it does not give
-   *  now is its last one, until that is too old. */
-  private async showGpu({ id, asleep, device, says }: FoundGpu, only: boolean): Promise<void> {
+  /** Shows this GPU, if it says something now, or did a moment ago. `only`: there is no other. */
+  private async showGpu({ id, asleep, device, says }: FoundGpu, only: boolean): Promise<boolean> {
     const percent = asleep ? 0 : device ? parseGpuBusyPercent(await this.file(`${device}/gpu_busy_percent`)) : (says.percent ?? null)
-    // Another driver's card, which never says it; or AMD's, which did not this time.
-    if (device && percent === null) return
-    this.shownChips = !device ? [] : only ? null : ((await this.dir(`${device}/hwmon`)) ?? [])
+    const { name, vram, tempC = null, watts = null } = says
     const at = this.mono()
+    if (percent === null && tempC === null && watts === null) return id === this.shown.id && young(this.shown.gpu, SYSTEM_MAX_AGE.gpuMs, at) !== null
+    this.shownChips = !device ? [] : only ? null : ((await this.dir(`${device}/hwmon`)) ?? [])
     // Awake, nothing is left of when it was asleep, nor the other way round.
     this.shown.is(asleep ? `${id} asleep` : id)
-    const { name, vram, tempC, watts } = says
     if (percent !== null) this.shown.gpu = { value: { percent, ...(vram ? { vram } : {}), ...(name ? { name } : {}) }, at }
     if (asleep) this.shown.temp = { value: { gpuC: null, gpuOff: true }, at }
-    else if (tempC != null) this.shown.temp = { value: { gpuC: tempC }, at }
-    if (watts != null) this.shown.watts = { value: watts, at }
+    else if (tempC !== null) this.shown.temp = { value: { gpuC: tempC }, at }
+    if (watts !== null) this.shown.watts = { value: watts, at }
+    return true
   }
 
   /** The temperature of the shown GPU's own chips. Where no GPU says how busy it is none is shown,
@@ -1173,8 +1185,8 @@ export class LinuxSystemReader {
       const dir = `${SYS_HWMON_PATH}/${entry}`
       const name = (await this.file(`${dir}/name`))?.trim()
       if (!name || !(isCpuChip(name) || isGpuChip(name))) continue
-      // Nor is a GPU asked that is not the one shown, or that is asleep: reading its sensor would
-      // wake it, or keep it awake.
+      // Nor is a GPU asked that is asleep, or that is known not to be the one shown: reading its
+      // sensor would wake it, or keep it awake.
       if (isGpuChip(name) && ((this.shownChips && !this.shownChips.includes(entry)) || isRuntimeSuspended(await this.file(`${dir}/device/power/runtime_status`)))) continue
       const files = ((await this.dir(dir)) ?? []).filter((f) => /^temp\d{1,2}_input$/.test(f)).sort().slice(0, MAX_HWMON_INPUTS)
       const inputs: HwmonChip['inputs'] = []
@@ -1248,49 +1260,64 @@ export class LinuxSystemReader {
     return best
   }
 
-  /** The cards of AMD's driver, which are the ones that say how busy they are. One that is asleep is
-   *  not asked: that wakes the card on all but the newest kernels, and it would stay awake for as
-   *  long as it keeps being asked. How much memory each has of its own does not wake it, and tells
-   *  them from another driver's; when a card is the `only` GPU there is nothing to choose, and it is
-   *  not read (`alone`: there is none of NVIDIA's). */
-  private async readDrm(alone: boolean): Promise<{ gpus: FoundGpu[]; only: boolean }> {
+  /** The cards in /sys, of which AMD's say how busy they are. How much memory each has of its own does
+   *  not wake one that is asleep. It is not read when a card is the `only` GPU, with nothing to
+   *  choose from (`alone`: there is none of NVIDIA's). */
+  private async findCards(alone: boolean): Promise<{ cards: FoundGpu[]; only: boolean }> {
     // card0, card1: not their connectors (card0-DP-1) or render nodes (renderD128).
-    const cards = ((await this.dir(SYS_DRM_PATH)) ?? []).filter((name) => /^card\d{1,3}$/.test(name)).slice(0, MAX_GPUS)
-    const only = alone && cards.length === 1
-    const gpus: FoundGpu[] = []
-    for (const card of cards) {
-      const device = `${SYS_DRM_PATH}/${card}/device`
+    const names = ((await this.dir(SYS_DRM_PATH)) ?? []).filter((name) => /^card\d{1,3}$/.test(name)).slice(0, MAX_GPUS)
+    const only = alone && names.length === 1
+    const cards: FoundGpu[] = []
+    for (const id of names) {
+      const device = `${SYS_DRM_PATH}/${id}/device`
       const asleep = isRuntimeSuspended(await this.file(`${device}/power/runtime_status`))
-      const own = only && !asleep ? 0 : parseVramTotal(await this.file(`${device}/mem_info_vram_total`))
-      if (own !== null) gpus.push({ id: card, own, asleep, device, says: {} })
+      const own = only && !asleep ? null : parseVramTotal(await this.file(`${device}/mem_info_vram_total`))
+      // One that sleeps and does not say it is another driver's: there would be nothing to show of
+      // it awake. One that is awake may be AMD's on an old kernel, and is tried after the others.
+      if (own !== null || !asleep) cards.push({ id, own: own ?? 0, asleep, device, says: {} })
     }
-    return { gpus, only }
+    return { cards, only }
   }
 
-  /** NVIDIA's GPUs, from its own tool: only where its driver is loaded (the driver makes this /proc
-   *  file), and not while any of them is asleep: `nvidia-smi` asks every one, and wakes those. One
-   *  that has not been asked yet is taken for the one with the most memory: unless told otherwise,
-   *  NVIDIA's driver lets only a laptop's sleep, and there the other is the processor's own. */
-  private async readNvidia(): Promise<FoundGpu[]> {
-    const native = (await this.file(NVIDIA_VERSION_PATH)) !== null
-    // WSL exposes NVIDIA through /dev/dxg, not the native Linux driver.
-    if (!native && !(await this.dir(WSL_LIB_PATH))?.includes('nvidia-smi')) return []
+  /** NVIDIA's GPUs, as far as is known without waking them, and where `nvidia-smi` is; null where
+   *  its driver is not loaded (the driver makes this /proc file). */
+  private async findNvidia(): Promise<{ smi: string; gpus: FoundGpu[] } | null> {
     const asleep = new Map<number | null, boolean>()
-    for (const address of ((native ? await this.dir(NVIDIA_GPUS_PATH) : null) ?? []).slice(0, MAX_GPUS)) {
-      const place = pciPlace(address)
-      if (place !== null) asleep.set(place, isRuntimeSuspended(await this.file(`${SYS_PCI_DEVICES_PATH}/${address}/power/runtime_status`)))
+    let smi: string = NVIDIA_SMI_PATH
+    if ((await this.file(NVIDIA_VERSION_PATH)) === null) {
+      // WSL exposes NVIDIA through /dev/dxg, not the native Linux driver.
+      if (!(await this.dir(WSL_LIB_PATH))?.includes('nvidia-smi')) return null
+      smi = `${WSL_LIB_PATH}/nvidia-smi`
+    } else {
+      for (const address of ((await this.dir(NVIDIA_GPUS_PATH)) ?? []).slice(0, MAX_GPUS)) {
+        const place = pciPlace(address)
+        if (place !== null) asleep.set(place, isRuntimeSuspended(await this.file(`${SYS_PCI_DEVICES_PATH}/${address}/power/runtime_status`)))
+      }
     }
-    const found = (place: number | null, now: Partial<NvidiaGpu> = {}): FoundGpu => {
-      const { own, name } = this.nvidiaKnown.get(place) ?? { own: Number.POSITIVE_INFINITY, name: null }
-      return { id: `nvidia ${place}`, own, asleep: asleep.get(place) ?? false, device: null, says: { name, ...now } }
-    }
-    if (![...asleep.values()].includes(true)) {
-      const gpus = parseNvidiaSmi(await this.run(native ? NVIDIA_SMI_PATH : `${WSL_LIB_PATH}/nvidia-smi`, NVIDIA_SMI_ARGS, NVIDIA_SMI_MAX_BYTES))
-      for (const { place, name, vram } of gpus) this.nvidiaKnown.set(place, { own: vram?.total ?? 0, name })
-      if (gpus.length > 0) return gpus.map((gpu) => found(gpu.place, gpu))
-    }
-    // They are there all the same.
-    return [...(asleep.size > 0 ? asleep : this.nvidiaKnown).keys()].map((place) => found(place))
+    // Where they are not listed, those that nvidia-smi has told of; until it has, one is supposed.
+    if (asleep.size === 0) for (const place of this.nvidiaKnown.size > 0 ? this.nvidiaKnown.keys() : [null]) asleep.set(place, false)
+    // One whose size is not known is taken for the biggest: awake, it is then asked. All asleep, it
+    // is a laptop's, because unless told otherwise NVIDIA's driver lets no other sleep, and there
+    // the other GPU is the processor's own. With some awake and some not, none can be asked: last.
+    const unknown = new Set(asleep.values()).size > 1 ? -1 : Number.POSITIVE_INFINITY
+    const gpus = [...asleep].map(([place, sleeps]): FoundGpu => {
+      const { own = unknown, name = null } = this.nvidiaKnown.get(place) ?? {}
+      return { id: `nvidia ${place}`, own, asleep: sleeps, device: null, says: { name } }
+    })
+    return { smi, gpus }
+  }
+
+  /** What `nvidia-smi` says of each of NVIDIA's GPUs. It asks every one, and wakes those that
+   *  sleep: only for when none does. */
+  private async askNvidia(smi: string): Promise<FoundGpu[]> {
+    return parseNvidiaSmi(await this.run(smi, NVIDIA_SMI_ARGS, NVIDIA_SMI_MAX_BYTES)).map((gpu) => {
+      // What a line does not say of what does not change is what an earlier one said.
+      const before = this.nvidiaKnown.get(gpu.place)
+      const own = gpu.vram?.total ?? before?.own
+      const name = gpu.name ?? before?.name ?? null
+      this.nvidiaKnown.set(gpu.place, { ...(own === undefined ? {} : { own }), name })
+      return { id: `nvidia ${gpu.place}`, own: own ?? 0, asleep: false, device: null, says: { ...gpu, name } }
+    })
   }
 
   private async readBattery(now: number): Promise<void> {

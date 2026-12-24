@@ -57,7 +57,7 @@ Everything is read without administrator rights, from what the system already of
 | Battery | Yes | Yes | Yes |
 | Processes | Yes | Yes | Yes, with their energy impact |
 
-- **Of several GPUs, the one with the most memory of its own is shown, and only that one**: its name, load, memory, temperature and power. What it does not give is left out, never taken from another.
+- **Of several GPUs, the one with the most memory of its own is shown, and only that one**: its name, load, memory, temperature and power. What it does not give is left out, never taken from another; if it gives nothing at all, the next one is shown. A Mac does not say how much memory each has: there it is the first that is not in the processor, and if there are two of those the temperature is that of the hottest.
 - **A GPU that is asleep is left alone.** Asking a laptop's second GPU for its figures would wake it and use its battery. It is at 0% while it sleeps, though the processor's own graphics, which are not shown, may be at work.
 - **Intel GPUs on Linux** give no load without administrator rights, so they have none here.
 - **A paired host sends its busiest processes**, about 60, every 30 seconds. This computer and the hosts read over SSH have the full list.

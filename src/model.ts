@@ -94,9 +94,10 @@ export type DiskReading = {
   volumes?: VolumeReading[]
 }
 
-/** What a computer's GPU does. Of several it is the one with the most memory of its own, and so are
- *  its temperature and its watts, below: a figure that one does not give is left out, never taken
- *  from another. One that is asleep is at 0. A Mac: `ioreg`'s "Device Utilization %" (Apple silicon
+/** What a computer's GPU does. Of several it is the one with the most memory of its own (on a Mac,
+ *  which does not say how much, the first that is not in the processor), and so are its temperature
+ *  and its watts, below: a figure that one does not give is left out, never taken from another. One
+ *  that is asleep is at 0. A Mac: `ioreg`'s "Device Utilization %" (Apple silicon
  *  and most Intel GPUs). Linux: the driver's `gpu_busy_percent` (AMD) or `nvidia-smi`; Intel reports
  *  none. Windows: its busiest engine, from the "GPU Engine" counters, as Task Manager shows one
  *  figure. */

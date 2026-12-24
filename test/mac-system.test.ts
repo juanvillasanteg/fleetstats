@@ -85,6 +85,9 @@ describe('parsers', () => {
     assert.deepEqual(parseGpu(gpus(4, 37)), { driver, percent: 4, beside: false }, 'the first of two alike')
     assert.deepEqual(parseGpu(gpus(250)), { driver, percent: null, beside: false })
     assert.deepEqual(parseGpu('+-o IntelAccelerator <class IntelAccelerator, id 0x2>\n      "PerformanceStatistics" = {"GPU Core Utilization"=5}'), { driver: 'IntelAccelerator', percent: null, beside: false })
+    const both = (intel: string) => parseGpu(`+-o ${intel}  <class ${intel}, id 0x2>\n+-o AMDRadeonAccelerator  <class AMDRadeonAccelerator, id 0x3>`)
+    // That of 2011's processors has no maker in its name.
+    for (const intel of ['IntelAccelerator', 'Gen6Accelerator']) assert.deepEqual(both(intel), { driver: 'AMDRadeonAccelerator', percent: null, beside: true }, intel)
     assert.equal(parseGpu(''), null)
   })
 

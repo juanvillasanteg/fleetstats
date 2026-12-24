@@ -65,9 +65,8 @@ function linux(files: Record<string, string>, wslLib: string[] | null = null): P
 async function windows(): Promise<void> {
   const env = { SystemRoot: 'D:\\Windows', ProgramFiles: 'D:\\Program Files' }
   const powershell = new PowerShellHost({ platform: 'win32', env })
-  // nvidia-smi is asked once it is known that there is no battery and that the GPU is NVIDIA's.
-  const answers: Record<string, unknown> = { bat: { line: 1, flag: 128, pct: 100, secs: -1 }, gpu: [{ i: 'a', v: 0x10de }] }
-  const host = { request: async (command: string) => answers[command] ?? null }
+  // nvidia-smi is asked once it is known that there is no battery.
+  const host = { request: async (command: string) => (command === 'bat' ? { line: 1, flag: 128, pct: 100, secs: -1 } : null) }
   const reader = new WindowsSystemReader({ ...nothing, host, platform: 'win32', env })
   await Promise.all([powershell.request('mem', 50), new WindowsOwners({ env, me: null }).lookup(null), reader.refresh()])
   await reader.refresh()

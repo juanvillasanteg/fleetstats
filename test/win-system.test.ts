@@ -5,7 +5,7 @@ import type { ExecFile } from '../src/mac-memory.ts'
 import { EnergyMeter, heldPower, isInterfaceName, SYSTEM_CADENCE, SYSTEM_MAX_AGE, WATCHED_CADENCE_MS, wattsBetween } from '../src/mac-system.ts'
 import type { SystemReader } from '../src/sampler.ts'
 import { HOST_ZONE_MIN_C, NVIDIA_SMI_ARGS, parseNvidiaSmi } from '../src/linux-system.ts'
-import { interfaceLabel, NVIDIA_RETRY_MS, NVIDIA_TRIES, nvidiaAt, nvidiaSmiEnv, nvidiaSmiPaths, parseBatteryAnswer, parseDiskAnswer, parseGpuAnswer, parseMemAnswer, parseNetAnswer, parsePowAnswer, parseTempAnswer, POWER_RETRY_MS, POWER_TRIES, systemDriveRoot, WindowsSystemReader } from '../src/win-system.ts'
+import { GPU_FIND_MS, interfaceLabel, NVIDIA_RETRY_MS, NVIDIA_TRIES, nvidiaAt, nvidiaSmiEnv, nvidiaSmiPaths, parseBatteryAnswer, parseDiskAnswer, parseGpuAnswer, parseMemAnswer, parseNetAnswer, parsePowAnswer, parseTempAnswer, POWER_RETRY_MS, POWER_TRIES, systemDriveRoot, WindowsSystemReader } from '../src/win-system.ts'
 
 describe('watts from an energy counter', () => {
   test('the energy between two counts over the time between them', () => {
@@ -457,6 +457,52 @@ describe('WindowsSystemReader', () => {
     assert.deepEqual(await shown(0x41 * 32), [41, 25.5])
     assert.deepEqual(await shown(32), [84, 310])
     assert.deepEqual(await shown(null), [undefined, undefined], 'Windows did not say which: left out, neither the hottest nor both added up')
+  })
+
+  test('Windows does not say which GPU is which: nvidia-smi is run all the same, and its only line is shown', async () => {
+    const one = '31, 52, 180.5, 2048, 16384, NVIDIA GeForce RTX 4080, 00000000:01:00.0\n'
+    const shown = async (lines: string, gpu: unknown, options: { battery?: unknown } = {}) => {
+      const win = nvidiaDesktop([lines], options)
+      win.state.gpu = gpu
+      for (const t of [0, 5_000, 10_000]) await refreshAt(win, t)
+      const { gpu: read, temp, power } = win.reader.snapshot()!
+      return [read?.percent, temp?.gpuC, power?.gpuW, win.runs.length]
+    }
+    assert.deepEqual(await shown(one, null), [undefined, 52, 180.5, 1], 'no counters')
+    assert.deepEqual(await shown(one, [{ p: 7 }]), [7, 52, 180.5, 1], 'only how busy it is')
+    assert.deepEqual(await shown(`${one}1, 41, 25.5, 1, 16384, NVIDIA GeForce RTX 4080, 00000000:41:00.0\n`, null), [undefined, undefined, undefined, 1], 'it could be either')
+    assert.deepEqual(await shown(one, null, { battery: { line: 1, flag: 8, pct: 70, secs: -1 } }), [undefined, undefined, undefined, 0], 'never on a laptop')
+  })
+
+  test('WMI is asked again, now and then, for a GPU it did not list or for where one is; never for what it has said', async () => {
+    const finds = async (gpu: unknown) => {
+      const win = nvidiaDesktop(['31, 52\n'])
+      win.state.gpu = gpu
+      const counts: number[] = []
+      for (const t of [0, 5_000, GPU_FIND_MS - SYSTEM_CADENCE.gpuMs, GPU_FIND_MS, GPU_FIND_MS + SYSTEM_CADENCE.gpuMs, 2 * GPU_FIND_MS]) {
+        await refreshAt(win, t)
+        counts.push(win.count('find'))
+      }
+      return counts
+    }
+    assert.deepEqual(await finds(null), [0, 0, 0, 1, 1, 2], 'no GPU')
+    assert.deepEqual(await finds(answer({ ...RTX, b: null }, 4)), [0, 0, 0, 1, 1, 2], 'one of NVIDIA, and not where it is')
+    assert.deepEqual(await finds(answer(RTX, 4)), [0, 0, 0, 0, 0, 0])
+    assert.deepEqual(await finds(answer(BUILT_IN, 4)), [0, 0, 0, 0, 0, 0], "another maker's: nobody asks where it is")
+  })
+
+  test('an answer that does not say which GPU it is about says nothing of the one that is known', async () => {
+    const win = nvidiaDesktop(['0, 38, 7.5, 2048, 16384, NVIDIA GeForce RTX 4080, 00000000:01:00.0\n'])
+    win.state.gpu = answer(RTX, 0)
+    await refreshAt(win, 0)
+    await refreshAt(win, 5_000)
+    win.state.gpu = [{ p: 90 }]
+    await refreshAt(win, SYSTEM_CADENCE.gpuMs)
+    const { gpu, temp, power } = win.reader.snapshot()!
+    assert.deepEqual([gpu?.percent, gpu?.name, gpu?.ageMs, temp?.gpuC, power?.gpuW], [0, RTX.n, SYSTEM_CADENCE.gpuMs, 38, 7.5], 'as when there is no answer')
+    win.state.gpu = answer(RTX, 4)
+    await refreshAt(win, 2 * SYSTEM_CADENCE.gpuMs)
+    assert.equal(win.reader.snapshot()!.gpu?.percent, 4)
   })
 
   test("an NVIDIA GPU that is not the one shown: nvidia-smi is not run, and nothing of it is said", async () => {

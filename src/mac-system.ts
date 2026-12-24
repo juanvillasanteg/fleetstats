@@ -10,8 +10,9 @@
 //             `ioreg -r -d 1 -c IOBlockStorageDriver` about every 20 s: bytes read and written
 //             per second, summed over every disk, as Activity Monitor's Disk tab sums them
 //   GPU       `ioreg -r -d 1 -c IOAccelerator` about every 30 s: "Device Utilization %". An
-//             Intel Mac can have two, Intel's in the processor and another with memory of its own:
-//             it is that other's, and so is the temperature
+//             Intel Mac can have two, Intel's in the processor and another: it is that other's,
+//             and so is the temperature. With two others it is the first's, and the temperature
+//             that of the hottest, because the SMC does not say which is which
 //   battery   `pmset -g batt` about once a minute: power source, charge, state, time remaining
 //   temp      the SMC about every 30 s, through `osascript -l JavaScript` (MAC_TEMP_SCRIPT): the
 //             hottest CPU core and GPU sensor, from the keys this Mac's chip has (SMC_KEYS),
@@ -168,10 +169,14 @@ export function parseDiskStats(text: unknown): Map<string, { read: number; write
   return out
 }
 
+/** Intel's drivers, whose GPUs are all in the processor. That of 2011's, in Macs with another GPU
+ *  too, is Gen6Accelerator. */
+const INTEL_DRIVER = /intel|^Gen\d+Accelerator/i
+
 /** The GPU that is shown, from `ioreg -r -d 1 -c IOAccelerator`: its driver, and its "Device
- *  Utilization %", null when it reports none (some Intel GPUs, virtual machines). It is the one with
- *  memory of its own, whether it works or not: the first that is not Intel's, whose are all in the
- *  processor. `beside`: there is one of those too, whose figures are not this one's. */
+ *  Utilization %", null when it reports none (some Intel GPUs, virtual machines). It is the first
+ *  that is not in the processor, whether it works or not: how much memory each has is not said
+ *  here. `beside`: there is one in the processor too, whose figures are not this one's. */
 export function parseGpu(text: unknown): { driver: string; percent: number | null; beside: boolean } | null {
   const gpus: { driver: string; percent: number | null }[] = []
   for (const line of typeof text === 'string' && text.length <= IOREG_MAX_BYTES ? text.split('\n') : []) {
@@ -182,7 +187,7 @@ export function parseGpu(text: unknown): { driver: string; percent: number | nul
     const match = /"Device Utilization %"=(\d{1,3})\b/.exec(line)
     if (match && Number(match[1]) <= 100) gpu.percent = Number(match[1])
   }
-  const intel = gpus.filter(({ driver }) => /intel/i.test(driver))
+  const intel = gpus.filter(({ driver }) => INTEL_DRIVER.test(driver))
   const own = gpus.find((gpu) => !intel.includes(gpu))
   const gpu = own ?? gpus[0]
   return gpu ? { ...gpu, beside: own !== undefined && intel.length > 0 } : null
@@ -736,12 +741,16 @@ export function systemSnapshot(held: HeldSystem, now: number): MacSystem {
   return { net, disk, gpu, battery, ...(temp ? { temp } : {}), ...(power ? { power } : {}) }
 }
 
+/** `part` while it is no older than `max`. */
+export function young<T>(part: Held<T> | null, max: number, now: number): Held<T> | null {
+  return part && Math.max(0, now - part.at) <= max ? part : null
+}
+
 /** The CPU's and the GPU's part of one reading, read apart: each left out once older than `max`, and
  *  the two as old as the older of those that are left. */
 function heldPair<C, G>(cpu: Held<C> | null, gpu: Held<G> | null, max: number, now: number): { cpu: C | undefined; gpu: G | undefined; at: number } | null {
-  const young = <T>(part: Held<T> | null): Held<T> | null => (part && Math.max(0, now - part.at) <= max ? part : null)
-  const c = young(cpu)
-  const g = young(gpu)
+  const c = young(cpu, max, now)
+  const g = young(gpu, max, now)
   return c || g ? { cpu: c?.value, gpu: g?.value, at: Math.min(c?.at ?? Number.POSITIVE_INFINITY, g?.at ?? Number.POSITIVE_INFINITY) } : null
 }
 
@@ -769,13 +778,13 @@ export function biggestGpu<T extends { own: number }>(gpus: readonly T[]): T | n
 /** What is held of the GPU that is shown. Its figures are read in several ways and at several
  *  times, and are always of the same one: when it is another, what was read of the one before goes. */
 export class ShownGpu {
-  private id: string | null = null
+  id: string | null = null
   gpu: HeldSystem['gpu'] = null
   temp: Held<GpuTemp> | null = null
   watts: Held<number> | null = null
 
-  /** Which one it is from now on. */
-  is(id: string): void {
+  /** Which one it is from now on; null while that is not known. */
+  is(id: string | null): void {
     if (id === this.id) return
     this.id = id
     this.gpu = this.temp = this.watts = null
