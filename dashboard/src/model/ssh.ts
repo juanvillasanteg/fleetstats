@@ -86,7 +86,7 @@ export function testSaid(test: SshTest, alias: string, host: string | null): Sai
   if (!test.ok) return problemSaid(test.problem, alias)
   const found = sizeOf(test.found)
   const plain = { command: null, tone: 'plain' as const, anyway: false }
-  if (host === null || test.same === null) return { ...plain, title: say('ssh.answers'), text: [say('ssh.answers.new', { found })], tone: 'good', save: say('ssh.save.new') }
+  if (host === null || test.same === null) return { ...plain, title: say('ssh.answers'), text: [say('ssh.answers.new', { found })], tone: 'good', save: host === null ? say('ssh.save.new') : say('ssh.save', { host }) }
   if (test.same === 'yes') return { ...plain, title: say('ssh.same', { host }), text: [say('ssh.same.why', { found, host })], tone: 'good', save: say('ssh.save', { host }) }
   if (test.same === 'no' && test.known) return { ...plain, title: say('ssh.other'), text: [say('ssh.other.why', { host, known: sizeOf(test.known), found })], save: say('ssh.save.anyway'), anyway: true }
   return { ...plain, title: say('ssh.unsure'), text: [say('ssh.unsure.why', { host, found })], save: say('ssh.save.anyway'), anyway: true }

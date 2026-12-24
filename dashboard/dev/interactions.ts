@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 import type { Browser, Page } from 'playwright-core'
 import { AT_ONCE, launch, ORIGIN, serve, show, type Shown } from './browser.ts'
-import type { FakeOrca } from './fake-orca.ts'
+import { TRIES, type FakeOrca } from './fake-orca.ts'
 import { SCENES, type Scene } from './samples.ts'
 
 declare global {
@@ -46,6 +46,15 @@ const at = (page: string | null, part?: string): Shown => ({ live: false, prefs:
 const card = (page: Page, part: string) => page.locator(`[data-layer="page"] [data-part="${part}"]`)
 const sheet = (page: Page) => page.locator('[data-layer="part"]')
 const rows = (page: Page): Promise<string[]> => page.locator('tr[data-pid]').evaluateAll((all) => all.map((row) => (row as HTMLElement).dataset.pid!))
+const setup = (page: Page) => page.locator('[data-layer="setup"]')
+/** What the panel has asked the worker to do about SSH, in order. */
+const sshAsked = (page: Page): Promise<{ name: string; input: unknown }[]> => page.evaluate(() => window.fake.requests.filter(({ name }) => /ssh$/i.test(name)))
+/** Opens how a host is connected to, from its page, and waits for the names there are. */
+async function connect(page: Page): Promise<void> {
+  await page.locator('[data-layer="page"]').getByRole('button', { name: 'Options' }).click()
+  await page.getByRole('menuitem', { name: 'SSH connection' }).click()
+  await setup(page).getByRole('radio').first().waitFor()
+}
 /** How many times the processes of a host were asked for. */
 const asked = (page: Page): Promise<number> => page.evaluate(() => window.fake.requests.filter(({ name }) => name === 'fleet.processes').length)
 const settled = (page: Page): Promise<void> => page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== 'running')).then(() => undefined)
@@ -169,6 +178,134 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       const { style, colors, rate, minutes } = await saved(page)
       assert.deepEqual({ style, colors, rate, minutes }, { style: 'pixels', colors: 'heat', rate: 500, minutes: 5 })
       assert.equal(await page.getByRole('button', { name: '5 min', exact: true }).getAttribute('aria-pressed'), 'true')
+    }))
+
+  test('a host is chosen, tried and kept over SSH, and nothing is connected to before the button for it', () =>
+    on({ ...at('linux-amd'), scene: 'three', clock: true }, async (page) => {
+      await connect(page)
+      const names = await setup(page).getByRole('radio').evaluateAll((all) => all.map((one) => (one as HTMLInputElement).value))
+      assert.equal(names[0], 'render', 'the one like render-box is the first')
+      assert.equal(await setup(page).getByRole('radio', { checked: true }).count(), 0, 'and is not chosen for the person')
+      await setup(page).getByRole('button', { name: 'Test the connection' }).click()
+      await setup(page).getByRole('radio', { name: 'render' }).click()
+      assert.equal(await setup(page).getByRole('textbox').inputValue(), 'render')
+      await later(page)
+      assert.deepEqual((await sshAsked(page)).map(({ name }) => name), ['fleet.ssh'], 'looking and choosing only ask for the names')
+      await setup(page).getByRole('button', { name: 'Test the connection' }).click()
+      await setup(page).getByRole('heading', { name: 'It is the same computer' }).waitFor()
+      assert.deepEqual((await sshAsked(page)).slice(1), [{ name: 'fleet.testSsh', input: { id: 'linux-amd', alias: 'render' } }])
+      await setup(page).getByRole('button', { name: 'Read render-box over SSH' }).click()
+      await setup(page).waitFor({ state: 'detached' })
+      assert.deepEqual((await sshAsked(page)).at(-1), { name: 'fleet.saveSsh', input: { id: 'linux-amd', alias: 'render', anyway: false } })
+      // Open again, it says how it is read now, and can be undone.
+      await connect(page)
+      await setup(page).getByRole('heading', { name: 'Read over SSH as render' }).waitFor()
+      await setup(page).getByRole('button', { name: 'Stop reading it over SSH' }).click()
+      await setup(page).waitFor({ state: 'detached' })
+      assert.deepEqual((await sshAsked(page)).at(-1), { name: 'fleet.removeSsh', input: { id: 'linux-amd' } })
+    }))
+
+  test('with the keyboard alone, from the settings, and Escape goes back to them', () =>
+    on({ scene: 'ssh', live: false }, async (page) => {
+      await page.getByRole('button', { name: 'Options' }).press('Enter')
+      await page.getByRole('menuitem', { name: 'Settings' }).press('Enter')
+      const row = page.locator('[data-layer="settings"]').getByRole('button', { name: /ci-runner-07/ })
+      await row.press('Enter')
+      await setup(page).getByRole('radio').first().waitFor()
+      assert.deepEqual(await layers(page), ['setup'], 'what is behind cannot be used')
+      await page.keyboard.press('Tab')
+      await page.keyboard.type('gi')
+      assert.equal(await setup(page).getByRole('radio').count(), 1, 'what is written leaves only the names that have it')
+      await page.keyboard.press('Tab')
+      await page.keyboard.press('Space')
+      assert.equal(await setup(page).getByRole('radio', { checked: true }).inputValue(), 'gitea')
+      await setup(page).getByRole('textbox').press('Enter')
+      await setup(page).getByRole('button', { name: 'Read ci-runner-07 over SSH' }).waitFor()
+      await page.keyboard.press('Escape')
+      await setup(page).waitFor({ state: 'detached' })
+      assert.deepEqual(await layers(page), ['settings'])
+      assert.equal(await row.evaluate((button) => button === document.activeElement), true, 'the focus is where it was')
+    }))
+
+  test('what comes of a try is said, and is kept only when it answers; a doubt has to be accepted', async () => {
+    for (const ssh of TRIES.filter((one) => one !== 'same' && one !== 'waiting')) {
+      await on({ ...at('linux-amd'), scene: 'three', ssh }, async (page) => {
+        await connect(page)
+        await setup(page).getByRole('radio', { name: 'render' }).click()
+        await setup(page).getByRole('button', { name: 'Test the connection' }).click()
+        await setup(page).getByRole('button', { name: 'Test it again' }).waitFor()
+        assert.ok((await setup(page).getByRole('status').innerText()).length > 60, ssh)
+        const sure = setup(page).getByRole('button', { name: 'I am sure it is the same one' })
+        assert.equal(await setup(page).getByRole('status').getByRole('button', { name: /over SSH|I am sure|Add/ }).count(), ssh === 'other' || ssh === 'unsure' ? 1 : 0, ssh)
+        if (ssh !== 'other' && ssh !== 'unsure') return
+        await sure.click()
+        await setup(page).waitFor({ state: 'detached' })
+        assert.deepEqual((await sshAsked(page)).at(-1), { name: 'fleet.saveSsh', input: { id: 'linux-amd', alias: 'render', anyway: true } })
+      })
+    }
+  })
+
+  test('another name while one is tried forgets what comes of the first', () =>
+    on({ ...at('linux-amd'), scene: 'three', ssh: 'waiting', clock: true }, async (page) => {
+      await connect(page)
+      await setup(page).getByRole('radio', { name: 'render' }).click()
+      await setup(page).getByRole('button', { name: 'Test the connection' }).click()
+      await setup(page).getByRole('button', { name: 'Connecting to render…' }).waitFor()
+      await setup(page).getByRole('textbox').fill('me@192.0.2.7')
+      await setup(page).getByRole('button', { name: 'Test the connection' }).waitFor()
+      await setup(page).getByRole('textbox').fill('two words')
+      await setup(page).getByText('Only a name or an address').waitFor()
+      await setup(page).getByRole('textbox').press('Enter')
+      await later(page)
+      assert.equal((await sshAsked(page)).filter(({ name }) => name === 'fleet.testSsh').length, 1)
+    }))
+
+  test('who has only this computer is told that there can be others, and nobody else is', async () => {
+    await on({ scene: 'one', live: false }, async (page) => {
+      await page.getByText('Your other computers can be here too.').waitFor()
+      await page.getByRole('button', { name: 'Or add one over SSH' }).click()
+      await setup(page).getByRole('heading', { name: 'Add a host over SSH' }).waitFor()
+      await setup(page).getByRole('radio', { name: 'nas' }).click()
+      await setup(page).getByRole('button', { name: 'Test the connection' }).click()
+      await setup(page).getByRole('button', { name: 'Add this host' }).click()
+      await page.locator('.host .who', { hasText: 'nas' }).waitFor()
+      assert.equal(await page.getByText('Your other computers can be here too.').count(), 0)
+      await page.locator('.host .who', { hasText: 'nas' }).click()
+      await connect(page)
+      await setup(page).getByRole('button', { name: 'Remove this host' }).click()
+      await page.getByText('Your other computers can be here too.').waitFor()
+    })
+    await on({ scene: 'three', live: false }, async (page) => assert.equal(await page.getByText('Your other computers can be here too.').count(), 0))
+  })
+
+  test('a host whose SSH fails says why, what to do and when it is tried again, or now', () =>
+    on({ ...at('server'), scene: 'ssh' }, async (page) => {
+      const layer = page.locator('[data-layer="page"]')
+      await layer.getByRole('heading', { name: 'Its key has changed' }).waitFor()
+      await layer.getByText(/The next try is in \d+.min\./).waitFor()
+      assert.equal(await layer.locator('[data-part="memory"]').count(), 1, 'with what Orca tells of it')
+      await layer.getByRole('button', { name: 'Try again now' }).click()
+      assert.deepEqual(await page.evaluate(() => window.fake.requests.filter(({ name }) => name === 'fleet.retry').map(({ input }) => input)), [{ id: 'server' }])
+      await layer.getByRole('button', { name: 'Look at its connection' }).click()
+      await setup(page).getByRole('heading', { name: 'Its key has changed' }).waitFor()
+    }))
+
+  test('a worker that does not know about SSH, or does not answer, leaves the rest working', () =>
+    on({ ...at('linux-amd'), scene: 'three' }, async (page) => {
+      await page.evaluate(() => {
+        const { plugin } = window.fake.orca
+        const usual = plugin.request
+        plugin.request = (name, ...rest) => (/ssh$/i.test(name) ? Promise.reject(new Error('no handler')) : usual(name, ...rest))
+      })
+      await page.locator('[data-layer="page"]').getByRole('button', { name: 'Options' }).click()
+      await page.getByRole('menuitem', { name: 'SSH connection' }).click()
+      await setup(page).getByText('Orca did not give the names').waitFor()
+      await setup(page).getByRole('textbox').fill('render')
+      await setup(page).getByRole('button', { name: 'Test the connection' }).click()
+      await setup(page).getByText('Orca did not answer.').waitFor()
+      await page.keyboard.press('Escape')
+      await setup(page).waitFor({ state: 'detached' })
+      assert.deepEqual(await layers(page), ['page'])
     }))
 
   test('a card is dragged to another place, the others make room and nothing opens', () =>
@@ -692,6 +829,20 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       moves: ['panel div.shade ended', 'settings div.layer ended'],
       gone: '[data-layer="settings"], .shade'
     },
+    'how a host is connected to comes up over them': {
+      first: pressSettings,
+      act: (page) => press(page, 'Add a host over SSH'),
+      moves: ['panel div.shade ended', 'setup div.layer ended']
+    },
+    'and goes': {
+      first: async (page) => {
+        await pressSettings(page)
+        await press(page, 'Add a host over SSH')
+      },
+      act: (page) => page.keyboard.press('Escape'),
+      moves: ['panel div.shade ended', 'setup div.layer ended'],
+      gone: '[data-layer="setup"]'
+    },
     'a menu opens': {
       act: (page) => press(page, 'Options'),
       moves: ['overview div.menu pop ended']
@@ -793,20 +944,37 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     ['odd', 'local', ['cpu', 'vram', 'disk']],
     ['odd', 'blocked', ['memory']]
   ]
+  /** What sticks out of a layer, or is cut short without saying so. */
+  const spilt = (page: Page, layer: string): Promise<string[]> =>
+    page.locator(`[data-layer="${layer}"]`).evaluate((layer) => {
+      const { left, right } = layer.getBoundingClientRect()
+      const past = [...layer.querySelectorAll<HTMLElement>('*')].filter((el) => {
+        const box = el.getBoundingClientRect()
+        return box.width && !el.closest('svg, .hours, .tube') && (box.right > right + 1 || box.left < left - 1)
+      })
+      // Text cut short without saying so: its box is smaller than it and has no ellipsis.
+      const cut = [...layer.querySelectorAll<HTMLElement>('b, dd, p, h1, h2, td, th, small')].filter((el) => el.scrollWidth > el.clientWidth + 1 && el.clientWidth && getComputedStyle(el).display !== 'inline' && getComputedStyle(el).textOverflow !== 'ellipsis' && !el.querySelector('.cut, button'))
+      return [...past, ...cut].map((el) => `${el.tagName}.${el.className}: ${el.textContent!.slice(0, 40)}`)
+    })
   for (const [scene, host, part] of places.flatMap(([scene, host, parts]) => [undefined, ...parts].map((part) => [scene, host, part] as const))) {
     test(`nor of ${scene}/${host} ${part ?? 'page'}`, () =>
-      atEachWidth({ ...at(host, part), scene }, async (page, width) => {
-        const out = await page.locator(part ? '[data-layer="part"]' : '[data-layer="page"]').evaluate((layer) => {
-          const { left, right } = layer.getBoundingClientRect()
-          const past = [...layer.querySelectorAll<HTMLElement>('*')].filter((el) => {
-            const box = el.getBoundingClientRect()
-            return box.width && !el.closest('svg, .hours, .tube') && (box.right > right + 1 || box.left < left - 1)
-          })
-          // Text cut short without saying so: its box is smaller than it and has no ellipsis.
-          const cut = [...layer.querySelectorAll<HTMLElement>('b, dd, p, h1, h2, td, th, small')].filter((el) => el.scrollWidth > el.clientWidth + 1 && el.clientWidth && getComputedStyle(el).display !== 'inline' && getComputedStyle(el).textOverflow !== 'ellipsis' && !el.querySelector('.cut, button'))
-          return [...past, ...cut].map((el) => `${el.tagName}.${el.className}: ${el.textContent!.slice(0, 40)}`)
-        })
-        assert.deepEqual(out, [], `at ${width}`)
+      atEachWidth({ ...at(host, part), scene }, async (page, width) => assert.deepEqual(await spilt(page, part ? 'part' : 'page'), [], `at ${width}`)))
+  }
+  for (const ssh of ['same', 'key-unknown', 'key-changed'] as const) {
+    test(`nor of connecting to a host, when it is ${ssh}, or of the settings`, () =>
+      on({ ...at('linux-amd'), scene: 'three', ssh, aliases: ['render', 'a-name-that-is-much-longer-than-any-panel-has-room-for-in-one-line.example.com'] }, async (page) => {
+        await connect(page)
+        await setup(page).getByRole('radio', { name: 'render' }).click()
+        await setup(page).getByRole('button', { name: 'Test the connection' }).click()
+        await setup(page).getByRole('button', { name: 'Test it again' }).waitFor()
+        for (const width of [406, 300, 240]) {
+          await page.setViewportSize({ width, height: 900 })
+          await drawn(page)
+          assert.deepEqual(await spilt(page, 'setup'), [], `at ${width}`)
+        }
+        await page.keyboard.press('Escape')
+        await pressSettings(page)
+        assert.deepEqual(await spilt(page, 'settings'), [])
       }))
   }
 
