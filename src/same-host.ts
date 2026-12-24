@@ -1,0 +1,31 @@
+// Whether two computers are the same one, going by what each says of itself. Nothing here is asked of
+// anybody: it only compares.
+import type { MachineState, SshSize } from './model.ts'
+
+/** The same memory: what a system keeps for itself can change a little with each start. */
+const SAME_MEMORY = 0.02
+/** Two that started within this long of each other did it at once: each says it by its own clock. */
+const SAME_START_MS = 2 * 60_000
+
+export function isSameSize(one: SshSize, other: SshSize): boolean {
+  return one.cores === other.cores && Math.abs(one.memory - other.memory) <= other.memory * SAME_MEMORY
+}
+
+/** A host as it is read, and when it started, on this computer's clock. */
+export type Known = { state: MachineState; startedAt: number | null }
+
+const sizeOf = ({ host, memory }: MachineState): SshSize | null => (host.cores && memory ? { cores: host.cores, memory: memory.total } : null)
+const bare = (name: string): string => name.split('.')[0]!.toLowerCase().replace(/[^a-z0-9]/g, '')
+
+/** Whether a host over SSH (`added`) is one that Orca has paired. A paired one with the plugin says as
+ *  much of itself, up to when it started. Of any other Orca only tells its cores and its memory, which
+ *  many computers share, so its name in Orca has to be the one it gives itself too. */
+export function isSameHost(added: Known, paired: Known): boolean {
+  const [own, theirs] = [added.state.host, paired.state.host]
+  const [size, known] = [sizeOf(added.state), sizeOf(paired.state)]
+  if (!own.hostname || !size || !known || !isSameSize(size, known)) return false
+  // Not until it is known that it has no plugin, which could say that its name is another.
+  if (!theirs.hostname) return paired.state.beacon.remotePlugin === 'absent' && bare(own.hostname) !== '' && bare(own.hostname) === bare(paired.state.name)
+  const alike = own.hostname.toLowerCase() === theirs.hostname.toLowerCase() && own.platform === theirs.platform
+  return alike && added.startedAt !== null && paired.startedAt !== null && Math.abs(added.startedAt - paired.startedAt) <= SAME_START_MS
+}

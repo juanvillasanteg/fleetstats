@@ -182,8 +182,8 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
    *  macOS's notification settings can still hide it). The line never starts like a beacon: the
    *  machine's name in it is on one line, after "fleetstats:". */
   const showAlert = async (notice: AlertNotice): Promise<void> => {
-    // What a host that Orca has not paired is called is its SSH alias, which is not for the log.
-    const about = ssh?.readers.get(notice.id)?.name === undefined ? `"${notice.title}"` : `about ${notice.id}`
+    // What a host that Orca does not have is called is its SSH alias, which is not for the log.
+    const about = ssh?.addedAs(notice.id) === undefined ? `"${notice.title}"` : `about ${notice.id}`
     const what = oneLine(`${notice.kind} alert ${about}`).slice(0, 200)
     try {
       // Only `title` and `body`: Orca refuses a field it does not know.
@@ -253,6 +253,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     {
       run: runner.run,
       ssh: ssh?.readers,
+      addedAs: (id) => ssh?.addedAs(id),
       onSame: (added, paired) => void ssh?.join(added, paired),
       now: deps.now,
       localSample: () => deps.sampler.latest(),
@@ -315,6 +316,12 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     if (typeof intervalMs === 'number' && (typeof id === 'string' || id === null)) activePoller.setView({ id, intervalMs })
     else activePoller.setView(null)
   }
+  /** The machine a panel asks about. */
+  const idAsked = (input: unknown): string => {
+    const id = input && typeof input === 'object' ? (input as { id?: unknown }).id : undefined
+    if (typeof id !== 'string' || !id) throw Object.assign(new Error('needs { id }'), { code: 'invalid_params' })
+    return id
+  }
   /** What a panel asks about a host over SSH, taken as if anybody could have sent it: a host there is,
    *  or null for a new one, and what `ssh` can be given. Not which of them was wrong, nor what it
    *  was: Orca can write down why a request failed. */
@@ -340,8 +347,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     // This computer's whole process list (read only while asked), or a paired Mac's newest top
     // list with its age. Counts as a heartbeat: a panel is open.
     orca.panels.handle('fleet.processes', async (input) => {
-      const id = input && typeof input === 'object' && typeof input.id === 'string' ? input.id : null
-      if (!id) throw Object.assign(new Error('fleet.processes needs { id }'), { code: 'invalid_params' })
+      const id = idAsked(input)
       activePoller.heartbeat()
       activePoller.wantProcesses(id)
       if (id !== LOCAL_ID) return remoteAnswer(id, activePoller.stateOf(id), activePoller.processLineOf(id), deps.now())
@@ -355,13 +361,11 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     // Asked for apart, when a panel shows the cores of one machine over time: for every machine and
     // in every snapshot it would be too much.
     orca.panels.handle('fleet.cores', (input) => {
-      const id = input && typeof input === 'object' && typeof input.id === 'string' ? input.id : null
-      if (!id) throw Object.assign(new Error('fleet.cores needs { id }'), { code: 'invalid_params' })
+      const id = idAsked(input)
       return { machineId: id, cores: activePoller.coresOf(id) }
     }),
     orca.panels.handle('fleet.retry', (input) => {
-      const id = input && typeof input === 'object' && typeof input.id === 'string' ? input.id : null
-      if (!id) throw Object.assign(new Error('fleet.retry needs { id }'), { code: 'invalid_params' })
+      const id = idAsked(input)
       activePoller.heartbeat()
       return { ok: activePoller.retry(id) }
     }),
@@ -377,9 +381,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       return { ok: await ssh!.save(id, alias, input.anyway === true) }
     }),
     orca.panels.handle('fleet.removeSsh', async (input) => {
-      const id = input && typeof input === 'object' && typeof input.id === 'string' ? input.id : null
-      if (!id || !ssh) throw Object.assign(new Error('fleet.removeSsh needs { id }'), { code: 'invalid_params' })
-      return { ok: await ssh.remove(id) }
+      return { ok: (await ssh?.remove(idAsked(input))) ?? false }
     })
   )
 

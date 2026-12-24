@@ -97,6 +97,8 @@ small { font-size: 11px; font-weight: 400; color: var(--muted); }
 .act.main:hover { background: var(--hi); }
 .act:is([aria-disabled=true], :disabled) { opacity: .55; cursor: default; }
 .about { font-size: 11px; line-height: 15px; color: var(--muted); text-wrap: pretty; }
+/* What is said under everything else, in the middle. */
+.foot { padding: 2px 20px 4px; font-size: 11px; line-height: 16px; text-align: center; color: var(--muted); text-wrap: pretty; }
 /* The bottom, the middle and the top of a graph. */
 .lines { background: linear-gradient(var(--hair) 0 0) top, linear-gradient(var(--hair) 0 0) center, linear-gradient(var(--hair) 0 0) bottom; background-size: 100% 1px; background-repeat: no-repeat; }
 .ends { display: flex; justify-content: space-between; gap: 8px; min-height: 13px; margin-top: 4px; font-size: 11px; line-height: 13px; color: var(--muted); white-space: nowrap; }

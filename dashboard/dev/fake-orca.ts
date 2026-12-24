@@ -1,12 +1,12 @@
 // A stand-in for the `window.orca` of an Orca frame: it answers as the worker does, with the hosts
 // of samples.ts, and posts new readings at the pace the panel asks for.
 import { CoreRing } from '../../src/core-history.ts'
-import type { FleetSnapshot, FleetUpdate, HistoryColumns, MachineView, PackedCores, SshProblem, SshTest } from '../../src/model.ts'
+import type { FleetSnapshot, FleetUpdate, HistoryColumns, MachineView, PackedCores, SshTest } from '../../src/model.ts'
 import { ALIASES, healthOf, host, KINDS, processesFor, SCENES, THRESHOLDS, type Scene } from './samples.ts'
 
 /** What comes of trying to connect to a host: it is the one that Orca has, it is another, that
  *  cannot be told, nothing yet, or why it cannot be read. */
-export const TRIES = ['same', 'other', 'unsure', 'waiting', 'key-unknown', 'key-changed', 'denied', 'no-answer', 'refused', 'no-alias', 'no-ssh', 'bad-config', 'not-supported', 'broken'] as const satisfies readonly (SshProblem | string)[]
+export const TRIES = ['same', 'other', 'unsure', 'waiting', 'key-unknown', 'key-changed', 'denied', 'no-answer', 'refused', 'no-alias', 'no-ssh', 'bad-config', 'not-supported', 'broken'] as const
 export type Try = (typeof TRIES)[number]
 
 export type FakeOptions = {
@@ -46,7 +46,7 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
   let beat = 0
   let timer: ReturnType<typeof setInterval> | undefined
 
-  const chosen = machines.filter((machine) => machine.ssh).map(({ id, name }) => ({ id, alias: aliases.find((alias) => name.replaceAll('-', '').startsWith(alias)) ?? name }))
+  const chosen = new Map(machines.filter((machine) => machine.ssh).map(({ id, name }) => [id, aliases.find((alias) => name.replaceAll('-', '').startsWith(alias)) ?? name]))
   function tryAlias(id: string | null): Promise<SshTest> {
     if (ssh === 'waiting') return new Promise(() => {})
     if (ssh !== 'same' && ssh !== 'other' && ssh !== 'unsure') return Promise.resolve({ ok: false, problem: ssh })
@@ -58,15 +58,15 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
   }
   /** As the worker does: from now on it is read with that alias, or not any more. */
   function keep(id: string | null, alias: string | null): { ok: boolean } {
-    const at = chosen.findIndex((one) => one.id === id)
-    if (at >= 0) chosen.splice(at, 1)
-    if (alias === null) machines = machines.filter((machine) => machine.id !== id || !machine.ssh?.only).map((machine) => (machine.id === id ? { ...machine, ssh: undefined } : machine))
-    else if (id === null) {
-      const added = `ssh-${chosen.length}`
-      chosen.push({ id: added, alias })
+    if (alias === null) {
+      chosen.delete(id!)
+      machines = machines.filter((machine) => machine.id !== id || !machine.ssh?.only).map((machine) => (machine.id === id ? { ...machine, ssh: undefined } : machine))
+    } else if (id === null) {
+      const added = `ssh-${chosen.size}`
+      chosen.set(added, alias)
       machines = [...machines, { ...host({ ...KINDS.small, id: added, name: alias }, Date.now(), every), ssh: { only: true, problem: null, retryAt: null } }]
     } else {
-      chosen.push({ id, alias })
+      chosen.set(id, alias)
       machines = machines.map((machine) => (machine.id === id ? { ...machine, ssh: { ...machine.ssh, problem: null, retryAt: null } } : machine))
     }
     read()
@@ -149,7 +149,7 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
           const machine = machines.find((one) => one.id === id)
           return Promise.resolve({ machineId: id, cores: machine ? coresOf(machine) : null })
         }
-        if (name === 'fleet.ssh') return Promise.resolve({ chosen: structuredClone(chosen), aliases })
+        if (name === 'fleet.ssh') return Promise.resolve({ chosen: [...chosen].map(([id, alias]) => ({ id, alias })), aliases })
         const { id = null, alias = null } = (input ?? {}) as { id?: string | null; alias?: string }
         if (name === 'fleet.testSsh') return tryAlias(id)
         if (name === 'fleet.saveSsh') return Promise.resolve(keep(id, alias))

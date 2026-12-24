@@ -7,8 +7,9 @@ import { encodeBeacon } from '../src/beacon.ts'
 import { startMonitor, type Monitor, type MonitorDeps } from '../src/monitor.ts'
 import { FleetPoller, SSH_RETRY } from '../src/poller.ts'
 import { readSettings } from '../src/settings.ts'
+import { isSameSize } from '../src/same-host.ts'
 import { SshFailure, type RemoteReader } from '../src/ssh.ts'
-import { isSame, SSH_HOSTS_MAX, SshHosts, type SshDeps } from '../src/ssh-hosts.ts'
+import { SSH_HOSTS_MAX, SshHosts, type SshDeps } from '../src/ssh-hosts.ts'
 import { diagnosticsFor, envelope, errorResult, FakeCli, FakeTime, flush, localSample, okResult } from './helpers.ts'
 
 const GIB = 2 ** 30
@@ -32,10 +33,9 @@ function fakeSsh({ aliases = ['build', 'db'], before = () => null, free = 0.5, n
   const deps: SshDeps = {
     aliases: async () => aliases,
     before,
-    reader: (alias, name): RemoteReader => {
+    reader: (alias): RemoteReader => {
       made.push(alias)
       return {
-        name,
         read: async () => {
           read.push(alias)
           const problem = ends.get(alias)
@@ -154,7 +154,7 @@ describe('an alias is kept only once it has answered', () => {
       assert.equal(await hosts.save('env-a', 'build', false), says === 'yes', `${says}, on its own`)
       if (says !== 'yes') assert.equal(await hosts.save('env-a', 'build', true), true, `${says}, and the person is sure`)
     }
-    assert.equal(isSame({ cores: 8, memory: 100 }, { cores: 8, memory: 99 }), true)
+    assert.equal(isSameSize({ cores: 8, memory: 100 }, { cores: 8, memory: 99 }), true)
   })
 
   test('also when Orca fails as it is asked', async () => {
@@ -268,8 +268,7 @@ describe('one that cannot be read', () => {
   function polled(end: { problem: SshProblem | null }) {
     const time = new FakeTime()
     const tries: Record<string, number[]> = { 'env-a': [], 'ssh-1': [] }
-    const reader = (id: string, name?: string): RemoteReader => ({
-      name,
+    const reader = (id: string): RemoteReader => ({
       read: async () => {
         tries[id]!.push(time.now())
         if (end.problem) throw new SshFailure(end.problem, 'x')
@@ -282,8 +281,8 @@ describe('one that cannot be read', () => {
       return args[0] === 'diagnostics' ? okResult(diagnosticsFor({ collectedAt: time.now() })) : okResult(envelope({}))
     })
     const logs: string[] = []
-    const ssh = new Map([['env-a', reader('env-a')], ['ssh-1', reader('ssh-1', 'pi')]])
-    const poller = new FleetPoller({ ssh, run: cli.run, now: time.now, localSample: () => localSample({ t: time.now() }), localName: () => 'desk', pluginIds: ['fleetstats'], log: (line) => logs.push(line) }, readSettings({}))
+    const ssh = new Map([['env-a', reader('env-a')], ['ssh-1', reader('ssh-1')]])
+    const poller = new FleetPoller({ ssh, addedAs: (id) => (id === 'ssh-1' && ssh.has(id) ? 'pi' : undefined), run: cli.run, now: time.now, localSample: () => localSample({ t: time.now() }), localName: () => 'desk', pluginIds: ['fleetstats'], log: (line) => logs.push(line) }, readSettings({}))
     /** Lets time go by with a panel that is closed and opened again now and then. */
     const pass = async (ms: number, step = 5_000): Promise<void> => {
       for (let gone = 0; gone < ms; gone += step) {

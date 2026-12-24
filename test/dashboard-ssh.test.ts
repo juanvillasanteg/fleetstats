@@ -2,7 +2,9 @@
 // first, and what each outcome is in words. The hosts are invented.
 import { assert, test } from 'orca/testing'
 import { ALIASES, SCENES } from '../dashboard/dev/samples.ts'
-import { canSsh, likeliest, nextTry, offered, problemSaid, rowsOf, testSaid } from '../dashboard/src/model/ssh.ts'
+import { canSsh, likeliest, offered, offersSsh, problemSaid, rowsOf, testSaid, troubleOf, troubleStory } from '../dashboard/src/model/ssh.ts'
+import type { FleetView } from '../dashboard/src/data/binding.ts'
+import { isAlone } from '../dashboard/src/model/notice.ts'
 import type { MachineView, SshProblem } from '../src/model.ts'
 
 const NOW = 1_800_000_000_000
@@ -76,10 +78,22 @@ test('the settings say how each host is read, and this computer is not one of th
   assert.equal(canSsh(machines[0]!), false)
 })
 
-test('when the next try is', () => {
-  const machine = (retryAt: number | null) => ({ ssh: { problem: 'denied', retryAt } }) as MachineView
-  assert.equal(nextTry(machine(NOW + 12 * 60_000), NOW)!.replaceAll('\u00a0', ' '), 'The next try is in 12 min.')
-  assert.equal(nextTry(machine(NOW - 5), NOW), 'Trying again now.')
-  assert.equal(nextTry(machine(null), NOW), null)
-  assert.equal(nextTry({} as MachineView, NOW), null)
+test('what is wrong now, and when the next try is', () => {
+  const machine = (retryAt: number | null, online = true) => ({ online, ssh: { problem: 'denied', retryAt } }) as MachineView
+  assert.equal(troubleOf(machine(NOW + 12 * 60_000), NOW)!.next!.replaceAll('\u00a0', ' '), 'The next try is in 12 min.')
+  assert.equal(troubleOf(machine(NOW - 5), NOW)!.next, 'Trying again now.')
+  assert.equal(troubleOf(machine(null), NOW)!.next, null)
+  assert.deepEqual([troubleOf(machine(null), NOW)!.command, troubleOf(machine(null), NOW, 'render')!.command], [null, 'ssh render'])
+  assert.deepEqual([troubleStory(machine(null)), troubleStory(machine(null, false))], ['It does not let you in, so only what Orca tells is shown.', 'It does not let you in.'])
+  const [, well, , , basic, windows] = SCENES.ssh(NOW)
+  assert.deepEqual([troubleOf(well!, NOW), troubleStory(well!), troubleOf(basic!, NOW)], [null, null, null])
+  assert.deepEqual([well!, basic!, windows!].map(offersSsh), [false, true, false], 'only where there is more to see')
+})
+
+test('this computer is alone when there is no other, and nothing says that one is missing', () => {
+  const view = (machines: MachineView[], error: string | null = null) => ({ ready: true, error, cli: null, omitted: 0, machines }) as unknown as FleetView
+  assert.equal(isAlone(view(SCENES.one(NOW))), true)
+  assert.equal(isAlone(view(SCENES.one(NOW), 'the hosts could not be listed')), false)
+  assert.equal(isAlone(view(SCENES.three(NOW))), false)
+  assert.equal(isAlone(null), false)
 })

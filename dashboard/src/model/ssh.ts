@@ -12,6 +12,9 @@ type Named = Pick<MachineView, 'name' | 'host'>
 /** Whether a host can be read over SSH, as far as is known: Windows cannot. */
 export const canSsh = (machine: MachineView): boolean => machine.kind === 'remote' && machine.host.platform !== 'win32'
 
+/** Whether its page offers it: there is little to see of it, and there would be more. */
+export const offersSsh = (machine: MachineView): boolean => canSsh(machine) && machine.online && machine.tier === 'basic' && !machine.ssh
+
 /** A host in the settings: what it is called and how it is read. */
 export type HostRow = { id: string; name: string; how: string; red: boolean; can: boolean }
 
@@ -68,15 +71,17 @@ export type Said = {
   save: string | null
   /** The person has to be told that it may not be the same computer. */
   anyway: boolean
+  /** When it will be tried again. */
+  next: string | null
 }
 
 const IN_A_TERMINAL: ReadonlySet<SshProblem> = new Set<SshProblem>(['key-unknown', 'denied', 'bad-config'])
 
-/** Why a host cannot be read over SSH. `alias` is null where it is not known: on a host's page. */
+/** Why a host cannot be read over SSH. `alias` is null where it is not known. */
 export function problemSaid(problem: SshProblem, alias: string | null): Said {
   const text = [say(`ssh.${problem}.why`)]
   if (problem === 'key-unknown' || problem === 'key-changed' || problem === 'denied') text.push(say(`ssh.${problem}.more`))
-  return { title: say(`ssh.${problem}`), text, command: alias !== null && IN_A_TERMINAL.has(problem) ? `ssh ${alias}` : null, tone: problem === 'key-changed' ? 'red' : 'plain', save: null, anyway: false }
+  return { title: say(`ssh.${problem}`), text, command: alias !== null && IN_A_TERMINAL.has(problem) ? `ssh ${alias}` : null, tone: problem === 'key-changed' ? 'red' : 'plain', save: null, anyway: false, next: null }
 }
 
 const sizeOf = ({ cores, memory }: SshSize): string => say('ssh.size', { cores: say('note.cores', { count: cores }), memory: memorySize(memory) })
@@ -85,16 +90,23 @@ const sizeOf = ({ cores, memory }: SshSize): string => say('ssh.size', { cores: 
 export function testSaid(test: SshTest, alias: string, host: string | null): Said {
   if (!test.ok) return problemSaid(test.problem, alias)
   const found = sizeOf(test.found)
-  const plain = { command: null, tone: 'plain' as const, anyway: false }
+  const plain = { command: null, tone: 'plain' as const, anyway: false, next: null }
   if (host === null || test.same === null) return { ...plain, title: say('ssh.answers'), text: [say('ssh.answers.new', { found })], tone: 'good', save: host === null ? say('ssh.save.new') : say('ssh.save', { host }) }
   if (test.same === 'yes') return { ...plain, title: say('ssh.same', { host }), text: [say('ssh.same.why', { found, host })], tone: 'good', save: say('ssh.save', { host }) }
   if (test.same === 'no' && test.known) return { ...plain, title: say('ssh.other'), text: [say('ssh.other.why', { host, known: sizeOf(test.known), found })], save: say('ssh.save.anyway'), anyway: true }
   return { ...plain, title: say('ssh.unsure'), text: [say('ssh.unsure.why', { host, found })], save: say('ssh.save.anyway'), anyway: true }
 }
 
-/** When a host that cannot be read will be tried again, or null when it is not known. */
-export function nextTry(machine: MachineView, now: number): string | null {
-  const at = machine.ssh?.retryAt
-  if (at === null || at === undefined) return null
-  return at - now < 1_000 ? say('ssh.next.now') : say('ssh.next', { time: lasting(at - now) })
+/** What is wrong with how a host is read over SSH now, and when it will be tried again; null when it
+ *  is well. A host's page does not know its `alias`. */
+export function troubleOf({ ssh }: MachineView, now: number, alias: string | null = null): Said | null {
+  if (!ssh?.problem) return null
+  const wait = ssh.retryAt === null ? null : ssh.retryAt - now
+  const next = wait === null ? null : wait < 1_000 ? say('ssh.next.now') : say('ssh.next', { time: lasting(wait) })
+  return { ...problemSaid(ssh.problem, alias), next }
+}
+
+/** The same in a sentence, for its card on the overview. */
+export function troubleStory({ ssh, online }: MachineView): string | null {
+  return ssh?.problem ? say(online ? 'story.ssh.less' : 'story.ssh', { problem: say(`ssh.${ssh.problem}`) }) : null
 }

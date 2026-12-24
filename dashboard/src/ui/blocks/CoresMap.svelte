@@ -74,7 +74,7 @@
   .count { min-width: 30px; align-self: center; text-align: right; font-size: 11px; line-height: 13px; color: var(--muted); }
   .hours { grid-column: 1; position: relative; height: 17px; overflow: clip; font-size: 11px; line-height: 13px; color: var(--muted); }
   .hours span { position: absolute; top: 4px; padding-left: 4px; border-left: 1px solid var(--hair); }
-  .about { margin-top: 6px; font-size: 11px; line-height: 15px; color: var(--muted); text-wrap: pretty; }
+  .about { margin-top: 6px; }
   .list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px 20px; }
   .list li { display: grid; grid-template-columns: 18px minmax(0, 1fr) 34px; align-items: center; gap: 6px; height: 19px; font-size: 11px; }
   .list span:first-child { color: var(--muted); }

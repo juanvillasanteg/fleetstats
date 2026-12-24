@@ -79,7 +79,7 @@ A host with Linux or macOS can be read over SSH, which gives everything there is
 1. Open **Settings** in the panel and, under **Hosts**, press the host, or **Add a host over SSH** for one that Orca does not have.
 2. Choose the name you connect with: what you write after `ssh` in a terminal. The names in your `~/.ssh/config` are there to pick from, and the one most like the host comes first. Any other name or address can be written.
 3. **Test the connection**. It has to connect without asking for anything: with a key, and with the host already in `known_hosts`. The same goes for any host on the way to it (`ProxyJump`). A Mac has to have **Remote Login** on, in System Settings > General > Sharing.
-4. When it answers, FleetStats compares its cores and memory with what Orca says of the paired host, and tells you if they are not the same. You decide whether to keep it.
+4. When it answers, FleetStats compares its cores and memory with what Orca says of the paired host, and tells you if they are not the same. You decide whether to keep it. One that Orca does not have cannot be compared: the panel says what it has found. If you pair it later, it becomes that host as soon as FleetStats can tell that they are the same.
 
 **It connects only to the hosts you have chosen**, and to test one, only when you press the button. Pairing a host with Orca is not enough, and its name there is never taken for an SSH one. It never accepts a key for you, nor a new one in place of the one that was known.
 

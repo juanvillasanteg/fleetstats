@@ -8,7 +8,7 @@ import { DEFAULTS, loadPrefs, savePrefs, storeOf, type Place, type Prefs } from 
 import { sshLine, type SshLine } from '../data/ssh.ts'
 import { arrange, type Fleet } from '../model/fleet.ts'
 import { cardOf, type Card, type Part } from '../model/host.ts'
-import { noticeOf } from '../model/notice.ts'
+import { isAlone, noticeOf } from '../model/notice.ts'
 import { hostOf } from '../model/page.ts'
 import { processesOf, type ProcessAnswer } from '../model/processes.ts'
 import type { Host } from '../model/view.ts'
@@ -46,8 +46,7 @@ export class Panel {
     fahrenheit: this.#ready!.fahrenheit
   })
   notice = $derived(noticeOf(this.view))
-  /** This computer is the only one there is, as far as is known. */
-  alone = $derived(this.notice === null && this.machines.length === 1 && this.machines[0]!.kind === 'local')
+  alone = $derived(isAlone(this.view))
   /** The host whose page is open, and the one whose component is. One that left the fleet closes
    *  them, and opens them again if it was only the worker starting over. */
   page = $derived(this.#find(this.prefs.page))
@@ -60,7 +59,7 @@ export class Panel {
   #answer: ProcessAnswer | null = $state.raw(null)
   /** The host whose processes something on screen names, if any: only then are they asked for. */
   naming: string | null = $derived.by(() => {
-    let machine = this.page
+    let machine = this.setup ? null : this.page
     if (this.place) machine = NAMING.has(this.place.part) ? this.place.machine : null
     const { state, reason } = machine?.processes ?? {}
     // There is no list to ask for: what is said instead is known already.

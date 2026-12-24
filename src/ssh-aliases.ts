@@ -5,10 +5,11 @@
 //
 // It can be anything: a file that includes itself, one that never ends, a pipe. So there is a limit
 // to how large each is, how many there are and how deep, and only files are opened.
-import { readdir, readFile, realpath, stat } from 'node:fs/promises'
+import { realpath, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { isSshAlias } from './bounds.ts'
+import { listDir, readTextBounded } from './linux-system.ts'
 
 export const ALIAS_LIMITS = {
   /** Larger than this, a file is not read at all: half of one could end in half of a name. */
@@ -51,7 +52,7 @@ async function filesOf(pattern: string, home: string, folder: string): Promise<s
     const like = new RegExp(`^${part.replace(/[.+^${}()|[\]\\]/g, '\\$&').replaceAll('*', '.*').replaceAll('?', '.')}$`)
     const inside = await Promise.all(
       found.map(async (one) => {
-        const names = await readdir(one).catch(() => [])
+        const names = (await listDir(one)) ?? []
         // As a shell does: one that is hidden has to be asked for.
         return names.slice(0, ALIAS_LIMITS.entries).filter((name) => like.test(name) && (part.startsWith('.') || !name.startsWith('.'))).sort().map((name) => path.join(one, name))
       })
@@ -70,16 +71,12 @@ export async function sshAliases(home: string = os.homedir()): Promise<string[]>
 
   async function read(file: string, depth: number): Promise<void> {
     if (depth > ALIAS_LIMITS.depth || seen.size >= ALIAS_LIMITS.files) return
-    let text: string
-    try {
-      const real = await realpath(file)
-      const about = await stat(real)
-      if (seen.has(real) || !about.isFile() || about.size > ALIAS_LIMITS.fileBytes) return
-      seen.add(real)
-      text = await readFile(real, 'utf8')
-    } catch {
-      return
-    }
+    const real = await realpath(file).catch(() => null)
+    // Not even opened unless it is a file: a pipe would wait for somebody to write.
+    if (real === null || seen.has(real) || !(await stat(real).catch(() => null))?.isFile()) return
+    seen.add(real)
+    const text = await readTextBounded(real, ALIAS_LIMITS.fileBytes)
+    if (text === null) return
     for (const line of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
       const [keyword, ...words] = wordsOf(line)
       if (keyword === 'include') {

@@ -63,10 +63,11 @@ export const PROGRAMS: readonly Program[] = [
     //                An installer can have added one that anybody on the computer can write to: that
     //                puts at risk everything that is found by the PATH, `git` in Orca itself first of all,
     //                and going round it only here would mend nothing.
-    // What would give them something is the folder Orca was started from. Windows looks there before the
-    // PATH, and so does an entry of the PATH that is empty or not absolute, on any system: it can be a
-    // repository, with an `ssh` of whoever wrote it. So `ssh` is found here, only in absolute folders,
-    // and started by its full path; and the `ssh` of a host on the way (ProxyJump) is that same one.
+    // What would give them something is the folder Orca was started from: it can be a repository, with an
+    // `ssh` of whoever wrote it. On Windows a program with no path is looked for there before the PATH,
+    // and an entry of the PATH that is empty or not absolute leads there on any system. So `ssh` is found
+    // here, only in absolute folders, and started by its full path. On Linux and a Mac, that of a host on
+    // the way (ProxyJump) is then the same one.
     files: ['<PATH>/ssh'],
     asks: [
       [

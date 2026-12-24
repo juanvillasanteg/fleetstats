@@ -2,7 +2,8 @@
 // one merged state and a history ring per machine.
 //
 // Rules:
-// - At most one CLI call per machine at a time, and every call has a timeout.
+// - At most one CLI call per machine at a time, and every call has a timeout. The one there can be
+//   besides is what a person asks for as they test an alias (`sizeOf`).
 // - Calls run in two lanes. This computer's own calls and those to machines that answer share
 //   `maxConcurrent` slots. A machine moves to `maxProbes` slots of its own (the probe lane) as
 //   soon as a call to it fails or times out, and stays there while it is connecting, offline or
@@ -34,7 +35,7 @@ import {
 import { clipText, isPluginKey, TEXT_LIMITS } from './bounds.ts'
 import type { CommandResult, CommandRunner } from './cli.ts'
 import { problemOf, type RemoteReader } from './ssh.ts'
-import { isSame } from './ssh-hosts.ts'
+import { isSameHost, type Known } from './same-host.ts'
 import { MAC_FIGURES_MAX_AGE_MS, memoryElevated, memoryReasons, memorySummary, type HealthSettings, type MemoryRules } from './health.ts'
 import { CoreRing, MAX_CORES_KEPT } from './core-history.ts'
 import { HistoryRing } from './history.ts'
@@ -50,6 +51,7 @@ import {
   parseLocalHostName,
   parseLogs,
   parseSize,
+  type EnvironmentEntry,
   type Envelope,
   type RemotePluginInfo
 } from './parse.ts'
@@ -137,7 +139,10 @@ export const RESUME_QUIET_MS = 60_000
 export type PollerSettings = { fastIntervalMs: number; slowIntervalMs: number; health: HealthSettings; memoryRules?: MemoryRules }
 
 export type PollerDeps = {
-  ssh?: Map<string, RemoteReader>
+  ssh?: ReadonlyMap<string, RemoteReader>
+  /** What to call a host over SSH that the person added, which is there whether Orca has it or not:
+   *  its alias. Undefined for any other. It is shown here, and never logged. */
+  addedAs?: (id: string) => string | undefined
   run: CommandRunner
   now: () => number
   /** The shared local sampler's newest reading. */
@@ -162,28 +167,10 @@ export type PollerDeps = {
   onMemoryLost?: (event: LostEvent) => void
   /** When this computer's newest process list was taken (worker clock); null before the first. */
   localProcessesAt?: () => number | null
-  /** A host read over SSH that Orca did not have (`added`) is the same computer as one that it has
-   *  (`paired`): it should be read as that one. It can be told more than once. */
+  /** A host over SSH that Orca did not have (`added`) is the same computer as one that it has
+   *  (`paired`): it should be read as that one. */
   onSame?: (added: string, paired: string) => void
   log?: (message: string) => void
-}
-
-/** Two computers that say they started within this long of each other did it at once: each says it
- *  by its own clock. */
-const SAME_START_MS = 2 * 60_000
-
-/** Whether a host over SSH is one that Orca has paired. A paired one with the plugin says as much of
- *  itself, up to when it started. Of any other Orca only tells its cores and its memory, which many
- *  computers share, so its name in Orca has to be the one it gives itself too. */
-function isSameHost(added: MachineState, paired: MachineState, startedAt: (state: MachineState) => number | null): boolean {
-  const [one, other] = [added.host, paired.host]
-  const alike = (text: string | null): string => (text ?? '').split('.')[0]!.toLowerCase().replace(/[^a-z0-9]/g, '')
-  if (!one.hostname || !one.cores || !other.cores || !added.memory || !paired.memory) return false
-  if (!isSame({ cores: one.cores, memory: added.memory.total }, { cores: other.cores, memory: paired.memory.total })) return false
-  // Not until it is known that it has no plugin, which could say that its name is another.
-  if (!other.hostname) return paired.beacon.remotePlugin === 'absent' && alike(one.hostname) !== '' && alike(one.hostname) === alike(paired.name)
-  const [from, to] = [startedAt(added), startedAt(paired)]
-  return one.hostname.toLowerCase() === other.hostname.toLowerCase() && one.platform === other.platform && from !== null && to !== null && Math.abs(from - to) <= SAME_START_MS
 }
 
 /** A remote's newest process line, as the poller holds it. */
@@ -206,8 +193,6 @@ type Slot = {
   name: string
   kind: 'local' | 'remote'
   runtimeId: string | null
-  /** Orca has not paired it: it is read over SSH or not at all. */
-  only: boolean
   busy: boolean
   /** When the call it is busy with started. */
   callStartedAt: number | null
@@ -221,6 +206,8 @@ type Slot = {
   latencyMs: number | null
   error: string | null
   diag: DiagnosticsSample | null
+  /** How much of it there is, as Orca last said. */
+  size: SshSize | null
   /** When the last good diagnostics arrived. */
   diagAt: number | null
   /** Remote clock minus local clock, from diagnostics `collectedAt`. */
@@ -296,6 +283,10 @@ export class FleetPoller {
   private readonly deps: PollerDeps
   private settings: PollerSettings
   private readonly slots = new Map<string, Slot>()
+  /** The hosts Orca has, by the last list it gave. */
+  private paired = new Map<string, EnvironmentEntry>()
+  /** The hosts that onSame has been told of since that list. */
+  private readonly told = new Set<string>()
   private readonly running: Record<Lane, number> = { main: 0, probe: 0, ssh: 0 }
   private envBusy = false
   private envDue = 0
@@ -319,7 +310,7 @@ export class FleetPoller {
     this.settings = settings
     const local = this.newSlot(LOCAL_ID, deps.localName(), 'local', null)
     this.slots.set(LOCAL_ID, local)
-    for (const [id, { name }] of deps.ssh ?? []) if (name !== undefined) this.slots.set(id, this.newSlot(id, name, 'remote', null, true))
+    for (const id of deps.ssh?.keys() ?? []) this.settle(id)
   }
 
   // --- public surface -------------------------------------------------------------------------
@@ -355,8 +346,8 @@ export class FleetPoller {
       if (shown.failures > 0 || !this.watches(shown.id, now)) continue // keep the back-off
       // Another pace: no read waits longer than one interval of the new one.
       const ceiling = opened ? now : now + this.cliIntervalOf(shown, now)
-      shown.due.diag = Math.min(shown.due.diag, ceiling)
-      if (!shown.ssh) shown.due.beacon = Math.min(shown.due.beacon, opened ? now : now + this.intervalOf(shown, now))
+      this.sooner(shown, 'diag', ceiling)
+      this.sooner(shown, 'beacon', opened ? now : now + this.intervalOf(shown, now))
     }
     this.tick()
   }
@@ -407,10 +398,10 @@ export class FleetPoller {
       this.envDue = Math.min(this.envDue, now)
       for (const slot of this.slots.values()) {
         if (slot.failures > 0) continue // keep the back-off
-        slot.due.diag = Math.min(slot.due.diag, now)
-        if (!slot.ssh) slot.due.beacon = Math.min(slot.due.beacon, now)
+        this.sooner(slot, 'diag', now)
+        this.sooner(slot, 'beacon', now)
         // A panel just opened: has the plugin been installed on a basic machine meanwhile?
-        if (slot.kind === 'remote' && !slot.beaconFresh && slot.keyFailures === 0) slot.due.keys = Math.min(slot.due.keys, now)
+        if (slot.kind === 'remote' && !slot.beaconFresh && slot.keyFailures === 0) this.sooner(slot, 'keys', now)
       }
     }
     this.tick()
@@ -433,27 +424,39 @@ export class FleetPoller {
     return true
   }
 
-  /** Another way of reading machine `id`: over SSH, with another alias, or not over SSH any more. It
-   *  begins again, with the history there was. One that Orca has not paired comes and goes with it. */
+  /** Machine `id` is read in another way from now on: over SSH, with another alias, or not over SSH
+   *  any more. */
   sshChanged(id: string): void {
-    const before = this.slots.get(id)
-    const name = this.deps.ssh?.get(id)?.name
-    const only = !before || before.only
-    if (only && name === undefined) {
-      if (!before) return
-      this.slots.delete(id)
-    } else {
-      const slot = this.newSlot(id, only ? name! : before!.name, 'remote', before?.runtimeId ?? null, only)
-      if (before) Object.assign(slot, { history: before.history, cores: before.cores })
-      this.slots.set(id, slot)
-    }
+    this.settle(id, true)
     this.changed()
     this.tick()
   }
 
-  /** How much of machine `id` there is, asked of Orca now; null when it does not say. */
+  /** Puts machine `id` where it has to be. It is there when Orca has it or the person added it over
+   *  SSH, and is called what Orca calls it, or else its alias. Read in another way (`anew`), it begins
+   *  again, with the history there was. */
+  private settle(id: string, anew = false): void {
+    const paired = this.paired.get(id)
+    const name = paired?.name ?? this.deps.addedAs?.(id)
+    const before = this.slots.get(id)
+    if (name === undefined) this.slots.delete(id)
+    else if (before && !anew) Object.assign(before, { name, runtimeId: paired?.runtimeId ?? null })
+    else {
+      const slot = this.newSlot(id, name, 'remote', paired?.runtimeId ?? null)
+      if (before) Object.assign(slot, { history: before.history, cores: before.cores, size: before.size })
+      this.slots.set(id, slot)
+    }
+  }
+
+  /** Whether SSH is all there is of a machine: Orca does not have it. */
+  private isOnly(slot: Slot): boolean {
+    return slot.kind === 'remote' && !this.paired.has(slot.id)
+  }
+
+  /** How much of machine `id` there is, by Orca, which is asked if it has not said yet; null when it
+   *  does not say. */
   async sizeOf(id: string): Promise<SshSize | null> {
-    return parseSize((await this.callCli(['diagnostics', 'memory', '--json', '--environment', id])).envelope)
+    return this.slots.get(id)?.size ?? parseSize((await this.callCli(['diagnostics', 'memory', '--json', '--environment', id])).envelope)
   }
 
   updateSettings(settings: PollerSettings): void {
@@ -462,8 +465,8 @@ export class FleetPoller {
     const ceiling = now + this.intervalMs(now)
     for (const slot of this.slots.values()) {
       if (slot.failures === 0) {
-        slot.due.diag = Math.min(slot.due.diag, ceiling)
-        if (!slot.ssh) slot.due.beacon = Math.min(slot.due.beacon, ceiling)
+        this.sooner(slot, 'diag', ceiling)
+        this.sooner(slot, 'beacon', ceiling)
       }
       this.remerge(slot, false)
     }
@@ -620,7 +623,7 @@ export class FleetPoller {
     // diagnostics if SSH fails; otherwise a slow CLI call can outlive the reading itself.
     if (slot.kind === 'remote' && this.deps.ssh?.has(slot.id)) {
       if (slot.due.beacon <= now) return 'beacon'
-      return !slot.only && slot.logFailures && slot.due.diag <= now ? 'diag' : null
+      return !this.isOnly(slot) && slot.logFailures && slot.due.diag <= now ? 'diag' : null
     }
     const candidates: Feed[] = ['diag']
     if (slot.kind === 'remote' && slot.status === 'online') {
@@ -667,6 +670,13 @@ export class FleetPoller {
     if (memory.source === 'beacon') return 'beacon'
     if (memory.source === 'orca') return 'diag'
     return null
+  }
+
+  /** Has a read come no later than `at`. Not that of a host that cannot be read over SSH, which is left
+   *  alone until its turn (SSH_RETRY): only the person can hurry it (`retry`). */
+  private sooner(slot: Slot, feed: Feed, at: number): void {
+    if (feed === 'beacon' && slot.ssh) return
+    slot.due[feed] = Math.min(slot.due[feed], at)
   }
 
   /** The wait before retrying a failing read: the interval, doubling with each failure. In watch
@@ -719,24 +729,12 @@ export class FleetPoller {
         return
       }
       this.envError = null
-      const list = parseEnvironments(envelope, this.localRuntimeId)
-      const keep = new Set([LOCAL_ID, ...list.map((e) => e.id)])
-      for (const [id, { only }] of [...this.slots]) {
-        if (keep.has(id) || only) continue
-        this.deps.ssh?.get(id)?.close()
-        this.slots.delete(id)
-        // One that was added by itself is still there without Orca.
-        this.sshChanged(id)
-      }
-      for (const entry of list) {
-        const slot = this.slots.get(entry.id)
-        if (slot) {
-          slot.name = entry.name
-          slot.runtimeId = entry.runtimeId
-          slot.only = false
-        } else {
-          this.slots.set(entry.id, this.newSlot(entry.id, entry.name, 'remote', entry.runtimeId))
-        }
+      const before = this.paired
+      this.paired = new Map(parseEnvironments(envelope, this.localRuntimeId).map((entry) => [entry.id, entry]))
+      this.told.clear()
+      for (const id of new Set([...before.keys(), ...this.paired.keys()])) {
+        this.settle(id)
+        if (!this.slots.has(id)) this.deps.ssh?.get(id)?.close()
       }
       this.envDue = done + (this.mode(done) === 'fast' ? 30_000 : Math.max(60_000, this.settings.slowIntervalMs))
       this.changed()
@@ -869,6 +867,7 @@ export class FleetPoller {
     slot.status = 'online'
     slot.lastSeenAt = now
     slot.diag = sample
+    slot.size = parseSize(envelope) ?? slot.size
     slot.diagAt = now
     if (sample.collectedAt > 0) {
       const midpoint = now - result.durationMs / 2
@@ -876,19 +875,19 @@ export class FleetPoller {
       const stepped = slot.offsetMs !== null && Math.abs(offset - slot.offsetMs) > CLOCK_STEP_MS
       slot.offsetMs = offset
       // Its clock was set: read its log again now, to judge the beacon on the new clock.
-      if (stepped && slot.kind === 'remote' && slot.plugin?.keys.length) {
-        slot.due.beacon = Math.min(slot.due.beacon, now)
-      }
+      if (stepped && slot.kind === 'remote' && slot.plugin?.keys.length) this.sooner(slot, 'beacon', now)
     }
     if (slot.kind === 'local' && sample.runtimeId && sample.runtimeId !== this.localRuntimeId) {
       this.localRuntimeId = sample.runtimeId
-      for (const [id, other] of this.slots) {
-        if (other.kind === 'remote' && other.runtimeId === sample.runtimeId) this.slots.delete(id)
+      for (const [id, { runtimeId }] of this.paired) {
+        if (runtimeId !== sample.runtimeId) continue
+        this.paired.delete(id)
+        this.settle(id)
       }
     }
     if (wasOffline && slot.kind === 'remote' && !this.deps.ssh?.has(slot.id)) {
-      slot.due.keys = Math.min(slot.due.keys, now)
-      slot.due.beacon = Math.min(slot.due.beacon, now)
+      this.sooner(slot, 'keys', now)
+      this.sooner(slot, 'beacon', now)
     }
     slot.due.diag = nextDue(dueAt, this.diagInterval(slot, now), now)
     // A machine marked lost whose memory comes from Orca is back; one that reports its own Mac
@@ -946,7 +945,7 @@ export class FleetPoller {
       slot.keyIndex = 0
       slot.quietReads = 0
       slot.beaconSeen = false
-      slot.due.beacon = Math.min(slot.due.beacon, now)
+      this.sooner(slot, 'beacon', now)
     }
     if (info.keys.length === 0) {
       slot.latest = null
@@ -1023,7 +1022,7 @@ export class FleetPoller {
     if (moved && assessed.clockStale) {
       // Its sequence moved on since the last read, yet its clock calls the beacon old: that clock
       // was set back. Measure the remote clock again now rather than at the next diagnostics.
-      slot.due.diag = Math.min(slot.due.diag, now)
+      this.sooner(slot, 'diag', now)
     }
     const wasFresh = slot.beaconFresh
     slot.tracker = assessed.tracker
@@ -1087,7 +1086,7 @@ export class FleetPoller {
     slot.logFailures += 1
     slot.callFailed = true
     slot.due.beacon = now + Math.min(most, first * 2 ** Math.min(20, times - 1))
-    if (slot.only) this.missed(slot, now)
+    if (this.isOnly(slot)) this.missed(slot, now)
     else if (slot.logFailures === 1) slot.due.diag = now
     this.reassessBeacon(slot, now)
     this.remerge(slot, false)
@@ -1259,7 +1258,7 @@ export class FleetPoller {
     // known once the next call to it ends: decided then (settleLost).
     if (slot.state.memory?.source === 'beacon' && !slot.lost) slot.lostPending ??= slot.state
     slot.beaconFresh = false
-    slot.due.diag = Math.min(slot.due.diag, (slot.lastSeenAt ?? now) + this.diagInterval(slot, now))
+    this.sooner(slot, 'diag', (slot.lastSeenAt ?? now) + this.diagInterval(slot, now))
   }
 
   /** Is the beacon the machine is shown with still current? Asked on every tick, so it goes stale
@@ -1313,14 +1312,13 @@ export class FleetPoller {
 
   // --- state ----------------------------------------------------------------------------------
 
-  private newSlot(id: string, name: string, kind: 'local' | 'remote', runtimeId: string | null, only = false): Slot {
+  private newSlot(id: string, name: string, kind: 'local' | 'remote', runtimeId: string | null): Slot {
     const now = this.deps.now()
     const slot: Slot = {
       id,
       name,
       kind,
       runtimeId,
-      only,
       busy: false,
       callStartedAt: null,
       callFailed: false,
@@ -1331,6 +1329,7 @@ export class FleetPoller {
       latencyMs: null,
       error: null,
       diag: null,
+      size: null,
       diagAt: null,
       offsetMs: null,
       plugin: null,
@@ -1423,7 +1422,7 @@ export class FleetPoller {
       platform: slot.kind === 'local' ? (this.deps.localPlatform ?? null) : null,
       processesAt: (slot.kind === 'local' ? this.deps.localProcessesAt?.() : slot.processes?.takenAt) ?? null,
     })
-    if (this.deps.ssh?.has(slot.id)) slot.state.ssh = { ...(slot.only ? { only: true } : {}), problem: slot.ssh?.problem ?? null, retryAt: slot.ssh ? slot.due.beacon : null }
+    if (this.deps.ssh?.has(slot.id)) slot.state.ssh = { ...(this.isOnly(slot) ? { only: true } : {}), problem: slot.ssh?.problem ?? null, retryAt: slot.ssh ? slot.due.beacon : null }
     // Watch mode follows the last reading; offline, it keeps what it was.
     if (slot.state.online) slot.watch = this.elevated(slot.state)
     if (pointAt !== null) {
@@ -1460,8 +1459,8 @@ export class FleetPoller {
   private hurryAlertFeed(slot: Slot, now: number): void {
     if (this.watches(slot.id, now) || slot.failures > 0) return
     const feed = this.alertFeed(slot)
-    if (feed === 'diag') slot.due.diag = Math.min(slot.due.diag, (slot.diagAt ?? now) + ALERT_READ_MS)
-    else if (feed === 'beacon' && slot.logFailures === 0) slot.due.beacon = Math.min(slot.due.beacon, (slot.logReadAt ?? now) + ALERT_READ_MS)
+    if (feed === 'diag') this.sooner(slot, 'diag', (slot.diagAt ?? now) + ALERT_READ_MS)
+    else if (feed === 'beacon' && slot.logFailures === 0) this.sooner(slot, 'beacon', (slot.logReadAt ?? now) + ALERT_READ_MS)
   }
 
   /** This computer read its process list. */
@@ -1472,16 +1471,19 @@ export class FleetPoller {
     this.changed()
   }
 
-  /** Tells of a host over SSH that Orca did not have and now does. */
+  /** Tells of the hosts over SSH that Orca did not have and now does, once for each list it gives. */
   private findSame(): void {
-    const slots = [...this.slots.values()]
-    const startedAt = ({ id, host }: MachineState): number | null => {
-      const slot = this.slots.get(id)
-      return slot?.latest && host.uptimeSec !== null ? slot.latest.t - (slot.offsetMs ?? 0) - host.uptimeSec * 1_000 : null
+    const known = (slot: Slot): Known => {
+      const { state, latest, offsetMs } = slot
+      return { state, startedAt: latest && state.host.uptimeSec !== null ? latest.t - (offsetMs ?? 0) - state.host.uptimeSec * 1_000 : null }
     }
-    for (const added of slots.filter((slot) => slot.only && slot.state.online)) {
-      const paired = slots.find((slot) => slot.kind === 'remote' && !slot.only && slot.state.online && isSameHost(added.state, slot.state, startedAt))
-      if (paired) this.deps.onSame?.(added.id, paired.id)
+    const there = [...this.slots.values()].filter((slot) => slot.kind === 'remote' && slot.state.online)
+    for (const added of there) {
+      if (!this.isOnly(added) || this.told.has(added.id)) continue
+      const paired = there.find((slot) => !this.isOnly(slot) && isSameHost(known(added), known(slot)))
+      if (!paired) continue
+      this.told.add(added.id)
+      this.deps.onSame?.(added.id, paired.id)
     }
   }
 

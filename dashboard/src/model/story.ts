@@ -66,15 +66,12 @@ export function storyOf(machine: MachineView, status: Status, fleet: Fleet): str
   if (status.level === 'connecting') return say('story.connecting')
   if (status.level === 'waiting') return say('story.waiting')
   if (status.level === 'offline') {
-    if (machine.ssh?.problem) return say('story.ssh', { problem: say(`ssh.${machine.ssh.problem}`) })
     if (machine.lost) return say('story.lost', { ago: lasting(now - machine.lost.since) })
     const seen = machine.lastSeenAt
     return seen === null ? say('story.neverSeen') : say('story.seen', { ago: lasting(now - seen), at: clock(seen) })
   }
   const age = now - (machine.history.t.at(-1) ?? machine.updatedAt)
   if (age > Math.max(STALE_MS, 4 * fleet.rate)) return say('story.stale', { ago: lasting(age) })
-
-  if (machine.ssh?.problem) return say('story.ssh.less', { problem: say(`ssh.${machine.ssh.problem}`) })
 
   const cpu = seriesOf(machine, 'tot')
   if (status.metric === 'memory') return memoryStory(machine, machine.health.memory as Exclude<HealthLevel, 'ok'>, fleet)

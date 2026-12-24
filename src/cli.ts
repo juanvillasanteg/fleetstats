@@ -66,6 +66,13 @@ function unquoted(value: string | null | undefined): string {
   return quoted ? quoted[1]!.trim() : text
 }
 
+/** The folders of a PATH. Only the absolute ones: any other is wherever Orca was started from, a
+ *  folder somebody else can have filled, such as a repository. */
+export function pathFolders(pathEnv: string | null | undefined, platform: string): string[] {
+  const { delimiter, isAbsolute } = platform === 'win32' ? path.win32 : path.posix
+  return (pathEnv ?? '').split(delimiter).filter((folder) => isAbsolute(folder))
+}
+
 /** Every place the CLI may be, best first. Pure: no file system access. */
 export function cliCandidates(env: CliEnvironment): CliCandidate[] {
   const p = env.platform === 'win32' ? path.win32 : path.posix
@@ -97,9 +104,7 @@ export function cliCandidates(env: CliEnvironment): CliCandidate[] {
   // XDG_DATA_HOME or ORCA_USER_DATA, so only the default location is reachable.
   if (env.home && env.platform !== 'win32') add(p.join(env.home, '.orca', 'cli', 'bin', 'orca'), 'server launcher')
 
-  const delimiter = env.platform === 'win32' ? ';' : ':'
-  for (const dir of (env.pathEnv ?? '').split(delimiter)) {
-    if (!dir || !p.isAbsolute(dir)) continue // a relative PATH entry would run from the cwd
+  for (const dir of pathFolders(env.pathEnv, env.platform)) {
     for (const name of pathNames(env.platform)) add(p.join(dir, name), 'PATH')
   }
 

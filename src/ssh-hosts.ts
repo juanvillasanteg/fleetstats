@@ -18,18 +18,20 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { decodeBeacon } from './beacon.ts'
 import { COUNT_LIMITS, isEnvironmentId, isSshAlias } from './bounds.ts'
 import type { SshSetup, SshSize, SshTest } from './model.ts'
+import { record } from './parse.ts'
+import { isSameSize } from './same-host.ts'
 import { problemOf, type RemoteReader } from './ssh.ts'
 
 /** `only`: the person added it without Orca having it, so it is there whether Orca has it or not. */
-type Kept = { alias: string; only?: true }
+type Kept = { alias: string; only: boolean }
 type Hosts = Map<string, Kept>
 type Copy = { rev: number; hosts: Hosts }
 
 export type SshStore = { storage: Pick<OrcaWorkerApi['storage'], 'get' | 'set'>; settings: Pick<OrcaWorkerApi['settings'], 'get' | 'set'> }
 
 export type SshDeps = {
-  /** Makes what reads the host the person connects to as `alias`; `name` for one Orca has none for. */
-  reader: (alias: string, name?: string) => RemoteReader
+  /** Makes what reads the host the person connects to as `alias`. */
+  reader: (alias: string) => RemoteReader
   /** The names in the person's SSH configuration. */
   aliases: () => Promise<string[]>
   /** What `ssh-hosts.json` has, from before the choice was made in the panel. */
@@ -40,18 +42,13 @@ const KEY = 'sshHosts'
 const COPY_KEY = 'sshHostsCopy'
 /** Hosts there can be, as many as Orca's own that are read. */
 export const SSH_HOSTS_MAX = COUNT_LIMITS.environments
-/** The same memory: what a system keeps for itself can change a little with each start. */
-const SAME_MEMORY = 0.02
-
-const record = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {})
-
 /** The hosts in what was kept, leaving out only what is not one. */
 function hostsIn(value: unknown): Hosts {
   const hosts: Hosts = new Map()
   for (const [id, kept] of Object.entries(record(value))) {
     // As it was in ssh-hosts.json, or as it is kept now.
     const { alias, only } = typeof kept === 'string' ? { alias: kept, only: false } : record(kept)
-    if (hosts.size < SSH_HOSTS_MAX && isEnvironmentId(id) && isSshAlias(alias)) hosts.set(id, only === true ? { alias, only } : { alias })
+    if (hosts.size < SSH_HOSTS_MAX && isEnvironmentId(id) && isSshAlias(alias)) hosts.set(id, { alias, only: only === true })
   }
   return hosts
 }
@@ -66,11 +63,6 @@ export function readBefore(file: string | URL = new URL('../ssh-hosts.json', imp
   return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null
 }
 
-/** Whether two computers are the same, going by how much of each there is. */
-export function isSame(found: SshSize, known: SshSize): boolean {
-  return found.cores === known.cores && Math.abs(found.memory - known.memory) <= known.memory * SAME_MEMORY
-}
-
 export class SshHosts {
   /** What reads each chosen host. It is the same map for as long as this lives. */
   readonly readers = new Map<string, RemoteReader>()
@@ -83,7 +75,7 @@ export class SshHosts {
   private turn: Promise<unknown> = Promise.resolve()
   /** The one connection there can be to test an alias, and what came of the last that answered. */
   private testing: RemoteReader | null = null
-  private answered: { id: string | null; alias: string; same: Extract<SshTest, { ok: true }>['same'] } | null = null
+  private answered: { id: string | null; alias: string; /** It is the same computer, as far as there is anything to compare. */ sure: boolean } | null = null
   private stopped = false
 
   constructor(deps: SshDeps, store: SshStore, { onChange = () => undefined, log = () => undefined }: { onChange?: (id: string) => void; log?: (message: string) => void } = {}) {
@@ -91,6 +83,12 @@ export class SshHosts {
     this.store = store
     this.onChange = onChange
     this.log = log
+  }
+
+  /** The alias of a host that the person added, which is there whether Orca has it or not. */
+  addedAs(id: string): string | undefined {
+    const kept = this.kept.hosts.get(id)
+    return kept?.only ? kept.alias : undefined
   }
 
   /** Has the readers of what was chosen before, connecting to none. What cannot be read now is read
@@ -119,9 +117,8 @@ export class SshHosts {
       const beacon = decodeBeacon(lines.at(-1)?.line)
       if (!beacon?.cores || beacon.memTotal <= 0) return { ok: false, problem: 'broken' }
       const found = { cores: beacon.cores, memory: beacon.memTotal }
-      let same: Extract<SshTest, { ok: true }>['same'] = null
-      if (known) same = own === null ? 'unknown' : isSame(found, own) ? 'yes' : 'no'
-      if (this.testing === reader) this.answered = { id, alias, same }
+      const same = !known ? null : own === null ? 'unknown' : isSameSize(found, own) ? 'yes' : 'no'
+      if (this.testing === reader) this.answered = { id, alias, sure: same === 'yes' || same === null }
       return { ok: true, same, found, known: own }
     } catch (error) {
       return { ok: false, problem: problemOf(error) }
@@ -133,42 +130,35 @@ export class SshHosts {
 
   /** Reads a host with an alias from now on: only one that has just answered a test, and that is the
    *  same computer unless the person says that it does not matter. False when it was not kept. */
-  save(id: string | null, alias: string, anyway: boolean): Promise<boolean> {
-    return this.next(async () => {
-      const { answered } = this
-      if (!answered || answered.id !== id || answered.alias !== alias) return false
-      if ((answered.same === 'no' || answered.same === 'unknown') && !anyway) return false
-      await this.refresh()
+  async save(id: string | null, alias: string, anyway: boolean): Promise<boolean> {
+    const { answered } = this
+    if (!answered || answered.id !== id || answered.alias !== alias) return false
+    if (!answered.sure && !anyway) return false
+    const done = await this.change((hosts) => {
       // One that was added before is the same one.
-      const added = [...this.kept.hosts].find(([, kept]) => kept.only && kept.alias === alias)?.[0]
-      const own = id ?? added ?? `ssh-${randomBytes(6).toString('hex')}`
-      const only = id === null || this.kept.hosts.get(id)?.only
-      const hosts = new Map(this.kept.hosts).set(own, only ? { alias, only } : { alias })
-      if (hosts.size > SSH_HOSTS_MAX || !(await this.write(hosts))) return false
-      this.answered = null
-      return true
-    }).catch(() => false)
+      const own = id ?? [...hosts].find(([, kept]) => kept.only && kept.alias === alias)?.[0] ?? `ssh-${randomBytes(6).toString('hex')}`
+      hosts.set(own, { alias, only: id === null || hosts.get(own)?.only === true })
+      return hosts.size <= SSH_HOSTS_MAX
+    })
+    if (done && this.answered === answered) this.answered = null
+    return done
   }
 
   /** A host that was added without Orca having it is `to`, which Orca has now: it is read as that one,
    *  so that it is not there twice. How it is read stays, unless that one had its own way already. */
   join(from: string, to: string): Promise<boolean> {
-    return this.next(async () => {
-      await this.refresh()
-      const hosts = new Map(this.kept.hosts)
+    return this.change((hosts) => {
       const added = hosts.get(from)
-      if (!added?.only || !hosts.delete(from)) return false
-      return this.write(hosts.set(to, { alias: hosts.get(to)?.alias ?? added.alias, only: true }))
-    }).catch(() => false)
+      if (!added?.only) return false
+      hosts.delete(from)
+      hosts.set(to, { alias: hosts.get(to)?.alias ?? added.alias, only: true })
+      return true
+    })
   }
 
   /** Forgets how a host is read, and ends its connection. */
   remove(id: string): Promise<boolean> {
-    return this.next(async () => {
-      await this.refresh()
-      const hosts = new Map(this.kept.hosts)
-      return hosts.delete(id) && this.write(hosts)
-    }).catch(() => false)
+    return this.change((hosts) => hosts.delete(id))
   }
 
   /** Ends every connection there is. */
@@ -182,6 +172,16 @@ export class SshHosts {
     const done = this.turn.then(change)
     this.turn = done.catch(() => undefined)
     return done
+  }
+
+  /** Makes a change to the newest there is, when `edit` says that there is one to make. False when it
+   *  was not kept. */
+  private change(edit: (hosts: Hosts) => boolean): Promise<boolean> {
+    return this.next(async () => {
+      await this.refresh()
+      const hosts = new Map(this.kept.hosts)
+      return edit(hosts) && this.write(hosts)
+    }).catch(() => false)
   }
 
   /** Takes the newest there is, here or in either copy, and mends a copy that does not have it. A
@@ -234,11 +234,11 @@ export class SshHosts {
     this.kept = next
     if (this.stopped) return
     for (const id of new Set([...before.keys(), ...next.hosts.keys()])) {
-      const [was, is] = [before.get(id), next.hosts.get(id)]
-      if (was?.alias === is?.alias && was?.only === is?.only) continue
+      const alias = next.hosts.get(id)?.alias
+      if (alias === before.get(id)?.alias) continue
       this.readers.get(id)?.close()
       this.readers.delete(id)
-      if (is) this.readers.set(id, this.deps.reader(is.alias, is.only ? is.alias : undefined))
+      if (alias !== undefined) this.readers.set(id, this.deps.reader(alias))
       this.onChange(id)
     }
   }

@@ -73,7 +73,7 @@ const text = (value: unknown, fallback = '', max: number = TEXT_LIMITS.name): st
 const MAX_BYTES = 2 ** 52
 const MAX_CORES = 4_096
 const MAX_LOAD = 1_000_000
-const record = (value: unknown): Record<string, unknown> =>
+export const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
 
 /** `orca diagnostics memory --json` → a sample, or null when the answer lacks its host block. */

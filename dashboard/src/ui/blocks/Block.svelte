@@ -64,7 +64,7 @@
 {:else if block.kind === 'table'}
   <Readings readings={block.rows} />
 {:else if block.kind === 'note'}
-  <p class="aside">{block.text}</p>
+  <p class="foot">{block.text}</p>
 {/if}
 
 <style>
@@ -79,6 +79,5 @@
   .cells { display: grid; grid-template-columns: repeat(8, 1fr); gap: 3px; }
   .cells i { height: 12px; border-radius: 3px; background: var(--track); overflow: hidden; }
   .cells b { display: block; height: 100%; background: var(--b1); }
-  .aside { padding: 2px 20px 4px; font-size: 11px; line-height: 16px; text-align: center; color: var(--muted); text-wrap: pretty; }
   @media (max-width: 350px) { .levels li { grid-template-columns: 52px 72px minmax(0, 1fr) 42px; gap: 6px; } }
 </style>

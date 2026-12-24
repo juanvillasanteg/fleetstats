@@ -23,14 +23,15 @@
   {#if said.command}
     <div class="command"><code class="cut">{said.command}</code><button type="button" onclick={copy}>{copied === null ? say('ssh.copy') : say(copied ? 'processes.copied' : 'processes.notCopied')}</button></div>
   {/if}
+  {#if said.next}<p class="about">{said.next}</p>{/if}
   {@render children?.()}
 </section>
 
 <style>
   .said { display: grid; gap: 7px; }
-  .said h2 { margin: 0; line-height: 18px; text-wrap: pretty; }
+  .said h2 { margin: 0; text-wrap: pretty; }
   .good :global(.icon) { color: var(--green); }
-  p { line-height: 18px; color: color-mix(in srgb, var(--muted) 45%, var(--fg)); text-wrap: pretty; overflow-wrap: anywhere; }
+  p:not(.about) { line-height: 18px; color: color-mix(in srgb, var(--muted) 45%, var(--fg)); text-wrap: pretty; overflow-wrap: anywhere; }
   .command { display: flex; align-items: center; gap: 8px; padding: 5px 5px 5px 11px; border-radius: 9px; background: var(--track); }
   code { flex: 1; font: 12px/20px var(--orca-font-mono, ui-monospace, monospace); user-select: text; -webkit-user-select: text; }
   .command button { flex: none; padding: 1px 10px; border-radius: 7px; line-height: 20px; font-size: 11px; background: color-mix(in srgb, var(--fg) 13%, var(--card)); }

@@ -9,26 +9,24 @@
 // which of a few it was (problemIn), and goes no further.
 import type { ChildProcessByStdio } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { statSync } from 'node:fs'
 import path from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 import { BEACON_INTERVAL_MS, encodeBeacon } from './beacon.ts'
 import { isSshAlias } from './bounds.ts'
+import { isRunnable, pathFolders } from './cli.ts'
 import { withDeadline } from './mac-system.ts'
 import type { SshProblem } from './model.ts'
 import { encodeProcessLine } from './process-line.ts'
 import { hostFor, type Answer, type AskOptions, type Host, type HostLink } from './ssh-host.ts'
 import { FIRST_COMMAND, greeting } from './ssh-scripts.ts'
 import { killTree, spawn } from './start.ts'
+import { readEnv, systemRoot } from './win-host.ts'
 
 export interface RemoteReader {
   /** One reading: its beacon, and before it the machine's process list unless `processes` is
    *  false (listing every process costs the machine far more than the rest of a reading). */
   read(processes?: boolean, watched?: boolean): Promise<{ line: string }[]>
   close(): void
-  /** Set for a host that is there whether Orca has it or not: what to call it when it has not, which
-   *  is its alias. It is shown here, and never logged. */
-  readonly name?: string
 }
 
 /** Why a host could not be read. Its message can end up in the log, which paired computers read, so
@@ -69,24 +67,12 @@ export type StartSsh = (args: readonly string[]) => SshProcess
 
 /** The `ssh` to run: the first one in the PATH, by its full path, and after those the system's own.
  *  src/programs.ts says why that one. Null when there is none. */
-export function findSsh(env: NodeJS.ProcessEnv = process.env, platform: string = process.platform, isFile = isRegularFile): string | null {
+export function findSsh(env: NodeJS.ProcessEnv = process.env, platform: string = process.platform, runnable = isRunnable): string | null {
   const windows = platform === 'win32'
-  const { join, isAbsolute, delimiter } = windows ? path.win32 : path.posix
-  const folders = (env.PATH ?? env.Path ?? '').split(delimiter)
-  folders.push(windows ? join(env.SystemRoot ?? env.windir ?? 'C:\\Windows', 'System32', 'OpenSSH') : '/usr/bin')
-  // One that is not absolute is wherever Orca was started from: a folder somebody else can have
-  // filled, such as a repository.
-  const files = folders.filter((folder) => isAbsolute(folder)).map((folder) => join(folder, windows ? 'ssh.exe' : 'ssh'))
-  return files.find(isFile) ?? null
-}
-
-function isRegularFile(file: string): boolean {
-  try {
-    const found = statSync(file)
-    return found.isFile() && (process.platform === 'win32' || (found.mode & 0o111) !== 0)
-  } catch {
-    return false
-  }
+  const { join } = windows ? path.win32 : path.posix
+  const own = windows ? join(systemRoot(env), 'System32', 'OpenSSH') : '/usr/bin'
+  const folders = [...pathFolders(windows ? readEnv(env, 'PATH') : env.PATH, platform), own]
+  return folders.map((folder) => join(folder, windows ? 'ssh.exe' : 'ssh')).find((file) => runnable(file, platform)) ?? null
 }
 
 const startSsh: StartSsh = (args) => {
@@ -114,9 +100,9 @@ const startSsh: StartSsh = (args) => {
 }
 
 /** Reads the host the person connects to as `alias`. Making it connects to nothing. */
-export function sshReader(alias: string, version: string | null = null, { start = startSsh, patience = {}, name }: { start?: StartSsh; patience?: Partial<Patience>; name?: string } = {}): RemoteReader {
+export function sshReader(alias: string, version: string | null = null, { start = startSsh, patience = {} }: { start?: StartSsh; patience?: Partial<Patience> } = {}): RemoteReader {
   if (!isSshAlias(alias)) throw new Error('Not an SSH alias')
-  return new SshReader(alias, version, start, { ...PATIENCE, ...patience }, name)
+  return new SshReader(alias, version, start, { ...PATIENCE, ...patience })
 }
 
 /** What `ssh` is started with, before the host's alias. It asks nothing, takes no key it does not
@@ -363,7 +349,6 @@ const utf8 = (bytes: string): string => Buffer.from(bytes, 'latin1').toString('u
 /** Reads one host, for as long as it is asked to. What it knows of the host (the last counters,
  *  which rates are worked out from) outlives each connection. */
 class SshReader implements RemoteReader, HostLink {
-  readonly name?: string
   private readonly alias: string
   private readonly version: string | null
   private readonly startSsh: StartSsh
@@ -387,8 +372,7 @@ class SshReader implements RemoteReader, HostLink {
   /** Whether the last list of processes asked for came: what a reading without one says. */
   private listable = true
 
-  constructor(alias: string, version: string | null, start: StartSsh, patience: Patience, name?: string) {
-    this.name = name
+  constructor(alias: string, version: string | null, start: StartSsh, patience: Patience) {
     this.alias = alias
     this.version = version
     this.startSsh = start

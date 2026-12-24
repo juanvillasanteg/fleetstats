@@ -200,9 +200,11 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await setup(page).getByRole('heading', { name: 'It is the same computer' }).waitFor()
       assert.equal(await setup(page).getByRole('radio').count(), 0, 'the names make room for it')
       assert.deepEqual((await sshAsked(page)).slice(1), [{ name: 'fleet.testSsh', input: { id: 'linux-amd', alias: 'render' } }])
-      await setup(page).getByRole('button', { name: 'Read render-box over SSH' }).click()
+      // Pressed twice, as a double click does.
+      await setup(page).getByRole('button', { name: 'Read render-box over SSH' }).evaluate((button: HTMLElement) => [1, 2].forEach(() => button.click()))
       await setup(page).waitFor({ state: 'detached' })
-      assert.deepEqual((await sshAsked(page)).at(-1), { name: 'fleet.saveSsh', input: { id: 'linux-amd', alias: 'render', anyway: false } })
+      assert.deepEqual((await sshAsked(page)).slice(2), [{ name: 'fleet.saveSsh', input: { id: 'linux-amd', alias: 'render', anyway: false } }])
+      assert.deepEqual(await layers(page), ['page'], 'and only that closes')
       // Open again, it says how it is read now, and can be undone.
       await connect(page)
       await setup(page).getByRole('heading', { name: 'Read over SSH as render' }).waitFor()
