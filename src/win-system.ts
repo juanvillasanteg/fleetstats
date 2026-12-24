@@ -9,23 +9,25 @@
 //             `disk` about every 20 s: bytes read and written per second over every physical
 //             disk, from the PhysicalDisk counters' cumulative totals
 //   (the GPU and the thermal zone about every 5 s instead while a panel shows this computer)
-//   GPU       `gpu` about every 30 s: the "GPU Engine" counters' utilisation between two
-//             requests, the busiest GPU when there are several; none before Windows 10 1709.
-//             With it the name and the memory of the GPU that has the most of its own: in use from
-//             the "GPU Adapter Memory" counters, in all from what Windows writes in the registry
-//             about each GPU (SOFTWARE\Microsoft\DirectX). Both are Windows' own records,
-//             read without nvidia-smi (see `temp`), so on a laptop too
+//   GPU       `gpu` about every 30 s: the GPU with the most memory of its own, and no other. Its
+//             utilisation between two requests, from the "GPU Engine" counters (none before
+//             Windows 10 1709); its name; and its memory, in use from the "GPU Adapter Memory"
+//             counters, in all from what Windows writes in the registry about each GPU
+//             (SOFTWARE\Microsoft\DirectX). All of it is Windows' own record, read without
+//             nvidia-smi (see `temp`) and without waking a GPU, so on a laptop too: its second GPU
+//             is at 0 while it sleeps
 //   battery   `bat` about once a minute: power line, charge, charging or not, time remaining
 //   temp      `temp` about every 30 s: the hottest ACPI thermal zone, which may not be the CPU's
 //             own sensor, and is left out when too cold to be one (HOST_ZONE_MIN_C); and, on a
-//             computer with no battery, nvidia-smi.exe about every 30 s, run by itself rather
-//             than through PowerShell: the hottest NVIDIA GPU. A laptop's is not asked: its
-//             NVIDIA GPU sleeps while the integrated one works, and nvidia-smi would wake it,
+//             computer with no battery and whose GPU, the one above, is an NVIDIA one,
+//             nvidia-smi.exe about every 30 s, run by itself rather than through PowerShell: the
+//             line about that GPU, found by where it is on the PCI bus. A laptop's is not asked:
+//             its NVIDIA GPU sleeps while the integrated one works, and nvidia-smi would wake it,
 //             which Windows gives no plain way to tell beforehand. Other GPUs' sensors are only
 //             reached through native code (see src/win-host.ts)
 //   power     `pow` with every reading, a second apart at least: the energy the CPU has used,
-//             from which the watts between two answers; and an NVIDIA GPU's watts from the
-//             nvidia-smi run above
+//             from which the watts between two answers; and the GPU's watts from the line of
+//             nvidia-smi above
 //   memory    `mem` every reading: what Task Manager's memory page shows besides "In use"
 //             (available, committed, cached, paged and non-paged pool)
 //
@@ -38,13 +40,13 @@
 // GPU figure matched Windows' own counters and nvidia-smi under load there (50% against 50%).
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
-import { HOST_ZONE_MIN_C, NVIDIA_SMI_ARGS, NVIDIA_SMI_MAX_BYTES, parseNvidiaSmiPower, parseNvidiaSmiTemp } from './linux-system.ts'
+import { HOST_ZONE_MIN_C, NVIDIA_SMI_ARGS, NVIDIA_SMI_MAX_BYTES, parseNvidiaSmi, type NvidiaGpu } from './linux-system.ts'
 import { createRunBounded, type ExecFile, type ExecResult } from './mac-memory.ts'
-import { cadenceOf, diskSpaceOf, due, GPU_NAME_MAX, heldPower, heldTemp, interfaceLabel, MAX_VOLUMES, plausibleTemp, realStatfs, SYSTEM_CADENCE, systemSnapshot, tooSoonForRate, VOLUME_NAME_MAX, EnergyMeter, type EnergyCount, type Held, type HeldSystem, type StatFs } from './mac-system.ts'
+import { biggestGpu, cadenceOf, diskSpaceOf, due, GPU_NAME_MAX, heldPower, heldTemp, interfaceLabel, MAX_VOLUMES, plausibleTemp, realStatfs, SYSTEM_CADENCE, systemSnapshot, tooSoonForRate, VOLUME_NAME_MAX, EnergyMeter, ShownGpu, type CpuTemp, type EnergyCount, type Held, type HeldSystem, type StatFs } from './mac-system.ts'
 
 export { interfaceLabel }
 import type { BatteryReading, GpuMemory, GpuReading, MacSystem, MemoryPair, NetReading, TempReading, WinMemory, VolumeReading } from './model.ts'
-import { PowerShellHost, programFiles, readEnv, systemRoot } from './win-host.ts'
+import { NVIDIA_VENDOR, PowerShellHost, programFiles, readEnv, systemRoot } from './win-host.ts'
 
 /** How long PowerShell has to answer one request. Long, because a slow answer costs nothing
  *  (readings are never waited for) while giving up kills PowerShell, and its first use of the
@@ -82,6 +84,8 @@ export function parseDiskAnswer(answer: unknown): { read: number; write: number 
 /** A GPU with less memory of its own than this is an integrated one, which works in the
  *  computer's: Intel's are given 128 MB. */
 const OWN_MEMORY_MIN_BYTES = 2 ** 30
+/** The most GPUs looked at. */
+const GPUS_MAX = 32
 
 /** `[in use, in all]`, in bytes; null when out of shape. */
 function usedOf(value: unknown): MemoryPair | null {
@@ -90,36 +94,49 @@ function usedOf(value: unknown): MemoryPair | null {
   return isCount(used) && isCount(total) ? { used, total } : null
 }
 
-/** `gpu`'s answer, `{ p, c }`: the busiest GPU's utilisation, 0 to 100, as a whole number; and of
- *  the GPU with the most memory of its own (`c`), its name (`n`), that memory (`d`) and the part
- *  of the computer's it may use (`s`), each in use and in all. An integrated GPU's memory is
- *  the two together, as Task Manager's "GPU memory" is. Null without a utilisation: no such
- *  counters, the first request, or out of shape. */
-export function parseGpuAnswer(answer: unknown): Omit<GpuReading, 'ageMs'> | null {
-  const a = record(answer)
-  const p = a?.p
-  if (typeof p !== 'number' || !(p >= 0 && p <= 100)) return null
-  const card = record(a?.c)
-  const name = typeof card?.n === 'string' ? card.n.trim().slice(0, GPU_NAME_MAX) : ''
-  const own = usedOf(card?.d)
-  const lent = usedOf(card?.s)
-  let vram: GpuMemory | null = null
-  if (own && own.total >= OWN_MEMORY_MIN_BYTES) vram = own
-  else if (own && lent) vram = { used: own.used + lent.used, total: own.total + lent.total, shared: true }
-  return {
-    percent: Math.round(p),
-    ...(name ? { name } : {}),
-    // The counter can pass the size by a little: Windows keeps some of the memory for itself.
-    ...(vram && vram.total > 0 ? { vram: { ...vram, used: Math.min(vram.used, vram.total) } } : {})
-  }
+/** One GPU of `gpu`'s answer: what tells it from another (new with each start of Windows or of the
+ *  driver), the memory of its own, where an NVIDIA one is on the PCI bus as pciPlace has it (null
+ *  where Windows did not say), and its reading, null in the first answer, which has no utilisation. */
+export type WindowsGpu = { id: string; own: number; nvidia: boolean; place: number | null; reading: Omit<GpuReading, 'ageMs'> | null }
+
+/** `gpu`'s answer, a row `{ i, v, b, n, d, s, p }` for each GPU: its id (`i`), maker (`v`) and place
+ *  (`b`); its name (`n`); the memory of its own (`d`) and the part of the computer's it may use
+ *  (`s`), each in use and in all; and its utilisation, 0 to 100 (`p`). An integrated GPU's memory
+ *  is the two together, as Task Manager's "GPU memory" is. Where Windows does not say which is
+ *  which there is one row, with only a utilisation. */
+export function parseGpuAnswer(answer: unknown): WindowsGpu[] {
+  return (Array.isArray(answer) ? answer.slice(0, GPUS_MAX) : []).flatMap((row) => {
+    const a = record(row)
+    if (!a) return []
+    const name = typeof a.n === 'string' ? a.n.trim().slice(0, GPU_NAME_MAX) : ''
+    const own = usedOf(a.d)
+    const lent = usedOf(a.s)
+    let vram: GpuMemory | null = null
+    if (own && own.total >= OWN_MEMORY_MIN_BYTES) vram = own
+    else if (own && lent) vram = { used: own.used + lent.used, total: own.total + lent.total, shared: true }
+    const reading = typeof a.p === 'number' && a.p >= 0 && a.p <= 100 && {
+      percent: Math.round(a.p),
+      ...(name ? { name } : {}),
+      // The counter can pass the size by a little: Windows keeps some of the memory for itself.
+      ...(vram && vram.total > 0 ? { vram: { ...vram, used: Math.min(vram.used, vram.total) } } : {})
+    }
+    return [{ id: typeof a.i === 'string' ? a.i : '', own: own?.total ?? 0, nvidia: a.v === NVIDIA_VENDOR, place: isCount(a.b) ? a.b : null, reading: reading || null }]
+  })
+}
+
+/** The line of nvidia-smi about the NVIDIA GPU that is at `place`. Where either of them does not
+ *  say where it is, the only line there is; never one of several. */
+export function nvidiaAt(gpus: readonly NvidiaGpu[], place: number | null): NvidiaGpu | null {
+  const may = gpus.filter((gpu) => place === null || gpu.place === null || gpu.place === place)
+  return may.length === 1 ? may[0]! : null
 }
 
 /** `temp`'s answer, `{ z }`: the hottest thermal zone, in kelvin, as a zone's figure (`cpuZone`);
  *  null when out of range, or too cold to be a CPU's (HOST_ZONE_MIN_C). */
-export function parseTempAnswer(answer: unknown): TempReading | null {
+export function parseTempAnswer(answer: unknown): CpuTemp | null {
   const a = record(answer)
   const zone = a && typeof a.z === 'number' ? plausibleTemp(a.z - 273.15, HOST_ZONE_MIN_C) : null
-  return zone === null ? null : { cpuC: zone, gpuC: null, cpuZone: true }
+  return zone === null ? null : { cpuC: zone, cpuZone: true }
 }
 
 /** `pow`'s answer, `{ e, t }`: the energy every CPU package has used, in µWh, and when the meter
@@ -286,19 +303,19 @@ export class WindowsSystemReader {
   private diskCounters: { read: number; write: number; at: number } | null = null
   private diskIo: Held<{ read: number | null; write: number | null }> | null = null
   private diskIoTriedAt = Number.NEGATIVE_INFINITY
-  private gpu: HeldSystem['gpu'] = null
+  /** The GPU that is shown, and what is held of it: from `gpu`, and from nvidia-smi when it is
+   *  NVIDIA's and the computer has no battery. */
+  private readonly shown = new ShownGpu()
+  private shownGpu: WindowsGpu | null = null
   private gpuTriedAt = Number.NEGATIVE_INFINITY
   private gpuAsked = false
-  private temp: Held<TempReading> | null = null
+  private temp: Held<CpuTemp> | null = null
   private tempTriedAt = Number.NEGATIVE_INFINITY
-  /** nvidia-smi's hottest GPU (a computer with no battery only), the places it may be that are
-   *  still worth trying, and its runs in a row that gave no temperature. */
-  private nvidiaTemp: Held<number | null> | null = null
+  /** The places nvidia-smi may be that are still worth trying, and its runs in a row that gave no
+   *  temperature. */
   private nvidiaTriedAt = Number.NEGATIVE_INFINITY
   private nvidiaPaths: string[]
   private nvidiaFailures = 0
-  /** nvidia-smi's watts, from the same run. */
-  private nvidiaPower: Held<number> | null = null
   /** The CPU's energy counts, the watts worked out from them, and `pow`'s answers in a row that
    *  had no count. */
   private readonly energy = new EnergyMeter()
@@ -355,7 +372,7 @@ export class WindowsSystemReader {
   snapshot(): MacSystem | null {
     if (this.platform !== 'win32') return null
     const now = this.mono()
-    const system = systemSnapshot({ net: this.net, diskIo: this.diskIo, space: this.space, volumes: this.volumes, gpu: this.gpu, battery: this.battery, temp: heldTemp(this.temp, this.nvidiaTemp, now), power: heldPower(this.cpuPower, this.nvidiaPower, now) }, now)
+    const system = systemSnapshot({ net: this.net, diskIo: this.diskIo, space: this.space, volumes: this.volumes, gpu: this.shown.gpu, battery: this.battery, temp: heldTemp(this.temp, this.shown.temp, now), power: heldPower(this.cpuPower, this.shown.watts, now) }, now)
     const memory = this.memory
     const age = memory ? Math.max(0, Math.round(now - memory.at)) : null
     if (!memory || age === null || age > WIN_MEMORY_MAX_AGE_MS) return system
@@ -381,10 +398,11 @@ export class WindowsSystemReader {
     // After the thermal zone, for the same reason: the first look for its counters can be slow.
     if (heavy && due(this.powerTriedAt, now, this.powerFailures >= POWER_TRIES ? POWER_RETRY_MS : SYSTEM_CADENCE.powerMs)) jobs.push(this.readPower(now))
     // nvidia-smi stays on its own cadence, watched or not: each run starts its driver library.
-    // Not through PowerShell, so it holds up none of its answers; only on a computer known to
-    // have no battery, whose NVIDIA GPU never sleeps for the integrated one.
+    // Not through PowerShell, so it holds up none of its answers; only for the GPU that is shown,
+    // and on a computer known to have no battery, whose NVIDIA GPU never sleeps for the
+    // integrated one.
     const nvidiaEvery = this.nvidiaFailures >= NVIDIA_TRIES ? NVIDIA_RETRY_MS : SYSTEM_CADENCE.tempMs
-    if (heavy && this.battery?.value.present === false && this.nvidiaPaths.length > 0 && due(this.nvidiaTriedAt, now, nvidiaEvery)) jobs.push(this.readNvidia(now))
+    if (heavy && this.shownGpu?.nvidia && this.battery?.value.present === false && this.nvidiaPaths.length > 0 && due(this.nvidiaTriedAt, now, nvidiaEvery)) jobs.push(this.readNvidia(now))
     await Promise.all(jobs)
   }
 
@@ -448,9 +466,13 @@ export class WindowsSystemReader {
 
   private async readGpu(now: number): Promise<void> {
     this.gpuTriedAt = now
-    const gpu = parseGpuAnswer(await this.ask('gpu'))
-    if (gpu) this.gpu = { value: gpu, at: this.mono() }
-    // PowerShell's first answer is always null: it has only then taken the samples the next is
+    const gpu = biggestGpu(parseGpuAnswer(await this.ask('gpu')))
+    if (gpu) {
+      this.shown.is(gpu.id)
+      this.shownGpu = gpu
+    }
+    if (gpu?.reading) this.shown.gpu = { value: gpu.reading, at: this.mono() }
+    // PowerShell's first answer has no utilisation: it has only then taken the samples the next is
     // worked out from. So the second is asked for with the next reading, not half a minute on.
     // Once only: a computer without these counters answers null every time.
     else if (!this.gpuAsked) this.gpuTriedAt = Number.NEGATIVE_INFINITY
@@ -476,8 +498,8 @@ export class WindowsSystemReader {
     if (watts !== null) this.cpuPower = { value: watts, at: this.mono() }
   }
 
-  /** The hottest NVIDIA GPU, from the first place nvidia-smi is. One that is not there is not
-   *  tried again; with none left, nvidia-smi is never run. */
+  /** The temperature and the watts of the NVIDIA GPU that is shown, from the first place nvidia-smi
+   *  is. One that is not there is not tried again; with none left, nvidia-smi is never run. */
   private async readNvidia(now: number): Promise<void> {
     this.nvidiaTriedAt = now
     while (this.nvidiaPaths.length > 0) {
@@ -486,12 +508,11 @@ export class WindowsSystemReader {
         this.nvidiaPaths.shift()
         continue
       }
-      const c = out.error ? null : parseNvidiaSmiTemp(out.stdout)
-      this.nvidiaFailures = c === null ? this.nvidiaFailures + 1 : 0
+      const gpu = out.error || !this.shownGpu?.nvidia ? null : nvidiaAt(parseNvidiaSmi(out.stdout), this.shownGpu.place)
+      this.nvidiaFailures = gpu?.tempC == null ? this.nvidiaFailures + 1 : 0
       // A run that gives nothing carries the last figure until it is too old.
-      if (c !== null) this.nvidiaTemp = { value: c, at: this.mono() }
-      const watts = out.error ? null : parseNvidiaSmiPower(out.stdout)
-      if (watts !== null) this.nvidiaPower = { value: watts, at: this.mono() }
+      if (gpu?.tempC != null) this.shown.temp = { value: { gpuC: gpu.tempC }, at: this.mono() }
+      if (gpu?.watts != null) this.shown.watts = { value: gpu.watts, at: this.mono() }
       return
     }
   }

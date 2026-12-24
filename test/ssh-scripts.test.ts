@@ -267,7 +267,9 @@ if (SHELLS.length > 0 && !mac) {
     for (const [card, status] of [['card0', 'active'], ['card1', 'suspended'], ['card2', 'unsupported']] as const) {
       put(`/sys/class/drm/${card}/device/power/runtime_status`, status)
       put(`/sys/class/drm/${card}/device/gpu_busy_percent`, '7')
+      put(`/sys/class/drm/${card}/device/mem_info_vram_total`, '1024')
     }
+    put('/sys/class/drm/card0/device/hwmon/hwmon2/name', 'amdgpu')
     put('/sys/class/drm/card0-DP-1/status', 'connected')
     put('/proc/driver/nvidia/version', 'NVRM')
     put('/proc/driver/nvidia/gpus/0000:01:00.0/information', 'x')
@@ -297,6 +299,8 @@ if (SHELLS.length > 0 && !mac) {
       const drm = '/sys/class/drm'
       assert.deepEqual(gpu!.dir(drm)!.sort(), ['card0', 'card1', 'card2'])
       assert.deepEqual(['card0', 'card1', 'card2'].map((card) => gpu!.file(`${drm}/${card}/device/gpu_busy_percent`)), ['7\n', null, '7\n'])
+      assert.equal(gpu!.file(`${drm}/card1/device/mem_info_vram_total`), '1024\n', 'which does not wake it')
+      assert.deepEqual(gpu!.dir(`${drm}/card0/device/hwmon`), ['hwmon2'])
       assert.equal(gpu!.file('/sys/bus/pci/devices/0000:01:00.0/power/runtime_status'), 'suspended\n')
       assert.deepEqual(gpu!.dir('/proc/driver/nvidia/gpus'), ['0000:01:00.0'])
       const read = Object.keys(chips).filter((hwmon) => temp!.file(`/sys/class/hwmon/${hwmon}/temp1_input`) !== null)

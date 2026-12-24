@@ -21,13 +21,11 @@ import {
   parseMilliC,
   parseHostEnergy,
   parseNvidiaSmi,
-  parseNvidiaSmiCard,
-  parseNvidiaSmiPower,
-  parseNvidiaSmiTemp,
   parsePowerSupplies,
   parseProcNetDev,
   parseProcNetIpv6Route,
   parseProcNetRoute,
+  pciPlace,
   physicalDisks,
   type PowerSupply,
   readBytesBounded,
@@ -39,7 +37,7 @@ import {
   createWslHostTemp
 } from '../src/linux-system.ts'
 import type { ExecFile } from '../src/mac-memory.ts'
-import { heldTemp, SYSTEM_CADENCE, SYSTEM_MAX_AGE, WATCHED_CADENCE_MS } from '../src/mac-system.ts'
+import { biggestGpu, heldTemp, SYSTEM_CADENCE, SYSTEM_MAX_AGE, WATCHED_CADENCE_MS } from '../src/mac-system.ts'
 import type { SystemReader } from '../src/sampler.ts'
 import { answered, fixtureText, flush } from './helpers.ts'
 
@@ -150,7 +148,7 @@ describe('parsers', () => {
     assert.equal(parseDiskstats(null, set), null)
   })
 
-  test('GPU: one whole number from 0 to 100, the busiest of several', () => {
+  test("AMD's GPU: one whole number from 0 to 100", () => {
     assert.equal(parseGpuBusyPercent('37\n'), 37)
     assert.equal(parseGpuBusyPercent('0\n'), 0)
     assert.equal(parseGpuBusyPercent('100'), 100)
@@ -159,40 +157,36 @@ describe('parsers', () => {
     assert.equal(parseGpuBusyPercent('12.5\n'), null)
     assert.equal(parseGpuBusyPercent(''), null)
     assert.equal(parseGpuBusyPercent(null), null)
-    assert.equal(parseNvidiaSmi('12\n'), 12)
-    assert.equal(parseNvidiaSmi('4\n87\n'), 87)
-    assert.equal(parseNvidiaSmi('[N/A]\n9\n'), 9, 'a GPU that reports none is skipped')
-    assert.equal(parseNvidiaSmi('[N/A]\n'), null)
-    assert.equal(parseNvidiaSmi('250\n'), null)
-    assert.equal(parseNvidiaSmi('12 %\n'), null, 'not the format asked for')
-    assert.equal(parseNvidiaSmi("NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver.\n"), null)
-    assert.equal(parseNvidiaSmi(7), null)
-    assert.equal(parseNvidiaSmi('12, 61\n87, 70\n'), 87, 'with the temperature asked for too')
-    assert.equal(parseNvidiaSmi('[N/A], 61\n'), null)
-    assert.equal(parseNvidiaSmi('45, [Not Supported]\n'), 45, 'a GPU that gives no temperature still gives its utilisation')
-    assert.equal(parseNvidiaSmi('[Not Supported], 50\n'), null)
-    assert.equal(parseNvidiaSmi('45, 50, 3, 2100, 16376, NVIDIA GeForce RTX 4080\n'), 45, 'with everything asked for')
-    assert.equal(parseNvidiaSmi('45, 50, 3, 4, 5, 6, 7\n'), null, 'not the format asked for')
   })
 
-  test('nvidia-smi: the hottest GPU', () => {
-    assert.equal(parseNvidiaSmiTemp('12, 61\n87, 70\n'), 70)
-    assert.equal(parseNvidiaSmiTemp('12, [N/A]\n9, 48\n'), 48, 'a GPU that reports none is skipped')
-    assert.equal(parseNvidiaSmiTemp('12\n'), null, 'only the utilisation')
-    assert.equal(parseNvidiaSmiTemp('12, 200\n'), null)
-    assert.equal(parseNvidiaSmiTemp(null), null)
-    assert.equal(parseNvidiaSmiTemp('[Not Supported], 50\n'), 50, 'a GPU that gives no utilisation still gives its temperature')
-    assert.equal(parseNvidiaSmiTemp('45, [Not Supported]\n'), null)
-  })
-
-  test("nvidia-smi's memory is every GPU's added up, and the name is the biggest one's", () => {
+  test('nvidia-smi: a line for each GPU, and each figure by itself', () => {
     const MIB = 2 ** 20
-    assert.deepEqual(parseNvidiaSmiCard('17, 38, 61.25, 2100, 16376, NVIDIA GeForce RTX 4080\r\n'), { vram: { used: 2100 * MIB, total: 16376 * MIB }, name: 'NVIDIA GeForce RTX 4080' })
-    assert.deepEqual(parseNvidiaSmiCard('0, 38, 6, 10, 4096, NVIDIA T400\n0, 40, 30, 100, 24576, NVIDIA RTX A5000\n'), { vram: { used: 110 * MIB, total: 28672 * MIB }, name: 'NVIDIA RTX A5000' })
-    assert.deepEqual(parseNvidiaSmiCard('0, 38, 6, [N/A], [N/A], NVIDIA GB10\n'), { name: 'NVIDIA GB10' }, 'one that shares the computer\'s memory reports none')
-    assert.deepEqual(parseNvidiaSmiCard('0, 38, 6, 5000, 4096, [Unknown Error]\n'), {}, 'more in use than there is')
-    assert.deepEqual(parseNvidiaSmiCard('17, 38, 61.25\n'), {})
-    assert.deepEqual(parseNvidiaSmiCard(null), {})
+    const NONE = { place: null, percent: null, tempC: null, watts: null, vram: null, name: null }
+    assert.deepEqual(parseNvidiaSmi('17, 37.80, 212.40, 2100, 16376, NVIDIA GeForce RTX 4080, 00000000:01:00.0\r\n0, 40, 6, 10, 4096, NVIDIA T400, 00000000:41:00.0\r\n'), [
+      { place: 32, percent: 17, tempC: 38, watts: 212.4, vram: { used: 2100 * MIB, total: 16376 * MIB }, name: 'NVIDIA GeForce RTX 4080' },
+      { place: 0x41 * 32, percent: 0, tempC: 40, watts: 6, vram: { used: 10 * MIB, total: 4096 * MIB }, name: 'NVIDIA T400' }
+    ])
+    assert.deepEqual(parseNvidiaSmi('[N/A], [Not Supported], [N/A], [N/A], [N/A], NVIDIA GB10, 0000000F:01:00.0\n'), [{ ...NONE, place: (0xf * 256 + 1) * 32, name: 'NVIDIA GB10' }], "one that shares the computer's memory reports none")
+    assert.deepEqual(parseNvidiaSmi('250, 200, 99999, 5000, 4096, [Unknown Error], here\n9\n'), [{ ...NONE, percent: 9 }], 'more than there can be, and more memory in use than there is')
+    assert.deepEqual(parseNvidiaSmi('12 %\n'), [], 'not the format asked for')
+    assert.deepEqual(parseNvidiaSmi('45, 50, 3, 4, 5, 6, 7, 8\n'), [])
+    assert.deepEqual(parseNvidiaSmi("NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver.\n"), [])
+    assert.deepEqual(parseNvidiaSmi(7), [])
+  })
+
+  test('where a GPU is on the PCI bus, however long its domain is written', () => {
+    assert.equal(pciPlace('0000:01:00.0'), 32)
+    assert.equal(pciPlace('00000000:01:00.0'), 32)
+    assert.equal(pciPlace('0001:C1:1F.0'), (256 + 0xc1) * 32 + 0x1f)
+    assert.notEqual(pciPlace('0000:00:05.0'), pciPlace('0000:00:06.0'), "a virtual machine's are often on one bus")
+    for (const other of ['0', '01:00.0', '0000:01:00', '']) assert.equal(pciPlace(other), null, other)
+  })
+
+  test('the biggest GPU is the one with the most memory of its own, and the first of two alike', () => {
+    const [small, big, twin] = [{ own: 2, id: 'a' }, { own: 8, id: 'b' }, { own: 8, id: 'c' }]
+    assert.equal(biggestGpu([small, big, twin]), big)
+    assert.equal(biggestGpu([twin, big, small]), twin)
+    assert.equal(biggestGpu([]), null)
   })
 
   test('hwmon: the CPU package or die, the GPU edge; millidegrees in range', () => {
@@ -602,7 +596,7 @@ describe('LinuxSystemReader', () => {
     assert.ok(most <= 2, `at most one battery read and one GPU read at a time, saw ${most}`)
     assert.equal(reader.snapshot()?.battery?.percent, 70)
     assert.deepEqual(pc.state.runs, [], 'one GPU awake, one asleep: asking would wake the second')
-    assert.equal(reader.snapshot()?.gpu?.percent, 20, 'the AMD card is read all the same')
+    assert.equal(reader.snapshot()?.gpu, null, "nor is the AMD card's use taken for theirs")
     // Both awake: asked.
     pc.files.set('/sys/bus/pci/devices/0000:02:00.0/power/runtime_status', 'active\n')
     pc.state.t = SYSTEM_CADENCE.gpuMs
@@ -652,12 +646,12 @@ describe('LinuxSystemReader', () => {
     assert.equal(pc.reader.snapshot()!.net, null)
   })
 
-  test('GPU: the busiest of the cards that say; a card that says nothing gives none', async () => {
+  test('GPU: a card that says nothing gives none', async () => {
     const pc = laptop()
-    pc.files.set('/sys/class/drm/card1/device/gpu_busy_percent', '64\n')
-    pc.files.set('/sys/class/drm/card2/device/gpu_busy_percent', 'busy\n')
+    pc.files.set('/sys/class/drm/card0/device/mem_info_vram_total', '536870912\n')
+    pc.files.set('/sys/class/drm/card1/device/power/runtime_status', 'active\n')
     await pc.reader.refresh()
-    assert.equal(pc.reader.snapshot()!.gpu?.percent, 64)
+    assert.equal(pc.reader.snapshot()!.gpu?.percent, 20)
     // An Intel GPU: a card, but no figure to read without privileges.
     const intel = laptop()
     intel.files.delete('/sys/class/drm/card0/device/gpu_busy_percent')
@@ -820,9 +814,9 @@ describe('LinuxSystemReader', () => {
   })
 
   test('the host answers with its CPU sensor in °C, or a zone in kelvin', () => {
-    assert.deepEqual(parseHostTemp('cpu 54\r\n'), { cpuC: 54, zone: false })
-    assert.deepEqual(parseHostTemp('zone 348\r\n'), { cpuC: 75, zone: true })
-    assert.deepEqual(parseHostTemp('zone 294'), { cpuC: HOST_ZONE_MIN_C + 1, zone: true })
+    assert.deepEqual(parseHostTemp('cpu 54\r\n'), { cpuC: 54 })
+    assert.deepEqual(parseHostTemp('zone 348\r\n'), { cpuC: 75, cpuZone: true })
+    assert.deepEqual(parseHostTemp('zone 294'), { cpuC: HOST_ZONE_MIN_C + 1, cpuZone: true })
     assert.equal(parseHostTemp('zone 293'), null, 'too cold to be a CPU')
     assert.equal(parseHostTemp('zone 0'), null, 'no zone')
     assert.equal(parseHostTemp('cpu 0'), null)
@@ -831,7 +825,7 @@ describe('LinuxSystemReader', () => {
     assert.equal(parseHostTemp('zone 348 extra'), null)
     assert.equal(parseHostTemp(''), null)
     assert.equal(parseHostTemp(null), null)
-    assert.deepEqual(parseHostTemp('cpu 54 energy 120 4000\r\n'), { cpuC: 54, zone: false }, 'with the energy count after it')
+    assert.deepEqual(parseHostTemp('cpu 54 energy 120 4000\r\n'), { cpuC: 54 }, 'with the energy count after it')
     assert.equal(parseHostTemp('energy 120 4000'), null, 'the energy count alone')
   })
 
@@ -913,31 +907,14 @@ describe('LinuxSystemReader', () => {
     assert.equal(native.readsOf(PROC_OSRELEASE_PATH), 1, 'what the kernel is, is asked once')
   })
 
-  test('the GPU\'s watts: nvidia-smi\'s last column, every card added up', () => {
-    assert.equal(parseNvidiaSmiPower('0, 40, 14.75\n'), 14.8)
-    assert.equal(parseNvidiaSmiPower('17, 37.80, 212.40, 2100, 16376, NVIDIA GeForce RTX 4080\n'), 212.4)
-    assert.equal(parseNvidiaSmiPower('90, 70, 300.5\n80, 65, 280.25\n'), 580.8)
-    assert.equal(parseNvidiaSmiPower('90, 70, [N/A]\n80, 65, 280\n'), 280, 'a card that reports none adds nothing')
-    assert.equal(parseNvidiaSmiPower('90, 70, [N/A]\n'), null)
-    assert.equal(parseNvidiaSmiPower('90, 70\n'), null, 'an answer without the column')
-    assert.equal(parseNvidiaSmiPower('90, 70, 99999\n'), null, 'not a GPU\'s')
-    assert.equal(parseNvidiaSmiPower(7), null)
-  })
-
   test('GPU: nvidia-smi only where the NVIDIA driver is loaded, by its full path, without a shell', async () => {
     const pc = laptop()
     pc.files.set('/proc/driver/nvidia/version', 'NVRM version: NVIDIA UNIX x86_64 Kernel Module  999.99\n')
-    pc.state.smi = '3\n91\n'
     await pc.reader.refresh()
     assert.deepEqual(pc.state.runs, [[NVIDIA_SMI_PATH, ...NVIDIA_SMI_ARGS]])
-    assert.deepEqual(pc.state.runs[0], ['/usr/bin/nvidia-smi', '--query-gpu=utilization.gpu,temperature.gpu,power.draw,memory.used,memory.total,name', '--format=csv,noheader,nounits'])
-    assert.equal(pc.reader.snapshot()!.gpu?.percent, 91, 'the busiest of the AMD card (20) and the NVIDIA ones')
-    // nvidia-smi fails: the AMD figure still stands.
-    pc.state.smi = null
-    pc.files.set('/sys/class/drm/card0/device/gpu_busy_percent', '8\n')
+    assert.deepEqual(pc.state.runs[0], ['/usr/bin/nvidia-smi', '--query-gpu=utilization.gpu,temperature.gpu,power.draw,memory.used,memory.total,name,pci.bus_id', '--format=csv,noheader,nounits'])
     pc.state.t = SYSTEM_CADENCE.gpuMs
     await pc.reader.refresh()
-    assert.deepEqual(pc.reader.snapshot()!.gpu, { percent: 8 })
     assert.equal(pc.state.runs.length, 2, 'once each time the GPU is due')
   })
 
@@ -1074,13 +1051,22 @@ describe('LinuxSystemReader', () => {
     assert.deepEqual(reader.snapshot()?.temp, { cpuC: 64, gpuC: null }, 'read again on its cadence')
   })
 
-  test('temperatures: the sensors and nvidia-smi, each dropped once too old, as old as the older used', () => {
-    const sensors = { value: { cpuC: 55, gpuC: 40 }, at: 10_000 }
-    assert.deepEqual(heldTemp(sensors, { value: 61, at: 4_000 }, 12_000), { value: { cpuC: 55, gpuC: 61 }, at: 4_000 })
-    assert.deepEqual(heldTemp(sensors, { value: null, at: 4_000 }, 12_000), { value: { cpuC: 55, gpuC: 40 }, at: 10_000 }, 'nvidia-smi with no figure is not counted')
-    assert.deepEqual(heldTemp(null, { value: 61, at: 4_000 }, 12_000), { value: { cpuC: null, gpuC: 61 }, at: 4_000 })
-    assert.deepEqual(heldTemp(sensors, { value: 61, at: 0 }, SYSTEM_MAX_AGE.tempMs + 1), { value: { cpuC: 55, gpuC: 40 }, at: 10_000 }, 'too old: left out')
+  test("temperatures: the CPU's and the GPU's, each dropped once too old, as old as the older used", () => {
+    const cpu = { value: { cpuC: 55 }, at: 10_000 }
+    assert.deepEqual(heldTemp(cpu, { value: { gpuC: 61 }, at: 4_000 }, 12_000), { value: { cpuC: 55, gpuC: 61 }, at: 4_000 })
+    assert.deepEqual(heldTemp(cpu, { value: { gpuC: null, gpuOff: true }, at: 12_000 }, 12_000), { value: { cpuC: 55, gpuC: null, gpuOff: true }, at: 10_000 }, 'asleep')
+    assert.deepEqual(heldTemp(null, { value: { gpuC: 61 }, at: 4_000 }, 12_000), { value: { cpuC: null, gpuC: 61 }, at: 4_000 })
+    assert.deepEqual(heldTemp(cpu, { value: { gpuC: 61 }, at: 0 }, SYSTEM_MAX_AGE.tempMs + 1), { value: { cpuC: 55, gpuC: null }, at: 10_000 }, 'too old: left out')
     assert.equal(heldTemp(null, null, 0), null)
+  })
+
+  test('temperatures: a GPU that does not say how busy it is still has its own', async () => {
+    const pc = laptop()
+    pc.files.delete('/sys/class/drm/card0/device/gpu_busy_percent')
+    pc.files.set('/sys/class/hwmon/hwmon0/name', 'nouveau\n')
+    pc.files.set('/sys/class/hwmon/hwmon0/temp1_input', '52000\n')
+    await pc.reader.refresh()
+    assert.deepEqual([pc.reader.snapshot()!.gpu, pc.reader.snapshot()!.temp], [null, { cpuC: null, gpuC: 52 }])
   })
 
   test("temperatures: a CPU without a hwmon chip has its thermal zone's", async () => {
@@ -1096,30 +1082,12 @@ describe('LinuxSystemReader', () => {
     assert.equal(bare.reader.snapshot()!.temp, undefined, 'nothing to read: no temperature')
   })
 
-  test('GPU: one that is asleep is not woken to be asked', async () => {
+  test('nvidia-smi is asked where its driver lists its GPUs some other way', async () => {
     const pc = laptop()
-    pc.files.set('/sys/class/drm/card1/device/power/runtime_status', 'suspended\n')
-    pc.files.set('/sys/class/drm/card1/device/gpu_busy_percent', '99\n')
     pc.files.set('/proc/driver/nvidia/version', 'NVRM version: NVIDIA UNIX x86_64 Kernel Module  999.99\n')
-    pc.files.set('/proc/driver/nvidia/gpus/0000:01:00.0/information', 'Model: Example\n')
-    pc.files.set('/sys/bus/pci/devices/0000:01:00.0/power/runtime_status', 'suspended\n')
-    await pc.reader.refresh()
-    assert.equal(pc.reader.snapshot()!.gpu?.percent, 20, 'only the card that is awake')
-    assert.equal(pc.readsOf('/sys/class/drm/card1/device/gpu_busy_percent'), 0)
-    assert.equal(pc.state.runs.length, 0, 'nvidia-smi would wake the GPU')
-    // It wakes by itself (something uses it): now it is asked.
-    pc.files.set('/sys/bus/pci/devices/0000:01:00.0/power/runtime_status', 'active\n')
-    pc.files.set('/sys/class/drm/card1/device/power/runtime_status', 'active\n')
-    pc.state.t = SYSTEM_CADENCE.gpuMs
+    pc.files.set('/proc/driver/nvidia/gpus/0/information', 'Model: Example\n')
     await pc.reader.refresh()
     assert.equal(pc.state.runs.length, 1)
-    assert.equal(pc.reader.snapshot()!.gpu?.percent, 99)
-    // A driver that lists its GPUs some other way is asked as before.
-    const other = laptop()
-    other.files.set('/proc/driver/nvidia/version', 'NVRM version: NVIDIA UNIX x86_64 Kernel Module  999.99\n')
-    other.files.set('/proc/driver/nvidia/gpus/0/information', 'Model: Example\n')
-    await other.reader.refresh()
-    assert.equal(other.state.runs.length, 1)
   })
 
   test('the GPU read waits while optional work should', async () => {
@@ -1362,5 +1330,162 @@ describe('reading files', () => {
     assert.equal((await listDir(path('')))?.includes('linux-net-dev.txt'), true)
     assert.equal(await listDir(path('linux-no-such-directory')), null)
     assert.equal(await listDir(path('linux-net-dev.txt')), null, 'a file')
+  })
+})
+
+/** A Linux computer with several GPUs, each of which can be made to work or to sleep. */
+function manyGpus() {
+  const pc = fakeLinux()
+  const GIB = 2 ** 30
+  const sensor = (hwmon: string, name: string, celsius: number): void => {
+    pc.files.set(`/sys/class/hwmon/${hwmon}/name`, `${name}\n`)
+    pc.files.set(`/sys/class/hwmon/${hwmon}/temp1_input`, `${celsius * 1000}\n`)
+  }
+  sensor('hwmon0', 'k10temp', 50)
+  /** AMD's card `n`, whose sensor is hwmon `n + 1`. */
+  const amd = (n: number, gib: number, percent: number, celsius: number, status = 'active'): void => {
+    const device = `/sys/class/drm/card${n}/device`
+    pc.files.set(`${device}/power/runtime_status`, `${status}\n`)
+    pc.files.set(`${device}/gpu_busy_percent`, `${percent}\n`)
+    pc.files.set(`${device}/mem_info_vram_total`, `${gib * GIB}\n`)
+    pc.files.set(`${device}/hwmon/hwmon${n + 1}/name`, 'amdgpu\n')
+    pc.files.set(`/sys/class/hwmon/hwmon${n + 1}/device/power/runtime_status`, `${status}\n`)
+    sensor(`hwmon${n + 1}`, 'amdgpu', celsius)
+  }
+  const smi = new Map<string, string>()
+  /** NVIDIA's GPU on bus `bus`: its figures as nvidia-smi says them. */
+  const nvidia = (bus: string, line: string, status = 'active'): void => {
+    pc.files.set('/proc/driver/nvidia/version', 'NVRM version: NVIDIA UNIX x86_64 Kernel Module  999.99\n')
+    pc.files.set(`/proc/driver/nvidia/gpus/0000:${bus}:00.0/information`, 'Model: \t\t Example\n')
+    pc.files.set(`/sys/bus/pci/devices/0000:${bus}:00.0/power/runtime_status`, `${status}\n`)
+    smi.set(bus, `${line}, 00000000:${bus}:00.0\n`)
+    pc.state.smi = [...smi.values()].join('')
+  }
+  /** What is shown of the GPU after a reading at `t`. */
+  const shown = async (t: number) => {
+    pc.state.t = t
+    await pc.reader.refresh()
+    const { gpu, temp, power } = pc.reader.snapshot()!
+    return { percent: gpu?.percent ?? null, name: gpu?.name ?? null, gib: gpu?.vram ? gpu.vram.total / GIB : null, celsius: temp?.gpuC ?? null, asleep: temp?.gpuOff === true, watts: power?.gpuW ?? null }
+  }
+  return { ...pc, amd, nvidia, shown }
+}
+
+describe('a computer with more than one GPU', () => {
+  const NEXT = SYSTEM_CADENCE.gpuMs
+  const RTX = { name: 'NVIDIA GeForce RTX 4080', gib: 16, asleep: false }
+  /** AMD's driver says neither its name nor its watts, and its memory is only for choosing. */
+  const AMD = { name: null, gib: null, watts: null, asleep: false }
+
+  test("the processor's own beside an NVIDIA one: whichever works, every figure is the NVIDIA one's", async () => {
+    const pc = manyGpus()
+    pc.amd(0, 0.5, 100, 78)
+    pc.nvidia('01', '0, 38, 7.5, 1024, 16384, NVIDIA GeForce RTX 4080')
+    assert.deepEqual(await pc.shown(0), { ...RTX, percent: 0, celsius: 38, watts: 7.5 }, 'only the other works')
+    pc.amd(0, 0.5, 2, 45)
+    pc.nvidia('01', '97, 71, 288, 9000, 16384, NVIDIA GeForce RTX 4080')
+    assert.deepEqual(await pc.shown(NEXT), { ...RTX, percent: 97, celsius: 71, watts: 288 }, 'only it works')
+  })
+
+  test("an AMD card with more memory than the NVIDIA one: every figure is AMD's", async () => {
+    const pc = manyGpus()
+    pc.amd(0, 24, 3, 41)
+    pc.nvidia('01', '99, 80, 200, 7000, 8192, NVIDIA GeForce RTX 3070')
+    assert.deepEqual(await pc.shown(0), { ...AMD, percent: 3, celsius: 41 })
+    pc.amd(0, 24, 96, 77)
+    pc.nvidia('01', '0, 35, 9, 100, 8192, NVIDIA GeForce RTX 3070')
+    assert.deepEqual(await pc.shown(NEXT), { ...AMD, percent: 96, celsius: 77 })
+  })
+
+  test('two AMD cards, the bigger second: its use and its own sensor, whichever works', async () => {
+    const pc = manyGpus()
+    pc.amd(0, 2, 100, 82)
+    pc.amd(1, 16, 0, 36)
+    assert.deepEqual(await pc.shown(0), { ...AMD, percent: 0, celsius: 36 })
+    pc.state.reads.length = 0
+    pc.amd(0, 2, 1, 44)
+    pc.amd(1, 16, 88, 69)
+    assert.deepEqual(await pc.shown(NEXT), { ...AMD, percent: 88, celsius: 69 })
+    assert.deepEqual(pc.state.reads.filter((path) => /card0\/|hwmon1\//.test(path)).sort(), ['/sys/class/drm/card0/device/mem_info_vram_total', '/sys/class/drm/card0/device/power/runtime_status', '/sys/class/hwmon/hwmon1/name'], 'the other is asked nothing that would keep it awake')
+  })
+
+  test('the only one there is: nothing is read to choose it', async () => {
+    const pc = manyGpus()
+    pc.amd(0, 16, 55, 61)
+    assert.deepEqual(await pc.shown(0), { ...AMD, percent: 55, celsius: 61 })
+    assert.deepEqual([...pc.state.reads, ...pc.state.lists].filter((path) => path.startsWith('/sys/class/drm')).sort(), ['/sys/class/drm', '/sys/class/drm/card0/device/gpu_busy_percent', '/sys/class/drm/card0/device/power/runtime_status'])
+  })
+
+  test('several of NVIDIA: the biggest by itself, with nothing added up; the first of two alike', async () => {
+    const pc = manyGpus()
+    pc.nvidia('01', '100, 83, 70, 3000, 4096, NVIDIA T400')
+    pc.nvidia('41', '5, 45, 30.5, 512, 16384, NVIDIA GeForce RTX 4080')
+    pc.nvidia('81', '90, 75, 290, 16000, 16384, NVIDIA GeForce RTX 4080')
+    assert.deepEqual(await pc.shown(0), { ...RTX, percent: 5, celsius: 45, watts: 30.5 })
+    pc.nvidia('41', '70, 66, 250, 512, 16384, NVIDIA GeForce RTX 4080')
+    pc.nvidia('81', '0, 33, 12, 16, 16384, NVIDIA GeForce RTX 4080')
+    assert.deepEqual(await pc.shown(NEXT), { ...RTX, percent: 70, celsius: 66, watts: 250 }, 'always the same one')
+  })
+
+  test('an NVIDIA one that sleeps, as on a laptop: at 0 and said to be asleep, never woken, and nothing of the other', async () => {
+    const pc = manyGpus()
+    pc.amd(0, 0.5, 64, 70)
+    pc.nvidia('01', '40, 60, 80, 2048, 8192, NVIDIA GeForce RTX 4060 Laptop GPU', 'suspended')
+    const asleep = { percent: 0, gib: null, celsius: null, asleep: true, watts: null }
+    assert.deepEqual(await pc.shown(0), { ...asleep, name: null }, 'its name is not known yet')
+    pc.nvidia('01', '40, 60, 80, 2048, 8192, NVIDIA GeForce RTX 4060 Laptop GPU')
+    assert.deepEqual(await pc.shown(NEXT), { percent: 40, name: 'NVIDIA GeForce RTX 4060 Laptop GPU', gib: 8, celsius: 60, asleep: false, watts: 80 }, 'something uses it')
+    pc.nvidia('01', '40, 60, 80, 2048, 8192, NVIDIA GeForce RTX 4060 Laptop GPU', 'suspended')
+    assert.deepEqual(await pc.shown(2 * NEXT), { ...asleep, name: 'NVIDIA GeForce RTX 4060 Laptop GPU' }, 'at once: nothing is carried from when it worked')
+    assert.equal(pc.state.runs.length, 1, 'only while it was awake')
+    // NVIDIA's driver wakes it to answer this one, up to 550.
+    assert.deepEqual(pc.state.reads.filter((path) => path.endsWith('/information')), [])
+  })
+
+  test('an AMD card that sleeps: only what does not wake it is read, and it is still the one that is shown', async () => {
+    const pc = manyGpus()
+    pc.amd(0, 0.5, 64, 70)
+    pc.amd(1, 8, 99, 88, 'suspended')
+    assert.deepEqual(await pc.shown(0), { ...AMD, percent: 0, celsius: null, asleep: true })
+    assert.deepEqual(pc.state.reads.filter((path) => /card1\/|hwmon2\//.test(path)).sort(), ['/sys/class/drm/card1/device/mem_info_vram_total', '/sys/class/drm/card1/device/power/runtime_status', '/sys/class/hwmon/hwmon2/device/power/runtime_status', '/sys/class/hwmon/hwmon2/name'])
+    pc.amd(1, 8, 35, 58)
+    assert.deepEqual(await pc.shown(NEXT), { ...AMD, percent: 35, celsius: 58 })
+  })
+
+  test('while another NVIDIA one sleeps none is asked, and the last figures are carried, then dropped', async () => {
+    const pc = manyGpus()
+    pc.amd(0, 0.5, 64, 70)
+    pc.nvidia('01', '40, 60, 80, 2048, 16384, NVIDIA GeForce RTX 4080')
+    pc.nvidia('41', '0, 30, 5, 10, 4096, NVIDIA T400')
+    await pc.shown(0)
+    pc.nvidia('41', '0, 30, 5, 10, 4096, NVIDIA T400', 'suspended')
+    assert.deepEqual(await pc.shown(NEXT), { ...RTX, percent: 40, celsius: 60, watts: 80 })
+    assert.equal(pc.state.runs.length, 1)
+    const old = await pc.shown(SYSTEM_MAX_AGE.gpuMs + SYSTEM_MAX_AGE.tempMs + 1)
+    assert.deepEqual([old.percent, old.celsius], [null, null], "nor is the other's use taken for it")
+  })
+
+  test("nvidia-smi that fails: its last figures are carried, on WSL too, and the processor's own are never taken for them", async () => {
+    for (const wsl of [false, true]) {
+      const pc = manyGpus()
+      pc.nvidia('01', '40, 60, 80, 2048, 16384, NVIDIA GeForce RTX 4080')
+      if (wsl) {
+        for (const path of [...pc.files.keys()]) if (path.startsWith('/proc/driver/nvidia')) pc.files.delete(path)
+        pc.dirs.set('/usr/lib/wsl/lib', ['nvidia-smi'])
+      } else pc.amd(0, 0.5, 64, 70)
+      const read = { ...RTX, percent: 40, celsius: 60, watts: 80 }
+      assert.deepEqual(await pc.shown(0), read)
+      pc.state.smi = null
+      assert.deepEqual(await pc.shown(NEXT), read, wsl ? 'WSL' : 'Linux')
+      assert.equal((await pc.shown(SYSTEM_MAX_AGE.gpuMs + 1)).percent, null)
+    }
+  })
+
+  test('another GPU from now on: nothing is carried from the one before', async () => {
+    const pc = manyGpus()
+    pc.nvidia('01', '40, 60, 80, 2048, 8192, NVIDIA GeForce RTX 3070')
+    await pc.shown(0)
+    pc.nvidia('41', '[N/A], [N/A], [N/A], 100, 16384, NVIDIA GeForce RTX 4080')
+    assert.deepEqual(await pc.shown(NEXT), { percent: null, name: null, gib: null, celsius: null, asleep: false, watts: null }, 'a bigger one, plugged in, that says nothing yet')
   })
 })

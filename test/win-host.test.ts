@@ -1,5 +1,6 @@
 // The resident PowerShell (src/win-host.ts): what the script may never hold, and the host's life
-// with a fake child process and a fake clock. The script itself runs only on Windows.
+// with a fake child process and a fake clock. The script itself runs only on Windows: there, what
+// it does with two GPUs is tried in PowerShell with invented counters.
 import { assert, describe, test } from 'orca/testing'
 import {
   HOST_COMMANDS,
@@ -15,6 +16,7 @@ import {
   HOST_START_MS,
   PowerShellHost,
   powershellPath,
+  realSpawnHost,
   type HostChild,
   type SpawnHost
 } from '../src/win-host.ts'
@@ -43,12 +45,14 @@ describe('the script', () => {
     // building native calls at run time is what security tools look for; this script does neither.
     assert.equal(/Add-Type\s+-(?!AssemblyName\b)|TypeDefinition|DllImport|DefinePInvokeMethod|DefineDynamicAssembly/i.test(HOST_SCRIPT), false)
     assert.equal(/Get-Process|Get-WmiObject|Win32_Process|CommandLine|MainWindowTitle|\.Path\b/i.test(HOST_SCRIPT), false, 'nothing that reads a path, a command line or a title')
-    // WMI is asked two things, each with a time limit: the names of the display adapters, once, and
-    // the local fixed volumes (Win32_Volume, DriveType 3: never a network or removable one), once a
-    // minute, for the ones mounted in a folder that System.IO.DriveInfo cannot see.
-    assert.deepEqual(HOST_SCRIPT.match(/Get-CimInstance[^|\n]*/g), [
+    // WMI is asked three things, each with a time limit: the names of the display adapters, once;
+    // where the one that is shown is on the PCI bus, once; and the local fixed volumes (Win32_Volume,
+    // DriveType 3: never a network or removable one), once a minute, for the ones mounted in a
+    // folder that System.IO.DriveInfo cannot see.
+    assert.deepEqual(HOST_SCRIPT.match(/(?:Get-CimInstance|Invoke-CimMethod)[^|\n]*/g)!.map((asked) => asked.replace(/\)\.deviceProperties.*/, '')), [
       "Get-CimInstance -ClassName Win32_Volume -Filter 'DriveType=3' -Property Name, Label, Capacity, FreeSpace -OperationTimeoutSec 5)",
-      'Get-CimInstance -ClassName Win32_VideoController -Property PNPDeviceID, InfFilename, Name -OperationTimeoutSec 5 '
+      'Get-CimInstance -ClassName Win32_VideoController -Property PNPDeviceID, InfFilename, Name -OperationTimeoutSec 5 ',
+      'Invoke-CimMethod -InputObject $e -MethodName GetDeviceProperties -Arguments @{ devicePropertyKeys = $keys } -OperationTimeoutSec 5'
     ])
   })
 
@@ -71,6 +75,67 @@ describe('the script', () => {
     assert.equal(powershellPath({ SystemRoot: 'C:\\Win"dows' }), fallback)
   })
 })
+
+if (process.platform === 'win32') {
+  /** What takes the place of Windows' own records, in the script itself: `$gpus` are the GPUs and
+   *  `$loads` how busy each is at each reading, in its order. A function comes before a cmdlet of
+   *  the same name. */
+  const invented = (gpus: string, loads: string): string => `
+$gpus = ${gpus}
+$loads = ${loads}
+$turn = -1
+function Member($to, $name, $does) { Add-Member -InputObject $to -MemberType ScriptMethod -Name $name -Value $does -PassThru }
+function Key($g) {
+  $k = Member (Member (New-Object PSObject -Property @{ g = $g }) GetValue { param($n) $this.g[$n] }) Close { }
+  $k
+}
+$registry = Member (Member (Member (New-Object PSObject) GetSubKeyNames { 0..($gpus.Count - 1) }) OpenSubKey { param($n) Key $gpus[$n] }) Close { }
+function Get-CimInstance { param($ClassName, $Property, $OperationTimeoutSec) foreach ($g in $gpus) { New-Object PSObject -Property @{ PNPDeviceID = $g.id; InfFilename = 'oem1.inf'; Name = $g.Description } } }
+function New-CimInstance { param($ClassName, $Key, $Property, [switch]$ClientOnly) $Property.DeviceID }
+function Invoke-CimMethod { param($InputObject, $MethodName, $Arguments, $OperationTimeoutSec)
+  $g = @($gpus | Where-Object { $_.id -eq $InputObject })[0]
+  @{ deviceProperties = @(@{ KeyName = $Arguments.devicePropertyKeys[0]; Data = $g.AdapterLuid }, @{ KeyName = 'DEVPKEY_Device_BusNumber'; Data = $g.bus }, @{ KeyName = 'DEVPKEY_Device_Address'; Data = 0 }) }
+}
+function Counters($name) {
+  $rows = @{}
+  if ($name -eq 'GPU Adapter Memory') {
+    foreach ($g in $gpus) { $rows['luid_0x00000000_0x{0:x8}_phys_0' -f $g.AdapterLuid] = @{ RawValue = $g.used } }
+    return @{ 'dedicated usage' = $rows; 'shared usage' = $rows }
+  }
+  $global:turn++
+  for ($i = 0; $i -lt $gpus.Count; $i++) {
+    foreach ($process in 7, 8) {
+      $busy = [long]0
+      for ($t = 0; $t -le $turn; $t++) { $busy += $loads[$t][$i] * 50000 }
+      $n = 'pid_{0}_luid_0x00000000_0x{1:x8}_phys_0_eng_0_engtype_3D' -f $process, $gpus[$i].AdapterLuid
+      $at = [long]10000000 * $turn
+      $rows[$n.ToLower()] = @{ InstanceName = $n; Sample = (New-Object System.Diagnostics.CounterSample($busy, 0, 0, 10000000, $at, $at, [System.Diagnostics.PerformanceCounterType]::Timer100Ns)) }
+    }
+  }
+  @{ 'utilization percentage' = $rows }
+}
+`
+  test('the script, with invented counters: of each of two GPUs, its own use and where it is on the PCI bus', async () => {
+    const gpus = `@(
+      @{ id = 'PCI\\VEN_1002&DEV_1'; AdapterLuid = [long]258; bus = 116; VendorId = 4098; Description = 'AMD Radeon(TM) Graphics'; DedicatedVideoMemory = 512MB; SharedSystemMemory = 16GB; used = 100MB },
+      @{ id = 'PCI\\VEN_10DE&DEV_1'; AdapterLuid = [long]257; bus = 65; VendorId = 4318; Description = 'NVIDIA GeForce RTX 4080'; DedicatedVideoMemory = 16GB; SharedSystemMemory = 16GB; used = 1GB }
+    )`
+    const loads = [[0, 0], [90, 0], [0, 60]]
+    const script = invented(gpus, `@(${loads.map((each) => `,@(${each.join(', ')})`).join(' + ')})`)
+      + HOST_SCRIPT.replaceAll(/\(New-Object System\.Diagnostics\.PerformanceCounterCategory\(('[^']+')\)\)\.ReadCategory\(\)/g, '(Counters $1)')
+        .replace("[System.Diagnostics.PerformanceCounterCategory]::Exists('GPU Engine')", '$true')
+        .replace("[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\\Microsoft\\DirectX')", '$registry')
+    const host = new PowerShellHost({ spawn: (file, _args, env) => realSpawnHost(file, [...HOST_FLAGS, script], env) })
+    try {
+      const said: unknown[] = []
+      for (const _ of loads) said.push(((await host.request('gpu', 60_000)) as { n: string; p?: number; b?: number; d: number[] }[]).map(({ n, p, b, d }) => [n, p === undefined ? null : Math.round(p), b ?? null, d[1]! / 2 ** 20]))
+      const rows = (amd: number | null, nvidia: number | null) => [['AMD Radeon(TM) Graphics', amd, null, 512], ['NVIDIA GeForce RTX 4080', nvidia, 65 * 32, 16 * 1024]]
+      assert.deepEqual(said, [rows(null, null), rows(90, 0), rows(0, 60)])
+    } finally {
+      host.stop()
+    }
+  })
+}
 
 /** A fake powershell.exe: records each start and what is written to it, lets a test answer,
  *  end it, or break its pipe. */

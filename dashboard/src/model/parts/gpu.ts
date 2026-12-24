@@ -39,6 +39,12 @@ function sayGpu({ machine, fleet }: Host): string {
   return quiet < 60_000 ? say('say.allBusy', { time }) : say('say.busyFor', { some: Math.round(busy / 60_000), time })
 }
 
+/** What it does, and why it is at 0 and has no temperature, when it is at rest. */
+function told(host: Host): string {
+  const { gpu, temp } = host.machine.system ?? {}
+  return sentences(sayGpu(host), gpu?.percent === 0 && temp?.gpuOff && say('say.temp.asleep'), oldNote(gpu?.ageMs))
+}
+
 /** Its video memory over time, in GB. */
 function memoryGraph(host: Host, vram: GpuMemory): Block[] {
   const show = (value: number): string => say('unit.gb', { value: gib((value / 100) * vram.total) })
@@ -65,7 +71,7 @@ export const gpu: PartView = {
     const { gpu, temp, power } = machine.system ?? {}
     const chart = usage(host, say('part.gpu'))
     const heat = guest ? [] : [some(temp?.gpuC, (value) => degrees(value, fleet.fahrenheit)), some(power?.gpuW, watts)]
-    return { figure: chart?.figure ?? null, note: joined(heat) || (gpu?.vram?.shared || isUnified(machine) ? say('note.builtIn') : ''), say: sentences(sayGpu(host), oldNote(gpu?.ageMs)), blocks: smallGraph(chart) }
+    return { figure: chart?.figure ?? null, note: joined(heat) || (gpu?.vram?.shared || isUnified(machine) ? say('note.builtIn') : ''), say: told(host), blocks: smallGraph(chart) }
   },
 
   panel(host) {
@@ -74,7 +80,7 @@ export const gpu: PartView = {
     const vram = vramOf(host)
     const laptop = machine.host.platform === 'win32' && machine.system?.battery?.present === true && !guest && typeof temp?.gpuC !== 'number'
     return {
-      say: sentences(sayGpu(host), oldNote(gpu?.ageMs)),
+      say: told(host),
       blocks: [
         ...graph(usage(host, say('block.usage')), 180),
         ...(guest ? [] : graph(chartOf(host, 'gpuw', { title: say('block.power', { chip: say('part.gpu') }), show: watts, least: 10, now: power?.gpuW }))),

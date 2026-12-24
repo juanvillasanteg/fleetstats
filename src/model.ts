@@ -94,13 +94,16 @@ export type DiskReading = {
   volumes?: VolumeReading[]
 }
 
-/** The busiest GPU's utilisation. A Mac: `ioreg`'s "Device Utilization %" (Apple silicon and most
- *  Intel GPUs). Linux: the driver's `gpu_busy_percent` (AMD) or `nvidia-smi`; Intel reports none.
- *  Windows: its busiest engine, from the "GPU Engine" counters, as Task Manager shows one figure. */
+/** What a computer's GPU does. Of several it is the one with the most memory of its own, and so are
+ *  its temperature and its watts, below: a figure that one does not give is left out, never taken
+ *  from another. One that is asleep is at 0. A Mac: `ioreg`'s "Device Utilization %" (Apple silicon
+ *  and most Intel GPUs). Linux: the driver's `gpu_busy_percent` (AMD) or `nvidia-smi`; Intel reports
+ *  none. Windows: its busiest engine, from the "GPU Engine" counters, as Task Manager shows one
+ *  figure. */
 export type GpuReading = {
   percent: number
   /** What the GPU is called, and its memory: Windows' own figures, or NVIDIA's on Linux; absent
-   *  elsewhere. With several GPUs, the name of the one with the most memory. */
+   *  elsewhere. */
   name?: string
   vram?: GpuMemory
   /** How old it is, in ms; it is read about every 30 s. */
@@ -119,7 +122,8 @@ export type TempReading = {
   /** The CPU figure is an ACPI thermal zone (Windows), which is often not the CPU's own sensor. */
   cpuZone?: true
   /** The GPU has sensors but they are off because it is at rest: an M2 Pro's switch off within a
-   *  second of the GPU going idle (an M1 Max's do not), and read again as soon as it works. */
+   *  second of the GPU going idle (an M1 Max's do not), and read again as soon as it works. On
+   *  Linux, the kernel has put it to sleep, and asking would wake it. */
   gpuOff?: true
   /** How old it is, in ms; it is read about every 30 s. */
   ageMs?: number
@@ -128,8 +132,8 @@ export type TempReading = {
 /** The watts the CPU and the GPU draw, each null where it could not be read. The CPU's is its
  *  whole package (cores, cache and an integrated GPU), worked out from the processor's own energy
  *  counter (RAPL) between two reads: Windows serves it as the "Energy Meter" counters, which a
- *  WSL machine asks its Windows host for. The GPU's is NVIDIA's, from `nvidia-smi`, every card
- *  added up. Neither is the computer's draw at the wall. */
+ *  WSL machine asks its Windows host for. The GPU's is NVIDIA's, from `nvidia-smi`. Neither is the
+ *  computer's draw at the wall. */
 export type PowerReading = {
   cpuW: number | null
   gpuW: number | null

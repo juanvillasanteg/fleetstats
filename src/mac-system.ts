@@ -9,8 +9,9 @@
 //             about once a minute, and `statfs` of each local volume it lists that Finder shows;
 //             `ioreg -r -d 1 -c IOBlockStorageDriver` about every 20 s: bytes read and written
 //             per second, summed over every disk, as Activity Monitor's Disk tab sums them
-//   GPU       `ioreg -r -d 1 -c IOAccelerator` about every 30 s: "Device Utilization %", the
-//             busiest GPU when there are several
+//   GPU       `ioreg -r -d 1 -c IOAccelerator` about every 30 s: "Device Utilization %". An
+//             Intel Mac can have two, Intel's in the processor and another with memory of its own:
+//             it is that other's, and so is the temperature
 //   battery   `pmset -g batt` about once a minute: power source, charge, state, time remaining
 //   temp      the SMC about every 30 s, through `osascript -l JavaScript` (MAC_TEMP_SCRIPT): the
 //             hottest CPU core and GPU sensor, from the keys this Mac's chip has (SMC_KEYS),
@@ -141,6 +142,9 @@ export function parseNetstat(text: unknown, iface: string): { rx: number; tx: nu
   return null
 }
 
+/** The line `ioreg` starts each object with: its class and its registry id. */
+const IOREG_OBJECT = /^[ |]*\+-o [^<]*<class ([A-Za-z0-9_]{1,128}), id (0x[0-9a-f]{1,16})\b/
+
 /** Cumulative bytes read and written per block storage driver, keyed by its registry id, from
  *  `ioreg -r -d 1 -c IOBlockStorageDriver`. A driver without readable statistics is left out. */
 export function parseDiskStats(text: unknown): Map<string, { read: number; write: number }> | null {
@@ -148,9 +152,9 @@ export function parseDiskStats(text: unknown): Map<string, { read: number; write
   const out = new Map<string, { read: number; write: number }>()
   let id: string | null = null
   for (const line of text.split('\n')) {
-    const object = /^[ |]*\+-o [^<]*<class [A-Za-z0-9_]{1,128}, id (0x[0-9a-f]{1,16})\b/.exec(line)
+    const object = IOREG_OBJECT.exec(line)
     if (object) {
-      id = object[1]!
+      id = object[2]!
       continue
     }
     if (id === null || !/^\s*"Statistics" = \{/.test(line)) continue
@@ -164,18 +168,24 @@ export function parseDiskStats(text: unknown): Map<string, { read: number; write
   return out
 }
 
-/** The busiest GPU's "Device Utilization %" from `ioreg -r -d 1 -c IOAccelerator`, or null when
- *  no accelerator reports one (some Intel GPUs, virtual machines). */
-export function parseGpu(text: unknown): number | null {
-  if (typeof text !== 'string' || text.length > IOREG_MAX_BYTES) return null
-  let best: number | null = null
-  for (const line of text.split('\n')) {
-    if (!/^\s*"PerformanceStatistics" = \{/.test(line)) continue
+/** The GPU that is shown, from `ioreg -r -d 1 -c IOAccelerator`: its driver, and its "Device
+ *  Utilization %", null when it reports none (some Intel GPUs, virtual machines). It is the one with
+ *  memory of its own, whether it works or not: the first that is not Intel's, whose are all in the
+ *  processor. `beside`: there is one of those too, whose figures are not this one's. */
+export function parseGpu(text: unknown): { driver: string; percent: number | null; beside: boolean } | null {
+  const gpus: { driver: string; percent: number | null }[] = []
+  for (const line of typeof text === 'string' && text.length <= IOREG_MAX_BYTES ? text.split('\n') : []) {
+    const driver = IOREG_OBJECT.exec(line)?.[1]
+    if (driver !== undefined) gpus.push({ driver, percent: null })
+    const gpu = gpus.at(-1)
+    if (!gpu || !/^\s*"PerformanceStatistics" = \{/.test(line)) continue
     const match = /"Device Utilization %"=(\d{1,3})\b/.exec(line)
-    const value = match ? Number(match[1]) : Number.NaN
-    if (value >= 0 && value <= 100) best = best === null ? value : Math.max(best, value)
+    if (match && Number(match[1]) <= 100) gpu.percent = Number(match[1])
   }
-  return best
+  const intel = gpus.filter(({ driver }) => /intel/i.test(driver))
+  const own = gpus.find((gpu) => !intel.includes(gpu))
+  const gpu = own ?? gpus[0]
+  return gpu ? { ...gpu, beside: own !== undefined && intel.length > 0 } : null
 }
 
 /** The lowest and highest temperature kept, in °C, on every platform: a sensor that reads 0 is
@@ -188,8 +198,8 @@ export function plausibleTemp(value: unknown, min = TEMP_MIN_C): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value >= min && value <= TEMP_MAX_C ? Math.round(value) : null
 }
 
-/** The most watts kept for a CPU or for a computer's GPUs together: beyond it the figure is not
- *  a reading (a counter that jumped). */
+/** The most watts kept for a CPU or a GPU: beyond it the figure is not a reading (a counter that
+ *  jumped). */
 export const POWER_MAX_W = 5_000
 
 /** Watts a CPU or GPU can draw, to one decimal, or null. */
@@ -231,8 +241,9 @@ export class EnergyMeter {
 export const SMC_SENSOR_OFF_C = 10
 
 /** The keys of one kind of Mac: the CPU's cores and the GPU's sensors, each read as the hottest.
- *  `cpuSpare` and `gpuSpare` are read only for a figure the main keys do not give. */
-export type SmcKeys = { cpu: readonly string[]; gpu: readonly string[]; cpuSpare?: readonly string[]; gpuSpare?: readonly string[] }
+ *  `cpuSpare` and `gpuSpare` are read only for a figure the main keys do not give. `builtIn` is the
+ *  one of `gpu` that is of the graphics in the processor. */
+export type SmcKeys = { cpu: readonly string[]; gpu: readonly string[]; cpuSpare?: readonly string[]; gpuSpare?: readonly string[]; builtIn?: string }
 
 const digits = (pattern: string) => Array.from({ length: 10 }, (_, i) => pattern.replace('%', String(i)))
 
@@ -288,7 +299,8 @@ export const SMC_KEYS: Readonly<Record<string, SmcKeys>> = Object.freeze({
     cpu: [...digits('TC%C'), ...digits('TC%c'), 'TCAC', 'TCBC'],
     cpuSpare: ['TCAD', 'TC0D', 'TC0E', 'TC0F', 'TC0P'],
     gpu: ['TCGC', 'TGDD', 'TG0D'],
-    gpuSpare: ['TG0P']
+    gpuSpare: ['TG0P'],
+    builtIn: 'TCGC'
   }
 })
 
@@ -724,35 +736,50 @@ export function systemSnapshot(held: HeldSystem, now: number): MacSystem {
   return { net, disk, gpu, battery, ...(temp ? { temp } : {}), ...(power ? { power } : {}) }
 }
 
-/**
- * The watts drawn at `now`: the CPU's (`cpu`) and the GPU's (`gpu`), read apart, each left out
- * once older than SYSTEM_MAX_AGE.powerMs. As old as the older of the two it takes.
- */
-export function heldPower(cpu: Held<number> | null, gpu: Held<number> | null, now: number): Held<PowerReading> | null {
-  const young = (part: Held<number> | null): Held<number> | null => (part && Math.max(0, now - part.at) <= SYSTEM_MAX_AGE.powerMs ? part : null)
+/** The CPU's and the GPU's part of one reading, read apart: each left out once older than `max`, and
+ *  the two as old as the older of those that are left. */
+function heldPair<C, G>(cpu: Held<C> | null, gpu: Held<G> | null, max: number, now: number): { cpu: C | undefined; gpu: G | undefined; at: number } | null {
+  const young = <T>(part: Held<T> | null): Held<T> | null => (part && Math.max(0, now - part.at) <= max ? part : null)
   const c = young(cpu)
   const g = young(gpu)
-  if (!c && !g) return null
-  return { value: { cpuW: c?.value ?? null, gpuW: g?.value ?? null }, at: Math.min(c?.at ?? Number.POSITIVE_INFINITY, g?.at ?? Number.POSITIVE_INFINITY) }
+  return c || g ? { cpu: c?.value, gpu: g?.value, at: Math.min(c?.at ?? Number.POSITIVE_INFINITY, g?.at ?? Number.POSITIVE_INFINITY) } : null
 }
 
-/**
- * The temperatures at `now`, from a platform's own sensors (`sensors`) and nvidia-smi's (`nvidia`,
- * read apart, with the GPU on Linux and on its own on Windows), each left out once older than
- * SYSTEM_MAX_AGE.tempMs; the GPU the hotter of the two, the CPU (and whether it is a thermal
- * zone's) the sensors'. As old as the older of the reads it takes a figure from.
- */
-export function heldTemp(sensors: Held<TempReading> | null, nvidia: Held<number | null> | null, now: number): Held<TempReading> | null {
-  const young = <T>(part: Held<T> | null): Held<T> | null => (part && Math.max(0, now - part.at) <= SYSTEM_MAX_AGE.tempMs ? part : null)
-  const s = young(sensors)
-  const n = young(nvidia)
-  const cpuC = s?.value.cpuC ?? null
-  const sensorGpu = s?.value.gpuC ?? null
-  const nvidiaC = n?.value ?? null
-  const gpuC = sensorGpu === null ? nvidiaC : nvidiaC === null ? sensorGpu : Math.max(sensorGpu, nvidiaC)
-  if (cpuC === null && gpuC === null) return null
-  const from = [cpuC !== null || sensorGpu !== null ? s : null, nvidiaC !== null ? n : null].flatMap((p) => (p ? [p.at] : []))
-  return { value: { cpuC, gpuC, ...(cpuC !== null && s?.value.cpuZone ? { cpuZone: true as const } : {}) }, at: Math.min(...from) }
+/** The watts drawn at `now`. */
+export function heldPower(cpu: Held<number> | null, gpu: Held<number> | null, now: number): Held<PowerReading> | null {
+  const held = heldPair(cpu, gpu, SYSTEM_MAX_AGE.powerMs, now)
+  return held && { value: { cpuW: held.cpu ?? null, gpuW: held.gpu ?? null }, at: held.at }
+}
+
+export type CpuTemp = Pick<TempReading, 'cpuC' | 'cpuZone'>
+export type GpuTemp = Pick<TempReading, 'gpuC' | 'gpuOff'>
+
+/** The temperatures at `now`. */
+export function heldTemp(cpu: Held<CpuTemp> | null, gpu: Held<GpuTemp> | null, now: number): Held<TempReading> | null {
+  const held = heldPair(cpu, gpu, SYSTEM_MAX_AGE.tempMs, now)
+  return held && { value: { cpuC: null, gpuC: null, ...held.cpu, ...held.gpu }, at: held.at }
+}
+
+/** Of a computer's GPUs, the one that is shown: that with the most memory of its own (`own`, in
+ *  bytes), and the first of those that have the same. */
+export function biggestGpu<T extends { own: number }>(gpus: readonly T[]): T | null {
+  return gpus.reduce<T | null>((most, gpu) => (most === null || gpu.own > most.own ? gpu : most), null)
+}
+
+/** What is held of the GPU that is shown. Its figures are read in several ways and at several
+ *  times, and are always of the same one: when it is another, what was read of the one before goes. */
+export class ShownGpu {
+  private id: string | null = null
+  gpu: HeldSystem['gpu'] = null
+  temp: Held<GpuTemp> | null = null
+  watts: Held<number> | null = null
+
+  /** Which one it is from now on. */
+  is(id: string): void {
+    if (id === this.id) return
+    this.id = id
+    this.gpu = this.temp = this.watts = null
+  }
 }
 
 /** Whether a part last tried at `triedAt` is due again (also when the clock went back). */
@@ -781,11 +808,13 @@ export class MacSystemReader {
   private diskCounters: { byId: Map<string, { read: number; write: number }>; at: number } | null = null
   private diskIo: Held<{ read: number; write: number }> | null = null
   private diskIoTriedAt = Number.NEGATIVE_INFINITY
-  private gpu: HeldSystem['gpu'] = null
+  private readonly shown = new ShownGpu()
+  /** There is Intel's GPU in the processor too, beside the one that is shown. */
+  private gpuBeside = false
   private gpuTriedAt = Number.NEGATIVE_INFINITY
   private battery: Held<BatteryReading> | null = null
   private batteryTriedAt = Number.NEGATIVE_INFINITY
-  private temp: Held<TempReading> | null = null
+  private cpuTemp: Held<CpuTemp> | null = null
   private tempTriedAt = Number.NEGATIVE_INFINITY
   /** The SMC keys this Mac's chip has (smcKeysFor); null for a chip that has none known, and
    *  after TEMP_TRIES answers in a row with no temperature. */
@@ -846,7 +875,8 @@ export class MacSystemReader {
   /** What is known now: each part with its age, or null where there is nothing young enough. */
   snapshot(): MacSystem | null {
     if (this.platform !== 'darwin') return null
-    return systemSnapshot({ net: this.net, diskIo: this.diskIo, space: this.space, volumes: this.volumes, gpu: this.gpu, battery: this.battery, temp: this.temp }, this.mono())
+    const now = this.mono()
+    return systemSnapshot({ net: this.net, diskIo: this.diskIo, space: this.space, volumes: this.volumes, gpu: this.shown.gpu, battery: this.battery, temp: heldTemp(this.cpuTemp, this.shown.temp, now) }, now)
   }
 
   private async readDue(): Promise<void> {
@@ -859,25 +889,30 @@ export class MacSystemReader {
       jobs.push(this.readNet())
     }
     if (heavy && due(this.diskIoTriedAt, now, SYSTEM_CADENCE.diskIoMs)) jobs.push(this.readDiskIo(now))
-    if (heavy && due(this.gpuTriedAt, now, SYSTEM_CADENCE.gpuMs)) jobs.push(this.readGpu(now))
+    const gpu = heavy && due(this.gpuTriedAt, now, SYSTEM_CADENCE.gpuMs) ? this.readGpu(now) : Promise.resolve()
+    jobs.push(gpu)
     const tempEvery = this.tempFailures >= TEMP_TRIES ? TEMP_RETRY_MS : SYSTEM_CADENCE.tempMs
-    if (heavy && this.smcKeys && due(this.tempTriedAt, now, tempEvery)) jobs.push(this.readTemp(now, this.smcKeys))
+    if (heavy && this.smcKeys && due(this.tempTriedAt, now, tempEvery)) jobs.push(this.readTemp(now, this.smcKeys, gpu))
     if (due(this.batteryTriedAt, now, SYSTEM_CADENCE.batteryMs)) jobs.push(this.readBattery(now))
     if (due(this.spaceTriedAt, now, SYSTEM_CADENCE.spaceMs)) jobs.push(this.readSpace(now))
     if (due(this.volumesTriedAt, now, SYSTEM_CADENCE.spaceMs)) jobs.push(this.readVolumes(now))
     await Promise.all(jobs)
   }
 
-  /** The SMC's CPU and GPU temperatures, from the keys this Mac's chip has. */
-  private async readTemp(now: number, keys: SmcKeys): Promise<void> {
+  /** The SMC's CPU and GPU temperatures, from the keys this Mac's chip has; the GPU's, of the one
+   *  that `gpu`, read meanwhile, says is shown. */
+  private async readTemp(now: number, keys: SmcKeys, gpu: Promise<void>): Promise<void> {
     this.tempTriedAt = now
-    const answer = await this.askTemps(JSON.stringify(smcKeyList(keys)))
-    const reading = parseMacTemps(answer, keys)
+    const [answer] = await Promise.all([this.askTemps(JSON.stringify(smcKeyList(keys))), gpu])
+    const reading = parseMacTemps(answer, this.gpuBeside ? { ...keys, gpu: keys.gpu.filter((key) => key !== keys.builtIn) } : keys)
     // An answer the script did not give is no sign that the SMC has none: tried again, less often.
     this.tempFailures = reading || isSmcAnswer(answer) ? 0 : this.tempFailures + 1
     if (reading) {
       this.tempMisses = 0
-      this.temp = { value: reading, at: this.mono() }
+      const { cpuC, gpuC, gpuOff } = reading
+      const at = this.mono()
+      this.cpuTemp = cpuC === null ? null : { value: { cpuC }, at }
+      this.shown.temp = gpuC === null && !gpuOff ? null : { value: { gpuC, ...(gpuOff ? { gpuOff } : {}) }, at }
     } else if (isSmcAnswer(answer) && ++this.tempMisses >= TEMP_TRIES) {
       this.smcKeys = null
     }
@@ -982,8 +1017,13 @@ export class MacSystemReader {
 
   private async readGpu(now: number): Promise<void> {
     this.gpuTriedAt = now
-    const percent = parseGpu(await this.run(IOREG_PATH, ['-r', '-d', '1', '-w', '0', '-c', 'IOAccelerator'], IOREG_MAX_BYTES))
-    if (percent !== null) this.gpu = { value: { percent }, at: this.mono() }
+    const answer = await this.run(IOREG_PATH, ['-r', '-d', '1', '-w', '0', '-c', 'IOAccelerator'], IOREG_MAX_BYTES)
+    const gpu = parseGpu(answer)
+    if (!gpu) return
+    this.shown.is(gpu.driver)
+    this.gpuBeside = gpu.beside
+    const { percent } = gpu
+    if (percent !== null) this.shown.gpu = { value: { percent }, at: this.mono() }
   }
 
   private async readBattery(now: number): Promise<void> {

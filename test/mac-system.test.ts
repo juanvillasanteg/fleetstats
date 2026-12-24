@@ -79,11 +79,12 @@ describe('parsers', () => {
     assert.equal(parseDiskStats(null), null)
   })
 
-  test('ioreg GPU: the busiest one, 0 to 100 only', () => {
-    assert.equal(parseGpu(gpus(12)), 12)
-    assert.equal(parseGpu(gpus(4, 37)), 37)
-    assert.equal(parseGpu(gpus(250)), null)
-    assert.equal(parseGpu('+-o IntelAccelerator <class IntelAccelerator, id 0x2>\n      "PerformanceStatistics" = {"GPU Core Utilization"=5}'), null)
+  test('ioreg GPU: 0 to 100 only, and none from one that does not say', () => {
+    const driver = 'AGXAcceleratorExample'
+    assert.deepEqual(parseGpu(gpus(12)), { driver, percent: 12, beside: false })
+    assert.deepEqual(parseGpu(gpus(4, 37)), { driver, percent: 4, beside: false }, 'the first of two alike')
+    assert.deepEqual(parseGpu(gpus(250)), { driver, percent: null, beside: false })
+    assert.deepEqual(parseGpu('+-o IntelAccelerator <class IntelAccelerator, id 0x2>\n      "PerformanceStatistics" = {"GPU Core Utilization"=5}'), { driver: 'IntelAccelerator', percent: null, beside: false })
     assert.equal(parseGpu(''), null)
   })
 
@@ -352,6 +353,26 @@ describe('temperatures (the SMC)', () => {
     await mac.reader.refresh()
     assert.equal(mac.runs.length, 2, 'not asked while optional work should wait')
     assert.equal(mac.reader.snapshot()!.temp, undefined, 'too old: gone')
+  })
+
+  test("an Intel Mac with two GPUs: whichever works, the use and the temperature are of the one that is not the processor's", async () => {
+    const state = { t: 0, intel: 0, amd: 0, smc: {} as Record<string, number>, outside: true }
+    const driver = (name: string, percent: number): string => `+-o ${name}  <class ${name}, id 0x100000abc, registered, matched, active, busy 0 (0 ms), retain 9>\n    {\n      "PerformanceStatistics" = {"Device Utilization %"=${percent},"Renderer Utilization %"=1}\n    }\n`
+    const exec: ExecFile = async (file, args) => ({
+      error: null,
+      stdout: file === OSASCRIPT_PATH ? JSON.stringify(state.smc) : args.includes('IOAccelerator') ? driver('IntelAccelerator', state.intel) + (state.outside ? driver('AMDRadeonX6000_AMDNavi14GraphicsAccelerator', state.amd) : '') : ''
+    })
+    const reader = new MacSystemReader({ exec, mono: () => state.t, statfs: () => null, platform: 'darwin', volumeName: () => null, cpuModel: 'Intel(R) Core(TM) i9-9980HK CPU @ 2.40GHz' })
+    const shown = async (over: Partial<typeof state>) => {
+      Object.assign(state, over)
+      await reader.refresh()
+      const { gpu, temp } = reader.snapshot()!
+      return [gpu?.percent, temp?.gpuC, temp?.gpuOff]
+    }
+    assert.deepEqual(await shown({ intel: 100, amd: 0, smc: { TC1C: 80, TCGC: 82, TGDD: 41, TG0P: 38 } }), [0, 41, undefined], "only the processor's works")
+    assert.deepEqual(await shown({ t: SYSTEM_CADENCE.gpuMs, intel: 2, amd: 95, smc: { TC1C: 80, TCGC: 82, TGDD: 74, TG0P: 60 } }), [95, 74, undefined], 'only the other works')
+    assert.deepEqual(await shown({ t: 2 * SYSTEM_CADENCE.gpuMs, amd: 0, smc: { TC1C: 80, TCGC: 82, TGDD: 0 } }), [0, null, true], 'at rest, with its sensor off')
+    assert.deepEqual(await shown({ t: 3 * SYSTEM_CADENCE.gpuMs, intel: 30, outside: false, smc: { TC1C: 60, TCGC: 61 } }), [30, 61, undefined], 'with only one, its own, as ever')
   })
 
   test('a chip that is not known is never asked; one that answers no temperature, a few times only', async () => {

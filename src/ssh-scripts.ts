@@ -166,7 +166,8 @@ awake() { show "$1/power/runtime_status"; case $v in suspend*) false ;; esac; }
       disk) there /sys/block/*; grep -v ' loop[0-9]' /proc/diskstats /dev/null ;;
       gpu)
         for d in /sys/class/drm/card[0-9] /sys/class/drm/card[0-9][0-9]; do
-          there "$d"
+          there "$d" "$d"/device/hwmon/hwmon*
+          show "$d/device/mem_info_vram_total"
           awake "$d/device" && show "$d/device/gpu_busy_percent"
         done
         there /proc/driver/nvidia/version ${WSL_LIB_PATH}/nvidia-smi
