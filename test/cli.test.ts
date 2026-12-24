@@ -1,9 +1,9 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { mock } from 'node:test'
-import { setTimeout } from 'node:timers/promises'
 import { afterEach, assert, describe, test } from 'orca/testing'
-import { cliCandidates, cliProcessEnv, createProcessRunner, killTree, orcaDataDirFromPluginFile, resolveCli, type Spawner } from '../src/cli.ts'
-import { answered } from './helpers.ts'
+import { cliCandidates, cliProcessEnv, createProcessRunner, orcaDataDirFromPluginFile, resolveCli } from '../src/cli.ts'
+import { killTree, type Spawner } from '../src/start.ts'
+import { answered, gone, signal } from './helpers.ts'
 
 // Invented install locations; nothing here is read from this machine.
 describe('cliCandidates', () => {
@@ -241,20 +241,6 @@ describe('createProcessRunner (spawns the Node running these tests)', () => {
       })
       child!.once('close', () => reject(new Error(`it ended, and had only said ${JSON.stringify(said)}`)))
     })
-  /** False if the process is gone. Signal 0 only asks. */
-  const signal = (pid: number, name: 'SIGKILL' | 0): boolean => {
-    try {
-      return process.kill(pid, name)
-    } catch {
-      return false
-    }
-  }
-  /** Whether a process that was killed ends. One that was not is ended here. */
-  const gone = async (pid: number): Promise<boolean> => {
-    mock.timers.reset()
-    for (const end = Date.now() + 20_000; signal(pid, 0); await setTimeout(25)) if (Date.now() > end) return !signal(pid, 'SIGKILL')
-    return true
-  }
 
   test('captures stdout, the exit code and how long it took', async () => {
     const { run } = runnerOf()

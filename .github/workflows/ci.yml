@@ -54,6 +54,11 @@ jobs:
         id: orca
         run: .github/orca.sh
         background: true
+      # What a host may have as its `sh`: the unit tests run in each what a host is sent.
+      - name: Get the shells
+        id: shells
+        run: sudo apt-get update -q && sudo apt-get install -y -q zsh ksh mksh busybox-static
+        background: true
       - &node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -63,6 +68,17 @@ jobs:
       - &read
         name: Read this computer
         run: node tools/smoke-system.ts
+        background: true
+      # As a host is read, with the `ssh` and the `sshd` of the runner. Windows cannot be a host.
+      - &read-ssh
+        name: Read this computer over SSH
+        if: runner.os != 'Windows'
+        run: node tools/smoke-ssh.ts
+        background: true
+      - name: Read a host with BusyBox over SSH
+        run: |
+          docker run --rm -v "$PWD:/plugin:ro" -w /plugin node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f \
+            sh -c 'apk add -q openssh && node tools/smoke-ssh.ts'
         background: true
       - &packages
         name: Get the tools
@@ -83,6 +99,7 @@ jobs:
         background: true
       - name: The manifest
         run: npm run validate
+      - wait: shells
       - &unit
         name: Unit tests
         run: npm test
@@ -110,6 +127,7 @@ jobs:
       - *orca
       - *node
       - *read
+      - *read-ssh
       - *packages
       - *with-orca
       - *unit

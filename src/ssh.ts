@@ -1,9 +1,22 @@
-import type { ChildProcessWithoutNullStreams } from 'node:child_process'
+// Hosts read over SSH: which ones (ssh-hosts.json), and the connection to each. One `ssh` is kept
+// open for each host while it is being read, because opening one costs about a second over a slow
+// network and a question over one already open, a few hundredths. (OpenSSH can share a connection
+// by itself, but not the one that comes with Windows.)
+//
+// What the host runs is in src/ssh-scripts.ts, and what is done with its answers in
+// src/ssh-host.ts. Nothing a host says is run, here or there: it is text, with a limit to its
+// size, that the readers take figures from.
+import type { ChildProcessByStdio } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { BEACON_MAX_CHARS, BEACON_PREFIX, decodeBeacon } from './beacon.ts'
+import type { Readable, Writable } from 'node:stream'
+import { BEACON_INTERVAL_MS, encodeBeacon } from './beacon.ts'
 import { isEnvironmentId } from './bounds.ts'
-import { SSH_PROCESS_MAX_CHARS, PROCESS_PREFIX } from './process-line.ts'
-import { spawn } from './start.ts'
+import { withDeadline } from './mac-system.ts'
+import { encodeProcessLine } from './process-line.ts'
+import { hostFor, type Answer, type AskOptions, type Host, type HostLink } from './ssh-host.ts'
+import { FIRST_COMMAND, greeting } from './ssh-scripts.ts'
+import { killTree, spawn } from './start.ts'
 
 export interface RemoteReader {
   /** One reading: its beacon, and before it the machine's process list unless `processes` is
@@ -12,97 +25,420 @@ export interface RemoteReader {
   close(): void
 }
 
-export function sshReaders(config: unknown): Map<string, RemoteReader> {
+/** An `ssh`. What it says of its errors is not listened to: a host could fill it. */
+export type SshProcess = ChildProcessByStdio<Writable, Readable, null>
+/** Starts `ssh` (a test seam). */
+export type StartSsh = (args: readonly string[]) => SshProcess
+
+const startSsh: StartSsh = (args) => {
+  const env = { ...process.env }
+  if (process.platform === 'win32' && !env.ProgramData && !env.PROGRAMDATA) {
+    env.ProgramData = `${env.SystemDrive || env.SYSTEMDRIVE || 'C:'}\\ProgramData`
+  }
+  // A host on the way to another (ProxyJump) is another `ssh`, which SSH_ARGS does not reach and
+  // would ask for a password: in a window, or in the terminal Orca was started from, which it does
+  // not have when it is `detached`. On Windows that would open a console instead.
+  env.SSH_ASKPASS_REQUIRE = 'never'
+  const child = spawn('ssh', args, { env, windowsHide: true, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'ignore'] })
+  // That other one would wait for as long as its host says nothing, so they end together. One that has
+  // ended by itself has ended the other, and its number may already be somebody else's.
+  const alone = { pid: child.pid, kill: child.kill.bind(child) }
+  child.kill = () => {
+    if (child.exitCode === null && child.signalCode === null) killTree(alone, process.platform, { signal: 'SIGTERM' })
+    return true
+  }
+  return child
+}
+
+export function sshReaders(config: unknown, version: string | null = null, start = startSsh, patience: Partial<Patience> = {}): Map<string, RemoteReader> {
   if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('Expected an SSH alias map')
   const readers = new Map<string, RemoteReader>()
   for (const [id, alias] of Object.entries(config)) {
     if (!isEnvironmentId(id) || typeof alias !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(alias)) {
       throw new Error('Invalid environment ID or SSH alias in ssh-hosts.json')
     }
-    readers.set(id, new SshReader(alias))
+    readers.set(id, new SshReader(alias, version, start, { ...PATIENCE, ...patience }))
   }
   return readers
 }
 
-export function loadSshReaders(): Map<string, RemoteReader> {
+/** The hosts the person has chosen, and no other: with no such file, none. That a host is paired
+ *  with Orca is not a choice, and its name there is not an SSH alias. */
+export function loadSshReaders(version: string | null, file: string | URL = new URL('../ssh-hosts.json', import.meta.url)): Map<string, RemoteReader> {
   try {
-    return sshReaders(JSON.parse(readFileSync(new URL('../ssh-hosts.json', import.meta.url), 'utf8')))
+    return sshReaders(JSON.parse(readFileSync(file, 'utf8')), version)
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return new Map()
     throw error
   }
 }
 
-// The poller serializes requests per machine. Each response ends with one beacon.
-class SshReader implements RemoteReader {
-  private child: ChildProcessWithoutNullStreams | null = null
-  private pending: { resolve: (lines: { line: string }[]) => void; reject: (error: Error) => void } | null = null
-  private timer?: ReturnType<typeof setTimeout>
-  private readonly alias: string
+/** What `ssh` is started with, before the host's alias. It asks nothing, takes no key it does not
+ *  know, forwards nothing, and shares no connection; src/programs.ts says why each. */
+export const SSH_ARGS = [
+  '-T',
+  '-o', 'BatchMode=yes',
+  '-o', 'StrictHostKeyChecking=yes',
+  '-o', 'UpdateHostKeys=no',
+  '-o', 'ControlPath=none',
+  '-o', 'ConnectTimeout=6',
+  '-o', 'ServerAliveInterval=15',
+  '-o', 'ClearAllForwardings=yes',
+  '-o', 'ForwardAgent=no',
+  '-o', 'ForwardX11=no',
+  '-o', 'RemoteCommand=none'
+] as const
 
-  constructor(alias: string) {
-    this.alias = alias
+/** How long each thing is waited for, in ms. */
+export const PATIENCE = {
+  /** A reading that has not come after this long has failed. */
+  readMs: 12_000,
+  /** A question with nothing more of its answer for this long is stuck (a disk that does not
+   *  answer, say), and every other waits behind it: the connection is ended, and opened again. */
+  stuckMs: 8_000,
+  /** One that has had no answer twice in a row is not asked again for this long. */
+  holdMs: 10 * 60_000,
+  /** A connection nobody asks anything for this long is closed. */
+  idleMs: 90_000,
+  /** The host is told to stay this often: well within STAY_SECONDS (src/ssh-scripts.ts). */
+  stayMs: 60_000
+}
+type Patience = typeof PATIENCE
+
+/** A helper that has ended, or does not answer, is started again with a new connection after this
+ *  long. */
+const HELPER_RETRY_MS = 10 * 60_000
+/** The most one answer may hold, unless it says otherwise. */
+const ANSWER_MAX = 1024 * 1024
+/** What the host's own start-up files may print before the script answers. */
+const NOISE_MAX = 64 * 1024
+/** What helpers and `top` say comes without being asked for. More than this since the last
+ *  question is not from them: `top` says some 400 KB of 8,000 processes. */
+const UNASKED_MAX = 16 * 1024 * 1024
+const FRAME_MAX = 4_096
+
+/** The most questions with no answer that are kept: a host chooses what some of them are about. */
+const HELD_MAX = 64
+
+type Question = { text: string; topic: string; max: number; resolve: (answer: Answer) => void; reject: (error: Error) => void }
+
+/** The first question of a connection, which nobody writes: greeting() answers it. */
+const HELLO = 'hello'
+
+/** The host gave no answer to `question` that is of use. */
+class Unanswered extends Error {
+  readonly topic: string
+
+  constructor({ text, topic }: Question, what: string) {
+    super(`the host ${what} ${text.split(' ')[0]}`)
+    this.topic = topic
+  }
+}
+
+/** One `ssh` and the conversation over it (src/ssh-scripts.ts). Questions are answered in order.
+ *
+ *  Whatever comes costs what it takes to look at it once, however small the pieces: a host that
+ *  could make this take longer would hold up everything else, the other hosts too. */
+export class SshConnection {
+  /** What the host says it is: the answer of `uname -snrm`. */
+  readonly greeted: Promise<string>
+  /** The host has its script: before that, a question would be taken for a part of it. */
+  started = false
+  readonly mark = randomBytes(9).toString('hex')
+  /** The line that ends an answer, and the most letters it can have. */
+  private readonly closing = new RegExp(`\\n${this.mark} (\\d{1,3})\\n`)
+  private readonly closingMax = this.mark.length + 6
+  /** Why it ended, once it has. */
+  private ended: Error | null = null
+  private readonly child: SshProcess
+  private readonly onFrame: (text: string) => void
+  private readonly onEnd: (why: Error) => void
+  private readonly stuckMs: number
+  private readonly questions: Question[] = []
+  /** Running while the host is busy with the first of them. */
+  private patience?: ReturnType<typeof setTimeout>
+  /** What has come of the answer under way, and its last letters, where its closing line can have
+   *  begun; and of a frame whose end has not come. Bytes, a character each: a frame can fall in the
+   *  middle of a letter. */
+  private parts: string[] = []
+  private size = 0
+  private tail = ''
+  private cut = ''
+  private unasked = 0
+
+  constructor(child: SshProcess, onFrame: (text: string) => void, onEnd: (why: Error) => void, stuckMs = PATIENCE.stuckMs) {
+    this.onFrame = onFrame
+    this.onEnd = onEnd
+    this.stuckMs = stuckMs
+    this.child = child
+    for (const part of [child, child.stdin, child.stdout]) part.on('error', (error: Error) => this.end(error))
+    // 255 is ssh's own: it did not get as far as the host's shell.
+    child.on('close', (code) => this.end(new Error(this.questions[0]?.text === HELLO && code !== 255 ? `the host could not run /bin/sh (${code}): only Linux and Macs can be read over SSH` : `ssh ended (${code})`)))
+    child.stdout.setEncoding('latin1')
+    child.stdout.on('data', (chunk: string) => {
+      if (this.ended) return
+      try {
+        this.take(chunk)
+      } catch (error) {
+        this.end(error instanceof Error ? error : new Error(String(error)))
+      }
+    })
+    const start = `\n${this.mark} hello `
+    this.greeted = this.await(HELLO, HELLO, NOISE_MAX).then(({ text }) => text.slice(text.lastIndexOf(start) + start.length).trimEnd())
+    this.greeted.catch(() => undefined)
+    child.stdin.write(`${greeting(this.mark)}\n`)
   }
 
-  private connect(): ChildProcessWithoutNullStreams {
-    const env = { ...process.env }
-    if (process.platform === 'win32' && !env.ProgramData && !env.PROGRAMDATA) {
-      env.ProgramData = `${env.SystemDrive || env.SYSTEMDRIVE || 'C:'}\\ProgramData`
-    }
-    const child = spawn('ssh', [
-      '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=6',
-      '-o', 'ClearAllForwardings=yes', '-o', 'ForwardAgent=no', this.alias,
-      'exec node "$HOME/.local/share/fleetstats/collector.mjs"'
-    ], { env, windowsHide: true })
-    this.child = child
-    const fail = (error: Error) => {
-      if (this.child === child) this.close(error)
-    }
-    child.on('error', fail)
-    child.stdin.on('error', fail)
-    child.stdout.on('error', fail)
-    child.stderr.resume()
-    child.on('close', code => fail(new Error(`SSH collector exited (${code})`)))
-    let buffer = ''
-    child.stdout.setEncoding('utf8')
-    child.stdout.on('data', (chunk: string) => {
-      if (this.child !== child) return
-      buffer += chunk
-      if (!this.pending || buffer.length > SSH_PROCESS_MAX_CHARS + BEACON_MAX_CHARS + 4) {
-        return fail(new Error('Unexpected SSH collector output'))
-      }
-      if (!buffer.endsWith('\n')) return
-      const lines = buffer.trimEnd().split('\n')
-      if (lines.length === 1 && lines[0].startsWith(PROCESS_PREFIX)) return
-      const last = lines.at(-1)
-      if (lines.length > 2 || !last?.startsWith(BEACON_PREFIX) || !decodeBeacon(last)) {
-        return fail(new Error('Invalid SSH collector response'))
-      }
-      buffer = ''
-      this.pending.resolve(lines.map(line => ({ line })))
-      this.pending = null
-      clearTimeout(this.timer)
-      this.timer = setTimeout(() => this.close(), 90_000)
+  /** Has the host run `script` from now on. */
+  start(script: string): void {
+    this.child.stdin.write(`${script}\n${this.mark}\n`)
+    this.started = true
+  }
+
+  ask(text: string, max = ANSWER_MAX, topic = text): Promise<Answer> {
+    if (this.ended) return Promise.reject(this.ended)
+    // A question is one line.
+    if (/[\r\n\0]/.test(text)) return Promise.reject(new Error('not a question'))
+    this.unasked = 0
+    this.child.stdin.write(`${text}\n`)
+    return this.await(text, topic, max)
+  }
+
+  /** What the host is busy with, as a question it is not going to answer. */
+  unanswered(): Error | null {
+    const first = this.questions[0]
+    return first && first.text !== HELLO ? new Unanswered(first, 'did not finish its answer to') : null
+  }
+
+  end(why: Error): void {
+    if (this.ended) return
+    this.ended = why
+    clearTimeout(this.patience)
+    for (const question of this.questions.splice(0)) question.reject(why)
+    this.child.kill()
+    this.onEnd(why)
+  }
+
+  private await(text: string, topic: string, max: number): Promise<Answer> {
+    return new Promise((resolve, reject) => {
+      this.questions.push({ text, topic, max, resolve, reject })
+      if (this.questions.length === 1) this.wait()
     })
-    return child
+  }
+
+  /** For the first of the questions, from now. What it takes to connect has its own limit. */
+  private wait(): void {
+    clearTimeout(this.patience)
+    const first = this.questions[0]
+    if (first && first.text !== HELLO) this.patience = setTimeout(() => this.end(new Unanswered(first, 'did not answer')), this.stuckMs)
+  }
+
+  private take(chunk: string): void {
+    let text = this.withoutFrames(this.cut + chunk)
+    this.unasked += chunk.length - text.length
+    if (text !== '') this.wait()
+    for (let question = this.questions[0]; question && text !== ''; question = this.questions[0]) {
+      const seen = this.tail + text
+      const found = this.closing.exec(seen)
+      // Where the answer ends, as far as is known.
+      const end = this.size + (found ? found.index - this.tail.length : text.length)
+      if (end > question.max) return this.end(new Unanswered(question, 'said too much to'))
+      if (!found) {
+        this.parts.push(text)
+        this.size += text.length
+        this.tail = seen.slice(-this.closingMax)
+        return
+      }
+      const all = this.parts.join('') + text
+      this.parts = []
+      this.size = 0
+      this.tail = ''
+      text = all.slice(end + found[0].length)
+      this.questions.shift()
+      this.wait()
+      question.resolve({ text: utf8(all.slice(0, end)), status: Number(found[1]) })
+    }
+    // Nobody asked for what is left: something else that the host's own files start.
+    this.unasked += text.length
+    if (this.unasked > UNASKED_MAX) this.end(new Error('the host keeps talking and nobody asked'))
+  }
+
+  /** `text` with its frames taken out and handed on; one that is not whole yet waits in `cut`. */
+  private withoutFrames(text: string): string {
+    const start = `\u0001${this.mark} `
+    let rest = ''
+    let from = 0
+    for (let at = text.indexOf(start); at >= 0; at = text.indexOf(start, from)) {
+      const end = text.indexOf('\u0002', at)
+      if (end < 0) break
+      // One that was cut short has the next one after it.
+      const own = text.lastIndexOf(start, end)
+      rest += text.slice(from, own)
+      this.onFrame(utf8(text.slice(own + start.length, end)).replace(/\r$/, ''))
+      from = end + 1
+    }
+    const last = text.slice(from)
+    const at = last.lastIndexOf('\u0001')
+    const begun = at >= 0 && last.length - at < FRAME_MAX && (last.startsWith(start, at) || start.startsWith(last.slice(at)))
+    this.cut = begun ? last.slice(at) : ''
+    return rest + (begun ? last.slice(0, at) : last)
+  }
+}
+
+const utf8 = (bytes: string): string => Buffer.from(bytes, 'latin1').toString('utf8')
+
+/** Reads one host, for as long as it is asked to. What it knows of the host (the last counters,
+ *  which rates are worked out from) outlives each connection. */
+class SshReader implements RemoteReader, HostLink {
+  private readonly alias: string
+  private readonly version: string | null
+  private readonly startSsh: StartSsh
+  private readonly patience: Patience
+  private readonly run = randomBytes(4).toString('hex')
+  private seq = 0
+  private connection: SshConnection | null = null
+  private host: Host | null = null
+  /** What `host` said it was, to know another by. */
+  private about = ''
+  private reading = false
+  private idle?: ReturnType<typeof setTimeout>
+  private stayedAt = 0
+  /** Questions with no answer: how many times in a row, and until when they are not asked. */
+  private readonly held = new Map<string, { times: number; until: number }>()
+  private readonly helperAsked: ((answer: string | null) => void)[] = []
+  private helperLostAt: number | null = null
+  /** Why the last connection ended, when it did while reading. */
+  private lastEnd: Error | null = null
+  private onTop: ((line: string) => void) | null = null
+  /** Whether the last list of processes asked for came: what a reading without one says. */
+  private listable = true
+
+  constructor(alias: string, version: string | null, start: StartSsh, patience: Patience) {
+    this.alias = alias
+    this.version = version
+    this.startSsh = start
+    this.patience = patience
   }
 
   async read(processes = true, watched = false): Promise<{ line: string }[]> {
-    if (this.pending) throw new Error('SSH reading already in progress')
-    clearTimeout(this.timer)
-    const child = this.child ?? this.connect()
-    return new Promise((resolve, reject) => {
-      this.pending = { resolve, reject }
-      this.timer = setTimeout(() => this.close(new Error('SSH collector timed out')), 12_000)
-      child.stdin.write(`${processes ? 'sample' : 'reading'}${watched ? ' watched' : ''}\n`)
-    })
+    if (this.reading) throw new Error('SSH reading already in progress')
+    this.reading = true
+    clearTimeout(this.idle)
+    let over = false
+    try {
+      const reading = this.readNow(processes, watched).catch((error) => {
+        // This reading was waiting behind something else that had no answer: once more, unless
+        // nobody is waiting for it any longer.
+        if (!over && this.lastEnd instanceof Unanswered) return this.readNow(processes, watched)
+        // Why the connection ended says more than what was missed for it.
+        throw this.lastEnd ?? error
+      })
+      const got = await withDeadline(reading, this.patience.readMs)
+      if (!got.done) throw this.connection?.unanswered() ?? new Error('the host did not answer in time')
+      return got.value
+    } catch (error) {
+      this.disconnect(error instanceof Error ? error : new Error(String(error)))
+      throw error
+    } finally {
+      over = true
+      this.reading = false
+      this.idle = setTimeout(() => this.close(), this.patience.idleMs)
+      this.idle.unref?.()
+    }
   }
 
-  close(error = new Error('SSH collector stopped')): void {
-    clearTimeout(this.timer)
-    this.pending?.reject(error)
-    this.pending = null
-    this.child?.kill()
-    this.child = null
+  close(): void {
+    clearTimeout(this.idle)
+    this.disconnect(new Error('SSH reading stopped'))
+  }
+
+  private async readNow(processes: boolean, watched: boolean): Promise<{ line: string }[]> {
+    if (this.helperLostAt !== null && performance.now() - this.helperLostAt >= HELPER_RETRY_MS) this.disconnect(new Error('starting again'))
+    this.lastEnd = null
+    const host = this.connection?.started && this.host ? this.host : await this.connect()
+    if (performance.now() - this.stayedAt >= this.patience.stayMs) {
+      this.stayedAt = performance.now()
+      void this.ask('stay')
+    }
+    const { sample, table } = await host.read(processes, watched)
+    const meta = { run: this.run, seq: ++this.seq, intervalMs: BEACON_INTERVAL_MS }
+    const list = table && encodeProcessLine(table, { ...meta, full: true })
+    if (processes) this.listable = !!list
+    const beacon = encodeBeacon(sample, { ...meta, version: this.version, processes: this.listable ? true : 'unavailable' })
+    if (!beacon) throw new Error('the reading does not fit')
+    return [...(list ? [{ line: list }] : []), { line: beacon }]
+  }
+
+  private async connect(): Promise<Host> {
+    const connection = new SshConnection(this.startSsh([...SSH_ARGS, this.alias, FIRST_COMMAND]), (text) => this.takeFrame(text), (why) => {
+      if (this.connection === connection) this.disconnect(why)
+    }, this.patience.stuckMs)
+    this.connection = connection
+    const about = await connection.greeted
+    const kind = hostFor(about)
+    if (!kind) throw new Error(`it runs ${about.split(' ')[0]?.slice(0, 32) || 'an unknown system'}: only Linux and Macs can be read over SSH`)
+    connection.start(kind.script)
+    this.stayedAt = performance.now()
+    if (!this.host || this.about !== about) this.host = kind.host(this)
+    this.about = about
+    return this.host
+  }
+
+  private disconnect(why: Error): void {
+    const connection = this.connection
+    this.connection = null
+    this.lastEnd = why
+    // Once can be the network.
+    if (why instanceof Unanswered) {
+      const times = (this.held.get(why.topic)?.times ?? 0) + 1
+      this.held.set(why.topic, { times, until: times > 1 ? performance.now() + this.patience.holdMs : 0 })
+      if (this.held.size > HELD_MAX) this.held.delete(this.held.keys().next().value!)
+    }
+    connection?.end(why)
+    this.helperLost()
+    this.helperLostAt = null
+    this.host?.disconnected()
+  }
+
+  // --- what the host is asked through (HostLink) ------------------------------------------------
+
+  async ask(question: string, { max, needed = false, topic = question }: AskOptions = {}): Promise<Answer | null> {
+    const held = this.held.get(topic)
+    if (!this.connection?.started || (!needed && held && performance.now() < held.until)) return null
+    try {
+      const answer = await this.connection.ask(question, max, topic)
+      this.held.delete(topic)
+      return answer
+    } catch {
+      return null
+    }
+  }
+
+  async askHelper(question: string, deadlineMs: number): Promise<string | null> {
+    const connection = this.connection
+    if (!connection?.started || this.helperLostAt !== null) return null
+    const answer = new Promise<string | null>((resolve) => this.helperAsked.push(resolve))
+    void this.ask(`helper ${question}`).then((sent) => {
+      if (sent?.status !== 0 && this.connection === connection) this.helperLost()
+    })
+    const got = await withDeadline(answer, deadlineMs)
+    if (got.done) return got.value
+    if (this.connection === connection) this.helperLost()
+    return null
+  }
+
+  listenTop(listener: ((line: string) => void) | null): void {
+    this.onTop = listener
+  }
+
+  private takeFrame(text: string): void {
+    if (text.startsWith('top ')) this.onTop?.(text.slice(4))
+    else if (text === 'gone') this.helperLost()
+    else this.helperAsked.shift()?.(text)
+  }
+
+  private helperLost(): void {
+    this.helperLostAt ??= performance.now()
+    for (const resolve of this.helperAsked.splice(0)) resolve(null)
   }
 }

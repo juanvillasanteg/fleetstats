@@ -87,6 +87,8 @@ export const SYS_THERMAL_PATH = '/sys/class/thermal'
 export const NVIDIA_VERSION_PATH = '/proc/driver/nvidia/version'
 export const NVIDIA_GPUS_PATH = '/proc/driver/nvidia/gpus'
 export const NVIDIA_SMI_PATH = '/usr/bin/nvidia-smi'
+/** Where WSL puts what comes from its Windows, `nvidia-smi` among it. */
+export const WSL_LIB_PATH = '/usr/lib/wsl/lib'
 /** Where OpenZFS installs `zfs`, for each pool's size and use (`zfs list`). */
 export const ZFS_PATHS = ['/usr/sbin/zfs', '/sbin/zfs', '/usr/local/sbin/zfs'] as const
 const ZFS_MAX_BYTES = 16 * 1024
@@ -152,7 +154,7 @@ export const WSL_HOST_TEMP_ARGS = [
   ].join(' ')
 ] as const
 /** PowerShell takes seconds to start, more on a busy machine. */
-const WSL_HOST_TEMP_TIMEOUT_MS = 25_000
+export const WSL_HOST_TEMP_TIMEOUT_MS = 25_000
 const WSL_HOST_TEMP_MAX_BYTES = 256
 /** How long a reading waits for the host's answer, so that it carries this reading's figures: a
  *  PowerShell that is running answers in tens of ms. Shorter than the wait of the reading itself
@@ -278,6 +280,16 @@ export async function readBytesBounded(path: string, maxBytes = MAX_FILE_BYTES):
 export async function readTextBounded(path: string, maxBytes = MAX_FILE_BYTES): Promise<string | null> {
   const bytes = await readBytesBounded(path, maxBytes)
   return bytes ? bytes.toString('utf8') : null
+}
+
+/** Whether a kernel's release (PROC_OSRELEASE_PATH) is WSL's. */
+export function isWslRelease(release: string): boolean {
+  return /microsoft/i.test(release)
+}
+
+/** One of /proc/meminfo's figures, in bytes; NaN when it is not there. */
+export function meminfoBytes(text: string | null, key: string): number {
+  return Number(new RegExp(`^${key}:\\s+(\\d+) kB`, 'm').exec(text ?? '')?.[1]) * 1024
 }
 
 /** The names in a directory, or null when it cannot be listed. Never throws. */
@@ -526,7 +538,7 @@ export type HwmonChip = { name: string; inputs: { label: string | null; milli: s
 const SOC_CPU_ZONE = /^(?:cpu\d{0,2}|soc|bigcore\d|littlecore)[-_]thermal$/
 const SOC_GPU_ZONE = /^gpu\d?[-_]thermal$/
 /** Chips whose temperatures are the CPU's: Intel's package and cores, AMD's die, a SoC's. */
-const CPU_CHIPS = new Set(['coretemp', 'k10temp', 'zenpower'])
+export const CPU_CHIPS = new Set(['coretemp', 'k10temp', 'zenpower'])
 /** Chips whose temperatures are a GPU's. NVIDIA's own driver has none: `nvidia-smi` gives it. */
 export const GPU_CHIPS = new Set(['amdgpu', 'radeon', 'nouveau', 'i915', 'xe'])
 const isCpuChip = (name: string) => CPU_CHIPS.has(name) || SOC_CPU_ZONE.test(name)
@@ -600,7 +612,7 @@ function isPciAddress(name: string): boolean {
 export type PowerSupply = Readonly<Record<string, string | null | undefined>>
 
 /** What is read of a battery that powers the computer. */
-const BATTERY_FILES = ['present', 'status', 'capacity', 'energy_now', 'energy_full', 'power_now', 'charge_now', 'charge_full', 'current_now'] as const
+export const BATTERY_FILES = ['present', 'status', 'capacity', 'energy_now', 'energy_full', 'power_now', 'charge_now', 'charge_full', 'current_now'] as const
 
 const STATE_OF: Record<string, BatteryReading['state']> = {
   charging: 'charging',
@@ -715,7 +727,7 @@ function isEntryName(name: string): boolean {
 /** Filesystems that hold a person's files on a disk of this machine. Network (nfs, cifs), virtual
  *  (proc, tmpfs, overlay, squashfs of a snap) and FUSE ones are left out: statfs of a stale network
  *  mount can block. */
-const DISK_FS = new Set(['ext2', 'ext3', 'ext4', 'xfs', 'btrfs', 'zfs', 'f2fs', 'jfs', 'reiserfs', 'bcachefs', 'vfat', 'exfat', 'ntfs', 'ntfs3', 'hfsplus', 'apfs'])
+export const DISK_FS = new Set(['ext2', 'ext3', 'ext4', 'xfs', 'btrfs', 'zfs', 'f2fs', 'jfs', 'reiserfs', 'bcachefs', 'vfat', 'exfat', 'ntfs', 'ntfs3', 'hfsplus', 'apfs'])
 /** Mounts no one counts as a disk of theirs: the system's own, boot partitions, snaps, containers,
  *  and the files a container is given by bind mounts (/etc/hostname, /etc/hosts). Disks a desktop
  *  mounts for a person under /run/media are theirs, though the rest of /run is not. */
@@ -839,11 +851,16 @@ export type LinuxSystemOptions = {
   /** A WSL machine's Windows host, asked for the CPU's temperature and energy count. */
   hostTemp?: HostTemp
   mono?: () => number
-  statfs?: StatFs
+  /** What times a program, where `mono` is the clock of another computer, which stands still
+   *  while its answers come. */
+  timer?: () => number
+  statfs?: StatFs | StatFsAsync
   /** For the list of disks: statfs off the worker's thread. */
   statfsAsync?: StatFsAsync
   platform?: string
   heavyAllowed?: () => boolean
+  /** GPU_QUICK_MS, or more where the answer comes from another computer. */
+  gpuQuickMs?: number
 }
 
 /**
@@ -858,12 +875,15 @@ export class LinuxSystemReader {
   private readonly exec: ExecFile
   private readonly askHostTemp: HostTemp
   private readonly mono: () => number
-  private readonly statfs: StatFs
+  private readonly timer: () => number
+  /** At once for this computer's own; a promise for a host's over SSH. */
+  private readonly statfs: StatFs | StatFsAsync
   private readonly platform: string
   /** False while optional work should wait: the GPU read (the only one that may start a child
    *  process) and the temperatures are skipped then, and what they last read is carried until it
    *  is too old. */
   private readonly heavyAllowed: () => boolean
+  private readonly gpuQuickMs: number
   private iface: { name: string; at: number } | null = null
   private netCounters: { iface: string; rx: number; tx: number; at: number } | null = null
   private net: Held<NetReading> | null = null
@@ -873,7 +893,7 @@ export class LinuxSystemReader {
   private gpu: HeldSystem['gpu'] = null
   private swap?: MemoryPair
   private gpuTriedAt = Number.NEGATIVE_INFINITY
-  /** Whether the last GPU read took no longer than GPU_QUICK_MS. */
+  /** Whether the last GPU read took no longer than `gpuQuickMs`. */
   private gpuQuick = true
   /** The hwmon chips' and thermal zones' figures, from the temperature part. */
   private sensorTemp: Held<TempReading> | null = null
@@ -916,11 +936,13 @@ export class LinuxSystemReader {
     this.exec = options.exec ?? linuxSystemRunBounded
     this.askHostTemp = options.hostTemp ?? createWslHostTemp()
     this.mono = options.mono ?? (() => performance.now())
+    this.timer = options.timer ?? this.mono
     this.statfs = options.statfs ?? realStatfs
     const sync = options.statfs
     this.statfsVolume = options.statfsAsync ?? (sync ? async (path) => sync(path) : realStatfsAsync)
     this.platform = options.platform ?? process.platform
     this.heavyAllowed = options.heavyAllowed ?? (() => true)
+    this.gpuQuickMs = options.gpuQuickMs ?? GPU_QUICK_MS
   }
 
   /** Reads what is due. A refresh still running is joined, not started again, until
@@ -976,8 +998,10 @@ export class LinuxSystemReader {
     // the temperature part is about to ask for both at once.
     else if (due(this.hostAskedAt, now, SYSTEM_CADENCE.powerMs) && this.heavy()) jobs.push(this.askHost())
     if (due(this.batteryTriedAt, now, SYSTEM_CADENCE.batteryMs)) jobs.push(this.part('battery', () => this.readBattery(now)))
-    if (due(this.spaceTriedAt, now, SYSTEM_CADENCE.spaceMs)) this.readSpace(now)
-    if (due(this.volumesTriedAt, now, SYSTEM_CADENCE.spaceMs)) jobs.push(this.part('volumes', () => this.readVolumes(now)))
+    const space = due(this.spaceTriedAt, now, SYSTEM_CADENCE.spaceMs) ? this.readSpace(now) : Promise.resolve()
+    jobs.push(space)
+    // After the space: the disk it was read at is the main one of the list.
+    if (due(this.volumesTriedAt, now, SYSTEM_CADENCE.spaceMs)) jobs.push(this.part('volumes', () => space.then(() => this.readVolumes(now))))
     await Promise.all(jobs)
   }
 
@@ -1101,14 +1125,14 @@ export class LinuxSystemReader {
 
   private async readSwap(): Promise<void> {
     const mem = await this.file('/proc/meminfo')
-    const total = Number(mem?.match(/^SwapTotal:\s+(\d+) kB/m)?.[1]) * 1024
-    const free = Number(mem?.match(/^SwapFree:\s+(\d+) kB/m)?.[1]) * 1024
+    const total = meminfoBytes(mem, 'SwapTotal')
+    const free = meminfoBytes(mem, 'SwapFree')
     this.swap = total >= free && free >= 0 ? { total, used: total - free } : undefined
   }
 
   private async readGpu(now: number): Promise<void> {
     this.gpuTriedAt = now
-    const started = this.mono()
+    const started = this.timer()
     // One after the other, as every read of a driver's file here is: see `readSupply`.
     const drm = await this.readDrmBusy()
     const smi = await this.readNvidia()
@@ -1119,8 +1143,8 @@ export class LinuxSystemReader {
     // A run that gives no watts carries the last figure until it is too old.
     const watts = parseNvidiaSmiPower(smi)
     if (watts !== null) this.nvidiaPower = { value: watts, at: this.mono() }
-    const took = this.mono() - started
-    this.gpuQuick = took >= 0 && took <= GPU_QUICK_MS
+    const took = this.timer() - started
+    this.gpuQuick = took >= 0 && took <= this.gpuQuickMs
   }
 
   /** The CPU's and the GPU's temperature from the hwmon chips (hwmonTemps), else the CPU's
@@ -1164,7 +1188,7 @@ export class LinuxSystemReader {
     const answered = (async () => {
       if (this.wsl === null) {
         const release = await this.file(PROC_OSRELEASE_PATH)
-        if (release !== null) this.wsl = /microsoft/i.test(release)
+        if (release !== null) this.wsl = isWslRelease(release)
       }
       if (!this.wsl) return
       const withTemp = this.hostTempWanted
@@ -1173,13 +1197,16 @@ export class LinuxSystemReader {
       const count = parseHostEnergy(answer)
       const watts = count ? this.hostEnergy.note(count) : null
       if (watts !== null) this.cpuPower = { value: watts, at: this.mono() }
-      const temp = withTemp ? parseHostTemp(answer) : null
-      if (temp === null) return
-      this.hostTemp = { value: temp, at: this.mono() }
+      // No answer carries the last figure until it is too old. A zone that is not the CPU's does
+      // not: what it said before is dropped at once, as on Windows (src/win-system.ts).
+      if (!withTemp || answer === null) return
+      const temp = parseHostTemp(answer)
+      this.hostTemp = temp ? { value: temp, at: this.mono() } : null
       // A GPU figure the sensors gave stays, and the reading is as old as the older of the two.
       const sensors = this.sensorTemp
       const gpuC = sensors?.value.gpuC ?? null
-      this.sensorTemp = { value: hostReading(temp, gpuC), at: sensors && gpuC !== null ? Math.min(sensors.at, this.hostTemp.at) : this.hostTemp.at }
+      if (this.hostTemp) this.sensorTemp = { value: hostReading(this.hostTemp.value, gpuC), at: sensors && gpuC !== null ? Math.min(sensors.at, this.hostTemp.at) : this.hostTemp.at }
+      else this.sensorTemp = sensors && gpuC !== null ? { value: { cpuC: null, gpuC }, at: sensors.at } : null
     })()
       .catch(() => undefined)
       .finally(() => {
@@ -1228,8 +1255,8 @@ export class LinuxSystemReader {
   private async readNvidia(): Promise<string | null> {
     if ((await this.file(NVIDIA_VERSION_PATH)) === null) {
       // WSL exposes NVIDIA through /dev/dxg, not the native Linux driver.
-      if (!(await this.dir('/usr/lib/wsl/lib'))?.includes('nvidia-smi')) return null
-      return this.run('/usr/lib/wsl/lib/nvidia-smi', NVIDIA_SMI_ARGS, NVIDIA_SMI_MAX_BYTES)
+      if (!(await this.dir(WSL_LIB_PATH))?.includes('nvidia-smi')) return null
+      return this.run(`${WSL_LIB_PATH}/nvidia-smi`, NVIDIA_SMI_ARGS, NVIDIA_SMI_MAX_BYTES)
     }
     const addresses = ((await this.dir(NVIDIA_GPUS_PATH)) ?? []).filter(isPciAddress).slice(0, MAX_GPUS)
     if (addresses.length > 0) {
@@ -1271,14 +1298,14 @@ export class LinuxSystemReader {
     return supply
   }
 
-  private readSpace(now: number): void {
+  private async readSpace(now: number): Promise<void> {
     this.spaceTriedAt = now
     let first: { total: number; used: number } | null = null
     let firstPath: string | null = null
     for (const path of LINUX_SPACE_PATHS) {
       let space: { total: number; used: number } | null = null
       try {
-        space = diskSpaceOf(this.statfs(path))
+        space = diskSpaceOf(await this.statfs(path))
       } catch {
         space = null
       }

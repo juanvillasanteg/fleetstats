@@ -1,0 +1,329 @@
+// What a host is sent over SSH: plain `sh`, run from memory, so nothing is copied to the host and
+// nothing is left there. It only reads. Everything it says is raw text, understood on this side by
+// the readers this computer uses for itself (src/ssh-host.ts).
+//
+// The conversation, over one connection kept open (src/ssh.ts):
+//
+//   1. `ssh` runs FIRST_COMMAND, which reads one line and runs it: greeting().
+//   2. That says what the system is, as if it had been asked, and takes a script: linuxScript() or
+//      MAC_SCRIPT.
+//   3. The script waits. Each line it is sent is one question, and each answer is raw text and a
+//      closing line, `<mark> <status>`. Questions can be sent ahead: they are answered in order.
+//
+// The mark is random for each connection, so that nothing a host reads (the name of a process,
+// say) can pass for the end of an answer. Nor is it ever an argument of a program, which every user
+// of the host can see: the programs that need it find it in their environment.
+//
+// A helper is kept running beside the script where a question needs a program that is slow to
+// start: PowerShell in WSL, for what only its Windows knows, and `osascript` on a Mac, for the
+// processor's cores. It is asked with `helper <question>`. It answers when it can, in the middle of
+// anything else, and so does `top` on a Mac, so what they say comes in a frame:
+// \001<mark> <text>\002. A frame is short enough (512 bytes) for the system to write it whole.
+//
+// It ends when the connection does. A connection that is cut can leave the host waiting for good,
+// so it also ends by itself STAY_SECONDS after it was last told to `stay`.
+//
+// Cost: a question and most files are read by the shell itself, which starts nothing. On Linux a
+// reading starts one `grep`, and a list of processes a `grep` and an `awk`, and an `ls` and an `awk`
+// more when there are new ones. BusyBox, whose `ls` cannot write every name in one line, starts a
+// `readlink` for each of those besides: all of them the first time. On a Mac a reading
+// starts `vm_stat`, `sysctl` and `netstat`, as it does on this computer when it is one.
+//
+// It has to run in dash, bash (3.2 too), zsh, BusyBox and ksh, so it has only what they all do.
+// Questions are read from file 6, so that no program can take one for itself.
+import { BATTERY_FILES, CPU_CHIPS, DISK_FS, GPU_CHIPS, WSL_HOST_TEMP_ARGS, WSL_LIB_PATH, WSL_POWERSHELL_PATH } from './linux-system.ts'
+import { macTempFunction, OSASCRIPT_PATH } from './mac-system.ts'
+import { TOP_ARGS, TOP_PATH } from './processes.ts'
+
+/** What `ssh` is asked to run. The host gives it to the person's own shell, whichever it is, so
+ *  it has nothing that shells read in different ways.
+ *
+ *  `env -i`: with nothing of the environment there. `ssh` sends the language of this computer, and
+ *  `ps` would write its dates in it; and the person's own files may set options for `grep`, or
+ *  have a function of theirs by the name of a program. */
+export const FIRST_COMMAND = `exec /usr/bin/env -i /bin/sh -c 'read -r s; eval "$s"'`
+
+/** How long a host waits without being told to stay before it ends by itself, and how often what
+ *  counts that time looks whether the script is still there. */
+export const STAY_SECONDS = 300
+export const CHECK_SECONDS = 30
+
+/** Where the programs are. The last is NixOS's. */
+const PROGRAMS_PATH = '/usr/bin:/bin:/usr/sbin:/sbin:/run/current-system/sw/bin'
+
+/** The first line: says the system, then runs what comes, up to a line with only the mark, which
+ *  that finds in `N`. If the connection is cut on the way, nothing of it is run. */
+export function greeting(mark: string): string {
+  return [
+    `N=${mark}`,
+    `PATH=${PROGRAMS_PATH}`,
+    'n=$(printf "\\nx")',
+    'n=${n%x}',
+    'printf "\\n%s hello %s\\n\\n%s 0\\n" "$N" "$(uname -snrm)" "$N"',
+    's=',
+    'while IFS= read -r l; do [ "$l" = "$N" ] && { eval "$s"; exit; }; s=$s$l$n; done'
+  ].join('; ')
+}
+
+/** `text` as one word of `sh`. */
+export function quoted(text: string): string {
+  return `'${text.replaceAll("'", `'\\''`)}'`
+}
+
+/**
+ * What both scripts share: `before` makes ready, `answers` are the questions each system has, and
+ * `around` starts it. `run` is for what can hang: it starts it apart, so that it can be ended with
+ * the script.
+ *
+ * What is given to `kill` is a process this script started, or itself, in quotes and emptied at
+ * the start: with nothing in it `kill` does nothing, and never reads anything else as a number.
+ *
+ * What counts the time (`stay`) ends `top` too: the bash of a Mac does not hear that it has to end
+ * while it waits for a question, and is then ended without a chance to do it.
+ */
+function script(before: string, answers: string, around: string): string {
+  return `
+exec 2>/dev/null 3>&1 6<&0 </dev/null
+unset IFS
+s= me= job= dog= top=
+${before.trim()}
+answered() { printf '\\n%s %s\\n' "$N" $?; }
+run() { "$@" 3>&- 4>&- 5>&- 6<&- & job=$!; wait "$job"; set -- $?; job=; return $1; }
+stay() {
+  [ "$dog" ] && kill "$dog"
+  (
+    nap=
+    trap 'kill "$nap"; exit' TERM
+    i=0
+    while kill -0 "$me"; do
+      [ $i -lt ${STAY_SECONDS / CHECK_SECONDS} ] || { kill "$me"; sleep 2; kill -9 "$me"; break; }
+      sleep ${CHECK_SECONDS} & nap=$!
+      wait "$nap"
+      i=$((i + 1))
+    done
+    kill "$top"
+  ) >/dev/null 3>&- 4>&- 5>&- 6<&- &
+  dog=$!
+}
+serve() {
+  me=$(exec /bin/sh -c 'echo $PPID')
+  trap '' PIPE
+  trap 'kill "$dog"; kill "$top"; kill -9 "$job"' EXIT
+  trap 'exit 1' TERM HUP
+  stay
+  while IFS= read -r q <&6; do
+    case $q in
+      stay) stay ;;
+      'df '*) run df -Pk "\${q#df }" ;;
+      'helper '*) printf '%s\\n' "\${q#helper }" >&4 ;;
+      /*) set -f; set -- $q; set +f; run "$@" ;;
+${answers.trimEnd()}
+      *) false ;;
+    esac
+    answered
+  done
+}
+${around.trim()}
+`
+}
+
+/** What a helper or `top` says, a line of it in each frame, and when there will be no more. */
+const FRAME = `printf '\\001%s %s\\002' "$N"`
+const GONE = `${FRAME} gone >&3`
+
+const either = (names: Iterable<string>): string => [...names].join('|')
+
+/**
+ * The script for Linux. What `grep` reads comes as `<path>:<line>`, and what the shell reads by
+ * itself, the first line of each file, as `=<path><tab><text>`. Which of those may be read depends
+ * on what others say: a GPU that is asleep is not asked for its load or its temperature, which
+ * would wake it; nor a mouse for its battery, which may ask the mouse itself; nor a sensor that is
+ * not the processor's or a GPU's, which may be a disk's.
+ */
+export function linuxScript(wsl: boolean): string {
+  const powershell = [WSL_POWERSHELL_PATH, ...WSL_HOST_TEMP_ARGS.map(quoted)].join(' ')
+  return script(
+    `
+export LC_ALL=C PATH=${PROGRAMS_PATH}
+cd /proc
+escaped=
+ls -db / >/dev/null && escaped=1
+show() { for f; do v=; read -r v <"$f"; [ "$v" ] && printf '=%s\\t%s\\n' "$f" "$v"; done; }
+there() { for f; do [ -e "$f" ] && printf '=%s\\t\\n' "$f"; done; }
+awake() { show "$1/power/runtime_status"; case $v in suspend*) false ;; esac; }
+`,
+    `
+      now)
+        grep -Ev '^(intr|softirq) ' /proc/stat /proc/meminfo /proc/loadavg /proc/uptime /proc/net/dev /proc/sys/kernel/random/boot_id
+        ;;
+      route) grep -E '^([^	]+	00000000	|0{32} 00 )' /proc/net/route /proc/net/ipv6_route ;;
+      mounts)
+        f=/proc/self/mountinfo
+        [ -e $f ] || f=/proc/self/mounts
+        there $f
+        grep -E ' (${either(DISK_FS)}) ' $f /dev/null
+        ;;
+      disk) there /sys/block/*; grep -v ' loop[0-9]' /proc/diskstats /dev/null ;;
+      gpu)
+        for d in /sys/class/drm/card[0-9] /sys/class/drm/card[0-9][0-9]; do
+          there "$d"
+          awake "$d/device" && show "$d/device/gpu_busy_percent"
+        done
+        there /proc/driver/nvidia/version ${WSL_LIB_PATH}/nvidia-smi
+        for d in /proc/driver/nvidia/gpus/*; do there "$d"; awake "/sys/bus/pci/devices/\${d##*/}"; done
+        ;;
+      temp)
+        for d in /sys/class/hwmon/hwmon*; do
+          show "$d/name"
+          case $v in
+            ${either(GPU_CHIPS)}|gpu*[-_]thermal) awake "$d/device" || continue ;;
+            ${either(CPU_CHIPS)}|*[-_]thermal) ;;
+            *) continue ;;
+          esac
+          show "$d"/temp*_label "$d"/temp*_input
+        done
+        for d in /sys/class/thermal/thermal_zone*; do
+          show "$d/type"
+          case $v in x86_pkg_temp|*[-_]thermal) show "$d/temp" ;; esac
+        done
+        ;;
+      battery)
+        there /sys/class/power_supply
+        for d in /sys/class/power_supply/*; do
+          show "$d/type"
+          [ "$v" = Battery ] || { show "$d/online"; continue; }
+          show "$d/scope"
+          [ "$v" = Device ] || show ${BATTERY_FILES.map((file) => `"$d/${file}"`).join(' ')}
+        done
+        ;;
+      # Anyone can have a new line in the name of a process of theirs. What \`grep\` puts before each
+      # line, the file it is from, says which go together. Not a thread of the kernel, nor what this
+      # script itself is running.
+      processes)
+        grep '' /dev/null [0-9]*/stat | awk -v me="$me" '
+          function tell() {
+            if (!match(text, /.*\\)/)) return
+            split(substr(text, RLENGTH + 2), f, " ")
+            if (f[2] == me || (!f[21] && (file + 0 == 2 || f[2] == 2))) return
+            print substr(text, 1, RLENGTH), f[1], f[2], f[12], f[13], f[20], f[21], f[22]
+          }
+          { i = index($0, ":"); from = substr($0, 1, i - 1); line = substr($0, i + 1) }
+          from == file { text = text " " line; next }
+          { tell(); file = from; text = line }
+          END { tell() }'
+        show /proc/uptime
+        ;;
+      # And in the folder of what it runs, or in its name, where they could pass for the line of
+      # another. \`ls -b\` writes it all in one line, but BusyBox has no \`-b\`: there, one by one.
+      'who '*)
+        set -- \${q#who }
+        if [ "$escaped" ]; then
+          for p; do set -- "$@" "$p/exe"; done
+          ls -ldnb "$@"
+        else ls -ldn "$@"; fi | awk '
+          /^d/ { print $NF, $3 }
+          /^l/ && (i = index($0, "/exe -> ")) {
+            pid = substr($0, 1, i - 1); sub(/.* /, "", pid)
+            name = substr($0, i + 8); sub(/.*\\//, "", name)
+            print pid "=" name
+          }'
+        [ "$escaped" ] || for p; do
+          v=$(readlink "$p/exe") || continue
+          set -f; IFS=$n; set -- \${v##*/}; IFS=' '; printf '%s/%s\\n' "$p" "$*"; unset IFS; set +f
+        done
+        ;;
+      'owners '*) ls -ldn \${q#owners } | awk '/^d/ { print $NF, $3 }' ;;
+      # An ARM processor does not say its name there.
+      once) grep -m 1 '^model name' /proc/cpuinfo /dev/null || lscpu | awk '/^Model name/ { print "/proc/cpuinfo:" $0; exit }'; grep -m 1 '^KernelPageSize' /proc/self/smaps /dev/null ;;
+      users) awk -F : '{ print $1 "::" $3 ":" }' /etc/passwd ;;
+`,
+    // ksh goes on as soon as the last part of a pipe ends, and PowerShell can end before the rest.
+    wsl ? `serve 4>&1 >&3 | ${powershell} | { while IFS= read -r l; do ${FRAME} "$l" >&3; done; ${GONE}; }; wait` : 'serve'
+  )
+}
+
+/** How many questions the Mac's helper answers before another takes its place: each leaves about
+ *  1 KB behind in it, on a Mac with macOS 26. */
+const MAC_HELPER_ANSWERS = 5_000
+
+/**
+ * The Mac's helper, JavaScript for Automation (macOS 10.10 and later). No program that macOS has
+ * says how busy each core is, so it asks the kernel, as Node does. It answers
+ *   now             `now <epoch ms> <load 1> <load 5> <load 15> <busy>.<idle> …`, a core each, in
+ *                   ticks of 1/100 s since the Mac started, in base 36
+ *   temps <keys>    `temps <JSON>`: what macTempFunction gives for those keys
+ */
+export const MAC_HELPER_SCRIPT = `${macTempFunction('temps')}
+function run() {
+ObjC.import('Foundation');
+ObjC.bindFunction('mach_task_self', ['unsigned int', []]);
+ObjC.bindFunction('mach_host_self', ['unsigned int', []]);
+ObjC.bindFunction('host_processor_info', ['int', ['unsigned int', 'int', 'void *', 'void *', 'void *']]);
+ObjC.bindFunction('vm_deallocate', ['int', ['unsigned int', 'unsigned long', 'unsigned long']]);
+ObjC.bindFunction('memcpy', ['void *', ['void *', 'unsigned long', 'unsigned long']]);
+ObjC.bindFunction('getloadavg', ['int', ['void *', 'int']]);
+ObjC.bindFunction('read', ['long', ['int', 'void *', 'unsigned long']]);
+ObjC.bindFunction('write', ['long', ['int', 'void *', 'unsigned long']]);
+ObjC.bindFunction('exit', ['void', ['int']]);
+var A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+function view(d) { var s = ObjC.unwrap(d.base64EncodedStringWithOptions(0)).replace(/=+$/, ''), v = new DataView(new ArrayBuffer(s.length * 6 >> 3)); for (var i = 0, n = 0, at = 0; i < s.length; i++) { n = (n << 6 | A.indexOf(s[i])) & 65535; if (i % 4) v.setUint8(at++, n >> 6 - i % 4 * 2 & 255); } return v; }
+function room(size) { return $.NSMutableData.dataWithLength(size); }
+var mark = ObjC.unwrap($.NSProcessInfo.processInfo.environment.objectForKey('N')), host = $.mach_host_self(), task = $.mach_task_self(), count = room(4), where = room(8), size = room(4), loads = room(24), input = room(1024), held = '';
+function now() {
+  if ($.host_processor_info(host, 2, count.mutableBytes, where.mutableBytes, size.mutableBytes) !== 0) return 'now';
+  var at = Date.now(), w = view(where), from = w.getUint32(0, true) + w.getUint32(4, true) * 4294967296, long = view(size).getUint32(0, true) * 4, copy = room(long), out = ['now', at];
+  $.memcpy(copy.mutableBytes, from, long);
+  $.vm_deallocate(task, from, long);
+  $.getloadavg(loads.mutableBytes, 3);
+  var l = view(loads), c = view(copy);
+  for (var i = 0; i < 24; i += 8) out.push(l.getFloat64(i, true).toFixed(2));
+  for (var k = 0; k + 16 <= long; k += 16) out.push((c.getUint32(k, true) + c.getUint32(k + 4, true) + c.getUint32(k + 12, true)).toString(36) + '.' + c.getUint32(k + 8, true).toString(36));
+  return out.join(' ');
+}
+for (var left = ${MAC_HELPER_ANSWERS}; left > 0 || held !== ''; ) {
+  var end = held.indexOf('\\n');
+  if (end < 0) {
+    var got = $.read(0, input.mutableBytes, 1024);
+    if (!(got > 0)) $.exit(1);
+    held += ObjC.unwrap($.NSString.alloc.initWithDataEncoding(input.subdataWithRange($.NSMakeRange(0, got)), 4));
+    continue;
+  }
+  var asked = held.slice(0, end), said = asked;
+  held = held.slice(end + 1);
+  left--;
+  try { said = asked === 'now' ? now() : 'temps ' + temps([asked.replace('temps ', '')]); } catch (e) {}
+  var answer = $('\\u0001' + mark + ' ' + said + '\\u0002').dataUsingEncoding(4);
+  $.write(1, answer.bytes, answer.length);
+}
+}`
+
+/** The script for a Mac: its answers are what the programs of macOS print, as they print it. What
+ *  `top` says is put in frames by `awk`: a shell would read it one letter at a time. */
+export const MAC_SCRIPT = script(
+    `
+unset LC_ALL LANG
+export N LC_CTYPE=UTF-8 TZ=UTC PATH=${PROGRAMS_PATH}
+cd /
+`,
+    `
+      volume) for v in /Volumes/*; do [ -L "$v" ] && [ "$v" -ef / ] && printf '%s\\n' "\${v##*/}"; done ;;
+      'top '*)
+        [ "$top" ] && kill "$top"
+        top=
+        # Should the script be killed, writing to nobody is what ends it.
+        [ "$q" = 'top off' ] || { (trap - PIPE; exec ${TOP_PATH} ${TOP_ARGS('"${q#top }"').join(' ')}) >&5 3>&- 4>&- 6<&- & top=$!; }
+        # What counts the time has to know of it.
+        stay
+        ;;
+`,
+    `
+J=${quoted(MAC_HELPER_SCRIPT)}
+{
+  exec 5>&1
+  serve 4>&1 >&3 | {
+    while ${OSASCRIPT_PATH} -l JavaScript -e "$J" >&3 5>&-; do :; done
+    ${GONE}
+  }
+} | awk '{ printf "\\001%s top %s\\002", ENVIRON["N"], $0; fflush() }' >&3
+`
+)

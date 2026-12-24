@@ -1,19 +1,16 @@
-// The list of programs (src/programs.ts) against what the code does: every program the worker and
-// the SSH collector start is on it, asked what it says there; every one on it is still used; the
-// scripts use only what it says; and nothing that is published can make a network request.
+// The list of programs (src/programs.ts) against what the code does: every program the worker
+// starts, and every one it asks a host over SSH for, is on it, asked what it says there; every one
+// on it is still used; the scripts use only what it says; and nothing that is published can make a
+// network request.
 //
 // The readers of all three systems run here for real, down to where a program would start
-// (src/start.ts), and nothing is started: Node's own functions are replaced by ones that take note.
-import childProcess from 'node:child_process'
-import { EventEmitter } from 'node:events'
+// (src/start.ts), and nothing is started (started.ts).
 import { readdirSync, readFileSync } from 'node:fs'
-import { syncBuiltinESMExports } from 'node:module'
 import path from 'node:path'
-import { PassThrough } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { assert, describe, test } from 'orca/testing'
 import ts from 'typescript'
-import { createProcessRunner, killTree } from '../src/cli.ts'
+import { createProcessRunner } from '../src/cli.ts'
 import { readCoreGroups } from '../src/core-groups.ts'
 import { LinuxSystemReader, NVIDIA_VERSION_PATH, PROC_MOUNTINFO_PATH, PROC_OSRELEASE_PATH } from '../src/linux-system.ts'
 import { MacMemoryReader } from '../src/mac-memory.ts'
@@ -21,55 +18,27 @@ import { MacSystemReader } from '../src/mac-system.ts'
 import { openOwnPanel } from '../src/open-panel.ts'
 import { FleetPoller } from '../src/poller.ts'
 import { ProcessSampler, PS_ARGS, PS_PATH } from '../src/processes.ts'
-import { PROGRAMS, type Program } from '../src/programs.ts'
+import { OVER_SSH, PROGRAMS, type Program } from '../src/programs.ts'
 import { readSettings } from '../src/settings.ts'
-import { sshReaders } from '../src/ssh.ts'
-import { allows, isListed, spawn } from '../src/start.ts'
+import { FIRST_COMMAND, greeting, linuxScript, MAC_HELPER_SCRIPT, MAC_SCRIPT } from '../src/ssh-scripts.ts'
+import { loadSshReaders, sshReaders, type RemoteReader } from '../src/ssh.ts'
+import { allows, isListed, killTree, spawn } from '../src/start.ts'
 import { PowerShellHost } from '../src/win-host.ts'
 import { WindowsOwners } from '../src/win-owners.ts'
 import { WindowsSystemReader } from '../src/win-system.ts'
-import { diagnosticsFor, envelope, FakeTime, localSample, okResult } from './helpers.ts'
+import { diagnosticsFor, envelope, errorResult, FakeTime, localSample, okResult } from './helpers.ts'
+import { LINUX, linuxHost, MAC, macHost, reading, WSL } from './fake-hosts.ts'
+import { startedBy, type Start } from './started.ts'
 
-type Start = { file: string; args: readonly string[] }
+/** What a host over SSH was asked to run, by the readers of its system. */
+const askedOverSsh: Start[] = []
 
-/** A program that says nothing and ends at once. */
-function silent(): childProcess.ChildProcess {
-  const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), exitCode: 0, signalCode: null, kill: () => true })
-  setImmediate(() => {
-    child.emit('exit', 0, null)
-    child.emit('close', 0, null)
-  })
-  return child as unknown as childProcess.ChildProcess
-}
-
-/** Every program that `use` starts, and what src/start.ts had to refuse. One at a time: it replaces
- *  functions the whole process shares. */
-async function startedBy(use: () => Promise<unknown>): Promise<{ started: Start[]; refused: string[] }> {
-  const started: Start[] = []
-  const refused: string[] = []
-  const real = { spawn: childProcess.spawn, execFile: childProcess.execFile, error: console.error }
-  Object.assign(childProcess, {
-    spawn: (file: string, args: readonly string[]) => {
-      started.push({ file, args })
-      return silent()
-    },
-    execFile: (file: string, args: readonly string[], _options: unknown, done: (error: Error | null, stdout: string) => void) => {
-      started.push({ file, args })
-      // Not there, so that the next place it could be in is tried; but a Mac needs an interface.
-      setImmediate(() => (file.endsWith('/route') ? done(null, '  interface: en0\n') : done(Object.assign(new Error('not here'), { code: 'ENOENT' }), '')))
-      return silent()
-    }
-  })
-  syncBuiltinESMExports()
-  console.error = (text: unknown) => void refused.push(String(text))
-  try {
-    await use()
-  } finally {
-    Object.assign(childProcess, { spawn: real.spawn, execFile: real.execFile })
-    syncBuiltinESMExports()
-    console.error = real.error
-  }
-  return { started, refused }
+/** `host`, which says it is `about`, read once. */
+async function overSsh(about: string, host: ReturnType<typeof macHost>): Promise<void> {
+  const { reader } = reading(host.answers, about)
+  await reader.read(true)
+  reader.close()
+  for (const [file, ...args] of host.asked.map((question) => question.split(' '))) if (file!.startsWith('/')) askedOverSsh.push({ file: file!, args })
 }
 
 const nothing = { statfs: () => null, statfsAsync: async () => null }
@@ -81,7 +50,8 @@ async function mac(): Promise<void> {
     new MacMemoryReader({ platform: 'darwin' }).read(),
     new MacSystemReader({ ...nothing, platform: 'darwin', cpuModel: 'Apple M2', volumeName: () => null }).refresh(),
     readCoreGroups('darwin', 10),
-    processes.publishTable()
+    processes.publishTable(),
+    overSsh(MAC, macHost())
   ])
   processes.stop()
 }
@@ -136,15 +106,25 @@ async function ssh(): Promise<void> {
 const RUNS: Record<Program['on'], () => Promise<unknown>> = {
   'every computer': () => Promise.all([orca(), ssh()]),
   Windows: windows,
-  Linux: () => linux({ [NVIDIA_VERSION_PATH]: 'loaded', [PROC_MOUNTINFO_PATH]: '32 22 0:44 / /tank rw - zfs tank rw' }),
-  WSL: () => linux({ [PROC_OSRELEASE_PATH]: '6.6.0-microsoft-standard-WSL2' }, ['nvidia-smi']),
+  Linux: () => Promise.all([
+    linux({ [NVIDIA_VERSION_PATH]: 'loaded', [PROC_MOUNTINFO_PATH]: '32 22 0:44 / /tank rw - zfs tank rw' }),
+    overSsh(LINUX, linuxHost({ up: 1_000 }, { gpu: `=${NVIDIA_VERSION_PATH}\t`, mounts: `${PROC_MOUNTINFO_PATH}:32 22 0:44 / /tank rw - zfs tank rw` }))
+  ]),
+  WSL: () => Promise.all([
+    linux({ [PROC_OSRELEASE_PATH]: '6.6.0-microsoft-standard-WSL2' }, ['nvidia-smi']),
+    overSsh(WSL, linuxHost({ up: 1_000 }, { gpu: '=/usr/lib/wsl/lib/nvidia-smi\t' }))
+  ]),
   Mac: mac
 }
 
 for (const [on, run] of Object.entries(RUNS)) {
   test(`the programs of ${on} are the ones on the list, asked what it says there`, async () => {
     const listed = PROGRAMS.filter((program) => program.on === on)
-    const { started, refused } = await startedBy(run)
+    askedOverSsh.length = 0
+    const local = await startedBy(run)
+    const refused = local.refused
+    const started = [...local.started, ...askedOverSsh]
+    if (on !== 'every computer' && on !== 'Windows') assert.ok(askedOverSsh.length > 0, 'a host over SSH was asked for programs')
     const isRun = (one: Pick<Program, 'files' | 'asks'>) => started.some(({ file, args }) => allows(one, file, args))
 
     const strays = started.filter(({ file, args }) => !listed.some((program) => allows(program, file, args)))
@@ -166,6 +146,75 @@ for (const [on, run] of Object.entries(RUNS)) {
     }
   })
 }
+
+for (const { on, uses, helper } of OVER_SSH) {
+  test(`the script for a host with ${on} uses what the list says, and nothing else`, () => {
+    const scripts = on === 'Mac' ? [MAC_SCRIPT] : [linuxScript(false), linuxScript(true)]
+    const found = scripts.map((script) => inShell(`${FIRST_COMMAND}\n${greeting('m')}\n${script}`))
+    assert.deepEqual(sorted(found.flatMap((one) => one.uses)), [...uses].sort())
+    // The script itself, and what it is asked to run: only what src/start.ts lets this side ask for.
+    for (const { odd } of found) assert.deepEqual(odd, ['eval "$s"', 'eval "$s"', '"$@"', '"$@"'])
+    // The other script of a Mac is in quotes in the first, where that does not look.
+    if (on === 'Mac') assert.deepEqual(inJavaScript(MAC_HELPER_SCRIPT), { uses: sorted(helper!), odd: [] })
+  })
+}
+
+/** Three hours of the poller, with `paired` hosts and these to be read over SSH: every one of them
+ *  opened in a panel with its processes, offline half of the time. What it started of `ssh`. */
+async function aliasesTried(paired: Record<string, string>, ssh: Map<string, RemoteReader>): Promise<string[]> {
+  const { started } = await startedBy(async () => {
+    const time = new FakeTime(1_800_000_000_000)
+    let round = 0
+    const run = async (args: readonly string[]) => {
+      if (args[0] === 'environment') return okResult(envelope({ environments: Object.entries(paired).map(([id, name]) => ({ id, name })) }))
+      if (args[0] === 'diagnostics') return round % 2 === 0 ? okResult(diagnosticsFor({ collectedAt: time.now() })) : errorResult('unreachable', 'no answer')
+      return okResult(envelope(args[1] === 'list' ? { plugins: [] } : {}))
+    }
+    const poller = new FleetPoller({ ssh, run, now: time.now, localSample: () => localSample({ t: time.now() }), localName: () => 'this-desktop', pluginIds: ['fleetstats'] }, readSettings({}))
+    for (const ids = Object.keys(paired); round < 180; round += 1) {
+      const id = ids[round % ids.length]!
+      poller.heartbeat()
+      poller.setView({ id, intervalMs: 1_000 })
+      poller.wantProcesses(id)
+      poller.tick()
+      await poller.whenIdle()
+      time.t += 60_000
+    }
+    poller.stop()
+  })
+  return sorted(started.filter(({ file }) => file === 'ssh').map(({ args }) => args.at(-2)!))
+}
+
+describe('ssh is started only for a host the person has chosen', () => {
+  // Names that would do as an alias, and one that is the alias of another host.
+  const paired = { 'env-a': 'Build Box', 'env-b': 'build-box', 'env-c': 'chosen-box', 'env-d': 'laptop.example' }
+
+  test('not for one that is only paired, whatever it is called', async () => {
+    assert.deepEqual(await aliasesTried(paired, sshReaders({ 'env-a': 'chosen-box' })), ['chosen-box'])
+    // Chosen once, and not paired any more.
+    assert.deepEqual(await aliasesTried({ 'env-b': 'build-box' }, sshReaders({ 'env-a': 'chosen-box' })), [])
+  })
+
+  test('for none when nobody has chosen, which is how it is installed', async () => {
+    const none = loadSshReaders(null, path.join(root, 'test', 'no-such-ssh-hosts.json'))
+    assert.equal(none.size, 0)
+    assert.deepEqual(await aliasesTried(paired, none), [])
+    assert.ok(read('.gitignore').split('\n').includes('ssh-hosts.json'), 'what is published has no hosts of anybody')
+  })
+
+  test('and choosing one does not connect to it: only reading it does', async () => {
+    const { started } = await startedBy(async () => void sshReaders({ 'env-a': 'chosen-box' }))
+    assert.deepEqual(started, [])
+  })
+
+  test('its file is the one place they come from', () => {
+    const asks = (word: RegExp) => files().filter((file) => word.test(read(file)))
+    assert.deepEqual(asks(/(?<!function )\bsshReaders\(/), ['src/ssh.ts'])
+    assert.deepEqual(asks(/(?<!function )\bloadSshReaders\(/), ['src/worker.ts'])
+    // What it reads that comes with it, or is put beside it by hand. The rest is the system's.
+    assert.deepEqual(sorted(files().flatMap((file) => all(read(file), /new URL\('([^']+)', import\.meta\.url\)/g))), ['../orca-plugin.json', '../ssh-hosts.json'])
+  })
+})
 
 describe('a program that is not on the list', () => {
   test('is another file, another argument, one more or one less', () => {
@@ -224,22 +273,58 @@ function inJavaScript(script: string): { uses: string[]; odd: string[] } {
   }
 }
 
+/** What the shell does by itself, starting nothing. */
+const BUILT_IN = ['[', ':', 'break', 'cd', 'continue', 'echo', 'eval', 'exec', 'exit', 'export', 'false', 'kill', 'printf', 'read', 'return', 'set', 'trap', 'true', 'unset', 'wait']
+const RESERVED = ['if', 'then', 'else', 'elif', 'fi', 'while', 'until', 'do', 'done', 'esac', '{', '}', '!']
+
+/** The programs in a script for `sh`: what comes where a command does, or after the script's own
+ *  `run`, and is not the shell's or one of the script's functions; and what would run something
+ *  that is not written there. */
+function inShell(script: string): { uses: string[]; odd: string[] } {
+  const functions = all(script, /^([a-z]+)\(\) \{/gm)
+  // What is quoted is one word, except what a trap or another shell is given to run.
+  const text = script
+    .replace(/^\s*#.*$/gm, '')
+    .replace(/\btrap '([^']*)'[^;\n]*/g, '; $1 ;')
+    .replace(/ -c '([^']*)'/g, '; $1 ;')
+    .replace(/\$\(\(.*?\)\)/g, '0')
+    .replace(/'(?:[^']|'\\'')*'/g, "''")
+    .replace(/^[a-z]+\(\) \{/gm, '{')
+    .replace(/\bfor \w+(?: in [^;\n]*)?/g, '')
+    .replace(/\bcase [^\n]*? in\b/g, ';')
+    // The patterns of a \`case\`, which end like a subshell does.
+    .replace(/(^|;;?|\n)(\s*)[^\s()";]+(?:\|[^\s()";]+)*\)|(^|\n)\s*''\*?\)/g, '$1$2;')
+  const uses: string[] = []
+  const odd: string[] = []
+  for (const part of text.split(/\n|&&|\|\||\$\(|[;|()]|(?<![<>])&(?!-)/)) {
+    const words = part.trim().split(/\s+/).filter((word) => !/^\d?[<>]/.test(word) && word !== '/dev/null')
+    while (words.length > 0 && (RESERVED.includes(words[0]!) || /^\w+=/.test(words[0]!) || words[0] === 'exec' || words[0] === 'run')) words.shift()
+    const [command = ''] = words
+    // What is left of `"$(…)"` once it has been taken apart is a quote.
+    if (command === '' || command === '"' || functions.includes(command)) continue
+    if (command === 'eval' || /["$`]/.test(command)) odd.push(command === 'eval' ? words.join(' ') : command)
+    else if (!BUILT_IN.includes(command)) uses.push(command)
+  }
+  return { uses: sorted(uses), odd }
+}
+
 test('what a script uses is found', () => {
   assert.deepEqual(inPowerShell("$x = Get-Item 'a'; [System.Net.WebClient]::new(); New-Object System.IO.File; if ($a -eq 1) { }"), { uses: ['Get-Item', 'New-Object', 'System.IO.File', 'System.Net.WebClient'], odd: [] })
   assert.deepEqual(inPowerShell('start-process x; Invoke-CimMethod -ClassName Win32_Process -MethodName Create').uses, ['Create', 'Invoke-CimMethod', 'Win32_Process', 'start-process'])
   assert.deepEqual(inPowerShell('& $x; whoami.exe; iwr y').odd, ['&', '.exe', 'iwr'])
   assert.deepEqual(inJavaScript("ObjC.import('Cocoa'); $.NSTask.launch; Application('Finder')"), { uses: ['Cocoa', 'NSTask'], odd: ['Application'] })
+  assert.deepEqual(inShell(`x=1; ls -l | sort 2>/dev/null && { rm "$x"; }\nif [ "$x" ]; then curl y & fi\ncase $x in\n  a|b) nc z ;;\n  'c '*) $x ;;\nesac\ntrap 'reboot' EXIT\ny=$(whoami)`), { uses: ['curl', 'ls', 'nc', 'reboot', 'rm', 'sort', 'whoami'], odd: ['$x'] })
 })
 
 // --- what the code could do some other way ------------------------------------------------------
 
 /** What Node offers that is used, and nothing with a network or a program in it. */
-const MODULES = ['node:crypto', 'node:fs', 'node:fs/promises', 'node:os', 'node:path', 'node:perf_hooks', 'node:readline', 'node:string_decoder', 'node:url']
+const MODULES = ['node:crypto', 'node:events', 'node:fs', 'node:fs/promises', 'node:os', 'node:path', 'node:perf_hooks', 'node:readline', 'node:string_decoder', 'node:url']
 const NETWORK = ['fetch', 'WebSocket', 'WebSocketStream', 'EventSource', 'XMLHttpRequest', 'sendBeacon', 'WebTransport', 'RTCPeerConnection']
 /** Ways to reach a module or run code that the check of the imports would not see. */
 const DOORS = ['require', 'createRequire', 'getBuiltinModule', '_linkedBinding', 'dlopen', 'eval', 'Function', 'importScripts', 'Worker', 'SharedWorker']
 /** The names of the listed programs. Orca's own command goes by any of the last two. */
-const NAMES = [...PROGRAMS.flatMap(({ files }) => files.map((file) => nameOf(file))), 'orca', 'orca-ide']
+const NAMES = [...[...PROGRAMS.flatMap(({ files }) => files), ...OVER_SSH.flatMap(({ uses }) => uses)].map((file) => nameOf(file)), 'orca', 'orca-ide']
 
 function nameOf(file: string): string {
   return path.win32.basename(file).replace(/\.(exe|cmd|bat|com)$/i, '')
@@ -265,6 +350,8 @@ function problemsIn(name: string, text: string): string[] {
     if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && [...NETWORK, ...DOORS].includes(node.text)) note(node, `uses ${node.text}`)
     if (ts.isStringLiteralLike(node)) {
       if (/(^|\/)s?bin\/[^/\s]+$|^[^\s]+\.(exe|cmd|bat|com|ps1|sh)$/i.test(node.text) && !NAMES.includes(nameOf(node.text))) note(node, `names the program ${node.text}`)
+      // Orca's own, among them: what it knows is asked of its command.
+      if (/\.(db|sqlite\d?|ldb)$/i.test(node.text)) note(node, `names the database ${node.text}`)
       if (/\b(https?|wss?):\/\//.test(node.text) && !HARMLESS.test(node.text)) note(node, `has the address ${node.text}`)
     }
     ts.forEachChild(node, visit)
@@ -278,12 +365,13 @@ const HARMLESS = /^https?:\/\/(www\.w3\.org|svelte\.dev\/e)\//
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const read = (file: string): string => readFileSync(path.join(root, file), 'utf8')
+/** Every file of the worker. */
+const files = (): string[] => readdirSync(path.join(root, 'src'), { recursive: true, encoding: 'utf8' }).filter((file) => file.endsWith('.ts')).map((file) => `src/${file.replaceAll('\\', '/')}`)
 
 describe('nothing else starts a program or makes a network request', () => {
-  test('the worker, and the collector for a host over SSH', () => {
-    const files = readdirSync(path.join(root, 'src'), { recursive: true, encoding: 'utf8' }).filter((file) => file.endsWith('.ts')).map((file) => `src/${file.replaceAll('\\', '/')}`)
-    assert.ok(files.includes('src/worker.ts') && files.includes('src/locales/en.ts'))
-    assert.deepEqual([...files, 'tools/ssh-collector.ts'].flatMap((file) => problemsIn(file, read(file))), [])
+  test('the worker', () => {
+    assert.ok(files().includes('src/worker.ts') && files().includes('src/locales/en.ts'))
+    assert.deepEqual(files().flatMap((file) => problemsIn(file, read(file))), [])
   })
 
   test('the panel as it is built, its styles and its page included', () => {
@@ -308,10 +396,12 @@ describe('nothing else starts a program or makes a network request', () => {
       ["globalThis['WebSocket']", /uses WebSocket/],
       ["process.getBuiltinModule('net')", /uses getBuiltinModule/],
       ["new Function('return 1')", /uses Function/],
-      ["this.run('lscpu', [])", /runs lscpu/],
+      ["this.run('lsusb', [])", /runs lsusb/],
       ["const LSOF = '/usr/sbin/lsof'", /names the program \/usr\/sbin\/lsof/],
       ["path.win32.join(root, 'whoami.exe')", /names the program whoami\.exe/],
-      ["image.src = 'https://example.invalid/x.png'", /has the address/]
+      ["image.src = 'https://example.invalid/x.png'", /has the address/],
+      ["import { DatabaseSync } from 'node:sqlite'", /imports 'node:sqlite'/],
+      ["path.join(data, 'orca.db')", /names the database orca\.db/]
     ]
     for (const [code, says] of bad) assert.match(problemsIn('src/example.ts', code).join(), says, code)
     const good = ["import type { ChildProcess } from 'node:child_process'", "import { readFile } from 'node:fs/promises'", "/^fetch$/.exec(text)", '// fetch https://example.invalid', "this.run(PS_PATH, PS_ARGS)"]

@@ -10,7 +10,7 @@
 //
 // How it is kept true
 //   - src/start.ts is the only file that can start a program, and it refuses one that is not here
-//     or is asked something else.
+//     or is asked something else. A host over SSH is asked for one only after the same check.
 //   - test/programs.test.ts fails when the code starts a program that is not here, when one here
 //     is no longer used, when a script uses something its `uses` does not say, and when the code
 //     that is published could make a network request.
@@ -55,14 +55,34 @@ export const PROGRAMS: readonly Program[] = [
         '-T',
         '-o', 'BatchMode=yes',
         '-o', 'StrictHostKeyChecking=yes',
+        '-o', 'UpdateHostKeys=no',
+        '-o', 'ControlPath=none',
         '-o', 'ConnectTimeout=6',
+        '-o', 'ServerAliveInterval=15',
         '-o', 'ClearAllForwardings=yes',
         '-o', 'ForwardAgent=no',
+        '-o', 'ForwardX11=no',
+        '-o', 'RemoteCommand=none',
         '<host>',
-        'exec node "$HOME/.local/share/fleetstats/collector.mjs"'
+        `exec /usr/bin/env -i /bin/sh -c 'read -r s; eval "$s"'`
       ]
     ],
-    why: 'Only for the Linux hosts you have put in ssh-hosts.json. The last line is what runs on the host: the collector you copied there, with the Node of that host. The collector runs the programs of Linux and WSL below, and no other.'
+    // What each option is for:
+    //   BatchMode, StrictHostKeyChecking   it never asks anything, and connects only to a host
+    //                    whose key you already have.
+    //   UpdateHostKeys   a host may offer more keys of its own, which `ssh` can learn by itself. One
+    //                    that has been broken into could leave there a key of somebody else's, good
+    //                    for after it has been cleaned.
+    //   ControlPath      no connection of yours is used, which may have been opened without looking
+    //                    at the key, nor is this one left for others: ending it would end theirs.
+    //   ClearAllForwardings, ForwardAgent, ForwardX11   nothing of this computer is within reach of
+    //                    the host.
+    //   RemoteCommand    a command of your own configuration does not run instead of this one.
+    //   ServerAliveInterval, ConnectTimeout   one that does not answer is noticed.
+    // A host on the way to another (ProxyJump) is another `ssh`, which these do not reach. It is
+    // started with SSH_ASKPASS_REQUIRE=never, so that it opens no window to ask for a password, and
+    // away from the terminal Orca may have been started from, so that it does not ask there.
+    why: 'Only for the hosts you have put in ssh-hosts.json. The last line is what runs on the host: its own shell, with nothing of your environment there and with the script it is sent. OVER_SSH, below, says what is in that script.'
   },
 
   // --- Windows -------------------------------------------------------------------------------
@@ -95,10 +115,10 @@ export const PROGRAMS: readonly Program[] = [
     on: 'Windows',
     files: ['%SystemRoot%\\System32\\taskkill.exe'],
     asks: [['/PID', '<process id>', '/T', '/F']],
-    why: "Ends Orca's command when it takes too long to answer: the one FleetStats itself started and what that one started, never another process."
+    why: "Ends Orca's command when it takes too long to answer, and a connection of `ssh`: the one FleetStats itself started and what that one started, never another process."
   },
 
-  // --- Linux, and what the collector runs on a host over SSH ---------------------------------
+  // --- Linux ---------------------------------------------------------------------------------
   {
     on: 'Linux',
     files: ['/usr/bin/nvidia-smi'],
@@ -137,9 +157,10 @@ export const PROGRAMS: readonly Program[] = [
     files: ['/usr/sbin/sysctl'],
     asks: [
       ['-n', 'hw.memsize', 'vm.swapusage', 'kern.memorystatus_vm_pressure_level', 'kern.memorystatus_level'],
-      ['-n', 'hw.perflevel0.logicalcpu', 'hw.perflevel1.logicalcpu']
+      ['-n', 'hw.perflevel0.logicalcpu', 'hw.perflevel1.logicalcpu'],
+      ['-n', 'hw.logicalcpu', 'hw.memsize', 'kern.boottime', 'machdep.cpu.brand_string']
     ],
-    why: 'How much memory there is, its pressure and its swap; and how many cores are for performance and how many for efficiency.'
+    why: 'How much memory there is, its pressure and its swap; how many cores are for performance and how many for efficiency; and, of a host over SSH, its processor and when it started.'
   },
   {
     on: 'Mac',
@@ -195,5 +216,35 @@ export const PROGRAMS: readonly Program[] = [
       'IOServiceMatching', 'IOServiceGetMatchingService', 'IOServiceOpen', 'IOServiceClose', 'IOObjectRelease', 'IOConnectCallStructMethod'
     ],
     why: "The temperature of the processor and the GPU, from the Mac's own sensors. It only reads them."
+  }
+]
+
+/** What the script for a host over SSH can run there (src/ssh-scripts.ts). None of it is copied to
+ *  the host or changes anything on it. */
+type HostScript = {
+  on: 'Linux' | 'Mac'
+  /** The commands in the script, from the system's own folders. Those of the shell itself, such as
+   *  `read` and `printf`, start nothing and are not here. */
+  uses: readonly string[]
+  /** The frameworks and functions in the script that `osascript` is given (MAC_HELPER_SCRIPT). */
+  helper?: readonly string[]
+  why: string
+}
+
+export const OVER_SSH: readonly HostScript[] = [
+  {
+    on: 'Linux',
+    uses: ['/bin/sh', '/usr/bin/env', '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe', 'awk', 'df', 'grep', 'ls', 'lscpu', 'readlink', 'sleep', 'uname'],
+    why: "The same figures as on this computer when it runs Linux, from the same files: `grep` and `awk` read them, `ls` says whose a process is and the name of what it runs (`readlink` that name, with BusyBox), `df` how full a disk is, `lscpu` the name of an ARM processor, and `sleep` counts the time after which the script ends by itself. PowerShell only in WSL. It can also be asked for the programs of Linux and WSL above, and for no other."
+  },
+  {
+    on: 'Mac',
+    uses: ['/bin/sh', '/usr/bin/env', '/usr/bin/osascript', '/usr/bin/top', 'awk', 'df', 'sleep', 'uname'],
+    helper: [
+      'Foundation', 'IOKit', 'NSData', 'NSMakeRange', 'NSMutableData', 'NSProcessInfo', 'NSString', 'mach_host_self', 'mach_task_self',
+      'IOServiceMatching', 'IOServiceGetMatchingService', 'IOServiceOpen', 'IOServiceClose', 'IOObjectRelease', 'IOConnectCallStructMethod',
+      'host_processor_info', 'getloadavg', 'vm_deallocate', 'memcpy', 'read', 'write', 'exit'
+    ],
+    why: "It is asked for the programs of Mac above, and for no other. `osascript` is kept running, for the temperatures and for how busy each core is, which it asks the kernel; it reads the questions and writes the answers by itself. `top` is kept running too, for the memory of each process, and `awk` marks what it says."
   }
 ]

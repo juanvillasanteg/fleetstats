@@ -61,7 +61,7 @@ export function steadyClock(wall: () => number = Date.now, mono: () => number = 
 }
 
 /** The real clock, timers, sampler and CLI. Timers are unref'd so they never hold Node open. */
-export function realDeps(ssh = loadSshReaders()): MonitorDeps {
+export function realDeps(ssh = loadSshReaders(pluginVersion())): MonitorDeps {
   const unref = (handle: ReturnType<typeof setTimeout>): ReturnType<typeof setTimeout> => {
     handle.unref?.()
     return handle

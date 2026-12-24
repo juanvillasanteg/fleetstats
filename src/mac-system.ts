@@ -106,7 +106,7 @@ export function interfaceLabel(name: string): string {
 /** The interface of the default route, from `route -n get default`, or null. */
 export function parseDefaultRoute(text: unknown): string | null {
   if (typeof text !== 'string' || text.length > MAX_OUTPUT_BYTES) return null
-  const match = /^\s*interface:\s*(\S+)\s*$/m.exec(text)
+  const match = /^[ \t]*interface:[ \t]*(\S{1,16})[ \t]*$/m.exec(text)
   return match && isInterfaceName(match[1]) ? match[1] : null
 }
 
@@ -148,7 +148,7 @@ export function parseDiskStats(text: unknown): Map<string, { read: number; write
   const out = new Map<string, { read: number; write: number }>()
   let id: string | null = null
   for (const line of text.split('\n')) {
-    const object = /\+-o .*<class [A-Za-z0-9_]+, id (0x[0-9a-f]{1,16})\b/.exec(line)
+    const object = /^[ |]*\+-o [^<]*<class [A-Za-z0-9_]{1,128}, id (0x[0-9a-f]{1,16})\b/.exec(line)
     if (object) {
       id = object[1]!
       continue
@@ -368,9 +368,10 @@ export function parseMacTemps(text: unknown, keys: SmcKeys): TempReading | null 
  * SMC only two things, a key's type and size (command 9) and its value (command 5), for each key
  * in its first argument, a JSON list of at most 64. Prints `{ key: °C }`; a key the SMC does not
  * have, or of a type that is not a temperature's (`flt ` on Apple silicon, `sp78` on Intel), is
- * left out.
+ * left out. A function of the name it is given: `run` is what `osascript` starts, and the helper of
+ * a Mac read over SSH (src/ssh-scripts.ts) has one of its own.
  */
-export const MAC_TEMP_SCRIPT = `function run(argv) {
+export const macTempFunction = (name: string): string => `function ${name}(argv) {
 ObjC.import('Foundation'); ObjC.import('IOKit');
 ObjC.bindFunction('mach_task_self', ['unsigned int', []]);
 ObjC.bindFunction('IOServiceMatching', ['id', ['char *']]);
@@ -420,6 +421,8 @@ for (var y = 0; y < keys.length && y < 64; y++) {
 $.IOServiceClose(conn);
 return JSON.stringify(out);
 }`
+/** The script by itself, for `osascript`. */
+export const MAC_TEMP_SCRIPT = macTempFunction('run')
 
 const STATE_OF: Record<string, BatteryReading['state']> = {
   charging: 'charging',
@@ -446,10 +449,11 @@ export function parsePmset(text: unknown): BatteryReading | null {
   const line = text.split('\n').find((l) => /^\s*-InternalBattery-\d+/.test(l))
   const none: BatteryReading = { present: false, percent: null, state: null, source, minutesRemaining: null }
   if (!line || /present:\s*false/.test(line)) return none
-  const match = /\t\s*(\d{1,3})%;\s*([^;]*?)\s*;\s*(.*)$/.exec(line) ?? /\s(\d{1,3})%;\s*([^;]*?)\s*;\s*(.*)$/.exec(line)
+  const match = /\s(\d{1,3})%;([^;]*);(.*)$/s.exec(line)
   if (!match) return { ...none, present: true }
   const percent = Number(match[1])
-  let state = Object.hasOwn(STATE_OF, match[2]!.toLowerCase()) ? STATE_OF[match[2]!.toLowerCase()]! : null
+  const said = match[2]!.trim().toLowerCase()
+  let state = Object.hasOwn(STATE_OF, said) ? STATE_OF[said]! : null
   const rest = match[3]!
   if (/not charging/i.test(rest)) state = 'not-charging'
   const time = /\b(\d{1,3}):(\d{2}) remaining/.exec(rest)
@@ -586,9 +590,11 @@ export function parseMacMounts(text: unknown): { device: string; path: string; o
   if (typeof text !== 'string') return []
   const out: { device: string; path: string; options: string[] }[] = []
   for (const line of text.split('\n')) {
-    const m = /^(\S.*?) on (\/.*) \(([^()]*)\)$/.exec(line.trim())
-    if (!m) continue
-    out.push({ device: m[1]!, path: m[2]!, options: m[3]!.split(',').map((o) => o.trim()) })
+    const text = line.trim()
+    const on = text.indexOf(' on /')
+    const options = text.lastIndexOf(' (')
+    if (on < 1 || options < on + 5 || !/^[^()]*\)$/.test(text.slice(options + 2))) continue
+    out.push({ device: text.slice(0, on), path: text.slice(on + 4, options), options: text.slice(options + 2, -1).split(',').map((o) => o.trim()) })
     if (out.length >= 256) break
   }
   return out
@@ -763,7 +769,8 @@ export function due(triedAt: number, now: number, interval: number): boolean {
 export class MacSystemReader {
   private readonly exec: ExecFile
   private readonly mono: () => number
-  private readonly statfs: StatFs
+  /** At once for this Mac's own; a promise for a host's over SSH. */
+  private readonly statfs: StatFs | StatFsAsync
   private readonly platform: string
   /** False while optional work should wait (macOS memory pressure critical): the I/O Kit and SMC
    *  reads are skipped then, and what they last read is carried until it is too old. */
@@ -790,6 +797,7 @@ export class MacSystemReader {
   private spaceTriedAt = Number.NEGATIVE_INFINITY
   private volumes: Held<VolumeReading[]> | null = null
   private volumesTriedAt = Number.NEGATIVE_INFINITY
+  private readonly askTemps: (keys: string) => Promise<string | null>
   private readonly volumeName: () => Promise<string | null> | string | null
   private readonly statfsVolume: StatFsAsync
   private readonly volumesPending = new Set<string>()
@@ -803,11 +811,13 @@ export class MacSystemReader {
     options: {
       exec?: ExecFile
       mono?: () => number
-      statfs?: StatFs
+      statfs?: StatFs | StatFsAsync
       statfsAsync?: StatFsAsync
       platform?: string
       heavyAllowed?: () => boolean
       volumeName?: () => Promise<string | null> | string | null
+      /** Asks MAC_TEMP_SCRIPT's question some other way: `keys` is its argument. */
+      temps?: (keys: string) => Promise<string | null>
       /** The CPU's name, as `os.cpus()` gives it: which SMC keys are its temperatures. */
       cpuModel?: string
     } = {}
@@ -820,6 +830,7 @@ export class MacSystemReader {
     this.platform = options.platform ?? process.platform
     this.heavyAllowed = options.heavyAllowed ?? (() => true)
     this.volumeName = options.volumeName ?? (() => macMainVolumeName())
+    this.askTemps = options.temps ?? ((keys) => this.run(OSASCRIPT_PATH, ['-l', 'JavaScript', '-e', MAC_TEMP_SCRIPT, keys]))
     this.smcKeys = smcKeysFor(options.cpuModel ?? cpus()[0]?.model)
   }
 
@@ -852,7 +863,7 @@ export class MacSystemReader {
     const tempEvery = this.tempFailures >= TEMP_TRIES ? TEMP_RETRY_MS : SYSTEM_CADENCE.tempMs
     if (heavy && this.smcKeys && due(this.tempTriedAt, now, tempEvery)) jobs.push(this.readTemp(now, this.smcKeys))
     if (due(this.batteryTriedAt, now, SYSTEM_CADENCE.batteryMs)) jobs.push(this.readBattery(now))
-    if (due(this.spaceTriedAt, now, SYSTEM_CADENCE.spaceMs)) this.readSpace(now)
+    if (due(this.spaceTriedAt, now, SYSTEM_CADENCE.spaceMs)) jobs.push(this.readSpace(now))
     if (due(this.volumesTriedAt, now, SYSTEM_CADENCE.spaceMs)) jobs.push(this.readVolumes(now))
     await Promise.all(jobs)
   }
@@ -860,7 +871,7 @@ export class MacSystemReader {
   /** The SMC's CPU and GPU temperatures, from the keys this Mac's chip has. */
   private async readTemp(now: number, keys: SmcKeys): Promise<void> {
     this.tempTriedAt = now
-    const answer = await this.run(OSASCRIPT_PATH, ['-l', 'JavaScript', '-e', MAC_TEMP_SCRIPT, JSON.stringify(smcKeyList(keys))])
+    const answer = await this.askTemps(JSON.stringify(smcKeyList(keys)))
     const reading = parseMacTemps(answer, keys)
     // An answer the script did not give is no sign that the SMC has none: tried again, less often.
     this.tempFailures = reading || isSmcAnswer(answer) ? 0 : this.tempFailures + 1
@@ -981,10 +992,10 @@ export class MacSystemReader {
     if (battery) this.battery = { value: battery, at: this.mono() }
   }
 
-  private readSpace(now: number): void {
+  private async readSpace(now: number): Promise<void> {
     this.spaceTriedAt = now
     for (const path of SPACE_PATHS) {
-      const space = diskSpaceOf(this.statfs(path))
+      const space = diskSpaceOf(await this.statfs(path))
       if (space) {
         this.space = { value: space, at: now }
         return

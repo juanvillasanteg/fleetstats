@@ -2,7 +2,8 @@
 // killed: the platform, spawn and kill are stand-ins. Invented values only.
 import { EventEmitter } from 'node:events'
 import { assert, test } from 'orca/testing'
-import { createProcessRunner, killTree, type Spawner } from '../src/cli.ts'
+import { createProcessRunner } from '../src/cli.ts'
+import { killTree, type Spawner } from '../src/start.ts'
 
 test('killTree on Windows: taskkill /T /F from the system folder, and the launcher is left to it', () => {
   const killers: { file: string; args: readonly string[]; emitter: EventEmitter }[] = []
@@ -45,8 +46,11 @@ test('killTree on Windows: taskkill /T /F from the system folder, and the launch
 
 test('killTree on POSIX kills the whole process group', () => {
   const signals: [number, string][] = []
-  killTree({ pid: 4321, kill: () => true }, 'darwin', { kill: (pid, signal) => void signals.push([pid, signal]) })
-  assert.deepEqual(signals, [[-4321, 'SIGKILL']])
+  const kill = (pid: number, signal: NodeJS.Signals): void => void signals.push([pid, signal])
+  killTree({ pid: 4321, kill: () => true }, 'darwin', { kill })
+  // Or asks it to end, where what it is doing has to be left tidy.
+  killTree({ pid: 4321, kill: () => true }, 'linux', { kill, signal: 'SIGTERM' })
+  assert.deepEqual(signals, [[-4321, 'SIGKILL'], [-4321, 'SIGTERM']])
 })
 
 test('children lead their own process group on POSIX, and not on Windows', async () => {

@@ -329,8 +329,13 @@ export function buildProcessTable(current: ProcReading, previous: ProcReading | 
 
 export type LinuxProcessSamplerDeps = {
   readFile?: ReadFile
+  /** Every process, for a computer whose /proc is not read here, and how many there are if these
+   *  are not all. Null when they cannot be read. */
+  readProcesses?: () => Promise<{ found: FoundProcess[]; total: number } | null>
   /** For /proc/self/auxv, which is not text. */
   readBytes?: (path: string) => Promise<Uint8Array | null>
+  /** The page size, where it is not read from /proc/self/auxv. */
+  readPageBytes?: () => Promise<number | null>
   readDir?: ReadDir
   /** The uid that owns `path`, or null when it cannot be read (the process has gone). */
   statUid?: (path: string) => Promise<number | null>
@@ -341,6 +346,8 @@ export type LinuxProcessSamplerDeps = {
   wall?: () => number
   platform?: string
   cores?: () => number
+  /** READ_DEADLINE_MS, or more where the processes come over a network. */
+  deadlineMs?: number
 }
 
 const realStatUid = async (path: string): Promise<number | null> => {
@@ -370,7 +377,7 @@ const realTimers: Timers = {
 }
 
 /** What one process's step of a reading gives: `exe` is its executable's file name alone. */
-type FoundProcess = { stat: ProcStat; uid: number | null; exe: string | null }
+export type FoundProcess = { stat: ProcStat; uid: number | null; exe: string | null }
 
 /**
  * This Linux computer's processes, read from /proc when asked and at most every LIST_CACHE_MS.
@@ -380,7 +387,8 @@ type FoundProcess = { stat: ProcStat; uid: number | null; exe: string | null }
  */
 export class LinuxProcessSampler {
   private readonly readFile: ReadFile
-  private readonly readBytes: (path: string) => Promise<Uint8Array | null>
+  private readonly readProcesses: () => Promise<{ found: FoundProcess[]; total?: number } | null>
+  private readonly readPageBytes: () => Promise<number | null>
   private readonly readDir: ReadDir
   private readonly statUid: (path: string) => Promise<number | null>
   private readonly readLink: (path: string) => Promise<string | null>
@@ -389,6 +397,7 @@ export class LinuxProcessSampler {
   private readonly wall: () => number
   private readonly platform: string
   private readonly cores: () => number
+  private readonly deadlineMs: number
   private current: ProcReading | null = null
   /** /proc/uptime was seen to be on another clock than process start times (LXCFS): for good. */
   private otherClock = false
@@ -400,7 +409,9 @@ export class LinuxProcessSampler {
 
   constructor(deps: LinuxProcessSamplerDeps = {}) {
     this.readFile = deps.readFile ?? ((path) => readTextBounded(path))
-    this.readBytes = deps.readBytes ?? ((path) => readBytesBounded(path, AUXV_MAX_BYTES))
+    this.readProcesses = deps.readProcesses ?? (async () => ({ found: await this.processesInProc() }))
+    const readBytes = deps.readBytes ?? ((path) => readBytesBounded(path, AUXV_MAX_BYTES))
+    this.readPageBytes = deps.readPageBytes ?? (async () => parseAuxvPageSize(await readBytes(AUXV_PATH)))
     this.readDir = deps.readDir ?? listDir
     this.statUid = deps.statUid ?? realStatUid
     this.readLink = deps.readLink ?? realReadLink
@@ -409,6 +420,7 @@ export class LinuxProcessSampler {
     this.wall = deps.wall ?? Date.now
     this.platform = deps.platform ?? process.platform
     this.cores = deps.cores ?? (() => 0)
+    this.deadlineMs = deps.deadlineMs ?? READ_DEADLINE_MS
   }
 
   get supported(): boolean {
@@ -452,12 +464,12 @@ export class LinuxProcessSampler {
     return this.withDeadline(this.reading)
   }
 
-  /** The reading's answer, or null once READ_DEADLINE_MS has passed. A reading that overruns is
+  /** The reading's answer, or null once `deadlineMs` has passed. A reading that overruns is
    *  left to finish (later callers join it, each for no longer than the deadline) rather than
    *  have a second one start beside it. */
   private withDeadline(reading: Promise<ProcessTable | null>): Promise<ProcessTable | null> {
     return new Promise((resolve) => {
-      const timer = this.timers.setTimeout(() => resolve(null), READ_DEADLINE_MS)
+      const timer = this.timers.setTimeout(() => resolve(null), this.deadlineMs)
       void reading.then((table) => {
         this.timers.clearTimeout(timer)
         resolve(table)
@@ -468,14 +480,9 @@ export class LinuxProcessSampler {
   private async readTable(): Promise<ProcessTable | null> {
     // Before the listing: whatever starts from here on is new to the next reading.
     const sinceBootTicks = parseUptimeTicks(await this.file(PROC_UPTIME_PATH))
-    const pids = pidsOf(await this.dir(PROC_PATH)).slice(0, MAX_PIDS_READ)
-    if (pids.length === 0) return null
     const [pageBytes, bootSeconds] = await Promise.all([this.pageBytesNow(), this.bootSecondsNow()])
-    const found: FoundProcess[] = []
-    for (let i = 0; i < pids.length && found.length < MAX_PROCESSES; i += READ_BATCH) {
-      const batch = await Promise.all(pids.slice(i, i + READ_BATCH).map((pid) => this.readProcess(pid)))
-      for (const one of batch) if (one && found.length < MAX_PROCESSES) found.push(one)
-    }
+    const read = await this.readProcesses()
+    const found = read?.found.slice(0, MAX_PROCESSES) ?? []
     if (found.length === 0) return null
     const at = this.mono()
     const wallAt = this.wall()
@@ -509,9 +516,20 @@ export class LinuxProcessSampler {
     // Found out only now: the last reading's uptime was on that clock too, and is not used either.
     const previous = this.current && this.otherClock ? { ...this.current, sinceBootTicks: null } : this.current
     const table = buildProcessTable(reading, previous, safeCores(this.cores))
+    table.total = read?.total ?? table.total
     this.current = reading
     this.table = { table, at }
     return table
+  }
+
+  private async processesInProc(): Promise<FoundProcess[]> {
+    const pids = pidsOf(await this.dir(PROC_PATH)).slice(0, MAX_PIDS_READ)
+    const found: FoundProcess[] = []
+    for (let i = 0; i < pids.length && found.length < MAX_PROCESSES; i += READ_BATCH) {
+      const batch = await Promise.all(pids.slice(i, i + READ_BATCH).map((pid) => this.readProcess(pid)))
+      for (const one of batch) if (one) found.push(one)
+    }
+    return found
   }
 
   /** One process, or null: a kernel thread, or one that ended between the listing of /proc and
@@ -567,7 +585,7 @@ export class LinuxProcessSampler {
   private async pageBytesNow(): Promise<number> {
     if (this.pageBytes === null) {
       try {
-        this.pageBytes = parseAuxvPageSize(await this.readBytes(AUXV_PATH))
+        this.pageBytes = await this.readPageBytes()
       } catch {
         this.pageBytes = null
       }

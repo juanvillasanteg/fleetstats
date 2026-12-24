@@ -756,6 +756,30 @@ describe('LinuxSystemReader', () => {
     assert.equal(sensors.reader.snapshot()?.temp?.cpuC, 51)
   })
 
+  test('WSL: when the host zone turns too cold to be the CPU\'s, the figure before it goes at once', async () => {
+    const pc = fakeLinux()
+    pc.files.set(PROC_OSRELEASE_PATH, '6.6.87.2-microsoft-standard-WSL2\n')
+    let round = 0
+    const after = async (host: string | null) => {
+      pc.state.host = host
+      pc.state.t = round++ * SYSTEM_CADENCE.tempMs
+      await pc.reader.refresh()
+      await flush()
+      return pc.reader.snapshot()?.temp
+    }
+    assert.equal((await after('zone 348'))?.cpuC, 75)
+    assert.equal(await after('zone 290'), undefined, 'not carried')
+    assert.equal((await after('zone 348'))?.cpuC, 75)
+    assert.equal((await after(null))?.cpuC, 75, 'no answer says nothing: carried, with its age')
+    assert.equal(await after('zone 0'), undefined, 'the host has no zone any more')
+    // What the sensors say of the GPU does not go with it.
+    pc.files.set('/sys/class/hwmon/hwmon0/name', 'amdgpu\n')
+    pc.files.set('/sys/class/hwmon/hwmon0/temp1_input', '44000\n')
+    pc.files.set('/sys/class/hwmon/hwmon0/temp1_label', 'edge\n')
+    assert.deepEqual([(await after('zone 348'))?.cpuC, pc.reader.snapshot()?.temp?.gpuC], [75, 44])
+    assert.deepEqual([(await after('zone 290'))?.cpuC, pc.reader.snapshot()?.temp?.gpuC], [null, 44])
+  })
+
   test('WSL: a board that gives its CPU sensor is read from it, as a sensor and not a zone', async () => {
     const pc = fakeLinux()
     pc.files.set(PROC_OSRELEASE_PATH, '6.6.87.2-microsoft-standard-WSL2\n')
@@ -1281,7 +1305,7 @@ describe('a Linux that does not behave', () => {
     assert.equal(reader.snapshot()?.battery, null)
   })
 
-  test('disk space is the real disk where / is a small image that is always full', () => {
+  test('disk space is the real disk where / is a small image that is always full', async () => {
     const GIB = 2 ** 30
     const at = (volumes: Record<string, { bsize: number; blocks: number; bavail: number } | null>) => {
       const asked: string[] = []
@@ -1301,17 +1325,17 @@ describe('a Linux that does not behave', () => {
     const disk = { bsize: 4096, blocks: 100 * (GIB / 4096), bavail: 60 * (GIB / 4096) }
     // An ordinary machine: `/` is the disk, and nothing else is asked.
     const usual = at({ '/': disk })
-    void usual.reader.refresh()
+    await usual.reader.refresh()
     assert.deepEqual(usual.asked, ['/'])
     assert.deepEqual([usual.reader.snapshot()?.disk?.totalBytes, usual.reader.snapshot()?.disk?.usedBytes], [100 * GIB, 40 * GIB])
     // Fedora Atomic: the real disk is at /sysroot.
     const atomic = at({ '/': image, '/sysroot': disk, '/var': disk })
-    void atomic.reader.refresh()
+    await atomic.reader.refresh()
     assert.deepEqual(atomic.asked, ['/', '/sysroot'])
     assert.equal(atomic.reader.snapshot()?.disk?.totalBytes, 100 * GIB)
     // Nothing of a real size anywhere (a tiny container): `/` as it is, rather than nothing.
     const tiny = at({ '/': image })
-    void tiny.reader.refresh()
+    await tiny.reader.refresh()
     assert.deepEqual(tiny.asked, [...LINUX_SPACE_PATHS])
     assert.equal(tiny.reader.snapshot()?.disk?.totalBytes, 4096 * 2_000)
   })
