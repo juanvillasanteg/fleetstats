@@ -100,6 +100,15 @@ describe('the cards of a page', () => {
   })
 })
 
+test('a GPU that is asleep is at 0, and says why there is nothing else', () => {
+  const { host } = named('odd', 'laptop')
+  const said = cardOf(host, 'gpu')!
+  assert.deepEqual([said.figure?.value, said.note], ['0', ''])
+  assert.match(said.say, /^(?!The GPU).+ The GPU is asleep\.$/)
+  assert.equal(panelOf('gpu', host).say, said.say)
+  assert.equal(/asleep/.test(cardOf(named('odd', 'started').host, 'gpu')!.say), false)
+})
+
 describe('the processor', () => {
   test('what happened, who and how many cores are at work', () => {
     assert.match(cardOf(named('three', 'linux-amd').host, 'cpu')!.say, /^Went from 6% to 4\d% at \d\d:\d\d, mostly python3\.12\.$/)

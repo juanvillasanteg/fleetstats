@@ -25,17 +25,27 @@
 //          Win32_Volume, DriveType 3; System.IO.DriveInfo's fixed drives where CIM cannot answer),
 //          at most 32: where it is mounted, its label, its size and the space free on it; never a
 //          network or removable drive, so a mapped share that has gone away cannot hold it up
-//   gpu    the busiest GPU's utilisation between this request and the one before, from the
-//          "GPU Engine" counters (Windows 10 1709 and later); null on the first request. A GPU
-//          has several engines (3D, copy, video decode, ...), each with one counter per process
-//          using it: an engine's figure is the sum over its processes, and the GPU's is its
-//          busiest engine, which is the one figure Task Manager shows for a GPU. A computer
-//          whose only display adapters are software ones (a virtual machine or a server
-//          without a GPU: Microsoft's basic display adapter, Hyper-V's video) gets no figure,
-//          though those too have engine counters. They are told by their device id (ROOT,
+//   gpu    a row for each GPU: its name; its memory, from what Windows writes in the registry
+//          about it and from the "GPU Adapter Memory" counters; and its utilisation between this
+//          request and the one before, from the "GPU Engine" counters (Windows 10 1709 and
+//          later), so there is none in the first answer. A GPU has several engines (3D, copy,
+//          video decode, ...), each with one counter per process using it: an engine's figure is
+//          the sum over its processes, and the GPU's is its busiest engine, which is the one
+//          figure Task Manager shows for a GPU. None of this wakes one that sleeps: no process
+//          uses it, so it is at 0. Where Windows does not say which GPU is which, one row with
+//          only the utilisation, if the computer has just one: that of the busiest of several
+//          could be taken for another's.
+//          Of an NVIDIA one it says too where it is on the PCI bus, as nvidia-smi does of each of
+//          its own, when WMI has it.
+//          A computer whose only display adapters are software ones (a virtual machine or a
+//          server without a GPU: Microsoft's basic display adapter, Hyper-V's video) gets no
+//          figure, though those too have engine counters. They are told by their device id (ROOT,
 //          VMBUS or SWD) or by running on Windows' own basic display driver (display.inf: a
 //          card with no driver of its maker's, as on most cloud machines), since Windows
-//          translates their names; that is asked of WMI once, with a time limit
+//          translates their names.
+//          WMI is asked both things with the first request, with a time limit, and not again
+//   find   asks WMI those two things again, for when it did not have them: while a driver is
+//          changed there may be no GPU. It says nothing
 //   bat    the power line, the battery's charge and flags, and the seconds it has left
 //          (System.Windows.Forms.SystemInformation.PowerStatus)
 //   temp   the hottest ACPI thermal zone, in kelvin, from the "Thermal Zone Information"
@@ -73,8 +83,11 @@ import { StringDecoder } from 'node:string_decoder'
 import type { Timers } from './processes.ts'
 import { spawn } from './start.ts'
 
+/** NVIDIA's number on the PCI bus. */
+export const NVIDIA_VENDOR = 0x10de
+
 /** What the script answers to; anything else is answered `null`. */
-export const HOST_COMMANDS = ['mem', 'net', 'disk', 'vol', 'gpu', 'bat', 'proc', 'temp', 'pow'] as const
+export const HOST_COMMANDS = ['mem', 'net', 'disk', 'vol', 'gpu', 'bat', 'proc', 'temp', 'pow', 'find'] as const
 
 /**
  * The script, as powershell.exe is given it after `-Command`. Three things it must never hold:
@@ -100,7 +113,8 @@ $q = [string][char]34
 $bad = [regex]'[\x00-\x1f]'
 $global:fmDisk = $null
 $global:fmGpu = $null
-$global:fmHasGpu = $null
+$global:fmGpus = $null
+$global:fmPlaces = @{}
 $global:fmReset = [DateTime]::MinValue
 $global:fmForms = $false
 
@@ -179,13 +193,27 @@ function FmByCard($counter) {
   $sums
 }
 
-function FmCard {
+function FmFind {
+  try {
+    $real = @(Get-CimInstance -ClassName Win32_VideoController -Property PNPDeviceID, InfFilename, Name -OperationTimeoutSec 5 | Where-Object { $_.PNPDeviceID -and $_.PNPDeviceID -notmatch '^(ROOT|VMBUS|SWD)\\' -and $_.InfFilename -ne 'display.inf' -and $_.Name -notlike 'Microsoft Basic*' })
+    if ($real.Count -gt 0 -or $null -eq $global:fmGpus) { $global:fmGpus = $real.Count }
+    $keys = [string[]]@('{60B193CB-5276-4D0F-96FC-F173ABAD3EC6} 2', 'DEVPKEY_Device_BusNumber', 'DEVPKEY_Device_Address')
+    foreach ($g in $real) {
+      if ($g.PNPDeviceID -notmatch 'VEN_${NVIDIA_VENDOR.toString(16)}') { continue }
+      $e = New-CimInstance -ClassName Win32_PnPEntity -Key DeviceID -Property @{ DeviceID = $g.PNPDeviceID } -ClientOnly
+      $v = @{}
+      foreach ($p in (Invoke-CimMethod -InputObject $e -MethodName GetDeviceProperties -Arguments @{ devicePropertyKeys = $keys } -OperationTimeoutSec 5).deviceProperties) { $v[$p.KeyName] = $p.Data }
+      if ($null -ne $v[$keys[1]] -and $null -ne $v[$keys[2]]) { $global:fmPlaces[[string]$v[$keys[0]]] = 32 * [long]$v[$keys[1]] + ($v[$keys[2]] -shr 16) }
+    }
+  } catch { if ($null -eq $global:fmGpus) { $global:fmGpus = -1 } }
+}
+
+function FmCards {
   $data = (New-Object System.Diagnostics.PerformanceCounterCategory('GPU Adapter Memory')).ReadCategory()
   $own = FmByCard $data['dedicated usage']
   $lent = FmByCard $data['shared usage']
-  $card = $null
   $root = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\Microsoft\DirectX')
-  if ($null -eq $root) { return $null }
+  if ($null -eq $root) { return }
   try {
     foreach ($k in $root.GetSubKeyNames()) {
       $a = $root.OpenSubKey($k)
@@ -193,57 +221,55 @@ function FmCard {
       try {
         $luid = $a.GetValue('AdapterLuid')
         $size = $a.GetValue('DedicatedVideoMemory')
-        if ($null -eq $luid -or $null -eq $size -or $a.GetValue('VendorId') -eq 5140) { continue }
+        $maker = $a.GetValue('VendorId')
+        if ($null -eq $luid -or $null -eq $size -or $maker -eq 5140) { continue }
         $at = '0x{0:x8}_0x{1:x8}' -f ($luid -shr 32), ($luid -band 4294967295)
         if (-not $own.ContainsKey($at)) { continue }
-        if ($null -ne $card -and $card.d[1] -ge $size) { continue }
-        $card = @{ n = $a.GetValue('Description'); d = @($own[$at], $size); s = @([long]$lent[$at], $a.GetValue('SharedSystemMemory')) }
+        $r = @{ i = $at; v = $maker; n = $a.GetValue('Description'); d = @($own[$at], $size); s = @([long]$lent[$at], $a.GetValue('SharedSystemMemory')) }
+        if ($maker -eq ${NVIDIA_VENDOR}) { $r.b = $global:fmPlaces[[string]$luid] }
+        $r
       } finally { $a.Close() }
     }
   } finally { $root.Close() }
-  $card
 }
 
 function FmGpu {
-  if ($null -eq $global:fmHasGpu) {
-    $global:fmHasGpu = $true
-    try {
-      $real = @(Get-CimInstance -ClassName Win32_VideoController -Property PNPDeviceID, InfFilename, Name -OperationTimeoutSec 5 | Where-Object { $_.PNPDeviceID -and $_.PNPDeviceID -notmatch '^(ROOT|VMBUS|SWD)\\' -and $_.InfFilename -ne 'display.inf' -and $_.Name -notlike 'Microsoft Basic*' })
-      $global:fmHasGpu = ($real.Count -gt 0)
-    } catch { }
-  }
-  if (-not $global:fmHasGpu) { return $null }
+  if ($null -eq $global:fmGpus) { FmFind }
+  if ($global:fmGpus -eq 0) { return $null }
   if (-not [System.Diagnostics.PerformanceCounterCategory]::Exists('GPU Engine')) { return $null }
   $now = (New-Object System.Diagnostics.PerformanceCounterCategory('GPU Engine')).ReadCategory()['utilization percentage']
-  if ($null -eq $now) { return $null }
+  if ($null -eq $now -or $now.Count -eq 0) { return $null }
   $old = $global:fmGpu
   $keep = @{}
   $sums = @{}
-  $seen = 0
   foreach ($e in $now.GetEnumerator()) {
     $d = $e.Value
     $n = $d.InstanceName
     $s = $d.Sample
     $keep[$n] = $s
     if ($null -eq $old -or -not $old.ContainsKey($n)) { continue }
-    if ($n -match 'luid_(0x[0-9a-f]+_0x[0-9a-f]+)_phys_(\d+)_eng_(\d+)_engtype_') {
-      $k = $Matches[1] + ' ' + $Matches[2] + ' ' + $Matches[3]
+    if ($n -match 'luid_(0x[0-9a-f]+_0x[0-9a-f]+_phys_\d+_eng_\d+)_engtype_') {
+      $k = $Matches[1]
       $v = 0
       try { $v = [System.Diagnostics.CounterSampleCalculator]::ComputeCounterValue($old[$n], $s) } catch { $v = 0 }
       $sums[$k] = [double]$sums[$k] + $v
-      $seen = $seen + 1
     }
   }
   $global:fmGpu = $keep
-  if ($null -eq $old -or $seen -eq 0) { return $null }
-  $best = [double]0
+  $use = @{}
   foreach ($e in $sums.GetEnumerator()) {
-    if ($e.Value -gt $best) { $best = $e.Value }
+    $at = $e.Key.Substring(0, $e.Key.IndexOf('_phys_'))
+    $use[$at] = [Math]::Min(100, [Math]::Max([double]$use[$at], $e.Value))
   }
-  if ($best -gt 100) { $best = [double]100 }
-  $r = @{ p = $best }
-  try { $r.c = FmCard } catch { }
-  FmJson $r
+  $rows = @()
+  try { $rows = @(FmCards) } catch { }
+  if ($rows.Count -eq 0 -and $global:fmGpus -eq 1) {
+    foreach ($v in $use.GetEnumerator()) { if ($rows.Count -eq 0 -or $v.Value -gt $rows[0].p) { $rows = @(@{ p = $v.Value }) } }
+  } elseif ($null -ne $old) {
+    foreach ($r in $rows) { $r.p = [double]$use[$r.i] }
+  }
+  if ($rows.Count -eq 0) { return $null }
+  FmJson $rows
 }
 
 function FmMem {
@@ -344,6 +370,7 @@ while ($true) {
       'proc' { $r = FmProc }
       'temp' { $r = FmTemp }
       'pow' { $r = FmPow }
+      'find' { $r = FmFind }
     }
   } catch {
     $r = $null
@@ -412,7 +439,7 @@ export type HostChild = {
 }
 export type SpawnHost = (file: string, args: readonly string[], env: NodeJS.ProcessEnv) => HostChild
 
-const realSpawnHost: SpawnHost = (file, args, env) =>
+export const realSpawnHost: SpawnHost = (file, args, env) =>
   spawn(file, [...args], { stdio: ['pipe', 'pipe', 'ignore'], env, shell: false, windowsHide: true }) as unknown as HostChild
 
 const realTimers: Timers = {

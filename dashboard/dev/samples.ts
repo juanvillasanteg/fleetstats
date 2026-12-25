@@ -45,7 +45,7 @@ export type Kind = {
   memory: [total: number, used: Course]
   memoryKind?: 'used' | 'pressure'
   cpu: Course
-  gpu?: { load: Course; name?: string; vram?: [used: number, total: number, shared?: true] }
+  gpu?: { load: Course; name?: string; vram?: [used: number, total: number, shared?: true]; asleep?: true }
   net?: [down: Course, up: Course]
   /** GB used and in all. */
   disk?: [used: number, total: number]
@@ -152,7 +152,7 @@ export function host(kind: Kind, now: number, every = 5_000): MachineView {
     battery: kind.battery
       ? { present: true, percent: kind.battery[0], state: kind.battery[1], source: kind.battery[1] === 'discharging' ? 'battery' : 'ac', minutesRemaining: kind.battery[2] }
       : { present: false, percent: null, state: null, source: 'ac', minutesRemaining: null },
-    temp: kind.temp ? { cpuC: kind.temp[0], gpuC: kind.temp[1] } : null,
+    temp: kind.temp ? { cpuC: kind.temp[0], gpuC: kind.temp[1], ...(kind.gpu?.asleep ? { gpuOff: true } : {}) } : null,
     power: kind.watts ? { cpuW: last(history.cw), gpuW: last(history.gw) } : null,
     ...(kind.swap ? { swap: { used: kind.swap[0] * GIB, total: kind.swap[1] * GIB } } : {}),
     ...(kind.platform === 'win32' ? { winMemory: { available: (1 - percent / 100) * total, committed: total * 0.9, commitLimit: total * 1.4, cached: total * 0.18, pagedPool: 0.9 * GIB, nonPagedPool: 0.7 * GIB } satisfies WinMemory } : {})
@@ -209,7 +209,7 @@ export const KINDS = {
   small: { id: 'small', name: 'pi-garage', platform: 'linux', cpuModel: 'Cortex-A76', cores: 4, memory: [1.9, flat(38, 1)], cpu: flat(5, 3, 9), net: quiet, disk: [14, 62], temp: [51, null] },
   /** Many of everything. */
   many: { id: 'many', name: 'epyc-node-1', platform: 'linux', cpuModel: 'AMD EPYC 9554 64-Core Processor', cores: 128, memory: [1_007, flat(57, 0.3)], cpu: { at: [[0, 41], [30, 58]], noise: 7 }, gpu: { load: flat(88, 6), name: 'NVIDIA H200', vram: [118, 141] }, net: busyNet, disk: [388, 960], disks: [['/data', 24_300, 30_720], ['/scratch', 7_100, 7_680], ['/home', 610, 3_840], ['/mnt/a-backup-with-a-long-name', 11_000, 16_000]], temp: [69, 63], watts: [288, 611], swap: [0, 8] },
-  laptop: { id: 'laptop', name: 'field-laptop', platform: 'linux', cpuModel: 'AMD Ryzen 7 PRO 7840U w/ Radeon 780M Graphics', cores: 16, memory: [30.6, { at: [[0, 41], [22, 43], [30, 71]], noise: 0.3 }], cpu: flat(14, 6, 16), net: quiet, disk: [210, 512], temp: [54, null], battery: [96, 'charged', null] },
+  laptop: { id: 'laptop', name: 'field-laptop', platform: 'linux', cpuModel: 'AMD Ryzen 7 PRO 7840U w/ Radeon 780M Graphics', cores: 16, memory: [30.6, { at: [[0, 41], [22, 43], [30, 71]], noise: 0.3 }], cpu: flat(14, 6, 16), gpu: { load: { at: [[0, 38], [11, 52], [11.5, 0], [30, 0]], noise: 0 }, name: 'NVIDIA GeForce RTX 4060 Laptop GPU', asleep: true }, net: quiet, disk: [210, 512], temp: [54, null], battery: [96, 'charged', null] },
   blocked: { id: 'blocked', name: 'kiosk-3', platform: 'win32', cpuModel: 'Intel(R) Celeron(R) J4125 CPU @ 2.00GHz', cores: 4, memory: [7.8, flat(63, 0.5)], cpu: flat(22, 9), net: quiet, disk: [71, 119], processes: 'no-reader' },
   top: { id: 'top', name: 'mac-studio', platform: 'darwin', cpuModel: 'Apple M2 Ultra', cores: 24, split: [16, 8], memory: [128, flat(58, 0.4)], memoryKind: 'used', cpu: flat(34, 9), gpu: { load: flat(61, 12) }, net: busyNet, disk: [1_420, 2_000], disks: [['Media', 3_100, 4_000]], temp: [71, null], processes: 'top' },
   basic: { id: 'basic', name: 'ci-runner-07', platform: 'linux', cores: 8, tier: 'basic', memory: [15.6, flat(47, 1)], cpu: flat(26, 12) },

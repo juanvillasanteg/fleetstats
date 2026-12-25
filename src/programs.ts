@@ -116,7 +116,7 @@ export const PROGRAMS: readonly Program[] = [
     files: ['%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'],
     asks: [['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', '<the script in src/win-host.ts>']],
     uses: [
-      'New-Object', 'Where-Object', 'ConvertTo-Json', 'Add-Type', 'Get-CimInstance', 'Win32_Volume', 'Win32_VideoController',
+      'New-Object', 'Where-Object', 'ConvertTo-Json', 'Add-Type', 'Get-CimInstance', 'New-CimInstance', 'Invoke-CimMethod', 'Win32_Volume', 'Win32_VideoController', 'Win32_PnPEntity', 'GetDeviceProperties',
       'System.Diagnostics.PerformanceCounter', 'System.Diagnostics.PerformanceCounterCategory', 'System.Diagnostics.CounterSampleCalculator',
       'System.Net.NetworkInformation.NetworkInterface', 'System.Net.IPAddress', 'System.IO.DriveInfo', 'System.IO.DriveType',
       'Microsoft.Win32.Registry', 'System.Windows.Forms.SystemInformation',
@@ -127,7 +127,7 @@ export const PROGRAMS: readonly Program[] = [
   {
     on: 'Windows',
     files: ['%SystemRoot%\\System32\\nvidia-smi.exe', '%ProgramFiles%\\NVIDIA Corporation\\NVSMI\\nvidia-smi.exe'],
-    asks: [['--query-gpu=utilization.gpu,temperature.gpu,power.draw,memory.used,memory.total,name', '--format=csv,noheader,nounits']],
+    asks: [['--query-gpu=utilization.gpu,temperature.gpu,power.draw,memory.used,memory.total,name,pci.bus_id', '--format=csv,noheader,nounits']],
     why: "An NVIDIA GPU's temperature and power. Not on a laptop, where asking would wake the GPU."
   },
   {
@@ -147,7 +147,7 @@ export const PROGRAMS: readonly Program[] = [
   {
     on: 'Linux',
     files: ['/usr/bin/nvidia-smi'],
-    asks: [['--query-gpu=utilization.gpu,temperature.gpu,power.draw,memory.used,memory.total,name', '--format=csv,noheader,nounits']],
+    asks: [['--query-gpu=utilization.gpu,temperature.gpu,power.draw,memory.used,memory.total,name,pci.bus_id', '--format=csv,noheader,nounits']],
     why: "An NVIDIA GPU's load, temperature, power, memory and name. Only where NVIDIA's driver is loaded and the GPU is awake."
   },
   {
@@ -159,8 +159,8 @@ export const PROGRAMS: readonly Program[] = [
   {
     on: 'WSL',
     files: ['/usr/lib/wsl/lib/nvidia-smi'],
-    asks: [['--query-gpu=utilization.gpu,temperature.gpu,power.draw,memory.used,memory.total,name', '--format=csv,noheader,nounits']],
-    why: "The same as on Linux, from where WSL has it."
+    asks: [['--query-gpu=utilization.gpu,temperature.gpu,power.draw,memory.used,memory.total,name,pci.bus_id', '--format=csv,noheader,nounits']],
+    why: "The same as on Linux, from where WSL has it. Not on battery, because WSL does not say whether the GPU is awake."
   },
   {
     on: 'WSL',
