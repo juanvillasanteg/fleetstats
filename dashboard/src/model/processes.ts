@@ -1,9 +1,9 @@
 // A host's processes: the worker's answer as rows, what is said when there is none, and the lists
 // the panel makes of them.
 import type { ProcessList as Answer, ProcessUnavailable, MachineView } from '../../../src/model.ts'
-import { lasting } from '../text/figures.ts'
+import { impact, lasting, memorySize, percentFine } from '../text/figures.ts'
 import { compare, say, type Key } from '../text/index.ts'
-import { sentences } from './view.ts'
+import { sentences, some } from './view.ts'
 
 export type Process = {
   pid: number
@@ -94,21 +94,27 @@ export function processesOf(machine: MachineView, answer: ProcessAnswer | null, 
 }
 
 export type Weight = 'cpu' | 'memory' | 'energy'
-/** The processes of one name, added up. */
-export type Group = { name: string; count: number } & Record<Weight, number>
+const WRITTEN: Record<Weight, (value: number) => string> = { cpu: percentFine, memory: memorySize, energy: impact }
+/** What a process, or those of one name, weigh, or a dash where it is not known. */
+export const weightOf = (of: Record<Weight, number | null>, by: Weight): string => some(of[by], WRITTEN[by]) ?? '–'
 
-/** The heaviest `count` names. Null values count as nothing: they are of processes just started. */
+/** The processes of one name, added up. Null is what is known of none of them. */
+export type Group = { name: string; count: number } & Record<Weight, number | null>
+
+const plus = (sum: number | null, value: number | null): number | null => (value === null ? sum : (sum ?? 0) + value)
+
+/** The heaviest `count` names, with those of which it is not known at the end. */
 export function heaviest({ rows }: Pick<Processes, 'rows'>, by: Weight, count: number): Group[] {
   const groups = new Map<string, Group>()
   for (const row of rows) {
-    const group = groups.get(row.name) ?? { name: row.name, count: 0, cpu: 0, memory: 0, energy: 0 }
+    const group = groups.get(row.name) ?? { name: row.name, count: 0, cpu: null, memory: null, energy: null }
     group.count += 1
-    group.cpu += row.cpu ?? 0
-    group.memory += row.memory ?? 0
-    group.energy += row.energy ?? 0
+    group.cpu = plus(group.cpu, row.cpu)
+    group.memory = plus(group.memory, row.memory)
+    group.energy = plus(group.energy, row.energy)
     groups.set(row.name, group)
   }
-  return [...groups.values()].sort((a, b) => b[by] - a[by] || compare(a.name, b.name)).slice(0, count)
+  return [...groups.values()].sort((a, b) => (b[by] ?? -1) - (a[by] ?? -1) || compare(a.name, b.name)).slice(0, count)
 }
 
 export const SORTS = ['name', 'pid', 'user', 'cpu', 'memory', 'energy'] as const

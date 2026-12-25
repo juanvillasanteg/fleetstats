@@ -22,7 +22,7 @@ import { PowerShellHost } from '../src/win-host.ts'
 import { WindowsOwners } from '../src/win-owners.ts'
 import { WindowsProcessSampler } from '../src/win-processes.ts'
 import { WindowsSystemReader } from '../src/win-system.ts'
-import { check, run, sleep } from './smoke.ts'
+import { check, checkOwnMemory, run, sleep } from './smoke.ts'
 
 const platform = process.platform
 const cores = (): number => os.cpus().length
@@ -123,7 +123,8 @@ async function main(): Promise<void> {
     check(rows.length >= 5, 'processes: at least a handful')
     check(table.cpuWindowMs !== null && table.cpuWindowMs >= 3_000 && table.cpuWindowMs <= 15_000, 'processes: CPU measured over the time between two readings')
     check(rows.filter((r) => r.cpu !== null).length >= rows.length / 2, 'processes: most have a CPU figure')
-    check(rows.filter((r) => isCount(r.mem) && r.mem! > 0).length >= rows.length / 2, 'processes: most have a memory figure')
+    // It may be nothing: some kernels count so roughly that a small process comes to that.
+    check(rows.filter((r) => isCount(r.mem)).length >= rows.length / 2, 'processes: most have a memory figure')
     // macOS allows a `/` inside a process's short name; nowhere does a name hold a directory.
     const pathLike = (name: string): boolean => name.includes('\\') || name.startsWith('/') || (platform !== 'darwin' && name.includes('/'))
     check(rows.every((r) => r.name.length > 0 && !pathLike(r.name)), 'processes: every one has a name, and none is a path')
@@ -133,6 +134,7 @@ async function main(): Promise<void> {
     if (self) {
       const rss = process.memoryUsage().rss
       check(isCount(self.mem) && self.mem! > rss / 8 && self.mem! < rss * 4, 'processes: its memory is near what Node reports')
+      if (platform === 'linux') checkOwnMemory(self.mem)
       // Against what Node itself says this process used between the last two readings (it works
       // a core for 1.5 s of each 7 s round, about 21%, unless the machine holds it back).
       const expected = lastRound === null ? null : lastRound.cpuMs / (lastRound.wallMs / 100)

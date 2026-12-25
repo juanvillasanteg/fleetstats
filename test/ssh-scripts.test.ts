@@ -39,6 +39,9 @@ if (missing.length > 0 && process.platform !== 'win32') {
   test(`not tried, because it is not here: ${missing.join(', ')}`, () => assert.ok(!process.env.GITHUB_ACTIONS || mac, 'the CI has to install it'))
 }
 
+/** The processes in what the script answers. */
+const rowsOf = (text: string) => text.split('\n').flatMap((line) => parseProcessLine(line) ?? [])
+
 /** A conversation with a script, run by `sh` as `ssh` would have the host's own run it. */
 class Talk {
   readonly child: ChildProcess
@@ -125,6 +128,19 @@ for (const { file, sh } of SHELLS) {
         // Never the folder a program is in.
         assert.deepEqual([...parseWho(who!.text)], [[process.pid, { uid: os.userInfo().uid, exe: path.basename(process.execPath) }]])
         assert.deepEqual([...parseWho(owners!.text)], [[process.pid, { uid: os.userInfo().uid, exe: null }]])
+      } finally {
+        talk.end()
+      }
+    })
+
+    if (!mac) test('what makes the list of processes is not in it', async () => {
+      // What it starts is in its group, the third field, which comes here in place of when it started.
+      const talk = new Talk(sh, script, (all) => all.replace('f[20], f[21]', 'f[3], f[21]'))
+      try {
+        const [listed] = await talk.ask('processes')
+        const ran = rowsOf(listed!.text).filter(({ startTicks }) => startTicks === talk.child.pid)
+        assert.ok(ran.some(({ pid }) => pid === talk.child.pid), 'the script is')
+        assert.deepEqual(ran.filter(({ comm }) => /grep|awk/.test(comm)), [])
       } finally {
         talk.end()
       }
@@ -433,7 +449,7 @@ if (SHELLS.length > 0 && !mac) {
     try {
       // Only these: the others take time, more so where the computer is busy.
       const children = [...victim.children, ...tricks.children]
-      const only = (all: string): string => change(all).replace('[0-9]*/statm [0-9]*/stat', ['statm', 'stat'].flatMap((file) => children.map((child) => `${child.pid}/${file}`)).join(' '))
+      const only = (all: string): string => change(all).replace(/\[0-9\]\*\/(statm?)/g, (_, file: string) => children.map((child) => `${child.pid}/${file}`).join(' '))
       const own = (await new LinuxProcessSampler({ readDir: async () => children.map((child) => String(child.pid)) }).localTable())!.rows
       const lists = await Promise.all(SHELLS.map(async ({ file, sh }) => {
         const reader = readBy(sh, only)
@@ -461,24 +477,40 @@ if (SHELLS.length > 0 && !mac) {
     }
   })
 
-  test('the threads of the kernel are not listed, nor what the script is running itself', async () => {
+  type Invented = { pid: number; parent?: string; name?: string; space?: number; statm?: string | null; folder?: string }
+  /** What the script lists of these processes, with `change` made to it. */
+  async function listedOf(processes: Invented[], change = (all: string): string => all): Promise<ReturnType<typeof rowsOf>> {
     const root = mkdtempSync(path.join(os.tmpdir(), 'fleetstats-proc-'))
-    // What there is of each: its parent, its name and its address space, which only a program has.
-    const processes: [pid: number, parent: string, name: string, space: number][] = [[1, '0', 'init', 1_000], [2, '0', 'kthreadd', 0], [15, '2', 'kworker/0:1', 0], [77, '1', 'example', 1_000], [78, '2', 'of two', 1_000], [90, '$me', 'grep', 1_000]]
-    for (const [pid, parent, name, space] of processes) {
-      mkdirSync(path.join(root, String(pid)))
-      writeFileSync(path.join(root, String(pid), 'stat'), `${pid} (${name}) S ${parent} 0 0 0 0 0 0 0 0 0 5 6 0 0 20 0 1 0 700 ${space} 30 0 0 0\n`)
-      if (pid !== 78) writeFileSync(path.join(root, String(pid), 'statm'), `40 30 ${pid === 1 ? 10 : 35} 1 0 9 0\n`)
+    for (const { pid, parent = '1', name = 'example', space = 1_000, statm = '40 30 10', folder = String(pid) } of processes) {
+      mkdirSync(path.join(root, folder))
+      writeFileSync(path.join(root, folder, 'stat'), `${pid} (${name}) S ${parent} 0 0 0 0 0 0 0 0 0 5 6 0 0 20 0 1 0 700 ${space} 30 0 0 0\n`)
+      if (statm) writeFileSync(path.join(root, folder, 'statm'), `${statm} 1 0 9 0\n`)
     }
-    const talk = new Talk(SHELLS[0]!.sh, script, (all) => all.replace('cd /proc', `cd ${root}`).replace("awk -v me=\"$me\"", "awk -v me='$me'"))
+    const talk = new Talk(SHELLS[0]!.sh, script, (all) => change(all).replace('cd /proc', `cd ${root}`))
     try {
       const [got] = await talk.ask('processes')
-      const listed = got!.text.split('\n').flatMap((line) => parseProcessLine(line) ?? []).sort((a, b) => a.pid - b.pid)
-      assert.deepEqual(listed.map(({ pid, pages }) => [pid, pages?.own]), [[1, 20], [77, 0], [78, undefined]], 'with what is only theirs, but for one that has just started')
+      return rowsOf(got!.text).sort((a, b) => a.pid - b.pid)
     } finally {
       talk.end()
       rmSync(root, { recursive: true, force: true })
     }
+  }
+
+  test('a host with so many processes that the names of their files do not fit in one command is listed', async () => {
+    // A command takes 2 MB, which some 50,000 processes fill. Made to take 128 KB, the least there can be,
+    // and with names as long as these, a few are enough.
+    const many = Array.from({ length: 450 }, (_, i) => ({ pid: i + 1, folder: `1${String(i + 1).padStart(199, '0')}` }))
+    const listed = await listedOf(many, (all) => all.replace('cd /proc', 'ulimit -s 512; cd /proc'))
+    assert.deepEqual([listed.length, new Set(listed.map(({ pages }) => pages?.own))], [many.length, new Set([20])])
+  })
+
+  test('the threads of the kernel are not listed, nor what the script is running itself', async () => {
+    // Its address space is what only a program has.
+    const listed = await listedOf([
+      { pid: 1, parent: '0', name: 'init' }, { pid: 2, parent: '0', name: 'kthreadd', space: 0 }, { pid: 15, parent: '2', name: 'kworker/0:1', space: 0 },
+      { pid: 77, statm: '40 30 35' }, { pid: 78, parent: '2', name: 'of two', statm: null }, { pid: 90, parent: '$me', name: 'grep' }
+    ], (all) => all.replace("awk -v me=\"$me\"", "awk -v me='$me'"))
+    assert.deepEqual(listed.map(({ pid, pages }) => [pid, pages?.own]), [[1, 20], [77, 0], [78, undefined]], 'with their memory, but for one that has just started')
   })
 }
 

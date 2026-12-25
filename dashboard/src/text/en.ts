@@ -465,6 +465,7 @@ export const en = {
   'unit.degrees': '{value}°',
   'unit.wattHours': '{value}\u00a0Wh',
   'unit.percent.tiny': '<0.1%',
+  'unit.mb.tiny': '<1\u00a0MB',
   'unit.perHour': '{value}/h',
   'time.seconds': '{count}\u00a0s',
   'time.minutes': '{count}\u00a0min',

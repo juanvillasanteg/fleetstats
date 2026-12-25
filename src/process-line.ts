@@ -11,8 +11,8 @@
 //             "cw":CPU window ms,"ma":memory age ms,"ew":energy window ms,"u":[user names],
 //             "p":[[pid, ppid, user index, name, CPU % ×10, footprint KiB, energy ×10, start s]],
 //             "o":1}
-//   `o`, from Linux only: each row has a ninth entry, the KiB that are only of that process, by which
-//   they are chosen. The sixth counts there what it shares too, as it always has.
+//   `o`, from Linux only: each row has a ninth entry, its memory without files and what it shares, in
+//   KiB, by which they are chosen. The sixth counts them there too, as it always has.
 //   Unknown figures are null; a user index of -1 means none. Readers take any extra entries in a
 //   row for later additions and ignore them.
 import { clipText, COUNT_LIMITS, lastEntries } from './bounds.ts'

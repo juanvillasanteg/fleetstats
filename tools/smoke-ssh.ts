@@ -21,7 +21,7 @@ import { MacSystemReader } from '../src/mac-system.ts'
 import type { MacSystem } from '../src/model.ts'
 import { decodeProcessLine } from '../src/process-line.ts'
 import { problemOf, sshReader } from '../src/ssh.ts'
-import { check, run, sleep } from './smoke.ts'
+import { check, checkOwnMemory, run, sleep } from './smoke.ts'
 
 const mac = process.platform === 'darwin'
 const near = (a: number | null | undefined, b: number, share: number, least = 0): boolean => typeof a === 'number' && Math.abs(a - b) <= Math.max(least, Math.abs(b) * share)
@@ -187,10 +187,10 @@ async function main(): Promise<void> {
   const { least, most } = ownShare()
   check(typeof self?.cpu === 'number' && self.cpu >= least && self.cpu <= most, `processes: its processor time (${self?.cpu}%; by Node, from ${least.toFixed(1)}% to ${most.toFixed(1)}%)`)
   check(near(self?.start, Date.now() / 1000 - process.uptime(), 0, 5), 'processes: when it started')
-  // Some kernels count so roughly that what is only of a small one comes to nothing.
   check(rows.filter(({ mem }) => mem !== null).length > rows.length / 2, 'processes: their memory')
   const { rss } = process.memoryUsage()
   check(typeof self?.mem === 'number' && self.mem > rss / 8 && self.mem < rss * 4, 'processes: the memory of this one is near what Node reports')
+  if (!mac) checkOwnMemory(self?.mem)
   check(rows.every(({ name }) => name !== '' && !name.startsWith('/')), 'processes: no name is a path')
   const two = rows.find(({ pid }) => pid === odd.pid)
   // However the system writes the new line.

@@ -281,7 +281,7 @@ export type ProcessRow = {
   cpu: number | null
   /** Bytes, as the system's own tool shows a process's memory. A Mac: physical footprint, Activity
    *  Monitor's "Memory" column (`top`'s MEM). Windows: private working set, Task Manager's
-   *  "Memory" column. Linux: what only it has in RAM, without files and shared memory, when its
+   *  "Memory" column. Linux: what it has in RAM without files and shared memory, when its
    *  list says `own`; if not, its resident set size (`top`'s RES), which counts shared pages in every
    *  process that maps them. */
   mem: number | null
@@ -332,7 +332,7 @@ export type ProcessList = {
   scope: 'full' | 'top'
   /** When the list was taken, on the worker's clock (a remote's time moved onto it). */
   takenAt: number | null
-  /** On Linux: the memory of each process is only its own. Without this, what several share is
+  /** On Linux: `mem` leaves out files and shared memory. When absent there, what several share is
    *  counted in each of them: the host has an earlier version, or its system does not tell. */
   own?: true
   /** How old it was when this answer was made. */

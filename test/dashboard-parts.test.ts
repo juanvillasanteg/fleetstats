@@ -236,7 +236,7 @@ describe('memory', () => {
       const { shares } = blockOf(blocks, 'shares')!
       assert.deepEqual(shares.map(({ name }) => name), ['database', 'node', 'Everything else', 'Free'], 'not the shell, which is lighter than the editor')
       assert.ok(Math.abs(shares.reduce((sum, { value }) => sum + value, 0) - total) < 1_000)
-      for (const [i, { memory }] of heaviest(host.processes, 'memory', 2).entries()) assert.deepEqual([shares[i]!.value, shares[i]!.text], [memory, `${(memory / GIB).toFixed(1)} GB`])
+      for (const [i, { memory }] of heaviest(host.processes, 'memory', 2).entries()) assert.deepEqual([shares[i]!.value, shares[i]!.text], [memory, `${(memory! / GIB).toFixed(1)} GB`])
     }
     assert.match(blockOf(panelOf('memory', host).blocks, 'shares')!.about!, /^Added up, the programs come to more than is in use/)
     assert.equal(blockOf(panelOf('memory', named('three', 'linux-amd').host).blocks, 'shares')!.about, null)
@@ -420,6 +420,11 @@ describe('processes', () => {
   test('those of one name are added up', () => {
     assert.deepEqual(heaviest(of(answer()), 'cpu', 2).map(({ name, count, cpu }) => [name, count, cpu]), [['node', 2, 12], ['postgres', 1, 1]])
     assert.deepEqual(heaviest(of(answer()), 'memory', 1).map(({ name }) => name), ['postgres'])
+  })
+  test('what is known of none of one name is not known, and goes after a real nothing', () => {
+    const list = answer({}, { cpu: [320, null, null, 0], mem: [null, GIB, null, 0] })
+    assert.deepEqual(heaviest(of(list), 'cpu', 4).map(({ name, cpu }) => [name, cpu]), [['node', 10], ['bash', 0], ['postgres', null]])
+    assert.deepEqual(heaviest(of(list), 'memory', 4).map(({ name, memory }) => [name, memory]), [['node', GIB], ['bash', 0], ['postgres', null]])
   })
   test('they are found by name or PID, and sorted either way with the unknown last', () => {
     const list = (over: object): number[] => listed(of(answer()), { query: '', sort: 'cpu', flipped: false, limit: 10, order: null, ...over }).rows.map(({ pid }) => pid)

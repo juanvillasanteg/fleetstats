@@ -24,7 +24,7 @@
 // so it also ends by itself STAY_SECONDS after it was last told to `stay`.
 //
 // Cost: a question and most files are read by the shell itself, which starts nothing. On Linux a
-// reading starts one `grep`, and a list of processes a `grep` and an `awk`, and an `ls` and an `awk`
+// reading starts one `grep`, and a list of processes two and an `awk`, and an `ls` and an `awk`
 // more when there are new ones. BusyBox, whose `ls` cannot write every name in one line, starts a
 // `readlink` for each of those besides: all of them the first time. On a Mac a reading
 // starts `vm_stat`, `sysctl` and `netstat`, as it does on this computer when it is one.
@@ -200,9 +200,10 @@ awake() { show "$1/power/runtime_status"; case $v in suspend*) false ;; esac; }
         ;;
       # Anyone can have a new line in the name of a process of theirs. What \`grep\` puts before each
       # line, the file it is from, says which go together. Not a thread of the kernel, nor what this
-      # script itself is running.
+      # script itself is running. Two \`grep\`, because the names of both files of 50,000 processes do not
+      # fit in one command; with \`exec\` the second is a child of this script, which is how it is left out.
       processes)
-        grep '' /dev/null [0-9]*/statm [0-9]*/stat | awk -v me="$me" '
+        { grep '' /dev/null [0-9]*/statm; exec grep '' /dev/null [0-9]*/stat; } | awk -v me="$me" '
           function tell() {
             if (!match(text, /.*\\)/)) return
             split(substr(text, RLENGTH + 2), f, " ")

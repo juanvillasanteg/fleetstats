@@ -71,6 +71,7 @@ describe('texts', () => {
     assert.deepEqual([watts(8.24), watts(9.97), watts(654.3)], ['8.2 W', '10 W', '654 W'])
     assert.deepEqual([diskSize(497e9), diskSize(1.5e12), diskSize(4e8)], ['497 GB', '1.5 TB', '400 MB'])
     assert.deepEqual([memorySize(812 * 2 ** 20), memorySize(22.7 * GIB)], ['812 MB', '22.7 GB'])
+    assert.deepEqual([0, 4_096, 2 ** 19 - 1, 2 ** 19].map(memorySize), ['0 MB', '<1 MB', '<1 MB', '1 MB'], 'a little is not nothing')
     assert.deepEqual([gibTotal(31.7 * GIB), gibTotal(1.9 * GIB), gibTotal(8 * GIB)], ['32', '1.9', '8'])
     assert.deepEqual([degrees(71, false), degrees(71, true)], ['71 °C', '160 °F'])
     assert.equal(figure(1234.5, 1), '1,234.5')

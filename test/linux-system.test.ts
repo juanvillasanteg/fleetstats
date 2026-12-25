@@ -3,6 +3,7 @@
 // this computer's own /proc or /sys.
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { EventEmitter } from 'node:events'
+import { closeSync, openSync } from 'node:fs'
 import { mock } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { afterEach, assert, describe, test } from 'orca/testing'
@@ -1326,6 +1327,20 @@ describe('reading files', () => {
     assert.equal(await readTextBounded(path('beacon-1.1.0.ts'), undefined, true), long, 'more than fits in one read')
     assert.equal(await readTextBounded(path('linux-no-such-file.txt')), null)
     assert.equal(await readTextBounded(path('')), null, 'a directory')
+  })
+
+  test('every file is closed, also one that is given up on', async () => {
+    // The system gives the lowest number that is free.
+    const free = (): number => {
+      const file = openSync(path('linux-net-dev.txt'), 'r')
+      closeSync(file)
+      return file
+    }
+    const before = free()
+    for (const [name, most] of [['linux-net-dev.txt'], ['linux-net-dev.txt', 100], ['']] as const) {
+      await readBytesBounded(path(name), most)
+      assert.equal(free(), before, name || 'a directory')
+    }
   })
 
   test('a directory is listed, or null', async () => {

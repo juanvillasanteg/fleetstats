@@ -368,9 +368,9 @@ describe('a host that does not go well', () => {
   test('with more processes than can be shown has the busiest of them, and says how many there are', async () => {
     const clock = { up: 1_000 }
     const host = linuxHost(clock)
-    // Its own come last: before them, enough to fill the list.
-    const many = Array.from({ length: 70_000 }, (_, i) => `${i + 100} (${'x'.repeat(15)}) S 1 0 0 900000 1000 1 9 1 0`).join('\n')
-    const { reader } = reading((question) => (question === 'processes' ? host.answers(question)!.replace('88 (', `${many}\n88 (`).replace(/^1 .*\n77 .*\n/, '').replace('\n=', '\n90000 (big) S 1 0 0 900000 1000 90000 90000 90000 0\n90001 (busy) R 1 50000 0 900000 1000 1 9 1 0\n=') : host.answers(question)))
+    // Its own come last: before them, enough to fill the list, with more memory than any other, but shared.
+    const many = Array.from({ length: 70_000 }, (_, i) => `${i + 100} (${'x'.repeat(15)}) S 1 0 0 900000 1000 500 900 500 499`).join('\n')
+    const { reader } = reading((question) => (question === 'processes' ? host.answers(question)!.replace('88 (', `${many}\n88 (`).replace(/^1 .*\n77 .*\n/, '').replace('\n=', '\n90000 (big) S 1 0 0 900000 1000 90 900 90 50\n90001 (busy) R 1 50000 0 900000 1000 1 9 1 0\n=') : host.answers(question)))
     const { list } = decoded(await reader.read(true))
     assert.equal(list!.total, 70_003)
     assert.deepEqual(['big', 'busy'].map((name) => list!.rows.some((row) => row.name === name)), [true, true])

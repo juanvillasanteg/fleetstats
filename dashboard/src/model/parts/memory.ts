@@ -58,11 +58,11 @@ function sayPressure({ pressurePercent, mac }: Memory): string | null {
  *  is a little older than the total. So the heaviest are named while they fit, each with its figure of
  *  the list, and what is left of the memory in use is everything else. */
 function sharesOf({ processes }: Host, memory: Memory, count: number): { shares: Share[]; cut: boolean } {
-  const top = heaviest(processes, 'memory', count).filter(({ memory: size }) => size > 0)
+  const top = heaviest(processes, 'memory', count).flatMap(({ name, memory: size }) => (size ? [{ name, size }] : []))
   const free = part(say('share.free'), memory.available, 'free')
   const named: Share[] = []
   let rest = memory.used
-  for (const { name, memory: size } of top) {
+  for (const { name, size } of top) {
     // Nor any after it: naming a lighter one would say that it has more than this one.
     if (size > rest) break
     named.push(part(name, size))

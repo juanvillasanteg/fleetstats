@@ -31,13 +31,13 @@
 // CPU % is the CPU time used between two readings over the time between them, as a percentage
 // of one core (it passes 100 for a process busy on several), which is how `top` counts it.
 //
-// Memory is what only that process has in RAM: its resident pages without those of files and of
-// shared memory, as on Windows. All of them, which `top` calls RES, count a library or a database's
-// memory again in every process that has it: a PostgreSQL with 1 GB of it and 130 processes came to
-// 48 GB, and to half a GB without what they share. Pages that a process has from its parent, and
-// neither has written to since, are still in both. Only the exact share of each (PSS, in
-// smaps_rollup) knows of those, and it takes at least 50 times as long to read, and a permission for
-// the processes of others.
+// Memory is a process's resident pages, as on Windows without those of files and of shared memory,
+// not even those that no other process has. All of them, which `top` calls RES, count a library or a
+// database's memory again in every process that has it: a PostgreSQL with 1 GB of it and 130
+// processes came to 48 GB, and to half a GB like this. What the copies of a process still have in
+// common, because none has written to it since, is counted in each. Only the exact share of each
+// (PSS, in smaps_rollup) knows of that, and it takes at least 50 times as long to read, and a
+// permission for the processes of others.
 //
 // Not every system tells them apart: gVisor says that none has any page of files, and there may be
 // one where statm cannot be read. The memory of all of them is then RES, and the table does not say
@@ -119,7 +119,7 @@ export type ProcStat = {
 
 const NUMBER = /^\d{1,20}$/
 
-/** The pages of a process in RAM: those only it has, and those of files and of shared memory. */
+/** The pages of a process in RAM: its own, and those of files and of shared memory. */
 export type Pages = { own: number; shared: number }
 
 /** What is taken from one /proc/<pid>/statm: `size resident shared …`, where the second counts the
@@ -287,8 +287,8 @@ export type ProcRow = {
   startTicks: number
   /** Start time, epoch seconds; null when the computer's boot time could not be read. */
   start: number | null
-  /** In bytes, what only it has in RAM (or its resident set size, where that is not known of any),
-   *  and its resident set size. */
+  /** In bytes, its own memory (or its resident set size, where that is not known of any), and its
+   *  resident set size. */
   mem: number | null
   rss: number | null
 }
