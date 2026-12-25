@@ -52,14 +52,23 @@ const sshAsked = (page: Page): Promise<{ name: string; input: unknown }[]> => pa
 /** Picks a name and tries it, as the person does. */
 async function tryName(page: Page, name = 'render'): Promise<void> {
   await setup(page).getByRole('radio', { name }).click()
-  await setup(page).getByRole('button', { name: 'Test the connection' }).click()
+  await pressSetup(page, 'Test the connection')
 }
-/** Opens how a host is connected to, from its page, and waits for the names there are. */
-async function connect(page: Page): Promise<void> {
+/** Opens how a host is connected to, from its page. */
+async function openSetup(page: Page): Promise<void> {
   await page.locator('[data-layer="page"]').getByRole('button', { name: 'Options' }).click()
   await page.getByRole('menuitem', { name: 'SSH connection' }).click()
+}
+/** The same for one that is not read over SSH yet, once it has the names to choose from. */
+async function connect(page: Page): Promise<void> {
+  await openSetup(page)
   await setup(page).getByRole('radio').first().waitFor()
 }
+/** The names there are to choose from, and where one is written: how many of them are on screen. */
+const asksName = (page: Page): Promise<number> => setup(page).locator('input').count()
+/** Whether the focus is where a name is written, and what is there. */
+const nameField = (page: Page): Promise<[boolean, string]> => setup(page).getByRole('textbox').evaluate((field) => [field === document.activeElement, (field as HTMLInputElement).value])
+const pressSetup = (page: Page, name: string): Promise<void> => setup(page).getByRole('button', { name, exact: true }).click()
 /** How many times the processes of a host were asked for. */
 const asked = (page: Page): Promise<number> => page.evaluate(() => window.fake.requests.filter(({ name }) => name === 'fleet.processes').length)
 const settled = (page: Page): Promise<void> => page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== 'running')).then(() => undefined)
@@ -190,28 +199,72 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await connect(page)
       const names = await setup(page).getByRole('radio').evaluateAll((all) => all.map((one) => (one as HTMLInputElement).value))
       assert.equal(names[0], 'render', 'the one like render-box is the first')
+      assert.equal(await setup(page).getByText('Suggested: similar name').count(), 1)
       assert.equal(await setup(page).getByRole('radio', { checked: true }).count(), 0, 'and is not chosen for the person')
       await setup(page).getByRole('button', { name: 'Test the connection' }).press('Enter')
       await setup(page).getByRole('radio', { name: 'render' }).click()
       assert.equal(await setup(page).getByRole('textbox').inputValue(), 'render')
       await later(page)
       assert.deepEqual((await sshAsked(page)).map(({ name }) => name), ['fleet.ssh'], 'looking and choosing only ask for the names')
-      await setup(page).getByRole('button', { name: 'Test the connection' }).click()
-      await setup(page).getByRole('heading', { name: 'It matches render-box' }).waitFor()
+      await pressSetup(page, 'Test the connection')
+      await setup(page).getByRole('heading', { name: 'It works, and matches render-box' }).waitFor()
       assert.equal(await setup(page).getByRole('radio').count(), 0, 'the names make room for it')
       assert.deepEqual((await sshAsked(page)).slice(1), [{ name: 'fleet.testSsh', input: { id: 'linux-amd', alias: 'render' } }])
       // Pressed twice, as a double click does.
-      await setup(page).getByRole('button', { name: 'Read render-box over SSH' }).evaluate((button: HTMLElement) => [1, 2].forEach(() => button.click()))
+      await setup(page).getByRole('button', { name: 'Save and start reading it' }).evaluate((button: HTMLElement) => [1, 2].forEach(() => button.click()))
       await setup(page).waitFor({ state: 'detached' })
       assert.deepEqual((await sshAsked(page)).slice(2), [{ name: 'fleet.saveSsh', input: { id: 'linux-amd', alias: 'render', anyway: false } }])
       assert.deepEqual(await layers(page), ['page'], 'and only that closes')
       // Open again, it says how it is read now, and can be undone.
-      await connect(page)
-      await setup(page).getByRole('heading', { name: 'Read over SSH as render' }).waitFor()
-      await setup(page).getByRole('button', { name: 'Stop reading it over SSH' }).click()
+      await openSetup(page)
+      await setup(page).getByRole('heading', { name: 'Connected over SSH' }).waitFor()
+      await pressSetup(page, 'Stop reading it over SSH')
       await setup(page).waitFor({ state: 'detached' })
       assert.deepEqual((await sshAsked(page)).at(-1), { name: 'fleet.removeSsh', input: { id: 'linux-amd' } })
     }))
+
+  test('a host that is read well says so, and asks for a name only to change the one it has', () =>
+    on({ ...at('linux-amd'), scene: 'ssh', clock: true }, async (page) => {
+      await openSetup(page)
+      await setup(page).getByRole('heading', { name: 'Connected over SSH' }).waitFor()
+      await setup(page).getByText('SSH name: render').waitFor()
+      await later(page)
+      assert.deepEqual([await asksName(page), await setup(page).getByRole('button', { name: /^Test/ }).count()], [0, 0])
+      await pressSetup(page, 'Change the name')
+      assert.deepEqual(await nameField(page), [true, 'render'], 'it begins from the one there is')
+      await setup(page).getByRole('textbox').fill('gitea')
+      await pressSetup(page, 'Cancel')
+      assert.deepEqual([await asksName(page), await setup(page).getByRole('button', { name: 'Change the name' }).evaluate((button) => button === document.activeElement)], [0, true])
+      await setup(page).getByText('SSH name: render').waitFor()
+      await pressSetup(page, 'Change the name')
+      assert.deepEqual(await nameField(page), [true, 'render'], 'and forgets what was not tested')
+      assert.equal(await setup(page).getByText(/^Suggested/).count(), 0, 'nor is the one it has suggested')
+      assert.deepEqual((await sshAsked(page)).map(({ name }) => name), ['fleet.ssh'])
+      await tryName(page, 'gitea')
+      await pressSetup(page, 'Save and start reading it')
+      await setup(page).waitFor({ state: 'detached' })
+      assert.deepEqual((await sshAsked(page)).slice(1).map(({ input }) => input), [{ id: 'linux-amd', alias: 'gitea' }, { id: 'linux-amd', alias: 'gitea', anyway: false }])
+    }))
+
+  test('what is wrong with a host comes first, and its name is tested again without writing it', async () => {
+    for (const [id, alias, wrong] of [['server', 'db02', 'Its key has changed'], ['laptop', 'web', 'Its hostname is now laptop']] as const) {
+      await on({ ...at(id), scene: 'ssh', clock: true }, async (page) => {
+        await openSetup(page)
+        await setup(page).getByRole('heading', { name: wrong }).waitFor()
+        await later(page)
+        assert.equal(await asksName(page), 0)
+        assert.equal((await sshAsked(page)).length, 1, 'nothing is tested by itself')
+        await pressSetup(page, 'Test it again')
+        await setup(page).getByRole('heading', { name: /^It works/ }).waitFor()
+        assert.deepEqual((await sshAsked(page)).at(-1), { name: 'fleet.testSsh', input: { id, alias } })
+        await pressSetup(page, 'Keep reading it')
+        await setup(page).waitFor({ state: 'detached' })
+        await openSetup(page)
+        await setup(page).getByRole('heading', { name: /^Connect/ }).waitFor()
+        assert.equal(await setup(page).getByRole('heading', { name: wrong }).count(), 0)
+      })
+    }
+  })
 
   test('with the keyboard alone, from the settings, and Escape goes back to them', () =>
     on({ scene: 'ssh', live: false }, async (page) => {
@@ -228,14 +281,14 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await page.keyboard.press('Space')
       assert.equal(await setup(page).getByRole('radio', { checked: true }).inputValue(), 'gitea')
       await setup(page).getByRole('textbox').press('Enter')
-      await setup(page).getByRole('button', { name: 'Read ci-runner-07 over SSH' }).waitFor()
+      await setup(page).getByRole('button', { name: 'Save and start reading it' }).waitFor()
       const inFront = (): Promise<string | null> => page.evaluate(() => document.activeElement!.getAttribute('role') ?? document.activeElement!.textContent)
       assert.equal(await inFront(), 'status', 'the focus is on what came, which a screen reader says')
       await page.keyboard.press('Tab')
-      assert.equal(await inFront(), 'Read ci-runner-07 over SSH', 'and then on what can be done')
+      assert.equal(await inFront(), 'Save and start reading it', 'and then on what can be done')
       await setup(page).getByRole('button', { name: 'Change the name' }).press('Enter')
       await setup(page).getByRole('radio', { checked: true }).waitFor()
-      assert.deepEqual(await setup(page).getByRole('textbox').evaluate((field) => [field === document.activeElement, (field as HTMLInputElement).value]), [true, 'gitea'])
+      assert.deepEqual(await nameField(page), [true, 'gitea'])
       await page.keyboard.press('Escape')
       await setup(page).waitFor({ state: 'detached' })
       assert.deepEqual(await layers(page), ['settings'])
@@ -256,9 +309,9 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
           const { y, height } = (await setup(page).locator('.said').boundingBox())!
           assert.ok(y >= 0 && y + height <= 300, `${ssh}, ${width} wide: from ${y} to ${y + height}`)
         }
-        const sure = setup(page).getByRole('button', { name: 'I am sure it is the same one' })
+        const sure = setup(page).getByRole('button', { name: 'It is the same one, save it' })
         const doubt = ssh === 'other' || ssh === 'unsure'
-        assert.equal(await setup(page).getByRole('status').getByRole('button', { name: /over SSH|I am sure|Add/ }).count(), doubt ? 1 : 0, ssh)
+        assert.equal(await setup(page).getByRole('status').getByRole('button', { name: /save|add|keep/i }).count(), doubt ? 1 : 0, ssh)
         assert.equal(await setup(page).getByRole('button', { name: 'Test it again' }).count(), doubt ? 0 : 1, ssh)
         if (!doubt) return
         await sure.click()
@@ -273,7 +326,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await connect(page)
       await tryName(page)
       await setup(page).getByRole('heading', { name: 'Connecting to render…' }).waitFor()
-      await setup(page).getByRole('button', { name: 'Change the name' }).click()
+      await pressSetup(page, 'Change the name')
       await setup(page).getByRole('textbox').fill('me@192.0.2.7')
       await setup(page).getByRole('button', { name: 'Test the connection' }).waitFor()
       await setup(page).getByRole('textbox').fill('two words')
@@ -291,12 +344,12 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await page.getByRole('button', { name: /^Or add one .* over SSH/ }).click()
       await setup(page).getByRole('heading', { name: 'Add a host over SSH' }).waitFor()
       await tryName(page, 'nas')
-      await setup(page).getByRole('button', { name: 'Add this host' }).click()
+      await pressSetup(page, 'Add this host')
       await page.getByRole('button', { name: 'Open nas', exact: true }).waitFor()
       assert.equal(await page.getByText('Your other computers can be here too.').count(), 0)
       await page.getByRole('button', { name: 'Open nas', exact: true }).click()
-      await connect(page)
-      await setup(page).getByRole('button', { name: 'Remove this host' }).click()
+      await openSetup(page)
+      await pressSetup(page, 'Remove this host')
       await page.getByText('Your other computers can be here too.').waitFor()
     })
     await on({ scene: 'three', live: false }, async (page) => assert.equal(await page.getByText('Your other computers can be here too.').count(), 0))
@@ -310,13 +363,14 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await others.waitFor({ state: 'detached' })
     })
     await on({ ...at('linux-amd'), scene: 'ssh', clock: true }, async (page) => {
-      await connect(page)
+      await openSetup(page)
+      await setup(page).getByRole('heading', { name: 'Connected over SSH' }).waitFor()
       await page.evaluate(() => window.fake.startOver())
       // How it is connected to can still be taken away, but there is nothing to try a name for.
       await setup(page).getByRole('heading', { name: 'render', exact: true }).waitFor()
       await setup(page).getByRole('button', { name: 'Stop reading it over SSH' }).waitFor()
-      assert.deepEqual([await setup(page).getByRole('textbox').count(), await setup(page).getByText(/any more/).count()], [0, 0])
-      await setup(page).getByRole('button', { name: 'Close' }).click()
+      assert.deepEqual([await setup(page).getByRole('button', { name: 'Change the name' }).count(), await setup(page).getByText(/any more/).count()], [0, 0])
+      await pressSetup(page, 'Close')
       await page.getByRole('button', { name: 'Options' }).click()
       await page.getByRole('menuitem', { name: 'Settings' }).click()
       const settings = page.locator('[data-layer="settings"]')
@@ -344,9 +398,9 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await page.getByRole('menuitem', { name: 'Settings' }).click()
       const row = page.locator('[data-layer="settings"]').getByRole('button', { name: /old-nas/ })
       await row.click()
-      await setup(page).getByText('Orca does not have this host any more.').waitFor()
-      assert.equal(await setup(page).getByRole('textbox').count(), 0, 'which is all that can be done with it')
-      await setup(page).getByRole('button', { name: 'Remove this host' }).click()
+      await setup(page).getByRole('heading', { name: 'Not in Orca any more' }).waitFor()
+      assert.equal(await setup(page).getByRole('button', { name: /name|Test/ }).count(), 0, 'nothing else can be done with it')
+      await pressSetup(page, 'Remove this host')
       await setup(page).waitFor({ state: 'detached' })
       await row.waitFor({ state: 'detached' })
       assert.deepEqual((await sshAsked(page)).filter(({ name }) => name === 'fleet.removeSsh'), [{ name: 'fleet.removeSsh', input: { id: 'gone' } }])
@@ -374,7 +428,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         const usual = plugin.request
         plugin.request = (name, ...rest) => (name === 'fleet.saveSsh' ? Promise.resolve({ ok: false, why: 'untested' }) : usual(name, ...rest))
       })
-      await setup(page).getByRole('button', { name: 'Read render-box over SSH' }).click()
+      await pressSetup(page, 'Save and start reading it')
       await setup(page).getByText('Test it again and then save it.').waitFor()
       await setup(page).getByRole('button', { name: 'Test it again' }).waitFor()
       assert.deepEqual(await layers(page), ['setup'])
@@ -391,7 +445,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await page.getByRole('menuitem', { name: 'SSH connection' }).click()
       await setup(page).getByText('Orca did not give the names').waitFor()
       await setup(page).getByRole('textbox').fill('render')
-      await setup(page).getByRole('button', { name: 'Test the connection' }).click()
+      await pressSetup(page, 'Test the connection')
       await setup(page).getByText('Orca did not answer.').waitFor()
       await page.keyboard.press('Escape')
       await setup(page).waitFor({ state: 'detached' })

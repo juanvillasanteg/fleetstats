@@ -18,6 +18,8 @@ export class Setup {
   alias = $derived(this.written.trim())
   /** What came of trying `alias`: null before, and 'lost' when the worker did not answer. */
   tried: SshTest | 'trying' | 'lost' | null = $state.raw(null)
+  /** The person asked for another name than the one it is read with. */
+  changing = $state(false)
   /** Being kept or forgotten; or why it was not. */
   keeping: 'busy' | Exclude<Done, 'done'> | null = $state(null)
   /** What it is read with now. */
@@ -26,7 +28,11 @@ export class Setup {
   constructor(line: SshLine, id: string | null) {
     this.#line = line
     this.id = id
-    line.setup().then((known) => (this.known = known), () => (this.lost = true))
+    line.setup().then((known) => {
+      this.known = known
+      // It begins from the name there is, to be tried again or changed.
+      this.written ||= this.chosen ?? ''
+    }, () => (this.lost = true))
   }
 
   write(text: string): void {
@@ -34,7 +40,16 @@ export class Setup {
     this.written = text
     this.forget()
   }
-  /** Goes back to the names, with the one there was. */
+  /** Goes to the names, with the one there was. */
+  change(): void {
+    this.forget()
+    this.changing = true
+  }
+  /** It stays with the one it is read with. */
+  leave(): void {
+    this.write(this.chosen ?? '')
+    this.changing = false
+  }
   forget(): void {
     this.tried = null
     this.keeping = null

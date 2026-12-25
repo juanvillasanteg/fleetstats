@@ -122,8 +122,6 @@
   .link { display: flex; align-items: center; gap: 8px; }
   .link span { flex: 1; }
   button.card:hover { background: var(--press); }
-  .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
-  .acts button { flex: 1 1 130px; }
   @media (max-width: 350px) { .bar { padding: 0 7px 8px; } .cards { gap: 8px; } }
   @media (max-width: 270px) { .cards { grid-template-columns: minmax(0, 1fr); } }
 </style>

@@ -60,21 +60,33 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
     if (ssh === 'other') return Promise.resolve({ ok: true, same: 'no', found: { cores: 4, memory: 3.8 * 2 ** 30 }, known: own, name: 'pi-garage' })
     return Promise.resolve({ ok: true, same: ssh === 'same' ? 'yes' : 'unknown', found: own, known: ssh === 'same' ? own : null, name })
   }
+  const setSsh = (id: string, ssh: MachineView['ssh']): void => void (machines = machines.map((machine) => (machine.id === id ? { ...machine, ssh } : machine)))
+  const sshOf = (id: string): MachineView['ssh'] => machines.find((machine) => machine.id === id)?.ssh
   /** As the worker does: from now on it is read with that alias, or not any more. */
   function keep(id: string | null, alias: string | null): { ok: boolean } {
     if (alias === null) {
       chosen.delete(id!)
-      machines = machines.filter((machine) => machine.id !== id || !machine.ssh?.only).map((machine) => (machine.id === id ? { ...machine, ssh: undefined } : machine))
+      if (sshOf(id!)?.only) machines = machines.filter((machine) => machine.id !== id)
+      setSsh(id!, undefined)
     } else if (id === null) {
       const added = `ssh-${chosen.size}`
       chosen.set(added, alias)
       machines = [...machines, { ...host({ ...KINDS.small, id: added, name: alias }, Date.now(), every), ssh: { only: true, problem: null, retryAt: null } }]
     } else {
       chosen.set(id, alias)
-      machines = machines.map((machine) => (machine.id === id ? { ...machine, ssh: { ...machine.ssh, problem: null, retryAt: null } } : machine))
+      setSsh(id, { ...sshOf(id), was: undefined, problem: null, retryAt: null })
     }
     read()
     return { ok: true }
+  }
+  /** A host that answers with the name it is read with has nothing wrong any more. */
+  async function test(id: string | null, alias: string | null): Promise<SshTest> {
+    const came = await tryAlias(id)
+    if (came.ok && id !== null && chosen.get(id) === alias) {
+      setSsh(id, { ...sshOf(id), problem: null, retryAt: null })
+      read()
+    }
+    return came
   }
 
   const common = () => ({ v: 1 as const, seq, generatedAt: Date.now(), mode: 'fast' as const, intervalMs: beat, cli: { path: '/usr/bin/orca', source: null, error: null, ...(listed ? { listed } : {}) }, thresholds: THRESHOLDS, fahrenheit: false, historyRev: 0, run: 'sample' })
@@ -155,10 +167,10 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
         }
         if (name === 'fleet.ssh') return Promise.resolve({ chosen: [...chosen].map(([id, alias]) => ({ id, alias })), aliases })
         const { id = null, alias = null } = (input ?? {}) as { id?: string | null; alias?: string }
-        if (name === 'fleet.testSsh') return tryAlias(id)
+        if (name === 'fleet.testSsh') return test(id, alias)
         if (name === 'fleet.saveSsh') return Promise.resolve(keep(id, alias))
         if (name === 'fleet.joinSsh') {
-          const like = machines.find((machine) => machine.id === id)?.ssh?.like
+          const like = sshOf(id!)?.like
           return Promise.resolve(like ? { ...keep(id, null), id: like } : { ok: false })
         }
         if (name === 'fleet.removeSsh') return Promise.resolve(keep(id, null))

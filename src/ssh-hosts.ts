@@ -22,7 +22,8 @@ import { record } from './parse.ts'
 import { isSameSize } from './same-host.ts'
 import { problemOf, type RemoteReader } from './ssh.ts'
 
-/** `only`: the person added it without Orca having it, so it is there whether Orca has it or not. */
+/** `only`: it is there whether Orca has it or not. The person added it without Orca, and may have said
+ *  since which of Orca's own it is (`join`): `isAdded` tells one from the other. */
 export type Kept = { alias: string; only: boolean; /** What it called itself when it was chosen; null when that is not known. */ name: string | null }
 type Hosts = Map<string, Kept>
 type Copy = { rev: number; hosts: Hosts }
@@ -73,6 +74,11 @@ export function readBefore(file: string | URL = new URL('../ssh-hosts.json', imp
   return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null
 }
 
+/** What the id of a host begins with when the person added it without Orca having it. */
+const ADDED = 'ssh-'
+/** Whether a host is one of those, going by its id alone: Orca's own are UUIDs. */
+export const isAdded = (id: string): boolean => id.startsWith(ADDED)
+
 /** What a test was of: an alias, for one host. */
 const testOf = (id: string | null, alias: string): string => `${id ?? ''} ${alias}`
 
@@ -81,7 +87,7 @@ export class SshHosts {
   readonly readers = new Map<string, RemoteReader>()
   private readonly deps: SshDeps
   private readonly store: SshStore
-  private readonly onChange: (id: string) => void
+  private readonly onChange: (id: string, anew: boolean) => void
   private readonly log: (message: string) => void
   private kept: Copy = { rev: 0, hosts: new Map() }
   /** One change after another, each from what the last one left. */
@@ -93,7 +99,7 @@ export class SshHosts {
   private readonly answered = new Map<string, { sure: boolean; name: string | null }>()
   private stopped = false
 
-  constructor(deps: SshDeps, store: SshStore, { onChange = () => undefined, log = () => undefined }: { onChange?: (id: string) => void; log?: (message: string) => void } = {}) {
+  constructor(deps: SshDeps, store: SshStore, { onChange = () => undefined, log = () => undefined }: { /** `anew`: it is read with another alias, or not any more. */ onChange?: (id: string, anew: boolean) => void; log?: (message: string) => void } = {}) {
     this.deps = deps
     this.store = store
     this.onChange = onChange
@@ -157,7 +163,7 @@ export class SshHosts {
     let full = false
     const done = await this.change((hosts) => {
       // One that was added before is the same one.
-      const own = id ?? [...hosts].find(([, kept]) => kept.only && kept.alias === alias)?.[0] ?? `ssh-${randomBytes(6).toString('hex')}`
+      const own = id ?? [...hosts].find(([, kept]) => kept.only && kept.alias === alias)?.[0] ?? `${ADDED}${randomBytes(6).toString('hex')}`
       hosts.set(own, { alias, only: id === null || hosts.get(own)?.only === true, name: answered.name })
       full = hosts.size > SSH_HOSTS_MAX
       return !full
@@ -250,18 +256,21 @@ export class SshHosts {
     return done || copied
   }
 
-  /** Has a reader for each host and closes those of the others. */
+  /** Has a reader for each host and closes those of the others. One whose hostname is all that has
+   *  changed goes on with the one it had. */
   private take(next: Copy): void {
     const before = this.kept.hosts
     this.kept = next
     if (this.stopped) return
     for (const id of new Set([...before.keys(), ...next.hosts.keys()])) {
-      const alias = next.hosts.get(id)?.alias
-      if (alias === before.get(id)?.alias) continue
-      this.readers.get(id)?.close()
-      this.readers.delete(id)
-      if (alias !== undefined) this.readers.set(id, this.deps.reader(alias))
-      this.onChange(id)
+      const [old, now] = [before.get(id), next.hosts.get(id)]
+      const anew = old?.alias !== now?.alias
+      if (anew) {
+        this.readers.get(id)?.close()
+        this.readers.delete(id)
+        if (now) this.readers.set(id, this.deps.reader(now.alias))
+      }
+      if (anew || old?.name !== now?.name) this.onChange(id, anew)
     }
   }
 }

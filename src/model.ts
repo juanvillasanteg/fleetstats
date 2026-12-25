@@ -533,7 +533,8 @@ export type SshProblem =
   | 'unclear'
 
 export type SshState = {
-  /** Orca has said which hosts it has, and this is not one of them: SSH is all there is. */
+  /** Orca does not have it, so SSH is all there is: it was added without Orca, or Orca has said which
+   *  hosts it has and this is not one of them. */
   only?: true
   /** Why the last try failed, or null; and when the next one is, on the worker's clock. */
   problem: SshProblem | null

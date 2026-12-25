@@ -77,9 +77,11 @@ Most of the code that reads each system comes from Fleet Monitor, whose author m
 A host with Linux or macOS can be read over SSH, which gives everything there is of it, its full list of processes too. **Nothing has to be installed on it**, and it does not have to be paired with Orca.
 
 1. Open **Settings** in the panel and, under **Hosts**, press the host, or **Add a host over SSH** for one that Orca does not have.
-2. Choose the name you connect with: what you write after `ssh` in a terminal. The names in your `~/.ssh/config` are there to pick from, and the one most like the host comes first. Any other name or address can be written.
-3. **Test the connection**. It has to connect without asking for anything: with a key, and with the host already in `known_hosts`. The same goes for any host on the way to it (`ProxyJump`). A Mac has to have **Remote Login** on, in System Settings > General > Sharing.
-4. When it answers, FleetStats says how many cores and how much memory it has, what it calls itself, and whether that matches what Orca says of the paired host. Two computers can match, so you decide whether to keep it. If the host calls itself something else later, its page says so and it is still read.
+2. Choose the name you connect with: what you write after `ssh` in a terminal. The names in your `~/.ssh/config` are there to pick from. One that is like the host's name is suggested first, for that alone: nothing has been connected to. Any other name or address can be written.
+3. **Test the connection**. FleetStats connects once with that name, to see that it works and that it is the right computer, and keeps nothing yet. Your own `ssh` does it, with the keys and the configuration it already has: FleetStats never sees a key, nor keeps one. It has to connect without asking for anything: with a key, and with the host already in `known_hosts`. The same goes for any host on the way to it (`ProxyJump`). A Mac has to have **Remote Login** on, in System Settings > General > Sharing.
+4. When it works, FleetStats says how many cores and how much memory the host has, and whether that matches what Orca says of the paired one. Two computers can match, so it also says the hostname, unless it is the name you see already: check that it is the computer you expect, and save it. If its hostname is another one later, its page says so and it is still read.
+
+Press the host again in **Settings** to see how its connection is, to change the name or to stop reading it. When something is wrong, the same name can be tested again there.
 
 A host that you add without Orca and pair afterwards is there twice, until you say on its page that they are the same one. One that you pair again is another for Orca: remove the old one under **Settings > Hosts**.
 

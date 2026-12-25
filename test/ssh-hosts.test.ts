@@ -295,8 +295,9 @@ test('a host that calls itself something else than when it was chosen is still r
   // Trying it and saving it again is to say that it is right.
   await ask('fleet.testSsh', { id: 'env-a', alias: 'build' })
   assert.deepEqual(await ask('fleet.saveSsh', { id: 'env-a', alias: 'build' }), { ok: true })
+  assert.equal(monitor().poller.stateOf('env-a')!.ssh!.was, undefined, 'there and then')
   await settle(5_000)
-  assert.equal(monitor().poller.stateOf('env-a')!.ssh!.was, undefined)
+  assert.deepEqual([monitor().poller.stateOf('env-a')!.ssh!.was, monitor().poller.stateOf('env-a')!.online], [undefined, true])
   await mounted.deactivate()
 })
 
@@ -446,11 +447,11 @@ describe('one that cannot be read', () => {
     const readings = history.all().length
     assert.ok(readings > 5)
     ssh.delete('env-a')
-    poller.sshChanged('env-a')
+    poller.sshChanged('env-a', true)
     assert.equal(poller.stateOf('env-a')!.ssh, undefined)
     assert.equal(poller.entries().find(({ state }) => state.id === 'env-a')!.history.all().length, readings)
     ssh.delete('ssh-1')
-    poller.sshChanged('ssh-1')
+    poller.sshChanged('ssh-1', true)
     assert.equal(poller.stateOf('ssh-1'), null)
     await pass(60_000)
     assert.equal(poller.stateOf('env-a')!.online, true, 'as any other that is paired')
@@ -498,15 +499,19 @@ describe('the worker', () => {
     await settle(5_000)
     assert.equal(monitor().poller.stateOf('env-a')!.ssh?.problem, null)
     assert.equal(monitor().poller.stateOf('env-a')!.online, true)
-    // Its key changes; the person mends that and saves the same name again: it is read there and then.
+    // Its key changes. Testing another name says nothing of the one it is read with; once the person has
+    // mended that, testing the same one does, and it is read there and then.
     ssh.ends.set('build', 'key-changed')
     await settle(20_000)
-    assert.equal(monitor().poller.stateOf('env-a')!.ssh!.problem, 'key-changed')
+    const before = ssh.read.length
+    assert.equal((await ask<SshTest>('fleet.testSsh', { id: 'env-a', alias: 'db' })).ok, true)
+    await settle(1_000)
+    assert.deepEqual([monitor().poller.stateOf('env-a')!.ssh!.problem, ssh.read.slice(before)], ['key-changed', ['db']])
     ssh.ends.delete('build')
-    await ask('fleet.testSsh', { id: 'env-a', alias: 'build' })
-    assert.deepEqual(await ask('fleet.saveSsh', { id: 'env-a', alias: 'build' }), { ok: true })
+    assert.equal((await ask<SshTest>('fleet.testSsh', { id: 'env-a', alias: 'build' })).ok, true)
     await settle(1_000)
     assert.equal(monitor().poller.stateOf('env-a')!.ssh!.problem, null)
+    assert.deepEqual(await ask('fleet.saveSsh', { id: 'env-a', alias: 'build' }), { ok: true })
     assert.ok(host.data().storage.sshHosts, 'in the store of the plugin')
 
     await ask('fleet.testSsh', { id: null, alias: 'db' })
@@ -602,7 +607,7 @@ describe('the worker', () => {
     }
   })
 
-  test('does not say which hosts are not in Orca before Orca has said which it has', async () => {
+  test('knows one that was added without Orca while Orca cannot say which it has, and only that one', async () => {
     // One that was added without Orca, and one that turned out to be its `Build Box`.
     const storage = { sshHosts: { rev: 1, hosts: { 'ssh-1': { alias: 'db', only: true }, 'env-a': { alias: 'build', only: true } } } }
     const { ask, settle, cli, mounted } = await worker(fakeSsh(), { storage, hold: true })
@@ -610,7 +615,11 @@ describe('the worker', () => {
       const shown = await ask<FleetSnapshot>('fleet.snapshot')
       return { listed: shown.cli.listed ?? false, only: shown.machines.filter(({ ssh }) => ssh?.only).map(({ id }) => id), there: shown.machines.length }
     }
-    assert.deepEqual(await said(), { listed: false, only: [], there: 3 })
+    assert.deepEqual(await said(), { listed: false, only: ['ssh-1'], there: 3 })
+    // There is nothing to compare it with, so nothing to be sure of either.
+    const came = await ask<SshTest>('fleet.testSsh', { id: 'ssh-1', alias: 'db' })
+    assert.ok(came.ok && came.same === null, JSON.stringify(came))
+    assert.deepEqual(await ask('fleet.saveSsh', { id: 'ssh-1', alias: 'db' }), { ok: true })
     cli.hold = false
     cli.release()
     await settle()

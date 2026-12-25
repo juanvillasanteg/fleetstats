@@ -20,6 +20,7 @@
 <style>
   .said { display: grid; gap: 7px; }
   .said h2 { margin: 0; text-wrap: pretty; }
+  .said > :global(:is(.act, .acts)) { margin-top: 2px; }
   .good :global(.icon) { color: var(--green); }
   p:not(.about) { line-height: 18px; color: color-mix(in srgb, var(--muted) 45%, var(--fg)); text-wrap: pretty; overflow-wrap: anywhere; }
 </style>

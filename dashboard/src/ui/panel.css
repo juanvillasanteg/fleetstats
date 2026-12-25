@@ -90,12 +90,14 @@ small { font-size: 11px; font-weight: 400; color: var(--muted); }
 .card { position: relative; isolation: isolate; min-width: 0; padding: 12px 14px 13px; border-radius: 18px; background: var(--card); }
 .card > h2 { display: flex; align-items: center; gap: 7px; min-height: 18px; margin-bottom: 3px; line-height: 18px; }
 .card > h2 small { margin-left: auto; }
-/* A button inside a card, and what is said beside one. */
+/* A button inside a card, two side by side where there is room, and what is said beside one. */
 .act { min-width: 0; padding: 6px 10px; border-radius: 10px; text-align: center; font-weight: 600; background: var(--track); }
 .act:hover { background: color-mix(in srgb, var(--fg) 20%, var(--card)); }
 .act.main { background: var(--fg); color: var(--bg); }
 .act.main:hover { background: var(--hi); }
 .act:is([aria-disabled=true], :disabled) { opacity: .55; cursor: default; }
+.acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.acts > .act { flex: 1 1 130px; }
 .about { font-size: 11px; line-height: 15px; color: var(--muted); text-wrap: pretty; }
 /* What is said under everything else, in the middle. */
 .foot { padding: 2px 20px 4px; font-size: 11px; line-height: 16px; text-align: center; color: var(--muted); text-wrap: pretty; }

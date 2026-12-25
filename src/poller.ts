@@ -36,7 +36,7 @@ import { clipText, isPluginKey, TEXT_LIMITS } from './bounds.ts'
 import type { CommandResult, CommandRunner } from './cli.ts'
 import { problemOf, type RemoteReader } from './ssh.ts'
 import { isSameHost, isSameName, type Known } from './same-host.ts'
-import type { Kept } from './ssh-hosts.ts'
+import { isAdded, type Kept } from './ssh-hosts.ts'
 import { MAC_FIGURES_MAX_AGE_MS, memoryElevated, memoryReasons, memorySummary, type HealthSettings, type MemoryRules } from './health.ts'
 import { CoreRing, MAX_CORES_KEPT } from './core-history.ts'
 import { HistoryRing } from './history.ts'
@@ -423,10 +423,12 @@ export class FleetPoller {
     return true
   }
 
-  /** Machine `id` is read in another way from now on: over SSH, with another alias, or not over SSH
-   *  any more. */
-  sshChanged(id: string): void {
-    this.settle(id, true)
+  /** What is kept of how machine `id` is read has changed. With `anew` it is read in another way from
+   *  now on: over SSH, with another alias, or not over SSH any more. */
+  sshChanged(id: string, anew: boolean): void {
+    this.settle(id, anew)
+    const slot = this.slots.get(id)
+    if (slot && !anew) this.remerge(slot, false)
     this.changed()
     this.tick()
   }
@@ -1487,7 +1489,7 @@ export class FleetPoller {
     const was = this.deps.kept?.(slot.id)?.name
     const now = state.host.hostname
     return {
-      ...(this.listed && this.isOnly(slot) ? { only: true } : {}),
+      ...(this.isOnly(slot) && (this.listed || isAdded(slot.id)) ? { only: true } : {}),
       problem: ssh?.problem ?? null,
       retryAt: ssh ? due.beacon : null,
       ...(like !== null ? { like } : {}),
