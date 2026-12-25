@@ -76,6 +76,7 @@ jobs:
         run: node tools/smoke-ssh.ts
         background: true
       - name: Read a host with BusyBox over SSH
+        id: busybox
         run: |
           docker run --rm -v "$PWD:/plugin:ro" -w /plugin node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f \
             sh -c 'apk add -q openssh && node tools/smoke-ssh.ts'
@@ -104,6 +105,9 @@ jobs:
         name: Unit tests
         run: npm test
       - wait: chromium
+      # The network of the runner changes when a container ends, and Chromium then drops what it was
+      # loading: a page stays blank.
+      - wait: busybox
       - name: Browser tests
         run: npm run test:panel
 
