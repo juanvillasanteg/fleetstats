@@ -1,7 +1,7 @@
 // Runs this computer's real system and process readers for about 25 seconds, outside Orca, and
 // prints what they read: the unit tests feed the parsers recorded text, so they cannot tell
 // whether the real files and counters look the way the parsers expect. It exits 1 when a reading
-// every machine has is missing or out of shape.
+// every machine has is missing or out of shape. On a busy computer it goes on until all has come.
 //
 //   node tools/smoke-system.ts
 //
@@ -10,19 +10,18 @@ import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
-import { performance } from 'node:perf_hooks'
 import { LinuxProcessSampler } from '../src/linux-processes.ts'
-import { LinuxSystemReader } from '../src/linux-system.ts'
-import { MacSystemReader } from '../src/mac-system.ts'
+import { LinuxSystemReader, linuxSystemRunBounded } from '../src/linux-system.ts'
+import { MacSystemReader, systemRunBounded } from '../src/mac-system.ts'
 import type { MacSystem } from '../src/model.ts'
 import type { ProcessSource } from '../src/monitor.ts'
-import { ProcessSampler, type ProcessTable } from '../src/processes.ts'
+import { processRunBounded, ProcessSampler, type ProcessTable } from '../src/processes.ts'
 import type { SystemReader } from '../src/sampler.ts'
 import { PowerShellHost } from '../src/win-host.ts'
 import { WindowsOwners } from '../src/win-owners.ts'
 import { WindowsProcessSampler } from '../src/win-processes.ts'
 import { WindowsSystemReader } from '../src/win-system.ts'
-import { check, checkOwnMemory, run, sleep } from './smoke.ts'
+import { checkAll, LastTwo, ownCpu, ownMemory, patient, run, settled, sleep, startChild, startOf, used, within, work, type Verdict } from './smoke.ts'
 
 const platform = process.platform
 const cores = (): number => os.cpus().length
@@ -32,25 +31,18 @@ let host: PowerShellHost | null = null
 let system: SystemReader
 let processes: ProcessSource
 if (platform === 'linux') {
-  system = new LinuxSystemReader()
-  processes = new LinuxProcessSampler({ cores })
+  system = new LinuxSystemReader({ exec: patient(linuxSystemRunBounded) })
+  processes = new LinuxProcessSampler({ cores, deadlineMs: 60_000 })
 } else if (platform === 'win32') {
   host = new PowerShellHost()
   system = new WindowsSystemReader({ host })
   processes = new WindowsProcessSampler({ host, cores, owners: new WindowsOwners() })
 } else if (platform === 'darwin') {
-  system = new MacSystemReader()
-  processes = new ProcessSampler({ cores })
+  system = new MacSystemReader({ exec: patient(systemRunBounded) })
+  processes = new ProcessSampler({ cores, exec: patient(processRunBounded) })
 } else {
   console.log(`nothing reads ${platform}`)
   process.exit(0)
-}
-
-/** Something for the readers to see: a core kept busy, and a file written and read back. */
-function work(ms: number): void {
-  const until = performance.now() + ms
-  let x = 0
-  while (performance.now() < until) x += Math.sqrt(x + 1)
 }
 
 /** Windows' display adapters as WMI lists them: name, device id and driver file. */
@@ -64,54 +56,45 @@ function displayAdapters(): string {
   }
 }
 
+/** Another process, whose start is known. */
+const other = startChild(process.execPath, ['-e', 'setTimeout(() => undefined, 900_000)'])
+
 async function timed<T>(label: string, fn: () => Promise<T>): Promise<T> {
-  const started = performance.now()
-  const cpu = process.cpuUsage()
+  const before = used()
   const value = await fn()
-  const used = process.cpuUsage(cpu)
-  console.log(`     ${label}: ${Math.round(performance.now() - started)} ms (this process: ${Math.round((used.user + used.system) / 1000)} ms of CPU)`)
+  const after = used()
+  console.log(`     ${label}: ${Math.round(after.at - before.at)} ms (this process: ${Math.round(after.cpu - before.cpu)} ms of CPU)`)
   return value
 }
+
+type Lists = LastTwo<{ table: ProcessTable }>
 
 async function main(): Promise<void> {
   console.log(`${platform} ${os.release()}, ${cores()} cores, node ${process.version}`)
   let snapshot: MacSystem | null = null
-  let first: ProcessTable | null = null
   let table: ProcessTable | null = null
-  let mark: { cpuUs: number; at: number } | null = null
-  let lastRound: { cpuMs: number; wallMs: number } | null = null
-  // The slowest cadence a runner can show is disk traffic (every 20 s), so four readings 7 s apart.
-  for (let round = 0; round < 4; round += 1) {
+  const lists: Lists = new LastTwo()
+  let verdicts: Verdict[] = []
+  // Disk traffic is what is read the least often of what is checked, every 20 s: four readings 7 s apart.
+  for (let round = 0; round < 4 || !settled(verdicts); round += 1) {
     if (round > 0) {
-      work(1_500)
-      await sleep(5_500)
+      // Something to see of this process.
+      work(300)
+      // Less while something is waited for: the `top` of a Mac ends when nobody asks for 20 s.
+      await sleep(round < 4 ? 6_500 : 2_000)
     }
     await timed(`system refresh ${round + 1}`, () => system.refresh())
     snapshot = system.snapshot()
-    const read = await timed(`process list ${round + 1}`, () => processes.localTable())
-    // What this process used between this list and the one before, by Node's own count.
-    const usage = process.cpuUsage()
-    const at = performance.now()
-    if (mark) lastRound = { cpuMs: (usage.user + usage.system - mark.cpuUs) / 1000, wallMs: at - mark.at }
-    mark = { cpuUs: usage.user + usage.system, at }
-    if (round === 0) first = read
-    table = read
+    const asked = used()
+    table = await timed(`process list ${round + 1}`, () => processes.localTable())
+    lists.add(asked, table && { table })
+    verdicts = [...ofSystem(snapshot), ...ofProcesses(lists)]
   }
   console.log('system:', JSON.stringify(snapshot, null, 1))
-
-  check(snapshot !== null, 'the system reader gives a snapshot')
-  const net = snapshot?.net ?? null
-  check(net !== null && typeof net.iface === 'string' && net.iface.length > 0, `network: an interface (${net?.iface ?? 'none'})`)
-  check(isCount(net?.rxBytesPerSec) && isCount(net?.txBytesPerSec), 'network: bytes per second in and out')
-  const disk = snapshot?.disk ?? null
-  check(isCount(disk?.totalBytes) && isCount(disk?.usedBytes) && disk!.totalBytes! > 2 ** 30 && disk!.usedBytes! <= disk!.totalBytes!, 'disk: space used and total')
-  check(isCount(disk?.readBytesPerSec) && isCount(disk?.writeBytesPerSec), 'disk: bytes per second read and written')
   console.log(`     gpu: ${snapshot?.gpu ? `${snapshot.gpu.percent}%` : 'none reported'}; battery: ${snapshot?.battery ? JSON.stringify(snapshot.battery) : 'none reported'}`)
   console.log(`     temperature: ${snapshot?.temp ? JSON.stringify(snapshot.temp) : 'none reported'}`)
   // What the reader's "is there a real GPU" rule had to go on, for whoever reads this log.
   if (platform === 'win32') console.log(`     display adapters: ${displayAdapters()}`)
-
-  check(first !== null && table !== null, 'the process list could be read')
   if (table) {
     const rows = table.rows
     console.log(`     ${rows.length} processes, CPU over ${table.cpuWindowMs} ms`)
@@ -120,37 +103,54 @@ async function main(): Promise<void> {
     const show = (r: (typeof rows)[number]): string => `${r.name} pid ${r.pid} user ${r.user ?? '-'} cpu ${r.cpu ?? '-'} mem ${r.mem === null ? '-' : Math.round(r.mem / 2 ** 20) + ' MB'}`
     console.log('     busiest:', byCpu.map(show).join(' | '))
     console.log('     largest:', byMem.map(show).join(' | '))
-    check(rows.length >= 5, 'processes: at least a handful')
-    check(table.cpuWindowMs !== null && table.cpuWindowMs >= 3_000 && table.cpuWindowMs <= 15_000, 'processes: CPU measured over the time between two readings')
-    check(rows.filter((r) => r.cpu !== null).length >= rows.length / 2, 'processes: most have a CPU figure')
-    // It may be nothing: some kernels count so roughly that a small process comes to that.
-    check(rows.filter((r) => isCount(r.mem)).length >= rows.length / 2, 'processes: most have a memory figure')
-    // macOS allows a `/` inside a process's short name; nowhere does a name hold a directory.
-    const pathLike = (name: string): boolean => name.includes('\\') || name.startsWith('/') || (platform !== 'darwin' && name.includes('/'))
-    check(rows.every((r) => r.name.length > 0 && !pathLike(r.name)), 'processes: every one has a name, and none is a path')
-    const self = rows.find((r) => r.pid === process.pid) ?? null
-    console.log(`     this process: ${self ? show(self) : 'not found'}; node says rss ${Math.round(process.memoryUsage().rss / 2 ** 20)} MB, started ${Math.round(process.uptime())} s ago`)
-    check(self !== null, 'processes: this process is in the list')
-    if (self) {
-      const rss = process.memoryUsage().rss
-      check(isCount(self.mem) && self.mem! > rss / 8 && self.mem! < rss * 4, 'processes: its memory is near what Node reports')
-      if (platform === 'linux') checkOwnMemory(self.mem)
-      // Against what Node itself says this process used between the last two readings (it works
-      // a core for 1.5 s of each 7 s round, about 21%, unless the machine holds it back).
-      const expected = lastRound === null ? null : lastRound.cpuMs / (lastRound.wallMs / 100)
-      const near = expected !== null && isCount(self.cpu) && Math.abs(self.cpu! - expected) <= Math.max(5, expected * 0.5)
-      check(near, `processes: its CPU is what Node says it used (${self.cpu}% against ${expected === null ? 'none' : expected.toFixed(1) + '%'})`)
-      const age = self.start === null ? null : Date.now() / 1000 - self.start
-      check(age !== null && Math.abs(age - process.uptime()) < 30, `processes: its start time is right (${age === null ? 'none' : Math.round(age) + ' s ago'})`)
-      // Windows names owners through qprocess, which not every edition has: checked where it is.
-      const qprocess = platform === 'win32' && existsSync(path.win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'qprocess.exe'))
-      if (platform !== 'win32' || qprocess) check(self.user === os.userInfo().username, `processes: its owner is this user (${self.user})`)
-      else console.log('     owners: none (qprocess is not on this Windows)')
-    }
+    const self = rows.find((r) => r.pid === process.pid)
+    console.log(`     this process: ${self ? show(self) : 'not found'}`)
   }
+  checkAll(verdicts)
+}
+
+function ofSystem(snapshot: MacSystem | null): Verdict[] {
+  const { net, disk } = snapshot ?? { net: null, disk: null }
+  const rates = isCount(net?.rxBytesPerSec) && isCount(net?.txBytesPerSec)
+  const space = isCount(disk?.totalBytes) && isCount(disk?.usedBytes)
+  const traffic = isCount(disk?.readBytesPerSec) && isCount(disk?.writeBytesPerSec)
+  return [
+    { ok: snapshot !== null || null, what: 'the system reader gives a snapshot' },
+    { ok: net ? !!net.iface : null, what: `network: an interface (${net?.iface ?? 'none'})` },
+    { ok: rates || null, what: `network: bytes per second in and out (${net?.rxBytesPerSec}, ${net?.txBytesPerSec})` },
+    { ok: space ? disk!.totalBytes! > 2 ** 30 && disk!.usedBytes! <= disk!.totalBytes! : null, what: `disk: space used and total (${disk?.usedBytes}, ${disk?.totalBytes})` },
+    { ok: traffic || null, what: `disk: bytes per second read and written (${disk?.readBytesPerSec}, ${disk?.writeBytesPerSec})` }
+  ]
+}
+
+function ofProcesses({ both }: Lists): Verdict[] {
+  if (!both) return [{ ok: null, what: 'the process list could be read, twice in a row' }]
+  const [before, last] = both
+  const { rows, cpuWindowMs } = last.table
+  const between = [last.asked.at - before.come.at, last.come.at - before.asked.at]
+  const withMemory = rows.filter((r) => isCount(r.mem)).length >= rows.length / 2
+  // macOS allows a `/` inside a process's short name; nowhere does a name hold a directory.
+  const pathLike = (name: string): boolean => name.includes('\\') || name.startsWith('/') || (platform !== 'darwin' && name.includes('/'))
+  const verdicts: Verdict[] = [
+    { ok: rows.length >= 5, what: `processes: at least a handful (${rows.length})` },
+    { ok: cpuWindowMs === null ? null : within(cpuWindowMs, between, 0, 500), what: `processes: CPU measured over the time between two readings (${cpuWindowMs} ms; from ${between.map(Math.round).join(' to ')})` },
+    { ok: cpuWindowMs === null ? null : rows.filter((r) => r.cpu !== null).length >= rows.length / 2, what: 'processes: most have a CPU figure' },
+    // It may be nothing: some kernels count so roughly that a small process comes to that.
+    { ok: withMemory || null, what: 'processes: most have a memory figure' },
+    { ok: rows.every((r) => r.name.length > 0 && !pathLike(r.name)), what: 'processes: every one has a name, and none is a path' }
+  ]
+  const self = rows.find((r) => r.pid === process.pid)
+  if (!self) return [...verdicts, { ok: false, what: 'processes: this process is in the list' }]
+  verdicts.push(ownMemory(self.mem), ownCpu(self.cpu, both), startOf(rows.find(({ pid }) => pid === other.child.pid)?.start, other.started))
+  // Windows names owners through qprocess, which not every edition has: checked where it is.
+  const qprocess = platform === 'win32' && existsSync(path.win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'qprocess.exe'))
+  if (platform !== 'win32' || qprocess) verdicts.push({ ok: self.user === null ? null : self.user === os.userInfo().username, what: `processes: its owner is this user (${self.user})` })
+  else console.log('     owners: none (qprocess is not on this Windows)')
+  return verdicts
 }
 
 await run(main, () => {
+  other.child.kill()
   processes.stop()
   host?.stop()
 })
