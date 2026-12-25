@@ -4,12 +4,14 @@
   import type { Card, Part } from '../model/host.ts'
   import { say } from '../text/index.ts'
   import BatteryCell from './BatteryCell.svelte'
+  import Coming from './Coming.svelte'
   import HostFact from './HostFact.svelte'
   import HostGraph from './HostGraph.svelte'
   import Icon from './Icon.svelte'
+  import type { Wait } from './wait.svelte.ts'
 
-  type Props = { card: Card; look: Look; period: number; now: number; movable: boolean; onopen: (part: Part | null) => void }
-  let { card, look, period, now, movable, onopen }: Props = $props()
+  type Props = { card: Card; /** For its first readings. */ wait: Wait | null; look: Look; period: number; now: number; movable: boolean; onopen: (part: Part | null) => void }
+  let { card, wait, look, period, now, movable, onopen }: Props = $props()
 
   const open = (part: Part) => (event: MouseEvent): void => {
     event.stopPropagation()
@@ -19,7 +21,7 @@
 
 <!-- The card is one big target for the mouse; the button with its name is the same for the keyboard. -->
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-<section class={['card tone host', card.live && 'live', !card.facts.length && 'short', movable && 'movable']} data-id={card.id} aria-label={card.name} onclick={() => onopen(null)}>
+<section class={['card tone host', (card.live || wait) && 'live', card.live && !card.facts.length && 'short', movable && 'movable']} data-id={card.id} aria-label={card.name} onclick={() => onopen(null)}>
   {#if movable}<i class="grip"></i>{/if}
   <header>
     <button type="button" class="who" aria-label={say('host.open', { host: card.name })} aria-keyshortcuts={movable ? 'Alt+ArrowUp Alt+ArrowDown' : undefined} title={movable ? say('host.keys') : undefined}>
@@ -47,6 +49,8 @@
         {#if fact}<HostFact {fact} host={card.name} {look} {onopen} />{:else}<span></span>{/if}
       {/each}
     </div>
+  {:else if wait}
+    <Coming {wait} />
   {/if}
 </section>
 
@@ -55,7 +59,8 @@
   /* The hosts share the height there is, and what each one gains is for its graphs, up to 120 px:
      a card is that and 152 px of text, or 113 without figures under the graphs. A sentence of two
      lines takes its second one from the graphs. */
-  .host.live { flex: 1 0 auto; max-height: calc(120px + 152px); display: flex; flex-direction: column; }
+  .host.live { flex: 1 0 auto; max-height: var(--tall); display: flex; flex-direction: column; }
+  .host > :global(.coming) { flex: 1; min-height: 146px; margin-top: 7px; }
   .host.live.short { max-height: calc(120px + 113px); }
   /* It can be dragged from anywhere: this only says so. */
   .grip { position: absolute; left: 50%; top: 4px; width: 26px; height: 3px; margin-left: -13px; border-radius: 2px; background: var(--muted); opacity: 0; transition: opacity .12s; }

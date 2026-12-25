@@ -75,12 +75,13 @@
   }
   function gather(scene: Address['scene']): void {
     shown.scene = scene
-    if (scene === 'real') shown.broken = undefined
+    if (scene === 'real') shown.broken = shown.wait = undefined
     Object.assign(shown.prefs, { page: null, panel: null, order: [] } satisfies Partial<Prefs>)
     restart()
   }
   function fail(how: string): void {
-    shown.broken = (how || undefined) as Address['broken']
+    shown.broken = how === 'error' || how === 'silent' ? how : undefined
+    shown.wait = how === 'always' ? how : Number(how) || undefined
     restart()
   }
   /** What is over the page: the settings, or connecting over SSH, with what comes of it. */
@@ -126,10 +127,12 @@
     </select>
   </label>
   <label>Reader
-    <select value={shown.broken ?? ''} disabled={shown.scene === 'real'} onchange={(event) => fail(event.currentTarget.value)}>
+    <select value={shown.broken ?? String(shown.wait ?? '')} disabled={shown.scene === 'real'} onchange={(event) => fail(event.currentTarget.value)}>
       <option value="">Works</option>
       <option value="error">Fails with an error</option>
       <option value="silent">Never answers</option>
+      <option value="3">Starts, in 3 seconds</option>
+      <option value="always">Always starting</option>
     </select>
   </label>
   <Segments name="Theme" options={themes} value={shown.theme} onpick={(theme) => (shown.theme = theme)} />

@@ -9,7 +9,7 @@ import type { MachineView } from '../../../src/model.ts'
 import { seriesOf, type Fleet, type SeriesName } from './fleet.ts'
 import type { Read } from './graph.ts'
 import { summaryOf, toldOf, type Forecast } from './history.ts'
-import type { Group, Processes, Weight } from './processes.ts'
+import type { Processes, Weight } from './processes.ts'
 
 /** Everything a card or a panel is worked out from. */
 export type Host = {
@@ -53,7 +53,7 @@ export type Block =
   | { kind: 'coresNow'; loads: readonly number[]; groups: CoreGroup[] }
   | { kind: 'cores'; title: string; loads: readonly number[]; groups: CoreGroup[]; cores: Cores | null; note: string; about: string }
   | { kind: 'shares'; title: string | null; note: string; shares: Share[]; total: number; limit: number | null; full: number; about: string | null }
-  | { kind: 'heaviest'; title: string | null; note: string; by: Weight; groups: Group[]; processes: Processes; about: string | null }
+  | { kind: 'heaviest'; title: string | null; note: string; by: Weight; /** How many of them. */ count: number; processes: Processes; about: string | null }
   | { kind: 'processes' }
   | { kind: 'levels'; rows: { word: string; range: string; share: number; time: string; red: boolean }[] }
   | { kind: 'cells'; title: string | null; note: string; count: number; used: number; full: number }

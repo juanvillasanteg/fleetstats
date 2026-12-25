@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 import type { Browser, Page } from 'playwright-core'
 import { AT_ONCE, launch, ORIGIN, serve, show, type Shown } from './browser.ts'
+import { DEFAULTS } from '../src/data/prefs.ts'
 import { TRIES, type FakeOrca } from './fake-orca.ts'
 import { ALIASES, SCENES, type Scene } from './samples.ts'
 
@@ -32,8 +33,8 @@ async function on(shown: Shown, use: (page: Page) => Promise<void>): Promise<voi
   }
 }
 /** Until there is a host on screen, if one is expected. */
-const opened = async (page: Page, { broken, scene }: Shown): Promise<void> => {
-  if (!broken && scene !== 'none') await page.locator('.host, [data-layer="page"], [data-layer="part"]').first().waitFor()
+const opened = async (page: Page, { broken, wait, scene }: Shown): Promise<void> => {
+  if (!broken && wait === undefined && scene !== 'none') await page.locator('.host, [data-layer="page"], [data-layer="part"]').first().waitFor()
 }
 const order = (page: Page): Promise<string[]> => page.locator('.host').evaluateAll((cards) => cards.map((card) => (card as HTMLElement).dataset.id!))
 const saved = (page: Page): Promise<Record<string, unknown>> => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? '{}'), PREFS)
@@ -96,6 +97,21 @@ async function later(page: Page): Promise<void> {
 }
 /** Stops the page's clock, for no list of processes to come between two looks: it needs `clock: true`. */
 const stop = async (page: Page): Promise<void> => page.clock.pauseAt(await page.evaluate(() => Date.now() + 10_000))
+/** Has the page hidden, or shown again. */
+const become = (page: Page, state: 'hidden' | 'visible'): Promise<void> =>
+  page.evaluate((state) => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
+    document.dispatchEvent(new Event('visibilitychange'))
+  }, state)
+/** The shapes of what is on its way: how many are seen, and how many move. */
+const coming = (page: Page): Promise<[seen: number, moving: number]> =>
+  page.evaluate(() => {
+    const seen = [...document.querySelectorAll('.coming')].filter((shape) => getComputedStyle(shape).visibility === 'visible')
+    return [seen.length, seen.flatMap((shape) => shape.getAnimations()).length]
+  })
+/** The panel with a worker that starts at `wait` seconds of a clock that is stopped, for as many hosts
+ *  as there were the last time, with something open since then. */
+const starting = (wait: number | 'always', open: object = {}): Shown => ({ live: false, clock: 'stopped', wait, prefs: { [PREFS]: { hosts: 3, ...open } } })
 /** New readings of every host, one after another, and all that the panel does with them. */
 async function read(page: Page, times = 1): Promise<void> {
   await page.evaluate((times) => { for (let i = 0; i < times; i += 1) window.fake.read() }, times)
@@ -668,11 +684,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   test('after being hidden, the map of cores asks for what it missed', () =>
     on({ ...at('linux-amd', 'cpu'), clock: true }, async (page) => {
       await page.waitForFunction(() => document.querySelectorAll('.map g').length >= 59)
-      for (const state of ['hidden', 'visible']) {
-        await page.evaluate((value) => {
-          Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => value })
-          document.dispatchEvent(new Event('visibilitychange'))
-        }, state)
+      for (const state of ['hidden', 'visible'] as const) {
+        await become(page, state)
         await later(page)
         assert.equal((await askedCores(page)).length, state === 'hidden' ? 1 : 2)
       }
@@ -976,6 +989,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     // The GPU's panel and not the CPU's: a list of processes is a reading too.
     for (const shown of [{ scene: 'ten', live: false }, at('linux-amd', 'gpu'), { ...at('blocked'), scene: 'odd' }] as Shown[]) {
       await on({ ...shown, calm: false, clock: true }, async (page) => {
+        // What is still to come moves, but not for longer than this.
+        await page.clock.runFor(10_000)
         await settled(page)
         await count(page)
         await page.clock.runFor(1_500)
@@ -1010,16 +1025,11 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('hidden or paused, no reading is drawn; back again, all of them are', () =>
     on({ live: false, clock: true }, async (page) => {
-      const hide = (state: string): Promise<void> =>
-        page.evaluate((value) => {
-          Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => value })
-          document.dispatchEvent(new Event('visibilitychange'))
-        }, state)
-      await hide('hidden')
+      await become(page, 'hidden')
       await count(page)
       await read(page, 5)
       assert.equal(await changes(page), 0)
-      await hide('visible')
+      await become(page, 'visible')
       await page.waitForFunction(() => window.changes > 0)
       await page.getByRole('button', { name: 'Options' }).click()
       await page.getByRole('menuitemcheckbox', { name: 'Pause the readings' }).click()
@@ -1068,8 +1078,11 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
           const name = said instanceof TransitionEvent ? said.propertyName : (said as AnimationEvent).animationName.replace(/^svelte-\w+-/, '')
           const its = now.get(on) ?? new Map()
           now.set(on, its)
-          if (how === 'moving') its.set(name, note(on, name))
-          else its.get(name)!.how = how
+          if (how !== 'moving') return void (its.get(name)!.how = how)
+          const move = note(on, name)
+          its.set(name, move)
+          // What is taken away with its animation says so to nobody else.
+          on.addEventListener('animationcancel', () => (move.how = 'cut short'), { once: true })
         })
       for (const event of ['transitionrun', 'animationstart']) listen(event, 'moving')
       for (const event of ['transitionend', 'animationend']) listen(event, 'ended')
@@ -1184,6 +1197,15 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       act: (page) => page.locator('[data-id="local"] .who').press('Alt+ArrowDown'),
       moves: ['overview section.card ended']
     },
+    'what is on its way moves until it comes': {
+      shown: starting(1),
+      act: async (page) => {
+        await page.clock.runFor(500)
+        await page.waitForFunction(() => window.moves.length === 3)
+        await page.clock.runFor(5_000)
+      },
+      moves: ['overview div.coming coming cut short']
+    },
     'the graphs move on when a stretch of time is over': {
       shown: { clock: true },
       act: async (page) => {
@@ -1210,12 +1232,182 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       }))
   }
 
-  test('Orca not answering is said, and so is that it has not answered yet', async () => {
+  test('Orca not answering is said with what to do, and to a screen reader that it has not answered yet', async () => {
     await on({ broken: 'error' }, async (page) => {
       await page.getByText('Orca is not answering').waitFor()
-      await page.getByText('unavailable').waitFor()
+      await page.getByText('under Settings > Plugins, or restart Orca.').waitFor()
+      assert.equal(await page.getByText('unavailable').count(), 0, 'and not as Orca says it')
     })
-    await on({ broken: 'silent' }, async (page) => page.getByText('Connecting to Orca…').waitFor())
+    await on({ broken: 'silent' }, async (page) => page.getByRole('status').getByText('Connecting to Orca… The first readings take a few seconds.').waitFor())
+  })
+
+  test('once that is said it stays while Orca is asked again, until it answers', () =>
+    on({ live: false, clock: 'stopped', broken: 'silent', prefs: { [PREFS]: { hosts: 3 } } }, async (page) => {
+      const failed = page.getByText('Orca is not answering')
+      const tries = (): Promise<number> => page.evaluate(() => window.fake.requests.length)
+      /** Lets this many seconds pass, and looks at each. */
+      const still = async (seconds: number): Promise<void> => {
+        for (let s = 0; s < seconds; s += 1) {
+          await page.clock.runFor(1_000)
+          assert.deepEqual([await failed.count(), await page.locator('.coming').count()], [1, 0], `try ${await tries()}`)
+        }
+      }
+      await page.clock.runFor(9_999)
+      assert.equal(await failed.count(), 0)
+      await page.clock.runFor(1)
+      await still(34)
+      assert.ok((await tries()) >= 3)
+      await page.evaluate(() => window.fake.mend('error'))
+      await still(12)
+      await page.evaluate(() => window.fake.mend())
+      await page.clock.runFor(5_000)
+      assert.deepEqual([await failed.count(), await page.locator('.coming').count(), (await order(page)).length], [0, 0, 3])
+    }))
+
+  /** Where each of these is, to the pixel. */
+  const placesOf = (page: Page, what: string): Promise<number[][]> =>
+    page.locator(what).evaluateAll((all) => all.map((node) => node.getBoundingClientRect()).map(({ x, y, width, height }) => [x, y, width, height].map((side) => Math.round(side * 10) / 10)))
+
+  test('the hosts come to where their empty cards were, one after another, and nothing moves from its place', async () => {
+    for (const width of [406, 300]) {
+      await on({ ...starting(1), width }, async (page) => {
+        const places = (): Promise<number[][]> => placesOf(page, '[data-layer="overview"] > .head, main > .card')
+        await page.clock.runFor(900)
+        const before = await places()
+        assert.deepEqual([before.length, (await coming(page))[0], await page.locator('.host').count()], [4, 3, 0], 'as many as there were')
+        for (const [hosts, plots] of [[1, 0], [1, 3], [3, 3], [3, 5], [3, 8]]) {
+          await page.clock.runFor(hosts === 1 && !plots ? 150 : 700)
+          assert.deepEqual([await page.locator('.host').count(), await page.locator('.plot').count()], [hosts, plots])
+          assert.deepEqual(await places(), before, `${hosts} hosts and ${plots} graphs, ${width} px wide`)
+        }
+        assert.deepEqual(await coming(page), [0, 0])
+      })
+    }
+  })
+
+  test('and so on the page of a host that was open, which is there from the start and takes no focus', async () => {
+    for (const width of [406, 300]) {
+      await on({ ...starting(1, { page: 'linux-amd' }), width, calm: false }, async (page) => {
+        const places = async (): Promise<number[][]> => [...(await placesOf(page, '[data-layer="page"] > .head, [data-layer="page"] > .bar')), (await placesOf(page, '[data-layer="page"] main .card'))[0]!.slice(0, 3)]
+        await page.clock.runFor(900)
+        const before = await places()
+        assert.deepEqual([await layers(page), await focused(page), await page.locator('[data-layer="overview"] .coming').count()], [['page'], 'BODY', 0])
+        await page.clock.runFor(1_700)
+        await page.locator('[data-layer="page"] h1', { hasText: 'render-box' }).waitFor()
+        assert.deepEqual([await places(), await card(page, 'cpu').count()], [before, 0], 'it is there, and has not been read')
+        await page.clock.runFor(1_400)
+        assert.deepEqual([await places(), await card(page, 'cpu').count()], [before, 1])
+        assert.deepEqual([await layers(page), await focused(page)], [['page'], 'BODY'])
+      })
+    }
+    // The first time after an update it is not known how many hosts there were, which says nothing of the page.
+    await on(starting(1, { page: 'linux-amd', hosts: undefined }), async (page) => {
+      await page.clock.runFor(300)
+      for (let ms = 300; !(await card(page, 'cpu').count()); ms += 50) {
+        assert.ok(ms < 5_000)
+        assert.deepEqual([await layers(page), (await coming(page))[0] > 0], [['page'], true], `the shapes are there until the cards are, ${ms} ms`)
+        await page.clock.runFor(50)
+      }
+    })
+    await on(starting('always', { page: 'linux-amd' }), async (page) => {
+      await page.clock.runFor(500)
+      await page.getByRole('button', { name: 'Back to all hosts' }).click()
+      await page.locator('[data-layer="page"]').waitFor({ state: 'detached' })
+      await page.clock.runFor(500)
+      assert.deepEqual([await layers(page), (await coming(page))[0]], [['overview'], 3], 'it can be left before it comes')
+    })
+  })
+
+  test('what comes in under 300 ms has nothing before it', async () => {
+    await on({ ...starting(0.2), step: 20 }, async (page) => {
+      for (let ms = 0; ms < 600; ms += 20) {
+        assert.deepEqual([await coming(page), await page.getByText('Connecting to Orca').count()], [[0, 0], 0], `${ms} ms`)
+        await page.clock.runFor(20)
+      }
+      assert.equal(await page.locator('.plot').count(), 8)
+    })
+    await on(starting('always'), async (page) => {
+      await page.clock.runFor(299)
+      assert.deepEqual(await coming(page), [0, 0])
+      await page.clock.runFor(1)
+      assert.deepEqual(await coming(page), [3, 0], 'and with less motion asked for, nothing moves later either')
+    })
+  })
+
+  test('they stop moving when Orca does not answer, when the panel is hidden or paused, and behind something else', () =>
+    on({ ...starting(1), wait: undefined, broken: 'silent', calm: false }, async (page) => {
+      await page.clock.runFor(500)
+      assert.deepEqual(await coming(page), [3, 3])
+      await become(page, 'hidden')
+      assert.deepEqual(await coming(page), [3, 0])
+      await become(page, 'visible')
+      assert.deepEqual(await coming(page), [3, 3])
+      await page.getByRole('button', { name: 'Options' }).click()
+      await page.getByRole('menuitemcheckbox', { name: 'Pause the readings' }).click()
+      assert.deepEqual(await coming(page), [3, 0])
+      await page.getByRole('button', { name: 'Options' }).click()
+      await page.getByRole('menuitemcheckbox', { name: 'Pause the readings' }).click()
+      assert.deepEqual(await coming(page), [3, 3])
+      await page.getByRole('button', { name: 'Options' }).click()
+      await page.getByRole('menuitem', { name: 'Settings' }).click()
+      assert.deepEqual(await coming(page), [3, 0])
+      await page.keyboard.press('Escape')
+      await page.clock.runFor(9_400)
+      assert.deepEqual(await coming(page), [3, 3])
+      await page.clock.runFor(100)
+      await page.getByText('Orca is not answering').waitFor()
+      assert.equal(await page.locator('.coming').count(), 0)
+    }))
+
+  test('a worker that does not say which hosts there are is not waited for for ever, nor is a host that is never read', async () => {
+    await on({ old: true, live: false, clock: 'stopped', prefs: { [PREFS]: { hosts: 5 } } }, async (page) => {
+      await page.clock.runFor(400)
+      assert.deepEqual([(await order(page)).length, (await coming(page))[0]], [3, 2])
+      await page.clock.runFor(10_000)
+      assert.deepEqual([(await order(page)).length, await page.locator('.coming').count(), (await saved(page)).hosts], [3, 0, 5])
+    })
+    await on({ scene: 'sparse', live: false, clock: 'stopped' }, async (page) => {
+      await page.clock.runFor(400)
+      assert.deepEqual([await page.locator('.host .coming').count(), await page.locator('[data-id="new"] .coming').count()], [1, 1])
+      await page.clock.runFor(10_000)
+      assert.equal(await page.locator('.coming').count(), 0)
+      await page.locator('[data-id="new"]').getByText('Its first reading is on its way.').waitFor()
+    })
+    await on({ ...at('new'), scene: 'ssh', clock: 'stopped' }, async (page) => {
+      const shown = async (): Promise<number[]> => [await page.locator('[data-layer="page"] .coming').count(), await page.locator('[data-layer="page"] .bar').count(), await page.getByRole('button', { name: 'Try again now' }).count()]
+      assert.deepEqual(await shown(), [2, 1, 0], 'it is being reached')
+      await page.clock.runFor(10_000)
+      assert.deepEqual(await shown(), [0, 0, 1])
+    })
+  })
+
+  test('how many hosts there are is all that is kept of them for the next time', () =>
+    on({ live: false }, async (page) => {
+      assert.deepEqual([await saved(page), await page.evaluate(() => Object.keys(localStorage))], [{ ...DEFAULTS, hosts: 3 }, [PREFS]])
+      await page.evaluate(() => window.fake.change((machines) => machines.slice(0, 2)))
+      assert.equal((await saved(page)).hosts, 2)
+    }))
+
+  test('a list of processes has its room before it comes, and says that it is on its way when it takes too long', async () => {
+    for (const late of [false, true]) {
+      await on({ live: false, clock: 'stopped' }, async (page) => {
+        await answers(page, 'fleet.processes', 'late')
+        await page.locator('[data-id="linux-amd"] .who').click()
+        await page.clock.runFor(400)
+        assert.equal((await coming(page))[0], 1)
+        const words = card(page, 'processes').getByText('Reading the processes…')
+        const room = (): Promise<number> => card(page, 'processes').evaluate((node) => node.getBoundingClientRect().height)
+        const before = await room()
+        if (late) {
+          await page.clock.runFor(10_000)
+          assert.deepEqual([await card(page, 'processes').locator('.coming').count(), await words.count()], [0, 1])
+        } else {
+          await page.evaluate(() => window.answer())
+          await card(page, 'processes').locator('li').nth(4).waitFor()
+          assert.deepEqual([await room(), await card(page, 'processes').locator('.coming').count(), await words.count()], [before, 0, 0])
+        }
+      })
+    }
   })
 
   /** Runs `check` at each width a sidebar may have. The panel starts again at each, in the same page:

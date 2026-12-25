@@ -14,6 +14,7 @@ import '../src/charts/charts.css'
 import { readAddress, writeAddress } from './address.ts'
 import { fakeOrca } from './fake-orca.ts'
 import { realOrca } from './real-orca.ts'
+import { SCENES } from './samples.ts'
 import { THEMES, type Theme } from './themes.ts'
 
 /** What the bar can ask of the frame. */
@@ -33,9 +34,10 @@ function dress(theme: Theme): void {
 dress(address.theme)
 
 // The panel remembers what the address says, and the browser nothing: two tabs do not mix.
+if (address.scene !== 'real') address.prefs.hosts = SCENES[address.scene](Date.now()).length
 Object.defineProperty(window, 'localStorage', { value: { getItem: () => JSON.stringify(address.prefs), setItem() {} } })
-const { scene, live, broken, over, aliases } = address
-const panel = new Panel(scene === 'real' ? realOrca() : (fakeOrca({ scene, live, broken, ssh: address.try ?? 'same', ...(aliases && { aliases: [] }) }).orca as FrameOrca))
+const { scene, live, broken, wait, over, aliases } = address
+const panel = new Panel(scene === 'real' ? realOrca() : (fakeOrca({ scene, live, broken, wait, ssh: address.try ?? 'same', ...(aliases && { aliases: [] }) }).orca as FrameOrca))
 mount(App, { target: document.getElementById('app')!, props: { panel } })
 if (over === 'settings') panel.openSettings()
 if (over === 'ssh') {

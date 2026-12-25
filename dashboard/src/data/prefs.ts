@@ -23,6 +23,8 @@ export type Prefs = {
   sort: Sort
   /** The hosts' ids as the person put them. */
   order: string[]
+  /** How many hosts there were the last time, for that many to be on their way: only the number. */
+  hosts: number
   /** The host whose page is open. */
   page: string | null
   /** The component whose panel is open, over the overview or over its host's page. */
@@ -30,7 +32,7 @@ export type Prefs = {
 }
 export type Place = { host: string; part: Part }
 
-export const DEFAULTS: Prefs = { style: 'bars', colors: 'cool', rate: 2_000, minutes: 30, scale: 'machine', sort: 'cpu', order: [], page: null, panel: null }
+export const DEFAULTS: Prefs = { style: 'bars', colors: 'cool', rate: 2_000, minutes: 30, scale: 'machine', sort: 'cpu', order: [], hosts: 1, page: null, panel: null }
 
 const KEY = 'fleetstats:panel'
 
@@ -55,6 +57,8 @@ function read(store: Store | null): Record<string, unknown> {
 }
 
 const one = <T>(choices: readonly T[], value: unknown, fallback: T): T => (choices.includes(value as T) ? (value as T) : fallback)
+/** More than anybody has would only be a mistake. */
+const HOSTS_MAX = 50
 const ids = (value: unknown): string[] => (Array.isArray(value) ? value.filter((id) => typeof id === 'string') : [])
 
 /** What was saved, with the default for anything missing or not understood. */
@@ -69,6 +73,7 @@ export function loadPrefs(store: Store | null): Prefs {
     scale: one(SCALES, saved.scale, DEFAULTS.scale),
     sort: one(SORTS, saved.sort, DEFAULTS.sort),
     order: ids(saved.order),
+    hosts: Number.isInteger(saved.hosts) ? Math.max(1, Math.min(HOSTS_MAX, saved.hosts as number)) : DEFAULTS.hosts,
     page: typeof saved.page === 'string' ? saved.page : null,
     panel: typeof panel.host === 'string' && PARTS.includes(panel.part as Part) ? { host: panel.host, part: panel.part as Part } : null
   }

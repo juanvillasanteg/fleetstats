@@ -3,6 +3,7 @@
   import { fly } from 'svelte/transition'
   import type { MachineView } from '../../../src/model.ts'
   import type { Look } from '../charts/plan.ts'
+  import { COMING } from '../model/coming.ts'
   import { label, parentOf, tagOf } from '../model/fleet.ts'
   import { aboutHost, cardsOf, factsOf, type PageCard } from '../model/page.ts'
   import { SCALES } from '../model/processes.ts'
@@ -11,6 +12,7 @@
   import { lastWords, storyOf } from '../model/story.ts'
   import { say } from '../text/index.ts'
   import { isCalm } from './drag.ts'
+  import Coming from './Coming.svelte'
   import Icon from './Icon.svelte'
   import Menu, { type Heading, type Item } from './Menu.svelte'
   import type { Panel } from './panel.svelte.ts'
@@ -23,6 +25,8 @@
   const name = $derived(label(machine))
   const status = $derived(statusOf(machine))
   const live = $derived(isRead(machine))
+  /** For its first readings, which its cards come with. */
+  const wait = $derived(panel.waitFor(machine.id))
   const parent = $derived(live ? parentOf(machine, panel.machines) : null)
   /** What its processes go by: what was chosen for this host, or else what it is short of. */
   let chosen = $state<{ host: string; by: 'cpu' | 'memory' } | null>(null)
@@ -70,13 +74,13 @@
   </div>
   <Menu name={say('menu.options')} items={options}><Icon name="more" /></Menu>
 </header>
-{#if live}<div class="bar"><Periods {panel} /></div>{/if}
+{#if live || wait}<div class="bar"><Periods {panel} /></div>{/if}
 {#key machine.id}
   <main class="scroll" in:fly={step()}>
     <p class="hero">{storyOf(machine, status, panel.fleet)}</p>
     {#if !live}
       {#if lastWords(machine)}<p class="muted plain">{lastWords(machine)}</p>{/if}
-      {#if !machine.online && !trouble}<button type="button" class="card retry" disabled={retrying} onclick={retry}>{say(retrying ? 'page.retrying' : 'page.retry')}</button>{/if}
+      {#if !machine.online && !trouble && !wait}<button type="button" class="card retry" disabled={retrying} onclick={retry}>{say(retrying ? 'page.retrying' : 'page.retry')}</button>{/if}
     {/if}
     {#if trouble}
       <SaidCard said={trouble}>
@@ -97,6 +101,8 @@
           <PartCard {card} {panel} host={name} {look} {by} onby={(next) => (chosen = { host: machine.id, by: next })} onopen={() => panel.open({ panel: { host: machine.id, part: card.part } })} />
         {/each}
       </div>
+    {:else if wait}
+      {#each COMING as height (height)}<Coming card {height} {wait} />{/each}
     {/if}
     {#if offersSsh(machine)}
       <button type="button" class="card link" onclick={() => panel.connect(machine.id)}><span>{say('ssh.offer')}</span><Icon name="right" size={12} /></button>
@@ -110,11 +116,9 @@
 {/key}
 
 <style>
-  .head { padding-left: 10px; }
   .names :global(.pop) { width: max-content; margin-left: -6px; }
   .names :global(.pick) { display: flex; align-items: center; gap: 4px; max-width: 100%; padding: 0 6px; border-radius: 7px; }
   .names :global(.pick:is(:hover, [aria-expanded='true'])) { background: var(--card); }
-  .bar { flex: none; padding: 0 10px 10px; }
   .plain { padding: 0 6px; }
   .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .mono { font: 11px/16px var(--orca-font-mono, ui-monospace, monospace); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
@@ -122,6 +126,6 @@
   .link { display: flex; align-items: center; gap: 8px; }
   .link span { flex: 1; }
   button.card:hover { background: var(--press); }
-  @media (max-width: 350px) { .bar { padding: 0 7px 8px; } .cards { gap: 8px; } }
+  @media (max-width: 350px) { .cards { gap: 8px; } }
   @media (max-width: 270px) { .cards { grid-template-columns: minmax(0, 1fr); } }
 </style>

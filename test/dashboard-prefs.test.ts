@@ -12,7 +12,7 @@ test('bars and cool colours to begin with, and what was chosen afterwards', () =
   assert.deepEqual(loadPrefs(store()), DEFAULTS)
   assert.deepEqual([DEFAULTS.style, DEFAULTS.colors], ['bars', 'cool'])
   const s = store()
-  const chosen = { ...DEFAULTS, style: 'pixels', rate: 500, order: ['b', 'a'], page: 'b', panel: { host: 'b', part: 'gpu' } } as const
+  const chosen = { ...DEFAULTS, style: 'pixels', rate: 500, order: ['b', 'a'], hosts: 3, page: 'b', panel: { host: 'b', part: 'gpu' } } as const
   savePrefs(s, { ...chosen, order: [...chosen.order] })
   assert.deepEqual(loadPrefs(s), chosen)
 })
@@ -22,6 +22,11 @@ test('what is not understood is the default, one by one', () => {
   assert.deepEqual(prefs, { ...DEFAULTS, colors: 'heat', order: ['a'] })
   assert.deepEqual(loadPrefs(store({ [KEY]: 'not json' })), DEFAULTS)
   assert.deepEqual(loadPrefs(store({ [KEY]: 'null' })), DEFAULTS)
+})
+
+test('how many hosts there were is a whole number, of at least this computer, and not one that nobody has', () => {
+  const kept = [3, 1, 0, -2, 2.5, 1e9, '4', null, undefined].map((hosts) => loadPrefs(store({ [KEY]: { hosts } })).hosts)
+  assert.deepEqual(kept, [3, 1, 1, 1, 1, 50, 1, 1, 1])
 })
 
 test('a frame with no storage works, and forgets', () => {

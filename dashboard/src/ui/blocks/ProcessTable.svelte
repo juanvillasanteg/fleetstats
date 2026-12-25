@@ -5,6 +5,7 @@
   import { impact, lasting, memorySize, percentFine } from '../../text/figures.ts'
   import { say } from '../../text/index.ts'
   import { copyText } from '../clipboard.ts'
+  import Coming from '../Coming.svelte'
   import type { Panel } from '../panel.svelte.ts'
 
   let { panel }: { panel: Panel } = $props()
@@ -106,8 +107,10 @@
   }
 </script>
 
-{#if processes.why}
-  <p class="why" aria-busy={processes.loading}>{processes.why}</p>
+{#if processes.loading}
+  <Coming height={620} words={processes.why ?? ''} />
+{:else if processes.why}
+  <p class="why">{processes.why}</p>
 {:else}
   <input type="search" placeholder={say('processes.find')} aria-label={say('processes.find')} value={query} oninput={find} />
   <!-- svelte-ignore a11y_no_static_element_interactions -->

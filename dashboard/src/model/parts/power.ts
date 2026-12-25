@@ -4,7 +4,7 @@ import { say } from '../../text/index.ts'
 import { powerOf } from '../host.ts'
 import { seriesOf } from '../fleet.ts'
 import { toldOf, totalOf } from '../history.ts'
-import { heaviest, type Processes } from '../processes.ts'
+import type { Processes } from '../processes.ts'
 import { chartOf, graph, note, oldNote, sentences, table, type Block, type Host, type PartView, type Tube } from '../view.ts'
 
 const NAMED = 8
@@ -22,7 +22,7 @@ function energyOf({ machine, fleet }: Host): { energy: string; time: string } | 
  *  processor, which is most of what makes a computer draw. */
 export function energyBlock(processes: Processes): Block {
   const by = processes.hasEnergy ? 'energy' : 'cpu'
-  return { kind: 'heaviest', title: say('block.energy'), note: say('block.now'), by, groups: heaviest(processes, by, NAMED), processes, about: by === 'cpu' && !processes.why ? say('about.energy.estimated') : null }
+  return { kind: 'heaviest', title: say('block.energy'), note: say('block.now'), by, count: NAMED, processes, about: by === 'cpu' && !processes.why ? say('about.energy.estimated') : null }
 }
 
 function sayPower(host: Host, { cpu, gpu, total }: NonNullable<ReturnType<typeof powerOf>>): string {

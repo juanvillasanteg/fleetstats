@@ -3,10 +3,10 @@
 import type { FleetReadyView, FleetView } from '../data/binding.ts'
 import { say } from '../text/index.ts'
 
-export type Notice = { text: string; more: string | null; /** There is nothing else to show. */ alone: boolean }
+export type Notice = { text: string; more: string | null; /** There is nothing else to show. */ alone: boolean; /** The error as it came, for whoever points at it. */ error?: string }
 
 export function noticeOf(view: FleetView | null): Notice | null {
-  if (view && !view.ready && view.error) return { text: say('fleet.failed'), more: say('fleet.failed.more', { error: view.error }), alone: true }
+  if (view && !view.ready && view.error) return { text: say('fleet.failed'), more: say('fleet.failed.more'), alone: true, error: view.error }
   if (!view?.ready || !view.machines.length) return { text: say('fleet.connecting'), more: say('fleet.connecting.more'), alone: true }
   const text = missingFrom(view)
   return text === null ? null : { text, more: null, alone: false }
@@ -15,6 +15,9 @@ export function noticeOf(view: FleetView | null): Notice | null {
 /** Whether these are all the hosts there are. Not until Orca has said which it has, which takes longer
  *  than reading this computer. */
 export const isListed = (view: FleetView | null): view is FleetReadyView => view?.ready === true && noticeOf(view) === null && view.cli?.listed === true
+
+/** Whether Orca may still say which hosts it has. */
+export const isWaiting = (view: FleetView | null): boolean => (view?.ready ? !view.cli?.listed && missingFrom(view) === null : !view?.error)
 
 /** Whether this computer is the only one there is. */
 export const isAlone = (view: FleetView | null): boolean => isListed(view) && view.machines.length === 1 && view.machines[0]!.kind === 'local'

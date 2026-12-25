@@ -8,7 +8,8 @@ import { PARTS, type Part } from './host.ts'
 import { CARDS, layoutOf } from './layout.ts'
 import { VIEWS } from './parts/index.ts'
 import type { Processes } from './processes.ts'
-import { isRead } from './status.ts'
+import { isComing, isRead, statusOf } from './status.ts'
+import { storyOf } from './story.ts'
 import { joined, some, type CardView, type Host, type PanelView, type Tone } from './view.ts'
 
 export function hostOf(machine: MachineView, fleet: Fleet, cores: Cores | null, processes: Processes, by: Host['by'] = 'cpu'): Host {
@@ -31,9 +32,11 @@ export function cardsOf(host: Host): PageCard[] {
 export const partsOf = (host: Host): { part: Part; name: string; tone: Tone }[] =>
   isRead(host.machine) ? PARTS.filter((part) => VIEWS[part].has(host)).map((part) => ({ part, name: VIEWS[part].name(host), tone: VIEWS[part].tone })) : []
 
-/** One component's panel. One that was open and is not there any more says so. */
+/** One component's panel. One that was open and is not there any more says so, or that it is on its way. */
 export function panelOf(part: Part, host: Host): PanelView {
-  return isRead(host.machine) && VIEWS[part].has(host) ? VIEWS[part].panel(host) : { say: say('say.notNow'), blocks: [] }
+  const { machine, fleet } = host
+  if (isComing(machine)) return { say: storyOf(machine, statusOf(machine), fleet), blocks: [] }
+  return isRead(machine) && VIEWS[part].has(host) ? VIEWS[part].panel(host) : { say: say('say.notNow'), blocks: [] }
 }
 
 /** Under the host's name: "This computer · up 4d 7h · 34 ms". */

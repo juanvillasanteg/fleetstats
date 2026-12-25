@@ -37,7 +37,7 @@
 {:else if block.kind === 'shares'}
   <Shares shares={block.shares} total={block.total} limit={block.limit} full={block.full} {look} {onout} />
 {:else if block.kind === 'heaviest'}
-  <Heaviest by={block.by} groups={block.groups} processes={block.processes} {look} />
+  <Heaviest by={block.by} count={block.count} processes={block.processes} {look} />
 {:else if block.kind === 'processes'}
   <ProcessTable {panel} />
 {:else if block.kind === 'levels'}

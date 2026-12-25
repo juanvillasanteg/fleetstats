@@ -98,7 +98,7 @@ export const cpu: PartView = {
         ...graph(usage(host, say('block.usage')), 180),
         ...(guest ? [] : graph(chartOf(host, 'cpuw', { title: say('block.power', { chip: say('part.cpu') }), show: watts, least: 10, now: machine.system?.power?.cpuW }))),
         ...coresBlock(host),
-        { kind: 'heaviest', title: say('block.uses'), note: say('block.now'), by: 'cpu', groups: heaviest(processes, 'cpu', NAMED), processes, about: null },
+        { kind: 'heaviest', title: say('block.uses'), note: say('block.now'), by: 'cpu', count: NAMED, processes, about: null },
         ...(estimated ? [] : levelsOf(seriesOf(machine, 'tot'), fleet.thresholds.cpu, fleet)),
         table([
           [say('reading.model'), modelName(about.cpuModel)],

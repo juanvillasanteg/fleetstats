@@ -293,7 +293,10 @@ describe('what is said instead of the hosts, or above them', () => {
   test('starting, failing, and nothing to say', () => {
     assert.equal(noticeOf(null)?.text, 'Connecting to Orca…')
     assert.equal(noticeOf({ ready: false, error: null, machines: [] })?.text, 'Connecting to Orca…')
-    assert.equal(noticeOf({ ready: false, error: 'unavailable', machines: [] })?.text, 'Orca is not answering')
+    const failed = noticeOf({ ready: false, error: 'unavailable', machines: [] })!
+    assert.equal(failed.text, 'Orca is not answering')
+    assert.match(failed.more!, /asks again .* Settings > Plugins, or restart Orca/, 'and what to do, instead of the error as it came')
+    assert.ok(!failed.more!.includes('unavailable'))
     assert.equal(noticeOf(ready({})), null)
   })
   test('hosts that cannot be read are told above the ones that can', () => {

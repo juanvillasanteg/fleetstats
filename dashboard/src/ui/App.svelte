@@ -9,6 +9,7 @@
   import { label } from '../model/fleet.ts'
   import { say } from '../text/index.ts'
   import { isCalm } from './drag.ts'
+  import ComingPage from './ComingPage.svelte'
   import HostPage from './HostPage.svelte'
   import Overview from './Overview.svelte'
   import type { Panel } from './panel.svelte.ts'
@@ -19,10 +20,10 @@
   let { panel }: { panel: Panel } = $props()
 
   const look: Look = $derived({ style: panel.prefs.style, heat: panel.prefs.colors === 'heat' })
-  const { page, place, settings, setup } = $derived(panel)
+  const { page, comingPage, place, settings, setup } = $derived(panel)
   /** What is open, from the back to the front: only the last one can be used. As text, so that a
    *  reading, which makes every host anew, does not count as opening something. */
-  const open = $derived(['overview', page && 'page', place && 'part', settings && 'settings', setup && 'setup'].filter(Boolean).join(' '))
+  const open = $derived(['overview', (page || comingPage) && 'page', place && 'part', settings && 'settings', setup && 'setup'].filter(Boolean).join(' '))
   const front = $derived(open.split(' ').at(-1)!)
 
   $effect(() => (panel.naming === null ? undefined : panel.nameProcesses(panel.naming)))
@@ -41,6 +42,7 @@
   // What opens takes the focus, and what opened it has it back when it closes. What was open from
   // before does not: the person may be typing somewhere else in Orca.
   let root: HTMLElement
+  let visibility = $state<DocumentVisibilityState>('visible')
   const openers: { layer: string; from: Element | null; host: string | null }[] = []
   $effect.pre(() => {
     // Before the page changes: what has the focus now is what was pressed.
@@ -60,9 +62,10 @@
     } else if (names.length > 1 && started) layer?.querySelector<HTMLElement>('[data-first]')?.focus({ preventScroll: true })
   })
 
-  // After the one above, which has to know whether this is the first time.
+  // After the one above, which has to know whether this is the first time. What was open may come later
+  // than the first host.
   $effect(() => {
-    if (panel.machines.length) started = true
+    if (panel.machines.length && !panel.opening) started = true
   })
 
   const byMouse = (on: boolean): void => void document.documentElement.classList.toggle('mouse', on)
@@ -72,12 +75,14 @@
 </script>
 
 <svelte:window {onkeydown} />
-<svelte:document onpointerdowncapture={() => byMouse(true)} onkeydowncapture={() => byMouse(false)} />
+<svelte:document bind:visibilityState={visibility} onpointerdowncapture={() => byMouse(true)} onkeydowncapture={() => byMouse(false)} />
 
-<div class="panel" bind:this={root} data-colors={panel.prefs.colors}>
+<div class={['panel', (visibility === 'hidden' || panel.paused) && 'away']} bind:this={root} data-colors={panel.prefs.colors}>
   <div class={['layer', open.includes('page') && 'aside']} data-layer="overview" inert={front !== 'overview'}><Overview {panel} {look} /></div>
-  {#if page}
-    <div class="layer inside page" data-layer="page" role="region" aria-label={label(page)} inert={front !== 'page'} transition:fly={aside()}><HostPage {panel} machine={page} {look} /></div>
+  {#if page || comingPage}
+    <div class="layer inside page" data-layer="page" role="region" aria-label={page ? label(page) : say('menu.host')} inert={front !== 'page'} transition:fly={aside()}>
+      {#if page}<HostPage {panel} machine={page} {look} />{:else}<ComingPage {panel} />{/if}
+    </div>
   {/if}
   {#if place}
     <!-- The keyboard closes it with Escape, and with its button. -->

@@ -1,26 +1,31 @@
 // The panel's state: what was read, what is open and what the person chose. The components show it
 // and call its methods; everything they show is worked out by the functions of model/.
+import { SvelteMap } from 'svelte/reactivity'
 import type { MachineView, SshSetup } from '../../../src/model.ts'
 import type { FleetReadyView, FleetView } from '../data/binding.ts'
 import { coreHistory } from '../data/cores.ts'
 import { openFeed, type Feed, type FrameOrca } from '../data/feed.ts'
 import { DEFAULTS, loadPrefs, savePrefs, storeOf, type Place, type Prefs } from '../data/prefs.ts'
 import { sshLine, type SshLine } from '../data/ssh.ts'
+import { comingOf, withRoom, type Room } from '../model/coming.ts'
 import { arrange, type Fleet } from '../model/fleet.ts'
 import { cardOf, type Card, type Part } from '../model/host.ts'
-import { isAlone, isListed, noticeOf } from '../model/notice.ts'
+import { isAlone, isListed, isWaiting, noticeOf } from '../model/notice.ts'
 import { hostOf } from '../model/page.ts'
 import { onWindows } from '../model/ssh.ts'
 import { processesOf, type ProcessAnswer } from '../model/processes.ts'
 import type { Host } from '../model/view.ts'
+import { isComing } from '../model/status.ts'
 import { Setup } from './setup.svelte.ts'
+import { Wait } from './wait.svelte.ts'
 
 const MINUTE = 60_000
 /** The components whose panel names processes. */
 const NAMING: ReadonlySet<Part> = new Set<Part>(['cpu', 'memory', 'processes', 'power', 'battery'])
 
-/** Every host's card, and the time their graphs end at and cover. */
-export type Overview = { cards: Card[]; now: number; period: number }
+/** Every host's card, the same with room for those that are still to come, and the time their graphs
+ *  end at and cover. */
+export type Overview = { cards: Card[]; list: (Card | Room)[]; now: number; period: number }
 
 export class Panel {
   #store = storeOf(window)
@@ -52,6 +57,13 @@ export class Panel {
   /** Whether Orca has said which hosts it has: until then, none is said to be missing. */
   listed = $derived(isListed(this.view))
   alone = $derived(isAlone(this.view))
+  /** For Orca to say which hosts it has. A worker of an earlier version never does. */
+  wait = new Wait().begin({ limited: false })
+  #waiting = $derived(this.wait.age !== 'old' && isWaiting(this.view))
+  /** How many hosts are still on their way. */
+  coming = $derived(this.#waiting ? comingOf(this.view, this.prefs.hosts) : 0)
+  /** For the first readings of each host that has none. */
+  #waits = new SvelteMap<string, Wait>()
   windows = $derived(onWindows(this.machines))
   /** The host whose page is open, and the one whose component is. One that left the fleet closes
    *  them, and opens them again if it was only the worker starting over. */
@@ -60,6 +72,10 @@ export class Panel {
     const machine = this.#find(this.prefs.panel?.host ?? null)
     return machine ? { machine, part: this.prefs.panel!.part } : null
   })
+  /** The page that was open the last time is on its way, as its host is; and so may be its panel, or one
+   *  that was over the overview. */
+  comingPage = $derived(this.#waiting && this.prefs.page !== null && !this.page)
+  opening = $derived(this.comingPage || (this.#waiting && this.prefs.panel !== null && !this.place))
 
   /** The newest list of processes, and whose it is. */
   #answer: ProcessAnswer | null = $state.raw(null)
@@ -99,12 +115,12 @@ export class Panel {
     })
   }
 
-  #drawn: Overview = { cards: [], now: 0, period: 0 }
+  #drawn: Overview = { cards: [], list: [], now: 0, period: 0 }
   /** While something covers the overview, or a card is in the air, it is left as it was. */
   overview: Overview = $derived.by(() => {
-    if (this.page || this.place || this.held) return this.#drawn
+    if (this.page || this.comingPage || this.place || this.held) return this.#drawn
     const cards = this.machines.map((machine) => cardOf(machine, this.fleet))
-    this.#drawn = { cards, now: this.now, period: this.prefs.minutes * MINUTE }
+    this.#drawn = { cards, list: withRoom(cards, this.prefs.order, this.coming), now: this.now, period: this.prefs.minutes * MINUTE }
     return this.#drawn
   })
 
@@ -112,9 +128,33 @@ export class Panel {
     this.#ssh = sshLine(orca)
     this.#feed = openFeed(orca, this.#watching(), (view, now) => {
       this.#cores.record(view.machines)
+      this.#expect(view)
       this.view = view
       this.now = now
     })
+  }
+
+  /** Before `view` is shown, waits for what it says that is still to come: which hosts there are, and
+   *  the first readings of each. How many there are is kept, for as many to be waited for the next time. */
+  #expect(view: FleetView): void {
+    // A host takes the place of the shape that there was until Orca said that it has it.
+    const seen = this.#waiting && this.wait.age === 'late'
+    const coming = view.machines.filter(isComing).map(({ id }) => id)
+    for (const id of coming) if (!this.#waits.has(id)) this.#waits.set(id, new Wait().begin({ seen }))
+    for (const [id, wait] of this.#waits) {
+      if (coming.includes(id)) continue
+      wait.end()
+      this.#waits.delete(id)
+    }
+    if (isWaiting(view)) this.wait.begin({ limited: view.ready })
+    else this.wait.end()
+    if (isListed(view) && view.machines.length !== this.prefs.hosts) this.choose({ hosts: view.machines.length })
+  }
+
+  /** For the first readings of a host, if they are on their way and it has not taken too long. */
+  waitFor(id: string): Wait | null {
+    const wait = this.#waits.get(id)
+    return wait && wait.age !== 'old' ? wait : null
   }
 
   #find(id: string | null): MachineView | null {
@@ -163,7 +203,7 @@ export class Panel {
     if (this.setup) this.finish(this.setup)
     else if (this.settings) this.settings = false
     else if (this.place) this.choose({ panel: null })
-    else if (this.page) this.choose({ page: null })
+    else if (this.page || this.comingPage) this.choose({ page: null })
     else return false
     return true
   }
