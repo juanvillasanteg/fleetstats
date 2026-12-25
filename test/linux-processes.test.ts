@@ -13,6 +13,7 @@ import {
   parseAuxvPageSize,
   parseBootTime,
   parsePasswd,
+  parseStatm,
   parseUptimeTicks,
   parseProcStat,
   pidsOf,
@@ -25,7 +26,7 @@ import { LIST_CACHE_MS, MAX_PROCESSES, NAME_MAX } from '../src/processes.ts'
 import { FakeTime, fixtureText, flush } from './helpers.ts'
 
 /** `exe` is where /proc/<pid>/exe points; without one the link cannot be read. */
-type Proc = { pid: number; comm: string; state?: string; ppid: number; utime: number; stime?: number; start: number; vsize?: number; rss: number; uid?: number; exe?: string }
+type Proc = { pid: number; comm: string; state?: string; ppid: number; utime: number; stime?: number; start: number; vsize?: number; rss: number; /** Its pages that are of files or shared; null when its statm cannot be read. */ shared?: number | null; uid?: number; exe?: string }
 
 /** One /proc/<pid>/stat: 52 fields, the ones read here set and the rest plausible. */
 const statLine = (p: Proc): string =>
@@ -218,7 +219,7 @@ const reading = (at: number, rows: [number, number, number][], wallAt = at, sinc
   at,
   wallAt,
   sinceBootTicks,
-  rows: rows.map(([pid, cpuTicks, startTicks]) => ({ pid, ppid: 1, name: `p${pid}`, user: 'example', cpuTicks, startTicks, start: 1_794_412_345 + Math.floor(startTicks / 100), mem: pid * 4_096 }))
+  rows: rows.map(([pid, cpuTicks, startTicks]) => ({ pid, ppid: 1, name: `p${pid}`, user: 'example', cpuTicks, startTicks, start: 1_794_412_345 + Math.floor(startTicks / 100), mem: pid * 4_096, rss: pid * 8_192 }))
 })
 
 describe('the table', () => {
@@ -230,7 +231,7 @@ describe('the table', () => {
     assert.equal(byPid.get(10)!.cpu, 100, '300 ticks are 3 s of CPU, in 3 s')
     assert.equal(byPid.get(11)!.cpu, 0)
     assert.equal(byPid.get(12)!.cpu, 50, 'started since the last reading: 1.5 s of CPU over the 3 s window')
-    assert.deepEqual(byPid.get(12), { pid: 12, ppid: 1, name: 'p12', user: 'example', cpu: 50, mem: 12 * 4_096, energy: null, start: 1_794_412_345 + 102 })
+    assert.deepEqual(byPid.get(12), { pid: 12, ppid: 1, name: 'p12', user: 'example', cpu: 50, mem: 12 * 4_096, rss: 12 * 8_192, energy: null, start: 1_794_412_345 + 102 })
     assert.deepEqual([table.takenAt, table.cpuWindowMs, table.memAgeMs, table.energyWindowMs, table.total], [103_000, 3_000, 0, null, 3])
   })
 
@@ -337,9 +338,12 @@ function fakeProc(platform = 'linux') {
     if (path === '/etc/passwd') return state.passwd
     if (path === '/proc/stat') return state.procStat
     if (path === '/proc/uptime') return state.uptime
-    const match = /^\/proc\/(\d+)\/stat$/.exec(path)
-    const proc = match ? procs.get(Number(match[1])) : undefined
-    return proc ? statLine(proc) : null
+    const [, pid, file] = /^\/proc\/(\d+)\/(statm?)$/.exec(path) ?? []
+    const proc = procs.get(Number(pid))
+    if (!proc) return null
+    if (file === 'stat') return statLine(proc)
+    if (proc.shared === null) return null
+    return `90000 ${proc.rss} ${proc.shared ?? 0} 200 0 5000 0\n`
   }
   const readDir = async (path: string): Promise<string[] | null> => {
     state.lists += 1
@@ -378,33 +382,60 @@ function desktop(platform = 'linux') {
     { pid: 1, comm: 'systemd', ppid: 0, utime: 412, stime: 1_204, start: 2, rss: 3_204, uid: 0 },
     { pid: 2, comm: 'kthreadd', ppid: 0, utime: 0, stime: 12, start: 2, vsize: 0, rss: 0, uid: 0 },
     { pid: 37, comm: 'kworker/3:0H-events_highpri', state: 'I', ppid: 2, utime: 0, stime: 4, start: 14, vsize: 0, rss: 0, uid: 0 },
-    { pid: 900, comm: 'postgres', ppid: 1, utime: 100, stime: 50, start: 4_000, rss: 20_000, uid: 4_999 },
+    { pid: 900, comm: 'postgres', ppid: 1, utime: 100, stime: 50, start: 4_000, rss: 20_000, shared: 18_000, uid: 4_999 },
     { pid: 4100, comm: 'bash', ppid: 1, utime: 20, stime: 10, start: 8_000_000, rss: 1_250 },
-    { pid: 4242, comm: '(Web Content) (x)', ppid: 4_100, utime: 91_250, stime: 20_412, start: 8_126_040, rss: 151_204 }
+    { pid: 4242, comm: '(Web Content) (x)', ppid: 4_100, utime: 91_250, stime: 20_412, start: 8_126_040, rss: 151_204, shared: 40_000 }
   )
   return proc
 }
 
 describe('the process sampler', () => {
-  test('every process, its owner, memory and start; kernel threads left out; nothing but stat and the exe link read', async () => {
+  test('every process, its owner, memory and start; kernel threads left out; nothing but stat, statm and the exe link read', async () => {
     const pc = desktop()
     const table = (await pc.sampler.localTable())!
     assert.deepEqual(table.rows, [
-      { pid: 1, ppid: 0, name: 'systemd', user: 'root', cpu: null, mem: 3_204 * 4_096, energy: null, start: BOOT },
-      { pid: 900, ppid: 1, name: 'postgres', user: '4999', cpu: null, mem: 20_000 * 4_096, energy: null, start: BOOT + 40 },
-      { pid: 4100, ppid: 1, name: 'bash', user: 'example', cpu: null, mem: 1_250 * 4_096, energy: null, start: BOOT + 80_000 },
-      { pid: 4242, ppid: 4_100, name: '(Web Content) (x)', user: 'example', cpu: null, mem: 151_204 * 4_096, energy: null, start: BOOT + 81_260 }
+      { pid: 1, ppid: 0, name: 'systemd', user: 'root', cpu: null, mem: 3_204 * 4_096, rss: 3_204 * 4_096, energy: null, start: BOOT },
+      { pid: 900, ppid: 1, name: 'postgres', user: '4999', cpu: null, mem: 2_000 * 4_096, rss: 20_000 * 4_096, energy: null, start: BOOT + 40 },
+      { pid: 4100, ppid: 1, name: 'bash', user: 'example', cpu: null, mem: 1_250 * 4_096, rss: 1_250 * 4_096, energy: null, start: BOOT + 80_000 },
+      { pid: 4242, ppid: 4_100, name: '(Web Content) (x)', user: 'example', cpu: null, mem: 111_204 * 4_096, rss: 151_204 * 4_096, energy: null, start: BOOT + 81_260 }
     ])
     assert.deepEqual([table.takenAt, table.cpuWindowMs, table.memAgeMs, table.energyWindowMs, table.total], [pc.time.now(), null, 0, null, 4])
     assert.equal(pc.sampler.latestTable(), table)
-    // The privacy rule: of a process, its stat file, its directory's owner and where its exe
+    // The privacy rule: of a process, its stat and statm files, its directory's owner and where its exe
     // link points, and nothing else. No link could be read here, so each has its kernel name.
-    const allowed = /^(?:\/proc\/\d+\/stat|\/proc\/stat|\/proc\/uptime|\/proc\/self\/auxv|\/etc\/passwd)$/
+    const allowed = /^(?:\/proc\/\d+\/statm?|\/proc\/stat|\/proc\/uptime|\/proc\/self\/auxv|\/etc\/passwd)$/
     assert.deepEqual(pc.state.reads.filter((path) => !allowed.test(path)), [])
     assert.equal(pc.state.reads.some((path) => /cmdline|environ|exe|cwd|status|comm/.test(path)), false)
     assert.deepEqual(pc.state.owners.sort(), ['/proc/1', '/proc/4100', '/proc/4242', '/proc/900'], 'no owner is asked of a kernel thread')
     assert.deepEqual(pc.state.links.sort(), ['/proc/1/exe', '/proc/4100/exe', '/proc/4242/exe', '/proc/900/exe'], 'nor its executable; and no other link is read')
     assert.equal(pc.time.pending, 0, 'the deadline of a finished reading is cleared')
+  })
+
+  test('the pages of its own: all but those of files and shared, and nothing out of shape', () => {
+    assert.deepEqual(parseStatm('90000 5000 1800 200 0 5000 0\n'), { own: 3_200, shared: 1_800 })
+    assert.equal(parseStatm('90000 5000 5100 200 0 5000 0\n')!.own, 0, 'never less than nothing')
+    for (const bad of ['', '90000 5000', '90000 5000 x', '90000 -5 3 0', null]) assert.equal(parseStatm(bad), null, String(bad))
+  })
+
+  test('many that share a lot come to no more than they have, and one that ends meanwhile has none', async () => {
+    const pc = fakeProc()
+    // A database: 2 MB of each, and 400 MB that are the same ones for all.
+    for (let pid = 100; pid < 150; pid += 1) pc.put({ pid, comm: 'postgres', ppid: 1, utime: 0, start: 500, rss: 102_912, shared: 102_400 })
+    pc.put({ pid: 200, comm: 'gone', ppid: 1, utime: 0, start: 500, rss: 5_000, shared: null })
+    const { rows, own } = (await pc.sampler.localTable())!
+    assert.equal(own, true)
+    assert.equal(rows.reduce((sum, { mem }) => sum + (mem ?? 0), 0), 50 * 2 * 2 ** 20)
+    assert.deepEqual(rows.at(-1)!.mem, null, 'its resident size is of another kind')
+  })
+
+  test('where the system does not tell what is shared, all that each has, and it does not say otherwise', async () => {
+    // Not one statm that can be read; and gVisor, where none has anything shared.
+    for (const shared of [null, 0]) {
+      const pc = fakeProc()
+      pc.put({ pid: 1, comm: 'init', ppid: 0, utime: 0, start: 2, rss: 300, shared }, { pid: 9, comm: 'sh', ppid: 1, utime: 0, start: 90, rss: 500, shared })
+      const table = (await pc.sampler.localTable())!
+      assert.deepEqual([Object.hasOwn(table, 'own'), table.rows.map(({ mem }) => mem)], [false, [300 * 4_096, 500 * 4_096]])
+    }
   })
 
   test('CPU % between two readings, 2 s apart at the least; a reused pid starts again', async () => {
@@ -662,7 +693,7 @@ describe('the process sampler', () => {
     assert.equal(pc.state.maxInFlight, READ_BATCH)
     assert.ok(pc.state.maxLinksInFlight <= READ_BATCH, 'the link reads take no place of their own')
     assert.equal(pc.state.links.length, pc.state.owners.length, 'one link and one owner for each process kept or tried')
-    assert.ok(pc.state.reads.length < MAX_PROCESSES + 300, 'it stops reading once it has enough')
+    assert.ok(pc.state.reads.filter((path) => path.endsWith('/stat')).length < MAX_PROCESSES + 300, 'it stops reading once it has enough')
   })
 
   test('a reading that does not finish is answered as failed, and no second one starts beside it', async () => {
@@ -733,7 +764,7 @@ describe('the process sampler', () => {
         throw new Error('no')
       }
     })
-    assert.deepEqual((await partly.localTable())!.rows, [{ pid: 7, ppid: 1, name: 'lonely', user: null, cpu: null, mem: 10 * FALLBACK_PAGE_BYTES, energy: null, start: null }])
+    assert.deepEqual((await partly.localTable())!.rows, [{ pid: 7, ppid: 1, name: 'lonely', user: null, cpu: null, mem: 10 * FALLBACK_PAGE_BYTES, rss: 10 * FALLBACK_PAGE_BYTES, energy: null, start: null }])
   })
 
   test('nothing at all is read off Linux; setPublishing and stop have nothing to do', async () => {

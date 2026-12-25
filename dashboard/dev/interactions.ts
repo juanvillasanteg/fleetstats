@@ -720,6 +720,14 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.equal(await sheet(page).locator('input').count(), 0)
     }))
 
+  test('what is not known of a program is a dash, and not nothing', () =>
+    on({ ...at('started'), scene: 'odd' }, async (page) => {
+      const known = card(page, 'processes').locator('li', { hasText: 'chrome' }).locator('b')
+      await known.first().waitFor()
+      assert.match((await known.allInnerTexts()).join(), /^–,\d/)
+      assert.deepEqual(await card(page, 'processes').locator('li', { hasText: 'MsMpEng' }).locator('b').allInnerTexts(), ['–', '–'])
+    }))
+
   test('the processes of a page go by CPU or by memory, without opening anything', () =>
     on(at('local'), async (page) => {
       const names = (): Promise<string[]> => card(page, 'processes').locator('li > span').allInnerTexts()

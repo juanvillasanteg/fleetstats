@@ -1,8 +1,8 @@
 <!-- Every process of a host, to find one and to see what weighs most. While the pointer is on the
      list, or one of them is open, it keeps its order: nothing moves from under the hand. -->
 <script lang="ts">
-  import { listed, type Process, type Sort } from '../../model/processes.ts'
-  import { impact, lasting, memorySize, percentFine } from '../../text/figures.ts'
+  import { listed, weightOf, type Process, type Sort, type Weight } from '../../model/processes.ts'
+  import { lasting, percentFine } from '../../text/figures.ts'
   import { say } from '../../text/index.ts'
   import { copyText } from '../clipboard.ts'
   import type { Panel } from '../panel.svelte.ts'
@@ -31,7 +31,7 @@
     return next
   })
   const more = $derived(list.matched - list.rows.length)
-  const columns = $derived<{ sort: Sort; name: string }[]>([
+  const columns = $derived<{ sort: Weight; name: string }[]>([
     { sort: 'cpu', name: say('part.cpu') },
     { sort: 'memory', name: say('part.memory') },
     ...(processes.hasEnergy ? [{ sort: 'energy' as const, name: say('processes.energy') }] : [])
@@ -54,11 +54,6 @@
     if (column !== sort) return undefined
     const rising = column === 'name' || column === 'user' || column === 'pid'
     return rising !== flipped ? 'ascending' : 'descending'
-  }
-  function valueOf(process: Process, column: Sort): string {
-    if (column === 'cpu') return process.cpu === null ? '–' : percentFine(process.cpu)
-    if (column === 'memory') return process.memory === null ? '–' : memorySize(process.memory)
-    return process.energy === null ? '–' : impact(process.energy)
   }
   function detailsOf(process: Process): [string, string | null][] {
     return [
@@ -129,7 +124,7 @@
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
           <tr data-pid={process.pid} class={[process.pid === open && 'open']} onclick={() => (open = open === process.pid ? null : process.pid)}>
             <td><button type="button" class="name cut" aria-expanded={process.pid === open} aria-label={say('processes.details', { name: process.name, pid: String(process.pid) })}>{process.name}</button><small class="cut">{process.pid}{process.user ? `, ${process.user}` : ''}</small></td>
-            {#each columns as column (column.sort)}<td class={[column.sort === sort && 'on']}>{valueOf(process, column.sort)}</td>{/each}
+            {#each columns as column (column.sort)}<td class={[column.sort === sort && 'on']}>{weightOf(process, column.sort)}</td>{/each}
           </tr>
           {#if process.pid === open}
             <tr class="details">

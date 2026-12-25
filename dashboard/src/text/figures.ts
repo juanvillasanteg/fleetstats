@@ -28,7 +28,11 @@ export function percentChange(value: number): string {
 export const gib = (bytes: number): string => figure(bytes / GIB, 1)
 /** A machine's memory: "32", or "7.8" where a decimal tells something. */
 export const gibTotal = (bytes: number): string => (bytes / GIB < 9.95 && Math.abs(bytes / GIB - Math.round(bytes / GIB)) > 0.05 ? gib(bytes) : figure(bytes / GIB))
-export const memorySize = (bytes: number): string => (bytes >= GIB ? say('unit.gb', { value: gib(bytes) }) : say('unit.mb', { value: figure(bytes / MIB) }))
+/** "22.7 GB", "812 MB", and "<1 MB" for a little that would come to none. */
+export function memorySize(bytes: number): string {
+  if (bytes > 0 && bytes < MIB / 2) return say('unit.mb.tiny')
+  return bytes >= GIB ? say('unit.gb', { value: gib(bytes) }) : say('unit.mb', { value: figure(bytes / MIB) })
+}
 /** "24 GB", for how much a computer has. */
 export const memoryTotal = (bytes: number): string => say('unit.gb', { value: gibTotal(bytes) })
 export const memoryOf = (used: number, total: number): string => say('note.of', { used: gib(used), total: gibTotal(total) })

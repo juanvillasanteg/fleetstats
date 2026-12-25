@@ -44,7 +44,8 @@
 // virtual machine on an Apple M1 Max (kernel 7.0, Node 24) a reading took about 1 ms of CPU, and
 // about 4 ms when every part was due; no GPU or battery was there to be read.
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
-import { open, readdir, type FileHandle } from 'node:fs/promises'
+import { close, open, read } from 'node:fs'
+import { readdir } from 'node:fs/promises'
 import { performance } from 'node:perf_hooks'
 import { createRunBounded, type ExecFile } from './mac-memory.ts'
 import {
@@ -248,22 +249,29 @@ const MAX_HWMON_INPUTS = 16
 
 // --- reading files ---------------------------------------------------------------------------
 
-export type ReadFile = (path: string) => Promise<string | null>
+export type ReadFile = (path: string, oneLine?: boolean) => Promise<string | null>
 export type ReadDir = (path: string) => Promise<string[] | null>
 
 /** Small enough to come out of Node's buffer pool: nearly every file read here fits in it. */
 const FIRST_CHUNK_BYTES = 2_048
 const NEXT_CHUNK_BYTES = 64 * 1024
 
+// With plain descriptors: there are hundreds of files in a list of processes, and a FileHandle for
+// each takes twice as long in the Node that Orca has.
+const openFile = (path: string): Promise<number> => new Promise((resolve, reject) => open(path, 'r', (error, file) => (error ? reject(error) : resolve(file))))
+const readChunk = (file: number, chunk: Buffer, from: number): Promise<number> => new Promise((resolve, reject) => read(file, chunk, from, chunk.length - from, null, (error, bytes) => (error ? reject(error) : resolve(bytes))))
+const closeFile = (file: number): Promise<void> => new Promise((resolve) => close(file, () => resolve()))
+
 /**
  * A file's bytes, read to its end, or null when it cannot be read or holds more than `maxBytes`.
  * It is read until a read gives nothing, because the kernel's files report no size and may hand
- * over a part at a time; no more than `maxBytes` and one chunk is ever held. Never throws.
+ * over a part at a time; no more than `maxBytes` and one chunk is ever held. With `oneLine`, for the
+ * files that the kernel gives at once, a read that is not full is the last. Never throws.
  */
-export async function readBytesBounded(path: string, maxBytes = MAX_FILE_BYTES): Promise<Buffer | null> {
-  let handle: FileHandle | null = null
+export async function readBytesBounded(path: string, maxBytes = MAX_FILE_BYTES, oneLine = false): Promise<Buffer | null> {
+  let file: number | null = null
   try {
-    handle = await open(path, 'r')
+    file = await openFile(path)
     const full: Buffer[] = []
     let chunk = Buffer.allocUnsafe(FIRST_CHUNK_BYTES)
     let used = 0
@@ -274,24 +282,25 @@ export async function readBytesBounded(path: string, maxBytes = MAX_FILE_BYTES):
         chunk = Buffer.allocUnsafe(NEXT_CHUNK_BYTES)
         used = 0
       }
-      const { bytesRead } = await handle.read(chunk, used, chunk.length - used, null)
+      const bytesRead = await readChunk(file, chunk, used)
       if (bytesRead === 0) break
       used += bytesRead
       total += bytesRead
       if (total > maxBytes) return null
+      if (oneLine && used < chunk.length) break
     }
     full.push(chunk.subarray(0, used))
     return Buffer.concat(full, total)
   } catch {
     return null
   } finally {
-    if (handle) await handle.close().catch(() => undefined)
+    if (file !== null) await closeFile(file)
   }
 }
 
 /** A file's text (UTF-8), or null: readBytesBounded. */
-export async function readTextBounded(path: string, maxBytes = MAX_FILE_BYTES): Promise<string | null> {
-  const bytes = await readBytesBounded(path, maxBytes)
+export async function readTextBounded(path: string, maxBytes = MAX_FILE_BYTES, oneLine = false): Promise<string | null> {
+  const bytes = await readBytesBounded(path, maxBytes, oneLine)
   return bytes ? bytes.toString('utf8') : null
 }
 

@@ -67,6 +67,7 @@ export function localAnswer(machineId: string, table: ProcessTable | null, now: 
     memAgeMs: table.memAgeMs,
     energyWindowMs: table.energyWindowMs,
     total: table.total,
+    ...(table.own ? { own: true } : {}),
     columns: EMPTY
   }
   return fitted(answer, table.rows, maxBytes)
@@ -90,6 +91,7 @@ export function remoteAnswer(machineId: string, state: MachineState | null, line
     memAgeMs: record.memAgeMs,
     energyWindowMs: record.energyWindowMs,
     total: record.total,
+    ...(record.own ? { own: true } : {}),
     columns: EMPTY
   }
   return fitted(answer, record.rows, maxBytes)

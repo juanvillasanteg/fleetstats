@@ -134,7 +134,7 @@ export function linuxHost(clock: { up: number; boot?: string }, over: Record<str
     if (word === 'gpu') return '=/sys/class/drm/card0\t\n=/sys/class/drm/card0/device/power/runtime_status\tactive\n=/sys/class/drm/card0/device/gpu_busy_percent\t12'
     if (word === 'temp') return '=/sys/class/hwmon/hwmon0/name\tcoretemp\n=/sys/class/hwmon/hwmon0/temp1_label\tPackage id 0\n=/sys/class/hwmon/hwmon0/temp1_input\t51000'
     if (word === 'battery') return '=/sys/class/power_supply\t\n=/sys/class/power_supply/BAT0/type\tBattery\n=/sys/class/power_supply/BAT0/status\tDischarging\n=/sys/class/power_supply/BAT0/capacity\t80'
-    if (word === 'processes') return `1 (systemd) S 0 10 10 5 1000 100\n77 (Web Content) R 1 ${clock.up * 50} 0 9000 1000 300\n88 ((sd-pam)) S 1 0 0 9001 1000 1\n=/proc/uptime\t${clock.up}.00 1.00`
+    if (word === 'processes') return `1 (systemd) S 0 10 10 5 1000 100 900 100 40\n77 (Web Content) R 1 ${clock.up * 50} 0 9000 1000 300 900 300 50\n88 ((sd-pam)) S 1 0 0 9001 1000 1 9 1 1\n=/proc/uptime\t${clock.up}.00 1.00`
     if (word === 'who' || word === 'owners') return rest.flatMap((pid) => [`${pid} ${pid === '1' ? 0 : 1000}`, ...(word === 'who' && pid === '77' ? [`${pid}/firefox (deleted)`] : [])]).join('\n')
     if (question === 'helper temp') return '\u0001cpu 61 energy 100000 5000\r'
     return ''
