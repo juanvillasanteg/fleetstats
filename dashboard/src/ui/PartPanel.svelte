@@ -9,6 +9,7 @@
   import { say } from '../text/index.ts'
   import Block from './blocks/Block.svelte'
   import GraphCard from './blocks/GraphCard.svelte'
+  import ProcessTable from './blocks/ProcessTable.svelte'
   import { isCalm } from './drag.ts'
   import Icon from './Icon.svelte'
   import type { Panel } from './panel.svelte.ts'
@@ -17,6 +18,7 @@
   let { panel, machine, part, look }: { panel: Panel; machine: MachineView; part: Part; look: Look } = $props()
 
   const host = $derived(panel.hostOf(machine))
+  const { period, now } = $derived(panel.fleet)
   const parts = $derived(partsOf(host))
   const current = $derived(parts.find((other) => other.part === part))
   const view = $derived(panelOf(part, host))
@@ -44,14 +46,16 @@
     {#if view.say}<p class="hero">{view.say}</p>{/if}
     {#each view.blocks as block, i (`${i} ${block.kind}`)}
       {#if block.kind === 'graph'}
-        <GraphCard chart={block.chart} height={block.height} host={name} {look} period={panel.fleet.period} now={panel.now} />
+        <GraphCard chart={block.chart} height={block.height} host={name} {look} {period} {now} />
+      {:else if block.kind === 'processes'}
+        <section class="card"><ProcessTable {panel} /></section>
       {:else if block.kind === 'table' || block.kind === 'note'}
-        <div class={block.kind}><Block {block} {panel} host={name} {look} /></div>
+        <div class={block.kind}><Block {block} host={name} {look} {period} {now} /></div>
       {:else}
         <section class="card">
           {#if block.kind === 'levels'}<h2>{say('block.levels')}</h2>
           {:else if 'title' in block && block.title && block.kind !== 'cores'}<h2>{block.title}{#if 'note' in block}<small>{block.note}</small>{/if}</h2>{/if}
-          <Block {block} {panel} host={name} {look} />
+          <Block {block} host={name} {look} {period} {now} />
           {#if 'about' in block && block.about && block.kind !== 'cores'}<p class="about">{block.about}</p>{/if}
         </section>
       {/if}
