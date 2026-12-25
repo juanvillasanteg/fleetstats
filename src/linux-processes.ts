@@ -4,6 +4,8 @@
 //   /proc/<pid>/stat       the process's parent, cumulative CPU time (user + system, in clock
 //                          ticks of 1/100 s), start time (in ticks after boot), resident pages,
 //                          and the kernel's short name for it (`comm`)
+//   /proc/<pid>/statm      its resident pages again, and how many of them are of files or of shared
+//                          memory
 //   /proc/<pid>/exe        the link to the process's executable (the link is read, never the
 //                          file): the process is named by its executable's file name, which is
 //                          what `ucomm` is on a Mac
@@ -29,20 +31,27 @@
 // CPU % is the CPU time used between two readings over the time between them, as a percentage
 // of one core (it passes 100 for a process busy on several), which is how `top` counts it.
 //
-// Memory is the resident set size (RSS), which `top` calls RES: the process's pages that are in
-// RAM. A page several processes share (a library, shared memory) is counted in each of them, so
-// the column adds up to more than the memory in use. It is read in the same pass as the rest,
-// so it is never older than the list.
+// Memory is a process's resident pages, as on Windows without those of files and of shared memory,
+// not even those that no other process has. All of them, which `top` calls RES, count a library or a
+// database's memory again in every process that has it: a PostgreSQL with 1 GB of it and 130
+// processes came to 48 GB, and to half a GB like this. What the copies of a process still have in
+// common, because none has written to it since, is counted in each. Only the exact share of each
+// (PSS, in smaps_rollup) knows of that, and it takes at least 50 times as long to read, and a
+// permission for the processes of others.
+//
+// Not every system tells them apart: gVisor says that none has any page of files, and there may be
+// one where statm cannot be read. The memory of all of them is then RES, and the table does not say
+// that it is their own. A process that has ended before its statm was read has none.
 //
 // Kernel threads (kthreadd, pid 2, and its children) are left out: they have no memory of their
 // own, and nobody would look for them here.
 //
-// Cost: one small read, one `stat` and one link read for each process, never more than 64
-// processes at once. With 1,000 processes, every link readable, in a Linux virtual machine on an
-// Apple M1 Max (kernel 7.0, Node 24), one reading took about 125 ms of CPU (user + system, the
-// threads that read the files included) and 75 ms from start to end, and never held the event
-// loop for more than about 5 ms. The reads are asynchronous although the same pass with
-// synchronous ones took about 30 ms of CPU: a read that stalls in the kernel (a computer out of
+// Cost: two small reads, one `stat` and one link read for each process, never more than 64
+// processes at once. With 520 processes, in WSL 2 on a desktop and in the Node that Orca has, one
+// reading takes about 90 ms of CPU (user + system, the threads that read the files included) and 50 ms
+// from start to end. With 1,000, in a Linux virtual machine on an Apple M1 Max, it never held the
+// event loop for more than about 5 ms. The reads are asynchronous although the same pass with
+// synchronous ones takes about 11 ms of CPU: a read that stalls in the kernel (a computer out of
 // memory) then stalls one reading, which is given up on after 5 s, and not the worker and its
 // beacon. Nothing runs between requests: no child process, no stream, no timer but the deadline
 // of a reading under way.
@@ -109,6 +118,18 @@ export type ProcStat = {
 }
 
 const NUMBER = /^\d{1,20}$/
+
+/** The pages of a process in RAM: its own, and those of files and of shared memory. */
+export type Pages = { own: number; shared: number }
+
+/** What is taken from one /proc/<pid>/statm: `size resident shared …`, where the second counts the
+ *  third. */
+export function parseStatm(text: unknown): Pages | null {
+  const found = typeof text === 'string' ? /^\d{1,16} (\d{1,15}) (\d{1,15})(?: |$)/.exec(text) : null
+  if (!found) return null
+  const [resident, shared] = [Number(found[1]), Number(found[2])]
+  return { own: Math.max(0, resident - shared), shared }
+}
 
 /**
  * One /proc/<pid>/stat: `pid (comm) state ppid …`, 52 fields on one line. `comm` may hold spaces
@@ -266,8 +287,10 @@ export type ProcRow = {
   startTicks: number
   /** Start time, epoch seconds; null when the computer's boot time could not be read. */
   start: number | null
-  /** Resident set size in bytes. */
+  /** In bytes, its own memory (or its resident set size, where that is not known of any), and its
+   *  resident set size. */
   mem: number | null
+  rss: number | null
 }
 
 /** `at` is monotonic ms and `wallAt` wall ms, both when the last process had been read.
@@ -312,13 +335,13 @@ export function buildProcessTable(current: ProcReading, previous: ProcReading | 
       }
       if (ticks !== null) cpu = Math.round(Math.min(maxCpu, Math.max(0, (ticks * msPerTick * 100) / usableWindow)) * 10) / 10
     }
-    return { pid: r.pid, ppid: r.ppid, name: r.name, user: r.user, cpu, mem: r.mem, energy: null, start: r.start }
+    return { pid: r.pid, ppid: r.ppid, name: r.name, user: r.user, cpu, mem: r.mem, rss: r.rss, energy: null, start: r.start }
   })
   return {
     takenAt: current.wallAt,
     rows,
     cpuWindowMs: usableWindow === null ? null : Math.round(usableWindow),
-    // Memory comes from the same file as the CPU time, in the same pass.
+    // Memory is read with the CPU time, in the same pass.
     memAgeMs: 0,
     energyWindowMs: null,
     total: rows.length
@@ -377,7 +400,7 @@ const realTimers: Timers = {
 }
 
 /** What one process's step of a reading gives: `exe` is its executable's file name alone. */
-export type FoundProcess = { stat: ProcStat; uid: number | null; exe: string | null }
+export type FoundProcess = { stat: ProcStat; pages: Pages | null; uid: number | null; exe: string | null }
 
 /**
  * This Linux computer's processes, read from /proc when asked and at most every LIST_CACHE_MS.
@@ -408,7 +431,7 @@ export class LinuxProcessSampler {
   private boot: { seconds: number | null; at: number } | null = null
 
   constructor(deps: LinuxProcessSamplerDeps = {}) {
-    this.readFile = deps.readFile ?? ((path) => readTextBounded(path))
+    this.readFile = deps.readFile ?? ((path, oneLine) => readTextBounded(path, MAX_FILE_BYTES, oneLine))
     this.readProcesses = deps.readProcesses ?? (async () => ({ found: await this.processesInProc() }))
     const readBytes = deps.readBytes ?? ((path) => readBytesBounded(path, AUXV_MAX_BYTES))
     this.readPageBytes = deps.readPageBytes ?? (async () => parseAuxvPageSize(await readBytes(AUXV_PATH)))
@@ -487,8 +510,11 @@ export class LinuxProcessSampler {
     const at = this.mono()
     const wallAt = this.wall()
     const users = await this.usersFor(found)
-    const rows: ProcRow[] = found.map(({ stat, uid, exe }) => {
-      const mem = stat.rssPages * pageBytes
+    const bytes = (pages: number): number | null => (Number.isSafeInteger(pages * pageBytes) ? pages * pageBytes : null)
+    // Every process runs a file: where none has a page of one, the system does not tell them apart.
+    const own = found.some(({ pages }) => pages !== null && pages.shared > 0)
+    const rows: ProcRow[] = found.map(({ stat, pages, uid, exe }) => {
+      const rss = bytes(stat.rssPages)
       return {
         pid: stat.pid,
         ppid: stat.ppid,
@@ -500,7 +526,8 @@ export class LinuxProcessSampler {
         cpuTicks: stat.cpuTicks,
         startTicks: stat.startTicks,
         start: bootSeconds === null ? null : bootSeconds + Math.floor(stat.startTicks / CLOCK_TICKS_PER_SECOND),
-        mem: Number.isSafeInteger(mem) ? mem : null
+        mem: own ? pages && bytes(pages.own) : rss,
+        rss
       }
     })
     // The uptime only helps if it is on the clock the start times are on. Under LXCFS it is the
@@ -517,6 +544,7 @@ export class LinuxProcessSampler {
     const previous = this.current && this.otherClock ? { ...this.current, sinceBootTicks: null } : this.current
     const table = buildProcessTable(reading, previous, safeCores(this.cores))
     table.total = read?.total ?? table.total
+    if (own) table.own = true
     this.current = reading
     this.table = { table, at }
     return table
@@ -533,14 +561,14 @@ export class LinuxProcessSampler {
   }
 
   /** One process, or null: a kernel thread, or one that ended between the listing of /proc and
-   *  this read (its file is gone, or cut short), which is simply not in the list. Its owner and
-   *  its executable's name are asked for side by side, in this same step, so a process takes one
-   *  place in its batch from start to end. */
+   *  this read (its file is gone, or cut short), which is simply not in the list. Its memory, its
+   *  owner and its executable's name are asked for side by side, in this same step, so a process
+   *  takes one place in its batch from start to end. */
   private async readProcess(pid: number): Promise<FoundProcess | null> {
-    const stat = parseProcStat(await this.file(`${PROC_PATH}/${pid}/stat`))
+    const stat = parseProcStat(await this.file(`${PROC_PATH}/${pid}/stat`, true))
     if (!stat || stat.pid !== pid || isKernelThread(stat)) return null
-    const [uid, exe] = await Promise.all([this.ownerOf(pid), this.exeNameOf(pid)])
-    return { stat, uid, exe }
+    const [statm, uid, exe] = await Promise.all([this.file(`${PROC_PATH}/${pid}/statm`, true), this.ownerOf(pid), this.exeNameOf(pid)])
+    return { stat, pages: parseStatm(statm), uid, exe }
   }
 
   private async ownerOf(pid: number): Promise<number | null> {
@@ -563,9 +591,9 @@ export class LinuxProcessSampler {
     }
   }
 
-  private async file(path: string): Promise<string | null> {
+  private async file(path: string, oneLine = false): Promise<string | null> {
     try {
-      const text = await this.readFile(path)
+      const text = await this.readFile(path, oneLine)
       return typeof text === 'string' ? text : null
     } catch {
       return null

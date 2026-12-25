@@ -1,8 +1,8 @@
 // The panel's line to the worker: binding.ts keeps the readings, this says when they
 // are worth drawing. Nothing arrives while the panel is hidden or paused, and nothing runs then.
-import type { PackedCores } from '../../../src/model.ts'
+import type { PackedCores, Showing } from '../../../src/model.ts'
 import type { ProcessAnswer } from '../model/processes.ts'
-import { createFleetBinding, type FleetOrca, type FleetView, type Showing } from './binding.ts'
+import { createFleetBinding, type FleetOrca, type FleetView } from './binding.ts'
 
 /** With no reading for this long the hosts are drawn again anyway: "last seen 5 min ago" goes on. */
 const IDLE_MS = 15_000

@@ -8,8 +8,9 @@ import { localAnswer, remoteAnswer, unavailableAnswer } from './process-answer.t
 import { encodeProcessLine, PROCESS_INTERVAL_MS } from './process-line.ts'
 import type { ProcessTable } from './processes.ts'
 import type { CliResolution, CommandRunner } from './cli.ts'
-import type { CliInfo, LocalSample } from './model.ts'
+import type { CliInfo, LocalSample, Showing } from './model.ts'
 import { openOwnPanel, SHOW_COMMAND_ID } from './open-panel.ts'
+import { record } from './parse.ts'
 import { FleetPoller, LOCAL_ID } from './poller.ts'
 import { readSettings, type FleetSettings } from './settings.ts'
 import { isSshAlias } from './bounds.ts'
@@ -307,14 +308,11 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     const locale = input && typeof input === 'object' ? (input as { locale?: unknown }).locale : undefined
     if (language.noteOrca(locale, settings.language)) languageChanged()
   }
-  /** What the panel says it is showing, with each heartbeat: `view: { id, intervalMs }`, one
-   *  machine or (a null `id`) every machine, and how often it wants it read. A panel that does not
-   *  say gets every machine at the fast interval. */
-  const noteView = (input: unknown): void => {
-    const view = input && typeof input === 'object' ? (input as { view?: unknown }).view : undefined
-    const { id, intervalMs } = view && typeof view === 'object' ? (view as { id?: unknown; intervalMs?: unknown }) : {}
-    if (typeof intervalMs === 'number' && (typeof id === 'string' || id === null)) activePoller.setView({ id, intervalMs })
-    else activePoller.setView(null)
+  /** What the panel says it is showing, with its first request and each heartbeat; null when it does
+   *  not say. */
+  const viewIn = (input: unknown): Showing | null => {
+    const { id, intervalMs } = record(record(input).view)
+    return typeof intervalMs === 'number' && (typeof id === 'string' || id === null) ? { id, intervalMs } : null
   }
   /** The machine a panel asks about. */
   const idAsked = (input: unknown): string => {
@@ -336,12 +334,15 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     orca.panels.handle('fleet.snapshot', (input) => {
       noteLocale(input)
       activePoller.heartbeat()
+      // One that does not say changes nothing yet: another may be open that has said it.
+      const view = viewIn(input)
+      if (view) activePoller.setView(view)
       return activeBridge.snapshot()
     }),
     orca.panels.handle('fleet.heartbeat', (input) => {
       noteLocale(input)
       activePoller.heartbeat()
-      noteView(input)
+      activePoller.setView(viewIn(input))
       return { ok: true as const, mode: activePoller.mode(), seq: activeBridge.currentSeq }
     }),
     // This computer's whole process list (read only while asked), or a paired Mac's newest top

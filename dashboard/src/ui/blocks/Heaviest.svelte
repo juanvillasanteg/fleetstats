@@ -1,8 +1,7 @@
 <!-- Who uses the most: a few names, with the processor and the memory of each at once. -->
 <script lang="ts">
   import { heatOf, type Look } from '../../charts/plan.ts'
-  import type { Group, Processes, Weight } from '../../model/processes.ts'
-  import { impact, memorySize, percentFine } from '../../text/figures.ts'
+  import { weightOf, type Group, type Processes, type Weight } from '../../model/processes.ts'
   import { say } from '../../text/index.ts'
   import Tube from './Tube.svelte'
 
@@ -18,9 +17,9 @@
     {#each groups as group (group.name)}
       <li>
         <span class="cut">{group.name}{#if group.count > 1}<em>{say('processes.count', { count: group.count })}</em>{/if}</span>
-        <Tube full={(group[by] / most) * 100} heat={by === 'cpu' ? heatOf(group.cpu, look) : ''} />
-        <b class="cpu">{percentFine(group.cpu)}</b>
-        <b class="other">{by === 'energy' ? impact(group.energy) : memorySize(group.memory)}</b>
+        <Tube full={((group[by] ?? 0) / most) * 100} heat={by === 'cpu' ? heatOf(group.cpu ?? 0, look) : ''} />
+        <b class="cpu">{weightOf(group, 'cpu')}</b>
+        <b class="other">{weightOf(group, by === 'energy' ? by : 'memory')}</b>
       </li>
     {/each}
   </ol>

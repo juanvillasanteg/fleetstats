@@ -9,7 +9,7 @@
 //   request('fleet.cores')      what each core of one machine has done (src/core-history.ts)
 //   on('fleet.update')          every machine's state, and its last readings
 import { EXTRA_HISTORY_KEYS } from '../../../src/history.ts'
-import type { CliInfo, FleetSnapshot, FleetThresholds, FleetUpdate, HistoryColumns, MachineState, MachineView, PackedCores } from '../../../src/model.ts'
+import type { CliInfo, FleetSnapshot, FleetThresholds, FleetUpdate, HistoryColumns, MachineState, MachineView, PackedCores, Showing } from '../../../src/model.ts'
 import type { ProcessAnswer } from '../model/processes.ts'
 import { say } from '../text/index.ts'
 
@@ -36,10 +36,6 @@ export type FleetReadyView = {
   machines: MachineView[]
 }
 export type FleetView = { ready: false; error: string | null; machines: [] } | FleetReadyView
-
-/** What a panel is showing (one machine, or with a null `id` every machine) and how often it wants
- *  it read. */
-export type Showing = { id: string | null; intervalMs: number }
 
 export type FleetBinding = {
   /** Settles once the first snapshot has arrived or failed. */
