@@ -43,7 +43,7 @@ import { HistoryRing } from './history.ts'
 import { beaconMemoryOf, beaconPoint, historyPointOf, mergeMachine } from './merge.ts'
 import { PROCESS_INTERVAL_MS, readProcessLog, type ProcessRecord } from './process-line.ts'
 import { t } from './i18n.ts'
-import type { BeaconRecord, DiagnosticsSample, FleetMode, HistoryPoint, LocalSample, LostReading, MacMemory, MachineState, PackedCores, SshProblem, SshSize, SshState } from './model.ts'
+import type { BeaconRecord, DiagnosticsSample, FleetMode, HistoryPoint, LocalSample, LostReading, MacMemory, MachineState, PackedCores, Showing, SshProblem, SshSize, SshState } from './model.ts'
 import {
   findPluginKeys,
   parseDiagnostics,
@@ -298,9 +298,8 @@ export class FleetPoller {
   private nameDue = 0
   private historyRev = 0
   private heartbeatAt = Number.NEGATIVE_INFINITY
-  /** What an open panel says it is showing (one machine, or with a null `id` every machine) and
-   *  how often it wants it read; null when no panel says. */
-  private view: { id: string | null; intervalMs: number } | null = null
+  /** What an open panel says it is showing; null when no panel says. */
+  private view: Showing | null = null
   private localRuntimeId: string | null = null
   private stopped = false
   /** When the poller's 1 s tick last ran, and when it last came after a long gap (sleep). */
@@ -334,7 +333,7 @@ export class FleetPoller {
    * memory still watched. A null view is a panel that does not say: every machine at the fast
    * interval. What just came on screen is read at once.
    */
-  setView(view: { id: string | null; intervalMs: number } | null): void {
+  setView(view: Showing | null): void {
     const before = this.view
     const slot = view && view.id !== null ? this.slots.get(view.id) : undefined
     const next =
