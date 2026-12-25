@@ -59,7 +59,7 @@
      a card is that and 152 px of text, or 113 without figures under the graphs. A sentence of two
      lines takes its second one from the graphs. */
   .host.live { flex: 1 0 auto; max-height: var(--tall); display: flex; flex-direction: column; }
-  .host > :global(.coming) { flex: 1; min-height: 146px; margin-top: 7px; }
+  .host > :global(.coming) { flex: 1; min-height: calc(var(--least) - 70px); margin-top: 7px; }
   .host.live.short { max-height: calc(120px + 113px); }
   /* It can be dragged from anywhere: this only says so. */
   .grip { position: absolute; left: 50%; top: 4px; width: 26px; height: 3px; margin-left: -13px; border-radius: 2px; background: var(--muted); opacity: 0; transition: opacity .12s; }

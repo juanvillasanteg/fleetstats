@@ -1,5 +1,4 @@
-<!-- One block of a card or a panel, whatever its kind (model/view.ts). The list of processes is not for
-     a card, and PartPanel.svelte draws it. -->
+<!-- One block of a card or a panel, whatever its kind (model/view.ts). -->
 <script lang="ts">
   import { heatOf, type Look } from '../../charts/plan.ts'
   import type { Block, Out } from '../../model/view.ts'

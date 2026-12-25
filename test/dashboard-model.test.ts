@@ -8,7 +8,7 @@ import { figure, say, type Key } from '../dashboard/src/text/index.ts'
 import type { Fleet } from '../dashboard/src/model/fleet.ts'
 import { changeOf, lastOf, overSince, summaryOf } from '../dashboard/src/model/history.ts'
 import { batteryOf, cardOf, gpuName, shown, type Card } from '../dashboard/src/model/host.ts'
-import { noticeOf } from '../dashboard/src/model/notice.ts'
+import { awaitedOf, noticeOf } from '../dashboard/src/model/notice.ts'
 import { limitOf, statusOf } from '../dashboard/src/model/status.ts'
 import type { FleetView } from '../dashboard/src/data/binding.ts'
 import type { MachineView, MacSystem } from '../src/model.ts'
@@ -299,6 +299,8 @@ describe('what is said instead of the hosts, or above them', () => {
     assert.match(failed.more!, /asks again .* Settings > Plugins, or restart Orca/, 'and what to do, instead of the error as it came')
     assert.ok(!failed.more!.includes('unavailable'))
     assert.equal(noticeOf(ready({})), null)
+    // Above the hosts there is nothing to say, but those that are still to come are only empty cards.
+    assert.deepEqual([awaitedOf(null), awaitedOf(ready({}))], ['Connecting to Orca… The first readings take a few seconds.', 'The first readings are on their way.'])
   })
   test('hosts that cannot be read are told above the ones that can', () => {
     assert.deepEqual(noticeOf(ready({ cli: { error: 'no CLI' } })), { text: 'Other hosts cannot be read: no CLI', more: null, alone: false })

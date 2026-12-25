@@ -12,7 +12,7 @@ import { cardOf as overview, type Part } from '../dashboard/src/model/host.ts'
 import { CARDS, layoutOf } from '../dashboard/src/model/layout.ts'
 import { aboutHost, cardsOf, factsOf, hostOf, panelOf, partsOf, type PageCard } from '../dashboard/src/model/page.ts'
 import { aboutList, heaviest, listed, processesOf, type Processes, type Scale } from '../dashboard/src/model/processes.ts'
-import { roundUp, type Block, type Host, type PanelView } from '../dashboard/src/model/view.ts'
+import { roundUp, type Host, type PanelBlock, type PanelView } from '../dashboard/src/model/view.ts'
 import { en } from '../dashboard/src/text/en.ts'
 import { CoreRing } from '../src/core-history.ts'
 import type { MachineView, ProcessList } from '../src/model.ts'
@@ -42,7 +42,7 @@ function named(scene: keyof typeof SCENES, id: string): { machine: MachineView; 
 const cardOf = (host: Host, part: Part): PageCard | undefined => cardsOf(host).find((card) => card.part === part)
 const kinds = (view: PanelView): string => view.blocks.map((block) => (block.kind === 'graph' ? `graph:${block.chart.id}` : block.kind)).join(' ')
 const rows = (view: PanelView): Record<string, string> => Object.fromEntries(view.blocks.flatMap((block) => (block.kind === 'table' ? block.rows.map(({ name, value }) => [name, value]) : [])))
-const blockOf = <K extends Block['kind']>(blocks: readonly Block[], kind: K): Extract<Block, { kind: K }> | undefined => blocks.find((block) => block.kind === kind) as never
+const blockOf = <K extends PanelBlock['kind']>(blocks: readonly PanelBlock[], kind: K): Extract<PanelBlock, { kind: K }> | undefined => blocks.find((block) => block.kind === kind) as never
 /** The same machine with other readings. */
 const withSystem = (machine: MachineView, system: Partial<NonNullable<MachineView['system']>>): MachineView => ({ ...machine, system: { ...machine.system!, ...system } })
 

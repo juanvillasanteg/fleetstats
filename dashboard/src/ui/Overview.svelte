@@ -1,9 +1,8 @@
 <!-- Every host at once, in the order the person gives them. -->
 <script lang="ts">
-  import { flushSync } from 'svelte'
+  import { flushSync, setContext } from 'svelte'
   import type { Look } from '../charts/plan.ts'
   import type { Card, Part } from '../model/host.ts'
-  import { sentences } from '../model/view.ts'
   import { say } from '../text/index.ts'
   import { draggable, glide, movedTo } from './drag.ts'
   import HostCard from './HostCard.svelte'
@@ -17,7 +16,10 @@
 
   let list = $state<HTMLElement>()
   let spoken = $state('')
-  const { cards, list: places, now, period } = $derived(panel.overview)
+  const { cards, list: places, now, period, said } = $derived(panel.overview)
+  /** Not while one is still to come: its place would be lost. */
+  const movable = $derived(cards.length > 1 && places.length === cards.length)
+  setContext('covered', () => panel.still)
 
   /** Puts the cards in their new order at once, for drag.ts to work out how they get there. */
   const place = (from: number, to: number): void => flushSync(() => panel.choose({ order: movedTo(cards.map(({ id }) => id), from, to) }))
@@ -26,7 +28,9 @@
     const by = { ArrowUp: -1, ArrowDown: 1 }[event.key]
     const id = (event.target as Element).closest<HTMLElement>('[data-id]')?.dataset.id
     if (!event.altKey || !by || !id || panel.held) return
+    // The browser would scroll, even when nothing can be moved.
     event.preventDefault()
+    if (!movable) return
     const from = cards.findIndex((card) => card.id === id)
     const to = from + by
     const card = cards[from]
@@ -56,16 +60,16 @@
 </header>
 <!-- The keys are for the cards in it, which are focused themselves. -->
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<main class="scroll" bind:this={list} {onkeydown} {@attach (node) => draggable(node, { onhold: (held) => (panel.held = held), onmove: place })}>
+<main class="scroll" bind:this={list} {onkeydown} {@attach movable && ((node) => draggable(node, { onhold: (held) => (panel.held = held), onmove: place }))}>
   {#if panel.notice && !panel.coming}
     {const { text, more, alone, error } = $derived(panel.notice)}
     <div class={['notice', alone && 'alone']} role="status" title={error}><b>{text}</b>{#if more}<span class="muted">{more}</span>{/if}</div>
   {/if}
-  {#each places as card, i (card.id)}
+  {#each places as card (card.id)}
     {#if 'room' in card}
-      <Coming card age={card.coming} words={i || panel.view?.ready ? undefined : sentences(panel.notice?.text, panel.notice?.more)} />
+      <Coming card age={card.coming} />
     {:else}
-      <HostCard {card} {look} {period} {now} movable={cards.length > 1} onopen={(part) => open(card, part)} />
+      <HostCard {card} {look} {period} {now} {movable} onopen={(part) => open(card, part)} />
     {/if}
   {/each}
   {#if panel.alone}
@@ -73,12 +77,15 @@
   {/if}
 </main>
 <p class="spoken" role="status">{spoken}</p>
+<p class="spoken" role="status">{said}</p>
 
 <style>
   .head { padding-top: 9px; }
-  /* The most that the card of a host takes: what its graphs may (HostCard.svelte), and the text. */
-  main { --tall: calc(120px + 152px); }
-  main > :global(.coming) { flex: 1 0 auto; min-height: 216px; max-height: var(--tall); }
+  /* The most that the card of a host takes: what its graphs may (HostCard.svelte), and the text. And
+     the least, when there is no room for them all and no text takes two lines. */
+  main { --tall: calc(120px + 152px); --least: 218px; }
+  @media (max-width: 350px) { main { --least: 216px; } }
+  main > :global(.coming) { flex: 1 0 auto; min-height: var(--least); max-height: var(--tall); }
   .notice { padding: 2px 6px; font-size: 11px; line-height: 15px; color: var(--muted); overflow-wrap: anywhere; }
   .notice b { font-weight: 400; }
   .notice.alone { margin: auto; padding: 24px; display: grid; gap: 4px; text-align: center; font-size: 13px; line-height: 18px; }

@@ -2,6 +2,7 @@
 // not answering, or that some hosts are missing.
 import type { FleetReadyView, FleetView } from '../data/binding.ts'
 import { say } from '../text/index.ts'
+import { sentences } from './view.ts'
 
 export type Notice = { text: string; more: string | null; /** There is nothing else to show. */ alone: boolean; /** The error as it came, for whoever points at it. */ error?: string }
 
@@ -18,6 +19,12 @@ export const isListed = (view: FleetView | null): view is FleetReadyView => view
 
 /** Whether Orca may still say which hosts it has. */
 export const isWaiting = (view: FleetView | null): boolean => (view?.ready ? !view.cli?.listed && missingFrom(view) === null : !view?.error)
+
+/** What is said of the hosts that are on their way to who cannot see their empty cards. */
+export function awaitedOf(view: FleetView | null): string {
+  const notice = noticeOf(view)
+  return notice ? sentences(notice.text, notice.more) : say('fleet.coming')
+}
 
 /** Whether this computer is the only one there is. */
 export const isAlone = (view: FleetView | null): boolean => isListed(view) && view.machines.length === 1 && view.machines[0]!.kind === 'local'

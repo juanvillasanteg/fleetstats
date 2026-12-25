@@ -8,6 +8,7 @@ export const en = {
   'fleet.title': 'Fleet',
   'fleet.connecting': 'Connecting to Orca…',
   'fleet.connecting.more': 'The first readings take a few seconds.',
+  'fleet.coming': 'The first readings are on their way.',
   'fleet.failed': 'Orca is not answering',
   'fleet.failed.more': 'FleetStats asks again every few seconds. If this goes on, turn it off and on again in Orca, under Settings > Plugins, or restart Orca.',
   'fleet.requestFailed': 'the request failed',

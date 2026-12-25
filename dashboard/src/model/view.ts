@@ -57,7 +57,6 @@ export type Block =
   | { kind: 'cores'; title: string; loads: readonly number[]; groups: CoreGroup[]; cores: Cores | null; note: string; about: string }
   | { kind: 'shares'; title: string | null; note: string; shares: Share[]; total: number; limit: number | null; full: number; about: string | null }
   | { kind: 'heaviest'; title: string | null; note: string; by: Weight; /** How many of them. */ count: number; processes: Processes; about: string | null }
-  | { kind: 'processes' }
   | { kind: 'levels'; rows: { word: string; range: string; share: number; time: string; red: boolean }[] }
   | { kind: 'cells'; title: string | null; note: string; count: number; used: number; full: number }
   | { kind: 'chips'; title: string | null; chips: Chip[]; large: boolean }
@@ -66,6 +65,9 @@ export type Block =
   | { kind: 'charge'; title: string; note: string; /** Minutes so far and to come. */ past: number; next: number; from: number; now: number; to: number; ends: string }
   | { kind: 'table'; rows: Row[] }
   | { kind: 'note'; text: string }
+
+/** What only a panel has: every process, in a list with a state of its own. */
+export type PanelBlock = Block | { kind: 'processes' }
 
 export type CoreGroup = { name: string | null; start: number; count: number }
 
@@ -80,7 +82,7 @@ export type CardView = {
   battery?: { percent: number; plugged: boolean; low: boolean }
 }
 /** A component on its own: how it is, and how it has been. */
-export type PanelView = { say: string; blocks: Block[] }
+export type PanelView = { say: string; blocks: PanelBlock[] }
 
 /** What a component has to say of itself. */
 export type PartView = {

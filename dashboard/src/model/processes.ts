@@ -62,11 +62,11 @@ function reasonOf(machine: MachineView, answer: Answer | null): ProcessUnavailab
   return machine.processes?.state === 'unavailable' ? machine.processes.reason : null
 }
 
-/** The list as the panel uses it. `answer` is null until the first one comes, and `age` is for how
+/** The list as the panel uses it. `answer` is null until the first one comes, and `coming` is for how
  *  long it has been waited for. */
-export function processesOf(machine: MachineView, answer: ProcessAnswer | null, scale: Scale, age: Age = 'new'): Processes {
+export function processesOf(machine: MachineView, answer: ProcessAnswer | null, scale: Scale, coming: Age | null = 'new'): Processes {
   const none = { coming: null, rows: [], total: null, complete: false, hasEnergy: false, own: false, takenAt: null, scale }
-  const waiting = { ...none, why: say('processes.loading'), coming: age }
+  const waiting = { ...none, why: say('processes.loading'), coming }
   if (answer?.state === 'error') return { ...none, why: say('processes.why.error', { error: answer.error }) }
   const reason = reasonOf(machine, answer)
   if (reason && reason !== 'not-read-yet') return { ...none, why: say(WHY[reason]) }

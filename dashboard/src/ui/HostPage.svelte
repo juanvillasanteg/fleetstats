@@ -1,5 +1,6 @@
 <!-- The page of a host: how it is now, a card for each of its components. -->
 <script lang="ts">
+  import { setContext } from 'svelte'
   import { fly } from 'svelte/transition'
   import type { MachineView } from '../../../src/model.ts'
   import type { Look } from '../charts/plan.ts'
@@ -27,11 +28,14 @@
   const status = $derived(statusOf(machine))
   /** What its processes go by: what was chosen for this host, or else what it is short of. */
   let chosen = $state<{ host: string; by: 'cpu' | 'memory' } | null>(null)
+  /** By a component's panel. */
+  const covered = $derived(panel.place !== null)
+  setContext('covered', () => covered)
   let drawn: Host | null = null
-  /** What is told of it under the header. While a component's panel covers that, it is left as it was,
-   *  with the time its graphs end at. The header can still be seen, and goes on. */
+  /** What is told of it under the header. While that is covered it is left as it was, with the time its
+   *  graphs end at. The header can still be seen, and goes on. */
   const host = $derived.by(() => {
-    if (!panel.place || drawn?.machine.id !== machine.id) drawn = panel.hostOf(machine, chosen?.host === machine.id ? chosen.by : (status.metric ?? 'cpu'))
+    if (!covered || drawn?.machine.id !== machine.id) drawn = panel.hostOf(machine, chosen?.host === machine.id ? chosen.by : (status.metric ?? 'cpu'))
     return drawn
   })
   const { machine: seen, fleet, by, coming } = $derived(host)
