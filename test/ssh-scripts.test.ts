@@ -258,7 +258,8 @@ if (SHELLS.length > 0) {
 }
 
 if (SHELLS.length > 0 && !mac) {
-  /** A folder with the files of an invented host, and `within`, that has a script look there. */
+  /** A folder with the files of an invented host; `within`, that has a script look there; and what is
+   *  shown of its GPU when it is read by that script for the first time. */
   function invented() {
     const root = mkdtempSync(path.join(os.tmpdir(), 'fleetstats-host-'))
     const put = (file: string, text: string, mode = 0o644): void => {
@@ -266,13 +267,6 @@ if (SHELLS.length > 0 && !mac) {
       writeFileSync(path.join(root, file), `${text}\n`, { mode })
     }
     const within = (text: string): string => text.replaceAll(/\/(?:sys|proc\/driver|usr\/lib\/wsl)\/|\/usr\/bin\/(?=nvidia-smi)/g, (there) => root + there)
-    return { root, put, within, end: () => rmSync(root, { recursive: true, force: true }) }
-  }
-
-  // The script for real, with an invented `nvidia-smi` too, and what is understood of it here.
-  test('a host with two GPUs: whichever works, every figure is of the one with the most memory of its own', async () => {
-    const { root, put, within, end } = invented()
-    const { amd, nvidia } = gpuFiles(put)
     // It says what is in the folder as if it were where it is on a host.
     const change = (text: string): string => within(text).replace(`"$f" "$v"`, `"\${f#${root}}" "$v"`).replace(`'=%s\\t\\n' "$f"`, `'=%s\\t\\n' "\${f#${root}}"`)
     const shown = async (): Promise<unknown[]> => {
@@ -284,6 +278,13 @@ if (SHELLS.length > 0 && !mac) {
         reader.close()
       }
     }
+    return { root, put, within, shown, end: () => rmSync(root, { recursive: true, force: true }) }
+  }
+
+  // The script for real, with an invented `nvidia-smi` too, and what is understood of it here.
+  test('a host with two GPUs: whichever works, every figure is of the one with the most memory of its own', async () => {
+    const { put, shown, end } = invented()
+    const { amd, nvidia } = gpuFiles(put)
     try {
       amd(0, 2, 100, 82)
       amd(1, 16, 0, 36)
@@ -297,6 +298,25 @@ if (SHELLS.length > 0 && !mac) {
       assert.deepEqual(await shown(), [0, 'NVIDIA GeForce RTX 4090', 24, 38, 7.5], 'and a bigger one of NVIDIA, that does nothing')
       says('97, 71, 288')
       assert.deepEqual(await shown(), [97, 'NVIDIA GeForce RTX 4090', 24, 71, 288], 'or that works')
+    } finally {
+      end()
+    }
+  })
+
+  test('WSL on battery: nvidia-smi is not started, and on mains it is', async () => {
+    const { root, put, shown, end } = invented()
+    const started = path.join(root, 'started')
+    const supply = '/sys/class/power_supply'
+    put('/usr/lib/wsl/lib/nvidia-smi', `#!/bin/sh\necho >${quoted(started)}\necho '17, 41, 12.5, 512, 8192, NVIDIA GeForce RTX 4060 Laptop GPU, 00000000:01:00.0'`, 0o755)
+    put(`${supply}/AC1/type`, 'Mains')
+    put(`${supply}/BAT1/type`, 'Battery')
+    try {
+      put(`${supply}/AC1/online`, '0')
+      put(`${supply}/BAT1/status`, 'Discharging')
+      assert.deepEqual([await shown(), existsSync(started)], [[undefined, undefined, undefined, undefined, undefined], false])
+      put(`${supply}/AC1/online`, '1')
+      put(`${supply}/BAT1/status`, 'Charging')
+      assert.deepEqual([await shown(), existsSync(started)], [[17, 'NVIDIA GeForce RTX 4060 Laptop GPU', 8, 41, 12.5], true])
     } finally {
       end()
     }

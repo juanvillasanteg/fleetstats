@@ -1357,6 +1357,111 @@ function manyGpus() {
   return { ...pc, amd: files.amd, nvidia, shown }
 }
 
+/** WSL on a laptop with an NVIDIA GPU, as it is on battery. */
+function wslLaptop() {
+  const pc = fakeLinux()
+  pc.files.set(PROC_OSRELEASE_PATH, '6.6.87.2-microsoft-standard-WSL2\n')
+  pc.dirs.set('/usr/lib/wsl/lib', ['libcuda.so', 'nvidia-smi'])
+  pc.state.smi = '17, 41, 12.5, 512, 8192, NVIDIA GeForce RTX 4060 Laptop GPU, 00000000:01:00.0\n'
+  pc.state.host = 'cpu 61'
+  const powered = (by: 'battery' | 'mains'): void => {
+    pc.supply('AC1', AC(by === 'mains' ? 1 : 0))
+    pc.supply('BAT1', bat(by === 'mains' ? 'Charging' : 'Discharging', 70, 35_000_000, 15_000_000))
+  }
+  powered('battery')
+  /** What is said of the GPU after a reading at `t`, and how many times it has been asked. */
+  const read = async (t: number, watched = false) => {
+    pc.state.t = t
+    await pc.reader.refresh(watched)
+    const { gpu, temp, power } = pc.reader.snapshot()!
+    return { asked: pc.state.runs.length, percent: gpu?.percent ?? null, celsius: temp?.gpuC ?? null, watts: power?.gpuW ?? null }
+  }
+  return { ...pc, powered, read }
+}
+
+describe('WSL, which cannot tell whether the GPU of its laptop is asleep', () => {
+  const NONE = { percent: null, celsius: null, watts: null }
+  const READ = { percent: 17, celsius: 41, watts: 12.5 }
+
+  test('on battery nvidia-smi is never started, and nothing is said of the GPU', async () => {
+    const pc = wslLaptop()
+    for (let t = 0; t <= 5 * SYSTEM_CADENCE.batteryMs; t += WATCHED_CADENCE_MS) assert.deepEqual(await pc.read(t, true), { ...NONE, asked: 0 })
+    const system = pc.reader.snapshot()!
+    assert.deepEqual([system.gpu, system.temp?.cpuC, system.battery?.source], [null, 61, 'battery'], 'the rest is read')
+  })
+
+  test('the first reading waits to know what powers it, however long that takes', async () => {
+    for (const by of ['battery', 'mains'] as const) {
+      const pc = wslLaptop()
+      pc.powered(by)
+      let answer = (): void => undefined
+      const known = new Promise<void>((resolve) => (answer = resolve))
+      const reader = new LinuxSystemReader({
+        readFile: async (path) => {
+          if (path.startsWith('/sys/class/power_supply/')) await known
+          return pc.files.get(path) ?? null
+        },
+        readDir: async (path) => pc.dirs.get(path) ?? (path === '/sys/class/power_supply' ? ['AC1', 'BAT1'] : null),
+        exec: async (file) => {
+          pc.state.runs.push([file])
+          return { error: null, stdout: pc.state.smi! }
+        },
+        hostTemp: async () => null,
+        mono: () => 0,
+        statfs: () => null,
+        platform: 'linux'
+      })
+      const reading = reader.refresh()
+      await flush()
+      assert.deepEqual(pc.state.runs, [])
+      answer()
+      await reading
+      assert.deepEqual([pc.state.runs.length, reader.snapshot()!.gpu?.percent], by === 'battery' ? [0, undefined] : [1, 17])
+    }
+  })
+
+  test('unplugged, the GPU goes with the reading that sees it, and is back when it is plugged in', async () => {
+    const pc = wslLaptop()
+    pc.powered('mains')
+    assert.deepEqual(await pc.read(0), { ...READ, asked: 1 })
+    pc.powered('battery')
+    assert.deepEqual(await pc.read(45_000), { ...READ, asked: 2 }, 'what powers it is read once a minute')
+    assert.deepEqual(await pc.read(60_000), { ...NONE, asked: 2 }, 'though it was read a moment ago')
+    assert.deepEqual(await pc.read(90_000), { ...NONE, asked: 2 })
+    pc.powered('mains')
+    assert.deepEqual(await pc.read(120_000), { ...READ, asked: 3 }, 'at once')
+  })
+
+  test('where it is not known what powers it, it is asked: a desktop, or a battery that does not say', async () => {
+    const without: Record<string, (pc: ReturnType<typeof wslLaptop>) => void> = {
+      'no supplies at all': (pc) => { for (const path of [...pc.files.keys()]) if (path.startsWith('/sys/class/power_supply/')) pc.files.delete(path) },
+      'none listed': (pc) => pc.dirs.set('/sys/class/power_supply', []),
+      'a battery that says nothing': (pc) => pc.supply('BAT1', { status: 'Unknown\n' })
+    }
+    for (const [what, change] of Object.entries(without)) {
+      const pc = wslLaptop()
+      change(pc)
+      assert.deepEqual(await pc.read(0), { ...READ, asked: 1 }, what)
+    }
+    // It was on battery, and that cannot be read any more: until it is too old, it still is.
+    const pc = wslLaptop()
+    await pc.read(0)
+    pc.dirs.set('/sys/class/power_supply', ['gone'])
+    assert.equal((await pc.read(SYSTEM_MAX_AGE.batteryMs)).asked, 0)
+    assert.equal((await pc.read(SYSTEM_MAX_AGE.batteryMs + SYSTEM_CADENCE.gpuMs)).asked, 1)
+  })
+
+  test('a Linux of its own asks on battery too: there the kernel says whether the GPU sleeps', async () => {
+    const pc = manyGpus()
+    pc.supply('AC', AC(0))
+    pc.supply('BAT0', bat('Discharging', 70, 35_000_000, 15_000_000))
+    pc.nvidia('01', '40, 60, 80, 2048, 8192, NVIDIA GeForce RTX 4060 Laptop GPU')
+    assert.equal((await pc.shown(0)).percent, 40)
+    assert.equal((await pc.shown(SYSTEM_CADENCE.gpuMs)).percent, 40)
+    assert.equal(pc.state.runs.length, 2)
+  })
+})
+
 describe('a computer with more than one GPU', () => {
   const NEXT = SYSTEM_CADENCE.gpuMs
   const RTX = { name: 'NVIDIA GeForce RTX 4080', gib: 16, asleep: false }

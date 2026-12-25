@@ -135,7 +135,7 @@ export const PROGRAMS: readonly Program[] = [
     on: 'WSL',
     files: ['/usr/lib/wsl/lib/nvidia-smi'],
     asks: [['--query-gpu=utilization.gpu,temperature.gpu,power.draw,memory.used,memory.total,name,pci.bus_id', '--format=csv,noheader,nounits']],
-    why: "The same as on Linux, from where WSL has it."
+    why: "The same as on Linux, from where WSL has it. Not on battery, because WSL does not say whether the GPU is awake."
   },
   {
     on: 'WSL',

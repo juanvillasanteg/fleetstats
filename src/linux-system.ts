@@ -21,7 +21,9 @@
 //             driver keeps); on NVIDIA it does, and so does its name in /proc on the drivers up to
 //             550, so both are what they were when it was last awake. One that is awake and not
 //             shown is left alone where that is possible, so that it can go to sleep: see `readGpu`
-//             and `readTemp`. A host over SSH says it of all that are awake (src/ssh-scripts.ts)
+//             and `readTemp`. A host over SSH says it of all that are awake (src/ssh-scripts.ts).
+//             WSL has `nvidia-smi`, but nothing there says whether the GPU sleeps: while the
+//             computer is on battery it is not run, and there is no GPU
 //   battery   /sys/class/power_supply about once a minute: power source, charge, state, and
 //             time remaining worked out from the battery's own energy and power figures
 //   temp      /sys/class/hwmon about every 30 s: the CPU's sensor (`coretemp`'s package,
@@ -913,6 +915,8 @@ export class LinuxSystemReader {
   private cpuPower: Held<number> | null = null
   private battery: Held<BatteryReading> | null = null
   private batteryTriedAt = Number.NEGATIVE_INFINITY
+  /** Whether NVIDIA's GPU is that of a WSL machine's Windows host. */
+  private hostGpu = false
   private space: Held<{ total: number; used: number }> | null = null
   private spaceTriedAt = Number.NEGATIVE_INFINITY
   private volumes: Held<VolumeReading[]> | null = null
@@ -974,7 +978,8 @@ export class LinuxSystemReader {
   /** What is known now: each part with its age, or null where there is nothing young enough. */
   snapshot(): MacSystem | null {
     if (this.platform !== 'linux') return null
-    const snapshot = systemSnapshot({ net: this.net, diskIo: this.diskIo, space: this.space, volumes: this.volumes, gpu: this.shown.gpu, battery: this.battery, temp: heldTemp(this.cpuTemp, this.shown.temp ?? this.chipsTemp(), this.mono()), power: heldPower(this.cpuPower, this.shown.watts, this.mono()) }, this.mono())
+    const { gpu, temp, watts } = this.sparesGpu() ? new ShownGpu() : this.shown
+    const snapshot = systemSnapshot({ net: this.net, diskIo: this.diskIo, space: this.space, volumes: this.volumes, gpu, battery: this.battery, temp: heldTemp(this.cpuTemp, temp ?? this.chipsTemp(), this.mono()), power: heldPower(this.cpuPower, watts, this.mono()) }, this.mono())
     if (snapshot && this.swap) snapshot.swap = this.swap
     return snapshot
   }
@@ -985,16 +990,18 @@ export class LinuxSystemReader {
     const route = !this.iface || now - this.iface.at >= SYSTEM_CADENCE.routeMs || now < this.iface.at
     jobs.push(this.part('net', () => (route ? this.readRoute().then(() => this.readNet()) : this.readNet())))
     if (due(this.diskIoTriedAt, now, SYSTEM_CADENCE.diskIoMs)) jobs.push(this.part('disk', () => this.readDiskIo(now)))
+    // On WSL the GPU waits for this one, which says whether it is to be asked.
+    const battery = due(this.batteryTriedAt, now, SYSTEM_CADENCE.batteryMs) ? this.part('battery', () => this.readBattery(now)) : null
+    jobs.push(battery)
     // While a panel shows this machine, the GPU and the temperatures are read more often: the GPU
     // only if its last read was quick (nvidia-smi takes seconds where it has to wake the driver).
-    if (due(this.gpuTriedAt, now, cadenceOf(SYSTEM_CADENCE.gpuMs, watched && this.gpuQuick)) && this.heavy()) jobs.push(this.part('gpu', () => this.readGpu(now)))
+    if (due(this.gpuTriedAt, now, cadenceOf(SYSTEM_CADENCE.gpuMs, watched && this.gpuQuick)) && this.heavy()) jobs.push(this.part('gpu', () => this.readGpu(now, battery)))
     // Its own part, so a sensor that never answers holds up no other reading, and no other holds
     // it up: nvidia-smi's figure comes from the GPU part, and the two meet in snapshot().
     if (due(this.tempTriedAt, now, cadenceOf(SYSTEM_CADENCE.tempMs, watched)) && this.heavy()) jobs.push(this.part('temp', () => this.readTemp(now)))
     // On WSL the CPU's energy count is the host's to give, with every reading: asked here unless
     // the temperature part is about to ask for both at once.
     else if (due(this.hostAskedAt, now, SYSTEM_CADENCE.powerMs) && this.heavy()) jobs.push(this.askHost())
-    if (due(this.batteryTriedAt, now, SYSTEM_CADENCE.batteryMs)) jobs.push(this.part('battery', () => this.readBattery(now)))
     const space = due(this.spaceTriedAt, now, SYSTEM_CADENCE.spaceMs) ? this.readSpace(now) : Promise.resolve()
     jobs.push(space)
     // After the space: the disk it was read at is the main one of the list.
@@ -1128,12 +1135,13 @@ export class LinuxSystemReader {
   }
 
   /** The biggest GPU that says something of what it does, or that is asleep. No more are asked than
-   *  it takes to find it, so that the others can go to sleep. */
-  private async readGpu(now: number): Promise<void> {
+   *  it takes to find it, so that the others can go to sleep. `battery`: the read of what powers the
+   *  computer, if it goes with this one. */
+  private async readGpu(now: number, battery: Promise<void> | null): Promise<void> {
     this.gpuTriedAt = now
     const started = this.timer()
     // One after the other, as every read of a driver's file here is: see `readSupply`.
-    const nvidia = await this.findNvidia()
+    const nvidia = await this.findNvidia(battery)
     const { cards, only } = await this.findCards(nvidia === null)
     let smi = nvidia && !nvidia.gpus.some(({ asleep }) => asleep) ? nvidia.smi : null
     let gpus = [...(nvidia?.gpus ?? []), ...cards]
@@ -1279,14 +1287,23 @@ export class LinuxSystemReader {
     return { cards, only }
   }
 
+  /** Whether the GPU is left alone to save battery: WSL does not say whether it sleeps, and asking it
+   *  would wake it. What powers the computer is read about once a minute. */
+  private sparesGpu(): boolean {
+    return this.hostGpu && young(this.battery, SYSTEM_MAX_AGE.batteryMs, this.mono())?.value.source === 'battery'
+  }
+
   /** NVIDIA's GPUs, as far as is known without waking them, and where `nvidia-smi` is; null where
-   *  its driver is not loaded (the driver makes this /proc file). */
-  private async findNvidia(): Promise<{ smi: string; gpus: FoundGpu[] } | null> {
+   *  its driver is not loaded (the driver makes this /proc file), or the GPU is left alone. */
+  private async findNvidia(battery: Promise<void> | null): Promise<{ smi: string; gpus: FoundGpu[] } | null> {
     const asleep = new Map<number | null, boolean>()
     let smi: string = NVIDIA_SMI_PATH
     if ((await this.file(NVIDIA_VERSION_PATH)) === null) {
       // WSL exposes NVIDIA through /dev/dxg, not the native Linux driver.
       if (!(await this.dir(WSL_LIB_PATH))?.includes('nvidia-smi')) return null
+      this.hostGpu = true
+      await battery
+      if (this.sparesGpu()) return null
       smi = `${WSL_LIB_PATH}/nvidia-smi`
     } else {
       for (const address of ((await this.dir(NVIDIA_GPUS_PATH)) ?? []).slice(0, MAX_GPUS)) {

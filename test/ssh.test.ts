@@ -209,6 +209,26 @@ describe('a Linux host', () => {
     assert.deepEqual([system?.temp?.cpuC, system?.power?.cpuW], [61, 72])
     reader.close()
   })
+
+  test('is not asked for its GPU while it is WSL on battery', async () => {
+    const clock = { up: 1_000 }
+    const supplies = (online: 0 | 1): string => `=/sys/class/power_supply\t\n=/sys/class/power_supply/AC1/type\tMains\n=/sys/class/power_supply/AC1/online\t${online}\n=/sys/class/power_supply/BAT1/type\tBattery\n=/sys/class/power_supply/BAT1/status\t${online ? 'Charging' : 'Discharging'}`
+    const over = { temp: '', gpu: '=/usr/lib/wsl/lib/nvidia-smi\t', battery: supplies(0), '/usr/lib/wsl/lib/nvidia-smi ': '17, 41, 12.5, 512, 8192, NVIDIA GeForce RTX 4060 Laptop GPU, 00000000:01:00.0' }
+    const host = linuxHost(clock, over)
+    const { reader } = reading(host.answers, WSL)
+    const read = async (): Promise<unknown[]> => {
+      const { system } = decoded(await reader.read(false)).beacon
+      return [system?.battery?.source, system?.gpu?.percent ?? null, system?.temp?.gpuC ?? null, system?.power?.gpuW ?? null, host.asked.filter((question) => question.includes('nvidia-smi')).length]
+    }
+    assert.deepEqual(await read(), ['battery', null, null, null, 0])
+    clock.up += 60
+    over.battery = supplies(1)
+    assert.deepEqual(await read(), ['ac', 17, 41, 12.5, 1])
+    clock.up += 60
+    over.battery = supplies(0)
+    assert.deepEqual(await read(), ['battery', null, null, null, 1])
+    reader.close()
+  })
 })
 
 describe('a host that does not go well', () => {
