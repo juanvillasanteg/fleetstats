@@ -103,11 +103,31 @@ function onHost(): number {
 }
 
 const reader = sshReader('this-computer', '0.0.0')
+/** What this process has used of a processor by now, by Node's own count, and when that is; in ms. */
+const used = (): { cpu: number; at: number } => {
+  const { user, system } = process.cpuUsage()
+  return { cpu: (user + system) / 1_000, at: performance.now() }
+}
+/** The same as each list of processes was asked for and once it had come: it was taken between the two. */
+const listed: { asked: ReturnType<typeof used>; come: ReturnType<typeof used> }[] = []
 const read = async (processes: boolean, watched: boolean) => {
-  const started = performance.now()
+  const asked = used()
   const lines = (await reader.read(processes, watched)).map(({ line }) => line)
+  const come = used()
   const list = lines.length > 1 ? decodeProcessLine(lines[0], null, true) : null
-  return { ms: Math.round(performance.now() - started), beacon: decodeBeacon(lines.at(-1))!, list }
+  if (list) listed.push({ asked, come })
+  return { ms: Math.round(come.at - asked.at), beacon: decodeBeacon(lines.at(-1))!, list }
+}
+/** The least and the most of a processor, in percent, that this process can have used between the last
+ *  two lists, however little of it a busy computer gives: the only doubt is at which moment each was
+ *  taken, and a hundredth of a second in each, which is how the time of a process is said. */
+function ownShare(): { least: number; most: number } {
+  const [before, last] = listed.slice(-2) as [(typeof listed)[number], (typeof listed)[number]]
+  const step = 20
+  return {
+    least: ((last.asked.cpu - before.come.cpu - step) / (last.come.at - before.asked.at + step)) * 100,
+    most: ((last.come.cpu - before.asked.cpu + step) / (last.asked.at - before.come.at - step)) * 100
+  }
 }
 /** The same readers, on this computer's own files and programs. */
 const direct = mac ? new MacSystemReader() : new LinuxSystemReader()
@@ -121,6 +141,7 @@ async function main(): Promise<void> {
   const took: number[] = []
   // Disk traffic is read every 20 s, so this has to last a little longer.
   for (let i = 0; i < 9; i += 1) {
+    // Something to see of this process: as much of half a second as the computer gives it.
     const until = performance.now() + 500
     while (performance.now() < until);
     await sleep(2_000)
@@ -164,8 +185,8 @@ async function main(): Promise<void> {
   console.log(`     ${rows.length} processes; this one: ${JSON.stringify({ ...self, user: self?.user === os.userInfo().username ? '<me>' : self?.user })}`)
   check(rows.length > 5 && last.list?.full === true, 'processes: all of them')
   check(self !== undefined && self.user === os.userInfo().username && /node/i.test(self.name), 'processes: this one, with its owner and its name')
-  // About 0.5 s of work in each 2.5 s.
-  check((self?.cpu ?? 0) > 5 && (self?.cpu ?? 0) < 60, `processes: its processor time (${self?.cpu}%)`)
+  const { least, most } = ownShare()
+  check(typeof self?.cpu === 'number' && self.cpu >= least && self.cpu <= most, `processes: its processor time (${self?.cpu}%; by Node, from ${least.toFixed(1)}% to ${most.toFixed(1)}%)`)
   check(near(self?.start, Date.now() / 1000 - process.uptime(), 0, 5), 'processes: when it started')
   check(rows.filter(({ mem }) => mem !== null && mem > 0).length > rows.length / 2, 'processes: their memory')
   check(rows.every(({ name }) => name !== '' && !name.startsWith('/')), 'processes: no name is a path')
