@@ -11,9 +11,11 @@
   const over = $derived(limit !== null && full >= limit)
   $effect(() => {
     const share = lit === null ? null : shares[lit]
+    // The list can get shorter, and what goes from under the pointer never says that it has left.
+    if (!share) lit = null
     onout?.(share ? { figure: split(percent((share.value / total) * 100)), note: share.name } : null)
   })
-  /** The strongest is who has the most. */
+  /** The strongest is who has the most. After it a strong tone and a weak one take turns. */
   const inkOf = ({ kind }: Share, i: number): string => (kind === 'part' ? `part p${Math.min(i, 5)}` : kind)
 </script>
 
@@ -21,7 +23,7 @@
   <!-- The list below says the same: the bar is for the eye. -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="bar" aria-hidden="true" onpointerleave={() => (lit = null)}>
-    {#each shares as share, i (i)}<i class={[inkOf(share, i), i === lit && 'now']} style:flex-grow={Math.round((share.value / total) * 1000)} onpointerenter={() => (lit = i)}></i>{/each}
+    <div class="parts">{#each shares as share, i (i)}<i class={[inkOf(share, i), i === lit && 'now', share.value > 0 && 'some']} style:flex-grow={Math.round((share.value / total) * 1000)} onpointerenter={() => (lit = i)}></i>{/each}</div>
     {#if limit !== null}<s class={[over && 'over']} style:left="{limit}%"></s>{/if}
   </div>
   <ul>
@@ -32,22 +34,32 @@
 </div>
 
 <style>
-  .bar { position: relative; display: flex; gap: 2px; height: 14px; margin-bottom: 9px; }
-  .bar i { flex-basis: 0; min-width: 0; }
-  .bar i:first-child { border-radius: 5px 0 0 5px; }
-  .bar i:last-of-type { border-radius: 0 5px 5px 0; }
+  .bar { position: relative; margin-bottom: 9px; }
+  /* The parts touch: only their tone tells one from the next. Each goes on for a pixel under the one
+     after it, because on a scaled screen the edge between two falls inside a pixel, and what is behind
+     would show through. Round at the ends of the bar, and not of the first and the last part, which
+     can be narrower than the corner. */
+  .parts { display: flex; height: 14px; border-radius: 5px; overflow: hidden; }
+  .parts i { flex-basis: 1px; margin-right: -1px; background: var(--ink); }
+  /* However little it is, it can be seen and pointed at. */
+  .parts .some { min-width: 2px; }
   .bar s { position: absolute; top: -3px; bottom: -3px; border-left: 1px dashed var(--muted); pointer-events: none; }
   .bar s.over { border-left: 2px solid var(--red); }
-  .part { background: color-mix(in srgb, var(--b1) var(--of, 100%), var(--card)); }
-  .p1 { --of: 74%; } .p2 { --of: 56%; } .p3 { --of: 43%; } .p4 { --of: 34%; } .p5 { --of: 28%; }
-  .rest { background: color-mix(in srgb, var(--fg) 27%, var(--card)); }
-  .free { background: var(--track); }
+  /* Any two that can be neighbours are at least 6 apart in lightness (L*), in every palette and theme,
+     for whoever does not see the colours: interactions.ts measures it. Six steps from strong to weak
+     do not fit so far apart, so the strong and the weak ones alternate. */
+  .part { --ink: color-mix(in srgb, var(--b1) var(--of, 100%), var(--card)); }
+  .p1 { --of: 70%; } .p2 { --of: 92%; } .p3 { --of: 65%; } .p4 { --of: 85%; } .p5 { --of: 60%; }
+  .rest { --ink: color-mix(in srgb, var(--fg) 20%, var(--card)); }
+  .free { --ink: var(--track); }
   ul { list-style: none; display: grid; grid-template-columns: 1fr 1fr; gap: 3px 20px; }
   li { display: flex; align-items: center; gap: 7px; min-width: 0; line-height: 17px; }
-  li i { flex: none; width: 8px; height: 8px; border-radius: 2.5px; }
+  li i { flex: none; width: 8px; height: 8px; border-radius: 2.5px; background: var(--ink); }
   li span { flex: 1; }
   li b { font-weight: 400; color: var(--muted); white-space: nowrap; }
-  .reading :is(.bar i, li):not(.now) { opacity: .45; }
+  .reading li:not(.now) { opacity: .45; }
+  /* As if with that opacity, which would show where one goes under the next. */
+  .reading .parts i:not(.now) { background: color-mix(in srgb, var(--ink) 45%, var(--card)); }
   @media (max-width: 350px) { ul { grid-template-columns: 1fr; } }
   @container (max-width: 210px) { ul { grid-template-columns: 1fr; } }
 </style>

@@ -376,6 +376,7 @@ export const en = {
   'about.energy.estimated': 'Only a Mac measures the energy of each process. This is each one\'s share of the processor.',
   'about.wslDisk': 'A virtual disk: it takes its room from {host}\'s.',
   'about.rss': 'Memory that several processes share is counted in each of them.',
+  'about.shares': 'Added up, the programs come to more than is in use, so only the heaviest that fit are named.',
 
   // Processes
   'processes.find': 'Find a process',
