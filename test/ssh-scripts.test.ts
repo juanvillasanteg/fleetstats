@@ -13,7 +13,7 @@ import { LinuxProcessSampler } from '../src/linux-processes.ts'
 import { sshReaders, type RemoteReader } from '../src/ssh.ts'
 import { HostFiles, parseDf, parseMacNow, parseWho } from '../src/ssh-host.ts'
 import { CHECK_SECONDS, FIRST_COMMAND, greeting, linuxScript, MAC_HELPER_SCRIPT, MAC_SCRIPT, quoted, STAY_SECONDS } from '../src/ssh-scripts.ts'
-import { signal, until } from './helpers.ts'
+import { gpuFiles, signal, until } from './helpers.ts'
 
 const MARK = 'm4rk'
 const mac = process.platform === 'darwin'
@@ -258,16 +258,78 @@ if (SHELLS.length > 0) {
 }
 
 if (SHELLS.length > 0 && !mac) {
-  test('what is asleep, or is not the computer\'s own, is not asked', async () => {
-    const root = mkdtempSync(path.join(os.tmpdir(), 'fleetstats-sys-'))
-    const put = (file: string, text: string): void => {
+  /** A folder with the files of an invented host; `within`, that has a script look there; and what is
+   *  shown of its GPU when it is read by that script for the first time. */
+  function invented() {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'fleetstats-host-'))
+    const put = (file: string, text: string, mode = 0o644): void => {
       mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
-      writeFileSync(path.join(root, file), `${text}\n`)
+      writeFileSync(path.join(root, file), `${text}\n`, { mode })
     }
+    const within = (text: string): string => text.replaceAll(/\/(?:sys|proc\/driver|usr\/lib\/wsl)\/|\/usr\/bin\/(?=nvidia-smi)/g, (there) => root + there)
+    // It says what is in the folder as if it were where it is on a host.
+    const change = (text: string): string => within(text).replace(`"$f" "$v"`, `"\${f#${root}}" "$v"`).replace(`'=%s\\t\\n' "$f"`, `'=%s\\t\\n' "\${f#${root}}"`)
+    const shown = async (): Promise<unknown[]> => {
+      const reader = readBy(SHELLS[0]!.sh, change)
+      try {
+        const { gpu, temp, power } = decodeBeacon((await reader.read(false)).at(-1)!.line)!.system!
+        return [gpu?.percent, gpu?.name, gpu?.vram && gpu.vram.total / 2 ** 30, temp?.gpuC, power?.gpuW]
+      } finally {
+        reader.close()
+      }
+    }
+    return { root, put, within, shown, end: () => rmSync(root, { recursive: true, force: true }) }
+  }
+
+  // The script for real, with an invented `nvidia-smi` too, and what is understood of it here.
+  test('a host with two GPUs: whichever works, every figure is of the one with the most memory of its own', async () => {
+    const { put, shown, end } = invented()
+    const { amd, nvidia } = gpuFiles(put)
+    try {
+      amd(0, 2, 100, 82)
+      amd(1, 16, 0, 36)
+      assert.deepEqual(await shown(), [0, undefined, undefined, 36, undefined], "AMD's two: the smaller works")
+      amd(0, 2, 1, 44)
+      amd(1, 16, 88, 69)
+      assert.deepEqual(await shown(), [88, undefined, undefined, 69, undefined], "AMD's two: the bigger works")
+      nvidia('01')
+      const says = (line: string): void => put('/usr/bin/nvidia-smi', `#!/bin/sh\necho '${line}, 1024, 24576, NVIDIA GeForce RTX 4090, 00000000:01:00.0'`, 0o755)
+      says('0, 38, 7.5')
+      assert.deepEqual(await shown(), [0, 'NVIDIA GeForce RTX 4090', 24, 38, 7.5], 'and a bigger one of NVIDIA, that does nothing')
+      says('97, 71, 288')
+      assert.deepEqual(await shown(), [97, 'NVIDIA GeForce RTX 4090', 24, 71, 288], 'or that works')
+    } finally {
+      end()
+    }
+  })
+
+  test('WSL on battery: nvidia-smi is not started, and on mains it is', async () => {
+    const { root, put, shown, end } = invented()
+    const started = path.join(root, 'started')
+    const supply = '/sys/class/power_supply'
+    put('/usr/lib/wsl/lib/nvidia-smi', `#!/bin/sh\necho >${quoted(started)}\necho '17, 41, 12.5, 512, 8192, NVIDIA GeForce RTX 4060 Laptop GPU, 00000000:01:00.0'`, 0o755)
+    put(`${supply}/AC1/type`, 'Mains')
+    put(`${supply}/BAT1/type`, 'Battery')
+    try {
+      put(`${supply}/AC1/online`, '0')
+      put(`${supply}/BAT1/status`, 'Discharging')
+      assert.deepEqual([await shown(), existsSync(started)], [[undefined, undefined, undefined, undefined, undefined], false])
+      put(`${supply}/AC1/online`, '1')
+      put(`${supply}/BAT1/status`, 'Charging')
+      assert.deepEqual([await shown(), existsSync(started)], [[17, 'NVIDIA GeForce RTX 4060 Laptop GPU', 8, 41, 12.5], true])
+    } finally {
+      end()
+    }
+  })
+
+  test('what is asleep, or is not the computer\'s own, is not asked', async () => {
+    const { root, put, within, end } = invented()
     for (const [card, status] of [['card0', 'active'], ['card1', 'suspended'], ['card2', 'unsupported']] as const) {
       put(`/sys/class/drm/${card}/device/power/runtime_status`, status)
       put(`/sys/class/drm/${card}/device/gpu_busy_percent`, '7')
+      put(`/sys/class/drm/${card}/device/mem_info_vram_total`, '1024')
     }
+    put('/sys/class/drm/card0/device/hwmon/hwmon2/name', 'amdgpu')
     put('/sys/class/drm/card0-DP-1/status', 'connected')
     put('/proc/driver/nvidia/version', 'NVRM')
     put('/proc/driver/nvidia/gpus/0000:01:00.0/information', 'x')
@@ -291,12 +353,14 @@ if (SHELLS.length > 0 && !mac) {
     put('/sys/class/power_supply/mouse/scope', 'Device')
     put('/sys/class/power_supply/mouse/capacity', '30')
     put('/usr/lib/wsl/lib/nvidia-smi', 'x')
-    const talk = new Talk(SHELLS[0]!.sh, script, (all) => all.replaceAll(/\/(sys|proc\/driver|usr\/lib\/wsl)\//g, `${root}/$1/`))
+    const talk = new Talk(SHELLS[0]!.sh, script, within)
     try {
       const [gpu, temp, battery] = (await talk.ask('gpu', 'temp', 'battery')).map(({ text }) => new HostFiles(text.replaceAll(root, '')))
       const drm = '/sys/class/drm'
       assert.deepEqual(gpu!.dir(drm)!.sort(), ['card0', 'card1', 'card2'])
       assert.deepEqual(['card0', 'card1', 'card2'].map((card) => gpu!.file(`${drm}/${card}/device/gpu_busy_percent`)), ['7\n', null, '7\n'])
+      assert.equal(gpu!.file(`${drm}/card1/device/mem_info_vram_total`), '1024\n', 'which does not wake it')
+      assert.deepEqual(gpu!.dir(`${drm}/card0/device/hwmon`), ['hwmon2'])
       assert.equal(gpu!.file('/sys/bus/pci/devices/0000:01:00.0/power/runtime_status'), 'suspended\n')
       assert.deepEqual(gpu!.dir('/proc/driver/nvidia/gpus'), ['0000:01:00.0'])
       const read = Object.keys(chips).filter((hwmon) => temp!.file(`/sys/class/hwmon/${hwmon}/temp1_input`) !== null)
@@ -326,7 +390,7 @@ if (SHELLS.length > 0 && !mac) {
       assert.deepEqual(missed, [])
     } finally {
       talk.end()
-      rmSync(root, { recursive: true, force: true })
+      end()
     }
   })
 

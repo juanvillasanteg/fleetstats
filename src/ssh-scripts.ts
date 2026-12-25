@@ -138,7 +138,8 @@ const either = (names: Iterable<string>): string => [...names].join('|')
  * itself, the first line of each file, as `=<path><tab><text>`. Which of those may be read depends
  * on what others say: a GPU that is asleep is not asked for its load or its temperature, which
  * would wake it; nor a mouse for its battery, which may ask the mouse itself; nor a sensor that is
- * not the processor's or a GPU's, which may be a disk's.
+ * not the processor's or a GPU's, which may be a disk's. Every GPU that is awake is asked, because
+ * which one is shown is decided on this side.
  */
 export function linuxScript(wsl: boolean): string {
   const powershell = [WSL_POWERSHELL_PATH, ...WSL_HOST_TEMP_ARGS.map(quoted)].join(' ')
@@ -166,7 +167,8 @@ awake() { show "$1/power/runtime_status"; case $v in suspend*) false ;; esac; }
       disk) there /sys/block/*; grep -v ' loop[0-9]' /proc/diskstats /dev/null ;;
       gpu)
         for d in /sys/class/drm/card[0-9] /sys/class/drm/card[0-9][0-9]; do
-          there "$d"
+          there "$d" "$d"/device/hwmon/hwmon*
+          show "$d/device/mem_info_vram_total"
           awake "$d/device" && show "$d/device/gpu_busy_percent"
         done
         there /proc/driver/nvidia/version ${WSL_LIB_PATH}/nvidia-smi

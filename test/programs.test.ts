@@ -112,7 +112,7 @@ const RUNS: Record<Program['on'], () => Promise<unknown>> = {
   ]),
   WSL: () => Promise.all([
     linux({ [PROC_OSRELEASE_PATH]: '6.6.0-microsoft-standard-WSL2' }, ['nvidia-smi']),
-    overSsh(WSL, linuxHost({ up: 1_000 }, { gpu: '=/usr/lib/wsl/lib/nvidia-smi\t' }))
+    overSsh(WSL, linuxHost({ up: 1_000 }, { gpu: '=/usr/lib/wsl/lib/nvidia-smi\t', battery: '' }))
   ]),
   Mac: mac
 }

@@ -354,3 +354,27 @@ export function beaconLogs(options: {
   }
   return envelope({ pluginKey: options.key, lines, cursor: 'abc:1' })
 }
+
+/** Has `put` write what the files of a Linux computer say of its GPUs. */
+export function gpuFiles(put: (path: string, text: string) => void) {
+  return {
+    /** AMD's card `n`, whose sensor is hwmon `n + 1`. */
+    amd(n: number, gib: number, percent: number | null, celsius: number, status = 'active'): void {
+      const device = `/sys/class/drm/card${n}/device`
+      const hwmon = `/sys/class/hwmon/hwmon${n + 1}`
+      put(`${device}/power/runtime_status`, `${status}\n`)
+      put(`${device}/mem_info_vram_total`, `${gib * 2 ** 30}\n`)
+      put(`${device}/gpu_busy_percent`, `${percent ?? ''}\n`)
+      put(`${device}/hwmon/hwmon${n + 1}/name`, 'amdgpu\n')
+      put(`${hwmon}/name`, 'amdgpu\n')
+      put(`${hwmon}/temp1_input`, `${celsius * 1000}\n`)
+      put(`${hwmon}/device/power/runtime_status`, `${status}\n`)
+    },
+    /** NVIDIA's on that bus. */
+    nvidia(bus: string, status = 'active'): void {
+      put('/proc/driver/nvidia/version', 'NVRM version: NVIDIA UNIX x86_64 Kernel Module  999.99\n')
+      put(`/proc/driver/nvidia/gpus/0000:${bus}:00.0/information`, 'Model: \t\t Example\n')
+      put(`/sys/bus/pci/devices/0000:${bus}:00.0/power/runtime_status`, `${status}\n`)
+    }
+  }
+}
