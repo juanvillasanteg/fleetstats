@@ -1,9 +1,10 @@
-// Reads this computer over SSH, as another would, for about 25 seconds: a real `ssh` to an `sshd`
+// Reads this computer over SSH, as another would, for about 10 seconds: a real `ssh` to an `sshd`
 // started here only for this, on a port of this computer that no other can reach, with keys and a
 // configuration of its own in a folder that goes at the end. Yours are not touched. It says what
 // comes, compares it with what this computer reads of itself without SSH, and exits 1 when
 // something is missing or wrong. Then it makes the same connection fail in each way it can, for what
-// that `ssh` writes to be told apart (problemIn, src/ssh.ts).
+// that `ssh` writes to be told apart (problemIn, src/ssh.ts). On a busy computer it goes on until all
+// has come: a figure that is late is not a wrong one.
 //
 //   node tools/smoke-ssh.ts
 //
@@ -16,15 +17,15 @@ import os from 'node:os'
 import path from 'node:path'
 import { decodeBeacon } from '../src/beacon.ts'
 import { parseProcStat, pidsOf } from '../src/linux-processes.ts'
-import { LinuxSystemReader } from '../src/linux-system.ts'
-import { MacSystemReader } from '../src/mac-system.ts'
+import { LinuxSystemReader, linuxSystemRunBounded } from '../src/linux-system.ts'
+import { MacSystemReader, SYSTEM_CADENCE, systemRunBounded } from '../src/mac-system.ts'
 import type { MacSystem } from '../src/model.ts'
 import { decodeProcessLine } from '../src/process-line.ts'
 import { problemOf, sshReader } from '../src/ssh.ts'
-import { check, checkOwnMemory, run, sleep } from './smoke.ts'
+import { alive, until } from '../test/helpers.ts'
+import { check, checkAll, LastTwo, ownCpu, ownMemory, patient, run, settled, sleep, startChild, startOf, used, within, work, type Verdict } from './smoke.ts'
 
 const mac = process.platform === 'darwin'
-const near = (a: number | null | undefined, b: number, share: number, least = 0): boolean => typeof a === 'number' && Math.abs(a - b) <= Math.max(least, Math.abs(b) * share)
 
 const folder = mkdtempSync(path.join(os.tmpdir(), 'fleetstats-ssh-'))
 const at = (name: string): string => path.join(folder, name)
@@ -52,8 +53,8 @@ const WRONG = {
   'no-alias': ['HostName no-such-host.invalid'],
   // A program of the configuration that is not there; and one that asks for a log in, and waits.
   unclear: ['ProxyCommand no-such-program %h'],
-  waiting: [`ProxyCommand sh -c "echo Open https://login.example.invalid >&2; exec sleep 30"`],
-  'no-answer': ['ProxyCommand sleep 30']
+  waiting: [`ProxyCommand sh -c "echo Open https://login.example.invalid >&2; exec sleep 600"`],
+  'no-answer': ['ProxyCommand sleep 600']
 }
 /** Somebody on the way, who has no key to show and says goodbye with lines that look like those of `ssh`. */
 const liar = createServer((socket) => {
@@ -66,24 +67,25 @@ const liar = createServer((socket) => {
 await once(liar, 'listening')
 writeFileSync(at('config'), [block('this-computer'), block('liar', `Port ${(liar.address() as { port: number }).port}`), ...Object.entries(WRONG).map(([alias, first]) => (alias === 'denied' ? block(alias, ...first).replace(`IdentityFile ${at('key')}\n`, '') : block(alias, ...first)))].join('\n\n'))
 writeFileSync(at('mistaken'), `${block('bad-config')}\n  Hostnme here\n`)
-// The `ssh` the plugin finds first: the real one, with that configuration.
+// The `ssh` the plugin finds first: the real one, with that configuration. Of an option that is given
+// twice it takes the first, so it can be told to wait for longer than the plugin tells it.
 const real = execFileSync('/bin/sh', ['-c', 'command -v ssh'], { encoding: 'utf8' }).trim()
-writeFileSync(at('ssh'), `#!/bin/sh\nexec '${real}' -F "\${FLEETSTATS_SMOKE_CONFIG:-${at('config')}}" "$@"\n`)
+writeFileSync(at('ssh'), `#!/bin/sh\nexec '${real}' \${FLEETSTATS_SMOKE_WAIT:+-o ConnectTimeout=\$FLEETSTATS_SMOKE_WAIT} -F "\${FLEETSTATS_SMOKE_CONFIG:-${at('config')}}" "$@"\n`)
 chmodSync(at('ssh'), 0o755)
 process.env.PATH = `${folder}:${process.env.PATH}`
 const sshd = spawn('/usr/sbin/sshd', ['-D', '-e', '-f', at('sshd_config')], { stdio: ['ignore', 'ignore', 'pipe'] })
 let said = ''
 sshd.stderr.on('data', (text) => (said += String(text)))
-for (const until = Date.now() + 20_000; !said.includes('Server listening') && Date.now() < until; ) await sleep(20)
+await until(() => said.includes('Server listening'), 20)
 
 // A program with a new line in its name, which anyone on a host can have, on a shell and an `ls`
 // that are not those of the tests. Node itself: a Mac does not run a copy of what is its own.
-writeFileSync(at('wait.js'), 'setTimeout(() => undefined, 120_000)')
+writeFileSync(at('wait.js'), 'setTimeout(() => undefined, 900_000)')
 copyFileSync(process.execPath, at('mi\nner'))
-const odd = spawn(at('mi\nner'), [at('wait.js')], { stdio: 'ignore' })
+const { child: odd, started } = startChild(at('mi\nner'), [at('wait.js')])
 
-/** How many processes the connection has running here. */
-function onHost(): number {
+/** The processes the connection has running here. */
+function onHost(): number[] {
   const rows = mac
     ? execFileSync('ps', ['-axo', 'pid=,ppid='], { encoding: 'utf8' }).trim().split('\n').map((line) => line.trim().split(/\s+/).map(Number))
     : pidsOf(readdirSync('/proc')).map((pid) => {
@@ -98,109 +100,188 @@ function onHost(): number {
     grew = false
     for (const [pid, ppid] of rows) if (inside.has(ppid!) && !inside.has(pid!)) grew = !!inside.add(pid!)
   }
-  return inside.size - 1
+  inside.delete(sshd.pid!)
+  return [...inside]
 }
 
-const reader = sshReader('this-computer', '0.0.0')
-/** What this process has used of a processor by now, by Node's own count, and when that is; in ms. */
-const used = (): { cpu: number; at: number } => {
-  const { user, system } = process.cpuUsage()
-  return { cpu: (user + system) / 1_000, at: performance.now() }
+/** How many are left of those and of `were`, once they have had time to end. One whose parent has ended
+ *  is no longer found from `sshd`. */
+async function left(were: readonly number[] = []): Promise<number> {
+  let still: number[] = []
+  await until(() => {
+    still = were.filter(alive)
+    if (still.length === 0) still = onHost().filter(alive)
+    return still.length === 0
+  }, 50)
+  return still.length
 }
-/** The same as each list of processes was asked for and once it had come: it was taken between the two. */
-const listed: { asked: ReturnType<typeof used>; come: ReturnType<typeof used> }[] = []
-const read = async (processes: boolean, watched: boolean) => {
-  const asked = used()
-  const lines = (await reader.read(processes, watched)).map(({ line }) => line)
-  const come = used()
-  const list = lines.length > 1 ? decodeProcessLine(lines[0], null, true) : null
-  if (list) listed.push({ asked, come })
-  return { ms: Math.round(come.at - asked.at), beacon: decodeBeacon(lines.at(-1))!, list }
+
+// Each part is read with every reading, and not at its own pace: one that could not be read comes with
+// the next, and what is compared is of the same moment.
+Object.assign(SYSTEM_CADENCE, { routeMs: 0, diskIoMs: 0, gpuMs: 0, tempMs: 0, batteryMs: 0, spaceMs: 0 })
+
+/** Slow is not wrong, here either: what is waited for less is in `fails`. */
+process.env.FLEETSTATS_SMOKE_WAIT = '60'
+const connect = () => sshReader('this-computer', '0.0.0', { patience: { readMs: 60_000, stuckMs: 30_000 } })
+let reader = connect()
+
+/** The same readers, on this computer's own files and programs. They say what is true. */
+const direct = mac ? new MacSystemReader({ exec: patient(systemRunBounded) }) : new LinuxSystemReader({ exec: patient(linuxSystemRunBounded) })
+const NOTHING: MacSystem = { net: null, disk: null, gpu: null, battery: null }
+/** What they have said, and when. */
+const here: { at: number; system: MacSystem }[] = []
+async function readHere(): Promise<void> {
+  await direct.refresh(true)
+  here.push({ at: performance.now(), system: direct.snapshot() ?? NOTHING })
 }
-/** The least and the most of a processor, in percent, that this process can have used between the last
- *  two lists, however little of it a busy computer gives: the only doubt is at which moment each was
- *  taken, and a hundredth of a second in each, which is how the time of a process is said. */
-function ownShare(): { least: number; most: number } {
-  const [before, last] = listed.slice(-2) as [(typeof listed)[number], (typeof listed)[number]]
-  const step = 20
-  return {
-    least: ((last.asked.cpu - before.come.cpu - step) / (last.come.at - before.asked.at + step)) * 100,
-    most: ((last.come.cpu - before.asked.cpu + step) / (last.asked.at - before.come.at - step)) * 100
+/** What a figure was here just before and just after it was read over SSH, which is `ageMs` before
+ *  `asked`. It may have come a reading late, and its age is then less than it says. */
+function around(asked: number, ageMs: number | undefined, figure: (system: MacSystem) => number | null | undefined): number[] {
+  const before = here.filter(({ at }) => at <= asked - (ageMs ?? 0)).length
+  return here.slice(Math.max(0, before - 2)).flatMap(({ system }) => figure(system) ?? [])
+}
+
+/** What Node says of this computer now. */
+const mark = () => ({ ...used(), cores: os.cpus().map(({ times }) => ({ busy: times.user + times.nice + times.sys + times.irq, idle: times.idle })), uptime: os.uptime(), free: os.freemem(), load: os.loadavg()[0]! })
+type Mark = ReturnType<typeof mark>
+type Reading = { asked: Mark; come: Mark; beacon: NonNullable<ReturnType<typeof decodeBeacon>>; list: ReturnType<typeof decodeProcessLine> }
+type Lists = LastTwo<{ list: NonNullable<Reading['list']> }>
+
+/** What a computer that takes too long comes to. */
+const LATE = new Set(['no-answer', 'waiting', 'broken'])
+
+async function read(processes: boolean, asked: Mark): Promise<Reading | null> {
+  try {
+    const lines = (await reader.read(processes, true)).map(({ line }) => line)
+    return { asked, come: mark(), beacon: decodeBeacon(lines.at(-1))!, list: lines.length > 1 ? decodeProcessLine(lines[0], null, true) : null }
+  } catch (error) {
+    if (!LATE.has(problemOf(error))) throw error
+    console.log(`     no reading: ${error}`)
+    return null
   }
 }
-/** The same readers, on this computer's own files and programs. */
-const direct = mac ? new MacSystemReader() : new LinuxSystemReader()
-const cpuNow = () => os.cpus().map(({ times }) => ({ idle: times.idle, all: times.user + times.nice + times.sys + times.idle + times.irq }))
 
-async function main(): Promise<void> {
-  const [first] = await Promise.all([read(true, true), direct.refresh()])
-  console.log(`first reading, connection included: ${first.ms} ms`)
-  let own = cpuNow()
-  let last = first
-  const took: number[] = []
-  // Disk traffic is read every 20 s, so this has to last a little longer.
-  for (let i = 0; i < 9; i += 1) {
-    // Something to see of this process: as much of half a second as the computer gives it.
-    const until = performance.now() + 500
-    while (performance.now() < until);
-    await sleep(2_000)
-    ;[last] = await Promise.all([read(i % 2 === 0, true), direct.refresh(true)])
-    took.push(last.ms)
-    if (i < 8) own = cpuNow()
-  }
-  const { beacon } = last
-  console.log(`each reading: ${took.join(', ')} ms; running on the host: ${onHost()} processes`)
+/** The least and the most this computer can have worked between two readings, in percent, wherever each
+ *  was taken between being asked for and coming. */
+function busyBetween(before: Reading, last: Reading): [least: number, most: number] {
+  const spent = (from: Mark, to: Mark) => to.cores.map(({ busy, idle }, i) => ({ busy: busy - from.cores[i]!.busy, idle: idle - from.cores[i]!.idle }))
+  const [short, long] = [spent(before.come, last.asked), spent(before.asked, last.come)]
+  // On Linux a processor also waits for the disk, which is neither: the time that passed counts.
+  const passed = (from: Mark, to: Mark): number => (mac ? 0 : to.at - from.at)
+  const share = (busy: typeof short, idle: typeof short, ms: number): number =>
+    (100 * busy.reduce((sum, core) => sum + core.busy, 0)) / Math.max(1, busy.reduce((sum, core, i) => sum + Math.max(ms, core.busy + idle[i]!.idle), 0))
+  return [share(short, long, passed(before.asked, last.come)), share(long, short, passed(before.come, last.asked))]
+}
 
-  const after = cpuNow()
-  const busy = after.reduce((sum, core, i) => sum + 1 - (core.idle - own[i]!.idle) / Math.max(1, core.all - own[i]!.all), 0) / after.length
-  check(beacon.platform === process.platform && beacon.arch === os.arch() && beacon.release === os.release(), 'the system is this one')
-  check(beacon.cores === os.cpus().length && beacon.perCore?.length === os.cpus().length, `cores: ${beacon.cores}, each with its figure`)
-  check(near(beacon.cpu, busy * 100, 0.5, 15), `processor: ${beacon.cpu}% against ${(busy * 100).toFixed(1)}%`)
+const both = (one: unknown, other: unknown): string => `${JSON.stringify(one ?? null)}; here ${JSON.stringify(other ?? null)}`
+const isNumber = (value: unknown): boolean => typeof value === 'number'
+
+function ofComputer(before: Reading, last: Reading): Verdict[] {
+  const { asked, come, beacon } = last
+  const system = beacon.system ?? NOTHING
+  const now = here.at(-1)!.system
+  const { net, disk, battery, gpu, temp, power, swap } = system
+  const cores = os.cpus().length
+  const [least, most] = busyBetween(before, last)
   // Node does not know every ARM processor by its name, and says so.
   const model = os.cpus()[0]?.model.trim() ?? ''
-  check(beacon.cpuModel === model || model === 'unknown', `processor: its name (${beacon.cpuModel}; Node says ${model})`)
-  check(near(beacon.uptimeSec, os.uptime(), 0, 5), `up for ${beacon.uptimeSec} s`)
-  check(near(beacon.memTotal, os.totalmem(), 0.001), 'memory: how much there is')
-  if (mac) check((beacon.macMemory?.used ?? 0) > 0 && beacon.macMemory!.pressure !== null, 'memory: in use, and its pressure')
-  else check(near(beacon.memFree, os.freemem(), 0.2), 'memory: how much is free')
-  check(near(beacon.load?.[0], os.loadavg()[0]!, 0.3, 2), `load: ${beacon.load?.join(' ')}`)
-  const nothing = { net: null, disk: null, gpu: null, battery: null }
-  const system: MacSystem = beacon.system ?? nothing
-  const here: MacSystem = direct.snapshot() ?? nothing
-  const { net, disk } = system
-  check(!!net?.iface && net.iface === here.net?.iface && net.rxBytesPerSec !== null && net.txBytesPerSec !== null, `network: ${net?.iface}, in and out`)
-  check(disk?.totalBytes === here.disk?.totalBytes && near(disk?.usedBytes, here.disk?.usedBytes ?? 0, 0.02), 'disk: its space')
   const names = (one: typeof disk) => (one?.volumes ?? []).map(({ name, main }) => `${name}${main ? ' (main)' : ''}`).join(', ')
-  check(names(disk) === names(here.disk), `disk: the list of them (${names(disk) || 'none here'})`)
-  check(typeof disk?.readBytesPerSec === typeof here.disk?.readBytesPerSec && disk?.readBytesPerSec !== null, 'disk: read and written')
-  check(system.battery?.present === here.battery?.present && near(system.battery?.percent ?? 0, here.battery?.percent ?? 0, 0, 2), `battery: ${JSON.stringify(system.battery ?? null)}`)
-  check(system.gpu?.name === here.gpu?.name && (system.gpu === null) === (here.gpu === null), `GPU: ${JSON.stringify(system.gpu ?? null)}`)
-  check(near(system.temp?.cpuC ?? 0, here.temp?.cpuC ?? 0, 0, 20) && near(system.temp?.gpuC ?? 0, here.temp?.gpuC ?? 0, 0, 20), `temperature: ${JSON.stringify(system.temp ?? null)}`)
-  check((system.power?.cpuW == null) === (here.power?.cpuW == null) && (system.power?.gpuW == null) === (here.power?.gpuW == null), `power: ${JSON.stringify(system.power ?? null)}`)
-  if (!mac) check(near(system.swap?.total ?? 0, here.swap?.total ?? 0, 0), 'swap')
+  const sameDisks = names(disk) === names(now.disk)
+  const traffic = isNumber(disk?.readBytesPerSec) && isNumber(now.disk?.readBytesPerSec)
+  const pressure = (beacon.macMemory?.used ?? 0) > 0 && beacon.macMemory!.pressure !== null
+  const same = (a: number | null | undefined, b: number | null | undefined): boolean => (a == null) === (b == null)
+  const samePower = same(power?.cpuW, now.power?.cpuW) && same(power?.gpuW, now.power?.gpuW)
+  const near = (value: number | null | undefined, ageMs: number | undefined, margin: number, figure: (system: MacSystem) => number | null | undefined): boolean => value == null || within(value, around(asked.at, ageMs, figure), 0, margin)
+  return [
+    { ok: beacon.platform === process.platform && beacon.arch === os.arch() && beacon.release === os.release(), what: 'the system is this one' },
+    { ok: beacon.perCore ? beacon.cores === cores && beacon.perCore.length === cores : null, what: `cores: ${beacon.cores}, and figures of ${beacon.perCore?.length}; here ${cores}` },
+    { ok: isNumber(beacon.cpu) ? within(beacon.cpu, [least, most], 0, 5) : null, what: `processor: ${beacon.cpu}%; here from ${least.toFixed(1)}% to ${most.toFixed(1)}%` },
+    { ok: beacon.cpuModel === model || model === 'unknown', what: `processor: its name (${beacon.cpuModel}; Node says ${model})` },
+    { ok: within(beacon.uptimeSec, [asked.uptime, come.uptime], 0, 2), what: `up for ${beacon.uptimeSec} s; here ${Math.round(come.uptime)}` },
+    { ok: within(beacon.memTotal, [os.totalmem()], 0.001), what: `memory: how much there is (${both(beacon.memTotal, os.totalmem())})` },
+    mac ? { ok: pressure || null, what: 'memory: in use, and its pressure' } : { ok: within(beacon.memFree, [asked.free, come.free], 0.2), what: `memory: how much is free (${both(beacon.memFree, come.free)})` },
+    // It comes with the figures of the cores, and is 0 without them.
+    { ok: beacon.perCore ? within(beacon.load?.[0], [asked.load, come.load], 0.3, 2) : null, what: `load: ${beacon.load?.join(' ')}; here ${come.load.toFixed(2)}` },
+    { ok: now.net && isNumber(net?.rxBytesPerSec) && isNumber(net?.txBytesPerSec) ? net?.iface === now.net.iface : null, what: `network: in and out (${both(net, now.net)})` },
+    { ok: isNumber(disk?.totalBytes) && isNumber(now.disk?.totalBytes) ? disk?.totalBytes === now.disk?.totalBytes && within(disk?.usedBytes, around(asked.at, disk?.spaceAgeMs, (one) => one.disk?.usedBytes), 0.02) : null, what: `disk: its space (${both([disk?.usedBytes, disk?.totalBytes], [now.disk?.usedBytes, now.disk?.totalBytes])})` },
+    // One that takes long to answer is left out of the list for a while.
+    { ok: sameDisks || null, what: `disk: the list of them (${names(disk) || 'none'}; here ${names(now.disk) || 'none'})` },
+    // Only that there is some: it is never the same for two moments.
+    { ok: traffic || null, what: `disk: read and written (${both([disk?.readBytesPerSec, disk?.writeBytesPerSec], [now.disk?.readBytesPerSec, now.disk?.writeBytesPerSec])})` },
+    { ok: !battery === !now.battery && same(battery?.percent, now.battery?.percent) ? battery?.present === now.battery?.present && near(battery?.percent, battery?.ageMs, 2, (one) => one.battery?.percent) : null, what: `battery: ${both(battery, now.battery)}` },
+    { ok: !gpu === !now.gpu ? gpu?.name === now.gpu?.name : null, what: `GPU: ${both(gpu, now.gpu)}` },
+    { ok: same(temp?.cpuC, now.temp?.cpuC) && same(temp?.gpuC, now.temp?.gpuC) ? near(temp?.cpuC, temp?.ageMs, 20, (one) => one.temp?.cpuC) && near(temp?.gpuC, temp?.ageMs, 20, (one) => one.temp?.gpuC) : null, what: `temperature: ${both(temp, now.temp)}` },
+    { ok: samePower || null, what: `power: ${both(power, now.power)}` },
+    ...(mac ? [] : [{ ok: !swap === !now.swap ? swap?.total === now.swap?.total : null, what: `swap (${both(swap?.total, now.swap?.total)})` }])
+  ]
+}
 
-  const rows = last.list?.rows ?? []
+function ofProcesses({ both }: Lists): Verdict[] {
+  if (!both) return [{ ok: null, what: 'processes: the list of them, twice in a row' }]
+  const { list } = both[1]
+  const { rows } = list
+  const me = os.userInfo().username
   const self = rows.find(({ pid }) => pid === process.pid)
-  console.log(`     ${rows.length} processes; this one: ${JSON.stringify({ ...self, user: self?.user === os.userInfo().username ? '<me>' : self?.user })}`)
-  check(rows.length > 5 && last.list?.full === true, 'processes: all of them')
-  check(self !== undefined && self.user === os.userInfo().username && /node/i.test(self.name), 'processes: this one, with its owner and its name')
-  const { least, most } = ownShare()
-  check(typeof self?.cpu === 'number' && self.cpu >= least && self.cpu <= most, `processes: its processor time (${self?.cpu}%; by Node, from ${least.toFixed(1)}% to ${most.toFixed(1)}%)`)
-  check(near(self?.start, Date.now() / 1000 - process.uptime(), 0, 5), 'processes: when it started')
-  check(rows.filter(({ mem }) => mem !== null).length > rows.length / 2, 'processes: their memory')
-  const { rss } = process.memoryUsage()
-  check(typeof self?.mem === 'number' && self.mem > rss / 8 && self.mem < rss * 4, 'processes: the memory of this one is near what Node reports')
-  if (!mac) checkOwnMemory(self?.mem)
-  check(rows.every(({ name }) => name !== '' && !name.startsWith('/')), 'processes: no name is a path')
   const two = rows.find(({ pid }) => pid === odd.pid)
-  // However the system writes the new line.
-  check(/^mi\W.*ner$/.test(two?.name ?? '') && two?.user === os.userInfo().username, `processes: one with a new line in its name (${two?.name})`)
-  if (mac) check(rows.some(({ energy }) => energy !== null), 'processes: their energy')
+  const withMemory = rows.filter(({ mem }) => mem !== null).length > rows.length / 2
+  const withEnergy = rows.some(({ energy }) => energy !== null)
+  return [
+    { ok: rows.length > 5 && list.full === true, what: `processes: all of them (${rows.length})` },
+    // Whose they are and what they run is asked apart.
+    { ok: self?.user === null ? null : self?.user === me && /node/i.test(self.name), what: `processes: this one, with its owner and its name (${self?.name})` },
+    ownCpu(self?.cpu, both),
+    startOf(two?.start, started),
+    { ok: withMemory || null, what: 'processes: their memory' },
+    ownMemory(self?.mem),
+    { ok: rows.every(({ name }) => name !== '' && !name.startsWith('/')), what: 'processes: no name is a path' },
+    // However the system writes the new line.
+    { ok: two?.user === null ? null : /^mi\W.*ner$/.test(two?.name ?? '') && two?.user === me, what: `processes: one with a new line in its name (${two?.name})` },
+    ...(mac ? [{ ok: withEnergy || null, what: 'processes: their energy' }] : [])
+  ]
+}
+
+/** One that has lost its helper, or been left with no answer twice, does without for ten minutes: after
+ *  this many readings another takes its place. */
+const READINGS_EACH = 12
+
+async function main(): Promise<void> {
+  await readHere()
+  const took: number[] = []
+  let readings: Reading[] = []
+  let lists: Lists = new LastTwo()
+  let verdicts: Verdict[] = []
+  for (let i = 0; i < 5 || !settled(verdicts); i += 1) {
+    if (i > 0) {
+      // Something to see of this process.
+      work(200)
+      await sleep(2_000)
+    }
+    if (i > 0 && i % READINGS_EACH === 0) {
+      reader.close()
+      reader = connect()
+      readings = []
+      lists = new LastTwo()
+    }
+    // While something is waited for, always: the `top` of a Mac ends when nobody asks for 20 s.
+    const processes = i % 2 === 0 || i > 4
+    const asked = mark()
+    const one = await read(processes, asked)
+    await readHere()
+    readings = one ? [...readings.slice(-1), one] : []
+    if (one) took.push(Math.round(one.come.at - one.asked.at))
+    if (processes) lists.add(asked, one?.list ? { list: one.list } : null)
+    const [before, last] = readings
+    if (processes) verdicts = [...(before && last ? ofComputer(before, last) : [{ ok: null, what: 'two readings in a row' }]), ...ofProcesses(lists)]
+  }
+  const running = onHost()
+  console.log(`each reading, the first with the connection: ${took.join(', ')} ms; running on the host: ${running.length} processes`)
+  const self = lists.both?.[1].list.rows.find(({ pid }) => pid === process.pid)
+  console.log(`     this process: ${JSON.stringify({ ...self, user: self?.user === os.userInfo().username ? '<me>' : self?.user })}`)
+  checkAll(verdicts)
 
   reader.close()
-  await sleep(1_500)
-  const left = onHost()
-  check(left === 0, `nothing is left on the host (${left})`)
+  const remain = await left(running)
+  check(remain === 0, `nothing is left on the host (${remain} of ${running.length})`)
 
   // Its port is chosen only now: one that was free at the start may be of another program by this time.
   appendFileSync(at('config'), `\n\n${block('refused', `Port ${await freePort()}`)}`)
@@ -213,15 +294,25 @@ async function main(): Promise<void> {
   }
   process.env.FLEETSTATS_SMOKE_CONFIG = at('mistaken')
   await fails('bad-config')
-  check(onHost() === 0, 'and nothing of those either')
+  const more = await left()
+  check(more === 0, `and nothing of those either (${more})`)
 }
 
-/** That connecting as `alias` ends with the problem it is called after, or another. */
+/** That connecting as `alias` ends with the problem it is called after, or another. On a busy computer
+ *  `ssh` may give up before the program or the shell it waits for has started: then it is tried again, with
+ *  more seconds each time. */
 async function fails(alias: string, why = alias, how = ''): Promise<void> {
-  const one = sshReader(alias)
-  const problem = await one.read().then(() => 'none', problemOf)
-  one.close()
-  check(problem === why, `a connection that fails: ${alias}${how}${problem === why ? '' : `, and it says ${problem}`}`)
+  let problem = ''
+  for (const seconds of [null, 20, 40]) {
+    // It is started before this goes on, with what there is here by then.
+    if (seconds) process.env.FLEETSTATS_SMOKE_WAIT = String(seconds)
+    else delete process.env.FLEETSTATS_SMOKE_WAIT
+    const one = sshReader(alias, null, seconds ? { patience: { readMs: (seconds + 20) * 1_000 } } : {})
+    problem = await one.read().then(() => 'none', problemOf)
+    one.close()
+    if (problem === why || !LATE.has(problem)) break
+  }
+  check(problem === why, `a connection that fails: ${alias}${how}${problem === why ? '' : `: it says ${problem}, not ${why}`}`)
 }
 
 await run(
