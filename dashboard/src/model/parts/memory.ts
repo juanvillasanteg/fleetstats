@@ -80,9 +80,9 @@ function sharesBlock(host: Host, memory: Memory, count: number, title: string | 
 
 const part = (name: string, value: number, kind: Share['kind'] = 'part'): Share => ({ name, value, text: memorySize(value), kind })
 
-/** What a Mac's memory is made of, as Activity Monitor counts it: what an app says can be thrown away is
- *  both in its memory and in the cached files. Here it is only the app's, or there would be more than
- *  there is. */
+/** What a Mac's memory is made of, as Activity Monitor counts it. What an app says can be thrown away is
+ *  both in its memory and in the cached files, and how much that is does not come in the reading: what
+ *  is free comes out that much lower. The cut only keeps them from coming to more than there is. */
 function macShares(mac: MacMemory): Share[] {
   const { app, wired, compressed, total } = mac
   const cached = Math.min(mac.cached, Math.max(0, total - app - wired - compressed))

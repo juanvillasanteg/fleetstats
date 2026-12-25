@@ -239,7 +239,7 @@ describe('memory', () => {
     assert.deepEqual(shares.map(({ name, value }) => [name, value]), [['In use', machine.memory!.used], ['Free', machine.memory!.available]])
     assert.ok(about)
   })
-  test('what a Mac can throw away of an app is not counted twice', () => {
+  test('the cached files of a Mac never take more than the others leave', () => {
     const { machine } = named('one', 'local')
     const mac = machine.memory!.mac!
     const full = { ...machine, memory: { ...machine.memory!, mac: { ...mac, cached: mac.total - mac.used + GIB } } }

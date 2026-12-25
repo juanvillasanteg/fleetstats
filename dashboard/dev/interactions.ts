@@ -537,6 +537,24 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       }
     }))
 
+  test('a part of the memory that goes from under the pointer leaves none marked, nor does the one that comes in its place', () =>
+    on(at('wsl', 'memory'), async (page) => {
+      const shares = sheet(page).locator('.shares').first()
+      const use = (percent: number): Promise<void> =>
+        page.evaluate((percent) => window.fake.change((machines) => machines.map((machine) => ({ ...machine, history: { ...machine.history, mem: machine.history.mem.map(() => percent) } }))), percent)
+      await shares.locator('li').nth(7).hover()
+      await shares.locator('li.now', { hasText: 'Free' }).waitFor()
+      // Too little for any program to fit in it.
+      await use(1)
+      await shares.locator('li').nth(2).waitFor({ state: 'detached' })
+      await page.mouse.move(0, 0)
+      await drawn(page)
+      assert.equal(await sheet(page).locator('.reading').count(), 0, 'with two parts')
+      await use(60)
+      await shares.locator('li').nth(7).waitFor()
+      assert.equal(await shares.locator('.now').count(), 0, 'with all of them again')
+    }))
+
   test('a page is not touched while a panel covers it, and is up to date when it is back', () =>
     on({ ...at('linux-amd'), calm: false, clock: true }, async (page) => {
       await card(page, 'disk').click()

@@ -11,6 +11,8 @@
   const over = $derived(limit !== null && full >= limit)
   $effect(() => {
     const share = lit === null ? null : shares[lit]
+    // The list can get shorter, and what goes from under the pointer never says that it has left.
+    if (!share) lit = null
     onout?.(share ? { figure: split(percent((share.value / total) * 100)), note: share.name } : null)
   })
   /** The strongest is who has the most. After it a strong tone and a weak one take turns. */
