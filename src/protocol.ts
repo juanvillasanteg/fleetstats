@@ -1,6 +1,6 @@
 // The panel <-> worker contract, declared once so the worker type-checks against it.
 // The panel (dashboard/src/data/binding.ts) follows the same names by hand.
-import type { FleetSnapshot, FleetUpdate, PackedCores, ProcessList, SshSetup, SshTest } from './model.ts'
+import type { FleetSnapshot, FleetUpdate, PackedCores, ProcessList, Showing, SshSetup, SshTest } from './model.ts'
 
 export {}
 
@@ -8,9 +8,9 @@ declare module 'orca' {
   // oxlint-disable-next-line typescript/consistent-type-definitions -- declaration merging needs an interface
   interface PluginRequests {
     /** The whole fleet with its history. Counts as a heartbeat. */
-    'fleet.snapshot': { input: { locale?: string } | undefined; output: FleetSnapshot }
-    /** "A panel is open": keeps fast polling on for about 15 s more. */
-    'fleet.heartbeat': { input: { locale?: string } | undefined; output: { ok: true; mode: 'fast' | 'slow'; seq: number } }
+    'fleet.snapshot': { input: { locale?: string; view?: Showing } | undefined; output: FleetSnapshot }
+    /** "A panel is open": keeps fast polling on for about 15 s more, of what it shows (`view`). */
+    'fleet.heartbeat': { input: { locale?: string; view?: Showing } | undefined; output: { ok: true; mode: 'fast' | 'slow'; seq: number } }
     /** "Retry connection" on an offline machine: read it now rather than after its back-off. */
     'fleet.retry': { input: { id: string }; output: { ok: boolean } }
     /** One machine's processes: this computer's whole list (read while asked), or a paired Mac's

@@ -1,13 +1,13 @@
 // The real wiring (src/monitor.ts) under Orca's mountWorker, with a fake CLI and a fake clock, so
 // no real `orca` command runs. The worker's default export is exercised for its shape only.
 import { readFileSync } from 'node:fs'
-import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
+import { assert, describe, hostError, mockHost, mountWorker, test } from 'orca/testing'
 import { BEACON_PREFIX, decodeBeacon } from '../src/beacon.ts'
 import type { FleetSnapshot } from '../src/model.ts'
 import { startMonitor, type Monitor, type MonitorDeps } from '../src/monitor.ts'
 import * as worker from '../src/worker.ts'
 import type { JsonValue, OrcaWorkerApi } from 'orca/worker'
-import { diagnosticsFor, envelope, FakeCli, FakeTime, flush, localSample, okResult } from './helpers.ts'
+import { diagnosticsFor, envelope, FakeCli, FakeTime, flush, isDiag, localSample, okResult } from './helpers.ts'
 
 function fakeDeps(time: FakeTime, cli: FakeCli, override: { cliPath?: string | null; platform?: string; more?: Partial<MonitorDeps> } = {}): MonitorDeps {
   let reading = 0
@@ -120,6 +120,60 @@ test('answers fleet.snapshot and fleet.heartbeat, and a heartbeat turns on fast 
   assert.deepEqual(machines, ['local', 'env-a'])
   assert.deepEqual(t.mounted.refusals, [])
   await t.mounted.deactivate()
+})
+
+describe('the pace a panel asks for', () => {
+  const everyHost = (intervalMs: number) => ({ view: { id: null, intervalMs } })
+  /** The worker long after its own first reading, and when it has read the paired host since, in seconds. */
+  async function running() {
+    const t = await mount()
+    await t.settle()
+    await runFor(t, 20_000)
+    const from = t.time.now()
+    return { ...t, reads: () => t.cli.calls.filter(({ args, at }) => isDiag('env-a')(args) && at >= from).map(({ at }) => (at - from) / 1_000) }
+  }
+
+  test('counts from its first request, also when it is slower than the usual one', async () => {
+    for (const [seconds, expected] of [[2, [0, 2, 4]], [10, [0]]] as const) {
+      const t = await running()
+      await t.mounted.request('fleet.snapshot', everyHost(seconds * 1_000))
+      await runFor(t, 5_000)
+      assert.deepEqual(t.reads(), expected, `every ${seconds} s, before the first heartbeat`)
+      await t.mounted.deactivate()
+    }
+  })
+
+  test('is that of this computer too', async () => {
+    const t = await running()
+    // The fake sampler's CPU climbs by one with every reading.
+    const taken = (): number => t.monitor().poller.stateOf('local')!.cpu.percent!
+    const before = taken()
+    await t.mounted.request('fleet.snapshot', everyHost(500))
+    await runFor(t, 4_000)
+    assert.equal(taken() - before, 8)
+    await t.mounted.deactivate()
+  })
+
+  test('is the last one said, by whichever of two panels, and one that does not say it changes it only with its heartbeat', async () => {
+    const t = await running()
+    const said: (number | null)[] = []
+    for (const [name, input] of [['fleet.snapshot', everyHost(2_000)], ['fleet.snapshot', everyHost(10_000)], ['fleet.snapshot'], ['fleet.heartbeat', everyHost(2_000)], ['fleet.heartbeat']] as const) {
+      await t.mounted.request(name, input)
+      said.push(t.monitor().poller.viewIntervalOf('env-a'))
+    }
+    assert.deepEqual(said, [2_000, 10_000, 10_000, 2_000, null])
+    await t.mounted.deactivate()
+  })
+
+  test('is the usual one for a panel that never says it', async () => {
+    const t = await running()
+    await t.mounted.request('fleet.snapshot')
+    await runFor(t, 5_000)
+    await t.mounted.request('fleet.heartbeat')
+    await runFor(t, 5_000)
+    assert.deepEqual(t.reads(), [0, 5, 10])
+    await t.mounted.deactivate()
+  })
 })
 
 test('what this computer is is known from the first answer, before the sampler has read it', async () => {
