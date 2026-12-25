@@ -212,13 +212,39 @@ describe('memory', () => {
     assert.deepEqual(shares.map(({ kind }) => kind), ['part', 'part', 'part', 'part', 'rest', 'free'])
     assert.equal(cardOf(host, 'memory')!.note, `${(machine.memory!.used / GIB).toFixed(1)} of 63 GB`)
   })
-  test('processes that share some of it never take more than is used', () => {
+  test('processes that share a lot of it are named only while they fit, each with its figure of the list', () => {
     const { machine } = named('three', 'linux-amd')
+    const { total, used } = machine.memory!
+    // A database: each process counts the memory that they all share.
+    const has = { database: Array(8).fill(used * 0.09), node: [used * 0.2], editor: [used * 0.1], shell: [used * 0.01] } as Record<string, number[]>
+    const sizes = Object.entries(has).flatMap(([name, all]) => all.map((size) => [name, size] as const))
     const answer = processesFor(machine, NOW)
-    answer.columns.mem = answer.columns.mem.map((size) => (size ?? 0) * 20)
+    answer.columns = { ...answer.columns, pid: sizes.map((_, i) => 100 + i), name: sizes.map(([name]) => name), mem: sizes.map(([, size]) => size) }
     const host = hostOf(machine, fleetOf([machine]), null, processesOf(machine, answer, 'machine'))
-    const { shares } = blockOf(cardOf(host, 'memory')!.blocks, 'shares')!
-    assert.ok(Math.abs(shares.filter(({ kind }) => kind !== 'free').reduce((sum, { value }) => sum + value, 0) - machine.memory!.used) < 1_000)
+    for (const blocks of [cardOf(host, 'memory')!.blocks, panelOf('memory', host).blocks]) {
+      const { shares } = blockOf(blocks, 'shares')!
+      assert.deepEqual(shares.map(({ name }) => name), ['database', 'node', 'Everything else', 'Free'], 'not the shell, which is lighter than the editor')
+      assert.ok(Math.abs(shares.reduce((sum, { value }) => sum + value, 0) - total) < 1_000)
+      for (const [i, { memory }] of heaviest(host.processes, 'memory', 2).entries()) assert.deepEqual([shares[i]!.value, shares[i]!.text], [memory, `${(memory / GIB).toFixed(1)} GB`])
+    }
+    assert.match(blockOf(panelOf('memory', host).blocks, 'shares')!.about!, /^Added up, the programs come to more than is in use/)
+    assert.equal(blockOf(panelOf('memory', named('three', 'linux-amd').host).blocks, 'shares')!.about, null)
+  })
+  test('a program with more than is in use, as one that reads a huge file, is not named', () => {
+    const { machine } = named('three', 'wsl')
+    const answer = processesFor(machine, NOW)
+    answer.columns.mem[0] = machine.memory!.used * 3
+    const host = hostOf(machine, fleetOf([machine]), null, processesOf(machine, answer, 'machine'))
+    const { shares, about } = blockOf(panelOf('memory', host).blocks, 'shares')!
+    assert.deepEqual(shares.map(({ name, value }) => [name, value]), [['In use', machine.memory!.used], ['Free', machine.memory!.available]])
+    assert.ok(about)
+  })
+  test('the cached files of a Mac never take more than the others leave', () => {
+    const { machine } = named('one', 'local')
+    const mac = machine.memory!.mac!
+    const full = { ...machine, memory: { ...machine.memory!, mac: { ...mac, cached: mac.total - mac.used + GIB } } }
+    const { shares } = blockOf(panelOf('memory', ready(full)).blocks.filter((block) => 'title' in block && block.title === 'What it is made of'), 'shares')!
+    assert.ok(Math.abs(shares.reduce((sum, { value }) => sum + value, 0) - mac.total) < 1_000)
   })
   test('with no processes to name, what is used and what is free', () => {
     const { host } = named('odd', 'blocked')
