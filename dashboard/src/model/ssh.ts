@@ -110,10 +110,11 @@ export function problemSaid(problem: SshProblem, alias: string | null, windows: 
 const sizeOf = ({ cores, memory }: SshSize): string => say('ssh.size', { cores: say('note.cores', { count: cores }), memory: memorySize(memory) })
 
 /** `host` is what the host is called, or null for one that Orca does not have; `chosen`, the name it is
- *  read with already, if any; `was`, the hostname it had when it was saved, if it has another now. That
- *  it matches is not that it is the same: two can have as much of everything, so its hostname is said
- *  too. Not when that very name is on screen already and there is no doubt. */
-export function testSaid(test: SshTest, { alias, host, chosen, was, windows }: { alias: string; host: string | null; chosen: string | null; was?: string | undefined; windows: boolean }): Said {
+ *  read with already, if any; `was`, the hostname it had when it was saved, if it has another now; and
+ *  `problem`, why it cannot be read with that name, if it could not. That it matches is not that it is
+ *  the same: two can have as much of everything, so its hostname is said too. Not when that very name is
+ *  on screen already and there is no doubt. */
+export function testSaid(test: SshTest, { alias, host, chosen, was, problem, windows }: { alias: string; host: string | null; chosen: string | null; was?: string | undefined; problem?: SshProblem | null | undefined; windows: boolean }): Said {
   if (!test.ok) return problemSaid(test.problem, alias, windows)
   const { same, known, name } = test
   const sure = isSure(same)
@@ -121,7 +122,9 @@ export function testSaid(test: SshTest, { alias, host, chosen, was, windows }: {
   const called = host ?? alias
   const text = [say(`ssh.${what}.why`, { host: called, found: sizeOf(test.found), known: known ? sizeOf(known) : '' })]
   if (name !== null && (!sure || was || name.toLowerCase() !== called.toLowerCase())) text.push(sentences(say('ssh.hostname', { name }), sure && say('ssh.hostname.check')))
-  const save = alias === chosen ? 'ssh.save.again' : !sure ? 'ssh.save.anyway' : host === null ? 'ssh.save.new' : 'ssh.save'
+  // With a doubt, one that was failing is not read again until the person says that it is the same one.
+  const isRead = alias === chosen && (sure || !problem)
+  const save = isRead ? 'ssh.save.again' : !sure ? 'ssh.save.anyway' : host === null ? 'ssh.save.new' : 'ssh.save'
   return { ...PLAIN, title: say(`ssh.${what}`, { host: called }), text, tone: sure ? 'good' : 'plain', save: say(save), anyway: !sure }
 }
 

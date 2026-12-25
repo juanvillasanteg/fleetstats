@@ -289,6 +289,17 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }
   })
 
+  test('a host that was failing and may be another computer is read once the person says that it is not', () =>
+    on({ ...at('server'), scene: 'ssh', ssh: 'other' }, async (page) => {
+      await openSetup(page)
+      await pressSetup(page, 'Test it again')
+      await setup(page).getByRole('heading', { name: 'It works, but looks like another computer' }).waitFor()
+      assert.equal(await setup(page).getByRole('button', { name: 'Keep reading it' }).count(), 0, 'which it is not')
+      await pressSetup(page, 'It is the same one, save it')
+      await setup(page).waitFor({ state: 'detached' })
+      assert.deepEqual((await sshAsked(page)).at(-1), { name: 'fleet.saveSsh', input: { id: 'server', alias: 'db02', anyway: true } })
+    }))
+
   test('with the keyboard alone, from the settings, and Escape goes back to them', () =>
     on({ scene: 'ssh', live: false }, async (page) => {
       await page.getByRole('button', { name: 'Options' }).press('Enter')

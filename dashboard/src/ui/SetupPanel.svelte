@@ -31,7 +31,8 @@
   const names = $derived(offered(aliases, setup.alias, first, setup.chosen))
   const trying = $derived(setup.tried === 'trying')
   const was = $derived(machine?.ssh?.was)
-  const said = $derived(setup.tried && typeof setup.tried === 'object' ? testSaid(setup.tried, { alias: setup.alias, host: setup.id === null ? null : (name ?? ''), chosen: setup.chosen, was, windows: panel.windows }) : null)
+  const problem = $derived(machine?.ssh?.problem)
+  const said = $derived(setup.tried && typeof setup.tried === 'object' ? testSaid(setup.tried, { alias: setup.alias, host: setup.id === null ? null : (name ?? ''), chosen: setup.chosen, was, problem, windows: panel.windows }) : null)
   /** What to say of the names there are, when there is nothing to choose. */
   const without = $derived.by(() => {
     if (setup.lost) return say('ssh.name.failed')

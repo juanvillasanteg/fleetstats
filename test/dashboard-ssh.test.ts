@@ -87,6 +87,7 @@ test('what answers can be kept: as it is when it is the same computer, and else 
   assert.deepEqual([yes.title, yes.text[1]], ['It works, and matches render-box', 'Its hostname is web-2. Check that it is the computer you expect.'])
   assert.ok(!/same (computer|one)/.test([yes.title, ...yes.text].join()))
   assert.equal(said(matches, { chosen: 'render' }).save, 'Keep reading it', 'which it was already')
+  assert.equal(said(matches, { chosen: 'render', problem: 'denied' }).save, 'Keep reading it', 'which it is again')
   assert.equal(said(matches, { chosen: 'other' }).save, 'Save and start reading it')
   // The name that is on screen already says nothing more.
   for (const name of ['render-box', 'Render-Box', null]) assert.equal(said({ ...matches, name }).text.length, 1, String(name))
@@ -103,6 +104,8 @@ test('what answers can be kept: as it is when it is the same computer, and else 
   for (const test of [{ same: 'unknown', found: big, known: null }, { same: 'no', found: small, known: big }] satisfies Answer[]) {
     const { save, anyway, tone, title } = said(test, { chosen: 'render' })
     assert.deepEqual([save, anyway, tone, /another computer/.test(title)], ['Keep reading it', true, 'plain', true])
+    // One that was failing is not being read, and will not be until the person says so.
+    assert.equal(said(test, { chosen: 'render', problem: 'key-changed' }).save, 'It is the same one, save it')
   }
   const added: Answer = { same: null, found: small, known: null }
   const fresh = said({ ...added, name: 'attic' }, { alias: 'me@nas.lan', host: null })

@@ -611,6 +611,22 @@ describe('the worker', () => {
     await mounted.deactivate()
   })
 
+  test('tries a host that answers once and then refuses no more than any other that refuses', async () => {
+    const { ssh, ask, settle, state, left, read, mounted } = await failing('denied')
+    // It lets the test in, and nothing after it. If it were tried without end, neither would this end:
+    // so the last of many has no answer.
+    let turns = 0
+    ssh.ends.get = (alias) => {
+      if (alias !== 'build') return undefined
+      turns += 1
+      return turns === 1 ? undefined : turns < 20 ? 'denied' : new Promise(() => undefined)
+    }
+    assert.equal((await ask<SshTest>('fleet.testSsh', { id: 'env-a', alias: 'build' })).ok, true)
+    await settle(20_000)
+    assert.deepEqual([state().ssh!.problem, read('build'), left() > 60_000], ['denied', 2, true])
+    await mounted.deactivate()
+  })
+
   test('reads at once a host that was there and failed, when it is added again', async () => {
     const { ssh, ask, settle, state, mounted } = await failing('denied')
     ssh.ends.set('db', 'denied')
