@@ -63,9 +63,9 @@
   {/if}
   {#each places as card, i (card.id)}
     {#if 'room' in card}
-      <Coming card wait={panel.wait} words={i || panel.view?.ready ? undefined : sentences(panel.notice?.text, panel.notice?.more)} />
+      <Coming card age={card.coming} words={i || panel.view?.ready ? undefined : sentences(panel.notice?.text, panel.notice?.more)} />
     {:else}
-      <HostCard {card} wait={panel.waitFor(card.id)} {look} {period} {now} movable={cards.length > 1} onopen={(part) => open(card, part)} />
+      <HostCard {card} {look} {period} {now} movable={cards.length > 1} onopen={(part) => open(card, part)} />
     {/if}
   {/each}
   {#if panel.alone}

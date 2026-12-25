@@ -2,7 +2,7 @@
      moving quietly. At first only its room is there: what comes at once has nothing before it. Of what
      takes too long only the words are left. -->
 <script lang="ts">
-  import { Wait } from './wait.svelte.ts'
+  import type { Age } from '../model/coming.ts'
 
   type Props = {
     /** For screen readers, and for everybody once it takes too long. */
@@ -12,18 +12,9 @@
     /** In %, and in pixels. */
     width?: number
     height?: number
-    /** Since when it is waited for; since it is on screen, when not given. */
-    wait?: Wait
+    age: Age
   }
-  let { words, card = false, width, height, wait }: Props = $props()
-
-  const own = new Wait()
-  const { age } = $derived(wait ?? own)
-  $effect(() => {
-    if (wait) return
-    own.begin()
-    return () => own.end()
-  })
+  let { words, card = false, width, height, age }: Props = $props()
 </script>
 
 {#if age !== 'old'}

@@ -9,17 +9,17 @@
   import Periods from './Periods.svelte'
 
   let { panel }: { panel: Panel } = $props()
-  const { wait } = $derived(panel)
+  const { age } = $derived(panel.wait)
 </script>
 
 <header class="head">
   <button type="button" class="round" data-first aria-label={say('nav.back')} onclick={() => panel.back()}><Icon name="left" size={17} /></button>
-  <div class="names"><Coming width={45} height={39} words={sentences(panel.notice?.text, panel.notice?.more)} {wait} /></div>
+  <div class="names"><Coming width={45} height={39} words={sentences(panel.notice?.text, panel.notice?.more)} {age} /></div>
 </header>
 <div class="bar"><Periods {panel} /></div>
 <main class="scroll">
-  <div class="hero"><Coming width={70} height={22} {wait} /></div>
-  {#each COMING as height (height)}<Coming card {height} {wait} />{/each}
+  <div class="hero"><Coming width={70} height={22} {age} /></div>
+  {#each COMING as height (height)}<Coming card {height} {age} />{/each}
 </main>
 
 <style>

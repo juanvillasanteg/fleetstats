@@ -449,7 +449,7 @@ describe('processes', () => {
     const reasons = ['basic', 'outdated', 'no-reader', 'publishing-off', 'failed', 'not-mac'] as const
     const why = reasons.map((reason) => of(answer({ state: 'unavailable', reason })).why)
     assert.equal(new Set(why).size, reasons.length)
-    assert.deepEqual([of(null).loading, of(answer({ state: 'waiting' })).loading, of(answer({ state: 'unavailable', reason: 'failed' })).loading], [true, true, false])
+    assert.deepEqual([of(null).coming, of(answer({ state: 'waiting' })).coming, of(answer({ state: 'unavailable', reason: 'failed' })).coming, of(answer()).coming], ['new', 'new', null, null])
     assert.equal(processesOf({ ...machine, processes: { state: 'unavailable', reason: 'basic', takenAt: null } }, null, 'machine').why, 'The plugin does not run on this host, so its processes cannot be listed.', 'known before asking')
     assert.equal(processesOf(machine, { state: 'error', error: 'timeout', machineId: 'x' }, 'machine').why, 'Orca did not give the list: timeout')
   })

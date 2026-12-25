@@ -28,15 +28,15 @@ test('and none is when Orca does not answer, or cannot say which ones it has', (
 
 test('there is room for each where the order of the person says that one is missing, or after all of them', () => {
   const places = (ids: string[], order: string[], count: number): string =>
-    withRoom(ids.map((id) => ({ id })), order, count).map((card) => ('room' in card ? '_' : card.id)).join('')
+    withRoom(ids.map((id) => ({ id })), order, count, 'late').map((card) => ('room' in card ? '_' : card.id)).join('')
   assert.equal(places([], [], 3), '___')
   assert.equal(places(['a'], [], 2), 'a__')
   assert.equal(places(['c'], ['a', 'b', 'c', 'd'], 3), '__c_', 'this computer keeps its place while the others come')
   assert.equal(places(['c'], ['a', 'b', 'c'], 0), 'c')
   assert.equal(places(['c'], ['b', 'c'], 3), '_c__', 'more than those it names')
   assert.equal(places(['b', 'c'], ['x', 'b', 'c'], 0), 'bc', 'one that left has none')
-  const rooms = withRoom([{ id: 'a' }], [], 2).slice(1).map(({ id }) => id)
-  assert.deepEqual(rooms, withRoom([], [], 3).slice(1).map(({ id }) => id), 'the same ones as the first of them comes')
+  const rooms = withRoom([{ id: 'a' }], [], 2, 'late').slice(1).map(({ id }) => id)
+  assert.deepEqual(rooms, withRoom([], [], 3, 'late').slice(1).map(({ id }) => id), 'the same ones as the first of them comes')
   assert.equal(new Set(rooms).size, 2)
 })
 

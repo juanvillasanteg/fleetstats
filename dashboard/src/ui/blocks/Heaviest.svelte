@@ -13,8 +13,8 @@
   const most = $derived(groups[0]?.[by] || 1)
 </script>
 
-{#if processes.loading}
-  <Coming height={count * ROW_PX} words={processes.why ?? ''} />
+{#if processes.coming}
+  <Coming height={count * ROW_PX} words={processes.why ?? ''} age={processes.coming} />
 {:else if processes.why}
   <p class="why">{processes.why}</p>
 {:else}

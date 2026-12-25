@@ -1416,6 +1416,81 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }
   })
 
+  /** Closes what covers something, which has not been touched since `count`. What is there after this is
+   *  there at once: the page's clock is stopped. */
+  const uncover = async (page: Page): Promise<void> => {
+    const [covering] = await layers(page)
+    assert.equal(await changes(page), 0)
+    await page.keyboard.press('Escape')
+    assert.ok((await layers(page))[0] !== covering, 'it is closing')
+  }
+  test('a panel over a page, open since the last time, leaves what is on its way there as it was, and closes on what has come', () =>
+    on({ ...starting(1, { page: 'linux-amd', panel: { host: 'linux-amd', part: 'cpu' } }), calm: false }, async (page) => {
+      const under = page.locator('[data-layer="page"] main')
+      await page.clock.runFor(2_600)
+      assert.deepEqual([await layers(page), await under.locator('.coming').count(), await sheet(page).locator('.coming').count()], [['part'], 2, 1])
+      await count(page, '[data-layer="page"] main')
+      await page.clock.runFor(14_000)
+      assert.deepEqual([await sheet(page).locator('.plot').count() > 0, await sheet(page).locator('.coming').count()], [true, 0], 'all has come')
+      await uncover(page)
+      assert.deepEqual([await under.locator('.coming').count(), await under.locator('.plot').count() > 2], [0, true])
+    }))
+
+  test('and so do a panel and a page over the overview, opened while other hosts are on their way', async () => {
+    // Before Orca says that it has them, and before they are read.
+    for (const [ms, hosts] of [[1_900, 1], [2_600, 3]] as const) {
+      for (const what of ['.tap[data-part="cpu"]', '.who']) {
+        await on({ ...starting(1), calm: false }, async (page) => {
+          const under = page.locator('[data-layer="overview"] main')
+          await page.clock.runFor(ms)
+          assert.deepEqual([(await order(page)).length, await coming(page)], [hosts, [2, 2]])
+          await page.locator('[data-id="local"]').locator(what).click()
+          // The cards leave what was pointed at.
+          await page.mouse.move(0, 0)
+          await count(page, '[data-layer="overview"] main')
+          await page.clock.runFor(14_000)
+          await uncover(page)
+          assert.deepEqual([await under.locator('.coming').count(), (await order(page)).length, await under.locator('.plot').count()], [0, 3, 8])
+        })
+      }
+    }
+  })
+
+  test('nor is what takes too long given up under a panel, but as soon as it closes', () =>
+    on({ ...at('new', 'cpu'), scene: 'ssh', clock: 'stopped', calm: false }, async (page) => {
+      const under = page.locator('[data-layer="page"] main')
+      await page.clock.runFor(400)
+      await count(page, '[data-layer="page"] main')
+      await page.clock.runFor(12_000)
+      await uncover(page)
+      assert.deepEqual([await under.locator('.coming').count(), await under.getByRole('button', { name: 'Try again now' }).count()], [0, 1])
+    }))
+
+  for (const [part, asks] of [['cpu', true], ['disk', false]] as const) {
+    test(`the list of processes of a page is left on its way under the panel of the ${part}, which ${asks ? 'asks' : 'does not ask'} for it too`, () =>
+      on({ live: false, clock: 'stopped', calm: false }, async (page) => {
+        const list = card(page, 'processes')
+        const shown = async (): Promise<number[]> => [await list.locator('.coming').count(), await list.locator('li').count()]
+        await answers(page, 'fleet.processes', 'late')
+        await page.locator('[data-id="linux-amd"] .who').click()
+        await page.clock.runFor(2_000)
+        await card(page, part).click()
+        await page.clock.runFor(1_000)
+        assert.deepEqual(await shown(), [1, 0])
+        await count(page, '[data-layer="page"] main')
+        await page.clock.runFor(12_000)
+        if (asks) await page.evaluate(() => window.answer())
+        await page.clock.runFor(1_000)
+        await uncover(page)
+        if (!asks) {
+          assert.deepEqual([await shown(), await coming(page)], [[1, 0], [1, 1]], 'it is waited for again')
+          await page.evaluate(() => window.answer())
+          await list.locator('li').first().waitFor()
+        }
+        assert.deepEqual(await shown(), [0, 5])
+      }))
+  }
+
   /** Runs `check` at each width a sidebar may have. The panel starts again at each, in the same page:
    *  opening another one takes three times as long. */
   const atEachWidth = (shown: Shown, check: (page: Page, width: number) => Promise<void>): Promise<void> =>

@@ -6,6 +6,7 @@ import type { Cores } from '../data/cores.ts'
 import { clock, lasting, percent, split } from '../text/figures.ts'
 import { say } from '../text/index.ts'
 import type { MachineView } from '../../../src/model.ts'
+import type { Age } from './coming.ts'
 import { seriesOf, type Fleet, type SeriesName } from './fleet.ts'
 import type { Read } from './graph.ts'
 import { summaryOf, toldOf, type Forecast } from './history.ts'
@@ -21,6 +22,8 @@ export type Host = {
   processes: Processes
   /** What its card of processes goes by: the person's choice. */
   by: 'cpu' | 'memory'
+  /** For how long its first readings have been on their way, if they are. */
+  coming: Age | null
 }
 
 /** The components that share a colour of the cool palette. */

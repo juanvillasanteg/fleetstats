@@ -3,6 +3,7 @@ import type { MachineView } from '../../../src/model.ts'
 import type { Cores } from '../data/cores.ts'
 import { figure, say } from '../text/index.ts'
 import { lasting, memoryTotal } from '../text/figures.ts'
+import type { Age } from './coming.ts'
 import { modelName, parentOf, type Fleet } from './fleet.ts'
 import { PARTS, type Part } from './host.ts'
 import { CARDS, layoutOf } from './layout.ts'
@@ -12,8 +13,8 @@ import { isComing, isRead, statusOf } from './status.ts'
 import { storyOf } from './story.ts'
 import { joined, some, type CardView, type Host, type PanelView, type Tone } from './view.ts'
 
-export function hostOf(machine: MachineView, fleet: Fleet, cores: Cores | null, processes: Processes, by: Host['by'] = 'cpu'): Host {
-  return { machine, fleet, guest: parentOf(machine, fleet.machines) !== null, cores, processes, by }
+export function hostOf(machine: MachineView, fleet: Fleet, cores: Cores | null, processes: Processes, by: Host['by'] = 'cpu', coming: Age | null = null): Host {
+  return { machine, fleet, guest: parentOf(machine, fleet.machines) !== null, cores, processes, by, coming }
 }
 
 export type PageCard = CardView & { part: Part; name: string; tone: Tone; wide: boolean }

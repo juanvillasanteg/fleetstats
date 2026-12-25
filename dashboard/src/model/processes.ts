@@ -3,6 +3,7 @@
 import type { ProcessList as Answer, ProcessUnavailable, MachineView } from '../../../src/model.ts'
 import { impact, lasting, memorySize, percentFine } from '../text/figures.ts'
 import { compare, say, type Key } from '../text/index.ts'
+import type { Age } from './coming.ts'
 import { sentences, some } from './view.ts'
 
 export type Process = {
@@ -30,7 +31,8 @@ export type ProcessAnswer = Answer | { state: 'error'; error: string; machineId:
 export type Processes = {
   /** Why there is no list: it is on its way, or it cannot be had. Null when there is one. */
   why: string | null
-  loading: boolean
+  /** For how long it has been on its way, if it is. */
+  coming: Age | null
   rows: Process[]
   /** How many run on the host; more than there are rows when only the busiest are given. */
   total: number | null
@@ -60,13 +62,14 @@ function reasonOf(machine: MachineView, answer: Answer | null): ProcessUnavailab
   return machine.processes?.state === 'unavailable' ? machine.processes.reason : null
 }
 
-/** The list as the panel uses it. `answer` is null until the first one comes. */
-export function processesOf(machine: MachineView, answer: ProcessAnswer | null, scale: Scale): Processes {
-  const none = { rows: [], total: null, complete: false, hasEnergy: false, own: false, takenAt: null, scale }
-  const waiting = { ...none, why: say('processes.loading'), loading: true }
-  if (answer?.state === 'error') return { ...none, why: say('processes.why.error', { error: answer.error }), loading: false }
+/** The list as the panel uses it. `answer` is null until the first one comes, and `age` is for how
+ *  long it has been waited for. */
+export function processesOf(machine: MachineView, answer: ProcessAnswer | null, scale: Scale, age: Age = 'new'): Processes {
+  const none = { coming: null, rows: [], total: null, complete: false, hasEnergy: false, own: false, takenAt: null, scale }
+  const waiting = { ...none, why: say('processes.loading'), coming: age }
+  if (answer?.state === 'error') return { ...none, why: say('processes.why.error', { error: answer.error }) }
   const reason = reasonOf(machine, answer)
-  if (reason && reason !== 'not-read-yet') return { ...none, why: say(WHY[reason]), loading: false }
+  if (reason && reason !== 'not-read-yet') return { ...none, why: say(WHY[reason]) }
   if (answer?.state !== 'ok') return waiting
   // The worker counts in cores on every system: 100 is one core busy.
   const cores = machine.host.cores ?? machine.cpu.perCore?.length ?? null
@@ -90,7 +93,7 @@ export function processesOf(machine: MachineView, answer: ProcessAnswer | null, 
       started: c.start[i] ? c.start[i]! * 1_000 : null
     }]
   })
-  return { why: null, loading: false, rows, total: answer.total, complete: answer.scope === 'full' && !answer.truncated, hasEnergy: rows.some((row) => row.energy !== null), own: answer.own === true, takenAt: answer.takenAt, scale: usable }
+  return { why: null, coming: null, rows, total: answer.total, complete: answer.scope === 'full' && !answer.truncated, hasEnergy: rows.some((row) => row.energy !== null), own: answer.own === true, takenAt: answer.takenAt, scale: usable }
 }
 
 export type Weight = 'cpu' | 'memory' | 'energy'

@@ -1,5 +1,6 @@
 // The panel's state: what was read, what is open and what the person chose. The components show it
 // and call its methods; everything they show is worked out by the functions of model/.
+import { untrack } from 'svelte'
 import { SvelteMap } from 'svelte/reactivity'
 import type { MachineView, SshSetup } from '../../../src/model.ts'
 import type { FleetReadyView, FleetView } from '../data/binding.ts'
@@ -7,7 +8,7 @@ import { coreHistory } from '../data/cores.ts'
 import { openFeed, type Feed, type FrameOrca } from '../data/feed.ts'
 import { DEFAULTS, loadPrefs, savePrefs, storeOf, type Place, type Prefs } from '../data/prefs.ts'
 import { sshLine, type SshLine } from '../data/ssh.ts'
-import { comingOf, withRoom, type Room } from '../model/coming.ts'
+import { comingOf, withRoom, type Age, type Room } from '../model/coming.ts'
 import { arrange, type Fleet } from '../model/fleet.ts'
 import { cardOf, type Card, type Part } from '../model/host.ts'
 import { isAlone, isListed, isWaiting, noticeOf } from '../model/notice.ts'
@@ -79,6 +80,9 @@ export class Panel {
 
   /** The newest list of processes, and whose it is. */
   #answer: ProcessAnswer | null = $state.raw(null)
+  /** For the one that is asked for to come, and which host that is of. */
+  #list = new Wait()
+  #listOf: string | null = null
   /** The host whose processes something on screen names, if any: only then are they asked for. */
   naming: string | null = $derived.by(() => {
     let machine = this.setup ? null : this.page
@@ -99,12 +103,21 @@ export class Panel {
   hostOf(machine: MachineView, by?: Host['by']): Host {
     void this.#recalled
     const answer = this.#answer?.machineId === machine.id ? this.#answer : null
-    return hostOf(machine, this.fleet, this.#cores.of(machine.id), processesOf(machine, answer, this.prefs.scale), by)
+    return hostOf(machine, this.fleet, this.#cores.of(machine.id), processesOf(machine, answer, this.prefs.scale, this.#list.age), by, this.#comingFor(machine.id))
   }
 
   /** Keeps a host's processes coming; returns what stops it. */
   nameProcesses(id: string): () => void {
-    return this.#feed.watchProcesses(id, this.prefs.rate, (answer) => (this.#answer = answer))
+    // Asked for again, as when a panel that names none closes: what was in its place goes on there.
+    const seen = this.#listOf === id && untrack(() => this.#list.age) !== 'new'
+    this.#listOf = id
+    this.#list.end()
+    this.#list.begin({ seen })
+    return this.#feed.watchProcesses(id, this.prefs.rate, (answer) => {
+      this.#answer = answer
+      if (answer.state === 'ok') this.#list.end()
+      else this.#list.begin()
+    })
   }
 
   /** Gets what the cores of a host have done so far, while they are on screen. */
@@ -119,8 +132,8 @@ export class Panel {
   /** While something covers the overview, or a card is in the air, it is left as it was. */
   overview: Overview = $derived.by(() => {
     if (this.page || this.comingPage || this.place || this.held) return this.#drawn
-    const cards = this.machines.map((machine) => cardOf(machine, this.fleet))
-    this.#drawn = { cards, list: withRoom(cards, this.prefs.order, this.coming), now: this.now, period: this.prefs.minutes * MINUTE }
+    const cards = this.machines.map((machine) => cardOf(machine, this.fleet, this.#comingFor(machine.id)))
+    this.#drawn = { cards, list: withRoom(cards, this.prefs.order, this.coming, this.wait.age), now: this.now, period: this.prefs.minutes * MINUTE }
     return this.#drawn
   })
 
@@ -151,10 +164,10 @@ export class Panel {
     if (isListed(view) && view.machines.length !== this.prefs.hosts) this.choose({ hosts: view.machines.length })
   }
 
-  /** For the first readings of a host, if they are on their way and it has not taken too long. */
-  waitFor(id: string): Wait | null {
-    const wait = this.#waits.get(id)
-    return wait && wait.age !== 'old' ? wait : null
+  /** For how long the first readings of a host have been on their way, unless it has been too long. */
+  #comingFor(id: string): Age | null {
+    const age = this.#waits.get(id)?.age ?? null
+    return age === 'old' ? null : age
   }
 
   #find(id: string | null): MachineView | null {

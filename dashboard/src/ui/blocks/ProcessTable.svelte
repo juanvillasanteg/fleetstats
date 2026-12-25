@@ -102,8 +102,8 @@
   }
 </script>
 
-{#if processes.loading}
-  <Coming height={620} words={processes.why ?? ''} />
+{#if processes.coming}
+  <Coming height={620} words={processes.why ?? ''} age={processes.coming} />
 {:else if processes.why}
   <p class="why">{processes.why}</p>
 {:else}

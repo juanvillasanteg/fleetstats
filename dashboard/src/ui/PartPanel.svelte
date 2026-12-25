@@ -24,7 +24,6 @@
   const current = $derived(parts.find((other) => other.part === part))
   const view = $derived(panelOf(part, host))
   const name = $derived(label(machine))
-  const wait = $derived(panel.waitFor(machine.id))
   /** What it says with a graph of its own is said in all of them for the same time. */
   const timed = $derived(view.blocks.some(({ kind }) => kind === 'graph' || kind === 'cores' || kind === 'levels'))
   const step = () => ({ y: 8, opacity: 0.2, duration: isCalm() ? 0 : 180 })
@@ -46,7 +45,7 @@
 {#key `${machine.id} ${part}`}
   <main class="scroll tone tone-{current?.tone ?? 'rest'}" in:fly={step()}>
     {#if view.say}<p class="hero">{view.say}</p>{/if}
-    {#if wait}<Coming card height={300} {wait} />{/if}
+    {#if host.coming}<Coming card height={300} age={host.coming} />{/if}
     {#each view.blocks as block, i (`${i} ${block.kind}`)}
       {#if block.kind === 'graph'}
         <GraphCard chart={block.chart} height={block.height} host={name} {look} {period} {now} />

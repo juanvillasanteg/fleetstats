@@ -1,12 +1,13 @@
 // How long something has been on its way.
+import type { Age } from '../model/coming.ts'
+
 /** What comes at once has nothing shown before it. */
 const SOON_MS = 300
 /** What takes longer is not on its way any more. As long as Orca is waited for (data/binding.ts). */
 const LONG_MS = 10_000
 
 export class Wait {
-  /** `new` while it is too soon to show anything; `old` once it has taken too long. */
-  age: 'new' | 'late' | 'old' = $state('new')
+  age: Age = $state('new')
   #late: ReturnType<typeof setTimeout> | undefined
   #old: ReturnType<typeof setTimeout> | undefined
 

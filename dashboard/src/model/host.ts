@@ -5,6 +5,7 @@ import type { Spec } from '../charts/plan.ts'
 import { NOTHING } from '../charts/slots.ts'
 import { degrees, diskSize, memoryOf as usedOf, speed, watts } from '../text/figures.ts'
 import { figure, say, type Key } from '../text/index.ts'
+import type { Age } from './coming.ts'
 import { label, modelName, parentOf, seriesOf, tagOf, type Fleet } from './fleet.ts'
 import type { Read } from './graph.ts'
 import { troubleStory } from './ssh.ts'
@@ -37,6 +38,8 @@ export type Card = {
   tag: string
   /** It has readings to show. */
   live: boolean
+  /** For how long the first of them have been on their way, if they are. */
+  coming: Age | null
   level: Level
   word: string
   alarm: boolean
@@ -144,7 +147,7 @@ function factsOf(machine: MachineView, guest: boolean, graphs: readonly Graph[])
   return facts.some(Boolean) ? facts : []
 }
 
-export function cardOf(machine: MachineView, fleet: Fleet): Card {
+export function cardOf(machine: MachineView, fleet: Fleet, coming: Age | null = null): Card {
   const status = statusOf(machine)
   const live = isRead(machine)
   const guest = parentOf(machine, fleet.machines) !== null
@@ -155,6 +158,7 @@ export function cardOf(machine: MachineView, fleet: Fleet): Card {
     name: label(machine),
     tag: tagOf(machine, fleet.machines),
     live,
+    coming,
     level: status.level,
     word: say(`state.${status.level}`),
     alarm: status.alarm,

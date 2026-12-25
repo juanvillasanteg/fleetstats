@@ -8,10 +8,9 @@
   import HostFact from './HostFact.svelte'
   import HostGraph from './HostGraph.svelte'
   import Icon from './Icon.svelte'
-  import type { Wait } from './wait.svelte.ts'
 
-  type Props = { card: Card; /** For its first readings. */ wait: Wait | null; look: Look; period: number; now: number; movable: boolean; onopen: (part: Part | null) => void }
-  let { card, wait, look, period, now, movable, onopen }: Props = $props()
+  type Props = { card: Card; look: Look; period: number; now: number; movable: boolean; onopen: (part: Part | null) => void }
+  let { card, look, period, now, movable, onopen }: Props = $props()
 
   const open = (part: Part) => (event: MouseEvent): void => {
     event.stopPropagation()
@@ -21,7 +20,7 @@
 
 <!-- The card is one big target for the mouse; the button with its name is the same for the keyboard. -->
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-<section class={['card tone host', (card.live || wait) && 'live', card.live && !card.facts.length && 'short', movable && 'movable']} data-id={card.id} aria-label={card.name} onclick={() => onopen(null)}>
+<section class={['card tone host', (card.live || card.coming) && 'live', card.live && !card.facts.length && 'short', movable && 'movable']} data-id={card.id} aria-label={card.name} onclick={() => onopen(null)}>
   {#if movable}<i class="grip"></i>{/if}
   <header>
     <button type="button" class="who" aria-label={say('host.open', { host: card.name })} aria-keyshortcuts={movable ? 'Alt+ArrowUp Alt+ArrowDown' : undefined} title={movable ? say('host.keys') : undefined}>
@@ -49,8 +48,8 @@
         {#if fact}<HostFact {fact} host={card.name} {look} {onopen} />{:else}<span></span>{/if}
       {/each}
     </div>
-  {:else if wait}
-    <Coming {wait} />
+  {:else if card.coming}
+    <Coming age={card.coming} />
   {/if}
 </section>
 

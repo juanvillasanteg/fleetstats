@@ -3,23 +3,28 @@
 import type { FleetView } from '../data/binding.ts'
 import { isWaiting } from './notice.ts'
 
+/** How long something has been on its way: `new` while it is too soon to show anything, and `old` once
+ *  it has taken too long. It goes with the rest of what is shown of a host, for all of it to be left
+ *  as it was while something covers it. */
+export type Age = 'new' | 'late' | 'old'
+
 /** On the page of a host, how high the cards that every host has are, more or less: that of its
  *  processor and that of its memory. */
 export const COMING = [320, 184] as const
 
 /** An empty card, where a host will be. */
-export type Room = { id: string; room: true }
+export type Room = { id: string; room: true; coming: Age }
 
 /** How many hosts are still to come: as many as the last time, until Orca says which ones it has, or
  *  that it cannot. */
 export const comingOf = (view: FleetView | null, last: number): number => (isWaiting(view) ? Math.max(0, last - (view?.machines.length ?? 0)) : 0)
 
-/** The hosts' cards with room for `count` more: where the person's `order` says that one is missing,
- *  and else after all of them. */
-export function withRoom<C extends { id: string }>(cards: readonly C[], order: readonly string[], count: number): (C | Room)[] {
+/** The hosts' cards with room for `count` more, which have been `coming` for so long: where the
+ *  person's `order` says that one is missing, and else after all of them. */
+export function withRoom<C extends { id: string }>(cards: readonly C[], order: readonly string[], count: number, coming: Age): (C | Room)[] {
   const out: (C | Room)[] = [...cards]
   // Counting down, so that as a host comes the others keep theirs.
-  const room = (): Room => ({ id: `room ${count--}`, room: true })
+  const room = (): Room => ({ id: `room ${count--}`, room: true, coming })
   let next = out.length
   for (const id of [...order].reverse()) {
     const at = out.findIndex((card) => card.id === id)

@@ -25,8 +25,6 @@
 
   const name = $derived(label(machine))
   const status = $derived(statusOf(machine))
-  /** For its first readings, which its cards come with. */
-  const wait = $derived(panel.waitFor(machine.id))
   /** What its processes go by: what was chosen for this host, or else what it is short of. */
   let chosen = $state<{ host: string; by: 'cpu' | 'memory' } | null>(null)
   let drawn: Host | null = null
@@ -36,7 +34,7 @@
     if (!panel.place || drawn?.machine.id !== machine.id) drawn = panel.hostOf(machine, chosen?.host === machine.id ? chosen.by : (status.metric ?? 'cpu'))
     return drawn
   })
-  const { machine: seen, fleet, by } = $derived(host)
+  const { machine: seen, fleet, by, coming } = $derived(host)
   const { period, now } = $derived(fleet)
   const cards = $derived(cardsOf(host))
   const live = $derived(isRead(seen))
@@ -78,13 +76,13 @@
   </div>
   <Menu name={say('menu.options')} items={options}><Icon name="more" /></Menu>
 </header>
-{#if live || wait}<div class="bar"><Periods {panel} /></div>{/if}
+{#if live || coming}<div class="bar"><Periods {panel} /></div>{/if}
 {#key machine.id}
   <main class="scroll" in:fly={step()}>
     <p class="hero">{storyOf(seen, statusOf(seen), fleet)}</p>
     {#if !live}
       {#if lastWords(seen)}<p class="muted plain">{lastWords(seen)}</p>{/if}
-      {#if !seen.online && !trouble && !wait}<button type="button" class="card retry" disabled={retrying} onclick={retry}>{say(retrying ? 'page.retrying' : 'page.retry')}</button>{/if}
+      {#if !seen.online && !trouble && !coming}<button type="button" class="card retry" disabled={retrying} onclick={retry}>{say(retrying ? 'page.retrying' : 'page.retry')}</button>{/if}
     {/if}
     {#if trouble}
       <SaidCard said={trouble}>
@@ -105,8 +103,8 @@
           <PartCard {card} host={label(seen)} {look} {period} {now} {by} onby={(next) => (chosen = { host: machine.id, by: next })} onopen={() => panel.open({ panel: { host: machine.id, part: card.part } })} />
         {/each}
       </div>
-    {:else if wait}
-      {#each COMING as height (height)}<Coming card {height} {wait} />{/each}
+    {:else if coming}
+      {#each COMING as height (height)}<Coming card {height} age={coming} />{/each}
     {/if}
     {#if offersSsh(seen)}
       <button type="button" class="card link" onclick={() => panel.connect(machine.id)}><span>{say('ssh.offer')}</span><Icon name="right" size={12} /></button>
