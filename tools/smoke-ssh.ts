@@ -10,7 +10,7 @@
 // For Linux and Macs, which is what can be read. It needs `sshd`, which both have or can install.
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { chmodSync, copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
@@ -180,17 +180,23 @@ async function main(): Promise<void> {
   check(left === 0, `nothing is left on the host (${left})`)
 
   await Promise.all([...Object.keys(WRONG).map((alias) => fails(alias)), fails('liar', 'unclear')])
+  // `ssh` has a shell start that program, and each says in its own way that it is not there: the one of
+  // whoever runs this has said it already.
+  for (const shell of ['/bin/sh', '/bin/bash'].filter((file) => existsSync(file))) {
+    process.env.SHELL = shell
+    await fails('unclear', 'unclear', ` with ${shell}`)
+  }
   process.env.FLEETSTATS_SMOKE_CONFIG = at('mistaken')
   await fails('bad-config')
   check(onHost() === 0, 'and nothing of those either')
 }
 
 /** That connecting as `alias` ends with the problem it is called after, or another. */
-async function fails(alias: string, why = alias): Promise<void> {
+async function fails(alias: string, why = alias, how = ''): Promise<void> {
   const one = sshReader(alias)
   const problem = await one.read().then(() => 'none', problemOf)
   one.close()
-  check(problem === why, `a connection that fails: ${alias}${problem === why ? '' : `, and it says ${problem}`}`)
+  check(problem === why, `a connection that fails: ${alias}${how}${problem === why ? '' : `, and it says ${problem}`}`)
 }
 
 await run(

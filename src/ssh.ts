@@ -43,23 +43,38 @@ export class SshFailure extends Error {
 /** Which problem an error of a reading is. */
 export const problemOf = (error: unknown): SshProblem => (error instanceof SshFailure ? error.problem : 'broken')
 
+/** Where a mistake of the configuration is, as `ssh` says it: a file by its whole path, which can have
+ *  spaces and be of Windows, or what it was started with. A shell and the scripts it runs say where
+ *  theirs is in nearly the same way, but with a colon somewhere before the line. */
+const MISTAKE = /^(?:command-line|__PROGRAMDATA__[^:\r\n]*|(?:[a-z]:)?[\\/][^:\r\n]*) line \d{1,9}: /im
+/** The rest of the ways it has to say it: the first is of a word that is not an option, and the second
+ *  is what the newer ones end with, whatever the mistake. */
+const MISTAKES = /: line \d{1,9}: Bad configuration option: |: terminating, \d{1,9} bad configuration options|^Bad owner or permissions on /im
+
 /** What OpenSSH says of each, which is in English on every computer: only the reason the system
  *  gives after it can be in another language. The first that is found is the one: a key that has
- *  changed also ends as one that could not be checked. */
+ *  changed also ends as one that could not be checked.
+ *
+ *  A program that the configuration starts (ProxyCommand) writes to the same place, and so does the
+ *  person's shell, which `ssh` has start it: what they say is their own, and is `unclear`. So each of
+ *  these has enough of what `ssh` says not to be theirs. */
 const SAID: readonly (readonly [SshProblem, RegExp])[] = [
   ['key-changed', /HOST IDENTIFICATION HAS CHANGED|POSSIBLE DNS SPOOFING|REVOKED HOST KEY|host key .{0,300} revoked/i],
   ['key-unknown', /Host key verification failed|host key is known for/i],
-  ['denied', /Permission denied \(|Too many authentication failures|No supported authentication methods/i],
+  // With the ways there were to get in. Some programs give the system's number there.
+  ['denied', /Permission denied \([\w@.,-]*\)|Too many authentication failures|No supported authentication methods/i],
   ['no-alias', /Could not resolve hostname/i],
-  // An address to open in a browser: from a program of the person's configuration, to log in. (That of
-  // OpenSSH itself is only for reading more.)
-  ['waiting', /https:\/\/(?!(?:www\.)?openssh\.com)/i],
+  // An address to open in a browser: from a program of the person's configuration, to log in, which then
+  // waits until `ssh` does no more. One that ends at once only says where to read more, as OpenSSH does
+  // too; and a shell may repeat the whole command, with any address in it.
+  ['waiting', /^(?=[^]*timed out during banner exchange)[^]*?https:\/\/(?!(?:www\.)?openssh\.com)/i],
   // The host on the way is there and does not reach it, or whatever is on the way says nothing.
-  ['no-answer', /\bopen failed: |timed out during banner exchange/i],
+  ['no-answer', /\bchannel \d{1,9}: open failed: |timed out during banner exchange/i],
   ['refused', /connect to (?:host|address) .{1,300} port \d{1,5}: Connection refused/i],
   ['no-answer', /connect to (?:host|address) .{1,300} port \d{1,5}: /i],
   // After the others: with some of these `ssh` goes on, and then says why it could not connect.
-  ['bad-config', /Bad configuration option|Bad owner or permissions on|bad configuration options|\bline \d{1,9}: /i]
+  ['bad-config', MISTAKE],
+  ['bad-config', MISTAKES]
 ]
 
 /** An option that `ssh` knows of and was built without. It only says so, and goes on. */

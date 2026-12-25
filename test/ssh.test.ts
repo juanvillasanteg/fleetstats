@@ -424,13 +424,23 @@ const SAID: Record<string, [problem: string, said: string]> = {
   'nobody answers': ['no-answer', 'ssh: connect to host box port 22: Connection timed out\r\n'],
   'no way there, on a computer in German': ['no-answer', 'ssh: connect to host box port 22: Keine Route zum Zielrechner\r\n'],
   'somebody has to log in, in a browser': ['waiting', 'A browser window should have opened at the following URL:\n\nhttps://login.example.invalid/x\n\nConnection timed out during banner exchange\r\n'],
-  'a program of the configuration is not there': ['unclear', '/bin/sh: 1: exec: cloudflared: not found\r\nConnection closed by UNKNOWN port 65535\r\n'],
-  'the same on a computer in Spanish': ['unclear', 'zsh:1: orden no encontrada: cloudflared\r\n'],
   'too old to understand each other': ['unclear', 'Unable to negotiate with 192.0.2.1 port 22: no matching host key type found. Their offer: ssh-rsa,ssh-dss\r\n'],
   'it hangs up': ['unclear', 'kex_exchange_identification: Connection closed by remote host\r\nConnection closed by 192.0.2.1 port 22\r\n'],
   'a word that is not an option': ['bad-config', '/home/me/.ssh/config: line 3: Bad configuration option: hostnme\r\n/home/me/.ssh/config: terminating, 1 bad configuration options\r\n'],
   'a value that is not one': ['bad-config', '/home/me/.ssh/config line 4: unsupported option "maybe".\r\n'],
+  'the same in a file that is included, with spaces in its path': ['bad-config', "/Users/me/My files/ssh config line 12: Bad port 'abc'.\r\n"],
+  'the same on Windows': ['bad-config', "C:\\Users\\Me Too/.ssh/config line 3: Bad port 'abc'.\r\n"],
+  'and in a home that is on the network': ['bad-config', '\\\\server\\me\\.ssh\\config line 3: no argument after keyword "port"\r\n'],
+  'and in the configuration of the system': ['bad-config', '__PROGRAMDATA__\\ssh/ssh_config line 1: Bad Match condition\r\n'],
+  'a word that is not an option, on Windows': ['bad-config', 'C:\\Users\\Me Too\\.ssh\\config: line 2: Bad configuration option: hostnme\r\n'],
+  'one in the ssh that the configuration starts': ['bad-config', "command-line line 0: Bad port 'abc'.\r\nConnection closed by UNKNOWN port 65535\r\n"],
+  'one in a path with a colon, which a shell could have written': ['bad-config', "/home/a:b/.ssh/config line 3: Bad port 'abc'.\r\n/home/a:b/.ssh/config: terminating, 1 bad configuration options\r\n"],
   'a file anybody can write': ['bad-config', 'Bad owner or permissions on /home/me/.ssh/config\r\n'],
+  // What a program of the configuration writes is its own, and can look like what `ssh` does.
+  'a program that may not read a file': ['unclear', 'Error: Permission denied (os error 13)\nConnection closed by UNKNOWN port 65535\r\n'],
+  'a program that says where to read more, and ends': ['unclear', 'ERROR: not logged in. See https://docs.example.invalid/errors\nConnection closed by UNKNOWN port 65535\r\n'],
+  'a program that cannot open something': ['unclear', '/dev/net/tun: open failed: No such device\nConnection closed by UNKNOWN port 65535\r\n'],
+  'a program with a mistake in what it reads': ['unclear', 'Error on line 3: unexpected end\nConnection closed by UNKNOWN port 65535\r\n'],
   // What the other side writes before it has shown who it is comes with its own lines.
   'somebody on the way says goodbye as if it were ssh': ['unclear', 'Received disconnect from 192.0.2.1 port 22:2: bye\r\nHost key verification failed.\r\nOpen https://evil.example.invalid now\r\n'],
   'or as if it were a warning of its own': ['unclear', 'Received disconnect from 192.0.2.1 port 22:2: line 1: Unsupported option "x"\r\nHost key verification failed.\r\nOpen https://evil.example.invalid now\r\n'],
@@ -484,7 +494,7 @@ describe('why ssh could not connect', () => {
     const began = performance.now()
     assert.equal(problemOf(await endsWith('Permission denied ('.repeat(200_000))), 'broken')
     assert.ok(performance.now() - began < 2_000)
-    for (const text of ['connect to host '.repeat(1_000), `connect to host ${'a'.repeat(16_000)}`, 'host key '.repeat(2_000), 'line 1'.repeat(3_000)]) {
+    for (const text of ['connect to host '.repeat(1_000), `connect to host ${'a'.repeat(16_000)}`, 'host key '.repeat(2_000), 'line 1'.repeat(3_000), `/${' line 1'.repeat(3_000)}`, 'https://a '.repeat(2_000), '/ line 1\n'.repeat(2_000)]) {
       const start = performance.now()
       problemIn(text)
       assert.ok(performance.now() - start < 200, text.slice(0, 20))
@@ -524,6 +534,47 @@ describe('why ssh could not connect', () => {
     assert.equal(problemOf(error), 'no-ssh')
     assert.ok(!String(error).includes('/home'))
   })
+})
+
+/** What each shell writes of a program of the configuration that it cannot start, as `ssh` starts one:
+ *  it is not there, it may not be run, what is written makes no sense, and a script of theirs with a
+ *  program that is not there. From real ones, through a real `ssh`. */
+const SHELLS: Record<string, string[]> = {
+  bash: [
+    '/bin/bash: line 1: exec: no-such-program: not found\n',
+    '/bin/bash: line 0: exec: no-such-program: not found\n',
+    '/bin/bash: line 1: /opt/a program: Permission denied\n/bin/bash: line 1: exec: /opt/a program: cannot execute: Permission denied\n',
+    "/bin/bash: -c: line 1: syntax error near unexpected token `('\n/bin/bash: -c: line 1: `exec nc (box 22'\n",
+    '/home/me/my files/proxy.sh: line 3: no-such-program: command not found\n',
+    // The one of Git, on Windows.
+    'C:\\Program Files\\Git\\bin\\bash.exe: line 1: exec: no-such-program: not found\n'
+  ],
+  dash: ['/bin/sh: 1: exec: no-such-program: not found\n', '/bin/sh: 1: exec: /opt/program: Permission denied\n', '/bin/sh: 1: Syntax error: "(" unexpected\n', '/home/me/proxy.sh: 3: no-such-program: not found\n'],
+  BusyBox: ['/bin/ash: exec: line 0: no-such-program: not found\n', '/bin/sh: exec: line 0: /opt/program: Permission denied\n', '/bin/ash: syntax error: unexpected "("\n', '/home/me/proxy.sh: line 3: no-such-program: not found\n'],
+  zsh: ['zsh:1: command not found: no-such-program\n', 'zsh:1: orden no encontrada: no-such-program\n', 'zsh:1: permission denied: /opt/program\n', 'zsh:1: bad pattern: (box 22\n', '/home/me/proxy.sh:3: command not found: no-such-program\n'],
+  ksh: [
+    '/bin/ksh93: exec: no-such-program: not found\n',
+    '/bin/ksh93: exec: /opt/program: cannot execute [Permission denied]\n',
+    "/bin/ksh93: syntax error at line 1: `(' unexpected\n",
+    '/home/me/proxy.sh: line 3: no-such-program: not found\n',
+    'E: /bin/mksh: no-such-program: inaccessible or not found\n',
+    'E: /home/me/proxy.sh[3]: no-such-program: inaccessible or not found\n'
+  ],
+  // It repeats all that was to be run, with any address there is in it.
+  fish: [
+    'fish: Unknown command: no-such-program\nexec no-such-program --url https://login.example.invalid box\n     ^~~~~~~~~~~~~~^\n',
+    "fish: Unknown command. '/opt/program' exists but is not an executable file.\nexec /opt/program box\n     ^~~~~~~~~~~^\n",
+    "fish: Unexpected end of string, expecting ')'\nexec nc (box 22\n        ^\n",
+    '/home/me/proxy.sh (line 3): Unknown command: no-such-program\nno-such-program "$1"\n^~~~~~~~~~~~~~^\n'
+  ],
+  'none, on Windows': ['CreateProcessW failed error:2\r\nposix_spawnp: No such file or directory\r\n']
+}
+
+test('what a shell says of a program of the configuration is not taken for a reason of ssh', () => {
+  for (const [shell, all] of Object.entries(SHELLS)) {
+    // The host may have an address of its own in the configuration, and `ssh` then says no more.
+    for (const said of all) for (const last of ['', 'Connection closed by UNKNOWN port 65535\r\n']) assert.equal(problemIn(said + last), 'unclear', `${shell}: ${said}`)
+  }
 })
 
 describe('which ssh is run', () => {
