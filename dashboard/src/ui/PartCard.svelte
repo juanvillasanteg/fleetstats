@@ -8,11 +8,10 @@
   import BatteryCell from './BatteryCell.svelte'
   import Block from './blocks/Block.svelte'
   import Icon from './Icon.svelte'
-  import type { Panel } from './panel.svelte.ts'
   import Segments from './Segments.svelte'
 
-  type Props = { card: PageCard; panel: Panel; host: string; look: Look; by: 'cpu' | 'memory'; onby: (by: 'cpu' | 'memory') => void; onopen: () => void }
-  let { card, panel, host, look, by, onby, onopen }: Props = $props()
+  type Props = { card: PageCard; host: string; look: Look; period: number; now: number; by: 'cpu' | 'memory'; onby: (by: 'cpu' | 'memory') => void; onopen: () => void }
+  let { card, host, look, period, now, by, onby, onopen }: Props = $props()
 
   /** What is being read off its drawing, in place of what it is now. */
   let out = $state.raw<Out | null>(null)
@@ -43,7 +42,7 @@
   {/if}
   {#if card.say}<p>{card.say}</p>{/if}
   <div class="zone">
-    {#each card.blocks as block, i (i)}<Block {block} {panel} {host} {look} onout={(read) => (out = read)} />{/each}
+    {#each card.blocks as block, i (i)}<Block {block} {host} {look} {period} {now} onout={(read) => (out = read)} />{/each}
   </div>
 </section>
 
