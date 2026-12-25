@@ -5,12 +5,13 @@ import { after, before, describe, test } from 'node:test'
 import type { Browser, Page } from 'playwright-core'
 import { AT_ONCE, launch, ORIGIN, serve, show, type Shown } from './browser.ts'
 import { TRIES, type FakeOrca } from './fake-orca.ts'
-import { SCENES, type Scene } from './samples.ts'
+import { ALIASES, SCENES, type Scene } from './samples.ts'
 
 declare global {
   interface Window {
     fake: FakeOrca
     changes: number
+    answer: () => void
     moves: { what: string; how: 'moving' | 'ended' | 'cut short' }[]
   }
 }
@@ -47,6 +48,19 @@ const card = (page: Page, part: string) => page.locator(`[data-layer="page"] [da
 const sheet = (page: Page) => page.locator('[data-layer="part"]')
 const rows = (page: Page): Promise<string[]> => page.locator('tr[data-pid]').evaluateAll((all) => all.map((row) => (row as HTMLElement).dataset.pid!))
 const setup = (page: Page) => page.locator('[data-layer="setup"]')
+/** Has the worker answer the request `name` with this from now on; `late`, as always but only once
+ *  `window.answer` is called; or `never`, as one that does not know it. */
+const answers = (page: Page, name: string, how: 'late' | 'never' | object): Promise<void> =>
+  page.evaluate(([name, how]) => {
+    const { plugin } = window.fake.orca
+    const usual = plugin.request
+    const wait = new Promise<void>((resolve) => (window.answer = resolve))
+    plugin.request = (asked, ...rest) => {
+      if (asked !== name) return usual(asked, ...rest)
+      if (how === 'late') return wait.then(() => usual(asked, ...rest))
+      return how === 'never' ? Promise.reject(new Error(`no handler for ${name}`)) : Promise.resolve(how)
+    }
+  }, [name, how] as const)
 /** What the panel has asked the worker to do about SSH, in order. */
 const sshAsked = (page: Page): Promise<{ name: string; input: unknown }[]> => page.evaluate(() => window.fake.requests.filter(({ name }) => /ssh$/i.test(name)))
 /** Picks a name and tries it, as the person does. */
@@ -230,13 +244,13 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await setup(page).getByText('SSH name: render').waitFor()
       await later(page)
       assert.deepEqual([await asksName(page), await setup(page).getByRole('button', { name: /^Test/ }).count()], [0, 0])
-      await pressSetup(page, 'Change the name')
+      await pressSetup(page, 'Change the SSH name')
       assert.deepEqual(await nameField(page), [true, 'render'], 'it begins from the one there is')
       await setup(page).getByRole('textbox').fill('gitea')
       await pressSetup(page, 'Cancel')
-      assert.deepEqual([await asksName(page), await setup(page).getByRole('button', { name: 'Change the name' }).evaluate((button) => button === document.activeElement)], [0, true])
+      assert.deepEqual([await asksName(page), await setup(page).getByRole('button', { name: 'Change the SSH name' }).evaluate((button) => button === document.activeElement)], [0, true])
       await setup(page).getByText('SSH name: render').waitFor()
-      await pressSetup(page, 'Change the name')
+      await pressSetup(page, 'Change the SSH name')
       assert.deepEqual(await nameField(page), [true, 'render'], 'and forgets what was not tested')
       assert.equal(await setup(page).getByText(/^Suggested/).count(), 0, 'nor is the one it has suggested')
       assert.deepEqual((await sshAsked(page)).map(({ name }) => name), ['fleet.ssh'])
@@ -244,6 +258,15 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await pressSetup(page, 'Save and start reading it')
       await setup(page).waitFor({ state: 'detached' })
       assert.deepEqual((await sshAsked(page)).slice(1).map(({ input }) => input), [{ id: 'linux-amd', alias: 'gitea' }, { id: 'linux-amd', alias: 'gitea', anyway: false }])
+    }))
+
+  test('every name is there to change the one of a host that is not among them', () =>
+    on({ ...at('laptop'), scene: 'ssh' }, async (page) => {
+      await openSetup(page)
+      await pressSetup(page, 'Change the SSH name')
+      assert.deepEqual([await nameField(page), await setup(page).getByRole('radio').count()], [[true, 'web'], ALIASES.length])
+      await setup(page).getByRole('textbox').fill('me@render')
+      await setup(page).getByText('None of the names in your SSH configuration is like that.').waitFor()
     }))
 
   test('what is wrong with a host comes first, and its name is tested again without writing it', async () => {
@@ -286,7 +309,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.equal(await inFront(), 'status', 'the focus is on what came, which a screen reader says')
       await page.keyboard.press('Tab')
       assert.equal(await inFront(), 'Save and start reading it', 'and then on what can be done')
-      await setup(page).getByRole('button', { name: 'Change the name' }).press('Enter')
+      await setup(page).getByRole('button', { name: 'Change the SSH name' }).press('Enter')
       await setup(page).getByRole('radio', { checked: true }).waitFor()
       assert.deepEqual(await nameField(page), [true, 'gitea'])
       await page.keyboard.press('Escape')
@@ -326,7 +349,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await connect(page)
       await tryName(page)
       await setup(page).getByRole('heading', { name: 'Connecting to render…' }).waitFor()
-      await pressSetup(page, 'Change the name')
+      await pressSetup(page, 'Change the SSH name')
       await setup(page).getByRole('textbox').fill('me@192.0.2.7')
       await setup(page).getByRole('button', { name: 'Test the connection' }).waitFor()
       await setup(page).getByRole('textbox').fill('two words')
@@ -369,7 +392,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       // How it is connected to can still be taken away, but there is nothing to try a name for.
       await setup(page).getByRole('heading', { name: 'render', exact: true }).waitFor()
       await setup(page).getByRole('button', { name: 'Stop reading it over SSH' }).waitFor()
-      assert.deepEqual([await setup(page).getByRole('button', { name: 'Change the name' }).count(), await setup(page).getByText(/any more/).count()], [0, 0])
+      assert.deepEqual([await setup(page).getByRole('button', { name: 'Change the SSH name' }).count(), await setup(page).getByText(/any more/).count()], [0, 0])
       await pressSetup(page, 'Close')
       await page.getByRole('button', { name: 'Options' }).click()
       await page.getByRole('menuitem', { name: 'Settings' }).click()
@@ -377,6 +400,57 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await settings.getByRole('button', { name: /gitea.*Read over SSH/ }).waitFor()
       await later(page)
       assert.equal(await settings.getByText('Not in Orca any more').count(), 0)
+    })
+  })
+
+  test('a host that goes away while its name is chosen leaves something in the sheet, and what was written', async () => {
+    await on({ ...at('linux-amd'), scene: 'ssh', clock: true }, async (page) => {
+      await openSetup(page)
+      await pressSetup(page, 'Change the SSH name')
+      await setup(page).getByRole('textbox').fill('gitea')
+      await page.evaluate(() => window.fake.startOver())
+      await setup(page).getByRole('heading', { name: 'Read over SSH' }).waitFor()
+      await setup(page).getByRole('button', { name: 'Stop reading it over SSH' }).waitFor()
+      assert.deepEqual([await asksName(page), await setup(page).getByRole('button', { name: 'Cancel' }).count()], [0, 0])
+    })
+    await on({ ...at('basic'), scene: 'ssh', clock: true }, async (page) => {
+      await connect(page)
+      await setup(page).getByRole('textbox').fill('ci-07')
+      await page.evaluate(() => window.fake.startOver())
+      await later(page)
+      assert.deepEqual(await setup(page).getByRole('textbox').inputValue(), 'ci-07', 'it may be there again in a moment')
+    })
+    await on({ ...at('basic'), scene: 'ssh', clock: true }, async (page) => {
+      await connect(page)
+      await page.evaluate(() => window.fake.change((machines) => machines.filter(({ id }) => id !== 'basic')))
+      await setup(page).getByRole('heading', { name: 'Not in Orca any more' }).waitFor()
+      assert.deepEqual([await asksName(page), await setup(page).getByRole('button').count()], [0, 1], 'only the one that closes it')
+    })
+  })
+
+  test('Escape before the answer to what was pressed closes the sheet, and nothing else closes when it comes', async () => {
+    const leave = async (page: Page): Promise<void> => {
+      await page.keyboard.press('Escape')
+      await setup(page).waitFor({ state: 'detached' })
+      await page.evaluate(() => window.answer())
+      await later(page)
+    }
+    await on({ ...at('linux-amd'), scene: 'three', clock: true }, async (page) => {
+      await connect(page)
+      await tryName(page)
+      await answers(page, 'fleet.saveSsh', 'late')
+      await pressSetup(page, 'Save and start reading it')
+      await leave(page)
+      assert.deepEqual(await layers(page), ['page'])
+    })
+    await on({ scene: 'ssh', live: false, clock: true }, async (page) => {
+      await pressSettings(page)
+      const row = page.locator('[data-layer="settings"]').getByRole('button', { name: /old-nas/ })
+      await row.click()
+      await answers(page, 'fleet.removeSsh', 'late')
+      await pressSetup(page, 'Remove this host')
+      await leave(page)
+      assert.deepEqual([await layers(page), await row.count()], [['settings'], 0], 'which have what came of it')
     })
   })
 
@@ -423,11 +497,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     on({ ...at('linux-amd'), scene: 'three' }, async (page) => {
       await connect(page)
       await tryName(page)
-      await page.evaluate(() => {
-        const { plugin } = window.fake.orca
-        const usual = plugin.request
-        plugin.request = (name, ...rest) => (name === 'fleet.saveSsh' ? Promise.resolve({ ok: false, why: 'untested' }) : usual(name, ...rest))
-      })
+      await answers(page, 'fleet.saveSsh', { ok: false, why: 'untested' })
       await pressSetup(page, 'Save and start reading it')
       await setup(page).getByText('Test it again and then save it.').waitFor()
       await setup(page).getByRole('button', { name: 'Test it again' }).waitFor()
@@ -436,11 +506,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('a worker that does not know about SSH, or does not answer, leaves the rest working', () =>
     on({ ...at('linux-amd'), scene: 'three' }, async (page) => {
-      await page.evaluate(() => {
-        const { plugin } = window.fake.orca
-        const usual = plugin.request
-        plugin.request = (name, ...rest) => (/ssh$/i.test(name) ? Promise.reject(new Error('no handler')) : usual(name, ...rest))
-      })
+      for (const name of ['fleet.ssh', 'fleet.testSsh']) await answers(page, name, 'never')
       await page.locator('[data-layer="page"]').getByRole('button', { name: 'Options' }).click()
       await page.getByRole('menuitem', { name: 'SSH connection' }).click()
       await setup(page).getByText('Orca did not give the names').waitFor()

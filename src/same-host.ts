@@ -1,7 +1,7 @@
 // Whether two computers look like the same one, going by what each says of itself. It can never be
 // known for sure: two can have the same name and as much of everything. So it is only ever said to the
 // person, who decides.
-import type { MachineState, SshSize } from './model.ts'
+import type { MachineState, SshSize, SshTest } from './model.ts'
 
 /** The same memory: what a system keeps for itself can change a little with each start. */
 const SAME_MEMORY = 0.02
@@ -11,6 +11,10 @@ const SAME_START_MS = 2 * 60_000
 export function isSameSize(one: SshSize, other: SshSize): boolean {
   return one.cores === other.cores && Math.abs(one.memory - other.memory) <= other.memory * SAME_MEMORY
 }
+
+/** Whether what answered a test is the same computer, as far as there is anything to compare. When it is
+ *  not, only the person can say so. */
+export const isSure = (same: Extract<SshTest, { ok: true }>['same']): boolean => same === 'yes' || same === null
 
 /** A host as it is read, and when it started, on this computer's clock. */
 export type Known = { state: MachineState; startedAt: number | null }

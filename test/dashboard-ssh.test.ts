@@ -30,6 +30,9 @@ test('writing leaves the names that have it, and one that has been picked all of
   assert.deepEqual(offered(ALIASES, 'B', null), ['bastion', 'db02'])
   assert.equal(offered(ALIASES, 'pi', null).length, ALIASES.length)
   assert.deepEqual(offered(ALIASES, 'zz', 'render'), [])
+  // The one it is read with is there from the start, and need not be in the configuration.
+  assert.equal(offered(ALIASES, 'pi@192.0.2.7', null, 'pi@192.0.2.7').length, ALIASES.length)
+  assert.deepEqual(offered(ALIASES, 'pi@192.0.2', null, 'pi@192.0.2.7'), [])
 })
 
 const PROBLEMS: SshProblem[] = ['key-unknown', 'key-changed', 'denied', 'no-answer', 'refused', 'no-alias', 'waiting', 'no-ssh', 'bad-config', 'not-supported', 'broken', 'unclear']
@@ -86,24 +89,33 @@ test('what answers can be kept: as it is when it is the same computer, and else 
   assert.equal(said(matches, { chosen: 'render' }).save, 'Keep reading it', 'which it was already')
   assert.equal(said(matches, { chosen: 'other' }).save, 'Save and start reading it')
   // The name that is on screen already says nothing more.
-  for (const name of ['render-box', 'Render_Box.lan', null]) assert.equal(said({ ...matches, name }).text.length, 1, String(name))
+  for (const name of ['render-box', 'Render-Box', null]) assert.equal(said({ ...matches, name }).text.length, 1, String(name))
+  // What is nearly the same is what a person has to see.
+  for (const [host, name] of [['rack1-12', 'rack11-2'], ['db.prod.example', 'db.staging.example'], ['web-1', 'web1']] as const) assert.match(said({ ...matches, name }, { host }).text[1]!, new RegExp(`^Its hostname is ${name}\\. Check`))
+  assert.match(said({ ...matches, name: 'render-box' }, { chosen: 'render', was: 'web-1' }).text[1]!, /^Its hostname is render-box/, 'which is not what it was')
   const no = said({ same: 'no', found: small, known: big })
   assert.deepEqual([no.tone, no.anyway, no.title, no.text.length], ['plain', true, 'It works, but looks like another computer', 1])
   assert.match(no.text[0]!, /32 cores and 62\.7.GB.* 4 cores and 1\.9.GB/)
   const unsure = said({ same: 'unknown', found: big, known: null, name: 'render-box' })
   assert.deepEqual([unsure.tone, unsure.anyway, unsure.text[1]], ['plain', true, 'Its hostname is render-box.'], 'which helps with a doubt')
+  // What is saved already is not saved again, but the doubt is said.
+  assert.deepEqual([unsure.save, said({ same: 'no', found: small, known: big }, { chosen: 'other' }).save], ['It is the same one, save it', 'It is the same one, save it'])
+  for (const test of [{ same: 'unknown', found: big, known: null }, { same: 'no', found: small, known: big }] satisfies Answer[]) {
+    const { save, anyway, tone, title } = said(test, { chosen: 'render' })
+    assert.deepEqual([save, anyway, tone, /another computer/.test(title)], ['Keep reading it', true, 'plain', true])
+  }
   const added: Answer = { same: null, found: small, known: null }
   const fresh = said({ ...added, name: 'attic' }, { alias: 'me@nas.lan', host: null })
   assert.deepEqual([fresh.title, fresh.save, fresh.text.length], ['It works', 'Add this host', 2])
-  assert.equal(said({ ...added, name: 'nas' }, { alias: 'me@nas.lan', host: null }).text.length, 1)
+  assert.equal(said({ ...added, name: 'nas' }, { alias: 'NAS', host: null }).text.length, 1)
   assert.equal(said(added, { host: 'pi' }).save, 'Save and start reading it', 'one there was, with another name')
   assert.equal(testSaid({ ok: false, problem: 'denied' }, { alias: 'render', host: 'render-box', chosen: null, windows: false }).save, null)
 })
 
 test('the sheet of a host that is read says how that goes, and asks for nothing when it goes well', () => {
   const machines = SCENES.ssh(NOW)
-  const at = { now: NOW, windows: false, alias: 'render', listed: true }
-  const said = (id: string, of: Partial<typeof at> = {}) => nowOf(machines.find((machine) => machine.id === id) ?? null, { ...at, ...of })
+  const at: Parameters<typeof nowOf>[1] = { now: NOW, windows: false, alias: 'render', listed: true }
+  const said = (id: string, of: Partial<typeof at> = {}) => nowOf(machines.find((machine) => machine.id === id) ?? null, { ...at, ...of })!
   const brief = (id: string, of?: Partial<typeof at>) => [said(id, of).title, said(id, of).tone, said(id, of).again]
   assert.deepEqual(brief('linux-amd'), ['Connected over SSH', 'good', false])
   assert.deepEqual(brief('server'), ['Its key has changed', 'red', true])
@@ -111,12 +123,15 @@ test('the sheet of a host that is read says how that goes, and asks for nothing 
   assert.deepEqual(brief('new'), ['Connecting over SSH', 'plain', false])
   assert.deepEqual(brief('gone'), ['Not in Orca any more', 'plain', false])
   assert.deepEqual(brief('gone', { listed: false }), ['Read over SSH', 'plain', false], 'until Orca says which hosts it has')
-  assert.equal(nowOf(machines.find(({ id }) => id === 'server')!, { ...at, alias: null }).again, false, 'with no name there is nothing to test')
+  assert.equal(nowOf(machines.find(({ id }) => id === 'server')!, { ...at, alias: null })!.again, false, 'with no name there is nothing to test')
   assert.deepEqual(['linux-amd', 'ssh-1', 'gone'].map((id) => [said(id).change, said(id).remove]), [[true, 'Stop reading it over SSH'], [true, 'Remove this host'], [false, 'Remove this host']])
   assert.deepEqual([said('gone', { listed: false }).change, said('gone', { listed: false }).remove], [false, 'Stop reading it over SSH'])
+  // One that was never chosen and is not in Orca any more: there is nothing to take away.
+  assert.deepEqual([brief('gone', { alias: null }), said('gone', { alias: null }).text, said('gone', { alias: null }).remove], [['Not in Orca any more', 'plain', false], [], null])
+  for (const id of ['basic', 'not there yet']) assert.equal(nowOf(machines.find((machine) => machine.id === id) ?? null, { ...at, alias: null, listed: false }), null, 'and nothing to say of one that is there')
   // What Orca tells of a paired host is not that SSH works.
   const basic = { ...machines.find(({ id }) => id === 'basic')!, ssh: { problem: null, retryAt: null } }
-  assert.deepEqual([nowOf(basic, at).title, rowsOf([basic])[0]!.how], ['Connecting over SSH', 'Connecting over SSH'])
+  assert.deepEqual([nowOf(basic, at)!.title, rowsOf([basic])[0]!.how], ['Connecting over SSH', 'Connecting over SSH'])
 })
 
 test('the settings say how each host is read, and this computer is not one of them', () => {

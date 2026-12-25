@@ -3,6 +3,7 @@
 // or a host wrote never gets here.
 import { isSshAlias } from '../../../src/bounds.ts'
 import type { MachineView, SshProblem, SshSetup, SshSize, SshTest } from '../../../src/model.ts'
+import { isSure } from '../../../src/same-host.ts'
 import { lasting, memorySize } from '../text/figures.ts'
 import { compare, say } from '../text/index.ts'
 import { label } from './fleet.ts'
@@ -55,9 +56,6 @@ function likeness(alias: readonly string[], name: readonly string[]): number {
   return short.length >= TELLING && (long.startsWith(short) || within(alias, name) || within(name, alias)) ? 1 : 0
 }
 
-/** Whether two names of a host are the same but for how they are written. */
-const isSameName = (one: string, other: string): boolean => likeness(piecesOf(one), piecesOf(other)) === 2
-
 /** The alias most like a host's name, to be offered first; null when none is, or several are as
  *  much. It is only what the person sees first: nothing is connected to for being like it. */
 export function likeliest(machine: Named | null, aliases: readonly string[]): string | null {
@@ -68,9 +66,10 @@ export function likeliest(machine: Named | null, aliases: readonly string[]): st
 }
 
 /** The aliases to choose from once something has been written: those that have it, the likeliest
- *  first. One that has been chosen leaves all of them in sight. */
-export function offered(aliases: readonly string[], written: string, first: string | null): string[] {
-  const found = aliases.includes(written) ? aliases : aliases.filter((alias) => alias.toLowerCase().includes(written.toLowerCase()))
+ *  first. One that has been picked leaves all of them in sight, and so does the one the host is read
+ *  with (`chosen`), which is written there from the start. */
+export function offered(aliases: readonly string[], written: string, first: string | null, chosen: string | null = null): string[] {
+  const found = written === chosen || aliases.includes(written) ? aliases : aliases.filter((alias) => alias.toLowerCase().includes(written.toLowerCase()))
   return [...found].sort((a, b) => Number(b === first) - Number(a === first) || compare(a, b))
 }
 
@@ -110,18 +109,19 @@ export function problemSaid(problem: SshProblem, alias: string | null, windows: 
 
 const sizeOf = ({ cores, memory }: SshSize): string => say('ssh.size', { cores: say('note.cores', { count: cores }), memory: memorySize(memory) })
 
-/** `host` is what the host is called, or null for one that Orca does not have, and `chosen` the name it
- *  is read with already, if any. That it matches is not that it is the same: two can have as much of
- *  everything, so its hostname is said too. Not when that is on screen already, unless there is a doubt. */
-export function testSaid(test: SshTest, { alias, host, chosen, windows }: { alias: string; host: string | null; chosen: string | null; windows: boolean }): Said {
+/** `host` is what the host is called, or null for one that Orca does not have; `chosen`, the name it is
+ *  read with already, if any; `was`, the hostname it had when it was saved, if it has another now. That
+ *  it matches is not that it is the same: two can have as much of everything, so its hostname is said
+ *  too. Not when that very name is on screen already and there is no doubt. */
+export function testSaid(test: SshTest, { alias, host, chosen, was, windows }: { alias: string; host: string | null; chosen: string | null; was?: string | undefined; windows: boolean }): Said {
   if (!test.ok) return problemSaid(test.problem, alias, windows)
   const { same, known, name } = test
-  const sure = same === 'yes' || same === null
+  const sure = isSure(same)
   const what = same === 'yes' ? 'same' : same === null ? 'answers' : known ? 'other' : 'unsure'
   const called = host ?? alias
   const text = [say(`ssh.${what}.why`, { host: called, found: sizeOf(test.found), known: known ? sizeOf(known) : '' })]
-  if (name !== null && !(sure && isSameName(name, called))) text.push(sentences(say('ssh.hostname', { name }), sure && say('ssh.hostname.check')))
-  const save = !sure ? 'ssh.save.anyway' : host === null ? 'ssh.save.new' : alias === chosen ? 'ssh.save.again' : 'ssh.save'
+  if (name !== null && (!sure || was || name.toLowerCase() !== called.toLowerCase())) text.push(sentences(say('ssh.hostname', { name }), sure && say('ssh.hostname.check')))
+  const save = alias === chosen ? 'ssh.save.again' : !sure ? 'ssh.save.anyway' : host === null ? 'ssh.save.new' : 'ssh.save'
   return { ...PLAIN, title: say(`ssh.${what}`, { host: called }), text, tone: sure ? 'good' : 'plain', save: say(save), anyway: !sure }
 }
 
@@ -146,20 +146,22 @@ export function doubtOf(machine: MachineView, machines: readonly MachineView[]):
   return said && { ...said, act: 'check' }
 }
 
-/** How a host that was chosen is read now, which its sheet says before anything else, and what can be
- *  done with it: testing the same name `again` when there is something to look at, changing it, and
- *  removing it, in words. `machine` is null for one that is not there, because Orca does not have it
- *  any more or has not said yet which it has (`listed`). */
-export function nowOf(machine: MachineView | null, { listed, ...at }: { now: number; windows: boolean; alias: string | null; listed: boolean }): Said & { again: boolean; change: boolean; remove: string } {
+/** How a host is read now, which its sheet says before anything else, and what can be done with it:
+ *  testing the same name `again` when there is something to look at, changing it, and removing it, in
+ *  words. Null for one that was not chosen, unless it has gone. `machine` is null when it is not there,
+ *  because Orca does not have it any more or has not said yet which it has (`listed`). */
+export function nowOf(machine: MachineView | null, { listed, ...at }: { now: number; windows: boolean; alias: string | null; listed: boolean }): Said & { again: boolean; change: boolean; remove: string | null } | null {
   const gone = !machine && listed
+  const kept = machine?.ssh !== undefined || at.alias !== null
+  if (!kept && !gone) return null
   const wrong = machine && (troubleOf(machine, at) ?? renamed(machine))
   const well = machine !== null && isReadOver(machine)
   const how = gone ? 'ssh.how.gone' : well ? 'ssh.now' : machine ? 'ssh.how.connecting' : 'ssh.how.ssh'
   return {
-    ...(wrong ?? { ...PLAIN, title: say(how), text: gone ? [say('ssh.now.gone')] : [], tone: well ? 'good' : 'plain' }),
+    ...(wrong ?? { ...PLAIN, title: say(how), text: gone && kept ? [say('ssh.now.gone')] : [], tone: well ? 'good' : 'plain' }),
     again: wrong !== null && at.alias !== null,
     change: machine !== null,
-    remove: say(gone || machine?.ssh?.only ? 'ssh.remove.only' : 'ssh.remove')
+    remove: kept ? say(gone || machine?.ssh?.only ? 'ssh.remove.only' : 'ssh.remove') : null
   }
 }
 

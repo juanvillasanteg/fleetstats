@@ -119,7 +119,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   }
 
   let settings = readSettings(await orca.settings.get().catch(() => ({})))
-  const ssh = deps.ssh ? new SshHosts(deps.ssh, orca, { onChange: (id, anew) => poller?.sshChanged(id, anew), log: (message) => logOnce(message, message) }) : null
+  const ssh = deps.ssh ? new SshHosts(deps.ssh, orca, { onChange: (id) => poller?.sshChanged(id), onTried: (id, problem) => poller?.sshTried(id, problem), log: (message) => logOnce(message, message) }) : null
   // The status bar, alerts and health reasons are said in the panel's language: the setting, else
   // Orca's own language as a panel last reported it, else the operating system's.
   const language = new WorkerLanguage(deps.osLocales ?? (() => []))
@@ -374,10 +374,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     orca.panels.handle('fleet.testSsh', async (input) => {
       const { id, alias } = sshAsked(input)
       activePoller.heartbeat()
-      const came = await ssh!.test(id, alias, id === null || activePoller.stateOf(id)?.ssh?.only ? null : () => activePoller.sizeOf(id))
-      // It has just answered: what was wrong with it, when this is how it is read, is not any more.
-      if (came.ok && id !== null && ssh!.keptAs(id)?.alias === alias) activePoller.retry(id)
-      return came
+      return ssh!.test(id, alias, id === null || activePoller.stateOf(id)?.ssh?.only ? null : () => activePoller.sizeOf(id))
     }),
     orca.panels.handle('fleet.saveSsh', async (input) => {
       const { id, alias } = sshAsked(input)

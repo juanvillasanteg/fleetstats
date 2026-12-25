@@ -17,9 +17,9 @@ import { existsSync, readFileSync } from 'node:fs'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { decodeBeacon } from './beacon.ts'
 import { COUNT_LIMITS, isEnvironmentId, isSshAlias } from './bounds.ts'
-import type { SshSetup, SshSize, SshTest } from './model.ts'
+import type { SshProblem, SshSetup, SshSize, SshTest } from './model.ts'
 import { record } from './parse.ts'
-import { isSameSize } from './same-host.ts'
+import { isSameSize, isSure } from './same-host.ts'
 import { problemOf, type RemoteReader } from './ssh.ts'
 
 /** `only`: it is there whether Orca has it or not. The person added it without Orca, and may have said
@@ -33,6 +33,15 @@ type Copy = { rev: number; hosts: Hosts }
 export type SshSaved = 'kept' | 'untested' | 'full' | 'failed'
 
 export type SshStore = { storage: Pick<OrcaWorkerApi['storage'], 'get' | 'set'>; settings: Pick<OrcaWorkerApi['settings'], 'get' | 'set'> }
+
+export type SshEvents = {
+  /** Host `id` is read with another alias from now on, or not over SSH any more. */
+  onChange?: (id: string) => void
+  /** The alias that host `id` is read with has been tried by the person: it answers, and is the same
+   *  computer as far as is known or the person says so, or else why it does not. */
+  onTried?: (id: string, problem: SshProblem | null) => void
+  log?: (message: string) => void
+}
 
 export type SshDeps = {
   /** Makes what reads the host the person connects to as `alias`. */
@@ -79,6 +88,9 @@ const ADDED = 'ssh-'
 /** Whether a host is one of those, going by its id alone: Orca's own are UUIDs. */
 export const isAdded = (id: string): boolean => id.startsWith(ADDED)
 
+/** The host that was added before with an alias, if any. */
+const addedAs = (alias: string, hosts: Hosts): string | null => [...hosts].find(([, kept]) => kept.only && kept.alias === alias)?.[0] ?? null
+
 /** What a test was of: an alias, for one host. */
 const testOf = (id: string | null, alias: string): string => `${id ?? ''} ${alias}`
 
@@ -87,7 +99,8 @@ export class SshHosts {
   readonly readers = new Map<string, RemoteReader>()
   private readonly deps: SshDeps
   private readonly store: SshStore
-  private readonly onChange: (id: string, anew: boolean) => void
+  private readonly onChange: (id: string) => void
+  private readonly onTried: (id: string, problem: SshProblem | null) => void
   private readonly log: (message: string) => void
   private kept: Copy = { rev: 0, hosts: new Map() }
   /** One change after another, each from what the last one left. */
@@ -99,10 +112,11 @@ export class SshHosts {
   private readonly answered = new Map<string, { sure: boolean; name: string | null }>()
   private stopped = false
 
-  constructor(deps: SshDeps, store: SshStore, { onChange = () => undefined, log = () => undefined }: { /** `anew`: it is read with another alias, or not any more. */ onChange?: (id: string, anew: boolean) => void; log?: (message: string) => void } = {}) {
+  constructor(deps: SshDeps, store: SshStore, { onChange = () => undefined, onTried = () => undefined, log = () => undefined }: SshEvents = {}) {
     this.deps = deps
     this.store = store
     this.onChange = onChange
+    this.onTried = onTried
     this.log = log
   }
 
@@ -127,6 +141,17 @@ export class SshHosts {
    *  it is for, which is null when it does not say; and it is null itself for one that Orca does not
    *  have. */
   async test(id: string | null, alias: string, known: (() => Promise<SshSize | null>) | null): Promise<SshTest> {
+    const came = await this.attempt(id, alias, known)
+    const own = id ?? addedAs(alias, this.kept.hosts)
+    if (own !== null && this.kept.hosts.get(own)?.alias === alias) {
+      // Another computer in its place is not read until the person says that it is the same one.
+      if (!came.ok) this.onTried(own, came.problem)
+      else if (isSure(came.same)) this.onTried(own, null)
+    }
+    return came
+  }
+
+  private async attempt(id: string | null, alias: string, known: (() => Promise<SshSize | null>) | null): Promise<SshTest> {
     if (!isSshAlias(alias) || this.stopped) return { ok: false, problem: 'no-alias' }
     const test = testOf(id, alias)
     this.answered.delete(test)
@@ -144,7 +169,7 @@ export class SshHosts {
       const found = { cores: beacon.cores, memory: beacon.memTotal }
       const same = !known ? null : own === null ? 'unknown' : isSameSize(found, own) ? 'yes' : 'no'
       const name = nameIn(beacon.hostname)
-      this.answered.set(test, { sure: same === 'yes' || same === null, name })
+      this.answered.set(test, { sure: isSure(same), name })
       if (this.answered.size > ANSWERS_MAX) this.answered.delete(this.answered.keys().next().value!)
       return { ok: true, same, found, known: own, name }
     } catch (error) {
@@ -160,14 +185,17 @@ export class SshHosts {
   async save(id: string | null, alias: string, anyway: boolean): Promise<SshSaved> {
     const answered = this.answered.get(testOf(id, alias))
     if (!answered || (!answered.sure && !anyway)) return 'untested'
-    let full = false
+    let [own, again, full] = ['', false, false]
     const done = await this.change((hosts) => {
       // One that was added before is the same one.
-      const own = id ?? [...hosts].find(([, kept]) => kept.only && kept.alias === alias)?.[0] ?? `${ADDED}${randomBytes(6).toString('hex')}`
+      own = id ?? addedAs(alias, hosts) ?? `${ADDED}${randomBytes(6).toString('hex')}`
+      again = hosts.get(own)?.alias === alias
       hosts.set(own, { alias, only: id === null || hosts.get(own)?.only === true, name: answered.name })
       full = hosts.size > SSH_HOSTS_MAX
       return !full
     })
+    // It is not read in another way, so nothing else says that it can be read now.
+    if (done && again) this.onTried(own, null)
     if (done) return 'kept'
     return full ? 'full' : 'failed'
   }
@@ -256,21 +284,18 @@ export class SshHosts {
     return done || copied
   }
 
-  /** Has a reader for each host and closes those of the others. One whose hostname is all that has
-   *  changed goes on with the one it had. */
+  /** Has a reader for each host and closes those of the others. */
   private take(next: Copy): void {
     const before = this.kept.hosts
     this.kept = next
     if (this.stopped) return
     for (const id of new Set([...before.keys(), ...next.hosts.keys()])) {
-      const [old, now] = [before.get(id), next.hosts.get(id)]
-      const anew = old?.alias !== now?.alias
-      if (anew) {
-        this.readers.get(id)?.close()
-        this.readers.delete(id)
-        if (now) this.readers.set(id, this.deps.reader(now.alias))
-      }
-      if (anew || old?.name !== now?.name) this.onChange(id, anew)
+      const alias = next.hosts.get(id)?.alias
+      if (alias === before.get(id)?.alias) continue
+      this.readers.get(id)?.close()
+      this.readers.delete(id)
+      if (alias !== undefined) this.readers.set(id, this.deps.reader(alias))
+      this.onChange(id)
     }
   }
 }

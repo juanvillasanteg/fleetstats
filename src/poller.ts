@@ -223,6 +223,8 @@ type Slot = {
   /** Why it cannot be read over SSH, and how many times that was for each of the two kinds there are
    *  since it was last read. */
   ssh: { problem: SshProblem; times: Record<keyof typeof SSH_RETRY, number> } | null
+  /** When it last answered over SSH to the person (`sshTried`), who then expects to see it. */
+  answeredAt: number | null
   /** The paired host that it looks the same as, when Orca does not have it. */
   like: string | null
   /** When the last good `plugin logs` read finished, and when the next one was then due. */
@@ -423,12 +425,26 @@ export class FleetPoller {
     return true
   }
 
-  /** What is kept of how machine `id` is read has changed. With `anew` it is read in another way from
-   *  now on: over SSH, with another alias, or not over SSH any more. */
-  sshChanged(id: string, anew: boolean): void {
-    this.settle(id, anew)
+  /** The person has tried machine `id` over SSH, with the alias it is read with. If it answers it is
+   *  read now. Else this is what is wrong with it, and its next read comes when it was going to. */
+  sshTried(id: string, problem: SshProblem | null): void {
     const slot = this.slots.get(id)
-    if (slot && !anew) this.remerge(slot, false)
+    if (!slot) return
+    if (problem === null) {
+      slot.answeredAt = this.deps.now()
+      this.retry(id)
+      return
+    }
+    if (!slot.ssh) return
+    slot.ssh = { ...slot.ssh, problem }
+    this.remerge(slot, false)
+    this.changed()
+  }
+
+  /** Machine `id` is read in another way from now on: over SSH, with another alias, or not over SSH
+   *  any more. */
+  sshChanged(id: string): void {
+    this.settle(id, true)
     this.changed()
     this.tick()
   }
@@ -998,7 +1014,7 @@ export class FleetPoller {
     if (this.stopped || this.slots.get(slot.id) !== slot) return
     const now = this.deps.now()
     slot.due.beacon = nextDue(dueAt, this.beaconInterval(slot, now), now)
-    if (problem) return this.sshFailed(slot, problem, now)
+    if (problem) return this.sshFailed(slot, problem, now, started)
     slot.ssh = null
     if (!lines) {
       // The log cannot be read just now: the last beacon must be within three intervals again
@@ -1087,7 +1103,7 @@ export class FleetPoller {
   /** A host could not be read over SSH: Orca's own figures stand in for a paired one, and the next try
    *  waits longer each time. Its id is what is logged: paired computers can read that, and the name
    *  of one that Orca has not paired is its alias. */
-  private sshFailed(slot: Slot, problem: SshProblem, now: number): void {
+  private sshFailed(slot: Slot, problem: SshProblem, now: number, started: number): void {
     this.deps.log?.(`SSH ${slot.id}: ${problem}`)
     const kind = BY_ITSELF.has(problem) ? 'itself' : 'somebody'
     const { first, most } = SSH_RETRY[kind]
@@ -1097,7 +1113,9 @@ export class FleetPoller {
     slot.ssh = { problem, times }
     slot.logFailures += 1
     slot.callFailed = true
-    slot.due.beacon = now + Math.min(most, first * 2 ** Math.min(20, times[kind] - 1))
+    // It has answered since this began, so another will find it well.
+    const answers = slot.answeredAt !== null && slot.answeredAt > started
+    slot.due.beacon = answers ? now : now + Math.min(most, first * 2 ** Math.min(20, times[kind] - 1))
     if (this.isOnly(slot)) this.missed(slot, now)
     else if (slot.logFailures === 1) slot.due.diag = now
     this.reassessBeacon(slot, now)
@@ -1351,6 +1369,7 @@ export class FleetPoller {
       quietReads: 0,
       logFailures: 0,
       ssh: null,
+      answeredAt: null,
       like: null,
       logReadAt: null,
       logPlannedAt: null,

@@ -2,6 +2,7 @@
 // of samples.ts, and posts new readings at the pace the panel asks for.
 import { CoreRing } from '../../src/core-history.ts'
 import type { FleetSnapshot, FleetUpdate, HistoryColumns, MachineView, PackedCores, SshTest } from '../../src/model.ts'
+import { isSure } from '../../src/same-host.ts'
 import { ALIASES, healthOf, host, KINDS, processesFor, SCENES, THRESHOLDS, type Scene } from './samples.ts'
 
 /** What comes of trying to connect to a host: it is the one that Orca has, it is another, that
@@ -79,13 +80,15 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
     read()
     return { ok: true }
   }
-  /** A host that answers with the name it is read with has nothing wrong any more. */
+  /** As the worker does: testing the name a host is read with says how it is now, unless another
+   *  computer may have answered. */
   async function test(id: string | null, alias: string | null): Promise<SshTest> {
     const came = await tryAlias(id)
-    if (came.ok && id !== null && chosen.get(id) === alias) {
-      setSsh(id, { ...sshOf(id), problem: null, retryAt: null })
-      read()
-    }
+    if (id === null || chosen.get(id) !== alias) return came
+    const now = sshOf(id)
+    if (!came.ok && now?.problem) setSsh(id, { ...now, problem: came.problem })
+    if (came.ok && isSure(came.same)) setSsh(id, { ...now, problem: null, retryAt: null })
+    read()
     return came
   }
 

@@ -28,7 +28,9 @@ function fakeSsh({ aliases = ['build', 'db'], before = () => null, free = 0.5, n
   const made: string[] = []
   const read: string[] = []
   const closed: string[] = []
-  const ends = new Map<string, SshProblem>()
+  /** What is wrong with each, or a promise of it for a reading that takes its time. */
+  const ends = new Map<string, SshProblem | Promise<SshProblem | null>>()
+  const sizes = new Map<string, SshSize>()
   /** What each calls itself. */
   const names = new Map<string, string>([['db', 'db-host']])
   let seq = 0
@@ -40,16 +42,16 @@ function fakeSsh({ aliases = ['build', 'db'], before = () => null, free = 0.5, n
       return {
         read: async () => {
           read.push(alias)
-          const problem = ends.get(alias)
+          const problem = await ends.get(alias)
           if (problem) throw new SshFailure(problem, `secret words about ${alias}`)
           seq += 1
-          return [{ line: beacon({ t: now(), seq, size: SIZE, free, hostname: names.get(alias) }) }]
+          return [{ line: beacon({ t: now(), seq, size: sizes.get(alias) ?? SIZE, free, hostname: names.get(alias) }) }]
         },
         close: () => void closed.push(alias)
       }
     }
   }
-  return { deps, made, read, closed, ends, names }
+  return { deps, made, read, closed, ends, sizes, names }
 }
 
 /** Orca's two files for a plugin. */
@@ -447,11 +449,11 @@ describe('one that cannot be read', () => {
     const readings = history.all().length
     assert.ok(readings > 5)
     ssh.delete('env-a')
-    poller.sshChanged('env-a', true)
+    poller.sshChanged('env-a')
     assert.equal(poller.stateOf('env-a')!.ssh, undefined)
     assert.equal(poller.entries().find(({ state }) => state.id === 'env-a')!.history.all().length, readings)
     ssh.delete('ssh-1')
-    poller.sshChanged('ssh-1', true)
+    poller.sshChanged('ssh-1')
     assert.equal(poller.stateOf('ssh-1'), null)
     await pass(60_000)
     assert.equal(poller.stateOf('env-a')!.online, true, 'as any other that is paired')
@@ -526,6 +528,100 @@ describe('the worker', () => {
     assert.deepEqual(await ask('fleet.removeSsh', { id: 'env-a' }), { ok: true })
     await settle(120_000)
     assert.equal(ssh.read.length, read, 'nor is it read again')
+    await mounted.deactivate()
+  })
+
+  /** The worker with a paired host that it reads as `build` and that has failed enough to be left alone for minutes. */
+  async function failing(problem: SshProblem) {
+    const ssh = fakeSsh()
+    ssh.ends.set('build', problem)
+    const w = await worker(ssh, { storage: { sshHosts: { rev: 1, hosts: { 'env-a': { alias: 'build' }, 'ssh-1': { alias: 'db', only: true } } } } })
+    await w.ask('fleet.snapshot')
+    await w.settle(12 * 60_000, 5_000)
+    const state = (id = 'env-a') => w.monitor().poller.stateOf(id)!
+    const left = (id?: string): number => state(id).ssh!.retryAt! - w.time.now()
+    assert.deepEqual([state().ssh!.problem, left() > 60_000], [problem, true])
+    /** What has been read since the last time. */
+    let seen = ssh.read.length
+    const read = (alias: string): number => {
+      const [from, to] = [seen, ssh.read.length]
+      seen = to
+      return ssh.read.slice(from, to).filter((one) => one === alias).length
+    }
+    return { ...w, ssh, state, left, read }
+  }
+
+  test('does not read another computer that answers in the place of a host until the person says that it is the same one', async () => {
+    const { ssh, ask, settle, state, read, mounted } = await failing('key-changed')
+    ssh.ends.delete('build')
+    ssh.sizes.set('build', { cores: 2, memory: 4 * GIB })
+    const came = await ask<SshTest>('fleet.testSsh', { id: 'env-a', alias: 'build' })
+    assert.ok(came.ok && came.same === 'no')
+    await settle(10_000)
+    assert.deepEqual([state().ssh!.problem, read('build')], ['key-changed', 1], 'the test alone')
+    assert.deepEqual(await ask('fleet.saveSsh', { id: 'env-a', alias: 'build', anyway: true }), { ok: true })
+    await settle(1_000)
+    assert.deepEqual([state().ssh!.problem, state().host.cores], [null, 2])
+    await mounted.deactivate()
+  })
+
+  test('says of a host why the last test of its name failed, and leaves it alone as long as before', async () => {
+    const { ssh, ask, settle, state, left, read, time, mounted } = await failing('key-changed')
+    const until = time.now() + left()
+    ssh.ends.set('build', 'denied')
+    assert.deepEqual(await ask('fleet.testSsh', { id: 'env-a', alias: 'build' }), { ok: false, problem: 'denied' })
+    assert.equal(state().ssh!.problem, 'denied')
+    ssh.ends.set('db', 'refused')
+    await ask('fleet.testSsh', { id: 'env-a', alias: 'db' })
+    await settle(30_000)
+    assert.deepEqual([state().ssh!.problem, time.now() + left(), read('build')], ['denied', until, 1], 'which another name says nothing of')
+    await mounted.deactivate()
+  })
+
+  test('reads a host at once after a good test, though a reading that was on its way fails then', async () => {
+    for (const when of ['before it is saved', 'after']) {
+      const { ssh, ask, settle, state, left, read, mounted } = await failing('no-answer')
+      let end!: (problem: SshProblem) => void
+      ssh.ends.set('build', new Promise((resolve) => (end = resolve)))
+      await settle(left() + 5_000, 5_000)
+      assert.equal(read('build'), 1, 'it is on its way')
+      ssh.ends.delete('build')
+      assert.equal((await ask<SshTest>('fleet.testSsh', { id: 'env-a', alias: 'build' })).ok, true)
+      if (when !== 'after') end('no-answer')
+      await settle()
+      assert.deepEqual(await ask('fleet.saveSsh', { id: 'env-a', alias: 'build' }), { ok: true })
+      end('no-answer')
+      await settle(1_000)
+      assert.equal(state().ssh!.problem, null, when)
+      await mounted.deactivate()
+    }
+  })
+
+  test('tries a host that refuses once each time the person asks, and not again for asking twice', async () => {
+    const { ssh, ask, settle, left, read, mounted } = await failing('denied')
+    let end!: (problem: SshProblem) => void
+    ssh.ends.set('build', new Promise((resolve) => (end = resolve)))
+    for (let i = 0; i < 2; i += 1) {
+      assert.deepEqual(await ask('fleet.retry', { id: 'env-a' }), { ok: true })
+      await settle(2_000)
+    }
+    end('denied')
+    await settle(20_000)
+    assert.deepEqual([read('build'), left() > 60_000], [1, true])
+    await mounted.deactivate()
+  })
+
+  test('reads at once a host that was there and failed, when it is added again', async () => {
+    const { ssh, ask, settle, state, mounted } = await failing('denied')
+    ssh.ends.set('db', 'denied')
+    await settle(12 * 60_000, 5_000)
+    assert.equal(state('ssh-1').ssh!.problem, 'denied')
+    ssh.ends.delete('db')
+    assert.equal((await ask<SshTest>('fleet.testSsh', { id: null, alias: 'db' })).ok, true)
+    await settle(1_000)
+    assert.equal(state('ssh-1').ssh!.problem, null)
+    assert.deepEqual(await ask('fleet.saveSsh', { id: null, alias: 'db' }), { ok: true })
+    assert.equal((await ask<SshSetup>('fleet.ssh')).chosen.length, 2)
     await mounted.deactivate()
   })
 

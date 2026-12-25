@@ -151,13 +151,17 @@ export class Panel {
     if (paired !== null && this.prefs.page === id) this.open({ page: paired })
   }
 
+  /** Closes `setup`, and nothing else if the person has closed it already. The settings behind it say
+   *  what has been done. */
+  finish(setup: Setup): void {
+    if (this.setup === setup) this.setup = null
+    if (this.settings) this.openSettings()
+  }
+
   /** Closes what is in front; false when that is the overview. */
   back(): boolean {
-    if (this.setup) {
-      this.setup = null
-      // Back to them, with what has been done.
-      if (this.settings) this.openSettings()
-    } else if (this.settings) this.settings = false
+    if (this.setup) this.finish(this.setup)
+    else if (this.settings) this.settings = false
     else if (this.place) this.choose({ panel: null })
     else if (this.page) this.choose({ page: null })
     else return false

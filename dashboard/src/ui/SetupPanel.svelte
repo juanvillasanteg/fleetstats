@@ -16,20 +16,22 @@
 
   const machine = $derived(panel.machines.find(({ id }) => id === setup.id) ?? null)
   const name = $derived(machine && label(machine))
-  /** It is one of those that are read over SSH. With which name comes a moment later, or not at all. */
-  const isChosen = $derived(setup.chosen !== null || machine?.ssh !== undefined)
-  const now = $derived(isChosen ? nowOf(machine, { now: panel.now, windows: panel.windows, alias: setup.chosen, listed: panel.listed }) : null)
+  /** How it is, when there is something to say before asking for a name. */
+  const now = $derived(setup.id !== null ? nowOf(machine, { now: panel.now, windows: panel.windows, alias: setup.chosen, listed: panel.listed }) : null)
   const title = $derived.by(() => {
     if (name === null) return setup.chosen ?? say(setup.id === null ? 'ssh.title.new' : 'menu.ssh')
-    return isChosen ? name : say('ssh.title', { host: name })
+    return now ? name : say('ssh.title', { host: name })
   })
+  /** Whether a name is asked for. */
+  const asks = $derived(!now || (setup.changing && now.change))
   /** The name that what is on screen is about. */
   const alias = $derived(setup.tried ? setup.alias : machine && setup.chosen)
   const aliases = $derived(setup.known?.aliases ?? [])
   const first = $derived(likeliest(machine, aliases))
-  const names = $derived(offered(aliases, setup.alias, first))
+  const names = $derived(offered(aliases, setup.alias, first, setup.chosen))
   const trying = $derived(setup.tried === 'trying')
-  const said = $derived(setup.tried && typeof setup.tried === 'object' ? testSaid(setup.tried, { alias: setup.alias, host: setup.id === null ? null : (name ?? ''), chosen: setup.chosen, windows: panel.windows }) : null)
+  const was = $derived(machine?.ssh?.was)
+  const said = $derived(setup.tried && typeof setup.tried === 'object' ? testSaid(setup.tried, { alias: setup.alias, host: setup.id === null ? null : (name ?? ''), chosen: setup.chosen, was, windows: panel.windows }) : null)
   /** What to say of the names there are, when there is nothing to choose. */
   const without = $derived.by(() => {
     if (setup.lost) return say('ssh.name.failed')
@@ -58,21 +60,19 @@
   function focus(what: () => HTMLElement | undefined): void {
     void tick().then(() => what()?.focus({ preventScroll: true }))
   }
-  async function save(anyway: boolean): Promise<void> {
-    if (await setup.save(anyway)) panel.back()
-  }
-  async function remove(): Promise<void> {
-    if (await setup.remove()) panel.back()
+  async function finish(done: Promise<boolean>): Promise<void> {
+    const own = setup
+    if (await done) panel.finish(own)
   }
 </script>
 
 <header class="head">
   <div class="names">
-    <h1 class={[isChosen && 'cut']}>{title}</h1>
-    <p class="muted cut">{alias !== null ? say('ssh.with', { alias }) : say(isChosen ? 'menu.ssh' : 'ssh.about')}</p>
+    <h1 class={[now && 'cut']}>{title}</h1>
+    <p class="muted cut">{alias !== null ? say('ssh.with', { alias }) : say(now?.remove ? 'menu.ssh' : 'ssh.about')}</p>
   </div>
   {#if setup.tried}<button type="button" class="act change" aria-label={say('ssh.name.changeIt')} onclick={change}>{say('ssh.name.change')}</button>
-  {:else if now && setup.changing}<button type="button" class="act change" onclick={leave}>{say('ssh.name.leave')}</button>{/if}
+  {:else if now && asks}<button type="button" class="act change" onclick={leave}>{say('ssh.name.leave')}</button>{/if}
   <button type="button" class="round" data-first aria-label={say('nav.close')} onclick={() => panel.back()}><Icon name="close" /></button>
 </header>
 <main class="scroll">
@@ -81,7 +81,7 @@
       <section class="card"><h2>{say('ssh.testing', { alias: setup.alias })}</h2><p class="about">{say('ssh.testing.about')}</p></section>
     {:else if said}
       <SaidCard {said}>
-        {#if said.save}<button type="button" class={['act', !said.anyway && 'main']} aria-disabled={setup.keeping === 'busy'} onclick={() => save(said.anyway)}>{said.save}</button>{/if}
+        {#if said.save}<button type="button" class={['act', !said.anyway && 'main']} aria-disabled={setup.keeping === 'busy'} onclick={() => finish(setup.save(said.anyway))}>{said.save}</button>{/if}
       </SaidCard>
     {:else if setup.tried === 'lost'}
       <section class="card"><h2>{say('ssh.test.failed')}</h2></section>
@@ -90,15 +90,17 @@
   </div>
   {#if setup.tried}
     {#if !trying && (!said?.save || setup.keeping === 'untested')}<button type="button" class="act again" onclick={test}>{say('ssh.test.again')}</button>{/if}
-  {:else if now && !setup.changing}
+  {:else if now && !asks}
     <SaidCard said={now}>
       {#if now.again}<button type="button" class="act main" onclick={test}>{say('ssh.test.again')}</button>{/if}
-      <div class="acts">
-        {#if now.change}<button type="button" class="act" bind:this={changer} onclick={change}>{say('ssh.name.changeIt')}</button>{/if}
-        <button type="button" class="act" aria-disabled={setup.keeping === 'busy'} onclick={remove}>{now.remove}</button>
-      </div>
+      {#if now.remove}
+        <div class="acts">
+          {#if now.change}<button type="button" class="act" bind:this={changer} onclick={change}>{say('ssh.name.changeIt')}</button>{/if}
+          <button type="button" class="act" aria-disabled={setup.keeping === 'busy'} onclick={() => finish(setup.remove())}>{now.remove}</button>
+        </div>
+      {/if}
     </SaidCard>
-  {:else if setup.id === null || machine}
+  {:else}
     <section class="card">
       <h2><label for="ssh-name">{say('ssh.name')}</label></h2>
       <p class="about">{say(panel.windows ? 'ssh.name.about.windows' : 'ssh.name.about')}</p>
@@ -126,6 +128,7 @@
 <style>
   .card .about { margin-top: 3px; }
   input[type='text'] { margin-top: 9px; }
+  input[type='text'] + .about { margin-top: 7px; }
   .example { margin-top: 7px; }
   .names-list { max-height: 201px; margin-top: 6px; overflow: hidden auto; scrollbar-width: thin; }
   .names-list label { display: flex; align-items: center; gap: 9px; min-height: 31px; padding: 3px 9px; border-radius: 9px; cursor: pointer; }
