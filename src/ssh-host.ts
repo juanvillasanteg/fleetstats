@@ -12,7 +12,7 @@
 import { EventEmitter } from 'node:events'
 import { performance } from 'node:perf_hooks'
 import { readCoreGroups } from './core-groups.ts'
-import { CLOCK_TICKS_PER_SECOND, exeName, FALLBACK_PAGE_BYTES, LinuxProcessSampler, PASSWD_PATH, PROC_UPTIME_PATH, type FoundProcess, type ProcStat } from './linux-processes.ts'
+import { CLOCK_TICKS_PER_SECOND, exeName, FALLBACK_PAGE_BYTES, LinuxProcessSampler, parseStatm, PASSWD_PATH, PROC_UPTIME_PATH, type FoundProcess, type ProcStat } from './linux-processes.ts'
 import {
   isWslRelease,
   LinuxSystemReader,
@@ -176,15 +176,18 @@ export function parseCpus(text: string | null, model: string): CpuInfo[] {
   })
 }
 
+type Listed = ProcStat & Pick<FoundProcess, 'pages'>
+
 /** A line of `processes`: `<pid> (<name>) <state> <parent> <user time> <system time> <start>
- *  <address space> <resident pages>`, as /proc/<pid>/stat has them. */
-export function parseProcessLine(line: string): ProcStat | null {
-  const found = /^(\d{1,10}) \((.*)\) ([A-Za-z]) (\d{1,10}) (\d{1,16}) (\d{1,16}) (\d{1,16}) (\d{1,20}) (\d{1,16})$/s.exec(line)
+ *  <address space> <resident pages> `, as /proc/<pid>/stat has them, and the first figures of its statm,
+ *  which a process that has just started may not have. */
+export function parseProcessLine(line: string): Listed | null {
+  const found = /^(\d{1,10}) \((.*)\) ([A-Za-z]) (\d{1,10}) (\d{1,16}) (\d{1,16}) (\d{1,16}) (\d{1,20}) (\d{1,16}) ([\d ]{0,60})$/s.exec(line)
   if (!found) return null
-  const [ppid, user, system, startTicks, vsize, rssPages] = found.slice(4).map(Number) as [number, number, number, number, number, number]
+  const [ppid, user, system, startTicks, vsize, rssPages] = found.slice(4, 10).map(Number) as [number, number, number, number, number, number]
   const cpuTicks = user + system
   if (![cpuTicks, startTicks, rssPages].every(Number.isSafeInteger)) return null
-  return { pid: Number(found[1]), comm: found[2]!, state: found[3]!, ppid, cpuTicks, startTicks, vsize, rssPages }
+  return { pid: Number(found[1]), comm: found[2]!, state: found[3]!, ppid, cpuTicks, startTicks, vsize, rssPages, pages: parseStatm(found[10]) }
 }
 
 /** The processor's name, and the size of a page of memory. */
@@ -329,13 +332,13 @@ class LinuxHost implements Host {
     if (!answer) return null
     // It comes after them all.
     this.uptime = new HostFiles(answer.text.slice(answer.text.lastIndexOf('\n='))).file(PROC_UPTIME_PATH)
-    const all: ProcStat[] = []
+    const all: Listed[] = []
     for (const line of answer.text.split('\n')) {
       const stat = parseProcessLine(line)
       if (stat) all.push(stat)
     }
     // Of too many, those with the most memory and those that have worked the most.
-    const stats = all.length <= MAX_PROCESSES ? all : selectTop(all.map((stat) => ({ ...stat, mem: stat.rssPages, cpu: stat.cpuTicks })), MAX_PROCESSES / 2, MAX_PROCESSES / 2)
+    const stats = all.length <= MAX_PROCESSES ? all : selectTop(all.map((stat) => ({ ...stat, mem: stat.pages?.own ?? stat.rssPages, cpu: stat.cpuTicks })), MAX_PROCESSES / 2, MAX_PROCESSES / 2)
     const keyOf = (stat: ProcStat): string => `${stat.startTicks} ${stat.comm}`
     const isKnown = (stat: ProcStat): boolean => this.who.get(stat.pid)?.key === keyOf(stat)
     const again = performance.now() - this.ownersAt >= OWNERS_MAX_AGE_MS
@@ -348,7 +351,7 @@ class LinuxHost implements Host {
       if (known) return [pid, { ...known, uid: owners.get(pid)?.uid ?? known.uid }]
       return [pid, { ...NOBODY, ...found.get(pid), key: found.has(pid) ? keyOf(stat) : '' }]
     }))
-    return { found: stats.map((stat) => ({ stat, ...this.who.get(stat.pid)! })), total: all.length }
+    return { found: stats.map((stat) => ({ stat, pages: stat.pages, ...this.who.get(stat.pid)! })), total: all.length }
   }
 
   /** What the host says of these processes, asked with `topic`. */

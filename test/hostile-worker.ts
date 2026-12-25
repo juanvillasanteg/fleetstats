@@ -3,7 +3,7 @@
 // with it.
 import { parentPort, workerData } from 'node:worker_threads'
 import { coreGroupsFrom } from '../src/core-groups.ts'
-import { commName, exeName, parseBootTime, parsePasswd, parseProcStat, parseUptimeTicks } from '../src/linux-processes.ts'
+import { commName, exeName, parseBootTime, parsePasswd, parseProcStat, parseStatm, parseUptimeTicks } from '../src/linux-processes.ts'
 import * as linux from '../src/linux-system.ts'
 import { parseSysctl, parseVmStat } from '../src/mac-memory.ts'
 import * as mac from '../src/mac-system.ts'
@@ -62,7 +62,7 @@ const PARSERS: Record<string, [sample: string, read: (text: string) => unknown]>
   HostFiles: [linuxSays('gpu'), (text) => [files(text).dir('/sys/class/drm'), files(text).file('/sys/class/drm/card0/device/gpu_busy_percent')]],
   'HostFiles, as grep has them': [linuxNow(1_000), (text) => files(text).file('/proc/stat')],
   parseCpus: ['cpu  1 2 3 4 5 6 7 8\ncpu0 100 0 20 300 0 1 0 0 0 0\nintr 5', (text) => host.parseCpus(text, 'x')],
-  parseProcessLine: ['77 (Web Content) R 1 500 0 9000 1000 300', (text) => host.parseProcessLine(text)],
+  parseProcessLine: ['77 (Web Content) R 1 500 0 9000 1000 300 900 300 50', (text) => host.parseProcessLine(text)],
   parseWho: [linuxSays('who 1 77'), (text) => host.parseWho(text)],
   parseDf: [linuxSays('df /'), (text) => host.parseDf(text)],
   parseOnce: [linuxSays('once'), (text) => host.parseOnce(text)],
@@ -83,6 +83,7 @@ const PARSERS: Record<string, [sample: string, read: (text: string) => unknown]>
   linuxVolumePlaces: ['20 1 8:2 / /data\\040one rw - ext4 /dev/sda2 rw\n21 1 0:44 / /tank rw - zfs tank rw', (text) => linux.linuxVolumePlaces(text, '/')],
   parseZfsList: ['tank\t1000\t2000', linux.parseZfsList],
   parseProcStat: [fixtureText('linux-stat-web-content.txt'), parseProcStat],
+  parseStatm: ['90000 5000 1800 200 0 5000 0\n', parseStatm],
   parsePasswd: [linuxSays('users'), parsePasswd],
   parseBootTime: ['cpu 1\nbtime 1799990000\n', parseBootTime],
   parseUptimeTicks: ['1000.25 1.00', parseUptimeTicks],

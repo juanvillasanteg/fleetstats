@@ -1,8 +1,8 @@
-<!-- One block of a card or a panel, whatever its kind (model/view.ts). -->
+<!-- One block of a card or a panel, whatever its kind (model/view.ts). The list of processes is not for
+     a card, and PartPanel.svelte draws it. -->
 <script lang="ts">
   import { heatOf, type Look } from '../../charts/plan.ts'
   import type { Block, Out } from '../../model/view.ts'
-  import type { Panel } from '../panel.svelte.ts'
   import ChartArea from './ChartArea.svelte'
   import Charge from './Charge.svelte'
   import Chips from './Chips.svelte'
@@ -10,14 +10,12 @@
   import CoresNow from './CoresNow.svelte'
   import Flow from './Flow.svelte'
   import Heaviest from './Heaviest.svelte'
-  import ProcessTable from './ProcessTable.svelte'
   import Readings from './Readings.svelte'
   import Shares from './Shares.svelte'
   import Tube from './Tube.svelte'
 
-  type Props = { block: Block; panel: Panel; host: string; look: Look; /** What is being read off it, for whoever shows its figure. */ onout?: (out: Out | null) => void }
-  let { block, panel, host, look, onout = () => {} }: Props = $props()
-  const { period, now } = $derived(panel.fleet)
+  type Props = { block: Block; host: string; look: Look; period: number; now: number; /** What is being read off it, for whoever shows its figure. */ onout?: (out: Out | null) => void }
+  let { block, host, look, period, now, onout = () => {} }: Props = $props()
 
   /** In the heat palette the healthy level is cold and busy is warm; the ones over the limit are red. */
   function levelHeat(i: number, red: boolean): string {
@@ -38,8 +36,6 @@
   <Shares shares={block.shares} total={block.total} limit={block.limit} full={block.full} {look} {onout} />
 {:else if block.kind === 'heaviest'}
   <Heaviest by={block.by} count={block.count} processes={block.processes} {look} />
-{:else if block.kind === 'processes'}
-  <ProcessTable {panel} />
 {:else if block.kind === 'levels'}
   <ul class="levels">
     {#each block.rows as { word, range, share, time, red }, i (word)}

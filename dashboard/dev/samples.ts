@@ -83,10 +83,12 @@ export function processesFor(machine: MachineView, now: number): ProcessList {
   const quiet = Array.from({ length: state === 'top' ? 28 : 240 }, (_, i): Running => [`${platform === 'win32' ? 'svchost' : 'worker'}${platform === 'win32' ? '' : `-${i % 40}`}`, i % 9 ? 0 : roll() * 0.4, 2 + ((i * 7_919) % 23), platform === 'win32' ? null : 'root'])
   const rows = [...RUNNING[platform].map(([name, cpu, size, user]): Running => [name, cpu * busy * (0.9 + roll() * 0.2), size * fits, user]), ...quiet]
   const mac = platform === 'darwin'
+  // The first time there is nothing to compare with for the processor, nor any memory of one that has just started.
+  const first = machine.history.t.length < 2
   return {
-    machineId: machine.id, state: 'ok', reason: null, scope: state === 'top' ? 'top' : 'full', takenAt: now, ageMs: 0, cpuWindowMs: 2_000, memAgeMs: 0, energyWindowMs: mac ? 5_000 : null, total: state === 'top' ? 412 : rows.length,
+    machineId: machine.id, state: 'ok', reason: null, scope: state === 'top' ? 'top' : 'full', takenAt: now, ageMs: 0, cpuWindowMs: 2_000, memAgeMs: 0, energyWindowMs: mac ? 5_000 : null, total: state === 'top' ? 412 : rows.length, ...(platform === 'linux' ? { own: true as const } : {}),
     columns: {
-      pid: rows.map((_, i) => 400 + i * 37), ppid: rows.map((_, i) => (i ? 400 : null)), name: rows.map(([name]) => name), user: rows.map(([, , , user]) => user), cpu: rows.map(([, cpu]) => Math.round(cpu * 10) / 10), mem: rows.map(([, , size]) => size * 2 ** 20),
+      pid: rows.map((_, i) => 400 + i * 37), ppid: rows.map((_, i) => (i ? 400 : null)), name: rows.map(([name]) => name), user: rows.map(([, , , user]) => user), cpu: rows.map(([, cpu]) => (first ? null : Math.round(cpu * 10) / 10)), mem: rows.map(([, , size], i) => (first && i === 0 ? null : size * 2 ** 20)),
       energy: rows.map(([, cpu]) => (mac ? cpu * 0.6 : null)), start: rows.map((_, i) => Math.floor(now / 1_000) - 3_600 * (i + 1))
     }
   }

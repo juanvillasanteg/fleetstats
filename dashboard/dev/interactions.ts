@@ -117,6 +117,24 @@ async function read(page: Page, times = 1): Promise<void> {
   await page.evaluate((times) => { for (let i = 0; i < times; i += 1) window.fake.read() }, times)
   await later(page)
 }
+/** Counts what changes from now on, in the page or in what is told. */
+const count = (page: Page, where = 'body'): Promise<void> =>
+  page.evaluate((where) => {
+    window.changes = 0
+    new MutationObserver((records) => void (window.changes += records.length)).observe(document.querySelector(where)!, { subtree: true, childList: true, characterData: true, attributes: true })
+  }, where)
+const changes = (page: Page): Promise<number> => page.evaluate(() => window.changes)
+/** What has just been covered is left as it was by the readings after the change of a minute, an even
+ *  one, when even the narrow graphs move on by one bar; and it is up to date as soon as it is back. */
+async function leftAlone(page: Page, covered: string): Promise<void> {
+  await settled(page)
+  await count(page, covered)
+  await page.clock.pauseAt(await page.evaluate(() => Math.ceil(Date.now() / 120_000) * 120_000 + 1_000))
+  await read(page, 5)
+  assert.equal(await changes(page), 0)
+  await page.keyboard.press('Escape')
+  assert.ok((await changes(page)) > 5)
+}
 
 describe('the panel', { concurrency: AT_ONCE }, () => {
   test('a host opens from the side and Escape goes back, with the focus where it was', () =>
@@ -733,6 +751,14 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.equal(await sheet(page).locator('input').count(), 0)
     }))
 
+  test('what is not known of a program is a dash, and not nothing', () =>
+    on({ ...at('started'), scene: 'odd' }, async (page) => {
+      const known = card(page, 'processes').locator('li', { hasText: 'chrome' }).locator('b')
+      await known.first().waitFor()
+      assert.match((await known.allInnerTexts()).join(), /^–,\d/)
+      assert.deepEqual(await card(page, 'processes').locator('li', { hasText: 'MsMpEng' }).locator('b').allInnerTexts(), ['–', '–'])
+    }))
+
   test('the processes of a page go by CPU or by memory, without opening anything', () =>
     on(at('local'), async (page) => {
       const names = (): Promise<string[]> => card(page, 'processes').locator('li > span').allInnerTexts()
@@ -929,15 +955,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   test('a page is not touched while a panel covers it, and is up to date when it is back', () =>
     on({ ...at('linux-amd'), calm: false, clock: true }, async (page) => {
       await card(page, 'disk').click()
-      await settled(page)
-      await page.evaluate(() => {
-        window.changes = 0
-        new MutationObserver((records) => void (window.changes += records.length)).observe(document.querySelector('[data-layer="page"] .cards')!, { subtree: true, childList: true, characterData: true, attributes: true })
-      })
-      await read(page, 5)
-      assert.equal(await page.evaluate(() => window.changes), 0)
-      await page.keyboard.press('Escape')
-      await page.waitForFunction(() => window.changes > 5)
+      // Its header is over the panel, and goes on.
+      await leftAlone(page, '[data-layer="page"] main')
     }))
 
   test('what a host starts or stops giving comes and goes on its page', () =>
@@ -977,14 +996,6 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.deepEqual(await layers(page), ['overview'])
     }))
 
-  /** Counts what changes in the page from now on. */
-  const count = (page: Page): Promise<void> =>
-    page.evaluate(() => {
-      window.changes = 0
-      new MutationObserver((records) => void (window.changes += records.length)).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true })
-    })
-  const changes = (page: Page): Promise<number> => page.evaluate(() => window.changes)
-
   test('with no new reading nothing changes and nothing moves', async () => {
     // The GPU's panel and not the CPU's: a list of processes is a reading too.
     for (const shown of [{ scene: 'ten', live: false }, at('linux-amd', 'gpu'), { ...at('blocked'), scene: 'odd' }] as Shown[]) {
@@ -1009,19 +1020,14 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.ok(written > 10 && written < nodes / 4, `${written} changes in ${nodes} nodes`)
     }))
 
-  test('the overview is not touched while a host covers it, and is up to date when it is back', () =>
-    on({ live: false, clock: true }, async (page) => {
-      await page.locator('[data-id="wsl"] .who').click()
-      await settled(page)
-      await page.evaluate(() => {
-        window.changes = 0
-        new MutationObserver((records) => void (window.changes += records.length)).observe(document.querySelector('[data-layer="overview"]')!, { subtree: true, childList: true, characterData: true, attributes: true })
+  test('the overview is not touched while a host or a panel covers it, and is up to date when it is back', async () => {
+    for (const what of ['.who', '.tap[data-part="cpu"]']) {
+      await on({ live: false, clock: true }, async (page) => {
+        await page.locator('[data-id="wsl"]').locator(what).click()
+        await leftAlone(page, '[data-layer="overview"]')
       })
-      await read(page, 5)
-      assert.equal(await changes(page), 0)
-      await page.keyboard.press('Escape')
-      await page.waitForFunction(() => window.changes > 5)
-    }))
+    }
+  })
 
   test('hidden or paused, no reading is drawn; back again, all of them are', () =>
     on({ live: false, clock: true }, async (page) => {

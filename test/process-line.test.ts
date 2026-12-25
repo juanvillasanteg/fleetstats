@@ -42,6 +42,21 @@ describe('encode and decode', () => {
     assert.equal(first.mem, 301 * 1_048_576, 'most memory first')
   })
 
+  test('the memory that is only of each goes beside the one there always was, which other versions read', () => {
+    const rows = Array.from({ length: 300 }, (_, i) => row(i + 2, { name: 'a-name-of-some-length', mem: (i + 1) * 1_048_576, rss: 900 * 1_048_576 }))
+    const line = encodeProcessLine(table(rows, { own: true }), meta)!
+    assert.ok(line.length <= PROCESS_MAX_CHARS)
+    const { p } = JSON.parse(line.slice(PROCESS_PREFIX.length)) as { p: unknown[][] }
+    assert.deepEqual([p[0]![5], p[0]![8]], [900 * 1_024, 300 * 1_024], 'what an earlier version reads means the same')
+    const back = decodeProcessLine(line)!
+    assert.deepEqual([back.own, back.rows[0]!.mem], [true, 300 * 1_048_576], 'the heaviest by what is only theirs')
+    for (const { pid, mem } of back.rows) assert.equal(mem, (pid - 1) * 1_048_576)
+    const some = decodeProcessLine(PROCESS_PREFIX + JSON.stringify({ v: 1, r: 'x', q: 1, t: 1, iv: 1, n: 3, u: [], p: [[50], ['x'], []].map((more, i) => [i + 1, 0, -1, 'a', 0, 100, 0, 0, ...more]), o: 1 }))!
+    assert.deepEqual(some.rows.map(({ mem }) => mem), [51_200, null, null], 'never the other figure in its place')
+    const before = encodeProcessLine(table(rows.map(({ rss, ...one }) => one)), meta)!
+    assert.deepEqual([Object.hasOwn(decodeProcessLine(before)!, 'own'), /"o":/.test(before)], [false, false])
+  })
+
   test('a line stays under the cap: names shortened first, then the least used rows go', () => {
     const wide = Array.from({ length: 300 }, (_, i) => row(i + 2, { name: '\u{1F600}'.repeat(40) + i, user: `user-${i % 30}` }))
     const line = encodeProcessLine(table(wide), meta)!

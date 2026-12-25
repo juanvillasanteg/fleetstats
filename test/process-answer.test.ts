@@ -4,10 +4,12 @@ import { assert, test } from 'orca/testing'
 import { estimateCloneBytes } from '../src/bridge.ts'
 import type { MachineState, ProcessRow } from '../src/model.ts'
 import { ANSWER_MAX_ROWS, localAnswer, remoteAnswer } from '../src/process-answer.ts'
+import { decodeProcessLine, encodeProcessLine } from '../src/process-line.ts'
 import type { ProcessTable } from '../src/processes.ts'
 
 const row = (pid: number, mem: number | null, name = `p${pid}`): ProcessRow => ({ pid, ppid: 1, name, user: 'example', cpu: pid % 5, mem, energy: null, start: 1_000 + pid })
 const table = (rows: ProcessRow[]): ProcessTable => ({ takenAt: 9_000, rows, cpuWindowMs: 5_000, memAgeMs: 0, energyWindowMs: null, total: rows.length })
+const state = (processes: MachineState['processes']) => ({ id: 'env-a', kind: 'remote', processes }) as MachineState
 
 test('this computer: every process, in columns, with its age on the worker clock', () => {
   const a = localAnswer('local', table([row(1, 10), row(2, 20)]), 50_000, 10_000)
@@ -29,7 +31,6 @@ test('an answer too large keeps the busiest processes, marked truncated, under t
 })
 
 test('a paired Mac: unknown, unavailable with its reason, waiting, or its top list with age', () => {
-  const state = (processes: MachineState['processes']) => ({ id: 'env-a', kind: 'remote', processes }) as MachineState
   assert.equal(remoteAnswer('env-a', null, null, 1).reason, 'unknown-machine')
   assert.equal(remoteAnswer('local', { ...state(undefined), kind: 'local' } as MachineState, null, 1).reason, 'unknown-machine')
   assert.equal(remoteAnswer('env-a', state({ state: 'unavailable', reason: 'outdated', takenAt: null }), null, 1).reason, 'outdated')
@@ -38,4 +39,13 @@ test('a paired Mac: unknown, unavailable with its reason, waiting, or its top li
   const record = { run: 'r', seq: 1, t: 0, intervalMs: 30_000, total: 600, cpuWindowMs: 30_000, memAgeMs: 4_000, energyWindowMs: 120_000, rows: [row(5, 50)], loggedAt: 0 }
   const a = remoteAnswer('env-a', state({ state: 'top', reason: null, takenAt: 1_000 }), { record, takenAt: 1_000, readAt: 2_000 }, 31_000)
   assert.deepEqual([a.state, a.scope, a.ageMs, a.total, a.columns.pid], ['ok', 'top', 30_000, 600, [5]])
+})
+
+test('it says when the memory of each is only its own, of this computer and of a paired one', () => {
+  for (const own of [{ own: true as const }, {}]) {
+    const list = { ...table([row(1, 10)]), ...own }
+    assert.equal(localAnswer('local', list, 1, 1).own, list.own)
+    const record = decodeProcessLine(encodeProcessLine(list, { run: 'x', seq: 1, intervalMs: 30_000 }))!
+    assert.equal(remoteAnswer('env-a', state({ state: 'top', reason: null, takenAt: 1 }), { record, takenAt: 1, readAt: 1 }, 1).own, list.own)
+  }
 })

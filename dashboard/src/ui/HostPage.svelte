@@ -5,11 +5,12 @@
   import type { Look } from '../charts/plan.ts'
   import { COMING } from '../model/coming.ts'
   import { label, parentOf, tagOf } from '../model/fleet.ts'
-  import { aboutHost, cardsOf, factsOf, type PageCard } from '../model/page.ts'
+  import { aboutHost, cardsOf, factsOf } from '../model/page.ts'
   import { SCALES } from '../model/processes.ts'
-  import { canSsh, doubtOf, offersSsh, troubleOf } from '../model/ssh.ts'
+  import { canSsh, doubtOf, offersSsh, onWindows, troubleOf } from '../model/ssh.ts'
   import { isRead, statusOf } from '../model/status.ts'
   import { lastWords, storyOf } from '../model/story.ts'
+  import type { Host } from '../model/view.ts'
   import { say } from '../text/index.ts'
   import { isCalm } from './drag.ts'
   import Coming from './Coming.svelte'
@@ -24,22 +25,25 @@
 
   const name = $derived(label(machine))
   const status = $derived(statusOf(machine))
-  const live = $derived(isRead(machine))
   /** For its first readings, which its cards come with. */
   const wait = $derived(panel.waitFor(machine.id))
-  const parent = $derived(live ? parentOf(machine, panel.machines) : null)
   /** What its processes go by: what was chosen for this host, or else what it is short of. */
   let chosen = $state<{ host: string; by: 'cpu' | 'memory' } | null>(null)
-  const by = $derived(chosen?.host === machine.id ? chosen.by : (status.metric ?? 'cpu'))
-  let drawn: { of: string; cards: PageCard[] } | null = null
-  /** While a panel covers them they are left as they were. */
-  const cards = $derived.by(() => {
-    if (!panel.place || drawn?.of !== machine.id) drawn = { of: machine.id, cards: cardsOf(panel.hostOf(machine, by)) }
-    return drawn.cards
+  let drawn: Host | null = null
+  /** What is told of it under the header. While a component's panel covers that, it is left as it was,
+   *  with the time its graphs end at. The header can still be seen, and goes on. */
+  const host = $derived.by(() => {
+    if (!panel.place || drawn?.machine.id !== machine.id) drawn = panel.hostOf(machine, chosen?.host === machine.id ? chosen.by : (status.metric ?? 'cpu'))
+    return drawn
   })
+  const { machine: seen, fleet, by } = $derived(host)
+  const { period, now } = $derived(fleet)
+  const cards = $derived(cardsOf(host))
+  const live = $derived(isRead(seen))
+  const parent = $derived(live ? parentOf(seen, fleet.machines) : null)
   let retrying = $state(false)
-  const trouble = $derived(troubleOf(machine, { now: panel.now, windows: panel.windows }))
-  const doubt = $derived(trouble ? null : doubtOf(machine, panel.machines))
+  const trouble = $derived(troubleOf(seen, { now, windows: onWindows(fleet.machines) }))
+  const doubt = $derived(trouble ? null : doubtOf(seen, fleet.machines))
 
   const hosts: (Item | 'line')[] = $derived([
     { text: say('menu.allHosts'), icon: 'hosts', act: () => void panel.back() },
@@ -77,10 +81,10 @@
 {#if live || wait}<div class="bar"><Periods {panel} /></div>{/if}
 {#key machine.id}
   <main class="scroll" in:fly={step()}>
-    <p class="hero">{storyOf(machine, status, panel.fleet)}</p>
+    <p class="hero">{storyOf(seen, statusOf(seen), fleet)}</p>
     {#if !live}
-      {#if lastWords(machine)}<p class="muted plain">{lastWords(machine)}</p>{/if}
-      {#if !machine.online && !trouble && !wait}<button type="button" class="card retry" disabled={retrying} onclick={retry}>{say(retrying ? 'page.retrying' : 'page.retry')}</button>{/if}
+      {#if lastWords(seen)}<p class="muted plain">{lastWords(seen)}</p>{/if}
+      {#if !seen.online && !trouble && !wait}<button type="button" class="card retry" disabled={retrying} onclick={retry}>{say(retrying ? 'page.retrying' : 'page.retry')}</button>{/if}
     {/if}
     {#if trouble}
       <SaidCard said={trouble}>
@@ -98,20 +102,20 @@
     {#if cards.length}
       <div class="cards">
         {#each cards as card (card.part)}
-          <PartCard {card} {panel} host={name} {look} {by} onby={(next) => (chosen = { host: machine.id, by: next })} onopen={() => panel.open({ panel: { host: machine.id, part: card.part } })} />
+          <PartCard {card} host={label(seen)} {look} {period} {now} {by} onby={(next) => (chosen = { host: machine.id, by: next })} onopen={() => panel.open({ panel: { host: machine.id, part: card.part } })} />
         {/each}
       </div>
     {:else if wait}
       {#each COMING as height (height)}<Coming card {height} {wait} />{/each}
     {/if}
-    {#if offersSsh(machine)}
+    {#if offersSsh(seen)}
       <button type="button" class="card link" onclick={() => panel.connect(machine.id)}><span>{say('ssh.offer')}</span><Icon name="right" size={12} /></button>
     {/if}
     {#if parent}
       <button type="button" class="card link" onclick={() => panel.open({ page: parent.id })}><span>{say('page.parent', { host: label(parent) })}</span><Icon name="right" size={12} /></button>
     {/if}
-    {#if machine.error}<section class="card"><h2>{say('page.error')}</h2><p class="mono">{machine.error}</p></section>{/if}
-    <p class="foot">{#each aboutHost(machine) as line, i (i)}{#if i}<br />{/if}{line}{/each}</p>
+    {#if seen.error}<section class="card"><h2>{say('page.error')}</h2><p class="mono">{seen.error}</p></section>{/if}
+    <p class="foot">{#each aboutHost(seen) as line, i (i)}{#if i}<br />{/if}{line}{/each}</p>
   </main>
 {/key}
 

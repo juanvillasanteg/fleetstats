@@ -281,9 +281,13 @@ export type ProcessRow = {
   cpu: number | null
   /** Bytes, as the system's own tool shows a process's memory. A Mac: physical footprint, Activity
    *  Monitor's "Memory" column (`top`'s MEM). Windows: private working set, Task Manager's
-   *  "Memory" column. Linux: resident set size (`top`'s RES), which counts shared pages in every
+   *  "Memory" column. Linux: what it has in RAM without files and shared memory, when its
+   *  list says `own`; if not, its resident set size (`top`'s RES), which counts shared pages in every
    *  process that maps them. */
   mem: number | null
+  /** Its resident set size, on Linux: what is published for the hosts with an earlier version, which
+   *  know no other. */
+  rss?: number | null
   /** `top`'s POWER, which is meant to be Activity Monitor's "Energy Impact" (not checked). A Mac
    *  only; null elsewhere. */
   energy: number | null
@@ -328,6 +332,9 @@ export type ProcessList = {
   scope: 'full' | 'top'
   /** When the list was taken, on the worker's clock (a remote's time moved onto it). */
   takenAt: number | null
+  /** On Linux: `mem` leaves out files and shared memory. When absent there, what several share is
+   *  counted in each of them: the host has an earlier version, or its system does not tell. */
+  own?: true
   /** How old it was when this answer was made. */
   ageMs: number | null
   /** What `cpu` is averaged over (the time between two process readings). */
@@ -600,6 +607,10 @@ export type CliInfo = {
  *  `ramUsedBusy`: RAM in use (a Mac's own reading) at which it counts as busy; a panel that is not
  *  sent it (an older worker) takes the default. */
 export type FleetThresholds = { cpu: HealthThresholds; memory: HealthThresholds; ramUsedBusy?: number }
+
+/** What a panel is showing (one machine, or with a null `id` every machine) and how often it wants
+ *  it read. */
+export type Showing = { id: string | null; intervalMs: number }
 
 export type FleetSnapshot = {
   v: 1

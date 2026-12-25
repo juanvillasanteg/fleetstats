@@ -53,15 +53,16 @@ function sayPressure({ pressurePercent, mac }: Memory): string | null {
 }
 
 /** The memory in use by who has it, and whether somebody is left out. Processes can come to more than is
- *  in use: Linux counts what they share in each of them and a Mac what is compressed at its full size,
- *  and the list is a little older than the total. So the heaviest are named while they fit, each with
- *  its figure of the list, and what is left of the memory in use is everything else. */
+ *  in use: a Mac counts what is compressed at its full size, Linux what a process and those it started
+ *  still have in common (and everything they share, on a host that does not tell it apart), and the list
+ *  is a little older than the total. So the heaviest are named while they fit, each with its figure of
+ *  the list, and what is left of the memory in use is everything else. */
 function sharesOf({ processes }: Host, memory: Memory, count: number): { shares: Share[]; cut: boolean } {
-  const top = heaviest(processes, 'memory', count).filter(({ memory: size }) => size > 0)
+  const top = heaviest(processes, 'memory', count).flatMap(({ name, memory: size }) => (size ? [{ name, size }] : []))
   const free = part(say('share.free'), memory.available, 'free')
   const named: Share[] = []
   let rest = memory.used
-  for (const { name, memory: size } of top) {
+  for (const { name, size } of top) {
     // Nor any after it: naming a lighter one would say that it has more than this one.
     if (size > rest) break
     named.push(part(name, size))
@@ -155,7 +156,7 @@ export const memory: PartView = {
     blocks.push(rowsOf(machine, memory))
     if (pressure) blocks.push(note(say('about.pressure')))
     else if (memory.kind === 'used') blocks.push(note(sentences(say('about.macMemory'), limitsNote(limits))))
-    else blocks.push(note(sentences(limitsNote(limits), machine.host.platform === 'linux' && host.processes.rows.length > 0 && say('about.rss'))))
+    else blocks.push(note(sentences(limitsNote(limits), machine.host.platform === 'linux' && host.processes.rows.length > 0 && say(host.processes.own ? 'about.own' : 'about.rss'))))
     return { say: sentences(sayMemory(host, memory), memory.kind === 'used' && sayPressure(memory)) || say('about.pressure'), blocks }
   }
 }

@@ -401,6 +401,8 @@ export type ProcessTable = {
   memAgeMs: number | null
   energyWindowMs: number | null
   total: number
+  /** On Linux: the memory of each is only its own (src/linux-processes.ts says when it is not). */
+  own?: true
 }
 
 /**
