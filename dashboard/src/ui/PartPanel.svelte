@@ -10,6 +10,7 @@
   import Block from './blocks/Block.svelte'
   import GraphCard from './blocks/GraphCard.svelte'
   import ProcessTable from './blocks/ProcessTable.svelte'
+  import Coming from './Coming.svelte'
   import { isCalm } from './drag.ts'
   import Icon from './Icon.svelte'
   import type { Panel } from './panel.svelte.ts'
@@ -44,6 +45,7 @@
 {#key `${machine.id} ${part}`}
   <main class="scroll tone tone-{current?.tone ?? 'rest'}" in:fly={step()}>
     {#if view.say}<p class="hero">{view.say}</p>{/if}
+    {#if host.coming}<Coming card height={300} age={host.coming} />{/if}
     {#each view.blocks as block, i (`${i} ${block.kind}`)}
       {#if block.kind === 'graph'}
         <GraphCard chart={block.chart} height={block.height} host={name} {look} {period} {now} />
@@ -66,7 +68,7 @@
 <style>
   h1 { display: flex; align-items: center; gap: 7px; }
   h1 :global(.icon) { color: var(--tone); }
-  nav { flex: none; display: flex; justify-content: space-between; padding: 0 10px 10px; }
+  nav { flex: none; display: flex; justify-content: space-between; min-height: 44px; padding: 0 10px 10px; }
   .few { justify-content: flex-start; gap: 10px; }
   nav button { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: var(--muted); }
   nav button:hover { background: var(--press); color: var(--fg); }
@@ -76,7 +78,7 @@
   .table { padding: 0 6px; }
   .about { margin-top: 8px; }
   @media (max-width: 350px) {
-    nav { padding: 0 7px 8px; }
+    nav { min-height: 38px; padding: 0 7px 8px; }
     nav button { width: 28px; height: 30px; }
     h1 :global(.icon) { display: none; }
   }

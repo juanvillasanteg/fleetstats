@@ -31,6 +31,9 @@ export function statusOf(machine: MachineView): Status {
   return { ...quiet, level: idle ? 'idle' : 'ok' }
 }
 
+/** Whether its first readings are on their way: nothing says that they will not come. */
+export const isComing = (machine: MachineView): boolean => ['connecting', 'waiting'].includes(statusOf(machine).level) && !machine.ssh?.problem
+
 /** The percentage from which a component is drawn as a warning, or null where it has none: an
  *  estimated CPU is never judged, and neither is a Mac's memory in use, which is nearly full by
  *  design (its pressure is judged instead). */

@@ -17,6 +17,8 @@
 //   aliases none: the SSH configuration has no names
 //   live=0  no new readings
 //   broken  error or silent: the worker fails, or never answers; never the one of this computer
+//   wait    always, or how many seconds the worker takes to answer as it starts: the panel waits for as
+//           many hosts as there are
 import { DEFAULTS, loadPrefs, type Prefs } from '../src/data/prefs.ts'
 import { TRIES, type FakeOptions, type Try } from './fake-orca.ts'
 import { SCENES, type Scene } from './samples.ts'
@@ -36,6 +38,7 @@ export type Address = {
   height: number | null
   live: boolean
   broken: FakeOptions['broken']
+  wait: FakeOptions['wait']
   over: 'settings' | 'ssh' | null
   /** Null until it is tried by hand, which then goes well. */
   try: Try | null
@@ -51,6 +54,7 @@ export function readAddress(search: string): Address {
   const page = query.get('page')
   const over = query.get('over')
   const tried = query.get('try')
+  const wait = query.get('wait')
   const saved = {
     ...Object.fromEntries(query),
     rate: Number(query.get('rate')),
@@ -66,6 +70,7 @@ export function readAddress(search: string): Address {
     height: HEIGHTS.some((one) => one === height) ? height : null,
     live: query.get('live') !== '0',
     broken: scene !== 'real' && (broken === 'error' || broken === 'silent') ? broken : undefined,
+    wait: scene === 'real' || wait === null ? undefined : wait === 'always' ? wait : Number(wait) || 0,
     over: over === 'settings' || (over === 'ssh' && scene !== 'real') ? over : null,
     try: TRIES.find((one) => one === tried) ?? null,
     aliases: query.get('aliases') === 'none' ? 'none' : null,
@@ -75,7 +80,7 @@ export function readAddress(search: string): Address {
 }
 
 /** The address that says this. What is as it starts is left out, but for the scene. */
-export function writeAddress({ scene, theme, width, height, live, broken, over, try: tried, aliases, prefs }: Address): string {
+export function writeAddress({ scene, theme, width, height, live, broken, wait, over, try: tried, aliases, prefs }: Address): string {
   const query = new URLSearchParams({ scene })
   if (theme !== 'dark') query.set('theme', theme)
   if (width !== WIDTH) query.set('width', String(width))
@@ -89,6 +94,7 @@ export function writeAddress({ scene, theme, width, height, live, broken, over, 
   for (const id of prefs.order) query.append('order', id)
   if (!live) query.set('live', '0')
   if (broken) query.set('broken', broken)
+  if (wait !== undefined) query.set('wait', String(wait))
   if (over) query.set('over', over)
   if (tried) query.set('try', tried)
   if (aliases) query.set('aliases', aliases)

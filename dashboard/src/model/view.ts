@@ -6,10 +6,11 @@ import type { Cores } from '../data/cores.ts'
 import { clock, lasting, percent, split } from '../text/figures.ts'
 import { say } from '../text/index.ts'
 import type { MachineView } from '../../../src/model.ts'
+import type { Age } from './coming.ts'
 import { seriesOf, type Fleet, type SeriesName } from './fleet.ts'
 import type { Read } from './graph.ts'
 import { summaryOf, toldOf, type Forecast } from './history.ts'
-import type { Group, Processes, Weight } from './processes.ts'
+import type { Processes, Weight } from './processes.ts'
 
 /** Everything a card or a panel is worked out from. */
 export type Host = {
@@ -21,6 +22,8 @@ export type Host = {
   processes: Processes
   /** What its card of processes goes by: the person's choice. */
   by: 'cpu' | 'memory'
+  /** For how long its first readings have been on their way, if they are. */
+  coming: Age | null
 }
 
 /** The components that share a colour of the cool palette. */
@@ -53,8 +56,7 @@ export type Block =
   | { kind: 'coresNow'; loads: readonly number[]; groups: CoreGroup[] }
   | { kind: 'cores'; title: string; loads: readonly number[]; groups: CoreGroup[]; cores: Cores | null; note: string; about: string }
   | { kind: 'shares'; title: string | null; note: string; shares: Share[]; total: number; limit: number | null; full: number; about: string | null }
-  | { kind: 'heaviest'; title: string | null; note: string; by: Weight; groups: Group[]; processes: Processes; about: string | null }
-  | { kind: 'processes' }
+  | { kind: 'heaviest'; title: string | null; note: string; by: Weight; /** How many of them. */ count: number; processes: Processes; about: string | null }
   | { kind: 'levels'; rows: { word: string; range: string; share: number; time: string; red: boolean }[] }
   | { kind: 'cells'; title: string | null; note: string; count: number; used: number; full: number }
   | { kind: 'chips'; title: string | null; chips: Chip[]; large: boolean }
@@ -63,6 +65,9 @@ export type Block =
   | { kind: 'charge'; title: string; note: string; /** Minutes so far and to come. */ past: number; next: number; from: number; now: number; to: number; ends: string }
   | { kind: 'table'; rows: Row[] }
   | { kind: 'note'; text: string }
+
+/** What only a panel has: every process, in a list with a state of its own. */
+export type PanelBlock = Block | { kind: 'processes' }
 
 export type CoreGroup = { name: string | null; start: number; count: number }
 
@@ -77,7 +82,7 @@ export type CardView = {
   battery?: { percent: number; plugged: boolean; low: boolean }
 }
 /** A component on its own: how it is, and how it has been. */
-export type PanelView = { say: string; blocks: Block[] }
+export type PanelView = { say: string; blocks: PanelBlock[] }
 
 /** What a component has to say of itself. */
 export type PartView = {

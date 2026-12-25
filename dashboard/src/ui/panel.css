@@ -112,12 +112,16 @@ small { font-size: 11px; font-weight: 400; color: var(--muted); }
 .head { flex: none; position: relative; z-index: 3; display: flex; align-items: center; gap: 8px; padding: 12px 10px 8px 16px; }
 .head > .names { flex: 1; min-width: 0; }
 .head p { font-size: 11px; line-height: 15px; }
+/* The page of a host begins with a button, and has the period of its graphs under the header. */
+.page > .head { padding-left: 10px; }
+.page > .bar { flex: none; padding: 0 10px 10px; }
 
 /* A narrow sidebar: less air, the same text. */
 @media (max-width: 350px) {
   .scroll { padding-left: 7px; padding-right: 7px; gap: 8px; }
   .card { padding-left: 11px; padding-right: 11px; }
   .head { padding-left: 13px; }
+  .page > .bar { padding: 0 7px 8px; }
 }
 @media (max-width: 270px) {
   h1 { font-size: 17px; }

@@ -1,5 +1,4 @@
-<!-- One block of a card or a panel, whatever its kind (model/view.ts). The list of processes is not for
-     a card, and PartPanel.svelte draws it. -->
+<!-- One block of a card or a panel, whatever its kind (model/view.ts). -->
 <script lang="ts">
   import { heatOf, type Look } from '../../charts/plan.ts'
   import type { Block, Out } from '../../model/view.ts'
@@ -35,7 +34,7 @@
 {:else if block.kind === 'shares'}
   <Shares shares={block.shares} total={block.total} limit={block.limit} full={block.full} {look} {onout} />
 {:else if block.kind === 'heaviest'}
-  <Heaviest by={block.by} groups={block.groups} processes={block.processes} {look} />
+  <Heaviest by={block.by} count={block.count} processes={block.processes} {look} />
 {:else if block.kind === 'levels'}
   <ul class="levels">
     {#each block.rows as { word, range, share, time, red }, i (word)}

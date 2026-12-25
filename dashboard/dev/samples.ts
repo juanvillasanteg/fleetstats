@@ -226,10 +226,9 @@ function offline(kind: Kind, now: number): MachineView {
   return { ...machine, status: 'offline', online: false, lastSeenAt: seen, error: 'ssh: connect to host lab-gpu-3 port 22: Connection timed out', cpu: { ...machine.cpu, percent: null }, memory: null, system: null, health: { level: 'unknown', reasons: ['offline'], cpu: null, memory: null }, updatedAt: now }
 }
 
-/** It answers, and nothing of it has been read yet. */
-function waiting(kind: Kind, now: number): MachineView {
-  const machine = host(kind, now)
-  return { ...machine, cpu: { percent: null, source: null, perCore: null, groups: null }, memory: null, system: null, health: { level: 'unknown', reasons: ['no data yet'], cpu: null, memory: null }, history: { t: [], cpu: [], mem: [] } }
+/** Nothing of it has been read yet: it answers, or is being reached for the first time. */
+export function unread(machine: MachineView, connecting = false): MachineView {
+  return { ...machine, ...(connecting && { status: 'connecting' as const, online: false }), cpu: { percent: null, source: null, perCore: null, groups: null }, memory: null, system: null, health: { level: 'unknown', reasons: ['no data yet'], cpu: null, memory: null }, history: { t: [], cpu: [], mem: [] } }
 }
 
 /** It has only been read for the last `ms`: nothing before that, as after the worker starts. */
@@ -262,11 +261,11 @@ export const SCENES = {
   macs: (now: number, every?: number) => [KINDS.macbook, KINDS.macIntel, KINDS.basicMac].map((kind) => host(kind, now, every)),
   linux: (now: number, every?: number) => [host({ ...KINDS.gamer, local: true, id: 'local' }, now, every), host(KINDS.linuxAmd, now, every), host(KINDS.server, now, every)],
   /** What can be missing: no GPU, hardly anything, not answering, not read yet. */
-  sparse: (now: number, every?: number) => [host({ ...KINDS.small, local: true, id: 'local' }, now, every), host(KINDS.basic, now, every), offline(lab, now), waiting(fresh, now)],
+  sparse: (now: number, every?: number) => [host({ ...KINDS.small, local: true, id: 'local' }, now, every), host(KINDS.basic, now, every), offline(lab, now), unread(host(fresh, now))],
   ten: (now: number, every?: number) => [
     ...[KINDS.windows, KINDS.wsl, KINDS.linuxAmd, KINDS.macIntel, KINDS.server, KINDS.gamer, KINDS.small, KINDS.basic].map((kind) => host(kind, now, every)),
     offline(lab, now),
-    waiting(fresh, now)
+    unread(host(fresh, now))
   ],
   /** Many cores, many disks; and what goes wrong with each: a short history, no permission, only
    *  the busiest processes, readings that stopped. */
@@ -281,7 +280,7 @@ export const SCENES = {
     host(KINDS.gamer, now, every),
     overSsh(host({ ...KINDS.server, id: 'ssh-1', name: 'gitea' }, now, every), { only: true, like: 'server' }),
     overSsh(host({ ...KINDS.laptop, name: 'web' }, now, every), { was: 'web-1' }),
-    { ...overSsh(waiting(fresh, now), { only: true }), status: 'connecting' as const, online: false }
+    overSsh(unread(host(fresh, now), true), { only: true })
   ],
   /** The worker started 20 seconds ago. */
   restarted: (now: number) => [KINDS.windows, KINDS.wsl, KINDS.linuxAmd].map((kind) => young(kind, now, 20_000)),

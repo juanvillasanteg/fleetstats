@@ -88,14 +88,14 @@ describe('the development page', () => {
     on('?scene=three&page=wsl', async ({ page, panel, query }) => {
       await panel.locator('[data-layer="page"]').waitFor()
       await page.getByLabel('Reader').selectOption('Fails with an error')
-      await panel.getByText('unavailable').waitFor()
+      await panel.getByText(en['fleet.failed']).waitFor()
       assert.deepEqual([query().broken, await page.getByLabel('Page').isDisabled()], ['error', true])
       await page.clock.install()
       await page.getByLabel('Reader').selectOption('Never answers')
-      await panel.getByText(en['fleet.connecting'], { exact: true }).waitFor()
+      await panel.getByText(en['fleet.connecting']).waitFor()
       // As long as the panel tells Orca to wait.
       await page.clock.fastForward(10_000)
-      await panel.getByText('It says: timeout').waitFor()
+      await panel.getByText(en['fleet.failed']).waitFor()
       assert.equal(query().broken, 'silent')
       await page.getByLabel('Reader').selectOption('Works')
       await panel.locator('[data-layer="page"]').waitFor()
@@ -174,7 +174,7 @@ describe('the real readings', () => {
     const own = await serve('127.0.0.2')
     const before = workers.length
     try {
-      await on('?scene=real', ({ panel }) => panel.getByText('only shown by a server on 127.0.0.1').waitFor(), own)
+      await on('?scene=real', ({ panel }) => panel.getByTitle('only shown by a server on 127.0.0.1').waitFor(), own)
       assert.equal(workers.length, before)
     } finally {
       await own.close()

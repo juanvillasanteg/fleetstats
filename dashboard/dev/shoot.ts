@@ -28,8 +28,10 @@ await Promise.all(
   Array.from({ length: AT_ONCE }, async () => {
     for (let job = jobs.shift(); job; job = jobs.shift()) {
       const { name, host, part, ...shown } = job
-      const page = await show(browser, { ...shown, live: false, ...(host ? { prefs: { 'fleetstats:panel': { page: host, ...(part ? { panel: { host, part } } : {}) } } } : {}) })
+      const page = await show(browser, { ...shown, live: false, clock: true, ...(host ? { prefs: { 'fleetstats:panel': { page: host, ...(part ? { panel: { host, part } } : {}) } } } : {}) })
       if (host) await page.locator(part ? '[data-layer="part"]' : '[data-layer="page"]').waitFor()
+      // What has not come by then is not waited for any more: this is what stays.
+      await page.clock.runFor(11_000)
       await page.waitForTimeout(250)
       if (host) {
         const more = await page.locator('[data-layer]:not([inert]) .scroll').evaluate((list) => list.scrollHeight - list.clientHeight)

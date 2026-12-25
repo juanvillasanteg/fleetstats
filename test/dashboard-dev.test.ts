@@ -4,7 +4,7 @@ import { readAddress, writeAddress } from '../dashboard/dev/address.ts'
 import { DEFAULTS } from '../dashboard/src/data/prefs.ts'
 
 test('an address that says nothing shows three invented hosts as the panel starts', () => {
-  const start = { scene: 'three', theme: 'dark', width: 406, height: null, live: true, broken: undefined, over: null, try: null, aliases: null, prefs: DEFAULTS }
+  const start = { scene: 'three', theme: 'dark', width: 406, height: null, live: true, broken: undefined, wait: undefined, over: null, try: null, aliases: null, prefs: DEFAULTS }
   assert.deepEqual(readAddress(''), start)
   assert.deepEqual(readAddress('?scene=toString&theme=blue&width=9999&height=0&broken=yes&style=pie&rate=3&part=cpu&over=all&try=toString&aliases=many'), start, 'nor does one that makes no sense')
   assert.equal(writeAddress(readAddress('')), '?scene=three')
@@ -13,6 +13,8 @@ test('an address that says nothing shows three invented hosts as the panel start
 test('everything it says is written back', () => {
   for (const said of [
     '?scene=ten&theme=light&live=0&broken=silent',
+    '?scene=three&wait=always',
+    '?scene=three&wait=2.5&page=wsl',
     '?scene=ssh&over=settings',
     '?scene=ssh&page=basic&over=ssh&try=key-changed&aliases=none',
     '?scene=real&width=540&height=300&page=a+b%26c&part=cpu',
@@ -22,6 +24,7 @@ test('everything it says is written back', () => {
 
 test('the reader of this computer is the real one, which nothing makes fail', () => {
   assert.equal(readAddress('?scene=real&broken=error').broken, undefined)
+  assert.equal(readAddress('?scene=real&wait=2').wait, undefined)
   assert.equal(readAddress('?scene=real&over=ssh').over, null, 'nor connects to anything')
 })
 

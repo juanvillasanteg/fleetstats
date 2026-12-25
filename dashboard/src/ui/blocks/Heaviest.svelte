@@ -1,17 +1,22 @@
 <!-- Who uses the most: a few names, with the processor and the memory of each at once. -->
 <script lang="ts">
   import { heatOf, type Look } from '../../charts/plan.ts'
-  import { weightOf, type Group, type Processes, type Weight } from '../../model/processes.ts'
+  import { heaviest, weightOf, type Processes, type Weight } from '../../model/processes.ts'
   import { say } from '../../text/index.ts'
+  import Coming from '../Coming.svelte'
   import Tube from './Tube.svelte'
 
-  type Props = { by: Weight; groups: readonly Group[]; processes: Processes; look: Look }
-  let { by, groups, processes, look }: Props = $props()
+  type Props = { by: Weight; count: number; processes: Processes; look: Look }
+  let { by, count, processes, look }: Props = $props()
+  const ROW_PX = 26
+  const groups = $derived(heaviest(processes, by, count))
   const most = $derived(groups[0]?.[by] || 1)
 </script>
 
-{#if processes.why}
-  <p class="why" aria-busy={processes.loading}>{processes.why}</p>
+{#if processes.coming}
+  <Coming height={count * ROW_PX} words={processes.why ?? ''} age={processes.coming} />
+{:else if processes.why}
+  <p class="why">{processes.why}</p>
 {:else}
   <ol class="by-{by}">
     {#each groups as group (group.name)}

@@ -3,7 +3,7 @@
 import { CoreRing } from '../../src/core-history.ts'
 import type { FleetSnapshot, FleetUpdate, HistoryColumns, MachineView, PackedCores, SshTest } from '../../src/model.ts'
 import { isSure } from '../../src/same-host.ts'
-import { ALIASES, healthOf, host, KINDS, processesFor, SCENES, THRESHOLDS, type Scene } from './samples.ts'
+import { ALIASES, healthOf, host, KINDS, processesFor, SCENES, THRESHOLDS, unread, type Scene } from './samples.ts'
 
 /** What comes of trying to connect to a host: it is the one that Orca has, it is another, that
  *  cannot be told, nothing yet, or why it cannot be read. */
@@ -16,10 +16,16 @@ export type FakeOptions = {
   every?: number
   /** False: no new readings. */
   live?: boolean
-  /** The worker is one from before it kept what each core does. */
+  /** The worker is one from before it kept what each core does, and said that Orca has told it which
+   *  hosts there are. */
   old?: boolean
   /** The worker answers with an error, or never. */
   broken?: 'error' | 'silent'
+  /** The worker starts with the panel and takes this many seconds to answer, or it never does and
+   *  nobody says that it is too long. Then each host comes, and is read, in its turn. */
+  wait?: number | 'always'
+  /** How long after one another they do, ms. */
+  step?: number
   /** What comes of trying an alias, and the names there are in the SSH configuration. */
   ssh?: Try
   aliases?: string[]
@@ -38,7 +44,7 @@ function coresOf({ cpu, history }: MachineView): PackedCores | null {
   return ring.pack()
 }
 
-export function fakeOrca({ scene = 'three', every, live = true, old = false, broken, ssh = 'same', aliases = ALIASES }: FakeOptions = {}) {
+export function fakeOrca({ scene = 'three', every, live = true, old = false, broken, wait, step = 700, ssh = 'same', aliases = ALIASES }: FakeOptions = {}) {
   const listeners = new Map<string, Set<(payload: unknown) => void>>()
   /** What the panel asked for, for the tests to look at. */
   const requests: { name: string; input: unknown }[] = []
@@ -92,7 +98,7 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
     return came
   }
 
-  const common = () => ({ v: 1 as const, seq, generatedAt: Date.now(), mode: 'fast' as const, intervalMs: beat, cli: { path: '/usr/bin/orca', source: null, error: null, ...(listed ? { listed } : {}) }, thresholds: THRESHOLDS, fahrenheit: false, historyRev: 0, run: 'sample' })
+  const common = () => ({ v: 1 as const, seq, generatedAt: Date.now(), mode: 'fast' as const, intervalMs: beat, cli: { path: '/usr/bin/orca', source: null, error: null, ...(listed && !old ? { listed } : {}) }, thresholds: THRESHOLDS, fahrenheit: false, historyRev: 0, run: 'sample' })
   const emit = (event: string, payload: unknown): void => listeners.get(event)?.forEach((handler) => handler(payload))
 
   /** One more reading of every host that answers. */
@@ -145,6 +151,40 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
     timer = setInterval(read, wanted)
   }
 
+  const pass = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+  /** The first answer of something that takes as long as the worker is told to. */
+  const slow = (): Promise<void> => (wait === 'always' ? new Promise(() => {}) : pass(wait! * 1_000))
+  /** What there is before Orca has said which hosts it has. */
+  const own = ({ kind, ssh }: MachineView): boolean => kind === 'local' || ssh?.only === true
+  /** The worker as it starts: this computer first, then the others once Orca has said which it has,
+   *  and the readings of each a moment later. */
+  async function start(): Promise<void> {
+    const all = machines
+    const readings = (id: string): void => {
+      machines = machines.map((machine) => (machine.id === id ? all.find((one) => one.id === id)! : machine))
+      read()
+    }
+    listed = false
+    machines = all.filter(own).map((machine) => unread(machine))
+    await slow()
+    void (async () => {
+      const [first, ...others] = all.map(({ id }) => id)
+      await pass(step)
+      readings(first!)
+      await pass(step)
+      listed = true
+      machines = all.map((machine) => machines.find(({ id }) => id === machine.id) ?? unread(machine, true))
+      read()
+      for (const id of others) {
+        await pass(step)
+        readings(id)
+      }
+    })()
+  }
+  const started = wait === undefined ? null : start()
+  /** The first list of processes takes as long as the worker. */
+  let listing = wait === undefined
+
   const orca = {
     api: { major: 1, minor: 6 },
     locale: 'en',
@@ -157,10 +197,15 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
         if (broken === 'silent') return new Promise((_, reject) => setTimeout(() => reject(Object.assign(new Error(`${name} timed out after ${timeoutMs}ms`), { code: 'timeout' })), timeoutMs))
         if (broken === 'error') return Promise.reject(Object.assign(new Error('The plugin worker is not running'), { code: 'unavailable' }))
         if (name === 'fleet.snapshot' || name === 'fleet.heartbeat') pace(input)
-        if (name === 'fleet.snapshot') return Promise.resolve<FleetSnapshot>({ ...common(), historyWindowMs: 30 * 60_000, machines: structuredClone(machines) })
+        const snapshot = (): FleetSnapshot => ({ ...common(), historyWindowMs: 30 * 60_000, machines: structuredClone(machines) })
+        if (name === 'fleet.snapshot') return started ? started.then(snapshot) : Promise.resolve(snapshot())
         if (name === 'fleet.heartbeat') return Promise.resolve({ ok: true, mode: 'fast', seq })
         if (name === 'fleet.processes') {
           const machine = machines.find(({ id }) => id === (input as { id: string }).id)
+          if (machine && !listing) {
+            listing = true
+            return slow().then(() => processesFor(machine, Date.now()))
+          }
           return machine ? Promise.resolve(processesFor(machine, Date.now())) : Promise.reject(new Error('unknown host'))
         }
         if (name === 'fleet.cores' && !old) {
@@ -196,10 +241,12 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
       machines = edit(machines)
       read()
     },
+    /** The worker answers from the next request on, or fails in this way. */
+    mend: (how?: FakeOptions['broken']): void => void (broken = how),
     /** The worker starts over, and Orca has not said yet which hosts it has. */
     startOver(): void {
       listed = false
-      machines = machines.filter(({ kind, ssh }) => kind === 'local' || ssh?.only)
+      machines = machines.filter(own)
       read()
     }
   }

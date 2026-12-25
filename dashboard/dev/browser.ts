@@ -33,7 +33,7 @@ let fake: Promise<string> | undefined
 const fakeScript = (): Promise<string> =>
   (fake ??= build({ stdin: { contents: `import { fakeOrca } from './fake-orca.ts'\nwindow.fakeOrca = fakeOrca`, resolveDir: here('.') }, bundle: true, format: 'iife', write: false }).then(({ outputFiles }) => outputFiles[0]!.text))
 
-export type Shown = FakeOptions & { theme?: Theme; width?: number; height?: number; /** Pixels of the screen for each of the page's. */ scale?: number; calm?: boolean; /** The page's clock can be moved on: `page.clock`. */ clock?: boolean; prefs?: Record<string, unknown> }
+export type Shown = FakeOptions & { theme?: Theme; width?: number; height?: number; /** Pixels of the screen for each of the page's. */ scale?: number; calm?: boolean; /** The page's clock can be moved on: `page.clock`. Stopped, it only goes on so, from before the page opens. */ clock?: boolean | 'stopped'; prefs?: Record<string, unknown> }
 
 /** Serves the panel as an Orca frame would in `context`: its page, with the theme and `window.orca`. */
 export async function serve(context: BrowserContext, { theme = 'dark', prefs, width: _w, height: _h, scale: _s, calm: _c, clock: _k, ...options }: Shown): Promise<void> {
@@ -54,6 +54,7 @@ export async function show(browser: Browser, shown: Shown = {}): Promise<Page> {
   page.on('pageerror', (error) => console.error('page error:', error))
   page.on('console', (message) => ['error', 'warning'].includes(message.type()) && console.error('console:', message.text()))
   if (shown.clock) await page.clock.install()
+  if (shown.clock === 'stopped') await page.clock.pauseAt(Date.now() + 1_000)
   await page.goto(ORIGIN)
   return page
 }
