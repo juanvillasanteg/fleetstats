@@ -34,9 +34,19 @@ dress(address.theme)
 
 // The panel remembers what the address says, and the browser nothing: two tabs do not mix.
 Object.defineProperty(window, 'localStorage', { value: { getItem: () => JSON.stringify(address.prefs), setItem() {} } })
-const { scene, live, broken } = address
-const panel = new Panel(scene === 'real' ? realOrca() : (fakeOrca({ scene, live, broken }).orca as FrameOrca))
+const { scene, live, broken, over, aliases } = address
+const panel = new Panel(scene === 'real' ? realOrca() : (fakeOrca({ scene, live, broken, ssh: address.try ?? 'same', ...(aliases && { aliases: [] }) }).orca as FrameOrca))
 mount(App, { target: document.getElementById('app')!, props: { panel } })
+if (over === 'settings') panel.openSettings()
+if (over === 'ssh') {
+  const id = address.prefs.page
+  panel.connect(id)
+  // As a person would: a name, and then the button.
+  if (address.try) {
+    panel.setup!.write(address.try === 'no-alias' ? 'rendr' : id ? 'render' : 'nas')
+    void panel.setup!.test()
+  }
+}
 
 let told = ''
 $effect.root(() => {

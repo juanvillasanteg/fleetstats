@@ -6,6 +6,7 @@
   import { label, parentOf, tagOf } from '../model/fleet.ts'
   import { aboutHost, cardsOf, factsOf, type PageCard } from '../model/page.ts'
   import { SCALES } from '../model/processes.ts'
+  import { canSsh, doubtOf, offersSsh, troubleOf } from '../model/ssh.ts'
   import { isRead, statusOf } from '../model/status.ts'
   import { lastWords, storyOf } from '../model/story.ts'
   import { say } from '../text/index.ts'
@@ -15,6 +16,7 @@
   import type { Panel } from './panel.svelte.ts'
   import PartCard from './PartCard.svelte'
   import Periods from './Periods.svelte'
+  import SaidCard from './SaidCard.svelte'
 
   let { panel, machine, look }: { panel: Panel; machine: MachineView; look: Look } = $props()
 
@@ -32,6 +34,8 @@
     return drawn.cards
   })
   let retrying = $state(false)
+  const trouble = $derived(troubleOf(machine, { now: panel.now, windows: panel.windows }))
+  const doubt = $derived(trouble ? null : doubtOf(machine, panel.machines))
 
   const hosts: (Item | 'line')[] = $derived([
     { text: say('menu.allHosts'), icon: 'hosts', act: () => void panel.back() },
@@ -43,7 +47,8 @@
   ])
   const options: (Item | Heading | 'line')[] = $derived([
     { text: say('menu.pause'), on: panel.paused, act: () => panel.pause() },
-    { text: say('menu.settings'), icon: 'settings', act: () => void (panel.settings = true) },
+    ...(canSsh(machine) ? [{ text: say('menu.ssh'), act: () => panel.connect(machine.id) }] : []),
+    { text: say('menu.settings'), icon: 'settings', act: () => panel.openSettings() },
     'line',
     { heading: say('menu.scale') },
     ...SCALES.map((scale): Item => ({ text: say(`menu.scale.${scale}`), on: panel.prefs.scale === scale, act: () => panel.choose({ scale }) }))
@@ -71,7 +76,20 @@
     <p class="hero">{storyOf(machine, status, panel.fleet)}</p>
     {#if !live}
       {#if lastWords(machine)}<p class="muted plain">{lastWords(machine)}</p>{/if}
-      {#if !machine.online}<button type="button" class="card retry" disabled={retrying} onclick={retry}>{say(retrying ? 'page.retrying' : 'page.retry')}</button>{/if}
+      {#if !machine.online && !trouble}<button type="button" class="card retry" disabled={retrying} onclick={retry}>{say(retrying ? 'page.retrying' : 'page.retry')}</button>{/if}
+    {/if}
+    {#if trouble}
+      <SaidCard said={trouble}>
+        <div class="acts">
+          <button type="button" class="act" disabled={retrying} onclick={retry}>{say(retrying ? 'page.retrying' : 'page.retry')}</button>
+          <button type="button" class="act" onclick={() => panel.connect(machine.id)}>{say('ssh.check')}</button>
+        </div>
+      </SaidCard>
+    {/if}
+    {#if doubt}
+      <SaidCard said={doubt}>
+        <button type="button" class="act" onclick={() => (doubt.act === 'join' ? panel.join(machine.id) : panel.connect(machine.id))}>{say(doubt.act === 'join' ? 'ssh.like.act' : 'ssh.check')}</button>
+      </SaidCard>
     {/if}
     {#if cards.length}
       <div class="cards">
@@ -80,11 +98,14 @@
         {/each}
       </div>
     {/if}
+    {#if offersSsh(machine)}
+      <button type="button" class="card link" onclick={() => panel.connect(machine.id)}><span>{say('ssh.offer')}</span><Icon name="right" size={12} /></button>
+    {/if}
     {#if parent}
       <button type="button" class="card link" onclick={() => panel.open({ page: parent.id })}><span>{say('page.parent', { host: label(parent) })}</span><Icon name="right" size={12} /></button>
     {/if}
     {#if machine.error}<section class="card"><h2>{say('page.error')}</h2><p class="mono">{machine.error}</p></section>{/if}
-    <p class="aside">{#each aboutHost(machine) as line, i (i)}{#if i}<br />{/if}{line}{/each}</p>
+    <p class="foot">{#each aboutHost(machine) as line, i (i)}{#if i}<br />{/if}{line}{/each}</p>
   </main>
 {/key}
 
@@ -101,7 +122,6 @@
   .link { display: flex; align-items: center; gap: 8px; }
   .link span { flex: 1; }
   button.card:hover { background: var(--press); }
-  .aside { padding: 2px 20px 4px; font-size: 11px; line-height: 16px; text-align: center; color: var(--muted); text-wrap: pretty; }
   @media (max-width: 350px) { .bar { padding: 0 7px 8px; } .cards { gap: 8px; } }
   @media (max-width: 270px) { .cards { grid-template-columns: minmax(0, 1fr); } }
 </style>

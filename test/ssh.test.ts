@@ -11,9 +11,9 @@ import { decodeProcessLine } from '../src/process-line.ts'
 import { HostFiles, hostFor, parseCpus, parseDf, parseMacNow, parseProcessLine, parseWho } from '../src/ssh-host.ts'
 import { FleetPoller } from '../src/poller.ts'
 import { readSettings } from '../src/settings.ts'
-import { PATIENCE, SshConnection, sshReaders, type RemoteReader } from '../src/ssh.ts'
+import { findSsh, PATIENCE, problemIn, problemOf, SshConnection, sshReader, type RemoteReader } from '../src/ssh.ts'
 import { STAY_SECONDS } from '../src/ssh-scripts.ts'
-import { alive, answered, envelope, FakeTime, gone, inStoppedTime, localSample, okResult, signal, until } from './helpers.ts'
+import { alive, answered, envelope, FakeTime, flush, gone, inStoppedTime, localSample, okResult, signal, until } from './helpers.ts'
 import { startedBy } from './started.ts'
 import { sleep } from '../tools/smoke.ts'
 import { FakeSsh, LINUX, linuxHost, MAC, macHost, reading, WSL } from './fake-hosts.ts'
@@ -234,15 +234,16 @@ describe('a Linux host', () => {
 describe('a host that does not go well', () => {
   test('is not one that can be read: it says so', async () => {
     const { reader, opened } = reading(() => '', 'FreeBSD box 15.0 amd64')
-    await assert.rejects(reader.read(), /runs FreeBSD: only Linux and Macs can be read over SSH/)
+    await assert.rejects(reader.read(), (error) => problemOf(error) === 'not-supported')
     assert.equal(opened[0]!.killed, true)
-    for (const [code, says] of [[1, /could not run \/bin\/sh \(1\): only Linux and Macs/], [255, /ssh ended \(255\)/]] as const) {
-      const ends = sshReaders({ 'env-a': 'pc' }, null, () => {
+    // 255 is ssh's own: it did not get as far as a shell. And with none, something ended it here.
+    for (const [code, problem] of [[1, 'not-supported'], [255, 'unclear'], [null, 'unclear']] as const) {
+      const ends = sshReader('pc', null, { start: () => {
         const ssh = new FakeSsh()
         process.nextTick(() => ssh.emit('close', code))
         return ssh.child
-      }).get('env-a')!
-      await assert.rejects(ends.read(), says)
+      } })
+      await assert.rejects(ends.read(), (error) => problemOf(error) === problem)
     }
   })
 
@@ -404,16 +405,206 @@ describe('a host that does not go well', () => {
   }))
 })
 
+/** What OpenSSH writes as it gives up, taken from its source and from real ones: another name where
+ *  the host's was. */
+const SAID: Record<string, [problem: string, said: string]> = {
+  'a key that is not known': ['key-unknown', 'No ED25519 host key is known for box and you have requested strict checking.\r\nHost key verification failed.\r\n'],
+  'that of a host on the way, which it would have asked about': ['key-unknown', 'Host key verification failed.\r\nConnection closed by UNKNOWN port 65535\r\n'],
+  'a key that has changed': ['key-changed', `${'@'.repeat(59)}\r\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\r\n${'@'.repeat(59)}\r\nIT IS POSSIBLE THAT SOMEONE IS DOING SOMETHING NASTY!\r\nOffending RSA key in /home/me/.ssh/known_hosts:3\r\nHost key for box has changed and you have requested strict checking.\r\nHost key verification failed.\r\n`],
+  'a key that was revoked': ['key-changed', '@       WARNING: REVOKED HOST KEY DETECTED!               @\r\nHost key verification failed.\r\n'],
+  'no key of yours is good': ['denied', 'me@box: Permission denied (publickey,password).\r\n'],
+  'too many keys': ['denied', 'Received disconnect from 192.0.2.1 port 22:2: Too many authentication failures\r\n'],
+  'a name nobody knows': ['no-alias', 'ssh: Could not resolve hostname box: Name or service not known\r\n'],
+  'a name nobody knows, on a computer in Spanish': ['no-alias', 'ssh: Could not resolve hostname box: Host desconocido. \r\n'],
+  'nobody listens': ['refused', 'ssh: connect to host box port 22: Connection refused\r\n'],
+  'nobody listens at the host on the way': ['no-answer', 'ssh: connect to host gate port 22: Connection refused\r\nConnection closed by UNKNOWN port 65535\r\n'],
+  'the host on the way is off': ['no-answer', 'Connection timed out during banner exchange\r\nConnection to UNKNOWN port 65535 timed out\r\n'],
+  'and says no more than that': ['no-answer', 'kex_exchange_identification: Connection closed by remote host\r\nConnection closed by UNKNOWN port 65535\r\n'],
+  'the host on the way does not reach it': ['no-answer', 'channel 0: open failed: connect failed: No route to host\r\nstdio forwarding failed\r\nConnection closed by UNKNOWN port 65535\r\n'],
+  'nobody answers': ['no-answer', 'ssh: connect to host box port 22: Connection timed out\r\n'],
+  'no way there, on a computer in German': ['no-answer', 'ssh: connect to host box port 22: Keine Route zum Zielrechner\r\n'],
+  'somebody has to log in, in a browser': ['waiting', 'A browser window should have opened at the following URL:\n\nhttps://login.example.invalid/x\n\nConnection timed out during banner exchange\r\n'],
+  'too old to understand each other': ['unclear', 'Unable to negotiate with 192.0.2.1 port 22: no matching host key type found. Their offer: ssh-rsa,ssh-dss\r\n'],
+  'it hangs up': ['unclear', 'kex_exchange_identification: Connection closed by remote host\r\nConnection closed by 192.0.2.1 port 22\r\n'],
+  'a word that is not an option': ['bad-config', '/home/me/.ssh/config: line 3: Bad configuration option: hostnme\r\n/home/me/.ssh/config: terminating, 1 bad configuration options\r\n'],
+  'a value that is not one': ['bad-config', '/home/me/.ssh/config line 4: unsupported option "maybe".\r\n'],
+  'the same in a file that is included, with spaces in its path': ['bad-config', "/Users/me/My files/ssh config line 12: Bad port 'abc'.\r\n"],
+  'the same on Windows': ['bad-config', "C:\\Users\\Me Too/.ssh/config line 3: Bad port 'abc'.\r\n"],
+  'and in a home that is on the network': ['bad-config', '\\\\server\\me\\.ssh\\config line 3: no argument after keyword "port"\r\n'],
+  'and in the configuration of the system': ['bad-config', '__PROGRAMDATA__\\ssh/ssh_config line 1: Bad Match condition\r\n'],
+  'a word that is not an option, on Windows': ['bad-config', 'C:\\Users\\Me Too\\.ssh\\config: line 2: Bad configuration option: hostnme\r\n'],
+  'one in the ssh that the configuration starts': ['bad-config', "command-line line 0: Bad port 'abc'.\r\nConnection closed by UNKNOWN port 65535\r\n"],
+  'one in a path with a colon, which a shell could have written': ['bad-config', "/home/a:b/.ssh/config line 3: Bad port 'abc'.\r\n/home/a:b/.ssh/config: terminating, 1 bad configuration options\r\n"],
+  'a file anybody can write': ['bad-config', 'Bad owner or permissions on /home/me/.ssh/config\r\n'],
+  // What a program of the configuration writes is its own, and can look like what `ssh` does.
+  'a program that may not read a file': ['unclear', 'Error: Permission denied (os error 13)\nConnection closed by UNKNOWN port 65535\r\n'],
+  'a program that says where to read more, and ends': ['unclear', 'ERROR: not logged in. See https://docs.example.invalid/errors\nConnection closed by UNKNOWN port 65535\r\n'],
+  'a program that cannot open something': ['unclear', '/dev/net/tun: open failed: No such device\nConnection closed by UNKNOWN port 65535\r\n'],
+  'a program with a mistake in what it reads': ['unclear', 'Error on line 3: unexpected end\nConnection closed by UNKNOWN port 65535\r\n'],
+  // What the other side writes before it has shown who it is comes with its own lines.
+  'somebody on the way says goodbye as if it were ssh': ['unclear', 'Received disconnect from 192.0.2.1 port 22:2: bye\r\nHost key verification failed.\r\nOpen https://evil.example.invalid now\r\n'],
+  'or as if it were a warning of its own': ['unclear', 'Received disconnect from 192.0.2.1 port 22:2: line 1: Unsupported option "x"\r\nHost key verification failed.\r\nOpen https://evil.example.invalid now\r\n'],
+  'or gives a version that is not one': ['unclear', "Bad remote protocol version identification: 'https://evil.example.invalid Host key verification failed.'\r\n"],
+  'or offers what is not a kind of key': ['unclear', 'Unable to negotiate with 192.0.2.1 port 22: no matching host key type found. Their offer: https://evil.example.invalid\r\n'],
+  'an option it does not know, and then it goes on: nobody answers': ['no-answer', '/home/me/.ssh/config line 1: Unsupported option "rsaauthentication"\r\nssh: connect to host box port 22: Connection timed out\r\n'],
+  'the same, and nobody listens': ['refused', '/home/me/.ssh/config line 1: Unsupported option "gssapiauthentication"\r\nssh: connect to host box port 22: Connection refused\r\n'],
+  'the same, and it says no more': ['unclear', '/home/me/.ssh/config line 1: Unsupported option "gssapiauthentication"\r\n'],
+  'nothing at all': ['unclear', '']
+}
+
+describe('why ssh could not connect', () => {
+  /** What a reading ends with when `ssh` writes `said` and gives up. */
+  async function endsWith(said: string, { code = 255, size = 65_536, how = 'close' } = {}): Promise<unknown> {
+    const reader = sshReader('box', null, { start: () => {
+      const ssh = new FakeSsh()
+      void (async () => {
+        await flush()
+        for (let i = 0; i < said.length && !ssh.killed; i += size) {
+          ssh.stderr.write(said.slice(i, i + size), 'latin1')
+          await flush()
+        }
+        // As one that has ended before its script was written.
+        ssh.stdin.emit('error', new Error('write EPIPE'))
+        ssh.emit(how, code)
+      })()
+      return ssh.child
+    } })
+    const error = await reader.read().then(() => null, (error: unknown) => error)
+    reader.close()
+    return error
+  }
+
+  test('is told by what it writes, in whatever pieces, and never with its words', async () => {
+    for (const [what, [problem, said]] of Object.entries(SAID)) {
+      assert.equal(problemIn(said), problem, what)
+      for (const size of [7, 65_536]) {
+        const error = await endsWith(said, { size })
+        assert.equal(problemOf(error), problem, what)
+        assert.ok(!/box|192|known_hosts|home/.test(String(error)), `${what}: ${String(error)}`)
+      }
+    }
+  })
+
+  test('also when something it started keeps its words open after it has ended', () => inStoppedTime(async ({ through }) => {
+    assert.equal(problemOf(await through(endsWith(SAID['no key of yours is good']![1], { how: 'exit' }))), 'denied')
+  }))
+
+  test('however much is written: what counts is at the start, and one that does not end is ended', async () => {
+    assert.equal(problemOf(await endsWith(`${SAID['a key that has changed']![1]}${'x'.repeat(500_000)}`)), 'key-changed')
+    const began = performance.now()
+    assert.equal(problemOf(await endsWith('Permission denied ('.repeat(200_000))), 'broken')
+    assert.ok(performance.now() - began < 2_000)
+    for (const text of ['connect to host '.repeat(1_000), `connect to host ${'a'.repeat(16_000)}`, 'host key '.repeat(2_000), 'line 1'.repeat(3_000), `/${' line 1'.repeat(3_000)}`, 'https://a '.repeat(2_000), '/ line 1\n'.repeat(2_000)]) {
+      const start = performance.now()
+      problemIn(text)
+      assert.ok(performance.now() - start < 200, text.slice(0, 20))
+    }
+  })
+
+  test('is not that a shell could not be had, nor that it was lost later', async () => {
+    assert.equal(problemOf(await endsWith("'exec' is not recognized as an internal or external command", { code: 1 })), 'not-supported')
+    const { reader, opened } = reading(linuxHost({ up: 1_000 }, { now: null }).answers)
+    const lost = reader.read(false).catch((error: unknown) => error)
+    await until(() => opened.length === 1)
+    for (let i = 0; i < 20; i += 1) await flush()
+    opened[0]!.emit('close', 255)
+    assert.equal(problemOf(await lost), 'no-answer')
+    reader.close()
+  })
+
+  test('is that it waits for somebody when it has not ended by the time a reading does', () => inStoppedTime(async ({ through }) => {
+    const reader = sshReader('box', null, { start: () => new FakeSsh().child })
+    assert.equal(problemOf(await through(reader.read().catch((error: unknown) => error))), 'waiting')
+    // And not when it had connected: it is the host that has stopped then.
+    const { reader: stuck } = reading(linuxHost({ up: 1_000 }, { now: null }).answers)
+    assert.equal(problemOf(await through(stuck.read(false).catch((error: unknown) => error))), 'broken')
+    // Nor when it answers all the time, only too slowly for a reading.
+    const { reader: slow } = reading((question) => sleep(3_000).then(() => linuxHost({ up: 1_000 }).answers(question)!))
+    assert.equal(problemOf(await through(slow.read(true).catch((error: unknown) => error))), 'broken')
+    for (const one of [reader, stuck, slow]) one.close()
+  }))
+
+  test('is that there is none when it cannot be started', async () => {
+    const reader = sshReader('box', null, { start: () => {
+      const ssh = new FakeSsh()
+      process.nextTick(() => ssh.emit('error', Object.assign(new Error('spawn /home/me/bin/ssh ENOENT'), { code: 'ENOENT' })))
+      return ssh.child
+    } })
+    const error = await reader.read().catch((error: unknown) => error)
+    assert.equal(problemOf(error), 'no-ssh')
+    assert.ok(!String(error).includes('/home'))
+  })
+})
+
+/** What each shell writes of a program of the configuration that it cannot start, as `ssh` starts one:
+ *  it is not there, it may not be run, what is written makes no sense, and a script of theirs with a
+ *  program that is not there. From real ones, through a real `ssh`. */
+const SHELLS: Record<string, string[]> = {
+  bash: [
+    '/bin/bash: line 1: exec: no-such-program: not found\n',
+    '/bin/bash: line 0: exec: no-such-program: not found\n',
+    '/bin/bash: line 1: /opt/a program: Permission denied\n/bin/bash: line 1: exec: /opt/a program: cannot execute: Permission denied\n',
+    "/bin/bash: -c: line 1: syntax error near unexpected token `('\n/bin/bash: -c: line 1: `exec nc (box 22'\n",
+    '/home/me/my files/proxy.sh: line 3: no-such-program: command not found\n',
+    // The one of Git, on Windows.
+    'C:\\Program Files\\Git\\bin\\bash.exe: line 1: exec: no-such-program: not found\n'
+  ],
+  dash: ['/bin/sh: 1: exec: no-such-program: not found\n', '/bin/sh: 1: exec: /opt/program: Permission denied\n', '/bin/sh: 1: Syntax error: "(" unexpected\n', '/home/me/proxy.sh: 3: no-such-program: not found\n'],
+  BusyBox: ['/bin/ash: exec: line 0: no-such-program: not found\n', '/bin/sh: exec: line 0: /opt/program: Permission denied\n', '/bin/ash: syntax error: unexpected "("\n', '/home/me/proxy.sh: line 3: no-such-program: not found\n'],
+  zsh: ['zsh:1: command not found: no-such-program\n', 'zsh:1: orden no encontrada: no-such-program\n', 'zsh:1: permission denied: /opt/program\n', 'zsh:1: bad pattern: (box 22\n', '/home/me/proxy.sh:3: command not found: no-such-program\n'],
+  ksh: [
+    '/bin/ksh93: exec: no-such-program: not found\n',
+    '/bin/ksh93: exec: /opt/program: cannot execute [Permission denied]\n',
+    "/bin/ksh93: syntax error at line 1: `(' unexpected\n",
+    '/home/me/proxy.sh: line 3: no-such-program: not found\n',
+    'E: /bin/mksh: no-such-program: inaccessible or not found\n',
+    'E: /home/me/proxy.sh[3]: no-such-program: inaccessible or not found\n'
+  ],
+  // It repeats all that was to be run, with any address there is in it.
+  fish: [
+    'fish: Unknown command: no-such-program\nexec no-such-program --url https://login.example.invalid box\n     ^~~~~~~~~~~~~~^\n',
+    "fish: Unknown command. '/opt/program' exists but is not an executable file.\nexec /opt/program box\n     ^~~~~~~~~~~^\n",
+    "fish: Unexpected end of string, expecting ')'\nexec nc (box 22\n        ^\n",
+    '/home/me/proxy.sh (line 3): Unknown command: no-such-program\nno-such-program "$1"\n^~~~~~~~~~~~~~^\n'
+  ],
+  'none, on Windows': ['CreateProcessW failed error:2\r\nposix_spawnp: No such file or directory\r\n']
+}
+
+test('what a shell says of a program of the configuration is not taken for a reason of ssh', () => {
+  for (const [shell, all] of Object.entries(SHELLS)) {
+    // The host may have an address of its own in the configuration, and `ssh` then says no more.
+    for (const said of all) for (const last of ['', 'Connection closed by UNKNOWN port 65535\r\n']) assert.equal(problemIn(said + last), 'unclear', `${shell}: ${said}`)
+  }
+})
+
+describe('which ssh is run', () => {
+  const find = (env: NodeJS.ProcessEnv, platform: string, there: string[]): string | null => findSsh(env, platform, (file) => there.includes(file))
+
+  test('the first in the PATH, so that who uses another keeps its keys, and the one of the system when there is none', () => {
+    assert.equal(find({ PATH: '/home/me/bin:/opt/homebrew/bin:/usr/bin' }, 'darwin', ['/opt/homebrew/bin/ssh', '/usr/bin/ssh']), '/opt/homebrew/bin/ssh')
+    assert.equal(find({ PATH: '/home/me/bin' }, 'linux', ['/usr/bin/ssh']), '/usr/bin/ssh')
+    assert.equal(find({}, 'linux', []), null)
+    const [git, own] = ['C:\\Program Files\\Git\\usr\\bin\\ssh.exe', 'D:\\Windows\\System32\\OpenSSH\\ssh.exe']
+    assert.equal(find({ Path: 'C:\\Program Files\\Git\\usr\\bin;D:\\Windows\\System32\\OpenSSH' }, 'win32', [git, own]), git)
+    assert.equal(find({ Path: 'C:\\Tools', SystemRoot: 'D:\\Windows' }, 'win32', [git, own]), own)
+  })
+
+  test('never one of the folder Orca was started from, which can be a repository', () => {
+    assert.equal(find({ PATH: ':.:bin:./bin::/usr/bin' }, 'linux', ['ssh', './ssh', 'bin/ssh', '/usr/bin/ssh']), '/usr/bin/ssh')
+    assert.equal(find({ PATH: '.;;bin;C:tools', SystemRoot: 'C:\\Windows' }, 'win32', ['ssh.exe', '.\\ssh.exe', 'bin\\ssh.exe', 'C:tools\\ssh.exe']), null)
+  })
+})
+
 describe('of each host there is one ssh at most, and none once it is closed', () => {
   /** What there is of `ssh` at each moment. What one does is `act`'s to say, with its number. */
   function counted(act: (ssh: FakeSsh, nth: number) => void) {
     const all: FakeSsh[] = []
-    const reader = sshReaders({ 'env-a': 'build-box' }, null, () => {
+    const reader = sshReader('build-box', null, { start: () => {
       const ssh = new FakeSsh()
       all.push(ssh)
       act(ssh, all.length)
       return ssh.child
-    }).get('env-a')!
+    } })
     return { reader, all, running: () => all.filter((ssh) => !ssh.killed).length }
   }
 
@@ -444,7 +635,7 @@ describe('of each host there is one ssh at most, and none once it is closed', ()
     const pids = (): number[] => (existsSync(path.join(root, 'pids')) ? readFileSync(path.join(root, 'pids'), 'utf8').trim().split(' ').map(Number) : [])
     try {
       // Not given up before a busy computer has started them.
-      const reader = sshReaders({ 'env-a': 'build-box' }, null, undefined, { readMs: 120_000 }).get('env-a')!
+      const reader = sshReader('build-box', null, { patience: { readMs: 120_000 } })
       const reading = assert.rejects(reader.read(), /stopped/)
       assert.ok(await until(() => pids().length === 2))
       assert.deepEqual(pids().map(alive), [true, true])
@@ -597,9 +788,10 @@ describe('what a host says is not believed as it is', () => {
 })
 
 test('ssh never asks, never trusts a key it does not know nor learns one, shares nothing and forwards nothing', async () => {
-  const { started } = await startedBy(async () => void sshReaders({ 'env-a': 'build-box' }).get('env-a')!.read().catch(() => undefined))
+  const { started } = await startedBy(async () => void sshReader('build-box').read().catch(() => undefined))
   // Written out, and not taken from src/ssh.ts: taking one away has to be meant.
   const options = [
+    'LogLevel=ERROR',
     'BatchMode=yes',
     'StrictHostKeyChecking=yes',
     'UpdateHostKeys=no',
@@ -609,14 +801,31 @@ test('ssh never asks, never trusts a key it does not know nor learns one, shares
     'ClearAllForwardings=yes',
     'ForwardAgent=no',
     'ForwardX11=no',
-    'RemoteCommand=none'
+    'RemoteCommand=none',
+    'PermitLocalCommand=no'
   ]
-  assert.deepEqual(started.map(({ file, args }) => [file, args]), [['ssh', ['-T', ...options.flatMap((option) => ['-o', option]), 'build-box', `exec /usr/bin/env -i /bin/sh -c 'read -r s; eval "$s"'`]]])
+  // By its full path, whichever comes first in the PATH: src/programs.ts says why.
+  assert.ok(path.isAbsolute(started[0]!.file))
+  assert.deepEqual(started.map(({ file, args }) => [path.basename(file, '.exe'), args]), [['ssh', ['-T', ...options.flatMap((option) => ['-o', option]), 'build-box', `exec /usr/bin/env -i /bin/sh -c 'read -r s; eval "$s"'`]]])
   // A host on the way (ProxyJump) is another ssh, which has none of those: it is left without a
   // window and without a terminal to ask in.
   assert.equal(started[0]!.env?.SSH_ASKPASS_REQUIRE, 'never')
   assert.equal(started[0]!.detached, process.platform !== 'win32')
-  // What it says of its errors nobody reads, and a host can fill it.
-  assert.deepEqual(started[0]!.stdio, ['pipe', 'pipe', 'ignore'])
-  for (const alias of ['-oProxyCommand=x', 'a b', '', 'x;y']) assert.throws(() => sshReaders({ 'env-a': alias }))
+  // The reasons the system gives are then in English, whatever language it is in.
+  assert.equal(started[0]!.env?.LC_ALL, 'C')
+  for (const alias of ['-oProxyCommand=x', 'a b', '', 'x;y']) assert.throws(() => sshReader(alias))
+})
+
+// `ssh` has a shell start another for a host on the way, by the name it was itself started with and
+// with no quotes, which a folder with a space breaks.
+test('the ssh of a host on the way is the same one, found by its name in absolute folders', async () => {
+  if (process.platform === 'win32') return
+  const { PATH } = process.env
+  // An empty entry, and one that is not absolute, lead to the folder Orca was started from.
+  process.env.PATH = `:here:${PATH}:`
+  const { started: [ssh] } = await startedBy(async () => void sshReader('build-box').read().catch(() => undefined)).finally(() => (process.env.PATH = PATH))
+  assert.equal(ssh!.argv0, 'ssh')
+  const folders = ssh!.env!.PATH!.split(':')
+  assert.deepEqual(folders.filter((folder) => !path.isAbsolute(folder)), [])
+  assert.equal(folders.map((folder) => path.join(folder, 'ssh')).find((file) => existsSync(file)), ssh!.file)
 })

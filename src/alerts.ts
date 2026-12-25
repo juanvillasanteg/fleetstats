@@ -155,7 +155,7 @@ export class MemoryAlerts {
     else if (held === 'critical' && track.lastCriticalAt !== null && now - track.lastCriticalAt >= CRITICAL_REMIND_MS) kind = 'reminder'
     else return null
     if (!this.deps.enabled()) return null
-    if (!this.allowed(track, kind, now, reading.name, reading.id)) return null
+    if (!this.allowed(track, kind, now, reading.id)) return null
     track.alerted = held
     if (held === 'critical') track.lastCriticalAt = now
     track.sent.push({ at: now, kind })
@@ -172,7 +172,7 @@ export class MemoryAlerts {
     // unless its memory was worse this time.
     const level: AlertLevel = rank(event.level) >= rank('critical') ? 'critical' : 'strained'
     if (track.lastLost && now - track.lastLost.at < LOST_REPEAT_MS && rank(level) <= rank(track.lastLost.level)) return null
-    if (!this.allowed(track, 'lost', now, event.name, event.id)) return null
+    if (!this.allowed(track, 'lost', now, event.id)) return null
     track.sent.push({ at: now, kind: 'lost' })
     track.lastLost = { at: now, level }
     const name = plainName(event.name, event.id)
@@ -222,7 +222,7 @@ export class MemoryAlerts {
   }
 
   /** Whether the cap leaves room for one more of this kind; logs, once an hour, when it does not. */
-  private allowed(track: Track, kind: AlertKind, now: number, name: string, id: string): boolean {
+  private allowed(track: Track, kind: AlertKind, now: number, id: string): boolean {
     track.sent = track.sent.filter((s) => now - s.at < ALERT_CAP.windowMs)
     const all = track.sent.length
     const lost = track.sent.filter((s) => s.kind === 'lost').length
@@ -238,7 +238,7 @@ export class MemoryAlerts {
             : others < ALERT_CAP.critical)
     if (!room && (track.heldBackAt === null || now - track.heldBackAt >= ALERT_CAP.windowMs)) {
       track.heldBackAt = now
-      this.deps.log?.(`memory alert for ${plainName(name, id)} held back: ${all} sent in the last hour`)
+      this.deps.log?.(`memory alert for ${id} held back: ${all} sent in the last hour`)
     }
     return room
   }

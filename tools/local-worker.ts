@@ -33,7 +33,8 @@ const run: CommandRunner = async ([command]) => {
 }
 
 const monitor = await startMonitor(orca, {
-  ...realDeps(new Map()),
+  ...realDeps(),
+  ssh: undefined,
   resolveCli: () => ({ path: null, source: null, tried: [], error: null }),
   createRunner: () => ({ run, stop() {} })
 })

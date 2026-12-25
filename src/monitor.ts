@@ -12,7 +12,8 @@ import type { CliInfo, LocalSample } from './model.ts'
 import { openOwnPanel, SHOW_COMMAND_ID } from './open-panel.ts'
 import { FleetPoller, LOCAL_ID } from './poller.ts'
 import { readSettings, type FleetSettings } from './settings.ts'
-import type { RemoteReader } from './ssh.ts'
+import { isSshAlias } from './bounds.ts'
+import { SshHosts, type SshDeps } from './ssh-hosts.ts'
 import { WorkerLanguage } from './language.ts'
 import { STATUS_BAR_ID, statusBarView, type StatusBarView } from './status-bar.ts'
 // src/protocol.ts types `fleet.*` requests and posts; tsconfig includes it, nothing imports it.
@@ -42,10 +43,11 @@ const PREPARE_WAIT_MS = 3_000
 /** After memory pressure was last critical, process reads wait this long (one slow `top` beat). */
 export const CRITICAL_HOLD_MS = 120_000
 
-export type WorkerOrca = Pick<OrcaWorkerApi, 'settings' | 'panels' | 'host' | 'log' | 'commands'>
+export type WorkerOrca = Pick<OrcaWorkerApi, 'settings' | 'storage' | 'panels' | 'host' | 'log' | 'commands'>
 
 export type MonitorDeps = {
-  ssh?: Map<string, RemoteReader>
+  /** How a host is read over SSH; absent where none can be. */
+  ssh?: SshDeps
   now: () => number
   setInterval: (fn: () => void, ms: number) => unknown
   clearInterval: (handle: unknown) => void
@@ -117,6 +119,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   }
 
   let settings = readSettings(await orca.settings.get().catch(() => ({})))
+  const ssh = deps.ssh ? new SshHosts(deps.ssh, orca, { onChange: (id) => poller?.sshChanged(id), onTried: (id, problem) => poller?.sshTried(id, problem), log: (message) => logOnce(message, message) }) : null
   // The status bar, alerts and health reasons are said in the panel's language: the setting, else
   // Orca's own language as a panel last reported it, else the operating system's.
   const language = new WorkerLanguage(deps.osLocales ?? (() => []))
@@ -129,7 +132,8 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     path: cli.path,
     source: cli.source,
     error: cli.error,
-    runError: poller?.environmentError() ?? null
+    runError: poller?.environmentError() ?? null,
+    ...(poller?.listed ? { listed: true } : {})
   })
   const runner = deps.createRunner(() => cli.path)
 
@@ -179,7 +183,9 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
    *  macOS's notification settings can still hide it). The line never starts like a beacon: the
    *  machine's name in it is on one line, after "fleetstats:". */
   const showAlert = async (notice: AlertNotice): Promise<void> => {
-    const what = oneLine(`${notice.kind} alert "${notice.title}"`).slice(0, 200)
+    // What a host that Orca does not have calls itself can be its SSH alias too, which is not for the log.
+    const about = !ssh?.keptAs(notice.id)?.only ? `"${notice.title}"` : `about ${notice.id}`
+    const what = oneLine(`${notice.kind} alert ${about}`).slice(0, 200)
     try {
       // Only `title` and `body`: Orca refuses a field it does not know.
       const result = (await orca.host.call('notifications.show', { title: notice.title, body: notice.body })) as { delivered?: unknown } | null
@@ -243,10 +249,12 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     poller?.onLocalProcesses()
   }
   let bridge: PanelBridge | null = null
+  await ssh?.load()
   const activePoller = new FleetPoller(
     {
       run: runner.run,
-      ssh: deps.ssh,
+      ssh: ssh?.readers,
+      kept: (id) => ssh?.keptAs(id),
       now: deps.now,
       localSample: () => deps.sampler.latest(),
       localName: deps.localName,
@@ -308,6 +316,21 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     if (typeof intervalMs === 'number' && (typeof id === 'string' || id === null)) activePoller.setView({ id, intervalMs })
     else activePoller.setView(null)
   }
+  /** The machine a panel asks about. */
+  const idAsked = (input: unknown): string => {
+    const id = input && typeof input === 'object' ? (input as { id?: unknown }).id : undefined
+    if (typeof id !== 'string' || !id) throw Object.assign(new Error('needs { id }'), { code: 'invalid_params' })
+    return id
+  }
+  /** What a panel asks about a host over SSH, taken as if anybody could have sent it: a host there is,
+   *  or null for a new one, and what `ssh` can be given. Not which of them was wrong, nor what it
+   *  was: Orca can write down why a request failed. */
+  const sshAsked = (input: unknown): { id: string | null; alias: string } => {
+    const { id, alias } = input && typeof input === 'object' ? (input as { id?: unknown; alias?: unknown }) : {}
+    const known = id === null || (typeof id === 'string' && activePoller.stateOf(id)?.kind === 'remote')
+    if (!ssh || !known || !isSshAlias(alias)) throw Object.assign(new Error('needs { id, alias } of a host that can be read over SSH'), { code: 'invalid_params' })
+    return { id, alias }
+  }
   const disposables: { dispose(): void }[] = []
   disposables.push(
     orca.panels.handle('fleet.snapshot', (input) => {
@@ -324,8 +347,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     // This computer's whole process list (read only while asked), or a paired Mac's newest top
     // list with its age. Counts as a heartbeat: a panel is open.
     orca.panels.handle('fleet.processes', async (input) => {
-      const id = input && typeof input === 'object' && typeof input.id === 'string' ? input.id : null
-      if (!id) throw Object.assign(new Error('fleet.processes needs { id }'), { code: 'invalid_params' })
+      const id = idAsked(input)
       activePoller.heartbeat()
       activePoller.wantProcesses(id)
       if (id !== LOCAL_ID) return remoteAnswer(id, activePoller.stateOf(id), activePoller.processLineOf(id), deps.now())
@@ -339,15 +361,34 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     // Asked for apart, when a panel shows the cores of one machine over time: for every machine and
     // in every snapshot it would be too much.
     orca.panels.handle('fleet.cores', (input) => {
-      const id = input && typeof input === 'object' && typeof input.id === 'string' ? input.id : null
-      if (!id) throw Object.assign(new Error('fleet.cores needs { id }'), { code: 'invalid_params' })
+      const id = idAsked(input)
       return { machineId: id, cores: activePoller.coresOf(id) }
     }),
     orca.panels.handle('fleet.retry', (input) => {
-      const id = input && typeof input === 'object' && typeof input.id === 'string' ? input.id : null
-      if (!id) throw Object.assign(new Error('fleet.retry needs { id }'), { code: 'invalid_params' })
+      const id = idAsked(input)
       activePoller.heartbeat()
       return { ok: activePoller.retry(id) }
+    }),
+    orca.panels.handle('fleet.ssh', () => ssh?.setup() ?? { chosen: [], aliases: [] }),
+    // The one request that connects to something new: the panel sends it when its button is pressed.
+    orca.panels.handle('fleet.testSsh', async (input) => {
+      const { id, alias } = sshAsked(input)
+      activePoller.heartbeat()
+      return ssh!.test(id, alias, id === null || activePoller.stateOf(id)?.ssh?.only ? null : () => activePoller.sizeOf(id))
+    }),
+    orca.panels.handle('fleet.saveSsh', async (input) => {
+      const { id, alias } = sshAsked(input)
+      const saved = await ssh!.save(id, alias, input.anyway === true)
+      if (saved === 'kept') return { ok: true }
+      return saved === 'failed' ? { ok: false } : { ok: false, why: saved }
+    }),
+    orca.panels.handle('fleet.joinSsh', async (input) => {
+      const id = idAsked(input)
+      const like = activePoller.stateOf(id)?.ssh?.like
+      return like !== undefined && (await ssh?.join(id, like)) ? { ok: true, id: like } : { ok: false }
+    }),
+    orca.panels.handle('fleet.removeSsh', async (input) => {
+      return { ok: (await ssh?.remove(idAsked(input))) ?? false }
     })
   )
 
@@ -472,6 +513,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       deps.dispose?.()
       if (statusTimer !== null) deps.clearTimeout(statusTimer)
       activeBridge.dispose()
+      ssh?.stop()
       activePoller.stop()
       runner.stop()
       for (const d of disposables) d.dispose()

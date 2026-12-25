@@ -1,6 +1,6 @@
 // The panel <-> worker contract, declared once so the worker type-checks against it.
 // The panel (dashboard/src/data/binding.ts) follows the same names by hand.
-import type { FleetSnapshot, FleetUpdate, PackedCores, ProcessList } from './model.ts'
+import type { FleetSnapshot, FleetUpdate, PackedCores, ProcessList, SshSetup, SshTest } from './model.ts'
 
 export {}
 
@@ -19,6 +19,19 @@ declare module 'orca' {
     /** What each core of one machine has done in the last half hour, asked for once, when it comes
      *  on screen: what is new since is in the states of each post. Null `cores` where none is kept. */
     'fleet.cores': { input: { id: string }; output: { machineId: string; cores: PackedCores | null } }
+    /** What the person has chosen to read over SSH, and what there is to choose from. */
+    'fleet.ssh': { input: undefined; output: SshSetup }
+    /** Connects once to an alias the person has just chosen, for a paired host or (a null `id`) for
+     *  one Orca does not have, and says what is there. */
+    'fleet.testSsh': { input: { id: string | null; alias: string }; output: SshTest }
+    /** Keeps an alias that was tried and answered, and reads the host with it from now on.
+     *  `anyway`: the person knows that it is not, or may not be, the same computer. */
+    'fleet.saveSsh': { input: { id: string | null; alias: string; anyway?: boolean }; output: { ok: boolean; why?: 'untested' | 'full' } }
+    /** The person says that a host added over SSH is the paired one it looks the same as (`like`): it
+     *  is there once from now on, as `id`. */
+    'fleet.joinSsh': { input: { id: string }; output: { ok: boolean; id?: string } }
+    /** Forgets how a host is read over SSH, and ends its connection. */
+    'fleet.removeSsh': { input: { id: string }; output: { ok: boolean } }
   }
   // oxlint-disable-next-line typescript/consistent-type-definitions -- declaration merging needs an interface
   interface PluginPanelEvents {

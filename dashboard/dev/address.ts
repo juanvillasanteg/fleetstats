@@ -2,7 +2,7 @@
 // a link opens the same for anyone, and nothing is kept in the browser.
 //
 //   scene   real (this computer), or the invented hosts of samples.ts: one, three, macs, linux,
-//           sparse, ten, odd, restarted, full, none; three when absent
+//           sparse, ten, odd, ssh, restarted, full, none; three when absent
 //   theme   dark (when absent) or light
 //   width   300, 406 (when absent) or 540
 //   height  300 or 700; all there is when absent
@@ -11,10 +11,14 @@
 //           said with `host` instead
 //   style, colors, rate, minutes, scale, sort, order
 //           what a person chooses in the panel, when it is not what it starts with (prefs.ts)
+//   over    settings, or ssh: how the host of `page` is connected to, or how to add one with no page
+//   try     what comes of trying to connect to it: one of TRIES (fake-orca.ts); with `over=ssh`, a
+//           name is picked and tried as it opens
+//   aliases none: the SSH configuration has no names
 //   live=0  no new readings
 //   broken  error or silent: the worker fails, or never answers; never the one of this computer
 import { DEFAULTS, loadPrefs, type Prefs } from '../src/data/prefs.ts'
-import type { FakeOptions } from './fake-orca.ts'
+import { TRIES, type FakeOptions, type Try } from './fake-orca.ts'
 import { SCENES, type Scene } from './samples.ts'
 import type { Theme } from './themes.ts'
 
@@ -32,6 +36,10 @@ export type Address = {
   height: number | null
   live: boolean
   broken: FakeOptions['broken']
+  over: 'settings' | 'ssh' | null
+  /** Null until it is tried by hand, which then goes well. */
+  try: Try | null
+  aliases: 'none' | null
   prefs: Prefs
 }
 
@@ -41,6 +49,8 @@ export function readAddress(search: string): Address {
   const [width, height] = [Number(query.get('width')), Number(query.get('height'))]
   const broken = query.get('broken')
   const page = query.get('page')
+  const over = query.get('over')
+  const tried = query.get('try')
   const saved = {
     ...Object.fromEntries(query),
     rate: Number(query.get('rate')),
@@ -56,13 +66,16 @@ export function readAddress(search: string): Address {
     height: HEIGHTS.some((one) => one === height) ? height : null,
     live: query.get('live') !== '0',
     broken: scene !== 'real' && (broken === 'error' || broken === 'silent') ? broken : undefined,
+    over: over === 'settings' || (over === 'ssh' && scene !== 'real') ? over : null,
+    try: TRIES.find((one) => one === tried) ?? null,
+    aliases: query.get('aliases') === 'none' ? 'none' : null,
     // The panel's own rules say what of it is understood.
     prefs: loadPrefs({ getItem: () => JSON.stringify(saved), setItem() {} })
   }
 }
 
 /** The address that says this. What is as it starts is left out, but for the scene. */
-export function writeAddress({ scene, theme, width, height, live, broken, prefs }: Address): string {
+export function writeAddress({ scene, theme, width, height, live, broken, over, try: tried, aliases, prefs }: Address): string {
   const query = new URLSearchParams({ scene })
   if (theme !== 'dark') query.set('theme', theme)
   if (width !== WIDTH) query.set('width', String(width))
@@ -76,5 +89,8 @@ export function writeAddress({ scene, theme, width, height, live, broken, prefs 
   for (const id of prefs.order) query.append('order', id)
   if (!live) query.set('live', '0')
   if (broken) query.set('broken', broken)
+  if (over) query.set('over', over)
+  if (tried) query.set('try', tried)
+  if (aliases) query.set('aliases', aliases)
   return `?${query}`
 }

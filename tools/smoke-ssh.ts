@@ -2,13 +2,15 @@
 // started here only for this, on a port of this computer that no other can reach, with keys and a
 // configuration of its own in a folder that goes at the end. Yours are not touched. It says what
 // comes, compares it with what this computer reads of itself without SSH, and exits 1 when
-// something is missing or wrong.
+// something is missing or wrong. Then it makes the same connection fail in each way it can, for what
+// that `ssh` writes to be told apart (problemIn, src/ssh.ts).
 //
 //   node tools/smoke-ssh.ts
 //
 // For Linux and Macs, which is what can be read. It needs `sshd`, which both have or can install.
 import { execFileSync, spawn } from 'node:child_process'
-import { chmodSync, copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { once } from 'node:events'
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
@@ -18,7 +20,7 @@ import { LinuxSystemReader } from '../src/linux-system.ts'
 import { MacSystemReader } from '../src/mac-system.ts'
 import type { MacSystem } from '../src/model.ts'
 import { decodeProcessLine } from '../src/process-line.ts'
-import { sshReaders } from '../src/ssh.ts'
+import { problemOf, sshReader } from '../src/ssh.ts'
 import { check, run, sleep } from './smoke.ts'
 
 const mac = process.platform === 'darwin'
@@ -26,19 +28,47 @@ const near = (a: number | null | undefined, b: number, share: number, least = 0)
 
 const folder = mkdtempSync(path.join(os.tmpdir(), 'fleetstats-ssh-'))
 const at = (name: string): string => path.join(folder, name)
-const port = await new Promise<number>((resolve) => {
-  const server = createServer().listen(0, '127.0.0.1', () => {
-    const { port } = server.address() as { port: number }
-    server.close(() => resolve(port))
+/** A port of this computer where nothing listens. */
+const freePort = (): Promise<number> =>
+  new Promise((resolve) => {
+    const server = createServer().listen(0, '127.0.0.1', () => {
+      const { port } = server.address() as { port: number }
+      server.close(() => resolve(port))
+    })
   })
-})
-for (const key of ['host', 'key']) execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', at(key)])
+const port = await freePort()
+for (const key of ['host', 'key', 'other']) execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', at(key)])
 writeFileSync(at('sshd_config'), [`Port ${port}`, 'ListenAddress 127.0.0.1', `HostKey ${at('host')}`, `AuthorizedKeysFile ${at('key.pub')}`, 'PidFile none', 'StrictModes no', 'UsePAM no', 'PasswordAuthentication no', 'KbdInteractiveAuthentication no'].join('\n'))
 writeFileSync(at('known'), `[127.0.0.1]:${port} ${readFileSync(at('host.pub'), 'utf8')}`)
-writeFileSync(at('config'), [`Host this-computer`, 'HostName 127.0.0.1', `Port ${port}`, `User ${os.userInfo().username}`, `IdentityFile ${at('key')}`, 'IdentitiesOnly yes', `UserKnownHostsFile ${at('known')}`].join('\n'))
+writeFileSync(at('none'), '')
+writeFileSync(at('changed'), `[127.0.0.1]:${port} ${readFileSync(at('other.pub'), 'utf8')}`)
+/** A way to connect to this computer, where the first that says something is the one that counts. */
+const block = (alias: string, ...first: string[]): string => [`Host ${alias}`, ...first, 'HostName 127.0.0.1', `Port ${port}`, `User ${os.userInfo().username}`, `IdentityFile ${at('key')}`, 'IdentitiesOnly yes', `UserKnownHostsFile ${at('known')}`].join('\n')
+/** Each way that does not work, and what it has to be told as. */
+const WRONG = {
+  'key-unknown': [`UserKnownHostsFile ${at('none')}`],
+  'key-changed': [`UserKnownHostsFile ${at('changed')}`],
+  denied: [`IdentityFile ${at('other')}`, 'IdentityAgent none'],
+  'no-alias': ['HostName no-such-host.invalid'],
+  // A program of the configuration that is not there; and one that asks for a log in, and waits.
+  unclear: ['ProxyCommand no-such-program %h'],
+  waiting: [`ProxyCommand sh -c "echo Open https://login.example.invalid >&2; exec sleep 30"`],
+  'no-answer': ['ProxyCommand sleep 30']
+}
+/** Somebody on the way, who has no key to show and says goodbye with lines that look like those of `ssh`. */
+const liar = createServer((socket) => {
+  const text = 'bye\r\nHost key verification failed.\r\nOpen https://log-in.example.invalid\r\n'
+  const goodbye = Buffer.from(`\u0001\0\0\0\u0002\0\0\0${String.fromCharCode(text.length)}${text}\0\0\0\0`, 'latin1')
+  const padding = 12 - ((goodbye.length + 1) % 8)
+  const size = Buffer.from([0, 0, 0, 1 + goodbye.length + padding, padding])
+  socket.on('error', () => undefined).end(Buffer.concat([Buffer.from('SSH-2.0-liar\r\n'), size, goodbye, Buffer.alloc(padding)]))
+}).listen(0, '127.0.0.1')
+await once(liar, 'listening')
+writeFileSync(at('config'), [block('this-computer'), block('liar', `Port ${(liar.address() as { port: number }).port}`), ...Object.entries(WRONG).map(([alias, first]) => (alias === 'denied' ? block(alias, ...first).replace(`IdentityFile ${at('key')}\n`, '') : block(alias, ...first)))].join('\n\n'))
+writeFileSync(at('mistaken'), `${block('bad-config')}\n  Hostnme here\n`)
 // The `ssh` the plugin finds first: the real one, with that configuration.
 const real = execFileSync('/bin/sh', ['-c', 'command -v ssh'], { encoding: 'utf8' }).trim()
-writeFileSync(at('ssh'), `#!/bin/sh\nexec '${real}' -F '${at('config')}' "$@"\n`)
+writeFileSync(at('ssh'), `#!/bin/sh\nexec '${real}' -F "\${FLEETSTATS_SMOKE_CONFIG:-${at('config')}}" "$@"\n`)
 chmodSync(at('ssh'), 0o755)
 process.env.PATH = `${folder}:${process.env.PATH}`
 const sshd = spawn('/usr/sbin/sshd', ['-D', '-e', '-f', at('sshd_config')], { stdio: ['ignore', 'ignore', 'pipe'] })
@@ -71,12 +101,32 @@ function onHost(): number {
   return inside.size - 1
 }
 
-const reader = sshReaders({ 'this-host': 'this-computer' }, '0.0.0').get('this-host')!
+const reader = sshReader('this-computer', '0.0.0')
+/** What this process has used of a processor by now, by Node's own count, and when that is; in ms. */
+const used = (): { cpu: number; at: number } => {
+  const { user, system } = process.cpuUsage()
+  return { cpu: (user + system) / 1_000, at: performance.now() }
+}
+/** The same as each list of processes was asked for and once it had come: it was taken between the two. */
+const listed: { asked: ReturnType<typeof used>; come: ReturnType<typeof used> }[] = []
 const read = async (processes: boolean, watched: boolean) => {
-  const started = performance.now()
+  const asked = used()
   const lines = (await reader.read(processes, watched)).map(({ line }) => line)
+  const come = used()
   const list = lines.length > 1 ? decodeProcessLine(lines[0], null, true) : null
-  return { ms: Math.round(performance.now() - started), beacon: decodeBeacon(lines.at(-1))!, list }
+  if (list) listed.push({ asked, come })
+  return { ms: Math.round(come.at - asked.at), beacon: decodeBeacon(lines.at(-1))!, list }
+}
+/** The least and the most of a processor, in percent, that this process can have used between the last
+ *  two lists, however little of it a busy computer gives: the only doubt is at which moment each was
+ *  taken, and a hundredth of a second in each, which is how the time of a process is said. */
+function ownShare(): { least: number; most: number } {
+  const [before, last] = listed.slice(-2) as [(typeof listed)[number], (typeof listed)[number]]
+  const step = 20
+  return {
+    least: ((last.asked.cpu - before.come.cpu - step) / (last.come.at - before.asked.at + step)) * 100,
+    most: ((last.come.cpu - before.asked.cpu + step) / (last.asked.at - before.come.at - step)) * 100
+  }
 }
 /** The same readers, on this computer's own files and programs. */
 const direct = mac ? new MacSystemReader() : new LinuxSystemReader()
@@ -90,6 +140,7 @@ async function main(): Promise<void> {
   const took: number[] = []
   // Disk traffic is read every 20 s, so this has to last a little longer.
   for (let i = 0; i < 9; i += 1) {
+    // Something to see of this process: as much of half a second as the computer gives it.
     const until = performance.now() + 500
     while (performance.now() < until);
     await sleep(2_000)
@@ -133,8 +184,8 @@ async function main(): Promise<void> {
   console.log(`     ${rows.length} processes; this one: ${JSON.stringify({ ...self, user: self?.user === os.userInfo().username ? '<me>' : self?.user })}`)
   check(rows.length > 5 && last.list?.full === true, 'processes: all of them')
   check(self !== undefined && self.user === os.userInfo().username && /node/i.test(self.name), 'processes: this one, with its owner and its name')
-  // About 0.5 s of work in each 2.5 s.
-  check((self?.cpu ?? 0) > 5 && (self?.cpu ?? 0) < 60, `processes: its processor time (${self?.cpu}%)`)
+  const { least, most } = ownShare()
+  check(typeof self?.cpu === 'number' && self.cpu >= least && self.cpu <= most, `processes: its processor time (${self?.cpu}%; by Node, from ${least.toFixed(1)}% to ${most.toFixed(1)}%)`)
   check(near(self?.start, Date.now() / 1000 - process.uptime(), 0, 5), 'processes: when it started')
   check(rows.filter(({ mem }) => mem !== null && mem > 0).length > rows.length / 2, 'processes: their memory')
   check(rows.every(({ name }) => name !== '' && !name.startsWith('/')), 'processes: no name is a path')
@@ -147,6 +198,27 @@ async function main(): Promise<void> {
   await sleep(1_500)
   const left = onHost()
   check(left === 0, `nothing is left on the host (${left})`)
+
+  // Its port is chosen only now: one that was free at the start may be of another program by this time.
+  appendFileSync(at('config'), `\n\n${block('refused', `Port ${await freePort()}`)}`)
+  await Promise.all([...Object.keys(WRONG).map((alias) => fails(alias)), fails('refused'), fails('liar', 'unclear')])
+  // `ssh` has a shell start that program, and each says in its own way that it is not there: the one of
+  // whoever runs this has said it already.
+  for (const shell of ['/bin/sh', '/bin/bash'].filter((file) => existsSync(file))) {
+    process.env.SHELL = shell
+    await fails('unclear', 'unclear', ` with ${shell}`)
+  }
+  process.env.FLEETSTATS_SMOKE_CONFIG = at('mistaken')
+  await fails('bad-config')
+  check(onHost() === 0, 'and nothing of those either')
+}
+
+/** That connecting as `alias` ends with the problem it is called after, or another. */
+async function fails(alias: string, why = alias, how = ''): Promise<void> {
+  const one = sshReader(alias)
+  const problem = await one.read().then(() => 'none', problemOf)
+  one.close()
+  check(problem === why, `a connection that fails: ${alias}${how}${problem === why ? '' : `, and it says ${problem}`}`)
 }
 
 await run(
@@ -158,6 +230,7 @@ await run(
     reader.close()
     odd.kill()
     sshd.kill()
+    liar.close()
     rmSync(folder, { recursive: true, force: true })
   }
 )

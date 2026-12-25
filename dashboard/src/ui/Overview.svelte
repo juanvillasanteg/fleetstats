@@ -41,7 +41,7 @@
   const items: Item[] = $derived([
     { text: say('menu.pause'), on: panel.paused, act: () => panel.pause() },
     ...(panel.reordered ? [{ text: say('menu.order'), act: () => glide(list!, () => flushSync(() => panel.resetOrder())) }] : []),
-    { text: say('menu.settings'), icon: 'settings' as const, act: () => void (panel.settings = true) }
+    { text: say('menu.settings'), icon: 'settings' as const, act: () => panel.openSettings() }
   ])
 </script>
 
@@ -62,6 +62,9 @@
   {#each cards as card (card.id)}
     <HostCard {card} {look} {period} {now} movable={cards.length > 1} onopen={(part) => open(card, part)} />
   {/each}
+  {#if panel.alone}
+    <p class="foot">{say('fleet.alone')} <button type="button" onclick={() => panel.connect(null)}>{say('fleet.alone.ssh')}</button></p>
+  {/if}
 </main>
 <p class="spoken" role="status">{spoken}</p>
 
@@ -70,6 +73,8 @@
   .notice { padding: 2px 6px; font-size: 11px; line-height: 15px; color: var(--muted); overflow-wrap: anywhere; }
   .notice b { font-weight: 400; }
   .notice.alone { margin: auto; padding: 24px; display: grid; gap: 4px; text-align: center; font-size: 13px; line-height: 18px; }
+  .foot button { text-decoration: underline; text-underline-offset: 2px; }
+  .foot button:hover { color: var(--fg); }
   .notice.alone b { font-weight: 600; color: var(--fg); }
 
   main:global(.dragging), main:global(.dragging) :global(*) { cursor: grabbing !important; }

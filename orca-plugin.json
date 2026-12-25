@@ -193,5 +193,5 @@
       }
     ]
   },
-  "capabilities": [{ "kind": "settings:own" }, { "kind": "notifications:show" }]
+  "capabilities": [{ "kind": "settings:own" }, { "kind": "storage:own" }, { "kind": "notifications:show" }]
 }

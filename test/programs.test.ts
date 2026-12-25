@@ -21,7 +21,8 @@ import { ProcessSampler, PS_ARGS, PS_PATH } from '../src/processes.ts'
 import { OVER_SSH, PROGRAMS, type Program } from '../src/programs.ts'
 import { readSettings } from '../src/settings.ts'
 import { FIRST_COMMAND, greeting, linuxScript, MAC_HELPER_SCRIPT, MAC_SCRIPT } from '../src/ssh-scripts.ts'
-import { loadSshReaders, sshReaders, type RemoteReader } from '../src/ssh.ts'
+import { sshReader, type RemoteReader } from '../src/ssh.ts'
+import { readBefore } from '../src/ssh-hosts.ts'
 import { allows, isListed, killTree, spawn } from '../src/start.ts'
 import { PowerShellHost } from '../src/win-host.ts'
 import { WindowsOwners } from '../src/win-owners.ts'
@@ -99,7 +100,7 @@ async function orca(): Promise<void> {
 }
 
 async function ssh(): Promise<void> {
-  await sshReaders({ 'env-a': 'build-box' }).get('env-a')!.read().catch(() => null)
+  await sshReader('build-box').read().catch(() => null)
 }
 
 /** What runs every program there is on each system. */
@@ -182,7 +183,7 @@ async function aliasesTried(paired: Record<string, string>, ssh: Map<string, Rem
     }
     poller.stop()
   })
-  return sorted(started.filter(({ file }) => file === 'ssh').map(({ args }) => args.at(-2)!))
+  return sorted(started.filter(({ file }) => nameOf(file) === 'ssh').map(({ args }) => args.at(-2)!))
 }
 
 describe('ssh is started only for a host the person has chosen', () => {
@@ -190,27 +191,28 @@ describe('ssh is started only for a host the person has chosen', () => {
   const paired = { 'env-a': 'Build Box', 'env-b': 'build-box', 'env-c': 'chosen-box', 'env-d': 'laptop.example' }
 
   test('not for one that is only paired, whatever it is called', async () => {
-    assert.deepEqual(await aliasesTried(paired, sshReaders({ 'env-a': 'chosen-box' })), ['chosen-box'])
+    assert.deepEqual(await aliasesTried(paired, new Map([['env-a', sshReader('chosen-box')]])), ['chosen-box'])
     // Chosen once, and not paired any more.
-    assert.deepEqual(await aliasesTried({ 'env-b': 'build-box' }, sshReaders({ 'env-a': 'chosen-box' })), [])
+    assert.deepEqual(await aliasesTried({ 'env-b': 'build-box' }, new Map([['env-a', sshReader('chosen-box')]])), [])
   })
 
   test('for none when nobody has chosen, which is how it is installed', async () => {
-    const none = loadSshReaders(null, path.join(root, 'test', 'no-such-ssh-hosts.json'))
-    assert.equal(none.size, 0)
-    assert.deepEqual(await aliasesTried(paired, none), [])
+    assert.equal(readBefore(path.join(root, 'test', 'no-such-ssh-hosts.json')), null)
+    assert.deepEqual(await aliasesTried(paired, new Map()), [])
     assert.ok(read('.gitignore').split('\n').includes('ssh-hosts.json'), 'what is published has no hosts of anybody')
   })
 
   test('and choosing one does not connect to it: only reading it does', async () => {
-    const { started } = await startedBy(async () => void sshReaders({ 'env-a': 'chosen-box' }))
+    const { started } = await startedBy(async () => void new Map([['env-a', sshReader('chosen-box')]]))
     assert.deepEqual(started, [])
   })
 
-  test('its file is the one place they come from', () => {
+  test('what was chosen in the panel is the one place they come from', () => {
     const asks = (word: RegExp) => files().filter((file) => word.test(read(file)))
-    assert.deepEqual(asks(/(?<!function )\bsshReaders\(/), ['src/ssh.ts'])
-    assert.deepEqual(asks(/(?<!function )\bloadSshReaders\(/), ['src/worker.ts'])
+    assert.deepEqual(asks(/(?<!function )\bsshReader\(/), ['src/worker.ts'])
+    // Which is what src/ssh-hosts.ts is given: once to test an alias, and once to read a host.
+    assert.deepEqual(asks(/\bdeps\.reader\(/), ['src/ssh-hosts.ts'])
+    assert.equal(all(read('src/ssh-hosts.ts'), /(deps\.reader\()/g).length, 2)
     // What it reads that comes with it, or is put beside it by hand. The rest is the system's.
     assert.deepEqual(sorted(files().flatMap((file) => all(read(file), /new URL\('([^']+)', import\.meta\.url\)/g))), ['../orca-plugin.json', '../ssh-hosts.json'])
   })

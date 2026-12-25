@@ -7,6 +7,7 @@ import { degrees, diskSize, memoryOf as usedOf, speed, watts } from '../text/fig
 import { figure, say, type Key } from '../text/index.ts'
 import { label, modelName, parentOf, seriesOf, tagOf, type Fleet } from './fleet.ts'
 import type { Read } from './graph.ts'
+import { troubleStory } from './ssh.ts'
 import { isRead, limitOf, memoryOf, statusOf, type Level } from './status.ts'
 import { lastWords, storyOf } from './story.ts'
 import { joined, some } from './view.ts'
@@ -157,7 +158,7 @@ export function cardOf(machine: MachineView, fleet: Fleet): Card {
     level: status.level,
     word: say(`state.${status.level}`),
     alarm: status.alarm,
-    story: storyOf(machine, status, fleet),
+    story: troubleStory(machine) ?? storyOf(machine, status, fleet),
     last: live || machine.online ? null : lastWords(machine),
     graphs,
     facts: live ? factsOf(machine, guest, graphs) : [],

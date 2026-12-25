@@ -35,7 +35,7 @@ Install it on each paired host too, to see everything about it:
 orca plugin install juanvillasanteg/fleetstats --environment "<host name>"
 ```
 
-A paired host without the plugin still appears, with its memory and an estimate of its CPU, which is all Orca itself tells. A host that runs [Fleet Monitor](https://github.com/mswdev/orca-fleet-monitor), which FleetStats comes from, is read as if it ran FleetStats.
+A paired host without the plugin still appears, with its memory and an estimate of its CPU, or only its memory if it has Windows, which is all Orca itself tells. One with Linux or macOS can be [read over SSH](#hosts-over-ssh) instead, with nothing to install on it. A host that runs [Fleet Monitor](https://github.com/mswdev/orca-fleet-monitor), which FleetStats comes from, is read as if it ran FleetStats.
 
 The panel is in English. The status bar and the alerts follow Orca's language, in the eleven it comes in. Corrections to the translations are welcome.
 
@@ -69,24 +69,32 @@ This panel has been used on real computers with **Windows and WSL 2 only**, thre
 
 The code that reads a computer also runs on GitHub's virtual machines, and has worked on all of them: Linux, Windows and Macs with Intel processors with every change, and Macs with Apple ones before a version is published, unless its notes say otherwise. Those machines have no battery, and hardly any has a GPU or a sensor to read.
 
-Over SSH, a real host has been read only with WSL 2, from Windows and from Linux. GitHub's Linux and Mac machines read themselves over SSH, with the same figures as without it, and so does a container with BusyBox. No Mac has been read over a network yet, nor one with a battery.
+Over SSH, a real host has been read only with WSL 2, from Windows and from Linux. GitHub's Linux and Mac machines read themselves over SSH, with the same figures as without it, and so does a container with BusyBox. There they are also made to fail to connect in most of the ways the panel tells apart. A log in in a browser and a security key have only been tried with invented ones. No Mac has been read over a network yet, nor one with a battery.
 
 Most of the code that reads each system comes from Fleet Monitor, whose author measured it on Macs with an M1 Max and an M2 Max and on a Windows 11 desktop. If something looks wrong on your computer, please [open an issue](https://github.com/juanvillasanteg/fleetstats/issues).
 
 ## Hosts over SSH
 
-A paired host with Linux or macOS can be read over SSH instead of through the plugin's log, which gives its full list of processes. **Nothing has to be installed on it.** For now this is set up by hand, and it needs FleetStats loaded from a folder of yours (see [Develop](#develop)), because its configuration goes in that folder.
+A host with Linux or macOS can be read over SSH, which gives everything there is of it, its full list of processes too. **Nothing has to be installed on it**, and it does not have to be paired with Orca.
 
-1. You need an SSH alias for the host that connects without asking for anything: a key, and the host already in `known_hosts`. The same goes for any host on the way to it (`ProxyJump`). A Mac has to have **Remote Login** on, in System Settings > General > Sharing.
-2. Create `ssh-hosts.json` beside `orca-plugin.json`, with the id Orca gives the host (`orca environment list --json`) and its SSH alias. Git ignores this file.
+1. Open **Settings** in the panel and, under **Hosts**, press the host, or **Add a host over SSH** for one that Orca does not have.
+2. Choose the name you connect with: what you write after `ssh` in a terminal. The names in your `~/.ssh/config` are there to pick from. One that is like the host's name is suggested first, for that alone: nothing has been connected to. Any other name or address can be written.
+3. **Test the connection**. FleetStats connects once with that name, to see that it works and that it is the right computer, and keeps nothing yet. Your own `ssh` does it, with the keys and the configuration it already has: FleetStats never sees a key, nor keeps one. It has to connect without asking for anything: with a key, and with the host already in `known_hosts`. The same goes for any host on the way to it (`ProxyJump`). A Mac has to have **Remote Login** on, in System Settings > General > Sharing.
+4. When it works, FleetStats says how many cores and how much memory the host has, and whether that matches what Orca says of the paired one. Two computers can match, so it also says the hostname, unless it is the name you see already: check that it is the computer you expect, and save it. If its hostname is another one later, its page says so and it is still read.
 
-   ```json
-   { "<environment id>": "my-host" }
-   ```
+Press the host again in **Settings** to see how its connection is, to change its SSH name or to stop reading it. When something is wrong, the same name can be tested again there.
 
-3. Reload the plugin.
+A host that you add without Orca and pair afterwards is there twice, until you say on its page that they are the same one. One that you pair again is another for Orca: remove the old one under **Settings > Hosts**.
 
-**It connects only to the hosts in that file.** Pairing one with Orca is not enough, and its name there is never taken for an alias.
+**It connects only to the hosts you have chosen**, and to test one, only when you press the button. Pairing a host with Orca is not enough, and its name there is never taken for an SSH one. It never accepts a key for you, nor a new one in place of the one that was known.
+
+When it cannot connect it says why and what to do, and tries again less and less often: from 10 seconds to 5 minutes when the host does not answer, and from 5 minutes to an hour when somebody has to do something, such as when it does not let you in. You can try again at any moment from the host's page.
+
+On Windows, what you do in a terminal has to be done in PowerShell: WSL has another `ssh`, with keys and a configuration of its own.
+
+What you choose is kept by Orca, in this plugin's own data on this computer: an update leaves it alone, and uninstalling the plugin deletes it. If you had an `ssh-hosts.json` from before, its hosts are taken from it the first time and there is nothing to do.
+
+The `ssh` that runs is the first one in your `PATH`, so that your keys and your agent are the ones you use in a terminal; [src/programs.ts](src/programs.ts) says more.
 
 FleetStats keeps one connection open while it reads the host, and sends it a script that the host's own `/bin/sh` runs from memory, as your SSH user. It copies nothing to the host and changes nothing on it. It does not matter which shell you use there.
 
@@ -100,7 +108,7 @@ FleetStats keeps one connection open while it reads the host, and sends it a scr
 
 - **What is read**: the figures above, the computer's name, its system, processor and uptime, and the name, process id, owner, start time and use of its processes. Never their arguments or their environment. Where a program's name comes from its path, only the name is kept.
 - **What leaves the computer**: FleetStats makes no network requests of its own and sends nothing to its author or to anyone else. So that a paired computer can show this one, it writes a reading to its own log in Orca every 5 seconds, and its busiest processes every 30. Any Orca paired with this computer can read that log, and so can anyone who can run Orca's command line on it. Turn off **Publish this computer's readings** in the plugin's settings to stop it.
-- **Over SSH**, only if you set it up, the host answers through your own connection. The folders its programs are in stay on it: only their names are sent.
+- **Over SSH**, only for the hosts you choose, the host answers through your own connection. To offer you the names there are, FleetStats reads your `~/.ssh/config` and the files it includes when you open that part of the panel, and takes nothing but those names. The ones you choose stay on this computer: they are never written to the log, nor said in an alert. The folders its programs are in stay on it: only their names are sent.
 - **It only looks.** It never changes anything on a host, and never closes a process other than the ones it starts itself.
 - **What it runs**: to read a computer it runs a few programs that are already there, such as PowerShell on Windows or `ps` on a Mac. [src/programs.ts](src/programs.ts) lists every one, on which system, what for and exactly what it is asked. FleetStats refuses to start any other, or to ask a host for it over SSH, and a test fails when the code and the list do not agree. The list also says what that cannot see.
 

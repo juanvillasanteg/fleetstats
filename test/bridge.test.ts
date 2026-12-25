@@ -445,7 +445,7 @@ describe('readSettings (1.1)', () => {
     assert.equal(readSettings({ fahrenheit: 'yes' }).fahrenheit, false)
   })
 
-  test('the manifest declares both settings, and the notifications capability', () => {
+  test('the manifest declares both settings, and what it asks for and nothing more', () => {
     const manifest = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8')) as {
       version: string
       contributes: { settings: { key: string; type: string; default: unknown; minimum?: number; maximum?: number }[] }
@@ -454,6 +454,7 @@ describe('readSettings (1.1)', () => {
     const setting = (key: string) => manifest.contributes.settings.find((s) => s.key === key)
     assert.deepEqual(setting('ramUsedBusyPercent') && [setting('ramUsedBusyPercent')!.type, setting('ramUsedBusyPercent')!.default, setting('ramUsedBusyPercent')!.minimum, setting('ramUsedBusyPercent')!.maximum], ['integer', 90, 1, 100])
     assert.deepEqual(setting('memoryAlerts') && [setting('memoryAlerts')!.type, setting('memoryAlerts')!.default], ['boolean', true])
-    assert.deepEqual(manifest.capabilities.map((c) => c.kind), ['settings:own', 'notifications:show'])
+    // `storage:own` is where the hosts over SSH are kept (src/ssh-hosts.ts).
+    assert.deepEqual(manifest.capabilities.map((c) => c.kind), ['settings:own', 'storage:own', 'notifications:show'])
   })
 })

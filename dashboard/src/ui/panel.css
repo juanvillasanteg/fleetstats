@@ -41,6 +41,8 @@ body {
 }
 #app { position: relative; height: 100%; overflow: hidden; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
+input:is([type=search], [type=text]) { width: 100%; height: 32px; padding: 0 12px; border: 0; border-radius: 10px; font: inherit; color: var(--fg); background: var(--track); user-select: text; -webkit-user-select: text; }
+input::placeholder { color: var(--muted); }
 h1, h2, p, ul, dl, dd { margin: 0; padding: 0; font-size: inherit; }
 b, h1, h2 { font-weight: 600; }
 h1 { font-size: 20px; line-height: 24px; letter-spacing: -.01em; }
@@ -88,6 +90,17 @@ small { font-size: 11px; font-weight: 400; color: var(--muted); }
 .card { position: relative; isolation: isolate; min-width: 0; padding: 12px 14px 13px; border-radius: 18px; background: var(--card); }
 .card > h2 { display: flex; align-items: center; gap: 7px; min-height: 18px; margin-bottom: 3px; line-height: 18px; }
 .card > h2 small { margin-left: auto; }
+/* A button inside a card, two side by side where there is room, and what is said beside one. */
+.act { min-width: 0; padding: 6px 10px; border-radius: 10px; text-align: center; font-weight: 600; background: var(--track); }
+.act:hover { background: color-mix(in srgb, var(--fg) 20%, var(--card)); }
+.act.main { background: var(--fg); color: var(--bg); }
+.act.main:hover { background: var(--hi); }
+.act:is([aria-disabled=true], :disabled) { opacity: .55; cursor: default; }
+.acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.acts > .act { flex: 1 1 130px; }
+.about { font-size: 11px; line-height: 15px; color: var(--muted); text-wrap: pretty; }
+/* What is said under everything else, in the middle. */
+.foot { padding: 2px 20px 4px; font-size: 11px; line-height: 16px; text-align: center; color: var(--muted); text-wrap: pretty; }
 /* The bottom, the middle and the top of a graph. */
 .lines { background: linear-gradient(var(--hair) 0 0) top, linear-gradient(var(--hair) 0 0) center, linear-gradient(var(--hair) 0 0) bottom; background-size: 100% 1px; background-repeat: no-repeat; }
 .ends { display: flex; justify-content: space-between; gap: 8px; min-height: 13px; margin-top: 4px; font-size: 11px; line-height: 13px; color: var(--muted); white-space: nowrap; }

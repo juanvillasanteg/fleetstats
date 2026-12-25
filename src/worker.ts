@@ -17,7 +17,9 @@ import { ProcessSampler } from './processes.ts'
 import { startMonitor, type Monitor, type MonitorDeps, type ProcessSource } from './monitor.ts'
 import { LocalSampler, realOs, type SystemReader } from './sampler.ts'
 import { osLocales } from './language.ts'
-import { loadSshReaders } from './ssh.ts'
+import { sshReader } from './ssh.ts'
+import { sshAliases } from './ssh-aliases.ts'
+import { readBefore, type SshDeps } from './ssh-hosts.ts'
 import { PowerShellHost } from './win-host.ts'
 import { WindowsOwners } from './win-owners.ts'
 import { WindowsProcessSampler } from './win-processes.ts'
@@ -60,8 +62,14 @@ export function steadyClock(wall: () => number = Date.now, mono: () => number = 
   }
 }
 
+const realSsh: SshDeps = {
+  reader: (alias) => sshReader(alias, pluginVersion()),
+  aliases: () => sshAliases(),
+  before: () => readBefore()
+}
+
 /** The real clock, timers, sampler and CLI. Timers are unref'd so they never hold Node open. */
-export function realDeps(ssh = loadSshReaders(pluginVersion())): MonitorDeps {
+export function realDeps(): MonitorDeps {
   const unref = (handle: ReturnType<typeof setTimeout>): ReturnType<typeof setTimeout> => {
     handle.unref?.()
     return handle
@@ -99,7 +107,7 @@ export function realDeps(ssh = loadSshReaders(pluginVersion())): MonitorDeps {
   const ownFile = workerFile()
   return {
     now: steadyClock(),
-    ssh,
+    ssh: realSsh,
     setInterval: (fn, ms) => unref(setInterval(fn, ms)),
     clearInterval: (handle) => clearInterval(handle as ReturnType<typeof setInterval>),
     setTimeout: (fn, ms) => unref(setTimeout(fn, ms)),

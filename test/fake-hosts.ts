@@ -2,13 +2,14 @@
 // answer through it. Every name and figure is invented.
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
-import { sshReaders, type SshProcess, type StartSsh } from '../src/ssh.ts'
+import { sshReader, type SshProcess, type StartSsh } from '../src/ssh.ts'
 import { fixtureText, flush } from './helpers.ts'
 
 /** What it is sent, and a way to say what the host would. */
 export class FakeSsh extends EventEmitter {
   readonly stdin = new PassThrough()
   readonly stdout = new PassThrough()
+  readonly stderr = new PassThrough()
   killed = false
 
   kill(): boolean {
@@ -63,7 +64,7 @@ export const LINUX = 'Linux box 6.1 x86_64'
 export const WSL = 'Linux box 6.6-microsoft-standard-WSL2 x86_64'
 export const MAC = 'Darwin mac.local 25.6.0 arm64'
 
-type Options = Parameters<typeof sshReaders>[3]
+type Options = NonNullable<Parameters<typeof sshReader>[2]>['patience']
 
 /** A reader over fake connections to a host that says it is `about` and answers `answers`. What
  *  starts with \u0001 is said by a helper or by `top`, a line in each frame. */
@@ -87,7 +88,7 @@ export function reading(answers: Answers, about = LINUX, options: Options = {}) 
     })
     return ssh.child
   }
-  return { opened, reader: sshReaders({ 'env-a': 'build-box' }, '1.2.3', start, options).get('env-a')! }
+  return { opened, reader: sshReader('build-box', '1.2.3', { start, patience: options }) }
 }
 
 /** A Linux host with two cores, up for `up` seconds since the start `boot`: one core busy all the

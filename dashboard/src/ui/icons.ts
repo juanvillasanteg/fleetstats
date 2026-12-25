@@ -17,6 +17,7 @@ export const ICONS = {
   down: '<path d="m6 9 6 6 6-6"/>',
   close: '<path d="M6 6l12 12M18 6 6 18"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  warning: '<path d="M12 4 2.8 19.5h18.4zM12 10v4.2M12 17h.01"/>',
   more: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.2"/>'
 } as const
 export type IconName = keyof typeof ICONS

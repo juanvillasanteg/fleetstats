@@ -89,6 +89,14 @@ export function isEnvironmentId(id: unknown): id is string {
   return typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id)
 }
 
+/** What `ssh` is given to connect to: an alias of the person's SSH configuration, or a name or an
+ *  address, with the user before it or not. It never starts with a dash, which `ssh` would read as
+ *  an option, and has nothing a shell would read in its own way: `ssh` may give it to one, for a
+ *  `ProxyCommand` of the person's. */
+export function isSshAlias(alias: unknown): alias is string {
+  return typeof alias === 'string' && alias.length <= 128 && /^(?:[A-Za-z0-9_][A-Za-z0-9._-]*@)?[A-Za-z0-9][A-Za-z0-9._-]*$/.test(alias)
+}
+
 export type PlainJson = null | boolean | number | string | PlainJson[] | { [key: string]: PlainJson }
 
 const MAX_DEPTH = 32

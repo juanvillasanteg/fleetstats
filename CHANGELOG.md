@@ -9,5 +9,5 @@ The first version of FleetStats, which starts from [Fleet Monitor](https://githu
 - What each core has done in the last half hour, on every host that reports its cores.
 - The GPU's name and memory on Windows, and the history of its memory.
 - The full list of processes, to search and sort, with each one's CPU as a share of the whole processor or of one core.
-- Hosts with Linux or macOS can be read over SSH, with nothing to install on them.
+- Hosts with Linux or macOS can be read over SSH, with nothing to install on them, whether Orca has them paired or not. They are chosen and tested in the panel, under Settings.
 - Hosts that run Fleet Monitor are read too.

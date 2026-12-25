@@ -502,11 +502,70 @@ export type MachineState = {
   system?: MacSystem | null
   /** Whether `fleet.processes` has a list for this machine, and what kind. */
   processes?: ProcessAvailability
+  /** Set on a machine the person chose to read over SSH. The alias is not here: only the answers
+   *  about SSH have it (SshSetup). */
+  ssh?: SshState
   updatedAt: number
   /** Set by the panel bridge on a machine it sent without its per-core values, to fit
    *  Orca's size caps; a panel keeps the ones it already holds for it. */
   lean?: true
 }
+
+/** Why a host cannot be read over SSH. Only this leaves the worker, and the panel has the words
+ *  for each: what `ssh` and the host wrote about it can be anything, and is never shown. */
+export type SshProblem =
+  /** Its key is not in `known_hosts`, or that of a host on the way to it. */
+  | 'key-unknown'
+  /** It is, and is another one; or it has been revoked. */
+  | 'key-changed'
+  | 'denied'
+  | 'no-answer'
+  /** The computer is there, and nothing listens at that port. */
+  | 'refused'
+  /** Neither the network nor the SSH configuration knows the name. */
+  | 'no-alias'
+  /** `ssh` does not get to its end: it waits for the person, to log in in a browser or to touch a key,
+   *  or for the network to find the name. It says nothing that tells one from the other. */
+  | 'waiting'
+  | 'no-ssh'
+  /** `ssh` does not accept its own configuration. */
+  | 'bad-config'
+  /** Neither Linux nor a Mac, or a user with no shell. */
+  | 'not-supported'
+  /** It connects, and what comes then is cut short, too long or not what was asked for. */
+  | 'broken'
+  /** None of these: `ssh` says why, and only the person can read it. */
+  | 'unclear'
+
+export type SshState = {
+  /** Orca does not have it, so SSH is all there is: it was added without Orca, or Orca has said which
+   *  hosts it has and this is not one of them. */
+  only?: true
+  /** Why the last try failed, or null; and when the next one is, on the worker's clock. */
+  problem: SshProblem | null
+  retryAt: number | null
+  /** The id of a paired host that this one, which Orca does not have, looks the same as. */
+  like?: string
+  /** What it called itself when it was chosen, when it calls itself something else now. */
+  was?: string
+}
+
+/** How the person connects to each host, and the names there are to choose from. Private to this
+ *  computer: it goes only to its own panel, when that asks for it. */
+export type SshSetup = {
+  chosen: { id: string; alias: string }[]
+  /** The names in `~/.ssh/config`, and nothing else of it. */
+  aliases: string[]
+}
+
+/** How much of a computer there is: what it is told by. */
+export type SshSize = { cores: number; memory: number }
+
+/** What came of trying an alias. `same`: whether it is the machine Orca has paired, going by its
+ *  cores and its memory; `unknown` when Orca does not say them, and null for one it does not have. */
+export type SshTest =
+  | { ok: false; problem: SshProblem }
+  | { ok: true; same: 'yes' | 'no' | 'unknown' | null; found: SshSize; known: SshSize | null; /** What it calls itself. */ name: string | null }
 
 /** A machine that stopped answering, or whose own readings stopped arriving, while its memory was
  *  elevated. Times are on the worker's clock. */
@@ -533,6 +592,8 @@ export type CliInfo = {
   error: string | null
   /** The CLI was found, but listing paired machines with it failed: why. */
   runError?: string | null
+  /** Orca has said which hosts it has: until then, none can be said to be missing. */
+  listed?: true
 }
 
 /** The person's thresholds, so a panel can colour each metric and core the way health is judged.

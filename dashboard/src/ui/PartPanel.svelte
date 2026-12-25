@@ -70,7 +70,7 @@
   :global(.light) nav button[aria-current] { background: var(--bg); }
   .card h2 { margin-bottom: 8px; }
   .table { padding: 0 6px; }
-  .about { margin-top: 8px; font-size: 11px; line-height: 15px; color: var(--muted); text-wrap: pretty; }
+  .about { margin-top: 8px; }
   @media (max-width: 350px) {
     nav { padding: 0 7px 8px; }
     nav button { width: 28px; height: 30px; }
