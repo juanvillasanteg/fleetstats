@@ -10,7 +10,7 @@
 // For Linux and Macs, which is what can be read. It needs `sshd`, which both have or can install.
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { chmodSync, copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
@@ -49,7 +49,6 @@ const WRONG = {
   'key-unknown': [`UserKnownHostsFile ${at('none')}`],
   'key-changed': [`UserKnownHostsFile ${at('changed')}`],
   denied: [`IdentityFile ${at('other')}`, 'IdentityAgent none'],
-  refused: [`Port ${await freePort()}`],
   'no-alias': ['HostName no-such-host.invalid'],
   // A program of the configuration that is not there; and one that asks for a log in, and waits.
   unclear: ['ProxyCommand no-such-program %h'],
@@ -200,7 +199,9 @@ async function main(): Promise<void> {
   const left = onHost()
   check(left === 0, `nothing is left on the host (${left})`)
 
-  await Promise.all([...Object.keys(WRONG).map((alias) => fails(alias)), fails('liar', 'unclear')])
+  // Its port is chosen only now: one that was free at the start may be of another program by this time.
+  appendFileSync(at('config'), `\n\n${block('refused', `Port ${await freePort()}`)}`)
+  await Promise.all([...Object.keys(WRONG).map((alias) => fails(alias)), fails('refused'), fails('liar', 'unclear')])
   // `ssh` has a shell start that program, and each says in its own way that it is not there: the one of
   // whoever runs this has said it already.
   for (const shell of ['/bin/sh', '/bin/bash'].filter((file) => existsSync(file))) {
