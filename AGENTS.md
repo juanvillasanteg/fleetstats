@@ -7,7 +7,7 @@ An Orca plugin that shows how this computer and every host paired with Orca are 
 Everyone who uses Orca, with nothing to set up: any mix of Windows, Mac and Linux, one host or many, with or without a GPU or a battery.
 
 - **Any figure may be missing.** What a host does not report is left out: no empty box, no zero, no guess. An average or a length of time is said only once enough has been read.
-- **Used on real computers only with Windows and WSL 2.** Macs, Linux on its own hardware, Windows and Linux on ARM, and AMD and Intel GPUs on Linux have been tried only with invented data, unit tests and the virtual machines of the CI. Do not say that something works there because its tests pass, and keep "What has been tried" in the README true.
+- **Used on real computers only with Windows and WSL 2.** Macs, Linux on its own hardware, Windows and Linux on ARM, and AMD and Intel GPUs on Linux have been tried only with invented data, unit tests and the virtual machines of the CI. Do not say that something works there because its tests pass, and keep true what is said of it in three places: "What has been tried" in the README, which is three lines, the same part of `docs/figures.md`, which has all of it, and the version in `CHANGELOG.md`.
 
 ## How it is built
 
@@ -39,6 +39,7 @@ These are settled. Do not reopen them while working on something else.
 - A branch is called `<kind>/<what it is about>`, with the same kinds as the titles: `fix/refresh-rate-on-open`.
 - **Never commit, push or publish anything unless the maintainer asks for it.** That includes tags, releases and catalogs.
 - The commits of a branch only have to be understood: one to three lines in plain language, with what changed and, if it is not obvious, why. No lists and no AI signatures, there or in the title.
+- **The README is short**: what somebody needs to decide, to install it and to use it. The detail is in `docs/`: `figures.md` for how each figure is counted, `ssh.md` and `privacy.md`. What matters of privacy is said in the README too, and not only there.
 - Text and comments are in plain English. Comments say why, not what.
 
 ### Tests

@@ -1,7 +1,7 @@
 // What the address of the development page says, which is all there is to know about what it shows:
 // a link opens the same for anyone, and nothing is kept in the browser.
 //
-//   scene   real (this computer), or the invented hosts of samples.ts: one, three, macs, linux,
+//   scene   real (this computer), or the invented hosts of samples.ts: one, three, desk, macs, linux,
 //           sparse, laptops, batteries, limit, ten, odd, ssh, restarted, full, none; three when absent
 //   theme   dark (when absent) or light
 //   width   264, 300, 406 (when absent) or 540

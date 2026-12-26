@@ -1,0 +1,68 @@
+# How the figures are counted
+
+What the [table of the README](../README.md#what-is-read-on-each-system) does not say: where each figure comes from, what it leaves out, and [what has been tried](#what-has-been-tried-and-what-has-not).
+
+## The graphs
+
+- **The last bar is the newest reading**, and so is the last column of pixels or of the map of the cores: it is what the figure says, and changes with each one, unless nothing has been read for two and a half minutes. Once its time is over, a bar is the average of its time, and a column of pixels is the reading that stands out in it.
+- **The last six hours are kept while Orca is open.** Closing it forgets them, but for some 15 minutes that a paired host has in its own log. Of the last half hour there is every reading, and of the rest each minute, with its average, its highest and its lowest. What was not read is a hole, as while a computer slept.
+- **An average and a total are of what was read.** What the network and the disk move, and the watts of the processor, are counted by the system itself, so nothing of them is missed when some readings are, for up to two and a half minutes. When the network was gone or it is another adapter, the count begins again: a total can say less than there was, and never more.
+- **For how long something has been over its limit** does not depend on the time that the graphs cover, up to the last half hour. Of before that it is only known with the last hour or six chosen: with less it says "at least", and never more than there are readings of.
+
+## CPU and processes
+
+- **User and System** are the programs' part and the system's own. On Windows and Linux, what runs in a virtual machine or in WSL is of the programs. What a Mac does with it has not been checked. There is only the total when Windows does not say how long its virtual machines have run, or says it too late, as a very busy one does now and then, and in a reading in which a virtual machine closes.
+- **The first reading of a host's CPU can be an estimate**, from its load. It leaves the graph as soon as the CPU is measured. Estimates of a minute or more stay in it, as when the plugin of a host stopped for a while, but the average, the highest and the lowest are only of what was measured, if there is any. A host without the plugin has nothing else, and beside its CPU it says "estimated".
+- **On Linux the CPU comes to what `top` says.** Serving interrupts is work, and of the system. What the host of a virtual machine takes from it (`st`) is not work of that computer.
+- **The memory of a process** is Task Manager's on Windows and Activity Monitor's on a Mac. On Linux files and shared memory are left out, so it is less than the `RES` of `top`; where the system does not tell them apart it is `RES`, and the memory panel says so. What several copies of a process have in common is counted in each.
+- **A paired host sends its busiest processes**, about 60, every 30 seconds. This computer and the hosts read over SSH have the full list, to search and sort.
+
+## Memory, system and temperatures
+
+- **WSL has only a part of the memory of its Windows**, and its figures are of that part. The modules and the model of the computer are shown under the name of its Windows, unless that Windows is one of your hosts and says them itself, or WSL cannot run Windows programs.
+- **In what a Mac's memory is made of**, what an app says can be thrown away is counted once, with the apps. This has not been compared with Activity Monitor on a Mac yet.
+- **The model and the modules** are what the maker wrote in the computer, and many wrote nothing. One built from parts has the name of its board. The speed of a module is the one it runs at, with the most it can beside it when that is higher.
+- **There are no temperature limits.** The systems do not say what is too hot for each chip, so a temperature is never called high.
+
+## GPU
+
+- **Of several, only the one with the most memory of its own is shown**, and what it does not give is left out, never taken from another. If it gives nothing at all, the next one is shown. A Mac does not say how much memory each has: there it is the first that is not in the processor, and if there are two of those the temperature is that of the hottest.
+- **One that is asleep is left alone.** Asking a laptop's second GPU for its figures would wake it and use its battery. It is at 0% while it sleeps, though the processor's own graphics may be at work. WSL cannot tell whether it is asleep, so on battery it gives no GPU.
+- **Intel GPUs on Linux** give no load without administrator rights, so they are not shown.
+
+## Battery
+
+- **Its watts are those that go into it or out of it.** On battery, that is what the whole laptop uses, with its screen. Plugged in, it is only what the battery takes: what the charger gives to the rest is not known. With a charger that gives too little, the battery is in use too, and it says so. The power of the processor and the GPU is of those two alone.
+- **Its health** is what it holds when it is full, out of what it held when it was new. Many do not count how many times they have been charged. What cannot be right is left out, such as watts that never change.
+- **How long it takes to be full** is what is missing at the rate it charges now, but on a Mac, which works it out by itself. It charges more slowly near the end, so from 80% on it says "about", and it can be more.
+- **In WSL and in other virtual machines** the battery is made up: it has the charge of the real one and the time that is left, but neither its watts nor its health.
+- **Two batteries** of a laptop are told as one. That of a mouse or a headset is not told. A UPS connected by USB is counted by Windows with the computer's own battery, so then there are neither watts nor health. On Linux a UPS is not told.
+
+## Network
+
+What it moves each day is in its panel: today, yesterday, the last 7 and 30 days, and a bar for each day. It is what the adapter in use counts. With a VPN that is its own adapter or the one under it, as the system says, and never both.
+
+- **Each computer counts its own**, by its own calendar. A host over SSH is counted from this computer, by its calendar and only while it is read, also when it is paired.
+- **When in doubt it counts less, and never more.** What was moved while Orca was closed is counted only when it is known to be of today. Up to a minute can be missed when another adapter takes its place, and up to five when the computer is cut off.
+- **A day that was not counted has no bar and no figure**, and a total says how many days it has: "2 of 30 days".
+- **If you travel**, a day that is over stays as it was. The next ones are of the new time zone, at the latest once Orca has started again.
+
+## Hosts with Fleet Monitor
+
+Fleet Monitor 1.6.1 does not tell User and System, nor what the computer and its memory are, nor the watts and the health of a battery, nor what the network moves each day. And it counts some figures another way:
+
+- **On Linux**, the CPU leaves out software interrupts, so with a lot of network traffic it says less, and the memory of a process is `RES`.
+- **On a Mac**, the memory that can be thrown away is counted with the cached files as well, so it says that less is free.
+
+## What has been tried, and what has not
+
+- **On real computers: Windows and WSL 2 only**, on three of them. One is a laptop, whose battery has been read charging and in use, with the same watts and health that Windows itself says. Another has an NVIDIA GPU beside its processor's own graphics. Over SSH, only WSL 2 has been read, from Windows and from Linux.
+- **On GitHub's machines only: Macs, Linux without WSL, and Windows and Linux on ARM.** They run the code that reads a computer with every change, but for the Macs with an Apple chip, which do before a version is published unless its notes say otherwise. The ones with Linux and macOS read themselves over SSH too, and so does a container with BusyBox. They are virtual: they have no battery, and hardly any has a GPU or a sensor.
+- **With invented data only:**
+  - the battery of a Mac or of a laptop with Linux, two batteries, a UPS, and a charger that gives too little
+  - AMD GPUs on Linux, and laptops with two GPUs
+  - the model and the memory modules of a computer with Linux or macOS, but for what WSL asks of its Windows
+  - over SSH, a login in a browser and a security key
+  - more than three hosts
+
+So nobody has seen yet how FleetStats reads a real Mac, a computer with only Linux or a laptop with ARM. Most of that code comes from Fleet Monitor, whose author measured it on Macs with an M1 Max and an M2 Max and on a Windows 11 desktop.

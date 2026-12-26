@@ -14,6 +14,7 @@
   const SCENES: Record<Address['scene'], string> = {
     real: 'This computer, for real',
     three: 'Laptop, WSL, workstation',
+    desk: 'Laptop, Mac, workstation',
     one: 'One Mac',
     macs: 'Three Macs',
     laptops: 'Laptops',

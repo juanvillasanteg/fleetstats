@@ -150,7 +150,7 @@ describe('the computer itself', () => {
   test('has in its panel all there is to know of it, each once', () => {
     const { host } = named('three', 'linux-amd')
     assert.equal(kinds(panelOf('system', host)), 'stats table')
-    assert.deepEqual(rows(panelOf('system', host)), { Board: 'Example X670 CREATOR WIFI', System: 'Fedora Linux 43 (Workstation Edition)', Processor: 'AMD Ryzen 9 7950X, 32 cores', Graphics: 'AMD Radeon RX 7900 XTX', Memory: '64 GB DDR5, 4800 MT/s', Disk: '1.9 TB' })
+    assert.deepEqual(rows(panelOf('system', host)), { Board: 'Example X670 CREATOR WIFI', System: 'Fedora Linux 43 (Workstation Edition)', Processor: 'AMD Ryzen 9 7950X, 32 cores', Graphics: 'NVIDIA GeForce RTX 4090', Memory: '64 GB DDR5, 4800 MT/s', Disk: '1.9 TB' })
     assert.equal(rows(panelOf('system', named('three', 'local').host))['Disk'], '1.0 TB, and 1 more')
   })
 
@@ -708,7 +708,7 @@ describe('the rest of the components', () => {
 })
 
 describe('the watts', () => {
-  const both = named('three', 'linux-amd')
+  const both = named('linux', 'local')
   const pairOf = (host: Host) => blockOf(panelOf('power', host).blocks, 'pair')?.pair
   test('of two chips are one graph, with each one and the total', () => {
     const pair = pairOf(both.host)!
@@ -730,7 +730,7 @@ describe('the watts', () => {
     const asleep = ready(withSystem(both.machine, { power: { cpuW: 40, gpuW: null } }))
     assert.equal(pairOf(asleep), undefined, 'nor is it half of a sum while the other one is not read')
     assert.deepEqual(cardOf(asleep, 'power')!.figure, { value: '40', unit: 'W', red: false })
-    assert.equal(cardOf(ready(withSystem(both.machine, { power: { cpuW: null, gpuW: 90 } })), 'power')!.note.text, 'up to 329 W · GPU only')
+    assert.equal(cardOf(ready(withSystem(both.machine, { power: { cpuW: null, gpuW: 90 } })), 'power')!.note.text, 'up to 215 W · GPU only')
     assert.equal(cardOf(ready(withSystem(both.machine, { power: null })), 'power'), undefined)
   })
   describe('of a GPU that sleeps, which nobody asks then', () => {
@@ -975,7 +975,7 @@ describe('a battery', () => {
     test('and those of the chips say that they are not the whole laptop', () => {
       const why = (host: Host): string => cardOf(host, 'power')!.note.why
       assert.match(why(named('three', 'local').host), /What the whole laptop uses, its screen too, is told by its battery, only while it is not plugged in\./)
-      assert.match(why(named('three', 'linux-amd').host), /The chips' own figures, not what the plug gives\./)
+      assert.match(why(named('linux', 'local').host), /The chips' own figures, not what the plug gives\./)
     })
 
     describe('and how worn it is', () => {
