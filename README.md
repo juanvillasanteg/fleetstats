@@ -7,7 +7,7 @@ A plugin for [Orca](https://github.com/stablyai/orca) that shows how this comput
   <img src="media/fleet-dark.png" alt="The overview of a laptop, a Mac and a workstation, the page of the workstation and the panel of its CPU, with invented data.">
 </picture>
 
-- **Overview**: a card for each host, in the order you drag them into. A WSL host goes under its Windows.
+- **Overview**: a card for each host, in the order you drag them into. A WSL host is under its Windows, unless you move it.
 - **A host's page**: a card for each component, with what it is at now and how it has been.
 - **A component's panel**: its history, which processes use it and its details, such as each core of the CPU, the watts and the health of a battery, what the network has moved each day or the slots of the memory.
 - **Status bar**: how busy the CPU and the memory of this computer are, "12% · 45%", or which host is over a limit and why.
@@ -28,7 +28,7 @@ It needs Orca 1.4.274 or newer. Open [its page in Orca's directory](https://orca
 orca plugin install juanvillasanteg.fleetstats
 ```
 
-Orca lists what the plugin asks for and gives you the command that approves it. Then run **Show FleetStats** from the command palette, or click FleetStats in the status bar.
+Orca lists what the plugin asks for and gives you the command that approves it. Then run **Show FleetStats** from the command palette, or click what FleetStats says in the status bar.
 
 **Install it on each paired host too**, to see everything about it:
 
@@ -89,7 +89,7 @@ Everything is read without administrator rights, from what the system already of
   - over SSH, a login in a browser and a security key
   - more than three hosts
 
-So nobody has seen yet how it reads a real Mac, a real Linux computer or a laptop with ARM. Most of that code comes from Fleet Monitor, whose author measured it on Macs with an M1 Max and an M2 Max and on a Windows 11 desktop.
+So nobody has seen yet how FleetStats reads a real Mac, a computer with only Linux or a laptop with ARM. Most of that code comes from Fleet Monitor, whose author measured it on Macs with an M1 Max and an M2 Max and on a Windows 11 desktop.
 
 If something looks wrong on yours, please say so: **Report a problem**, at the end of **Settings**, begins an [issue](https://github.com/juanvillasanteg/fleetstats/issues) for you.
 
@@ -99,7 +99,7 @@ A host with Linux or macOS can be read over SSH, with all there is of it and its
 
 1. Open **Settings** in the panel and, under **Hosts**, press the host, or **Add a host over SSH** for one that Orca does not have.
 2. Choose the name you connect with: what you write after `ssh` in a terminal. You can pick one of those in your `~/.ssh/config`, or write any other name or address.
-3. **Test the connection**. It connects once and keeps nothing yet. It says how many cores and how much memory the host has, and whether that matches what Orca says of it. Two computers can match: check that it is the one you expect, and save it. Press it again in **Settings** to test it, to change its name or to stop reading it.
+3. **Test the connection**. It connects once and keeps nothing yet. It says how many cores and how much memory the host has and, if it is paired, whether that matches what Orca says of it. Two computers can match, so it also says the hostname, unless it is the name you see already: check that it is the one you expect, and save it. Press it again in **Settings** to test it, to change its name or to stop reading it.
 
 It has to connect without asking for anything: with a key, and with the host already in `known_hosts`, and so does any host on the way to it (`ProxyJump`). A Mac needs **Remote Login**, in System Settings > General > Sharing. On Windows, use PowerShell for what you do in a terminal: WSL has another `ssh`, with keys and a configuration of its own.
 
