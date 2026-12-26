@@ -5,6 +5,7 @@ import { DOT, slotsFor, type Spec, type Style } from '../charts/plan.ts'
 import { frameOf, known, placeIn, slotsOf, type Frame, type Series, type Slot } from '../charts/slots.ts'
 import type { Cores } from '../data/cores.ts'
 import { clock } from '../text/figures.ts'
+import { say } from '../text/index.ts'
 import type { Part } from './host.ts'
 
 const MINUTE = 60_000
@@ -222,12 +223,12 @@ export function divideEstimate({ level, to, at, charging }: Estimate, top: numbe
   return { spec, divided: { frame, slots } }
 }
 
-/** How much of the last `period` ms goes by before there is anything, `since` when it is kept, from 0 to 1: a
- *  hole at the start of its graph. Too little to be seen is none. */
-export function holeOf(since: number | undefined, period: number, now: number): number {
-  const hole = since === undefined ? 0 : (since - now) / period + 1
-  return hole > 0.05 ? Math.min(1, hole) : 0
-}
+/** A hole at the start of a graph smaller than this part of it is hardly seen. */
+const LEAST_HOLE = 0.05
+/** The name of a graph for a screen reader: with `since` when there is anything in it, if it is of less than its
+ *  `period`. Whoever sees it has the hole. */
+export const labelOf = (label: string, since: number | null | undefined, period: number, now: number): string =>
+  since && now - since < period * (1 - LEAST_HOLE) ? say('graph.label.since', { label, at: clock(since) }) : label
 
 /** What an hour takes, with the line before it. */
 const HOUR_PX = 34

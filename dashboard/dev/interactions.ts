@@ -1619,14 +1619,15 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       }
     }))
 
-  test('with a worker that has just started, or one that keeps no cores, the map says since when it has them', async () => {
+  test('with a worker that has just started, or one that keeps no cores, since when it has them is only for a screen reader', async () => {
     for (const shown of [{ ...mapped('linux-amd', 'cpu'), scene: 'restarted' }, { ...mapped('linux-amd', 'cpu'), old: true }] as Shown[]) {
       await on({ ...shown, clock: true }, async (page) => {
-        await sheet(page).getByText(/^since \d\d:\d\d$/).waitFor()
+        await sheet(page).getByRole('slider', { name: /^Load of each core over the last 30 minutes, since \d\d:\d\d$/ }).waitFor()
         assert.ok((await columns(page)) <= 2)
         await read(page)
         await sheet(page).getByRole('button', { name: 'Graphs' }).click()
-        await sheet(page).getByText(/^since \d\d:\d\d$/).waitFor()
+        await sheet(page).getByRole('slider', { name: /^Core 1, last 30 minutes, since \d\d:\d\d$/ }).waitFor()
+        assert.equal(await sheet(page).getByText(/since/i).count(), 0)
       })
     }
   })
@@ -1730,21 +1731,20 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         await cover(page, '6 hours')
         await later(page)
         const plot = sheet(page).locator('.plot').first()
-        const since = plot.getByText(/^Since \d\d:\d\d$/)
+        const isWhole = async (): Promise<boolean> => /last 6 hours$/.test((await plot.getAttribute('aria-label'))!)
         if (how === 'late') {
-          assert.deepEqual([await extremes(page), await since.count()], [[], 0])
+          assert.deepEqual([await extremes(page), await isWhole()], [[], true])
           await page.clock.runFor(10_000)
           await later(page)
-          assert.deepEqual([await extremes(page), await since.count()], [[], 0], 'nor does nobody answering say that there is nothing')
+          assert.deepEqual([await extremes(page), await isWhole()], [[], true], 'nor does nobody answering say that there is nothing')
           // It is asked again, and answers now.
           await page.evaluate(() => window.answer())
           await page.clock.runFor(MINUTE)
           await read(page)
-          assert.deepEqual([(await extremes(page)).length, await since.count()], [3, 0])
+          assert.deepEqual([(await extremes(page)).length, await isWhole()], [3, true])
           return
         }
-        assert.equal(await since.count(), 1, how)
-        assert.match((await plot.getAttribute('aria-label'))!, /last 6 hours, since \d\d:\d\d$/)
+        assert.match((await plot.getAttribute('aria-label'))!, /last 6 hours, since \d\d:\d\d$/, how)
         assert.match((await extremes(page)).join(), /^Highest, \d\d:\d\d \d+%,Lowest, \d\d:\d\d \d+%$/, 'and no average of a time that is not known')
       })
     }
@@ -1752,7 +1752,6 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('one that nobody answers is still awaited, and nothing of a shorter time is said to be all there is', () =>
     on(longer(60, 'linux-amd', 'gpu'), async (page) => {
-      const since = sheet(page).getByText(/^Since \d\d:\d\d$/)
       await sheet(page).getByText('Average').first().waitFor()
       // Once, and only the first of what is asked for from now on.
       await page.evaluate(() => {
@@ -1768,14 +1767,14 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await cover(page, '6 hours')
       await later(page)
       await page.clock.runFor(MINUTE / 2)
-      assert.deepEqual([await extremes(page), await since.count(), (await labels(page))[0]], [[], 0, 'GPU of render-box, Usage, last 6 hours'])
+      assert.deepEqual([await extremes(page), (await labels(page))[0]], [[], 'GPU of render-box, Usage, last 6 hours'])
       await cover(page, '1 hour')
       await later(page)
       assert.equal((await extremes(page)).length, 3, 'what was there is still so')
       await cover(page, '6 hours')
       await page.clock.runFor(MINUTE)
       await read(page)
-      assert.deepEqual([(await extremes(page)).length, await since.count()], [3, 0])
+      assert.deepEqual([(await extremes(page)).length, (await labels(page))[0]], [3, 'GPU of render-box, Usage, last 6 hours'])
     }))
 
   test('while it is paused nothing is said of after that, whatever period is chosen, and it goes on from there', () =>
@@ -1871,19 +1870,19 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.equal((await extremes(page)).length, 2)
     }))
 
-  test('a host that has not been read for so long has a hole, with since when, in sight and for a screen reader', () =>
+  test('a host that has not been read for so long has a hole, in its place and with nothing in it, and since when for a screen reader', () =>
     on({ ...longer(360, 'mac-intel', 'memory'), scene: 'macs' }, async (page) => {
       const plot = sheet(page).locator('.plot').first()
-      await plot.getByText(/^Since \d\d:\d\d$/).waitFor()
-      assert.match((await plot.getAttribute('aria-label'))!, /last 6 hours, since \d\d:\d\d$/)
+      await sheet(page).getByRole('slider', { name: /last 6 hours, since \d\d:\d\d$/ }).first().waitFor()
       await plot.focus()
       await page.keyboard.press('Home')
       assert.match(plain((await plot.getAttribute('aria-valuetext'))!), /^\d\d:\d\d-\d\d:\d\d: no reading$/, 'and not a zero')
       await page.keyboard.press('End')
       assert.match(plain((await plot.getAttribute('aria-valuetext'))!), /^\d\d:\d\d:\d\d: \d+%$/)
-      // What is written in it stays in it.
-      const [text, first] = [(await plot.locator('i').boundingBox())!, await plot.locator('.graph path').first().evaluate((path) => path.getBoundingClientRect().left)]
-      assert.ok(text.x + text.width <= first, `${text.x + text.width} and ${first}`)
+      assert.equal(await plot.innerText(), '')
+      // It has been read for 2.3 of the six hours.
+      const from = await plot.evaluate((plot) => (Math.min(...[...plot.querySelectorAll('path')].map((path) => path.getBoundingClientRect().left)) - plot.getBoundingClientRect().left) / plot.clientWidth)
+      assert.ok(Math.abs(from - 3.7 / 6) < 0.05, `${from}`)
       assert.deepEqual((await extremes(page)).length, 2, 'of less than half of it there is no average')
     }))
 

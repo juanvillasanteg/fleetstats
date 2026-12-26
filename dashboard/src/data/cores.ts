@@ -10,11 +10,10 @@ import type { CoreMinutes, Past } from './past.ts'
 
 /** What is known of one host. */
 export type Cores = {
-  /** The start of the oldest time there is something of, and when the newest reading was. */
-  since: number
+  /** The start of the oldest time there is something of: null until the worker answers, for there may be more. */
+  since: number | null
+  /** When the newest reading was. */
   last: number
-  /** Whether the worker has been asked: until it answers, there may be more. */
-  asked: boolean
   /** The average of each core in each stretch of `frame`, or null where nothing was read. */
   columns(frame: Frame): (number[] | null)[]
   /** Each core as a series of its averages of 5 s, after those of a minute if there are any. */
@@ -137,9 +136,8 @@ export function coreHistory(): CoreHistory {
       const kept = past?.kept?.count === host.ring.count ? past.kept : null
       const [first] = kept?.read.keys() ?? []
       return {
-        since: Math.min(since, first ?? since),
+        since: host.asked && !past?.awaited ? Math.min(since, first ?? since) : null,
         last: host.ring.last,
-        asked: host.asked && !past?.awaited,
         columns: (frame) => (kept ? longColumnsOf(host, kept, frame) : columnsOf(host, frame)),
         each: () => eachOf(host, kept)
       }

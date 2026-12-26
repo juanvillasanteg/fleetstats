@@ -5,7 +5,7 @@
   import type { Look } from '../../charts/plan.ts'
   import { slotAt } from '../../charts/slots.ts'
   import type { Cores } from '../../data/cores.ts'
-  import { divideCores, hoursOf, whenOf } from '../../model/graph.ts'
+  import { divideCores, hoursOf, labelOf, whenOf } from '../../model/graph.ts'
   import type { CoreGroup } from '../../model/view.ts'
   import { inLast, percent } from '../../text/figures.ts'
   import { say } from '../../text/index.ts'
@@ -53,7 +53,7 @@
     bind:clientWidth={width}
     role="slider"
     tabindex="0"
-    aria-label={say('cores.map', { time: inLast(period) })}
+    aria-label={labelOf(say('cores.map', { time: inLast(period) }), cores?.since, period, now)}
     aria-valuemin={1}
     aria-valuemax={COLUMNS}
     aria-valuenow={at.column + 1}

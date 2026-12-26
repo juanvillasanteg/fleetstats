@@ -7,7 +7,7 @@ The first version of FleetStats, which starts from [Fleet Monitor](https://githu
 - A new panel: the overview of every host, a page for each host with a card for each component, and a panel for each component with its history, who uses it and its details.
 - Each graph covers the last 5, 15 or 30 minutes, or the last hour or six, as lines, bars or pixels, and in six sets of colours. Red is kept for what is over its limit.
 - The last bar of a graph, or its last column of pixels, is the newest reading, and changes with each one. Once its time is over, it is the average of it, as the others.
-- The six hours are kept while Orca is open. In the last hour and the last six, the graphs of a host that has been read for less time say since when.
+- The six hours are kept while Orca is open. In the graphs of a host that has been read for less time, what there is keeps its place, with nothing before it.
 - How much of the processor is of the programs and how much of the system, on every host with this version. On Windows, what runs in WSL and in other virtual machines is of the programs.
 - What each core does now, and has done, on every host that reports its cores.
 - How hot the processor and the GPU have been, on every host that reports it.

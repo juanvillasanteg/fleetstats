@@ -3,8 +3,7 @@
 <script lang="ts">
   import type { Look } from '../charts/plan.ts'
   import { slotAt } from '../charts/slots.ts'
-  import { divideAll, holeOf, readAt, type Read, type Toned } from '../model/graph.ts'
-  import { clock } from '../text/figures.ts'
+  import { divideAll, labelOf, readAt, type Read, type Toned } from '../model/graph.ts'
   import { say } from '../text/index.ts'
   import { stepTo } from './keys.ts'
   import Layers from './Layers.svelte'
@@ -33,13 +32,7 @@
   const at = $derived(lit === null ? null : Math.min(lit, count - 1))
   const reads = $derived(at === null ? null : divided.map((one) => readAt(one, look.style, at)))
   $effect(() => onread(reads))
-  /** Where there is nothing yet of the host, for a longer time than what is kept of it: that part of the
-   *  width, and until when. */
-  const series = $derived(specs.find(({ series }) => series.t.length)?.series)
-  const hole = $derived(holeOf(series?.since, period, now))
-  const since = $derived(hole ? clock(series!.since!) : '')
-  /** What it takes to say so, in two lines. */
-  const ROOM = 38
+  const since = $derived(specs.find(({ series }) => series.t.length)?.series.since)
 
   function point(event: PointerEvent & { currentTarget: HTMLElement }): void {
     const { left, width } = event.currentTarget.getBoundingClientRect()
@@ -59,7 +52,7 @@
   class="plot"
   role="slider"
   tabindex={skipped ? -1 : 0}
-  aria-label={since ? say('graph.label.since', { label, at: since }) : label}
+  aria-label={labelOf(label, since, period, now)}
   aria-valuemin={1}
   aria-valuemax={count}
   aria-valuenow={(at ?? count - 1) + 1}
@@ -71,12 +64,9 @@
   {onkeydown}
 >
   <Layers {specs} {look} {divided} size={{ width, height }} lit={at} />
-  {#if hole * width >= ROOM}<span style:width="{hole * 100}%" aria-hidden="true"><i>{say('graph.since', { at: since })}</i></span>{/if}
 </div>
 
 <style>
   .plot { position: relative; height: 100%; touch-action: pan-y; overflow: clip; overflow-clip-margin: 6px; }
-  span { position: absolute; top: 0; bottom: 0; left: 0; display: grid; place-items: center; font-size: 11px; line-height: 13px; color: var(--muted); text-align: center; pointer-events: none; }
-  i { padding: 0 4px; font-style: normal; background: var(--card); }
   .plot:focus-visible { outline-offset: 3px; border-radius: 3px; }
 </style>

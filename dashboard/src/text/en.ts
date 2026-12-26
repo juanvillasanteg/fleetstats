@@ -145,7 +145,6 @@ export const en = {
   'graph.ahead': '{value} at about {at}',
   'graph.estimated': 'Estimated: {value} at about {at}',
   'graph.empty': 'No history yet',
-  'graph.since': 'Since {at}',
 
   // Controls
   'period.name': 'Period of every graph: {time}',
@@ -357,7 +356,6 @@ export const en = {
   'cores.view': 'How to see the cores',
   'cores.view.graphs': 'Graphs',
   'cores.view.map': 'Heatmap',
-  'cores.since': 'since {at}',
   'cores.performance': 'Performance',
   'cores.efficiency': 'Efficiency',
   'cores.one': 'Core {core}',
