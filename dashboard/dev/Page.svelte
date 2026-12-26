@@ -68,6 +68,7 @@
     if (origin !== location.origin || source !== frame?.contentWindow) return
     shown.prefs = { ...data.prefs, ...waiting }
     shown.fahrenheit = data.fahrenheit
+    shown.statusBar = data.statusBar
     hosts = data.hosts
   }
 

@@ -55,7 +55,10 @@ export type OsSource = {
 }
 
 export const realOs: OsSource = {
-  cpus: () => (os.platform() === 'linux' ? linuxCpus() : os.cpus()),
+  // `os.cpus()` is copied, to be read now: Orca runs the worker in Bun, where it reads nothing until something of
+  // it is looked at. The first one, kept until there is another to compare it with, was of the same moment as
+  // that other, and the CPU at 0. It can change how long it is too, as it is read, which `map` does not see.
+  cpus: () => (os.platform() === 'linux' ? linuxCpus() : Array.from(os.cpus(), ({ model, times }) => ({ model, times: { ...times } }))),
   totalmem: () => os.totalmem(),
   freemem: () => os.freemem(),
   loadavg: () => os.loadavg(),

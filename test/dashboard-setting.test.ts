@@ -1,15 +1,16 @@
-// The unit of the temperatures as the panel keeps it (dashboard/src/data/unit.ts): what Orca says that
-// there is, whoever changed it and in whatever order its answers come.
+// The plugin's settings that the panel has too (dashboard/src/data/setting.ts): each is what Orca says that there
+// is, whoever changed it and in whatever order its answers come. Tried with the unit of the temperatures.
 import { assert, test } from 'orca/testing'
 import { fakeSettings } from '../dashboard/dev/settings.ts'
-import { unitSetting, type FrameSettings } from '../dashboard/src/data/unit.ts'
+import { orcaSetting, type FrameSettings } from '../dashboard/src/data/setting.ts'
+import { statusBarShows } from '../src/status-bar-shows.ts'
 import { flush } from './helpers.ts'
 
 const kept = (fahrenheit: unknown) => fakeSettings({ fahrenheit })
 /** A panel over these settings, with all that it was told. */
 function panel(settings: FrameSettings) {
   const told: (boolean | null)[] = []
-  return { told, now: () => told.at(-1), choose: unitSetting(settings, (fahrenheit) => told.push(fahrenheit)).choose }
+  return { told, now: () => told.at(-1), choose: orcaSetting(settings, 'fahrenheit', (value) => value === true, (fahrenheit) => told.push(fahrenheit)).choose }
 }
 
 test('it starts as it is in Orca, and is changed there and not here', async () => {
@@ -102,4 +103,25 @@ test('while Orca does not say it, it is not known; but what it has just kept is'
   assert.equal(now(), null)
   await choose(true)
   assert.equal(now(), true)
+})
+
+test('one that is not a yes or a no is as the worker takes it, and each hears only of its own', async () => {
+  for (const [value, shows] of [['off', 'off'], ['all', 'all'], ['local', 'local'], [undefined, 'local'], ['everything', 'local']] as const) {
+    const told: (string | null)[] = []
+    const orca = fakeSettings({ statusBar: value })
+    const { choose, check } = orcaSetting(orca, 'statusBar', statusBarShows, (shows) => told.push(shows))
+    const unit = panel(orca)
+    await flush()
+    assert.deepEqual(told, [shows], String(value))
+    assert.equal(await choose('all'), true)
+    await flush()
+    assert.deepEqual([told.at(-1), orca.values.statusBar, unit.told], ['all', 'all', [false]])
+    // Orca does not tell of this one.
+    orca.values.statusBar = 'off'
+    await flush()
+    assert.equal(told.at(-1), 'all')
+    check()
+    await flush()
+    assert.equal(told.at(-1), 'off')
+  }
 })

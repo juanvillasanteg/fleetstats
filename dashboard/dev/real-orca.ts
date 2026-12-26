@@ -15,14 +15,14 @@ export const shell: FrameShell = {
 }
 
 /** The settings are of the page alone: the worker outside Orca has none (tools/local-worker.ts). */
-export function realOrca(fahrenheit: boolean): FrameOrca {
+export function realOrca(settings: Record<string, unknown>): FrameOrca {
   const hot = import.meta.hot!
   const waiting = new Map<number, (answer: Answer) => void>()
   let last = 0
   hot.on('fleetstats:answer', (answer: Answer) => waiting.get(answer.id)?.(answer))
   return {
     locale: 'en',
-    settings: fakeSettings({ fahrenheit }),
+    settings: fakeSettings(settings),
     shell,
     plugin: {
       request: (name, input, { timeoutMs = 30_000 } = {}) =>
