@@ -231,13 +231,14 @@ export function pressureWords({ kind, percent, pressurePercent, mac }: MemoryInp
 
 /** A memory reading in words, as an alert or a "stopped answering" note gives it: "memory
  *  pressure critical, 15.8 of 16 GB used, swap 9.1 GB" for a Mac's own reading, "memory pressure
- *  90% of 32 GB" for Orca's reading of a Mac, "memory 90% of 32 GB" elsewhere. */
-export function memorySummary(memory: MemoryInput | null | undefined): string {
+ *  90% of 32 GB" for Orca's reading of a Mac, "memory 90% of 32 GB" elsewhere. `level`, as in
+ *  pressureWords. */
+export function memorySummary(memory: MemoryInput | null | undefined, level?: Health['level']): string {
   if (!memory || memory.kind === 'unavailable' || !memory.reliable) return t('summary.unknown')
   const total = memory.total ?? 0
   if (memory.kind === 'used') {
     const mac = memory.mac ?? null
-    const pressure = pressureWords(memory)
+    const pressure = pressureWords(memory, level)
     const parts: string[] = pressure === null ? [] : [pressure]
     parts.push(t('summary.used', { used: gbText(memory.used ?? 0), total: gbText(total) }))
     if (mac?.swapUsed !== null && mac?.swapUsed !== undefined && mac.swapUsed > 0) parts.push(t('summary.swap', { gb: gbText(mac.swapUsed) }))
