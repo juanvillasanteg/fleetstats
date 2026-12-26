@@ -11,45 +11,29 @@
   "license": "MIT",
   "icon": "media/icon.png",
   "cover": {
-    "path": "media/cover.png",
+    "path": "media/cover.webp",
     "alt": "FleetStats with invented data: the overview of a Windows laptop, a Mac and a Linux workstation, beside the workstation's own page."
   },
   "screenshots": [
     {
-      "path": "media/fleet-dark.png",
-      "theme": "dark",
+      "path": "media/fleet-dark.webp",
       "alt": "Dark theme, invented data: the overview of a Windows laptop, a Mac and a Linux workstation, the workstation's page and its CPU panel.",
       "caption": "Every host at a glance, a page for each and a panel for each component. Invented data."
     },
     {
-      "path": "media/fleet-light.png",
-      "theme": "light",
-      "alt": "Light theme, invented data: the overview of a Windows laptop, a Mac and a Linux workstation, the workstation's page and its CPU panel.",
-      "caption": "Every host at a glance, a page for each and a panel for each component. Invented data."
-    },
-    {
-      "path": "media/details-dark.png",
-      "theme": "dark",
+      "path": "media/details-dark.webp",
       "alt": "Dark theme, invented data: the battery and the network of a Windows laptop, and the memory of a Linux workstation.",
       "caption": "Watts and health of the battery, what the network moves each day, and the slots of the memory. Invented data."
     },
     {
-      "path": "media/details-light.png",
-      "theme": "light",
-      "alt": "Light theme, invented data: the battery and the network of a Windows laptop, and the memory of a Linux workstation.",
-      "caption": "Watts and health of the battery, what the network moves each day, and the slots of the memory. Invented data."
-    },
-    {
-      "path": "media/styles-dark.png",
-      "theme": "dark",
+      "path": "media/styles-dark.webp",
       "alt": "Dark theme, invented data: the same three hosts with lines, with pixels, and with bars over six hours, each in other colours.",
       "caption": "Lines, pixels or bars, in six sets of colours, for up to the last six hours. Invented data."
     },
     {
-      "path": "media/styles-light.png",
-      "theme": "light",
-      "alt": "Light theme, invented data: the same three hosts with lines, with pixels, and with bars over six hours, each in other colours.",
-      "caption": "Lines, pixels or bars, in six sets of colours, for up to the last six hours. Invented data."
+      "path": "media/fleet-light.webp",
+      "alt": "Light theme, invented data: the overview of a Windows laptop, a Mac and a Linux workstation, the workstation's page and its CPU panel.",
+      "caption": "The same with Orca's light theme. Invented data."
     }
   ],
   "engines": { "orca": ">=1.4.274" },

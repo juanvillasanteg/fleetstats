@@ -55,5 +55,8 @@ text=${section#"$first"}
 [ "$first" = "## $version" ] || stop "CHANGELOG.md has to start with \"## $version\", and it starts with \"$first\""
 [[ $text =~ [^[:space:]] ]] || stop "CHANGELOG.md says nothing about $version"
 
+# What this prints is the text of the release, and nothing else.
+.github/size.sh >&2
+
 echo "$text"
 [ -z "$unchecked" ] || printf '\nThis version was not checked on %s before it was published, because GitHub had none available.\n' "$unchecked"

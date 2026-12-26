@@ -48,6 +48,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Here, for a pull request to say it and not the release. It takes no time.
+      - name: What Orca installs is not too large
+        run: .github/size.sh
       # What runs in the background goes on beside the steps after it, and the job still fails if it
       # does.
       - &orca
