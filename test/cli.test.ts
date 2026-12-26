@@ -117,16 +117,15 @@ describe('resolveCli', () => {
   })
 
   test('in Bun, where Orca says in the environment where its resources are, its own comes first', () => {
-    const before = process.env.ORCA_APP_RESOURCES_PATH
-    process.env.ORCA_APP_RESOURCES_PATH = path.resolve('/A/resources')
-    try {
-      const { path: file, source } = resolveCli(workerCliEnvironment(null), () => true)
-      assert.equal(path.dirname(file!), path.resolve('/A/resources/bin'))
-      assert.equal(source, 'bundled')
-    } finally {
-      if (before === undefined) delete process.env.ORCA_APP_RESOURCES_PATH
-      else process.env.ORCA_APP_RESOURCES_PATH = before
+    const first = (ORCA_APP_RESOURCES_PATH: string, resourcesPath?: string) => {
+      const { path: file, source } = resolveCli(workerCliEnvironment(null, { resourcesPath, env: { ORCA_APP_RESOURCES_PATH } }), () => true)
+      return [path.dirname(file!), source]
     }
+    assert.deepEqual(first(path.resolve('/A/resources')), [path.resolve('/A/resources/bin'), 'bundled'])
+    // Electron knows it by itself.
+    assert.deepEqual(first(path.resolve('/A/resources'), path.resolve('/B/resources')), [path.resolve('/B/resources/bin'), 'bundled'])
+    // One that is not a whole path would be wherever Orca was started from.
+    assert.notEqual(first('resources')[1], 'bundled')
   })
 
   test('nothing found says how to fix it', () => {

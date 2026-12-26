@@ -93,6 +93,11 @@ async function main(): Promise<void> {
     refresh: (watched, tell) => system.refresh(watched, (ms) => ((silent = ms === null ? silent + 1 : 0), tell?.(ms)))
   }
   const sampler = new LocalSampler(realOs, null, undefined, {}, platform === 'win32' ? guests : null)
+  // So that the first reading, of the time since the sampler was made, has something to say: it was always 0
+  // where the times of the cores are not read until they are looked at (realOs in src/sampler.ts). The ones
+  // after it are right even then.
+  work(300)
+  let first: Verdict | null = null
   let snapshot: MacSystem | null = null
   let table: ProcessTable | null = null
   const lists: Lists = new LastTwo()
@@ -111,7 +116,9 @@ async function main(): Promise<void> {
     table = await timed(`process list ${round + 1}`, () => processes.localTable())
     lists.add(asked, table && { table })
     await sampler.prepare()
-    verdicts = [ofCpu(sampler.sample().cpu, silent >= 4), ...ofSystem(snapshot, system.netCount?.()), ...ofProcesses(lists)]
+    const { cpu } = sampler.sample()
+    first ??= { ok: !!cpu && cpu.total > 0, what: `processor: something already in the first reading (${cpu?.total.toFixed(1)}%)` }
+    verdicts = [first, ofCpu(cpu, silent >= 4), ...ofSystem(snapshot, system.netCount?.()), ...ofProcesses(lists)]
   }
   console.log('system:', JSON.stringify(snapshot, null, 1))
   console.log(`     gpu: ${snapshot?.gpu ? `${snapshot.gpu.percent}%` : 'none reported'}; battery: ${snapshot?.battery ? JSON.stringify(snapshot.battery) : 'none reported'}`)

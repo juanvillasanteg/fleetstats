@@ -3,8 +3,9 @@
 //
 //   node tools/in-orca.ts tools/smoke-system.ts
 //
-// It is started with the options that Orca 1.4.321 gives it for a plugin. It does not take a script as Bun
-// does, not even with `BUN_BE_BUN`: it comes without Bun's command line, and without its test runner.
+// It is the same program with the same Bun, but not the way a plugin starts: Orca has it load the plugin and
+// talks to it, with little of the environment, and here it runs a script, with all of it. It does not take one
+// as Bun does, not even with `BUN_BE_BUN`: it comes without Bun's command line, and without its test runner.
 import { execFileSync, spawn } from 'node:child_process'
 import path from 'node:path'
 import { orcaResources, PROGRAM, RUN_SCRIPT } from './orca-files.ts'

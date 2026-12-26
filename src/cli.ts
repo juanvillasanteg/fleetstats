@@ -161,15 +161,15 @@ export function resolveCli(
 
 /** The worker's own surroundings, for `resolveCli`. Electron says where the resources are; for Bun, Orca
  *  puts it in the environment, and there neither of the other two paths leads to them. */
-export function workerCliEnvironment(override: string | null): CliEnvironment {
-  const resourcesPath = (process as { resourcesPath?: unknown }).resourcesPath ?? process.env.ORCA_APP_RESOURCES_PATH
+export function workerCliEnvironment(override: string | null, own: { resourcesPath?: unknown; env: NodeJS.ProcessEnv } = process): CliEnvironment {
+  const resourcesPath = own.resourcesPath ?? own.env.ORCA_APP_RESOURCES_PATH
   return {
     platform: process.platform,
-    resourcesPath: typeof resourcesPath === 'string' ? resourcesPath : null,
+    resourcesPath: typeof resourcesPath === 'string' && path.isAbsolute(resourcesPath) ? resourcesPath : null,
     execPath: process.execPath,
     entryScript: process.argv[1] ?? null,
-    home: process.env.HOME ?? process.env.USERPROFILE ?? null,
-    pathEnv: process.env.PATH ?? process.env.Path ?? null,
+    home: own.env.HOME ?? own.env.USERPROFILE ?? null,
+    pathEnv: own.env.PATH ?? own.env.Path ?? null,
     override
   }
 }

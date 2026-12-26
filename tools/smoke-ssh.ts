@@ -7,7 +7,8 @@
 // has come: a figure that is late is not a wrong one.
 //
 //   node tools/smoke-ssh.ts
-//   node tools/in-orca.ts tools/smoke-ssh.ts    in the program Orca runs the plugin in
+//   node tools/in-orca.ts tools/smoke-ssh.ts    in the program Orca runs the plugin in, with a `node` on the
+//                                               PATH that is Node itself, and not a script that starts it
 //
 // For Linux and Macs, which is what can be read. It needs `sshd`, which both have or can install.
 import { execFileSync, spawn } from 'node:child_process'
@@ -89,7 +90,7 @@ await until(() => said.includes('Server listening'), 20)
 // A program with a new line in its name, which anyone on a host can have, on a shell and an `ls`
 // that are not those of the tests. Node, also from Orca's program: a Mac does not run a copy of that one,
 // nor of what is its own.
-copyFileSync(onPath('node'), at('mi\nner'))
+copyFileSync(process.versions.bun ? onPath('node') : process.execPath, at('mi\nner'))
 const { child: odd, started } = startChild(at('mi\nner'))
 
 /** The processes the connection has running here. */
