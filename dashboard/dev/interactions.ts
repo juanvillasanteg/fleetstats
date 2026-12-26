@@ -1726,6 +1726,9 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       const half = await extremes(page)
       await pause()
       const at = await clockIn()
+      /** How many minutes before the pause an hour is, with midnight between them or not: one from after it is most of a day before. */
+      const minuteOf = (text: string): number => Number(/(\d\d):(\d\d)/.exec(text)![1]) * 60 + Number(/(\d\d):(\d\d)/.exec(text)![2])
+      const agoOf = (text: string): number => (minuteOf(at) - minuteOf(text) + 24 * 60) % (24 * 60)
       // Twenty minutes of a load that it had not had. A reading too near the last one would take its place.
       await page.clock.runFor(5_000)
       await page.evaluate(() => window.fake.change((machines) => machines.map((machine) => ({ ...machine, cpu: { ...machine.cpu, percent: 99, perCore: machine.cpu.perCore!.map(() => 99) } }))))
@@ -1738,7 +1741,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         await later(page)
         const all = await extremes(page)
         assert.equal(all.length, 3, period)
-        for (const text of all.slice(0, 2)) assert.ok(/\d\d:\d\d/.exec(text)![0] <= at, `${text}, and it was paused at ${at}`)
+        for (const text of all.slice(0, 2)) assert.ok(agoOf(text) <= 6 * 60, `${text}, and it was paused at ${at}`)
         assert.ok(Number(/(\d+)%$/.exec(all[0]!)![1]) < 95, all[0])
         // No more than six hours are kept, and some minutes have gone by since the pause.
         assert.equal((await labels(page))[0]!.includes('since'), period === '6 hours')

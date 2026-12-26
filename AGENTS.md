@@ -43,6 +43,7 @@ These are settled. Do not reopen them while working on something else.
 
 - **A test never waits for a time.** It waits for what is said or done: what a process writes, an element, another list. To let time pass it moves the clock on: `FakeTime`, `inStoppedTime` and `flush` in `test/helpers.ts`, Node's `mock.timers`, or `clock: true` and `page.clock` in the browser. That is quicker, and does not fail when the computer is busy. For a real process there are `until` and `gone`, beside them.
 - **What should not happen is given time too:** a second of the page's clock, with `later` or `read` in `dashboard/dev/interactions.ts`. A frame is too soon for what comes late.
+- **A test cannot depend on the time zone of the computer.** That of the CI is UTC, and not all are a whole number of hours away from it: `TZ=Pacific/Chatham npm test`.
 - `on()` in that file opens the panel with no animations, unless a test is about something that moves, with `calm: false`. Everything that moves is in its list `motions`, whose tests fail if it does not get to its end. What is new goes there.
 - **One file or one test:** `npm run test:one -- --test-name-pattern="a timeout" test/cli.test.ts`. In the browser, once the panel is built: `node --test --test-name-pattern="keeps its order" dashboard/dev/interactions.ts`.
 

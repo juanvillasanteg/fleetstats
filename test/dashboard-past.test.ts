@@ -350,12 +350,48 @@ describe('what is said of a longer period', () => {
   })
 
   test('the hours under it are even ones, and one with no room for its text is left out', () => {
-    const texts = (width: number, hours: number, ahead = 0): string[] => hoursOf('bars', width, hours * HOUR, NOW, ahead).map(({ text }) => text)
-    assert.ok(texts(300, 6).length === 3 && texts(300, 6).every((text) => /^\d[02468]:00$/.test(text)), String(texts(300, 6)))
-    assert.ok(texts(300, 1).length >= 2 && texts(300, 1).every((text) => /:[024]0$/.test(text)), String(texts(300, 1)))
-    const [last] = hoursOf('bars', 300, 6 * HOUR, NOW).slice(-1)
-    const room = 300 - (last!.at / 100) * 300 - 34
-    assert.equal(texts(300, 6, 2).length, room < 36 ? 2 : 3)
+    const texts = (hours: number): string[] => hoursOf('bars', 300, hours * HOUR, NOW).map(({ text }) => text)
+    assert.ok(texts(6).length >= 2 && texts(6).every((text) => /^\d[02468]:00$/.test(text)), String(texts(6)))
+    assert.ok(texts(1).length >= 2 && texts(1).every((text) => /:[024]0$/.test(text)), String(texts(1)))
+  })
+
+  test('so they are wherever the computer is, and on a day when its clocks change', () => {
+    const WIDTH = 300
+    const days = [
+      ...['UTC', 'Europe/Madrid', 'America/Los_Angeles', 'Asia/Kolkata', 'Asia/Kathmandu', 'Pacific/Chatham'].map((zone) => [zone, '2027-01-15T12:00:30Z'] as const),
+      // Put forward, and put back.
+      ['Europe/Madrid', '2027-03-28T04:20:00Z'], ['America/Los_Angeles', '2027-03-14T13:20:00Z'], ['Pacific/Chatham', '2027-09-25T18:20:00Z'],
+      ['Europe/Madrid', '2027-10-31T04:20:00Z'], ['Europe/Madrid', '2027-10-31T01:50:00Z'], ['Pacific/Chatham', '2027-04-03T17:20:00Z'], ['Australia/Lord_Howe', '2027-04-03T18:20:00Z']
+    ] as const
+    let left = 0
+    const here = process.env.TZ
+    try {
+      for (const [zone, at] of days) for (const hours of [1, 6]) {
+        // Only what tells the time by `Date` changes: the texts are still those of here.
+        process.env.TZ = zone
+        const now = Date.parse(at)
+        const { start, end } = frameOf(hours * HOUR, 30, now)
+        const said = (ahead: number): number[] => hoursOf('bars', WIDTH, hours * HOUR, now, ahead).map((one) => Math.round(start + (one.at / 100) * (end - start)))
+        // Each minute of its clock, and one that comes twice only the first time.
+        const seen = new Set<string>()
+        const wanted: number[] = []
+        for (let t = start; t < end; t += MIN) {
+          const clock = new Date(t)
+          const name = `${clock.getHours()}:${clock.getMinutes()}`
+          if (seen.has(name) || (hours === 1 ? clock.getMinutes() % 20 : clock.getHours() % 2 || clock.getMinutes())) continue
+          seen.add(name)
+          wanted.push(t)
+        }
+        const within = (room: number): number[] => wanted.filter((t) => ((t - start) / (end - start)) * WIDTH + room < WIDTH)
+        assert.deepEqual([said(0), said(2)], [within(34), within(70)], `${zone}, ${at}, ${hours} h`)
+        assert.ok(said(0).length >= 2, `${zone}, ${at}, ${hours} h`)
+        left += said(0).length - said(2).length
+      }
+    } finally {
+      if (here === undefined) delete process.env.TZ
+      else process.env.TZ = here
+    }
+    assert.ok(left > 0 && left < days.length * 2, `${left}`)
   })
 
   test('in a line, a moment before the half hour is told without its seconds', () => {

@@ -177,9 +177,16 @@ export function hoursOf(style: Style, width: number, period: number, now: number
   // As many as there is room for, one beside another.
   const every = least * Math.max(1, Math.ceil(HOUR_PX / ((least / (end - start)) * Math.max(1, width))))
   const out: { at: number; text: string }[] = []
-  // Of several hours, the even ones of where the person is.
-  const zone = new Date(now).getTimezoneOffset() * MINUTE
-  for (let t = Math.ceil((start - zone) / every) * every + zone; t < end; t += every) out.push({ at: ((t - start) / (end - start)) * 100, text: clock(t) })
+  // By the clock of where the person is, whose hours can begin at any quarter of one here, and which can change
+  // on the way: then an hour is not there, or comes twice and is said once.
+  const said = new Set<number>()
+  const step = Math.min(least, 5 * MINUTE)
+  for (let t = Math.ceil(start / step) * step; t < end; t += step) {
+    const local = t - new Date(t).getTimezoneOffset() * MINUTE
+    if (local % every || said.has(local)) continue
+    said.add(local)
+    out.push({ at: ((t - start) / (end - start)) * 100, text: clock(t) })
+  }
   // The last one may have no room for its text.
   const room = 100 - (HOUR_PX + (ahead && Math.max(0, HOUR_PX + 4 - ahead))) / Math.max(1, width) * 100
   return out.filter(({ at }) => at < room)
