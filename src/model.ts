@@ -556,6 +556,9 @@ export type Minutes = {
   mean: Omit<MinuteColumns, 'user'>
   high: MinuteColumns
   low: MinuteColumns
+  /** For how much of a minute it was read, in ms, where that is not all of it. Only of a figure that has such a
+   *  minute, and present only when there is one. */
+  read?: MinuteColumns
 }
 
 export type HealthThresholds = { busy: number; strained: number; critical: number }

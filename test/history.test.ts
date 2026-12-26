@@ -148,6 +148,16 @@ describe('the last six hours, minute by minute', () => {
     assert.deepEqual(minutes.mean.cpu, [80, null, null, null, null, null, null, null, 10, 0])
   })
 
+  test('says for how long each figure was read in a minute, where that was not all of it', () => {
+    const { minutes } = ringOf(each(5 * SEC, 4 * MIN, 5 * SEC, (t) => ({ cpu: 10, cs: 4, mem: 30, ...(t <= MIN + 20 * SEC ? { gw: 50 } : {}), ...(t > 2 * MIN && t % (10 * SEC) === 0 ? { rx: 100 } : {}) })))
+    assert.deepEqual(minutes.read, { gw: [null, 20 * SEC, null, null], rx: [null, null, 30 * SEC, 30 * SEC] }, 'nor of one in which it was not read at all')
+    // One found in the middle of a minute; and the parts of the processor are of all that it did, or not known.
+    const found = ringOf([...each(MIN + 40 * SEC, 4 * MIN, 5 * SEC, (t) => ({ cpu: 10, ...(t === 100 * SEC || t > 3 * MIN + 10 * SEC ? {} : { cs: 4 }) }))]).minutes
+    assert.deepEqual(found.read, { cpu: [25 * SEC, null, null], cs: [25 * SEC, null, null], user: [25 * SEC, null, null] })
+    assert.deepEqual(found.mean.cs, [4, 4, null])
+    assert.equal('read' in ringOf(each(5 * SEC, 4 * MIN, 5 * SEC, () => ({ cpu: 10 }))).minutes, false, 'one that has always been read sends what it did')
+  })
+
   test('has no holes for a host read once a minute, give or take, and has one where it did not answer', () => {
     const times = [59, 121, 179, 241, 300, 1_000, 1_058].map((s) => s * SEC)
     const { minutes } = ringOf(times.map((t, i) => ({ t, cpu: i + 1 })), HOUR)
@@ -382,14 +392,15 @@ describe('the last six hours, minute by minute', () => {
           of.set(n, [...(of.get(n) ?? []), { point, ms: Math.min(point.t, n * MIN + MIN) - from }])
         }
       })
-      const { t, mean, high, low } = ring.minutes(now)!
+      const { t, mean, high, low, read: told } = ring.minutes(now)!
       assert.ok(gaps(t).every((gap) => gap === MIN), 'none twice, missing or out of its place')
       for (const key of ['cpu', 'gt'] as const) {
         t.forEach((at, i) => {
           const read = (of.get(Math.floor(at / MIN)) ?? []).flatMap(({ point, ms }) => (typeof point[key] === 'number' ? [{ value: point[key], ms }] : []))
           const said = [mean[key]?.[i] ?? null, high[key]?.[i] ?? null, low[key]?.[i] ?? null]
-          if (read.length === 0) return assert.deepEqual(said, [null, null, null], `${key} at ${at}`)
+          if (read.length === 0) return assert.deepEqual([...said, told?.[key]?.[i] ?? null], [null, null, null, null], `${key} at ${at}`)
           const sum = (what: (one: (typeof read)[number]) => number): number => read.reduce((total, one) => total + what(one), 0)
+          assert.equal(told?.[key]?.[i] ?? MIN, sum(({ ms }) => ms), `how long, ${key} at ${at}`)
           assert.ok(Math.abs(said[0]! - sum(({ value, ms }) => value * ms) / sum(({ ms }) => ms)) < 0.051, `${key} at ${at}`)
           const values = read.map(({ value }) => value)
           assert.deepEqual(said.slice(1), [Math.max(...values), Math.min(...values)])

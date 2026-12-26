@@ -104,17 +104,17 @@ function joined(before: Minutes, after: Minutes): Minutes {
     ...(one?.slice(drop) ?? new Array<null>(before.t.length - drop).fill(null)),
     ...(other ?? new Array<null>(after.t.length).fill(null))
   ]
-  const both = (which: 'mean' | 'high' | 'low'): Columns => eachColumn([before[which], after[which]], column)
-  return { rev: after.rev, t: [...before.t.slice(drop), ...after.t], ...((before.ce || after.ce) && { ce: column(before.ce, after.ce) }), mean: both('mean'), high: both('high'), low: both('low') }
+  const both = (which: 'mean' | 'high' | 'low' | 'read'): Columns => eachColumn([before[which] ?? {}, after[which] ?? {}], column)
+  return { rev: after.rev, t: [...before.t.slice(drop), ...after.t], ...((before.ce || after.ce) && { ce: column(before.ce, after.ce) }), mean: both('mean'), high: both('high'), low: both('low'), ...((before.read || after.read) && { read: both('read') }) }
 }
 
 /** Those that were over at `until`. */
-function cutAt(minutes: Minutes, until: number): Minutes | null {
-  const { rev, t, ce, mean, high, low } = minutes
+export function cutAt(minutes: Minutes, until: number): Minutes | null {
+  const { rev, t, ce, mean, high, low, read } = minutes
   const count = t.filter((middle) => middle + MINUTE_MS / 2 <= until).length
   if (count === t.length) return minutes
   const cut = (columns: Columns): Columns => eachColumn([columns], (column) => column!.slice(0, count))
-  return count ? { rev, t: t.slice(0, count), ...(ce && { ce: ce.slice(0, count) }), mean: cut(mean), high: cut(high), low: cut(low) } : null
+  return count ? { rev, t: t.slice(0, count), ...(ce && { ce: ce.slice(0, count) }), mean: cut(mean), high: cut(high), low: cut(low), ...(read && { read: cut(read) }) } : null
 }
 
 export const MINUTES: Omit<Kind<Minutes, Minutes>, 'ask'> = {

@@ -232,13 +232,13 @@ export class Told {
   }
 }
 
-/** One figure, in the place of each minute, or NaN where it was not read; and of the newest one, how long
- *  its readings stand for, and each by how long it does, added up. */
-type Track = { mean: Float32Array; high: Float32Array; low: Float32Array; sum: number; ms: number }
+/** One figure, in the place of each minute, or NaN where it was not read, and for how many ms it was; and of
+ *  the newest one, how long its readings stand for, and each by how long it does, added up. */
+type Track = { mean: Float32Array; high: Float32Array; low: Float32Array; read: Uint16Array; sum: number; ms: number }
 
-/** Each minute of the last six hours: of each figure, its average over that time, the highest reading and
- *  the lowest. One that stands for some of two minutes is in both, with what it has of each. It takes the
- *  same whatever the pace they are read at: some 4 kB a figure. */
+/** Each minute of the last six hours: of each figure, its average over the time it was read, how long that
+ *  was, the highest reading and the lowest. One that stands for some of two minutes is in both, with what it
+ *  has of each. It takes the same whatever the pace they are read at: some 5 kB a figure. */
 class MinuteRing {
   private readonly tracks = new Map<MinuteFigure, Track>()
   /** 1 where the CPU of a minute is only an estimate from the load. */
@@ -287,6 +287,8 @@ class MinuteRing {
       if (figure !== 'user') out.mean[figure] = column(track.mean)
       out.high[figure] = column(track.high)
       out.low[figure] = column(track.low)
+      const read = minutes.map((n) => n % MINUTES_KEPT).map((place) => (track.read[place]! < MINUTE_MS && !Number.isNaN(track.mean[place]) ? track.read[place]! : null))
+      if (read.some(isRead)) (out.read ??= {})[figure] = read
     }
     return out
   }
@@ -330,6 +332,7 @@ class MinuteRing {
     const known = system.sum + user.sum
     // Of one that did nothing while they were known, and something while they were not, there is no saying.
     const isKnown = system.ms >= cpu.ms * PARTS_KNOWN && (known > 0 || all === 0)
+    system.read[place] = user.read[place] = cpu.read[place]!
     const part = isKnown ? all && all * (system.sum / known) : Number.NaN
     for (const [{ mean, high, low }, value] of [[system, part], [user, all - part]] as const) {
       mean[place] = value
@@ -344,7 +347,7 @@ class MinuteRing {
     let track = this.tracks.get(figure)
     if (!track) {
       const none = (): Float32Array => new Float32Array(MINUTES_KEPT).fill(Number.NaN)
-      track = { mean: none(), high: none(), low: none(), sum: 0, ms: 0 }
+      track = { mean: none(), high: none(), low: none(), read: new Uint16Array(MINUTES_KEPT), sum: 0, ms: 0 }
       this.tracks.set(figure, track)
     }
     const place = this.newest % MINUTES_KEPT
@@ -352,6 +355,7 @@ class MinuteRing {
     track.sum += value * ms
     track.ms += ms
     track.mean[place] = track.sum / track.ms
+    track.read[place] = Math.ceil(track.ms)
     track.high[place] = first ? value : Math.max(track.high[place]!, value)
     track.low[place] = first ? value : Math.min(track.low[place]!, value)
   }

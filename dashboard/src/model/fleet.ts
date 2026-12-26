@@ -3,7 +3,7 @@ import type { FleetThresholds, MachineView, MinuteFigure, Minutes } from '../../
 import { MINUTE_MS } from '../../../src/history.ts'
 import { label } from '../../../src/host-label.ts'
 import { known, newestIn, type Series } from '../charts/slots.ts'
-import { endOf, type Past } from '../data/past.ts'
+import { cutAt, endOf, type Past } from '../data/past.ts'
 import { say } from '../text/index.ts'
 
 /** A host as the worker tells of it and, while a longer time than its half hour is looked at, what there was
@@ -108,8 +108,8 @@ function told(machine: MachineView, name: SeriesName, all: Series, estimated: Se
   return series.v.some(known) ? series : null
 }
 
-/** A host's readings of one thing in the last half hour, or null where there is none: what is told of what is
- *  to come goes by these, whatever the time that is looked at. */
+/** A host's readings of one thing in the last half hour, or null where there is none: how fast a battery goes is
+ *  told by these, whatever the time that is looked at. */
 export function recentOf(machine: MachineView, name: SeriesName): Series | null {
   const { history } = machine
   const v = columnOf(history, figureOf(machine, name, [history]))
@@ -134,8 +134,17 @@ export function seriesOf(machine: Machine, name: SeriesName): Series | null {
   const t = history.t.slice(from)
   /** With nulls for those of which there is nothing. */
   const joined = <T>(before: readonly T[] | undefined, since: readonly T[] | undefined): (T | null)[] => [...(before ?? kept.t.map(() => null)), ...(since?.slice(from) ?? t.map(() => null))]
-  const series: Series = { t: [...kept.t, ...t], v: joined(columnOf(kept.mean, figure), columnOf(history, figure)), minutes: kept.t.length, high: kept.high[figure], low: kept.low[figure], ...whole }
+  const series: Series = { t: [...kept.t, ...t], v: joined(columnOf(kept.mean, figure), columnOf(history, figure)), minutes: kept.t.length, high: kept.high[figure], low: kept.low[figure], read: kept.read?.[figure], ...whole }
   return told(machine, name, series, (kept.ce || history.ce) && joined(kept.ce, history.ce))
+}
+
+/** The same with every reading there is, for what is told to the second: the minutes are only for before the
+ *  half hour. */
+export function closelyOf(machine: Machine, name: SeriesName): Series | null {
+  const { history, past } = machine
+  if (!past?.kept) return seriesOf(machine, name)
+  const kept = cutAt(past.kept, history.t[0] ?? Number.POSITIVE_INFINITY)
+  return seriesOf({ ...machine, past: { ...past, kept } }, name)
 }
 
 export type System = 'mac' | 'windows' | 'linux'

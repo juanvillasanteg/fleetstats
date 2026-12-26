@@ -205,7 +205,7 @@ describe('why', () => {
     assert.equal(young(3, falling, { period: 5 * MIN }), 'CPU averages 26% and memory 40%.', 'it is enough of a shorter period')
     // Over its limit since before it was read: for how long is not known.
     assert.equal(young(6, () => [91, 40]), 'CPU is above 85%.')
-    assert.equal(young(20, () => [91, 40]), 'CPU has been above 85% for at least 19 minutes.')
+    assert.equal(young(20, () => [91, 40]), 'CPU has been above 85% for at least 20 minutes.')
     assert.equal(young(6, (i) => [i < 36 ? 91 : 30, 40]), 'CPU has been above 85% for 3 minutes.', 'but when it was seen to start, it is')
   })
   test('an average is not put beside a figure of now', () => {
