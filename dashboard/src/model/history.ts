@@ -1,7 +1,7 @@
 // What a stretch of a host's readings says: its average, since when it is over a limit, and
 // whether it jumped. Pure functions over columns of readings (charts/slots.ts).
 import { GAP_MS } from '../../../src/history.ts'
-import { frameOf, isIn, known, lastsOf, slotsOf, type Series, type Span } from '../charts/slots.ts'
+import { frameOf, isIn, known, lastsOf, newestIn, slotsOf, type Series, type Span } from '../charts/slots.ts'
 
 const MINUTE = 60_000
 /** A dip under a limit shorter than this does not end the time over it. */
@@ -191,13 +191,7 @@ export function toldOf(series: Series | null, period: number, now: number): (Sum
 }
 
 /** The newest value that was read. */
-export function lastOf(series: Series | null): number | null {
-  for (let i = (series?.v.length ?? 0) - 1; i >= 0; i -= 1) {
-    const value = series!.v[i]
-    if (known(value)) return value
-  }
-  return null
-}
+export const lastOf = (series: Series | null): number | null => series?.v[newestIn(series.v)] ?? null
 
 /** Since when a series has been at `limit` or over: null when its newest reading is under it.
  *  `whole` when it was already so at the first reading there is, or the first after a gap, so it is

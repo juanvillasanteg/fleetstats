@@ -10,9 +10,10 @@ import { createFleetBinding } from '../dashboard/src/data/binding.ts'
 import { coreHistory } from '../dashboard/src/data/cores.ts'
 import { CORE_MINUTES, MINUTES, pastKeeper, type Asked, type CoreMinutes } from '../dashboard/src/data/past.ts'
 import { seriesOf, recentOf, type Machine, type SeriesName } from '../dashboard/src/model/fleet.ts'
-import { divideAll, holeOf, hoursOf, plainSpec, readAt } from '../dashboard/src/model/graph.ts'
+import { divideAll, hoursOf, labelOf, plainSpec, readAt } from '../dashboard/src/model/graph.ts'
 import { coveredOf, summaryOf } from '../dashboard/src/model/history.ts'
 import { chartOf } from '../dashboard/src/model/view.ts'
+import { clock } from '../dashboard/src/text/figures.ts'
 import { SCENES, THRESHOLDS } from '../dashboard/dev/samples.ts'
 import { flush } from './helpers.ts'
 
@@ -237,6 +238,8 @@ function past(hours: number, pointAt: (ago: number) => Partial<HistoryPoint> | n
   return { ...machine!, history, past: { kept: ring.minutes(NOW), awaited: false } }
 }
 const series = (machine: Machine, name: SeriesName = 'tot'): Series => seriesOf(machine, name)!
+/** Since when a screen reader is told that there is anything of a series, or nothing if it is not told. */
+const saidOf = ({ since }: Series, hours: number): string => labelOf('', since, hours * HOUR, NOW)
 const fleetOf = (machine: Machine, hours: number) => ({ machine, fleet: { machines: [machine], now: NOW, period: hours * HOUR, rate: 2_000, thresholds: THRESHOLDS, fahrenheit: false } })
 
 describe('the minutes and the readings as one', () => {
@@ -314,7 +317,7 @@ describe('the minutes and the readings as one', () => {
     assert.deepEqual([slots.filter((slot) => slot === null).length, slots[0]!.mean, slots.at(-1)!.mean], [14, 30, 30])
     const { chart } = { chart: chartOf(fleetOf(slept, 6), 'tot', { title: 'Usage', now: 30 })! }
     assert.deepEqual([chart.told, chart.range!.mean, chart.range!.high], [0, null, '30%'])
-    assert.equal(holeOf(chart.series.since, 6 * HOUR, NOW), 0, 'it is not that there is nothing before')
+    assert.equal(saidOf(chart.series, 6), '', 'it is not that there is nothing before')
   })
 })
 
@@ -323,7 +326,7 @@ describe('what is said of a longer period', () => {
     const machine = past(6, () => ({ cpu: 30, rx: 1e6 }))
     for (const kept of [null, machine.past!.kept]) {
       const chart = chartOf(fleetOf({ ...machine, past: { kept, awaited: true } }, 6), 'down', { title: 'Received', now: 1, sum: String })!
-      assert.deepEqual([chart.range, chart.told, chart.total, holeOf(chart.series.since, 6 * HOUR, NOW)], [null, 0, null, 0])
+      assert.deepEqual([chart.range, chart.told, chart.total, saidOf(chart.series, 6)], [null, 0, null, ''])
       assert.ok(chart.series.t.length > 0, 'and it is drawn')
     }
   })
@@ -332,14 +335,18 @@ describe('what is said of a longer period', () => {
     const young = past(2, () => ({ cpu: 30 }))
     const { series } = chartOf(fleetOf(young, 6), 'tot', { title: 'Usage', now: 30 })!
     assert.ok(Math.abs(series.since! - (NOW - 2 * HOUR)) <= MIN)
-    assert.ok(Math.abs(holeOf(series.since, 6 * HOUR, NOW) - 4 / 6) < 0.01)
-    assert.equal(holeOf(series.since, HOUR, NOW), 0)
+    assert.deepEqual([saidOf(series, 6), saidOf(series, 1)], [`, since ${clock(NOW - 2 * HOUR)}`, ''])
+    // It stays empty: it is not drawn as if it had been at nothing, nor does the rest take its place.
+    for (const style of ['bars', 'lines', 'pixels'] as const) {
+      const { slots } = divideAll([plainSpec(series)], style, 240, 6 * HOUR, NOW)[0]!
+      assert.ok(slots.every((slot, k) => Math.abs(k - slots.length * (4 / 6)) <= 1 || Boolean(slot) === k > slots.length * (4 / 6)), style)
+    }
     // Where the worker keeps none, since the half hour began.
     const none = chartOf(fleetOf({ ...young, past: { kept: null, awaited: false } }, 1), 'tot', { title: 'Usage', now: 30 })!
-    assert.ok(Math.abs(holeOf(none.series.since, HOUR, NOW) - 0.5) < 0.02)
+    assert.match(saidOf(none.series, 1), /^, since \d\d:\d\d$/)
     // And it is of the host, not of one figure that was read later.
     const late = past(6, (ago) => ({ cpu: 30, gpu: ago < HOUR ? 50 : null }))
-    assert.equal(holeOf(chartOf(fleetOf(late, 6), 'gpu', { title: 'GPU', now: 50 })!.series.since, 6 * HOUR, NOW), 0)
+    assert.equal(saidOf(chartOf(fleetOf(late, 6), 'gpu', { title: 'GPU', now: 50 })!.series, 6), '')
   })
 
   test('with the periods there were, what is drawn and said is what the readings say', () => {
@@ -430,8 +437,9 @@ describe('the cores of a longer period', () => {
     assert.equal(Math.max(...(first!.high as number[])), 90)
     assert.ok(first!.t.every((t, i) => i === 0 || t > first!.t[i - 1]!))
     assert.ok(first!.t.at(-1)! > NOW - 2 * CORE_STEP_MS)
-    assert.ok(Math.abs(NOW - of({ kept, awaited: false }).since - 2 * HOUR) <= MIN)
-    assert.deepEqual([of({ kept, awaited: false }).asked, of({ kept, awaited: true }).asked], [true, false])
+    assert.ok(Math.abs(NOW - of({ kept, awaited: false }).since! - 2 * HOUR) <= MIN)
+    assert.equal(of({ kept, awaited: true }).since, null, 'there may be more')
+    assert.deepEqual([false, true].map((awaited) => of({ kept, awaited }).each()[0]!.since), [of({ kept, awaited: false }).since, undefined])
     // What is new goes after what there was.
     ring.add([1, 2, 3, 4], NOW + MIN)
     ring.add([1, 2, 3, 4], NOW + 2 * MIN)

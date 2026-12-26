@@ -112,15 +112,15 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
   const common = () => ({ v: 1 as const, seq, generatedAt: Date.now(), mode: 'fast' as const, intervalMs: beat, cli: { path: '/usr/bin/orca', source: null, error: null, ...(listed && !old ? { listed } : {}) }, thresholds: THRESHOLDS, fahrenheit: behind ? fahrenheit : settings.values.fahrenheit === true, historyRev: 0, run: 'sample' })
   const emit = (event: string, payload: unknown): void => listeners.get(event)?.forEach((handler) => handler(payload))
 
-  /** One more reading of every host that answers. */
-  function read(): void {
+  /** One more reading of every host that answers. `load`: of its processor, which is else near what it was. */
+  function read(load?: number): void {
     const now = Date.now()
     const appended: Record<string, HistoryColumns> = {}
     const roll = (value: number | null | undefined, by: number, max = 100): number | null => (typeof value === 'number' ? Math.max(0, Math.min(max, value + (Math.random() - 0.5) * by)) : null)
     machines = machines.map((machine) => {
       if (!machine.online || machine.cpu.percent === null || !machine.memory) return machine
       const { history, memory, system } = machine
-      const point: HistoryColumns = { t: [now], cpu: [roll(machine.cpu.percent, 6)], mem: [roll(history.mem.at(-1), 0.6)] }
+      const point: HistoryColumns = { t: [now], cpu: [load ?? roll(machine.cpu.percent, 6)], mem: [roll(history.mem.at(-1), 0.6)] }
       if (history.ram) point.ram = [roll(history.ram.at(-1), 0.6)]
       if (history.ce) point.ce = [1]
       if (history.cs) point.cs = [Math.min(point.cpu[0]!, roll(history.cs.at(-1), 2)!)]
@@ -169,7 +169,7 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
     if (!live || wanted === beat) return
     beat = wanted
     clearInterval(timer)
-    timer = setInterval(read, wanted)
+    timer = setInterval(() => read(), wanted)
   }
 
   const pass = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))

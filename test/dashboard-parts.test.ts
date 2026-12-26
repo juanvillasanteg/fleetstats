@@ -9,7 +9,7 @@ import { frameOf, isIn } from '../dashboard/src/charts/slots.ts'
 import { coreHistory } from '../dashboard/src/data/cores.ts'
 import { host as sample, KINDS, processesFor, SCENES, THRESHOLDS, young } from '../dashboard/dev/samples.ts'
 import type { Fleet } from '../dashboard/src/model/fleet.ts'
-import { addUp, divide, divideEstimate, plainSpec, readAt } from '../dashboard/src/model/graph.ts'
+import { addUp, divide, divideEstimate, labelOf, plainSpec, readAt } from '../dashboard/src/model/graph.ts'
 import { climbsOf, coveredOf, forecastOf, summaryOf } from '../dashboard/src/model/history.ts'
 import { cardOf as overview, type Part } from '../dashboard/src/model/host.ts'
 import { kindOf as kindOfProgram, NAMES, type Kind } from '../dashboard/src/model/kinds.ts'
@@ -187,7 +187,9 @@ describe('the processor', () => {
     assert.deepEqual(missed.halves.map((half) => valueOf(half)), ['–', '–'])
   })
 
-  test('the cores say since when there are readings of them, and nothing once it is the whole period', () => {
+  /** What a screen reader is told of since when there is anything of the cores of a host. */
+  const saidOf = (host: Host): string => labelOf('', blockOf(panelOf('cpu', host).blocks, 'cores')!.cores?.since, host.fleet.period, NOW).replace(/\d\d:\d\d/, 'then')
+  test('of the cores it is said since when there are readings of them, and nothing once it is the whole period', () => {
     const { machine } = named('three', 'linux-amd')
     const said = (minutes: number, answer: boolean, period = 30): string => {
       const cores = coreHistory()
@@ -195,13 +197,11 @@ describe('the processor', () => {
       for (let i = minutes * 12; i >= 0; i -= 1) ring.add(machine.cpu.perCore!, NOW - i * 5 * SEC)
       cores.record([machine])
       if (answer) cores.recall(machine.id, ring.pack())
-      const host = hostOf(machine, fleetOf([machine], { period: period * MIN }), cores.of(machine.id), processesOf(machine, null, 'machine'))
-      return blockOf(panelOf('cpu', host).blocks, 'cores')!.note.replace(/\d\d:\d\d/, 'then')
+      return saidOf(hostOf(machine, fleetOf([machine], { period: period * MIN }), cores.of(machine.id), processesOf(machine, null, 'machine')))
     }
-    assert.deepEqual([said(3, true), said(31, true), said(6, true, 5)], ['since then', '', ''])
+    assert.deepEqual([said(3, true), said(31, true), said(6, true, 5)], [', since then', '', ''])
     assert.equal(said(3, false), '', 'of no time until the worker answers')
-    const never = { ...named('three', 'linux-amd').host, cores: null }
-    assert.equal(blockOf(panelOf('cpu', never).blocks, 'cores')!.note, '', 'nor of a host that has just come')
+    assert.equal(saidOf({ ...named('three', 'linux-amd').host, cores: null }), '', 'nor of a host that has just come')
   })
   test('up to 32 cores can be seen as graphs or as a map, and more only as a map', () => {
     const views = (count: number): string => {
@@ -218,7 +218,7 @@ describe('the processor', () => {
     cores.record([machine])
     cores.recall(machine.id, null)
     cores.recall('gone', null)
-    assert.match(blockOf(panelOf('cpu', hostOf(machine, fleetOf([machine]), cores.of(machine.id), processesOf(machine, null, 'machine'))).blocks, 'cores')!.note, /^since \d\d:\d\d$/)
+    assert.equal(saidOf(hostOf(machine, fleetOf([machine]), cores.of(machine.id), processesOf(machine, null, 'machine'))), ', since then')
   })
 })
 

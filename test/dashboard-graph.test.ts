@@ -38,6 +38,13 @@ describe('stretches of time', () => {
     assert.deepEqual([last!.mean, last!.peak, last!.pick, last!.at], [30, 90, 90, NOW - 30 * SEC])
   })
 
+  test('what stands out in one that is over does not change with what is read after it', () => {
+    // 5 and 60 are as far from the 30 around them, and what comes next would tip it either way.
+    const series: Series = { t: [NOW - 90 * SEC, NOW - 80 * SEC, NOW - 50 * SEC, NOW - 40 * SEC, NOW - 30 * SEC, NOW - 10 * SEC], v: [30, 30, 5, 30, 60, 30] }
+    const picks = [0, 30, 100].map((value) => slotsOf({ t: [...series.t, NOW - SEC], v: [...series.v, value] }, frameOf(90 * SEC, 3, NOW))[1]!.pick)
+    assert.equal(new Set(picks).size, 1, String(picks))
+  })
+
   test('a slow beat leaves no holes: a stretch with no reading takes what is between its neighbours', () => {
     assert.deepEqual(means(readings(3, 60 * SEC, (i) => 30 - i * 10), 2 * MIN, 4), [12.5, 20, 22.5, 30])
   })
@@ -343,8 +350,8 @@ describe('reading a graph', () => {
   const at = (value: string): RegExp => new RegExp(`^${value}$`)
   test('a bar gives its average and its stretch, a line the moment of its reading', () => {
     const s = spec()
-    const bars = readAt(divide(s, 'bars', 150, 30 * MIN, NOW), 'bars', 14)
-    assert.equal(bars.value, 90)
+    const bars = readAt(divide(s, 'bars', 150, 30 * MIN, NOW), 'bars', 13)
+    assert.equal(bars.value, 40)
     assert.match(bars.when, at('\\d\\d:\\d\\d-\\d\\d:\\d\\d'))
     assert.match(readAt(divide(s, 'lines', 150, 5 * MIN, NOW), 'lines', 10).when, at('\\d\\d:\\d\\d:\\d\\d'))
   })

@@ -10,10 +10,10 @@ import type { CoreMinutes, Past } from './past.ts'
 
 /** What is known of one host. */
 export type Cores = {
-  /** The start of the oldest time there is something of. */
-  since: number
-  /** Whether the worker has been asked: until it answers, there may be more. */
-  asked: boolean
+  /** The start of the oldest time there is something of: null until the worker answers, for there may be more. */
+  since: number | null
+  /** When the newest reading was. */
+  last: number
   /** The average of each core in each stretch of `frame`, or null where nothing was read. */
   columns(frame: Frame): (number[] | null)[]
   /** Each core as a series of its averages of 5 s, after those of a minute if there are any. */
@@ -92,7 +92,7 @@ function eachOf(host: Host, past: CoreMinutes | null): Series[] {
     t.push(start + CORE_STEP_MS / 2)
     loads.forEach((load, i) => v[i]!.push(load))
   }
-  const series = v.map((values, i) => ({ t, v: values, ...(minutes && { minutes, high: tops[i]! }) }))
+  const series = v.map((values, i) => ({ t, v: values, last: ring.last, ...(minutes && { minutes, high: tops[i]! }) }))
   host.each = { last: ring.last, past, series }
   return series
 }
@@ -130,16 +130,17 @@ export function coreHistory(): CoreHistory {
     },
     of(id, past) {
       const host = hosts.get(id)
-      const since = host?.ring.since
-      if (!host || typeof since !== 'number') return null
+      const start = host?.ring.since
+      if (!host || typeof start !== 'number') return null
       // Those of before it had another number of them are of no use.
       const kept = past?.kept?.count === host.ring.count ? past.kept : null
       const [first] = kept?.read.keys() ?? []
+      const since = host.asked && !past?.awaited ? Math.min(start, first ?? start) : null
       return {
-        since: Math.min(since, first ?? since),
-        asked: host.asked && !past?.awaited,
+        since,
+        last: host.ring.last,
         columns: (frame) => (kept ? longColumnsOf(host, kept, frame) : columnsOf(host, frame)),
-        each: () => eachOf(host, kept)
+        each: () => eachOf(host, kept).map((series) => (since === null ? series : { ...series, since }))
       }
     }
   }
