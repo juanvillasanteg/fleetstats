@@ -46,7 +46,7 @@ export class SixHours {
     history.t.forEach((t, i) => {
       if (t <= last) return
       const point = Object.fromEntries(Object.entries(history).map(([figure, values]) => [figure, values[i] ?? null])) as unknown as HistoryPoint
-      this.add(kept, point, cpu)
+      this.add(kept, { ...point, cpuEst: history.ce?.[i] === 1 }, cpu)
     })
     return kept
   }
@@ -78,6 +78,7 @@ export class SixHours {
         })
       ) as unknown as HistoryPoint
       point.t = at
+      point.cpuEst = Boolean(first.ce)
       if (first.cs !== null && first.cs !== undefined) point.cs = (point.cpu! * first.cs) / Math.max(1, first.cpu!)
       if (typeof point.bat === 'number') point.bat = Math.round(point.bat)
       // What makes the level go as it does.

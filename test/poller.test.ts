@@ -573,6 +573,20 @@ describe('tiers and the beacon', () => {
     assert.deepEqual(history.all().map(({ bw }) => bw).slice(-2), [-15.5, 42])
   })
 
+  test('the newest reading of its beacon is in the history, however close to the estimate that came first', async () => {
+    for (const ago of [0, 300, 900, 2_000, 4_900]) {
+      const t = setup({ envs: [env] })
+      t.state.plugins.set('env-a', runningPlugin())
+      const written = t.time.now() + 400 - ago
+      t.state.logs.set('env-a', () => beaconLogs({ key: 'local.fleetstats', lastT: written + SKEW, count: 10, cpu: 37 }))
+      await t.poller.runOnce()
+      const { state, history } = t.machine('env-a')!
+      const newest = history.all().filter(({ cpuEst }) => !cpuEst).at(-1)!
+      assert.deepEqual([state.cpu.percent, newest.cpu], [37, 37])
+      assert.ok(Math.abs(newest.t - written) < 500, `written ${ago} ms ago, and there is one of ${t.time.now() - newest.t} ms ago`)
+    }
+  })
+
   test('a machine that runs the original Fleet Monitor is read as one that runs this plugin', async () => {
     const t = setup({ envs: [env] })
     t.state.plugins.set('env-a', runningPlugin('someone.fleet-monitor'))
@@ -830,6 +844,24 @@ describe('discovery', () => {
     }
     assert.deepEqual(t.poller.entries().map((e) => e.state.name), ['this-desktop', 'B renamed'])
     assert.ok(t.cli.count(isEnvList) >= 2)
+  })
+
+  test('when a counter is read again, whoever had the readings on the way is told to ask for them', async () => {
+    const t = setup()
+    const net = { iface: 'eth0', rxBytesPerSec: 5, txBytesPerSec: 5 }
+    const revs: number[] = []
+    // Read, not for ten seconds, read, not for a minute, and read.
+    for (const seconds of [0, 5, 20, 25, 90, 95]) {
+      for (const until = 1_800_000_000_000 + seconds * 1_000; t.time.now() < until; ) {
+        t.time.advance(5_000)
+        const isRead = t.time.now() >= until
+        t.setSample(localSample({ t: t.time.now(), system: { net: isRead ? net : null, disk: null, gpu: null, battery: null } }))
+        t.poller.onLocalSample()
+      }
+      revs.push(t.poller.historyRevision())
+    }
+    assert.deepEqual(revs, [0, 0, 0, 0, 1, 1], 'what is of the last seconds goes with every reading')
+    assert.ok(t.machine('local')!.history.all().every(({ rx }) => rx === 5 || rx === undefined))
   })
 
   test('the local machine adds a history point per sampler reading', async () => {

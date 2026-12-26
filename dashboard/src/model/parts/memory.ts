@@ -2,8 +2,7 @@
 import type { MacMemory, MachineView, MemoryKind, MemoryKit, WinMemory } from '../../../../src/model.ts'
 import { gib, memorySize, memoryTotal, percent } from '../../text/figures.ts'
 import { figure, say, type Key } from '../../text/index.ts'
-import { parentOf, recentOf } from '../fleet.ts'
-import { forecastOf, type Forecast } from '../history.ts'
+import { parentOf } from '../fleet.ts'
 import { heaviest } from '../processes.ts'
 import { isAlarming, limitOf, memoryOf as readable } from '../status.ts'
 import { chartOf, graph, noteOf, sentences, some, table, type Block, type Chart, type Host, type Note, type PartView, type Row, type Share, type Slot } from '../view.ts'
@@ -12,14 +11,6 @@ import { limitsOf } from './limits.ts'
 type Memory = NonNullable<MachineView['memory']>
 
 const HEIGHT = 108
-
-/** When it gets to its next limit, if it is clearly on its way there. */
-function forecast({ machine, fleet }: Host): Forecast | null {
-  const series = recentOf(machine, 'mem')
-  const limit = limitOf(machine, 'memory', fleet.thresholds)
-  if (!series || limit === null) return null
-  return forecastOf(series, (machine.memory?.percent ?? 0) >= limit ? fleet.thresholds.memory.critical : limit, fleet.now)
-}
 
 /** What is in use, and of how much. What Orca reads of a Mac is its pressure, which is not an amount, and is
  *  said to be that unless the graph it is beside is `named` so. */
@@ -30,9 +21,6 @@ function amountOf(memory: Memory, named = false): Note {
 
 function usage(host: Host, memory: Memory): Chart | null {
   const { machine, fleet } = host
-  const ahead = forecast(host)
-  // Further away than this, what is to come would leave no room for what has been.
-  const near = ahead && ahead.at - fleet.now <= fleet.period * 1.5 ? ahead : null
   return chartOf(host, 'mem', {
     title: say(memory.kind === 'pressure' ? 'block.pressure' : 'block.inUse'),
     // A Mac's is judged by its pressure, which has a graph of its own.
@@ -41,8 +29,7 @@ function usage(host: Host, memory: Memory): Chart | null {
     now: memory.percent,
     limit: limitOf(machine, 'memory', fleet.thresholds),
     alarm: isAlarming(machine.health.memory),
-    fills: true,
-    ahead: near
+    fills: true
   })
 }
 

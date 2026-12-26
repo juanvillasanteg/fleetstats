@@ -22,6 +22,9 @@ export const HISTORY_MAX_POINTS = 3_600
 
 export class HistoryRing {
   private points: HistoryPoint[] = []
+  /** When the oldest reading that is not what it was since the last one came is of: that one, or one that it has
+   *  filled in (fillBefore). */
+  changedFrom = Number.POSITIVE_INFINITY
   /** What has left the half hour. Nothing older than it is ever added, so each goes there in its turn. */
   private readonly past = new MinuteRing()
   private readonly told = new Told()
@@ -46,16 +49,16 @@ export class HistoryRing {
   }
 
   /**
-   * Adds a point. One closer than `minSpacingMs` to the newest replaces it; one older than the
-   * newest is inserted in time order (backfill), unless it lands within `minSpacingMs` of a
-   * neighbour. Returns whether the ring changed.
+   * Adds a point. One that comes less than `minSpacingMs` after the newest replaces it; one older than
+   * the newest is inserted in time order (backfill), unless a neighbour as close as that has its place
+   * (isTaken). Returns whether the ring changed.
    */
   add(point: HistoryPoint, now: number, minSpacingMs = 1_000): boolean {
     if (!Number.isFinite(point.t) || point.t < now - this.windowMs || point.t > now + 60_000) {
       return false
     }
     const newest = this.last()
-    if (!newest || point.t > newest.t) {
+    if (!newest || point.t >= newest.t) {
       if (newest && point.t - newest.t < minSpacingMs) {
         this.points.pop()
         this.put(newest.gap === undefined ? point : { ...point, gap: newest.gap }, this.points.length)
@@ -67,12 +70,7 @@ export class HistoryRing {
       if (index === -1) index = this.points.length
       const before = this.points[index - 1]
       const after = this.points[index]
-      if (
-        (before && point.t - before.t < minSpacingMs) ||
-        (after && after.t - point.t < minSpacingMs)
-      ) {
-        return false
-      }
+      if (isTaken(point, before, minSpacingMs) || isTaken(point, after, minSpacingMs)) return false
       this.put(point, index)
     }
     this.trim(now)
@@ -82,7 +80,27 @@ export class HistoryRing {
   /** Puts one in its place. */
   private put(point: HistoryPoint, index: number): void {
     this.points.splice(index, 0, point)
-    this.told.changed(startOf(point, this.points[index - 1]?.t ?? this.past.last))
+    const first = this.fillBefore(index)
+    this.changedFrom = this.points[first]!.t
+    this.told.changed(startOf(this.points[first]!, this.points[first - 1]?.t ?? this.past.last))
+  }
+
+  /** What a counter says is of all the time since it was last read, and so of the readings on the way that did not
+   *  have it: they are given it, back to the one that did, or to where the counter began. Not over a gap, of which
+   *  nothing is told. Returns the first that it has changed, or the one it is of. */
+  private fillBefore(index: number): number {
+    const point = this.points[index]!
+    let first = index
+    for (const figure of COUNTED) {
+      if (!isRead(point[figure])) continue
+      let last = index - 1
+      const isMissing = ({ netBegins, [figure]: value }: HistoryPoint): boolean => !isRead(value) && !(netBegins && (figure === 'rx' || figure === 'tx'))
+      while (last >= 0 && isMissing(this.points[last]!)) last -= 1
+      if (last < 0 || point.t - this.points[last]!.t > GAP_MS) continue
+      for (let i = last + 1; i < index; i += 1) this.points[i] = { ...this.points[i]!, [figure]: point[figure] }
+      first = Math.min(first, last + 1)
+    }
+    return first
   }
 
   trim(now: number): void {
@@ -94,7 +112,7 @@ export class HistoryRing {
   }
 
   /**
-   * Adds a point only where the ring has none within `spacingMs` of it, in time order; never
+   * Adds a point only where the ring has none within `spacingMs` of it (isTaken), in time order; never
    * replaces or moves one. For filling gaps (a back-fill from older beacons), which must not
    * overwrite readings already taken. Returns whether it was added. One from before the half hour goes
    * to its minute, if there is nothing later there yet, and that is not said.
@@ -113,9 +131,7 @@ export class HistoryRing {
     if (index === -1) index = this.points.length
     const before = this.points[index - 1]
     const after = this.points[index]
-    if ((before && point.t - before.t < spacingMs) || (after && after.t - point.t < spacingMs)) {
-      return false
-    }
+    if (isTaken(point, before, spacingMs) || isTaken(point, after, spacingMs)) return false
     this.put(point, index)
     this.trim(now)
     return true
@@ -139,9 +155,19 @@ export class HistoryRing {
   }
 }
 
+/** Whether a point is too close to one that is there already. An estimate of the CPU takes no place from what was
+ *  measured: it would leave a hole, for it is not told beside that. */
+function isTaken(point: HistoryPoint, by: HistoryPoint | undefined, spacingMs: number): boolean {
+  if (!by || Math.abs(point.t - by.t) >= spacingMs) return false
+  return point.t === by.t || !by.cpuEst || point.cpuEst === true || !isRead(point.cpu)
+}
+
 /** The optional history keys (HistoryPoint in src/model.ts says what each one is). Each is in a machine's
  *  columns only when some point has it. */
 export const EXTRA_HISTORY_KEYS = ['cs', 'rx', 'tx', 'dr', 'dw', 'gpu', 'vram', 'bat', 'bw', 'cw', 'gw', 'ct', 'gt'] as const
+/** Those that come of how far a counter has gone since it was last read. The watts of a GPU do not: while it is
+ *  asleep there are none, and what it draws once it is awake says nothing of that. */
+const COUNTED = ['rx', 'tx', 'dr', 'dw', 'cw'] as const
 /** Bytes per second and what a battery holds, which is read in whole points, are sent whole; other
  *  percentages, watts and temperatures to one decimal. */
 const WHOLE_KEYS: ReadonlySet<MinuteFigure> = new Set(['rx', 'tx', 'dr', 'dw', 'bat'])
@@ -232,13 +258,13 @@ export class Told {
   }
 }
 
-/** One figure, in the place of each minute, or NaN where it was not read; and of the newest one, how long
- *  its readings stand for, and each by how long it does, added up. */
-type Track = { mean: Float32Array; high: Float32Array; low: Float32Array; sum: number; ms: number }
+/** One figure, in the place of each minute, or NaN where it was not read, and for how many ms it was; and of
+ *  the newest one, how long its readings stand for, and each by how long it does, added up. */
+type Track = { mean: Float32Array; high: Float32Array; low: Float32Array; read: Uint16Array; sum: number; ms: number }
 
-/** Each minute of the last six hours: of each figure, its average over that time, the highest reading and
- *  the lowest. One that stands for some of two minutes is in both, with what it has of each. It takes the
- *  same whatever the pace they are read at: some 4 kB a figure. */
+/** Each minute of the last six hours: of each figure, its average over the time it was read, how long that
+ *  was, the highest reading and the lowest. One that stands for some of two minutes is in both, with what it
+ *  has of each. It takes the same whatever the pace they are read at: some 5 kB a figure. */
 class MinuteRing {
   private readonly tracks = new Map<MinuteFigure, Track>()
   /** 1 where the CPU of a minute is only an estimate from the load. */
@@ -287,6 +313,8 @@ class MinuteRing {
       if (figure !== 'user') out.mean[figure] = column(track.mean)
       out.high[figure] = column(track.high)
       out.low[figure] = column(track.low)
+      const read = minutes.map((n) => n % MINUTES_KEPT).map((place) => (track.read[place]! < MINUTE_MS && !Number.isNaN(track.mean[place]) ? track.read[place]! : null))
+      if (read.some(isRead)) (out.read ??= {})[figure] = read
     }
     return out
   }
@@ -330,6 +358,7 @@ class MinuteRing {
     const known = system.sum + user.sum
     // Of one that did nothing while they were known, and something while they were not, there is no saying.
     const isKnown = system.ms >= cpu.ms * PARTS_KNOWN && (known > 0 || all === 0)
+    system.read[place] = user.read[place] = cpu.read[place]!
     const part = isKnown ? all && all * (system.sum / known) : Number.NaN
     for (const [{ mean, high, low }, value] of [[system, part], [user, all - part]] as const) {
       mean[place] = value
@@ -344,7 +373,7 @@ class MinuteRing {
     let track = this.tracks.get(figure)
     if (!track) {
       const none = (): Float32Array => new Float32Array(MINUTES_KEPT).fill(Number.NaN)
-      track = { mean: none(), high: none(), low: none(), sum: 0, ms: 0 }
+      track = { mean: none(), high: none(), low: none(), read: new Uint16Array(MINUTES_KEPT), sum: 0, ms: 0 }
       this.tracks.set(figure, track)
     }
     const place = this.newest % MINUTES_KEPT
@@ -352,6 +381,7 @@ class MinuteRing {
     track.sum += value * ms
     track.ms += ms
     track.mean[place] = track.sum / track.ms
+    track.read[place] = Math.ceil(track.ms)
     track.high[place] = first ? value : Math.max(track.high[place]!, value)
     track.low[place] = first ? value : Math.min(track.low[place]!, value)
   }
