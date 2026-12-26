@@ -8,6 +8,7 @@ import { BEACON_PREFIX, encodeBeacon } from '../src/beacon.ts'
 import { coreGroupsFrom } from '../src/core-groups.ts'
 import { CORE_STEP_MS, CoreRing } from '../src/core-history.ts'
 import { HISTORY_WINDOW_MS } from '../src/history.ts'
+import { parseCpus } from '../src/linux-cpus.ts'
 import { commName, exeName, parseBootTime, parsePasswd, parseProcStat, parseStatm, parseUptimeTicks } from '../src/linux-processes.ts'
 import * as linux from '../src/linux-system.ts'
 import { parseSysctl, parseVmStat } from '../src/mac-memory.ts'
@@ -70,7 +71,7 @@ const PARSERS: Record<string, [sample: string, read: (text: string) => unknown]>
   hostFor: [LINUX, (text) => host.hostFor(text)],
   HostFiles: [linuxSays('gpu'), (text) => [files(text).dir('/sys/class/drm'), files(text).file('/sys/class/drm/card0/device/gpu_busy_percent')]],
   'HostFiles, as grep has them': [linuxNow(1_000), (text) => files(text).file('/proc/stat')],
-  parseCpus: ['cpu  1 2 3 4 5 6 7 8\ncpu0 100 0 20 300 0 1 0 0 0 0\nintr 5', (text) => host.parseCpus(text, 'x')],
+  parseCpus: ['cpu  1 2 3 4 5 6 7 8\ncpu0 100 0 20 300 0 1 0 0 0 0\nintr 5', (text) => parseCpus(text, 'x')],
   parseProcessLine: ['77 (Web Content) R 1 500 0 9000 1000 300 900 300 50', (text) => host.parseProcessLine(text)],
   parseWho: [linuxSays('who 1 77'), (text) => host.parseWho(text)],
   parseDf: [linuxSays('df /'), (text) => host.parseDf(text)],

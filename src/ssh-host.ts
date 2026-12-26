@@ -12,6 +12,7 @@
 import { EventEmitter } from 'node:events'
 import { performance } from 'node:perf_hooks'
 import { readCoreGroups } from './core-groups.ts'
+import { parseCpus } from './linux-cpus.ts'
 import { CLOCK_TICKS_PER_SECOND, exeName, FALLBACK_PAGE_BYTES, LinuxProcessSampler, parseStatm, PASSWD_PATH, PROC_UPTIME_PATH, type FoundProcess, type ProcStat } from './linux-processes.ts'
 import {
   isWslRelease,
@@ -38,7 +39,7 @@ import { MacMemoryReader, SYSCTL_PATH, type ExecFile } from './mac-memory.ts'
 import { MacSystemReader, withDeadline, type StatFsAsync } from './mac-system.ts'
 import type { LocalSample } from './model.ts'
 import { MAX_PROCESSES, ProcessSampler, selectTop, type ProcessTable, type SpawnTop, type TopChild } from './processes.ts'
-import { LocalSampler, type CpuInfo, type OsSource } from './sampler.ts'
+import { LocalSampler, type OsSource } from './sampler.ts'
 import { linuxScript, MAC_SCRIPT } from './ssh-scripts.ts'
 import { isListed } from './start.ts'
 
@@ -167,14 +168,6 @@ const FILES: readonly (readonly [question: string, ...paths: string[]])[] = [
 const BOOT_ID_PATH = '/proc/sys/kernel/random/boot_id'
 
 const MS_PER_TICK = 1000 / CLOCK_TICKS_PER_SECOND
-
-/** `cpu<N>` in /proc/stat, as `os.cpus()` gives it: user, nice, system, idle and interrupts, in ms. */
-export function parseCpus(text: string | null, model: string): CpuInfo[] {
-  return [...(text ?? '').matchAll(/^cpu\d+ (\d+) (\d+) (\d+) (\d+) \d+ (\d+)/gm)].map((found) => {
-    const [user, nice, sys, idle, irq] = found.slice(1).map((ticks) => Number(ticks) * MS_PER_TICK) as [number, number, number, number, number]
-    return { model, times: { user, nice, sys, idle, irq } }
-  })
-}
 
 type Listed = ProcStat & Pick<FoundProcess, 'pages'>
 

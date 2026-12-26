@@ -142,8 +142,17 @@ function around(asked: number, ageMs: number | undefined, figure: (system: MacSy
   return here.slice(Math.max(0, before - 2)).flatMap(({ system }) => figure(system) ?? [])
 }
 
-/** What Node says of this computer now. */
-const mark = () => ({ ...used(), cores: os.cpus().map(({ times }) => ({ busy: times.user + times.nice + times.sys + times.irq, system: times.sys + times.irq, idle: times.idle })), uptime: os.uptime(), free: os.freemem(), load: os.loadavg()[0]! })
+/** How long each core has worked, in ms. On Linux it is worked out here from /proc/stat, as `top` does: with
+ *  the reader's own sums, a mistake in them would be on both sides. */
+function cores(): { busy: number; system: number; idle: number }[] {
+  if (mac) return os.cpus().map(({ times: { user, nice, sys, idle, irq } }) => ({ busy: user + nice + sys + irq, system: sys + irq, idle }))
+  return readFileSync('/proc/stat', 'utf8').split('\n').filter((line) => /^cpu\d/.test(line)).map((line) => {
+    const [user, nice, system, idle, , irq, softirq] = line.split(' ').slice(1).map((ticks) => Number(ticks) * 10) as [number, number, number, number, number, number, number]
+    return { busy: user + nice + system + irq + softirq, system: system + irq + softirq, idle }
+  })
+}
+/** What this computer says of itself now, without SSH. */
+const mark = () => ({ ...used(), cores: cores(), uptime: os.uptime(), free: os.freemem(), load: os.loadavg()[0]! })
 type Mark = ReturnType<typeof mark>
 type Reading = { asked: Mark; come: Mark; beacon: NonNullable<ReturnType<typeof decodeBeacon>>; list: ReturnType<typeof decodeProcessLine> }
 type Lists = LastTwo<{ list: NonNullable<Reading['list']> }>
