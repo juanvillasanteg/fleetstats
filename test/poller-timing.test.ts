@@ -6,9 +6,13 @@ import { encodeBeacon } from '../src/beacon.ts'
 import { estimateCloneBytes, PanelBridge } from '../src/bridge.ts'
 import type { CommandResult, CommandRunner } from '../src/cli.ts'
 import { coreMinutes } from '../src/core-history.ts'
+import { toColumns } from '../src/history.ts'
+import type { MachineView, MacSystem } from '../src/model.ts'
 import { FleetPoller, LOCAL_ID } from '../src/poller.ts'
 import { readSettings } from '../src/settings.ts'
 import { statusBarView } from '../src/status-bar.ts'
+import { seriesOf } from '../dashboard/src/model/fleet.ts'
+import { summaryOf } from '../dashboard/src/model/history.ts'
 import { diagnosticsFor, envelope, errorResult, FakeTime, flush, gaps, localSample, machineOf, okResult, timeoutResult } from './helpers.ts'
 
 /** Remote clocks run an hour ahead of ours, so anything judged on the wrong clock shows up. */
@@ -108,13 +112,13 @@ function simulate(options: {
 
 /** A remote that has written a beacon every 5 s since `since` (on its clock, an hour ahead), with
  *  a real sequence, and keeps Orca's 200-line log ring. */
-function beaconRing(time: FakeTime, platform = 'linux', since = START - 20 * 60_000, run = 'run-a') {
+function beaconRing(time: FakeTime, platform = 'linux', since = START - 20 * 60_000, run = 'run-a', system: MacSystem | null = null) {
   return () => {
     const total = Math.floor((time.now() - since) / 5_000)
     const lines = []
     for (let q = Math.max(1, total - 199); q <= total; q += 1) {
       const t = since + q * 5_000 + SKEW
-      const line = encodeBeacon(localSample({ t, platform, cpu: { total: 30, perCore: [30, 30, 30, 30] } }), { run, seq: q, intervalMs: 5_000 })
+      const line = encodeBeacon(localSample({ t, platform, cpu: { total: 30, perCore: [30, 30, 30, 30] }, system }), { run, seq: q, intervalMs: 5_000 })
       lines.push({ ts: t + 2, level: 'info', line })
     }
     return envelope({ pluginKey: KEY, lines, cursor: 'c:1' })
@@ -217,11 +221,13 @@ describe('a beacon that stops arriving', () => {
       let failing = false
       const sim = simulate({ fastIntervalMs, envs: [{ id: 'env-a', name: 'A', runtimeId: 'rt-a' }], respond: (args) => (failing && isLogs('env-a')(args) ? { result: errorResult('runtime_error', 'boom'), ms: 350 } : null) })
       sim.plugins.set('env-a', running)
-      sim.logs.set('env-a', beaconRing(sim.time))
+      // A megabyte a second.
+      sim.logs.set('env-a', beaconRing(sim.time, 'linux', undefined, undefined, { net: { iface: 'eth0', rxBytesPerSec: 1e6, txBytesPerSec: 1e3 }, disk: null, gpu: null, battery: null }))
       sim.openPanel()
       await sim.advance(60_000)
       failing = true
       await sim.advance(8 * 60_000)
+      const rev = sim.poller.historyRevision()
       const estimates = sim.machine('env-a').history.all().filter(({ cpuEst }) => cpuEst)
       assert.ok(estimates.length > 60, `${estimates.length} estimates`)
       failing = false
@@ -233,6 +239,13 @@ describe('a beacon that stops arriving', () => {
       assert.ok(gaps(all.map(({ t }) => t)).every((gap) => gap > 0), 'in order, and no two at the same moment')
       const kept = new Map(all.map((point) => [point.t, point]))
       assert.ok(estimates.every(({ t, mem }) => kept.get(t)?.mem === mem), 'and the memory that was read with them stays')
+      assert.ok(sim.poller.historyRevision() > rev, 'and who had it before is to ask for it again')
+      // Nor does an estimate beside a reading take any of its time.
+      const machine = { ...sim.machine('env-a').state, history: toColumns(all) } as MachineView
+      const [first, last] = [all.find(({ rx }) => typeof rx === 'number')!.t, all.at(-1)!.t]
+      const short = summaryOf(seriesOf(machine, 'down')!, last - first, last)!
+      const long = summaryOf(seriesOf({ ...machine, past: { kept: sim.machine('env-a').history.minutes(sim.time.now()), awaited: false } }, 'down')!, last - first, last)!
+      for (const { sum } of [short, long]) assert.ok(Math.abs(sum / 1e6 - (last - first) / 1_000) < 10, `${Math.round(sum / 1e6)} MB in ${(last - first) / 1_000} s`)
     }
   })
 })

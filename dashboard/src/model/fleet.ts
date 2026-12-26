@@ -1,6 +1,6 @@
 // What everything the panel says about a host is worked out from.
 import type { FleetThresholds, MachineView, MinuteFigure, Minutes } from '../../../src/model.ts'
-import { MINUTE_MS } from '../../../src/history.ts'
+import { GAP_MS, MINUTE_MS } from '../../../src/history.ts'
 import { label } from '../../../src/host-label.ts'
 import { known, newestIn, type Series } from '../charts/slots.ts'
 import { cutAt, endOf, type Past } from '../data/past.ts'
@@ -107,15 +107,27 @@ function columnOf(columns: Columns, figure: MinuteFigure): Column {
   return columns[figure]
 }
 
-/** What the processor did without what was only estimated of it before it was measured, as the first reading of
- *  a host is: beside the others it would pass for one of them. Of a host that nobody measures, or not any more,
- *  there is nothing else, and it stays. `estimated`: which of them are. */
+/** What the processor did, without what was only estimated of it for a moment beside what was measured, as the
+ *  first reading of a host is: it would pass for one more. For a longer time it is how a host is told of while
+ *  its plugin does not run, and it stays, as it does while nobody measures it now. `estimated`: which it is. */
 function measured({ cpu }: MachineView, series: Series, estimated: Series['v']): Series {
-  const { v, high, low } = series
+  const { t, v, high, low } = series
   const isMeasured = cpu.source !== null && cpu.source !== 'load'
   const until = isMeasured ? v.length : newestIn(v.map((value, i) => (estimated[i] ? null : value)))
-  const without = (values: Series['v']): Series['v'] => values.map((value, i) => (i < until && estimated[i] ? null : value))
-  return { ...series, v: without(v), ...(high && { high: without(high) }), ...(low && { low: without(low) }) }
+  const brief = new Set<number>()
+  let run: number[] = []
+  const endRun = (): void => {
+    if (run.length && t[run.at(-1)!]! - t[run[0]!]! < MINUTE_MS) run.forEach((i) => brief.add(i))
+    run = []
+  }
+  for (let i = 0; i < until; i += 1) {
+    if (!known(v[i])) continue
+    if (!estimated[i] || (run.length && t[i]! - t[run.at(-1)!]! > GAP_MS)) endRun()
+    if (estimated[i]) run.push(i)
+  }
+  endRun()
+  const without = (values: Series['v']): Series['v'] => values.map((value, i) => (brief.has(i) ? null : value))
+  return { ...series, v: without(v), ...(high && { high: without(high) }), ...(low && { low: without(low) }), estimated }
 }
 
 /** What there is to tell of a series, or null for nothing. */

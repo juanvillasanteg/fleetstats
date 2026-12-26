@@ -12,12 +12,20 @@ const mean = (values: readonly number[]): number => values.reduce((a, b) => a + 
 /** `sum` is what a rate comes to, per second: bytes of bytes a second, watt-seconds (joules) of watts. */
 export type Summary = { mean: number; sum: number; high: number; highAt: number; low: number; lowAt: number }
 
+/** What counts of a series since `from`: nothing of what is only estimated, if there is some that was measured. */
+function counted(series: Series, from = Number.NEGATIVE_INFINITY): Series {
+  const { v, estimated } = series
+  if (!estimated || !v.some((value, i) => known(value) && !estimated[i] && endsAt(series, i) > from)) return series
+  return { ...series, v: v.map((value, i) => (estimated[i] ? null : value)) }
+}
+
 /** Average, highest and lowest over the last `period` ms, and when; null with no readings there, or while
  *  there are more of them to come. What a reading says of before that time does not count. */
-export function summaryOf(series: Series, period: number, now: number): Summary | null {
-  const { t, v, high = v, low = v } = series
-  if (series.awaited) return null
+export function summaryOf(read: Series, period: number, now: number): Summary | null {
+  if (read.awaited) return null
   const from = now - period
+  const series = counted(read, from)
+  const { t, v, high = v, low = v, minutes = 0 } = series
   let sum = 0
   let ms = 0
   const out: Summary = { mean: 0, sum: 0, high: Number.NEGATIVE_INFINITY, highAt: 0, low: Number.POSITIVE_INFINITY, lowAt: 0 }
@@ -27,11 +35,13 @@ export function summaryOf(series: Series, period: number, now: number): Summary 
     const lasts = Math.min(lastsOf(series, i), endsAt(series, i) - from)
     sum += value * lasts
     ms += lasts
+    // How high it got in a minute can have been before the time that is asked for.
+    if (i < minutes && endsAt(series, i) - MINUTE < from) continue
     const [top, bottom] = [high[i] ?? value, low[i] ?? value]
     if (top > out.high) [out.high, out.highAt] = [top, t[i]!]
     if (bottom < out.low) [out.low, out.lowAt] = [bottom, t[i]!]
   }
-  return ms ? { ...out, mean: sum / ms, sum: sum / 1_000 } : null
+  return out.highAt ? { ...out, mean: sum / ms, sum: sum / 1_000 } : null
 }
 
 const PACE_MS = 5 * MINUTE
@@ -147,8 +157,9 @@ const ENOUGH = 0.5
 /** How much of the last `period` ms was read without a break, up to now. Zero when it is too little
  *  to speak of the period: a host found a moment ago has no half hour to tell of. So it is while what there
  *  was before is on its way. */
-export function coveredOf({ t, v, awaited }: Series, period: number, now: number): number {
-  if (awaited) return 0
+export function coveredOf(read: Series, period: number, now: number): number {
+  if (read.awaited) return 0
+  const { t, v } = counted(read, now - period)
   let first = now
   for (let i = t.length - 1; i >= 0 && first > now - period; i -= 1) {
     if (!known(v[i])) continue
@@ -176,13 +187,15 @@ export const lastOf = (series: Series | null): number | null => series?.v[newest
 /** Since when a series has been at `limit` or over: null when its newest reading is under it.
  *  `whole` when it was already so at the first reading there is, or the first after a gap, so it is
  *  longer than is known. */
-export function overSince({ t, v, minutes = 0 }: Series, limit: number): { at: number; whole: boolean } | null {
+export function overSince(read: Series, limit: number): { at: number; whole: boolean } | null {
+  const series = counted(read)
+  const { t, v, minutes = 0 } = series
   let since: number | null = null
   for (let i = t.length - 1; i >= 0; i -= 1) {
     const value = v[i]
     if (!known(value)) continue
-    // A minute was over it from its start.
-    const at = t[i]! - (i < minutes ? MINUTE / 2 : 0)
+    // A minute was over it since it began to be read.
+    const at = i < minutes ? endsAt(series, i) - lastsOf(series, i) : t[i]!
     if (value >= limit) {
       if (since !== null && since - at > GAP_MS) return { at: since, whole: true }
       since = at
@@ -201,7 +214,8 @@ const PARTS = 15
 export const NOTABLE = 15
 
 /** A change of `least` or more over the last `period` ms, if there is one worth telling. */
-export function changeOf(series: Series, period: number, now: number, least: number): Change | null {
+export function changeOf(read: Series, period: number, now: number, least: number): Change | null {
+  const series = counted(read, now - period)
   const frame = frameOf(period, PARTS, now)
   const all = slotsOf(series, frame).map((slot) => slot?.mean ?? null)
   // Only what was read without a break up to now, and only when that is long enough to compare.

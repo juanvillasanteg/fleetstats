@@ -13,6 +13,9 @@ export type Series = {
   readonly low?: Values
   /** For how long each of those was read, ms, where that was not all of it. */
   readonly read?: Values
+  /** Which of all of them are only estimated, if some are: where there is any that was measured, they are drawn
+   *  and not counted. */
+  readonly estimated?: Values
   /** When the newest reading was, where `t` does not say it: each is the average of some seconds. */
   readonly last?: number
   /** Since when anything is kept of its host, when that is known to be all there is. */

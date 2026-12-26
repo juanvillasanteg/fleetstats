@@ -846,6 +846,24 @@ describe('discovery', () => {
     assert.ok(t.cli.count(isEnvList) >= 2)
   })
 
+  test('when a counter is read again, whoever had the readings on the way is told to ask for them', async () => {
+    const t = setup()
+    const net = { iface: 'eth0', rxBytesPerSec: 5, txBytesPerSec: 5 }
+    const revs: number[] = []
+    // Read, not for ten seconds, read, not for a minute, and read.
+    for (const seconds of [0, 5, 20, 25, 90, 95]) {
+      for (const until = 1_800_000_000_000 + seconds * 1_000; t.time.now() < until; ) {
+        t.time.advance(5_000)
+        const isRead = t.time.now() >= until
+        t.setSample(localSample({ t: t.time.now(), system: { net: isRead ? net : null, disk: null, gpu: null, battery: null } }))
+        t.poller.onLocalSample()
+      }
+      revs.push(t.poller.historyRevision())
+    }
+    assert.deepEqual(revs, [0, 0, 0, 0, 1, 1], 'what is of the last seconds goes with every reading')
+    assert.ok(t.machine('local')!.history.all().every(({ rx }) => rx === 5 || rx === undefined))
+  })
+
   test('the local machine adds a history point per sampler reading', async () => {
     const t = setup()
     await t.poller.runOnce()

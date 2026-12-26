@@ -1304,7 +1304,7 @@ export class FleetPoller {
       // diagnostics reading, which is at most that old; else none. RAM in use only from a Mac's.
       const point = beaconPoint(r, offset, now - t <= FULL_TIER_DIAG_MIN_MS ? diagMemory : null)
       this.keepCores(slot, r.perCore, t)
-      if (slot.history.insertMissing(point, now, BEACON_POINT_SPACING_MS) && t < now - POSTED_WINDOW_MS) {
+      if (slot.history.insertMissing(point, now, BEACON_POINT_SPACING_MS) && slot.history.changedFrom < now - POSTED_WINDOW_MS) {
         rewritten = true
       }
     }
@@ -1512,7 +1512,7 @@ export class FleetPoller {
     const spacing = Math.min(1_000, this.intervalOf(slot, now) / 2)
     const newest = slot.history.last()
     if (spacing < HISTORY_MIN_STEP_MS && newest && point.t >= newest.t && point.t - newest.t < HISTORY_MIN_STEP_MS) return
-    slot.history.add(point, now, spacing)
+    if (slot.history.add(point, now, spacing) && slot.history.changedFrom < now - POSTED_WINDOW_MS) this.historyRev += 1
   }
 
   /** How long after a reading taken now the next may come with nothing missing between them: GAP_MS,

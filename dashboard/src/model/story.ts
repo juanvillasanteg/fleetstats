@@ -1,7 +1,7 @@
 // Why a host is as it is, in one sentence: what its figures alone do not say.
 import type { HealthLevel } from '../../../src/model.ts'
 import { HISTORY_WINDOW_MS } from '../../../src/history.ts'
-import type { Series } from '../charts/slots.ts'
+import { newestIn, type Series } from '../charts/slots.ts'
 import { clock, inWords, lasting, percent } from '../text/figures.ts'
 import { say } from '../text/index.ts'
 import { closelyOf, seriesOf, type Fleet, type Machine, type SeriesName } from './fleet.ts'
@@ -17,6 +17,8 @@ const GPU_FULL = 90
 /** What was already so in the first reading there is, is told with its time from this on: half of the time that
  *  there is every reading of. */
 const ENOUGH_MS = HISTORY_WINDOW_MS / 2
+/** To whole minutes or, from one up, to whole hours, as it is said (inWords). */
+const roundDown = (ms: number): number => ms - (ms % (ms < 60 * MINUTE ? MINUTE : 60 * MINUTE))
 /** Older than this, and than a few readings at the pace asked for, the newest reading is not "now".
  *  Longer than the minute between readings of the hosts that are not on screen. */
 const STALE_MS = 90_000
@@ -26,9 +28,13 @@ function above(metric: string, machine: Machine, name: SeriesName, limit: number
   const series = closelyOf(machine, name)
   const since = series && overSince(series, limit)
   const values = { metric, limit: percent(limit) }
-  // Since before there were readings: how long is not known, so that is said only of enough of them.
-  if (!since || now - since.at < (since.whole ? ENOUGH_MS : MINUTE)) return say('story.above.now', values)
-  return say(since.whole ? 'story.above.atLeast' : 'story.above', { ...values, time: inWords(now - since.at) })
+  if (!since) return say('story.above.now', values)
+  // Since before there were readings nobody knows for how long: only that of the readings, if they are enough.
+  if (since.whole) {
+    const known = series.t[newestIn(series.v)]! - since.at
+    return known < ENOUGH_MS ? say('story.above.now', values) : say('story.above.atLeast', { ...values, time: inWords(roundDown(known)) })
+  }
+  return now - since.at < MINUTE ? say('story.above.now', values) : say('story.above', { ...values, time: inWords(now - since.at) })
 }
 
 /** Which of the worker's rules set a host's memory level (src/health.ts), told as one of them. */

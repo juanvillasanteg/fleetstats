@@ -1,7 +1,8 @@
 import { assert, describe, test } from 'orca/testing'
 import { coreMinutes, LongCoreRing } from '../src/core-history.ts'
 import { downsample, HistoryRing, toColumns } from '../src/history.ts'
-import type { HistoryPoint, Minutes } from '../src/model.ts'
+import { systemPointOf } from '../src/merge.ts'
+import type { HistoryPoint, MacSystem, Minutes } from '../src/model.ts'
 import { dice, gaps } from './helpers.ts'
 
 const p = (t: number, cpu: number | null = 10, mem: number | null = 20) => ({ t, cpu, mem })
@@ -70,6 +71,45 @@ test('an estimate of the CPU takes no place from what was measured, whichever wa
   assert.equal(ring.insertMissing(p(100_000, 40), now, 2_500), false)
   ring.add(p(100_000, 40), now)
   assert.deepEqual(ring.all().map(({ t, cpu }) => [t, cpu]), [[97_600, 31], [99_500, 30], [100_000, 40]])
+})
+
+describe('what a counter says is of all the time since it was last read', () => {
+  const at = (seconds: number, more: Partial<HistoryPoint> = {}): HistoryPoint => ({ ...p(seconds * 1_000), ...more })
+  /** The network, the disk and the watts of what there is after these come. */
+  const kept = (...points: HistoryPoint[]): (number | undefined)[][] => {
+    const ring = new HistoryRing()
+    for (const point of points) ring.add(point, 200_000)
+    return ring.all().map(({ rx, dr, cw, gw }) => [rx, dr, cw, gw].map((value) => value ?? undefined))
+  }
+  const all = { rx: 7, dr: 8, cw: 9, gw: 10 }
+
+  test('so the readings on the way that did not have it are given it, but the watts of a GPU, which may have been asleep', () => {
+    const none = [undefined, undefined, undefined, undefined]
+    assert.deepEqual(kept(at(0, { rx: 1, dr: 2, cw: 3, gw: 4 }), at(5), at(10, { cpuEst: true }), at(15, all)), [[1, 2, 3, 4], [7, 8, 9, undefined], [7, 8, 9, undefined], [7, 8, 9, 10]])
+    assert.deepEqual(kept(at(0, { rx: 1 }), at(5, { dr: 5 }), at(10, all)), [[1, undefined, undefined, undefined], [7, 5, undefined, undefined], [7, 8, 9, 10]], 'each from when it was read')
+    assert.deepEqual(kept(at(0), at(5), at(10, all)), [none, none, [7, 8, 9, 10]], 'of one that had not been, nobody knows since when')
+    assert.deepEqual(kept(at(0, all), at(75), at(150, all)).length, 3)
+    assert.deepEqual([kept(at(0, all), at(75), at(150, all))[1]![0], kept(at(0, all), at(75), at(151, all))[1]![0]], [7, undefined], 'nor over a gap')
+  })
+
+  test('but not from before it began again: those of the network with another adapter, or after there was none', () => {
+    assert.deepEqual(kept(at(0, all), at(5), at(10, { netBegins: true }), at(15), at(20, all)).map(([rx, dr]) => [rx, dr]), [[7, 8], [undefined, 8], [undefined, 8], [7, 8], [7, 8]])
+    const system = (net: object | null) => systemPointOf({ net, disk: null, gpu: null, battery: null } as MacSystem)
+    assert.deepEqual([system({ iface: 'eth0', rxBytesPerSec: null, txBytesPerSec: null }), system({ iface: 'eth0', rxBytesPerSec: 0, txBytesPerSec: 0 }), system(null)], [{ netBegins: true }, { rx: 0, tx: 0 }, {}])
+  })
+
+  test('and a minute that had been told is told again, with who asked for the readings told how far back that goes', () => {
+    const ring = new HistoryRing()
+    const now = 200_000
+    for (const point of [at(0, all), at(5, all), at(50), at(62), at(70)]) ring.add(point, now)
+    const before = ring.minutes(now, 0)!
+    assert.deepEqual([before.t.length, before.read!.rx, ring.changedFrom], [1, [5_000], 70_000])
+    ring.add(at(75, all), now)
+    const after = ring.minutes(now, now, before.rev)!
+    assert.deepEqual([after.rev > before.rev, after.t.length, after.read?.rx, ring.changedFrom], [true, 1, undefined, 50_000])
+    ring.add(at(80, all), now)
+    assert.equal(ring.changedFrom, 80_000)
+  })
 })
 
 test('downsample keeps the newest point', () => {
@@ -149,8 +189,8 @@ describe('the last six hours, minute by minute', () => {
   })
 
   test('says for how long each figure was read in a minute, where that was not all of it', () => {
-    const { minutes } = ringOf(each(5 * SEC, 4 * MIN, 5 * SEC, (t) => ({ cpu: 10, cs: 4, mem: 30, ...(t <= MIN + 20 * SEC ? { gw: 50 } : {}), ...(t > 2 * MIN && t % (10 * SEC) === 0 ? { rx: 100 } : {}) })))
-    assert.deepEqual(minutes.read, { gw: [null, 20 * SEC, null, null], rx: [null, null, 30 * SEC, 30 * SEC] }, 'nor of one in which it was not read at all')
+    const { minutes } = ringOf(each(5 * SEC, 4 * MIN, 5 * SEC, (t) => ({ cpu: 10, cs: 4, mem: 30, ...(t <= MIN + 20 * SEC ? { gw: 50 } : {}), ...(t > 2 * MIN && t % (10 * SEC) === 0 ? { gt: 50 } : {}) })))
+    assert.deepEqual(minutes.read, { gw: [null, 20 * SEC, null, null], gt: [null, null, 30 * SEC, 30 * SEC] }, 'nor of one in which it was not read at all')
     // One found in the middle of a minute; and the parts of the processor are of all that it did, or not known.
     const found = ringOf([...each(MIN + 40 * SEC, 4 * MIN, 5 * SEC, (t) => ({ cpu: 10, ...(t === 100 * SEC || t > 3 * MIN + 10 * SEC ? {} : { cs: 4 }) }))]).minutes
     assert.deepEqual(found.read, { cpu: [25 * SEC, null, null], cs: [25 * SEC, null, null], user: [25 * SEC, null, null] })

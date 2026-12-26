@@ -22,6 +22,9 @@ export const HISTORY_MAX_POINTS = 3_600
 
 export class HistoryRing {
   private points: HistoryPoint[] = []
+  /** When the oldest reading that is not what it was since the last one came is of: that one, or one that it has
+   *  filled in (fillBefore). */
+  changedFrom = Number.POSITIVE_INFINITY
   /** What has left the half hour. Nothing older than it is ever added, so each goes there in its turn. */
   private readonly past = new MinuteRing()
   private readonly told = new Told()
@@ -77,7 +80,27 @@ export class HistoryRing {
   /** Puts one in its place. */
   private put(point: HistoryPoint, index: number): void {
     this.points.splice(index, 0, point)
-    this.told.changed(startOf(point, this.points[index - 1]?.t ?? this.past.last))
+    const first = this.fillBefore(index)
+    this.changedFrom = this.points[first]!.t
+    this.told.changed(startOf(this.points[first]!, this.points[first - 1]?.t ?? this.past.last))
+  }
+
+  /** What a counter says is of all the time since it was last read, and so of the readings on the way that did not
+   *  have it: they are given it, back to the one that did, or to where the counter began. Not over a gap, of which
+   *  nothing is told. Returns the first that it has changed, or the one it is of. */
+  private fillBefore(index: number): number {
+    const point = this.points[index]!
+    let first = index
+    for (const figure of COUNTED) {
+      if (!isRead(point[figure])) continue
+      let last = index - 1
+      const isMissing = ({ netBegins, [figure]: value }: HistoryPoint): boolean => !isRead(value) && !(netBegins && (figure === 'rx' || figure === 'tx'))
+      while (last >= 0 && isMissing(this.points[last]!)) last -= 1
+      if (last < 0 || point.t - this.points[last]!.t > GAP_MS) continue
+      for (let i = last + 1; i < index; i += 1) this.points[i] = { ...this.points[i]!, [figure]: point[figure] }
+      first = Math.min(first, last + 1)
+    }
+    return first
   }
 
   trim(now: number): void {
@@ -142,6 +165,9 @@ function isTaken(point: HistoryPoint, by: HistoryPoint | undefined, spacingMs: n
 /** The optional history keys (HistoryPoint in src/model.ts says what each one is). Each is in a machine's
  *  columns only when some point has it. */
 export const EXTRA_HISTORY_KEYS = ['cs', 'rx', 'tx', 'dr', 'dw', 'gpu', 'vram', 'bat', 'bw', 'cw', 'gw', 'ct', 'gt'] as const
+/** Those that come of how far a counter has gone since it was last read. The watts of a GPU do not: while it is
+ *  asleep there are none, and what it draws once it is awake says nothing of that. */
+const COUNTED = ['rx', 'tx', 'dr', 'dw', 'cw'] as const
 /** Bytes per second and what a battery holds, which is read in whole points, are sent whole; other
  *  percentages, watts and temperatures to one decimal. */
 const WHOLE_KEYS: ReadonlySet<MinuteFigure> = new Set(['rx', 'tx', 'dr', 'dw', 'bat'])
