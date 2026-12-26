@@ -2,7 +2,7 @@
 // is read with the pointer or the keys.
 import { HISTORY_WINDOW_MS } from '../../../src/history.ts'
 import { DOT, slotsFor, type Spec, type Style } from '../charts/plan.ts'
-import { frameOf, known, slotsOf, type Frame, type Series, type Slot } from '../charts/slots.ts'
+import { frameOf, known, placeIn, slotsOf, type Frame, type Series, type Slot } from '../charts/slots.ts'
 import { clock } from '../text/figures.ts'
 import type { Part } from './host.ts'
 
@@ -16,12 +16,12 @@ export const plainSpec = (series: Series, of: Partial<Spec> = {}): Spec => ({ se
 
 export type Divided = { frame: Frame; slots: (Slot | null)[] }
 
-/** What fills up has no peaks to speak of, and neither has a battery, beside what is only estimated, nor a
- *  core, beside what is the system's: a faint one would pass for more of that. */
+/** What fills up has no peaks to speak of, and neither has a battery, beside what is only estimated: a faint
+ *  one would pass for more of that. */
 export function divide(spec: Spec, style: Style, width: number, period: number, now: number): Divided {
   const frame = frameOf(period, slotsFor(style, width), now)
   const slots = slotsOf(spec.series, frame)
-  return { frame, slots: spec.fills || spec.charging || spec.even ? slots.map((slot) => slot && { ...slot, peak: slot.mean }) : slots }
+  return { frame, slots: spec.fills || spec.charging ? slots.map((slot) => slot && { ...slot, peak: slot.mean }) : slots }
 }
 
 /** How much of the height is for the first of two series, the other one hanging from it: what comes in
@@ -30,41 +30,71 @@ export const HANGS_AT = 0.6
 
 const averages = ({ t, v, minutes }: Series): Series => ({ t, v, minutes })
 
-/** The value that was read at each moment of `slots`, or null where there is none. */
-function readAtOf({ t, v }: Series, slots: readonly (Slot | null)[]): (number | null)[] {
-  const out: (number | null)[] = new Array(slots.length).fill(null)
+/** The moments a series is drawn by: when the reading that stands out in each stretch was taken, by its place
+ *  in the series, and the last one before all of them. */
+function momentsOf({ t, v }: Series, slots: readonly (Slot | null)[], frame: Frame): number[] {
+  const out: number[] = []
   let i = t.length - 1
   for (let k = slots.length - 1; k >= 0; k -= 1) {
     const at = slots[k]?.at
     if (at === undefined) continue
     while (i >= 0 && t[i]! > at) i -= 1
-    if (t[i] === at) out[k] = v[i] ?? null
+    if (t[i] === at && known(v[i])) out.unshift(i)
   }
-  return out
+  while (i >= 0 && !(t[i]! <= frame.start && known(v[i]))) i -= 1
+  return i < 0 ? out : [i, ...out]
+}
+
+/** In which stretches both parts are known whenever the whole is: only there do they come to it. One with no
+ *  reading of its own goes by those on either side, as what is drawn in it does. */
+function splitIn([first, second, whole]: readonly Series[], frame: Frame): boolean[] {
+  const split = new Array<boolean>(frame.n).fill(true)
+  let before = { k: -1, known: true }
+  whole!.t.forEach((t, i) => {
+    if (!known(whole!.v[i])) return
+    const own = known(first!.v[i]) && known(second!.v[i])
+    const k = Math.max(-1, placeIn(frame, t))
+    if (!own && k >= 0) split[k] = false
+    if (k > before.k + 1 && !(own && before.known)) split.fill(false, before.k + 1, k)
+    before = { k, known: own }
+  })
+  return before.known ? split : split.fill(false, before.k + 1)
 }
 
 /** Each series of a graph at the size it has on screen. A third one is what the first two add up to,
  *  read at the same moments: then each is its average alone, with no peak, and a line goes through all of
  *  them where it does through the whole. What stands out in one does not in the others, and a part could
- *  come to more than the whole. Where the whole is not known, a part that is has its own. */
+ *  come to more than the whole. Where the whole is not known, a part that is has its own; and where the whole
+ *  is, and the parts are not at some moment of it, there are no parts. */
 export function divideAll(specs: readonly Spec[], style: Style, width: number, period: number, now: number): Divided[] {
   const sum = specs[2]?.series
   // How high each got in a minute was at a moment of its own: they only add up in their averages.
   const all = specs.map((spec) => divide(sum ? { ...spec, series: averages(spec.series) } : spec, style, width, period, now))
   if (!sum) return all
-  const whole = all[2]!.slots
+  const { frame, slots: whole } = all[2]!
   const isWhole = sum.v.every(known)
-  return all.map(({ frame, slots }, i) => {
+  const split = splitIn(specs.map(({ series }) => series), frame)
+  const moments = momentsOf(sum, whole, frame)
+  const times = moments.map((i) => sum.t[i]!)
+  const isRead = new Set(times)
+  return all.map(({ slots }, i) => {
+    if (i === 2) return { frame, slots: slots.map((slot) => slot && { ...slot, peak: slot.mean }) }
     const { t, v, minutes } = specs[i]!.series
     // Only of the moments that the whole is of.
     const along = isWhole ? slots : slotsOf({ t, v: v.map((value, k) => (known(sum.v[k]) ? value : null)), minutes }, frame)
-    const picks = readAtOf(specs[i]!.series, whole)
+    // What it was at in the same moments that the whole is drawn by, and from one to the next, as the whole.
+    const picks = slotsOf({ t: times, v: moments.map((i) => v[i]) }, frame)
     return {
       frame,
       slots: slots.map((own, k) => {
-        const [slot, at] = [along[k], whole[k]?.at]
-        if (slot && at !== undefined) return { mean: slot.mean, peak: slot.mean, pick: picks[k] ?? slot.mean, at, whole: whole[k]!.mean }
-        return own && { ...own, peak: own.mean }
+        if (!split[k]) return null
+        const slot = whole[k]
+        if (!slot) return own && { ...own, peak: own.mean }
+        const at = picks[k]
+        if (!at) return null
+        // Of a stretch with no reading there is no more than that.
+        const mean = isRead.has(slot.at) ? along[k]!.mean : at.pick
+        return { mean, peak: mean, pick: at.pick, at: slot.at, whole: slot.mean }
       })
     }
   })

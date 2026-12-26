@@ -16,7 +16,7 @@
 {#if !moved || time}
   <ul class={[pair.round && 'close']}>
     {#if reads && timed}<li class="cut">{reads[0]!.when}</li>{/if}
-    {#each pair.halves as half, i (half.id)}<li><Swatch {pair} {half} {look} at={reads?.[2]?.value ?? pair.whole?.now} />{#if half.mark}<span class="spoken">{`${half.title.text} `}</span>{:else}<Hint note={half.title} />{' '}{/if}<b>{moved ? half.total : valueOf(half, reads?.[i], 'short')}</b></li>{/each}
+    {#each pair.halves as half, i (half.id)}<li><Swatch {pair} {half} {look} at={reads?.[2]?.value ?? pair.whole?.now} />{#if half.mark}<span class="spoken">{`${half.title.text} `}</span>{:else}<Hint note={half.title} />{' '}{/if}<b>{moved ? (half.total ?? '–') : valueOf(half, reads?.[i], 'short')}</b></li>{/each}
     {#if time}<li>{time}</li>{/if}
   </ul>
 {:else if pair.halves[0].series.awaited}

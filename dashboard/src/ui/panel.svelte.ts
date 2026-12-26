@@ -209,14 +209,14 @@ export class Panel {
   }
 
   /** Asks for what a longer time needs of the hosts on screen, when it is not here or not up to date. The
-   *  panel hidden or paused gets no readings, and so asks for nothing. */
+   *  panel hidden or paused gets no readings, and so asks for nothing, unless something else is chosen. */
   #look(): void {
     if (!this.#ready || !this.#long) return
     const { run, machines } = this.#ready
     const from = this.now - this.#period
-    const shown = machines.filter((machine) => isRead(machine) && (this.host === null || machine.id === this.host))
-    this.#minutes.look(run, shown.map(({ id }) => id), from, this.now)
-    this.#coreMinutes.look(run, this.mapping === null ? [] : [this.mapping], from, this.now)
+    const shown = machines.filter((machine) => isRead(machine) && (this.host === null || machine.id === this.host)).map(({ id, history }) => ({ id, last: history.t.at(-1) ?? this.now }))
+    this.#minutes.look(run, shown, from, this.now)
+    this.#coreMinutes.look(run, shown.filter(({ id }) => id === this.mapping), from, this.now)
   }
 
   choose(change: Partial<Prefs>): void {

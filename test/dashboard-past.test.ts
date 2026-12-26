@@ -6,6 +6,7 @@ import { CORE_STEP_MS, LongCoreRing } from '../src/core-history.ts'
 import { HistoryRing, MINUTE_MS as MIN, toColumns } from '../src/history.ts'
 import type { HistoryPoint, Minutes } from '../src/model.ts'
 import { frameOf, slotsOf, type Series } from '../dashboard/src/charts/slots.ts'
+import { createFleetBinding } from '../dashboard/src/data/binding.ts'
 import { coreHistory } from '../dashboard/src/data/cores.ts'
 import { CORE_MINUTES, MINUTES, pastKeeper, type Asked, type CoreMinutes } from '../dashboard/src/data/past.ts'
 import { seriesOf, recentOf, type Machine, type SeriesName } from '../dashboard/src/model/fleet.ts'
@@ -14,6 +15,9 @@ import { coveredOf, summaryOf } from '../dashboard/src/model/history.ts'
 import { chartOf } from '../dashboard/src/model/view.ts'
 import { SCENES, THRESHOLDS } from '../dashboard/dev/samples.ts'
 import { flush } from './helpers.ts'
+
+/** All that is sent, however late it is of. */
+const ANY = Number.POSITIVE_INFINITY
 
 const SEC = 1_000
 const HOUR = 60 * MIN
@@ -24,7 +28,7 @@ const NOW = Date.UTC(2027, 0, 15, 12, 0, 30)
 function asking() {
   const asked: { id: string; input: Asked; answer(minutes: Minutes | null): Promise<void>; fail(): Promise<void> }[] = []
   let changes = 0
-  const keeper = pastKeeper<Minutes, Minutes>(
+  const past = pastKeeper<Minutes, Minutes>(
     {
       ...MINUTES,
       ask: (id, input) =>
@@ -34,7 +38,9 @@ function asking() {
     },
     () => (changes += 1)
   )
-  return { keeper, asked, changes: () => changes }
+  /** The newest reading of each host is of now, unless it is said. */
+  const look = (run: string, ids: readonly string[], from: number, now: number, last = now): void => past.look(run, ids.map((id) => ({ id, last })), from, now)
+  return { keeper: { ...past, look }, asked, changes: () => changes }
 }
 /** Some minutes in a row, the first one starting at `from`, each with its number as the CPU. */
 const minutesFrom = (from: number, count: number, rev = 0): Minutes => {
@@ -108,18 +114,71 @@ describe('asking for what there was before', () => {
     assert.equal(keeper.of('one', NOW - HOUR, NOW + SEC).awaited, false)
     await asked[1]!.fail()
     const { kept, awaited } = keeper.of('one', NOW - 6 * HOUR, NOW + SEC)
-    assert.deepEqual([kept!.t.length, awaited], [59, false], 'there is what there was')
+    assert.deepEqual([kept!.t.length, awaited], [59, true], 'there is what there was, and nobody has said that it is all')
+    assert.equal(keeper.of('one', NOW - HOUR, NOW + SEC).awaited, false, 'nor is what was there before in doubt')
     keeper.look('a', ['one'], NOW - 6 * HOUR, NOW + 2 * SEC)
     assert.equal(asked.length, 2, 'not at once')
     keeper.look('a', ['one'], NOW - 6 * HOUR + MIN, NOW + MIN + SEC)
     assert.deepEqual(asked[2]!.input, { since: NOW - 6 * HOUR }, 'all of it, and not only what is new')
+    await asked[2]!.answer(minutesFrom(NOW - 6 * HOUR, 360))
+    assert.equal(keeper.of('one', NOW - 6 * HOUR + MIN, NOW + MIN + SEC).awaited, false)
   })
 
-  test('a worker that does not know the question leaves what every snapshot has, and nothing awaited', async () => {
+  test('nobody answering is not that there is nothing: it is awaited, and asked for each minute, until somebody does', async () => {
     const { keeper, asked, changes } = asking()
+    for (let minute = 0; minute < 3; minute += 1) {
+      const now = NOW + minute * MIN
+      keeper.look('a', ['one'], now - HOUR, now)
+      await asked[minute]!.fail()
+      keeper.look('a', ['one'], now - HOUR + SEC, now + SEC)
+      assert.deepEqual([keeper.of('one', now - HOUR, now), changes(), asked.length], [{ kept: null, awaited: true }, 0, minute + 1])
+    }
+    keeper.look('a', ['one'], NOW - HOUR + 3 * MIN, NOW + 3 * MIN)
+    await asked[3]!.answer(null)
+    assert.deepEqual([keeper.of('one', NOW - HOUR + 3 * MIN, NOW + 3 * MIN), changes()], [{ kept: null, awaited: false }, 1], 'an answer with nothing is one')
+  })
+
+  test('only a worker that does not know the question has nothing, and any other failure is one', async () => {
+    const failing = (error: unknown) => createFleetBinding({ plugin: { request: () => Promise.reject(error), on: () => ({ dispose() {} }) } }, { isVisible: () => false, onVisibilityChange: () => () => {}, setInterval: () => 0, clearInterval: () => {} })
+    for (const ask of ['minutes', 'coreMinutes'] as const) {
+      assert.equal(await failing(Object.assign(new Error('no'), { code: 'unknown_method' }))[ask]('one', { since: 0 }), null)
+      for (const code of ['timeout', 'unavailable', 'rate_limited', undefined]) await assert.rejects(failing(Object.assign(new Error('no'), { code }))[ask]('one', { since: 0 }))
+      await assert.rejects(failing(undefined)[ask]('one', { since: 0 }))
+    }
+  })
+
+  test('what was over after it was asked for is left out, for a panel that is paused, and comes when it goes on', async () => {
+    const { keeper, asked } = asking()
+    // Paused twenty minutes ago, and a longer period is chosen only now.
+    const paused = NOW - 20 * MIN
+    keeper.look('a', ['one'], paused - HOUR, paused)
+    await asked[0]!.answer({ ...minutesFrom(NOW - 90 * MIN, 90), ce: Array.from({ length: 90 }, () => null) })
+    const { kept } = keeper.of('one', paused - HOUR, paused)
+    assert.equal(kept!.t.at(-1), paused - MIN / 2)
+    assert.ok([kept!.ce, kept!.mean.cpu, kept!.high.cpu, kept!.low.cpu].every((column) => column!.length === kept!.t.length))
     keeper.look('a', ['one'], NOW - HOUR, NOW)
-    await asked[0]!.fail()
-    assert.deepEqual([keeper.of('one', NOW - HOUR, NOW), changes()], [{ kept: null, awaited: false }, 1])
+    assert.deepEqual(asked[1]!.input, { since: paused, rev: 0 })
+    // Nor does one count that was over since, by the clock, but whose end no reading has told of: the next one is from after the pause.
+    const slow = asking()
+    slow.keeper.look('a', ['one'], NOW - HOUR, NOW, NOW - 50 * SEC)
+    await slow.asked[0]!.answer(minutesFrom(NOW - 30 * SEC - 5 * MIN, 5))
+    assert.equal(slow.keeper.of('one', NOW - HOUR, NOW).kept!.t.length, 4)
+    // All of it can be from after.
+    const other = asking()
+    other.keeper.look('a', ['one'], paused - HOUR, paused)
+    await other.asked[0]!.answer(minutesFrom(NOW - 10 * MIN, 10))
+    assert.deepEqual(other.keeper.of('one', paused - HOUR, paused), { kept: null, awaited: false })
+  })
+
+  test('that the processor was only estimated is kept when more comes', async () => {
+    const { keeper, asked } = asking()
+    keeper.look('a', ['one'], NOW - HOUR, NOW)
+    await asked[0]!.answer({ ...minutesFrom(NOW - 3 * MIN, 2), ce: [1, null] })
+    for (const [minute, ce, all] of [[1, undefined, [1, null, null]], [2, [1], [1, null, null, 1]]] as const) {
+      keeper.look('a', ['one'], NOW - HOUR + minute * MIN, NOW + minute * MIN)
+      await asked[minute]!.answer({ ...minutesFrom(NOW + (minute - 2) * MIN, 1), ...(ce && { ce: [...ce] }) })
+      assert.deepEqual(keeper.of('one', NOW - HOUR, NOW + minute * MIN).kept!.ce, all)
+    }
   })
 
   test('each host is asked for on its own, never twice at once, and only while it is looked at', async () => {
@@ -315,7 +374,7 @@ describe('the cores of a longer period', () => {
     for (let ago = hours * HOUR; ago >= 0; ago -= 20 * SEC) ring.add(Array.from({ length: COUNT }, (_, core) => loadAt(ago, core)), NOW - ago)
     history.record([{ ...machine!, cpu: { ...machine!.cpu, perCore: Array.from({ length: COUNT }, (_, core) => loadAt(0, core)) }, history: { t: [NOW], cpu: [0], mem: [0] } }])
     history.recall(machine!.id, ring.pack())
-    const kept = CORE_MINUTES.add(null, ring.packMinutes(NOW)!)
+    const kept = CORE_MINUTES.add(null, ring.packMinutes(NOW)!, ANY)!
     return { of: (past?: { kept: CoreMinutes | null; awaited: boolean }) => history.of(machine!.id, past)!, kept, ring }
   }
 
@@ -341,7 +400,7 @@ describe('the cores of a longer period', () => {
     ring.add([1, 2, 3, 4], NOW + MIN)
     ring.add([1, 2, 3, 4], NOW + 2 * MIN)
     const { since, rev } = CORE_MINUTES.next(kept)
-    const more = CORE_MINUTES.add(kept, ring.packMinutes(NOW + 2 * MIN, since, rev)!)
+    const more = CORE_MINUTES.add(kept, ring.packMinutes(NOW + 2 * MIN, since, rev)!, ANY)!
     assert.deepEqual([more.read.size, more.end - kept.end], [kept.read.size + 2, 2 * MIN])
   })
 

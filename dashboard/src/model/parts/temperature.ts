@@ -19,6 +19,12 @@ const tempOf = ({ machine, guest }: Host): TempReading | null => {
 /** What the CPU's was read with, when it is not a sensor of its own. */
 export const sensorOf = (temp: TempReading | null | undefined): readonly [string, string] | null => (temp?.cpuZone && temp.cpuC !== null ? [say('note.zone'), say('why.zone')] : null)
 
+/** Why there is only one chip, when there could be two. */
+function onlyOf({ machine }: Host, temp: TempReading): readonly [string, string] | null {
+  const only = temp.cpuC === null ? 'part.gpu' : machine.system?.gpu ? 'part.cpu' : null
+  return only && [say('note.only', { chip: say(only) }), say('why.temp.one', { chip: say(only) })]
+}
+
 /** One chip over time. While the GPU is asleep it has no figure, and a hole. */
 function chipOf({ machine, fleet }: Host, temp: TempReading, which: 'cpu' | 'gpu'): Chart | null {
   const celsius = temp[`${which}C`]
@@ -39,12 +45,9 @@ function chipOf({ machine, fleet }: Host, temp: TempReading, which: 'cpu' | 'gpu
 }
 const chipsOf = (host: Host, temp: TempReading): Chart[] => (['cpu', 'gpu'] as const).flatMap((which) => chipOf(host, temp, which) ?? [])
 
-/** Why there is only one, when there could be two, and what is not as it seems. */
-function aside(temp: TempReading, { machine }: Host, { title }: Chart): Note {
-  const only = temp.cpuC === null ? 'part.gpu' : machine.system?.gpu ? 'part.cpu' : null
-  const note = noteOf(oldOf(temp.ageMs), only && [say('note.only', { chip: say(only) }), say('why.temp.one', { chip: say(only) })], sensorOf(temp))
-  return note.text ? note : noteOf(title.text)
-}
+/** What goes beside the figure of a chip that has a card for itself: how old it is, that there is no other one,
+ *  and what is not as it seems. */
+const aside = (host: Host, temp: TempReading, chips: readonly Chart[], { note }: Chart): Note => noteOf(oldOf(temp.ageMs), chips.length < 2 && onlyOf(host, temp), [note.text, note.why])
 
 export const temperature: PartView = {
   name: () => say('part.temperature'),
@@ -56,11 +59,13 @@ export const temperature: PartView = {
     const chips = chipsOf(host, temp)
     const [first, second] = chips
     if (second) return { figure: null, note: noteOf(oldOf(temp.ageMs)), blocks: [{ kind: 'rows', charts: chips }] }
-    return { figure: first!.figure, note: aside(temp, host, first!), blocks: smallGraph(first!) }
+    const note = aside(host, temp, chips, first!)
+    return { figure: first!.figure, note: note.text ? note : noteOf(first!.title.text), blocks: smallGraph(first!) }
   },
 
   panel(host) {
     const temp = tempOf(host)
-    return temp && { blocks: chipsOf(host, temp).flatMap((chip) => graph(chip, HEIGHT)) }
+    const chips = temp && chipsOf(host, temp)
+    return chips && { blocks: chips.flatMap((chip) => graph({ ...chip, note: aside(host, temp, chips, chip) }, HEIGHT)) }
   }
 }

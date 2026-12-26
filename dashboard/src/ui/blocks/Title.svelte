@@ -14,7 +14,8 @@
 
 <style>
   h2 { display: flex; align-items: center; gap: 8px; min-height: 22px; margin-bottom: 9px; line-height: 18px; white-space: nowrap; }
-  h2 > small { flex: 1; text-align: right; }
+  /* A note of two lines takes as much as the figure beside it, and nothing moves. */
+  h2 > small { flex: 1; text-align: right; white-space: pre; line-height: 11px; }
   b { font-size: 17px; line-height: 22px; letter-spacing: -.02em; }
   b small { margin-left: 2px; font-weight: 500; letter-spacing: 0; }
 </style>

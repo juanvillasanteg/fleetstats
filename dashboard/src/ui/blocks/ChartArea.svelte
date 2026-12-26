@@ -43,7 +43,10 @@
       const read = reads?.[i]
       return (read ? read.value : chart.now) === null ? say('graph.none') : valueOf(chart, read)
     }
-    const value = charts.length === 1 ? known(main, 0) : charts.map((chart, i) => `${chart.title.text} ${known(chart, i)}`).join(', ')
+    const valueAt = (i: number): number | null => (reads ? reads[i]!.value : charts[i]!.now)
+    // Of a total whose parts are not known, only that.
+    const told = charts.flatMap((chart, i) => (charts.length > 2 && valueAt(2) !== null && valueAt(i) === null ? [] : [`${chart.title.text} ${known(chart, i)}`]))
+    const value = charts.length === 1 ? known(main, 0) : told.join(', ')
     if (reads) return value
     if (ahead) return `${value}. ${say('graph.ahead', { value: main.show(ahead.limit), at: clock(ahead.at) })}`
     return next ? `${value}. ${say('graph.estimated', { value: main.show(next.to), at: clock(next.at) })}` : value

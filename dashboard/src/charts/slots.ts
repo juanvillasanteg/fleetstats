@@ -58,11 +58,14 @@ export function frameOf(period: number, n: number, now: number): Frame {
   return { n, step, end, start: end - n * step }
 }
 
+/** Which stretch of `frame` has what was read at `at`; negative for what is from before it. */
+export const placeIn = ({ n, start, step }: Frame, at: number): number => Math.min(n - 1, Math.ceil((at - start) / step) - 1)
+
 /** The series in the stretches of `frame`. One with no reading of its own takes the value between
  *  its neighbours', or is null where they are too far apart to know. */
 export function slotsOf(series: Series, frame: Frame): (Slot | null)[] {
   const { t, v, minutes = 0, high = v, low = v } = series
-  const { n, step, start } = frame
+  const { n, start } = frame
   const slots: (Slot | null)[] = new Array(n).fill(null)
   const from: number[] = new Array(n).fill(-1)
   const to: number[] = new Array(n).fill(-1)
@@ -70,7 +73,7 @@ export function slotsOf(series: Series, frame: Frame): (Slot | null)[] {
   for (; i >= 0 && t[i]! > start; i -= 1) {
     const value = v[i]
     if (!known(value)) continue
-    const k = Math.min(n - 1, Math.ceil((t[i]! - start) / step) - 1)
+    const k = placeIn(frame, t[i]!)
     const slot = slots[k]
     if (to[k] === -1) to[k] = i
     from[k] = i

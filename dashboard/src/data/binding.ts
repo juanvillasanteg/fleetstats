@@ -51,8 +51,8 @@ export type FleetBinding = {
   watchProcesses(id: string, intervalMs: number, listener: (answer: ProcessAnswer) => void): () => void
   /** What each core of one machine has done in the last half hour; null where it is not kept. */
   cores(id: string): Promise<PackedCores | null>
-  /** Each minute of one machine that is over, and of its cores: what is asked for, or null with none. They
-   *  fail when nothing answers. */
+  /** Each minute of one machine that is over, and of its cores: what is asked for, or null with none, as with a
+   *  worker from before it kept them. They fail when nothing answers. */
   minutes(id: string, asked: Asked): Promise<Minutes | null>
   coreMinutes(id: string, asked: Asked): Promise<PackedCoreMinutes | null>
   /** Calls `listener` at once with the current view, then after every change. */
@@ -310,8 +310,8 @@ export function createFleetBinding(orca: FleetOrca, options: FleetBindingOptions
         .then((answer) => answer?.cores ?? null)
         // A worker from before it kept them does not know the question.
         .catch(() => null),
-    minutes: (id, asked) => ask('fleet.minutes', { id, ...asked }).then((answer) => answer?.minutes ?? null),
-    coreMinutes: (id, asked) => ask('fleet.coreMinutes', { id, ...asked }).then((answer) => answer?.minutes ?? null),
+    minutes: (id, asked) => ask('fleet.minutes', { id, ...asked }).then((answer) => answer?.minutes ?? null, noneIfUnknown),
+    coreMinutes: (id, asked) => ask('fleet.coreMinutes', { id, ...asked }).then((answer) => answer?.minutes ?? null, noneIfUnknown),
     // Never two at once, and not while hidden: it asks again as the panel comes back.
     watchProcesses(id, intervalMs, listener) {
       let stopped = false
@@ -346,6 +346,12 @@ export function createFleetBinding(orca: FleetOrca, options: FleetBindingOptions
       listeners.clear()
     }
   }
+}
+
+/** A worker of an earlier version does not know the question, and so there is nothing to wait for. */
+function noneIfUnknown(err: unknown): null {
+  if ((err as { code?: string } | null)?.code === 'unknown_method') return null
+  throw err
 }
 
 /** What went wrong with a request, in a word: Orca gives its errors a code. */

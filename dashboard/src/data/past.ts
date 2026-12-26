@@ -8,24 +8,26 @@ import { HISTORY_WINDOW_MS, LONG_WINDOW_MS, MINUTE_MS } from '../../../src/histo
 /** Each minute that is over, as `fleet.minutes` and `fleet.coreMinutes` are asked for them. */
 export type Asked = { since: number; rev?: number }
 
-/** `kept` is null where there is nothing. `awaited`: it is on its way, or may be: nobody can say yet what
- *  there was in all of the time that is looked at. */
+/** `kept` is null where there is nothing. `awaited`: it is on its way, or was asked for and nobody answered:
+ *  nobody can say yet what there was in all of the time that is looked at. */
 export type Past<Kept> = { kept: Kept | null; awaited: boolean }
 
-/** How an answer goes after what there was, or takes its place, and what to ask for next. */
+/** How an answer goes after what there was, or takes its place, and what to ask for next. Null is an answer
+ *  too: that there is nothing, or nothing new. One that does not come is a failure. Of what comes from after
+ *  `until` nothing is kept. */
 type Kind<Answer, Kept> = {
   ask(id: string, asked: Asked): Promise<Answer | null>
-  add(kept: Kept | null, answer: Answer): Kept
+  add(kept: Kept | null, answer: Answer, until: number): Kept | null
   next(kept: Kept): Asked
 }
 
 type Host<Kept> = {
   kept: Kept | null
-  /** Since when all of it is here, and since when it has been asked for, whatever came of it. */
+  /** Since when all of it is here, and when that was asked for. */
   from: number
-  tried: number
-  /** When what has been answered, or was not, was asked for. */
   at: number
+  /** The last time that something was asked for, whatever came of it. */
+  tried: { since: number; at: number }
   /** What is on its way. */
   asking: { since: number } | null
 }
@@ -33,10 +35,12 @@ type Host<Kept> = {
 /** What was asked for longer ago than this may not reach the half hour that there always is. */
 const REACHES_MS = HISTORY_WINDOW_MS - 5 * MINUTE_MS
 
+export type Shown = { id: string; last: number }
 export type PastKeeper<Kept> = {
-  /** Asks for what is missing of these hosts since `from`, or is new. `run` is the worker's: another one
-   *  does not know what the last one did. */
-  look(run: string | null, ids: readonly string[], from: number, now: number): void
+  /** Asks for what is missing of these hosts since `from`, or is new, up to the `last` reading there is of
+   *  each: with the panel paused, there can be more of them since, which it does not show. `run` is the
+   *  worker's: another one does not know what the last one did. */
+  look(run: string | null, shown: readonly Shown[], from: number, now: number): void
   of(id: string, from: number, now: number): Past<Kept>
 }
 
@@ -45,12 +49,10 @@ export function pastKeeper<Answer, Kept>({ ask, add, next }: Kind<Answer, Kept>,
   const hosts = new Map<string, Host<Kept>>()
   let worker: string | null = null
 
-  function isDue({ from, tried, at, asking }: Host<Kept>, since: number, now: number): boolean {
-    if (asking) return since < asking.since
-    return now - at >= MINUTE_MS || (since < from && since < tried)
-  }
+  /** Each minute, and at once when it is of longer ago than what was asked for. */
+  const isDue = ({ tried, asking }: Host<Kept>, since: number, now: number): boolean => (asking ? since < asking.since : since < tried.since || now - tried.at >= MINUTE_MS)
 
-  async function send(id: string, host: Host<Kept>, from: number, now: number): Promise<void> {
+  async function send({ id, last }: Shown, host: Host<Kept>, from: number, now: number): Promise<void> {
     const { kept } = host
     const goesOn = kept !== null && from >= host.from
     // A minute more than is needed, for the clock may be put back a little.
@@ -60,28 +62,28 @@ export function pastKeeper<Answer, Kept>({ ask, add, next }: Kind<Answer, Kept>,
     // Another was sent in its place, for a longer time.
     if (host.asking !== asking) return
     host.asking = null
+    host.tried = { ...asking, at: now }
+    if (answer === undefined) return
+    host.from = asking.since
     host.at = now
-    host.tried = asking.since
-    // Null is that there is nothing, or nothing new; undefined, that nobody answered.
-    if (answer !== undefined) host.from = asking.since
-    if (answer) host.kept = add(goesOn ? kept : null, answer)
+    if (answer) host.kept = add(goesOn ? kept : null, answer, last)
     if (hosts.get(id) === host) onChange()
   }
 
   return {
-    look(run, ids, from, now) {
+    look(run, shown, from, now) {
       if (run !== worker) hosts.clear()
       worker = run
-      for (const id of ids) {
-        const none: Host<Kept> = { kept: null, from: Number.POSITIVE_INFINITY, tried: Number.POSITIVE_INFINITY, at: Number.NEGATIVE_INFINITY, asking: null }
-        const host = hosts.get(id) ?? none
-        hosts.set(id, host)
-        if (isDue(host, from, now)) void send(id, host, from, now)
+      for (const one of shown) {
+        const none: Host<Kept> = { kept: null, from: Number.POSITIVE_INFINITY, at: Number.NEGATIVE_INFINITY, tried: { since: Number.POSITIVE_INFINITY, at: Number.NEGATIVE_INFINITY }, asking: null }
+        const host = hosts.get(one.id) ?? none
+        hosts.set(one.id, host)
+        if (isDue(host, from, now)) void send(one, host, from, now)
       }
     },
     of(id, from, now) {
       const host = hosts.get(id)
-      return { kept: host?.kept ?? null, awaited: !host || from < host.tried || now - host.at > REACHES_MS }
+      return { kept: host?.kept ?? null, awaited: !host || from < host.from || now - host.at > REACHES_MS }
     }
   }
 }
@@ -89,20 +91,37 @@ export function pastKeeper<Answer, Kept>({ ask, add, next }: Kind<Answer, Kept>,
 /** The end of the last of some minutes, which are told by their middle. */
 export const endOf = ({ t }: Minutes): number => t.at(-1)! + MINUTE_MS / 2
 
+type Column = Minutes['high'][MinuteFigure]
+type Columns = Minutes['high']
+/** The same done to each column that any of these has. */
+const eachColumn = (all: readonly Columns[], make: (...columns: Column[]) => (number | null)[]): Columns =>
+  Object.fromEntries((Object.keys(Object.assign({}, ...all)) as MinuteFigure[]).map((figure) => [figure, make(...all.map((columns) => columns[figure]))]))
+
 /** One after another, with nothing in the minutes left out between them, and no more than six hours. */
 function joined(before: Minutes, after: Minutes): Minutes {
   const drop = before.t.filter((t) => t < after.t.at(-1)! - LONG_WINDOW_MS).length
-  const column = (one: Minutes['high'][MinuteFigure], other: Minutes['high'][MinuteFigure]): (number | null)[] => [
+  const column = <T>(one: readonly T[] | undefined, other: readonly T[] | undefined): (T | null)[] => [
     ...(one?.slice(drop) ?? new Array<null>(before.t.length - drop).fill(null)),
     ...(other ?? new Array<null>(after.t.length).fill(null))
   ]
-  const columns = (one: Minutes['high'], other: Minutes['high']): Minutes['high'] =>
-    Object.fromEntries((Object.keys({ ...one, ...other }) as MinuteFigure[]).map((figure) => [figure, column(one[figure], other[figure])]))
-  return { rev: after.rev, t: [...before.t.slice(drop), ...after.t], mean: columns(before.mean, after.mean), high: columns(before.high, after.high), low: columns(before.low, after.low) }
+  const both = (which: 'mean' | 'high' | 'low'): Columns => eachColumn([before[which], after[which]], column)
+  return { rev: after.rev, t: [...before.t.slice(drop), ...after.t], ...((before.ce || after.ce) && { ce: column(before.ce, after.ce) }), mean: both('mean'), high: both('high'), low: both('low') }
+}
+
+/** Those that were over at `until`. */
+function cutAt(minutes: Minutes, until: number): Minutes | null {
+  const { rev, t, ce, mean, high, low } = minutes
+  const count = t.filter((middle) => middle + MINUTE_MS / 2 <= until).length
+  if (count === t.length) return minutes
+  const cut = (columns: Columns): Columns => eachColumn([columns], (column) => column!.slice(0, count))
+  return count ? { rev, t: t.slice(0, count), ...(ce && { ce: ce.slice(0, count) }), mean: cut(mean), high: cut(high), low: cut(low) } : null
 }
 
 export const MINUTES: Omit<Kind<Minutes, Minutes>, 'ask'> = {
-  add: (kept, answer) => (kept && kept.rev === answer.rev ? joined(kept, answer) : answer),
+  add(kept, answer, until) {
+    const minutes = cutAt(answer, until)
+    return kept && kept.rev === answer.rev ? (minutes ? joined(kept, minutes) : kept) : minutes
+  },
   next: (kept) => ({ since: endOf(kept), rev: kept.rev })
 }
 
@@ -110,8 +129,9 @@ export const MINUTES: Omit<Kind<Minutes, Minutes>, 'ask'> = {
 export type CoreMinutes = { rev: number; count: number; read: ReadonlyMap<number, { mean: Uint8Array; high: Uint8Array }>; end: number }
 
 export const CORE_MINUTES: Omit<Kind<PackedCoreMinutes, CoreMinutes>, 'ask'> = {
-  add(kept, packed) {
-    const read = new Map([...(kept?.rev === packed.rev ? kept.read : []), ...coreMinutes(packed)])
+  add(kept, packed, until) {
+    const read = new Map([...(kept?.rev === packed.rev ? kept.read : []), ...coreMinutes(packed)].filter(([start]) => start + MINUTE_MS <= until))
+    if (!read.size) return null
     const end = [...read.keys()].at(-1)! + MINUTE_MS
     for (const start of read.keys()) if (start < end - LONG_WINDOW_MS) read.delete(start)
     return { rev: packed.rev, count: packed.count, read, end }

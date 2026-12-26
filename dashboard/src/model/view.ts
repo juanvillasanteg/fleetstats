@@ -213,7 +213,8 @@ export function chart(id: string, read: Series, { period, now }: Fleet, options:
     id, title: noteOf([title, why || '']), note, series, top, limit, alarm, fills, boundless, show, short: axis, marks, ahead, next, now: current, told, ...(charging && { charging }),
     figure: current === null ? null : { ...split(show(current)), red: alarm },
     range: summary && { low: show(summary.low), lowAt: clock(summary.lowAt), mean: told ? show(summary.mean) : null, high: show(summary.high), highAt: clock(summary.highAt) },
-    total: told && sum ? sum(summaryOf(series, told, now)!.sum) : null
+    // Nothing is known of what a single reading comes to.
+    total: told && sum ? some(summaryOf(series, told, now), (all) => sum(all.sum)) : null
   }
 }
 
@@ -238,10 +239,16 @@ export const pairGraph = (pair: Pair | null, { height = SMALL, ...onCard }: { he
 /** What is being read off a drawing, in place of what is now: a figure and what goes beside it. */
 export type Out = { figure: Figure; note: Note; battery?: Cell }
 
+/** How high it got in the stretch being read, when that is not what it says. */
+export function highOf({ value, peak }: Read, show: (value: number) => string): string | null {
+  const high = value === null || peak === null ? null : show(peak)
+  return high === null || high === show(value!) ? null : high
+}
+
 /** A graph's, in the stretch being read. */
 export function readOff(chart: Chart, read: Read): Out {
-  const peak = read.peak === null || read.value === null ? null : chart.show(read.peak)
-  const note = peak && peak !== chart.show(read.value!) ? say('block.upTo', { span: read.when, value: peak }) : read.when
+  const high = highOf(read, chart.show)
+  const note = high === null ? read.when : say('block.upTo', { span: read.when, value: high })
   return {
     figure: { ...split(valueOf(chart, read)), red: chart.limit !== null && read.value !== null && read.value >= chart.limit },
     note: noteOf(note),

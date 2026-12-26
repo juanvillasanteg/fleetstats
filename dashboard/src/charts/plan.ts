@@ -16,7 +16,8 @@ export type Spec = {
   alarm: boolean
   /** Something that fills up, drawn as solid steps, rather than something that comes and goes. */
   fills: boolean
-  /** Of each stretch only its average is drawn, and not how high it got. */
+  /** Of each stretch only its average is drawn, and how high it got is said: a faint part would pass for the
+   *  system's, as it is over the bars of the whole processor. */
   even?: boolean
   /** Traffic and watts: they have no most that is known, and a lot is not worse than a little. They are all
    *  of one colour in a palette that goes by height. */
@@ -107,7 +108,7 @@ function bars({ spec, slots, width, height, lit, add, tint }: Pen): void {
   const inkOf = (slot: Slot, k: number): [colour: string, now: string] => [tint(slot.whole ?? slot.mean, k), k === (lit ?? slots.length - 1) ? ' now' : '']
   // All the faint parts before any average, which goes over them: a path is drawn where its ink came first.
   slots.forEach((slot, k) => {
-    if (!slot || high(slot.peak) <= high(slot.mean)) return
+    if (!slot || spec.even || high(slot.peak) <= high(slot.mean)) return
     const [colour, now] = inkOf(slot, k)
     add(`peak${colour}${now && lit !== null ? ' now' : ''}`, bar(k, high(slot.peak)))
   })
