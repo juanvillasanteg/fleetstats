@@ -56,7 +56,8 @@
     const names = open.split(' ')
     const gone = openers.findIndex(({ layer }) => !names.includes(layer))
     const [opener] = gone < 0 ? [] : openers.splice(gone)
-    if (!panel.used) return
+    // Whoever is writing somewhere else in Orca did not do this: a host has left, or come back.
+    if (!panel.used || !document.hasFocus()) return
     const layer = root.querySelector(`[data-layer="${names.at(-1)}"]`)!
     if (layer.contains(document.activeElement)) return
     const first = (what: string): HTMLElement | null => layer.querySelector<HTMLElement>(what)

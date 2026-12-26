@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { after, before, describe, test } from 'node:test'
-import type { Browser, Locator, Page } from 'playwright-core'
+import type { Browser, Frame, Locator, Page } from 'playwright-core'
 import type { MachineView } from '../../src/model.ts'
 import { AT_ONCE, launch, ORIGIN, serve, show, type Shown } from './browser.ts'
 import { BY_HEIGHT, COLORS, DEFAULTS, STYLES } from '../src/data/prefs.ts'
@@ -49,12 +49,12 @@ async function choose(page: Page, prefs: object): Promise<void> {
   await page.reload()
 }
 const ink = (what: Locator): Promise<string> => what.first().evaluate((node) => getComputedStyle(node).color)
-const focused = (page: Page): Promise<string> => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.tagName ?? '')
+const focused = (page: Page | Frame): Promise<string> => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.tagName ?? '')
 /** The first button of the overview, which has the focus when there is no card to give it to. */
 const FIRST = 'Period of every graph: 30\u00a0min'
 /** What the panel last told the worker it is showing. */
 const watched = (page: Page): Promise<unknown> => page.evaluate(() => (window.fake.requests.findLast(({ name }) => name === 'fleet.snapshot' || name === 'fleet.heartbeat')?.input as { view?: unknown }).view)
-const layers = (page: Page): Promise<string[]> => page.locator('[data-layer]:not([inert])').evaluateAll((all) => all.map((layer) => (layer as HTMLElement).dataset.layer!))
+const layers = (page: Page | Frame): Promise<string[]> => page.locator('[data-layer]:not([inert])').evaluateAll((all) => all.map((layer) => (layer as HTMLElement).dataset.layer!))
 const graph = (page: Page, host: string, part: string) => page.locator(`[data-id="${host}"] .tap[data-part="${part}"]`)
 /** Opens the panel with a host's page, or one of its panels, in front. */
 const at = (page: string | null, part?: string): Shown => ({ live: false, prefs: { [PREFS]: { page, ...(part ? { panel: { host: page, part } } : {}) } } })
@@ -177,7 +177,7 @@ const become = (page: Page, state: 'hidden' | 'visible'): Promise<void> =>
     document.dispatchEvent(new Event('visibilitychange'))
   }, state)
 /** The plugin starts again: for a second of the page's clock there are only the hosts it has by itself. */
-const restart = (on: Page): Promise<void> =>
+const restart = (on: Page | Frame): Promise<void> =>
   on.evaluate(() => {
     let all: MachineView[]
     window.fake.change((machines) => (all = machines))
@@ -3079,6 +3079,42 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         await page.clock.runFor(1_500)
         assert.equal(await close(), focus)
       }
+    }))
+
+  test('what closes or opens by itself leaves the focus where the person is writing, out of the panel', () =>
+    on({ scene: 'ten', live: false, clock: 'stopped' }, async (page) => {
+      await page.setContent(`<textarea></textarea><iframe src="${ORIGIN}/" style="width:406px;height:900px"></iframe>`)
+      const frame = (await (await page.waitForSelector('iframe')).contentFrame())!
+      const writing = page.locator('textarea')
+      /** Where the focus is, out of the panel and in it. */
+      const focus = async (): Promise<string[]> => [await page.evaluate(() => document.activeElement!.localName), await focused(frame)]
+      const openLast = async (): Promise<void> => {
+        await frame.locator('.host .who').last().click()
+        await frame.locator('[data-layer="page"] h1').waitFor()
+        assert.deepEqual(await focus(), ['iframe', 'Back to all hosts'])
+      }
+      const lastLeaves = async (): Promise<void> => {
+        await frame.evaluate(() => window.fake.change((machines) => machines.slice(0, -1)))
+        await later(page)
+        assert.deepEqual(await layers(frame), ['overview'])
+      }
+      await openLast()
+      await lastLeaves()
+      assert.deepEqual(await focus(), ['iframe', FIRST], 'whoever is in the panel is not left with none')
+      await openLast()
+      await writing.focus()
+      await lastLeaves()
+      assert.equal((await focus())[0], 'textarea', 'its host has left')
+      await openLast()
+      await writing.focus()
+      await restart(frame)
+      for (const shape of [1, 0]) {
+        assert.deepEqual([await frame.locator('[data-layer="page"] .names > .coming').count(), (await focus())[0]], [shape, 'textarea'], 'the plugin starts again')
+        await later(page)
+        await later(page)
+      }
+      await page.keyboard.type('still here')
+      assert.equal(await writing.inputValue(), 'still here')
     }))
 
   /** All that moves, but for what is on its way. */
