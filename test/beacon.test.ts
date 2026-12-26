@@ -6,6 +6,7 @@ import {
   decodeBeacon,
   emptyTracker,
   encodeBeacon,
+  readBeaconLog,
   readBeacons
 } from '../src/beacon.ts'
 import * as released from './fixtures/beacon-1.0.0.ts'
@@ -160,6 +161,22 @@ describe('the time of the system (added later)', () => {
     assert.equal('cpuSystem' in wire({ c: null, cs: 0 }), false)
     assert.equal('cpuSystem' in wire({ c: 250, cs: 120 }), false)
     assert.equal(wire({ cs: 0 }).cpuSystem, 0)
+  })
+
+  test('can be told by the next beacon, when it was measured after its own', () => {
+    const lineOf = (seq: number, system: number | undefined, systemBefore?: number | null, run = 'run-a'): string =>
+      encodeBeacon(localSample({ cpu: { total: 40, perCore: [40], ...(system === undefined ? {} : { system }) } }), { ...meta, run, seq, ...(systemBefore !== undefined && { systemBefore }) })!
+    const systems = (...lines: string[]): unknown[] => readBeaconLog(lines.map((line) => ({ line }))).records.map(({ cpuSystem }) => cpuSystem)
+    assert.equal(lineOf(1, 5).includes('"cb"'), false, 'most have nothing to say of it')
+    assert.deepEqual(systems(lineOf(1, 5), 'something else', lineOf(2, 6, 12.34), lineOf(3, 7)), [12.3, 6, 7])
+    assert.deepEqual(systems(lineOf(1, 5), lineOf(2, undefined, null)), [undefined, undefined], 'it will never be known')
+    assert.deepEqual(systems(lineOf(1, 5), lineOf(2, 6, 99)), [40, 6], 'no more than there was')
+    // Not of one that is not the one before: a line is missing, or the worker has started again.
+    assert.deepEqual(systems(lineOf(1, 5), lineOf(3, 6, 12)), [5, 6])
+    assert.deepEqual(systems(lineOf(1, 5), lineOf(2, 6, 12, 'run-b')), [5, 6])
+    const wire = (cb: unknown) => `${BEACON_PREFIX}${JSON.stringify({ v: 1, r: 'run-a', q: 2, t: 1, iv: 5_000, n: 4, mt: 1, mf: 1, c: 40, cb })}`
+    for (const cb of [-1, 101, '12', [12], {}, true]) assert.deepEqual(systems(lineOf(1, 5), wire(cb)), [5, undefined], String(cb))
+    for (const old of [released, released110]) assert.equal(old.decodeBeacon(lineOf(2, 6, 12))?.cpu, 40)
   })
 
   test('stays in a line that has had to leave out nearly all the rest', () => {

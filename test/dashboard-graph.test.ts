@@ -3,7 +3,7 @@
 import { assert, describe, test } from 'orca/testing'
 import { shapesOf, slotsFor, stopsOf, type Look, type Shape, type Spec } from '../dashboard/src/charts/plan.ts'
 import { GAP_MS } from '../src/history.ts'
-import { frameOf, slotAt, slotsOf, type Series } from '../dashboard/src/charts/slots.ts'
+import { frameOf, placeIn, slotAt, slotsOf, type Series } from '../dashboard/src/charts/slots.ts'
 import { demoEdges, divide, divideAll, divideDemo, layersOf, readAt } from '../dashboard/src/model/graph.ts'
 
 const SEC = 1_000
@@ -242,28 +242,52 @@ describe('two series that add up', () => {
     const system = load.map((value, i) => (isTold(i) ? value * 0.6 : null))
     return [system.map((value, i) => value !== null ? load[i]! - value : null), system, load].map((v) => spec({ series: { t, v }, limit: null, alarm: false }))
   }
-  test('a stretch in which the parts are known only for some of it has none, and says only the whole', () => {
+  test('a stretch has its parts while they are known for three quarters of it at least, and else says only the whole', () => {
     const from = 186
-    const cases: [name: string, isTold: (i: number) => boolean][] = [['from then on', (i) => i >= from], ['until then', (i) => i < from], ['but once', (i) => i !== from]]
-    for (const [name, isTold] of cases) for (const style of ['bars', 'lines', 'pixels'] as const) {
+    const cases: [name: string, isTold: (i: number) => boolean, always?: true][] = [['from then on', (i) => i >= from], ['until then', (i) => i < from], ['one in three not', (i) => i % 3 !== 0], ['but once', (i) => i !== from, true]]
+    for (const [name, isTold, always] of cases) for (const style of ['bars', 'lines', 'pixels'] as const) {
       const some = told(isTold)
       const divided = all(style, some)
       const { frame, slots } = divided[2]!
-      let apart = 0
+      let whole = 0
       slots.forEach((slot, k) => {
-        const [user, system, whole] = divided.map((one) => readAt(one, style, k).value)
-        assert.ok(slot && whole !== null, name)
+        const [user, system, sum] = divided.map((one) => readAt(one, style, k).value)
+        assert.ok(slot && sum !== null, name)
         const readings = first.t.flatMap((t, i) => (t > frame.start + k * frame.step && t <= frame.start + (k + 1) * frame.step ? [i] : []))
-        assert.equal(user !== null && system !== null, readings.every(isTold), `${name}, ${style}, ${k}`)
+        // The last one is not over.
+        if (k < slots.length - 1) assert.equal(user !== null && system !== null, readings.filter(isTold).length >= readings.length * 0.75, `${name}, ${style}, ${k}`)
         assert.equal(user === null, system === null)
-        if (user === null) apart += 1
-        else assert.ok(Math.abs(user! + system! - whole!) < 1e-9, `${name}, ${style}, ${k}: ${user} and ${system} of ${whole}`)
+        if (user === null) return void (whole += 1)
+        assert.ok(Math.abs(user! + system! - sum!) < 1e-9, `${name}, ${style}, ${k}: ${user} and ${system} of ${sum}`)
+        assert.ok(Math.abs(system! - sum! * 0.6) < 1e-9, 'six tenths of it, as in every reading that says so')
       })
-      assert.ok(apart > 0 && apart < slots.length, `${name}, ${style}: ${apart}`)
-      // And that one is drawn whole.
+      assert.ok(always ? whole === 0 : whole > 0, `${name}, ${style}: ${whole}`)
+      // And one without them is drawn whole.
       const { alone, behind } = layersOf(divided)
-      assert.deepEqual(alone!.slots.map(Boolean), behind.slots.map((slot) => !slot))
+      assert.deepEqual((alone ?? { slots: slots.map(() => null) }).slots.map(Boolean), behind.slots.map((slot) => !slot))
     }
+  })
+  test('a reading that does not have them counts in what the stretch comes to, which is shared out as the rest of it', () => {
+    // At 40%, a quarter of it for the system, but for one reading at the most that does not say.
+    const load = readings(900, 2 * SEC, (i) => (i === 63 ? 100 : 40))
+    const then = load.t.at(-64)!
+    const system = load.v.map((value) => (value === 100 ? null : 10))
+    const parts = [system.map((value) => value && 30), system, load.v].map((v) => spec({ series: { t: load.t, v }, limit: 85, alarm: false }))
+    /** What there is in the stretch with that reading. */
+    const drawn = (style: Look['style'], some = parts) => all(style, some).map(({ frame, slots }) => slots[placeIn(frame, then)]!)
+    const [user, own, whole] = drawn('bars')
+    assert.deepEqual([user, own, whole].map((slot) => Math.round(slot!.mean * 100) / 100), [30.75, 10.25, 41])
+    assert.equal(user!.whole, whole!.mean)
+    // What is read of a line is of a moment: one of those at which it is all known.
+    for (const style of ['lines', 'pixels'] as const) {
+      const slots = drawn(style)
+      assert.deepEqual(slots.map(({ pick }) => pick), [30, 10, 40], style)
+      assert.ok(slots.every(({ at }) => at === slots[0]!.at && load.t.includes(at) && at !== then), style)
+    }
+    // Of a stretch that did nothing but in that reading, nobody knows what it did.
+    const idle = [system.map((value) => value && 0), system.map((value) => value && 0), load.v.map((value) => (value === 100 ? value : 0))].map((v) => spec({ series: { t: load.t, v }, limit: 85, alarm: false }))
+    assert.deepEqual(drawn('bars', idle).map((slot) => slot && Math.round(slot.mean * 10) / 10), [null, null, 1.7])
+    assert.deepEqual(all('bars', idle).map(({ slots }) => slots[0]!.mean), [0, 0, 0])
   })
   test('they come to the whole too where nothing was read, between what was before and after', () => {
     // Read each 2 s and then once a minute, as when nobody looks at it, up and down, and with or without its parts for a while.

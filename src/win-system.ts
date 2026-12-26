@@ -34,7 +34,8 @@
 //             nvidia-smi above
 //   guests    `vms` every reading: how long the virtual machines have run, WSL 2 among them, which the
 //             sampler takes out of the system's part of the CPU's time (cpuDelta in src/sampler.ts).
-//             It is told as soon as it is known, for that time to be read at the same moment
+//             It is asked before the rest and told as soon as it is known, for that time to be read
+//             at the same moment
 //   memory    `mem` every reading: what Task Manager's memory page shows besides "In use"
 //             (available, committed, cached, paged and non-paged pool)
 //
@@ -374,6 +375,9 @@ export class WindowsSystemReader {
   private memory: Held<WinMemory> | null = null
   private spaceTriedAt = Number.NEGATIVE_INFINITY
   private running: Promise<void> | null = null
+  /** What is on its way of the virtual machines, and who is told. */
+  private guests: Promise<void> | null = null
+  private guestsListener: ((ms: number | null) => void) | null = null
 
   constructor(
     options: {
@@ -399,16 +403,29 @@ export class WindowsSystemReader {
     this.childEnv = nvidiaSmiEnv(env)
   }
 
-  /** Reads what is due. A refresh still running is joined, not started again, and says nothing to
-   *  `guests`. */
-  refresh(watched = false, guests?: (ms: number | null) => void): Promise<void> {
+  /** See SystemReader in src/sampler.ts. Without a listener it is not asked for. */
+  onGuests(listener: (ms: number | null) => void): void {
+    this.guestsListener = listener
+  }
+
+  /** Reads what is due. A refresh still running is joined, not started again; but how long the virtual
+   *  machines have run is asked for each time, unless that is on its way. */
+  refresh(watched = false): Promise<void> {
     if (this.platform !== 'win32') return Promise.resolve()
-    this.running ??= this.readDue(watched, guests)
+    // PowerShell answers one request at a time. This one, which the sampler waits for, takes 3 ms and goes
+    // before all the rest: with the processor at its limit the network alone can take over a second.
+    if (this.guestsListener) {
+      this.guests ??= this.ask('vms', true).then((answer) => {
+        this.guests = null
+        this.guestsListener?.(parseVmsAnswer(answer))
+      })
+    }
+    this.running ??= this.readDue(watched)
       .catch(() => undefined)
       .finally(() => {
         this.running = null
       })
-    return this.running
+    return Promise.all([this.guests, this.running]).then(() => undefined)
   }
 
   /** What is known now: each part with its age, or null where there is nothing young enough. */
@@ -423,16 +440,11 @@ export class WindowsSystemReader {
   }
 
 
-  private async readDue(watched: boolean, guests?: (ms: number | null) => void): Promise<void> {
+  private async readDue(watched: boolean): Promise<void> {
     const now = this.mono()
     const heavy = this.heavyAllowed()
-    // PowerShell answers one request at a time, in the order asked. The network first: it reads no
-    // performance counters, so a new PowerShell has answered something before any counter read
-    // can stall, which is what lets the host leave a stalling command alone (src/win-host.ts).
-    // Then the guests, which the sampler waits for: what else is due can take longer.
-    const jobs: Promise<void>[] = [this.readNet()]
-    if (guests) jobs.push(this.ask('vms').then((answer) => guests(parseVmsAnswer(answer))))
-    jobs.push(this.readMemory())
+    // PowerShell answers one request at a time, in the order asked: first what is read every time.
+    const jobs: Promise<void>[] = [this.readNet(), this.readMemory()]
     if (heavy && due(this.diskIoTriedAt, now, SYSTEM_CADENCE.diskIoMs)) jobs.push(this.readDiskIo(now))
     // While a panel shows this computer, the GPU and the thermal zone are read more often.
     if (heavy && due(this.gpuTriedAt, now, cadenceOf(SYSTEM_CADENCE.gpuMs, watched))) jobs.push(this.readGpu(now))
@@ -461,9 +473,9 @@ export class WindowsSystemReader {
     this.volumes = { value: parseVolAnswer(answer, this.spacePath), at: now }
   }
 
-  private async ask(command: string): Promise<unknown> {
+  private async ask(command: string, ahead = false): Promise<unknown> {
     try {
-      return await this.host.request(command, REQUEST_TIMEOUT_MS)
+      return await this.host.request(command, REQUEST_TIMEOUT_MS, ahead)
     } catch {
       return null
     }

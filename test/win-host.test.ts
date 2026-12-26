@@ -854,6 +854,16 @@ describe('the PowerShell host', () => {
     assert.equal(ps.children.length, 0)
   })
 
+  test('one that goes ahead is asked before all that waits, and after what is being answered', async () => {
+    const { ps, host } = setup()
+    const all = [host.request('net', 2_000), host.request('gpu', 2_000), host.request('vms', 2_000, true)]
+    const child = ps.children[0]!
+    for (const id of [1, 2, 3]) child.say(`${id} ${id}\n`)
+    assert.deepEqual(child.written, ['1 net\n', '2 vms\n', '3 gpu\n'])
+    assert.deepEqual(await Promise.all(all), [1, 3, 2], 'each has its own answer')
+    host.stop()
+  })
+
   test('only so many requests may wait', async () => {
     const { ps, host } = setup()
     let answeredNull = 0

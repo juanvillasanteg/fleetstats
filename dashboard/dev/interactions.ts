@@ -180,6 +180,16 @@ async function read(page: Page, times = 1): Promise<void> {
   await page.evaluate((times) => { for (let i = 0; i < times; i += 1) window.fake.read() }, times)
   await later(page)
 }
+/** Goes over every stretch of a graph with the arrow keys, from the first one, and has `look` see what it says
+ *  of each. */
+async function along(page: Page, plot: Locator, look: (said: string) => Promise<void>): Promise<void> {
+  await plot.focus()
+  await page.keyboard.press('Home')
+  for (let left = Number(await plot.getAttribute('aria-valuemax')); left > 0; left -= 1) {
+    await look(plain((await plot.getAttribute('aria-valuetext'))!))
+    await page.keyboard.press('ArrowRight')
+  }
+}
 /** Counts what changes from now on, in the page or in what is told. */
 const count = (page: Page, where = 'body'): Promise<void> =>
   page.evaluate((where) => {
@@ -1170,7 +1180,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       }))
 
     test(`what the programs take and what the system does differ in how light they are, over their limit too, as ${style}, in every palette of the ${theme} theme`, () =>
-      on({ ...at('local', 'cpu'), theme }, async (page) => {
+      on({ ...at('local', 'cpu'), scene: 'limit', theme }, async (page) => {
         for (const colors of COLORS) {
           await choose(page, { colors, style })
           const load = sheet(page).locator('[data-graph="tot"]')
@@ -1571,6 +1581,29 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.match(plain((await sheet(page).locator('[data-graph="tot"] .plot').getAttribute('aria-valuetext'))!), /^Now: User \d+%, System \d+%, Total \d+%$/)
     }))
 
+  test('a processor at its limit has its two parts in red, and says what each one is now and in every stretch', () =>
+    on({ ...at('local'), scene: 'limit', clock: true }, async (page) => {
+      const load = sheet(page).locator('[data-graph="tot"]')
+      for (const where of [card(page, 'cpu'), load]) {
+        const plot = where.locator('.plot')
+        await where.locator('li').first().waitFor()
+        const shares: number[] = []
+        const look = async (said: string): Promise<void> => {
+          const [user, system, total] = /User (\d+)%, System (\d+)%, Total (\d+)%$/.exec(said)?.slice(1).map(Number) ?? assert.fail(said)
+          assert.deepEqual([user! + system!, (await where.locator('li').allInnerTexts()).map((text) => Number(/\d+/.exec(text)![0]))], [total, [user, system]])
+          if (total! > 85) shares.push(system!)
+        }
+        await look(plain((await plot.getAttribute('aria-valuetext'))!))
+        assert.equal(shares.length, 1, 'it is at its limit now')
+        await along(page, plot, look)
+        assert.ok(shares.length > 15 && Math.min(...shares) < 10 && Math.max(...shares) > 30, String(shares))
+        // As high as the two together, and the programs' part, which goes over it.
+        const [whole, user] = await where.locator('.over:has(> svg)').evaluateAll((all) => all.map((layer) => layer.querySelector<SVGPathElement>('.mean.over.now')!.getBBox().height))
+        assert.ok(user! > 40 && whole! > user! * 1.4, `${user} of ${whole}`)
+        if (where !== load) await where.locator('h2 button').click()
+      }
+    }))
+
   test('a host that does not tell them apart has one bar, and nothing under it', () =>
     on({ ...at('server'), scene: 'linux', clock: true }, async (page) => {
       const load = sheet(page).locator('[data-graph="tot"]')
@@ -1583,31 +1616,26 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       }
     }))
 
-  test('a stretch in which the parts of the processor are not all known is drawn whole, and says only what it all was', () =>
+  test('a stretch in which the parts of the processor are not known for a good while is drawn whole, and says only what it all was', () =>
     on({ ...at('linux-amd', 'cpu'), clock: true }, async (page) => {
       const load = sheet(page).locator('[data-graph="tot"]')
       await load.locator('li').first().waitFor()
-      // Its first ten minutes, and a while of the eleventh, came with no parts.
-      await page.evaluate(() => window.fake.change((machines) => machines.map((machine) => ({ ...machine, history: { ...machine.history, cs: machine.history.cs!.map((part, i) => (i < 126 ? null : part)) } }))))
+      // Its first ten minutes, and a while of the eleventh, came with no parts; and later only a reading.
+      await page.evaluate(() => window.fake.change((machines) => machines.map((machine) => ({ ...machine, history: { ...machine.history, cs: machine.history.cs!.map((part, i) => (i < 126 || i === 250 ? null : part)) } }))))
       await become(page, 'hidden')
       await become(page, 'visible')
       await load.locator('.over').nth(2).waitFor({ state: 'attached' })
-      const plot = load.locator('.plot')
-      await plot.focus()
-      await page.keyboard.press('Home')
-      const kinds = new Set<string>()
-      const count = Number(await plot.getAttribute('aria-valuemax'))
-      for (let k = 0; k < count; k += 1) {
-        const said = plain((await plot.getAttribute('aria-valuetext'))!).replace(/^[\d:-]+: /, '')
+      const kinds: string[] = []
+      await along(page, load.locator('.plot'), async (words) => {
+        const said = words.replace(/^[\d:-]+: /, '')
         const [user, system, total] = (await Promise.all([load.locator('li').nth(0).innerText(), load.locator('li').nth(1).innerText(), load.locator('h2 b').innerText()])).map((text) => /\d+|–/.exec(text)![0])
         const apart = /^User (\d+)%, System (\d+)%, Total (\d+)%$/.exec(said)
         if (apart) assert.deepEqual([Number(apart[1]) + Number(apart[2]), apart.slice(1)], [Number(apart[3]), [user, system, total]], said)
         else assert.deepEqual([said, user, system], [`Total ${total}%`, '–', '–'])
-        if (k === 0 || k === count - 1) assert.equal(Boolean(apart), k > 0)
-        kinds.add(apart ? 'apart' : 'whole')
-        await page.keyboard.press('ArrowRight')
-      }
-      assert.equal(kinds.size, 2)
+        kinds.push(apart ? 'apart' : 'whole')
+      })
+      const first = kinds.indexOf('apart')
+      assert.ok(first > 9 && first < 13 && !kinds.includes('whole', first), String(kinds))
     }))
 
   test('each chip has a graph of how hot it has been, on its card and in its panel, and pointing at one leaves the other as it is', () =>

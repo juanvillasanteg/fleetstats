@@ -91,6 +91,29 @@ test('RAM in use travels in its own column, only when some point has it, and thi
   assert.deepEqual(downsample(cols, 2), { t: [1, 3, 5], cpu: [1, 3, 5], mem: [1, 3, 5], ram: [10, 30, 50] })
 })
 
+test('the system\'s part of a reading can come after it, or turn out not to be known', () => {
+  const ring = new HistoryRing()
+  const system = (): unknown[] => ring.all().map(({ t, cs }) => [t, cs])
+  for (const t of [5_000, 10_000, 15_000]) ring.add({ t, cpu: 40, mem: 20, cs: 5 }, t)
+  ring.setSystem(10_000, 12)
+  ring.setSystem(9_000, 30)
+  assert.deepEqual(system(), [[5_000, 5], [10_000, 12], [15_000, 5]], 'of the one of that moment, and of no other')
+  ring.setSystem(15_000, 7)
+  ring.setSystem(5_000, undefined)
+  assert.deepEqual(system(), [[5_000, undefined], [10_000, 12], [15_000, 7]])
+  assert.deepEqual(toColumns(ring.all()), { t: [5_000, 10_000, 15_000], cpu: [40, 40, 40], mem: [20, 20, 20], cs: [null, 12, 7] })
+  // Who has been told of its minute is told again.
+  for (const t of [60_000, 65_000]) ring.add({ t, cpu: 40, mem: 20, cs: 5 }, t)
+  const { rev, mean } = ring.minutes(65_000)!
+  assert.deepEqual(mean.cs, [5.8])
+  ring.setSystem(65_000, 6)
+  ring.setSystem(15_000, 7)
+  assert.equal(ring.minutes(65_000)!.rev, rev, 'not of one that is not over, nor for what it already said')
+  ring.setSystem(15_000, 40)
+  const now = ring.minutes(65_000, 60_000, rev)!
+  assert.deepEqual([now.rev, now.mean.cs], [rev + 1, [8.8]])
+})
+
 describe('the last six hours, minute by minute', () => {
   const SEC = 1_000
   const MIN = 60 * SEC
@@ -171,14 +194,33 @@ describe('the last six hours, minute by minute', () => {
     assert.deepEqual(minutes.t.flatMap((_, i) => (minutes.mean.gt![i] === null ? [i] : [])), [10, 11, 12])
   })
 
-  test('the time of the system is never more than all of it, and is left out of a minute where some reading does not tell them apart', () => {
-    const { minutes } = ringOf(each(5 * SEC, 5 * MIN, 5 * SEC, (t) => (t === 3 * MIN ? { cpu: 5 } : t > 4 * MIN ? { cpu: 70, cpuEst: true } : { cpu: 10 + ((t / SEC) % 7) * 11.27, cs: 9.99 + ((t / SEC) % 7) * 3.31 })))
+  test('the time of the system is never more than all of it, and is left out of a minute where many of its readings do not tell them apart', () => {
+    const { minutes } = ringOf(each(5 * SEC, 5 * MIN, 5 * SEC, (t) => (t > 2 * MIN && t <= 2 * MIN + 20 * SEC ? { cpu: 5 } : t > 4 * MIN ? { cpu: 70, cpuEst: true } : { cpu: 10 + ((t / SEC) % 7) * 11.27, cs: 9.99 + ((t / SEC) % 7) * 3.31 })))
     const { mean, high, low } = minutes
     assert.deepEqual([mean.cs!.map((cs) => cs === null), high.user!.map((user) => user === null)], [[false, false, true, false, true], [false, false, true, false, true]])
     mean.cs!.forEach((cs, i) => assert.ok(cs === null || cs <= mean.cpu![i]!, `${cs} of ${mean.cpu![i]}`))
     assert.equal('user' in mean, false, 'its average is what is left')
     assert.deepEqual([high.cpu![0], high.cs![0], high.user![0], low.user![0]], [77.6, 29.9, 47.8, 0])
     assert.deepEqual(minutes.ce, [null, null, null, null, 1])
+  })
+
+  test('of a minute in which only some readings do not tell them apart, all that it did is shared out as in the others', () => {
+    /** Two minutes at 40%, with 10 for the system, but for these readings of the second one, at 100. */
+    const minuteOf = (isMissing: (t: number) => boolean): Minutes => ringOf(each(5 * SEC, 2 * MIN, 5 * SEC, (t) => (isMissing(t - MIN) ? { cpu: 100 } : { cpu: 40, cs: 10 }))).minutes
+    // The first of the readings of a minute, one in the middle, and a quarter of them.
+    for (const [missing, mean] of [[[5], 45], [[35], 45], [[5, 10, 15], 55], [[20, 40, 60], 55]] as const) {
+      const { mean: is, high, low } = minuteOf((t) => missing.some((s) => t === s * SEC))
+      assert.deepEqual([is.cpu, is.cs], [[40, mean], [10, Math.round((mean / 4) * 10) / 10]], String(missing))
+      assert.deepEqual([high.cpu, high.cs, high.user, low.user], [[40, 100], [10, 10], [30, 30], [30, 30]], 'how high each got is of those that say so')
+    }
+    assert.deepEqual(minuteOf((t) => t > 0 && t <= 20 * SEC).mean.cs, [10, null])
+    // Of one that did nothing but while nobody knows of what, there is no saying.
+    assert.deepEqual(ringOf(each(5 * SEC, 2 * MIN, 5 * SEC, (t) => (t === 90 * SEC ? { cpu: 60 } : { cpu: 0, cs: 0 }))).minutes.mean.cs, [0, null])
+  })
+
+  test('a minute in which the processor was not read says nothing of its parts, between two that do', () => {
+    const { mean, high } = ringOf(each(5 * SEC, 3 * MIN, 5 * SEC, (t) => (t > MIN && t <= 2 * MIN ? { mem: 50 } : { cpu: 40, cs: 10 }))).minutes
+    assert.deepEqual([mean.cpu, mean.cs, high.cs, high.user], [[40, null, 40], [10, null, 10], [10, null, 10], [30, null, 30]])
   })
 
   test('an estimate from the load is not mixed with what was measured in the same minute', () => {

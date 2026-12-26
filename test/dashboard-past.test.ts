@@ -288,6 +288,23 @@ describe('the minutes and the readings as one', () => {
     }
   })
 
+  test('a reading of the processor without its two parts takes them away from no bar, of an hour nor of six', () => {
+    // It was at the most now and then, without saying of what: a reading, some in a row, and four minutes.
+    const isSilent = (ago: number): boolean => ago === 300 * MIN || ago === 30 * SEC || (ago > 200 * MIN && ago <= 200 * MIN + 10 * SEC) || (ago > 100 * MIN && ago <= 104 * MIN)
+    const machine = past(6, (ago) => (isSilent(ago) ? { cpu: 100 } : { cpu: 40, cs: 10 }))
+    for (const [hours, whole] of [[1, 0], [6, 1]] as const) for (const style of ['bars', 'lines', 'pixels'] as const) {
+      const [user, system, sum] = divideAll((['user', 'sys', 'tot'] as const).map((name) => plainSpec(series(machine, name))), style, 300, hours * HOUR, NOW)
+      const told = sum!.slots.map((slot, k) => {
+        const [a, b] = [user!.slots[k], system!.slots[k]]
+        if (!a || !b) return false
+        assert.ok(Math.abs(a.mean + b.mean - slot!.mean) < 0.11 && Math.abs(b.mean / slot!.mean - 0.25) < 0.01, `${style} ${hours} ${k}: ${a.mean} and ${b.mean} of ${slot!.mean}`)
+        return true
+      })
+      if (style === 'bars') assert.equal(told.filter((is) => !is).length, whole, `${hours} h: only four of the twelve minutes of a bar are too many`)
+      else assert.ok(told.filter((is) => !is).length <= 4, `${style}, ${hours} h`)
+    }
+  })
+
   test('watts are both chips\' while both are known, and those of the only one that is', () => {
     const half = past(6, (ago) => ({ cw: 20, gw: ago > 2 * HOUR ? 100 : null }))
     const both = series(half, 'power')

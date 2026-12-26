@@ -21,14 +21,19 @@ export const PREPARE_DEADLINE_MS = 2_750
  *  last. */
 export const SYSTEM_WAIT_MS = 250
 
+/** What is known of the virtual machines says nothing of a reading taken this long after (as a Mac's memory,
+ *  two sample intervals and a bit). */
+export const GUESTS_MAX_AGE_MS = 12_000
+
 /** Reads a Mac's memory; src/mac-memory.ts's MacMemoryReader. */
 export type MemoryReader = { read(): Promise<MacMemory | null> }
 /** Reads network, disk, GPU, battery and temperatures: src/mac-system.ts's MacSystemReader,
  *  src/linux-system.ts's LinuxSystemReader or src/win-system.ts's WindowsSystemReader. `refresh`
  *  runs what is due, more often for some parts while a panel shows the machine (`watched`);
- *  `snapshot` gives what is known now with its ages. On Windows a refresh calls `guests` as soon as it
- *  knows how long this computer's virtual machines have run, in ms, or with null if that is not known. */
-export type SystemReader = { refresh(watched?: boolean, guests?: (ms: number | null) => void): Promise<void>; snapshot(): MacSystem | null }
+ *  `snapshot` gives what is known now with its ages. On Windows, `listener` is told with each refresh, as
+ *  soon as it is known, how long this computer's virtual machines have run, in ms, or null if nobody knows:
+ *  once for two of them when the second begins before that. */
+export type SystemReader = { refresh(watched?: boolean): Promise<void>; snapshot(): MacSystem | null; onGuests?(listener: (ms: number | null) => void): void }
 
 export type CpuTimes = { user: number; nice: number; sys: number; idle: number; irq: number }
 export type CpuInfo = { model: string; times: CpuTimes }
@@ -137,7 +142,43 @@ export function clampPercent(value: number): number {
   return Math.min(100, Math.max(0, value))
 }
 
-/** Keeps the previous `os.cpus()` reading so each `sample()` reports CPU since the last one. */
+/** The cores at a moment. */
+type Times = {
+  cpus: CpuInfo[]
+  /** On the monotonic clock. */
+  at: number
+  /** What `systemTime` said. */
+  system: number
+  /** How long the virtual machines had run; null if not known. */
+  guests: number | null
+}
+
+/** How long Windows has worked for itself and for its virtual machines, which it does not tell apart. */
+const kernelOf = ({ cpus }: Times): number => cpus.reduce((sum, { times }) => sum + finite(times.sys), 0)
+
+/** How long the virtual machines have run between two moments. Null when it is not known at both, or when it
+ *  is less than it was: one of them has ended, and took its time with it. */
+const guestsBetween = (from: Times, to: Times): number | null => (from.guests === null || to.guests === null || to.guests < from.guests ? null : to.guests - from.guests)
+
+/** The same as a part of what the kernel has worked, from 0 to 1. */
+function guestShare(from: Times, to: Times): number | null {
+  const ran = guestsBetween(from, to)
+  if (ran === null) return null
+  const worked = kernelOf(to) - kernelOf(from)
+  return worked > 0 ? Math.min(1, ran / worked) : 0
+}
+
+/** How long they had run at a moment, taking that part of the kernel's time since `from` for theirs. */
+const guestsAt = (times: Times, from: Times, share: number): number => from.guests! + share * (kernelOf(times) - kernelOf(from))
+
+/**
+ * Keeps the previous `os.cpus()` reading so each `sample()` reports CPU since the last one.
+ *
+ * On Windows, telling the system's part takes how long the virtual machines have run, and when that comes too
+ * late for a reading, which happens with the processor at its limit, the reading does not wait for it. It
+ * goes out with the part they had of the kernel's time the last time that was measured; and once the answer
+ * comes, it is given the part they had between the answer before the reading and the one after it (`onParts`).
+ */
 export class LocalSampler {
   private readonly source: OsSource
   private readonly memory: MemoryReader | null
@@ -145,9 +186,15 @@ export class LocalSampler {
   private readonly mono: () => number
   private readonly later: (fn: () => void, ms: number) => unknown
   private readonly cancel: (handle: unknown) => void
-  private previous: { cpus: CpuInfo[]; /** On the monotonic clock. */ at: number; /** What `systemTime` said. */ system: number; /** How long the virtual machines had run; null if not known. */ guests: number | null }
+  private previous: Times
   /** The same for the next sample, taken as soon as `prepare` was told of the virtual machines. */
-  private taken: LocalSampler['previous'] | null = null
+  private taken: Times | null = null
+  /** The last moment at which it was known how long they had run, and the part they had had of the kernel's
+   *  time since the one before it, if that is known. */
+  private known: { times: Times; share: number | null } | null = null
+  /** The samples since then, which went out by that part. */
+  private unsure: { sample: LocalSample; from: Times; to: Times }[] = []
+  private partsListener: ((samples: readonly LocalSample[]) => void) | null = null
   private last: LocalSample | null = null
   private coreGroups: CoreGroup[] | null = null
   private cpuName = ''
@@ -175,6 +222,7 @@ export class LocalSampler {
     this.later = timers.setTimeout ?? ((fn, ms) => setTimeout(fn, ms).unref?.())
     this.cancel = timers.clearTimeout ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>))
     this.previous = this.readTimes(null)
+    system?.onGuests?.((ms) => this.hearGuests(ms))
   }
 
   latest(): LocalSample | null {
@@ -198,18 +246,14 @@ export class LocalSampler {
   private systemRead(watched: boolean): Promise<void> {
     this.taken = null
     if (!this.system) return Promise.resolve()
-    let waiting = true
     let refresh: Promise<void>
     try {
-      refresh = this.system.refresh(watched, (ms) => {
-        if (waiting) this.taken = this.readTimes(ms)
-      }).catch(() => undefined)
+      refresh = this.system.refresh(watched).catch(() => undefined)
     } catch {
       return Promise.resolve()
     }
     return new Promise((resolve) => {
       const done = (): void => {
-        waiting = false
         this.cancel(handle)
         resolve()
       }
@@ -258,6 +302,30 @@ export class LocalSampler {
     return this.reading
   }
 
+  /** How long the virtual machines have run is known now, or that nobody knows it: for the sample that is
+   *  being prepared, if one is, and for those that went out without it. */
+  private hearGuests(ms: number | null): void {
+    const now = (this.taken = this.readTimes(ms))
+    const last = this.known?.times
+    const share = last ? guestShare(last, now) : null
+    this.known = ms === null ? null : { times: now, share }
+    const late = this.unsure
+    if (late.length === 0) return
+    this.unsure = []
+    // Where one of them ends the next begins: it is the same moment, and is set once for both.
+    for (const { sample, from, to } of late) {
+      to.guests = share === null ? null : guestsAt(to, last!, share)
+      sample.cpu = this.loadBetween(from, to)
+    }
+    this.partsListener?.(late.map(({ sample }) => sample))
+  }
+
+  /** `listener` is given the samples whose `cpu.system` has changed since they went out: it has been measured,
+   *  or it will never be known and is there no more. */
+  onParts(listener: (samples: readonly LocalSample[]) => void): void {
+    this.partsListener = listener
+  }
+
   /** How the cores split by kind, once known. Ignored by any reading it does not fit. */
   setCoreGroups(groups: CoreGroup[] | null): void {
     this.coreGroups = groups
@@ -270,14 +338,15 @@ export class LocalSampler {
 
   sample(): LocalSample {
     const src = this.source
-    const before = this.previous
-    const { cpus, at, system, guests } = (this.previous = this.taken ?? this.readTimes(null))
+    const from = this.previous
+    const to = (this.previous = this.taken ?? this.readTimes(null))
     this.taken = null
-    const platform = String(src.platform() ?? '')
-    // Less than there was: one of them has ended, and took its time with it.
-    const ran = guests === null || before.guests === null || guests < before.guests ? null : guests - before.guests
-    const guestMs = platform === 'win32' ? ran : 0
-    const delta = cpuDelta(before.cpus, cpus, { platform, elapsedMs: at - before.at, guestMs, ...(src.systemTime && { systemMs: system - before.system }) })
+    const { cpus } = to
+    const { times: last, share = null } = this.known ?? {}
+    const isUnsure = to.guests === null && share !== null && to.at - last!.at <= GUESTS_MAX_AGE_MS
+    if (isUnsure) to.guests = guestsAt(to, last!, share)
+    const platform = this.platform()
+    const delta = this.loadBetween(from, to)
     const load = src.loadavg()
     const total = Math.max(0, finite(src.totalmem()))
     const cores = cpus.length > 0 ? cpus.length : Math.max(1, finite(src.availableParallelism?.(), 1))
@@ -318,11 +387,22 @@ export class LocalSampler {
       }
       if (system) sample.system = system
     }
+    if (isUnsure) this.unsure.push({ sample, from, to })
     this.last = sample
     return sample
   }
 
-  private readTimes(guests: number | null): LocalSampler['previous'] {
+  private platform(): string {
+    return String(this.source.platform() ?? '')
+  }
+
+  private loadBetween(from: Times, to: Times): LocalSample['cpu'] {
+    const platform = this.platform()
+    const guestMs = platform === 'win32' ? guestsBetween(from, to) : 0
+    return cpuDelta(from.cpus, to.cpus, { platform, elapsedMs: to.at - from.at, guestMs, ...(this.source.systemTime && { systemMs: to.system - from.system }) })
+  }
+
+  private readTimes(guests: number | null): Times {
     return { cpus: this.readCpus(), at: this.mono(), system: this.source.systemTime?.() ?? 0, guests }
   }
 

@@ -1,6 +1,6 @@
-import { assert, test } from 'orca/testing'
-import type { MacMemory } from '../src/model.ts'
-import { cpuDelta, LocalSampler, SYSTEM_WAIT_MS, type CpuInfo, type OsSource, type SystemReader } from '../src/sampler.ts'
+import { assert, describe, test } from 'orca/testing'
+import type { LocalSample, MacMemory } from '../src/model.ts'
+import { cpuDelta, GUESTS_MAX_AGE_MS, LocalSampler, SYSTEM_WAIT_MS, type CpuInfo, type OsSource, type SystemReader } from '../src/sampler.ts'
 import { FakeTime, flush, macMemory } from './helpers.ts'
 
 const cpu = (user: number, sys: number, idle: number): CpuInfo => ({
@@ -171,39 +171,53 @@ test('LocalSampler survives os.cpus() returning nothing', () => {
   assert.equal(s.cores, 3)
 })
 
-test('on Windows, what a virtual machine does is of the programs, by what is known at the moment the total is read; without it there is a total and no more', async () => {
+/** A Windows with one core, whose virtual machines the test tells of when it likes. */
+function windows() {
   const time = new FakeTime()
   const did = cpu(0, 0, 0)
-  /** The core works for a second, so much of it for programs and so much for the kernel. */
-  const work = (user: number, sys: number): void => {
-    did.times.user += user
-    did.times.sys += sys
-    did.times.idle += 1_000 - user - sys
-  }
-  let tell: (ms: number | null) => void = () => {}
+  let tell!: (ms: number | null) => void
   let end: () => void = () => {}
   const system: SystemReader = {
-    refresh: (_watched, guests) => {
-      tell = guests!
-      return new Promise((resolve) => (end = resolve))
-    },
+    onGuests: (listener) => void (tell = listener),
+    refresh: () => new Promise((resolve) => (end = resolve)),
     snapshot: () => null
   }
   const source: OsSource = { ...macSource(() => 1), platform: () => 'win32', cpus: () => [structuredClone(did)] }
   const sampler = new LocalSampler(source, null, () => time.now(), time, system)
-  const shares = (): unknown[] => {
-    const { total, system: own } = sampler.sample().cpu!
-    return [Math.round(total), own]
+  const sharesOf = (sample: LocalSample): unknown[] => [sample.cpu!.total, sample.cpu!.system].map((value) => value && Math.round(value * 10) / 10)
+  return {
+    time,
+    sampler,
+    sharesOf,
+    /** The core works for a second, so much of it for programs and so much for the kernel. */
+    work(user: number, sys: number): void {
+      did.times.user += user
+      did.times.sys += sys
+      did.times.idle += 1_000 - user - sys
+      time.advance(1_000)
+    },
+    tell,
+    /** A reading that is told that they have run for so long, and has something else to wait for. */
+    async read(guests: number | null, meanwhile = (): void => {}): Promise<unknown[]> {
+      const ready = sampler.prepare()
+      tell(guests)
+      meanwhile()
+      end()
+      await ready
+      return sharesOf(sampler.sample())
+    },
+    /** A reading that is told nothing in time. */
+    async late(): Promise<LocalSample> {
+      const ready = sampler.prepare()
+      time.advance(SYSTEM_WAIT_MS)
+      await ready
+      return sampler.sample()
+    }
   }
-  /** A reading that is told that they have run for so long, and has something else to wait for. */
-  const read = async (guests: number | null, meanwhile = (): void => {}): Promise<unknown[]> => {
-    const ready = sampler.prepare()
-    tell(guests)
-    meanwhile()
-    end()
-    await ready
-    return shares()
-  }
+}
+
+test('on Windows, what a virtual machine does is of the programs, by what is known at the moment the total is read; where nobody knows it there is a total and no more', async () => {
+  const { work, read } = windows()
   work(100, 400)
   assert.deepEqual(await read(9_000), [50, undefined], 'how long since the reading before is not known yet')
   work(100, 400)
@@ -220,15 +234,90 @@ test('on Windows, what a virtual machine does is of the programs, by what is kno
   assert.deepEqual(await read(10_100), [50, 30])
   work(100, 400)
   assert.deepEqual(await read(300), [50, undefined], 'one of them has ended')
-  // PowerShell is busy: it is not waited for, and what it says too late is of no reading.
   work(100, 400)
-  const ready = sampler.prepare()
-  await time.advance(SYSTEM_WAIT_MS)
-  await ready
-  tell(400)
-  assert.deepEqual(shares(), [50, undefined])
-  work(200, 0)
-  assert.deepEqual(shares(), [20, undefined])
+  assert.deepEqual(await read(400), [50, 30])
+})
+
+describe('on Windows, a reading that is told of the virtual machines too late', () => {
+  /** With three readings in time, the last one with three quarters of the kernel's time for them. */
+  async function steady() {
+    const it = windows()
+    const changed: LocalSample[][] = []
+    it.sampler.onParts((samples) => changed.push([...samples]))
+    it.work(100, 400)
+    await it.read(1_000)
+    it.work(100, 400)
+    assert.deepEqual(await it.read(1_300), [50, 10])
+    return { ...it, changed }
+  }
+
+  test('goes out when it was to, and has its parts: as in the last measure first, and then as measured', async () => {
+    const { work, late, tell, read, sharesOf, changed, sampler } = await steady()
+    // The virtual machines stop, and it is the system that works.
+    work(200, 800)
+    const sample = await late()
+    assert.deepEqual(sharesOf(sample), [100, 20], 'a quarter of what the kernel did, as in the reading before')
+    assert.deepEqual(changed, [])
+    // Of the 1 000 ms that the kernel has worked since they were last known, 100 were theirs.
+    work(0, 200)
+    tell(1_400)
+    assert.deepEqual(changed, [[sample]])
+    assert.deepEqual(sharesOf(sample), [100, 72])
+    assert.equal(sampler.latest(), sample)
+    // The next one goes on from there: of its 600, 20 were before the answer.
+    work(0, 400)
+    assert.deepEqual(await read(1_400), [30, 29])
+  })
+
+  test('is one of several, and each has that part of what the kernel did in it', async () => {
+    const { work, late, tell, sharesOf, changed } = await steady()
+    const samples: LocalSample[] = []
+    for (const kernel of [100, 900, 400]) {
+      work(100, kernel)
+      samples.push(await late())
+    }
+    assert.deepEqual(samples.map(sharesOf), [[20, 2.5], [100, 22.5], [50, 10]])
+    work(0, 600)
+    tell(1_300 + 1_000)
+    assert.deepEqual(samples.map(sharesOf), [[20, 5], [100, 45], [50, 20]], 'half of it')
+    assert.deepEqual(changed, [samples])
+  })
+
+  test('has them too when the answer comes while the next one waits for its own', async () => {
+    const { work, late, read, sharesOf } = await steady()
+    work(100, 400)
+    const sample = await late()
+    work(100, 400)
+    assert.deepEqual(await read(1_300 + 400), [50, 20])
+    assert.deepEqual(sharesOf(sample), [50, 20])
+  })
+
+  test('is left with its total alone when it turns out that nobody knows, or that one of them has ended', async () => {
+    for (const answer of [null, 200]) {
+      const { work, late, tell, read, sharesOf, changed } = await steady()
+      work(100, 400)
+      const sample = await late()
+      tell(answer)
+      assert.deepEqual([sharesOf(sample), changed], [[50, undefined], [[sample]]], String(answer))
+      work(100, 400)
+      assert.deepEqual(await read(1_000), [50, undefined])
+      work(100, 400)
+      assert.deepEqual(await read(1_300), [50, 10])
+    }
+  })
+
+  test('says nothing of them when they were last known too long ago, or never', async () => {
+    const { time, work, late, tell, sharesOf, changed } = await steady()
+    time.advance(GUESTS_MAX_AGE_MS)
+    work(100, 400)
+    const sample = await late()
+    assert.deepEqual(sharesOf(sample), [50, undefined])
+    tell(1_600)
+    assert.deepEqual([sharesOf(sample), changed], [[50, undefined], []])
+    const other = windows()
+    other.work(100, 400)
+    assert.deepEqual(other.sharesOf(await other.late()), [50, undefined])
+  })
 })
 
 function macSource(now: () => number): OsSource {

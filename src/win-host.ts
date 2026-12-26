@@ -557,11 +557,11 @@ type Waiting = { command: string; timeoutMs: number; resolve: (answer: HostAnswe
 
 /**
  * One resident powershell.exe running HOST_SCRIPT, started with the first request. Requests are
- * answered one at a time, in order. The process is killed when an answer does not come in time or
- * a line runs past HOST_LINE_MAX, and on `stop()`; whenever it goes, by itself or not, everything
- * waiting is answered null, and requests are answered null without starting anything until a
- * growing pause is over. `request` never rejects and never throws. On any other platform nothing
- * is started and every answer is null.
+ * answered one at a time, in order but for those that go `ahead`. The process is killed when an
+ * answer does not come in time or a line runs past HOST_LINE_MAX, and on `stop()`; whenever it goes,
+ * by itself or not, everything waiting is answered null, and requests are answered null without
+ * starting anything until a growing pause is over. `request` never rejects and never throws. On any
+ * other platform nothing is started and every answer is null.
  */
 export class PowerShellHost {
   private readonly spawnHost: SpawnHost
@@ -620,14 +620,15 @@ export class PowerShellHost {
    * sent, or from when a new process has started, and HOST_FIRST_RUN_MS more for a command's first
    * run in a process. The time a request waits for the ones before it does not count, so a caller
    * with a deadline of its own keeps its own.
+   * `ahead`: of all that waits, for one that takes next to nothing and that somebody waits for.
    */
-  request(command: string, timeoutMs: number): Promise<unknown | null> {
-    return this.ask(command, timeoutMs).then((answer) => answer.value)
+  request(command: string, timeoutMs: number, ahead = false): Promise<unknown | null> {
+    return this.ask(command, timeoutMs, ahead).then((answer) => answer.value)
   }
 
   /** `request`, saying as well whether PowerShell answered at all: a caller that counts failures
    *  must not count the times nothing was asked. */
-  ask(command: string, timeoutMs: number): Promise<HostAnswer> {
+  ask(command: string, timeoutMs: number, ahead = false): Promise<HostAnswer> {
     if (this.platform !== 'win32' || this.stopped || this.pause !== null || this.queue.length >= HOST_QUEUE_MAX) return Promise.resolve(UNASKED)
     if (typeof command !== 'string' || !COMMAND.test(command) || !(timeoutMs > 0)) return Promise.resolve(UNASKED)
     const refused = this.refusedUntil.get(command)
@@ -638,7 +639,7 @@ export class PowerShellHost {
       this.stalls.set(command, stallLimitOf(command) - 1)
     }
     return new Promise((resolve) => {
-      this.queue.push({ command, timeoutMs: Math.min(timeoutMs, TIMEOUT_MAX_MS), resolve })
+      this.queue[ahead ? 'unshift' : 'push']({ command, timeoutMs: Math.min(timeoutMs, TIMEOUT_MAX_MS), resolve })
       this.send()
     })
   }

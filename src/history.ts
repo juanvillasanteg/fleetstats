@@ -121,6 +121,17 @@ export class HistoryRing {
     return true
   }
 
+  /** The system's part of the reading taken at `t`, which is known later than the rest of it; or undefined when
+   *  it turns out not to be known. */
+  setSystem(t: number, system: number | undefined): void {
+    let index = this.points.length - 1
+    while (index >= 0 && this.points[index]!.t > t) index -= 1
+    const point = this.points[index]
+    if (point?.t !== t || point.cs === system) return
+    this.points.splice(index, 1)
+    this.put({ ...point, cs: system }, index)
+  }
+
   /** Points newer than `t` (exclusive). */
   since(t: number): HistoryPoint[] {
     return this.points.filter((p) => p.t > t)
@@ -190,6 +201,10 @@ export function coreColumns(columns: HistoryColumns): HistoryColumns {
 }
 
 const POINT_FIGURES = ['cpu', 'mem', 'ram', ...EXTRA_HISTORY_KEYS] as const
+/** The two parts of the CPU, the programs' and the system's, are told of a stretch of time when they are known
+ *  for this much of it at least. Then they are parts of all the CPU did in it, as they were of what it did
+ *  while they were known: so they always come to it. */
+export const PARTS_KNOWN = 0.75
 /** The minutes there are places for: those of six hours, and the one that is not over yet. */
 export const MINUTES_KEPT = LONG_WINDOW_MS / MINUTE_MS + 1
 /** Which stretch of `step` ms has the reading taken at `at`, by its number since the epoch: one goes from
@@ -268,6 +283,7 @@ class MinuteRing {
 
   /** Those that are over (minutesOver), from the first one with something in it. */
   columns(over: { first: number; last: number }): Omit<Minutes, 'rev'> | null {
+    this.shareOut()
     const last = Math.min(this.newest, over.last)
     let first = Math.max(0, this.newest - MINUTES_KEPT + 1, over.first)
     const tracks = [...this.tracks]
@@ -288,6 +304,7 @@ class MinuteRing {
 
   /** Makes `minute` the newest, with nothing read in it nor in those it skips. */
   private moveTo(minute: number): void {
+    this.shareOut()
     for (let n = Math.max(this.newest + 1, minute - MINUTES_KEPT + 1); n <= minute; n += 1) {
       this.estimated[n % MINUTES_KEPT] = 0
       for (const { mean, high, low } of this.tracks.values()) mean[n % MINUTES_KEPT] = high[n % MINUTES_KEPT] = low[n % MINUTES_KEPT] = Number.NaN
@@ -304,7 +321,7 @@ class MinuteRing {
     // first told by its load, until what it writes is read.
     const before = this.tracks.get('cpu')
     const estimated = this.estimated[place] === 1
-    const cpu = point.cpuEst && !estimated && this.known('cpu') > 0 ? null : point.cpu
+    const cpu = point.cpuEst && !estimated && before?.ms ? null : point.cpu
     if (isRead(cpu)) {
       if (before && estimated && !point.cpuEst) before.sum = before.ms = 0
       this.estimated[place] = point.cpuEst ? 1 : 0
@@ -312,17 +329,20 @@ class MinuteRing {
     for (const figure of POINT_FIGURES) this.follow(figure, figure === 'cpu' ? cpu : point[figure], ms)
     if (isRead(cpu) && isRead(cs)) this.follow('user', cpu - cs, ms)
     if (isRead(cw) && isRead(gw)) this.follow('watts', cw + gw, ms)
-    // An average of some of the minute is not a part of the average of it all.
-    if (this.known('cs') === this.known('cpu')) return
-    for (const figure of ['cs', 'user'] as const) {
-      const track = this.tracks.get(figure)
-      if (track) track.mean[place] = track.high[place] = track.low[place] = Number.NaN
-    }
   }
 
-  /** Of how long of the newest minute it is known, in ms. */
-  private known(figure: MinuteFigure): number {
-    return this.tracks.get(figure)?.ms ?? 0
+  /** Once the newest minute is over, or is to be told as it is: what it says of the two parts of the CPU
+   *  (PARTS_KNOWN). */
+  private shareOut(): void {
+    const place = this.newest % MINUTES_KEPT
+    const [cpu, system, user] = [this.tracks.get('cpu'), this.tracks.get('cs'), this.tracks.get('user')]
+    if (!cpu?.ms || !system || !user) return
+    if (system.ms < cpu.ms * PARTS_KNOWN) {
+      for (const { mean, high, low } of [system, user]) mean[place] = high[place] = low[place] = Number.NaN
+      return
+    }
+    // Of one that did nothing while they were known, and something while they were not, there is no saying.
+    system.mean[place] = cpu.sum && cpu.mean[place]! * (system.sum / (system.sum + user.sum))
   }
 
   private follow(figure: MinuteFigure, value: number | null | undefined, ms: number): void {

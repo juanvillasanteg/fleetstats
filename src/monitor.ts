@@ -56,8 +56,14 @@ export type MonitorDeps = {
   setTimeout: (fn: () => void, ms: number) => unknown
   clearTimeout: (handle: unknown) => void
   /** `prepare`, when there is one, reads what a sample needs that takes a child process (a Mac's
-   *  memory) and is awaited before each `sample()`. */
-  sampler: { sample(): LocalSample; latest(): LocalSample | null; prepare?(watched?: boolean): Promise<void> }
+   *  memory) and is awaited before each `sample()`. `onParts` says which samples have another
+   *  `cpu.system` than they went out with (LocalSampler in src/sampler.ts). */
+  sampler: {
+    sample(): LocalSample
+    latest(): LocalSample | null
+    prepare?(watched?: boolean): Promise<void>
+    onParts?(listener: (samples: readonly LocalSample[]) => void): void
+  }
   resolveCli: (override: string | null) => CliResolution
   createRunner: (cliPath: () => string | null) => { run: CommandRunner; stop(): void }
   localName: () => string
@@ -456,6 +462,11 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   let preparing = false
   let sampledAt = Number.NEGATIVE_INFINITY
   let lastSample: LocalSample | null = null
+  /** What the last beacon was of, and the system's part it told. */
+  let told: { sample: LocalSample; system: number | undefined } | null = null
+  deps.sampler.onParts?.((samples) => {
+    if (!stopped) activePoller.onLocalParts(samples)
+  })
   /** `beacon`: false for a reading between two beacons, taken at the pace a panel showing this
    *  computer asks for, which is for the panel only. A beacon due within SAMPLE_MIN_GAP_MS of
    *  such a reading carries it: CPU measured over a few milliseconds is no reading. */
@@ -470,13 +481,16 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     syncPublishing()
     if (settings.beacon && beacon) {
       seq += 1
+      const before = told?.sample.cpu?.system
       const line = encodeBeacon(sample, {
         run: runId,
         seq,
         intervalMs: BEACON_INTERVAL_MS,
         processes: processes?.unavailable?.() ? 'unavailable' : publishingProcesses(),
-        version: deps.version ?? null
+        version: deps.version ?? null,
+        ...(before !== told?.system && { systemBefore: before ?? null })
       })
+      told = { sample, system: sample.cpu?.system }
       if (line) orca.log(line)
     }
     activePoller.onLocalSample()

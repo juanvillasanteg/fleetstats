@@ -240,6 +240,8 @@ type Slot = {
   /** The newest beacon already in history, so the next read records only newer ones. */
   pointRun: string | null
   pointSeq: number
+  /** The time of that one in the history. */
+  pointAt: number
   history: HistoryRing
   /** How long after its last reading the next may come with nothing missing between them. */
   gapMs: number
@@ -299,6 +301,8 @@ export class FleetPoller {
   private nameBusy = false
   private nameDue = 0
   private historyRev = 0
+  /** When each sample of this computer was taken, on this clock, as its point in the history says. */
+  private readonly sampledAt = new WeakMap<LocalSample, number>()
   private heartbeatAt = Number.NEGATIVE_INFINITY
   /** What an open panel says it is showing; null when no panel says. */
   private view: Showing | null = null
@@ -505,6 +509,21 @@ export class FleetPoller {
       this.remerge(slot, true)
       this.changed()
     }
+  }
+
+  /** What part of these samples was the system's is known now, or that it never will be. */
+  onLocalParts(samples: readonly LocalSample[]): void {
+    const slot = this.slots.get(LOCAL_ID)
+    if (!slot) return
+    for (const sample of samples) {
+      const at = this.sampledAt.get(sample)
+      if (at !== undefined) slot.history.setSystem(at, sample.cpu?.system)
+    }
+    this.remerge(slot, false)
+    // A panel is told of it now only if that leaves it in time for the next reading, which else tells both.
+    const now = this.deps.now()
+    const next = (slot.lastSeenAt ?? now) + Math.min(BEACON_INTERVAL_MS, this.viewIntervalOf(LOCAL_ID, now) ?? BEACON_INTERVAL_MS)
+    if (now + this.postGapMs(now) <= next) this.changed()
   }
 
   entries(): MachineEntry[] {
@@ -1273,7 +1292,12 @@ export class FleetPoller {
     let rewritten = false
     // By the time each says: one that says a later one would leave out those logged after it.
     for (const r of [...records].sort((a, b) => a.t - b.t)) {
-      if (r.run !== latest.run || r.seq <= after || r.seq >= latest.seq || r.cpu === null) continue
+      if (r.run !== latest.run || r.seq < after || r.seq >= latest.seq || r.cpu === null) continue
+      // The newest of the last time. What part of it was the system's may be known only since then.
+      if (r.seq === after) {
+        slot.history.setSystem(slot.pointAt, r.cpuSystem)
+        continue
+      }
       const t = r.t - offset
       // Written before the remote's clock was set: it would land in the future here, or before all
       // that is kept. One from before the half hour still has its minute: a host that has slept has
@@ -1394,6 +1418,7 @@ export class FleetPoller {
       beaconAge: null,
       pointRun: null,
       pointSeq: 0,
+      pointAt: 0,
       history: new HistoryRing(),
       gapMs: GAP_MS,
       cores: null,
@@ -1431,9 +1456,12 @@ export class FleetPoller {
         slot.lastLocalT = local.t
         slot.lastSeenAt = now
         pointAt = now
+        this.sampledAt.set(local, now)
       }
     } else if (addPoint) {
-      pointAt = slot.beaconFresh && slot.latest && slot.offsetMs !== null ? Math.min(now, slot.latest.t - slot.offsetMs) : now
+      const isBeacon = slot.beaconFresh && slot.latest && slot.offsetMs !== null
+      pointAt = isBeacon ? Math.min(now, slot.latest!.t - slot.offsetMs!) : now
+      if (isBeacon) slot.pointAt = pointAt
     }
     const staleLocalDiag = slot.kind === 'local' && slot.diagAt !== null && now - slot.diagAt > this.localDiagMaxAge(now)
     const wasWatched = slot.watch

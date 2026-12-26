@@ -5,6 +5,7 @@ import type { ExecFile } from '../src/mac-memory.ts'
 import { EnergyMeter, heldPower, isInterfaceName, SYSTEM_CADENCE, SYSTEM_MAX_AGE, WATCHED_CADENCE_MS, wattsBetween } from '../src/mac-system.ts'
 import type { BatteryReading } from '../src/model.ts'
 import type { SystemReader } from '../src/sampler.ts'
+import { flush } from './helpers.ts'
 import { HOST_ZONE_MIN_C, NVIDIA_SMI_ARGS, parseNvidiaSmi } from '../src/linux-system.ts'
 import { GPU_FIND_MS, interfaceLabel, minutesAtRate, NVIDIA_RETRY_MS, NVIDIA_TRIES, nvidiaAt, nvidiaSmiEnv, nvidiaSmiPaths, parseBatteryAnswer, parseDiskAnswer, parseGpuAnswer, parseMemAnswer, parseNetAnswer, parsePowAnswer, parseTempAnswer, parseVmsAnswer, POWER_RETRY_MS, POWER_TRIES, systemDriveRoot, WindowsSystemReader } from '../src/win-system.ts'
 
@@ -275,13 +276,41 @@ describe('WindowsSystemReader', () => {
   test('how long the virtual machines have run is said to who asks, before the rest is known', async () => {
     const win = fakeWindows()
     const said: unknown[] = []
-    const heard = (ms: number | null): void => void said.push(ms, win.reader.snapshot()?.battery)
-    await win.reader.refresh(true, heard)
-    assert.deepEqual(win.calls.slice(0, 3), ['net', 'vms', 'mem'], 'the network first: it reads no counters')
+    win.reader.onGuests((ms) => void said.push(ms, win.reader.snapshot()?.battery ?? 'not yet'))
+    await win.reader.refresh(true)
+    assert.deepEqual(win.calls.slice(0, 2), ['vms', 'net'])
     win.state.vms = null
-    await Promise.all([win.reader.refresh(true, heard), win.reader.refresh(true, () => assert.fail('that reading was for another'))])
-    assert.deepEqual(said.slice(0, 3), [70_000, null, null])
+    await win.reader.refresh(true)
+    assert.deepEqual([said.slice(0, 2), said[2]], [[70_000, 'not yet'], null])
     assert.deepEqual([{ t: 0 }, { t: -1 }, { t: '5' }, {}, null, 5].map(parseVmsAnswer), [0, null, null, null, null, null])
+  })
+
+  test('it is asked before all that waits, and also while the rest of an earlier reading is being read, but once at a time', async () => {
+    const asked: { command: string; ahead?: boolean; answer: (value: unknown) => void }[] = []
+    const host = { request: (command: string, _ms: number, ahead?: boolean) => new Promise<unknown>((answer) => void asked.push({ command, ahead, answer })) }
+    const reader = new WindowsSystemReader({ host, mono: () => 0, statfs: () => null, platform: 'win32', env: {}, heavyAllowed: () => false })
+    const commands = (): string[] => asked.splice(0).map(({ command, ahead }) => (ahead ? `${command} first` : command))
+    const told: unknown[] = []
+    reader.onGuests((ms) => void told.push(ms))
+    const first = reader.refresh()
+    const answers = [...asked]
+    assert.deepEqual(commands(), ['vms first', 'net', 'mem', 'bat', 'vol'])
+    const second = reader.refresh()
+    assert.deepEqual(commands(), [], 'it is on its way')
+    const answer = (command: string, value: unknown): void => answers.find((one) => one.command === command)!.answer(value)
+    answer('vms', { t: 5 })
+    await flush()
+    const third = reader.refresh()
+    answers.push(...asked)
+    assert.deepEqual(commands(), ['vms first'], 'the network has not answered yet')
+    let over = 0
+    for (const one of [first, second, third]) void one.then(() => (over += 1))
+    for (const command of ['net', 'mem', 'bat', 'vol']) answer(command, null)
+    await flush()
+    assert.deepEqual([told, over], [[5], 2], 'who waits for the third waits for this too')
+    answers.at(-1)!.answer({ t: 6 })
+    await flush()
+    assert.deepEqual([told, over], [[5, 6], 3])
   })
 
   test('the first GPU answer is none, so the second is asked for with the next reading, once', async () => {
@@ -711,10 +740,7 @@ describe('WindowsSystemReader', () => {
     const win = fakeWindows()
     // What the sampler asks of a system reader, checked by the compiler.
     const reader: SystemReader = win.reader
-    const a = reader.refresh()
-    const b = reader.refresh()
-    assert.equal(a, b)
-    await a
+    await Promise.all([reader.refresh(), reader.refresh()])
     assert.equal(win.count('net'), 1)
     const asked: string[] = []
     const mac = new WindowsSystemReader({ host: { request: async (command) => (asked.push(command), null) }, statfs: () => { throw new Error('must not run') }, platform: 'darwin' })
