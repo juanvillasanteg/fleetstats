@@ -29,7 +29,7 @@ import { cpus } from 'node:os'
 import { performance } from 'node:perf_hooks'
 import { createRunBounded, type ExecFile } from './mac-memory.ts'
 import { readdir, readlink, statfs as statfsAsync } from 'node:fs/promises'
-import type { BatteryReading, DiskReading, GpuReading, MacSystem, NetReading, PowerReading, TempReading, VolumeReading } from './model.ts'
+import type { BatteryReading, DiskReading, GpuReading, MacSystem, NetCount, NetReading, PowerReading, TempReading, VolumeReading } from './model.ts'
 
 export const NETSTAT_PATH = '/usr/sbin/netstat'
 export const ROUTE_PATH = '/sbin/route'
@@ -886,6 +886,11 @@ export class MacSystemReader {
     if (this.platform !== 'darwin') return null
     const now = this.mono()
     return systemSnapshot({ net: this.net, diskIo: this.diskIo, space: this.space, volumes: this.volumes, gpu: this.shown.gpu, battery: this.battery, temp: heldTemp(this.cpuTemp, this.shown.temp, now) }, now)
+  }
+
+  netCount(): NetCount | null {
+    const last = this.netCounters
+    return last && { of: last.iface, rx: last.rx, tx: last.tx, at: last.at }
   }
 
   private async readDue(): Promise<void> {

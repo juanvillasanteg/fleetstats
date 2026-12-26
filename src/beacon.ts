@@ -3,8 +3,8 @@
 //
 // Compatibility: the version stays 1 for as long as fields are only added. A reader ignores keys
 // it does not know, and every key added since Fleet Monitor's first release (`cg`; `mm` in its 1.1;
-// `nw`, `dk`, `gp`, `bt` and `pl` in 1.2; `wm` in 1.3; `fv` in 1.4; `sw`, `pw`, `cs`, `ab` and `f` in `mm`
-// here) is optional, so a machine that runs any Fleet Monitor is read too.
+// `nw`, `dk`, `gp`, `bt` and `pl` in 1.2; `wm` in 1.3; `fv` in 1.4; `sw`, `pw`, `cs`, `ab`, `td` and `f` in
+// `mm` here) is optional, so a machine that runs any Fleet Monitor is read too.
 //
 // Any computer paired with this one reads it. What is private to this one is not in a sample, so that it
 // cannot get here: see src/addresses.ts.
@@ -13,8 +13,10 @@ import { ABOUT_MAX, memoryTypeOf, plausibleSpeed, saidOf } from './about.ts'
 import { clipText, COUNT_LIMITS, firstEntries, isPluginVersion, isTime, lastEntries } from './bounds.ts'
 import { groupsFit } from './core-groups.ts'
 import { cpuNameOf } from './cpu-name.ts'
+import { DAY_MAX_BYTES } from './daily-traffic.ts'
+import { DAYS_TOLD } from './days.ts'
 import { GPU_NAME_MAX, isInterfaceName, MAX_VOLUMES, plausibleWatts, TEMP_MAX_C, TEMP_MIN_C, VOLUME_NAME_MAX } from './mac-system.ts'
-import type { About, BatteryReading, BeaconRecord, CoreGroup, DiskReading, GpuReading, LocalSample, MacMemory, MacSystem, MemoryKind, MemoryKit, NetReading, PowerReading, PressureLevel, TempReading, VolumeReading, WinMemory } from './model.ts'
+import type { About, BatteryReading, BeaconRecord, CoreGroup, DayTotals, DiskReading, GpuReading, LocalSample, MacMemory, MacSystem, MemoryKind, MemoryKit, NetReading, PowerReading, PressureLevel, TempReading, VolumeReading, WinMemory } from './model.ts'
 
 /** Fleet Monitor's own, kept so that a machine that runs it is read as one that runs FleetStats. */
 export const BEACON_PREFIX = 'FLEETMON1 '
@@ -64,6 +66,8 @@ type Wire = {
   wm?: WireWinMemory
   /** What the computer is, once it has been read. See WireAbout. */
   ab?: WireAbout
+  /** How much it has received and sent each day. See WireTraffic. */
+  td?: WireTraffic
   /** 1 when this copy also writes process lines (publishing on). 2 when it cannot list its
    *  processes at all (a Windows machine whose PowerShell cannot run the reader). */
   pl?: 1 | 2
@@ -105,6 +109,11 @@ type WireAbout = { o?: string; m?: string; b?: 1; s?: number; k?: WireKind[]; w?
 /** Bytes of one; where each is; its type; what it runs at and the most it can; its maker and its part; and
  *  1 when it is built in. The last ones are left out when there is nothing of them, and the others are null. */
 type WireKind = [bytes: number, at: number[], ...rest: (string | number | null)[]]
+
+/** `td`: the day it is there and the first one it counted, by their number since 1970; and from that day
+ *  back, the kB received and sent on each of the last DAYS_TOLD, or 0 for one that was not counted. It is in
+ *  one line of every so many. */
+type WireTraffic = [today: number, since: number, ...days: ([received: number, sent: number] | 0)[]]
 
 const WIRE_STATE: Record<NonNullable<BatteryReading['state']>, NonNullable<WireBattery['st']>> = { charging: 'c', discharging: 'd', charged: 'f', 'not-charging': 'n' }
 const WIRE_SOURCE: Record<NonNullable<BatteryReading['source']>, NonNullable<WireBattery['ps']>> = { ac: 'a', battery: 'b', ups: 'u' }
@@ -551,15 +560,38 @@ function decodeAbout(raw: unknown): About | null {
   return system || own || windows ? { ...(system && { system }), ...own, ...(windows && { windows }) } : null
 }
 
+const KB = 1_000
+
+function encodeTraffic({ today, since, days }: DayTotals): WireTraffic {
+  const moved = new Map(days.map(([day, rx, tx]) => [day, [Math.round(rx / KB), Math.round(tx / KB)] as [number, number]]))
+  return [today, since, ...Array.from({ length: today - days[0]![0] + 1 }, (_, i) => moved.get(today - i) ?? (0 as const))]
+}
+
+/** What another machine says it has moved each day: the days in shape, or null without any. */
+function decodeTraffic(raw: unknown): DayTotals | null {
+  if (!Array.isArray(raw)) return null
+  const [today, since, ...back] = raw as unknown[]
+  const isDay = (value: unknown): value is number => Number.isInteger(value) && isTime((value as number) * 86_400_000)
+  if (!isDay(today) || !isDay(since)) return null
+  const days = firstEntries(back, DAYS_TOLD).flatMap((both, i): DayTotals['days'] => {
+    const [received, sent] = Array.isArray(both) ? [0, 1].map((k) => within(both[k], 0, DAY_MAX_BYTES / KB)) : []
+    return typeof received === 'number' && typeof sent === 'number' && today >= i ? [[today - i, received * KB, sent * KB]] : []
+  })
+  if (days.length === 0) return null
+  days.reverse()
+  return { today, since: Math.min(since, days[0]![0]), days }
+}
+
 const round1 = (value: number): number => Math.round(value * 10) / 10
 const round2 = (value: number): number => Math.round(value * 100) / 100
 const clip = (text: string, max: number): string => (text.length > max ? text.slice(0, max) : text)
 
 /** One beacon line for `orca.log`, or null when even the trimmed form will not fit. `processes`
- *  says that this copy also writes process lines, or (`'unavailable'`) that it cannot list them. */
+ *  says that this copy also writes process lines, or (`'unavailable'`) that it cannot list them;
+ *  `traffic`, what it has moved each day, when this is the line to say it in. */
 export function encodeBeacon(
   sample: LocalSample,
-  meta: { run: string; seq: number; intervalMs: number; processes?: boolean | 'unavailable'; version?: string | null },
+  meta: { run: string; seq: number; intervalMs: number; processes?: boolean | 'unavailable'; version?: string | null; traffic?: DayTotals | null },
   maxChars = BEACON_MAX_CHARS
 ): string | null {
   const wire: Wire = {
@@ -585,20 +617,22 @@ export function encodeBeacon(
     ...(sample.macMemory ? { mm: encodeMac(sample.macMemory) } : {}),
     ...encodeSystem(sample.system),
     ...(sample.about && { ab: encodeAbout(sample.about) }),
+    ...(meta.traffic ? { td: encodeTraffic(meta.traffic) } : {}),
     ...(meta.processes === 'unavailable' ? { pl: 2 as const } : meta.processes ? { pl: 1 as const } : {}),
     // A writer that says nothing is a Fleet Monitor before 1.4; one that could not read its version
     // says so
     // with an empty string, so it is not taken for an older one.
     ...('version' in meta ? { fv: isPluginVersion(meta.version) ? meta.version : '' } : {})
   }
-  // Degrade in steps: what the computer is first, which whoever reads this one may have from another; then
-  // per-core values (and the groups over them), then the network, disk, GPU, battery, temperature, power
-  // and Windows memory figures, then long free-text fields. The Mac memory figures (about 200 characters)
-  // stay in every step: they are what health and alerts are judged on.
-  const figures = { ...wire, ab: undefined }
+  // Degrade in steps: what the computer is first, which whoever reads this one may have from another; what it
+  // has moved each day, which is not of now; then per-core values (and the groups over them), then the network,
+  // disk, GPU, battery, temperature, power and Windows memory figures, then long free-text fields. The Mac
+  // memory figures (about 200 characters) stay in every step: they are what health and alerts are judged on.
+  const timely = { ...wire, ab: undefined }
+  const figures = { ...timely, td: undefined }
   const bare = { ...figures, pc: undefined, cg: undefined }
   const plain = { ...bare, nw: undefined, dk: undefined, gp: undefined, sw: undefined, bt: undefined, tp: undefined, pw: undefined, wm: undefined }
-  const attempts: Wire[] = [wire, figures, bare, plain, { ...plain, h: clip(wire.h, TEXT_LIMIT), m: clip(wire.m, TEXT_LIMIT), rl: clip(wire.rl, 32) }]
+  const attempts: Wire[] = [wire, timely, figures, bare, plain, { ...plain, h: clip(wire.h, TEXT_LIMIT), m: clip(wire.m, TEXT_LIMIT), rl: clip(wire.rl, 32) }]
   for (const attempt of attempts) {
     const line = BEACON_PREFIX + JSON.stringify(attempt)
     if (line.length <= maxChars) {
@@ -668,6 +702,7 @@ export function decodeBeacon(line: unknown, loggedAt: number | null = null): Bea
   const total = clamp(memTotal, MAX_MEMORY_BYTES)
   const system = decodeSystem(w)
   const about = decodeAbout(w.ab)
+  const traffic = decodeTraffic(w.td)
   return {
     run,
     seq,
@@ -692,6 +727,7 @@ export function decodeBeacon(line: unknown, loggedAt: number | null = null): Bea
     // Only where the beacon has them.
     ...(system ? { system } : {}),
     ...(about ? { about } : {}),
+    ...(traffic ? { traffic } : {}),
     ...(w.pl === 1 ? { publishesProcesses: true } : w.pl === 2 ? { cannotListProcesses: true } : {}),
     // An fv that is not a version comes from a writer that could not read its own.
     ...(isPluginVersion(w.fv) ? { version: w.fv } : w.fv !== undefined ? { versionUnknown: true as const } : {}),

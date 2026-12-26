@@ -2,12 +2,13 @@
      dotted to a limit, or lighter where the system says it. Only what has been can be read. -->
 <script lang="ts">
   import type { Look } from '../../charts/plan.ts'
-  import { addUp, divideEstimate, HANGS_AT, hoursOf, type Read } from '../../model/graph.ts'
+  import { addUp, divideEstimate, HANGS_AT, hangingMarks, hoursOf, type Read } from '../../model/graph.ts'
   import { chartsOf, legendOf, valueOf, type Chart, type Pair, type Whose } from '../../model/view.ts'
   import { clock, inLast } from '../../text/figures.ts'
   import { say } from '../../text/index.ts'
   import Graph from '../Graph.svelte'
   import Plot from '../Plot.svelte'
+  import Axes from './Axes.svelte'
 
   type Props = { drawn: Chart | Pair; axes: boolean; height: number; whose: Whose; look: Look; period: number; now: number; onread: (reads: Read[] | null) => void }
   let { drawn, axes, height, whose, look, period, now, onread }: Props = $props()
@@ -30,10 +31,9 @@
   /** One too near the limit gives way to it. With one series hanging from another, the top of each. */
   const marks: Chart['marks'] = $derived(
     hangs
-      ? [{ at: 100, text: charts[0]!.marks[0]!.text }, { at: zero, text: '0' }, { at: 0, text: charts[1]!.marks[0]!.text }]
+      ? hangingMarks(charts[0]!.marks[0]!.text, charts[1]!.marks[0]!.text)
       : main.marks.filter(({ at, strong }) => strong || !main.marks.some((other) => other.strong && (Math.abs(other.at - at) / 100) * height < 13))
   )
-  const longest = $derived(marks.reduce((most, { text }) => (text.length > most.length ? text : most), ''))
   const hours = $derived(axes ? hoursOf(look.style, width, period, now, width * share) : [])
   const empty = $derived(charts.every(({ series }) => !series.t.length))
   const shown = (reads: Read[] | null): Read[] | null => (reads && 'halves' in drawn && drawn.round ? addUp(reads) : reads)
@@ -68,11 +68,7 @@
     {#if empty}<span class="empty">{say('graph.empty')}</span>{/if}
   </div>
   {#if axes}
-    <div class="scale" aria-hidden="true"><b>{longest}</b>{#each marks as { at, text, strong } (at)}<span class={[strong && 'strong', at === 100 && 'top', at === 0 && 'bottom']} style:bottom="{at}%">{text}</span>{/each}</div>
-    <div class="hours" aria-hidden="true">
-      <div style:width="{past}%">{#each hours as { at, text } (text)}<span style:left="{at.toFixed(2)}%">{text}</span>{/each}</div>
-      {#if until}<em>{clock(until)}</em>{/if}
-    </div>
+    <Axes {marks} times={hours} width={past} end={until ? clock(until) : ''} />
   {:else if estimate}
     <div class="ends" aria-hidden="true"><span>{clock(now - period)}</span><span class="now" style:--at="{past}%">{say('block.nowTitle')}</span><span>{clock(until!)}</span></div>
   {/if}
@@ -95,15 +91,4 @@
   ul { grid-column: 1 / -1; list-style: none; display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; font-size: 11px; line-height: 14px; color: var(--muted); white-space: nowrap; }
   li { display: flex; align-items: center; gap: 5px; }
   .empty { position: absolute; top: 50%; left: 50%; translate: -50% -50%; padding: 0 8px; background: var(--card); font-size: 11px; color: var(--muted); white-space: nowrap; pointer-events: none; }
-  .scale { position: relative; min-width: 30px; font-size: 11px; line-height: 11px; color: var(--muted); }
-  /* As wide as the longest thing it says. */
-  .scale b { display: block; height: 0; overflow: hidden; font-weight: 400; white-space: nowrap; visibility: hidden; }
-  .scale span { position: absolute; right: 0; transform: translateY(50%); white-space: nowrap; }
-  .scale .top { transform: translateY(80%); }
-  .scale .bottom { transform: none; }
-  .scale .strong { color: var(--fg); }
-  .hours { grid-column: 1; position: relative; height: 17px; overflow: clip; font-size: 11px; line-height: 13px; color: var(--muted); }
-  .hours div { position: relative; height: 100%; }
-  .hours span { position: absolute; top: 4px; padding-left: 4px; border-left: 1px solid var(--hair); white-space: nowrap; }
-  .hours em { position: absolute; right: 0; top: 4px; font-style: normal; background: var(--card); padding-left: 4px; }
 </style>

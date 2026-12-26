@@ -1363,6 +1363,137 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await sheet(page).locator('h1', { hasText: 'Network' }).waitFor()
     }))
 
+  /** The card of what was moved each day: its bars, what it says of each total, and what a screen reader is told. */
+  const daily = (page: Page) => sheet(page).locator('[data-graph="days"]')
+  const totals = async (page: Page): Promise<string[]> => (await daily(page).locator('dl > div').allInnerTexts()).map((text) => plain(text).replace(/\s+/g, ' '))
+  const trafficAsked = (page: Page): Promise<string[]> => askedBefore(page, 'fleet.traffic')
+
+  test('pointing at the bar of a day says which one and both its figures in the place of today, and in no other graph', () =>
+    on({ ...at('linux-amd', 'network'), clock: true }, async (page) => {
+      await daily(page).waitFor()
+      await stop(page)
+      const [before, traffic] = [await totals(page), await sheet(page).locator('[data-graph="network"]').innerText()]
+      assert.deepEqual(before.map((text) => text.replace(/ .*[↓].*/, '')), ['Today', 'Yesterday', '7', '30'])
+      // How much it is by now goes with the hour, which is another in each time zone.
+      assert.match(before[0]!, /^Today ↓\s?Received [\d.]+ [KMG]B ↑\s?Sent [\d.]+ [KMG]B$/)
+      const bars = daily(page).getByRole('slider')
+      await bars.scrollIntoViewIfNeeded()
+      const box = (await bars.boundingBox())!
+      const top = async (): Promise<number> => (await bars.boundingBox())!.y
+      const still = await top()
+      // The copy of everything, ten days ago.
+      await page.mouse.move(box.x + (box.width * 20.5) / 30, box.y + 30)
+      await daily(page).locator('.reading').first().waitFor()
+      const read = await totals(page)
+      const [name] = /^\w{3}, \w{3} \d+/.exec(read[0]!)!
+      assert.match(read[0]!, /^\w{3}, \w{3} \d+ ↓\s?Received 1\.\d TB ↑/)
+      assert.deepEqual([read.slice(1), await sheet(page).locator('[data-graph="network"]').innerText(), await top()], [before.slice(1), traffic, still])
+      assert.match(await said(bars), new RegExp(`^${name}: Received 1\\.\\d TB, Sent [\\d.]+ GB$`))
+      assert.equal(await daily(page).locator('.mean.now').count(), 2, 'its bar, in both')
+      await page.mouse.move(box.x + box.width / 2, box.y - 60)
+      await daily(page).locator('.reading').first().waitFor({ state: 'detached' })
+      assert.deepEqual(await totals(page), before)
+      // And with the keys.
+      await bars.focus()
+      for (let i = 0; i < 9; i += 1) await page.keyboard.press('ArrowLeft')
+      assert.equal((await totals(page))[0], read[0])
+      await page.keyboard.press('Escape')
+      assert.deepEqual([await totals(page), await layers(page)], [before, ['part']])
+    }))
+
+  test('a day that nobody counted has no bar, and says so instead of a zero', () =>
+    on(at('local', 'network'), async (page) => {
+      const bars = daily(page).getByRole('slider')
+      const days: string[] = []
+      await bars.focus()
+      await page.keyboard.press('Home')
+      for (let i = 0; i < 30; i += 1) {
+        days.push(await said(bars))
+        if (days.at(-1)!.endsWith('not counted')) assert.match((await totals(page))[0]!, /↓\s?Received – ↑\s?Sent –$/)
+        await page.keyboard.press('ArrowRight')
+      }
+      const missing = days.filter((text) => text.endsWith(': not counted'))
+      assert.ok(missing.length >= 7 && missing.every((text) => /^S(?:at|un), /.test(text)), String(missing))
+      assert.equal(await daily(page).locator('.half').first().locator('.mean').evaluateAll((all) => all.reduce((sum, path) => sum + path.getAttribute('d')!.split('M').length - 1, 0)), 30 - missing.length)
+    }))
+
+  test('since when it is counted is said while that is less than a month, and nothing at all with a version that does not count', async () => {
+    await on(at('wsl', 'network'), async (page) => {
+      await daily(page).waitFor()
+      assert.match(await daily(page).locator('h2 small').innerText(), /^since \w{3} \d+$/)
+      assert.equal((await totals(page)).length, 1)
+    })
+    for (const shown of [{ ...at('server', 'network'), scene: 'linux' as const }, { ...at('linux-amd', 'network'), old: true }]) {
+      await on(shown, async (page) => {
+        await sheet(page).locator('[data-graph="network"] table').waitFor()
+        await page.waitForFunction(() => window.fake.requests.some(({ name }) => name === 'fleet.traffic'))
+        await drawn(page)
+        assert.equal(await sheet(page).locator('main > *').count(), 1)
+      })
+    }
+  })
+
+  test('what was moved each day is asked for while the network of a host is on screen, and only then', () =>
+    on({ ...at('linux-amd'), clock: true }, async (page) => {
+      await later(page)
+      assert.deepEqual(await trafficAsked(page), [], 'its card says nothing of it')
+      await card(page, 'network').locator('h2 button').first().click()
+      await daily(page).waitFor()
+      assert.deepEqual(await trafficAsked(page), ['linux-amd'])
+      await page.clock.runFor(20_000)
+      assert.equal((await trafficAsked(page)).length, 3)
+      await become(page, 'hidden')
+      await page.clock.runFor(60_000)
+      assert.equal((await trafficAsked(page)).length, 3)
+      await become(page, 'visible')
+      assert.equal((await trafficAsked(page)).length, 4, 'at once: it may be another day')
+      await page.keyboard.press('Escape')
+      await sheet(page).waitFor({ state: 'detached' })
+      await page.clock.runFor(60_000)
+      assert.equal((await trafficAsked(page)).length, 4)
+    }))
+
+  test('a host never has the days of another while its own are on their way, nor any once there is no answer', () =>
+    on({ ...at('linux-amd', 'network'), clock: true }, async (page) => {
+      await daily(page).waitFor()
+      const other = await totals(page)
+      await page.keyboard.press('Escape')
+      await sheet(page).waitFor({ state: 'detached' })
+      await page.getByRole('button', { name: 'Host', exact: true }).click()
+      await page.locator('[role^=menuitem]', { hasText: 'desk-wsl' }).click()
+      await page.locator('[data-layer="page"] h1', { hasText: 'desk-wsl' }).waitFor()
+      await answers(page, 'fleet.traffic', 'late')
+      await card(page, 'network').locator('h2 button').first().click()
+      await sheet(page).locator('[data-graph="network"] table').waitFor()
+      await later(page)
+      assert.equal(await daily(page).count(), 0)
+      await page.evaluate(() => window.answer())
+      await daily(page).waitFor()
+      assert.notDeepEqual(await totals(page), other)
+      await answers(page, 'fleet.traffic', 'never')
+      await page.clock.runFor(10_000)
+      await daily(page).waitFor({ state: 'detached' })
+    }))
+
+  test('with the panel open at midnight, today is another day and the one before has its bar', () =>
+    on({ ...at('linux-amd', 'network'), clock: true }, async (page) => {
+      const bars = daily(page).getByRole('slider')
+      const before = async (): Promise<string> => {
+        await bars.focus()
+        await page.keyboard.press('End')
+        await page.keyboard.press('ArrowLeft')
+        const said = (await totals(page))[0]!
+        await page.keyboard.press('Escape')
+        return /^\w{3}, \w{3} \d+/.exec(said)![0]
+      }
+      const yesterday = await before()
+      await page.clock.fastForward('24:00:00')
+      await page.clock.runFor(11_000)
+      const dayAfter = (day: string): string => new Date(Date.parse(`${day}, 2027`) + 86_400_000).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
+      assert.equal(await before(), dayAfter(yesterday))
+      assert.match((await totals(page))[0]!, /^Today /)
+    }))
+
   test('a GPU and its memory are side by side, and pointing at one leaves the other as it is', () =>
     on({ ...at('linux-amd'), clock: true }, async (page) => {
       const half = (id: string) => card(page, 'gpu').locator(`[data-graph="${id}"]`)
@@ -1473,6 +1604,19 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
             const far = await apart(halves.nth(0), halves.nth(1), style)
             assert.ok(far >= 6, `${colors}, ${part}: ${Math.round(far)}`)
           }
+        }
+      }))
+
+    // They are bars in every style.
+    if (style === 'bars') test(`and so do both in the bars of each day, in every palette of the ${theme} theme`, () =>
+      on({ ...at('linux-amd', 'network'), theme }, async (page) => {
+        for (const [i, colors] of COLORS.entries()) {
+          await choose(page, { colors, style: STYLES[i % STYLES.length] })
+          const halves = daily(page).locator('.half')
+          await halves.nth(1).locator('.mean').first().waitFor({ state: 'attached' })
+          assert.equal(await halves.locator('.line, .pixels').count(), 0)
+          const far = await apart(halves.nth(0), halves.nth(1), 'bars')
+          assert.ok(far >= 6, `${colors}: ${Math.round(far)}`)
         }
       }))
 
@@ -3427,8 +3571,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   const places: [Scene, string, string[]][] = [
     ['one', 'local', ['cpu', 'memory', 'processes', 'gpu', 'temperature', 'battery', 'system']],
     ['three', 'linux-amd', ['cpu', 'memory', 'processes', 'gpu', 'temperature', 'power', 'network', 'disk', 'system']],
-    ['three', 'local', ['cpu', 'memory', 'gpu', 'temperature', 'power', 'battery']],
-    ['three', 'wsl', ['disk']],
+    ['three', 'local', ['cpu', 'memory', 'gpu', 'temperature', 'power', 'network', 'battery']],
+    ['three', 'wsl', ['network', 'disk']],
     ['linux', 'local', ['memory']],
     ['odd', 'local', ['cpu', 'gpu', 'disk', 'memory', 'system']],
     ['odd', 'laptop', ['memory']],
@@ -3459,6 +3603,34 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     test(`nor of ${scene}/${host} ${part ?? 'page'} in six hours`, () =>
       atEachWidth({ ...longer(360, host, part), scene }, async (page, width) => assert.deepEqual(await spilt(page, part ? 'part' : 'page'), [], `at ${width}`)))
   }
+  test('nor of what was moved each day with the longest figures and the longest date', () =>
+    on(at('linux-amd', 'network'), async (page) => {
+      const today = Math.floor(Date.UTC(2026, 11, 30) / 86_400_000)
+      await answers(page, 'fleet.traffic', { traffic: { today: today + 1, since: today - 28, days: Array.from({ length: 30 }, (_, i) => [today - 28 + i, 888.8e9, 888.8e6]).filter((_, i) => i !== 2 && i !== 3) } })
+      await sheet(page).getByRole('button', { name: 'Disk' }).click()
+      await sheet(page).getByRole('button', { name: 'Network' }).click()
+      for (const width of [406, 380, 368, 300, 264, 240]) {
+        await page.setViewportSize({ width, height: 900 })
+        await daily(page).getByRole('slider').focus()
+        await page.keyboard.press('End')
+        await page.keyboard.press('ArrowLeft')
+        await daily(page).getByText('Wed, Dec 30').waitFor()
+        await daily(page).getByText('28 of 30 days').waitFor()
+        await drawn(page)
+        assert.deepEqual(await spilt(page, 'part'), [], `at ${width}`)
+        // Nor does what is written of one total touch the next one, or the edge of the card.
+        const gaps = await daily(page).locator('dl > div').evaluateAll((all) => all.map((one, i) => {
+          const [next, card] = [all[i + 1]?.getBoundingClientRect(), one.closest('.card')!.getBoundingClientRect()]
+          const ends = [...one.children].map((line) => {
+            const range = document.createRange()
+            range.selectNodeContents(line)
+            return range.getBoundingClientRect().right
+          })
+          return (next?.top === one.getBoundingClientRect().top ? next.left : card.right) - Math.max(...ends)
+        }))
+        assert.ok(gaps.length && gaps.every((gap) => gap >= 4), `at ${width}: ${gaps}`)
+      }
+    }))
   for (const [how, long] of [['one word', (letters: number) => 'M'.repeat(letters)], ['several', (letters: number) => 'Backup Plus '.repeat(12).slice(0, letters)]] as const) {
     test(`nor of any card with the longest names there can be, in ${how}`, () =>
       on({ ...at('linux-amd'), scene: 'three' }, async (page) => {

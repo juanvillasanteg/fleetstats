@@ -3,7 +3,7 @@
 import { SvelteMap } from 'svelte/reactivity'
 import { repository, version } from '../../../orca-plugin.json'
 import { HISTORY_WINDOW_MS } from '../../../src/history.ts'
-import type { Adapter, SshSetup } from '../../../src/model.ts'
+import type { Adapter, DayTotals, SshSetup } from '../../../src/model.ts'
 import { statusBarShows, type StatusBarShows } from '../../../src/status-bar-shows.ts'
 import type { FleetReadyView, FleetView } from '../data/binding.ts'
 import { coreHistory } from '../data/cores.ts'
@@ -135,15 +135,28 @@ export class Panel {
    *  over SSH are known, and they are not in what is read of a host. */
   #adapters: { host: string; list: Adapter[] } | null = $state.raw(null)
   locating: string | null = $derived(this.place?.part === 'system' && this.place.machine.online && (this.place.machine.kind === 'local' || this.place.machine.ssh) ? this.place.machine.id : null)
+  /** What the host whose network is on screen has moved each day, and whose it is. */
+  #traffic: { id: string; days: DayTotals | null } | null = $state.raw(null)
+  counting: string | null = $derived(this.place?.part === 'network' ? this.place.machine.id : null)
   /** Which history the worker has: another one, or one filled in further back, is asked for anew. */
   history = $derived(`${this.#ready?.run} ${this.#ready?.historyRev}`)
 
   /** A host with all that its page and its panels are worked out from. */
-  hostOf(machine: Machine, by?: Host['by']): Host {
+  hostOf(machine: Machine, by: Host['by'] = 'cpu'): Host {
     void this.#recalled
     const answer = this.#answer?.machineId === machine.id ? this.#answer : null
     const past = this.#long ? this.#coreMinutes.of(machine.id, this.now - this.#period, this.now) : undefined
-    return hostOf(machine, this.fleet, this.#cores.of(machine.id, past), processesOf(machine, answer, this.prefs.scale, this.#list.age), by, this.#waits.get(machine.id)?.age, this.#adapters?.host === machine.id ? this.#adapters.list : [])
+    return hostOf(machine, this.fleet, this.#cores.of(machine.id, past), processesOf(machine, answer, this.prefs.scale, this.#list.age), {
+      by,
+      coming: this.#waits.get(machine.id)?.age ?? null,
+      adapters: this.#adapters?.host === machine.id ? this.#adapters.list : [],
+      traffic: this.#traffic?.id === machine.id ? this.#traffic.days : null
+    })
+  }
+
+  /** Keeps coming what a host has moved each day; returns what stops it. */
+  countDays(id: string): () => void {
+    return this.#feed.watchTraffic(id, (days) => (this.#traffic = { id, days }))
   }
 
   /** Keeps a host's processes coming; returns what stops it. */

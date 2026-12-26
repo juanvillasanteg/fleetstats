@@ -9,11 +9,12 @@
 //   request('fleet.cores')      what each core of one machine has done (src/core-history.ts)
 //   request('fleet.minutes')    what one machine did before the half hour of its history (data/past.ts)
 //   request('fleet.coreMinutes') the same of its cores
+//   request('fleet.traffic')    how much one machine has received and sent each day (src/daily-traffic.ts)
 //   request('fleet.addresses')  the local addresses one machine has now (src/addresses.ts)
 //   request('fleet.about')      which version of Orca this is (orcaVersion)
 //   on('fleet.update')          every machine's state, and its last readings
 import { EXTRA_HISTORY_KEYS } from '../../../src/history.ts'
-import type { Adapter, CliInfo, FleetSnapshot, FleetThresholds, FleetUpdate, HistoryColumns, MachineState, MachineView, Minutes, PackedCoreMinutes, PackedCores, Showing } from '../../../src/model.ts'
+import type { Adapter, CliInfo, DayTotals, FleetSnapshot, FleetThresholds, FleetUpdate, HistoryColumns, MachineState, MachineView, Minutes, PackedCoreMinutes, PackedCores, Showing } from '../../../src/model.ts'
 import type { ProcessAnswer } from '../model/processes.ts'
 import type { Asked } from './past.ts'
 import { say } from '../text/index.ts'
@@ -53,6 +54,8 @@ export type FleetBinding = {
   /** Asks for one machine's processes now and every `intervalMs` while the panel is visible;
    *  returns what stops it. */
   watchProcesses(id: string, intervalMs: number, listener: (answer: ProcessAnswer) => void): () => void
+  /** The same with what it has moved each day; null where that is not known. */
+  watchTraffic(id: string, intervalMs: number, listener: (traffic: DayTotals | null) => void): () => void
   /** The same with its local addresses; none where they are not known. */
   watchAdapters(id: string, intervalMs: number, listener: (adapters: Adapter[]) => void): () => void
   /** What each core of one machine has done in the last half hour; null where it is not kept. */
@@ -350,6 +353,16 @@ export function createFleetBinding(orca: FleetOrca, options: FleetBindingOptions
           ask('fleet.addresses', { id })
             .then((answer) => answer?.adapters ?? [])
             .catch(() => []),
+        intervalMs,
+        listener
+      ),
+    // With no answer nobody knows how much it is by now, nor which day it is there.
+    watchTraffic: (id, intervalMs, listener) =>
+      again(
+        () =>
+          ask('fleet.traffic', { id })
+            .then((answer) => answer?.traffic ?? null)
+            .catch(() => null),
         intervalMs,
         listener
       ),
