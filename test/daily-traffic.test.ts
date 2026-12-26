@@ -1,10 +1,10 @@
 // How much is moved each day (src/daily-traffic.ts): which day it is, what is counted and what cannot be known,
 // and that it is still there after Orca closes, whatever happens to what was kept. Everything is invented.
 import { assert, describe, test } from 'orca/testing'
-import { DailyTraffic, dayOf, DAYS_KEPT, SAVE_MS } from '../src/daily-traffic.ts'
-import { DAYS_TOLD } from '../src/history.ts'
+import { DailyTraffic, DAYS_KEPT, SAVE_MS } from '../src/daily-traffic.ts'
+import { DAYS_TOLD, dayOf } from '../src/days.ts'
 import type { DayTotals } from '../src/model.ts'
-import { dice } from './helpers.ts'
+import { dice, fakeStore, inZone } from './helpers.ts'
 
 const [SECOND, MINUTE, HOUR, DAY] = [1_000, 60_000, 3_600_000, 86_400_000]
 const [MB, GB] = [1e6, 1e9]
@@ -12,38 +12,7 @@ const TUESDAY = Date.UTC(2027, 0, 12) / DAY
 /** 10:00 of that day, in whichever time zone this is. */
 const ten = (): number => new Date(2027, 0, 12, 10).getTime()
 
-/** Runs `use` as if this computer were in another time zone. */
-async function inZone(zone: string, use: () => void | Promise<void>): Promise<void> {
-  const own = process.env.TZ
-  process.env.TZ = zone
-  try {
-    await use()
-  } finally {
-    if (own === undefined) delete process.env.TZ
-    else process.env.TZ = own
-  }
-}
 const ZONES = ['UTC', 'Europe/Madrid', 'Asia/Kolkata', 'America/St_Johns', 'Pacific/Chatham', 'Australia/Lord_Howe', 'America/Santiago', 'Pacific/Kiritimati', 'Pacific/Pago_Pago']
-
-/** Orca's two files for a plugin, and how many times each is written. */
-function fakeStore(storage: Record<string, unknown> = {}, settings: Record<string, unknown> = {}) {
-  const files = { storage, settings }
-  const writes = { storage: 0, settings: 0 }
-  /** What Orca cannot do for a moment with each. */
-  const refuses: Record<keyof typeof files, false | 'reading' | 'writing'> = { storage: false, settings: false }
-  const api = (name: keyof typeof files) => ({
-    get: async (key: string) => {
-      if (refuses[name] === 'reading') throw new Error('busy')
-      return structuredClone(files[name][key]) ?? null
-    },
-    set: async (key: string, value: unknown) => {
-      if (refuses[name]) throw new Error('busy')
-      writes[name] += 1
-      files[name][key] = JSON.parse(JSON.stringify(value))
-    }
-  })
-  return { files, writes, refuses, store: { storage: api('storage'), settings: api('settings') } as never }
-}
 
 /** A computer with its counters, and Orca open on it or not. */
 class Computer {
@@ -155,6 +124,9 @@ describe('what is counted', () => {
       for (let again = 0; again < 3; again += 1) pc.traffic.see('local', { netCount: { of: 'eth0', rx, tx, at: i + 2 }, uptimeSec: 18_000 })
     }
     assert.deepEqual(pc.settle().on(TUESDAY), [4 * MB, 4 * MB])
+    const odd = { of: 'eth0', rx: 51 * GB, tx: 51 * GB, at: 99 }
+    for (let again = 0; again < 3; again += 1) pc.traffic.see('local', { netCount: odd, uptimeSec: 18_100 })
+    assert.deepEqual(pc.move(MB, MB).settle().on(TUESDAY), [5 * MB, 5 * MB], 'one that is wrong is not confirmed by itself')
   })
 
   test('goes on from where they are when they go back, as with an adapter that was turned off', async () => {
@@ -424,6 +396,9 @@ describe('what is kept', () => {
       await pc.open()
       assert.equal(pc.told!.days.length, 4)
     }
+    const pc = await lived(4)
+    pc.disk.files.settings.trafficCopy = { local: [[TUESDAY, 1, 1]] }
+    assert.deepEqual((await pc.open()).on(TUESDAY), [MB, MB], 'and only then')
   })
 
   test('of what was cut short, the days that can be read stay', async () => {
@@ -437,7 +412,7 @@ describe('what is kept', () => {
   test('a store that cannot be read just now is not taken for an empty one, and what was counted meanwhile is added', async () => {
     for (const which of ['storage', 'settings'] as const) {
       const pc = await lived(2)
-      pc.disk.refuses[which] = 'reading'
+      pc.disk.refuses[which] = 'both'
       const before = structuredClone(pc.disk.files)
       await pc.open()
       pc.settle().move(3 * MB, 3 * MB).settle()

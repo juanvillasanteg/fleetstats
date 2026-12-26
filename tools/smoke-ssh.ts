@@ -20,7 +20,7 @@ import { readCpuName } from '../src/cpu-name.ts'
 import { parseProcStat, pidsOf } from '../src/linux-processes.ts'
 import { LinuxSystemReader, linuxSystemRunBounded } from '../src/linux-system.ts'
 import { MacSystemReader, SYSTEM_CADENCE, systemRunBounded } from '../src/mac-system.ts'
-import type { MacSystem } from '../src/model.ts'
+import type { MacSystem, NetCount } from '../src/model.ts'
 import { decodeProcessLine } from '../src/process-line.ts'
 import { problemOf, sshReader } from '../src/ssh.ts'
 import { alive, until } from '../test/helpers.ts'
@@ -145,7 +145,7 @@ function around(asked: number, ageMs: number | undefined, figure: (system: MacSy
 /** What Node says of this computer now. */
 const mark = () => ({ ...used(), cores: os.cpus().map(({ times }) => ({ busy: times.user + times.nice + times.sys + times.irq, system: times.sys + times.irq, idle: times.idle })), uptime: os.uptime(), free: os.freemem(), load: os.loadavg()[0]! })
 type Mark = ReturnType<typeof mark>
-type Reading = { asked: Mark; come: Mark; beacon: NonNullable<ReturnType<typeof decodeBeacon>>; list: ReturnType<typeof decodeProcessLine> }
+type Reading = { asked: Mark; come: Mark; beacon: NonNullable<ReturnType<typeof decodeBeacon>>; list: ReturnType<typeof decodeProcessLine>; counted: NetCount | undefined }
 type Lists = LastTwo<{ list: NonNullable<Reading['list']> }>
 
 /** What a computer that takes too long comes to. */
@@ -153,8 +153,9 @@ const LATE = new Set(['no-answer', 'waiting', 'broken'])
 
 async function read(processes: boolean, asked: Mark): Promise<Reading | null> {
   try {
-    const lines = (await reader.read(processes, true)).map(({ line }) => line)
-    return { asked, come: mark(), beacon: decodeBeacon(lines.at(-1))!, list: lines.length > 1 ? decodeProcessLine(lines[0], null, true) : null }
+    const read = await reader.read(processes, true)
+    const lines = read.map(({ line }) => line)
+    return { asked, come: mark(), beacon: decodeBeacon(lines.at(-1))!, list: lines.length > 1 ? decodeProcessLine(lines[0], null, true) : null, counted: read.at(-1)!.counted?.netCount }
   } catch (error) {
     if (!LATE.has(problemOf(error))) throw error
     console.log(`     no reading: ${error}`)
@@ -182,10 +183,11 @@ const both = (one: unknown, other: unknown): string => `${JSON.stringify(one ?? 
 const isNumber = (value: unknown): boolean => typeof value === 'number'
 
 function ofComputer(before: Reading, last: Reading): Verdict[] {
-  const { asked, come, beacon } = last
+  const { asked, come, beacon, counted } = last
   const system = beacon.system ?? NOTHING
   const now = here.at(-1)!.system
   const { net, disk, battery, gpu, temp, power, swap } = system
+  const own = direct.netCount()
   const cores = os.cpus().length
   const [least, most] = workedBetween('busy', before, last)
   const [leastSystem, mostSystem] = workedBetween('system', before, last)
@@ -208,6 +210,8 @@ function ofComputer(before: Reading, last: Reading): Verdict[] {
     // It comes with the figures of the cores, and is 0 without them.
     { ok: beacon.perCore ? within(beacon.load?.[0], [asked.load, come.load], 0.3, 2) : null, what: `load: ${beacon.load?.join(' ')}; here ${come.load.toFixed(2)}` },
     { ok: now.net && isNumber(net?.rxBytesPerSec) && isNumber(net?.txBytesPerSec) ? net?.iface === now.net.iface : null, what: `network: in and out (${both(net, now.net)})` },
+    // What has gone by between the two is not much.
+    { ok: counted && own ? counted.of === own.of && within(counted.rx, [own.rx], 0.05, 1e9) && within(counted.tx, [own.tx], 0.05, 1e9) : null, what: `network: what its adapter has counted (${both(counted, own)})` },
     { ok: isNumber(disk?.totalBytes) && isNumber(now.disk?.totalBytes) ? disk?.totalBytes === now.disk?.totalBytes && within(disk?.usedBytes, around(asked.at, disk?.spaceAgeMs, (one) => one.disk?.usedBytes), 0.02) : null, what: `disk: its space (${both([disk?.usedBytes, disk?.totalBytes], [now.disk?.usedBytes, now.disk?.totalBytes])})` },
     // One that takes long to answer is left out of the list for a while.
     { ok: sameDisks || null, what: `disk: the list of them (${names(disk) || 'none'}; here ${names(now.disk) || 'none'})` },

@@ -10,7 +10,7 @@ import { clipText, COUNT_LIMITS, firstEntries, isPluginVersion, isTime, lastEntr
 import { groupsFit } from './core-groups.ts'
 import { cpuNameOf } from './cpu-name.ts'
 import { DAY_MAX_BYTES } from './daily-traffic.ts'
-import { DAYS_TOLD } from './history.ts'
+import { DAYS_TOLD } from './days.ts'
 import { GPU_NAME_MAX, isInterfaceName, MAX_VOLUMES, plausibleWatts, TEMP_MAX_C, TEMP_MIN_C, VOLUME_NAME_MAX } from './mac-system.ts'
 import type { BatteryReading, BeaconRecord, CoreGroup, DayTotals, DiskReading, GpuReading, LocalSample, MacMemory, MacSystem, NetReading, PowerReading, PressureLevel, TempReading, VolumeReading, WinMemory } from './model.ts'
 
@@ -487,12 +487,8 @@ function decodeGroups(raw: unknown, cores: number): CoreGroup[] | null {
 const KB = 1_000
 
 function encodeTraffic({ today, since, days }: DayTotals): WireTraffic {
-  const moved = new Map(days.map(([day, ...both]) => [day, both]))
-  const back = Array.from({ length: today - days[0]![0] + 1 }, (_, i): [number, number] | 0 => {
-    const [received, sent] = moved.get(today - i) ?? []
-    return received === undefined || sent === undefined ? 0 : [Math.round(received / KB), Math.round(sent / KB)]
-  })
-  return [today, since, ...back]
+  const moved = new Map(days.map(([day, rx, tx]) => [day, [Math.round(rx / KB), Math.round(tx / KB)] as [number, number]]))
+  return [today, since, ...Array.from({ length: today - days[0]![0] + 1 }, (_, i) => moved.get(today - i) ?? (0 as const))]
 }
 
 /** What another machine says it has moved each day: the days in shape, or null without any. */

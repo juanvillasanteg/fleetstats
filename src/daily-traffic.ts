@@ -28,9 +28,10 @@
 // (src/ssh-hosts.ts), which is written once a day: that file has what the person chose, and is better left
 // alone.
 import { createHash } from 'node:crypto'
-import { isEnvironmentId } from './bounds.ts'
-import { DAYS_TOLD, GAP_MS } from './history.ts'
-import type { DayTotals, LocalSample } from './model.ts'
+import { isEnvironmentId, lastEntries } from './bounds.ts'
+import { DAYS_TOLD, dayOf } from './days.ts'
+import { GAP_MS } from './history.ts'
+import type { Counted, DayTotals } from './model.ts'
 import { record } from './parse.ts'
 import type { SshStore } from './ssh-hosts.ts'
 
@@ -50,10 +51,6 @@ const STARTED_MARGIN_S = 60
 
 const KEY = 'traffic'
 const COPY_KEY = 'trafficCopy'
-
-/** The day it is at `at` where this computer is, by its number since 1970. Those of a calendar, whatever they
- *  last: one is of 23 hours and another of 25 where the clock changes. */
-export const dayOf = (at: number): number => Math.floor((at - new Date(at).getTimezoneOffset() * 60_000) / 86_400_000)
 
 /** What the counters said, `when` by this computer's clock, and for how long theirs had been on. */
 type Seen = { of: string; rx: number; tx: number; when: number; up: number }
@@ -80,8 +77,12 @@ const isAmount = (value: unknown): value is number => Number.isSafeInteger(value
 
 /** The days in what was kept, leaving out only what is not one. */
 function daysIn(value: unknown): Map<number, [rx: number, tx: number]> {
-  const rows = Array.isArray(value) ? value.slice(-DAYS_KEPT) : []
-  return new Map(rows.flatMap((row) => (Array.isArray(row) && row.slice(0, 3).every(isAmount) && row.length >= 3 ? [[row[0], [row[1], row[2]]] as [number, [number, number]]] : [])))
+  const days = new Map<number, [rx: number, tx: number]>()
+  for (const row of lastEntries(value, DAYS_KEPT)) {
+    const [day, rx, tx] = lastEntries(row, 3)
+    if (isAmount(day) && isAmount(rx) && isAmount(tx)) days.set(day, [rx, tx])
+  }
+  return days
 }
 
 function seenIn(value: unknown): Seen | null {
@@ -163,7 +164,7 @@ export class DailyTraffic {
   }
 
   /** Adds a reading of host `id`. */
-  see(id: string, { netCount, uptimeSec }: Pick<LocalSample, 'netCount' | 'uptimeSec'>): void {
+  see(id: string, { netCount, uptimeSec }: Counted): void {
     if (!netCount) return
     const { of, rx, tx, at } = netCount
     this.countOf(id).see({ of: markOf(of), rx, tx, when: this.deps.now(), up: uptimeSec }, at)
@@ -176,14 +177,13 @@ export class DailyTraffic {
   }
 
   /** What host `id` had is of `to` from now on, unless that one has a count of its own: they are the same
-   *  computer, and it would be there twice. Whether it is. */
-  move(id: string, to: string): boolean {
+   *  computer, and it would be there twice. */
+  move(id: string, to: string): void {
     const count = this.counts.get(id)
-    if (!count || this.counts.has(to)) return false
+    if (!count || this.counts.has(to)) return
     this.counts.delete(id)
     this.counts.set(to, count)
     this.changed = true
-    return true
   }
 
   /** Reads what was kept. What cannot be read now is read before anything is written. */
@@ -196,7 +196,10 @@ export class DailyTraffic {
   }
 
   private next(job: () => Promise<void>): Promise<void> {
-    this.turn = this.turn.then(job).catch(() => this.deps.log('the traffic of each day could not be read or written'))
+    this.turn = this.turn.then(job).catch(() => {
+      this.changed = true
+      this.deps.log('the traffic of each day could not be read or written')
+    })
     return this.turn
   }
 
@@ -221,21 +224,21 @@ export class DailyTraffic {
 
   private async write(): Promise<void> {
     await this.resume()
-    for (const id of this.counts.keys()) if (!this.deps.isKept(id)) this.changed = this.counts.delete(id)
-    if (!this.changed) return
-    this.changed = false
-    const all = [...this.counts].map(([id, { days, from }]) => ({ id, days: [...days].map(([day, moved]) => [day, ...moved]), from }))
-    try {
-      await this.deps.storage.set(KEY, Object.fromEntries(all.map(({ id, days, from }) => [id, { days, from }])))
-    } catch (error) {
+    for (const id of this.counts.keys()) {
+      if (this.deps.isKept(id)) continue
+      this.counts.delete(id)
       this.changed = true
-      throw error
     }
+    if (!this.changed) return
+    // Before it is written: a reading can come meanwhile.
+    this.changed = false
+    const all = [...this.counts].map(([id, { days, from }]) => ({ id, from, days: [...days].map(([day, [rx, tx]]): DayTotals['days'][number] => [day, rx, tx]) }))
+    await this.deps.storage.set(KEY, Object.fromEntries(all.map(({ id, days, from }) => [id, { days, from }])))
     const today = this.today()
-    const over = all.map(({ id, days }) => ({ id, days: days.filter(([day]) => day! < today) }))
-    const newest = Math.max(-1, ...over.flatMap(({ days }) => days.map(([day]) => day!)))
+    const over = all.map(({ id, days }) => [id, days.filter(([day]) => day < today)] as const)
+    const newest = Math.max(-1, ...over.flatMap(([, days]) => days.map(([day]) => day)))
     if (newest <= this.copied) return
-    await this.deps.settings.set(COPY_KEY, Object.fromEntries(over.map(({ id, days }) => [id, days])))
+    await this.deps.settings.set(COPY_KEY, Object.fromEntries(over))
     this.copied = newest
   }
 }

@@ -1,6 +1,7 @@
 // Invented hosts of every kind, as the worker describes them (src/model.ts): what the panel is
 // developed, tested and measured with. Nothing here is a real machine.
-import type { GpuMemory, HealthLevel, HistoryColumns, MachineView, MacMemory, MacSystem, ProcessAvailability, ProcessList, SshState, WinMemory } from '../../src/model.ts'
+import { dayOf } from '../../src/days.ts'
+import type { DayTotals, GpuMemory, HealthLevel, HistoryColumns, MachineView, MacMemory, MacSystem, ProcessAvailability, ProcessList, SshState, WinMemory } from '../../src/model.ts'
 
 const GIB = 2 ** 30
 const MIN = 60_000
@@ -214,6 +215,38 @@ export function host(kind: Kind, now: number, every = 5_000): MachineView {
     updatedAt: now,
     history
   }
+}
+
+/** For how many days each host has been counting what it moves, some GB in a usual one of them, and what those
+ *  days were like. Any other says nothing of it. */
+const COUNTS: Readonly<Record<string, { days: number; usual: number; like?: 'work' | 'uneven' }>> = {
+  // It stays at the office: nobody counted at weekends.
+  'DESK-4': { days: 40, usual: 5.4, like: 'work' },
+  'desk-wsl': { days: 1, usual: 0.3 },
+  'render-box': { days: 40, usual: 46, like: 'uneven' },
+  'Anas-MacBook': { days: 40, usual: 3.1 },
+  'editing-imac': { days: 12, usual: 88 },
+  'mac-studio': { days: 2, usual: 61 },
+  'tower-nvidia': { days: 24, usual: 9, like: 'uneven' },
+  'epyc-node-1': { days: 40, usual: 5_600 },
+  'field-laptop': { days: 5, usual: 1.2 }
+}
+/** What it is told each day of one, whose last day grows with the hour. */
+export function trafficFor({ name, id }: Pick<MachineView, 'name' | 'id'>, now: number): DayTotals | null {
+  const counts = COUNTS[name]
+  if (!counts) return null
+  const today = dayOf(now)
+  const roll = dice(seedOf(id) + today)
+  const days = Array.from({ length: Math.min(30, counts.days) }, (_, back): DayTotals['days'][number] | null => {
+    const day = today - back
+    const [rolled, share] = [0.35 + roll() * 1.3, 0.04 + roll() * 0.3]
+    let gb = counts.usual * rolled * (back ? 1 : (now / (24 * HOUR)) % 1)
+    if (counts.like === 'work' && back && [2, 3].includes(day % 7)) return null
+    // A copy of everything, a day with hardly any and one with none.
+    if (counts.like === 'uneven') gb = { 9: counts.usual * 31, 13: 0.000_4, 14: 0, 20: counts.usual * 6 }[back] ?? gb
+    return [day, Math.round(gb * 1e9), Math.round(gb * share * 1e9)]
+  }).filter((day) => day !== null).reverse()
+  return { today, since: today - counts.days + 1, days }
 }
 
 /** The names in an invented SSH configuration. */

@@ -1,5 +1,5 @@
 // The page of a host: its cards in their places, and what is said around them.
-import type { MachineView } from '../../../src/model.ts'
+import type { DayTotals, MachineView } from '../../../src/model.ts'
 import type { Cores } from '../data/cores.ts'
 import { say } from '../text/index.ts'
 import { lasting, latency, memoryTotal } from '../text/figures.ts'
@@ -13,8 +13,8 @@ import { isComing, isRead } from './status.ts'
 import { howOf } from './story.ts'
 import { joined, noteOf, notNow, some, type CardView, type Host, type Note, type PanelView } from './view.ts'
 
-export function hostOf(machine: Machine, fleet: Fleet, cores: Cores | null, processes: Processes, by: Host['by'] = 'cpu', coming: Age | null = null): Host {
-  return { machine, fleet, guest: parentOf(machine, fleet.machines) !== null, cores, processes, by, coming }
+export function hostOf(machine: Machine, fleet: Fleet, cores: Cores | null, processes: Processes, by: Host['by'] = 'cpu', coming: Age | null = null, traffic: DayTotals | null = null): Host {
+  return { machine, fleet, guest: parentOf(machine, fleet.machines) !== null, cores, processes, by, coming, traffic }
 }
 
 export type PageCard = CardView & { part: Part; name: string; tone: Part; wide: boolean }

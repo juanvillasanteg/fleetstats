@@ -44,7 +44,7 @@ import { GAP_MS, HistoryRing, LONG_WINDOW_MS } from './history.ts'
 import { beaconMemoryOf, beaconPoint, historyPointOf, mergeMachine } from './merge.ts'
 import { PROCESS_INTERVAL_MS, readProcessLog, type ProcessRecord } from './process-line.ts'
 import { t } from './i18n.ts'
-import type { BeaconRecord, DayTotals, DiagnosticsSample, FleetMode, HistoryPoint, LocalSample, LostReading, MacMemory, MachineState, Minutes, PackedCoreMinutes, PackedCores, Showing, SshProblem, SshSize, SshState } from './model.ts'
+import type { BeaconRecord, Counted, DayTotals, DiagnosticsSample, FleetMode, HistoryPoint, LocalSample, LostReading, MacMemory, MachineState, Minutes, PackedCoreMinutes, PackedCores, Showing, SshProblem, SshSize, SshState } from './model.ts'
 import {
   findPluginKeys,
   parseDiagnostics,
@@ -237,8 +237,6 @@ type Slot = {
   /** The plugin key `latest` was read from: the copy that wrote it, which the key being read
    *  now need not be (the plugin list changed and the next copy's log is not read yet). */
   latestKey: string | null
-  /** What it has moved each day, as the last beacon of that run that said it. */
-  traffic: DayTotals | null
   tracker: BeaconTracker
   beaconFresh: boolean
   beaconAge: number | null
@@ -554,7 +552,7 @@ export class FleetPoller {
     const slot = this.slots.get(id)
     if (slot?.kind === 'local') return this.deps.traffic?.of(id) ?? null
     if (!slot?.beaconFresh) return null
-    return this.deps.ssh?.has(id) ? (this.deps.traffic?.of(id) ?? null) : slot.traffic
+    return (this.deps.ssh?.has(id) ? this.deps.traffic?.of(id) : slot.latest?.traffic) ?? null
   }
 
   /** One machine's merged state, or null for an id the poller does not know. */
@@ -1019,11 +1017,14 @@ export class FleetPoller {
     let lines: unknown[] | null = null
     let latencyMs: number
     let problem: SshProblem | null = null
+    let counted: Counted | undefined
     if (ssh) {
       try {
         const processes = this.readsProcesses(slot, started)
         if (processes) slot.processesAskedAt = started
-        lines = await ssh.read(processes, this.watches(slot.id, started))
+        const read = await ssh.read(processes, this.watches(slot.id, started))
+        lines = read
+        counted = read.at(-1)?.counted
       } catch (error) {
         problem = problemOf(error)
       }
@@ -1041,7 +1042,6 @@ export class FleetPoller {
     slot.due.beacon = nextDue(dueAt, this.beaconInterval(slot, now), now)
     if (problem) return this.sshFailed(slot, problem, now, started)
     slot.ssh = null
-    const counted = ssh?.counted?.()
     if (counted) this.deps.traffic?.see(slot.id, counted)
     if (!lines) {
       // The log cannot be read just now: the last beacon must be within three intervals again
@@ -1079,9 +1079,10 @@ export class FleetPoller {
     }
     const wasFresh = slot.beaconFresh
     slot.tracker = assessed.tracker
-    // Not every line says it. One of another run may be of a version that never does.
-    slot.traffic = records.filter((one) => one.traffic && one.run === latest?.run).at(-1)?.traffic ?? (slot.latest?.run === latest?.run ? slot.traffic : null)
-    slot.latest = latest
+    // Not every line says what it has moved, so the last that did of the same run counts. One of another run
+    // may be of a version that never does.
+    const { traffic } = [slot.latest, ...records].filter((one) => one?.traffic && one.run === latest?.run).at(-1) ?? {}
+    slot.latest = latest && traffic ? { ...latest, traffic } : latest
     slot.latestKey = latest ? key : null
     slot.beaconFresh = assessed.fresh
     slot.beaconAge = assessed.ageMs
@@ -1407,7 +1408,6 @@ export class FleetPoller {
       logPlannedAt: null,
       latest: null,
       latestKey: null,
-      traffic: null,
       tracker: emptyTracker(),
       beaconFresh: false,
       beaconAge: null,

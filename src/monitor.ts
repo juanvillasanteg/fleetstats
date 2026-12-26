@@ -128,7 +128,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   }
 
   let settings = readSettings(await orca.settings.get().catch(() => ({})))
-  const ssh = deps.ssh ? new SshHosts(deps.ssh, orca, { onChange: (id) => poller?.sshChanged(id), onTried: (id, problem) => poller?.sshTried(id, problem), log: (message) => logOnce(message, message) }) : null
+  const ssh = deps.ssh ? new SshHosts(deps.ssh, orca, { onChange: (id) => poller?.sshChanged(id), onTried: (id, problem) => poller?.sshTried(id, problem), onJoined: (from, to) => traffic.move(from, to), log: (message) => logOnce(message, message) }) : null
   // The status bar, alerts and health reasons are said in the panel's language: the setting, else
   // Orca's own language as a panel last reported it, else the operating system's.
   const language = new WorkerLanguage(deps.osLocales ?? (() => []))
@@ -430,12 +430,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     orca.panels.handle('fleet.joinSsh', async (input) => {
       const id = idAsked(input)
       const like = activePoller.stateOf(id)?.ssh?.like
-      if (like === undefined) return { ok: false }
-      // Before it is read as that one, which would begin another count.
-      const moved = traffic.move(id, like)
-      if (await ssh?.join(id, like)) return { ok: true, id: like }
-      if (moved) traffic.move(like, id)
-      return { ok: false }
+      return like !== undefined && (await ssh?.join(id, like)) ? { ok: true, id: like } : { ok: false }
     }),
     orca.panels.handle('fleet.removeSsh', async (input) => {
       return { ok: (await ssh?.remove(idAsked(input))) ?? false }

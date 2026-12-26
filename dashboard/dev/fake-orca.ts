@@ -5,7 +5,7 @@ import type { FleetSnapshot, FleetUpdate, HistoryColumns, MachineView, PackedCor
 import { isSure } from '../../src/same-host.ts'
 import { loadsAt, SixHours } from './six-hours.ts'
 import { fakeSettings } from './settings.ts'
-import { ALIASES, healthOf, host, KINDS, processesFor, SCENES, THRESHOLDS, unread, type Scene } from './samples.ts'
+import { ALIASES, healthOf, host, KINDS, processesFor, SCENES, THRESHOLDS, trafficFor, unread, type Scene } from './samples.ts'
 
 /** What comes of trying to connect to a host: it is the one that Orca has, it is another, that
  *  cannot be told, nothing yet, or why it cannot be read. */
@@ -250,6 +250,11 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
           return Promise.resolve({ machineId: id, minutes })
         }
         if (name === 'fleet.about' && !old) return Promise.resolve({ orca: '1.4.321' })
+        if (name === 'fleet.traffic' && !old) {
+          const { id } = input as { id: string }
+          const machine = machines.find((one) => one.id === id)
+          return Promise.resolve({ machineId: id, traffic: machine?.online ? trafficFor(machine, Date.now()) : null })
+        }
         if (name === 'fleet.ssh') return Promise.resolve({ chosen: [...chosen].map(([id, alias]) => ({ id, alias })), aliases })
         const { id = null, alias = null } = (input ?? {}) as { id?: string | null; alias?: string }
         if (name === 'fleet.testSsh') return test(id, alias)

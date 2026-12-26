@@ -10,6 +10,7 @@
   import { say } from '../text/index.ts'
   import Block from './blocks/Block.svelte'
   import Cores from './blocks/Cores.svelte'
+  import DaysCard from './blocks/DaysCard.svelte'
   import GraphCard from './blocks/GraphCard.svelte'
   import LoadCard from './blocks/LoadCard.svelte'
   import PairCard from './blocks/PairCard.svelte'
@@ -68,6 +69,8 @@
         <LoadCard {block} {whose} {look} {period} {now} />
       {:else if block.kind === 'cores'}
         <Cores {block} {panel} {look} {period} {now} />
+      {:else if block.kind === 'days'}
+        <DaysCard days={block.days} {whose} {look} />
       {:else if block.kind === 'processes'}
         <section class="card"><ProcessTable {panel} /></section>
       {:else if 'title' in block && block.title}

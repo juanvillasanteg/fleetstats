@@ -28,6 +28,7 @@
   const front = $derived(open.split(' ').at(-1)!)
 
   $effect(() => (panel.naming === null ? undefined : panel.nameProcesses(panel.naming)))
+  $effect(() => (panel.counting === null ? undefined : panel.countDays(panel.counting)))
   $effect(() => {
     void panel.history
     return panel.mapping === null ? undefined : panel.recallCores(panel.mapping)

@@ -54,6 +54,15 @@ export const speedFull = (bytes: number): string => say('unit.perSecond', { valu
 /** What was moved in all: "82 MB", "1.4 TB", "920 KB". */
 export const traffic = (bytes: number): string => (bytes >= 1e6 ? diskSize(bytes) : say('unit.bytes', { value: speed(bytes).slice(0, -1), scale: 'K' }))
 
+const AMOUNTS = [[1e12, 'T'], ...SPEEDS] as const
+/** The same with a decimal where it tells something, for amounts to be compared: "3.2 GB", "82 MB". */
+export function amount(bytes: number): string {
+  // One that would be written as a thousand of a unit is one of the next.
+  const found = AMOUNTS.find(([size]) => bytes >= size * 0.9995)
+  if (!found) return bytes > 0 ? say('unit.kb.tiny') : say('unit.bytes', { value: '0', scale: 'K' })
+  return say('unit.bytes', { value: brief(bytes / found[0]), scale: found[1] })
+}
+
 /** A figure and its unit apart, to write them in two sizes: "46 MB/s" is "46" and "MB/s". */
 export function split(text: string): { value: string; unit: string } {
   const [, value, unit] = /^([+−↓↑<\d.,]+)\s*(.*)$/.exec(text) ?? [null, text, '']
@@ -74,6 +83,10 @@ const clocks = [undefined, '2-digit'].map(
 )
 /** The time of day, always in 24 hours: it is short and cannot be misread. */
 export const clock = (at: number, seconds = false): string => clocks[seconds ? 1 : 0]!.format(at)
+
+const dates = [undefined, 'short'].map((weekday) => new Intl.DateTimeFormat(LOCALE, { day: 'numeric', month: 'short', weekday: weekday as 'short' | undefined, timeZone: 'UTC' }))
+/** A day of a calendar by its number since 1970: "Dec 23", or "Tue, Dec 23" with the one of the week. */
+export const date = (day: number, week = false): string => dates[week ? 1 : 0]!.format(day * DAY)
 
 /** A length of time in little room: "40 s", "12 min", "2h 14m", "4d 7h". */
 export function lasting(ms: number): string {

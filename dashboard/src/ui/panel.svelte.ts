@@ -3,7 +3,7 @@
 import { SvelteMap } from 'svelte/reactivity'
 import { repository, version } from '../../../orca-plugin.json'
 import { HISTORY_WINDOW_MS } from '../../../src/history.ts'
-import type { SshSetup } from '../../../src/model.ts'
+import type { DayTotals, SshSetup } from '../../../src/model.ts'
 import type { FleetReadyView, FleetView } from '../data/binding.ts'
 import { coreHistory } from '../data/cores.ts'
 import { openFeed, type Feed, type FrameOrca } from '../data/feed.ts'
@@ -127,6 +127,9 @@ export class Panel {
   #cores = coreHistory()
   /** The host whose cores are on screen over time, if any. */
   mapping: string | null = $derived(this.place?.part === 'cpu' && this.place.machine.cpu.perCore?.length ? this.place.machine.id : null)
+  /** What the host whose network is on screen has moved each day, and whose it is. */
+  #traffic: { id: string; days: DayTotals | null } | null = $state.raw(null)
+  counting: string | null = $derived(this.place?.part === 'network' ? this.place.machine.id : null)
   /** Which history the worker has: another one, or one filled in further back, is asked for anew. */
   history = $derived(`${this.#ready?.run} ${this.#ready?.historyRev}`)
 
@@ -135,7 +138,12 @@ export class Panel {
     void this.#recalled
     const answer = this.#answer?.machineId === machine.id ? this.#answer : null
     const past = this.#long ? this.#coreMinutes.of(machine.id, this.now - this.#period, this.now) : undefined
-    return hostOf(machine, this.fleet, this.#cores.of(machine.id, past), processesOf(machine, answer, this.prefs.scale, this.#list.age), by, this.#waits.get(machine.id)?.age)
+    return hostOf(machine, this.fleet, this.#cores.of(machine.id, past), processesOf(machine, answer, this.prefs.scale, this.#list.age), by, this.#waits.get(machine.id)?.age, this.#traffic?.id === machine.id ? this.#traffic.days : null)
+  }
+
+  /** Keeps coming what a host has moved each day; returns what stops it. */
+  countDays(id: string): () => void {
+    return this.#feed.watchTraffic(id, (days) => (this.#traffic = { id, days }))
   }
 
   /** Keeps a host's processes coming; returns what stops it. */

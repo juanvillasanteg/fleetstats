@@ -251,6 +251,9 @@ export type LocalSample = {
   netCount?: NetCount
 }
 
+/** What src/daily-traffic.ts takes of a reading. */
+export type Counted = Pick<LocalSample, 'netCount' | 'uptimeSec'>
+
 /** A beacon read back from a remote worker's log. Times are on the remote's clock. */
 export type BeaconRecord = {
   /** Random id of the worker run that wrote it; a new id means the worker restarted. */

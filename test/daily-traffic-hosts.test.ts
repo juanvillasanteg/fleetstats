@@ -2,8 +2,8 @@
 // what a panel is told; how often it is written, and where the adapter's name does not go. Everything is invented.
 import { assert, describe, hostError, mockHost, mountWorker, test } from 'orca/testing'
 import { BEACON_MAX_CHARS, BEACON_PREFIX, decodeBeacon, encodeBeacon } from '../src/beacon.ts'
-import { DAY_MAX_BYTES, dayOf } from '../src/daily-traffic.ts'
-import { DAYS_TOLD } from '../src/history.ts'
+import { DAY_MAX_BYTES } from '../src/daily-traffic.ts'
+import { DAYS_TOLD, dayOf } from '../src/days.ts'
 import { LinuxSystemReader } from '../src/linux-system.ts'
 import { MacSystemReader } from '../src/mac-system.ts'
 import type { DayTotals, FleetSnapshot, LocalSample, NetCount } from '../src/model.ts'
@@ -49,14 +49,14 @@ describe('the counters', () => {
     inStoppedTime(async ({ through }) => {
       const clock = { up: 5_000 }
       const linux = reading(linuxHost(clock).answers).reader
-      const lines = [...(await through(linux.read()))]
-      assert.deepEqual(linux.counted!(), { netCount: { of: 'eth0', rx: 5_000_000, tx: 500_000, at: 5_000_000 }, uptimeSec: 5_000 })
+      const lines = await through(linux.read())
+      assert.deepEqual(lines.at(-1)!.counted, { netCount: { of: 'eth0', rx: 5_000_000, tx: 500_000, at: 5_000_000 }, uptimeSec: 5_000 })
       clock.up += 5
       lines.push(...(await through(linux.read())))
-      assert.deepEqual(linux.counted!(), { netCount: { of: 'eth0', rx: 5_005_000, tx: 500_500, at: 5_005_000 }, uptimeSec: 5_005 })
+      assert.deepEqual(lines.at(-1)!.counted, { netCount: { of: 'eth0', rx: 5_005_000, tx: 500_500, at: 5_005_000 }, uptimeSec: 5_005 })
       const mac = reading(macHost().answers, MAC).reader
       lines.push(...(await through(mac.read())))
-      assert.equal(mac.counted!()!.netCount!.of, 'en0')
+      assert.equal(lines.at(-1)!.counted!.netCount!.of, 'en0')
       for (const { line } of lines) assert.equal(/netCount|"td"/.test(line), false, line.slice(0, 200))
       linux.close()
       mac.close()
@@ -104,9 +104,25 @@ describe('the beacon', () => {
   })
 })
 
+/** The log of a host that writes a beacon every 5 s, and says it every so many. `run` and `says` are what
+ *  was so at a time, because the last lines of a run are still there when the next one writes. */
+function paired({ run = () => 'feed34', says = () => totals(), length = 12 }: { run?: (t: number) => string; says?: (t: number) => DayTotals | undefined; length?: number } = {}) {
+  let stopped = Number.POSITIVE_INFINITY
+  const respond = (args: string[], time: FakeTime): string | null => {
+    if (args[0] !== 'plugin' || !args.includes('--environment')) return null
+    if (args[1] === 'list') return envelope({ plugins: [{ pluginKey: 'example.fleetstats', status: 'running' }] })
+    const lines = Array.from({ length }, (_, i) => length - 1 - i).map((back) => {
+      const t = Math.floor(Math.min(stopped, time.now()) / 5_000 - back) * 5_000
+      const seq = (t - NINE) / 5_000 + 1_000
+      return { ts: t, level: 'info', line: encodeBeacon(localSample({ t, hostname: 'build' }), { run: run(t), seq, intervalMs: 5_000, version: '1.0.0', traffic: seq % 12 === 6 ? says(t) : null }) }
+    })
+    return envelope({ pluginKey: 'example.fleetstats', lines, cursor: 'x' })
+  }
+  return { respond, stop: (at: number) => void (stopped = at) }
+}
+
 /** The worker of this computer, whose adapter moves 1 MB in and 100 kB out in each reading. */
-async function worker({ at = NINE, storage = {}, settings = {}, ssh, respond }: { at?: number; storage?: Record<string, unknown>; settings?: Record<string, unknown>; ssh?: SshDeps; respond?: (args: string[], time: FakeTime) => string | null } = {}) {
-  const time = new FakeTime(at)
+async function worker({ time = new FakeTime(NINE), storage = {}, settings = {}, ssh, respond }: { time?: FakeTime; storage?: Record<string, unknown>; settings?: Record<string, unknown>; ssh?: SshDeps; respond?: (args: string[], time: FakeTime) => string | null } = {}) {
   const count: NetCount = { of: 'Wi-Fi of the Bakery', rx: 80 * GB, tx: 9 * GB, at: 0 }
   const cli = new FakeCli(time, (args) => {
     const own = respond?.(args, time)
@@ -137,17 +153,24 @@ async function worker({ at = NINE, storage = {}, settings = {}, ssh, respond }: 
   }
   const host = mockHost({ storage: storage as never, settings: settings as never })
   const mounted = await mountWorker({ default: async (orca) => void (monitor = await startMonitor(orca, deps)), deactivate: async () => monitor?.stop() }, { host })
-  const settle = async (ms = 0, step = 5_000): Promise<void> => {
-    for (let left = ms; left >= 0; left -= step) {
-      time.advance(left > 0 ? step : 0)
+  const settle = async (ms = 0): Promise<void> => {
+    for (let left = ms; left >= 0; left -= 5_000) {
+      time.advance(left > 0 ? 5_000 : 0)
       for (let i = 0; i < 10; i += 1) await flush()
     }
   }
   await settle()
+  /** The same with a panel open, for so many readings. */
+  const watch = async (times: number): Promise<void> => {
+    for (let i = 0; i < times; i += 1) {
+      await settle(5_000)
+      await mounted.request('fleet.heartbeat' as never)
+    }
+  }
   const told = async (id = 'local'): Promise<DayTotals | null> => ((await mounted.request('fleet.traffic' as never, { id } as never)) as { machineId: string; traffic: DayTotals | null }).traffic
   const lines = (): { seq: number; t: number; traffic?: DayTotals }[] => mounted.logs.filter((line) => line.startsWith(BEACON_PREFIX)).map((line) => decodeBeacon(line)!)
   const kept = (): { traffic: unknown; trafficCopy: unknown } => ({ traffic: host.data().storage.traffic, trafficCopy: host.data().settings.trafficCopy })
-  return { time, count, mounted, host, monitor: () => monitor!, settle, told, lines, kept, zones: () => zones }
+  return { time, count, mounted, host, monitor: () => monitor!, settle, watch, told, lines, kept, zones: () => zones }
 }
 
 describe('this computer', () => {
@@ -175,7 +198,7 @@ describe('this computer', () => {
     await w.settle(2 * MINUTE)
     const { days } = (await w.told())!
     await w.mounted.deactivate()
-    const again = await worker({ at: w.time.now() + 3 * HOUR, storage: w.host.data().storage, settings: w.host.data().settings })
+    const again = await worker({ time: new FakeTime(w.time.now() + 3 * HOUR), storage: w.host.data().storage, settings: w.host.data().settings })
     assert.deepEqual((await again.told())!.days, days, 'before its first reading')
     again.count.rx = w.count.rx + 7 * GB
     again.count.tx = w.count.tx
@@ -185,7 +208,7 @@ describe('this computer', () => {
   })
 
   test('says it in a beacon as soon as it has something, once a minute, and at once when the day changes', async () => {
-    const w = await worker({ at: new Date(2027, 0, 12, 23, 50).getTime() })
+    const w = await worker({ time: new FakeTime(new Date(2027, 0, 12, 23, 50).getTime()) })
     await w.settle(20 * MINUTE)
     const all = w.lines()
     const saying = all.filter(({ traffic }) => traffic)
@@ -219,31 +242,16 @@ describe('this computer', () => {
 })
 
 describe('a paired host', () => {
-  /** The log of a host that writes a beacon every 5 s, and says it every so many. */
-  function paired({ run = () => 'feed34', says = () => totals() }: { run?: () => string; says?: () => DayTotals | undefined } = {}) {
-    let quiet = false
-    const respond = (args: string[], time: FakeTime): string | null => {
-      if (args[0] !== 'plugin' || !args.includes('--environment')) return null
-      if (args[1] === 'list') return envelope({ plugins: [{ pluginKey: 'example.fleetstats', status: 'running' }] })
-      const lines = quiet ? [] : [11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0].map((back) => {
-        const t = Math.floor(time.now() / 5_000 - back) * 5_000
-        const seq = (t - NINE) / 5_000 + 1_000
-        return { ts: t, level: 'info', line: encodeBeacon(localSample({ t, hostname: 'build' }), { run: run(), seq, intervalMs: 5_000, version: '1.0.0', traffic: seq % 12 === 6 ? says() : null }) }
-      })
-      return envelope({ pluginKey: 'example.fleetstats', lines, cursor: 'x' })
-    }
-    return { respond, hush: () => void (quiet = true) }
-  }
-
   test('tells its own, by its own calendar, which is not counted again here', async () => {
-    const own = totals({ today: TUESDAY + 1 })
-    const { respond } = paired({ says: () => own })
+    // What it says grows, and its log is too short for there always to be a line that says it.
+    const own = (t: number): DayTotals => totals({ today: TUESDAY + 1, days: [[TUESDAY, 40 * MB, 5 * MB], [TUESDAY + 1, t - NINE + HOUR, 0]] })
+    let last = 0
+    const { respond } = paired({ says: (t) => own((last = t)), length: 4 })
     const w = await worker({ respond })
     await w.mounted.request('fleet.snapshot' as never)
     for (let i = 0; i < 20; i += 1) {
-      await w.settle(5_000)
-      await w.mounted.request('fleet.heartbeat' as never)
-      if (i > 2) assert.deepEqual(await w.told('env-a'), own, 'also between two lines that say it')
+      await w.watch(1)
+      if (i > 2) assert.deepEqual(await w.told('env-a'), own(last), 'also between two lines that say it')
     }
     await w.settle(6 * MINUTE)
     assert.deepEqual(Object.keys(w.kept().traffic as object), ['local'])
@@ -251,31 +259,25 @@ describe('a paired host', () => {
   })
 
   test('with an earlier version tells nothing, also one that goes back to it', async () => {
-    let says: DayTotals | undefined = totals()
-    let run = 'feed34'
-    const { respond } = paired({ run: () => run, says: () => says })
+    const back = NINE + 11_000
+    const { respond } = paired({ run: (t) => (t < back ? 'feed34' : 'feed35'), says: (t) => (t < back ? totals() : undefined) })
     const w = await worker({ respond })
     await w.mounted.request('fleet.snapshot' as never)
     await w.settle(10_000)
-    assert.deepEqual(await w.told('env-a'), says)
-    says = undefined
-    run = 'feed35'
+    assert.deepEqual(await w.told('env-a'), totals())
     await w.settle(10_000)
     assert.equal(await w.told('env-a'), null)
     await w.mounted.deactivate()
   })
 
   test('that is not being read tells nothing: its last day is not today for ever', async () => {
-    const { respond, hush } = paired()
+    const { respond, stop } = paired()
     const w = await worker({ respond })
     await w.mounted.request('fleet.snapshot' as never)
     await w.settle(10_000)
     assert.ok(await w.told('env-a'))
-    hush()
-    for (let i = 0; i < 12; i += 1) {
-      await w.settle(5_000)
-      await w.mounted.request('fleet.heartbeat' as never)
-    }
+    stop(w.time.now())
+    await w.watch(12)
     assert.equal(await w.told('env-a'), null)
     assert.equal(await w.told('nobody'), null)
     await w.mounted.deactivate()
@@ -284,7 +286,7 @@ describe('a paired host', () => {
 
 describe('a host over SSH', () => {
   /** Hosts that move 2 MB in each reading, by the names they are connected to with. */
-  function hosts() {
+  function hosts(time: FakeTime) {
     const counts = new Map<string, number>()
     const read: string[] = []
     let seq = 0
@@ -296,28 +298,20 @@ describe('a host over SSH', () => {
           read.push(alias)
           counts.set(alias, (counts.get(alias) ?? 30 * GB) + 2 * MB)
           seq += 1
-          return [{ line: encodeBeacon(localSample({ t: clock(), hostname: 'build' }), { run: 'abcd12', seq, intervalMs: 5_000 })! }]
+          return [{ line: encodeBeacon(localSample({ t: time.now(), hostname: 'build' }), { run: 'abcd12', seq, intervalMs: 5_000 })!, counted: { netCount: { of: 'eth0', rx: counts.get(alias)!, tx: 5 * GB, at: seq }, uptimeSec: Math.round((time.now() - NINE) / 1_000) + 500_000 } }]
         },
-        counted: () => ({ netCount: { of: 'eth0', rx: counts.get(alias)!, tx: 5 * GB, at: seq }, uptimeSec: Math.round((clock() - NINE) / 1_000) + 500_000 }),
         close: () => undefined
       })
     }
-    let clock = (): number => NINE
-    return { deps, read, setClock: (now: () => number) => void (clock = now) }
+    return { deps, read }
   }
   const chosen = (ids: Record<string, object>) => ({ sshHosts: { rev: 1, hosts: ids } })
   async function sshWorker(ids: Record<string, object>, respond?: (args: string[], time: FakeTime) => string | null, storage: Record<string, unknown> = {}) {
-    const ssh = hosts()
-    const w = await worker({ ssh: ssh.deps, storage: { ...storage, ...chosen(ids) }, respond })
-    ssh.setClock(w.time.now)
+    const time = new FakeTime(NINE)
+    const ssh = hosts(time)
+    const w = await worker({ time, ssh: ssh.deps, storage: { ...storage, ...chosen(ids) }, respond })
     await w.mounted.request('fleet.snapshot' as never)
-    const watch = async (times: number): Promise<void> => {
-      for (let i = 0; i < times; i += 1) {
-        await w.settle(5_000)
-        await w.mounted.request('fleet.heartbeat' as never)
-      }
-    }
-    return { ...w, ssh, watch }
+    return { ...w, ssh }
   }
 
   test('is counted here while it is read, since it first was, and by this computer\'s calendar', async () => {
@@ -331,11 +325,7 @@ describe('a host over SSH', () => {
   })
 
   test('that is paired too is counted once: what it says of itself is not added', async () => {
-    const w = await sshWorker({ 'env-a': { alias: 'build' } }, (args, time) => {
-      if (args[0] !== 'plugin' || !args.includes('--environment')) return null
-      if (args[1] === 'list') return envelope({ plugins: [{ pluginKey: 'example.fleetstats', status: 'running' }] })
-      return envelope({ pluginKey: 'example.fleetstats', lines: [{ ts: time.now(), level: 'info', line: encodeBeacon(localSample({ t: time.now() }), { ...meta, traffic: totals() }) }], cursor: 'x' })
-    })
+    const w = await sshWorker({ 'env-a': { alias: 'build' } }, paired().respond)
     await w.watch(8)
     const { days } = (await w.told('env-a'))!
     assert.equal(days.length, 1)
@@ -359,6 +349,23 @@ describe('a host over SSH', () => {
     assert.equal(await w.told('ssh-1'), null)
     await w.mounted.deactivate()
     assert.deepEqual(Object.keys(w.kept().traffic as object).sort(), ['env-a', 'local'])
+  })
+
+  test('loses nothing if the days are written while it is being joined', async () => {
+    const w = await sshWorker({ 'ssh-1': { alias: 'build', only: true } }, () => null, { traffic: { 'ssh-1': { days: [[TUESDAY - 2, 7 * GB, GB]], from: null } } })
+    await w.watch(6)
+    w.monitor().poller.stateOf('ssh-1')!.ssh!.like = 'env-a'
+    let written = (): void => undefined
+    const slow = new Promise<void>((done) => (written = done))
+    w.host.respond('settings.set', () => slow)
+    const joined = w.mounted.request('fleet.joinSsh' as never, { id: 'ssh-1' } as never)
+    await w.settle(6 * MINUTE)
+    assert.ok(w.time.now() > NINE + 6 * MINUTE)
+    written()
+    assert.deepEqual(await joined, { ok: true, id: 'env-a' })
+    await w.watch(3)
+    assert.equal((await w.told('env-a'))?.since, TUESDAY - 2)
+    await w.mounted.deactivate()
   })
 
   test('that cannot be joined with the paired one keeps its count', async () => {
