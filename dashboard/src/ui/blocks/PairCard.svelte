@@ -2,13 +2,13 @@
 <script lang="ts">
   import type { Look } from '../../charts/plan.ts'
   import type { Read } from '../../model/graph.ts'
-  import { leadOf, sumsOf, type Chart, type Half, type Pair } from '../../model/view.ts'
+  import { leadOf, sumsOf, type Chart, type Half, type Pair, type Whose } from '../../model/view.ts'
   import ChartArea from './ChartArea.svelte'
   import Swatch from './Swatch.svelte'
   import Title from './Title.svelte'
 
-  type Props = { pair: Pair; height: number; host: string; look: Look; period: number; now: number }
-  let { pair, height, host, look, period, now }: Props = $props()
+  type Props = { pair: Pair; height: number; whose: Whose; look: Look; period: number; now: number }
+  let { pair, height, whose, look, period, now }: Props = $props()
 
   let reads = $state.raw<Read[] | null>(null)
   const { heads, rows } = $derived(sumsOf(pair, reads))
@@ -17,13 +17,13 @@
 
 <section class="card" data-graph={pair.id}>
   <Title title={pair.title} note={pair.note} figure={pair.whole && leadOf(pair, reads).figure} />
-  <ChartArea drawn={pair} axes {height} {host} {look} {period} {now} onread={(next) => (reads = next)} />
+  <ChartArea drawn={pair} axes {height} {whose} {look} {period} {now} onread={(next) => (reads = next)} />
   <table>
     <thead><tr><td></td>{#each heads as { id, text } (id)}<th scope="col" class={id}>{text}</th>{/each}</tr></thead>
     <tbody>
       {#each rows as { chart, cells } (chart.id)}
         <tr class={[!half(chart) && 'whole']}>
-          <th scope="row">{#if half(chart)}<Swatch {pair} half={chart} />{/if}<span class={[half(chart) && chart.mark && 'marked']}>{chart.title.text}</span></th>
+          <th scope="row">{#if half(chart)}<Swatch {pair} half={chart} {look} />{/if}<span class={[half(chart) && chart.mark && 'marked']}>{chart.title.text}</span></th>
           {#each cells as cell, i (heads[i]!.id)}<td class={heads[i]!.id}>{cell}</td>{/each}
         </tr>
       {/each}

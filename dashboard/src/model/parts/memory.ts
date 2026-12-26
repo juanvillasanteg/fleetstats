@@ -83,16 +83,17 @@ function macShares(mac: MacMemory): Share[] {
   return [part(say('share.app'), app), part(say('share.wired'), wired), part(say('share.compressed'), compressed), part(say('share.cached'), cached, 'rest'), part(say('share.free'), Math.max(0, total - app - wired - compressed - cached), 'free')]
 }
 
-/** "28.5 of 44.4 GB", or the first alone where the other is not known. */
-const usedOf = (used: number, total: number | null | undefined): string => (total ? say('note.ofTotal', { used: gib(used), total: memorySize(total) }) : memorySize(used))
+/** "12 MB of 2.0 GB", or the first alone where the other is not known. */
+const usedOf = (used: number, total: number | null | undefined): string => (total ? say('note.ofTotal', { used: memorySize(used), total: memorySize(total) }) : memorySize(used))
 
-/** The rest of what its system tells of it. */
-function rowsOf({ system }: MachineView, { mac }: Memory): Block[] {
+/** The rest of what its system tells of it. `free`: how much is, where it is not among its shares. */
+function rowsOf({ system }: MachineView, { mac }: Memory, free: number | null): Block[] {
   const win: WinMemory | null | undefined = system?.winMemory
   const swap = system?.swap ?? (mac && mac.swapUsed !== null && mac.swapTotal !== null ? { used: mac.swapUsed, total: mac.swapTotal } : null)
   const size = (value: number | null | undefined): string | null => (typeof value === 'number' ? memorySize(value) : null)
   return table(
     [
+      [say('share.free'), size(free)],
       [say('reading.committed'), win?.committed ? usedOf(win.committed, win.commitLimit) : null],
       [say('reading.cached'), size(win?.cached)],
       [say('reading.pagedPool'), size(win?.pagedPool)],
@@ -147,14 +148,15 @@ export const memory: PartView = {
     if (!memory) return null
     // On Linux, what is counted of each one depends on the version there.
     const counted = machine.host.platform === 'linux' && processes.rows.length > 0 && say(processes.own ? 'why.own' : 'why.rss')
+    // Without its processes there is nobody to share it out among.
+    const nobody = processes.none !== null && !processes.coming
     return {
       blocks: [
         ...graph(usage(host, memory), HEIGHT),
         ...pressureGraph(host, memory),
-        // Without its processes there is nobody to share it out among.
-        ...(memory.kind === 'pressure' || (processes.none && !processes.coming) ? [] : [sharesBlock(host, memory, 6, noteOf([say('block.byProcess'), counted || '']))]),
+        ...(memory.kind === 'pressure' || nobody ? [] : [sharesBlock(host, memory, 6, noteOf([say('block.byProcess'), counted || '']))]),
         ...(memory.mac ? [{ kind: 'shares', title: noteOf(say('block.breakdown')), shares: macShares(memory.mac), total: memory.total, limit: null, full: memory.percent } as const] : []),
-        ...rowsOf(machine, memory)
+        ...rowsOf(machine, memory, nobody && memory.kind !== 'pressure' && !memory.mac ? memory.available : null)
       ]
     }
   }

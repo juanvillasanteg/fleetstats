@@ -17,6 +17,8 @@
   --b0: color-mix(in srgb, var(--tone) var(--lit), var(--hi));
   --line: color-mix(in srgb, var(--tone) max(var(--strong), 78%), var(--card));
 }
+/* In a dark theme a line of the grey ones would be as light as the green of when it was charging. */
+:root:not(.light) .tone-battery { --line: var(--b1); }
 /* The second of two that add up, and what is only estimated: the same inks but weaker, for whoever does
    not see their colours. */
 .weak, .weak :is(.h0, .h1, .h2, .h3, .h4, .flat, .charging) {

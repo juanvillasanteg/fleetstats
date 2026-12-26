@@ -38,9 +38,10 @@ function coresOf({ machine, fleet, cores }: Host): PanelBlock[] {
   const loads = machine.cpu.perCore
   if (!loads?.length) return []
   // The first column can be short of a reading and the map still be whole.
-  const whole = !cores || !cores.asked || cores.since <= fleet.now - fleet.period * 0.95
-  const since = whole ? null : { at: clock(cores.since) }
-  const map = { view: 'map', note: since ? say('cores.now.since', since) : say('cores.now', { time: span(fleet.period / 60_000) }) } as const
+  const since = cores?.asked && cores.since > fleet.now - fleet.period * 0.95 ? { at: clock(cores.since) } : null
+  const whole = say('cores.now', { time: span(fleet.period / 60_000) })
+  // Until the worker answers, nobody knows of how long that is.
+  const map = { view: 'map', note: !cores?.asked ? say('cores.now.soFar') : since ? say('cores.now.since', since) : whole } as const
   const graphs = { view: 'graphs', note: since ? say('cores.since', since) : '' } as const
   return [{ kind: 'cores', loads, groups: groupsOf(machine), cores, views: loads.length > MOST_GRAPHS ? [map] : [graphs, map] }]
 }

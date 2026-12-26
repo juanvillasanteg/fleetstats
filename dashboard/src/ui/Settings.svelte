@@ -2,6 +2,7 @@
      sample is the real drawing, with what is chosen in the other row. -->
 <script lang="ts">
   import { COLORS, RATES, STYLES } from '../data/prefs.ts'
+  import { DEMOS } from '../model/graph.ts'
   import { rowsOf } from '../model/ssh.ts'
   import { figure, say } from '../text/index.ts'
   import { pace } from '../text/figures.ts'
@@ -28,15 +29,15 @@
     <h2>{say('settings.style')}</h2>
     <div class="samples" role="group" aria-label={say('settings.style')}>
       {#each STYLES as value (value)}
-        <button type="button" aria-pressed={value === style} onclick={() => panel.choose({ style: value })}><Sample style={value} {colors} /><span>{say(`settings.style.${value}`)}</span></button>
+        <button type="button" aria-pressed={value === style} onclick={() => panel.choose({ style: value })}><Sample of={DEMOS.style} style={value} {colors} /><span>{say(`settings.style.${value}`)}</span></button>
       {/each}
     </div>
   </section>
   <section class="card">
     <h2>{say('settings.colors')}</h2>
-    <div class="samples" role="group" aria-label={say('settings.colors')}>
+    <div class="samples colors" role="group" aria-label={say('settings.colors')}>
       {#each COLORS as value (value)}
-        <button type="button" aria-pressed={value === colors} onclick={() => panel.choose({ colors: value })}><Sample {style} colors={value} /><span>{say(`settings.colors.${value}`)}</span></button>
+        <button type="button" aria-pressed={value === colors} onclick={() => panel.choose({ colors: value })}><Sample of={DEMOS.colors} {style} colors={value} /><span>{say(`settings.colors.${value}`)}</span></button>
       {/each}
     </div>
     <p class="about">{say(`settings.colors.${colors}.about`)}</p>
@@ -82,5 +83,7 @@
   .hosts b { flex: 0 1 auto; font-weight: 500; }
   .hosts small { flex: 1; min-width: 40%; text-align: right; }
   .act { width: 100%; margin-top: 6px; }
+  /* Three graphs need about 100 px. */
+  @media (max-width: 350px) { .colors { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   @media (max-width: 350px) { .samples { gap: 6px; } .samples button { padding: 8px 6px 5px; } }
 </style>

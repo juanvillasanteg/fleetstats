@@ -1,13 +1,13 @@
 <!-- Graphs side by side, each with its name, its figure and what is read off it. -->
 <script lang="ts">
   import type { Look } from '../../charts/plan.ts'
-  import { readOff, type Chart, type Out } from '../../model/view.ts'
+  import { readOff, type Chart, type Out, type Whose } from '../../model/view.ts'
   import Figures from '../Figures.svelte'
   import Hint from '../Hint.svelte'
   import ChartArea from './ChartArea.svelte'
 
-  type Props = { charts: readonly Chart[]; host: string; look: Look; period: number; now: number }
-  let { charts, host, look, period, now }: Props = $props()
+  type Props = { charts: readonly Chart[]; whose: Whose; look: Look; period: number; now: number }
+  let { charts, whose, look, period, now }: Props = $props()
 
   /** What is being read off each. */
   const outs = $state<(Out | null)[]>([])
@@ -19,7 +19,7 @@
     <div class="one" data-graph={chart.id}>
       <h3 class="cut"><Hint note={chart.title} /></h3>
       <Figures {figure} {note} reading={!!outs[i]} />
-      <ChartArea drawn={chart} axes={false} height={54} {host} {look} {period} {now} onread={(reads) => (outs[i] = reads && readOff(chart, reads[0]!))} />
+      <ChartArea drawn={chart} axes={false} height={54} {whose} {look} {period} {now} onread={(reads) => (outs[i] = reads && readOff(chart, reads[0]!))} />
     </div>
   {/each}
 </div>

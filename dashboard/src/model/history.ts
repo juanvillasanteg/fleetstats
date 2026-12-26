@@ -45,60 +45,81 @@ export function totalOf({ t, v }: Series, period: number, now: number): number {
 
 const PACE_MS = 5 * MINUTE
 
-/** How fast a battery's charge moves, in % an hour (negative while it empties), since it last
- *  turned round; null before there are five minutes of that. */
+/** How fast a battery's charge moves, in % an hour (negative while it empties), from when it got to one
+ *  point to when it got to another: since it last turned round, was not read for a while or began to move,
+ *  for it may have been full and plugged in until then. Null while that is not clear: before there are
+ *  five minutes of it and a whole point, or once it has stayed where it is for twice what a point takes. */
 export function paceOf({ t, v }: Series): number | null {
   let last = -1
-  let first = -1
   let way = 0
+  /** The first reading, so far, at the level it goes back to. */
+  let first = -1
+  /** The readings with which it got to its first point and to the one it is at. */
+  let began = -1
+  let got = -1
   for (let i = t.length - 1; i >= 0; i -= 1) {
     if (!known(v[i])) continue
-    if (last < 0) {
-      last = first = i
-      continue
+    if (last < 0) last = i
+    else {
+      // A computer that slept has lost or gained some meanwhile, at another pace.
+      if (t[first]! - t[i]! > GAP_MS) break
+      const step = Math.sign(v[first]! - v[i]!)
+      if (step && way && step !== way) break
+      if (step) {
+        way = step
+        began = first
+        if (got < 0) got = first
+      }
     }
-    const step = Math.sign(v[first]! - v[i]!)
-    if (step && way && step !== way) break
-    way ||= step
     first = i
   }
-  if (last < 0 || t[last]! - t[first]! < PACE_MS) return null
-  return ((v[last]! - v[first]!) * 60 * MINUTE) / (t[last]! - t[first]!)
+  if (began === got || t[last]! - t[began]! < PACE_MS) return null
+  const point = (t[got]! - t[began]!) / Math.abs(v[got]! - v[began]!)
+  return t[last]! - t[got]! > Math.max(PACE_MS, 2 * point) ? null : (way * 60 * MINUTE) / point
 }
 
 /** Where a series is heading: the moment it gets to `limit`. */
 export type Forecast = { at: number; limit: number }
 
-/** A battery goes up by a point at least this often while it charges: 12% an hour. */
+/** Before its first point a battery is told to have been charging for this long at most: nobody knows
+ *  when it was plugged in. */
 const POINT_MS = 5 * MINUTE
+/** Points further apart than this are not of the same charge: 4% an hour. */
+const CHARGE_MS = 15 * MINUTE
 
 /** When a battery was charging, which nobody keeps: while its level went up. It is read in whole points,
- *  so that it stays the same for some minutes on its way: what is told of one is the time it took to get
- *  to the next, unless that is too long. One that stays where it is was not charging, plugged in or not.
- *  `still`: the system says that it is charging now, and the last point is not over yet. */
+ *  so that it stays the same for some minutes on its way to the next. One that stays where it is was not
+ *  charging, plugged in or not, and neither was one that went up by a single point: a level that is read
+ *  goes up and down again while it empties.
+ *  `still`: the system says that it is charging now, and so it is since then if it has not gone down. */
 export function climbsOf({ t, v }: Series, still: boolean): Span[] {
-  const climbs: Span[] = []
+  /** Between two falls, or since there are readings: when it went up, and by how much in all. */
+  const runs: { climbs: Span[]; points: number }[] = []
   let last = -1
   /** Since when it has been at the level it is at. */
   let since = 0
   for (let i = 0; i < t.length; i += 1) {
     if (!known(v[i])) continue
     // Of the first reading there is, it is not known what it was before.
-    if (last < 0 || t[i]! - t[last]! > GAP_MS) since = t[i]! - 1
-    else if (v[i] !== v[last]) {
-      const from = Math.max(since, t[i]! - POINT_MS)
-      const climb = climbs.at(-1)
-      if (v[i]! > v[last]!) {
-        if (climb && climb.to >= from) climb.to = t[i]!
-        else climbs.push({ from, to: t[i]! })
+    if (last < 0 || t[i]! - t[last]! > GAP_MS) {
+      since = t[i]! - 1
+      runs.push({ climbs: [], points: 0 })
+    } else if (v[i] !== v[last]) {
+      const run = runs.at(-1)!
+      const climb = run.climbs.at(-1)
+      if (v[i]! < v[last]!) runs.push({ climbs: [], points: 0 })
+      else {
+        run.points += v[i]! - v[last]!
+        if (climb && t[i]! - climb.to <= CHARGE_MS) climb.to = t[i]!
+        else run.climbs.push({ from: Math.max(since, t[i]! - POINT_MS), to: t[i]! })
       }
       since = t[i]!
     }
     last = i
   }
-  const newest = climbs.at(-1)
-  if (still && newest && t[last]! - newest.to <= POINT_MS) newest.to = Number.POSITIVE_INFINITY
-  return climbs
+  const newest = still ? runs.at(-1)?.climbs.at(-1) : undefined
+  if (newest) newest.to = Number.POSITIVE_INFINITY
+  return runs.flatMap(({ climbs, points }) => (points > 1 || climbs.at(-1) === newest ? climbs : []))
 }
 
 const LATELY_MS = 5 * MINUTE

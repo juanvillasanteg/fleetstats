@@ -2,9 +2,9 @@
 // a link opens the same for anyone, and nothing is kept in the browser.
 //
 //   scene   real (this computer), or the invented hosts of samples.ts: one, three, macs, linux,
-//           sparse, ten, odd, ssh, restarted, full, none; three when absent
+//           sparse, laptops, ten, odd, ssh, restarted, full, none; three when absent
 //   theme   dark (when absent) or light
-//   width   300, 406 (when absent) or 540
+//   width   264, 300, 406 (when absent) or 540
 //   height  300 or 700; all there is when absent
 //   page    the id of the host whose page is open
 //   part    the component whose panel is open over that page; over the overview when its host is
@@ -24,7 +24,7 @@ import { TRIES, type FakeOptions, type Try } from './fake-orca.ts'
 import { SCENES, type Scene } from './samples.ts'
 import type { Theme } from './themes.ts'
 
-export const WIDTHS = [300, 406, 540] as const
+export const WIDTHS = [264, 300, 406, 540] as const
 const WIDTH: number = 406
 /** What Orca leaves for the panel in its smallest window, of 400 px, and in one of 800: on Windows
  *  and Linux 100 px are for the header, the tabs and the status bar. */

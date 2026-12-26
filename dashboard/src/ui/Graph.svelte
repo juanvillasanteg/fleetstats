@@ -5,11 +5,11 @@
   import type { Divided } from '../model/graph.ts'
   import { isCalm } from './drag.ts'
 
-  type Props = { spec: Spec; look: Look; divided: Divided; size: Size; lit?: number | null; /** What this is a part of, when that is drawn behind it. */ whole?: Divided['slots'] | null }
-  let { spec, look, divided, size, lit = null, whole = null }: Props = $props()
+  type Props = { spec: Spec; look: Look; divided: Divided; size: Size; lit?: number | null; /** What it is a part of is drawn behind it. */ part?: boolean }
+  let { spec, look, divided, size, lit = null, part = false }: Props = $props()
 
   const id = $props.id()
-  const shapes = $derived(shapesOf(spec, look, divided.slots, divided.frame, size, lit, whole))
+  const shapes = $derived(shapesOf(spec, look, divided.slots, divided.frame, size, lit, part))
   const gradients = $derived(
     look.style === 'bars' ? [] : [{ name: `${id}-line`, stops: stopsOf(spec, look, size) }, { name: `${id}-area`, stops: stopsOf(spec, look, size, true) }]
   )

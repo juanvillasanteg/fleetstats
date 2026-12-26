@@ -97,6 +97,8 @@
   @media (max-width: 350px) {
     .host { padding-left: 11px; padding-right: 11px; }
     .host:has(.battery) .tag { display: none; }
+    header { gap: 8px; }
+    header > :global(.system-icon) { margin-right: -2px; }
     .parts { gap: 8px 10px; }
     .host :global(.tap)::before { inset: -3px -5px; }
   }

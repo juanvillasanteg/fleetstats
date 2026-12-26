@@ -86,7 +86,7 @@
         {:else}
           <button type="button" role={item.on === undefined ? 'menuitem' : 'menuitemcheckbox'} aria-checked={item.on} onclick={() => pick(item)}>
             <span class="mark">{#if item.icon}<Icon name={item.icon} />{:else if item.on}<Icon name="check" />{/if}</span>
-            <span class="text"><span class="name">{#if item.system}<SystemIcon system={item.system} size={13} />{/if}<span class="cut">{item.text}</span></span>{#if item.detail}<small class="cut">{item.detail}</small>{/if}</span>
+            <span class="text"><span class="name">{#if item.system}<SystemIcon system={item.system} size={15} />{/if}<span class="cut">{item.text}</span></span>{#if item.detail}<small class="cut">{item.detail}</small>{/if}</span>
             {#if item.note}<small class={[item.red && 'red']}>{item.note}</small>{/if}
           </button>
         {/if}

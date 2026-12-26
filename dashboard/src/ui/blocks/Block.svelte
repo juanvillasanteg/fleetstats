@@ -1,7 +1,7 @@
 <!-- One block of a card or a panel, whatever its kind (model/view.ts). -->
 <script lang="ts">
   import { heatOf, type Look } from '../../charts/plan.ts'
-  import { readOff, type Block, type Out } from '../../model/view.ts'
+  import { readOff, type Block, type Out, type Whose } from '../../model/view.ts'
   import Beside from './Beside.svelte'
   import ChartArea from './ChartArea.svelte'
   import Chips from './Chips.svelte'
@@ -12,17 +12,17 @@
   import Shares from './Shares.svelte'
   import Tube from './Tube.svelte'
 
-  type Props = { block: Block; host: string; look: Look; period: number; now: number; /** What is being read off it, for whoever shows its figure. */ onout?: (out: Out | null) => void }
-  let { block, host, look, period, now, onout = () => {} }: Props = $props()
+  type Props = { block: Block; whose: Whose; look: Look; period: number; now: number; /** What is being read off it, for whoever shows its figure. */ onout?: (out: Out | null) => void }
+  let { block, whose, look, period, now, onout = () => {} }: Props = $props()
 </script>
 
 {#if block.kind === 'graph'}
   {const { chart } = $derived(block)}
-  <ChartArea drawn={chart} axes={block.axes} height={block.height} {host} {look} {period} {now} onread={(reads) => onout(reads && readOff(chart, reads[0]!))} />
+  <ChartArea drawn={chart} axes={block.axes} height={block.height} {whose} {look} {period} {now} onread={(reads) => onout(reads && readOff(chart, reads[0]!))} />
 {:else if block.kind === 'pair'}
-  <PairGraph {...block} {host} {look} {period} {now} {onout} />
+  <PairGraph {...block} {whose} {look} {period} {now} {onout} />
 {:else if block.kind === 'beside'}
-  <Beside charts={block.charts} {host} {look} {period} {now} />
+  <Beside charts={block.charts} {whose} {look} {period} {now} />
 {:else if block.kind === 'coresNow'}
   <CoresNow loads={block.loads} groups={block.groups} {look} {onout} />
 {:else if block.kind === 'shares'}
@@ -39,6 +39,7 @@
   <div>
     <Tube full={block.full} heat={heatOf(block.full, look)} tall />
     <div class="ends"><span>{block.left}</span><span>{block.right}</span></div>
+    {#if block.also}<div class="ends"><span class="cut">{block.also.name}</span><span>{block.also.value}</span></div>{/if}
   </div>
 {:else if block.kind === 'table'}
   <Readings readings={block.rows} two={block.title !== undefined} />

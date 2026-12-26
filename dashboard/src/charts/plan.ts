@@ -16,8 +16,8 @@ export type Spec = {
   alarm: boolean
   /** Something that fills up, drawn as solid steps, rather than something that comes and goes. */
   fills: boolean
-  /** Traffic: it has no most, and a lot of it is not worse than a little. It is all of one colour in a
-   *  palette that goes by height. */
+  /** Traffic and watts: they have no most that is known, and a lot is not worse than a little. They are all
+   *  of one colour in a palette that goes by height. */
   boundless?: boolean
   /** When it was charging, for a battery: that is drawn in green. Then how high it is has no colour of
    *  its own, not even in a palette that goes by height, whose green would pass for it. */
@@ -59,24 +59,22 @@ export const heatOf = (value: number, look: Pick<Look, 'heat'>): string => (look
 /** The class that gives a battery its colour, which is of whether it was charging and not of how high it is. */
 const chargingOf = ({ charging }: Spec, at: number): string => (charging && isIn(charging, at) ? ' charging' : '')
 
-/** The graph's shapes. `lit` is the stretch being read with the pointer or the keys, or null. `whole`
- *  is what this is a part of, when that is drawn behind it: nothing of it shows through, and both have
- *  the colour of how high it is. */
-export function shapesOf(spec: Spec, look: Look, slots: readonly (Slot | null)[], frame: Frame, size: Size, lit: number | null, whole: readonly (Slot | null)[] | null = null): Shape[] {
+/** The graph's shapes. `lit` is the stretch being read with the pointer or the keys, or null. `part`:
+ *  what it is a part of is drawn behind it, and nothing of that shows through. */
+export function shapesOf(spec: Spec, look: Look, slots: readonly (Slot | null)[], frame: Frame, size: Size, lit: number | null, part = false): Shape[] {
   if (size.width < 1 || size.height < 1) return []
   const paths = new Map<string, string>()
   const add = (ink: string, d: string): void => void paths.set(ink, (paths.get(ink) ?? '') + d)
   const last = slots.length - 1
   const over = (value: number, k: number): boolean => (spec.limit === null ? spec.alarm && k === last : value >= spec.limit)
   const tint = (value: number, k: number): string => {
-    const height = whole?.[k]?.mean ?? value
-    if (over(height, k)) return ' over'
+    if (over(value, k)) return ' over'
     if (spec.charging) return chargingOf(spec, slots[k]!.at)
     if (spec.boundless) return look.heat ? ' flat' : ''
-    return heatOf((height / spec.top) * 100, look)
+    return heatOf((value / spec.top) * 100, look)
   }
   const draw = { bars: spec.fills ? steps : bars, lines, pixels }[look.style]
-  draw({ spec, slots, frame, ...size, lit, part: whole !== null, add, over, tint })
+  draw({ spec, slots, frame, ...size, lit, part, add, over, tint })
   return [...paths].map(([ink, d]) => ({ ink, d }))
 }
 
@@ -88,7 +86,8 @@ type Pen = Size & {
   part: boolean
   add(ink: string, d: string): void
   over(value: number, k: number): boolean
-  /** The class of its colour: a warning, how high it is in a heatmap, or none. */
+  /** The class of its colour: a warning, a battery that was charging, how high it is in a palette that
+   *  goes by that, or none. */
   tint(value: number, k: number): string
 }
 

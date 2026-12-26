@@ -29,6 +29,8 @@
   const current = $derived(parts.find((other) => other.part === part))
   const view = $derived(panelOf(part, host))
   const name = $derived(label(machine))
+  const title = $derived(current?.name ?? say(`part.${part}`))
+  const whose = $derived({ part: title, host: name })
   /** Whether there is a graph of a time that can be chosen. */
   const timed = $derived(view.blocks.some(({ kind }) => kind === 'graph' || kind === 'pair' || kind === 'cores'))
   const step = () => ({ y: 8, opacity: 0.2, duration: isCalm() ? 0 : 180 })
@@ -36,7 +38,7 @@
 
 <header class="head">
   <div class="names">
-    <h1><Icon name={part} size={17} /><span class="cut">{current?.name ?? say(`part.${part}`)}</span></h1>
+    <h1><Icon name={part} size={17} /><span class="cut">{title}</span></h1>
     <p class="muted cut">{#if panel.paused}{say('fleet.paused')} · {/if}{joined([name, view.about])}</p>
   </div>
   {#if timed}<Periods {panel} />{/if}
@@ -53,9 +55,9 @@
     {#if host.coming}<Coming card height={300} age={host.coming} />{/if}
     {#each view.blocks as block, i (`${i} ${block.kind}`)}
       {#if block.kind === 'graph'}
-        <GraphCard chart={block.chart} height={block.height} host={name} {look} {period} {now} />
+        <GraphCard chart={block.chart} height={block.height} {whose} {look} {period} {now} />
       {:else if block.kind === 'pair'}
-        <PairCard pair={block.pair} height={block.height} host={name} {look} {period} {now} />
+        <PairCard pair={block.pair} height={block.height} {whose} {look} {period} {now} />
       {:else if block.kind === 'cores'}
         <Cores {block} {panel} {look} {period} {now} />
       {:else if block.kind === 'processes'}
@@ -63,10 +65,10 @@
       {:else if 'title' in block && block.title}
         <section class="card">
           <Title title={block.title} note={block.note} />
-          <Block {block} host={name} {look} {period} {now} />
+          <Block {block} {whose} {look} {period} {now} />
         </section>
       {:else}
-        <div class={block.kind}><Block {block} host={name} {look} {period} {now} /></div>
+        <div class={block.kind}><Block {block} {whose} {look} {period} {now} /></div>
       {/if}
     {/each}
   </main>

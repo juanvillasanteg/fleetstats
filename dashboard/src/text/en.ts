@@ -112,6 +112,8 @@ export const en = {
   'note.fullness': '{value} used',
   'note.left': '{time} left',
   'note.toGo': '{time} to go',
+  'note.left.about': 'about {time} left',
+  'note.toGo.about': 'about {time} to go',
   'note.builtIn': 'built in',
   'note.ago': '{ago} ago',
   'note.notNow': 'Not read now',
@@ -134,6 +136,7 @@ export const en = {
 
   // Graphs
   'graph.label': '{part} of {host}, last {time}',
+  'graph.label.one': '{part} of {host}, {graph}, last {time}',
   'graph.now': 'Now: {value}',
   'graph.then': '{span}: {value}',
   'graph.none': 'no reading',
@@ -298,6 +301,7 @@ export const en = {
   'why.notNow': 'It cannot be read just now.',
   'why.notYet': 'Its traffic is not read yet.',
   'why.old': 'Read {ago} ago.',
+  'why.left': 'An estimate from how fast it has been going: the system does not say.',
   'why.asleep': 'The GPU is at rest and its sensors are off.',
   'why.laptopGpu': 'A laptop\'s GPU gives no temperature or watts: asking for them could wake it.',
   'why.shared': 'Borrowed from the computer\'s memory.',
@@ -336,12 +340,14 @@ export const en = {
   'block.highest': 'Highest, {at}',
   'block.lowest': 'Lowest, {at}',
   'block.average': 'Average',
+  'block.inTime': 'In {time}',
   'block.low': 'Low',
   'block.high': 'High',
   'block.upTo': '{span}, up to {value}',
 
   'cores.now': 'now, and their range in {time}',
   'cores.now.since': 'now, and their range since {at}',
+  'cores.now.soFar': 'now, and their range so far',
   'cores.title': 'Cores',
   'cores.view': 'How to see the cores',
   'cores.view.graphs': 'Graphs',
@@ -436,6 +442,8 @@ export const en = {
   'time.minutes': '{count}\u00a0min',
   'time.hours': '{hours}h\u00a0{minutes}m',
   'time.hours.whole': '{count}\u00a0h',
+  'time.minutes.short': '{count}m',
+  'time.hours.short': '{count}h',
   'time.days': '{days}d\u00a0{hours}h',
   'time.inWords.minutes': { one: 'a minute', other: '{count} minutes' },
   'time.inWords.hours': { one: 'an hour', other: '{count} hours' }

@@ -24,14 +24,14 @@ export function cardsOf(host: Host): PageCard[] {
   const cards = CARDS.flatMap(({ part, wide, show }): PageCard[] => {
     const view = VIEWS[part]
     const card = show && view.has(host) ? view.card(host) : null
-    return card ? [{ ...card, part, tone: card.tone ?? part, wide: wide || card.wide === true, name: view.name(host) }] : []
+    return card ? [{ ...card, part, tone: card.tone ?? part, wide: wide || card.wide === true, name: view.name() }] : []
   })
   return fillRows(cards)
 }
 
 /** The components a host has a panel for. */
 export const partsOf = (host: Host): { part: Part; name: string }[] =>
-  isRead(host.machine) ? PARTS.filter((part) => VIEWS[part].has(host)).map((part) => ({ part, name: VIEWS[part].name(host) })) : []
+  isRead(host.machine) ? PARTS.filter((part) => VIEWS[part].has(host)).map((part) => ({ part, name: VIEWS[part].name() })) : []
 
 /** One component's panel. One that was open and is not there any more says so, or that it is on its way. */
 export function panelOf(part: Part, host: Host): PanelView {

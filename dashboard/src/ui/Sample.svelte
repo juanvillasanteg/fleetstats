@@ -1,22 +1,23 @@
-<!-- A few small graphs of a host, in one style and one palette. -->
+<!-- Small graphs in one style and one palette, side by side. -->
 <script lang="ts">
   import { lookOf, type Prefs } from '../data/prefs.ts'
-  import { DEMO, divideDemo } from '../model/graph.ts'
-  import Layers from './Layers.svelte'
+  import { divideDemo, type Toned } from '../model/graph.ts'
+  import Graph from './Graph.svelte'
 
-  let { style, colors }: Pick<Prefs, 'style' | 'colors'> = $props()
+  let { of, style, colors }: { of: readonly Toned[] } & Pick<Prefs, 'style' | 'colors'> = $props()
   const look = $derived(lookOf({ style, colors }))
-  const boxes = $state<DOMRectReadOnly[]>([])
+  /** All of them are as large as the first. */
+  let box = $state.raw<DOMRectReadOnly>()
+  const size = $derived({ width: box?.width ?? 0, height: box?.height ?? 0 })
 </script>
 
 <div class="sample" data-colors={colors} aria-hidden="true">
-  {#each DEMO as specs, i (i)}
-    {const size = $derived({ width: boxes[i]?.width ?? 0, height: boxes[i]?.height ?? 0 })}
-    <div bind:contentRect={boxes[i]}><Layers {specs} {look} {size} divided={specs.map((spec) => divideDemo(spec, style, size.width))} /></div>
+  {#each of as spec, i (i)}
+    <div class="tone tone-{spec.tone}" bind:contentRect={null, (rect: DOMRectReadOnly) => { if (!i) box = rect }}><Graph {spec} {look} {size} divided={divideDemo(spec, style, size.width)} /></div>
   {/each}
 </div>
 
 <style>
-  .sample { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 6px; height: 40px; }
+  .sample { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; height: 40px; }
   .sample > div { position: relative; min-width: 0; }
 </style>

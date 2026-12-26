@@ -3,7 +3,7 @@
 // 2560×1600.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import type { Browser } from 'playwright-core'
+import type { Browser, Page } from 'playwright-core'
 import { launch, show } from './browser.ts'
 import type { Scene } from './samples.ts'
 import type { Theme } from './themes.ts'
@@ -11,6 +11,8 @@ import type { Theme } from './themes.ts'
 const root = (path: string): string => fileURLToPath(new URL(`../../${path}`, import.meta.url))
 /** What of the panel is on screen. */
 type View = { scene: Scene; host?: string; part?: string }
+/** Those of the cover, which stands for FleetStats and has nobody else's logo. */
+export const COVER: readonly View[] = [{ scene: 'three' }, { scene: 'three', host: 'linux-amd' }]
 
 const WIDTH = 440
 const FONT = 'font-family: Arial, "Liberation Sans", sans-serif'
@@ -19,10 +21,17 @@ const PAGES: Record<Theme, { back: string; ink: string; edge: string }> = {
   light: { back: 'linear-gradient(150deg, #d8ecfb, #eef3f9 55%, #e4eaf2)', ink: '#132033', edge: '#0000001c' }
 }
 
-/** The panel as it is in Orca's sidebar, as an image for a page to show. */
-async function panel(browser: Browser, { scene, host, part }: View, theme: Theme, height: number): Promise<string> {
+/** The panel as it is in Orca's sidebar; on the cover, without the logos of the systems. */
+export async function open(browser: Browser, { scene, host, part }: View, theme: Theme, height: number, isCover = false): Promise<Page> {
   const page = await show(browser, { scene, theme, live: false, calm: true, scale: 2, width: WIDTH, height, prefs: { 'fleetstats:panel': { page: host ?? null, panel: part ? { host, part } : null } } })
   await page.waitForTimeout(600)
+  if (isCover) await page.locator('.system-icon').evaluateAll((all) => all.forEach((logo) => logo.remove()))
+  return page
+}
+
+/** The same as an image for a page to show. */
+async function panel(browser: Browser, view: View, theme: Theme, height: number, isCover?: boolean): Promise<string> {
+  const page = await open(browser, view, theme, height, isCover)
   const image = await page.screenshot({ type: 'png' })
   await page.context().close()
   return `<img src="data:image/png;base64,${image.toString('base64')}" style="width:${WIDTH}px;height:${height}px" alt="">`
@@ -48,11 +57,8 @@ const SHOTS: { name: string; views: View[] }[] = [
   { name: 'details', views: [{ scene: 'three', host: 'linux-amd', part: 'memory' }, { scene: 'one', host: 'local', part: 'processes' }, { scene: 'three', host: 'local', part: 'battery' }] }
 ]
 
-const browser = await launch()
-const icon = readFileSync(root('tools/icon.html'), 'utf8')
-
-async function cover(): Promise<void> {
-  const views = await Promise.all([panel(browser, { scene: 'three' }, 'dark', 860), panel(browser, { scene: 'three', host: 'linux-amd' }, 'dark', 860)])
+async function cover(browser: Browser, icon: string): Promise<void> {
+  const views = await Promise.all(COVER.map((view) => panel(browser, view, 'dark', 860, true)))
   const drawing = /<svg[\s\S]*<\/svg>/.exec(icon)![0].replace('<svg', '<svg width="132" height="132"')
   const words = `<div style="width:440px">${drawing}
     <h1 style="margin:26px 0 14px;font-size:68px;letter-spacing:-.03em">FleetStats</h1>
@@ -60,21 +66,26 @@ async function cover(): Promise<void> {
   await save(browser, 'media/cover.png', words + views.join(''), 'dark', { width: 1_600, height: 1_000, scale: 1 })
 }
 
-async function drawIcon(): Promise<void> {
+async function drawIcon(browser: Browser, icon: string): Promise<void> {
   const page = await browser.newPage({ viewport: { width: 512, height: 512 } })
   await page.setContent(icon)
   writeFileSync(root('media/icon.png'), await page.screenshot({ omitBackground: true }))
   await page.close()
 }
 
-await Promise.all([
-  drawIcon(),
-  cover(),
-  ...SHOTS.flatMap(({ name, views }) =>
-    (['dark', 'light'] as const).map(async (theme) => {
-      const images = await Promise.all(views.map((view) => panel(browser, view, theme, 900)))
-      await save(browser, `media/${name}-${theme}.png`, images.join(''), theme, SHOT)
-    })
-  )
-])
-await browser.close()
+// The browser tests look at the cover too, and draw nothing.
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const browser = await launch()
+  const icon = readFileSync(root('tools/icon.html'), 'utf8')
+  await Promise.all([
+    drawIcon(browser, icon),
+    cover(browser, icon),
+    ...SHOTS.flatMap(({ name, views }) =>
+      (['dark', 'light'] as const).map(async (theme) => {
+        const images = await Promise.all(views.map((view) => panel(browser, view, theme, 900)))
+        await save(browser, `media/${name}-${theme}.png`, images.join(''), theme, SHOT)
+      })
+    )
+  ])
+  await browser.close()
+}

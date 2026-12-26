@@ -17,6 +17,7 @@
   /** What is being read off its drawing, in place of what it is now. */
   let out = $state.raw<Out | null>(null)
   const { figure, note } = $derived(out ?? card)
+  const whose = $derived({ part: card.name, host })
   /** Whether there are processes to sort, in the card that lists them. */
   const sorted = $derived(card.part === 'processes' && card.blocks.some((block) => block.kind === 'heaviest' && !block.processes.none))
   const sorts = [{ value: 'cpu' as const, text: say('part.cpu') }, { value: 'memory' as const, text: say('part.memory') }]
@@ -33,10 +34,10 @@
     {/if}
     <Icon name="right" size={12} />
   </h2>
-  {#if figure || note.text}<Figures {figure} {note} reading={out !== null}>{#if card.battery}<BatteryCell {...card.battery} />{/if}</Figures>{/if}
+  {#if figure || note.text}<Figures {figure} {note} reading={out !== null}>{#if card.battery}<BatteryCell {...out?.battery ?? card.battery} />{/if}</Figures>{/if}
   {#if card.blocks.length}
     <div class="zone">
-      {#each card.blocks as block, i (i)}<Block {block} {host} {look} {period} {now} onout={(read) => (out = read)} />{/each}
+      {#each card.blocks as block, i (i)}<Block {block} {whose} {look} {period} {now} onout={(read) => (out = read)} />{/each}
     </div>
   {/if}
 </section>

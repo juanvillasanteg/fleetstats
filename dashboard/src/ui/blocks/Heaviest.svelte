@@ -42,5 +42,7 @@
   b { font-weight: 400; text-align: right; white-space: nowrap; color: var(--muted); }
   .by-cpu .cpu, :is(.by-memory, .by-energy) .other { font-weight: 600; color: var(--fg); }
   @media (max-width: 350px) { li { grid-template-columns: minmax(0, 1fr) 12% 40px 54px; gap: 7px; } .who { gap: 6px; } }
+  /* With so little room the names say more than the bars. */
+  @media (max-width: 280px) { li { grid-template-columns: minmax(0, 1fr) 40px 54px; } li :global(.tube) { display: none; } }
   @container (max-width: 210px) { li { grid-template-columns: minmax(0, 1fr) auto; } li :global(.tube), .by-cpu .other, :is(.by-memory, .by-energy) .cpu { display: none; } }
 </style>

@@ -3,7 +3,7 @@ import type { DiskReading, VolumeReading } from '../../../../src/model.ts'
 import { diskSize, percent, split } from '../../text/figures.ts'
 import { say } from '../../text/index.ts'
 import { label, parentOf, seriesOf } from '../fleet.ts'
-import { chartOf, noteOf, notNow, oldOf, pairGraph, pairOf, table, type Block, type Host, type Note, type Pair, type PartView, type Tube } from '../view.ts'
+import { chartOf, noteOf, notNow, oldOf, pairGraph, pairOf, table, type Block, type Host, type Note, type Pair, type PartView, type Row, type Tube } from '../view.ts'
 import { RATE } from './network.ts'
 
 const fullness = ({ usedBytes, totalBytes }: { usedBytes: number; totalBytes: number }): number => (usedBytes / totalBytes) * 100
@@ -22,6 +22,14 @@ function flow(host: Host): Pair | null {
     title: say('block.activity'),
     note: noteOf(oldOf(disk?.ioAgeMs))
   })
+}
+
+/** Another disk this full, in %, is said on the card too, which is only of the one the host runs from. */
+const NEARLY_FULL = 90
+/** The fullest of the others, if there is hardly any room on it. */
+function fullestOf({ volumes = [] }: DiskReading): Row | null {
+  const [fullest] = volumes.filter((volume) => !volume.main && volume.totalBytes > 0 && fullness(volume) >= NEARLY_FULL).sort((a, b) => fullness(b) - fullness(a))
+  return fullest ? { name: fullest.name, value: say('note.fullness', { value: percent(fullness(fullest)) }) } : null
 }
 
 const tubeOf = (volume: VolumeReading): Tube => ({ name: volume.name, full: fullness(volume), value: say('note.freeOf', { free: diskSize(volume.totalBytes - volume.usedBytes), total: diskSize(volume.totalBytes) }) })
@@ -44,7 +52,7 @@ export const disk: PartView = {
     return {
       figure: split(diskSize(total - used)),
       note: noteOf(say('note.freeRoom'), old),
-      blocks: [{ kind: 'fill', full, left: say('note.fullness', { value: percent(full) }), right: diskSize(total) }, ...moves(34)]
+      blocks: [{ kind: 'fill', full, left: say('note.fullness', { value: percent(full) }), right: diskSize(total), also: fullestOf(disk!) }, ...moves(34)]
     }
   },
 

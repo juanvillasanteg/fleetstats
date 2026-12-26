@@ -1,7 +1,7 @@
 <!-- A battery with what it holds: green while it is plugged in, red when it is low. -->
 <script lang="ts">
-  import type { Battery } from '../model/host.ts'
-  let { percent, plugged, low }: Pick<Battery, 'percent' | 'plugged' | 'low'> = $props()
+  import type { Cell } from '../model/view.ts'
+  let { percent, plugged, low }: Cell = $props()
 </script>
 
 <span class={['cell', plugged && 'plugged', low && 'low']} aria-hidden="true"><i style:width="{percent}%"></i></span>

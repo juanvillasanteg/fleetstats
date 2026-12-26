@@ -14,7 +14,7 @@ import { kindOf as kindOfProgram } from '../dashboard/src/model/kinds.ts'
 import { CARDS, fillRows } from '../dashboard/src/model/layout.ts'
 import { aboutHost, cardsOf, hostOf, kindOf, panelOf, partsOf, type PageCard } from '../dashboard/src/model/page.ts'
 import { aboutList, heaviest, listed, processesOf, type Processes, type Scale } from '../dashboard/src/model/processes.ts'
-import { leadOf, legendOf, roundUp, sumsOf, type Host, type PanelBlock, type PanelView } from '../dashboard/src/model/view.ts'
+import { leadOf, legendOf, readOff, roundUp, sumsOf, type Host, type PanelBlock, type PanelView } from '../dashboard/src/model/view.ts'
 import { en } from '../dashboard/src/text/en.ts'
 import { CoreRing } from '../src/core-history.ts'
 import type { BatteryReading, MachineView, ProcessList } from '../src/model.ts'
@@ -107,6 +107,7 @@ describe('the cards of a page', () => {
     assert.equal(parts('three', 'wsl'), 'cpu processes memory network disk', 'the hardware is its Windows\'')
     assert.equal(parts('one', 'local'), 'cpu processes memory gpu temperature network disk battery')
     assert.equal(parts('sparse', 'basic'), 'cpu processes memory')
+    assert.equal(parts('laptops', 'local'), 'cpu processes memory gpu power network disk battery')
   })
 
   test('tell a reading that is old, and a GPU that is asleep, in a word or two', () => {
@@ -166,7 +167,9 @@ describe('the processor', () => {
     }
     assert.deepEqual(map(3, true), ['since then', 'now, and their range since then'])
     assert.deepEqual([map(31, true), map(6, true, 5)], [['', 'now, and their range in 30 min'], ['', 'now, and their range in 5 min']])
-    assert.deepEqual(map(3, false), ['', 'now, and their range in 30 min'], 'nothing is said until the worker answers')
+    assert.deepEqual(map(3, false), ['', 'now, and their range so far'], 'of no time until the worker answers')
+    const never = { ...named('three', 'linux-amd').host, cores: null }
+    assert.deepEqual(blockOf(panelOf('cpu', never).blocks, 'cores')!.views.map(({ note }) => note), ['', 'now, and their range so far'], 'nor of a host that has just come')
   })
   test('up to 32 cores can be seen as graphs or as a map, and more only as a map', () => {
     const views = (count: number): string => {
@@ -289,6 +292,9 @@ describe('memory', () => {
     const { host } = named('odd', 'blocked')
     assert.deepEqual(blockOf(cardOf(host, 'memory')!.blocks, 'shares')!.shares.map(({ name }) => name), ['In use', 'Free'])
     assert.equal(blockOf(panelOf('memory', host).blocks, 'shares'), undefined, 'there is nobody to share it out among, and the card of the processes says why')
+    assert.equal(rows(panelOf('memory', host))['Free'], '2.9 GB', 'but what is free is still said')
+    const mac = named('one', 'local').host
+    for (const other of [named('three', 'local').host, { ...mac, processes: host.processes }]) assert.equal(rows(panelOf('memory', other))['Free'], undefined, 'once')
     const { machine } = host
     const waiting = hostOf(machine, host.fleet, null, processesOf({ ...machine, processes: undefined }, null, 'machine'))
     assert.ok(blockOf(panelOf('memory', waiting).blocks, 'shares'), 'but it has its room while they are on their way')
@@ -298,7 +304,7 @@ describe('memory', () => {
     assert.equal(kinds(panel), 'graph:mem graph:pressure shares shares table')
     const charts = panel.blocks.flatMap((block) => (block.kind === 'graph' ? [block.chart] : []))
     assert.deepEqual(charts.map(({ limit }) => limit), [null, 88])
-    assert.deepEqual([charts[1]!.note.text, rows(panel)['Swap']], ['normal', '1.4 of 3.0 GB'])
+    assert.deepEqual([charts[1]!.note.text, rows(panel)['Swap']], ['normal', '1.4 GB of 3.0 GB'])
     assert.match(cardOf(named('one', 'local').host, 'memory')!.note.text, /^19\.\d of 24 GB · pressure 4\d%$/)
   })
   test('a Mac of which only the pressure is read shows that, and shares out nothing', () => {
@@ -306,6 +312,14 @@ describe('memory', () => {
     assert.deepEqual(cardOf(host, 'memory')!.blocks.map(({ kind }) => kind), ['graph'])
     assert.equal(kinds(panelOf('memory', host)), 'graph:mem')
     assert.deepEqual(cardOf(host, 'memory')!.note, { text: 'pressure · 16 GB in all', why: 'Orca reads the memory pressure of this Mac, not how much is in use.' })
+  })
+  test('a little of the swap is said as it is, and not as nothing', () => {
+    const { machine } = named('three', 'linux-amd')
+    const swap = (used: number, total: number): string | undefined => rows(panelOf('memory', ready(withSystem(machine, { swap: { used: used * 2 ** 20, total: total * 2 ** 20 } }))))['Swap']
+    assert.deepEqual([swap(12, 2_048), swap(300, 512), swap(1_434, 3_072), swap(0, 8_192), swap(0, 0)], ['12 MB of 2.0 GB', '300 MB of 512 MB', '1.4 GB of 3.0 GB', '0 MB of 8.0 GB', undefined])
+    const windows = named('three', 'local').machine
+    const little = ready(withSystem(windows, { winMemory: { ...windows.system!.winMemory!, committed: 700 * 2 ** 20, commitLimit: 900 * 2 ** 20 } }))
+    assert.equal(rows(panelOf('memory', little))['Committed'], '700 MB of 900 MB')
   })
   test('Windows has its own figures', () => {
     const table = rows(panelOf('memory', named('three', 'local').host))
@@ -378,6 +392,11 @@ describe('the rest of the components', () => {
     assert.equal(text, 'Temperature not read')
     assert.match(why, /asking for them could wake it/)
   })
+  test('what is read off a graph is red from its limit up, however it is now', () => {
+    const { chart } = blockOf(cardOf(named('three', 'linux-amd').host, 'cpu')!.blocks, 'graph')!
+    const red = (value: number | null): unknown => readOff(chart, { value, peak: null, when: '13:44-13:46', at: NOW }).figure.red
+    assert.deepEqual([chart.limit, chart.figure!.red, red(84), red(85), red(null)], [85, false, false, true, false])
+  })
   test('a temperature is never a warning: no limit is known', () => {
     const { host } = named('three', 'linux-amd')
     assert.equal(cardOf(host, 'temperature')!.figure!.red, undefined)
@@ -397,6 +416,16 @@ describe('the rest of the components', () => {
     assert.equal(cardOf(host, 'disk')!.figure!.value, '572')
     const { tubes } = blockOf(panelOf('disk', host).blocks, 'tubes')!
     assert.deepEqual([tubes.length, tubes[0]!.value], [5, '572 GB free of 960 GB'])
+  })
+  test('another disk with hardly any room left is said on the card, and only the fullest', () => {
+    const also = (host: Host) => blockOf(cardOf(host, 'disk')!.blocks, 'fill')!.also
+    assert.deepEqual(also(named('three', 'local').host), { name: 'Data (D:)', value: '93% used' })
+    assert.deepEqual(also(named('odd', 'local').host), { name: '/scratch', value: '92% used' }, 'of four')
+    assert.equal(also(named('odd', 'top').host), null, 'one with room is in the panel')
+    const { machine } = named('three', 'linux-amd')
+    const main = { name: '/', totalBytes: 100e9, usedBytes: 99e9, main: true }
+    const disk = { ...machine.system!.disk!, totalBytes: 100e9, usedBytes: 99e9 }
+    for (const volumes of [undefined, [], [main], [main, { name: '/empty', totalBytes: 0, usedBytes: 0 }]]) assert.equal(also(ready(withSystem(machine, { disk: { ...disk, volumes } }))), null, 'nor the one the card is of')
   })
   test('a disk has its bar, and what is read and written in one graph', () => {
     assert.deepEqual(cardOf(named('three', 'linux-amd').host, 'disk')!.blocks.map(({ kind }) => kind), ['fill', 'pair'])
@@ -423,7 +452,7 @@ describe('the rest of the components', () => {
   })
   test('what comes in and what goes out are read together, each with its mark', () => {
     const { pair } = blockOf(cardOf(named('three', 'linux-amd').host, 'network')!.blocks, 'pair')!
-    const reads = [4.2e7, 1.1e6].map((value) => ({ value, peak: null, when: '13:44-13:46' }))
+    const reads = [4.2e7, 1.1e6].map((value) => ({ value, peak: null, when: '13:44-13:46', at: NOW }))
     assert.deepEqual(leadOf(pair, reads), { figure: { value: '↓42', unit: 'MB/s' }, note: { text: '↑1.1M/s · 13:44-13:46', why: '' } })
     assert.deepEqual(sumsOf(pair, reads).heads[0], { id: 'now', text: '13:44-13:46' })
     assert.deepEqual(sumsOf(pair, reads).rows.map(({ cells }) => cells[0]), ['42 MB/s', '1.1 MB/s'])
@@ -446,19 +475,47 @@ describe('the watts', () => {
   test('that only one chip tells are that one\'s, and say so', () => {
     const { host } = named('three', 'local')
     const card = cardOf(host, 'power')!
-    assert.deepEqual([card.note.text, card.note.why, card.blocks.map(({ kind }) => kind)], ['CPU only', 'Only the CPU says what it draws.', ['graph']])
+    assert.match(card.note.text, /^up to 3\d W · CPU only$/)
+    assert.deepEqual([card.note.why, card.blocks.map(({ kind }) => kind)], ['Only the CPU says what it draws.', ['graph']])
     assert.equal(kinds(panelOf('power', host)), 'graph:cpuw heaviest')
+    assert.match(blockOf(panelOf('power', host).blocks, 'graph')!.chart.total!, /^1\d Wh$/, 'and what it comes to')
     const asleep = ready(withSystem(both.machine, { power: { cpuW: 40, gpuW: null } }))
     assert.equal(pairOf(asleep), undefined, 'nor is it half of a sum while the other one is not read')
     assert.deepEqual(cardOf(asleep, 'power')!.figure, { value: '40', unit: 'W', red: false })
-    assert.equal(cardOf(ready(withSystem(both.machine, { power: { cpuW: null, gpuW: 90 } })), 'power')!.note.text, 'GPU only')
+    assert.equal(cardOf(ready(withSystem(both.machine, { power: { cpuW: null, gpuW: 90 } })), 'power')!.note.text, 'up to 329 W · GPU only')
     assert.equal(cardOf(ready(withSystem(both.machine, { power: null })), 'power'), undefined)
   })
-  test('are left out of both while one is missing, for the total not to drop', () => {
-    const { machine } = both
-    const gw = machine.history.gw!.map((value, i) => (i > 100 && i < 200 ? null : value))
-    const { halves, whole } = pairOf(ready({ ...machine, history: { ...machine.history, gw } }))!
-    for (const { series } of [...halves, whole!]) assert.deepEqual([series.v[150], typeof series.v[50]], [null, 'number'])
+  describe('of a GPU that sleeps, which nobody asks then', () => {
+    /** The same host with the watts of its GPU only from this minute to that, before now. */
+    const awake = (from: number, to = 0): Host => {
+      const { machine } = both
+      const gw = machine.history.gw!.map((value, i) => (machine.history.t[i]! > NOW - from * MIN && machine.history.t[i]! <= NOW - to * MIN ? value : null))
+      return ready({ ...machine, history: { ...machine.history, gw } })
+    }
+    const table = (host: Host): string[] => {
+      const { heads, rows } = sumsOf(pairOf(host)!, null)
+      return [heads.map(({ text }) => text).join(' '), ...rows.map(({ cells }) => cells.map((cell) => (cell === '–' ? '–' : cell.replace(/[\d.]+ /, ''))).join(' '))]
+    }
+    test('leave those of the CPU as they are', () => {
+      const [whole, late] = [both.host, awake(2)].map((host) => pairOf(host)!)
+      assert.deepEqual([late!.halves[0].series, late!.halves[0].range], [whole!.halves[0].series, whole!.halves[0].range])
+      assert.equal(late!.halves[1].series.v.filter((watts) => watts !== null).length, 24)
+    })
+    test('and there is no total of the time in which they are not known', () => {
+      assert.deepEqual(table(both.host), ['Now Low Average High 30 min', 'W W W W Wh', 'W W W W Wh', 'W W W W Wh'])
+      assert.deepEqual(table(awake(2)), ['Now Low Average High 30 min', 'W W W W Wh', 'W W – W –', 'W W – W –'])
+      assert.deepEqual(table(awake(20)), ['Now Low Average High 30 min', 'W W W W Wh', 'W W W W –', 'W W W W –'], 'nor one of 20 minutes under a title of 30')
+      assert.match(cardOf(both.host, 'power')!.note.text, /^up to \d+ W$/)
+      assert.equal(cardOf(awake(2), 'power')!.note.text, '')
+    })
+    test('and what the CPU drew alone fits in the graph, though it is more than both draw now', () => {
+      const { machine } = both
+      const { t } = machine.history
+      const host = ready({ ...withSystem(machine, { power: { cpuW: 30, gpuW: 12 } }), history: { ...machine.history, cw: t.map((at) => (at < NOW - 10 * MIN ? 230 : 30)), gw: t.map((at) => (at < NOW - 2 * MIN ? null : 12)) } })
+      const { halves, whole } = pairOf(host)!
+      assert.deepEqual([...halves, whole!].map(({ top }) => top), [300, 300, 300])
+      assert.equal(whole!.range!.high, '42 W')
+    })
   })
 })
 
@@ -505,12 +562,50 @@ describe('a battery', () => {
       assert.deepEqual([cardOf(host, 'battery')!.note.text, drawnOf(host), levelOf(host).next], [words, ['Level', 0], null], state)
     }
   })
-  test('of which the system does not say how long is left has nothing after now', () => {
-    for (const minutesRemaining of [null, 0]) {
-      const host = battery((minute) => 40 - minute / 2, { minutesRemaining })
-      assert.deepEqual([cardOf(host, 'battery')!.note.text, drawnOf(host)[0]], ['on battery', 'Level'])
-    }
-    assert.equal(levelOf(battery(() => 80, { state: 'not-charging', ...PLUGGED, minutesRemaining: 30 })).next, null, 'nor when it is not going anywhere')
+  describe('of which the system does not say how long is left, as Windows while it charges', () => {
+    test('goes on as it is going, and it is said to be an estimate', () => {
+      const why = 'An estimate from how fast it has been going: the system does not say.'
+      const charging = battery((minute) => 60 + (minute * 2) / 3, { state: 'charging', ...PLUGGED })
+      assert.deepEqual(cardOf(charging, 'battery')!.note, { text: 'about 1h 0m to go', why })
+      assert.deepEqual(drawnOf(charging), ['Charging Estimated', 15])
+      const { level, to, at, charging: green } = levelOf(charging).next!
+      assert.deepEqual([level, to, Math.round((at - NOW) / MIN), green], [60, 100, 60, true])
+      assert.equal(rows(panelOf('battery', charging))['Pace'], '+40% an hour')
+      for (const minutesRemaining of [null, 0]) {
+        const emptying = battery((minute) => 40 - minute / 2, { minutesRemaining })
+        assert.deepEqual(cardOf(emptying, 'battery')!.note, { text: 'about 1h 20m left', why })
+        assert.equal(levelOf(emptying).next!.to, 0)
+      }
+    })
+    test('from when it last turned round, and not of all the time there is', () => {
+      // Up to 80%, down to 77% while the charger is out for some minutes, and then up a point a minute.
+      const host = battery((minute) => (minute < -20 ? 100 + minute : minute < -12 ? 80 - ((minute + 20) * 3) / 8 : 89 + minute), { state: 'charging', ...PLUGGED })
+      const { note, figure } = cardOf(host, 'battery')!
+      assert.deepEqual([figure!.value, note.text], ['89', 'about 11 min to go'])
+      const { level, to, at } = levelOf(host).next!
+      assert.deepEqual([level, to, Math.round((at - NOW) / MIN)], [89, 100, 11])
+      assert.deepEqual(drawnOf(host), ['Level Charging Estimated', 11], 'green while it went up, both times')
+      assert.equal(rows(panelOf('battery', host))['Pace'], '+60% an hour')
+    })
+    test('but the system knows better when it does', () => {
+      const host = battery((minute) => 60 + (minute * 2) / 3, { state: 'charging', ...PLUGGED, minutesRemaining: 95 })
+      assert.deepEqual(cardOf(host, 'battery')!.note, { text: '1h 35m to go', why: '' })
+    })
+    test('and has nothing after now while it is not clear', () => {
+      const charging = { state: 'charging', ...PLUGGED }
+      const [soon, held, full, other] = [
+        battery((minute) => (minute < -4 ? 50 : 54 + minute), charging),
+        battery((minute) => Math.min(80, 90 + minute), charging),
+        battery((minute) => 100 + minute / 2, charging),
+        battery((minute) => 40 + minute / 2, {})
+      ]
+      const said = (host: Host): unknown[] => [cardOf(host, 'battery')!.note.text, levelOf(host).next, rows(panelOf('battery', host))['Pace']]
+      assert.deepEqual(said(soon), ['charging', null, undefined], 'it was plugged in a moment ago')
+      assert.deepEqual(said(held), ['charging', null, undefined], 'it does not go on')
+      assert.deepEqual(said(full).slice(0, 2), ['charging', null], 'there is nothing left to go')
+      assert.deepEqual(said(other), ['on battery', null, undefined], 'the system says that it goes the other way')
+      assert.equal(levelOf(battery(() => 80, { state: 'not-charging', ...PLUGGED, minutesRemaining: 30 })).next, null, 'nor when it is not going anywhere')
+    })
   })
   test('with no history yet has what is to come, and nothing green', () => {
     const host = battery(null, { percent: 60, minutesRemaining: 90 })
@@ -521,8 +616,8 @@ describe('a battery', () => {
     const host = battery(middle)
     const [span, ...others] = levelOf(host).charging!
     assert.deepEqual([others.length, Math.round((span!.from - NOW) / MIN), Math.round((span!.to - NOW) / MIN)], [0, -20, -10])
-    assert.deepEqual(drawnOf(host), ['Level Charging', 5])
-    assert.deepEqual(drawnOf({ ...host, fleet: { ...host.fleet, period: 5 * MIN } }), ['Level', 0], 'and it is not said of a time when it was not')
+    assert.deepEqual(drawnOf(host), ['Level Charging Estimated', 5])
+    assert.deepEqual(drawnOf({ ...host, fleet: { ...host.fleet, period: 5 * MIN } }), ['Level Estimated', 0], 'and it is not said of a time when it was not')
   })
   test('is low, and red, only when nothing feeds it', () => {
     const red = (reading: object): unknown[] => {
@@ -537,13 +632,24 @@ describe('a battery', () => {
     const spans = (levels: readonly (number | null)[], still = false, minutes = 1): number[][] => climbsOf(at(levels, minutes), still).map(({ from, to }) => [from, to].map((at) => Math.round(((at - NOW) / MIN) * 100) / 100))
     test('from one point to the next, and not while it stays at one', () => {
       assert.deepEqual(spans([50, 50, 51, 51, 52, 52]), [[-5, -1]])
-      assert.deepEqual(spans(Array(12).fill(50).concat(51)), [[-5, 0]], 'it was plugged in at some time since, and it is not known when')
+      assert.deepEqual(spans(Array(12).fill(50).concat(51, 52)), [[-6, 0]], 'it was plugged in at some time since, and it is not known when')
       assert.deepEqual([spans(Array(20).fill(80)), spans([50, 49, 48]), spans([])], [[], [], []])
     })
     test('up to now if the system says that it still is and it has not stopped', () => {
       assert.deepEqual(spans([50, 51, 51, 51], true), [[-3, Infinity]])
-      assert.deepEqual(spans([50, 51, 51, 51]), [[-3, -2]])
-      assert.deepEqual(spans([50, 51, ...Array(9).fill(51)], true), [[-10, -9]])
+      assert.deepEqual(spans([50, 51, 52, 52]), [[-3, -1]])
+      assert.deepEqual(spans([50, 51, 52, ...Array(29).fill(52)], true), [[-31, Infinity]], 'however slowly')
+      assert.deepEqual(spans([50, 51, 52, 51, 50], true), [[-4, -2]], 'it went down since, and it has not gone up yet')
+    })
+    test('without a break, when each point takes longer than usual', () => {
+      const slowly = Array.from({ length: 31 }, (_, i) => 50 + Math.floor(i / 10))
+      assert.deepEqual([spans(slowly, true), spans(slowly)], [[[-25, Infinity]], [[-25, 0]]])
+      assert.deepEqual(spans([50, 51, 52, ...Array(20).fill(52), 53, 54]), [[-24, -22], [-6, 0]], 'but one that was held at a level was not charging')
+    })
+    test('and not when a single point comes and goes while it empties', () => {
+      assert.deepEqual(spans([72, 71, 70, 71, 70, 69]), [])
+      assert.deepEqual(spans([72, 71, 70, 71, 71]), [], 'nor before it has gone')
+      assert.deepEqual(spans([72, 71, 70, 71, 71], true), [[-2, Infinity]], 'unless the system says that it is charging')
     })
     test('but not through a silence', () => assert.deepEqual(spans([40, 80], false, 60), []))
   })
@@ -555,6 +661,11 @@ describe('what a program is for', () => {
     assert.equal(of('chrome, Google Chrome, Google Chrome Helper (Renderer), firefox-esr, msedge'), Array(5).fill('browser').join(' '))
     assert.equal(of('python3.12, node, node22, ruby3.2, java'), Array(5).fill('runtime').join(' '))
     assert.equal(of('gcc-13, rustc, postgres, dockerd, bash, MsMpEng, vmmemWSL, explorer, WindowServer, svchost'), 'compiler compiler database container terminal security machine files desktop system')
+  })
+  test('and when it comes cut, at 16 letters on a Mac and at 15 on Linux', () => {
+    const cut = { browser: 'Google Chrome He, Microsoft Edge H, Brave Browser He', editor: 'Code Helper (Ren, Code Helper (Plu, Visual Studio Co, Android Studio H', container: 'com.docker.backe, Docker Desktop H, kube-controller', chat: 'Slack Helper (GP, Microsoft Teams', mail: 'Microsoft Outloo', machine: 'com.apple.Virtua, qemu-system-aar', system: 'systemd-resolve, systemd-journal', terminal: 'gnome-terminal-' }
+    for (const [kind, names] of Object.entries(cut)) for (const name of names.split(', ')) assert.equal(kindOfProgram(name), kind, name)
+    for (const name of ['Google Chro', 'com.docker.vmnet', 'com.apple.WebKit', 'systemd-coredum', 'Preview Helper (', 'My Own Program H']) assert.equal(kindOfProgram(name), 'program', name)
   })
   test('is not guessed from a name that is only like another', () => {
     for (const name of ['node_exporter', 'ldapd', 'makemkv', 'obsidian', 'operator', 'codesign', 'systemsettings-extra', 'worker-5', 'zoomies', 'searchd', 'toString', '', '3']) assert.equal(kindOfProgram(name), 'program', name)

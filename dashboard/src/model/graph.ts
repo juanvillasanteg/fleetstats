@@ -1,7 +1,7 @@
 // A graph at the size it has on screen: its stretches of time, and what one of them says when it
 // is read with the pointer or the keys.
 import { slotsFor, type Spec, type Style } from '../charts/plan.ts'
-import { frameOf, slotsOf, type Frame, type Series, type Slot } from '../charts/slots.ts'
+import { frameOf, known, slotsOf, type Frame, type Series, type Slot } from '../charts/slots.ts'
 import { clock } from '../text/figures.ts'
 import type { Part } from './host.ts'
 
@@ -40,28 +40,47 @@ function readAtOf({ t, v }: Series, slots: readonly (Slot | null)[]): (number | 
   return out
 }
 
-/** Each series of a graph at the size it has on screen. A third one is what the first two add up to:
- *  then each is its average alone, with no peak, and a line goes through all of them where it does
- *  through the whole. What stands out in one does not in the others, and a part could come to more than
- *  the whole. */
+/** Each series of a graph at the size it has on screen. A third one is what the first two add up to,
+ *  read at the same moments: then each is its average alone, with no peak, and a line goes through all of
+ *  them where it does through the whole. What stands out in one does not in the others, and a part could
+ *  come to more than the whole. Where the whole is not known, a part that is has its own. */
 export function divideAll(specs: readonly Spec[], style: Style, width: number, period: number, now: number): Divided[] {
   const all = specs.map((spec) => divide(spec, style, width, period, now))
-  const whole = all[2]?.slots
-  if (!whole) return all
+  const sum = specs[2]?.series
+  if (!sum) return all
+  const whole = all[2]!.slots
   return all.map(({ frame, slots }, i) => {
+    const { t, v } = specs[i]!.series
+    // Only of the moments that the whole is of.
+    const along = slotsOf({ t, v: v.map((value, k) => (known(sum.v[k]) ? value : null)) }, frame)
     const picks = readAtOf(specs[i]!.series, whole)
-    return { frame, slots: slots.map((slot, k) => (slot && whole[k] ? { mean: slot.mean, peak: slot.mean, pick: picks[k] ?? slot.mean, at: whole[k].at } : null)) }
+    return {
+      frame,
+      slots: slots.map((own, k) => {
+        const [slot, at] = [along[k], whole[k]?.at]
+        if (slot && at !== undefined) return { mean: slot.mean, peak: slot.mean, pick: picks[k] ?? slot.mean, at }
+        return own && { ...own, peak: own.mean }
+      })
+    }
   })
 }
 
+/** What is drawn behind the first of the two parts of a whole: the whole, or the second one alone where
+ *  the first is not known. */
+export function behindOf([first, second, whole]: readonly Divided[]): Divided {
+  return { frame: whole!.frame, slots: whole!.slots.map((slot, k) => slot ?? (first!.slots[k] ? null : second!.slots[k]!)) }
+}
+
 /** `value` is null where nothing was read. `when` is the stretch a bar stands for ("13:44-13:46"),
- *  or the moment of the reading a line goes through; `peak`, the highest in a bar's stretch. */
-export type Read = { value: number | null; peak: number | null; when: string }
+ *  or the moment of the reading a line goes through; `peak`, the highest in a bar's stretch; `at`, when
+ *  what is drawn there was read. */
+export type Read = { value: number | null; peak: number | null; when: string; at: number | null }
 
 export function readAt({ frame, slots }: Divided, style: Style, k: number): Read {
   const slot = slots[k] ?? null
-  if (style !== 'bars' && slot) return { value: slot.pick, peak: null, when: clock(slot.at, frame.step < MINUTE) }
-  return { value: slot?.mean ?? null, peak: slot?.peak ?? null, when: spanOf(frame, k) }
+  const at = slot?.at ?? null
+  if (style !== 'bars' && slot) return { value: slot.pick, peak: null, when: clock(slot.at, frame.step < MINUTE), at }
+  return { value: slot?.mean ?? null, peak: slot?.peak ?? null, when: spanOf(frame, k), at }
 }
 
 /** A stretch of time: "13:44-13:46", or when it starts, with its seconds, if it is short. */
@@ -89,25 +108,29 @@ export function divideEstimate({ level, to, at, charging }: Estimate, top: numbe
   return { spec, divided: { frame, slots } }
 }
 
+/** What an hour takes, with the line before it. */
+const HOUR_PX = 34
+
 /** The hours under a graph `width` wide: where each one is, in % of the width. */
 export function hoursOf(style: Style, width: number, period: number, now: number): { at: number; text: string }[] {
   const { start, end } = frameOf(period, slotsFor(style, width), now)
-  const every = period <= 5 * MINUTE ? MINUTE : period / 3
+  const least = period <= 5 * MINUTE ? MINUTE : period / 3
+  // As many as there is room for, one beside another.
+  const every = least * Math.max(1, Math.ceil(HOUR_PX / ((least / (end - start)) * Math.max(1, width))))
   const out: { at: number; text: string }[] = []
   for (let t = Math.ceil(start / every) * every; t < end; t += every) out.push({ at: ((t - start) / (end - start)) * 100, text: clock(t) })
   // The last one has no room for its text.
-  const room = 100 - (34 / Math.max(1, width)) * 100
+  const room = 100 - (HOUR_PX / Math.max(1, width)) * 100
   return out.filter(({ at }) => at < room)
 }
 
-/** For the samples of the settings, enough of a host to tell one palette from another: a processor that
- *  ends over its limit, a memory that fills up, and what comes in and goes out of the network. */
+/** What the samples of the settings draw: of a style, a processor that ends over its limit; of a palette,
+ *  three components side by side, in so little room that each has only a few bars. */
 const demo = (tone: Part, v: readonly number[], of?: Partial<Spec>): Toned => ({ tone, ...plainSpec({ t: v.map((_, k) => k + 0.5), v }, of) })
-export const DEMO: readonly (readonly Toned[])[] = [
-  [demo('cpu', [18, 34, 26, 47, 60, 54, 72, 94], { limit: 85 })],
-  [demo('memory', [38, 38, 56, 74], { fills: true })],
-  [demo('network', [52, 88, 64, 78], { boundless: true }), demo('network', [70, 46, 84, 58], { boundless: true })]
-]
+export const DEMOS: Record<'style' | 'colors', readonly Toned[]> = {
+  style: [demo('cpu', [14, 22, 17, 33, 27, 44, 38, 56, 47, 62, 55, 71, 90, 94], { limit: 85 })],
+  colors: [demo('cpu', [34, 72, 50, 88]), demo('gpu', [84, 46, 66, 30]), demo('memory', [38, 52, 64, 78])]
+}
 
 /** One of them in as many stretches as the style draws in `width`. */
 export function divideDemo({ series: { t, v } }: Spec, style: Style, width: number): Divided {

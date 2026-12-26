@@ -55,8 +55,8 @@ export type Chart = Spec & {
   told: number
   /** What it comes to in all in that time, for a rate. */
   total: string | null
-  /** Where it is heading, when it is worth drawing: to a limit, or as the system says, which is drawn as
-   *  more of the same graph. */
+  /** Where it is heading, when it is worth drawing: to a limit, as a line; or until a battery is empty or
+   *  full, as more of the same graph. */
   ahead: Forecast | null
   next: Estimate | null
 }
@@ -89,7 +89,8 @@ export type Block =
   | (Titled & { kind: 'heaviest'; by: Weight; processes: Processes })
   | (Titled & { kind: 'chips'; chips: Chip[]; large: boolean })
   | (Titled & { kind: 'tubes'; tubes: Tube[] })
-  | { kind: 'fill'; full: number; left: string; right: string }
+  /** `also` is something else of the same kind that is worth telling: its name, and how it is. */
+  | { kind: 'fill'; full: number; left: string; right: string; also?: Row | null }
   | (Titled & { kind: 'table'; rows: Row[] })
   | { kind: 'note'; text: string }
 
@@ -112,16 +113,17 @@ export type CardView = {
   /** The component it has the colour of, when it is not its own. */
   tone?: Part
   /** A battery is drawn beside its figure too. */
-  battery?: { percent: number; plugged: boolean; low: boolean }
+  battery?: Cell
 }
+/** What a battery holds, whether it is plugged in, and whether that is little. */
+export type Cell = { percent: number; plugged: boolean; low: boolean }
 /** A component on its own: how it is, and how it has been. `about` is what it is, by its name, and
  *  `none` what is said when there is nothing of it. */
 export type PanelView = { about?: string | null; blocks: PanelBlock[]; none?: Note }
 
 /** What a component has to say of itself. */
 export type PartView = {
-  /** Its name on this host: a GPU's memory is not always its own. */
-  name(host: Host): string
+  name(): string
   /** Whether the host has it at all. What it has and could not be read is said, not hidden. */
   has(host: Host): boolean
   card(host: Host): CardView | null
@@ -209,20 +211,27 @@ export function pairOf(id: string, [first, second]: readonly [Chart | null, Char
   return { id, title: noteOf([title, why || '']), note, halves: [half(first, told[0]), half(second, told[1])], whole }
 }
 
+/** The component a graph is of, and its host: for its name to be of no other on the same page. */
+export type Whose = { part: string; host: string }
+
 /** How high a small graph is, on a card. */
 const SMALL = 54
 export const graph = (chart: Chart | null, height: number): Block[] => (chart ? [{ kind: 'graph', chart, axes: true, height }] : [])
 export const smallGraph = (chart: Chart | null): Block[] => (chart ? [{ kind: 'graph', chart, axes: false, height: SMALL }] : [])
 export const pairGraph = (pair: Pair | null, { height = SMALL, ...onCard }: { height?: number; leads?: true; under?: 'now' | 'moved' } = {}): Block[] => (pair ? [{ kind: 'pair', pair, height, ...onCard }] : [])
 
-/** What is being read off a drawing, in place of what is now: a figure and what is said beside it. */
-export type Out = { figure: Figure; note: Note }
+/** What is being read off a drawing, in place of what is now: a figure and what goes beside it. */
+export type Out = { figure: Figure; note: Note; battery?: Cell }
 
 /** A graph's, in the stretch being read. */
 export function readOff(chart: Chart, read: Read): Out {
   const peak = read.peak === null || read.value === null ? null : chart.show(read.peak)
   const note = peak && peak !== chart.show(read.value!) ? say('block.upTo', { span: read.when, value: peak }) : read.when
-  return { figure: { ...split(valueOf(chart, read)), red: chart.limit !== null && read.value !== null && read.value >= chart.limit }, note: noteOf(note) }
+  return {
+    figure: { ...split(valueOf(chart, read)), red: chart.limit !== null && read.value !== null && read.value >= chart.limit },
+    note: noteOf(note),
+    ...(chart.charging && { battery: { percent: read.value ?? 0, plugged: read.at !== null && isIn(chart.charging, read.at), low: false } })
+  }
 }
 
 /** The series of a graph, in the order they are read in: the one that is a whole is the last. */
@@ -242,9 +251,11 @@ export function leadOf({ halves, whole }: Pair, reads: readonly Read[] | null): 
   return { figure: { ...figure, value: first.mark + figure.value }, note: noteOf(second.mark + valueOf(second, reads?.[1], 'short'), reads?.[0]!.when) }
 }
 
+/** For how long, in ms, a pair has been read: as long as the one that has been for longest. */
+const longestOf = (pair: Pair): number => Math.max(...chartsOf(pair).map(({ told }) => told))
 /** What time the totals of a pair are of, as text. */
-export const timeOf = ({ halves, whole }: Pair): string | null => {
-  const { told } = whole ?? halves[0]
+export const timeOf = (pair: Pair): string | null => {
+  const told = longestOf(pair)
   return told ? lasting(told) : null
 }
 
@@ -267,12 +278,14 @@ export type Sums = { heads: Column[]; rows: { chart: Chart; cells: string[] }[] 
 type Column = { id: 'now' | 'low' | 'mean' | 'high' | 'total'; text: string }
 export function sumsOf(pair: Pair, reads: readonly Read[] | null): Sums {
   const charts = chartsOf(pair)
+  const longest = longestOf(pair)
   const all: (Column & { cells: (string | null | undefined)[] })[] = [
     { id: 'now', text: reads ? reads[0]!.when : say('block.nowTitle'), cells: charts.map((chart, i) => valueOf(chart, reads?.[i])) },
     { id: 'low', text: say('block.low'), cells: charts.map(({ range }) => range?.low) },
     { id: 'mean', text: say('block.average'), cells: charts.map(({ range }) => range?.mean) },
     { id: 'high', text: say('block.high'), cells: charts.map(({ range }) => range?.high) },
-    { id: 'total', text: timeOf(pair) ?? '', cells: charts.map(({ total }) => total) }
+    // What one came to in less time than another would not be of the time that is over it.
+    { id: 'total', text: timeOf(pair) ?? '', cells: charts.map(({ total, told }) => (told === longest ? total : null)) }
   ]
   const known = all.filter(({ cells }) => cells.some(Boolean))
   return { heads: known.map(({ id, text }) => ({ id, text })), rows: charts.map((chart, i) => ({ chart, cells: known.map(({ cells }) => cells[i] ?? '–') })) }

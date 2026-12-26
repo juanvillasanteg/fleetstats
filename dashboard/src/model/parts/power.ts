@@ -1,5 +1,5 @@
 // The watts the chips say they draw, and what makes them.
-import { known, NOTHING, type Series } from '../../charts/slots.ts'
+import { NOTHING } from '../../charts/slots.ts'
 import { wattHours, watts } from '../../text/figures.ts'
 import { say } from '../../text/index.ts'
 import { powerOf } from '../host.ts'
@@ -9,19 +9,20 @@ import { spendersOf } from './processes.ts'
 
 /** Joules in a watt-hour. */
 const HOUR_S = 3_600
-const WATTS = { show: watts, least: 10, sum: (joules: number): string => wattHours(joules / HOUR_S) }
+/** How watts are drawn: nobody knows how many a computer can draw. */
+const WATTS = { show: watts, least: 10, boundless: true, sum: (joules: number): string => wattHours(joules / HOUR_S) }
 
-/** What both chips draw, one on top of the other. While one of them is missing both are left out, as
- *  they are from their sum: it would drop for as long as that lasts. */
+/** What both chips draw, one on top of the other. While one of them is not known, as that of a GPU that
+ *  is asleep, there is only the other, and no total: it would drop for as long as that lasts. */
 function both(host: Host): Pair | null {
   const { machine, fleet } = host
   const power = powerOf(machine)
   const [cpu, gpu] = [seriesOf(machine, 'cpuw'), seriesOf(machine, 'gpuw')]
   if (!power || power.cpu === null || power.gpu === null) return null
-  const sum = (cpu && gpu && seriesOf(machine, 'power')) ?? NOTHING
-  const where = (one: Series | null): Series => ({ t: sum.t, v: sum.v.map((watts, i) => (known(watts) ? one!.v[i] : null)) })
-  const whole = chart('power', sum, fleet, { ...WATTS, title: say('block.total'), now: power.total })
-  const parts = [chart('cpuw', where(cpu), fleet, { ...WATTS, title: say('part.cpu'), now: power.cpu }), chart('gpuw', where(gpu), fleet, { ...WATTS, title: say('part.gpu'), now: power.gpu })] as const
+  const parts = [chart('cpuw', cpu ?? NOTHING, fleet, { ...WATTS, title: say('part.cpu'), now: power.cpu }), chart('gpuw', gpu ?? NOTHING, fleet, { ...WATTS, title: say('part.gpu'), now: power.gpu })] as const
+  // One on its own can have drawn more than both together when they are both known.
+  const least = Math.max(...parts.map(({ top }) => top))
+  const whole = chart('power', (cpu && gpu && seriesOf(machine, 'power')) ?? NOTHING, fleet, { ...WATTS, least, title: say('block.total'), now: power.total })
   return pairOf('power', parts, [{ tone: 'cpu' }, { tone: 'gpu' }], { title: say('block.watts'), why: say('why.power'), note: noteOf(oldOf(machine.system?.power?.ageMs)), whole })
 }
 
@@ -40,17 +41,14 @@ export const power: PartView = {
 
   card(host) {
     const pair = both(host)
-    if (!pair) {
-      const chart = one(host)
-      return chart && { figure: chart.figure, note: chart.note, blocks: smallGraph(chart) }
-    }
-    const { figure, told, range } = pair.whole!
-    const high = told ? range?.high : null
-    return {
-      figure,
-      note: noteOf([high ? say('note.upTo', { value: high }) : '', say('why.power')], oldOf(host.machine.system?.power?.ageMs)),
-      blocks: pairGraph(pair, { leads: true, under: 'now' })
-    }
+    const main = pair?.whole ?? one(host)
+    if (!main) return null
+    const { figure, note, told, range } = main
+    const high = told && range ? say('note.upTo', { value: range.high }) : ''
+    const old = oldOf(host.machine.system?.power?.ageMs)
+    return pair
+      ? { figure, note: noteOf([high, say('why.power')], old), blocks: pairGraph(pair, { leads: true, under: 'now' }) }
+      : { figure, note: noteOf(high, [note.text, note.why]), blocks: smallGraph(main) }
   },
 
   panel(host) {

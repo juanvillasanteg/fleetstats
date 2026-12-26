@@ -3,7 +3,7 @@
 import { assert, describe, test } from 'orca/testing'
 import { shapesOf, slotsFor, stopsOf, type Look, type Shape, type Spec } from '../dashboard/src/charts/plan.ts'
 import { frameOf, GAP_MS, slotAt, slotsOf, type Series } from '../dashboard/src/charts/slots.ts'
-import { DEMO, divide, divideAll, divideDemo, readAt } from '../dashboard/src/model/graph.ts'
+import { behindOf, DEMOS, divide, divideAll, divideDemo, readAt } from '../dashboard/src/model/graph.ts'
 
 const SEC = 1_000
 const MIN = 60 * SEC
@@ -183,20 +183,42 @@ describe('two series that add up', () => {
       }
     }
   })
-  test('where there is no whole there are no parts', () => {
-    const late = { t: sum.t, v: sum.v.map((value, i) => (i < 200 ? null : value)) }
-    const [a] = all('bars', [specs[0]!, specs[1]!, { ...specs[2]!, series: late }])
-    assert.deepEqual([a!.slots[0], a!.slots.at(-1) === null], [null, false])
+  /** All three with these readings of one of the parts missing, and of the whole. */
+  const without = (which: 0 | 1, isMissing: (i: number) => boolean): Spec[] =>
+    specs.map((one, k) => (k === which || k === 2 ? { ...one, series: { t: one.series.t, v: one.series.v.map((value, i) => (isMissing(i) ? null : value)) } } : one))
+  test('while one is not known the other is as it was, and there is no whole', () => {
+    for (const style of ['bars', 'lines', 'pixels'] as const) {
+      const [a, b, whole] = all(style, without(1, (i) => i < 200))
+      const before = all(style)[0]!.slots
+      assert.deepEqual([b!.slots[0], whole!.slots[0]], [null, null], style)
+      assert.ok(a!.slots.every((slot) => slot !== null), style)
+      assert.equal(a!.slots[1]!.mean, before[1]!.mean, style)
+      assert.equal(a!.slots[1]!.peak, a!.slots[1]!.mean, 'with nothing over it that would pass for the second')
+      const drawn = shapesOf(specs[0]!, { style, heat: false }, a!.slots, a!.frame, SIZE, null, true)
+      assert.ok(Math.min(...drawn.flatMap(({ d }) => [...d.matchAll(/M(-?[\d.]+)/g)].map(([, x]) => Number(x)))) < SIZE.width / 20, 'and it is drawn from the start')
+    }
   })
-  test('one is drawn over the whole: nothing shows through it, and both have the colour of the whole', () => {
-    const inkOf = (style: Look['style'], heat = false): string => {
-      const [a, , whole] = all(style)
-      return inks(shapesOf(specs[0]!, { style, heat }, a!.slots, a!.frame, SIZE, null, whole!.slots))
+  test('nor does one come to more than the whole where only some moments of a stretch have both', () => {
+    // What the first drew alone was more than the two together later, in the same stretch.
+    const alone = readings(360, 5 * SEC, (i) => (i % 12 < 6 ? 20 : 150))
+    const some = without(1, (i) => i % 12 < 6).map((one, k) => (k === 0 ? { ...one, series: alone } : one))
+    const [a, , whole] = all('bars', some)
+    for (const [k, slot] of whole!.slots.entries()) assert.ok(a!.slots[k]!.mean <= slot!.mean, `${k}: ${a!.slots[k]!.mean} of ${slot!.mean}`)
+  })
+  test('and the second alone, where the first is not known, is behind it as the whole would be', () => {
+    const divided = all('bars', without(0, (i) => i < 200))
+    assert.deepEqual([divided[0]!.slots[0], divided[2]!.slots[0]], [null, null])
+    const { slots } = behindOf(divided)
+    assert.equal(slots[0], divided[1]!.slots[0])
+    assert.equal(slots.at(-1), divided[2]!.slots.at(-1))
+  })
+  test('one is drawn over the whole, and nothing shows through it', () => {
+    const inkOf = (style: Look['style']): string => {
+      const [a] = all(style)
+      return inks(shapesOf(specs[0]!, { style, heat: false }, a!.slots, a!.frame, SIZE, null, true))
     }
     assert.equal(inkOf('bars'), 'mean, mean now', 'without the faint part, which would pass for the second')
     assert.equal(inkOf('lines'), 'area, line, under')
-    const tall = all('bars', specs.map((one) => ({ ...one, top: 100 })))
-    assert.match(inks(shapesOf({ ...specs[0]!, top: 100 }, { style: 'bars', heat: true }, tall[0]!.slots, tall[0]!.frame, SIZE, null, tall[2]!.slots)), /^mean h4, mean h4 now$/)
   })
 })
 
@@ -212,8 +234,8 @@ describe('reading a graph', () => {
   test('where nothing was read there is no value', () => {
     assert.equal(readAt(divide(spec({ series: { t: [NOW], v: [50] } }), 'bars', 150, 30 * MIN, NOW), 'bars', 0).value, null)
   })
-  test('the samples of the settings have several components, and fill any width', () => {
-    assert.deepEqual(DEMO.map((specs) => specs.map(({ tone }) => tone)), [['cpu'], ['memory'], ['network', 'network']])
-    for (const style of ['bars', 'lines', 'pixels'] as const) for (const demo of DEMO.flat()) assert.ok(divideDemo(demo, style, 20).slots.every((slot) => slot !== null && slot.mean >= 14))
+  test('the samples of the settings are of one component for the style and of three for the colours, and fill any width', () => {
+    assert.deepEqual(Object.values(DEMOS).map((all) => all.map(({ tone }) => tone)), [['cpu'], ['cpu', 'gpu', 'memory']])
+    for (const style of ['bars', 'lines', 'pixels'] as const) for (const demo of Object.values(DEMOS).flat()) assert.ok(divideDemo(demo, style, 20).slots.every((slot) => slot !== null && slot.mean >= 14))
   })
 })

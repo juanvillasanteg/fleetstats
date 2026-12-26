@@ -25,8 +25,16 @@ export type Kind = keyof typeof NAMES | 'program'
 
 const KINDS: ReadonlyMap<string, Kind> = new Map(Object.entries(NAMES).flatMap(([kind, names]) => names.split(', ').map((name) => [name, kind as Kind])))
 
-/** "Google Chrome Helper (Renderer)" is of Google Chrome, and python3.12 is Python. */
+/** A Mac gives 16 letters of a name, and Linux 15 of what somebody else runs. */
+const CUTS = [16, 15]
+/** The names above that are longer, as they come then. */
+const CUT: ReadonlyMap<string, Kind> = new Map(CUTS.flatMap((most) => [...KINDS].filter(([name]) => name.length > most).map(([name, kind]) => [name.slice(0, most).trim(), kind])))
+
+/** "Google Chrome Helper (Renderer)" is of Google Chrome, also when it comes as "Google Chrome He", and
+ *  python3.12 is Python. */
 export function kindOf(name: string): Kind {
-  const plain = name.toLowerCase().replace(/ helper(?: \([^)]*\))?$/, '')
-  return KINDS.get(plain) ?? KINDS.get(plain.replace(/-?\d+(?:\.\d+)*$/, '')) ?? 'program'
+  const whole = name.toLowerCase()
+  const cut = CUTS.includes(whole.length)
+  const plain = whole.replace(cut ? / h(?:e(?:l(?:p(?:e(?:r(?: \(?.*)?)?)?)?)?)?$/ : / helper(?: \([^)]*\))?$/, '')
+  return KINDS.get(plain) ?? CUT.get(plain) ?? KINDS.get(plain.replace(/-?\d+(?:\.\d+)*$/, '')) ?? 'program'
 }

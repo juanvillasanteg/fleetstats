@@ -3,14 +3,14 @@
 <script lang="ts">
   import type { Look } from '../../charts/plan.ts'
   import { divideEstimate, HANGS_AT, hoursOf, type Read } from '../../model/graph.ts'
-  import { chartsOf, legendOf, valueOf, type Chart, type Pair } from '../../model/view.ts'
+  import { chartsOf, legendOf, valueOf, type Chart, type Pair, type Whose } from '../../model/view.ts'
   import { clock, inWords } from '../../text/figures.ts'
   import { say } from '../../text/index.ts'
   import Graph from '../Graph.svelte'
   import Plot from '../Plot.svelte'
 
-  type Props = { drawn: Chart | Pair; axes: boolean; height: number; host: string; look: Look; period: number; now: number; onread: (reads: Read[] | null) => void }
-  let { drawn, axes, height, host, look, period, now, onread }: Props = $props()
+  type Props = { drawn: Chart | Pair; axes: boolean; height: number; whose: Whose; look: Look; period: number; now: number; onread: (reads: Read[] | null) => void }
+  let { drawn, axes, height, whose, look, period, now, onread }: Props = $props()
 
   let width = $state(0)
   const charts = $derived(chartsOf(drawn))
@@ -51,7 +51,7 @@
 <div class={['chart', axes && 'axes']} style:--height="{height}px" style:--zero="{100 - zero}%">
   <div class={['area lines', hangs && 'hangs']}>
     <div class="past" style:width="{past}%" bind:clientWidth={width}>
-      <Plot specs={charts} {look} {period} {now} label={say('graph.label', { part: drawn.title.text, host, time: inWords(period) })} {words} {onread} />
+      <Plot specs={charts} {look} {period} {now} label={say('graph.label.one', { ...whose, graph: drawn.title.text, time: inWords(period) })} {words} {onread} />
     </div>
     {#if main.limit !== null && axes}<i class="limit" style:bottom="{(main.limit / main.top) * 100}%"></i>{/if}
     {#if ahead}
@@ -69,7 +69,7 @@
       {#if until}<em>{clock(until)}</em>{/if}
     </div>
   {:else if estimate}
-    <div class="ends" aria-hidden="true"><span>{clock(now - period)}</span><span class="now" style:left="{past}%">{say('block.nowTitle')}</span><span>{clock(until!)}</span></div>
+    <div class="ends" aria-hidden="true"><span>{clock(now - period)}</span><span class="now" style:--at="{past}%">{say('block.nowTitle')}</span><span>{clock(until!)}</span></div>
   {/if}
   {#if legend.length}<ul>{#each legend as { text, ink } (text)}<li><i class={['swatch', ink]}></i>{text}</li>{/each}</ul>{/if}
 </div>
@@ -85,7 +85,8 @@
   .ahead path { fill: none; stroke: var(--b0); stroke-width: 2; stroke-dasharray: .1 5; stroke-linecap: round; vector-effect: non-scaling-stroke; }
   .estimated { position: absolute; top: 0; right: 0; height: 100%; pointer-events: none; }
   .ends { position: relative; }
-  .now { position: absolute; translate: -50% 0; }
+  /* The hour at the end has its room, however little there is to come. */
+  .now { position: absolute; left: min(var(--at), 100% - 50px); translate: -50% 0; }
   ul { grid-column: 1 / -1; list-style: none; display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; font-size: 11px; line-height: 14px; color: var(--muted); white-space: nowrap; }
   li { display: flex; align-items: center; gap: 5px; }
   .empty { position: absolute; top: 50%; left: 50%; translate: -50% -50%; padding: 0 8px; background: var(--card); font-size: 11px; color: var(--muted); white-space: nowrap; pointer-events: none; }

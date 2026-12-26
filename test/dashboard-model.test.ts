@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { assert, describe, test } from 'orca/testing'
 import { host, SCENES, THRESHOLDS } from '../dashboard/dev/samples.ts'
 import { en } from '../dashboard/src/text/en.ts'
-import { clock, degrees, diskSize, gibTotal, inWords, lasting, memorySize, span, speed, speedFull, watts } from '../dashboard/src/text/figures.ts'
+import { clock, degrees, diskSize, gibTotal, inWords, lasting, memorySize, span, spanShort, speed, speedFull, watts } from '../dashboard/src/text/figures.ts'
 import { figure, say, type Key } from '../dashboard/src/text/index.ts'
 import type { Fleet } from '../dashboard/src/model/fleet.ts'
 import { hoursOf } from '../dashboard/src/model/graph.ts'
@@ -80,6 +80,7 @@ describe('texts', () => {
   })
   test('the time the graphs cover is said in hours from one up, for whenever there are longer ones', () => {
     assert.deepEqual([5, 30, 60, 360].map(span), ['5 min', '30 min', '1 h', '6 h'])
+    assert.deepEqual([5, 15, 30, 60, 360].map(spanShort), ['5m', '15m', '30m', '1h', '6h'], 'and in short on its button')
     const hours = (period: number): number => hoursOf('bars', 320, period * MIN, NOW).length
     assert.ok([5, 15, 30, 60, 360].map(hours).every((count) => count >= 2 && count <= 5))
   })
@@ -309,7 +310,7 @@ describe('a card', () => {
   test('a warning is on the figure over its limit and no other', () => {
     const c = card(machine(() => [20, 90]))
     assert.deepEqual(c.graphs.map(({ red }) => red), [false, true])
-    assert.deepEqual(shown(c.graphs[1]!, { value: 40, peak: 44, when: '13:44-13:46' }), { figure: '40', note: '13:44-13:46', red: false })
+    assert.deepEqual(shown(c.graphs[1]!, { value: 40, peak: 44, when: '13:44-13:46', at: NOW }), { figure: '40', note: '13:44-13:46', red: false })
   })
   test('names are short enough for a third of a card', () => {
     assert.deepEqual(['NVIDIA GeForce RTX 4080', 'Intel(R) Iris(R) Xe Graphics', 'AMD Radeon RX 7900 XTX', '', null].map(gpuName), ['RTX 4080', 'Iris Xe', 'Radeon RX 7900 XTX', null, null])

@@ -8,6 +8,7 @@ import { AT_ONCE, launch, ORIGIN, serve, show, type Shown } from './browser.ts'
 import { BY_HEIGHT, COLORS, DEFAULTS, STYLES } from '../src/data/prefs.ts'
 import { PARTS } from '../src/model/host.ts'
 import { TRIES, type FakeOrca } from './fake-orca.ts'
+import { COVER, open as openMedia } from './media.ts'
 import { ALIASES, SCENES, type Scene } from './samples.ts'
 
 declare global {
@@ -104,18 +105,35 @@ const asksName = (page: Page): Promise<number> => setup(page).locator('input').c
 const nameField = (page: Page): Promise<[boolean, string]> => setup(page).getByRole('textbox').evaluate((field) => [field === document.activeElement, (field as HTMLInputElement).value])
 const pressSetup = (page: Page, name: string): Promise<void> => setup(page).getByRole('button', { name, exact: true }).click()
 /** How light each of these is drawn, as L* of CIELAB: the same for whoever does not tell colours apart. */
-const lightness = async (all: Locator, what: 'backgroundColor' | 'fill'): Promise<number[]> =>
+const lightness = async (all: Locator, what: Drawn): Promise<number[]> =>
   (await colours(all, what)).map(([r, g, b]) => 116 * Math.cbrt(0.2126 * r! + 0.7152 * g! + 0.0722 * b!) - 16)
-/** What each of these is drawn with: red, green and blue, from 0 to 1 and linear. */
-const colours = (all: Locator, what: 'backgroundColor' | 'fill'): Promise<number[][]> =>
+type Drawn = 'backgroundColor' | 'fill' | 'stroke' | 'stopColor'
+/** What each of these is seen as, on its card: red, green and blue, from 0 to 1 and linear. */
+const colours = (all: Locator, what: Drawn): Promise<number[][]> =>
   all.evaluateAll((all, what) => {
     const paper = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true })!
     return all.map((one) => {
+      let through = 1
+      for (let node: Element | null = one; node; node = node.parentElement) through *= Number(getComputedStyle(node).opacity)
+      paper.globalAlpha = 1
+      paper.fillStyle = getComputedStyle(one.closest('.card')!).backgroundColor
+      paper.fillRect(0, 0, 1, 1)
+      paper.globalAlpha = through
       paper.fillStyle = getComputedStyle(one)[what]
       paper.fillRect(0, 0, 1, 1)
       return [...paper.getImageData(0, 0, 1, 1).data].slice(0, 3).map((value) => (value <= 10 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4))
     })
   }, what)
+/** What a line and a column of pixels take their colour from, by height from the bottom, in one of the
+ *  drawings of a graph. A bar is of one colour, or of the five there are. */
+const inkOf = (style: string): { what: string; as: Drawn } => (style === 'bars' ? { what: '.mean:not(.now)', as: 'fill' } : { what: '.graph defs linearGradient:first-of-type stop', as: 'stopColor' })
+/** How far apart these two are in light at the height where they are the closest. */
+async function apart(one: Locator, other: Locator, style: string): Promise<number> {
+  const { what, as } = inkOf(style)
+  const [a, b] = [await lightness(one.locator(what), as), await lightness(other.locator(what), as)]
+  assert.ok(a.length && (style === 'bars' || a.length === b.length), `${style}: ${a.length} and ${b.length}`)
+  return Math.min(...(style === 'bars' ? [Math.abs(a[0]! - b[0]!)] : a.map((light, i) => Math.abs(light - b[i]!))))
+}
 /** The hue of a colour in OKLCH, in degrees, and how much of it there is. */
 function hueOf([r, g, b]: number[]): { hue: number; chroma: number } {
   const [l, m, s] = [0.4122 * r! + 0.5363 * g! + 0.0514 * b!, 0.2119 * r! + 0.6807 * g! + 0.1074 * b!, 0.0883 * r! + 0.2817 * g! + 0.63 * b!].map(Math.cbrt) as [number, number, number]
@@ -254,13 +272,80 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.deepEqual(await icons('[role^=menuitem]'), three)
     }))
 
-  test('beside a logo there is room at 300 px for a name of ten letters, and for the menu of hosts', () =>
-    on({ ...at('linux-amd'), width: 300 }, async (page) => {
-      assert.deepEqual(await page.locator('[data-layer="page"] h1').evaluate((name) => [name.textContent, name.scrollWidth - name.clientWidth]), ['render-box', 0])
+  for (const width of [264, 300, 406]) {
+    test(`at ${width} px the time of the graphs is a short button beside the name, the same one everywhere`, () =>
+      on({ live: false, width }, async (page) => {
+        const said = async (where: string): Promise<number[]> => {
+          const button = periods(page)
+          assert.deepEqual([await button.innerText(), await button.locator('svg').count(), await button.getAttribute('aria-label')], ['30m', 0, FIRST], where)
+          const [time, name] = [(await button.boundingBox())!, (await page.locator(`[data-layer="${where}"] h1`).boundingBox())!]
+          assert.ok(Math.abs(time.y + time.height / 2 - (name.y + name.height / 2)) <= 10 && name.x + name.width <= time.x, `${where}: ${JSON.stringify([name, time])}`)
+          return [time.width, time.height]
+        }
+        const size = await said('overview')
+        assert.ok(size[0]! <= 46, String(size))
+        await page.locator('[data-id="linux-amd"] .who').click()
+        assert.deepEqual(await said('page'), size)
+        await card(page, 'cpu').locator('h2 button').first().click()
+        assert.deepEqual(await said('part'), size)
+      }))
+
+    test(`at ${width} px a name has all the room that is left, and the menu of hosts fits`, () =>
+      on({ live: false, width }, async (page) => {
+        const cut = (what: string): Promise<string[]> => page.locator(what).evaluateAll((all) => all.filter((name) => name.scrollWidth > name.clientWidth).map((name) => name.textContent!))
+        assert.deepEqual(await cut('.host .who b'), [])
+        await page.locator('[data-id="linux-amd"] .who').click()
+        assert.deepEqual(await cut('[data-layer="page"] h1'), width < 300 ? ['render-box'] : [], 'of ten letters')
+        await page.getByRole('button', { name: 'Host', exact: true }).click()
+        const { x, width: wide } = (await page.getByRole('menu').boundingBox())!
+        assert.ok(x >= 0 && x + wide <= width, `from ${x} to ${x + wide}`)
+      }))
+  }
+
+  test('no two graphs of a page or of a panel have the same name for a screen reader', async () => {
+    for (const [scene, id] of [['three', 'linux-amd'], ['three', 'local'], ['macs', 'local'], ['laptops', 'dozing']] as const) {
+      await on({ ...at(id), scene }, async (page) => {
+        const names = (): Promise<string[]> => page.locator('[data-layer]:not([inert]) [role="slider"]').evaluateAll((all) => all.map((one) => one.getAttribute('aria-label')!))
+        const parts = await page.locator('[data-layer="page"] [data-part]').evaluateAll((all) => all.map((card) => (card as HTMLElement).dataset.part!))
+        const unlike = async (where: string): Promise<string[]> => {
+          await drawn(page)
+          const all = await names()
+          assert.equal(new Set(all).size, all.length, `${id}, ${where}: ${all}`)
+          return all
+        }
+        const name = await page.locator('[data-layer="page"] h1').innerText()
+        const all = await unlike('page')
+        for (const part of ['CPU', 'GPU']) assert.ok(all.includes(`${part} of ${name}, Usage, last 30 minutes`), String(all))
+        for (const part of parts) {
+          await card(page, part).locator('h2 button').first().click()
+          await sheet(page).locator(`main.tone-${part}`).waitFor()
+          await unlike(part)
+          await page.keyboard.press('Escape')
+          await sheet(page).waitFor({ state: 'detached' })
+        }
+      })
+    }
+  })
+
+  test('the logo of a system is as large in the menu of hosts as on their cards', () =>
+    on({ live: false }, async (page) => {
+      const sizes = (where: string): Promise<number[]> => page.locator(`${where} .system-icon`).evaluateAll((all) => all.map((logo) => logo.getBoundingClientRect().width))
+      const cards = await sizes('.host')
+      await page.locator('[data-id="wsl"] .who').click()
       await page.getByRole('button', { name: 'Host', exact: true }).click()
-      const { x, width } = (await page.getByRole('menu').boundingBox())!
-      assert.ok(x >= 0 && x + width <= 300, `from ${x} to ${x + width}`)
+      assert.deepEqual(await sizes('[role^=menuitem]'), cards)
+      assert.ok(Math.min(...cards) >= 14, String(cards))
     }))
+
+  test('the cover has the logo of no system, and all the rest', async () => {
+    assert.equal(COVER.length, 2)
+    for (const view of COVER) {
+      const page = await openMedia(browser, view, 'dark', 860, true)
+      assert.equal(await page.locator('.system-icon').count(), 0)
+      assert.ok((await page.locator('.icon').count()) > 5 && (await page.getByText('render-box').count()) > 0)
+      await page.context().close()
+    }
+  })
 
   test('at 300 px a note with no room beside its figure goes under it, whole, and nothing moves when the graph is read', () =>
     on({ ...at('local'), scene: 'odd', width: 300 }, async (page) => {
@@ -304,7 +389,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         await page.locator('.host .system-icon').first().waitFor({ state: 'detached' })
         const text = await page.locator('.host .how').first().evaluate((node) => Math.round(node.getBoundingClientRect().left))
         assert.deepEqual([await lefts(), known], [[text, text, text], [text + 21, text + 21, text + 21]])
-        assert.equal(await page.locator('.host header').evaluateAll((all) => all.filter((one) => one.scrollWidth > one.clientWidth).length), 0)
+        assert.equal(await page.locator('.host header').evaluateAll((all) => all.flatMap((one) => [...one.children].filter((child) => child.getBoundingClientRect().right > one.getBoundingClientRect().right + 1)).length), 0)
         await page.locator('[data-id="wsl"] .who').click()
         assert.equal(await page.locator('[data-layer="page"] .names .system-icon').count(), 0)
       })
@@ -349,7 +434,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await page.locator('path.pixels').first().waitFor()
       const { style, colors, rate, minutes } = await saved(page)
       assert.deepEqual({ style, colors, rate, minutes }, { style: 'pixels', colors: 'heatmap', rate: 500, minutes: 5 })
-      assert.equal(await covered(page), '5 min')
+      assert.equal(await covered(page), '5m')
     }))
 
   test('one button says how much time the graphs cover and changes it, in the overview, on a page and in a panel', () =>
@@ -358,7 +443,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       const choose = async (time: string, keys: string[]): Promise<void> => {
         await periods(page).focus()
         for (const key of keys) await page.keyboard.press(key)
-        assert.deepEqual([plain(await focused(page)), await covered(page), await page.getByRole('menu').count()], [`Period of every graph: ${time}`, time, 0])
+        assert.deepEqual([plain(await focused(page)), await covered(page), await page.getByRole('menu').count()], [`Period of every graph: ${time}`, time.replace(' min', 'm'), 0])
       }
       assert.match((await bars())!, /last 30 minutes$/)
       // The three there are, with the one in use ticked.
@@ -369,11 +454,11 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.match((await bars())!, /last 5 minutes$/)
       await page.keyboard.press('Escape')
       await page.locator('[data-layer="part"]').waitFor({ state: 'detached' })
-      assert.equal(await covered(page), '5 min')
+      assert.equal(await covered(page), '5m')
       await choose('15 min', ['Enter', 'ArrowDown', 'Enter'])
       await page.keyboard.press('Escape')
       await page.locator('[data-layer="page"]').waitFor({ state: 'detached' })
-      assert.equal(await covered(page), '15 min')
+      assert.equal(await covered(page), '15m')
       assert.equal((await saved(page)).minutes, 15)
     }))
 
@@ -863,53 +948,56 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.match(plain((await plot.getAttribute('aria-valuetext'))!), /^\d\d:\d\d-\d\d:\d\d: CPU \d+ W, GPU \d+ W, Total \d+ W$/)
     }))
 
-  for (const theme of ['dark', 'light'] as const) {
-    test(`the two parts of a graph differ in how light they are, in every palette of the ${theme} theme`, () =>
+  for (const theme of ['dark', 'light'] as const) for (const style of STYLES) {
+    test(`the two parts of a graph differ in how light they are, as ${style}, in every palette of the ${theme} theme`, () =>
       on({ ...at('linux-amd', 'power'), theme }, async (page) => {
-        await sheet(page).locator('td').first().waitFor()
         for (const colors of COLORS) {
-          for (const style of STYLES) {
-            await choose(page, { colors, style })
-            await sheet(page).locator('td').first().waitFor()
-            const swatches = await lightness(sheet(page).locator('table i'), 'backgroundColor')
-            assert.ok(Math.abs(swatches[0]! - swatches[1]!) >= 15, `${colors}, ${style}: ${swatches.map(Math.round)}`)
-            if (style !== 'bars') continue
-            // The newest bar, which is lit, and any other.
-            for (const now of ['.now', ':not(.now)']) {
-              const bars = sheet(page).locator(`[data-graph="power"] .mean${now}`)
-              // However high they are, in the palettes that go by that.
-              for (const height of BY_HEIGHT.has(colors) ? [0, 1, 2, 3, 4] : [null]) {
-                if (height !== null) await bars.evaluateAll((all, height) => all.forEach((one) => one.setAttribute('class', one.getAttribute('class')!.replace(/\bh\d\b/, `h${height}`))), height)
-                const [whole, part] = await lightness(bars, 'fill').then((all) => [all[0]!, all.at(-1)!])
-                assert.ok(Math.abs(whole! - part!) >= 15, `${colors}, bars ${now} ${height}: ${[whole, part].map((l) => Math.round(l!))}`)
-              }
-            }
+          await choose(page, { colors, style })
+          await sheet(page).locator('td').first().waitFor()
+          const swatches = await lightness(sheet(page).locator('table i'), 'backgroundColor')
+          assert.ok(Math.abs(swatches[0]! - swatches[1]!) >= 15, `${colors}: ${swatches.map(Math.round)}`)
+          if (style !== 'bars') {
+            const layers = sheet(page).locator('[data-graph="power"] .over')
+            const far = await apart(layers.nth(0), layers.nth(1), style)
+            assert.ok(far >= 15, `${colors}: ${Math.round(far)}`)
+            continue
+          }
+          // The newest bar, which is lit, and any other.
+          for (const now of ['.now', ':not(.now)']) {
+            const [whole, part] = await lightness(sheet(page).locator(`[data-graph="power"] .mean${now}`), 'fill').then((all) => [all[0]!, all.at(-1)!])
+            assert.ok(Math.abs(whole! - part!) >= 15, `${colors}, ${now}: ${[whole, part].map((l) => Math.round(l!))}`)
           }
         }
       }))
-  }
 
-  for (const theme of ['dark', 'light'] as const) {
-    test(`what comes in and what goes out, which touch, differ in how light they are, in every palette of the ${theme} theme`, () =>
+    test(`what comes in and what goes out, which touch, differ in how light they are, as ${style}, in every palette of the ${theme} theme`, () =>
       on({ ...at('linux-amd'), theme }, async (page) => {
         for (const colors of COLORS) {
-          await choose(page, { colors })
+          await choose(page, { colors, style })
           for (const part of ['network', 'disk']) {
-            await card(page, part).locator('.down .mean').first().waitFor()
-            const [[first], [second]] = [await lightness(card(page, part).locator('.half:not(.down) .mean:not(.now)'), 'fill'), await lightness(card(page, part).locator('.down .mean:not(.now)'), 'fill')]
-            // In some it is the same colour, and what is behind shows through.
-            const through = await card(page, part).locator('.down').evaluate((half) => Number(getComputedStyle(half).opacity))
-            assert.ok(through < 0.7 || Math.abs(first! - second!) >= 6, `${colors}, ${part}: ${[first, second].map((l) => Math.round(l!))}`)
+            const halves = card(page, part).locator('.half')
+            await halves.nth(1).locator(inkOf(style).what).first().waitFor({ state: 'attached' })
+            const far = await apart(halves.nth(0), halves.nth(1), style)
+            assert.ok(far >= 6, `${colors}, ${part}: ${Math.round(far)}`)
           }
         }
       }))
 
-    test(`the level of a battery, when it was charging and what is estimated differ in how light they are, in every palette of the ${theme} theme`, () =>
+    test(`the level of a battery, when it was charging and what is estimated differ in how light they are, as ${style}, in every palette of the ${theme} theme`, () =>
       on({ ...at('local'), theme }, async (page) => {
         for (const colors of COLORS) {
-          await choose(page, { colors })
+          await choose(page, { colors, style })
           const inks = card(page, 'battery').locator('.chart li i')
           await inks.nth(2).waitFor()
+          if (style !== 'bars') {
+            // What the lines and the pixels have, which is not what the list under them has.
+            const [past, next] = ['.past', '.estimated'].map((where) => card(page, 'battery').locator(where)) as [Locator, Locator]
+            const levels = await lightness(past.locator(inkOf(style).what), 'stopColor')
+            const [green] = await lightness(past.locator(':is(.line, .pixels).charging'), 'stroke')
+            const [left] = await lightness(next.locator(inkOf(style).what), 'stopColor')
+            const said = `${colors}: ${[...levels, green!, left!].map(Math.round)}`
+            assert.ok(levels.every((level) => Math.abs(level - green!) >= 10 && Math.abs(level - left!) >= 15), said)
+          }
           const [level, charging, left] = (await lightness(inks, 'backgroundColor')) as [number, number, number]
           await inks.nth(2).evaluate((ink) => ink.classList.add('charging'))
           const toGo = (await lightness(inks.nth(2), 'backgroundColor'))[0]!
@@ -919,6 +1007,9 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         }
       }))
 
+  }
+
+  for (const theme of ['dark', 'light'] as const) {
     test(`no colour can be taken for the red of a warning, in any palette of the ${theme} theme`, () =>
       on({ ...at('linux-amd'), theme }, async (page) => {
         const inks = [...PARTS.flatMap((part) => [`tone tone-${part}`, `tone tone-${part} second`]), ...[0, 1, 2, 3, 4].map((step) => `h${step}`), 'flat', 'charging'].map((name) => [name, 'var(--tone)'])
@@ -950,7 +1041,10 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         seen.add([...outside, await inks(overview, '.edge')].join())
         await choose(page, { colors, page: 'linux-amd' })
         await card(page, 'disk').locator('.tube').waitFor()
-        assert.deepEqual([await inks(card(page, 'cpu').locator('.plot'), '.mean'), await inks(card(page, 'gpu').locator('.plot').first(), '.mean'), await inks(card(page, 'disk'), '.tube')], outside, colors)
+        const inside = [await inks(card(page, 'cpu').locator('.plot'), '.mean'), await inks(card(page, 'gpu').locator('.plot').first(), '.mean'), await inks(card(page, 'disk'), '.tube')]
+        // By height, a moment later one bar can be of another of the five.
+        if (BY_HEIGHT.has(colors)) inside.forEach((found, i) => assert.ok(found.some((ink) => outside[i]!.includes(ink)), `${colors}: ${found} and ${outside[i]}`))
+        else assert.deepEqual(inside, outside, colors)
       }
       assert.equal(seen.size, COLORS.length, 'and each is another')
     }))
@@ -963,6 +1057,14 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       const samples = (): Promise<string[]> => group.locator('[data-colors]').evaluateAll((all) => all.map((sample) => [...sample.querySelectorAll('path')].map((path) => getComputedStyle(path).fill).join()))
       const first = await samples()
       assert.equal(new Set(first).size, COLORS.length)
+      const drawnIn = (group: string): Promise<string[]> => page.getByRole('group', { name: group }).locator('.sample').evaluateAll((all) => [...new Set(all.map((sample) => [...sample.children].map((one) => one.className.replace(/ svelte-.*/, '')).join()))])
+      assert.deepEqual([await drawnIn('Graph style'), await drawnIn('Colours')], [['tone tone-cpu'], ['tone tone-cpu,tone tone-gpu,tone tone-memory']])
+      for (const width of [264, 300, 406]) {
+        await page.setViewportSize({ width, height: 1_060 })
+        await drawn(page)
+        const wide = await group.locator('.sample').evaluateAll((all) => all.map((sample) => [sample.clientWidth, ...[...sample.children].map((one) => one.clientWidth)]))
+        for (const [all, ...each] of wide) assert.ok(all! >= 90 && Math.min(...each) >= 24 && Math.max(...each) - Math.min(...each) <= 1, `at ${width}: ${all}, ${each}`)
+      }
       for (const button of await group.getByRole('button').all()) {
         await button.click()
         assert.deepEqual(await samples(), first, await button.innerText())
@@ -975,11 +1077,26 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         await choose(page, { colors, style })
         const drawn = { bars: '.mean.flat', pixels: 'stop.flat', lines: 'stop.flat' }[style]
         await card(page, 'network').locator(drawn).first().waitFor({ state: 'attached' })
-        for (const part of ['network', 'disk']) assert.equal(await card(page, part).locator('.plot :is(.h0, .h1, .h2, .h3, .h4)').count(), 0, `${colors}, ${style}, ${part}`)
+        for (const part of ['network', 'disk', 'power']) assert.equal(await card(page, part).locator('.plot :is(.h0, .h1, .h2, .h3, .h4)').count(), 0, `${colors}, ${style}, ${part}`)
         assert.ok((await card(page, 'cpu').locator('.plot :is(.h0, .h1)').count()) > 0, `${colors}, ${style}`)
         assert.match((await card(page, 'disk').locator('.tube').getAttribute('class'))!, /\bh3\b/)
       }
     }))
+
+  for (const theme of ['dark', 'light'] as const) {
+    test(`the squares under the graph of the watts have the colours of what is drawn, in every palette of the ${theme} theme`, () =>
+      on({ ...at('linux-amd'), theme }, async (page) => {
+        for (const colors of COLORS) {
+          await choose(page, { colors })
+          const power = card(page, 'power')
+          await power.locator('li .swatch').nth(1).waitFor()
+          const inks = (await colours(power.locator('li .swatch'), 'backgroundColor')).join(' ')
+          const layers = power.locator('.over')
+          const bars = [1, 0].map(async (i) => (await colours(layers.nth(i).locator('.mean:not(.now)').first(), 'fill'))[0])
+          assert.equal(inks, (await Promise.all(bars)).join(' '), colors)
+        }
+      }))
+  }
 
   test('a battery has its history, green while it was charging, and what is only estimated cannot be read off it', () =>
     on({ ...at('local'), clock: true }, async (page) => {
@@ -993,7 +1110,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.ok(Math.abs(past.x + past.width - next.x) < 1 && next.width > 50, 'one after the other')
       for (const share of [0.05, 0.5, 0.95]) {
         await page.mouse.move(next.x + next.width * share, next.y + next.height - 3)
-        await drawn(page)
+        await later(page)
         assert.deepEqual([await battery.innerText(), await page.locator('.reading').count()], [before, 0], 'it has not been read')
       }
       await page.mouse.move(past.x + 4, past.y + 40)
@@ -1004,6 +1121,73 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await page.keyboard.press('ArrowRight')
       assert.match(plain((await plot.getAttribute('aria-valuetext'))!), /^\d\d:\d\d-\d\d:\d\d: 1[78]%$/)
       assert.equal(await battery.locator('.fill, .tube').count(), 0)
+    }))
+
+  test('while the graph of a battery is read, the one beside the figure has what the figure says', () =>
+    on({ ...at('local'), clock: true }, async (page) => {
+      const battery = card(page, 'battery')
+      const plot = battery.locator('.plot')
+      await plot.scrollIntoViewIfNeeded()
+      const cell = async (): Promise<[full: number, look: string]> => [Math.round(await battery.locator('.cell i').evaluate((one) => (one as HTMLElement).offsetWidth / one.parentElement!.clientWidth * 100) / 10), (await battery.locator('.cell').getAttribute('class'))!.replace(/ ?(cell|svelte-\w+) ?/g, '')]
+      assert.equal((await cell())[1], 'low')
+      const box = (await plot.boundingBox())!
+      // It went from 24% down to 18%, up to 33% while it charged and down again.
+      const read = async (minute: number): Promise<number> => {
+        await page.mouse.move(box.x + (box.width * minute) / 30, box.y + 40)
+        await battery.locator('.figures .note', { hasText: /^\d\d:\d\d-\d\d:\d\d$/ }).waitFor()
+        await drawn(page)
+        const figure = Number.parseInt((await battery.locator('.figures .big').innerText())!)
+        const wide = await battery.locator('.cell i').evaluate((one) => Number.parseFloat((one as HTMLElement).style.width))
+        assert.ok(Math.abs(figure - wide) <= 1, `${figure}% and ${wide}%`)
+        return figure
+      }
+      assert.ok((await read(12)) > 20)
+      assert.equal((await cell())[1], 'plugged', 'green while it was charging')
+      assert.ok((await read(3)) > 18)
+      assert.equal((await cell())[1], '', 'and neither that nor the red of now')
+      await page.mouse.move(2, 2)
+      await battery.getByText('41 min left').waitFor()
+      assert.equal((await cell())[1], 'low')
+    }))
+
+  test('however soon a battery is empty or full, "Now" does not touch the hour of that', async () => {
+    for (const width of [264, 300, 406]) {
+      await on({ ...at('local'), width }, async (page) => {
+        for (const minutesRemaining of [1, 2, 3, 5, 10, 25, 90]) {
+          await page.evaluate((minutesRemaining) => window.fake.change((machines) => machines.map((machine) => (machine.id === 'local' ? { ...machine, system: { ...machine.system!, battery: { ...machine.system!.battery!, minutesRemaining } } } : machine))), minutesRemaining)
+          await card(page, 'battery').getByText(minutesRemaining === 90 ? '1h 30m left' : `${minutesRemaining} min left`).waitFor()
+          const [first, now, last] = await card(page, 'battery').locator('.ends span').evaluateAll((all) => all.map((one) => one.getBoundingClientRect()).map(({ left, right }) => ({ left, right })))
+          assert.ok(first!.right + 3 <= now!.left && now!.right + 3 <= last!.left, `${width} px, ${minutesRemaining} min: ${JSON.stringify([first, now, last])}`)
+        }
+      })
+    }
+  })
+
+  test('one that charges with Windows, which does not say for how long, has an estimate that is said to be so', () =>
+    on({ ...at('local'), scene: 'laptops' }, async (page) => {
+      const note = card(page, 'battery').locator('.figures .note')
+      assert.match(plain((await note.textContent())!), /^about (1h 0m|59 min) to go\. An estimate from how fast it has been going: the system does not say\.$/)
+      assert.deepEqual(await card(page, 'battery').locator('.chart li').allInnerTexts(), ['Charging', 'Estimated'])
+      assert.match(plain((await card(page, 'battery').locator('.plot').getAttribute('aria-valuetext'))!), /^Now: 60%\. Estimated: 100% at about \d\d:\d\d$/)
+    }))
+
+  test('the watts of only one chip have what they come to', () =>
+    on({ ...at('local', 'power'), scene: 'laptops' }, async (page) => {
+      const told = (await sheet(page).locator('[data-graph="cpuw"] dl > div').allInnerTexts()).map((text) => plain(text).replace(/\s+/g, ' '))
+      assert.deepEqual(told.map((text) => text.replace(/[\d.]+(?= W)/, '#').replace(/\d\d:\d\d/, 'then')), ['Highest, then # W', 'Lowest, then # W', 'Average # W', 'In 30 min # Wh'])
+    }))
+
+  test('while a GPU sleeps, what the processor draws is still there, alone and with no total', () =>
+    on({ ...at('dozing', 'power'), scene: 'laptops' }, async (page) => {
+      const power = sheet(page).locator('[data-graph="power"]')
+      const plot = power.locator('.plot')
+      const { width } = (await plot.boundingBox())!
+      const [whole, cpu] = await plot.locator('svg').evaluateAll((all) => all.map((svg) => [...svg.querySelectorAll('.mean')].flatMap((bars) => bars.getAttribute('d')!.match(/M/g) ?? []).length))
+      assert.deepEqual([cpu, whole! > 6 && whole! < 15], [30, true], `${whole} of both`)
+      await plot.hover({ position: { x: width / 2, y: 60 } })
+      await power.locator('th.now', { hasText: /^\d\d:\d\d-\d\d:\d\d$/ }).waitFor()
+      assert.deepEqual((await power.locator('td.now').allInnerTexts()).map((text) => plain(text).replace(/\d+/, '#')), ['# W', '–', '–'])
+      assert.equal(await power.locator('h2 b').innerText(), '–')
     }))
 
   test('a battery that is full and plugged in has only its level', () =>
@@ -1030,14 +1214,16 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   test('why a host is as it is, is for whoever points at the word and for a screen reader, and not in sight', () =>
     on({ live: false }, async (page) => {
       const why = 'CPU has been above 85% for 3 minutes.'
-      for (const word of [page.locator('[data-id="local"] .how > span').first(), page.locator('[data-layer="page"] .names p > span').first()]) {
+      const said = async (word: Locator): Promise<void> => {
         await word.waitFor()
         assert.match((await word.getAttribute('title'))!, /^CPU has been above 85% for \d minutes\.$/)
         assert.equal((await word.textContent())!.replace(/\d minutes/, '3 minutes'), `Strained. ${why}`)
         const seen = await word.locator('.spoken').boundingBox()
         assert.ok(seen!.width <= 1 && seen!.height <= 1)
-        await page.locator('[data-id="local"] .who').click().catch(() => {})
       }
+      await said(page.locator('[data-id="local"] .how > span').first())
+      await page.locator('[data-id="local"] .who').click()
+      await said(page.locator('[data-layer="page"] .names p > span').first())
     }))
 
   /** The columns of the map of cores that have something. */
@@ -2170,7 +2356,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
    *  opening another one takes three times as long. */
   const atEachWidth = (shown: Shown, check: (page: Page, width: number) => Promise<void>): Promise<void> =>
     on({ ...shown, width: 406, height: 900 }, async (page) => {
-      for (const width of [406, 300, 240]) {
+      for (const width of [406, 300, 264, 240]) {
         if (width < 406) {
           await page.setViewportSize({ width, height: 900 })
           await page.reload()
@@ -2204,6 +2390,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     ['three', 'wsl', ['disk']],
     ['odd', 'local', ['cpu', 'gpu', 'disk']],
     ['odd', 'blocked', ['memory']],
+    ['laptops', 'local', ['power', 'battery']],
+    ['laptops', 'dozing', ['power', 'memory']],
     ['sparse', 'basic', ['cpu']]
   ]
   /** What sticks out of a layer, or is cut short without saying so. */
