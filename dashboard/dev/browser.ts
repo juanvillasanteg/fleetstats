@@ -44,6 +44,10 @@ export async function serve(context: BrowserContext, { theme = 'dark', prefs, wi
   await context.route(`${ORIGIN}/**`, (route) => (new URL(route.request().url()).pathname === '/' ? route.fulfill({ contentType: 'text/html', body: panel }) : route.fulfill({ status: 404 })))
 }
 
+/** When a page whose clock can be moved on starts, whatever the time is: just after the start of an even
+ *  minute, so that the graphs do not move on by a bar until a minute later, or two the narrow ones. */
+const START = Date.UTC(2027, 0, 15, 8, 0, 1)
+
 /** Opens the panel in a page of its own, once it has drawn. */
 export async function show(browser: Browser, shown: Shown = {}): Promise<Page> {
   const context = await browser.newContext({ viewport: { width: shown.width ?? 406, height: shown.height ?? 1060 }, deviceScaleFactor: shown.scale ?? 1, reducedMotion: shown.calm ? 'reduce' : 'no-preference' })
@@ -53,8 +57,9 @@ export async function show(browser: Browser, shown: Shown = {}): Promise<Page> {
   page.setDefaultTimeout(30_000)
   page.on('pageerror', (error) => console.error('page error:', error))
   page.on('console', (message) => ['error', 'warning'].includes(message.type()) && console.error('console:', message.text()))
-  if (shown.clock) await page.clock.install()
-  if (shown.clock === 'stopped') await page.clock.pauseAt(Date.now() + 1_000)
+  if (shown.clock) await page.clock.install({ time: START })
+  // Further on than it can have gone by itself since then.
+  if (shown.clock === 'stopped') await page.clock.pauseAt(START + 10_000)
   await page.goto(ORIGIN)
   return page
 }
