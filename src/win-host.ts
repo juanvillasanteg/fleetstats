@@ -50,7 +50,8 @@
 //   bat    the power line, the battery's charge and flags, and the seconds it has left
 //          (System.Windows.Forms.SystemInformation.PowerStatus); and, of a computer with a battery,
 //          the rate it charges or discharges at, what it holds, and what it can hold now and when it
-//          was new, of several all together (Windows.Devices.Power.Battery, Windows 10 and later).
+//          was new, of several all together (Windows.Devices.Power.Battery, Windows 10 and later), and
+//          how long that took, for one that is slow not to be asked more often (`ms`).
 //          Where Windows does not give that report the rest comes without it, and it is not asked for
 //          again in ten minutes. And how many times each has been charged, from WMI (BatteryCycleCount),
 //          every six hours: many say 0, which is that they do not know. WMI's BatteryStaticData is not
@@ -335,6 +336,7 @@ function FmBat {
     return FmJson $r
   }
   if ([DateTime]::UtcNow -ge $global:fmRateFrom) {
+    $t = [DateTime]::UtcNow
     try {
       $b = [Windows.Devices.Power.Battery,Windows.Devices.Power,ContentType=WindowsRuntime]::AggregateBattery.GetReport()
       $r.rate = $b.ChargeRateInMilliwatts
@@ -342,6 +344,7 @@ function FmBat {
       $r.full = $b.FullChargeCapacityInMilliwattHours
       $r.design = $b.DesignCapacityInMilliwattHours
     } catch { $global:fmRateFrom = [DateTime]::UtcNow.AddMinutes(10) }
+    $r.ms = [long]([DateTime]::UtcNow - $t).TotalMilliseconds
   }
   if ([DateTime]::UtcNow -ge $global:fmCyclesFrom) {
     $global:fmCyclesFrom = [DateTime]::UtcNow.AddHours(6)

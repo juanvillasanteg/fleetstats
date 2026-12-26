@@ -28,7 +28,6 @@ import {
   parseProcNetRoute,
   pciPlace,
   physicalDisks,
-  QUICK_MS,
   type PowerSupply,
   readBytesBounded,
   readTextBounded,
@@ -39,7 +38,7 @@ import {
   createWslHostTemp
 } from '../src/linux-system.ts'
 import type { ExecFile } from '../src/mac-memory.ts'
-import { biggestGpu, heldTemp, SYSTEM_CADENCE, SYSTEM_MAX_AGE, WATCHED_CADENCE_MS } from '../src/mac-system.ts'
+import { biggestGpu, heldTemp, QUICK_MS, SYSTEM_CADENCE, SYSTEM_MAX_AGE, WATCHED_CADENCE_MS } from '../src/mac-system.ts'
 import type { SystemReader } from '../src/sampler.ts'
 import { answered, fixtureText, flush, gpuFiles } from './helpers.ts'
 
@@ -1216,6 +1215,9 @@ describe('LinuxSystemReader', () => {
     assert.deepEqual(pc.reader.snapshot()!.battery, { present: false, percent: null, state: null, source: null, minutesRemaining: null })
     const asked = pc.state.reads.filter((p) => p.startsWith('/sys/class/power_supply/')).sort()
     assert.deepEqual(asked, ['/sys/class/power_supply/hidpp_battery_0/scope', '/sys/class/power_supply/hidpp_battery_0/type'], 'its charge would be asked of the mouse itself')
+    pc.state.t = WATCHED_CADENCE_MS
+    await pc.reader.refresh(true)
+    assert.equal(pc.state.reads.filter((p) => p.startsWith('/sys/class/power_supply/')).length, asked.length, 'nor is it asked more often while a panel shows it: there is nothing to see')
     // With nothing listed at all, the same.
     const bare = laptop()
     for (const path of [...bare.files.keys()]) if (path.startsWith('/sys/class/power_supply/')) bare.files.delete(path)

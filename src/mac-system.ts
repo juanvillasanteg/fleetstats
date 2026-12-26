@@ -32,7 +32,7 @@
 import { statfsSync } from 'node:fs'
 import { cpus } from 'node:os'
 import { performance } from 'node:perf_hooks'
-import { wearOf, withWatts } from './battery.ts'
+import { BatteryMeter, wearOf, withWatts } from './battery.ts'
 import { createRunBounded, type ExecFile } from './mac-memory.ts'
 import { readdir, readlink, statfs as statfsAsync } from 'node:fs/promises'
 import type { BatteryReading, BatteryWear, DiskReading, GpuReading, MacSystem, NetReading, PowerReading, TempReading, VolumeReading } from './model.ts'
@@ -66,14 +66,18 @@ export const SYSTEM_CADENCE = {
   batteryMs: 60_000,
   spaceMs: 60_000
 } as const
-/** While a panel shows the machine, its GPU and its temperatures are read this often instead of
- *  every SYSTEM_CADENCE.gpuMs and tempMs: figures half a minute old look stuck beside a graph
+/** While a panel shows the machine, its GPU, its temperatures and its battery are read this often instead
+ *  of every SYSTEM_CADENCE.gpuMs, tempMs and batteryMs: figures half a minute old look stuck beside a graph
  *  that moves every second. Not a Mac's, which were not measured at this pace. */
 export const WATCHED_CADENCE_MS = 5_000
 /** A part's cadence: its own, or WATCHED_CADENCE_MS while the machine is `watched`. */
 export function cadenceOf(ms: number, watched: boolean): number {
   return watched ? Math.min(ms, WATCHED_CADENCE_MS) : ms
 }
+/** A read of the GPU or of the battery slower than this is not made more often while a panel shows the
+ *  machine. On a desktop, WSL included, nvidia-smi answers in 30 ms; some laptops take long to ask
+ *  their battery, and hold the keyboard meanwhile. */
+export const QUICK_MS = 250
 
 /** Whether counters read at `at` are too fresh at `now` to measure a rate over, half a second at
  *  least: the last rate then stands (a panel may ask for readings faster than that). */
@@ -334,16 +338,16 @@ export function smcKeyList(keys: SmcKeys): string[] {
   return [...new Set([...keys.cpu, ...keys.gpu, ...(keys.cpuSpare ?? []), ...(keys.gpuSpare ?? [])])]
 }
 
-const SMC_ANSWER_MAX_BYTES = 64 * 1024
+const ANSWER_MAX_BYTES = 64 * 1024
 
-/** Whether `text` is an answer from MAC_TEMP_SCRIPT, whatever it holds: a JSON object. */
-function isSmcAnswer(text: unknown): boolean {
-  if (typeof text !== 'string' || text.length > SMC_ANSWER_MAX_BYTES) return false
+/** The JSON object that a script of `osascript` answers, or null for anything else. */
+function answerIn(text: unknown): Record<string, unknown> | null {
+  if (typeof text !== 'string' || text.length > ANSWER_MAX_BYTES) return null
   try {
     const raw: unknown = JSON.parse(text)
-    return Boolean(raw) && typeof raw === 'object' && !Array.isArray(raw)
+    return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null
   } catch {
-    return false
+    return null
   }
 }
 
@@ -355,15 +359,8 @@ function isSmcAnswer(text: unknown): boolean {
  * neither is known.
  */
 export function parseMacTemps(text: unknown, keys: SmcKeys): TempReading | null {
-  if (typeof text !== 'string' || text.length > SMC_ANSWER_MAX_BYTES) return null
-  let raw: unknown
-  try {
-    raw = JSON.parse(text)
-  } catch {
-    return null
-  }
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
-  const answer = raw as Record<string, unknown>
+  const answer = answerIn(text)
+  if (!answer) return null
   const hottest = (list: readonly string[] | undefined) => {
     let best: number | null = null
     let off = 0
@@ -384,6 +381,12 @@ export function parseMacTemps(text: unknown, keys: SmcKeys): TempReading | null 
   return { cpuC: cpu, gpuC: gpu, ...(gpuOff ? { gpuOff: true as const } : {}) }
 }
 
+/** What both scripts below begin with: the I/O registry, where the SMC and the battery are found. */
+const IOKIT = `ObjC.import('Foundation'); ObjC.import('IOKit');
+ObjC.bindFunction('IOServiceMatching', ['id', ['char *']]);
+ObjC.bindFunction('IOServiceGetMatchingService', ['unsigned int', ['unsigned int', 'id']]);
+ObjC.bindFunction('IOObjectRelease', ['int', ['unsigned int']]);`
+
 /**
  * Reads SMC keys without privileges, as JavaScript for Automation (macOS 10.10 and later) through
  * IOKit: `IOServiceOpen` on AppleSMC, then `IOConnectCallStructMethod` with the 80-byte
@@ -395,13 +398,10 @@ export function parseMacTemps(text: unknown, keys: SmcKeys): TempReading | null 
  * a Mac read over SSH (src/ssh-scripts.ts) has one of its own.
  */
 export const macTempFunction = (name: string): string => `function ${name}(argv) {
-ObjC.import('Foundation'); ObjC.import('IOKit');
+${IOKIT}
 ObjC.bindFunction('mach_task_self', ['unsigned int', []]);
-ObjC.bindFunction('IOServiceMatching', ['id', ['char *']]);
-ObjC.bindFunction('IOServiceGetMatchingService', ['unsigned int', ['unsigned int', 'id']]);
 ObjC.bindFunction('IOServiceOpen', ['int', ['unsigned int', 'unsigned int', 'unsigned int', 'void *']]);
 ObjC.bindFunction('IOServiceClose', ['int', ['unsigned int']]);
-ObjC.bindFunction('IOObjectRelease', ['int', ['unsigned int']]);
 ObjC.bindFunction('IOConnectCallStructMethod', ['int', ['unsigned int', 'unsigned int', 'void *', 'unsigned long', 'void *', 'void *']]);
 var keys = [];
 try { keys = JSON.parse(argv[0]); } catch (e) { return '{}'; }
@@ -491,11 +491,8 @@ export const MAC_BATTERY_KEYS = ['Amperage', 'Voltage', 'AppleRawMaxCapacity', '
 
 /** JavaScript for Automation: a function `name` that says those that are there, `{ <key>: <number> }`. */
 export const macBatteryFunction = (name: string): string => `function ${name}() {
-ObjC.import('Foundation'); ObjC.import('IOKit');
-ObjC.bindFunction('IOServiceMatching', ['id', ['char *']]);
-ObjC.bindFunction('IOServiceGetMatchingService', ['unsigned int', ['unsigned int', 'id']]);
+${IOKIT}
 ObjC.bindFunction('IORegistryEntryCreateCFProperty', ['id', ['unsigned int', 'id', 'void *', 'unsigned int']]);
-ObjC.bindFunction('IOObjectRelease', ['int', ['unsigned int']]);
 var svc = $.IOServiceGetMatchingService(0, $.IOServiceMatching('AppleSmartBattery'));
 if (!svc) return '{}';
 var keys = ${JSON.stringify(MAC_BATTERY_KEYS).replaceAll('"', "'")}, out = {};
@@ -516,14 +513,9 @@ export const MAC_BATTERY_SCRIPT = macBatteryFunction('run')
  * Nothing says at what voltage those are, so they are not turned into Wh.
  */
 export function parseMacBattery(text: unknown): { watts: number | null; wear?: BatteryWear } {
-  let said: unknown = null
-  try {
-    said = typeof text === 'string' && text.length <= 1_024 ? JSON.parse(text) : null
-  } catch {
-    // Not what was asked for: nothing is known.
-  }
+  const answer = answerIn(text) ?? {}
   const figure = (key: (typeof MAC_BATTERY_KEYS)[number]): number | null => {
-    const value: unknown = said && typeof said === 'object' && Object.hasOwn(said, key) ? (said as Record<string, unknown>)[key] : null
+    const value = Object.hasOwn(answer, key) ? answer[key] : null
     return typeof value === 'number' ? value : null
   }
   const [amperage, voltage, design] = [figure('Amperage'), figure('Voltage'), figure('DesignCapacity')]
@@ -877,6 +869,7 @@ export class MacSystemReader {
   private gpuBeside = false
   private gpuTriedAt = Number.NEGATIVE_INFINITY
   private battery: Held<BatteryReading> | null = null
+  private readonly batteryMeter = new BatteryMeter()
   private batteryTriedAt = Number.NEGATIVE_INFINITY
   private cpuTemp: Held<CpuTemp> | null = null
   private tempTriedAt = Number.NEGATIVE_INFINITY
@@ -961,7 +954,7 @@ export class MacSystemReader {
     jobs.push(gpu)
     const tempEvery = this.tempFailures >= TEMP_TRIES ? TEMP_RETRY_MS : SYSTEM_CADENCE.tempMs
     if (heavy && this.smcKeys && due(this.tempTriedAt, now, tempEvery)) jobs.push(this.readTemp(now, this.smcKeys, gpu))
-    if (due(this.batteryTriedAt, now, SYSTEM_CADENCE.batteryMs)) jobs.push(this.readBattery(now))
+    if (due(this.batteryTriedAt, now, SYSTEM_CADENCE.batteryMs)) jobs.push(this.readBattery(now, heavy))
     if (due(this.spaceTriedAt, now, SYSTEM_CADENCE.spaceMs)) jobs.push(this.readSpace(now))
     if (due(this.volumesTriedAt, now, SYSTEM_CADENCE.spaceMs)) jobs.push(this.readVolumes(now))
     await Promise.all(jobs)
@@ -974,14 +967,14 @@ export class MacSystemReader {
     const [answer] = await Promise.all([this.askTemps(JSON.stringify(smcKeyList(keys))), gpu])
     const reading = parseMacTemps(answer, this.gpuBeside ? { ...keys, gpu: keys.gpu.filter((key) => key !== keys.builtIn) } : keys)
     // An answer the script did not give is no sign that the SMC has none: tried again, less often.
-    this.tempFailures = reading || isSmcAnswer(answer) ? 0 : this.tempFailures + 1
+    this.tempFailures = reading || answerIn(answer) ? 0 : this.tempFailures + 1
     if (reading) {
       this.tempMisses = 0
       const { cpuC, gpuC, gpuOff } = reading
       const at = this.mono()
       this.cpuTemp = cpuC === null ? null : { value: { cpuC }, at }
       this.shown.temp = gpuC === null && !gpuOff ? null : { value: { gpuC, ...(gpuOff ? { gpuOff } : {}) }, at }
-    } else if (isSmcAnswer(answer) && ++this.tempMisses >= TEMP_TRIES) {
+    } else if (answerIn(answer) && ++this.tempMisses >= TEMP_TRIES) {
       this.smcKeys = null
     }
   }
@@ -1094,13 +1087,14 @@ export class MacSystemReader {
     if (percent !== null) this.shown.gpu = { value: { percent }, at: this.mono() }
   }
 
-  private async readBattery(now: number): Promise<void> {
+  private async readBattery(now: number, heavy: boolean): Promise<void> {
     this.batteryTriedAt = now
     const battery = parsePmset(await this.run(PMSET_PATH, ['-g', 'batt']))
     if (!battery) return
-    // One without a battery is not asked what it holds.
-    const { watts, wear } = battery.present ? parseMacBattery(await this.askBattery()) : { watts: null }
-    this.battery = { value: withWatts({ ...battery, ...(wear && { wear }) }, watts), at: this.mono() }
+    // One without a battery is not asked what it holds; and how worn it is does not change while it is not asked.
+    const { watts, wear } = battery.present && heavy ? parseMacBattery(await this.askBattery()) : { watts: null, wear: battery.present ? this.battery?.value.wear : undefined }
+    const at = this.mono()
+    this.battery = { value: this.batteryMeter.read(withWatts({ ...battery, ...(wear && { wear }) }, watts), null, at), at }
   }
 
   private async readSpace(now: number): Promise<void> {

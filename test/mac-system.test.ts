@@ -25,6 +25,7 @@ import {
   TEMP_RETRY_MS,
   TEMP_TRIES
 } from '../src/mac-system.ts'
+import { FIXED_MS } from '../src/battery.ts'
 
 const NETSTAT_HEAD = 'Name       Mtu   Network       Address            Ipkts Ierrs     Ibytes    Opkts Oerrs     Obytes  Coll'
 const netstat = (iface: string, rx: number, tx: number, address = '02:00:00:00:00:01'): string =>
@@ -158,7 +159,7 @@ function fakeMac() {
   }
   const statfs = () => ({ bsize: 4096, blocks: 250_000_000, bavail: 100_000_000 })
   const reader = new MacSystemReader({ exec, mono: () => state.t, statfs, platform: 'darwin', cpuModel: '' })
-  return { state, calls, reader }
+  return { state, calls, exec, reader }
 }
 
 describe('MacSystemReader', () => {
@@ -251,6 +252,33 @@ describe('MacSystemReader', () => {
     assert.deepEqual(await read(`${plugged}AC attached; not charging present: true`, '{"Amperage":-500,"Voltage":12000}'), [true, 'discharging', 'ac', -6, 2])
     assert.deepEqual(await read(`${plugged}charging; 0:40 remaining present: true`, 'execution error'), [true, 'charging', 'ac', undefined, 3], 'the rest is still told')
     assert.deepEqual(await read("Now drawing from 'AC Power'\n", '{"Amperage":3000,"Voltage":12000}'), [false, null, 'ac', undefined, 3])
+  })
+
+  test('watts that never change are not measured, on a Mac either', async () => {
+    const mac = fakeMac()
+    const watts: unknown[] = []
+    for (let i = 0; i <= FIXED_MS / SYSTEM_CADENCE.batteryMs; i += 1) {
+      await mac.reader.refresh()
+      watts.push(mac.reader.snapshot()!.battery?.watts)
+      mac.state.t += SYSTEM_CADENCE.batteryMs
+    }
+    assert.deepEqual([watts[0], watts.at(-2), watts.at(-1)], [36, 36, undefined])
+    assert.equal(mac.reader.snapshot()!.battery?.minutesRemaining, 40, 'macOS says the time by itself')
+  })
+
+  test('while memory is critical only the level of the battery is read, and how worn it is stays', async () => {
+    const mac = fakeMac()
+    mac.state.registry = '{"Amperage":3000,"Voltage":12000,"AppleRawMaxCapacity":5906,"DesignCapacity":6249,"CycleCount":87}'
+    let heavy = true
+    const reader = new MacSystemReader({ exec: mac.exec, mono: () => mac.state.t, statfs: () => null, platform: 'darwin', cpuModel: '', heavyAllowed: () => heavy })
+    await reader.refresh()
+    const { watts, ...rest } = reader.snapshot()!.battery!
+    assert.deepEqual([watts, rest.wear], [36, { capacity: { now: 5_906, new: 6_249, unit: 'mAh' }, cycles: [87] }])
+    heavy = false
+    mac.state.t = SYSTEM_CADENCE.batteryMs
+    await reader.refresh()
+    assert.deepEqual(reader.snapshot()!.battery, rest)
+    assert.deepEqual(['pmset', 'osascript'].map((name) => mac.calls.filter((call) => call === name).length), [2, 1])
   })
 
   test('the I/O Kit reads wait while memory is critical', async () => {

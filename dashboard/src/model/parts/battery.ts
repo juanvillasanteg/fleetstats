@@ -7,6 +7,7 @@ import { recentOf, seriesOf } from '../fleet.ts'
 import { chargesOf, paceOf } from '../history.ts'
 import { batteryOf, type Battery } from '../host.ts'
 import { chartOf, graph, noteOf, oldOf, smallGraph, some, table, type Block, type Chart, type Host, type PartView } from '../view.ts'
+import { WATTS } from './power.ts'
 import { spendersOf } from './processes.ts'
 
 const MINUTE = 60_000
@@ -72,7 +73,7 @@ function flowNow(reading: BatteryReading): { text: string; of: readonly [text: s
 function flowOf(host: Host, reading: BatteryReading): Chart | null {
   const now = flowNow(reading)
   if (!reading.watts && !seriesOf(host.machine, 'flow')?.v.some(Boolean)) return null
-  const chart = chartOf(host, 'flow', { title: say('part.power'), note: noteOf(now?.of, oldOf(reading.ageMs)), now: reading.watts ?? null, show: wattsChange, axis: (value) => watts(Math.abs(value)), least: 10, boundless: true, bothWays: true })
+  const chart = chartOf(host, 'flow', { title: say('part.power'), note: noteOf(now?.of, oldOf(reading.ageMs)), now: reading.watts ?? null, ...WATTS, show: wattsChange, axis: watts, bothWays: true })
   return chart && { ...chart, figure: now && split(now.text) }
 }
 
@@ -85,8 +86,9 @@ function healthOf({ wear }: BatteryReading): Block[] {
   if (!wear?.capacity) return []
   const { capacity: { now, new: first, unit }, cycles } = wear
   const full = Math.min(100, (now / first) * 100)
+  const counted = cycles && (cycles.length > 1 ? say('note.cycles.each', { list: countsOf(cycles) }) : say('note.cycles', { count: cycles[0]! }))
   return [{
-    kind: 'fill', even: true, full, title: noteOf([say('block.health'), say('why.health')]), ...(cycles && { note: noteOf(cycles.length > 1 ? say('note.cycles.each', { list: countsOf(cycles) }) : say('note.cycles', { count: cycles[0]! })) }), figure: split(percent(full)),
+    kind: 'fill', even: true, full, title: noteOf([say('block.health'), say('why.health')]), ...(counted && { note: noteOf(counted) }), figure: split(percent(full)),
     left: say('note.holdsNow', { size: batterySize(now, unit) }), right: say('note.heldNew', { size: batterySize(first, unit) })
   }]
 }

@@ -18,11 +18,9 @@ export function percentFine(value: number): string {
   if (value > 0 && value < 0.1) return say('unit.percent.tiny')
   return say('unit.percent', { value: value > 0 && value < 9.95 ? figure(value, 1) : figure(value) })
 }
+const signed = (value: number, show: (value: number) => string): string => `${value > 0 ? '+' : '−'}${show(Math.abs(value))}`
 /** With its sign: "+16%", "−34%". */
-export function percentChange(value: number): string {
-  if (value === 0) return percent(0)
-  return `${value > 0 ? '+' : '−'}${percent(Math.abs(value))}`
-}
+export const percentChange = (value: number): string => (value === 0 ? percent(0) : signed(value, percent))
 
 /** Memory is counted in units of 1024, as every system's own tools do. */
 export const gib = (bytes: number): string => figure(bytes / GIB, 1)
@@ -62,7 +60,7 @@ export function split(text: string): { value: string; unit: string } {
 
 export const watts = (value: number): string => say('unit.watts', { value: brief(value) })
 /** With its sign, for what goes in and out: "+42 W", "−8.1 W", "0 W". */
-export const wattsChange = (value: number): string => (Math.abs(value) < 0.05 ? say('unit.watts', { value: 0 }) : `${value > 0 ? '+' : '−'}${watts(Math.abs(value))}`)
+export const wattsChange = (value: number): string => (Math.abs(value) < 0.05 ? say('unit.watts', { value: 0 }) : signed(value, watts))
 export const wattHours = (value: number): string => say('unit.wattHours', { value: brief(value) })
 /** What a battery holds when it is full: "46.2 Wh", or "4,100 mAh" where only that is known. */
 export const batterySize = (value: number, unit: 'Wh' | 'mAh'): string => (unit === 'Wh' ? say('unit.wattHours', { value: figure(value, 1) }) : say('unit.milliampHours', { value }))

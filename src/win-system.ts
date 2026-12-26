@@ -52,7 +52,7 @@ import { performance } from 'node:perf_hooks'
 import { BatteryMeter, wearOf, withWatts } from './battery.ts'
 import { HOST_ZONE_MIN_C, NVIDIA_SMI_ARGS, NVIDIA_SMI_MAX_BYTES, parseNvidiaSmi, type NvidiaGpu } from './linux-system.ts'
 import { createRunBounded, type ExecFile, type ExecResult } from './mac-memory.ts'
-import { biggestGpu, cadenceOf, diskSpaceOf, due, GPU_NAME_MAX, heldPower, heldTemp, interfaceLabel, MAX_VOLUMES, plausibleTemp, realStatfs, SYSTEM_CADENCE, SYSTEM_MAX_AGE, systemSnapshot, tooSoonForRate, VOLUME_NAME_MAX, young, EnergyMeter, ShownGpu, type CpuTemp, type EnergyCount, type Held, type HeldSystem, type StatFs } from './mac-system.ts'
+import { biggestGpu, cadenceOf, diskSpaceOf, due, GPU_NAME_MAX, heldPower, heldTemp, interfaceLabel, MAX_VOLUMES, plausibleTemp, QUICK_MS, realStatfs, SYSTEM_CADENCE, SYSTEM_MAX_AGE, systemSnapshot, tooSoonForRate, VOLUME_NAME_MAX, young, EnergyMeter, ShownGpu, type CpuTemp, type EnergyCount, type Held, type HeldSystem, type StatFs } from './mac-system.ts'
 
 export { interfaceLabel }
 import type { BatteryReading, GpuMemory, GpuReading, MacSystem, MemoryPair, NetReading, TempReading, WinMemory, VolumeReading } from './model.ts'
@@ -377,6 +377,8 @@ export class WindowsSystemReader {
   private battery: Held<BatteryReading> | null = null
   private readonly batteryMeter = new BatteryMeter()
   private batteryTriedAt = Number.NEGATIVE_INFINITY
+  /** Whether there is one, and its last report took no longer than QUICK_MS. */
+  private batteryQuick = false
   /** The last minutes Windows itself gave, while the battery is in use. */
   private estimate: Held<number> | null = null
   private space: Held<{ total: number; used: number }> | null = null
@@ -445,9 +447,10 @@ export class WindowsSystemReader {
     if (guests) jobs.push(this.ask('vms').then((answer) => guests(parseVmsAnswer(answer))))
     jobs.push(this.readMemory())
     if (heavy && due(this.diskIoTriedAt, now, SYSTEM_CADENCE.diskIoMs)) jobs.push(this.readDiskIo(now))
-    // While a panel shows this computer, the GPU, the battery and the thermal zone are read more often.
+    // While a panel shows this computer, the GPU, the thermal zone and a battery that is quick to answer
+    // are read more often.
     if (heavy && due(this.gpuTriedAt, now, cadenceOf(SYSTEM_CADENCE.gpuMs, watched))) jobs.push(this.readGpu(now))
-    if (due(this.batteryTriedAt, now, cadenceOf(SYSTEM_CADENCE.batteryMs, watched))) jobs.push(this.readBattery(now))
+    if (due(this.batteryTriedAt, now, cadenceOf(SYSTEM_CADENCE.batteryMs, watched && this.batteryQuick))) jobs.push(this.readBattery(now))
     if (due(this.spaceTriedAt, now, SYSTEM_CADENCE.spaceMs)) this.readSpace(now)
     if (due(this.volumesTriedAt, now, SYSTEM_CADENCE.spaceMs)) jobs.push(this.readVolumes(now))
     // Asked last, so no other reading waits behind a thermal zone that is slow to answer.
@@ -586,6 +589,8 @@ export class WindowsSystemReader {
     this.batteryTriedAt = now
     const answer = await this.ask('bat')
     const battery = parseBatteryAnswer(answer)
+    const ms = record(answer)?.ms
+    this.batteryQuick = typeof ms === 'number' && ms <= QUICK_MS
     if (!battery) return
     const { state, source, minutesRemaining } = battery
     // The rate is that of the moment, and what comes of it can be hours away from Windows' estimate.

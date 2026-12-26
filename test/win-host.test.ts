@@ -237,7 +237,8 @@ function Counters($name) {
 
     /** What the script says to `bat`, twice, with `report` in place of the real one: `$turn` is how
      *  many times it has been asked for, and `$counted` how many WMI has for how many times each battery
-     *  has been `charged`. `devices` is what each driver has, by its name and the one of the value. */
+     *  has been `charged`. `devices` is what each driver has, by its name and the one of the value. How long
+     *  the report took (`ms`) is never the same, and only that it is there with it is looked at. */
     async function said(report: string, { flag = STATUS.flag, charged = "throw 'no such class'", devices = {} as Record<string, string | number>, edit = (script: string): string => script } = {}): Promise<unknown[]> {
       const status = `@{ PowerLineStatus = 1; BatteryChargeStatus = ${flag}; BatteryLifePercent = 0.75; BatteryLifeRemaining = -1 }`
       const invented = `
@@ -249,7 +250,12 @@ function Get-CimInstance { param($Namespace, $ClassName, $Property, $OperationTi
       assert.ok([DEVICE, REPORT].every((real) => HOST_SCRIPT.includes(real)))
       const host = running(invented + edit(HOST_SCRIPT.replace('[System.Windows.Forms.SystemInformation]::PowerStatus', status).replace(DEVICE, '$devices[$driver + $name]').replace(REPORT, `$($global:turn++; ${report})`)))
       try {
-        return [await host.request('bat', 60_000), await host.request('bat', 60_000)]
+        const answers = [await host.request('bat', 60_000), await host.request('bat', 60_000)] as Record<string, unknown>[]
+        return answers.map(({ ms, ...rest }) => {
+          if ('rate' in rest) assert.equal(typeof ms, 'number', 'it comes with the report')
+          if (!('cycles' in rest)) assert.equal(ms, undefined, 'the report was not asked for')
+          return rest
+        })
       } finally {
         host.stop()
       }

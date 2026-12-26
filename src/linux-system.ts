@@ -53,6 +53,7 @@ import { createRunBounded, type ExecFile } from './mac-memory.ts'
 import {
   biggestGpu,
   cadenceOf,
+  QUICK_MS,
   diskSpaceOf,
   due,
   EnergyMeter,
@@ -132,10 +133,6 @@ export const MAX_FILE_BYTES = 1024 * 1024
 const MAX_DISKS = 256
 const MAX_GPUS = 16
 const MAX_SUPPLIES = 32
-/** A read of the GPU or of the battery slower than this is not made more often while a panel shows the
- *  machine. On a desktop, WSL included, nvidia-smi answers in 30 ms; some laptops take long to ask
- *  their battery, and hold the keyboard meanwhile. */
-export const QUICK_MS = 250
 /** WSL's kernel has no sensors and no energy counter, so a WSL machine's CPU temperature and the
  *  energy its CPU has used are asked of its Windows host, through WSL's interop and Windows' own
  *  PowerShell, by its full path. Starting PowerShell costs seconds of CPU, so one is kept running
@@ -725,11 +722,11 @@ function wearIn(batteries: readonly PowerSupply[]): BatteryWear | undefined {
       return figureOf(battery, `energy_${kind}`) ?? (charge === null || !voltage ? null : (charge * voltage) / 1e6)
     })
   const charge = (kind: 'full' | 'full_design'): number | null => (batteries.length === 1 ? figureOf(batteries[0]!, `charge_${kind}`) : null)
-  const capacity = ([[energy, 1e6, 'Wh'], [charge, 1e3, 'mAh']] as const).flatMap(([of, scale, unit]) => {
+  const capacityIn = (of: typeof energy, scale: number, unit: 'Wh' | 'mAh'): BatteryWear['capacity'] | null => {
     const [now, first] = [of('full'), of('full_design')]
-    return now === null || first === null ? [] : [{ now: now / scale, new: first / scale, unit }]
-  })[0]
-  return wearOf(capacity ?? null, batteries.map((battery) => figureOf(battery, 'cycle_count')))
+    return now === null || first === null ? null : { now: now / scale, new: first / scale, unit }
+  }
+  return wearOf(capacityIn(energy, 1e6, 'Wh') ?? capacityIn(charge, 1e3, 'mAh'), batteries.map((battery) => figureOf(battery, 'cycle_count')))
 }
 
 /**
@@ -976,8 +973,8 @@ export class LinuxSystemReader {
   private battery: Held<BatteryReading> | null = null
   private readonly batteryMeter = new BatteryMeter()
   private batteryTriedAt = Number.NEGATIVE_INFINITY
-  /** The same of the last read of the battery. */
-  private batteryQuick = true
+  /** The same of the last read of the battery; and there is one. */
+  private batteryQuick = false
   /** Whether NVIDIA's GPU is that of a WSL machine's Windows host. */
   private hostGpu = false
   private space: Held<{ total: number; used: number }> | null = null
@@ -1415,10 +1412,10 @@ export class LinuxSystemReader {
     if (!names) return
     const supplies: PowerSupply[] = []
     for (const name of names.sort().slice(0, MAX_SUPPLIES)) supplies.push(await this.readSupply(name))
-    this.batteryQuick = this.isQuick(started)
     // Entries, but not one whose type could be read: the read failed; it says nothing.
     if (supplies.length > 0 && supplies.every((supply) => attribute(supply, 'type') === null)) return
     const reading = parsePowerSupplies(supplies)
+    this.batteryQuick = reading.present && this.isQuick(started)
     const at = this.mono()
     // Linux has no estimate of its own: all there is comes from the watts.
     this.battery = { value: this.batteryMeter.read({ ...reading, minutesRemaining: null }, reading.minutesRemaining, at), at }

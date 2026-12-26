@@ -10,7 +10,7 @@ import { spendersOf } from './processes.ts'
 /** Joules in a watt-hour. */
 const HOUR_S = 3_600
 /** How watts are drawn: nobody knows how many a computer can draw. */
-const WATTS = { show: watts, least: 10, boundless: true, sum: (joules: number): string => wattHours(joules / HOUR_S) }
+export const WATTS = { show: watts, least: 10, boundless: true, sum: (joules: number): string => wattHours(joules / HOUR_S) }
 
 /** Of a laptop, where the watts of all of it are: they are another figure, and not one that contradicts this. */
 const elsewhere = ({ machine }: Host): string => (machine.system?.battery?.watts === undefined ? '' : say('why.power.laptop'))

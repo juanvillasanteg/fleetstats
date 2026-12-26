@@ -17,6 +17,11 @@ const SYSTEM: MacSystem = {
   battery: { present: true, percent: 82, state: 'charging', source: 'ac', minutesRemaining: 38, ageMs: 20_000 }
 }
 const mac = () => localSample({ platform: 'darwin', macMemory: macMemory(), system: SYSTEM })
+/** What is read in a line that has something more, or something else. */
+const wire = (extra: Record<string, unknown>) => {
+  const base = JSON.parse(encodeBeacon(localSample(), meta)!.slice(BEACON_PREFIX.length)) as Record<string, unknown>
+  return decodeBeacon(BEACON_PREFIX + JSON.stringify({ ...base, ...extra }))!
+}
 
 describe('the 1.2 keys', () => {
   test('remote swap and GPU memory survive transport but never exceed capacity', () => {
@@ -68,10 +73,6 @@ describe('the 1.2 keys', () => {
   })
 
   test('hostile values are bounded or dropped, never trusted', () => {
-    const wire = (extra: Record<string, unknown>) => {
-      const base = JSON.parse(encodeBeacon(localSample(), meta)!.slice(BEACON_PREFIX.length)) as Record<string, unknown>
-      return decodeBeacon(BEACON_PREFIX + JSON.stringify({ ...base, ...extra }))!
-    }
     assert.equal(wire({ nw: { i: 'en0;rm', r: 1 } }).system, undefined, 'an interface that is not plain')
     assert.deepEqual(wire({ nw: { i: 'en0', r: -5, t: 1e20, a: 'x' } }).system?.net, { iface: 'en0', rxBytesPerSec: null, txBytesPerSec: null, ageMs: 3_600_000 })
     assert.deepEqual(wire({ dk: { s: 100, u: 5_000, r: 'fast' } }).system, undefined, 'used past the size, and no rate: nothing')
@@ -99,10 +100,6 @@ describe('the 1.2 keys', () => {
 describe('what a battery does, and how worn it is', () => {
   const inUse: MacSystem = { ...SYSTEM, battery: { present: true, percent: 47, state: 'discharging', source: 'battery', minutesRemaining: 130, watts: -14.237 } }
   const wear = { capacity: { now: 46.2, new: 57, unit: 'Wh' as const }, cycles: [193] }
-  const wire = (extra: Record<string, unknown>) => {
-    const base = JSON.parse(encodeBeacon(localSample(), meta)!.slice(BEACON_PREFIX.length)) as Record<string, unknown>
-    return decodeBeacon(BEACON_PREFIX + JSON.stringify({ ...base, ...extra }))!
-  }
 
   test('the watts go in every beacon, with one decimal, and are kept in the history', () => {
     const line = encodeBeacon(localSample({ system: inUse }), meta)!

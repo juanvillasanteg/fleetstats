@@ -149,9 +149,12 @@ export function noteOf(...words: readonly (string | readonly [text: string, why:
   const known = words.flatMap((word) => (word ? [typeof word === 'string' ? ([word, ''] as const) : word] : []))
   return { text: joined(known.map(([text]) => text)), why: sentences(...known.map(([, why]) => why)) }
 }
-/** The rows whose value is known, if there is any. */
-export function table(rows: readonly (readonly [name: string, value: string | null | undefined])[], title?: Note): Block[] {
-  const known = rows.flatMap(([name, value]) => (value ? [{ name, value }] : []))
+type MaybeRow = readonly [name: string, value: string | null | undefined | false]
+/** The rows whose value is known. */
+const knownOf = (rows: readonly MaybeRow[]): Row[] => rows.flatMap(([name, value]) => (value ? [{ name, value }] : []))
+/** Them as a table, if there is any. */
+export function table(rows: readonly MaybeRow[], title?: Note): Block[] {
+  const known = knownOf(rows)
   return known.length ? [{ kind: 'table', ...(title && { title }), rows: known }] : []
 }
 
@@ -221,7 +224,7 @@ export function chart(id: string, read: Series, { period, now }: Fleet, options:
   // Nothing is known of what a single reading comes to.
   const total = told && sum ? some(summaryOf(series, told, now), (all) => sum(all.sum)) : null
   const mean = summary && told ? show(summary.mean) : null
-  const extremes: (readonly [string, string | null | false])[] = !summary ? [] : bothWays
+  const extremes: MaybeRow[] = !summary ? [] : bothWays
     ? [
         [say('block.mostIn', { at: clock(summary.highAt) }), high > 0 && show(high)],
         [say('block.mostOut', { at: clock(summary.lowAt) }), low < 0 && show(low)],
@@ -237,7 +240,7 @@ export function chart(id: string, read: Series, { period, now }: Fleet, options:
     id, title: noteOf([title, why || '']), note, series, top, limit, alarm, fills, boundless, bothWays, show, short: axis, marks, ahead, next, now: current, told, ...(charging && { charging }),
     figure: current === null ? null : { ...split(show(current)), red: alarm },
     range: summary && { low: show(low), mean, high: show(high) },
-    extremes: extremes.flatMap(([name, value]) => (value ? [{ name, value }] : [])),
+    extremes: knownOf(extremes),
     total
   }
 }

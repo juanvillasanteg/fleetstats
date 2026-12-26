@@ -3,7 +3,7 @@
 import { assert, describe, test } from 'orca/testing'
 import { FIXED_MS } from '../src/battery.ts'
 import type { ExecFile } from '../src/mac-memory.ts'
-import { EnergyMeter, heldPower, isInterfaceName, SYSTEM_CADENCE, SYSTEM_MAX_AGE, WATCHED_CADENCE_MS, wattsBetween } from '../src/mac-system.ts'
+import { EnergyMeter, heldPower, isInterfaceName, QUICK_MS, SYSTEM_CADENCE, SYSTEM_MAX_AGE, WATCHED_CADENCE_MS, wattsBetween } from '../src/mac-system.ts'
 import type { BatteryReading } from '../src/model.ts'
 import type { SystemReader } from '../src/sampler.ts'
 import { HOST_ZONE_MIN_C, NVIDIA_SMI_ARGS, parseNvidiaSmi } from '../src/linux-system.ts'
@@ -458,11 +458,11 @@ describe('WindowsSystemReader', () => {
     assert.deepEqual((await minutesOf(...Array(steps + 2).fill(inUse(3_600)))).at(-1), 60, "Windows' own is of what it has measured")
   })
 
-  test('the battery is read more often while a panel shows this computer, and the time left still changes once a minute', async () => {
+  test('a battery that is quick to answer is read more often while a panel shows this computer, and the time left still changes once a minute', async () => {
     const win = fakeWindows()
     const readAt = async (t: number, watched: boolean, rate: number): Promise<unknown[]> => {
       win.state.t = t
-      win.state.bat = { ...inUse(-1), rate }
+      win.state.bat = { ...inUse(-1), rate, ms: QUICK_MS }
       await win.reader.refresh(watched)
       const { watts, minutesRemaining } = win.reader.snapshot()!.battery!
       return [watts, minutesRemaining]
@@ -470,6 +470,18 @@ describe('WindowsSystemReader', () => {
     const every = WATCHED_CADENCE_MS
     assert.deepEqual([await readAt(0, true, -12_000), await readAt(every, true, -30_000), await readAt(2 * every, false, -20_000)], [[-12, 150], [-30, 150], [-30, 150]])
     assert.deepEqual(await readAt(SYSTEM_CADENCE.batteryMs + every, false, -30_000), [-30, 60])
+    // One that is slow holds up what else is asked, and a computer without one has nothing to say.
+    for (const bat of [{ ...inUse(-1), ms: QUICK_MS + 1 }, { line: 1, flag: 128, pct: 100, secs: -1 }, null]) {
+      const other = fakeWindows()
+      other.state.bat = bat
+      const asked: number[] = []
+      for (const t of [0, every, SYSTEM_CADENCE.batteryMs]) {
+        other.state.t = t
+        await other.reader.refresh(true)
+        asked.push(other.count('bat'))
+      }
+      assert.deepEqual(asked, [1, 1, 2], JSON.stringify(bat))
+    }
   })
 
   test('the thermal zone: asked last, on its cadence, carried with its age, then dropped', async () => {

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { after, before, describe, test } from 'node:test'
 import type { Browser, Locator, Page } from 'playwright-core'
-import type { MachineView } from '../../src/model.ts'
+import type { BatteryReading, MachineView } from '../../src/model.ts'
 import { AT_ONCE, launch, ORIGIN, serve, show, type Shown } from './browser.ts'
 import { BY_HEIGHT, COLORS, DEFAULTS, STYLES } from '../src/data/prefs.ts'
 import { PARTS } from '../src/model/host.ts'
@@ -64,6 +64,15 @@ const rows = (page: Page): Promise<string[]> => page.locator('tr[data-pid]').eva
 const setup = (page: Page) => page.locator('[data-layer="setup"]')
 /** The space between a figure and its unit does not break. Here it is written as any other. */
 const plain = (text: string): string => text.replaceAll('\u00a0', ' ')
+/** The words in sight, with a space between them: not what is only for a screen reader. */
+const seen = async (where: Locator): Promise<string> => plain(await where.evaluate((node) => {
+  const copy = node.cloneNode(true) as Element
+  copy.querySelectorAll('.spoken').forEach((spoken) => spoken.remove())
+  const texts = document.createTreeWalker(copy, NodeFilter.SHOW_TEXT)
+  const all: string[] = []
+  while (texts.nextNode()) all.push(texts.currentNode.textContent!)
+  return all.join(' ').replace(/\s+/g, ' ').trim()
+}))
 /** What a screen reader says that a graph, a map or a row of bars is at. */
 const said = async (what: Locator): Promise<string> => plain((await what.getAttribute('aria-valuetext'))!)
 /** Stops the readings, or has them go on, from the options of what is in front. */
@@ -1555,22 +1564,13 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       two: [/^68 % 6h 42m left · [\d.]+ W$/, /^Power the whole laptop [\d.]+ W$/, /^Health 193 \+ 45 cycles 81 % 92\.9 Wh now 114\.0 Wh new$/],
       weak: [/^71 % 4h 28m left · plugged in · −[\d.]+ W$/, /^Power out of the battery −[\d.]+ W$/, /^Health 88 % 50\.4 Wh now 57\.0 Wh new$/]
     }
-    /** What is in sight: not what is only for a screen reader. */
-    const seen = (where: Locator): Promise<string> => where.evaluate((node) => {
-      const copy = node.cloneNode(true) as Element
-      copy.querySelectorAll('.spoken').forEach((spoken) => spoken.remove())
-      const texts = document.createTreeWalker(copy, NodeFilter.SHOW_TEXT)
-      const all: string[] = []
-      while (texts.nextNode()) all.push(texts.currentNode.textContent!)
-      return all.join(' ').replace(/\s+/g, ' ').trim()
-    })
     await Promise.all(Object.entries(said).map(([id, [card_, flow, health]]) => on({ ...at(id), scene: 'batteries' }, async (page) => {
-      assert.match(plain(await seen(card(page, 'battery').locator('.figures'))), card_, id)
+      assert.match(await seen(card(page, 'battery').locator('.figures')), card_, id)
       await card(page, 'battery').click()
       await sheet(page).locator('[data-graph="bat"]').waitFor()
       const [title, bar] = [sheet(page).locator('[data-graph="flow"] h2'), sheet(page).locator('.card').filter({ has: page.locator('.tube.tall') }).filter({ hasText: 'Health' })]
-      assert.match(plain(await seen(title)), flow, id)
-      if (health) assert.match(plain(await seen(bar)), health, id)
+      assert.match(await seen(title), flow, id)
+      if (health) assert.match(await seen(bar), health, id)
       else assert.equal(await bar.count(), 0, id)
       assert.equal(await sheet(page).locator('.red, .over').filter({ visible: true }).count(), 0, `${id}: nothing of it is a warning`)
     })))
@@ -1584,21 +1584,23 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       const note = line.children[0]!
       return { time: note.scrollWidth <= note.clientWidth && time!.top < box.bottom, watts: watts!.top < box.bottom - 2, within: figures.scrollWidth <= figures.clientWidth }
     })
+    /** Its next reading goes on from the last one there is. */
+    const become = (page: Page, watts: number, battery: Partial<BatteryReading>): Promise<void> =>
+      page.evaluate(([watts, battery]) => window.fake.change((machines) => machines.map((machine) => (machine.id === 'local' ? { ...machine, history: { ...machine.history, bw: machine.history.t.map(() => watts) }, system: { ...machine.system!, battery: { ...machine.system!.battery!, ...battery } } } : machine))), [watts, battery] as const)
     await Promise.all([264, 300, 406, 540].map((width) => on({ ...at('local'), scene: 'batteries', width }, async (page) => {
-      const seen: Record<string, boolean> = {}
-      for (const [minutesRemaining, time] of [[7, '7 min to go'], [31, '31 min to go'], [130, '2h 10m to go'], [1_439, '23h 59m to go'], [6_000, '4d 4h to go']] as const) for (const watts of [4.2, 42, 142]) {
-        // Its next reading goes on from the last one there is.
-        await page.evaluate(([minutesRemaining, watts]) => window.fake.change((machines) => machines.map((machine) => (machine.id === 'local' ? { ...machine, history: { ...machine.history, bw: machine.history.t.map(() => watts) }, system: { ...machine.system!, battery: { ...machine.system!.battery!, minutesRemaining } } } : machine))), [minutesRemaining, watts] as const)
-        await card(page, 'battery').locator('.figures', { hasText: new RegExp(`${time.replaceAll(' ', '\\s')}.*\\+${{ 4: '\\d\\.\\d', 42: '4\\d', 142: '14\\d' }[Math.floor(watts)]}\\sW`) }).waitFor()
+      const fits: Record<string, boolean> = {}
+      for (const [minutesRemaining, time] of [[7, '7 min to go'], [31, '31 min to go'], [130, '2h 10m to go'], [1_439, '23h 59m to go'], [6_000, '4d 4h to go']] as const) for (const [watts, shown] of [[4.2, '\\d\\.\\d'], [42, '4\\d'], [142, '14\\d']] as const) {
+        await become(page, watts, { minutesRemaining })
+        await card(page, 'battery').locator('.figures', { hasText: new RegExp(`${time.replaceAll(' ', '\\s')}.*\\+${shown}\\sW`) }).waitFor()
         const now = await parts(page)
         assert.deepEqual([now.time, now.within], [true, true], `${width} px, ${time}, ${watts} W`)
-        seen[`${time} ${watts}`] = now.watts
+        fits[`${time} ${watts}`] = now.watts
       }
-      assert.equal(seen['31 min to go 42'], true, `${width} px: ${JSON.stringify(seen)}`)
+      assert.equal(fits['31 min to go 42'], true, `${width} px: ${JSON.stringify(fits)}`)
       // With the longest there is, the watts are what goes.
-      await page.evaluate(() => window.fake.change((machines) => machines.map((machine) => (machine.id === 'local' ? { ...machine, history: { ...machine.history, bw: machine.history.t.map(() => -8) }, system: { ...machine.system!, battery: { ...machine.system!.battery!, state: 'discharging', source: 'ac', minutesRemaining: 1_439, watts: -8 } } } : machine))))
+      await become(page, -8, { state: 'discharging', source: 'ac', minutesRemaining: 1_439, watts: -8 })
       await card(page, 'battery').getByText('23h 59m left · plugged in').waitFor()
-      if (width === 300) assert.deepEqual(await card(page, 'battery').locator('.figures').evaluate((figures) => { const line = figures.querySelector('.beside')!; return line.children[1]!.getBoundingClientRect().top >= line.getBoundingClientRect().bottom - 2 }), true, 'they are on a line that is not seen')
+      if (width === 300) assert.equal((await parts(page)).watts, false, 'they are on a line that is not seen')
     })))
   })
 
@@ -2435,11 +2437,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         page.evaluate(([cpu, online]) => window.fake.change((machines) => machines.map((machine) => (machine.id === 'wsl' ? { ...machine, online: online as boolean, status: online ? 'online' : 'offline', cpu: { ...machine.cpu, percent: cpu as number }, health: { ...machine.health, level: cpu > 85 ? 'strained' : 'ok', cpu: cpu > 85 ? 'strained' : 'ok' } } : machine))), [cpu, online] as const)
       const how = page.locator('[data-id="wsl"] .how > span').first()
       /** What the line has in sight, and what the panel is called. */
-      const said = async (): Promise<[string, string | null]> => [await line.evaluate((line) => {
-        const copy = line.cloneNode(true) as HTMLElement
-        copy.querySelectorAll('.spoken').forEach((one) => one.remove())
-        return copy.textContent!.trim()
-      }), await sheet(page).getAttribute('aria-label')]
+      const said = async (): Promise<[string, string | null]> => [await seen(line), await sheet(page).getAttribute('aria-label')]
       await answer(90)
       await how.getByText('Strained').waitFor()
       const red = await ink(how)

@@ -71,7 +71,7 @@ export function waysOf(spec: Spec, { frame, slots }: Divided, style: Style, lit:
     const isBeside = (k: number): boolean => style === 'lines' && (isHere(slots[k - 1]) || isHere(slots[k + 1]))
     const { t, v } = spec.series
     return {
-      spec: { ...spec, bothWays: false, series: { t, v: v.map((value) => (known(value) ? along(value) : value)) }, ...(way > 0 && { charging: ALWAYS }) },
+      spec: { ...spec, series: { t, v: v.map((value) => (known(value) ? along(value) : value)) }, ...(way > 0 && { charging: ALWAYS }) },
       lit: style === 'lines' && lit !== null && !isHere(slots[lit]) ? null : lit,
       divided: { frame, slots: slots.map((slot, k) => slot && (isHere(slot) || isBeside(k) ? { ...slot, mean: along(slot.mean), peak: along(slot.mean), pick: along(slot.pick) } : null)) }
     }

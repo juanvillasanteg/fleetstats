@@ -15,20 +15,20 @@
   const layers = $derived.by(() => {
     const { height } = size
     if (specs[0]!.bothWays) return waysOf(specs[0]!, divided[0]!, look.style, lit).map((way, i) => ({ ...way, height: height / 2, name: `half${i ? ' down' : ''}`, part: false }))
-    if (specs.length < 3) return specs.map((spec, i) => ({ spec, divided: divided[i]!, height: specs.length === 1 ? height : height * SHARES[i]!, name: `half${toneOf(spec)}${i ? ' down second' : ''}`, part: false }))
+    if (specs.length < 3) return specs.map((spec, i) => ({ spec, divided: divided[i]!, height: specs.length === 1 ? height : height * SHARES[i]!, name: `half${toneOf(spec)}${i ? ' down second' : ''}`, part: false, lit }))
     // Under a line, enough of each colour to see that one is on top of the other.
     const [first, second, whole] = specs.map((spec) => ({ ...spec, fills: look.style === 'lines' })) as [Toned, Toned, Toned]
     const { behind, front, alone } = layersOf(divided)
     return [
-      { spec: whole, divided: behind, height, name: `over${toneOf(second)} weak second${second.tone === first.tone ? ' same' : ''}`, part: false },
-      { spec: first, divided: front, height, name: `over${toneOf(first)}`, part: true },
-      ...(alone ? [{ spec: whole, divided: alone, height, name: `over${toneOf(first)}`, part: false }] : [])
+      { spec: whole, divided: behind, height, name: `over${toneOf(second)} weak second${second.tone === first.tone ? ' same' : ''}`, part: false, lit },
+      { spec: first, divided: front, height, name: `over${toneOf(first)}`, part: true, lit },
+      ...(alone ? [{ spec: whole, divided: alone, height, name: `over${toneOf(first)}`, part: false, lit }] : [])
     ]
   })
 </script>
 
-{#each layers as { spec, divided, height, name, part, ...way }, i (i)}
-  <div class={name} style:height="{height}px"><Graph {spec} {look} {divided} {part} size={{ width: size.width, height }} {lit} {...way} /></div>
+{#each layers as { spec, divided, height, name, part, lit }, i (i)}
+  <div class={name} style:height="{height}px"><Graph {spec} {look} {divided} {part} size={{ width: size.width, height }} {lit} /></div>
 {/each}
 
 <style>
