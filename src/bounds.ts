@@ -50,6 +50,15 @@ export function boundedNumber(value: unknown, min: number, max: number, fallback
   return Math.min(max, Math.max(min, value))
 }
 
+/** Epoch ms: 2286. */
+const MAX_TIME_MS = 1e13
+
+/** Whether `value` can be a time, epoch ms: one outside 1970 to 2286 is no reading. Far enough from
+ *  there a number stays the same when a little is added to it, and what counts up to it never ends. */
+export function isTime(value: unknown): value is number {
+  return typeof value === 'number' && value >= 0 && value <= MAX_TIME_MS
+}
+
 /** The last `max` entries of a list, or none when it is not one. */
 export function lastEntries(value: unknown, max: number): unknown[] {
   if (!Array.isArray(value)) return []

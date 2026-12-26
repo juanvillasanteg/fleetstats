@@ -40,6 +40,7 @@ function faults(part: string): Promise<{ wrong: string[]; done: string[] }> {
 const hosts = ['linux', 'wsl', 'mac'].map(faults)
 const parsers = ['parsers', 'more parsers'].map(faults)
 const connection = faults('connection')
+const times = faults('times')
 
 test('no answer takes long to understand, by any of its readers', async () => {
   const found = await Promise.all(parsers)
@@ -51,6 +52,12 @@ test('nor the bytes of a connection, however they come', async () => {
   const found = await connection
   assert.deepEqual(found.wrong, [])
   assert.equal(found.done.length, 5)
+})
+
+test('nor a time that is none, wherever it is said, and the good readings stay', async () => {
+  const found = await times
+  assert.deepEqual(found.wrong, [])
+  assert.ok(found.done.length > 80, String(found.done.length))
 })
 
 test('and with any answer to any question a reading ends, and one of another host does not wait', async () => {

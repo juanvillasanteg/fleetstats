@@ -6,6 +6,7 @@
 //
 // Of what leaves the half hour the worker keeps each minute, up to six hours: twice as much again.
 // They are asked for apart (`fleet.coreMinutes`), when somebody wants to see a longer time.
+import { isTime } from './bounds.ts'
 import { GAP_MS, HISTORY_WINDOW_MS, MINUTE_MS, MINUTES_KEPT, minutesOver, stretchOf } from './history.ts'
 import type { PackedCoreMinutes, PackedCores } from './model.ts'
 
@@ -161,9 +162,10 @@ export class CoreRing {
     this.loads = new Rows(count, STRETCHES)
   }
 
-  /** Adds a reading, 0 to 100 for each core. One that is not newer than the last is left out. */
+  /** Adds a reading, 0 to 100 for each core. One that is not newer than the last is left out, and so
+   *  is one at no real time. */
   add(loads: readonly number[], at: number): void {
-    if (at <= this.last) return
+    if (at <= this.last || !isTime(at)) return
     const stretch = stretchOf(at, CORE_STEP_MS)
     const before = this.loads.newest
     if (stretch !== before) {
@@ -191,11 +193,13 @@ export class CoreRing {
     return start === null ? null : { count: this.count, start, last: this.last, loads: this.loads.pack(start / CORE_STEP_MS, this.loads.newest) }
   }
 
-  /** Puts in what another one had, over what this one has of the same time. */
+  /** Puts in what another one had, over what this one has of the same time. Nothing, if it does not
+   *  end at the time it says. */
   take({ start, last, loads }: PackedCores): void {
     const bytes = bytesOf(loads)
     const first = start / CORE_STEP_MS
     const end = first + bytes.length / this.count - 1
+    if (!isTime(last) || end !== stretchOf(last, CORE_STEP_MS)) return
     if (end > this.loads.newest) this.moveTo(end)
     for (let n = Math.max(first, this.loads.oldest); n <= end; n += 1) {
       const from = (n - first) * this.count

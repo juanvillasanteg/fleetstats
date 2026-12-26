@@ -108,7 +108,8 @@ export function coreHistory(): CoreHistory {
       const host = hosts.get(id)
       const since = host?.ring.since
       if (!host || typeof since !== 'number') return null
-      return { since, asked: host.asked, columns: (frame) => columnsOf(host, frame), ranges: (from) => rangesOf(host, from) }
+      // Before the oldest there is nothing to look for.
+      return { since, asked: host.asked, columns: (frame) => columnsOf(host, frame), ranges: (from) => rangesOf(host, Math.max(from, since)) }
     }
   }
 }
