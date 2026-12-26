@@ -300,8 +300,8 @@ function macMemoryState(mac: MacMemory, source: 'sampler' | 'beacon', diag: Diag
   }
 }
 
-/** The optional history fields, from a machine's network, disk, GPU, battery and power readings: each only where
- *  there is a figure, so a machine without them adds nothing. */
+/** The optional history fields, from a machine's network, disk, GPU, battery, power and temperature
+ *  readings: each only where there is a figure, so a machine without them adds nothing. */
 export function systemPointOf(system: MacSystem | null | undefined): Partial<HistoryPoint> {
   if (!system) return {}
   const out: Partial<HistoryPoint> = {}
@@ -318,6 +318,8 @@ export function systemPointOf(system: MacSystem | null | undefined): Partial<His
   if (system.battery?.present) put('bat', system.battery.percent)
   put('cw', system.power?.cpuW)
   put('gw', system.power?.gpuW)
+  put('ct', system.temp?.cpuC)
+  put('gt', system.temp?.gpuC)
   return out
 }
 

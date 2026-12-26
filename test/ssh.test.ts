@@ -7,6 +7,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { assert, describe, test } from 'orca/testing'
 import { decodeBeacon } from '../src/beacon.ts'
+import { toColumns } from '../src/history.ts'
+import { beaconPoint } from '../src/merge.ts'
 import { decodeProcessLine } from '../src/process-line.ts'
 import { HostFiles, hostFor, parseCpus, parseDf, parseMacNow, parseProcessLine, parseWho } from '../src/ssh-host.ts'
 import { FleetPoller } from '../src/poller.ts'
@@ -123,6 +125,25 @@ describe('a Linux host', () => {
     // What does not change is not asked again.
     assert.equal(host.asked.filter((question) => question.startsWith('who') || question === 'users' || question === 'once').length, 3)
     reader.close()
+  })
+
+  test('has the temperatures in its history, with a hole for a GPU while it sleeps', async () => {
+    const clock = { up: 1_000 }
+    const card = '=/sys/class/drm/card0\t\n=/sys/class/drm/card0/device/mem_info_vram_total\t8589934592'
+    const chips = '=/sys/class/hwmon/hwmon0/name\tcoretemp\n=/sys/class/hwmon/hwmon0/temp1_input\t51000\n=/sys/class/hwmon/hwmon1/name\tamdgpu'
+    const awake = (celsius: number) => ({ gpu: `${card}\n=/sys/class/drm/card0/device/power/runtime_status\tactive\n=/sys/class/drm/card0/device/gpu_busy_percent\t12`, temp: `${chips}\n=/sys/class/hwmon/hwmon1/temp1_input\t${celsius * 1_000}` })
+    const asleep = { gpu: `${card}\n=/sys/class/drm/card0/device/power/runtime_status\tsuspended`, temp: chips }
+    const over = awake(48)
+    const { reader } = reading(linuxHost(clock, over).answers)
+    const points = []
+    for (const now of [awake(48), awake(49), asleep, asleep, awake(50)]) {
+      Object.assign(over, now)
+      points.push(beaconPoint(decoded(await reader.read(false)).beacon, 0))
+      clock.up += 60
+    }
+    reader.close()
+    const { ct, gt, gpu } = toColumns(points)
+    assert.deepEqual([ct, gt, gpu], [[51, 51, 51, 51, 51], [48, 49, null, null, 50], [12, 12, 0, 0, 12]])
   })
 
   test('that starts again begins again, also when it has been on for longer than before', async () => {

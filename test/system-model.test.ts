@@ -36,6 +36,14 @@ describe('history', () => {
     assert.deepEqual([cols.cw, cols.gw], [[14.4, null], [212.4, null]])
   })
 
+  test('temperatures: a column for the CPU\'s and one for the GPU\'s, and nothing for one that is not known', () => {
+    const temp = (reading: MacSystem['temp']) => systemPointOf({ ...SYSTEM, temp: reading })
+    const readings = [{ cpuC: 61, gpuC: 48 }, { cpuC: 62, gpuC: null, gpuOff: true as const }, null, { cpuC: null, gpuC: 50 }]
+    const cols = toColumns(readings.map((reading, i) => ({ t: i, cpu: 1, mem: 2, ...temp(reading) })))
+    assert.deepEqual([cols.ct, cols.gt], [[61, 62, null, null], [48, null, null, 50]])
+    assert.deepEqual(['ct' in temp(undefined), 'gt' in temp({ cpuC: 61, gpuC: null })], [false, false])
+  })
+
   test('a battery that is not there adds no battery column', () => {
     assert.equal('bat' in systemPointOf({ ...SYSTEM, battery: { present: false, percent: null, state: null, source: 'ac', minutesRemaining: null } }), false)
     assert.deepEqual(systemPointOf(null), {})

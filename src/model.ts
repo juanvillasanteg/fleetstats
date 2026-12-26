@@ -401,13 +401,16 @@ export type HistoryPoint = {
   /** The watts the CPU (`cw`) and the GPU (`gw`) draw. */
   cw?: number | null
   gw?: number | null
+  /** The temperature of the CPU (`ct`) and of the GPU (`gt`), in °C: none while a GPU is at rest. */
+  ct?: number | null
+  gt?: number | null
   /** `cpu` is an estimate from the load average (a basic-tier machine), never judged. */
   cpuEst?: boolean
 }
 
 /** The optional history keys, each present in columns only when some point has it
  *  (EXTRA_HISTORY_KEYS in src/history.ts lists them). */
-export type ExtraHistoryKey = 'cs' | 'rx' | 'tx' | 'dr' | 'dw' | 'gpu' | 'vram' | 'bat' | 'cw' | 'gw'
+export type ExtraHistoryKey = 'cs' | 'rx' | 'tx' | 'dr' | 'dw' | 'gpu' | 'vram' | 'bat' | 'cw' | 'gw' | 'ct' | 'gt'
 
 /** The load of each core over the last half hour (src/core-history.ts), in stretches of 5 s from
  *  `start`: `loads` is a byte for each core of each stretch, in base64, 0 to 100 or 255 where nothing

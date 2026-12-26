@@ -97,11 +97,11 @@ export class HistoryRing {
 }
 
 /** The optional history keys: how much of the CPU was the system's (`cs`); network (`rx`, `tx`) and disk (`dr`, `dw`) bytes per second,
- *  GPU % and battery %; the GPU's memory in use, in % (`vram`); and the watts the CPU (`cw`) and
- *  the GPU (`gw`) draw. Each is in a
- *  machine's columns only when some point has it. */
-export const EXTRA_HISTORY_KEYS: readonly ExtraHistoryKey[] = ['cs', 'rx', 'tx', 'dr', 'dw', 'gpu', 'vram', 'bat', 'cw', 'gw']
-/** Bytes per second are kept whole; percentages and watts to one decimal. */
+ *  GPU % and battery %; the GPU's memory in use, in % (`vram`); the watts the CPU (`cw`) and
+ *  the GPU (`gw`) draw, and their temperatures (`ct`, `gt`). Each is in a machine's columns only
+ *  when some point has it. */
+export const EXTRA_HISTORY_KEYS: readonly ExtraHistoryKey[] = ['cs', 'rx', 'tx', 'dr', 'dw', 'gpu', 'vram', 'bat', 'cw', 'gw', 'ct', 'gt']
+/** Bytes per second are kept whole; percentages, watts and temperatures to one decimal. */
 const WHOLE_KEYS: ReadonlySet<ExtraHistoryKey> = new Set(['rx', 'tx', 'dr', 'dw'])
 
 /** Columns of the points. `ram` (RAM in use, from a Mac's own reading) and the optional columns are
