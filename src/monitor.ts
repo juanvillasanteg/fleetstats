@@ -56,14 +56,8 @@ export type MonitorDeps = {
   setTimeout: (fn: () => void, ms: number) => unknown
   clearTimeout: (handle: unknown) => void
   /** `prepare`, when there is one, reads what a sample needs that takes a child process (a Mac's
-   *  memory) and is awaited before each `sample()`. `onParts` says which of those that were
-   *  `unsure` of their `cpu.system` are not any more (LocalSampler in src/sampler.ts). */
-  sampler: {
-    sample(): LocalSample
-    latest(): LocalSample | null
-    prepare?(watched?: boolean): Promise<void>
-    onParts?(listener: (samples: readonly LocalSample[]) => void): void
-  }
+   *  memory) and is awaited before each `sample()`. */
+  sampler: { sample(): LocalSample; latest(): LocalSample | null; prepare?(watched?: boolean): Promise<void> }
   resolveCli: (override: string | null) => CliResolution
   createRunner: (cliPath: () => string | null) => { run: CommandRunner; stop(): void }
   localName: () => string
@@ -270,8 +264,8 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       pluginIds: READ_PLUGIN_IDS,
       localProcessesAt: () => localListAt,
       idleWhenSlow,
-      onChange: (next) => {
-        bridge?.notify(next)
+      onChange: () => {
+        bridge?.notify()
         scheduleStatus()
       },
       onMemoryReading: (reading) => {
@@ -462,11 +456,6 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   let preparing = false
   let sampledAt = Number.NEGATIVE_INFINITY
   let lastSample: LocalSample | null = null
-  /** What the last beacon was of, when it was not sure of the system's part. */
-  let unsure: LocalSample | null = null
-  deps.sampler.onParts?.((samples) => {
-    if (!stopped) activePoller.onLocalParts(samples, sampledAt + Math.min(BEACON_INTERVAL_MS, activePoller.viewIntervalOf(LOCAL_ID) ?? BEACON_INTERVAL_MS))
-  })
   /** `beacon`: false for a reading between two beacons, taken at the pace a panel showing this
    *  computer asks for, which is for the panel only. A beacon due within SAMPLE_MIN_GAP_MS of
    *  such a reading carries it: CPU measured over a few milliseconds is no reading. */
@@ -481,16 +470,13 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     syncPublishing()
     if (settings.beacon && beacon) {
       seq += 1
-      const before = unsure?.cpu?.unsure ? undefined : unsure?.cpu?.system
       const line = encodeBeacon(sample, {
         run: runId,
         seq,
         intervalMs: BEACON_INTERVAL_MS,
         processes: processes?.unavailable?.() ? 'unavailable' : publishingProcesses(),
-        version: deps.version ?? null,
-        ...(before !== undefined && { systemBefore: before })
+        version: deps.version ?? null
       })
-      unsure = sample.cpu?.unsure ? sample : null
       if (line) orca.log(line)
     }
     activePoller.onLocalSample()

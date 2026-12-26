@@ -6,7 +6,6 @@ import {
   decodeBeacon,
   emptyTracker,
   encodeBeacon,
-  readBeaconLog,
   readBeacons
 } from '../src/beacon.ts'
 import * as released from './fixtures/beacon-1.0.0.ts'
@@ -161,28 +160,6 @@ describe('the time of the system (added later)', () => {
     assert.equal('cpuSystem' in wire({ c: null, cs: 0 }), false)
     assert.equal('cpuSystem' in wire({ c: 250, cs: 120 }), false)
     assert.equal(wire({ cs: 0 }).cpuSystem, 0)
-  })
-
-  test('that is not measured yet is only of the last beacon: the next one says what it was, or it is not kept', () => {
-    const lineOf = (seq: number, system: number, { unsure = false, before, run = 'run-a' }: { unsure?: boolean; before?: number; run?: string } = {}): string =>
-      encodeBeacon(localSample({ cpu: { total: 40, perCore: [40], system, ...(unsure && { unsure }) } }), { ...meta, run, seq, ...(before !== undefined && { systemBefore: before }) })!
-    const read = (...lines: string[]): unknown[] => readBeaconLog(lines.map((line) => ({ line }))).records.map(({ cpuSystem, systemUnsure }) => (systemUnsure ? `${cpuSystem}?` : cpuSystem))
-    const sure = lineOf(1, 5)
-    assert.ok(!sure.includes('"cu"') && !sure.includes('"cb"'), 'nearly all of them have nothing to say of it')
-    const unsure = lineOf(1, 5, { unsure: true })
-    assert.deepEqual(read(unsure), ['5?'])
-    assert.deepEqual(read(unsure, 'something else', lineOf(2, 6, { before: 12.34 }), lineOf(3, 7)), [12.3, 6, 7])
-    assert.deepEqual(read(unsure, lineOf(2, 6, { unsure: true, before: 12 }), lineOf(3, 7)), [12, undefined, 7], 'nobody ever knew the second')
-    assert.deepEqual(read(unsure, lineOf(2, 6, { before: 99 })), [40, 6], 'no more than there was')
-    // Not of one that is not the one before: a line is missing, or the worker has started again.
-    assert.deepEqual(read(unsure, lineOf(3, 6, { before: 12 })), [undefined, 6])
-    assert.deepEqual(read(unsure, lineOf(2, 6, { before: 12, run: 'run-b' })), [undefined, 6])
-    assert.deepEqual(read(sure, lineOf(2, 6, { before: 12 })), [5, 6], 'one that was sure stays as it was')
-    const wire = (over: object) => `${BEACON_PREFIX}${JSON.stringify({ v: 1, r: 'run-a', q: 2, t: 1, iv: 5_000, n: 4, mt: 1, mf: 1, c: 40, ...over })}`
-    for (const cb of [-1, 101, '12', [12], {}, true, null]) assert.deepEqual(read(unsure, wire({ cb })), [undefined, undefined], String(cb))
-    for (const cu of [0, '1', true, [1]]) assert.deepEqual(read(wire({ cs: 5, cu })), [5], String(cu))
-    assert.deepEqual(read(wire({ cu: 1 })), [undefined])
-    for (const old of [released, released110]) assert.equal(old.decodeBeacon(lineOf(2, 6, { unsure: true, before: 12 }))?.cpu, 40)
   })
 
   test('stays in a line that has had to leave out nearly all the rest', () => {

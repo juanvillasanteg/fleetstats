@@ -91,29 +91,6 @@ test('RAM in use travels in its own column, only when some point has it, and thi
   assert.deepEqual(downsample(cols, 2), { t: [1, 3, 5], cpu: [1, 3, 5], mem: [1, 3, 5], ram: [10, 30, 50] })
 })
 
-test('the system\'s part of a reading can come after it, or turn out not to be known', () => {
-  const ring = new HistoryRing()
-  const system = (): unknown[] => ring.all().map(({ t, cs }) => [t, cs])
-  for (const t of [5_000, 10_000, 15_000]) ring.add({ t, cpu: 40, mem: 20, cs: 5 }, t)
-  ring.setSystem(10_000, 12)
-  ring.setSystem(9_000, 30)
-  assert.deepEqual(system(), [[5_000, 5], [10_000, 12], [15_000, 5]], 'of the one of that moment, and of no other')
-  ring.setSystem(15_000, 7)
-  ring.setSystem(5_000, undefined)
-  assert.deepEqual(system(), [[5_000, undefined], [10_000, 12], [15_000, 7]])
-  assert.deepEqual(toColumns(ring.all()), { t: [5_000, 10_000, 15_000], cpu: [40, 40, 40], mem: [20, 20, 20], cs: [null, 12, 7] })
-  // Who has been told of its minute is told again.
-  for (const t of [60_000, 65_000]) ring.add({ t, cpu: 40, mem: 20, cs: 5 }, t)
-  const { rev, mean } = ring.minutes(65_000)!
-  assert.deepEqual(mean.cs, [5.8])
-  ring.setSystem(65_000, 6)
-  ring.setSystem(15_000, 7)
-  assert.equal(ring.minutes(65_000)!.rev, rev, 'not of one that is not over, nor for what it already said')
-  ring.setSystem(15_000, 40)
-  const now = ring.minutes(65_000, 60_000, rev)!
-  assert.deepEqual([now.rev, now.mean.cs], [rev + 1, [8.8]])
-})
-
 describe('the last six hours, minute by minute', () => {
   const SEC = 1_000
   const MIN = 60 * SEC
@@ -211,7 +188,8 @@ describe('the last six hours, minute by minute', () => {
     for (const [missing, mean] of [[[5], 45], [[35], 45], [[5, 10, 15], 55], [[20, 40, 60], 55]] as const) {
       const { mean: is, high, low } = minuteOf((t) => missing.some((s) => t === s * SEC))
       assert.deepEqual([is.cpu, is.cs], [[40, mean], [10, Math.round((mean / 4) * 10) / 10]], String(missing))
-      assert.deepEqual([high.cpu, high.cs, high.user, low.user], [[40, 100], [10, 10], [30, 30], [30, 30]], 'how high each got is of those that say so')
+      assert.deepEqual([high.cpu, low.cs, low.user], [[40, 100], [10, 10], [30, 30]])
+      assert.deepEqual([high.cs, high.user], [[10, is.cs![1]], [30, Math.round(mean * 7.5) / 10]], 'no lower than the average')
     }
     assert.deepEqual(minuteOf((t) => t > 0 && t <= 20 * SEC).mean.cs, [10, null])
     // Of one that did nothing but while nobody knows of what, there is no saying.

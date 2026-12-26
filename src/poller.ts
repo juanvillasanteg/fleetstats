@@ -159,8 +159,7 @@ export type PollerDeps = {
   /** True while slow-mode results would go unused (background monitoring off, or no status bar):
    *  no CLI calls then until a panel heartbeats. */
   idleWhenSlow?: () => boolean
-  /** `next`: it is worth telling only if that holds up nothing that is due then (PanelBridge.notify). */
-  onChange?: (next?: number) => void
+  onChange?: () => void
   /** One new reading of a machine's memory: a sample of this computer, a beacon not judged
    *  before, or a diagnostics answer that its memory comes from. Each is handed on once; re-merges
    *  that bring no new reading do not call it. */
@@ -241,9 +240,6 @@ type Slot = {
   /** The newest beacon already in history, so the next read records only newer ones. */
   pointRun: string | null
   pointSeq: number
-  /** The beacon that its newest reading is of, and when that is in the history, while it is not sure of the
-   *  system's part: that does not stay there unless the next one says that it was measured. */
-  unsure: { run: string; seq: number; at: number } | null
   history: HistoryRing
   /** How long after its last reading the next may come with nothing missing between them. */
   gapMs: number
@@ -303,8 +299,6 @@ export class FleetPoller {
   private nameBusy = false
   private nameDue = 0
   private historyRev = 0
-  /** When each sample of this computer was taken, on this clock, as its point in the history says. */
-  private readonly sampledAt = new WeakMap<LocalSample, number>()
   private heartbeatAt = Number.NEGATIVE_INFINITY
   /** What an open panel says it is showing; null when no panel says. */
   private view: Showing | null = null
@@ -511,19 +505,6 @@ export class FleetPoller {
       this.remerge(slot, true)
       this.changed()
     }
-  }
-
-  /** What part of these samples, which were unsure of it, was the system's is known now, or that nobody will.
-   *  `next`: when the next reading is due, which a panel is not to wait longer for. */
-  onLocalParts(samples: readonly LocalSample[], next: number): void {
-    const slot = this.slots.get(LOCAL_ID)
-    if (!slot) return
-    for (const sample of samples) {
-      const at = this.sampledAt.get(sample)
-      if (at !== undefined) slot.history.setSystem(at, sample.cpu?.system)
-    }
-    this.remerge(slot, false)
-    this.changed(next)
   }
 
   entries(): MachineEntry[] {
@@ -1122,7 +1103,6 @@ export class FleetPoller {
       slot.lost = null
       slot.lostDiagSince = null
     }
-    if (latest?.run !== slot.unsure?.run || latest?.seq !== slot.unsure?.seq) this.settleParts(slot, records)
     if (latest && assessed.fresh && slot.offsetMs !== null) this.recordBeacons(slot, records, latest, now)
     this.takeProcessLine(slot, lines, latest, now)
     this.remerge(slot, assessed.fresh && assessed.advanced)
@@ -1313,15 +1293,6 @@ export class FleetPoller {
     if (rewritten) this.historyRev += 1
   }
 
-  /** The newest beacon of the last read was not sure of the system's part. As the log has it since then
-   *  (`records`), it has what was measured, or none. */
-  private settleParts(slot: Slot, records: readonly BeaconRecord[] = []): void {
-    const { unsure } = slot
-    if (!unsure) return
-    slot.unsure = null
-    slot.history.setSystem(unsure.at, records.find(({ run, seq }) => run === unsure.run && seq === unsure.seq)?.cpuSystem)
-  }
-
   /** Back to the basic tier: diagnostics are the reading again, at their own cadence, and they
    *  make the history points. */
   private demote(slot: Slot, now: number): void {
@@ -1423,7 +1394,6 @@ export class FleetPoller {
       beaconAge: null,
       pointRun: null,
       pointSeq: 0,
-      unsure: null,
       history: new HistoryRing(),
       gapMs: GAP_MS,
       cores: null,
@@ -1455,20 +1425,15 @@ export class FleetPoller {
     if (slot.lost && lostMemory) slot.lost.summary = memorySummary(lostMemory)
     const local = slot.kind === 'local' ? this.deps.localSample() : null
     let pointAt: number | null = null
-    // Nothing more comes for now from a beacon that is not current.
-    if (!slot.beaconFresh) this.settleParts(slot)
     if (slot.kind === 'local') {
       // A new sample: it was taken now, on this clock (its own `t` is wall time, for the beacon).
       if (local && local.t !== slot.lastLocalT) {
         slot.lastLocalT = local.t
         slot.lastSeenAt = now
         pointAt = now
-        this.sampledAt.set(local, now)
       }
     } else if (addPoint) {
-      const latest = slot.beaconFresh ? slot.latest : null
-      pointAt = latest && slot.offsetMs !== null ? Math.min(now, latest.t - slot.offsetMs) : now
-      if (latest?.systemUnsure) slot.unsure = { run: latest.run, seq: latest.seq, at: pointAt }
+      pointAt = slot.beaconFresh && slot.latest && slot.offsetMs !== null ? Math.min(now, slot.latest.t - slot.offsetMs) : now
     }
     const staleLocalDiag = slot.kind === 'local' && slot.diagAt !== null && now - slot.diagAt > this.localDiagMaxAge(now)
     const wasWatched = slot.watch
@@ -1600,7 +1565,7 @@ export class FleetPoller {
     }
   }
 
-  private changed(next?: number): void {
-    this.deps.onChange?.(next)
+  private changed(): void {
+    this.deps.onChange?.()
   }
 }

@@ -3,7 +3,7 @@
 //
 // Compatibility: the version stays 1 for as long as fields are only added. A reader ignores keys
 // it does not know, and every key added since Fleet Monitor's first release (`cg`; `mm` in its 1.1;
-// `nw`, `dk`, `gp`, `bt` and `pl` in 1.2; `wm` in 1.3; `fv` in 1.4; `sw`, `pw`, `cs`, `cu` and `cb` here) is optional,
+// `nw`, `dk`, `gp`, `bt` and `pl` in 1.2; `wm` in 1.3; `fv` in 1.4; `sw`, `pw` and `cs` here) is optional,
 // so a machine that runs any Fleet Monitor is read too.
 // The process list travels in lines of its own (src/process-line.ts), which beacon readers skip.
 import { clipText, COUNT_LIMITS, firstEntries, isPluginVersion, isTime, lastEntries } from './bounds.ts'
@@ -38,10 +38,6 @@ type Wire = {
   c: number | null
   /** How much of `c` was the system's own work. */
   cs?: number
-  /** 1 when `cs` has not been measured yet: it is for who looks now, and not to be kept. */
-  cu?: 1
-  /** Then, what it was, in the beacon after it; without it, nobody ever knew. */
-  cb?: number
   pc?: number[]
   /** Core groups over `pc`: [kind, start, count], kind `P` (performance) or `E` (efficiency). */
   cg?: [string, number, number][]
@@ -484,11 +480,10 @@ const round2 = (value: number): number => Math.round(value * 100) / 100
 const clip = (text: string, max: number): string => (text.length > max ? text.slice(0, max) : text)
 
 /** One beacon line for `orca.log`, or null when even the trimmed form will not fit. `processes`
- *  says that this copy also writes process lines, or (`'unavailable'`) that it cannot list them;
- *  `systemBefore` is what the system's part was in the beacon before, which was not sure of it. */
+ *  says that this copy also writes process lines, or (`'unavailable'`) that it cannot list them. */
 export function encodeBeacon(
   sample: LocalSample,
-  meta: { run: string; seq: number; intervalMs: number; processes?: boolean | 'unavailable'; version?: string | null; systemBefore?: number },
+  meta: { run: string; seq: number; intervalMs: number; processes?: boolean | 'unavailable'; version?: string | null },
   maxChars = BEACON_MAX_CHARS
 ): string | null {
   const wire: Wire = {
@@ -506,8 +501,6 @@ export function encodeBeacon(
     u: sample.uptimeSec,
     c: sample.cpu ? round1(sample.cpu.total) : null,
     ...(sample.cpu?.system === undefined ? {} : { cs: round1(sample.cpu.system) }),
-    ...(sample.cpu?.unsure ? { cu: 1 as const } : {}),
-    ...(meta.systemBefore === undefined ? {} : { cb: round1(meta.systemBefore) }),
     ...(sample.cpu ? { pc: sample.cpu.perCore.map((value) => Math.round(value)) } : {}),
     ...(sample.cpu ? { cg: encodeGroups(sample.coreGroups, sample.cpu.perCore.length) } : {}),
     mt: sample.memory.total,
@@ -590,7 +583,6 @@ export function decodeBeacon(line: unknown, loggedAt: number | null = null): Bea
   const load = Array.isArray(w.l) ? w.l.slice(0, 3).map((value) => clamp(num(value) ?? 0, MAX_LOAD)) : []
   const cpu = w.c === null ? null : num(w.c)
   const cpuSystem = cpu === null ? null : within(w.cs, 0, Math.min(100, cpu))
-  const systemBefore = within(w.cb, 0, 100)
   const perCore =
     Array.isArray(w.pc) && w.pc.length <= MAX_PER_CORE && w.pc.every((value) => num(value) !== null)
       ? (w.pc as number[]).map((value) => Math.min(100, Math.max(0, value)))
@@ -612,8 +604,6 @@ export function decodeBeacon(line: unknown, loggedAt: number | null = null): Bea
     uptimeSec: Math.round(clamp(num(w.u) ?? 0, MAX_UPTIME_SEC)),
     cpu: cpu === null ? null : Math.min(100, Math.max(0, cpu)),
     ...(cpuSystem === null ? {} : { cpuSystem }),
-    ...(cpuSystem !== null && w.cu === 1 ? { systemUnsure: true as const } : {}),
-    ...(systemBefore === null ? {} : { systemBefore }),
     perCore,
     memTotal: total,
     memFree: Math.min(total, Math.max(0, memFree)),
@@ -627,14 +617,6 @@ export function decodeBeacon(line: unknown, loggedAt: number | null = null): Bea
     ...(isPluginVersion(w.fv) ? { version: w.fv } : w.fv !== undefined ? { versionUnknown: true as const } : {}),
     loggedAt: loggedAt ?? t
   }
-}
-
-/** One that was not sure of the system's part has what the one after it says that it was, or none. */
-function settle(before: BeaconRecord | undefined, { run, seq, systemBefore }: BeaconRecord): void {
-  if (!before?.systemUnsure) return
-  delete before.systemUnsure
-  if (systemBefore !== undefined && before.run === run && before.seq === seq - 1) before.cpuSystem = Math.min(before.cpu!, systemBefore)
-  else delete before.cpuSystem
 }
 
 export type BeaconLog = {
@@ -659,7 +641,6 @@ export function readBeaconLog(lines: readonly unknown[]): BeaconLog {
     const { line, ts } = entry as { line?: unknown; ts?: unknown }
     const record = decodeBeacon(line, num(ts))
     if (record) {
-      settle(inLogOrder.at(-1), record)
       inLogOrder.push(record)
     }
   }

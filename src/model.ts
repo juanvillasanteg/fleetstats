@@ -212,9 +212,8 @@ export type LocalSample = {
   /** Percent busy since the previous reading, 0..100; null on the first reading. On Windows this is
    *  CPU time over elapsed time, the figure Task Manager shows on Windows 11 since 2025. `system`
    *  is how much of `total` was the system's own work, where that is known (cpuDelta in
-   *  src/sampler.ts). While it is `unsure` it has not been measured yet, and the sample
-   *  itself is put right later (LocalSampler, there too). */
-  cpu: { total: number; perCore: number[]; system?: number; unsure?: true } | null
+   *  src/sampler.ts). */
+  cpu: { total: number; perCore: number[]; system?: number } | null
   /** `os.freemem()` is not "available" memory on macOS, so this is a fallback only. */
   memory: { total: number; free: number }
   load: [number, number, number]
@@ -243,11 +242,6 @@ export type BeaconRecord = {
   cpu: number | null
   /** How much of `cpu` was the system's own work; only from a writer that tells it apart. */
   cpuSystem?: number
-  /** That has not been measured yet: it is only for now, unless the beacon after it says what it was
-   *  (`systemBefore`). Read with its log, one that is not the last has what was measured, or nothing
-   *  (readBeaconLog in src/beacon.ts). */
-  systemUnsure?: true
-  systemBefore?: number
   perCore: number[] | null
   memTotal: number
   memFree: number

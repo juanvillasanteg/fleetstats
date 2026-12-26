@@ -121,17 +121,6 @@ export class HistoryRing {
     return true
   }
 
-  /** The system's part of the reading taken at `t`, which is known later than the rest of it; or undefined when
-   *  it turns out not to be known. */
-  setSystem(t: number, system: number | undefined): void {
-    let index = this.points.length - 1
-    while (index >= 0 && this.points[index]!.t > t) index -= 1
-    const point = this.points[index]
-    if (point?.t !== t || point.cs === system) return
-    this.points.splice(index, 1)
-    this.put({ ...point, cs: system }, index)
-  }
-
   /** Points newer than `t` (exclusive). */
   since(t: number): HistoryPoint[] {
     return this.points.filter((p) => p.t > t)
@@ -331,18 +320,23 @@ class MinuteRing {
     if (isRead(cw) && isRead(gw)) this.follow('watts', cw + gw, ms)
   }
 
-  /** Once the newest minute is over, or is to be told as it is: what it says of the two parts of the CPU
-   *  (PARTS_KNOWN). */
+  /** Once nothing more is put in the newest minute: what it says of the two parts of the CPU, if they were
+   *  not known in all of it (PARTS_KNOWN). */
   private shareOut(): void {
     const place = this.newest % MINUTES_KEPT
     const [cpu, system, user] = [this.tracks.get('cpu'), this.tracks.get('cs'), this.tracks.get('user')]
-    if (!cpu?.ms || !system || !user) return
-    if (system.ms < cpu.ms * PARTS_KNOWN) {
-      for (const { mean, high, low } of [system, user]) mean[place] = high[place] = low[place] = Number.NaN
-      return
-    }
+    if (!cpu?.ms || !system || !user || system.ms === cpu.ms) return
+    const all = cpu.mean[place]!
+    const known = system.sum + user.sum
     // Of one that did nothing while they were known, and something while they were not, there is no saying.
-    system.mean[place] = cpu.sum && cpu.mean[place]! * (system.sum / (system.sum + user.sum))
+    const isKnown = system.ms >= cpu.ms * PARTS_KNOWN && (known > 0 || all === 0)
+    const part = isKnown ? all && all * (system.sum / known) : Number.NaN
+    for (const [{ mean, high, low }, value] of [[system, part], [user, all - part]] as const) {
+      mean[place] = value
+      // It was at its average at least once, though maybe not in a reading that says so.
+      high[place] = Math.max(high[place]!, value)
+      low[place] = Math.min(low[place]!, value)
+    }
   }
 
   private follow(figure: MinuteFigure, value: number | null | undefined, ms: number): void {

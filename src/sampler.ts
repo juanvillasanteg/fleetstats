@@ -21,19 +21,15 @@ export const PREPARE_DEADLINE_MS = 2_750
  *  last. */
 export const SYSTEM_WAIT_MS = 250
 
-/** How long after it was last known how long the virtual machines have run a reading may still go by that:
- *  the longest that there is between two readings, and the wait. Then nobody knows it any more. */
-export const GUESTS_MAX_AGE_MS = 7_000
-
 /** Reads a Mac's memory; src/mac-memory.ts's MacMemoryReader. */
 export type MemoryReader = { read(): Promise<MacMemory | null> }
 /** Reads network, disk, GPU, battery and temperatures: src/mac-system.ts's MacSystemReader,
  *  src/linux-system.ts's LinuxSystemReader or src/win-system.ts's WindowsSystemReader. `refresh`
  *  runs what is due, more often for some parts while a panel shows the machine (`watched`);
- *  `snapshot` gives what is known now with its ages. On Windows, `listener` is told with each refresh, as
- *  soon as it is known, how long this computer's virtual machines have run, in ms, or null if nobody knows:
- *  once for two of them when the second begins before that. */
-export type SystemReader = { refresh(watched?: boolean): Promise<void>; snapshot(): MacSystem | null; onGuests?(listener: (ms: number | null) => void): void }
+ *  `snapshot` gives what is known now with its ages. On Windows a refresh calls `guests` as soon as it
+ *  knows how long this computer's virtual machines have run, in ms, or with null if that is not known: with
+ *  the answer of an earlier one, if that is still on its way. */
+export type SystemReader = { refresh(watched?: boolean, guests?: (ms: number | null) => void): Promise<void>; snapshot(): MacSystem | null }
 
 export type CpuTimes = { user: number; nice: number; sys: number; idle: number; irq: number }
 export type CpuInfo = { model: string; times: CpuTimes }
@@ -153,34 +149,12 @@ type Times = {
   guests: number | null
 }
 
-/** How long Windows has worked for itself and for its virtual machines, which it does not tell apart. */
-const kernelOf = ({ cpus }: Times): number => cpus.reduce((sum, { times }) => sum + finite(times.sys), 0)
-
-/** How long the virtual machines have run between two moments. Null when it is not known at both, or when it
- *  is less than it was: one of them has ended, and took its time with it. */
-const guestsBetween = (from: Times, to: Times): number | null => (from.guests === null || to.guests === null || to.guests < from.guests ? null : to.guests - from.guests)
-
-/** The same as a part of what the kernel has worked, from 0 to 1. */
-function guestShare(from: Times, to: Times): number | null {
-  const ran = guestsBetween(from, to)
-  if (ran === null) return null
-  const worked = kernelOf(to) - kernelOf(from)
-  return worked > 0 ? Math.min(1, ran / worked) : 0
-}
-
-/** How long they had run at a moment, taking that part of the kernel's time since `from` for theirs. */
-const guestsAt = (times: Times, from: Times, share: number): number => from.guests! + share * (kernelOf(times) - kernelOf(from))
-
 /**
  * Keeps the previous `os.cpus()` reading so each `sample()` reports CPU since the last one.
  *
- * On Windows, telling the system's part takes how long the virtual machines have run, and a reading does not
- * wait for an answer that comes late. That hardly ever happens: with every core of a desktop busy, in 1 of 50
- * readings a second or more apart, and in 7 of 99 of those read five or ten times a second, which had it a
- * fifth of a second later at most. Such a reading goes out with its total, which is measured, shared out by
- * the part that they had of the kernel's time the last time that was, and marked (`unsure`). Once the answer
- * comes it has the part that they had between the answer before it and this one; and if none comes, or it is
- * that nobody knows, its total alone (`onParts`).
+ * On Windows, telling the system's part takes how long the virtual machines have run at the start of that time
+ * and at its end. A reading does not wait for an answer that comes late: it has its total and no more. The next
+ * one is then of the time since that answer, which it is known at, and not of all since the last reading.
  */
 export class LocalSampler {
   private readonly source: OsSource
@@ -192,12 +166,8 @@ export class LocalSampler {
   private previous: Times
   /** The same for the next sample, taken as soon as `prepare` was told of the virtual machines. */
   private taken: Times | null = null
-  /** The last moment at which it was known how long they had run, and the part they had had of the kernel's
-   *  time since the one before it, if that is known. */
-  private known: { times: Times; share: number | null } | null = null
-  /** The samples since then, which went out by that part (`unsure`). */
-  private unsure: { sample: LocalSample; from: Times; to: Times }[] = []
-  private partsListener: ((samples: readonly LocalSample[]) => void) | null = null
+  /** The same since the last sample, when that was told too late for it. */
+  private late: Times | null = null
   private last: LocalSample | null = null
   private coreGroups: CoreGroup[] | null = null
   private cpuName = ''
@@ -225,7 +195,6 @@ export class LocalSampler {
     this.later = timers.setTimeout ?? ((fn, ms) => setTimeout(fn, ms).unref?.())
     this.cancel = timers.clearTimeout ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>))
     this.previous = this.readTimes(null)
-    system?.onGuests?.((ms) => this.hearGuests(ms))
   }
 
   latest(): LocalSample | null {
@@ -249,14 +218,19 @@ export class LocalSampler {
   private systemRead(watched: boolean): Promise<void> {
     this.taken = null
     if (!this.system) return Promise.resolve()
+    let waiting = true
     let refresh: Promise<void>
     try {
-      refresh = this.system.refresh(watched).catch(() => undefined)
+      refresh = this.system.refresh(watched, (ms) => {
+        if (waiting) this.taken = this.readTimes(ms)
+        else if (ms !== null) this.late = this.readTimes(ms)
+      }).catch(() => undefined)
     } catch {
       return Promise.resolve()
     }
     return new Promise((resolve) => {
       const done = (): void => {
+        waiting = false
         this.cancel(handle)
         resolve()
       }
@@ -305,35 +279,6 @@ export class LocalSampler {
     return this.reading
   }
 
-  /** How long the virtual machines have run is known now, or that nobody knows it: for the sample that is
-   *  being prepared, if one is, and for those that went out without it. */
-  private hearGuests(ms: number | null): void {
-    const now = (this.taken = this.readTimes(ms))
-    const share = this.known && guestShare(this.known.times, now)
-    this.settle(share)
-    this.known = ms === null ? null : { times: now, share }
-  }
-
-  /** The samples that went out unsure have this part of the kernel's time for the virtual machines, or nobody
-   *  will know it. */
-  private settle(share: number | null): void {
-    const late = this.unsure
-    if (late.length === 0) return
-    this.unsure = []
-    // Where one of them ends the next begins: it is the same moment, and is set once for both.
-    for (const { sample, from, to } of late) {
-      to.guests = share === null ? null : guestsAt(to, this.known!.times, share)
-      sample.cpu = this.loadBetween(from, to)
-    }
-    this.partsListener?.(late.map(({ sample }) => sample))
-  }
-
-  /** `listener` is given the samples that went out unsure, once their `cpu.system` is what was measured, or is
-   *  there no more. */
-  onParts(listener: (samples: readonly LocalSample[]) => void): void {
-    this.partsListener = listener
-  }
-
   /** How the cores split by kind, once known. Ignored by any reading it does not fit. */
   setCoreGroups(groups: CoreGroup[] | null): void {
     this.coreGroups = groups
@@ -346,21 +291,19 @@ export class LocalSampler {
 
   sample(): LocalSample {
     const src = this.source
-    const from = this.previous
-    const to = (this.previous = this.taken ?? this.readTimes(null))
-    this.taken = null
-    const { cpus } = to
-    if (to.guests === null && this.known && to.at - this.known.times.at > GUESTS_MAX_AGE_MS) {
-      this.settle(null)
-      this.known = null
-    }
-    const { times: last, share = null } = this.known ?? {}
-    const isUnsure = to.guests === null && share !== null
-    if (isUnsure) to.guests = guestsAt(to, last!, share)
-    const platform = this.platform()
-    const load = this.loadBetween(from, to)
-    const delta = load && isUnsure ? { ...load, unsure: true as const } : load
-    const loads = src.loadavg()
+    const times = this.taken ?? this.readTimes(null)
+    const { cpus, at, system, guests } = times
+    const { previous, late } = this
+    // Not if that leaves out most of the time.
+    const before = late && guests !== null && at - late.at >= (at - previous.at) / 2 ? late : previous
+    this.previous = times
+    this.taken = this.late = null
+    const platform = String(src.platform() ?? '')
+    // Less than there was: one of them has ended, and took its time with it.
+    const ran = guests === null || before.guests === null || guests < before.guests ? null : guests - before.guests
+    const guestMs = platform === 'win32' ? ran : 0
+    const delta = cpuDelta(before.cpus, cpus, { platform, elapsedMs: at - before.at, guestMs, ...(src.systemTime && { systemMs: system - before.system }) })
+    const load = src.loadavg()
     const total = Math.max(0, finite(src.totalmem()))
     const cores = cpus.length > 0 ? cpus.length : Math.max(1, finite(src.availableParallelism?.(), 1))
     const sample: LocalSample = {
@@ -374,7 +317,7 @@ export class LocalSampler {
       uptimeSec: Math.max(0, Math.round(finite(src.uptime()))),
       cpu: delta,
       memory: { total, free: Math.min(total, Math.max(0, finite(src.freemem()))) },
-      load: [finite(loads[0]), finite(loads[1]), finite(loads[2])],
+      load: [finite(load[0]), finite(load[1]), finite(load[2])],
       coreGroups: delta && groupsFit(this.coreGroups, delta.perCore.length) ? this.coreGroups : null
     }
     const mac = this.mac
@@ -400,19 +343,8 @@ export class LocalSampler {
       }
       if (system) sample.system = system
     }
-    if (isUnsure) this.unsure.push({ sample, from, to })
     this.last = sample
     return sample
-  }
-
-  private platform(): string {
-    return String(this.source.platform() ?? '')
-  }
-
-  private loadBetween(from: Times, to: Times): LocalSample['cpu'] {
-    const platform = this.platform()
-    const guestMs = platform === 'win32' ? guestsBetween(from, to) : 0
-    return cpuDelta(from.cpus, to.cpus, { platform, elapsedMs: to.at - from.at, guestMs, ...(this.source.systemTime && { systemMs: to.system - from.system }) })
   }
 
   private readTimes(guests: number | null): Times {

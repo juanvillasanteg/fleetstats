@@ -78,8 +78,7 @@ async function main(): Promise<void> {
   let silent = 0
   const guests: SystemReader = {
     snapshot: () => system.snapshot(),
-    refresh: (watched) => system.refresh(watched),
-    onGuests: (listener) => system.onGuests?.((ms) => ((silent = ms === null ? silent + 1 : 0), listener(ms)))
+    refresh: (watched, tell) => system.refresh(watched, (ms) => ((silent = ms === null ? silent + 1 : 0), tell?.(ms)))
   }
   const sampler = new LocalSampler(realOs, null, undefined, {}, platform === 'win32' ? guests : null)
   let snapshot: MacSystem | null = null

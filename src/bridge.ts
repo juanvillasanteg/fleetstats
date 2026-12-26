@@ -235,14 +235,11 @@ export class PanelBridge {
     return fits(last) ? last : build([], lean.length, true)
   }
 
-  /** Something changed: post soon, at most once per `minPostGapMs`, while a panel is open. `next`: when
-   *  something is due that matters more. If it would then have to wait for its turn, this goes with it. */
-  notify(next = Number.POSITIVE_INFINITY): void {
+  /** Something changed: post soon, at most once per `minPostGapMs`, while a panel is open. */
+  notify(): void {
     if (this.deps.source.mode() !== 'fast' || this.timer !== null) return
     const gap = this.deps.minPostGapMs ?? this.deps.source.postGapMs?.() ?? 1_000
-    const now = this.deps.now()
-    const wait = Math.max(0, this.lastPostAt + gap - now)
-    if (now + wait + gap > next) return
+    const wait = Math.max(0, this.lastPostAt + gap - this.deps.now())
     this.timer = this.deps.setTimeout(() => {
       this.timer = null
       this.flush()

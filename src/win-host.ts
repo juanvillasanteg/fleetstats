@@ -19,8 +19,8 @@
 //          lists and the modified list)
 //   net    the adapter that is up, is neither loopback nor a tunnel, and has a default gateway
 //          (the first with an IPv4 one): its name and cumulative bytes received and sent
-//          (System.Net.NetworkInformation). To find it .NET lists every adapter there is, which
-//          takes tens of ms of processor, against a few to read one
+//          (System.Net.NetworkInformation); {} when there is none. To find it .NET lists every
+//          adapter there is, which takes tens of ms of processor, against a few to read one
 //   nic    the same of the adapter that `net` found last, and nothing else: null if none was found
 //          or it is not there any more. Nor is it said to be up or not, which .NET only knows of
 //          those it lists
@@ -167,6 +167,7 @@ function FmNet {
   }
   if ($null -eq $pick) { $pick = $spare }
   $global:fmNic = $pick
+  if ($null -eq $pick) { return '{}' }
   FmNic
 }
 

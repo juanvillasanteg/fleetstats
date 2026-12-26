@@ -249,6 +249,7 @@ function Adapters { $global:lists++; $wifi }
       const script = ADAPTERS + HOST_SCRIPT.replace('[System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()', '(Adapters)')
       const wifi = (rx: number) => ({ n: 'Wi-Fi', rx, tx: 1 })
       assert.deepEqual(await said(script, 'nic', 'net', 'nic', 'nic', 'nic', 'nic'), [null, wifi(100), wifi(200), wifi(300), null, null])
+      assert.deepEqual(await said(script.replace("'Up'; NetworkInterfaceType", "'Down'; NetworkInterfaceType"), 'net', 'nic'), [{}, null], 'with no network')
     })
 
     test('those of this computer: the same adapter, and its counters go on', async () => {
