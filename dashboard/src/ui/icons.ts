@@ -1,12 +1,12 @@
 // The panel's icons: what is inside a 24 by 24 <svg> (Icon.svelte), drawn with a 2 px line. They are
 // all of Lucide (THIRD_PARTY_NOTICES), and none is anybody's logo. The name there, where it is another:
 // memory is memory-stick, temperature is thermometer, power is zap, battery is battery-medium, network is
-// arrow-down-up, disk is hard-drive, processes is list, settings is sliders-horizontal, host is monitor,
-// right is chevron-right, left is chevron-left, down is chevron-down, close is x, warning is
-// triangle-alert, more is ellipsis, browser is globe, editor is code, runtime is braces, compiler is
-// hammer, container is box, terminal is square-terminal, chat is message-circle, media is circle-play,
-// security is shield-check, machine is layers, files is folder, desktop is app-window, system is settings,
-// assistant is bot, vpn is waypoints, program is shapes.
+// arrow-down-up, disk is hard-drive, processes is list, host is monitor, right is chevron-right, left is
+// chevron-left, down is chevron-down, close is x, warning is triangle-alert, more is ellipsis, browser is
+// globe, editor is code, runtime is braces, compiler is hammer, container is box, terminal is
+// square-terminal, chat is message-circle, media is circle-play, security is shield-check, machine is
+// layers, files is folder, desktop is app-window, system is settings, assistant is bot, vpn is waypoints,
+// program is shapes.
 import type { System } from '../model/fleet.ts'
 
 export const ICONS = {
@@ -19,7 +19,6 @@ export const ICONS = {
   network: '<path d="m3 16l4 4l4-4m-4 4V4m14 4l-4-4l-4 4m4-4v16"/>',
   disk: '<path d="M10 16h.01m-7.798-4.423a2 2 0 0 0-.212.896V18a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-5.527a2 2 0 0 0-.212-.896L18.55 5.11A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11zm19.734.436H2.054M6 16h.01"/>',
   processes: '<path d="M3 5h.01M3 12h.01M3 19h.01M8 5h13M8 12h13M8 19h13"/>',
-  settings: '<path d="M10 5H3m9 14H3M14 3v4m2 10v4m5-9h-9m9 7h-5m5-14h-7m-6 5v4m0-2H3"/>',
   host: '<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8m-4-4v4"/>',
   right: '<path d="m9 18l6-6l-6-6"/>',
   left: '<path d="m15 18l-6-6l6-6"/>',
@@ -27,6 +26,8 @@ export const ICONS = {
   close: '<path d="M18 6L6 18M6 6l12 12"/>',
   check: '<path d="M20 6L9 17l-5-5"/>',
   warning: '<path d="m21.73 18l-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3M12 9v4m0 4h.01"/>',
+  pause: '<rect width="5" height="18" x="14" y="3" rx="1"/><rect width="5" height="18" x="5" y="3" rx="1"/>',
+  play: '<path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/>',
   more: '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
 
   // What a program is for (model/kinds.ts).

@@ -7,7 +7,7 @@ import type { FleetReadyView, FleetView } from '../data/binding.ts'
 import { coreHistory } from '../data/cores.ts'
 import { openFeed, type Feed, type FrameOrca } from '../data/feed.ts'
 import { CORE_MINUTES, MINUTES, pastKeeper } from '../data/past.ts'
-import { DEFAULTS, loadPrefs, savePrefs, storeOf, type Place, type Prefs } from '../data/prefs.ts'
+import { loadPrefs, savePrefs, storeOf, type Place, type Prefs } from '../data/prefs.ts'
 import { sshLine, type SshLine } from '../data/ssh.ts'
 import { comingOf, withRoom, type Room } from '../model/coming.ts'
 import { arrange, type Fleet, type Machine } from '../model/fleet.ts'
@@ -276,13 +276,6 @@ export class Panel {
   pause(): void {
     this.paused = !this.paused
     this.#feed.pause(this.paused)
-  }
-
-  get reordered(): boolean {
-    return this.prefs.order.length > 0
-  }
-  resetOrder(): void {
-    this.choose({ order: DEFAULTS.order })
   }
 
   retry(id: string): Promise<boolean> {

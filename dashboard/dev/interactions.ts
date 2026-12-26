@@ -853,9 +853,33 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await page.keyboard.press('Alt+ArrowDown')
       await page.keyboard.press('Alt+ArrowDown')
       assert.deepEqual(await order(page), ['wsl', 'linux-amd', 'local'], 'the last one stays the last')
-      await page.getByRole('button', { name: 'Options' }).click()
-      await page.getByRole('menuitem', { name: 'Default order' }).click()
-      assert.deepEqual(await order(page), ['local', 'wsl', 'linux-amd'])
+      await page.reload()
+      assert.deepEqual(await order(page), ['wsl', 'linux-amd', 'local'], 'and that is kept')
+    }))
+
+  test('the options have what is done with all the readings and with this host, each with its icon', () =>
+    on({ ...at('linux-amd'), scene: 'ssh', clock: true }, async (page) => {
+      const grey = await ink(page.locator('[data-layer="page"] .muted'))
+      /** Each option: its text, its icon if it has one, what a screen reader says of it and whether it is on. */
+      const options = async (): Promise<string[]> => {
+        await page.locator('[data-layer]:not([inert])').getByRole('button', { name: 'Options' }).click()
+        const all = page.getByRole('menu').locator('button')
+        // Their texts start at the same place, with an icon, a tick or nothing before them.
+        assert.equal(new Set(await all.locator('.text').evaluateAll((texts) => texts.map((text) => text.getBoundingClientRect().left))).size, 1)
+        const icons = await all.locator('.icon:not(.check)').evaluateAll((icons) => icons.map((icon) => [getComputedStyle(icon).color, icon.childElementCount > 0]))
+        assert.deepEqual(new Set(icons.map(String)), new Set([`${grey},true`]), 'in grey')
+        return all.evaluateAll((all) => all.map((one) => [(one as HTMLElement).innerText.trim(), one.querySelector('.icon')?.classList[1], one.getAttribute('aria-label'), one.getAttribute('aria-checked')].filter(Boolean).join(', ')))
+      }
+      const scale = ['Share of the whole CPU, check, true', 'Share of one core, false']
+      assert.deepEqual(await options(), ['Pause, pause, Pause the readings', 'SSH connection, terminal', 'Settings, system', ...scale])
+      await page.getByRole('menuitem', { name: 'Pause the readings' }).click()
+      await page.locator('[data-layer="page"] .names').getByText('Paused').waitFor()
+      assert.deepEqual(await options(), ['Resume, play, Resume the readings, which are paused', 'SSH connection, terminal', 'Settings, system', ...scale])
+      await page.getByRole('menuitem', { name: 'Resume the readings' }).click()
+      await page.locator('[data-layer="page"] .names').getByText('Paused').waitFor({ state: 'detached' })
+      await page.keyboard.press('Escape')
+      await page.locator('[data-layer="page"]').waitFor({ state: 'detached' })
+      assert.deepEqual(await options(), ['Pause, pause, Pause the readings', 'Settings, system'])
     }))
 
   test('pointing at a graph changes its own figure and note, and no other', () =>
@@ -1783,7 +1807,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       const pause = async (): Promise<void> => {
         await page.keyboard.press('Escape')
         await page.locator('[data-layer="page"]').getByRole('button', { name: 'Options' }).click()
-        await page.getByRole('menuitemcheckbox', { name: 'Pause the readings' }).click()
+        await page.getByRole('menuitem', { name: / the readings/ }).click()
         await card(page, 'cpu').locator('h2 button').click()
         await sheet(page).getByText('Average').waitFor()
       }
@@ -1847,7 +1871,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.deepEqual(await askedBefore(page), ['linux-amd', 'linux-amd new'])
       const pause = async (): Promise<void> => {
         await page.locator('[data-layer="page"]').getByRole('button', { name: 'Options' }).click()
-        await page.getByRole('menuitemcheckbox', { name: 'Pause the readings' }).click()
+        await page.getByRole('menuitem', { name: / the readings/ }).click()
       }
       await page.keyboard.press('Escape')
       await pause()
@@ -2343,7 +2367,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await become(page, 'visible')
       await page.waitForFunction(() => window.changes > 0)
       await page.getByRole('button', { name: 'Options' }).click()
-      await page.getByRole('menuitemcheckbox', { name: 'Pause the readings' }).click()
+      await page.getByRole('menuitem', { name: / the readings/ }).click()
       await page.getByText('Paused').waitFor()
       const before = await changes(page)
       await read(page, 5)
@@ -2836,10 +2860,10 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await become(page, 'visible')
       assert.deepEqual(await coming(page), [3, 3])
       await page.getByRole('button', { name: 'Options' }).click()
-      await page.getByRole('menuitemcheckbox', { name: 'Pause the readings' }).click()
+      await page.getByRole('menuitem', { name: / the readings/ }).click()
       assert.deepEqual(await coming(page), [3, 0])
       await page.getByRole('button', { name: 'Options' }).click()
-      await page.getByRole('menuitemcheckbox', { name: 'Pause the readings' }).click()
+      await page.getByRole('menuitem', { name: / the readings/ }).click()
       assert.deepEqual(await coming(page), [3, 3])
       await page.getByRole('button', { name: 'Options' }).click()
       await page.getByRole('menuitem', { name: 'Settings' }).click()

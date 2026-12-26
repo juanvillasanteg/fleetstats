@@ -18,6 +18,7 @@
   import Hint from './Hint.svelte'
   import Icon from './Icon.svelte'
   import Menu, { type Heading, type Item } from './Menu.svelte'
+  import { pauseItem, settingsItem } from './options.ts'
   import type { Panel } from './panel.svelte.ts'
   import PartCard from './PartCard.svelte'
   import Periods from './Periods.svelte'
@@ -58,9 +59,9 @@
     })
   ])
   const options: (Item | Heading | 'line')[] = $derived([
-    { text: say('menu.pause'), on: panel.paused, act: () => panel.pause() },
-    ...(canSsh(machine) ? [{ text: say('menu.ssh'), act: () => panel.connect(machine.id) }] : []),
-    { text: say('menu.settings'), icon: 'settings', act: () => panel.openSettings() },
+    pauseItem(panel),
+    ...(canSsh(machine) ? [{ text: say('menu.ssh'), icon: 'terminal' as const, act: () => panel.connect(machine.id) }] : []),
+    settingsItem(panel),
     'line',
     { heading: say('menu.scale') },
     ...SCALES.map((scale): Item => ({ text: say(`menu.scale.${scale}`), on: panel.prefs.scale === scale, act: () => panel.choose({ scale }) }))

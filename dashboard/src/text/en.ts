@@ -149,8 +149,10 @@ export const en = {
   // Controls
   'period.name': 'Period of every graph: {time}',
   'menu.options': 'Options',
-  'menu.pause': 'Pause the readings',
-  'menu.order': 'Default order',
+  'menu.pause': 'Pause',
+  'menu.pause.spoken': 'Pause the readings',
+  'menu.resume': 'Resume',
+  'menu.resume.spoken': 'Resume the readings, which are paused',
   'menu.settings': 'Settings',
   'menu.ssh': 'SSH connection',
   'menu.host': 'Host',
