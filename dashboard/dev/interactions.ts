@@ -447,6 +447,82 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.equal(await covered(page), '5m')
     }))
 
+  /** Every temperature in what is open, but for the settings: each figure with its unit, if it has one. */
+  const temperatures = (page: Page): Promise<string[]> =>
+    page.locator('[data-layer]:not([data-layer="settings"])').evaluateAll((layers) => layers.flatMap((layer) => (layer as HTMLElement).textContent!.match(/\d+\s*°[CF]?/g) ?? []).map((text) => text.replace(/\s/g, '')))
+  const chooseUnit = (page: Page, name: string): Promise<void> => page.locator('[data-layer="settings"]').getByRole('button', { name }).click()
+  const units = (page: Page): Promise<string[]> => page.locator('[data-layer="settings"]').getByRole('group', { name: 'Temperatures' }).getByRole('button').evaluateAll((all) => all.map((one) => `${one.textContent} ${one.getAttribute('aria-pressed')}`))
+  const inFahrenheit = (all: string[]): string[] => all.map((text) => text.replace(/\d+/, (value) => String(Math.round((Number(value) * 9) / 5 + 32))).replace('C', 'F'))
+  /** The unit as somebody else changes it: another panel, or the person in the settings of Orca. */
+  const changeInOrca = (page: Page, fahrenheit: boolean): Promise<void> => page.evaluate((fahrenheit) => window.fake.orca.settings.set('fahrenheit', fahrenheit), fahrenheit)
+
+  test('every temperature on screen changes with its unit at once, and no reading that comes late brings the other back', async () => {
+    for (const [shown, paused] of [[at(null), false], [at('linux-amd'), true]] as const) {
+      await on({ ...shown, clock: true, behind: true }, async (page) => {
+        if (paused) {
+          await page.getByRole('button', { name: 'Options' }).click()
+          await page.getByRole('menuitemcheckbox', { name: 'Pause the readings' }).click()
+        }
+        const before = await temperatures(page)
+        assert.ok(before.length > 1 && before.some((text) => text.endsWith('C')), String(before))
+        await page.getByRole('button', { name: 'Options' }).click()
+        await page.getByRole('menuitem', { name: 'Settings' }).click()
+        assert.deepEqual(await units(page), ['°C true', '°F false'])
+        await chooseUnit(page, 'Fahrenheit')
+        await page.locator('[aria-pressed="true"]', { hasText: '°F' }).waitFor()
+        assert.deepEqual([await temperatures(page), await units(page)], [inFahrenheit(before), ['°C false', '°F true']])
+        assert.equal(await page.evaluate(() => window.fake.orca.settings.get('fahrenheit')), true, 'it is the setting of Orca')
+        assert.equal('fahrenheit' in (await saved(page)), false, 'and the panel keeps none')
+        await read(page, 2)
+        assert.ok((await temperatures(page)).every((text) => !text.endsWith('C')))
+      })
+    }
+  })
+
+  test('the unit is the one that there was in Orca, and follows it when it is changed there, under a panel too', () =>
+    on({ ...at('linux-amd', 'temperature'), clock: true, fahrenheit: true }, async (page) => {
+      const all = async (unit: string): Promise<boolean> => {
+        const found = (await temperatures(page)).filter((text) => /[CF]$/.test(text))
+        return found.length > 0 && found.every((text) => text.endsWith(unit))
+      }
+      await drawn(page)
+      assert.ok(await all('F'))
+      await changeInOrca(page, false)
+      await drawn(page)
+      await page.keyboard.press('Escape')
+      await sheet(page).waitFor({ state: 'detached' })
+      assert.ok(await all('C'))
+      await page.getByRole('button', { name: 'Options' }).click()
+      await page.getByRole('menuitem', { name: 'Settings' }).click()
+      assert.deepEqual(await units(page), ['°C true', '°F false'])
+      await changeInOrca(page, true)
+      await drawn(page)
+      assert.deepEqual([await units(page), await all('F')], [['°C false', '°F true'], true])
+    }))
+
+  test('a unit that Orca does not keep is not chosen, and that is said until it is', () =>
+    on({ live: false, refuses: true }, async (page) => {
+      const before = await temperatures(page)
+      const openSettings = async (): Promise<void> => {
+        await page.getByRole('button', { name: 'Options' }).click()
+        await page.getByRole('menuitem', { name: 'Settings' }).click()
+      }
+      const said = page.locator('[data-layer="settings"]').getByRole('status').getByText('Orca did not save it')
+      await openSettings()
+      await chooseUnit(page, 'Fahrenheit')
+      await said.waitFor()
+      assert.deepEqual([await units(page), await temperatures(page)], [['°C true', '°F false'], before])
+      await page.keyboard.press('Escape')
+      await openSettings()
+      assert.equal(await said.count(), 0, 'nor is it said again another time')
+      await chooseUnit(page, 'Fahrenheit')
+      await said.waitFor()
+      await page.evaluate(() => void (window.fake.kept.refuses = false))
+      await chooseUnit(page, 'Fahrenheit')
+      await said.waitFor({ state: 'detached' })
+      assert.deepEqual([await units(page), await temperatures(page)], [['°C false', '°F true'], inFahrenheit(before)])
+    }))
+
   test('one button says how much time the graphs cover and changes it, in the overview, on a page and in a panel', () =>
     on(at('linux-amd', 'gpu'), async (page) => {
       const bars = (): Promise<string | null> => page.locator('[data-layer]:not([inert]) .plot').first().getAttribute('aria-label')
@@ -3045,7 +3121,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   for (const ssh of ['same', 'key-unknown', 'key-changed'] as const) {
     test(`nor of connecting to a host, when it is ${ssh}, or of the settings`, () =>
-      on({ ...at('linux-amd'), scene: 'three', ssh, aliases: ['render', 'a-name-that-is-much-longer-than-any-panel-has-room-for-in-one-line.example.com'] }, async (page) => {
+      on({ ...at('linux-amd'), scene: 'three', ssh, refuses: true, aliases: ['render', 'a-name-that-is-much-longer-than-any-panel-has-room-for-in-one-line.example.com'] }, async (page) => {
         await connect(page)
         const fits = async (): Promise<void> => {
           for (const width of [240, 300, 406]) {
@@ -3060,7 +3136,14 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         await fits()
         await page.keyboard.press('Escape')
         await pressSettings(page)
-        assert.deepEqual(await spilt(page, 'settings'), [])
+        const settings = page.locator('[data-layer="settings"]')
+        await settings.getByRole('button', { name: 'Fahrenheit' }).click()
+        await settings.getByText('Orca did not save it').waitFor()
+        for (const width of [240, 264, 300, 406]) {
+          await page.setViewportSize({ width, height: 900 })
+          await drawn(page)
+          assert.deepEqual(await spilt(page, 'settings'), [], `at ${width}`)
+        }
       }))
   }
 

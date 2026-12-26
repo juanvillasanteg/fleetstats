@@ -4,6 +4,7 @@ import { CoreRing } from '../../src/core-history.ts'
 import type { FleetSnapshot, FleetUpdate, HistoryColumns, MachineView, PackedCores, SshTest } from '../../src/model.ts'
 import { isSure } from '../../src/same-host.ts'
 import { loadsAt, SixHours } from './six-hours.ts'
+import { keptSettings, settingsOf } from './settings.ts'
 import { ALIASES, healthOf, host, KINDS, processesFor, SCENES, THRESHOLDS, unread, type Scene } from './samples.ts'
 
 /** What comes of trying to connect to a host: it is the one that Orca has, it is another, that
@@ -30,6 +31,11 @@ export type FakeOptions = {
   /** What comes of trying an alias, and the names there are in the SSH configuration. */
   ssh?: Try
   aliases?: string[]
+  /** What the plugin's settings in Orca say of the temperatures, and whether Orca lets them be changed. */
+  fahrenheit?: boolean
+  refuses?: boolean
+  /** The worker has not heard yet that a setting has changed: its readings say what there was. */
+  behind?: boolean
 }
 
 export type FakeOrca = ReturnType<typeof fakeOrca>
@@ -42,7 +48,7 @@ function coresOf({ cpu, history }: MachineView): PackedCores | null {
   return ring.pack()
 }
 
-export function fakeOrca({ scene = 'three', every, live = true, old = false, broken, wait, step = 700, ssh = 'same', aliases = ALIASES }: FakeOptions = {}) {
+export function fakeOrca({ scene = 'three', every, live = true, old = false, broken, wait, step = 700, ssh = 'same', aliases = ALIASES, fahrenheit = false, refuses, behind = false }: FakeOptions = {}) {
   const listeners = new Map<string, Set<(payload: unknown) => void>>()
   /** What the panel asked for, for the tests to look at. */
   const requests: { name: string; input: unknown }[] = []
@@ -51,6 +57,7 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
   let listed = true
   let seq = 1
   let beat = 0
+  const kept = keptSettings({ fahrenheit }, refuses)
   let timer: ReturnType<typeof setInterval> | undefined
 
   const chosen = new Map(machines.filter((machine) => machine.ssh).map(({ id, name }) => [id, aliases.find((alias) => name.replaceAll('-', '').startsWith(alias)) ?? name]))
@@ -97,7 +104,7 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
     return came
   }
 
-  const common = () => ({ v: 1 as const, seq, generatedAt: Date.now(), mode: 'fast' as const, intervalMs: beat, cli: { path: '/usr/bin/orca', source: null, error: null, ...(listed && !old ? { listed } : {}) }, thresholds: THRESHOLDS, fahrenheit: false, historyRev: 0, run: 'sample' })
+  const common = () => ({ v: 1 as const, seq, generatedAt: Date.now(), mode: 'fast' as const, intervalMs: beat, cli: { path: '/usr/bin/orca', source: null, error: null, ...(listed && !old ? { listed } : {}) }, thresholds: THRESHOLDS, fahrenheit: behind ? fahrenheit : kept.values.fahrenheit === true, historyRev: 0, run: 'sample' })
   const emit = (event: string, payload: unknown): void => listeners.get(event)?.forEach((handler) => handler(payload))
 
   /** One more reading of every host that answers. */
@@ -197,6 +204,7 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
     locale: 'en',
     host: { has: () => false },
     on: () => ({ dispose() {} }),
+    settings: settingsOf(kept),
     plugin: {
       request(name: string, input?: unknown, { timeoutMs = 30_000 }: { timeoutMs?: number } = {}): Promise<unknown> {
         requests.push({ name, input })
@@ -248,6 +256,8 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
   }
   return {
     orca,
+    /** The plugin's settings, as the person changes them in Orca. */
+    kept,
     requests,
     read,
     /** Changes the hosts from now on: for the tests, a GPU that arrives late or a host that leaves. */

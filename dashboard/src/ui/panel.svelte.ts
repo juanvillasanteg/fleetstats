@@ -9,6 +9,7 @@ import { openFeed, type Feed, type FrameOrca } from '../data/feed.ts'
 import { CORE_MINUTES, MINUTES, pastKeeper } from '../data/past.ts'
 import { DEFAULTS, loadPrefs, savePrefs, storeOf, type Place, type Prefs } from '../data/prefs.ts'
 import { sshLine, type SshLine } from '../data/ssh.ts'
+import { unitSetting, type Unit } from '../data/unit.ts'
 import { comingOf, withRoom, type Room } from '../model/coming.ts'
 import { arrange, type Fleet, type Machine } from '../model/fleet.ts'
 import { cardOf, type Card, type Part } from '../model/host.ts'
@@ -33,6 +34,9 @@ export class Panel {
   #store = storeOf(window)
   #feed: Feed
   #ssh: SshLine
+  /** Changes the unit of the temperatures, in Orca: `unit` is what comes of it. */
+  readonly chooseUnit: (fahrenheit: boolean) => Promise<void>
+  unit: Unit = $state.raw({ fahrenheit: null, refused: false })
   prefs: Prefs = $state(loadPrefs(this.#store))
   view: FleetView | null = $state.raw(null)
   now = $state(0)
@@ -49,6 +53,9 @@ export class Panel {
   used = false
 
   #ready: FleetReadyView | null = $derived(this.view?.ready ? this.view : null)
+  /** Orca's own word goes before that of a reading, which can be from before it was changed. Null while neither
+   *  has come. */
+  fahrenheit: boolean | null = $derived(this.unit.fahrenheit ?? this.#ready?.fahrenheit ?? null)
   #period = $derived(this.prefs.minutes * MINUTE)
   /** Whether more is looked at than what every reading comes with. */
   #long = $derived(this.#period > HISTORY_WINDOW_MS)
@@ -69,7 +76,7 @@ export class Panel {
     period: this.#period,
     rate: this.prefs.rate,
     thresholds: this.#ready!.thresholds,
-    fahrenheit: this.#ready!.fahrenheit
+    fahrenheit: this.fahrenheit === true
   })
   notice = $derived(noticeOf(this.view))
   /** Whether Orca has said which hosts it has: until then, none is said to be missing. */
@@ -156,6 +163,7 @@ export class Panel {
 
   constructor(orca: FrameOrca) {
     this.#ssh = sshLine(orca)
+    this.chooseUnit = unitSetting(orca.settings, (unit) => (this.unit = unit))
     this.#feed = openFeed(orca, this.#watching(), (view, now) => {
       this.#cores.record(view.machines)
       this.#expect(view)
@@ -245,6 +253,8 @@ export class Panel {
   openSettings(): void {
     this.#use()
     this.settings = true
+    // What was refused the last time they were open is not news.
+    this.unit = { ...this.unit, refused: false }
     this.#ssh.setup().then(({ chosen }) => (this.chosen = chosen), () => (this.chosen = []))
   }
   /** The person says that a host is the paired one it looks the same as: that one opens in its place. */

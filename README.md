@@ -64,6 +64,7 @@ Everything is read without administrator rights, from what the system already of
 - **The memory of a process** is what its own system says: Task Manager's on Windows, and Activity Monitor's on a Mac. On Linux files and shared memory are left out, even those that no other process uses, so it is less than the `RES` of `top`. What several copies of a process still have in common is counted in each of them. A host with an earlier version gives `RES`, and so does one whose system does not tell them apart: its memory panel says so.
 - **A paired host sends its busiest processes**, about 60, every 30 seconds. This computer and the hosts read over SSH have the full list.
 - **The last six hours are kept while Orca is open**, in memory only: closing it forgets them, but for some 15 minutes that a paired host has in its own log. Of the last half hour there is every reading, and of the rest each minute, with its average, its highest and its lowest. What was not read is a hole, as while a computer slept. A graph of the last hour or the last six says since when there is anything, when it is less than that.
+- **Temperatures are in °C or °F**, as you choose under **Settings**. It is the same setting as **Temperatures in Fahrenheit**, among the plugin's in Orca.
 - **There are no temperature limits.** The systems do not say what is too hot for each chip, so a temperature is never called high.
 
 ### What has been tried, and what has not

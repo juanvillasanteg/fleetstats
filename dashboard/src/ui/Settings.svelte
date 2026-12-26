@@ -12,6 +12,8 @@
 
   let { panel }: { panel: Panel } = $props()
   const { style, colors, rate } = $derived(panel.prefs)
+  const units = [{ value: 'celsius', text: say('unit.celsius.short'), label: say('settings.unit.celsius') }, { value: 'fahrenheit', text: say('unit.fahrenheit.short'), label: say('settings.unit.fahrenheit') }] as const
+  const unit = $derived(panel.fahrenheit === null ? null : panel.fahrenheit ? 'fahrenheit' : 'celsius')
   const hosts = $derived(rowsOf(panel.machines, panel.listed ? panel.chosen : []))
   const rates = RATES.map((value) => ({ value: value as number, text: figure(value / 1_000, value < 1_000 ? 1 : 0), label: say('settings.rate.every', { time: pace(value) }) }))
 </script>
@@ -40,10 +42,15 @@
       {/each}
     </div>
   </section>
-  <section class="card rate">
+  <section class="card row">
     <h2>{say('settings.rate')}<small>{say('settings.rate.every', { time: pace(rate) })}</small></h2>
     <Segments name={say('settings.rate.name')} options={rates} value={rate} onpick={(value) => panel.choose({ rate: value })} />
     <p class="about">{say(rate < 1_000 ? 'settings.rate.fast' : 'settings.rate.about')}</p>
+  </section>
+  <section class="card row">
+    <h2>{say('settings.unit')}</h2>
+    <Segments name={say('settings.unit')} options={units} value={unit} onpick={(value) => void panel.chooseUnit(value === 'fahrenheit')} />
+    <div role="status">{#if panel.unit.refused}<p class="about">{say('settings.unit.refused')}</p>{/if}</div>
   </section>
   <section class="card">
     <h2>{say('settings.hosts')}</h2>
@@ -72,8 +79,8 @@
   .samples button[aria-pressed='true'] { border-color: var(--fg); color: var(--hi); font-weight: 600; }
   .samples span { display: block; margin-top: 5px; }
   .about { margin-top: 7px; }
-  .rate :global(.segments) { margin-top: 8px; background: var(--track); }
-  .rate :global(.segments button) { padding: 3px 2px; }
+  .row :global(.segments) { margin-top: 8px; background: var(--track); }
+  .row :global(.segments button) { padding: 3px 2px; }
   .hosts { margin: 4px -7px 0; list-style: none; }
   .hosts :is(button, div) { width: 100%; min-height: 32px; display: flex; align-items: center; gap: 9px; padding: 4px 7px; border-radius: 9px; }
   .hosts div { padding-right: 28px; }

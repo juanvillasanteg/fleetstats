@@ -1,6 +1,6 @@
 <!-- A choice between a few short options, all in sight. -->
 <script lang="ts" generics="T extends string | number">
-  type Props = { name: string; options: readonly { value: T; text: string; label?: string }[]; value: T; onpick: (value: T) => void; /** In the title of a card. */ small?: boolean }
+  type Props = { name: string; options: readonly { value: T; text: string; label?: string }[]; /** Null while it is not known. */ value: T | null; onpick: (value: T) => void; /** In the title of a card. */ small?: boolean }
   let { name, options, value, onpick, small = false }: Props = $props()
 </script>
 
