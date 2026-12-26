@@ -12,7 +12,9 @@ import { assert, describe, test } from 'orca/testing'
 import ts from 'typescript'
 import { createProcessRunner } from '../src/cli.ts'
 import { readCoreGroups } from '../src/core-groups.ts'
+import { readLinuxAbout } from '../src/linux-about.ts'
 import { LinuxSystemReader, NVIDIA_VERSION_PATH, PROC_MOUNTINFO_PATH, PROC_OSRELEASE_PATH } from '../src/linux-system.ts'
+import { MAC_NAME_SCRIPT, readMacAbout } from '../src/mac-about.ts'
 import { MacMemoryReader } from '../src/mac-memory.ts'
 import { MacSystemReader } from '../src/mac-system.ts'
 import { openOwnPanel } from '../src/open-panel.ts'
@@ -24,20 +26,24 @@ import { FIRST_COMMAND, greeting, linuxScript, MAC_HELPER_SCRIPT, MAC_SCRIPT } f
 import { sshReader, type RemoteReader } from '../src/ssh.ts'
 import { readBefore } from '../src/ssh-hosts.ts'
 import { allows, isListed, killTree, spawn } from '../src/start.ts'
+import { readWindowsAbout } from '../src/win-about.ts'
 import { PowerShellHost } from '../src/win-host.ts'
 import { WindowsOwners } from '../src/win-owners.ts'
 import { WindowsSystemReader } from '../src/win-system.ts'
-import { diagnosticsFor, envelope, errorResult, FakeTime, localSample, okResult } from './helpers.ts'
+import { diagnosticsFor, envelope, errorResult, FakeTime, flush, localSample, okResult } from './helpers.ts'
 import { LINUX, linuxHost, MAC, macHost, reading, WSL } from './fake-hosts.ts'
 import { startedBy, type Start } from './started.ts'
 
 /** What a host over SSH was asked to run, by the readers of its system. */
 const askedOverSsh: Start[] = []
 
-/** `host`, which says it is `about`, read once. */
+/** `host`, which says it is `about`, read once, with what it is and its addresses. */
 async function overSsh(about: string, host: ReturnType<typeof macHost>): Promise<void> {
   const { reader } = reading(host.answers, about)
   await reader.read(true)
+  await reader.adapters()
+  // What it is comes after the reading, one question after another.
+  for (let i = 0; i < 20; i += 1) await flush()
   reader.close()
   for (const [file, ...args] of host.asked.map((question) => question.split(' '))) if (file!.startsWith('/')) askedOverSsh.push({ file: file!, args })
 }
@@ -51,6 +57,7 @@ async function mac(): Promise<void> {
     new MacMemoryReader({ platform: 'darwin' }).read(),
     new MacSystemReader({ ...nothing, platform: 'darwin', cpuModel: 'Apple M2', volumeName: () => null }).refresh(),
     readCoreGroups('darwin', 10),
+    readMacAbout({ apple: true }),
     processes.publishTable(),
     overSsh(MAC, macHost())
   ])
@@ -58,9 +65,10 @@ async function mac(): Promise<void> {
 }
 
 /** A Linux computer with these `files`, and `wslLib` where WSL keeps its own. */
-function linux(files: Record<string, string>, wslLib: string[] | null = null): Promise<void> {
+async function linux(files: Record<string, string>, wslLib: string[] | null = null): Promise<void> {
   const readDir = async (dir: string) => (dir === '/usr/lib/wsl/lib' ? wslLib : null)
-  return new LinuxSystemReader({ ...nothing, platform: 'linux', readFile: async (file) => files[file] ?? null, readDir }).refresh()
+  const readFile = async (file: string) => files[file] ?? null
+  await Promise.all([new LinuxSystemReader({ ...nothing, platform: 'linux', readFile, readDir }).refresh(), readLinuxAbout({ readFile })])
 }
 
 async function windows(): Promise<void> {
@@ -69,7 +77,7 @@ async function windows(): Promise<void> {
   // nvidia-smi is asked once it is known that there is no battery.
   const host = { request: async (command: string) => (command === 'bat' ? { line: 1, flag: 128, pct: 100, secs: -1 } : null) }
   const reader = new WindowsSystemReader({ ...nothing, host, platform: 'win32', env })
-  await Promise.all([powershell.request('mem', 50), new WindowsOwners({ env, me: null }).lookup(null), reader.refresh()])
+  await Promise.all([powershell.request('mem', 50), new WindowsOwners({ env, me: null }).lookup(null), reader.refresh(), readWindowsAbout(env)])
   await reader.refresh()
   powershell.stop()
   killTree({ pid: 4242, kill: () => true }, 'win32', { systemRoot: 'D:\\Windows' })
@@ -155,8 +163,8 @@ for (const { on, uses, helper } of OVER_SSH) {
     assert.deepEqual(sorted(found.flatMap((one) => one.uses)), [...uses].sort())
     // The script itself, and what it is asked to run: only what src/start.ts lets this side ask for.
     for (const { odd } of found) assert.deepEqual(odd, ['eval "$s"', 'eval "$s"', '"$@"', '"$@"'])
-    // The other script of a Mac is in quotes in the first, where that does not look.
-    if (on === 'Mac') assert.deepEqual(inJavaScript(MAC_HELPER_SCRIPT), { uses: sorted(helper!), odd: [] })
+    // The other scripts of a Mac are in quotes in the first, where that does not look.
+    if (on === 'Mac') assert.deepEqual(inJavaScript(`${MAC_HELPER_SCRIPT}\n${MAC_NAME_SCRIPT}`), { uses: sorted(helper!), odd: [] })
   })
 }
 

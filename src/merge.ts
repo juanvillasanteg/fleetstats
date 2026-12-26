@@ -205,7 +205,8 @@ export function mergeMachine(input: MergeInput): MachineState {
       arch: known?.arch || null,
       cpuModel: known?.cpuModel || null,
       cores: known?.cores ?? diag?.host.cores ?? null,
-      uptimeSec: local ? local.uptimeSec : fresh ? fresh.uptimeSec : null
+      uptimeSec: local ? local.uptimeSec : fresh ? fresh.uptimeSec : null,
+      ...(known?.about && { about: known.about })
     },
     cpu,
     memory,

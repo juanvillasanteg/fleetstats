@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs'
 import { assert, describe, hostError, mockHost, mountWorker, test } from 'orca/testing'
 import { BEACON_PREFIX, decodeBeacon } from '../src/beacon.ts'
-import type { FleetSnapshot } from '../src/model.ts'
+import type { About, FleetSnapshot } from '../src/model.ts'
 import { startMonitor, type Monitor, type MonitorDeps } from '../src/monitor.ts'
 import * as worker from '../src/worker.ts'
 import type { JsonValue, OrcaWorkerApi } from 'orca/worker'
@@ -120,6 +120,36 @@ test('answers fleet.snapshot and fleet.heartbeat, and a heartbeat turns on fast 
   assert.deepEqual(machines, ['local', 'env-a'])
   assert.deepEqual(t.mounted.refusals, [])
   await t.mounted.deactivate()
+})
+
+test('what this computer is goes in the log as soon as it is known, and then once a minute', async () => {
+  const time = new FakeTime()
+  const cli = fakeCli(time)
+  let about: About | undefined
+  let monitor: Monitor | null = null
+  const deps = fakeDeps(time, cli)
+  const sample = deps.sampler.sample
+  const mounted = await mountWorker({
+    default: async (orca) => void (monitor = await startMonitor(orca, { ...deps, sampler: { ...deps.sampler, sample: () => ({ ...sample(), ...(about && { about }) }) } })),
+    deactivate: async () => monitor?.stop()
+  }, { host: mockHost({ settings: {} }) })
+  const beacons = () => mounted.logs.flatMap((line) => decodeBeacon(line) ?? [])
+  const pass = async (ms: number) => {
+    for (let i = 0; i < ms; i += 1_000) {
+      time.advance(1_000)
+      await flush()
+    }
+  }
+  await pass(10_000)
+  assert.ok(beacons().length > 1 && beacons().every((one) => !one.about))
+  about = { system: 'Example Linux 12' }
+  const before = beacons().length
+  await pass(180_000)
+  const since = beacons().slice(before).map((one) => one.about?.system ?? '')
+  assert.deepEqual([since.length, since[0], since.filter(Boolean).length], [36, 'Example Linux 12', 4])
+  // Nothing else is left out with it.
+  assert.ok(beacons().every((one) => one.cpu !== null && one.perCore?.length === 4))
+  await mounted.deactivate()
 })
 
 describe('the pace a panel asks for', () => {

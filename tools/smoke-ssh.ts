@@ -15,9 +15,14 @@ import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdtempSync, readd
 import { createServer } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
+import { aboutRunBounded } from '../src/about.ts'
+import { ownAdapters } from '../src/addresses.ts'
 import { decodeBeacon } from '../src/beacon.ts'
+import { readLinuxAbout } from '../src/linux-about.ts'
 import { parseProcStat, pidsOf } from '../src/linux-processes.ts'
 import { LinuxSystemReader, linuxSystemRunBounded } from '../src/linux-system.ts'
+import { isAppleChip, readMacAbout } from '../src/mac-about.ts'
 import { MacSystemReader, SYSTEM_CADENCE, systemRunBounded } from '../src/mac-system.ts'
 import type { MacSystem } from '../src/model.ts'
 import { decodeProcessLine } from '../src/process-line.ts'
@@ -141,6 +146,9 @@ function around(asked: number, ageMs: number | undefined, figure: (system: MacSy
   return here.slice(Math.max(0, before - 2)).flatMap(({ system }) => figure(system) ?? [])
 }
 
+/** What this computer is, by the same readers. */
+const { about } = await (mac ? readMacAbout({ exec: patient(aboutRunBounded), apple: isAppleChip(os.cpus()[0]?.model) }) : readLinuxAbout({ exec: patient(aboutRunBounded) }))
+
 /** What Node says of this computer now. */
 const mark = () => ({ ...used(), cores: os.cpus().map(({ times }) => ({ busy: times.user + times.nice + times.sys + times.irq, system: times.sys + times.irq, idle: times.idle })), uptime: os.uptime(), free: os.freemem(), load: os.loadavg()[0]! })
 type Mark = ReturnType<typeof mark>
@@ -195,6 +203,8 @@ function ofComputer(before: Reading, last: Reading): Verdict[] {
   const near = (value: number | null | undefined, ageMs: number | undefined, margin: number, figure: (system: MacSystem) => number | null | undefined): boolean => value == null || within(value, around(asked.at, ageMs, figure), 0, margin)
   return [
     { ok: beacon.platform === process.platform && beacon.arch === os.arch() && beacon.release === os.release(), what: 'the system is this one' },
+    // Asked once the first reading is over, so it is in none before the second.
+    { ok: beacon.about ? isDeepStrictEqual(beacon.about, about) : null, what: `what it is (${both(beacon.about, about)})` },
     { ok: beacon.perCore ? beacon.cores === cores && beacon.perCore.length === cores : null, what: `cores: ${beacon.cores}, and figures of ${beacon.perCore?.length}; here ${cores}` },
     { ok: isNumber(beacon.cpu) ? within(beacon.cpu, [least, most], 0, 5) : null, what: `processor: ${beacon.cpu}%; here from ${least.toFixed(1)}% to ${most.toFixed(1)}%` },
     { ok: beacon.cpuSystem !== undefined ? beacon.cpuSystem <= beacon.cpu! && within(beacon.cpuSystem, [leastSystem, mostSystem], 0, 5) : null, what: `processor: of it, for the system (${beacon.cpuSystem}%; here from ${leastSystem.toFixed(1)}% to ${mostSystem.toFixed(1)}%)` },
@@ -280,6 +290,10 @@ async function main(): Promise<void> {
   const self = lists.both?.[1].list.rows.find(({ pid }) => pid === process.pid)
   console.log(`     this process: ${JSON.stringify({ ...self, user: self?.user === os.userInfo().username ? '<me>' : self?.user })}`)
   checkAll(verdicts)
+  // How many, and not which: this may end up in a log that others read. A Mac says only those it has in use.
+  const [adapters, own] = [await reader.adapters(), ownAdapters()]
+  const same = adapters.every((one) => own.some((other) => isDeepStrictEqual(one, other)))
+  check(same && adapters.length > 0 && (mac || adapters.length === own.length), `addresses: those of ${adapters.length} adapters; here of ${own.length}, and ${same ? 'the same' : 'others'}`)
 
   reader.close()
   const remain = await left(running)

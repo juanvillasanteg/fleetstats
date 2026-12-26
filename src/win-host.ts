@@ -472,6 +472,12 @@ export function powershellPath(env: NodeJS.ProcessEnv): string {
   return path.win32.join(systemRoot(env), 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
 }
 
+/** `env`, with what PowerShell cannot do without. Orca starts a worker with a short list of variables, and
+ *  Windows programs look for their own files through SystemRoot: it is given should the list ever lack it. */
+export function powershellEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return readEnv(env, 'SystemRoot') === undefined ? { ...env, SystemRoot: systemRoot(env) } : env
+}
+
 /** What PowerShellHost needs of a child process (a test seam). */
 export type HostChild = {
   pid?: number | undefined
@@ -585,9 +591,7 @@ export class PowerShellHost {
     this.platform = deps.platform ?? process.platform
     const env = deps.env ?? process.env
     this.file = powershellPath(env)
-    // Orca starts a worker with a short list of variables. Windows programs look for their own
-    // files through SystemRoot, so PowerShell is given it should the list ever lack it.
-    this.env = readEnv(env, 'SystemRoot') === undefined ? { ...env, SystemRoot: systemRoot(env) } : env
+    this.env = powershellEnv(env)
   }
 
   /** Whether a PowerShell process is running now. */

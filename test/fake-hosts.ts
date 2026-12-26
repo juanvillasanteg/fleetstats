@@ -121,6 +121,12 @@ function answering(usual: (question: string) => string, over: Record<string, str
   return { asked, answers }
 }
 
+/** What a Linux host is, and the memory of its two modules, as its files have it. */
+export const LINUX_ABOUT = ['/etc/os-release:PRETTY_NAME="Example Linux 12 (test)"', '=/sys/class/dmi/id/sys_vendor\tExample Inc.', '=/sys/class/dmi/id/product_name\tLaptop 13', '=/sys/class/dmi/id/board_name\tFRANB', '=/sys/class/dmi/id/chassis_type\t10'].join('\n')
+export const udevDevice = (at: number, more: Record<string, string | number> = {}): string[] =>
+  Object.entries({ SIZE: 16 * 2 ** 30, FORM_FACTOR: 'SODIMM', LOCATOR: `DIMM ${at}`, TYPE: 'DDR5', SPEED_MTS: 5_600, MANUFACTURER: 'Example', PART_NUMBER: 'AB16G56S46', CONFIGURED_SPEED_MTS: 4_800, ...more }).map(([key, value]) => `E:MEMORY_DEVICE_${at}_${key}=${value}`)
+export const LINUX_MODULES = [...udevDevice(0), ...udevDevice(1), 'E:MEMORY_ARRAY_NUM_DEVICES=2'].join('\n')
+
 export function linuxHost(clock: { up: number; boot?: string }, over: Record<string, string | null> = {}) {
   return answering((question) => {
     const [word, ...rest] = question.split(' ')
@@ -136,10 +142,19 @@ export function linuxHost(clock: { up: number; boot?: string }, over: Record<str
     if (word === 'battery') return '=/sys/class/power_supply\t\n=/sys/class/power_supply/BAT0/type\tBattery\n=/sys/class/power_supply/BAT0/status\tDischarging\n=/sys/class/power_supply/BAT0/capacity\t80'
     if (word === 'processes') return `1 (systemd) S 0 10 10 5 1000 100 900 100 40\n77 (Web Content) R 1 ${clock.up * 50} 0 9000 1000 300 900 300 50\n88 ((sd-pam)) S 1 0 0 9001 1000 1 9 1 1\n=/proc/uptime\t${clock.up}.00 1.00`
     if (word === 'who' || word === 'owners') return rest.flatMap((pid) => [`${pid} ${pid === '1' ? 0 : 1000}`, ...(word === 'who' && pid === '77' ? [`${pid}/firefox (deleted)`] : [])]).join('\n')
+    if (word === 'about') return LINUX_ABOUT
+    if (word === 'modules') return LINUX_MODULES
+    if (word === 'addresses') return '1: lo    inet 127.0.0.1/8 scope host lo\\       valid_lft forever\n2: eth0    inet 192.0.2.7/24 brd 192.0.2.255 scope global eth0\\       valid_lft forever'
     if (question === 'helper temp') return '\u0001cpu 61 energy 100000 5000\r'
     return ''
   }, over)
 }
+
+/** What `scutil --nwi` says with a Wi-Fi and a VPN. */
+export const NWI = ['Network information', '', 'IPv4 network interface information', '     en0 : flags      : 0x5 (IPv4,DNS)', '           address    : 192.0.2.8', '           reach      : 0x00000002 (Reachable)', '   utun3 : flags      : 0x5 (IPv4,DNS)', '           address    : 192.0.2.130', '           VPN server : 192.0.2.250', '           reach      : 0x00000003 (Reachable,Transient Connection)', '', '   REACH : flags 0x00000002 (Reachable)', '', 'IPv6 network interface information', '     en0 : flags      : 0x6 (IPv6,DNS)', '           address    : 2001:db8::5', '           reach      : 0x00000002 (Reachable)', '', 'Network interfaces: en0 utun3', ''].join('\n')
+
+/** What `system_profiler` says of the memory of a Mac with an Apple chip. */
+export const MAC_MEMORY = JSON.stringify({ SPMemoryDataType: [{ dimm_manufacturer: 'Example', dimm_type: 'LPDDR5', SPMemoryDataType: '16 GB' }] }, null, 2)
 
 /** When the Mac started, in seconds. */
 const BOOTED = 1_799_000_000
@@ -155,6 +170,10 @@ export function macHost(clock = { at: (BOOTED + 5_000) * 1_000 }, over: Record<s
     if (question.startsWith('/usr/sbin/sysctl -n hw.logicalcpu')) return `4\n17179869184\n{ sec = ${BOOTED}, usec = 0 } Sun Jan  3 18:13:20 2027\nApple M2\n`
     if (question.startsWith('/usr/sbin/sysctl -n hw.memsize')) return '17179869184\ntotal = 1024.00M  used = 0.00M  free = 1024.00M  (encrypted)\n1\n80\n'
     if (question.startsWith('/usr/sbin/sysctl -n hw.perflevel0')) return '2\n2\n'
+    if (question.startsWith('/usr/sbin/sysctl -n kern.osproductversion')) return '27.2\nMac14,2\n17179869184\n'
+    if (question === 'name') return 'MacBook Air (13-inch, M2, 2022)\u0000\n'
+    if (question === '/usr/sbin/system_profiler SPMemoryDataType -json') return MAC_MEMORY
+    if (question === '/usr/sbin/scutil --nwi') return NWI
     if (question === '/usr/bin/vm_stat') return fixtureText('vm_stat-16k.txt')
     if (question.startsWith('/sbin/route')) return '   route to: default\ndestination: default\n  interface: en0\n      flags: <UP,GATEWAY>\n'
     if (question.startsWith('/usr/sbin/netstat')) return `Name       Mtu   Network       Address            Ipkts Ierrs     Ibytes    Opkts Oerrs     Obytes  Coll\nen0        1500  <Link#5>    02:00:00:00:00:01     1000     0    ${clock.at}     1000     0     ${clock.at / 2}     0\n`

@@ -1,0 +1,317 @@
+// What a computer is (src/about.ts) and where each system says it: what is told of it and what is left
+// out, that it is read once and nothing waits for it, and that nothing private is asked for on the way.
+// Every computer here is invented.
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import vm from 'node:vm'
+import { assert, describe, test } from 'orca/testing'
+import { ABOUT_MAX, ABOUT_RETRY_MS, AboutReader, kitOf, makerOf, modelOf, saidOf, type Module, type Read } from '../src/about.ts'
+import { DMI_FILES, GREP_PATHS, parseOsRelease, parseUdevMemory, readLinuxAbout, UDEV_DMI_PATH, UDEV_MEMORY_ARGS } from '../src/linux-about.ts'
+import { MAC_NAME_SCRIPT, modelOfId, parseMacIs, parseMacMemory, readMacAbout } from '../src/mac-about.ts'
+import type { ExecFile } from '../src/mac-memory.ts'
+import { LocalSampler, type CpuInfo } from '../src/sampler.ts'
+import { parseWindowsAbout, readWindowsAbout, WIN_ABOUT_SCRIPT } from '../src/win-about.ts'
+import { flush } from './helpers.ts'
+import { LINUX, LINUX_MODULES, linuxHost, MAC, MAC_MEMORY, macHost, reading, udevDevice, WSL } from './fake-hosts.ts'
+import { decodeBeacon } from '../src/beacon.ts'
+
+const GIB = 2 ** 30
+const module = (more: Partial<Module> = {}): Module => ({ place: null, bytes: 16 * GIB, type: 'DDR4', rated: 3_200, running: 3_200, maker: 'Example', part: 'AB16G32S22', fixed: false, ...more })
+
+describe('what is worth telling', () => {
+  test('is not what makers leave filled in for nobody', () => {
+    const fillers = ['', '   ', 'To be filled by O.E.M.', 'To Be Filled By O.E.M', 'System Product Name', 'SystemProductName', 'System manufacturer', 'System Version', 'Default string', 'Default string-CF-WCP', 'Undefined', 'Unknown', 'Unknown-[0x8501]', 'Not Specified', 'Not Available', 'NO DIMM', 'N/A', 'None', 'null', 'O.E.M.', 'OEM', 'INVALID', 'Empty', 'Type1ProductConfigId', 'All Series', 'Super Server', 'Base Board Product Name', 'Manufacturer00', 'ModulePartNumber00', 'Array1_PartNumber0', 'PartNum0', '0', '00000000', '0x0000', 'FFFFFFFF', '.....', '- -', '123456789', '<OUT OF SPEC>', '<BAD INDEX>']
+    assert.deepEqual(fillers.filter((text) => saidOf(text, 64) !== null), [])
+    const names = ['X', 'Laptop 13', 'OptiPlex 7080', '4100ES', 'DX4860', 'Default Industries D1', 'Otherworld M2', 'NUC8i7BEH', '联想 小新', 'System76 Lemur']
+    assert.deepEqual(names.map((text) => saidOf(text, 64)), names)
+    assert.deepEqual([undefined, null, 7, {}].map((value) => saidOf(value, 64)), [null, null, null, null])
+  })
+
+  test('fits in a line and in its room, whatever it is made of', () => {
+    assert.equal(saidOf('  Laptop\n\u0000 13 \u202e ', 64), 'Laptop 13 \ufffd')
+    assert.equal(saidOf('x'.repeat(5_000) + 'y', 20), null, 'one letter over and over')
+    assert.equal(saidOf('xy'.repeat(5_000), 20)!.length, 20)
+  })
+
+  test('of a maker is its name and not its company', () => {
+    const names = { 'Dell Inc.': 'Dell', LENOVO: 'Lenovo', 'Hewlett-Packard': 'HP', 'ASUSTeK COMPUTER INC.': 'ASUS', 'Micro-Star International Co., Ltd.': 'MSI', 'Gigabyte Technology Co., Ltd.': 'Gigabyte', 'Microsoft Corporation': 'Microsoft', 'Kingston Technology': 'Kingston', 'Micron Technology, Inc.': 'Micron', 'G Skill Intl': 'G.Skill', Example: 'Example' }
+    assert.deepEqual(Object.keys(names).map(makerOf), Object.values(names))
+    // Its number, where the firmware does not know the name.
+    assert.deepEqual(['80CE000080CE', '0x802C', '04CB', 'Unknown', '0000'].map(makerOf), [null, null, null, null, null])
+  })
+})
+
+describe('which computer it is', () => {
+  test('has the maker before it, once', () => {
+    assert.deepEqual(modelOf({ maker: 'Example Inc.', product: 'Laptop 13' }), { model: 'Example Laptop 13' })
+    assert.deepEqual(modelOf({ maker: 'HP', product: 'HP EliteBook 840 G8 Notebook PC' }), { model: 'HP EliteBook 840 G8 Notebook PC' })
+    assert.deepEqual(modelOf({ maker: 'To be filled by O.E.M.', product: 'Mini 5' }), { model: 'Mini 5' })
+    assert.deepEqual(modelOf({ maker: 'LENOVO', product: '21AHCTO1WW', version: 'ThinkPad T14 Gen 3', board: '21AHCTO1WW' }), { model: 'Lenovo ThinkPad T14 Gen 3' })
+    assert.equal(modelOf({ maker: 'Example', product: 'x y '.repeat(200) }).model!.length <= ABOUT_MAX.model, true)
+  })
+
+  test('is its board, and is said to be, when it was built from parts', () => {
+    const board = { boardMaker: 'ASUSTeK COMPUTER INC.', board: 'ROG STRIX B650E-F GAMING WIFI' }
+    assert.deepEqual(modelOf({ maker: 'System manufacturer', product: 'System Product Name', enclosure: '3\n', ...board }), { model: 'ASUS ROG STRIX B650E-F GAMING WIFI', board: true })
+    assert.deepEqual(modelOf({ maker: 'ASUS', product: 'ASUS', enclosure: 3, ...board }), { model: 'ASUS ROG STRIX B650E-F GAMING WIFI', board: true })
+    // The board's own name, or its number, in the place of the computer's.
+    const gigabyte = { maker: 'Gigabyte Technology Co., Ltd.', product: 'B650 AORUS ELITE AX', boardMaker: 'Gigabyte Technology Co., Ltd.', board: 'B650 AORUS ELITE AX' }
+    assert.deepEqual(modelOf({ ...gigabyte, enclosure: 3 }), { model: 'Gigabyte B650 AORUS ELITE AX', board: true })
+    assert.deepEqual(modelOf({ maker: 'Micro-Star International Co., Ltd.', product: 'MS-7D75', boardMaker: 'Micro-Star International Co., Ltd.', board: 'MAG B650 TOMAHAWK WIFI (MS-7D75)', enclosure: 3 }), { model: 'MSI MAG B650 TOMAHAWK WIFI (MS-7D75)', board: true })
+    // A laptop can be called as its board too, and so are a virtual machine and a tablet of Microsoft's.
+    assert.deepEqual(modelOf({ ...gigabyte, enclosure: 10 }), { model: 'Gigabyte B650 AORUS ELITE AX' })
+    assert.deepEqual(modelOf({ maker: 'Microsoft Corporation', product: 'Virtual Machine', boardMaker: 'Microsoft Corporation', board: 'Virtual Machine', enclosure: 3 }), { model: 'Microsoft Virtual Machine' })
+  })
+
+  test('is not told when nothing says it', () => {
+    assert.deepEqual(modelOf({}), {})
+    assert.deepEqual(modelOf({ maker: 'Default string', product: 'Default string', boardMaker: 'Default string', board: 'Default string', enclosure: 3 }), {})
+  })
+})
+
+describe('the memory', () => {
+  test('puts the same modules together, each in its place, and counts the free ones', () => {
+    const alike = { bytes: 16 * GIB, type: 'DDR4', speed: 3_200, maker: 'Example', part: 'AB16G32S22' }
+    assert.deepEqual(kitOf(4, [module({ place: 3 }), module({ place: 1 })]), { slots: 4, kinds: [{ at: [1, 3], ...alike }] })
+    assert.deepEqual(kitOf(4, [module({ place: 0 }), module({ place: 1, part: 'CD16G32' }), module({ place: 2 }), module({ place: 3, bytes: 0 })]), { slots: 4, kinds: [{ at: [0, 2], ...alike }, { at: [1], ...alike, part: 'CD16G32' }] })
+    // It does not say where they are, or says it wrong; nor how many places there are, or fewer than modules.
+    for (const place of [null, 9]) assert.deepEqual(kitOf(4, [module({ place }), module({ place })])!.kinds[0]!.at, [0, 1])
+    for (const places of [null, 0, 1, 5_000]) assert.equal(kitOf(places, [module(), module()])!.slots, null)
+  })
+
+  test('says what it runs at, and the most it can when that is more', () => {
+    const speeds = (rated: number | null, running: number | null) => {
+      const { speed, top } = kitOf(null, [module({ rated, running })])!.kinds[0]!
+      return [speed, top]
+    }
+    assert.deepEqual(speeds(6_000, 4_800), [4_800, 6_000])
+    assert.deepEqual([speeds(3_200, 3_200), speeds(4_800, 6_000), speeds(null, 3_200)], [[3_200, undefined], [6_000, undefined], [3_200, undefined]])
+    assert.deepEqual(speeds(3_200, 1_600), [3_200, undefined], 'its clock in the place of its transfers')
+    assert.deepEqual([speeds(1_333, 667), speeds(1_333, 0), speeds(null, null), speeds(65_535, -1)], [[1_333, undefined], [undefined, 1_333], [undefined, undefined], [undefined, undefined]])
+  })
+
+  test('that is built in has no slot, however many chips it is in', () => {
+    const chips = Array.from({ length: 4 }, (_, place) => module({ place, bytes: 4 * GIB, type: 'LPDDR5', fixed: true }))
+    const kit = kitOf(4, chips)!
+    assert.deepEqual([kit.slots, kit.kinds.length, kit.kinds[0]!.at.length, kit.kinds[0]!.fixed], [0, 1, 4, true])
+    // Some of it, and a slot beside it that is free or not.
+    assert.deepEqual(kitOf(2, [module({ place: 0, fixed: true })])!.slots, 1)
+    const mixed = kitOf(3, [module({ place: 0, fixed: true }), module({ place: 2 })])!
+    assert.deepEqual([mixed.slots, mixed.kinds.map(({ at, fixed }) => [at, fixed])], [2, [[[1], undefined], [[0], true]]])
+  })
+
+  test('of a virtual machine is no module that anybody could buy', () => {
+    const none = { type: 'RAM', part: 'Not Specified', maker: 'QEMU', rated: null, running: null }
+    assert.equal(kitOf(1, [module({ place: 0, ...none })]), null)
+    assert.equal(kitOf(2, []), null)
+    assert.deepEqual(kitOf(1, [module({ place: 0, ...none, part: 'AB16G' })])!.kinds, [{ at: [0], bytes: 16 * GIB, maker: 'QEMU', part: 'AB16G' }], 'one of an old computer may not know its type')
+    // Or so many kinds that it is no memory of anybody's.
+    assert.equal(kitOf(null, Array.from({ length: 9 }, (_, i) => module({ part: `PART-${i}-X` }))), null)
+  })
+})
+
+describe('Windows', () => {
+  const answer = (more: object = {}): string => JSON.stringify({ x: 0, s: 'Microsoft Windows 11 Pro', v: '24H2', f: { maker: 'Example Inc.', product: 'Example Book 14', enclosure: 10, boardMaker: 'Example Inc.', board: '0ABC12' }, n: 2, m: [{ t: 'Physical Memory 0', l: 'DIMM A', b: 16 * GIB, k: 26, s: 3_200, r: 3_200, m: 'Example', p: 'AB16G32S22      ' }], ...more })
+
+  test('says what it is, its model and its modules', () => {
+    assert.deepEqual(parseWindowsAbout(answer()), { whole: true, about: { system: 'Windows 11 Pro 24H2', model: 'Example Book 14', memory: { slots: 2, kinds: [{ at: [0], bytes: 16 * GIB, type: 'DDR4', speed: 3_200, maker: 'Example', part: 'AB16G32S22' }] } } })
+  })
+
+  test('goes without the name of its maker, whatever letters that has', () => {
+    assert.deepEqual(['Microsoft Windows 11 Home', 'Майкрософт Windows 10 Pro', 'Windows Server 2025 Standard'].map((s) => parseWindowsAbout(answer({ s, v: null }))!.about.system), ['Windows 11 Home', 'Windows 10 Pro', 'Windows Server 2025 Standard'])
+  })
+
+  test('says what it can when a part could not be read, and that there is more', () => {
+    assert.deepEqual(parseWindowsAbout(answer({ x: 2, m: undefined, n: undefined, s: undefined, v: undefined })), { whole: false, about: { model: 'Example Book 14' } })
+    assert.deepEqual(parseWindowsAbout(answer({ v: 'not one', f: null, m: [null, 7, { b: 'x' }] })), { whole: true, about: { system: 'Windows 11 Pro' } })
+    for (const text of ['', 'null', '[]', '{}', 'At line:1 char:1', undefined]) assert.equal(parseWindowsAbout(text), null)
+  })
+
+  test('tells what is soldered by its type or by its place, and the kinds it has a number for', () => {
+    const kinds = (row: object) => parseWindowsAbout(answer({ m: [{ t: 'Physical Memory 0', b: GIB, p: 'AB1', ...row }] }))!.about.memory!.kinds[0]!
+    assert.deepEqual([kinds({ k: 35 }).type, kinds({ k: 35 }).fixed], ['LPDDR5', true])
+    assert.deepEqual([kinds({ k: 26, l: 'Motherboard' }).fixed, kinds({ k: 26, l: 'ChannelA-DIMM0' }).fixed], [true, undefined])
+    assert.deepEqual([24, 26, 34, 0, 2].map((k) => kinds({ k }).type), ['DDR3', 'DDR4', 'DDR5', undefined, undefined])
+  })
+
+  test('is asked for each thing by its name, and for no other: there is a serial number and a UUID beside them', async () => {
+    const queries = [...WIN_ABOUT_SCRIPT.matchAll(/Get-CimInstance -ClassName (\w+)([^)|]*)/g)]
+    assert.deepEqual(queries.map(([, name]) => name), ['Win32_OperatingSystem', 'Win32_PhysicalMemory', 'Win32_PhysicalMemoryArray'])
+    for (const [, name, rest] of queries) assert.match(rest!, / -Property \w+(, \w+)* -OperationTimeoutSec \d+$/, name)
+    assert.ok(!/serial|uuid|identifying|asset|username|owner|GetValueNames|Get-ItemProperty/i.test(WIN_ABOUT_SCRIPT))
+    // As src/win-host.ts explains.
+    assert.ok(!/["`]|\$input\b/.test(WIN_ABOUT_SCRIPT))
+    const asked: unknown[] = []
+    await readWindowsAbout({ PATH: 'C:\\x' }, async (file, _args, { env }) => (asked.push(file, env), { error: null, stdout: answer() }))
+    assert.deepEqual(asked, ['C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', { PATH: 'C:\\x', SystemRoot: 'C:\\Windows' }])
+  })
+})
+
+describe('Linux', () => {
+  const files = (all: Record<string, string>, asked: string[] = []) => async (file: string) => (asked.push(file), all[file] ?? null)
+  const dmi = (all: Partial<Record<keyof typeof DMI_FILES, string>>) => Object.fromEntries(Object.entries(all).map(([key, text]) => [`/sys/class/dmi/id/${DMI_FILES[key as keyof typeof DMI_FILES]}`, `${text}\n`]))
+  const release = { '/etc/os-release': 'NAME="Example"\nPRETTY_NAME="Example Linux 12 (test)"\nID=example\n', '/proc/sys/kernel/osrelease': '6.1.0-test\n' }
+
+  test('is called as it calls itself', () => {
+    assert.deepEqual(['PRETTY_NAME="Example Linux 12"', "PRETTY_NAME='Example Linux'", 'PRETTY_NAME=Example', 'A=1\nPRETTY_NAME="The \\"Big\\" One"\n', 'NAME=x', '', null].map(parseOsRelease), ['Example Linux 12', 'Example Linux', 'Example', 'The "Big" One', null, null, null])
+  })
+
+  test('says its model and its memory, and reads no file with anything private', async () => {
+    const asked: string[] = []
+    const { about, whole } = await readLinuxAbout({ readFile: files({ ...release, ...dmi({ maker: 'Example Inc.', product: 'Laptop 13', enclosure: '10' }) }, asked), memory: async () => LINUX_MODULES })
+    assert.deepEqual({ about, whole }, { whole: true, about: { system: 'Example Linux 12 (test)', model: 'Example Laptop 13', memory: { slots: 2, kinds: [{ at: [0, 1], bytes: 16 * GIB, type: 'DDR5', speed: 4_800, top: 5_600, maker: 'Example', part: 'AB16G56S46' }] } } })
+    assert.deepEqual(asked.filter((file) => /serial|uuid|asset|udev|machine-id/.test(file)), [])
+  })
+
+  test('says neither in WSL, which has those of its Windows if it has any, nor on a board that has neither', async () => {
+    const wsl = await readLinuxAbout({ readFile: files({ ...release, ...dmi({ product: 'Laptop 13' }), '/proc/sys/kernel/osrelease': '6.6.0-microsoft-standard-WSL2' }), memory: async () => assert.fail('nor is it looked for') })
+    assert.deepEqual(wsl.about, { system: 'Example Linux 12 (test)' })
+    const arm = await readLinuxAbout({ readFile: files({ '/usr/lib/os-release': release['/etc/os-release'], '/proc/device-tree/model': 'Example Pi 5 Model B Rev 1.0\u0000' }), memory: async () => null })
+    assert.deepEqual(arm.about, { system: 'Example Linux 12 (test)', model: 'Example Pi 5 Model B Rev 1.0' })
+    assert.deepEqual(await readLinuxAbout({ readFile: files({}), memory: async () => null }), { about: {}, whole: false })
+  })
+
+  test('has the free slots of its memory, and none of it when the list was cut short', () => {
+    const kit = parseUdevMemory([...udevDevice(1), 'E:MEMORY_DEVICE_0_TYPE=Unknown', ...udevDevice(3), 'E:MEMORY_ARRAY_NUM_DEVICES=4'].join('\n'))!
+    assert.deepEqual([kit.slots, kit.kinds.map(({ at }) => at)], [4, [[1, 3]]])
+    assert.equal(parseUdevMemory(udevDevice(0).join('\n')), null)
+    assert.deepEqual([parseUdevMemory(''), parseUdevMemory(null)], [null, null])
+    const soldered = parseUdevMemory([...udevDevice(0, { FORM_FACTOR: 'Row Of Chips', TYPE: 'DDR4' }), 'E:MEMORY_ARRAY_NUM_DEVICES=1'].join('\n'))!
+    assert.deepEqual([soldered.slots, soldered.kinds[0]!.fixed], [0, true])
+  })
+
+  const grep = GREP_PATHS.find((file) => existsSync(file))
+  if (grep) test('takes the lines it wants out of a file with the serial number of each module, with the real `grep`', () => {
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'fleetstats-udev-'))
+    try {
+      const secret = ['E:MEMORY_DEVICE_0_SERIAL_NUMBER=SECRET1', 'E:MEMORY_DEVICE_0_ASSET_TAG=SECRET2', 'E:MEMORY_DEVICE_0_BANK_LOCATOR=SECRET3', 'E:ID_SERIAL=SECRET4', 'I:123', 'G:systemd']
+      writeFileSync(path.join(folder, 'udev'), [...secret, ...LINUX_MODULES.split('\n')].join('\n'))
+      const said = execFileSync(grep, UDEV_MEMORY_ARGS.map((arg) => (arg === UDEV_DMI_PATH ? path.join(folder, 'udev') : arg)), { encoding: 'utf8' })
+      assert.equal(said.trim(), LINUX_MODULES)
+    } finally {
+      rmSync(folder, { recursive: true })
+    }
+  })
+
+  test('tries the other place where `grep` can be, and does without where there is none', async () => {
+    const tried: string[] = []
+    const exec = (where: string | null): ExecFile => async (file) => (tried.push(file), file === where ? { error: null, stdout: LINUX_MODULES } : { error: Object.assign(new Error('no'), { code: 'ENOENT' }), stdout: '' })
+    assert.ok((await readLinuxAbout({ readFile: files(release), exec: exec('/bin/grep') })).about.memory)
+    assert.equal((await readLinuxAbout({ readFile: files(release), exec: exec(null) })).about.memory, undefined)
+    assert.deepEqual(tried, [...GREP_PATHS, ...GREP_PATHS])
+  })
+})
+
+describe('a Mac', () => {
+  const says = (all: Record<string, string>, asked: string[] = []): ExecFile => async (file, args) => {
+    const key = Object.keys(all).find((start) => `${file} ${args.join(' ')}`.includes(start))
+    asked.push([file, ...args].join(' '))
+    return key === undefined ? { error: new Error('no'), stdout: '' } : { error: null, stdout: all[key]! }
+  }
+  const memory = MAC_MEMORY.replace('"Example"', '"Hynix"')
+
+  test('with an Apple chip says the name it is sold by, and the memory in its chip', async () => {
+    assert.deepEqual(await readMacAbout({ exec: says({ 'kern.osproductversion': `27.2\nMac14,2\n${24 * GIB}\n`, osascript: 'MacBook Air (13-inch, M2, 2022)\u0000\n', SPMemoryDataType: memory }), apple: true }), {
+      whole: true, about: { system: 'macOS 27.2', model: 'MacBook Air (13-inch, M2, 2022)', memory: { slots: 0, kinds: [{ at: [0], bytes: 24 * GIB, type: 'LPDDR5', maker: 'SK hynix', fixed: true }] } }
+    })
+    // A virtual one, whose firmware does not say it.
+    assert.equal((await readMacAbout({ exec: says({ 'kern.osproductversion': '27.2\nVirtualMac2,1\n', osascript: '\n', SPMemoryDataType: memory }), apple: true })).about.model, 'VirtualMac2,1')
+  })
+
+  test('with an Intel one is not asked for its modules, which come with their serial numbers, nor for a name it does not have', async () => {
+    const asked: string[] = []
+    const { about, whole } = await readMacAbout({ exec: says({ 'kern.osproductversion': 'MacBookPro16,1\n' }, asked), apple: false })
+    assert.deepEqual([about, whole, asked], [{ model: 'MacBook Pro 16,1' }, true, ['/usr/sbin/sysctl -n kern.osproductversion hw.model hw.memsize']])
+    // Should it ever say them, none of it is taken.
+    const slots = { _name: 'global_name', _items: [{ _name: 'BANK 0/ChannelA-DIMM0', dimm_size: '8 GB', dimm_type: 'DDR4', dimm_serial_number: '0x1234' }], dimm_type: 'DDR4' }
+    assert.equal(parseMacMemory(JSON.stringify({ SPMemoryDataType: [slots] }), 8 * GIB), null)
+    for (const text of ['', null, '[]', '{"SPMemoryDataType":{}}', '{"SPMemoryDataType":[]}', '{"SPMemoryDataType":[null]}', memory.slice(0, 40)]) assert.equal(parseMacMemory(text, 8 * GIB), null)
+    assert.equal(parseMacMemory(memory, null), null)
+  })
+
+  test('is told by what it answers, and by its identifier when that says what it is', () => {
+    assert.deepEqual([parseMacIs('15.7.1\niMac20,1\n17179869184\n'), parseMacIs('iMac20,1\n'), parseMacIs(null)], [{ version: '15.7.1', id: 'iMac20,1', bytes: 16 * GIB }, { version: null, id: 'iMac20,1', bytes: null }, { version: null, id: null, bytes: null }])
+    assert.deepEqual(['MacBookAir9,1', 'Macmini8,1', 'iMacPro1,1', 'iMac20,1', 'MacPro7,1', 'MacBook10,1', 'Mac14,6', 'VirtualMac2,1'].map(modelOfId), ['MacBook Air 9,1', 'Mac mini 8,1', 'iMac Pro 1,1', 'iMac 20,1', 'Mac Pro 7,1', 'MacBook 10,1', 'Mac14,6', 'VirtualMac2,1'])
+  })
+
+  test('is asked for that name alone, in a script that Node can at least read', () => {
+    assert.deepEqual([...MAC_NAME_SCRIPT.matchAll(/CreateCFProperty\(at, \$\('([^']+)'\)/g)].map(([, name]) => name), ['product-name'])
+    assert.ok(!/serial|uuid|CreateCFProperties/i.test(MAC_NAME_SCRIPT))
+    // It is given to a shell in single quotes, and is one function.
+    assert.equal(typeof new vm.Script(`(${MAC_NAME_SCRIPT})`), 'object')
+  })
+})
+
+describe('reading it once', () => {
+  test('is tried again a few times while something is missing, and then no more; what has come stays', async () => {
+    let now = 0
+    const tries: number[] = []
+    const gives: (Read | null)[] = [null, { about: { system: 'A' }, whole: false }, { about: { model: 'B' }, whole: false }]
+    const reader = new AboutReader(async () => gives[tries.push(now) - 1] ?? assert.fail('one too many'), () => now)
+    const seen: unknown[] = []
+    for (; now < 3 * 3_600_000; now += 5_000) {
+      reader.look()
+      await flush()
+      if (JSON.stringify(reader.value) !== JSON.stringify(seen.at(-1))) seen.push(reader.value)
+    }
+    assert.deepEqual(tries, [0, ABOUT_RETRY_MS[0], ABOUT_RETRY_MS[0] + ABOUT_RETRY_MS[1]])
+    assert.deepEqual(seen, [null, { system: 'A' }, { system: 'A', model: 'B' }])
+  })
+
+  test('is not tried again once all has come, nor while one has not ended, and an error is a try', async () => {
+    let now = 0
+    let tries = 0
+    const whole = new AboutReader(async () => (tries += 1, { about: { system: 'A' }, whole: true }), () => now)
+    const never = new AboutReader(() => (tries += 100, new Promise(() => undefined)), () => now)
+    const fails = new AboutReader(() => (tries += 10_000, Promise.reject(new Error('no'))), () => now)
+    for (; now < 3_600_000; now += 5_000) {
+      for (const reader of [whole, never, fails]) reader.look()
+      await flush()
+    }
+    assert.equal(tries, 30_101)
+  })
+
+  test('begins once the first sample is taken, holds up none, and goes with the ones after it has come', async () => {
+    const cpus: CpuInfo[] = [{ model: 'x', times: { user: 1, nice: 0, sys: 1, idle: 1, irq: 0 } }]
+    const source = { cpus: () => cpus, totalmem: () => 1, freemem: () => 1, loadavg: () => [0, 0, 0], uptime: () => 1, hostname: () => 'h', platform: () => 'linux', arch: () => 'x64', release: () => '1', now: () => 1 }
+    let come!: (read: Read) => void
+    let asked = 0
+    const sampler = new LocalSampler(source, null, undefined, {}, null, new AboutReader(() => (asked += 1, new Promise((resolve) => (come = resolve)))))
+    await sampler.prepare()
+    assert.equal(asked, 0)
+    assert.equal('about' in sampler.sample(), false)
+    assert.equal(asked, 1)
+    await sampler.prepare()
+    assert.equal('about' in sampler.sample(), false, 'it is still on its way')
+    come({ about: { system: 'A' }, whole: true })
+    await flush()
+    assert.deepEqual([sampler.sample().about, sampler.sample().about, asked], [{ system: 'A' }, { system: 'A' }, 1])
+  })
+})
+
+describe('over SSH', () => {
+  test('a host says the same as by itself, once for each start of it, and WSL only its system', async () => {
+    const clock = { up: 1_000, boot: 'first' }
+    const mac = macHost()
+    for (const [about, host, first, says] of [
+      [LINUX, linuxHost(clock), 'about', { system: 'Example Linux 12 (test)', model: 'Example Laptop 13', memory: { slots: 2, kinds: [{ at: [0, 1], bytes: 16 * GIB, type: 'DDR5', speed: 4_800, top: 5_600, maker: 'Example', part: 'AB16G56S46' }] } }],
+      [WSL, linuxHost(clock), 'about', { system: 'Example Linux 12 (test)' }],
+      [MAC, mac, '/usr/sbin/sysctl -n kern.osproductversion hw.model hw.memsize', { system: 'macOS 27.2', model: 'MacBook Air (13-inch, M2, 2022)', memory: { slots: 0, kinds: [{ at: [0], bytes: 16 * GIB, type: 'LPDDR5', maker: 'Example', fixed: true }] } }]
+    ] as const) {
+      const { reader } = reading(host.answers, about)
+      const beacon = async () => decodeBeacon((await reader.read(false)).at(-1)!.line)!
+      assert.equal((await beacon()).about, undefined)
+      assert.ok(!host.asked.slice(0, host.asked.indexOf('now') + 1).includes(first), 'not before the reading')
+      for (let i = 0; i < 20; i += 1) await flush()
+      clock.up += 5
+      assert.deepEqual((await beacon()).about, says, about)
+      clock.up += 5
+      await beacon()
+      assert.equal(host.asked.filter((question) => question === first).length, 1)
+      assert.equal(host.asked.includes('modules'), about === LINUX)
+      reader.close()
+    }
+  })
+})

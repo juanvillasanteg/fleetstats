@@ -140,7 +140,8 @@ export const RESUME_QUIET_MS = 60_000
 export type PollerSettings = { fastIntervalMs: number; slowIntervalMs: number; health: HealthSettings; memoryRules?: MemoryRules }
 
 export type PollerDeps = {
-  ssh?: ReadonlyMap<string, RemoteReader>
+  /** Without their addresses, which are for the panel alone. */
+  ssh?: ReadonlyMap<string, Pick<RemoteReader, 'read' | 'close'>>
   /** How a host over SSH was chosen. One that the person added (`only`) is there whether Orca has it or
    *  not, and is then called its alias: that is shown here, and never logged. */
   kept?: (id: string) => Kept | undefined
@@ -1063,7 +1064,9 @@ export class FleetPoller {
     }
     const wasFresh = slot.beaconFresh
     slot.tracker = assessed.tracker
-    slot.latest = latest
+    // What the machine is does not change while its worker runs, and is not in every line.
+    const about = records.filter((one) => one.about && one.run === latest?.run).at(-1)?.about ?? (slot.latest?.run === latest?.run ? slot.latest?.about : undefined)
+    slot.latest = latest && about ? { ...latest, about } : latest
     slot.latestKey = latest ? key : null
     slot.beaconFresh = assessed.fresh
     slot.beaconAge = assessed.ageMs

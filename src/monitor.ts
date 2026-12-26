@@ -8,8 +8,9 @@ import { localAnswer, remoteAnswer, unavailableAnswer } from './process-answer.t
 import { encodeProcessLine, PROCESS_INTERVAL_MS } from './process-line.ts'
 import type { ProcessTable } from './processes.ts'
 import type { CliResolution, CommandRunner } from './cli.ts'
-import type { CliInfo, LocalSample, Showing } from './model.ts'
+import type { Adapter, CliInfo, LocalSample, Showing } from './model.ts'
 import { openOwnPanel, SHOW_COMMAND_ID } from './open-panel.ts'
+import { adaptersToShow } from './addresses.ts'
 import { record } from './parse.ts'
 import { FleetPoller, LOCAL_ID } from './poller.ts'
 import { readSettings, type FleetSettings } from './settings.ts'
@@ -30,6 +31,8 @@ const TICK_MS = 1_000
 const VIEW_TICK_MS = 50
 /** Two readings of this computer are never closer than this. */
 const SAMPLE_MIN_GAP_MS = 80
+/** One beacon of every so many says what this computer is, which is once a minute. */
+const ABOUT_EVERY = 12
 const STATUS_BAR_DEBOUNCE_MS = 1_000
 /** `statusBar.update` failing with `unavailable` for this long, without a success in between,
  *  means this Orca has no status bar. Orca's own desktop and `orca serve` both construct the
@@ -72,6 +75,8 @@ export type MonitorDeps = {
   /** This computer's processes (src/processes.ts on a Mac, src/linux-processes.ts,
    *  src/win-processes.ts); absent where there are none to list. */
   processes?: ProcessSource | null
+  /** This computer's addresses now (src/addresses.ts); absent where there is no telling. */
+  adapters?: () => Adapter[]
   /** Ends whatever the readers keep running that nothing else stops (Windows' PowerShell process). */
   dispose?: () => void
   /** Wall clock, epoch ms (process tables carry wall times); Date.now when not given. */
@@ -380,6 +385,13 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       const id = idAsked(input)
       return { machineId: id, minutes: activePoller.coreMinutesOf(id, ...minutesAsked(input)) }
     }),
+    // Private, so in nothing else that a panel gets, and read each time. Those of a host over SSH are
+    // asked of it; a paired one is not asked, and there are none.
+    orca.panels.handle('fleet.addresses', async (input) => {
+      const id = idAsked(input)
+      const adapters = id === LOCAL_ID ? deps.adapters?.() : await ssh?.readers.get(id)?.adapters()
+      return { machineId: id, adapters: adaptersToShow(adapters ?? [], activePoller.stateOf(id)?.system?.net?.iface) }
+    }),
     orca.panels.handle('fleet.retry', (input) => {
       const id = idAsked(input)
       activePoller.heartbeat()
@@ -445,6 +457,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   let preparing = false
   let sampledAt = Number.NEGATIVE_INFINITY
   let lastSample: LocalSample | null = null
+  let toldAbout: LocalSample['about']
   /** `beacon`: false for a reading between two beacons, taken at the pace a panel showing this
    *  computer asks for, which is for the panel only. A beacon due within SAMPLE_MIN_GAP_MS of
    *  such a reading carries it: CPU measured over a few milliseconds is no reading. */
@@ -459,7 +472,10 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     syncPublishing()
     if (settings.beacon && beacon) {
       seq += 1
-      const line = encodeBeacon(sample, {
+      // It does not change, and whoever reads the log has many of the last ones.
+      const tellAbout = sample.about !== toldAbout || seq % ABOUT_EVERY === 0
+      toldAbout = sample.about
+      const line = encodeBeacon(tellAbout ? sample : { ...sample, about: undefined }, {
         run: runId,
         seq,
         intervalMs: BEACON_INTERVAL_MS,

@@ -4,6 +4,7 @@
 // (src/core-groups.ts) and handed in with `setCoreGroups`.
 import os from 'node:os'
 import { performance } from 'node:perf_hooks'
+import type { AboutReader } from './about.ts'
 import { groupsFit } from './core-groups.ts'
 import type { CoreGroup, LocalSample, MacMemory, MacSystem } from './model.ts'
 
@@ -141,6 +142,7 @@ export class LocalSampler {
   private readonly source: OsSource
   private readonly memory: MemoryReader | null
   private readonly system: SystemReader | null
+  private readonly about: AboutReader | null
   private readonly mono: () => number
   private readonly later: (fn: () => void, ms: number) => unknown
   private readonly cancel: (handle: unknown) => void
@@ -158,17 +160,19 @@ export class LocalSampler {
   /** `memory` reads a Mac's memory (null elsewhere); `mono` is a monotonic clock in ms; `timers`
    *  are for the reads' deadlines (test seams); `system` reads network, disk, GPU, battery and
    *  temperatures (null on a platform without a reader), started with each prepare() and waited
-   *  for SYSTEM_WAIT_MS at most. */
+   *  for SYSTEM_WAIT_MS at most; `about` reads what the computer is, once, after the first sample. */
   constructor(
     source: OsSource = realOs,
     memory: MemoryReader | null = null,
     mono: () => number = () => performance.now(),
     timers: { setTimeout?: (fn: () => void, ms: number) => unknown; clearTimeout?: (handle: unknown) => void } = {},
-    system: SystemReader | null = null
+    system: SystemReader | null = null,
+    about: AboutReader | null = null
   ) {
     this.source = source
     this.memory = memory
     this.system = system
+    this.about = about
     this.mono = mono
     this.later = timers.setTimeout ?? ((fn, ms) => setTimeout(fn, ms).unref?.())
     this.cancel = timers.clearTimeout ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>))
@@ -311,6 +315,8 @@ export class LocalSampler {
       }
       if (system) sample.system = system
     }
+    if (this.about?.value) sample.about = this.about.value
+    this.about?.look()
     this.last = sample
     return sample
   }

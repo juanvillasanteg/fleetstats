@@ -2,18 +2,22 @@
 // here: what they answer, what they leave alone, and that they end leaving nothing behind. Linux
 // and Macs; Windows has no shell to run them. tools/smoke-ssh.ts does it through `ssh` itself.
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import vm from 'node:vm'
 import { assert, describe, test } from 'orca/testing'
+import { saidOf } from '../src/about.ts'
+import { ownAdapters, parseIpAddr } from '../src/addresses.ts'
 import { decodeBeacon } from '../src/beacon.ts'
+import { DEVICE_TREE_MODEL_PATH, OS_RELEASE_PATHS, parseOsRelease, SYS_DMI_PATH, UDEV_DMI_PATH } from '../src/linux-about.ts'
 import { BATTERY_FILES, LinuxSystemReader, readTextBounded, WSL_HOST_TEMP_ARGS, WSL_POWERSHELL_PATH } from '../src/linux-system.ts'
 import { decodeProcessLine } from '../src/process-line.ts'
 import { LinuxProcessSampler } from '../src/linux-processes.ts'
 import { sshReader, type RemoteReader } from '../src/ssh.ts'
 import { HostFiles, parseDf, parseMacNow, parseProcessLine, parseWho } from '../src/ssh-host.ts'
 import { CHECK_SECONDS, FIRST_COMMAND, greeting, linuxScript, MAC_HELPER_SCRIPT, MAC_SCRIPT, quoted, STAY_SECONDS } from '../src/ssh-scripts.ts'
+import { LINUX_MODULES } from './fake-hosts.ts'
 import { gpuFiles, signal, until } from './helpers.ts'
 
 const MARK = 'm4rk'
@@ -131,6 +135,30 @@ for (const { file, sh } of SHELLS) {
         assert.deepEqual([...parseWho(owners!.text)], [[process.pid, { uid: os.userInfo().uid, exe: null }]])
       } finally {
         talk.end()
+      }
+    })
+
+    if (!mac) test('says what the host is and its addresses, with no serial number', async () => {
+      const files = mkdtempSync(path.join(os.tmpdir(), 'fleetstats-about-'))
+      const put = (name: string, text: string): void => writeFileSync(path.join(files, name), text)
+      // As they are there: the name of an ARM board ends in a NUL, and what only root may read is beside the rest.
+      for (const [name, text] of Object.entries({ sys_vendor: 'Example Inc.\n', product_name: 'Laptop 13\n', product_serial: 'SECRET1\n', product_uuid: 'SECRET2\n', model: 'Example Pi 5 Rev 1.0\0' })) put(name, text)
+      put('udev', ['E:MEMORY_DEVICE_0_SERIAL_NUMBER=SECRET3', 'E:MEMORY_DEVICE_0_ASSET_TAG=SECRET4', ...LINUX_MODULES.split('\n'), 'E:ID_SERIAL=SECRET5', ''].join('\n'))
+      const talk = new Talk(sh, script, (all) => all.replaceAll(SYS_DMI_PATH, files).replaceAll(UDEV_DMI_PATH, path.join(files, 'udev')).replaceAll(DEVICE_TREE_MODEL_PATH, path.join(files, 'model')))
+      try {
+        const [about, modules, addresses] = await talk.ask('about', 'modules', 'addresses')
+        const said = new HostFiles(about!.text)
+        assert.equal(parseOsRelease(said.file(OS_RELEASE_PATHS[0]) ?? said.file(OS_RELEASE_PATHS[1])), parseOsRelease(readFileSync(OS_RELEASE_PATHS[0], 'utf8')))
+        assert.deepEqual(['sys_vendor', 'product_name', 'model', 'board_name'].map((name) => saidOf(said.file(path.join(files, name)), 64)), ['Example Inc.', 'Laptop 13', 'Example Pi 5 Rev 1.0', null])
+        assert.equal(modules!.text.trimEnd(), LINUX_MODULES)
+        assert.ok(!/SECRET/.test(talk.said))
+        // Without `ip` there are none to tell of. What else is on this computer changes under a test.
+        const own = ownAdapters().map(({ name }) => name)
+        for (const { name } of parseIpAddr(addresses!.text)) assert.ok(own.includes(name))
+        if (existsSync('/sbin/ip') || existsSync('/usr/sbin/ip')) assert.deepEqual(parseIpAddr(addresses!.text).map(({ name }) => name).sort(), own.sort())
+      } finally {
+        talk.end()
+        rmSync(files, { recursive: true })
       }
     })
 
