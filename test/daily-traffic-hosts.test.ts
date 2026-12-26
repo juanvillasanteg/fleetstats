@@ -2,7 +2,7 @@
 // what a panel is told; how often it is written, and where the adapter's name does not go. Everything is invented.
 import { assert, describe, hostError, mockHost, mountWorker, test } from 'orca/testing'
 import { BEACON_MAX_CHARS, BEACON_PREFIX, decodeBeacon, encodeBeacon } from '../src/beacon.ts'
-import { DAY_MAX_BYTES } from '../src/daily-traffic.ts'
+import { DailyTraffic, DAY_MAX_BYTES } from '../src/daily-traffic.ts'
 import { DAYS_TOLD, dayOf } from '../src/days.ts'
 import { LinuxSystemReader } from '../src/linux-system.ts'
 import { MacSystemReader } from '../src/mac-system.ts'
@@ -61,6 +61,76 @@ describe('the counters', () => {
       linux.close()
       mac.close()
     }))
+})
+
+describe('on Windows, which looks for its adapter once a minute and reads only its counters in between', () => {
+  /** A computer whose adapters all go on, whichever is in use, with a reading every 5 s. */
+  async function windows() {
+    let t = 0
+    const adapters: Record<string, { rx: number; tx: number }> = { 'Ethernet 2': { rx: 5 * GB, tx: GB }, 'Wi-Fi': { rx: 9 * GB, tx: 2 * GB }, 'Example VPN': { rx: 700 * GB, tx: 70 * GB } }
+    let [inUse, found] = ['Ethernet 2', '']
+    const asked = { net: 0, nic: 0 }
+    const request = async (command: string): Promise<unknown> => {
+      if (command !== 'net' && command !== 'nic') return null
+      asked[command] += 1
+      if (command === 'net') found = inUse
+      return found in adapters ? { n: found, ...adapters[found]! } : command === 'net' ? {} : null
+    }
+    const reader = new WindowsSystemReader({ platform: 'win32', env: {}, mono: () => t, statfs: () => null, host: { request } })
+    const traffic = new DailyTraffic({ storage: { get: async () => null, set: async () => undefined }, now: () => NINE + t, log: () => undefined })
+    await traffic.load()
+    /** So many readings, with what each adapter receives in each. */
+    const read = async (times: number, moves: Record<string, number> = {}): Promise<void> => {
+      for (let i = 0; i < times; i += 1) {
+        t += 5_000
+        for (const [name, bytes] of Object.entries(moves)) adapters[name]!.rx += bytes
+        await reader.refresh()
+        traffic.see('local', { netCount: reader.netCount() ?? undefined, uptimeSec: 9_000 + t / 1_000 })
+      }
+    }
+    return { adapters, asked, read, use: (name: string) => void (inUse = name), received: () => traffic.of('local')?.days[0]![1] ?? 0 }
+  }
+
+  test('the day has all that the adapter in use moves, and nothing of the others', async () => {
+    const pc = await windows()
+    await pc.read(1)
+    await pc.read(120, { 'Ethernet 2': MB, 'Wi-Fi': 7 * MB })
+    await pc.read(2)
+    assert.equal(pc.received(), 120 * MB)
+    assert.ok(pc.asked.nic > 100 && pc.asked.net < 15, JSON.stringify(pc.asked))
+  })
+
+  test('another adapter begins from where it is, and so does the first when it is used again', async () => {
+    const pc = await windows()
+    await pc.read(1)
+    await pc.read(20, { 'Ethernet 2': MB, 'Wi-Fi': 7 * MB })
+    // The one before stops, and it is seen at once.
+    pc.use('Wi-Fi')
+    await pc.read(40, { 'Wi-Fi': MB })
+    const after = pc.received()
+    assert.ok(after <= 60 * MB && after >= 55 * MB, `${after / MB} of 60 MB`)
+    // It goes on, as with the two connected: for a minute at most what it moves is still counted, which it did move.
+    pc.use('Ethernet 2')
+    await pc.read(40, { 'Ethernet 2': MB, 'Wi-Fi': MB })
+    const back = pc.received() - after
+    assert.ok(back <= 41 * MB && back >= 36 * MB, `${back / MB} of 40 MB`)
+  })
+
+  test('what goes through a VPN and through the adapter under it is there once, also as it comes and goes', async () => {
+    const pc = await windows()
+    await pc.read(1)
+    for (let i = 0; i < 3; i += 1) {
+      pc.use('Example VPN')
+      await pc.read(30, { 'Example VPN': MB, 'Ethernet 2': MB })
+      // It is not there any more, and there is another one the next time, which counts from zero.
+      pc.use('Ethernet 2')
+      delete pc.adapters['Example VPN']
+      await pc.read(30, { 'Ethernet 2': MB })
+      pc.adapters['Example VPN'] = { rx: 0, tx: 0 }
+    }
+    await pc.read(2)
+    assert.ok(pc.received() <= 180 * MB && pc.received() >= 160 * MB, `${pc.received() / MB} of 180 MB`)
+  })
 })
 
 describe('the beacon', () => {

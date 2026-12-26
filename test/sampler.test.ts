@@ -211,15 +211,10 @@ test('LocalSampler survives os.cpus() returning nothing', () => {
   assert.equal(s.cores, 3)
 })
 
-test('on Windows, what a virtual machine does is of the programs, by what is known at the moment the total is read; without it there is a total and no more', async () => {
+/** A Windows with one core, whose virtual machines the test tells of when it likes. */
+function windows() {
   const time = new FakeTime()
   const did = cpu(0, 0, 0)
-  /** The core works for a second, so much of it for programs and so much for the kernel. */
-  const work = (user: number, sys: number): void => {
-    did.times.user += user
-    did.times.sys += sys
-    did.times.idle += 1_000 - user - sys
-  }
   let tell: (ms: number | null) => void = () => {}
   let end: () => void = () => {}
   const system: SystemReader = {
@@ -233,42 +228,82 @@ test('on Windows, what a virtual machine does is of the programs, by what is kno
   const sampler = new LocalSampler(source, null, () => time.now(), time, system)
   const shares = (): unknown[] => {
     const { total, system: own } = sampler.sample().cpu!
-    return [Math.round(total), own]
+    return [total, own].map((value) => value && Math.round(value * 10) / 10)
   }
-  /** A reading that is told that they have run for so long, and has something else to wait for. */
-  const read = async (guests: number | null, meanwhile = (): void => {}): Promise<unknown[]> => {
-    const ready = sampler.prepare()
-    tell(guests)
-    meanwhile()
-    end()
-    await ready
-    return shares()
+  return {
+    /** The core works for a while, so much of it for programs and so much for the kernel. */
+    async work(user: number, sys: number, ms = 1_000): Promise<void> {
+      did.times.user += user
+      did.times.sys += sys
+      did.times.idle += ms - user - sys
+      await time.advance(ms)
+    },
+    /** A reading that is told that they have run for so long, and has something else to wait for. */
+    async read(guests: number | null, meanwhile = async (): Promise<void> => {}): Promise<unknown[]> {
+      const ready = sampler.prepare()
+      tell(guests)
+      await meanwhile()
+      end()
+      await ready
+      return shares()
+    },
+    /** A reading that is told nothing in time, and what tells it later. */
+    async late(): Promise<{ said: unknown[]; tell: (ms: number | null) => void }> {
+      const ready = sampler.prepare()
+      const own = tell
+      await time.advance(SYSTEM_WAIT_MS)
+      await ready
+      return { said: shares(), tell: own }
+    }
   }
-  work(100, 400)
+}
+
+test('on Windows, what a virtual machine does is of the programs, by what is known at the moment the total is read; without it there is a total and no more', async () => {
+  const { work, read } = windows()
+  await work(100, 400)
   assert.deepEqual(await read(9_000), [50, undefined], 'how long since the reading before is not known yet')
-  work(100, 400)
+  await work(100, 400)
   assert.deepEqual(await read(9_300, () => work(0, 1_000)), [50, 10], 'what comes after it was told is of the next one')
-  work(100, 0)
+  await work(100, 0)
   assert.deepEqual(await read(9_900), [55, 20])
-  work(100, 400)
+  await work(100, 400)
   assert.deepEqual(await read(9_900), [50, 40], 'none has run')
-  work(100, 400)
+  await work(100, 400)
   assert.deepEqual(await read(null), [50, undefined], 'there are some, and nobody knows how long')
-  work(100, 400)
+  await work(100, 400)
   assert.deepEqual(await read(10_000), [50, undefined])
-  work(100, 400)
+  await work(100, 400)
   assert.deepEqual(await read(10_100), [50, 30])
-  work(100, 400)
+  await work(100, 400)
   assert.deepEqual(await read(300), [50, undefined], 'one of them has ended')
-  // PowerShell is busy: it is not waited for, and what it says too late is of no reading.
-  work(100, 400)
-  const ready = sampler.prepare()
-  await time.advance(SYSTEM_WAIT_MS)
-  await ready
-  tell(400)
-  assert.deepEqual(shares(), [50, undefined])
-  work(200, 0)
-  assert.deepEqual(shares(), [20, undefined])
+})
+
+test('on Windows, a reading that is told of them too late has its total alone, and the next one is of the time since then', async () => {
+  const { work, read, late } = windows()
+  const next = async (before: number, after: number, guests: (at: number) => number | null): Promise<unknown[]> => {
+    await work(100, 400)
+    await read(1_000)
+    await work(100, 400)
+    const { said, tell } = await late()
+    assert.deepEqual(said, [50, undefined], 'nobody waits for it')
+    // All of the kernel until it is told, and then a tenth of the programs and a half of the kernel, a quarter of it for them.
+    await work(0, before, before)
+    tell(guests(0))
+    await work(after / 10, after / 2, after)
+    return read(guests(after))
+  }
+  assert.deepEqual(await next(200, 800, (ms) => 2_000 + ms / 8), [60, 37.5], 'of which all is known')
+  assert.deepEqual(await next(500, 500, (ms) => 3_000 + ms / 8), [60, 37.5])
+  assert.deepEqual(await next(600, 400, (ms) => 4_000 + ms / 8), [84, undefined], 'but not if that is less than half: then it is of all of it')
+  assert.deepEqual(await next(200, 800, (ms) => (ms ? 5_000 : null)), [68, undefined], 'nor if it was told that nobody knows')
+  assert.deepEqual(await next(200, 800, (ms) => (ms ? null : 6_000)), [68, undefined], 'nor if nobody knows now')
+  // One that is told too late as well has all of its time, and so has one that shares its answer with the one before.
+  await work(100, 400)
+  await late()
+  const { tell } = await late()
+  tell(9_000)
+  await work(400, 400)
+  assert.deepEqual((await late()).said, [80, undefined])
 })
 
 function macSource(now: () => number): OsSource {

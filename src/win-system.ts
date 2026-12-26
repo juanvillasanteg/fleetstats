@@ -2,8 +2,10 @@
 // but the disk's space are asked of the one resident PowerShell (src/win-host.ts), which reads
 // them from .NET:
 //
-//   network   `net` every reading (5 s), for the adapter that is up and has a default gateway:
-//             bytes in and out per second from the adapter's cumulative 64-bit counters
+//   network   `nic` every reading (5 s), for the adapter that is up and has a default gateway:
+//             bytes in and out per second from the adapter's cumulative 64-bit counters. Which one
+//             that is, `net` says about once a minute, and at once when its counters fail, go back or
+//             stop; and with no network, about every 30 s
 //   disk      `statfs` of the system drive about once a minute (no request): the volume's size,
 //             and used = size − what is free to this user;
 //             `disk` about every 20 s: bytes read and written per second over every physical
@@ -34,7 +36,8 @@
 //             nvidia-smi above
 //   guests    `vms` every reading: how long the virtual machines have run, WSL 2 among them, which the
 //             sampler takes out of the system's part of the CPU's time (cpuDelta in src/sampler.ts).
-//             It is told as soon as it is known, for that time to be read at the same moment
+//             It is asked before the rest and told as soon as it is known, for that time to be read
+//             at the same moment
 //   memory    `mem` every reading: what Task Manager's memory page shows besides "In use"
 //             (available, committed, cached, paged and non-paged pool)
 //
@@ -59,6 +62,11 @@ import { NVIDIA_VENDOR, PowerShellHost, programFiles, readEnv, systemRoot } from
  *  (readings are never waited for) while giving up kills PowerShell, and its first use of the
  *  performance counters can take seconds. */
 const REQUEST_TIMEOUT_MS = 10_000
+/** For how long the counters of the adapter in use have to stay as they were, after moving, for it to be looked
+ *  for again: a reading of every 5 s, and some of those of a panel that asks for one a second. */
+const STILL_MS = 4_500
+/** How often an adapter is looked for while there is none. */
+const OFFLINE_MS = 30_000
 /** The memory figures are dropped once this old (a reading is every 5 s). */
 const WIN_MEMORY_MAX_AGE_MS = 12_000
 /** Longest adapter name kept to tell one adapter from another; Windows allows 255 characters. */
@@ -337,6 +345,10 @@ export class WindowsSystemReader {
    *  asked for then, and what they last read is carried until it is too old. */
   private readonly heavyAllowed: () => boolean
   private netCounters: { name: string; rx: number; tx: number; at: number } | null = null
+  /** When the adapter in use was last looked for, and whether there was one. */
+  private adapter = { at: Number.NEGATIVE_INFINITY, found: false }
+  /** When its counters were last seen to move. */
+  private movedAt = Number.NEGATIVE_INFINITY
   private net: Held<NetReading> | null = null
   private diskCounters: { read: number; write: number; at: number } | null = null
   private diskIo: Held<{ read: number | null; write: number | null }> | null = null
@@ -374,6 +386,8 @@ export class WindowsSystemReader {
   private memory: Held<WinMemory> | null = null
   private spaceTriedAt = Number.NEGATIVE_INFINITY
   private running: Promise<void> | null = null
+  /** How long the virtual machines have run, while the answer is on its way. */
+  private guests: Promise<number | null> | null = null
 
   constructor(
     options: {
@@ -399,16 +413,25 @@ export class WindowsSystemReader {
     this.childEnv = nvidiaSmiEnv(env)
   }
 
-  /** Reads what is due. A refresh still running is joined, not started again, and says nothing to
-   *  `guests`. */
+  /** Reads what is due. A refresh still running is joined, not started again; but how long the virtual
+   *  machines have run is asked for each time that somebody wants to know (`guests`), unless that is on its way. */
   refresh(watched = false, guests?: (ms: number | null) => void): Promise<void> {
     if (this.platform !== 'win32') return Promise.resolve()
-    this.running ??= this.readDue(watched, guests)
+    // PowerShell answers one request at a time. This one, which the sampler waits for, takes 3 ms and goes
+    // before all the rest: with the processor at its limit, finding the network adapter can take over a second.
+    if (guests) {
+      this.guests ??= this.ask('vms', true).then((answer) => {
+        this.guests = null
+        return parseVmsAnswer(answer)
+      })
+    }
+    const told = guests && this.guests!.then(guests)
+    this.running ??= this.readDue(watched)
       .catch(() => undefined)
       .finally(() => {
         this.running = null
       })
-    return this.running
+    return Promise.all([told, this.running]).then(() => undefined)
   }
 
   /** What is known now: each part with its age, or null where there is nothing young enough. */
@@ -428,16 +451,11 @@ export class WindowsSystemReader {
     return last && { of: last.name, rx: last.rx, tx: last.tx, at: last.at }
   }
 
-  private async readDue(watched: boolean, guests?: (ms: number | null) => void): Promise<void> {
+  private async readDue(watched: boolean): Promise<void> {
     const now = this.mono()
     const heavy = this.heavyAllowed()
-    // PowerShell answers one request at a time, in the order asked. The network first: it reads no
-    // performance counters, so a new PowerShell has answered something before any counter read
-    // can stall, which is what lets the host leave a stalling command alone (src/win-host.ts).
-    // Then the guests, which the sampler waits for: what else is due can take longer.
-    const jobs: Promise<void>[] = [this.readNet()]
-    if (guests) jobs.push(this.ask('vms').then((answer) => guests(parseVmsAnswer(answer))))
-    jobs.push(this.readMemory())
+    // PowerShell answers one request at a time, in the order asked: first what is read every time.
+    const jobs: Promise<void>[] = [this.readNet(), this.readMemory()]
     if (heavy && due(this.diskIoTriedAt, now, SYSTEM_CADENCE.diskIoMs)) jobs.push(this.readDiskIo(now))
     // While a panel shows this computer, the GPU and the thermal zone are read more often.
     if (heavy && due(this.gpuTriedAt, now, cadenceOf(SYSTEM_CADENCE.gpuMs, watched))) jobs.push(this.readGpu(now))
@@ -466,9 +484,9 @@ export class WindowsSystemReader {
     this.volumes = { value: parseVolAnswer(answer, this.spacePath), at: now }
   }
 
-  private async ask(command: string): Promise<unknown> {
+  private async ask(command: string, ahead = false): Promise<unknown> {
     try {
-      return await this.host.request(command, REQUEST_TIMEOUT_MS)
+      return await this.host.request(command, REQUEST_TIMEOUT_MS, ahead)
     } catch {
       return null
     }
@@ -480,13 +498,27 @@ export class WindowsSystemReader {
   }
 
   private async readNet(): Promise<void> {
-    if (this.netCounters && tooSoonForRate(this.netCounters.at, this.mono())) return
-    // No answer is a failed read or no adapter with a default gateway (offline): either way
-    // there is nothing to show, and what was shown grows old.
-    const counters = parseNetAnswer(await this.ask('net'))
-    const at = this.mono()
-    if (!counters) return
     const last = this.netCounters
+    const now = this.mono()
+    if (last && tooSoonForRate(last.at, now)) return
+    // Finding the adapter costs far more than its counters (src/win-host.ts), and it is nearly always the same.
+    const { at: soughtAt, found } = this.adapter
+    const isDue = due(soughtAt, now, found ? SYSTEM_CADENCE.routeMs : OFFLINE_MS)
+    if (!found && !isDue) return
+    let counters = isDue ? null : parseNetAnswer(await this.ask('nic'))
+    // One that is not connected any more is not said to be: its counters stop.
+    const hasStopped = counters?.rx === last?.rx && counters?.tx === last?.tx && this.movedAt > soughtAt && now - this.movedAt >= STILL_MS
+    const wentBack = counters && last && (counters.rx < last.rx || counters.tx < last.tx)
+    if (!counters || hasStopped || wentBack) {
+      const answer = await this.ask('net')
+      counters = parseNetAnswer(answer)
+      // One that failed is asked again with the next reading.
+      if (answer !== null) this.adapter = { at: now, found: counters !== null }
+    }
+    const at = this.mono()
+    // There is nothing to show, and what was shown grows old.
+    if (!counters) return
+    if (last?.name === counters.name && (last.rx !== counters.rx || last.tx !== counters.tx)) this.movedAt = at
     let rates: { rx: number; tx: number } | null = null
     // By the name Windows has, not the label made of it: two adapters can share a label.
     if (last && last.name === counters.name && counters.rx >= last.rx && counters.tx >= last.tx) {

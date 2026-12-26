@@ -29,8 +29,9 @@ export type MemoryReader = { read(): Promise<MacMemory | null> }
  *  src/linux-system.ts's LinuxSystemReader or src/win-system.ts's WindowsSystemReader. `refresh`
  *  runs what is due, more often for some parts while a panel shows the machine (`watched`);
  *  `snapshot` gives what is known now with its ages. On Windows a refresh calls `guests` as soon as it
- *  knows how long this computer's virtual machines have run, in ms, or with null if that is not known.
- *  `netCount`: what the counters that the network's speed is worked out from said last. */
+ *  knows how long this computer's virtual machines have run, in ms, or with null if that is not known: with
+ *  the answer of an earlier one, if that is still on its way. `netCount`: what the counters that the network's
+ *  speed is worked out from said last. */
 export type SystemReader = { refresh(watched?: boolean, guests?: (ms: number | null) => void): Promise<void>; snapshot(): MacSystem | null; netCount?(): NetCount | null }
 
 /** In ms. `irq` is what it takes to serve interrupts; on Linux, those of software too (src/linux-cpus.ts). */
@@ -143,7 +144,24 @@ export function clampPercent(value: number): number {
   return Math.min(100, Math.max(0, value))
 }
 
-/** Keeps the previous `os.cpus()` reading so each `sample()` reports CPU since the last one. */
+/** The cores at a moment. */
+type Times = {
+  cpus: CpuInfo[]
+  /** On the monotonic clock. */
+  at: number
+  /** What `systemTime` said. */
+  system: number
+  /** How long the virtual machines had run; null if not known. */
+  guests: number | null
+}
+
+/**
+ * Keeps the previous `os.cpus()` reading so each `sample()` reports CPU since the last one.
+ *
+ * On Windows, telling the system's part takes how long the virtual machines have run at the start of that time
+ * and at its end. A reading does not wait for an answer that comes late: it has its total and no more. The next
+ * one is of the time since that answer came, and not of all since the last reading, for it to have both.
+ */
 export class LocalSampler {
   private readonly source: OsSource
   private readonly memory: MemoryReader | null
@@ -152,9 +170,11 @@ export class LocalSampler {
   private readonly mono: () => number
   private readonly later: (fn: () => void, ms: number) => unknown
   private readonly cancel: (handle: unknown) => void
-  private previous: { cpus: CpuInfo[]; /** On the monotonic clock. */ at: number; /** What `systemTime` said. */ system: number; /** How long the virtual machines had run; null if not known. */ guests: number | null }
+  private previous: Times
   /** The same for the next sample, taken as soon as `prepare` was told of the virtual machines. */
-  private taken: LocalSampler['previous'] | null = null
+  private taken: Times | null = null
+  /** The same since the last sample, when that was told too late for it. */
+  private late: Times | null = null
   private last: LocalSample | null = null
   private coreGroups: CoreGroup[] | null = null
   private cpuName = ''
@@ -212,6 +232,7 @@ export class LocalSampler {
     try {
       refresh = this.system.refresh(watched, (ms) => {
         if (waiting) this.taken = this.readTimes(ms)
+        else if (ms !== null) this.late = this.readTimes(ms)
       }).catch(() => undefined)
     } catch {
       return Promise.resolve()
@@ -279,9 +300,13 @@ export class LocalSampler {
 
   sample(): LocalSample {
     const src = this.source
-    const before = this.previous
-    const { cpus, at, system, guests } = (this.previous = this.taken ?? this.readTimes(null))
-    this.taken = null
+    const times = this.taken ?? this.readTimes(null)
+    const { cpus, at, system, guests } = times
+    const { previous, late } = this
+    // Not if that leaves out most of the time.
+    const before = late && guests !== null && at - late.at >= (at - previous.at) / 2 ? late : previous
+    this.previous = times
+    this.taken = this.late = null
     const platform = String(src.platform() ?? '')
     // Less than there was: one of them has ended, and took its time with it.
     const ran = guests === null || before.guests === null || guests < before.guests ? null : guests - before.guests
@@ -335,7 +360,7 @@ export class LocalSampler {
     return sample
   }
 
-  private readTimes(guests: number | null): LocalSampler['previous'] {
+  private readTimes(guests: number | null): Times {
     return { cpus: this.readCpus(), at: this.mono(), system: this.source.systemTime?.() ?? 0, guests }
   }
 
