@@ -8,7 +8,7 @@ A plugin for [Orca](https://github.com/stablyai/orca) that shows how this comput
 </picture>
 
 - **Overview**: a card for each host, which you can drag into the order you want. A WSL host sits under its Windows computer.
-- **A host's page**: a card for each component, and a sentence on what has happened to it.
+- **A host's page**: a card for each component, with what it is at now and its last half hour.
 - **A component's panel**: its history, who is using it and its details. The one for processes is the full list, to search and sort.
 - **Status bar and alerts**: how the hosts are at a glance, and a desktop notification when one runs short of memory.
 

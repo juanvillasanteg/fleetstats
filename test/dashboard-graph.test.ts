@@ -3,7 +3,7 @@
 import { assert, describe, test } from 'orca/testing'
 import { shapesOf, slotsFor, stopsOf, type Look, type Shape, type Spec } from '../dashboard/src/charts/plan.ts'
 import { frameOf, GAP_MS, slotAt, slotsOf, type Series } from '../dashboard/src/charts/slots.ts'
-import { divide, divideDemo, readAt } from '../dashboard/src/model/graph.ts'
+import { divide, divideAll, divideDemo, readAt } from '../dashboard/src/model/graph.ts'
 
 const SEC = 1_000
 const MIN = 60 * SEC
@@ -132,7 +132,42 @@ describe('shapes', () => {
     const s = spec()
     const { frame, slots } = divide(s, 'pixels', 0, 30 * MIN, NOW)
     assert.deepEqual(shapesOf(s, { style: 'pixels', heat: false }, slots, frame, { width: 0, height: 0 }, null), [])
-    assert.equal(slotsFor('pixels', 0), 12)
+    assert.equal(slotsFor('pixels', 0), 4)
+  })
+})
+
+describe('two series that add up', () => {
+  // They stand out at different moments: the first when the second falls.
+  const first = readings(360, 5 * SEC, (i) => (i % 12 === 3 ? 90 : 20))
+  const second = readings(360, 5 * SEC, (i) => (i % 12 === 3 ? 1 : 60))
+  const sum: Series = { t: first.t, v: first.v.map((value, i) => value! + second.v[i]!) }
+  const specs = [first, second, sum].map((series) => spec({ series, top: 200, limit: null, alarm: false }))
+  const all = (style: Look['style'], some = specs) => divideAll(some, style, SIZE.width, 30 * MIN, NOW)
+
+  test('are read at the same moments, and the parts always come to the whole', () => {
+    for (const style of ['bars', 'lines', 'pixels'] as const) {
+      const [a, b, whole] = all(style)
+      for (const k of whole!.slots.keys()) {
+        const [x, y, z] = [a, b, whole].map((one) => readAt(one!, style, k))
+        assert.ok(Math.abs(x!.value! + y!.value! - z!.value!) < 1e-9, `${style} ${k}`)
+        assert.equal(new Set([x!.when, y!.when, z!.when]).size, 1)
+      }
+    }
+  })
+  test('where there is no whole there are no parts', () => {
+    const late = { t: sum.t, v: sum.v.map((value, i) => (i < 200 ? null : value)) }
+    const [a] = all('bars', [specs[0]!, specs[1]!, { ...specs[2]!, series: late }])
+    assert.deepEqual([a!.slots[0], a!.slots.at(-1) === null], [null, false])
+  })
+  test('one is drawn over the whole: nothing shows through it, and both have the colour of the whole', () => {
+    const inkOf = (style: Look['style'], heat = false): string => {
+      const [a, , whole] = all(style)
+      return inks(shapesOf(specs[0]!, { style, heat }, a!.slots, a!.frame, SIZE, null, whole!.slots))
+    }
+    assert.equal(inkOf('bars'), 'mean, mean now', 'without the faint part, which would pass for the second')
+    assert.equal(inkOf('lines'), 'area, line, under')
+    const tall = all('bars', specs.map((one) => ({ ...one, top: 100 })))
+    assert.match(inks(shapesOf({ ...specs[0]!, top: 100 }, { style: 'bars', heat: true }, tall[0]!.slots, tall[0]!.frame, SIZE, null, tall[2]!.slots)), /^mean h4, mean h4 now$/)
   })
 })
 

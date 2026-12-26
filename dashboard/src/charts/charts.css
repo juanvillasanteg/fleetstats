@@ -13,6 +13,12 @@
   --b0: color-mix(in srgb, var(--tone) var(--lit), var(--hi));
   --line: color-mix(in srgb, var(--tone) max(var(--strong), 78%), var(--card));
 }
+/* The second of two that add up: the same inks but weaker, for whoever does not see their colours. */
+.second, .second :is(.h0, .h1, .h2, .h3, .h4) {
+  --b1: color-mix(in srgb, var(--tone) calc(var(--strong) * .5), var(--card));
+  --b0: color-mix(in srgb, color-mix(in srgb, var(--tone) var(--lit), var(--hi)) 58%, var(--card));
+  --line: var(--b1);
+}
 
 .graph { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .graph .mean, .graph .edge { fill: var(--b1); }
@@ -29,11 +35,16 @@
 .graph .pixels.over { stroke: var(--red); }
 .graph .dot { fill: var(--b0); stroke: var(--card); stroke-width: 2; paint-order: stroke; }
 .graph .dot.over { fill: var(--red); }
+.graph .under { fill: var(--card); }
 .graph .rule { fill: color-mix(in srgb, var(--fg) 45%, transparent); }
 .graph .stop-tone { stop-color: var(--line); }
 .graph .stop-cold { stop-color: var(--cold); }
 .graph .stop-warm { stop-color: var(--warm); }
 .graph .stop-over { stop-color: var(--red); }
+.second .stop-cold { stop-color: color-mix(in srgb, var(--cold) 45%, var(--card)); }
+.second .stop-warm { stop-color: color-mix(in srgb, var(--warm) 45%, var(--card)); }
+/* The one in front has it. */
+.second .rule { display: none; }
 
 /* The cores: how much each one could be loaded. */
 .graph .track { fill: var(--track); }

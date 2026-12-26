@@ -8,6 +8,9 @@ export const STYLES = ['lines', 'bars', 'pixels'] as const satisfies readonly St
 export const COLORS = ['grey', 'cool', 'heat'] as const
 export const RATES = [100, 200, 500, 1_000, 2_000, 5_000, 10_000] as const
 export const MINUTES = [5, 15, 30] as const
+/** How the cores are seen in the panel of the processor: a small graph for each, or a map of them all. */
+export const CORES = ['graphs', 'map'] as const
+export type CoresView = (typeof CORES)[number]
 export type Colors = (typeof COLORS)[number]
 
 export type Prefs = {
@@ -17,6 +20,7 @@ export type Prefs = {
   rate: number
   /** How much time every graph covers. */
   minutes: number
+  cores: CoresView
   /** What a process's CPU is a share of. */
   scale: Scale
   /** What the list of processes goes by. */
@@ -32,7 +36,7 @@ export type Prefs = {
 }
 export type Place = { host: string; part: Part }
 
-export const DEFAULTS: Prefs = { style: 'bars', colors: 'cool', rate: 2_000, minutes: 30, scale: 'machine', sort: 'cpu', order: [], hosts: 1, page: null, panel: null }
+export const DEFAULTS: Prefs = { style: 'bars', colors: 'cool', rate: 2_000, minutes: 30, cores: 'graphs', scale: 'machine', sort: 'cpu', order: [], hosts: 1, page: null, panel: null }
 
 const KEY = 'fleetstats:panel'
 
@@ -61,21 +65,26 @@ const one = <T>(choices: readonly T[], value: unknown, fallback: T): T => (choic
 const HOSTS_MAX = 50
 const ids = (value: unknown): string[] => (Array.isArray(value) ? value.filter((id) => typeof id === 'string') : [])
 
+/** Panels that are now in another one: a GPU's memory had its own. */
+const MOVED: ReadonlyMap<unknown, Part> = new Map([['vram', 'gpu']])
+
 /** What was saved, with the default for anything missing or not understood. */
 export function loadPrefs(store: Store | null): Prefs {
   const saved = read(store)
-  const panel = (saved.panel ?? {}) as Partial<Place>
+  const panel = (saved.panel ?? {}) as { host?: unknown; part?: unknown }
+  const part = MOVED.get(panel.part) ?? panel.part
   return {
     style: one(STYLES, saved.style, DEFAULTS.style),
     colors: one(COLORS, saved.colors, DEFAULTS.colors),
     rate: one<number>(RATES, saved.rate, DEFAULTS.rate),
     minutes: one<number>(MINUTES, saved.minutes, DEFAULTS.minutes),
+    cores: one(CORES, saved.cores, DEFAULTS.cores),
     scale: one(SCALES, saved.scale, DEFAULTS.scale),
     sort: one(SORTS, saved.sort, DEFAULTS.sort),
     order: ids(saved.order),
     hosts: Number.isInteger(saved.hosts) ? Math.max(1, Math.min(HOSTS_MAX, saved.hosts as number)) : DEFAULTS.hosts,
     page: typeof saved.page === 'string' ? saved.page : null,
-    panel: typeof panel.host === 'string' && PARTS.includes(panel.part as Part) ? { host: panel.host, part: panel.part as Part } : null
+    panel: typeof panel.host === 'string' && PARTS.includes(part as Part) ? { host: panel.host, part: part as Part } : null
   }
 }
 

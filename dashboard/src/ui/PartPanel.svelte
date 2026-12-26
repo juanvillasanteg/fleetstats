@@ -6,11 +6,16 @@
   import { label } from '../model/fleet.ts'
   import type { Part } from '../model/host.ts'
   import { panelOf, partsOf } from '../model/page.ts'
+  import { joined } from '../model/view.ts'
   import { say } from '../text/index.ts'
   import Block from './blocks/Block.svelte'
+  import Cores from './blocks/Cores.svelte'
   import GraphCard from './blocks/GraphCard.svelte'
+  import PairCard from './blocks/PairCard.svelte'
   import ProcessTable from './blocks/ProcessTable.svelte'
+  import Title from './blocks/Title.svelte'
   import Coming from './Coming.svelte'
+  import Hint from './Hint.svelte'
   import { isCalm } from './drag.ts'
   import Icon from './Icon.svelte'
   import type { Panel } from './panel.svelte.ts'
@@ -24,15 +29,15 @@
   const current = $derived(parts.find((other) => other.part === part))
   const view = $derived(panelOf(part, host))
   const name = $derived(label(machine))
-  /** What it says with a graph of its own is said in all of them for the same time. */
-  const timed = $derived(view.blocks.some(({ kind }) => kind === 'graph' || kind === 'cores' || kind === 'levels'))
+  /** Whether there is a graph of a time that can be chosen. */
+  const timed = $derived(view.blocks.some(({ kind }) => kind === 'graph' || kind === 'pair' || kind === 'cores'))
   const step = () => ({ y: 8, opacity: 0.2, duration: isCalm() ? 0 : 180 })
 </script>
 
 <header class="head tone tone-{current?.tone ?? 'rest'}">
   <div class="names">
     <h1><Icon name={part} size={17} /><span class="cut">{current?.name ?? say(`part.${part}`)}</span></h1>
-    <p class="muted cut">{#if panel.paused}{say('fleet.paused')} · {/if}{name}</p>
+    <p class="muted cut">{#if panel.paused}{say('fleet.paused')} · {/if}{joined([name, view.about])}</p>
   </div>
   {#if timed}<Periods {panel} />{/if}
   <button type="button" class="round" data-first aria-label={say('nav.close')} onclick={() => panel.back()}><Icon name="close" /></button>
@@ -44,22 +49,24 @@
 </nav>
 {#key `${machine.id} ${part}`}
   <main class="scroll tone tone-{current?.tone ?? 'rest'}" in:fly={step()}>
-    {#if view.say}<p class="hero">{view.say}</p>{/if}
+    {#if view.none}<p class="none"><Hint note={view.none} /></p>{/if}
     {#if host.coming}<Coming card height={300} age={host.coming} />{/if}
     {#each view.blocks as block, i (`${i} ${block.kind}`)}
       {#if block.kind === 'graph'}
         <GraphCard chart={block.chart} height={block.height} host={name} {look} {period} {now} />
+      {:else if block.kind === 'pair'}
+        <PairCard pair={block.pair} height={block.height} host={name} {look} {period} {now} />
+      {:else if block.kind === 'cores'}
+        <Cores {block} {panel} {look} {period} {now} />
       {:else if block.kind === 'processes'}
         <section class="card"><ProcessTable {panel} /></section>
-      {:else if block.kind === 'table' || block.kind === 'note'}
-        <div class={block.kind}><Block {block} host={name} {look} {period} {now} /></div>
-      {:else}
+      {:else if 'title' in block && block.title}
         <section class="card">
-          {#if block.kind === 'levels'}<h2>{say('block.levels')}</h2>
-          {:else if 'title' in block && block.title && block.kind !== 'cores'}<h2>{block.title}{#if 'note' in block}<small>{block.note}</small>{/if}</h2>{/if}
+          <Title title={block.title} note={block.note} />
           <Block {block} host={name} {look} {period} {now} />
-          {#if 'about' in block && block.about && block.kind !== 'cores'}<p class="about">{block.about}</p>{/if}
         </section>
+      {:else}
+        <div class={block.kind}><Block {block} host={name} {look} {period} {now} /></div>
       {/if}
     {/each}
   </main>
@@ -74,9 +81,8 @@
   nav button:hover { background: var(--press); color: var(--fg); }
   nav button[aria-current] { background: color-mix(in srgb, var(--fg) 20%, var(--page)); color: var(--tone); }
   :global(.light) nav button[aria-current] { background: var(--bg); }
-  .card h2 { margin-bottom: 8px; }
   .table { padding: 0 6px; }
-  .about { margin-top: 8px; }
+  .none { padding: 2px 6px; }
   @media (max-width: 350px) {
     nav { min-height: 38px; padding: 0 7px 8px; }
     nav button { width: 28px; height: 30px; }

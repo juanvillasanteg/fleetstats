@@ -1,8 +1,8 @@
 // How hot the chips are. The worker reads no limits, so a temperature is never a warning here.
 import type { TempReading } from '../../../../src/model.ts'
-import { degrees, degreesShort, split, watts } from '../../text/figures.ts'
+import { degrees, degreesShort, split } from '../../text/figures.ts'
 import { say } from '../../text/index.ts'
-import { note, oldNote, sentences, some, table, type Chip, type Host, type PartView } from '../view.ts'
+import { noteOf, oldOf, type Chip, type Host, type Note, type PartView } from '../view.ts'
 
 const tempOf = ({ machine, guest }: Host): TempReading | null => {
   const temp = guest ? null : machine.system?.temp
@@ -14,13 +14,13 @@ function chipsOf({ cpuC, gpuC }: TempReading, fahrenheit: boolean): Chip[] {
   return [...chip(say('part.cpu'), cpuC), ...chip(say('part.gpu'), gpuC)]
 }
 
-function sayTemperature({ cpuC, gpuC, gpuOff, cpuZone, ageMs }: TempReading, host: Host): string {
-  const { fahrenheit } = host.fleet
-  let which = ''
-  if (cpuC !== null && gpuC !== null) which = say('say.temp.both', { cpu: degrees(cpuC, fahrenheit), gpu: degrees(gpuC, fahrenheit) })
-  else if (gpuOff) which = say('say.temp.asleep')
-  else if (host.machine.system?.gpu) which = say('say.temp.one', { chip: say(cpuC === null ? 'part.gpu' : 'part.cpu') })
-  return sentences(which, cpuZone && say('say.temp.zone'), oldNote(ageMs))
+/** What the CPU's was read with, when it is not a sensor of its own. */
+export const sensorOf = (temp: TempReading | null | undefined): readonly [string, string] | null => (temp?.cpuZone && temp.cpuC !== null ? [say('note.zone'), say('why.zone')] : null)
+
+/** Why there is only one, when there could be two, and what is not as it seems. */
+function aside(temp: TempReading, { machine }: Host): Note {
+  const only = temp.cpuC === null ? 'part.gpu' : temp.gpuC === null && machine.system?.gpu ? 'part.cpu' : null
+  return noteOf(oldOf(temp.ageMs), temp.gpuOff ? [say('note.gpuAsleep'), say('why.asleep')] : only && [say('note.only', { chip: say(only) }), say('why.temp.one', { chip: say(only) })], sensorOf(temp))
 }
 
 export const temperature: PartView = {
@@ -33,26 +33,12 @@ export const temperature: PartView = {
     if (!temp) return null
     const chips = chipsOf(temp, host.fleet.fahrenheit)
     const hottest = chips.reduce((a, b) => (b.celsius > a.celsius ? b : a))
-    return { figure: split(degrees(hottest.celsius, host.fleet.fahrenheit)), note: hottest.name, say: sayTemperature(temp, host), blocks: [{ kind: 'chips', title: null, chips, large: false }] }
+    const note = aside(temp, host)
+    return { figure: split(degrees(hottest.celsius, host.fleet.fahrenheit)), note: note.text ? note : noteOf(hottest.name), blocks: [{ kind: 'chips', chips, large: false }] }
   },
 
   panel(host) {
     const temp = tempOf(host)
-    if (!temp) return { say: say('say.notNow'), blocks: [] }
-    const { cpuW = null, gpuW = null } = host.machine.system?.power ?? {}
-    const { fahrenheit } = host.fleet
-    return {
-      say: sayTemperature(temp, host) || say('say.temp.one', { chip: say(temp.cpuC === null ? 'part.gpu' : 'part.cpu') }),
-      blocks: [
-        { kind: 'chips', title: say('block.nowTitle'), chips: chipsOf(temp, fahrenheit), large: true },
-        table([
-          [say('part.cpu'), some(temp.cpuC, (value) => degrees(value, fahrenheit))],
-          [say('reading.draws', { chip: say('part.cpu') }), some(cpuW, watts)],
-          [say('part.gpu'), some(temp.gpuC, (value) => degrees(value, fahrenheit))],
-          [say('reading.draws', { chip: say('part.gpu') }), some(gpuW, watts)]
-        ]),
-        note(say('about.temperature'))
-      ]
-    }
+    return temp && { blocks: [{ kind: 'chips', title: noteOf([say('block.nowTitle'), say('why.temperature')]), note: aside(temp, host), chips: chipsOf(temp, host.fleet.fahrenheit), large: true }] }
   }
 }

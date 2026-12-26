@@ -27,33 +27,20 @@ export function summaryOf({ t, v }: Series, period: number, now: number): Summar
   return count ? { mean: sum / count, high: v[high]!, highAt: t[high]!, low: v[low]!, lowAt: t[low]! } : null
 }
 
-/** The time each reading stands for over the last `period` ms: until the next one, unless they are
- *  too far apart to know. `use` gets each value with its time, ms. */
-function eachStretch({ t, v }: Series, period: number, now: number, use: (value: number, ms: number) => void): void {
+/** A rate added up over the last `period` ms, per second: bytes of bytes a second, watt-seconds
+ *  (joules) of watts. Each reading stands for the time until the next one, unless they are too far
+ *  apart to know. */
+export function totalOf({ t, v }: Series, period: number, now: number): number {
+  let total = 0
   let next = now
   for (let i = t.length - 1; i >= 0 && next > now - period; i -= 1) {
     const value = v[i]
     if (!known(value)) continue
     const from = Math.max(t[i]!, now - period)
-    if (next - from <= GAP_MS) use(value, next - from)
+    if (next - from <= GAP_MS) total += (value * (next - from)) / 1_000
     next = t[i]!
   }
-}
-
-/** A rate added up over the last `period` ms, per second: bytes of bytes a second, watt-seconds
- *  (joules) of watts. */
-export function totalOf(series: Series, period: number, now: number): number {
-  let total = 0
-  eachStretch(series, period, now, (value, ms) => void (total += (value * ms) / 1_000))
   return total
-}
-
-/** How long a series was from each of `limits` (rising) to the next, over the last `period` ms:
- *  one more than there are limits, the first being under all of them. */
-export function timeAt(series: Series, limits: readonly number[], period: number, now: number): number[] {
-  const out = [0, ...limits.map(() => 0)]
-  eachStretch(series, period, now, (value, ms) => void (out[limits.filter((limit) => value >= limit).length]! += ms))
-  return out
 }
 
 const PACE_MS = 5 * MINUTE
@@ -79,8 +66,8 @@ export function paceOf({ t, v }: Series): number | null {
   return ((v[last]! - v[first]!) * 60 * MINUTE) / (t[last]! - t[first]!)
 }
 
-/** Where a series is heading: `perMinute`, and the moment it gets to `limit`. */
-export type Forecast = { perMinute: number; at: number; limit: number }
+/** Where a series is heading: the moment it gets to `limit`. */
+export type Forecast = { at: number; limit: number }
 
 const LATELY_MS = 5 * MINUTE
 /** Fewer readings than this, or in less time, are no trend. */
@@ -110,7 +97,7 @@ export function forecastOf({ t, v }: Series, limit: number, now: number): Foreca
   const perMinute = xy / xx
   const fits = yy > 0 && (xy * xy) / (xx * yy) > 0.7
   const minutes = (limit - last.y) / perMinute
-  return fits && perMinute > 0.15 && minutes < 60 ? { perMinute, at: now + minutes * MINUTE, limit } : null
+  return fits && perMinute > 0.15 && minutes < 60 ? { at: now + minutes * MINUTE, limit } : null
 }
 
 /** With readings of less than this part of a period, nothing is said of it as a whole. */

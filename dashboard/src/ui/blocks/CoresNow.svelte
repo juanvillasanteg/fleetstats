@@ -2,7 +2,7 @@
 <script lang="ts">
   import { coreBars, coreSlots } from '../../charts/cores.ts'
   import type { Look } from '../../charts/plan.ts'
-  import type { CoreGroup, Out } from '../../model/view.ts'
+  import { noteOf, type CoreGroup, type Out } from '../../model/view.ts'
   import { percent, split } from '../../text/figures.ts'
   import { say } from '../../text/index.ts'
 
@@ -14,7 +14,7 @@
   let lit = $state<number | null>(null)
   const named = $derived(groups.some(({ name }) => name !== null))
   const shapes = $derived(coreBars(loads, groups, { width, height: HEIGHT }, look, lit))
-  $effect(() => onout(lit === null ? null : { figure: split(percent(loads[lit] ?? 0)), note: say('cores.one', { core: lit + 1 }) }))
+  $effect(() => onout(lit === null ? null : { figure: split(percent(loads[lit] ?? 0)), note: noteOf(say('cores.one', { core: lit + 1 })) }))
 
   function point(event: PointerEvent & { currentTarget: Element }): void {
     const x = event.clientX - event.currentTarget.getBoundingClientRect().left
@@ -33,7 +33,7 @@
 </div>
 
 <style>
-  .cores { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 7px; margin-top: 9px; }
+  .cores { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 7px; }
   .bars { position: relative; height: 42px; border-radius: 4px; overflow: hidden; }
   .count { min-width: 30px; align-self: center; text-align: right; font-size: 11px; line-height: 13px; color: var(--muted); }
   .names { grid-column: 1; display: flex; gap: 10px; margin-top: 3px; font-size: 11px; line-height: 13px; color: var(--muted); }

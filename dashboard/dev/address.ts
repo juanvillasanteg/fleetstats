@@ -9,7 +9,7 @@
 //   page    the id of the host whose page is open
 //   part    the component whose panel is open over that page; over the overview when its host is
 //           said with `host` instead
-//   style, colors, rate, minutes, scale, sort, order
+//   style, colors, rate, minutes, cores, scale, sort, order
 //           what a person chooses in the panel, when it is not what it starts with (prefs.ts)
 //   over    settings, or ssh: how the host of `page` is connected to, or how to add one with no page
 //   try     what comes of trying to connect to it: one of TRIES (fake-orca.ts); with `over=ssh`, a
@@ -90,7 +90,7 @@ export function writeAddress({ scene, theme, width, height, live, broken, wait, 
     if (prefs.panel.host !== prefs.page) query.set('host', prefs.panel.host)
     query.set('part', prefs.panel.part)
   }
-  for (const key of ['style', 'colors', 'rate', 'minutes', 'scale', 'sort'] as const) if (prefs[key] !== DEFAULTS[key]) query.set(key, String(prefs[key]))
+  for (const key of ['style', 'colors', 'rate', 'minutes', 'cores', 'scale', 'sort'] as const) if (prefs[key] !== DEFAULTS[key]) query.set(key, String(prefs[key]))
   for (const id of prefs.order) query.append('order', id)
   if (!live) query.set('live', '0')
   if (broken) query.set('broken', broken)

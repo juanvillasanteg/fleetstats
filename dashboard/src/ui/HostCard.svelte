@@ -5,6 +5,7 @@
   import { say } from '../text/index.ts'
   import BatteryCell from './BatteryCell.svelte'
   import Coming from './Coming.svelte'
+  import Hint from './Hint.svelte'
   import HostFact from './HostFact.svelte'
   import HostGraph from './HostGraph.svelte'
   import Icon from './Icon.svelte'
@@ -37,14 +38,14 @@
     {/if}
     <Icon name="right" size={12} />
   </header>
-  <p class="story"><span class={card.alarm ? 'red' : 'muted'}>{card.word}.</span> {card.story}</p>
+  <p class="how cut"><Hint note={card.how} class={card.alarm ? 'red' : 'muted'} />{#if card.aside}<span class="muted">{` · ${card.aside}`}</span>{/if}</p>
   {#if card.last}<p class="muted">{card.last}</p>{/if}
   {#if card.graphs.length}
     <div class="parts n{card.graphs.length}">
       {#each card.graphs as graph (graph.part)}
         <HostGraph {graph} host={card.name} {look} {period} {now} {onopen} />
       {/each}
-      {#each card.facts as fact, i (fact?.part ?? i)}
+      {#each card.facts as fact, i (fact?.id ?? i)}
         {#if fact}<HostFact {fact} host={card.name} {look} {onopen} />{:else}<span></span>{/if}
       {/each}
     </div>
@@ -56,8 +57,7 @@
 <style>
   .host { padding: 11px 14px 12px; cursor: pointer; }
   /* The hosts share the height there is, and what each one gains is for its graphs, up to 120 px:
-     a card is that and 152 px of text, or 113 without figures under the graphs. A sentence of two
-     lines takes its second one from the graphs. */
+     a card is that and 152 px of text, or 113 without figures under the graphs. */
   .host.live { flex: 1 0 auto; max-height: var(--tall); display: flex; flex-direction: column; }
   .host > :global(.coming) { flex: 1; min-height: calc(var(--least) - 70px); margin-top: 7px; }
   .host.live.short { max-height: calc(120px + 113px); }
@@ -80,7 +80,7 @@
   .who { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 7px; }
   .who b { flex: 0 1 auto; font-size: 17px; line-height: 21px; letter-spacing: -.01em; }
   .tag { flex: 0 1000 auto; color: var(--muted); font-size: 11px; }
-  .story { font-size: 14px; line-height: 19px; font-weight: 500; text-wrap: pretty; overflow-wrap: anywhere; }
+  .how { font-size: 14px; line-height: 19px; font-weight: 500; }
   .battery { display: inline-flex; align-items: center; gap: 5px; }
 
   /* Three columns with a GPU; without one the CPU takes two. */

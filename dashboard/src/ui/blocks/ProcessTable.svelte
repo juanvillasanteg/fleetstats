@@ -6,6 +6,8 @@
   import { say } from '../../text/index.ts'
   import { copyText } from '../clipboard.ts'
   import Coming from '../Coming.svelte'
+  import Hint from '../Hint.svelte'
+  import ProgramIcon from '../ProgramIcon.svelte'
   import type { Panel } from '../panel.svelte.ts'
 
   let { panel }: { panel: Panel } = $props()
@@ -103,9 +105,9 @@
 </script>
 
 {#if processes.coming}
-  <Coming height={620} words={processes.why ?? ''} age={processes.coming} />
-{:else if processes.why}
-  <p class="why">{processes.why}</p>
+  <Coming height={620} words={processes.none?.text ?? ''} age={processes.coming} />
+{:else if processes.none}
+  <p class="none"><Hint note={processes.none} /></p>
 {:else}
   <input type="search" placeholder={say('processes.find')} aria-label={say('processes.find')} value={query} oninput={find} />
   <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -126,7 +128,7 @@
           <!-- The button with the name is the same for the keyboard. -->
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
           <tr data-pid={process.pid} class={[process.pid === open && 'open']} onclick={() => (open = open === process.pid ? null : process.pid)}>
-            <td><button type="button" class="name cut" aria-expanded={process.pid === open} aria-label={say('processes.details', { name: process.name, pid: String(process.pid) })}>{process.name}</button><small class="cut">{process.pid}{process.user ? `, ${process.user}` : ''}</small></td>
+            <td class="who"><ProgramIcon name={process.name} /><button type="button" class="name cut" aria-expanded={process.pid === open} aria-label={say('processes.details', { name: process.name, pid: String(process.pid) })}>{process.name}</button><small class="cut">{process.pid}{process.user ? `, ${process.user}` : ''}</small></td>
             {#each columns as column (column.sort)}<td class={[column.sort === sort && 'on']}>{weightOf(process, column.sort)}</td>{/each}
           </tr>
           {#if process.pid === open}
@@ -144,7 +146,7 @@
       </tbody>
     </table>
     {#if !list.matched}
-      <p class="why">{processes.complete ? say('processes.none') : say('processes.none.some', { count: processes.rows.length })}</p>
+      <p class="none">{processes.complete ? say('processes.none') : say('processes.none.some', { count: processes.rows.length })}</p>
     {:else if more > 0}
       <button type="button" class="more" onclick={() => (limit += STEP)} {@attach nearEnd}>{say('processes.more', { count: Math.min(STEP, more) })}</button>
     {/if}
@@ -152,7 +154,7 @@
 {/if}
 
 <style>
-  .why { padding: 8px 0 4px; color: var(--muted); line-height: 18px; text-wrap: pretty; }
+  .none { padding: 8px 0 4px; color: var(--muted); line-height: 18px; text-wrap: pretty; }
   input { margin-bottom: 10px; }
   table { width: 100%; border-collapse: collapse; table-layout: fixed; }
   th, td { padding: 5px 0; text-align: right; font-weight: 400; line-height: 17px; }
@@ -166,6 +168,8 @@
   tbody tr:not(.details):hover { background: color-mix(in srgb, var(--fg) 4%, transparent); }
   td { border-top: 1px solid var(--hair); color: var(--muted); }
   td.on { color: var(--fg); font-weight: 600; }
+  .who { position: relative; padding-left: 22px; }
+  .who > :global(.program-icon) { position: absolute; left: 0; top: 7px; }
   td .name { display: block; max-width: 100%; color: var(--fg); }
   td small { display: block; line-height: 14px; }
   .details td { border-top: 0; padding: 0 0 9px; text-align: left; }

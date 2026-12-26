@@ -6,15 +6,16 @@
   import type { Look } from '../charts/plan.ts'
   import { COMING } from '../model/coming.ts'
   import { label, parentOf, tagOf } from '../model/fleet.ts'
-  import { aboutHost, cardsOf, factsOf } from '../model/page.ts'
+  import { aboutHost, cardsOf, kindOf } from '../model/page.ts'
   import { SCALES } from '../model/processes.ts'
   import { canSsh, doubtOf, offersSsh, onWindows, troubleOf } from '../model/ssh.ts'
   import { isRead, statusOf } from '../model/status.ts'
-  import { lastWords, storyOf } from '../model/story.ts'
+  import { asideOf, howOf, lastWords } from '../model/story.ts'
   import type { Host } from '../model/view.ts'
   import { say } from '../text/index.ts'
   import { isCalm } from './drag.ts'
   import Coming from './Coming.svelte'
+  import Hint from './Hint.svelte'
   import Icon from './Icon.svelte'
   import Menu, { type Heading, type Item } from './Menu.svelte'
   import type { Panel } from './panel.svelte.ts'
@@ -26,13 +27,14 @@
 
   const name = $derived(label(machine))
   const status = $derived(statusOf(machine))
+  const aside = $derived(asideOf(machine, panel.fleet))
   /** What its processes go by: what was chosen for this host, or else what it is short of. */
   let chosen = $state<{ host: string; by: 'cpu' | 'memory' } | null>(null)
   /** By a component's panel. */
   const covered = $derived(panel.place !== null)
   setContext('covered', () => covered)
   let drawn: Host | null = null
-  /** What is told of it under the header. While that is covered it is left as it was, with the time its
+  /** What is shown of it under the header. While that is covered it is left as it was, with the time its
    *  graphs end at. The header can still be seen, and goes on. */
   const host = $derived.by(() => {
     if (!covered || drawn?.machine.id !== machine.id) drawn = panel.hostOf(machine, chosen?.host === machine.id ? chosen.by : (status.metric ?? 'cpu'))
@@ -40,6 +42,8 @@
   })
   const { machine: seen, fleet, by, coming } = $derived(host)
   const { period, now } = $derived(fleet)
+  /** The word can still be seen while it is covered. Why it is so cannot be reached, and is left. */
+  const how = $derived({ ...howOf(seen, fleet), text: say(`state.${status.level}`) })
   const cards = $derived(cardsOf(host))
   const live = $derived(isRead(seen))
   const parent = $derived(live ? parentOf(seen, fleet.machines) : null)
@@ -76,14 +80,13 @@
   <button type="button" class="round" data-first aria-label={say('nav.back')} onclick={() => panel.back()}><Icon name="left" size={17} /></button>
   <div class="names">
     <Menu name={say('menu.host')} items={hosts} start look="pick"><h1 class="cut">{name}</h1><Icon name="down" /></Menu>
-    <p class="muted cut">{#if panel.paused}{say('fleet.paused')} · {/if}<span class={[status.alarm && 'red']}>{say(`state.${status.level}`)}</span> · {factsOf(machine, tagOf(machine, panel.machines))}</p>
+    <p class="muted cut">{#if panel.paused}{say('fleet.paused')} · {/if}<Hint note={how} class={[status.alarm && 'red']} />{#if aside}{` · ${aside}`}{/if} · <Hint note={kindOf(machine, panel.machines)} /></p>
   </div>
+  {#if live || coming}<Periods {panel} />{/if}
   <Menu name={say('menu.options')} items={options}><Icon name="more" /></Menu>
 </header>
-{#if live || coming}<div class="bar"><Periods {panel} /></div>{/if}
 {#key machine.id}
   <main class="scroll" in:fly={step()}>
-    <p class="hero">{storyOf(seen, statusOf(seen), fleet)}</p>
     {#if !live}
       {#if lastWords(seen)}<p class="muted plain">{lastWords(seen)}</p>{/if}
       {#if !seen.online && !trouble && !coming}<button type="button" class="card retry" disabled={retrying} onclick={retry}>{say(retrying ? 'page.retrying' : 'page.retry')}</button>{/if}
@@ -132,6 +135,6 @@
   .link { display: flex; align-items: center; gap: 8px; }
   .link span { flex: 1; }
   button.card:hover { background: var(--press); }
-  @media (max-width: 350px) { .cards { gap: 8px; } }
+  @media (max-width: 350px) { .cards { gap: 8px; } h1 { font-size: 17px; } }
   @media (max-width: 270px) { .cards { grid-template-columns: minmax(0, 1fr); } }
 </style>

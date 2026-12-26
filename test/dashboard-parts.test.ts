@@ -7,12 +7,13 @@ import { frameOf } from '../dashboard/src/charts/slots.ts'
 import { coreHistory } from '../dashboard/src/data/cores.ts'
 import { host as sample, KINDS, processesFor, SCENES, THRESHOLDS, young } from '../dashboard/dev/samples.ts'
 import type { Fleet } from '../dashboard/src/model/fleet.ts'
-import { coveredOf, forecastOf, timeAt, totalOf } from '../dashboard/src/model/history.ts'
+import { coveredOf, forecastOf, totalOf } from '../dashboard/src/model/history.ts'
 import { cardOf as overview, type Part } from '../dashboard/src/model/host.ts'
-import { CARDS, layoutOf } from '../dashboard/src/model/layout.ts'
-import { aboutHost, cardsOf, factsOf, hostOf, panelOf, partsOf, type PageCard } from '../dashboard/src/model/page.ts'
+import { kindOf as kindOfProgram } from '../dashboard/src/model/kinds.ts'
+import { CARDS, fillRows } from '../dashboard/src/model/layout.ts'
+import { aboutHost, cardsOf, hostOf, kindOf, panelOf, partsOf, type PageCard } from '../dashboard/src/model/page.ts'
 import { aboutList, heaviest, listed, processesOf, type Processes, type Scale } from '../dashboard/src/model/processes.ts'
-import { roundUp, type Host, type PanelBlock, type PanelView } from '../dashboard/src/model/view.ts'
+import { leadOf, roundUp, sumsOf, type Host, type PanelBlock, type PanelView } from '../dashboard/src/model/view.ts'
 import { en } from '../dashboard/src/text/en.ts'
 import { CoreRing } from '../src/core-history.ts'
 import type { MachineView, ProcessList } from '../src/model.ts'
@@ -40,7 +41,7 @@ function named(scene: keyof typeof SCENES, id: string): { machine: MachineView; 
   return { machine, host: ready(machine, machines.filter((one) => one !== machine)) }
 }
 const cardOf = (host: Host, part: Part): PageCard | undefined => cardsOf(host).find((card) => card.part === part)
-const kinds = (view: PanelView): string => view.blocks.map((block) => (block.kind === 'graph' ? `graph:${block.chart.id}` : block.kind)).join(' ')
+const kinds = (view: PanelView): string => view.blocks.map((block) => (block.kind === 'graph' ? `graph:${block.chart.id}` : block.kind === 'pair' ? `pair:${block.pair.id}` : block.kind)).join(' ')
 const rows = (view: PanelView): Record<string, string> => Object.fromEntries(view.blocks.flatMap((block) => (block.kind === 'table' ? block.rows.map(({ name, value }) => [name, value]) : [])))
 const blockOf = <K extends PanelBlock['kind']>(blocks: readonly PanelBlock[], kind: K): Extract<PanelBlock, { kind: K }> | undefined => blocks.find((block) => block.kind === kind) as never
 /** The same machine with other readings. */
@@ -54,8 +55,8 @@ describe('every host', () => {
       for (const machine of machines) {
         for (const answer of [processesFor(machine, NOW), null, { state: 'error' as const, error: 'timeout', machineId: machine.id }]) {
           const host = hostOf(machine, fleetOf(machines), null, processesOf(machine, answer, 'machine'))
-          const views = [cardsOf(host), ...partsOf(host).map(({ part }) => panelOf(part, host)), aboutHost(machine), factsOf(machine, 'x')]
-          const text = JSON.stringify(views, (key, value) => (key === 'series' || key === 'processes' ? null : value === undefined && key !== 'red' ? 'UNDEFINED' : Number.isNaN(value) ? 'NAN' : value))
+          const views = [cardsOf(host), ...partsOf(host).map(({ part }) => panelOf(part, host)), aboutHost(machine), kindOf(machine, machines)]
+          const text = JSON.stringify(views, (key, value) => (['series', 'processes', 'mean', 'total', 'about'].includes(key) ? null : value === undefined && key !== 'red' ? 'UNDEFINED' : Number.isNaN(value) ? 'NAN' : value))
           assert.equal(/UNDEFINED|NAN|undefined|Infinity|\{\w+\}/.exec(text)?.[0] ?? '', '', `${scene} ${machine.name}: ${text.slice(0, 400)}`)
         }
       }
@@ -65,70 +66,91 @@ describe('every host', () => {
   test('one that does not answer has no cards, and its panels say so', () => {
     const { host } = named('sparse', 'lab')
     assert.deepEqual([cardsOf(host), partsOf(host)], [[], []])
-    assert.deepEqual(panelOf('cpu', host), { say: 'It cannot be read just now.', blocks: [] })
+    assert.deepEqual(panelOf('cpu', host), { blocks: [], none: { text: 'Not read now', why: 'It cannot be read just now.' } })
   })
 })
 
 describe('the cards of a page', () => {
+  test('say nothing in sentences: what needs explaining is for whoever points at it and for a screen reader', () => {
+    /** What is said in sight: a sentence has a verb and ends in a full stop. */
+    const inSight = (value: unknown, key = ''): string[] => {
+      if (typeof value === 'string') return [value]
+      if (!value || typeof value !== 'object' || ['series', 'cores'].includes(key)) return []
+      if (key === 'processes') return inSight((value as Processes).none)
+      return Object.entries(value).flatMap(([name, inner]) => (name === 'why' ? [] : inSight(inner, name)))
+    }
+    for (const scene of Object.keys(SCENES) as (keyof typeof SCENES)[]) {
+      if (scene === 'full') continue
+      const machines = SCENES[scene](NOW)
+      for (const machine of machines) {
+        const host = ready(machine, machines.filter((other) => other !== machine))
+        const card = overview(machine, host.fleet)
+        const said = inSight([card, cardsOf(host), partsOf(host).map(({ part }) => panelOf(part, host)), aboutHost(machine), kindOf(machine, machines)])
+        assert.deepEqual(said.filter((text) => /\.$/.test(text)), [], `${scene} ${machine.name}`)
+        assert.match(card.how.why, /\.$/, 'and why the host is as it is can still be known')
+      }
+    }
+  })
+
   test('two halves go side by side, and one left alone takes the row', () => {
-    const places = (parts: Part[]): string => layoutOf(CARDS, (part) => parts.includes(part)).map(({ part, wide }) => part + (wide ? '*' : '')).join(' ')
-    assert.equal(places(['cpu', 'memory', 'processes', 'gpu', 'vram', 'network', 'disk']), 'cpu* memory* processes* gpu vram network disk')
+    const places = (parts: Part[]): string => fillRows(CARDS.filter(({ part }) => parts.includes(part))).map(({ part, wide }) => part + (wide ? '*' : '')).join(' ')
+    assert.equal(places(['cpu', 'memory', 'processes', 'gpu', 'power', 'network', 'disk']), 'cpu* processes* memory* gpu power network disk')
     assert.equal(places(['cpu', 'memory', 'gpu', 'network', 'disk']), 'cpu* memory* gpu network disk*')
-    const mixed = [{ part: 'gpu', wide: false, show: true }, { part: 'cpu', wide: true, show: true }, { part: 'disk', wide: false, show: false }] as const
-    assert.deepEqual(layoutOf(mixed, () => true), [{ part: 'gpu', wide: true }, { part: 'cpu', wide: true }])
+    assert.deepEqual(fillRows([{ wide: false }, { wide: true }]), [{ wide: true }, { wide: true }])
   })
 
   test('are those of what the host has', () => {
     const parts = (scene: keyof typeof SCENES, id: string): string => cardsOf(named(scene, id).host).map(({ part }) => part).join(' ')
-    assert.equal(parts('three', 'linux-amd'), 'cpu memory processes gpu vram temperature power network disk')
-    assert.equal(parts('three', 'local'), 'cpu memory processes gpu temperature power network disk battery', 'what a GPU borrows has no card')
-    assert.equal(parts('three', 'wsl'), 'cpu memory processes network disk', 'the hardware is its Windows\'')
-    assert.equal(parts('one', 'local'), 'cpu memory processes gpu temperature network disk battery')
-    assert.equal(parts('sparse', 'basic'), 'cpu memory processes')
+    assert.equal(parts('three', 'linux-amd'), 'cpu processes memory gpu temperature power network disk')
+    assert.equal(parts('three', 'local'), 'cpu processes memory gpu temperature power network disk battery')
+    assert.equal(parts('three', 'wsl'), 'cpu processes memory network disk', 'the hardware is its Windows\'')
+    assert.equal(parts('one', 'local'), 'cpu processes memory gpu temperature network disk battery')
+    assert.equal(parts('sparse', 'basic'), 'cpu processes memory')
   })
 
-  test('say nothing of a time they have no readings of', () => {
-    const { host } = named('odd', 'started')
-    const said = cardsOf(host).map(({ say }) => say).join(' ')
-    assert.equal(/minutes|Steady|Silent/.exec(said), null, said)
-    assert.equal(kinds(panelOf('cpu', host)).includes('levels'), false)
-  })
-
-  test('tell a reading that is old', () => {
+  test('tell a reading that is old, and a GPU that is asleep, in a word or two', () => {
     const { host } = named('odd', 'old')
-    assert.equal(cardOf(host, 'gpu')!.say.endsWith('Read 7 min ago.'), true)
-    assert.equal(cardOf(host, 'temperature')!.say, 'The GPU is asleep. Read 7 min ago.')
-    assert.equal(cardOf(host, 'disk')!.say.endsWith('Read 7 min ago.'), true)
+    const said = (part: Part) => cardOf(host, part)!.note
+    assert.deepEqual(said('temperature'), { text: '7 min ago · GPU asleep', why: 'Read 7 min ago. The GPU is at rest and its sensors are off.' })
+    assert.match(said('disk').text, /^free · 7 min ago$/)
+    assert.equal(blockOf(cardOf(host, 'gpu')!.blocks, 'beside')!.charts[0]!.note.text, '7 min ago')
+  })
+
+  test('at the foot, for how long it has been running and how soon it answers', () => {
+    const { machine } = named('three', 'linux-amd')
+    assert.equal(aboutHost(machine).at(-1), 'Running for 4d 0h · Answers in 38 ms')
+    assert.equal(aboutHost(named('three', 'local').machine).at(-1), 'Running for 4d 0h', 'there is nothing to answer here')
+    assert.equal(aboutHost({ ...machine, latencyMs: null, host: { ...machine.host, uptimeSec: null } }).length, 2)
+    assert.deepEqual(kindOf(named('sparse', 'basic').machine, []), { text: 'Linux, basic', why: 'Only its processor, estimated, and its memory can be read. The plugin has to run on it for the rest.' })
   })
 })
 
 test('a GPU that is asleep is at 0, and says why there is nothing else', () => {
   const { host } = named('odd', 'laptop')
-  const said = cardOf(host, 'gpu')!
-  assert.deepEqual([said.figure?.value, said.note], ['0', ''])
-  assert.match(said.say, /^(?!The GPU).+ The GPU is asleep\.$/)
-  assert.equal(panelOf('gpu', host).say, said.say)
-  assert.equal(/asleep/.test(cardOf(named('odd', 'started').host, 'gpu')!.say), false)
+  const { figure, note } = cardOf(host, 'gpu')!
+  assert.deepEqual([figure?.value, note.text, note.why], ['0', 'Asleep', 'The GPU is at rest and its sensors are off.'])
+  assert.equal(blockOf(panelOf('gpu', host).blocks, 'graph')!.chart.note.text, 'Asleep')
+  assert.equal(/Asleep/.test(JSON.stringify(cardsOf(named('odd', 'started').host).map(({ note }) => note))), false)
 })
 
 describe('the processor', () => {
-  test('what happened, who and how many cores are at work', () => {
-    assert.match(cardOf(named('three', 'linux-amd').host, 'cpu')!.say, /^Went from 6% to 4\d% at \d\d:\d\d, mostly python3\.12\.$/)
-    assert.match(cardOf(named('three', 'local').host, 'cpu')!.say, /^MsMpEng uses the most, \d+%\. \d+ of 16 cores do the work\.$/)
-  })
-  test('without its processes it still says what the cores do', () => {
-    const { host } = named('odd', 'blocked')
-    assert.equal(cardOf(host, 'cpu')!.say, 'All 4 cores have room to spare.')
+  test('its watts are in the panel of the power, and nowhere else inside a host', () => {
+    const { host } = named('three', 'linux-amd')
+    for (const { part } of partsOf(host)) {
+      const said = JSON.stringify([cardOf(host, part), panelOf(part, host)], (key, value) => (key === 'processes' ? null : value))
+      assert.equal(/\d W\b/.test(said), part === 'power', part)
+    }
   })
   test('an Apple chip has its two kinds of core apart, the fast ones first', () => {
     const panel = panelOf('cpu', named('one', 'local').host)
     assert.deepEqual(blockOf(panel.blocks, 'cores')!.groups, [{ name: 'Performance', start: 4, count: 10 }, { name: 'Efficiency', start: 0, count: 4 }])
-    assert.equal(rows(panel)['Cores'], '14: 10 performance, 4 efficiency')
+    assert.equal(panel.about, 'Apple M4 Pro')
   })
   test('an estimate is never judged', () => {
     const panel = panelOf('cpu', named('sparse', 'basic').host)
-    assert.equal(kinds(panel), 'graph:tot heaviest table note')
-    assert.equal(blockOf(panel.blocks, 'graph')!.chart.limit, null)
+    assert.equal(kinds(panel), 'graph:tot heaviest', 'nor is there room for the cores that it does not give')
+    const { limit, note, title } = blockOf(panel.blocks, 'graph')!.chart
+    assert.deepEqual([limit, note.text, title.why], [null, 'estimated', ''])
   })
   test('the cores say since when there are readings of them, and nothing once it is the whole period', () => {
     const { machine } = named('three', 'linux-amd')
@@ -139,14 +161,20 @@ describe('the processor', () => {
       cores.record([machine])
       if (answer) cores.recall(machine.id, ring.pack())
       const host = hostOf(machine, fleetOf([machine], { period: period * MIN }), cores.of(machine.id), processesOf(machine, null, 'machine'))
-      const { about, note } = blockOf(panelOf('cpu', host).blocks, 'cores')!
-      return { about, note }
+      return blockOf(panelOf('cpu', host).blocks, 'cores')!.views.map(({ note }) => note.replace(/\d\d:\d\d/, 'then'))
     }
-    assert.match(map(3, true).about, /^There are readings of each core since \d\d:\d\d\.$/)
-    assert.equal(map(3, true).note, 'now, and their range so far')
-    assert.deepEqual(map(31, true), { about: '', note: 'now, and their range in 30 min' })
-    assert.deepEqual(map(6, true, 5), { about: '', note: 'now, and their range in 5 min' })
-    assert.equal(map(31, false).about, '', 'nothing is said until the worker answers')
+    assert.deepEqual(map(3, true), ['since then', 'now, and their range since then'])
+    assert.deepEqual([map(31, true), map(6, true, 5)], [['', 'now, and their range in 30 min'], ['', 'now, and their range in 5 min']])
+    assert.deepEqual(map(3, false), ['', 'now, and their range in 30 min'], 'nothing is said until the worker answers')
+  })
+  test('up to 32 cores can be seen as graphs or as a map, and more only as a map', () => {
+    const views = (count: number): string => {
+      const { machine } = named('three', 'linux-amd')
+      const { host } = named('three', 'linux-amd')
+      const perCore = Array.from({ length: count }, () => 20)
+      return blockOf(panelOf('cpu', { ...host, machine: { ...machine, cpu: { ...machine.cpu, perCore } } }).blocks, 'cores')!.views.map(({ view }) => view).join(' ')
+    }
+    assert.deepEqual([views(32), views(33)], ['graphs map', 'map'])
   })
   test('with a worker that keeps none, they start when the panel is opened', () => {
     const { machine } = named('three', 'linux-amd')
@@ -154,7 +182,7 @@ describe('the processor', () => {
     cores.record([machine])
     cores.recall(machine.id, null)
     cores.recall('gone', null)
-    assert.match(blockOf(panelOf('cpu', hostOf(machine, fleetOf([machine]), cores.of(machine.id), processesOf(machine, null, 'machine'))).blocks, 'cores')!.about, /^There are readings of each core since/)
+    assert.match(blockOf(panelOf('cpu', hostOf(machine, fleetOf([machine]), cores.of(machine.id), processesOf(machine, null, 'machine'))).blocks, 'cores')!.views[0]!.note, /^since \d\d:\d\d$/)
   })
 })
 
@@ -170,15 +198,13 @@ describe('with little read', () => {
     const host = hostOf(machine, fleet, cores.of(machine.id), processesOf(machine, processesFor(machine, NOW), 'machine'))
     const panels = partsOf(host).map(({ part }) => panelOf(part, host))
     const blocks = panels.flatMap((panel) => panel.blocks).flatMap((block): string[] => {
-      if (block.kind === 'graph') return block.chart.summary.map(({ name }) => name)
-      if (block.kind === 'table') return block.rows.map(({ name }) => name)
-      if (block.kind === 'levels') return ['Time at each level']
-      return block.kind === 'cores' ? [block.note] : []
+      if (block.kind === 'graph') return block.chart.range?.mean ? ['Average'] : []
+      return block.kind === 'pair' ? sumsOf(block.pair, null).heads.map(({ text }) => text) : []
     })
-    return [overview(machine, fleet).story, ...cardsOf(host).flatMap(({ say, note }) => [say, note]), ...panels.map(({ say }) => say), ...blocks]
+    return [overview(machine, fleet).how.why, ...cardsOf(host).flatMap(({ note }) => [note.text, note.why]), ...blocks]
   }
   /** An average, a level that held, or a length of time. */
-  const OF_A_TIME = /averag|steady|between .* in |at most|silent|not used in|busy for|at each level|range in|at least|up to \d| in (a|\d+) (minute|min)/i
+  const OF_A_TIME = /averag|at least|up to \d|^\d+ min$| in (a|\d+) (minute|min)/i
 
   test('no average, nothing steady and no length of time is told of any host, and there is still something said', () => {
     for (const kind of Object.values(KINDS)) {
@@ -198,20 +224,11 @@ describe('with little read', () => {
       }
     }
   })
-  test('each component says how it is now', () => {
-    const { host } = named('restarted', 'linux-amd')
-    const said = (part: Part): string => cardOf(host, part)!.say
-    assert.match(said('memory'), /^\d\.\d GB free\.$/)
-    assert.deepEqual([said('gpu'), said('power')], ['Busy just now.', 'The GPU takes 79%.'])
-    assert.equal(cardOf(named('restarted', 'wsl').host, 'network')!.say, 'Quiet now.')
-    assert.equal(cardOf(named('restarted', 'local').host, 'power')!.say, 'Only the CPU says what it draws.')
-    assert.match(cardOf(named('restarted', 'local').host, 'gpu')!.say, /^(Not in|In) use just now\.$/)
-  })
-  test('a break in the readings starts it again', () => {
-    const { machine } = named('three', 'linux-amd')
-    const gap = machine.history.t.map((t) => t > NOW - 12 * MIN && t < NOW - 6 * MIN)
-    const history = Object.fromEntries(Object.entries(machine.history).map(([key, values]) => [key, values.filter((_, i) => !gap[i])])) as MachineView['history']
-    assert.equal(cardOf(ready({ ...machine, history }), 'gpu')!.say, 'Busy just now.')
+  test('two series tell what they are at, and nothing of a time that has not been read', () => {
+    const { pair } = blockOf(panelOf('network', named('restarted', 'linux-amd').host).blocks, 'pair')!
+    assert.deepEqual(sumsOf(pair, null).heads.map(({ text }) => text), ['Now', 'Low', 'High'])
+    const whole = blockOf(panelOf('network', named('three', 'linux-amd').host).blocks, 'pair')!.pair
+    assert.deepEqual(sumsOf(whole, null).heads.map(({ text }) => text), ['Now', 'Low', 'Average', 'High', '30 min'])
   })
 })
 
@@ -221,7 +238,7 @@ describe('memory', () => {
     const { shares, total } = blockOf(cardOf(host, 'memory')!.blocks, 'shares')!
     assert.equal(Math.round(shares.reduce((sum, { value }) => sum + value, 0) / GIB), Math.round(total / GIB))
     assert.deepEqual(shares.map(({ kind }) => kind), ['part', 'part', 'part', 'part', 'rest', 'free'])
-    assert.equal(cardOf(host, 'memory')!.note, `${(machine.memory!.used / GIB).toFixed(1)} of 63 GB`)
+    assert.equal(cardOf(host, 'memory')!.note.text, `${(machine.memory!.used / GIB).toFixed(1)} of 63 GB`)
   })
   test('processes that share a lot of it are named only while they fit, each with its figure of the list', () => {
     const { machine } = named('three', 'linux-amd')
@@ -238,56 +255,62 @@ describe('memory', () => {
       assert.ok(Math.abs(shares.reduce((sum, { value }) => sum + value, 0) - total) < 1_000)
       for (const [i, { memory }] of heaviest(host.processes, 'memory', 2).entries()) assert.deepEqual([shares[i]!.value, shares[i]!.text], [memory, `${(memory! / GIB).toFixed(1)} GB`])
     }
-    assert.match(blockOf(panelOf('memory', host).blocks, 'shares')!.about!, /^Added up, the programs come to more than is in use/)
-    assert.equal(blockOf(panelOf('memory', named('three', 'linux-amd').host).blocks, 'shares')!.about, null)
+    const note = blockOf(panelOf('memory', host).blocks, 'shares')!.note!
+    assert.equal(note.text, 'the heaviest')
+    assert.match(note.why, /^Added up, the programs come to more than is in use/)
+    assert.equal(blockOf(panelOf('memory', named('three', 'linux-amd').host).blocks, 'shares')!.note!.text, '')
   })
   test('a program with more than is in use, as one that reads a huge file, is not named', () => {
     const { machine } = named('three', 'wsl')
     const answer = processesFor(machine, NOW)
     answer.columns.mem[0] = machine.memory!.used * 3
     const host = withList(machine, answer)
-    const { shares, about } = blockOf(panelOf('memory', host).blocks, 'shares')!
+    const { shares, note } = blockOf(panelOf('memory', host).blocks, 'shares')!
     assert.deepEqual(shares.map(({ name, value }) => [name, value]), [['In use', machine.memory!.used], ['Free', machine.memory!.available]])
-    assert.ok(about)
+    assert.ok(note!.text)
   })
   test('the cached files of a Mac never take more than the others leave', () => {
     const { machine } = named('one', 'local')
     const mac = machine.memory!.mac!
     const full = { ...machine, memory: { ...machine.memory!, mac: { ...mac, cached: mac.total - mac.used + GIB } } }
-    const { shares } = blockOf(panelOf('memory', ready(full)).blocks.filter((block) => 'title' in block && block.title === 'What it is made of'), 'shares')!
+    const { shares } = blockOf(panelOf('memory', ready(full)).blocks.filter((block) => 'title' in block && block.title?.text === 'Breakdown'), 'shares')!
     assert.ok(Math.abs(shares.reduce((sum, { value }) => sum + value, 0) - mac.total) < 1_000)
   })
   test('on Linux it says what is counted of each process, which depends on its version', () => {
     const { machine } = named('three', 'wsl')
     const { own, ...before } = processesFor(machine, NOW)
-    const said = (answer: ProcessList): string => JSON.stringify(panelOf('memory', withList(machine, answer)).blocks.at(-1))
+    const said = (answer: ProcessList): string => blockOf(panelOf('memory', withList(machine, answer)).blocks, 'shares')!.title!.why
     assert.match(said({ ...before, own: true }), /are counted in no process/)
     assert.match(said(before), /is counted in each of them/)
   })
   test('with no processes to name, what is used and what is free', () => {
     const { host } = named('odd', 'blocked')
     assert.deepEqual(blockOf(cardOf(host, 'memory')!.blocks, 'shares')!.shares.map(({ name }) => name), ['In use', 'Free'])
-    assert.equal(blockOf(panelOf('memory', host).blocks, 'shares')!.about, 'Windows does not let the plugin list the processes here. It tries again every hour.')
+    assert.equal(blockOf(panelOf('memory', host).blocks, 'shares'), undefined, 'there is nobody to share it out among, and the card of the processes says why')
+    const { machine } = host
+    const waiting = hostOf(machine, host.fleet, null, processesOf({ ...machine, processes: undefined }, null, 'machine'))
+    assert.ok(blockOf(panelOf('memory', waiting).blocks, 'shares'), 'but it has its room while they are on their way')
   })
   test('a Mac tells what it is made of and its pressure, which is what is judged', () => {
     const panel = panelOf('memory', named('one', 'local').host)
-    assert.equal(kinds(panel), 'graph:mem graph:pressure shares shares levels table note')
-    assert.deepEqual(panel.blocks.flatMap((block) => (block.kind === 'graph' ? [block.chart.limit] : [])), [null, 88])
-    assert.match(rows(panel)['Pressure']!, /^\d+%, normal$/)
-    assert.equal(rows(panel)['Swap'], '1.4 GB of 3.0 GB')
-    assert.match(panel.say, /Its pressure is at \d+%, normal\.$/)
+    assert.equal(kinds(panel), 'graph:mem graph:pressure shares shares table')
+    const charts = panel.blocks.flatMap((block) => (block.kind === 'graph' ? [block.chart] : []))
+    assert.deepEqual(charts.map(({ limit }) => limit), [null, 88])
+    assert.deepEqual([charts[1]!.note.text, rows(panel)['Swap']], ['normal', '1.4 of 3.0 GB'])
+    assert.match(cardOf(named('one', 'local').host, 'memory')!.note.text, /^19\.\d of 24 GB · pressure 4\d%$/)
   })
   test('a Mac of which only the pressure is read shows that, and shares out nothing', () => {
     const { host } = named('macs', 'basic-mac')
     assert.deepEqual(cardOf(host, 'memory')!.blocks.map(({ kind }) => kind), ['graph'])
-    assert.equal(kinds(panelOf('memory', host)), 'graph:mem levels table note')
+    assert.equal(kinds(panelOf('memory', host)), 'graph:mem')
+    assert.deepEqual(cardOf(host, 'memory')!.note, { text: 'pressure · 16 GB in all', why: 'Orca reads the memory pressure of this Mac, not how much is in use.' })
   })
   test('Windows has its own figures', () => {
     const table = rows(panelOf('memory', named('three', 'local').host))
-    for (const name of ['Available', 'Committed', 'Cached', 'Paged pool', 'Non-paged pool']) assert.match(table[name] ?? '', /B/, name)
+    for (const name of ['Committed', 'Cached', 'Paged pool', 'Non-paged pool']) assert.match(table[name] ?? '', /B/, name)
   })
   test('when it will be full, only if it is clearly on its way', () => {
-    assert.match(cardOf(named('three', 'linux-amd').host, 'memory')!.say, /^Rising 1\.\d GB every 5 min: 95% at about \d\d:\d\d\.$/)
+    assert.equal(blockOf(panelOf('memory', named('three', 'linux-amd').host).blocks, 'graph')!.chart.ahead!.limit, 95)
     assert.equal(blockOf(panelOf('memory', named('three', 'wsl').host).blocks, 'graph')!.chart.ahead, null)
   })
 })
@@ -299,15 +322,14 @@ describe('trends', () => {
   }
   test('a clear rise gets somewhere, and noise, a fall or a slow rise do not', () => {
     const forecast = forecastOf(series((minute) => 80 + minute), 88, NOW)!
-    assert.deepEqual([Math.round(forecast.perMinute * 100) / 100, Math.round((forecast.at - NOW) / MIN)], [1, 8])
+    assert.deepEqual([Math.round((forecast.at - NOW) / MIN), forecast.limit], [8, 88])
     assert.equal(forecastOf(series((minute) => 80 + Math.sin(minute * 9) * 6), 88, NOW), null)
     assert.equal(forecastOf(series((minute) => 80 - minute), 88, NOW), null)
     assert.equal(forecastOf(series((minute) => 60 + minute * 0.2), 88, NOW), null, 'more than an hour away')
     assert.equal(forecastOf(series((minute) => 90 + minute), 88, NOW), null, 'it is there already')
     assert.equal(forecastOf(series((minute) => 80 + minute * 2, 2), 88, NOW), null, 'two minutes are no trend')
   })
-  test('time at each level, and what a rate adds up to, count the time between readings', () => {
-    assert.deepEqual(timeAt(series((minute) => (minute < -4 ? 50 : 90)), [70, 85, 95], 10 * MIN, NOW).map((ms) => Math.round(ms / MIN)), [6, 0, 4, 0])
+  test('what a rate adds up to counts the time between readings', () => {
     assert.equal(Math.round(totalOf(series(() => 1_000), 10 * MIN, NOW)), 600_000)
     const silent = { t: [NOW - 9 * MIN, NOW - MIN], v: [100, 100] }
     assert.equal(totalOf(silent, 10 * MIN, NOW), 6_000, 'a silence is not counted')
@@ -325,56 +347,116 @@ describe('trends', () => {
 })
 
 describe('the rest of the components', () => {
-  test('a GPU says how long it has been at work', () => {
-    assert.match(cardOf(named('three', 'linux-amd').host, 'gpu')!.say, /^Busy for 2\d of the last 30 minutes\.$/)
-    assert.match(cardOf(named('one', 'local').host, 'gpu')!.say, /^Barely used: \d+% at most\.$/)
+  test('a GPU and its memory are side by side, each with its history drawn as the same kind of graph', () => {
+    for (const [scene, id, name, size] of [['three', 'linux-amd', 'VRAM', '24 GB'], ['three', 'local', 'Shared', '16 GB'], ['odd', 'local', 'VRAM', '141 GB']] as const) {
+      const { host } = named(scene, id)
+      const card = cardOf(host, 'gpu')!
+      const drawn = blockOf(card.blocks, 'beside')!.charts
+      assert.deepEqual([card.wide, card.figure, drawn.map(({ id }) => id)], [true, null, ['gpu', 'vram']])
+      assert.deepEqual([drawn[1]!.title.text, drawn[1]!.note.text, drawn[0]!.fills, drawn[1]!.fills], [name, `of ${size}`, false, false])
+      assert.equal(kinds(panelOf('gpu', host)), 'graph:gpu graph:vram', 'and both are in one panel')
+      assert.equal(partsOf(host).filter(({ name }) => name === 'VRAM' || name === 'Shared').length, 0)
+    }
+    assert.match(blockOf(cardOf(named('three', 'local').host, 'gpu')!.blocks, 'beside')!.charts[1]!.title.why, /^Borrowed/)
+  })
+  test('one with no memory to tell of is alone, in half a row', () => {
+    const card = cardOf(named('odd', 'top').host, 'gpu')!
+    assert.deepEqual([card.wide, card.note.text, card.blocks.map(({ kind }) => kind)], [false, 'built in', ['graph']])
   })
   test('one that is not read any more says so and keeps its history', () => {
     const { machine } = named('three', 'linux-amd')
     const card = cardOf(ready(withSystem(machine, { gpu: null })), 'gpu')!
-    assert.deepEqual([card.figure, card.say], [null, 'It cannot be read just now.'])
+    assert.deepEqual([card.figure, card.note.text, card.blocks.length], [null, 'Not read now', 1])
   })
-  test('an Apple chip has one memory, and no VRAM', () => {
-    const { host } = named('one', 'local')
-    assert.equal(partsOf(host).some(({ part }) => part === 'vram'), false)
-    assert.equal(rows(panelOf('gpu', host))['Memory'], '24 GB, one for the CPU and the GPU')
+  test('an Apple chip has one memory, and says so', () => {
+    assert.equal(rows(panelOf('gpu', named('one', 'local').host))['Memory'], '24 GB, one for the CPU and the GPU')
   })
   test('a laptop with Windows says why its GPU has no temperature', () => {
-    assert.match(JSON.stringify(panelOf('gpu', named('three', 'local').host)), /asking for them could wake it/)
-  })
-  test('video memory is squares that can be counted, however much there is', () => {
-    assert.equal(blockOf(cardOf(named('three', 'linux-amd').host, 'vram')!.blocks, 'cells')!.count, 24)
-    const cells = blockOf(cardOf(named('odd', 'local').host, 'vram')!.blocks, 'cells')!
-    assert.ok(cells.count <= 64 && cells.count > 32)
-    assert.ok(Math.abs(cells.used / cells.count - 118 / 141) < 0.02)
+    const { text, why } = blockOf(panelOf('gpu', named('three', 'local').host).blocks, 'graph')!.chart.note
+    assert.equal(text, 'Temperature not read')
+    assert.match(why, /asking for them could wake it/)
   })
   test('a temperature is never a warning: no limit is known', () => {
     const { host } = named('three', 'linux-amd')
     assert.equal(cardOf(host, 'temperature')!.figure!.red, undefined)
-    assert.match(JSON.stringify(panelOf('temperature', host)), /does not read how hot each chip may get/)
+    assert.match(blockOf(panelOf('temperature', host).blocks, 'chips')!.title!.why, /does not read how hot each chip may get/)
+  })
+  test('a temperature that is not what it seems says which sensor it is, wherever it is told', () => {
+    const { machine } = named('three', 'local')
+    const host = ready(withSystem(machine, { temp: { cpuC: 61, gpuC: null, cpuZone: true } }))
+    const chart = blockOf(panelOf('cpu', host).blocks, 'graph')!.chart
+    for (const note of [cardOf(host, 'temperature')!.note, cardOf(host, 'cpu')!.note, chart.note]) {
+      assert.match(note.text, /Thermal zone$/)
+      assert.match(note.why, /not the processor's own\.$/)
+    }
   })
   test('several disks: the one it runs from on the card, and all of them in the panel', () => {
     const { host } = named('odd', 'local')
-    assert.match(cardOf(host, 'disk')!.say, /And 4 more disks, the fullest at 92%\.$/)
-    assert.equal(blockOf(panelOf('disk', host).blocks, 'tubes')!.tubes.length, 5)
+    assert.equal(cardOf(host, 'disk')!.figure!.value, '572')
+    const { tubes } = blockOf(panelOf('disk', host).blocks, 'tubes')!
+    assert.deepEqual([tubes.length, tubes[0]!.value], [5, '572 GB free of 960 GB'])
+  })
+  test('a disk has its bar, and what is read and written in one graph', () => {
+    assert.deepEqual(cardOf(named('three', 'linux-amd').host, 'disk')!.blocks.map(({ kind }) => kind), ['fill', 'pair'])
+    assert.equal(kinds(panelOf('disk', named('three', 'linux-amd').host)), 'pair:disk tubes')
   })
   test('a WSL\'s disk is a file of its Windows', () => {
     const { host } = named('three', 'wsl')
-    assert.deepEqual([cardOf(host, 'disk')!.note, cardOf(host, 'disk')!.blocks], ['used', []])
-    assert.match(JSON.stringify(panelOf('disk', host)), /takes its room from Windows's/)
+    const { note, blocks } = cardOf(host, 'disk')!
+    assert.deepEqual([note.text, blocks.map(({ kind }) => kind)], ['used', ['pair']])
+    assert.match(note.why, /takes its room from Windows's/)
+    assert.equal(rows(panelOf('disk', host))['/'], '108 GB used')
   })
   test('traffic that is not read yet, and a disk of which only the traffic is', () => {
     const { machine } = named('three', 'linux-amd')
-    assert.equal(cardOf(ready(withSystem(machine, { net: { iface: 'eth0', rxBytesPerSec: null, txBytesPerSec: null } })), 'network')!.say, 'Its traffic is not read yet.')
-    const card = cardOf(ready(withSystem(machine, { disk: { totalBytes: null, usedBytes: null, readBytesPerSec: 2e7, writeBytesPerSec: 1e6 } })), 'disk')!
-    assert.deepEqual([card.figure, card.say], [null, 'Reading 20 MB/s, writing 1.0 MB/s.'])
+    const { rx, tx, ...before } = machine.history
+    const net = { iface: 'eth0', rxBytesPerSec: null, txBytesPerSec: null }
+    const never = ready({ ...withSystem(machine, { net }), history: before })
+    assert.deepEqual([cardOf(never, 'network')!.figure, cardOf(never, 'network')!.note.text, cardOf(never, 'network')!.blocks], [null, 'Not read yet', []])
+    assert.equal(panelOf('network', never).none!.text, 'Not read yet')
+    const now = cardOf(ready(withSystem(machine, { net })), 'network')!
+    assert.deepEqual([now.figure, now.note.text, now.blocks.length], [null, 'Not read now', 1], 'its history is still there')
+    const disk = cardOf(ready(withSystem(machine, { disk: { totalBytes: null, usedBytes: null, readBytesPerSec: 2e7, writeBytesPerSec: 1e6 } })), 'disk')!
+    assert.deepEqual([disk.figure, disk.note.text, disk.blocks.map(({ kind }) => kind)], [null, 'Size not read', ['pair']])
   })
-  test('watts of one chip or of two, and who makes them', () => {
-    const both = named('three', 'linux-amd').host
-    assert.match(cardOf(both, 'power')!.say, /^\d+ Wh in 30 minutes\. The GPU takes \d+%\.$/)
-    assert.equal(kinds(panelOf('power', both)), 'graph:power graph:cpuw graph:gpuw heaviest table note')
-    assert.equal(kinds(panelOf('power', named('three', 'local').host)), 'graph:cpuw heaviest table note')
-    assert.equal(blockOf(panelOf('power', both).blocks, 'heaviest')!.by, 'cpu')
+  test('what comes in and what goes out are read together, each with its mark', () => {
+    const { pair } = blockOf(cardOf(named('three', 'linux-amd').host, 'network')!.blocks, 'pair')!
+    const reads = [4.2e7, 1.1e6].map((value) => ({ value, peak: null, when: '13:44-13:46' }))
+    assert.deepEqual(leadOf(pair, reads), { figure: { value: '↓42', unit: 'MB/s' }, note: { text: '↑1.1M/s · 13:44-13:46', why: '' } })
+    assert.deepEqual(sumsOf(pair, reads).heads[0], { id: 'now', text: '13:44-13:46' })
+    assert.deepEqual(sumsOf(pair, reads).rows.map(({ cells }) => cells[0]), ['42 MB/s', '1.1 MB/s'])
+  })
+})
+
+describe('the watts', () => {
+  const both = named('three', 'linux-amd')
+  const pairOf = (host: Host) => blockOf(panelOf('power', host).blocks, 'pair')?.pair
+  test('of two chips are one graph, with each one and the total', () => {
+    const pair = pairOf(both.host)!
+    const { rows } = sumsOf(pair, null)
+    const now = rows.map(({ cells }) => Number.parseFloat(cells[0]!))
+    assert.deepEqual(rows.map(({ chart }) => chart.title.text), ['CPU', 'GPU', 'Total'])
+    assert.ok(Math.abs(now[0]! + now[1]! - now[2]!) <= 1, now.join(' '))
+    assert.deepEqual(pair.halves.map(({ tone }) => tone), ['cpu', 'gpu'])
+    assert.equal(new Set([...pair.halves, pair.whole!].map(({ top }) => top)).size, 1, 'on one scale')
+    assert.deepEqual([kinds(panelOf('power', both.host)), blockOf(panelOf('power', both.host).blocks, 'heaviest')!.by], ['pair:power heaviest', 'cpu'])
+  })
+  test('that only one chip tells are that one\'s, and say so', () => {
+    const { host } = named('three', 'local')
+    const card = cardOf(host, 'power')!
+    assert.deepEqual([card.note.text, card.note.why, card.blocks.map(({ kind }) => kind)], ['CPU only', 'Only the CPU says what it draws.', ['graph']])
+    assert.equal(kinds(panelOf('power', host)), 'graph:cpuw heaviest')
+    const asleep = ready(withSystem(both.machine, { power: { cpuW: 40, gpuW: null } }))
+    assert.equal(pairOf(asleep), undefined, 'nor is it half of a sum while the other one is not read')
+    assert.deepEqual(cardOf(asleep, 'power')!.figure, { value: '40', unit: 'W', red: false })
+    assert.equal(cardOf(ready(withSystem(both.machine, { power: { cpuW: null, gpuW: 90 } })), 'power')!.note.text, 'GPU only')
+    assert.equal(cardOf(ready(withSystem(both.machine, { power: null })), 'power'), undefined)
+  })
+  test('are left out of both while one is missing, for the total not to drop', () => {
+    const { machine } = both
+    const gw = machine.history.gw!.map((value, i) => (i > 100 && i < 200 ? null : value))
+    const { halves, whole } = pairOf(ready({ ...machine, history: { ...machine.history, gw } }))!
+    for (const { series } of [...halves, whole!]) assert.deepEqual([series.v[150], typeof series.v[50]], [null, 'number'])
   })
 })
 
@@ -384,21 +466,21 @@ describe('a battery', () => {
     const bat = machine.history.t.map((at) => levels((at - NOW) / MIN))
     return ready({ ...withSystem(machine, { battery: { present: true, percent: Math.round(bat.at(-1)!), state: 'discharging', source: 'battery', minutesRemaining: null, ...reading } }), history: { ...machine.history, bat } })
   }
-  test('says when it is empty or full while it moves one way', () => {
+  test('says how long is left while it moves one way', () => {
     const down = battery((minute) => 60 - minute / 2, {})
-    assert.match(cardOf(down, 'battery')!.say, /^Empty at about \d\d:\d\d\.$/)
-    assert.match(panelOf('battery', down).say, /^Empty at about \d\d:\d\d, losing 30% an hour\.$/)
-    assert.deepEqual(blockOf(cardOf(down, 'battery')!.blocks, 'fill')!.left, '2h 0m left')
-    assert.match(cardOf(battery((minute) => 60 + minute / 2, { state: 'charging', source: 'ac' }), 'battery')!.say, /^Full at about/)
+    assert.equal(blockOf(cardOf(down, 'battery')!.blocks, 'fill')!.left, '2h 0m left')
   })
-  test('says no hour when it is still, has just been unplugged, or its history says otherwise', () => {
-    assert.equal(cardOf(battery(() => 60, { minutesRemaining: 90 }), 'battery')!.say, 'On battery.')
-    assert.equal(cardOf(battery((minute) => 60 + minute / 2, { minutesRemaining: 90 }), 'battery')!.say, 'On battery.')
-    assert.equal(rows(panelOf('battery', battery(() => 60, { minutesRemaining: 90 })))['Time left, says the system'], '1h 30m')
+})
+
+describe('what a program is for', () => {
+  test('is known by its name as each system gives it, whatever its version', () => {
+    const of = (names: string): string => names.split(', ').map(kindOfProgram).join(' ')
+    assert.equal(of('chrome, Google Chrome, Google Chrome Helper (Renderer), firefox-esr, msedge'), Array(5).fill('browser').join(' '))
+    assert.equal(of('python3.12, node, node22, ruby3.2, java'), Array(5).fill('runtime').join(' '))
+    assert.equal(of('gcc-13, rustc, postgres, dockerd, bash, MsMpEng, vmmemWSL, explorer, WindowServer, svchost'), 'compiler compiler database container terminal security machine files desktop system')
   })
-  test('plugged in it is full, held or charging', () => {
-    const plugged = (state: string, percent: number): string => cardOf(battery(() => percent, { state, source: 'ac' }), 'battery')!.say
-    assert.deepEqual([plugged('charged', 100), plugged('not-charging', 80), plugged('charging', 80)], ['Plugged in and full.', 'Plugged in, and holding its charge.', 'Charging.'])
+  test('is not guessed from a name that is only like another', () => {
+    for (const name of ['node_exporter', 'ldapd', 'makemkv', 'obsidian', 'operator', 'codesign', 'systemsettings-extra', 'worker-5', 'zoomies', 'searchd', 'toString', '', '3']) assert.equal(kindOfProgram(name), 'program', name)
   })
 })
 
@@ -441,17 +523,18 @@ describe('processes', () => {
     assert.equal(of(answer({}, { pid: [10, 10, 12, 13] })).rows.length, 3)
   })
   test('when only the busiest come, it is said, and how old they are', () => {
-    assert.equal(aboutList(of(answer()), NOW), '4 processes. CPU is each one\'s share of the whole processor.')
-    assert.equal(aboutList(of(answer({ scope: 'top', total: 412, takenAt: NOW - 3 * MIN }), 'core'), NOW), 'The 4 busiest of 412. Listed 3 min ago. CPU is each one\'s share of one core, so it can pass 100%.')
+    assert.equal(aboutList(of(answer()), NOW), '4 processes · CPU of the whole processor')
+    assert.equal(aboutList(of(answer({ scope: 'top', total: 412, takenAt: NOW - 3 * MIN }), 'core'), NOW), 'The 4 busiest of 412 · listed 3 min ago · CPU of one core, so it can pass 100%')
     assert.equal(of(answer({ truncated: true })).complete, false)
   })
   test('why there are none', () => {
     const reasons = ['basic', 'outdated', 'no-reader', 'publishing-off', 'failed', 'not-mac'] as const
-    const why = reasons.map((reason) => of(answer({ state: 'unavailable', reason })).why)
-    assert.equal(new Set(why).size, reasons.length)
+    const none = reasons.map((reason) => of(answer({ state: 'unavailable', reason })).none!)
+    assert.equal(new Set(none.map(({ text }) => text)).size, reasons.length)
+    assert.ok(none.every(({ text, why }) => text.split(' ').length <= 4 && why.endsWith('.')), 'in a word or two, and in full')
     assert.deepEqual([of(null).coming, of(answer({ state: 'waiting' })).coming, of(answer({ state: 'unavailable', reason: 'failed' })).coming, of(answer()).coming], ['new', 'new', null, null])
-    assert.equal(processesOf({ ...machine, processes: { state: 'unavailable', reason: 'basic', takenAt: null } }, null, 'machine').why, 'The plugin does not run on this host, so its processes cannot be listed.', 'known before asking')
-    assert.equal(processesOf(machine, { state: 'error', error: 'timeout', machineId: 'x' }, 'machine').why, 'Orca did not give the list: timeout')
+    assert.deepEqual(processesOf({ ...machine, processes: { state: 'unavailable', reason: 'basic', takenAt: null } }, null, 'machine').none, { text: 'No plugin there', why: 'The plugin does not run on this host, so its processes cannot be listed.' }, 'known before asking')
+    assert.deepEqual(processesOf(machine, { state: 'error', error: 'timeout', machineId: 'x' }, 'machine').none, { text: 'Not read now', why: 'Orca did not give the list: timeout' })
   })
   test('a Mac says what each weighs on the energy', () => {
     const { host } = named('one', 'local')
@@ -480,6 +563,14 @@ describe('the cores over time', () => {
     const after = cores.of('a')!.columns(frame)
     assert.equal(before.at(-2), after.at(-2))
     assert.notEqual(before.at(-1), after.at(-1))
+  })
+  test('each core is a series of its own, with a hole where it was not read', () => {
+    const cores = coreHistory()
+    for (const [ago, loads] of [[60, [10, 90]], [55, [20, 80]], [0, [30, 70]]] as const) cores.record([machine([...loads], NOW - ago * SEC)])
+    const [first, second] = cores.of('a')!.each()
+    assert.deepEqual([first!.v.slice(0, 2), second!.v.slice(0, 2)], [[10, 90], [20, 80]].map((_, i) => (i ? [90, 80] : [10, 20])))
+    assert.deepEqual([first!.v.at(-1), second!.v.at(-1), first!.t], [30, 70, second!.t])
+    assert.ok(first!.t.every((t) => t > NOW - 70 * SEC && t <= NOW))
   })
   test('a reading counts once, one sent without its cores does not, and a host that leaves is forgotten', () => {
     const cores = coreHistory()

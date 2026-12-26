@@ -1,16 +1,17 @@
 // Memory: who has it, how close to its limit it is and, where the system tells, what it is made of.
 import type { MacMemory, MachineView, WinMemory } from '../../../../src/model.ts'
-import type { Series } from '../../charts/slots.ts'
-import { clock, gib, inWords, memorySize, memoryTotal, percent } from '../../text/figures.ts'
+import { gib, memorySize, memoryTotal, percent } from '../../text/figures.ts'
 import { say } from '../../text/index.ts'
 import { seriesOf } from '../fleet.ts'
-import { forecastOf, toldOf, type Forecast } from '../history.ts'
+import { forecastOf, type Forecast } from '../history.ts'
 import { heaviest } from '../processes.ts'
 import { limitOf, memoryOf as readable } from '../status.ts'
-import { chart, chartOf, graph, joined, note, sentences, table, type Block, type Chart, type Host, type PartView, type Share } from '../view.ts'
-import { levelsOf, limitsNote } from './levels.ts'
+import { chart, chartOf, graph, noteOf, sentences, table, type Block, type Chart, type Host, type Note, type PartView, type Share } from '../view.ts'
+import { limitsOf } from './limits.ts'
 
 type Memory = NonNullable<MachineView['memory']>
+
+const HEIGHT = 108
 
 const alarmed = (machine: MachineView): boolean => machine.health.memory === 'strained' || machine.health.memory === 'critical'
 
@@ -22,34 +23,28 @@ function forecast({ machine, fleet }: Host): Forecast | null {
   return forecastOf(series, (machine.memory?.percent ?? 0) >= limit ? fleet.thresholds.memory.critical : limit, fleet.now)
 }
 
-function usage(host: Host, title: string): Chart | null {
+/** What is in use, and of how much. What Orca reads of a Mac is its pressure, which is not an amount. */
+function amountOf(memory: Memory): Note {
+  const total = memoryTotal(memory.total)
+  return memory.kind === 'pressure' ? noteOf([say('note.pressure'), say('why.pressure')], say('note.total', { total })) : noteOf(say('note.ofTotal', { used: gib(memory.used), total }))
+}
+
+function usage(host: Host, memory: Memory): Chart | null {
   const { machine, fleet } = host
   const ahead = forecast(host)
   // Further away than this, what is to come would leave no room for what has been.
   const near = ahead && ahead.at - fleet.now <= fleet.period * 1.5 ? ahead : null
-  return chartOf(host, 'mem', { title, now: machine.memory?.percent, limit: limitOf(machine, 'memory', fleet.thresholds), alarm: alarmed(machine), fills: true, ahead: near })
-}
-
-function sayMemory(host: Host, memory: Memory): string {
-  const { machine, fleet } = host
-  const { period, now, thresholds } = fleet
-  if (memory.kind === 'pressure') return ''
-  const rising = forecast(host)
-  if (rising) return say('say.rising', { size: memorySize(((rising.perMinute * 5) / 100) * memory.total), limit: percent(rising.limit), at: clock(rising.at) })
-  const told = toldOf(seriesOf(machine, 'mem'), period, now)
-  const limit = limitOf(machine, 'memory', thresholds)
-  if (limit !== null && memory.percent >= thresholds.memory.busy && memory.percent < limit) return say('say.below', { count: Math.ceil(limit - memory.percent), limit: percent(limit) })
-  // A Mac fills its memory whatever it does: what is free says nothing there, and its pressure is told.
-  if (!told) return memory.kind === 'used' ? '' : say('say.free', { size: memorySize(memory.available) })
-  const time = inWords(told.ms)
-  if (told.high - told.low < 3) return say('say.steady', { time, value: percent(told.mean) })
-  return say('say.between', { low: percent(told.low), high: percent(told.high), time })
-}
-
-/** "Its pressure is at 44%, normal": what a Mac is judged by. */
-function sayPressure({ pressurePercent, mac }: Memory): string | null {
-  if (typeof pressurePercent !== 'number') return null
-  return say('say.pressure', { value: percent(pressurePercent), level: say(`say.pressure.${mac?.pressure ?? 'normal'}`) })
+  return chartOf(host, 'mem', {
+    title: say(memory.kind === 'pressure' ? 'block.pressure' : 'block.inUse'),
+    // A Mac's is judged by its pressure, which has a graph of its own.
+    why: memory.kind === 'used' ? say('why.macMemory') : memory.reliable && limitsOf(fleet.thresholds.memory),
+    note: amountOf(memory),
+    now: memory.percent,
+    limit: limitOf(machine, 'memory', fleet.thresholds),
+    alarm: alarmed(machine),
+    fills: true,
+    ahead: near
+  })
 }
 
 /** The memory in use by who has it, and whether somebody is left out. Processes can come to more than is
@@ -73,10 +68,10 @@ function sharesOf({ processes }: Host, memory: Memory, count: number): { shares:
   return { shares: [...named, ...(rest > 0 ? [part(say('share.rest'), rest, 'rest')] : []), free], cut }
 }
 
-function sharesBlock(host: Host, memory: Memory, count: number, title: string | null): Block {
+function sharesBlock(host: Host, memory: Memory, count: number, title?: Note): Block {
   const limit = limitOf(host.machine, 'memory', host.fleet.thresholds)
   const { shares, cut } = sharesOf(host, memory, count)
-  return { kind: 'shares', title, note: title ? say('block.now') : '', shares, total: memory.total, limit, full: memory.percent, about: title && (host.processes.why ?? (cut ? say('about.shares') : null)) }
+  return { kind: 'shares', ...(title && { title, note: noteOf(cut && [say('note.cut'), say('why.cut')]) }), shares, total: memory.total, limit, full: memory.percent }
 }
 
 const part = (name: string, value: number, kind: Share['kind'] = 'part'): Share => ({ name, value, text: memorySize(value), kind })
@@ -90,37 +85,42 @@ function macShares(mac: MacMemory): Share[] {
   return [part(say('share.app'), app), part(say('share.wired'), wired), part(say('share.compressed'), compressed), part(say('share.cached'), cached, 'rest'), part(say('share.free'), Math.max(0, total - app - wired - compressed - cached), 'free')]
 }
 
-/** "28.5 GB of 44.4 GB", or the first alone where the other is not known. */
-const usedOf = (used: number, total: number | null | undefined): string => (total ? say('reading.usedOf', { used: memorySize(used), total: memorySize(total) }) : memorySize(used))
+/** "28.5 of 44.4 GB", or the first alone where the other is not known. */
+const usedOf = (used: number, total: number | null | undefined): string => (total ? say('note.ofTotal', { used: gib(used), total: memorySize(total) }) : memorySize(used))
 
-const pressureWord = (mac: MacMemory | null | undefined): string => (mac?.pressure ? `, ${say(`say.pressure.${mac.pressure}`)}` : '')
-
-function rowsOf(machine: MachineView, memory: Memory): Block {
-  const mac = memory.mac
-  const win: WinMemory | null | undefined = machine.system?.winMemory
-  const swap = machine.system?.swap ?? (mac && mac.swapUsed !== null && mac.swapTotal !== null ? { used: mac.swapUsed, total: mac.swapTotal } : null)
+/** The rest of what its system tells of it. */
+function rowsOf({ system }: MachineView, { mac }: Memory): Block[] {
+  const win: WinMemory | null | undefined = system?.winMemory
+  const swap = system?.swap ?? (mac && mac.swapUsed !== null && mac.swapTotal !== null ? { used: mac.swapUsed, total: mac.swapTotal } : null)
   const size = (value: number | null | undefined): string | null => (typeof value === 'number' ? memorySize(value) : null)
-  const known = memory.kind !== 'pressure'
-  return table([
-    [say('reading.total'), memoryTotal(memory.total)],
-    [say('reading.use'), known ? memorySize(memory.used) : null],
-    [say(win ? 'reading.available' : 'reading.free'), known ? size(win?.available ?? memory.available) : null],
-    [say('reading.pressure'), typeof memory.pressurePercent === 'number' ? percent(memory.pressurePercent) + pressureWord(mac) : null],
-    [say('reading.committed'), win?.committed ? usedOf(win.committed, win.commitLimit) : null],
-    [say('reading.cached'), size(win?.cached)],
-    [say('reading.pagedPool'), size(win?.pagedPool)],
-    [say('reading.nonPagedPool'), size(win?.nonPagedPool)],
-    [say('reading.swap'), swap?.total ? usedOf(swap.used, swap.total) : null]
-  ])
+  return table(
+    [
+      [say('reading.committed'), win?.committed ? usedOf(win.committed, win.commitLimit) : null],
+      [say('reading.cached'), size(win?.cached)],
+      [say('reading.pagedPool'), size(win?.pagedPool)],
+      [say('reading.nonPagedPool'), size(win?.nonPagedPool)],
+      [say('reading.swap'), swap?.total ? usedOf(swap.used, swap.total) : null]
+    ],
+    win ? noteOf(say('block.breakdown')) : undefined
+  )
 }
-
-/** What a host's memory is judged by, over time: a Mac's pressure, and what is in use elsewhere. */
-const judged = ({ history }: MachineView): Series => ({ t: history.t, v: history.mem })
 
 /** A Mac's pressure over time: its graph shows what is in use, which says little there. */
 function pressureGraph({ machine, fleet }: Host, memory: Memory): Block[] {
   if (memory.kind !== 'used' || typeof memory.pressurePercent !== 'number') return []
-  return graph(chart('pressure', judged(machine), fleet, { title: say('block.pressure'), now: memory.pressurePercent, limit: fleet.thresholds.memory.strained, alarm: alarmed(machine), fills: true }))
+  const word = memory.mac?.pressure
+  return graph(
+    chart('pressure', { t: machine.history.t, v: machine.history.mem }, fleet, {
+      title: say('block.pressure'),
+      why: sentences(say('why.macMemory'), limitsOf(fleet.thresholds.memory)),
+      note: noteOf(word && say(`note.pressure.${word}`)),
+      now: memory.pressurePercent,
+      limit: fleet.thresholds.memory.strained,
+      alarm: alarmed(machine),
+      fills: true
+    }),
+    HEIGHT
+  )
 }
 
 export const memory: PartView = {
@@ -132,31 +132,33 @@ export const memory: PartView = {
     const { machine } = host
     const memory = readable(machine)
     if (!memory) return null
-    const pressure = memory.kind === 'pressure'
-    const chart = usage(host, '')
+    const chart = usage(host, memory)
+    const { text, why } = amountOf(memory)
+    // What a Mac is judged by, which its figure is not.
+    const pressure = memory.kind === 'used' && typeof memory.pressurePercent === 'number' ? ([say('note.pressureAt', { value: percent(memory.pressurePercent) }), say('why.macMemory')] as const) : null
     return {
       figure: chart?.figure ?? null,
-      note: pressure ? joined([say('note.pressure'), say('note.total', { total: memoryTotal(memory.total) })]) : say('note.ofTotal', { used: gib(memory.used), total: memoryTotal(memory.total) }),
-      say: sentences(sayMemory(host, memory), memory.kind === 'used' && sayPressure(memory), pressure && say('about.pressure')),
+      note: noteOf([text, why], pressure),
       // Pressure cannot be shared out: it is not an amount.
-      blocks: pressure ? graph(chart, 90) : [sharesBlock(host, memory, 4, null)]
+      blocks: memory.kind === 'pressure' ? graph(chart, 90) : [sharesBlock(host, memory, 4)]
     }
   },
 
   panel(host) {
-    const { machine, fleet } = host
+    const { machine, processes } = host
     const memory = readable(machine)
-    if (!memory) return { say: say('say.notNow'), blocks: [] }
-    const limits = fleet.thresholds.memory
-    const pressure = memory.kind === 'pressure'
-    const blocks: Block[] = [...graph(usage(host, say(pressure ? 'block.pressure' : 'block.inUse')), 180), ...pressureGraph(host, memory)]
-    if (!pressure) blocks.push(sharesBlock(host, memory, 6, say('block.has')))
-    if (memory.mac) blocks.push({ kind: 'shares', title: say('block.made'), note: say('block.now'), shares: macShares(memory.mac), total: memory.total, limit: null, full: memory.percent, about: null })
-    if (memory.reliable) blocks.push(...levelsOf(judged(machine), limits, fleet))
-    blocks.push(rowsOf(machine, memory))
-    if (pressure) blocks.push(note(say('about.pressure')))
-    else if (memory.kind === 'used') blocks.push(note(sentences(say('about.macMemory'), limitsNote(limits))))
-    else blocks.push(note(sentences(limitsNote(limits), machine.host.platform === 'linux' && host.processes.rows.length > 0 && say(host.processes.own ? 'about.own' : 'about.rss'))))
-    return { say: sentences(sayMemory(host, memory), memory.kind === 'used' && sayPressure(memory)) || say('about.pressure'), blocks }
+    if (!memory) return null
+    // On Linux, what is counted of each one depends on the version there.
+    const counted = machine.host.platform === 'linux' && processes.rows.length > 0 && say(processes.own ? 'why.own' : 'why.rss')
+    return {
+      blocks: [
+        ...graph(usage(host, memory), HEIGHT),
+        ...pressureGraph(host, memory),
+        // Without its processes there is nobody to share it out among.
+        ...(memory.kind === 'pressure' || (processes.none && !processes.coming) ? [] : [sharesBlock(host, memory, 6, noteOf([say('block.byProcess'), counted || '']))]),
+        ...(memory.mac ? [{ kind: 'shares', title: noteOf(say('block.breakdown')), shares: macShares(memory.mac), total: memory.total, limit: null, full: memory.percent } as const] : []),
+        ...rowsOf(machine, memory)
+      ]
+    }
   }
 }

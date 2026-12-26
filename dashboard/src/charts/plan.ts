@@ -41,38 +41,47 @@ const within = (value: number, low: number, high: number): number => Math.max(lo
 
 /** How many stretches of time a graph this wide is divided into. */
 export function slotsFor(style: Style, width: number): number {
-  if (style === 'pixels') return Math.max(12, Math.floor(width / DOT))
-  const [narrow, wide] = style === 'bars' ? [15, 30] : [56, 120]
-  return width >= 200 ? wide : narrow
+  if (style === 'pixels') return Math.max(4, Math.floor(width / DOT))
+  if (style === 'bars') return width >= 200 ? 30 : 15
+  // No more points than there are pixels for.
+  return width >= 200 ? 120 : within(Math.floor(width / 2), 4, 56)
 }
 
 /** The class that gives something its colour by how high it is, or none without a heatmap. */
 export const heatOf = (value: number, look: Pick<Look, 'heat'>): string => (look.heat ? ` h${within(Math.round(((value - COLD) / (WARM - COLD)) * 4), 0, 4)}` : '')
 
-/** The graph's shapes. `lit` is the stretch being read with the pointer or the keys, or null. */
-export function shapesOf(spec: Spec, look: Look, slots: readonly (Slot | null)[], frame: Frame, size: Size, lit: number | null): Shape[] {
+/** The graph's shapes. `lit` is the stretch being read with the pointer or the keys, or null. `whole`
+ *  is what this is a part of, when that is drawn behind it: nothing of it shows through, and both have
+ *  the colour of how high it is. */
+export function shapesOf(spec: Spec, look: Look, slots: readonly (Slot | null)[], frame: Frame, size: Size, lit: number | null, whole: readonly (Slot | null)[] | null = null): Shape[] {
   if (size.width < 1 || size.height < 1) return []
   const paths = new Map<string, string>()
   const add = (ink: string, d: string): void => void paths.set(ink, (paths.get(ink) ?? '') + d)
   const last = slots.length - 1
   const over = (value: number, k: number): boolean => (spec.limit === null ? spec.alarm && k === last : value >= spec.limit)
+  const tint = (value: number, k: number): string => {
+    const height = whole?.[k]?.mean ?? value
+    return over(height, k) ? ' over' : heatOf((height / spec.top) * 100, look)
+  }
   const draw = { bars: spec.fills ? steps : bars, lines, pixels }[look.style]
-  draw({ spec, look, slots, frame, ...size, lit, add, over })
+  draw({ spec, slots, frame, ...size, lit, part: whole !== null, add, over, tint })
   return [...paths].map(([ink, d]) => ({ ink, d }))
 }
 
 type Pen = Size & {
   spec: Spec
-  look: Look
   slots: readonly (Slot | null)[]
   frame: Frame
   lit: number | null
+  part: boolean
   add(ink: string, d: string): void
   over(value: number, k: number): boolean
+  /** The class of its colour: a warning, how high it is in a heatmap, or none. */
+  tint(value: number, k: number): string
 }
 
 /** A bar's two parts: its average, strong, and up to its highest reading, faint. */
-function bars({ spec, look, slots, width, height, lit, add, over }: Pen): void {
+function bars({ spec, slots, width, height, lit, add, tint }: Pen): void {
   const step = width / slots.length
   const inset = step * 0.14
   const bar = (k: number, tall: number): string => {
@@ -84,7 +93,7 @@ function bars({ spec, look, slots, width, height, lit, add, over }: Pen): void {
   slots.forEach((slot, k) => {
     if (!slot) return
     const high = (value: number): number => round((within(value / spec.top, 0, 1) * height))
-    const colour = over(slot.mean, k) ? ' over' : heatOf((slot.mean / spec.top) * 100, look)
+    const colour = tint(slot.mean, k)
     const now = k === (lit ?? slots.length - 1) ? ' now' : ''
     if (high(slot.peak) > high(slot.mean)) add(`peak${colour}${now && lit !== null ? ' now' : ''}`, bar(k, high(slot.peak)))
     add(`mean${colour}${now}`, bar(k, Math.max(1.5, high(slot.mean))))
@@ -92,12 +101,12 @@ function bars({ spec, look, slots, width, height, lit, add, over }: Pen): void {
 }
 
 /** Solid steps with a line on top. */
-function steps({ spec, look, slots, width, height, lit, add, over }: Pen): void {
+function steps({ spec, slots, width, height, lit, add, tint }: Pen): void {
   const x = (k: number): number => Math.round((k * width) / slots.length)
   slots.forEach((slot, k) => {
     if (!slot) return
     const y = round(height - within(slot.mean / spec.top, 0, 1) * height)
-    const colour = over(slot.mean, k) ? ' over' : heatOf((slot.mean / spec.top) * 100, look)
+    const colour = tint(slot.mean, k)
     const now = k === (lit ?? slots.length - 1) ? ' now' : ''
     add(`body${colour}${now && lit !== null ? ' now' : ''}`, `M${x(k)} ${height}V${y}H${x(k + 1)}V${height}Z`)
     add(`edge${colour}${now}`, `M${x(k)} ${y}h${x(k + 1) - x(k)}v1.5H${x(k)}Z`)
@@ -135,7 +144,7 @@ function newest({ t, v }: Series, frame: Frame): { at: number; value: number } |
   return null
 }
 
-function lines({ spec, slots, frame, width, height, lit, add, over, look }: Pen): void {
+function lines({ spec, slots, frame, width, height, lit, part, add, over, tint }: Pen): void {
   const x = (at: number): number => within((at - frame.start) / (frame.end - frame.start), 0, 1) * width
   const y = (value: number): number => (1 - within(value / spec.top, 0, 1)) * height
   // Stretches that follow one another are one line; a missing one breaks it.
@@ -156,10 +165,12 @@ function lines({ spec, slots, frame, width, height, lit, add, over, look }: Pen)
       continue
     }
     const d = curve(run)
-    add('area', `${d}L${round(run.at(-1)![0])} ${height}L${round(run[0]![0])} ${height}Z`)
+    const area = `${d}L${round(run.at(-1)![0])} ${height}L${round(run[0]![0])} ${height}Z`
+    if (part) add('under', area)
+    add('area', area)
     add('line', d)
   }
-  const mark = (at: number, value: number, k: number): void => add(`dot${over(value, k) ? ' over' : heatOf((value / spec.top) * 100, look)}`, dot(x(at), y(value), 3.5))
+  const mark = (at: number, value: number, k: number): void => add(`dot${tint(value, k)}`, dot(x(at), y(value), 3.5))
   const read = lit === null ? null : slots[lit]
   if (read) {
     add('rule', `M${round(x(read.at)) - 0.5} 0h1V${height}h-1Z`)

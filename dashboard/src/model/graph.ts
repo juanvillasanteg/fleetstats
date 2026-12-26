@@ -1,7 +1,7 @@
 // A graph at the size it has on screen: its stretches of time, and what one of them says when it
 // is read with the pointer or the keys.
 import { slotsFor, type Spec, type Style } from '../charts/plan.ts'
-import { frameOf, slotsOf, type Frame, type Slot } from '../charts/slots.ts'
+import { frameOf, slotsOf, type Frame, type Series, type Slot } from '../charts/slots.ts'
 import { clock } from '../text/figures.ts'
 
 const MINUTE = 60_000
@@ -11,6 +11,37 @@ export type Divided = { frame: Frame; slots: (Slot | null)[] }
 export function divide(spec: Spec, style: Style, width: number, period: number, now: number): Divided {
   const frame = frameOf(period, slotsFor(style, width), now)
   return { frame, slots: slotsOf(spec.series, frame) }
+}
+
+/** How much of the height is for the first of two series, the other one hanging from it: what comes in
+ *  has more room than what goes out. */
+export const HANGS_AT = 0.6
+
+/** The value that was read at each moment of `slots`, or null where there is none. */
+function readAtOf({ t, v }: Series, slots: readonly (Slot | null)[]): (number | null)[] {
+  const out: (number | null)[] = new Array(slots.length).fill(null)
+  let i = t.length - 1
+  for (let k = slots.length - 1; k >= 0; k -= 1) {
+    const at = slots[k]?.at
+    if (at === undefined) continue
+    while (i >= 0 && t[i]! > at) i -= 1
+    if (t[i] === at) out[k] = v[i] ?? null
+  }
+  return out
+}
+
+/** Each series of a graph at the size it has on screen. A third one is what the first two add up to:
+ *  then each is its average alone, with no peak, and a line goes through all of them where it does
+ *  through the whole. What stands out in one does not in the others, and a part could come to more than
+ *  the whole. */
+export function divideAll(specs: readonly Spec[], style: Style, width: number, period: number, now: number): Divided[] {
+  const all = specs.map((spec) => divide(spec, style, width, period, now))
+  const whole = all[2]?.slots
+  if (!whole) return all
+  return all.map(({ frame, slots }, i) => {
+    const picks = readAtOf(specs[i]!.series, whole)
+    return { frame, slots: slots.map((slot, k) => (slot && whole[k] ? { mean: slot.mean, peak: slot.mean, pick: picks[k] ?? slot.mean, at: whole[k].at } : null)) }
+  })
 }
 
 /** `value` is null where nothing was read. `when` is the stretch a bar stands for ("13:44-13:46"),

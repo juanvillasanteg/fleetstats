@@ -3,7 +3,7 @@
 // none, there is what was read since the panel was opened.
 import { CORE_STEP_MS, CoreRing } from '../../../src/core-history.ts'
 import type { MachineView, PackedCores } from '../../../src/model.ts'
-import type { Frame } from '../charts/slots.ts'
+import type { Frame, Series } from '../charts/slots.ts'
 
 /** What is known of one host. */
 export type Cores = {
@@ -15,6 +15,8 @@ export type Cores = {
   columns(frame: Frame): (number[] | null)[]
   /** The lowest and the highest of each core from `from` on, in averages of 5 s. */
   ranges(from: number): { low: number; high: number }[]
+  /** Each core as a series of its averages of 5 s. */
+  each(): Series[]
 }
 
 export type CoreHistory = {
@@ -30,6 +32,8 @@ type Host = {
   /** The columns that are over, by their time and length: they are given again as they are, so
    *  that what is drawn of them is left alone. */
   over: Map<string, number[]>
+  /** Each core as a series, until there is another reading. */
+  each: { last: number; series: Series[] } | null
 }
 /** Enough for the three periods. */
 const KEPT_COLUMNS = 200
@@ -74,13 +78,29 @@ function rangesOf({ ring }: Host, from: number): { low: number; high: number }[]
   return out
 }
 
+function eachOf(host: Host, since: number): Series[] {
+  const { ring } = host
+  if (host.each?.last === ring.last) return host.each.series
+  const t: number[] = []
+  const v = Array.from({ length: ring.count }, (): number[] => [])
+  for (let start = since; start < ring.last; start += CORE_STEP_MS) {
+    const loads = ring.read(start)
+    if (!loads) continue
+    t.push(start + CORE_STEP_MS / 2)
+    loads.forEach((load, i) => v[i]!.push(load))
+  }
+  const series = v.map((values) => ({ t, v: values }))
+  host.each = { last: ring.last, series }
+  return series
+}
+
 export function coreHistory(): CoreHistory {
   const hosts = new Map<string, Host>()
 
   function hostWith(id: string, count: number): Host {
     let host = hosts.get(id)
     if (host?.ring.count !== count) {
-      host = { ring: new CoreRing(count), asked: false, over: new Map() }
+      host = { ring: new CoreRing(count), asked: false, over: new Map(), each: null }
       hosts.set(id, host)
     }
     return host
@@ -103,12 +123,13 @@ export function coreHistory(): CoreHistory {
       if (!packed) return
       host.ring.take(packed)
       host.over.clear()
+      host.each = null
     },
     of(id) {
       const host = hosts.get(id)
       const since = host?.ring.since
       if (!host || typeof since !== 'number') return null
-      return { since, asked: host.asked, columns: (frame) => columnsOf(host, frame), ranges: (from) => rangesOf(host, from) }
+      return { since, asked: host.asked, columns: (frame) => columnsOf(host, frame), ranges: (from) => rangesOf(host, from), each: () => eachOf(host, since) }
     }
   }
 }

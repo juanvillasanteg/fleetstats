@@ -89,5 +89,11 @@ export function inWords(ms: number): string {
   return minutes < 60 ? say('time.inWords.minutes', { count: minutes }) : say('time.inWords.hours', { count: Math.round(minutes / 60) })
 }
 
+/** How long a host takes to answer. */
+export const latency = (ms: number): string => say('unit.ms', { value: figure(ms) })
+
+/** How much time the graphs cover: "30 min", and whole hours from one up. */
+export const span = (minutes: number): string => (minutes < 60 ? say('time.minutes', { count: minutes }) : say('time.hours.whole', { count: minutes / 60 }))
+
 /** How often, for the settings: "500 ms", "2 s". */
-export const pace = (ms: number): string => (ms < SECOND ? say('unit.ms', { value: figure(ms) }) : say('unit.seconds', { value: figure(ms / SECOND) }))
+export const pace = (ms: number): string => (ms < SECOND ? latency(ms) : say('unit.seconds', { value: figure(ms / SECOND) }))

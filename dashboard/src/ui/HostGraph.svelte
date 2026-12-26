@@ -15,7 +15,7 @@
   let read = $state.raw<Read | null>(null)
   const view = $derived(shown(graph, read))
   const valueOf = (figure: string): string => (figure === '–' ? say('graph.none') : say('unit.percent', { value: figure }))
-  const words = (reads: Read[] | null): string => (reads ? say('graph.then', { span: reads[0]!.when, value: valueOf(shown(graph, reads[0]!).figure) }) : say('graph.now', { value: valueOf(shown(graph, null).figure) }))
+  const words = (reads: Read[] | null): string => valueOf(shown(graph, reads && reads[0]!).figure)
 
   const open = (event: MouseEvent): void => {
     event.stopPropagation()

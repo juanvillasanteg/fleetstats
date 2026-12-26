@@ -1,11 +1,13 @@
 // What the panel works out of a host's readings (dashboard/src/model): how it is and why, and
 // a card that leaves out whatever is missing. Every value is invented.
+import { readdirSync, readFileSync } from 'node:fs'
 import { assert, describe, test } from 'orca/testing'
 import { host, SCENES, THRESHOLDS } from '../dashboard/dev/samples.ts'
 import { en } from '../dashboard/src/text/en.ts'
-import { clock, degrees, diskSize, gibTotal, inWords, lasting, memorySize, speed, speedFull, watts } from '../dashboard/src/text/figures.ts'
+import { clock, degrees, diskSize, gibTotal, inWords, lasting, memorySize, span, speed, speedFull, watts } from '../dashboard/src/text/figures.ts'
 import { figure, say, type Key } from '../dashboard/src/text/index.ts'
 import type { Fleet } from '../dashboard/src/model/fleet.ts'
+import { hoursOf } from '../dashboard/src/model/graph.ts'
 import { changeOf, lastOf, overSince, summaryOf } from '../dashboard/src/model/history.ts'
 import { batteryOf, cardOf, gpuName, shown, type Card } from '../dashboard/src/model/host.ts'
 import { awaitedOf, noticeOf } from '../dashboard/src/model/notice.ts'
@@ -76,6 +78,18 @@ describe('texts', () => {
     assert.deepEqual([degrees(71, false), degrees(71, true)], ['71 °C', '160 °F'])
     assert.equal(figure(1234.5, 1), '1,234.5')
   })
+  test('the time the graphs cover is said in hours from one up, for whenever there are longer ones', () => {
+    assert.deepEqual([5, 30, 60, 360].map(span), ['5 min', '30 min', '1 h', '6 h'])
+    const hours = (period: number): number => hoursOf('bars', 320, period * MIN, NOW).length
+    assert.ok([5, 15, 30, 60, 360].map(hours).every((count) => count >= 2 && count <= 5))
+  })
+  test('no text is left that nothing says', () => {
+    const root = new URL('../dashboard/src/', import.meta.url)
+    const files = readdirSync(root, { recursive: true, encoding: 'utf8' }).filter((name) => /\.(ts|svelte)$/.test(name) && !name.endsWith('en.ts'))
+    const said = files.map((name) => readFileSync(new URL(name.replaceAll('\\', '/'), root), 'utf8')).join('\n')
+    const built = [...said.matchAll(/`([a-zA-Z.]+\.)\$\{/g)].map(([, family]) => family!)
+    assert.deepEqual(Object.keys(en).filter((key) => !said.includes(`'${key}'`) && !built.some((family) => key.startsWith(family))), [])
+  })
   test('lengths of time are short on a card', () => {
     assert.deepEqual([lasting(40 * SEC), lasting(12 * MIN), lasting(134 * MIN), lasting(103 * 60 * MIN)], ['40 s', '12 min', '2h 14m', '4d 7h'])
     assert.match(clock(NOW), /^\d\d:\d\d$/)
@@ -145,7 +159,7 @@ describe('how a host is', () => {
 })
 
 describe('why', () => {
-  const story = (m: MachineView, over: Partial<Fleet> = {}): string => card(m, [], over).story
+  const story = (m: MachineView, over: Partial<Fleet> = {}): string => card(m, [], over).how.why
   test('what is over its limit, and since when', () => {
     assert.equal(story(machine((i) => [i < 36 ? 91 : 30, 40])), 'CPU has been above 85% for 3 minutes.')
     assert.equal(story(machine(() => [20, 90])), 'Memory has been above 88% for at least 30 minutes.')
@@ -208,22 +222,25 @@ describe('why', () => {
   test('a host that is gone says since when, and what it was doing', () => {
     const m = machine(undefined, { online: false, status: 'offline', lastSeenAt: NOW - 134 * MIN, cpu: { percent: null, source: null, perCore: null, groups: null }, memory: null })
     const gone = card(m)
-    assert.match(gone.story, /^Last seen 2h 14m ago, at \d\d:\d\d\.$/)
-    assert.equal(gone.last, 'Its last reading: CPU 20%, memory 40%.')
+    assert.match(gone.how.why, /^Last seen 2h 14m ago, at \d\d:\d\d\.$/)
+    assert.deepEqual([gone.how.text, gone.aside, gone.last], ['Offline', '2h 14m ago', 'Last reading: CPU 20%, memory 40%'], 'and in sight, only since when')
     assert.deepEqual([gone.live, gone.graphs, gone.facts, gone.watts, gone.battery], [false, [], [], null, null])
     const lost = card({ ...m, lost: { how: 'unanswered', since: NOW - 3 * MIN, lastReadingAt: null, level: 'critical', summary: '' } })
-    assert.deepEqual([lost.alarm, lost.story], [true, 'It stopped answering 3 min ago, short of memory.'])
-    assert.equal(card({ ...m, lastSeenAt: null, history: { t: [], cpu: [], mem: [] } }).story, 'It has not answered yet.')
+    assert.deepEqual([lost.alarm, lost.aside, lost.how.why], [true, '3 min ago, short of memory', 'It stopped answering 3 min ago, short of memory.'])
+    const never = card({ ...m, lastSeenAt: null, history: { t: [], cpu: [], mem: [] } })
+    assert.deepEqual([never.aside, never.how.why], ['no answer yet', 'It has not answered yet.'])
   })
   test('readings that stopped are not told as now', () => {
     const m = machine()
-    assert.equal(cardOf(m, fleetOf([m], { now: NOW + 5 * MIN })).story, 'Its last reading is 5 min old.')
+    const { aside, how } = cardOf(m, fleetOf([m], { now: NOW + 5 * MIN }))
+    assert.deepEqual([aside, how.why], ['read 5 min ago', 'Its last reading is 5 min old.'])
+    assert.equal(card(m).aside, '', 'and of one that is read there is only the word')
   })
 })
 
 describe('a card', () => {
   const parts = (c: Card): string => c.graphs.map(({ part }) => part).join(' ')
-  const names = (c: Card): string => c.facts.map((fact) => fact?.part ?? '-').join(' ')
+  const names = (c: Card): string => c.facts.map((fact) => fact?.id ?? '-').join(' ')
   const all = (scene: keyof typeof SCENES): Card[] => {
     const machines = SCENES[scene](NOW)
     return machines.map((m) => cardOf(m, fleetOf(machines)))
@@ -241,6 +258,7 @@ describe('a card', () => {
     const [laptop, wsl, amd] = all('three') as [Card, Card, Card]
     assert.deepEqual([parts(laptop), names(laptop)], ['cpu gpu memory', 'disk vram network'])
     assert.deepEqual([parts(wsl), names(wsl)], ['cpu memory', 'disk network'])
+    assert.equal(laptop.facts[1]!.part, 'gpu', 'its memory is in the panel of the GPU')
     assert.deepEqual([laptop.graphs[1]!.note, amd.graphs[1]!.note], ['Iris Xe', '71 °C · 318 W'])
     const [macbook, , basic] = all('macs') as [Card, Card, Card]
     assert.equal(names(macbook), 'disk - network', 'a Mac\'s GPU has no memory of its own to tell')

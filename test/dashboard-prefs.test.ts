@@ -12,16 +12,22 @@ test('bars and cool colours to begin with, and what was chosen afterwards', () =
   assert.deepEqual(loadPrefs(store()), DEFAULTS)
   assert.deepEqual([DEFAULTS.style, DEFAULTS.colors], ['bars', 'cool'])
   const s = store()
-  const chosen = { ...DEFAULTS, style: 'pixels', rate: 500, order: ['b', 'a'], hosts: 3, page: 'b', panel: { host: 'b', part: 'gpu' } } as const
+  const chosen = { ...DEFAULTS, style: 'pixels', rate: 500, cores: 'map', order: ['b', 'a'], hosts: 3, page: 'b', panel: { host: 'b', part: 'gpu' } } as const
   savePrefs(s, { ...chosen, order: [...chosen.order] })
   assert.deepEqual(loadPrefs(s), chosen)
 })
 
 test('what is not understood is the default, one by one', () => {
-  const prefs = loadPrefs(store({ [KEY]: { style: 'pie', colors: 'heat', rate: 3, minutes: '30', order: [1, 'a'], page: 7, panel: { host: 'a', part: 'fan' } } }))
+  const prefs = loadPrefs(store({ [KEY]: { style: 'pie', colors: 'heat', rate: 3, minutes: '30', cores: 'list', order: [1, 'a'], page: 7, panel: { host: 'a', part: 'fan' } } }))
   assert.deepEqual(prefs, { ...DEFAULTS, colors: 'heat', order: ['a'] })
   assert.deepEqual(loadPrefs(store({ [KEY]: 'not json' })), DEFAULTS)
   assert.deepEqual(loadPrefs(store({ [KEY]: 'null' })), DEFAULTS)
+})
+
+test('the panel that was open is still there after it has moved into another one', () => {
+  const panelOf = (part: unknown) => loadPrefs(store({ [KEY]: { panel: { host: 'a', part } } })).panel
+  assert.deepEqual([panelOf('vram'), panelOf('gpu')], [{ host: 'a', part: 'gpu' }, { host: 'a', part: 'gpu' }])
+  assert.deepEqual([panelOf('toString'), panelOf(null), panelOf(undefined)], [null, null, null])
 })
 
 test('how many hosts there were is a whole number, of at least this computer, and not one that nobody has', () => {

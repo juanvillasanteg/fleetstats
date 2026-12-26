@@ -5,8 +5,8 @@ import { clock, inWords, lasting, percent } from '../text/figures.ts'
 import { say } from '../text/index.ts'
 import { seriesOf, type Fleet } from './fleet.ts'
 import { changeOf, lastOf, NOTABLE, overSince, toldOf } from './history.ts'
-import { memoryOf, type Status } from './status.ts'
-import { some } from './view.ts'
+import { memoryOf, statusOf, type Status } from './status.ts'
+import { noteOf, some, type Note } from './view.ts'
 
 const MINUTE = 60_000
 /** Pressure a Mac carries over failed reads for longer than this is not judged (src/health.ts). */
@@ -61,6 +61,29 @@ export function lastWords(machine: MachineView): string | null {
   return memory === null ? null : say('story.last.memory', { memory: percent(memory) })
 }
 
+/** For how long the newest reading of a host that is read has been the newest, once that is too long
+ *  for its figures to be of now. */
+function staleFor(machine: MachineView, { now, rate }: Fleet): number | null {
+  const age = now - (machine.history.t.at(-1) ?? machine.updatedAt)
+  return machine.online && age > Math.max(STALE_MS, 4 * rate) ? age : null
+}
+
+/** What goes in sight beside the word for how a host is: since when there is nothing new of it. */
+export function asideOf(machine: MachineView, fleet: Fleet): string {
+  const { lost, lastSeenAt: seen, online, status } = machine
+  const stale = staleFor(machine, fleet)
+  if (stale) return say('aside.stale', { ago: lasting(stale) })
+  if (online || status === 'connecting') return ''
+  if (lost) return say('aside.lost', { ago: lasting(fleet.now - lost.since) })
+  return seen === null ? say('aside.neverSeen') : say('note.ago', { ago: lasting(fleet.now - seen) })
+}
+
+/** How a host is, in a word, and why. */
+export function howOf(machine: MachineView, fleet: Fleet): Note {
+  const status = statusOf(machine)
+  return noteOf([say(`state.${status.level}`), storyOf(machine, status, fleet)])
+}
+
 export function storyOf(machine: MachineView, status: Status, fleet: Fleet): string {
   const { now } = fleet
   if (status.level === 'connecting') return say('story.connecting')
@@ -70,8 +93,8 @@ export function storyOf(machine: MachineView, status: Status, fleet: Fleet): str
     const seen = machine.lastSeenAt
     return seen === null ? say('story.neverSeen') : say('story.seen', { ago: lasting(now - seen), at: clock(seen) })
   }
-  const age = now - (machine.history.t.at(-1) ?? machine.updatedAt)
-  if (age > Math.max(STALE_MS, 4 * fleet.rate)) return say('story.stale', { ago: lasting(age) })
+  const stale = staleFor(machine, fleet)
+  if (stale) return say('story.stale', { ago: lasting(stale) })
 
   const cpu = seriesOf(machine, 'tot')
   if (status.metric === 'memory') return memoryStory(machine, machine.health.memory as Exclude<HealthLevel, 'ok'>, fleet)

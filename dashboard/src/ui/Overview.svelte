@@ -82,7 +82,7 @@
 <style>
   .head { padding-top: 9px; }
   /* The most that the card of a host takes: what its graphs may (HostCard.svelte), and the text. And
-     the least, when there is no room for them all and no text takes two lines. */
+     the least, when there is no room for them all. */
   main { --tall: calc(120px + 152px); --least: 218px; }
   @media (max-width: 350px) { main { --least: 216px; } }
   main > :global(.coming) { flex: 1 0 auto; min-height: var(--least); max-height: var(--tall); }
