@@ -12,10 +12,11 @@ type Memory = NonNullable<MachineView['memory']>
 
 const HEIGHT = 108
 
-/** What is in use, and of how much. What Orca reads of a Mac is its pressure, which is not an amount. */
-function amountOf(memory: Memory): Note {
+/** What is in use, and of how much. What Orca reads of a Mac is its pressure, which is not an amount, and is
+ *  said to be that unless the graph it is beside is `named` so. */
+function amountOf(memory: Memory, named = false): Note {
   const total = memoryTotal(memory.total)
-  return memory.kind === 'pressure' ? noteOf([say('note.pressure'), say('why.pressure')], say('note.total', { total })) : noteOf(say('note.ofTotal', { used: gib(memory.used), total }))
+  return memory.kind === 'pressure' ? noteOf(!named && say('note.pressure'), [say('note.total', { total }), say('why.pressure')]) : noteOf(say('note.ofTotal', { used: gib(memory.used), total }))
 }
 
 function usage(host: Host, memory: Memory): Chart | null {
@@ -24,7 +25,7 @@ function usage(host: Host, memory: Memory): Chart | null {
     title: say(memory.kind === 'pressure' ? 'block.pressure' : 'block.inUse'),
     // A Mac's is judged by its pressure, which has a graph of its own.
     why: memory.kind === 'used' ? say('why.macMemory') : memory.reliable && limitsOf(fleet.thresholds.memory),
-    note: amountOf(memory),
+    note: amountOf(memory, true),
     now: memory.percent,
     limit: limitOf(machine, 'memory', fleet.thresholds),
     alarm: isAlarming(machine.health.memory),

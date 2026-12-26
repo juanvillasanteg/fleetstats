@@ -49,7 +49,7 @@ async function busyWindows(doing: Doing) {
   const answers: Record<string, () => unknown> = {
     net: adapter,
     nic: adapter,
-    vms: () => (work(), state.knows ? { t: Math.floor(did.guests) } : null)
+    vms: () => (work(), state.knows ? { t: Math.floor(did.guests), s: 0 } : null)
   }
   const spawn: SpawnHost = () => {
     let say: (text: string) => void = () => {}

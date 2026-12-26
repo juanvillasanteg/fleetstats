@@ -1,5 +1,6 @@
 // The panel's state: what was read, what is open and what the person chose. The components show it
 // and call its methods; everything they show is worked out by the functions of model/.
+import { untrack } from 'svelte'
 import { SvelteMap } from 'svelte/reactivity'
 import { repository, version } from '../../../orca-plugin.json'
 import { HISTORY_WINDOW_MS } from '../../../src/history.ts'
@@ -14,7 +15,7 @@ import { loadPrefs, savePrefs, storeOf, type Place, type Prefs } from '../data/p
 import { orcaSetting, type SettingLine } from '../data/setting.ts'
 import { sshLine, type SshLine } from '../data/ssh.ts'
 import { comingOf, withRoom, type Room } from '../model/coming.ts'
-import { arrange, type Fleet, type Machine } from '../model/fleet.ts'
+import { arrange, reordered, type Fleet, type Machine } from '../model/fleet.ts'
 import { cardOf, type Card, type Part } from '../model/host.ts'
 import { awaitedOf, isAlone, isListed, isWaiting, noticeOf } from '../model/notice.ts'
 import { hostOf } from '../model/page.ts'
@@ -29,6 +30,11 @@ import { Wait } from './wait.svelte.ts'
 const MINUTE = 60_000
 /** The components whose panel names processes, or says how many there are. */
 const NAMING: ReadonlySet<Part> = new Set<Part>(['cpu', 'memory', 'processes', 'power', 'battery', 'system'])
+
+/** Processes are not asked for more often than this, however fast the rest is read. */
+const PROCESSES_MS = 1_000
+/** For how many times that it would have been asked for a list of processes is still taken for how the host is. */
+const LIST_TIMES = 3
 
 /** Every host's card, the same with room for those that are still to come, what is said of these, and
  *  the time the graphs end at and cover. */
@@ -118,6 +124,9 @@ export class Panel {
 
   /** The newest list of processes, and whose it is. */
   #answer: ProcessAnswer | null = $state.raw(null)
+  /** Until when it says how the host is, in the time of what is on screen: while the readings are paused, that
+   *  does not go on. */
+  #recent = 0
   /** For the one that is asked for to come. */
   #list = new Wait()
   /** The host whose processes something on screen names, if any: only then are they asked for. */
@@ -159,11 +168,19 @@ export class Panel {
     return this.#feed.watchTraffic(id, (days) => (this.#traffic = { id, days }))
   }
 
+  /** The processes are asked for after a while without: what was known long ago is not left there meanwhile. */
+  #awaitProcesses(): void {
+    if (this.now > this.#recent) this.#answer = null
+    this.#list.begin()
+  }
+
   /** Keeps a host's processes coming; returns what stops it. */
   nameProcesses(id: string): () => void {
-    this.#list.begin()
-    const stop = this.#feed.watchProcesses(id, this.prefs.rate, (answer) => {
+    const every = Math.max(PROCESSES_MS, this.prefs.rate)
+    untrack(() => this.#awaitProcesses())
+    const stop = this.#feed.watchProcesses(id, every, (answer) => {
       this.#answer = answer
+      this.#recent = this.now + LIST_TIMES * every
       if (answer.state === 'ok') this.#list.end()
       else this.#list.begin()
     })
@@ -206,7 +223,7 @@ export class Panel {
     this.#ssh = sshLine(orca)
     this.unit = orcaSetting(orca.settings, 'fahrenheit', (value) => value === true, (fahrenheit) => (this.#unit = fahrenheit))
     this.bar = orcaSetting(orca.settings, 'statusBar', statusBarShows, (shows) => (this.statusBar = shows))
-    this.#feed = openFeed(orca, this.#watching(), (view, now) => {
+    this.#feed = openFeed(orca, this.#watching(), (view, now, back) => {
       this.#cores.record(view.machines)
       this.#expect(view)
       // It may be an old one, so what it says is only a reason to ask.
@@ -215,6 +232,7 @@ export class Panel {
       this.now = now
       this.#look()
       if (isListed(view)) this.#forget()
+      if (back && this.naming !== null) this.#awaitProcesses()
     })
   }
 
@@ -238,6 +256,11 @@ export class Panel {
     if (isWaiting(view)) this.wait.begin({ limited: view.ready })
     else this.wait.end()
     if (isListed(view) && view.machines.length !== this.prefs.hosts) this.choose({ hosts: view.machines.length })
+  }
+
+  /** Puts the hosts that were as in `before` as in `after`. */
+  reorder(before: readonly string[], after: readonly string[]): void {
+    this.choose({ order: reordered(this.prefs.order, before, after) })
   }
 
   /** What was open the last time and is not on screen will not open by itself any more: Orca does not

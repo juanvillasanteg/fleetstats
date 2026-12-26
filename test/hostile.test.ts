@@ -11,6 +11,9 @@ import { assert, test } from 'orca/testing'
 /** With nothing said for this long, in ms, it is not coming back: each thing takes a moment, and
  *  this is not for telling whether it is fast. */
 const HUNG_MS = 20_000
+/** The same until it says that it has started. That is not what is looked at here, and a busy computer has taken
+ *  over 20 s to load it all: this is only for not waiting for ever. */
+const START_MS = 5 * 60_000
 
 /** What is wrong with something in `part`; after what never ends nothing else is tried. */
 function faults(part: string): Promise<{ wrong: string[]; done: string[] }> {
@@ -23,7 +26,7 @@ function faults(part: string): Promise<{ wrong: string[]; done: string[] }> {
       wrong.push(`${on}: never ends`)
       resolve()
     }
-    let timer = setTimeout(hung, HUNG_MS)
+    let timer = setTimeout(hung, START_MS)
     worker.on('error', reject)
     worker.on('message', (said: { what: string; wrong?: string; done?: true; over?: true }) => {
       clearTimeout(timer)

@@ -234,6 +234,17 @@ describe('alerts judged on the machine’s own beacons', () => {
   })
 })
 
+test('one that was critical by how much it has left says that, and not a milder word of macOS', async () => {
+  let hangFrom = Number.POSITIVE_INFINITY
+  const sim = await fleetWorker({ mac: () => ({ ...critical, pressure: 'warning' }), hang: (t) => t >= hangFrom })
+  await sim.advance(3 * 60_000)
+  hangFrom = sim.time.now()
+  await sim.advance(5 * 60_000)
+  assert.match(sim.shown.find((n) => n.title === 'Mac mini stopped answering')?.body ?? '', /^Last reading, \d+ s ago: memory pressure 96%, /)
+  assert.match(sim.statusBar().tooltip, /last reading: memory pressure 96%, /)
+  await sim.stop()
+})
+
 describe('fragile readings', () => {
   test('kernel warning with the Mac reading in only every second beacon still alerts (panel open, then closed)', async () => {
     for (const open of [true, false]) {

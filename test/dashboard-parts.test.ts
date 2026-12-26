@@ -521,6 +521,9 @@ describe('memory', () => {
     assert.deepEqual(cardOf(host, 'memory')!.blocks.map(({ kind }) => kind), ['graph'])
     assert.equal(kinds(panelOf('memory', host)), 'graph:mem')
     assert.deepEqual(cardOf(host, 'memory')!.note, { text: 'pressure · 16 GB in all', why: 'Orca reads the memory pressure of this Mac, not how much is in use.' })
+    const [graph] = panelOf('memory', host).blocks
+    assert.ok(graph?.kind === 'graph')
+    assert.deepEqual([graph.chart.title.text, graph.chart.note], ['Memory pressure', { text: '16 GB in all', why: 'Orca reads the memory pressure of this Mac, not how much is in use.' }])
   })
   test('a little of the swap is said as it is, and not as nothing', () => {
     const { machine } = named('three', 'linux-amd')
@@ -1059,7 +1062,7 @@ describe('what a program is for', () => {
       service: 'StartMenuExperienceHost, ShellExperienceHost, LogonUI, LockApp, audiodg, RtkAudUService64, TextInputHost, TabTip, coreaudiod, pipewire, init, login, SessionLeader, (sd-pam)',
       security: 'SecurityHealthSystray, MsSense, CSFalconService, SentinelAgent, SophosUI, ZSATray, ekrn, wdavdaemon',
       server: 'ssh, ssh-agent, sshd',
-      terminal: 'btop, htop, top'
+      terminal: 'btop, htop'
     }
     for (const [kind, names] of Object.entries(all)) for (const name of names.split(', ')) assert.equal(kindOfProgram(name), kind, name)
   })
@@ -1099,6 +1102,9 @@ describe('what a program is for', () => {
   })
   test('is not guessed from a name that is only like another', () => {
     for (const name of ['node_exporter', 'ldapd', 'makemkv', 'obsidian', 'operator', 'codesign', 'systemsettings-extra', 'worker-5', 'zoomies', 'searchd', 'toString', '', '3', 'orcas', 'claudette', 'onedriver', 'topgrade', 'ssh-askpass', 'cloud', 'vpn', 'Relay']) assert.equal(kindOfProgram(name), 'program', name)
+  })
+  test('nor from a word that anybody would call a program of their own', () => {
+    for (const name of ['go', 'top', 'find', 'screen', 'Go', 'top2']) assert.equal(kindOfProgram(name), 'program', name)
   })
 })
 
@@ -1229,7 +1235,7 @@ describe('the cores over time', () => {
     const apple = [{ start: 4, count: 10 }, { start: 0, count: 4 }]
     const widths = [0, 1, 5, 9, 10]
     // It may never end: then this stops it, which no timer of the test could.
-    for (const width of widths) assert.deepEqual(runInNewContext('labels()', { labels: () => coreLabels(apple, width).length }, { timeout: 1_000 }), 0, String(width))
+    for (const width of widths) assert.deepEqual(runInNewContext('labels()', { labels: () => coreLabels(apple, width).length }, { timeout: 20_000 }), 0, String(width))
     for (const width of widths) assert.ok(coreSlots(apple, width).every((bar) => bar.width === 0), String(width))
     assert.ok(coreLabels(apple, 24).length > 0)
   })

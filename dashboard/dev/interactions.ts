@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { after, before, describe, test } from 'node:test'
-import type { Browser, Locator, Page } from 'playwright-core'
+import type { Browser, Frame, Locator, Page } from 'playwright-core'
 import type { BatteryReading, MachineView } from '../../src/model.ts'
 import { AT_ONCE, launch, ORIGIN, serve, show, type Shown } from './browser.ts'
 import { BY_HEIGHT, COLORS, DEFAULTS, STYLES } from '../src/data/prefs.ts'
@@ -49,12 +49,12 @@ async function choose(page: Page, prefs: object): Promise<void> {
   await page.reload()
 }
 const ink = (what: Locator): Promise<string> => what.first().evaluate((node) => getComputedStyle(node).color)
-const focused = (page: Page): Promise<string> => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.tagName ?? '')
+const focused = (page: Page | Frame): Promise<string> => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.tagName ?? '')
 /** The first button of the overview, which has the focus when there is no card to give it to. */
 const FIRST = 'Period of every graph: 30\u00a0min'
 /** What the panel last told the worker it is showing. */
 const watched = (page: Page): Promise<unknown> => page.evaluate(() => (window.fake.requests.findLast(({ name }) => name === 'fleet.snapshot' || name === 'fleet.heartbeat')?.input as { view?: unknown }).view)
-const layers = (page: Page): Promise<string[]> => page.locator('[data-layer]:not([inert])').evaluateAll((all) => all.map((layer) => (layer as HTMLElement).dataset.layer!))
+const layers = (page: Page | Frame): Promise<string[]> => page.locator('[data-layer]:not([inert])').evaluateAll((all) => all.map((layer) => (layer as HTMLElement).dataset.layer!))
 const graph = (page: Page, host: string, part: string) => page.locator(`[data-id="${host}"] .tap[data-part="${part}"]`)
 /** Opens the panel with a host's page, or one of its panels, in front. */
 const at = (page: string | null, part?: string): Shown => ({ live: false, prefs: { [PREFS]: { page, ...(part ? { panel: { host: page, part } } : {}) } } })
@@ -185,6 +185,14 @@ const become = (page: Page, state: 'hidden' | 'visible'): Promise<void> =>
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
     document.dispatchEvent(new Event('visibilitychange'))
   }, state)
+/** The plugin starts again: for so long of the page's clock there are only the hosts it has by itself. */
+const restart = (on: Page | Frame, ms = 1_000): Promise<void> =>
+  on.evaluate((ms) => {
+    let all: MachineView[]
+    window.fake.change((machines) => (all = machines))
+    window.fake.startOver()
+    setTimeout(() => window.fake.change(() => all), ms)
+  }, ms)
 /** The shapes of what is on its way: how many are seen, and how many move. */
 const coming = (page: Page): Promise<[seen: number, moving: number]> =>
   page.evaluate(() => {
@@ -3012,7 +3020,11 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
           const name = said instanceof TransitionEvent ? said.propertyName : (said as AnimationEvent).animationName.replace(/^svelte-\w+-/, '')
           const its = now.get(on) ?? new Map()
           now.set(on, its)
-          if (how !== 'moving') return void (its.get(name)!.how = how)
+          if (how !== 'moving') {
+            // What was moving before is not of these.
+            if (its.has(name)) its.get(name)!.how = how
+            return
+          }
           const move = note(on, name)
           its.set(name, move)
           // What is taken away with its animation says so to nobody else.
@@ -3261,12 +3273,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }
     const kept = { host: 'linux-amd', part: 'cpu' }
     await on({ ...at('linux-amd', 'cpu'), clock: 'stopped' }, async (page) => {
-      await page.evaluate(() => {
-        let all: MachineView[]
-        window.fake.change((machines) => (all = machines))
-        window.fake.startOver()
-        setTimeout(() => window.fake.change(() => all), 1_000)
-      })
+      await restart(page)
       assert.deepEqual(await open(page), [['page'], 'BODY', 'linux-amd', kept])
       await page.clock.runFor(1_500)
       assert.deepEqual(await open(page), [['part'], 'BODY', 'linux-amd', kept])
@@ -3292,6 +3299,94 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     })
   })
 
+  test('and so does closing the panel of a component that the plugin starting again has closed and opened', () =>
+    on({ live: false, clock: 'stopped' }, async (page) => {
+      const opener = graph(page, 'linux-amd', 'cpu').locator('.plot')
+      const name = await opener.getAttribute('aria-label')
+      const close = async (): Promise<string> => {
+        assert.deepEqual(await layers(page), ['part'])
+        await page.keyboard.press('Escape')
+        assert.deepEqual(await layers(page), ['overview'])
+        return focused(page)
+      }
+      await opener.press('Enter')
+      assert.equal(await close(), name, 'it is what opened it')
+      for (const [goes, focus] of [[null, 'Open render-box'], ['local', 'Open Windows']] as const) {
+        await opener.press('Enter')
+        await restart(page)
+        assert.deepEqual([await layers(page), await focused(page)], [['overview'], FIRST])
+        // Where the person may go meanwhile.
+        if (goes) await page.locator(`[data-id="${goes}"] .who`).focus()
+        await page.clock.runFor(1_500)
+        assert.equal(await close(), focus)
+      }
+    }))
+
+  test('and so does closing one after the other a panel and its page, when their host has taken long to be back', () =>
+    on({ live: false, clock: 'stopped' }, async (page) => {
+      await page.locator('[data-id="linux-amd"] .who').press('Enter')
+      await card(page, 'cpu').locator('h2 button').first().press('Enter')
+      await restart(page, 12_000)
+      await page.clock.runFor(11_000)
+      assert.deepEqual(await layers(page), ['overview'], 'they are not waited for any more')
+      await page.clock.runFor(2_000)
+      for (const front of ['part', 'page']) {
+        assert.deepEqual(await layers(page), [front])
+        await page.keyboard.press('Escape')
+      }
+      assert.deepEqual([await layers(page), await focused(page)], [['overview'], 'Open render-box'])
+    }))
+
+  test('a panel that has gone with its page is not taken for the next one that is opened', () =>
+    on({ live: false }, async (page) => {
+      await page.locator('[data-id="linux-amd"] .who').press('Enter')
+      await card(page, 'cpu').locator('h2 button').first().press('Enter')
+      await page.evaluate(() => window.fake.change((machines) => machines.slice(0, -1)))
+      await drawn(page)
+      assert.deepEqual(await layers(page), ['overview'])
+      const opener = graph(page, 'wsl', 'cpu').locator('.plot')
+      await opener.press('Enter')
+      assert.deepEqual(await layers(page), ['part'])
+      await page.keyboard.press('Escape')
+      assert.equal(await focused(page), await opener.getAttribute('aria-label'))
+    }))
+
+  test('what closes or opens by itself leaves the focus where the person is writing, out of the panel', () =>
+    on({ scene: 'ten', live: false, clock: 'stopped' }, async (page) => {
+      await page.setContent(`<textarea></textarea><iframe src="${ORIGIN}/" style="width:406px;height:900px"></iframe>`)
+      const frame = (await (await page.waitForSelector('iframe')).contentFrame())!
+      const writing = page.locator('textarea')
+      /** Where the focus is, out of the panel and in it. */
+      const focus = async (): Promise<string[]> => [await page.evaluate(() => document.activeElement!.localName), await focused(frame)]
+      const openLast = async (): Promise<void> => {
+        await frame.locator('.host .who').last().click()
+        await frame.locator('[data-layer="page"] h1').waitFor()
+        assert.deepEqual(await focus(), ['iframe', 'Back to all hosts'])
+      }
+      const lastLeaves = async (): Promise<void> => {
+        await frame.evaluate(() => window.fake.change((machines) => machines.slice(0, -1)))
+        await later(page)
+        assert.deepEqual(await layers(frame), ['overview'])
+      }
+      await openLast()
+      await lastLeaves()
+      assert.deepEqual(await focus(), ['iframe', FIRST], 'whoever is in the panel is not left with none')
+      await openLast()
+      await writing.focus()
+      await lastLeaves()
+      assert.equal((await focus())[0], 'textarea', 'its host has left')
+      await openLast()
+      await writing.focus()
+      await restart(frame)
+      for (const shape of [1, 0]) {
+        assert.deepEqual([await frame.locator('[data-layer="page"] .names > .coming').count(), (await focus())[0]], [shape, 'textarea'], 'the plugin starts again')
+        await later(page)
+        await later(page)
+      }
+      await page.keyboard.type('still here')
+      assert.equal(await writing.inputValue(), 'still here')
+    }))
+
   /** All that moves, but for what is on its way. */
   const moving = (page: Page): Promise<number> => page.evaluate(() => document.getAnimations().filter((move) => (move as CSSAnimation).animationName?.includes('coming') !== true).length)
   test('a panel that was open since the last time is there as soon as its host, without moving or taking the focus', () =>
@@ -3304,24 +3399,29 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('but not once the person has done something else, which moves and takes the focus as always', async () => {
     const panel = { host: 'linux-amd', part: 'cpu' }
-    const after = async (page: Page, front: string, focus: string): Promise<void> => {
-      assert.deepEqual([await layers(page), await focused(page), (await moving(page)) > 0], [[front], focus, true])
+    /** `what` moves, or did: on a busy computer it may be over before anybody looks. */
+    const after = async (page: Page, front: string, focus: string, what = front): Promise<void> => {
+      assert.deepEqual([await layers(page), await focused(page)], [[front], focus])
+      await page.waitForFunction((what) => window.moves.some((move) => move.what === what), `${what} div.layer`)
       await page.clock.runFor(5_000)
       assert.deepEqual([await layers(page), await sheet(page).count(), (await saved(page)).panel], [[front], 0, null])
     }
     await on({ ...starting(1, { page: 'linux-amd', panel }), calm: false }, async (page) => {
       await page.clock.runFor(600)
+      await noteMoves(page)
       await page.getByRole('button', { name: 'Back to all hosts' }).click()
-      await after(page, 'overview', FIRST)
+      await after(page, 'overview', FIRST, 'page')
     })
     await on({ ...starting(1, { panel }), calm: false }, async (page) => {
       await page.clock.runFor(1_900)
+      await noteMoves(page)
       await page.locator('[data-id="local"] .who').focus()
       await page.keyboard.press('Enter')
       await after(page, 'page', 'Back to all hosts')
     })
     await on({ ...starting(1, { panel }), calm: false }, async (page) => {
       await page.clock.runFor(1_900)
+      await noteMoves(page)
       await pressSettings(page)
       await after(page, 'settings', 'Close')
     })
@@ -3338,15 +3438,9 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('a page keeps the focus while the plugin starts again, but does not take it from what is in front', () =>
     on({ live: false, clock: 'stopped' }, async (page) => {
-      const restart = async (): Promise<string[]> => {
+      const through = async (): Promise<string[]> => {
         const out: string[] = []
-        await page.evaluate(() => {
-          window.fake.change((machines) => {
-            setTimeout(() => window.fake.change(() => machines), 1_000)
-            return machines
-          })
-          window.fake.startOver()
-        })
+        await restart(page)
         for (const shape of [1, 0]) {
           assert.equal(await page.locator('[data-layer="page"] .names > .coming').count(), shape)
           out.push(await focused(page))
@@ -3356,11 +3450,11 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       }
       await page.locator('[data-id="linux-amd"] .who').click()
       await page.locator('[data-layer="page"]').getByRole('button', { name: 'Options' }).focus()
-      assert.deepEqual(await restart(), ['Back to all hosts', 'Back to all hosts'])
+      assert.deepEqual(await through(), ['Back to all hosts', 'Back to all hosts'])
       await pressSettings(page)
       await page.locator('[data-layer="settings"]').getByRole('button', { name: 'Lines' }).focus()
       const before = await focused(page)
-      assert.deepEqual(await restart(), [before, before])
+      assert.deepEqual(await through(), [before, before])
       assert.ok(await page.locator('[data-layer="settings"]').getByRole('button', { name: 'Lines' }).evaluate((node) => node === document.activeElement))
     }))
 
@@ -3386,6 +3480,52 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.deepEqual([await order(page), await layers(page), await changes(page)], [before, ['overview'], 0], 'nor does the browser scroll')
       await page.clock.runFor(12_000)
       assert.deepEqual([await page.locator('.movable').count(), await drag('small')], [9, ['server', 'small']])
+    }))
+
+  test('a card that is moved before Orca has said which hosts it has leaves the others their place', async () => {
+    const ids = ['server', 'local', 'unpaired', 'linux-amd', 'small', 'ssh-1', 'new']
+    /** With as many as there are before that: none is waited for. */
+    const shown: Shown = { ...starting(1, { hosts: 4, order: ids }), scene: 'ssh', calm: false }
+    const kept = async (page: Page): Promise<unknown> => (await saved(page)).order
+    const all = (page: Page, order: string[]): Promise<void> => page.waitForFunction((order) => [...document.querySelectorAll<HTMLElement>('.host')].map((card) => card.dataset.id).filter((id) => order.includes(id!)).join() === order.join(), order).then(() => undefined)
+    await on(shown, async (page) => {
+      await page.clock.runFor(1_900)
+      assert.deepEqual(await order(page), ['local', 'small', 'ssh-1', 'new'])
+      await page.locator('[data-id="local"] .who').press('Alt+ArrowDown')
+      assert.deepEqual([await order(page), await kept(page)], [['small', 'local', 'ssh-1', 'new'], ['server', 'small', 'unpaired', 'linux-amd', 'local', 'ssh-1', 'new']])
+      await page.clock.runFor(8_000)
+      await all(page, ['server', 'small', 'linux-amd', 'local', 'ssh-1', 'new'])
+    })
+    // The others come while it is in the air: it is the one that is moved.
+    await on(shown, async (page) => {
+      await page.clock.runFor(1_900)
+      await lift(page, 'ssh-1', -150)
+      await page.clock.runFor(8_000)
+      assert.equal((await order(page)).length, 4)
+      await page.mouse.up()
+      await later(page)
+      await all(page, ['server', 'local', 'linux-amd', 'ssh-1', 'small', 'new'])
+    })
+  })
+
+  test('a host that is missing from a list and is in the next one has its place, also when another card is moved meanwhile', () =>
+    on({ live: false, clock: true, prefs: { [PREFS]: { order: ['linux-amd', 'wsl', 'local'] } } }, async (page) => {
+      const away = async (meanwhile: () => Promise<unknown>): Promise<void> => {
+        const all = await page.evaluateHandle(() => {
+          let all: MachineView[]
+          window.fake.change((machines) => (all = machines).filter(({ id }) => id !== 'wsl'))
+          return all!
+        })
+        await later(page)
+        assert.equal((await order(page)).length, 2)
+        await meanwhile()
+        await page.evaluate((all) => window.fake.change(() => all), all)
+        await later(page)
+      }
+      await away(() => read(page))
+      assert.deepEqual(await order(page), ['linux-amd', 'wsl', 'local'])
+      await away(() => page.locator('[data-id="local"] .who').press('Alt+ArrowUp'))
+      assert.deepEqual(await order(page), ['local', 'wsl', 'linux-amd'])
     }))
 
   test('what comes in under 300 ms has nothing before it', async () => {
@@ -3606,6 +3746,65 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       }))
   }
 
+  test('the processes of a page are not those of long ago when it is back, but those of a moment ago stay until there are others', () =>
+    on({ live: false, clock: 'stopped' }, async (page) => {
+      const list = card(page, 'processes')
+      const row = page.locator('[data-id="linux-amd"] .who')
+      /** How many programs it names, whether its shape is seen, and whether it says anything else. */
+      const shown = async (): Promise<number[]> => [await list.locator('li').count(), (await coming(page))[0], await list.locator('.none').count()]
+      const covers: [string, () => Promise<unknown>, () => Promise<unknown>][] = [
+        ['a panel', () => card(page, 'disk').click(), () => page.keyboard.press('Escape')],
+        ['the overview', () => page.keyboard.press('Escape'), () => row.click()]
+      ]
+      await row.click()
+      for (const [what, leave, back] of covers) {
+        for (const [ms, there] of [[4_000, 5], [600_000, 0]] as const) {
+          await list.locator('li').nth(4).waitFor()
+          await answers(page, 'fleet.processes', 'late')
+          await leave()
+          await page.clock.runFor(ms)
+          await readAt(page, 10)
+          await back()
+          assert.deepEqual(await shown(), [there, 0, 0], `${what}, for ${ms} ms`)
+          await later(page)
+          assert.deepEqual(await shown(), [there, there ? 0 : 1, 0], `${what}, for ${ms} ms, and what comes is late`)
+          await page.evaluate(() => window.answer())
+        }
+      }
+      // With the readings stopped, all that is on screen is of when they were.
+      await list.locator('li').nth(4).waitFor()
+      await pause(page)
+      await card(page, 'disk').click()
+      await page.clock.runFor(600_000)
+      await page.keyboard.press('Escape')
+      await later(page)
+      assert.deepEqual(await shown(), [5, 0, 0])
+    }))
+
+  test('nor when the readings go on after a pause, or the panel is shown again', () =>
+    on({ ...at('linux-amd'), clock: 'stopped' }, async (page) => {
+      const list = card(page, 'processes')
+      const shown = async (): Promise<number[]> => [await list.locator('li').count(), (await coming(page))[0]]
+      const ways: [string, () => Promise<void>, () => Promise<void>][] = [
+        ['paused', () => pause(page), () => pause(page)],
+        ['hidden', () => become(page, 'hidden'), () => become(page, 'visible')]
+      ]
+      for (const [what, stops, goesOn] of ways) {
+        for (const [ms, there] of [[3_000, 5], [600_000, 0]] as const) {
+          await list.locator('li').nth(4).waitFor()
+          await answers(page, 'fleet.processes', 'late')
+          await stops()
+          await page.clock.runFor(ms)
+          assert.deepEqual(await shown(), [5, 0], `${what}, all is as it was`)
+          await goesOn()
+          assert.deepEqual(await shown(), [there, 0], `${what} for ${ms} ms`)
+          await later(page)
+          assert.deepEqual(await shown(), [there, there ? 0 : 1], `${what} for ${ms} ms, and what comes is late`)
+          await page.evaluate(() => window.answer())
+        }
+      }
+    }))
+
   /** Runs `check` at each width a sidebar may have. The panel starts again at each, in the same page:
    *  opening another one takes three times as long. */
   const atEachWidth = (shown: Shown, check: (page: Page, width: number) => Promise<void>): Promise<void> =>
@@ -3699,6 +3898,61 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         }))
         assert.ok(gaps.length && gaps.every((gap) => gap >= 4), `at ${width}: ${gaps}`)
       }
+    }))
+  for (const part of ['network', 'disk', 'power']) {
+    test(`the table under the graph of ${part} fits in its card at every width, with the longest figures there can be`, () =>
+      on({ ...at('linux-amd', part), scene: 'three' }, async (page) => {
+        const table = sheet(page).locator('table').first()
+        await table.waitFor()
+        /** The widths of the card at which the table takes more than it has, or a name is cut: to nothing, with the longest. */
+        const wrong = (longest = false): Promise<number[]> => table.evaluate((table, longest) => {
+          const card = table.parentElement!
+          const all: number[] = []
+          // What it leaves out goes by the width of the card: from that of a panel of 240 px to one of 420.
+          for (let width = 226; width <= 400; width += 1) {
+            card.style.width = `${width}px`
+            const room = card.clientWidth - 2 * parseFloat(getComputedStyle(card).paddingRight)
+            const cut = [...table.querySelectorAll<HTMLElement>('tbody th .cut')].some((name) => getComputedStyle(name).position !== 'absolute' && name.offsetWidth < (longest ? 14 : name.scrollWidth))
+            if (table.clientWidth > room || cut) all.push(width)
+          }
+          card.style.width = ''
+          return all
+        }, longest)
+        for (const width of [406, 264, 240]) {
+          await page.setViewportSize({ width, height: 900 })
+          assert.deepEqual(await wrong(), [], `at ${width}`)
+        }
+        await table.evaluate((table, rate) => {
+          table.querySelector('thead .total')!.textContent = '5 h 48 min'
+          for (const cell of table.querySelectorAll('tbody td')) cell.textContent = `888\u00a0${cell.matches('.total') ? 'GB' : rate}`
+        }, part === 'power' ? 'W' : 'MB/s')
+        assert.deepEqual(await wrong(true), [], 'with the longest')
+      }))
+  }
+  test('how much memory a Mac without the plugin has is whole beside its pressure in a narrow sidebar', () =>
+    on({ ...at('basic-mac', 'memory'), scene: 'macs', width: 264 }, async (page) => {
+      const title = sheet(page).locator('.card h2').first()
+      const note = title.locator('small').first()
+      await page.evaluate(() => window.fake.change((machines) => machines.map((machine) => ({ ...machine, memory: machine.memory && { ...machine.memory, total: 512 * 2 ** 30 } }))))
+      await title.getByText('512').waitFor()
+      // The longest that its figure can be.
+      await title.locator('b').evaluate((figure) => (figure.firstChild!.textContent = '100'))
+      assert.equal(await note.evaluate((small) => small.scrollWidth - small.clientWidth), 0)
+    }))
+  test('the list of processes of a Mac leaves room for their names in a narrow sidebar, and for the longest figures', () =>
+    on({ ...at('local', 'processes'), scene: 'macs', width: 264 }, async (page) => {
+      const table = sheet(page).locator('table')
+      const row = table.locator('tr[data-pid]').first()
+      await row.waitFor()
+      const head = await table.locator('th').first().evaluate((th) => (th as HTMLElement).offsetHeight)
+      assert.ok(head < 30, `the heads take ${head} px, and not one line`)
+      await row.evaluate((row) => {
+        row.querySelector('.name')!.textContent = 'Google Chrome Helper'
+        for (const [i, text] of ['6,400%', '1,023\u00a0MB', '1,234'].entries()) row.children[i + 1]!.textContent = text
+      })
+      const room = await row.locator('.name').evaluate((name) => (name as HTMLElement).offsetWidth)
+      assert.ok(room >= 70, `${room} px`)
+      assert.deepEqual(await row.locator('td:not(.who)').evaluateAll((all) => all.map((cell) => Math.max(0, cell.scrollWidth - cell.clientWidth))), [0, 0, 0])
     }))
   for (const [how, long] of [['one word', (letters: number) => 'M'.repeat(letters)], ['several', (letters: number) => 'Backup Plus '.repeat(12).slice(0, letters)]] as const) {
     test(`nor of any card with the longest names there can be, in ${how}`, () =>

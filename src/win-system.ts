@@ -61,6 +61,7 @@ import { biggestGpu, cadenceOf, diskSpaceOf, due, GPU_NAME_MAX, heldPower, heldT
 
 export { interfaceLabel }
 import type { BatteryReading, GpuMemory, GpuReading, MacSystem, MemoryPair, NetCount, NetReading, TempReading, WinMemory, VolumeReading } from './model.ts'
+import type { Guests } from './sampler.ts'
 import { NVIDIA_VENDOR, PowerShellHost, programFiles, readEnv, systemRoot } from './win-host.ts'
 
 /** How long PowerShell has to answer one request. Long, because a slow answer costs nothing
@@ -213,11 +214,11 @@ function isMissing(error: ExecResult['error']): boolean {
 /** Physical memory or a commit limit beyond this is nonsense (Windows' limit is 128 TB). */
 const MAX_MEMORY_BYTES = 2 ** 50
 
-/** `vms`'s answer, `{ t }`: how long the virtual machines have run, in ms; null where that is not
- *  known. */
-export function parseVmsAnswer(answer: unknown): number | null {
+/** `vms`'s answer, `{ t, s }`: how long the virtual machines have run, in ms, and which set of them it
+ *  is (Guests); null where that is not known. */
+export function parseVmsAnswer(answer: unknown): Guests | null {
   const a = record(answer)
-  return a && isCount(a.t) ? a.t : null
+  return a && isCount(a.t) && isCount(a.s) ? { ms: a.t, set: a.s } : null
 }
 
 /** `mem`'s answer, `{ a, c, cl, pp, np, k }`: available bytes, the commit charge and limit, paged
@@ -402,7 +403,7 @@ export class WindowsSystemReader {
   private spaceTriedAt = Number.NEGATIVE_INFINITY
   private running: Promise<void> | null = null
   /** How long the virtual machines have run, while the answer is on its way. */
-  private guests: Promise<number | null> | null = null
+  private guests: Promise<Guests | null> | null = null
 
   constructor(
     options: {
@@ -430,7 +431,7 @@ export class WindowsSystemReader {
 
   /** Reads what is due. A refresh still running is joined, not started again; but how long the virtual
    *  machines have run is asked for each time that somebody wants to know (`guests`), unless that is on its way. */
-  refresh(watched = false, guests?: (ms: number | null) => void): Promise<void> {
+  refresh(watched = false, guests?: (guests: Guests | null) => void): Promise<void> {
     if (this.platform !== 'win32') return Promise.resolve()
     // PowerShell answers one request at a time. This one, which the sampler waits for, takes 3 ms and goes
     // before all the rest: with the processor at its limit, finding the network adapter can take over a second.

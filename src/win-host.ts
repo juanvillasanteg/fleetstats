@@ -80,7 +80,10 @@
 //          there are some and that cannot be told: the counters cannot be read, or they are another
 //          maker's (VMware's or VirtualBox's, where Windows' hypervisor is off), of which only the name
 //          of their program is looked for; or on Windows Server, whose hypervisor shares out the
-//          processors by itself, so that Windows does not count them
+//          processors by itself, so that Windows does not count them. With it goes a number that is
+//          another once any of them has gone: it takes its time with it, which nobody would see in
+//          the sum while another works. One that starts adds only what it has run since. The first is
+//          the hour, so that a PowerShell that starts again does not say one that was already said
 //   proc   every process from one read of the "Process" counters: pid, parent pid, name,
 //          cumulative CPU time, private working set and start time
 //
@@ -149,6 +152,8 @@ $global:fmPlaces = @{}
 $global:fmReset = [DateTime]::MinValue
 $global:fmForms = $false
 $global:fmHv = $null
+$global:fmVms = @{}
+$global:fmSince = [long][Math]::Floor([DateTime]::UtcNow.Ticks / 10000)
 $global:fmRateFrom = [DateTime]::MinValue
 $global:fmCyclesFrom = [DateTime]::MinValue
 $global:fmCycles = $null
@@ -397,10 +402,13 @@ function FmPow {
 
 function FmVms {
   $t = $null
+  $ran = @{}
   try {
     $sum = [long]0
     foreach ($e in (New-Object System.Diagnostics.PerformanceCounterCategory('Hyper-V Hypervisor Virtual Processor')).ReadCategory()['% total run time'].GetEnumerator()) {
-      if ($e.Key -ne '_total') { $sum += $e.Value.RawValue }
+      if ($e.Key -eq '_total') { continue }
+      $sum += $e.Value.RawValue
+      $ran[$e.Key] = $e.Value.RawValue
     }
     if ($null -eq $global:fmHv) { $global:fmHv = (New-Object System.Diagnostics.PerformanceCounterCategory('Hyper-V Hypervisor Root Virtual Processor')).ReadCategory()['% total run time'].Count -gt 0 }
     if ($sum -gt 0 -or $global:fmHv) { $t = $sum }
@@ -410,9 +418,15 @@ function FmVms {
       if ($p.ProcessName -match '^(vmmem|vmware.vmx|virtualboxvm|vboxheadless|qemu.system)') { return $null }
     }
     $t = 0
+    $ran = @{}
   }
   if ($t -gt 0 -and [Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\ProductOptions', 'ProductType', $null) -ne 'WinNT') { return $null }
-  FmJson @{ t = [long][Math]::Floor($t / 10000) }
+  $old = $global:fmVms
+  foreach ($e in $old.GetEnumerator()) {
+    if (-not $ran.ContainsKey($e.Key) -or $ran[$e.Key] -lt $e.Value) { $global:fmSince++; break }
+  }
+  $global:fmVms = $ran
+  FmJson @{ t = [long][Math]::Floor($t / 10000); s = $global:fmSince }
 }
 
 function FmProc {
