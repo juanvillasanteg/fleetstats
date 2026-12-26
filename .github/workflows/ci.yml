@@ -100,6 +100,16 @@ jobs:
       # The `orca` command is on the PATH only from here on.
       - &with-orca
         wait: orca
+      # The same readers in what Orca runs them in (tools/in-orca.ts).
+      - &read-in-orca
+        name: Read this computer, in Orca's program
+        run: node tools/in-orca.ts tools/smoke-system.ts
+        background: true
+      - &read-ssh-in-orca
+        name: Read this computer over SSH, in Orca's program
+        if: runner.os != 'Windows'
+        run: node tools/in-orca.ts tools/smoke-ssh.ts
+        background: true
       - name: Types
         run: npm run typecheck
         background: true
@@ -120,7 +130,7 @@ jobs:
   # The readers on the real system, and the unit tests. Only some of these depend on it, but choosing
   # them would save a few seconds, and nobody would notice that a new one had been left out.
   systems:
-    if: github.event_name != 'pull_request' || !github.event.repository.private
+    if: &each-system github.event_name != 'pull_request' || !github.event.repository.private
     strategy:
       fail-fast: false
       matrix:
@@ -130,7 +140,7 @@ jobs:
           - ubuntu-26.04-arm # What ubuntu-latest is, on ARM
           - macos-latest # Apple silicon
           - macos-26-intel
-        exclude:
+        exclude: &without
           - os: ${{ inputs.without || 'macos-latest' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -143,5 +153,32 @@ jobs:
       - *read-ssh
       - *packages
       - *with-orca
+      - *read-in-orca
+      - *read-ssh-in-orca
       - *with-shells
       - *unit
+
+  # The same tests in Bun, which is what Orca runs the plugin in, on one of each system. Beside those in
+  # Node they would take the Mac longer than the panel takes.
+  bun:
+    name: Unit tests in Bun
+    if: *each-system
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-26-intel]
+        exclude: *without
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - *orca
+      - *shells
+      - *node
+      - *packages
+      - *with-orca
+      - name: Get Bun
+        run: .github/bun.sh
+      - *with-shells
+      - name: Unit tests in Bun
+        run: npm run test:bun

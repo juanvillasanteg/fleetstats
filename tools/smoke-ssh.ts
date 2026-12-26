@@ -7,6 +7,8 @@
 // has come: a figure that is late is not a wrong one.
 //
 //   node tools/smoke-ssh.ts
+//   node tools/in-orca.ts tools/smoke-ssh.ts    in the program Orca runs the plugin in, with a `node` on the
+//                                               PATH that is Node itself, and not a script that starts it
 //
 // For Linux and Macs, which is what can be read. It needs `sshd`, which both have or can install.
 import { execFileSync, spawn } from 'node:child_process'
@@ -75,7 +77,8 @@ writeFileSync(at('config'), [block('this-computer'), block('liar', `Port ${(liar
 writeFileSync(at('mistaken'), `${block('bad-config')}\n  Hostnme here\n`)
 // The `ssh` the plugin finds first: the real one, with that configuration. Of an option that is given
 // twice it takes the first, so it can be told to wait for longer than the plugin tells it.
-const real = execFileSync('/bin/sh', ['-c', 'command -v ssh'], { encoding: 'utf8' }).trim()
+const onPath = (name: string): string => execFileSync('/bin/sh', ['-c', `command -v ${name}`], { encoding: 'utf8' }).trim()
+const real = onPath('ssh')
 writeFileSync(at('ssh'), `#!/bin/sh\nexec '${real}' \${FLEETSTATS_SMOKE_WAIT:+-o ConnectTimeout=\$FLEETSTATS_SMOKE_WAIT} -F "\${FLEETSTATS_SMOKE_CONFIG:-${at('config')}}" "$@"\n`)
 chmodSync(at('ssh'), 0o755)
 process.env.PATH = `${folder}:${process.env.PATH}`
@@ -85,10 +88,10 @@ sshd.stderr.on('data', (text) => (said += String(text)))
 await until(() => said.includes('Server listening'), 20)
 
 // A program with a new line in its name, which anyone on a host can have, on a shell and an `ls`
-// that are not those of the tests. Node itself: a Mac does not run a copy of what is its own.
-writeFileSync(at('wait.js'), 'setTimeout(() => undefined, 900_000)')
-copyFileSync(process.execPath, at('mi\nner'))
-const { child: odd, started } = startChild(at('mi\nner'), [at('wait.js')])
+// that are not those of the tests. Node, also from Orca's program: a Mac does not run a copy of that one,
+// nor of what is its own.
+copyFileSync(process.versions.bun ? onPath('node') : process.execPath, at('mi\nner'))
+const { child: odd, started } = startChild(at('mi\nner'))
 
 /** The processes the connection has running here. */
 function onHost(): number[] {
@@ -260,7 +263,7 @@ function ofProcesses({ both }: Lists): Verdict[] {
   return [
     { ok: rows.length > 5 && list.full === true, what: `processes: all of them (${rows.length})` },
     // Whose they are and what they run is asked apart.
-    { ok: self?.user === null ? null : self?.user === me && /node/i.test(self.name), what: `processes: this one, with its owner and its name (${self?.name})` },
+    { ok: self?.user === null ? null : self?.user === me && self.name === path.basename(process.execPath), what: `processes: this one, with its owner and its name (${self?.name})` },
     ownCpu(self?.cpu, both),
     startOf(two?.start, started),
     { ok: withMemory || null, what: 'processes: their memory' },
