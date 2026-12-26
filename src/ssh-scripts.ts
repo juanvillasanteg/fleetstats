@@ -254,9 +254,9 @@ const MAC_HELPER_ANSWERS = 5_000
  * The Mac's helper, JavaScript for Automation (macOS 10.10 and later). No program that macOS has
  * says how busy each core is, so it asks the kernel, as Node does. It answers
  *   now             `now <epoch ms> <load 1> <load 5> <load 15> <system> <busy>.<idle> …`, a core
- *                   each, in ticks of 1/100 s since the Mac started, in base 36. What is the
- *                   system's comes once for all of them: said of each, a Mac with many cores would not
- *                   fit in a frame
+ *                   each, in ticks of 1/100 s since the Mac started. All but the load is in base 36,
+ *                   and what is the system's comes once for all the cores, or the most that a Mac has,
+ *                   32, would not fit in a frame
  *   temps <keys>    `temps <JSON>`: what macTempFunction gives for those keys
  */
 export const MAC_HELPER_SCRIPT = `${macTempFunction('temps')}
@@ -277,7 +277,7 @@ function room(size) { return $.NSMutableData.dataWithLength(size); }
 var mark = ObjC.unwrap($.NSProcessInfo.processInfo.environment.objectForKey('N')), host = $.mach_host_self(), task = $.mach_task_self(), count = room(4), where = room(8), size = room(4), loads = room(24), input = room(1024), held = '';
 function now() {
   if ($.host_processor_info(host, 2, count.mutableBytes, where.mutableBytes, size.mutableBytes) !== 0) return 'now';
-  var at = Date.now(), w = view(where), from = w.getUint32(0, true) + w.getUint32(4, true) * 4294967296, long = view(size).getUint32(0, true) * 4, copy = room(long), out = ['now', at];
+  var at = Date.now().toString(36), w = view(where), from = w.getUint32(0, true) + w.getUint32(4, true) * 4294967296, long = view(size).getUint32(0, true) * 4, copy = room(long), out = ['now', at];
   $.memcpy(copy.mutableBytes, from, long);
   $.vm_deallocate(task, from, long);
   $.getloadavg(loads.mutableBytes, 3);

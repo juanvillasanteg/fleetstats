@@ -392,11 +392,11 @@ const MAC_ONCE_ARGS = ['-n', 'hw.logicalcpu', 'hw.memsize', 'kern.boottime', 'ma
 /** What MAC_HELPER_SCRIPT answers to `now`: when, the load, how long all the cores together have worked
  *  for the system, and each core's time busy and idle. */
 export function parseMacNow(text: string | null): { at: number; load: number[]; system: number; cores: { busy: number; idle: number }[] } | null {
-  const [word, at, one, five, fifteen, system = '', ...cores] = (text ?? '').split(' ')
-  if (word !== 'now' || !/^\d{13}$/.test(at ?? '') || !/^[0-9a-z]{1,9}$/.test(system) || cores.length === 0 || !cores.every((core) => /^[0-9a-z]{1,8}\.[0-9a-z]{1,8}$/.test(core))) return null
+  const [word, at = '', one, five, fifteen, system = '', ...cores] = (text ?? '').split(' ')
+  if (word !== 'now' || !/^[0-9a-z]{8}$/.test(at) || !/^[0-9a-z]{1,9}$/.test(system) || cores.length === 0 || !cores.every((core) => /^[0-9a-z]{1,8}\.[0-9a-z]{1,8}$/.test(core))) return null
   const timeOf = (ticks: string): number => Number.parseInt(ticks, 36) * MS_PER_TICK
   return {
-    at: Number(at),
+    at: Number.parseInt(at, 36),
     load: [one, five, fifteen].map(Number),
     system: timeOf(system),
     cores: cores.map((core) => {

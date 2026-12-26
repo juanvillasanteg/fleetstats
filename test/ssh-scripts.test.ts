@@ -5,6 +5,7 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import vm from 'node:vm'
 import { assert, describe, test } from 'orca/testing'
 import { decodeBeacon } from '../src/beacon.ts'
 import { BATTERY_FILES, LinuxSystemReader, readTextBounded, WSL_HOST_TEMP_ARGS, WSL_POWERSHELL_PATH } from '../src/linux-system.ts'
@@ -513,6 +514,54 @@ if (SHELLS.length > 0 && !mac) {
     assert.deepEqual(listed.map(({ pid, pages }) => [pid, pages?.own]), [[1, 20], [77, 0], [78, undefined]], 'with their memory, but for one that has just started')
   })
 }
+
+/** What the Mac's helper writes when it is asked `now`, with a kernel made up here: its memory is a
+ *  buffer, and a pointer a place in it. `cores` are the ticks each has worked, as the kernel has them. */
+function helperSays(cores: { user: number; system: number; idle: number; nice: number }[], loads: number[], mark: string): string {
+  const PLACE = 4_096
+  const kernel = Buffer.concat(cores.map(({ user, system, idle, nice }) => Buffer.from(Uint32Array.of(user, system, idle, nice).buffer)))
+  const data = (b: Buffer) => ({ mutableBytes: b, bytes: b, length: b.length, base64EncodedStringWithOptions: () => b.toString('base64'), subdataWithRange: (end: number) => data(b.subarray(0, end)) })
+  const questions = ['now\n']
+  let said = ''
+  const OVER = new Error('the helper has ended')
+  const $ = Object.assign((text: string) => ({ dataUsingEncoding: () => data(Buffer.from(text, 'latin1')) }), {
+    NSMutableData: { dataWithLength: (size: number) => data(Buffer.alloc(size)) },
+    NSProcessInfo: { processInfo: { environment: { objectForKey: () => mark } } },
+    NSMakeRange: (_from: number, length: number) => length,
+    NSString: { alloc: { initWithDataEncoding: ({ bytes }: { bytes: Buffer }) => bytes.toString('latin1') } },
+    mach_host_self: () => 1, mach_task_self: () => 1, vm_deallocate: () => 0,
+    host_processor_info: (_host: number, _what: number, _count: Buffer, where: Buffer, size: Buffer) => {
+      where.writeBigUInt64LE(BigInt(PLACE))
+      size.writeUInt32LE(kernel.length / 4)
+      return 0
+    },
+    memcpy: (to: Buffer, from: number, size: number) => void kernel.copy(to, 0, from - PLACE, from - PLACE + size),
+    getloadavg: (to: Buffer) => loads.forEach((load, i) => to.writeDoubleLE(load, i * 8)),
+    read: (_file: number, to: Buffer) => to.write(questions.shift() ?? ''),
+    write: (_file: number, bytes: Buffer, size: number) => void (said += bytes.toString('latin1', 0, size)),
+    exit: () => { throw OVER }
+  })
+  try {
+    vm.runInNewContext(`${MAC_HELPER_SCRIPT}\nrun()`, { $, ObjC: { import: () => {}, bindFunction: () => {}, unwrap: (value: unknown) => value } })
+  } catch (error) {
+    if (error !== OVER) throw error
+  }
+  return said
+}
+
+test("what the Mac's helper says of its cores is what the kernel does, and fits in a frame with the most that a Mac has", () => {
+  // Since it started, seven months ago.
+  const cores = Array.from({ length: 32 }, (_, i) => ({ user: 300_000_000 + i, system: 100_000_000 + 7 * i, idle: 1_400_000_000 - i, nice: 5_000_000 + i }))
+  const mark = 'f'.repeat(18)
+  const before = Date.now()
+  const frame = helperSays(cores, [31.256, 24.5, 18], mark)
+  assert.ok(frame.startsWith(`\u0001${mark} now `) && frame.endsWith('\u0002') && frame.length <= 512, `${frame.length} characters`)
+  const now = parseMacNow(frame.slice(mark.length + 2, -1))!
+  assert.ok(now.at >= before && now.at <= Date.now())
+  assert.deepEqual(now.load, [31.26, 24.5, 18])
+  assert.equal(now.system, cores.reduce((sum, { system }) => sum + system, 0) * 10, 'in ms, of them all')
+  assert.deepEqual(now.cores, cores.map(({ user, system, idle, nice }) => ({ busy: (user + system + nice) * 10, idle: idle * 10 })))
+})
 
 if (mac) {
   test('the Mac\'s helper says how busy each core is, and so does Node', async () => {
