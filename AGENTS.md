@@ -22,6 +22,7 @@ Everyone who uses Orca, with nothing to set up: any mix of Windows, Mac and Linu
 These are settled. Do not reopen them while working on something else.
 
 - Three levels: a sober overview, a page for each host, and a panel for each component that comes up over it. Only the component is a panel.
+- The quick view is beside those three, and is what the status bar item opens: how every host is now, the one in trouble first, with no history and no detail. A host in it opens its page. Its pulse is an ornament of the CPU's figure, and never says anything by itself.
 - The page says how the host is now. The panel has the history and the detail.
 - Bars and blue come first. Lines, pixels and the other palettes are a choice in Settings, and change every graph at once. Each palette is the same in the overview and inside a host.
 - What touches in a graph can be told apart by how light it is, in every palette, style and theme: `interactions.ts` measures it.

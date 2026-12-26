@@ -9,6 +9,7 @@
   import Icon from './Icon.svelte'
   import Menu from './Menu.svelte'
   import Coming from './Coming.svelte'
+  import Notice from './Notice.svelte'
   import { pauseItem, settingsItem } from './options.ts'
   import type { Panel } from './panel.svelte.ts'
   import Periods from './Periods.svelte'
@@ -57,10 +58,7 @@
 <!-- The keys are for the cards in it, which are focused themselves. -->
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <main class="scroll" bind:this={list} {onkeydown} {@attach movable && ((node) => draggable(node, { onhold: (held) => (panel.held = held), onmove: place }))}>
-  {#if panel.notice && !panel.coming}
-    {const { text, more, alone, error } = $derived(panel.notice)}
-    <div class={['notice', alone && 'alone']} role="status" title={error}><b>{text}</b>{#if more}<span class="muted">{more}</span>{/if}</div>
-  {/if}
+  {#if panel.notice && !panel.coming}<Notice notice={panel.notice} />{/if}
   {#each places as card (card.id)}
     {#if 'room' in card}
       <Coming card age={card.coming} />
@@ -82,12 +80,8 @@
   main { --tall: calc(120px + 152px); --least: 218px; }
   @media (max-width: 350px) { main { --least: 216px; } }
   main > :global(.coming) { flex: 1 0 auto; min-height: var(--least); max-height: var(--tall); }
-  .notice { padding: 2px 6px; font-size: 11px; line-height: 15px; color: var(--muted); overflow-wrap: anywhere; }
-  .notice b { font-weight: 400; }
-  .notice.alone { margin: auto; padding: 24px; display: grid; gap: 4px; text-align: center; font-size: 13px; line-height: 18px; }
   .foot button { text-decoration: underline; text-underline-offset: 2px; }
   .foot button:hover { color: var(--fg); }
-  .notice.alone b { font-weight: 600; color: var(--fg); }
 
   main:global(.dragging), main:global(.dragging) :global(*) { cursor: grabbing !important; }
   main:global(.dragging) > :global(.card) { transition: transform .2s cubic-bezier(.22, .8, .3, 1); }

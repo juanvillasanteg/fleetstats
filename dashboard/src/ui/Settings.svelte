@@ -7,27 +7,19 @@
   import { figure, say } from '../text/index.ts'
   import { pace } from '../text/figures.ts'
   import Copyable from './Copyable.svelte'
+  import Choice from './Choice.svelte'
   import Icon from './Icon.svelte'
   import type { Panel } from './panel.svelte.ts'
   import Sample from './Sample.svelte'
-  import Segments from './Segments.svelte'
 
   let { panel }: { panel: Panel } = $props()
   const { style, colors, rate, scale } = $derived(panel.prefs)
   const scales = SCALES.map((value) => ({ value, text: say(`settings.scale.${value}`), label: say(`settings.scale.${value}.label`) }))
   const units = [{ value: false, text: say('unit.celsius.short'), label: say('settings.unit.celsius') }, { value: true, text: say('unit.fahrenheit.short'), label: say('settings.unit.fahrenheit') }]
+  const bars = (['off', 'local', 'all'] as const).map((value) => ({ value, text: say(`settings.statusBar.${value}`) }))
   const hosts = $derived(rowsOf(panel.machines, panel.listed ? panel.chosen : []))
   const rates = RATES.map((value) => ({ value: value as number, text: figure(value / 1_000, value < 1_000 ? 1 : 0), label: say('settings.rate.every', { time: pace(value) }) }))
 
-  /** The unit that Orca did not keep, until it is the one there is. */
-  let refused = $state<boolean | null>(null)
-  $effect.pre(() => {
-    if (refused === panel.fahrenheit) refused = null
-  })
-  async function chooseUnit(fahrenheit: boolean): Promise<void> {
-    refused = null
-    if (!(await panel.unit.choose(fahrenheit))) refused = fahrenheit
-  }
   /** The page that could not be opened, for the person to open it. */
   let unopened = $state<string | null>(null)
   async function visit(url: string): Promise<void> {
@@ -59,20 +51,10 @@
       {/each}
     </div>
   </section>
-  <section class="card row">
-    <h2>{say('settings.rate')}<small>{say('settings.rate.every', { time: pace(rate) })}</small></h2>
-    <Segments name={say('settings.rate.name')} options={rates} value={rate} onpick={(value) => panel.choose({ rate: value })} />
-    <p class="about">{say(rate < 1_000 ? 'settings.rate.fast' : 'settings.rate.about')}</p>
-  </section>
-  <section class="card row">
-    <h2>{say('settings.unit')}</h2>
-    <Segments name={say('settings.unit')} options={units} value={panel.fahrenheit} onpick={chooseUnit} />
-    <div role="status">{#if refused !== null}<p class="about">{say('settings.unit.refused')}</p>{/if}</div>
-  </section>
-  <section class="card row">
-    <h2>{say('settings.scale')}</h2>
-    <Segments name={say('settings.scale')} options={scales} value={scale} onpick={(value) => panel.choose({ scale: value })} />
-  </section>
+  <Choice title={say('settings.rate')} aside={say('settings.rate.every', { time: pace(rate) })} name={say('settings.rate.name')} options={rates} value={rate} onpick={(value) => panel.choose({ rate: value })} about={say(rate < 1_000 ? 'settings.rate.fast' : 'settings.rate.about')} />
+  <Choice title={say('settings.unit')} options={units} value={panel.fahrenheit} onpick={panel.unit.choose} />
+  <Choice title={say('settings.scale')} options={scales} value={scale} onpick={(value) => panel.choose({ scale: value })} />
+  <Choice title={say('settings.statusBar')} options={bars} value={panel.statusBar} onpick={panel.bar.choose} about={panel.statusBar ? say(`settings.statusBar.${panel.statusBar}.about`) : undefined} />
   <section class="card">
     <h2>{say('settings.hosts')}</h2>
     {#if hosts.length}
@@ -113,8 +95,6 @@
   .samples button[aria-pressed='true'] { border-color: var(--fg); color: var(--hi); font-weight: 600; }
   .samples span { display: block; margin-top: 5px; }
   .about { margin-top: 7px; }
-  .row :global(.segments) { margin-top: 8px; background: var(--track); }
-  .row :global(.segments button) { padding: 3px 2px; }
   .hosts { margin: 4px -7px 0; list-style: none; }
   .hosts :is(button, div) { width: 100%; min-height: 32px; display: flex; align-items: center; gap: 9px; padding: 4px 7px; border-radius: 9px; }
   .hosts div { padding-right: 28px; }

@@ -1,7 +1,7 @@
 // A stand-in for the `window.orca` of an Orca frame: it answers as the worker does, with the hosts
 // of samples.ts, and posts new readings at the pace the panel asks for.
 import { CoreRing } from '../../src/core-history.ts'
-import type { FleetSnapshot, FleetUpdate, HistoryColumns, MachineView, PackedCores, SshTest } from '../../src/model.ts'
+import type { FleetSnapshot, FleetUpdate, HistoryColumns, MachineView, PackedCores, SshTest, StatusBarShows } from '../../src/model.ts'
 import { isSure } from '../../src/same-host.ts'
 import { loadsAt, SixHours } from './six-hours.ts'
 import { fakeSettings } from './settings.ts'
@@ -31,8 +31,12 @@ export type FakeOptions = {
   /** What comes of trying an alias, and the names there are in the SSH configuration. */
   ssh?: Try
   aliases?: string[]
-  /** What the plugin's settings in Orca say of the temperatures, and whether Orca lets them be changed. */
+  /** The status bar item has just been pressed, which is why the panel opens. */
+  quick?: boolean
+  /** What the plugin's settings in Orca say of the temperatures and of the status bar, and whether Orca lets them
+   *  be changed. */
   fahrenheit?: boolean
+  statusBar?: StatusBarShows
   refuses?: boolean
   /** The worker has not heard yet that a setting has changed: its readings say what there was. */
   behind?: boolean
@@ -51,7 +55,7 @@ function coresOf({ cpu, history }: MachineView): PackedCores | null {
   return ring.pack()
 }
 
-export function fakeOrca({ scene = 'three', every, live = true, old = false, broken, wait, step = 700, ssh = 'same', aliases = ALIASES, fahrenheit = false, refuses, behind = false, opens }: FakeOptions = {}) {
+export function fakeOrca({ scene = 'three', every, live = true, old = false, broken, wait, step = 700, ssh = 'same', aliases = ALIASES, quick = false, fahrenheit = false, statusBar = 'local', refuses, behind = false, opens }: FakeOptions = {}) {
   const listeners = new Map<string, Set<(payload: unknown) => void>>()
   /** What the panel asked for, for the tests to look at. */
   const requests: { name: string; input: unknown }[] = []
@@ -62,7 +66,7 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
   let listed = true
   let seq = 1
   let beat = 0
-  const settings = fakeSettings({ fahrenheit }, refuses)
+  const settings = fakeSettings({ fahrenheit, statusBar }, refuses)
   let timer: ReturnType<typeof setInterval> | undefined
 
   const chosen = new Map(machines.filter((machine) => machine.ssh).map(({ id, name }) => [id, aliases.find((alias) => name.replaceAll('-', '').startsWith(alias)) ?? name]))
@@ -249,6 +253,11 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
           const minutes = (name === 'fleet.minutes' ? ring?.minutes(Date.now(), since, rev) : cores?.packMinutes(Date.now(), since, rev)) ?? null
           return Promise.resolve({ machineId: id, minutes })
         }
+        if (name === 'fleet.quick' && !old) {
+          const answer = { quick }
+          quick = false
+          return started ? started.then(() => answer) : Promise.resolve(answer)
+        }
         if (name === 'fleet.about' && !old) return Promise.resolve({ orca: '1.4.321' })
         if (name === 'fleet.ssh') return Promise.resolve({ chosen: [...chosen].map(([id, alias]) => ({ id, alias })), aliases })
         const { id = null, alias = null } = (input ?? {}) as { id?: string | null; alias?: string }
@@ -275,6 +284,11 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
     opened,
     requests,
     read,
+    /** The status bar item is pressed while the panel is open. */
+    press(): void {
+      quick = true
+      emit('fleet.quick', null)
+    },
     /** Changes the hosts from now on: for the tests, a GPU that arrives late or a host that leaves. */
     change(edit: (machines: MachineView[]) => MachineView[]): void {
       machines = edit(machines)

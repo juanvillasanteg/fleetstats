@@ -1,4 +1,4 @@
-<!-- What is over what: the overview, the page of a host (it comes in from the side) and a panel (it
+<!-- What is over what: the overview, the quick view, the page of a host (it comes in from the side) and a panel (it
      comes up from below): that of a component, the settings, or how a host is connected to. Escape
      closes what is in front. -->
 <script lang="ts">
@@ -15,16 +15,17 @@
   import Overview from './Overview.svelte'
   import type { Panel } from './panel.svelte.ts'
   import PartPanel from './PartPanel.svelte'
+  import QuickView from './QuickView.svelte'
   import Settings from './Settings.svelte'
   import SetupPanel from './SetupPanel.svelte'
 
   let { panel }: { panel: Panel } = $props()
 
   const look = $derived(lookOf(panel.prefs))
-  const { page, comingPage, place, settings, setup } = $derived(panel)
+  const { quick, page, comingPage, place, settings, setup } = $derived(panel)
   /** What is open, from the back to the front: only the last one can be used. As text, so that a
    *  reading, which makes every host anew, does not count as opening something. */
-  const open = $derived(['overview', (page || comingPage) && 'page', place && 'part', settings && 'settings', setup && 'setup'].filter(Boolean).join(' '))
+  const open = $derived(['overview', quick && 'quick', (page || comingPage) && 'page', place && 'part', settings && 'settings', setup && 'setup'].filter(Boolean).join(' '))
   const front = $derived(open.split(' ').at(-1)!)
 
   $effect(() => (panel.naming === null ? undefined : panel.nameProcesses(panel.naming)))
@@ -58,6 +59,8 @@
     if (!panel.used) return
     const layer = root.querySelector(`[data-layer="${names.at(-1)}"]`)!
     if (layer.contains(document.activeElement)) return
+    // The status bar is not in the panel: who has pressed it may be typing somewhere else in Orca by now.
+    if (names.at(-1) === 'quick' && !document.hasFocus()) return
     const first = (what: string): HTMLElement | null => layer.querySelector<HTMLElement>(what)
     const from = opener?.from instanceof HTMLElement && layer.contains(opener.from) ? opener.from : null
     const card = first(`[data-id="${CSS.escape(opener?.host ?? '')}"] button`)
@@ -75,7 +78,10 @@
 <svelte:document bind:visibilityState={visibility} onpointerdowncapture={() => byMouse(true)} onkeydowncapture={() => byMouse(false)} />
 
 <div class={['panel', (visibility === 'hidden' || panel.paused) && 'away']} bind:this={root} data-colors={panel.prefs.colors}>
-  <div class={['layer', open.includes('page') && 'aside']} data-layer="overview" inert={front !== 'overview'}><Overview {panel} {look} /></div>
+  <div class={['layer', quick ? 'under' : open.includes('page') && 'aside']} data-layer="overview" inert={front !== 'overview'}><Overview {panel} {look} /></div>
+  {#if quick}
+    <div class={['layer', open.includes('page') && 'aside']} data-layer="quick" role="region" aria-label={say('quick.title')} inert={front !== 'quick'} out:fade={shade()}><QuickView {panel} {look} front={front === 'quick'} /></div>
+  {/if}
   {#if page || comingPage}
     <div class="layer page" data-layer="page" role="region" aria-label={page ? label(page) : say('menu.host')} inert={front !== 'page'} transition:fly={aside()}>
       {#if page}<HostPage {panel} machine={page} {look} />{:else}<ComingPage {panel} />{/if}
@@ -104,6 +110,7 @@
   /* The overview steps aside for a page, and once it is covered it is not painted at all. */
   .layer { transition: transform .28s cubic-bezier(.22, .8, .3, 1), opacity .28s, visibility 0s; }
   .aside { transform: translateX(-24%); opacity: .4; visibility: hidden; transition-delay: 0s, 0s, .28s; }
+  .under { visibility: hidden; }
   .page { box-shadow: -14px 0 34px rgb(0 0 0 / .34); }
   /* A component covers the header behind it, which says the same as its own, all but an edge. What is as
      tall as it needs leaves it in sight. */

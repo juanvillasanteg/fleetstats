@@ -151,25 +151,31 @@ function factsOf(machine: MachineView, guest: boolean, graphs: readonly Graph[])
   return facts.some(Boolean) ? facts : []
 }
 
-export function cardOf(machine: Machine, fleet: Fleet, coming: Age | null = null): Card {
-  const status = statusOf(machine)
+/** How a host is and what goes beside it, for wherever there is a card of it. */
+export function sayingOf(machine: Machine, fleet: Fleet): Pick<Card, 'id' | 'name' | 'how' | 'alarm' | 'aside'> {
   const how = howOf(machine, fleet)
   const troubled = troubleStory(machine)
+  return {
+    id: machine.id,
+    name: label(machine),
+    how: troubled ? { ...how, why: troubled } : how,
+    alarm: statusOf(machine).alarm,
+    aside: troubleTitle(machine) ?? asideOf(machine, fleet)
+  }
+}
+
+export function cardOf(machine: Machine, fleet: Fleet, coming: Age | null = null): Card {
   const live = isRead(machine)
   const guest = parentOf(machine, fleet.machines) !== null
   const graphs = live ? graphsOf(machine, guest, fleet) : []
   const power = live && !guest ? powerOf(machine) : null
   return {
-    id: machine.id,
-    name: label(machine),
+    ...sayingOf(machine, fleet),
     system: systemOf(machine),
     tag: tagOf(machine, fleet.machines),
     live,
     coming,
-    level: status.level,
-    how: troubled ? { ...how, why: troubled } : how,
-    alarm: status.alarm,
-    aside: troubleTitle(machine) ?? asideOf(machine, fleet),
+    level: statusOf(machine).level,
     last: live || machine.online ? null : lastWords(machine),
     graphs,
     facts: live ? factsOf(machine, guest, graphs) : [],

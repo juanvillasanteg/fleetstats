@@ -33,6 +33,14 @@ export function statusOf(machine: MachineView): Status {
   return { ...quiet, level: idle ? 'idle' : 'ok' }
 }
 
+/** How much a host needs somebody, as the status bar has it (src/status-bar.ts): 0 for one that is not a warning,
+ *  and one that stopped answering while its memory was short before one that is as short of it. */
+export function urgencyOf(machine: MachineView): number {
+  if (machine.lost) return Math.max(rank(machine.lost.level), RANK.strained) + 0.5
+  const { alarm, level } = statusOf(machine)
+  return alarm ? rank(level as HealthLevel) : 0
+}
+
 /** Whether its first readings are on their way: nothing says that they will not come. */
 export const isComing = (machine: MachineView): boolean => ['connecting', 'waiting'].includes(statusOf(machine).level) && !machine.ssh?.problem
 

@@ -26,6 +26,8 @@
     full: 'Ten, with everything',
     none: 'None'
   }
+  /** Among the pages, which go by the id of their host: the quick view, that the status bar item opens. */
+  const QUICK = '(quick)'
   const themes = [{ value: 'dark', text: 'Dark' }, { value: 'light', text: 'Light' }] as const
   const widths = WIDTHS.map((value) => ({ value: value as number, text: String(value), label: `${value} px wide` }))
   const heights = [...HEIGHTS.map((value) => ({ value: value as number, text: String(value), label: `${value} px high` })), { value: 0, text: 'Full', label: 'Full height' }]
@@ -64,9 +66,9 @@
   }
   function onmessage({ origin, source, data }: MessageEvent<Told>): void {
     if (origin !== location.origin || source !== frame?.contentWindow) return
-    shown.prefs = { ...data.prefs, ...waiting }
-    shown.fahrenheit = data.fahrenheit
-    hosts = data.hosts
+    const { hosts: there, ...chosen } = data
+    Object.assign(shown, chosen, { prefs: { ...data.prefs, ...waiting } })
+    hosts = there
   }
 
   function restart(): void {
@@ -94,6 +96,12 @@
     restart()
   }
   function visit(id: string): void {
+    // The quick view starts again, to come in as it does.
+    if (id === QUICK || (!id && shown.quick)) {
+      shown.quick = id === QUICK
+      Object.assign(shown.prefs, { page: null, panel: null } satisfies Partial<Prefs>)
+      return restart()
+    }
     const same = hosts.find((one) => one.id === id)?.parts.find((one) => one.part === part)
     ask({ page: id || null, panel: same ? { host: id, part: same.part } : null })
   }
@@ -108,8 +116,9 @@
     </select>
   </label>
   <label>Page
-    <select value={host} disabled={!hosts.length} onchange={(event) => visit(event.currentTarget.value)}>
+    <select value={host || (shown.quick ? QUICK : '')} disabled={!hosts.length} onchange={(event) => visit(event.currentTarget.value)}>
       <option value="">Overview</option>
+      <option value={QUICK}>Quick view</option>
       {#each hosts as { id, name } (id)}<option value={id}>{name}</option>{/each}
     </select>
   </label>

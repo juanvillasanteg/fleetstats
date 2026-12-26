@@ -1,5 +1,6 @@
 // The person's settings (contributes.settings), read defensively: Orca checks types against the
 // manifest, but values can still be out of range or in the wrong order.
+import { statusBarShows } from './bounds.ts'
 import { DEFAULT_HEALTH, DEFAULT_MEMORY_RULES, orderedThresholds, type HealthSettings, type MemoryRules } from './health.ts'
 import type { StatusBarShows } from './model.ts'
 
@@ -71,7 +72,7 @@ export function readSettings(raw: Record<string, unknown> | null | undefined): F
     memoryRules: { ramUsedBusyPercent: percent('ramUsedBusyPercent', DEFAULT_MEMORY_RULES.ramUsedBusyPercent) },
     cliPath,
     beacon: r.beacon !== false,
-    statusBar: r.statusBar === 'off' || r.statusBar === 'all' ? r.statusBar : DEFAULT_SETTINGS.statusBar,
+    statusBar: statusBarShows(r.statusBar),
     backgroundMonitoring: r.backgroundMonitoring !== false,
     memoryAlerts: r.memoryAlerts !== false,
     fahrenheit: r.fahrenheit === true,

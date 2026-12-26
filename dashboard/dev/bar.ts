@@ -229,7 +229,7 @@ describe('the real readings', () => {
     for (const path of ['src', 'tools', 'package.json', 'orca-plugin.json', 'dashboard/dev/real-orca.ts', 'dashboard/dev/settings.ts']) cpSync(join(root, path), join(copy, path), { recursive: true })
     writeFileSync(join(copy, 'ssh-hosts.json'), '{ not json')
     mkdirSync(join(copy, 'dashboard/dev'), { recursive: true })
-    writeFileSync(join(copy, 'dashboard/index.html'), `<!doctype html><script type="module">import { realOrca } from './dev/real-orca.ts'; window.orca = realOrca(false)</script>`)
+    writeFileSync(join(copy, 'dashboard/index.html'), `<!doctype html><script type="module">import { realOrca } from './dev/real-orca.ts'; window.orca = realOrca({})</script>`)
     const own = await serve('127.0.0.1', { configFile: false, root: join(copy, 'dashboard'), cacheDir: join(copy, 'cache'), plugins: [realReadings()] })
     const page = await browser.newPage()
     try {

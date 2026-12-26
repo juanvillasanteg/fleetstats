@@ -3,6 +3,7 @@
 // A paired Orca server, the answers its CLI relays and the lines in its plugin log are not
 // trusted: a hostile or broken machine must not be able to grow the panel's snapshot past Orca's
 // limits, slip anything but plain data into it, or turn its text into a command-line argument.
+import type { StatusBarShows } from './model.ts'
 
 /** Longest text kept from another machine, by what it is. */
 export const TEXT_LIMITS = {
@@ -91,6 +92,9 @@ const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[
 export function isPluginVersion(value: unknown): value is string {
   return typeof value === 'string' && value.length <= PLUGIN_VERSION_MAX && SEMVER.test(value)
 }
+
+/** What the status bar item says, as the setting has it: this computer unless something else is chosen. */
+export const statusBarShows = (value: unknown): StatusBarShows => (value === 'off' || value === 'all' ? value : 'local')
 
 /** An environment id the worker will pass to `--environment`: letters, digits, `.`, `_` and `-`,
  *  not starting with `-`. Orca makes these ids itself (UUIDs) when a server is paired. */

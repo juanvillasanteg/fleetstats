@@ -7,11 +7,13 @@
 //   width   264, 300, 406 (when absent) or 540
 //   height  300 or 700; all there is when absent
 //   page    the id of the host whose page is open
+//   view    quick: the quick view, as the status bar item opens it; under the page, if there is one
 //   part    the component whose panel is open over that page; over the overview when its host is
 //           said with `host` instead
 //   style, colors, rate, minutes, cores, scale, sort, order
 //           what a person chooses in the panel, when it is not what it starts with (prefs.ts)
 //   unit    fahrenheit: the plugin's settings in Orca say so
+//   bar     off, or all: what they say of the status bar, when it is not this computer
 //   save    refused: Orca does not let them be changed
 //   links   none: Orca cannot open a page in the browser
 //   over    settings, or ssh: how the host of `page` is connected to, or how to add one with no page
@@ -22,6 +24,8 @@
 //   broken  error or silent: the worker fails, or never answers; never the one of this computer
 //   wait    always, or how many seconds the worker takes to answer as it starts: the panel waits for as
 //           many hosts as there are
+import { statusBarShows } from '../../src/bounds.ts'
+import type { StatusBarShows } from '../../src/model.ts'
 import { DEFAULTS, loadPrefs, type Prefs } from '../src/data/prefs.ts'
 import { TRIES, type FakeOptions, type Try } from './fake-orca.ts'
 import { SCENES, type Scene } from './samples.ts'
@@ -46,7 +50,9 @@ export type Address = {
   /** Null until it is tried by hand, which then goes well. */
   try: Try | null
   aliases: 'none' | null
+  quick: boolean
   fahrenheit: boolean
+  statusBar: StatusBarShows
   refuses: boolean
   links: boolean
   prefs: Prefs
@@ -80,7 +86,9 @@ export function readAddress(search: string): Address {
     over: over === 'settings' || (over === 'ssh' && scene !== 'real') ? over : null,
     try: TRIES.find((one) => one === tried) ?? null,
     aliases: query.get('aliases') === 'none' ? 'none' : null,
+    quick: query.get('view') === 'quick',
     fahrenheit: query.get('unit') === 'fahrenheit',
+    statusBar: statusBarShows(query.get('bar')),
     refuses: scene !== 'real' && query.get('save') === 'refused',
     links: scene === 'real' || query.get('links') !== 'none',
     // The panel's own rules say what of it is understood.
@@ -89,11 +97,12 @@ export function readAddress(search: string): Address {
 }
 
 /** The address that says this. What is as it starts is left out, but for the scene. */
-export function writeAddress({ scene, theme, width, height, live, broken, wait, over, try: tried, aliases, fahrenheit, refuses, links, prefs }: Address): string {
+export function writeAddress({ scene, theme, width, height, live, broken, wait, over, try: tried, aliases, quick, fahrenheit, statusBar, refuses, links, prefs }: Address): string {
   const query = new URLSearchParams({ scene })
   if (theme !== 'dark') query.set('theme', theme)
   if (width !== WIDTH) query.set('width', String(width))
   if (height !== null) query.set('height', String(height))
+  if (quick) query.set('view', 'quick')
   if (prefs.page !== null) query.set('page', prefs.page)
   if (prefs.panel) {
     if (prefs.panel.host !== prefs.page) query.set('host', prefs.panel.host)
@@ -102,6 +111,7 @@ export function writeAddress({ scene, theme, width, height, live, broken, wait, 
   for (const key of ['style', 'colors', 'rate', 'minutes', 'cores', 'scale', 'sort'] as const) if (prefs[key] !== DEFAULTS[key]) query.set(key, String(prefs[key]))
   for (const id of prefs.order) query.append('order', id)
   if (fahrenheit) query.set('unit', 'fahrenheit')
+  if (statusBar !== 'local') query.set('bar', statusBar)
   if (refuses) query.set('save', 'refused')
   if (!links) query.set('links', 'none')
   if (!live) query.set('live', '0')
