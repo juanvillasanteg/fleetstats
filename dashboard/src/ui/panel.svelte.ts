@@ -1,5 +1,6 @@
 // The panel's state: what was read, what is open and what the person chose. The components show it
 // and call its methods; everything they show is worked out by the functions of model/.
+import { untrack } from 'svelte'
 import { SvelteMap } from 'svelte/reactivity'
 import { repository, version } from '../../../orca-plugin.json'
 import { HISTORY_WINDOW_MS } from '../../../src/history.ts'
@@ -29,6 +30,11 @@ import { Wait } from './wait.svelte.ts'
 const MINUTE = 60_000
 /** The components whose panel names processes, or says how many there are. */
 const NAMING: ReadonlySet<Part> = new Set<Part>(['cpu', 'memory', 'processes', 'power', 'battery', 'system'])
+
+/** Processes are not asked for more often than this, however fast the rest is read. */
+const PROCESSES_MS = 1_000
+/** For how many readings a list of processes that is not asked for is still taken for how the host is. */
+const LIST_READINGS = 3
 
 /** Every host's card, the same with room for those that are still to come, what is said of these, and
  *  the time the graphs end at and cover. */
@@ -118,6 +124,9 @@ export class Panel {
 
   /** The newest list of processes, and whose it is. */
   #answer: ProcessAnswer | null = $state.raw(null)
+  /** Until when it says how the host is, in the time of what is on screen: while the readings are paused, that
+   *  does not go on. */
+  #recent = 0
   /** For the one that is asked for to come. */
   #list = new Wait()
   /** The host whose processes something on screen names, if any: only then are they asked for. */
@@ -146,11 +155,15 @@ export class Panel {
     return hostOf(machine, this.fleet, this.#cores.of(machine.id, past), processesOf(machine, answer, this.prefs.scale, this.#list.age), by, this.#waits.get(machine.id)?.age, this.#adapters?.host === machine.id ? this.#adapters.list : [])
   }
 
-  /** Keeps a host's processes coming; returns what stops it. */
+  /** Keeps a host's processes coming; returns what stops it. What was known of them long ago is not left
+   *  there meanwhile. */
   nameProcesses(id: string): () => void {
+    const every = Math.max(PROCESSES_MS, this.prefs.rate)
+    if (untrack(() => this.now) > this.#recent) this.#answer = null
     this.#list.begin()
-    const stop = this.#feed.watchProcesses(id, this.prefs.rate, (answer) => {
+    const stop = this.#feed.watchProcesses(id, every, (answer) => {
       this.#answer = answer
+      this.#recent = this.now + LIST_READINGS * every
       if (answer.state === 'ok') this.#list.end()
       else this.#list.begin()
     })

@@ -10,8 +10,6 @@ import type { FrameSettings } from './setting.ts'
 const IDLE_MS = 15_000
 /** How often the addresses of a host are asked for while they are on screen. */
 const ADDRESSES_MS = 10_000
-/** Processes are not asked for more often than this, however fast the rest is read. */
-const PROCESSES_MS = 1_000
 
 /** The part of the frame's `window.orca` the panel uses. */
 export type FrameOrca = FleetOrca & { readonly locale?: string; readonly settings: FrameSettings; readonly shell?: FrameShell }
@@ -75,7 +73,7 @@ export function openFeed(orca: FrameOrca, showing: Showing, onView: (view: Fleet
       paused = next
       onVisibility()
     },
-    watchProcesses: (id, intervalMs, onAnswer) => binding.watchProcesses(id, Math.max(PROCESSES_MS, intervalMs), onAnswer),
+    watchProcesses: binding.watchProcesses,
     watchCores(id, onAnswer) {
       const ask = (): void => {
         if (isVisible()) void binding.cores(id).then((cores) => awake.has(ask) && onAnswer(cores))

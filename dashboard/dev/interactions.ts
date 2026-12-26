@@ -3402,6 +3402,40 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       }))
   }
 
+  test('the processes of a page are not those of long ago when it is back, but those of a moment ago stay until there are others', () =>
+    on({ live: false, clock: 'stopped' }, async (page) => {
+      const list = card(page, 'processes')
+      const row = page.locator('[data-id="linux-amd"] .who')
+      /** How many programs it names, whether its shape is seen, and whether it says anything else. */
+      const shown = async (): Promise<number[]> => [await list.locator('li').count(), (await coming(page))[0], await list.locator('.none').count()]
+      const covers: [string, () => Promise<unknown>, () => Promise<unknown>][] = [
+        ['a panel', () => card(page, 'disk').click(), () => page.keyboard.press('Escape')],
+        ['the overview', () => page.keyboard.press('Escape'), () => row.click()]
+      ]
+      await row.click()
+      for (const [what, leave, back] of covers) {
+        for (const [ms, there] of [[4_000, 5], [600_000, 0]] as const) {
+          await list.locator('li').nth(4).waitFor()
+          await answers(page, 'fleet.processes', 'late')
+          await leave()
+          await page.clock.runFor(ms)
+          await readAt(page, 10)
+          await back()
+          assert.deepEqual(await shown(), [there, 0, 0], `${what}, for ${ms} ms`)
+          await page.clock.runFor(400)
+          assert.deepEqual(await shown(), [there, there ? 0 : 1, 0], `${what}, for ${ms} ms, and what comes is late`)
+          await page.evaluate(() => window.answer())
+        }
+      }
+      // With the readings stopped, all that is on screen is of when they were.
+      await list.locator('li').nth(4).waitFor()
+      await pause(page)
+      await card(page, 'disk').click()
+      await page.clock.runFor(600_000)
+      await page.keyboard.press('Escape')
+      assert.deepEqual(await shown(), [5, 0, 0])
+    }))
+
   /** Runs `check` at each width a sidebar may have. The panel starts again at each, in the same page:
    *  opening another one takes three times as long. */
   const atEachWidth = (shown: Shown, check: (page: Page, width: number) => Promise<void>): Promise<void> =>
