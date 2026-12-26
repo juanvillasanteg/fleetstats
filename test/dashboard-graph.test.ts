@@ -3,7 +3,7 @@
 import { assert, describe, test } from 'orca/testing'
 import { shapesOf, slotsFor, stopsOf, type Look, type Shape, type Spec } from '../dashboard/src/charts/plan.ts'
 import { frameOf, GAP_MS, slotAt, slotsOf, type Series } from '../dashboard/src/charts/slots.ts'
-import { divide, divideDemo, readAt } from '../dashboard/src/model/graph.ts'
+import { behindOf, demoEdges, divide, divideAll, divideDemo, readAt } from '../dashboard/src/model/graph.ts'
 
 const SEC = 1_000
 const MIN = 60 * SEC
@@ -121,18 +121,104 @@ describe('shapes', () => {
   test('a heatmap gives each bar the tone of its height, and leaves red for the limit', () => {
     const series = readings(360, 5 * SEC, (i) => (i < 120 ? 90 : i < 240 ? 60 : 5))
     assert.equal(inks(draw('bars', { series, alarm: false }, null, true)), 'mean h0, mean h2, mean over, mean over now')
+    assert.equal(inks(draw('bars', { series, limit: null, alarm: false, boundless: true }, null, true)), 'mean flat, mean flat now', 'but not what has no most')
   })
 
   test('the colour of a line turns to a warning at the limit, with a clean edge', () => {
-    assert.deepEqual(stopsOf(spec(), { style: 'lines', heat: false }, SIZE).map(({ at, ink }) => `${ink} ${at}`), ['tone 0', 'tone 0.85', 'over 0.85', 'over 1'])
-    assert.deepEqual(stopsOf(spec({ limit: null }), { style: 'lines', heat: true }, SIZE).map(({ ink }) => ink), ['cold', 'cold', 'warm', 'warm'])
+    assert.deepEqual(stopsOf(spec(), { style: 'lines', heat: false }, SIZE).map(({ at, ink }) => `${ink} ${at}`), [' 0', ' 0.85', 'over 0.85', 'over 1'])
+    assert.deepEqual(stopsOf(spec({ limit: null }), { style: 'lines', heat: true }, SIZE).map(({ ink }) => ink), ['h0', 'h0', 'h1', 'h2', 'h3', 'h4', 'h4'])
+    assert.deepEqual(stopsOf(spec({ limit: null, boundless: true }), { style: 'lines', heat: true }, SIZE).map(({ ink }) => ink), ['flat', 'flat'], 'with no most, there is no high')
   })
 
   test('nothing is drawn before the size is known', () => {
     const s = spec()
     const { frame, slots } = divide(s, 'pixels', 0, 30 * MIN, NOW)
     assert.deepEqual(shapesOf(s, { style: 'pixels', heat: false }, slots, frame, { width: 0, height: 0 }, null), [])
-    assert.equal(slotsFor('pixels', 0), 12)
+    assert.equal(slotsFor('pixels', 0), 4)
+  })
+})
+
+describe('a battery', () => {
+  const charging = [{ from: NOW - 20 * MIN, to: NOW - 10 * MIN }]
+  const series = readings(360, 5 * SEC, (i) => (i > 240 ? 30 : i > 120 ? 30 + (240 - i) / 6 : 50))
+  const over = { series, limit: null, alarm: false, charging }
+  test('is drawn in green while it was charging, in every style', () => {
+    assert.equal(inks(draw('bars', over)), 'mean, mean charging, mean now', 'and nothing fainter over a bar, which would pass for what is only estimated')
+    assert.equal(inks(draw('lines', over)), 'area, area charging, line, line charging')
+    assert.equal(inks(draw('pixels', over)), 'pixels, pixels charging')
+    const bars = draw('bars', over).find(({ ink }) => ink === 'mean charging')!
+    assert.equal(bars.d.split('M').length - 1, 5, 'ten minutes, in bars of two')
+  })
+  test('has no other green in a heatmap', () => {
+    assert.equal(inks(draw('bars', over, null, true)), 'mean, mean charging, mean now')
+    assert.deepEqual(stopsOf(spec(over), { style: 'lines', heat: true }, SIZE).map(({ ink }) => ink), ['', ''])
+  })
+  test('is one line, that changes colour where it is', () => {
+    const [level, green] = ['line', 'line charging'].map((ink) => draw('lines', over).find((shape) => shape.ink === ink)!.d.split('M').slice(1))
+    const ends = (d: string): string => d.trim().split(/[ C]/).slice(-2).join(' ')
+    assert.deepEqual([level!.length, green!.length], [2, 1])
+    assert.ok(green![0]!.startsWith(ends(level![0]!)))
+    assert.ok(level![1]!.startsWith(ends(green![0]!)))
+  })
+  test('that is low is red now, charging or not', () => {
+    assert.match(inks(draw('bars', { ...over, alarm: true, charging: [{ from: 0, to: Infinity }] })), /mean charging, mean over now/)
+  })
+})
+
+describe('two series that add up', () => {
+  // They stand out at different moments: the first when the second falls.
+  const first = readings(360, 5 * SEC, (i) => (i % 12 === 3 ? 90 : 20))
+  const second = readings(360, 5 * SEC, (i) => (i % 12 === 3 ? 1 : 60))
+  const sum: Series = { t: first.t, v: first.v.map((value, i) => value! + second.v[i]!) }
+  const specs = [first, second, sum].map((series) => spec({ series, top: 200, limit: null, alarm: false }))
+  const all = (style: Look['style'], some = specs) => divideAll(some, style, SIZE.width, 30 * MIN, NOW)
+
+  test('are read at the same moments, and the parts always come to the whole', () => {
+    for (const style of ['bars', 'lines', 'pixels'] as const) {
+      const [a, b, whole] = all(style)
+      for (const k of whole!.slots.keys()) {
+        const [x, y, z] = [a, b, whole].map((one) => readAt(one!, style, k))
+        assert.ok(Math.abs(x!.value! + y!.value! - z!.value!) < 1e-9, `${style} ${k}`)
+        assert.equal(new Set([x!.when, y!.when, z!.when]).size, 1)
+      }
+    }
+  })
+  /** All three with these readings of one of the parts missing, and of the whole. */
+  const without = (which: 0 | 1, isMissing: (i: number) => boolean): Spec[] =>
+    specs.map((one, k) => (k === which || k === 2 ? { ...one, series: { t: one.series.t, v: one.series.v.map((value, i) => (isMissing(i) ? null : value)) } } : one))
+  test('while one is not known the other is as it was, and there is no whole', () => {
+    for (const style of ['bars', 'lines', 'pixels'] as const) {
+      const [a, b, whole] = all(style, without(1, (i) => i < 200))
+      const before = all(style)[0]!.slots
+      assert.deepEqual([b!.slots[0], whole!.slots[0]], [null, null], style)
+      assert.ok(a!.slots.every((slot) => slot !== null), style)
+      assert.equal(a!.slots[1]!.mean, before[1]!.mean, style)
+      assert.equal(a!.slots[1]!.peak, a!.slots[1]!.mean, 'with nothing over it that would pass for the second')
+      const drawn = shapesOf(specs[0]!, { style, heat: false }, a!.slots, a!.frame, SIZE, null, true)
+      assert.ok(Math.min(...drawn.flatMap(({ d }) => [...d.matchAll(/M(-?[\d.]+)/g)].map(([, x]) => Number(x)))) < SIZE.width / 20, 'and it is drawn from the start')
+    }
+  })
+  test('nor does one come to more than the whole where only some moments of a stretch have both', () => {
+    // What the first drew alone was more than the two together later, in the same stretch.
+    const alone = readings(360, 5 * SEC, (i) => (i % 12 < 6 ? 20 : 150))
+    const some = without(1, (i) => i % 12 < 6).map((one, k) => (k === 0 ? { ...one, series: alone } : one))
+    const [a, , whole] = all('bars', some)
+    for (const [k, slot] of whole!.slots.entries()) assert.ok(a!.slots[k]!.mean <= slot!.mean, `${k}: ${a!.slots[k]!.mean} of ${slot!.mean}`)
+  })
+  test('and the second alone, where the first is not known, is behind it as the whole would be', () => {
+    const divided = all('bars', without(0, (i) => i < 200))
+    assert.deepEqual([divided[0]!.slots[0], divided[2]!.slots[0]], [null, null])
+    const { slots } = behindOf(divided)
+    assert.equal(slots[0], divided[1]!.slots[0])
+    assert.equal(slots.at(-1), divided[2]!.slots.at(-1))
+  })
+  test('one is drawn over the whole, and nothing shows through it', () => {
+    const inkOf = (style: Look['style']): string => {
+      const [a] = all(style)
+      return inks(shapesOf(specs[0]!, { style, heat: false }, a!.slots, a!.frame, SIZE, null, true))
+    }
+    assert.equal(inkOf('bars'), 'mean, mean now', 'without the faint part, which would pass for the second')
+    assert.equal(inkOf('lines'), 'area, line, under')
   })
 })
 
@@ -148,7 +234,19 @@ describe('reading a graph', () => {
   test('where nothing was read there is no value', () => {
     assert.equal(readAt(divide(spec({ series: { t: [NOW], v: [50] } }), 'bars', 150, 30 * MIN, NOW), 'bars', 0).value, null)
   })
-  test('the sample of the settings fills any width', () => {
-    for (const style of ['bars', 'lines', 'pixels'] as const) assert.ok(divideDemo(style, 90).slots.every((slot) => slot !== null && slot.mean >= 14))
+  test('the sample of the settings fills any width, and changes colour between two of its bars or columns', () => {
+    for (const style of ['bars', 'lines', 'pixels'] as const) for (const width of [20, 60, 94.66, 97]) {
+      const { slots } = divideDemo(style, width)
+      assert.ok(slots.every((slot) => slot !== null && slot.mean >= 14), `${style}, ${width}`)
+      const edges = demoEdges(3, style, width)
+      assert.ok(edges.length === 2 && edges[0]! > 0 && edges[0]! < edges[1]! && edges[1]! < width, `${style}, ${width}: ${edges}`)
+      if (width < 60 || style === 'lines') continue
+      // Where each one is, from its left to its right.
+      const step = style === 'bars' ? width / slots.length : 4
+      const [from, to] = style === 'bars' ? [step * 0.14, step * 0.86] : [0.25, 2.75]
+      const first = style === 'bars' ? 0 : width - slots.length * step
+      for (const edge of edges) for (const k of slots.keys()) assert.ok(edge <= first + k * step + from + 0.01 || edge >= first + k * step + to - 0.01, `${style}, ${width}: ${edge} is in ${k}`)
+    }
+    assert.deepEqual(demoEdges(1, 'bars', 90), [])
   })
 })

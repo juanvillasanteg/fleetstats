@@ -8,7 +8,7 @@ A plugin for [Orca](https://github.com/stablyai/orca) that shows how this comput
 </picture>
 
 - **Overview**: a card for each host, which you can drag into the order you want. A WSL host sits under its Windows computer.
-- **A host's page**: a card for each component, and a sentence on what has happened to it.
+- **A host's page**: a card for each component, with what it is at now and its last half hour.
 - **A component's panel**: its history, who is using it and its details. The one for processes is the full list, to search and sort.
 - **Status bar and alerts**: how the hosts are at a glance, and a desktop notification when one runs short of memory.
 
@@ -132,6 +132,8 @@ FleetStats started from two plugins under the MIT licence, and would not exist w
 - [Fleet Monitor](https://github.com/mswdev/orca-fleet-monitor), by mswdev and its contributors. The part that reads the hosts, the status bar item, the alerts and their translations come from it.
 - [Activity Monitor](https://github.com/aamonnaig4/orca-plugins), by aamonnaig4. The first version of this panel was built on it.
 
+The logos of Windows, macOS and Linux are trademarks of their owners, who have nothing to do with FleetStats: they only say which system each host has. Tux, the penguin, was drawn by Larry Ewing with The GIMP. The drawings used here are from [Remix Icon](https://remixicon.com), [Simple Icons](https://simpleicons.org) and [Ionicons](https://ionic.io/ionicons). All the other icons are from [Lucide](https://lucide.dev).
+
 ## License
 
-[MIT](LICENSE). The panel is built with [Svelte](https://svelte.dev), whose notice is in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).
+[MIT](LICENSE). The panel is built with [Svelte](https://svelte.dev), and has icons of other projects. Their notices are in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).

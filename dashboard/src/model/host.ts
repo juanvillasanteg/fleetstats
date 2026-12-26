@@ -6,15 +6,15 @@ import { NOTHING } from '../charts/slots.ts'
 import { degrees, diskSize, memoryOf as usedOf, speed, watts } from '../text/figures.ts'
 import { figure, say, type Key } from '../text/index.ts'
 import type { Age } from './coming.ts'
-import { label, modelName, parentOf, seriesOf, tagOf, type Fleet } from './fleet.ts'
+import { label, modelName, parentOf, seriesOf, systemOf, tagOf, type Fleet, type System } from './fleet.ts'
 import type { Read } from './graph.ts'
-import { troubleStory } from './ssh.ts'
-import { isRead, limitOf, memoryOf, statusOf, type Level } from './status.ts'
-import { lastWords, storyOf } from './story.ts'
-import { joined, some } from './view.ts'
+import { troubleStory, troubleTitle } from './ssh.ts'
+import { isAlarming, isRead, limitOf, memoryOf, statusOf, type Level } from './status.ts'
+import { asideOf, howOf, lastWords } from './story.ts'
+import { joined, some, type Note } from './view.ts'
 
 /** Everything a host can have, in the order it is listed. Each one has its panel. */
-export const PARTS = ['cpu', 'memory', 'processes', 'gpu', 'vram', 'temperature', 'power', 'network', 'disk', 'battery'] as const
+export const PARTS = ['cpu', 'processes', 'memory', 'gpu', 'temperature', 'power', 'network', 'disk', 'battery'] as const
 export type Part = (typeof PARTS)[number]
 
 /** One component with its history. */
@@ -28,22 +28,27 @@ export type Graph = Spec & {
   /** The line under the graph. */
   note: string
 }
-/** One figure with its name, and how full it is where it is something that fills up. */
-export type Fact = { part: Part; name: string; value: string; full: number | null }
+/** One figure with its name, and how full it is where it is something that fills up. `part` is the
+ *  component it belongs to: a GPU has its memory in its own panel. */
+export type Fact = { id: 'disk' | 'vram' | 'network'; part: Part; name: string; value: string; full: number | null }
 export type Battery = { percent: number; plugged: boolean; low: boolean; words: string }
 
 export type Card = {
   id: string
   name: string
+  /** Its system, for its icon, and what else there is to say of what it is. */
+  system: System | null
   tag: string
   /** It has readings to show. */
   live: boolean
   /** For how long the first of them have been on their way, if they are. */
   coming: Age | null
   level: Level
-  word: string
+  /** How it is, in a word, and why. */
+  how: Note
   alarm: boolean
-  story: string
+  /** Beside the word, when its figures are not of now or something is wrong. */
+  aside: string
   /** What it was doing when last read, for a host that is not. */
   last: string | null
   graphs: Graph[]
@@ -82,7 +87,6 @@ function graphsOf(machine: MachineView, guest: boolean, fleet: Fleet): Graph[] {
   const temp = guest ? null : system?.temp
   const power = guest ? null : system?.power
   const heat = (celsius: number | null | undefined): string | null => some(celsius, (value) => degrees(value, fleet.fahrenheit))
-  const bad = (level: string | null): boolean => level === 'strained' || level === 'critical'
   const graphs: Graph[] = []
 
   const load = seriesOf(machine, 'tot')
@@ -90,7 +94,7 @@ function graphsOf(machine: MachineView, guest: boolean, fleet: Fleet): Graph[] {
     const estimated = cpu.source === 'load'
     const cores = some(host.cores ?? cpu.perCore?.length, (count) => say('note.cores', { count }))
     graphs.push({
-      part: 'cpu', name: say('part.cpu'), value: cpu.percent, red: bad(health.cpu), alarm: bad(health.cpu), limit: limitOf(machine, 'cpu', fleet.thresholds),
+      part: 'cpu', name: say('part.cpu'), value: cpu.percent, red: isAlarming(health.cpu), alarm: isAlarming(health.cpu), limit: limitOf(machine, 'cpu', fleet.thresholds),
       series: load ?? NOTHING, top: 100, fills: false,
       note: joined(estimated ? [say('note.estimated'), cores] : [heat(temp?.cpuC), some(power?.cpuW, watts)]) || (cores ?? '')
     })
@@ -109,7 +113,7 @@ function graphsOf(machine: MachineView, guest: boolean, fleet: Fleet): Graph[] {
   const memory = memoryOf(machine)
   if (memory) {
     graphs.push({
-      part: 'memory', name: say('part.memory'), value: memory.percent, red: bad(health.memory), alarm: bad(health.memory), limit: limitOf(machine, 'memory', fleet.thresholds),
+      part: 'memory', name: say('part.memory'), value: memory.percent, red: isAlarming(health.memory), alarm: isAlarming(health.memory), limit: limitOf(machine, 'memory', fleet.thresholds),
       series: seriesOf(machine, 'mem') ?? NOTHING, top: 100, fills: true,
       // What Orca reads of a Mac is its memory pressure, which is not memory in use.
       note: memory.kind === 'pressure' ? say('note.pressure') : usedOf(memory.used, memory.total)
@@ -123,20 +127,20 @@ function diskOf(machine: MachineView, guest: boolean): Fact | null {
   if (!disk?.totalBytes || disk.usedBytes === null) return null
   const name = say('part.disk')
   // A WSL's disk is a file on its computer's: how full it is says nothing.
-  if (guest) return { part: 'disk', name, value: say('note.used', { size: diskSize(disk.usedBytes) }), full: null }
-  return { part: 'disk', name, value: say('note.free', { size: diskSize(disk.totalBytes - disk.usedBytes) }), full: (disk.usedBytes / disk.totalBytes) * 100 }
+  if (guest) return { id: 'disk', part: 'disk', name, value: say('note.used', { size: diskSize(disk.usedBytes) }), full: null }
+  return { id: 'disk', part: 'disk', name, value: say('note.free', { size: diskSize(disk.totalBytes - disk.usedBytes) }), full: (disk.usedBytes / disk.totalBytes) * 100 }
 }
 
 function vramOf(machine: MachineView): Fact | null {
   const vram = machine.system?.gpu?.vram
   if (!vram?.total) return null
-  return { part: 'vram', name: say(vram.shared ? 'part.shared' : 'part.vram'), value: usedOf(vram.used, vram.total), full: (vram.used / vram.total) * 100 }
+  return { id: 'vram', part: 'gpu', name: say(vram.shared ? 'part.shared' : 'part.vram'), value: usedOf(vram.used, vram.total), full: (vram.used / vram.total) * 100 }
 }
 
 function networkOf(machine: MachineView): Fact | null {
   const net = machine.system?.net
   if (!net) return null
-  return { part: 'network', name: say('part.network'), value: say('note.flow', { down: some(net.rxBytesPerSec, speed) ?? '–', up: some(net.txBytesPerSec, speed) ?? '–' }), full: null }
+  return { id: 'network', part: 'network', name: say('part.network'), value: say('note.flow', { down: some(net.rxBytesPerSec, speed) ?? '–', up: some(net.txBytesPerSec, speed) ?? '–' }), full: null }
 }
 
 /** Each figure goes under the graph it is about: the disk first, the video memory under its GPU,
@@ -149,6 +153,8 @@ function factsOf(machine: MachineView, guest: boolean, graphs: readonly Graph[])
 
 export function cardOf(machine: MachineView, fleet: Fleet, coming: Age | null = null): Card {
   const status = statusOf(machine)
+  const how = howOf(machine, fleet)
+  const troubled = troubleStory(machine)
   const live = isRead(machine)
   const guest = parentOf(machine, fleet.machines) !== null
   const graphs = live ? graphsOf(machine, guest, fleet) : []
@@ -156,13 +162,14 @@ export function cardOf(machine: MachineView, fleet: Fleet, coming: Age | null = 
   return {
     id: machine.id,
     name: label(machine),
+    system: systemOf(machine),
     tag: tagOf(machine, fleet.machines),
     live,
     coming,
     level: status.level,
-    word: say(`state.${status.level}`),
+    how: troubled ? { ...how, why: troubled } : how,
     alarm: status.alarm,
-    story: troubleStory(machine) ?? storyOf(machine, status, fleet),
+    aside: troubleTitle(machine) ?? asideOf(machine, fleet),
     last: live || machine.online ? null : lastWords(machine),
     graphs,
     facts: live ? factsOf(machine, guest, graphs) : [],

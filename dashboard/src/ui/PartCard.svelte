@@ -1,5 +1,5 @@
-<!-- A component on the page of its host: name, figure, what it says and its drawing, always in that
-     order. It fits half a row or a whole one. Pressing it anywhere opens its panel. -->
+<!-- A component on the page of its host: name, figure and drawing, always in that order. It fits half a
+     row or a whole one. Pressing it anywhere opens its panel. -->
 <script lang="ts">
   import type { Look } from '../charts/plan.ts'
   import type { PageCard } from '../model/page.ts'
@@ -7,6 +7,7 @@
   import { say } from '../text/index.ts'
   import BatteryCell from './BatteryCell.svelte'
   import Block from './blocks/Block.svelte'
+  import Figures from './Figures.svelte'
   import Icon from './Icon.svelte'
   import Segments from './Segments.svelte'
 
@@ -15,35 +16,30 @@
 
   /** What is being read off its drawing, in place of what it is now. */
   let out = $state.raw<Out | null>(null)
-  const figure = $derived(out?.figure ?? card.figure)
-  const note = $derived(out?.note ?? card.note)
+  const { figure, note } = $derived(out ?? card)
+  const whose = $derived({ part: card.name, host })
   /** Whether there are processes to sort, in the card that lists them. */
-  const sorted = $derived(card.part === 'processes' && card.blocks.some((block) => block.kind === 'heaviest' && !block.processes.why))
+  const sorted = $derived(card.part === 'processes' && card.blocks.some((block) => block.kind === 'heaviest' && !block.processes.none))
   const sorts = [{ value: 'cpu' as const, text: say('part.cpu') }, { value: 'memory' as const, text: say('part.memory') }]
 </script>
 
 <!-- One big target for the mouse; the button with its name is the same for the keyboard. -->
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<section class={['card tone', `tone-${card.part === 'processes' ? by : card.tone}`, card.wide && 'wide']} data-part={card.part} onclick={onopen}>
+<section class={['card tone', `tone-${card.tone}`, card.wide && 'wide']} data-part={card.part} onclick={onopen}>
   <h2>
     <button type="button" aria-label={say('part.open', { part: card.name, host })}><Icon name={card.part} size={15} /><span class="cut">{card.name}</span></button>
     {#if sorted}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-      <span class="by" onclick={(event) => event.stopPropagation()}><Segments name={say('processes.sort')} options={sorts} value={by} onpick={onby} /></span>
+      <span class="by" onclick={(event) => event.stopPropagation()}><Segments name={say('processes.sort')} options={sorts} value={by} onpick={onby} small /></span>
     {/if}
     <Icon name="right" size={12} />
   </h2>
-  {#if figure}
-    <div class="figures">
-      <b class={['big', figure.red && 'red']}>{figure.value}<small>{figure.unit}</small></b>
-      {#if card.battery}<BatteryCell {...card.battery} />{/if}
-      <span class="note cut">{note}</span>
+  {#if figure || note.text}<Figures {figure} {note} reading={out !== null}>{#if card.battery}<BatteryCell {...out?.battery ?? card.battery} />{/if}</Figures>{/if}
+  {#if card.blocks.length}
+    <div class="zone">
+      {#each card.blocks as block, i (i)}<Block {block} {whose} {look} {period} {now} onout={(read) => (out = read)} />{/each}
     </div>
   {/if}
-  {#if card.say}<p>{card.say}</p>{/if}
-  <div class="zone">
-    {#each card.blocks as block, i (i)}<Block {block} {host} {look} {period} {now} onout={(read) => (out = read)} />{/each}
-  </div>
 </section>
 
 <style>
@@ -52,16 +48,9 @@
   .card:hover:not(:has(.by:hover)) { background: var(--press); }
   .card:hover:not(:has(.by:hover)) h2 > :global(.right) { color: var(--fg); }
   h2 button { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; }
-  h2 button :global(.icon) { color: var(--tone); }
-  .by { flex: none; margin: -3px 0; }
-  .by :global(.segments) { background: var(--track); }
-  .by :global(.segments button) { flex: none; padding: 1px 9px; font-size: 11px; line-height: 18px; }
-  .figures { display: flex; align-items: baseline; gap: 8px; min-width: 0; height: 30px; }
-  .figures :global(.cell) { align-self: center; }
-  .note { flex: 1; font-size: 11px; color: var(--muted); }
-  .card > p { line-height: 18px; text-wrap: pretty; overflow-wrap: anywhere; }
-  /* Beside a taller card, what is drawn stays at the foot. */
-  .zone { margin-top: auto; padding-top: 10px; }
-  [data-part='processes'] .zone { margin-top: 0; padding-top: 2px; }
+  .by { flex: none; }
+  /* Beside a taller card, what is drawn stays at the foot. A long name in it is cut: it does not widen it. */
+  .zone { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: auto; padding-top: 8px; }
+  h2 + .zone { margin-top: 0; padding-top: 2px; }
   @container (max-width: 130px) { h2 button :global(.icon) { display: none; } }
 </style>

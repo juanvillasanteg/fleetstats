@@ -1,8 +1,11 @@
 <!-- A button and the menu it opens: arrow keys to move, Escape or a press elsewhere to close. -->
 <script lang="ts" module>
+  import type { System } from '../model/fleet.ts'
   import type { IconName } from './icons.ts'
   export type Item = {
     text: string
+    /** Before it, for a host. */
+    system?: System | null
     /** Under the text, and at the end of the line. */
     detail?: string
     note?: string
@@ -19,6 +22,7 @@
 <script lang="ts">
   import { tick, type Snippet } from 'svelte'
   import Icon from './Icon.svelte'
+  import SystemIcon from './SystemIcon.svelte'
 
   type Props = { name: string; items: readonly (Item | Heading | 'line')[]; start?: boolean; look?: string; children: Snippet }
   let { name, items, start = false, look = 'round', children }: Props = $props()
@@ -82,7 +86,7 @@
         {:else}
           <button type="button" role={item.on === undefined ? 'menuitem' : 'menuitemcheckbox'} aria-checked={item.on} onclick={() => pick(item)}>
             <span class="mark">{#if item.icon}<Icon name={item.icon} />{:else if item.on}<Icon name="check" />{/if}</span>
-            <span class="text"><span class="cut">{item.text}</span>{#if item.detail}<small class="cut">{item.detail}</small>{/if}</span>
+            <span class="text"><span class="name">{#if item.system}<SystemIcon system={item.system} size={15} />{/if}<span class="cut">{item.text}</span></span>{#if item.detail}<small class="cut">{item.detail}</small>{/if}</span>
             {#if item.note}<small class={[item.red && 'red']}>{item.note}</small>{/if}
           </button>
         {/if}
@@ -97,7 +101,7 @@
     position: absolute; z-index: 9; top: calc(100% + 6px); right: 0; width: 226px; max-height: calc(100vh - 80px); overflow: hidden auto; scrollbar-width: none; padding: 5px;
     border-radius: 13px; border: 1px solid color-mix(in srgb, var(--fg) 14%, var(--bg)); background: color-mix(in srgb, var(--fg) 9%, var(--orca-popover, var(--bg))); box-shadow: var(--lift); animation: pop .12s ease-out;
   }
-  .menu.start { right: auto; left: 0; width: 250px; }
+  .menu.start { right: auto; left: 0; width: min(250px, 100vw - 55px); }
   :global(.light) .menu { background: var(--orca-popover, var(--bg)); }
   @keyframes pop { from { opacity: 0; transform: translateY(-5px); } }
   .menu button { width: 100%; min-height: 32px; display: flex; align-items: center; gap: 7px; padding: 4px 9px 4px 6px; border-radius: 8px; }
@@ -107,4 +111,5 @@
   .mark { width: 14px; flex: none; }
   .text { flex: 1; min-width: 0; }
   .text > * { display: block; line-height: 16px; }
+  .text > .name { display: flex; align-items: center; gap: 6px; }
 </style>

@@ -5,41 +5,43 @@
   import type { MachineView } from '../../../src/model.ts'
   import type { Look } from '../charts/plan.ts'
   import { COMING } from '../model/coming.ts'
-  import { label, parentOf, tagOf } from '../model/fleet.ts'
-  import { aboutHost, cardsOf, factsOf } from '../model/page.ts'
+  import { label, parentOf, systemOf, tagOf } from '../model/fleet.ts'
+  import { aboutHost, cardsOf, kindOf } from '../model/page.ts'
   import { SCALES } from '../model/processes.ts'
   import { canSsh, doubtOf, offersSsh, onWindows, troubleOf } from '../model/ssh.ts'
   import { isRead, statusOf } from '../model/status.ts'
-  import { lastWords, storyOf } from '../model/story.ts'
+  import { asideOf, howOf, lastWords } from '../model/story.ts'
   import type { Host } from '../model/view.ts'
   import { say } from '../text/index.ts'
   import { isCalm } from './drag.ts'
   import Coming from './Coming.svelte'
+  import Hint from './Hint.svelte'
   import Icon from './Icon.svelte'
   import Menu, { type Heading, type Item } from './Menu.svelte'
   import type { Panel } from './panel.svelte.ts'
   import PartCard from './PartCard.svelte'
   import Periods from './Periods.svelte'
   import SaidCard from './SaidCard.svelte'
+  import SystemIcon from './SystemIcon.svelte'
 
   let { panel, machine, look }: { panel: Panel; machine: MachineView; look: Look } = $props()
 
-  const name = $derived(label(machine))
-  const status = $derived(statusOf(machine))
   /** What its processes go by: what was chosen for this host, or else what it is short of. */
   let chosen = $state<{ host: string; by: 'cpu' | 'memory' } | null>(null)
   /** By a component's panel. */
   const covered = $derived(panel.place !== null)
   setContext('covered', () => covered)
   let drawn: Host | null = null
-  /** What is told of it under the header. While that is covered it is left as it was, with the time its
-   *  graphs end at. The header can still be seen, and goes on. */
+  /** What is shown of it. While it is covered it is left as it was, with the time its graphs end at. */
   const host = $derived.by(() => {
-    if (!covered || drawn?.machine.id !== machine.id) drawn = panel.hostOf(machine, chosen?.host === machine.id ? chosen.by : (status.metric ?? 'cpu'))
+    if (!covered || drawn?.machine.id !== machine.id) drawn = panel.hostOf(machine, chosen?.host === machine.id ? chosen.by : (statusOf(machine).metric ?? 'cpu'))
     return drawn
   })
   const { machine: seen, fleet, by, coming } = $derived(host)
   const { period, now } = $derived(fleet)
+  const how = $derived(howOf(seen, fleet))
+  const aside = $derived(asideOf(seen, fleet))
+  const kind = $derived(kindOf(seen, fleet.machines))
   const cards = $derived(cardsOf(host))
   const live = $derived(isRead(seen))
   const parent = $derived(live ? parentOf(seen, fleet.machines) : null)
@@ -48,11 +50,11 @@
   const doubt = $derived(trouble ? null : doubtOf(seen, fleet.machines))
 
   const hosts: (Item | 'line')[] = $derived([
-    { text: say('menu.allHosts'), icon: 'hosts', act: () => void panel.back() },
+    { text: say('menu.allHosts'), icon: 'host', act: () => void panel.back() },
     'line',
     ...panel.machines.map((other): Item => {
       const { level, alarm } = statusOf(other)
-      return { text: label(other), detail: tagOf(other, panel.machines), note: say(`state.${level}`), red: alarm, on: other.id === machine.id, act: () => panel.open({ page: other.id }) }
+      return { text: label(other), system: systemOf(other), detail: tagOf(other, panel.machines), note: say(`state.${level}`), red: alarm, on: other.id === machine.id, act: () => panel.open({ page: other.id }) }
     })
   ])
   const options: (Item | Heading | 'line')[] = $derived([
@@ -75,15 +77,17 @@
 <header class="head">
   <button type="button" class="round" data-first aria-label={say('nav.back')} onclick={() => panel.back()}><Icon name="left" size={17} /></button>
   <div class="names">
-    <Menu name={say('menu.host')} items={hosts} start look="pick"><h1 class="cut">{name}</h1><Icon name="down" /></Menu>
-    <p class="muted cut">{#if panel.paused}{say('fleet.paused')} · {/if}<span class={[status.alarm && 'red']}>{say(`state.${status.level}`)}</span> · {factsOf(machine, tagOf(machine, panel.machines))}</p>
+    <div class="title">
+      <SystemIcon system={systemOf(seen)} size={16} />
+      <Menu name={say('menu.host')} items={hosts} start look="pick"><h1 class="cut">{label(seen)}</h1><Icon name="down" /></Menu>
+    </div>
+    <p class="muted cut">{#if panel.paused}{say('fleet.paused')} · {/if}<Hint note={how} class={[statusOf(seen).alarm && 'red']} />{#if aside}{` · ${aside}`}{/if}{#if kind.text}{' · '}<Hint note={kind} />{/if}</p>
   </div>
+  {#if live || coming}<Periods {panel} />{/if}
   <Menu name={say('menu.options')} items={options}><Icon name="more" /></Menu>
 </header>
-{#if live || coming}<div class="bar"><Periods {panel} /></div>{/if}
 {#key machine.id}
   <main class="scroll" in:fly={step()}>
-    <p class="hero">{storyOf(seen, statusOf(seen), fleet)}</p>
     {#if !live}
       {#if lastWords(seen)}<p class="muted plain">{lastWords(seen)}</p>{/if}
       {#if !seen.online && !trouble && !coming}<button type="button" class="card retry" disabled={retrying} onclick={retry}>{say(retrying ? 'page.retrying' : 'page.retry')}</button>{/if}
@@ -122,7 +126,10 @@
 {/key}
 
 <style>
-  .names :global(.pop) { width: max-content; margin-left: -6px; }
+  /* The menu opens from the logo, not from the name: there is no room to spare. */
+  .title { position: relative; display: flex; align-items: center; }
+  .title > :global(.pop) { position: static; flex: 0 1 auto; width: max-content; }
+  .title > :global(.pop:only-child) { margin-left: -6px; }
   .names :global(.pick) { display: flex; align-items: center; gap: 4px; max-width: 100%; padding: 0 6px; border-radius: 7px; }
   .names :global(.pick:is(:hover, [aria-expanded='true'])) { background: var(--card); }
   .plain { padding: 0 6px; }
@@ -132,6 +139,6 @@
   .link { display: flex; align-items: center; gap: 8px; }
   .link span { flex: 1; }
   button.card:hover { background: var(--press); }
-  @media (max-width: 350px) { .cards { gap: 8px; } }
+  @media (max-width: 350px) { .cards { gap: 8px; } h1 { font-size: 17px; } }
   @media (max-width: 270px) { .cards { grid-template-columns: minmax(0, 1fr); } }
 </style>

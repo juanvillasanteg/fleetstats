@@ -70,11 +70,36 @@ describe('the readings of one thing over time', () => {
   })
 })
 
-test('a battery\'s pace is measured since it last began to charge or to empty', () => {
-  const t = [0, 5, 10, 15, 20].map((minutes) => minutes * 60_000)
-  assert.equal(paceOf({ t, v: [60, 59, 58, 57, 56] }), -12)
-  assert.equal(paceOf({ t, v: [50, 60, 59, 58, 57] }), -12, 'it was charging before')
-  assert.equal(paceOf({ t, v: [60, 60, 60, 60, 60] }), 0)
-  assert.equal(paceOf({ t: [0, 120_000], v: [60, 59] }), null, 'too short to tell')
-  assert.equal(paceOf({ t: [], v: [] }), null)
+describe('a battery\'s pace', () => {
+  /** Read every minute, or every so many. */
+  const pace = (v: readonly (number | null)[], every = 1): number | null => {
+    const found = paceOf({ t: v.map((_, i) => i * every * 60_000), v })
+    return found && Math.round(found * 10) / 10
+  }
+  const steps = (from: number, by: number, minutes: number, count: number): number[] => Array.from({ length: minutes * count + 1 }, (_, i) => from + by * Math.floor(i / minutes))
+  test('is measured since it last began to charge or to empty', () => {
+    assert.equal(pace(steps(60, -1, 5, 4)), -12)
+    assert.equal(pace([50, ...steps(60, -1, 5, 4)]), -12, 'it was charging before')
+    assert.equal(pace(steps(40, 2, 2, 6)), 60)
+  })
+  test('is not told before it is clear', () => {
+    assert.equal(pace([60, 60, 59]), null, 'too short to tell')
+    assert.equal(pace([...Array(9).fill(60), ...Array(9).fill(59)]), null, 'of one point it is not known when it began')
+    assert.equal(pace(Array(20).fill(60)), null, 'it goes nowhere')
+    assert.equal(pace([]), null)
+  })
+  test('nor once it has stopped, as one that is only charged up to 80%', () => {
+    assert.equal(pace([...steps(70, 1, 1, 10), ...Array(4).fill(80)]), 60)
+    assert.equal(pace([...steps(70, 1, 1, 10), ...Array(9).fill(80)]), null)
+    assert.ok(pace([...steps(70, 1, 10, 3), ...Array(9).fill(73)]), 'a slow one stays longer at each point')
+  })
+  test('has nothing of the time it was full and plugged in, before it moved', () => {
+    assert.equal(pace([...Array(25).fill(100), 99, 99, 98]), null)
+    assert.equal(pace([...Array(25).fill(100), 99, 99, 99, 98, 98, 98, 97]), -20)
+  })
+  test('nor through a silence: a computer that slept lost less meanwhile', () => {
+    assert.equal(pace([80, 80, 79, 61, 60], 20), null)
+    const t = [0, 1, 2, 3, 63, 64, 65, 66, 67, 68, 69, 70].map((minute) => minute * 60_000)
+    assert.equal(paceOf({ t, v: [90, 90, 89, 89, 70, 70, 69, 69, 68, 68, 67, 67] }), -30)
+  })
 })

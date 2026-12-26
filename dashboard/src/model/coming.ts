@@ -9,8 +9,8 @@ import { isWaiting } from './notice.ts'
 export type Age = 'new' | 'late'
 
 /** On the page of a host, how high the cards that every host has are, more or less: that of its
- *  processor and that of its memory. */
-export const COMING = [320, 184] as const
+ *  processor and that of its processes. */
+export const COMING = [270, 178] as const
 
 /** An empty card, where a host will be. */
 export type Room = { id: string; room: true; coming: Age | null }

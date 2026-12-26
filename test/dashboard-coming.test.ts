@@ -49,7 +49,7 @@ test('the first readings of a host are on their way until something says otherwi
 })
 
 test('the panel of a component says that its host is on its way, and not that it cannot be read', () => {
-  const said = (machine: typeof box): string => panelOf('cpu', hostOf(machine, { machines: [machine], now: NOW, period: 1_800_000, rate: 2_000, thresholds: THRESHOLDS, fahrenheit: false }, null, processesOf(machine, null, 'machine'))).say
-  assert.deepEqual([said(unread(box, true)), said(unread(box))], ['Reaching it for the first time.', 'Its first reading is on its way.'])
-  assert.equal(said({ ...unread(box), status: 'offline', online: false }), 'It cannot be read just now.')
+  const said = (machine: typeof box) => panelOf('cpu', hostOf(machine, { machines: [machine], now: NOW, period: 1_800_000, rate: 2_000, thresholds: THRESHOLDS, fahrenheit: false }, null, processesOf(machine, null, 'machine'))).none
+  assert.deepEqual([said(unread(box, true)), said(unread(box))], [{ text: 'Connecting', why: 'Reaching it for the first time.' }, { text: 'Waiting', why: 'Its first reading is on its way.' }])
+  assert.deepEqual(said({ ...unread(box), status: 'offline', online: false }), { text: 'Not read now', why: 'It cannot be read just now.' })
 })

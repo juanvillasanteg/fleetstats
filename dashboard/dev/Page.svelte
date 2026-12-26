@@ -16,6 +16,7 @@
     three: 'Laptop, WSL, workstation',
     one: 'One Mac',
     macs: 'Three Macs',
+    laptops: 'Laptops',
     linux: 'Windows and two Linux',
     sparse: 'With little to show',
     ten: 'Ten, of every kind',
@@ -29,7 +30,6 @@
   const widths = WIDTHS.map((value) => ({ value: value as number, text: String(value), label: `${value} px wide` }))
   const heights = [...HEIGHTS.map((value) => ({ value: value as number, text: String(value), label: `${value} px high` })), { value: 0, text: 'Full', label: 'Full height' }]
   const styles = STYLES.map((value) => ({ value, text: say(`settings.style.${value}`) }))
-  const colors = COLORS.map((value) => ({ value, text: say(`settings.colors.${value}`) }))
 
   const shown = $state(readAddress(location.search))
   /** Where the frame starts. Only other hosts or another reader start it again: the rest it is told. */
@@ -139,7 +139,11 @@
   <div>Width <Segments name="Width" options={widths} value={shown.width} onpick={(width) => (shown.width = width)} /></div>
   <div>Height <Segments name="Height" options={heights} value={shown.height ?? 0} onpick={(height) => (shown.height = height || null)} /></div>
   <Segments name={say('settings.style')} options={styles} value={shown.prefs.style} onpick={(style) => ask({ style })} />
-  <Segments name={say('settings.colors')} options={colors} value={shown.prefs.colors} onpick={(colors) => ask({ colors })} />
+  <label>{say('settings.colors')}
+    <select value={shown.prefs.colors} onchange={(event) => ask({ colors: event.currentTarget.value as Prefs['colors'] })}>
+      {#each COLORS as value (value)}<option {value}>{say(`settings.colors.${value}`)}</option>{/each}
+    </select>
+  </label>
 </header>
 <main>
   {#key start}

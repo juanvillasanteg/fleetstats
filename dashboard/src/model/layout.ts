@@ -6,10 +6,9 @@ export type CardPlace = { part: Part; /** The whole row, or half of it. */ wide:
 
 export const CARDS: readonly CardPlace[] = [
   { part: 'cpu', wide: true, show: true },
-  { part: 'memory', wide: true, show: true },
   { part: 'processes', wide: true, show: true },
+  { part: 'memory', wide: true, show: true },
   { part: 'gpu', wide: false, show: true },
-  { part: 'vram', wide: false, show: true },
   { part: 'temperature', wide: false, show: true },
   { part: 'power', wide: false, show: true },
   { part: 'network', wide: false, show: true },
@@ -17,11 +16,11 @@ export const CARDS: readonly CardPlace[] = [
   { part: 'battery', wide: false, show: true }
 ]
 
-/** The places of the parts a host has. Two halves in a row go side by side, and one left alone
- *  takes the row: there are no holes, whatever is missing. */
-export function layoutOf(cards: readonly CardPlace[], has: (part: Part) => boolean): { part: Part; wide: boolean }[] {
-  const out = cards.filter(({ part, show }) => show && has(part)).map(({ part, wide }) => ({ part, wide }))
-  let alone: { wide: boolean } | null = null
+/** Two halves in a row go side by side, and one left alone takes the row: there are no holes, whatever
+ *  is missing. */
+export function fillRows<C extends { wide: boolean }>(cards: readonly C[]): C[] {
+  const out = cards.map((card) => ({ ...card }))
+  let alone: C | null = null
   for (const card of out) {
     if (card.wide) {
       if (alone) alone.wide = true

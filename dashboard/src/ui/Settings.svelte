@@ -1,8 +1,7 @@
 <!-- The settings, over whatever is open: it stays in sight, and changes as they are chosen. Every
      sample is the real drawing, with what is chosen in the other row. -->
 <script lang="ts">
-  import type { Look } from '../charts/plan.ts'
-  import { COLORS, RATES, STYLES, type Colors } from '../data/prefs.ts'
+  import { COLORS, RATES, STYLES } from '../data/prefs.ts'
   import { rowsOf } from '../model/ssh.ts'
   import { figure, say } from '../text/index.ts'
   import { pace } from '../text/figures.ts'
@@ -13,7 +12,6 @@
 
   let { panel }: { panel: Panel } = $props()
   const { style, colors, rate } = $derived(panel.prefs)
-  const lookOf = (chosen: Look['style'], palette: Colors): Look => ({ style: chosen, heat: palette === 'heat' })
   const hosts = $derived(rowsOf(panel.machines, panel.listed ? panel.chosen : []))
   const rates = RATES.map((value) => ({ value: value as number, text: figure(value / 1_000, value < 1_000 ? 1 : 0), label: say('settings.rate.every', { time: pace(value) }) }))
 </script>
@@ -30,7 +28,7 @@
     <h2>{say('settings.style')}</h2>
     <div class="samples" role="group" aria-label={say('settings.style')}>
       {#each STYLES as value (value)}
-        <button type="button" aria-pressed={value === style} onclick={() => panel.choose({ style: value })}><Sample look={lookOf(value, colors)} {colors} /><span>{say(`settings.style.${value}`)}</span></button>
+        <button type="button" aria-pressed={value === style} onclick={() => panel.choose({ style: value })}><Sample tones={['cpu']} style={value} {colors} /><span>{say(`settings.style.${value}`)}</span></button>
       {/each}
     </div>
   </section>
@@ -38,10 +36,9 @@
     <h2>{say('settings.colors')}</h2>
     <div class="samples" role="group" aria-label={say('settings.colors')}>
       {#each COLORS as value (value)}
-        <button type="button" aria-pressed={value === colors} onclick={() => panel.choose({ colors: value })}><Sample look={lookOf(style, value)} colors={value} /><span>{say(`settings.colors.${value}`)}</span></button>
+        <button type="button" aria-pressed={value === colors} onclick={() => panel.choose({ colors: value })}><Sample tones={['cpu', 'gpu', 'memory']} {style} colors={value} /><span>{say(`settings.colors.${value}`)}<i class="spoken">{`. ${say(`settings.colors.${value}.about`)}`}</i></span></button>
       {/each}
     </div>
-    <p class="about">{say(`settings.colors.${colors}.about`)}</p>
   </section>
   <section class="card rate">
     <h2>{say('settings.rate')}<small>{say('settings.rate.every', { time: pace(rate) })}</small></h2>

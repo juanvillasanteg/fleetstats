@@ -28,7 +28,8 @@ const isReadOver = ({ online, tier }: MachineView): boolean => online && tier ==
 export type HostRow = { id: string; name: string; how: string; red: boolean; can: boolean }
 
 function howOf(machine: MachineView): string {
-  if (machine.ssh?.problem) return say(`ssh.${machine.ssh.problem}`)
+  const problem = troubleTitle(machine)
+  if (problem) return problem
   if (machine.ssh) return say(isReadOver(machine) ? 'ssh.how.ssh' : 'ssh.how.connecting')
   if (!machine.online) return say(machine.status === 'connecting' ? 'state.connecting' : 'state.offline')
   return say(machine.tier === 'basic' ? 'ssh.how.basic' : 'ssh.how.plugin')
@@ -168,7 +169,11 @@ export function nowOf(machine: MachineView | null, { listed, ...at }: { now: num
   }
 }
 
-/** The same in a sentence, for its card on the overview. */
-export function troubleStory({ ssh, online }: MachineView): string | null {
-  return ssh?.problem ? say(online ? 'story.ssh.less' : 'story.ssh', { problem: say(`ssh.${ssh.problem}`) }) : null
+/** What is wrong with the connection of a host, in a few words. */
+export const troubleTitle = ({ ssh }: MachineView): string | null => (ssh?.problem ? say(`ssh.${ssh.problem}`) : null)
+
+/** The same in a sentence, for whoever points at how it is. */
+export function troubleStory(machine: MachineView): string | null {
+  const problem = troubleTitle(machine)
+  return problem && say(machine.online ? 'story.ssh.less' : 'story.ssh', { problem })
 }
