@@ -49,9 +49,15 @@
 //          changed there may be no GPU. It says nothing
 //   bat    the power line, the battery's charge and flags, and the seconds it has left
 //          (System.Windows.Forms.SystemInformation.PowerStatus); and, of a computer with a battery,
-//          the rate it charges or discharges at, what it holds and what it can hold, of several all
-//          together (Windows.Devices.Power.Battery, Windows 10 and later). Where Windows does not
-//          give that report the rest comes without it, and it is not asked for again in ten minutes
+//          the rate it charges or discharges at, what it holds, and what it can hold now and when it
+//          was new, of several all together (Windows.Devices.Power.Battery, Windows 10 and later).
+//          Where Windows does not give that report the rest comes without it, and it is not asked for
+//          again in ten minutes. And how many times each has been charged, from WMI (BatteryCycleCount),
+//          every six hours: many say 0, which is that they do not know. WMI's BatteryStaticData is not
+//          asked for anything: the battery's serial number is in it.
+//          A UPS connected by USB is one more battery for Windows, all together with the rest. Where its
+//          driver (HidBatt) has a device, only that is said, and how many batteries of the computer's own
+//          there are (`own`, by the ACPI name of theirs)
 //   temp   the hottest ACPI thermal zone, in kelvin, from the "Thermal Zone Information"
 //          counters: often the motherboard's zone, not the CPU's own sensor, which Windows does
 //          not give without elevation. The GPU's own sensor, which Task Manager shows, is only
@@ -138,6 +144,8 @@ $global:fmReset = [DateTime]::MinValue
 $global:fmForms = $false
 $global:fmHv = $null
 $global:fmRateFrom = [DateTime]::MinValue
+$global:fmCyclesFrom = [DateTime]::MinValue
+$global:fmCycles = $null
 
 function FmJson($value) {
   ConvertTo-Json -InputObject $value -Compress -Depth 4
@@ -310,6 +318,10 @@ function FmMem {
   FmJson @{ a = $v['available bytes']; c = $v['committed bytes']; cl = $v['commit limit']; pp = $v['pool paged bytes']; np = $v['pool nonpaged bytes']; k = $k }
 }
 
+function FmDevice($driver, $name) {
+  [Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\' + $driver + '\Enum', $name, $null)
+}
+
 function FmBat {
   if (-not $global:fmForms) {
     Add-Type -AssemblyName System.Windows.Forms
@@ -317,14 +329,26 @@ function FmBat {
   }
   $p = [System.Windows.Forms.SystemInformation]::PowerStatus
   $r = @{ line = [int]$p.PowerLineStatus; flag = [int]$p.BatteryChargeStatus; pct = [int][Math]::Round(100 * $p.BatteryLifePercent); secs = [int]$p.BatteryLifeRemaining }
-  if (-not ($r.flag -band 128) -and [DateTime]::UtcNow -ge $global:fmRateFrom) {
+  if ($r.flag -band 128) { return FmJson $r }
+  if ((FmDevice 'HidBatt' 'Count') -gt 0) {
+    $r.own = @(0..9 | Where-Object { (FmDevice 'CmBatt' ([string]$_)) -like 'ACPI\PNP0C0A*' }).Count
+    return FmJson $r
+  }
+  if ([DateTime]::UtcNow -ge $global:fmRateFrom) {
     try {
       $b = [Windows.Devices.Power.Battery,Windows.Devices.Power,ContentType=WindowsRuntime]::AggregateBattery.GetReport()
       $r.rate = $b.ChargeRateInMilliwatts
       $r.left = $b.RemainingCapacityInMilliwattHours
       $r.full = $b.FullChargeCapacityInMilliwattHours
+      $r.design = $b.DesignCapacityInMilliwattHours
     } catch { $global:fmRateFrom = [DateTime]::UtcNow.AddMinutes(10) }
   }
+  if ([DateTime]::UtcNow -ge $global:fmCyclesFrom) {
+    $global:fmCyclesFrom = [DateTime]::UtcNow.AddHours(6)
+    $global:fmCycles = $null
+    try { $global:fmCycles = @(Get-CimInstance -Namespace root/wmi -ClassName BatteryCycleCount -Property CycleCount -OperationTimeoutSec 5 | ForEach-Object { $_.CycleCount }) } catch { }
+  }
+  $r.cycles = $global:fmCycles
   FmJson $r
 }
 

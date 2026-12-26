@@ -473,7 +473,7 @@ class SshReader implements RemoteReader, HostLink {
     const meta = { run: this.run, seq: ++this.seq, intervalMs: BEACON_INTERVAL_MS }
     const list = table && encodeProcessLine(table, { ...meta, full: true })
     if (processes) this.listable = !!list
-    const beacon = encodeBeacon(sample, { ...meta, version: this.version, processes: this.listable ? true : 'unavailable' })
+    const beacon = encodeBeacon(sample, { ...meta, version: this.version, processes: this.listable ? true : 'unavailable', wear: sample.system?.battery?.wear ?? null })
     if (!beacon) throw new Error('the reading does not fit')
     return [...(list ? [{ line: list }] : []), { line: beacon }]
   }

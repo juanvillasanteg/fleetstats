@@ -24,8 +24,9 @@
 //             and `readTemp`. A host over SSH says it of all that are awake (src/ssh-scripts.ts).
 //             WSL has `nvidia-smi`, but nothing there says whether the GPU sleeps: while the
 //             computer is on battery it is not run, and there is no GPU
-//   battery   /sys/class/power_supply about once a minute: power source, charge, state, and
-//             time remaining worked out from the battery's own energy and power figures
+//   battery   /sys/class/power_supply about once a minute: power source, charge, state, the watts
+//             that go in or out, the time remaining worked out from them, what it holds when full,
+//             now and when it was new, and how many times it has been charged
 //   temp      /sys/class/hwmon about every 30 s: the CPU's sensor (`coretemp`'s package,
 //             `k10temp`'s or `zenpower`'s die, a SoC's CPU zones), else the CPU's thermal zone
 //             in /sys/class/thermal; and that of the GPU above: its own chip (`amdgpu`'s edge), or
@@ -47,6 +48,7 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { close, open, read } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { performance } from 'node:perf_hooks'
+import { BatteryMeter, HELD_W, wearOf, withWatts } from './battery.ts'
 import { createRunBounded, type ExecFile } from './mac-memory.ts'
 import {
   biggestGpu,
@@ -82,7 +84,7 @@ import {
   VOLUME_DEADLINE_MS,
   VOLUME_READS_MAX
 } from './mac-system.ts'
-import type { BatteryReading, MacSystem, MemoryPair, NetReading, TempReading, VolumeReading } from './model.ts'
+import type { BatteryReading, BatteryWear, MacSystem, MemoryPair, NetReading, TempReading, VolumeReading } from './model.ts'
 import { spawn } from './start.ts'
 import { OWN_MODULES } from './win-host.ts'
 
@@ -130,9 +132,10 @@ export const MAX_FILE_BYTES = 1024 * 1024
 const MAX_DISKS = 256
 const MAX_GPUS = 16
 const MAX_SUPPLIES = 32
-/** A GPU read slower than this is not made more often while a panel shows the machine. On a
- *  desktop, WSL included, nvidia-smi answers in 30 ms. */
-export const GPU_QUICK_MS = 250
+/** A read of the GPU or of the battery slower than this is not made more often while a panel shows the
+ *  machine. On a desktop, WSL included, nvidia-smi answers in 30 ms; some laptops take long to ask
+ *  their battery, and hold the keyboard meanwhile. */
+export const QUICK_MS = 250
 /** WSL's kernel has no sensors and no energy counter, so a WSL machine's CPU temperature and the
  *  energy its CPU has used are asked of its Windows host, through WSL's interop and Windows' own
  *  PowerShell, by its full path. Starting PowerShell costs seconds of CPU, so one is kept running
@@ -617,8 +620,10 @@ export function isRuntimeSuspended(text: unknown): boolean {
  *  name. A file that is not there, or was not read, is null or absent. */
 export type PowerSupply = Readonly<Record<string, string | null | undefined>>
 
-/** What is read of a battery that powers the computer. */
-export const BATTERY_FILES = ['present', 'status', 'capacity', 'energy_now', 'energy_full', 'power_now', 'charge_now', 'charge_full', 'current_now'] as const
+/** What is read of a battery that powers the computer. Never its `serial_number`, which is beside these. */
+export const BATTERY_FILES = [
+  'present', 'status', 'capacity', 'energy_now', 'energy_full', 'energy_full_design', 'power_now', 'charge_now', 'charge_full', 'charge_full_design', 'current_now', 'voltage_now', 'voltage_min_design', 'cycle_count'
+] as const
 
 const STATE_OF: Record<string, BatteryReading['state']> = {
   charging: 'charging',
@@ -637,18 +642,25 @@ function attribute(supply: PowerSupply, file: string): string | null {
   return typeof value === 'string' && value.length <= 64 ? value.trim() : null
 }
 
-/** A figure from an attribute file, summed over every battery, or null when any battery lacks
- *  it. Some drivers sign the current and power drawn while discharging; with `signed`, a sign is
- *  taken and dropped, since only the size is wanted. */
-function sumOf(batteries: readonly PowerSupply[], file: string, signed = false): number | null {
+/** A figure from an attribute file. Some drivers sign the current and power drawn while discharging;
+ *  with `signed`, a sign is taken and dropped, since only the size is wanted. */
+function figureOf(battery: PowerSupply, file: string, signed = false): number | null {
+  const text = attribute(battery, file)
+  return text !== null && (signed ? /^-?\d{1,15}$/ : /^\d{1,15}$/).test(text) ? Math.abs(Number(text)) : null
+}
+
+/** What `of` gives of every battery added up, or null when it gives nothing of one of them. */
+function sumOver(batteries: readonly PowerSupply[], of: (battery: PowerSupply) => number | null): number | null {
   let total = 0
   for (const battery of batteries) {
-    const text = attribute(battery, file)
-    if (text === null || !(signed ? /^-?\d{1,15}$/ : /^\d{1,15}$/).test(text)) return null
-    total += Math.abs(Number(text))
+    const value = of(battery)
+    if (value === null) return null
+    total += value
   }
   return total
 }
+
+const sumOf = (batteries: readonly PowerSupply[], file: string, signed = false): number | null => sumOver(batteries, (battery) => figureOf(battery, file, signed))
 
 function stateOf(battery: PowerSupply): BatteryReading['state'] {
   const status = (attribute(battery, 'status') ?? '').toLowerCase()
@@ -687,6 +699,39 @@ function minutesOf(batteries: readonly PowerSupply[], state: BatteryReading['sta
   return null
 }
 
+/** The watts that go into a battery, or out of it when below zero: µW, or µA by µV. Which way they go
+ *  is in its state. */
+function wattsOf(battery: PowerSupply): number | null {
+  const current = figureOf(battery, 'current_now', true)
+  const voltage = figureOf(battery, 'voltage_now')
+  const power = figureOf(battery, 'power_now', true) ?? (current === null || voltage === null ? null : (current * voltage) / 1e6)
+  if (power === null) return null
+  const watts = power / 1e6
+  const state = stateOf(battery)
+  if (state === 'charging') return watts
+  if (state === 'discharging') return -watts
+  // Of two, the one that waits for the other says "Unknown" on some kernels.
+  return watts < HELD_W ? 0 : null
+}
+
+/** What every battery holds together when it is full, now or when new: µWh, or µAh at the voltage they are
+ *  made for, which is how what is written on a battery is worked out. Only one can be told in charge alone:
+ *  that of two with another voltage is not of the same size. */
+function wearIn(batteries: readonly PowerSupply[]): BatteryWear | undefined {
+  const energy = (kind: 'full' | 'full_design'): number | null =>
+    sumOver(batteries, (battery) => {
+      const voltage = figureOf(battery, 'voltage_min_design')
+      const charge = figureOf(battery, `charge_${kind}`)
+      return figureOf(battery, `energy_${kind}`) ?? (charge === null || !voltage ? null : (charge * voltage) / 1e6)
+    })
+  const charge = (kind: 'full' | 'full_design'): number | null => (batteries.length === 1 ? figureOf(batteries[0]!, `charge_${kind}`) : null)
+  const capacity = ([[energy, 1e6, 'Wh'], [charge, 1e3, 'mAh']] as const).flatMap(([of, scale, unit]) => {
+    const [now, first] = [of('full'), of('full_design')]
+    return now === null || first === null ? [] : [{ now: now / scale, new: first / scale, unit }]
+  })[0]
+  return wearOf(capacity ?? null, batteries.map((battery) => figureOf(battery, 'cycle_count')))
+}
+
 /**
  * The power source and the internal battery, from the entries of /sys/class/power_supply. A
  * supply of type `Battery` is the computer's own unless its `scope` is `Device` (a mouse's, a
@@ -720,7 +765,8 @@ export function parsePowerSupplies(supplies: readonly PowerSupply[]): BatteryRea
         : states.includes('not-charging')
           ? 'not-charging'
           : null
-  return { present: true, percent: percentOf(batteries), state, source, minutesRemaining: minutesOf(batteries, state) }
+  const wear = wearIn(batteries)
+  return withWatts({ present: true, percent: percentOf(batteries), state, source, minutesRemaining: minutesOf(batteries, state), ...(wear && { wear }) }, sumOver(batteries, wattsOf))
 }
 
 /** A name that is one path segment, so a listing can never lead a read out of its directory. */
@@ -869,8 +915,8 @@ export type LinuxSystemOptions = {
   statfsAsync?: StatFsAsync
   platform?: string
   heavyAllowed?: () => boolean
-  /** GPU_QUICK_MS, or more where the answer comes from another computer. */
-  gpuQuickMs?: number
+  /** QUICK_MS, or more where the answer comes from another computer. */
+  quickMs?: number
 }
 
 /**
@@ -893,7 +939,7 @@ export class LinuxSystemReader {
    *  process) and the temperatures are skipped then, and what they last read is carried until it
    *  is too old. */
   private readonly heavyAllowed: () => boolean
-  private readonly gpuQuickMs: number
+  private readonly quickMs: number
   private iface: { name: string; at: number } | null = null
   private netCounters: { iface: string; rx: number; tx: number; at: number } | null = null
   private net: Held<NetReading> | null = null
@@ -909,7 +955,7 @@ export class LinuxSystemReader {
   private readonly nvidiaKnown = new Map<number | null, { own?: number; name: string | null }>()
   private swap?: MemoryPair
   private gpuTriedAt = Number.NEGATIVE_INFINITY
-  /** Whether the last GPU read took no longer than `gpuQuickMs`. */
+  /** Whether the last GPU read took no longer than `quickMs`. */
   private gpuQuick = true
   /** The CPU's temperature, from the hwmon chips and thermal zones or from a WSL machine's Windows
    *  host (askHost); and each GPU chip's, in °C, by its name in /sys/class/hwmon. */
@@ -928,7 +974,10 @@ export class LinuxSystemReader {
   private hostAskedAt = Number.NEGATIVE_INFINITY
   private cpuPower: Held<number> | null = null
   private battery: Held<BatteryReading> | null = null
+  private readonly batteryMeter = new BatteryMeter()
   private batteryTriedAt = Number.NEGATIVE_INFINITY
+  /** The same of the last read of the battery. */
+  private batteryQuick = true
   /** Whether NVIDIA's GPU is that of a WSL machine's Windows host. */
   private hostGpu = false
   private space: Held<{ total: number; used: number }> | null = null
@@ -957,7 +1006,7 @@ export class LinuxSystemReader {
     this.statfsVolume = options.statfsAsync ?? (sync ? async (path) => sync(path) : realStatfsAsync)
     this.platform = options.platform ?? process.platform
     this.heavyAllowed = options.heavyAllowed ?? (() => true)
-    this.gpuQuickMs = options.gpuQuickMs ?? GPU_QUICK_MS
+    this.quickMs = options.quickMs ?? QUICK_MS
   }
 
   /** Reads what is due. A refresh still running is joined, not started again, until
@@ -1005,10 +1054,11 @@ export class LinuxSystemReader {
     jobs.push(this.part('net', () => (route ? this.readRoute().then(() => this.readNet()) : this.readNet())))
     if (due(this.diskIoTriedAt, now, SYSTEM_CADENCE.diskIoMs)) jobs.push(this.part('disk', () => this.readDiskIo(now)))
     // On WSL the GPU waits for this one, which says whether it is to be asked.
-    const battery = due(this.batteryTriedAt, now, SYSTEM_CADENCE.batteryMs) ? this.part('battery', () => this.readBattery(now)) : null
+    const battery = due(this.batteryTriedAt, now, cadenceOf(SYSTEM_CADENCE.batteryMs, watched && this.batteryQuick)) ? this.part('battery', () => this.readBattery(now)) : null
     jobs.push(battery)
-    // While a panel shows this machine, the GPU and the temperatures are read more often: the GPU
-    // only if its last read was quick (nvidia-smi takes seconds where it has to wake the driver).
+    // While a panel shows this machine, the battery, the GPU and the temperatures are read more often:
+    // the first two only if their last read was quick (nvidia-smi takes seconds where it has to wake the
+    // driver).
     if (due(this.gpuTriedAt, now, cadenceOf(SYSTEM_CADENCE.gpuMs, watched && this.gpuQuick)) && this.heavy()) jobs.push(this.part('gpu', () => this.readGpu(now, battery)))
     // Its own part, so a sensor that never answers holds up no other reading, and no other holds
     // it up: nvidia-smi's figure comes from the GPU part, and the two meet in snapshot().
@@ -1169,8 +1219,13 @@ export class LinuxSystemReader {
       } else if (await this.showGpu(tried, only)) break
       else gpus = gpus.filter((other) => other !== tried)
     }
+    this.gpuQuick = this.isQuick(started)
+  }
+
+  /** Whether what began at `started` took no longer than `quickMs`. */
+  private isQuick(started: number): boolean {
     const took = this.timer() - started
-    this.gpuQuick = took >= 0 && took <= this.gpuQuickMs
+    return took >= 0 && took <= this.quickMs
   }
 
   /** Shows this GPU, if it says something now, or did a moment ago. `only`: there is no other. */
@@ -1353,22 +1408,27 @@ export class LinuxSystemReader {
 
   private async readBattery(now: number): Promise<void> {
     this.batteryTriedAt = now
+    const started = this.timer()
     const names = await this.dir(SYS_POWER_SUPPLY_PATH)
     // No such directory: this kernel has no power supplies to ask about, which is not the same
     // as a computer without a battery.
     if (!names) return
     const supplies: PowerSupply[] = []
     for (const name of names.sort().slice(0, MAX_SUPPLIES)) supplies.push(await this.readSupply(name))
+    this.batteryQuick = this.isQuick(started)
     // Entries, but not one whose type could be read: the read failed; it says nothing.
     if (supplies.length > 0 && supplies.every((supply) => attribute(supply, 'type') === null)) return
-    this.battery = { value: parsePowerSupplies(supplies), at: this.mono() }
+    const reading = parsePowerSupplies(supplies)
+    const at = this.mono()
+    // Linux has no estimate of its own: all there is comes from the watts.
+    this.battery = { value: this.batteryMeter.read({ ...reading, minutesRemaining: null }, reading.minutesRemaining, at), at }
   }
 
   /** One supply's files, and no more of them than its kind needs. A mouse's or a headset's
    *  battery is asked only what it is (`type`, `scope`): asked for its charge, its driver may
    *  put the question to the device itself, over Bluetooth, and wait for the answer. The files
    *  are read one at a time. A driver that hangs holds its lock, so every other read of that
-   *  battery would wait behind it, each on one of Node's four file threads: nine at once would
+   *  battery would wait behind it, each on one of Node's four file threads: all at once would
    *  leave none for /proc, and so for the process list and the network. */
   private async readSupply(name: string): Promise<PowerSupply> {
     const dir = `${SYS_POWER_SUPPLY_PATH}/${name}`

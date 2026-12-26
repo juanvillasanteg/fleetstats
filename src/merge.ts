@@ -315,7 +315,10 @@ export function systemPointOf(system: MacSystem | null | undefined): Partial<His
   put('gpu', system.gpu?.percent)
   const vram = system.gpu?.vram
   if (vram && vram.total > 0) put('vram', clampPercent((vram.used / vram.total) * 100))
-  if (system.battery?.present) put('bat', system.battery.percent)
+  if (system.battery?.present) {
+    put('bat', system.battery.percent)
+    put('bw', system.battery.watts)
+  }
   put('cw', system.power?.cpuW)
   put('gw', system.power?.gpuW)
   put('ct', system.temp?.cpuC)

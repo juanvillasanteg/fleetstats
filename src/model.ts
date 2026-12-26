@@ -143,8 +143,8 @@ export type PowerReading = {
   ageMs?: number
 }
 
-/** The power source, and the internal battery when there is one: `pmset -g batt` on a Mac,
- *  `/sys/class/power_supply` on Linux, the system's power status and the battery's report on
+/** The power source, and the internal battery when there is one: `pmset -g batt` and the I/O registry
+ *  on a Mac, `/sys/class/power_supply` on Linux, the system's power status and the battery's report on
  *  Windows. */
 export type BatteryReading = {
   /** False on a machine without a battery (a desktop): the other battery fields are then null. */
@@ -156,8 +156,23 @@ export type BatteryReading = {
   /** Minutes until full (charging) or empty (discharging): the system's estimate, or what is to go
    *  over the rate it goes at. */
   minutesRemaining: number | null
+  /** The watts that go into it, or out of it when below zero, of several all together; absent where that is
+   *  not told, or does not go with the rest (src/battery.ts). Only while the computer is on battery is it what
+   *  the whole of it draws. Plugged in, it is what the battery takes, or what it gives beside a charger that
+   *  is too small. */
+  watts?: number
+  /** Absent where nothing is known of it. */
+  wear?: BatteryWear
   /** How old it is, in ms; it is read about once a minute. */
   ageMs?: number
+}
+/** How much of a battery is left, which is the same from one reading to the next. */
+export type BatteryWear = {
+  /** What it holds when it is full, now and when it was new, of several all together. In mAh only where it
+   *  does not say at what voltage. */
+  capacity?: { now: number; new: number; unit: 'Wh' | 'mAh' }
+  /** How many times each has been charged. */
+  cycles?: number[]
 }
 
 /** A Windows computer's memory as Task Manager's memory page shows it, from the "Memory"
@@ -253,6 +268,8 @@ export type BeaconRecord = {
   /** From a machine whose plugin reads them;
    *  absent or null otherwise. */
   system?: MacSystem | null
+  /** How worn its battery is, which only some beacons say: null in one that says that it is not known. */
+  wear?: BatteryWear | null
   /** The beacon says its writer also publishes process lines (publishing on; from Fleet Monitor
    *  1.2 on a Mac, 1.3 on
    *  Linux and Windows). */
@@ -401,6 +418,8 @@ export type HistoryPoint = {
   bat?: number | null
   /** The GPU's memory in use, in % of what there is. */
   vram?: number | null
+  /** The watts that go into the battery, or out of it when below zero. */
+  bw?: number | null
   /** The watts the CPU (`cw`) and the GPU (`gw`) draw. */
   cw?: number | null
   gw?: number | null

@@ -13,7 +13,12 @@
 //             Intel Mac can have two, Intel's in the processor and another: it is that other's,
 //             and so is the temperature. With two others it is the first's, and the temperature
 //             that of the hottest, because the SMC does not say which is which
-//   battery   `pmset -g batt` about once a minute: power source, charge, state, time remaining
+//   battery   `pmset -g batt` about once a minute: power source, charge, state, time remaining. Of a
+//             Mac with a battery, right after it, its AppleSmartBattery in the I/O registry, through
+//             `osascript -l JavaScript` (MAC_BATTERY_SCRIPT): the watts that go in or out, what it holds
+//             when full, now and when it was new, and how many times it has been charged. Each figure is
+//             asked for by its name: `ioreg` would give all there is, its serial number too. Written from
+//             what others say of it: no Mac has been at hand
 //   temp      the SMC about every 30 s, through `osascript -l JavaScript` (MAC_TEMP_SCRIPT): the
 //             hottest CPU core and GPU sensor, from the keys this Mac's chip has (SMC_KEYS),
 //             about 90 ms on an M1 Max. A chip not in SMC_KEYS is not asked
@@ -27,9 +32,10 @@
 import { statfsSync } from 'node:fs'
 import { cpus } from 'node:os'
 import { performance } from 'node:perf_hooks'
+import { wearOf, withWatts } from './battery.ts'
 import { createRunBounded, type ExecFile } from './mac-memory.ts'
 import { readdir, readlink, statfs as statfsAsync } from 'node:fs/promises'
-import type { BatteryReading, DiskReading, GpuReading, MacSystem, NetReading, PowerReading, TempReading, VolumeReading } from './model.ts'
+import type { BatteryReading, BatteryWear, DiskReading, GpuReading, MacSystem, NetReading, PowerReading, TempReading, VolumeReading } from './model.ts'
 
 export const NETSTAT_PATH = '/usr/sbin/netstat'
 export const ROUTE_PATH = '/sbin/route'
@@ -479,6 +485,55 @@ export function parsePmset(text: unknown): BatteryReading | null {
   return { present: true, percent: percent <= 100 ? percent : null, state, source, minutesRemaining: minutes }
 }
 
+/** What is asked of the battery in the I/O registry, and nothing else there: its serial number is beside
+ *  these. */
+export const MAC_BATTERY_KEYS = ['Amperage', 'Voltage', 'AppleRawMaxCapacity', 'MaxCapacity', 'DesignCapacity', 'CycleCount'] as const
+
+/** JavaScript for Automation: a function `name` that says those that are there, `{ <key>: <number> }`. */
+export const macBatteryFunction = (name: string): string => `function ${name}() {
+ObjC.import('Foundation'); ObjC.import('IOKit');
+ObjC.bindFunction('IOServiceMatching', ['id', ['char *']]);
+ObjC.bindFunction('IOServiceGetMatchingService', ['unsigned int', ['unsigned int', 'id']]);
+ObjC.bindFunction('IORegistryEntryCreateCFProperty', ['id', ['unsigned int', 'id', 'void *', 'unsigned int']]);
+ObjC.bindFunction('IOObjectRelease', ['int', ['unsigned int']]);
+var svc = $.IOServiceGetMatchingService(0, $.IOServiceMatching('AppleSmartBattery'));
+if (!svc) return '{}';
+var keys = ${JSON.stringify(MAC_BATTERY_KEYS).replaceAll('"', "'")}, out = {};
+for (var i = 0; i < keys.length; i++) {
+  var value = ObjC.unwrap($.IORegistryEntryCreateCFProperty(svc, $(keys[i]), null, 0));
+  if (typeof value === 'number') out[keys[i]] = value;
+}
+$.IOObjectRelease(svc);
+return JSON.stringify(out);
+}`
+/** The script by itself, for `osascript`. */
+export const MAC_BATTERY_SCRIPT = macBatteryFunction('run')
+
+/**
+ * What MAC_BATTERY_SCRIPT gives: mA (below zero while it gives), mV and mAh. `watts` go into the battery,
+ * or out of it when below zero. What it holds is in `AppleRawMaxCapacity`, or in `MaxCapacity` on a Mac that
+ * does not have that: on one with an Apple chip this is a percentage. Nothing says at what voltage those
+ * are, so they are not turned into Wh.
+ */
+export function parseMacBattery(text: unknown): { watts: number | null; wear?: BatteryWear } {
+  let said: unknown = null
+  try {
+    said = typeof text === 'string' && text.length <= 1_024 ? JSON.parse(text) : null
+  } catch {
+    // Not what was asked for: nothing is known.
+  }
+  const figure = (key: (typeof MAC_BATTERY_KEYS)[number]): number | null => {
+    const value: unknown = said && typeof said === 'object' && Object.hasOwn(said, key) ? (said as Record<string, unknown>)[key] : null
+    return typeof value === 'number' ? value : null
+  }
+  const [amperage, voltage, percent, design] = [figure('Amperage'), figure('Voltage'), figure('MaxCapacity'), figure('DesignCapacity')]
+  // One below zero may come as if it had no sign.
+  const current = amperage !== null && amperage >= 2 ** 31 && amperage < 2 ** 32 ? amperage - 2 ** 32 : amperage
+  const now = figure('AppleRawMaxCapacity') ?? (percent !== null && percent > 100 ? percent : null)
+  const wear = wearOf(now === null || design === null ? null : { now, new: design, unit: 'mAh' }, [figure('CycleCount')])
+  return { watts: current === null || voltage === null || voltage <= 0 ? null : (current * voltage) / 1e6, ...(wear && { wear }) }
+}
+
 /** What `fs.statfs` gives, or null when it cannot read the volume. */
 export type StatFs = (path: string) => { bsize: number; blocks: number; bavail: number } | null
 
@@ -836,6 +891,7 @@ export class MacSystemReader {
   private volumes: Held<VolumeReading[]> | null = null
   private volumesTriedAt = Number.NEGATIVE_INFINITY
   private readonly askTemps: (keys: string) => Promise<string | null>
+  private readonly askBattery: () => Promise<string | null>
   private readonly volumeName: () => Promise<string | null> | string | null
   private readonly statfsVolume: StatFsAsync
   private readonly volumesPending = new Set<string>()
@@ -856,6 +912,8 @@ export class MacSystemReader {
       volumeName?: () => Promise<string | null> | string | null
       /** Asks MAC_TEMP_SCRIPT's question some other way: `keys` is its argument. */
       temps?: (keys: string) => Promise<string | null>
+      /** The same for MAC_BATTERY_SCRIPT's. */
+      battery?: () => Promise<string | null>
       /** The CPU's name, as `os.cpus()` gives it: which SMC keys are its temperatures. */
       cpuModel?: string
     } = {}
@@ -869,6 +927,7 @@ export class MacSystemReader {
     this.heavyAllowed = options.heavyAllowed ?? (() => true)
     this.volumeName = options.volumeName ?? (() => macMainVolumeName())
     this.askTemps = options.temps ?? ((keys) => this.run(OSASCRIPT_PATH, ['-l', 'JavaScript', '-e', MAC_TEMP_SCRIPT, keys]))
+    this.askBattery = options.battery ?? (() => this.run(OSASCRIPT_PATH, ['-l', 'JavaScript', '-e', MAC_BATTERY_SCRIPT]))
     this.smcKeys = smcKeysFor(options.cpuModel ?? cpus()[0]?.model)
   }
 
@@ -1038,7 +1097,10 @@ export class MacSystemReader {
   private async readBattery(now: number): Promise<void> {
     this.batteryTriedAt = now
     const battery = parsePmset(await this.run(PMSET_PATH, ['-g', 'batt']))
-    if (battery) this.battery = { value: battery, at: this.mono() }
+    if (!battery) return
+    // One without a battery is not asked what it holds.
+    const { watts, wear } = battery.present ? parseMacBattery(await this.askBattery()) : { watts: null }
+    this.battery = { value: withWatts({ ...battery, ...(wear && { wear }) }, watts), at: this.mono() }
   }
 
   private async readSpace(now: number): Promise<void> {

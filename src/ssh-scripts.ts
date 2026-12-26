@@ -32,7 +32,7 @@
 // It has to run in dash, bash (3.2 too), zsh, BusyBox and ksh, so it has only what they all do.
 // Questions are read from file 6, so that no program can take one for itself.
 import { BATTERY_FILES, CPU_CHIPS, DISK_FS, GPU_CHIPS, WSL_HOST_TEMP_ARGS, WSL_LIB_PATH, WSL_POWERSHELL_PATH } from './linux-system.ts'
-import { macTempFunction, OSASCRIPT_PATH } from './mac-system.ts'
+import { macBatteryFunction, macTempFunction, OSASCRIPT_PATH } from './mac-system.ts'
 import { TOP_ARGS, TOP_PATH } from './processes.ts'
 
 /** What `ssh` is asked to run. The host gives it to the person's own shell, whichever it is, so
@@ -258,8 +258,10 @@ const MAC_HELPER_ANSWERS = 5_000
  *                   and what is the system's comes once for all the cores, or the most that a Mac has,
  *                   32, would not fit in a frame
  *   temps <keys>    `temps <JSON>`: what macTempFunction gives for those keys
+ *   battery         `battery <JSON>`: what macBatteryFunction gives
  */
 export const MAC_HELPER_SCRIPT = `${macTempFunction('temps')}
+${macBatteryFunction('battery')}
 function run() {
 ObjC.import('Foundation');
 ObjC.bindFunction('mach_task_self', ['unsigned int', []]);
@@ -301,7 +303,7 @@ for (var left = ${MAC_HELPER_ANSWERS}; left > 0 || held !== ''; ) {
   var asked = held.slice(0, end), said = asked;
   held = held.slice(end + 1);
   left--;
-  try { said = asked === 'now' ? now() : 'temps ' + temps([asked.replace('temps ', '')]); } catch (e) {}
+  try { said = asked === 'now' ? now() : asked === 'battery' ? 'battery ' + battery() : 'temps ' + temps([asked.replace('temps ', '')]); } catch (e) {}
   var answer = $('\\u0001' + mark + ' ' + said + '\\u0002').dataUsingEncoding(4);
   $.write(1, answer.bytes, answer.length);
 }

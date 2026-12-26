@@ -1,6 +1,7 @@
 // A Windows computer's network, disk, GPU and battery (src/win-system.ts), with invented answers
 // from a fake PowerShell host.
 import { assert, describe, test } from 'orca/testing'
+import { FIXED_MS } from '../src/battery.ts'
 import type { ExecFile } from '../src/mac-memory.ts'
 import { EnergyMeter, heldPower, isInterfaceName, SYSTEM_CADENCE, SYSTEM_MAX_AGE, WATCHED_CADENCE_MS, wattsBetween } from '../src/mac-system.ts'
 import type { BatteryReading } from '../src/model.ts'
@@ -156,6 +157,34 @@ describe('answers', () => {
     assert.equal(parseBatteryAnswer({ line: 1, flag: 4096, pct: 50, secs: -1 }), null)
     assert.equal(parseBatteryAnswer(null), null)
     assert.equal(parseBatteryAnswer('charging'), null)
+  })
+
+  test('battery: the watts from the rate, and how worn it is', () => {
+    const own = { line: 0, flag: 0, pct: 50, secs: 5_430, rate: -14_237, left: 23_000, full: 46_200, design: 57_000, cycles: null }
+    const told = (over: object) => parseBatteryAnswer({ ...own, ...over })!
+    assert.deepEqual(told({}), { present: true, percent: 50, state: 'discharging', source: 'battery', minutesRemaining: 91, watts: -14.237, wear: { capacity: { now: 46.2, new: 57, unit: 'Wh' } } })
+    assert.deepEqual([told({ line: 1, flag: 8, rate: 42_000 }).watts, told({ line: 1, flag: 8, rate: -42_000 }).watts, told({ rate: null }).watts, told({ rate: 4_294_967_295 }).watts], [42, undefined, undefined, undefined])
+    assert.deepEqual([told({ cycles: [193] }).wear?.cycles, told({ cycles: [0] }).wear?.cycles, told({ cycles: 193 }).wear?.cycles], [[193], undefined, undefined], 'a count of 0 is that Windows does not know')
+    for (const over of [{ design: null }, { full: '46200' }, { design: 0 }]) assert.equal(told(over).wear, undefined, JSON.stringify(over))
+  })
+
+  test('battery: plugged in and still in use, where Windows only says that it does not charge', () => {
+    const held = { line: 1, flag: 0, pct: 62, secs: -1, left: 28_000, full: 46_200, design: 57_000 }
+    const said = (over: object) => {
+      const { state, source, watts, minutesRemaining } = parseBatteryAnswer({ ...held, ...over })!
+      return [state, source, watts, minutesRemaining]
+    }
+    assert.deepEqual(said({ rate: -8_000 }), ['discharging', 'ac', -8, null])
+    assert.deepEqual(said({ rate: -8_000, pct: 100 }), ['discharging', 'ac', -8, null])
+    assert.deepEqual(said({ rate: 0 }), ['not-charging', 'ac', 0, null])
+    assert.deepEqual(said({ rate: -300, pct: 100 }), ['charged', 'ac', 0, null], 'a charged one always loses a little')
+  })
+
+  test('battery: a UPS is none of the computer, and beside one there is no figure of its own battery', () => {
+    const none = { present: false, percent: null, state: null, minutesRemaining: null }
+    assert.deepEqual(parseBatteryAnswer({ line: 1, flag: 0, pct: 100, secs: -1, own: 0 }), { ...none, source: 'ac' })
+    assert.deepEqual(parseBatteryAnswer({ line: 0, flag: 0, pct: 90, secs: 1_800, own: 0 }), { ...none, source: 'ups' })
+    assert.deepEqual(parseBatteryAnswer({ line: 0, flag: 0, pct: 90, secs: 1_800, own: 1 }), { present: true, percent: 90, state: 'discharging', source: 'battery', minutesRemaining: 30 })
   })
 
   test('battery: the time until full or empty at the rate it goes at, and nothing where the figures do not add up', () => {
@@ -415,6 +444,32 @@ describe('WindowsSystemReader', () => {
     assert.deepEqual(await minutesOf(hour, none, none, none, none, none, hour), [60, 60, 60, 60, 150, 150, 60], 'none for longer than a reading is kept')
     const out = { line: 1, flag: 128, pct: 100, secs: -1 }
     assert.deepEqual(await minutesOf(hour, charging, none, hour, out, none), [60, 30, 150, 60, null, 150], 'plugged in, or taken out: it starts again')
+  })
+
+  test('plugged in, and in use all the same: the time that is left at that rate, and not the one it had before', async () => {
+    const weak = { line: 1, flag: 0, pct: 50, secs: -1, rate: -8_000, left: 30_000, full: 60_000 }
+    assert.deepEqual(await minutesOf(inUse(3_600), weak), [60, 225])
+  })
+
+  test('a rate that is always the same is none, and neither is the time that comes of it', async () => {
+    const steps = FIXED_MS / SYSTEM_CADENCE.batteryMs
+    const told = await minutesOf(...Array(steps + 2).fill(inUse(-1)))
+    assert.deepEqual([told.slice(0, steps), told.slice(steps)], [Array(steps).fill(150), [null, null]])
+    assert.deepEqual((await minutesOf(...Array(steps + 2).fill(inUse(3_600)))).at(-1), 60, "Windows' own is of what it has measured")
+  })
+
+  test('the battery is read more often while a panel shows this computer, and the time left still changes once a minute', async () => {
+    const win = fakeWindows()
+    const readAt = async (t: number, watched: boolean, rate: number): Promise<unknown[]> => {
+      win.state.t = t
+      win.state.bat = { ...inUse(-1), rate }
+      await win.reader.refresh(watched)
+      const { watts, minutesRemaining } = win.reader.snapshot()!.battery!
+      return [watts, minutesRemaining]
+    }
+    const every = WATCHED_CADENCE_MS
+    assert.deepEqual([await readAt(0, true, -12_000), await readAt(every, true, -30_000), await readAt(2 * every, false, -20_000)], [[-12, 150], [-30, 150], [-30, 150]])
+    assert.deepEqual(await readAt(SYSTEM_CADENCE.batteryMs + every, false, -30_000), [-30, 60])
   })
 
   test('the thermal zone: asked last, on its cadence, carried with its age, then dropped', async () => {

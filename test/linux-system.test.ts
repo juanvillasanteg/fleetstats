@@ -28,6 +28,7 @@ import {
   parseProcNetRoute,
   pciPlace,
   physicalDisks,
+  QUICK_MS,
   type PowerSupply,
   readBytesBounded,
   readTextBounded,
@@ -257,7 +258,8 @@ describe('power supplies', () => {
       percent: 71,
       state: 'discharging',
       source: 'battery',
-      minutesRemaining: 213
+      minutesRemaining: 213,
+      watts: -10
     })
     // Some drivers sign the power drawn while discharging.
     assert.equal(parsePowerSupplies([AC(0), bat('Discharging', 71, 35_500_000, '-10000000')]).minutesRemaining, 213)
@@ -269,7 +271,8 @@ describe('power supplies', () => {
       percent: 80,
       state: 'charging',
       source: 'ac',
-      minutesRemaining: 30
+      minutesRemaining: 30,
+      watts: 20
     })
     assert.equal(parsePowerSupplies([{ type: 'USB\n', online: '1\n' }, bat('Charging', 80, 40_000_000, 20_000_000)]).source, 'ac', 'a USB-C charger')
     assert.equal(parsePowerSupplies([{ type: 'USB_PD\n', online: '2\n' }, bat('Charging', 80, 40_000_000, 20_000_000)]).source, 'ac', 'a negotiated supply is online as 2')
@@ -277,8 +280,8 @@ describe('power supplies', () => {
   })
 
   test('charged, held below full, and a status the kernel does not know', () => {
-    assert.deepEqual(parsePowerSupplies([AC(1), bat('Full', 100, 50_000_000, 0)]), { present: true, percent: 100, state: 'charged', source: 'ac', minutesRemaining: null })
-    assert.deepEqual(parsePowerSupplies([AC(1), bat('Not charging', 80, 40_000_000, 0)]), { present: true, percent: 80, state: 'not-charging', source: 'ac', minutesRemaining: null })
+    assert.deepEqual(parsePowerSupplies([AC(1), bat('Full', 100, 50_000_000, 0)]), { present: true, percent: 100, state: 'charged', source: 'ac', minutesRemaining: null, watts: 0 })
+    assert.deepEqual(parsePowerSupplies([AC(1), bat('Not charging', 80, 40_000_000, 0)]), { present: true, percent: 80, state: 'not-charging', source: 'ac', minutesRemaining: null, watts: 0 })
     assert.deepEqual(parsePowerSupplies([AC(1), bat('Unknown', 80, 40_000_000, 0)]), { present: true, percent: 80, state: null, source: 'ac', minutesRemaining: null })
     assert.equal(parsePowerSupplies([bat('Levitating', 80, 40_000_000, 5_000_000)]).state, null)
     assert.equal(parsePowerSupplies([bat('constructor', 80, 40_000_000, 5_000_000)]).state, null)
@@ -290,6 +293,53 @@ describe('power supplies', () => {
     assert.deepEqual(parsePowerSupplies([coulomb]), { present: true, percent: 50, state: 'discharging', source: 'battery', minutesRemaining: 120 })
     assert.equal(parsePowerSupplies([{ ...coulomb, status: 'Charging' }, AC(1)]).minutesRemaining, 120)
     assert.equal(parsePowerSupplies([{ ...coulomb, capacity: null }]).percent, 50, 'no capacity file: what it holds of what it can hold')
+  })
+
+  test('the watts: from the power, or the current by the voltage, and which way by its state', () => {
+    const watts = (...supplies: PowerSupply[]) => parsePowerSupplies(supplies).watts
+    const coulomb: PowerSupply = { type: 'Battery', status: 'Discharging', capacity: '50', current_now: '1250000', voltage_now: '11200000' }
+    assert.equal(watts(coulomb), -14)
+    assert.equal(watts({ ...coulomb, current_now: '-1250000' }), -14, 'some drivers sign it')
+    assert.equal(watts({ ...coulomb, status: 'Charging' }, AC(1)), 14)
+    assert.equal(watts({ ...coulomb, voltage_now: null }), undefined)
+    assert.equal(watts({ ...coulomb, power_now: '9000000' }), -9, 'what is measured comes before what is worked out')
+    assert.equal(watts(bat('Discharging', 71, 35_500_000, 0)), undefined, 'in use, and nothing goes out of it')
+    assert.equal(watts(AC(1), bat('Not charging', 80, 40_000_000, 9_000_000)), undefined, 'it does not say which way')
+  })
+
+  test('plugged in and still running down, beside a charger that is too small', () => {
+    const { state, source, watts, minutesRemaining } = parsePowerSupplies([AC(1), bat('Discharging', 71, 35_500_000, 8_000_000)])
+    assert.deepEqual([state, source, watts, minutesRemaining], ['discharging', 'ac', -8, 266])
+  })
+
+  test('how worn it is, in Wh when the voltage it is made for is known', () => {
+    const wear = (...supplies: PowerSupply[]) => parsePowerSupplies(supplies).wear
+    const own = bat('Full', 100, 46_200_000, 0, { energy_full: '46200000\n', energy_full_design: '57000000\n', cycle_count: '193\n' })
+    assert.deepEqual(wear(AC(1), own), { capacity: { now: 46.2, new: 57, unit: 'Wh' }, cycles: [193] })
+    const charge: PowerSupply = { type: 'Battery', status: 'Full', charge_full: '4100000', charge_full_design: '5000000', cycle_count: '0' }
+    assert.deepEqual(wear({ ...charge, voltage_min_design: '11400000' }), { capacity: { now: 46.7, new: 57, unit: 'Wh' } })
+    assert.deepEqual(wear(charge), { capacity: { now: 4_100, new: 5_000, unit: 'mAh' } })
+    assert.deepEqual(wear(own, { ...charge, voltage_min_design: '11400000', cycle_count: '45' }), { capacity: { now: 92.9, new: 114, unit: 'Wh' }, cycles: [193, 45] }, 'two of them, each in its own unit')
+    assert.deepEqual(wear(charge, charge), undefined, 'charge at two voltages that are not known does not add up')
+    assert.deepEqual(wear({ ...own, energy_full_design: null, cycle_count: '-1\n' }), undefined)
+    assert.equal('wear' in parsePowerSupplies([bat('Full', 100, 50_000_000, 0)]), false)
+  })
+
+  test('two batteries: one that takes and one that waits, and nothing when it is not known of one', () => {
+    const [one, other] = [bat('Charging', 40, 20_000_000, 15_000_000), bat('Unknown', 90, 45_000_000, 0)]
+    assert.equal(parsePowerSupplies([AC(1), one, other]).watts, 15)
+    assert.equal(parsePowerSupplies([AC(0), { ...one, status: 'Discharging' }, { ...one, status: 'Discharging', power_now: '6000000' }]).watts, -21)
+    assert.equal(parsePowerSupplies([AC(1), one, { ...other, power_now: null }]).watts, undefined)
+    const { state, watts } = parsePowerSupplies([AC(1), one, { ...other, status: 'Discharging', power_now: '6000000' }])
+    assert.deepEqual([state, watts], ['discharging', undefined], 'one gives what the other takes')
+  })
+
+  test('neither a UPS nor what a mouse has is of the computer', () => {
+    const ups = { ...bat('Discharging', 71, 35_500_000, 10_000_000), type: 'UPS\n' }
+    for (const other of [ups, { ...ups, type: 'Battery\n', scope: 'Device\n' }]) {
+      assert.equal(parsePowerSupplies([other]).present, false)
+      assert.equal(parsePowerSupplies([other, AC(1), bat('Charging', 80, 40_000_000, 20_000_000)]).watts, 20)
+    }
   })
 
   test('time left only when it is an estimate', () => {
@@ -327,9 +377,9 @@ describe('power supplies', () => {
   test('two batteries are given as one', () => {
     // The first is kept full while the second runs down: 50 + 20 of 100 Wh, 10 W drawn.
     const both = [bat('Unknown', 100, 50_000_000, 0), bat('Discharging', 40, 20_000_000, 10_000_000), AC(0)]
-    assert.deepEqual(parsePowerSupplies(both), { present: true, percent: 70, state: 'discharging', source: 'battery', minutesRemaining: 420 })
+    assert.deepEqual(parsePowerSupplies(both), { present: true, percent: 70, state: 'discharging', source: 'battery', minutesRemaining: 420, watts: -10 })
     const charging = [bat('Full', 100, 50_000_000, 0), bat('Charging', 40, 20_000_000, 15_000_000), AC(1)]
-    assert.deepEqual(parsePowerSupplies(charging), { present: true, percent: 70, state: 'charging', source: 'ac', minutesRemaining: 120 })
+    assert.deepEqual(parsePowerSupplies(charging), { present: true, percent: 70, state: 'charging', source: 'ac', minutesRemaining: 120, watts: 15 })
     assert.equal(parsePowerSupplies([bat('Full', 100, 50_000_000, 0), bat('Full', 100, 50_000_000, 0)]).state, 'charged')
     assert.equal(parsePowerSupplies([bat('Full', 100, 50_000_000, 0), bat('Not charging', 80, 40_000_000, 0)]).state, 'not-charging')
     assert.equal(parsePowerSupplies([bat('Full', 100, 50_000_000, 0), bat('Unknown', 80, 40_000_000, 0)]).state, null, 'one of them says nothing')
@@ -355,9 +405,10 @@ class FakeChild extends EventEmitter {
 function fakeLinux(options: { platform?: string; heavyAllowed?: () => boolean } = {}) {
   const files = new Map<string, string>()
   const dirs = new Map<string, string[]>()
-  const state = { t: 0, smi: '55\n' as string | null, host: null as string | null, hostAsks: 0, hostQuestions: [] as string[], smiTakesMs: 0, reads: [] as string[], lists: [] as string[], runs: [] as string[][], space: { bsize: 4096, blocks: 250_000_000, bavail: 100_000_000 } as { bsize: number; blocks: number; bavail: number } | null }
+  const state = { t: 0, smi: '55\n' as string | null, host: null as string | null, hostAsks: 0, hostQuestions: [] as string[], smiTakesMs: 0, batteryTakesMs: 0, reads: [] as string[], lists: [] as string[], runs: [] as string[][], space: { bsize: 4096, blocks: 250_000_000, bavail: 100_000_000 } as { bsize: number; blocks: number; bavail: number } | null }
   const readFile = async (path: string): Promise<string | null> => {
     state.reads.push(path)
+    if (path === '/sys/class/power_supply/BAT0/status') state.t += state.batteryTakesMs
     return files.get(path) ?? null
   }
   const readDir = async (path: string): Promise<string[] | null> => {
@@ -447,7 +498,7 @@ describe('LinuxSystemReader', () => {
     assert.equal(first.disk?.totalBytes, 1_024_000_000_000)
     assert.equal(first.disk?.usedBytes, 614_400_000_000)
     assert.deepEqual(first.gpu, { percent: 20 })
-    assert.deepEqual(first.battery, { present: true, percent: 70, state: 'charging', source: 'ac', minutesRemaining: 60 })
+    assert.deepEqual(first.battery, { present: true, percent: 70, state: 'charging', source: 'ac', minutesRemaining: 60, watts: 15 })
     pc.state.t = 5_000
     pc.net.rx += 2_500_000
     pc.net.tx += 500_000
@@ -1122,7 +1173,7 @@ describe('LinuxSystemReader', () => {
     pc.supply('AC', AC(0))
     pc.supply('BAT0', bat('Discharging', 71, 35_500_000, 10_000_000))
     await pc.reader.refresh()
-    assert.deepEqual(pc.reader.snapshot()!.battery, { present: true, percent: 71, state: 'discharging', source: 'battery', minutesRemaining: 213 })
+    assert.deepEqual(pc.reader.snapshot()!.battery, { present: true, percent: 71, state: 'discharging', source: 'battery', minutesRemaining: 213, watts: -10 })
     pc.supply('AC', AC(1))
     pc.supply('BAT0', bat('Charging', 72, 36_000_000, 28_000_000))
     pc.state.t = SYSTEM_CADENCE.batteryMs - 1
@@ -1130,7 +1181,31 @@ describe('LinuxSystemReader', () => {
     assert.equal(pc.reader.snapshot()!.battery?.state, 'discharging', 'not read again yet')
     pc.state.t = SYSTEM_CADENCE.batteryMs
     await pc.reader.refresh()
-    assert.deepEqual(pc.reader.snapshot()!.battery, { present: true, percent: 72, state: 'charging', source: 'ac', minutesRemaining: 30 })
+    assert.deepEqual(pc.reader.snapshot()!.battery, { present: true, percent: 72, state: 'charging', source: 'ac', minutesRemaining: 30, watts: 28 })
+  })
+
+  test('battery: more often while a panel shows it, if it is quick to answer', async () => {
+    const pc = laptop()
+    pc.supply('AC', AC(0))
+    const wattsAt = async (t: number, watched: boolean, watts: number): Promise<number | undefined> => {
+      pc.state.t = t
+      pc.supply('BAT0', bat('Discharging', 71, 35_500_000, watts * 1e6))
+      await pc.reader.refresh(watched)
+      return pc.reader.snapshot()!.battery?.watts
+    }
+    const every = WATCHED_CADENCE_MS
+    assert.deepEqual([await wattsAt(0, true, 10), await wattsAt(every - 1, true, 11), await wattsAt(every, true, 12), await wattsAt(2 * every, false, 13)], [-10, -10, -12, -12])
+    pc.state.batteryTakesMs = QUICK_MS + 1
+    const later = 3 * every
+    assert.deepEqual([await wattsAt(later, true, 14), await wattsAt(later + every, true, 15), await wattsAt(later + SYSTEM_CADENCE.batteryMs, true, 16)], [-14, -14, -16], 'one that takes long is left alone')
+  })
+
+  test('battery: its serial number is beside what is read of it, and is not', async () => {
+    const pc = laptop()
+    pc.supply('BAT0', bat('Discharging', 71, 35_500_000, 10_000_000, { serial_number: '12345\n', manufacturer: 'EXAMPLE\n' }))
+    await pc.reader.refresh()
+    assert.equal(pc.reader.snapshot()!.battery?.watts, -10)
+    assert.deepEqual(pc.state.reads.filter((file) => /serial|manufacturer|model/.test(file)), [])
   })
 
   test('battery: a desktop has none, and its mouse is asked only what it is', async () => {

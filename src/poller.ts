@@ -30,6 +30,7 @@ import {
   BEACON_STALE_INTERVALS,
   emptyTracker,
   readBeaconLog,
+  withWear,
   type BeaconTracker
 } from './beacon.ts'
 import { clipText, isPluginKey, TEXT_LIMITS } from './bounds.ts'
@@ -1042,7 +1043,8 @@ export class FleetPoller {
     slot.logReadAt = now
     slot.logPlannedAt = slot.due.beacon
     slot.latencyMs = latencyMs
-    const { records, latest } = readBeaconLog(lines)
+    const { records, latest: newest } = readBeaconLog(lines)
+    const latest = withWear(newest, records, slot.latest)
     if (ssh && latest) {
       // This sample was produced on demand, not replayed from a log.
       slot.offsetMs = latest.t - now
