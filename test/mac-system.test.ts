@@ -118,7 +118,7 @@ describe('parsers', () => {
 
   test('the battery in the I/O registry: the watts, what it holds and how many times it has been charged', () => {
     const said = { Amperage: -1_250, Voltage: 11_200, AppleRawMaxCapacity: 4_100, MaxCapacity: 100, DesignCapacity: 5_000, CycleCount: 193 }
-    const read = (over: object = {}) => parseMacBattery(JSON.stringify({ ...said, ...over }))
+    const read = (over: object = {}) => parseMacBattery(JSON.stringify({ ...said, ...over }))!
     const wear = { capacity: { now: 4_100, new: 5_000, unit: 'mAh' }, cycles: [193] }
     assert.deepEqual(read(), { watts: -14, wear })
     assert.equal(read({ Amperage: 2 ** 32 - 1_250 }).watts, -14, 'as if it had no sign')
@@ -127,7 +127,8 @@ describe('parsers', () => {
     assert.deepEqual(read({ AppleRawMaxCapacity: undefined }).wear, { cycles: [193] }, '100 is a percentage')
     assert.deepEqual(read({ AppleRawMaxCapacity: undefined, MaxCapacity: 4_100 }).wear, wear, 'and this is not')
     assert.deepEqual(read({ CycleCount: 0, DesignCapacity: 'big' }), { watts: -14 })
-    for (const text of [null, '', '{}', '[]', 'battery', '7', 'null', `{"Amperage":${'9'.repeat(2_000)}}`]) assert.deepEqual(parseMacBattery(text), { watts: null }, String(text).slice(0, 20))
+    for (const text of ['{}', `{"Amperage":${'9'.repeat(2_000)}}`]) assert.deepEqual(parseMacBattery(text), { watts: null }, text.slice(0, 20))
+    for (const text of [null, '', '[]', 'battery', '7', 'null']) assert.equal(parseMacBattery(text), null, 'it has not answered')
   })
 
   test('disk space: the container size, and used = size − available', () => {
@@ -264,6 +265,18 @@ describe('MacSystemReader', () => {
     }
     assert.deepEqual([watts[0], watts.at(-2), watts.at(-1)], [36, 36, undefined])
     assert.equal(mac.reader.snapshot()!.battery?.minutesRemaining, 40, 'macOS says the time by itself')
+  })
+
+  test('how worn it is stays while the script does not answer, and goes when it says that it does not know', async () => {
+    const mac = fakeMac()
+    const wearAt = async (registry: string): Promise<unknown> => {
+      mac.state.registry = registry
+      await mac.reader.refresh()
+      mac.state.t += SYSTEM_CADENCE.batteryMs
+      return mac.reader.snapshot()!.battery!.wear
+    }
+    const worn = { cycles: [87] }
+    assert.deepEqual([await wearAt('{"CycleCount":87}'), await wearAt('execution error'), await wearAt(''), await wearAt('{}'), await wearAt('')], [worn, worn, worn, undefined, undefined])
   })
 
   test('while memory is critical only the level of the battery is read, and how worn it is stays', async () => {

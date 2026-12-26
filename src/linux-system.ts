@@ -24,9 +24,12 @@
 //             and `readTemp`. A host over SSH says it of all that are awake (src/ssh-scripts.ts).
 //             WSL has `nvidia-smi`, but nothing there says whether the GPU sleeps: while the
 //             computer is on battery it is not run, and there is no GPU
-//   battery   /sys/class/power_supply about once a minute: power source, charge, state, the watts
-//             that go in or out, the time remaining worked out from them, what it holds when full,
-//             now and when it was new, and how many times it has been charged
+//   battery   /sys/class/power_supply about once a minute, or every 5 s while a panel shows the
+//             machine if it is quick: power source, charge, state, the watts that go in or out,
+//             the time remaining worked out from them, what it holds when full, now and when it was
+//             new, and how many times it has been charged. That of a virtual machine, WSL among
+//             them, is made up: it has the charge and the state of the real one, and so the time,
+//             but its watts and what it holds are of a battery that there is not
 //   temp      /sys/class/hwmon about every 30 s: the CPU's sensor (`coretemp`'s package,
 //             `k10temp`'s or `zenpower`'s die, a SoC's CPU zones), else the CPU's thermal zone
 //             in /sys/class/thermal; and that of the GPU above: its own chip (`amdgpu`'s edge), or
@@ -624,8 +627,10 @@ export function isRuntimeSuspended(text: unknown): boolean {
  *  name. A file that is not there, or was not read, is null or absent. */
 export type PowerSupply = Readonly<Record<string, string | null | undefined>>
 
-/** What is read of a battery that powers the computer. Never its `serial_number`, which is beside these. */
+/** What is read of a battery that powers the computer. Never its `serial_number`, which is beside these. Its
+ *  maker and its model are only for isVirtual. */
 export const BATTERY_FILES = [
+  'manufacturer', 'model_name',
   'present', 'status', 'capacity', 'energy_now', 'energy_full', 'energy_full_design', 'power_now', 'charge_now', 'charge_full', 'charge_full_design', 'current_now', 'voltage_now', 'voltage_min_design', 'cycle_count'
 ] as const
 
@@ -652,6 +657,10 @@ function figureOf(battery: PowerSupply, file: string, signed = false): number | 
   const text = attribute(battery, file)
   return text !== null && (signed ? /^-?\d{1,15}$/ : /^\d{1,15}$/).test(text) ? Math.abs(Number(text)) : null
 }
+
+/** Whether a battery is one that a virtual machine makes up, by what it calls itself: "Microsoft Hyper-V Virtual
+ *  Battery" in WSL and Hyper-V, "VMware Virtual Battery", and only VirtualBox's first maker in its own. */
+const isVirtual = (battery: PowerSupply): boolean => /\b(?:virtual|innotek)\b/i.test(`${attribute(battery, 'manufacturer')} ${attribute(battery, 'model_name')}`)
 
 /** What `of` gives of every battery added up, or null when it gives nothing of one of them. */
 function sumOver(batteries: readonly PowerSupply[], of: (battery: PowerSupply) => number | null): number | null {
@@ -769,8 +778,10 @@ export function parsePowerSupplies(supplies: readonly PowerSupply[]): BatteryRea
         : states.includes('not-charging')
           ? 'not-charging'
           : null
+  const reading: BatteryReading = { present: true, percent: percentOf(batteries), state, source, minutesRemaining: minutesOf(batteries, state) }
+  if (batteries.some(isVirtual)) return reading
   const wear = wearIn(batteries)
-  return withWatts({ present: true, percent: percentOf(batteries), state, source, minutesRemaining: minutesOf(batteries, state), ...(wear && { wear }) }, sumOver(batteries, wattsOf))
+  return withWatts({ ...reading, ...(wear && { wear }) }, sumOver(batteries, wattsOf))
 }
 
 /** A name that is one path segment, so a listing can never lead a read out of its directory. */
@@ -1425,7 +1436,7 @@ export class LinuxSystemReader {
     this.batteryQuick = reading.present && this.isQuick(started)
     const at = this.mono()
     // Linux has no estimate of its own: all there is comes from the watts.
-    this.battery = { value: this.batteryMeter.read({ ...reading, minutesRemaining: null }, reading.minutesRemaining, at), at }
+    this.battery = { value: this.batteryMeter.read({ ...reading, minutesRemaining: null }, at, () => reading.minutesRemaining), at }
   }
 
   /** One supply's files, and no more of them than its kind needs. A mouse's or a headset's

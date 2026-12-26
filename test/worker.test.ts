@@ -247,7 +247,7 @@ test('how worn the battery is goes in a beacon as soon as it is known or is anot
   for (let i = 0; i < 50; i += 1) t.time.advance(5_000)
   const beacons = t.mounted.logs.filter((line) => line.startsWith(BEACON_PREFIX)).map((line) => decodeBeacon(line)!)
   assert.equal(beacons.length, 50)
-  assert.deepEqual(beacons.flatMap(({ seq, system }) => (system?.battery?.wear ? [[seq, system.battery.wear]] : [])), [[3, { cycles: [193] }], [12, { cycles: [193] }], [20, { cycles: [194] }], [24, { cycles: [194] }]])
+  assert.deepEqual(beacons.flatMap(({ seq, system }) => ('wear' in system!.battery! ? [[seq, system!.battery.wear]] : [])), [[1, null], [3, { cycles: [193] }], [12, { cycles: [193] }], [20, { cycles: [194] }], [24, { cycles: [194] }], [30, null], [36, null], [48, null]])
   assert.ok(beacons.every(({ system }) => system!.battery!.watts! < -14), 'and the watts in every one')
   await t.mounted.deactivate()
 })

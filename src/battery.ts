@@ -2,8 +2,7 @@
 // src/linux-system.ts, src/mac-system.ts) say where they come from.
 //
 // Many batteries, or what stands between them and the system, give a figure where they have none: zero, the
-// same one always, or all the bits there are. What does not go with the rest is left out, and never put
-// right.
+// same one always, or all the bits there are. What does not go with the rest is left out.
 import type { BatteryReading, BatteryWear } from './model.ts'
 
 /** No computer's battery takes or gives more, W: what says so is a figure for "not known". */
@@ -16,8 +15,7 @@ const LEAST_W = 0.05
 
 /**
  * A reading with the watts that go into its battery, or out of it when below zero, if they go with its state.
- * One that gives while it is plugged in is in use, beside a charger that is too small: Windows and macOS only
- * say that it does not charge.
+ * One that does not charge can give while it is plugged in, and BatteryMeter then says that it is in use.
  */
 export function withWatts(reading: BatteryReading, watts: number | null): BatteryReading {
   const { present, state, source } = reading
@@ -26,7 +24,7 @@ export function withWatts(reading: BatteryReading, watts: number | null): Batter
   if (state === 'discharging') return watts <= -LEAST_W ? { ...reading, watts } : reading
   if (state === null) return reading
   if (Math.abs(watts) < HELD_W) return { ...reading, watts: 0 }
-  return watts < 0 && source === 'ac' ? { ...reading, state: 'discharging', watts } : reading
+  return watts < 0 && source === 'ac' ? { ...reading, watts } : reading
 }
 
 /** The least and the most a computer's battery can hold. */
@@ -66,13 +64,15 @@ export class BatteryMeter {
   private isFixed = false
   private left: { minutes: number | null; state: State; at: number } | null = null
 
-  /** A reading without the watts that are not measured, and with the time that is left where the system does not
-   *  say it: `atRate`, the minutes at the rate it goes at now. */
-  read(reading: BatteryReading, atRate: number | null, now: number): BatteryReading {
+  /** What is told of a reading that has its watts, if any. Where they are measured, one that gives is in use,
+   *  even plugged in, of which Windows and macOS only say that it does not charge; and there is the time that is
+   *  left, where the system does not say it: `atRate`, the minutes at the rate it goes at now. */
+  read(reading: BatteryReading, now: number, atRate: (state: State) => number | null = () => null): BatteryReading {
     const { watts, ...rest } = reading
     this.follow(watts, reading.state, now)
-    const minutesRemaining = reading.minutesRemaining ?? (this.isFixed ? null : this.leftAt(atRate, reading.state, now))
-    return { ...(this.isFixed ? rest : reading), minutesRemaining }
+    if (this.isFixed) return rest
+    const state = watts !== undefined && watts < 0 ? 'discharging' : reading.state
+    return { ...reading, state, minutesRemaining: reading.minutesRemaining ?? this.leftAt(atRate(state), state, now) }
   }
 
   /** Once it has been found out, only two readings that differ while it does the same say that it measures. */

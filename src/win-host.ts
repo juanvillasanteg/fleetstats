@@ -56,9 +56,9 @@
 //          again in ten minutes. And how many times each has been charged, from WMI (BatteryCycleCount),
 //          every six hours: many say 0, which is that they do not know. WMI's BatteryStaticData is not
 //          asked for anything: the battery's serial number is in it.
-//          A UPS connected by USB is one more battery for Windows, all together with the rest. Where its
-//          driver (HidBatt) has a device, only that is said, and how many batteries of the computer's own
-//          there are (`own`, by the ACPI name of theirs)
+//          A UPS connected by USB (a device of the driver HidBatt) is one more battery for Windows, all
+//          together with the rest, and that of a virtual machine is made up, with only the charge of the
+//          real one. Then `own` is false: the figures are not those of a battery of the computer's own
 //   temp   the hottest ACPI thermal zone, in kelvin, from the "Thermal Zone Information"
 //          counters: often the motherboard's zone, not the CPU's own sensor, which Windows does
 //          not give without elevation. The GPU's own sensor, which Task Manager shows, is only
@@ -319,10 +319,6 @@ function FmMem {
   FmJson @{ a = $v['available bytes']; c = $v['committed bytes']; cl = $v['commit limit']; pp = $v['pool paged bytes']; np = $v['pool nonpaged bytes']; k = $k }
 }
 
-function FmDevice($driver, $name) {
-  [Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\' + $driver + '\Enum', $name, $null)
-}
-
 function FmBat {
   if (-not $global:fmForms) {
     Add-Type -AssemblyName System.Windows.Forms
@@ -331,10 +327,7 @@ function FmBat {
   $p = [System.Windows.Forms.SystemInformation]::PowerStatus
   $r = @{ line = [int]$p.PowerLineStatus; flag = [int]$p.BatteryChargeStatus; pct = [int][Math]::Round(100 * $p.BatteryLifePercent); secs = [int]$p.BatteryLifeRemaining }
   if ($r.flag -band 128) { return FmJson $r }
-  if ((FmDevice 'HidBatt' 'Count') -gt 0) {
-    $r.own = @(0..9 | Where-Object { (FmDevice 'CmBatt' ([string]$_)) -like 'ACPI\PNP0C0A*' }).Count
-    return FmJson $r
-  }
+  $r.own = -not ([Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\HidBatt\Enum', 'Count', 0) -gt 0 -or [Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\HARDWARE\DESCRIPTION\System\BIOS', 'SystemProductName', '') -match 'virtual|vmware')
   if ([DateTime]::UtcNow -ge $global:fmRateFrom) {
     $t = [DateTime]::UtcNow
     try {

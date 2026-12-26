@@ -510,10 +510,11 @@ export const MAC_BATTERY_SCRIPT = macBatteryFunction('run')
  * What MAC_BATTERY_SCRIPT gives: mA (below zero while it gives), mV and mAh. `watts` go into the battery,
  * or out of it when below zero. What it holds is in `AppleRawMaxCapacity`, or in `MaxCapacity` on a Mac that
  * does not have that: on one with an Apple chip this is a percentage, of which `wearOf` makes nothing.
- * Nothing says at what voltage those are, so they are not turned into Wh.
+ * Nothing says at what voltage those are, so they are not turned into Wh. Null when it has not answered.
  */
-export function parseMacBattery(text: unknown): { watts: number | null; wear?: BatteryWear } {
-  const answer = answerIn(text) ?? {}
+export function parseMacBattery(text: unknown): { watts: number | null; wear?: BatteryWear } | null {
+  const answer = answerIn(text)
+  if (!answer) return null
   const figure = (key: (typeof MAC_BATTERY_KEYS)[number]): number | null => {
     const value = Object.hasOwn(answer, key) ? answer[key] : null
     return typeof value === 'number' ? value : null
@@ -1091,10 +1092,12 @@ export class MacSystemReader {
     this.batteryTriedAt = now
     const battery = parsePmset(await this.run(PMSET_PATH, ['-g', 'batt']))
     if (!battery) return
-    // One without a battery is not asked what it holds; and how worn it is does not change while it is not asked.
-    const { watts, wear } = battery.present && heavy ? parseMacBattery(await this.askBattery()) : { watts: null, wear: battery.present ? this.battery?.value.wear : undefined }
+    // One without a battery is not asked what it holds.
+    const said = battery.present && heavy ? parseMacBattery(await this.askBattery()) : null
+    // How worn it is does not change while it is not asked, or does not answer.
+    const wear = said ? said.wear : battery.present && this.battery?.value.wear
     const at = this.mono()
-    this.battery = { value: this.batteryMeter.read(withWatts({ ...battery, ...(wear && { wear }) }, watts), null, at), at }
+    this.battery = { value: this.batteryMeter.read(withWatts({ ...battery, ...(wear && { wear }) }, said?.watts ?? null), at), at }
   }
 
   private async readSpace(now: number): Promise<void> {

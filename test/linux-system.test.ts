@@ -37,6 +37,7 @@ import {
   PROC_OSRELEASE_PATH,
   createWslHostTemp
 } from '../src/linux-system.ts'
+import { FIXED_MS } from '../src/battery.ts'
 import type { ExecFile } from '../src/mac-memory.ts'
 import { biggestGpu, heldTemp, QUICK_MS, SYSTEM_CADENCE, SYSTEM_MAX_AGE, WATCHED_CADENCE_MS } from '../src/mac-system.ts'
 import type { SystemReader } from '../src/sampler.ts'
@@ -306,7 +307,19 @@ describe('power supplies', () => {
     assert.equal(watts(AC(1), bat('Not charging', 80, 40_000_000, 9_000_000)), undefined, 'it does not say which way')
   })
 
-  test('plugged in and still running down, beside a charger that is too small', () => {
+  test('one that a virtual machine makes up has the charge, the state and the time of the real one, and neither its watts nor what it holds', () => {
+    // As WSL has it: of 4 Wh whatever the real one holds, and emptying in proportion.
+    const real = bat('Discharging', 75, 3_000_000, 1_200_000, { energy_full: '4000000\n', energy_full_design: '4000000\n', cycle_count: '3\n' })
+    const told = { present: true, percent: 75, state: 'discharging', source: 'battery', minutesRemaining: 150 }
+    for (const [manufacturer, model_name] of [['Microsoft', 'Hyper-V Virtual Battery'], [null, 'VMware Virtual Battery'], ['Virtual Battery 0', 'VB0000'], ['innotek', '1']]) {
+      assert.deepEqual(parsePowerSupplies([AC(0), { ...real, manufacturer, model_name }]), told, `${manufacturer} ${model_name}`)
+    }
+    for (const [manufacturer, model_name] of [['Microsoft', 'M1287768'], ['EXAMPLE', 'DELL 0VIRTUALX'], [null, null]]) {
+      assert.deepEqual(parsePowerSupplies([AC(0), { ...real, manufacturer, model_name }]), { ...told, watts: -1.2, wear: { capacity: { now: 4, new: 4, unit: 'Wh' }, cycles: [3] } }, `${manufacturer} ${model_name}`)
+    }
+  })
+
+  test('plugged in and still running down', () => {
     const { state, source, watts, minutesRemaining } = parsePowerSupplies([AC(1), bat('Discharging', 71, 35_500_000, 8_000_000)])
     assert.deepEqual([state, source, watts, minutesRemaining], ['discharging', 'ac', -8, 266])
   })
@@ -1210,12 +1223,25 @@ describe('LinuxSystemReader', () => {
     assert.deepEqual([await wattsAt(later, true, 14), await wattsAt(later + every, true, 15), await wattsAt(later + SYSTEM_CADENCE.batteryMs, true, 16)], [-14, -14, -16], 'one that takes long is left alone')
   })
 
+  test('battery: that of WSL, from the first reading on', async () => {
+    const pc = laptop()
+    pc.files.set(PROC_OSRELEASE_PATH, '6.6.87.2-microsoft-standard-WSL2\n')
+    pc.supply('AC', AC(0))
+    pc.supply('BAT0', bat('Discharging', 75, 3_000_000, 1_200_000, { manufacturer: 'Microsoft\n', model_name: 'Hyper-V Virtual Battery\n', energy_full: '4000000\n', energy_full_design: '4000000\n' }))
+    for (let i = 0; i <= FIXED_MS / SYSTEM_CADENCE.batteryMs; i += 1) {
+      pc.state.t = i * SYSTEM_CADENCE.batteryMs
+      await pc.reader.refresh()
+      const { ageMs: _, ...told } = pc.reader.snapshot()!.battery!
+      assert.deepEqual(told, { present: true, percent: 75, state: 'discharging', source: 'battery', minutesRemaining: 150 }, `minute ${i}`)
+    }
+  })
+
   test('battery: its serial number is beside what is read of it, and is not', async () => {
     const pc = laptop()
     pc.supply('BAT0', bat('Discharging', 71, 35_500_000, 10_000_000, { serial_number: '12345\n', manufacturer: 'EXAMPLE\n' }))
     await pc.reader.refresh()
     assert.equal(pc.reader.snapshot()!.battery?.watts, -10)
-    assert.deepEqual(pc.state.reads.filter((file) => /serial|manufacturer|model/.test(file)), [])
+    assert.deepEqual(pc.state.reads.filter((file) => /serial/.test(file)), [])
   })
 
   test('battery: a desktop has none, and its mouse is asked only what it is', async () => {

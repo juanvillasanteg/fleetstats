@@ -162,11 +162,10 @@ export type BatteryReading = {
   minutesRemaining: number | null
   /** The watts that go into it, or out of it when below zero, of several all together; absent where that is
    *  not told, or does not go with the rest (src/battery.ts). Only while the computer is on battery is it what
-   *  the whole of it draws. Plugged in, it is what the battery takes, or what it gives beside a charger that
-   *  is too small. */
+   *  the whole of it draws. Plugged in, it is what the battery takes, or what it gives all the same. */
   watts?: number
-  /** Absent where nothing is known of it. */
-  wear?: BatteryWear
+  /** Absent where nothing is known of it; null only in a beacon, for that. */
+  wear?: BatteryWear | null
   /** How old it is, in ms; it is read about once a minute. */
   ageMs?: number
 }

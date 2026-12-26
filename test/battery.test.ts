@@ -29,10 +29,8 @@ describe('the watts of a battery', () => {
     assert.deepEqual(told(at(null, 'ac'), 0), [undefined, null], 'nor what it does')
   })
 
-  test('that go out of one that is plugged in say that it is in use, beside a charger that is too small', () => {
-    assert.deepEqual(told(at('not-charging', 'ac'), -8), [-8, 'discharging'])
-    assert.deepEqual(told(at('charged', 'ac'), -8), [-8, 'discharging'])
-    assert.deepEqual(told(at('discharging', 'ac'), -8), [-8, 'discharging'], 'as Linux says it')
+  test('can go out of one that is plugged in', () => {
+    for (const state of ['not-charging', 'charged', 'discharging'] as const) assert.deepEqual(told(at(state, 'ac'), -8), [-8, state])
   })
 
   test('of no computer, of a battery that is not there or that says none, are not told', () => {
@@ -65,9 +63,9 @@ describe('how worn a battery is', () => {
 
 describe('what is only known from one reading to the next', () => {
   /** What is told of each reading, one every `every` ms: watts and minutes left. */
-  const follow = (readings: readonly (readonly [state: BatteryReading['state'], watts: number, atRate: number | null])[], every: number, meter = new BatteryMeter(), from = 0): (readonly [number | undefined, number | null])[] =>
-    readings.map(([state, watts, atRate], i) => {
-      const { watts: out, minutesRemaining } = meter.read(withWatts(at(state, state === 'discharging' ? 'battery' : 'ac'), watts), atRate, from + i * every)
+  const follow = (readings: readonly (readonly [state: BatteryReading['state'], watts: number, minutes: number | null])[], every: number, meter = new BatteryMeter(), from = 0): (readonly [number | undefined, number | null])[] =>
+    readings.map(([state, watts, minutes], i) => {
+      const { watts: out, minutesRemaining } = meter.read(withWatts(at(state, state === 'discharging' ? 'battery' : 'ac'), watts), from + i * every, () => minutes)
       return [out, minutesRemaining] as const
     })
   const same = (count: number, state: BatteryReading['state'], watts: number) => Array.from({ length: count }, () => [state, watts, 90] as const)
@@ -106,6 +104,18 @@ describe('what is only known from one reading to the next', () => {
 
   test('what the system itself says comes before', () => {
     const meter = new BatteryMeter()
-    assert.equal(meter.read(at('discharging', 'battery', { minutesRemaining: 75, watts: -10 }), 200, 0).minutesRemaining, 75)
+    assert.equal(meter.read(at('discharging', 'battery', { minutesRemaining: 75, watts: -10 }), 0, () => 200).minutesRemaining, 75)
+  })
+
+  test('one that gives while it is plugged in is in use, for as long as it measures what it gives', () => {
+    for (const held of ['not-charging', 'charged'] as const) {
+      const meter = new BatteryMeter()
+      const read = (watts: number, now: number) => meter.read(withWatts(at(held, 'ac'), watts), now, (state) => (state === 'discharging' ? 90 : null))
+      assert.deepEqual(read(-1.5, 0), at('discharging', 'ac', { watts: -1.5, minutesRemaining: 90 }))
+      // The same one always: it is as the system says, and nothing is told that comes of it.
+      assert.equal(read(-1.5, FIXED_MS - 1).state, 'discharging')
+      assert.deepEqual([read(-1.5, FIXED_MS), read(-1.5, FIXED_MS + MIN)], [at(held, 'ac'), at(held, 'ac')])
+      assert.deepEqual(read(-8, FIXED_MS + 2 * MIN), at('discharging', 'ac', { watts: -8, minutesRemaining: 90 }), 'it does measure them')
+    }
   })
 })

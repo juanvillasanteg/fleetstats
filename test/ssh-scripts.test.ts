@@ -12,6 +12,7 @@ import { parseIpAddr } from '../src/addresses.ts'
 import { decodeBeacon } from '../src/beacon.ts'
 import { DEVICE_TREE_MODEL_PATH, OS_RELEASE_PATHS, parseOsRelease, SYS_DMI_PATH, UDEV_DMI_PATH } from '../src/linux-about.ts'
 import { BATTERY_FILES, LinuxSystemReader, readTextBounded, WSL_HOST_TEMP_ARGS, WSL_POWERSHELL_PATH } from '../src/linux-system.ts'
+import { parseMacBattery } from '../src/mac-system.ts'
 import { decodeProcessLine } from '../src/process-line.ts'
 import { LinuxProcessSampler } from '../src/linux-processes.ts'
 import { sshReader, type RemoteReader } from '../src/ssh.ts'
@@ -557,20 +558,25 @@ if (SHELLS.length > 0 && !mac) {
   })
 }
 
-/** What the Mac's helper writes when it is asked `now`, with a kernel made up here: its memory is a
- *  buffer, and a pointer a place in it. `cores` are the ticks each has worked, as the kernel has them. */
-function helperSays(cores: { user: number; system: number; idle: number; nice: number }[], loads: number[], mark: string): string {
+/** What the Mac's helper writes when it is asked `question`, with a kernel made up here: its memory is a
+ *  buffer, and a pointer a place in it. `cores` are the ticks each has worked, as the kernel has them, and
+ *  `battery` what the I/O registry has of one. */
+function helperSays({ cores = [], loads = [0, 0, 0], battery = {} }: { cores?: { user: number; system: number; idle: number; nice: number }[]; loads?: number[]; battery?: Record<string, unknown> }, mark: string, question = 'now'): string {
   const PLACE = 4_096
   const kernel = Buffer.concat(cores.map(({ user, system, idle, nice }) => Buffer.from(Uint32Array.of(user, system, idle, nice).buffer)))
   const data = (b: Buffer) => ({ mutableBytes: b, bytes: b, length: b.length, base64EncodedStringWithOptions: () => b.toString('base64'), subdataWithRange: (end: number) => data(b.subarray(0, end)) })
-  const questions = ['now\n']
+  const questions = [`${question}\n`]
   let said = ''
   const OVER = new Error('the helper has ended')
-  const $ = Object.assign((text: string) => ({ dataUsingEncoding: () => data(Buffer.from(text, 'latin1')) }), {
+  const $ = Object.assign((text: string) => ({ text, dataUsingEncoding: () => data(Buffer.from(text, 'latin1')) }), {
     NSMutableData: { dataWithLength: (size: number) => data(Buffer.alloc(size)) },
     NSProcessInfo: { processInfo: { environment: { objectForKey: () => mark } } },
     NSMakeRange: (_from: number, length: number) => length,
     NSString: { alloc: { initWithDataEncoding: ({ bytes }: { bytes: Buffer }) => bytes.toString('latin1') } },
+    IOServiceMatching: (name: string) => name,
+    IOServiceGetMatchingService: (_port: number, name: string) => (name === 'AppleSmartBattery' ? 7 : 0),
+    IORegistryEntryCreateCFProperty: (_service: number, { text }: { text: string }) => battery[text] ?? null,
+    IOObjectRelease: () => 0,
     mach_host_self: () => 1, mach_task_self: () => 1, vm_deallocate: () => 0,
     host_processor_info: (_host: number, _what: number, _count: Buffer, where: Buffer, size: Buffer) => {
       where.writeBigUInt64LE(BigInt(PLACE))
@@ -596,13 +602,20 @@ test("what the Mac's helper says of its cores is what the kernel does, and fits 
   const cores = Array.from({ length: 32 }, (_, i) => ({ user: 300_000_000 + i, system: 100_000_000 + 7 * i, idle: 1_400_000_000 - i, nice: 5_000_000 + i }))
   const mark = 'f'.repeat(18)
   const before = Date.now()
-  const frame = helperSays(cores, [31.256, 24.5, 18], mark)
+  const frame = helperSays({ cores, loads: [31.256, 24.5, 18] }, mark)
   assert.ok(frame.startsWith(`\u0001${mark} now `) && frame.endsWith('\u0002') && frame.length <= 512, `${frame.length} characters`)
   const now = parseMacNow(frame.slice(mark.length + 2, -1))!
   assert.ok(now.at >= before && now.at <= Date.now())
   assert.deepEqual(now.load, [31.26, 24.5, 18])
   assert.equal(now.system, cores.reduce((sum, { system }) => sum + system, 0) * 10, 'in ms, of them all')
   assert.deepEqual(now.cores, cores.map(({ user, system, idle, nice }) => ({ busy: (user + system + nice) * 10, idle: idle * 10 })))
+})
+
+test("what the Mac's helper says of its battery is what the script of a Mac without SSH does, and nothing that is beside it", () => {
+  const battery = { Amperage: -1_250, Voltage: 11_200, AppleRawMaxCapacity: 4_100, DesignCapacity: 5_000, CycleCount: 193, Serial: 'EXAMPLE', IsCharging: false }
+  const [, said] = new RegExp(`^\u0001${MARK} battery ([^\u0002]*)\u0002$`).exec(helperSays({ battery }, MARK, 'battery'))!
+  assert.deepEqual(Object.keys(JSON.parse(said!)), ['Amperage', 'Voltage', 'AppleRawMaxCapacity', 'DesignCapacity', 'CycleCount'])
+  assert.deepEqual(parseMacBattery(said), { watts: -14, wear: { capacity: { now: 4_100, new: 5_000, unit: 'mAh' }, cycles: [193] } })
 })
 
 if (mac) {

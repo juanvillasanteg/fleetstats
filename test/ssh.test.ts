@@ -261,6 +261,14 @@ describe('a Linux host', () => {
     reader.close()
   })
 
+  test('of the battery that WSL makes up, neither the watts nor how worn it is are in what it says', async () => {
+    const named = '\n=/sys/class/power_supply/BAT0/manufacturer\tMicrosoft\n=/sys/class/power_supply/BAT0/model_name\tHyper-V Virtual Battery'
+    const { reader } = reading(linuxHost({ up: 1_000 }, { battery: linuxHost({ up: 1_000 }).answers('battery') + named }).answers, WSL)
+    const { battery } = decoded(await reader.read(false)).beacon.system!
+    assert.deepEqual([battery!.percent, battery!.state, battery!.watts, battery!.wear], [80, 'discharging', undefined, null])
+    reader.close()
+  })
+
   test('is not asked for its GPU while it is WSL on battery', async () => {
     const clock = { up: 1_000 }
     const supplies = (online: 0 | 1): string => `=/sys/class/power_supply\t\n=/sys/class/power_supply/AC1/type\tMains\n=/sys/class/power_supply/AC1/online\t${online}\n=/sys/class/power_supply/BAT1/type\tBattery\n=/sys/class/power_supply/BAT1/status\t${online ? 'Charging' : 'Discharging'}`

@@ -21,7 +21,9 @@
 //             out, what it holds when full, now and when it was new, how many times it has been
 //             charged, and the time until it is empty, as Windows estimates it. Until it is full
 //             Windows does not say, nor until it is empty for some minutes after it is unplugged:
-//             then it is worked out from the rate the battery says it goes at (minutesAtRate)
+//             then it is worked out from the rate the battery says it goes at (minutesAtRate).
+//             With a UPS connected, or in a virtual machine, there is no more than the power line,
+//             the charge, the state and the time
 //   temp      `temp` about every 30 s: the hottest ACPI thermal zone, which may not be the CPU's
 //             own sensor, and is left out when too cold to be one (HOST_ZONE_MIN_C); and, on a
 //             computer with no battery, unless the GPU above is another maker's, nvidia-smi.exe
@@ -239,8 +241,9 @@ const MAX_MINUTES = 100_000
  * (0 offline, 1 online, 255 unknown), BatteryChargeStatus, the charge in percent and the seconds
  * the battery has left (−1 when Windows has no estimate). And from its report the rate it goes at,
  * in mW, negative while it discharges, and what it holds when full, now and when new, in mWh.
- * `own` is there only with a UPS connected, and is how many batteries there are beside it: with none
- * this is a desktop. Null when out of shape, or when Windows does not know the battery's status at
+ * `own` false says that they are not of a battery of the computer's own, but of a UPS or of those of
+ * both together, or of one that a virtual machine makes up: then only the level, the state and the
+ * time go with it. Null when out of shape, or when Windows does not know the battery's status at
  * all: .NET reports the charge as 100% then.
  */
 export function parseBatteryAnswer(answer: unknown): BatteryReading | null {
@@ -248,8 +251,7 @@ export function parseBatteryAnswer(answer: unknown): BatteryReading | null {
   if (!a) return null
   const { line, flag, pct, secs, rate, full, design, cycles, own } = a
   if (!isCount(flag) || flag >= BATTERY_FLAG.unknown) return null
-  const onUps = own === 0 && line === 0
-  if (flag & BATTERY_FLAG.noBattery || own === 0) return { present: false, percent: null, state: null, source: line === 1 ? 'ac' : onUps ? 'ups' : null, minutesRemaining: null }
+  if (flag & BATTERY_FLAG.noBattery) return { present: false, percent: null, state: null, source: line === 1 ? 'ac' : null, minutesRemaining: null }
   const percent = typeof pct === 'number' && pct >= 0 && pct <= 100 ? Math.round(pct) : null
   // Windows has no "charged": on the power line and not charging is charged at 100%, and held
   // below it otherwise (a charge limit, or a charger too weak).
@@ -258,16 +260,16 @@ export function parseBatteryAnswer(answer: unknown): BatteryReading | null {
   else if (line === 0) state = 'discharging'
   else if (line === 1) state = percent === 100 ? 'charged' : 'not-charging'
   const minutes = state === 'discharging' && typeof secs === 'number' && secs > 0 ? Math.round(secs / 60) : null
-  const wear = wearOf(isCount(full) && isCount(design) ? { now: full / 1_000, new: design / 1_000, unit: 'Wh' } : null, Array.isArray(cycles) ? cycles : [])
   const battery: BatteryReading = {
     present: true,
     percent,
     state,
     source: line === 1 ? 'ac' : line === 0 ? 'battery' : null,
-    minutesRemaining: minutes !== null && minutes <= MAX_MINUTES ? minutes : null,
-    ...(wear && { wear })
+    minutesRemaining: minutes !== null && minutes <= MAX_MINUTES ? minutes : null
   }
-  return withWatts(battery, typeof rate === 'number' ? rate / 1_000 : null)
+  if (own === false) return battery
+  const wear = wearOf(isCount(full) && isCount(design) ? { now: full / 1_000, new: design / 1_000, unit: 'Wh' } : null, Array.isArray(cycles) ? cycles : [])
+  return withWatts({ ...battery, ...(wear && { wear }) }, typeof rate === 'number' ? rate / 1_000 : null)
 }
 
 /** A rate that would take longer than this for the whole battery is next to none: one that is held
@@ -592,14 +594,14 @@ export class WindowsSystemReader {
     const ms = record(answer)?.ms
     this.batteryQuick = typeof ms === 'number' && ms <= QUICK_MS
     if (!battery) return
-    const { state, source, minutesRemaining } = battery
+    const { state, minutesRemaining } = battery
     // The rate is that of the moment, and what comes of it can be hours away from Windows' estimate.
     // So that the two do not take turns, that estimate is carried when Windows misses one, for as
-    // long as any reading of the battery is. It has none for one in use while plugged in.
-    if (state !== 'discharging' || source === 'ac') this.estimate = null
+    // long as any reading of the battery is.
+    if (state !== 'discharging') this.estimate = null
     else if (minutesRemaining !== null) this.estimate = { value: minutesRemaining, at: now }
     const estimate = young(this.estimate, SYSTEM_MAX_AGE.batteryMs, now)
-    this.battery = { value: this.batteryMeter.read({ ...battery, minutesRemaining: estimate?.value ?? null }, minutesAtRate(answer, state), now), at: this.mono() }
+    this.battery = { value: this.batteryMeter.read({ ...battery, minutesRemaining: estimate?.value ?? null }, now, (state) => minutesAtRate(answer, state)), at: this.mono() }
   }
 
   private readSpace(now: number): void {

@@ -10,7 +10,7 @@
 // cannot get here: see src/addresses.ts.
 // The process list travels in lines of its own (src/process-line.ts), which beacon readers skip.
 import { ABOUT_MAX, memoryTypeOf, plausibleSpeed, saidOf } from './about.ts'
-import { FLOW_MAX_W, wearOf } from './battery.ts'
+import { wearOf, withWatts } from './battery.ts'
 import { clipText, COUNT_LIMITS, firstEntries, isPluginVersion, isTime, lastEntries } from './bounds.ts'
 import { groupsFit } from './core-groups.ts'
 import { cpuNameOf } from './cpu-name.ts'
@@ -91,7 +91,8 @@ type WirePower = { c?: number; g?: number; a?: number }
 /** `bt`: a battery (`b` 1) or none (`b` 0); its charge % (`p`); state `c` charging, `d`
  *  discharging, `f` charged, `n` not charging (`st`); power source `a` AC, `b` battery, `u` UPS
  *  (`ps`); minutes remaining (`m`); the watts that go into it, or out of it below zero, to one
- *  decimal (`w`); age in ms (`a`); and how worn it is (`h`), which is not in every line. */
+ *  decimal (`w`); age in ms (`a`); and how worn it is (`h`), which is not in every line, and has nothing
+ *  in it when that is not known. */
 type WireBattery = { b: 0 | 1; p?: number; st?: 'c' | 'd' | 'f' | 'n'; ps?: 'a' | 'b' | 'u'; m?: number; w?: number; a?: number; h?: WireWear }
 /** `h`, of `bt`: what the battery holds when full, now (`f`) and when it was new (`n`), in Wh, or in mAh when
  *  `mah` is 1; and how many times each has been charged (`c`). */
@@ -147,7 +148,7 @@ function decodeVolumes(raw: unknown): VolumeReading[] | null {
 
 type WireSystem = Pick<Wire, 'nw' | 'dk' | 'gp' | 'bt' | 'tp' | 'pw' | 'wm' | 'sw'>
 
-function encodeSystem(system: MacSystem | null | undefined): WireSystem {
+function encodeSystem(system: MacSystem | null | undefined, told: MacSystem | null | undefined): WireSystem {
   if (!system) return {}
   const out: WireSystem = {}
   if (system.swap) out.sw = [system.swap.used, system.swap.total]
@@ -191,7 +192,7 @@ function encodeSystem(system: MacSystem | null | undefined): WireSystem {
       ...opt('m', battery.minutesRemaining),
       ...(battery.watts === undefined ? {} : { w: round1(battery.watts) }),
       ...opt('a', battery.ageMs),
-      ...(battery.wear && { h: encodeWear(battery.wear) })
+      ...(battery.present && !(told && JSON.stringify(battery.wear) === JSON.stringify(told.battery?.wear)) && { h: encodeWear(battery.wear ?? {}) })
     }
   }
   if (winMemory && Number.isFinite(winMemory.available)) {
@@ -212,11 +213,12 @@ function encodeWear({ capacity, cycles }: BatteryWear): WireWear {
   return { ...(capacity && { f: capacity.now, n: capacity.new, ...(capacity.unit === 'mAh' && { mah: 1 as const }) }), ...(cycles && { c: cycles }) }
 }
 
-function decodeWear(raw: unknown): BatteryWear | undefined {
+/** Null when it says that it is not known, and undefined when it says nothing. */
+function decodeWear(raw: unknown): BatteryWear | null | undefined {
   const h = record(raw)
   if (!h) return undefined
   const [now, first] = [num(h.f), num(h.n)]
-  return wearOf(now === null || first === null ? null : { now, new: first, unit: h.mah === 1 ? 'mAh' : 'Wh' }, firstEntries(h.c, MAX_BATTERIES))
+  return wearOf(now === null || first === null ? null : { now, new: first, unit: h.mah === 1 ? 'mAh' : 'Wh' }, firstEntries(h.c, MAX_BATTERIES)) ?? null
 }
 
 /** No computer has more batteries of its own. */
@@ -297,7 +299,6 @@ function decodeSystem(w: Record<string, unknown>): MacSystem | null {
     const age = ageOf(bt.a)
     const source = bt.ps === 'a' ? 'ac' : bt.ps === 'b' ? 'battery' : bt.ps === 'u' ? 'ups' : null
     const present = bt.b === 1
-    const watts = present ? within(bt.w, -FLOW_MAX_W, FLOW_MAX_W) : null
     const wear = present ? decodeWear(bt.h) : undefined
     const state = bt.st === 'c' ? 'charging' : bt.st === 'd' ? 'discharging' : bt.st === 'f' ? 'charged' : bt.st === 'n' ? 'not-charging' : null
     battery = {
@@ -306,10 +307,10 @@ function decodeSystem(w: Record<string, unknown>): MacSystem | null {
       state: present ? state : null,
       source,
       minutesRemaining: present ? within(bt.m, 0, 100_000) : null,
-      ...(watts === null ? {} : { watts }),
-      ...(wear && { wear }),
+      ...(wear !== undefined && { wear }),
       ...(age === undefined ? {} : { ageMs: age })
     }
+    battery = withWatts(battery, num(bt.w))
   }
   let temp: TempReading | null = null
   const tp = record(w.tp)
@@ -579,23 +580,13 @@ const round1 = (value: number): number => Math.round(value * 10) / 10
 const round2 = (value: number): number => Math.round(value * 100) / 100
 const clip = (text: string, max: number): string => (text.length > max ? text.slice(0, max) : text)
 
-/** A sample without what hardly ever changes, where it is as in the one of the last beacon, `before`: whoever
- *  reads the log has many of its last lines, and `withTold` finds it there. */
-export function withoutTold(sample: LocalSample, before: LocalSample | null): LocalSample {
-  const { about, system } = sample
-  const battery = system?.battery
-  return {
-    ...sample,
-    ...(about === before?.about && { about: undefined }),
-    ...(battery?.wear && JSON.stringify(battery.wear) === JSON.stringify(before?.system?.battery?.wear) && { system: { ...system!, battery: { ...battery, wear: undefined } } })
-  }
-}
-
 /** One beacon line for `orca.log`, or null when even the trimmed form will not fit. `processes`
- *  says that this copy also writes process lines, or (`'unavailable'`) that it cannot list them. */
+ *  says that this copy also writes process lines, or (`'unavailable'`) that it cannot list them.
+ *  `told`, the sample of the last beacon: what hardly ever changes is left out where it is as in that one,
+ *  because whoever reads the log has many of its last lines (withTold). */
 export function encodeBeacon(
   sample: LocalSample,
-  meta: { run: string; seq: number; intervalMs: number; processes?: boolean | 'unavailable'; version?: string | null },
+  meta: { run: string; seq: number; intervalMs: number; processes?: boolean | 'unavailable'; version?: string | null; told?: LocalSample | null },
   maxChars = BEACON_MAX_CHARS
 ): string | null {
   const wire: Wire = {
@@ -619,8 +610,8 @@ export function encodeBeacon(
     mf: sample.memory.free,
     l: [round2(sample.load[0]), round2(sample.load[1]), round2(sample.load[2])],
     ...(sample.macMemory ? { mm: encodeMac(sample.macMemory) } : {}),
-    ...encodeSystem(sample.system),
-    ...(sample.about && { ab: encodeAbout(sample.about) }),
+    ...encodeSystem(sample.system, meta.told?.system),
+    ...(sample.about && sample.about !== meta.told?.about && { ab: encodeAbout(sample.about) }),
     ...(meta.processes === 'unavailable' ? { pl: 2 as const } : meta.processes ? { pl: 1 as const } : {}),
     // A writer that says nothing is a Fleet Monitor before 1.4; one that could not read its version
     // says so
@@ -767,16 +758,18 @@ export function readBeaconLog(lines: readonly unknown[]): BeaconLog {
   return { records: inLogOrder, latest }
 }
 
-/** The newest beacon with what its writer does not say in every one (withoutTold): as the last of these `records`
+/** The newest beacon with what its writer does not say in every one (`told` of encodeBeacon): as the last of these `records`
  *  that says it or, with none, as `before`, the newest one of the last time, had it. Only of the same run: a
  *  worker says it all as it starts. */
 export function withTold(latest: BeaconRecord | null, records: readonly BeaconRecord[], before: BeaconRecord | null): BeaconRecord | null {
   if (!latest) return null
   const run = [before, ...records].filter((one) => one?.run === latest.run)
   const about = run.map((one) => one!.about).filter(Boolean).at(-1)
-  const wear = run.map((one) => one!.system?.battery?.wear).filter(Boolean).at(-1)
+  const wear = run.map((one) => one!.system?.battery?.wear).filter((one) => one !== undefined).at(-1)
   const { system } = latest
-  return { ...latest, ...(about && { about }), ...(wear && system?.battery?.present && { system: { ...system, battery: { ...system.battery, wear } } }) }
+  if (!system?.battery?.present || wear === undefined) return { ...latest, ...(about && { about }) }
+  const { wear: _, ...battery } = system.battery
+  return { ...latest, ...(about && { about }), system: { ...system, battery: { ...battery, ...(wear && { wear }) } } }
 }
 
 /** Every beacon in a `plugin logs` answer, oldest first. Lines from older worker runs are kept;

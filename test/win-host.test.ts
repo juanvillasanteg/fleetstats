@@ -229,26 +229,26 @@ function Counters($name) {
   describe('the script, with an invented battery', () => {
     const REPORT = '[Windows.Devices.Power.Battery,Windows.Devices.Power,ContentType=WindowsRuntime]::AggregateBattery.GetReport()'
     const GIVEN = '@{ ChargeRateInMilliwatts = 1000 * $turn; RemainingCapacityInMilliwattHours = $null; FullChargeCapacityInMilliwattHours = 46200; DesignCapacityInMilliwattHours = 57000 }'
-    const DEVICE = "[Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\' + $driver + '\\Enum', $name, $null)"
+    const UPS = "[Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\HidBatt\\Enum', 'Count', 0)"
+    const PRODUCT = "[Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\\HARDWARE\\DESCRIPTION\\System\\BIOS', 'SystemProductName', '')"
     /** What comes without the report, on a computer that does not count its charges. */
-    const STATUS = { line: 1, flag: 8, pct: 75, secs: -1, cycles: null }
-    const { cycles: _, ...NO_BATTERY } = STATUS
+    const STATUS = { line: 1, flag: 8, pct: 75, secs: -1, cycles: null, own: true }
+    const { cycles: _, own: __, ...NO_BATTERY } = STATUS
     const HOLDS = { left: null, full: 46_200, design: 57_000 }
 
     /** What the script says to `bat`, twice, with `report` in place of the real one: `$turn` is how
      *  many times it has been asked for, and `$counted` how many WMI has for how many times each battery
-     *  has been `charged`. `devices` is what each driver has, by its name and the one of the value. How long
-     *  the report took (`ms`) is never the same, and only that it is there with it is looked at. */
-    async function said(report: string, { flag = STATUS.flag, charged = "throw 'no such class'", devices = {} as Record<string, string | number>, edit = (script: string): string => script } = {}): Promise<unknown[]> {
+     *  has been `charged`. `ups` is how many there are, null as when there has never been one, and `product`
+     *  what the computer's maker calls it. How long the report took (`ms`) is never the same, and only that it is there with it is looked at. */
+    async function said(report: string, { flag = STATUS.flag, charged = "throw 'no such class'", ups = null as number | null, product = 'Example Book 14' as string | null, edit = (script: string): string => script } = {}): Promise<unknown[]> {
       const status = `@{ PowerLineStatus = 1; BatteryChargeStatus = ${flag}; BatteryLifePercent = 0.75; BatteryLifeRemaining = -1 }`
       const invented = `
 $turn = 0
 $counted = 0
-$devices = @{ ${Object.entries(devices).map(([name, value]) => `'${name}' = ${typeof value === 'number' ? value : `'${value}'`}`).join('; ')} }
 function Get-CimInstance { param($Namespace, $ClassName, $Property, $OperationTimeoutSec) $global:counted++; foreach ($count in $(${charged})) { @{ CycleCount = $count } } }
 `
-      assert.ok([DEVICE, REPORT].every((real) => HOST_SCRIPT.includes(real)))
-      const host = running(invented + edit(HOST_SCRIPT.replace('[System.Windows.Forms.SystemInformation]::PowerStatus', status).replace(DEVICE, '$devices[$driver + $name]').replace(REPORT, `$($global:turn++; ${report})`)))
+      assert.ok([UPS, PRODUCT, REPORT].every((real) => HOST_SCRIPT.includes(real)))
+      const host = running(invented + edit(HOST_SCRIPT.replace('[System.Windows.Forms.SystemInformation]::PowerStatus', status).replace(UPS, `(${ups ?? '$null'})`).replace(PRODUCT, product === null ? '$null' : `'${product}'`).replace(REPORT, `$($global:turn++; ${report})`)))
       try {
         const answers = [await host.request('bat', 60_000), await host.request('bat', 60_000)] as Record<string, unknown>[]
         return answers.map(({ ms, ...rest }) => {
@@ -285,15 +285,13 @@ function Get-CimInstance { param($Namespace, $ClassName, $Property, $OperationTi
       assert.deepEqual(await Promise.all([countOf({ charged: '193 + $counted' }), countOf(again), countOf({ charged: '193, 45' }), countOf({ charged: '0' })]), [[[194], [194]], [[194], [195]], [[193, 45], [193, 45]], [[0], [0]]])
     })
 
-    test('a UPS is not a battery of the computer: how many of those there are beside it, and no figure of them all', async () => {
-      const adapter = { HidBattCount: 1, CmBattCount: 1, CmBatt0: 'ACPI\\ACPI0003\\1' }
-      const [desktop, laptop, gone] = await Promise.all([
-        said(GIVEN, { devices: adapter }),
-        said(GIVEN, { devices: { ...adapter, CmBattCount: 3, CmBatt1: 'ACPI\\PNP0C0A\\1', CmBatt2: 'ACPI\\PNP0C0A\\2' } }),
-        said(GIVEN, { devices: { ...adapter, HidBattCount: 0 } })
-      ])
-      assert.deepEqual([desktop, laptop], [0, 2].map((own) => Array(2).fill({ ...NO_BATTERY, own })))
-      assert.deepEqual(gone[0], { ...STATUS, rate: 1_000, ...HOLDS }, 'it is not connected any more')
+    test('says when the figures are not of a battery of its own: with a UPS connected, or in a virtual machine', async () => {
+      const cases: [object, own: boolean][] = [
+        [{ ups: 1 }, false], [{ ups: 0 }, true], [{ product: null }, true],
+        ...['Virtual Machine', 'VirtualBox', 'VMware20,1', 'Parallels ARM Virtual Machine'].map((product): [object, boolean] => [{ product }, false])
+      ]
+      const all = await Promise.all(cases.map(([options]) => said(GIVEN, options)))
+      for (const [i, [options, own]] of cases.entries()) assert.deepEqual(all[i]![0], { ...STATUS, rate: 1_000, ...HOLDS, own }, JSON.stringify(options))
     })
 
     test('whatever this computer has, asking for the real one breaks nothing', async () => {

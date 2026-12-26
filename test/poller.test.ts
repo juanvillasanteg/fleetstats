@@ -2,7 +2,7 @@ import { assert, describe, test } from 'orca/testing'
 import { FAST_LINGER_MS, FleetPoller, LOCAL_ID, type PollerDeps } from '../src/poller.ts'
 import { readSettings } from '../src/settings.ts'
 import { encodeBeacon } from '../src/beacon.ts'
-import type { About, BatteryReading } from '../src/model.ts'
+import type { About, LocalSample } from '../src/model.ts'
 import { sshReader } from '../src/ssh.ts'
 import {
   beaconLogs,
@@ -550,14 +550,17 @@ describe('tiers and the beacon', () => {
     t.state.plugins.set('env-a', runningPlugin())
     const wear = { capacity: { now: 46.2, new: 57, unit: 'Wh' as const }, cycles: [193] }
     const lines: { ts: number; level: string; line: string }[] = []
-    const write = (seq: number, watts: number, told?: Partial<BatteryReading>): void => {
+    let told: LocalSample | null = null
+    const write = (seq: number, watts: number): void => {
       const at = t.time.now() + SKEW
-      const battery = { present: true, percent: 47, state: watts < 0 ? 'discharging' : 'charging', source: watts < 0 ? 'battery' : 'ac', minutesRemaining: 90, watts, ...told } as const
-      lines.push({ ts: at, level: 'info', line: encodeBeacon(localSample({ t: at, system: { net: null, disk: null, gpu: null, battery } }), { run: 'run-r', seq, intervalMs: 5_000 })! })
+      const battery = { present: true, percent: 47, state: watts < 0 ? 'discharging' : 'charging', source: watts < 0 ? 'battery' : 'ac', minutesRemaining: 90, watts, wear } as const
+      const sample = localSample({ t: at, system: { net: null, disk: null, gpu: null, battery } })
+      lines.push({ ts: at, level: 'info', line: encodeBeacon(sample, { run: 'run-r', seq, intervalMs: 5_000, told })! })
+      told = sample
     }
     // Only what it wrote since the last time is there to be read.
     t.state.logs.set('env-a', () => envelope({ pluginKey: 'local.fleetstats', lines: lines.splice(0) }))
-    write(1, -14.2, { wear })
+    write(1, -14.2)
     await t.poller.runOnce()
     for (const [seq, watts] of [[2, -15.5], [3, 42]] as const) {
       t.time.advance(5_000)

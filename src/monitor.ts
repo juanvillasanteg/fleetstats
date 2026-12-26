@@ -2,7 +2,7 @@
 // through `MonitorDeps`, so tests run the real wiring with a fake CLI and a fake clock.
 import type { OrcaWorkerApi } from 'orca/worker'
 import { MemoryAlerts, oneLine, type AlertNotice } from './alerts.ts'
-import { BEACON_INTERVAL_MS, encodeBeacon, withoutTold } from './beacon.ts'
+import { BEACON_INTERVAL_MS, encodeBeacon } from './beacon.ts'
 import { PanelBridge } from './bridge.ts'
 import { localAnswer, remoteAnswer, unavailableAnswer } from './process-answer.ts'
 import { encodeProcessLine, PROCESS_INTERVAL_MS } from './process-line.ts'
@@ -32,7 +32,7 @@ const TICK_MS = 1_000
 const VIEW_TICK_MS = 50
 /** Two readings of this computer are never closer than this. */
 const SAMPLE_MIN_GAP_MS = 80
-/** One beacon of every so many says also what hardly ever changes (withoutTold), which is once a minute. */
+/** One beacon of every so many says also what hardly ever changes (`told` of encodeBeacon), which is once a minute. */
 const TOLD_EVERY = 12
 const STATUS_BAR_DEBOUNCE_MS = 1_000
 /** `statusBar.update` failing with `unavailable` for this long, without a success in between,
@@ -495,12 +495,13 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     syncPublishing()
     if (settings.beacon && beacon) {
       seq += 1
-      const line = encodeBeacon(seq % TOLD_EVERY === 0 ? sample : withoutTold(sample, told), {
+      const line = encodeBeacon(sample, {
         run: runId,
         seq,
         intervalMs: BEACON_INTERVAL_MS,
         processes: processes?.unavailable?.() ? 'unavailable' : publishingProcesses(),
-        version: deps.version ?? null
+        version: deps.version ?? null,
+        told: seq % TOLD_EVERY === 0 ? null : told
       })
       told = sample
       if (line) orca.log(line)
