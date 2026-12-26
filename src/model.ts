@@ -198,6 +198,46 @@ export type MacSystem = {
   winMemory?: WinMemory | null
 }
 
+/** What a computer is, which does not change while it is on: read once (src/about.ts). What it does not
+ *  say is absent. Where it can be reached is not here, nor may it be: see src/addresses.ts. */
+export type About = {
+  /** Its system, with the version: "Windows 11 Pro 24H2", "macOS 27.2". */
+  system?: string
+  /** Which one it is, with its maker's name. With `board` it is only its board's: a computer built from
+   *  parts is no model of anybody's. */
+  model?: string
+  board?: true
+  memory?: MemoryKit
+  /** Of a WSL: which computer its Windows is on, and all the memory that has. WSL has only a part of it,
+   *  and is no computer of its own. */
+  windows?: Omit<About, 'system' | 'windows'>
+}
+
+/** The memory a computer has, by its modules. */
+export type MemoryKit = {
+  /** How many modules there is a place for; null where that is not known, and 0 where all of it is built in. */
+  slots: number | null
+  /** Those that are the same go together, by their first place. */
+  kinds: MemoryKind[]
+}
+export type MemoryKind = {
+  /** The place of each among the slots, from 0. Where the computer does not say which each is in, one
+   *  after another. */
+  at: number[]
+  /** What one holds. */
+  bytes: number
+  /** "DDR5", "LPDDR4". */
+  type?: string
+  /** What it runs at, and the most it can when that is more or is all that is known, in millions of
+   *  transfers a second. */
+  speed?: number
+  top?: number
+  maker?: string
+  part?: string
+  /** It is soldered, or in the chip: it has no slot, and `at` only says how many there are. */
+  fixed?: true
+}
+
 /** One reading of the machine this worker runs on, from `node:os` only. */
 export type LocalSample = {
   /** Epoch ms on this machine's clock. */
@@ -223,6 +263,8 @@ export type LocalSample = {
   macMemory?: MacMemory | null
   /** On a Mac, its network, disk, GPU and battery; absent elsewhere. */
   system?: MacSystem | null
+  /** Absent until it has been read, and where nothing of it can be. */
+  about?: About
 }
 
 /** A beacon read back from a remote worker's log. Times are on the remote's clock. */
@@ -253,6 +295,8 @@ export type BeaconRecord = {
   /** From a machine whose plugin reads them;
    *  absent or null otherwise. */
   system?: MacSystem | null
+  /** Only from a writer that reads it, and that has done so. */
+  about?: About
   /** The beacon says its writer also publishes process lines (publishing on; from Fleet Monitor
    *  1.2 on a Mac, 1.3 on
    *  Linux and Windows). */
@@ -504,6 +548,9 @@ export type MachineState = {
     cpuModel: string | null
     cores: number | null
     uptimeSec: number | null
+    /** It is a WSL, by its kernel. */
+    wsl?: true
+    about?: About
   }
   cpu: {
     /** Whole-machine busy percent: measured (`sampler`, `beacon`) or estimated from load (`load`).
@@ -611,6 +658,11 @@ export type SshSetup = {
   /** The names in `~/.ssh/config`, and nothing else of it. */
   aliases: string[]
 }
+
+/** A network adapter, by the name its system gives it, and its local addresses. Private too: only this
+ *  computer's and those of the hosts read over SSH are known, and they go only in the answer to a panel of
+ *  this Orca that asks for them (src/addresses.ts). */
+export type Adapter = { name: string; addresses: string[] }
 
 /** How much of a computer there is: what it is told by. */
 export type SshSize = { cores: number; memory: number }

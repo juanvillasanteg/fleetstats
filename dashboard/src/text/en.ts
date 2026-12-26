@@ -23,6 +23,7 @@ export const en = {
 
   'host.tag.local': 'This computer',
   'host.tag.wsl': 'WSL on {host}',
+  'host.tag.wsl.alone': 'WSL',
   'host.tag.remote': 'Remote',
   'host.tag.basic': 'basic',
   'system.linux': 'Linux',
@@ -87,6 +88,7 @@ export const en = {
   'part.power': 'Power',
   'part.battery': 'Battery',
   'part.processes': 'Processes',
+  'part.system': 'System',
   'part.open': '{part} of {host}, details',
   'part.open.value': '{part} of {host}, {value}, details',
   'part.choose': 'Component',
@@ -311,10 +313,6 @@ export const en = {
   'page.retrying': 'Trying…',
   'page.error': 'What it says',
   'page.parent': 'Temperature, power and battery, in {host}',
-  'page.up': 'Running for {time}',
-  'page.answers': 'Answers in {time}',
-  'page.about.processor': '{model}, {cores}',
-  'page.about.memory': '{size} of memory',
 
   // What explains a figure or a title, for whoever points at it and for a screen reader: what is in
   // sight is a word or two
@@ -340,6 +338,8 @@ export const en = {
   'why.temperature': 'The plugin does not read how hot each chip may get, so nothing here is a warning.',
   'why.power': 'The chips\' own figures, not what the plug gives.',
   'why.power.one': 'Only the {chip} says what it draws.',
+  'why.windowsMemory': 'WSL has only a part of it.',
+  'why.slots': 'Numbered as the computer counts them, which may not be as they are on its board.',
   'why.byCpu': 'Only a Mac measures the energy of each process. This is each one\'s share of the processor.',
   'why.wslDisk': 'A virtual disk: it takes its room from {host}\'s.',
 
@@ -392,6 +392,36 @@ export const en = {
   'share.compressed': 'Compressed',
   'share.cached': 'Cached files',
   'share.used': 'In use',
+
+  // The computer itself: three figures, each with what it is under it, and which computer it is
+  'stat.running': 'running',
+  'stat.processes': { one: 'process', other: 'processes' },
+  'stat.toAnswer': 'to answer',
+  'about.computer': 'Computer',
+  'about.model': 'Model',
+  'about.board': 'Board',
+  'about.system': 'System',
+  'about.cpu': 'Processor',
+  'about.gpu': 'Graphics',
+  'about.processor': '{model}, {cores}',
+  'about.wsl': '{system} (WSL)',
+  'about.windows': 'Its Windows',
+  'about.memory': '{memory}, {speed}',
+  'about.disk.more': '{size}, and {count} more',
+
+  // The modules of its memory
+  'modules.title': 'Modules',
+  'modules.windows': 'Memory of its Windows',
+  'modules.slots': { one: '{used} of {count} slot', other: '{used} of {count} slots' },
+  'modules.count': { one: '{count} module', other: '{count} modules' },
+  'modules.builtIn': 'Built in',
+  'modules.free': 'Free',
+  'modules.slot': { one: 'Slot {slots}', other: 'Slots {slots}' },
+  'modules.type': 'Type',
+  'modules.speed': 'Speed',
+  'modules.speeds': '{speed} of {top}',
+  'modules.maker': 'Maker',
+  'modules.part': 'Part',
 
   // Processes
   'processes.find': 'Find a process',
@@ -460,6 +490,7 @@ export const en = {
   'unit.ms': '{value}\u00a0ms',
   'unit.seconds': '{value}\u00a0s',
   'unit.perSecond': '{value}/s',
+  'unit.transfers': '{value}\u00a0MT/s',
   'unit.degrees': '{value}°',
   'unit.wattHours': '{value}\u00a0Wh',
   'unit.percent.tiny': '<0.1%',
