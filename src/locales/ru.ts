@@ -55,13 +55,8 @@ export default {
     'status.pressure': 'нагрузка на память {pct}',
     'status.levelWhy': '{level} ({why})',
     'status.named': '{name}: {what}',
-    'status.namedMemory': '{name}: память - {what}',
-    'status.allOk': {
-      one: '{count} машина в норме',
-      few: '{count} машины в норме',
-      many: '{count} машин в норме',
-      other: '{count} машины в норме'
-    },
+    'status.hosts': { one: '{count} машина', few: '{count} машины', many: '{count} машин', other: '{count} машины' },
+    'status.more': { one: 'ещё {count} машина', few: 'ещё {count} машины', many: 'ещё {count} машин', other: 'ещё {count} машины' },
     'status.moreOffline': ' · ещё {count} не в сети',
     'status.offline': ' · {count} не в сети',
     'status.lineNow': ' · сейчас {cpu} · {mem}',

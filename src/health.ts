@@ -212,6 +212,14 @@ export function memoryElevated(memory: MemoryInput | null | undefined, settings:
   return fresh.ram && (mac?.swapOutsPerSec ?? 0) > 0
 }
 
+/** How short of memory a machine is, in words, where that is judged by its pressure and not by how much is in
+ *  use; null elsewhere, and when its pressure is not known. */
+export function pressureWords({ kind, percent, pressurePercent, mac }: MemoryInput): string | null {
+  if (mac?.pressure === 'warning' || mac?.pressure === 'critical') return t('summary.pressureLevel', { level: t(`pressure.${mac.pressure}`) })
+  const pressure = kind === 'used' ? pressurePercent : kind === 'pressure' ? percent : null
+  return typeof pressure === 'number' && Number.isFinite(pressure) ? t('summary.pressure', { pct: Math.round(pressure) }) : null
+}
+
 /** A memory reading in words, as an alert or a "stopped answering" note gives it: "memory
  *  pressure critical, 15.8 of 16 GB used, swap 9.1 GB" for a Mac's own reading, "memory pressure
  *  90% of 32 GB" for Orca's reading of a Mac, "memory 90% of 32 GB" elsewhere. */
@@ -220,9 +228,8 @@ export function memorySummary(memory: MemoryInput | null | undefined): string {
   const total = memory.total ?? 0
   if (memory.kind === 'used') {
     const mac = memory.mac ?? null
-    const parts: string[] = []
-    if (mac?.pressure === 'warning' || mac?.pressure === 'critical') parts.push(t('summary.pressureLevel', { level: t(`pressure.${mac.pressure}`) }))
-    else if (typeof memory.pressurePercent === 'number' && Number.isFinite(memory.pressurePercent)) parts.push(t('summary.pressure', { pct: Math.round(memory.pressurePercent) }))
+    const pressure = pressureWords(memory)
+    const parts: string[] = pressure === null ? [] : [pressure]
     parts.push(t('summary.used', { used: gbText(memory.used ?? 0), total: gbText(total) }))
     if (mac?.swapUsed !== null && mac?.swapUsed !== undefined && mac.swapUsed > 0) parts.push(t('summary.swap', { gb: gbText(mac.swapUsed) }))
     return parts.join(t('punct.comma'))

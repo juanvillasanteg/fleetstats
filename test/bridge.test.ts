@@ -7,7 +7,6 @@ import { mergeMachine } from '../src/merge.ts'
 import type { FleetMode, FleetUpdate, MachineState } from '../src/model.ts'
 import type { MachineEntry } from '../src/poller.ts'
 import { readSettings } from '../src/settings.ts'
-import { statusBarView } from '../src/status-bar.ts'
 import { readFileSync } from 'node:fs'
 import { FakeTime, localSample, macMemory } from './helpers.ts'
 
@@ -293,56 +292,6 @@ test('estimateCloneBytes counts as Orca does, not as JSON', () => {
   assert.equal(estimateCloneBytes(Array.from({ length: 10_000 }, () => ({}))), Number.POSITIVE_INFINITY)
 })
 
-describe('statusBarView', () => {
-  test('all fine', () => {
-    const v = statusBarView([machine('local'), machine('env-a')])
-    assert.equal(v.text, '2 machines ok')
-    assert.equal(v.tone, 'neutral')
-    assert.equal(v.icon, 'activity')
-    assert.equal(v.tooltip, 'FleetStats\nlocal: ok · CPU 10% · mem 25%\nenv-a: ok · CPU 10% · mem 50%')
-  })
-
-  test('names the worst machine and colours by level', () => {
-    assert.deepEqual(
-      [statusBarView([machine('local'), machine('env-a', { cpu: 75, name: 'Build Box' })]).text, statusBarView([machine('env-a', { cpu: 75 })]).tone],
-      ['Build Box busy', 'accent']
-    )
-    assert.equal(statusBarView([machine('env-a', { cpu: 90 })]).tone, 'warning')
-    const critical = statusBarView([machine('env-a', { cpu: 99, name: 'A very long machine name that keeps going' })])
-    assert.equal(critical.tone, 'danger')
-    assert.equal(critical.text, 'A very long machine nam… critical')
-  })
-
-  test('an estimate never names a machine or sets the tone, and is labelled in the tooltip', () => {
-    const basicState = mergeMachine({
-      id: 'env-b', name: 'Basic Box', kind: 'remote', now: 0, status: 'online', lastSeenAt: 0, latencyMs: 1, error: null,
-      diag: {
-        collectedAt: 1, runtimeId: null,
-        host: { totalMemory: 100, availableMemory: 80, usedMemory: 20, memoryPercent: 20, availableMemorySource: 'proc-meminfo', cores: 4, load1: 8 }
-      },
-      health: DEFAULT_HEALTH
-    })
-    const v = statusBarView([machine('local'), basicState])
-    assert.equal(v.text, '2 machines ok', 'a 100% estimate is not "critical"')
-    assert.equal(v.tone, 'neutral')
-    assert.match(v.tooltip, /Basic Box: ok · CPU ~100% \(estimate\) · mem 20%/)
-  })
-
-  test('with background monitoring off and no panel, only this computer is summed up', () => {
-    const v = statusBarView([machine('local'), machine('env-a', { cpu: 99, name: 'Hot Box' })], { remotesPaused: true })
-    assert.equal(v.text, '1 machine ok')
-    assert.ok(!/Hot Box/.test(v.tooltip))
-    assert.match(v.tooltip, /background monitoring is off/)
-  })
-
-  test('counts offline machines and warns', () => {
-    const v = statusBarView([machine('local'), machine('env-a', { status: 'offline' })])
-    assert.equal(v.text, '1 machine ok · 1 offline')
-    assert.equal(v.tone, 'warning')
-    assert.match(v.tooltip, /env-a: offline/)
-  })
-})
-
 describe('readSettings', () => {
   test('defaults', () => {
     const s = readSettings({})
@@ -351,6 +300,11 @@ describe('readSettings', () => {
     assert.deepEqual(s.health, DEFAULT_HEALTH)
     assert.equal(s.cliPath, null)
     assert.equal(s.beacon, true)
+    assert.equal(s.statusBar, 'local')
+  })
+
+  test('what the status bar says is one of three, or else what it is when nobody chooses', () => {
+    assert.deepEqual(['off', 'local', 'all', 'ALL', '', true, null].map((statusBar) => readSettings({ statusBar }).statusBar), ['off', 'local', 'all', 'local', 'local', 'local', 'local'])
   })
 
   test('clamps, orders and trims', () => {
@@ -370,62 +324,6 @@ describe('readSettings', () => {
     assert.equal(s.beacon, false)
     assert.equal(readSettings({ slowIntervalSeconds: 2 }).slowIntervalMs, 15_000)
     assert.equal(readSettings(null).fastIntervalMs, 5_000)
-  })
-})
-
-describe('statusBarView and memory (1.1)', () => {
-  const GIB = 2 ** 30
-  /** A remote Mac that runs the plugin (CPU 12%), merged from a fresh beacon carrying `reading`. */
-  const withMac = (reading: Parameters<typeof macMemory>[0]) =>
-    mergeMachine({
-      id: 'env-mini',
-      name: 'Mac mini',
-      kind: 'remote',
-      now: 0,
-      status: 'online',
-      lastSeenAt: 0,
-      latencyMs: 1,
-      error: null,
-      beacon: {
-        latest: decodeBeacon(encodeBeacon(localSample({ platform: 'darwin', cpu: { total: 12, perCore: [12] }, macMemory: macMemory(reading) }), { run: 'r', seq: 1, intervalMs: 5_000 }))!,
-        fresh: true,
-        ageMs: 0,
-        pluginKey: 'k',
-        remotePlugin: 'running'
-      },
-      health: DEFAULT_HEALTH
-    })
-
-  test('a Mac near its limit: the status bar says memory, the tooltip says why, with RAM, swap and pressure', () => {
-    const state = withMac({ used: 15.1 * GIB, app: 9.6 * GIB, pressure: 'warning', availablePercent: 12, swapUsed: 6.2 * GIB, swapTotal: 7 * GIB })
-    const v = statusBarView([machine('local'), state])
-    assert.equal(v.text, 'Mac mini memory strained')
-    assert.equal(v.tone, 'warning')
-    assert.match(
-      v.tooltip,
-      /\nMac mini: strained \(macOS memory pressure warning, 12% available; memory pressure 88% ≥ 88%\) · CPU 12% · RAM 94% used \(15\.1\/16 GB\) · swap 6\.2 GB · memory pressure warning$/
-    )
-  })
-
-  test('a Mac read only through Orca is memory pressure, never used', () => {
-    const state = mergeMachine({
-      id: 'env-b', name: 'Build Box', kind: 'remote', now: 0, status: 'online', lastSeenAt: 0, latencyMs: 1, error: null,
-      diag: {
-        collectedAt: 1, runtimeId: null,
-        host: { totalMemory: 16 * GIB, availableMemory: 0.1 * 16 * GIB, usedMemory: 0.9 * 16 * GIB, memoryPercent: 90, availableMemorySource: 'memory-pressure', cores: 4, load1: 1 }
-      },
-      health: DEFAULT_HEALTH
-    })
-    const v = statusBarView([machine('local'), state])
-    assert.equal(v.text, 'Build Box memory strained')
-    assert.match(v.tooltip, /Build Box: strained \(memory pressure 90% ≥ 88%\) · CPU ~25% \(estimate\) · memory pressure 90%$/)
-    assert.ok(!/used/.test(v.tooltip.split('\n').find((l) => l.startsWith('Build Box'))!))
-  })
-
-  test('CPU and memory at the same level: the name and the level, as before', () => {
-    const both = withMac({ pressure: 'warning', availablePercent: 12 })
-    const hot = { ...both, cpu: { ...both.cpu, percent: 90 }, health: { ...both.health, cpu: 'strained' as const } }
-    assert.equal(statusBarView([hot]).text, 'Mac mini strained')
   })
 })
 

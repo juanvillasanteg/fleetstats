@@ -11,7 +11,7 @@
 // - At most 6 notifications an hour per machine, with room always kept for a critical alert and for
 //   "stopped answering".
 import { neutralizeBidi } from './bounds.ts'
-import { gbText, memoryReasons, rank, type HealthSettings, type MemoryRules } from './health.ts'
+import { gbText, memoryReasons, pressureWords, rank, type HealthSettings, type MemoryRules } from './health.ts'
 import type { HealthLevel, LostReading, MachineState } from './model.ts'
 import { joinReasons, t } from './i18n.ts'
 
@@ -247,11 +247,7 @@ export class MemoryAlerts {
     const memory = reading.memory
     const mac = memory?.kind === 'used' ? (memory.mac ?? null) : null
     const name = plainName(reading.name, reading.id)
-    const pressure = memory?.kind === 'used' ? memory.pressurePercent : memory?.kind === 'pressure' ? memory.percent : null
-    let headline: string
-    if (mac?.pressure === 'warning' || mac?.pressure === 'critical') headline = t('summary.pressureLevel', { level: t(`pressure.${mac.pressure}`) })
-    else if (typeof pressure === 'number') headline = t('summary.pressure', { pct: Math.round(pressure) })
-    else headline = t('alert.memoryLevel', { level: t(`level.${level}`) })
+    const headline = (memory && pressureWords(memory)) ?? t('alert.memoryLevel', { level: t(`level.${level}`) })
     // Only a Mac's own reading is RAM in use; Orca's figure on a Mac is pressure, and is never
     // called "used".
     let numbers: string

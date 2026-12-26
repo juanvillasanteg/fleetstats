@@ -1,6 +1,7 @@
 // The person's settings (contributes.settings), read defensively: Orca checks types against the
 // manifest, but values can still be out of range or in the wrong order.
 import { DEFAULT_HEALTH, DEFAULT_MEMORY_RULES, orderedThresholds, type HealthSettings, type MemoryRules } from './health.ts'
+import type { StatusBarShows } from './model.ts'
 
 export type FleetSettings = {
   /** How often hosts are read while a panel is open that has not said yet how often it wants them. */
@@ -12,7 +13,8 @@ export type FleetSettings = {
   memoryRules: MemoryRules
   cliPath: string | null
   beacon: boolean
-  /** Read machines on the slow interval while no panel is open (for the status bar). Off, they
+  statusBar: StatusBarShows
+  /** Read machines on the slow interval while no panel is open (for the status bar, the history and the alerts). Off, they
    *  are read only while a panel is open here; the beacon is not affected. */
   backgroundMonitoring: boolean
   /** A desktop notification when a machine's memory reaches strained or critical. */
@@ -31,6 +33,7 @@ export const DEFAULT_SETTINGS: FleetSettings = {
   memoryRules: DEFAULT_MEMORY_RULES,
   cliPath: null,
   beacon: true,
+  statusBar: 'local',
   backgroundMonitoring: true,
   memoryAlerts: true,
   fahrenheit: false,
@@ -68,6 +71,7 @@ export function readSettings(raw: Record<string, unknown> | null | undefined): F
     memoryRules: { ramUsedBusyPercent: percent('ramUsedBusyPercent', DEFAULT_MEMORY_RULES.ramUsedBusyPercent) },
     cliPath,
     beacon: r.beacon !== false,
+    statusBar: r.statusBar === 'off' || r.statusBar === 'all' ? r.statusBar : DEFAULT_SETTINGS.statusBar,
     backgroundMonitoring: r.backgroundMonitoring !== false,
     memoryAlerts: r.memoryAlerts !== false,
     fahrenheit: r.fahrenheit === true,
