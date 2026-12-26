@@ -6,6 +6,7 @@
   import { noteOf, type CoreGroup, type Out } from '../../model/view.ts'
   import { percent, split } from '../../text/figures.ts'
   import { say } from '../../text/index.ts'
+  import { stepTo } from '../keys.ts'
 
   type Props = { loads: readonly number[]; groups: readonly CoreGroup[]; look: Look; /** With the number of each under it. */ numbered?: boolean; onout: (out: Out | null) => void }
   let { loads, groups, look, numbered = false, onout }: Props = $props()
@@ -27,13 +28,9 @@
     lit = Math.max(0, slots.findLastIndex((slot) => slot.x <= x))
   }
   function onkeydown(event: KeyboardEvent): void {
-    const by = { ArrowLeft: -1, ArrowRight: 1 }[event.key]
-    const last = slots.length - 1
-    if (by) lit = at === null ? 0 : Math.max(0, Math.min(last, at + by))
-    else if (event.key === 'Home') lit = 0
-    else if (event.key === 'End') lit = last
-    else if (event.key === 'Escape' && lit !== null) lit = null
-    else return
+    const next = stepTo(event.key, at, slots.length, -1)
+    if (next === undefined) return
+    lit = next
     event.preventDefault()
     event.stopPropagation()
   }

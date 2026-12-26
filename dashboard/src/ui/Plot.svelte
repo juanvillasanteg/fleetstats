@@ -6,6 +6,7 @@
   import { divideAll, holeOf, readAt, type Read, type Toned } from '../model/graph.ts'
   import { clock } from '../text/figures.ts'
   import { say } from '../text/index.ts'
+  import { stepTo } from './keys.ts'
   import Layers from './Layers.svelte'
 
   type Props = {
@@ -35,7 +36,7 @@
   /** Where there is nothing yet of the host, for a longer time than what is kept of it: that part of the
    *  width, and until when. */
   const series = $derived(specs.find(({ series }) => series.t.length)?.series)
-  const hole = $derived(series ? holeOf(series, period, now) : 0)
+  const hole = $derived(holeOf(series?.since, period, now))
   const since = $derived(hole ? clock(series!.since!) : '')
   /** What it takes to say so, in two lines. */
   const ROOM = 38
@@ -45,12 +46,9 @@
     lit = slotAt(event.clientX - left, width, count)
   }
   function onkeydown(event: KeyboardEvent): void {
-    const by = { ArrowLeft: -1, ArrowRight: 1 }[event.key]
-    if (by) lit = Math.max(0, Math.min(count - 1, (at ?? count - 1) + by))
-    else if (event.key === 'Home') lit = 0
-    else if (event.key === 'End') lit = count - 1
+    const next = stepTo(event.key, at, count)
+    if (next !== undefined) lit = next
     else if (event.key === 'Enter' && onopen) onopen()
-    else if (event.key === 'Escape' && lit !== null) lit = null
     else return
     event.preventDefault()
     event.stopPropagation()

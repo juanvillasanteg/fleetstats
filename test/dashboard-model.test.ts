@@ -102,7 +102,7 @@ describe('texts', () => {
 describe('history', () => {
   const series = (values: readonly (number | null)[], every = 5 * SEC) => ({ t: values.map((_, i) => NOW - (values.length - 1 - i) * every), v: values })
   test('average and extremes cover the period alone', () => {
-    assert.deepEqual(summaryOf(series([90, 10, null, 20, 30]), 20 * SEC, NOW), { mean: 20, high: 30, highAt: NOW, low: 10, lowAt: NOW - 15 * SEC })
+    assert.deepEqual(summaryOf(series([90, 10, null, 20, 30]), 20 * SEC, NOW), { mean: 20, sum: 300, high: 30, highAt: NOW, low: 10, lowAt: NOW - 15 * SEC })
     assert.equal(summaryOf(series([null]), MIN, NOW), null)
   })
   test('the last value that was read', () => {

@@ -383,7 +383,7 @@ describe('the minutes of a machine', () => {
     assert.ok(known.length >= 5 * 16 && t.length - known.length > 150, `${known.length} of ${t.length}`)
     // Each one that is there says its own load, and not that of the first one after a silence.
     for (const at of known) assert.ok(Math.abs(mean.cpu![t.indexOf(at)]! - cpu(at)) <= 0.5, `${mean.cpu![t.indexOf(at)]} at ${cpu(at)}`)
-    assert.deepEqual(t.filter((at, i) => ce?.[i] !== 1 && cores(at - MIN / 2) !== null), known, 'and so do its cores')
+    assert.deepEqual(t.filter((at, i) => ce?.[i] !== 1 && cores.has(at - MIN / 2)), known, 'and so do its cores')
   })
 
   test('have it for as long as nobody was reading, however seldom a person has hosts read: this computer asleep, or nothing in the background', async () => {
@@ -426,7 +426,7 @@ describe('the minutes of a machine', () => {
     const cores = coreMinutes(sim.poller.coreMinutesOf('env-a')!)
     const wanted = [...Array.from({ length: 16 }, (_, i) => i - 137), -1, 0, 1]
     assert.deepEqual(t.flatMap((at, i) => (mean.cpu![i] === 30 ? [(at - START) / MIN - 0.5] : [])), wanted)
-    assert.deepEqual(t.flatMap((at) => (cores(at - MIN / 2)?.mean[0] === 30 ? [(at - START) / MIN - 0.5] : [])), wanted)
+    assert.deepEqual(t.flatMap((at) => (cores.get(at - MIN / 2)?.mean[0] === 30 ? [(at - START) / MIN - 0.5] : [])), wanted)
     assert.deepEqual([sim.machine('env-a').history.all()[0]!.t >= START - MIN, mean.cpu!.filter((load) => load !== null).length], [true, wanted.length])
   })
 

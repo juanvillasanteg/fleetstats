@@ -148,7 +148,7 @@ describe('the last six hours, minute by minute', () => {
     const cores = new LongCoreRing(1)
     for (const { t, cpu } of readings) cores.add([cpu!], NOW + t)
     const read = coreMinutes(cores.packMinutes(NOW + 8 * MIN)!)
-    assert.deepEqual(minutes.t.map((at) => read(at - 30 * SEC)!.mean[0]), [5, 5, 5, 5, 5, 43, 80, 80])
+    assert.deepEqual(minutes.t.map((at) => read.get(at - 30 * SEC)!.mean[0]), [5, 5, 5, 5, 5, 43, 80, 80])
   })
 
   test('has no holes for a host that a person has read more seldom, unless more than one reading in a row is missing', () => {
@@ -193,9 +193,9 @@ describe('the last six hours, minute by minute', () => {
     assert.deepEqual([minutes.high.cw, minutes.high.gw, minutes.high.watts, minutes.low.watts], [[500], [200], [230], [40]])
   })
 
-  test('of what falls, how low it got is there too', () => {
+  test('of what falls, how low it got is there too, and a battery is told in whole points', () => {
     const { minutes } = ringOf(each(5 * SEC, 2 * MIN, 5 * SEC, (t) => ({ bat: t <= 30 * SEC ? 50 : t <= 90 * SEC ? 49 : 48 })), HOUR)
-    assert.deepEqual([minutes.mean.bat, minutes.low.bat], [[49.5, 48.5], [49, 48]])
+    assert.deepEqual([minutes.mean.bat, minutes.low.bat], [[50, 49], [49, 48]])
   })
 
   test('holds six hours and nothing older, also after a long silence', () => {

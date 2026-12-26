@@ -1,12 +1,12 @@
 // A graph at the size it has on screen: its stretches of time, and what one of them says when it
 // is read with the pointer or the keys.
+import { HISTORY_WINDOW_MS } from '../../../src/history.ts'
 import { DOT, slotsFor, type Spec, type Style } from '../charts/plan.ts'
 import { frameOf, known, slotsOf, type Frame, type Series, type Slot } from '../charts/slots.ts'
 import { clock } from '../text/figures.ts'
 import type { Part } from './host.ts'
 
 const MINUTE = 60_000
-const HALF_HOUR = 30 * MINUTE
 
 /** A series to draw, and the component it has the colour of, unless it is that of where it is. */
 export type Toned = Spec & { tone?: Part }
@@ -53,10 +53,11 @@ export function divideAll(specs: readonly Spec[], style: Style, width: number, p
   const all = specs.map((spec) => divide(sum ? { ...spec, series: averages(spec.series) } : spec, style, width, period, now))
   if (!sum) return all
   const whole = all[2]!.slots
+  const isWhole = sum.v.every(known)
   return all.map(({ frame, slots }, i) => {
     const { t, v, minutes } = specs[i]!.series
     // Only of the moments that the whole is of.
-    const along = slotsOf({ t, v: v.map((value, k) => (known(sum.v[k]) ? value : null)), minutes }, frame)
+    const along = isWhole ? slots : slotsOf({ t, v: v.map((value, k) => (known(sum.v[k]) ? value : null)), minutes }, frame)
     const picks = readAtOf(specs[i]!.series, whole)
     return {
       frame,
@@ -99,7 +100,7 @@ export function readAt({ frame, slots }: Divided, style: Style, k: number): Read
   const slot = slots[k] ?? null
   const at = slot?.at ?? null
   // Of a time longer than the half hour, there is no saying in which second of a minute it was.
-  if (style !== 'bars' && slot) return { value: slot.pick, peak: null, when: clock(slot.at, frame.step < MINUTE && frame.end - frame.start <= HALF_HOUR), at }
+  if (style !== 'bars' && slot) return { value: slot.pick, peak: null, when: clock(slot.at, frame.step < MINUTE && frame.end - frame.start <= HISTORY_WINDOW_MS), at }
   return { value: slot?.mean ?? null, peak: slot?.peak ?? null, when: spanOf(frame, k), at }
 }
 
@@ -128,10 +129,10 @@ export function divideEstimate({ level, to, at, charging }: Estimate, top: numbe
   return { spec, divided: { frame, slots } }
 }
 
-/** How much of the last `period` ms goes by before anything is kept of the host, from 0 to 1: a hole at the
- *  start of its graph. Too little to be seen is none, and so is what may still come. */
-export function holeOf({ t, since }: Series, period: number, now: number): number {
-  const hole = t.length && since ? (since - now) / period + 1 : 0
+/** How much of the last `period` ms goes by before there is anything, `since` when it is kept, from 0 to 1: a
+ *  hole at the start of its graph. Too little to be seen is none. */
+export function holeOf(since: number | undefined, period: number, now: number): number {
+  const hole = since === undefined ? 0 : (since - now) / period + 1
   return hole > 0.05 ? Math.min(1, hole) : 0
 }
 

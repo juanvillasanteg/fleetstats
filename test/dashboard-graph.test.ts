@@ -2,7 +2,8 @@
 // those as shapes in three styles. Every value is invented.
 import { assert, describe, test } from 'orca/testing'
 import { shapesOf, slotsFor, stopsOf, type Look, type Shape, type Spec } from '../dashboard/src/charts/plan.ts'
-import { frameOf, GAP_MS, slotAt, slotsOf, type Series } from '../dashboard/src/charts/slots.ts'
+import { GAP_MS } from '../src/history.ts'
+import { frameOf, slotAt, slotsOf, type Series } from '../dashboard/src/charts/slots.ts'
 import { demoEdges, divide, divideAll, divideDemo, layersOf, readAt } from '../dashboard/src/model/graph.ts'
 
 const SEC = 1_000

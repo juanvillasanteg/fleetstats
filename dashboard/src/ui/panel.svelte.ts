@@ -1,12 +1,13 @@
 // The panel's state: what was read, what is open and what the person chose. The components show it
 // and call its methods; everything they show is worked out by the functions of model/.
 import { SvelteMap } from 'svelte/reactivity'
+import { HISTORY_WINDOW_MS } from '../../../src/history.ts'
 import type { SshSetup } from '../../../src/model.ts'
 import type { FleetReadyView, FleetView } from '../data/binding.ts'
 import { coreHistory } from '../data/cores.ts'
 import { openFeed, type Feed, type FrameOrca } from '../data/feed.ts'
 import { CORE_MINUTES, MINUTES, pastKeeper } from '../data/past.ts'
-import { DEFAULTS, loadPrefs, RECENT, savePrefs, storeOf, type Place, type Prefs } from '../data/prefs.ts'
+import { DEFAULTS, loadPrefs, savePrefs, storeOf, type Place, type Prefs } from '../data/prefs.ts'
 import { sshLine, type SshLine } from '../data/ssh.ts'
 import { comingOf, withRoom, type Room } from '../model/coming.ts'
 import { arrange, type Fleet, type Machine } from '../model/fleet.ts'
@@ -50,7 +51,7 @@ export class Panel {
   #ready: FleetReadyView | null = $derived(this.view?.ready ? this.view : null)
   #period = $derived(this.prefs.minutes * MINUTE)
   /** Whether more is looked at than what every reading comes with. */
-  #long = $derived(this.prefs.minutes > RECENT)
+  #long = $derived(this.#period > HISTORY_WINDOW_MS)
   /** How many answers have come to what is asked for apart: what they are put in is not state of its own. */
   #recalled = $state(0)
   readonly #recall = (): void => void (this.#recalled += 1)

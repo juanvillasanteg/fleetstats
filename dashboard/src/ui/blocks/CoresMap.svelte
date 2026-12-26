@@ -7,11 +7,12 @@
   import type { Cores } from '../../data/cores.ts'
   import { hoursOf, spanOf } from '../../model/graph.ts'
   import type { CoreGroup } from '../../model/view.ts'
-  import { percent } from '../../text/figures.ts'
+  import { inLast, percent } from '../../text/figures.ts'
   import { say } from '../../text/index.ts'
+  import { stepTo } from '../keys.ts'
 
-  type Props = { loads: readonly number[]; groups: readonly CoreGroup[]; cores: Cores | null; look: Look; period: number; now: number; label: string; /** The time being read, in words. */ onread: (when: string | null) => void }
-  let { loads, groups, cores, look, period, now, label, onread }: Props = $props()
+  type Props = { loads: readonly number[]; groups: readonly CoreGroup[]; cores: Cores | null; look: Look; period: number; now: number; /** The time being read, in words. */ onread: (when: string | null) => void }
+  let { loads, groups, cores, look, period, now, onread }: Props = $props()
 
   const COLUMNS = 60
   let width = $state(0)
@@ -29,18 +30,16 @@
   const said = $derived(read === undefined ? say('graph.none') : percent(read))
   $effect(() => onread(lit && spanOf(frame, lit.column)))
 
-  const within = (value: number, last: number): number => Math.max(0, Math.min(last, value))
   function point(event: PointerEvent & { currentTarget: HTMLElement }): void {
     const { left, top } = event.currentTarget.getBoundingClientRect()
-    lit = { column: slotAt(event.clientX - left, width, COLUMNS), line: within(Math.floor((event.clientY - top) / row), order.length - 1) }
+    lit = { column: slotAt(event.clientX - left, width, COLUMNS), line: slotAt(event.clientY - top, row * order.length, order.length) }
   }
   function onkeydown(event: KeyboardEvent): void {
-    const [across, down] = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key] ?? []
-    if (across !== undefined && down !== undefined) lit = { column: within(at.column + across, COLUMNS - 1), line: within(at.line + down, order.length - 1) }
-    else if (event.key === 'Home') lit = { ...at, column: 0 }
-    else if (event.key === 'End') lit = { ...at, column: COLUMNS - 1 }
-    else if (event.key === 'Escape' && lit) lit = null
-    else return
+    const down = { ArrowUp: -1, ArrowDown: 1 }[event.key]
+    const column = stepTo(event.key, lit && lit.column, COLUMNS)
+    if (down) lit = { ...at, line: Math.max(0, Math.min(order.length - 1, at.line + down)) }
+    else if (column === undefined) return
+    else lit = column === null ? null : { ...at, column }
     event.preventDefault()
     event.stopPropagation()
   }
@@ -54,7 +53,7 @@
     bind:clientWidth={width}
     role="slider"
     tabindex="0"
-    aria-label={label}
+    aria-label={say('cores.map', { time: inLast(period) })}
     aria-valuemin={1}
     aria-valuemax={COLUMNS}
     aria-valuenow={at.column + 1}

@@ -1516,6 +1516,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   const labels = (page: Page): Promise<(string | null)[]> => page.locator('[data-layer]:not([inert]) .plot').evaluateAll((all) => all.map((plot) => plot.getAttribute('aria-label')))
   /** What is said of the whole period under the first graph of a panel. */
   const extremes = async (page: Page): Promise<string[]> => (await sheet(page).locator('.card').first().locator('dl:not([aria-hidden]) > div').allInnerTexts()).map((text) => plain(text).replace(/\s+/g, ' '))
+  /** How many bars there are in some paths. */
+  const barsIn = (paths: Locator): Promise<number> => paths.evaluateAll((all) => all.reduce((sum, path) => sum + path.getAttribute('d')!.split('Z').length - 1, 0))
   const MINUTE = 60_000
 
   test('with up to half an hour, nothing is asked for but what every reading has', async () => {
@@ -1561,7 +1563,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('until what there was before comes, what there is is drawn, and nothing is said of the period', () =>
     on({ ...at('linux-amd', 'cpu'), clock: true }, async (page) => {
-      const drawnBars = (): Promise<number> => sheet(page).locator('.card').first().locator('.over').first().locator('path').evaluateAll((all) => all.reduce((sum, path) => sum + path.getAttribute('d')!.split('Z').length - 1, 0))
+      const drawnBars = (): Promise<number> => barsIn(sheet(page).locator('.card').first().locator('.over').first().locator('path'))
       const half = await extremes(page)
       assert.match(half.join(), /^Highest, \d\d:\d\d \d+%,Lowest, \d\d:\d\d \d+%,Average \d+%$/)
       await answers(page, 'fleet.minutes', 'late')
@@ -1629,7 +1631,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await page.locator('[data-id="linux-amd"]').waitFor({ state: 'detached' })
       await page.evaluate(() => window.answer())
       await later(page)
-      const bars = await graph(page, 'wsl', 'cpu').locator('.mean').evaluateAll((all) => all.reduce((sum, path) => sum + path.getAttribute('d')!.split('Z').length - 1, 0))
+      const bars = await barsIn(graph(page, 'wsl', 'cpu').locator('.mean'))
       assert.ok(bars > 15, `${bars}`)
       assert.equal(await page.locator('.host').count(), 2)
     }))

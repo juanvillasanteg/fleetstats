@@ -139,15 +139,15 @@ class CoreMinutes {
   }
 }
 
-/** What was sent of the minutes, to read it: the average and the highest of each core in the one that
- *  starts at `at`, or null where nothing was read. */
-export function coreMinutes({ count, start, mean, high }: PackedCoreMinutes): (at: number) => { mean: Uint8Array; high: Uint8Array } | null {
+/** What was sent of the minutes, to read it: the average and the highest of each core in each one that
+ *  something was read in, by when it starts. */
+export function coreMinutes({ count, start, mean, high }: PackedCoreMinutes): Map<number, { mean: Uint8Array; high: Uint8Array }> {
   const [means, highs] = [bytesOf(mean), bytesOf(high)]
-  return (at) => {
-    const from = ((at - start) / MINUTE_MS) * count
-    const known = means[from] !== undefined && means[from] !== NOT_READ
-    return known ? { mean: means.subarray(from, from + count), high: highs.subarray(from, from + count) } : null
+  const out = new Map<number, { mean: Uint8Array; high: Uint8Array }>()
+  for (let from = 0; from < means.length; from += count) {
+    if (means[from] !== NOT_READ) out.set(start + (from / count) * MINUTE_MS, { mean: means.subarray(from, from + count), high: highs.subarray(from, from + count) })
   }
+  return out
 }
 
 export class CoreRing {

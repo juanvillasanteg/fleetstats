@@ -10,17 +10,15 @@ import { coreHistory } from '../dashboard/src/data/cores.ts'
 import { CORE_MINUTES, MINUTES, pastKeeper, type Asked, type CoreMinutes } from '../dashboard/src/data/past.ts'
 import { seriesOf, recentOf, type Machine, type SeriesName } from '../dashboard/src/model/fleet.ts'
 import { divideAll, holeOf, hoursOf, plainSpec, readAt } from '../dashboard/src/model/graph.ts'
-import { coveredOf, summaryOf, totalOf } from '../dashboard/src/model/history.ts'
+import { coveredOf, summaryOf } from '../dashboard/src/model/history.ts'
 import { chartOf } from '../dashboard/src/model/view.ts'
 import { SCENES, THRESHOLDS } from '../dashboard/dev/samples.ts'
+import { flush } from './helpers.ts'
 
 const SEC = 1_000
 const HOUR = 60 * MIN
 /** In the middle of a minute, for there to be one that is not over. */
 const NOW = Date.UTC(2027, 0, 15, 12, 0, 30)
-
-/** Lets what has been answered be taken. */
-const answered = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
 
 /** A keeper whose questions are answered by hand, in any order. */
 function asking() {
@@ -31,7 +29,7 @@ function asking() {
       ...MINUTES,
       ask: (id, input) =>
         new Promise((resolve, reject) => {
-          asked.push({ id, input, answer: (minutes) => (resolve(minutes), answered()), fail: () => (reject(new Error('unknown_method')), answered()) })
+          asked.push({ id, input, answer: (minutes) => (resolve(minutes), flush()), fail: () => (reject(new Error('unknown_method')), flush()) })
         })
     },
     () => (changes += 1)
@@ -197,13 +195,13 @@ describe('the minutes and the readings as one', () => {
     for (let ago = 3 * HOUR; ago >= 0; ago -= ago > 2 * MIN ? MIN : 2 * SEC) ring.add({ t: NOW - ago, cpu: ago >= HOUR ? 10 : 70, mem: null }, NOW - ago)
     const [machine] = SCENES.three(NOW)
     const all = series({ ...machine!, history: toColumns(ring.all()), past: { kept: ring.minutes(NOW), awaited: false } })
-    const { mean, high, low } = summaryOf(all, 3 * HOUR, NOW)!
+    const { mean, high, low, sum } = summaryOf(all, 3 * HOUR, NOW)!
     assert.ok(Math.abs(mean - 30) < 0.5, String(mean))
     assert.deepEqual([high, low], [70, 10])
     // And so in one stretch of a graph, and in what it comes to.
     const [slot] = slotsOf(all, { n: 1, step: 3 * HOUR, start: NOW - 3 * HOUR, end: NOW })
     assert.ok(Math.abs(slot!.mean - 30) < 0.5, String(slot!.mean))
-    assert.ok(Math.abs(totalOf(all, 3 * HOUR, NOW) / (3 * HOUR / SEC) - 30) < 0.5)
+    assert.ok(Math.abs(sum / (3 * HOUR / SEC) - 30) < 0.5, String(sum))
     // Nor do they among readings alone: one a minute, and then thirty in a minute.
     const plain: Series = { t: [NOW - 2 * MIN, NOW - MIN, ...Array.from({ length: 30 }, (_, i) => NOW - (29 - i) * 2 * SEC)], v: [0, 0, ...Array.from({ length: 30 }, () => 90)] }
     assert.ok(Math.abs(summaryOf(plain, 5 * MIN, NOW)!.mean - 30) < 1, String(summaryOf(plain, 5 * MIN, NOW)!.mean))
@@ -257,7 +255,7 @@ describe('the minutes and the readings as one', () => {
     assert.deepEqual([slots.filter((slot) => slot === null).length, slots[0]!.mean, slots.at(-1)!.mean], [14, 30, 30])
     const { chart } = { chart: chartOf(fleetOf(slept, 6), 'tot', { title: 'Usage', now: 30 })! }
     assert.deepEqual([chart.told, chart.range!.mean, chart.range!.high], [0, null, '30%'])
-    assert.equal(holeOf(chart.series, 6 * HOUR, NOW), 0, 'it is not that there is nothing before')
+    assert.equal(holeOf(chart.series.since, 6 * HOUR, NOW), 0, 'it is not that there is nothing before')
   })
 })
 
@@ -266,7 +264,7 @@ describe('what is said of a longer period', () => {
     const machine = past(6, () => ({ cpu: 30, rx: 1e6 }))
     for (const kept of [null, machine.past!.kept]) {
       const chart = chartOf(fleetOf({ ...machine, past: { kept, awaited: true } }, 6), 'down', { title: 'Received', now: 1, sum: String })!
-      assert.deepEqual([chart.range, chart.told, chart.total, holeOf(chart.series, 6 * HOUR, NOW)], [null, 0, null, 0])
+      assert.deepEqual([chart.range, chart.told, chart.total, holeOf(chart.series.since, 6 * HOUR, NOW)], [null, 0, null, 0])
       assert.ok(chart.series.t.length > 0, 'and it is drawn')
     }
   })
@@ -275,14 +273,14 @@ describe('what is said of a longer period', () => {
     const young = past(2, () => ({ cpu: 30 }))
     const { series } = chartOf(fleetOf(young, 6), 'tot', { title: 'Usage', now: 30 })!
     assert.ok(Math.abs(series.since! - (NOW - 2 * HOUR)) <= MIN)
-    assert.ok(Math.abs(holeOf(series, 6 * HOUR, NOW) - 4 / 6) < 0.01)
-    assert.equal(holeOf(series, HOUR, NOW), 0)
+    assert.ok(Math.abs(holeOf(series.since, 6 * HOUR, NOW) - 4 / 6) < 0.01)
+    assert.equal(holeOf(series.since, HOUR, NOW), 0)
     // Where the worker keeps none, since the half hour began.
     const none = chartOf(fleetOf({ ...young, past: { kept: null, awaited: false } }, 1), 'tot', { title: 'Usage', now: 30 })!
-    assert.ok(Math.abs(holeOf(none.series, HOUR, NOW) - 0.5) < 0.02)
+    assert.ok(Math.abs(holeOf(none.series.since, HOUR, NOW) - 0.5) < 0.02)
     // And it is of the host, not of one figure that was read later.
     const late = past(6, (ago) => ({ cpu: 30, gpu: ago < HOUR ? 50 : null }))
-    assert.equal(holeOf(chartOf(fleetOf(late, 6), 'gpu', { title: 'GPU', now: 50 })!.series, 6 * HOUR, NOW), 0)
+    assert.equal(holeOf(chartOf(fleetOf(late, 6), 'gpu', { title: 'GPU', now: 50 })!.series.since, 6 * HOUR, NOW), 0)
   })
 
   test('with the periods there were, what is drawn and said is what the readings say', () => {

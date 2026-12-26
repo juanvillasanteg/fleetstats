@@ -8,6 +8,7 @@ const HOUR = 60 * MIN
 export const THRESHOLDS = { cpu: { busy: 70, strained: 85, critical: 95 }, memory: { busy: 75, strained: 88, critical: 95 }, ramUsedBusy: 90 }
 
 /** Numbers that look random and are the same every time. */
+export const seedOf = (id: string): number => [...id].reduce((sum, letter) => sum * 31 + letter.charCodeAt(0), 7)
 export function dice(seed: number): () => number {
   let state = seed
   return () => (state = (state * 1_664_525 + 1_013_904_223) >>> 0) / 2 ** 32
@@ -113,7 +114,7 @@ export function healthOf(cpu: number | null, memory: number | null, estimated: b
 
 /** A host with half an hour of readings, one every `every` ms, the last one at `now`. */
 export function host(kind: Kind, now: number, every = 5_000): MachineView {
-  const seed = [...kind.id].reduce((sum, letter) => sum * 31 + letter.charCodeAt(0), 7)
+  const seed = seedOf(kind.id)
   const t: number[] = []
   for (let at = now - 30 * MIN + every; at <= now; at += every) t.push(at)
   const basic = kind.tier === 'basic'

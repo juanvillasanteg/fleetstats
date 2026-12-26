@@ -14,7 +14,7 @@
     {#if mean}<div><dt>{say('block.average')}</dt><dd>{mean}</dd></div>{/if}
     {#if chart.total}<div><dt>{say('block.inTime', { time: covered(chart.told) })}</dt><dd>{chart.total}</dd></div>{/if}
   </dl>
-{:else if chart.series.since === null}
+{:else if chart.series.awaited}
   <!-- The room of what is on its way. -->
   <dl aria-hidden="true"><div><dt>&nbsp;</dt><dd>&nbsp;</dd></div></dl>
 {/if}

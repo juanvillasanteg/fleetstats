@@ -87,7 +87,7 @@ const both = (one: Column, other: Column, make: (one: number, other: number) => 
 function columnOf(columns: Columns, figure: MinuteFigure): Column {
   const { cpu, cs, cw, gw } = columns
   if (figure === 'watts') return columns.watts ?? both(cw, gw, (one, other) => one + other)
-  if (figure === 'user') return columns.user ?? both(cpu, cs, (all, system) => all - system)
+  if (figure === 'user') return both(cpu, cs, (all, system) => all - system)
   return columns[figure]
 }
 
@@ -104,22 +104,20 @@ export function seriesOf(machine: Machine, name: SeriesName): Series | null {
   const { history, past } = machine
   if (!past) return recentOf(machine, name)
   const { kept, awaited } = past
-  const since = awaited ? null : Math.min(history.t[0] ?? Number.POSITIVE_INFINITY, kept ? endOf(kept, 0) - MINUTE_MS : Number.POSITIVE_INFINITY)
+  const first = Math.min(history.t[0] ?? Number.POSITIVE_INFINITY, kept ? kept.t[0]! - MINUTE_MS / 2 : Number.POSITIVE_INFINITY)
+  const whole = awaited ? { awaited } : { since: first }
   if (!kept) {
     const series = recentOf(machine, name)
-    return series && { ...series, since }
+    return series && { ...series, ...whole }
   }
   const figure = figureOf(machine, name, [history, kept.mean])
   const end = endOf(kept)
-  const from = history.t.findIndex((t) => t > end)
-  const t = from < 0 ? [] : history.t.slice(from)
-  const newest = from < 0 ? undefined : columnOf(history, figure)?.slice(from)
-  /** These minutes and what has been read since, with nulls for those of which there is nothing. */
-  const whole = (minutes: Column): (number | null)[] => [...(minutes ?? kept.t.map(() => null)), ...(newest ?? t.map(() => null))]
-  const mean = columnOf(kept.mean, figure)
-  // A battery is read in whole points, and what is told of it goes by when it gets to each.
-  const v = whole(figure === 'bat' ? mean?.map((level) => (known(level) ? Math.round(level) : null)) : mean)
-  return v.some(known) ? { t: [...kept.t, ...t], v, minutes: kept.t.length, high: kept.high[figure], low: kept.low[figure], since } : null
+  let from = history.t.length
+  while (from > 0 && history.t[from - 1]! > end) from -= 1
+  const t = history.t.slice(from)
+  // With nulls for those of which there is nothing.
+  const v = [...(columnOf(kept.mean, figure) ?? kept.t.map(() => null)), ...(columnOf(history, figure)?.slice(from) ?? t.map(() => null))]
+  return v.some(known) ? { t: [...kept.t, ...t], v, minutes: kept.t.length, high: kept.high[figure], low: kept.low[figure], ...whole } : null
 }
 
 export type System = 'mac' | 'windows' | 'linux'

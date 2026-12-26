@@ -95,7 +95,7 @@ describe('the last six hours of the cores, minute by minute', () => {
   const asked = (ring: LongCoreRing, now: number, since?: number) => {
     const packed = ring.packMinutes(now, since)
     const read = packed && coreMinutes(packed)
-    return { packed, of: (minute: number) => { const found = read?.(NOW + minute * MIN); return found ? [[...found.mean], [...found.high]] : null } }
+    return { packed, of: (minute: number) => { const found = read?.get(NOW + minute * MIN); return found ? [[...found.mean], [...found.high]] : null } }
   }
 
   test('of each core the average and the highest of every minute, whether it has left the half hour or not', () => {
@@ -181,7 +181,7 @@ describe('the last six hours of the cores, minute by minute', () => {
     ring.add([80], NOW + 7 * MIN)
     const again = ring.packMinutes(now, NOW + 5 * MIN, first.rev)!
     assert.deepEqual([again.rev === first.rev, again.start, atob(again.mean).length], [false, NOW, 7])
-    assert.deepEqual(coreMinutes(again)(NOW + 6 * MIN)!.mean[0], 80)
+    assert.deepEqual(coreMinutes(again).get(NOW + 6 * MIN)!.mean[0], 80)
     // And one after that is only what is new.
     ring.add([80], NOW + 13 * MIN)
     assert.equal(ring.packMinutes(NOW + 13 * MIN, NOW + 12 * MIN, again.rev)!.rev, again.rev)
@@ -312,7 +312,7 @@ describe('the worker keeps what each core does', () => {
       const { t: at, ce } = t.poller.minutesOf('env-a')!
       const cores = coreMinutes(t.poller.coreMinutesOf('env-a')!)
       // Orca itself says something of its load meanwhile.
-      const none = at.filter((one) => cores(one - MIN / 2) === null)
+      const none = at.filter((one) => !cores.has(one - MIN / 2))
       at.forEach((one, i) => assert.ok(ce?.[i] !== 1 || none.includes(one), 'an estimate is not of its cores'))
       return none
     }
@@ -389,7 +389,7 @@ test('fleet.cores and those of the minutes answer for one machine, null for one 
   const told = minutes({ id: LOCAL_ID }) as { machineId: string; minutes: Minutes }
   assert.deepEqual([told.machineId, told.minutes.t.length, told.minutes.mean.cpu], [LOCAL_ID, 4, [20, 20, 20, 20]])
   const read = coreMinutes((ofCores({ id: LOCAL_ID }) as { minutes: PackedCoreMinutes }).minutes)
-  assert.deepEqual([...read(NOW + 3 * MIN)!.mean], [20, 40])
+  assert.deepEqual([...read.get(NOW + 3 * MIN)!.mean], [20, 40])
   for (const [request, since, count] of [[minutes, NOW + 2 * MIN, 2], [minutes, 'yesterday', 4], [minutes, 1e300, 4], [minutes, -1, 4], [ofCores, NOW + 2 * MIN, 2]] as const) {
     const { minutes: some } = request({ id: LOCAL_ID, since }) as { minutes: Minutes | PackedCoreMinutes }
     assert.equal('t' in some ? some.t.length : atob(some.mean).length / some.count, count, String(since))

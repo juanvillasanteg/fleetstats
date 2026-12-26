@@ -1,4 +1,5 @@
 // Readings by time, put into the equal stretches of time a graph draws. No drawing and no DOM.
+import { ALONE_MS, GAP_MS, MINUTE_MS } from '../../../src/history.ts'
 
 type Values = readonly (number | null | undefined)[]
 /** Readings in columns: when each was taken (oldest first) and its value, missing where it was not read. */
@@ -10,9 +11,10 @@ export type Series = {
   /** The highest and the lowest there was in each of those. */
   readonly high?: Values
   readonly low?: Values
-  /** For a time longer than what is always there: since when anything is kept of its host, or null while that
-   *  is not known. */
-  readonly since?: number | null
+  /** For a time longer than what is always there: since when anything is kept of its host. */
+  readonly since?: number
+  /** What there was before is on its way: nothing can be said yet of all that time. */
+  readonly awaited?: boolean
 }
 
 export const NOTHING: Series = { t: [], v: [] }
@@ -35,19 +37,11 @@ export type Slot = {
   whole?: number
 }
 
-/** Readings further apart than this are not joined: there is a gap between them. Longer than the
- *  worker's slowest beat (a minute by default), which it keeps for hosts that are not on screen. */
-export const GAP_MS = 150_000
-
-const MINUTE = 60_000
-/** What a reading stands for with none near it. */
-const ALONE_MS = 5_000
-
-/** For how long a reading counts, ms: a minute, or the time since the one before it. The first one after a
- *  gap counts for as long as the next one does. */
+/** For how long a reading counts, ms: a minute, or the time since the one before it, as the worker counts
+ *  them. The first one after a gap counts for as long as the next one does. */
 export function lastsOf({ t, minutes = 0 }: Series, i: number): number {
-  if (i < minutes) return MINUTE
-  const before = t[i]! - (t[i - 1] ?? Number.NEGATIVE_INFINITY) - (i && i === minutes ? MINUTE / 2 : 0)
+  if (i < minutes) return MINUTE_MS
+  const before = t[i]! - (t[i - 1] ?? Number.NEGATIVE_INFINITY) - (i && i === minutes ? MINUTE_MS / 2 : 0)
   if (before <= GAP_MS) return before
   const next = (t[i + 1] ?? Number.POSITIVE_INFINITY) - t[i]!
   return next <= GAP_MS ? next : ALONE_MS

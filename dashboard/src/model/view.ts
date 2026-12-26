@@ -9,7 +9,7 @@ import { say } from '../text/index.ts'
 import type { Age } from './coming.ts'
 import { seriesOf, type Fleet, type Machine, type SeriesName } from './fleet.ts'
 import { divide, type Estimate, type Read } from './graph.ts'
-import { coveredOf, summaryOf, totalOf, type Forecast } from './history.ts'
+import { coveredOf, summaryOf, type Forecast } from './history.ts'
 import type { Part } from './host.ts'
 import type { Processes, Weight } from './processes.ts'
 
@@ -38,7 +38,7 @@ export type Chart = Spec & {
   id: string
   /** Its name, and what it needs explained, if anything. */
   title: Note
-  /** What it is now; null when it is not known. */
+  /** What it is now, over its foot as the series; null when it is not known. */
   now: number | null
   figure: Figure | null
   /** Beside its figure. */
@@ -213,7 +213,7 @@ export function chart(id: string, read: Series, { period, now }: Fleet, options:
     id, title: noteOf([title, why || '']), note, series, top, limit, alarm, fills, boundless, show, short: axis, marks, ahead, next, now: current, told, ...(charging && { charging }),
     figure: current === null ? null : { ...split(show(current)), red: alarm },
     range: summary && { low: show(summary.low), lowAt: clock(summary.lowAt), mean: told ? show(summary.mean) : null, high: show(summary.high), highAt: clock(summary.highAt) },
-    total: told && sum ? sum(totalOf(series, told, now)) : null
+    total: told && sum ? sum(summaryOf(series, told, now)!.sum) : null
   }
 }
 

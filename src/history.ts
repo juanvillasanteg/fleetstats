@@ -15,7 +15,7 @@ export const LONG_WINDOW_MS = 6 * 60 * MINUTE_MS
  *  (HistoryPoint `gap`). The panel's graphs join readings up to the same time. */
 export const GAP_MS = 150_000
 /** What a reading stands for when there is a gap before it: as much as in the map of the cores. */
-const ALONE_MS = 5_000
+export const ALONE_MS = 5_000
 /** Hard cap so a tiny fast interval cannot grow the ring without bound: the window at one point
  *  every 500 ms, the closest the poller keeps them (HISTORY_MIN_STEP_MS in src/poller.ts). */
 export const HISTORY_MAX_POINTS = 3_600
@@ -142,8 +142,9 @@ export class HistoryRing {
 /** The optional history keys (HistoryPoint in src/model.ts says what each one is). Each is in a machine's
  *  columns only when some point has it. */
 export const EXTRA_HISTORY_KEYS = ['cs', 'rx', 'tx', 'dr', 'dw', 'gpu', 'vram', 'bat', 'cw', 'gw', 'ct', 'gt'] as const
-/** Bytes per second are sent whole; percentages, watts and temperatures to one decimal. */
-const WHOLE_KEYS: ReadonlySet<MinuteFigure> = new Set(['rx', 'tx', 'dr', 'dw'])
+/** Bytes per second and what a battery holds, which is read in whole points, are sent whole; other
+ *  percentages, watts and temperatures to one decimal. */
+const WHOLE_KEYS: ReadonlySet<MinuteFigure> = new Set(['rx', 'tx', 'dr', 'dw', 'bat'])
 const isRead = (value: number | null | undefined): value is number => typeof value === 'number' && Number.isFinite(value)
 const fit = (key: MinuteFigure, value: number | null | undefined): number | null => {
   if (!isRead(value)) return null

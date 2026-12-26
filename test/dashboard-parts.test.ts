@@ -8,7 +8,7 @@ import { coreHistory } from '../dashboard/src/data/cores.ts'
 import { host as sample, KINDS, processesFor, SCENES, THRESHOLDS, young } from '../dashboard/dev/samples.ts'
 import type { Fleet } from '../dashboard/src/model/fleet.ts'
 import { addUp, divide, divideEstimate } from '../dashboard/src/model/graph.ts'
-import { climbsOf, coveredOf, forecastOf, totalOf } from '../dashboard/src/model/history.ts'
+import { climbsOf, coveredOf, forecastOf, summaryOf } from '../dashboard/src/model/history.ts'
 import { cardOf as overview, type Part } from '../dashboard/src/model/host.ts'
 import { kindOf as kindOfProgram, NAMES, type Kind } from '../dashboard/src/model/kinds.ts'
 import { CARDS, fillRows } from '../dashboard/src/model/layout.ts'
@@ -375,9 +375,9 @@ describe('trends', () => {
     assert.equal(forecastOf(series((minute) => 80 + minute * 2, 2), 88, NOW), null, 'two minutes are no trend')
   })
   test('what a rate adds up to counts the time between readings', () => {
-    assert.equal(Math.round(totalOf(series(() => 1_000), 10 * MIN, NOW)), 600_000)
+    assert.equal(Math.round(summaryOf(series(() => 1_000), 10 * MIN, NOW)!.sum), 600_000)
     const silent = { t: [NOW - 9 * MIN, NOW - MIN], v: [100, 100] }
-    assert.equal(totalOf(silent, 10 * MIN, NOW), 6_000, 'a silence is not counted')
+    assert.equal(summaryOf(silent, 10 * MIN, NOW)!.sum, 1_000, 'a silence is not counted')
   })
   test('the time there are readings of', () => {
     assert.equal(coveredOf(series(() => 1, 20), 30 * MIN, NOW), 20 * MIN)

@@ -18,11 +18,11 @@ const SYSTEM: MacSystem = {
 }
 
 describe('history', () => {
-  test('the 1.2 columns only where some point has them; rates whole, percentages to 0.1', () => {
+  test('the 1.2 columns only where some point has them; rates and batteries whole, other percentages to 0.1', () => {
     const plain = toColumns([{ t: 1, cpu: 1, mem: 2 }])
     assert.deepEqual(plain, { t: [1], cpu: [1], mem: [2] })
     const cols = toColumns([{ t: 1, cpu: 1, mem: 2, ...systemPointOf(SYSTEM) }, { t: 2, cpu: 1, mem: 2 }])
-    assert.deepEqual([cols.rx, cols.tx, cols.dr, cols.dw, cols.gpu, cols.bat], [[1_235, null], [99, null], [50, null], [60, null], [33.3, null], [71.3, null]])
+    assert.deepEqual([cols.rx, cols.tx, cols.dr, cols.dw, cols.gpu, cols.bat], [[1_235, null], [99, null], [50, null], [60, null], [33.3, null], [71, null]])
     const thin = downsample(toColumns([1, 2, 3].map((t) => ({ t, cpu: t, mem: t, gpu: t }))), 2)
     assert.deepEqual(thin.gpu, [1, 3])
     assert.deepEqual(Object.keys(coreColumns(cols)), ['t', 'cpu', 'mem'])

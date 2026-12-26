@@ -3,6 +3,7 @@ import type { MachineView } from '../../../../src/model.ts'
 import { clock, degrees } from '../../text/figures.ts'
 import { figure, say } from '../../text/index.ts'
 import { modelName, seriesOf } from '../fleet.ts'
+import { holeOf } from '../graph.ts'
 import { isAlarming, limitOf } from '../status.ts'
 import { chartOf, graph, noteOf, pairGraph, pairOf, some, table, type Chart, type CoreGroup, type Host, type Pair, type PanelBlock, type PartView } from '../view.ts'
 import { limitsOf } from './limits.ts'
@@ -48,8 +49,7 @@ export function groupsOf(machine: MachineView): CoreGroup[] {
 function coresOf({ machine, fleet, cores }: Host): PanelBlock[] {
   const loads = machine.cpu.perCore
   if (!loads?.length) return []
-  // The first column can be short of a reading and the map still be whole.
-  const since = cores?.asked && cores.since > fleet.now - fleet.period * 0.95
+  const since = cores?.asked && holeOf(cores.since, fleet.period, fleet.now) > 0
   return [{ kind: 'cores', loads, groups: groupsOf(machine), cores, views: loads.length > MOST_GRAPHS ? ['map'] : ['graphs', 'map'], note: since ? say('cores.since', { at: clock(cores.since) }) : '' }]
 }
 

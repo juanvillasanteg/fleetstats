@@ -27,10 +27,9 @@ type Host<Kept> = {
   /** When what has been answered, or was not, was asked for. */
   at: number
   /** What is on its way. */
-  asking: { since: number; at: number } | null
+  asking: { since: number } | null
 }
 
-const EVERY_MS = MINUTE_MS
 /** What was asked for longer ago than this may not reach the half hour that there always is. */
 const REACHES_MS = HISTORY_WINDOW_MS - 5 * MINUTE_MS
 
@@ -48,28 +47,25 @@ export function pastKeeper<Answer, Kept>({ ask, add, next }: Kind<Answer, Kept>,
 
   function isDue({ from, tried, at, asking }: Host<Kept>, since: number, now: number): boolean {
     if (asking) return since < asking.since
-    return now - at >= EVERY_MS || (since < from && since < tried)
+    return now - at >= MINUTE_MS || (since < from && since < tried)
   }
 
-  function send(id: string, host: Host<Kept>, from: number, now: number): void {
+  async function send(id: string, host: Host<Kept>, from: number, now: number): Promise<void> {
     const { kept } = host
     const goesOn = kept !== null && from >= host.from
     // A minute more than is needed, for the clock may be put back a little.
-    const asking = { since: goesOn ? host.from : from - MINUTE_MS, at: now }
+    const asking = { since: goesOn ? host.from : from - MINUTE_MS }
     host.asking = asking
-    const settle = (came: { answer: Answer | null } | null): void => {
-      // Another was sent in its place, for a longer time.
-      if (host.asking !== asking) return
-      host.asking = null
-      host.at = asking.at
-      host.tried = asking.since
-      if (came) {
-        host.from = asking.since
-        if (came.answer) host.kept = add(goesOn ? kept : null, came.answer)
-      }
-      if (hosts.get(id) === host) onChange()
-    }
-    ask(id, goesOn ? next(kept) : { since: asking.since }).then((answer) => settle({ answer }), () => settle(null))
+    const answer = await ask(id, goesOn ? next(kept) : asking).catch(() => undefined)
+    // Another was sent in its place, for a longer time.
+    if (host.asking !== asking) return
+    host.asking = null
+    host.at = now
+    host.tried = asking.since
+    // Null is that there is nothing, or nothing new; undefined, that nobody answered.
+    if (answer !== undefined) host.from = asking.since
+    if (answer) host.kept = add(goesOn ? kept : null, answer)
+    if (hosts.get(id) === host) onChange()
   }
 
   return {
@@ -80,7 +76,7 @@ export function pastKeeper<Answer, Kept>({ ask, add, next }: Kind<Answer, Kept>,
         const none: Host<Kept> = { kept: null, from: Number.POSITIVE_INFINITY, tried: Number.POSITIVE_INFINITY, at: Number.NEGATIVE_INFINITY, asking: null }
         const host = hosts.get(id) ?? none
         hosts.set(id, host)
-        if (isDue(host, from, now)) send(id, host, from, now)
+        if (isDue(host, from, now)) void send(id, host, from, now)
       }
     },
     of(id, from, now) {
@@ -90,8 +86,8 @@ export function pastKeeper<Answer, Kept>({ ask, add, next }: Kind<Answer, Kept>,
   }
 }
 
-/** The end of one of some minutes, which are told by their middle: the last one, unless it is said. */
-export const endOf = ({ t }: Pick<Minutes, 't'>, i = t.length - 1): number => t[i]! + MINUTE_MS / 2
+/** The end of the last of some minutes, which are told by their middle. */
+export const endOf = ({ t }: Minutes): number => t.at(-1)! + MINUTE_MS / 2
 
 /** One after another, with nothing in the minutes left out between them, and no more than six hours. */
 function joined(before: Minutes, after: Minutes): Minutes {
@@ -115,20 +111,9 @@ export type CoreMinutes = { rev: number; count: number; read: ReadonlyMap<number
 
 export const CORE_MINUTES: Omit<Kind<PackedCoreMinutes, CoreMinutes>, 'ask'> = {
   add(kept, packed) {
-    // As many as there are, or some more: the text has something at its end.
-    const places = (packed.mean.length * 3) / 4 / packed.count
-    const minutes = coreMinutes(packed)
-    const goesOn = kept && kept.rev === packed.rev
-    const read = new Map(goesOn ? kept.read : [])
-    let end = goesOn ? kept.end : packed.start
-    for (let k = 0; k < places; k += 1) {
-      const start = packed.start + k * MINUTE_MS
-      const loads = minutes(start)
-      if (!loads) continue
-      read.set(start, loads)
-      end = start + MINUTE_MS
-    }
-    for (const start of read.keys()) if (start < end - LONG_WINDOW_MS - MINUTE_MS) read.delete(start)
+    const read = new Map([...(kept?.rev === packed.rev ? kept.read : []), ...coreMinutes(packed)])
+    const end = [...read.keys()].at(-1)! + MINUTE_MS
+    for (const start of read.keys()) if (start < end - LONG_WINDOW_MS) read.delete(start)
     return { rev: packed.rev, count: packed.count, read, end }
   },
   next: ({ rev, end }) => ({ since: end, rev })

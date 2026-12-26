@@ -3,7 +3,7 @@
 import { CoreRing } from '../../src/core-history.ts'
 import type { FleetSnapshot, FleetUpdate, HistoryColumns, MachineView, PackedCores, SshTest } from '../../src/model.ts'
 import { isSure } from '../../src/same-host.ts'
-import { SixHours } from './six-hours.ts'
+import { loadsAt, SixHours } from './six-hours.ts'
 import { ALIASES, healthOf, host, KINDS, processesFor, SCENES, THRESHOLDS, unread, type Scene } from './samples.ts'
 
 /** What comes of trying to connect to a host: it is the one that Orca has, it is another, that
@@ -34,14 +34,11 @@ export type FakeOptions = {
 
 export type FakeOrca = ReturnType<typeof fakeOrca>
 
-/** What each core of a host has done: its share of the load at each reading, going up and down. */
+/** What each core of a host has done in its half hour. */
 function coresOf({ cpu, history }: MachineView): PackedCores | null {
   if (!cpu.perCore || !cpu.percent) return null
   const ring = new CoreRing(cpu.perCore.length)
-  history.t.forEach((at, k) => {
-    const scale = (history.cpu[k] ?? 0) / cpu.percent!
-    ring.add(cpu.perCore!.map((load, i) => Math.min(100, load * scale * (0.75 + 0.25 * Math.sin(at / 9e4 + i * 2.4)))), at)
-  })
+  history.t.forEach((at, k) => ring.add(loadsAt(cpu, history.cpu[k] ?? 0, at), at))
   return ring.pack()
 }
 

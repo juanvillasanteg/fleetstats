@@ -1,6 +1,7 @@
 // What a stretch of a host's readings says: its average, since when it is over a limit, and
 // whether it jumped. Pure functions over columns of readings (charts/slots.ts).
-import { frameOf, GAP_MS, known, lastsOf, slotsOf, type Series, type Span } from '../charts/slots.ts'
+import { GAP_MS } from '../../../src/history.ts'
+import { frameOf, known, lastsOf, slotsOf, type Series, type Span } from '../charts/slots.ts'
 
 const MINUTE = 60_000
 /** A dip under a limit shorter than this does not end the time over it. */
@@ -8,16 +9,17 @@ const FORGIVEN_MS = MINUTE
 
 const mean = (values: readonly number[]): number => values.reduce((a, b) => a + b, 0) / values.length
 
-export type Summary = { mean: number; high: number; highAt: number; low: number; lowAt: number }
+/** `sum` is what a rate comes to, per second: bytes of bytes a second, watt-seconds (joules) of watts. */
+export type Summary = { mean: number; sum: number; high: number; highAt: number; low: number; lowAt: number }
 
 /** Average, highest and lowest over the last `period` ms, and when; null with no readings there, or while
  *  there are more of them to come. */
 export function summaryOf(series: Series, period: number, now: number): Summary | null {
   const { t, v, high = v, low = v } = series
-  if (series.since === null) return null
+  if (series.awaited) return null
   let sum = 0
   let ms = 0
-  const out: Summary = { mean: 0, high: Number.NEGATIVE_INFINITY, highAt: 0, low: Number.POSITIVE_INFINITY, lowAt: 0 }
+  const out: Summary = { mean: 0, sum: 0, high: Number.NEGATIVE_INFINITY, highAt: 0, low: Number.POSITIVE_INFINITY, lowAt: 0 }
   for (let i = t.length - 1; i >= 0 && t[i]! > now - period; i -= 1) {
     const value = v[i]
     if (!known(value)) continue
@@ -28,23 +30,7 @@ export function summaryOf(series: Series, period: number, now: number): Summary 
     if (top > out.high) [out.high, out.highAt] = [top, t[i]!]
     if (bottom < out.low) [out.low, out.lowAt] = [bottom, t[i]!]
   }
-  return ms ? { ...out, mean: sum / ms } : null
-}
-
-/** A rate added up over the last `period` ms, per second: bytes of bytes a second, watt-seconds
- *  (joules) of watts. Each reading stands for the time until the next one, unless they are too far
- *  apart to know. */
-export function totalOf({ t, v }: Series, period: number, now: number): number {
-  let total = 0
-  let next = now
-  for (let i = t.length - 1; i >= 0 && next > now - period; i -= 1) {
-    const value = v[i]
-    if (!known(value)) continue
-    const from = Math.max(t[i]!, now - period)
-    if (next - from <= GAP_MS) total += (value * (next - from)) / 1_000
-    next = t[i]!
-  }
-  return total
+  return ms ? { ...out, mean: sum / ms, sum: sum / 1_000 } : null
 }
 
 const PACE_MS = 5 * MINUTE
@@ -163,8 +149,8 @@ const ENOUGH = 0.5
 /** How much of the last `period` ms was read without a break, up to now. Zero when it is too little
  *  to speak of the period: a host found a moment ago has no half hour to tell of. So it is while what there
  *  was before is on its way. */
-export function coveredOf({ t, v, since }: Series, period: number, now: number): number {
-  if (since === null) return 0
+export function coveredOf({ t, v, awaited }: Series, period: number, now: number): number {
+  if (awaited) return 0
   let first = now
   for (let i = t.length - 1; i >= 0 && first > now - period; i -= 1) {
     if (!known(v[i])) continue

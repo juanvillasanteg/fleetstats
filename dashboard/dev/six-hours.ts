@@ -3,7 +3,7 @@
 import { LongCoreRing } from '../../src/core-history.ts'
 import { HistoryRing } from '../../src/history.ts'
 import type { HistoryColumns, HistoryPoint, MachineView } from '../../src/model.ts'
-import { dice } from './samples.ts'
+import { dice, seedOf } from './samples.ts'
 
 const MIN = 60_000
 const HOUR = 60 * MIN
@@ -28,7 +28,11 @@ const SPIKES: ReadonlySet<string> = new Set(['cpu', 'gpu', 'dr', 'dw', 'rx'])
 /** How far each figure goes from where it was, in what it is told in; of any other, a part of what it was. */
 const SWAYS: Partial<Record<keyof HistoryColumns, number>> = { cpu: 28, mem: 9, ram: 9, gpu: 38, vram: 14, bat: 30, ct: 8, gt: 9 }
 
-type Kept = { ring: HistoryRing; cores: LongCoreRing | null; last: number }
+/** Each core's share of a load, going up and down: `cpu` is how they are now. */
+export const loadsAt = ({ perCore, percent }: MachineView['cpu'], load: number, at: number): number[] =>
+  perCore!.map((share, i) => Math.min(100, ((share * load) / percent!) * (0.75 + 0.25 * Math.sin(at / 9e4 + i * 2.4))))
+
+type Kept = { ring: HistoryRing; cores: LongCoreRing | null }
 
 export class SixHours {
   private readonly hosts = new Map<string, Kept>()
@@ -38,27 +42,27 @@ export class SixHours {
     const { history, cpu, id } = machine
     const kept = this.hosts.get(id) ?? this.before(machine)
     this.hosts.set(id, kept)
+    const last = kept.ring.last()?.t ?? 0
     history.t.forEach((t, i) => {
-      if (t <= kept.last) return
+      if (t <= last) return
       const point = Object.fromEntries(Object.entries(history).map(([figure, values]) => [figure, values[i] ?? null])) as unknown as HistoryPoint
       this.add(kept, point, cpu)
     })
     return kept
   }
 
-  private add(kept: Kept, point: HistoryPoint, { perCore, percent }: MachineView['cpu']): void {
+  private add(kept: Kept, point: HistoryPoint, cpu: MachineView['cpu']): void {
     kept.ring.add(point, point.t)
-    kept.cores?.add(perCore!.map((load, i) => Math.min(100, ((load * (point.cpu ?? 0)) / percent!) * (0.75 + 0.25 * Math.sin(point.t / 9e4 + i * 2.4)))), point.t)
-    kept.last = point.t
+    kept.cores?.add(loadsAt(cpu, point.cpu ?? 0, point.t), point.t)
   }
 
   private before(machine: MachineView): Kept {
     const { history, cpu, id } = machine
-    const kept: Kept = { ring: new HistoryRing(), cores: cpu.perCore && cpu.percent ? new LongCoreRing(cpu.perCore.length) : null, last: 0 }
+    const kept: Kept = { ring: new HistoryRing(), cores: cpu.perCore && cpu.percent ? new LongCoreRing(cpu.perCore.length) : null }
     const [start, end] = [history.t[0], history.t.at(-1)]
     // Nor did one that has just been found.
     if (start === undefined || end! - start < 25 * MIN) return kept
-    const seed = [...id].reduce((sum, letter) => sum * 31 + letter.charCodeAt(0), 7) % 97
+    const seed = seedOf(id) % 97
     const first = Object.fromEntries(Object.entries(history).map(([figure, values]) => [figure, (values as (number | null)[]).find((value) => value !== null) ?? null])) as Record<keyof HistoryColumns, number | null>
     const spans = KEPT[id] ?? [[6, 0]]
     const roll = dice(seed)
