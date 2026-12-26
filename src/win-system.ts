@@ -10,7 +10,8 @@
 //             and used = size − what is free to this user;
 //             `disk` about every 20 s: bytes read and written per second over every physical
 //             disk, from the PhysicalDisk counters' cumulative totals
-//   (the GPU and the thermal zone about every 5 s instead while a panel shows this computer)
+//   (the battery, the GPU and the thermal zone about every 5 s instead while a panel shows this
+//   computer)
 //   GPU       `gpu` about every 30 s: the GPU with the most memory of its own, and no other. Its
 //             utilisation between two requests, from the "GPU Engine" counters (none before
 //             Windows 10 1709); its name; and its memory, in use from the "GPU Adapter Memory"
@@ -18,10 +19,13 @@
 //             (SOFTWARE\Microsoft\DirectX). All of it is Windows' own record, read without
 //             nvidia-smi (see `temp`) and without waking a GPU, so on a laptop too: its second GPU
 //             is at 0 while it sleeps
-//   battery   `bat` about once a minute: power line, charge, charging or not, and the time until it
-//             is empty, as Windows estimates it. Until it is full Windows does not say, nor until it
-//             is empty for some minutes after it is unplugged: then it is worked out from the rate
-//             the battery says it goes at (minutesAtRate)
+//   battery   `bat` about once a minute: power line, charge, charging or not, the watts that go in or
+//             out, what it holds when full, now and when it was new, how many times it has been
+//             charged, and the time until it is empty, as Windows estimates it. Until it is full
+//             Windows does not say, nor until it is empty for some minutes after it is unplugged:
+//             then it is worked out from the rate the battery says it goes at (minutesAtRate).
+//             With a UPS connected, or in a virtual machine, there is no more than the power line,
+//             the charge, the state and the time
 //   temp      `temp` about every 30 s: the hottest ACPI thermal zone, which may not be the CPU's
 //             own sensor, and is left out when too cold to be one (HOST_ZONE_MIN_C); and, on a
 //             computer with no battery, unless the GPU above is another maker's, nvidia-smi.exe
@@ -50,9 +54,10 @@
 // GPU figure matched Windows' own counters and nvidia-smi under load there (50% against 50%).
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
+import { BatteryMeter, wearOf, withWatts } from './battery.ts'
 import { HOST_ZONE_MIN_C, NVIDIA_SMI_ARGS, NVIDIA_SMI_MAX_BYTES, parseNvidiaSmi, type NvidiaGpu } from './linux-system.ts'
 import { createRunBounded, type ExecFile, type ExecResult } from './mac-memory.ts'
-import { biggestGpu, cadenceOf, diskSpaceOf, due, GPU_NAME_MAX, heldPower, heldTemp, interfaceLabel, MAX_VOLUMES, plausibleTemp, realStatfs, SYSTEM_CADENCE, SYSTEM_MAX_AGE, systemSnapshot, tooSoonForRate, VOLUME_NAME_MAX, young, EnergyMeter, ShownGpu, type CpuTemp, type EnergyCount, type Held, type HeldSystem, type StatFs } from './mac-system.ts'
+import { biggestGpu, cadenceOf, diskSpaceOf, due, GPU_NAME_MAX, heldPower, heldTemp, interfaceLabel, MAX_VOLUMES, plausibleTemp, QUICK_MS, realStatfs, SYSTEM_CADENCE, SYSTEM_MAX_AGE, systemSnapshot, tooSoonForRate, VOLUME_NAME_MAX, young, EnergyMeter, ShownGpu, type CpuTemp, type EnergyCount, type Held, type HeldSystem, type StatFs } from './mac-system.ts'
 
 export { interfaceLabel }
 import type { BatteryReading, GpuMemory, GpuReading, MacSystem, MemoryPair, NetCount, NetReading, TempReading, WinMemory, VolumeReading } from './model.ts'
@@ -242,13 +247,17 @@ const MAX_MINUTES = 100_000
 /**
  * What .NET's PowerStatus has in `bat`'s answer, `{ line, flag, pct, secs }`: the power line
  * (0 offline, 1 online, 255 unknown), BatteryChargeStatus, the charge in percent and the seconds
- * the battery has left (−1 when Windows has no estimate). Null when out of shape, or when Windows
- * does not know the battery's status at all: .NET reports the charge as 100% then.
+ * the battery has left (−1 when Windows has no estimate). And from its report the rate it goes at,
+ * in mW, negative while it discharges, and what it holds when full, now and when new, in mWh.
+ * `own` false says that they are not of a battery of the computer's own, but of a UPS or of those of
+ * both together, or of one that a virtual machine makes up: then only the level, the state and the
+ * time go with it. Null when out of shape, or when Windows does not know the battery's status at
+ * all: .NET reports the charge as 100% then.
  */
 export function parseBatteryAnswer(answer: unknown): BatteryReading | null {
   const a = record(answer)
   if (!a) return null
-  const { line, flag, pct, secs } = a
+  const { line, flag, pct, secs, rate, full, design, cycles, own } = a
   if (!isCount(flag) || flag >= BATTERY_FLAG.unknown) return null
   if (flag & BATTERY_FLAG.noBattery) return { present: false, percent: null, state: null, source: line === 1 ? 'ac' : null, minutesRemaining: null }
   const percent = typeof pct === 'number' && pct >= 0 && pct <= 100 ? Math.round(pct) : null
@@ -259,13 +268,16 @@ export function parseBatteryAnswer(answer: unknown): BatteryReading | null {
   else if (line === 0) state = 'discharging'
   else if (line === 1) state = percent === 100 ? 'charged' : 'not-charging'
   const minutes = state === 'discharging' && typeof secs === 'number' && secs > 0 ? Math.round(secs / 60) : null
-  return {
+  const battery: BatteryReading = {
     present: true,
     percent,
     state,
     source: line === 1 ? 'ac' : line === 0 ? 'battery' : null,
     minutesRemaining: minutes !== null && minutes <= MAX_MINUTES ? minutes : null
   }
+  if (own === false) return battery
+  const wear = wearOf(isCount(full) && isCount(design) ? { now: full / 1_000, new: design / 1_000, unit: 'Wh' } : null, Array.isArray(cycles) ? cycles : [])
+  return withWatts({ ...battery, ...(wear && { wear }) }, typeof rate === 'number' ? rate / 1_000 : null)
 }
 
 /** A rate that would take longer than this for the whole battery is next to none: one that is held
@@ -377,7 +389,10 @@ export class WindowsSystemReader {
   private readonly exec: ExecFile
   private readonly childEnv: Record<string, string>
   private battery: Held<BatteryReading> | null = null
+  private readonly batteryMeter = new BatteryMeter()
   private batteryTriedAt = Number.NEGATIVE_INFINITY
+  /** Whether there is one, and its last report took no longer than QUICK_MS. */
+  private batteryQuick = false
   /** The last minutes Windows itself gave, while the battery is in use. */
   private estimate: Held<number> | null = null
   private space: Held<{ total: number; used: number }> | null = null
@@ -457,9 +472,10 @@ export class WindowsSystemReader {
     // PowerShell answers one request at a time, in the order asked: first what is read every time.
     const jobs: Promise<void>[] = [this.readNet(), this.readMemory()]
     if (heavy && due(this.diskIoTriedAt, now, SYSTEM_CADENCE.diskIoMs)) jobs.push(this.readDiskIo(now))
-    // While a panel shows this computer, the GPU and the thermal zone are read more often.
+    // While a panel shows this computer, the GPU, the thermal zone and a battery that is quick to answer
+    // are read more often.
     if (heavy && due(this.gpuTriedAt, now, cadenceOf(SYSTEM_CADENCE.gpuMs, watched))) jobs.push(this.readGpu(now))
-    if (due(this.batteryTriedAt, now, SYSTEM_CADENCE.batteryMs)) jobs.push(this.readBattery(now))
+    if (due(this.batteryTriedAt, now, cadenceOf(SYSTEM_CADENCE.batteryMs, watched && this.batteryQuick))) jobs.push(this.readBattery(now))
     if (due(this.spaceTriedAt, now, SYSTEM_CADENCE.spaceMs)) this.readSpace(now)
     if (due(this.volumesTriedAt, now, SYSTEM_CADENCE.spaceMs)) jobs.push(this.readVolumes(now))
     // Asked last, so no other reading waits behind a thermal zone that is slow to answer.
@@ -612,6 +628,8 @@ export class WindowsSystemReader {
     this.batteryTriedAt = now
     const answer = await this.ask('bat')
     const battery = parseBatteryAnswer(answer)
+    const ms = record(answer)?.ms
+    this.batteryQuick = typeof ms === 'number' && ms <= QUICK_MS
     if (!battery) return
     const { state, minutesRemaining } = battery
     // The rate is that of the moment, and what comes of it can be hours away from Windows' estimate.
@@ -620,7 +638,7 @@ export class WindowsSystemReader {
     if (state !== 'discharging') this.estimate = null
     else if (minutesRemaining !== null) this.estimate = { value: minutesRemaining, at: now }
     const estimate = young(this.estimate, SYSTEM_MAX_AGE.batteryMs, now)
-    this.battery = { value: { ...battery, minutesRemaining: estimate?.value ?? minutesAtRate(answer, state) }, at: this.mono() }
+    this.battery = { value: this.batteryMeter.read({ ...battery, minutesRemaining: estimate?.value ?? null }, now, (state) => minutesAtRate(answer, state)), at: this.mono() }
   }
 
   private readSpace(now: number): void {

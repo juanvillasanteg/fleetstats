@@ -4,7 +4,7 @@ import { assert, describe, test } from 'orca/testing'
 import { shapesOf, slotsFor, stopsOf, type Look, type Shape, type Spec } from '../dashboard/src/charts/plan.ts'
 import { GAP_MS } from '../src/history.ts'
 import { frameOf, placeIn, slotAt, slotsOf, type Series } from '../dashboard/src/charts/slots.ts'
-import { demoEdges, divide, divideAll, divideDemo, layersOf, readAt } from '../dashboard/src/model/graph.ts'
+import { demoEdges, divide, divideAll, divideDemo, layersOf, readAt, waysOf } from '../dashboard/src/model/graph.ts'
 
 const SEC = 1_000
 const MIN = 60 * SEC
@@ -179,6 +179,44 @@ describe('a battery', () => {
   })
   test('that is low is red now, charging or not', () => {
     assert.match(inks(draw('bars', { ...over, alarm: true, charging: [{ from: 0, to: Infinity }] })), /mean charging, mean over now/)
+  })
+})
+
+describe('what goes both ways', () => {
+  // Out for ten minutes, nothing for ten more, and in for the last ten.
+  const flow = readings(360, 5 * SEC, (i) => (i >= 240 ? -20 - (i % 2) * 10 : i >= 120 ? 0 : 60))
+  const both = (style: Look['style'], heat = false, lit: number | null = null) => {
+    const whole = spec({ series: flow, top: 80, limit: null, alarm: false, boundless: true, bothWays: true })
+    const divided = divide(whole, style, SIZE.width, 30 * MIN, NOW)
+    return waysOf(whole, divided, style, lit).map((way) => ({ ...way, shapes: shapesOf(way.spec, { style, heat }, way.divided.slots, way.divided.frame, SIZE, way.lit) }))
+  }
+  const count = ({ divided }: { divided: { slots: unknown[] } }): number => divided.slots.filter(Boolean).length
+  test('goes up in green, and down in the colour of the rest, where there is nothing too', () => {
+    for (const heat of [false, true]) {
+      const [up, down] = both('bars', heat)
+      const plain = heat ? 'mean flat' : 'mean'
+      assert.deepEqual([up!.shapes, down!.shapes].map((shapes) => inks(shapes)), ['mean charging, mean charging now', plain])
+      assert.deepEqual([count(up!), count(down!)], [5, 10])
+    }
+    assert.deepEqual(both('pixels').map(({ shapes }) => inks(shapes)), ['pixels charging', 'pixels'])
+    assert.deepEqual(both('lines').map(({ shapes }) => inks(shapes)), ['area charging, line charging', 'area, line'])
+  })
+  test('is as far from the middle as it says, on either side, and what nobody read is on neither', () => {
+    const [up, down] = both('bars')
+    const means = [up, down].map((way) => way!.divided.slots.map((slot) => slot?.mean ?? null))
+    assert.deepEqual(means[0], [...Array(10).fill(null), ...Array(5).fill(60)])
+    assert.deepEqual(means[1], [...Array(5).fill(25), ...Array(5).fill(0), ...Array(5).fill(null)])
+    const whole = spec({ series: { t: flow.t, v: flow.v.map((value, i) => (i <= 120 ? null : value)) }, top: 80, bothWays: true })
+    assert.deepEqual(waysOf(whole, divide(whole, 'bars', SIZE.width, 30 * MIN, NOW), 'bars', null).map(count), [5, 5])
+  })
+  test('as a line, each half gets to the middle where the other goes on, and only one has the mark of what is read', () => {
+    const [up, down] = both('lines')
+    const n = up!.divided.slots.length
+    assert.equal(count(up!) + count(down!), n + 2, 'one more in each')
+    const edge = up!.divided.slots.findIndex(Boolean)
+    assert.deepEqual([up!.divided.slots[edge]!.pick, down!.divided.slots[edge + 1]!.pick], [0, 0])
+    assert.deepEqual(both('lines', false, edge + 1).map(({ shapes }) => shapes.some(({ ink }) => /^dot/.test(ink))), [true, false])
+    assert.deepEqual(both('lines', false, 2).map(({ shapes }) => shapes.some(({ ink }) => /^dot/.test(ink))), [false, true])
   })
 })
 

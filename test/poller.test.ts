@@ -2,7 +2,7 @@ import { assert, describe, test } from 'orca/testing'
 import { FAST_LINGER_MS, FleetPoller, LOCAL_ID, type PollerDeps } from '../src/poller.ts'
 import { readSettings } from '../src/settings.ts'
 import { encodeBeacon } from '../src/beacon.ts'
-import type { About } from '../src/model.ts'
+import type { About, LocalSample } from '../src/model.ts'
 import { sshReader } from '../src/ssh.ts'
 import {
   beaconLogs,
@@ -543,6 +543,34 @@ describe('tiers and the beacon', () => {
       await t.drain()
     }
     assert.equal(t.cli.count(isDiag('env-a')) - diagBefore, 1)
+  })
+
+  test('what the battery of a paired machine does is in its history, and how worn it is stays from the beacon that said it', async () => {
+    const t = setup({ envs: [env] })
+    t.state.plugins.set('env-a', runningPlugin())
+    const wear = { capacity: { now: 46.2, new: 57, unit: 'Wh' as const }, cycles: [193] }
+    const lines: { ts: number; level: string; line: string }[] = []
+    let told: LocalSample | null = null
+    const write = (seq: number, watts: number): void => {
+      const at = t.time.now() + SKEW
+      const battery = { present: true, percent: 47, state: watts < 0 ? 'discharging' : 'charging', source: watts < 0 ? 'battery' : 'ac', minutesRemaining: 90, watts, wear } as const
+      const sample = localSample({ t: at, system: { net: null, disk: null, gpu: null, battery } })
+      lines.push({ ts: at, level: 'info', line: encodeBeacon(sample, { run: 'run-r', seq, intervalMs: 5_000, told })! })
+      told = sample
+    }
+    // Only what it wrote since the last time is there to be read.
+    t.state.logs.set('env-a', () => envelope({ pluginKey: 'local.fleetstats', lines: lines.splice(0) }))
+    write(1, -14.2)
+    await t.poller.runOnce()
+    for (const [seq, watts] of [[2, -15.5], [3, 42]] as const) {
+      t.time.advance(5_000)
+      write(seq, watts)
+      t.poller.heartbeat()
+      await t.drain()
+    }
+    const { state, history } = t.machine('env-a')!
+    assert.deepEqual([state.system?.battery?.watts, state.system?.battery?.wear], [42, wear])
+    assert.deepEqual(history.all().map(({ bw }) => bw).slice(-2), [-15.5, 42])
   })
 
   test('a machine that runs the original Fleet Monitor is read as one that runs this plugin', async () => {

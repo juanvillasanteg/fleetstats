@@ -33,11 +33,9 @@ const TICK_MS = 1_000
 const VIEW_TICK_MS = 50
 /** Two readings of this computer are never closer than this. */
 const SAMPLE_MIN_GAP_MS = 80
-/** One beacon of every so many says what this computer is, which is once a minute. */
-const ABOUT_EVERY = 12
-/** And one of as many what it has moved each day: another one, because a line has a limit. */
-const TRAFFIC_EVERY = 12
-const TRAFFIC_AT = 6
+/** One beacon of every so many says also what is not in each one (encodeBeacon): what this computer is, how worn
+ *  its battery is and what it has moved each day. That is once a minute. */
+const TOLD_EVERY = 12
 const STATUS_BAR_DEBOUNCE_MS = 1_000
 /** `statusBar.update` failing with `unavailable` for this long, without a success in between,
  *  means this Orca has no status bar. Orca's own desktop and `orca serve` both construct the
@@ -498,9 +496,10 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   let preparing = false
   let sampledAt = Number.NEGATIVE_INFINITY
   let lastSample: LocalSample | null = null
+  /** The sample that the last beacon had. */
+  let told: LocalSample | null = null
   /** The last day that a beacon said what was moved on. */
   let toldDay: number | null = null
-  let toldAbout: LocalSample['about']
   /** `beacon`: false for a reading between two beacons, taken at the pace a panel showing this
    *  computer asks for, which is for the panel only. A beacon due within SAMPLE_MIN_GAP_MS of
    *  such a reading carries it: CPU measured over a few milliseconds is no reading. */
@@ -516,20 +515,20 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     syncPublishing()
     if (settings.beacon && beacon) {
       seq += 1
+      const saysAll = seq % TOLD_EVERY === 0
       // A new day is told at once: until then, whoever reads this takes the one before for today.
-      const totals = seq % TRAFFIC_EVERY === TRAFFIC_AT || traffic.today() !== toldDay ? traffic.of(LOCAL_ID) : null
+      const totals = saysAll || traffic.today() !== toldDay ? traffic.of(LOCAL_ID) : null
       if (totals) toldDay = totals.today
-      // It does not change, and whoever reads the log has many of the last ones.
-      const tellAbout = sample.about !== toldAbout || seq % ABOUT_EVERY === 0
-      toldAbout = sample.about
-      const line = encodeBeacon(tellAbout ? sample : { ...sample, about: undefined }, {
+      const line = encodeBeacon(sample, {
         run: runId,
         seq,
         intervalMs: BEACON_INTERVAL_MS,
         processes: processes?.unavailable?.() ? 'unavailable' : publishingProcesses(),
         version: deps.version ?? null,
+        told: saysAll ? null : told,
         traffic: totals
       })
+      told = sample
       if (line) orca.log(line)
     }
     activePoller.onLocalSample()

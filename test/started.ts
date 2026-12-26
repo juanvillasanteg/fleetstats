@@ -7,6 +7,8 @@ import { PassThrough } from 'node:stream'
 
 export type Start = { file: string; args: readonly string[]; argv0?: string; env?: NodeJS.ProcessEnv; detached?: boolean; stdio?: childProcess.StdioOptions }
 
+const SAYS = { '/route': '  interface: en0\n', '/pmset': "Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t70%; charging; 0:40 remaining present: true\n" }
+
 /** A program that says nothing and ends at once. */
 function silent(): childProcess.ChildProcess {
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), exitCode: 0, signalCode: null, kill: () => true })
@@ -30,8 +32,10 @@ export async function startedBy(use: () => Promise<unknown>): Promise<{ started:
     },
     execFile: (file: string, args: readonly string[], _options: unknown, done: (error: Error | null, stdout: string) => void) => {
       started.push({ file, args })
-      // Not there, so that the next place it could be in is tried; but a Mac needs an interface.
-      process.nextTick(() => (file.endsWith('/route') ? done(null, '  interface: en0\n') : done(Object.assign(new Error('not here'), { code: 'ENOENT' }), '')))
+      // Not there, so that the next place it could be in is tried; but a Mac needs an interface, and a
+      // battery for its script to be asked.
+      const says = Object.entries(SAYS).find(([name]) => file.endsWith(name))?.[1]
+      process.nextTick(() => (says ? done(null, says) : done(Object.assign(new Error('not here'), { code: 'ENOENT' }), '')))
       return silent()
     }
   })

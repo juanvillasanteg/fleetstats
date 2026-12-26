@@ -80,6 +80,12 @@ export class SixHours {
       point.t = at
       if (first.cs !== null && first.cs !== undefined) point.cs = (point.cpu! * first.cs) / Math.max(1, first.cpu!)
       if (typeof point.bat === 'number') point.bat = Math.round(point.bat)
+      // What makes the level go as it does.
+      if (typeof point.bw === 'number') {
+        const i = Object.keys(first).indexOf('bat')
+        const points = SWAYS.bat! * (wave(start - at - EVERY, seed + i) - wave(start - at, seed + i))
+        point.bw = ((points / 100) * (machine.system?.battery?.wear?.capacity?.unit === 'Wh' ? machine.system.battery.wear.capacity.now : 60) * HOUR) / EVERY
+      }
       this.add(kept, point, cpu)
     }
     return kept

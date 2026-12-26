@@ -56,7 +56,10 @@ export type Chart = Spec & {
   /** The figures beside the graph: where, in % of its height, and what. */
   marks: { at: number; text: string; strong?: boolean }[]
   /** What it has been over the period; no average until enough has been read. */
-  range: { low: string; lowAt: string; mean: string | null; high: string; highAt: string } | null
+  range: { low: string; mean: string | null; high: string } | null
+  /** The same with its names, to go under the graph: when it was the highest and the lowest, or when the most
+   *  went each way; its average, which of what has gone both ways says nothing; and what it comes to. */
+  extremes: Row[]
   /** How much of the period there is enough read of to speak of, ms; zero for none. */
   told: number
   /** What it comes to in all in that time, for a rate. */
@@ -85,8 +88,9 @@ export type Stat = { icon: 'uptime' | 'processes' | 'latency'; value: string; na
  *  that. What is built in has no slot. */
 export type Slot = { size: string | null; type: string | null; fixed: boolean; mark: string }
 
-/** In a panel, over a block in a card of its own: its name, and a word or two at the other end. */
-type Titled = { title?: Note; note?: Note }
+/** In a panel, over a block in a card of its own: its name, and a word or two and its figure at the other
+ *  end. */
+type Titled = { title?: Note; note?: Note; figure?: Figure }
 
 export type Block =
   | { kind: 'graph'; chart: Chart; /** With its hours and its scale. */ axes: boolean; height: number }
@@ -101,8 +105,9 @@ export type Block =
   | (Titled & { kind: 'shares'; shares: Share[]; total: number; limit: number | null; full: number })
   | (Titled & { kind: 'heaviest'; by: Weight; processes: Processes })
   | (Titled & { kind: 'tubes'; tubes: Tube[] })
-  /** `also` is something else of the same kind that is worth telling: its name, and how it is. */
-  | { kind: 'fill'; full: number; left: string; right: string; also?: Row | null }
+  /** `also` is something else of the same kind that is worth telling: its name, and how it is. `even`: it has
+   *  the same colour however full it is. */
+  | (Titled & { kind: 'fill'; full: number; left: string; right: string; also?: Row | null; even?: true })
   /** `long`: one under another in a card too, because their values take most of a line. */
   | (Titled & { kind: 'table'; rows: Row[]; long?: boolean })
   | { kind: 'stats'; stats: Stat[] }
@@ -127,6 +132,8 @@ export type CardView = {
   note: Note
   /** What goes after the note for as much as there is room: the last is the first to go. */
   more?: readonly string[]
+  /** With no room beside the figure for all of that, it goes under it before any is left out. */
+  under?: true
   blocks: Block[]
   /** It takes the whole row, wherever it is. */
   wide?: boolean
@@ -162,9 +169,12 @@ export function noteOf(...words: readonly (string | readonly [text: string, why:
   const known = words.flatMap((word) => (word ? [typeof word === 'string' ? ([word, ''] as const) : word] : []))
   return { text: joined(known.map(([text]) => text)), why: sentences(...known.map(([, why]) => why)) }
 }
-/** The rows whose value is known, if there is any. */
-export function table(rows: readonly (readonly [name: string, value: string | null | undefined])[], title?: Note, long = false): Block[] {
-  const known = rows.flatMap(([name, value]) => (value ? [{ name, value }] : []))
+type MaybeRow = readonly [name: string, value: string | null | undefined | false]
+/** The rows whose value is known. */
+const knownOf = (rows: readonly MaybeRow[]): Row[] => rows.flatMap(([name, value]) => (value ? [{ name, value }] : []))
+/** Them as a table, if there is any. */
+export function table(rows: readonly MaybeRow[], title?: Note, long = false): Block[] {
+  const known = knownOf(rows)
   return known.length ? [{ kind: 'table', ...(title && { title }), ...(long && { long }), rows: known }] : []
 }
 
@@ -197,6 +207,7 @@ type ChartOptions = Heading & {
   next?: Chart['next']
   charging?: Chart['charging']
   boundless?: boolean
+  bothWays?: boolean
   /** What a rate comes to over a time, as text. */
   sum?: (total: number) => string
 }
@@ -214,7 +225,7 @@ function lowered(series: Series, by: number): Series {
 }
 
 export function chart(id: string, read: Series, { period, now }: Fleet, options: ChartOptions): Chart {
-  const { title, why, note = noteOf(), show: said = percent, axis: short = said, foot = 0, least, limit = null, alarm = false, fills = false, boundless = false, ahead = null, next = null, charging, now: latest, sum } = options
+  const { title, why, note = noteOf(), show: said = percent, axis: short = said, foot = 0, least, limit = null, alarm = false, fills = false, boundless = false, bothWays = false, ahead = null, next = null, charging, now: latest, sum } = options
   // It is drawn by how much each reading is over the foot, and says what it is.
   const series = foot ? lowered(read, foot) : read
   const current = latest === null ? null : latest - foot
@@ -222,19 +233,35 @@ export function chart(id: string, read: Series, { period, now }: Fleet, options:
   const axis = (value: number): string => short(value + foot)
   const summary = summaryOf(series, period, now)
   const told = coveredOf(series, period, now)
-  const top = least === undefined ? 100 : roundUp(Math.max(least, summary?.high ?? 0, current ?? 0))
+  const { high = 0, low = 0 } = summary ?? {}
+  const top = least === undefined ? 100 : roundUp(Math.max(least, high, current ?? 0, ...(bothWays ? [-low, -(current ?? 0)] : [])))
   const marks: Chart['marks'] = [
     { at: 100, text: axis(top) },
-    { at: 50, text: axis(top / 2) },
-    { at: 0, text: foot ? axis(0) : '0' }
+    { at: 50, text: bothWays ? '0' : axis(top / 2) },
+    { at: 0, text: bothWays ? axis(top) : foot ? axis(0) : '0' }
   ]
   if (limit !== null) marks.splice(1, 0, { at: (limit / top) * 100, text: show(limit), strong: true })
+  // Nothing is known of what a single reading comes to.
+  const total = told && sum ? some(summaryOf(series, told, now), (all) => sum(all.sum)) : null
+  const mean = summary && told ? show(summary.mean) : null
+  const extremes: MaybeRow[] = !summary ? [] : bothWays
+    ? [
+        [say('block.mostIn', { at: clock(summary.highAt) }), high > 0 && show(high)],
+        [say('block.mostOut', { at: clock(summary.lowAt) }), low < 0 && show(low)],
+        [say('block.average'), !(high > 0 && low < 0) && mean]
+      ]
+    : [
+        [say('block.highest', { at: clock(summary.highAt) }), show(high)],
+        [say('block.lowest', { at: clock(summary.lowAt) }), show(low)],
+        [say('block.average'), mean],
+        [say('block.inTime', { time: covered(told) }), total]
+      ]
   return {
-    id, title: noteOf([title, why || '']), note, series, top, limit, alarm, fills, boundless, show, short: axis, marks, ahead, next, now: current, told, ...(charging && { charging }),
+    id, title: noteOf([title, why || '']), note, series, top, limit, alarm, fills, boundless, bothWays, show, short: axis, marks, ahead, next, now: current, told, ...(charging && { charging }),
     figure: current === null ? null : { ...split(show(current)), red: alarm },
-    range: summary && { low: show(summary.low), lowAt: clock(summary.lowAt), mean: told ? show(summary.mean) : null, high: show(summary.high), highAt: clock(summary.highAt) },
-    // Nothing is known of what a single reading comes to.
-    total: told && sum ? some(summaryOf(series, told, now), (all) => sum(all.sum)) : null
+    range: summary && { low: show(low), mean, high: show(high) },
+    extremes: knownOf(extremes),
+    total
   }
 }
 

@@ -140,6 +140,8 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
       const level = history.bat?.at(-1)
       const isNew = level !== history.bat?.[history.t.findIndex((at) => at > now - 90_000) - 1]
       if (typeof level === 'number') point.bat = [isNew ? level : Math.max(1, Math.min(99, level + goes))]
+      const flow = history.bw?.at(-1)
+      if (typeof flow === 'number') point.bw = [Math.sign(flow) * Math.max(0.1, roll(Math.abs(flow), 1.5, 300)!)]
       appended[machine.id] = point
       // In place, so that a reading costs next to nothing here: what is measured is the panel.
       for (const [key, values] of Object.entries(history)) (values as unknown[]).push(point[key as keyof HistoryColumns]?.[0] ?? null)
@@ -154,7 +156,7 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
           net: system.net && { ...system.net, rxBytesPerSec: point.rx![0]!, txBytesPerSec: point.tx![0]! },
           disk: system.disk && { ...system.disk, readBytesPerSec: point.dr?.[0] ?? null, writeBytesPerSec: point.dw?.[0] ?? null },
           gpu: system.gpu && { ...system.gpu, percent: point.gpu![0]! },
-          battery: system.battery && { ...system.battery, percent: point.bat?.[0] ?? system.battery.percent },
+          battery: system.battery && { ...system.battery, percent: point.bat?.[0] ?? system.battery.percent, ...(point.bw && { watts: point.bw[0]! }) },
           power: system.power && { cpuW: point.cw?.[0] ?? null, gpuW: point.gw?.[0] ?? null }
         }
       }

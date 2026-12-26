@@ -10,19 +10,21 @@
 // cannot get here: see src/addresses.ts.
 // The process list travels in lines of its own (src/process-line.ts), which beacon readers skip.
 import { ABOUT_MAX, memoryTypeOf, plausibleSpeed, saidOf } from './about.ts'
+import { wearOf, withWatts } from './battery.ts'
 import { clipText, COUNT_LIMITS, firstEntries, isPluginVersion, isTime, lastEntries } from './bounds.ts'
 import { groupsFit } from './core-groups.ts'
 import { cpuNameOf } from './cpu-name.ts'
 import { DAY_MAX_BYTES } from './daily-traffic.ts'
 import { DAYS_TOLD } from './days.ts'
 import { GPU_NAME_MAX, isInterfaceName, MAX_VOLUMES, plausibleWatts, TEMP_MAX_C, TEMP_MIN_C, VOLUME_NAME_MAX } from './mac-system.ts'
-import type { About, BatteryReading, BeaconRecord, CoreGroup, DayTotals, DiskReading, GpuReading, LocalSample, MacMemory, MacSystem, MemoryKind, MemoryKit, NetReading, PowerReading, PressureLevel, TempReading, VolumeReading, WinMemory } from './model.ts'
+import type { About, BatteryReading, BatteryWear, BeaconRecord, CoreGroup, DayTotals, DiskReading, GpuReading, LocalSample, MacMemory, MacSystem, MemoryKind, MemoryKit, NetReading, PowerReading, PressureLevel, TempReading, VolumeReading, WinMemory } from './model.ts'
 
 /** Fleet Monitor's own, kept so that a machine that runs it is read as one that runs FleetStats. */
 export const BEACON_PREFIX = 'FLEETMON1 '
 export const BEACON_VERSION = 1
-/** Orca cuts a worker log line at 8192 characters without saying so; stay well under that. */
-export const BEACON_MAX_CHARS = 4096
+/** Orca cuts a worker log line at 8192 characters without saying so, and every version reads one that long: stay
+ *  under that. All there is to tell of a computer with 512 cores, each thing at its longest, takes some 6,600. */
+export const BEACON_MAX_CHARS = 7_000
 export const BEACON_INTERVAL_MS = 5_000
 /** A beacon older than this many intervals is stale. */
 export const BEACON_STALE_INTERVALS = 3
@@ -93,8 +95,13 @@ type WireTemp = { c?: number; g?: number; z?: 1; o?: 1; a?: number }
 type WirePower = { c?: number; g?: number; a?: number }
 /** `bt`: a battery (`b` 1) or none (`b` 0); its charge % (`p`); state `c` charging, `d`
  *  discharging, `f` charged, `n` not charging (`st`); power source `a` AC, `b` battery, `u` UPS
- *  (`ps`); minutes remaining (`m`); age in ms (`a`). */
-type WireBattery = { b: 0 | 1; p?: number; st?: 'c' | 'd' | 'f' | 'n'; ps?: 'a' | 'b' | 'u'; m?: number; a?: number }
+ *  (`ps`); minutes remaining (`m`); the watts that go into it, or out of it below zero, to one
+ *  decimal (`w`); age in ms (`a`); and how worn it is (`h`), which is not in every line, and has nothing
+ *  in it when that is not known. */
+type WireBattery = { b: 0 | 1; p?: number; st?: 'c' | 'd' | 'f' | 'n'; ps?: 'a' | 'b' | 'u'; m?: number; w?: number; a?: number; h?: WireWear }
+/** `h`, of `bt`: what the battery holds when full, now (`f`) and when it was new (`n`), in Wh, or in mAh when
+ *  `mah` is 1; and how many times each has been charged (`c`). */
+type WireWear = { f?: number; n?: number; mah?: 1; c?: number[] }
 
 /** `wm`: bytes available (`a`), committed (`c`) of the commit limit (`cl`), cached (`k`), paged
  *  (`pp`) and non-paged pool (`np`); a figure that could not be read is left out; `ag`, how old in
@@ -151,7 +158,7 @@ function decodeVolumes(raw: unknown): VolumeReading[] | null {
 
 type WireSystem = Pick<Wire, 'nw' | 'dk' | 'gp' | 'bt' | 'tp' | 'pw' | 'wm' | 'sw'>
 
-function encodeSystem(system: MacSystem | null | undefined): WireSystem {
+function encodeSystem(system: MacSystem | null | undefined, told: MacSystem | null | undefined): WireSystem {
   if (!system) return {}
   const out: WireSystem = {}
   if (system.swap) out.sw = [system.swap.used, system.swap.total]
@@ -193,7 +200,9 @@ function encodeSystem(system: MacSystem | null | undefined): WireSystem {
       ...(battery.state ? { st: WIRE_STATE[battery.state] } : {}),
       ...(battery.source ? { ps: WIRE_SOURCE[battery.source] } : {}),
       ...opt('m', battery.minutesRemaining),
-      ...opt('a', battery.ageMs)
+      ...(battery.watts === undefined ? {} : { w: round1(battery.watts) }),
+      ...opt('a', battery.ageMs),
+      ...(battery.present && !(told && JSON.stringify(battery.wear) === JSON.stringify(told.battery?.wear)) && { h: encodeWear(battery.wear ?? {}) })
     }
   }
   if (winMemory && Number.isFinite(winMemory.available)) {
@@ -210,6 +219,20 @@ function encodeSystem(system: MacSystem | null | undefined): WireSystem {
   return out
 }
 
+function encodeWear({ capacity, cycles }: BatteryWear): WireWear {
+  return { ...(capacity && { f: capacity.now, n: capacity.new, ...(capacity.unit === 'mAh' && { mah: 1 as const }) }), ...(cycles && { c: cycles }) }
+}
+
+/** Null when it says that it is not known, and undefined when it says nothing. */
+function decodeWear(raw: unknown): BatteryWear | null | undefined {
+  const h = record(raw)
+  if (!h) return undefined
+  const [now, first] = [num(h.f), num(h.n)]
+  return wearOf(now === null || first === null ? null : { now, new: first, unit: h.mah === 1 ? 'mAh' : 'Wh' }, firstEntries(h.c, MAX_BATTERIES)) ?? null
+}
+
+/** No computer has more batteries of its own. */
+const MAX_BATTERIES = 8
 /** Bytes per second beyond this are nonsense (a terabyte a second). */
 const MAX_RATE = 1e12
 /** A volume larger than this is nonsense (an exbibyte). */
@@ -286,6 +309,7 @@ function decodeSystem(w: Record<string, unknown>): MacSystem | null {
     const age = ageOf(bt.a)
     const source = bt.ps === 'a' ? 'ac' : bt.ps === 'b' ? 'battery' : bt.ps === 'u' ? 'ups' : null
     const present = bt.b === 1
+    const wear = present ? decodeWear(bt.h) : undefined
     const state = bt.st === 'c' ? 'charging' : bt.st === 'd' ? 'discharging' : bt.st === 'f' ? 'charged' : bt.st === 'n' ? 'not-charging' : null
     battery = {
       present,
@@ -293,8 +317,10 @@ function decodeSystem(w: Record<string, unknown>): MacSystem | null {
       state: present ? state : null,
       source,
       minutesRemaining: present ? within(bt.m, 0, 100_000) : null,
+      ...(wear !== undefined && { wear }),
       ...(age === undefined ? {} : { ageMs: age })
     }
+    battery = withWatts(battery, num(bt.w))
   }
   let temp: TempReading | null = null
   const tp = record(w.tp)
@@ -475,7 +501,7 @@ function kindOfWire(value: unknown): CoreGroup['kind'] | null {
 
 /** Bounds on what a beacon may claim. Every value the plugin itself writes is inside them. */
 const MAX_CORES = 4_096
-/** A 4096-character line holds at most about 2,000 per-core values ("0,0,..."). */
+/** An earlier version's line holds at most about 2,000 per-core values ("0,0,..."), and no more are taken. */
 const MAX_PER_CORE = 2_048
 const MAX_UPTIME_SEC = 100 * 365 * 86_400
 const MAX_MEMORY_BYTES = 2 ** 52
@@ -587,11 +613,13 @@ const round2 = (value: number): number => Math.round(value * 100) / 100
 const clip = (text: string, max: number): string => (text.length > max ? text.slice(0, max) : text)
 
 /** One beacon line for `orca.log`, or null when even the trimmed form will not fit. `processes`
- *  says that this copy also writes process lines, or (`'unavailable'`) that it cannot list them;
- *  `traffic`, what it has moved each day, when this is the line to say it in. */
+ *  says that this copy also writes process lines, or (`'unavailable'`) that it cannot list them.
+ *  What need not be in every line, because whoever reads the log has many of the last ones (withTold), is
+ *  left out where it is as in `told`, the sample of the last beacon; and `traffic`, what it has moved each day,
+ *  which always changes a little, is given when this is the line to say it in. */
 export function encodeBeacon(
   sample: LocalSample,
-  meta: { run: string; seq: number; intervalMs: number; processes?: boolean | 'unavailable'; version?: string | null; traffic?: DayTotals | null },
+  meta: { run: string; seq: number; intervalMs: number; processes?: boolean | 'unavailable'; version?: string | null; told?: LocalSample | null; traffic?: DayTotals | null },
   maxChars = BEACON_MAX_CHARS
 ): string | null {
   const wire: Wire = {
@@ -615,8 +643,8 @@ export function encodeBeacon(
     mf: sample.memory.free,
     l: [round2(sample.load[0]), round2(sample.load[1]), round2(sample.load[2])],
     ...(sample.macMemory ? { mm: encodeMac(sample.macMemory) } : {}),
-    ...encodeSystem(sample.system),
-    ...(sample.about && { ab: encodeAbout(sample.about) }),
+    ...encodeSystem(sample.system, meta.told?.system),
+    ...(sample.about && sample.about !== meta.told?.about && { ab: encodeAbout(sample.about) }),
     ...(meta.traffic ? { td: encodeTraffic(meta.traffic) } : {}),
     ...(meta.processes === 'unavailable' ? { pl: 2 as const } : meta.processes ? { pl: 1 as const } : {}),
     // A writer that says nothing is a Fleet Monitor before 1.4; one that could not read its version
@@ -765,6 +793,20 @@ export function readBeaconLog(lines: readonly unknown[]): BeaconLog {
     if (latest && record.run === latest.run && record.seq > latest.seq) latest = record
   }
   return { records: inLogOrder, latest }
+}
+
+/** The newest beacon with what its writer does not say in every one (encodeBeacon): each thing as the last of
+ *  these `records` that says it or, with none, as `before`, the newest one of the last time, had it. Only of the
+ *  same run: a worker says it all as it starts, and another one may be of a version that never does. */
+export function withTold(latest: BeaconRecord | null, records: readonly BeaconRecord[], before: BeaconRecord | null): BeaconRecord | null {
+  if (!latest) return null
+  const run = [before, ...records].filter((one) => one !== null && one.run === latest.run) as BeaconRecord[]
+  const last = <T>(of: (one: BeaconRecord) => T | undefined): T | undefined => run.map(of).filter((said) => said !== undefined).at(-1)
+  const [about, traffic, wear] = [last((one) => one.about), last((one) => one.traffic), last((one) => one.system?.battery?.wear)]
+  const whole = { ...latest, ...(about && { about }), ...(traffic && { traffic }) }
+  if (!whole.system?.battery?.present || wear === undefined) return whole
+  const { wear: _, ...battery } = whole.system.battery
+  return { ...whole, system: { ...whole.system, battery: { ...battery, ...(wear && { wear }) } } }
 }
 
 /** Every beacon in a `plugin logs` answer, oldest first. Lines from older worker runs are kept;

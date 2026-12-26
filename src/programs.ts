@@ -117,13 +117,13 @@ export const PROGRAMS: readonly Program[] = [
     files: ['%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'],
     asks: [['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', '<the script in src/win-host.ts>']],
     uses: [
-      'New-Object', 'Where-Object', 'ConvertTo-Json', 'Add-Type', 'Get-CimInstance', 'New-CimInstance', 'Invoke-CimMethod', 'Win32_Volume', 'Win32_VideoController', 'Win32_PnPEntity', 'GetDeviceProperties',
+      'New-Object', 'Where-Object', 'ForEach-Object', 'ConvertTo-Json', 'Add-Type', 'Get-CimInstance', 'New-CimInstance', 'Invoke-CimMethod', 'Win32_Volume', 'Win32_VideoController', 'Win32_PnPEntity', 'GetDeviceProperties',
       'System.Diagnostics.PerformanceCounter', 'System.Diagnostics.PerformanceCounterCategory', 'System.Diagnostics.CounterSampleCalculator', 'System.Diagnostics.Process',
       'System.Net.NetworkInformation.NetworkInterface', 'System.Net.IPAddress', 'System.IO.DriveInfo', 'System.IO.DriveType',
       'Microsoft.Win32.Registry', 'System.Windows.Forms.SystemInformation',
-      // How fast the battery charges and what it holds, which the one above does not say. It is part of
-      // Windows, as the rest is, and only its report is read.
-      'Windows.Devices.Power.Battery',
+      // How fast the battery charges and what it holds, which the one above does not say, and how many times
+      // it has been charged. They are part of Windows, as the rest is, and only that is read of them.
+      'Windows.Devices.Power.Battery', 'BatteryCycleCount',
       'System.IO.StreamWriter', 'System.Text.UTF8Encoding', 'System.Collections.ArrayList', 'System.Collections.Generic.List'
     ],
     why: "Memory, network, disks, GPU, battery, temperature, power, processes and how long the virtual machines have run, from Windows' own counters. Where those have none of these, the names of the programs that are open say whether there is one of another maker. One is kept running, because starting it is what costs."
@@ -253,7 +253,7 @@ export const PROGRAMS: readonly Program[] = [
     on: 'Mac',
     files: ['/usr/bin/pmset'],
     asks: [['-g', 'batt']],
-    why: 'The battery.'
+    why: 'The battery: its charge, whether it is in use and for how long it lasts.'
   },
   {
     on: 'Mac',
@@ -270,6 +270,13 @@ export const PROGRAMS: readonly Program[] = [
       'IOServiceMatching', 'IOServiceGetMatchingService', 'IOServiceOpen', 'IOServiceClose', 'IOObjectRelease', 'IOConnectCallStructMethod'
     ],
     why: "The temperature of the processor and the GPU, from the Mac's own sensors. It only reads them."
+  },
+  {
+    on: 'Mac',
+    files: ['/usr/bin/osascript'],
+    asks: [['-l', 'JavaScript', '-e', '<the script in src/mac-system.ts>']],
+    uses: ['Foundation', 'IOKit', 'IOServiceMatching', 'IOServiceGetMatchingService', 'IORegistryEntryCreateCFProperty', 'IOObjectRelease'],
+    why: "The watts that go into the battery or out of it, what it can hold and how many times it has been charged. Each figure is asked for by its name: the battery's serial number is beside them, and `ioreg` would print it."
   },
   {
     on: 'Mac',
@@ -320,6 +327,6 @@ export const OVER_SSH: readonly HostScript[] = [
       'IORegistryEntryFromPath', 'IORegistryEntryCreateCFProperty',
       'host_processor_info', 'getloadavg', 'vm_deallocate', 'memcpy', 'read', 'write', 'exit'
     ],
-    why: "It is asked for the programs of Mac above, and for no other. `osascript` is kept running, for the temperatures and for how busy each core is, which it asks the kernel; it reads the questions and writes the answers by itself. `top` is kept running too, for the memory of each process, and `awk` marks what it says."
+    why: "It is asked for the programs of Mac above, and for no other. `osascript` is kept running, for the temperatures, for the battery and for how busy each core is, which it asks the kernel; it reads the questions and writes the answers by itself. `top` is kept running too, for the memory of each process, and `awk` marks what it says."
   }
 ]

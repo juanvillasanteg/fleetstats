@@ -1,9 +1,12 @@
 // A Mac's network, disk, GPU and battery (src/mac-system.ts), with invented command output.
+import { runInNewContext } from 'node:vm'
 import { assert, describe, test } from 'orca/testing'
 import type { ExecFile, ExecResult } from '../src/mac-memory.ts'
 import {
   diskSpaceOf,
   isInterfaceName,
+  MAC_BATTERY_KEYS,
+  MAC_BATTERY_SCRIPT,
   MAC_TEMP_SCRIPT,
   MacSystemReader,
   OSASCRIPT_PATH,
@@ -12,6 +15,7 @@ import {
   parseDiskStats,
   parseGpu,
   parseNetstat,
+  parseMacBattery,
   parsePmset,
   SMC_KEYS,
   smcKeyList,
@@ -21,6 +25,7 @@ import {
   TEMP_RETRY_MS,
   TEMP_TRIES
 } from '../src/mac-system.ts'
+import { FIXED_MS } from '../src/battery.ts'
 
 const NETSTAT_HEAD = 'Name       Mtu   Network       Address            Ipkts Ierrs     Ibytes    Opkts Oerrs     Obytes  Coll'
 const netstat = (iface: string, rx: number, tx: number, address = '02:00:00:00:00:01'): string =>
@@ -111,6 +116,21 @@ describe('parsers', () => {
     assert.equal(parsePmset('no power line here'), null)
   })
 
+  test('the battery in the I/O registry: the watts, what it holds and how many times it has been charged', () => {
+    const said = { Amperage: -1_250, Voltage: 11_200, AppleRawMaxCapacity: 4_100, MaxCapacity: 100, DesignCapacity: 5_000, CycleCount: 193 }
+    const read = (over: object = {}) => parseMacBattery(JSON.stringify({ ...said, ...over }))!
+    const wear = { capacity: { now: 4_100, new: 5_000, unit: 'mAh' }, cycles: [193] }
+    assert.deepEqual(read(), { watts: -14, wear })
+    assert.equal(read({ Amperage: 2 ** 32 - 1_250 }).watts, -14, 'as if it had no sign')
+    assert.equal(read({ Amperage: 3_750 }).watts, 42)
+    assert.equal(read({ Voltage: undefined }).watts, null)
+    assert.deepEqual(read({ AppleRawMaxCapacity: undefined }).wear, { cycles: [193] }, '100 is a percentage')
+    assert.deepEqual(read({ AppleRawMaxCapacity: undefined, MaxCapacity: 4_100 }).wear, wear, 'and this is not')
+    assert.deepEqual(read({ CycleCount: 0, DesignCapacity: 'big' }), { watts: -14 })
+    for (const text of ['{}', `{"Amperage":${'9'.repeat(2_000)}}`]) assert.deepEqual(parseMacBattery(text), { watts: null }, text.slice(0, 20))
+    for (const text of [null, '', '[]', 'battery', '7', 'null']) assert.equal(parseMacBattery(text), null, 'it has not answered')
+  })
+
   test('disk space: the container size, and used = size − available', () => {
     assert.deepEqual(diskSpaceOf({ bsize: 4096, blocks: 1_000, bavail: 400 }), { total: 4_096_000, used: 2_457_600 })
     assert.equal(diskSpaceOf({ bsize: 4096, blocks: 1_000, bavail: 2_000 }), null)
@@ -123,7 +143,7 @@ describe('parsers', () => {
 
 /** A scripted Mac: what each command prints now, and a clock that only moves when told. */
 function fakeMac() {
-  const state = { t: 0, iface: 'en0', rx: 1_000_000, tx: 50_000, disks: [{ id: '0xa', read: 10_000_000, write: 5_000_000 }], gpu: 20 as number | null, battery: "Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t70%; charging; 0:40 remaining present: true", fail: new Set<string>() }
+  const state = { t: 0, iface: 'en0', rx: 1_000_000, tx: 50_000, disks: [{ id: '0xa', read: 10_000_000, write: 5_000_000 }], gpu: 20 as number | null, battery: "Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t70%; charging; 0:40 remaining present: true", registry: '{"Amperage":3000,"Voltage":12000}', fail: new Set<string>() }
   const calls: string[] = []
   const exec: ExecFile = async (file, args) => {
     calls.push(file.split('/').pop()!)
@@ -135,11 +155,12 @@ function fakeMac() {
     if (name === 'ioreg' && args.includes('IOBlockStorageDriver')) return ok(disks(state.disks))
     if (name === 'ioreg') return ok(state.gpu === null ? '' : gpus(state.gpu))
     if (name === 'pmset') return ok(state.battery)
+    if (name === 'osascript') return ok(state.registry)
     return ok('')
   }
   const statfs = () => ({ bsize: 4096, blocks: 250_000_000, bavail: 100_000_000 })
   const reader = new MacSystemReader({ exec, mono: () => state.t, statfs, platform: 'darwin', cpuModel: '' })
-  return { state, calls, reader }
+  return { state, calls, exec, reader }
 }
 
 describe('MacSystemReader', () => {
@@ -218,6 +239,61 @@ describe('MacSystemReader', () => {
     assert.equal(mac.reader.snapshot()!.gpu, null)
   })
 
+  test('a battery has its watts, and one that is plugged in may be in use; a Mac without one is not asked for them', async () => {
+    const mac = fakeMac()
+    const read = async (battery: string, registry: string): Promise<unknown[]> => {
+      Object.assign(mac.state, { battery, registry })
+      await mac.reader.refresh()
+      mac.state.t += SYSTEM_CADENCE.batteryMs
+      const { present, state, source, watts } = mac.reader.snapshot()!.battery!
+      return [present, state, source, watts, mac.calls.filter((name) => name === 'osascript').length]
+    }
+    const plugged = "Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t70%; "
+    assert.deepEqual(await read(`${plugged}charging; 0:40 remaining present: true`, '{"Amperage":3000,"Voltage":12000}'), [true, 'charging', 'ac', 36, 1])
+    assert.deepEqual(await read(`${plugged}AC attached; not charging present: true`, '{"Amperage":-500,"Voltage":12000}'), [true, 'discharging', 'ac', -6, 2])
+    assert.deepEqual(await read(`${plugged}charging; 0:40 remaining present: true`, 'execution error'), [true, 'charging', 'ac', undefined, 3], 'the rest is still told')
+    assert.deepEqual(await read("Now drawing from 'AC Power'\n", '{"Amperage":3000,"Voltage":12000}'), [false, null, 'ac', undefined, 3])
+  })
+
+  test('watts that never change are not measured, on a Mac either', async () => {
+    const mac = fakeMac()
+    const watts: unknown[] = []
+    for (let i = 0; i <= FIXED_MS / SYSTEM_CADENCE.batteryMs; i += 1) {
+      await mac.reader.refresh()
+      watts.push(mac.reader.snapshot()!.battery?.watts)
+      mac.state.t += SYSTEM_CADENCE.batteryMs
+    }
+    assert.deepEqual([watts[0], watts.at(-2), watts.at(-1)], [36, 36, undefined])
+    assert.equal(mac.reader.snapshot()!.battery?.minutesRemaining, 40, 'macOS says the time by itself')
+  })
+
+  test('how worn it is stays while the script does not answer, and goes when it says that it does not know', async () => {
+    const mac = fakeMac()
+    const wearAt = async (registry: string): Promise<unknown> => {
+      mac.state.registry = registry
+      await mac.reader.refresh()
+      mac.state.t += SYSTEM_CADENCE.batteryMs
+      return mac.reader.snapshot()!.battery!.wear
+    }
+    const worn = { cycles: [87] }
+    assert.deepEqual([await wearAt('{"CycleCount":87}'), await wearAt('execution error'), await wearAt(''), await wearAt('{}'), await wearAt('')], [worn, worn, worn, undefined, undefined])
+  })
+
+  test('while memory is critical only the level of the battery is read, and how worn it is stays', async () => {
+    const mac = fakeMac()
+    mac.state.registry = '{"Amperage":3000,"Voltage":12000,"AppleRawMaxCapacity":5906,"DesignCapacity":6249,"CycleCount":87}'
+    let heavy = true
+    const reader = new MacSystemReader({ exec: mac.exec, mono: () => mac.state.t, statfs: () => null, platform: 'darwin', cpuModel: '', heavyAllowed: () => heavy })
+    await reader.refresh()
+    const { watts, ...rest } = reader.snapshot()!.battery!
+    assert.deepEqual([watts, rest.wear], [36, { capacity: { now: 5_906, new: 6_249, unit: 'mAh' }, cycles: [87] }])
+    heavy = false
+    mac.state.t = SYSTEM_CADENCE.batteryMs
+    await reader.refresh()
+    assert.deepEqual(reader.snapshot()!.battery, rest)
+    assert.deepEqual(['pmset', 'osascript'].map((name) => mac.calls.filter((call) => call === name).length), [2, 1])
+  })
+
   test('the I/O Kit reads wait while memory is critical', async () => {
     const mac = fakeMac()
     let heavy = false
@@ -245,6 +321,44 @@ describe('MacSystemReader', () => {
     const reader = new MacSystemReader({ exec: async () => { throw new Error('spawn EAGAIN') }, mono: () => 0, statfs: () => null, platform: 'darwin' })
     await reader.refresh()
     assert.deepEqual(reader.snapshot(), { net: null, disk: null, gpu: null, battery: null })
+  })
+})
+
+describe('the script for the battery', () => {
+  /** It runs here for real, as `osascript` runs it, but with an I/O registry that is invented. */
+  function registry(properties: Record<string, unknown> | null) {
+    const asked: string[] = []
+    const left = new Set<number>()
+    const { ObjC, $ } = {
+      ObjC: { import: () => undefined, bindFunction: () => undefined, unwrap: (value: unknown) => (value as { is: unknown } | null)?.is },
+      $: Object.assign((text: string) => ({ is: text }), {
+        IOServiceMatching: (name: string) => ({ is: name }),
+        IOServiceGetMatchingService: (_port: number, { is }: { is: string }) => (is === 'AppleSmartBattery' && properties ? (left.add(7), 7) : 0),
+        IORegistryEntryCreateCFProperty: (service: number, key: { is: string }) => {
+          assert.ok(left.has(service))
+          asked.push(key.is)
+          return Object.hasOwn(properties!, key.is) ? { is: properties![key.is] } : null
+        },
+        IOObjectRelease: (service: number) => void left.delete(service)
+      })
+    }
+    const run = (script: string, name: string): string => runInNewContext(`${script}\n${name}()`, { ObjC, $ }) as string
+    return { asked, left, run }
+  }
+  const all = { Amperage: -1_250, Voltage: 11_200, AppleRawMaxCapacity: 4_100, MaxCapacity: 100, DesignCapacity: 5_000, CycleCount: 193, Serial: 'EXAMPLE', BatterySerialNumber: 'EXAMPLE', IsCharging: false }
+
+  test('asks for each figure by its name, and for nothing that is beside them', () => {
+    const { asked, left, run } = registry(all)
+    const said = run(MAC_BATTERY_SCRIPT, 'run')
+    assert.deepEqual(parseMacBattery(said), { watts: -14, wear: { capacity: { now: 4_100, new: 5_000, unit: 'mAh' }, cycles: [193] } })
+    assert.deepEqual([asked, left.size], [[...MAC_BATTERY_KEYS], 0])
+    assert.equal(MAC_BATTERY_KEYS.some((key) => /serial/i.test(key)), false)
+    assert.equal(/CreateCFProperties|serial/i.test(MAC_BATTERY_SCRIPT), false, 'nor for all of them at once')
+  })
+
+  test('leaves out what is not there or is no figure, and says nothing of a Mac without a battery', () => {
+    assert.equal(registry({ Voltage: 11_200, CycleCount: 'many' }).run(MAC_BATTERY_SCRIPT, 'run'), '{"Voltage":11200}')
+    assert.equal(registry(null).run(MAC_BATTERY_SCRIPT, 'run'), '{}')
   })
 })
 

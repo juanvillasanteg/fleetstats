@@ -159,7 +159,7 @@ describe('the beacon', () => {
     assert.equal(read(line)!.days.length, DAYS_TOLD)
     const own = line.length - encodeBeacon(large, meta)!.length
     assert.ok(own < 900, `${own} letters, once a minute`)
-    // Nor does it take the place of what the computer is, if both are ever in one line, with twice as many cores.
+    // Nor does it take the place of what the computer is, which is in the same line, with twice as many cores.
     const about: About = { system: 'Example Linux 12 (long term support)', model: 'Example B650 WIFI rev 1.2', board: true, memory: { slots: 4, kinds: [0, 1, 2, 3].map((at) => ({ at: [at], bytes: 32 * 2 ** 30, type: 'DDR5', speed: 6_000, top: 6_400, maker: 'Example Memory', part: `EX32G60C30-${at}` })) } }
     const all = encodeBeacon({ ...large, about, cores: 512, cpu: { total: 50, perCore: Array.from({ length: 512 }, () => 100) } }, { ...meta, traffic: most })!
     const told = decodeBeacon(all)!
@@ -300,7 +300,7 @@ describe('this computer', () => {
     assert.equal(all.length, 240)
     const midnight = new Date(2027, 0, 13).getTime()
     const [early, late] = [saying.filter(({ t }) => t < midnight), saying.filter(({ t }) => t >= midnight)]
-    assert.deepEqual([early[0]!.seq, early.slice(1).map(({ seq }) => seq), late[0]!.t - midnight], [3, Array.from({ length: 10 }, (_, i) => 6 + 12 * i), 0])
+    assert.deepEqual([early[0]!.seq, early.slice(1).map(({ seq }) => seq), late[0]!.t - midnight], [3, Array.from({ length: 9 }, (_, i) => 12 + 12 * i), 0])
     assert.deepEqual([late.length, late.at(-1)!.traffic!.days.map(([day]) => day - TUESDAY)], [11, [0, 1]])
     assert.deepEqual(w.mounted.refusals, [])
     await w.mounted.deactivate()

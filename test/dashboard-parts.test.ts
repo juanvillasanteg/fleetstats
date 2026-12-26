@@ -730,7 +730,7 @@ describe('the watts', () => {
     const { host } = named('three', 'local')
     const card = cardOf(host, 'power')!
     assert.match(card.note.text, /^up to 3\d W · CPU only$/)
-    assert.deepEqual([card.note.why, card.blocks.map(({ kind }) => kind)], ['Only the CPU says what it draws.', ['graph']])
+    assert.deepEqual([card.note.why, card.blocks.map(({ kind }) => kind)], [`Only the CPU says what it draws. ${en['why.power.laptop']}`, ['graph']])
     assert.equal(kinds(panelOf('power', host)), 'graph:cpuw heaviest')
     assert.match(blockOf(panelOf('power', host).blocks, 'graph')!.chart.total!, /^1\d Wh$/, 'and what it comes to')
     const asleep = ready(withSystem(both.machine, { power: { cpuW: 40, gpuW: null } }))
@@ -787,7 +787,9 @@ describe('a battery', () => {
     const { machine } = named('three', 'local')
     const bat = machine.history.t.map((at) => (levels ? Math.round(levels((at - NOW) / MIN)) : null))
     const now = { present: true, percent: bat.at(-1) ?? 60, state: 'discharging', source: 'battery', minutesRemaining: null, ...reading } as BatteryReading
-    const host = ready({ ...withSystem(machine, { battery: now }), history: { ...machine.history, bat } })
+    // Of an earlier version, which says nothing of its watts.
+    const { bw: _, ...history } = machine.history
+    const host = ready({ ...withSystem(machine, { battery: now }), history: { ...history, bat } })
     return { ...host, fleet: { ...host.fleet, period: period * MIN } }
   }
   const levelOf = (host: Host) => blockOf(cardOf(host, 'battery')!.blocks, 'graph')!.chart
@@ -817,6 +819,20 @@ describe('a battery', () => {
     assert.deepEqual([levelOf(host).next!.to, spec.charging], [100, [{ from: NOW, to: NOW + 30 * MIN }]])
     assert.equal(frame.end - NOW, 30 * MIN, 'it takes no more room than what has been')
     assert.ok(slots.at(-1)!.mean < 76, 'and then it is not at its end yet')
+  })
+  test('that is nearly full says that it is only about, because it charges more slowly there, unless a Mac has counted on that', () => {
+    const note = (percent: number, platform: string, reading: object = { state: 'charging', ...PLUGGED }) => {
+      const { machine } = battery(() => percent, { ...reading, minutesRemaining: 23 })
+      return cardOf(ready({ ...machine, host: { ...machine.host, platform } }), 'battery')!.note
+    }
+    const why = 'An estimate from how fast it charges now. A battery takes longer near the end, so it can be more.'
+    for (const platform of ['win32', 'linux']) assert.deepEqual([note(79, platform), note(80, platform), note(97, platform)], [{ text: '23 min to go', why: '' }, ...Array(2).fill({ text: 'about 23 min to go', why })], platform)
+    assert.deepEqual([note(97, 'darwin').text, note(97, 'win32', {}).text], ['23 min to go', '23 min left'])
+  })
+  test('that is full has no pace, though the system says for a while that it charges', () => {
+    const at = (last: number): Host => battery((minute) => Math.min(last, last + 1 + minute / 2), { state: 'charging', ...PLUGGED })
+    assert.deepEqual([99, 100].map((last) => rows(panelOf('battery', at(last)))['Pace']), ['+30% an hour', undefined])
+    assert.deepEqual([cardOf(at(100), 'battery')!.note.text, levelOf(at(100)).next], ['charging', null])
   })
   test('that is full and plugged in is not charging, however long it has been', () => {
     for (const [state, percent, words] of [['charged', 100, 'charged'], ['not-charging', 80, 'plugged in'], ['charging', 80, 'charging']] as const) {
@@ -889,6 +905,112 @@ describe('a battery', () => {
     assert.deepEqual([red({}), red({ state: 'charging', ...PLUGGED })], [[true, true], [false, false]])
   })
 
+  describe('says the watts', () => {
+    const wear = { capacity: { now: 46.2, new: 57, unit: 'Wh' as const }, cycles: [193] }
+    /** One with these watts, by minutes before now, and now the last of them. */
+    const flowing = (flow: (minute: number) => number | null, reading: object = {}, levels: (minute: number) => number = () => 47): Host => {
+      const host = battery(levels, reading)
+      const bw = host.machine.history.t.map((at) => flow((at - NOW) / MIN))
+      const system = { ...host.machine.system!, battery: { ...host.machine.system!.battery!, ...(bw.at(-1) !== null && { watts: bw.at(-1)! }), ...reading } }
+      return ready({ ...host.machine, system, history: { ...host.machine.history, bw } })
+    }
+    const flowIn = (host: Host) => panelOf('battery', host).blocks.flatMap((block) => (block.kind === 'graph' && block.chart.id === 'flow' ? [block.chart] : []))[0]
+    /** On its card, and of the graph in its panel. */
+    const told = (host: Host): unknown[] => {
+      const { note, more } = cardOf(host, 'battery')!
+      const chart = flowIn(host)
+      return [note.text, more?.[0] ?? null, chart ? `${chart.note.text}, ${chart.figure?.value} ${chart.figure?.unit}` : null]
+    }
+    const CHARGING = { state: 'charging', ...PLUGGED }
+
+    test('that go into it while it charges, and are not what the laptop uses', () => {
+      const host = flowing(() => 42, { ...CHARGING, minutesRemaining: 31 })
+      assert.deepEqual(told(host), ['31 min to go', '+42 W', 'into the battery, +42 W'])
+      assert.match(flowIn(host)!.note.why, /What the laptop itself uses comes from the charger, and nothing says how much that is\.$/)
+    })
+    test('that the whole laptop uses, only on battery', () => {
+      const host = flowing(() => -14.2, { minutesRemaining: 130 })
+      assert.deepEqual(told(host), ['2h 10m left', '14 W', 'the whole laptop, 14 W'])
+      const said = (reading: object): unknown => told(flowing(() => -14.2, { minutesRemaining: 130, ...reading }))[2]
+      for (const source of ['ac', 'ups', null]) assert.equal(said({ source }), 'out of the battery, −14 W', String(source))
+    })
+    test('that go out of it while it is plugged in, and that it is', () => {
+      const host = flowing(() => -8, { ...PLUGGED, minutesRemaining: 268 })
+      assert.deepEqual(told(host), ['4h 28m left · plugged in', '−8.0 W', 'out of the battery, −8.0 W'])
+      const { note, battery: cell } = cardOf(host, 'battery')!
+      assert.deepEqual([note.why, flowIn(host)!.note.why, cell!.plugged], [en['why.pluggedInUse'], en['why.pluggedInUse'], true])
+      assert.deepEqual(told(flowing(() => -8, PLUGGED)).slice(0, 2), ['plugged in', '−8.0 W'], 'and when nobody knows how long is left')
+    })
+    test('that are none when it is full, with what went in before; and has no graph of nothing', () => {
+      const full = { state: 'charged', ...PLUGGED, percent: 100 }
+      assert.deepEqual(told(flowing((minute) => (minute < -10 ? 40 : 0), full)), ['charged', null, 'nothing goes in or out, 0 W'])
+      assert.deepEqual(told(flowing(() => 0, full)), ['charged', null, null])
+    })
+    test('and nothing of them where they are not told, as with an earlier version', () => {
+      const host = battery((minute) => 60 + minute / 2, { ...CHARGING, minutesRemaining: 80 })
+      assert.deepEqual([told(host), kinds(panelOf('battery', host))], [['1h 20m to go', null, null], 'graph:bat heaviest table'])
+      const lost = flowing((minute) => (minute > -1 ? null : -14), { minutesRemaining: 130 })
+      assert.deepEqual([told(lost).slice(0, 2), flowIn(lost)!.figure], [['2h 10m left', null], null], 'not those of a moment ago')
+    })
+    test('up and down on the same scale, with the most that went each way, and an average only of one way', () => {
+      const host = flowing((minute) => (minute < -20 ? -14 : 42))
+      const { top, marks, extremes, bothWays } = flowIn(host)!
+      assert.deepEqual([top, bothWays, marks], [50, true, [{ at: 100, text: '50 W' }, { at: 50, text: '0' }, { at: 0, text: '50 W' }]])
+      const named = extremes.map(({ name, value }) => `${name.replace(/, .*/, '')} ${value}`)
+      assert.deepEqual(named, ['Most in +42 W', 'Most out −14 W'])
+      const out = flowIn(flowing((minute) => (minute < -20 ? -30 : -12)))!
+      assert.deepEqual([out.top, out.extremes.map(({ name, value }) => `${name.replace(/, .*/, '')} ${value}`)], [30, ['Most out −30 W', 'Average −18 W']])
+    })
+    test('read off the graph with their sign, whichever way they went', () => {
+      const chart = flowIn(flowing((minute) => (minute < -20 ? -14 : minute < -10 ? 0 : 42)))!
+      const divided = divide(chart, 'bars', 160, 30 * MIN, NOW)
+      assert.deepEqual([1, 7, 13].map((k) => { const { figure } = readOff(chart, readAt(divided, 'bars', k)); return `${figure.value} ${figure.unit}` }), ['−14 W', '0 W', '+42 W'])
+      const uneven = flowIn(flowing((minute) => (minute % 1 ? -20 : -8)))!
+      assert.match(readOff(uneven, readAt(divide(uneven, 'bars', 160, 30 * MIN, NOW), 'bars', 7)).note.text, /^\d\d:\d\d-\d\d:\d\d$/, 'the highest of what goes out is the least of it')
+    })
+    test('and its level is green when something went in, from the first moment', () => {
+      // Plugged in 12 minutes ago, and its level went up only 4 later.
+      const levels = (minute: number): number => (minute < -8 ? 50 : 50 + (minute + 8))
+      const [span, ...others] = levelOf(flowing((minute) => (minute < -12 ? -14 : 42), CHARGING, levels)).charging!
+      assert.deepEqual([others.length, Math.round((span!.from - NOW) / MIN), span!.to], [0, -12, Number.POSITIVE_INFINITY])
+      const held = levelOf(flowing((minute) => (minute < -12 ? 42 : 0), { state: 'not-charging', ...PLUGGED }, () => 80)).charging!
+      assert.deepEqual(held.map(({ from, to }) => [from, to].map((at) => Math.round((at - NOW) / MIN))), [[-30, -12]], 'at 80% it takes no more')
+      const partly = levelOf(flowing((minute) => (minute < -10 ? null : 42), CHARGING, (minute) => 60 + minute)).charging!
+      assert.deepEqual([partly.length, Math.round((partly[0]!.from - NOW) / MIN)], [1, -30], 'before they were told, by its level')
+    })
+    test('and those of the chips say that they are not the whole laptop', () => {
+      const why = (host: Host): string => cardOf(host, 'power')!.note.why
+      assert.match(why(named('three', 'local').host), /What the whole laptop uses, its screen too, is told by its battery, only while it is not plugged in\./)
+      assert.match(why(named('three', 'linux-amd').host), /The chips' own figures, not what the plug gives\./)
+    })
+
+    describe('and how worn it is', () => {
+      const healthIn = (over: object) => blockOf(panelOf('battery', flowing(() => -14, { wear: { ...wear, ...over } })).blocks, 'fill')
+      test('by what it holds and what it held, with how many times it has been charged', () => {
+        const { title, note, figure, full, left, right, even } = healthIn({})!
+        assert.deepEqual([title!.text, note!.text, figure, Math.round(full), left, right, even], ['Health', '193 cycles', { value: '81', unit: '%' }, 81, '46.2 Wh now', '57.0 Wh new', true])
+        assert.equal(healthIn({ cycles: undefined })!.note, undefined)
+        assert.deepEqual([healthIn({ cycles: [1] })!.note!.text, healthIn({ cycles: [193, 45] })!.note!.text, healthIn({ cycles: [1_204] })!.note!.text], ['1 cycle', '193 + 45 cycles', '1,204 cycles'])
+      })
+      test('and no more than whole, nor a warning, in any case', () => {
+        const fresh = healthIn({ capacity: { now: 58.6, new: 57, unit: 'Wh' } })!
+        assert.deepEqual([fresh.figure!.value, fresh.full, fresh.left], ['100', 100, '58.6 Wh now'])
+        const worn = healthIn({ capacity: { now: 12, new: 57, unit: 'Wh' } })!
+        assert.deepEqual([worn.figure!.value, worn.figure!.red], ['21', undefined])
+      })
+      test('in the unit it says, and with only the count where it says no more', () => {
+        assert.deepEqual([healthIn({ capacity: { now: 4_100, new: 5_000, unit: 'mAh' } })!.left], ['4,100 mAh now'])
+        const only = panelOf('battery', flowing(() => -14, { wear: { cycles: [193, 45] } }))
+        assert.deepEqual([blockOf(only.blocks, 'fill'), rows(only)['Cycles']], [undefined, '193 + 45'])
+        assert.equal('Cycles' in rows(panelOf('battery', flowing(() => -14, { wear }))), false)
+      })
+      test('after its level and its watts, and before the processes', () => {
+        assert.equal(kinds(panelOf('battery', flowing(() => -14, { wear }))), 'graph:bat graph:flow fill heaviest')
+        assert.equal(kinds(panelOf('battery', named('batteries', 'untold').host)), 'graph:bat graph:flow heaviest table')
+      })
+    })
+  })
+
   describe('was charging while its level went up', () => {
     const at = (levels: readonly (number | null)[], minutes = 1) => ({ t: levels.map((_, i) => NOW - (levels.length - 1 - i) * minutes * MIN), v: levels })
     const spans = (levels: readonly (number | null)[], still = false, minutes = 1): number[][] => climbsOf(at(levels, minutes), still).map(({ from, to }) => [from, to].map((at) => Math.round(((at - NOW) / MIN) * 100) / 100))
@@ -906,7 +1028,19 @@ describe('a battery', () => {
     test('without a break, when each point takes longer than usual', () => {
       const slowly = Array.from({ length: 31 }, (_, i) => 50 + Math.floor(i / 10))
       assert.deepEqual([spans(slowly, true), spans(slowly)], [[[-25, Infinity]], [[-25, 0]]])
+      assert.deepEqual(spans([50, 51, 52, ...Array(12).fill(52), 53, 54]), [[-16, 0]], 'nor when one of them does')
       assert.deepEqual(spans([50, 51, 52, ...Array(20).fill(52), 53, 54]), [[-24, -22], [-6, 0]], 'but one that was held at a level was not charging')
+    })
+    test('without a break too at 3% an hour or less, and not at less than 1%', () => {
+      /** Four points, one every `each` minutes, and as many after the last one. */
+      const up = (each: number): number[] => Array.from({ length: 5 * each }, (_, i) => 50 + Math.floor(i / each))
+      for (const each of [20, 30, 60]) {
+        const first = -4 * each + 1
+        assert.deepEqual([spans(up(each), true), spans(up(each))], [[[first - 5, Infinity]], [[first - 5, 1 - each]]], `${each} minutes`)
+      }
+      assert.equal(spans(up(61)).length, 4)
+      assert.deepEqual(spans([50, ...Array(25).fill(51), 52], true), [[-26, Infinity]], 'nor with only two of them')
+      assert.equal(spans([...up(20), ...Array(100).fill(54), ...up(20).map((level) => level + 5)]).length, 2, 'but for the time it was held')
     })
     test('and not when a single point comes and goes while it empties', () => {
       assert.deepEqual(spans([72, 71, 70, 71, 70, 69]), [])

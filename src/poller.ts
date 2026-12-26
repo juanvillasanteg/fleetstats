@@ -30,6 +30,7 @@ import {
   BEACON_STALE_INTERVALS,
   emptyTracker,
   readBeaconLog,
+  withTold,
   type BeaconTracker
 } from './beacon.ts'
 import { clipText, isPluginKey, TEXT_LIMITS } from './bounds.ts'
@@ -1059,7 +1060,8 @@ export class FleetPoller {
     slot.logReadAt = now
     slot.logPlannedAt = slot.due.beacon
     slot.latencyMs = latencyMs
-    const { records, latest } = readBeaconLog(lines)
+    const { records, latest: newest } = readBeaconLog(lines)
+    const latest = withTold(newest, records, slot.latest)
     if (ssh && latest) {
       // This sample was produced on demand, not replayed from a log.
       slot.offsetMs = latest.t - now
@@ -1080,11 +1082,7 @@ export class FleetPoller {
     }
     const wasFresh = slot.beaconFresh
     slot.tracker = assessed.tracker
-    // What the machine is and what it has moved each day are not in every line: the last one of its run that
-    // says each of them counts. Another run may be of a version that never does.
-    let { about, traffic }: Partial<BeaconRecord> = slot.latest?.run === latest?.run ? (slot.latest ?? {}) : {}
-    for (const one of records) if (one.run === latest?.run) [about, traffic] = [one.about ?? about, one.traffic ?? traffic]
-    slot.latest = latest && { ...latest, ...(about && { about }), ...(traffic && { traffic }) }
+    slot.latest = latest
     slot.latestKey = latest ? key : null
     slot.beaconFresh = assessed.fresh
     slot.beaconAge = assessed.ageMs
