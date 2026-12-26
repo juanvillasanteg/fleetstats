@@ -38,12 +38,12 @@ import { problemOf, type RemoteReader } from './ssh.ts'
 import { isSameHost, isSameName, type Known } from './same-host.ts'
 import { isAdded, type Kept } from './ssh-hosts.ts'
 import { MAC_FIGURES_MAX_AGE_MS, memoryElevated, memoryReasons, memorySummary, type HealthSettings, type MemoryRules } from './health.ts'
-import { CoreRing, MAX_CORES_KEPT } from './core-history.ts'
+import { LongCoreRing, MAX_CORES_KEPT } from './core-history.ts'
 import { HistoryRing } from './history.ts'
 import { beaconMemoryOf, beaconPoint, historyPointOf, mergeMachine } from './merge.ts'
 import { PROCESS_INTERVAL_MS, readProcessLog, type ProcessRecord } from './process-line.ts'
 import { t } from './i18n.ts'
-import type { BeaconRecord, DiagnosticsSample, FleetMode, HistoryPoint, LocalSample, LostReading, MacMemory, MachineState, PackedCores, Showing, SshProblem, SshSize, SshState } from './model.ts'
+import type { BeaconRecord, DiagnosticsSample, FleetMode, HistoryPoint, LocalSample, LostReading, MacMemory, MachineState, Minutes, PackedCoreMinutes, PackedCores, Showing, SshProblem, SshSize, SshState } from './model.ts'
 import {
   findPluginKeys,
   parseDiagnostics,
@@ -242,7 +242,7 @@ type Slot = {
   pointSeq: number
   history: HistoryRing
   /** What each core has done; null until it gives them. */
-  cores: CoreRing | null
+  cores: LongCoreRing | null
   state: MachineState
   lastLocalT: number | null
   /** Per worker run in its log, the highest beacon sequence already judged for alerts. */
@@ -529,6 +529,15 @@ export class FleetPoller {
   /** The load of each core of a machine over the last half hour, or null where it is not known. */
   coresOf(id: string): PackedCores | null {
     return this.slots.get(id)?.cores?.pack() ?? null
+  }
+
+  /** Each minute of a machine's last six hours, and of its cores', or since `since`; null with none. */
+  minutesOf(id: string, since?: number): Minutes | null {
+    return this.slots.get(id)?.history.minutes(this.deps.now(), since) ?? null
+  }
+
+  coreMinutesOf(id: string, since?: number): PackedCoreMinutes | null {
+    return this.slots.get(id)?.cores?.packMinutes(this.deps.now(), since) ?? null
   }
 
   /** One machine's merged state, or null for an id the poller does not know. */
@@ -1480,7 +1489,7 @@ export class FleetPoller {
   /** Adds a reading to what each core of a machine has done. */
   private keepCores(slot: Slot, loads: readonly number[] | null, at: number): void {
     if (!loads?.length || loads.length > MAX_CORES_KEPT) return
-    if (slot.cores?.count !== loads.length) slot.cores = new CoreRing(loads.length)
+    if (slot.cores?.count !== loads.length) slot.cores = new LongCoreRing(loads.length)
     slot.cores.add(loads, at)
   }
 

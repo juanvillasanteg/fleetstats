@@ -3,11 +3,12 @@
 // until the timeout). The fake clock only moves when told to. Every value here is invented.
 import { assert, describe, test } from 'orca/testing'
 import { encodeBeacon } from '../src/beacon.ts'
+import { estimateCloneBytes, PanelBridge } from '../src/bridge.ts'
 import type { CommandResult, CommandRunner } from '../src/cli.ts'
 import { FleetPoller, LOCAL_ID } from '../src/poller.ts'
 import { readSettings } from '../src/settings.ts'
 import { statusBarView } from '../src/status-bar.ts'
-import { diagnosticsFor, envelope, errorResult, FakeTime, flush, localSample, machineOf, okResult, timeoutResult } from './helpers.ts'
+import { diagnosticsFor, envelope, errorResult, FakeTime, flush, gaps, localSample, machineOf, okResult, timeoutResult } from './helpers.ts'
 
 /** Remote clocks run an hour ahead of ours, so anything judged on the wrong clock shows up. */
 const SKEW = 3_600_000
@@ -120,11 +121,11 @@ function beaconRing(time: FakeTime, platform = 'linux', since = START - 20 * 60_
 }
 
 /** A remote's plugin log: a beacon every 5 s (local time) from `since` until `stoppedAt()`
- *  (its worker stopped), each stamped with the remote's clock when it was written (`clock`), in
+ *  (its worker stopped), but for when the machine is `asleep`, each stamped with the remote's clock when it was written (`clock`), in
  *  the order written, in Orca's 200-line ring. */
 function beaconWriter(
   time: FakeTime,
-  options: { clock?: (local: number) => number; stoppedAt?: () => number; since?: number; cpu?: number } = {}
+  options: { clock?: (local: number) => number; stoppedAt?: () => number; since?: number; cpu?: number | ((local: number) => number); asleep?: (local: number) => boolean } = {}
 ) {
   const since = options.since ?? START - 20 * 60_000
   const clock = options.clock ?? ((local: number) => local + SKEW)
@@ -133,8 +134,10 @@ function beaconWriter(
     const total = Math.floor((end - since) / 5_000)
     const lines = []
     for (let q = Math.max(1, total - 199); q <= total; q += 1) {
-      const t = clock(since + q * 5_000)
-      const cpu = options.cpu ?? 30
+      const local = since + q * 5_000
+      if (options.asleep?.(local)) continue
+      const t = clock(local)
+      const cpu = typeof options.cpu === 'function' ? options.cpu(local) : (options.cpu ?? 30)
       const line = encodeBeacon(localSample({ t, platform: 'linux', cpu: { total: cpu, perCore: [cpu, cpu, cpu, cpu] } }), { run: 'run-a', seq: q, intervalMs: 5_000 })
       lines.push({ ts: t + 2, level: 'info', line })
     }
@@ -151,7 +154,6 @@ const tally = (tiers: string[]) => {
 const isLogs = (machine: string) => (args: string[]) => args[0] === 'plugin' && args[1] === 'logs' && machineOf(args) === machine
 const isDiag = (machine: string) => (args: string[]) => args[0] === 'diagnostics' && machineOf(args) === machine
 const isList = (machine: string) => (args: string[]) => args[0] === 'plugin' && args[1] === 'list' && machineOf(args) === machine
-const gaps = (times: number[]) => times.slice(1).map((t, i) => t - times[i]!)
 const running = [{ pluginKey: KEY, status: 'running', isDev: false }]
 
 describe('machines that hang', () => {
@@ -285,6 +287,103 @@ describe('history', () => {
     const reads = sim.times(isDiag('env-basic'), from).length
     assert.ok(reads >= 59 && reads <= 61, `${reads} diagnostics reads of a basic machine in 5 minutes`)
   })
+})
+
+describe('the minutes of a machine', () => {
+  const MIN = 60_000
+  /** The load of each minute is its number, so that one out of its place is seen. */
+  const cpu = (local: number): number => Math.ceil(local / MIN) % 100
+  const isAny = (args: string[]): boolean => machineOf(args) === 'env-a'
+  /** What each minute says, by the time it began, and that each is there once, in order, and is its own. */
+  function minutesOf(sim: ReturnType<typeof simulate>): Map<number, number | null> {
+    const { t, mean } = sim.poller.minutesOf('env-a')!
+    assert.ok(gaps(t).every((gap) => gap === MIN), 'none twice, missing or out of its place')
+    t.forEach((at, i) => assert.ok(mean.cpu![i] === null || Math.abs(mean.cpu![i]! - cpu(at)) <= 0.5, `${mean.cpu![i]} at ${cpu(at)}`))
+    return new Map(t.map((at, i) => [at - MIN / 2, mean.cpu![i]!]))
+  }
+  const holes = (minutes: Map<number, number | null>): number => [...minutes.values()].filter((value) => value === null).length
+
+  test('that has just been found go as far back as its log, and no further', async () => {
+    const sim = simulate({ envs: [{ id: 'env-a', name: 'A', runtimeId: 'rt-a' }] })
+    sim.plugins.set('env-a', running)
+    sim.logs.set('env-a', beaconWriter(sim.time, { since: START - 5 * 60 * MIN, cpu }))
+    assert.equal(sim.poller.minutesOf('env-a'), null)
+    sim.openPanel()
+    await sim.advance(MIN)
+    const minutes = minutesOf(sim)
+    // Orca keeps 200 lines of a log, which are all beacons here: 16 minutes and 40 seconds. And one more has passed.
+    assert.equal(minutes.size, 18)
+    assert.equal(holes(minutes), 0)
+    assert.equal(sim.poller.minutesOf('gone'), null)
+  })
+
+  for (const [name, by] of [['back', -60 * MIN], ['forward', 60 * MIN], ['right by some seconds', 40_000]] as const) {
+    test(`are each in its place when the clock of the machine is set ${name}`, async () => {
+      let stepAt = Number.POSITIVE_INFINITY
+      const clock = (local: number): number => local + SKEW + (local >= stepAt ? by : 0)
+      const sim: ReturnType<typeof simulate> = simulate({
+        envs: [{ id: 'env-a', name: 'A', runtimeId: 'rt-a' }],
+        respond: (args) => (isDiag('env-a')(args) ? { result: okResult(diagnosticsFor({ collectedAt: clock(sim.time.now()), runtimeId: 'rt-env-a', load1: 0.001 })), ms: 350 } : null)
+      })
+      sim.plugins.set('env-a', running)
+      sim.logs.set('env-a', beaconWriter(sim.time, { clock, cpu }))
+      sim.openPanel()
+      await sim.advance(10 * MIN)
+      stepAt = sim.time.now() + 2_500
+      await sim.advance(36 * MIN)
+      const { t, mean, ce } = sim.poller.minutesOf('env-a')!
+      assert.ok(gaps(t).every((gap) => gap === MIN), 'none twice, missing or out of its place')
+      // For some seconds what is known is an estimate from its load, or a beacon with the old clock.
+      const wrong = t.filter((at, i) => ce?.[i] !== 1 && Math.abs((mean.cpu![i] ?? -100) - cpu(at)) > 0.5)
+      assert.ok(wrong.length <= 1, `${wrong.length} minutes are not what they were`)
+      assert.equal(t.length, 46 + 17, 'those that have passed, and those that were in its log')
+    })
+  }
+
+  test('have a hole for as long as it was asleep, and none for a while in which it was only not asked', async () => {
+    const sleeps = { from: START + 5 * MIN, to: START + 17 * MIN }
+    const unasked = { from: START + 25 * MIN, to: START + 31 * MIN }
+    const during = ({ from, to }: { from: number; to: number }, at: number): boolean => at > from && at <= to
+    const sim: ReturnType<typeof simulate> = simulate({
+      envs: [{ id: 'env-a', name: 'A', runtimeId: 'rt-a' }],
+      respond: (args) => (isAny(args) && (during(sleeps, sim.time.now()) || during(unasked, sim.time.now())) ? { result: timeoutResult(), ms: 3_000 } : null)
+    })
+    sim.plugins.set('env-a', running)
+    sim.logs.set('env-a', beaconWriter(sim.time, { cpu, asleep: (local) => during(sleeps, local) }))
+    sim.openPanel()
+    await sim.advance(60 * MIN)
+    const minutes = minutesOf(sim)
+    for (const [at, value] of minutes) assert.equal(value === null, at >= sleeps.from && at < sleeps.to, `${(at - START) / MIN}`)
+  })
+
+  test('of a machine that is read once a minute, with no panel open, have no holes either', async () => {
+    const sim = simulate({ envs: [{ id: 'env-a', name: 'A', runtimeId: 'rt-a' }] })
+    sim.plugins.set('env-a', running)
+    sim.logs.set('env-a', beaconWriter(sim.time, { cpu }))
+    await sim.advance(45 * MIN)
+    assert.equal(holes(minutesOf(sim)), 0)
+    assert.ok(sim.times(isLogs('env-a')).length < 50)
+  })
+})
+
+test('what a panel is sent is the same after hours as after half an hour, and it is asked for the minutes apart', async () => {
+  const sim = simulate({ envs: [] })
+  const bridge = new PanelBridge({ source: sim.poller, post: () => {}, now: sim.time.now, cli: () => ({ path: null, source: null, error: null }), setTimeout: () => null, clearTimeout: () => {} })
+  const sizes = (): number[] => {
+    sim.poller.heartbeat()
+    return [bridge.snapshot(), bridge.flush()].map(estimateCloneBytes)
+  }
+  const pass = (ms: number): void => {
+    for (let done = 0; done < ms; done += 5_000) sim.time.advance(5_000)
+  }
+  pass(31 * 60_000)
+  await flush()
+  const before = sizes()
+  pass(6 * 60 * 60_000)
+  await flush()
+  sizes().forEach((size, i) => assert.ok(Math.abs(size - before[i]!) < 200, `${before} and then ${size}`))
+  assert.equal(sim.poller.minutesOf(LOCAL_ID)!.t.length, 360)
+  assert.equal(sim.poller.minutesOf(LOCAL_ID, sim.time.now() - 60 * 60_000)!.t.length, 60)
 })
 
 describe('remote plugin lists', () => {

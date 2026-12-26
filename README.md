@@ -113,7 +113,7 @@ FleetStats keeps one connection open while it reads the host, and sends it a scr
 - **It only looks.** It never changes anything on a host, and never closes a process other than the ones it starts itself.
 - **What it runs**: to read a computer it runs a few programs that are already there, such as PowerShell on Windows or `ps` on a Mac. [src/programs.ts](src/programs.ts) lists every one, on which system, what for and exactly what it is asked. FleetStats refuses to start any other, or to ask a host for it over SSH, and a test fails when the code and the list do not agree. The list also says what that cannot see.
 
-The history is kept in memory for half an hour and is lost when Orca closes.
+The history is kept in memory for six hours and is lost when Orca closes.
 
 ## Develop
 

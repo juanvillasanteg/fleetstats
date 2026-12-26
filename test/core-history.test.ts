@@ -4,12 +4,12 @@ import { assert, describe, test } from 'orca/testing'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { encodeBeacon } from '../src/beacon.ts'
 import { estimateCloneBytes, PanelBridge, SNAPSHOT_MAX_BYTES } from '../src/bridge.ts'
-import { CORE_STEP_MS, CoreRing, MAX_CORES_KEPT } from '../src/core-history.ts'
-import type { PackedCores } from '../src/model.ts'
+import { CORE_STEP_MS, coreMinutes, CoreRing, LongCoreRing, MAX_CORES_KEPT } from '../src/core-history.ts'
+import type { Minutes, PackedCoreMinutes, PackedCores } from '../src/model.ts'
 import { startMonitor, type MonitorDeps } from '../src/monitor.ts'
 import { FleetPoller, LOCAL_ID, type PollerDeps } from '../src/poller.ts'
 import { readSettings } from '../src/settings.ts'
-import { beaconLogs, diagnosticsFor, envelope, FakeCli, FakeTime, flush, isEnvList, localSample, machineOf, okResult } from './helpers.ts'
+import { beaconLogs, diagnosticsFor, dice, envelope, FakeCli, FakeTime, flush, isEnvList, localSample, machineOf, okResult } from './helpers.ts'
 
 const SEC = 1_000
 const MIN = 60 * SEC
@@ -87,6 +87,68 @@ describe('CoreRing', () => {
     })
     assert.ok(sizes[0]! < 8_000 && sizes[1]! < 62_000, String(sizes))
     assert.ok(sizes[2]! < SNAPSHOT_MAX_BYTES, 'the most that are kept fit in an answer')
+  })
+})
+
+describe('the last six hours of the cores, minute by minute', () => {
+  const asked = (ring: LongCoreRing, now: number, since?: number) => {
+    const packed = ring.packMinutes(now, since)
+    const read = packed && coreMinutes(packed)
+    return { packed, of: (minute: number) => { const found = read?.(NOW + minute * MIN); return found ? [[...found.mean], [...found.high]] : null } }
+  }
+
+  test('of each core the average and the highest of every minute, whether it has left the half hour or not', () => {
+    const ring = new LongCoreRing(2)
+    for (let s = 5; s <= 50 * 60; s += 5) ring.add([s % 60 === 5 ? 92 : 20, s <= 60 ? s : 7], NOW + s * SEC)
+    const { packed, of } = asked(ring, NOW + 50 * MIN)
+    assert.deepEqual([packed!.start, packed!.count], [NOW, 2])
+    assert.deepEqual([of(0), of(1), of(49), of(50), of(-1)], [[[26, 33], [92, 60]], [[26, 7], [92, 7]], [[26, 7], [92, 7]], null, null])
+    assert.equal(ring.since, NOW + 20 * MIN - CORE_STEP_MS, 'the half hour is as it was')
+    assert.deepEqual(asked(ring, NOW + 50 * MIN).packed, packed, 'asking changes nothing')
+    assert.deepEqual(asked(ring, NOW + 50 * MIN, NOW + 20 * MIN).packed!.start, NOW + 20 * MIN)
+  })
+
+  test('is what comes of all there has been, with its holes, and no more than six hours of it', () => {
+    const roll = dice(5)
+    const ring = new LongCoreRing(3)
+    const all: { at: number; loads: number[] }[] = []
+    let at = NOW
+    while (at < NOW + 9 * 60 * MIN) {
+      // Now and then nobody reads it for some minutes, or for hours.
+      at += roll(300) === 0 ? 151 * SEC + roll(roll(4) ? 20 * MIN : 3 * 60 * MIN) : 0
+      at = Math.ceil((at + 1) / CORE_STEP_MS) * CORE_STEP_MS
+      const loads = [roll(101), roll(101), roll(101)]
+      ring.add(loads, at)
+      all.push({ at, loads })
+    }
+    const now = Math.ceil(at / MIN) * MIN
+    const { packed, of } = asked(ring, now)
+    assert.ok(packed!.start >= now - 6 * 60 * MIN && packed!.start < now - 6 * 60 * MIN + 4 * 60 * MIN)
+    for (let minute = (now - NOW) / MIN - 360; minute < (now - NOW) / MIN; minute += 1) {
+      const read = all.filter((one) => one.at > NOW + minute * MIN && one.at <= NOW + (minute + 1) * MIN)
+      const each = (what: (loads: number[]) => number): number[] => [0, 1, 2].map((i) => what(read.map(({ loads }) => loads[i]!)))
+      assert.deepEqual(of(minute), read.length ? [each((loads) => Math.round(loads.reduce((a, b) => a + b) / loads.length)), each((loads) => Math.max(...loads))] : null, `minute ${minute}`)
+    }
+  })
+
+  test('is nothing once it is older than that, and begins again after it', () => {
+    const ring = new LongCoreRing(1)
+    assert.equal(ring.packMinutes(NOW), null)
+    for (let s = 5; s <= 40 * 60; s += 5) ring.add([50], NOW + s * SEC)
+    assert.ok(ring.packMinutes(NOW + 6 * 60 * MIN))
+    assert.equal(ring.packMinutes(NOW + 7 * 60 * MIN), null)
+    ring.add([9], NOW + 30 * 60 * MIN)
+    const { packed, of } = asked(ring, NOW + 30 * 60 * MIN)
+    assert.deepEqual([packed!.start, of(30 * 60 - 1)], [NOW + (30 * 60 - 1) * MIN, [[9], [9]]])
+  })
+
+  test('is a third more to send than to keep, and that of the most cores fits in what Orca lets an answer be', () => {
+    const sizes = [16, 128, MAX_CORES_KEPT].map((count) => {
+      const ring = new LongCoreRing(count)
+      for (let at = NOW; at <= NOW + 7 * 60 * MIN; at += MIN) ring.add(new Array<number>(count).fill(100), at)
+      return estimateCloneBytes({ machineId: 'a', minutes: ring.packMinutes(NOW + 7 * 60 * MIN) })
+    })
+    assert.ok(sizes[0]! < 16_000 && sizes[1]! < 124_000 && sizes[2]! < 2 ** 20, String(sizes))
   })
 })
 
@@ -206,7 +268,7 @@ describe('the worker keeps what each core does', () => {
   })
 })
 
-test('fleet.cores answers for one machine, null for one that gives none, and refuses a request with no id', async () => {
+test('fleet.cores and those of the minutes answer for one machine, null for one that gives none, and refuse a request with no id', async () => {
   const time = new FakeTime(NOW)
   const handlers = new Map<string, (input: unknown) => unknown>()
   const none = { dispose() {} }
@@ -234,5 +296,19 @@ test('fleet.cores answers for one machine, null for one that gives none, and ref
   assert.deepEqual(stretches(unpacked(cores), NOW, NOW + MIN), Array.from({ length: 12 }, () => [20, 40]))
   assert.deepEqual(ask({ id: 'gone' }), { machineId: 'gone', cores: null })
   assert.throws(() => ask(undefined), /needs \{ id \}/)
+  time.advance(3 * MIN)
+  const [minutes, ofCores] = [handlers.get('fleet.minutes')!, handlers.get('fleet.coreMinutes')!]
+  const told = minutes({ id: LOCAL_ID }) as { machineId: string; minutes: Minutes }
+  assert.deepEqual([told.machineId, told.minutes.t.length, told.minutes.mean.cpu], [LOCAL_ID, 4, [20, 20, 20, 20]])
+  const read = coreMinutes((ofCores({ id: LOCAL_ID }) as { minutes: PackedCoreMinutes }).minutes)
+  assert.deepEqual([...read(NOW + 3 * MIN)!.mean], [20, 40])
+  for (const [request, since, count] of [[minutes, NOW + 2 * MIN, 2], [minutes, 'yesterday', 4], [ofCores, NOW + 2 * MIN, 2]] as const) {
+    const { minutes: some } = request({ id: LOCAL_ID, since }) as { minutes: Minutes | PackedCoreMinutes }
+    assert.equal('t' in some ? some.t.length : atob(some.mean).length / some.count, count, String(since))
+  }
+  for (const request of [minutes, ofCores]) {
+    assert.deepEqual(request({ id: 'gone' }), { machineId: 'gone', minutes: null })
+    assert.throws(() => request(undefined), /needs \{ id \}/)
+  }
   await monitor.stop()
 })

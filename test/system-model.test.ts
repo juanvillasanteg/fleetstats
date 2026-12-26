@@ -4,7 +4,7 @@ import { assert, describe, test } from 'orca/testing'
 import { decodeBeacon, encodeBeacon } from '../src/beacon.ts'
 import { PanelBridge, estimateCloneBytes } from '../src/bridge.ts'
 import { DEFAULT_HEALTH } from '../src/health.ts'
-import { coreColumns, downsample, HistoryRing, toColumns } from '../src/history.ts'
+import { coreColumns, downsample, EXTRA_HISTORY_KEYS, HISTORY_WINDOW_MS, HistoryRing, toColumns } from '../src/history.ts'
 import { beaconPoint, historyPointOf, mergeMachine, processAvailability, systemPointOf } from '../src/merge.ts'
 import type { MacSystem, MachineState } from '../src/model.ts'
 import { LocalSampler, type CpuInfo, type OsSource } from '../src/sampler.ts'
@@ -137,7 +137,23 @@ describe('the sampler', () => {
 })
 
 describe('the bridge', () => {
-  test('a snapshot too large sheds the 1.2 history columns before thinning the rest', () => {
+  test('hosts that are read fast have fewer readings sent before any host goes without its columns', () => {
+    const end = 1_000_000 + HISTORY_WINDOW_MS
+    const ringOf = (every: number): HistoryRing => {
+      const ring = new HistoryRing()
+      const all = Object.fromEntries(EXTRA_HISTORY_KEYS.map((key) => [key, 5]))
+      for (let t = 1_000_000; t <= end; t += every) ring.add({ t, cpu: 50, mem: 40, ...all }, t, 400)
+      return ring
+    }
+    const state = merge({ id: 'local', kind: 'local', local: localSample({ platform: 'darwin' }) }) as MachineState
+    const entries = [1_000, 2_000, 2_000, 2_000, 2_000, 5_000, 5_000, 5_000, 5_000, 5_000].map((every, i) => ({ state: { ...state, id: `h${i}` }, history: ringOf(every) }))
+    const { machines } = new PanelBridge({ source: { entries: () => entries, mode: () => 'fast', intervalMs: () => 5_000 }, post: () => {}, now: () => end, cli: () => ({ path: null, source: null, error: null }), setTimeout: () => null, clearTimeout: () => {} }).snapshot()
+    assert.deepEqual(new Set(machines.map(({ history }) => Object.keys(history).length)), new Set([3 + EXTRA_HISTORY_KEYS.length]))
+    assert.deepEqual([machines[0]!.history.t.length, machines[1]!.history.t.length, machines[9]!.history.t.length], [361, 301, 361])
+    assert.ok(machines.every(({ history }) => history.t.at(-1) === end), 'with the newest')
+  })
+
+  test('a snapshot that is still too large sheds the 1.2 history columns before thinning the rest', () => {
     const ring = new HistoryRing()
     for (let i = 0; i < 360; i += 1) ring.add({ t: 1_000_000 + i * 5_000, cpu: 50, mem: 40, rx: 1e6, tx: 1e6, dr: 1e6, dw: 1e6, gpu: 5, bat: 80 }, 1_000_000 + 360 * 5_000)
     const state = merge({ id: 'local', kind: 'local', local: localSample({ platform: 'darwin' }) }) as MachineState
@@ -146,7 +162,9 @@ describe('the bridge', () => {
     const whole = bridge(10_000_000).snapshot()
     assert.equal(whole.machines[0]!.history.gpu?.length, 360)
     const size = estimateCloneBytes(whole)
-    const shed = bridge(size - 1).snapshot()
+    const thin = bridge(size - 1).snapshot()
+    assert.deepEqual([thin.machines[0]!.history.gpu?.length, thin.machines[0]!.history.cpu.length], [180, 180], 'one reading of each two, with everything')
+    const shed = bridge(Math.round(size * 0.45)).snapshot()
     assert.equal(shed.machines[0]!.history.gpu, undefined, 'the 1.2 columns went first')
     assert.equal(shed.machines[0]!.history.cpu.length, 360, 'the CPU history is whole')
   })

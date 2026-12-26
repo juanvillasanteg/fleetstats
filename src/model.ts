@@ -1,4 +1,5 @@
 // Shared data shapes for the worker, the panel bridge and the tests. Types only.
+import type { EXTRA_HISTORY_KEYS } from './history.ts'
 
 export type HealthLevel = 'ok' | 'busy' | 'strained' | 'critical'
 export type Tier = 'full' | 'basic'
@@ -408,14 +409,17 @@ export type HistoryPoint = {
   cpuEst?: boolean
 }
 
-/** The optional history keys, each present in columns only when some point has it
- *  (EXTRA_HISTORY_KEYS in src/history.ts lists them). */
-export type ExtraHistoryKey = 'cs' | 'rx' | 'tx' | 'dr' | 'dw' | 'gpu' | 'vram' | 'bat' | 'cw' | 'gw' | 'ct' | 'gt'
+/** The optional history keys, each present in columns only when some point has it. */
+export type ExtraHistoryKey = (typeof EXTRA_HISTORY_KEYS)[number]
 
 /** The load of each core over the last half hour (src/core-history.ts), in stretches of 5 s from
  *  `start`: `loads` is a byte for each core of each stretch, in base64, 0 to 100 or 255 where nothing
  *  was read. `last`: when the newest reading was. Times are the worker's. */
 export type PackedCores = { count: number; start: number; last: number; loads: string }
+
+/** The same of its last six hours, in minutes from `start` with none missing: the average of each core in
+ *  each, and the highest it was at in 5 s of it. */
+export type PackedCoreMinutes = { count: number; start: number; mean: string; high: string }
 
 /** Column form of a history ring, which is what crosses the panel bridge. `ram` and the optional
  *  columns are there only when some point has them. */
@@ -428,6 +432,28 @@ export type HistoryColumns = {
    *  is one, so a panel can leave estimates out of a measured CPU chart. */
   ce?: (1 | null)[]
 } & { [K in ExtraHistoryKey]?: (number | null)[] }
+
+/** What is told of each minute: every figure of the history, and two that come of two others at a moment.
+ *  `user` is what is left of the CPU without the system's, and `watts` what the CPU and the GPU draw
+ *  between them. How high those got cannot be known from how high each one did, which was at its own time. */
+export type MinuteFigure = 'cpu' | 'mem' | 'ram' | ExtraHistoryKey | 'user' | 'watts'
+type MinuteColumns = { [K in MinuteFigure]?: (number | null)[] }
+
+/** Each minute of a machine's last six hours that is over, oldest first and with none missing: one in
+ *  which nothing was read is null in every column. A figure is there only when it was read in some of
+ *  them. */
+export type Minutes = {
+  /** The middle of each, on the worker's clock. */
+  t: number[]
+  /** 1 where `cpu` is an estimate from the load, as nothing measured it in that minute. Present only when
+   *  there is one. */
+  ce?: (1 | null)[]
+  /** The average of the readings in it. There is none of `user`: it is `cpu` less `cs`, so that the two add
+   *  up. */
+  mean: Omit<MinuteColumns, 'user'>
+  high: MinuteColumns
+  low: MinuteColumns
+}
 
 export type HealthThresholds = { busy: number; strained: number; critical: number }
 

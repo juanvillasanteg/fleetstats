@@ -43,7 +43,7 @@ const WALL_JUMP_MS = 1_000
  * (by NTP or by hand) neither stops polling until the old time comes round again nor folds new
  * readings in among old ones. When the wall clock runs ahead of the monotonic one by more than a
  * second (sleep pauses the monotonic clock; or the clock was set forward) it follows, so readings
- * from before a sleep age out of the 30 minutes as they should. Panels work out its offset from
+ * from before a sleep are as old as they should. Panels work out its offset from
  * their own clock from each answer's `generatedAt`.
  */
 export function steadyClock(wall: () => number = Date.now, mono: () => number = () => performance.now()): () => number {

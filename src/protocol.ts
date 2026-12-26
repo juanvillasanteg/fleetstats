@@ -1,6 +1,6 @@
 // The panel <-> worker contract, declared once so the worker type-checks against it.
 // The panel (dashboard/src/data/binding.ts) follows the same names by hand.
-import type { FleetSnapshot, FleetUpdate, PackedCores, ProcessList, Showing, SshSetup, SshTest } from './model.ts'
+import type { FleetSnapshot, FleetUpdate, Minutes, PackedCoreMinutes, PackedCores, ProcessList, Showing, SshSetup, SshTest } from './model.ts'
 
 export {}
 
@@ -19,6 +19,13 @@ declare module 'orca' {
     /** What each core of one machine has done in the last half hour, asked for once, when it comes
      *  on screen: what is new since is in the states of each post. Null `cores` where none is kept. */
     'fleet.cores': { input: { id: string }; output: { machineId: string; cores: PackedCores | null } }
+    /** Each minute of one machine's last six hours, or since `since` (the worker's clock), for a panel that
+     *  shows more than the half hour every snapshot has. Asked for when it does, and again now and then
+     *  while it goes on: well before the readings it has been getting since cover more than that half
+     *  hour. Null `minutes` when there are none. */
+    'fleet.minutes': { input: { id: string; since?: number }; output: { machineId: string; minutes: Minutes | null } }
+    /** The same of each of its cores, apart because of its size. */
+    'fleet.coreMinutes': { input: { id: string; since?: number }; output: { machineId: string; minutes: PackedCoreMinutes | null } }
     /** What the person has chosen to read over SSH, and what there is to choose from. */
     'fleet.ssh': { input: undefined; output: SshSetup }
     /** Connects once to an alias the person has just chosen, for a paired host or (a null `id`) for
