@@ -12,11 +12,11 @@ import { STATUS_BAR_ID, statusBarView, TEXT_MAX, TOOLTIP_MAX, type StatusBarItem
 import { localSample, macMemory } from './helpers.ts'
 
 const GIB = 2 ** 30
-type Over = { name?: string; cpu?: number; memory?: number; status?: MachineState['status']; mac?: Partial<MacMemory> }
+type Over = { platform?: string; name?: string; cpu?: number; memory?: number; status?: MachineState['status']; mac?: Partial<MacMemory> }
 
 /** A host read in full; a Mac with `mac`. */
-function machine(id: string, { name = id, cpu = 10, memory = 40, status = 'online', mac }: Over = {}): MachineState {
-  const sample = localSample({ cpu: { total: cpu, perCore: [cpu] }, memory: { total: 16 * GIB, free: 16 * GIB * (1 - memory / 100) }, ...(mac && { platform: 'darwin' as const, macMemory: macMemory(mac) }) })
+function machine(id: string, { platform, name = id, cpu = 10, memory = 40, status = 'online', mac }: Over = {}): MachineState {
+  const sample = localSample({ cpu: { total: cpu, perCore: [cpu] }, memory: { total: 16 * GIB, free: 16 * GIB * (1 - memory / 100) }, ...(platform && { platform }), ...(mac && { platform: 'darwin' as const, macMemory: macMemory(mac) }) })
   const latest = decodeBeacon(encodeBeacon(sample, { run: 'r', seq: 1, intervalMs: 5_000 }))!
   const local = id === 'local'
   return mergeMachine({
@@ -42,7 +42,7 @@ const listed = ({ tooltip }: StatusBarItem): string[] => tooltip.split(' | ')
 describe('with nothing wrong', () => {
   test('it has the CPU and the memory of this computer, and the tooltip every host', () => {
     const item = view([machine('local', { name: 'desk', cpu: 12.4, memory: 45 }), machine('env-a')])
-    assert.deepEqual(item, { visible: true, text: '12% · 45%', icon: 'activity', tone: 'neutral', tooltip: 'FleetStats | desk: ok · CPU 12% · mem 45% | env-a: ok · CPU 10% · mem 40%' })
+    assert.deepEqual(item, { visible: true, text: '12% · 45%', icon: 'gauge', tone: 'neutral', tooltip: 'FleetStats | desk: ok · CPU 12% · mem 45% | env-a: ok · CPU 10% · mem 40%' })
   })
 
   test('or how many hosts there are, once that is known, and how many of them do not answer', () => {
@@ -89,10 +89,20 @@ describe('with a host over a limit', () => {
       assert.deepEqual(said(view([machine('local'), machine('env-a', { name: 'studio', memory: 91 })], { shows })), ['studio memory 91%', 'warning'])
       assert.deepEqual(said(view([machine('local'), machine('env-a', { name: 'studio', cpu: 97 })], { shows })), ['studio CPU 97%', 'danger'])
     }
-    assert.equal(view([machine('local', { name: 'desk', cpu: 90 })]).text, 'desk CPU 90%', 'this computer too')
     assert.equal(view([machine('env-a', { name: 'A name that is much longer than there is room for', cpu: 99 })]).text, 'A name that is much lon… CPU 99%')
     const two = [machine('local'), machine('env-a', { name: 'studio', memory: 91 }), machine('env-b', { status: 'offline' })]
     assert.deepEqual([view(two, { shows: 'all' }).text, view(two).text], ['studio memory 91% · 1 more offline', 'studio memory 91%'])
+  })
+
+  test('this computer needs no name where the rest is of it, and has the one of the panel where there are more', () => {
+    const own = { name: 'ABC0123456789', platform: 'win32' }
+    assert.deepEqual(said(view([machine('local', { ...own, cpu: 100 }), machine('env-a')])), ['CPU 100%', 'danger'])
+    assert.deepEqual(said(view([machine('local', { ...own, memory: 91 }), machine('env-a')])), ['memory 91%', 'warning'])
+    assert.deepEqual(said(view([machine('local', { ...own, memory: 91 }), machine('env-a')], { shows: 'all' })), ['Windows memory 91%', 'warning'])
+    assert.equal(view([machine('local', { name: 'studio', cpu: 90 })], { shows: 'all' }).text, 'studio CPU 90%', 'one that is not Windows goes by its own')
+    assert.equal(view([machine('env-a', { ...own, cpu: 90 })]).text, 'ABC0123456789 CPU 90%', 'and so does another Windows')
+    const crowd = [machine('local', { ...own, cpu: 100, memory: 97 }), ...Array.from({ length: 9 }, (_, i) => machine(`workstation-${i + 1}`, { cpu: 97, memory: 97 }))]
+    for (const machines of [crowd.slice(0, 1), crowd]) assert.match(listed(view(machines))[1]!, /^Windows(: critical .*)? CPU 100%/)
   })
 
   test('it is the worst of them, which is also the first in the tooltip', () => {
@@ -169,6 +179,18 @@ describe('Orca takes all that is said', () => {
     const [shown, left] = [lines.slice(1, -1), lines.at(-1)!]
     assert.ok(shown.length >= 4 && shown.every((line) => line.endsWith('memory 97%')), lines.join('\n'))
     assert.equal(left, `${12 - shown.length} more hosts (${9 - shown.length} in trouble)`)
+  })
+
+  test('the note about the paired hosts whole, whatever there is to say of this computer', () => {
+    const own = machine('local', { name: 'M'.repeat(60), cpu: 80, memory: 80, mac: { used: 15.9 * GIB, availablePercent: 25, swapUsed: 60.5 * GIB, swapTotal: 64 * GIB } })
+    try {
+      setLanguage('es')
+      const { text, tooltip } = view([own, machine('env-a')], { remotesPaused: true })
+      assert.equal(text, '80% · 99%')
+      assert.deepEqual([tooltip.length, tooltip.endsWith(`… | ${t('status.paused')}`)], [TOOLTIP_MAX, true], tooltip)
+    } finally {
+      setLanguage(SOURCE)
+    }
   })
 
   test('in every language, with the longest names and everything there can be to say', async () => {
