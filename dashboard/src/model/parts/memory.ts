@@ -36,7 +36,8 @@ function usage(host: Host, memory: Memory): Chart | null {
     title: say(memory.kind === 'pressure' ? 'block.pressure' : 'block.inUse'),
     // A Mac's is judged by its pressure, which has a graph of its own.
     why: memory.kind === 'used' ? say('why.macMemory') : memory.reliable && limitsOf(fleet.thresholds.memory),
-    note: amountOf(memory),
+    // The name of the graph says what it is of.
+    note: memory.kind === 'pressure' ? noteOf([say('note.total', { total: memoryTotal(memory.total) }), say('why.pressure')]) : amountOf(memory),
     now: memory.percent,
     limit: limitOf(machine, 'memory', fleet.thresholds),
     alarm: isAlarming(machine.health.memory),

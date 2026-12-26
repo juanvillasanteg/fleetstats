@@ -521,6 +521,9 @@ describe('memory', () => {
     assert.deepEqual(cardOf(host, 'memory')!.blocks.map(({ kind }) => kind), ['graph'])
     assert.equal(kinds(panelOf('memory', host)), 'graph:mem')
     assert.deepEqual(cardOf(host, 'memory')!.note, { text: 'pressure · 16 GB in all', why: 'Orca reads the memory pressure of this Mac, not how much is in use.' })
+    const [graph] = panelOf('memory', host).blocks
+    assert.ok(graph?.kind === 'graph')
+    assert.deepEqual([graph.chart.title.text, graph.chart.note], ['Memory pressure', { text: '16 GB in all', why: 'Orca reads the memory pressure of this Mac, not how much is in use.' }])
   })
   test('a little of the swap is said as it is, and not as nothing', () => {
     const { machine } = named('three', 'linux-amd')

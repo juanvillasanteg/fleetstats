@@ -3921,6 +3921,31 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         assert.deepEqual(await wrong(), [], 'with the longest')
       }))
   }
+  test('how much memory a Mac without the plugin has is whole beside its pressure in a narrow sidebar', () =>
+    on({ ...at('basic-mac', 'memory'), scene: 'macs', width: 264 }, async (page) => {
+      const title = sheet(page).locator('.card h2').first()
+      const note = title.locator('small').first()
+      await page.evaluate(() => window.fake.change((machines) => machines.map((machine) => ({ ...machine, memory: machine.memory && { ...machine.memory, total: 512 * 2 ** 30 } }))))
+      await title.getByText('512').waitFor()
+      // The longest that its figure can be.
+      await title.locator('b').evaluate((figure) => (figure.firstChild!.textContent = '100'))
+      assert.equal(await note.evaluate((small) => small.scrollWidth - small.clientWidth), 0)
+    }))
+  test('the list of processes of a Mac leaves room for their names in a narrow sidebar, and for the longest figures', () =>
+    on({ ...at('local', 'processes'), scene: 'macs', width: 264 }, async (page) => {
+      const table = sheet(page).locator('table')
+      const row = table.locator('tr[data-pid]').first()
+      await row.waitFor()
+      const head = await table.locator('th').first().evaluate((th) => (th as HTMLElement).offsetHeight)
+      assert.ok(head < 30, `the heads take ${head} px, and not one line`)
+      await row.evaluate((row) => {
+        row.querySelector('.name')!.textContent = 'Google Chrome Helper'
+        for (const [i, text] of ['6,400%', '1,023\u00a0MB', '1,234'].entries()) row.children[i + 1]!.textContent = text
+      })
+      const room = await row.locator('.name').evaluate((name) => (name as HTMLElement).offsetWidth)
+      assert.ok(room >= 70, `${room} px`)
+      assert.deepEqual(await row.locator('td:not(.who)').evaluateAll((all) => all.map((cell) => Math.max(0, cell.scrollWidth - cell.clientWidth))), [0, 0, 0])
+    }))
   for (const [how, long] of [['one word', (letters: number) => 'M'.repeat(letters)], ['several', (letters: number) => 'Backup Plus '.repeat(12).slice(0, letters)]] as const) {
     test(`nor of any card with the longest names there can be, in ${how}`, () =>
       on({ ...at('linux-amd'), scene: 'three' }, async (page) => {
