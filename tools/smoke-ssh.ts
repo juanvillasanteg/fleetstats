@@ -15,6 +15,7 @@ import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdtempSync, readd
 import { createServer } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { decodeBeacon } from '../src/beacon.ts'
 import { readCpuName } from '../src/cpu-name.ts'
 import { parseProcStat, pidsOf } from '../src/linux-processes.ts'
@@ -214,6 +215,7 @@ function ofComputer(before: Reading, last: Reading): Verdict[] {
     // Only that there is some: it is never the same for two moments.
     { ok: traffic || null, what: `disk: read and written (${both([disk?.readBytesPerSec, disk?.writeBytesPerSec], [now.disk?.readBytesPerSec, now.disk?.writeBytesPerSec])})` },
     { ok: !battery === !now.battery && same(battery?.percent, now.battery?.percent) ? battery?.present === now.battery?.present && near(battery?.percent, battery?.ageMs, 2, (one) => one.battery?.percent) : null, what: `battery: ${both(battery, now.battery)}` },
+    { ok: isDeepStrictEqual(beacon.wear ?? null, now.battery?.wear ?? null) || null, what: `battery: how worn it is (${both(beacon.wear, now.battery?.wear)})` },
     { ok: !gpu === !now.gpu ? gpu?.name === now.gpu?.name : null, what: `GPU: ${both(gpu, now.gpu)}` },
     { ok: same(temp?.cpuC, now.temp?.cpuC) && same(temp?.gpuC, now.temp?.gpuC) ? near(temp?.cpuC, temp?.ageMs, 20, (one) => one.temp?.cpuC) && near(temp?.gpuC, temp?.ageMs, 20, (one) => one.temp?.gpuC) : null, what: `temperature: ${both(temp, now.temp)}` },
     { ok: samePower || null, what: `power: ${both(power, now.power)}` },

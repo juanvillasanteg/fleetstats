@@ -54,7 +54,8 @@ Everything is read without administrator rights, from what the system already of
 | CPU power | Where Windows has an energy meter | Only in WSL, from its Windows | No |
 | GPU power | NVIDIA, not on laptops | NVIDIA | No |
 | Network and disks | Yes | Yes | Yes |
-| Battery | Yes | Yes | Yes |
+| Battery, and how long it will last or take to be full | Yes | Yes | Yes |
+| Watts, health and cycles of the battery | What the battery reports | What its driver reports | Yes |
 | Processes | Yes | Yes | Yes, with their energy impact |
 
 - **Of several GPUs, the one with the most memory of its own is shown, and only that one**: its name, load, memory, temperature and power. What it does not give is left out, never taken from another; if it gives nothing at all, the next one is shown. A Mac does not say how much memory each has: there it is the first that is not in the processor, and if there are two of those the temperature is that of the hottest.
@@ -65,6 +66,8 @@ Everything is read without administrator rights, from what the system already of
 - **A paired host sends its busiest processes**, about 60, every 30 seconds. This computer and the hosts read over SSH have the full list.
 - **The last bar of a graph is the newest reading**, and so is its last column of pixels and the last one of the map of the cores: it is what the figure says, and changes with each one, unless nothing has been read for two and a half minutes. Once its time is over and the next one starts, it is drawn as the others: a bar and a column of the map are the average of their time, and a column of pixels is the reading that stands out in it.
 - **The last six hours are kept while Orca is open**, in memory only: closing it forgets them, but for some 15 minutes that a paired host has in its own log. Of the last half hour there is every reading, and of the rest each minute, with its average, its highest and its lowest. What was not read is a hole in the graph, as while a computer slept, or before a host was read for the first time.
+- **The watts of a battery are those that go into it or out of it.** On battery, that is what the whole laptop uses, with its screen. Plugged in, it is only what the battery takes: what the charger gives to the rest is not known, and so neither is what the whole laptop uses. If the charger gives too little, the battery is in use too, and it says so. The power of the processor and the GPU is of those two alone: it is a part of what the laptop uses, and never all of it.
+- **The health of a battery** is what it holds when it is full, out of what it held when it was new. Many do not count how many times they have been charged. What does not go with the rest is left out, such as watts that never change or a size that no battery has. The batteries of a UPS, a mouse or a headset are not the computer's, and two of the same laptop are told as one.
 - **Temperatures are in °C or °F**, as you choose under **Settings**. It is the same setting as **Temperatures in Fahrenheit**, among the plugin's in Orca.
 - **There are no temperature limits.** The systems do not say what is too hot for each chip, so a temperature is never called high.
 
@@ -73,6 +76,8 @@ Everything is read without administrator rights, from what the system already of
 This panel has been used on real computers with **Windows and WSL 2 only**, three of them, one with an NVIDIA GPU beside its processor's own graphics. The rest has been tried only with invented data and automatic tests: Macs, Linux on its own hardware, Windows and Linux on ARM, AMD and Intel GPUs on Linux, laptops with two GPUs, and fleets of more than three hosts.
 
 The code that reads a computer also runs on GitHub's virtual machines, and has worked on all of them: Linux and Windows, with Intel or AMD processors and with ARM ones, and Macs with Intel processors with every change, and Macs with Apple ones before a version is published, unless its notes say otherwise. Those machines have no battery, and hardly any has a GPU or a sensor to read. So nobody has seen yet how a real laptop with ARM is read, such as one with a Snapdragon: its battery, its Adreno GPU and its sensors.
+
+The watts, the health and the cycles of a battery, and what is said of two batteries, of a UPS or of a charger that is too small, have been seen only with invented data, on every system.
 
 Over SSH, a real host has been read only with WSL 2, from Windows and from Linux. GitHub's Linux and Mac machines read themselves over SSH, with the same figures as without it, and so does a container with BusyBox. There they are also made to fail to connect in most of the ways the panel tells apart. A log in in a browser and a security key have only been tried with invented ones. No Mac has been read over a network yet, nor one with a battery.
 
