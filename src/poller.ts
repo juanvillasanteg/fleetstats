@@ -39,7 +39,7 @@ import { isSameHost, isSameName, type Known } from './same-host.ts'
 import { isAdded, type Kept } from './ssh-hosts.ts'
 import { MAC_FIGURES_MAX_AGE_MS, memoryElevated, memoryReasons, memorySummary, type HealthSettings, type MemoryRules } from './health.ts'
 import { CoreRing, MAX_CORES_KEPT } from './core-history.ts'
-import { HistoryRing } from './history.ts'
+import { HISTORY_WINDOW_MS, HistoryRing } from './history.ts'
 import { beaconMemoryOf, beaconPoint, historyPointOf, mergeMachine } from './merge.ts'
 import { PROCESS_INTERVAL_MS, readProcessLog, type ProcessRecord } from './process-line.ts'
 import { t } from './i18n.ts'
@@ -1259,11 +1259,13 @@ export class FleetPoller {
     // The pressure figure history's `mem` holds (for a Mac's own reading, not its RAM in use).
     const diagMemory = memory ? (memory.kind === 'used' ? (memory.pressurePercent ?? null) : memory.percent) : null
     let rewritten = false
-    for (const r of records) {
+    // By the time each says: one that says a later one would leave out those logged after it.
+    for (const r of [...records].sort((a, b) => a.t - b.t)) {
       if (r.run !== latest.run || r.seq <= after || r.seq >= latest.seq || r.cpu === null) continue
       const t = r.t - offset
-      // Written before the remote's clock was set back: it would land in the future here.
-      if (t > now) continue
+      // Written before the remote's clock was set: it would land in the future here, or before all
+      // that is kept.
+      if (t > now || t < now - HISTORY_WINDOW_MS) continue
       // Memory: the beacon's own where it can be trusted (a Mac's own reading, or
       // os.freemem() on other systems); for a beacon just missed between two reads, the
       // diagnostics reading, which is at most that old; else none. RAM in use only from a Mac's.
@@ -1477,9 +1479,11 @@ export class FleetPoller {
     slot.history.add(point, now, spacing)
   }
 
-  /** Adds a reading to what each core of a machine has done. */
+  /** Adds a reading to what each core of a machine has done. One that is not newer than what there
+   *  is does not say how many it has now either. */
   private keepCores(slot: Slot, loads: readonly number[] | null, at: number): void {
     if (!loads?.length || loads.length > MAX_CORES_KEPT) return
+    if (slot.cores && at <= slot.cores.last) return
     if (slot.cores?.count !== loads.length) slot.cores = new CoreRing(loads.length)
     slot.cores.add(loads, at)
   }

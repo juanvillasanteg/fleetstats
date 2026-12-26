@@ -1,19 +1,28 @@
 // What hostile.test.ts runs in a thread of its own, which it can end: a reader that takes hours over
 // an answer does not let go of the thread it is in. It says what it is about to do, and what is wrong
 // with it.
+import { isDeepStrictEqual } from 'node:util'
 import { parentPort, workerData } from 'node:worker_threads'
+import { coreHistory } from '../dashboard/src/data/cores.ts'
+import { BEACON_PREFIX, encodeBeacon } from '../src/beacon.ts'
 import { coreGroupsFrom } from '../src/core-groups.ts'
+import { CORE_STEP_MS, CoreRing } from '../src/core-history.ts'
+import { HISTORY_WINDOW_MS } from '../src/history.ts'
 import { commName, exeName, parseBootTime, parsePasswd, parseProcStat, parseStatm, parseUptimeTicks } from '../src/linux-processes.ts'
 import * as linux from '../src/linux-system.ts'
 import { parseSysctl, parseVmStat } from '../src/mac-memory.ts'
 import * as mac from '../src/mac-system.ts'
+import type { MachineView } from '../src/model.ts'
+import { FleetPoller, type PollerDeps } from '../src/poller.ts'
+import { encodeProcessLine } from '../src/process-line.ts'
 import { oneLineName, parseCpuTime, parsePs, parseTopMem, parseTopSample, processName } from '../src/processes.ts'
+import { readSettings } from '../src/settings.ts'
 import * as host from '../src/ssh-host.ts'
 import { PATIENCE, SshConnection } from '../src/ssh.ts'
 import { FakeSsh, LINUX, linuxHost, type Answers, linuxNow, MAC, macHost, reading, WSL } from './fake-hosts.ts'
-import { fixtureText, inStoppedTime } from './helpers.ts'
+import { diagnosticsFor, envelope, FakeCli, FakeTime, fixtureText, inStoppedTime, isEnvList, localSample, macMemory, machineOf, okResult } from './helpers.ts'
 
-type Part = 'parsers' | 'more parsers' | 'connection' | 'linux' | 'wsl' | 'mac'
+type Part = 'parsers' | 'more parsers' | 'connection' | 'times' | 'linux' | 'wsl' | 'mac'
 const part = workerData as Part
 /** What it is on now; and at the end, or in the middle, what is wrong with it if something is. */
 const tell = (what: string, wrong?: string): void => parentPort!.postMessage({ what, wrong })
@@ -218,10 +227,153 @@ async function hostile(kind: string, about: string, make: (over: Record<string, 
   })
 }
 
+const NOW = 1_800_000_000_000
+/** Its clock runs an hour ahead. */
+const SKEW = 3_600_000
+/** Times a host may say, as they are written: JSON has no infinity, and yet it can be written. The
+ *  first ones are no time at all, and the others are not from the half hour that is kept. */
+const NO_TIMES = ['1e999', '-1e999', '1e300', '-1e300', '1e20', '-1e20', '1e16', '-1e13', '-1']
+const OTHER_TIMES = ['0', '1000', String(NOW + SKEW - HISTORY_WINDOW_MS - 1), String(NOW + SKEW + 1), '9e12']
+
+type Logged = { ts: string; line: string }
+const beacon = (seq: number, t: string, cores = 2): string =>
+  encodeBeacon(localSample({ t: 77, platform: 'darwin', macMemory: macMemory(), cpu: { total: seq % 100, perCore: new Array<number>(cores).fill(seq % 100) } }), { run: 'run', seq, intervalMs: 5_000, processes: true })!.replace('"t":77,', `"t":${t},`)
+const list = (seq: number, t: string): string =>
+  encodeProcessLine({ takenAt: 77, rows: [{ pid: 5, ppid: 1, name: 'one', user: null, cpu: 1, mem: 2 ** 20, energy: null, start: null }], total: 1, cpuWindowMs: null, memAgeMs: null, energyWindowMs: null }, { run: 'run', seq, intervalMs: 30_000 })!.replace('"t":77,', `"t":${t},`)
+/** A log with a beacon every 5 s, of two cores, whose sequences leave room for others between them:
+ *  60 of them up to now, and those after. */
+const goodLog = (length = 60): Logged[] => Array.from({ length }, (_, i) => {
+  const t = String(NOW + SKEW - (60 - i) * 5_000 + 4_000)
+  return { ts: t, line: beacon((i + 1) * 10, t) }
+})
+
+/** What a whole poller has of a host after reading it, by its log or over SSH, as often as there are
+ *  answers, 20 s apart. `collected` is the time it says in its diagnostics with each of them. */
+async function read(answers: Logged[][], { ssh = false, collected = [] as (string | null)[] } = {}) {
+  const time = new FakeTime(NOW)
+  let turn = 0
+  const cli = new FakeCli(time, (args) => {
+    if (isEnvList(args)) return okResult(envelope({ environments: [{ id: 'env-a', name: 'A', runtimeId: 'rt-a' }] }), 0)
+    if (args[0] === 'diagnostics') {
+      const said = (machineOf(args) === 'env-a' && collected[turn]) || time.now() + SKEW
+      return okResult(diagnosticsFor({ collectedAt: 77 }).replace('"collectedAt":77', `"collectedAt":${said}`), 0)
+    }
+    if (args[1] === 'list') return okResult(envelope({ plugins: [{ pluginKey: 'local.fleetstats', status: 'running' }] }), 0)
+    if (args[1] === 'logs') return okResult(`{"ok":true,"result":{"lines":[${answers[turn]!.map(({ ts, line }) => `{"ts":${ts},"line":${JSON.stringify(line)}}`).join()}]}}`, 0)
+    return okResult(envelope(null), 0)
+  })
+  const judged: unknown[] = []
+  const readers: PollerDeps['ssh'] = ssh ? new Map([['env-a', { read: async () => answers[turn]!, close: () => {} }]]) : undefined
+  const poller = new FleetPoller({ ssh: readers, run: cli.run, now: time.now, localSample: () => null, localName: () => 'desk', pluginIds: ['fleetstats'], onMemoryReading: (one) => judged.push(one) }, readSettings({}))
+  for (; turn < answers.length; turn += 1) {
+    if (turn > 0) time.advance(20_000)
+    await poller.runOnce()
+  }
+  const { history, state } = poller.entries().find((entry) => entry.state.id === 'env-a')!
+  return { cores: poller.coresOf('env-a'), history: history.all(), state, judged, processes: poller.processLineOf('env-a') }
+}
+
+/** Times that are none, or are not from now, wherever a host can say one: each reading ends, and what
+ *  there is of the good ones is the same as without them. */
+async function times(): Promise<void> {
+  /** Which of these is not the same in both. */
+  const differs = <T extends object>(got: T, wanted: T, ...keys: (keyof T & string)[]): string | undefined => {
+    const wrong = keys.find((key) => !isDeepStrictEqual(got[key], wanted[key]))
+    return wrong && `${wrong}: ${JSON.stringify(got[wrong])?.slice(0, 300)}`
+  }
+  const check = async (what: string, run: () => Promise<string | undefined> | string | undefined): Promise<void> => {
+    tell(what)
+    done(what, await run())
+  }
+  const usual = await read([goodLog()])
+  const later = await read([goodLog(), goodLog(64), goodLog(68)])
+  if (usual.cores?.count !== 2 || usual.history.length < 50 || usual.judged.length < 3) tell('a good log', 'it is not read')
+
+  for (const t of [...NO_TIMES, ...OTHER_TIMES]) {
+    // Two in a row are near enough for the time between them to be filled. It is the further from now.
+    const other = Number(t) + (Number(t) > NOW + SKEW ? 131_072 : -131_072)
+    const next = Number.isFinite(other) ? String(other) : t
+    await check(`beacons logged at ${t}`, async () => {
+      const log = goodLog()
+      for (const at of [40, 20, 0]) log.splice(at, 0, ...[t, next, t].map((one, k) => ({ ts: one, line: beacon(at * 10 + 1 + k, one, 3) })))
+      return differs(await read([log]), usual, 'cores', 'history')
+    })
+    await check(`good beacons that Orca says it logged at ${t}`, async () => {
+      const log = goodLog()
+      for (const at of [10, 57, 58]) log[at]!.ts = t
+      return differs(await read([log]), usual, 'cores', 'history', 'judged')
+    })
+    await check(`processes listed at ${t}`, async () => {
+      const got = await read([[...goodLog(), { ts: t, line: list(1, t) }]])
+      const taken = got.processes?.takenAt
+      const right = NO_TIMES.includes(t) ? taken === undefined : taken !== undefined && taken <= NOW && taken >= NOW - 24 * 3_600_000
+      return right ? differs(got, usual, 'cores', 'history') : `taken at ${taken}`
+    })
+    await check(`diagnostics collected at ${t}`, async () => {
+      const got = await read([goodLog(), goodLog(64), goodLog(68)], { collected: [null, t, t] })
+      // With the others its clock has been set, and its log is of another time until they are read again.
+      if (NO_TIMES.includes(t)) return differs(got, later, 'cores', 'history')
+      return differs({ history: got.history.slice(0, usual.history.length) }, { history: usual.history }, 'history')
+    })
+    await check(`a host whose every time is ${t}`, async () => void (await read([[t, next, t].map((one, k) => ({ ts: one, line: beacon(k + 1, one) }))], { collected: [t, t, t] })))
+    await check(`an answer over SSH at ${t}`, async () => {
+      const good = (seq: number): Logged => ({ ts: '0', line: beacon(seq, String(NOW + SKEW + seq)) })
+      const { cores, history } = await read([[good(1)], [{ ts: t, line: beacon(2, t) }], [good(3)]], { ssh: true })
+      const ring = new CoreRing(2)
+      ring.take(cores!)
+      const kept = [ring.read(NOW - CORE_STEP_MS)?.[0], ring.last, history[0]?.t, history.at(-1)?.t]
+      return differs({ kept }, { kept: [1, NOW + 40_000, NOW, NOW + 40_000] }, 'kept')
+    })
+  }
+  await check('one that says it is of the newest log', async () => {
+    // The last ones say no time: those before are the newest.
+    return differs(await read([[...goodLog(), ...NO_TIMES.map((t, k) => ({ ts: t, line: beacon(900 + k, t, 3) }))]]), usual, 'cores', 'history', 'state')
+  })
+
+  await check('a beacon from another moment of the half hour', async () => {
+    const log = goodLog()
+    log[30]!.line = beacon(310, String(NOW + SKEW - 1_500))
+    const [got, wanted] = [atob((await read([log])).cores!.loads), atob(usual.cores!.loads)]
+    // Its own is missing, and the last has some of it.
+    const lost = [...wanted].filter((load, i) => load !== got[i]).length / 2
+    return lost > 3 ? `${lost} stretches are lost` : undefined
+  })
+  await check('an older one, and with other cores', async () => {
+    const log = goodLog(64)
+    log.splice(61, 0, { ts: '0', line: beacon(611, String(NOW + SKEW - 60_000), 3) })
+    return differs(await read([goodLog(), log, goodLog(68)]), later, 'cores')
+  })
+
+  const wrong = [Number.NaN, ...NO_TIMES.map(Number)]
+  await check('the load of the cores, by itself', () => {
+    const ring = new CoreRing(1)
+    ring.add([10], NOW)
+    const before = { kept: ring.pack() }
+    for (const at of wrong) for (const near of [at - 131_072, at, at + 131_072]) ring.add([90], near)
+    for (const at of wrong) for (const start of [at, NOW]) for (const count of [0, 1]) for (const last of [at, NOW]) {
+      new CoreRing(count).take({ count, start, last, loads: btoa('abc') })
+      ring.take({ count, start, last, loads: btoa('abc') })
+    }
+    return differs({ kept: ring.pack() }, before, 'kept')
+  })
+  await check('and in the panel', () => {
+    const history = coreHistory()
+    const view = (t: number): MachineView => ({ id: 'a', online: true, cpu: { perCore: [10] }, history: { t: [t] } }) as unknown as MachineView
+    history.record([view(NOW)])
+    for (const at of wrong) {
+      history.record([view(at)])
+      history.of('a')!.ranges(at)
+    }
+    history.record([view(9e12)])
+    return differs({ ranges: history.of('a')!.ranges(-1e20) }, { ranges: [{ low: 10, high: 10 }] }, 'ranges')
+  })
+}
+
 const parts: Record<Part, () => Promise<void>> = {
   parsers: () => parsers(0),
   'more parsers': () => parsers(1),
   connection,
+  times,
   linux: () => hostile('a Linux host', LINUX, (over) => linuxHost({ up: 1_000 }, over)),
   // With no sensor of its own, so that its Windows is asked for the temperature.
   wsl: () => hostile('WSL', WSL, (over) => linuxHost({ up: 1_000 }, { temp: '', ...over })),
