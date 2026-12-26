@@ -34,6 +34,7 @@ import {
 } from './beacon.ts'
 import { clipText, isPluginKey, TEXT_LIMITS } from './bounds.ts'
 import type { CommandResult, CommandRunner } from './cli.ts'
+import type { DailyTraffic } from './daily-traffic.ts'
 import { problemOf, type RemoteReader } from './ssh.ts'
 import { isSameHost, isSameName, type Known } from './same-host.ts'
 import { isAdded, type Kept } from './ssh-hosts.ts'
@@ -43,7 +44,7 @@ import { GAP_MS, HistoryRing, LONG_WINDOW_MS } from './history.ts'
 import { beaconMemoryOf, beaconPoint, historyPointOf, mergeMachine } from './merge.ts'
 import { PROCESS_INTERVAL_MS, readProcessLog, type ProcessRecord } from './process-line.ts'
 import { t } from './i18n.ts'
-import type { BeaconRecord, DiagnosticsSample, FleetMode, HistoryPoint, LocalSample, LostReading, MacMemory, MachineState, Minutes, PackedCoreMinutes, PackedCores, Showing, SshProblem, SshSize, SshState } from './model.ts'
+import type { BeaconRecord, Counted, DayTotals, DiagnosticsSample, FleetMode, HistoryPoint, LocalSample, LostReading, MacMemory, MachineState, Minutes, PackedCoreMinutes, PackedCores, Showing, SshProblem, SshSize, SshState } from './model.ts'
 import {
   findPluginKeys,
   parseDiagnostics,
@@ -145,6 +146,8 @@ export type PollerDeps = {
   /** How a host over SSH was chosen. One that the person added (`only`) is there whether Orca has it or
    *  not, and is then called its alias: that is shown here, and never logged. */
   kept?: (id: string) => Kept | undefined
+  /** What this computer and each host over SSH have moved each day. */
+  traffic?: Pick<DailyTraffic, 'see' | 'of'>
   run: CommandRunner
   now: () => number
   /** The shared local sampler's newest reading. */
@@ -542,6 +545,15 @@ export class FleetPoller {
 
   coreMinutesOf(id: string, since?: number, rev?: number): PackedCoreMinutes | null {
     return this.slots.get(id)?.cores?.packMinutes(this.deps.now(), since, rev) ?? null
+  }
+
+  /** How much a machine has received and sent each day; null when it is not read now or does not say. A
+   *  host that is read over SSH is counted here, whether it counts itself or not. */
+  trafficOf(id: string): DayTotals | null {
+    const slot = this.slots.get(id)
+    if (slot?.kind === 'local') return this.deps.traffic?.of(id) ?? null
+    if (!slot?.beaconFresh) return null
+    return (this.deps.ssh?.has(id) ? this.deps.traffic?.of(id) : slot.latest?.traffic) ?? null
   }
 
   /** One machine's merged state, or null for an id the poller does not know. */
@@ -1006,11 +1018,14 @@ export class FleetPoller {
     let lines: unknown[] | null = null
     let latencyMs: number
     let problem: SshProblem | null = null
+    let counted: Counted | undefined
     if (ssh) {
       try {
         const processes = this.readsProcesses(slot, started)
         if (processes) slot.processesAskedAt = started
-        lines = await ssh.read(processes, this.watches(slot.id, started))
+        const read = await ssh.read(processes, this.watches(slot.id, started))
+        lines = read
+        counted = read.at(-1)?.counted
       } catch (error) {
         problem = problemOf(error)
       }
@@ -1028,6 +1043,7 @@ export class FleetPoller {
     slot.due.beacon = nextDue(dueAt, this.beaconInterval(slot, now), now)
     if (problem) return this.sshFailed(slot, problem, now, started)
     slot.ssh = null
+    if (counted) this.deps.traffic?.see(slot.id, counted)
     if (!lines) {
       // The log cannot be read just now: the last beacon must be within three intervals again
       // (no allowance), and the next try waits longer each time, in the probe lane, so a log read
@@ -1064,9 +1080,11 @@ export class FleetPoller {
     }
     const wasFresh = slot.beaconFresh
     slot.tracker = assessed.tracker
-    // What the machine is does not change while its worker runs, and is not in every line.
-    const about = records.filter((one) => one.about && one.run === latest?.run).at(-1)?.about ?? (slot.latest?.run === latest?.run ? slot.latest?.about : undefined)
-    slot.latest = latest && about ? { ...latest, about } : latest
+    // What the machine is and what it has moved each day are not in every line: the last one of its run that
+    // says each of them counts. Another run may be of a version that never does.
+    let { about, traffic }: Partial<BeaconRecord> = slot.latest?.run === latest?.run ? (slot.latest ?? {}) : {}
+    for (const one of records) if (one.run === latest?.run) [about, traffic] = [one.about ?? about, one.traffic ?? traffic]
+    slot.latest = latest && { ...latest, ...(about && { about }), ...(traffic && { traffic }) }
     slot.latestKey = latest ? key : null
     slot.beaconFresh = assessed.fresh
     slot.beaconAge = assessed.ageMs

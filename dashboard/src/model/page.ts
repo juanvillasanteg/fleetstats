@@ -1,8 +1,7 @@
 // The page of a host: its cards in their places, and what is said around them.
-import type { Adapter, MachineView } from '../../../src/model.ts'
+import type { MachineView } from '../../../src/model.ts'
 import type { Cores } from '../data/cores.ts'
 import { say } from '../text/index.ts'
-import type { Age } from './coming.ts'
 import { parentOf, tagOf, type Fleet, type Machine } from './fleet.ts'
 import { PARTS, type Part } from './host.ts'
 import { CARDS, fillRows } from './layout.ts'
@@ -12,8 +11,9 @@ import { isComing, isRead } from './status.ts'
 import { howOf } from './story.ts'
 import { noteOf, notNow, type CardView, type Host, type Note, type PanelView } from './view.ts'
 
-export function hostOf(machine: Machine, fleet: Fleet, cores: Cores | null, processes: Processes, by: Host['by'] = 'cpu', coming: Age | null = null, adapters: readonly Adapter[] = []): Host {
-  return { machine, fleet, guest: parentOf(machine, fleet.machines) !== null, cores, processes, by, coming, adapters }
+/** `more`: what only some places know or have asked for. */
+export function hostOf(machine: Machine, fleet: Fleet, cores: Cores | null, processes: Processes, more: Partial<Pick<Host, 'by' | 'coming' | 'adapters' | 'traffic'>> = {}): Host {
+  return { machine, fleet, guest: parentOf(machine, fleet.machines) !== null, cores, processes, by: 'cpu', coming: null, adapters: [], traffic: null, ...more }
 }
 
 /** Whether a host has a component that can be told of now. One whose first reading is on its way has none,

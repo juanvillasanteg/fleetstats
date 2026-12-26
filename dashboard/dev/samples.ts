@@ -1,6 +1,7 @@
 // Invented hosts of every kind, as the worker describes them (src/model.ts): what the panel is
 // developed, tested and measured with. Nothing here is a real machine.
-import type { About, Adapter, GpuMemory, HealthLevel, HistoryColumns, MachineView, MacMemory, MemoryKind, MacSystem, ProcessAvailability, ProcessList, SshState, WinMemory } from '../../src/model.ts'
+import { dayOf } from '../../src/days.ts'
+import type { About, Adapter, DayTotals, GpuMemory, HealthLevel, HistoryColumns, MachineView, MacMemory, MemoryKind, MacSystem, ProcessAvailability, ProcessList, SshState, WinMemory } from '../../src/model.ts'
 
 const GIB = 2 ** 30
 const MIN = 60_000
@@ -46,6 +47,8 @@ export type Kind = {
   memory: [total: number, used: Course]
   memoryKind?: 'used' | 'pressure'
   cpu: Course
+  /** How much of that is the system's own, in % of it; a little that goes up and down when not given. */
+  system?: Course
   /** `slept`, from which minute to which it was asleep: nothing asks for its watts then. */
   gpu?: { load: Course; name?: string; vram?: [used: number, total: number, shared?: true]; asleep?: true; slept?: [from: number, to: number] }
   net?: [down: Course, up: Course]
@@ -137,7 +140,7 @@ export function host(kind: Kind, now: number, every = 5_000): MachineView {
   const history: HistoryColumns = { t, cpu, mem: mac ? used.map((value) => value * 0.55) : used }
   if (mac) history.ram = used
   if (basic) history.ce = t.map(() => 1)
-  else if (!kind.earlier) history.cs = column(flat(12 + (seed % 18), 5), t, now, seed + 10).map((share, i) => (cpu[i]! * share) / 100)
+  else if (!kind.earlier) history.cs = column(kind.system ?? flat(12 + (seed % 18), 5), t, now, seed + 10).map((share, i) => (cpu[i]! * share) / 100)
   const gpu = kind.gpu && column(kind.gpu.load, t, now, seed + 2)
   if (gpu) history.gpu = gpu
   const vram = kind.gpu?.vram
@@ -229,6 +232,38 @@ export function host(kind: Kind, now: number, every = 5_000): MachineView {
   }
 }
 
+/** For how many days each host has been counting what it moves, some GB in a usual one of them, and what those
+ *  days were like. Any other says nothing of it. */
+const COUNTS: Readonly<Record<string, { days: number; usual: number; like?: 'work' | 'uneven' }>> = {
+  // It stays at the office: nobody counted at weekends.
+  'DESK-4': { days: 40, usual: 5.4, like: 'work' },
+  'desk-wsl': { days: 1, usual: 0.3 },
+  'render-box': { days: 40, usual: 46, like: 'uneven' },
+  'Anas-MacBook': { days: 40, usual: 3.1 },
+  'editing-imac': { days: 12, usual: 88 },
+  'mac-studio': { days: 2, usual: 61 },
+  'tower-nvidia': { days: 24, usual: 9, like: 'uneven' },
+  'epyc-node-1': { days: 40, usual: 5_600 },
+  'field-laptop': { days: 5, usual: 1.2 }
+}
+/** What it is told each day of one, whose last day grows with the hour. */
+export function trafficFor({ name, id }: Pick<MachineView, 'name' | 'id'>, now: number): DayTotals | null {
+  const counts = COUNTS[name]
+  if (!counts) return null
+  const today = dayOf(now)
+  const roll = dice(seedOf(id) + today)
+  const days = Array.from({ length: Math.min(30, counts.days) }, (_, back): DayTotals['days'][number] | null => {
+    const day = today - back
+    const [rolled, share] = [0.35 + roll() * 1.3, 0.04 + roll() * 0.3]
+    let gb = counts.usual * rolled * (back ? 1 : ((now - new Date(now).getTimezoneOffset() * 60_000) / (24 * HOUR)) % 1)
+    if (counts.like === 'work' && back && [2, 3].includes(day % 7)) return null
+    // A copy of everything, a day with hardly any and one with none.
+    if (counts.like === 'uneven') gb = { 9: counts.usual * 31, 13: 0.000_4, 14: 0, 20: counts.usual * 6 }[back] ?? gb
+    return [day, Math.round(gb * 1e9), Math.round(gb * share * 1e9)]
+  }).filter((day) => day !== null).reverse()
+  return { today, since: today - counts.days + 1, days }
+}
+
 /** The names in an invented SSH configuration. */
 export const ALIASES = ['bastion', 'ci-07', 'db02', 'gitea', 'nas', 'pi', 'render', 'staging-eu']
 
@@ -260,6 +295,8 @@ export const KINDS = {
   unplugged: { id: 'unplugged', name: 'meeting-room', platform: 'win32', cpuModel: '11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz', cores: 8, memory: [15.7, flat(66, 0.4)], cpu: flat(13, 5, 12), gpu: { load: flat(5, 3, 9), name: 'Intel(R) Iris(R) Xe Graphics', vram: [0.7, 7.9, true] }, net: quiet, disk: [188, 475], watts: [9, null], battery: [71, 'discharging', null], charge: { at: [[0, 80], [12, 76.4], [12.1, 77], [14, 77], [14.1, 76], [30, 71]], noise: 0 } },
   /** Its GPU goes to sleep and wakes up, and it has a little in its swap. */
   dozing: { id: 'dozing', name: 'thesis-laptop', platform: 'linux', cpuModel: 'AMD Ryzen 9 7940HS w/ Radeon 780M Graphics', cores: 16, memory: [30.6, flat(52, 0.4)], cpu: { at: [[0, 24], [6, 26], [7, 6], [26, 6], [27, 30], [30, 32]], noise: 5, spikes: 9 }, gpu: { load: { at: [[0, 60], [6, 64], [6.1, 0], [26, 0], [26.1, 58], [30, 71]], noise: 0 }, name: 'NVIDIA GeForce RTX 4070 Laptop GPU', vram: [2.1, 8], slept: [6, 26] }, net: quiet, disk: [340, 1_003], temp: [61, 57], watts: [34, 82], swap: [0.012, 2], battery: [64, 'discharging', 95] },
+  /** At its limit for most of the time: first of its programs, and then of Windows too. */
+  limit: { id: 'limit', name: 'LAB-2', platform: 'win32', hostname: 'LAB-2', cpuModel: 'Intel(R) Core(TM) i5-9500T CPU @ 2.20GHz', cores: 6, memory: [15.7, flat(71, 0.4)], cpu: { at: [[0, 44], [6, 51], [7, 99], [30, 100]], noise: 2 }, system: { at: [[0, 22], [6, 20], [7, 4], [17, 5], [18, 36], [30, 41]], noise: 2 }, net: quiet, disk: [301, 475], temp: [94, null], watts: [28, null] },
   gamer: { id: 'gamer', name: 'tower-nvidia', platform: 'win32', cpuModel: 'AMD Ryzen 7 7800X3D 8-Core Processor', cores: 16, memory: [31.8, flat(42, 0.4)], cpu: flat(12, 6, 20), gpu: { load: flat(36, 16, 30), name: 'NVIDIA GeForce RTX 4070 Ti SUPER', vram: [6.8, 16] }, net: quiet, disk: [1_640, 1_999], temp: [62, 54], watts: [48, 210], about: { system: 'Windows 11 Pro 25H2', model: 'MSI MAG B650 TOMAHAWK WIFI (MS-7D75)', board: true, memory: { slots: 4, kinds: [modules(8, [0, 2], { type: 'DDR5', speed: 4_800, top: 5_600, maker: 'Example', part: 'AB8G56C46' }), modules(8, [1], { type: 'DDR5', speed: 4_800, maker: 'Other', part: 'CD8G48C40' }), modules(8, [3], { type: 'DDR5', speed: 4_800 })] } }, adapters: [['Ethernet', '192.0.2.12']] }
 } satisfies Record<string, Kind>
 
@@ -318,6 +355,8 @@ export const SCENES = {
   wsl: (now: number, every?: number) => [host(KINDS.windows, now, every), host(KINDS.wsl, now, every), overSsh(host(KINDS.wslAlone, now, every)), host({ ...KINDS.wslAlone, id: 'wsl-earlier', name: 'old-wsl', hostname: 'tower-8', earlier: true }, now, every)],
   /** What comes and goes in a laptop: its power, and a GPU that sleeps. */
   laptops: (now: number, every?: number) => [{ ...KINDS.charging, local: true, id: 'local' }, KINDS.dozing, KINDS.unplugged, KINDS.laptop].map((kind) => host(kind, now, every)),
+  /** At their limit: one that tells its programs from its system, and one that does not. */
+  limit: (now: number, every?: number) => [host({ ...KINDS.limit, local: true, id: 'local' }, now, every), host({ ...KINDS.server, cpu: flat(96, 4) }, now, every)],
   /** Every way of reading a host, and what can go wrong with SSH. */
   ssh: (now: number, every?: number) => [
     host(KINDS.windows, now, every),

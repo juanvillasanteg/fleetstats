@@ -29,6 +29,7 @@
 
   $effect(() => (panel.naming === null ? undefined : panel.nameProcesses(panel.naming)))
   $effect(() => (panel.locating === null ? undefined : panel.locate(panel.locating)))
+  $effect(() => (panel.counting === null ? undefined : panel.countDays(panel.counting)))
   $effect(() => {
     void panel.history
     return panel.mapping === null ? undefined : panel.recallCores(panel.mapping)

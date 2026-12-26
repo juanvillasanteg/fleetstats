@@ -1,5 +1,6 @@
 // What a host's page and the panels of its components are made of: cards and blocks, as data. The
 // functions of parts/ choose them for each host, and ui/blocks/Block.svelte draws each kind.
+import type { DayTotals } from '../../../src/model.ts'
 import type { Spec, Style } from '../charts/plan.ts'
 import type { Adapter } from '../../../src/model.ts'
 import { isIn, known, NOTHING, type Series } from '../charts/slots.ts'
@@ -8,6 +9,7 @@ import type { CoresView } from '../data/prefs.ts'
 import { clock, covered, lasting, percent, split } from '../text/figures.ts'
 import { say } from '../text/index.ts'
 import type { Age } from './coming.ts'
+import type { Days } from './days.ts'
 import { seriesOf, type Fleet, type Machine, type SeriesName } from './fleet.ts'
 import { divide, type Estimate, type Read } from './graph.ts'
 import { coveredOf, summaryOf, type Forecast } from './history.ts'
@@ -28,6 +30,8 @@ export type Host = {
   coming: Age | null
   /** Its local addresses, while something shows them: none of a host that is only paired. */
   adapters: readonly Adapter[]
+  /** How much it has moved each day, while its network is on screen; null where that is not known. */
+  traffic: DayTotals | null
 }
 
 export type Figure = { value: string; unit: string; red?: boolean }
@@ -106,9 +110,9 @@ export type Block =
   | (Titled & { kind: 'slots'; slots: Slot[]; dense: boolean; rows: Row[] })
   | { kind: 'note'; text: string }
 
-/** What only a panel has: the processor, the cores over time, seen in one of two ways, and every process,
- *  in a list. */
-export type PanelBlock = Block | LoadBlock | CoresBlock | { kind: 'processes' }
+/** What only a panel has: the processor, the cores over time, seen in one of two ways, what the network has
+ *  moved each day, and every process, in a list. */
+export type PanelBlock = Block | LoadBlock | CoresBlock | { kind: 'days'; days: Days } | { kind: 'processes' }
 /** The graph of the processor, in two parts if they are told apart, and each core now. */
 export type LoadBlock = { kind: 'load'; chart: Chart; pair: Pair | null; height: number; loads: readonly number[]; groups: CoreGroup[] }
 /** `views` are the ways there are to see them. */

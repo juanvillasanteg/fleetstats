@@ -282,6 +282,38 @@ export async function until(so: () => boolean | Promise<boolean>, every = 10): P
 /** Whether a process that was told to end does. One that does not is ended here. */
 export const gone = async (pid: number): Promise<boolean> => (await until(() => !alive(pid), 25)) || !signal(pid, 'SIGKILL')
 
+/** Runs `use` as if this computer were in another time zone. */
+export async function inZone(zone: string, use: () => void | Promise<void>): Promise<void> {
+  const own = process.env.TZ
+  process.env.TZ = zone
+  try {
+    await use()
+  } finally {
+    if (own === undefined) delete process.env.TZ
+    else process.env.TZ = own
+  }
+}
+
+/** Orca's two files for a plugin, and how many times each was written. */
+export function fakeStore(storage: Record<string, unknown> = {}, settings: Record<string, unknown> = {}) {
+  const files = { storage, settings }
+  const writes = { storage: 0, settings: 0 }
+  /** What Orca cannot do for a moment with each. */
+  const refuses: Record<keyof typeof files, false | 'reading' | 'writing' | 'both'> = { storage: false, settings: false }
+  const api = (name: keyof typeof files) => ({
+    get: async (key: string) => {
+      if (refuses[name] && refuses[name] !== 'writing') throw new Error('busy')
+      return structuredClone(files[name][key]) ?? null
+    },
+    set: async (key: string, value: unknown) => {
+      if (refuses[name] && refuses[name] !== 'reading') throw new Error('busy')
+      writes[name] += 1
+      files[name][key] = JSON.parse(JSON.stringify(value))
+    }
+  })
+  return { files, writes, refuses, store: { storage: api('storage'), settings: api('settings') } as never }
+}
+
 export function localSample(overrides: Partial<LocalSample> = {}): LocalSample {
   return {
     t: 1_800_000_000_000,
