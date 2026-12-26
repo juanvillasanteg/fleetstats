@@ -12,6 +12,7 @@
 import { ABOUT_MAX, memoryTypeOf, plausibleSpeed, saidOf } from './about.ts'
 import { clipText, COUNT_LIMITS, firstEntries, isPluginVersion, isTime, lastEntries } from './bounds.ts'
 import { groupsFit } from './core-groups.ts'
+import { cpuNameOf } from './cpu-name.ts'
 import { GPU_NAME_MAX, isInterfaceName, MAX_VOLUMES, plausibleWatts, TEMP_MAX_C, TEMP_MIN_C, VOLUME_NAME_MAX } from './mac-system.ts'
 import type { About, BatteryReading, BeaconRecord, CoreGroup, DiskReading, GpuReading, LocalSample, MacMemory, MacSystem, MemoryKind, MemoryKit, NetReading, PowerReading, PressureLevel, TempReading, VolumeReading, WinMemory } from './model.ts'
 
@@ -530,15 +531,18 @@ function decodeKit(raw: Record<string, unknown>): MemoryKit | null {
 }
 
 /** The computer in another machine's `ab`, or in its `w`; null without anything of it. */
-function decodePc(raw: Record<string, unknown> | null): NonNullable<About['windows']> | null {
-  const [model, memory] = raw ? [saidOf(raw.m, ABOUT_MAX.model), decodeKit(raw)] : [null, null]
-  return model === null && memory === null ? null : { ...(model && { model, ...(raw!.b === 1 && { board: true as const }) }), ...(memory && { memory }) }
+function decodePc(raw: unknown): NonNullable<About['windows']> | null {
+  const pc = record(raw)
+  if (!pc) return null
+  const [model, memory] = [saidOf(pc.m, ABOUT_MAX.model), decodeKit(pc)]
+  return model || memory ? { ...(model && { model, ...(pc.b === 1 && { board: true as const }) }), ...(memory && { memory }) } : null
 }
 
 /** What another machine says it is: what of it is text that says something, and nothing without any. */
 function decodeAbout(raw: unknown): About | null {
   const ab = record(raw)
-  const [system, own, windows] = [ab && saidOf(ab.o, ABOUT_MAX.system), decodePc(ab), decodePc(ab && record(ab.w))]
+  if (!ab) return null
+  const [system, own, windows] = [saidOf(ab.o, ABOUT_MAX.system), decodePc(ab), decodePc(ab.w)]
   return system || own || windows ? { ...(system && { system }), ...own, ...(windows && { windows }) } : null
 }
 
@@ -668,7 +672,8 @@ export function decodeBeacon(line: unknown, loggedAt: number | null = null): Bea
     platform: str(w.p, 32) ?? '',
     arch: str(w.a, 32) ?? '',
     release: str(w.rl, 64) ?? '',
-    cpuModel: str(w.m, 128) ?? '',
+    // An earlier version, and Fleet Monitor, send what Node says where it does not know the name.
+    cpuModel: cpuNameOf(str(w.m, 128)),
     cores: Math.min(MAX_CORES, Math.round(cores)),
     uptimeSec: Math.round(clamp(num(w.u) ?? 0, MAX_UPTIME_SEC)),
     cpu: cpu === null ? null : Math.min(100, Math.max(0, cpu)),

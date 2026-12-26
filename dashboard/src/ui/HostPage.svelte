@@ -7,7 +7,6 @@
   import { COMING } from '../model/coming.ts'
   import { label, parentOf, systemOf, tagOf } from '../model/fleet.ts'
   import { cardsOf, kindOf, type PageCard } from '../model/page.ts'
-  import { SCALES } from '../model/processes.ts'
   import { canSsh, doubtOf, offersSsh, onWindows, troubleOf } from '../model/ssh.ts'
   import { isRead, statusOf } from '../model/status.ts'
   import { asideOf, howOf, lastWords } from '../model/story.ts'
@@ -17,7 +16,8 @@
   import Coming from './Coming.svelte'
   import Hint from './Hint.svelte'
   import Icon from './Icon.svelte'
-  import Menu, { type Heading, type Item } from './Menu.svelte'
+  import Menu, { type Item } from './Menu.svelte'
+  import { pauseItem, settingsItem } from './options.ts'
   import type { Panel } from './panel.svelte.ts'
   import PartCard from './PartCard.svelte'
   import Periods from './Periods.svelte'
@@ -59,13 +59,10 @@
       return { text: label(other), system: systemOf(other), detail: tagOf(other, panel.machines), note: say(`state.${level}`), red: alarm, on: other.id === machine.id, act: () => panel.open({ page: other.id }) }
     })
   ])
-  const options: (Item | Heading | 'line')[] = $derived([
-    { text: say('menu.pause'), on: panel.paused, act: () => panel.pause() },
-    ...(canSsh(machine) ? [{ text: say('menu.ssh'), act: () => panel.connect(machine.id) }] : []),
-    { text: say('menu.settings'), icon: 'settings', act: () => panel.openSettings() },
-    'line',
-    { heading: say('menu.scale') },
-    ...SCALES.map((scale): Item => ({ text: say(`menu.scale.${scale}`), on: panel.prefs.scale === scale, act: () => panel.choose({ scale }) }))
+  const options: Item[] = $derived([
+    pauseItem(panel),
+    ...(canSsh(machine) ? [{ text: say('menu.ssh'), icon: 'terminal' as const, act: () => panel.connect(machine.id) }] : []),
+    settingsItem(panel)
   ])
   async function retry(): Promise<void> {
     retrying = true
@@ -91,7 +88,7 @@
       <SystemIcon system={systemOf(seen)} size={16} />
       <Menu name={say('menu.host')} items={hosts} start look="pick"><h1 class="cut">{label(seen)}</h1><Icon name="down" /></Menu>
     </div>
-    <p class="muted cut">{#if panel.paused}{say('fleet.paused')} · {/if}<Hint note={how} class={[statusOf(seen).alarm && 'red']} />{#if aside}{` · ${aside}`}{/if}{#if kind.text}{' · '}<Hint note={kind} />{/if}</p>
+    <p class="muted cut">{#if panel.paused}{`${say('fleet.paused')} · `}{/if}<Hint note={how} class={[statusOf(seen).alarm && 'red']} />{#if aside}{` · ${aside}`}{/if}{#if kind.text}{' · '}<Hint note={kind} />{/if}</p>
   </div>
   {#if live || coming}<Periods {panel} />{/if}
   <Menu name={say('menu.options')} items={options}><Icon name="more" /></Menu>

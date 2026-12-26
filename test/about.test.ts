@@ -13,7 +13,7 @@ import { WSL_HOST_TEMP_ARGS } from '../src/linux-system.ts'
 import { MAC_NAME_SCRIPT, modelOfId, parseMacIs, parseMacMemory, readMacAbout } from '../src/mac-about.ts'
 import type { ExecFile } from '../src/mac-memory.ts'
 import { LocalSampler, type CpuInfo } from '../src/sampler.ts'
-import { parseWindowsAbout, READ_PC, readWindowsAbout, WIN_ABOUT_SCRIPT } from '../src/win-about.ts'
+import { parseWindowsAbout, readWindowsAbout, WIN_ABOUT_SCRIPT } from '../src/win-about.ts'
 import { flush } from './helpers.ts'
 import { LINUX, LINUX_MODULES, linuxHost, MAC, MAC_MEMORY, macHost, pieceOf, reading, udevDevice, WINDOWS_PC, WSL } from './fake-hosts.ts'
 import { decodeBeacon } from '../src/beacon.ts'
@@ -223,7 +223,6 @@ describe('Linux', () => {
       const script = WSL_HOST_TEMP_ARGS.at(-1)!
       assert.ok(!/["\n]/.test(script))
       assert.ok(!/serial|uuid|identifying|asset|username|owner/i.test(script))
-      assert.ok(script.includes(READ_PC.split('\n')[2]!.trim()), 'as the one on Windows')
     })
   })
 

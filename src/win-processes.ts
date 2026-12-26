@@ -36,13 +36,13 @@ import type { WindowsOwners } from './win-owners.ts'
  *  long before it is tried again. */
 export const EMPTY_LIMIT = 5
 export const RETRY_BLOCKED_MS = 60 * 60_000
-/** How long PowerShell has to answer once asked (and 10 s more on a first run: src/win-host.ts).
- *  A caller waits TABLE_DEADLINE_MS at most, whatever this comes to. */
+/** How long PowerShell has to answer once asked. To start, and the first time, it has longer
+ *  (HOST_START_MS and HOST_FIRST_RUN_MS in src/win-host.ts). A caller waits TABLE_DEADLINE_MS at most, whatever this comes to. */
 const PROC_TIMEOUT_MS = 10_000
 /** How long a caller waits in all, the time behind other requests included: under the panel's own
- *  10 s for an answer. PowerShell answers one request at a time, and a command's first run may
- *  take 20 s; a list asked for behind one is given up on here, and read all the same for the
- *  next caller. */
+ *  10 s for an answer. PowerShell answers one request at a time, and to start or to run a command
+ *  for the first time it may take longer than this; a list asked for behind that is given up on
+ *  here, and read all the same for the next caller. */
 export const TABLE_DEADLINE_MS = 8_000
 /** The counters count in units of 100 ns. */
 const TICKS_PER_MS = 10_000

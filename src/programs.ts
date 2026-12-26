@@ -39,6 +39,7 @@ export const PROGRAMS: readonly Program[] = [
     asks: [
       ['environment', 'list', '--json'],
       ['host', 'list', '--json'],
+      ['status', '--json'],
       ['diagnostics', 'memory', '--json'],
       ['diagnostics', 'memory', '--json', '--environment', '<host>'],
       ['plugin', 'list', '--json'],
@@ -46,7 +47,7 @@ export const PROGRAMS: readonly Program[] = [
       ['plugin', 'logs', '<plugin>', '--environment', '<host>', '--json'],
       ['plugin', 'open', '<plugin>', '--panel', 'fleet', '--json']
     ],
-    why: 'Which hosts are paired, what they say about themselves, and showing the panel. Orca is what talks to the hosts.'
+    why: 'Which hosts are paired, what they say about themselves, and showing the panel. Orca is what talks to the hosts. And which version Orca is, once the settings of the panel are opened, for the report of a problem.'
   },
   {
     on: 'every computer',
@@ -173,6 +174,12 @@ export const PROGRAMS: readonly Program[] = [
     files: ['/usr/bin/grep', '/bin/grep'],
     asks: [['-hE', '^E:MEMORY_(ARRAY_NUM_DEVICES|DEVICE_[0-9]+_(SIZE|TYPE|FORM_FACTOR|LOCATOR|SPEED_MTS|CONFIGURED_SPEED_MTS|MANUFACTURER|PART_NUMBER))=', '/run/udev/data/+dmi:id']],
     why: "What memory it has, once. That file of systemd's has the serial number of each module too: `grep` takes only the lines that are wanted, so that FleetStats never reads the others."
+  },
+  {
+    on: 'Linux',
+    files: ['/usr/bin/lscpu'],
+    asks: [[]],
+    why: 'What an ARM processor is called, where Node does not know it. Once.'
   },
   {
     on: 'WSL',

@@ -164,7 +164,7 @@ export type Read = { about: About; whole: boolean }
 export const ABOUT_RETRY_MS = [60_000, 10 * 60_000] as const
 
 /** A reader of what a computer is. With `tell` it says what it has before the rest, which may take seconds. */
-export type ReadAbout = (tell: (about: About) => void) => Promise<Read | null>
+type ReadAbout = (tell: (about: About) => void) => Promise<Read | null>
 
 /**
  * Reads what a computer is, once. `look` goes with every reading of the rest, once that is over, and

@@ -4,6 +4,7 @@ import { CoreRing } from '../../src/core-history.ts'
 import type { FleetSnapshot, FleetUpdate, HistoryColumns, MachineView, PackedCores, SshTest } from '../../src/model.ts'
 import { isSure } from '../../src/same-host.ts'
 import { loadsAt, SixHours } from './six-hours.ts'
+import { fakeSettings } from './settings.ts'
 import { adaptersOf, ALIASES, healthOf, host, KINDS, processesFor, SCENES, THRESHOLDS, unread, type Scene } from './samples.ts'
 
 /** What comes of trying to connect to a host: it is the one that Orca has, it is another, that
@@ -30,6 +31,14 @@ export type FakeOptions = {
   /** What comes of trying an alias, and the names there are in the SSH configuration. */
   ssh?: Try
   aliases?: string[]
+  /** What the plugin's settings in Orca say of the temperatures, and whether Orca lets them be changed. */
+  fahrenheit?: boolean
+  refuses?: boolean
+  /** The worker has not heard yet that a setting has changed: its readings say what there was. */
+  behind?: boolean
+  /** What comes of asking Orca to open a page, which the person can refuse; `nowhere` is an Orca without that,
+   *  as in a browser. */
+  opens?: 'cancelled' | 'consent-unavailable' | 'rate_limited' | 'nowhere'
 }
 
 export type FakeOrca = ReturnType<typeof fakeOrca>
@@ -42,15 +51,18 @@ function coresOf({ cpu, history }: MachineView): PackedCores | null {
   return ring.pack()
 }
 
-export function fakeOrca({ scene = 'three', every, live = true, old = false, broken, wait, step = 700, ssh = 'same', aliases = ALIASES }: FakeOptions = {}) {
+export function fakeOrca({ scene = 'three', every, live = true, old = false, broken, wait, step = 700, ssh = 'same', aliases = ALIASES, fahrenheit = false, refuses, behind = false, opens }: FakeOptions = {}) {
   const listeners = new Map<string, Set<(payload: unknown) => void>>()
   /** What the panel asked for, for the tests to look at. */
   const requests: { name: string; input: unknown }[] = []
+  /** The pages that Orca was asked to open. */
+  const opened: string[] = []
   let machines: MachineView[] = SCENES[scene](Date.now(), every)
   const sixHours = new SixHours()
   let listed = true
   let seq = 1
   let beat = 0
+  const settings = fakeSettings({ fahrenheit }, refuses)
   let timer: ReturnType<typeof setInterval> | undefined
 
   const chosen = new Map(machines.filter((machine) => machine.ssh).map(({ id, name }) => [id, aliases.find((alias) => name.replaceAll('-', '').startsWith(alias)) ?? name]))
@@ -97,18 +109,18 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
     return came
   }
 
-  const common = () => ({ v: 1 as const, seq, generatedAt: Date.now(), mode: 'fast' as const, intervalMs: beat, cli: { path: '/usr/bin/orca', source: null, error: null, ...(listed && !old ? { listed } : {}) }, thresholds: THRESHOLDS, fahrenheit: false, historyRev: 0, run: 'sample' })
+  const common = () => ({ v: 1 as const, seq, generatedAt: Date.now(), mode: 'fast' as const, intervalMs: beat, cli: { path: '/usr/bin/orca', source: null, error: null, ...(listed && !old ? { listed } : {}) }, thresholds: THRESHOLDS, fahrenheit: behind ? fahrenheit : settings.values.fahrenheit === true, historyRev: 0, run: 'sample' })
   const emit = (event: string, payload: unknown): void => listeners.get(event)?.forEach((handler) => handler(payload))
 
-  /** One more reading of every host that answers. */
-  function read(): void {
+  /** One more reading of every host that answers. `load`: of its processor, which is else near what it was. */
+  function read(load?: number): void {
     const now = Date.now()
     const appended: Record<string, HistoryColumns> = {}
     const roll = (value: number | null | undefined, by: number, max = 100): number | null => (typeof value === 'number' ? Math.max(0, Math.min(max, value + (Math.random() - 0.5) * by)) : null)
     machines = machines.map((machine) => {
       if (!machine.online || machine.cpu.percent === null || !machine.memory) return machine
       const { history, memory, system } = machine
-      const point: HistoryColumns = { t: [now], cpu: [roll(machine.cpu.percent, 6)], mem: [roll(history.mem.at(-1), 0.6)] }
+      const point: HistoryColumns = { t: [now], cpu: [load ?? roll(machine.cpu.percent, 6)], mem: [roll(history.mem.at(-1), 0.6)] }
       if (history.ram) point.ram = [roll(history.ram.at(-1), 0.6)]
       if (history.ce) point.ce = [1]
       if (history.cs) point.cs = [Math.min(point.cpu[0]!, roll(history.cs.at(-1), 2)!)]
@@ -155,7 +167,7 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
     if (!live || wanted === beat) return
     beat = wanted
     clearInterval(timer)
-    timer = setInterval(read, wanted)
+    timer = setInterval(() => read(), wanted)
   }
 
   const pass = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
@@ -197,6 +209,16 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
     locale: 'en',
     host: { has: () => false },
     on: () => ({ dispose() {} }),
+    settings,
+    shell: opens === 'nowhere' ? undefined : {
+      async openExternal(url: string): Promise<{ opened: boolean; reason?: 'cancelled' | 'consent-unavailable' }> {
+        // As Orca, which opens nothing that the person has not just asked for.
+        if (!navigator.userActivation.isActive) throw Object.assign(new Error('needs a click or key press in the frame'), { code: 'not_permitted' })
+        opened.push(url)
+        if (opens === 'rate_limited') throw Object.assign(new Error('too many requests'), { code: opens })
+        return opens ? { opened: false, reason: opens } : { opened: true }
+      }
+    },
     plugin: {
       request(name: string, input?: unknown, { timeoutMs = 30_000 }: { timeoutMs?: number } = {}): Promise<unknown> {
         requests.push({ name, input })
@@ -232,6 +254,7 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
           const minutes = (name === 'fleet.minutes' ? ring?.minutes(Date.now(), since, rev) : cores?.packMinutes(Date.now(), since, rev)) ?? null
           return Promise.resolve({ machineId: id, minutes })
         }
+        if (name === 'fleet.about' && !old) return Promise.resolve({ orca: '1.4.321' })
         if (name === 'fleet.ssh') return Promise.resolve({ chosen: [...chosen].map(([id, alias]) => ({ id, alias })), aliases })
         const { id = null, alias = null } = (input ?? {}) as { id?: string | null; alias?: string }
         if (name === 'fleet.testSsh') return test(id, alias)
@@ -253,6 +276,8 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
   }
   return {
     orca,
+    settings,
+    opened,
     requests,
     read,
     /** Changes the hosts from now on: for the tests, a GPU that arrives late or a host that leaves. */

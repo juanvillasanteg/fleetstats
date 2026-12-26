@@ -58,9 +58,8 @@ export function ownAdapters(interfaces: typeof os.networkInterfaces = os.network
  *  comes beside it, `=/sys/class/net/eth0/operstate<tab>up`. Node, which this computer's come from, gives
  *  only the ones in these two states. */
 export function parseIpAddr(text: string): Adapter[] {
-  const states = new Map([...text.matchAll(/\/([^/\s]{1,64})\/operstate\t(\w{1,20})$/gm)].map((found) => [found[1]!, found[2]!]))
-  const isUp = (name: string): boolean => ['up', 'unknown'].includes(states.get(name) ?? 'unknown')
-  return adaptersOf([...text.matchAll(/^\d{1,9}: ([^\s@]{1,64})(?:@\S{1,64})? {1,16}inet ([\d.]{7,15})[/ ]/gm)].filter((found) => isUp(found[1]!)).map((found) => [found[1]!, found[2]!]))
+  const down = new Set([...text.matchAll(/\/([^/\s]{1,64})\/operstate\t(?!(?:up|unknown)$)/gm)].map((found) => found[1]!))
+  return adaptersOf([...text.matchAll(/^\d{1,9}: ([^\s@]{1,64})(?:@\S{1,64})? {1,16}inet ([\d.]{7,15})[/ ]/gm)].filter((found) => !down.has(found[1]!)).map((found) => [found[1]!, found[2]!]))
 }
 
 /** Those in `scutil --nwi`: `     en0 : flags      : 0x5 (IPv4,DNS)`, and on a line after it

@@ -11,6 +11,7 @@ import type { CliResolution, CommandRunner } from './cli.ts'
 import type { Adapter, CliInfo, LocalSample, Showing } from './model.ts'
 import { openOwnPanel, SHOW_COMMAND_ID } from './open-panel.ts'
 import { adaptersToShow } from './addresses.ts'
+import { readOrcaVersion } from './orca-version.ts'
 import { record } from './parse.ts'
 import { FleetPoller, LOCAL_ID } from './poller.ts'
 import { readSettings, type FleetSettings } from './settings.ts'
@@ -340,6 +341,9 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     if (!ssh || !known || !isSshAlias(alias)) throw Object.assign(new Error('needs { id, alias } of a host that can be read over SSH'), { code: 'invalid_params' })
     return { id, alias }
   }
+  /** The question on its way, and then its answer: an Orca that is updated starts the worker again. One that
+   *  failed is not kept, and the next panel that wants it asks again. */
+  let orcaVersion: Promise<string | null> | null = null
   const disposables: { dispose(): void }[] = []
   disposables.push(
     orca.panels.handle('fleet.snapshot', (input) => {
@@ -397,6 +401,12 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       activePoller.heartbeat()
       return { ok: activePoller.retry(id) }
     }),
+    orca.panels.handle('fleet.about', async () => {
+      const asked = (orcaVersion ??= readOrcaVersion(runner.run).catch(() => null))
+      const version = await asked
+      if (version === null && orcaVersion === asked) orcaVersion = null
+      return { orca: version }
+    }),
     orca.panels.handle('fleet.ssh', () => ssh?.setup() ?? { chosen: [], aliases: [] }),
     // The one request that connects to something new: the panel sends it when its button is pressed.
     orca.panels.handle('fleet.testSsh', async (input) => {
@@ -425,6 +435,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     if (next.cliPath !== settings.cliPath) {
       cli = deps.resolveCli(next.cliPath)
       if (cli.error) logOnce('cli', cli.error)
+      orcaVersion = null
     }
     settings = next
     if (language.apply(next.language)) languageChanged()

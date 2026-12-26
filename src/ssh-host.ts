@@ -36,7 +36,7 @@ import {
   SYS_THERMAL_PATH,
   WSL_HOST_TEMP_TIMEOUT_MS,
   WSL_LIB_PATH,
-  type HostTemp
+  type AskWindows
 } from './linux-system.ts'
 import { isAppleChip, readMacAbout } from './mac-about.ts'
 import { MacMemoryReader, SYSCTL_PATH, type ExecFile } from './mac-memory.ts'
@@ -248,7 +248,7 @@ class LinuxHost implements Host {
     this.who.clear()
     const readFile = (path: string): Promise<string | null> => this.readFile(path)
     const readDir = (path: string): Promise<string[] | null> => this.readDir(path)
-    const askWindows: HostTemp = (question = 'temp') => this.link.askHelper(question, WSL_HOST_TEMP_TIMEOUT_MS)
+    const askWindows: AskWindows = (question = 'temp') => this.link.askHelper(question, WSL_HOST_TEMP_TIMEOUT_MS)
     const system = new LinuxSystemReader({
       platform: 'linux',
       readFile,

@@ -11,11 +11,11 @@ import { saidOf } from '../src/about.ts'
 import { parseIpAddr } from '../src/addresses.ts'
 import { decodeBeacon } from '../src/beacon.ts'
 import { DEVICE_TREE_MODEL_PATH, OS_RELEASE_PATHS, parseOsRelease, SYS_DMI_PATH, UDEV_DMI_PATH } from '../src/linux-about.ts'
-import { BATTERY_FILES, LinuxSystemReader, readTextBounded, SYS_NET_PATH, WSL_HOST_TEMP_ARGS, WSL_POWERSHELL_PATH } from '../src/linux-system.ts'
+import { BATTERY_FILES, LinuxSystemReader, readTextBounded, WSL_HOST_TEMP_ARGS, WSL_POWERSHELL_PATH } from '../src/linux-system.ts'
 import { decodeProcessLine } from '../src/process-line.ts'
 import { LinuxProcessSampler } from '../src/linux-processes.ts'
 import { sshReader, type RemoteReader } from '../src/ssh.ts'
-import { HostFiles, parseDf, parseMacNow, parseProcessLine, parseWho } from '../src/ssh-host.ts'
+import { HostFiles, parseDf, parseMacNow, parseOnce, parseProcessLine, parseWho } from '../src/ssh-host.ts'
 import { CHECK_SECONDS, FIRST_COMMAND, greeting, linuxScript, MAC_HELPER_SCRIPT, MAC_SCRIPT, quoted, STAY_SECONDS } from '../src/ssh-scripts.ts'
 import { LINUX_MODULES } from './fake-hosts.ts'
 import { gpuFiles, signal, until } from './helpers.ts'
@@ -107,6 +107,16 @@ for (const { file, sh } of SHELLS) {
       }
     })
 
+    if (!mac) test('says what an ARM processor is called, however its lscpu lays it out', async () => {
+      const lscpu = "printf 'Vendor ID: ARM\\n  BIOS Model name: Not this one\\n  Model name:   Oryon\\n'"
+      const talk = new Talk(sh, script, (all) => all.replace("'^model name' /proc/cpuinfo", "'^model name' /dev/null").replace('|| lscpu |', () => `|| ${lscpu} |`))
+      try {
+        assert.equal(parseOnce((await talk.ask('once'))[0]!.text).model, 'Oryon')
+      } finally {
+        talk.end()
+      }
+    })
+
     test('says what the host is and answers in order', async () => {
       const talk = new Talk(sh)
       try {
@@ -150,7 +160,7 @@ for (const { file, sh } of SHELLS) {
         mkdirSync(path.join(files, 'net', name), { recursive: true })
         put(`net/${name}/operstate`, `${state}\n`)
       }
-      const from = { [SYS_DMI_PATH]: files, [UDEV_DMI_PATH]: path.join(files, 'udev'), [DEVICE_TREE_MODEL_PATH]: path.join(files, 'model'), [SYS_NET_PATH]: path.join(files, 'net'), 'ip -o -4 addr': `cat ${path.join(files, 'ip')}` }
+      const from = { [SYS_DMI_PATH]: files, [UDEV_DMI_PATH]: path.join(files, 'udev'), [DEVICE_TREE_MODEL_PATH]: path.join(files, 'model'), '/sys/class/net': path.join(files, 'net'), 'ip -o -4 addr': `cat ${path.join(files, 'ip')}` }
       const talk = new Talk(sh, script, (all) => Object.entries(from).reduce((text, [what, other]) => (assert.ok(text.includes(what), what), text.replaceAll(what, other)), all))
       try {
         const [about, modules, addresses] = await talk.ask('about', 'modules', 'addresses')

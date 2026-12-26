@@ -17,7 +17,7 @@
 //
 // Cost: some small files and one `grep`, once. In WSL, 3 ms, and 60 of that PowerShell, which nobody waits for.
 import { ABOUT_MAX, aboutRunBounded, isBuiltIn, kitOf, modelOf, saidOf, type Firmware, type Module, type Read } from './about.ts'
-import { isWslRelease, PROC_OSRELEASE_PATH, readTextBounded, type HostTemp, type ReadFile } from './linux-system.ts'
+import { isWslRelease, PROC_OSRELEASE_PATH, readTextBounded, type AskWindows, type ReadFile } from './linux-system.ts'
 import type { ExecFile } from './mac-memory.ts'
 import type { About } from './model.ts'
 import { parseWindowsAbout } from './win-about.ts'
@@ -72,7 +72,7 @@ async function grepMemory(exec: ExecFile): Promise<string | null> {
 
 /** What the Windows of a WSL says of the computer it is on: the same as by itself, in pieces, each
  *  `about <how many> <base64>`. Null when it does not answer. */
-export async function windowsOfWsl(ask: HostTemp): Promise<Read | null> {
+export async function windowsOfWsl(ask: AskWindows): Promise<Read | null> {
   let text = ''
   for (let i = 0, count = 1; i < count; i += 1) {
     const found = /^about (\d{1,2}) ([\w+/=]{1,512})\r?$/.exec((await ask(`about ${i}`)) ?? '')
@@ -89,11 +89,11 @@ type Options = {
   /** The lines UDEV_MEMORY_ARGS takes, from somewhere else. */
   memory?: () => Promise<string | null>
   /** Asks the Windows of a WSL. */
-  askWindows?: HostTemp
+  askWindows?: AskWindows
   tell?: (about: About) => void
 }
 
-export async function readLinuxAbout({ readFile = (path) => readTextBounded(path), exec = aboutRunBounded, memory = () => grepMemory(exec), askWindows, tell }: Options = {}): Promise<Read> {
+export async function readLinuxAbout({ readFile = (path) => readTextBounded(path), exec = aboutRunBounded, memory = () => grepMemory(exec), askWindows = async () => null, tell }: Options = {}): Promise<Read> {
   const [release, etc, lib] = await Promise.all([PROC_OSRELEASE_PATH, ...OS_RELEASE_PATHS].map((path) => readFile(path)))
   const system = parseOsRelease(etc) ?? parseOsRelease(lib)
   const about: About = system === null ? {} : { system }
@@ -102,7 +102,7 @@ export async function readLinuxAbout({ readFile = (path) => readTextBounded(path
   if (isWslRelease(release ?? '')) {
     // PowerShell may take seconds to start.
     tell?.(about)
-    const windows = askWindows ? await windowsOfWsl(askWindows) : null
+    const windows = await windowsOfWsl(askWindows)
     return { about: { ...about, ...(windows && Object.keys(windows.about).length > 0 && { windows: windows.about }) }, whole: whole && windows?.whole === true }
   }
   const [udev, board, ...said] = await Promise.all([memory(), readFile(DEVICE_TREE_MODEL_PATH), ...Object.values(DMI_FILES).map((file) => readFile(`${SYS_DMI_PATH}/${file}`))])

@@ -111,8 +111,8 @@ export type Block =
 export type PanelBlock = Block | LoadBlock | CoresBlock | { kind: 'processes' }
 /** The graph of the processor, in two parts if they are told apart, and each core now. */
 export type LoadBlock = { kind: 'load'; chart: Chart; pair: Pair | null; height: number; loads: readonly number[]; groups: CoreGroup[] }
-/** `views` are the ways there are to see them, and `note` a word or two that goes with them. */
-export type CoresBlock = { kind: 'cores'; loads: readonly number[]; groups: CoreGroup[]; cores: Cores | null; views: readonly CoresView[]; note: string }
+/** `views` are the ways there are to see them. */
+export type CoresBlock = { kind: 'cores'; loads: readonly number[]; groups: CoreGroup[]; cores: Cores | null; views: readonly CoresView[] }
 
 export type CoreGroup = { name: string | null; start: number; count: number }
 

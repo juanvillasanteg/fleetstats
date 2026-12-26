@@ -6,13 +6,15 @@ The first version of FleetStats, which starts from [Fleet Monitor](https://githu
 
 - A new panel: the overview of every host, a page for each host with a card for each component, and a panel for each component with its history, who uses it and its details.
 - Each graph covers the last 5, 15 or 30 minutes, or the last hour or six, as lines, bars or pixels, and in six sets of colours. Red is kept for what is over its limit.
-- The six hours are kept while Orca is open. In the last hour and the last six, the graphs of a host that has been read for less time say since when.
+- The last bar of a graph, or its last column of pixels, is the newest reading, and changes with each one. Once its time is over, it is drawn as the others.
+- The six hours are kept while Orca is open. In the graphs of a host that has been read for less time, what there is keeps its place, with nothing before it.
 - How much of the processor is of the programs and how much of the system, on every host with this version. On Windows, what runs in WSL and in other virtual machines is of the programs.
 - What each core does now, and has done, on every host that reports its cores.
-- How hot the processor and the GPU have been, on every host that reports it.
+- How hot the processor and the GPU have been, on every host that reports it, in °C or °F: that is chosen in the panel too, under Settings.
 - The GPU's name and memory on Windows, and the history of its memory.
 - What each computer is: its system, its model or its board, its memory modules and the slots that are free, and for how long it has been on. The local addresses of this computer and of the hosts over SSH too, which no other computer gets.
 - A host with WSL says so, also when its Windows is not among the hosts, and tells what memory its Windows has.
-- The full list of processes, to search and sort, with each one's CPU as a share of the whole processor or of one core.
+- The full list of processes, to search and sort, with each one's CPU as a share of the whole processor or of one core, as you choose under Settings.
 - Hosts with Linux or macOS can be read over SSH, with nothing to install on them, whether Orca has them paired or not. They are chosen and tested in the panel, under Settings.
+- The version is at the end of Settings, with a way to report a problem on GitHub and to star the project. Both only open a page in your browser.
 - Hosts that run Fleet Monitor are read too.

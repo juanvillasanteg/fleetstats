@@ -130,10 +130,9 @@ export const LINUX_MODULES = [...udevDevice(0), ...udevDevice(1), 'E:MEMORY_ARRA
 /** What the Windows of a WSL says of the computer it is on, as src/win-about.ts has it say it; and the answer
  *  to `about <n>`: a piece of that. */
 export const WINDOWS_PC = { x: 0, f: { maker: 'Example Inc.', product: 'System Product Name', enclosure: 3, boardMaker: 'Example Inc.', board: 'X670 CREATOR ÑÜ 9' }, n: 4, m: [1, 3].map((at) => ({ t: `Physical Memory ${at}`, l: `DIMM ${at}`, b: 32 * 2 ** 30, k: 34, s: 6_000, r: 4_800, m: 'Example', p: 'AB32G60C36' })) }
-export function pieceOf(question: string, pc: object = WINDOWS_PC, length = 400): string {
-  const all = Buffer.from(JSON.stringify(pc)).toString('base64')
-  const at = Number(question.split(' ')[1]) * length
-  return `about ${Math.ceil(all.length / length)} ${all.slice(at, at + length)}\r`
+export function pieceOf(question: string, pc: object = WINDOWS_PC): string {
+  const pieces = Buffer.from(JSON.stringify(pc)).toString('base64').match(/.{1,400}/g)!
+  return `about ${pieces.length} ${pieces[Number(question.split(' ')[1])]}\r`
 }
 
 export function linuxHost(clock: { up: number; boot?: string }, over: Record<string, string | null> = {}) {

@@ -157,8 +157,8 @@ function modulesOf({ machine, fleet }: Host): Block[] {
   const own = kitOf(machine)
   if (own) return slotsBlock(own, [say('modules.title'), ''])
   const windows = machine.host.about?.windows?.memory
-  const parent = parentOf(machine, fleet.machines)
-  return windows && !(parent && kitOf(parent)) ? slotsBlock(windows, [say('modules.windows'), say('why.windowsMemory')]) : []
+  if (!windows || parentOf(machine, fleet.machines)?.host.about?.memory) return []
+  return slotsBlock(windows, [say('modules.windows'), say('why.windowsMemory')])
 }
 
 /** Modules drawn in their places with the ones that are free, and what they are. The ones that are not the

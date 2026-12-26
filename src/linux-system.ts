@@ -85,11 +85,10 @@ import {
 import type { BatteryReading, MacSystem, MemoryPair, NetReading, TempReading, VolumeReading } from './model.ts'
 import { spawn } from './start.ts'
 import { READ_PC } from './win-about.ts'
+import { OWN_MODULES } from './win-host.ts'
 
 export const PROC_NET_ROUTE_PATH = '/proc/net/route'
 export const PROC_NET_IPV6_ROUTE_PATH = '/proc/net/ipv6_route'
-/** How each adapter is, for src/addresses.ts. */
-export const SYS_NET_PATH = '/sys/class/net'
 export const PROC_NET_DEV_PATH = '/proc/net/dev'
 export const PROC_DISKSTATS_PATH = '/proc/diskstats'
 export const PROC_MOUNTS_PATH = '/proc/self/mounts'
@@ -161,11 +160,12 @@ export const WSL_HOST_TEMP_ARGS = [
   '-NonInteractive',
   '-Command',
   [
+    `${OWN_MODULES};`,
     '$g = $true;',
     'while ($null -ne ($q = [Console]::In.ReadLine())) {',
     // It is read with the first piece. As base64, because what makers write can have any letter.
-    `if ($q.StartsWith('about ')) { try { $b = [int]$q.Substring(6); if ($b -eq 0) { ${READ_PC.replace(/\n\s*/g, ' ')} $a = [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $r -Compress -Depth 4))) };`,
-    `$p = [Math]::Ceiling($a.Length / ${ABOUT_PIECE}); [Console]::Out.WriteLine('about ' + $p + ' ' + $a.Substring($b * ${ABOUT_PIECE}, [Math]::Min(${ABOUT_PIECE}, $a.Length - $b * ${ABOUT_PIECE}))) } catch { [Console]::Out.WriteLine('about 0') }; continue };`,
+    `if ($q.StartsWith('about ')) { try { $b = [int]$q.Substring(6); if ($b -eq 0) { ${READ_PC.replace(/\n\s*/g, ' ')} $a = @([System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $r -Compress -Depth 4))) -split '(.{${ABOUT_PIECE}})' -ne '') };`,
+    "[Console]::Out.WriteLine('about ' + $a.Count + ' ' + $a[$b]) } catch { [Console]::Out.WriteLine('about 0') }; continue };",
     "$t = ''; $w = '';",
     "if ($q -ne 'power') {",
     '$t = $null;',
@@ -188,15 +188,15 @@ const WSL_HOST_WAIT_MS = 200
 
 /** Asks a WSL machine's Windows host for its CPU's energy count, and with `temp` for its
  *  temperature too, or for what that computer is: the answer's line, or null. */
-export type HostTemp = (question?: 'temp' | 'power' | `about ${number}`) => Promise<string | null>
+export type AskWindows = (question?: 'temp' | 'power' | `about ${number}`) => Promise<string | null>
 
 /**
- * A HostTemp over one PowerShell kept running (WSL_HOST_TEMP_ARGS), started with the first
+ * An AskWindows over one PowerShell kept running (WSL_HOST_TEMP_ARGS), started with the first
  * question. One question after another; one unanswered after WSL_HOST_TEMP_TIMEOUT_MS, or answered
  * with too much, ends that PowerShell, and the next question starts another. PowerShell ends by
  * itself when this process does: its input closes.
  */
-export function createWslHostTemp(start: () => ChildProcessWithoutNullStreams = () => spawn(WSL_POWERSHELL_PATH, WSL_HOST_TEMP_ARGS, { stdio: 'pipe' })): HostTemp {
+export function createWslHostTemp(start: () => ChildProcessWithoutNullStreams = () => spawn(WSL_POWERSHELL_PATH, WSL_HOST_TEMP_ARGS, { stdio: 'pipe' })): AskWindows {
   let child: ChildProcessWithoutNullStreams | null = null
   let settle: ((line: string | null) => void) | null = null
   let buffer = ''
@@ -246,15 +246,8 @@ export function createWslHostTemp(start: () => ChildProcessWithoutNullStreams = 
       }
       asked.stdin.write(`${question}\n`)
     })
-  /** How many questions have no answer yet, and when the last of them has it. */
-  let waiting = 0
-  let last: Promise<void> = Promise.resolve()
-  return (question = 'temp') => {
-    const answer = waiting === 0 ? askNow(question) : last.then(() => askNow(question))
-    waiting += 1
-    last = answer.then(() => void (waiting -= 1))
-    return answer
-  }
+  let last: Promise<string | null> = Promise.resolve(null)
+  return (question = 'temp') => (last = last.then(() => askNow(question)))
 }
 
 /** Below this a zone is not a CPU's: some desktop boards report one fixed at about 17 °C. */
@@ -554,11 +547,14 @@ export function parseHostEnergy(text: unknown): EnergyCount | null {
  *  has none) and value in millidegrees. */
 export type HwmonChip = { name: string; inputs: { label: string | null; milli: string | null }[] }
 
-/** A SoC's thermal zone (device tree names, as `cpu-thermal` on a Raspberry Pi or Allwinner, and
- *  `soc-thermal`, `bigcore0-thermal`, `littlecore-thermal` on a Rockchip RK3588), and the hwmon
- *  chip the kernel makes of it, named the same with `_` for `-`. */
-const SOC_CPU_ZONE = /^(?:cpu\d{0,2}|soc|bigcore\d|littlecore)[-_]thermal$/
-const SOC_GPU_ZONE = /^gpu\d?[-_]thermal$/
+/** A SoC's thermal zone (device tree names, as `cpu-thermal` on a Raspberry Pi or Allwinner;
+ *  `soc-thermal`, `bigcore0-thermal`, `littlecore-thermal` on a Rockchip RK3588; and on a Snapdragon
+ *  a few for each core, for what the cores share and for the GPU: `cpu0-3-top-thermal`,
+ *  `cpuss1-btm-thermal`, `gpuss-0-thermal`), and the hwmon chip the kernel makes of it, named the
+ *  same with `_` for `-`. */
+const WHERE = '(?:[-_](?:\\d{1,2}|top|middle|bottom|btm))*'
+const SOC_CPU_ZONE = new RegExp(`^(?:cpu(?:ss)?\\d{0,2}${WHERE}|soc|bigcore\\d|littlecore)[-_]thermal$`)
+const SOC_GPU_ZONE = new RegExp(`^gpu(?:ss)?\\d?${WHERE}[-_]thermal$`)
 /** Chips whose temperatures are the CPU's: Intel's package and cores, AMD's die, a SoC's. */
 export const CPU_CHIPS = new Set(['coretemp', 'k10temp', 'zenpower'])
 /** Chips whose temperatures are a GPU's. NVIDIA's own driver has none: `nvidia-smi` gives it. */
@@ -870,7 +866,7 @@ export type LinuxSystemOptions = {
   readDir?: ReadDir
   exec?: ExecFile
   /** A WSL machine's Windows host, asked for the CPU's temperature and energy count. */
-  hostTemp?: HostTemp
+  hostTemp?: AskWindows
   mono?: () => number
   /** What times a program, where `mono` is the clock of another computer, which stands still
    *  while its answers come. */
@@ -894,7 +890,7 @@ export class LinuxSystemReader {
   private readonly readFile: ReadFile
   private readonly readDir: ReadDir
   private readonly exec: ExecFile
-  private readonly askHostTemp: HostTemp
+  private readonly askHostTemp: AskWindows
   private readonly mono: () => number
   private readonly timer: () => number
   /** At once for this computer's own; a promise for a host's over SSH. */

@@ -1,7 +1,7 @@
 // A series as a graph in one of three styles: which shapes it is made of, as SVG paths. Each shape
 // has the ink it is drawn with, a class of charts.css, so colours and themes stay in CSS and a new
 // reading rewrites only the few paths it changes. No DOM here.
-import { isIn, known, type Frame, type Series, type Slot, type Span } from './slots.ts'
+import { isIn, newestIn, type Frame, type Series, type Slot, type Span } from './slots.ts'
 
 export type Style = 'lines' | 'bars' | 'pixels'
 export type Size = { width: number; height: number }
@@ -10,6 +10,9 @@ export type Spec = {
   series: Series
   /** The value at the top of the graph. */
   top: number
+  /** What it is at now, as its figure says it: the series has it rounded, and not every one when it is read
+   *  many times a second. */
+  now?: number | null
   /** From here up it is drawn as a warning; null where nothing is. */
   limit: number | null
   /** It is over a limit of another kind now: only the newest reading is a warning. */
@@ -94,7 +97,7 @@ type Pen = Size & {
   tint(value: number, k: number): string
 }
 
-/** A bar's two parts: its average, strong, and up to its highest reading, faint. */
+/** A bar's two parts: its average, or the newest reading, strong, and up to its highest reading, faint. */
 function bars({ spec, slots, width, height, lit, add, tint }: Pen): void {
   const step = width / slots.length
   const inset = step * 0.14
@@ -154,11 +157,8 @@ const dot = (x: number, y: number, r: number): string => `M${round(x - r)} ${rou
 
 /** The newest reading of a series inside the frame. */
 function newest({ t, v }: Series, frame: Frame): { at: number; value: number } | null {
-  for (let i = t.length - 1; i >= 0 && t[i]! > frame.start; i -= 1) {
-    const value = v[i]
-    if (known(value)) return { at: t[i]!, value }
-  }
-  return null
+  const i = newestIn(v)
+  return i >= 0 && t[i]! > frame.start ? { at: t[i]!, value: v[i]! } : null
 }
 
 function lines({ spec, slots, frame, width, height, lit, part, add, over, tint }: Pen): void {

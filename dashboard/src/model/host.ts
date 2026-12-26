@@ -21,8 +21,8 @@ export type Part = (typeof PARTS)[number]
 export type Graph = Spec & {
   part: 'cpu' | 'gpu' | 'memory'
   name: string
-  /** What it is now, 0 to 100; null when only its history is known. */
-  value: number | null
+  /** Null when only its history is known. */
+  now: number | null
   /** Its figure is over a limit. */
   red: boolean
   /** The line under the graph. */
@@ -94,7 +94,7 @@ function graphsOf(machine: Machine, guest: boolean, fleet: Fleet): Graph[] {
     const estimated = cpu.source === 'load'
     const cores = some(host.cores ?? cpu.perCore?.length, (count) => say('note.cores', { count }))
     graphs.push({
-      part: 'cpu', name: say('part.cpu'), value: cpu.percent, red: isAlarming(health.cpu), alarm: isAlarming(health.cpu), limit: limitOf(machine, 'cpu', fleet.thresholds),
+      part: 'cpu', name: say('part.cpu'), now: cpu.percent, red: isAlarming(health.cpu), alarm: isAlarming(health.cpu), limit: limitOf(machine, 'cpu', fleet.thresholds),
       series: load ?? NOTHING, top: 100, fills: false,
       note: joined(estimated ? [say('note.estimated'), cores] : [heat(temp?.cpuC), some(power?.cpuW, watts)]) || (cores ?? '')
     })
@@ -104,7 +104,7 @@ function graphsOf(machine: Machine, guest: boolean, fleet: Fleet): Graph[] {
   const busy = seriesOf(machine, 'gpu')
   if (gpu || busy) {
     graphs.push({
-      part: 'gpu', name: say('part.gpu'), value: gpu?.percent ?? null, red: false, alarm: false, limit: null,
+      part: 'gpu', name: say('part.gpu'), now: gpu?.percent ?? null, red: false, alarm: false, limit: null,
       series: busy ?? NOTHING, top: 100, fills: false,
       note: joined([heat(temp?.gpuC), some(power?.gpuW, watts)]) || (gpuName(gpu?.name) ?? '')
     })
@@ -113,7 +113,7 @@ function graphsOf(machine: Machine, guest: boolean, fleet: Fleet): Graph[] {
   const memory = memoryOf(machine)
   if (memory) {
     graphs.push({
-      part: 'memory', name: say('part.memory'), value: memory.percent, red: isAlarming(health.memory), alarm: isAlarming(health.memory), limit: limitOf(machine, 'memory', fleet.thresholds),
+      part: 'memory', name: say('part.memory'), now: memory.percent, red: isAlarming(health.memory), alarm: isAlarming(health.memory), limit: limitOf(machine, 'memory', fleet.thresholds),
       series: seriesOf(machine, 'mem') ?? NOTHING, top: 100, fills: true,
       // What Orca reads of a Mac is its memory pressure, which is not memory in use.
       note: memory.kind === 'pressure' ? say('note.pressure') : usedOf(memory.used, memory.total)
@@ -183,7 +183,7 @@ export function cardOf(machine: Machine, fleet: Fleet, coming: Age | null = null
 
 /** A graph's figure and the line under it, now or in the stretch being read. */
 export function shown(graph: Graph, read: Read | null): { figure: string; note: string; red: boolean } {
-  const value = read ? read.value : graph.value
+  const value = read ? read.value : graph.now
   return {
     figure: value === null ? '–' : figure(Math.round(value)),
     note: read ? read.when : graph.note,

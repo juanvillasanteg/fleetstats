@@ -1,9 +1,8 @@
 // The processor: its load, each core's, and what uses it.
 import type { MachineView } from '../../../../src/model.ts'
-import { clock, degrees } from '../../text/figures.ts'
+import { degrees } from '../../text/figures.ts'
 import { figure, say } from '../../text/index.ts'
 import { modelName, seriesOf } from '../fleet.ts'
-import { holeOf } from '../graph.ts'
 import { isAlarming, limitOf } from '../status.ts'
 import { chartOf, graph, noteOf, pairGraph, pairOf, some, table, type Chart, type CoreGroup, type Host, type Pair, type PanelBlock, type PartView } from '../view.ts'
 import { limitsOf } from './limits.ts'
@@ -46,11 +45,10 @@ export function groupsOf(machine: MachineView): CoreGroup[] {
   return groups.map(({ kind, start, count }) => ({ name: say(`cores.${kind}`), start, count }))
 }
 
-function coresOf({ machine, fleet, cores }: Host): PanelBlock[] {
+function coresOf({ machine, cores }: Host): PanelBlock[] {
   const loads = machine.cpu.perCore
   if (!loads?.length) return []
-  const since = cores?.asked && holeOf(cores.since, fleet.period, fleet.now) > 0
-  return [{ kind: 'cores', loads, groups: groupsOf(machine), cores, views: loads.length > MOST_GRAPHS ? ['map'] : ['graphs', 'map'], note: since ? say('cores.since', { at: clock(cores.since) }) : '' }]
+  return [{ kind: 'cores', loads, groups: groupsOf(machine), cores, views: loads.length > MOST_GRAPHS ? ['map'] : ['graphs', 'map'] }]
 }
 
 export const cpu: PartView = {

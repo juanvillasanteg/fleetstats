@@ -56,7 +56,7 @@
           <p><span>{core + 1}</span><b>{loadOf(core, reads[core]) ?? '–'}</b></p>
           <div class="area">
             <Plot
-              specs={[plainSpec(series[core] ?? NOTHING, { even: true })]}
+              specs={[plainSpec(series[core] ?? NOTHING, { even: true, now: loads[core]! })]}
               {look} {period} {now}
               skipped={core !== start}
               label={say('cores.graph', { core: core + 1, time: inLast(period) })}
