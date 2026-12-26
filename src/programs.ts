@@ -160,6 +160,12 @@ export const PROGRAMS: readonly Program[] = [
     why: 'How full each ZFS pool is. Only where there is one.'
   },
   {
+    on: 'Linux',
+    files: ['/usr/bin/lscpu'],
+    asks: [[]],
+    why: 'What an ARM processor is called, where Node does not know it. Once.'
+  },
+  {
     on: 'WSL',
     files: ['/usr/lib/wsl/lib/nvidia-smi'],
     asks: [['--query-gpu=utilization.gpu,temperature.gpu,power.draw,memory.used,memory.total,name,pci.bus_id', '--format=csv,noheader,nounits']],

@@ -16,6 +16,7 @@ import { createServer } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { decodeBeacon } from '../src/beacon.ts'
+import { cpuNameOf, readCpuName } from '../src/cpu-name.ts'
 import { parseProcStat, pidsOf } from '../src/linux-processes.ts'
 import { LinuxSystemReader, linuxSystemRunBounded } from '../src/linux-system.ts'
 import { MacSystemReader, SYSTEM_CADENCE, systemRunBounded } from '../src/mac-system.ts'
@@ -173,6 +174,9 @@ function workedBetween(what: 'busy' | 'system', before: Reading, last: Reading):
   return [share(short, long, passed(before.asked, last.come)), share(long, short, passed(before.come, last.asked))]
 }
 
+/** An ARM processor with Linux is called over SSH what `lscpu` calls it, and any other what Node does. */
+const cpuName = !mac && /^arm/.test(os.arch()) ? await readCpuName('linux', undefined) : cpuNameOf(os.cpus()[0]?.model)
+
 const both = (one: unknown, other: unknown): string => `${JSON.stringify(one ?? null)}; here ${JSON.stringify(other ?? null)}`
 const isNumber = (value: unknown): boolean => typeof value === 'number'
 
@@ -184,8 +188,6 @@ function ofComputer(before: Reading, last: Reading): Verdict[] {
   const cores = os.cpus().length
   const [least, most] = workedBetween('busy', before, last)
   const [leastSystem, mostSystem] = workedBetween('system', before, last)
-  // Node does not know every ARM processor by its name, and says so.
-  const model = os.cpus()[0]?.model.trim() ?? ''
   const names = (one: typeof disk) => (one?.volumes ?? []).map(({ name, main }) => `${name}${main ? ' (main)' : ''}`).join(', ')
   const sameDisks = names(disk) === names(now.disk)
   const traffic = isNumber(disk?.readBytesPerSec) && isNumber(now.disk?.readBytesPerSec)
@@ -198,7 +200,7 @@ function ofComputer(before: Reading, last: Reading): Verdict[] {
     { ok: beacon.perCore ? beacon.cores === cores && beacon.perCore.length === cores : null, what: `cores: ${beacon.cores}, and figures of ${beacon.perCore?.length}; here ${cores}` },
     { ok: isNumber(beacon.cpu) ? within(beacon.cpu, [least, most], 0, 5) : null, what: `processor: ${beacon.cpu}%; here from ${least.toFixed(1)}% to ${most.toFixed(1)}%` },
     { ok: beacon.cpuSystem !== undefined ? beacon.cpuSystem <= beacon.cpu! && within(beacon.cpuSystem, [leastSystem, mostSystem], 0, 5) : null, what: `processor: of it, for the system (${beacon.cpuSystem}%; here from ${leastSystem.toFixed(1)}% to ${mostSystem.toFixed(1)}%)` },
-    { ok: beacon.cpuModel === model || model === 'unknown', what: `processor: its name (${beacon.cpuModel}; Node says ${model})` },
+    { ok: beacon.cpuModel === cpuName, what: cpuName ? `processor: its name (${beacon.cpuModel}; here ${cpuName})` : `processor: no name to compare, because this computer does not know it (${beacon.cpuModel || 'none'})` },
     { ok: within(beacon.uptimeSec, [asked.uptime, come.uptime], 0, 2), what: `up for ${beacon.uptimeSec} s; here ${Math.round(come.uptime)}` },
     { ok: within(beacon.memTotal, [os.totalmem()], 0.001), what: `memory: how much there is (${both(beacon.memTotal, os.totalmem())})` },
     mac ? { ok: pressure || null, what: 'memory: in use, and its pressure' } : { ok: within(beacon.memFree, [asked.free, come.free], 0.2), what: `memory: how much is free (${both(beacon.memFree, come.free)})` },

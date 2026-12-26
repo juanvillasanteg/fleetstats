@@ -12,6 +12,7 @@ import { assert, describe, test } from 'orca/testing'
 import ts from 'typescript'
 import { createProcessRunner } from '../src/cli.ts'
 import { readCoreGroups } from '../src/core-groups.ts'
+import { readCpuName } from '../src/cpu-name.ts'
 import { LinuxSystemReader, NVIDIA_VERSION_PATH, PROC_MOUNTINFO_PATH, PROC_OSRELEASE_PATH } from '../src/linux-system.ts'
 import { MacMemoryReader } from '../src/mac-memory.ts'
 import { MacSystemReader } from '../src/mac-system.ts'
@@ -108,6 +109,7 @@ const RUNS: Record<Program['on'], () => Promise<unknown>> = {
   'every computer': () => Promise.all([orca(), ssh()]),
   Windows: windows,
   Linux: () => Promise.all([
+    readCpuName('linux', 'unknown'),
     linux({ [NVIDIA_VERSION_PATH]: 'loaded', [PROC_MOUNTINFO_PATH]: '32 22 0:44 / /tank rw - zfs tank rw' }),
     overSsh(LINUX, linuxHost({ up: 1_000 }, { gpu: `=${NVIDIA_VERSION_PATH}\t`, mounts: `${PROC_MOUNTINFO_PATH}:32 22 0:44 / /tank rw - zfs tank rw` }))
   ]),

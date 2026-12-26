@@ -12,7 +12,7 @@ import { BATTERY_FILES, LinuxSystemReader, readTextBounded, WSL_HOST_TEMP_ARGS, 
 import { decodeProcessLine } from '../src/process-line.ts'
 import { LinuxProcessSampler } from '../src/linux-processes.ts'
 import { sshReader, type RemoteReader } from '../src/ssh.ts'
-import { HostFiles, parseDf, parseMacNow, parseProcessLine, parseWho } from '../src/ssh-host.ts'
+import { HostFiles, parseDf, parseMacNow, parseOnce, parseProcessLine, parseWho } from '../src/ssh-host.ts'
 import { CHECK_SECONDS, FIRST_COMMAND, greeting, linuxScript, MAC_HELPER_SCRIPT, MAC_SCRIPT, quoted, STAY_SECONDS } from '../src/ssh-scripts.ts'
 import { gpuFiles, signal, until } from './helpers.ts'
 
@@ -98,6 +98,16 @@ for (const { file, sh } of SHELLS) {
         assert.ok(await until(() => talk.said.includes(`\u0001${MARK} gone\u0002`)), talk.said)
         const [stay, now] = await talk.ask('stay', 'now')
         assert.deepEqual([stay!.status, now!.status], [0, 0])
+      } finally {
+        talk.end()
+      }
+    })
+
+    if (!mac) test('says what an ARM processor is called, however its lscpu lays it out', async () => {
+      const lscpu = "printf 'Vendor ID: ARM\\n  BIOS Model name: Not this one\\n  Model name:   Oryon\\n'"
+      const talk = new Talk(sh, script, (all) => all.replace("'^model name' /proc/cpuinfo", "'^model name' /dev/null").replace('|| lscpu |', () => `|| ${lscpu} |`))
+      try {
+        assert.equal(parseOnce((await talk.ask('once'))[0]!.text).model, 'Oryon')
       } finally {
         talk.end()
       }

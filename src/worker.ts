@@ -9,6 +9,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { isPluginVersion } from './bounds.ts'
 import { createProcessRunner, resolveCli, workerCliEnvironment } from './cli.ts'
 import { readCoreGroups } from './core-groups.ts'
+import { readCpuName } from './cpu-name.ts'
 import { LinuxProcessSampler } from './linux-processes.ts'
 import { LinuxSystemReader } from './linux-system.ts'
 import { MacMemoryReader } from './mac-memory.ts'
@@ -102,8 +103,10 @@ export function realDeps(): MonitorDeps {
   }
   const sampler = new LocalSampler(realOs, memory, undefined, {}, system)
   own.sampler = sampler
+  const cpus = os.cpus()
   // Once per worker start; until it answers (and wherever there is no split) cores are one group.
-  void readCoreGroups(os.platform(), os.cpus().length).then((groups) => sampler.setCoreGroups(groups))
+  void readCoreGroups(os.platform(), cpus.length).then((groups) => sampler.setCoreGroups(groups))
+  void readCpuName(os.platform(), cpus[0]?.model).then((name) => sampler.setCpuName(name))
   const ownFile = workerFile()
   return {
     now: steadyClock(),

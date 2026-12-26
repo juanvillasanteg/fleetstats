@@ -209,6 +209,13 @@ describe('parsers', () => {
       { cpuC: 43, gpuC: 45 },
       "a Rockchip RK3588's zones: its cores' and its GPU's, not the NPU's or the centre's"
     )
+    assert.deepEqual(
+      hwmonTemps(['aoss0_thermal', 'cpu0_0_top_thermal', 'cpu2_3_btm_thermal', 'cpuss1_top_thermal', 'gpuss_0_thermal', 'gpuss_7_thermal', 'nsp0_thermal', 'mem_thermal', 'camera0_thermal'].map((name, i) => ({ name, inputs: [core(null, 40 + i)] }))),
+      { cpuC: 43, gpuC: 45 },
+      "a Snapdragon X's zones: its cores', what they share and its GPU's, and nothing else's"
+    )
+    for (const zone of ['cpu0-thermal', 'cpu3-top-thermal', 'cpu7-middle-thermal', 'cpu7-bottom-thermal', 'cpu0-1-thermal', 'cpuss0-thermal']) assert.equal(isCpuZone(zone), true, `another Snapdragon's ${zone}`)
+    for (const zone of ['cdsp0-thermal', 'camss-0-thermal', 'gpuss-0-thermal', 'gpu-top-thermal', 'cpu-board-thermal']) assert.equal(isCpuZone(zone), false, zone)
     assert.deepEqual(hwmonTemps([{ name: 'amdgpu', inputs: [core('edge', 55), core('junction', 70), core('mem', 60)] }, { name: 'nouveau', inputs: [core(null, 41)] }]), { cpuC: null, gpuC: 55 })
     assert.deepEqual(hwmonTemps([{ name: 'nvme', inputs: [core('Composite', 40)] }, { name: 'acpitz', inputs: [core(null, 27)] }]), { cpuC: null, gpuC: null }, 'not a CPU or a GPU')
     assert.equal(isCpuZone('x86_pkg_temp\n'), true)

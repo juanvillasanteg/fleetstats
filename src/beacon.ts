@@ -8,6 +8,7 @@
 // The process list travels in lines of its own (src/process-line.ts), which beacon readers skip.
 import { clipText, COUNT_LIMITS, firstEntries, isPluginVersion, isTime, lastEntries } from './bounds.ts'
 import { groupsFit } from './core-groups.ts'
+import { cpuNameOf } from './cpu-name.ts'
 import { GPU_NAME_MAX, isInterfaceName, MAX_VOLUMES, plausibleWatts, TEMP_MAX_C, TEMP_MIN_C, VOLUME_NAME_MAX } from './mac-system.ts'
 import type { BatteryReading, BeaconRecord, CoreGroup, DiskReading, GpuReading, LocalSample, MacMemory, MacSystem, NetReading, PowerReading, PressureLevel, TempReading, VolumeReading, WinMemory } from './model.ts'
 
@@ -597,7 +598,8 @@ export function decodeBeacon(line: unknown, loggedAt: number | null = null): Bea
     platform: str(w.p, 32) ?? '',
     arch: str(w.a, 32) ?? '',
     release: str(w.rl, 64) ?? '',
-    cpuModel: str(w.m, 128) ?? '',
+    // An earlier version, and Fleet Monitor, send what Node says where it does not know the name.
+    cpuModel: cpuNameOf(str(w.m, 128)),
     cores: Math.min(MAX_CORES, Math.round(cores)),
     uptimeSec: Math.round(clamp(num(w.u) ?? 0, MAX_UPTIME_SEC)),
     cpu: cpu === null ? null : Math.min(100, Math.max(0, cpu)),
