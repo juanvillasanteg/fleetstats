@@ -1361,8 +1361,11 @@ describe('reading files', () => {
     }
   })
 
-  test('a directory is listed, or null', async () => {
-    assert.equal((await listDir(path('')))?.includes('linux-net-dev.txt'), true)
+  test('a directory is listed in order, or null', async () => {
+    const names = await listDir(path(''))
+    assert.equal(names?.includes('linux-net-dev.txt'), true)
+    // Only Bun would give them in another (npm run test:bun).
+    assert.deepEqual(names, [...names!].sort())
     assert.equal(await listDir(path('linux-no-such-directory')), null)
     assert.equal(await listDir(path('linux-net-dev.txt')), null, 'a file')
   })

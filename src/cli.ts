@@ -1,7 +1,8 @@
 // Finding the Orca CLI from inside a worker, and running it with a timeout and an output cap.
 //
-// A worker is Orca's own Electron binary running as Node (ELECTRON_RUN_AS_NODE=1) with a cut-down
-// environment, so the launcher Orca ships beside its resources is the most reliable target.
+// A worker runs in Bun, inside a program Orca brings for it, or in Orca's own Electron binary running as
+// Node: before 1.4.317, and where Bun is turned off. Its environment is cut down, so the launcher Orca
+// ships beside its resources is the most reliable target.
 // Orca's own layout (see getBundledLauncherPath in Orca's source):
 //   macOS    <resources>/bin/orca       (a bash wrapper)
 //   Linux    <resources>/bin/orca-ide   (Linux avoids `orca`, which GNOME's screen reader owns)
@@ -158,9 +159,10 @@ export function resolveCli(
   return { path: null, source: null, tried, error: t('cli.notFound') }
 }
 
-/** The worker's own surroundings, for `resolveCli`. */
+/** The worker's own surroundings, for `resolveCli`. Electron says where the resources are; for Bun, Orca
+ *  puts it in the environment, and there neither of the other two paths leads to them. */
 export function workerCliEnvironment(override: string | null): CliEnvironment {
-  const resourcesPath = (process as { resourcesPath?: unknown }).resourcesPath
+  const resourcesPath = (process as { resourcesPath?: unknown }).resourcesPath ?? process.env.ORCA_APP_RESOURCES_PATH
   return {
     platform: process.platform,
     resourcesPath: typeof resourcesPath === 'string' ? resourcesPath : null,

@@ -1,7 +1,8 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { mock } from 'node:test'
+import path from 'node:path'
 import { afterEach, assert, describe, test } from 'orca/testing'
-import { cliCandidates, cliProcessEnv, createProcessRunner, orcaDataDirFromPluginFile, resolveCli } from '../src/cli.ts'
+import { cliCandidates, cliProcessEnv, createProcessRunner, orcaDataDirFromPluginFile, resolveCli, workerCliEnvironment } from '../src/cli.ts'
 import { killTree, type Spawner } from '../src/start.ts'
 import { answered, gone, signal } from './helpers.ts'
 
@@ -113,6 +114,19 @@ describe('resolveCli', () => {
     // orca.cmd itself means the orca.exe beside it, and elsewhere a .cmd is only a name.
     assert.equal(resolveCli({ platform: 'win32', override: 'C:\\Orca\\bin\\orca.cmd' }, () => true).path, 'C:\\Orca\\bin\\orca.exe')
     assert.equal(resolveCli({ platform: 'linux', override: '/opt/orca.cmd' }, () => true).path, '/opt/orca.cmd')
+  })
+
+  test('in Bun, where Orca says in the environment where its resources are, its own comes first', () => {
+    const before = process.env.ORCA_APP_RESOURCES_PATH
+    process.env.ORCA_APP_RESOURCES_PATH = path.resolve('/A/resources')
+    try {
+      const { path: file, source } = resolveCli(workerCliEnvironment(null), () => true)
+      assert.equal(path.dirname(file!), path.resolve('/A/resources/bin'))
+      assert.equal(source, 'bundled')
+    } finally {
+      if (before === undefined) delete process.env.ORCA_APP_RESOURCES_PATH
+      else process.env.ORCA_APP_RESOURCES_PATH = before
+    }
   })
 
   test('nothing found says how to fix it', () => {

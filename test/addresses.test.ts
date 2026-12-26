@@ -165,7 +165,7 @@ test('they get to nobody but the panel that asks for them, by any way there is',
 test('nothing else in the worker reads them or is given them', () => {
   const src = new URL('../src/', import.meta.url)
   const read = (file: string): string => readFileSync(new URL(file, src), 'utf8')
-  const files = readdirSync(src).filter((file) => file.endsWith('.ts'))
+  const files = readdirSync(src).filter((file) => file.endsWith('.ts')).sort()
   const having = (word: RegExp): string[] => files.filter((file) => word.test(read(file).replace(/^\s*(?:\/\/|\/?\*).*$/gm, '')))
   assert.deepEqual(having(/networkInterfaces|UnicastAddresses/), ['addresses.ts'])
   // The sample, its line in the log, the state of a machine and the alerts are made by the others.
