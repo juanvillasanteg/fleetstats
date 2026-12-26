@@ -33,7 +33,7 @@
 // It has to run in dash, bash (3.2 too), zsh, BusyBox and ksh, so it has only what they all do.
 // Questions are read from file 6, so that no program can take one for itself.
 import { DEVICE_TREE_MODEL_PATH, DMI_FILES, OS_RELEASE_PATHS, SYS_DMI_PATH, UDEV_MEMORY_ARGS } from './linux-about.ts'
-import { BATTERY_FILES, CPU_CHIPS, DISK_FS, GPU_CHIPS, WSL_HOST_TEMP_ARGS, WSL_LIB_PATH, WSL_POWERSHELL_PATH } from './linux-system.ts'
+import { BATTERY_FILES, CPU_CHIPS, DISK_FS, GPU_CHIPS, SYS_NET_PATH, WSL_HOST_TEMP_ARGS, WSL_LIB_PATH, WSL_POWERSHELL_PATH } from './linux-system.ts'
 import { MAC_NAME_SCRIPT } from './mac-about.ts'
 import { macTempFunction, OSASCRIPT_PATH } from './mac-system.ts'
 import { TOP_ARGS, TOP_PATH } from './processes.ts'
@@ -249,7 +249,7 @@ awake() { show "$1/power/runtime_status"; case $v in suspend*) false ;; esac; }
         ;;
       # The file has a serial number for each module, which stays here.
       modules) grep ${UDEV_MEMORY_ARGS.map(quoted).join(' ')} ;;
-      addresses) ip -o -4 addr ;;
+      addresses) ip -o -4 addr; for d in ${SYS_NET_PATH}/*; do show "$d/operstate"; done ;;
 `,
     // ksh goes on as soon as the last part of a pipe ends, and PowerShell can end before the rest.
     wsl ? `serve 4>&1 >&3 | ${powershell} | { while IFS= read -r l; do ${FRAME} "$l" >&3; done; ${GONE}; }; wait` : 'serve'

@@ -42,7 +42,7 @@ function processorOf({ machine: { host, cpu } }: Host): string | null {
 function memoryOf({ machine }: Host): string | null {
   const kit = kitOf(machine)
   const there = kit?.kinds.reduce((sum, { at, bytes }) => sum + at.length * bytes, 0) ?? 0
-  const [size, type, speed] = [some(machine.memory?.total, (total) => memoryTotal(Math.max(total, there))), kit && typeOf(kit), kit && speedOf(kit)]
+  const [size, type, speed] = [some(Math.max(machine.memory?.total ?? 0, there) || null, memoryTotal), kit && typeOf(kit), kit && speedOf(kit)]
   const sized = [size, type].filter(Boolean).join(' ')
   return sized && speed ? say('about.memory', { memory: sized, speed }) : sized || null
 }

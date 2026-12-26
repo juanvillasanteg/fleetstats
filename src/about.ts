@@ -99,29 +99,37 @@ export type Module = {
  *  thin laptops (LPDDR) is soldered, but for a few that come on a board of their own. */
 export const isBuiltIn = (type: string | null, where: unknown): boolean => type?.startsWith('LP') === true || (typeof where === 'string' && /\bon.?board\b|\bmotherboard\b|\bsystem board\b/i.test(where.slice(0, 256)))
 
-/** What memory that can be bought is called. "DRAM", "RAM" or none is what a virtual machine says. */
+/** What memory that can be bought is called. */
 const TYPE = /^(?:(?:LP)?DDR\d?X?|HBM\d?E?)$/
 export const memoryTypeOf = (value: unknown): string | null => (typeof value === 'string' && TYPE.test(value) ? value : null)
 export const plausibleSpeed = (value: unknown): number | null => (typeof value === 'number' && Number.isInteger(value) && value >= 100 && value <= 50_000 ? value : null)
 
+/** The least that each type runs at, by its standard. What is made for phones (LPDDR) slows down by itself,
+ *  and has none. */
+const LEAST: Readonly<Record<string, number>> = { DDR: 200, DDR2: 400, DDR3: 800, DDR4: 1_600, DDR5: 3_200 }
+
 /** What a module runs at, and the most it can if that is more, or if only that is known. Older firmware
- *  gives the first as its clock, which is half of its transfers: a module does not run at half of what it
- *  can. */
-function speedsOf({ rated, running }: Module): Pick<MemoryKind, 'speed' | 'top'> {
-  const [most, now] = [plausibleSpeed(rated), plausibleSpeed(running)]
+ *  gives its clock, which is half of its transfers. That is known only of what is less than its type can run
+ *  at: half of the most is also what many do run at, until somebody sets them up. */
+function speedsOf({ type, rated, running }: Module): Pick<MemoryKind, 'speed' | 'top'> {
+  const [most, now] = [rated, running].map((said) => {
+    const speed = plausibleSpeed(said)
+    return speed !== null && speed < (LEAST[type ?? ''] ?? 0) ? speed * 2 : speed
+  }) as [number | null, number | null]
   if (now === null) return most === null ? {} : { top: most }
-  if (most === null || most <= now) return { speed: now }
-  return Math.abs(now * 2 - most) <= 4 ? { speed: most } : { speed: now, top: most }
+  // The half of an odd one has been rounded.
+  if (most !== null && Math.abs(most - now) <= 4) return { speed: most }
+  return most === null || most < now ? { speed: now } : { speed: now, top: most }
 }
 
 /**
  * The memory of a computer from its modules and how many places there are for them (`places`), the ones of
- * what is built in too; null when they say nothing that is worth telling. A virtual machine has "modules"
- * with no more than a size, and they are none.
+ * what is built in too; null when they say nothing that is worth telling. The "modules" of a virtual machine
+ * are none: some have no more than a size, and VMware's a maker and a part too, but no type that is sold.
  */
 export function kitOf(places: number | null, modules: readonly Module[]): MemoryKit | null {
   const there = modules.filter(({ bytes }) => Number.isSafeInteger(bytes) && bytes > 0)
-  if (there.length === 0 || there.length > ABOUT_MAX.slots) return null
+  if (there.length === 0 || there.length > ABOUT_MAX.slots || there.some(({ type }) => type === 'DRAM' || type === 'RAM')) return null
   const fixed = there.filter((module) => module.fixed)
   const loose = there.filter((module) => !module.fixed)
   const total = places !== null && places >= there.length && places <= ABOUT_MAX.slots ? places : null

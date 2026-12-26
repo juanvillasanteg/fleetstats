@@ -26,7 +26,7 @@ export interface RemoteReader {
   /** One reading: its beacon, and before it the machine's process list unless `processes` is
    *  false (listing every process costs the machine far more than the rest of a reading). */
   read(processes?: boolean, watched?: boolean): Promise<{ line: string }[]>
-  /** The addresses it has now, asked over the connection there is; null without one, or when it does not
+  /** The addresses it has now, asked over the connection there is; none without one, or when it does not
    *  say. They are not in what `read` gives. */
   adapters(): Promise<Adapter[]>
   close(): void

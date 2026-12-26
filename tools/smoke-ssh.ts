@@ -24,7 +24,7 @@ import { parseProcStat, pidsOf } from '../src/linux-processes.ts'
 import { LinuxSystemReader, linuxSystemRunBounded } from '../src/linux-system.ts'
 import { isAppleChip, readMacAbout } from '../src/mac-about.ts'
 import { MacSystemReader, SYSTEM_CADENCE, systemRunBounded } from '../src/mac-system.ts'
-import type { MacSystem } from '../src/model.ts'
+import type { Adapter, MacSystem } from '../src/model.ts'
 import { decodeProcessLine } from '../src/process-line.ts'
 import { problemOf, sshReader } from '../src/ssh.ts'
 import { alive, until } from '../test/helpers.ts'
@@ -291,9 +291,14 @@ async function main(): Promise<void> {
   console.log(`     this process: ${JSON.stringify({ ...self, user: self?.user === os.userInfo().username ? '<me>' : self?.user })}`)
   checkAll(verdicts)
   // How many, and not which: this may end up in a log that others read. A Mac says only those it has in use.
-  const [adapters, own] = [await reader.adapters(), ownAdapters()]
-  const same = adapters.every((one) => own.some((other) => isDeepStrictEqual(one, other)))
-  check(same && adapters.length > 0 && (mac || adapters.length === own.length), `addresses: those of ${adapters.length} adapters; here of ${own.length}, and ${same ? 'the same' : 'others'}`)
+  // One can come up or go down between the two, as Docker's do with their containers.
+  let [adapters, own, same]: [Adapter[], Adapter[], boolean] = [[], [], false]
+  await until(async () => {
+    ;[adapters, own] = [await reader.adapters(), ownAdapters()]
+    same = adapters.length > 0 && adapters.every((one) => own.some((other) => isDeepStrictEqual(one, other))) && (mac || adapters.length === own.length)
+    return same
+  }, 500)
+  check(same, `addresses: those of ${adapters.length} adapters; here of ${own.length}, and ${same ? 'the same' : 'others'}`)
 
   reader.close()
   const remain = await left(running)

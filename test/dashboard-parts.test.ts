@@ -179,6 +179,10 @@ describe('the computer itself', () => {
     const known = ready(saying(lab.machine, { system: 'Example Linux 12', model: 'Example Mini' }))
     assert.deepEqual(cardRows(known), { System: 'Example Linux 12', Computer: 'Example Mini' })
     assert.equal(blockOf(panelOf('system', known).blocks, 'stats'), undefined)
+    // How much memory it has, by its modules: nothing else says it now.
+    const { machine } = named('linux', 'local')
+    const off = ready({ ...machine, online: false, memory: null })
+    assert.equal(rows(panelOf('system', off))['Memory'], '32 GB DDR5, 4800 MT/s')
     // One not read yet has nothing: what is known of it comes with its first reading.
     const fresh = SCENES.sparse(NOW).at(-1)!
     assert.deepEqual(cardsOf(ready(saying(fresh, { system: 'Example Linux 12' }))), [])

@@ -44,7 +44,7 @@
     {#if block.also}<div class="ends"><span class="cut">{block.also.name}</span><span>{block.also.value}</span></div>{/if}
   </div>
 {:else if block.kind === 'table'}
-  <Readings readings={block.rows} two={block.title !== undefined && !block.long} />
+  <Readings readings={block.rows} two={block.title !== undefined && !block.long} long={block.long} />
 {:else if block.kind === 'stats'}
   <Stats stats={block.stats} />
 {:else if block.kind === 'slots'}

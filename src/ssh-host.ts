@@ -64,7 +64,7 @@ export interface HostLink {
 
 export interface Host {
   read(processes: boolean, watched: boolean): Promise<{ sample: LocalSample; table: ProcessTable | null }>
-  /** Its addresses now, which are in no sample; null when it does not say. */
+  /** Its addresses now, which are in no sample; none when it does not say. */
   adapters(): Promise<Adapter[]>
   /** The connection has ended: nothing of it is running on the host. */
   disconnected(): void

@@ -54,8 +54,9 @@ export const WIN_ABOUT_FLAGS = ['-NoProfile', '-NonInteractive', '-Command'] as 
 const TIMEOUT_MS = 45_000
 const MAX_BYTES = 256 * 1024
 
-/** SMBIOS's numbers for what is sold as memory, as Win32_PhysicalMemory's SMBIOSMemoryType has them. */
-const TYPES: Readonly<Record<number, string>> = { 18: 'DDR', 19: 'DDR2', 20: 'DDR2', 24: 'DDR3', 26: 'DDR4', 27: 'LPDDR', 28: 'LPDDR2', 29: 'LPDDR3', 30: 'LPDDR4', 32: 'HBM', 33: 'HBM2', 34: 'DDR5', 35: 'LPDDR5', 36: 'HBM3' }
+/** SMBIOS's numbers for what is sold as memory, as Win32_PhysicalMemory's SMBIOSMemoryType has them, and for
+ *  the two that virtual machines give. */
+const TYPES: Readonly<Record<number, string>> = { 3: 'DRAM', 7: 'RAM', 18: 'DDR', 19: 'DDR2', 20: 'DDR2', 24: 'DDR3', 26: 'DDR4', 27: 'LPDDR', 28: 'LPDDR2', 29: 'LPDDR3', 30: 'LPDDR4', 32: 'HBM', 33: 'HBM2', 34: 'DDR5', 35: 'LPDDR5', 36: 'HBM3' }
 
 const numberOf = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null)
 

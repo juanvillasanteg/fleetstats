@@ -82,14 +82,17 @@ describe('the memory', () => {
   })
 
   test('says what it runs at, and the most it can when that is more', () => {
-    const speeds = (rated: number | null, running: number | null) => {
-      const { speed, top } = kitOf(null, [module({ rated, running })])!.kinds[0]!
+    const speeds = (rated: number | null, running: number | null, type: string | null = 'DDR4') => {
+      const { speed, top } = kitOf(null, [module({ rated, running, type })])!.kinds[0]!
       return [speed, top]
     }
     assert.deepEqual(speeds(6_000, 4_800), [4_800, 6_000])
     assert.deepEqual([speeds(3_200, 3_200), speeds(4_800, 6_000), speeds(null, 3_200)], [[3_200, undefined], [6_000, undefined], [3_200, undefined]])
-    assert.deepEqual(speeds(3_200, 1_600), [3_200, undefined], 'its clock in the place of its transfers')
-    assert.deepEqual([speeds(1_333, 667), speeds(1_333, 0), speeds(null, null), speeds(65_535, -1)], [[1_333, undefined], [undefined, 1_333], [undefined, undefined], [undefined, undefined]])
+    assert.deepEqual([speeds(3_200, 0), speeds(null, null), speeds(65_535, -1)], [[undefined, 3_200], [undefined, undefined], [undefined, undefined]])
+    // Half of the most is what some run at, with nobody to have set them up.
+    assert.deepEqual([speeds(4_266, 2_133), speeds(3_200, 1_600), speeds(6_400, 3_200, 'DDR5'), speeds(4_267, 2_133, 'LPDDR4'), speeds(1_600, 800, null)], [[2_133, 4_266], [1_600, 3_200], [3_200, 6_400], [2_133, 4_267], [800, 1_600]])
+    // Less than its type can run at is its clock, which is half of its transfers.
+    assert.deepEqual([speeds(2_400, 1_200), speeds(1_333, 667, 'DDR3'), speeds(5_600, 2_800, 'DDR5'), speeds(3_200, 1_333), speeds(null, 1_200), speeds(1_200, 1_200)], [[2_400, undefined], [1_333, undefined], [5_600, undefined], [2_666, 3_200], [2_400, undefined], [2_400, undefined]])
   })
 
   test('that is built in has no slot, however many chips it is in', () => {
@@ -106,7 +109,9 @@ describe('the memory', () => {
     const none = { type: 'RAM', part: 'Not Specified', maker: 'QEMU', rated: null, running: null }
     assert.equal(kitOf(1, [module({ place: 0, ...none })]), null)
     assert.equal(kitOf(2, []), null)
-    assert.deepEqual(kitOf(1, [module({ place: 0, ...none, part: 'AB16G' })])!.kinds, [{ at: [0], bytes: 16 * GIB, maker: 'QEMU', part: 'AB16G' }], 'one of an old computer may not know its type')
+    // VMware gives a part, among many places.
+    for (const type of ['DRAM', 'RAM']) assert.equal(kitOf(64, [module({ place: 0, ...none, type, maker: 'VMware Virtual RAM', part: 'VMW-16384MB' })]), null, type)
+    assert.deepEqual(kitOf(1, [module({ place: 0, ...none, type: null, maker: 'Example', part: 'AB16G' })])!.kinds, [{ at: [0], bytes: 16 * GIB, maker: 'Example', part: 'AB16G' }], 'one of an old computer may not know its type')
     // Or so many kinds that it is no memory of anybody's.
     assert.equal(kitOf(null, Array.from({ length: 9 }, (_, i) => module({ part: `PART-${i}-X` }))), null)
   })
@@ -127,6 +132,10 @@ describe('Windows', () => {
     assert.deepEqual(parseWindowsAbout(answer({ x: 2, m: undefined, n: undefined, s: undefined, v: undefined })), { whole: false, about: { model: 'Example Book 14' } })
     assert.deepEqual(parseWindowsAbout(answer({ v: 'not one', f: null, m: [null, 7, { b: 'x' }] })), { whole: true, about: { system: 'Windows 11 Pro' } })
     for (const text of ['', 'null', '[]', '{}', 'At line:1 char:1', undefined]) assert.equal(parseWindowsAbout(text), null)
+  })
+
+  test('has no modules in a virtual machine, whatever that calls them', () => {
+    for (const k of [3, 7]) assert.equal(parseWindowsAbout(answer({ n: 64, m: [{ t: 'Physical Memory 0', l: 'RAM slot #0', b: 16 * GIB, k, m: 'VMware Virtual RAM', p: 'VMW-16384MB' }] }))!.about.memory, undefined)
   })
 
   test('tells what is soldered by its type or by its place, and the kinds it has a number for', () => {
@@ -178,6 +187,7 @@ describe('Linux', () => {
     assert.deepEqual([kit.slots, kit.kinds.map(({ at }) => at)], [4, [[1, 3]]])
     assert.equal(parseUdevMemory(udevDevice(0).join('\n')), null)
     assert.deepEqual([parseUdevMemory(''), parseUdevMemory(null)], [null, null])
+    assert.equal(parseUdevMemory([...udevDevice(0, { TYPE: 'DRAM', MANUFACTURER: 'VMware Virtual RAM', PART_NUMBER: 'VMW-16384MB' }), 'E:MEMORY_ARRAY_NUM_DEVICES=64'].join('\n')), null)
     const soldered = parseUdevMemory([...udevDevice(0, { FORM_FACTOR: 'Row Of Chips', TYPE: 'DDR4' }), 'E:MEMORY_ARRAY_NUM_DEVICES=1'].join('\n'))!
     assert.deepEqual([soldered.slots, soldered.kinds[0]!.fixed], [0, true])
   })

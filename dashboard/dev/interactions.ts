@@ -393,6 +393,27 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     })
   })
 
+  test('an address is whole on its line in a narrow sidebar: it is the name of its adapter that is cut', () =>
+    on({ ...at('local'), width: 264 }, async (page) => {
+      // As wide as one can be.
+      const address = '000.000.000.000'
+      await answers(page, 'fleet.addresses', { machineId: 'local', adapters: [{ name: 'Local Area Connection', addresses: [address, address, address] }, { name: 'M'.repeat(48), addresses: [address] }] })
+      await card(page, 'system').locator('h2 button').first().click()
+      const values = sheet(page).locator('dd').filter({ hasText: address })
+      await values.first().waitFor()
+      for (const width of [264, 240]) {
+        await page.setViewportSize({ width, height: 900 })
+        await drawn(page)
+        const lines = await values.evaluateAll((all, address) => all.flatMap(({ firstChild: text }) => [...text!.textContent!.matchAll(new RegExp(address, 'g'))].map(({ index }) => {
+          const range = document.createRange()
+          range.setStart(text!, index)
+          range.setEnd(text!, index + address.length)
+          return range.getClientRects().length
+        })), address)
+        assert.deepEqual(lines, [1, 1, 1, 1], `at ${width}`)
+      }
+    }))
+
   test('of a host that is only paired there are no addresses, nor a word of them', () =>
     on({ ...at('linux-amd', 'system'), clock: true }, async (page) => {
       await sheet(page).getByText('Computer', { exact: true }).waitFor()
@@ -407,10 +428,11 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.ok((await page.locator('[data-layer="page"] .link').count()) > 0)
       assert.match(await last(page), /^System\n[^]*Ubuntu 24\.04\.3 LTS$/)
     })
-    await on({ ...at('lab'), scene: 'sparse' }, async (page) => {
+    await on({ ...at('lab'), scene: 'sparse', clock: true }, async (page) => {
       assert.match(await last(page), /^System\nProcessor/)
       await card(page, 'system').locator('h2 button').first().click()
       await sheet(page).getByText('Computer', { exact: true }).waitFor()
+      await later(page)
       assert.ok(!/running|to answer/.test(await sheet(page).locator('main').innerText()))
     })
   })

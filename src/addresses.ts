@@ -34,7 +34,9 @@ const isPassing = (name: string): boolean => /^(?:lo\d?$|veth|cali|cni|br-[\da-f
 /** The adapters that have an address, each once, from pairs of a name and one of its addresses. */
 function adaptersOf(pairs: Iterable<readonly [name: string, address: string]>): Adapter[] {
   const all = new Map<string, string[]>()
-  for (const [name, address] of pairs) {
+  for (const [called, address] of pairs) {
+    // On Linux a second address can have a label, which Node takes for a name: "eth0:1".
+    const name = called.replace(/:.*$/, '')
     if (!isUseful(address) || isPassing(name)) continue
     const own = all.get(name) ?? []
     if (own.length < MAX_EACH && !own.includes(address) && (own.length > 0 || all.size < MOST_READ)) all.set(name, [...own, address])
@@ -51,9 +53,14 @@ export function ownAdapters(interfaces: typeof os.networkInterfaces = os.network
   }
 }
 
-/** Those in `ip -o -4 addr`: `2: eth0    inet 192.0.2.7/24 brd …`. */
+/** Those in `ip -o -4 addr`, `2: eth0    inet 192.0.2.7/24 brd …`, that are up. It has the others too: a
+ *  cable that is not plugged in keeps its address, and so does what Docker leaves behind. How each one is
+ *  comes beside it, `=/sys/class/net/eth0/operstate<tab>up`. Node, which this computer's come from, gives
+ *  only the ones in these two states. */
 export function parseIpAddr(text: string): Adapter[] {
-  return adaptersOf([...text.matchAll(/^\d{1,9}: ([^\s@]{1,64})(?:@\S{1,64})? {1,16}inet ([\d.]{7,15})[/ ]/gm)].map((found) => [found[1]!, found[2]!]))
+  const states = new Map([...text.matchAll(/\/([^/\s]{1,64})\/operstate\t(\w{1,20})$/gm)].map((found) => [found[1]!, found[2]!]))
+  const isUp = (name: string): boolean => ['up', 'unknown'].includes(states.get(name) ?? 'unknown')
+  return adaptersOf([...text.matchAll(/^\d{1,9}: ([^\s@]{1,64})(?:@\S{1,64})? {1,16}inet ([\d.]{7,15})[/ ]/gm)].filter((found) => isUp(found[1]!)).map((found) => [found[1]!, found[2]!]))
 }
 
 /** Those in `scutil --nwi`: `     en0 : flags      : 0x5 (IPv4,DNS)`, and on a line after it

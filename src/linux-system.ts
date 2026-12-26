@@ -87,6 +87,8 @@ import { spawn } from './start.ts'
 
 export const PROC_NET_ROUTE_PATH = '/proc/net/route'
 export const PROC_NET_IPV6_ROUTE_PATH = '/proc/net/ipv6_route'
+/** How each adapter is, for src/addresses.ts. */
+export const SYS_NET_PATH = '/sys/class/net'
 export const PROC_NET_DEV_PATH = '/proc/net/dev'
 export const PROC_DISKSTATS_PATH = '/proc/diskstats'
 export const PROC_MOUNTS_PATH = '/proc/self/mounts'

@@ -33,6 +33,20 @@ describe('the adapters of a computer', () => {
     assert.ok(!JSON.stringify(own).includes(MAC_ADDRESS))
   })
 
+  test('are the ones that are up: over SSH too, where `ip` lists every one with an address', () => {
+    const ip = ['up0', 'tun0', 'docker0', 'off0', 'sleeps0', 'new0'].map((name, i) => `${i}: ${name}    inet 192.0.2.${i + 1}/24 scope global ${name}`)
+    const states = { up0: 'up', tun0: 'unknown', docker0: 'down', off0: 'down', sleeps0: 'dormant', other0: 'up' }
+    const said = [...ip, ...Object.entries(states).map(([name, state]) => `=/sys/class/net/${name}/operstate\t${state}`)].join('\n')
+    // Of one that says nothing of it, there is no telling that it is not.
+    assert.deepEqual(parseIpAddr(said).map(({ name }) => name), ['up0', 'tun0', 'new0'])
+  })
+
+  test('are each one, whatever label its second address has', () => {
+    const own = ownAdapters(has({ eth0: [four('192.0.2.7')], 'eth0:1': [four('192.0.2.70')] }))
+    assert.deepEqual(own, [{ name: 'eth0', addresses: ['192.0.2.7', '192.0.2.70'] }])
+    assert.deepEqual(own, parseIpAddr('2: eth0    inet 192.0.2.7/24 scope global eth0\n2: eth0    inet 192.0.2.70/24 scope global secondary eth0:1'))
+  })
+
   test('begin with the one that is in use, by the name it has in a reading', () => {
     const names = (inUse: string | null, all: string[]) => adaptersToShow(all.map((name) => ({ name, addresses: ['192.0.2.1'] })), inUse).map(({ name }) => name)
     assert.deepEqual(names('Ethernet-3', ['WLAN', 'Ethernet 3']), ['Ethernet 3', 'WLAN'])
