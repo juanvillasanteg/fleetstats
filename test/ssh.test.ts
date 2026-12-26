@@ -143,6 +143,19 @@ describe('a Linux host', () => {
     assert.deepEqual([cpu, cpuSystem, perCore], [20.5, 14.5, [41, 0]])
   })
 
+  test('names a program whose file is called like a version as it calls itself, also once it is updated', async () => {
+    const clock = { up: 1_000 }
+    const list = (...rows: string[]): string => `${rows.join('\n')}\n=/proc/uptime\t${clock.up}.00 1.00`
+    const over = { processes: list('50 (assistant) S 1 5 5 7000 1000 100 900 100 40'), who: '50 1000\n50=2.1.0' }
+    const { reader } = reading(linuxHost(clock, over).answers)
+    const names = async (): Promise<unknown> => decoded(await reader.read(true)).list!.rows.map(({ pid, name }) => [pid, name])
+    assert.deepEqual(await names(), [[50, 'assistant']])
+    clock.up += 4
+    Object.assign(over, { processes: list('50 (assistant) S 1 5 5 7000 1000 100 900 100 40', '51 (assistant) S 1 5 5 8000 1000 100 900 100 40'), who: '51 1000\n51=2.1.1' })
+    assert.deepEqual(await names(), [[50, 'assistant'], [51, 'assistant']])
+    reader.close()
+  })
+
   test('has the temperatures in its history, with a hole for a GPU while it sleeps', async () => {
     const clock = { up: 1_000 }
     const card = '=/sys/class/drm/card0\t\n=/sys/class/drm/card0/device/mem_info_vram_total\t8589934592'

@@ -9,7 +9,7 @@ import { coreGroupsFrom } from '../src/core-groups.ts'
 import { CORE_STEP_MS, CoreRing } from '../src/core-history.ts'
 import { HISTORY_WINDOW_MS } from '../src/history.ts'
 import { parseCpus } from '../src/linux-cpus.ts'
-import { commName, exeName, parseBootTime, parsePasswd, parseProcStat, parseStatm, parseUptimeTicks } from '../src/linux-processes.ts'
+import { commName, exeName, parseBootTime, parsePasswd, parseProcStat, parseStatm, parseUptimeTicks, programName } from '../src/linux-processes.ts'
 import * as linux from '../src/linux-system.ts'
 import { parseSysctl, parseVmStat } from '../src/mac-memory.ts'
 import * as mac from '../src/mac-system.ts'
@@ -98,6 +98,7 @@ const PARSERS: Record<string, [sample: string, read: (text: string) => unknown]>
   parseBootTime: ['cpu 1\nbtime 1799990000\n', parseBootTime],
   parseUptimeTicks: ['1000.25 1.00', parseUptimeTicks],
   exeName: ['/opt/example/firefox (deleted)', (text) => [exeName(text), commName(text)]],
+  programName: ['2.1.0', (text) => [programName(text, 'x'), programName('2.1.0', text)]],
   parseDefaultRoute: [macSays('/sbin/route'), mac.parseDefaultRoute],
   parseNetstat: [macSays('/usr/sbin/netstat'), (text) => mac.parseNetstat(text, 'en0')],
   parseDiskStats: [macSays('IOBlockStorageDriver'), mac.parseDiskStats],
