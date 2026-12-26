@@ -1,6 +1,8 @@
+import os from 'node:os'
+import { mock } from 'node:test'
 import { assert, test } from 'orca/testing'
 import type { MacMemory } from '../src/model.ts'
-import { cpuDelta, LocalSampler, SYSTEM_WAIT_MS, type CpuInfo, type OsSource, type SystemReader } from '../src/sampler.ts'
+import { cpuDelta, LocalSampler, realOs, SYSTEM_WAIT_MS, type CpuInfo, type OsSource, type SystemReader } from '../src/sampler.ts'
 import { FakeTime, flush, macMemory } from './helpers.ts'
 
 const cpu = (user: number, sys: number, idle: number): CpuInfo => ({
@@ -150,6 +152,39 @@ test('LocalSampler reports CPU since its previous reading', () => {
   ])
   sampler.setCoreGroups([{ kind: 'performance', start: 0, count: 8 }])
   assert.equal(sampler.sample().coreGroups, null, 'a split that does not fit these cores is ignored')
+})
+
+// Orca runs the worker in Bun, whose os.cpus() gives a list that reads nothing until something of it is looked at.
+test('the first reading is of the time since the sampler was made, also where os.cpus() waits to be looked at', () => {
+  let now = [cpu(0, 0, 0), cpu(0, 0, 0)]
+  const lazy = (): CpuInfo[] => {
+    const list: CpuInfo[] = []
+    const look = (): void => now.forEach((one, i) => (list[i] = one))
+    now.forEach((_, i) => {
+      const unread = {
+        get model(): string {
+          if (list[i] === unread) look()
+          return list[i]!.model
+        },
+        get times(): CpuInfo['times'] {
+          if (list[i] === unread) look()
+          return list[i]!.times
+        }
+      }
+      list[i] = unread
+    })
+    return list
+  }
+  const cpus = mock.method(os, 'cpus', lazy as unknown as typeof os.cpus)
+  try {
+    const sampler = new LocalSampler({ ...realOs, platform: () => 'win32' })
+    now = [cpu(300, 0, 700), cpu(100, 0, 900)]
+    assert.deepEqual(sampler.sample().cpu?.perCore, [30, 10])
+    now = [cpu(400, 0, 1_600), cpu(100, 0, 1_900)]
+    assert.deepEqual(sampler.sample().cpu?.perCore, [10, 0])
+  } finally {
+    cpus.mock.restore()
+  }
 })
 
 test('LocalSampler survives os.cpus() returning nothing', () => {

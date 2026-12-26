@@ -53,7 +53,10 @@ export type OsSource = {
 }
 
 export const realOs: OsSource = {
-  cpus: () => os.cpus(),
+  // Copied, to be read now: Orca runs the worker in Bun, where this list reads nothing until something of it is
+  // looked at. The first one, kept until there is another to compare it with, was of the same moment as that
+  // other, and the CPU at 0.
+  cpus: () => os.cpus().map(({ model, times }) => ({ model, times: { ...times } })),
   totalmem: () => os.totalmem(),
   freemem: () => os.freemem(),
   loadavg: () => os.loadavg(),
