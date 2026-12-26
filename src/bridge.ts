@@ -33,9 +33,10 @@ import type { MachineEntry } from './poller.ts'
 export const SNAPSHOT_MAX_BYTES = 960 * 1024
 export const POST_MAX_BYTES = 240 * 1024
 const MAX_OBJECTS = 9_000
-/** How many readings of the half hour are sent of each machine, at the most: all, if they fit; then one
- *  every 4 s or so, which only takes from the ones that are read faster; and then every 8. A graph has no
- *  use for many more. */
+/** How many readings of the half hour are sent of each machine, at the most: all, if they fit; and if
+ *  not, one in so many of the ones that have more than this. That leaves one every 4 to 8 s of a machine
+ *  that is read faster than every 4; and then, every 8 to 16 of one that is faster than every 8. A graph
+ *  has no use for many more. */
 const MOST_READINGS = [Number.POSITIVE_INFINITY, 450, 225]
 const EMPTY_HISTORY: HistoryColumns = { t: [], cpu: [], mem: [] }
 

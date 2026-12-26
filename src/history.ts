@@ -1,14 +1,21 @@
 // What is kept of each machine over time: every reading of the last half hour (HistoryRing) and, of the
 // last six hours, each minute (MinuteRing). The panel has the first as it is, and asks for the second
 // when somebody wants to see a longer time (`fleet.minutes`).
+//
+// A reading of the CPU, the network, the disk or the watts is what there was since the one before, so it
+// stands for the time between them. One of the memory, the battery or a temperature is what there is at
+// its moment: nobody knows what there was in between, and it is taken for that too, as the panel's graphs
+// do when they join two readings.
 import type { HistoryColumns, HistoryPoint, MinuteFigure, Minutes } from './model.ts'
 
 export const MINUTE_MS = 60_000
 export const HISTORY_WINDOW_MS = 30 * MINUTE_MS
 export const LONG_WINDOW_MS = 6 * 60 * MINUTE_MS
-/** A reading is what there was since the one before, so it stands for the time between them too; further
- *  apart than this there is a gap. The panel's graphs join readings up to the same time. */
+/** Readings further apart than this have a gap between them, unless the host is read more seldom
+ *  (HistoryPoint `gap`). The panel's graphs join readings up to the same time. */
 export const GAP_MS = 150_000
+/** What a reading stands for when there is a gap before it: as much as in the map of the cores. */
+const ALONE_MS = 5_000
 /** Hard cap so a tiny fast interval cannot grow the ring without bound: the window at one point
  *  every 500 ms, the closest the poller keeps them (HISTORY_MIN_STEP_MS in src/poller.ts). */
 export const HISTORY_MAX_POINTS = 3_600
@@ -17,6 +24,7 @@ export class HistoryRing {
   private points: HistoryPoint[] = []
   /** What has left the half hour. Nothing older than it is ever added, so each goes there in its turn. */
   private readonly past = new MinuteRing()
+  private readonly told = new Told()
   private readonly windowMs: number
   private readonly maxPoints: number
 
@@ -49,9 +57,10 @@ export class HistoryRing {
     const newest = this.last()
     if (!newest || point.t > newest.t) {
       if (newest && point.t - newest.t < minSpacingMs) {
-        this.points[this.points.length - 1] = point
+        this.points.pop()
+        this.put(newest.gap === undefined ? point : { ...point, gap: newest.gap }, this.points.length)
       } else {
-        this.points.push(point)
+        this.put(point, this.points.length)
       }
     } else {
       let index = this.points.findIndex((p) => p.t > point.t)
@@ -64,10 +73,16 @@ export class HistoryRing {
       ) {
         return false
       }
-      this.points.splice(index, 0, point)
+      this.put(point, index)
     }
     this.trim(now)
     return true
+  }
+
+  /** Puts one in its place. */
+  private put(point: HistoryPoint, index: number): void {
+    this.points.splice(index, 0, point)
+    this.told.changed(startOf(point, this.points[index - 1]?.t ?? this.past.last))
   }
 
   trim(now: number): void {
@@ -81,10 +96,17 @@ export class HistoryRing {
   /**
    * Adds a point only where the ring has none within `spacingMs` of it, in time order; never
    * replaces or moves one. For filling gaps (a back-fill from older beacons), which must not
-   * overwrite readings already taken. Returns whether it was added.
+   * overwrite readings already taken. Returns whether it was added. One from before the half hour goes
+   * to its minute, if there is nothing later there yet, and that is not said.
    */
   insertMissing(point: HistoryPoint, now: number, spacingMs: number): boolean {
-    if (!Number.isFinite(point.t) || point.t < now - this.windowMs || point.t > now + 60_000) {
+    if (!Number.isFinite(point.t) || point.t < now - LONG_WINDOW_MS || point.t > now + 60_000) {
+      return false
+    }
+    if (point.t < now - this.windowMs) {
+      this.trim(now)
+      const before = this.past.last
+      if (this.past.add(point)) this.told.changed(startOf(point, before))
       return false
     }
     let index = this.points.findIndex((p) => p.t > point.t)
@@ -94,7 +116,7 @@ export class HistoryRing {
     if ((before && point.t - before.t < spacingMs) || (after && after.t - point.t < spacingMs)) {
       return false
     }
-    this.points.splice(index, 0, point)
+    this.put(point, index)
     this.trim(now)
     return true
   }
@@ -105,11 +127,15 @@ export class HistoryRing {
   }
 
   /** The minutes of the last six hours that are over, the half hour included: those that began at `since`
-   *  or later. Null when there is nothing in them. */
-  minutes(now: number, since = 0): Minutes | null {
+   *  or later, or all of them when some that had been told have changed since `rev`. Null when there is
+   *  nothing in them. */
+  minutes(now: number, since = 0, rev = this.told.rev): Minutes | null {
     const all = this.past.copy()
     for (const point of this.points) all.add(point)
-    return all.columns(now, since)
+    const over = minutesOver(now, all.last, all.gap, rev === this.told.rev ? since : 0)
+    this.told.upTo(over.last)
+    const columns = all.columns(over)
+    return columns && { rev: this.told.rev, ...columns }
   }
 }
 
@@ -168,37 +194,71 @@ export const MINUTES_KEPT = LONG_WINDOW_MS / MINUTE_MS + 1
 /** Which stretch of `step` ms has the reading taken at `at`, by its number since the epoch: one goes from
  *  just after its start to its end. */
 export const stretchOf = (at: number, step: number): number => Math.ceil(at / step) - 1
+/** From when on a reading says what there was, if the one before it was at `last`. */
+const startOf = ({ t, gap = GAP_MS }: HistoryPoint, last: number): number => (t - last <= gap ? last : Math.max(t - ALONE_MS, stretchOf(t, MINUTE_MS) * MINUTE_MS))
 /** The first and the last of the minutes that are over at `now`, of those that began in the last six hours
- *  and not before `since`. */
-export const minutesOver = (now: number, since: number): { first: number; last: number } => ({ first: Math.ceil(Math.max(since, now - LONG_WINDOW_MS) / MINUTE_MS), last: Math.floor(now / MINUTE_MS) - 1 })
+ *  and not before `since`. The one with the `last` reading is not over until there is one from after it,
+ *  which says what there was in the rest of it, or it is too late for that: `gap` has gone by. */
+export function minutesOver(now: number, last: number, gap: number, since: number): { first: number; last: number } {
+  const known = now - last > gap ? now : last
+  return { first: Math.ceil(Math.max(since, now - LONG_WINDOW_MS) / MINUTE_MS), last: Math.floor(known / MINUTE_MS) - 1 }
+}
 
-/** One figure, in the place of each minute, or NaN where it was not read; and of the newest one, its
- *  readings added up and how many they are. */
-type Track = { mean: Float32Array; high: Float32Array; low: Float32Array; sum: number; read: number }
+/** Whether a minute somebody has been told of has changed: what a host had in its log can come later. */
+export class Told {
+  /** Another each time that one does. */
+  rev: number
+  private end = Number.NEGATIVE_INFINITY
 
-/** Each minute of the last six hours: of each figure, the average of the readings there were in it, the
- *  highest and the lowest. It takes the same whatever the pace they are read at: some 4 kB a figure. */
+  constructor(rev = 0) {
+    this.rev = rev
+  }
+
+  /** Somebody is told of the minutes up to this one. */
+  upTo(minute: number): void {
+    this.end = Math.max(this.end, (minute + 1) * MINUTE_MS)
+  }
+
+  /** What there was after `from` is not what it was. */
+  changed(from: number): void {
+    if (from >= this.end) return
+    this.rev += 1
+    this.end = Number.NEGATIVE_INFINITY
+  }
+}
+
+/** One figure, in the place of each minute, or NaN where it was not read; and of the newest one, how long
+ *  its readings stand for, and each by how long it does, added up. */
+type Track = { mean: Float32Array; high: Float32Array; low: Float32Array; sum: number; ms: number }
+
+/** Each minute of the last six hours: of each figure, its average over that time, the highest reading and
+ *  the lowest. One that stands for some of two minutes is in both, with what it has of each. It takes the
+ *  same whatever the pace they are read at: some 4 kB a figure. */
 class MinuteRing {
   private readonly tracks = new Map<MinuteFigure, Track>()
   /** 1 where the CPU of a minute is only an estimate from the load. */
   private readonly estimated = new Uint8Array(MINUTES_KEPT)
   /** The newest minute; -1 before the first. */
   private newest = -1
-  private last = Number.NEGATIVE_INFINITY
+  /** When the last reading was, and how long after it the next may come with nothing missing. */
+  last = Number.NEGATIVE_INFINITY
+  gap = GAP_MS
 
-  /** Adds a reading. One that is not newer than the last is left out. */
-  add(point: HistoryPoint): void {
-    if (point.t <= this.last) return
-    const minute = stretchOf(point.t, MINUTE_MS)
-    if (point.t - this.last <= GAP_MS) {
-      while (this.newest < minute - 1) {
-        this.moveTo(this.newest + 1)
-        this.put(point)
-      }
+  /** Adds a reading. One that is not newer than the last is left out: whether it was not. */
+  add(point: HistoryPoint): boolean {
+    const { t, gap = GAP_MS } = point
+    if (t <= this.last) return false
+    const minute = stretchOf(t, MINUTE_MS)
+    let from = startOf(point, this.last)
+    for (let n = Math.floor(from / MINUTE_MS); n <= minute; n += 1) {
+      const to = Math.min(t, (n + 1) * MINUTE_MS)
+      if (n > this.newest) this.moveTo(n)
+      this.put(point, to - from)
+      from = to
     }
-    if (minute > this.newest) this.moveTo(minute)
-    this.put(point)
-    this.last = point.t
+    this.last = t
+    this.gap = gap
+    return true
   }
 
   copy(): MinuteRing {
@@ -206,15 +266,14 @@ class MinuteRing {
   }
 
   /** Those that are over (minutesOver), from the first one with something in it. */
-  columns(now: number, since: number): Minutes | null {
-    const over = minutesOver(now, since)
+  columns(over: { first: number; last: number }): Omit<Minutes, 'rev'> | null {
     const last = Math.min(this.newest, over.last)
     let first = Math.max(0, this.newest - MINUTES_KEPT + 1, over.first)
     const tracks = [...this.tracks]
     while (first <= last && tracks.every(([, { mean }]) => Number.isNaN(mean[first % MINUTES_KEPT]))) first += 1
     if (first > last) return null
     const minutes = Array.from({ length: last - first + 1 }, (_, i) => first + i)
-    const out: Minutes = { t: minutes.map((n) => (n + 0.5) * MINUTE_MS), mean: {}, high: {}, low: {} }
+    const out: Omit<Minutes, 'rev'> = { t: minutes.map((n) => (n + 0.5) * MINUTE_MS), mean: {}, high: {}, low: {} }
     if (minutes.some((n) => this.estimated[n % MINUTES_KEPT])) out.ce = minutes.map((n) => (this.estimated[n % MINUTES_KEPT] ? 1 : null))
     for (const [figure, track] of tracks) {
       if (minutes.every((n) => Number.isNaN(track.mean[n % MINUTES_KEPT]))) continue
@@ -232,52 +291,53 @@ class MinuteRing {
       this.estimated[n % MINUTES_KEPT] = 0
       for (const { mean, high, low } of this.tracks.values()) mean[n % MINUTES_KEPT] = high[n % MINUTES_KEPT] = low[n % MINUTES_KEPT] = Number.NaN
     }
-    for (const track of this.tracks.values()) track.sum = track.read = 0
+    for (const track of this.tracks.values()) track.sum = track.ms = 0
     this.newest = minute
   }
 
-  /** Puts a reading in the newest minute. */
-  private put(point: HistoryPoint): void {
+  /** Puts a reading in the newest minute, for `ms` of it. */
+  private put(point: HistoryPoint, ms: number): void {
     const { cs, cw, gw } = point
     const place = this.newest % MINUTES_KEPT
     // An estimate counts only while nothing has been measured, and is forgotten once it is: a host is
     // first told by its load, until what it writes is read.
     const before = this.tracks.get('cpu')
     const estimated = this.estimated[place] === 1
-    const cpu = point.cpuEst && !estimated && this.readOf('cpu') > 0 ? null : point.cpu
+    const cpu = point.cpuEst && !estimated && this.known('cpu') > 0 ? null : point.cpu
     if (isRead(cpu)) {
-      if (before && estimated && !point.cpuEst) before.sum = before.read = 0
+      if (before && estimated && !point.cpuEst) before.sum = before.ms = 0
       this.estimated[place] = point.cpuEst ? 1 : 0
     }
-    for (const figure of POINT_FIGURES) this.follow(figure, figure === 'cpu' ? cpu : point[figure])
-    if (isRead(cpu) && isRead(cs)) this.follow('user', cpu - cs)
-    if (isRead(cw) && isRead(gw)) this.follow('watts', cw + gw)
-    // An average of some of the readings is not a part of the average of them all.
-    if (this.readOf('cs') === this.readOf('cpu')) return
+    for (const figure of POINT_FIGURES) this.follow(figure, figure === 'cpu' ? cpu : point[figure], ms)
+    if (isRead(cpu) && isRead(cs)) this.follow('user', cpu - cs, ms)
+    if (isRead(cw) && isRead(gw)) this.follow('watts', cw + gw, ms)
+    // An average of some of the minute is not a part of the average of it all.
+    if (this.known('cs') === this.known('cpu')) return
     for (const figure of ['cs', 'user'] as const) {
       const track = this.tracks.get(figure)
       if (track) track.mean[place] = track.high[place] = track.low[place] = Number.NaN
     }
   }
 
-  /** How many times it has been read in the newest minute. */
-  private readOf(figure: MinuteFigure): number {
-    return this.tracks.get(figure)?.read ?? 0
+  /** Of how long of the newest minute it is known, in ms. */
+  private known(figure: MinuteFigure): number {
+    return this.tracks.get(figure)?.ms ?? 0
   }
 
-  private follow(figure: MinuteFigure, value: number | null | undefined): void {
+  private follow(figure: MinuteFigure, value: number | null | undefined, ms: number): void {
     if (!isRead(value)) return
     let track = this.tracks.get(figure)
     if (!track) {
       const none = (): Float32Array => new Float32Array(MINUTES_KEPT).fill(Number.NaN)
-      track = { mean: none(), high: none(), low: none(), sum: 0, read: 0 }
+      track = { mean: none(), high: none(), low: none(), sum: 0, ms: 0 }
       this.tracks.set(figure, track)
     }
     const place = this.newest % MINUTES_KEPT
-    track.sum += value
-    track.read += 1
-    track.mean[place] = track.sum / track.read
-    track.high[place] = track.read === 1 ? value : Math.max(track.high[place]!, value)
-    track.low[place] = track.read === 1 ? value : Math.min(track.low[place]!, value)
+    const first = track.ms === 0
+    track.sum += value * ms
+    track.ms += ms
+    track.mean[place] = track.sum / track.ms
+    track.high[place] = first ? value : Math.max(track.high[place]!, value)
+    track.low[place] = first ? value : Math.min(track.low[place]!, value)
   }
 }

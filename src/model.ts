@@ -408,6 +408,9 @@ export type HistoryPoint = {
   gt?: number | null
   /** `cpu` is an estimate from the load average (a basic-tier machine), never judged. */
   cpuEst?: boolean
+  /** How long after the one before it this may come with nothing missing between them, in ms, when the
+   *  person has the host read so seldom that it is more than GAP_MS (src/history.ts). Not sent. */
+  gap?: number
 }
 
 /** The optional history keys, each present in columns only when some point has it. */
@@ -419,8 +422,8 @@ export type ExtraHistoryKey = (typeof EXTRA_HISTORY_KEYS)[number]
 export type PackedCores = { count: number; start: number; last: number; loads: string }
 
 /** The same of its last six hours, in minutes from `start` with none missing: the average of each core in
- *  each, and the highest it was at in 5 s of it. */
-export type PackedCoreMinutes = { count: number; start: number; mean: string; high: string }
+ *  each, and the highest it was at in 5 s of it. `rev` is as in Minutes. */
+export type PackedCoreMinutes = { rev: number; count: number; start: number; mean: string; high: string }
 
 /** Column form of a history ring, which is what crosses the panel bridge. `ram` and the optional
  *  columns are there only when some point has them. */
@@ -444,13 +447,15 @@ type MinuteColumns = { [K in MinuteFigure]?: (number | null)[] }
  *  which nothing was read is null in every column. A figure is there only when it was read in some of
  *  them. */
 export type Minutes = {
+  /** Another when some minute that had been told has changed since (`fleet.minutes` in src/protocol.ts). */
+  rev: number
   /** The middle of each, on the worker's clock. */
   t: number[]
   /** 1 where `cpu` is an estimate from the load, as nothing measured it in that minute. Present only when
    *  there is one. */
   ce?: (1 | null)[]
-  /** The average of the readings in it. There is none of `user`: it is `cpu` less `cs`, so that the two add
-   *  up. */
+  /** Its average over the time it was read in it. There is none of `user`: it is `cpu` less `cs`, so that
+   *  the two add up. */
   mean: Omit<MinuteColumns, 'user'>
   high: MinuteColumns
   low: MinuteColumns

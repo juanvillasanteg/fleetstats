@@ -113,22 +113,44 @@ describe('the last six hours of the cores, minute by minute', () => {
     const ring = new LongCoreRing(3)
     const all: { at: number; loads: number[] }[] = []
     let at = NOW
-    while (at < NOW + 9 * 60 * MIN) {
+    const silences: number[] = []
+    // Up to the end of a minute.
+    while (at < NOW + 12 * 60 * MIN || at % MIN) {
       // Now and then nobody reads it for some minutes, or for hours.
-      at += roll(300) === 0 ? 151 * SEC + roll(roll(4) ? 20 * MIN : 3 * 60 * MIN) : 0
-      at = Math.ceil((at + 1) / CORE_STEP_MS) * CORE_STEP_MS
+      const silence = roll(600) === 0 ? 151 * SEC + roll(roll(4) ? 20 * MIN : 2 * 60 * MIN) : 0
+      if (silence) silences.push(silence)
+      at = Math.ceil((at + silence + 1) / CORE_STEP_MS) * CORE_STEP_MS
       const loads = [roll(101), roll(101), roll(101)]
       ring.add(loads, at)
       all.push({ at, loads })
     }
-    const now = Math.ceil(at / MIN) * MIN
+    assert.ok(silences.length > 5 && silences.some((ms) => ms > 30 * MIN), 'there has been some of everything')
+    const now = at
     const { packed, of } = asked(ring, now)
-    assert.ok(packed!.start >= now - 6 * 60 * MIN && packed!.start < now - 6 * 60 * MIN + 4 * 60 * MIN)
+    assert.ok(packed!.start >= now - 6 * 60 * MIN && packed!.start < now - 6 * 60 * MIN + 3 * 60 * MIN)
     for (let minute = (now - NOW) / MIN - 360; minute < (now - NOW) / MIN; minute += 1) {
       const read = all.filter((one) => one.at > NOW + minute * MIN && one.at <= NOW + (minute + 1) * MIN)
       const each = (what: (loads: number[]) => number): number[] => [0, 1, 2].map((i) => what(read.map(({ loads }) => loads[i]!)))
       assert.deepEqual(of(minute), read.length ? [each((loads) => Math.round(loads.reduce((a, b) => a + b) / loads.length)), each((loads) => Math.max(...loads))] : null, `minute ${minute}`)
     }
+  })
+
+  test('is only of the minutes that are over, from when it is asked for, and all again when another number of cores takes their place', () => {
+    const ring = new LongCoreRing(1)
+    const told = (now: number, ...since: number[]) => {
+      const packed = ring.packMinutes(now, ...since)
+      return packed && [(packed.start - NOW) / MIN, atob(packed.mean).length]
+    }
+    // Read once a minute, half way through it: what there was in the rest is not known until the next.
+    for (let m = 0; m < 5; m += 1) ring.add([m === 4 ? 75 : 20], NOW + (m + 0.5) * MIN)
+    assert.deepEqual(told(NOW + 5 * MIN + SEC), [0, 4])
+    assert.equal(asked(ring, NOW + 5 * MIN + SEC).of(3)![0]![0], 48, 'half of it was with the last one')
+    assert.deepEqual([told(NOW + 7 * MIN), told(NOW + 7 * MIN + SEC)], [[0, 4], [0, 5]], 'it went away')
+    assert.deepEqual([0, 1, 59_999, 60_000].map((ms) => told(NOW + 7 * MIN + SEC, NOW + MIN + ms)), [[1, 4], [2, 3], [2, 3], [2, 3]])
+    const { rev } = ring.packMinutes(NOW + 8 * MIN)!
+    const other = new LongCoreRing(2, ring)
+    for (let m = 0; m < 2; m += 1) other.add([1, 2], NOW + (8 + m) * MIN)
+    assert.deepEqual([other.packMinutes(NOW + 9 * MIN, NOW + 9 * MIN, rev)!.start, other.packMinutes(NOW + 9 * MIN, NOW + 9 * MIN)], [NOW + 7 * MIN, null])
   })
 
   test('is nothing once it is older than that, and begins again after it', () => {
@@ -155,7 +177,7 @@ describe('the last six hours of the cores, minute by minute', () => {
 /** Remote clocks run an hour ahead. */
 const SKEW = 60 * MIN
 
-function setup(options: { ssh?: PollerDeps['ssh']; logs?: () => string } = {}) {
+function setup(options: { ssh?: PollerDeps['ssh']; logs?: () => string; settings?: Record<string, unknown> } = {}) {
   const time = new FakeTime(NOW)
   const cli = new FakeCli(time, (args) => {
     if (isEnvList(args)) return okResult(envelope({ environments: options.ssh || options.logs ? [{ id: 'env-a', name: 'A', runtimeId: 'rt-a' }] : [] }, { runtimeId: 'local' }))
@@ -165,7 +187,7 @@ function setup(options: { ssh?: PollerDeps['ssh']; logs?: () => string } = {}) {
     return okResult(envelope(null))
   })
   let sample = localSample({ t: time.now() })
-  const poller = new FleetPoller({ ssh: options.ssh, run: cli.run, now: time.now, localSample: () => sample, localName: () => 'desk', pluginIds: ['fleetstats', 'fleet-monitor'] }, readSettings({}))
+  const poller = new FleetPoller({ ssh: options.ssh, run: cli.run, now: time.now, localSample: () => sample, localName: () => 'desk', pluginIds: ['fleetstats', 'fleet-monitor'] }, readSettings(options.settings ?? {}))
   const drain = async (): Promise<void> => {
     for (let i = 0; i < 50; i += 1) {
       await flush()
@@ -183,13 +205,15 @@ function setup(options: { ssh?: PollerDeps['ssh']; logs?: () => string } = {}) {
   }
 }
 /** An SSH machine whose cores are all at `load()`. */
-function sshMachine(now: () => number, load: () => number, fails: () => boolean = () => false): NonNullable<PollerDeps['ssh']> {
+function sshMachine(now: () => number, load: () => number, fails: () => boolean = () => false, onRead = (): void => {}): NonNullable<PollerDeps['ssh']> {
   let seq = 0
   return new Map([['env-a', {
     read: async () => {
       if (fails()) throw new Error('ssh: connect to host a port 22: Connection timed out')
       seq += 1
-      return [{ line: encodeBeacon(localSample({ t: now() + SKEW, platform: 'linux', cpu: { total: load(), perCore: [load(), load()] } }), { run: 'linux', seq, intervalMs: 5_000 })! }]
+      onRead()
+      // Not short of memory, or it would be read more often.
+      return [{ line: encodeBeacon(localSample({ t: now() + SKEW, platform: 'linux', memory: { total: 2 ** 34, free: 2 ** 33 }, cpu: { total: load(), perCore: [load(), load()] } }), { run: 'linux', seq, intervalMs: 5_000 })! }]
     },
     close: () => {}
   }]])
@@ -238,6 +262,36 @@ describe('the worker keeps what each core does', () => {
     assert.equal(ring.read(Math.floor((quiet + 4 * MIN) / 5_000) * 5_000), null, 'nothing is made up for the time it was silent')
     assert.deepEqual([...ring.read(Math.floor((ring.last - 10 * SEC) / 5_000) * 5_000)!], [70, 70])
     assert.deepEqual([...ring.read(NOW + 2 * MIN)!], [20, 20])
+  })
+  test('of one that a person has read every five minutes there are no holes, but for when it does not answer twice in a row', async () => {
+    let failing = false
+    let reads = 0
+    const t: ReturnType<typeof setup> = setup({ ssh: sshMachine(() => t.time.now(), () => 20, () => failing, () => (reads += 1)), settings: { slowIntervalSeconds: 300 } })
+    const run = async (minutes: number): Promise<void> => {
+      for (let s = 0; s < minutes * 60; s += 5) {
+        t.time.advance(5 * SEC)
+        t.poller.tick()
+        await t.drain()
+      }
+    }
+    const holes = (): number[] => {
+      const { t: at, ce } = t.poller.minutesOf('env-a')!
+      const cores = coreMinutes(t.poller.coreMinutesOf('env-a')!)
+      // Orca itself says something of its load meanwhile.
+      const none = at.filter((one) => cores(one - MIN / 2) === null)
+      at.forEach((one, i) => assert.ok(ce?.[i] !== 1 || none.includes(one), 'an estimate is not of its cores'))
+      return none
+    }
+    await run(60)
+    assert.ok(reads >= 11 && reads <= 14, `${reads} readings`)
+    assert.ok(t.poller.minutesOf('env-a')!.t.length >= 50)
+    assert.deepEqual([holes(), t.poller.minutesOf('env-a')!.mean.cpu!.includes(null)], [[], false])
+    failing = true
+    await run(20)
+    failing = false
+    t.poller.retry('env-a')
+    await run(20)
+    assert.ok(holes().length >= 15, `${holes().length} minutes`)
   })
   test('starts again when the machine has another number of cores, and keeps none without them', () => {
     const t = setup()

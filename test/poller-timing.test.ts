@@ -5,6 +5,7 @@ import { assert, describe, test } from 'orca/testing'
 import { encodeBeacon } from '../src/beacon.ts'
 import { estimateCloneBytes, PanelBridge } from '../src/bridge.ts'
 import type { CommandResult, CommandRunner } from '../src/cli.ts'
+import { coreMinutes } from '../src/core-history.ts'
 import { FleetPoller, LOCAL_ID } from '../src/poller.ts'
 import { readSettings } from '../src/settings.ts'
 import { statusBarView } from '../src/status-bar.ts'
@@ -309,7 +310,7 @@ describe('the minutes of a machine', () => {
     sim.logs.set('env-a', beaconWriter(sim.time, { since: START - 5 * 60 * MIN, cpu }))
     assert.equal(sim.poller.minutesOf('env-a'), null)
     sim.openPanel()
-    await sim.advance(MIN)
+    await sim.advance(MIN + 10_000)
     const minutes = minutesOf(sim)
     // Orca keeps 200 lines of a log, which are all beacons here: 16 minutes and 40 seconds. And one more has passed.
     assert.equal(minutes.size, 18)
@@ -330,7 +331,7 @@ describe('the minutes of a machine', () => {
       sim.openPanel()
       await sim.advance(10 * MIN)
       stepAt = sim.time.now() + 2_500
-      await sim.advance(36 * MIN)
+      await sim.advance(36 * MIN + 10_000)
       const { t, mean, ce } = sim.poller.minutesOf('env-a')!
       assert.ok(gaps(t).every((gap) => gap === MIN), 'none twice, missing or out of its place')
       // For some seconds what is known is an estimate from its load, or a beacon with the old clock.
@@ -354,6 +355,64 @@ describe('the minutes of a machine', () => {
     await sim.advance(60 * MIN)
     const minutes = minutesOf(sim)
     for (const [at, value] of minutes) assert.equal(value === null, at >= sleeps.from && at < sleeps.to, `${(at - START) / MIN}`)
+  })
+
+  test('have it too when it is read every few minutes and slept for less, as its log says', async () => {
+    const sleeps = { from: START + 21 * MIN, to: START + 26 * MIN }
+    const asleep = (local: number): boolean => local > sleeps.from && local <= sleeps.to
+    const sim: ReturnType<typeof simulate> = simulate({
+      envs: [{ id: 'env-a', name: 'A', runtimeId: 'rt-a' }],
+      settings: { slowIntervalSeconds: 300 },
+      respond: (args) => (isAny(args) && asleep(sim.time.now()) ? { result: timeoutResult(), ms: 3_000 } : null)
+    })
+    sim.plugins.set('env-a', running)
+    sim.logs.set('env-a', beaconWriter(sim.time, { cpu, asleep }))
+    await sim.advance(45 * MIN)
+    for (const [at, value] of minutesOf(sim)) assert.equal(value === null, asleep(at + MIN), `${(at - START) / MIN}`)
+  })
+
+  test('have it for as long as nobody was reading, however seldom a person has hosts read: this computer asleep, or nothing in the background', async () => {
+    const ssh = new Map([['env-a', { read: async () => [{ line: encodeBeacon(localSample({ t: time.now(), platform: 'linux' }), { run: 'r', seq: (seq += 1), intervalMs: 5_000 })! }], close: () => {} }]])
+    const time = new FakeTime(START)
+    let seq = 0
+    const run: CommandRunner = async (args) => okResult(envelope(args[0] === 'environment' ? { environments: [{ id: 'env-a', name: 'A', runtimeId: 'rt-a' }] } : null))
+    const poller = new FleetPoller({ ssh, run, now: time.now, localSample: () => localSample({ t: time.now() }), localName: () => 'desk', pluginIds: ['fleetstats'], idleWhenSlow: () => true }, readSettings({ slowIntervalSeconds: 300 }))
+    const pass = async (minutes: number, awake = true, watched = awake): Promise<void> => {
+      for (let s = 0; s < minutes * 60; s += 5) {
+        time.advance(5_000)
+        if (watched) poller.heartbeat()
+        if (awake) {
+          poller.onLocalSample()
+          poller.tick()
+        }
+        await flush()
+      }
+    }
+    await pass(5)
+    await pass(6, true, false)
+    await pass(6, false)
+    await pass(5)
+    const none = (id: string): number[] => {
+      const { t, mean } = poller.minutesOf(id)!
+      return t.flatMap((at, i) => (mean.cpu![i] === null ? [Math.floor((at - START) / MIN)] : []))
+    }
+    assert.deepEqual([none(LOCAL_ID), none('env-a')], [[11, 12, 13, 14, 15, 16], [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]])
+  })
+
+  test('are there from before the half hour too, if its log has them: a host that has slept', async () => {
+    const sim = simulate({ envs: [{ id: 'env-a', name: 'A', runtimeId: 'rt-a' }] })
+    // All but the last minute of what is in its log was two hours before.
+    const clock = (local: number): number => local + SKEW - (local <= START - MIN ? 120 * MIN : 0)
+    sim.plugins.set('env-a', running)
+    sim.logs.set('env-a', beaconWriter(sim.time, { clock, cpu: 30 }))
+    sim.openPanel()
+    await sim.advance(2 * MIN + 10_000)
+    const { t, mean } = sim.poller.minutesOf('env-a')!
+    const cores = coreMinutes(sim.poller.coreMinutesOf('env-a')!)
+    const wanted = [...Array.from({ length: 16 }, (_, i) => i - 137), -1, 0, 1]
+    assert.deepEqual(t.flatMap((at, i) => (mean.cpu![i] === 30 ? [(at - START) / MIN - 0.5] : [])), wanted)
+    assert.deepEqual(t.flatMap((at) => (cores(at - MIN / 2)?.mean[0] === 30 ? [(at - START) / MIN - 0.5] : [])), wanted)
+    assert.deepEqual([sim.machine('env-a').history.all()[0]!.t >= START - MIN, mean.cpu!.filter((load) => load !== null).length], [true, wanted.length])
   })
 
   test('of a machine that is read once a minute, with no panel open, have no holes either', async () => {

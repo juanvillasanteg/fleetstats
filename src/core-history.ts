@@ -7,7 +7,7 @@
 // Of what leaves the half hour the worker keeps each minute, up to six hours: twice as much again.
 // They are asked for apart (`fleet.coreMinutes`), when somebody wants to see a longer time.
 import { isTime } from './bounds.ts'
-import { GAP_MS, HISTORY_WINDOW_MS, MINUTE_MS, MINUTES_KEPT, minutesOver, stretchOf } from './history.ts'
+import { GAP_MS, HISTORY_WINDOW_MS, MINUTE_MS, MINUTES_KEPT, minutesOver, stretchOf, Told } from './history.ts'
 import type { PackedCoreMinutes, PackedCores } from './model.ts'
 
 /** As fine as the map of cores gets: each of its periods (5, 15 and 30 minutes) is 60 columns of a
@@ -132,8 +132,7 @@ class CoreMinutes {
     return new CoreMinutes(this.count, this.mean.copy(), this.high.copy())
   }
 
-  pack(now: number, since: number): PackedCoreMinutes | null {
-    const over = minutesOver(now, since)
+  pack(over: { first: number; last: number }): Omit<PackedCoreMinutes, 'rev'> | null {
     const first = this.mean.firstFrom(over.first)
     const last = Math.min(this.mean.newest, over.last)
     return first === null || first > last ? null : { count: this.count, start: first * MINUTE_MS, mean: this.mean.pack(first, last), high: this.high.pack(first, last) }
@@ -155,6 +154,8 @@ export class CoreRing {
   readonly count: number
   /** When the newest reading was. */
   last = Number.NEGATIVE_INFINITY
+  /** How long after it the next may come with nothing missing. */
+  protected gap = GAP_MS
   protected readonly loads: Rows
 
   constructor(count: number) {
@@ -163,16 +164,17 @@ export class CoreRing {
   }
 
   /** Adds a reading, 0 to 100 for each core. One that is not newer than the last is left out, and so
-   *  is one at no real time. */
-  add(loads: readonly number[], at: number): void {
+   *  is one at no real time. `gap`: how long after the last it may come with nothing missing. */
+  add(loads: readonly number[], at: number, gap = GAP_MS): void {
     if (at <= this.last || !isTime(at)) return
     const stretch = stretchOf(at, CORE_STEP_MS)
     const before = this.loads.newest
     if (stretch !== before) {
       this.moveTo(stretch)
-      if (at - this.last <= GAP_MS) for (let n = before + 1; n < stretch; n += 1) this.loads.at(n).set(loads.map(Math.round))
+      if (at - this.last <= gap) for (let n = before + 1; n < stretch; n += 1) this.loads.at(n).set(loads.map(Math.round))
     }
     this.last = at
+    this.gap = gap
     this.loads.average(loads)
   }
 
@@ -219,13 +221,29 @@ export class CoreRing {
 export class LongCoreRing extends CoreRing {
   /** Those of what has left the half hour. */
   private readonly past = new CoreMinutes(this.count)
+  private readonly told: Told
 
-  /** The minutes that are over, the half hour included, to send: those that began at `since` or later.
-   *  Null when there is nothing in them. */
-  packMinutes(now: number, since = 0): PackedCoreMinutes | null {
+  /** `after`: the one it takes the place of, whose minutes are of another number of cores. */
+  constructor(count: number, after?: LongCoreRing | null) {
+    super(count)
+    this.told = new Told(after ? after.told.rev + 1 : 0)
+  }
+
+  override add(loads: readonly number[], at: number, gap = GAP_MS): void {
+    if (at > this.last) this.told.changed(at - this.last <= gap ? this.last : at)
+    super.add(loads, at, gap)
+  }
+
+  /** The minutes that are over, the half hour included, to send: those that began at `since` or later,
+   *  or all of them when some that had been told have changed since `rev`. Null when there is nothing in
+   *  them. */
+  packMinutes(now: number, since = 0, rev = this.told.rev): PackedCoreMinutes | null {
     const all = this.past.copy()
     all.take(this.loads, this.loads.newest)
-    return all.pack(now, since)
+    const over = minutesOver(now, this.last, this.gap, rev === this.told.rev ? since : 0)
+    this.told.upTo(over.last)
+    const packed = all.pack(over)
+    return packed && { rev: this.told.rev, ...packed }
   }
 
   protected override moveTo(stretch: number): void {

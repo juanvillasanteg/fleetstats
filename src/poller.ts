@@ -39,7 +39,7 @@ import { isSameHost, isSameName, type Known } from './same-host.ts'
 import { isAdded, type Kept } from './ssh-hosts.ts'
 import { MAC_FIGURES_MAX_AGE_MS, memoryElevated, memoryReasons, memorySummary, type HealthSettings, type MemoryRules } from './health.ts'
 import { LongCoreRing, MAX_CORES_KEPT } from './core-history.ts'
-import { HISTORY_WINDOW_MS, HistoryRing } from './history.ts'
+import { GAP_MS, HistoryRing, LONG_WINDOW_MS } from './history.ts'
 import { beaconMemoryOf, beaconPoint, historyPointOf, mergeMachine } from './merge.ts'
 import { PROCESS_INTERVAL_MS, readProcessLog, type ProcessRecord } from './process-line.ts'
 import { t } from './i18n.ts'
@@ -241,6 +241,8 @@ type Slot = {
   pointRun: string | null
   pointSeq: number
   history: HistoryRing
+  /** How long after its last reading the next may come with nothing missing between them. */
+  gapMs: number
   /** What each core has done; null until it gives them. */
   cores: LongCoreRing | null
   state: MachineState
@@ -531,13 +533,14 @@ export class FleetPoller {
     return this.slots.get(id)?.cores?.pack() ?? null
   }
 
-  /** Each minute of a machine's last six hours, and of its cores', or since `since`; null with none. */
-  minutesOf(id: string, since?: number): Minutes | null {
-    return this.slots.get(id)?.history.minutes(this.deps.now(), since) ?? null
+  /** Each minute of a machine's last six hours, and of its cores', or since `since` for who has the
+   *  others of `rev`; null with none. */
+  minutesOf(id: string, since?: number, rev?: number): Minutes | null {
+    return this.slots.get(id)?.history.minutes(this.deps.now(), since, rev) ?? null
   }
 
-  coreMinutesOf(id: string, since?: number): PackedCoreMinutes | null {
-    return this.slots.get(id)?.cores?.packMinutes(this.deps.now(), since) ?? null
+  coreMinutesOf(id: string, since?: number, rev?: number): PackedCoreMinutes | null {
+    return this.slots.get(id)?.cores?.packMinutes(this.deps.now(), since, rev) ?? null
   }
 
   /** One machine's merged state, or null for an id the poller does not know. */
@@ -1259,7 +1262,8 @@ export class FleetPoller {
    * History points for this run's beacons not recorded yet. On the first fresh read that is the
    * older ones still in the log (about the last 16 minutes): a back-fill. After that it is any
    * written between two reads, so none is lost to timing. The newest is left to `remerge`. Points
-   * go in only where history has none: a back-fill never replaces a reading already taken.
+   * go in only where history has none: a back-fill never replaces a reading already taken. Between two
+   * of one log there is nothing missing but what the host did not do, however seldom it is read: it slept.
    */
   private recordBeacons(slot: Slot, records: readonly BeaconRecord[], latest: BeaconRecord, now: number): void {
     const offset = slot.offsetMs ?? 0
@@ -1269,18 +1273,20 @@ export class FleetPoller {
     const diagMemory = memory ? (memory.kind === 'used' ? (memory.pressurePercent ?? null) : memory.percent) : null
     let rewritten = false
     // By the time each says: one that says a later one would leave out those logged after it.
-    for (const r of [...records].sort((a, b) => a.t - b.t)) {
+    for (const [i, r] of [...records].sort((a, b) => a.t - b.t).entries()) {
+      if (i === 1) slot.gapMs = GAP_MS
       if (r.run !== latest.run || r.seq <= after || r.seq >= latest.seq || r.cpu === null) continue
       const t = r.t - offset
       // Written before the remote's clock was set: it would land in the future here, or before all
-      // that is kept.
-      if (t > now || t < now - HISTORY_WINDOW_MS) continue
+      // that is kept. One from before the half hour still has its minute: a host that has slept has
+      // them in its log.
+      if (t > now || t < now - LONG_WINDOW_MS) continue
       // Memory: the beacon's own where it can be trusted (a Mac's own reading, or
       // os.freemem() on other systems); for a beacon just missed between two reads, the
       // diagnostics reading, which is at most that old; else none. RAM in use only from a Mac's.
       const point = beaconPoint(r, offset, now - t <= FULL_TIER_DIAG_MIN_MS ? diagMemory : null)
       this.keepCores(slot, r.perCore, t)
-      if (slot.history.insertMissing(point, now, BEACON_POINT_SPACING_MS) && t < now - POSTED_WINDOW_MS) {
+      if (slot.history.insertMissing(this.spaced(slot, point), now, BEACON_POINT_SPACING_MS) && t < now - POSTED_WINDOW_MS) {
         rewritten = true
       }
     }
@@ -1391,6 +1397,7 @@ export class FleetPoller {
       pointRun: null,
       pointSeq: 0,
       history: new HistoryRing(),
+      gapMs: GAP_MS,
       cores: null,
       state: null as unknown as MachineState,
       lastLocalT: null,
@@ -1469,8 +1476,9 @@ export class FleetPoller {
     if (slot.state.online) slot.watch = this.elevated(slot.state)
     if (pointAt !== null) {
       const point = historyPointOf(slot.state, pointAt)
-      if (point) this.keepPoint(slot, point, now)
+      if (point) this.keepPoint(slot, this.spaced(slot, point), now)
       this.keepCores(slot, slot.state.cpu.perCore, pointAt)
+      slot.gapMs = this.gapAfter(slot, now)
       // This computer's memory reading arrives with each sample (a remote's, with each beacon and
       // diagnostics read: judgeBeacons, diagReading).
       if (slot.kind === 'local') this.localReading(slot, now)
@@ -1488,13 +1496,25 @@ export class FleetPoller {
     slot.history.add(point, now, spacing)
   }
 
+  /** How long after a reading taken now the next may come with nothing missing between them: GAP_MS,
+   *  or as long as it takes for one to be missed when the person has hosts read more seldom. This
+   *  computer reads itself at its own pace. */
+  private gapAfter(slot: Slot, now: number): number {
+    return slot.kind === 'local' ? GAP_MS : Math.max(GAP_MS, this.intervalOf(slot, now) * 2.5)
+  }
+
+  /** The point, with how long it may come after the last one. */
+  private spaced(slot: Slot, point: HistoryPoint): HistoryPoint {
+    return slot.gapMs > GAP_MS ? { ...point, gap: slot.gapMs } : point
+  }
+
   /** Adds a reading to what each core of a machine has done. One that is not newer than what there
    *  is does not say how many it has now either. */
   private keepCores(slot: Slot, loads: readonly number[] | null, at: number): void {
     if (!loads?.length || loads.length > MAX_CORES_KEPT) return
     if (slot.cores && at <= slot.cores.last) return
-    if (slot.cores?.count !== loads.length) slot.cores = new LongCoreRing(loads.length)
-    slot.cores.add(loads, at)
+    if (slot.cores?.count !== loads.length) slot.cores = new LongCoreRing(loads.length, slot.cores)
+    slot.cores.add(loads, at, slot.gapMs)
   }
 
   /** Memory just became elevated: with no panel showing the machine, the read that carries it
