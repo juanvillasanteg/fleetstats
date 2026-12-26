@@ -11,7 +11,6 @@ import { openFeed, type Feed, type FrameOrca } from '../data/feed.ts'
 import { CORE_MINUTES, MINUTES, pastKeeper } from '../data/past.ts'
 import { openLink } from '../data/links.ts'
 import { loadPrefs, savePrefs, storeOf, type Place, type Prefs } from '../data/prefs.ts'
-import { onQuick } from '../data/quick.ts'
 import { orcaSetting, type SettingLine } from '../data/setting.ts'
 import { sshLine, type SshLine } from '../data/ssh.ts'
 import { comingOf, withRoom, type Room } from '../model/coming.ts'
@@ -19,7 +18,6 @@ import { arrange, type Fleet, type Machine } from '../model/fleet.ts'
 import { cardOf, type Card, type Part } from '../model/host.ts'
 import { awaitedOf, isAlone, isListed, isWaiting, noticeOf } from '../model/notice.ts'
 import { hostOf } from '../model/page.ts'
-import { glanceOf, placedOf, type Glance } from '../model/quick.ts'
 import { reportAddress } from '../model/report.ts'
 import { onWindows } from '../model/ssh.ts'
 import { processesOf, type ProcessAnswer } from '../model/processes.ts'
@@ -29,9 +27,6 @@ import { Setup } from './setup.svelte.ts'
 import { Wait } from './wait.svelte.ts'
 
 const MINUTE = 60_000
-/** What is open over the overview or the quick view. */
-type Open = Pick<Prefs, 'page' | 'panel'>
-const NOTHING: Open = { page: null, panel: null }
 /** The components whose panel names processes. */
 const NAMING: ReadonlySet<Part> = new Set<Part>(['cpu', 'memory', 'processes', 'power', 'battery'])
 
@@ -54,12 +49,6 @@ export class Panel {
   view: FleetView | null = $state.raw(null)
   now = $state(0)
   settings = $state(false)
-  /** The quick view, when it covers the overview: the status bar item opens it, and a host opened from it goes
-   *  back to it. With the ids of its hosts as they are placed, which are none as it opens. */
-  quick: { placed: string[] } | null = $state.raw(null)
-  /** It is what was open the last time, and is kept as it changes; but the quick view opens over nothing and
-   *  leaves that as it was, for when the panel is opened in another way. */
-  #open: Open = $state.raw({ page: this.prefs.page, panel: this.prefs.panel })
   /** The hosts that were chosen over SSH, as the settings ask for them. */
   chosen: SshSetup['chosen'] = $state.raw([])
   /** That of FleetStats, which the build takes from the manifest, and that of Orca, asked for as the settings open. */
@@ -112,21 +101,20 @@ export class Panel {
   #waiting = $derived(this.wait.age !== null && isWaiting(this.view))
   /** How many hosts are still on their way. */
   coming = $derived(this.#waiting ? comingOf(this.view, this.prefs.hosts) : 0)
-  /** What is said of them to who cannot see their empty cards, and once these are seen. */
+  /** What is said of them to who cannot see their empty cards. */
   awaited = $derived(awaitedOf(this.view))
-  said = $derived(this.coming && this.wait.age === 'late' ? this.awaited : '')
   /** For the first readings of each host that has none. */
   #waits = new SvelteMap<string, Wait>()
   windows = $derived(onWindows(this.machines))
   /** The host whose page is open, and the one whose component is. They close while the worker starts
    *  over, and open again as their host comes. */
-  page = $derived(this.#find(this.#open.page))
+  page = $derived(this.#find(this.prefs.page))
   place: { machine: Machine; part: Part } | null = $derived.by(() => {
-    const machine = this.#find(this.#open.panel?.host ?? null)
-    return machine ? { machine, part: this.#open.panel!.part } : null
+    const machine = this.#find(this.prefs.panel?.host ?? null)
+    return machine ? { machine, part: this.prefs.panel!.part } : null
   })
   /** The page that was open the last time is on its way, as its host is. */
-  comingPage = $derived(this.#waiting && this.#open.page !== null && !this.page)
+  comingPage = $derived(this.#waiting && this.prefs.page !== null && !this.page)
 
   /** The newest list of processes, and whose it is. */
   #answer: ProcessAnswer | null = $state.raw(null)
@@ -177,28 +165,21 @@ export class Panel {
   }
 
   /** While something covers the overview, or a card is in the air, it is left as it was. */
-  still = $derived(Boolean(this.quick || this.page || this.comingPage || this.place || this.held))
+  still = $derived(Boolean(this.page || this.comingPage || this.place || this.held))
   #drawn: Overview = { cards: [], list: [], said: '', now: 0, period: 0 }
   overview: Overview = $derived.by(() => {
     if (this.still) return this.#drawn
     const cards = this.machines.map((machine) => cardOf(machine, this.fleet, this.#waits.get(machine.id)?.age))
-    this.#drawn = { cards, list: withRoom(cards, this.prefs.order, this.coming, this.wait.age), said: this.said, now: this.now, period: this.#period }
+    const said = this.coming && this.wait.age === 'late' ? this.awaited : ''
+    this.#drawn = { cards, list: withRoom(cards, this.prefs.order, this.coming, this.wait.age), said, now: this.now, period: this.#period }
     return this.#drawn
   })
-  /** The same for the quick view. `held`: the ones that are there stay where they are. */
-  glances(held: boolean): (Glance | Room)[] {
-    const machines = placedOf(this.machines, this.quick?.placed ?? [], held)
-    if (this.quick) this.quick.placed = machines.map(({ id }) => id)
-    return withRoom(machines.map((machine) => glanceOf(machine, this.fleet, this.#waits.get(machine.id)?.age)), this.prefs.order, this.coming, this.wait.age)
-  }
 
   constructor(orca: FrameOrca) {
     this.#orca = orca
     this.#ssh = sshLine(orca)
     this.unit = orcaSetting(orca.settings, 'fahrenheit', (value) => value === true, (fahrenheit) => (this.#unit = fahrenheit))
     this.bar = orcaSetting(orca.settings, 'statusBar', statusBarShows, (shows) => (this.statusBar = shows))
-    // Before the hosts are asked for, for them to come to where they will be.
-    onQuick(orca, () => this.openQuick())
     this.#feed = openFeed(orca, this.#watching(), (view, now) => {
       this.#cores.record(view.machines)
       this.#expect(view)
@@ -220,7 +201,7 @@ export class Panel {
     const coming = view.machines.filter(isComing).map(({ id }) => id)
     for (const id of coming) {
       if (this.#waits.has(id)) continue
-      const seen = late && (shapes-- > 0 || (this.comingPage && id === this.#open.page))
+      const seen = late && (shapes-- > 0 || (this.comingPage && id === this.prefs.page))
       this.#waits.set(id, new Wait().begin({ seen }))
     }
     for (const [id, wait] of this.#waits) {
@@ -236,8 +217,8 @@ export class Panel {
   /** What was open the last time and is not on screen will not open by itself any more: Orca does not
    *  have its host, or the person has done something else since. */
   #forget(): void {
-    if (this.#open.page !== null && !this.page && !this.comingPage) this.show({ page: null })
-    if (this.#open.panel && !this.place) this.show({ panel: null })
+    if (this.prefs.page !== null && !this.page && !this.comingPage) this.choose({ page: null })
+    if (this.prefs.panel && !this.place) this.choose({ panel: null })
   }
 
   #find(id: string | null): Machine | null {
@@ -246,18 +227,17 @@ export class Panel {
 
   /** The host that is in front, if any. */
   get host(): string | null {
-    return this.#open.panel?.host ?? this.#open.page
+    return this.prefs.panel?.host ?? this.prefs.page
   }
-  /** One host at a time is read at the pace asked for; on the overview and the quick view, all of them. */
+  /** One host at a time is read at the pace asked for; on the overview, all of them. */
   #watching() {
     return { id: this.host, intervalMs: this.prefs.rate }
   }
 
   /** Asks for what a longer time needs of the hosts on screen, when it is not here or not up to date. The
-   *  panel hidden or paused gets no readings, and so asks for nothing, unless something else is chosen. Nor
-   *  does the quick view, which has nothing of before. */
+   *  panel hidden or paused gets no readings, and so asks for nothing, unless something else is chosen. */
   #look(): void {
-    if (!this.#ready || !this.#long || (this.quick && this.host === null)) return
+    if (!this.#ready || !this.#long) return
     const { run, machines } = this.#ready
     const from = this.now - this.#period
     const shown = machines.filter((machine) => isRead(machine) && (this.host === null || machine.id === this.host)).map(({ id, history }) => ({ id, last: history.t.at(-1) ?? this.now }))
@@ -272,12 +252,6 @@ export class Panel {
     this.#look()
   }
 
-  /** Has this open from now on, and the next time. */
-  show(change: Partial<Open>): void {
-    this.#open = { ...this.#open, ...change }
-    this.choose(this.#open)
-  }
-
   /** The person opens or closes something. */
   #use(): void {
     this.used = true
@@ -285,16 +259,7 @@ export class Panel {
   }
   open(place: { page: string } | { panel: Place }): void {
     this.#use()
-    this.show(place)
-  }
-
-  /** The status bar item has been pressed: its quick view goes in the place of whatever is open. */
-  openQuick(): void {
-    this.quick = { placed: [] }
-    this.#open = NOTHING
-    this.settings = false
-    this.setup = null
-    this.#feed.watch(this.#watching())
+    this.choose(place)
   }
 
   /** Opens how a host is connected to over SSH, or with null how to add one. */
@@ -318,7 +283,7 @@ export class Panel {
     const paired = this.#find(id)?.ssh?.like
     if (paired === undefined) return
     this.open({ page: paired })
-    if ((await this.#ssh.join(id)) === null && this.#open.page === paired) this.open({ page: id })
+    if ((await this.#ssh.join(id)) === null && this.prefs.page === paired) this.open({ page: id })
   }
 
   /** Closes `setup`, and nothing else if the person has closed it already. The settings behind it say
@@ -333,12 +298,9 @@ export class Panel {
     this.#use()
     if (this.setup) this.finish(this.setup)
     else if (this.settings) this.settings = false
-    else if (this.place) this.show({ panel: null })
-    else if (this.page || this.comingPage) this.show({ page: null })
-    else if (this.quick) {
-      this.quick = null
-      this.show(NOTHING)
-    } else return false
+    else if (this.place) this.choose({ panel: null })
+    else if (this.page || this.comingPage) this.choose({ page: null })
+    else return false
     return true
   }
 

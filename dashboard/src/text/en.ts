@@ -31,12 +31,6 @@ export const en = {
   'host.open': 'Open {host}',
   'host.keys': 'Alt and the up or down arrow move it',
 
-  // The quick view, which the status bar item opens
-  'quick.title': 'Right now',
-  'quick.full': 'Full view',
-  'quick.memory': 'RAM',
-  'quick.pressure': 'Pressure',
-
   // How a host is, in one word
   'state.idle': 'Idle',
   'state.ok': 'Healthy',

@@ -1,7 +1,8 @@
 // Health levels from CPU and memory thresholds, and for a Mac from its own memory reading.
 import type { Health, HealthLevel, HealthThresholds, MacMemory } from './model.ts'
 import { t } from './i18n.ts'
-import { isMeasuredCpu, rank } from './trouble.ts'
+
+export const HEALTH_ORDER: readonly HealthLevel[] = ['ok', 'busy', 'strained', 'critical']
 
 export type HealthSettings = { cpu: HealthThresholds; memory: HealthThresholds }
 
@@ -26,6 +27,10 @@ export const MAC_FIGURES_MAX_AGE_MS = 12_000
  *  less of memory available, any swap-outs since the last reading, or a strained or critical
  *  level. */
 export const ELEVATED = { ramUsedPercent: 80, availablePercent: 30 } as const
+
+export function rank(level: HealthLevel | 'unknown'): number {
+  return level === 'unknown' ? -1 : HEALTH_ORDER.indexOf(level)
+}
 
 /** Thresholds in rising order whatever order the person typed them in. */
 export function orderedThresholds(raw: HealthThresholds): HealthThresholds {
@@ -234,4 +239,9 @@ export function memorySummary(memory: MemoryInput | null | undefined): string {
   return total > 0
     ? t(pressure ? 'summary.pressureOf' : 'summary.memoryOf', { pct, total: gbText(total) })
     : t(pressure ? 'summary.pressure' : 'summary.memory', { pct })
+}
+
+/** CPU read by a sampler (here or in a remote's beacon), as opposed to estimated from load. */
+export function isMeasuredCpu(source: string | null): boolean {
+  return source === 'sampler' || source === 'beacon'
 }

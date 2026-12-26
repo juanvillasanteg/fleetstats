@@ -32,8 +32,6 @@ export type FakeOptions = {
   /** What comes of trying an alias, and the names there are in the SSH configuration. */
   ssh?: Try
   aliases?: string[]
-  /** The status bar item has just been pressed, which is why the panel opens. */
-  quick?: boolean
   /** What the plugin's settings in Orca say of the temperatures and of the status bar, and whether Orca lets them
    *  be changed. */
   fahrenheit?: boolean
@@ -56,7 +54,7 @@ function coresOf({ cpu, history }: MachineView): PackedCores | null {
   return ring.pack()
 }
 
-export function fakeOrca({ scene = 'three', every, live = true, old = false, broken, wait, step = 700, ssh = 'same', aliases = ALIASES, quick = false, fahrenheit = false, statusBar = 'local', refuses, behind = false, opens }: FakeOptions = {}) {
+export function fakeOrca({ scene = 'three', every, live = true, old = false, broken, wait, step = 700, ssh = 'same', aliases = ALIASES, fahrenheit = false, statusBar = 'local', refuses, behind = false, opens }: FakeOptions = {}) {
   const listeners = new Map<string, Set<(payload: unknown) => void>>()
   /** What the panel asked for, for the tests to look at. */
   const requests: { name: string; input: unknown }[] = []
@@ -254,11 +252,6 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
           const minutes = (name === 'fleet.minutes' ? ring?.minutes(Date.now(), since, rev) : cores?.packMinutes(Date.now(), since, rev)) ?? null
           return Promise.resolve({ machineId: id, minutes })
         }
-        if (name === 'fleet.quick' && !old) {
-          const answer = { quick }
-          quick = false
-          return started ? started.then(() => answer) : Promise.resolve(answer)
-        }
         if (name === 'fleet.about' && !old) return Promise.resolve({ orca: '1.4.321' })
         if (name === 'fleet.ssh') return Promise.resolve({ chosen: [...chosen].map(([id, alias]) => ({ id, alias })), aliases })
         const { id = null, alias = null } = (input ?? {}) as { id?: string | null; alias?: string }
@@ -285,11 +278,6 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
     opened,
     requests,
     read,
-    /** The status bar item is pressed while the panel is open. */
-    press(): void {
-      quick = true
-      emit('fleet.quick', null)
-    },
     /** Changes the hosts from now on: for the tests, a GPU that arrives late or a host that leaves. */
     change(edit: (machines: MachineView[]) => MachineView[]): void {
       machines = edit(machines)

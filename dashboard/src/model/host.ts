@@ -151,10 +151,6 @@ function factsOf(machine: MachineView, guest: boolean, graphs: readonly Graph[])
   return facts.some(Boolean) ? facts : []
 }
 
-/** What goes in sight beside the word for how a host is: that something is wrong with how it is read, or since
- *  when there is nothing new of it. */
-export const besideOf = (machine: Machine, fleet: Fleet): string => troubleTitle(machine) ?? asideOf(machine, fleet)
-
 export function cardOf(machine: Machine, fleet: Fleet, coming: Age | null = null): Card {
   const status = statusOf(machine)
   const how = howOf(machine, fleet)
@@ -173,7 +169,7 @@ export function cardOf(machine: Machine, fleet: Fleet, coming: Age | null = null
     level: status.level,
     how: troubled ? { ...how, why: troubled } : how,
     alarm: status.alarm,
-    aside: besideOf(machine, fleet),
+    aside: troubleTitle(machine) ?? asideOf(machine, fleet),
     last: live || machine.online ? null : lastWords(machine),
     graphs,
     facts: live ? factsOf(machine, guest, graphs) : [],

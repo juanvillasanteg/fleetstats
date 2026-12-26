@@ -85,23 +85,6 @@ describe('the development page', () => {
       assert.deepEqual(query(), { scene: 'one', theme: 'light', width: '300', height: '700', style: 'lines', colors: 'heatmap' })
     }))
 
-  test('the quick view is one of the pages, and comes in each time that it is chosen', () =>
-    on('?scene=three&view=quick', async ({ page, panel, query }) => {
-      const quick = panel.locator('[data-layer="quick"]')
-      for (let i = 0; i < 2; i += 1) {
-        await quick.getByRole('button', { name: /^render-box/ }).click()
-        await panel.locator('[data-layer="page"] h1', { hasText: 'render-box' }).waitFor()
-        await page.waitForURL((url) => url.searchParams.has('page'))
-        assert.deepEqual(query(), { scene: 'three', view: 'quick', page: 'linux-amd' })
-        await page.getByLabel('Page').selectOption('Overview')
-        await panel.locator('.host').first().waitFor()
-        assert.deepEqual([await quick.count(), query()], [0, { scene: 'three' }])
-        await page.getByLabel('Page').selectOption('Quick view')
-        await quick.locator('.bar').first().waitFor()
-        assert.deepEqual([(await chosen(page))[1], query()], ['Quick view', { scene: 'three', view: 'quick' }])
-      }
-    }))
-
   test('with a reader that fails or never answers there is no host to open, and what was open comes back', () =>
     on('?scene=three&page=wsl', async ({ page, panel, query }) => {
       await panel.locator('[data-layer="page"]').waitFor()

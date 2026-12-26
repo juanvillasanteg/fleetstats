@@ -11,10 +11,9 @@
 // - At most 6 notifications an hour per machine, with room always kept for a critical alert and for
 //   "stopped answering".
 import { neutralizeBidi, shorten } from './bounds.ts'
-import { gbText, memoryReasons, pressureWords, type HealthSettings, type MemoryRules } from './health.ts'
+import { gbText, memoryReasons, pressureWords, rank, type HealthSettings, type MemoryRules } from './health.ts'
 import type { HealthLevel, LostReading, MachineState } from './model.ts'
 import { joinReasons, t } from './i18n.ts'
-import { rank } from './trouble.ts'
 
 /** Readings in a row at strained before it alerts. */
 export const ALERT_CONFIRM_READINGS = 2

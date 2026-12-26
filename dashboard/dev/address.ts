@@ -7,7 +7,6 @@
 //   width   264, 300, 406 (when absent) or 540
 //   height  300 or 700; all there is when absent
 //   page    the id of the host whose page is open
-//   view    quick: the quick view, as the status bar item opens it; under the page, if there is one
 //   part    the component whose panel is open over that page; over the overview when its host is
 //           said with `host` instead
 //   style, colors, rate, minutes, cores, scale, sort, order
@@ -49,7 +48,6 @@ export type Address = {
   /** Null until it is tried by hand, which then goes well. */
   try: Try | null
   aliases: 'none' | null
-  quick: boolean
   fahrenheit: boolean
   statusBar: StatusBarShows
   refuses: boolean
@@ -85,7 +83,6 @@ export function readAddress(search: string): Address {
     over: over === 'settings' || (over === 'ssh' && scene !== 'real') ? over : null,
     try: TRIES.find((one) => one === tried) ?? null,
     aliases: query.get('aliases') === 'none' ? 'none' : null,
-    quick: query.get('view') === 'quick',
     fahrenheit: query.get('unit') === 'fahrenheit',
     statusBar: statusBarShows(query.get('bar')),
     refuses: scene !== 'real' && query.get('save') === 'refused',
@@ -96,12 +93,11 @@ export function readAddress(search: string): Address {
 }
 
 /** The address that says this. What is as it starts is left out, but for the scene. */
-export function writeAddress({ scene, theme, width, height, live, broken, wait, over, try: tried, aliases, quick, fahrenheit, statusBar, refuses, links, prefs }: Address): string {
+export function writeAddress({ scene, theme, width, height, live, broken, wait, over, try: tried, aliases, fahrenheit, statusBar, refuses, links, prefs }: Address): string {
   const query = new URLSearchParams({ scene })
   if (theme !== 'dark') query.set('theme', theme)
   if (width !== WIDTH) query.set('width', String(width))
   if (height !== null) query.set('height', String(height))
-  if (quick) query.set('view', 'quick')
   if (prefs.page !== null) query.set('page', prefs.page)
   if (prefs.panel) {
     if (prefs.panel.host !== prefs.page) query.set('host', prefs.panel.host)

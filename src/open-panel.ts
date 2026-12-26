@@ -1,4 +1,4 @@
-// Showing the panel, which "Show FleetStats" and the status bar item do. Orca has no host call that opens a
+// "Show FleetStats", the command behind the status bar item. Orca has no host call that opens a
 // plugin's panel, but its CLI does (`orca plugin open <key> --panel <id>`, documented for exactly
 // this: showing a panel to the person), and the worker already runs that CLI for everything else.
 //
@@ -10,8 +10,6 @@ import type { CommandRunner } from './cli.ts'
 import { parseEnvelope } from './parse.ts'
 
 export const SHOW_COMMAND_ID = 'fleet.show'
-/** What the status bar item runs: the panel, on its quick view. */
-export const QUICK_COMMAND_ID = 'fleet.quick'
 export const PANEL_ID = 'fleet'
 
 /** The key implied by where the worker file is, or null for anything that is not an install. */

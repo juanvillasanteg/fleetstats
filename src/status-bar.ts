@@ -2,11 +2,11 @@
 // chose; and in its place the host that is worst, if any is over a limit or stopped answering while its
 // memory was elevated (`lost`): that one may have run out of it.
 import { shorten } from './bounds.ts'
-import { gbText, pressureWords } from './health.ts'
+import { gbText, isMeasuredCpu, pressureWords, rank } from './health.ts'
+import { lostLevel } from './merge.ts'
 import type { MachineState } from './model.ts'
 import { joinReasons, t } from './i18n.ts'
 import type { StatusBarShows } from './status-bar-shows.ts'
-import { byTrouble, isMeasuredCpu, urgencyOf } from './trouble.ts'
 
 export const STATUS_BAR_ID = 'fleet'
 /** What Orca takes. When either is longer it refuses the whole update, and the item goes on saying what
@@ -34,6 +34,29 @@ export type StatusBarOptions = {
   /** Background monitoring is off and no panel is open: paired machines are not being read, so
    *  their last readings would be stale. Only this computer is summed up. */
   remotesPaused?: boolean
+}
+
+/** How much a machine needs attention: 0 when it needs none, as when it is only busy. One that is lost goes
+ *  before one that is at the level it was at. */
+function urgencyOf(machine: MachineState): number {
+  if (machine.lost) return rank(lostLevel(machine.lost)) + 0.5
+  const level = machine.online ? rank(machine.health.level) : 0
+  return level >= rank('strained') ? level : 0
+}
+
+/** Measured CPU, or 0 where there is only an estimate, which never ranks a machine. */
+const measuredCpu = ({ cpu }: MachineState): number => (isMeasuredCpu(cpu.source) ? (cpu.percent ?? 0) : 0)
+
+/** The ones in trouble first, the worst before: of two alike the one lost last, the one with the busiest CPU,
+ *  this computer, and at last by name. The others stay as they were. */
+function byTrouble(machines: readonly MachineState[]): MachineState[] {
+  const worse = (a: MachineState, b: MachineState): number =>
+    urgencyOf(b) - urgencyOf(a) ||
+    (b.lost?.since ?? 0) - (a.lost?.since ?? 0) ||
+    measuredCpu(b) - measuredCpu(a) ||
+    Number(b.kind === 'local') - Number(a.kind === 'local') ||
+    a.name.localeCompare(b.name)
+  return [...machines.filter(urgencyOf).sort(worse), ...machines.filter((machine) => !urgencyOf(machine))]
 }
 
 const pct = (value: number | null | undefined): string => (value === null || value === undefined ? '–' : `${Math.round(value)}%`)

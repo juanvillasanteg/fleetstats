@@ -9,7 +9,7 @@ import { encodeProcessLine, PROCESS_INTERVAL_MS } from './process-line.ts'
 import type { ProcessTable } from './processes.ts'
 import type { CliResolution, CommandRunner } from './cli.ts'
 import type { CliInfo, LocalSample, Showing } from './model.ts'
-import { openOwnPanel, QUICK_COMMAND_ID, SHOW_COMMAND_ID } from './open-panel.ts'
+import { openOwnPanel, SHOW_COMMAND_ID } from './open-panel.ts'
 import { readOrcaVersion } from './orca-version.ts'
 import { record } from './parse.ts'
 import { FleetPoller, LOCAL_ID } from './poller.ts'
@@ -40,9 +40,6 @@ const HEADLESS_AFTER_MS = 2 * 60_000
 /** While judged headless, the status bar is still tried this often. */
 const HEADLESS_RETRY_MS = 60_000
 const LOG_REPEAT_MS = 10 * 60_000
-/** How long after the status bar item is pressed the panel that opens is for that: Orca's command is run twice,
- *  which can take 10 s each, and then its page loads. */
-const QUICK_MS = 30_000
 /** Longest wait for the sampler's own reads (a Mac's memory) before a sample is taken anyway. */
 const PREPARE_WAIT_MS = 3_000
 /** After memory pressure was last critical, process reads wait this long (one slow `top` beat). */
@@ -335,8 +332,6 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     const { since, rev } = record(input)
     return [isTime(since) ? since : 0, typeof rev === 'number' ? rev : undefined]
   }
-  /** Until when a panel that asks is told that the status bar item has been pressed. */
-  let quickUntil = Number.NEGATIVE_INFINITY
   /** What a panel asks about a host over SSH, taken as if anybody could have sent it: a host there is,
    *  or null for a new one, and what `ssh` can be given. Not which of them was wrong, nor what it
    *  was: Orca can write down why a request failed. */
@@ -364,11 +359,6 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       activePoller.heartbeat()
       activePoller.setView(viewIn(input))
       return { ok: true as const, mode: activePoller.mode(), seq: activeBridge.currentSeq }
-    }),
-    orca.panels.handle('fleet.quick', () => {
-      const quick = deps.now() < quickUntil
-      quickUntil = Number.NEGATIVE_INFINITY
-      return { quick }
     }),
     // This computer's whole process list (read only while asked), or a paired Mac's newest top
     // list with its age. Counts as a heartbeat: a panel is open.
@@ -452,18 +442,12 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     }
   }
   disposables.push(orca.settings.onDidChange(() => void reloadSettings()))
-  const showPanel = (): Promise<void> => openOwnPanel(runner.run, PLUGIN_ID, deps.workerFile ?? null)
-  // Orca stops a worker that registers a command its manifest does not declare, so each is registered only
-  // when declared.
-  if (deps.declaredCommands?.includes(SHOW_COMMAND_ID)) disposables.push(orca.commands.register(SHOW_COMMAND_ID, showPanel))
-  // The status bar item. A panel that is open hears of it at once; one that is not asks as it opens, which
-  // takes as long as Orca's command and its page do.
-  if (deps.declaredCommands?.includes(QUICK_COMMAND_ID)) {
+  // "Show FleetStats", run by the status bar item. Orca stops a worker that registers a command
+  // its manifest does not declare, so it is registered only when declared.
+  if (deps.declaredCommands?.includes(SHOW_COMMAND_ID)) {
     disposables.push(
-      orca.commands.register(QUICK_COMMAND_ID, () => {
-        quickUntil = deps.now() + QUICK_MS
-        orca.panels.post('fleet.quick', null)
-        return showPanel()
+      orca.commands.register(SHOW_COMMAND_ID, async () => {
+        await openOwnPanel(runner.run, PLUGIN_ID, deps.workerFile ?? null)
       })
     )
   }

@@ -26,8 +26,6 @@
     full: 'Ten, with everything',
     none: 'None'
   }
-  /** Among the pages, which go by the id of their host: the quick view, that the status bar item opens. */
-  const QUICK = '(quick)'
   const themes = [{ value: 'dark', text: 'Dark' }, { value: 'light', text: 'Light' }] as const
   const widths = WIDTHS.map((value) => ({ value: value as number, text: String(value), label: `${value} px wide` }))
   const heights = [...HEIGHTS.map((value) => ({ value: value as number, text: String(value), label: `${value} px high` })), { value: 0, text: 'Full', label: 'Full height' }]
@@ -36,8 +34,6 @@
   const shown = $state(readAddress(location.search))
   /** Where the frame starts. Only other hosts or another reader start it again: the rest it is told. */
   let start = $state(writeAddress(readAddress(location.search)))
-  /** How many times it has started: it can be from the same address. */
-  let starts = $state(0)
   let frame: HTMLIFrameElement | undefined = $state()
   let hosts: Told['hosts'] = $state.raw([])
   /** The host that is open, once it is there: with no readings there is none. */
@@ -68,16 +64,16 @@
   }
   function onmessage({ origin, source, data }: MessageEvent<Told>): void {
     if (origin !== location.origin || source !== frame?.contentWindow) return
-    const { hosts: there, ...chosen } = data
-    Object.assign(shown, chosen, { prefs: { ...data.prefs, ...waiting } })
-    hosts = there
+    shown.prefs = { ...data.prefs, ...waiting }
+    shown.fahrenheit = data.fahrenheit
+    shown.statusBar = data.statusBar
+    hosts = data.hosts
   }
 
   function restart(): void {
     hosts = []
     waiting = {}
     start = writeAddress(shown)
-    starts += 1
   }
   function gather(scene: Address['scene']): void {
     shown.scene = scene
@@ -99,12 +95,6 @@
     restart()
   }
   function visit(id: string): void {
-    // The quick view starts again, to come in as it does.
-    if (id === QUICK || (!id && shown.quick)) {
-      shown.quick = id === QUICK
-      Object.assign(shown.prefs, { page: null, panel: null } satisfies Partial<Prefs>)
-      return restart()
-    }
     const same = hosts.find((one) => one.id === id)?.parts.find((one) => one.part === part)
     ask({ page: id || null, panel: same ? { host: id, part: same.part } : null })
   }
@@ -119,9 +109,8 @@
     </select>
   </label>
   <label>Page
-    <select value={host || (shown.quick ? QUICK : '')} disabled={!hosts.length} onchange={(event) => visit(event.currentTarget.value)}>
+    <select value={host} disabled={!hosts.length} onchange={(event) => visit(event.currentTarget.value)}>
       <option value="">Overview</option>
-      <option value={QUICK}>Quick view</option>
       {#each hosts as { id, name } (id)}<option value={id}>{name}</option>{/each}
     </select>
   </label>
@@ -159,7 +148,7 @@
   </label>
 </header>
 <main>
-  {#key starts}
+  {#key start}
     <iframe bind:this={frame} title="FleetStats" src="./frame.html{start}" style:width="{shown.width}px" style:height={shown.height && `${shown.height}px`} {onload}></iframe>
   {/key}
 </main>

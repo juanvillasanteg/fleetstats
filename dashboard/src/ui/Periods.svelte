@@ -11,11 +11,11 @@
   const items = $derived(MINUTES.map((one) => ({ text: span(one), on: one === minutes, act: () => panel.choose({ minutes: one }) })))
 </script>
 
-<div class="periods"><Menu name={say('period.name', { time: span(minutes) })} {items} look="round wide period">{spanShort(minutes)}</Menu></div>
+<div class="periods"><Menu name={say('period.name', { time: span(minutes) })} {items} look="round period">{spanShort(minutes)}</Menu></div>
 
 <style>
   .periods { flex: none; }
-  .periods :global(.period) { min-width: 30px; padding: 0 9px; }
+  .periods :global(.period) { width: auto; min-width: 30px; padding: 0 9px; border-radius: 15px; font-weight: 600; white-space: nowrap; }
   .periods :global(.menu) { width: 124px; }
   @media (max-width: 350px) { .periods :global(.period) { padding: 0 7px; font-size: 12px; } }
 </style>

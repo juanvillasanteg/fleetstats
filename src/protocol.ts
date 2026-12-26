@@ -11,9 +11,6 @@ declare module 'orca' {
     'fleet.snapshot': { input: { locale?: string; view?: Showing } | undefined; output: FleetSnapshot }
     /** "A panel is open": keeps fast polling on for about 15 s more, of what it shows (`view`). */
     'fleet.heartbeat': { input: { locale?: string; view?: Showing } | undefined; output: { ok: true; mode: 'fast' | 'slow'; seq: number } }
-    /** Whether the status bar item has just been pressed, for the panel to be on its quick view. A panel asks as
-     *  it opens, and as it hears the event of the same name; only the first to ask is told. */
-    'fleet.quick': { input: undefined; output: { quick: boolean } }
     /** "Retry connection" on an offline machine: read it now rather than after its back-off. */
     'fleet.retry': { input: { id: string }; output: { ok: boolean } }
     /** One machine's processes: this computer's whole list (read while asked), or a paired Mac's
@@ -53,7 +50,5 @@ declare module 'orca' {
   interface PluginPanelEvents {
     /** Posted after a poll changes anything, at most about once a second. */
     'fleet.update': FleetUpdate
-    /** The status bar item has been pressed: a panel that is open already asks for `fleet.quick`. */
-    'fleet.quick': null
   }
 }

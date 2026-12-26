@@ -9,7 +9,7 @@ import { startMonitor, type Monitor, type MonitorDeps } from '../src/monitor.ts'
 import * as worker from '../src/worker.ts'
 import type { JsonValue, OrcaWorkerApi } from 'orca/worker'
 import type { CommandResult } from '../src/cli.ts'
-import { diagnosticsFor, envelope, errorResult, FakeCli, FakeTime, flush, isDiag, localSample, okResult } from './helpers.ts'
+import { diagnosticsFor, envelope, FakeCli, FakeTime, flush, isDiag, localSample, okResult } from './helpers.ts'
 
 function fakeDeps(time: FakeTime, cli: FakeCli, override: { cliPath?: string | null; platform?: string; more?: Partial<MonitorDeps> } = {}): MonitorDeps {
   let reading = 0
@@ -36,7 +36,7 @@ function fakeDeps(time: FakeTime, cli: FakeCli, override: { cliPath?: string | n
     localName: () => 'this-desktop',
     runId: () => 'cafe01',
     workerFile: '/home/u/code/fleetstats/src/worker.ts',
-    declaredCommands: ['fleet.show', 'fleet.quick'],
+    declaredCommands: ['fleet.show'],
     version: '9.9.9',
     platform: override.platform ?? 'darwin',
     ...override.more
@@ -310,9 +310,7 @@ test('declaredCommands follows the manifest and fails closed', () => {
   assert.deepEqual(worker.declaredCommands(() => {
     throw new Error('no file')
   }), [])
-  assert.deepEqual(['fleet.show', 'fleet.quick'].filter((id) => !worker.declaredCommands().includes(id)), [], 'this repository declares them')
-  const { contributes } = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8')) as { contributes: { statusBarItems: { id: string; command: string }[] } }
-  assert.deepEqual(contributes.statusBarItems.map(({ id, command }) => [id, command]), [['fleet', 'fleet.quick']])
+  assert.ok(worker.declaredCommands().includes('fleet.show'), 'this repository declares it')
 })
 
 // Windows: the PowerShell process the readers share is stopped by nothing else.
@@ -556,50 +554,6 @@ describe('what the status bar says', () => {
     failing = false
     await runFor(t, 65_000)
     assert.equal(last(t).text, '2 hosts')
-    await t.mounted.deactivate()
-  })
-})
-
-describe('pressing the status bar item', () => {
-  const quick = async (t: Awaited<ReturnType<typeof mount>>): Promise<boolean> => ((await t.mounted.request('fleet.quick')) as { quick: boolean }).quick
-  const opened = (t: Awaited<ReturnType<typeof mount>>): number => t.cli.count((args) => args[0] === 'plugin' && args[1] === 'open')
-  const told = (t: Awaited<ReturnType<typeof mount>>): number => t.mounted.posts.filter(({ event }) => event === 'fleet.quick').length
-
-  test('opens the panel on its quick view, which one that opens in any other way is not on', async () => {
-    const t = await mount()
-    assert.equal(await quick(t), false)
-    await t.mounted.command('fleet.quick')
-    assert.equal(opened(t), 1)
-    assert.deepEqual([await quick(t), await quick(t)], [true, false], 'the panel it opens, and not the next')
-    await t.mounted.command('fleet.show')
-    assert.deepEqual([opened(t), told(t), await quick(t)], [2, 1, false], 'nor with the command that only shows it')
-    await t.mounted.command('fleet.quick')
-    await runFor(t, 31_000)
-    assert.equal(await quick(t), false, 'nor one that opens long after')
-    assert.deepEqual(t.mounted.refusals, [])
-    await t.mounted.deactivate()
-  })
-
-  test('is told to a panel that is open before Orca has shown it', async () => {
-    const t = await mount()
-    await t.settle()
-    t.cli.hold = true
-    const pressed = t.mounted.command('fleet.quick')
-    await runFor(t, 15_000)
-    assert.deepEqual([told(t), opened(t), await quick(t)], [1, 0, true])
-    t.cli.hold = false
-    t.cli.release()
-    await pressed
-    assert.deepEqual([opened(t), await quick(t)], [1, false], 'and is not told again once it is shown')
-    await t.mounted.deactivate()
-  })
-
-  test('says when Orca cannot show the panel', async () => {
-    const t = await mount()
-    const usual = t.cli.respond
-    t.cli.respond = (args) => (args[1] === 'open' ? errorResult('unavailable', 'no window') : usual(args))
-    const failed = await t.mounted.command('fleet.quick').then(() => null, (error: unknown) => String(error))
-    assert.match(String(failed), /no window/)
     await t.mounted.deactivate()
   })
 })
