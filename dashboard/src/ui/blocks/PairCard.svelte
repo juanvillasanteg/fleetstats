@@ -23,7 +23,7 @@
     <tbody>
       {#each rows as { chart, cells } (chart.id)}
         <tr class={[!half(chart) && 'whole']}>
-          <th scope="row">{#if half(chart)}<Swatch {pair} half={chart} {look} />{/if}<span class={[half(chart) && chart.mark && 'marked']}>{chart.title.text}</span></th>
+          <th scope="row"><div>{#if half(chart)}<Swatch {pair} half={chart} {look} />{/if}<span class={['cut', half(chart) && chart.mark && 'marked']}>{chart.title.text}</span></div></th>
           {#each cells as cell, i (heads[i]!.id)}<td class={heads[i]!.id}>{cell}</td>{/each}
         </tr>
       {/each}
@@ -38,15 +38,20 @@
   :is(th, td):first-child { padding-left: 0; text-align: left; }
   thead :is(th, td) { padding-top: 6px; border-top: 1px solid var(--hair); font-size: 11px; line-height: 14px; }
   tbody th { color: var(--fg); }
+  /* Its room is what the figures leave: with the longest there can be, the name is cut. */
+  th div { display: grid; grid-auto-flow: column; justify-content: start; align-items: center; grid-template-columns: auto minmax(0, max-content); }
   tbody .now, .whole :is(th, td) { font-weight: 600; color: var(--fg); }
   /* The time being read takes its place, and nothing moves. */
   .now { min-width: 70px; }
-  @container (max-width: 310px) {
-    table { font-size: 11px; }
-    .low { display: none; }
-    .now { min-width: 62px; }
+  /* Each of these is as wide as the longest figures there can be take: "888 MB/s" in every column. */
+  @container (max-width: 350px) {
     /* The mark says it, and the name is for screen readers. */
     .marked { position: absolute; clip-path: inset(50%); }
   }
-  @container (max-width: 230px) { .mean { display: none; } }
+  @container (max-width: 322px) {
+    table { font-size: 11px; }
+    .low { display: none; }
+    .now { min-width: 62px; }
+  }
+  @container (max-width: 248px) { .mean { display: none; } }
 </style>

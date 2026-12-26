@@ -3899,6 +3899,28 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         assert.ok(gaps.length && gaps.every((gap) => gap >= 4), `at ${width}: ${gaps}`)
       }
     }))
+  for (const part of ['network', 'disk', 'power']) {
+    test(`the table under the graph of ${part} fits in its card at every width, with the longest figures there can be`, () =>
+      on({ ...at('linux-amd', part), scene: 'three' }, async (page) => {
+        const table = sheet(page).locator('table').first()
+        await table.waitFor()
+        /** The widths at which it has less room than it takes, or a name is cut to nothing. */
+        const wrong = async (): Promise<number[]> => {
+          const all: number[] = []
+          for (let width = 420; width >= 240; width -= 3) {
+            await page.setViewportSize({ width, height: 900 })
+            if (await table.evaluate((table) => table.offsetWidth > table.parentElement!.clientWidth - 2 * parseFloat(getComputedStyle(table.parentElement!).paddingRight) || [...table.querySelectorAll<HTMLElement>('tbody th span:last-child')].some((name) => name.offsetWidth < 14 && !name.matches('.marked')))) all.push(width)
+          }
+          return all
+        }
+        assert.deepEqual(await wrong(), [])
+        await table.evaluate((table, rate) => {
+          table.querySelector('thead .total')!.textContent = '5 h 48 min'
+          for (const cell of table.querySelectorAll('tbody td')) cell.textContent = `888\u00a0${cell.matches('.total') ? 'GB' : rate}`
+        }, part === 'power' ? 'W' : 'MB/s')
+        assert.deepEqual(await wrong(), [], 'with the longest')
+      }))
+  }
   for (const [how, long] of [['one word', (letters: number) => 'M'.repeat(letters)], ['several', (letters: number) => 'Backup Plus '.repeat(12).slice(0, letters)]] as const) {
     test(`nor of any card with the longest names there can be, in ${how}`, () =>
       on({ ...at('linux-amd'), scene: 'three' }, async (page) => {
