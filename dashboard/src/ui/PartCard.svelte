@@ -33,7 +33,7 @@
     {/if}
     <Icon name="right" size={12} />
   </h2>
-  {#if figure || note.text}<Figures {figure} {note}>{#if card.battery}<BatteryCell {...card.battery} />{/if}</Figures>{/if}
+  {#if figure || note.text}<Figures {figure} {note} reading={out !== null}>{#if card.battery}<BatteryCell {...card.battery} />{/if}</Figures>{/if}
   {#if card.blocks.length}
     <div class="zone">
       {#each card.blocks as block, i (i)}<Block {block} {host} {look} {period} {now} onout={(read) => (out = read)} />{/each}

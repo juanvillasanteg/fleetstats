@@ -253,6 +253,21 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.ok(x >= 0 && x + width <= 300, `from ${x} to ${x + width}`)
     }))
 
+  test('at 300 px a note with no room beside its figure goes under it, whole, and nothing moves when the graph is read', () =>
+    on({ ...at('local'), scene: 'odd', width: 300 }, async (page) => {
+      for (const part of ['power', 'gpu']) {
+        const card = page.locator(`[data-layer="page"] [data-part="${part}"]`)
+        const places = (): Promise<number[]> => card.locator('.plot').evaluateAll((all) => all.map((one) => Math.round(one.getBoundingClientRect().top - one.closest('.card')!.getBoundingClientRect().top)))
+        const rest = await places()
+        assert.equal(new Set(rest).size, 1, 'two side by side are level')
+        const last = card.locator('.figures').last()
+        assert.deepEqual(await last.evaluate((all) => [all.clientHeight > 30, ...[...all.querySelectorAll('.cut')].map((note) => note.scrollWidth - note.clientWidth)]), [true, 0], part)
+        await card.locator('.plot').last().hover()
+        assert.match((await last.locator('.note').textContent())!, /\d\d:\d\d/)
+        assert.deepEqual(await places(), rest, part)
+      }
+    }))
+
   test('an icon has the colour of the text or its grey in every palette', async () => {
     for (const theme of ['dark', 'light'] as const) {
       await on({ ...at('linux-amd', 'power'), theme }, async (page) => {
