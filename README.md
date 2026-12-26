@@ -3,8 +3,8 @@
 A plugin for [Orca](https://github.com/stablyai/orca) that shows how this computer and every host paired with it are doing: processor, memory, GPU, temperatures, power, network, disks, battery and processes, for up to the last six hours.
 
 <picture>
-  <source media="(prefers-color-scheme: light)" srcset="media/fleet-light.png">
-  <img src="media/fleet-dark.png" alt="The overview of a laptop, a Mac and a workstation, the page of the workstation and the panel of its CPU, with invented data.">
+  <source media="(prefers-color-scheme: light)" srcset="media/fleet-light.webp">
+  <img src="media/fleet-dark.webp" alt="The overview of a laptop, a Mac and a workstation, the page of the workstation and the panel of its CPU, with invented data.">
 </picture>
 
 - **Overview**: a card for each host, in the order you drag them into. A WSL host is under its Windows, unless you move it.
@@ -15,10 +15,7 @@ A plugin for [Orca](https://github.com/stablyai/orca) that shows how this comput
 
 What a host does not report is left out. The hosts in the pictures, and all their data, are invented.
 
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="media/details-light.png">
-  <img src="media/details-dark.png" alt="The panels of a laptop's battery and network and of a workstation's memory, with invented data.">
-</picture>
+<img src="media/details-dark.webp" alt="The panels of a laptop's battery and network and of a workstation's memory, with invented data.">
 
 ## Install
 
@@ -27,6 +24,8 @@ It needs Orca 1.4.274 or newer. Open [its page in Orca's directory](https://orca
 ```bash
 orca plugin install juanvillasanteg.fleetstats
 ```
+
+The command finds it only if Orca has its community catalog, which the button does not need. If it is missing, add it in **Settings > Plugins > ⋯ > Catalog sources**: `https://github.com/stablyai/orca-community-plugins.git`, with `main` as the ref.
 
 Orca lists what the plugin asks for and gives you the command that approves it. Then run **Show FleetStats** from the command palette, or click what it says in the status bar.
 
@@ -46,10 +45,7 @@ Installed like this, it updates by itself. Installed from this repository, as `j
 
 The graphs cover the last 5, 15 or 30 minutes, or the last hour or six. Under **Settings**, in the panel, they can be bars, lines or pixels, in six sets of colours. Red is only a warning, as when something is over its limit.
 
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="media/styles-light.png">
-  <img src="media/styles-dark.png" alt="The same three hosts with lines, with pixels and over six hours, each in another set of colours, with invented data.">
-</picture>
+<img src="media/styles-dark.webp" alt="The same three hosts with lines, with pixels and over six hours, each in another set of colours, with invented data.">
 
 There you also choose how often the hosts are read, °C or °F, what the CPU of a process is a share of, what the status bar says and which hosts are read over SSH. The limits, the alerts and what this computer publishes are among the plugin's settings in Orca.
 

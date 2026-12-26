@@ -63,13 +63,17 @@ Before calling something done:
 
 `.github/workflows/ci.yml` runs on GitHub's machines, with the release of Orca that `.github/orca.sh` names:
 
-- **On Linux**: the manifest, the types, the unit tests, with every shell a host may have as its `sh`, the browser tests, that `dashboard/dist` is what its source builds, `tools/smoke-system.ts`, and `tools/smoke-ssh.ts` there and in a container with BusyBox.
+- **On Linux**: how much the repository takes, the manifest, the types, the unit tests, with every shell a host may have as its `sh`, the browser tests, that `dashboard/dist` is what its source builds, `tools/smoke-system.ts`, and `tools/smoke-ssh.ts` there and in a container with BusyBox.
 - **On Windows, on Windows and Linux with ARM processors, and on Macs with Apple and Intel ones**: the unit tests and `tools/smoke-system.ts`, and on all but Windows `tools/smoke-ssh.ts`.
 - **In what Orca runs the plugin in, too**: each of those two tools wherever it runs in Node, but for the container, and the unit tests in Bun on Linux, Windows and an Intel Mac. `.github/bun.sh` stops if that Bun is not the one inside Orca.
 
 It runs on each pull request, on `main` and by hand on any branch: `gh workflow run ci.yml --ref <branch>`. Only a release and its rehearsal have the Mac with Apple silicon: GitHub does not always have one to give, and a run that does not get it ends as failed. Before a change to what is read on a Mac is merged, ask for it by hand, with `-f without=none`. The machines with ARM are in every run, because GitHub has them as soon as the others.
 
 It does not check the panel inside Orca, a paired host, SSH over a network or from Windows, or what a virtual machine does not have: a GPU, a battery and most sensors. Those need a real computer.
+
+### How much it takes
+
+Orca installs the whole repository, tests and pictures included, and its directory holds a version that is too large until somebody there looks at it. It has not said from where on: 5.3 MB was too much. So **all the files together have to be under 5 MB**, and `.github/size.sh` says how much they are and what takes the most. Each pull request gets a warning from 4.8 MB on and fails over 5, and so does a release, before the tag. Data that a function can make is not kept in a file, and a test is never taken out for its size.
 
 ## How to publish
 
@@ -78,7 +82,7 @@ Only when the maintainer asks. Orca lists the newest `vX.Y.Z` tag within the hou
 1. Choose the version (below). `git log --format=%s <last tag>..main` has the title of every change since the last one.
 2. Raise `version` in `orca-plugin.json`. It is the only place that has it: the panel takes it from there when it is built.
 3. Add the version to `CHANGELOG.md`, in words for the people who use it: the titles are only a reminder. Say so if Orca will ask to approve the update. This is also the text of the release.
-4. If the panel looks different, run `npm run media` for the cover and the screenshots.
+4. If the panel looks different, run `npm run media` for the cover and the screenshots. They are of the dark theme, and one of the light one.
 5. Build the panel and commit it all together, `dashboard/dist` included, in a pull request like any other.
 6. Once it is in `main`, rehearse: `gh workflow run release.yml`. It runs the CI on every system, checks the version and shows the text, and publishes nothing.
 7. Publish: `gh workflow run release.yml -f publish=true`. It checks everything again and makes the tag and the release, unless something has been merged since it started. Within the hour, look at `https://orca.dev/plugins/juanvillasanteg/fleetstats`. If it says `under-review`, somebody at Orca has to look at it first: ask for it in an issue of `stablyai/orca-community-plugins`, with what the worker runs and why.
