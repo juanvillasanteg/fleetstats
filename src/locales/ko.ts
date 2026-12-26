@@ -57,6 +57,7 @@ export default {
     'status.named': '{name} {what}',
     'status.hosts': { other: '머신 {count}대' },
     'status.more': { other: '그 외 머신 {count}대' },
+    'status.moreInTrouble': ' (그중 {count}대에 문제 있음)',
     'status.moreOffline': ' · 그 외 {count}대 오프라인',
     'status.offline': ' · {count}대 오프라인',
     'status.lineNow': ' · 현재 {cpu} · {mem}',

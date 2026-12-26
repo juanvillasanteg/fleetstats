@@ -57,6 +57,7 @@ export default {
     'status.named': '{name} {what}',
     'status.hosts': { other: '{count} 台機器' },
     'status.more': { other: '另有 {count} 台機器' },
+    'status.moreInTrouble': '（其中 {count} 台有問題）',
     'status.moreOffline': ' · 另有 {count} 台離線',
     'status.offline': ' · {count} 台離線',
     'status.lineNow': ' · 目前 {cpu} · {mem}',

@@ -57,6 +57,7 @@ export default {
     'status.named': '{name}: {what}',
     'status.hosts': { one: '{count} makine', other: '{count} makine' },
     'status.more': { one: '{count} makine daha', other: '{count} makine daha' },
+    'status.moreInTrouble': ' ({count} tanesi sorunlu)',
     'status.moreOffline': ' · {count} makine daha çevrimdışı',
     'status.offline': ' · {count} çevrimdışı',
     'status.lineNow': ' · şu an {cpu} · {mem}',

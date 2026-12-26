@@ -57,6 +57,7 @@ export default {
     'status.named': '{name}: {what}',
     'status.hosts': { one: '{count} машина', few: '{count} машины', many: '{count} машин', other: '{count} машины' },
     'status.more': { one: 'ещё {count} машина', few: 'ещё {count} машины', many: 'ещё {count} машин', other: 'ещё {count} машины' },
+    'status.moreInTrouble': ' (с проблемами: {count})',
     'status.moreOffline': ' · ещё {count} не в сети',
     'status.offline': ' · {count} не в сети',
     'status.lineNow': ' · сейчас {cpu} · {mem}',

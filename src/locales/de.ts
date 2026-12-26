@@ -57,6 +57,7 @@ export default {
     'status.named': '{name}: {what}',
     'status.hosts': { one: '{count} Rechner', other: '{count} Rechner' },
     'status.more': { one: '{count} weiterer Rechner', other: '{count} weitere Rechner' },
+    'status.moreInTrouble': ' ({count} mit Problemen)',
     'status.moreOffline': ' · {count} weitere offline',
     'status.offline': ' · {count} offline',
     'status.lineNow': ' · jetzt {cpu} · {mem}',

@@ -87,6 +87,12 @@ export function macFiguresFresh(mac: MacMemory | null | undefined): { ram: boole
   }
 }
 
+/** The level that macOS's own word for the pressure is; null while it says that it is normal, or nothing. */
+function pressureTold(mac: MacMemory | null | undefined): HealthLevel | null {
+  if (mac?.pressure === 'critical') return 'critical'
+  return mac?.pressure === 'warning' ? 'strained' : null
+}
+
 /**
  * The memory level: the worst of
  * - macOS's own pressure level: critical is critical, warning is strained;
@@ -110,10 +116,11 @@ function memoryParts(memory: MemoryInput, thresholds: HealthThresholds, rules: M
   }
   const mac = memory.mac ?? null
   const fresh = macFiguresFresh(mac)
-  if (fresh.kernel && (mac?.pressure === 'critical' || mac?.pressure === 'warning')) {
+  const told = pressureTold(mac)
+  if (mac && fresh.kernel && told) {
     const level = t(`pressure.${mac.pressure}`)
     judged(
-      mac.pressure === 'critical' ? 'critical' : 'strained',
+      told,
       mac.availablePercent === null ? t('reason.macPressure', { level }) : t('reason.macPressureLeft', { level, left: Math.round(mac.availablePercent) })
     )
   }
@@ -213,9 +220,11 @@ export function memoryElevated(memory: MemoryInput | null | undefined, settings:
 }
 
 /** How short of memory a machine is, in words, where that is judged by its pressure and not by how much is in
- *  use; null elsewhere, and when its pressure is not known. */
-export function pressureWords({ kind, percent, pressurePercent, mac }: MemoryInput): string | null {
-  if (mac?.pressure === 'warning' || mac?.pressure === 'critical') return t('summary.pressureLevel', { level: t(`pressure.${mac.pressure}`) })
+ *  use; null elsewhere, and when its pressure is not known. With `level`, the one it is at, they are of what
+ *  made it so: not of what macOS says, when that is not as bad. */
+export function pressureWords({ kind, percent, pressurePercent, mac }: MemoryInput, level?: Health['level']): string | null {
+  const told = pressureTold(mac)
+  if (mac && told && (level === undefined || level === told)) return t('summary.pressureLevel', { level: t(`pressure.${mac.pressure}`) })
   const pressure = kind === 'used' ? pressurePercent : kind === 'pressure' ? percent : null
   return typeof pressure === 'number' && Number.isFinite(pressure) ? t('summary.pressure', { pct: Math.round(pressure) }) : null
 }

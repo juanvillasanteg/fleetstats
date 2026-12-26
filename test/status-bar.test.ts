@@ -4,7 +4,7 @@ import { assert, describe, mockHost, mountWorker, test } from 'orca/testing'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { decodeBeacon, encodeBeacon } from '../src/beacon.ts'
 import { DEFAULT_HEALTH } from '../src/health.ts'
-import { setLanguage, SOURCE } from '../src/i18n.ts'
+import { setLanguage, SOURCE, t } from '../src/i18n.ts'
 import { LOCALES } from '../src/locales/index.ts'
 import { mergeMachine } from '../src/merge.ts'
 import type { LostReading, MachineState, MacMemory } from '../src/model.ts'
@@ -113,6 +113,14 @@ describe('with a host over a limit', () => {
     assert.equal(listed(read)[1], 'Build Box: strained (memory pressure 90% ≥ 88%) · CPU ~25% (estimate) · memory pressure 90%')
   })
 
+  test('and as what made it as bad as it is: its share, when that is worse than what macOS says', () => {
+    const mac = (over: Partial<MacMemory>): string[] => said(view([machine('env-a', { name: 'Mac mini', mac: over })]))
+    assert.deepEqual(mac({ pressure: 'warning', availablePercent: 4 }), ['Mac mini memory pressure 96%', 'danger'])
+    assert.deepEqual(mac({ pressure: 'critical', availablePercent: 4 }), ['Mac mini memory pressure critical', 'danger'])
+    assert.deepEqual(mac({ pressure: 'critical', availablePercent: 40 }), ['Mac mini memory pressure critical', 'danger'])
+    assert.deepEqual(mac({ pressure: 'warning', availablePercent: 40 }), ['Mac mini memory pressure warning', 'warning'])
+  })
+
   test('an estimate of the CPU is never over a limit, and is said to be one', () => {
     const item = view([machine('local'), basic('env-b', 'Basic Box', 20, { load1: 8 })])
     assert.deepEqual(said(item), ['10% · 40%', 'neutral'])
@@ -146,6 +154,23 @@ describe('Orca takes all that is said', () => {
     assert.equal(listed(view(ten().slice(0, 3))).length, 4, 'and says nothing of it when they all do')
   })
 
+  test('those in trouble before anybody else, with only the reason where there is no room for more', () => {
+    const all = ten()
+    const wrong = [2, 5, 8].map((i) => machine(`workstation-${i}`, { name: `workstation-${i} of the second floor`, cpu: 91 + i, memory: 97 }))
+    for (const one of wrong) all[Number(one.id.at(-1))] = one
+    const lines = listed(view(all))
+    assert.match(lines[1]!, /^workstation-8 of the second floor: critical \(.*\) · CPU 99% · mem 97%$/, 'the worst has all of it')
+    assert.deepEqual(lines.slice(2), ['workstation-5 of the se… CPU 96%', 'workstation-2 of the se… memory 97%', '7 more hosts'])
+  })
+
+  test('and when not even so, how many of those that are left are in trouble', () => {
+    const all = Array.from({ length: 12 }, (_, i) => machine(i ? `env-${i}` : 'local', { name: `workstation-${i} of the second floor`, ...(i < 9 && { memory: 97 }) }))
+    const lines = listed(view(all))
+    const [shown, left] = [lines.slice(1, -1), lines.at(-1)!]
+    assert.ok(shown.length >= 4 && shown.every((line) => line.endsWith('memory 97%')), lines.join('\n'))
+    assert.equal(left, `${12 - shown.length} more hosts (${9 - shown.length} in trouble)`)
+  })
+
   test('in every language, with the longest names and everything there can be to say', async () => {
     const long = 'M'.repeat(128)
     const short: Partial<MacMemory> = { used: 15.9 * GIB, pressure: 'critical', availablePercent: 3, swapUsed: 60.5 * GIB, swapTotal: 64 * GIB, sustainedSwapOutsPerSec: 9_000 }
@@ -161,6 +186,8 @@ describe('Orca takes all that is said', () => {
                 const item = view(machines, { shows, remotesPaused })
                 assert.ok(item.text.length <= TEXT_MAX && item.tooltip.length <= TOOLTIP_MAX, `${id}: ${item.text} / ${item.tooltip}`)
                 assert.ok(!/[\n{}]|undefined|NaN/.test(item.text + item.tooltip), `${id}: ${item.tooltip}`)
+                const paused = remotesPaused && machines.some(({ kind }) => kind === 'remote')
+                assert.ok(!paused || item.tooltip.endsWith(` | ${t('status.paused')}`), `${id}: ${item.tooltip}`)
                 await orca.host.call('statusBar.update', { id: STATUS_BAR_ID, ...item })
                 took.push(item.text)
               }

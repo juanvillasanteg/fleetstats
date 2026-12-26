@@ -95,8 +95,10 @@ function whatIsWrong(m: MachineState): string {
   if (m.lost) return lostWords(m.lost)
   const { level, cpu } = m.health
   const memory = memoryOf(m)
-  return cpu === level || !memory ? t('status.cpu', { pct: pct(m.cpu.percent) }) : (pressureWords(memory) ?? t('summary.memory', { pct: Math.round(memory.percent) }))
+  return cpu === level || !memory ? t('status.cpu', { pct: pct(m.cpu.percent) }) : (pressureWords(memory, level) ?? t('summary.memory', { pct: Math.round(memory.percent) }))
 }
+
+const inTrouble = (m: MachineState): string => t('status.named', { name: shorten(m.name, 24), what: whatIsWrong(m) })
 
 /** How busy a machine is: "12% · 45%", its CPU and its memory in use. With only one of them it says which. */
 function busyText(m: MachineState | undefined): string | null {
@@ -125,15 +127,23 @@ function lineOf(m: MachineState): string {
   return t('status.line', { name, level: levelText(m), cpu: cpuText(m), mem: memoryText(m) })
 }
 
-/** As many of the lines as Orca takes, how many more there are, and then `end`. */
-function fitted(lines: readonly string[], end: readonly string[]): string {
-  const saying = (count: number): string => {
-    const left = lines.length - count
-    return ['FleetStats', ...lines.slice(0, count), ...(left ? [t('status.more', { count: left })] : []), ...end].join(BETWEEN)
+/** What there is to say of `machines`, which come as `byTrouble` has them, in as much as Orca takes: those in
+ *  trouble before anybody else, with only the reason where all of it does not fit, and how many are left. `end`
+ *  is never cut. */
+function tooltipOf(machines: readonly MachineState[], end: readonly string[]): string {
+  const wrong = machines.filter(urgencyOf).length
+  const lines = machines.map((m) => shorten(lineOf(m), LINE_MAX))
+  const saying = (): string => {
+    const [left, worse] = [machines.length - lines.length, wrong - lines.length]
+    const more = left > 0 ? [t('status.more', { count: left }) + (worse > 0 ? t('status.moreInTrouble', { count: worse }) : '')] : []
+    return ['FleetStats', ...lines, ...more, ...end].join(BETWEEN)
   }
-  let count = lines.length
-  while (count > 1 && saying(count).length > TOOLTIP_MAX) count -= 1
-  return shorten(saying(count), TOOLTIP_MAX)
+  const over = (): number => saying().length - TOOLTIP_MAX
+  while (over() > 0 && lines.length > Math.max(wrong, 1)) lines.pop()
+  for (let i = wrong - 1; over() > 0 && i >= 0; i -= 1) lines[i] = inTrouble(machines[i]!)
+  while (over() > 0 && lines.length > 1) lines.pop()
+  if (over() > 0) lines[0] = shorten(lines[0]!, lines[0]!.length - over())
+  return saying()
 }
 
 export function statusBarView(all: readonly MachineState[], { shows, listed, remotesPaused = false }: StatusBarOptions): StatusBarItem {
@@ -142,7 +152,7 @@ export function statusBarView(all: readonly MachineState[], { shows, listed, rem
   let text: string
   let tone: StatusBarItem['tone'] = 'neutral'
   if (worst) {
-    text = t('status.named', { name: shorten(worst.name, 24), what: whatIsWrong(worst) })
+    text = inTrouble(worst)
     tone = worst.lost || worst.health.level === 'critical' ? 'danger' : 'warning'
   } else if (shows === 'local') text = busyText(machines.find((m) => m.kind === 'local')) ?? 'FleetStats'
   else text = listed ? t('status.hosts', { count: all.length }) : 'FleetStats'
@@ -152,6 +162,5 @@ export function statusBarView(all: readonly MachineState[], { shows, listed, rem
     if (text.length + more.length <= TEXT_MAX) text += more
     if (offline > 0 && tone === 'neutral') tone = 'warning'
   }
-  const lines = machines.map((m) => shorten(lineOf(m), LINE_MAX))
-  return { visible: true, text, icon: 'activity', tone, tooltip: fitted(lines, all.length > machines.length ? [t('status.paused')] : []) }
+  return { visible: true, text, icon: 'activity', tone, tooltip: tooltipOf(machines, all.length > machines.length ? [t('status.paused')] : []) }
 }
