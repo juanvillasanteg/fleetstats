@@ -8,6 +8,7 @@ import type { MachineView } from '../../src/model.ts'
 import { AT_ONCE, launch, ORIGIN, serve, show, type Shown } from './browser.ts'
 import { BY_HEIGHT, COLORS, DEFAULTS, STYLES } from '../src/data/prefs.ts'
 import { PARTS } from '../src/model/host.ts'
+import { clock } from '../src/text/figures.ts'
 import { TRIES, type FakeOrca } from './fake-orca.ts'
 import { COVER, open as openMedia } from './media.ts'
 import { ALIASES, SCENES, type Scene } from './samples.ts'
@@ -63,6 +64,13 @@ const rows = (page: Page): Promise<string[]> => page.locator('tr[data-pid]').eva
 const setup = (page: Page) => page.locator('[data-layer="setup"]')
 /** The space between a figure and its unit does not break. Here it is written as any other. */
 const plain = (text: string): string => text.replaceAll('\u00a0', ' ')
+/** What a screen reader says that a graph, a map or a row of bars is at. */
+const said = async (what: Locator): Promise<string> => plain((await what.getAttribute('aria-valuetext'))!)
+/** Stops the readings, or has them go on, from the options of what is in front. */
+async function pause(page: Page): Promise<void> {
+  await page.locator('[data-layer]:not([inert])').getByRole('button', { name: 'Options' }).click()
+  await page.getByRole('menuitem', { name: / the readings/ }).click()
+}
 /** The button that says how much time every graph covers, in what is in front, and what it says. */
 const periods = (page: Page) => page.locator('[data-layer]:not([inert]) .periods > .pop > button')
 const covered = async (page: Page): Promise<string> => plain(await periods(page).innerText())
@@ -189,6 +197,11 @@ async function along(page: Page, plot: Locator, look: (said: string) => Promise<
     await look(plain((await plot.getAttribute('aria-valuetext'))!))
     await page.keyboard.press('ArrowRight')
   }
+}
+/** One more, in which their processors are at `load`. */
+async function readAt(page: Page, load: number): Promise<void> {
+  await page.evaluate((load) => window.fake.read(load), load)
+  await later(page)
 }
 /** Counts what changes from now on, in the page or in what is told. */
 const count = (page: Page, where = 'body'): Promise<void> =>
@@ -477,8 +490,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     for (const [shown, paused] of [[at(null), false], [at('linux-amd'), true]] as const) {
       await on({ ...shown, clock: true, behind: true }, async (page) => {
         if (paused) {
-          await page.getByRole('button', { name: 'Options' }).click()
-          await page.getByRole('menuitemcheckbox', { name: 'Pause the readings' }).click()
+          await pause(page)
         }
         const before = await temperatures(page)
         assert.ok(before.length > 1 && before.some((text) => text.endsWith('C')), String(before))
@@ -1048,9 +1060,32 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await page.keyboard.press('Alt+ArrowDown')
       await page.keyboard.press('Alt+ArrowDown')
       assert.deepEqual(await order(page), ['wsl', 'linux-amd', 'local'], 'the last one stays the last')
-      await page.getByRole('button', { name: 'Options' }).click()
-      await page.getByRole('menuitem', { name: 'Default order' }).click()
-      assert.deepEqual(await order(page), ['local', 'wsl', 'linux-amd'])
+      await page.reload()
+      assert.deepEqual(await order(page), ['wsl', 'linux-amd', 'local'], 'and that is kept')
+    }))
+
+  test('the options have what is done with all the readings and with this host, each with its icon', () =>
+    on({ ...at('linux-amd'), scene: 'ssh', clock: true }, async (page) => {
+      const grey = await ink(page.locator('[data-layer="page"] .muted'))
+      /** Each option: its text, its icon, and what a screen reader says of it if that is not the text. */
+      const options = async (): Promise<string[]> => {
+        await page.locator('[data-layer]:not([inert])').getByRole('button', { name: 'Options' }).click()
+        const all = page.getByRole('menu').locator('button')
+        // Each has an icon before it, and their texts start at the same place.
+        assert.equal(new Set(await all.locator('.text').evaluateAll((texts) => texts.map((text) => text.getBoundingClientRect().left))).size, 1)
+        const icons = await all.locator('.icon').evaluateAll((icons) => icons.map((icon) => [getComputedStyle(icon).color, icon.childElementCount > 0]))
+        assert.deepEqual(new Set(icons.map(String)), new Set([`${grey},true`]), 'in grey')
+        return all.evaluateAll((all) => all.map((one) => [(one as HTMLElement).innerText.trim(), one.querySelector('.icon')?.classList[1], one.getAttribute('aria-label'), one.getAttribute('aria-checked')].filter((said) => said !== null).join(', ')))
+      }
+      assert.deepEqual(await options(), ['Pause, pause, Pause the readings', 'SSH connection, terminal', 'Settings, system'])
+      await page.getByRole('menuitem', { name: 'Pause the readings' }).click()
+      await page.locator('[data-layer="page"] .names').getByText('Paused · Strained').waitFor()
+      assert.deepEqual(await options(), ['Resume, play, Resume the readings, which are paused', 'SSH connection, terminal', 'Settings, system'])
+      await page.getByRole('menuitem', { name: 'Resume the readings' }).click()
+      await page.locator('[data-layer="page"] .names').getByText('Paused').waitFor({ state: 'detached' })
+      await page.keyboard.press('Escape')
+      await page.locator('[data-layer="page"]').waitFor({ state: 'detached' })
+      assert.deepEqual(await options(), ['Pause, pause, Pause the readings', 'Settings, system'])
     }))
 
   test('pointing at a graph changes its own figure and note, and no other', () =>
@@ -1068,6 +1103,68 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.equal(await page.locator('.reading').count(), 1)
       await page.mouse.move(5, 5)
       assert.deepEqual(await texts(), at)
+    }))
+
+  for (const style of ['bars', 'pixels'] as const) {
+    test(`the last of the ${style} is what the figure says and changes with each reading, whatever the period`, () =>
+      on({ ...at('linux-amd', 'cpu'), clock: 'stopped' }, async (page) => {
+        const load = sheet(page).locator('[data-graph="tot"]')
+        /** When the last reading was: `readAt` lets a second go by after it. */
+        const moment = (): Promise<string> => page.evaluate(() => Date.now()).then((now) => clock(now - 1_000, true))
+        /** What a graph says it is now, and what its last bar or column says. */
+        const both = async (plot: Locator): Promise<[now: string, last: string]> => {
+          const now = await said(plot)
+          await plot.focus()
+          await page.keyboard.press('End')
+          const last = await said(plot)
+          await page.keyboard.press('Escape')
+          // With when it was taken, and not the stretch it is in.
+          const [when, value] = [last.slice(0, 8), last.slice(10)]
+          assert.equal(when, await moment())
+          return [now.replace('Now: ', ''), value]
+        }
+        for (const minutes of [5, 30, 360]) {
+          await choose(page, { style, minutes, cores: 'graphs' })
+          const plot = load.locator('.plot')
+          await plot.waitFor()
+          for (const [i, total] of [60, 20, 45].entries()) {
+            await readAt(page, total)
+            const [now, last] = await both(plot)
+            assert.equal(last, now, `${minutes}`)
+            assert.match(now, new RegExp(`^User \\d+%, System \\d+%, Total ${total}%$`))
+            assert.equal(await load.locator('h2 b').innerText(), `${total}%`)
+            if (style === 'bars') {
+              // And so it is drawn, the whole of it: the average of six hours would hardly move.
+              const tall = await load.locator('.over').first().locator('.mean.now').evaluate((bar) => ((bar as SVGPathElement).getBBox().height / bar.closest('.plot')!.clientHeight) * 100)
+              assert.ok(Math.abs(tall - total) < 0.1, `${minutes}: ${tall}`)
+            }
+            // Each core, by its own figure.
+            const core = sheet(page).locator('ol li').nth(i)
+            const [, one] = await both(core.locator('.plot'))
+            assert.equal(one, await core.locator('p b').innerText(), `${minutes}, core ${i + 1}`)
+          }
+        }
+      }))
+  }
+
+  test('the last column of the map of the cores is how busy they are now, and changes with each reading', () =>
+    on({ ...mapped('linux-amd', 'cpu'), clock: true }, async (page) => {
+      const [bars, map] = ['.bars', '.map'].map((what) => sheet(page).locator(what)) as [Locator, Locator]
+      for (const period of ['5 min', '6 hours']) {
+        await cover(page, period)
+        await page.waitForFunction(() => document.querySelectorAll('.map g').length >= 58)
+        const seen = new Set<string>()
+        for (let i = 0; i < 3; i += 1) {
+          await read(page)
+          await map.focus()
+          await page.keyboard.press('End')
+          const [, when, core] = /^(\d\d:\d\d:\d\d): (Core 1: \d+%)$/.exec(await said(map))!
+          assert.equal(core, await said(bars), period)
+          seen.add(when!)
+          await page.keyboard.press('Escape')
+        }
+        assert.equal(seen.size, 3, 'each at its own moment')
+      }
     }))
 
   test('a graph is read with the arrows, and Enter opens it', () =>
@@ -1388,11 +1485,11 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       }
       await page.mouse.move(past.x + 4, past.y + 40)
       await battery.locator('.figures .note', { hasText: /^\d\d:\d\d-\d\d:\d\d$/ }).waitFor()
-      // Its last stretch is that of now, and the keys go no further.
+      // Its last bar is the newest reading, and the keys go no further.
       await plot.focus()
       await page.keyboard.press('End')
       await page.keyboard.press('ArrowRight')
-      assert.match(plain((await plot.getAttribute('aria-valuetext'))!), /^\d\d:\d\d-\d\d:\d\d: 1[78]%$/)
+      assert.match(plain((await plot.getAttribute('aria-valuetext'))!), /^\d\d:\d\d:\d\d: 17%$/)
       assert.equal(await battery.locator('.fill, .tube').count(), 0)
     }))
 
@@ -1538,7 +1635,6 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   test('with the keyboard alone, how each core is now and how it has been', () =>
     on({ ...mapped('local', 'cpu'), clock: true }, async (page) => {
       const [bars, map] = ['.bars', '.map'].map((what) => sheet(page).locator(what)) as [Locator, Locator]
-      const said = async (what: Locator): Promise<string> => plain((await what.getAttribute('aria-valuetext'))!)
       await bars.focus()
       assert.equal(await focused(page), '16 cores, now')
       assert.match(await said(bars), /^Core 1: \d+%$/)
@@ -1766,14 +1862,16 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       }
     }))
 
-  test('with a worker that has just started, or one that keeps no cores, the map says since when it has them', async () => {
+  test('with a worker that has just started, or one that keeps no cores, since when it has them is only for a screen reader', async () => {
     for (const shown of [{ ...mapped('linux-amd', 'cpu'), scene: 'restarted' }, { ...mapped('linux-amd', 'cpu'), old: true }] as Shown[]) {
       await on({ ...shown, clock: true }, async (page) => {
-        await sheet(page).getByText(/^since \d\d:\d\d$/).waitFor()
+        await sheet(page).getByRole('slider', { name: /^Load of each core over the last 30 minutes, since \d\d:\d\d$/ }).waitFor()
         assert.ok((await columns(page)) <= 2)
         await read(page)
         await sheet(page).getByRole('button', { name: 'Graphs' }).click()
-        await sheet(page).getByText(/^since \d\d:\d\d$/).waitFor()
+        await sheet(page).getByRole('slider', { name: /^Core 1, last 30 minutes, since \d\d:\d\d$/ }).waitFor()
+        await later(page)
+        assert.equal(await sheet(page).getByText(/since/i).count(), 0)
       })
     }
   })
@@ -1877,21 +1975,20 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         await cover(page, '6 hours')
         await later(page)
         const plot = sheet(page).locator('.plot').first()
-        const since = plot.getByText(/^Since \d\d:\d\d$/)
+        const isWhole = async (): Promise<boolean> => /last 6 hours$/.test((await plot.getAttribute('aria-label'))!)
         if (how === 'late') {
-          assert.deepEqual([await extremes(page), await since.count()], [[], 0])
+          assert.deepEqual([await extremes(page), await isWhole()], [[], true])
           await page.clock.runFor(10_000)
           await later(page)
-          assert.deepEqual([await extremes(page), await since.count()], [[], 0], 'nor does nobody answering say that there is nothing')
+          assert.deepEqual([await extremes(page), await isWhole()], [[], true], 'nor does nobody answering say that there is nothing')
           // It is asked again, and answers now.
           await page.evaluate(() => window.answer())
           await page.clock.runFor(MINUTE)
           await read(page)
-          assert.deepEqual([(await extremes(page)).length, await since.count()], [3, 0])
+          assert.deepEqual([(await extremes(page)).length, await isWhole()], [3, true])
           return
         }
-        assert.equal(await since.count(), 1, how)
-        assert.match((await plot.getAttribute('aria-label'))!, /last 6 hours, since \d\d:\d\d$/)
+        assert.match((await plot.getAttribute('aria-label'))!, /last 6 hours, since \d\d:\d\d$/, how)
         assert.match((await extremes(page)).join(), /^Highest, \d\d:\d\d \d+%,Lowest, \d\d:\d\d \d+%$/, 'and no average of a time that is not known')
       })
     }
@@ -1899,7 +1996,6 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('one that nobody answers is still awaited, and nothing of a shorter time is said to be all there is', () =>
     on(longer(60, 'linux-amd', 'gpu'), async (page) => {
-      const since = sheet(page).getByText(/^Since \d\d:\d\d$/)
       await sheet(page).getByText('Average').first().waitFor()
       // Once, and only the first of what is asked for from now on.
       await page.evaluate(() => {
@@ -1915,29 +2011,28 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await cover(page, '6 hours')
       await later(page)
       await page.clock.runFor(MINUTE / 2)
-      assert.deepEqual([await extremes(page), await since.count(), (await labels(page))[0]], [[], 0, 'GPU of render-box, Usage, last 6 hours'])
+      assert.deepEqual([await extremes(page), (await labels(page))[0]], [[], 'GPU of render-box, Usage, last 6 hours'])
       await cover(page, '1 hour')
       await later(page)
       assert.equal((await extremes(page)).length, 3, 'what was there is still so')
       await cover(page, '6 hours')
       await page.clock.runFor(MINUTE)
       await read(page)
-      assert.deepEqual([(await extremes(page)).length, await since.count()], [3, 0])
+      assert.deepEqual([(await extremes(page)).length, (await labels(page))[0]], [3, 'GPU of render-box, Usage, last 6 hours'])
     }))
 
   test('while it is paused nothing is said of after that, whatever period is chosen, and it goes on from there', () =>
     on({ ...longer(30, 'linux-amd', 'cpu'), live: false }, async (page) => {
       await sheet(page).getByText('Average').waitFor()
-      const pause = async (): Promise<void> => {
+      const pauseBehind = async (): Promise<void> => {
         await page.keyboard.press('Escape')
-        await page.locator('[data-layer="page"]').getByRole('button', { name: 'Options' }).click()
-        await page.getByRole('menuitemcheckbox', { name: 'Pause the readings' }).click()
+        await pause(page)
         await card(page, 'cpu').locator('h2 button').click()
         await sheet(page).getByText('Average').waitFor()
       }
-      const clockIn = async (): Promise<string> => page.evaluate(() => new Intl.DateTimeFormat('en', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(Date.now()))
+      const clockIn = async (): Promise<string> => clock(await page.evaluate(() => Date.now()))
       const half = await extremes(page)
-      await pause()
+      await pauseBehind()
       const at = await clockIn()
       /** How many minutes before the pause an hour is, with midnight between them or not: one from after it is most of a day before. */
       const minuteOf = (text: string): number => Number(/(\d\d):(\d\d)/.exec(text)![1]) * 60 + Number(/(\d\d):(\d\d)/.exec(text)![2])
@@ -1966,7 +2061,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await cover(page, '30 min')
       assert.deepEqual(await extremes(page), half)
       await cover(page, '6 hours')
-      await pause()
+      await pauseBehind()
       await later(page)
       assert.match((await extremes(page))[0]!, /(9\d|100)%$/, 'and now what there was meanwhile')
     }))
@@ -1993,15 +2088,11 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await become(page, 'visible')
       await later(page)
       assert.deepEqual(await askedBefore(page), ['linux-amd', 'linux-amd new'])
-      const pause = async (): Promise<void> => {
-        await page.locator('[data-layer="page"]').getByRole('button', { name: 'Options' }).click()
-        await page.getByRole('menuitemcheckbox', { name: 'Pause the readings' }).click()
-      }
       await page.keyboard.press('Escape')
-      await pause()
+      await pause(page)
       await page.clock.runFor(3 * MINUTE)
       assert.equal((await askedBefore(page)).length, 2)
-      await pause()
+      await pause(page)
       await read(page)
       assert.equal((await askedBefore(page)).length, 3)
       await card(page, 'gpu').locator('h2 button').click()
@@ -2018,19 +2109,20 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.equal((await extremes(page)).length, 2)
     }))
 
-  test('a host that has not been read for so long has a hole, with since when, in sight and for a screen reader', () =>
+  test('a host that has not been read for so long has a hole, in its place and with nothing in it, and since when for a screen reader', () =>
     on({ ...longer(360, 'mac-intel', 'memory'), scene: 'macs' }, async (page) => {
       const plot = sheet(page).locator('.plot').first()
-      await plot.getByText(/^Since \d\d:\d\d$/).waitFor()
-      assert.match((await plot.getAttribute('aria-label'))!, /last 6 hours, since \d\d:\d\d$/)
+      await sheet(page).getByRole('slider', { name: /last 6 hours, since \d\d:\d\d$/ }).first().waitFor()
       await plot.focus()
       await page.keyboard.press('Home')
       assert.match(plain((await plot.getAttribute('aria-valuetext'))!), /^\d\d:\d\d-\d\d:\d\d: no reading$/, 'and not a zero')
       await page.keyboard.press('End')
-      assert.match(plain((await plot.getAttribute('aria-valuetext'))!), /^\d\d:\d\d-\d\d:\d\d: \d+%$/)
-      // What is written in it stays in it.
-      const [text, first] = [(await plot.locator('i').boundingBox())!, await plot.locator('.graph path').first().evaluate((path) => path.getBoundingClientRect().left)]
-      assert.ok(text.x + text.width <= first, `${text.x + text.width} and ${first}`)
+      assert.match(plain((await plot.getAttribute('aria-valuetext'))!), /^\d\d:\d\d:\d\d: \d+%$/)
+      await later(page)
+      assert.equal(await plot.innerText(), '')
+      // It has been read for 2.3 of the six hours.
+      const from = await plot.evaluate((plot) => (Math.min(...[...plot.querySelectorAll('path')].map((path) => path.getBoundingClientRect().left)) - plot.getBoundingClientRect().left) / plot.clientWidth)
+      assert.ok(Math.abs(from - 3.7 / 6) < 0.05, `${from}`)
       assert.deepEqual((await extremes(page)).length, 2, 'of less than half of it there is no average')
     }))
 
@@ -2496,8 +2588,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.equal(await changes(page), 0)
       await become(page, 'visible')
       await page.waitForFunction(() => window.changes > 0)
-      await page.getByRole('button', { name: 'Options' }).click()
-      await page.getByRole('menuitemcheckbox', { name: 'Pause the readings' }).click()
+      await pause(page)
       await page.getByText('Paused').waitFor()
       const before = await changes(page)
       await read(page, 5)
@@ -2984,11 +3075,9 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.deepEqual(await coming(page), [3, 0])
       await become(page, 'visible')
       assert.deepEqual(await coming(page), [3, 3])
-      await page.getByRole('button', { name: 'Options' }).click()
-      await page.getByRole('menuitemcheckbox', { name: 'Pause the readings' }).click()
+      await pause(page)
       assert.deepEqual(await coming(page), [3, 0])
-      await page.getByRole('button', { name: 'Options' }).click()
-      await page.getByRole('menuitemcheckbox', { name: 'Pause the readings' }).click()
+      await pause(page)
       assert.deepEqual(await coming(page), [3, 3])
       await page.getByRole('button', { name: 'Options' }).click()
       await page.getByRole('menuitem', { name: 'Settings' }).click()

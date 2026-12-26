@@ -3,9 +3,9 @@
 <script lang="ts">
   import { mapColumn, mapRow } from '../../charts/cores.ts'
   import type { Look } from '../../charts/plan.ts'
-  import { frameOf, slotAt } from '../../charts/slots.ts'
+  import { slotAt } from '../../charts/slots.ts'
   import type { Cores } from '../../data/cores.ts'
-  import { hoursOf, spanOf } from '../../model/graph.ts'
+  import { divideCores, hoursOf, labelOf, spanOf } from '../../model/graph.ts'
   import type { CoreGroup } from '../../model/view.ts'
   import { inLast, percent } from '../../text/figures.ts'
   import { say } from '../../text/index.ts'
@@ -17,10 +17,9 @@
   const COLUMNS = 60
   let width = $state(0)
   let lit = $state<{ column: number; line: number } | null>(null)
-  const frame = $derived(frameOf(period, COLUMNS, now))
+  const { frame, columns } = $derived(divideCores(cores, loads, COLUMNS, period, now))
   // The fast cores of an Apple chip first.
   const order = $derived(groups.flatMap(({ start, count }) => Array.from({ length: count }, (_, i) => start + i)))
-  const columns = $derived(cores?.columns(frame) ?? [])
   const row = $derived(mapRow(loads.length))
   const step = $derived(width / COLUMNS)
   const hours = $derived(hoursOf(look.style, width, period, now))
@@ -53,7 +52,7 @@
     bind:clientWidth={width}
     role="slider"
     tabindex="0"
-    aria-label={say('cores.map', { time: inLast(period) })}
+    aria-label={labelOf(say('cores.map', { time: inLast(period) }), cores?.since, period, now)}
     aria-valuemin={1}
     aria-valuemax={COLUMNS}
     aria-valuenow={at.column + 1}

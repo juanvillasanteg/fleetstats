@@ -17,6 +17,7 @@
   import Hint from './Hint.svelte'
   import Icon from './Icon.svelte'
   import Menu, { type Item } from './Menu.svelte'
+  import { pauseItem, settingsItem } from './options.ts'
   import type { Panel } from './panel.svelte.ts'
   import PartCard from './PartCard.svelte'
   import Periods from './Periods.svelte'
@@ -57,9 +58,9 @@
     })
   ])
   const options: Item[] = $derived([
-    { text: say('menu.pause'), on: panel.paused, act: () => panel.pause() },
-    ...(canSsh(machine) ? [{ text: say('menu.ssh'), act: () => panel.connect(machine.id) }] : []),
-    { text: say('menu.settings'), icon: 'settings', act: () => panel.openSettings() }
+    pauseItem(panel),
+    ...(canSsh(machine) ? [{ text: say('menu.ssh'), icon: 'terminal' as const, act: () => panel.connect(machine.id) }] : []),
+    settingsItem(panel)
   ])
   async function retry(): Promise<void> {
     retrying = true
@@ -77,7 +78,7 @@
       <SystemIcon system={systemOf(seen)} size={16} />
       <Menu name={say('menu.host')} items={hosts} start look="pick"><h1 class="cut">{label(seen)}</h1><Icon name="down" /></Menu>
     </div>
-    <p class="muted cut">{#if panel.paused}{say('fleet.paused')} · {/if}<Hint note={how} class={[statusOf(seen).alarm && 'red']} />{#if aside}{` · ${aside}`}{/if}{#if kind.text}{' · '}<Hint note={kind} />{/if}</p>
+    <p class="muted cut">{#if panel.paused}{`${say('fleet.paused')} · `}{/if}<Hint note={how} class={[statusOf(seen).alarm && 'red']} />{#if aside}{` · ${aside}`}{/if}{#if kind.text}{' · '}<Hint note={kind} />{/if}</p>
   </div>
   {#if live || coming}<Periods {panel} />{/if}
   <Menu name={say('menu.options')} items={options}><Icon name="more" /></Menu>
