@@ -121,10 +121,7 @@ orca plugin dev load .    # loads this folder into Orca
 
 ## Credits
 
-FleetStats started from two plugins under the MIT licence, and would not exist without them:
-
-- [Fleet Monitor](https://github.com/mswdev/orca-fleet-monitor), by mswdev and its contributors. The part that reads the hosts, the status bar item, the alerts and their translations come from it.
-- [Activity Monitor](https://github.com/aamonnaig4/orca-plugins), by aamonnaig4. The first version of this panel was built on it.
+FleetStats started from [Fleet Monitor](https://github.com/mswdev/orca-fleet-monitor), by mswdev and its contributors, under the MIT licence. Much of the part that reads the hosts is theirs.
 
 The logos of Windows, macOS and Linux are trademarks of their owners, who have nothing to do with FleetStats: they only say which system each host has. Tux, the penguin, was drawn by Larry Ewing with The GIMP. The drawings are from [Remix Icon](https://remixicon.com), [Simple Icons](https://simpleicons.org) and [Ionicons](https://ionic.io/ionicons), and all the other icons from [Lucide](https://lucide.dev).
 
