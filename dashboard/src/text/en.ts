@@ -23,11 +23,12 @@ export const en = {
 
   'host.tag.local': 'This computer',
   'host.tag.wsl': 'WSL on {host}',
-  'host.tag.linux': 'Linux',
-  'host.tag.mac': 'Mac',
-  'host.tag.windows': 'Windows',
   'host.tag.remote': 'Remote',
-  'host.tag.basic': '{system}, basic',
+  'host.tag.remote.basic': 'Remote, basic',
+  'host.tag.basic': 'basic',
+  'system.linux': 'Linux',
+  'system.mac': 'Mac',
+  'system.windows': 'Windows',
   'host.open': 'Open {host}',
   'host.keys': 'Alt and the up or down arrow move it',
 

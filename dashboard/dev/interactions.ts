@@ -226,6 +226,36 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.deepEqual(await layers(page), ['page'], 'Escape closes the menu first')
     }))
 
+  test('the system of each host is an icon before its name, with its own name for who cannot see it', () =>
+    on({ live: false }, async (page) => {
+      const icons = (where: string): Promise<(string | null)[]> => page.locator(`${where} .system-icon`).evaluateAll((all) => all.map((icon) => `${icon.getAttribute('role')} ${icon.getAttribute('aria-label')} ${icon.querySelector('title')!.textContent}`))
+      const three = ['img Windows Windows', 'img Linux Linux', 'img Linux Linux']
+      assert.deepEqual(await icons('.host'), three)
+      const ink = (what: string): Promise<string> => page.locator(what).first().evaluate((node) => getComputedStyle(node).color)
+      assert.equal(await ink('.host .system-icon'), await ink('.host .who b'), 'in the colour of the text')
+      await page.locator('[data-id="wsl"] .who').click()
+      assert.deepEqual(await icons('[data-layer="page"] .names'), ['img Linux Linux'])
+      assert.match((await page.locator('[data-layer="page"] .names p').textContent())!, /^Idle.* · WSL on Windows$/)
+      await page.getByRole('button', { name: 'Host', exact: true }).click()
+      assert.deepEqual(await icons('[role^=menuitem]'), three)
+    }))
+
+  test('a host whose system is not known has no icon, nor a gap where it would be', async () => {
+    for (const width of [406, 300]) {
+      await on({ live: false, width }, async (page) => {
+        const lefts = (): Promise<number[]> => page.locator('.host .who b').evaluateAll((all) => all.map((name) => Math.round(name.getBoundingClientRect().left)))
+        const known = await lefts()
+        await page.evaluate(() => window.fake.change((machines) => machines.map((machine) => ({ ...machine, name: 'a-name-that-is-longer-than-there-is-room-for', host: { ...machine.host, platform: null } }))))
+        await page.locator('.host .system-icon').first().waitFor({ state: 'detached' })
+        const text = await page.locator('.host .how').first().evaluate((node) => Math.round(node.getBoundingClientRect().left))
+        assert.deepEqual([await lefts(), known], [[text, text, text], [text + 21, text + 21, text + 21]])
+        assert.equal(await page.locator('.host header').evaluateAll((all) => all.filter((one) => one.scrollWidth > one.clientWidth).length), 0)
+        await page.locator('[data-id="wsl"] .who').click()
+        assert.equal(await page.locator('[data-layer="page"] .names .system-icon').count(), 0)
+      })
+    }
+  })
+
   test('a new reading leaves the focus and an open menu alone', () =>
     on({ live: false, clock: true }, async (page) => {
       await page.locator('[data-id="local"] .who').click()

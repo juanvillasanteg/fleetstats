@@ -132,6 +132,8 @@ FleetStats started from two plugins under the MIT licence, and would not exist w
 - [Fleet Monitor](https://github.com/mswdev/orca-fleet-monitor), by mswdev and its contributors. The part that reads the hosts, the status bar item, the alerts and their translations come from it.
 - [Activity Monitor](https://github.com/aamonnaig4/orca-plugins), by aamonnaig4. The first version of this panel was built on it.
 
+The logos of Windows, macOS and Linux are trademarks of their owners, who have nothing to do with FleetStats: they only say which system each host has. Tux, the penguin, was drawn by Larry Ewing with The GIMP. The drawings used here are from [Remix Icon](https://remixicon.com), [Simple Icons](https://simpleicons.org) and [Ionicons](https://ionic.io/ionicons).
+
 ## License
 
-[MIT](LICENSE). The panel is built with [Svelte](https://svelte.dev), whose notice is in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).
+[MIT](LICENSE). The panel is built with [Svelte](https://svelte.dev), and has icons of other projects. Their notices are in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).

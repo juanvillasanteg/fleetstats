@@ -265,6 +265,22 @@ describe('a card', () => {
     assert.deepEqual([parts(basic), basic.facts], ['cpu memory', []])
     assert.deepEqual(basic.graphs.map(({ note }) => note), ['estimated · 10 cores', 'pressure'])
   })
+  test('its system goes before its name, and what else it is, after it', () => {
+    const [laptop, wsl, amd] = all('three') as [Card, Card, Card]
+    const [mac, , build] = all('macs') as [Card, Card, Card]
+    const said = ({ system, tag }: Card): string => `${system}: ${tag}`
+    assert.deepEqual([laptop, wsl, amd, mac, build].map(said), ['windows: This computer', 'linux: WSL on Windows', 'linux: ', 'mac: This computer', 'mac: basic'])
+    const windows = { ...machine(), host: { ...machine().host, platform: 'win32' } } as MachineView
+    assert.equal(said(card(windows)), 'windows: ')
+  })
+  test('one whose system is not known has no icon, and says what is known of it', () => {
+    // An earlier version does not say it, and nor does Orca of a host without the plugin.
+    for (const platform of [null, undefined, 'freebsd', 'toString']) {
+      const unknown = { ...machine(), host: { ...machine().host, platform } } as MachineView
+      assert.deepEqual([card(unknown).system, card(unknown).tag], [null, 'Remote'], String(platform))
+      assert.equal(card({ ...unknown, tier: 'basic' }).tag, 'Remote, basic')
+    }
+  })
   test('a WSL leaves its temperature, watts, battery and how full its disk is to its Windows', () => {
     const [laptop, wsl] = all('three') as [Card, Card]
     assert.equal(wsl.tag, 'WSL on Windows')

@@ -1,8 +1,11 @@
 <!-- A button and the menu it opens: arrow keys to move, Escape or a press elsewhere to close. -->
 <script lang="ts" module>
+  import type { System } from '../model/fleet.ts'
   import type { IconName } from './icons.ts'
   export type Item = {
     text: string
+    /** Before it, for a host. */
+    system?: System | null
     /** Under the text, and at the end of the line. */
     detail?: string
     note?: string
@@ -19,6 +22,7 @@
 <script lang="ts">
   import { tick, type Snippet } from 'svelte'
   import Icon from './Icon.svelte'
+  import SystemIcon from './SystemIcon.svelte'
 
   type Props = { name: string; items: readonly (Item | Heading | 'line')[]; start?: boolean; look?: string; children: Snippet }
   let { name, items, start = false, look = 'round', children }: Props = $props()
@@ -82,7 +86,7 @@
         {:else}
           <button type="button" role={item.on === undefined ? 'menuitem' : 'menuitemcheckbox'} aria-checked={item.on} onclick={() => pick(item)}>
             <span class="mark">{#if item.icon}<Icon name={item.icon} />{:else if item.on}<Icon name="check" />{/if}</span>
-            <span class="text"><span class="cut">{item.text}</span>{#if item.detail}<small class="cut">{item.detail}</small>{/if}</span>
+            <span class="text"><span class="name">{#if item.system}<SystemIcon system={item.system} size={13} />{/if}<span class="cut">{item.text}</span></span>{#if item.detail}<small class="cut">{item.detail}</small>{/if}</span>
             {#if item.note}<small class={[item.red && 'red']}>{item.note}</small>{/if}
           </button>
         {/if}
@@ -107,4 +111,5 @@
   .mark { width: 14px; flex: none; }
   .text { flex: 1; min-width: 0; }
   .text > * { display: block; line-height: 16px; }
+  .text > .name { display: flex; align-items: center; gap: 6px; }
 </style>

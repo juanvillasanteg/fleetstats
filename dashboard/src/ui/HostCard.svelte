@@ -9,6 +9,7 @@
   import HostFact from './HostFact.svelte'
   import HostGraph from './HostGraph.svelte'
   import Icon from './Icon.svelte'
+  import SystemIcon from './SystemIcon.svelte'
 
   type Props = { card: Card; look: Look; period: number; now: number; movable: boolean; onopen: (part: Part | null) => void }
   let { card, look, period, now, movable, onopen }: Props = $props()
@@ -24,8 +25,9 @@
 <section class={['card tone host', (card.live || card.coming) && 'live', card.live && !card.facts.length && 'short', movable && 'movable']} data-id={card.id} aria-label={card.name} onclick={() => onopen(null)}>
   {#if movable}<i class="grip"></i>{/if}
   <header>
+    <SystemIcon system={card.system} size={15} />
     <button type="button" class="who" aria-label={say('host.open', { host: card.name })} aria-keyshortcuts={movable ? 'Alt+ArrowUp Alt+ArrowDown' : undefined} title={movable ? say('host.keys') : undefined}>
-      <b class="cut">{card.name}</b><span class="tag cut">{card.tag}</span>
+      <b class="cut">{card.name}</b>{#if card.tag}<span class="tag cut">{card.tag}</span>{/if}
     </button>
     {#if card.watts}
       <button type="button" class="tap" data-part="power" title={card.watts.words} onclick={open('power')} aria-label={say('part.open.value', { part: say('part.power'), host: card.name, value: card.watts.value })}>{card.watts.value}</button>
@@ -77,6 +79,7 @@
   .host :global(.tap:hover .name) { color: var(--fg); }
 
   header { display: flex; align-items: center; gap: 13px; min-width: 0; white-space: nowrap; }
+  header > :global(.system-icon) { margin-right: -7px; }
   .who { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 7px; }
   .who b { flex: 0 1 auto; font-size: 17px; line-height: 21px; letter-spacing: -.01em; }
   .tag { flex: 0 1000 auto; color: var(--muted); font-size: 11px; }

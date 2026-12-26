@@ -5,7 +5,7 @@
   import type { MachineView } from '../../../src/model.ts'
   import type { Look } from '../charts/plan.ts'
   import { COMING } from '../model/coming.ts'
-  import { label, parentOf, tagOf } from '../model/fleet.ts'
+  import { label, parentOf, systemOf, tagOf } from '../model/fleet.ts'
   import { aboutHost, cardsOf, kindOf } from '../model/page.ts'
   import { SCALES } from '../model/processes.ts'
   import { canSsh, doubtOf, offersSsh, onWindows, troubleOf } from '../model/ssh.ts'
@@ -22,12 +22,14 @@
   import PartCard from './PartCard.svelte'
   import Periods from './Periods.svelte'
   import SaidCard from './SaidCard.svelte'
+  import SystemIcon from './SystemIcon.svelte'
 
   let { panel, machine, look }: { panel: Panel; machine: MachineView; look: Look } = $props()
 
   const name = $derived(label(machine))
   const status = $derived(statusOf(machine))
   const aside = $derived(asideOf(machine, panel.fleet))
+  const kind = $derived(kindOf(machine, panel.machines))
   /** What its processes go by: what was chosen for this host, or else what it is short of. */
   let chosen = $state<{ host: string; by: 'cpu' | 'memory' } | null>(null)
   /** By a component's panel. */
@@ -56,7 +58,7 @@
     'line',
     ...panel.machines.map((other): Item => {
       const { level, alarm } = statusOf(other)
-      return { text: label(other), detail: tagOf(other, panel.machines), note: say(`state.${level}`), red: alarm, on: other.id === machine.id, act: () => panel.open({ page: other.id }) }
+      return { text: label(other), system: systemOf(other), detail: tagOf(other, panel.machines), note: say(`state.${level}`), red: alarm, on: other.id === machine.id, act: () => panel.open({ page: other.id }) }
     })
   ])
   const options: (Item | Heading | 'line')[] = $derived([
@@ -79,8 +81,11 @@
 <header class="head">
   <button type="button" class="round" data-first aria-label={say('nav.back')} onclick={() => panel.back()}><Icon name="left" size={17} /></button>
   <div class="names">
-    <Menu name={say('menu.host')} items={hosts} start look="pick"><h1 class="cut">{name}</h1><Icon name="down" /></Menu>
-    <p class="muted cut">{#if panel.paused}{say('fleet.paused')} · {/if}<Hint note={how} class={[status.alarm && 'red']} />{#if aside}{` · ${aside}`}{/if} · <Hint note={kindOf(machine, panel.machines)} /></p>
+    <div class="title">
+      <SystemIcon system={systemOf(machine)} size={16} />
+      <Menu name={say('menu.host')} items={hosts} start look="pick"><h1 class="cut">{name}</h1><Icon name="down" /></Menu>
+    </div>
+    <p class="muted cut">{#if panel.paused}{say('fleet.paused')} · {/if}<Hint note={how} class={[status.alarm && 'red']} />{#if aside}{` · ${aside}`}{/if}{#if kind.text}{' · '}<Hint note={kind} />{/if}</p>
   </div>
   {#if live || coming}<Periods {panel} />{/if}
   <Menu name={say('menu.options')} items={options}><Icon name="more" /></Menu>
@@ -125,7 +130,9 @@
 {/key}
 
 <style>
-  .names :global(.pop) { width: max-content; margin-left: -6px; }
+  .title { display: flex; align-items: center; }
+  .title > :global(.pop) { flex: 0 1 auto; width: max-content; }
+  .title > :global(.pop:only-child) { margin-left: -6px; }
   .names :global(.pick) { display: flex; align-items: center; gap: 4px; max-width: 100%; padding: 0 6px; border-radius: 7px; }
   .names :global(.pick:is(:hover, [aria-expanded='true'])) { background: var(--card); }
   .plain { padding: 0 6px; }

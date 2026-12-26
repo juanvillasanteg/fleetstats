@@ -6,7 +6,7 @@ import { NOTHING } from '../charts/slots.ts'
 import { degrees, diskSize, memoryOf as usedOf, speed, watts } from '../text/figures.ts'
 import { figure, say, type Key } from '../text/index.ts'
 import type { Age } from './coming.ts'
-import { label, modelName, parentOf, seriesOf, tagOf, type Fleet } from './fleet.ts'
+import { label, modelName, parentOf, seriesOf, systemOf, tagOf, type Fleet, type System } from './fleet.ts'
 import type { Read } from './graph.ts'
 import { troubleStory, troubleTitle } from './ssh.ts'
 import { isRead, limitOf, memoryOf, statusOf, type Level } from './status.ts'
@@ -36,6 +36,8 @@ export type Battery = { percent: number; plugged: boolean; low: boolean; words: 
 export type Card = {
   id: string
   name: string
+  /** Its system, for its icon, and what else there is to say of what it is. */
+  system: System | null
   tag: string
   /** It has readings to show. */
   live: boolean
@@ -161,6 +163,7 @@ export function cardOf(machine: MachineView, fleet: Fleet, coming: Age | null = 
   return {
     id: machine.id,
     name: label(machine),
+    system: systemOf(machine),
     tag: tagOf(machine, fleet.machines),
     live,
     coming,

@@ -81,11 +81,17 @@ export function seriesOf(machine: MachineView, name: SeriesName): Series | null 
   return column?.some(known) ? { t: machine.history.t, v: column } : null
 }
 
-/** What kind of host it is, for beside its name. */
+export type System = 'mac' | 'windows' | 'linux'
+const SYSTEMS: ReadonlyMap<unknown, System> = new Map([['darwin', 'mac'], ['win32', 'windows'], ['linux', 'linux']])
+/** The system of a host, which goes before its name as an icon; null where it is not known. */
+export const systemOf = ({ host }: Pick<MachineView, 'host'>): System | null => SYSTEMS.get(host.platform) ?? null
+
+/** What kind of host it is, for beside its name. Of one with nothing else to say, its icon is enough. */
 export function tagOf(machine: MachineView, machines: readonly MachineView[]): string {
   if (machine.kind === 'local') return say('host.tag.local')
   const parent = parentOf(machine, machines)
   if (parent) return say('host.tag.wsl', { host: label(parent) })
-  const system = say(({ linux: 'host.tag.linux', darwin: 'host.tag.mac', win32: 'host.tag.windows' } as const)[machine.host.platform ?? ''] ?? 'host.tag.remote')
-  return machine.online && machine.tier === 'basic' ? say('host.tag.basic', { system }) : system
+  const basic = machine.online && machine.tier === 'basic'
+  if (systemOf(machine)) return basic ? say('host.tag.basic') : ''
+  return say(basic ? 'host.tag.remote.basic' : 'host.tag.remote')
 }

@@ -122,7 +122,7 @@ describe('the cards of a page', () => {
     assert.equal(aboutHost(machine).at(-1), 'Running for 4d 0h · Answers in 38 ms')
     assert.equal(aboutHost(named('three', 'local').machine).at(-1), 'Running for 4d 0h', 'there is nothing to answer here')
     assert.equal(aboutHost({ ...machine, latencyMs: null, host: { ...machine.host, uptimeSec: null } }).length, 2)
-    assert.deepEqual(kindOf(named('sparse', 'basic').machine, []), { text: 'Linux, basic', why: 'Only its processor, estimated, and its memory can be read. The plugin has to run on it for the rest.' })
+    assert.deepEqual(kindOf(named('sparse', 'basic').machine, []), { text: 'basic', why: 'Only its processor, estimated, and its memory can be read. The plugin has to run on it for the rest.' })
   })
 })
 
