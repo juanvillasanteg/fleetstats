@@ -395,5 +395,7 @@ const parts: Record<Part, () => Promise<void>> = {
   wsl: () => hostile('WSL', WSL, (over) => linuxHost({ up: 1_000 }, { temp: '', ...over })),
   mac: () => hostile('a Mac', MAC, (over) => macHost(undefined, over))
 }
+// From here on, what takes long is what is tried and not to load it.
+tell('the start')
 await parts[part]()
 parentPort!.postMessage({ over: true })

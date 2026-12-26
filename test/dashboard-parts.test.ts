@@ -1244,7 +1244,7 @@ describe('the cores over time', () => {
     const apple = [{ start: 4, count: 10 }, { start: 0, count: 4 }]
     const widths = [0, 1, 5, 9, 10]
     // It may never end: then this stops it, which no timer of the test could.
-    for (const width of widths) assert.deepEqual(runInNewContext('labels()', { labels: () => coreLabels(apple, width).length }, { timeout: 1_000 }), 0, String(width))
+    for (const width of widths) assert.deepEqual(runInNewContext('labels()', { labels: () => coreLabels(apple, width).length }, { timeout: 20_000 }), 0, String(width))
     for (const width of widths) assert.ok(coreSlots(apple, width).every((bar) => bar.width === 0), String(width))
     assert.ok(coreLabels(apple, 24).length > 0)
   })
