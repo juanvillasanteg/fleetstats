@@ -211,6 +211,30 @@ describe('a beacon that stops arriving', () => {
       if (minPoints >= 10) assert.ok(Math.max(...gaps(sim.times(isDiag('env-a'), sim.time.now() - 50_000))) <= 6_000, 'at the basic cadence')
     })
   }
+
+  test('leaves no hole in what was measured once its log is read again, though there were estimates meanwhile', async () => {
+    for (const fastIntervalMs of [2_000, 5_000]) {
+      let failing = false
+      const sim = simulate({ fastIntervalMs, envs: [{ id: 'env-a', name: 'A', runtimeId: 'rt-a' }], respond: (args) => (failing && isLogs('env-a')(args) ? { result: errorResult('runtime_error', 'boom'), ms: 350 } : null) })
+      sim.plugins.set('env-a', running)
+      sim.logs.set('env-a', beaconRing(sim.time))
+      sim.openPanel()
+      await sim.advance(60_000)
+      failing = true
+      await sim.advance(8 * 60_000)
+      const estimates = sim.machine('env-a').history.all().filter(({ cpuEst }) => cpuEst)
+      assert.ok(estimates.length > 60, `${estimates.length} estimates`)
+      failing = false
+      await sim.advance(60_000)
+      assert.equal(sim.machine('env-a').state.cpu.source, 'beacon')
+      const all = sim.machine('env-a').history.all()
+      const widest = Math.max(...gaps(all.filter(({ cpuEst }) => !cpuEst).map(({ t }) => t)))
+      assert.ok(widest <= 10_000, `read every ${fastIntervalMs} ms, there is a hole of ${widest} ms`)
+      assert.ok(gaps(all.map(({ t }) => t)).every((gap) => gap > 0), 'in order, and no two at the same moment')
+      const kept = new Map(all.map((point) => [point.t, point]))
+      assert.ok(estimates.every(({ t, mem }) => kept.get(t)?.mem === mem), 'and the memory that was read with them stays')
+    }
+  })
 })
 
 describe('history', () => {

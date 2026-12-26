@@ -573,6 +573,20 @@ describe('tiers and the beacon', () => {
     assert.deepEqual(history.all().map(({ bw }) => bw).slice(-2), [-15.5, 42])
   })
 
+  test('the newest reading of its beacon is in the history, however close to the estimate that came first', async () => {
+    for (const ago of [0, 300, 900, 2_000, 4_900]) {
+      const t = setup({ envs: [env] })
+      t.state.plugins.set('env-a', runningPlugin())
+      const written = t.time.now() + 400 - ago
+      t.state.logs.set('env-a', () => beaconLogs({ key: 'local.fleetstats', lastT: written + SKEW, count: 10, cpu: 37 }))
+      await t.poller.runOnce()
+      const { state, history } = t.machine('env-a')!
+      const newest = history.all().filter(({ cpuEst }) => !cpuEst).at(-1)!
+      assert.deepEqual([state.cpu.percent, newest.cpu], [37, 37])
+      assert.ok(Math.abs(newest.t - written) < 500, `written ${ago} ms ago, and there is one of ${t.time.now() - newest.t} ms ago`)
+    }
+  })
+
   test('a machine that runs the original Fleet Monitor is read as one that runs this plugin', async () => {
     const t = setup({ envs: [env] })
     t.state.plugins.set('env-a', runningPlugin('someone.fleet-monitor'))

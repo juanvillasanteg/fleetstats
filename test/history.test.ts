@@ -54,6 +54,24 @@ test('a CPU estimate is marked in its own column, only when some point is one', 
   assert.deepEqual(downsample({ ...columns, t: [1, 2, 3], cpu: [80, 30, 31], mem: [20, 20, 20], ce: [1, null, null] }, 2).ce, [1, null])
 })
 
+test('an estimate of the CPU takes no place from what was measured, whichever way that comes, and stays with its memory', () => {
+  const ring = new HistoryRing()
+  const now = 101_000
+  const estimate = { ...p(100_000, 96), cpuEst: true }
+  ring.add(estimate, now)
+  assert.equal(ring.add(p(99_500, 30), now), true)
+  assert.equal(ring.insertMissing(p(97_600, 31), now, 1_500), true)
+  assert.deepEqual(ring.all(), [p(97_600, 31), p(99_500, 30), estimate])
+  // What was measured does keep its place, and so does an estimate from another, and from what says nothing of the CPU.
+  for (const close of [p(99_000, 50), { ...estimate, t: 99_800 }, p(99_990, null)]) {
+    assert.deepEqual([ring.add(close, now, 1_000), ring.insertMissing(close, now, 2_500)], [false, false], JSON.stringify(close))
+  }
+  // Two are never of the same moment.
+  assert.equal(ring.insertMissing(p(100_000, 40), now, 2_500), false)
+  ring.add(p(100_000, 40), now)
+  assert.deepEqual(ring.all().map(({ t, cpu }) => [t, cpu]), [[97_600, 31], [99_500, 30], [100_000, 40]])
+})
+
 test('downsample keeps the newest point', () => {
   const cols = toColumns([p(1), p(2), p(3), p(4), p(5)])
   assert.deepEqual(downsample(cols, 2).t, [1, 3, 5])

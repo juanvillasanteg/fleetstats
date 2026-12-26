@@ -2,7 +2,7 @@
 import type { FleetThresholds, MachineView, MinuteFigure, Minutes } from '../../../src/model.ts'
 import { MINUTE_MS } from '../../../src/history.ts'
 import { label } from '../../../src/host-label.ts'
-import { known, type Series } from '../charts/slots.ts'
+import { known, newestIn, type Series } from '../charts/slots.ts'
 import { endOf, type Past } from '../data/past.ts'
 import { say } from '../text/index.ts'
 
@@ -91,12 +91,29 @@ function columnOf(columns: Columns, figure: MinuteFigure): Column {
   return columns[figure]
 }
 
+/** What the processor did without what was only estimated of it before it was measured, as the first reading of
+ *  a host is: beside the others it would pass for one of them. Of a host that nobody measures, or not any more,
+ *  there is nothing else, and it stays. `estimated`: which of them are. */
+function measured({ cpu }: MachineView, series: Series, estimated: Series['v']): Series {
+  const { v, high, low } = series
+  const isMeasured = cpu.source !== null && cpu.source !== 'load'
+  const until = isMeasured ? v.length : newestIn(v.map((value, i) => (estimated[i] ? null : value)))
+  const without = (values: Series['v']): Series['v'] => values.map((value, i) => (i < until && estimated[i] ? null : value))
+  return { ...series, v: without(v), ...(high && { high: without(high) }), ...(low && { low: without(low) }) }
+}
+
+/** What there is to tell of a series, or null for nothing. */
+function told(machine: MachineView, name: SeriesName, all: Series, estimated: Series['v'] | undefined): Series | null {
+  const series = name === 'tot' && estimated?.some(Boolean) ? measured(machine, all, estimated) : all
+  return series.v.some(known) ? series : null
+}
+
 /** A host's readings of one thing in the last half hour, or null where there is none: what is told of what is
  *  to come goes by these, whatever the time that is looked at. */
 export function recentOf(machine: MachineView, name: SeriesName): Series | null {
   const { history } = machine
   const v = columnOf(history, figureOf(machine, name, [history]))
-  return v?.some(known) ? { t: history.t, v } : null
+  return v ? told(machine, name, { t: history.t, v }, history.ce) : null
 }
 
 /** The same for all the time that is looked at. The minutes there are go before the readings since then. */
@@ -115,9 +132,10 @@ export function seriesOf(machine: Machine, name: SeriesName): Series | null {
   let from = history.t.length
   while (from > 0 && history.t[from - 1]! > end) from -= 1
   const t = history.t.slice(from)
-  // With nulls for those of which there is nothing.
-  const v = [...(columnOf(kept.mean, figure) ?? kept.t.map(() => null)), ...(columnOf(history, figure)?.slice(from) ?? t.map(() => null))]
-  return v.some(known) ? { t: [...kept.t, ...t], v, minutes: kept.t.length, high: kept.high[figure], low: kept.low[figure], ...whole } : null
+  /** With nulls for those of which there is nothing. */
+  const joined = <T>(before: readonly T[] | undefined, since: readonly T[] | undefined): (T | null)[] => [...(before ?? kept.t.map(() => null)), ...(since?.slice(from) ?? t.map(() => null))]
+  const series: Series = { t: [...kept.t, ...t], v: joined(columnOf(kept.mean, figure), columnOf(history, figure)), minutes: kept.t.length, high: kept.high[figure], low: kept.low[figure], ...whole }
+  return told(machine, name, series, (kept.ce || history.ce) && joined(kept.ce, history.ce))
 }
 
 export type System = 'mac' | 'windows' | 'linux'

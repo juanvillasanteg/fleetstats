@@ -46,16 +46,16 @@ export class HistoryRing {
   }
 
   /**
-   * Adds a point. One closer than `minSpacingMs` to the newest replaces it; one older than the
-   * newest is inserted in time order (backfill), unless it lands within `minSpacingMs` of a
-   * neighbour. Returns whether the ring changed.
+   * Adds a point. One that comes less than `minSpacingMs` after the newest replaces it; one older than
+   * the newest is inserted in time order (backfill), unless a neighbour as close as that has its place
+   * (isTaken). Returns whether the ring changed.
    */
   add(point: HistoryPoint, now: number, minSpacingMs = 1_000): boolean {
     if (!Number.isFinite(point.t) || point.t < now - this.windowMs || point.t > now + 60_000) {
       return false
     }
     const newest = this.last()
-    if (!newest || point.t > newest.t) {
+    if (!newest || point.t >= newest.t) {
       if (newest && point.t - newest.t < minSpacingMs) {
         this.points.pop()
         this.put(newest.gap === undefined ? point : { ...point, gap: newest.gap }, this.points.length)
@@ -67,12 +67,7 @@ export class HistoryRing {
       if (index === -1) index = this.points.length
       const before = this.points[index - 1]
       const after = this.points[index]
-      if (
-        (before && point.t - before.t < minSpacingMs) ||
-        (after && after.t - point.t < minSpacingMs)
-      ) {
-        return false
-      }
+      if (isTaken(point, before, minSpacingMs) || isTaken(point, after, minSpacingMs)) return false
       this.put(point, index)
     }
     this.trim(now)
@@ -94,7 +89,7 @@ export class HistoryRing {
   }
 
   /**
-   * Adds a point only where the ring has none within `spacingMs` of it, in time order; never
+   * Adds a point only where the ring has none within `spacingMs` of it (isTaken), in time order; never
    * replaces or moves one. For filling gaps (a back-fill from older beacons), which must not
    * overwrite readings already taken. Returns whether it was added. One from before the half hour goes
    * to its minute, if there is nothing later there yet, and that is not said.
@@ -113,9 +108,7 @@ export class HistoryRing {
     if (index === -1) index = this.points.length
     const before = this.points[index - 1]
     const after = this.points[index]
-    if ((before && point.t - before.t < spacingMs) || (after && after.t - point.t < spacingMs)) {
-      return false
-    }
+    if (isTaken(point, before, spacingMs) || isTaken(point, after, spacingMs)) return false
     this.put(point, index)
     this.trim(now)
     return true
@@ -137,6 +130,13 @@ export class HistoryRing {
     const columns = all.columns(over)
     return columns && { rev: this.told.rev, ...columns }
   }
+}
+
+/** Whether a point is too close to one that is there already. An estimate of the CPU takes no place from what was
+ *  measured: it would leave a hole, for it is not told beside that. */
+function isTaken(point: HistoryPoint, by: HistoryPoint | undefined, spacingMs: number): boolean {
+  if (!by || Math.abs(point.t - by.t) >= spacingMs) return false
+  return point.t === by.t || !by.cpuEst || point.cpuEst === true || !isRead(point.cpu)
 }
 
 /** The optional history keys (HistoryPoint in src/model.ts says what each one is). Each is in a machine's

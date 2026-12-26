@@ -9,9 +9,11 @@ import { frameOf, slotsOf, type Series } from '../dashboard/src/charts/slots.ts'
 import { createFleetBinding } from '../dashboard/src/data/binding.ts'
 import { coreHistory } from '../dashboard/src/data/cores.ts'
 import { CORE_MINUTES, MINUTES, pastKeeper, type Asked, type CoreMinutes } from '../dashboard/src/data/past.ts'
+import { MINUTES as CHOICES, STYLES } from '../dashboard/src/data/prefs.ts'
 import { seriesOf, recentOf, type Machine, type SeriesName } from '../dashboard/src/model/fleet.ts'
 import { divideAll, hoursOf, labelOf, plainSpec, readAt } from '../dashboard/src/model/graph.ts'
 import { coveredOf, summaryOf } from '../dashboard/src/model/history.ts'
+import { howOf } from '../dashboard/src/model/story.ts'
 import { chartOf } from '../dashboard/src/model/view.ts'
 import { clock } from '../dashboard/src/text/figures.ts'
 import { SCENES, THRESHOLDS } from '../dashboard/dev/samples.ts'
@@ -226,13 +228,19 @@ describe('asking for what there was before', () => {
   })
 })
 
-/** A host of the samples that has done this for `hours`, read every `every` ms, and what the worker tells of it. */
-function past(hours: number, pointAt: (ago: number) => Partial<HistoryPoint> | null, every = 20 * SEC): Machine {
-  const ring = new HistoryRing()
+/** What a host has done for `hours`, read every `every` ms. */
+function pointsOf(hours: number, pointAt: (ago: number) => Partial<HistoryPoint> | null, every: number): HistoryPoint[] {
+  const all: HistoryPoint[] = []
   for (let at = NOW - hours * HOUR; at <= NOW; at += every) {
     const point = pointAt(NOW - at)
-    if (point) ring.add({ t: at, cpu: null, mem: null, ...point }, at)
+    if (point) all.push({ t: at, cpu: null, mem: null, ...point })
   }
+  return all
+}
+/** A host of the samples that has done this, and what the worker tells of it. */
+function past(hours: number, pointAt: (ago: number) => Partial<HistoryPoint> | null, every = 20 * SEC): Machine {
+  const ring = new HistoryRing()
+  for (const point of pointsOf(hours, pointAt, every)) ring.add(point, point.t)
   const [machine] = SCENES.three(NOW)
   const history = toColumns(ring.all().filter(({ t }) => t > NOW - 30 * MIN))
   return { ...machine!, history, past: { kept: ring.minutes(NOW), awaited: false } }
@@ -240,6 +248,12 @@ function past(hours: number, pointAt: (ago: number) => Partial<HistoryPoint> | n
 const series = (machine: Machine, name: SeriesName = 'tot'): Series => seriesOf(machine, name)!
 /** Since when a screen reader is told that there is anything of a series, or nothing if it is not told. */
 const saidOf = ({ since }: Series, hours: number): string => labelOf('', since, hours * HOUR, NOW)
+/** Each period there is to choose from, in hours. */
+const PERIODS = CHOICES.map((minutes) => minutes / 60)
+/** A host as it is with that period: what there was before the half hour is asked for only with a longer one. */
+const inPeriod = (machine: Machine, hours: number): Machine => (hours > 0.5 ? machine : { ...machine, past: undefined })
+/** Why it is as it is, in a sentence. */
+const whyOf = (machine: Machine, hours: number): string => howOf(inPeriod(machine, hours), fleetOf(inPeriod(machine, hours), hours).fleet).why
 const fleetOf = (machine: Machine, hours: number) => ({ machine, fleet: { machines: [machine], now: NOW, period: hours * HOUR, rate: 2_000, thresholds: THRESHOLDS, fahrenheit: false } })
 
 describe('the minutes and the readings as one', () => {
@@ -335,6 +349,61 @@ describe('the minutes and the readings as one', () => {
     const { chart } = { chart: chartOf(fleetOf(slept, 6), 'tot', { title: 'Usage', now: 30 })! }
     assert.deepEqual([chart.told, chart.range!.mean, chart.range!.high], [0, null, '30%'])
     assert.equal(saidOf(chart.series, 6), '', 'it is not that there is nothing before')
+  })
+})
+
+describe('what was only estimated of the processor', () => {
+  const ESTIMATE = { cpu: 96, cpuEst: true }
+  const MEASURED = { cpu: 30, cs: 10 }
+  /** A host that is at 30% now. */
+  const at30 = (machine: Machine, source: Machine['cpu']['source'] = 'beacon'): Machine => ({ ...machine, cpu: { ...machine.cpu, percent: 30, source } })
+  const chart = (machine: Machine, hours: number) => chartOf(fleetOf(inPeriod(machine, hours), hours), 'tot', { title: 'Usage', now: machine.cpu.percent })!
+  /** All that is drawn of it, from the lowest to the highest, in every style. */
+  const drawn = (machine: Machine, hours: number): number[] => {
+    const all = STYLES.flatMap((style) => divideAll([chart(machine, hours)], style, 300, hours * HOUR, NOW)[0]!.slots.flatMap((slot) => (slot ? [slot.mean, slot.peak, slot.pick] : [])))
+    return [Math.min(...all), Math.max(...all)]
+  }
+
+  test('is not drawn as if it had been measured, nor counts in what is said, once the host is measured', () => {
+    // It was found so many minutes ago, and for a quarter of them there was only its load.
+    for (const hours of PERIODS) {
+      const found = hours * 50
+      const machine = at30(past(found / 60, (ago) => (ago > found * 0.75 * MIN ? ESTIMATE : MEASURED)))
+      const { range } = chart(machine, hours)
+      assert.deepEqual([range!.low, range!.mean, range!.high], ['30%', '30%', '30%'], `${hours} h`)
+      assert.deepEqual(drawn(machine, hours), [30, 30], `${hours} h`)
+      assert.doesNotMatch(whyOf(machine, hours), /CPU went/, 'nor did it go from one to the other')
+    }
+  })
+
+  test('nor is it where it comes between two times that it was measured', () => {
+    // Its plugin stopped for a while: twenty minutes ago, and three hours ago.
+    const machine = at30(past(6, (ago) => ((ago > 20 * MIN && ago <= 25 * MIN) || (ago > 3 * HOUR && ago <= 3 * HOUR + 5 * MIN) ? ESTIMATE : MEASURED)))
+    for (const hours of [0.5, 1, 6]) assert.deepEqual([drawn(machine, hours), chart(machine, hours).range!.high], [[30, 30], '30%'], `${hours} h`)
+  })
+
+  test('leaves the last bar to the reading that has just been measured, also with nothing over it', () => {
+    for (const before of [5 * SEC, 20 * SEC]) for (const hours of PERIODS) for (const style of ['bars', 'pixels'] as const) {
+      const machine = at30(past(1, (ago) => (ago === before ? ESTIMATE : ago ? null : MEASURED), 5 * SEC))
+      const { slots, frame } = divideAll([chart(machine, hours)], style, 300, hours * HOUR, NOW)[0]!
+      assert.deepEqual([slots.at(-1)!.mean, slots.at(-1)!.peak, frame.newest, slots.filter(Boolean).length], [30, 30, NOW, 1], `${style}, ${hours} h`)
+    }
+  })
+
+  test('is all there is of a host that nobody measures, and is drawn and said as it was', () => {
+    const basic = at30(past(6, () => ({ cpu: 26, cpuEst: true })), 'load')
+    for (const hours of [0.5, 1, 6]) assert.deepEqual([chart(basic, hours).range!.mean, drawn({ ...basic, cpu: { ...basic.cpu, percent: 26 } }, hours)], ['26%', [26, 26]], `${hours} h`)
+    // Nor is it lost while the host does not answer.
+    assert.equal(seriesOf({ ...basic, cpu: { ...basic.cpu, percent: null, source: null } }, 'tot')!.v.at(-1), 26)
+  })
+
+  test('is drawn of one that is not measured any more, from when it is not', () => {
+    const stopped = at30(past(6, (ago) => (ago > 5 * HOUR || ago < 10 * MIN ? { cpu: 60, cpuEst: true } : MEASURED)), 'load')
+    for (const hours of [0.5, 1, 6]) {
+      const { t, v } = chart(stopped, hours).series
+      assert.deepEqual([v.at(-1), v[t.findIndex((at) => at > NOW - 20 * MIN)]], [60, 30], `${hours} h`)
+      assert.equal(v.filter((value, i) => value === 60 && t[i]! < NOW - 5 * HOUR).length, 0, 'but not from before it was measured')
+    }
   })
 })
 
