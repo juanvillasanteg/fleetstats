@@ -95,6 +95,15 @@ export const latency = (ms: number): string => say('unit.ms', { value: figure(ms
 /** How much time the graphs cover: "30 min", and whole hours from one up. */
 export const span = (minutes: number): string => (minutes < 60 ? say('time.minutes', { count: minutes }) : say('time.hours.whole', { count: minutes / 60 }))
 
+/** The same of a time that is over, where a graph says what it is of: "last 30 minutes", "last hour". */
+export function inLast(ms: number): string {
+  const minutes = Math.round(ms / MINUTE)
+  return minutes < 60 ? say('graph.last.minutes', { count: minutes }) : say('graph.last.hours', { count: minutes / 60 })
+}
+
+/** How much of it there is something of: "6 hours" when it is all, "4h 12m". */
+export const covered = (ms: number): string => (ms >= HOUR && ms % HOUR === 0 ? span(ms / MINUTE) : lasting(ms))
+
 /** The same on the button that says it, beside a name that needs the room: "30m". */
 export const spanShort = (minutes: number): string => (minutes < 60 ? say('time.minutes.short', { count: minutes }) : say('time.hours.short', { count: minutes / 60 }))
 

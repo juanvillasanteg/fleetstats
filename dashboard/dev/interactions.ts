@@ -79,7 +79,7 @@ const answers = (page: Page, name: string, how: 'late' | 'never' | object): Prom
     plugin.request = (asked, ...rest) => {
       if (asked !== name) return usual(asked, ...rest)
       if (how === 'late') return wait.then(() => usual(asked, ...rest))
-      return how === 'never' ? Promise.reject(new Error(`no handler for ${name}`)) : Promise.resolve(how)
+      return how === 'never' ? Promise.reject(Object.assign(new Error(`no handler for ${name}`), { code: 'unknown_method' })) : Promise.resolve(how)
     }
   }, [name, how] as const)
 /** What the panel has asked the worker to do about SSH, in order. */
@@ -453,13 +453,17 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       const choose = async (time: string, keys: string[]): Promise<void> => {
         await periods(page).focus()
         for (const key of keys) await page.keyboard.press(key)
-        assert.deepEqual([plain(await focused(page)), await covered(page), await page.getByRole('menu').count()], [`Period of every graph: ${time}`, time.replace(' min', 'm'), 0])
+        assert.deepEqual([plain(await focused(page)), await covered(page), await page.getByRole('menu').count()], [`Period of every graph: ${time}`, time.replace(/ (min|hour)s?$/, (unit) => unit[1]!), 0])
       }
       assert.match((await bars())!, /last 30 minutes$/)
-      // The three there are, with the one in use ticked.
+      // The five there are, with the one in use ticked.
       await periods(page).click()
-      assert.deepEqual(await page.getByRole('menuitemcheckbox').evaluateAll((all) => all.map((item) => `${item.textContent!.trim()} ${item.getAttribute('aria-checked')}`)).then((all) => all.map(plain)), ['5 min false', '15 min false', '30 min true'])
+      assert.deepEqual(await page.getByRole('menuitemcheckbox').evaluateAll((all) => all.map((item) => `${item.textContent!.trim()} ${item.getAttribute('aria-checked')}`)).then((all) => all.map(plain)), ['5 min false', '15 min false', '30 min true', '1 hour false', '6 hours false'])
       await page.keyboard.press('Escape')
+      await choose('6 hours', ['Enter', 'ArrowUp', 'Enter'])
+      assert.match((await bars())!, /last 6 hours$/)
+      await choose('1 hour', ['Enter', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'Enter'])
+      assert.match((await bars())!, /last hour$/)
       await choose('5 min', ['Enter', 'Enter'])
       assert.match((await bars())!, /last 5 minutes$/)
       await page.keyboard.press('Escape')
@@ -980,6 +984,28 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         }
       }))
 
+    test(`what the programs take and what the system does differ in how light they are, over their limit too, as ${style}, in every palette of the ${theme} theme`, () =>
+      on({ ...at('local', 'cpu'), theme }, async (page) => {
+        for (const colors of COLORS) {
+          await choose(page, { colors, style })
+          const load = sheet(page).locator('[data-graph="tot"]')
+          await load.locator('li i').nth(1).waitFor()
+          const [user, system] = await lightness(load.locator('li i'), 'backgroundColor')
+          assert.ok(Math.abs(user! - system!) >= 15, `${colors}: ${[user, system].map((light) => Math.round(light!))}`)
+          const layers = load.locator('.over:has(> svg)')
+          if (style !== 'bars') {
+            // The last colours of each are of what is over its limit.
+            const far = await apart(layers.nth(0), layers.nth(1), style)
+            assert.ok(far >= 15, `${colors}: ${Math.round(far)}`)
+            continue
+          }
+          for (const which of ['.over.now', '.over:not(.now)', ':not(.over)']) {
+            const [whole, part] = [(await lightness(layers.nth(0).locator(`.mean${which}`), 'fill'))[0]!, (await lightness(layers.nth(1).locator(`.mean${which}`), 'fill'))[0]!]
+            assert.ok(Math.abs(whole - part) >= 15, `${colors}, ${which}: ${[whole, part].map(Math.round)}`)
+          }
+        }
+      }))
+
     test(`what comes in and what goes out, which touch, differ in how light they are, as ${style}, in every palette of the ${theme} theme`, () =>
       on({ ...at('linux-amd'), theme }, async (page) => {
         for (const colors of COLORS) {
@@ -1129,7 +1155,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         await choose(page, { colors, style })
         const drawn = { bars: '.mean.flat', pixels: 'stop.flat', lines: 'stop.flat' }[style]
         await card(page, 'network').locator(drawn).first().waitFor({ state: 'attached' })
-        for (const part of ['network', 'disk', 'power']) assert.equal(await card(page, part).locator('.plot :is(.h0, .h1, .h2, .h3, .h4)').count(), 0, `${colors}, ${style}, ${part}`)
+        for (const part of ['network', 'disk', 'power', 'temperature']) assert.equal(await card(page, part).locator('.plot :is(.h0, .h1, .h2, .h3, .h4)').count(), 0, `${colors}, ${style}, ${part}`)
         assert.ok((await card(page, 'cpu').locator('.plot :is(.h0, .h1)').count()) > 0, `${colors}, ${style}`)
         assert.match((await card(page, 'disk').locator('.tube').getAttribute('class'))!, /\bh3\b/)
       }
@@ -1287,30 +1313,172 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     const shown = at(host, part)
     return { ...shown, prefs: { [PREFS]: { ...(shown.prefs![PREFS] as object), cores: 'map' } } }
   }
-  test('each core can be read, now on the page and over time in the map of the panel', () =>
+  test('each core can be read, now on the page and in the panel, and over time in its map', () =>
     on(mapped('local'), async (page) => {
-      const bars = card(page, 'cpu').locator('.bars')
-      const box = (await bars.boundingBox())!
-      await page.mouse.move(box.x + box.width - 2, box.y + 20)
-      await card(page, 'cpu').getByText('Core 16').waitFor()
-      await page.mouse.move(2, 2)
-      assert.equal(await card(page, 'cpu').getByText('Core 16').count(), 0)
+      /** Every core is there with its number, and its figure goes where the one of all of them was. */
+      const reads = async (where: Locator, figure: string): Promise<void> => {
+        const now = await where.locator(figure).innerText()
+        const box = (await where.locator('.bars').boundingBox())!
+        await page.mouse.move(box.x + box.width - 2, box.y + 20)
+        await where.getByText('Core 16', { exact: true }).waitFor()
+        assert.notEqual(await where.locator(figure).innerText(), now)
+        await page.mouse.move(2, 2)
+        await where.getByText('Core 16', { exact: true }).waitFor({ state: 'detached' })
+        assert.equal(await where.locator(figure).innerText(), now)
+      }
+      await reads(card(page, 'cpu'), '.big')
       await card(page, 'cpu').click()
+      const load = sheet(page).locator('[data-graph="tot"]')
+      assert.deepEqual(await load.locator('.numbers span').allInnerTexts(), Array.from({ length: 16 }, (_, i) => String(i + 1)))
+      await reads(load, 'h2 b')
       const map = sheet(page).locator('.map')
       await map.scrollIntoViewIfNeeded()
       const place = (await map.boundingBox())!
       await page.mouse.move(place.x + place.width / 2, place.y + 10)
       await sheet(page).locator('h2 small', { hasText: /^\d\d:\d\d:\d\d$/ }).waitFor()
+      assert.match(await sheet(page).locator('.axes .count').last().innerText(), /^\d+%\s+Core 2$/)
+      assert.deepEqual((await map.boundingBox())!, place, 'and nothing moves')
+    }))
+
+  test('with the keyboard alone, how each core is now and how it has been', () =>
+    on({ ...mapped('local', 'cpu'), clock: true }, async (page) => {
+      const [bars, map] = ['.bars', '.map'].map((what) => sheet(page).locator(what)) as [Locator, Locator]
+      const said = async (what: Locator): Promise<string> => plain((await what.getAttribute('aria-valuetext'))!)
+      await bars.focus()
+      assert.equal(await focused(page), '16 cores, now')
+      assert.match(await said(bars), /^Core 1: \d+%$/)
+      for (const [key, core] of [['End', 16], ['ArrowLeft', 15], ['ArrowRight', 16], ['ArrowRight', 16], ['Home', 1]] as const) {
+        await page.keyboard.press(key)
+        assert.match(await said(bars), new RegExp(`^Core ${core}: \\d+%$`), key)
+      }
+      await sheet(page).getByText('Core 1', { exact: true }).waitFor()
+      await page.keyboard.press('Escape')
+      await sheet(page).getByText('Core 1', { exact: true }).waitFor({ state: 'detached' })
+      await later(page)
+      assert.deepEqual(await layers(page), ['part'], 'the first one only stops reading')
+      await page.waitForFunction(() => document.querySelectorAll('.map g').length >= 59)
+      await map.focus()
+      assert.equal(await focused(page), 'Load of each core over the last 30 minutes')
+      for (const [key, core] of [['ArrowDown', 2], ['ArrowDown', 3], ['Home', 3], ['ArrowUp', 2]] as const) {
+        await page.keyboard.press(key)
+        assert.match(await said(map), new RegExp(`^\\d\\d:\\d\\d:\\d\\d: Core ${core}: \\d+%$`), key)
+      }
+    }))
+
+  test('the bars of the processor are the programs\' part under the system\'s, with what each one is, now or when it is pointed at', () =>
+    on({ ...at('linux-amd'), clock: true }, async (page) => {
+      for (const [where, figure] of [[card(page, 'cpu'), '.big'], [sheet(page).locator('[data-graph="tot"]'), 'h2 b']] as const) {
+        const parts = async (): Promise<number[]> => {
+          const all = [...(await where.locator('li').allInnerTexts()), await where.locator(figure).innerText()].map((text) => Number(/\d+/.exec(text)![0]))
+          assert.equal(all[0]! + all[1]!, all[2], String(all))
+          return all
+        }
+        assert.deepEqual((await where.locator('li').allInnerTexts()).map((text) => /^\w+/.exec(text)![0]), ['User', 'System'])
+        const now = await parts()
+        const box = (await where.locator('.plot').boundingBox())!
+        await page.mouse.move(box.x + 6, box.y + 60)
+        await page.waitForFunction(() => document.querySelector('.reading'))
+        assert.notDeepEqual(await parts(), now)
+        assert.equal(await where.locator('.peak').count(), 0, 'and nothing over them')
+        await page.mouse.move(2, 2)
+        if (figure === '.big') await where.locator('h2 button').click()
+      }
+      assert.match(plain((await sheet(page).locator('[data-graph="tot"] .plot').getAttribute('aria-valuetext'))!), /^Now: User \d+%, System \d+%, Total \d+%$/)
+    }))
+
+  test('a host that does not tell them apart has one bar, and nothing under it', () =>
+    on({ ...at('server'), scene: 'linux', clock: true }, async (page) => {
+      const load = sheet(page).locator('[data-graph="tot"]')
+      for (const where of [card(page, 'cpu'), load]) {
+        // With how high it got, as it was, once it is drawn.
+        await where.locator('.peak').first().waitFor({ state: 'attached' })
+        await read(page)
+        assert.deepEqual([await where.locator('.over').count(), await where.locator('li').count()], [0, 0])
+        if (where !== load) await where.locator('h2 button').click()
+      }
+    }))
+
+  test('a stretch in which the parts of the processor are not all known is drawn whole, and says only what it all was', () =>
+    on({ ...at('linux-amd', 'cpu'), clock: true }, async (page) => {
+      const load = sheet(page).locator('[data-graph="tot"]')
+      await load.locator('li').first().waitFor()
+      // Its first ten minutes, and a while of the eleventh, came with no parts.
+      await page.evaluate(() => window.fake.change((machines) => machines.map((machine) => ({ ...machine, history: { ...machine.history, cs: machine.history.cs!.map((part, i) => (i < 126 ? null : part)) } }))))
+      await become(page, 'hidden')
+      await become(page, 'visible')
+      await load.locator('.over').nth(2).waitFor({ state: 'attached' })
+      const plot = load.locator('.plot')
+      await plot.focus()
+      await page.keyboard.press('Home')
+      const kinds = new Set<string>()
+      const count = Number(await plot.getAttribute('aria-valuemax'))
+      for (let k = 0; k < count; k += 1) {
+        const said = plain((await plot.getAttribute('aria-valuetext'))!).replace(/^[\d:-]+: /, '')
+        const [user, system, total] = (await Promise.all([load.locator('li').nth(0).innerText(), load.locator('li').nth(1).innerText(), load.locator('h2 b').innerText()])).map((text) => /\d+|–/.exec(text)![0])
+        const apart = /^User (\d+)%, System (\d+)%, Total (\d+)%$/.exec(said)
+        if (apart) assert.deepEqual([Number(apart[1]) + Number(apart[2]), apart.slice(1)], [Number(apart[3]), [user, system, total]], said)
+        else assert.deepEqual([said, user, system], [`Total ${total}%`, '–', '–'])
+        if (k === 0 || k === count - 1) assert.equal(Boolean(apart), k > 0)
+        kinds.add(apart ? 'apart' : 'whole')
+        await page.keyboard.press('ArrowRight')
+      }
+      assert.equal(kinds.size, 2)
+    }))
+
+  test('each chip has a graph of how hot it has been, on its card and in its panel, and pointing at one leaves the other as it is', () =>
+    on({ ...at('linux-amd'), clock: true }, async (page) => {
+      const rows = card(page, 'temperature').locator('.row')
+      const said = async (): Promise<string[]> => (await rows.locator('h3').allInnerTexts()).map((text) => plain(text).replace(/\s+/g, ' ').trim())
+      const now = await said()
+      assert.deepEqual(now.map((text) => /^(CPU|GPU) \d+°$/.exec(text)?.[1]), ['CPU', 'GPU'], String(now))
+      const box = (await rows.first().locator('.plot').boundingBox())!
+      await page.mouse.move(box.x + 4, box.y + 20)
+      await page.waitForFunction(() => document.querySelector('.reading'))
+      const [cpu, gpu] = await said()
+      assert.match(cpu!, /^CPU \d\d:\d\d(-\d\d:\d\d)? \d+°$/)
+      assert.equal(gpu, now[1])
+      await page.mouse.click(box.x + 4, box.y + 20)
+      const graphs = sheet(page).locator('.card[data-graph]')
+      await graphs.nth(1).waitFor()
+      const plot = graphs.nth(1).locator('.plot')
+      await plot.focus()
+      await page.keyboard.press('Home')
+      assert.match(plain((await plot.getAttribute('aria-valuetext'))!), /^\d\d:\d\d-\d\d:\d\d: \d+ °C$/)
+      assert.equal(await plot.getAttribute('aria-label'), 'Temperature of render-box, GPU, last 30 minutes')
+    }))
+
+  test('a temperature that is old says so in the panel, and so does one of a chip that is alone', () =>
+    on({ ...at('old', 'temperature'), scene: 'odd' }, async (page) => {
+      const notes = async (): Promise<string[]> => (await sheet(page).locator('.card h2 > small').evaluateAll((all) => all.map((note) => note.querySelector('span')?.firstChild?.textContent ?? ''))).map(plain)
+      await sheet(page).locator('.card').nth(1).waitFor()
+      assert.deepEqual(await notes(), ['7 min ago', '7 min ago · Asleep'])
+      await page.evaluate(() => window.fake.change((machines) => machines.map((machine) => {
+        const { gt: _, ...history } = machine.history
+        return { ...machine, history, system: machine.system && { ...machine.system, temp: { cpuC: 61, gpuC: null } } }
+      })))
+      // As it is when it comes back, with no history of the other one.
+      await become(page, 'hidden')
+      await become(page, 'visible')
+      await sheet(page).getByText('CPU only').waitFor()
+      assert.deepEqual(await notes(), ['CPU only'])
+    }))
+
+  test('a GPU that is asleep says so in its row, with what there was before it slept', () =>
+    on({ ...at('laptop'), scene: 'odd' }, async (page) => {
+      const gpu = card(page, 'temperature').locator('.row', { hasText: 'GPU' })
+      assert.deepEqual([await gpu.locator('small').getByText('Asleep').count(), await gpu.locator('b').count()], [1, 0])
+      const bars = await gpu.locator('.mean').first().evaluate((path) => [(path as SVGPathElement).getBBox().width, path.closest('.plot')!.clientWidth])
+      assert.ok(bars[0]! > 10 && bars[0]! < bars[1]! * 0.7, `${bars[0]} of ${bars[1]}`)
     }))
 
   test('the cores are seen in one of two ways, and the one that was chosen stays', () =>
     on({ ...at('linux-amd', 'cpu'), clock: true }, async (page) => {
-      const cores = sheet(page).locator('.card', { hasText: 'Cores' })
+      const cores = sheet(page).locator('.card', { has: page.getByRole('group', { name: 'How to see the cores' }) })
       await page.waitForFunction(() => document.querySelectorAll('[data-layer="part"] ol .plot').length === 32)
       assert.equal(await cores.locator('.map').count(), 0)
-      await cores.getByRole('button', { name: 'Map' }).click()
+      await cores.getByRole('button', { name: 'Heatmap' }).click()
       await cores.locator('.map').waitFor()
-      assert.deepEqual([await cores.locator('.plot').count(), await cores.locator('.list li').count(), (await saved(page)).cores], [0, 32, 'map'])
+      assert.deepEqual([await cores.locator('.plot').count(), await cores.locator('li').count(), (await saved(page)).cores], [0, 0, 'map'])
       await page.reload()
       await cores.locator('.map').waitFor()
       await cores.getByRole('button', { name: 'Graphs' }).click()
@@ -1330,12 +1498,24 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       const figures = (): Promise<string[]> => sheet(page).locator('ol li p').allInnerTexts()
       await page.waitForFunction(() => document.querySelectorAll('[data-layer="part"] li .mean').length > 16)
       const before = await figures()
+      const note = sheet(page).locator('h2 small', { has: page.getByText(/^\d\d:\d\d-\d\d:\d\d/) })
+      const tall = (): Promise<number> => sheet(page).evaluate((all) => all.querySelector('.scroll')!.scrollHeight)
+      const height = await tall()
       const box = (await one(3).locator('.plot').boundingBox())!
       await page.mouse.move(box.x + 3, box.y + 10)
       await page.waitForFunction(() => document.querySelector('.reading'))
       const after = await figures()
       assert.deepEqual(after.flatMap((text, i) => (text === before[i] ? [] : [i + 1])), [3])
-      await sheet(page).locator('h2 small', { hasText: /^\d\d:\d\d-\d\d:\d\d$/ }).waitFor()
+      // Of when it is and, under it, how high it got then, which is not drawn: whole in the narrowest, and nothing moves.
+      assert.match(await note.innerText(), /^\d\d:\d\d-\d\d:\d\d\nup to \d+%$/)
+      assert.equal(await sheet(page).locator('ol .peak').count(), 0)
+      for (const width of [406, 300, 264]) {
+        await page.setViewportSize({ width, height: 900 })
+        await one(3).locator('.plot').hover({ position: { x: 4, y: 8 } })
+        assert.deepEqual(await note.evaluate((small) => [small.scrollWidth - small.clientWidth, small.scrollHeight - small.clientHeight]), [0, 0], `at ${width}`)
+      }
+      await page.setViewportSize({ width: 406, height: 1060 })
+      assert.equal(await tall(), height)
       await page.mouse.move(2, 2)
       // The Tab key goes to one of them, and the arrows to the rest.
       assert.equal(await sheet(page).locator('ol .plot[tabindex="0"]').count(), 1)
@@ -1343,7 +1523,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await page.keyboard.press('ArrowDown')
       assert.equal(await focused(page), 'Core 2, last 30 minutes')
       await page.keyboard.press('Home')
-      assert.match((await one(2).locator('.plot').getAttribute('aria-valuetext'))!, /^\d\d:\d\d-\d\d:\d\d: \d+%$/)
+      assert.match((await one(2).locator('.plot').getAttribute('aria-valuetext'))!, /^\d\d:\d\d-\d\d:\d\d: \d+%(, up to \d+%)?$/)
       assert.equal(await one(2).locator('.plot').getAttribute('tabindex'), '0', 'and it goes back to this one')
     }))
 
@@ -1353,10 +1533,6 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.deepEqual(await askedCores(page), [], 'the page shows the cores as they are now')
       await card(page, 'cpu').click()
       await page.waitForFunction(() => document.querySelectorAll('.map g').length >= 59)
-      await sheet(page).getByText('now, and their range in 30 min').waitFor()
-      // The ranges are of the half hour too, and not of one reading.
-      const wide = await sheet(page).locator('.list s').evaluateAll((all) => all.filter((range) => range.clientWidth > 8).length)
-      assert.ok(wide > 16, `${wide} cores with a range`)
       await read(page, 3)
       await cover(page, '5 min')
       await page.waitForFunction(() => document.querySelectorAll('.map g').length >= 58)
@@ -1380,15 +1556,270 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   test('with a worker that has just started, or one that keeps no cores, the map says since when it has them', async () => {
     for (const shown of [{ ...mapped('linux-amd', 'cpu'), scene: 'restarted' }, { ...mapped('linux-amd', 'cpu'), old: true }] as Shown[]) {
       await on({ ...shown, clock: true }, async (page) => {
-        await sheet(page).getByText(/^now, and their range since \d\d:\d\d$/).waitFor()
+        await sheet(page).getByText(/^since \d\d:\d\d$/).waitFor()
         assert.ok((await columns(page)) <= 2)
         await read(page)
-        assert.equal(await sheet(page).locator('.list li').count(), 32)
         await sheet(page).getByRole('button', { name: 'Graphs' }).click()
         await sheet(page).getByText(/^since \d\d:\d\d$/).waitFor()
       })
     }
   })
+
+  /** What has been asked for of before the half hour, in order: of which host, and whether only what is new. */
+  const askedBefore = (page: Page, what = 'fleet.minutes'): Promise<string[]> =>
+    page.evaluate((what) => window.fake.requests.flatMap(({ name, input }) => (name === what ? [`${(input as { id: string }).id}${'rev' in (input as object) ? ' new' : ''}`] : [])), what)
+  /** The same with a longer period: the overview, or a host's page or panel. */
+  const longer = (minutes: number, page: string | null = null, part?: string): Shown => {
+    const { prefs, ...shown } = at(page, part)
+    return { ...shown, clock: true, prefs: { [PREFS]: { ...(prefs![PREFS] as object), minutes } } }
+  }
+  const labels = (page: Page): Promise<(string | null)[]> => page.locator('[data-layer]:not([inert]) .plot').evaluateAll((all) => all.map((plot) => plot.getAttribute('aria-label')))
+  /** What is said of the whole period under the first graph of a panel. */
+  const extremes = async (page: Page): Promise<string[]> => (await sheet(page).locator('.card').first().locator('dl:not([aria-hidden]) > div').allInnerTexts()).map((text) => plain(text).replace(/\s+/g, ' '))
+  /** How many bars there are in some paths. */
+  const barsIn = (paths: Locator): Promise<number> => paths.evaluateAll((all) => all.reduce((sum, path) => sum + path.getAttribute('d')!.split('Z').length - 1, 0))
+  const MINUTE = 60_000
+
+  test('with up to half an hour, nothing is asked for but what every reading has', async () => {
+    for (const minutes of [5, 15, 30]) {
+      await on(longer(minutes), async (page) => {
+        await page.locator('[data-id="linux-amd"] .who').click()
+        await card(page, 'cpu').click()
+        await sheet(page).locator('.plot').first().waitFor()
+        await read(page, 3)
+        await page.clock.runFor(2 * MINUTE)
+        for (const what of ['fleet.minutes', 'fleet.coreMinutes']) assert.deepEqual(await askedBefore(page, what), [], `${minutes}, ${what}`)
+        assert.ok(!(await labels(page)).some((label) => label!.includes('since')))
+      })
+    }
+  })
+
+  test('with a longer period only the hosts on screen are asked, all of it once and then each minute what is new', () =>
+    on(longer(360), async (page) => {
+      const since = async (from: number): Promise<string[]> => (await askedBefore(page)).slice(from).sort()
+      assert.deepEqual(await since(0), ['linux-amd', 'local', 'wsl'])
+      await read(page, 3)
+      assert.equal((await askedBefore(page)).length, 3)
+      await page.clock.runFor(MINUTE)
+      await read(page)
+      assert.deepEqual(await since(3), ['linux-amd new', 'local new', 'wsl new'])
+      await page.locator('[data-id="linux-amd"] .who').click()
+      await page.clock.runFor(MINUTE)
+      await read(page)
+      assert.deepEqual([await since(6), await askedBefore(page, 'fleet.coreMinutes')], [['linux-amd new'], []])
+      await card(page, 'cpu').click()
+      await sheet(page).getByRole('button', { name: 'Heatmap' }).click()
+      // The hour is even, and so the first column is of a time from before anything was asked for.
+      await page.waitForFunction(() => document.querySelectorAll('.map g').length >= 59)
+      assert.deepEqual(await askedBefore(page, 'fleet.coreMinutes'), ['linux-amd'])
+      assert.ok((await labels(page)).every((label) => /last 6 hours$/.test(label!)), String(await labels(page)))
+      // And back on the overview, the others again.
+      await page.keyboard.press('Escape')
+      await page.keyboard.press('Escape')
+      await page.locator('[data-layer="page"]').waitFor({ state: 'detached' })
+      await later(page)
+      assert.deepEqual((await since(7)).filter((one) => one !== 'linux-amd new'), ['local new', 'wsl new'])
+    }))
+
+  test('until what there was before comes, what there is is drawn, and nothing is said of the period', () =>
+    on({ ...at('linux-amd', 'cpu'), clock: true }, async (page) => {
+      const drawnBars = (): Promise<number> => barsIn(sheet(page).locator('.card').first().locator('.over').first().locator('path'))
+      const half = await extremes(page)
+      assert.match(half.join(), /^Highest, \d\d:\d\d \d+%,Lowest, \d\d:\d\d \d+%,Average \d+%$/)
+      await answers(page, 'fleet.minutes', 'late')
+      const tall = (): Promise<number> => sheet(page).locator('.card').first().evaluate((card) => card.clientHeight)
+      const before = await tall()
+      await cover(page, '6 hours')
+      await later(page)
+      assert.deepEqual([await extremes(page), await tall(), (await labels(page))[0]], [[], before, 'CPU of render-box, Usage, last 6 hours'])
+      const few = await drawnBars()
+      assert.ok(few >= 2 && few <= 4, `${few} bars of twelve minutes`)
+      // Changed again before the answer: when it comes, it is of neither.
+      await cover(page, '1 hour')
+      await cover(page, '6 hours')
+      await page.evaluate(() => window.answer())
+      await later(page)
+      const whole = await extremes(page)
+      assert.ok((await drawnBars()) >= 29)
+      assert.match(whole.join(), /^Highest, \d\d:\d\d \d+%,Lowest, \d\d:\d\d \d+%,Average \d+%$/)
+      assert.notDeepEqual(whole, half)
+      await page.reload()
+      await sheet(page).getByText('Average').waitFor()
+      await later(page)
+      assert.deepEqual(await extremes(page), whole, 'the same as asking for it from the start')
+      await cover(page, '30 min')
+      assert.deepEqual(await extremes(page), half)
+    }))
+
+  test('with a worker that knows of nothing from before there is what there is and since when, and with one that does not answer it is awaited', async () => {
+    for (const how of ['old', 'never', 'late'] as const) {
+      await on({ ...longer(30, 'linux-amd', 'gpu'), old: how === 'old' }, async (page) => {
+        if (how !== 'old') await answers(page, 'fleet.minutes', how)
+        // Orca gives up one that takes longer than it is told to wait.
+        await page.evaluate(() => {
+          const { plugin } = window.fake.orca
+          const usual = plugin.request
+          plugin.request = (name, input, options) => Promise.race([usual(name, input, options), new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), options?.timeoutMs))])
+        })
+        await cover(page, '6 hours')
+        await later(page)
+        const plot = sheet(page).locator('.plot').first()
+        const since = plot.getByText(/^Since \d\d:\d\d$/)
+        if (how === 'late') {
+          assert.deepEqual([await extremes(page), await since.count()], [[], 0])
+          await page.clock.runFor(10_000)
+          await later(page)
+          assert.deepEqual([await extremes(page), await since.count()], [[], 0], 'nor does nobody answering say that there is nothing')
+          // It is asked again, and answers now.
+          await page.evaluate(() => window.answer())
+          await page.clock.runFor(MINUTE)
+          await read(page)
+          assert.deepEqual([(await extremes(page)).length, await since.count()], [3, 0])
+          return
+        }
+        assert.equal(await since.count(), 1, how)
+        assert.match((await plot.getAttribute('aria-label'))!, /last 6 hours, since \d\d:\d\d$/)
+        assert.match((await extremes(page)).join(), /^Highest, \d\d:\d\d \d+%,Lowest, \d\d:\d\d \d+%$/, 'and no average of a time that is not known')
+      })
+    }
+  })
+
+  test('one that nobody answers is still awaited, and nothing of a shorter time is said to be all there is', () =>
+    on(longer(60, 'linux-amd', 'gpu'), async (page) => {
+      const since = sheet(page).getByText(/^Since \d\d:\d\d$/)
+      await sheet(page).getByText('Average').first().waitFor()
+      // Once, and only the first of what is asked for from now on.
+      await page.evaluate(() => {
+        const { plugin } = window.fake.orca
+        const usual = plugin.request
+        let failed = false
+        plugin.request = (name, input, options) => {
+          if (name !== 'fleet.minutes' || failed) return usual(name, input, options)
+          failed = true
+          return Promise.reject(Object.assign(new Error('too slow'), { code: 'timeout' }))
+        }
+      })
+      await cover(page, '6 hours')
+      await later(page)
+      await page.clock.runFor(MINUTE / 2)
+      assert.deepEqual([await extremes(page), await since.count(), (await labels(page))[0]], [[], 0, 'GPU of render-box, Usage, last 6 hours'])
+      await cover(page, '1 hour')
+      await later(page)
+      assert.equal((await extremes(page)).length, 3, 'what was there is still so')
+      await cover(page, '6 hours')
+      await page.clock.runFor(MINUTE)
+      await read(page)
+      assert.deepEqual([(await extremes(page)).length, await since.count()], [3, 0])
+    }))
+
+  test('while it is paused nothing is said of after that, whatever period is chosen, and it goes on from there', () =>
+    on({ ...longer(30, 'linux-amd', 'cpu'), live: false }, async (page) => {
+      await sheet(page).getByText('Average').waitFor()
+      const pause = async (): Promise<void> => {
+        await page.keyboard.press('Escape')
+        await page.locator('[data-layer="page"]').getByRole('button', { name: 'Options' }).click()
+        await page.getByRole('menuitemcheckbox', { name: 'Pause the readings' }).click()
+        await card(page, 'cpu').locator('h2 button').click()
+        await sheet(page).getByText('Average').waitFor()
+      }
+      const clockIn = async (): Promise<string> => page.evaluate(() => new Intl.DateTimeFormat('en', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(Date.now()))
+      const half = await extremes(page)
+      await pause()
+      const at = await clockIn()
+      /** How many minutes before the pause an hour is, with midnight between them or not: one from after it is most of a day before. */
+      const minuteOf = (text: string): number => Number(/(\d\d):(\d\d)/.exec(text)![1]) * 60 + Number(/(\d\d):(\d\d)/.exec(text)![2])
+      const agoOf = (text: string): number => (minuteOf(at) - minuteOf(text) + 24 * 60) % (24 * 60)
+      // Twenty minutes of a load that it had not had. A reading too near the last one would take its place.
+      await page.clock.runFor(5_000)
+      await page.evaluate(() => window.fake.change((machines) => machines.map((machine) => ({ ...machine, cpu: { ...machine.cpu, percent: 99, perCore: machine.cpu.perCore!.map(() => 99) } }))))
+      for (let minute = 0; minute < 20; minute += 1) {
+        await page.clock.runFor(MINUTE)
+        await page.evaluate(() => window.fake.read())
+      }
+      for (const period of ['1 hour', '6 hours']) {
+        await cover(page, period)
+        await later(page)
+        const all = await extremes(page)
+        assert.equal(all.length, 3, period)
+        for (const text of all.slice(0, 2)) assert.ok(agoOf(text) <= 6 * 60, `${text}, and it was paused at ${at}`)
+        assert.ok(Number(/(\d+)%$/.exec(all[0]!)![1]) < 95, all[0])
+        // No more than six hours are kept, and some minutes have gone by since the pause.
+        assert.equal((await labels(page))[0]!.includes('since'), period === '6 hours')
+      }
+      await sheet(page).getByRole('button', { name: 'Heatmap' }).click()
+      await later(page)
+      await sheet(page).locator('.map').focus()
+      assert.match(plain((await sheet(page).locator('.map').getAttribute('aria-valuetext'))!), /: (\d|[1-8]\d)%$|no reading$/)
+      await cover(page, '30 min')
+      assert.deepEqual(await extremes(page), half)
+      await cover(page, '6 hours')
+      await pause()
+      await later(page)
+      assert.match((await extremes(page))[0]!, /(9\d|100)%$/, 'and now what there was meanwhile')
+    }))
+
+  test('a host that goes away while it is asked leaves the others as they are', () =>
+    on(longer(30), async (page) => {
+      await answers(page, 'fleet.minutes', 'late')
+      await cover(page, '6 hours')
+      await page.evaluate(() => window.fake.change((machines) => machines.filter(({ id }) => id !== 'linux-amd')))
+      await page.locator('[data-id="linux-amd"]').waitFor({ state: 'detached' })
+      await page.evaluate(() => window.answer())
+      await later(page)
+      const bars = await barsIn(graph(page, 'wsl', 'cpu').locator('.mean'))
+      assert.ok(bars > 15, `${bars}`)
+      assert.equal(await page.locator('.host').count(), 2)
+    }))
+
+  test('hidden or paused nothing is asked for, and shown again only what is new', () =>
+    on(longer(360, 'linux-amd', 'gpu'), async (page) => {
+      assert.deepEqual(await askedBefore(page), ['linux-amd'])
+      await become(page, 'hidden')
+      await page.clock.runFor(3 * MINUTE)
+      assert.equal((await askedBefore(page)).length, 1)
+      await become(page, 'visible')
+      await later(page)
+      assert.deepEqual(await askedBefore(page), ['linux-amd', 'linux-amd new'])
+      const pause = async (): Promise<void> => {
+        await page.locator('[data-layer="page"]').getByRole('button', { name: 'Options' }).click()
+        await page.getByRole('menuitemcheckbox', { name: 'Pause the readings' }).click()
+      }
+      await page.keyboard.press('Escape')
+      await pause()
+      await page.clock.runFor(3 * MINUTE)
+      assert.equal((await askedBefore(page)).length, 2)
+      await pause()
+      await read(page)
+      assert.equal((await askedBefore(page)).length, 3)
+      await card(page, 'gpu').locator('h2 button').click()
+      // Hidden for longer than the half hour, nothing is said of all of it until it is all here.
+      await answers(page, 'fleet.minutes', 'late')
+      await become(page, 'hidden')
+      await page.clock.runFor(40 * MINUTE)
+      await become(page, 'visible')
+      await read(page)
+      assert.deepEqual(await extremes(page), [])
+      await page.evaluate(() => window.answer())
+      await later(page)
+      // Its own readings stopped too, and so there is no average.
+      assert.equal((await extremes(page)).length, 2)
+    }))
+
+  test('a host that has not been read for so long has a hole, with since when, in sight and for a screen reader', () =>
+    on({ ...longer(360, 'mac-intel', 'memory'), scene: 'macs' }, async (page) => {
+      const plot = sheet(page).locator('.plot').first()
+      await plot.getByText(/^Since \d\d:\d\d$/).waitFor()
+      assert.match((await plot.getAttribute('aria-label'))!, /last 6 hours, since \d\d:\d\d$/)
+      await plot.focus()
+      await page.keyboard.press('Home')
+      assert.match(plain((await plot.getAttribute('aria-valuetext'))!), /^\d\d:\d\d-\d\d:\d\d: no reading$/, 'and not a zero')
+      await page.keyboard.press('End')
+      assert.match(plain((await plot.getAttribute('aria-valuetext'))!), /^\d\d:\d\d-\d\d:\d\d: \d+%$/)
+      // What is written in it stays in it.
+      const [text, first] = [(await plot.locator('i').boundingBox())!, await plot.locator('.graph path').first().evaluate((path) => path.getBoundingClientRect().left)]
+      assert.ok(text.x + text.width <= first, `${text.x + text.width} and ${first}`)
+      assert.deepEqual((await extremes(page)).length, 2, 'of less than half of it there is no average')
+    }))
 
   test('processes are asked for while something on screen names them, and not otherwise', () =>
     on({ live: false, clock: true }, async (page) => {
@@ -2527,13 +2958,13 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   const places: [Scene, string, string[]][] = [
     ['one', 'local', ['cpu', 'memory', 'processes', 'gpu', 'temperature', 'battery']],
-    ['three', 'linux-amd', ['cpu', 'memory', 'processes', 'gpu', 'power', 'network', 'disk']],
+    ['three', 'linux-amd', ['cpu', 'memory', 'processes', 'gpu', 'temperature', 'power', 'network', 'disk']],
     ['three', 'local', ['cpu', 'memory', 'gpu', 'temperature', 'power', 'battery']],
     ['three', 'wsl', ['disk']],
     ['odd', 'local', ['cpu', 'gpu', 'disk']],
     ['odd', 'blocked', ['memory']],
     ['laptops', 'local', ['power', 'battery']],
-    ['laptops', 'dozing', ['power', 'memory']],
+    ['laptops', 'dozing', ['power', 'memory', 'temperature']],
     ['sparse', 'basic', ['cpu']]
   ]
   /** What sticks out of a layer, or is cut short without saying so. */
@@ -2552,6 +2983,10 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   for (const [scene, host, part] of places.flatMap(([scene, host, parts]) => [undefined, ...parts].map((part) => [scene, host, part] as const))) {
     test(`nor of ${scene}/${host} ${part ?? 'page'}`, () =>
       atEachWidth({ ...at(host, part), scene }, async (page, width) => assert.deepEqual(await spilt(page, part ? 'part' : 'page'), [], `at ${width}`)))
+  }
+  for (const [scene, host, part] of [['three', 'local', undefined], ['three', 'local', 'battery'], ['three', 'linux-amd', 'power'], ['three', 'linux-amd', 'disk'], ['macs', 'mac-intel', undefined], ['macs', 'mac-intel', 'cpu']] as const) {
+    test(`nor of ${scene}/${host} ${part ?? 'page'} in six hours`, () =>
+      atEachWidth({ ...longer(360, host, part), scene }, async (page, width) => assert.deepEqual(await spilt(page, part ? 'part' : 'page'), [], `at ${width}`)))
   }
   for (const [how, long] of [['one word', (letters: number) => 'M'.repeat(letters)], ['several', (letters: number) => 'Backup Plus '.repeat(12).slice(0, letters)]] as const) {
     test(`nor of any card with the longest names there can be, in ${how}`, () =>

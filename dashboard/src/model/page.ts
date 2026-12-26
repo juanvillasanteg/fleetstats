@@ -4,7 +4,7 @@ import type { Cores } from '../data/cores.ts'
 import { say } from '../text/index.ts'
 import { lasting, latency, memoryTotal } from '../text/figures.ts'
 import type { Age } from './coming.ts'
-import { modelName, parentOf, tagOf, type Fleet } from './fleet.ts'
+import { modelName, parentOf, tagOf, type Fleet, type Machine } from './fleet.ts'
 import { PARTS, type Part } from './host.ts'
 import { CARDS, fillRows } from './layout.ts'
 import { VIEWS } from './parts/index.ts'
@@ -13,7 +13,7 @@ import { isComing, isRead } from './status.ts'
 import { howOf } from './story.ts'
 import { joined, noteOf, notNow, some, type CardView, type Host, type Note, type PanelView } from './view.ts'
 
-export function hostOf(machine: MachineView, fleet: Fleet, cores: Cores | null, processes: Processes, by: Host['by'] = 'cpu', coming: Age | null = null): Host {
+export function hostOf(machine: Machine, fleet: Fleet, cores: Cores | null, processes: Processes, by: Host['by'] = 'cpu', coming: Age | null = null): Host {
   return { machine, fleet, guest: parentOf(machine, fleet.machines) !== null, cores, processes, by, coming }
 }
 

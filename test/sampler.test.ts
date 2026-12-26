@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 import type { MacMemory } from '../src/model.ts'
-import { cpuDelta, LocalSampler, type CpuInfo, type OsSource } from '../src/sampler.ts'
+import { cpuDelta, LocalSampler, SYSTEM_WAIT_MS, type CpuInfo, type OsSource, type SystemReader } from '../src/sampler.ts'
 import { FakeTime, flush, macMemory } from './helpers.ts'
 
 const cpu = (user: number, sys: number, idle: number): CpuInfo => ({
@@ -15,6 +15,37 @@ test('cpuDelta is busy time over total time, per core and overall', () => {
   assert.ok(d)
   assert.deepEqual(d.perCore, [50, 0])
   assert.equal(Math.round(d.total * 100) / 100, 25)
+  assert.equal(Math.round(d.system! * 100) / 100, 12.5)
+})
+
+// The system's is the kernel's own work, interrupts included, and the rest is of the programs, at any priority.
+test('cpuDelta tells the time of the system from that of the programs, and means the same on every system', () => {
+  const at = (user: number, nice: number, sys: number, idle: number, irq: number): CpuInfo => ({ model: 'x', times: { user, nice, sys, idle, irq } })
+  const before = [at(0, 0, 0, 0, 0), at(0, 0, 0, 0, 0)]
+  const shares = (after: CpuInfo[], options: Parameters<typeof cpuDelta>[2]): number[] => {
+    const { total, system } = cpuDelta(before, after, options)!
+    return [total, system!].map((value) => Math.round(value * 10) / 10)
+  }
+  // Linux gives interrupts apart, and leaves out what waits for the disk or is taken by a hypervisor: here, 200 ms of each core.
+  assert.deepEqual(shares([at(200, 100, 80, 400, 20), at(0, 0, 0, 800, 0)], { platform: 'linux', elapsedMs: 1_000 }), [20, 5])
+  // Windows has them in the time of the system already.
+  assert.deepEqual(shares([at(300, 0, 100, 600, 60), at(0, 0, 0, 1_000, 0)], { platform: 'win32' }), [20, 5])
+  // A Mac has them there too, and gives none.
+  assert.deepEqual(shares([at(200, 100, 100, 600, 0), at(0, 0, 0, 1_000, 0)], { platform: 'darwin' }), [20, 5])
+  // Of what Windows takes for its own, 400 ms were of the programs in a virtual machine.
+  assert.deepEqual(shares([at(0, 0, 500, 500, 60), at(0, 0, 0, 1_000, 0)], { platform: 'win32', guestMs: 400 }), [25, 5])
+  // One that says it for all the cores together (a Mac over SSH).
+  assert.deepEqual(shares([at(400, 0, 0, 600, 0), at(0, 0, 0, 1_000, 0)], { platform: 'darwin', systemMs: 100 }), [20, 5])
+})
+
+test('the time of the system is never more than there was, nor less than nothing', () => {
+  // On Windows it is worked out from two counters that are not read at the same moment, and can go back.
+  assert.equal(cpuDelta([cpu(0, 50, 0)], [cpu(100, 40, 910)])!.system, 0)
+  const all = cpuDelta([cpu(50, 0, 0)], [cpu(40, 100, 910)])!
+  assert.equal(all.system, all.total)
+  assert.equal(cpuDelta([cpu(0, 0, 0)], [cpu(10, 0, 990)], { systemMs: 500 })!.system, 1)
+  assert.equal(cpuDelta([cpu(0, 0, 0)], [cpu(10, 0, 990)], { systemMs: -500 })!.system, 0)
+  assert.equal(cpuDelta([cpu(0, 0, 0)], [cpu(0, 100, 900)], { guestMs: 130 })!.system, 0)
 })
 
 test('cpuDelta cannot compare readings with a different core count, or no baseline', () => {
@@ -24,7 +55,7 @@ test('cpuDelta cannot compare readings with a different core count, or no baseli
 
 test('cpuDelta treats a counter that went backwards as idle', () => {
   const d = cpuDelta([cpu(500, 0, 500)], [cpu(100, 0, 600)])
-  assert.deepEqual(d, { total: 0, perCore: [0] })
+  assert.deepEqual(d, { total: 0, perCore: [0], system: 0 })
 })
 
 // Node on Windows gives `sys` as kernel time less idle, which already holds interrupt time.
@@ -32,7 +63,7 @@ test('cpuDelta on Windows does not count interrupt time twice', () => {
   const at = (user: number, sys: number, idle: number, irq: number): CpuInfo => ({ model: 'x', times: { user, nice: 0, sys, idle, irq } })
   const before = [at(0, 0, 0, 0)]
   const after = [at(100, 100, 800, 80)] // 80 ms of interrupts, inside the 100 ms of sys
-  assert.deepEqual(cpuDelta(before, after, { platform: 'win32' }), { total: 20, perCore: [20] })
+  assert.deepEqual(cpuDelta(before, after, { platform: 'win32' }), { total: 20, perCore: [20], system: 10 })
   // Elsewhere `irq` is its own slice of the time.
   assert.equal(Math.round(cpuDelta(before, after, { platform: 'linux' })!.total * 10) / 10, 25.9)
   assert.equal(Math.round(cpuDelta(before, after)!.total * 10) / 10, 25.9)
@@ -72,7 +103,7 @@ test('LocalSampler times its own readings, for Linux', () => {
   const sampler = new LocalSampler(source, null, () => clock)
   i = 1
   clock = 5_000
-  assert.deepEqual(sampler.sample().cpu, { total: 30, perCore: [30] })
+  assert.deepEqual(sampler.sample().cpu, { total: 30, perCore: [30], system: 0 })
 })
 
 test('LocalSampler reports CPU since its previous reading', () => {
@@ -98,7 +129,7 @@ test('LocalSampler reports CPU since its previous reading', () => {
   assert.equal(sampler.latest(), null)
   i = 1
   const first = sampler.sample()
-  assert.deepEqual(first.cpu, { total: 25, perCore: [40, 10] })
+  assert.deepEqual(first.cpu, { total: 25, perCore: [40, 10], system: 5 })
   assert.equal(first.cpuModel, 'Example CPU')
   assert.equal(first.cores, 2)
   assert.deepEqual(first.memory, { total: 8_000, free: 8_000 }) // free is capped at total
@@ -106,7 +137,7 @@ test('LocalSampler reports CPU since its previous reading', () => {
   assert.equal(first.uptimeSec, 13)
   i = 2
   const second = sampler.sample()
-  assert.deepEqual(second.cpu, { total: 0, perCore: [0, 0] })
+  assert.deepEqual(second.cpu, { total: 0, perCore: [0, 0], system: 0 })
   assert.equal(sampler.latest(), second)
   assert.equal(second.coreGroups, null, 'no split until one is handed in')
   sampler.setCoreGroups([
@@ -138,6 +169,66 @@ test('LocalSampler survives os.cpus() returning nothing', () => {
   const s = new LocalSampler(source).sample()
   assert.equal(s.cpu, null)
   assert.equal(s.cores, 3)
+})
+
+test('on Windows, what a virtual machine does is of the programs, by what is known at the moment the total is read; without it there is a total and no more', async () => {
+  const time = new FakeTime()
+  const did = cpu(0, 0, 0)
+  /** The core works for a second, so much of it for programs and so much for the kernel. */
+  const work = (user: number, sys: number): void => {
+    did.times.user += user
+    did.times.sys += sys
+    did.times.idle += 1_000 - user - sys
+  }
+  let tell: (ms: number | null) => void = () => {}
+  let end: () => void = () => {}
+  const system: SystemReader = {
+    refresh: (_watched, guests) => {
+      tell = guests!
+      return new Promise((resolve) => (end = resolve))
+    },
+    snapshot: () => null
+  }
+  const source: OsSource = { ...macSource(() => 1), platform: () => 'win32', cpus: () => [structuredClone(did)] }
+  const sampler = new LocalSampler(source, null, () => time.now(), time, system)
+  const shares = (): unknown[] => {
+    const { total, system: own } = sampler.sample().cpu!
+    return [Math.round(total), own]
+  }
+  /** A reading that is told that they have run for so long, and has something else to wait for. */
+  const read = async (guests: number | null, meanwhile = (): void => {}): Promise<unknown[]> => {
+    const ready = sampler.prepare()
+    tell(guests)
+    meanwhile()
+    end()
+    await ready
+    return shares()
+  }
+  work(100, 400)
+  assert.deepEqual(await read(9_000), [50, undefined], 'how long since the reading before is not known yet')
+  work(100, 400)
+  assert.deepEqual(await read(9_300, () => work(0, 1_000)), [50, 10], 'what comes after it was told is of the next one')
+  work(100, 0)
+  assert.deepEqual(await read(9_900), [55, 20])
+  work(100, 400)
+  assert.deepEqual(await read(9_900), [50, 40], 'none has run')
+  work(100, 400)
+  assert.deepEqual(await read(null), [50, undefined], 'there are some, and nobody knows how long')
+  work(100, 400)
+  assert.deepEqual(await read(10_000), [50, undefined])
+  work(100, 400)
+  assert.deepEqual(await read(10_100), [50, 30])
+  work(100, 400)
+  assert.deepEqual(await read(300), [50, undefined], 'one of them has ended')
+  // PowerShell is busy: it is not waited for, and what it says too late is of no reading.
+  work(100, 400)
+  const ready = sampler.prepare()
+  await time.advance(SYSTEM_WAIT_MS)
+  await ready
+  tell(400)
+  assert.deepEqual(shares(), [50, undefined])
+  work(200, 0)
+  assert.deepEqual(shares(), [20, undefined])
 })
 
 function macSource(now: () => number): OsSource {

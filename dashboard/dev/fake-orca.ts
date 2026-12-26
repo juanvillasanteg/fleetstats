@@ -3,6 +3,7 @@
 import { CoreRing } from '../../src/core-history.ts'
 import type { FleetSnapshot, FleetUpdate, HistoryColumns, MachineView, PackedCores, SshTest } from '../../src/model.ts'
 import { isSure } from '../../src/same-host.ts'
+import { loadsAt, SixHours } from './six-hours.ts'
 import { ALIASES, healthOf, host, KINDS, processesFor, SCENES, THRESHOLDS, unread, type Scene } from './samples.ts'
 
 /** What comes of trying to connect to a host: it is the one that Orca has, it is another, that
@@ -16,8 +17,8 @@ export type FakeOptions = {
   every?: number
   /** False: no new readings. */
   live?: boolean
-  /** The worker is one from before it kept what each core does, and said that Orca has told it which
-   *  hosts there are. */
+  /** The worker is one from before it kept what each core does and more than half an hour, and said that
+   *  Orca has told it which hosts there are. */
   old?: boolean
   /** The worker answers with an error, or never. */
   broken?: 'error' | 'silent'
@@ -33,14 +34,11 @@ export type FakeOptions = {
 
 export type FakeOrca = ReturnType<typeof fakeOrca>
 
-/** What each core of a host has done: its share of the load at each reading, going up and down. */
+/** What each core of a host has done in its half hour. */
 function coresOf({ cpu, history }: MachineView): PackedCores | null {
   if (!cpu.perCore || !cpu.percent) return null
   const ring = new CoreRing(cpu.perCore.length)
-  history.t.forEach((at, k) => {
-    const scale = (history.cpu[k] ?? 0) / cpu.percent!
-    ring.add(cpu.perCore!.map((load, i) => Math.min(100, load * scale * (0.75 + 0.25 * Math.sin(at / 9e4 + i * 2.4)))), at)
-  })
+  history.t.forEach((at, k) => ring.add(loadsAt(cpu, history.cpu[k] ?? 0, at), at))
   return ring.pack()
 }
 
@@ -49,6 +47,7 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
   /** What the panel asked for, for the tests to look at. */
   const requests: { name: string; input: unknown }[] = []
   let machines: MachineView[] = SCENES[scene](Date.now(), every)
+  const sixHours = new SixHours()
   let listed = true
   let seq = 1
   let beat = 0
@@ -112,6 +111,9 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
       const point: HistoryColumns = { t: [now], cpu: [roll(machine.cpu.percent, 6)], mem: [roll(history.mem.at(-1), 0.6)] }
       if (history.ram) point.ram = [roll(history.ram.at(-1), 0.6)]
       if (history.ce) point.ce = [1]
+      if (history.cs) point.cs = [Math.min(point.cpu[0]!, roll(history.cs.at(-1), 2)!)]
+      if (history.ct) point.ct = [system?.temp?.cpuC ?? null]
+      if (history.gt) point.gt = [system?.temp?.gpuC ?? null]
       if (history.gpu) point.gpu = [roll(history.gpu.at(-1), 6)]
       if (history.vram) point.vram = [history.vram.at(-1)!]
       if (history.rx) Object.assign(point, { rx: [roll(history.rx.at(-1), 1e6, 1e9)], tx: [roll(history.tx!.at(-1), 1e5, 1e9)] })
@@ -129,7 +131,7 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
       const percent = (point.ram ?? point.mem)[0]!
       return {
         ...machine, updatedAt: now, lastSeenAt: now,
-        cpu: { ...machine.cpu, percent: point.cpu[0]!, perCore: machine.cpu.perCore?.map((core) => roll(core, 12)!) ?? null },
+        cpu: { ...machine.cpu, percent: point.cpu[0]!, ...(point.cs && { system: point.cs[0]! }), perCore: machine.cpu.perCore?.map((core) => roll(core, 12)!) ?? null },
         memory: { ...memory, percent, used: (percent / 100) * memory.total, available: (1 - percent / 100) * memory.total },
         health: healthOf(point.cpu[0]!, point.mem[0]!, machine.cpu.source === 'load'),
         system: system && {
@@ -217,6 +219,13 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
           const { id } = input as { id: string }
           const machine = machines.find((one) => one.id === id)
           return Promise.resolve({ machineId: id, cores: machine ? coresOf(machine) : null })
+        }
+        if ((name === 'fleet.minutes' || name === 'fleet.coreMinutes') && !old) {
+          const { id, since, rev } = input as { id: string; since?: number; rev?: number }
+          const machine = machines.find((one) => one.id === id)
+          const { ring, cores } = machine ? sixHours.of(machine) : { ring: null, cores: null }
+          const minutes = (name === 'fleet.minutes' ? ring?.minutes(Date.now(), since, rev) : cores?.packMinutes(Date.now(), since, rev)) ?? null
+          return Promise.resolve({ machineId: id, minutes })
         }
         if (name === 'fleet.ssh') return Promise.resolve({ chosen: [...chosen].map(([id, alias]) => ({ id, alias })), aliases })
         const { id = null, alias = null } = (input ?? {}) as { id?: string | null; alias?: string }

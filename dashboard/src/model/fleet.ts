@@ -1,7 +1,13 @@
 // What everything the panel says about a host is worked out from, and what it is called.
-import type { FleetThresholds, HistoryColumns, MachineView } from '../../../src/model.ts'
+import type { FleetThresholds, MachineView, MinuteFigure, Minutes } from '../../../src/model.ts'
+import { MINUTE_MS } from '../../../src/history.ts'
 import { known, type Series } from '../charts/slots.ts'
+import { endOf, type Past } from '../data/past.ts'
 import { say } from '../text/index.ts'
+
+/** A host as the worker tells of it and, while a longer time than its half hour is looked at, what there was
+ *  before that. */
+export type Machine = MachineView & { past?: Past<Minutes> }
 
 export type Fleet = {
   machines: readonly MachineView[]
@@ -55,30 +61,63 @@ export function modelName(name: string | null | undefined): string | null {
   return short || null
 }
 
-/** What each history of a host is called here, and the worker's column for it. `mem` and `power`
- *  are worked out (seriesOf). */
-const COLUMNS = { tot: 'cpu', gpu: 'gpu', vram: 'vram', bat: 'bat', down: 'rx', up: 'tx', dr: 'dr', dw: 'dw', cpuw: 'cw', gpuw: 'gw' } as const
-export type SeriesName = keyof typeof COLUMNS | 'mem' | 'power'
+/** What each history of a host is called here, and the worker's column for it. */
+const FIGURES = { tot: 'cpu', sys: 'cs', user: 'user', mem: 'mem', pressure: 'mem', gpu: 'gpu', vram: 'vram', bat: 'bat', down: 'rx', up: 'tx', dr: 'dr', dw: 'dw', cpuw: 'cw', gpuw: 'gw', power: 'watts', cput: 'ct', gput: 'gt' } as const satisfies Record<string, MinuteFigure>
+export type SeriesName = keyof typeof FIGURES
 type Column = (number | null)[] | undefined
+type Columns = { [K in MinuteFigure]?: Column }
 
-/** The watts of both chips added up; where only one is kept, that one. A reading missing from
- *  either is missing from the sum, which would else drop for as long as it is. */
-function powerOf({ cw, gw }: HistoryColumns): Column {
-  if (!cw || !gw) return cw ?? gw
-  return cw.map((watts, i) => (known(watts) && known(gw[i]) ? watts + gw[i] : null))
-}
-
-function columnOf({ history, memory }: MachineView, name: SeriesName): Column {
-  if (name === 'power') return powerOf(history)
+/** The figure of a host that goes by this name, of those that any of these columns has. */
+function figureOf({ memory }: MachineView, name: SeriesName, all: readonly Columns[]): MinuteFigure {
+  const has = (figure: MinuteFigure): boolean => all.some((columns) => columns[figure])
   // Memory is RAM in use where the machine says it (a Mac), as its figure is.
-  if (name === 'mem') return memory?.kind === 'used' && history.ram ? history.ram : history.mem
-  return history[COLUMNS[name]]
+  if (name === 'mem' && memory?.kind === 'used' && has('ram')) return 'ram'
+  // The watts of both chips added up; where only one is kept, that one.
+  if (name === 'power' && !(has('cw') && has('gw'))) return has('cw') ? 'cw' : 'gw'
+  return FIGURES[name]
 }
 
-/** A host's readings of one thing over time, or null where it was never read. */
-export function seriesOf(machine: MachineView, name: SeriesName): Series | null {
-  const column = columnOf(machine, name)
-  return column?.some(known) ? { t: machine.history.t, v: column } : null
+/** Two columns as one. A reading missing from either is missing from it, which would else jump for as long
+ *  as it is. */
+const both = (one: Column, other: Column, make: (one: number, other: number) => number): Column =>
+  one && other && one.map((value, i) => (known(value) && known(other[i]) ? make(value, other[i]) : null))
+
+/** A figure in some columns. What both chips draw, and what the programs take of the processor, which is
+ *  what the system leaves, are worked out where they are not told. */
+function columnOf(columns: Columns, figure: MinuteFigure): Column {
+  const { cpu, cs, cw, gw } = columns
+  if (figure === 'watts') return columns.watts ?? both(cw, gw, (one, other) => one + other)
+  if (figure === 'user') return both(cpu, cs, (all, system) => all - system)
+  return columns[figure]
+}
+
+/** A host's readings of one thing in the last half hour, or null where there is none: what is told of what is
+ *  to come goes by these, whatever the time that is looked at. */
+export function recentOf(machine: MachineView, name: SeriesName): Series | null {
+  const { history } = machine
+  const v = columnOf(history, figureOf(machine, name, [history]))
+  return v?.some(known) ? { t: history.t, v } : null
+}
+
+/** The same for all the time that is looked at. The minutes there are go before the readings since then. */
+export function seriesOf(machine: Machine, name: SeriesName): Series | null {
+  const { history, past } = machine
+  if (!past) return recentOf(machine, name)
+  const { kept, awaited } = past
+  const first = Math.min(history.t[0] ?? Number.POSITIVE_INFINITY, kept ? kept.t[0]! - MINUTE_MS / 2 : Number.POSITIVE_INFINITY)
+  const whole = awaited ? { awaited } : { since: first }
+  if (!kept) {
+    const series = recentOf(machine, name)
+    return series && { ...series, ...whole }
+  }
+  const figure = figureOf(machine, name, [history, kept.mean])
+  const end = endOf(kept)
+  let from = history.t.length
+  while (from > 0 && history.t[from - 1]! > end) from -= 1
+  const t = history.t.slice(from)
+  // With nulls for those of which there is nothing.
+  const v = [...(columnOf(kept.mean, figure) ?? kept.t.map(() => null)), ...(columnOf(history, figure)?.slice(from) ?? t.map(() => null))]
+  return v.some(known) ? { t: [...kept.t, ...t], v, minutes: kept.t.length, high: kept.high[figure], low: kept.low[figure], ...whole } : null
 }
 
 export type System = 'mac' | 'windows' | 'linux'

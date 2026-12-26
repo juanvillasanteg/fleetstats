@@ -11,6 +11,7 @@
   import Block from './blocks/Block.svelte'
   import Cores from './blocks/Cores.svelte'
   import GraphCard from './blocks/GraphCard.svelte'
+  import LoadCard from './blocks/LoadCard.svelte'
   import PairCard from './blocks/PairCard.svelte'
   import ProcessTable from './blocks/ProcessTable.svelte'
   import Title from './blocks/Title.svelte'
@@ -34,7 +35,7 @@
   const title = $derived(current?.name ?? say(`part.${part}`))
   const whose = $derived({ part: title, host: name })
   /** Whether there is a graph of a time that can be chosen. */
-  const timed = $derived(view.blocks.some(({ kind }) => kind === 'graph' || kind === 'pair' || kind === 'cores'))
+  const timed = $derived(view.blocks.some(({ kind }) => kind === 'graph' || kind === 'pair' || kind === 'load'))
   const step = () => ({ y: 8, opacity: 0.2, duration: isCalm() ? 0 : 180 })
 </script>
 
@@ -63,6 +64,8 @@
         <GraphCard chart={block.chart} height={block.height} {whose} {look} {period} {now} />
       {:else if block.kind === 'pair'}
         <PairCard pair={block.pair} height={block.height} {whose} {look} {period} {now} />
+      {:else if block.kind === 'load'}
+        <LoadCard {block} {whose} {look} {period} {now} />
       {:else if block.kind === 'cores'}
         <Cores {block} {panel} {look} {period} {now} />
       {:else if block.kind === 'processes'}

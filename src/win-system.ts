@@ -32,6 +32,9 @@
 //   power     `pow` with every reading, a second apart at least: the energy the CPU has used,
 //             from which the watts between two answers; and the GPU's watts from the line of
 //             nvidia-smi above
+//   guests    `vms` every reading: how long the virtual machines have run, WSL 2 among them, which the
+//             sampler takes out of the system's part of the CPU's time (cpuDelta in src/sampler.ts).
+//             It is told as soon as it is known, for that time to be read at the same moment
 //   memory    `mem` every reading: what Task Manager's memory page shows besides "In use"
 //             (available, committed, cached, paged and non-paged pool)
 //
@@ -196,6 +199,13 @@ function isMissing(error: ExecResult['error']): boolean {
 
 /** Physical memory or a commit limit beyond this is nonsense (Windows' limit is 128 TB). */
 const MAX_MEMORY_BYTES = 2 ** 50
+
+/** `vms`'s answer, `{ t }`: how long the virtual machines have run, in ms; null where that is not
+ *  known. */
+export function parseVmsAnswer(answer: unknown): number | null {
+  const a = record(answer)
+  return a && isCount(a.t) ? a.t : null
+}
 
 /** `mem`'s answer, `{ a, c, cl, pp, np, k }`: available bytes, the commit charge and limit, paged
  *  and non-paged pool, and the standby and modified lists; null without an available figure. */
@@ -389,10 +399,11 @@ export class WindowsSystemReader {
     this.childEnv = nvidiaSmiEnv(env)
   }
 
-  /** Reads what is due. A refresh still running is joined, not started again. */
-  refresh(watched = false): Promise<void> {
+  /** Reads what is due. A refresh still running is joined, not started again, and says nothing to
+   *  `guests`. */
+  refresh(watched = false, guests?: (ms: number | null) => void): Promise<void> {
     if (this.platform !== 'win32') return Promise.resolve()
-    this.running ??= this.readDue(watched)
+    this.running ??= this.readDue(watched, guests)
       .catch(() => undefined)
       .finally(() => {
         this.running = null
@@ -412,13 +423,16 @@ export class WindowsSystemReader {
   }
 
 
-  private async readDue(watched: boolean): Promise<void> {
+  private async readDue(watched: boolean, guests?: (ms: number | null) => void): Promise<void> {
     const now = this.mono()
     const heavy = this.heavyAllowed()
     // PowerShell answers one request at a time, in the order asked. The network first: it reads no
     // performance counters, so a new PowerShell has answered something before any counter read
     // can stall, which is what lets the host leave a stalling command alone (src/win-host.ts).
-    const jobs: Promise<void>[] = [this.readNet(), this.readMemory()]
+    // Then the guests, which the sampler waits for: what else is due can take longer.
+    const jobs: Promise<void>[] = [this.readNet()]
+    if (guests) jobs.push(this.ask('vms').then((answer) => guests(parseVmsAnswer(answer))))
+    jobs.push(this.readMemory())
     if (heavy && due(this.diskIoTriedAt, now, SYSTEM_CADENCE.diskIoMs)) jobs.push(this.readDiskIo(now))
     // While a panel shows this computer, the GPU and the thermal zone are read more often.
     if (heavy && due(this.gpuTriedAt, now, cadenceOf(SYSTEM_CADENCE.gpuMs, watched))) jobs.push(this.readGpu(now))

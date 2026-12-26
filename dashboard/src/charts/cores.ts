@@ -9,17 +9,30 @@ const GROUP_GAP = 10
 /** Where each core's bar is: `x` and `width`, in the order they are drawn. */
 export function coreSlots(groups: readonly Group[], width: number): { core: number; x: number; width: number }[] {
   const count = groups.reduce((sum, group) => sum + group.count, 0)
-  const step = (width - GROUP_GAP * (groups.length - 1)) / Math.max(1, count)
+  const step = Math.max(0, width - GROUP_GAP * (groups.length - 1)) / Math.max(1, count)
   // With many cores the space between them would take all there is.
   let gap = 3
   if (step < 8) gap = step < 3 ? 0.5 : 1
   const out: { core: number; x: number; width: number }[] = []
   let x = 0
   for (const group of groups) {
-    for (let i = 0; i < group.count; i += 1) out.push({ core: group.start + i, x: x + i * step, width: step - gap })
+    for (let i = 0; i < group.count; i += 1) out.push({ core: group.start + i, x: x + i * step, width: Math.max(0, step - gap) })
     x += group.count * step + GROUP_GAP
   }
   return out
+}
+
+/** The numbers under the bars: of every core, or of one in so many when they do not all fit. `x` is the
+ *  middle of its bar. */
+export function coreLabels(groups: readonly Group[], width: number): { core: number; x: number }[] {
+  const slots = coreSlots(groups, width)
+  const room = 5 + 7 * String(slots.length).length
+  const step = slots.length > 1 ? slots[1]!.x - slots[0]!.x : 0
+  // Nor is there any with no room for the bars themselves.
+  if (step <= 0) return []
+  let every = 1
+  while (step * every < room) every *= 2
+  return groups.flatMap(({ start, count }) => slots.filter(({ core }) => core >= start && core < start + count).filter((_, i) => i % every === 0).map(({ core, x, width }) => ({ core, x: x + width / 2 })))
 }
 
 const round = (value: number): number => Math.round(value * 100) / 100

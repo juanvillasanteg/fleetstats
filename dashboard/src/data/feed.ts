@@ -2,7 +2,7 @@
 // are worth drawing. Nothing arrives while the panel is hidden or paused, and nothing runs then.
 import type { PackedCores, Showing } from '../../../src/model.ts'
 import type { ProcessAnswer } from '../model/processes.ts'
-import { createFleetBinding, type FleetOrca, type FleetView } from './binding.ts'
+import { createFleetBinding, type FleetBinding, type FleetOrca, type FleetView } from './binding.ts'
 
 /** With no reading for this long the hosts are drawn again anyway: "last seen 5 min ago" goes on. */
 const IDLE_MS = 15_000
@@ -12,7 +12,8 @@ const PROCESSES_MS = 1_000
 /** The part of the frame's `window.orca` the panel uses. */
 export type FrameOrca = FleetOrca & { readonly locale?: string }
 
-export type Feed = {
+/** What is asked for once and goes straight to the worker: the reads a host is due, and what it did before. */
+export type Feed = Pick<FleetBinding, 'retry' | 'minutes' | 'coreMinutes'> & {
   /** Tells the worker that something else is on screen, or that it is wanted at another pace. */
   watch(showing: Showing): void
   pause(paused: boolean): void
@@ -22,8 +23,6 @@ export type Feed = {
   /** Asks for what each core of a host has done while it is on screen: now, and when the panel is
    *  shown again after being hidden, as nothing arrived meanwhile. Returns what stops it. */
   watchCores(id: string, onAnswer: (cores: PackedCores | null) => void): () => void
-  /** Reads a host that is not answering now, without waiting for its next turn. */
-  retry(id: string): Promise<boolean>
 }
 
 /** `onView` gets every change with the worker's time, which its readings are dated by. */
@@ -77,6 +76,8 @@ export function openFeed(orca: FrameOrca, showing: Showing, onView: (view: Fleet
       ask()
       return () => awake.delete(ask)
     },
-    retry: binding.retry
+    retry: binding.retry,
+    minutes: binding.minutes,
+    coreMinutes: binding.coreMinutes
   }
 }

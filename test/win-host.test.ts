@@ -38,7 +38,7 @@ describe('the script', () => {
 
   test('every command is there, and the counters by their English names', () => {
     for (const command of HOST_COMMANDS) assert.ok(HOST_SCRIPT.includes(`'${command}' { $r = `), command)
-    for (const name of ['PhysicalDisk', 'Disk Read Bytes/sec', 'Disk Write Bytes/sec', 'GPU Engine', 'utilization percentage', 'Process', 'id process', 'creating process id', '% processor time', 'working set - private', 'elapsed time']) {
+    for (const name of ['PhysicalDisk', 'Disk Read Bytes/sec', 'Disk Write Bytes/sec', 'GPU Engine', 'utilization percentage', 'Process', 'id process', 'creating process id', '% processor time', 'working set - private', 'elapsed time', 'Hyper-V Hypervisor Virtual Processor', 'Hyper-V Hypervisor Root Virtual Processor', '% total run time']) {
       assert.ok(HOST_SCRIPT.includes(`'${name}'`), name)
     }
     assert.ok(HOST_SCRIPT.includes('[Console]::In.ReadLine()'))
@@ -170,6 +170,55 @@ function Counters($name) {
       assert.deepEqual(changed, [[nvidia(null)], [nvidia(10)], [nvidia(0, null)], [nvidia(30, null)], [nvidia(40)]])
       assert.deepEqual(none, [[], [nvidia(null)], [nvidia(30)]])
     })
+  })
+
+  /** What there is of virtual machines at a reading: `runs` is how long each virtual processor has run,
+   *  in units of 100 ns, or null when the counters cannot be read; `root`, whether Windows' hypervisor
+   *  runs; and `programs`, those that are open. */
+  type Guests = { runs: Record<string, number> | null; root?: boolean; programs?: string[]; product?: string }
+  /** What the script says of them at each reading. */
+  async function vmsOf(readings: Guests[]): Promise<unknown[]> {
+    const instances = (of: Record<string, number>): string => `@{ '% total run time' = @{ ${Object.entries(of).map(([name, ran]) => `'${name}' = @{ RawValue = [long]${ran} }`).join('; ')} } }`
+    const given = readings.map(({ runs, root = true, programs = ['explorer'], product = 'WinNT' }) => `@{ runs = ${runs ? instances(runs) : '$null'}; root = ${instances(root ? { _total: 90_000, 'root vp 0': 90_000 } : {})}; programs = @(${programs.map((name) => `@{ ProcessName = '${name}' }`).join(', ')}); product = '${product}' }`)
+    const script = `
+$turn = -1
+$readings = @(${given.join(', ')})
+function Counters($name) {
+  if ($name -eq 'Hyper-V Hypervisor Root Virtual Processor') { return $readings[$turn].root }
+  if ($name -ne 'Hyper-V Hypervisor Virtual Processor') { throw $name }
+  $global:turn++
+  $global:fmHv = $null
+  if ($null -eq $readings[$turn].runs) { throw 'Access is denied' }
+  $readings[$turn].runs
+}
+`
+      + HOST_SCRIPT.replaceAll(/\(New-Object System\.Diagnostics\.PerformanceCounterCategory\(('[^']+')\)\)\.ReadCategory\(\)/g, '(Counters $1)')
+        .replace('[System.Diagnostics.Process]::GetProcesses()', '$readings[$turn].programs')
+        .replace(/\[Microsoft\.Win32\.Registry\]::GetValue\([^)]*\)/, '$readings[$turn].product')
+    const host = new PowerShellHost({ spawn: (file, _args, env) => realSpawnHost(file, [...HOST_FLAGS, script], env) })
+    try {
+      const said: unknown[] = []
+      for (const _ of readings) said.push(await host.request('vms', 60_000))
+      return said
+    } finally {
+      host.stop()
+    }
+  }
+
+  test('the script, of the virtual machines: how long they have run, none, or that nobody knows', async () => {
+    const two = { _total: 70_000_000, 'one:hv vp 0': 40_000_000, 'one:hv vp 1': 10_009_999, 'two:hv vp 0': 20_000_000 }
+    const cases: [Guests, unknown, string][] = [
+      [{ runs: two }, { t: 7_000 }, 'of all of them, in ms, and not of the root'],
+      [{ runs: { _total: 0 }, programs: ['vmmemCmZygote'] }, { t: 0 }, 'the hypervisor has none'],
+      [{ runs: {}, root: false }, { t: 0 }, 'it does not run, and there is no program of another'],
+      [{ runs: {}, root: false, programs: ['explorer', 'vmware-vmx'] }, null, "another maker's"],
+      [{ runs: null, programs: ['vmmemWSL'] }, null, 'there is one, and the counters are not for this user'],
+      [{ runs: null }, { t: 0 }, 'they are not, and there is none'],
+      [{ runs: two, product: 'ServerNT' }, null, 'Windows Server does not count them in its own time'],
+      [{ runs: { _total: 0 }, product: 'ServerNT' }, { t: 0 }, 'nor has it any']
+    ]
+    const said = await vmsOf(cases.map(([given]) => given))
+    for (const [i, [, wanted, why]] of cases.entries()) assert.deepEqual(said[i], wanted, why)
   })
 
   describe('the script, with an invented battery', () => {
@@ -754,9 +803,10 @@ describe('the PowerShell host', () => {
   })
 })
 
-test('the memory is left alone after one stall; other commands after three', async () => {
+test('the memory and the virtual machines are left alone after one stall; other commands after three', async () => {
   const { stallLimitOf, HOST_STALL_LIMIT } = await import('../src/win-host.ts')
   assert.equal(stallLimitOf('mem'), 1)
+  assert.equal(stallLimitOf('vms'), 1)
   assert.equal(stallLimitOf('cpu'), HOST_STALL_LIMIT, 'no longer a command')
   assert.equal(stallLimitOf('gpu'), HOST_STALL_LIMIT)
   assert.equal(stallLimitOf('constructor'), HOST_STALL_LIMIT, 'only its own keys')

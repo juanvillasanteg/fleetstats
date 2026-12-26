@@ -13,7 +13,7 @@ import { openOwnPanel, SHOW_COMMAND_ID } from './open-panel.ts'
 import { record } from './parse.ts'
 import { FleetPoller, LOCAL_ID } from './poller.ts'
 import { readSettings, type FleetSettings } from './settings.ts'
-import { isSshAlias } from './bounds.ts'
+import { isSshAlias, isTime } from './bounds.ts'
 import { SshHosts, type SshDeps } from './ssh-hosts.ts'
 import { WorkerLanguage } from './language.ts'
 import { STATUS_BAR_ID, statusBarView, type StatusBarView } from './status-bar.ts'
@@ -320,6 +320,12 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     if (typeof id !== 'string' || !id) throw Object.assign(new Error('needs { id }'), { code: 'invalid_params' })
     return id
   }
+  /** Since when, for who has the minutes before that, and which `rev` those are of. All of them when it
+   *  does not say. */
+  const minutesAsked = (input: unknown): [since: number, rev?: number] => {
+    const { since, rev } = record(input)
+    return [isTime(since) ? since : 0, typeof rev === 'number' ? rev : undefined]
+  }
   /** What a panel asks about a host over SSH, taken as if anybody could have sent it: a host there is,
    *  or null for a new one, and what `ssh` can be given. Not which of them was wrong, nor what it
    *  was: Orca can write down why a request failed. */
@@ -364,6 +370,15 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     orca.panels.handle('fleet.cores', (input) => {
       const id = idAsked(input)
       return { machineId: id, cores: activePoller.coresOf(id) }
+    }),
+    // Nor these, which are six hours: when a panel shows more than the half hour it always has.
+    orca.panels.handle('fleet.minutes', (input) => {
+      const id = idAsked(input)
+      return { machineId: id, minutes: activePoller.minutesOf(id, ...minutesAsked(input)) }
+    }),
+    orca.panels.handle('fleet.coreMinutes', (input) => {
+      const id = idAsked(input)
+      return { machineId: id, minutes: activePoller.coreMinutesOf(id, ...minutesAsked(input)) }
     }),
     orca.panels.handle('fleet.retry', (input) => {
       const id = idAsked(input)

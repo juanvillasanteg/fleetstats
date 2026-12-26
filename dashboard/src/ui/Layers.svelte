@@ -2,7 +2,7 @@
      up to, the first one over the whole (model/graph.ts). -->
 <script lang="ts">
   import type { Look, Size } from '../charts/plan.ts'
-  import { behindOf, HANGS_AT, type Divided, type Toned } from '../model/graph.ts'
+  import { HANGS_AT, layersOf, type Divided, type Toned } from '../model/graph.ts'
   import Graph from './Graph.svelte'
 
   type Props = { specs: readonly Toned[]; look: Look; divided: readonly Divided[]; size: Size; lit?: number | null }
@@ -17,9 +17,11 @@
     if (specs.length < 3) return specs.map((spec, i) => ({ spec, divided: divided[i]!, height: specs.length === 1 ? height : height * SHARES[i]!, name: `half${toneOf(spec)}${i ? ' down second' : ''}`, part: false }))
     // Under a line, enough of each colour to see that one is on top of the other.
     const [first, second, whole] = specs.map((spec) => ({ ...spec, fills: look.style === 'lines' })) as [Toned, Toned, Toned]
+    const { behind, front, alone } = layersOf(divided)
     return [
-      { spec: whole, divided: behindOf(divided), height, name: `over${toneOf(second)} weak second`, part: false },
-      { spec: first, divided: divided[0]!, height, name: `over${toneOf(first)}`, part: true }
+      { spec: whole, divided: behind, height, name: `over${toneOf(second)} weak second${second.tone === first.tone ? ' same' : ''}`, part: false },
+      { spec: first, divided: front, height, name: `over${toneOf(first)}`, part: true },
+      ...(alone ? [{ spec: whole, divided: alone, height, name: `over${toneOf(first)}`, part: false }] : [])
     ]
   })
 </script>

@@ -61,6 +61,14 @@
 //          meter took it, in ms: the "Energy Meter" counters' `energy` and `time`, the instances
 //          named for a package (`RAPL_Package0_PKG`), which are the processor's own energy
 //          counter; null on a computer without that meter (a virtual machine, an older CPU)
+//   vms    how long the virtual machines of this computer have run since each started, in ms, all of
+//          their processors added up: WSL 2, Docker Desktop, the sandbox and Hyper-V's own, by the
+//          hypervisor's count of each virtual processor (the root's, which is Windows itself, are
+//          counted apart). Windows has that time in its own as the kernel's. 0 with none; null where
+//          there are some and that cannot be told: the counters cannot be read, or they are another
+//          maker's (VMware's or VirtualBox's, where Windows' hypervisor is off), of which only the name
+//          of their program is looked for; or on Windows Server, whose hypervisor shares out the
+//          processors by itself, so that Windows does not count them
 //   proc   every process from one read of the "Process" counters: pid, parent pid, name,
 //          cumulative CPU time, private working set and start time
 //
@@ -79,7 +87,8 @@
 // 65 MB and used under 1% of one core, asked every 7 s. On a Windows 11 desktop with 32 logical
 // processors, an RTX 4090 and about 430 processes: the first answer took 6 to 7 s, later ones 10
 // to 50 ms; the process held about 150 MB (130 MB private) and used 0.2% of one core with nobody
-// looking, 1.2% with this computer's process list asked for every 3 s.
+// looking, 1.2% with this computer's process list asked for every 3 s. `vms` takes it 3 ms, or 4 where
+// it has to look at the names of 360 processes; how long each process has run, which has it too, 12.
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { StringDecoder } from 'node:string_decoder'
@@ -90,7 +99,7 @@ import { spawn } from './start.ts'
 export const NVIDIA_VENDOR = 0x10de
 
 /** What the script answers to; anything else is answered `null`. */
-export const HOST_COMMANDS = ['mem', 'net', 'disk', 'vol', 'gpu', 'bat', 'proc', 'temp', 'pow', 'find'] as const
+export const HOST_COMMANDS = ['mem', 'net', 'disk', 'vol', 'gpu', 'bat', 'proc', 'temp', 'pow', 'vms', 'find'] as const
 
 /**
  * The script, as powershell.exe is given it after `-Command`. Three things it must never hold:
@@ -120,6 +129,7 @@ $global:fmGpus = $null
 $global:fmPlaces = @{}
 $global:fmReset = [DateTime]::MinValue
 $global:fmForms = $false
+$global:fmHv = $null
 $global:fmRateFrom = [DateTime]::MinValue
 
 function FmJson($value) {
@@ -345,6 +355,26 @@ function FmPow {
   FmJson @{ e = [long][Math]::Floor($e / 1000000); t = $t }
 }
 
+function FmVms {
+  $t = $null
+  try {
+    $sum = [long]0
+    foreach ($e in (New-Object System.Diagnostics.PerformanceCounterCategory('Hyper-V Hypervisor Virtual Processor')).ReadCategory()['% total run time'].GetEnumerator()) {
+      if ($e.Key -ne '_total') { $sum += $e.Value.RawValue }
+    }
+    if ($null -eq $global:fmHv) { $global:fmHv = (New-Object System.Diagnostics.PerformanceCounterCategory('Hyper-V Hypervisor Root Virtual Processor')).ReadCategory()['% total run time'].Count -gt 0 }
+    if ($sum -gt 0 -or $global:fmHv) { $t = $sum }
+  } catch { }
+  if ($null -eq $t) {
+    foreach ($p in [System.Diagnostics.Process]::GetProcesses()) {
+      if ($p.ProcessName -match '^(vmmem|vmware.vmx|virtualboxvm|vboxheadless|qemu.system)') { return $null }
+    }
+    $t = 0
+  }
+  if ($t -gt 0 -and [Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\ProductOptions', 'ProductType', $null) -ne 'WinNT') { return $null }
+  FmJson @{ t = [long][Math]::Floor($t / 10000) }
+}
+
 function FmProc {
   $data = (New-Object System.Diagnostics.PerformanceCounterCategory('Process')).ReadCategory()
   $par = $data['creating process id']
@@ -383,6 +413,7 @@ while ($true) {
       'proc' { $r = FmProc }
       'temp' { $r = FmTemp }
       'pow' { $r = FmPow }
+      'vms' { $r = FmVms }
       'find' { $r = FmFind }
     }
   } catch {
@@ -485,8 +516,8 @@ export const HOST_STALL_LIMIT = 3
 export const HOST_FIRST_REFUSAL_MS = 10 * 60_000
 /** Commands left alone after their first stall instead: asked with every reading, so each stall
  *  would cost every other reading its PowerShell every few seconds, and they are only detail (the
- *  memory rows). */
-const STALL_LIMIT_OF: Readonly<Record<string, number>> = Object.freeze({ mem: 1 })
+ *  memory rows, and what part of the CPU's time is the system's). */
+const STALL_LIMIT_OF: Readonly<Record<string, number>> = Object.freeze({ mem: 1, vms: 1 })
 /** How many stalls in a row leave `command` alone. */
 export function stallLimitOf(command: string): number {
   return Object.hasOwn(STALL_LIMIT_OF, command) ? STALL_LIMIT_OF[command]! : HOST_STALL_LIMIT

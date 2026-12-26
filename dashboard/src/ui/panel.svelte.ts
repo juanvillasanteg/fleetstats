@@ -1,21 +1,23 @@
 // The panel's state: what was read, what is open and what the person chose. The components show it
 // and call its methods; everything they show is worked out by the functions of model/.
 import { SvelteMap } from 'svelte/reactivity'
-import type { MachineView, SshSetup } from '../../../src/model.ts'
+import { HISTORY_WINDOW_MS } from '../../../src/history.ts'
+import type { SshSetup } from '../../../src/model.ts'
 import type { FleetReadyView, FleetView } from '../data/binding.ts'
 import { coreHistory } from '../data/cores.ts'
 import { openFeed, type Feed, type FrameOrca } from '../data/feed.ts'
+import { CORE_MINUTES, MINUTES, pastKeeper } from '../data/past.ts'
 import { DEFAULTS, loadPrefs, savePrefs, storeOf, type Place, type Prefs } from '../data/prefs.ts'
 import { sshLine, type SshLine } from '../data/ssh.ts'
 import { comingOf, withRoom, type Room } from '../model/coming.ts'
-import { arrange, type Fleet } from '../model/fleet.ts'
+import { arrange, type Fleet, type Machine } from '../model/fleet.ts'
 import { cardOf, type Card, type Part } from '../model/host.ts'
 import { awaitedOf, isAlone, isListed, isWaiting, noticeOf } from '../model/notice.ts'
 import { hostOf } from '../model/page.ts'
 import { onWindows } from '../model/ssh.ts'
 import { processesOf, type ProcessAnswer } from '../model/processes.ts'
 import type { Host } from '../model/view.ts'
-import { isComing } from '../model/status.ts'
+import { isComing, isRead } from '../model/status.ts'
 import { Setup } from './setup.svelte.ts'
 import { Wait } from './wait.svelte.ts'
 
@@ -47,11 +49,24 @@ export class Panel {
   used = false
 
   #ready: FleetReadyView | null = $derived(this.view?.ready ? this.view : null)
-  machines: MachineView[] = $derived(this.#ready ? arrange(this.#ready.machines, this.prefs.order) : [])
+  #period = $derived(this.prefs.minutes * MINUTE)
+  /** Whether more is looked at than what every reading comes with. */
+  #long = $derived(this.#period > HISTORY_WINDOW_MS)
+  /** How many answers have come to what is asked for apart: what they are put in is not state of its own. */
+  #recalled = $state(0)
+  readonly #recall = (): void => void (this.#recalled += 1)
+  #minutes = pastKeeper({ ...MINUTES, ask: (id, asked) => this.#feed.minutes(id, asked) }, this.#recall)
+  #coreMinutes = pastKeeper({ ...CORE_MINUTES, ask: (id, asked) => this.#feed.coreMinutes(id, asked) }, this.#recall)
+  machines: Machine[] = $derived.by(() => {
+    const machines = this.#ready ? arrange(this.#ready.machines, this.prefs.order) : []
+    if (!this.#long) return machines
+    void this.#recalled
+    return machines.map((machine) => ({ ...machine, past: this.#minutes.of(machine.id, this.now - this.#period, this.now) }))
+  })
   fleet: Fleet = $derived({
     machines: this.machines,
     now: this.now,
-    period: this.prefs.minutes * MINUTE,
+    period: this.#period,
     rate: this.prefs.rate,
     thresholds: this.#ready!.thresholds,
     fahrenheit: this.#ready!.fahrenheit
@@ -73,7 +88,7 @@ export class Panel {
   /** The host whose page is open, and the one whose component is. They close while the worker starts
    *  over, and open again as their host comes. */
   page = $derived(this.#find(this.prefs.page))
-  place: { machine: MachineView; part: Part } | null = $derived.by(() => {
+  place: { machine: Machine; part: Part } | null = $derived.by(() => {
     const machine = this.#find(this.prefs.panel?.host ?? null)
     return machine ? { machine, part: this.prefs.panel!.part } : null
   })
@@ -93,18 +108,17 @@ export class Panel {
     return !machine?.online || (state === 'unavailable' && reason !== 'not-read-yet' && reason !== 'failed') ? null : machine.id
   })
   #cores = coreHistory()
-  /** How many answers about cores have come: what they are put in is not state of its own. */
-  #recalled = $state(0)
   /** The host whose cores are on screen over time, if any. */
   mapping: string | null = $derived(this.place?.part === 'cpu' && this.place.machine.cpu.perCore?.length ? this.place.machine.id : null)
   /** Which history the worker has: another one, or one filled in further back, is asked for anew. */
   history = $derived(`${this.#ready?.run} ${this.#ready?.historyRev}`)
 
   /** A host with all that its page and its panels are worked out from. */
-  hostOf(machine: MachineView, by?: Host['by']): Host {
+  hostOf(machine: Machine, by?: Host['by']): Host {
     void this.#recalled
     const answer = this.#answer?.machineId === machine.id ? this.#answer : null
-    return hostOf(machine, this.fleet, this.#cores.of(machine.id), processesOf(machine, answer, this.prefs.scale, this.#list.age), by, this.#waits.get(machine.id)?.age)
+    const past = this.#long ? this.#coreMinutes.of(machine.id, this.now - this.#period, this.now) : undefined
+    return hostOf(machine, this.fleet, this.#cores.of(machine.id, past), processesOf(machine, answer, this.prefs.scale, this.#list.age), by, this.#waits.get(machine.id)?.age)
   }
 
   /** Keeps a host's processes coming; returns what stops it. */
@@ -125,7 +139,7 @@ export class Panel {
   recallCores(id: string): () => void {
     return this.#feed.watchCores(id, (packed) => {
       this.#cores.recall(id, packed)
-      this.#recalled += 1
+      this.#recall()
     })
   }
 
@@ -136,7 +150,7 @@ export class Panel {
     if (this.still) return this.#drawn
     const cards = this.machines.map((machine) => cardOf(machine, this.fleet, this.#waits.get(machine.id)?.age))
     const said = this.coming && this.wait.age === 'late' ? this.awaited : ''
-    this.#drawn = { cards, list: withRoom(cards, this.prefs.order, this.coming, this.wait.age), said, now: this.now, period: this.prefs.minutes * MINUTE }
+    this.#drawn = { cards, list: withRoom(cards, this.prefs.order, this.coming, this.wait.age), said, now: this.now, period: this.#period }
     return this.#drawn
   })
 
@@ -147,6 +161,7 @@ export class Panel {
       this.#expect(view)
       this.view = view
       this.now = now
+      this.#look()
       if (isListed(view)) this.#forget()
     })
   }
@@ -180,7 +195,7 @@ export class Panel {
     if (this.prefs.panel && !this.place) this.choose({ panel: null })
   }
 
-  #find(id: string | null): MachineView | null {
+  #find(id: string | null): Machine | null {
     return this.machines.find((machine) => machine.id === id) ?? null
   }
 
@@ -193,10 +208,22 @@ export class Panel {
     return { id: this.host, intervalMs: this.prefs.rate }
   }
 
+  /** Asks for what a longer time needs of the hosts on screen, when it is not here or not up to date. The
+   *  panel hidden or paused gets no readings, and so asks for nothing, unless something else is chosen. */
+  #look(): void {
+    if (!this.#ready || !this.#long) return
+    const { run, machines } = this.#ready
+    const from = this.now - this.#period
+    const shown = machines.filter((machine) => isRead(machine) && (this.host === null || machine.id === this.host)).map(({ id, history }) => ({ id, last: history.t.at(-1) ?? this.now }))
+    this.#minutes.look(run, shown, from, this.now)
+    this.#coreMinutes.look(run, shown.filter(({ id }) => id === this.mapping), from, this.now)
+  }
+
   choose(change: Partial<Prefs>): void {
     Object.assign(this.prefs, change)
     savePrefs(this.#store, this.prefs)
     this.#feed.watch(this.#watching())
+    this.#look()
   }
 
   /** The person opens or closes something. */

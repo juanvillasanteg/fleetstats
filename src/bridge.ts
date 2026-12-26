@@ -12,7 +12,8 @@
 // Everything that leaves goes through `plainJson` (src/bounds.ts) first, machine by machine, so
 // only plain data can reach a panel whatever a remote sent. The snapshot then always fits its
 // cap: first by thinning history, then by dropping it, then by leaving out each machine's bulky
-// detail, and last by leaving out machines (counted in `omitted`).
+// detail, and last by leaving out machines (counted in `omitted`). What there is of before that half
+// hour is asked for apart (`fleet.minutes`), one machine at a time.
 import { clipText, plainJson } from './bounds.ts'
 import { t } from './i18n.ts'
 import { DEFAULT_HEALTH } from './health.ts'
@@ -32,6 +33,11 @@ import type { MachineEntry } from './poller.ts'
 export const SNAPSHOT_MAX_BYTES = 960 * 1024
 export const POST_MAX_BYTES = 240 * 1024
 const MAX_OBJECTS = 9_000
+/** How many readings of the half hour are sent of each machine, at the most: all, if they fit; and if
+ *  not, one in so many of the ones that have more than this. That leaves one every 4 to 8 s of a machine
+ *  that is read faster than every 4; and then, every 8 to 16 of one that is faster than every 8. A graph
+ *  has no use for many more. */
+const MOST_READINGS = [Number.POSITIVE_INFINITY, 450, 225]
 const EMPTY_HISTORY: HistoryColumns = { t: [], cpu: [], mem: [] }
 
 /** One machine's state as plain data. Something that is not (a function where a string should
@@ -197,13 +203,17 @@ export class PanelBridge {
       ...(omitted > 0 ? { omitted } : {}),
       ...(lean ? { lean: true as const } : {})
     })
-    // 1. Everything, if it fits; else without the optional history columns (network, disk, GPU and
-    //    battery), which are the first to go; then history thinned by halves until it fits.
-    const whole = build(machines.map((m) => ({ ...m.state, history: m.history })))
-    if (fits(whole)) return whole
+    const thinned = (most: number): FleetSnapshot => build(machines.map((m) => ({ ...m.state, history: downsample(m.history, Math.ceil(m.history.t.length / most)) })))
+    // 1. Everything, if it fits; else fewer readings of the machines that have the most; else without the
+    //    optional history columns (all but the CPU and the memory), and with half the readings each time
+    //    until it fits.
+    for (const most of MOST_READINGS) {
+      const snapshot = thinned(most)
+      if (fits(snapshot)) return snapshot
+    }
     for (const m of machines) m.history = coreColumns(m.history)
-    for (let step = 1; step <= 1_024; step *= 2) {
-      const snapshot = build(machines.map((m) => ({ ...m.state, history: downsample(m.history, step) })))
+    for (let most = Math.max(...machines.map((m) => m.history.t.length)); most >= 1; most = Math.floor(most / 2)) {
+      const snapshot = thinned(most)
       if (fits(snapshot)) return snapshot
     }
     // 2. No history, then no bulky detail, from the bulkiest machines first.

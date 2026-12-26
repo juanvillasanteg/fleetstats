@@ -6,7 +6,7 @@ import { NOTHING } from '../charts/slots.ts'
 import { degrees, diskSize, memoryOf as usedOf, speed, watts } from '../text/figures.ts'
 import { figure, say, type Key } from '../text/index.ts'
 import type { Age } from './coming.ts'
-import { label, modelName, parentOf, seriesOf, systemOf, tagOf, type Fleet, type System } from './fleet.ts'
+import { label, modelName, parentOf, seriesOf, systemOf, tagOf, type Fleet, type Machine, type System } from './fleet.ts'
 import type { Read } from './graph.ts'
 import { troubleStory, troubleTitle } from './ssh.ts'
 import { isAlarming, isRead, limitOf, memoryOf, statusOf, type Level } from './status.ts'
@@ -82,7 +82,7 @@ function batteryState(state: BatteryReading['state'], plugged: boolean): Key {
   return plugged ? 'note.plugged' : 'note.onBattery'
 }
 
-function graphsOf(machine: MachineView, guest: boolean, fleet: Fleet): Graph[] {
+function graphsOf(machine: Machine, guest: boolean, fleet: Fleet): Graph[] {
   const { system, cpu, health, host } = machine
   const temp = guest ? null : system?.temp
   const power = guest ? null : system?.power
@@ -151,7 +151,7 @@ function factsOf(machine: MachineView, guest: boolean, graphs: readonly Graph[])
   return facts.some(Boolean) ? facts : []
 }
 
-export function cardOf(machine: MachineView, fleet: Fleet, coming: Age | null = null): Card {
+export function cardOf(machine: Machine, fleet: Fleet, coming: Age | null = null): Card {
   const status = statusOf(machine)
   const how = howOf(machine, fleet)
   const troubled = troubleStory(machine)

@@ -192,6 +192,16 @@ export async function flush(): Promise<void> {
   for (let i = 0; i < 2; i += 1) await new Promise<void>((resolve) => process.nextTick(resolve))
 }
 
+/** The time from each to the next. */
+export const gaps = (times: readonly number[]): number[] => times.slice(1).map((t, i) => t - times[i]!)
+
+/** Whole numbers under the one asked for that look random, and are the same every time. By the high bits:
+ *  the low ones go round in a few turns, and one roll would tell the next. */
+export function dice(seed: number): (under: number) => number {
+  let state = seed
+  return (under) => Math.floor(((state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0) / 2 ** 32) * under)
+}
+
 /** What a promise has given by now; null if it is still waiting for something. */
 export const answered = <T>(promise: Promise<T>): Promise<T | null> => Promise.race([promise, flush().then(() => null)])
 

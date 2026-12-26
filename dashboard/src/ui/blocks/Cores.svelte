@@ -1,5 +1,5 @@
-<!-- The cores in a card of their own, seen as the person chooses: a small graph for each, or a map of
-     them all and a list. Where there is only one way to see them there is nothing to choose. -->
+<!-- What the cores have done, in a card of their own, seen as the person chooses: a small graph for each,
+     or a map of them all. Where there is only one way to see them there is nothing to choose. -->
 <script lang="ts">
   import type { Look } from '../../charts/plan.ts'
   import { noteOf, type CoresBlock } from '../../model/view.ts'
@@ -13,11 +13,11 @@
   type Props = { block: CoresBlock; panel: Panel; look: Look; period: number; now: number }
   let { block, panel, look, period, now }: Props = $props()
 
-  const { loads, groups, cores, views } = $derived(block)
-  const { view, note } = $derived(views.find(({ view }) => view === panel.prefs.cores) ?? views[0]!)
-  const options = $derived(views.map(({ view }) => ({ value: view, text: say(`cores.view.${view}`) })))
-  let when = $state<string | null>(null)
+  const { loads, groups, cores, views, note } = $derived(block)
+  const view = $derived(views.find((one) => one === panel.prefs.cores) ?? views[0]!)
+  const options = $derived(views.map((value) => ({ value, text: say(`cores.view.${value}`) })))
   const Drawing = $derived(view === 'graphs' ? CoresGraphs : CoresMap)
+  let when = $state<string | null>(null)
 </script>
 
 <section class="card">

@@ -1,4 +1,5 @@
 // Shared data shapes for the worker, the panel bridge and the tests. Types only.
+import type { EXTRA_HISTORY_KEYS } from './history.ts'
 
 export type HealthLevel = 'ok' | 'busy' | 'strained' | 'critical'
 export type Tier = 'full' | 'basic'
@@ -209,8 +210,10 @@ export type LocalSample = {
   cores: number
   uptimeSec: number
   /** Percent busy since the previous reading, 0..100; null on the first reading. On Windows this is
-   *  CPU time over elapsed time, the figure Task Manager shows on Windows 11 since 2025. */
-  cpu: { total: number; perCore: number[] } | null
+   *  CPU time over elapsed time, the figure Task Manager shows on Windows 11 since 2025. `system`
+   *  is how much of `total` was the system's own work, where that is known (cpuDelta in
+   *  src/sampler.ts). */
+  cpu: { total: number; perCore: number[]; system?: number } | null
   /** `os.freemem()` is not "available" memory on macOS, so this is a fallback only. */
   memory: { total: number; free: number }
   load: [number, number, number]
@@ -237,6 +240,8 @@ export type BeaconRecord = {
   cores: number
   uptimeSec: number
   cpu: number | null
+  /** How much of `cpu` was the system's own work; only from a writer that tells it apart. */
+  cpuSystem?: number
   perCore: number[] | null
   memTotal: number
   memFree: number
@@ -383,6 +388,8 @@ export type HistoryPoint = {
   cpu: number | null
   mem: number | null
   ram?: number | null
+  /** How much of `cpu` was the system's own work. */
+  cs?: number | null
   /** A Mac's network bytes per second received and sent. */
   rx?: number | null
   tx?: number | null
@@ -397,18 +404,27 @@ export type HistoryPoint = {
   /** The watts the CPU (`cw`) and the GPU (`gw`) draw. */
   cw?: number | null
   gw?: number | null
+  /** The temperature of the CPU (`ct`) and of the GPU (`gt`), in °C: none while a GPU is at rest. */
+  ct?: number | null
+  gt?: number | null
   /** `cpu` is an estimate from the load average (a basic-tier machine), never judged. */
   cpuEst?: boolean
+  /** How long after the one before it this may come with nothing missing between them, in ms, when the
+   *  person has the host read so seldom that it is more than GAP_MS (src/history.ts). Not sent. */
+  gap?: number
 }
 
-/** The optional history keys, each present in columns only when some point has it
- *  (EXTRA_HISTORY_KEYS in src/history.ts lists them). */
-export type ExtraHistoryKey = 'rx' | 'tx' | 'dr' | 'dw' | 'gpu' | 'vram' | 'bat' | 'cw' | 'gw'
+/** The optional history keys, each present in columns only when some point has it. */
+export type ExtraHistoryKey = (typeof EXTRA_HISTORY_KEYS)[number]
 
 /** The load of each core over the last half hour (src/core-history.ts), in stretches of 5 s from
  *  `start`: `loads` is a byte for each core of each stretch, in base64, 0 to 100 or 255 where nothing
  *  was read. `last`: when the newest reading was. Times are the worker's. */
 export type PackedCores = { count: number; start: number; last: number; loads: string }
+
+/** The same of its last six hours, in minutes from `start` with none missing: the average of each core in
+ *  each, and the highest it was at in 5 s of it. `rev` is as in Minutes. */
+export type PackedCoreMinutes = { rev: number; count: number; start: number; mean: string; high: string }
 
 /** Column form of a history ring, which is what crosses the panel bridge. `ram` and the optional
  *  columns are there only when some point has them. */
@@ -421,6 +437,30 @@ export type HistoryColumns = {
    *  is one, so a panel can leave estimates out of a measured CPU chart. */
   ce?: (1 | null)[]
 } & { [K in ExtraHistoryKey]?: (number | null)[] }
+
+/** What is told of each minute: every figure of the history, and two that come of two others at a moment.
+ *  `user` is what is left of the CPU without the system's, and `watts` what the CPU and the GPU draw
+ *  between them. How high those got cannot be known from how high each one did, which was at its own time. */
+export type MinuteFigure = 'cpu' | 'mem' | 'ram' | ExtraHistoryKey | 'user' | 'watts'
+type MinuteColumns = { [K in MinuteFigure]?: (number | null)[] }
+
+/** Each minute of a machine's last six hours that is over, oldest first and with none missing: one in
+ *  which nothing was read is null in every column. A figure is there only when it was read in some of
+ *  them. */
+export type Minutes = {
+  /** Another when some minute that had been told has changed since (`fleet.minutes` in src/protocol.ts). */
+  rev: number
+  /** The middle of each, on the worker's clock. */
+  t: number[]
+  /** 1 where `cpu` is an estimate from the load, as nothing measured it in that minute. Present only when
+   *  there is one. */
+  ce?: (1 | null)[]
+  /** Its average over the time it was read in it. There is none of `user`: it is `cpu` less `cs`, so that
+   *  the two add up. */
+  mean: Omit<MinuteColumns, 'user'>
+  high: MinuteColumns
+  low: MinuteColumns
+}
 
 export type HealthThresholds = { busy: number; strained: number; critical: number }
 
@@ -470,6 +510,12 @@ export type MachineState = {
      *  An estimate is never used to judge health. With `load` and null, the machine reports no
      *  load average (Windows), so there is no estimate either. */
     percent: number | null
+    /** How much of `percent` was the system's own work, never more than it. The rest is the user's
+     *  programs, which is always worked out as what is left: of the two figures as they are shown, or
+     *  rounding each on its own could have them add up to another. Absent where they are not told
+     *  apart: an estimate, a host with an earlier version, or a Windows that does not say how long its
+     *  virtual machines have worked. */
+    system?: number
     source: 'sampler' | 'beacon' | 'load' | null
     perCore: number[] | null
     /** How `perCore` splits by core kind; null means one group. */

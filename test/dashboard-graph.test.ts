@@ -2,8 +2,9 @@
 // those as shapes in three styles. Every value is invented.
 import { assert, describe, test } from 'orca/testing'
 import { shapesOf, slotsFor, stopsOf, type Look, type Shape, type Spec } from '../dashboard/src/charts/plan.ts'
-import { frameOf, GAP_MS, slotAt, slotsOf, type Series } from '../dashboard/src/charts/slots.ts'
-import { behindOf, demoEdges, divide, divideAll, divideDemo, readAt } from '../dashboard/src/model/graph.ts'
+import { GAP_MS } from '../src/history.ts'
+import { frameOf, slotAt, slotsOf, type Series } from '../dashboard/src/charts/slots.ts'
+import { demoEdges, divide, divideAll, divideDemo, layersOf, readAt } from '../dashboard/src/model/graph.ts'
 
 const SEC = 1_000
 const MIN = 60 * SEC
@@ -54,7 +55,8 @@ describe('stretches of time', () => {
 
   test('missing values are passed over, and nothing at all draws nothing', () => {
     const series: Series = { t: [NOW - 50 * SEC, NOW - 40 * SEC, NOW], v: [10, null, 30] }
-    assert.deepEqual(means(series, MIN, 1), [20])
+    // The second one stands for the 40 s since the time that nothing was read, and the first for 10.
+    assert.deepEqual(means(series, MIN, 1), [26])
     assert.deepEqual(means({ t: [], v: [] }, MIN, 3), [null, null, null])
     assert.deepEqual(means({ t: [NOW], v: [undefined] }, MIN, 2), [null, null])
   })
@@ -85,6 +87,14 @@ describe('shapes', () => {
   test('bars over the limit have an ink of their own, and so has the newest', () => {
     assert.equal(inks(draw('bars')), 'mean, mean over now')
     assert.equal(inks(draw('bars', { limit: 95, alarm: false })), 'mean, mean now')
+  })
+
+  test('an average is drawn over what goes up to the highest, whichever of the two the first bar has', () => {
+    // The first ones are steady, and only then does it go up and down.
+    for (const limit of [null, 45]) {
+      const all = draw('bars', { series: readings(360, 5 * SEC, (i) => (i > 200 ? 40 : 40 + (i % 5) * 4)), limit, alarm: false }).map(({ ink }) => ink.split(' ')[0])
+      assert.ok(all.includes('peak') && all.lastIndexOf('peak') < all.indexOf('mean'), String(all))
+    }
   })
 
   test('something that fills is solid steps', () => {
@@ -208,9 +218,78 @@ describe('two series that add up', () => {
   test('and the second alone, where the first is not known, is behind it as the whole would be', () => {
     const divided = all('bars', without(0, (i) => i < 200))
     assert.deepEqual([divided[0]!.slots[0], divided[2]!.slots[0]], [null, null])
-    const { slots } = behindOf(divided)
-    assert.equal(slots[0], divided[1]!.slots[0])
-    assert.equal(slots.at(-1), divided[2]!.slots.at(-1))
+    const { behind, alone } = layersOf(divided)
+    assert.equal(behind.slots[0], divided[1]!.slots[0])
+    assert.equal(behind.slots.at(-1), divided[2]!.slots.at(-1))
+    assert.equal(alone, null)
+  })
+  test('where only the whole is known it is drawn as one that has no parts, and not as if it were all of the second', () => {
+    // As the processor of a host whose first readings do not tell the system's part.
+    const missing = (i: number): boolean => i < 200
+    const some = specs.map((one, k) => (k === 2 ? one : { ...one, series: { t: one.series.t, v: one.series.v.map((value, i) => (missing(i) ? null : value)) } }))
+    for (const style of ['bars', 'lines', 'pixels'] as const) {
+      const divided = all(style, some)
+      const { behind, front, alone } = layersOf(divided)
+      const which = divided[2]!.slots.map((_, k) => [behind, front, alone!].map(({ slots }) => (slots[k] ? 1 : 0)).join(''))
+      assert.deepEqual([...new Set(which)], ['001', '110'], style)
+      assert.equal(alone!.slots[0], divided[2]!.slots[0])
+    }
+  })
+  /** A load that goes from 6 to 70% in the middle of a stretch, and the system's part of it, which is known
+   *  only where `isTold`. */
+  const told = (isTold: (i: number) => boolean, t = first.t): Spec[] => {
+    const load = t.map((_, i) => (i < t.length / 2 + 6 ? 6 : 70))
+    const system = load.map((value, i) => (isTold(i) ? value * 0.6 : null))
+    return [system.map((value, i) => value !== null ? load[i]! - value : null), system, load].map((v) => spec({ series: { t, v }, limit: null, alarm: false }))
+  }
+  test('a stretch in which the parts are known only for some of it has none, and says only the whole', () => {
+    const from = 186
+    const cases: [name: string, isTold: (i: number) => boolean][] = [['from then on', (i) => i >= from], ['until then', (i) => i < from], ['but once', (i) => i !== from]]
+    for (const [name, isTold] of cases) for (const style of ['bars', 'lines', 'pixels'] as const) {
+      const some = told(isTold)
+      const divided = all(style, some)
+      const { frame, slots } = divided[2]!
+      let apart = 0
+      slots.forEach((slot, k) => {
+        const [user, system, whole] = divided.map((one) => readAt(one, style, k).value)
+        assert.ok(slot && whole !== null, name)
+        const readings = first.t.flatMap((t, i) => (t > frame.start + k * frame.step && t <= frame.start + (k + 1) * frame.step ? [i] : []))
+        assert.equal(user !== null && system !== null, readings.every(isTold), `${name}, ${style}, ${k}`)
+        assert.equal(user === null, system === null)
+        if (user === null) apart += 1
+        else assert.ok(Math.abs(user! + system! - whole!) < 1e-9, `${name}, ${style}, ${k}: ${user} and ${system} of ${whole}`)
+      })
+      assert.ok(apart > 0 && apart < slots.length, `${name}, ${style}: ${apart}`)
+      // And that one is drawn whole.
+      const { alone, behind } = layersOf(divided)
+      assert.deepEqual(alone!.slots.map(Boolean), behind.slots.map((slot) => !slot))
+    }
+  })
+  test('they come to the whole too where nothing was read, between what was before and after', () => {
+    // Read each 2 s and then once a minute, as when nobody looks at it, up and down, and with or without its parts for a while.
+    const t = [...Array.from({ length: 90 }, (_, i) => NOW - 9 * MIN + i * 2 * SEC), ...Array.from({ length: 6 }, (_, i) => NOW - (5 - i) * MIN - 7 * SEC)]
+    const load = t.map((_, i) => 40 + 35 * Math.sin(i * 1.7))
+    for (const isTold of [() => true, (i: number) => i < 91, (i: number) => i > 91]) for (const period of [5 * MIN, 30 * MIN]) for (const style of ['bars', 'lines', 'pixels'] as const) {
+      const system = load.map((value, i) => (isTold(i) ? value * (0.5 + 0.4 * Math.sin(i * 2.9)) : null))
+      const parts = [system.map((value, i) => (value === null ? null : load[i]! - value)), system, load].map((v) => spec({ series: { t, v }, limit: null, alarm: false }))
+      const divided = divideAll(parts, style, 300, period, NOW)
+      let summed = 0
+      divided[2]!.slots.forEach((slot, k) => {
+        const [user, own, whole] = divided.map((one) => readAt(one, style, k).value)
+        if (user === null || own === null) return
+        summed += 1
+        assert.ok(slot && Math.abs(user! + own! - whole!) < 1e-9, `${style}, ${k}: ${user} and ${own} of ${whole}`)
+      })
+      // In the last five minutes there may be none with its parts.
+      assert.ok(summed > 2 || (period === 5 * MIN && !isTold(95)), `${style}, ${period}: ${summed}`)
+    }
+  })
+  test('a bar has the colour of the whole, for both of its parts to have the same', () => {
+    const [a] = all('bars')
+    const ink = (limit: number | null, heat: boolean): string => inks(shapesOf({ ...specs[0]!, top: 100, limit }, { style: 'bars', heat }, a!.slots, a!.frame, SIZE, null, true))
+    // Each part is under 70, and the two of them over.
+    assert.deepEqual([ink(70, false), ink(90, false)], ['mean over, mean over now', 'mean, mean now'])
+    assert.equal(ink(null, true), 'mean h4, mean h4 now', 'that of 82, and not of 26')
   })
   test('one is drawn over the whole, and nothing shows through it', () => {
     const inkOf = (style: Look['style']): string => {

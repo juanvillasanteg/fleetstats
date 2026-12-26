@@ -1,6 +1,6 @@
 # FleetStats
 
-A plugin for [Orca](https://github.com/stablyai/orca) that shows how this computer and every host you have paired with it are doing: processor, memory, GPU, temperatures, power, network, disks, battery and processes, each with its last half hour.
+A plugin for [Orca](https://github.com/stablyai/orca) that shows how this computer and every host you have paired with it are doing: processor, memory, GPU, temperatures, power, network, disks, battery and processes, each with its last half hour, or up to its last six.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="media/fleet-light.png">
@@ -8,7 +8,7 @@ A plugin for [Orca](https://github.com/stablyai/orca) that shows how this comput
 </picture>
 
 - **Overview**: a card for each host, which you can drag into the order you want. A WSL host sits under its Windows computer.
-- **A host's page**: a card for each component, with what it is at now and its last half hour.
+- **A host's page**: a card for each component, with what it is at now and how it has been.
 - **A component's panel**: its history, who is using it and its details. The one for processes is the full list, to search and sort.
 - **Status bar and alerts**: how the hosts are at a glance, and a desktop notification when one runs short of memory.
 
@@ -60,8 +60,10 @@ Everything is read without administrator rights, from what the system already of
 - **Of several GPUs, the one with the most memory of its own is shown, and only that one**: its name, load, memory, temperature and power. What it does not give is left out, never taken from another; if it gives nothing at all, the next one is shown. A Mac does not say how much memory each has: there it is the first that is not in the processor, and if there are two of those the temperature is that of the hottest.
 - **A GPU that is asleep is left alone.** Asking a laptop's second GPU for its figures would wake it and use its battery. It is at 0% while it sleeps, though the processor's own graphics, which are not shown, may be at work. WSL cannot tell whether it is asleep, so on battery it gives none of its GPU's figures.
 - **Intel GPUs on Linux** give no load without administrator rights, so they have none here.
+- **User and System**, on the processor, are the programs' part and the system's own. What runs in a virtual machine or in WSL is of the programs on Windows and on Linux. What a Mac does with it has not been checked. A host with an earlier version gives only the two together, and so does a Windows that does not say how long its virtual machines have run. In a graph, a bar in which they were not known all the time gives only the total.
 - **The memory of a process** is what its own system says: Task Manager's on Windows, and Activity Monitor's on a Mac. On Linux files and shared memory are left out, even those that no other process uses, so it is less than the `RES` of `top`. What several copies of a process still have in common is counted in each of them. A host with an earlier version gives `RES`, and so does one whose system does not tell them apart: its memory panel says so.
 - **A paired host sends its busiest processes**, about 60, every 30 seconds. This computer and the hosts read over SSH have the full list.
+- **The last six hours are kept while Orca is open**, in memory only: closing it forgets them, but for some 15 minutes that a paired host has in its own log. Of the last half hour there is every reading, and of the rest each minute, with its average, its highest and its lowest. What was not read is a hole, as while a computer slept. A graph of the last hour or the last six says since when there is anything, when it is less than that.
 - **There are no temperature limits.** The systems do not say what is too hot for each chip, so a temperature is never called high.
 
 ### What has been tried, and what has not
@@ -113,7 +115,7 @@ FleetStats keeps one connection open while it reads the host, and sends it a scr
 - **It only looks.** It never changes anything on a host, and never closes a process other than the ones it starts itself.
 - **What it runs**: to read a computer it runs a few programs that are already there, such as PowerShell on Windows or `ps` on a Mac. [src/programs.ts](src/programs.ts) lists every one, on which system, what for and exactly what it is asked. FleetStats refuses to start any other, or to ask a host for it over SSH, and a test fails when the code and the list do not agree. The list also says what that cannot see.
 
-The history is kept in memory for half an hour and is lost when Orca closes.
+The history is kept in memory for six hours and is lost when Orca closes.
 
 ## Develop
 

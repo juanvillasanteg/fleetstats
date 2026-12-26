@@ -1,17 +1,19 @@
-<!-- What tells one of the two series of a graph from the other: its colour, or its mark. -->
+<!-- What tells one of the two series of a graph from the other: its colour, or its mark. `at` is what they
+     come to, now or in the stretch being read. -->
 <script lang="ts">
   import type { Half, Pair } from '../../model/view.ts'
-  import type { Look } from '../../charts/plan.ts'
-  let { pair, half, look }: { pair: Pair; half: Half; look: Look } = $props()
-  /** As in its graph (plan.ts): what has no most is all of one colour where that says how high it is. */
-  const tone = $derived(look.heat && half.boundless ? 'flat' : `tone tone-${half.tone}`)
+  import { heatOf, type Look } from '../../charts/plan.ts'
+  let { pair, half, look, at = pair.whole?.now }: { pair: Pair; half: Half; look: Look; at?: number | null } = $props()
+  /** As in its graph (plan.ts), where the colour says how high it is: what has no most is all of one. */
+  const height = $derived(half.boundless ? 'flat' : heatOf(((at ?? 0) / half.top) * 100, look))
+  const tone = $derived(look.heat ? height : `tone tone-${half.tone}`)
 </script>
 
 {const second = $derived(half.id === pair.halves[1].id)}
 {#if half.mark}
   <em class={['tone', `tone-${half.tone}`, second && 'second']} aria-hidden="true">{half.mark}</em>
 {:else}
-  <i class={['swatch', tone, second && 'weak second']}></i>
+  <i class={['swatch', tone, second && 'weak second', half.tone === pair.halves[0].tone && 'same']}></i>
 {/if}
 
 <style>

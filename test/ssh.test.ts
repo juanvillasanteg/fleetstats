@@ -7,6 +7,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { assert, describe, test } from 'orca/testing'
 import { decodeBeacon } from '../src/beacon.ts'
+import { toColumns } from '../src/history.ts'
+import { beaconPoint } from '../src/merge.ts'
 import { decodeProcessLine } from '../src/process-line.ts'
 import { HostFiles, hostFor, parseCpus, parseDf, parseMacNow, parseProcessLine, parseWho } from '../src/ssh-host.ts'
 import { FleetPoller } from '../src/poller.ts'
@@ -106,7 +108,7 @@ describe('a Linux host', () => {
     clock.up += 4
     const { beacon, list } = decoded(await reader.read(true))
     assert.deepEqual([beacon.platform, beacon.hostname, beacon.release, beacon.arch, beacon.cpuModel, beacon.cores, beacon.uptimeSec, beacon.version], ['linux', 'box', '6.1', 'x64', 'Example CPU', 2, 1_004, '1.2.3'])
-    assert.deepEqual([beacon.cpu, beacon.perCore], [75, [100, 50]])
+    assert.deepEqual([beacon.cpu, beacon.cpuSystem, beacon.perCore], [75, 12.5, [100, 50]])
     assert.deepEqual([beacon.memTotal, beacon.memFree, beacon.load], [16e6 * 1024, 12e6 * 1024, [0.5, 0.4, 0.3]])
     const net = beacon.system!.net!
     assert.equal(net.iface, 'eth0')
@@ -123,6 +125,25 @@ describe('a Linux host', () => {
     // What does not change is not asked again.
     assert.equal(host.asked.filter((question) => question.startsWith('who') || question === 'users' || question === 'once').length, 3)
     reader.close()
+  })
+
+  test('has the temperatures in its history, with a hole for a GPU while it sleeps', async () => {
+    const clock = { up: 1_000 }
+    const card = '=/sys/class/drm/card0\t\n=/sys/class/drm/card0/device/mem_info_vram_total\t8589934592'
+    const chips = '=/sys/class/hwmon/hwmon0/name\tcoretemp\n=/sys/class/hwmon/hwmon0/temp1_input\t51000\n=/sys/class/hwmon/hwmon1/name\tamdgpu'
+    const awake = (celsius: number) => ({ gpu: `${card}\n=/sys/class/drm/card0/device/power/runtime_status\tactive\n=/sys/class/drm/card0/device/gpu_busy_percent\t12`, temp: `${chips}\n=/sys/class/hwmon/hwmon1/temp1_input\t${celsius * 1_000}` })
+    const asleep = { gpu: `${card}\n=/sys/class/drm/card0/device/power/runtime_status\tsuspended`, temp: chips }
+    const over = awake(48)
+    const { reader } = reading(linuxHost(clock, over).answers)
+    const points = []
+    for (const now of [awake(48), awake(49), asleep, asleep, awake(50)]) {
+      Object.assign(over, now)
+      points.push(beaconPoint(decoded(await reader.read(false)).beacon, 0))
+      clock.up += 60
+    }
+    reader.close()
+    const { ct, gt, gpu } = toColumns(points)
+    assert.deepEqual([ct, gt, gpu], [[51, 51, 51, 51, 51], [48, 49, null, null, 50], [12, 12, 0, 0, 12]])
   })
 
   test('that starts again begins again, also when it has been on for longer than before', async () => {
@@ -721,7 +742,7 @@ describe('a Mac', () => {
     const { beacon, list } = decoded(await reader.read(true))
     reader.close()
     assert.deepEqual([beacon.platform, beacon.arch, beacon.cores, beacon.cpuModel, beacon.uptimeSec, beacon.load, beacon.t], ['darwin', 'arm64', 4, 'Apple M2', 5_010, [1.5, 1.25, 1], clock.at])
-    assert.deepEqual([beacon.cpu, beacon.perCore], [37.5, [100, 50, 0, 0]])
+    assert.deepEqual([beacon.cpu, beacon.cpuSystem, beacon.perCore], [37.5, 12.5, [100, 50, 0, 0]])
     assert.deepEqual(beacon.coreGroups, [{ kind: 'performance', start: 2, count: 2 }, { kind: 'efficiency', start: 0, count: 2 }])
     assert.deepEqual([beacon.macMemory?.total, beacon.macMemory?.pressure, beacon.macMemory?.availablePercent], [17_179_869_184, 'normal', 80])
     const { net, disk, gpu, battery, temp } = beacon.system!
@@ -781,10 +802,10 @@ describe('what a host says is not believed as it is', () => {
   })
 
   test('each answer is read as what it should be, or not at all', () => {
-    assert.equal(parseMacNow('now 12 1 1 1 a.b'), null)
-    assert.equal(parseMacNow('now 1799000000000 1 1 1'), null)
-    assert.equal(parseMacNow('now 1799000000000 1 1 1 a.b !.c'), null)
-    assert.deepEqual(parseMacNow('now 1799000000000 1.5 1 0.5 a.z')!.cores, [{ busy: 100, idle: 350 }])
+    const when = 1_799_000_000_000
+    const now = `now ${when.toString(36)}`
+    for (const wrong of ['now 12 1 1 1 5 a.b', `${now} 1 1 1 5`, `${now} 1 1 1 5 a.b !.c`, `${now} 1 1 1 a.b a.b`, `now ${when} 1 1 1 5 a.b`]) assert.equal(parseMacNow(wrong), null, wrong)
+    assert.deepEqual(parseMacNow(`${now} 1.5 1 0.5 5 a.z`), { at: when, load: [1.5, 1, 0.5], system: 50, cores: [{ busy: 100, idle: 350 }] })
     assert.equal(parseDf('df: /x: No such file'), null)
     assert.deepEqual(parseDf('Filesystem 1024-blocks Used Available Capacity Mounted on\nC:\\ 100 400 60 40% /mnt/c 1 2 3% /x'), { bsize: 1024, blocks: 100, bavail: 60 })
     assert.deepEqual(parseCpus('cpu  1 1 1 1\ncpu0 1 2 3 4 5 6 7 8\nbtime 5\n', 'x'), [{ model: 'x', times: { user: 10, nice: 20, sys: 30, idle: 40, irq: 60 } }])

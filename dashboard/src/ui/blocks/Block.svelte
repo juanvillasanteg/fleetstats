@@ -4,11 +4,11 @@
   import { readOff, type Block, type Out, type Whose } from '../../model/view.ts'
   import Beside from './Beside.svelte'
   import ChartArea from './ChartArea.svelte'
-  import Chips from './Chips.svelte'
   import CoresNow from './CoresNow.svelte'
   import Heaviest from './Heaviest.svelte'
   import PairGraph from './PairGraph.svelte'
   import Readings from './Readings.svelte'
+  import Rows from './Rows.svelte'
   import Shares from './Shares.svelte'
   import Tube from './Tube.svelte'
 
@@ -29,8 +29,8 @@
   <Shares shares={block.shares} total={block.total} limit={block.limit} full={block.full} {look} {onout} />
 {:else if block.kind === 'heaviest'}
   <Heaviest by={block.by} processes={block.processes} {look} />
-{:else if block.kind === 'chips'}
-  <Chips chips={block.chips} large={block.large} />
+{:else if block.kind === 'rows'}
+  <Rows charts={block.charts} {whose} {look} {period} {now} />
 {:else if block.kind === 'tubes'}
   <ul>
     {#each block.tubes as { name, full, value }, i (i)}<li><span class="cut">{name}</span><b>{value}</b><Tube {full} heat={heatOf(full, look)} tall /></li>{/each}

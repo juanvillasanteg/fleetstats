@@ -4,7 +4,7 @@ import { assert, test } from 'orca/testing'
 import { FleetPoller } from '../src/poller.ts'
 import { readSettings } from '../src/settings.ts'
 import { steadyClock } from '../src/worker.ts'
-import { diagnosticsFor, envelope, FakeCli, FakeTime, flush, localSample, machineOf, okResult } from './helpers.ts'
+import { diagnosticsFor, envelope, FakeCli, FakeTime, flush, gaps, localSample, machineOf, okResult } from './helpers.ts'
 
 test('follows the monotonic clock through a wall clock set back, and the wall clock across a sleep', () => {
   let wall = 1_800_000_000_000
@@ -71,4 +71,10 @@ test('a wall clock set back an hour neither stops polling nor folds new history 
   const ordered = remote.every((p, i) => i === 0 || p.t > remote[i - 1]!.t)
   assert.ok(ordered, 'history stays in order')
   assert.ok(now() - remote[remote.length - 1]!.t <= 6_000, 'the newest point is current')
+  // And so is each minute of them, once.
+  const { t, mean } = poller.minutesOf('local')!
+  assert.deepEqual([t.length, gaps(t).every((gap) => gap === 60_000), mean.cpu!.includes(null)], [4, true, false], 'the one it started in, and three more')
+  shift += 8 * 3_600_000 // asleep, and awake with the right time
+  for (let s = 0; s < 120; s += 1) await second()
+  assert.deepEqual(poller.minutesOf('local')!.t.length, 2, 'what was before it is too old')
 })

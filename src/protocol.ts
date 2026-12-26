@@ -1,6 +1,6 @@
 // The panel <-> worker contract, declared once so the worker type-checks against it.
 // The panel (dashboard/src/data/binding.ts) follows the same names by hand.
-import type { FleetSnapshot, FleetUpdate, PackedCores, ProcessList, Showing, SshSetup, SshTest } from './model.ts'
+import type { FleetSnapshot, FleetUpdate, Minutes, PackedCoreMinutes, PackedCores, ProcessList, Showing, SshSetup, SshTest } from './model.ts'
 
 export {}
 
@@ -19,6 +19,19 @@ declare module 'orca' {
     /** What each core of one machine has done in the last half hour, asked for once, when it comes
      *  on screen: what is new since is in the states of each post. Null `cores` where none is kept. */
     'fleet.cores': { input: { id: string }; output: { machineId: string; cores: PackedCores | null } }
+    /** Each minute of one machine's last six hours, for a panel that shows more than the half hour every
+     *  snapshot has. Asked for when it does, and again now and then while it goes on: well before the
+     *  readings it has been getting since cover more than that half hour. Null `minutes` when there are none.
+     *
+     *  Only the minutes that are over: there is a reading from after the end of each, or none has come for
+     *  so long that nothing will be said of it any more. To be sent only what is new, ask with `since`, the
+     *  end of the last minute there is (the worker's clock), and the `rev` that came with it. One that was
+     *  over can still change, when a host's log brings readings from before the last one. Then the answer has
+     *  another `rev`, and all the minutes again whatever `since` says: they take the place of the ones there
+     *  were. With the same `rev`, they go after them, and any left out between the two had nothing read. */
+    'fleet.minutes': { input: { id: string; since?: number; rev?: number }; output: { machineId: string; minutes: Minutes | null } }
+    /** The same of each of its cores, apart because of its size, with a `rev` of its own. */
+    'fleet.coreMinutes': { input: { id: string; since?: number; rev?: number }; output: { machineId: string; minutes: PackedCoreMinutes | null } }
     /** What the person has chosen to read over SSH, and what there is to choose from. */
     'fleet.ssh': { input: undefined; output: SshSetup }
     /** Connects once to an alias the person has just chosen, for a paired host or (a null `id`) for

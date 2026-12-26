@@ -9,6 +9,7 @@ import {
   readBeacons
 } from '../src/beacon.ts'
 import * as released from './fixtures/beacon-1.0.0.ts'
+import * as released110 from './fixtures/beacon-1.1.0.ts'
 import { localSample, macMemory } from './helpers.ts'
 
 const meta = { run: 'run-a', seq: 7, intervalMs: 5_000 }
@@ -122,6 +123,48 @@ describe('encode and decode', () => {
     assert.equal(back.cpu, 100)
     assert.deepEqual(back.perCore, [0, 100])
     assert.deepEqual(back.load, [1, 0, 0])
+  })
+})
+
+describe('the time of the system (added later)', () => {
+  const beaconOf = (total: number, system?: number) => encodeBeacon(localSample({ cpu: { total, perCore: [total], ...(system === undefined ? {} : { system }) } }), meta)!
+
+  test('goes with that of the processor, of which it is a part also once both are rounded', () => {
+    for (let i = 0; i < 2_000; i += 1) {
+      const total = (i * 7.31) % 100
+      const { cpu, cpuSystem } = decodeBeacon(beaconOf(total, i % 3 ? (total * (i % 11)) / 10.0001 : total))!
+      assert.ok(cpuSystem! >= 0 && cpuSystem! <= cpu!, `${cpuSystem} of ${cpu}`)
+    }
+    const { cpu, cpuSystem } = decodeBeacon(beaconOf(42.46, 12.44))!
+    assert.deepEqual([cpu, cpuSystem], [42.5, 12.4])
+  })
+
+  test('is not there when the writer does not tell them apart, nor made up', () => {
+    assert.equal('cpuSystem' in decodeBeacon(beaconOf(40))!, false)
+    for (const old of [released, released110]) assert.equal('cpuSystem' in decodeBeacon(old.encodeBeacon(localSample({ cpu: { total: 40, perCore: [40], system: 10 } }), meta))!, false)
+    assert.equal('cpuSystem' in decodeBeacon(encodeBeacon(localSample({ cpu: null }), meta))!, false)
+  })
+
+  test('an earlier version reads the line as it did', () => {
+    const line = beaconOf(42.5, 12.4)
+    assert.match(line, /"c":42.5,"cs":12.4,/)
+    for (const old of [released, released110]) assert.equal(old.decodeBeacon(line)?.cpu, 42.5)
+  })
+
+  test('one that is more than there was, or not a figure, is left out and the rest is kept', () => {
+    const wire = (over: object) => decodeBeacon(`${BEACON_PREFIX}${JSON.stringify({ v: 1, r: 'r', q: 1, t: 1, iv: 5_000, n: 4, mt: 1, mf: 1, c: 40, ...over })}`)!
+    for (const cs of [40.1, -1, '12', null, [12], 1e300]) {
+      const back = wire({ cs })
+      assert.deepEqual([back.cpu, 'cpuSystem' in back], [40, false], String(cs))
+    }
+    assert.equal('cpuSystem' in wire({ c: null, cs: 0 }), false)
+    assert.equal('cpuSystem' in wire({ c: 250, cs: 120 }), false)
+    assert.equal(wire({ cs: 0 }).cpuSystem, 0)
+  })
+
+  test('stays in a line that has had to leave out nearly all the rest', () => {
+    const back = decodeBeacon(encodeBeacon(localSample({ cores: 1_500, cpu: { total: 99, perCore: new Array(1_500).fill(99), system: 33 } }), meta))!
+    assert.deepEqual([back.perCore, back.cpu, back.cpuSystem], [null, 99, 33])
   })
 })
 

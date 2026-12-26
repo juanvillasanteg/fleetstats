@@ -8,7 +8,8 @@ const HOUR = 60 * MIN
 export const THRESHOLDS = { cpu: { busy: 70, strained: 85, critical: 95 }, memory: { busy: 75, strained: 88, critical: 95 }, ramUsedBusy: 90 }
 
 /** Numbers that look random and are the same every time. */
-function dice(seed: number): () => number {
+export const seedOf = (id: string): number => [...id].reduce((sum, letter) => sum * 31 + letter.charCodeAt(0), 7)
+export function dice(seed: number): () => number {
   let state = seed
   return () => (state = (state * 1_664_525 + 1_013_904_223) >>> 0) / 2 ** 32
 }
@@ -64,6 +65,9 @@ export type Kind = {
   swap?: [number, number]
   /** What it says of its processes; everything when not given. */
   processes?: ProcessAvailability['reason'] | 'top'
+  /** It has an earlier version of the plugin, which does not say how much of its processor is the
+   *  system's. */
+  earlier?: true
 }
 
 /** The processes of a system: name, % of one core, MB, and who runs it. */
@@ -110,7 +114,7 @@ export function healthOf(cpu: number | null, memory: number | null, estimated: b
 
 /** A host with half an hour of readings, one every `every` ms, the last one at `now`. */
 export function host(kind: Kind, now: number, every = 5_000): MachineView {
-  const seed = [...kind.id].reduce((sum, letter) => sum * 31 + letter.charCodeAt(0), 7)
+  const seed = seedOf(kind.id)
   const t: number[] = []
   for (let at = now - 30 * MIN + every; at <= now; at += every) t.push(at)
   const basic = kind.tier === 'basic'
@@ -121,6 +125,7 @@ export function host(kind: Kind, now: number, every = 5_000): MachineView {
   const history: HistoryColumns = { t, cpu, mem: mac ? used.map((value) => value * 0.55) : used }
   if (mac) history.ram = used
   if (basic) history.ce = t.map(() => 1)
+  else if (!kind.earlier) history.cs = column(flat(12 + (seed % 18), 5), t, now, seed + 10).map((share, i) => (cpu[i]! * share) / 100)
   const gpu = kind.gpu && column(kind.gpu.load, t, now, seed + 2)
   if (gpu) history.gpu = gpu
   const vram = kind.gpu?.vram
@@ -136,6 +141,14 @@ export function host(kind: Kind, now: number, every = 5_000): MachineView {
   if (kind.watts?.[0]) history.cw = cpu.map((value) => kind.watts![0]! * (0.5 + value / 100))
   const [dozes, wakes] = kind.gpu?.slept ?? [0, 0]
   const isAsleep = (at: number): boolean => 30 - (now - at) / MIN > dozes && 30 - (now - at) / MIN < wakes
+  /** A chip is as hot as it is busy, a while later, and ends as it is now. */
+  const heat = (celsius: number, load: readonly number[]): number[] => {
+    let warm = load[0]!
+    const course = load.map((value) => (warm += (value - warm) * Math.min(1, every / 40_000)))
+    return course.map((value) => Math.round(celsius + (value - course.at(-1)!) * 0.35))
+  }
+  if (typeof kind.temp?.[0] === 'number') history.ct = heat(kind.temp[0], cpu)
+  if (gpu && (typeof kind.temp?.[1] === 'number' || kind.gpu?.asleep)) history.gt = heat(kind.temp![1] ?? 41, gpu).map((value, i) => (isAsleep(t[i]!) || (kind.gpu!.asleep && gpu[i] === 0) ? null : value)) as number[]
   if (kind.watts?.[1] && gpu) history.gw = gpu.map((value, i) => (isAsleep(t[i]!) ? null : 11 + kind.watts![1]! * (value / 100)))
   if (kind.battery) {
     const [level, state] = kind.battery
@@ -188,7 +201,7 @@ export function host(kind: Kind, now: number, every = 5_000): MachineView {
     latencyMs: kind.local ? null : 38,
     error: null,
     host: { hostname: kind.hostname ?? kind.id, platform: kind.platform, arch: kind.split ? 'arm64' : 'x64', cpuModel: kind.cpuModel ?? null, cores: kind.cores, uptimeSec: kind.uptime ?? 4 * 86_400 },
-    cpu: { percent: last(cpu), source: basic ? 'load' : kind.local ? 'sampler' : 'beacon', perCore: basic ? null : skew.map((share) => within(last(cpu)! * share, 0, 100)), groups: kind.split ? [{ kind: 'performance', start: kind.split[1], count: kind.split[0] }, { kind: 'efficiency', start: 0, count: kind.split[1] }] : null },
+    cpu: { percent: last(cpu), ...(history.cs && { system: last(history.cs)! }), source: basic ? 'load' : kind.local ? 'sampler' : 'beacon', perCore: basic ? null : skew.map((share) => within(last(cpu)! * share, 0, 100)), groups: kind.split ? [{ kind: 'performance', start: kind.split[1], count: kind.split[0] }, { kind: 'efficiency', start: 0, count: kind.split[1] }] : null },
     memory: {
       total, used: (percent / 100) * total, available: (1 - percent / 100) * total, percent, source: basic ? 'orca' : 'beacon', reliable: true,
       ...(kind.memoryKind ? { kind: kind.memoryKind, pressurePercent: pressure, ...(macMemory ? { mac: macMemory } : {}) } : {})
@@ -217,7 +230,7 @@ export const KINDS = {
   windows: { id: 'local', name: 'DESK-4', local: true, platform: 'win32', hostname: 'DESK-4', cpuModel: '12th Gen Intel(R) Core(TM) i7-1260P', cores: 16, memory: [31.7, { at: [[0, 68], [30, 73]], noise: 0.5 }], cpu: { at: [[0, 34], [25, 52], [26, 93], [30, 91]], noise: 6, spikes: 6, max: 99 }, gpu: { load: flat(4, 4, 14), name: 'Intel(R) Iris(R) Xe Graphics', vram: [1.1, 15.9, true] }, net: quiet, disk: [518, 1_015], disks: [['Data (D:)', 1_850, 1_999]], temp: [76, null], watts: [21, null], battery: [17, 'discharging', 41], charge: { at: [[0, 24], [8, 18], [16, 33], [30, 17]], noise: 0 } },
   wsl: { id: 'wsl', name: 'desk-wsl', platform: 'linux', hostname: 'desk-4', cpuModel: '12th Gen Intel(R) Core(TM) i7-1260P', cores: 16, memory: [15.5, flat(11, 0.4)], cpu: flat(3, 3, 12), net: [flat(400, 400, 0, 1e9), flat(300, 300, 0, 1e9)], disk: [108, 1_081], temp: [76, null], watts: [21, null] },
   linuxAmd: { id: 'linux-amd', name: 'render-box', platform: 'linux', cpuModel: 'AMD Ryzen 9 7950X 16-Core Processor', cores: 32, memory: [62.7, { at: [[0, 34], [9, 36], [13, 72], [24, 87], [30, 90]], noise: 0.6 }], cpu: { at: [[0, 6], [9, 6], [10, 44], [30, 40]], noise: 9, spikes: 16 }, gpu: { load: { at: [[0, 1], [9, 1], [9.6, 97], [30, 98]], noise: 3 }, name: 'AMD Radeon RX 7900 XTX', vram: [21.4, 24] }, net: busyNet, disk: [1_310, 1_900], temp: [78, 71], watts: [96, 318], swap: [1.8, 12] },
-  server: { id: 'server', name: 'db-02', platform: 'linux', cpuModel: 'Intel(R) Xeon(R) Gold 6330 CPU @ 2.00GHz', cores: 56, memory: [251, flat(64, 0.3)], cpu: flat(31, 8, 14), net: busyNet, disk: [6_100, 7_600], uptime: 212 * 86_400 },
+  server: { id: 'server', name: 'db-02', platform: 'linux', cpuModel: 'Intel(R) Xeon(R) Gold 6330 CPU @ 2.00GHz', cores: 56, memory: [251, flat(64, 0.3)], cpu: flat(31, 8, 14), net: busyNet, disk: [6_100, 7_600], uptime: 212 * 86_400, earlier: true },
   small: { id: 'small', name: 'pi-garage', platform: 'linux', cpuModel: 'Cortex-A76', cores: 4, memory: [1.9, flat(38, 1)], cpu: flat(5, 3, 9), net: quiet, disk: [14, 62], temp: [51, null] },
   /** Many of everything. */
   many: { id: 'many', name: 'epyc-node-1', platform: 'linux', cpuModel: 'AMD EPYC 9554 64-Core Processor', cores: 128, memory: [1_007, flat(57, 0.3)], cpu: { at: [[0, 41], [30, 58]], noise: 7 }, gpu: { load: flat(88, 6), name: 'NVIDIA H200', vram: [118, 141] }, net: busyNet, disk: [388, 960], disks: [['/data', 24_300, 30_720], ['/scratch', 7_100, 7_680], ['/home', 610, 3_840], ['/mnt/a-backup-with-a-long-name', 11_000, 16_000]], temp: [69, 63], watts: [288, 611], swap: [0, 8] },

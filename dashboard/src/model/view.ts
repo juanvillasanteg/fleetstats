@@ -1,22 +1,21 @@
 // What a host's page and the panels of its components are made of: cards and blocks, as data. The
 // functions of parts/ choose them for each host, and ui/blocks/Block.svelte draws each kind.
 import type { Spec, Style } from '../charts/plan.ts'
-import { isIn, NOTHING, type Series } from '../charts/slots.ts'
+import { isIn, known, NOTHING, type Series } from '../charts/slots.ts'
 import type { Cores } from '../data/cores.ts'
 import type { CoresView } from '../data/prefs.ts'
-import { clock, lasting, percent, split } from '../text/figures.ts'
+import { clock, covered, lasting, percent, split } from '../text/figures.ts'
 import { say } from '../text/index.ts'
-import type { MachineView } from '../../../src/model.ts'
 import type { Age } from './coming.ts'
-import { seriesOf, type Fleet, type SeriesName } from './fleet.ts'
+import { seriesOf, type Fleet, type Machine, type SeriesName } from './fleet.ts'
 import { divide, type Estimate, type Read } from './graph.ts'
-import { coveredOf, summaryOf, totalOf, type Forecast } from './history.ts'
+import { coveredOf, summaryOf, type Forecast } from './history.ts'
 import type { Part } from './host.ts'
 import type { Processes, Weight } from './processes.ts'
 
 /** Everything a card or a panel is worked out from. */
 export type Host = {
-  machine: MachineView
+  machine: Machine
   fleet: Fleet
   /** A WSL whose Windows is in the fleet: the hardware is that computer's. */
   guest: boolean
@@ -39,7 +38,7 @@ export type Chart = Spec & {
   id: string
   /** Its name, and what it needs explained, if anything. */
   title: Note
-  /** What it is now; null when it is not known. */
+  /** What it is now, over its foot as the series; null when it is not known. */
   now: number | null
   figure: Figure | null
   /** Beside its figure. */
@@ -64,41 +63,44 @@ export type Chart = Spec & {
 /** One of the two series of a graph: how it is told from the other, by its mark or by its colour. */
 export type Half = Chart & { mark: string; tone: Part }
 /** Two series in one graph. With a `whole`, which is what they add up to, one is on top of the other;
- *  without it the second hangs from the first, each in its own scale. */
-export type Pair = { id: string; title: Note; note: Note; halves: readonly [Half, Half]; whole: Chart | null }
+ *  without it the second hangs from the first, each in its own scale. `round`: they are percentages, and
+ *  add up as they are shown. */
+export type Pair = { id: string; title: Note; note: Note; halves: readonly [Half, Half]; whole: Chart | null; round?: boolean }
 /** What tells one of them from the other, as it is given: which component it has the colour of, and its
  *  mark when both are of the same one. */
 type Told = { tone: Part; mark?: string }
 
 export type Share = { name: string; value: number; text: string; kind: 'part' | 'rest' | 'free' }
 export type Tube = { name: string; full: number; value: string }
-export type Chip = { name: string; celsius: number; value: string }
 
 /** In a panel, over a block in a card of its own: its name, and a word or two at the other end. */
 type Titled = { title?: Note; note?: Note }
 
 export type Block =
   | { kind: 'graph'; chart: Chart; /** With its hours and its scale. */ axes: boolean; height: number }
-  /** On a card: whether its figure is this graph's, and what is told of each series under it, which is
-   *  what it is at or how much it has moved. */
-  | { kind: 'pair'; pair: Pair; height: number; leads?: true; under?: 'now' | 'moved' }
+  /** On a card: whether its figure is this graph's, what is told of each series under it, which is what
+   *  it is at or how much it has moved, and whether it has its hours and its scale. */
+  | { kind: 'pair'; pair: Pair; height: number; leads?: true; under?: 'now' | 'moved'; axes?: true }
   /** Two graphs side by side, each with its figure. */
   | { kind: 'beside'; charts: Chart[] }
+  /** One under another, each in a row with its name and its figure. */
+  | { kind: 'rows'; charts: Chart[] }
   | { kind: 'coresNow'; loads: readonly number[]; groups: CoreGroup[] }
   | (Titled & { kind: 'shares'; shares: Share[]; total: number; limit: number | null; full: number })
   | (Titled & { kind: 'heaviest'; by: Weight; processes: Processes })
-  | (Titled & { kind: 'chips'; chips: Chip[]; large: boolean })
   | (Titled & { kind: 'tubes'; tubes: Tube[] })
   /** `also` is something else of the same kind that is worth telling: its name, and how it is. */
   | { kind: 'fill'; full: number; left: string; right: string; also?: Row | null }
   | (Titled & { kind: 'table'; rows: Row[] })
   | { kind: 'note'; text: string }
 
-/** What only a panel has, and has a state of its own: the cores, seen in one of two ways, and every
- *  process, in a list. */
-export type PanelBlock = Block | CoresBlock | { kind: 'processes' }
-/** `views` are the ways there are to see them, each with the word or two that goes with it. */
-export type CoresBlock = { kind: 'cores'; loads: readonly number[]; groups: CoreGroup[]; cores: Cores | null; views: { view: CoresView; note: string }[] }
+/** What only a panel has: the processor, the cores over time, seen in one of two ways, and every process,
+ *  in a list. */
+export type PanelBlock = Block | LoadBlock | CoresBlock | { kind: 'processes' }
+/** The graph of the processor, in two parts if they are told apart, and each core now. */
+export type LoadBlock = { kind: 'load'; chart: Chart; pair: Pair | null; height: number; loads: readonly number[]; groups: CoreGroup[] }
+/** `views` are the ways there are to see them, and `note` a word or two that goes with them. */
+export type CoresBlock = { kind: 'cores'; loads: readonly number[]; groups: CoreGroup[]; cores: Cores | null; views: readonly CoresView[]; note: string }
 
 export type CoreGroup = { name: string | null; start: number; count: number }
 
@@ -163,8 +165,10 @@ type Heading = { title: string; /** What explains it. */ why?: string | null | f
 type ChartOptions = Heading & {
   show?: (value: number) => string
   axis?: (value: number) => string
-  /** The least the top of the graph stands for; 100, a percentage, when not given. */
+  /** The least the top of the graph stands for over its foot; 100, a percentage, when not given. */
   least?: number
+  /** What the foot of the graph stands for, when it is not zero. */
+  foot?: number
   limit?: number | null
   alarm?: boolean
   fills?: boolean
@@ -183,32 +187,44 @@ export function chartOf({ machine, fleet }: Pick<Host, 'machine' | 'fleet'>, nam
   return series || typeof options.now === 'number' ? chart(name, series ?? NOTHING, fleet, options) : null
 }
 
-export function chart(id: string, series: Series, { period, now }: Fleet, options: ChartOptions): Chart {
-  const { title, why, note = noteOf(), show = percent, axis = show, least, limit = null, alarm = false, fills = false, boundless = false, ahead = null, next = null, charging, now: current, sum } = options
+/** The same readings, `by` less. */
+function lowered(series: Series, by: number): Series {
+  const less = (values: Series['v']): Series['v'] => values.map((value) => (known(value) ? value - by : value))
+  return { ...series, v: less(series.v), ...(series.high && { high: less(series.high) }), ...(series.low && { low: less(series.low) }) }
+}
+
+export function chart(id: string, read: Series, { period, now }: Fleet, options: ChartOptions): Chart {
+  const { title, why, note = noteOf(), show: said = percent, axis: short = said, foot = 0, least, limit = null, alarm = false, fills = false, boundless = false, ahead = null, next = null, charging, now: latest, sum } = options
+  // It is drawn by how much each reading is over the foot, and says what it is.
+  const series = foot ? lowered(read, foot) : read
+  const current = latest === null ? null : latest - foot
+  const show = (value: number): string => said(value + foot)
+  const axis = (value: number): string => short(value + foot)
   const summary = summaryOf(series, period, now)
   const told = coveredOf(series, period, now)
   const top = least === undefined ? 100 : roundUp(Math.max(least, summary?.high ?? 0, current ?? 0))
   const marks: Chart['marks'] = [
     { at: 100, text: axis(top) },
     { at: 50, text: axis(top / 2) },
-    { at: 0, text: '0' }
+    { at: 0, text: foot ? axis(0) : '0' }
   ]
   if (limit !== null) marks.splice(1, 0, { at: (limit / top) * 100, text: show(limit), strong: true })
   return {
     id, title: noteOf([title, why || '']), note, series, top, limit, alarm, fills, boundless, show, short: axis, marks, ahead, next, now: current, told, ...(charging && { charging }),
     figure: current === null ? null : { ...split(show(current)), red: alarm },
     range: summary && { low: show(summary.low), lowAt: clock(summary.lowAt), mean: told ? show(summary.mean) : null, high: show(summary.high), highAt: clock(summary.highAt) },
-    total: told && sum ? sum(totalOf(series, told, now)) : null
+    // Nothing is known of what a single reading comes to.
+    total: told && sum ? some(summaryOf(series, told, now), (all) => sum(all.sum)) : null
   }
 }
 
 /** Two series in one graph, and what tells each one; null without both, which would be half of one.
  *  With a `whole` they are drawn on its scale, and are over a limit when it is. */
-export function pairOf(id: string, [first, second]: readonly [Chart | null, Chart | null], told: readonly [Told, Told], { title, why, note = noteOf(), whole = null }: Heading & { whole?: Chart | null }): Pair | null {
+export function pairOf(id: string, [first, second]: readonly [Chart | null, Chart | null], told: readonly [Told, Told], { title, why, note = noteOf(), whole = null, round = false }: Heading & { whole?: Chart | null; round?: boolean }): Pair | null {
   if (!first || !second) return null
   const scale = whole && { top: whole.top, limit: whole.limit, alarm: whole.alarm }
   const half = (chart: Chart, which: Told): Half => ({ ...chart, ...scale, mark: '', ...which })
-  return { id, title: noteOf([title, why || '']), note, halves: [half(first, told[0]), half(second, told[1])], whole }
+  return { id, title: noteOf([title, why || '']), note, halves: [half(first, told[0]), half(second, told[1])], whole, round }
 }
 
 /** The component a graph is of, and its host: for its name to be of no other on the same page. */
@@ -218,15 +234,21 @@ export type Whose = { part: string; host: string }
 const SMALL = 54
 export const graph = (chart: Chart | null, height: number): Block[] => (chart ? [{ kind: 'graph', chart, axes: true, height }] : [])
 export const smallGraph = (chart: Chart | null): Block[] => (chart ? [{ kind: 'graph', chart, axes: false, height: SMALL }] : [])
-export const pairGraph = (pair: Pair | null, { height = SMALL, ...onCard }: { height?: number; leads?: true; under?: 'now' | 'moved' } = {}): Block[] => (pair ? [{ kind: 'pair', pair, height, ...onCard }] : [])
+export const pairGraph = (pair: Pair | null, { height = SMALL, ...onCard }: { height?: number; leads?: true; under?: 'now' | 'moved'; axes?: true } = {}): Block[] => (pair ? [{ kind: 'pair', pair, height, ...onCard }] : [])
 
 /** What is being read off a drawing, in place of what is now: a figure and what goes beside it. */
 export type Out = { figure: Figure; note: Note; battery?: Cell }
 
+/** How high it got in the stretch being read, when that is not what it says. */
+export function highOf({ value, peak }: Read, show: (value: number) => string): string | null {
+  const high = value === null || peak === null ? null : show(peak)
+  return high === null || high === show(value!) ? null : high
+}
+
 /** A graph's, in the stretch being read. */
 export function readOff(chart: Chart, read: Read): Out {
-  const peak = read.peak === null || read.value === null ? null : chart.show(read.peak)
-  const note = peak && peak !== chart.show(read.value!) ? say('block.upTo', { span: read.when, value: peak }) : read.when
+  const high = highOf(read, chart.show)
+  const note = high === null ? read.when : say('block.upTo', { span: read.when, value: high })
   return {
     figure: { ...split(valueOf(chart, read)), red: chart.limit !== null && read.value !== null && read.value >= chart.limit },
     note: noteOf(note),
@@ -256,7 +278,7 @@ export const longestOf = (pair: Pair): number => Math.max(...chartsOf(pair).map(
 /** What time the totals of a pair are of, as text. */
 export const timeOf = (pair: Pair): string | null => {
   const told = longestOf(pair)
-  return told ? lasting(told) : null
+  return told ? covered(told) : null
 }
 
 /** What the graph of a battery has at this moment and at this size, and the classes each thing is drawn

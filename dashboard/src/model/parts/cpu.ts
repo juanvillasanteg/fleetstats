@@ -1,10 +1,11 @@
 // The processor: its load, each core's, and what uses it.
 import type { MachineView } from '../../../../src/model.ts'
-import { clock, degrees, span } from '../../text/figures.ts'
+import { clock, degrees } from '../../text/figures.ts'
 import { figure, say } from '../../text/index.ts'
 import { modelName, seriesOf } from '../fleet.ts'
+import { holeOf } from '../graph.ts'
 import { isAlarming, limitOf } from '../status.ts'
-import { chartOf, graph, noteOf, some, table, type Chart, type CoreGroup, type Host, type PanelBlock, type PartView } from '../view.ts'
+import { chartOf, graph, noteOf, pairGraph, pairOf, some, table, type Chart, type CoreGroup, type Host, type Pair, type PanelBlock, type PartView } from '../view.ts'
 import { limitsOf } from './limits.ts'
 import { heaviestOf } from './processes.ts'
 import { sensorOf } from './temperature.ts'
@@ -27,6 +28,17 @@ function usage({ machine, guest, fleet }: Host): Chart | null {
   })
 }
 
+/** The same in two parts, what the programs take and what the system does. Null for a host that does not
+ *  tell them apart: its load is estimated, or it has an earlier version. */
+function partsOf(host: Host, whole: Chart): Pair | null {
+  const { cpu } = host.machine
+  const system = chartOf(host, 'sys', { title: say('block.system'), why: say('why.system'), now: cpu.system ?? null })
+  if (!system || (system.now === null && !system.range)) return null
+  const left = cpu.percent !== null && system.now !== null ? Math.round(cpu.percent) - Math.round(system.now) : null
+  const user = chartOf(host, 'user', { title: say('block.user'), why: say('why.user'), now: left })
+  return pairOf('tot', [user, system], [{ tone: 'cpu' }, { tone: 'cpu' }], { title: whole.title.text, why: whole.title.why, note: whole.note, whole: { ...whole, title: noteOf(say('block.total')) }, round: true })
+}
+
 /** The two kinds of core of an Apple chip, the fast ones first; one group with no name elsewhere. */
 export function groupsOf(machine: MachineView): CoreGroup[] {
   const { groups, perCore } = machine.cpu
@@ -37,13 +49,8 @@ export function groupsOf(machine: MachineView): CoreGroup[] {
 function coresOf({ machine, fleet, cores }: Host): PanelBlock[] {
   const loads = machine.cpu.perCore
   if (!loads?.length) return []
-  // The first column can be short of a reading and the map still be whole.
-  const since = cores?.asked && cores.since > fleet.now - fleet.period * 0.95 ? { at: clock(cores.since) } : null
-  const whole = say('cores.now', { time: span(fleet.period / 60_000) })
-  // Until the worker answers, nobody knows of how long that is.
-  const map = { view: 'map', note: !cores?.asked ? say('cores.now.soFar') : since ? say('cores.now.since', since) : whole } as const
-  const graphs = { view: 'graphs', note: since ? say('cores.since', since) : '' } as const
-  return [{ kind: 'cores', loads, groups: groupsOf(machine), cores, views: loads.length > MOST_GRAPHS ? [map] : [graphs, map] }]
+  const since = cores?.asked && holeOf(cores.since, fleet.period, fleet.now) > 0
+  return [{ kind: 'cores', loads, groups: groupsOf(machine), cores, views: loads.length > MOST_GRAPHS ? ['map'] : ['graphs', 'map'], note: since ? say('cores.since', { at: clock(cores.since) }) : '' }]
 }
 
 export const cpu: PartView = {
@@ -53,20 +60,22 @@ export const cpu: PartView = {
   card(host) {
     const { machine } = host
     const chart = usage(host)
+    const pair = chart && partsOf(host, chart)
     const loads = machine.cpu.perCore
     return {
       figure: chart?.figure ?? null,
       note: chart?.note ?? noteOf(),
-      blocks: [...graph(chart, HEIGHT), ...(loads?.length ? [{ kind: 'coresNow', loads, groups: groupsOf(machine) } as const] : [])]
+      blocks: [...(pair ? pairGraph(pair, { height: HEIGHT, axes: true, leads: true, under: 'now' }) : graph(chart, HEIGHT)), ...(loads?.length ? [{ kind: 'coresNow', loads, groups: groupsOf(machine) } as const] : [])]
     }
   },
 
   panel(host) {
-    const { load, host: about } = host.machine
+    const { load, host: about, cpu } = host.machine
+    const chart = usage(host)
     return {
       about: modelName(about.cpuModel),
       blocks: [
-        ...graph(usage(host), HEIGHT),
+        ...(chart ? [{ kind: 'load', chart, pair: partsOf(host, chart), height: HEIGHT, loads: cpu.perCore ?? [], groups: groupsOf(host.machine) } as const] : []),
         ...coresOf(host),
         heaviestOf(host, 'cpu'),
         ...table([[say('reading.load'), load && [load.one, load.five, load.fifteen].filter((value) => value !== null).map((value) => figure(value, 2)).join(', ')]])

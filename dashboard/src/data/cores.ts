@@ -1,9 +1,12 @@
 // What each core has done. The worker keeps the last half hour of it, asked for when it comes on
 // screen; from then on it is added to with the readings of every post. With a worker that keeps
-// none, there is what was read since the panel was opened.
+// none, there is what was read since the panel was opened. Of a longer time there are the minutes that
+// data/past.ts gets, and what has been read since the last of them.
 import { CORE_STEP_MS, CoreRing } from '../../../src/core-history.ts'
+import { MINUTE_MS } from '../../../src/history.ts'
 import type { MachineView, PackedCores } from '../../../src/model.ts'
 import type { Frame, Series } from '../charts/slots.ts'
+import type { CoreMinutes, Past } from './past.ts'
 
 /** What is known of one host. */
 export type Cores = {
@@ -13,9 +16,7 @@ export type Cores = {
   asked: boolean
   /** The average of each core in each stretch of `frame`, or null where nothing was read. */
   columns(frame: Frame): (number[] | null)[]
-  /** The lowest and the highest of each core from `from` on, in averages of 5 s. */
-  ranges(from: number): { low: number; high: number }[]
-  /** Each core as a series of its averages of 5 s. */
+  /** Each core as a series of its averages of 5 s, after those of a minute if there are any. */
   each(): Series[]
 }
 
@@ -23,7 +24,8 @@ export type CoreHistory = {
   record(machines: readonly MachineView[]): void
   /** What the worker answered about a host. */
   recall(id: string, packed: PackedCores | null): void
-  of(id: string): Cores | null
+  /** `past`: what there was before, while a longer time is looked at. */
+  of(id: string, past?: Past<CoreMinutes>): Cores | null
 }
 
 type Host = {
@@ -33,22 +35,28 @@ type Host = {
    *  that what is drawn of them is left alone. */
   over: Map<string, number[]>
   /** Each core as a series, until there is another reading. */
-  each: { last: number; series: Series[] } | null
+  each: { last: number; past: CoreMinutes | null; series: Series[] } | null
 }
-/** Enough for the three periods. */
+/** Enough for the periods up to the half hour. */
 const KEPT_COLUMNS = 200
 
-/** The average of each core over the `step` ms from `from`. */
-function average(ring: CoreRing, from: number, step: number): number[] | null {
-  const sum = new Array<number>(ring.count).fill(0)
+/** The average of each core over the `step` ms from `from`, of what there is by `read` in each `every` ms. */
+function average(count: number, from: number, step: number, every: number, readOf: (start: number) => ArrayLike<number> | null): number[] | null {
+  const sum = new Array<number>(count).fill(0)
   let read = 0
-  for (let start = from; start < from + step; start += CORE_STEP_MS) {
-    const loads = ring.read(start)
+  for (let start = from; start < from + step; start += every) {
+    const loads = readOf(start)
     if (!loads) continue
     read += 1
     for (let i = 0; i < sum.length; i += 1) sum[i]! += loads[i]!
   }
   return read ? sum.map((load) => load / read) : null
+}
+
+/** The columns of a longer time, each of some minutes. */
+function longColumnsOf({ ring }: Host, { read }: CoreMinutes, { n, start, step }: Frame): (number[] | null)[] {
+  const now = (from: number): number[] | null => average(ring.count, from, MINUTE_MS, CORE_STEP_MS, (at) => ring.read(at))
+  return Array.from({ length: n }, (_, k) => average(ring.count, start + k * step, step, MINUTE_MS, (at) => read.get(at)?.mean ?? now(at)))
 }
 
 function columnsOf({ ring, over }: Host, { n, start, step }: Frame): (number[] | null)[] {
@@ -57,7 +65,7 @@ function columnsOf({ ring, over }: Host, { n, start, step }: Frame): (number[] |
     const key = `${step}:${from}`
     const known = over.get(key)
     if (known) return known
-    const column = average(ring, from, step)
+    const column = average(ring.count, from, step, CORE_STEP_MS, (at) => ring.read(at))
     if (column && from + step < ring.last) {
       over.set(key, column)
       if (over.size > KEPT_COLUMNS) over.delete(over.keys().next().value!)
@@ -66,31 +74,26 @@ function columnsOf({ ring, over }: Host, { n, start, step }: Frame): (number[] |
   })
 }
 
-function rangesOf({ ring }: Host, from: number): { low: number; high: number }[] {
-  const out = Array.from({ length: ring.count }, () => ({ low: 100, high: 0 }))
-  for (let start = Math.floor(from / CORE_STEP_MS) * CORE_STEP_MS; start < ring.last; start += CORE_STEP_MS) {
-    ring.read(start)?.forEach((load, i) => {
-      const range = out[i]!
-      if (load < range.low) range.low = load
-      if (load > range.high) range.high = load
-    })
-  }
-  return out
-}
-
-function eachOf(host: Host, since: number): Series[] {
+function eachOf(host: Host, past: CoreMinutes | null): Series[] {
   const { ring } = host
-  if (host.each?.last === ring.last) return host.each.series
+  if (host.each?.last === ring.last && host.each.past === past) return host.each.series
   const t: number[] = []
   const v = Array.from({ length: ring.count }, (): number[] => [])
-  for (let start = since; start < ring.last; start += CORE_STEP_MS) {
+  const tops = v.map((): number[] => [])
+  for (const [start, { mean, high }] of past?.read ?? []) {
+    t.push(start + MINUTE_MS / 2)
+    mean.forEach((load, i) => v[i]!.push(load))
+    high.forEach((load, i) => tops[i]!.push(load))
+  }
+  const minutes = t.length
+  for (let start = Math.max(past?.end ?? 0, ring.since!); start < ring.last; start += CORE_STEP_MS) {
     const loads = ring.read(start)
     if (!loads) continue
     t.push(start + CORE_STEP_MS / 2)
     loads.forEach((load, i) => v[i]!.push(load))
   }
-  const series = v.map((values) => ({ t, v: values }))
-  host.each = { last: ring.last, series }
+  const series = v.map((values, i) => ({ t, v: values, ...(minutes && { minutes, high: tops[i]! }) }))
+  host.each = { last: ring.last, past, series }
   return series
 }
 
@@ -125,12 +128,19 @@ export function coreHistory(): CoreHistory {
       host.over.clear()
       host.each = null
     },
-    of(id) {
+    of(id, past) {
       const host = hosts.get(id)
       const since = host?.ring.since
       if (!host || typeof since !== 'number') return null
-      // Before the oldest there is nothing to look for.
-      return { since, asked: host.asked, columns: (frame) => columnsOf(host, frame), ranges: (from) => rangesOf(host, Math.max(from, since)), each: () => eachOf(host, since) }
+      // Those of before it had another number of them are of no use.
+      const kept = past?.kept?.count === host.ring.count ? past.kept : null
+      const [first] = kept?.read.keys() ?? []
+      return {
+        since: Math.min(since, first ?? since),
+        asked: host.asked && !past?.awaited,
+        columns: (frame) => (kept ? longColumnsOf(host, kept, frame) : columnsOf(host, frame)),
+        each: () => eachOf(host, kept)
+      }
     }
   }
 }
