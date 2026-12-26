@@ -3,8 +3,9 @@
 import { assert, describe, test } from 'orca/testing'
 import { BEACON_PREFIX, decodeBeacon, encodeBeacon, readBeaconLog, withTold } from '../src/beacon.ts'
 import { toColumns } from '../src/history.ts'
+import { MAX_VOLUMES, VOLUME_NAME_MAX } from '../src/mac-system.ts'
 import { systemPointOf } from '../src/merge.ts'
-import type { BatteryReading, BatteryWear, BeaconRecord, LocalSample, MacSystem } from '../src/model.ts'
+import type { About, BatteryReading, BatteryWear, BeaconRecord, LocalSample, MacSystem } from '../src/model.ts'
 import * as v100 from './fixtures/beacon-1.0.0.ts'
 import * as v110 from './fixtures/beacon-1.1.0.ts'
 import { localSample, macMemory } from './helpers.ts'
@@ -162,6 +163,26 @@ describe('what a battery does, and how worn it is', () => {
     assert.equal('wear' in battery({ b: 0, h: { c: [193] } }), false)
     assert.equal(battery({ h: { c: Array(500).fill(9) } }).wear!.cycles!.length, 8)
   })
+})
+
+test('a laptop with everything there is to tell, on the line that says it all, leaves nothing out', () => {
+  const GIB = 2 ** 30
+  const system: MacSystem = {
+    net: { iface: 'vEthernet-Defaul', rxBytesPerSec: 123_456_789, txBytesPerSec: 123_456_789, ageMs: 5_000 },
+    disk: { totalBytes: 2 ** 41, usedBytes: 2 ** 40, spaceAgeMs: 55_000, readBytesPerSec: 3_456_789_012, writeBytesPerSec: 3_456_789_012, ioAgeMs: 15_000, volumes: Array.from({ length: MAX_VOLUMES }, (_, i) => ({ name: `${i}${'long-name-'.repeat(8)}`.slice(0, VOLUME_NAME_MAX), totalBytes: 2 ** 41, usedBytes: 2 ** 40, ...(i === 0 && { main: true as const }) })) },
+    gpu: { percent: 97, ageMs: 5_000, name: 'NVIDIA GeForce RTX 4090 Laptop GPU with a name as long as it can'.slice(0, 64), vram: { used: 16 * GIB - 1, total: 16 * GIB } },
+    swap: { used: 32 * GIB - 1, total: 32 * GIB },
+    battery: { present: true, percent: 100, state: 'discharging', source: 'battery', minutesRemaining: 5_999, watts: -123.4, wear: { capacity: { now: 123.4, new: 156.7, unit: 'Wh' }, cycles: [1_234, 1_234] }, ageMs: 55_000 },
+    temp: { cpuC: 101, gpuC: 101, cpuZone: true, ageMs: 25_000 },
+    power: { cpuW: 123.4, gpuW: 123.4, ageMs: 25_000 },
+    winMemory: { available: 2 ** 36 - 1, committed: 2 ** 36 - 1, commitLimit: 2 ** 36 - 1, cached: 2 ** 36 - 1, pagedPool: 2 ** 32 - 1, nonPagedPool: 2 ** 32 - 1, ageMs: 5_000 }
+  }
+  const kinds = [0, 2].map((at) => ({ at: [at, at + 1], bytes: 32 * GIB, type: 'DDR5', speed: 5_600, top: 6_400, maker: 'Example maker 16', part: 'PART-NUMBER-OF-32-LETTERS-IN-ALL' }))
+  const about: About = { system: 'Windows 11 Pro for Workstations 25H2', model: 'Example Laptop 16 inches Gen 12 with a name that is long', memory: { slots: 4, kinds } }
+  const sample = localSample({ hostname: 'a-computer-with-a-long-name.example.internal', platform: 'win32', cores: 32, cpu: { total: 100, system: 12.3, perCore: Array.from({ length: 32 }, () => 100) }, coreGroups: [{ kind: 'performance', start: 0, count: 16 }, { kind: 'efficiency', start: 16, count: 16 }], system, about })
+  const line = encodeBeacon(sample, { ...meta, version: '10.20.30', processes: true, told: null })!
+  const back = decodeBeacon(line)!
+  assert.deepEqual([back.system, back.about, back.perCore?.length], [system, about, 32])
 })
 
 describe('compatibility', () => {
