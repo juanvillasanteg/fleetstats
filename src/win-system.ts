@@ -214,11 +214,11 @@ function isMissing(error: ExecResult['error']): boolean {
 /** Physical memory or a commit limit beyond this is nonsense (Windows' limit is 128 TB). */
 const MAX_MEMORY_BYTES = 2 ** 50
 
-/** `vms`'s answer, `{ t, s }`: how long the virtual machines have run, in ms, and since when they are
- *  the same ones; null where that is not known. */
+/** `vms`'s answer, `{ t, s }`: how long the virtual machines have run, in ms, and which set of them it
+ *  is (Guests); null where that is not known. */
 export function parseVmsAnswer(answer: unknown): Guests | null {
   const a = record(answer)
-  return a && isCount(a.t) && isCount(a.s) ? { ms: a.t, since: a.s } : null
+  return a && isCount(a.t) && isCount(a.s) ? { ms: a.t, set: a.s } : null
 }
 
 /** `mem`'s answer, `{ a, c, cl, pp, np, k }`: available bytes, the commit charge and limit, paged

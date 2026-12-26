@@ -25,9 +25,9 @@ export const SYSTEM_WAIT_MS = 250
 
 /** Reads a Mac's memory; src/mac-memory.ts's MacMemoryReader. */
 export type MemoryReader = { read(): Promise<MacMemory | null> }
-/** How long this computer's virtual machines have run, in ms, all added up. `since` is another when they are
- *  not the same ones: then what they ran between two readings is not known. */
-export type Guests = { ms: number; since: number }
+/** How long this computer's virtual machines have run, in ms, all added up. `set` is another number once one
+ *  of them has gone: then how long they ran between two readings is not known. */
+export type Guests = { ms: number; set: number }
 /** Reads network, disk, GPU, battery and temperatures: src/mac-system.ts's MacSystemReader,
  *  src/linux-system.ts's LinuxSystemReader or src/win-system.ts's WindowsSystemReader. `refresh`
  *  runs what is due, more often for some parts while a panel shows the machine (`watched`);
@@ -311,7 +311,7 @@ export class LocalSampler {
     this.previous = times
     this.taken = this.late = null
     const platform = String(src.platform() ?? '')
-    const ran = guests && guests.since === before.guests?.since ? guests.ms - before.guests.ms : null
+    const ran = guests && guests.set === before.guests?.set ? guests.ms - before.guests.ms : null
     const guestMs = platform === 'win32' ? ran : 0
     const delta = cpuDelta(before.cpus, cpus, { platform, elapsedMs: at - before.at, guestMs, ...(src.systemTime && { systemMs: system - before.system }) })
     const load = src.loadavg()

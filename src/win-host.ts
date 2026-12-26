@@ -81,8 +81,9 @@
 //          maker's (VMware's or VirtualBox's, where Windows' hypervisor is off), of which only the name
 //          of their program is looked for; or on Windows Server, whose hypervisor shares out the
 //          processors by itself, so that Windows does not count them. With it goes a number that is
-//          another whenever they are not the same ones as the time before: one that closes takes its
-//          time with it, which nobody would see in the sum while another works
+//          another once any of them has gone: it takes its time with it, which nobody would see in
+//          the sum while another works. One that starts adds only what it has run since. The first is
+//          the hour, so that a PowerShell that starts again does not say one that was already said
 //   proc   every process from one read of the "Process" counters: pid, parent pid, name,
 //          cumulative CPU time, private working set and start time
 //
@@ -421,9 +422,9 @@ function FmVms {
   }
   if ($t -gt 0 -and [Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\ProductOptions', 'ProductType', $null) -ne 'WinNT') { return $null }
   $old = $global:fmVms
-  $same = $old.Count -eq $ran.Count
-  foreach ($e in $ran.GetEnumerator()) { if ($same) { $same = $old.ContainsKey($e.Key) -and $e.Value -ge $old[$e.Key] } }
-  if (-not $same) { $global:fmSince++ }
+  foreach ($e in $old.GetEnumerator()) {
+    if (-not $ran.ContainsKey($e.Key) -or $ran[$e.Key] -lt $e.Value) { $global:fmSince++; break }
+  }
   $global:fmVms = $ran
   FmJson @{ t = [long][Math]::Floor($t / 10000); s = $global:fmSince }
 }

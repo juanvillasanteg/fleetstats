@@ -227,27 +227,27 @@ function Counters($name) {
     for (const [i, [, wanted, why]] of cases.entries()) assert.equal(said[i]?.t ?? null, wanted, why)
   })
 
-  test('the script, of the virtual machines: since when they are the same ones', async () => {
+  test('the script, of the virtual machines: whether one of them has gone', async () => {
     const one = { 'one:hv vp 0': 40_000_000 }
     const cases: [Record<string, number> | null, boolean, string][] = [
-      [{ ...one, 'two:hv vp 0': 20_000_000 }, true, 'nobody knows of any before'],
+      [{ ...one, 'two:hv vp 0': 20_000_000 }, false, 'nobody knows of any before'],
       [{ ...one, 'two:hv vp 0': 30_000_000 }, false, 'they go on'],
       [null, false, 'it could not be read, which changes nothing'],
       [{ ...one, 'two:hv vp 0': 30_000_000 }, false, 'nor does it that none has run'],
       [{ 'one:hv vp 0': 90_000_000 }, true, 'the other has closed, though all together have run for longer'],
       [{ 'three:hv vp 0': 95_000_000 }, true, 'as many, but another'],
       [{ 'three:hv vp 0': 10_000_000 }, true, 'it has closed and started again'],
-      [{ 'three:hv vp 0': 10_000_000, 'three:hv vp 1': 0 }, true, 'one more'],
+      [{ 'three:hv vp 0': 10_000_000, 'three:hv vp 1': 0 }, false, 'one that starts, and what it has run is of this time'],
       [{}, true, 'none is left'],
       [{}, false, 'nor is there any yet']
     ]
     const said = await vmsOf(cases.map(([runs]) => ({ runs: runs && { _total: 0, ...runs }, programs: runs ? ['explorer'] : ['vmmemWSL'] })))
     assert.equal(said[2], null)
-    let last = 0
+    let last = said[0]!.s
     for (const [i, [, changes, why]] of cases.entries()) {
-      const since = said[i]?.s ?? last
-      assert.equal(since > last, changes, why)
-      last = since
+      const set = said[i]?.s ?? last
+      assert.equal(set > last, changes, why)
+      last = set
     }
   })
 

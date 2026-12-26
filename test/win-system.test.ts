@@ -328,10 +328,10 @@ describe('WindowsSystemReader', () => {
     assert.deepEqual(win.calls.slice(0, 2), ['vms', 'net'])
     win.state.vms = null
     await win.reader.refresh(true, heard)
-    assert.deepEqual(said, [{ ms: 70_000, since: 9 }, null])
+    assert.deepEqual(said, [{ ms: 70_000, set: 9 }, null])
     await win.reader.refresh(true)
     assert.equal(win.count('vms'), 2, 'nor is it asked when nobody wants to know')
-    assert.deepEqual([{ t: 0, s: 0 }, { t: -1, s: 0 }, { t: '5', s: 0 }, { t: 5 }, { s: 5 }, null, 5].map(parseVmsAnswer), [{ ms: 0, since: 0 }, null, null, null, null, null, null])
+    assert.deepEqual([{ t: 0, s: 0 }, { t: -1, s: 0 }, { t: '5', s: 0 }, { t: 5 }, { s: 5 }, null, 5].map(parseVmsAnswer), [{ ms: 0, set: 0 }, null, null, null, null, null, null])
   })
 
   test('it is asked before all that waits, and also while the rest of an earlier reading is being read, but once at a time', async () => {

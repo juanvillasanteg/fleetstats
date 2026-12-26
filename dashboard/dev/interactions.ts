@@ -3904,20 +3904,20 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       on({ ...at('linux-amd', part), scene: 'three' }, async (page) => {
         const table = sheet(page).locator('table').first()
         await table.waitFor()
-        /** The widths of the card at which the table takes more than it has, or a name is cut to nothing. */
-        const wrong = (): Promise<number[]> => table.evaluate((table) => {
+        /** The widths of the card at which the table takes more than it has, or a name is cut: to nothing, with the longest. */
+        const wrong = (longest = false): Promise<number[]> => table.evaluate((table, longest) => {
           const card = table.parentElement!
           const all: number[] = []
           // What it leaves out goes by the width of the card: from that of a panel of 240 px to one of 420.
           for (let width = 226; width <= 400; width += 1) {
             card.style.width = `${width}px`
             const room = card.clientWidth - 2 * parseFloat(getComputedStyle(card).paddingRight)
-            const lost = [...table.querySelectorAll<HTMLElement>('tbody th .cut:not(.marked)')].some((name) => name.offsetWidth < 14)
-            if (table.clientWidth > room || lost) all.push(width)
+            const cut = [...table.querySelectorAll<HTMLElement>('tbody th .cut')].some((name) => getComputedStyle(name).position !== 'absolute' && name.offsetWidth < (longest ? 14 : name.scrollWidth))
+            if (table.clientWidth > room || cut) all.push(width)
           }
           card.style.width = ''
           return all
-        })
+        }, longest)
         for (const width of [406, 264, 240]) {
           await page.setViewportSize({ width, height: 900 })
           assert.deepEqual(await wrong(), [], `at ${width}`)
@@ -3926,7 +3926,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
           table.querySelector('thead .total')!.textContent = '5 h 48 min'
           for (const cell of table.querySelectorAll('tbody td')) cell.textContent = `888\u00a0${cell.matches('.total') ? 'GB' : rate}`
         }, part === 'power' ? 'W' : 'MB/s')
-        assert.deepEqual(await wrong(), [], 'with the longest')
+        assert.deepEqual(await wrong(true), [], 'with the longest')
       }))
   }
   test('how much memory a Mac without the plugin has is whole beside its pressure in a narrow sidebar', () =>

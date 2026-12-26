@@ -217,11 +217,11 @@ function windows() {
   const did = cpu(0, 0, 0)
   let tell: (ms: number | null) => void = () => {}
   let end: () => void = () => {}
-  /** Since when they are the machines that they are. */
-  let since = 0
+  /** Another number once one of them has gone. */
+  let set = 0
   const system: SystemReader = {
     refresh: (_watched, guests) => {
-      tell = (ms) => guests!(ms === null ? null : { ms, since })
+      tell = (ms) => guests!(ms === null ? null : { ms, set })
       return new Promise((resolve) => (end = resolve))
     },
     snapshot: () => null
@@ -240,9 +240,9 @@ function windows() {
       did.times.idle += ms - user - sys
       await time.advance(ms)
     },
-    /** One of them closes, or another opens. */
-    change(): void {
-      since += 1
+    /** One of them closes. */
+    close(): void {
+      set += 1
     },
     /** A reading that is told that they have run for so long, and has something else to wait for. */
     async read(guests: number | null, meanwhile = async (): Promise<void> => {}): Promise<unknown[]> {
@@ -265,7 +265,7 @@ function windows() {
 }
 
 test('on Windows, what a virtual machine does is of the programs, by what is known at the moment the total is read; without it there is a total and no more', async () => {
-  const { work, read, change } = windows()
+  const { work, read, close } = windows()
   await work(100, 400)
   assert.deepEqual(await read(9_000), [50, undefined], 'how long since the reading before is not known yet')
   await work(100, 400)
@@ -281,10 +281,10 @@ test('on Windows, what a virtual machine does is of the programs, by what is kno
   await work(100, 400)
   assert.deepEqual(await read(10_100), [50, 30])
   await work(100, 400)
-  change()
+  close()
   assert.deepEqual(await read(300), [50, undefined], 'one of them has ended')
   await work(100, 400)
-  change()
+  close()
   assert.deepEqual(await read(500), [50, undefined], 'another has too, while a third ran for longer than that one had')
   await work(100, 400)
   assert.deepEqual(await read(600), [50, 30], 'and the next is of the ones there are')
