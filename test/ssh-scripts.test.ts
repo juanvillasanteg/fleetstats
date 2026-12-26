@@ -5,6 +5,7 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { after } from 'node:test'
 import vm from 'node:vm'
 import { assert, describe, test } from 'orca/testing'
 import { saidOf } from '../src/about.ts'
@@ -30,7 +31,7 @@ const missing = EVERY_SHELL.filter((file) => !here.includes(file))
 /** Each by the name of `sh`, as a host has it. By its own, bash first runs the person's .bashrc when
  *  what it reads is a connection, and zsh the .zshenv: neither does as `sh`. */
 const links = mkdtempSync(path.join(os.tmpdir(), 'fleetstats-sh-'))
-process.on('exit', () => rmSync(links, { recursive: true, force: true }))
+after(() => rmSync(links, { recursive: true, force: true }))
 const SHELLS = here.map((file) => {
   const sh = path.join(links, path.basename(file), 'sh')
   mkdirSync(path.dirname(sh))
