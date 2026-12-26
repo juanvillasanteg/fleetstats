@@ -64,8 +64,9 @@ export type Chart = Spec & {
 /** One of the two series of a graph: how it is told from the other, by its mark or by its colour. */
 export type Half = Chart & { mark: string; tone: Part }
 /** Two series in one graph. With a `whole`, which is what they add up to, one is on top of the other;
- *  without it the second hangs from the first, each in its own scale. */
-export type Pair = { id: string; title: Note; note: Note; halves: readonly [Half, Half]; whole: Chart | null }
+ *  without it the second hangs from the first, each in its own scale. `round`: they are percentages, and
+ *  add up as they are shown. */
+export type Pair = { id: string; title: Note; note: Note; halves: readonly [Half, Half]; whole: Chart | null; round?: boolean }
 /** What tells one of them from the other, as it is given: which component it has the colour of, and its
  *  mark when both are of the same one. */
 type Told = { tone: Part; mark?: string }
@@ -79,9 +80,9 @@ type Titled = { title?: Note; note?: Note }
 
 export type Block =
   | { kind: 'graph'; chart: Chart; /** With its hours and its scale. */ axes: boolean; height: number }
-  /** On a card: whether its figure is this graph's, and what is told of each series under it, which is
-   *  what it is at or how much it has moved. */
-  | { kind: 'pair'; pair: Pair; height: number; leads?: true; under?: 'now' | 'moved' }
+  /** On a card: whether its figure is this graph's, what is told of each series under it, which is what
+   *  it is at or how much it has moved, and whether it has its hours and its scale. */
+  | { kind: 'pair'; pair: Pair; height: number; leads?: true; under?: 'now' | 'moved'; axes?: true }
   /** Two graphs side by side, each with its figure. */
   | { kind: 'beside'; charts: Chart[] }
   | { kind: 'coresNow'; loads: readonly number[]; groups: CoreGroup[] }
@@ -94,11 +95,13 @@ export type Block =
   | (Titled & { kind: 'table'; rows: Row[] })
   | { kind: 'note'; text: string }
 
-/** What only a panel has, and has a state of its own: the cores, seen in one of two ways, and every
- *  process, in a list. */
-export type PanelBlock = Block | CoresBlock | { kind: 'processes' }
-/** `views` are the ways there are to see them, each with the word or two that goes with it. */
-export type CoresBlock = { kind: 'cores'; loads: readonly number[]; groups: CoreGroup[]; cores: Cores | null; views: { view: CoresView; note: string }[] }
+/** What only a panel has: the processor, the cores over time, seen in one of two ways, and every process,
+ *  in a list. */
+export type PanelBlock = Block | LoadBlock | CoresBlock | { kind: 'processes' }
+/** The graph of the processor, in two parts if they are told apart, and each core now. */
+export type LoadBlock = { kind: 'load'; chart: Chart; pair: Pair | null; height: number; loads: readonly number[]; groups: CoreGroup[] }
+/** `views` are the ways there are to see them, and `note` a word or two that goes with them. */
+export type CoresBlock = { kind: 'cores'; loads: readonly number[]; groups: CoreGroup[]; cores: Cores | null; views: readonly CoresView[]; note: string }
 
 export type CoreGroup = { name: string | null; start: number; count: number }
 
@@ -204,11 +207,11 @@ export function chart(id: string, series: Series, { period, now }: Fleet, option
 
 /** Two series in one graph, and what tells each one; null without both, which would be half of one.
  *  With a `whole` they are drawn on its scale, and are over a limit when it is. */
-export function pairOf(id: string, [first, second]: readonly [Chart | null, Chart | null], told: readonly [Told, Told], { title, why, note = noteOf(), whole = null }: Heading & { whole?: Chart | null }): Pair | null {
+export function pairOf(id: string, [first, second]: readonly [Chart | null, Chart | null], told: readonly [Told, Told], { title, why, note = noteOf(), whole = null, round = false }: Heading & { whole?: Chart | null; round?: boolean }): Pair | null {
   if (!first || !second) return null
   const scale = whole && { top: whole.top, limit: whole.limit, alarm: whole.alarm }
   const half = (chart: Chart, which: Told): Half => ({ ...chart, ...scale, mark: '', ...which })
-  return { id, title: noteOf([title, why || '']), note, halves: [half(first, told[0]), half(second, told[1])], whole }
+  return { id, title: noteOf([title, why || '']), note, halves: [half(first, told[0]), half(second, told[1])], whole, round }
 }
 
 /** The component a graph is of, and its host: for its name to be of no other on the same page. */
@@ -218,7 +221,7 @@ export type Whose = { part: string; host: string }
 const SMALL = 54
 export const graph = (chart: Chart | null, height: number): Block[] => (chart ? [{ kind: 'graph', chart, axes: true, height }] : [])
 export const smallGraph = (chart: Chart | null): Block[] => (chart ? [{ kind: 'graph', chart, axes: false, height: SMALL }] : [])
-export const pairGraph = (pair: Pair | null, { height = SMALL, ...onCard }: { height?: number; leads?: true; under?: 'now' | 'moved' } = {}): Block[] => (pair ? [{ kind: 'pair', pair, height, ...onCard }] : [])
+export const pairGraph = (pair: Pair | null, { height = SMALL, ...onCard }: { height?: number; leads?: true; under?: 'now' | 'moved'; axes?: true } = {}): Block[] => (pair ? [{ kind: 'pair', pair, height, ...onCard }] : [])
 
 /** What is being read off a drawing, in place of what is now: a figure and what goes beside it. */
 export type Out = { figure: Figure; note: Note; battery?: Cell }

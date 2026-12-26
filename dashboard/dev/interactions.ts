@@ -980,6 +980,28 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         }
       }))
 
+    test(`what the programs take and what the system does differ in how light they are, over their limit too, as ${style}, in every palette of the ${theme} theme`, () =>
+      on({ ...at('local', 'cpu'), theme }, async (page) => {
+        for (const colors of COLORS) {
+          await choose(page, { colors, style })
+          const load = sheet(page).locator('[data-graph="tot"]')
+          await load.locator('li i').nth(1).waitFor()
+          const [user, system] = await lightness(load.locator('li i'), 'backgroundColor')
+          assert.ok(Math.abs(user! - system!) >= 15, `${colors}: ${[user, system].map((light) => Math.round(light!))}`)
+          const layers = load.locator('.over:has(> svg)')
+          if (style !== 'bars') {
+            // The last colours of each are of what is over its limit.
+            const far = await apart(layers.nth(0), layers.nth(1), style)
+            assert.ok(far >= 15, `${colors}: ${Math.round(far)}`)
+            continue
+          }
+          for (const which of ['.over.now', '.over:not(.now)', ':not(.over)']) {
+            const [whole, part] = [(await lightness(layers.nth(0).locator(`.mean${which}`), 'fill'))[0]!, (await lightness(layers.nth(1).locator(`.mean${which}`), 'fill'))[0]!]
+            assert.ok(Math.abs(whole - part) >= 15, `${colors}, ${which}: ${[whole, part].map(Math.round)}`)
+          }
+        }
+      }))
+
     test(`what comes in and what goes out, which touch, differ in how light they are, as ${style}, in every palette of the ${theme} theme`, () =>
       on({ ...at('linux-amd'), theme }, async (page) => {
         for (const colors of COLORS) {
@@ -1287,30 +1309,94 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     const shown = at(host, part)
     return { ...shown, prefs: { [PREFS]: { ...(shown.prefs![PREFS] as object), cores: 'map' } } }
   }
-  test('each core can be read, now on the page and over time in the map of the panel', () =>
+  test('each core can be read, now on the page and in the panel, and over time in its map', () =>
     on(mapped('local'), async (page) => {
-      const bars = card(page, 'cpu').locator('.bars')
-      const box = (await bars.boundingBox())!
-      await page.mouse.move(box.x + box.width - 2, box.y + 20)
-      await card(page, 'cpu').getByText('Core 16').waitFor()
-      await page.mouse.move(2, 2)
-      assert.equal(await card(page, 'cpu').getByText('Core 16').count(), 0)
+      /** Every core is there with its number, and its figure goes where the one of all of them was. */
+      const reads = async (where: Locator, figure: string): Promise<void> => {
+        const now = await where.locator(figure).innerText()
+        const box = (await where.locator('.bars').boundingBox())!
+        await page.mouse.move(box.x + box.width - 2, box.y + 20)
+        await where.getByText('Core 16', { exact: true }).waitFor()
+        assert.notEqual(await where.locator(figure).innerText(), now)
+        await page.mouse.move(2, 2)
+        await where.getByText('Core 16', { exact: true }).waitFor({ state: 'detached' })
+        assert.equal(await where.locator(figure).innerText(), now)
+      }
+      await reads(card(page, 'cpu'), '.big')
       await card(page, 'cpu').click()
+      const load = sheet(page).locator('[data-graph="tot"]')
+      assert.deepEqual(await load.locator('.numbers span').allInnerTexts(), Array.from({ length: 16 }, (_, i) => String(i + 1)))
+      await reads(load, 'h2 b')
       const map = sheet(page).locator('.map')
       await map.scrollIntoViewIfNeeded()
       const place = (await map.boundingBox())!
       await page.mouse.move(place.x + place.width / 2, place.y + 10)
       await sheet(page).locator('h2 small', { hasText: /^\d\d:\d\d:\d\d$/ }).waitFor()
+      assert.match(await sheet(page).locator('.axes .count').last().innerText(), /^\d+%\s+Core 2$/)
+      assert.deepEqual((await map.boundingBox())!, place, 'and nothing moves')
+    }))
+
+  test('with the keyboard alone, how each core is now and how it has been', () =>
+    on(mapped('local', 'cpu'), async (page) => {
+      const [bars, map] = ['.bars', '.map'].map((what) => sheet(page).locator(what)) as [Locator, Locator]
+      const said = async (what: Locator): Promise<string> => plain((await what.getAttribute('aria-valuetext'))!)
+      await bars.focus()
+      assert.equal(await focused(page), '16 cores, now')
+      assert.match(await said(bars), /^Core 1: \d+%$/)
+      for (const [key, core] of [['End', 16], ['ArrowLeft', 15], ['ArrowRight', 16], ['ArrowRight', 16], ['Home', 1]] as const) {
+        await page.keyboard.press(key)
+        assert.match(await said(bars), new RegExp(`^Core ${core}: \\d+%$`), key)
+      }
+      await page.keyboard.press('Escape')
+      assert.deepEqual([await layers(page), await sheet(page).getByText('Core 1', { exact: true }).count()], [['part'], 0], 'the first one only stops reading')
+      await page.waitForFunction(() => document.querySelectorAll('.map g').length >= 59)
+      await map.focus()
+      assert.equal(await focused(page), 'Load of each core over the last 30 minutes')
+      for (const [key, core] of [['ArrowDown', 2], ['ArrowDown', 3], ['Home', 3], ['ArrowUp', 2]] as const) {
+        await page.keyboard.press(key)
+        assert.match(await said(map), new RegExp(`^\\d\\d:\\d\\d:\\d\\d: Core ${core}: \\d+%$`), key)
+      }
+    }))
+
+  test('the bars of the processor are the programs\' part under the system\'s, with what each one is, now or when it is pointed at', () =>
+    on({ ...at('linux-amd'), clock: true }, async (page) => {
+      for (const [where, figure] of [[card(page, 'cpu'), '.big'], [sheet(page).locator('[data-graph="tot"]'), 'h2 b']] as const) {
+        const parts = async (): Promise<number[]> => {
+          const all = [...(await where.locator('li').allInnerTexts()), await where.locator(figure).innerText()].map((text) => Number(/\d+/.exec(text)![0]))
+          assert.equal(all[0]! + all[1]!, all[2], String(all))
+          return all
+        }
+        assert.deepEqual((await where.locator('li').allInnerTexts()).map((text) => /^\w+/.exec(text)![0]), ['User', 'System'])
+        const now = await parts()
+        const box = (await where.locator('.plot').boundingBox())!
+        await page.mouse.move(box.x + 6, box.y + 60)
+        await page.waitForFunction(() => document.querySelector('.reading'))
+        assert.notDeepEqual(await parts(), now)
+        assert.equal(await where.locator('.peak').count(), 0, 'and nothing over them')
+        await page.mouse.move(2, 2)
+        if (figure === '.big') await where.locator('h2 button').click()
+      }
+      assert.match(plain((await sheet(page).locator('[data-graph="tot"] .plot').getAttribute('aria-valuetext'))!), /^Now: User \d+%, System \d+%, Total \d+%$/)
+    }))
+
+  test('a host that does not tell them apart has one bar, and nothing under it', () =>
+    on({ ...at('server'), scene: 'linux' }, async (page) => {
+      assert.deepEqual([await card(page, 'cpu').locator('.over').count(), await card(page, 'cpu').locator('li').count()], [0, 0])
+      assert.ok((await card(page, 'cpu').locator('.peak').count()) > 0, 'with how high it got, as it was')
+      await card(page, 'cpu').locator('h2 button').click()
+      const load = sheet(page).locator('[data-graph="tot"]')
+      await load.locator('.bars').waitFor()
+      assert.deepEqual([await load.locator('.over').count(), await load.locator('li').count()], [0, 0])
     }))
 
   test('the cores are seen in one of two ways, and the one that was chosen stays', () =>
     on({ ...at('linux-amd', 'cpu'), clock: true }, async (page) => {
-      const cores = sheet(page).locator('.card', { hasText: 'Cores' })
+      const cores = sheet(page).locator('.card', { has: page.getByRole('group', { name: 'How to see the cores' }) })
       await page.waitForFunction(() => document.querySelectorAll('[data-layer="part"] ol .plot').length === 32)
       assert.equal(await cores.locator('.map').count(), 0)
-      await cores.getByRole('button', { name: 'Map' }).click()
+      await cores.getByRole('button', { name: 'Heatmap' }).click()
       await cores.locator('.map').waitFor()
-      assert.deepEqual([await cores.locator('.plot').count(), await cores.locator('.list li').count(), (await saved(page)).cores], [0, 32, 'map'])
+      assert.deepEqual([await cores.locator('.plot').count(), await cores.locator('li').count(), (await saved(page)).cores], [0, 0, 'map'])
       await page.reload()
       await cores.locator('.map').waitFor()
       await cores.getByRole('button', { name: 'Graphs' }).click()
@@ -1353,10 +1439,6 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.deepEqual(await askedCores(page), [], 'the page shows the cores as they are now')
       await card(page, 'cpu').click()
       await page.waitForFunction(() => document.querySelectorAll('.map g').length >= 59)
-      await sheet(page).getByText('now, and their range in 30 min').waitFor()
-      // The ranges are of the half hour too, and not of one reading.
-      const wide = await sheet(page).locator('.list s').evaluateAll((all) => all.filter((range) => range.clientWidth > 8).length)
-      assert.ok(wide > 16, `${wide} cores with a range`)
       await read(page, 3)
       await cover(page, '5 min')
       await page.waitForFunction(() => document.querySelectorAll('.map g').length >= 58)
@@ -1380,10 +1462,9 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   test('with a worker that has just started, or one that keeps no cores, the map says since when it has them', async () => {
     for (const shown of [{ ...mapped('linux-amd', 'cpu'), scene: 'restarted' }, { ...mapped('linux-amd', 'cpu'), old: true }] as Shown[]) {
       await on({ ...shown, clock: true }, async (page) => {
-        await sheet(page).getByText(/^now, and their range since \d\d:\d\d$/).waitFor()
+        await sheet(page).getByText(/^since \d\d:\d\d$/).waitFor()
         assert.ok((await columns(page)) <= 2)
         await read(page)
-        assert.equal(await sheet(page).locator('.list li').count(), 32)
         await sheet(page).getByRole('button', { name: 'Graphs' }).click()
         await sheet(page).getByText(/^since \d\d:\d\d$/).waitFor()
       })

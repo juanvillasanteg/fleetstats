@@ -1,7 +1,7 @@
 /* The inks of plan.ts. A graph takes its tone from where it is (`--tone`, set in panel.css) and in a
    palette by height from how high it is (.h0 to .h4). Red is only a warning.
      --b1 strong (an average), --b2 faint (up to the highest), --b0 the newest or the one being read
-     --r0, --r1, --r2 the same, over a limit */
+     --r0, --r1, --r2 the newest, an average and up to the highest, over a limit */
 .h0 { --tone: var(--h0); }
 .h1 { --tone: var(--h1); }
 .h2 { --tone: var(--h2); }
@@ -28,6 +28,13 @@
 }
 .weak { --less: .4; }
 .weak.second { --less: var(--second); }
+/* Two of the same component, as the programs' part and the system's, are of one colour in every palette. */
+.weak.second.same { --less: .42; }
+/* Over a limit they are told apart too. */
+.weak {
+  --r0: color-mix(in srgb, var(--red) calc(100% * var(--less)), var(--card));
+  --r1: color-mix(in srgb, var(--red) calc(88% * var(--less)), var(--card));
+}
 
 .graph { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .graph .mean, .graph .edge { fill: var(--b1); }
@@ -36,12 +43,12 @@
 .graph .body.now { fill: var(--b1); }
 .graph :is(.mean, .edge).over { fill: var(--r1); }
 .graph :is(.peak, .body).over { fill: var(--r2); }
-.graph :is(.mean, .edge).over.now { fill: var(--red); }
+.graph :is(.mean, .edge).over.now { fill: var(--r0); }
 .graph .body.over.now { fill: var(--r1); }
 
 .graph .line { fill: none; stroke-width: 1.35; stroke-linejoin: round; stroke-linecap: round; }
 .graph .pixels { fill: none; stroke-width: 2.5; stroke-dasharray: 2.5 1.5; }
-.graph .pixels.over { stroke: var(--red); }
+.graph .pixels.over { stroke: var(--r0); }
 .graph :is(.line, .pixels).charging { stroke: var(--line); }
 .graph .area.charging { fill: var(--b1); opacity: .3; }
 /* What is to come, which nobody has read. */
@@ -52,7 +59,7 @@
 .graph .under { fill: var(--card); }
 .graph .rule { fill: color-mix(in srgb, var(--fg) 45%, transparent); }
 .graph stop { stop-color: var(--line); }
-.graph stop.over { stop-color: var(--red); }
+.graph stop.over { stop-color: var(--r0); }
 /* The one in front has it. */
 .weak .rule { display: none; }
 

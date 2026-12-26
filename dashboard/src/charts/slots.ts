@@ -14,7 +14,14 @@ export const isIn = (spans: readonly Span[], at: number): boolean => spans.some(
 
 /** What was read in one stretch. `mean` and `peak` are its bar; `pick`, read at `at`, is the
  *  reading that stands out most, which a line goes through so that no spike is lost. */
-export type Slot = { mean: number; peak: number; pick: number; at: number }
+export type Slot = {
+  mean: number
+  peak: number
+  pick: number
+  at: number
+  /** Of a part, the average of all that it is a part of: a bar has the colour of that. */
+  whole?: number
+}
 
 /** Readings further apart than this are not joined: there is a gap between them. Longer than the
  *  worker's slowest beat (a minute by default), which it keeps for hosts that are not on screen. */

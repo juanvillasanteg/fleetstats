@@ -15,12 +15,12 @@ export const plainSpec = (series: Series, of: Partial<Spec> = {}): Spec => ({ se
 
 export type Divided = { frame: Frame; slots: (Slot | null)[] }
 
-/** What fills up has no peaks to speak of, and neither has a battery: beside what is only estimated, a
- *  faint one would pass for more of that. */
+/** What fills up has no peaks to speak of, and neither has a battery, beside what is only estimated, nor a
+ *  core, beside what is the system's: a faint one would pass for more of that. */
 export function divide(spec: Spec, style: Style, width: number, period: number, now: number): Divided {
   const frame = frameOf(period, slotsFor(style, width), now)
   const slots = slotsOf(spec.series, frame)
-  return { frame, slots: spec.fills || spec.charging ? slots.map((slot) => slot && { ...slot, peak: slot.mean }) : slots }
+  return { frame, slots: spec.fills || spec.charging || spec.even ? slots.map((slot) => slot && { ...slot, peak: slot.mean }) : slots }
 }
 
 /** How much of the height is for the first of two series, the other one hanging from it: what comes in
@@ -58,17 +58,32 @@ export function divideAll(specs: readonly Spec[], style: Style, width: number, p
       frame,
       slots: slots.map((own, k) => {
         const [slot, at] = [along[k], whole[k]?.at]
-        if (slot && at !== undefined) return { mean: slot.mean, peak: slot.mean, pick: picks[k] ?? slot.mean, at }
+        if (slot && at !== undefined) return { mean: slot.mean, peak: slot.mean, pick: picks[k] ?? slot.mean, at, whole: whole[k]!.mean }
         return own && { ...own, peak: own.mean }
       })
     }
   })
 }
 
-/** What is drawn behind the first of the two parts of a whole: the whole, or the second one alone where
- *  the first is not known. */
-export function behindOf([first, second, whole]: readonly Divided[]): Divided {
-  return { frame: whole!.frame, slots: whole!.slots.map((slot, k) => slot ?? (first!.slots[k] ? null : second!.slots[k]!)) }
+/** What is drawn of two parts and their whole, from the back to the front: the whole, or the second one
+ *  alone where the first is not known; the first one over it; and `alone`, the whole where neither part is
+ *  told from the other, if there is any such stretch. */
+export function layersOf([first, second, whole]: readonly Divided[]): { behind: Divided; front: Divided; alone: Divided | null } {
+  const apart = (k: number): boolean => Boolean(first!.slots[k] ?? second!.slots[k])
+  const alone = whole!.slots.map((slot, k) => (apart(k) ? null : slot))
+  return {
+    behind: { frame: whole!.frame, slots: whole!.slots.map((slot, k) => (apart(k) ? (slot ?? (first!.slots[k] ? null : second!.slots[k]!)) : null)) },
+    front: first!,
+    alone: alone.some(Boolean) ? { frame: whole!.frame, slots: alone } : null
+  }
+}
+
+/** The reads of two parts of a percentage, and of the whole, so that they add up as they are shown:
+ *  rounding each on its own, they could come to another. */
+export function addUp(reads: Read[]): Read[] {
+  const [first, second, whole] = reads
+  if (typeof first?.value !== 'number' || typeof second?.value !== 'number' || typeof whole?.value !== 'number') return reads
+  return [{ ...first, value: Math.round(whole.value) - Math.round(second.value) }, second, whole]
 }
 
 /** `value` is null where nothing was read. `when` is the stretch a bar stands for ("13:44-13:46"),

@@ -16,6 +16,8 @@ export type Spec = {
   alarm: boolean
   /** Something that fills up, drawn as solid steps, rather than something that comes and goes. */
   fills: boolean
+  /** Of each stretch only its average is drawn, and not how high it got. */
+  even?: boolean
   /** Traffic and watts: they have no most that is known, and a lot is not worse than a little. They are all
    *  of one colour in a palette that goes by height. */
   boundless?: boolean
@@ -104,7 +106,7 @@ function bars({ spec, slots, width, height, lit, add, tint }: Pen): void {
   slots.forEach((slot, k) => {
     if (!slot) return
     const high = (value: number): number => round((within(value / spec.top, 0, 1) * height))
-    const colour = tint(slot.mean, k)
+    const colour = tint(slot.whole ?? slot.mean, k)
     const now = k === (lit ?? slots.length - 1) ? ' now' : ''
     if (high(slot.peak) > high(slot.mean)) add(`peak${colour}${now && lit !== null ? ' now' : ''}`, bar(k, high(slot.peak)))
     add(`mean${colour}${now}`, bar(k, Math.max(1.5, high(slot.mean))))

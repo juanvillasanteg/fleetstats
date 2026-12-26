@@ -2,19 +2,19 @@
 // each says and draws, and what it does when something is missing, old or not allowed. Every value
 // is invented.
 import { assert, describe, test } from 'orca/testing'
-import { coreBars, coreSlots, mapColumn, mapRow } from '../dashboard/src/charts/cores.ts'
+import { coreBars, coreLabels, coreSlots, mapColumn, mapRow } from '../dashboard/src/charts/cores.ts'
 import { frameOf, isIn } from '../dashboard/src/charts/slots.ts'
 import { coreHistory } from '../dashboard/src/data/cores.ts'
 import { host as sample, KINDS, processesFor, SCENES, THRESHOLDS, young } from '../dashboard/dev/samples.ts'
 import type { Fleet } from '../dashboard/src/model/fleet.ts'
-import { divide, divideEstimate } from '../dashboard/src/model/graph.ts'
+import { addUp, divide, divideEstimate } from '../dashboard/src/model/graph.ts'
 import { climbsOf, coveredOf, forecastOf, totalOf } from '../dashboard/src/model/history.ts'
 import { cardOf as overview, type Part } from '../dashboard/src/model/host.ts'
 import { kindOf as kindOfProgram, NAMES, type Kind } from '../dashboard/src/model/kinds.ts'
 import { CARDS, fillRows } from '../dashboard/src/model/layout.ts'
 import { aboutHost, cardsOf, hostOf, kindOf, panelOf, partsOf, type PageCard } from '../dashboard/src/model/page.ts'
 import { aboutList, heaviest, listed, processesOf, type Processes, type Scale } from '../dashboard/src/model/processes.ts'
-import { leadOf, legendOf, readOff, roundUp, sumsOf, type Host, type PanelBlock, type PanelView } from '../dashboard/src/model/view.ts'
+import { leadOf, legendOf, readOff, roundUp, sumsOf, valueOf, type Host, type PanelBlock, type PanelView } from '../dashboard/src/model/view.ts'
 import { en } from '../dashboard/src/text/en.ts'
 import { CoreRing } from '../src/core-history.ts'
 import type { BatteryReading, MachineView, ProcessList } from '../src/model.ts'
@@ -150,33 +150,62 @@ describe('the processor', () => {
   })
   test('an estimate is never judged', () => {
     const panel = panelOf('cpu', named('sparse', 'basic').host)
-    assert.equal(kinds(panel), 'graph:tot heaviest', 'nor is there room for the cores that it does not give')
-    const { limit, note, title } = blockOf(panel.blocks, 'graph')!.chart
-    assert.deepEqual([limit, note.text, title.why], [null, 'estimated', ''])
+    assert.equal(kinds(panel), 'load heaviest', 'nor is there room for the cores that it does not give')
+    const { chart, loads } = blockOf(panel.blocks, 'load')!
+    assert.deepEqual([chart.limit, chart.note.text, chart.title.why, loads], [null, 'estimated', '', []])
   })
+  test('is what the programs take and what the system does, which come to the whole as they are shown', () => {
+    const { host, machine } = named('three', 'local')
+    const load = blockOf(panelOf('cpu', host).blocks, 'load')!
+    const { halves, whole, round } = load.pair!
+    assert.deepEqual([halves.map(({ title, tone }) => [title.text, tone]), whole!.title.text, round], [[['User', 'cpu'], ['System', 'cpu']], 'Total', true])
+    for (const [percent, system] of [[37.9, 12.4], [21, 10.5], [99.6, 0.4], [3.4, 3.4]] as const) {
+      const one = { ...machine, cpu: { ...machine.cpu, percent, system } }
+      const [user, own] = blockOf(panelOf('cpu', { ...host, machine: one }).blocks, 'load')!.pair!.halves.map(({ now }) => now!)
+      assert.equal(Math.round(user!) + Math.round(own!), Math.round(percent), `${percent} and ${system}`)
+      const reads = [percent - system, system, percent].map((value) => ({ value, peak: null, when: '', at: NOW }))
+      assert.deepEqual(addUp(reads).map(({ value }) => Math.round(value!)).slice(0, 2), [user, Math.round(own!)])
+    }
+    // The highest is that of it all, as before.
+    assert.equal(load.chart.range!.high, `${Math.round(Math.max(...(machine.history.cpu as number[])))}%`)
+    const card = blockOf(cardOf(host, 'cpu')!.blocks, 'pair')!
+    assert.deepEqual([card.leads, card.under, card.axes, card.pair.id], [true, 'now', true, 'tot'])
+  })
+  test('is one graph, as it was, where the host does not tell them apart', () => {
+    for (const [scene, id] of [['linux', 'server'], ['sparse', 'basic']] as const) {
+      const { host } = named(scene, id)
+      assert.equal(blockOf(panelOf('cpu', host).blocks, 'load')!.pair, null)
+      assert.deepEqual([blockOf(cardOf(host, 'cpu')!.blocks, 'pair'), blockOf(cardOf(host, 'cpu')!.blocks, 'graph')!.chart.id], [undefined, 'tot'])
+    }
+    // One reading that does not say it leaves the graph in two, and its figures as a dash.
+    const { host, machine } = named('three', 'local')
+    const { system: _, ...cpu } = machine.cpu
+    const missed = blockOf(panelOf('cpu', { ...host, machine: { ...machine, cpu } }).blocks, 'load')!.pair!
+    assert.deepEqual(missed.halves.map((half) => valueOf(half)), ['–', '–'])
+  })
+
   test('the cores say since when there are readings of them, and nothing once it is the whole period', () => {
     const { machine } = named('three', 'linux-amd')
-    const map = (minutes: number, answer: boolean, period = 30) => {
+    const said = (minutes: number, answer: boolean, period = 30): string => {
       const cores = coreHistory()
       const ring = new CoreRing(32)
       for (let i = minutes * 12; i >= 0; i -= 1) ring.add(machine.cpu.perCore!, NOW - i * 5 * SEC)
       cores.record([machine])
       if (answer) cores.recall(machine.id, ring.pack())
       const host = hostOf(machine, fleetOf([machine], { period: period * MIN }), cores.of(machine.id), processesOf(machine, null, 'machine'))
-      return blockOf(panelOf('cpu', host).blocks, 'cores')!.views.map(({ note }) => note.replace(/\d\d:\d\d/, 'then'))
+      return blockOf(panelOf('cpu', host).blocks, 'cores')!.note.replace(/\d\d:\d\d/, 'then')
     }
-    assert.deepEqual(map(3, true), ['since then', 'now, and their range since then'])
-    assert.deepEqual([map(31, true), map(6, true, 5)], [['', 'now, and their range in 30 min'], ['', 'now, and their range in 5 min']])
-    assert.deepEqual(map(3, false), ['', 'now, and their range so far'], 'of no time until the worker answers')
+    assert.deepEqual([said(3, true), said(31, true), said(6, true, 5)], ['since then', '', ''])
+    assert.equal(said(3, false), '', 'of no time until the worker answers')
     const never = { ...named('three', 'linux-amd').host, cores: null }
-    assert.deepEqual(blockOf(panelOf('cpu', never).blocks, 'cores')!.views.map(({ note }) => note), ['', 'now, and their range so far'], 'nor of a host that has just come')
+    assert.equal(blockOf(panelOf('cpu', never).blocks, 'cores')!.note, '', 'nor of a host that has just come')
   })
   test('up to 32 cores can be seen as graphs or as a map, and more only as a map', () => {
     const views = (count: number): string => {
       const { machine } = named('three', 'linux-amd')
       const { host } = named('three', 'linux-amd')
       const perCore = Array.from({ length: count }, () => 20)
-      return blockOf(panelOf('cpu', { ...host, machine: { ...machine, cpu: { ...machine.cpu, perCore } } }).blocks, 'cores')!.views.map(({ view }) => view).join(' ')
+      return blockOf(panelOf('cpu', { ...host, machine: { ...machine, cpu: { ...machine.cpu, perCore } } }).blocks, 'cores')!.views.join(' ')
     }
     assert.deepEqual([views(32), views(33)], ['graphs map', 'map'])
   })
@@ -186,7 +215,7 @@ describe('the processor', () => {
     cores.record([machine])
     cores.recall(machine.id, null)
     cores.recall('gone', null)
-    assert.match(blockOf(panelOf('cpu', hostOf(machine, fleetOf([machine]), cores.of(machine.id), processesOf(machine, null, 'machine'))).blocks, 'cores')!.views[0]!.note, /^since \d\d:\d\d$/)
+    assert.match(blockOf(panelOf('cpu', hostOf(machine, fleetOf([machine]), cores.of(machine.id), processesOf(machine, null, 'machine'))).blocks, 'cores')!.note, /^since \d\d:\d\d$/)
   })
 })
 
@@ -393,7 +422,7 @@ describe('the rest of the components', () => {
     assert.match(why, /asking for them could wake it/)
   })
   test('what is read off a graph is red from its limit up, however it is now', () => {
-    const { chart } = blockOf(cardOf(named('three', 'linux-amd').host, 'cpu')!.blocks, 'graph')!
+    const { chart } = blockOf(panelOf('cpu', named('three', 'linux-amd').host).blocks, 'load')!
     const red = (value: number | null): unknown => readOff(chart, { value, peak: null, when: '13:44-13:46', at: NOW }).figure.red
     assert.deepEqual([chart.limit, chart.figure!.red, red(84), red(85), red(null)], [85, false, false, true, false])
   })
@@ -405,7 +434,7 @@ describe('the rest of the components', () => {
   test('a temperature that is not what it seems says which sensor it is, wherever it is told', () => {
     const { machine } = named('three', 'local')
     const host = ready(withSystem(machine, { temp: { cpuC: 61, gpuC: null, cpuZone: true } }))
-    const chart = blockOf(panelOf('cpu', host).blocks, 'graph')!.chart
+    const { chart } = blockOf(panelOf('cpu', host).blocks, 'load')!
     for (const note of [cardOf(host, 'temperature')!.note, cardOf(host, 'cpu')!.note, chart.note]) {
       assert.match(note.text, /Thermal zone$/)
       assert.match(note.why, /not the processor's own\.$/)
@@ -790,8 +819,6 @@ describe('the cores over time', () => {
     const kept = cores.of('a')!
     const columns = kept.columns(frameOf(30 * MIN, 60, NOW))
     assert.deepEqual(columns.slice(-5), [null, [100, 50], [100, 50], [0, 50], [0, 50]])
-    assert.deepEqual(kept.ranges(NOW - 30 * MIN), [{ low: 0, high: 100 }, { low: 50, high: 50 }])
-    assert.deepEqual(kept.ranges(NOW - MIN), [{ low: 0, high: 0 }, { low: 50, high: 50 }])
   })
   test('a stretch that is over is given again as it is, so that it is not drawn again', () => {
     const cores = coreHistory()
@@ -828,6 +855,17 @@ describe('the cores over time', () => {
     }
     const [performance, efficiency] = [coreSlots([{ start: 4, count: 10 }, { start: 0, count: 4 }], 320)[0]!, coreSlots([{ start: 4, count: 10 }, { start: 0, count: 4 }], 320)[10]!]
     assert.deepEqual([performance.core, efficiency.core], [4, 0])
+  })
+  test('each has its number under it, or one in so many when they do not all fit', () => {
+    const labels = (count: number, width: number): number[] => coreLabels([{ start: 0, count }], width).map(({ core }) => core + 1)
+    assert.deepEqual([labels(8, 340).length, labels(16, 340).length, labels(32, 340), labels(128, 340)], [8, 16, Array.from({ length: 16 }, (_, i) => 1 + 2 * i), Array.from({ length: 8 }, (_, i) => 1 + 16 * i)])
+    // Those of an Apple chip begin again with each kind.
+    assert.deepEqual(coreLabels([{ start: 4, count: 10 }, { start: 0, count: 4 }], 180).map(({ core }) => core + 1), [5, 7, 9, 11, 13, 1, 3])
+    for (const [count, width] of [[4, 90], [56, 200], [128, 200], [256, 340]] as const) {
+      const at = coreLabels([{ start: 0, count }], width).map(({ x }) => x)
+      assert.ok(at.slice(1).every((x, i) => x - at[i]! >= 5 + 7 * String(count).length), `${count} in ${width}: ${at}`)
+    }
+    assert.deepEqual([coreLabels([{ start: 0, count: 1 }], 300), coreLabels([{ start: 0, count: 8 }], 0)], [[], []])
   })
   test('they are drawn in few shapes', () => {
     const loads = Array.from({ length: 128 }, (_, i) => (i * 37) % 101)

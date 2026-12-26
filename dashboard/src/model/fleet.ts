@@ -55,10 +55,10 @@ export function modelName(name: string | null | undefined): string | null {
   return short || null
 }
 
-/** What each history of a host is called here, and the worker's column for it. `mem` and `power`
+/** What each history of a host is called here, and the worker's column for it. `mem`, `power` and `user`
  *  are worked out (seriesOf). */
-const COLUMNS = { tot: 'cpu', gpu: 'gpu', vram: 'vram', bat: 'bat', down: 'rx', up: 'tx', dr: 'dr', dw: 'dw', cpuw: 'cw', gpuw: 'gw' } as const
-export type SeriesName = keyof typeof COLUMNS | 'mem' | 'power'
+const COLUMNS = { tot: 'cpu', sys: 'cs', gpu: 'gpu', vram: 'vram', bat: 'bat', down: 'rx', up: 'tx', dr: 'dr', dw: 'dw', cpuw: 'cw', gpuw: 'gw' } as const
+export type SeriesName = keyof typeof COLUMNS | 'mem' | 'power' | 'user'
 type Column = (number | null)[] | undefined
 
 /** The watts of both chips added up; where only one is kept, that one. A reading missing from
@@ -68,8 +68,12 @@ function powerOf({ cw, gw }: HistoryColumns): Column {
   return cw.map((watts, i) => (known(watts) && known(gw[i]) ? watts + gw[i] : null))
 }
 
+/** What the programs take of the processor: what the system leaves. */
+const userOf = ({ cpu, cs }: HistoryColumns): Column => cs && cpu.map((all, i) => (known(all) && known(cs[i]) ? all - cs[i] : null))
+
 function columnOf({ history, memory }: MachineView, name: SeriesName): Column {
   if (name === 'power') return powerOf(history)
+  if (name === 'user') return userOf(history)
   // Memory is RAM in use where the machine says it (a Mac), as its figure is.
   if (name === 'mem') return memory?.kind === 'used' && history.ram ? history.ram : history.mem
   return history[COLUMNS[name]]

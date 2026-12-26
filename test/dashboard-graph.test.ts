@@ -3,7 +3,7 @@
 import { assert, describe, test } from 'orca/testing'
 import { shapesOf, slotsFor, stopsOf, type Look, type Shape, type Spec } from '../dashboard/src/charts/plan.ts'
 import { frameOf, GAP_MS, slotAt, slotsOf, type Series } from '../dashboard/src/charts/slots.ts'
-import { behindOf, demoEdges, divide, divideAll, divideDemo, readAt } from '../dashboard/src/model/graph.ts'
+import { demoEdges, divide, divideAll, divideDemo, layersOf, readAt } from '../dashboard/src/model/graph.ts'
 
 const SEC = 1_000
 const MIN = 60 * SEC
@@ -208,9 +208,29 @@ describe('two series that add up', () => {
   test('and the second alone, where the first is not known, is behind it as the whole would be', () => {
     const divided = all('bars', without(0, (i) => i < 200))
     assert.deepEqual([divided[0]!.slots[0], divided[2]!.slots[0]], [null, null])
-    const { slots } = behindOf(divided)
-    assert.equal(slots[0], divided[1]!.slots[0])
-    assert.equal(slots.at(-1), divided[2]!.slots.at(-1))
+    const { behind, alone } = layersOf(divided)
+    assert.equal(behind.slots[0], divided[1]!.slots[0])
+    assert.equal(behind.slots.at(-1), divided[2]!.slots.at(-1))
+    assert.equal(alone, null)
+  })
+  test('where only the whole is known it is drawn as one that has no parts, and not as if it were all of the second', () => {
+    // As the processor of a host whose first readings do not tell the system's part.
+    const missing = (i: number): boolean => i < 200
+    const some = specs.map((one, k) => (k === 2 ? one : { ...one, series: { t: one.series.t, v: one.series.v.map((value, i) => (missing(i) ? null : value)) } }))
+    for (const style of ['bars', 'lines', 'pixels'] as const) {
+      const divided = all(style, some)
+      const { behind, front, alone } = layersOf(divided)
+      const which = divided[2]!.slots.map((_, k) => [behind, front, alone!].map(({ slots }) => (slots[k] ? 1 : 0)).join(''))
+      assert.deepEqual([...new Set(which)], ['001', '110'], style)
+      assert.equal(alone!.slots[0], divided[2]!.slots[0])
+    }
+  })
+  test('a bar has the colour of the whole, for both of its parts to have the same', () => {
+    const [a] = all('bars')
+    const ink = (limit: number | null, heat: boolean): string => inks(shapesOf({ ...specs[0]!, top: 100, limit }, { style: 'bars', heat }, a!.slots, a!.frame, SIZE, null, true))
+    // Each part is under 70, and the two of them over.
+    assert.deepEqual([ink(70, false), ink(90, false)], ['mean over, mean over now', 'mean, mean now'])
+    assert.equal(ink(null, true), 'mean h4, mean h4 now', 'that of 82, and not of 26')
   })
   test('one is drawn over the whole, and nothing shows through it', () => {
     const inkOf = (style: Look['style']): string => {

@@ -112,6 +112,9 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
       const point: HistoryColumns = { t: [now], cpu: [roll(machine.cpu.percent, 6)], mem: [roll(history.mem.at(-1), 0.6)] }
       if (history.ram) point.ram = [roll(history.ram.at(-1), 0.6)]
       if (history.ce) point.ce = [1]
+      if (history.cs) point.cs = [Math.min(point.cpu[0]!, roll(history.cs.at(-1), 2)!)]
+      if (history.ct) point.ct = [system?.temp?.cpuC ?? null]
+      if (history.gt) point.gt = [system?.temp?.gpuC ?? null]
       if (history.gpu) point.gpu = [roll(history.gpu.at(-1), 6)]
       if (history.vram) point.vram = [history.vram.at(-1)!]
       if (history.rx) Object.assign(point, { rx: [roll(history.rx.at(-1), 1e6, 1e9)], tx: [roll(history.tx!.at(-1), 1e5, 1e9)] })
@@ -129,7 +132,7 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
       const percent = (point.ram ?? point.mem)[0]!
       return {
         ...machine, updatedAt: now, lastSeenAt: now,
-        cpu: { ...machine.cpu, percent: point.cpu[0]!, perCore: machine.cpu.perCore?.map((core) => roll(core, 12)!) ?? null },
+        cpu: { ...machine.cpu, percent: point.cpu[0]!, ...(point.cs && { system: point.cs[0]! }), perCore: machine.cpu.perCore?.map((core) => roll(core, 12)!) ?? null },
         memory: { ...memory, percent, used: (percent / 100) * memory.total, available: (1 - percent / 100) * memory.total },
         health: healthOf(point.cpu[0]!, point.mem[0]!, machine.cpu.source === 'load'),
         system: system && {

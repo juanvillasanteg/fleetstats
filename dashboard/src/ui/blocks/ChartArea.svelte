@@ -2,7 +2,7 @@
      dotted to a limit, or lighter where the system says it. Only what has been can be read. -->
 <script lang="ts">
   import type { Look } from '../../charts/plan.ts'
-  import { divideEstimate, HANGS_AT, hoursOf, type Read } from '../../model/graph.ts'
+  import { addUp, divideEstimate, HANGS_AT, hoursOf, type Read } from '../../model/graph.ts'
   import { chartsOf, legendOf, valueOf, type Chart, type Pair, type Whose } from '../../model/view.ts'
   import { clock, inWords } from '../../text/figures.ts'
   import { say } from '../../text/index.ts'
@@ -36,7 +36,9 @@
   const longest = $derived(marks.reduce((most, { text }) => (text.length > most.length ? text : most), ''))
   const hours = $derived(axes ? hoursOf(look.style, width, period, now) : [])
   const empty = $derived(charts.every(({ series }) => !series.t.length))
-  function words(reads: Read[] | null): string {
+  const shown = (reads: Read[] | null): Read[] | null => (reads && 'halves' in drawn && drawn.round ? addUp(reads) : reads)
+  function words(all: Read[] | null): string {
+    const reads = shown(all)
     const known = (chart: Chart, i: number): string => {
       const read = reads?.[i]
       return (read ? read.value : chart.now) === null ? say('graph.none') : valueOf(chart, read)
@@ -51,7 +53,7 @@
 <div class={['chart', axes && 'axes']} style:--height="{height}px" style:--zero="{100 - zero}%">
   <div class={['area lines', hangs && 'hangs']}>
     <div class="past" style:width="{past}%" bind:clientWidth={width}>
-      <Plot specs={charts} {look} {period} {now} label={say('graph.label.one', { ...whose, graph: drawn.title.text, time: inWords(period) })} {words} {onread} />
+      <Plot specs={charts} {look} {period} {now} label={say('graph.label.one', { ...whose, graph: drawn.title.text, time: inWords(period) })} {words} onread={(reads) => onread(shown(reads))} />
     </div>
     {#if main.limit !== null && axes}<i class="limit" style:bottom="{(main.limit / main.top) * 100}%"></i>{/if}
     {#if ahead}

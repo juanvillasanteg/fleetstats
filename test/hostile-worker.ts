@@ -362,10 +362,10 @@ async function times(): Promise<void> {
     history.record([view(NOW)])
     for (const at of wrong) {
       history.record([view(at)])
-      history.of('a')!.ranges(at)
+      history.of('a')!.each()
     }
     history.record([view(9e12)])
-    return differs({ ranges: history.of('a')!.ranges(-1e20) }, { ranges: [{ low: 10, high: 10 }] }, 'ranges')
+    return differs({ loads: [...new Set(history.of('a')!.each()[0]!.v)] }, { loads: [10] }, 'loads')
   })
 }
 

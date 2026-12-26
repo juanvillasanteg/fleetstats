@@ -13,8 +13,6 @@ export type Cores = {
   asked: boolean
   /** The average of each core in each stretch of `frame`, or null where nothing was read. */
   columns(frame: Frame): (number[] | null)[]
-  /** The lowest and the highest of each core from `from` on, in averages of 5 s. */
-  ranges(from: number): { low: number; high: number }[]
   /** Each core as a series of its averages of 5 s. */
   each(): Series[]
 }
@@ -64,18 +62,6 @@ function columnsOf({ ring, over }: Host, { n, start, step }: Frame): (number[] |
     }
     return column
   })
-}
-
-function rangesOf({ ring }: Host, from: number): { low: number; high: number }[] {
-  const out = Array.from({ length: ring.count }, () => ({ low: 100, high: 0 }))
-  for (let start = Math.floor(from / CORE_STEP_MS) * CORE_STEP_MS; start < ring.last; start += CORE_STEP_MS) {
-    ring.read(start)?.forEach((load, i) => {
-      const range = out[i]!
-      if (load < range.low) range.low = load
-      if (load > range.high) range.high = load
-    })
-  }
-  return out
 }
 
 function eachOf(host: Host, since: number): Series[] {
@@ -129,8 +115,7 @@ export function coreHistory(): CoreHistory {
       const host = hosts.get(id)
       const since = host?.ring.since
       if (!host || typeof since !== 'number') return null
-      // Before the oldest there is nothing to look for.
-      return { since, asked: host.asked, columns: (frame) => columnsOf(host, frame), ranges: (from) => rangesOf(host, Math.max(from, since)), each: () => eachOf(host, since) }
+      return { since, asked: host.asked, columns: (frame) => columnsOf(host, frame), each: () => eachOf(host, since) }
     }
   }
 }

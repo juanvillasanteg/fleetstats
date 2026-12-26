@@ -22,6 +22,18 @@ export function coreSlots(groups: readonly Group[], width: number): { core: numb
   return out
 }
 
+/** The numbers under the bars: of every core, or of one in so many when they do not all fit. `x` is the
+ *  middle of its bar. */
+export function coreLabels(groups: readonly Group[], width: number): { core: number; x: number }[] {
+  const slots = coreSlots(groups, width)
+  if (slots.length < 2 || width < 1) return []
+  const room = 5 + 7 * String(slots.length).length
+  const step = slots[1]!.x - slots[0]!.x
+  let every = 1
+  while (step * every < room) every *= 2
+  return groups.flatMap(({ start, count }) => slots.filter(({ core }) => core >= start && core < start + count).filter((_, i) => i % every === 0).map(({ core, x, width }) => ({ core, x: x + width / 2 })))
+}
+
 const round = (value: number): number => Math.round(value * 100) / 100
 
 /** A column for each core as tall as it is loaded, over the whole height it could be. */
