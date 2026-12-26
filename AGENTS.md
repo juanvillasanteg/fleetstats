@@ -11,7 +11,7 @@ Everyone who uses Orca, with nothing to set up: any mix of Windows, Mac and Linu
 
 ## How it is built
 
-- **The worker**, `src/`, is TypeScript that Orca runs as it is. The comment at the top of each reader (`win-*`, `linux-*`, `mac-*`) says what it reads, how often and what it costs.
+- **The worker**, `src/`, is TypeScript that Orca runs as it is, and not always in Node: from 1.4.317 on it has a program of its own for it, with Bun inside. Older ones, some servers, and an Orca that has turned Bun off, still run it in Node, so it has to work in both. The comment at the top of each reader (`win-*`, `linux-*`, `mac-*`) says what it reads, how often and what it costs.
 - **A host over SSH** is one the person has chosen: `src/ssh-hosts.ts` keeps which, and how to connect to each. It is read by those same readers, on this side. `src/ssh.ts` keeps the connection, `src/ssh-scripts.ts` is what the host runs, plain `sh` that only prints raw text, and `src/ssh-host.ts` gives that text to the readers as if it were their files and programs. A reader that looks at a new file or program needs it in the script too.
 - **The panel**, `dashboard/src/`, is Svelte 5 in three layers: `data/` is what comes in, `model/` is what it means (pure functions, with tests) and `ui/` draws it and decides nothing. `data/` and `model/` never use `ui/`. Every word is in `text/en.ts`.
 - **Hosts talk through lines in the plugin's log**, and other versions have to understand them: add optional keys, never change what one means. The prefixes are Fleet Monitor's, so that hosts with that plugin are read too. `test/fixtures/beacon-1.*.ts` are its first releases, frozen to check it.
@@ -45,14 +45,15 @@ These are settled. Do not reopen them while working on something else.
 - **What should not happen is given time too:** a second of the page's clock, with `later` or `read` in `dashboard/dev/interactions.ts`. A frame is too soon for what comes late.
 - **A test cannot depend on the time zone of the computer.** That of the CI is UTC, and not all are a whole number of hours away from it: `TZ=Pacific/Chatham npm test`.
 - `on()` in that file opens the panel with no animations, unless a test is about something that moves, with `calm: false`. Everything that moves is in its list `motions`, whose tests fail if it does not get to its end. What is new goes there.
+- **In what Orca runs it in:** `node tools/in-orca.ts <script>` runs a script in the program of the `orca` on the PATH, and fails if that is not Bun. It has no test runner: `npm run test:bun` runs the unit tests in the public Bun, which has to be installed, in the version that `.github/orca.sh` names.
 - **One file or one test:** `npm run test:one -- --test-name-pattern="a timeout" test/cli.test.ts`. In the browser, once the panel is built: `node --test --test-name-pattern="keeps its order" dashboard/dev/interactions.ts`.
 
 Before calling something done:
 
-1. `npm run typecheck`, `npm test` and `npm run validate`. They use Orca's command line, so Orca has to be installed.
+1. `npm run typecheck`, `npm test`, `npm run test:bun` and `npm run validate`. They use Orca's command line, so Orca has to be installed.
 2. `npm run test:panel` builds the panel and uses it in a real browser. It needs Chromium: `node node_modules/playwright-core/cli.js install chromium`.
 3. Look at what you changed, in both themes and in a narrow sidebar. `npm run dev:panel` shows it at `/dev/` with invented hosts, under a bar to choose them, the theme and the width; all of it is in the address, which `dashboard/dev/address.ts` explains. `dashboard/dev/shoot.ts` captures every screen.
-4. If you touched a reader, run `node tools/smoke-system.ts` on the system it reads, and on Linux or a Mac `node tools/smoke-ssh.ts` too, which reads the same computer over SSH, compares both, and makes that connection fail in each way. If you cannot, say so. `/dev/?scene=real` shows what it reads in the panel, and starts the worker again when `src/` changes.
+4. If you touched a reader, run `node tools/smoke-system.ts` on the system it reads, and on Linux or a Mac `node tools/smoke-ssh.ts` too, which reads the same computer over SSH, compares both, and makes that connection fail in each way. Run each in Orca's program too: `node tools/in-orca.ts tools/smoke-system.ts`. If you cannot, say so. `/dev/?scene=real` shows what it reads in the panel, and starts the worker again when `src/` changes.
 5. If you touched the panel, `dashboard/dist` is built and goes in the same commit. Orca installs the repository as it is and builds nothing.
 
 ### What the CI checks
@@ -61,6 +62,7 @@ Before calling something done:
 
 - **On Linux**: the manifest, the types, the unit tests, with every shell a host may have as its `sh`, the browser tests, that `dashboard/dist` is what its source builds, `tools/smoke-system.ts`, and `tools/smoke-ssh.ts` there and in a container with BusyBox.
 - **On Windows, on Windows and Linux with ARM processors, and on Macs with Apple and Intel ones**: the unit tests and `tools/smoke-system.ts`, and on all but Windows `tools/smoke-ssh.ts`.
+- **What reads a computer runs in Node and in Orca's program**, on every one of those systems, but for the container. The unit tests run in Node, and in Bun too on all but the first Linux, whose job is the longest. `.github/orca.sh` stops if that Bun is not the one inside Orca.
 
 It runs on each pull request, on `main` and by hand on any branch: `gh workflow run ci.yml --ref <branch>`. Only a release and its rehearsal have the Mac with Apple silicon: GitHub does not always have one to give, and a run that does not get it ends as failed. Before a change to what is read on a Mac is merged, ask for it by hand, with `-f without=none`. The machines with ARM are in every run, because GitHub has them as soon as the others.
 

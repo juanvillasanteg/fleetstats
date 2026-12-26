@@ -4,6 +4,7 @@
 // every machine has is missing or out of shape. On a busy computer it goes on until all has come.
 //
 //   node tools/smoke-system.ts
+//   node tools/in-orca.ts tools/smoke-system.ts    in the program Orca runs the plugin in
 //
 // A battery, a GPU and temperatures are printed but never required: not every machine has them.
 import { execFileSync } from 'node:child_process'
@@ -27,7 +28,7 @@ import { OWN_MODULES, PowerShellHost } from '../src/win-host.ts'
 import { WindowsOwners } from '../src/win-owners.ts'
 import { WindowsProcessSampler } from '../src/win-processes.ts'
 import { WindowsSystemReader } from '../src/win-system.ts'
-import { check, checkAll, LastTwo, ownCpu, ownMemory, patient, run, settled, sleep, startChild, startOf, used, within, work, type Verdict } from './smoke.ts'
+import { check, checkAll, LastTwo, ownCpu, ownMemory, patient, run, RUNTIME, settled, sleep, startChild, startOf, used, within, work, type Verdict } from './smoke.ts'
 
 const platform = process.platform
 const cores = (): number => os.cpus().length
@@ -69,7 +70,7 @@ function displayAdapters(): string {
 }
 
 /** Another process, whose start is known. */
-const other = startChild(process.execPath, ['-e', 'setTimeout(() => undefined, 900_000)'])
+const other = startChild()
 
 async function timed<T>(label: string, fn: () => Promise<T>): Promise<T> {
   const before = used()
@@ -82,7 +83,7 @@ async function timed<T>(label: string, fn: () => Promise<T>): Promise<T> {
 type Lists = LastTwo<{ table: ProcessTable }>
 
 async function main(): Promise<void> {
-  console.log(`${platform} ${os.release()} on ${os.machine()}, ${cores()} cores, node ${process.version} for ${os.arch()}`)
+  console.log(`${platform} ${os.release()} on ${os.machine()}, ${cores()} cores, ${RUNTIME}, for ${os.arch()}`)
   console.log(`     processor: ${(await readCpuName(platform, os.cpus()[0]?.model)) || 'neither Node nor lscpu knows its name'}`)
   // On Windows the part of the system is known only with the time of its virtual machines. Not every one
   // says it: then there is no such part, and nothing to wait for.

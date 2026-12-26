@@ -7,6 +7,7 @@
 // has come: a figure that is late is not a wrong one.
 //
 //   node tools/smoke-ssh.ts
+//   node tools/in-orca.ts tools/smoke-ssh.ts    in the program Orca runs the plugin in
 //
 // For Linux and Macs, which is what can be read. It needs `sshd`, which both have or can install.
 import { execFileSync, spawn } from 'node:child_process'
@@ -85,10 +86,9 @@ sshd.stderr.on('data', (text) => (said += String(text)))
 await until(() => said.includes('Server listening'), 20)
 
 // A program with a new line in its name, which anyone on a host can have, on a shell and an `ls`
-// that are not those of the tests. Node itself: a Mac does not run a copy of what is its own.
-writeFileSync(at('wait.js'), 'setTimeout(() => undefined, 900_000)')
+// that are not those of the tests. This one itself: a Mac does not run a copy of what is its own.
 copyFileSync(process.execPath, at('mi\nner'))
-const { child: odd, started } = startChild(at('mi\nner'), [at('wait.js')])
+const { child: odd, started } = startChild(at('mi\nner'))
 
 /** The processes the connection has running here. */
 function onHost(): number[] {
@@ -253,7 +253,7 @@ function ofProcesses({ both }: Lists): Verdict[] {
   return [
     { ok: rows.length > 5 && list.full === true, what: `processes: all of them (${rows.length})` },
     // Whose they are and what they run is asked apart.
-    { ok: self?.user === null ? null : self?.user === me && /node/i.test(self.name), what: `processes: this one, with its owner and its name (${self?.name})` },
+    { ok: self?.user === null ? null : self?.user === me && self.name === path.basename(process.execPath), what: `processes: this one, with its owner and its name (${self?.name})` },
     ownCpu(self?.cpu, both),
     startOf(two?.start, started),
     { ok: withMemory || null, what: 'processes: their memory' },

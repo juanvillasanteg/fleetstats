@@ -97,9 +97,20 @@ jobs:
         run: |
           npm run build:panel
           git diff --exit-code --stat -- dashboard/dist || { echo "::error::Run npm run build:panel and commit dashboard/dist"; exit 1; }
-      # The `orca` command is on the PATH only from here on.
+      # The `orca` command is on the PATH only from here on, and Bun.
       - &with-orca
         wait: orca
+      # Orca runs the plugin in Bun, inside a program of its own, and only an old one or a server in Node.
+      # What reads a computer is tried in both.
+      - &read-in-orca
+        name: Read this computer, in Orca's program
+        run: node tools/in-orca.ts tools/smoke-system.ts
+        background: true
+      - &read-ssh-in-orca
+        name: Read this computer over SSH, in Orca's program
+        if: runner.os != 'Windows'
+        run: node tools/in-orca.ts tools/smoke-ssh.ts
+        background: true
       - name: Types
         run: npm run typecheck
         background: true
@@ -119,6 +130,8 @@ jobs:
 
   # The readers on the real system, and the unit tests. Only some of these depend on it, but choosing
   # them would save a few seconds, and nobody would notice that a new one had been left out.
+  #
+  # In Bun the unit tests run only here: the job above is the slowest, and Linux is here too.
   systems:
     if: github.event_name != 'pull_request' || !github.event.repository.private
     strategy:
@@ -143,5 +156,10 @@ jobs:
       - *read-ssh
       - *packages
       - *with-orca
+      - *read-in-orca
+      - *read-ssh-in-orca
       - *with-shells
+      - name: Unit tests, in Bun
+        run: npm run test:bun
+        background: true
       - *unit
