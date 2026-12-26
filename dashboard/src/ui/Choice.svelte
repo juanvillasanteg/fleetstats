@@ -39,6 +39,6 @@
 
 <style>
   .card > :global(.segments) { margin-top: 8px; background: var(--track); }
-  .card > :global(.segments button) { padding: 3px 2px; }
+  .card > :global(.segments button) { padding: 3px 6px; }
   .about { margin-top: 7px; }
 </style>

@@ -604,6 +604,34 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.deepEqual([await said.count(), await page.locator('section', { has: said }).locator('h2').innerText()], [1, 'Status bar'])
     }))
 
+  test('choosing in the settings changes no button of width, and leaves room beside the longest', () =>
+    on({ live: false }, async (page) => {
+      await pressSettings(page)
+      for (const width of [264, 240]) {
+        await page.setViewportSize({ width, height: 900 })
+        for (const setting of ['Status bar', 'CPU of each process']) {
+          const group = page.locator('[data-layer="settings"]').getByRole('group', { name: setting })
+          const seen: string[] = []
+          for (const button of await group.getByRole('button').all()) {
+            await button.click()
+            await group.locator('[aria-pressed="true"]', { hasText: (await button.textContent())! }).waitFor()
+            const all = await group.getByRole('button').evaluateAll((buttons) =>
+              buttons.map((button) => {
+                const text = document.createRange()
+                text.selectNodeContents(button)
+                const [box, words] = [button.getBoundingClientRect(), text.getBoundingClientRect()]
+                return { width: box.width, room: (box.width - words.width) / 2 }
+              })
+            )
+            assert.ok(all.every(({ room }) => room > 5), `${setting} at ${width}: ${all.map(({ room }) => room).join(' ')}`)
+            seen.push(all.map((one) => one.width.toFixed(2)).join(' '))
+          }
+          assert.equal(new Set(seen).size, 1, `${setting} at ${width}: ${seen.join(' / ')}`)
+        }
+      }
+      assert.equal(await page.getByRole('button', { name: 'This computer', exact: true }).count(), 1, 'and is not read twice')
+    }))
+
   /** Every temperature in what is open, but for the settings: each figure with its unit, if it has one. */
   const temperatures = (page: Page): Promise<string[]> =>
     page.locator('[data-layer]:not([data-layer="settings"])').evaluateAll((layers) => layers.flatMap((layer) => (layer as HTMLElement).textContent!.match(/\d+\s*°[CF]?/g) ?? []).map((text) => text.replace(/\s/g, '')))
