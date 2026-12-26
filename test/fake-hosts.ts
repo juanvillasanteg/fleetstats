@@ -144,13 +144,13 @@ export function linuxHost(clock: { up: number; boot?: string }, over: Record<str
 /** When the Mac started, in seconds. */
 const BOOTED = 1_799_000_000
 
-/** A Mac with four cores: one busy all the time, one half of it, and two not at all. A program that
- *  uses half a core. `clock.at` is its time, in ms. */
+/** A Mac with four cores: one busy all the time, one half of it, and two not at all. A third of that is
+ *  for the system. A program that uses half a core. `clock.at` is its time, in ms. */
 export function macHost(clock = { at: (BOOTED + 5_000) * 1_000 }, over: Record<string, string | null> = {}) {
   return answering((question) => {
     const up = clock.at / 1_000 - BOOTED
     const ticks = (part: number): string => Math.round(up * 100 * part).toString(36)
-    if (question === 'helper now') return `\u0001now ${clock.at} 1.50 1.25 1.00 ${ticks(1)}.0 ${ticks(0.5)}.${ticks(0.5)} 0.${ticks(1)} 0.${ticks(1)}`
+    if (question === 'helper now') return `\u0001now ${clock.at} 1.50 1.25 1.00 ${ticks(0.5)} ${ticks(1)}.0 ${ticks(0.5)}.${ticks(0.5)} 0.${ticks(1)} 0.${ticks(1)}`
     if (question.startsWith('helper temps')) return '\u0001temps {"Tp1h":61.5,"Tg0f":48}'
     if (question.startsWith('/usr/sbin/sysctl -n hw.logicalcpu')) return `4\n17179869184\n{ sec = ${BOOTED}, usec = 0 } Sun Jan  3 18:13:20 2027\nApple M2\n`
     if (question.startsWith('/usr/sbin/sysctl -n hw.memsize')) return '17179869184\ntotal = 1024.00M  used = 0.00M  free = 1024.00M  (encrypted)\n1\n80\n'

@@ -528,6 +528,8 @@ if (mac) {
     assert.equal(now.cores.length, os.cpus().length)
     assert.ok(Math.abs(now.at - Date.now()) < 10_000)
     assert.ok(Math.abs(now.load[2]! - os.loadavg()[2]!) < 5)
+    const system = os.cpus().reduce((sum, { times }) => sum + times.sys, 0)
+    assert.ok(Math.abs(system - now.system) < 10_000 * now.cores.length, `for the system: ${now.system}; by Node, ${system}`)
     for (const [i, { times }] of os.cpus().entries()) assert.ok(Math.abs(times.idle - now.cores[i]!.idle) < 10_000, `core ${i}`)
     assert.equal(typeof JSON.parse(frames[1]!.replace('temps ', '')), 'object')
   })

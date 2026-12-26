@@ -1,6 +1,7 @@
 import { assert, describe, test } from 'orca/testing'
 import { decodeBeacon, encodeBeacon } from '../src/beacon.ts'
 import { DEFAULT_HEALTH } from '../src/health.ts'
+import { toColumns } from '../src/history.ts'
 import { backfillPoints, historyPointOf, loadEstimate, mergeMachine, type MergeInput } from '../src/merge.ts'
 import { parseDiagnostics, parseEnvelope } from '../src/parse.ts'
 import { fixtureText, localSample, macMemory } from './helpers.ts'
@@ -175,6 +176,19 @@ test('history points carry memory only when it is trusted', () => {
   assert.deepEqual(historyPointOf(mac, 5), { t: 5, cpu: 42.5, mem: null })
   const full = mergeMachine(base({ diag }))
   assert.deepEqual(historyPointOf(full, 6), { t: 6, cpu: 75, mem: 50, cpuEst: true }, 'a load estimate is marked as one')
+})
+
+test('the time of the system goes with that of the processor wherever it was told apart, and never with an estimate', () => {
+  const cpu = { total: 42.5, perCore: [42.5], system: 12.4 }
+  const local = mergeMachine(base({ id: 'local', kind: 'local', local: localSample({ cpu }) }))
+  assert.deepEqual([local.cpu.system, historyPointOf(local, 1)?.cs], [12.4, 12.4])
+  const withBeacon = (latest: ReturnType<typeof beaconOf>, fresh = true) => mergeMachine(base({ diag, beacon: { latest, fresh, ageMs: 0, pluginKey: null, remotePlugin: 'running' } }))
+  const latest = decodeBeacon(encodeBeacon(localSample({ cpu }), { run: 'r', seq: 1, intervalMs: 5_000 }))!
+  const remote = withBeacon(latest)
+  assert.deepEqual([remote.cpu.system, historyPointOf(remote, 1)?.cs, backfillPoints([latest], 0)[0]!.cs], [12.4, 12.4, 12.4])
+  // What is left once that beacon is old is an estimate from the load; and there is a host that does not say it.
+  for (const machine of [withBeacon(latest, false), withBeacon(beaconOf())]) assert.deepEqual(['system' in machine.cpu, 'cs' in historyPointOf(machine, 1)!], [false, false], String(machine.cpu.source))
+  assert.deepEqual(toColumns([{ t: 1, cpu: 42.46, mem: null, cs: 12.44 }, { t: 2, cpu: 30, mem: null }]).cs, [12.4, null])
 })
 
 test('backfill moves beacon times onto the local clock and drops macOS os memory', () => {

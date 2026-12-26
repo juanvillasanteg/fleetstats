@@ -43,6 +43,9 @@ export type OsSource = {
   arch(): string
   release(): string
   availableParallelism?(): number
+  /** How long all the cores together have worked for the system, in ms, from one that does not say it of
+   *  each: what `cpus` gives has it in `user` (a Mac over SSH, src/ssh-host.ts). */
+  systemTime?(): number
   now(): number
 }
 
@@ -65,13 +68,14 @@ function finite(value: unknown, fallback = 0): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback
 }
 
-function busyAndTotal(times: CpuTimes, platform: string): { busy: number; total: number } {
+function busyAndTotal(times: CpuTimes, platform: string): { busy: number; total: number; system: number } {
   const idle = finite(times.idle)
   // On Windows Node's `sys` is kernel time less idle time, which already holds interrupt time
   // (libuv: KernelTime - IdleTime), so adding `irq` would count it twice.
   const irq = platform === 'win32' ? 0 : finite(times.irq)
-  const busy = finite(times.user) + finite(times.nice) + finite(times.sys) + irq
-  return { busy, total: busy + idle }
+  const system = finite(times.sys) + irq
+  const busy = finite(times.user) + finite(times.nice) + system
+  return { busy, total: busy + idle, system }
 }
 
 /**
@@ -82,12 +86,17 @@ function busyAndTotal(times: CpuTimes, platform: string): { busy: number; total:
  * the times it does give can add up to much less than the time that passed, and dividing by their
  * sum alone would read a core that mostly waited for disk as busy. A core's total is never taken
  * as less than the time that passed.
+ *
+ * `system` is how much of `total` was the system's own work, interrupts included: what every system
+ * calls so. The rest is of the programs, at whatever priority (Linux and macOS count the ones with a
+ * low one apart, as `nice`). What Node leaves out on Linux is in neither. `systemMs` is that time, where
+ * the cores do not say it.
  */
 export function cpuDelta(
   previous: readonly CpuInfo[],
   current: readonly CpuInfo[],
-  options: { platform?: string; elapsedMs?: number | null } = {}
-): { total: number; perCore: number[] } | null {
+  options: { platform?: string; elapsedMs?: number | null; systemMs?: number } = {}
+): { total: number; perCore: number[]; system: number } | null {
   const platform = options.platform ?? ''
   const elapsed = platform === 'linux' && typeof options.elapsedMs === 'number' && Number.isFinite(options.elapsedMs) ? options.elapsedMs : 0
   if (previous.length === 0 || previous.length !== current.length) {
@@ -96,6 +105,7 @@ export function cpuDelta(
   const perCore: number[] = []
   let busySum = 0
   let totalSum = 0
+  let systemSum = 0
   for (let i = 0; i < current.length; i += 1) {
     const before = busyAndTotal(previous[i]!.times, platform)
     const after = busyAndTotal(current[i]!.times, platform)
@@ -107,9 +117,12 @@ export function cpuDelta(
     }
     busySum += busy
     totalSum += total
+    systemSum += after.system - before.system
     perCore.push(clampPercent((busy / total) * 100))
   }
-  return { total: totalSum > 0 ? clampPercent((busySum / totalSum) * 100) : 0, perCore }
+  const share = (ms: number): number => (totalSum > 0 ? clampPercent((ms / totalSum) * 100) : 0)
+  // Counters that are not read at the same moment can say a little more than there was, or less than none.
+  return { total: share(busySum), perCore, system: share(Math.min(options.systemMs ?? systemSum, busySum)) }
 }
 
 export function clampPercent(value: number): number {
@@ -127,9 +140,7 @@ export class LocalSampler {
   private readonly mono: () => number
   private readonly later: (fn: () => void, ms: number) => unknown
   private readonly cancel: (handle: unknown) => void
-  private previous: CpuInfo[] = []
-  /** When `previous` was read, on the monotonic clock. */
-  private previousAt = 0
+  private previous: { cpus: CpuInfo[]; /** On the monotonic clock. */ at: number; /** What `systemTime` said. */ system: number }
   private last: LocalSample | null = null
   private coreGroups: CoreGroup[] | null = null
   /** The last good reading, and whether the next sample is the first to carry it. */
@@ -155,8 +166,7 @@ export class LocalSampler {
     this.mono = mono
     this.later = timers.setTimeout ?? ((fn, ms) => setTimeout(fn, ms).unref?.())
     this.cancel = timers.clearTimeout ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>))
-    this.previous = this.readCpus()
-    this.previousAt = this.mono()
+    this.previous = this.readTimes()
   }
 
   latest(): LocalSample | null {
@@ -241,11 +251,9 @@ export class LocalSampler {
 
   sample(): LocalSample {
     const src = this.source
-    const cpus = this.readCpus()
-    const readAt = this.mono()
-    const delta = cpuDelta(this.previous, cpus, { platform: String(src.platform() ?? ''), elapsedMs: readAt - this.previousAt })
-    this.previous = cpus
-    this.previousAt = readAt
+    const before = this.previous
+    const { cpus, at, system } = (this.previous = this.readTimes())
+    const delta = cpuDelta(before.cpus, cpus, { platform: String(src.platform() ?? ''), elapsedMs: at - before.at, ...(src.systemTime && { systemMs: system - before.system }) })
     const load = src.loadavg()
     const total = Math.max(0, finite(src.totalmem()))
     const cores = cpus.length > 0 ? cpus.length : Math.max(1, finite(src.availableParallelism?.(), 1))
@@ -288,6 +296,10 @@ export class LocalSampler {
     }
     this.last = sample
     return sample
+  }
+
+  private readTimes(): LocalSampler['previous'] {
+    return { cpus: this.readCpus(), at: this.mono(), system: this.source.systemTime?.() ?? 0 }
   }
 
   private readCpus(): CpuInfo[] {

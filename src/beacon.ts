@@ -3,7 +3,7 @@
 //
 // Compatibility: the version stays 1 for as long as fields are only added. A reader ignores keys
 // it does not know, and every key added since Fleet Monitor's first release (`cg`; `mm` in its 1.1;
-// `nw`, `dk`, `gp`, `bt` and `pl` in 1.2; `wm` in 1.3; `fv` in 1.4; `sw` and `pw` here) is optional,
+// `nw`, `dk`, `gp`, `bt` and `pl` in 1.2; `wm` in 1.3; `fv` in 1.4; `sw`, `pw` and `cs` here) is optional,
 // so a machine that runs any Fleet Monitor is read too.
 // The process list travels in lines of its own (src/process-line.ts), which beacon readers skip.
 import { clipText, COUNT_LIMITS, firstEntries, isPluginVersion, lastEntries } from './bounds.ts'
@@ -35,6 +35,8 @@ type Wire = {
   n: number
   u: number
   c: number | null
+  /** How much of `c` was the system's own work. */
+  cs?: number
   pc?: number[]
   /** Core groups over `pc`: [kind, start, count], kind `P` (performance) or `E` (efficiency). */
   cg?: [string, number, number][]
@@ -497,6 +499,7 @@ export function encodeBeacon(
     n: sample.cores,
     u: sample.uptimeSec,
     c: sample.cpu ? round1(sample.cpu.total) : null,
+    ...(sample.cpu?.system === undefined ? {} : { cs: round1(sample.cpu.system) }),
     ...(sample.cpu ? { pc: sample.cpu.perCore.map((value) => Math.round(value)) } : {}),
     ...(sample.cpu ? { cg: encodeGroups(sample.coreGroups, sample.cpu.perCore.length) } : {}),
     mt: sample.memory.total,
@@ -578,6 +581,7 @@ export function decodeBeacon(line: unknown, loggedAt: number | null = null): Bea
   const clamp = (value: number, max: number): number => Math.min(max, Math.max(0, value))
   const load = Array.isArray(w.l) ? w.l.slice(0, 3).map((value) => clamp(num(value) ?? 0, MAX_LOAD)) : []
   const cpu = w.c === null ? null : num(w.c)
+  const cpuSystem = cpu === null ? null : within(w.cs, 0, Math.min(100, cpu))
   const perCore =
     Array.isArray(w.pc) && w.pc.length <= MAX_PER_CORE && w.pc.every((value) => num(value) !== null)
       ? (w.pc as number[]).map((value) => Math.min(100, Math.max(0, value)))
@@ -597,6 +601,7 @@ export function decodeBeacon(line: unknown, loggedAt: number | null = null): Bea
     cores: Math.min(MAX_CORES, Math.round(cores)),
     uptimeSec: Math.round(clamp(num(w.u) ?? 0, MAX_UPTIME_SEC)),
     cpu: cpu === null ? null : Math.min(100, Math.max(0, cpu)),
+    ...(cpuSystem === null ? {} : { cpuSystem }),
     perCore,
     memTotal: total,
     memFree: Math.min(total, Math.max(0, memFree)),

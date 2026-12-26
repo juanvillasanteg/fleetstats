@@ -389,15 +389,18 @@ export function parseWho(text: string): Map<number, Who> {
 
 const MAC_ONCE_ARGS = ['-n', 'hw.logicalcpu', 'hw.memsize', 'kern.boottime', 'machdep.cpu.brand_string'] as const
 
-/** What MAC_HELPER_SCRIPT answers to `now`: when, the load, and each core's time busy and idle. */
-export function parseMacNow(text: string | null): { at: number; load: number[]; cores: { busy: number; idle: number }[] } | null {
-  const [word, at, one, five, fifteen, ...cores] = (text ?? '').split(' ')
-  if (word !== 'now' || !/^\d{13}$/.test(at ?? '') || cores.length === 0 || !cores.every((core) => /^[0-9a-z]{1,8}\.[0-9a-z]{1,8}$/.test(core))) return null
+/** What MAC_HELPER_SCRIPT answers to `now`: when, the load, how long all the cores together have worked
+ *  for the system, and each core's time busy and idle. */
+export function parseMacNow(text: string | null): { at: number; load: number[]; system: number; cores: { busy: number; idle: number }[] } | null {
+  const [word, at, one, five, fifteen, system = '', ...cores] = (text ?? '').split(' ')
+  if (word !== 'now' || !/^\d{13}$/.test(at ?? '') || !/^[0-9a-z]{1,9}$/.test(system) || cores.length === 0 || !cores.every((core) => /^[0-9a-z]{1,8}\.[0-9a-z]{1,8}$/.test(core))) return null
+  const timeOf = (ticks: string): number => Number.parseInt(ticks, 36) * MS_PER_TICK
   return {
     at: Number(at),
     load: [one, five, fifteen].map(Number),
+    system: timeOf(system),
     cores: cores.map((core) => {
-      const [busy, idle] = core.split('.').map((ticks) => Number.parseInt(ticks, 36) * MS_PER_TICK)
+      const [busy, idle] = core.split('.').map(timeOf)
       return { busy: busy!, idle: idle! }
     })
   }
@@ -428,6 +431,7 @@ class MacHost implements Host {
     const sampler: LocalSampler = new LocalSampler(
       {
         cpus: () => (this.now?.cores ?? []).map(({ busy, idle }) => ({ model: known.model, times: { user: busy, nice: 0, sys: 0, idle, irq: 0 } })),
+        systemTime: () => this.now?.system ?? 0,
         totalmem: () => known.memory,
         // Not read: what a Mac has free says little, and its own reading of the memory is used.
         freemem: () => 0,

@@ -109,10 +109,11 @@ export function mergeMachine(input: MergeInput): MachineState {
 
   let cpu: MachineState['cpu'] = { percent: null, source: null, perCore: null, groups: null }
   if (local?.cpu) {
-    cpu = { percent: local.cpu.total, source: 'sampler', perCore: local.cpu.perCore, groups: local.coreGroups ?? null }
+    cpu = { percent: local.cpu.total, ...systemShare(local.cpu.system), source: 'sampler', perCore: local.cpu.perCore, groups: local.coreGroups ?? null }
   } else if (fresh && fresh.cpu !== null) {
     cpu = {
       percent: fresh.cpu,
+      ...systemShare(fresh.cpuSystem),
       source: 'beacon',
       perCore: fresh.perCore,
       groups: fresh.perCore ? fresh.coreGroups : null
@@ -234,6 +235,8 @@ export function mergeMachine(input: MergeInput): MachineState {
   return state
 }
 
+const systemShare = (system: number | undefined): { system?: number } => (system === undefined ? {} : { system })
+
 /** Is the machine Windows, where free memory is Orca's usual figure? Its own platform when known;
  *  for a basic machine, whose diagnostics do not name one, a load average of exactly 0 (only
  *  Windows has none). */
@@ -342,6 +345,7 @@ export function historyPointOf(state: MachineState, t: number): HistoryPoint | n
   const base: HistoryPoint = ram === null ? { t, cpu: state.cpu.percent, mem } : { t, cpu: state.cpu.percent, mem, ram }
   // An estimate is marked, so a chart drawn once the machine is measured can leave it out.
   if (state.cpu.source === 'load' && state.cpu.percent !== null) base.cpuEst = true
+  if (state.cpu.system !== undefined) base.cs = state.cpu.system
   return { ...base, ...systemPointOf(state.system) }
 }
 
@@ -363,6 +367,7 @@ export function beaconPoint(r: BeaconRecord, offsetMs: number, fallbackMem: numb
   const ram = beaconRamPercent(r)
   const mem = beaconMemoryPercent(r) ?? fallbackMem
   const base: HistoryPoint = ram === null ? { t: r.t - offsetMs, cpu: r.cpu, mem } : { t: r.t - offsetMs, cpu: r.cpu, mem, ram }
+  if (r.cpuSystem !== undefined) base.cs = r.cpuSystem
   return { ...base, ...systemPointOf(r.system) }
 }
 

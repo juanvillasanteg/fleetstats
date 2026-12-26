@@ -13,10 +13,10 @@ import os from 'node:os'
 import { LinuxProcessSampler } from '../src/linux-processes.ts'
 import { LinuxSystemReader, linuxSystemRunBounded } from '../src/linux-system.ts'
 import { MacSystemReader, systemRunBounded } from '../src/mac-system.ts'
-import type { MacSystem } from '../src/model.ts'
+import type { LocalSample, MacSystem } from '../src/model.ts'
 import type { ProcessSource } from '../src/monitor.ts'
 import { processRunBounded, ProcessSampler, type ProcessTable } from '../src/processes.ts'
-import type { SystemReader } from '../src/sampler.ts'
+import { LocalSampler, type SystemReader } from '../src/sampler.ts'
 import { PowerShellHost } from '../src/win-host.ts'
 import { WindowsOwners } from '../src/win-owners.ts'
 import { WindowsProcessSampler } from '../src/win-processes.ts'
@@ -71,6 +71,7 @@ type Lists = LastTwo<{ table: ProcessTable }>
 
 async function main(): Promise<void> {
   console.log(`${platform} ${os.release()}, ${cores()} cores, node ${process.version}`)
+  const sampler = new LocalSampler()
   let snapshot: MacSystem | null = null
   let table: ProcessTable | null = null
   const lists: Lists = new LastTwo()
@@ -88,7 +89,7 @@ async function main(): Promise<void> {
     const asked = used()
     table = await timed(`process list ${round + 1}`, () => processes.localTable())
     lists.add(asked, table && { table })
-    verdicts = [...ofSystem(snapshot), ...ofProcesses(lists)]
+    verdicts = [ofCpu(sampler.sample().cpu), ...ofSystem(snapshot), ...ofProcesses(lists)]
   }
   console.log('system:', JSON.stringify(snapshot, null, 1))
   console.log(`     gpu: ${snapshot?.gpu ? `${snapshot.gpu.percent}%` : 'none reported'}; battery: ${snapshot?.battery ? JSON.stringify(snapshot.battery) : 'none reported'}`)
@@ -107,6 +108,12 @@ async function main(): Promise<void> {
     console.log(`     this process: ${self ? show(self) : 'not found'}`)
   }
   checkAll(verdicts)
+}
+
+/** Every system works a little for itself in some seconds, and this process does for its own. */
+function ofCpu(cpu: LocalSample['cpu']): Verdict {
+  const { total = 0, system = 0 } = cpu ?? {}
+  return { ok: system > 0 && system < total, what: `processor: ${total.toFixed(1)}% busy, and ${system.toFixed(1)}% of it for the system` }
 }
 
 function ofSystem(snapshot: MacSystem | null): Verdict[] {

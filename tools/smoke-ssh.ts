@@ -142,7 +142,7 @@ function around(asked: number, ageMs: number | undefined, figure: (system: MacSy
 }
 
 /** What Node says of this computer now. */
-const mark = () => ({ ...used(), cores: os.cpus().map(({ times }) => ({ busy: times.user + times.nice + times.sys + times.irq, idle: times.idle })), uptime: os.uptime(), free: os.freemem(), load: os.loadavg()[0]! })
+const mark = () => ({ ...used(), cores: os.cpus().map(({ times }) => ({ busy: times.user + times.nice + times.sys + times.irq, system: times.sys + times.irq, idle: times.idle })), uptime: os.uptime(), free: os.freemem(), load: os.loadavg()[0]! })
 type Mark = ReturnType<typeof mark>
 type Reading = { asked: Mark; come: Mark; beacon: NonNullable<ReturnType<typeof decodeBeacon>>; list: ReturnType<typeof decodeProcessLine> }
 type Lists = LastTwo<{ list: NonNullable<Reading['list']> }>
@@ -162,14 +162,14 @@ async function read(processes: boolean, asked: Mark): Promise<Reading | null> {
 }
 
 /** The least and the most this computer can have worked between two readings, in percent, wherever each
- *  was taken between being asked for and coming. */
-function busyBetween(before: Reading, last: Reading): [least: number, most: number] {
-  const spent = (from: Mark, to: Mark) => to.cores.map(({ busy, idle }, i) => ({ busy: busy - from.cores[i]!.busy, idle: idle - from.cores[i]!.idle }))
+ *  was taken between being asked for and coming: in all, or for the `system`. */
+function workedBetween(what: 'busy' | 'system', before: Reading, last: Reading): [least: number, most: number] {
+  const spent = (from: Mark, to: Mark) => to.cores.map(({ busy, system, idle }, i) => ({ busy: busy - from.cores[i]!.busy, system: system - from.cores[i]!.system, idle: idle - from.cores[i]!.idle }))
   const [short, long] = [spent(before.come, last.asked), spent(before.asked, last.come)]
   // On Linux a processor also waits for the disk, which is neither: the time that passed counts.
   const passed = (from: Mark, to: Mark): number => (mac ? 0 : to.at - from.at)
-  const share = (busy: typeof short, idle: typeof short, ms: number): number =>
-    (100 * busy.reduce((sum, core) => sum + core.busy, 0)) / Math.max(1, busy.reduce((sum, core, i) => sum + Math.max(ms, core.busy + idle[i]!.idle), 0))
+  const share = (worked: typeof short, idle: typeof short, ms: number): number =>
+    (100 * worked.reduce((sum, core) => sum + core[what], 0)) / Math.max(1, worked.reduce((sum, core, i) => sum + Math.max(ms, core.busy + idle[i]!.idle), 0))
   return [share(short, long, passed(before.asked, last.come)), share(long, short, passed(before.come, last.asked))]
 }
 
@@ -182,7 +182,8 @@ function ofComputer(before: Reading, last: Reading): Verdict[] {
   const now = here.at(-1)!.system
   const { net, disk, battery, gpu, temp, power, swap } = system
   const cores = os.cpus().length
-  const [least, most] = busyBetween(before, last)
+  const [least, most] = workedBetween('busy', before, last)
+  const [leastSystem, mostSystem] = workedBetween('system', before, last)
   // Node does not know every ARM processor by its name, and says so.
   const model = os.cpus()[0]?.model.trim() ?? ''
   const names = (one: typeof disk) => (one?.volumes ?? []).map(({ name, main }) => `${name}${main ? ' (main)' : ''}`).join(', ')
@@ -196,6 +197,7 @@ function ofComputer(before: Reading, last: Reading): Verdict[] {
     { ok: beacon.platform === process.platform && beacon.arch === os.arch() && beacon.release === os.release(), what: 'the system is this one' },
     { ok: beacon.perCore ? beacon.cores === cores && beacon.perCore.length === cores : null, what: `cores: ${beacon.cores}, and figures of ${beacon.perCore?.length}; here ${cores}` },
     { ok: isNumber(beacon.cpu) ? within(beacon.cpu, [least, most], 0, 5) : null, what: `processor: ${beacon.cpu}%; here from ${least.toFixed(1)}% to ${most.toFixed(1)}%` },
+    { ok: beacon.cpuSystem !== undefined ? beacon.cpuSystem <= beacon.cpu! && within(beacon.cpuSystem, [leastSystem, mostSystem], 0, 5) : null, what: `processor: of it, for the system (${beacon.cpuSystem}%; here from ${leastSystem.toFixed(1)}% to ${mostSystem.toFixed(1)}%)` },
     { ok: beacon.cpuModel === model || model === 'unknown', what: `processor: its name (${beacon.cpuModel}; Node says ${model})` },
     { ok: within(beacon.uptimeSec, [asked.uptime, come.uptime], 0, 2), what: `up for ${beacon.uptimeSec} s; here ${Math.round(come.uptime)}` },
     { ok: within(beacon.memTotal, [os.totalmem()], 0.001), what: `memory: how much there is (${both(beacon.memTotal, os.totalmem())})` },

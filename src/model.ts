@@ -208,8 +208,9 @@ export type LocalSample = {
   cores: number
   uptimeSec: number
   /** Percent busy since the previous reading, 0..100; null on the first reading. On Windows this is
-   *  CPU time over elapsed time, the figure Task Manager shows on Windows 11 since 2025. */
-  cpu: { total: number; perCore: number[] } | null
+   *  CPU time over elapsed time, the figure Task Manager shows on Windows 11 since 2025. `system`
+   *  is how much of `total` was the system's own work (cpuDelta in src/sampler.ts). */
+  cpu: { total: number; perCore: number[]; system?: number } | null
   /** `os.freemem()` is not "available" memory on macOS, so this is a fallback only. */
   memory: { total: number; free: number }
   load: [number, number, number]
@@ -236,6 +237,8 @@ export type BeaconRecord = {
   cores: number
   uptimeSec: number
   cpu: number | null
+  /** How much of `cpu` was the system's own work; only from a writer that tells it apart. */
+  cpuSystem?: number
   perCore: number[] | null
   memTotal: number
   memFree: number
@@ -382,6 +385,8 @@ export type HistoryPoint = {
   cpu: number | null
   mem: number | null
   ram?: number | null
+  /** How much of `cpu` was the system's own work. */
+  cs?: number | null
   /** A Mac's network bytes per second received and sent. */
   rx?: number | null
   tx?: number | null
@@ -402,7 +407,7 @@ export type HistoryPoint = {
 
 /** The optional history keys, each present in columns only when some point has it
  *  (EXTRA_HISTORY_KEYS in src/history.ts lists them). */
-export type ExtraHistoryKey = 'rx' | 'tx' | 'dr' | 'dw' | 'gpu' | 'vram' | 'bat' | 'cw' | 'gw'
+export type ExtraHistoryKey = 'cs' | 'rx' | 'tx' | 'dr' | 'dw' | 'gpu' | 'vram' | 'bat' | 'cw' | 'gw'
 
 /** The load of each core over the last half hour (src/core-history.ts), in stretches of 5 s from
  *  `start`: `loads` is a byte for each core of each stretch, in base64, 0 to 100 or 255 where nothing
@@ -469,6 +474,11 @@ export type MachineState = {
      *  An estimate is never used to judge health. With `load` and null, the machine reports no
      *  load average (Windows), so there is no estimate either. */
     percent: number | null
+    /** How much of `percent` was the system's own work, never more than it. The rest is the user's
+     *  programs, which is always worked out as what is left: of the two figures as they are shown, or
+     *  rounding each on its own could have them add up to another. Absent where they are not told
+     *  apart: an estimate, or a host with an earlier version. */
+    system?: number
     source: 'sampler' | 'beacon' | 'load' | null
     perCore: number[] | null
     /** How `perCore` splits by core kind; null means one group. */
