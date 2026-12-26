@@ -439,6 +439,7 @@ describe('the cores of a longer period', () => {
     assert.ok(first!.t.at(-1)! > NOW - 2 * CORE_STEP_MS)
     assert.ok(Math.abs(NOW - of({ kept, awaited: false }).since! - 2 * HOUR) <= MIN)
     assert.equal(of({ kept, awaited: true }).since, null, 'there may be more')
+    assert.deepEqual([false, true].map((awaited) => of({ kept, awaited }).each()[0]!.since), [of({ kept, awaited: false }).since, undefined])
     // What is new goes after what there was.
     ring.add([1, 2, 3, 4], NOW + MIN)
     ring.add([1, 2, 3, 4], NOW + 2 * MIN)

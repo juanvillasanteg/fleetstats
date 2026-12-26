@@ -13,7 +13,7 @@ export type Series = {
   readonly low?: Values
   /** When the newest reading was, where `t` does not say it: each is the average of some seconds. */
   readonly last?: number
-  /** For a time longer than what is always there: since when anything is kept of its host. */
+  /** Since when anything is kept of its host, when that is known to be all there is. */
   readonly since?: number
   /** What there was before is on its way: nothing can be said yet of all that time. */
   readonly awaited?: boolean
@@ -21,8 +21,9 @@ export type Series = {
 
 export const NOTHING: Series = { t: [], v: [] }
 
-/** The stretches a graph is divided into: `n` of them, `step` ms long, from `start` to `end`. */
-export type Frame = { n: number; step: number; start: number; end: number }
+/** The stretches a graph is divided into: `n` of them, `step` ms long, from `start` to `end`. `newest`: when the
+ *  newest reading was, if the last one is of it alone and not of all there was in it. */
+export type Frame = { n: number; step: number; start: number; end: number; newest?: number }
 
 /** A stretch of time: from just after `from`, when what is read is still of before, to `to`. */
 export type Span = { from: number; to: number }
@@ -52,6 +53,13 @@ export function lastsOf({ t, minutes = 0 }: Series, i: number): number {
 
 /** Whether something was read: a reading that is missing is null, or not there at all. */
 export const known = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
+
+/** The place of the newest one that was read, from `from` back; -1 for none. */
+export function newestIn(values: Values, from = values.length - 1): number {
+  let i = from
+  while (i >= 0 && !known(values[i])) i -= 1
+  return i
+}
 
 /** `n` stretches over the last `period` ms, aligned with the clock and not with now: a new reading
  *  then changes the last one only, until it is over and all of them move on by one. */
@@ -108,7 +116,7 @@ export function slotsOf(series: Series, frame: Frame): (Slot | null)[] {
       take(low[j], j)
     }
   }
-  while (i >= 0 && !known(v[i])) i -= 1
+  i = newestIn(v, i)
   fill(slots, frame, i >= 0 ? { at: t[i]!, value: v[i]! } : null)
   return slots
 }

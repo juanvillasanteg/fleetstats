@@ -2,7 +2,7 @@
 // is read with the pointer or the keys.
 import { GAP_MS, HISTORY_WINDOW_MS } from '../../../src/history.ts'
 import { DOT, slotsFor, type Spec, type Style } from '../charts/plan.ts'
-import { frameOf, known, placeIn, slotsOf, type Frame, type Series, type Slot } from '../charts/slots.ts'
+import { frameOf, known, newestIn, placeIn, slotsOf, type Frame, type Series, type Slot } from '../charts/slots.ts'
 import type { Cores } from '../data/cores.ts'
 import { clock } from '../text/figures.ts'
 import { say } from '../text/index.ts'
@@ -16,24 +16,22 @@ export type Toned = Spec & { tone?: Part }
 /** A series with nothing to warn of, out of a hundred. */
 export const plainSpec = (series: Series, of: Partial<Spec> = {}): Spec => ({ series, top: 100, limit: null, alarm: false, fills: false, ...of })
 
-/** `newest`: when the newest reading was, if the last stretch is of it alone and not of all there was in it. */
-export type Divided = { frame: Frame; slots: (Slot | null)[]; newest?: number }
+export type Divided = { frame: Frame; slots: (Slot | null)[] }
 
-/** The newest reading of a series: its place, when it was taken and what it is. */
-type Newest = { i: number; at: number; value: number }
+/** The newest reading of a series: when it was taken and what it is. */
+type Newest = { at: number; value: number }
 
 /** Null for one from too long ago to be how it is now, and where there is only the average of its minute. */
 function newestOf({ series: { t, v, minutes = 0, last }, now: figure }: Spec, now: number): Newest | null {
-  let i = t.length - 1
-  while (i >= 0 && !known(v[i])) i -= 1
+  const i = newestIn(v)
   if (i < 0) return null
   // One at the very end of a minute is in it, and that is told by its middle.
   const at = last ?? (i < minutes ? t[i]! + MINUTE / 2 : t[i]!)
   const value = figure ?? (i < minutes ? null : v[i]!)
-  return value === null || now - at > GAP_MS ? null : { i, at, value }
+  return value === null || now - at > GAP_MS ? null : { at, value }
 }
 
-const endWith = ({ frame, slots }: Divided, slot: Slot | null, newest: number): Divided => ({ frame, slots: [...slots.slice(0, -1), slot], newest })
+const endWith = ({ frame, slots }: Divided, slot: Slot | null, newest: number): Divided => ({ frame: { ...frame, newest }, slots: [...slots.slice(0, -1), slot] })
 
 /** With its last stretch, which has not ended, as the newest reading: it says how it is now, and changes with
  *  each one. How high it got in it so far is still there. One in which nothing is drawn stays so. */
@@ -41,7 +39,7 @@ function endAtNewest(divided: Divided, newest: Newest | null): Divided {
   const last = divided.slots.at(-1)
   if (!last || !newest) return divided
   const { at, value } = newest
-  const own = at > divided.frame.end - divided.frame.step
+  const own = placeIn(divided.frame, at) === divided.frame.n - 1
   return endWith(divided, { mean: value, peak: own ? Math.max(last.peak, value) : value, pick: value, at }, at)
 }
 
@@ -98,12 +96,13 @@ function splitIn([first, second, whole]: readonly Series[], frame: Frame): boole
 /** Two parts and their whole with the newest reading of the whole in their last stretch. The first part is what
  *  the second leaves of it, for its own figure is rounded. If they were not known at that moment, there is only
  *  the whole; and while there is no whole, each one has its own newest. */
-function endTogether(divided: readonly Divided[], [first, second, whole]: readonly (Newest | null)[]): Divided[] {
-  if (!divided[2]!.slots.at(-1)) return divided.map((one, k) => level(endAtNewest(one, [first, second][k] ?? null)))
-  if (!whole) return [...divided]
-  const { i, at, value } = whole
+function endTogether(divided: Divided[], newest: readonly (Newest | null)[]): Divided[] {
+  const [first, second, whole] = newest
+  if (!divided[2]!.slots.at(-1)) return divided.map((one, k) => level(endAtNewest(one, newest[k]!)))
+  if (!whole) return divided
+  const { at, value } = whole
   const slotOf = (mean: number): Slot => ({ mean, peak: mean, pick: mean, at, whole: value })
-  const parts = first?.i === i && second?.i === i ? [slotOf(value - second.value), slotOf(second.value)] : [null, null]
+  const parts = first?.at === at && second?.at === at ? [slotOf(value - second.value), slotOf(second.value)] : [null, null]
   return [...parts, slotOf(value)].map((slot, k) => endWith(divided[k]!, slot, at))
 }
 
@@ -174,34 +173,33 @@ export function addUp(reads: Read[]): Read[] {
  *  stretch; `at`, when what is drawn there was read. */
 export type Read = { value: number | null; peak: number | null; when: string; at: number | null }
 
-export function readAt(divided: Divided, style: Style, k: number): Read {
-  const { frame, slots } = divided
+export function readAt({ frame, slots }: Divided, style: Style, k: number): Read {
   const slot = slots[k] ?? null
   const at = slot?.at ?? null
-  const isNewest = isOfNewest(divided, k)
+  const isNewest = isOfNewest(frame, k)
   // Of a time longer than the half hour, there is no saying in which second of a minute it was.
   if (style !== 'bars' && slot && !isNewest) return { value: slot.pick, peak: null, when: clock(slot.at, frame.step < MINUTE && frame.end - frame.start <= HISTORY_WINDOW_MS), at }
-  return { value: slot?.mean ?? null, peak: isNewest ? null : (slot?.peak ?? null), when: whenOf(divided, k), at }
+  return { value: slot?.mean ?? null, peak: isNewest ? null : (slot?.peak ?? null), when: spanOf(frame, k), at }
 }
 
-const isOfNewest = ({ frame, newest }: Pick<Divided, 'frame' | 'newest'>, k: number): boolean => newest !== undefined && k === frame.n - 1
+const isOfNewest = ({ n, newest }: Frame, k: number): boolean => newest !== undefined && k === n - 1
 
-/** Of when is what is drawn in a stretch: of all of it, or of the moment of the newest reading ("13:45:12"). */
-export const whenOf = (divided: Pick<Divided, 'frame' | 'newest'>, k: number): string => (isOfNewest(divided, k) ? clock(divided.newest!, true) : spanOf(divided.frame, k))
-
-/** A stretch of time: "13:44-13:46", or when it starts, with its seconds, if it is short. */
-function spanOf({ start, step }: Frame, k: number): string {
+/** Of when is what is drawn in a stretch of time: "13:44-13:46", or when it starts, with its seconds, if it is
+ *  short; and of the newest reading, the moment it was taken. */
+export function spanOf(frame: Frame, k: number): string {
+  if (isOfNewest(frame, k)) return clock(frame.newest!, true)
+  const { start, step } = frame
   const from = start + k * step
   return step < MINUTE ? clock(from, true) : `${clock(from)}-${clock(from + step)}`
 }
 
 /** What the map of the cores has in each of its `n` columns: how busy each one was, and in the last one how
  *  busy it is now (`loads`). */
-export function divideCores(cores: Cores | null, loads: readonly number[], n: number, period: number, now: number): { frame: Frame; columns: (readonly number[] | null)[]; newest?: number } {
+export function divideCores(cores: Cores | null, loads: readonly number[], n: number, period: number, now: number): { frame: Frame; columns: (readonly number[] | null)[] } {
   const frame = frameOf(period, n, now)
   const columns = cores?.columns(frame) ?? []
   if (!cores || !columns.at(-1) || now - cores.last > GAP_MS) return { frame, columns }
-  return { frame, columns: [...columns.slice(0, -1), loads], newest: cores.last }
+  return { frame: { ...frame, newest: cores.last }, columns: [...columns.slice(0, -1), loads] }
 }
 
 /** What a battery will hold if it goes on as the system says: `level` now, and `to` when it gets there. */

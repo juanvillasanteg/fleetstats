@@ -4,7 +4,7 @@
   import type { Look } from '../../charts/plan.ts'
   import { NOTHING } from '../../charts/slots.ts'
   import type { Cores } from '../../data/cores.ts'
-  import { labelOf, plainSpec, type Read } from '../../model/graph.ts'
+  import { plainSpec, type Read } from '../../model/graph.ts'
   import { highOf, some, type CoreGroup } from '../../model/view.ts'
   import { inLast, percent } from '../../text/figures.ts'
   import { say } from '../../text/index.ts'
@@ -59,7 +59,7 @@
               specs={[plainSpec(series[core] ?? NOTHING, { even: true, now: loads[core]! })]}
               {look} {period} {now}
               skipped={core !== start}
-              label={labelOf(say('cores.graph', { core: core + 1, time: inLast(period) }), cores?.since, period, now)}
+              label={say('cores.graph', { core: core + 1, time: inLast(period) })}
               words={(all) => words(core, all?.[0])}
               onread={(all) => read(core, all && all[0]!)}
             />

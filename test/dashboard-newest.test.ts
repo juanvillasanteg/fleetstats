@@ -4,11 +4,11 @@
 import { assert, describe, test } from 'orca/testing'
 import { shapesOf, slotsFor, type Look, type Spec, type Style } from '../dashboard/src/charts/plan.ts'
 import { frameOf, slotsOf, type Series } from '../dashboard/src/charts/slots.ts'
-import { coreHistory } from '../dashboard/src/data/cores.ts'
+import { coreHistory, type Cores } from '../dashboard/src/data/cores.ts'
 import { CORE_MINUTES } from '../dashboard/src/data/past.ts'
 import { MINUTES } from '../dashboard/src/data/prefs.ts'
 import type { Fleet, Machine } from '../dashboard/src/model/fleet.ts'
-import { addUp, divide, divideAll, divideCores, divideDemo, divideEstimate, plainSpec, readAt, whenOf, type Divided, type Read } from '../dashboard/src/model/graph.ts'
+import { addUp, divide, divideAll, divideCores, divideDemo, divideEstimate, plainSpec, readAt, spanOf, type Divided, type Read } from '../dashboard/src/model/graph.ts'
 import { cardOf, shown } from '../dashboard/src/model/host.ts'
 import { cardsOf, hostOf, panelOf, partsOf } from '../dashboard/src/model/page.ts'
 import { processesOf } from '../dashboard/src/model/processes.ts'
@@ -33,10 +33,11 @@ const WIDTHS = [150, 300]
 /** Each way to draw a graph that ends with the newest reading. */
 const all = DRAWN.flatMap((style) => PERIODS.flatMap((period) => WIDTHS.map((width) => ({ style, period, width, name: `${style} of ${period / MIN} min, ${width} px` }))))
 
+const COUNT = 4_320
 /** Six hours read every 5 s up to `end`: `value(i)`, the last one with i = 0. */
-function readings(value: (i: number) => number | null, end = NOW, count = 4_320): Series {
-  const t = Array.from({ length: count }, (_, i) => end - (count - 1 - i) * 5 * SEC)
-  return { t, v: t.map((_, i) => value(count - 1 - i)) }
+function readings(value: (i: number) => number | null, end = NOW): Series {
+  const t = Array.from({ length: COUNT }, (_, i) => end - (COUNT - 1 - i) * 5 * SEC)
+  return { t, v: t.map((_, i) => value(COUNT - 1 - i)) }
 }
 /** Up and down, and never the same twice in a row. */
 const restless = (i: number): number => 40 + 25 * Math.sin(i * 1.7) + 10 * Math.sin(i / 50)
@@ -142,16 +143,16 @@ describe('the last bar of a graph', () => {
       const divided = divide(spec, 'lines', width, period, NOW)
       assert.deepEqual(divided, { frame: divided.frame, slots: slotsOf(series, divided.frame) })
       const both = divideAll([spec, spec, spec], 'lines', width, period, NOW)
-      assert.ok(both.every((one) => one.newest === undefined))
+      assert.ok(both.every((one) => one.frame.newest === undefined))
     }
   })
 
   test('what is only estimated and the sample of the settings are as they were', () => {
     const { divided } = divideEstimate({ level: 60, to: 0, at: NOW + 40 * MIN, charging: false }, 100, 'bars', 150, 30 * MIN, NOW)
-    assert.deepEqual([divided.newest, last(divided.slots)!.mean], [undefined, 60 * (1 - 29 / 40)], 'its last bar is of the 29 minutes')
+    assert.deepEqual([divided.frame.newest, last(divided.slots)!.mean], [undefined, 60 * (1 - 29 / 40)], 'its last bar is of the 29 minutes')
     for (const style of DRAWN) {
       const demo = divideDemo(style, 60)
-      assert.deepEqual([demo.newest, last(demo.slots)!.peak], [undefined, 100], style)
+      assert.deepEqual([demo.frame.newest, last(demo.slots)!.peak], [undefined, 100], style)
     }
   })
 })
@@ -166,7 +167,7 @@ describe('the last bar, with no reading of now', () => {
       const spec = plainSpec(series, { now: restless(0) })
       const divided = divide(spec, style, width, 360 * MIN, NOW + late)
       const { value, when } = readLast(divided, style)
-      assert.equal(divided.newest, isNow ? NOW : undefined, `${style}, ${late}`)
+      assert.equal(divided.frame.newest, isNow ? NOW : undefined, `${style}, ${late}`)
       if (isNow) assert.deepEqual([value, when], [restless(0), clock(NOW, true)])
       else {
         assert.deepEqual(divided.slots, slotsOf(series, divided.frame), style)
@@ -180,8 +181,8 @@ describe('the last bar, with no reading of now', () => {
     for (const { style, width } of HELD) {
       const missing = (count: number): Divided => divide(plainSpec(readings((i) => (i < count ? null : restless(i))), { now: null }), style, width, 360 * MIN, NOW)
       assert.deepEqual([readLast(missing(3), style).value, readLast(missing(3), style).when], [restless(3), clock(NOW - 15 * SEC, true)])
-      assert.equal(missing(30).newest, NOW - GAP_MS)
-      assert.equal(missing(31).newest, undefined)
+      assert.equal(missing(30).frame.newest, NOW - GAP_MS)
+      assert.equal(missing(31).frame.newest, undefined)
     }
   })
 
@@ -192,12 +193,12 @@ describe('the last bar, with no reading of now', () => {
     for (const { style, width } of HELD) for (const period of PERIODS) {
       const now = HOUR + SEC
       const before = slotsOf(series, frameOf(period, slotsFor(style, width), now))
-      const { slots, newest, frame } = divide(plainSpec(series), style, width, period, now)
-      if (last(before) === null) assert.deepEqual([last(slots), newest], [null, undefined], `${style}, ${period / MIN}`)
+      const { slots, frame } = divide(plainSpec(series), style, width, period, now)
+      if (last(before) === null) assert.deepEqual([last(slots), frame.newest], [null, undefined], `${style}, ${period / MIN}`)
       else {
         const { mean, peak, pick, at: taken } = last(slots)!
-        assert.deepEqual([mean, peak, pick, taken, newest], [20, 20, 20, at, at], `${style}, ${period / MIN}`)
-        assert.equal(readAt({ frame, slots, newest }, style, slots.length - 1).when, clock(at, true))
+        assert.deepEqual([mean, peak, pick, taken, frame.newest], [20, 20, 20, at, at], `${style}, ${period / MIN}`)
+        assert.equal(readAt({ frame, slots }, style, slots.length - 1).when, clock(at, true))
       }
     }
     assert.deepEqual(PERIODS.map((period) => last(divide(plainSpec(series), 'bars', 150, period, HOUR + SEC).slots) !== null), [true, true, true, true, false], 'of twelve minutes there is nothing yet')
@@ -208,10 +209,10 @@ describe('the last bar, with no reading of now', () => {
     const t = Array.from({ length: 360 }, (_, i) => HOUR + 4 * MIN - (359 - i) * MIN - MIN / 2)
     const series: Series = { t, v: t.map((_, i) => 20 + (i % 9)), minutes: 360, high: t.map(() => 60), low: t.map(() => 10) }
     const lost = divide(plainSpec(series, { now: null }), 'bars', 150, 360 * MIN, NOW)
-    assert.deepEqual([lost.newest, lost.slots], [undefined, slotsOf(series, lost.frame)])
+    assert.deepEqual([lost.frame.newest, lost.slots], [undefined, slotsOf(series, lost.frame)])
     // But one at the very end of a minute is in it, and is of that moment.
-    const { slots, newest } = divide(plainSpec(series, { now: 33 }), 'bars', 150, 360 * MIN, HOUR + 4 * MIN)
-    assert.deepEqual([last(slots)!.mean, last(slots)!.peak, newest], [33, 60, HOUR + 4 * MIN])
+    const { slots, frame } = divide(plainSpec(series, { now: 33 }), 'bars', 150, 360 * MIN, HOUR + 4 * MIN)
+    assert.deepEqual([last(slots)!.mean, last(slots)!.peak, frame.newest], [33, 60, HOUR + 4 * MIN])
   })
 })
 
@@ -272,13 +273,13 @@ describe('the last bar of two that add up', () => {
   test('when they are not read any more it is as the others', () => {
     const divided = divideAll(parts(() => true, { all: 50, system: 10, user: 40 }), 'bars', 150, 360 * MIN, NOW + GAP_MS + 1)
     const before = last(slotsOf(readings(load), divided[2]!.frame))!.mean
-    assert.deepEqual([divided[2]!.newest, last(divided[2]!.slots)!.mean], [undefined, before])
+    assert.deepEqual([divided[2]!.frame.newest, last(divided[2]!.slots)!.mean], [undefined, before])
     assert.ok(Math.abs(last(divided[0]!.slots)!.mean + last(divided[1]!.slots)!.mean - before) < 1e-9)
   })
 })
 
 /** The hosts of the samples as the worker sends them: rounded, and with what they did in six hours. */
-function sent(scene: keyof typeof SCENES, now: number): { machines: Machine[]; cores: ReturnType<typeof coreHistory>; coresOf: (id: string, long: boolean) => ReturnType<ReturnType<typeof coreHistory>['of']> } {
+function sent(scene: keyof typeof SCENES, now: number): { machines: Machine[]; coresOf: (id: string, long: boolean) => Cores | null } {
   const six = new SixHours()
   const cores = coreHistory()
   const views: MachineView[] = SCENES[scene](now)
@@ -289,11 +290,11 @@ function sent(scene: keyof typeof SCENES, now: number): { machines: Machine[]; c
   })
   cores.record(machines)
   for (const [id, one] of kept) cores.recall(id, one.cores?.pack() ?? null)
-  const coresOf = (id: string, long: boolean) => {
+  const coresOf = (id: string, long: boolean): Cores | null => {
     const packed = long && kept.get(id)?.cores?.packMinutes(now)
     return cores.of(id, packed ? { kept: CORE_MINUTES.add(null, packed, Number.POSITIVE_INFINITY), awaited: false } : undefined)
   }
-  return { machines, cores, coresOf }
+  return { machines, coresOf }
 }
 const drawnIn = (blocks: readonly PanelBlock[]): (Chart | Pair)[] =>
   blocks.flatMap((block): (Chart | Pair)[] => {
@@ -311,26 +312,29 @@ describe('the last bar of every graph there is', () => {
       const { machines } = sent(scene, now)
       for (const period of PERIODS) {
         const fleet: Fleet = { machines: period > 30 * MIN ? machines : machines.map(({ past: _, ...machine }) => machine), now, period, rate: 2_000, thresholds: THRESHOLDS, fahrenheit: false }
-        for (const machine of fleet.machines) for (const style of DRAWN) {
-          const where = `${scene}, ${machine.name}, ${style} of ${period / MIN} min`
-          for (const graph of cardOf(machine, fleet).graphs) {
-            const read = readLast(divideAll([graph], style, 100, period, now)[0]!, style)
-            assert.deepEqual([shown(graph, read).figure, shown(graph, read).red], [shown(graph, null).figure, shown(graph, null).red], `${where}: ${graph.part}`)
-            assert.equal(read.when, clock(now, true))
-          }
+        for (const machine of fleet.machines) {
+          const { graphs } = cardOf(machine, fleet)
           const host = hostOf(machine, fleet, null, processesOf(machine, null, 'machine'))
-          const blocks = [...cardsOf(host).flatMap(({ blocks }) => blocks), ...partsOf(host).flatMap(({ part }) => panelOf(part, host).blocks)]
-          for (const drawn of drawnIn(blocks)) {
-            const charts = chartsOf(drawn)
-            const raw = divideAll(charts, style, 300, period, now).map((one) => readLast(one, style))
-            const reads = 'halves' in drawn && drawn.round ? addUp(raw) : raw
-            charts.forEach((chart, i) => {
-              if (chart.now === null) return
-              assert.equal(valueOf(chart, reads[i]!), valueOf(chart), `${where}: ${chart.id}`)
-              assert.equal(reads[i]!.when, clock(now, true), `${where}: ${chart.id}`)
-              if (chart.figure && chart.limit !== null) assert.equal(readOff(chart, reads[i]!).figure.red, chart.figure.red, `${where}: ${chart.id}`)
-              seen.add(chart.id)
-            })
+          const all = drawnIn([...cardsOf(host).flatMap(({ blocks }) => blocks), ...partsOf(host).flatMap(({ part }) => panelOf(part, host).blocks)])
+          for (const style of DRAWN) {
+            const where = `${scene}, ${machine.name}, ${style} of ${period / MIN} min`
+            for (const graph of graphs) {
+              const read = readLast(divideAll([graph], style, 100, period, now)[0]!, style)
+              assert.deepEqual([shown(graph, read).figure, shown(graph, read).red], [shown(graph, null).figure, shown(graph, null).red], `${where}: ${graph.part}`)
+              assert.equal(read.when, clock(now, true))
+            }
+            for (const drawn of all) {
+              const charts = chartsOf(drawn)
+              const raw = divideAll(charts, style, 300, period, now).map((one) => readLast(one, style))
+              const reads = 'halves' in drawn && drawn.round ? addUp(raw) : raw
+              charts.forEach((chart, i) => {
+                if (chart.now === null) return
+                assert.equal(valueOf(chart, reads[i]!), valueOf(chart), `${where}: ${chart.id}`)
+                assert.equal(reads[i]!.when, clock(now, true), `${where}: ${chart.id}`)
+                if (chart.figure && chart.limit !== null) assert.equal(readOff(chart, reads[i]!).figure.red, chart.figure.red, `${where}: ${chart.id}`)
+                seen.add(chart.id)
+              })
+            }
           }
         }
       }
@@ -349,10 +353,10 @@ describe('the newest reading of the cores', () => {
       const cores = coresOf(machine.id, period > 30 * MIN)!
       const divided = divideCores(cores, loads, 60, period, NOW)
       const before = cores.columns(frameOf(period, 60, NOW))
-      assert.deepEqual([last([...divided.columns]), divided.newest], [loads, NOW], String(period / MIN))
+      assert.deepEqual([last(divided.columns), divided.frame.newest], [loads, NOW], String(period / MIN))
       assert.deepEqual(divided.columns.slice(0, -1), before.slice(0, -1))
       assert.notDeepEqual(last(before), loads)
-      assert.deepEqual([whenOf(divided, 59), whenOf(divided, 58) === whenOf(divided, 59)], [clock(NOW, true), false])
+      assert.deepEqual([spanOf(divided.frame, 59), spanOf(divided.frame, 58) === spanOf(divided.frame, 59)], [clock(NOW, true), false])
     }
   })
 
@@ -370,11 +374,11 @@ describe('the newest reading of the cores', () => {
     const cores = coresOf(machine.id, true)!
     const period = 360 * MIN
     const late = divideCores({ ...cores, last: NOW - GAP_MS - 1 }, loads, 60, period, NOW)
-    assert.deepEqual([late.newest, last([...late.columns])], [undefined, last(cores.columns(late.frame))])
-    assert.match(whenOf(late, 59), /^\d\d:\d\d-\d\d:\d\d$/)
+    assert.deepEqual([late.frame.newest, last(late.columns)], [undefined, last(cores.columns(late.frame))])
+    assert.match(spanOf(late.frame, 59), /^\d\d:\d\d-\d\d:\d\d$/)
     const { frame } = divideCores(cores, loads, 60, period, NOW)
     const begun = divideCores({ ...cores, last: frame.end }, loads, 60, period, frame.end + SEC)
-    assert.deepEqual([last([...begun.columns]), begun.newest], [null, undefined])
+    assert.deepEqual([last(begun.columns), begun.frame.newest], [null, undefined])
     assert.deepEqual(divideCores(null, loads, 60, period, NOW).columns, [])
   })
 })

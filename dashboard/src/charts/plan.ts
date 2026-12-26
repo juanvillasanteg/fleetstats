@@ -1,7 +1,7 @@
 // A series as a graph in one of three styles: which shapes it is made of, as SVG paths. Each shape
 // has the ink it is drawn with, a class of charts.css, so colours and themes stay in CSS and a new
 // reading rewrites only the few paths it changes. No DOM here.
-import { isIn, known, type Frame, type Series, type Slot, type Span } from './slots.ts'
+import { isIn, newestIn, type Frame, type Series, type Slot, type Span } from './slots.ts'
 
 export type Style = 'lines' | 'bars' | 'pixels'
 export type Size = { width: number; height: number }
@@ -157,11 +157,8 @@ const dot = (x: number, y: number, r: number): string => `M${round(x - r)} ${rou
 
 /** The newest reading of a series inside the frame. */
 function newest({ t, v }: Series, frame: Frame): { at: number; value: number } | null {
-  for (let i = t.length - 1; i >= 0 && t[i]! > frame.start; i -= 1) {
-    const value = v[i]
-    if (known(value)) return { at: t[i]!, value }
-  }
-  return null
+  const i = newestIn(v)
+  return i >= 0 && t[i]! > frame.start ? { at: t[i]!, value: v[i]! } : null
 }
 
 function lines({ spec, slots, frame, width, height, lit, part, add, over, tint }: Pen): void {

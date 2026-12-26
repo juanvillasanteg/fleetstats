@@ -130,16 +130,17 @@ export function coreHistory(): CoreHistory {
     },
     of(id, past) {
       const host = hosts.get(id)
-      const since = host?.ring.since
-      if (!host || typeof since !== 'number') return null
+      const start = host?.ring.since
+      if (!host || typeof start !== 'number') return null
       // Those of before it had another number of them are of no use.
       const kept = past?.kept?.count === host.ring.count ? past.kept : null
       const [first] = kept?.read.keys() ?? []
+      const since = host.asked && !past?.awaited ? Math.min(start, first ?? start) : null
       return {
-        since: host.asked && !past?.awaited ? Math.min(since, first ?? since) : null,
+        since,
         last: host.ring.last,
         columns: (frame) => (kept ? longColumnsOf(host, kept, frame) : columnsOf(host, frame)),
-        each: () => eachOf(host, kept)
+        each: () => eachOf(host, kept).map((series) => (since === null ? series : { ...series, since }))
       }
     }
   }
