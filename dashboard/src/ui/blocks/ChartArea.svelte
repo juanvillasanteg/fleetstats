@@ -1,5 +1,5 @@
-<!-- A series, or two in one graph, with its scale on the right, its hours below and what is to come:
-     dotted to a limit, or lighter where the system says it. Only what has been can be read. -->
+<!-- A series, or two in one graph, with its scale on the right, its hours below and, lighter, what a battery
+     will hold. Only what has been can be read. -->
 <script lang="ts">
   import type { Look } from '../../charts/plan.ts'
   import { addUp, divideEstimate, HANGS_AT, hangingMarks, hoursOf, type Read } from '../../model/graph.ts'
@@ -20,14 +20,13 @@
   /** Whether the second of two hangs from the first, each with a scale of its own. */
   const hangs = $derived('halves' in drawn && !drawn.whole)
   const zero = (1 - HANGS_AT) * 100
-  const { ahead, next } = $derived(main)
+  const { next } = $derived(main)
   const estimate = $derived(next && divideEstimate(next, main.top, look.style, width, period, now))
-  const until = $derived(ahead?.at ?? estimate?.divided.frame.end)
+  const until = $derived(estimate?.divided.frame.end)
   /** What is to come has as much room as its time in what has been, which is `width` wide. */
   const share = $derived(until ? (until - now) / period : 0)
   const past = $derived(100 / (1 + share))
   const legend = $derived(legendOf(main, look.style, width, period, now))
-  const current = $derived(main.series.v.at(-1) ?? 0)
   /** One too near the limit gives way to it. With one series hanging from another, the top of each. */
   const marks: Chart['marks'] = $derived(
     hangs
@@ -48,7 +47,6 @@
     const told = charts.flatMap((chart, i) => (charts.length > 2 && valueAt(2) !== null && valueAt(i) === null ? [] : [`${chart.title.text} ${known(chart, i)}`]))
     const value = charts.length === 1 ? known(main, 0) : told.join(', ')
     if (reads) return value
-    if (ahead) return `${value}. ${say('graph.ahead', { value: main.show(ahead.limit), at: clock(ahead.at) })}`
     return next ? `${value}. ${say('graph.estimated', { value: main.show(next.to), at: clock(next.at) })}` : value
   }
 </script>
@@ -59,9 +57,6 @@
       <Plot specs={charts} {look} {period} {now} label={say('graph.label.one', { ...whose, graph: drawn.title.text, time: inLast(period) })} {words} onread={(reads) => onread(shown(reads))} />
     </div>
     {#if main.limit !== null && axes}<i class="limit" style:bottom="{(main.limit / main.top) * 100}%"></i>{/if}
-    {#if ahead}
-      <svg class="ahead" style:width="{100 - past}%" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="M0 {100 - current}L100 {100 - ahead.limit}" /></svg>
-    {/if}
     {#if estimate}
       <div class="estimated weak" style:width="{100 - past}%"><Graph spec={estimate.spec} {look} divided={estimate.divided} size={{ width: width * share, height }} /></div>
     {/if}
@@ -82,8 +77,6 @@
   .hangs { background-position: top, 0 var(--zero), bottom; }
   .past { height: 100%; }
   .limit { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--muted); pointer-events: none; }
-  .ahead { position: absolute; top: 0; right: 0; height: 100%; background: color-mix(in srgb, var(--fg) 4%, transparent); pointer-events: none; overflow: visible; }
-  .ahead path { fill: none; stroke: var(--b0); stroke-width: 2; stroke-dasharray: .1 5; stroke-linecap: round; vector-effect: non-scaling-stroke; }
   .estimated { position: absolute; top: 0; right: 0; height: 100%; pointer-events: none; }
   .ends { position: relative; }
   /* The hour at the end has its room, however little there is to come. */

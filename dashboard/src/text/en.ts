@@ -153,7 +153,6 @@ export const en = {
   'graph.now': 'Now: {value}',
   'graph.then': '{span}: {value}',
   'graph.none': 'no reading',
-  'graph.ahead': '{value} at about {at}',
   'graph.estimated': 'Estimated: {value} at about {at}',
   'graph.empty': 'No history yet',
 

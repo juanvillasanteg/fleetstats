@@ -2,7 +2,7 @@
 // is read with the pointer or the keys.
 import { GAP_MS, HISTORY_WINDOW_MS, PARTS_KNOWN } from '../../../src/history.ts'
 import { DOT, slotsFor, type Spec, type Style } from '../charts/plan.ts'
-import { frameOf, known, newestIn, placeIn, slotsOf, type Frame, type Series, type Slot, type Span } from '../charts/slots.ts'
+import { endsAt, frameOf, known, newestIn, placeIn, slotsOf, type Frame, type Series, type Slot, type Span } from '../charts/slots.ts'
 import type { Cores } from '../data/cores.ts'
 import { clock } from '../text/figures.ts'
 import { say } from '../text/index.ts'
@@ -22,11 +22,12 @@ export type Divided = { frame: Frame; slots: (Slot | null)[] }
 type Newest = { at: number; value: number; said: boolean }
 
 /** Null for one from too long ago to be how it is now, and where there is only the average of its minute. */
-function newestOf({ series: { t, v, minutes = 0, last }, now: figure }: Spec, now: number): Newest | null {
+function newestOf({ series, now: figure }: Spec, now: number): Newest | null {
+  const { v, minutes = 0, last } = series
   const i = newestIn(v)
   if (i < 0) return null
-  // One at the very end of a minute is in it, and that is told by its middle.
-  const at = last ?? (i < minutes ? t[i]! + MINUTE / 2 : t[i]!)
+  // One at the very end of a minute is in it.
+  const at = last ?? endsAt(series, i)
   // What the history leaves out, as a memory that cannot be trusted, is not of that moment.
   const said = i === v.length - 1 ? (figure ?? null) : null
   const value = said ?? (i < minutes ? null : v[i]!)
@@ -84,7 +85,7 @@ export const HANGS_AT = 0.6
 /** What is beside two such graphs: the top of each, and the zero they share. */
 export const hangingMarks = (top: string, bottom: string): { at: number; text: string }[] => [{ at: 100, text: top }, { at: (1 - HANGS_AT) * 100, text: '0' }, { at: 0, text: bottom }]
 
-const averages = ({ t, v, minutes }: Series): Series => ({ t, v, minutes })
+const averages = ({ t, v, minutes, read }: Series): Series => ({ t, v, minutes, read })
 
 /** The moments a series is drawn by: when the reading that stands out in each stretch was taken, by its place
  *  in the series, and the last one before all of them. */
@@ -141,7 +142,7 @@ export function divideAll(specs: readonly Spec[], style: Style, width: number, p
   const isTold = drawnBy((i) => Number(isApart[i])).map((slot) => slot?.pick === 1)
   // For how much of the time that the whole is known in each stretch they all are, and what each was then.
   const share = slotsOf({ ...averages(sum), v: sum.v.map((value, i) => (known(value) ? Number(isApart[i]) : null)) }, frame)
-  const along = specs.map(({ series }) => slotsOf({ ...averages(series), v: series.v.map((value, i) => (isApart[i] ? value : null)) }, frame))
+  const along = specs.map(({ series }) => slotsOf({ ...averages(sum), v: series.v.map((value, i) => (isApart[i] ? value : null)) }, frame))
   const drawnIn = (i: number, k: number): Slot | null => {
     const slot = whole[k]
     const own = all[i]![k]

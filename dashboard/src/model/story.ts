@@ -1,9 +1,10 @@
 // Why a host is as it is, in one sentence: what its figures alone do not say.
 import type { HealthLevel } from '../../../src/model.ts'
-import type { Series } from '../charts/slots.ts'
+import { HISTORY_WINDOW_MS } from '../../../src/history.ts'
+import { newestIn, type Series } from '../charts/slots.ts'
 import { clock, inWords, lasting, percent } from '../text/figures.ts'
 import { say } from '../text/index.ts'
-import { seriesOf, type Fleet, type Machine } from './fleet.ts'
+import { closelyOf, seriesOf, type Fleet, type Machine, type SeriesName } from './fleet.ts'
 import { changeOf, lastOf, NOTABLE, overSince, toldOf } from './history.ts'
 import { memoryOf, statusOf, type Status } from './status.ts'
 import { noteOf, some, type Note } from './view.ts'
@@ -13,19 +14,27 @@ const MINUTE = 60_000
 const MAC_FIGURES_MAX_AGE_MS = 12_000
 /** A GPU this busy is worth telling too, though nothing judges it. */
 const GPU_FULL = 90
+/** What was already so in the first reading there is, is told with its time from this on: half of the time that
+ *  there is every reading of. */
+const ENOUGH_MS = HISTORY_WINDOW_MS / 2
+/** To whole minutes or, from one up, to whole hours, as it is said (inWords). */
+const roundDown = (ms: number): number => ms - (ms % (ms < 60 * MINUTE ? MINUTE : 60 * MINUTE))
 /** Older than this, and than a few readings at the pace asked for, the newest reading is not "now".
  *  Longer than the minute between readings of the hosts that are not on screen. */
 const STALE_MS = 90_000
 
-/** "CPU has been above 85% for 3 minutes." */
-function above(metric: string, series: Series | null, limit: number, { now, period }: Fleet): string {
+/** "CPU has been above 85% for 3 minutes." It is the same whatever the period that is looked at. */
+function above(metric: string, machine: Machine, name: SeriesName, limit: number, { now }: Fleet): string {
+  const series = closelyOf(machine, name)
   const since = series && overSince(series, limit)
   const values = { metric, limit: percent(limit) }
-  if (!since || now - since.at < MINUTE) return say('story.above.now', values)
-  if (!since.whole) return say('story.above', { ...values, time: inWords(now - since.at) })
-  // Since before there were readings: how long is not known, so that is said only of enough of them.
-  const told = toldOf(series, period, now)
-  return told ? say('story.above.atLeast', { ...values, time: inWords(Math.floor(Math.max(told.ms, now - since.at) / MINUTE) * MINUTE) }) : say('story.above.now', values)
+  if (!since) return say('story.above.now', values)
+  // Since before there were readings nobody knows for how long: only that of the readings, if they are enough.
+  if (since.whole) {
+    const known = series.t[newestIn(series.v)]! - since.at
+    return known < ENOUGH_MS ? say('story.above.now', values) : say('story.above.atLeast', { ...values, time: inWords(roundDown(known)) })
+  }
+  return now - since.at < MINUTE ? say('story.above.now', values) : say('story.above', { ...values, time: inWords(now - since.at) })
 }
 
 /** Which of the worker's rules set a host's memory level (src/health.ts), told as one of them. */
@@ -34,14 +43,13 @@ function memoryStory(machine: Machine, level: Exclude<HealthLevel, 'ok'>, fleet:
   const memory = memoryOf(machine)
   const limit = thresholds.memory[level]
   // A Mac's `mem` column is its memory pressure; the memory in use is in another one.
-  const pressure = seriesOf(machine, 'pressure')
-  if (memory?.kind === 'pressure') return above(say('part.pressure'), pressure, limit, fleet)
-  if (memory?.kind !== 'used') return above(say('part.memory'), pressure, limit, fleet)
+  if (memory?.kind === 'pressure') return above(say('part.pressure'), machine, 'pressure', limit, fleet)
+  if (memory?.kind !== 'used') return above(say('part.memory'), machine, 'pressure', limit, fleet)
   const fresh = (memory.mac?.pressureAgeMs ?? 0) <= MAC_FIGURES_MAX_AGE_MS
-  if (fresh && (memory.pressurePercent ?? 0) >= limit) return above(say('part.pressure'), pressure, limit, fleet)
+  if (fresh && (memory.pressurePercent ?? 0) >= limit) return above(say('part.pressure'), machine, 'pressure', limit, fleet)
   if (level !== 'busy') return say('story.pressure')
   const busy = thresholds.ramUsedBusy ?? 90
-  return memory.percent >= busy ? above(say('part.memory'), seriesOf(machine, 'mem'), busy, fleet) : say('story.swap')
+  return memory.percent >= busy ? above(say('part.memory'), machine, 'mem', busy, fleet) : say('story.swap')
 }
 
 /** "GPU went from 0% to 97% at 13:44.", when it did. */
@@ -103,13 +111,11 @@ function storyOf(machine: Machine, status: Status, fleet: Fleet): string {
   const stale = staleFor(machine, fleet)
   if (stale) return say('story.stale', { ago: lasting(stale) })
 
-  const cpu = seriesOf(machine, 'tot')
   if (status.metric === 'memory') return memoryStory(machine, machine.health.memory as Exclude<HealthLevel, 'ok'>, fleet)
-  if (status.metric === 'cpu') return above(say('part.cpu'), cpu, fleet.thresholds.cpu[machine.health.cpu as Exclude<HealthLevel, 'ok'>], fleet)
+  if (status.metric === 'cpu') return above(say('part.cpu'), machine, 'tot', fleet.thresholds.cpu[machine.health.cpu as Exclude<HealthLevel, 'ok'>], fleet)
 
-  const gpu = seriesOf(machine, 'gpu')
-  if ((machine.system?.gpu?.percent ?? 0) >= GPU_FULL) return above(say('part.gpu'), gpu, GPU_FULL, fleet)
-  const memory = memoryOf(machine) && seriesOf(machine, 'mem')
+  if ((machine.system?.gpu?.percent ?? 0) >= GPU_FULL) return above(say('part.gpu'), machine, 'gpu', GPU_FULL, fleet)
+  const [cpu, gpu, memory] = [seriesOf(machine, 'tot'), seriesOf(machine, 'gpu'), memoryOf(machine) && seriesOf(machine, 'mem')]
   const estimated = machine.cpu.source === 'load'
   const news = changed(say('part.gpu'), gpu, fleet) ?? (estimated ? null : changed(say('part.cpu'), cpu, fleet)) ?? changed(say('part.memory'), memory, fleet)
   if (news) return news

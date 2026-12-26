@@ -11,6 +11,11 @@ export type Series = {
   /** The highest and the lowest there was in each of those. */
   readonly high?: Values
   readonly low?: Values
+  /** For how long each of those was read, ms, where that was not all of it. */
+  readonly read?: Values
+  /** Which of all of them are only estimated, if some are: where there is any that was measured, they are drawn
+   *  and not counted. */
+  readonly estimated?: Values
   /** When the newest reading was, where `t` does not say it: each is the average of some seconds. */
   readonly last?: number
   /** Since when anything is kept of its host, when that is known to be all there is. */
@@ -41,15 +46,18 @@ export type Slot = {
   whole?: number
 }
 
-/** For how long a reading counts, ms: a minute, or the time since the one before it, as the worker counts
- *  them. The first one after a gap counts for as long as the next one does. */
-export function lastsOf({ t, minutes = 0 }: Series, i: number): number {
-  if (i < minutes) return MINUTE_MS
+/** For how long a reading counts, ms: what was read of its minute, or the time since the one before it, as the
+ *  worker counts them. The first one after a gap counts for as long as the next one does. */
+export function lastsOf({ t, minutes = 0, read }: Series, i: number): number {
+  if (i < minutes) return read?.[i] ?? MINUTE_MS
   const before = t[i]! - (t[i - 1] ?? Number.NEGATIVE_INFINITY) - (i && i === minutes ? MINUTE_MS / 2 : 0)
   if (before <= GAP_MS) return before
   const next = (t[i + 1] ?? Number.POSITIVE_INFINITY) - t[i]!
   return next <= GAP_MS ? next : ALONE_MS
 }
+
+/** The end of what a reading says: a minute is told by its middle. */
+export const endsAt = ({ t, minutes = 0 }: Series, i: number): number => t[i]! + (i < minutes ? MINUTE_MS / 2 : 0)
 
 /** Whether something was read: a reading that is missing is null, or not there at all. */
 export const known = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)

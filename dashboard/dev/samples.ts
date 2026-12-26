@@ -350,6 +350,13 @@ export function young(kind: Kind, now: number, ms: number): MachineView {
   return { ...machine, history }
 }
 
+/** The first reading of its processor was only an estimate from its load, and a high one, as when Orca opens. */
+function guessed(machine: MachineView): MachineView {
+  const { history } = machine
+  const first = <T>(values: readonly T[], value: T): T[] => [value, ...values.slice(1)]
+  return { ...machine, history: { ...history, cpu: first(history.cpu, 97), ce: history.t.map((_, i) => (i ? null : 1)), ...(history.cs && { cs: first(history.cs, null) }) } }
+}
+
 /** Its slower readings stopped a while ago. */
 function old(kind: Kind, now: number): MachineView {
   const machine = host(kind, now)
@@ -411,7 +418,7 @@ export const SCENES = {
     overSsh(unread(host(fresh, now), true), { only: true })
   ],
   /** The worker started 20 seconds ago. */
-  restarted: (now: number) => [KINDS.windows, KINDS.wsl, KINDS.linuxAmd].map((kind) => young(kind, now, 20_000)),
+  restarted: (now: number) => [KINDS.windows, KINDS.wsl, KINDS.linuxAmd].map((kind) => guessed(young(kind, now, 20_000))),
   /** Ten hosts with everything to draw, for measuring. */
   full: (now: number, every?: number) =>
     Array.from({ length: 10 }, (_, i) => host(i === 0 ? KINDS.windows : { ...[KINDS.linuxAmd, KINDS.gamer, KINDS.macIntel][i % 3]!, id: `host-${i}`, name: `host-${i}` }, now, every)),

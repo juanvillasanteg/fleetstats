@@ -9,12 +9,14 @@ import { frameOf, slotsOf, type Series } from '../dashboard/src/charts/slots.ts'
 import { createFleetBinding } from '../dashboard/src/data/binding.ts'
 import { coreHistory } from '../dashboard/src/data/cores.ts'
 import { CORE_MINUTES, MINUTES, pastKeeper, type Asked, type CoreMinutes } from '../dashboard/src/data/past.ts'
+import { MINUTES as CHOICES, STYLES } from '../dashboard/src/data/prefs.ts'
 import { seriesOf, recentOf, type Machine, type SeriesName } from '../dashboard/src/model/fleet.ts'
 import { divideAll, hoursOf, labelOf, plainSpec, readAt } from '../dashboard/src/model/graph.ts'
 import { coveredOf, summaryOf } from '../dashboard/src/model/history.ts'
+import { howOf } from '../dashboard/src/model/story.ts'
 import { chartOf } from '../dashboard/src/model/view.ts'
 import { clock } from '../dashboard/src/text/figures.ts'
-import { SCENES, THRESHOLDS } from '../dashboard/dev/samples.ts'
+import { healthOf, SCENES, THRESHOLDS } from '../dashboard/dev/samples.ts'
 import { flush } from './helpers.ts'
 
 /** All that is sent, however late it is of. */
@@ -81,6 +83,18 @@ describe('asking for what there was before', () => {
     await asked[1]!.answer({ ...late, mean: { cpu: [7], gpu: [50] }, high: { cpu: [7], gpu: [60] }, low: { gpu: [40] } })
     const { kept } = keeper.of('one', NOW - HOUR, NOW + MIN)
     assert.deepEqual([kept!.t.length, kept!.mean.gpu, kept!.high.gpu, kept!.low.cpu], [3, [null, null, 50], [null, null, 60], [(NOW - HOUR + 0.5 * MIN) / MIN % 100, (NOW - HOUR + 1.5 * MIN) / MIN % 100, null]])
+  })
+
+  test('for how long a minute was read is kept when more comes, and when what is new says nothing of it', async () => {
+    const { keeper, asked } = asking()
+    keeper.look('a', ['one'], NOW - HOUR, NOW, NOW - MIN)
+    await asked[0]!.answer({ ...minutesFrom(NOW - 3 * MIN, 3), read: { cpu: [20_000, null, 5_000] } })
+    assert.deepEqual(keeper.of('one', NOW - HOUR, NOW).kept!.read, { cpu: [20_000, null] }, 'and is left out with its minute')
+    keeper.look('a', ['one'], NOW - HOUR + MIN, NOW + MIN)
+    await asked[1]!.answer(minutesFrom(NOW - MIN, 1))
+    keeper.look('a', ['one'], NOW - HOUR + 2 * MIN, NOW + 2 * MIN)
+    await asked[2]!.answer({ ...minutesFrom(NOW, 1), read: { gpu: [7_000] } })
+    assert.deepEqual(keeper.of('one', NOW - HOUR, NOW + 2 * MIN).kept!.read, { cpu: [20_000, null, null, null], gpu: [null, null, null, 7_000] })
   })
 
   test('another `rev` brings all of them again, which take the place of the ones there were', async () => {
@@ -226,13 +240,19 @@ describe('asking for what there was before', () => {
   })
 })
 
-/** A host of the samples that has done this for `hours`, read every `every` ms, and what the worker tells of it. */
-function past(hours: number, pointAt: (ago: number) => Partial<HistoryPoint> | null, every = 20 * SEC): Machine {
-  const ring = new HistoryRing()
+/** What a host has done for `hours`, read every `every` ms. */
+function pointsOf(hours: number, pointAt: (ago: number) => Partial<HistoryPoint> | null, every: number): HistoryPoint[] {
+  const all: HistoryPoint[] = []
   for (let at = NOW - hours * HOUR; at <= NOW; at += every) {
     const point = pointAt(NOW - at)
-    if (point) ring.add({ t: at, cpu: null, mem: null, ...point }, at)
+    if (point) all.push({ t: at, cpu: null, mem: null, ...point })
   }
+  return all
+}
+/** A host of the samples that has done this, and what the worker tells of it. */
+function past(hours: number, pointAt: (ago: number) => Partial<HistoryPoint> | null, every = 20 * SEC): Machine {
+  const ring = new HistoryRing()
+  for (const point of pointsOf(hours, pointAt, every)) ring.add(point, point.t)
   const [machine] = SCENES.three(NOW)
   const history = toColumns(ring.all().filter(({ t }) => t > NOW - 30 * MIN))
   return { ...machine!, history, past: { kept: ring.minutes(NOW), awaited: false } }
@@ -240,6 +260,12 @@ function past(hours: number, pointAt: (ago: number) => Partial<HistoryPoint> | n
 const series = (machine: Machine, name: SeriesName = 'tot'): Series => seriesOf(machine, name)!
 /** Since when a screen reader is told that there is anything of a series, or nothing if it is not told. */
 const saidOf = ({ since }: Series, hours: number): string => labelOf('', since, hours * HOUR, NOW)
+/** Each period there is to choose from, in hours. */
+const PERIODS = CHOICES.map((minutes) => minutes / 60)
+/** A host as it is with that period: what there was before the half hour is asked for only with a longer one. */
+const inPeriod = (machine: Machine, hours: number): Machine => (hours > 0.5 ? machine : { ...machine, past: undefined })
+/** Why it is as it is, in a sentence. */
+const whyOf = (machine: Machine, hours: number): string => howOf(inPeriod(machine, hours), fleetOf(inPeriod(machine, hours), hours).fleet).why
 const fleetOf = (machine: Machine, hours: number) => ({ machine, fleet: { machines: [machine], now: NOW, period: hours * HOUR, rate: 2_000, thresholds: THRESHOLDS, fahrenheit: false } })
 
 describe('the minutes and the readings as one', () => {
@@ -315,6 +341,27 @@ describe('the minutes and the readings as one', () => {
     assert.equal(series(past(6, () => ({ cw: 20 })), 'power').v.at(-1), 20)
   })
 
+  test('those of the watts add up too where one of the chips was read for less of some minutes than the other', () => {
+    // Each minute both draw the same all the time, and in one of each two the GPU is asleep for most of it.
+    const minuteOf = (ago: number): number => Math.floor((NOW - ago - 1) / MIN) % 2
+    const machine = past(6, (ago) => (minuteOf(ago) ? { cw: 20, gw: 100 } : { cw: 60, gw: (NOW - ago) % MIN > 0 && (NOW - ago) % MIN <= 20 * SEC ? 40 : null }), 5 * SEC)
+    const [cpu, gpu, both] = divideAll((['cpuw', 'gpuw', 'power'] as const).map((name) => plainSpec(series(machine, name))), 'bars', 300, 6 * HOUR, NOW)
+    const told = both!.slots.map((whole, k) => [cpu!.slots[k], gpu!.slots[k], whole] as const).slice(0, -1).filter(([one, other, whole]) => one && other && whole)
+    assert.ok(told.length > 25, String(told.length))
+    for (const [one, other, whole] of told) assert.ok(Math.abs(one!.mean + other!.mean - whole!.mean) < 1e-6, `${one!.mean} + ${other!.mean} = ${whole!.mean}`)
+  })
+
+  test('those of the processor add up too where some of a minute was not read', () => {
+    // A computer that sleeps for most of some minutes, and does not always say how much is of the system.
+    const machine = past(6, (ago) => (ago % (20 * MIN) < 4 * MIN && ago % MIN > 20 * SEC ? null : { cpu: 20 + (ago / SEC) % 37, ...(ago % (7 * MIN) >= 10 * SEC && { cs: 5 + (ago / SEC) % 11 }) }), 5 * SEC)
+    for (const hours of [1, 6]) {
+      const [user, system, sum] = divideAll((['user', 'sys', 'tot'] as const).map((name) => plainSpec(series(machine, name))), 'bars', 300, hours * HOUR, NOW)
+      const apart = sum!.slots.map((whole, k) => [user!.slots[k], system!.slots[k], whole] as const).filter(([first]) => first)
+      assert.ok(apart.length > 25, `${hours} h: ${apart.length}`)
+      for (const [first, second, whole] of apart) assert.ok(Math.abs(first!.mean + second!.mean - whole!.mean) < 1e-9, `${hours} h: ${first!.mean} + ${second!.mean} = ${whole!.mean}`)
+    }
+  })
+
   test('a battery goes by whole points, and how fast it goes is told by the same readings whatever the period', () => {
     const machine = past(6, (ago) => ({ bat: Math.round(20 + ago / (6 * MIN)) }))
     assert.ok(series(machine, 'bat').v.every((level) => Number.isInteger(level)))
@@ -335,6 +382,194 @@ describe('the minutes and the readings as one', () => {
     const { chart } = { chart: chartOf(fleetOf(slept, 6), 'tot', { title: 'Usage', now: 30 })! }
     assert.deepEqual([chart.told, chart.range!.mean, chart.range!.high], [0, null, '30%'])
     assert.equal(saidOf(chart.series, 6), '', 'it is not that there is nothing before')
+  })
+})
+
+describe('what is told of a time is the same whatever the period', () => {
+  const whys = (machine: Machine): string[] => PERIODS.map((hours) => whyOf(machine, hours))
+  /** One that is over the limit of its processor, its memory or its GPU: `metric` is at `value(ago)`. */
+  const over = (metric: 'cpu' | 'mem' | 'gpu', hours: number, value: (ago: number) => number, every = 5 * SEC): Machine => {
+    const machine = past(hours, (ago) => ({ cpu: 20, mem: 40, [metric]: value(ago) }), every)
+    const { cpu, memory, system } = machine
+    const now = value(0)
+    return {
+      ...machine,
+      cpu: { ...cpu, percent: metric === 'cpu' ? now : 20 },
+      memory: { ...memory!, percent: metric === 'mem' ? now : 40 },
+      system: { ...system!, gpu: { ...system!.gpu!, percent: metric === 'gpu' ? now : 3 } },
+      health: healthOf(metric === 'cpu' ? now : 20, metric === 'mem' ? now : 40, false)
+    }
+  }
+  const LIMITS = { cpu: 'CPU has been above 85%', mem: 'Memory has been above 88%', gpu: 'GPU has been above 90%' } as const
+
+  test('for how long it has been over a limit, to the second, wherever in a minute it began', () => {
+    for (const metric of ['cpu', 'mem', 'gpu'] as const) for (const [seconds, said] of [[70, 'a minute'], [100, '2 minutes'], [150, '3 minutes'], [230, '4 minutes'], [600, '10 minutes'], [1_490, '25 minutes']] as const) {
+      const all = whys(over(metric, 6, (ago) => (ago <= seconds * SEC ? 93 : 30)))
+      assert.deepEqual(all, PERIODS.map(() => `${LIMITS[metric]} for ${said}.`), `${metric}, ${seconds} s`)
+    }
+    assert.deepEqual(whys(over('cpu', 6, (ago) => (ago <= 40 * SEC ? 93 : 30))), PERIODS.map(() => 'CPU is above 85%.'), 'and it has hardly begun')
+  })
+
+  test('nor does a short dip end it in some and not in others', () => {
+    // Under it for 50 s and for 70 s, ten minutes ago.
+    const dip = (seconds: number): string[] => whys(over('cpu', 6, (ago) => (ago > 20 * MIN || (ago >= 10 * MIN && ago < 10 * MIN + seconds * SEC) ? 30 : 93)))
+    assert.deepEqual([new Set(dip(50)), new Set(dip(70))], [new Set(['CPU has been above 85% for 20 minutes.']), new Set(['CPU has been above 85% for 10 minutes.'])])
+  })
+
+  test('and of one that was already so when it was first read it is said from the same moment on', () => {
+    const since = (minutes: number): Set<string> => new Set(whys(over('cpu', minutes / 60, () => 93)))
+    assert.deepEqual(since(6), new Set(['CPU is above 85%.']), 'too little is known')
+    for (const minutes of [15.6, 20, 27.2, 29.9]) assert.deepEqual(since(minutes), new Set([`CPU has been above 85% for at least ${Math.floor(minutes)} minutes.`]), 'and never of more than is known')
+    for (const [minutes, said] of [[40.9, '40 minutes'], [44.6, '44 minutes'], [90, 'an hour'], [115, 'an hour'], [125, '2 hours']] as const) assert.equal(whyOf(over('cpu', minutes / 60, () => 93), 6), `CPU has been above 85% for at least ${said}.`)
+    // What was only estimated is never over a limit.
+    const guessed = past(6, (ago) => ({ cpu: 93, mem: 40, ...(ago > 5 * MIN && { cpuEst: true }) }), 5 * SEC)
+    assert.deepEqual(new Set(whys({ ...over('cpu', 6, () => 93), history: guessed.history, past: guessed.past })), new Set(['CPU is above 85%.']))
+    // Also while what there was before the half hour is on its way.
+    const machine = over('cpu', 6, () => 93)
+    for (const kept of [null, machine.past!.kept]) assert.match(whys({ ...machine, past: { kept, awaited: true } }).at(-1)!, /^CPU has been above 85% for at least /)
+  })
+
+  test('with a longer one it is also known of before the half hour, and what is said of less is as true', () => {
+    assert.deepEqual(whys(over('cpu', 6, (ago) => (ago <= 47 * MIN ? 93 : 30))).slice(1), ['CPU has been above 85% for at least 29 minutes.', 'CPU has been above 85% for at least 29 minutes.', 'CPU has been above 85% for 47 minutes.', 'CPU has been above 85% for 47 minutes.'])
+  })
+
+  /** What each figure of a host comes to and its average, and the same as if every one of its readings were there. */
+  function both(name: SeriesName, hours: number, found: number, pointAt: (ago: number) => Partial<HistoryPoint> | null): { said: number[]; read: number[]; told: number[] } {
+    const machine = past(found, pointAt, 5 * SEC)
+    const [said, read] = [machine, { ...machine, history: toColumns(pointsOf(found, pointAt, 5 * SEC)), past: undefined }].map((one) => chartOf(fleetOf(one, hours), name, { title: '', now: 1, sum: String, show: String, least: 1 })!)
+    const figures = ({ range, total }: typeof said): number[] => [Number(total), Number(range!.mean)]
+    return { said: figures(said!), read: figures(read!), told: [said!.told, read!.told] }
+  }
+  const isClose = (one: readonly number[], other: readonly number[], by: number, what: string): void =>
+    one.forEach((value, i) => assert.ok(Math.abs(value - other[i]!) <= Math.abs(other[i]!) * by, `${what}: ${one} and ${other}`))
+
+  test('what the network, the disk and the watts come to is what was read, though a minute was read only in part', () => {
+    /** At work for the first so many seconds of each so many, and not read in the rest. */
+    const now = (seconds: number, every: number) => (ago: number): number | null => ((ago / SEC) % every < seconds ? 100 : null)
+    for (const [seconds, every] of [[10, 60], [40, 60], [45, 100], [5, 10], [55, 60]] as const) for (const hours of [1, 6]) {
+      const at = now(seconds, every)
+      const { said, read } = both('gpuw', hours, 6, (ago) => ({ cpu: 5, gw: at(ago) }))
+      // But for where in its first minute it was read, which nobody says.
+      isClose(said, read, 0.02, `${seconds} of ${every} s, ${hours} h`)
+      isClose(read, [100 * hours * 3_600 * (seconds / every), 100], 0.02, `${seconds} of ${every} s, ${hours} h`)
+    }
+  })
+
+  test('and so for one that was found in the middle of a minute, slept, or moved a lot in one of them', () => {
+    for (const [hours, found] of [[1, 57.3 / 60], [1, 40.9 / 60], [6, 5.51], [6, 3.4]] as const) {
+      const { said, read, told } = both('down', hours, found, (ago) => ({ cpu: 5, rx: ago > (found * 60 - 1) * MIN && ago < found * HOUR ? 5e7 : 1e6 }))
+      isClose(said, read, 0.02, `${hours} h, ${found}`)
+      assert.ok(Math.abs(told[0]! - told[1]!) <= MIN, String(told))
+    }
+    // Asleep, but for some seconds of each quarter of an hour, and awake since four hours ago.
+    const slept = both('down', 6, 6, (ago) => (ago > 4 * HOUR && ago % (15 * MIN) > 20 * SEC ? null : { cpu: 5, rx: ago > 4 * HOUR ? 9e6 : 1e6 }))
+    isClose(slept.said, slept.read, 0.01, 'slept')
+  })
+
+  test('what there was before the period is of none: neither what it comes to nor how high it got', () => {
+    // A rate that never changes: to the last second, wherever in a minute the period begins.
+    const steady = past(6.1, () => ({ rx: 1e6 }), 5 * SEC)
+    for (const later of [0, 5, 25, 29]) {
+      const { sum } = summaryOf(series(steady, 'down'), HOUR, NOW + later * SEC)!
+      assert.ok(Math.abs(sum - (3_600 - later) * 1e6) < 1, `${later} s later: ${sum}`)
+    }
+    // It was at the most a moment before, in the same minute in which the hour begins; or a moment after.
+    const peak = (from: number, to: number): string => chartOf(fleetOf(past(6.1, (ago) => ({ cpu: ago >= from * SEC && ago <= to * SEC ? 99 : 30 }), 5 * SEC), 1), 'tot', { title: '', now: 30 })!.range!.high
+    assert.deepEqual([peak(3_605, 3_625), peak(3_500, 3_520)], ['30%', '99%'])
+    // A host that left in that same minute has nothing to tell of the hour.
+    const gone = past(6.1, (ago) => (ago >= 3_585 * SEC ? { cpu: 30 } : null), 5 * SEC)
+    assert.equal(summaryOf(series(gone), HOUR, NOW), null)
+  })
+
+  test('of the last bar of an hour no more than was read is counted either', () => {
+    // It woke up twenty seconds ago, in a minute that is over, and has moved a lot since.
+    const machine = past(1, (ago) => (ago > 40 * SEC && ago < 30 * MIN ? null : { rx: ago <= 40 * SEC ? 9e6 : 1e6 }), 5 * SEC)
+    const all = seriesOf(machine, 'down')!
+    const { mean } = summaryOf(all, HOUR, NOW)!
+    assert.ok(Math.abs(mean - (30 * 60 * 1e6 + 45 * 9e6) / (30 * 60 + 45)) < 2e4, String(mean))
+  })
+})
+
+describe('what was only estimated of the processor', () => {
+  const ESTIMATE = { cpu: 96, cpuEst: true }
+  const MEASURED = { cpu: 30, cs: 10 }
+  /** A host that is at 30% now. */
+  const at30 = (machine: Machine, source: Machine['cpu']['source'] = 'beacon'): Machine => ({ ...machine, cpu: { ...machine.cpu, percent: 30, source }, health: healthOf(30, 40, false) })
+  const chart = (machine: Machine, hours: number) => chartOf(fleetOf(inPeriod(machine, hours), hours), 'tot', { title: 'Usage', now: machine.cpu.percent })!
+  /** All that is drawn of it, from the lowest to the highest, in every style. */
+  const drawn = (machine: Machine, hours: number): number[] => {
+    const all = STYLES.flatMap((style) => divideAll([chart(machine, hours)], style, 300, hours * HOUR, NOW)[0]!.slots.flatMap((slot) => (slot ? [slot.mean, slot.peak, slot.pick] : [])))
+    return [Math.min(...all), Math.max(...all)]
+  }
+  const extremes = (machine: Machine, hours: number): (string | null)[] => {
+    const { low, mean, high } = chart(machine, hours).range!
+    return [low, mean, high]
+  }
+
+  test('is not drawn as if it had been measured, nor counts in what is said, for as long as it takes to be measured', () => {
+    // It was found so many minutes ago, and there was only its load for a moment, or for almost a minute.
+    for (const hours of PERIODS) for (const seconds of [0, 20, 50]) {
+      const found = Math.floor(hours * 54) * MIN + 40 * SEC
+      const machine = at30(past(found / HOUR, (ago) => (ago >= found - seconds * SEC ? ESTIMATE : MEASURED), 5 * SEC))
+      assert.deepEqual([extremes(machine, hours), drawn(machine, hours)], [['30%', '30%', '30%'], [30, 30]], `${hours} h, ${seconds} s`)
+      assert.doesNotMatch(whyOf(machine, hours), /CPU went/, 'nor did it go from one to the other')
+    }
+  })
+
+  test('nor is it where it comes for a moment between two times that it was measured, also in a line through how high each minute got', () => {
+    // Nobody read it for five minutes, but for its load for a moment of the first of them, which has nothing else.
+    const machine = at30(past(6, (ago) => {
+      const since = (ago - 30 * SEC) % (20 * MIN)
+      return since > 0 && since <= 5 * MIN ? (since > 4 * MIN + 10 * SEC && since <= 4 * MIN + 40 * SEC ? ESTIMATE : null) : MEASURED
+    }, 5 * SEC))
+    const { ce, high } = machine.past!.kept!
+    assert.ok(ce!.filter((is, i) => is && high.cpu![i] === 96).length > 10, 'and there are such minutes')
+    for (const hours of PERIODS) assert.deepEqual([drawn(machine, hours), extremes(machine, hours)[2]], [[30, 30], '30%'], `${hours} h`)
+  })
+
+  test('nor where it was told of a moment long before, with nothing since', () => {
+    const isTold = (ago: number, minutes: number): boolean => ago > minutes * MIN && ago < minutes * MIN + 30 * SEC
+    const machine = at30(past(6, (ago) => (isTold(ago, 25) || isTold(ago, 4) ? ESTIMATE : ago <= 4 * MIN ? MEASURED : null), 5 * SEC))
+    for (const hours of PERIODS) assert.deepEqual(drawn(machine, hours), [30, 30], `${hours} h`)
+  })
+
+  test('leaves the last bar to the reading that has just been measured, also with nothing over it', () => {
+    for (const before of [5 * SEC, 20 * SEC]) for (const hours of PERIODS) for (const style of ['bars', 'pixels'] as const) {
+      const machine = at30(past(1, (ago) => (ago === before ? ESTIMATE : ago ? null : MEASURED), 5 * SEC))
+      const { slots, frame } = divideAll([chart(machine, hours)], style, 300, hours * HOUR, NOW)[0]!
+      assert.deepEqual([slots.at(-1)!.mean, slots.at(-1)!.peak, frame.newest, slots.filter(Boolean).length], [30, 30, NOW, 1], `${style}, ${hours} h`)
+    }
+  })
+
+  test('is all there is of a host that nobody measures, and is drawn and said as it was', () => {
+    const basic = at30(past(6, () => ({ cpu: 26, cpuEst: true })), 'load')
+    for (const hours of PERIODS) assert.deepEqual([chart(basic, hours).range!.mean, drawn({ ...basic, cpu: { ...basic.cpu, percent: 26 } }, hours)], ['26%', [26, 26]], `${hours} h`)
+    // Nor is it lost while the host does not answer.
+    assert.equal(seriesOf({ ...basic, cpu: { ...basic.cpu, percent: null, source: null } }, 'tot')!.v.at(-1), 26)
+  })
+
+  test('stays in the graph where it is of a long time, as of a host that gets the plugin or whose plugin stops, but only what was measured is counted', () => {
+    const ESTIMATED = { cpu: 60, cpuEst: true }
+    /** How many of its thirty bars there are, and what each of the first and the last is at. */
+    const bars = (machine: Machine, hours: number): number[] => {
+      const slots = divideAll([chart(machine, hours)], 'bars', 300, hours * HOUR, NOW)[0]!.slots
+      return [slots.filter(Boolean).length, Math.round(slots[0]!.mean), slots.at(-1)!.mean]
+    }
+    const got = at30(past(6.1, (ago) => (ago >= 20 * SEC ? ESTIMATED : MEASURED), 5 * SEC))
+    for (const hours of PERIODS) {
+      assert.deepEqual([bars(got, hours), extremes(got, hours)], [[30, 60, 30], ['30%', null, '30%']], `${hours} h: of twenty seconds there is no average`)
+      assert.match(whyOf(got, hours), /^CPU is at 30%/, `${hours} h`)
+    }
+    // It stopped for ten minutes, a quarter of an hour ago.
+    const back = at30(past(6.1, (ago) => (ago > 15 * MIN && ago <= 25 * MIN ? ESTIMATED : MEASURED), 5 * SEC))
+    for (const hours of PERIODS.slice(2)) assert.deepEqual([bars(back, hours), extremes(back, hours).filter((_, i) => i !== 1), drawn(back, hours)[1]], [[30, 30, 30], ['30%', '30%'], 60], `${hours} h`)
+    // And one that nobody measures now has its estimates up to now, however few they are yet.
+    for (const minutes of [0.5, 10]) for (const hours of PERIODS) {
+      const { v } = chart(at30(past(6.1, (ago) => (ago <= minutes * MIN ? ESTIMATED : MEASURED), 5 * SEC), 'load'), hours).series
+      assert.equal(v.at(-1), 60, `${minutes} min, ${hours} h`)
+    }
+    // Where there is nothing measured in a period, the estimates are what counts.
+    assert.deepEqual(extremes(at30(past(6.1, (ago) => (ago <= 50 * MIN ? ESTIMATED : MEASURED), 5 * SEC), 'load'), 0.5), ['60%', '60%', '60%'])
   })
 })
 

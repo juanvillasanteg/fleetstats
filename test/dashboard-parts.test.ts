@@ -10,7 +10,7 @@ import { coreHistory } from '../dashboard/src/data/cores.ts'
 import { host as sample, KINDS, processesFor, SCENES, THRESHOLDS, young } from '../dashboard/dev/samples.ts'
 import type { Fleet } from '../dashboard/src/model/fleet.ts'
 import { addUp, divide, divideEstimate, labelOf, plainSpec, readAt } from '../dashboard/src/model/graph.ts'
-import { climbsOf, coveredOf, forecastOf, summaryOf } from '../dashboard/src/model/history.ts'
+import { climbsOf, coveredOf, summaryOf } from '../dashboard/src/model/history.ts'
 import { cardOf as overview, type Part } from '../dashboard/src/model/host.ts'
 import { kindOf as kindOfProgram, NAMES, type Kind } from '../dashboard/src/model/kinds.ts'
 import { CARDS, fillRows } from '../dashboard/src/model/layout.ts'
@@ -537,26 +537,17 @@ describe('memory', () => {
     const table = rows(panelOf('memory', named('three', 'local').host))
     for (const name of ['Committed', 'Cached', 'Paged pool', 'Non-paged pool']) assert.match(table[name] ?? '', /B/, name)
   })
-  test('when it will be full, only if it is clearly on its way', () => {
-    assert.equal(blockOf(panelOf('memory', named('three', 'linux-amd').host).blocks, 'graph')!.chart.ahead!.limit, 95)
-    assert.equal(blockOf(panelOf('memory', named('three', 'wsl').host).blocks, 'graph')!.chart.ahead, null)
+  test('has its history and nothing of what is to come, however much it rises', () => {
+    const { chart } = blockOf(panelOf('memory', named('three', 'linux-amd').host).blocks, 'graph')!
+    assert.deepEqual([chart.limit, chart.next, chart.figure!.red], [88, null, true])
   })
 })
 
-describe('trends', () => {
+describe('what readings come to', () => {
   const series = (value: (minute: number) => number, minutes = 10, every = 10) => {
     const t = Array.from({ length: (minutes * 60) / every + 1 }, (_, i) => NOW - minutes * MIN + i * every * SEC)
     return { t, v: t.map((at) => value((at - NOW) / MIN)) }
   }
-  test('a clear rise gets somewhere, and noise, a fall or a slow rise do not', () => {
-    const forecast = forecastOf(series((minute) => 80 + minute), 88, NOW)!
-    assert.deepEqual([Math.round((forecast.at - NOW) / MIN), forecast.limit], [8, 88])
-    assert.equal(forecastOf(series((minute) => 80 + Math.sin(minute * 9) * 6), 88, NOW), null)
-    assert.equal(forecastOf(series((minute) => 80 - minute), 88, NOW), null)
-    assert.equal(forecastOf(series((minute) => 60 + minute * 0.2), 88, NOW), null, 'more than an hour away')
-    assert.equal(forecastOf(series((minute) => 90 + minute), 88, NOW), null, 'it is there already')
-    assert.equal(forecastOf(series((minute) => 80 + minute * 2, 2), 88, NOW), null, 'two minutes are no trend')
-  })
   test('what a rate adds up to counts the time between readings', () => {
     assert.equal(Math.round(summaryOf(series(() => 1_000), 10 * MIN, NOW)!.sum), 600_000)
     const silent = { t: [NOW - 9 * MIN, NOW - MIN], v: [100, 100] }

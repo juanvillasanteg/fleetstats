@@ -508,6 +508,9 @@ export type HistoryPoint = {
   /** How long after the one before it this may come with nothing missing between them, in ms, when the
    *  person has the host read so seldom that it is more than GAP_MS (src/history.ts). Not sent. */
   gap?: number
+  /** The counters of its network begin here, for there was no network before or it has another adapter: what
+   *  comes next says nothing of what there was until now. Not sent. */
+  netBegins?: true
 }
 
 /** The optional history keys, each present in columns only when some point has it. */
@@ -556,6 +559,9 @@ export type Minutes = {
   mean: Omit<MinuteColumns, 'user'>
   high: MinuteColumns
   low: MinuteColumns
+  /** For how much of a minute it was read, in ms, where that is not all of it. Only of a figure that has such a
+   *  minute, and present only when there is one. */
+  read?: MinuteColumns
 }
 
 export type HealthThresholds = { busy: number; strained: number; critical: number }

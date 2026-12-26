@@ -125,7 +125,7 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
       const { history, memory, system } = machine
       const point: HistoryColumns = { t: [now], cpu: [load ?? roll(machine.cpu.percent, 6)], mem: [roll(history.mem.at(-1), 0.6)] }
       if (history.ram) point.ram = [roll(history.ram.at(-1), 0.6)]
-      if (history.ce) point.ce = [1]
+      if (history.ce && machine.cpu.source === 'load') point.ce = [1]
       if (history.cs) point.cs = [Math.min(point.cpu[0]!, roll(history.cs.at(-1), 2)!)]
       if (history.ct) point.ct = [system?.temp?.cpuC ?? null]
       if (history.gt) point.gt = [system?.temp?.gpuC ?? null]

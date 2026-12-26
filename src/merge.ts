@@ -313,6 +313,7 @@ export function systemPointOf(system: MacSystem | null | undefined): Partial<His
   }
   put('rx', system.net?.rxBytesPerSec)
   put('tx', system.net?.txBytesPerSec)
+  if (system.net && out.rx === undefined) out.netBegins = true
   put('dr', system.disk?.readBytesPerSec)
   put('dw', system.disk?.writeBytesPerSec)
   put('gpu', system.gpu?.percent)

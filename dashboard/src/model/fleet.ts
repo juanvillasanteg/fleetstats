@@ -1,9 +1,9 @@
 // What everything the panel says about a host is worked out from.
 import type { FleetThresholds, MachineView, MinuteFigure, Minutes } from '../../../src/model.ts'
-import { MINUTE_MS } from '../../../src/history.ts'
+import { GAP_MS, MINUTE_MS } from '../../../src/history.ts'
 import { label } from '../../../src/host-label.ts'
-import { known, type Series } from '../charts/slots.ts'
-import { endOf, type Past } from '../data/past.ts'
+import { known, newestIn, type Series } from '../charts/slots.ts'
+import { cutAt, endOf, type Past } from '../data/past.ts'
 import { say } from '../text/index.ts'
 
 /** A host as the worker tells of it and, while a longer time than its half hour is looked at, what there was
@@ -107,12 +107,41 @@ function columnOf(columns: Columns, figure: MinuteFigure): Column {
   return columns[figure]
 }
 
-/** A host's readings of one thing in the last half hour, or null where there is none: what is told of what is
- *  to come goes by these, whatever the time that is looked at. */
+/** What the processor did, without what was only estimated of it for a moment beside what was measured, as the
+ *  first reading of a host is: it would pass for one more. For a longer time it is how a host is told of while
+ *  its plugin does not run, and it stays, as it does while nobody measures it now. `estimated`: which it is. */
+function measured({ cpu }: MachineView, series: Series, estimated: Series['v']): Series {
+  const { t, v, high, low } = series
+  const isMeasured = cpu.source !== null && cpu.source !== 'load'
+  const until = isMeasured ? v.length : newestIn(v.map((value, i) => (estimated[i] ? null : value)))
+  const brief = new Set<number>()
+  let run: number[] = []
+  const endRun = (): void => {
+    if (run.length && t[run.at(-1)!]! - t[run[0]!]! < MINUTE_MS) run.forEach((i) => brief.add(i))
+    run = []
+  }
+  for (let i = 0; i < until; i += 1) {
+    if (!known(v[i])) continue
+    if (!estimated[i] || (run.length && t[i]! - t[run.at(-1)!]! > GAP_MS)) endRun()
+    if (estimated[i]) run.push(i)
+  }
+  endRun()
+  const without = (values: Series['v']): Series['v'] => values.map((value, i) => (brief.has(i) ? null : value))
+  return { ...series, v: without(v), ...(high && { high: without(high) }), ...(low && { low: without(low) }), estimated }
+}
+
+/** What there is to tell of a series, or null for nothing. */
+function told(machine: MachineView, name: SeriesName, all: Series, estimated: Series['v'] | undefined): Series | null {
+  const series = name === 'tot' && estimated?.some(Boolean) ? measured(machine, all, estimated) : all
+  return series.v.some(known) ? series : null
+}
+
+/** A host's readings of one thing in the last half hour, or null where there is none: how fast a battery goes is
+ *  told by these, whatever the time that is looked at. */
 export function recentOf(machine: MachineView, name: SeriesName): Series | null {
   const { history } = machine
   const v = columnOf(history, figureOf(machine, name, [history]))
-  return v?.some(known) ? { t: history.t, v } : null
+  return v ? told(machine, name, { t: history.t, v }, history.ce) : null
 }
 
 /** The same for all the time that is looked at. The minutes there are go before the readings since then. */
@@ -131,9 +160,19 @@ export function seriesOf(machine: Machine, name: SeriesName): Series | null {
   let from = history.t.length
   while (from > 0 && history.t[from - 1]! > end) from -= 1
   const t = history.t.slice(from)
-  // With nulls for those of which there is nothing.
-  const v = [...(columnOf(kept.mean, figure) ?? kept.t.map(() => null)), ...(columnOf(history, figure)?.slice(from) ?? t.map(() => null))]
-  return v.some(known) ? { t: [...kept.t, ...t], v, minutes: kept.t.length, high: kept.high[figure], low: kept.low[figure], ...whole } : null
+  /** With nulls for those of which there is nothing. */
+  const joined = <T>(before: readonly T[] | undefined, since: readonly T[] | undefined): (T | null)[] => [...(before ?? kept.t.map(() => null)), ...(since?.slice(from) ?? t.map(() => null))]
+  const series: Series = { t: [...kept.t, ...t], v: joined(columnOf(kept.mean, figure), columnOf(history, figure)), minutes: kept.t.length, high: kept.high[figure], low: kept.low[figure], read: kept.read?.[figure], ...whole }
+  return told(machine, name, series, (kept.ce || history.ce) && joined(kept.ce, history.ce))
+}
+
+/** The same with every reading there is, for what is told to the second: the minutes are only for before the
+ *  half hour. */
+export function closelyOf(machine: Machine, name: SeriesName): Series | null {
+  const { history, past } = machine
+  if (!past?.kept) return seriesOf(machine, name)
+  const kept = cutAt(past.kept, history.t[0] ?? Number.POSITIVE_INFINITY)
+  return seriesOf({ ...machine, past: { ...past, kept } }, name)
 }
 
 export type System = 'mac' | 'windows' | 'linux'
