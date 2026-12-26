@@ -3901,7 +3901,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }))
   for (const part of ['network', 'disk', 'power']) {
     test(`the table under the graph of ${part} fits in its card at every width, with the longest figures there can be`, () =>
-      on({ ...at('linux-amd', part), scene: 'three' }, async (page) => {
+      on({ ...at('local', part), scene: 'linux' }, async (page) => {
         const table = sheet(page).locator('table').first()
         await table.waitFor()
         /** The widths of the card at which the table takes more than it has, or a name is cut: to nothing, with the longest. */
