@@ -55,7 +55,11 @@ describe('the totals', () => {
 
   test('are of the days that were counted, and one that was not is no zero', () => {
     const days = blockOf(counted(40, [0, 1, 4]))!
-    assert.deepEqual(said(days), ['Today – –', 'Yesterday – –', '7 days 4.0 GB 400 MB', '30 days 27 GB 2.7 GB'])
+    assert.deepEqual(said(days), ['Today – –', 'Yesterday – –', '4 of 7 days 4.0 GB 400 MB', '27 of 30 days 27 GB 2.7 GB'])
+    assert.deepEqual(said(blockOf(counted(12, [3]))!).slice(2), ['6 of 7 days 6.0 GB 600 MB', '11 of 12 days 11 GB 1.1 GB'])
+    // Two days, with a month between them.
+    assert.deepEqual(said(blockOf(counted(29, Array.from({ length: 27 }, (_, i) => i + 1)))!), ['Today 1.0 GB 100 MB', 'Yesterday – –', '1 of 7 days 1.0 GB 100 MB', '2 of 29 days 2.0 GB 200 MB'])
+    assert.deepEqual(said(blockOf(counted(40, [0, 1, 2, 3, 4, 5, 6]))!)[2], '0 of 7 days – –')
     const still = daysOf({ today: TODAY, since: TODAY - 1, days: [[TODAY - 1, 400, 0], [TODAY, 0, 0]] }, days.pair, false)
     assert.deepEqual(said(still), ['Today 0 KB 0 KB', 'Yesterday <1 KB 0 KB'])
   })
@@ -109,6 +113,13 @@ describe('each day', () => {
     }
     assert.equal(all.length, 4)
     for (const one of all) assert.deepEqual(one, all[0])
+    // What writes the dates keeps the zone there was when it was loaded: one loaded in each, to the west too.
+    for (const zone of ['America/Los_Angeles', 'Pacific/Pago_Pago', 'Pacific/Kiritimati']) {
+      await inZone(zone, async () => {
+        const { date }: typeof import('../dashboard/src/text/figures.ts') = await import(`../dashboard/src/text/figures.ts?in=${zone}`)
+        assert.deepEqual([date(TODAY), date(TODAY, true)], ['Jan 12', 'Tue, Jan 12'], zone)
+      })
+    }
   })
 })
 

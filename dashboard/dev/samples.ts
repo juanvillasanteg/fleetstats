@@ -253,7 +253,7 @@ export function trafficFor({ name, id }: Pick<MachineView, 'name' | 'id'>, now: 
   const days = Array.from({ length: Math.min(30, counts.days) }, (_, back): DayTotals['days'][number] | null => {
     const day = today - back
     const [rolled, share] = [0.35 + roll() * 1.3, 0.04 + roll() * 0.3]
-    let gb = counts.usual * rolled * (back ? 1 : (now / (24 * HOUR)) % 1)
+    let gb = counts.usual * rolled * (back ? 1 : ((now - new Date(now).getTimezoneOffset() * 60_000) / (24 * HOUR)) % 1)
     if (counts.like === 'work' && back && [2, 3].includes(day % 7)) return null
     // A copy of everything, a day with hardly any and one with none.
     if (counts.like === 'uneven') gb = { 9: counts.usual * 31, 13: 0.000_4, 14: 0, 20: counts.usual * 6 }[back] ?? gb

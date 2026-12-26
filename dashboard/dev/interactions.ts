@@ -1383,6 +1383,28 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.equal((await trafficAsked(page)).length, 4)
     }))
 
+  test('a host never has the days of another while its own are on their way, nor any once there is no answer', () =>
+    on({ ...at('linux-amd', 'network'), clock: true }, async (page) => {
+      await daily(page).waitFor()
+      const other = await totals(page)
+      await page.keyboard.press('Escape')
+      await sheet(page).waitFor({ state: 'detached' })
+      await page.getByRole('button', { name: 'Host', exact: true }).click()
+      await page.locator('[role^=menuitem]', { hasText: 'desk-wsl' }).click()
+      await page.locator('[data-layer="page"] h1', { hasText: 'desk-wsl' }).waitFor()
+      await answers(page, 'fleet.traffic', 'late')
+      await card(page, 'network').locator('h2 button').first().click()
+      await sheet(page).locator('[data-graph="network"] table').waitFor()
+      await later(page)
+      assert.equal(await daily(page).count(), 0)
+      await page.evaluate(() => window.answer())
+      await daily(page).waitFor()
+      assert.notDeepEqual(await totals(page), other)
+      await answers(page, 'fleet.traffic', 'never')
+      await page.clock.runFor(10_000)
+      await daily(page).waitFor({ state: 'detached' })
+    }))
+
   test('with the panel open at midnight, today is another day and the one before has its bar', () =>
     on({ ...at('linux-amd', 'network'), clock: true }, async (page) => {
       const bars = daily(page).getByRole('slider')
@@ -3496,15 +3518,16 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   test('nor of what was moved each day with the longest figures and the longest date', () =>
     on(at('linux-amd', 'network'), async (page) => {
       const today = Math.floor(Date.UTC(2026, 11, 30) / 86_400_000)
-      await answers(page, 'fleet.traffic', { traffic: { today: today + 1, since: today - 28, days: Array.from({ length: 30 }, (_, i) => [today - 28 + i, 888.8e9, 888.8e6]) } })
+      await answers(page, 'fleet.traffic', { traffic: { today: today + 1, since: today - 28, days: Array.from({ length: 30 }, (_, i) => [today - 28 + i, 888.8e9, 888.8e6]).filter((_, i) => i !== 2 && i !== 3) } })
       await sheet(page).getByRole('button', { name: 'Disk' }).click()
       await sheet(page).getByRole('button', { name: 'Network' }).click()
-      for (const width of [406, 300, 264, 240]) {
+      for (const width of [406, 380, 368, 300, 264, 240]) {
         await page.setViewportSize({ width, height: 900 })
         await daily(page).getByRole('slider').focus()
         await page.keyboard.press('End')
         await page.keyboard.press('ArrowLeft')
         await daily(page).getByText('Wed, Dec 30').waitFor()
+        await daily(page).getByText('28 of 30 days').waitFor()
         await drawn(page)
         assert.deepEqual(await spilt(page, 'part'), [], `at ${width}`)
         // Nor does a figure touch the next one.

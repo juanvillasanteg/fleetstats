@@ -63,7 +63,7 @@ async function cover(browser: Browser, icon: string): Promise<void> {
   const drawing = /<svg[\s\S]*<\/svg>/.exec(icon)![0].replace('<svg', '<svg width="132" height="132"')
   const words = `<div style="width:440px">${drawing}
     <h1 style="margin:26px 0 14px;font-size:68px;letter-spacing:-.03em">FleetStats</h1>
-    <p style="font-size:27px;line-height:38px;opacity:.82">This computer and every host paired with Orca, with the last half hour of each.</p></div>`
+    <p style="font-size:27px;line-height:38px;opacity:.82">This computer and every host paired with Orca, with the last six hours of each.</p></div>`
   await save(browser, 'media/cover.png', words + views.join(''), 'dark', { width: 1_600, height: 1_000, scale: 1 })
 }
 

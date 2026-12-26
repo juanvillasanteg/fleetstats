@@ -31,9 +31,13 @@ const WEEK = 7
 export function daysOf({ today, since, days: told }: DayTotals, pair: Pair, far: boolean): Days {
   const moved = new Map(told.map(([day, received, sent]) => [day, [received, sent] as const]))
   const days = Array.from({ length: DAYS_TOLD }, (_, i) => today - DAYS_TOLD + 1 + i).map((day) => ({ day, moved: moved.get(day) ?? null }))
-  const inLast = (count: number): Moved =>
-    days.slice(-count).reduce<Moved>((sum, { moved }) => (sum && moved ? [sum[0] + moved[0], sum[1] + moved[1]] : (sum ?? moved)), null)
-  /** For how many days it has been counted: a total is not said to be of more. */
+  /** The last days added up. A total is not said to be of more than those that were counted. */
+  const lastOf = (count: number): Days['totals'][number] => {
+    const all = days.slice(-count).flatMap(({ moved }) => (moved ? [moved] : []))
+    const moved = all.length > 0 ? all.reduce(([received, sent], one) => [received + one[0], sent + one[1]]) : null
+    return { name: all.length < count ? say('days.part', { counted: all.length, count }) : say('days.last', { count }), moved }
+  }
+  /** For how many days it has been counted, with those that are missing: no total goes further back. */
   const count = Math.min(DAYS_TOLD, today - since + 1)
   // Of one or two, today and yesterday say it all.
   const lasting = [...new Set([Math.min(WEEK, count), count])].filter((last) => last > 2)
@@ -45,7 +49,7 @@ export function daysOf({ today, since, days: told }: DayTotals, pair: Pair, far:
     totals: [
       { name: say('days.today'), moved: days.at(-1)!.moved },
       ...(count > 1 ? [{ name: say('days.yesterday'), moved: days.at(-2)!.moved }] : []),
-      ...lasting.map((count) => ({ name: say('days.last', { count }), moved: inLast(count) }))
+      ...lasting.map(lastOf)
     ]
   }
 }

@@ -6,7 +6,7 @@ import { DAY_MAX_BYTES } from '../src/daily-traffic.ts'
 import { DAYS_TOLD, dayOf } from '../src/days.ts'
 import { LinuxSystemReader } from '../src/linux-system.ts'
 import { MacSystemReader } from '../src/mac-system.ts'
-import type { DayTotals, FleetSnapshot, LocalSample, NetCount } from '../src/model.ts'
+import type { About, DayTotals, FleetSnapshot, LocalSample, NetCount } from '../src/model.ts'
 import { startMonitor, type Monitor, type MonitorDeps } from '../src/monitor.ts'
 import { LocalSampler, realOs } from '../src/sampler.ts'
 import type { RemoteReader } from '../src/ssh.ts'
@@ -50,14 +50,14 @@ describe('the counters', () => {
       const clock = { up: 5_000 }
       const linux = reading(linuxHost(clock).answers).reader
       const lines = await through(linux.read())
-      assert.deepEqual(lines.at(-1)!.counted, { netCount: { of: 'eth0', rx: 5_000_000, tx: 500_000, at: 5_000_000 }, uptimeSec: 5_000 })
+      assert.deepEqual(lines.at(-1)!.counted, { who: 'build-box box', netCount: { of: 'eth0', rx: 5_000_000, tx: 500_000, at: 5_000_000 }, uptimeSec: 5_000 })
       clock.up += 5
       lines.push(...(await through(linux.read())))
-      assert.deepEqual(lines.at(-1)!.counted, { netCount: { of: 'eth0', rx: 5_005_000, tx: 500_500, at: 5_005_000 }, uptimeSec: 5_005 })
+      assert.deepEqual(lines.at(-1)!.counted, { who: 'build-box box', netCount: { of: 'eth0', rx: 5_005_000, tx: 500_500, at: 5_005_000 }, uptimeSec: 5_005 })
       const mac = reading(macHost().answers, MAC).reader
       lines.push(...(await through(mac.read())))
       assert.equal(lines.at(-1)!.counted!.netCount!.of, 'en0')
-      for (const { line } of lines) assert.equal(/netCount|"td"/.test(line), false, line.slice(0, 200))
+      for (const { line } of lines) assert.equal(/netCount|"td"|"who"|build-box/.test(line), false, line.slice(0, 200))
       linux.close()
       mac.close()
     }))
@@ -89,6 +89,14 @@ describe('the beacon', () => {
     assert.equal(read(line)!.days.length, DAYS_TOLD)
     const own = line.length - encodeBeacon(large, meta)!.length
     assert.ok(own < 900, `${own} letters, once a minute`)
+    // Nor does it take the place of what the computer is, if both are ever in one line, with twice as many cores.
+    const about: About = { system: 'Example Linux 12 (long term support)', model: 'Example B650 WIFI rev 1.2', board: true, memory: { slots: 4, kinds: [0, 1, 2, 3].map((at) => ({ at: [at], bytes: 32 * 2 ** 30, type: 'DDR5', speed: 6_000, top: 6_400, maker: 'Example Memory', part: `EX32G60C30-${at}` })) } }
+    const all = encodeBeacon({ ...large, about, cores: 512, cpu: { total: 50, perCore: Array.from({ length: 512 }, () => 100) } }, { ...meta, traffic: most })!
+    const told = decodeBeacon(all)!
+    assert.deepEqual([told.traffic!.days.length, told.about, told.perCore!.length], [DAYS_TOLD, about, 512], `${all.length} letters`)
+    // Where both do not fit, what it is goes first: whoever reads this one has it from another line.
+    const less = decodeBeacon(encodeBeacon({ ...large, about }, { ...meta, traffic: most }, encodeBeacon({ ...large, about }, { ...meta, traffic: most })!.length - 1))!
+    assert.deepEqual([less.traffic!.days.length, less.about, less.perCore!.length], [DAYS_TOLD, undefined, 256])
     const tight = decodeBeacon(encodeBeacon(large, { ...meta, traffic: most }, line.length - 1))!
     assert.deepEqual([tight.traffic, tight.perCore!.length], [undefined, 256])
   })
@@ -122,7 +130,7 @@ function paired({ run = () => 'feed34', says = () => totals(), length = 12 }: { 
 }
 
 /** The worker of this computer, whose adapter moves 1 MB in and 100 kB out in each reading. */
-async function worker({ time = new FakeTime(NINE), storage = {}, settings = {}, ssh, respond }: { time?: FakeTime; storage?: Record<string, unknown>; settings?: Record<string, unknown>; ssh?: SshDeps; respond?: (args: string[], time: FakeTime) => string | null } = {}) {
+async function worker({ time = new FakeTime(NINE), storage = {}, settings = {}, ssh, respond, isDown }: { /** Whether the store does not answer now. */ isDown?: () => boolean; time?: FakeTime; storage?: Record<string, unknown>; settings?: Record<string, unknown>; ssh?: SshDeps; respond?: (args: string[], time: FakeTime) => string | null } = {}) {
   const count: NetCount = { of: 'Wi-Fi of the Bakery', rx: 80 * GB, tx: 9 * GB, at: 0 }
   const cli = new FakeCli(time, (args) => {
     const own = respond?.(args, time)
@@ -152,7 +160,14 @@ async function worker({ time = new FakeTime(NINE), storage = {}, settings = {}, 
     followZone: () => void (zones += 1)
   }
   const host = mockHost({ storage: storage as never, settings: settings as never })
-  const mounted = await mountWorker({ default: async (orca) => void (monitor = await startMonitor(orca, deps)), deactivate: async () => monitor?.stop() }, { host })
+  const shaky = <T extends { get: (...of: never[]) => Promise<unknown>; set: (...of: never[]) => Promise<unknown> }>(store: T): T => {
+    const unlessDown = (ask: (...of: never[]) => Promise<unknown>) => async (...of: never[]) => {
+      if (isDown?.()) throw hostError('unavailable')
+      return ask(...of)
+    }
+    return { ...store, get: unlessDown(store.get), set: unlessDown(store.set) }
+  }
+  const mounted = await mountWorker({ default: async (orca) => void (monitor = await startMonitor({ ...orca, storage: shaky(orca.storage), settings: shaky(orca.settings) }, deps)), deactivate: async () => monitor?.stop() }, { host })
   const settle = async (ms = 0): Promise<void> => {
     for (let left = ms; left >= 0; left -= 5_000) {
       time.advance(left > 0 ? 5_000 : 0)
@@ -169,7 +184,7 @@ async function worker({ time = new FakeTime(NINE), storage = {}, settings = {}, 
   }
   const told = async (id = 'local'): Promise<DayTotals | null> => ((await mounted.request('fleet.traffic' as never, { id } as never)) as { machineId: string; traffic: DayTotals | null }).traffic
   const lines = (): { seq: number; t: number; traffic?: DayTotals }[] => mounted.logs.filter((line) => line.startsWith(BEACON_PREFIX)).map((line) => decodeBeacon(line)!)
-  const kept = (): { traffic: unknown; trafficCopy: unknown } => ({ traffic: host.data().storage.traffic, trafficCopy: host.data().settings.trafficCopy })
+  const kept = (): { traffic: unknown } => ({ traffic: host.data().storage.traffic })
   return { time, count, mounted, host, monitor: () => monitor!, settle, watch, told, lines, kept, zones: () => zones }
 }
 
@@ -194,7 +209,7 @@ describe('this computer', () => {
       if (now !== before) writes += 1
       before = now
     }
-    assert.deepEqual([writes, w.zones(), w.kept().trafficCopy], [12, 12, undefined], 'of 720 readings, and asking each time where in the world this is')
+    assert.deepEqual([writes, w.zones()], [12, 12], 'of 720 readings, and asking each time where in the world this is')
     await w.settle(2 * MINUTE)
     const { days } = (await w.told())!
     await w.mounted.deactivate()
@@ -217,7 +232,7 @@ describe('this computer', () => {
     const [early, late] = [saying.filter(({ t }) => t < midnight), saying.filter(({ t }) => t >= midnight)]
     assert.deepEqual([early[0]!.seq, early.slice(1).map(({ seq }) => seq), late[0]!.t - midnight], [3, Array.from({ length: 10 }, (_, i) => 6 + 12 * i), 0])
     assert.deepEqual([late.length, late.at(-1)!.traffic!.days.map(([day]) => day - TUESDAY)], [11, [0, 1]])
-    assert.deepEqual([w.kept().trafficCopy, w.mounted.refusals], [{ local: [late[0]!.traffic!.days[0]] }, []], 'and the day that is over is kept twice')
+    assert.deepEqual(w.mounted.refusals, [])
     await w.mounted.deactivate()
   })
 
@@ -288,8 +303,11 @@ describe('a host over SSH', () => {
   /** Hosts that move 2 MB in each reading, by the names they are connected to with. */
   function hosts(time: FakeTime) {
     const counts = new Map<string, number>()
+    /** What each calls itself. */
+    const names = new Map<string, string>()
     const read: string[] = []
     let seq = 0
+    let held = Promise.resolve()
     const deps: SshDeps = {
       aliases: async () => ['build', 'db'],
       before: () => null,
@@ -298,19 +316,27 @@ describe('a host over SSH', () => {
           read.push(alias)
           counts.set(alias, (counts.get(alias) ?? 30 * GB) + 2 * MB)
           seq += 1
-          return [{ line: encodeBeacon(localSample({ t: time.now(), hostname: 'build' }), { run: 'abcd12', seq, intervalMs: 5_000 })!, counted: { netCount: { of: 'eth0', rx: counts.get(alias)!, tx: 5 * GB, at: seq }, uptimeSec: Math.round((time.now() - NINE) / 1_000) + 500_000 } }]
+          await held
+          const hostname = names.get(alias) ?? alias
+          return [{ line: encodeBeacon(localSample({ t: time.now(), hostname }), { run: 'abcd12', seq, intervalMs: 5_000 })!, counted: { who: `${alias} ${hostname}`, netCount: { of: 'eth0', rx: counts.get(alias)!, tx: 5 * GB, at: seq }, uptimeSec: Math.round((time.now() - NINE) / 1_000) + 500_000 } }]
         },
         adapters: async () => [],
         close: () => undefined
       })
     }
-    return { deps, read }
+    /** The next readings do not end until what it gives is called. */
+    const hold = (): (() => void) => {
+      let release = (): void => undefined
+      held = new Promise((done) => (release = done))
+      return () => release()
+    }
+    return { deps, read, counts, names, hold }
   }
   const chosen = (ids: Record<string, object>) => ({ sshHosts: { rev: 1, hosts: ids } })
-  async function sshWorker(ids: Record<string, object>, respond?: (args: string[], time: FakeTime) => string | null, storage: Record<string, unknown> = {}) {
+  async function sshWorker(ids: Record<string, object>, respond?: (args: string[], time: FakeTime) => string | null, storage: Record<string, unknown> = {}, isDown?: () => boolean) {
     const time = new FakeTime(NINE)
     const ssh = hosts(time)
-    const w = await worker({ time, ssh: ssh.deps, storage: { ...storage, ...chosen(ids) }, respond })
+    const w = await worker({ time, ssh: ssh.deps, storage: { ...storage, ...chosen(ids) }, respond, isDown })
     await w.mounted.request('fleet.snapshot' as never)
     return { ...w, ssh }
   }
@@ -381,12 +407,67 @@ describe('a host over SSH', () => {
     await w.mounted.deactivate()
   })
 
-  test('that is not read over SSH any more is forgotten', async () => {
-    const w = await sshWorker({ 'ssh-1': { alias: 'build', only: true }, 'env-a': { alias: 'db' } }, () => null, { traffic: { gone: { days: [[TUESDAY - 1, 5, 5]], from: null } } })
-    await w.watch(6)
-    await w.mounted.request('fleet.removeSsh' as never, { id: 'ssh-1' } as never)
+  test('that is another computer from now on begins again from what that one says, and keeps the days it had', async () => {
+    const w = await sshWorker({ 'env-a': { alias: 'build' } }, () => null)
+    await w.watch(8)
+    const had = (await w.told('env-a'))!.days[0]![1]
+    assert.ok(had >= 10 * MB)
+    // One that has been on for as long, with an adapter of the same name that has moved much more.
+    w.ssh.counts.set('db', 100 * GB)
+    await w.mounted.request('fleet.testSsh' as never, { id: 'env-a', alias: 'db' } as never)
+    assert.deepEqual(await w.mounted.request('fleet.saveSsh' as never, { id: 'env-a', alias: 'db', anyway: true } as never), { ok: true })
+    await w.watch(8)
+    const after = (await w.told('env-a'))!.days[0]![1]
+    assert.ok(after > had && after <= had + 2 * MB * 8, `${had / MB} MB, and then ${after / MB}`)
+    // The same alias, which the configuration of `ssh` now takes to another one.
+    w.ssh.names.set('db', 'other')
+    w.ssh.counts.set('db', 300 * GB)
+    await w.watch(8)
+    const last = (await w.told('env-a'))!.days[0]![1]
+    assert.ok(last > after && last <= after + 2 * MB * 8, `${after / MB} MB, and then ${last / MB}`)
+    await w.mounted.deactivate()
+    assert.match(JSON.stringify(w.kept().traffic), /"env-a":\{.*"who":"[0-9a-f]{8}"/, 'and neither its alias nor its name are kept with them')
+  })
+
+  test('keeps its days while the store does not answer, however long, and goes on from them', async () => {
+    const before = { 'ssh-1': { days: [[TUESDAY - 2, 7 * GB, GB], [TUESDAY - 1, 3 * GB, GB]], from: null } }
+    let down = true
+    const w = await sshWorker({ 'ssh-1': { alias: 'build', only: true } }, () => null, { traffic: before }, () => down)
+    await w.settle(12 * MINUTE)
+    down = false
     await w.settle(6 * MINUTE)
-    assert.deepEqual(Object.keys(w.kept().traffic as object).sort(), ['env-a', 'local'])
+    assert.deepEqual(Object.keys(w.kept().traffic as object).sort(), ['local', 'ssh-1'])
+    // The hosts are read from the store again when the panel asks for them.
+    await w.mounted.request('fleet.ssh' as never)
+    await w.watch(6)
+    const { since, days } = (await w.told('ssh-1'))!
+    assert.deepEqual([since, days.slice(0, 2), days.length], [TUESDAY - 2, before['ssh-1'].days, 3])
+    await w.mounted.deactivate()
+  })
+
+  test('is forgotten when the person takes it out, and only then', async () => {
+    const w = await sshWorker({ 'ssh-1': { alias: 'build', only: true }, 'env-a': { alias: 'db' } }, () => null, { traffic: { 'env-b': { days: [[TUESDAY - 1, 5, 5]], from: null } } })
+    await w.watch(6)
+    await w.settle(6 * MINUTE)
+    assert.deepEqual(Object.keys(w.kept().traffic as object).sort(), ['env-a', 'env-b', 'local', 'ssh-1'])
+    // A reading that ends once it is not there any more is not counted.
+    const release = w.ssh.hold()
+    await w.watch(1)
+    assert.deepEqual(await w.mounted.request('fleet.removeSsh' as never, { id: 'env-a' } as never), { ok: true })
+    release()
+    await w.settle()
+    assert.deepEqual(Object.keys(w.kept().traffic as object).sort(), ['env-b', 'local', 'ssh-1'], 'at once')
+    await w.mounted.deactivate()
+    assert.deepEqual(Object.keys(w.kept().traffic as object).sort(), ['env-b', 'local', 'ssh-1'])
+  })
+
+  test('that could not be taken out keeps its days', async () => {
+    const w = await sshWorker({ 'ssh-1': { alias: 'build', only: true } }, () => null)
+    await w.watch(6)
+    for (const method of ['storage.set', 'settings.set']) w.host.respond(method, () => { throw hostError('unavailable') })
+    assert.deepEqual(await w.mounted.request('fleet.removeSsh' as never, { id: 'ssh-1' } as never), { ok: false })
+    await w.watch(1)
+    assert.ok((await w.told('ssh-1'))!.days[0]![1] > 0)
     await w.mounted.deactivate()
   })
 })

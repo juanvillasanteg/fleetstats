@@ -136,10 +136,10 @@ const askWindows = createWslHostTemp()
 const direct = mac ? new MacSystemReader({ exec: patient(systemRunBounded) }) : new LinuxSystemReader({ exec: patient(linuxSystemRunBounded), hostTemp: askWindows })
 const NOTHING: MacSystem = { net: null, disk: null, gpu: null, battery: null }
 /** What they have said, and when. */
-const here: { at: number; system: MacSystem }[] = []
+const here: { at: number; system: MacSystem; count: NetCount | null }[] = []
 async function readHere(): Promise<void> {
   await direct.refresh(true)
-  here.push({ at: performance.now(), system: direct.snapshot() ?? NOTHING })
+  here.push({ at: performance.now(), system: direct.snapshot() ?? NOTHING, count: direct.netCount() })
 }
 /** What a figure was here just before and just after it was read over SSH, which is `ageMs` before
  *  `asked`. It may have come a reading late, and its age is then less than it says. */
@@ -205,7 +205,7 @@ function ofComputer(before: Reading, last: Reading): Verdict[] {
   const system = beacon.system ?? NOTHING
   const now = here.at(-1)!.system
   const { net, disk, battery, gpu, temp, power, swap } = system
-  const own = direct.netCount()
+  const own = here.slice(-2).flatMap(({ count }) => count ?? [])
   const cores = os.cpus().length
   const [least, most] = workedBetween('busy', before, last)
   const [leastSystem, mostSystem] = workedBetween('system', before, last)
@@ -230,8 +230,8 @@ function ofComputer(before: Reading, last: Reading): Verdict[] {
     // It comes with the figures of the cores, and is 0 without them.
     { ok: beacon.perCore ? within(beacon.load?.[0], [asked.load, come.load], 0.3, 2) : null, what: `load: ${beacon.load?.join(' ')}; here ${come.load.toFixed(2)}` },
     { ok: now.net && isNumber(net?.rxBytesPerSec) && isNumber(net?.txBytesPerSec) ? net?.iface === now.net.iface : null, what: `network: in and out (${both(net, now.net)})` },
-    // What has gone by between the two is not much.
-    { ok: counted && own ? counted.of === own.of && within(counted.rx, [own.rx], 0.05, 1e9) && within(counted.tx, [own.tx], 0.05, 1e9) : null, what: `network: what its adapter has counted (${both(counted, own)})` },
+    // It was read between the last two of here, and each of those can be of a moment before.
+    { ok: counted && own.length === 2 ? own.every(({ of }) => of === counted.of) && (['rx', 'tx'] as const).every((way) => within(counted[way], own.map((one) => one[way]), 0, 4e6)) : null, what: `network: what its adapter has counted (${both(counted, own)})` },
     { ok: isNumber(disk?.totalBytes) && isNumber(now.disk?.totalBytes) ? disk?.totalBytes === now.disk?.totalBytes && within(disk?.usedBytes, around(asked.at, disk?.spaceAgeMs, (one) => one.disk?.usedBytes), 0.02) : null, what: `disk: its space (${both([disk?.usedBytes, disk?.totalBytes], [now.disk?.usedBytes, now.disk?.totalBytes])})` },
     // One that takes long to answer is left out of the list for a while.
     { ok: sameDisks || null, what: `disk: the list of them (${names(disk) || 'none'}; here ${names(now.disk) || 'none'})` },

@@ -632,7 +632,7 @@ export function encodeBeacon(
   const figures = { ...timely, td: undefined }
   const bare = { ...figures, pc: undefined, cg: undefined }
   const plain = { ...bare, nw: undefined, dk: undefined, gp: undefined, sw: undefined, bt: undefined, tp: undefined, pw: undefined, wm: undefined }
-  const attempts: Wire[] = [wire, figures, bare, plain, { ...plain, h: clip(wire.h, TEXT_LIMIT), m: clip(wire.m, TEXT_LIMIT), rl: clip(wire.rl, 32) }]
+  const attempts: Wire[] = [wire, timely, figures, bare, plain, { ...plain, h: clip(wire.h, TEXT_LIMIT), m: clip(wire.m, TEXT_LIMIT), rl: clip(wire.rl, 32) }]
   for (const attempt of attempts) {
     const line = BEACON_PREFIX + JSON.stringify(attempt)
     if (line.length <= maxChars) {

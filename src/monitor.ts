@@ -264,9 +264,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   let bridge: PanelBridge | null = null
   const traffic = new DailyTraffic({
     storage: orca.storage,
-    settings: orca.settings,
     now: wall,
-    isKept: (id) => id === LOCAL_ID || ssh?.keptAs(id) !== undefined,
     log: (message) => logOnce(message, message)
   })
   await Promise.all([ssh?.load(), traffic.load()])
@@ -444,7 +442,10 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       return like !== undefined && (await ssh?.join(id, like)) ? { ok: true, id: like } : { ok: false }
     }),
     orca.panels.handle('fleet.removeSsh', async (input) => {
-      return { ok: (await ssh?.remove(idAsked(input))) ?? false }
+      const id = idAsked(input)
+      const ok = (await ssh?.remove(id)) ?? false
+      if (ok) void traffic.forget(id)
+      return { ok }
     })
   )
 

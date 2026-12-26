@@ -35,7 +35,7 @@ class Computer {
     return counter
   }
   async open(): Promise<this> {
-    this.traffic = new DailyTraffic({ ...(this.disk.store as object), now: () => this.now, isKept: () => true, log: (line: string) => void this.logged.push(line) } as never)
+    this.traffic = new DailyTraffic({ ...(this.disk.store as object), now: () => this.now, log: (line: string) => void this.logged.push(line) } as never)
     await this.traffic.load()
     return this
   }
@@ -48,6 +48,12 @@ class Computer {
   read(after = 5 * SECOND, says: { rx: number; tx: number } = this.counter): this {
     this.now += after
     this.traffic.see('local', { netCount: { of: this.adapter, ...says, at: (this.reads += 1) }, uptimeSec: Math.round((this.now - this.booted) / 1_000) })
+    return this
+  }
+  /** The clock is set, by so much. Some work out from it for how long they have been on, as a Mac does. */
+  setClock(by: number, uptimeToo = false): this {
+    this.now += by
+    if (!uptimeToo) this.booted += by
     return this
   }
   /** Two readings with nothing moved, for all there was before to be counted. */
@@ -168,6 +174,28 @@ describe('what is counted', () => {
     assert.deepEqual(pc.on(TUESDAY), [2 * MB, 2 * MB])
   })
 
+  test('goes on when the clock is put back a little, and leaves out what there was when it is by much', async () => {
+    const pc = (await opened()).move(50 * GB).read().move(MB, MB).settle()
+    pc.move(2 * MB, 2 * MB).setClock(-7 * SECOND).read().move(4 * MB, 4 * MB).settle()
+    assert.deepEqual(pc.on(TUESDAY), [7 * MB, 7 * MB])
+    pc.move(GB, GB).setClock(-3 * HOUR).read().move(MB, MB).settle()
+    assert.deepEqual(pc.on(TUESDAY), [8 * MB, 8 * MB], 'nobody knows when that was')
+  })
+
+  test('begins again when a host over SSH is another computer, whatever its counters and its uptime say', async () => {
+    const pc = (await opened()).settle().move(MB, MB).settle()
+    let at = 100
+    const read = (who: string, rx: number, uptimeSec: number): void => {
+      pc.now += 5 * SECOND
+      pc.traffic.see('env-a', { who, netCount: { of: 'eth0', rx, tx: rx, at: (at += 1) }, uptimeSec })
+    }
+    for (const rx of [30 * GB, 30 * GB + MB, 30 * GB + MB]) read('build one', rx, 9_000)
+    // One that started later, which is not the first one started again; and the alias taken to a third.
+    for (const rx of [70 * GB, 70 * GB + MB, 70 * GB + MB]) read('db two', rx, 600)
+    for (const rx of [90 * GB, 90 * GB + MB, 90 * GB + MB]) read('db three', rx, 90_000)
+    assert.deepEqual(pc.traffic.of('env-a')!.days, [[TUESDAY, 3 * MB, 3 * MB]])
+  })
+
   test('goes on from a counter that has jumped further than any adapter goes', async () => {
     const pc = (await opened()).read().move(MB, MB).settle()
     pc.move(5e15, 0).read().move(MB, MB).settle()
@@ -247,6 +275,27 @@ describe('while Orca was closed', () => {
     await pc.restart().move(4 * GB, GB).open()
     pc.read(30 * MINUTE).settle()
     assert.deepEqual([pc.on(TUESDAY), pc.on(TUESDAY + 1)], [[MB, MB], [4 * GB, GB]])
+  })
+
+  test('but only what the counters have gone on when they are already past what they were', async () => {
+    const pc = (await opened()).move(200 * MB, 200 * MB).read().settle()
+    await pc.traffic.save()
+    pc.now += HOUR
+    await pc.restart().move(4 * GB, 4 * GB).open()
+    pc.read(30 * MINUTE).settle()
+    // Whether it did start again is only as sure as its clock: less than there was, and never more.
+    assert.deepEqual(pc.on(TUESDAY), [3_800 * MB, 3_800 * MB])
+  })
+
+  test('is missing when the clock was ahead as it closed: nobody knows whether there was a midnight', async () => {
+    // The second time, it is of the day on which it is opened, by a clock that was wrong.
+    for (const ahead of [2 * DAY, 23 * HOUR]) for (const uptimeToo of [false, true]) {
+      const pc = await closed()
+      await pc.setClock(ahead, uptimeToo).settle().traffic.save()
+      await pc.setClock(-ahead, uptimeToo).move(30 * GB, 30 * GB).open()
+      pc.read(20 * HOUR).move(MB, MB).settle()
+      assert.deepEqual(pc.on(TUESDAY + 1), [MB, MB], `${ahead / HOUR} h, ${uptimeToo}`)
+    }
   })
 
   test('is missing when nobody knows of which day it is, and so are the days that were not counted', async () => {
@@ -367,62 +416,77 @@ describe('what is kept', () => {
     pc.settle().settle()
     await pc.traffic.save()
     const { local } = pc.disk.files.storage.traffic as { local: { days: unknown; from: object } }
-    assert.deepEqual([local.days, Object.keys(local.from).sort()], [[[TUESDAY, MB, 2 * MB], [TUESDAY + 1, 0, 0]], ['of', 'rx', 'tx', 'up', 'when']])
-    assert.deepEqual(pc.disk.files.settings, { trafficCopy: { local: [[TUESDAY, MB, 2 * MB]] } })
+    assert.deepEqual([local.days, Object.keys(local.from).sort()], [[[TUESDAY, MB, 2 * MB], [TUESDAY + 1, 0, 0]], ['of', 'rx', 'tx', 'up', 'when', 'who']])
+    assert.deepEqual([Object.keys(pc.disk.files.storage), pc.disk.files.settings], [['traffic'], {}], 'in one place')
     assert.equal(/Home|Example/.test(JSON.stringify([pc.disk.files, pc.logged])), false)
   })
 
-  test('is written once each time it is asked for, and not when there is nothing new; the second copy, once a day', async () => {
+  test('is written once each time it is asked for, and not when there is nothing new', async () => {
     const pc = await lived(3)
-    assert.deepEqual(pc.disk.writes, { storage: 3, settings: 2 })
+    assert.deepEqual(pc.disk.writes, { storage: 3, settings: 0 })
     await pc.traffic.save()
-    assert.deepEqual(pc.disk.writes, { storage: 3, settings: 2 })
+    assert.deepEqual(pc.disk.writes, { storage: 3, settings: 0 })
     for (let i = 0; i < 10; i += 1) {
       pc.settle()
       await pc.traffic.save()
     }
-    assert.deepEqual(pc.disk.writes, { storage: 13, settings: 2 })
+    assert.deepEqual(pc.disk.writes, { storage: 13, settings: 0 })
     assert.ok(SAVE_MS >= 5 * MINUTE, 'a reading comes every 5 s')
   })
 
-  test('in a store that is lost, the days that were over come from the second copy', async () => {
+  test('begins again when it cannot be understood any more, and says since when', async () => {
     for (const broken of [undefined, null, 'half of it', [], { local: 7 }, { local: { days: 'x' } }]) {
       const pc = await lived(4)
       pc.disk.files.storage.traffic = broken
       await pc.open()
-      assert.deepEqual(pc.told!.days, [0, 1, 2].map((day) => [TUESDAY + day, MB, MB]), JSON.stringify(broken))
+      assert.equal(pc.told, null, JSON.stringify(broken))
       pc.settle().move(MB, MB).settle()
       await pc.traffic.save()
       await pc.open()
-      assert.equal(pc.told!.days.length, 4)
+      assert.deepEqual(pc.told, { today: TUESDAY + 3, since: TUESDAY + 3, days: [[TUESDAY + 3, MB, MB]] })
     }
-    const pc = await lived(4)
-    pc.disk.files.settings.trafficCopy = { local: [[TUESDAY, 1, 1]] }
-    assert.deepEqual((await pc.open()).on(TUESDAY), [MB, MB], 'and only then')
   })
 
-  test('of what was cut short, the days that can be read stay', async () => {
+  test('when it is cut short, has still the days that can be read, of the hosts there can be', async () => {
     const pc = await lived(4)
     pc.disk.files.storage.traffic = { local: { days: [[TUESDAY + 3, 5, 6], [TUESDAY + 2], [TUESDAY + 1, -4, 2], ['x', 1, 1], [TUESDAY, 1, 1.5], null], from: { of: 'x' } }, 'a b': { days: [[TUESDAY, 1, 1]] } }
-    pc.disk.files.settings.trafficCopy = { local: [[TUESDAY, 7, 8], [TUESDAY + 1]] }
     await pc.open()
-    assert.deepEqual([pc.told!.days, pc.logged], [[[TUESDAY, 7, 8], [TUESDAY + 3, 5, 6]], []])
+    assert.deepEqual([pc.told!.days, pc.logged], [[[TUESDAY + 3, 5, 6]], []])
+    await pc.settle().traffic.save()
+    assert.deepEqual(Object.keys(pc.disk.files.storage.traffic as object), ['local'])
   })
 
-  test('a store that cannot be read just now is not taken for an empty one, and what was counted meanwhile is added', async () => {
-    for (const which of ['storage', 'settings'] as const) {
-      const pc = await lived(2)
-      pc.disk.refuses[which] = 'both'
-      const before = structuredClone(pc.disk.files)
-      await pc.open()
-      pc.settle().move(3 * MB, 3 * MB).settle()
-      await pc.traffic.save()
-      assert.deepEqual([pc.disk.files, pc.on(TUESDAY + 1), pc.logged.length], [before, [3 * MB, 3 * MB], 2])
-      pc.disk.refuses[which] = false
-      await pc.traffic.save()
-      await pc.open()
-      assert.deepEqual(pc.told!.days, [[TUESDAY, MB, MB], [TUESDAY + 1, 4 * MB, 4 * MB]])
-    }
+  test('is not taken for lost when it cannot be read just now, and what was counted meanwhile is added', async () => {
+    const pc = await lived(2)
+    pc.disk.refuses.storage = 'reading'
+    const before = structuredClone(pc.disk.files)
+    await pc.open()
+    pc.settle().move(3 * MB, 3 * MB).settle()
+    await pc.traffic.save()
+    assert.deepEqual([pc.disk.files, pc.on(TUESDAY + 1), pc.logged.length], [before, [3 * MB, 3 * MB], 2])
+    pc.disk.refuses.storage = false
+    await pc.traffic.save()
+    await pc.open()
+    assert.deepEqual(pc.told!.days, [[TUESDAY, MB, MB], [TUESDAY + 1, 4 * MB, 4 * MB]])
+  })
+
+  test('of a host that is another one from now on is of that one, unless it has its own; and goes when it is forgotten', async () => {
+    const pc = await opened()
+    pc.disk.files.storage.traffic = Object.fromEntries(['ssh-1', 'ssh-2', 'env-b'].map((id, i) => [id, { days: [[TUESDAY, i + 1, 0]], from: null }]))
+    await pc.open()
+    const days = (...ids: string[]): (number | undefined)[] => ids.map((id) => pc.traffic.of(id)?.days[0]![1])
+    pc.traffic.move('ssh-1', 'env-a')
+    pc.traffic.move('ssh-2', 'env-b')
+    pc.traffic.move('nobody', 'env-c')
+    assert.deepEqual(days('env-a', 'env-b', 'env-c', 'ssh-1', 'ssh-2'), [1, 3, undefined, undefined, undefined])
+    await pc.traffic.forget('env-a')
+    assert.deepEqual([days('env-a'), Object.keys(pc.disk.files.storage.traffic as object)], [[undefined], ['env-b']])
+    // Also one that has not been read yet, because the store did not answer until now.
+    pc.disk.refuses.storage = 'reading'
+    await pc.open()
+    pc.disk.refuses.storage = false
+    await pc.traffic.forget('env-b')
+    assert.deepEqual([days('env-b'), pc.disk.files.storage.traffic], [[undefined], {}])
   })
 
   test('what cannot be written is written the next time', async () => {

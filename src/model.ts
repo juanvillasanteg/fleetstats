@@ -297,8 +297,9 @@ export type LocalSample = {
   about?: About
 }
 
-/** What src/daily-traffic.ts takes of a reading. */
-export type Counted = Pick<LocalSample, 'netCount' | 'uptimeSec'>
+/** What src/daily-traffic.ts takes of a reading. `who`: of a host over SSH, what it was reached as and what it
+ *  calls itself, to know another computer from it. It has the alias, and goes nowhere else. */
+export type Counted = Pick<LocalSample, 'netCount' | 'uptimeSec'> & { who?: string }
 
 /** A beacon read back from a remote worker's log. Times are on the remote's clock. */
 export type BeaconRecord = {

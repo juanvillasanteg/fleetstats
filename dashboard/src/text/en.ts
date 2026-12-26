@@ -372,6 +372,7 @@ export const en = {
   'days.today': 'Today',
   'days.yesterday': 'Yesterday',
   'days.last': { one: '{count} day', other: '{count} days' },
+  'days.part': '{counted} of {count} days',
   'days.since': 'since {day}',
   'days.none': 'not counted',
 

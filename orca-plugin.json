@@ -5,7 +5,7 @@
   "id": "fleetstats",
   "name": "FleetStats",
   "version": "0.1.0",
-  "description": "CPU, memory, GPU, temperatures, power, network, disks, battery and processes of this computer and of every host paired with Orca, with the last half hour of each.",
+  "description": "CPU, memory, GPU, temperatures, power, network, disks, battery and processes of this computer and of every host paired with Orca, with the last six hours of each.",
   "author": { "name": "juanvillasanteg" },
   "repository": "https://github.com/juanvillasanteg/fleetstats",
   "license": "MIT",

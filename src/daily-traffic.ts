@@ -5,12 +5,16 @@
 // What is added up is how far the counters of the adapter in use have gone since the reading before, never a
 // speed by a time. They go back to zero when the computer starts, and can when it sleeps or the network does;
 // some say anything for a moment; and what goes through a VPN goes through the adapter under it too. So:
-//   - a reading is only compared with the one before it, and with another of the same adapter: what one did
-//     while another was in use was counted there, and coming back to it begins again from where it is
-//   - counters that have gone back begin again from where they are; after the computer has started again, all
-//     that they say is new
+//   - a reading is only compared with the one before it, and with another of the same computer and adapter:
+//     what an adapter did while another was in use was counted there, and coming back to it begins again from
+//     where it is; and an alias of SSH can take to another computer from one reading to the next
+//   - counters that have gone back begin again from where they are; if the computer has started again, all that
+//     they say is new. Where they are past what they were, only the difference is counted, also if it has
+//     started: what says so is for how long it has been on, and some computers take that from their clock
 //   - it is added once the reading after it goes on from there, so that one that jumps is left out
-// Each of these can miss what there was between two readings, some seconds. None counts anything twice.
+//   - if the clock was put back since the one before, nobody knows when that was
+// Each of these can count less than there was, mostly that of some seconds, and none counts anything twice. The
+// adapter in use is looked for once a minute: when it is another one, what that one has moved since is missing.
 //
 // While Orca is closed the counters go on. Opened again on the same day, what they have gone up is of that
 // day. With a midnight on the way nobody knows how much was before it, and it is left out.
@@ -20,20 +24,19 @@
 // one stays there whatever the clock does later, or wherever the computer goes.
 //
 // What is kept is that pair of figures for each day (DAYS_KEPT) and the last reading, to go on from it, in the
-// store Orca gives each plugin. No program, no address and no name: of the adapter, a mark that only tells it
-// from another. Orca writes all of a plugin's store each time, so that is every SAVE_MS and when the worker
-// stops. A computer that is cut off loses what it moved since the last time; if only Orca is, nothing, because
-// the counters have it. Orca writes it whole or not at all, but takes one it cannot understand for an empty
-// one. So the days that are over have a second copy in the plugin's settings, as the hosts over SSH do
-// (src/ssh-hosts.ts), which is written once a day: that file has what the person chose, and is better left
-// alone.
+// store Orca gives each plugin. No program, no address and no name: of the adapter, and of who a host over SSH
+// is, a mark that only tells one from another. Orca writes all of a plugin's store each time, so that is every
+// SAVE_MS and when the worker stops. A computer that is cut off loses what it moved since the last time; if
+// only Orca is, nothing, because the counters have it. Orca writes it whole or not at all. If it cannot
+// understand it any more it is empty, and the days begin again; if it only does not answer, nothing is written
+// until it has. A host is taken out when the person takes it out, and never for not being known just now.
 import { createHash } from 'node:crypto'
+import type { OrcaWorkerApi } from 'orca/worker'
 import { isEnvironmentId, lastEntries } from './bounds.ts'
 import { DAYS_TOLD, dayOf } from './days.ts'
 import { GAP_MS } from './history.ts'
 import type { Counted, DayTotals } from './model.ts'
 import { record } from './parse.ts'
-import type { SshStore } from './ssh-hosts.ts'
 
 /** The days with something that are kept. More than are told, for a clock that was wrong for some days not to
  *  take their place. */
@@ -50,28 +53,29 @@ const LEAST_MS = 5_000
 const STARTED_MARGIN_S = 60
 
 const KEY = 'traffic'
-const COPY_KEY = 'trafficCopy'
 
-/** What the counters said, `when` by this computer's clock, and for how long theirs had been on. */
-type Seen = { of: string; rx: number; tx: number; when: number; up: number }
+/** What the counters said, `when` by this computer's clock, and for how long theirs had been on. `who` and `of`
+ *  are the marks of the computer, when it is read over SSH, and of its adapter. */
+type Seen = { who: string; of: string; rx: number; tx: number; when: number; up: number }
 type Moved = { day: number; rx: number; tx: number }
 
 /** What was moved from a reading to a later one, and on which day; null when that cannot be known. */
 function between(from: Seen, to: Seen): Moved | null {
+  if (from.who !== to.who) return null
   const started = to.up < from.up - STARTED_MARGIN_S
   const goesOn = from.of === to.of && to.rx >= from.rx && to.tx >= from.tx
   if (!goesOn && !started) return null
   const [rx, tx] = goesOn ? [to.rx - from.rx, to.tx - from.tx] : [to.rx, to.tx]
   const since = started ? to.when - to.up * 1_000 : from.when
-  const most = (FASTEST / 1_000) * Math.max(LEAST_MS, to.when - since)
-  if (rx > most || tx > most) return null
+  const lasted = to.when - since
+  if (lasted < 0 || Math.max(rx, tx) > (FASTEST / 1_000) * Math.max(LEAST_MS, lasted)) return null
   const day = dayOf(to.when)
   // Of some seconds around midnight it is not worth asking.
-  return dayOf(since) === day || to.when - since <= GAP_MS ? { day, rx, tx } : null
+  return dayOf(since) === day || lasted <= GAP_MS ? { day, rx, tx } : null
 }
 
-/** What tells an adapter from another, without its name. */
-const markOf = (adapter: string): string => createHash('sha256').update(adapter).digest('hex').slice(0, 8)
+/** What tells a name from another, without having it. */
+const markOf = (name: string): string => createHash('sha256').update(name).digest('hex').slice(0, 8)
 
 const isAmount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0
 
@@ -86,8 +90,8 @@ function daysIn(value: unknown): Map<number, [rx: number, tx: number]> {
 }
 
 function seenIn(value: unknown): Seen | null {
-  const { of, rx, tx, when, up } = record(value)
-  return typeof of === 'string' && isAmount(rx) && isAmount(tx) && isAmount(when) && isAmount(up) ? { of, rx, tx, when, up } : null
+  const { who, of, rx, tx, when, up } = record(value)
+  return typeof who === 'string' && typeof of === 'string' && isAmount(rx) && isAmount(tx) && isAmount(when) && isAmount(up) ? { who, of, rx, tx, when, up } : null
 }
 
 /** What one computer has moved. */
@@ -135,11 +139,10 @@ class Count {
   }
 }
 
-export type DailyTrafficDeps = SshStore & {
+export type DailyTrafficDeps = {
+  storage: Pick<OrcaWorkerApi['storage'], 'get' | 'set'>
   /** The clock of this computer, whose days they are. */
   now: () => number
-  /** Whether a host is still one to count. */
-  isKept: (id: string) => boolean
   log: (message: string) => void
 }
 
@@ -150,8 +153,6 @@ export class DailyTraffic {
   private read = false
   /** There is something that is not written. */
   private changed = false
-  /** The newest day there is in the second copy. */
-  private copied = -1
   /** One thing after another. */
   private turn: Promise<void> = Promise.resolve()
 
@@ -164,10 +165,10 @@ export class DailyTraffic {
   }
 
   /** Adds a reading of host `id`. */
-  see(id: string, { netCount, uptimeSec }: Counted): void {
+  see(id: string, { who = '', netCount, uptimeSec }: Counted): void {
     if (!netCount) return
     const { of, rx, tx, at } = netCount
-    this.countOf(id).see({ of: markOf(of), rx, tx, when: this.deps.now(), up: uptimeSec }, at)
+    this.countOf(id).see({ who: who && markOf(who), of: markOf(of), rx, tx, when: this.deps.now(), up: uptimeSec }, at)
     this.changed = true
   }
 
@@ -176,14 +177,23 @@ export class DailyTraffic {
     return this.counts.get(id)?.told(this.today()) ?? null
   }
 
-  /** What host `id` had is of `to` from now on, unless that one has a count of its own: they are the same
-   *  computer, and it would be there twice. */
+  /** Host `id` is `to` from now on, and what it had is of that one, unless it has a count of its own: they are
+   *  the same computer, and what was moved would be there twice. */
   move(id: string, to: string): void {
     const count = this.counts.get(id)
-    if (!count || this.counts.has(to)) return
+    if (!count) return
     this.counts.delete(id)
-    this.counts.set(to, count)
+    if (!this.counts.has(to)) this.counts.set(to, count)
     this.changed = true
+  }
+
+  /** The person does not want host `id` read any more: what it had goes, here and in the store. */
+  forget(id: string): Promise<void> {
+    return this.next(async () => {
+      await this.resume()
+      if (this.counts.delete(id)) this.changed = true
+      await this.write()
+    })
   }
 
   /** Reads what was kept. What cannot be read now is read before anything is written. */
@@ -211,34 +221,20 @@ export class DailyTraffic {
 
   private async resume(): Promise<void> {
     if (this.read) return
-    const [kept, copy] = (await Promise.all([this.deps.storage.get(KEY), this.deps.settings.get(COPY_KEY)])).map(record) as [Record<string, unknown>, Record<string, unknown>]
+    const kept = record(await this.deps.storage.get(KEY))
     this.read = true
-    for (const id of new Set([...Object.keys(copy), ...Object.keys(kept)])) {
+    for (const [id, count] of Object.entries(kept)) {
       if (!isEnvironmentId(id)) continue
-      const { days, from } = record(kept[id])
-      const over = daysIn(copy[id])
-      this.copied = Math.max(this.copied, ...over.keys())
-      this.countOf(id).resume(new Map([...over, ...daysIn(days)]), seenIn(from))
+      const { days, from } = record(count)
+      this.countOf(id).resume(daysIn(days), seenIn(from))
     }
   }
 
   private async write(): Promise<void> {
     await this.resume()
-    for (const id of this.counts.keys()) {
-      if (this.deps.isKept(id)) continue
-      this.counts.delete(id)
-      this.changed = true
-    }
     if (!this.changed) return
     // Before it is written: a reading can come meanwhile.
     this.changed = false
-    const all = [...this.counts].map(([id, { days, from }]) => ({ id, from, days: [...days].map(([day, [rx, tx]]): DayTotals['days'][number] => [day, rx, tx]) }))
-    await this.deps.storage.set(KEY, Object.fromEntries(all.map(({ id, days, from }) => [id, { days, from }])))
-    const today = this.today()
-    const over = all.map(({ id, days }) => [id, days.filter(([day]) => day < today)] as const)
-    const newest = Math.max(-1, ...over.flatMap(([, days]) => days.map(([day]) => day)))
-    if (newest <= this.copied) return
-    await this.deps.settings.set(COPY_KEY, Object.fromEntries(over))
-    this.copied = newest
+    await this.deps.storage.set(KEY, Object.fromEntries([...this.counts].map(([id, { days, from }]) => [id, { days: [...days].map(([day, [rx, tx]]) => [day, rx, tx]), from }])))
   }
 }

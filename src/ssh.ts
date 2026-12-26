@@ -485,7 +485,7 @@ class SshReader implements RemoteReader, HostLink {
     if (processes) this.listable = !!list
     const beacon = encodeBeacon(sample, { ...meta, version: this.version, processes: this.listable ? true : 'unavailable' })
     if (!beacon) throw new Error('the reading does not fit')
-    return [...(list ? [{ line: list }] : []), { line: beacon, counted: { netCount: sample.netCount, uptimeSec: sample.uptimeSec } }]
+    return [...(list ? [{ line: list }] : []), { line: beacon, counted: { who: `${this.alias} ${sample.hostname}`, netCount: sample.netCount, uptimeSec: sample.uptimeSec } }]
   }
 
   private async connect(): Promise<Host> {

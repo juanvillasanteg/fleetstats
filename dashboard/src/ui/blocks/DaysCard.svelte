@@ -76,5 +76,6 @@
   .area { position: relative; min-width: 0; background-position: top, 0 var(--zero), bottom; }
   .bars { height: 100%; touch-action: pan-y; }
   .bars:focus-visible { outline-offset: 3px; border-radius: 3px; }
-  @container (max-width: 255px) { dl { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  /* Four beside each other have room for "28 of 30 days". */
+  @container (max-width: 319px) { dl { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>
