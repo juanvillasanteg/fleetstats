@@ -2771,7 +2771,11 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
           const name = said instanceof TransitionEvent ? said.propertyName : (said as AnimationEvent).animationName.replace(/^svelte-\w+-/, '')
           const its = now.get(on) ?? new Map()
           now.set(on, its)
-          if (how !== 'moving') return void (its.get(name)!.how = how)
+          if (how !== 'moving') {
+            // What was moving before is not of these.
+            if (its.has(name)) its.get(name)!.how = how
+            return
+          }
           const move = note(on, name)
           its.set(name, move)
           // What is taken away with its animation says so to nobody else.
@@ -3063,24 +3067,29 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('but not once the person has done something else, which moves and takes the focus as always', async () => {
     const panel = { host: 'linux-amd', part: 'cpu' }
-    const after = async (page: Page, front: string, focus: string): Promise<void> => {
-      assert.deepEqual([await layers(page), await focused(page), (await moving(page)) > 0], [[front], focus, true])
+    /** `what` moves, or did: on a busy computer it may be over before anybody looks. */
+    const after = async (page: Page, front: string, focus: string, what = front): Promise<void> => {
+      assert.deepEqual([await layers(page), await focused(page)], [[front], focus])
+      await page.waitForFunction((what) => window.moves.some((move) => move.what === what), `${what} div.layer`)
       await page.clock.runFor(5_000)
       assert.deepEqual([await layers(page), await sheet(page).count(), (await saved(page)).panel], [[front], 0, null])
     }
     await on({ ...starting(1, { page: 'linux-amd', panel }), calm: false }, async (page) => {
       await page.clock.runFor(600)
+      await noteMoves(page)
       await page.getByRole('button', { name: 'Back to all hosts' }).click()
-      await after(page, 'overview', FIRST)
+      await after(page, 'overview', FIRST, 'page')
     })
     await on({ ...starting(1, { panel }), calm: false }, async (page) => {
       await page.clock.runFor(1_900)
+      await noteMoves(page)
       await page.locator('[data-id="local"] .who').focus()
       await page.keyboard.press('Enter')
       await after(page, 'page', 'Back to all hosts')
     })
     await on({ ...starting(1, { panel }), calm: false }, async (page) => {
       await page.clock.runFor(1_900)
+      await noteMoves(page)
       await pressSettings(page)
       await after(page, 'settings', 'Close')
     })
