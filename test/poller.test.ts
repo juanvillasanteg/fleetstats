@@ -2,6 +2,7 @@ import { assert, describe, test } from 'orca/testing'
 import { FAST_LINGER_MS, FleetPoller, LOCAL_ID, type PollerDeps } from '../src/poller.ts'
 import { readSettings } from '../src/settings.ts'
 import { encodeBeacon } from '../src/beacon.ts'
+import type { About } from '../src/model.ts'
 import { sshReader } from '../src/ssh.ts'
 import {
   beaconLogs,
@@ -553,6 +554,34 @@ describe('tiers and the beacon', () => {
     assert.deepEqual([state.tier, state.cpu.percent, state.beacon.state, state.beacon.pluginKey], ['full', 37, 'fresh', 'someone.fleet-monitor'])
     assert.ok(history.size >= 10, 'with the readings it had written before')
     assert.ok(t.poller.coresOf('env-a'))
+  })
+
+  test('what a machine is stays while it says no more of it, and until its worker starts again', async () => {
+    const t = setup({ envs: [env] })
+    t.state.plugins.set('env-a', runningPlugin())
+    let run = 'run-a'
+    let seq = 0
+    let about: About | undefined = { system: 'Example Linux 12' }
+    t.state.logs.set('env-a', () => {
+      const at = t.time.now() + SKEW
+      return envelope({ lines: [{ ts: at, line: encodeBeacon(localSample({ t: at, about }), { run, seq: (seq += 1), intervalMs: 5_000 }) }] })
+    })
+    const said = async () => {
+      t.time.advance(400_000)
+      await t.poller.runOnce()
+      return t.machine('env-a')!.state.host.about
+    }
+    assert.deepEqual(await said(), { system: 'Example Linux 12' })
+    // A line with no room for it, and one that says something else.
+    about = undefined
+    assert.deepEqual(await said(), { system: 'Example Linux 12' })
+    about = { system: 'Example Linux 13' }
+    assert.deepEqual(await said(), about)
+    // Another worker, of another version perhaps: only what it says.
+    run = 'run-b'
+    about = undefined
+    assert.equal(await said(), undefined)
+    assert.ok(!('about' in t.machine('env-a')!.state.host))
   })
 
   test('a beacon older than three intervals on the remote clock is stale: basic tier', async () => {

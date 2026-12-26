@@ -1,13 +1,15 @@
 // The panel's icons: what is inside a 24 by 24 <svg> (Icon.svelte), drawn with a 2 px line. They are
 // all of Lucide (THIRD_PARTY_NOTICES), and none is anybody's logo. The name there, where it is another:
 // memory is memory-stick, temperature is thermometer, power is zap, battery is battery-medium, network is
-// arrow-down-up, disk is hard-drive, processes is list, host is monitor, right is chevron-right, left is
-// chevron-left, down is chevron-down, close is x, warning is triangle-alert, more is ellipsis, browser is
-// globe, editor is code, runtime is braces, compiler is hammer, container is box, terminal is
-// square-terminal, chat is message-circle, media is circle-play, security is shield-check, machine is
-// layers, files is folder, desktop is app-window, system is settings, assistant is bot, vpn is waypoints,
-// program is shapes.
+// arrow-down-up, disk is hard-drive, processes is list, system and host are monitor, uptime is clock,
+// latency is activity, right is chevron-right, left is chevron-left, down is chevron-down, close is x,
+// warning is triangle-alert, more is ellipsis, browser is globe, editor is code, runtime is braces,
+// compiler is hammer, container is box, terminal is square-terminal, chat is message-circle, media is
+// circle-play, security is shield-check, machine is layers, files is folder, desktop is app-window,
+// service is settings, assistant is bot, vpn is waypoints, program is shapes.
 import type { System } from '../model/fleet.ts'
+
+const MONITOR = '<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8m-4-4v4"/>'
 
 export const ICONS = {
   cpu: '<path d="M12 20v2m0-20v2m5 16v2m0-20v2M2 12h2m-2 5h2M2 7h2m16 5h2m-2 5h2M20 7h2M7 20v2M7 2v2"/><rect width="16" height="16" x="4" y="4" rx="2"/><rect width="8" height="8" x="8" y="8" rx="1"/>',
@@ -19,7 +21,10 @@ export const ICONS = {
   network: '<path d="m3 16l4 4l4-4m-4 4V4m14 4l-4-4l-4 4m4-4v16"/>',
   disk: '<path d="M10 16h.01m-7.798-4.423a2 2 0 0 0-.212.896V18a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-5.527a2 2 0 0 0-.212-.896L18.55 5.11A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11zm19.734.436H2.054M6 16h.01"/>',
   processes: '<path d="M3 5h.01M3 12h.01M3 19h.01M8 5h13M8 12h13M8 19h13"/>',
-  host: '<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8m-4-4v4"/>',
+  system: MONITOR,
+  uptime: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+  latency: '<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/>',
+  host: MONITOR,
   right: '<path d="m9 18l6-6l-6-6"/>',
   left: '<path d="m15 18l-6-6l6-6"/>',
   down: '<path d="m6 9l6 6l6-6"/>',
@@ -49,7 +54,7 @@ export const ICONS = {
   files: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
   search: '<path d="m21 21l-4.34-4.34"/><circle cx="11" cy="11" r="8"/>',
   desktop: '<rect width="20" height="16" x="2" y="4" rx="2"/><path d="M14 4v4m4-4v4M2 8h20"/>',
-  system: '<path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0a2.34 2.34 0 0 0 3.319 1.915a2.34 2.34 0 0 1 2.33 4.033a2.34 2.34 0 0 0 0 3.831a2.34 2.34 0 0 1-2.33 4.033a2.34 2.34 0 0 0-3.319 1.915a2.34 2.34 0 0 1-4.659 0a2.34 2.34 0 0 0-3.32-1.915a2.34 2.34 0 0 1-2.33-4.033a2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/>',
+  service: '<path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0a2.34 2.34 0 0 0 3.319 1.915a2.34 2.34 0 0 1 2.33 4.033a2.34 2.34 0 0 0 0 3.831a2.34 2.34 0 0 1-2.33 4.033a2.34 2.34 0 0 0-3.319 1.915a2.34 2.34 0 0 1-4.659 0a2.34 2.34 0 0 0-3.32-1.915a2.34 2.34 0 0 1-2.33-4.033a2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/>',
   assistant: '<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2m16 0h2m-7-1v2m-6-2v2"/>',
   cloud: '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9"/>',
   vpn: '<path d="m10.586 5.414l-5.172 5.172m13.172 2.828l-5.172 5.172M6 12h12"/><circle cx="12" cy="20" r="2"/><circle cx="12" cy="4" r="2"/><circle cx="20" cy="12" r="2"/><circle cx="4" cy="12" r="2"/>',

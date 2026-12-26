@@ -1,6 +1,6 @@
 // The panel's line to the worker: binding.ts keeps the readings, this says when they
 // are worth drawing. Nothing arrives while the panel is hidden or paused, and nothing runs then.
-import type { DayTotals, PackedCores, Showing } from '../../../src/model.ts'
+import type { Adapter, DayTotals, PackedCores, Showing } from '../../../src/model.ts'
 import type { ProcessAnswer } from '../model/processes.ts'
 import { createFleetBinding, type FleetBinding, type FleetOrca, type FleetView } from './binding.ts'
 import type { FrameShell } from './links.ts'
@@ -10,6 +10,8 @@ import type { FrameSettings } from './unit.ts'
 const IDLE_MS = 15_000
 /** How often what was moved each day is asked for while it is on screen. */
 const TRAFFIC_MS = 10_000
+/** How often the addresses of a host are asked for while they are on screen. */
+const ADDRESSES_MS = 10_000
 /** Processes are not asked for more often than this, however fast the rest is read. */
 const PROCESSES_MS = 1_000
 
@@ -31,6 +33,9 @@ export type Feed = Pick<FleetBinding, 'retry' | 'minutes' | 'coreMinutes' | 'orc
   /** Asks for how much a host has received and sent each day, now and again while that is on screen. Returns
    *  what stops it. */
   watchTraffic(id: string, onAnswer: (traffic: DayTotals | null) => void): () => void
+  /** Asks for the local addresses of a host now and again while they are on screen, because another cable
+   *  or Wi-Fi changes them. Returns what stops it. */
+  watchAdapters(id: string, onAnswer: (adapters: Adapter[]) => void): () => void
 }
 
 /** `onView` gets every change with the worker's time, which its readings are dated by. */
@@ -85,6 +90,7 @@ export function openFeed(orca: FrameOrca, showing: Showing, onView: (view: Fleet
       return () => awake.delete(ask)
     },
     watchTraffic: (id, onAnswer) => binding.watchTraffic(id, TRAFFIC_MS, onAnswer),
+    watchAdapters: (id, onAnswer) => binding.watchAdapters(id, ADDRESSES_MS, onAnswer),
     retry: binding.retry,
     orcaVersion: binding.orcaVersion,
     minutes: binding.minutes,

@@ -3,7 +3,7 @@
 import { SvelteMap } from 'svelte/reactivity'
 import { repository, version } from '../../../orca-plugin.json'
 import { HISTORY_WINDOW_MS } from '../../../src/history.ts'
-import type { DayTotals, SshSetup } from '../../../src/model.ts'
+import type { Adapter, DayTotals, SshSetup } from '../../../src/model.ts'
 import type { FleetReadyView, FleetView } from '../data/binding.ts'
 import { coreHistory } from '../data/cores.ts'
 import { openFeed, type Feed, type FrameOrca } from '../data/feed.ts'
@@ -26,8 +26,8 @@ import { Setup } from './setup.svelte.ts'
 import { Wait } from './wait.svelte.ts'
 
 const MINUTE = 60_000
-/** The components whose panel names processes. */
-const NAMING: ReadonlySet<Part> = new Set<Part>(['cpu', 'memory', 'processes', 'power', 'battery'])
+/** The components whose panel names processes, or says how many there are. */
+const NAMING: ReadonlySet<Part> = new Set<Part>(['cpu', 'memory', 'processes', 'power', 'battery', 'system'])
 
 /** Every host's card, the same with room for those that are still to come, what is said of these, and
  *  the time the graphs end at and cover. */
@@ -127,6 +127,10 @@ export class Panel {
   #cores = coreHistory()
   /** The host whose cores are on screen over time, if any. */
   mapping: string | null = $derived(this.place?.part === 'cpu' && this.place.machine.cpu.perCore?.length ? this.place.machine.id : null)
+  /** The addresses of the host whose system is on screen: only those of this computer and of the hosts read
+   *  over SSH are known, and they are not in what is read of a host. */
+  #adapters: { host: string; list: Adapter[] } | null = $state.raw(null)
+  locating: string | null = $derived(this.place?.part === 'system' && this.place.machine.online && (this.place.machine.kind === 'local' || this.place.machine.ssh) ? this.place.machine.id : null)
   /** What the host whose network is on screen has moved each day, and whose it is. */
   #traffic: { id: string; days: DayTotals | null } | null = $state.raw(null)
   counting: string | null = $derived(this.place?.part === 'network' ? this.place.machine.id : null)
@@ -134,11 +138,16 @@ export class Panel {
   history = $derived(`${this.#ready?.run} ${this.#ready?.historyRev}`)
 
   /** A host with all that its page and its panels are worked out from. */
-  hostOf(machine: Machine, by?: Host['by']): Host {
+  hostOf(machine: Machine, by: Host['by'] = 'cpu'): Host {
     void this.#recalled
     const answer = this.#answer?.machineId === machine.id ? this.#answer : null
     const past = this.#long ? this.#coreMinutes.of(machine.id, this.now - this.#period, this.now) : undefined
-    return hostOf(machine, this.fleet, this.#cores.of(machine.id, past), processesOf(machine, answer, this.prefs.scale, this.#list.age), by, this.#waits.get(machine.id)?.age, this.#traffic?.id === machine.id ? this.#traffic.days : null)
+    return hostOf(machine, this.fleet, this.#cores.of(machine.id, past), processesOf(machine, answer, this.prefs.scale, this.#list.age), {
+      by,
+      coming: this.#waits.get(machine.id)?.age ?? null,
+      adapters: this.#adapters?.host === machine.id ? this.#adapters.list : [],
+      traffic: this.#traffic?.id === machine.id ? this.#traffic.days : null
+    })
   }
 
   /** Keeps coming what a host has moved each day; returns what stops it. */
@@ -166,6 +175,15 @@ export class Panel {
       this.#cores.recall(id, packed)
       this.#recall()
     })
+  }
+
+  /** Keeps the addresses of a host coming; returns what stops it, and forgets them. */
+  locate(id: string): () => void {
+    const stop = this.#feed.watchAdapters(id, (list) => (this.#adapters = { host: id, list }))
+    return () => {
+      stop()
+      this.#adapters = null
+    }
   }
 
   /** While something covers the overview, or a card is in the air, it is left as it was. */

@@ -1,6 +1,6 @@
 // The panel <-> worker contract, declared once so the worker type-checks against it.
 // The panel (dashboard/src/data/binding.ts) follows the same names by hand.
-import type { DayTotals, FleetSnapshot, FleetUpdate, Minutes, PackedCoreMinutes, PackedCores, ProcessList, Showing, SshSetup, SshTest } from './model.ts'
+import type { Adapter, DayTotals, FleetSnapshot, FleetUpdate, Minutes, PackedCoreMinutes, PackedCores, ProcessList, Showing, SshSetup, SshTest } from './model.ts'
 
 export {}
 
@@ -35,6 +35,10 @@ declare module 'orca' {
     /** How much one machine has received and sent each day, asked for while its network is on screen. Null
      *  `traffic` when nothing has been counted, it is not being read, or it has a version that does not count. */
     'fleet.traffic': { input: { id: string }; output: { machineId: string; traffic: DayTotals | null } }
+    /** The local addresses that this computer or a host over SSH has now, the adapter in use first. They are
+     *  private, and in no other answer or post. Of a paired host there are none, nor of one that is not
+     *  connected. */
+    'fleet.addresses': { input: { id: string }; output: { machineId: string; adapters: Adapter[] } }
     /** What the person has chosen to read over SSH, and what there is to choose from. */
     'fleet.ssh': { input: undefined; output: SshSetup }
     /** Connects once to an alias the person has just chosen, for a paired host or (a null `id`) for

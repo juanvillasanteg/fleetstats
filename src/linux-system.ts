@@ -84,6 +84,7 @@ import {
 } from './mac-system.ts'
 import type { BatteryReading, MacSystem, MemoryPair, NetCount, NetReading, TempReading, VolumeReading } from './model.ts'
 import { spawn } from './start.ts'
+import { READ_PC } from './win-about.ts'
 import { OWN_MODULES } from './win-host.ts'
 
 export const PROC_NET_ROUTE_PATH = '/proc/net/route'
@@ -137,7 +138,8 @@ export const GPU_QUICK_MS = 250
  *  energy its CPU has used are asked of its Windows host, through WSL's interop and Windows' own
  *  PowerShell, by its full path. Starting PowerShell costs seconds of CPU, so one is kept running
  *  and answers a line for each line it is sent (createWslHostTemp). Sent `power`, it answers the
- *  energy alone; sent anything else, the temperature and then the energy:
+ *  energy alone; sent `about <n>`, which computer that is and what memory it has (see
+ *  windowsOfWsl in src/linux-about.ts); sent anything else, the temperature and then the energy:
  *    `cpu <°C>`   the board's own CPU sensor, where it has one that can be read: a Gigabyte
  *                 board's, from its ACPI method `ZFCGetCurrentTemp` (sensor 2 is the CPU's, the
  *                 one that follows its load), which answers only an elevated session; a board
@@ -151,6 +153,8 @@ export const GPU_QUICK_MS = 250
  *                 such meter. */
 export const PROC_OSRELEASE_PATH = '/proc/sys/kernel/osrelease'
 export const WSL_POWERSHELL_PATH = '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe'
+/** How much of an answer to `about` goes in a line: over SSH each is in a frame (src/ssh-scripts.ts). */
+const ABOUT_PIECE = 400
 export const WSL_HOST_TEMP_ARGS = [
   '-NoProfile',
   '-NonInteractive',
@@ -159,6 +163,9 @@ export const WSL_HOST_TEMP_ARGS = [
     `${OWN_MODULES};`,
     '$g = $true;',
     'while ($null -ne ($q = [Console]::In.ReadLine())) {',
+    // It is read with the first piece. As base64, because what makers write can have any letter.
+    `if ($q.StartsWith('about ')) { try { $b = [int]$q.Substring(6); if ($b -eq 0) { ${READ_PC.replace(/\n\s*/g, ' ')} $a = @([System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $r -Compress -Depth 4))) -split '(.{${ABOUT_PIECE}})' -ne '') };`,
+    "[Console]::Out.WriteLine('about ' + $a.Count + ' ' + $a[$b]) } catch { [Console]::Out.WriteLine('about 0') }; continue };",
     "$t = ''; $w = '';",
     "if ($q -ne 'power') {",
     '$t = $null;',
@@ -172,22 +179,24 @@ export const WSL_HOST_TEMP_ARGS = [
 /** PowerShell takes seconds to start, more on a busy machine. */
 export const WSL_HOST_TEMP_TIMEOUT_MS = 25_000
 const WSL_HOST_TEMP_MAX_BYTES = 256
+/** The longest line that is taken for an answer. */
+const WSL_HOST_LINE_MAX = 1_024
 /** How long a reading waits for the host's answer, so that it carries this reading's figures: a
  *  PowerShell that is running answers in tens of ms. Shorter than the wait of the reading itself
  *  (SYSTEM_WAIT_MS in src/sampler.ts); one still starting is not waited for. */
 const WSL_HOST_WAIT_MS = 200
 
 /** Asks a WSL machine's Windows host for its CPU's energy count, and with `temp` for its
- *  temperature too: the answer's line, or null. */
-export type HostTemp = (question?: 'temp' | 'power') => Promise<string | null>
+ *  temperature too, or for what that computer is: the answer's line, or null. */
+export type AskWindows = (question?: 'temp' | 'power' | `about ${number}`) => Promise<string | null>
 
 /**
- * A HostTemp over one PowerShell kept running (WSL_HOST_TEMP_ARGS), started with the first
- * question. One question at a time; one unanswered after WSL_HOST_TEMP_TIMEOUT_MS, or answered
+ * An AskWindows over one PowerShell kept running (WSL_HOST_TEMP_ARGS), started with the first
+ * question. One question after another; one unanswered after WSL_HOST_TEMP_TIMEOUT_MS, or answered
  * with too much, ends that PowerShell, and the next question starts another. PowerShell ends by
  * itself when this process does: its input closes.
  */
-export function createWslHostTemp(start: () => ChildProcessWithoutNullStreams = () => spawn(WSL_POWERSHELL_PATH, WSL_HOST_TEMP_ARGS, { stdio: 'pipe' })): HostTemp {
+export function createWslHostTemp(start: () => ChildProcessWithoutNullStreams = () => spawn(WSL_POWERSHELL_PATH, WSL_HOST_TEMP_ARGS, { stdio: 'pipe' })): AskWindows {
   let child: ChildProcessWithoutNullStreams | null = null
   let settle: ((line: string | null) => void) | null = null
   let buffer = ''
@@ -210,7 +219,7 @@ export function createWslHostTemp(start: () => ChildProcessWithoutNullStreams = 
       buffer += chunk
       const at = buffer.indexOf('\n')
       if (at < 0) {
-        if (buffer.length > WSL_HOST_TEMP_MAX_BYTES) end(next)
+        if (buffer.length > WSL_HOST_LINE_MAX) end(next)
         return
       }
       const line = buffer.slice(0, at)
@@ -219,12 +228,8 @@ export function createWslHostTemp(start: () => ChildProcessWithoutNullStreams = 
     })
     return next
   }
-  return (question = 'temp') =>
+  const askNow = (question: string): Promise<string | null> =>
     new Promise((resolve) => {
-      if (settle) {
-        resolve(null)
-        return
-      }
       let asked: ChildProcessWithoutNullStreams
       try {
         asked = child ??= open()
@@ -241,6 +246,8 @@ export function createWslHostTemp(start: () => ChildProcessWithoutNullStreams = 
       }
       asked.stdin.write(`${question}\n`)
     })
+  let last: Promise<string | null> = Promise.resolve(null)
+  return (question = 'temp') => (last = last.then(() => askNow(question)))
 }
 
 /** Below this a zone is not a CPU's: some desktop boards report one fixed at about 17 °C. */
@@ -859,7 +866,7 @@ export type LinuxSystemOptions = {
   readDir?: ReadDir
   exec?: ExecFile
   /** A WSL machine's Windows host, asked for the CPU's temperature and energy count. */
-  hostTemp?: HostTemp
+  hostTemp?: AskWindows
   mono?: () => number
   /** What times a program, where `mono` is the clock of another computer, which stands still
    *  while its answers come. */
@@ -883,7 +890,7 @@ export class LinuxSystemReader {
   private readonly readFile: ReadFile
   private readonly readDir: ReadDir
   private readonly exec: ExecFile
-  private readonly askHostTemp: HostTemp
+  private readonly askHostTemp: AskWindows
   private readonly mono: () => number
   private readonly timer: () => number
   /** At once for this computer's own; a promise for a host's over SSH. */

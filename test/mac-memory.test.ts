@@ -134,6 +134,7 @@ describe("Activity Monitor's formula", () => {
     // The same figure as hw.memsize − free − file-backed, the other way to write it.
     assert.equal(m.used, (1_048_576 - 20_000 - 200_000) * page)
     assert.equal(m.cached, (200_000 + 3_000) * page)
+    assert.equal(m.used + m.files! + 20_000 * page, m.total, 'with what is free, only the file-backed ones add up to all there is')
     assert.deepEqual([m.swapUsed, m.swapTotal, m.pressure, m.availablePercent, m.pageSize], [Math.round(6348.25 * 2 ** 20), 8192 * 2 ** 20, 'warning', 18, page])
     assert.equal(Math.round((m.used / GIB) * 100) / 100, 12.64)
   })

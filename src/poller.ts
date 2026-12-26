@@ -141,7 +141,8 @@ export const RESUME_QUIET_MS = 60_000
 export type PollerSettings = { fastIntervalMs: number; slowIntervalMs: number; health: HealthSettings; memoryRules?: MemoryRules }
 
 export type PollerDeps = {
-  ssh?: ReadonlyMap<string, RemoteReader>
+  /** Without their addresses, which are for the panel alone. */
+  ssh?: ReadonlyMap<string, Pick<RemoteReader, 'read' | 'close'>>
   /** How a host over SSH was chosen. One that the person added (`only`) is there whether Orca has it or
    *  not, and is then called its alias: that is shown here, and never logged. */
   kept?: (id: string) => Kept | undefined
@@ -1079,10 +1080,11 @@ export class FleetPoller {
     }
     const wasFresh = slot.beaconFresh
     slot.tracker = assessed.tracker
-    // Not every line says what it has moved, so the last that did of the same run counts. One of another run
-    // may be of a version that never does.
-    const { traffic } = [slot.latest, ...records].filter((one) => one?.traffic && one.run === latest?.run).at(-1) ?? {}
-    slot.latest = latest && traffic ? { ...latest, traffic } : latest
+    // What the machine is and what it has moved each day are not in every line: the last one of its run that
+    // says each of them counts. Another run may be of a version that never does.
+    let { about, traffic }: Partial<BeaconRecord> = slot.latest?.run === latest?.run ? (slot.latest ?? {}) : {}
+    for (const one of records) if (one.run === latest?.run) [about, traffic] = [one.about ?? about, one.traffic ?? traffic]
+    slot.latest = latest && { ...latest, ...(about && { about }), ...(traffic && { traffic }) }
     slot.latestKey = latest ? key : null
     slot.beaconFresh = assessed.fresh
     slot.beaconAge = assessed.ageMs

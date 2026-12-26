@@ -10,10 +10,11 @@
 //   request('fleet.minutes')    what one machine did before the half hour of its history (data/past.ts)
 //   request('fleet.coreMinutes') the same of its cores
 //   request('fleet.traffic')    how much one machine has received and sent each day (src/daily-traffic.ts)
+//   request('fleet.addresses')  the local addresses one machine has now (src/addresses.ts)
 //   request('fleet.about')      which version of Orca this is (orcaVersion)
 //   on('fleet.update')          every machine's state, and its last readings
 import { EXTRA_HISTORY_KEYS } from '../../../src/history.ts'
-import type { CliInfo, DayTotals, FleetSnapshot, FleetThresholds, FleetUpdate, HistoryColumns, MachineState, MachineView, Minutes, PackedCoreMinutes, PackedCores, Showing } from '../../../src/model.ts'
+import type { Adapter, CliInfo, DayTotals, FleetSnapshot, FleetThresholds, FleetUpdate, HistoryColumns, MachineState, MachineView, Minutes, PackedCoreMinutes, PackedCores, Showing } from '../../../src/model.ts'
 import type { ProcessAnswer } from '../model/processes.ts'
 import type { Asked } from './past.ts'
 import { say } from '../text/index.ts'
@@ -55,6 +56,8 @@ export type FleetBinding = {
   watchProcesses(id: string, intervalMs: number, listener: (answer: ProcessAnswer) => void): () => void
   /** The same with what it has moved each day; null where that is not known. */
   watchTraffic(id: string, intervalMs: number, listener: (traffic: DayTotals | null) => void): () => void
+  /** The same with its local addresses; none where they are not known. */
+  watchAdapters(id: string, intervalMs: number, listener: (adapters: Adapter[]) => void): () => void
   /** What each core of one machine has done in the last half hour; null where it is not kept. */
   cores(id: string): Promise<PackedCores | null>
   /** Each minute of one machine that is over, and of its cores: what is asked for, or null with none, as with a
@@ -343,6 +346,16 @@ export function createFleetBinding(orca: FleetOrca, options: FleetBindingOptions
     minutes: (id, asked) => ask('fleet.minutes', { id, ...asked }).then((answer) => answer?.minutes ?? null, noneIfUnknown),
     coreMinutes: (id, asked) => ask('fleet.coreMinutes', { id, ...asked }).then((answer) => answer?.minutes ?? null, noneIfUnknown),
     watchProcesses: (id, intervalMs, listener) => again(() => processes(id), intervalMs, listener),
+    // What was known is not left there when this time there is no answer: it may not be so any more.
+    watchAdapters: (id, intervalMs, listener) =>
+      again(
+        () =>
+          ask('fleet.addresses', { id })
+            .then((answer) => answer?.adapters ?? [])
+            .catch(() => []),
+        intervalMs,
+        listener
+      ),
     // With no answer nobody knows how much it is by now, nor which day it is there.
     watchTraffic: (id, intervalMs, listener) =>
       again(

@@ -10,19 +10,24 @@ import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
+import { aboutRunBounded, type Read } from '../src/about.ts'
+import { ownAdapters } from '../src/addresses.ts'
 import { readCpuName } from '../src/cpu-name.ts'
+import { readLinuxAbout } from '../src/linux-about.ts'
 import { LinuxProcessSampler } from '../src/linux-processes.ts'
-import { LinuxSystemReader, linuxSystemRunBounded } from '../src/linux-system.ts'
+import { createWslHostTemp, LinuxSystemReader, linuxSystemRunBounded } from '../src/linux-system.ts'
+import { isAppleChip, readMacAbout } from '../src/mac-about.ts'
 import { MacSystemReader, systemRunBounded } from '../src/mac-system.ts'
 import type { LocalSample, MacSystem, NetCount } from '../src/model.ts'
 import type { ProcessSource } from '../src/monitor.ts'
 import { processRunBounded, ProcessSampler, type ProcessTable } from '../src/processes.ts'
 import { LocalSampler, realOs, type SystemReader } from '../src/sampler.ts'
+import { readWindowsAbout } from '../src/win-about.ts'
 import { OWN_MODULES, PowerShellHost } from '../src/win-host.ts'
 import { WindowsOwners } from '../src/win-owners.ts'
 import { WindowsProcessSampler } from '../src/win-processes.ts'
 import { WindowsSystemReader } from '../src/win-system.ts'
-import { checkAll, LastTwo, ownCpu, ownMemory, patient, run, settled, sleep, startChild, startOf, used, within, work, type Verdict } from './smoke.ts'
+import { check, checkAll, LastTwo, ownCpu, ownMemory, patient, run, settled, sleep, startChild, startOf, used, within, work, type Verdict } from './smoke.ts'
 
 const platform = process.platform
 const cores = (): number => os.cpus().length
@@ -31,16 +36,22 @@ const isCount = (n: unknown): n is number => typeof n === 'number' && Number.isF
 let host: PowerShellHost | null = null
 let system: SystemReader
 let processes: ProcessSource
+/** What the computer is. */
+let readAbout: () => Promise<Read | null>
 if (platform === 'linux') {
-  system = new LinuxSystemReader({ exec: patient(linuxSystemRunBounded) })
+  const askWindows = createWslHostTemp()
+  system = new LinuxSystemReader({ exec: patient(linuxSystemRunBounded), hostTemp: askWindows })
   processes = new LinuxProcessSampler({ cores, deadlineMs: 60_000 })
+  readAbout = () => readLinuxAbout({ exec: patient(aboutRunBounded), askWindows })
 } else if (platform === 'win32') {
   host = new PowerShellHost()
   system = new WindowsSystemReader({ host })
   processes = new WindowsProcessSampler({ host, cores, owners: new WindowsOwners() })
+  readAbout = () => readWindowsAbout(process.env, patient(aboutRunBounded))
 } else if (platform === 'darwin') {
   system = new MacSystemReader({ exec: patient(systemRunBounded) })
   processes = new ProcessSampler({ cores, exec: patient(processRunBounded) })
+  readAbout = () => readMacAbout({ exec: patient(aboutRunBounded), apple: isAppleChip(os.cpus()[0]?.model) })
 } else {
   console.log(`nothing reads ${platform}`)
   process.exit(0)
@@ -118,6 +129,12 @@ async function main(): Promise<void> {
     console.log(`     this process: ${self ? show(self) : 'not found'}`)
   }
   checkAll(verdicts)
+  const said = await timed('what the computer is', readAbout)
+  console.log('about:', JSON.stringify(said?.about, null, 1))
+  check(said?.whole === true && !!said.about.system, `about: all of it could be read, and its system says which it is (${said?.about.system})`)
+  // How many, and not which: this may end up in a log that others read.
+  const adapters = await timed('its addresses', async () => ownAdapters())
+  check(adapters.length > 0 || !snapshot?.net, `addresses: ${adapters.length} adapters have one`)
 }
 
 /** Every system works a little for itself in some seconds, and this process does for its own. `whole`: this

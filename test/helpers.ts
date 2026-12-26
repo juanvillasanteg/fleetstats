@@ -21,6 +21,7 @@ export function macMemory(overrides: Partial<MacMemory> = {}): MacMemory {
     wired: 2.5 * GIB,
     compressed: 3 * GIB,
     cached: 2 * GIB,
+    files: 1.5 * GIB,
     swapUsed: GIB,
     swapTotal: 2 * GIB,
     pressure: 'normal',

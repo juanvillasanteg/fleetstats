@@ -130,6 +130,15 @@ export const PROGRAMS: readonly Program[] = [
   },
   {
     on: 'Windows',
+    files: ['%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'],
+    asks: [['-NoProfile', '-NonInteractive', '-Command', '<the script in src/win-about.ts>']],
+    // WMI has the serial number of each module of memory too. Each of these is asked for some properties by
+    // their names, and that is not one of them.
+    uses: ['New-Object', 'ConvertTo-Json', 'Get-CimInstance', 'Win32_OperatingSystem', 'Win32_PhysicalMemory', 'Win32_PhysicalMemoryArray', 'Microsoft.Win32.Registry', 'System.Text.UTF8Encoding'],
+    why: 'Which Windows it is, which computer or board, and what memory it has. Once, and it ends: apart from the one above, for a slow answer to hold up nothing.'
+  },
+  {
+    on: 'Windows',
     files: ['%SystemRoot%\\System32\\nvidia-smi.exe', '%ProgramFiles%\\NVIDIA Corporation\\NVSMI\\nvidia-smi.exe'],
     asks: [['--query-gpu=utilization.gpu,temperature.gpu,power.draw,memory.used,memory.total,name,pci.bus_id', '--format=csv,noheader,nounits']],
     why: "An NVIDIA GPU's temperature and power. Not on a laptop, where asking would wake the GPU."
@@ -162,6 +171,12 @@ export const PROGRAMS: readonly Program[] = [
   },
   {
     on: 'Linux',
+    files: ['/usr/bin/grep', '/bin/grep'],
+    asks: [['-hE', '^E:MEMORY_(ARRAY_NUM_DEVICES|DEVICE_[0-9]+_(SIZE|TYPE|FORM_FACTOR|LOCATOR|SPEED_MTS|CONFIGURED_SPEED_MTS|MANUFACTURER|PART_NUMBER))=', '/run/udev/data/+dmi:id']],
+    why: "What memory it has, once. That file of systemd's has the serial number of each module too: `grep` takes only the lines that are wanted, so that FleetStats never reads the others."
+  },
+  {
+    on: 'Linux',
     files: ['/usr/bin/lscpu'],
     asks: [[]],
     why: 'What an ARM processor is called, where Node does not know it. Once.'
@@ -176,8 +191,11 @@ export const PROGRAMS: readonly Program[] = [
     on: 'WSL',
     files: ['/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe'],
     asks: [['-NoProfile', '-NonInteractive', '-Command', '<the script in src/linux-system.ts>']],
-    uses: ['New-Object', 'Get-CimInstance', 'Invoke-CimMethod', 'GSA1_ACPIMethod', 'ZFCGetCurrentTemp', 'System.Diagnostics.PerformanceCounterCategory'],
-    why: "The processor's temperature and power, which WSL does not have and its Windows does. GSA1_ACPIMethod is how a Gigabyte board says its temperature; other boards do not have it."
+    uses: [
+      'New-Object', 'Get-CimInstance', 'Invoke-CimMethod', 'GSA1_ACPIMethod', 'ZFCGetCurrentTemp', 'System.Diagnostics.PerformanceCounterCategory',
+      'ConvertTo-Json', 'Win32_PhysicalMemory', 'Win32_PhysicalMemoryArray', 'Microsoft.Win32.Registry', 'System.Convert', 'System.Text.Encoding'
+    ],
+    why: "The processor's temperature and power, which WSL does not have and its Windows does; and once, which computer or board that is, and what memory it has, without the serial number of any of it. GSA1_ACPIMethod is how a Gigabyte board says its temperature; other boards do not have it."
   },
 
   // --- Mac -----------------------------------------------------------------------------------
@@ -193,9 +211,10 @@ export const PROGRAMS: readonly Program[] = [
     asks: [
       ['-n', 'hw.memsize', 'vm.swapusage', 'kern.memorystatus_vm_pressure_level', 'kern.memorystatus_level'],
       ['-n', 'hw.perflevel0.logicalcpu', 'hw.perflevel1.logicalcpu'],
-      ['-n', 'hw.logicalcpu', 'hw.memsize', 'kern.boottime', 'machdep.cpu.brand_string']
+      ['-n', 'hw.logicalcpu', 'hw.memsize', 'kern.boottime', 'machdep.cpu.brand_string'],
+      ['-n', 'kern.osproductversion', 'hw.model', 'hw.memsize']
     ],
-    why: 'How much memory there is, its pressure and its swap; how many cores are for performance and how many for efficiency; and, of a host over SSH, its processor and when it started.'
+    why: 'How much memory there is, its pressure and its swap; how many cores are for performance and how many for efficiency; its version of macOS and which model it is; and, of a host over SSH, its processor and when it started.'
   },
   {
     on: 'Mac',
@@ -251,6 +270,25 @@ export const PROGRAMS: readonly Program[] = [
       'IOServiceMatching', 'IOServiceGetMatchingService', 'IOServiceOpen', 'IOServiceClose', 'IOObjectRelease', 'IOConnectCallStructMethod'
     ],
     why: "The temperature of the processor and the GPU, from the Mac's own sensors. It only reads them."
+  },
+  {
+    on: 'Mac',
+    files: ['/usr/bin/osascript'],
+    asks: [['-l', 'JavaScript', '-e', '<the script in src/mac-about.ts>']],
+    uses: ['Foundation', 'IOKit', 'NSString', 'IORegistryEntryFromPath', 'IORegistryEntryCreateCFProperty', 'IOObjectRelease'],
+    why: "The name the Mac is sold by, once. It asks for that one property: `system_profiler` would say the serial number beside it."
+  },
+  {
+    on: 'Mac',
+    files: ['/usr/sbin/system_profiler'],
+    asks: [['SPMemoryDataType', '-json']],
+    why: "The type and the maker of its memory, once. Only on a Mac with an Apple chip: of the others it would say the serial number of each module."
+  },
+  {
+    on: 'Mac',
+    files: ['/usr/sbin/scutil'],
+    asks: [['--nwi']],
+    why: 'The local addresses of a host over SSH, only while the panel shows them.'
   }
 ]
 
@@ -261,7 +299,8 @@ type HostScript = {
   /** The commands in the script, from the system's own folders. Those of the shell itself, such as
    *  `read` and `printf`, start nothing and are not here. */
   uses: readonly string[]
-  /** The frameworks and functions in the script that `osascript` is given (MAC_HELPER_SCRIPT). */
+  /** The frameworks and functions in the scripts that `osascript` is given (MAC_HELPER_SCRIPT, and
+   *  MAC_NAME_SCRIPT once). */
   helper?: readonly string[]
   why: string
 }
@@ -269,8 +308,8 @@ type HostScript = {
 export const OVER_SSH: readonly HostScript[] = [
   {
     on: 'Linux',
-    uses: ['/bin/sh', '/usr/bin/env', '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe', 'awk', 'df', 'grep', 'ls', 'lscpu', 'readlink', 'sleep', 'uname'],
-    why: "The same figures as on this computer when it runs Linux, from the same files: `grep` and `awk` read them, `ls` says whose a process is and the name of what it runs (`readlink` that name, with BusyBox), `df` how full a disk is, `lscpu` the name of an ARM processor, and `sleep` counts the time after which the script ends by itself. PowerShell only in WSL. It can also be asked for the programs of Linux and WSL above, and for no other."
+    uses: ['/bin/sh', '/usr/bin/env', '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe', 'awk', 'df', 'grep', 'ip', 'ls', 'lscpu', 'readlink', 'sleep', 'uname'],
+    why: "The same figures as on this computer when it runs Linux, from the same files: `grep` and `awk` read them, `ip` says its local addresses, only while the panel shows them, `ls` says whose a process is and the name of what it runs (`readlink` that name, with BusyBox), `df` how full a disk is, `lscpu` the name of an ARM processor, and `sleep` counts the time after which the script ends by itself. PowerShell only in WSL. It can also be asked for the programs of Linux and WSL above, and for no other."
   },
   {
     on: 'Mac',
@@ -278,6 +317,7 @@ export const OVER_SSH: readonly HostScript[] = [
     helper: [
       'Foundation', 'IOKit', 'NSData', 'NSMakeRange', 'NSMutableData', 'NSProcessInfo', 'NSString', 'mach_host_self', 'mach_task_self',
       'IOServiceMatching', 'IOServiceGetMatchingService', 'IOServiceOpen', 'IOServiceClose', 'IOObjectRelease', 'IOConnectCallStructMethod',
+      'IORegistryEntryFromPath', 'IORegistryEntryCreateCFProperty',
       'host_processor_info', 'getloadavg', 'vm_deallocate', 'memcpy', 'read', 'write', 'exit'
     ],
     why: "It is asked for the programs of Mac above, and for no other. `osascript` is kept running, for the temperatures and for how busy each core is, which it asks the kernel; it reads the questions and writes the answers by itself. `top` is kept running too, for the memory of each process, and `awk` marks what it says."

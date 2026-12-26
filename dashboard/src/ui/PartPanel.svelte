@@ -73,6 +73,8 @@
         <DaysCard days={block.days} {whose} {look} />
       {:else if block.kind === 'processes'}
         <section class="card"><ProcessTable {panel} /></section>
+      {:else if block.kind === 'stats'}
+        <section class="card"><Block {block} {whose} {look} {period} {now} /></section>
       {:else if 'title' in block && block.title}
         <section class="card">
           <Title title={block.title} note={block.note} />

@@ -1,5 +1,6 @@
 // Merges what we know about one machine (local sample, Orca diagnostics, remote beacon) into
 // the single model the panel and status bar read.
+import { isWslRelease } from './linux-system.ts'
 import { assessHealth, macFiguresFresh, rank, type HealthSettings, type MemoryRules } from './health.ts'
 import type {
   BeaconRecord,
@@ -205,7 +206,9 @@ export function mergeMachine(input: MergeInput): MachineState {
       arch: known?.arch || null,
       cpuModel: known?.cpuModel || null,
       cores: known?.cores ?? diag?.host.cores ?? null,
-      uptimeSec: local ? local.uptimeSec : fresh ? fresh.uptimeSec : null
+      uptimeSec: local ? local.uptimeSec : fresh ? fresh.uptimeSec : null,
+      ...(known?.platform === 'linux' && isWslRelease(known.release) && { wsl: true as const }),
+      ...(known?.about && { about: known.about })
     },
     cpu,
     memory,

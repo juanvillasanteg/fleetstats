@@ -300,6 +300,7 @@ describe('a host over SSH', () => {
           seq += 1
           return [{ line: encodeBeacon(localSample({ t: time.now(), hostname: 'build' }), { run: 'abcd12', seq, intervalMs: 5_000 })!, counted: { netCount: { of: 'eth0', rx: counts.get(alias)!, tx: 5 * GB, at: seq }, uptimeSec: Math.round((time.now() - NINE) / 1_000) + 500_000 } }]
         },
+        adapters: async () => [],
         close: () => undefined
       })
     }

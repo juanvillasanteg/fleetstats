@@ -20,7 +20,7 @@ const plain = (text: string): string => text.replaceAll('\u00a0', ' ')
 
 const machine = SCENES.three(NOW).find(({ id }) => id === 'linux-amd')!
 const hostWith = (traffic: DayTotals | null, over = {}): Host =>
-  hostOf({ ...machine, ...over }, { machines: [machine], now: NOW, period: 1_800_000, rate: 2_000, thresholds: THRESHOLDS, fahrenheit: false }, null, processesOf(machine, null, 'machine'), 'cpu', null, traffic)
+  hostOf({ ...machine, ...over }, { machines: [machine], now: NOW, period: 1_800_000, rate: 2_000, thresholds: THRESHOLDS, fahrenheit: false }, null, processesOf(machine, null, 'machine'), { traffic })
 /** The block of the panel. */
 function blockOf(traffic: DayTotals | null, over = {}): Days | undefined {
   const block = panelOf('network', hostWith(traffic, over)).blocks.find(({ kind }) => kind === 'days')
