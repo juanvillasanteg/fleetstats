@@ -25,14 +25,17 @@ export const SYSTEM_WAIT_MS = 250
 
 /** Reads a Mac's memory; src/mac-memory.ts's MacMemoryReader. */
 export type MemoryReader = { read(): Promise<MacMemory | null> }
+/** How long this computer's virtual machines have run, in ms, all added up. `set` is another number once one
+ *  of them has gone: then how long they ran between two readings is not known. */
+export type Guests = { ms: number; set: number }
 /** Reads network, disk, GPU, battery and temperatures: src/mac-system.ts's MacSystemReader,
  *  src/linux-system.ts's LinuxSystemReader or src/win-system.ts's WindowsSystemReader. `refresh`
  *  runs what is due, more often for some parts while a panel shows the machine (`watched`);
  *  `snapshot` gives what is known now with its ages. On Windows a refresh calls `guests` as soon as it
- *  knows how long this computer's virtual machines have run, in ms, or with null if that is not known: with
+ *  knows how long this computer's virtual machines have run, or with null if that is not known: with
  *  the answer of an earlier one, if that is still on its way. `netCount`: what the counters that the network's
  *  speed is worked out from said last. */
-export type SystemReader = { refresh(watched?: boolean, guests?: (ms: number | null) => void): Promise<void>; snapshot(): MacSystem | null; netCount?(): NetCount | null }
+export type SystemReader = { refresh(watched?: boolean, guests?: (guests: Guests | null) => void): Promise<void>; snapshot(): MacSystem | null; netCount?(): NetCount | null }
 
 /** In ms. `irq` is what it takes to serve interrupts; on Linux, those of software too (src/linux-cpus.ts). */
 export type CpuTimes = { user: number; nice: number; sys: number; idle: number; irq: number }
@@ -151,8 +154,8 @@ type Times = {
   at: number
   /** What `systemTime` said. */
   system: number
-  /** How long the virtual machines had run; null if not known. */
-  guests: number | null
+  /** What the virtual machines had run; null if not known. */
+  guests: Guests | null
 }
 
 /**
@@ -230,9 +233,9 @@ export class LocalSampler {
     let waiting = true
     let refresh: Promise<void>
     try {
-      refresh = this.system.refresh(watched, (ms) => {
-        if (waiting) this.taken = this.readTimes(ms)
-        else if (ms !== null) this.late = this.readTimes(ms)
+      refresh = this.system.refresh(watched, (guests) => {
+        if (waiting) this.taken = this.readTimes(guests)
+        else if (guests !== null) this.late = this.readTimes(guests)
       }).catch(() => undefined)
     } catch {
       return Promise.resolve()
@@ -308,8 +311,7 @@ export class LocalSampler {
     this.previous = times
     this.taken = this.late = null
     const platform = String(src.platform() ?? '')
-    // Less than there was: one of them has ended, and took its time with it.
-    const ran = guests === null || before.guests === null || guests < before.guests ? null : guests - before.guests
+    const ran = guests && guests.set === before.guests?.set ? guests.ms - before.guests.ms : null
     const guestMs = platform === 'win32' ? ran : 0
     const delta = cpuDelta(before.cpus, cpus, { platform, elapsedMs: at - before.at, guestMs, ...(src.systemTime && { systemMs: system - before.system }) })
     const load = src.loadavg()
@@ -360,7 +362,7 @@ export class LocalSampler {
     return sample
   }
 
-  private readTimes(guests: number | null): Times {
+  private readTimes(guests: Guests | null): Times {
     return { cpus: this.readCpus(), at: this.mono(), system: this.source.systemTime?.() ?? 0, guests }
   }
 

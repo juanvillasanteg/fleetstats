@@ -245,7 +245,7 @@ export class MemoryAlerts {
     const memory = reading.memory
     const mac = memory?.kind === 'used' ? (memory.mac ?? null) : null
     const name = plainName(reading.name, reading.id)
-    const headline = (memory && pressureWords(memory)) ?? t('alert.memoryLevel', { level: t(`level.${level}`) })
+    const headline = (memory && pressureWords(memory, level)) ?? t('alert.memoryLevel', { level: t(`level.${level}`) })
     // Only a Mac's own reading is RAM in use; Orca's figure on a Mac is pressure, and is never
     // called "used".
     let numbers: string

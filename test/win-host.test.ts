@@ -181,8 +181,9 @@ function Counters($name) {
    *  in units of 100 ns, or null when the counters cannot be read; `root`, whether Windows' hypervisor
    *  runs; and `programs`, those that are open. */
   type Guests = { runs: Record<string, number> | null; root?: boolean; programs?: string[]; product?: string }
+  type Told = { t: number; s: number } | null
   /** What the script says of them at each reading. */
-  async function vmsOf(readings: Guests[]): Promise<unknown[]> {
+  async function vmsOf(readings: Guests[]): Promise<Told[]> {
     const instances = (of: Record<string, number>): string => `@{ '% total run time' = @{ ${Object.entries(of).map(([name, ran]) => `'${name}' = @{ RawValue = [long]${ran} }`).join('; ')} } }`
     const given = readings.map(({ runs, root = true, programs = ['explorer'], product = 'WinNT' }) => `@{ runs = ${runs ? instances(runs) : '$null'}; root = ${instances(root ? { _total: 90_000, 'root vp 0': 90_000 } : {})}; programs = @(${programs.map((name) => `@{ ProcessName = '${name}' }`).join(', ')}); product = '${product}' }`)
     const script = `
@@ -202,8 +203,8 @@ function Counters($name) {
         .replace(/\[Microsoft\.Win32\.Registry\]::GetValue\([^)]*ProductOptions[^)]*\)/, '$readings[$turn].product')
     const host = new PowerShellHost({ spawn: (file, _args, env) => realSpawnHost(file, [...HOST_FLAGS, script], env) })
     try {
-      const said: unknown[] = []
-      for (const _ of readings) said.push(await host.request('vms', 60_000))
+      const said: Told[] = []
+      for (const _ of readings) said.push((await host.request('vms', 60_000)) as Told)
       return said
     } finally {
       host.stop()
@@ -212,18 +213,42 @@ function Counters($name) {
 
   test('the script, of the virtual machines: how long they have run, none, or that nobody knows', async () => {
     const two = { _total: 70_000_000, 'one:hv vp 0': 40_000_000, 'one:hv vp 1': 10_009_999, 'two:hv vp 0': 20_000_000 }
-    const cases: [Guests, unknown, string][] = [
-      [{ runs: two }, { t: 7_000 }, 'of all of them, in ms, and not of the root'],
-      [{ runs: { _total: 0 }, programs: ['vmmemCmZygote'] }, { t: 0 }, 'the hypervisor has none'],
-      [{ runs: {}, root: false }, { t: 0 }, 'it does not run, and there is no program of another'],
+    const cases: [Guests, number | null, string][] = [
+      [{ runs: two }, 7_000, 'of all of them, in ms, and not of the root'],
+      [{ runs: { _total: 0 }, programs: ['vmmemCmZygote'] }, 0, 'the hypervisor has none'],
+      [{ runs: {}, root: false }, 0, 'it does not run, and there is no program of another'],
       [{ runs: {}, root: false, programs: ['explorer', 'vmware-vmx'] }, null, "another maker's"],
       [{ runs: null, programs: ['vmmemWSL'] }, null, 'there is one, and the counters are not for this user'],
-      [{ runs: null }, { t: 0 }, 'they are not, and there is none'],
+      [{ runs: null }, 0, 'they are not, and there is none'],
       [{ runs: two, product: 'ServerNT' }, null, 'Windows Server does not count them in its own time'],
-      [{ runs: { _total: 0 }, product: 'ServerNT' }, { t: 0 }, 'nor has it any']
+      [{ runs: { _total: 0 }, product: 'ServerNT' }, 0, 'nor has it any']
     ]
     const said = await vmsOf(cases.map(([given]) => given))
-    for (const [i, [, wanted, why]] of cases.entries()) assert.deepEqual(said[i], wanted, why)
+    for (const [i, [, wanted, why]] of cases.entries()) assert.equal(said[i]?.t ?? null, wanted, why)
+  })
+
+  test('the script, of the virtual machines: whether one of them has gone', async () => {
+    const one = { 'one:hv vp 0': 40_000_000 }
+    const cases: [Record<string, number> | null, boolean, string][] = [
+      [{ ...one, 'two:hv vp 0': 20_000_000 }, false, 'nobody knows of any before'],
+      [{ ...one, 'two:hv vp 0': 30_000_000 }, false, 'they go on'],
+      [null, false, 'it could not be read, which changes nothing'],
+      [{ ...one, 'two:hv vp 0': 30_000_000 }, false, 'nor does it that none has run'],
+      [{ 'one:hv vp 0': 90_000_000 }, true, 'the other has closed, though all together have run for longer'],
+      [{ 'three:hv vp 0': 95_000_000 }, true, 'as many, but another'],
+      [{ 'three:hv vp 0': 10_000_000 }, true, 'it has closed and started again'],
+      [{ 'three:hv vp 0': 10_000_000, 'three:hv vp 1': 0 }, false, 'one that starts, and what it has run is of this time'],
+      [{}, true, 'none is left'],
+      [{}, false, 'nor is there any yet']
+    ]
+    const said = await vmsOf(cases.map(([runs]) => ({ runs: runs && { _total: 0, ...runs }, programs: runs ? ['explorer'] : ['vmmemWSL'] })))
+    assert.equal(said[2], null)
+    let last = said[0]!.s
+    for (const [i, [, changes, why]] of cases.entries()) {
+      const set = said[i]?.s ?? last
+      assert.equal(set > last, changes, why)
+      last = set
+    }
   })
 
   describe('the script, with the network', () => {

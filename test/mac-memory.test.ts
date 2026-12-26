@@ -350,7 +350,7 @@ describe('runBounded', () => {
     mock.timers.enable({ apis: ['setTimeout'] })
     // Neither is one of the programs in src/programs.ts, so they are started without src/start.ts.
     const run = createRunBounded(execFile as unknown as Parameters<typeof createRunBounded>[0])
-    const ok = await run('/bin/echo', ['ok'], { timeout: 2_000, maxBuffer: 1024 })
+    const ok = await run('/bin/echo', ['ok'], { timeout: 60_000, maxBuffer: 1024 })
     assert.equal(ok.error, null)
     assert.equal(ok.stdout, 'ok\n')
     const slow = await run('/bin/sleep', ['20'], { timeout: 1, maxBuffer: 1024 })

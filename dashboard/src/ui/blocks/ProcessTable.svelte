@@ -186,4 +186,14 @@
     th.energy { width: 50px; }
     th.memory { width: 60px; }
   }
+  /* With so little, what the figures and the heads can spare is for the names. */
+  @media (max-width: 280px) {
+    table { font-size: 12px; }
+    th { font-size: 11px; }
+    th button + button { margin-left: 6px; }
+    th.cpu { width: 42px; }
+    th.energy { width: 40px; }
+    th.memory { width: 55px; }
+    .who { padding-left: 19px; }
+  }
 </style>

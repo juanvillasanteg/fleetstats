@@ -103,6 +103,13 @@ describe('memory alerts', () => {
     assert.equal(at(20, macState(warning)), null, 'easing back to strained is not an alert')
   })
 
+  test('the title is of what made it critical, and not of a milder word of macOS', () => {
+    const { at } = alerts()
+    const notice = at(0, macState({ ...critical, pressure: 'warning' }))
+    assert.equal(notice?.level, 'critical')
+    assert.equal(notice?.title, 'Mac mini: memory pressure 96%')
+  })
+
   test('straight to critical is one alert, at critical, on its first reading', () => {
     const { at } = alerts()
     assert.equal(at(0, macState(critical))?.level, 'critical')
