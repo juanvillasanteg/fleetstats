@@ -101,6 +101,11 @@ export const NVIDIA_VENDOR = 0x10de
 /** What the script answers to; anything else is answered `null`. */
 export const HOST_COMMANDS = ['mem', 'net', 'disk', 'vol', 'gpu', 'bat', 'proc', 'temp', 'pow', 'vms', 'find'] as const
 
+/** The first line of whatever PowerShell is given: only its own modules. Before its first command it
+ *  may look through every one that has been installed, for this user or for all, which where there are
+ *  hundreds took over 20 s on a Windows with an ARM processor. It holds for that process alone. */
+export const OWN_MODULES = String.raw`$env:PSModulePath = $PSHOME + '\Modules'`
+
 /**
  * The script, as powershell.exe is given it after `-Command`. Three things it must never hold:
  *   a double quote    Windows passes arguments as one command line, and a quote in one has to be
@@ -115,6 +120,7 @@ export const HOST_COMMANDS = ['mem', 'net', 'disk', 'vol', 'gpu', 'bat', 'proc',
  * as the entry of that name (a process called `values`, say).
  */
 export const HOST_SCRIPT = String.raw`
+${OWN_MODULES}
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $utf8 = New-Object System.Text.UTF8Encoding($false)
@@ -497,8 +503,11 @@ const realTimers: Timers = {
 
 /** A new process's first answer may take this much longer than the request's own timeout:
  *  PowerShell has to start first (an estimate: well under a second as a rule, several on a
- *  computer that is busy, as one often is just after signing in). */
+ *  computer that is busy, as one often is just after signing in). On a computer where it takes
+ *  longer still, each one that is ended without a word gives the next twice as long, up to
+ *  HOST_START_MAX_MS: with the same time for all, none would ever get to answer. */
 export const HOST_START_MS = 10_000
+export const HOST_START_MAX_MS = 60_000
 /** After a process that ended, stalled or could not be started, the next one waits: 5 s, then
  *  twice as long each time up to 5 minutes, and 5 s again only after a process that lasted
  *  5 minutes. */
@@ -566,6 +575,8 @@ export class PowerShellHost {
   private nextId = 1
   private pause: unknown = null
   private restartDelay = HOST_RESTART_MIN_MS
+  /** What the first run of a command is given on top of its own time. */
+  private startMs = HOST_START_MS
   /** When the running process was started, and how many in a row have ended without answering. */
   private startedAt = 0
   private barren = 0
@@ -599,7 +610,7 @@ export class PowerShellHost {
    * Asks for one reading: the parsed JSON of the answer, or null when there is none (the read
    * failed, PowerShell did not answer in time, it ended, it is not running and may not be started
    * yet, or the command is being left alone). "In time" is `timeoutMs` from when the request is
-   * sent, and HOST_START_MS more for a command's first run in a process. The time a request waits
+   * sent, and HOST_START_MS or more for a command's first run in a process. The time a request waits
    * for the ones before it does not count, so a caller with a deadline of its own keeps its own.
    */
   request(command: string, timeoutMs: number): Promise<unknown | null> {
@@ -681,7 +692,7 @@ export class PowerShellHost {
       },
       // The first run of a command in a process may load the performance counters or WMI,
       // which can take seconds: it gets the allowance a new process's first answer does.
-      next.timeoutMs + (this.warm.has(next.command) ? 0 : HOST_START_MS)
+      next.timeoutMs + (this.warm.has(next.command) ? 0 : this.startMs)
     )
     this.active = { ...next, id, timer, sentAt: this.mono() }
     try {
@@ -783,7 +794,10 @@ export class PowerShellHost {
     const lasted = this.child !== null && this.mono() - this.startedAt >= HOST_RESTART_MAX_MS
     // A process that was only slow (a disk busy after sign-in) is not one that cannot run: only
     // one that ended, or never started, without a word counts towards giving up.
-    if (!this.answered && !timedOut) this.barren += 1
+    if (!this.answered) {
+      if (timedOut) this.startMs = Math.min(HOST_START_MAX_MS, this.startMs * 2)
+      else this.barren += 1
+    }
     this.kill()
     this.release()
     if (this.stopped || this.pause !== null) return

@@ -13,6 +13,7 @@ import {
   HOST_QUEUE_MAX,
   HOST_RESTART_MAX_MS,
   HOST_SCRIPT,
+  HOST_START_MAX_MS,
   HOST_START_MS,
   PowerShellHost,
   powershellPath,
@@ -672,11 +673,35 @@ describe('the PowerShell host', () => {
     host.stop()
   })
 
+  test('where PowerShell takes longer to start than it is given, the next one is given twice as long, up to a minute', async () => {
+    const { time, ps, host } = setup()
+    for (const given of [HOST_START_MS, 2 * HOST_START_MS, 4 * HOST_START_MS, HOST_START_MAX_MS, HOST_START_MAX_MS]) {
+      const asked = host.request('net', 1_000)
+      time.advance(1_000 + given - 1)
+      assert.equal(ps.children.at(-1)!.killed, null, `${given} ms and its own time`)
+      time.advance(1)
+      assert.equal(await asked, null)
+      assert.equal(ps.running().length, 0)
+      time.advance(HOST_RESTART_MAX_MS)
+    }
+    // One that answers at last, and is as slow with the first run of anything else.
+    const net = host.request('net', 1_000)
+    time.advance(HOST_START_MAX_MS)
+    const child = ps.children.at(-1)!
+    child.say(`${child.written.at(-1)!.split(' ')[0]} 1\n`)
+    assert.equal(await net, 1)
+    const disk = host.request('disk', 1_000)
+    time.advance(HOST_START_MAX_MS)
+    child.say(`${child.written.at(-1)!.split(' ')[0]} 2\n`)
+    assert.equal(await disk, 2)
+    host.stop()
+  })
+
   test('a PowerShell that is only slow to start is not taken for one that cannot run', async () => {
     const { time, ps, host } = setup()
     for (let i = 0; i < HOST_GIVE_UP_STARTS + 2; i += 1) {
       const asked = host.request('net', 1_000)
-      time.advance(1_000 + HOST_START_MS)
+      time.advance(1_000 + HOST_START_MAX_MS)
       assert.equal(await asked, null, 'its first answer did not come in time')
       time.advance(HOST_RESTART_MAX_MS)
     }

@@ -84,6 +84,7 @@ import {
 } from './mac-system.ts'
 import type { BatteryReading, MacSystem, MemoryPair, NetReading, TempReading, VolumeReading } from './model.ts'
 import { spawn } from './start.ts'
+import { OWN_MODULES } from './win-host.ts'
 
 export const PROC_NET_ROUTE_PATH = '/proc/net/route'
 export const PROC_NET_IPV6_ROUTE_PATH = '/proc/net/ipv6_route'
@@ -155,6 +156,7 @@ export const WSL_HOST_TEMP_ARGS = [
   '-NonInteractive',
   '-Command',
   [
+    `${OWN_MODULES};`,
     '$g = $true;',
     'while ($null -ne ($q = [Console]::In.ReadLine())) {',
     "$t = ''; $w = '';",

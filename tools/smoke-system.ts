@@ -18,7 +18,7 @@ import type { LocalSample, MacSystem } from '../src/model.ts'
 import type { ProcessSource } from '../src/monitor.ts'
 import { processRunBounded, ProcessSampler, type ProcessTable } from '../src/processes.ts'
 import { LocalSampler, realOs, type SystemReader } from '../src/sampler.ts'
-import { PowerShellHost } from '../src/win-host.ts'
+import { OWN_MODULES, PowerShellHost } from '../src/win-host.ts'
 import { WindowsOwners } from '../src/win-owners.ts'
 import { WindowsProcessSampler } from '../src/win-processes.ts'
 import { WindowsSystemReader } from '../src/win-system.ts'
@@ -50,7 +50,7 @@ if (platform === 'linux') {
 function displayAdapters(): string {
   try {
     const root = process.env.SystemRoot ?? process.env.windir ?? 'C:\\Windows'
-    const command = 'Get-CimInstance Win32_VideoController | Select-Object Name, PNPDeviceID, InfFilename | ConvertTo-Json -Compress'
+    const command = `${OWN_MODULES}; Get-CimInstance Win32_VideoController | Select-Object Name, PNPDeviceID, InfFilename | ConvertTo-Json -Compress`
     return execFileSync(`${root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`, ['-NoProfile', '-NonInteractive', '-Command', command], { encoding: 'utf8', timeout: 30_000 }).trim() || 'none'
   } catch (error) {
     return `could not be listed (${error instanceof Error ? error.message.split('\n')[0] : 'error'})`
