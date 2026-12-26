@@ -133,7 +133,7 @@ It has to connect without asking for anything: with a key, and with the host alr
 
 ### CPU and processes
 
-- **User and System** are the programs' part and the system's own. On Windows and Linux, what runs in a virtual machine or in WSL is of the programs. What a Mac does with it has not been checked. There is only the total when Windows does not say how long its virtual machines have run, or says it too late, as a very busy one does now and then, and in a reading in which one closes.
+- **User and System** are the programs' part and the system's own. On Windows and Linux, what runs in a virtual machine or in WSL is of the programs. What a Mac does with it has not been checked. There is only the total when Windows does not say how long its virtual machines have run, or says it too late, as a very busy one does now and then, and in a reading in which a virtual machine closes.
 - **On Linux the CPU comes to what `top` says.** Serving interrupts is work, and of the system. What the host of a virtual machine takes from it (`st`) is not work of that computer.
 - **The memory of a process** is Task Manager's on Windows and Activity Monitor's on a Mac. On Linux files and shared memory are left out, so it is less than the `RES` of `top`; where the system does not tell them apart it is `RES`, and the memory panel says so. What several copies of a process have in common is counted in each.
 - **A paired host sends its busiest processes**, about 60, every 30 seconds. This computer and the hosts read over SSH have the full list, to search and sort.
