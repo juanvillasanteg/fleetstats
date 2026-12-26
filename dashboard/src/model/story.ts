@@ -84,6 +84,13 @@ export function howOf(machine: MachineView, fleet: Fleet): Note {
   return noteOf([say(`state.${status.level}`), storyOf(machine, status, fleet)])
 }
 
+/** The same where there is only room for what is wrong: a warning, which is red, or that it does not
+ *  answer. Null for any other. */
+export function wrongOf(machine: MachineView, fleet: Fleet): (Note & { red: boolean }) | null {
+  const { alarm, level } = statusOf(machine)
+  return alarm || level === 'offline' ? { ...howOf(machine, fleet), red: alarm } : null
+}
+
 function storyOf(machine: MachineView, status: Status, fleet: Fleet): string {
   const { now } = fleet
   if (status.level === 'connecting') return say('story.connecting')

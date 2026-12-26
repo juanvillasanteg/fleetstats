@@ -1600,6 +1600,61 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }
   })
 
+  test('the panel of a component says how its host is only when something is wrong, as the overview does, and while it is open', () =>
+    on({ live: false, clock: true }, async (page) => {
+      const line = sheet(page).locator('.names p')
+      const word = line.getByRole('status')
+      const answer = (cpu: number, online = true): Promise<void> =>
+        page.evaluate(([cpu, online]) => window.fake.change((machines) => machines.map((machine) => (machine.id === 'wsl' ? { ...machine, online: online as boolean, status: online ? 'online' : 'offline', cpu: { ...machine.cpu, percent: cpu as number }, health: { ...machine.health, level: cpu > 85 ? 'strained' : 'ok', cpu: cpu > 85 ? 'strained' : 'ok' } } : machine))), [cpu, online] as const)
+      const how = page.locator('[data-id="wsl"] .how > span').first()
+      /** What the line has in sight, and what the panel is called. */
+      const said = async (): Promise<[string, string | null]> => [await line.evaluate((line) => {
+        const copy = line.cloneNode(true) as HTMLElement
+        copy.querySelectorAll('.spoken').forEach((one) => one.remove())
+        return copy.textContent!.trim()
+      }), await sheet(page).getAttribute('aria-label')]
+      await answer(90)
+      await how.getByText('Strained').waitFor()
+      const red = await ink(how)
+      await answer(40, false)
+      await how.getByText('Offline').waitFor()
+      const grey = await ink(how)
+      await answer(40)
+      await how.getByText('Healthy').waitFor()
+      await graph(page, 'wsl', 'disk').click()
+      await line.waitFor()
+      assert.deepEqual([await said(), await word.textContent()], [['desk-wsl', 'Disk, desk-wsl'], ''], 'nothing when all is well')
+      await answer(90)
+      await word.getByText('Strained').waitFor()
+      assert.deepEqual([await said(), await ink(word)], [['Strained · desk-wsl', 'Disk, desk-wsl, Strained'], red])
+      assert.match((await word.locator('..').getAttribute('title'))!, /^CPU is above 85%\.$/)
+      await answer(40, false)
+      await word.getByText('Offline').waitFor()
+      assert.deepEqual([await said(), await ink(word)], [['Offline · desk-wsl', 'Disk, desk-wsl, Offline'], grey])
+      await answer(40)
+      await word.getByText('Offline').waitFor({ state: 'detached' })
+      assert.equal((await said())[0], 'desk-wsl')
+    }))
+
+  test('with no room in that line the model goes first, then the name is cut, and never how the host is', () =>
+    on(at('linux-amd', 'cpu'), async (page) => {
+      const line = sheet(page).locator('.names p')
+      const named = (name: string): Promise<void> => page.evaluate((name) => window.fake.change((machines) => machines.map((machine) => (machine.id === 'linux-amd' ? { ...machine, name } : machine))), name)
+      /** Of the word, the name and the model: whether it is seen, and whether it is whole. */
+      const seen = async (width: number): Promise<string> => {
+        await page.setViewportSize({ width, height: 900 })
+        return line.evaluate((line) => [line.querySelector('[role=status]')!, line.querySelector('.who > .cut')!, line.querySelector('.model')!].map((one) => {
+          const [box, its] = [line.getBoundingClientRect(), one.getBoundingClientRect()]
+          return its.top >= box.bottom ? 'gone' : its.right > box.right + 1 || one.scrollWidth > one.clientWidth && getComputedStyle(one).display !== 'inline' ? 'cut' : 'whole'
+        }).join(' '))
+      }
+      await line.getByText('Strained').waitFor()
+      assert.deepEqual([await seen(406), await seen(300), await seen(264)], ['whole whole whole', 'whole whole cut', 'whole whole gone'])
+      await named('a-name-that-is-longer-than-there-is-room-for')
+      await line.getByText('a-name-that').waitFor()
+      assert.deepEqual([await seen(264), await seen(300)], ['whole cut gone', 'whole cut gone'])
+    }))
+
   test('the settings and how a host is connected to leave the header in sight, but in the lowest windows', () =>
     on(at('linux-amd'), async (page) => {
       const top = async (layer: string, height: number): Promise<number> => {

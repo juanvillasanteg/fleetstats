@@ -12,6 +12,7 @@ import { changeOf, lastOf, overSince, summaryOf } from '../dashboard/src/model/h
 import { batteryOf, cardOf, gpuName, shown, type Card } from '../dashboard/src/model/host.ts'
 import { awaitedOf, noticeOf } from '../dashboard/src/model/notice.ts'
 import { limitOf, statusOf } from '../dashboard/src/model/status.ts'
+import { howOf, wrongOf } from '../dashboard/src/model/story.ts'
 import type { FleetView } from '../dashboard/src/data/binding.ts'
 import type { MachineView, MacSystem } from '../src/model.ts'
 
@@ -143,6 +144,17 @@ describe('how a host is', () => {
     assert.deepEqual(statusOf(machine(() => [72, 30])), { level: 'busy', alarm: false, metric: 'cpu' })
     assert.deepEqual(statusOf(machine(() => [72, 90])), { level: 'strained', alarm: true, metric: 'memory' })
     assert.deepEqual(statusOf(machine(() => [97, 90])), { level: 'critical', alarm: true, metric: 'cpu' })
+  })
+  test('where there is little room only what is wrong is told: a warning in red, or that it does not answer', () => {
+    const wrong = (m: MachineView): unknown => {
+      const said = wrongOf(m, fleetOf([m]))
+      return said && [said.text, said.red, said.why === howOf(m, fleetOf([m])).why]
+    }
+    const [offline, connecting] = [{ online: false, status: 'offline' }, { online: false, status: 'connecting' }] as const
+    assert.deepEqual([[20, 40], [72, 30], [5, 5]].map((values) => wrong(machine(() => values as [number, number]))), [null, null, null])
+    assert.deepEqual([wrong(machine(() => [90, 30])), wrong(machine(() => [97, 30]))], [['Strained', true, true], ['Critical', true, true]])
+    assert.deepEqual([wrong(machine(undefined, offline)), wrong(machine(undefined, connecting))], [['Offline', false, true], null])
+    assert.deepEqual(wrong(machine(undefined, { ...offline, lost: { since: NOW - 5 * MIN } as MachineView['lost'] })), ['Offline', true, true], 'short of memory')
   })
   test('one that is not answering, not read yet, or not judged', () => {
     const none = { cpu: { percent: null, source: null, perCore: null, groups: null }, memory: null } as Partial<MachineView>

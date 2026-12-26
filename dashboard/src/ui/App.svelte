@@ -7,6 +7,7 @@
   import { fade, fly } from 'svelte/transition'
   import { lookOf } from '../data/prefs.ts'
   import { label } from '../model/fleet.ts'
+  import { wrongOf } from '../model/story.ts'
   import { say } from '../text/index.ts'
   import { isCalm } from './drag.ts'
   import ComingPage from './ComingPage.svelte'
@@ -84,7 +85,7 @@
     <!-- The keyboard closes it with Escape, and with its button. -->
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="shade" onclick={() => panel.back()} transition:fade={shade()}></div>
-    <div class="layer sheet" data-layer="part" role="dialog" aria-modal="true" aria-label="{say(`part.${place.part}`)}, {label(place.machine)}" inert={front !== 'part'} transition:fly={below()}><PartPanel {panel} machine={place.machine} part={place.part} {look} /></div>
+    <div class="layer sheet" data-layer="part" role="dialog" aria-modal="true" aria-label={[say(`part.${place.part}`), label(place.machine), wrongOf(place.machine, panel.fleet)?.text].filter(Boolean).join(', ')} inert={front !== 'part'} transition:fly={below()}><PartPanel {panel} machine={place.machine} part={place.part} {look} /></div>
   {/if}
   {#if settings}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->

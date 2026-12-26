@@ -6,7 +6,7 @@
   import { label } from '../model/fleet.ts'
   import type { Part } from '../model/host.ts'
   import { panelOf, partsOf } from '../model/page.ts'
-  import { joined } from '../model/view.ts'
+  import { wrongOf } from '../model/story.ts'
   import { say } from '../text/index.ts'
   import Block from './blocks/Block.svelte'
   import Cores from './blocks/Cores.svelte'
@@ -29,6 +29,8 @@
   const current = $derived(parts.find((other) => other.part === part))
   const view = $derived(panelOf(part, host))
   const name = $derived(label(machine))
+  /** The header behind, which says it, cannot be seen. */
+  const wrong = $derived(wrongOf(machine, panel.fleet))
   const title = $derived(current?.name ?? say(`part.${part}`))
   const whose = $derived({ part: title, host: name })
   /** Whether there is a graph of a time that can be chosen. */
@@ -39,7 +41,10 @@
 <header class="head">
   <div class="names">
     <h1><Icon name={part} size={17} /><span class="cut">{title}</span></h1>
-    <p class="muted cut">{#if panel.paused}{say('fleet.paused')} · {/if}{joined([name, view.about])}</p>
+    <p class="muted">
+      <!-- Only the word is said again when it changes: why it is so does every minute. -->
+      <span class="who">{#if panel.paused}<span>{`${say('fleet.paused')} · `}</span>{/if}<span class={[wrong?.red && 'red']} title={wrong?.why}><span role="status">{wrong?.text}</span>{#if wrong}<span class="spoken">. {wrong.why}</span>{/if}</span>{#if wrong}<span>{' · '}</span>{/if}<span class="cut">{name}</span></span>{#if view.about}<span class="model cut">{` · ${view.about}`}</span>{/if}
+    </p>
   </div>
   {#if timed}<Periods {panel} />{/if}
   <button type="button" class="round" data-first aria-label={say('nav.close')} onclick={() => panel.back()}><Icon name="close" /></button>
@@ -76,6 +81,13 @@
 
 <style>
   h1 { display: flex; align-items: center; gap: 7px; }
+  /* With little room the model gets shorter, and goes, to a line that is not seen; then the name is cut, and
+     never how the host is. */
+  p { display: flex; flex-wrap: wrap; height: 15px; overflow: hidden; }
+  p span { white-space: pre; }
+  .who { display: flex; max-width: 100%; }
+  .who > :not(.cut) { flex: none; }
+  .model { flex: 1 1 60px; }
   nav { flex: none; display: flex; justify-content: space-between; min-height: 44px; padding: 0 10px 10px; }
   .few { justify-content: flex-start; gap: 10px; }
   nav button { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: var(--muted); }
