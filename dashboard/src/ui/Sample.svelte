@@ -1,23 +1,28 @@
-<!-- Small graphs in one style and one palette, side by side. -->
+<!-- A small graph in one style and one palette. In the colours of several components it is still one graph,
+     drawn once in each and seen only where that one is. -->
 <script lang="ts">
   import { lookOf, type Prefs } from '../data/prefs.ts'
-  import { divideDemo, type Toned } from '../model/graph.ts'
+  import { DEMO, demoEdges, divideDemo } from '../model/graph.ts'
+  import type { Part } from '../model/host.ts'
   import Graph from './Graph.svelte'
 
-  let { of, style, colors }: { of: readonly Toned[] } & Pick<Prefs, 'style' | 'colors'> = $props()
+  let { tones, style, colors }: { tones: readonly Part[] } & Pick<Prefs, 'style' | 'colors'> = $props()
   const look = $derived(lookOf({ style, colors }))
-  /** All of them are as large as the first. */
   let box = $state.raw<DOMRectReadOnly>()
   const size = $derived({ width: box?.width ?? 0, height: box?.height ?? 0 })
+  const divided = $derived(divideDemo(style, size.width))
+  /** The mark of what is over the limit is a little larger than the graph, all around. */
+  const OUT = -6
+  const edges = $derived([OUT, ...demoEdges(tones.length, style, size.width), size.width - OUT])
 </script>
 
-<div class="sample" data-colors={colors} aria-hidden="true">
-  {#each of as spec, i (i)}
-    <div class="tone tone-{spec.tone}" bind:contentRect={null, (rect: DOMRectReadOnly) => { if (!i) box = rect }}><Graph {spec} {look} {size} divided={divideDemo(spec, style, size.width)} /></div>
+<div class="sample" data-colors={colors} aria-hidden="true" bind:contentRect={box}>
+  {#each tones as tone, i (tone)}
+    <div class="tone tone-{tone}" style:clip-path="inset({OUT}px {size.width - edges[i + 1]!}px {OUT}px {edges[i]}px)"><Graph spec={DEMO} {look} {size} {divided} /></div>
   {/each}
 </div>
 
 <style>
-  .sample { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; height: 40px; }
-  .sample > div { position: relative; min-width: 0; }
+  .sample { position: relative; height: 40px; }
+  .sample > div { position: absolute; inset: 0; }
 </style>

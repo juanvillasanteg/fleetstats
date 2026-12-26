@@ -36,7 +36,7 @@ export type Shape = { ink: string; d: string }
 export type Stop = { at: number; ink: '' | 'flat' | `h${0 | 1 | 2 | 3 | 4}` | 'over'; opacity: number }
 
 /** The side of a pixel with the space after it. */
-const DOT = 4
+export const DOT = 4
 const DOT_INK = 2.5
 /** Up to where it has the first of the five colours and from where the last, in %. */
 const COLD = 38

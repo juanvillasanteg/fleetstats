@@ -503,10 +503,18 @@ describe('the watts', () => {
     })
     test('and there is no total of the time in which they are not known', () => {
       assert.deepEqual(table(both.host), ['Now Low Average High 30 min', 'W W W W Wh', 'W W W W Wh', 'W W W W Wh'])
-      assert.deepEqual(table(awake(2)), ['Now Low Average High 30 min', 'W W W W Wh', 'W W – W –', 'W W – W –'])
-      assert.deepEqual(table(awake(20)), ['Now Low Average High 30 min', 'W W W W Wh', 'W W W W –', 'W W W W –'], 'nor one of 20 minutes under a title of 30')
+      assert.deepEqual(table(awake(2)), ['Now Low Average High 30 min', 'W W W W Wh', 'W W – W –', 'W – – – –'])
+      assert.deepEqual(table(awake(20)), ['Now Low Average High 30 min', 'W W W W Wh', 'W W W W –', 'W – – – –'], 'nor one of 20 minutes under a title of 30')
       assert.match(cardOf(both.host, 'power')!.note.text, /^up to \d+ W$/)
-      assert.equal(cardOf(awake(2), 'power')!.note.text, '')
+      for (const minutes of [2, 20]) assert.equal(cardOf(awake(minutes), 'power')!.note.text, '')
+    })
+    test('so that it never says less than one of the two drew on its own', () => {
+      const { machine } = both
+      const { t } = machine.history
+      const peak = ready({ ...machine, history: { ...machine.history, cw: t.map((at) => (at < NOW - 25 * MIN ? 294 : 40)), gw: t.map((at) => (at < NOW - 20 * MIN ? null : 100)) } })
+      const { heads, rows } = sumsOf(pairOf(peak)!, null)
+      const high = heads.findIndex(({ id }) => id === 'high')
+      assert.deepEqual(rows.map(({ cells }) => cells[high]), ['294 W', '100 W', '–'])
     })
     test('and what the CPU drew alone fits in the graph, though it is more than both draw now', () => {
       const { machine } = both
@@ -562,7 +570,7 @@ describe('a battery', () => {
       assert.deepEqual([cardOf(host, 'battery')!.note.text, drawnOf(host), levelOf(host).next], [words, ['Level', 0], null], state)
     }
   })
-  describe('of which the system does not say how long is left, as Windows while it charges', () => {
+  describe('of which the system does not say how long is left', () => {
     test('goes on as it is going, and it is said to be an estimate', () => {
       const why = 'An estimate from how fast it has been going: the system does not say.'
       const charging = battery((minute) => 60 + (minute * 2) / 3, { state: 'charging', ...PLUGGED })

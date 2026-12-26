@@ -49,8 +49,8 @@
   .card:hover:not(:has(.by:hover)) h2 > :global(.right) { color: var(--fg); }
   h2 button { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; }
   .by { flex: none; }
-  /* Beside a taller card, what is drawn stays at the foot. */
-  .zone { display: grid; gap: 8px; margin-top: auto; padding-top: 8px; }
+  /* Beside a taller card, what is drawn stays at the foot. A long name in it is cut: it does not widen it. */
+  .zone { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: auto; padding-top: 8px; }
   h2 + .zone { margin-top: 0; padding-top: 2px; }
   @container (max-width: 130px) { h2 button :global(.icon) { display: none; } }
 </style>

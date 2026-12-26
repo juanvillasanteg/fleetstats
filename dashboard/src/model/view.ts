@@ -252,7 +252,7 @@ export function leadOf({ halves, whole }: Pair, reads: readonly Read[] | null): 
 }
 
 /** For how long, in ms, a pair has been read: as long as the one that has been for longest. */
-const longestOf = (pair: Pair): number => Math.max(...chartsOf(pair).map(({ told }) => told))
+export const longestOf = (pair: Pair): number => Math.max(...chartsOf(pair).map(({ told }) => told))
 /** What time the totals of a pair are of, as text. */
 export const timeOf = (pair: Pair): string | null => {
   const told = longestOf(pair)
@@ -279,11 +279,14 @@ type Column = { id: 'now' | 'low' | 'mean' | 'high' | 'total'; text: string }
 export function sumsOf(pair: Pair, reads: readonly Read[] | null): Sums {
   const charts = chartsOf(pair)
   const longest = longestOf(pair)
+  /** What each has been. Not of a whole that is known for less time than its parts: one of them can have been
+   *  over all that is known of it. */
+  const ranges = charts.map((chart) => (chart === pair.whole && chart.told !== longest ? null : chart.range))
   const all: (Column & { cells: (string | null | undefined)[] })[] = [
     { id: 'now', text: reads ? reads[0]!.when : say('block.nowTitle'), cells: charts.map((chart, i) => valueOf(chart, reads?.[i])) },
-    { id: 'low', text: say('block.low'), cells: charts.map(({ range }) => range?.low) },
-    { id: 'mean', text: say('block.average'), cells: charts.map(({ range }) => range?.mean) },
-    { id: 'high', text: say('block.high'), cells: charts.map(({ range }) => range?.high) },
+    { id: 'low', text: say('block.low'), cells: ranges.map((range) => range?.low) },
+    { id: 'mean', text: say('block.average'), cells: ranges.map((range) => range?.mean) },
+    { id: 'high', text: say('block.high'), cells: ranges.map((range) => range?.high) },
     // What one came to in less time than another would not be of the time that is over it.
     { id: 'total', text: timeOf(pair) ?? '', cells: charts.map(({ total, told }) => (told === longest ? total : null)) }
   ]

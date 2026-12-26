@@ -3,7 +3,7 @@
 import { assert, describe, test } from 'orca/testing'
 import { shapesOf, slotsFor, stopsOf, type Look, type Shape, type Spec } from '../dashboard/src/charts/plan.ts'
 import { frameOf, GAP_MS, slotAt, slotsOf, type Series } from '../dashboard/src/charts/slots.ts'
-import { behindOf, DEMOS, divide, divideAll, divideDemo, readAt } from '../dashboard/src/model/graph.ts'
+import { behindOf, demoEdges, divide, divideAll, divideDemo, readAt } from '../dashboard/src/model/graph.ts'
 
 const SEC = 1_000
 const MIN = 60 * SEC
@@ -234,8 +234,19 @@ describe('reading a graph', () => {
   test('where nothing was read there is no value', () => {
     assert.equal(readAt(divide(spec({ series: { t: [NOW], v: [50] } }), 'bars', 150, 30 * MIN, NOW), 'bars', 0).value, null)
   })
-  test('the samples of the settings are of one component for the style and of three for the colours, and fill any width', () => {
-    assert.deepEqual(Object.values(DEMOS).map((all) => all.map(({ tone }) => tone)), [['cpu'], ['cpu', 'gpu', 'memory']])
-    for (const style of ['bars', 'lines', 'pixels'] as const) for (const demo of Object.values(DEMOS).flat()) assert.ok(divideDemo(demo, style, 20).slots.every((slot) => slot !== null && slot.mean >= 14))
+  test('the sample of the settings fills any width, and changes colour between two of its bars or columns', () => {
+    for (const style of ['bars', 'lines', 'pixels'] as const) for (const width of [20, 60, 94.66, 97]) {
+      const { slots } = divideDemo(style, width)
+      assert.ok(slots.every((slot) => slot !== null && slot.mean >= 14), `${style}, ${width}`)
+      const edges = demoEdges(3, style, width)
+      assert.ok(edges.length === 2 && edges[0]! > 0 && edges[0]! < edges[1]! && edges[1]! < width, `${style}, ${width}: ${edges}`)
+      if (width < 60 || style === 'lines') continue
+      // Where each one is, from its left to its right.
+      const step = style === 'bars' ? width / slots.length : 4
+      const [from, to] = style === 'bars' ? [step * 0.14, step * 0.86] : [0.25, 2.75]
+      const first = style === 'bars' ? 0 : width - slots.length * step
+      for (const edge of edges) for (const k of slots.keys()) assert.ok(edge <= first + k * step + from + 0.01 || edge >= first + k * step + to - 0.01, `${style}, ${width}: ${edge} is in ${k}`)
+    }
+    assert.deepEqual(demoEdges(1, 'bars', 90), [])
   })
 })

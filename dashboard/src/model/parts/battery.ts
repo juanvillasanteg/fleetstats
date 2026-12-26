@@ -19,8 +19,8 @@ function paceNow({ machine }: Host, { state }: BatteryReading): number | null {
   return pace && state === (pace > 0 ? 'charging' : 'discharging') ? pace : null
 }
 
-/** How long until it is empty, or full, in ms. The system knows its battery better, when it says:
- *  Windows does not while it charges. `own`: by how fast it goes. */
+/** How long until it is empty, or full, in ms. The system knows its battery better, when it says: one with
+ *  an earlier version of the plugin does not while it charges with Windows. `own`: by how fast it goes. */
 function leftOf(reading: BatteryReading, pace: number | null): { ms: number; own: boolean } | null {
   const { state, percent, minutesRemaining: minutes } = reading
   if (state !== 'charging' && state !== 'discharging') return null

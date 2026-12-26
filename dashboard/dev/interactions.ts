@@ -1067,18 +1067,60 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       const samples = (): Promise<string[]> => group.locator('[data-colors]').evaluateAll((all) => all.map((sample) => [...sample.querySelectorAll('path')].map((path) => getComputedStyle(path).fill).join()))
       const first = await samples()
       assert.equal(new Set(first).size, COLORS.length)
-      const drawnIn = (group: string): Promise<string[]> => page.getByRole('group', { name: group }).locator('.sample').evaluateAll((all) => [...new Set(all.map((sample) => [...sample.children].map((one) => one.className.replace(/ svelte-.*/, '')).join()))])
-      assert.deepEqual([await drawnIn('Graph style'), await drawnIn('Colours')], [['tone tone-cpu'], ['tone tone-cpu,tone tone-gpu,tone tone-memory']])
-      for (const width of [264, 300, 406]) {
-        await page.setViewportSize({ width, height: 1_060 })
-        await drawn(page)
-        const wide = await group.locator('.sample').evaluateAll((all) => all.map((sample) => [sample.clientWidth, ...[...sample.children].map((one) => one.clientWidth)]))
-        for (const [all, ...each] of wide) assert.ok(all! >= 90 && Math.min(...each) >= 24 && Math.max(...each) - Math.min(...each) <= 1, `at ${width}: ${all}, ${each}`)
-      }
+      // One graph, that takes the colours of the components one after another.
+      assert.deepEqual(await group.locator('.sample').evaluateAll((all) => [...new Set(all.map((sample) => [...sample.children].map((one) => /tone-\w+/.exec(one.className)![0]).join()))]), ['tone-cpu,tone-gpu,tone-memory'])
       for (const button of await group.getByRole('button').all()) {
         await button.click()
         assert.deepEqual(await samples(), first, await button.innerText())
       }
+    }))
+
+  for (const style of STYLES) for (const width of [406, 264]) {
+    test(`the sample of a palette is one graph, the same as that of ${style}, at ${width} px`, () =>
+      on({ live: false, width, prefs: { [PREFS]: { style, colors: 'blue' } } }, async (page) => {
+        await page.getByRole('button', { name: 'Options' }).click()
+        await page.getByRole('menuitem', { name: 'Settings' }).click()
+        /** What a sample draws in each colour it goes through, with its inks, and from where to where that is seen. */
+        const drawn = (name: string, id: number) => page.getByRole('group', { name }).locator('.sample').nth(id).evaluate((sample) => ({
+          size: [sample.clientWidth, sample.clientHeight],
+          layers: [...sample.children].map((one) => {
+            // The browser leaves out of an `inset` the sides that are as the ones before.
+            const [top, right = top, , left = right] = ((one as HTMLElement).style.clipPath.match(/-?[\d.]+/g) ?? []).map(Number)
+            return {
+              from: left!, to: sample.clientWidth - right!,
+              shape: [...one.querySelectorAll('path')].map((path) => path.getAttribute('d')).join(),
+              inks: [...one.querySelectorAll('path, stop')].map((it) => { const { fill, stroke, stopColor } = getComputedStyle(it); return [fill, stroke, stopColor].map((ink) => ink.replace(/url\(.*?\)/, 'url')).join() }).join()
+            }
+          })
+        }))
+        for (const [i, palette] of COLORS.entries()) {
+          await page.getByRole('group', { name: 'Colours' }).getByRole('button').nth(i).click()
+          await page.locator(`[data-layer="settings"] [aria-pressed="true"] .sample[data-colors="${palette}"]`).nth(1).waitFor()
+          const [of, { size, layers }] = await Promise.all([drawn('Graph style', STYLES.indexOf(style)), drawn('Colours', i)])
+          const [{ shape, inks }] = of.layers as [(typeof layers)[number]]
+          assert.ok(shape.length > 20)
+          assert.deepEqual(size, of.size, palette)
+          assert.deepEqual(layers.map((one) => one.shape), [shape, shape, shape], palette)
+          // That of the style has the colour of the processor. Only in these has each component its own.
+          assert.equal(new Set(layers.map((one) => one.inks)).size, ['vivid', 'cool'].includes(palette) ? 3 : 1, palette)
+          assert.equal(layers[0]!.inks, inks, palette)
+          // Each colour begins where the one before ends, from one side to the other.
+          const [first, second, third] = layers as [(typeof layers)[number], (typeof layers)[number], (typeof layers)[number]]
+          assert.ok(first.from <= 0 && first.to > 0 && first.to === second.from && second.to > second.from && second.to === third.from && third.to >= size[0]!, `${palette}: ${layers.map(({ from, to }) => `${from}-${to}`)}`)
+        }
+      }))
+  }
+
+  test('nothing is said in sight under the palettes, and each one says for a screen reader what it is like', () =>
+    on({ live: false }, async (page) => {
+      await page.getByRole('button', { name: 'Options' }).click()
+      await page.getByRole('menuitem', { name: 'Settings' }).click()
+      const group = page.getByRole('group', { name: 'Colours' })
+      assert.equal(await group.locator('xpath=..').locator('.about').count(), 0)
+      const names = await group.getByRole('button').evaluateAll((all) => all.map((one) => one.textContent!.trim()))
+      assert.deepEqual(names.slice(1, 3), ['Vivid. A bright colour for each component.', 'Cool. A soft tone for each component.'])
+      const spoken = await group.locator('.spoken').evaluateAll((all) => all.map((one) => one.getBoundingClientRect()).filter(({ width, height }) => width <= 1 && height <= 1).length)
+      assert.deepEqual([names.length, spoken], [COLORS.length, COLORS.length])
     }))
 
   test('by height, what has no most is blue, and how full a disk is goes by that', () =>
@@ -1173,7 +1215,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }
   })
 
-  test('one that charges with Windows, which does not say for how long, has an estimate that is said to be so', () =>
+  test('one that charges and does not say for how long has an estimate that is said to be so', () =>
     on({ ...at('local'), scene: 'laptops' }, async (page) => {
       const note = card(page, 'battery').locator('.figures .note')
       assert.match(plain((await note.textContent())!), /^about (1h 0m|59 min) to go\. An estimate from how fast it has been going: the system does not say\.$/)
@@ -2500,7 +2542,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       const { left, right } = layer.getBoundingClientRect()
       const past = [...layer.querySelectorAll<HTMLElement>('*')].filter((el) => {
         const box = el.getBoundingClientRect()
-        return box.width && !el.closest('svg, .hours, .tube') && (box.right > right + 1 || box.left < left - 1)
+        // Of what is in a text that is cut, the rest is not seen.
+        return box.width && !el.closest('svg, .hours, .tube') && !el.parentElement!.closest('.cut') && (box.right > right + 1 || box.left < left - 1)
       })
       // Text cut short without saying so: its box is smaller than it and has no ellipsis.
       const cut = [...layer.querySelectorAll<HTMLElement>('b, dd, p, h1, h2, td, th, small')].filter((el) => el.scrollWidth > el.clientWidth + 1 && el.clientWidth && getComputedStyle(el).display !== 'inline' && getComputedStyle(el).textOverflow !== 'ellipsis' && !el.querySelector('.cut, button'))
@@ -2510,6 +2553,61 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     test(`nor of ${scene}/${host} ${part ?? 'page'}`, () =>
       atEachWidth({ ...at(host, part), scene }, async (page, width) => assert.deepEqual(await spilt(page, part ? 'part' : 'page'), [], `at ${width}`)))
   }
+  for (const [how, long] of [['one word', (letters: number) => 'M'.repeat(letters)], ['several', (letters: number) => 'Backup Plus '.repeat(12).slice(0, letters)]] as const) {
+    test(`nor of any card with the longest names there can be, in ${how}`, () =>
+      on({ ...at('linux-amd'), scene: 'three' }, async (page) => {
+        await page.evaluate(([name, volume, gpu]) => {
+          const { plugin } = window.fake.orca
+          const usual = plugin.request
+          // The heaviest programs too.
+          plugin.request = async (asked, ...rest) => {
+            const answer = await usual(asked, ...rest)
+            if (asked === 'fleet.processes') (answer as { columns: { name: string[]; user: string[] } }).columns.name.forEach((_, i, names) => (names[i] = `${i} ${name}`))
+            return answer
+          }
+          window.fake.change((machines) => machines.map((machine) => {
+            const { system } = machine
+            const disk = system!.disk!
+            const volumes = [{ name: volume!, usedBytes: 5e11, totalBytes: 1e12, main: true }, { name: `${volume!.slice(0, -1)}E`, usedBytes: 9.3e11, totalBytes: 1e12 }]
+            return { ...machine, name: name!, host: { ...machine.host, cpuModel: gpu! }, system: { ...system!, disk: { ...disk, volumes }, gpu: system!.gpu && { ...system!.gpu, name: gpu! }, net: { ...system!.net!, iface: volume! } } }
+          }))
+        }, [long(128), long(40), long(64)])
+        await card(page, 'disk').getByText('93% used').waitFor()
+        await card(page, 'processes').locator('.cut', { hasText: long(20) }).first().waitFor()
+        /** What sticks out of its card, on its right or on its left. */
+        const out = (layer: string): Promise<string[]> => page.locator(`[data-layer="${layer}"] .card`).evaluateAll((cards) => cards.flatMap((card) => {
+          const { left, right } = card.getBoundingClientRect()
+          return [...card.querySelectorAll('*')].filter((one) => {
+            const box = one.getBoundingClientRect()
+            return box.width && !one.closest('svg, .hours, .tube, .spoken') && !one.parentElement!.closest('.cut') && (box.right > right + 1 || box.left < left - 1)
+          }).map((one) => `${(card as HTMLElement).dataset.part ?? 'card'}: ${one.tagName}.${one.className} ${one.textContent!.slice(0, 20)}`)
+        }))
+        for (const width of [406, 300, 264, 240]) {
+          await page.setViewportSize({ width, height: 900 })
+          await drawn(page)
+          assert.deepEqual([await out('page'), await spilt(page, 'page')], [[], []], `at ${width}`)
+        }
+        for (const part of ['disk', 'cpu', 'memory', 'network', 'processes']) {
+          await card(page, part).locator('h2 button').first().click()
+          await sheet(page).locator(`main.tone-${part}`).waitFor()
+          for (const width of [406, 300, 264, 240]) {
+            await page.setViewportSize({ width, height: 900 })
+            await drawn(page)
+            assert.deepEqual([await out('part'), await spilt(page, 'part')], [[], []], `${part} at ${width}`)
+          }
+          await page.keyboard.press('Escape')
+          await sheet(page).waitFor({ state: 'detached' })
+        }
+        await page.keyboard.press('Escape')
+        await page.locator('[data-layer="page"]').waitFor({ state: 'detached' })
+        for (const width of [406, 300, 264, 240]) {
+          await page.setViewportSize({ width, height: 900 })
+          await drawn(page)
+          assert.deepEqual([await out('overview'), await spilt(page, 'overview')], [[], []], `the overview at ${width}`)
+        }
+      }))
+  }
+
   for (const ssh of ['same', 'key-unknown', 'key-changed'] as const) {
     test(`nor of connecting to a host, when it is ${ssh}, or of the settings`, () =>
       on({ ...at('linux-amd'), scene: 'three', ssh, aliases: ['render', 'a-name-that-is-much-longer-than-any-panel-has-room-for-in-one-line.example.com'] }, async (page) => {

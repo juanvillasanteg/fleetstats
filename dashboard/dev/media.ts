@@ -24,7 +24,8 @@ const PAGES: Record<Theme, { back: string; ink: string; edge: string }> = {
 /** The panel as it is in Orca's sidebar; on the cover, without the logos of the systems. */
 export async function open(browser: Browser, { scene, host, part }: View, theme: Theme, height: number, isCover = false): Promise<Page> {
   const page = await show(browser, { scene, theme, live: false, calm: true, scale: 2, width: WIDTH, height, prefs: { 'fleetstats:panel': { page: host ?? null, panel: part ? { host, part } : null } } })
-  await page.waitForTimeout(600)
+  // What the hosts say is all read at once: with the first graph, or program, the rest is there too.
+  await page.locator(`[data-layer="${part ? 'part' : host ? 'page' : 'overview'}"]`).locator('.plot path, .program-icon').first().waitFor({ state: 'attached' })
   if (isCover) await page.locator('.system-icon').evaluateAll((all) => all.forEach((logo) => logo.remove()))
   return page
 }

@@ -1,6 +1,6 @@
 // A graph at the size it has on screen: its stretches of time, and what one of them says when it
 // is read with the pointer or the keys.
-import { slotsFor, type Spec, type Style } from '../charts/plan.ts'
+import { DOT, slotsFor, type Spec, type Style } from '../charts/plan.ts'
 import { frameOf, known, slotsOf, type Frame, type Series, type Slot } from '../charts/slots.ts'
 import { clock } from '../text/figures.ts'
 import type { Part } from './host.ts'
@@ -124,18 +124,26 @@ export function hoursOf(style: Style, width: number, period: number, now: number
   return out.filter(({ at }) => at < room)
 }
 
-/** What the samples of the settings draw: of a style, a processor that ends over its limit; of a palette,
- *  three components side by side, in so little room that each has only a few bars. */
-const demo = (tone: Part, v: readonly number[], of?: Partial<Spec>): Toned => ({ tone, ...plainSpec({ t: v.map((_, k) => k + 0.5), v }, of) })
-export const DEMOS: Record<'style' | 'colors', readonly Toned[]> = {
-  style: [demo('cpu', [14, 22, 17, 33, 27, 44, 38, 56, 47, 62, 55, 71, 90, 94], { limit: 85 })],
-  colors: [demo('cpu', [34, 72, 50, 88]), demo('gpu', [84, 46, 66, 30]), demo('memory', [38, 52, 64, 78])]
-}
+const RISING = [14, 22, 17, 33, 27, 44, 38, 56, 47, 62, 55, 71, 90, 94]
+/** What the samples of the settings draw: something that ends over its limit. */
+export const DEMO: Spec = plainSpec({ t: RISING.map((_, k) => k + 0.5), v: RISING }, { limit: 85 })
 
-/** One of them in as many stretches as the style draws in `width`. */
-export function divideDemo({ series: { t, v } }: Spec, style: Style, width: number): Divided {
+/** The sample in as many stretches as the style draws in `width`. */
+export function divideDemo(style: Style, width: number): Divided {
+  const { t, v } = DEMO.series
   const frame = frameOf(t.length, style === 'pixels' ? slotsFor(style, width) : t.length, t.length)
   // With a reading from before, for there to be no gap at its start.
   const slots = slotsOf({ t: [0, ...t], v: [v[0], ...v] }, frame)
   return { frame, slots: slots.map((slot) => slot && { ...slot, peak: Math.min(100, slot.mean + 9) }) }
+}
+
+/** Where the sample goes from each of `count` colours to the next one, in px from its left: between two
+ *  bars, or two columns of pixels, which start at its right. */
+export function demoEdges(count: number, style: Style, width: number): number[] {
+  return Array.from({ length: count - 1 }, (_, i) => {
+    const bar = Math.round(((i + 1) / count) * RISING.length) / RISING.length
+    if (style !== 'pixels') return Math.round(bar * width)
+    const columns = slotsFor(style, width)
+    return Math.round(width - (columns - Math.round(bar * columns)) * DOT - 0.5)
+  })
 }
