@@ -29,6 +29,7 @@ export async function readCpuName(platform: string, knows: string | undefined): 
   const name = cpuNameOf(knows)
   if (name || platform !== 'linux') return name
   // With nothing of the environment, so in English whatever the language of the computer.
-  const { error, stdout } = await run(LSCPU_PATH, [], { timeout: 3_000, maxBuffer: 64 * 1024 })
+  // Nothing waits for it, and it is not asked again: a busy computer may take long.
+  const { error, stdout } = await run(LSCPU_PATH, [], { timeout: 30_000, maxBuffer: 64 * 1024 })
   return error ? '' : lscpuName(stdout)
 }

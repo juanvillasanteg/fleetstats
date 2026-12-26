@@ -16,7 +16,7 @@ import { createServer } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { decodeBeacon } from '../src/beacon.ts'
-import { cpuNameOf, readCpuName } from '../src/cpu-name.ts'
+import { readCpuName } from '../src/cpu-name.ts'
 import { parseProcStat, pidsOf } from '../src/linux-processes.ts'
 import { LinuxSystemReader, linuxSystemRunBounded } from '../src/linux-system.ts'
 import { MacSystemReader, SYSTEM_CADENCE, systemRunBounded } from '../src/mac-system.ts'
@@ -174,8 +174,9 @@ function workedBetween(what: 'busy' | 'system', before: Reading, last: Reading):
   return [share(short, long, passed(before.asked, last.come)), share(long, short, passed(before.come, last.asked))]
 }
 
-/** An ARM processor with Linux is called over SSH what `lscpu` calls it, and any other what Node does. */
-const cpuName = !mac && /^arm/.test(os.arch()) ? await readCpuName('linux', undefined) : cpuNameOf(os.cpus()[0]?.model)
+/** What this computer calls its processor without SSH. With Linux on ARM one is what Node or `lscpu` says, and
+ *  the other always `lscpu`: it should not have two names. */
+const cpuName = await readCpuName(process.platform, os.cpus()[0]?.model)
 
 const both = (one: unknown, other: unknown): string => `${JSON.stringify(one ?? null)}; here ${JSON.stringify(other ?? null)}`
 const isNumber = (value: unknown): boolean => typeof value === 'number'

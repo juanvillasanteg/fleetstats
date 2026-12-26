@@ -5,6 +5,7 @@ import { assert, describe, test } from 'orca/testing'
 import {
   HOST_COMMANDS,
   HOST_FIRST_REFUSAL_MS,
+  HOST_FIRST_RUN_MS,
   HOST_FLAGS,
   HOST_GIVE_UP_MS,
   HOST_GIVE_UP_STARTS,
@@ -429,9 +430,9 @@ describe('the PowerShell host', () => {
     await first
     const slow = host.request('disk', 2_000)
     const behind = host.request('gpu', 2_000)
-    // `disk` has not run in this PowerShell yet, so it has the start allowance on top: its first
+    // `disk` has not run in this PowerShell yet, so it has longer: its first
     // use loads the performance counters.
-    time.advance(1_999 + HOST_START_MS)
+    time.advance(1_999 + HOST_FIRST_RUN_MS)
     assert.equal(ps.children[0]!.killed, null)
     time.advance(1)
     assert.equal(ps.children[0]!.killed, 'SIGKILL')
@@ -555,8 +556,8 @@ describe('the PowerShell host', () => {
       child.say(`${child.written.at(-1)!.split(' ')[0]} 1\n`)
       assert.equal(await net, 1)
       const gpu = host.request('gpu', 1_000)
-      // Its first run in this PowerShell, so it has the start allowance as well.
-      time.advance(1_000 + HOST_START_MS)
+      // Its first run in this PowerShell, so it has longer.
+      time.advance(1_000 + HOST_FIRST_RUN_MS)
       assert.equal(await gpu, null)
       time.advance(HOST_RESTART_MAX_MS)
     }
@@ -592,7 +593,7 @@ describe('the PowerShell host', () => {
       child.say(`${child.written.at(-1)!.split(' ')[0]} 1\n`)
       await net
       const gpu = host.request('gpu', 1_000)
-      time.advance(1_000 + HOST_START_MS)
+      time.advance(1_000 + HOST_FIRST_RUN_MS)
       assert.equal(await gpu, null)
       time.advance(HOST_RESTART_MAX_MS)
     }
@@ -684,16 +685,54 @@ describe('the PowerShell host', () => {
       assert.equal(ps.running().length, 0)
       time.advance(HOST_RESTART_MAX_MS)
     }
-    // One that answers at last, and is as slow with the first run of anything else.
+    // One that starts at last, from when the request has its own time.
     const net = host.request('net', 1_000)
-    time.advance(HOST_START_MAX_MS)
     const child = ps.children.at(-1)!
+    time.advance(HOST_START_MAX_MS)
+    child.say('ready\n')
+    time.advance(1_000 + HOST_FIRST_RUN_MS - 1)
+    assert.equal(child.killed, null)
     child.say(`${child.written.at(-1)!.split(' ')[0]} 1\n`)
     assert.equal(await net, 1)
-    const disk = host.request('disk', 1_000)
-    time.advance(HOST_START_MAX_MS)
-    child.say(`${child.written.at(-1)!.split(' ')[0]} 2\n`)
-    assert.equal(await disk, 2)
+    host.stop()
+  })
+
+  test('a command that hangs keeps the others waiting as long after slow starts as before, and first of all or not', async () => {
+    const { time, ps, host } = setup()
+    /** One that takes `start` to start, answers `others` and never `command`. It lasts no longer for how it started. */
+    const hangs = async (start: number, command: string, ...others: string[]): Promise<void> => {
+      const asked = [...others, command].map((each) => host.request(each, 1_000))
+      const child = ps.children.at(-1)!
+      time.advance(start)
+      child.say('ready\n')
+      for (const _ of others) child.say(`${child.written.at(-1)!.split(' ')[0]} 1\n`)
+      time.advance(1_000 + HOST_FIRST_RUN_MS - 1)
+      assert.equal(child.killed, null, command)
+      time.advance(1)
+      assert.equal(child.killed, 'SIGKILL', `${command}, after ${others.join() || 'nothing'}`)
+      assert.equal((await Promise.all(asked)).at(-1), null)
+      time.advance(HOST_RESTART_MAX_MS)
+    }
+    /** One that does not start in the `given` time. */
+    const slow = async (given: number): Promise<void> => {
+      const asked = host.request('net', 1_000)
+      time.advance(1_000 + given - 1)
+      assert.equal(ps.running().length, 1, `${given} ms`)
+      time.advance(1)
+      assert.equal(ps.running().length, 0, `${given} ms`)
+      assert.equal(await asked, null)
+      time.advance(HOST_RESTART_MAX_MS)
+    }
+    await slow(HOST_START_MS)
+    await slow(2 * HOST_START_MS)
+    await hangs(3 * HOST_START_MS, 'gpu', 'net')
+    // It was slow to start, so the next one has as long. Where the command that hangs is the first, it is not
+    // the start that is slow.
+    await hangs(3 * HOST_START_MS, 'proc')
+    await slow(4 * HOST_START_MS)
+    // One that starts at once puts it back.
+    await hangs(0, 'gpu', 'net')
+    await slow(HOST_START_MS)
     host.stop()
   })
 
