@@ -15,7 +15,7 @@
 //   KiB, by which they are chosen. The sixth counts them there too, as it always has.
 //   Unknown figures are null; a user index of -1 means none. Readers take any extra entries in a
 //   row for later additions and ignore them.
-import { clipText, COUNT_LIMITS, lastEntries } from './bounds.ts'
+import { clipText, COUNT_LIMITS, isTime, lastEntries } from './bounds.ts'
 import type { ProcessRow } from './model.ts'
 import { MAX_PROCESSES, oneLineName, selectTop, type ProcessTable } from './processes.ts'
 
@@ -31,8 +31,6 @@ const SHORT_NAME_MAX = 24
 /** What a reader keeps of another machine's line. */
 export const MAX_WIRE_ROWS = 100
 const MAX_USERS = 16
-/** Epoch ms: 2286. */
-const MAX_TIME_MS = 1e13
 const NAME_MAX = 64
 const USER_MAX = 32
 
@@ -139,10 +137,9 @@ export function decodeProcessLine(line: unknown, loggedAt: number | null = null,
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const w = raw as Record<string, unknown>
   const seq = intIn(w.q, 0, Number.MAX_SAFE_INTEGER)
-  const t = num(w.t)
+  const t = w.t
   const iv = num(w.iv)
-  // A time outside 1970 to 2286 is no reading: the line is refused, as for any other field.
-  if (w.v !== PROCESS_VERSION || typeof w.r !== 'string' || seq === null || t === null || t < 0 || t > MAX_TIME_MS || iv === null || iv <= 0 || !Array.isArray(w.p)) return null
+  if (w.v !== PROCESS_VERSION || typeof w.r !== 'string' || seq === null || !isTime(t) || iv === null || iv <= 0 || !Array.isArray(w.p)) return null
   const userLimit = ssh ? MAX_PROCESSES : MAX_USERS
   const users = (Array.isArray(w.u) ? w.u.slice(0, userLimit) : []).map((u) => (typeof u === 'string' ? oneLineName(u, USER_MAX) : null))
   const rows: ProcessRow[] = []
