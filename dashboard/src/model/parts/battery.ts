@@ -13,8 +13,10 @@ import { spendersOf } from './processes.ts'
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 
-/** How fast it is emptying or filling up, in % an hour, if that is clear and is what the system says. */
-function paceNow({ machine }: Host, { state }: BatteryReading): number | null {
+/** How fast it is emptying or filling up, in % an hour, if that is clear and is what the system says. A full one
+ *  goes nowhere, though some systems say for a while that it charges. */
+function paceNow({ machine }: Host, { state, percent }: BatteryReading): number | null {
+  if (state === 'charging' && percent! >= 100) return null
   const series = recentOf(machine, 'bat')
   const pace = series && paceOf(series)
   return pace && state === (pace > 0 ? 'charging' : 'discharging') ? pace : null

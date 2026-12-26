@@ -829,6 +829,11 @@ describe('a battery', () => {
     for (const platform of ['win32', 'linux']) assert.deepEqual([note(79, platform), note(80, platform), note(97, platform)], [{ text: '23 min to go', why: '' }, ...Array(2).fill({ text: 'about 23 min to go', why })], platform)
     assert.deepEqual([note(97, 'darwin').text, note(97, 'win32', {}).text], ['23 min to go', '23 min left'])
   })
+  test('that is full has no pace, though the system says for a while that it charges', () => {
+    const at = (last: number): Host => battery((minute) => Math.min(last, last + 1 + minute / 2), { state: 'charging', ...PLUGGED })
+    assert.deepEqual([99, 100].map((last) => rows(panelOf('battery', at(last)))['Pace']), ['+30% an hour', undefined])
+    assert.deepEqual([cardOf(at(100), 'battery')!.note.text, levelOf(at(100)).next], ['charging', null])
+  })
   test('that is full and plugged in is not charging, however long it has been', () => {
     for (const [state, percent, words] of [['charged', 100, 'charged'], ['not-charging', 80, 'plugged in'], ['charging', 80, 'charging']] as const) {
       const host = battery(() => percent, { state, ...PLUGGED })
@@ -1023,7 +1028,19 @@ describe('a battery', () => {
     test('without a break, when each point takes longer than usual', () => {
       const slowly = Array.from({ length: 31 }, (_, i) => 50 + Math.floor(i / 10))
       assert.deepEqual([spans(slowly, true), spans(slowly)], [[[-25, Infinity]], [[-25, 0]]])
+      assert.deepEqual(spans([50, 51, 52, ...Array(12).fill(52), 53, 54]), [[-16, 0]], 'nor when one of them does')
       assert.deepEqual(spans([50, 51, 52, ...Array(20).fill(52), 53, 54]), [[-24, -22], [-6, 0]], 'but one that was held at a level was not charging')
+    })
+    test('without a break too at 3% an hour or less, and not at less than 1%', () => {
+      /** Four points, one every `each` minutes, and as many after the last one. */
+      const up = (each: number): number[] => Array.from({ length: 5 * each }, (_, i) => 50 + Math.floor(i / each))
+      for (const each of [20, 30, 60]) {
+        const first = -4 * each + 1
+        assert.deepEqual([spans(up(each), true), spans(up(each))], [[[first - 5, Infinity]], [[first - 5, 1 - each]]], `${each} minutes`)
+      }
+      assert.equal(spans(up(61)).length, 4)
+      assert.deepEqual(spans([50, ...Array(25).fill(51), 52], true), [[-26, Infinity]], 'nor with only two of them')
+      assert.equal(spans([...up(20), ...Array(100).fill(54), ...up(20).map((level) => level + 5)]).length, 2, 'but for the time it was held')
     })
     test('and not when a single point comes and goes while it empties', () => {
       assert.deepEqual(spans([72, 71, 70, 71, 70, 69]), [])

@@ -74,8 +74,18 @@ export type Forecast = { at: number; limit: number }
 /** Before its first point a battery is told to have been charging for this long at most: nobody knows
  *  when it was plugged in. */
 const POINT_MS = 5 * MINUTE
-/** Points further apart than this are not of the same charge: 4% an hour. */
+/** Points further apart than this, which is 4% an hour, are of the same charge only if it goes that slowly: if
+ *  those beside them are as far apart, or there are no others. */
 const CHARGE_MS = 15 * MINUTE
+/** And further than this, never: 1% an hour. */
+const SLOWEST_MS = 60 * MINUTE
+
+/** Whether the point at `i` of these times goes on with the charge of the one before it. */
+function goesOn(points: readonly { to: number }[], i: number): boolean {
+  const gapTo = (k: number): number => (points[k] && points[k - 1] ? points[k]!.to - points[k - 1]!.to : 0)
+  const beside = Math.max(gapTo(i - 1), gapTo(i + 1))
+  return gapTo(i) <= CHARGE_MS || (gapTo(i) <= SLOWEST_MS && (beside === 0 || gapTo(i) <= 2 * beside))
+}
 
 /** When a battery was charging, which nobody keeps: while its level went up. It is read in whole points,
  *  so that it stays the same for some minutes on its way to the next. One that stays where it is was not
@@ -83,8 +93,8 @@ const CHARGE_MS = 15 * MINUTE
  *  goes up and down again while it empties.
  *  `still`: the system says that it is charging now, and so it is since then if it has not gone down. */
 export function climbsOf({ t, v }: Series, still: boolean): Span[] {
-  /** Between two falls, or since there are readings: when it went up, and by how much in all. */
-  const runs: { climbs: Span[]; points: number }[] = []
+  /** Between two falls, or since there are readings: each time that it went up, and by how much in all. */
+  const runs: { ups: Span[]; points: number }[] = []
   let last = -1
   /** Since when it has been at the level it is at. */
   let since = 0
@@ -93,23 +103,26 @@ export function climbsOf({ t, v }: Series, still: boolean): Span[] {
     // Of the first reading there is, it is not known what it was before.
     if (last < 0 || t[i]! - t[last]! > GAP_MS) {
       since = t[i]! - 1
-      runs.push({ climbs: [], points: 0 })
+      runs.push({ ups: [], points: 0 })
     } else if (v[i] !== v[last]) {
       const run = runs.at(-1)!
-      const climb = run.climbs.at(-1)
-      if (v[i]! < v[last]!) runs.push({ climbs: [], points: 0 })
+      if (v[i]! < v[last]!) runs.push({ ups: [], points: 0 })
       else {
         run.points += v[i]! - v[last]!
-        if (climb && t[i]! - climb.to <= CHARGE_MS) climb.to = t[i]!
-        else run.climbs.push({ from: Math.max(since, t[i]! - POINT_MS), to: t[i]! })
+        run.ups.push({ from: Math.max(since, t[i]! - POINT_MS), to: t[i]! })
       }
       since = t[i]!
     }
     last = i
   }
-  const newest = still ? runs.at(-1)?.climbs.at(-1) : undefined
-  if (newest) newest.to = Number.POSITIVE_INFINITY
-  return runs.flatMap(({ climbs, points }) => (points > 1 || climbs.at(-1) === newest ? climbs : []))
+  return runs.flatMap(({ ups, points }, k) => {
+    const isNow = still && k === runs.length - 1
+    if (points <= 1 && !isNow) return []
+    const climbs: Span[] = []
+    ups.forEach(({ from, to }, i) => (i && goesOn(ups, i) ? (climbs.at(-1)!.to = to) : climbs.push({ from, to })))
+    if (isNow && climbs.length) climbs.at(-1)!.to = Number.POSITIVE_INFINITY
+    return climbs
+  })
 }
 
 /** The same where it is known what went into it, which says it better: its level only goes up some minutes after
