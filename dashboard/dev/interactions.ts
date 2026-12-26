@@ -3904,16 +3904,24 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       on({ ...at('linux-amd', part), scene: 'three' }, async (page) => {
         const table = sheet(page).locator('table').first()
         await table.waitFor()
-        /** The widths at which it has less room than it takes, or a name is cut to nothing. */
-        const wrong = async (): Promise<number[]> => {
+        /** The widths of the card at which the table takes more than it has, or a name is cut to nothing. */
+        const wrong = (): Promise<number[]> => table.evaluate((table) => {
+          const card = table.parentElement!
           const all: number[] = []
-          for (let width = 420; width >= 240; width -= 3) {
-            await page.setViewportSize({ width, height: 900 })
-            if (await table.evaluate((table) => table.offsetWidth > table.parentElement!.clientWidth - 2 * parseFloat(getComputedStyle(table.parentElement!).paddingRight) || [...table.querySelectorAll<HTMLElement>('tbody th span:last-child')].some((name) => name.offsetWidth < 14 && !name.matches('.marked')))) all.push(width)
+          // What it leaves out goes by the width of the card: from that of a panel of 240 px to one of 420.
+          for (let width = 226; width <= 400; width += 1) {
+            card.style.width = `${width}px`
+            const room = card.clientWidth - 2 * parseFloat(getComputedStyle(card).paddingRight)
+            const lost = [...table.querySelectorAll<HTMLElement>('tbody th .cut:not(.marked)')].some((name) => name.offsetWidth < 14)
+            if (table.clientWidth > room || lost) all.push(width)
           }
+          card.style.width = ''
           return all
+        })
+        for (const width of [406, 264, 240]) {
+          await page.setViewportSize({ width, height: 900 })
+          assert.deepEqual(await wrong(), [], `at ${width}`)
         }
-        assert.deepEqual(await wrong(), [])
         await table.evaluate((table, rate) => {
           table.querySelector('thead .total')!.textContent = '5 h 48 min'
           for (const cell of table.querySelectorAll('tbody td')) cell.textContent = `888\u00a0${cell.matches('.total') ? 'GB' : rate}`

@@ -39,7 +39,7 @@
   thead :is(th, td) { padding-top: 6px; border-top: 1px solid var(--hair); font-size: 11px; line-height: 14px; }
   tbody th { color: var(--fg); }
   /* Its room is what the figures leave: with the longest there can be, the name is cut. */
-  th div { display: grid; grid-auto-flow: column; justify-content: start; align-items: center; grid-template-columns: auto minmax(0, max-content); }
+  th div { display: grid; justify-content: start; align-items: center; grid-template-columns: auto minmax(0, max-content); }
   tbody .now, .whole :is(th, td) { font-weight: 600; color: var(--fg); }
   /* The time being read takes its place, and nothing moves. */
   .now { min-width: 70px; }

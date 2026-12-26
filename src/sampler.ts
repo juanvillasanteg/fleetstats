@@ -311,7 +311,6 @@ export class LocalSampler {
     this.previous = times
     this.taken = this.late = null
     const platform = String(src.platform() ?? '')
-    // Not of those that are not the same: one that has ended took its time with it.
     const ran = guests && guests.since === before.guests?.since ? guests.ms - before.guests.ms : null
     const guestMs = platform === 'win32' ? ran : 0
     const delta = cpuDelta(before.cpus, cpus, { platform, elapsedMs: at - before.at, guestMs, ...(src.systemTime && { systemMs: system - before.system }) })

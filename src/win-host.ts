@@ -151,7 +151,7 @@ $global:fmPlaces = @{}
 $global:fmReset = [DateTime]::MinValue
 $global:fmForms = $false
 $global:fmHv = $null
-$global:fmVms = $null
+$global:fmVms = @{}
 $global:fmSince = [long][Math]::Floor([DateTime]::UtcNow.Ticks / 10000)
 $global:fmRateFrom = [DateTime]::MinValue
 $global:fmCyclesFrom = [DateTime]::MinValue
@@ -421,7 +421,7 @@ function FmVms {
   }
   if ($t -gt 0 -and [Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\ProductOptions', 'ProductType', $null) -ne 'WinNT') { return $null }
   $old = $global:fmVms
-  $same = $null -ne $old -and $old.Count -eq $ran.Count
+  $same = $old.Count -eq $ran.Count
   foreach ($e in $ran.GetEnumerator()) { if ($same) { $same = $old.ContainsKey($e.Key) -and $e.Value -ge $old[$e.Key] } }
   if (-not $same) { $global:fmSince++ }
   $global:fmVms = $ran

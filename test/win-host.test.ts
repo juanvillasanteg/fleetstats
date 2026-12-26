@@ -181,8 +181,9 @@ function Counters($name) {
    *  in units of 100 ns, or null when the counters cannot be read; `root`, whether Windows' hypervisor
    *  runs; and `programs`, those that are open. */
   type Guests = { runs: Record<string, number> | null; root?: boolean; programs?: string[]; product?: string }
+  type Told = { t: number; s: number } | null
   /** What the script says of them at each reading. */
-  async function vmsOf(readings: Guests[]): Promise<({ t: number; s: number } | null)[]> {
+  async function vmsOf(readings: Guests[]): Promise<Told[]> {
     const instances = (of: Record<string, number>): string => `@{ '% total run time' = @{ ${Object.entries(of).map(([name, ran]) => `'${name}' = @{ RawValue = [long]${ran} }`).join('; ')} } }`
     const given = readings.map(({ runs, root = true, programs = ['explorer'], product = 'WinNT' }) => `@{ runs = ${runs ? instances(runs) : '$null'}; root = ${instances(root ? { _total: 90_000, 'root vp 0': 90_000 } : {})}; programs = @(${programs.map((name) => `@{ ProcessName = '${name}' }`).join(', ')}); product = '${product}' }`)
     const script = `
@@ -202,8 +203,8 @@ function Counters($name) {
         .replace(/\[Microsoft\.Win32\.Registry\]::GetValue\([^)]*ProductOptions[^)]*\)/, '$readings[$turn].product')
     const host = new PowerShellHost({ spawn: (file, _args, env) => realSpawnHost(file, [...HOST_FLAGS, script], env) })
     try {
-      const said: ({ t: number; s: number } | null)[] = []
-      for (const _ of readings) said.push((await host.request('vms', 60_000)) as { t: number; s: number } | null)
+      const said: Told[] = []
+      for (const _ of readings) said.push((await host.request('vms', 60_000)) as Told)
       return said
     } finally {
       host.stop()
