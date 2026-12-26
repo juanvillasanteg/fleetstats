@@ -71,7 +71,7 @@
       {
         "id": "fleet",
         "text": "FleetStats",
-        "icon": "activity",
+        "icon": "gauge",
         "tooltip": "FleetStats",
         "command": "fleet.show"
       }
@@ -85,6 +85,15 @@
         "enum": ["auto", "en", "zh-CN", "zh-Hant", "ko", "ja", "es", "fr", "pt", "ru", "tr", "de"],
         "enumLabels": ["Follow Orca", "English", "简体中文", "繁體中文", "한국어", "日本語", "Español", "Français", "Português", "Русский", "Türkçe", "Deutsch"],
         "default": "auto"
+      },
+      {
+        "key": "statusBar",
+        "title": "Status bar",
+        "description": "What FleetStats says in the status bar: how busy this computer's CPU and memory are, or how many hosts there are. Either way, a host that is over a limit takes that place. It can be chosen in the panel too, under Settings.",
+        "type": "string",
+        "enum": ["off", "local", "all"],
+        "enumLabels": ["Off", "This computer", "All hosts"],
+        "default": "local"
       },
       {
         "key": "slowIntervalSeconds",

@@ -695,6 +695,10 @@ describe('the worker', () => {
       }
       assert.ok(shown.length > 1)
       assert.ok(!/secretalias|hiddenalias/.test(written + JSON.stringify(shown)), written.split('\n').find((line) => /secretalias|hiddenalias/.test(line)) ?? JSON.stringify(shown))
+      // The status bar is only on this screen, and calls each host as the panel does: a paired one by its name in Orca.
+      const items = JSON.stringify(host.callsOf('statusBar.update'))
+      assert.match(items, /Build Box/)
+      assert.ok(!items.includes('secretalias'), items)
       // What the panel is given for a paired host has no alias either: only the answer to `fleet.ssh`.
       const snapshot = await ask<FleetSnapshot>('fleet.snapshot')
       assert.ok(!/secretalias|hiddenalias/.test(JSON.stringify([snapshot.machines.filter(({ id }) => id !== 'ssh-1'), snapshot.cli])))

@@ -44,6 +44,9 @@ export function clipText(value: unknown, max: number, fallback = ''): string {
   return text.slice(0, code >= 0xd800 && code <= 0xdbff ? max - 1 : max)
 }
 
+/** Text cut short, with something that says so. */
+export const shorten = (text: string, max: number): string => (text.length > max ? `${clipText(text, max - 1)}…` : text)
+
 /** A finite number within [min, max], or `fallback` for anything else. */
 export function boundedNumber(value: unknown, min: number, max: number, fallback: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback
