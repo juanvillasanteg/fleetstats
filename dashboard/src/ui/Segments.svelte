@@ -6,7 +6,7 @@
 
 <div class={['segments', small && 'small']} role="group" aria-label={name}>
   {#each options as option (option.value)}
-    <button type="button" aria-pressed={option.value === value} aria-label={option.label} onclick={() => onpick(option.value)}>{option.text}</button>
+    <button type="button" aria-pressed={option.value === value} aria-label={option.label} data-text={option.text} onclick={() => onpick(option.value)}>{option.text}</button>
   {/each}
 </div>
 
@@ -16,6 +16,8 @@
   button:hover { color: var(--fg); }
   button[aria-pressed='true'] { background: color-mix(in srgb, var(--fg) 26%, var(--bg)); color: var(--hi); font-weight: 600; }
   :global(.light) button[aria-pressed='true'] { background: var(--bg); box-shadow: 0 1px 2px rgb(0 0 0 / .16); }
+  /* Each is as wide as when it is chosen, in bold, so that choosing moves none of them. */
+  .segments:not(.small) button::after { content: attr(data-text); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 600; }
   .small { margin: -3px 0; background: var(--track); }
   .small button { flex: none; padding: 1px 9px; font-size: 11px; line-height: 18px; }
   @media (max-width: 350px) { button { padding: 2px 6px; font-size: 11px; } }

@@ -10,7 +10,8 @@ A plugin for [Orca](https://github.com/stablyai/orca) that shows how this comput
 - **Overview**: a card for each host, which you can drag into the order you want. A WSL host sits under its Windows computer, and says that it is WSL also when that is not there.
 - **A host's page**: a card for each component, with what it is at now and how it has been.
 - **A component's panel**: its history, who is using it and its details. The one for processes is the full list, to search and sort.
-- **Status bar and alerts**: how the hosts are at a glance, and a desktop notification when one runs short of memory.
+- **Status bar**: how busy this computer's CPU and memory are, "12% · 45%", or which host is over a limit and why. Under **Settings** it can say how many hosts there are instead, or be turned off.
+- **Alerts**: a desktop notification when a host runs short of memory.
 
 A host shows only what it reports. A component it says nothing about is left out rather than shown empty.
 

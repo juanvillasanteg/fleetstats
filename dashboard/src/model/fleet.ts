@@ -1,6 +1,7 @@
-// What everything the panel says about a host is worked out from, and what it is called.
+// What everything the panel says about a host is worked out from.
 import type { FleetThresholds, MachineView, MinuteFigure, Minutes } from '../../../src/model.ts'
 import { MINUTE_MS } from '../../../src/history.ts'
+import { label } from '../../../src/host-label.ts'
 import { known, type Series } from '../charts/slots.ts'
 import { endOf, type Past } from '../data/past.ts'
 import { say } from '../text/index.ts'
@@ -21,8 +22,7 @@ export type Fleet = {
   fahrenheit: boolean
 }
 
-/** What a host is called. This computer's own name says less than that it is this one's Windows. */
-export const label = (machine: Pick<MachineView, 'kind' | 'host' | 'name'>): string => (machine.kind === 'local' && machine.host.platform === 'win32' ? 'Windows' : machine.name)
+export { label }
 
 type Placed = Pick<MachineView, 'id' | 'host'>
 

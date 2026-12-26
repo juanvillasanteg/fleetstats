@@ -150,14 +150,18 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   let unavailableSince: number | null = null
   let nextStatusRetryAt = 0
   const headless = (): boolean => unavailableSince !== null && deps.now() - unavailableSince >= HEADLESS_AFTER_MS
-  // Slow-mode reads only feed the status bar. With background monitoring off (a server that is
-  // there to publish its beacon, say) or no status bar, they would go unused.
+  // Slow-mode reads feed the status bar, the alerts and the history of paired hosts: they go on with the item
+  // turned off. With background monitoring off, or on a server with no status bar and nobody to alert, they
+  // would go unused.
   const idleWhenSlow = (): boolean => !settings.backgroundMonitoring || headless()
   const pushStatus = async (): Promise<void> => {
+    if (statusTimer !== null) deps.clearTimeout(statusTimer)
     statusTimer = null
     if (!poller || (headless() && deps.now() < nextStatusRetryAt)) return
-    const remotesPaused = !settings.backgroundMonitoring && poller.mode() === 'slow'
-    const view = statusBarView(poller.entries().map((e) => e.state), { remotesPaused })
+    const { statusBar: shows, backgroundMonitoring } = settings
+    // With a list that cannot be had, the hosts there are here are all that can be counted.
+    const listed = poller.listed || poller.environmentError() !== null
+    const view: StatusBarView = shows === 'off' ? { visible: false } : statusBarView(poller.entries().map((e) => e.state), { shows, listed, remotesPaused: !backgroundMonitoring && poller.mode() === 'slow' })
     if (lastStatus && JSON.stringify(lastStatus) === JSON.stringify(view)) return
     try {
       await orca.host.call('statusBar.update', { id: STATUS_BAR_ID, ...view })
@@ -174,6 +178,8 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     }
   }
   const scheduleStatus = (): void => {
+    // Once it is hidden there is nothing to say of any reading.
+    if (settings.statusBar === 'off' && lastStatus?.visible === false) return
     if (statusTimer === null) statusTimer = deps.setTimeout(() => void pushStatus(), STATUS_BAR_DEBOUNCE_MS)
   }
 
@@ -304,7 +310,6 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   const languageChanged = (): void => {
     // The CLI's problem, if any, is said in the new language too.
     cli = deps.resolveCli(settings.cliPath)
-    lastStatus = null
     // Every machine judged again, so its health reasons are in the new language at once.
     activePoller.updateSettings(settings)
     scheduleStatus()
@@ -437,10 +442,16 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       if (cli.error) logOnce('cli', cli.error)
       orcaVersion = null
     }
+    const { statusBar } = settings
     settings = next
     if (language.apply(next.language)) languageChanged()
     activePoller.updateSettings(next)
     syncPublishing()
+    // Somebody is looking at what comes of it.
+    if (next.statusBar !== statusBar) {
+      lastStatus = null
+      void pushStatus()
+    }
   }
   disposables.push(orca.settings.onDidChange(() => void reloadSettings()))
   // "Show FleetStats", run by the status bar item. Orca stops a worker that registers a command
@@ -534,7 +545,9 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     if (activePoller.paced()) activePoller.tick()
   }, VIEW_TICK_MS)
   activePoller.tick()
-  scheduleStatus()
+  // The item is there from Orca's start, as the manifest has it.
+  if (settings.statusBar === 'off') void pushStatus()
+  else scheduleStatus()
 
   return {
     poller: activePoller,

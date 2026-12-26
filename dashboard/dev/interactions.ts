@@ -158,6 +158,8 @@ function hueOf([r, g, b]: number[]): { hue: number; chroma: number } {
 /** How many times the processes of a host were asked for. */
 const asked = (page: Page): Promise<number> => page.evaluate(() => window.fake.requests.filter(({ name }) => name === 'fleet.processes').length)
 const settled = (page: Page): Promise<void> => page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== 'running')).then(() => undefined)
+/** What there is to choose in one of the settings, and whether it is what is chosen. */
+const choices = (page: Page, setting: string): Promise<string[]> => page.locator('[data-layer="settings"]').getByRole('group', { name: setting }).getByRole('button').evaluateAll((all) => all.map((one) => `${one.textContent} ${one.getAttribute('aria-pressed')}`))
 /** Until all that has been done so far is on screen: the frame after the next one. For what should not
  *  happen it is too soon: `later` gives that a second. */
 const drawn = (page: Page): Promise<void> => page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
@@ -573,11 +575,68 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.equal(await covered(page), '5m')
     }))
 
+  const says = (page: Page): Promise<string[]> => choices(page, 'Status bar')
+  const sayInBar = (page: Page, name: string): Promise<void> => page.locator('[data-layer="settings"]').getByRole('group', { name: 'Status bar' }).getByRole('button', { name }).click()
+
+  test('what the status bar says is chosen in the settings too, which is the setting of Orca and no copy of it', () =>
+    on({ live: false }, async (page) => {
+      const kept = (): Promise<unknown> => page.evaluate(() => window.fake.orca.settings.get('statusBar'))
+      await pressSettings(page)
+      assert.deepEqual(await says(page), ['Off false', 'This computer true', 'All hosts false'])
+      for (const [name, value, about] of [['All hosts', 'all', 'How many there are'], ['Off', 'off', 'FleetStats is not in it.'], ['This computer', 'local', 'How busy its CPU and memory are']] as const) {
+        await sayInBar(page, name)
+        await page.getByText(about).waitFor()
+        assert.deepEqual([await kept(), (await says(page)).filter((text) => text.endsWith('true'))], [value, [`${name} true`]])
+      }
+      assert.equal('statusBar' in (await saved(page)), false)
+      await page.evaluate(() => window.fake.orca.settings.set('statusBar', 'off'))
+      await page.getByText('FleetStats is not in it.').waitFor()
+      assert.deepEqual(await says(page), ['Off true', 'This computer false', 'All hosts false'], 'changed in Orca, or in another panel')
+    }))
+
+  test('and what Orca does not keep is not chosen, which is said there and not beside another', () =>
+    on({ live: false, refuses: true, statusBar: 'all' }, async (page) => {
+      await pressSettings(page)
+      await sayInBar(page, 'Off')
+      const said = page.getByText('Orca did not save it')
+      await said.waitFor()
+      assert.deepEqual(await says(page), ['Off false', 'This computer false', 'All hosts true'])
+      assert.deepEqual([await said.count(), await page.locator('section', { has: said }).locator('h2').innerText()], [1, 'Status bar'])
+    }))
+
+  test('choosing in the settings changes no button of width, and leaves room beside the longest', () =>
+    on({ live: false }, async (page) => {
+      await pressSettings(page)
+      for (const width of [264, 240]) {
+        await page.setViewportSize({ width, height: 900 })
+        for (const setting of ['Status bar', 'CPU of each process']) {
+          const group = page.locator('[data-layer="settings"]').getByRole('group', { name: setting })
+          const seen: string[] = []
+          for (const button of await group.getByRole('button').all()) {
+            await button.click()
+            await group.locator('[aria-pressed="true"]', { hasText: (await button.textContent())! }).waitFor()
+            const all = await group.getByRole('button').evaluateAll((buttons) =>
+              buttons.map((button) => {
+                const text = document.createRange()
+                text.selectNodeContents(button)
+                const [box, words] = [button.getBoundingClientRect(), text.getBoundingClientRect()]
+                return { width: box.width, room: (box.width - words.width) / 2 }
+              })
+            )
+            assert.ok(all.every(({ room }) => room > 5), `${setting} at ${width}: ${all.map(({ room }) => room).join(' ')}`)
+            seen.push(all.map((one) => one.width.toFixed(2)).join(' '))
+          }
+          assert.equal(new Set(seen).size, 1, `${setting} at ${width}: ${seen.join(' / ')}`)
+        }
+      }
+      assert.equal(await page.getByRole('button', { name: 'This computer', exact: true }).count(), 1, 'and is not read twice')
+    }))
+
   /** Every temperature in what is open, but for the settings: each figure with its unit, if it has one. */
   const temperatures = (page: Page): Promise<string[]> =>
     page.locator('[data-layer]:not([data-layer="settings"])').evaluateAll((layers) => layers.flatMap((layer) => (layer as HTMLElement).textContent!.match(/\d+\s*°[CF]?/g) ?? []).map((text) => text.replace(/\s/g, '')))
   const chooseUnit = (page: Page, name: string): Promise<void> => page.locator('[data-layer="settings"]').getByRole('button', { name }).click()
-  const units = (page: Page): Promise<string[]> => page.locator('[data-layer="settings"]').getByRole('group', { name: 'Temperatures' }).getByRole('button').evaluateAll((all) => all.map((one) => `${one.textContent} ${one.getAttribute('aria-pressed')}`))
+  const units = (page: Page): Promise<string[]> => choices(page, 'Temperatures')
   const inFahrenheit = (all: string[]): string[] => all.map((text) => text.replace(/\d+/, (value) => String(Math.round((Number(value) * 9) / 5 + 32))).replace('C', 'F'))
   /** The unit as somebody else changes it: another panel, or the person in the settings of Orca. */
   const changeInOrca = (page: Page, fahrenheit: boolean): Promise<void> => page.evaluate((fahrenheit) => window.fake.orca.settings.set('fahrenheit', fahrenheit), fahrenheit)
