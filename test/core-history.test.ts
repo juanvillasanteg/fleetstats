@@ -6,6 +6,7 @@ import { encodeBeacon } from '../src/beacon.ts'
 import { estimateCloneBytes, PanelBridge, SNAPSHOT_MAX_BYTES } from '../src/bridge.ts'
 import { CORE_STEP_MS, coreMinutes, CoreRing, LongCoreRing, MAX_CORES_KEPT } from '../src/core-history.ts'
 import type { Minutes, PackedCoreMinutes, PackedCores } from '../src/model.ts'
+import { HistoryRing } from '../src/history.ts'
 import { startMonitor, type MonitorDeps } from '../src/monitor.ts'
 import { FleetPoller, LOCAL_ID, type PollerDeps } from '../src/poller.ts'
 import { readSettings } from '../src/settings.ts'
@@ -151,6 +152,39 @@ describe('the last six hours of the cores, minute by minute', () => {
     const other = new LongCoreRing(2, ring)
     for (let m = 0; m < 2; m += 1) other.add([1, 2], NOW + (8 + m) * MIN)
     assert.deepEqual([other.packMinutes(NOW + 9 * MIN, NOW + 9 * MIN, rev)!.start, other.packMinutes(NOW + 9 * MIN, NOW + 9 * MIN)], [NOW + 7 * MIN, null])
+  })
+
+  test('has no holes when it is read more seldom than each half hour, as long as nothing is missing', () => {
+    const [ring, cpu] = [new LongCoreRing(1), new HistoryRing()]
+    const gap = 150 * MIN
+    for (let hour = 1; hour <= 5; hour += 1) {
+      ring.add([hour * 10], NOW + hour * 60 * MIN, gap)
+      cpu.add({ t: NOW + hour * 60 * MIN, cpu: hour * 10, mem: null, gap }, NOW + hour * 60 * MIN)
+    }
+    const { of } = asked(ring, NOW + 5 * 60 * MIN)
+    const { t, mean } = cpu.minutes(NOW + 5 * 60 * MIN)!
+    // The first reading says nothing of before it.
+    const minutes = t.map((at) => (at - NOW) / MIN - 0.5)
+    assert.deepEqual(minutes.slice(1).map((minute) => of(minute)?.[0]![0]), mean.cpu!.slice(1), 'the same as the whole processor')
+    assert.deepEqual([minutes.at(-1), of(60)![0], of(299)![0]], [299, [20], [50]])
+    assert.equal(ring.read(NOW + 5 * 60 * MIN - 29 * MIN)![0], 50)
+  })
+
+  test('is all told again, with another `rev`, when something comes of a minute that had been told', () => {
+    const ring = new LongCoreRing(1)
+    for (let s = 5; s <= 5 * 60; s += 5) ring.add([20], NOW + s * SEC)
+    // Nothing has come for so long that the minutes since are told as empty.
+    const now = NOW + 12 * MIN
+    const first = ring.packMinutes(now)!
+    assert.equal(ring.packMinutes(now, NOW + 5 * MIN, first.rev), null)
+    // Its log had what it did meanwhile.
+    ring.add([80], NOW + 7 * MIN)
+    const again = ring.packMinutes(now, NOW + 5 * MIN, first.rev)!
+    assert.deepEqual([again.rev === first.rev, again.start, atob(again.mean).length], [false, NOW, 7])
+    assert.deepEqual(coreMinutes(again)(NOW + 6 * MIN)!.mean[0], 80)
+    // And one after that is only what is new.
+    ring.add([80], NOW + 13 * MIN)
+    assert.equal(ring.packMinutes(NOW + 13 * MIN, NOW + 12 * MIN, again.rev)!.rev, again.rev)
   })
 
   test('is nothing once it is older than that, and begins again after it', () => {
@@ -356,7 +390,7 @@ test('fleet.cores and those of the minutes answer for one machine, null for one 
   assert.deepEqual([told.machineId, told.minutes.t.length, told.minutes.mean.cpu], [LOCAL_ID, 4, [20, 20, 20, 20]])
   const read = coreMinutes((ofCores({ id: LOCAL_ID }) as { minutes: PackedCoreMinutes }).minutes)
   assert.deepEqual([...read(NOW + 3 * MIN)!.mean], [20, 40])
-  for (const [request, since, count] of [[minutes, NOW + 2 * MIN, 2], [minutes, 'yesterday', 4], [ofCores, NOW + 2 * MIN, 2]] as const) {
+  for (const [request, since, count] of [[minutes, NOW + 2 * MIN, 2], [minutes, 'yesterday', 4], [minutes, 1e300, 4], [minutes, -1, 4], [ofCores, NOW + 2 * MIN, 2]] as const) {
     const { minutes: some } = request({ id: LOCAL_ID, since }) as { minutes: Minutes | PackedCoreMinutes }
     assert.equal('t' in some ? some.t.length : atob(some.mean).length / some.count, count, String(since))
   }

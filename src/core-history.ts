@@ -168,10 +168,14 @@ export class CoreRing {
   add(loads: readonly number[], at: number, gap = GAP_MS): void {
     if (at <= this.last || !isTime(at)) return
     const stretch = stretchOf(at, CORE_STEP_MS)
-    const before = this.loads.newest
-    if (stretch !== before) {
+    if (stretch !== this.loads.newest) {
+      // One at a time, for each to leave the half hour in its turn: there can be more of them than it has.
+      const row = at - this.last <= gap ? loads.map(Math.round) : null
+      while (row && this.loads.newest < stretch - 1) {
+        this.moveTo(this.loads.newest + 1)
+        this.loads.at(this.loads.newest).set(row)
+      }
       this.moveTo(stretch)
-      if (at - this.last <= gap) for (let n = before + 1; n < stretch; n += 1) this.loads.at(n).set(loads.map(Math.round))
     }
     this.last = at
     this.gap = gap

@@ -371,6 +371,21 @@ describe('the minutes of a machine', () => {
     for (const [at, value] of minutesOf(sim)) assert.equal(value === null, asleep(at + MIN), `${(at - START) / MIN}`)
   })
 
+  test('have it for all that its log does not reach back to, when it is read more seldom than that', async () => {
+    const sim = simulate({ envs: [{ id: 'env-a', name: 'A', runtimeId: 'rt-a' }], settings: { slowIntervalSeconds: 3_600 } })
+    sim.plugins.set('env-a', running)
+    sim.logs.set('env-a', beaconWriter(sim.time, { cpu }))
+    await sim.advance(255 * MIN)
+    const { t, mean, ce } = sim.poller.minutesOf('env-a')!
+    const cores = coreMinutes(sim.poller.coreMinutesOf('env-a')!)
+    // As it is found there is only an estimate from its load.
+    const known = t.flatMap((at, i) => (mean.cpu![i] !== null && ce?.[i] !== 1 ? [at] : []))
+    assert.ok(known.length >= 5 * 16 && t.length - known.length > 150, `${known.length} of ${t.length}`)
+    // Each one that is there says its own load, and not that of the first one after a silence.
+    for (const at of known) assert.ok(Math.abs(mean.cpu![t.indexOf(at)]! - cpu(at)) <= 0.5, `${mean.cpu![t.indexOf(at)]} at ${cpu(at)}`)
+    assert.deepEqual(t.filter((at, i) => ce?.[i] !== 1 && cores(at - MIN / 2) !== null), known, 'and so do its cores')
+  })
+
   test('have it for as long as nobody was reading, however seldom a person has hosts read: this computer asleep, or nothing in the background', async () => {
     const ssh = new Map([['env-a', { read: async () => [{ line: encodeBeacon(localSample({ t: time.now(), platform: 'linux' }), { run: 'r', seq: (seq += 1), intervalMs: 5_000 })! }], close: () => {} }]])
     const time = new FakeTime(START)
