@@ -176,6 +176,14 @@ const become = (page: Page, state: 'hidden' | 'visible'): Promise<void> =>
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
     document.dispatchEvent(new Event('visibilitychange'))
   }, state)
+/** The plugin starts again: for a second of the page's clock there are only the hosts it has by itself. */
+const restart = (on: Page): Promise<void> =>
+  on.evaluate(() => {
+    let all: MachineView[]
+    window.fake.change((machines) => (all = machines))
+    window.fake.startOver()
+    setTimeout(() => window.fake.change(() => all), 1_000)
+  })
 /** The shapes of what is on its way: how many are seen, and how many move. */
 const coming = (page: Page): Promise<[seen: number, moving: number]> =>
   page.evaluate(() => {
@@ -3024,12 +3032,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }
     const kept = { host: 'linux-amd', part: 'cpu' }
     await on({ ...at('linux-amd', 'cpu'), clock: 'stopped' }, async (page) => {
-      await page.evaluate(() => {
-        let all: MachineView[]
-        window.fake.change((machines) => (all = machines))
-        window.fake.startOver()
-        setTimeout(() => window.fake.change(() => all), 1_000)
-      })
+      await restart(page)
       assert.deepEqual(await open(page), [['page'], 'BODY', 'linux-amd', kept])
       await page.clock.runFor(1_500)
       assert.deepEqual(await open(page), [['part'], 'BODY', 'linux-amd', kept])
@@ -3054,6 +3057,29 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.deepEqual([await layers(page), await focused(page)], [['overview'], FIRST], 'its card has not come')
     })
   })
+
+  test('and so does closing the panel of a component that the plugin starting again has closed and opened', () =>
+    on({ live: false, clock: 'stopped' }, async (page) => {
+      const opener = graph(page, 'linux-amd', 'cpu').locator('.plot')
+      const name = await opener.getAttribute('aria-label')
+      const close = async (): Promise<string> => {
+        assert.deepEqual(await layers(page), ['part'])
+        await page.keyboard.press('Escape')
+        assert.deepEqual(await layers(page), ['overview'])
+        return focused(page)
+      }
+      await opener.press('Enter')
+      assert.equal(await close(), name, 'it is what opened it')
+      for (const [goes, focus] of [[null, 'Open render-box'], ['local', 'Open Windows']] as const) {
+        await opener.press('Enter')
+        await restart(page)
+        assert.deepEqual([await layers(page), await focused(page)], [['overview'], FIRST])
+        // Where the person may go meanwhile.
+        if (goes) await page.locator(`[data-id="${goes}"] .who`).focus()
+        await page.clock.runFor(1_500)
+        assert.equal(await close(), focus)
+      }
+    }))
 
   /** All that moves, but for what is on its way. */
   const moving = (page: Page): Promise<number> => page.evaluate(() => document.getAnimations().filter((move) => (move as CSSAnimation).animationName?.includes('coming') !== true).length)
@@ -3106,15 +3132,9 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('a page keeps the focus while the plugin starts again, but does not take it from what is in front', () =>
     on({ live: false, clock: 'stopped' }, async (page) => {
-      const restart = async (): Promise<string[]> => {
+      const through = async (): Promise<string[]> => {
         const out: string[] = []
-        await page.evaluate(() => {
-          window.fake.change((machines) => {
-            setTimeout(() => window.fake.change(() => machines), 1_000)
-            return machines
-          })
-          window.fake.startOver()
-        })
+        await restart(page)
         for (const shape of [1, 0]) {
           assert.equal(await page.locator('[data-layer="page"] .names > .coming').count(), shape)
           out.push(await focused(page))
@@ -3124,11 +3144,11 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       }
       await page.locator('[data-id="linux-amd"] .who').click()
       await page.locator('[data-layer="page"]').getByRole('button', { name: 'Options' }).focus()
-      assert.deepEqual(await restart(), ['Back to all hosts', 'Back to all hosts'])
+      assert.deepEqual(await through(), ['Back to all hosts', 'Back to all hosts'])
       await pressSettings(page)
       await page.locator('[data-layer="settings"]').getByRole('button', { name: 'Lines' }).focus()
       const before = await focused(page)
-      assert.deepEqual(await restart(), [before, before])
+      assert.deepEqual(await through(), [before, before])
       assert.ok(await page.locator('[data-layer="settings"]').getByRole('button', { name: 'Lines' }).evaluate((node) => node === document.activeElement))
     }))
 

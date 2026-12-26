@@ -61,8 +61,10 @@
     if (layer.contains(document.activeElement)) return
     const first = (what: string): HTMLElement | null => layer.querySelector<HTMLElement>(what)
     const from = opener?.from instanceof HTMLElement && layer.contains(opener.from) ? opener.from : null
-    const card = first(`[data-id="${CSS.escape(opener?.host ?? '')}"] button`)
-    const to = from ?? card ?? first('[data-first]') ?? first('button')
+    // What is in no card did not open a host: it only had the focus while the plugin started again, without the
+    // cards, and what was open came back by itself.
+    const card = from?.closest('.host') ? null : first(`.host[data-id="${CSS.escape(opener?.host ?? '')}"] button`)
+    const to = card ?? from ?? first('[data-first]') ?? first('button')
     to?.focus({ preventScroll: true })
   })
 
