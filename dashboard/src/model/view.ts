@@ -109,6 +109,8 @@ export type CardView = {
   blocks: Block[]
   /** It takes the whole row, wherever it is. */
   wide?: boolean
+  /** The component it has the colour of, when it is not its own. */
+  tone?: Part
   /** A battery is drawn beside its figure too. */
   battery?: { percent: number; plugged: boolean; low: boolean }
 }

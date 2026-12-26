@@ -11,10 +11,9 @@ html, body { height: 100%; margin: 0; }
   --hi: #fff;
   --ring: var(--orca-ring, #8c8c8c);
   --red: var(--orca-destructive, #ff6568);
-  --green: #35c65a;
   --lift: 0 10px 30px rgb(0 0 0 / .5);
   --cool-cpu: #6aa5e8; --cool-memory: #5bb8c4; --cool-gpu: #8f93e6; --cool-rest: #94a3b3;
-  --blue: #0a84ff; --orange: #ff9f0a; --purple: #bf5af2; --cyan: #40c8e0; --magenta: #ff5fd2; --lime: #30d158; --yellow: #ffd60a; --slate: #8e9aa8;
+  --blue: #0a84ff; --orange: #ff9f0a; --purple: #bf5af2; --cyan: #40c8e0; --magenta: #ff5fd2; --lime: #30d158; --yellow: #ffd60a; --amber: #ff9500; --slate: #8e9aa8;
   --charging: var(--lime);
 }
 :root.light {
@@ -24,10 +23,9 @@ html, body { height: 100%; margin: 0; }
   --muted: var(--orca-muted-foreground, #6b6b6b);
   --hi: #000;
   --red: color-mix(in srgb, var(--orca-destructive, #dc2626) 88%, #000);
-  --green: #2ba84a;
   --lift: 0 8px 24px rgb(0 0 0 / .18);
   --cool-cpu: #2b6fc4; --cool-memory: #1f8797; --cool-gpu: #5a5fc8; --cool-rest: #64748b;
-  --blue: #007aff; --orange: #f59300; --purple: #af52de; --cyan: #17a2bd; --magenta: #dd3fb4; --lime: #2bb34f; --yellow: #dba500; --slate: #64748b;
+  --blue: #007aff; --orange: #f59300; --purple: #af52de; --cyan: #17a2bd; --magenta: #dd3fb4; --lime: #2bb34f; --yellow: #dba500; --amber: #f27a00; --slate: #64748b;
   --charging: #38cc61;
 }
 body {
@@ -58,52 +56,47 @@ small { font-size: 11px; font-weight: 400; color: var(--muted); }
 .spoken { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
 /* Palettes: a colour for each component, the same in the overview and inside a host, and one for the
-   second of two in the same graph (-2). The first rule says everything, because the samples of the
-   settings have one palette inside another.
+   second of two in the same graph (-2). The first rule says everything there is in a graph, because the
+   samples of the settings have one palette inside another.
      --strong, --faint  how much of its colour an average takes, and up to the highest
      --lit              the same for the newest, on white, or on black in a light theme
      --second, --hung   how much of its own the second of two takes, on top of the first or hanging
      --marks            how much of it the letter or the arrow of each of the two takes
-     --p0 to --p5       who has the memory, when it is not one colour in several strengths
-     --h0 to --h4       from low to high, in the ones that go by height */
+     --h0 to --h4       from low to high, in the ones that go by height
+     --p1 to --p5       who has the memory after the first, when it is not one colour in several strengths */
 [data-colors] {
   --rest: var(--fg);
   --cpu: var(--rest); --memory: var(--rest); --gpu: var(--rest); --network: var(--rest); --disk: var(--rest);
   --temperature: var(--rest); --power: var(--rest); --battery: var(--rest);
   --gpu-2: var(--gpu); --network-2: var(--network); --disk-2: var(--disk);
-  --p0: initial; --p1: initial; --p2: initial; --p3: initial; --p4: initial; --p5: initial; --shade: initial;
   --strong: 54%; --faint: 23%; --lit: 58%; --second: .5; --hung: .62; --marks: 0%;
 }
-.light [data-colors] { --strong: 46%; --faint: 17%; --lit: 72%; }
-[data-colors=cool], .light [data-colors=cool] {
-  --cpu: var(--cool-cpu); --memory: var(--cool-memory); --gpu: var(--cool-gpu); --rest: var(--cool-rest);
-  --strong: 84%; --faint: 38%;
-}
-:is([data-colors=blue], [data-colors=vivid]) { --hung: 1; --marks: 100%; }
-:is([data-colors=blue], [data-colors=vivid]), .light :is([data-colors=blue], [data-colors=vivid]) { --strong: 100%; --faint: 42%; --lit: 84%; }
+:where(.light) [data-colors] { --strong: 46%; --faint: 17%; --lit: 72%; }
+:is([data-colors=blue], [data-colors=vivid]) { --strong: 100%; --faint: 42%; --lit: 84%; --hung: 1; --marks: 100%; }
 .light :is([data-colors=blue], [data-colors=vivid]) { --lit: 88%; }
 [data-colors=blue] {
   --rest: var(--blue); --gpu-2: var(--orange); --network-2: var(--orange); --disk-2: var(--orange); --second: 1;
-  --p0: var(--blue); --p1: var(--orange); --p2: var(--purple); --p3: var(--cyan); --p4: var(--magenta); --p5: var(--yellow);
+  --p1: var(--orange); --p2: var(--purple); --p3: var(--cyan); --p4: var(--magenta); --p5: var(--yellow);
 }
 [data-colors=vivid] {
   --cpu: var(--blue); --memory: var(--orange); --gpu: var(--purple); --network: var(--cyan); --network-2: var(--magenta); --disk: var(--lime); --disk-2: var(--yellow);
   --temperature: var(--yellow); --power: var(--blue); --battery: var(--slate);
-  --p0: var(--orange); --p1: var(--blue); --p2: var(--cyan); --p3: var(--purple); --p4: var(--yellow); --p5: var(--magenta);
+  --p1: var(--blue); --p2: var(--cyan); --p3: var(--purple); --p4: var(--yellow); --p5: var(--magenta);
 }
-/* Traffic has no most, so it does not go by height. */
-:is([data-colors=traffic], [data-colors=heatmap]) { --network: var(--blue); --disk: var(--blue); --second: .4; }
-[data-colors=traffic] { --h0: #30d158; --h1: #9bd33a; --h2: #ffd60a; --h3: #ffb80a; --h4: #ff9500; }
-.light [data-colors=traffic] { --h0: #2bb34f; --h1: #85b52a; --h2: #dba500; --h3: #ec9200; --h4: #f27a00; }
-[data-colors=heatmap] { --h0: #0a84ff; --h1: #22c1dc; --h2: #30d158; --h3: #ffd60a; --h4: #ff9500; }
-.light [data-colors=heatmap] { --h0: #007aff; --h1: #17a2bd; --h2: #2bb34f; --h3: #dba500; --h4: #f27a00; }
+[data-colors=cool] {
+  --cpu: var(--cool-cpu); --memory: var(--cool-memory); --gpu: var(--cool-gpu); --rest: var(--cool-rest);
+  --strong: 84%; --faint: 38%;
+}
+[data-colors=traffic] { --second: .4; --h0: var(--lime); --h1: #9bd33a; --h2: var(--yellow); --h3: #ffb80a; --h4: var(--amber); }
+.light [data-colors=traffic] { --h1: #85b52a; --h3: #ec9200; }
+[data-colors=heatmap] { --second: .4; --h0: var(--blue); --h1: #22c1dc; --h2: var(--lime); --h3: var(--yellow); --h4: var(--amber); }
+.light [data-colors=heatmap] { --h1: var(--cyan); }
 /* Over white, the weaker of these would be as light as what nobody has: who has the memory gets darker. */
 .light :is([data-colors=traffic], [data-colors=heatmap]) { --shade: #000; }
 /* What has a colour where the rest is grey. */
-[data-colors] :is(.h0, .h1, .h2, .h3, .h4, .charging), :is([data-colors=traffic], [data-colors=heatmap]) :is(.tone-network, .tone-disk) { --strong: 100%; --faint: 42%; }
+:is(.h0, .h1, .h2, .h3, .h4, .flat, .charging) { --strong: 100%; --faint: 42%; }
 
-.tone { --tone: var(--fg); }
-.tone-cpu, .tone-processes { --tone: var(--cpu); }
+.tone-cpu { --tone: var(--cpu); }
 .tone-memory { --tone: var(--memory); }
 .tone-gpu { --tone: var(--gpu); }
 .tone-temperature { --tone: var(--temperature); }
@@ -148,7 +141,7 @@ small { font-size: 11px; font-weight: 400; color: var(--muted); }
 .lines { background: linear-gradient(var(--hair) 0 0) top, linear-gradient(var(--hair) 0 0) center, linear-gradient(var(--hair) 0 0) bottom; background-size: 100% 1px; background-repeat: no-repeat; }
 .ends { display: flex; justify-content: space-between; gap: 8px; min-height: 13px; margin-top: 4px; font-size: 11px; line-height: 13px; color: var(--muted); white-space: nowrap; }
 .big { font-size: 24px; line-height: 28px; letter-spacing: -.02em; white-space: nowrap; }
-.big small { margin-left: 2px; font-size: 13px; font-weight: 500; letter-spacing: 0; }
+.big small { margin-left: 2px; font-size: 13px; line-height: 1; font-weight: 500; letter-spacing: 0; }
 .round { flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb, var(--fg) 11%, var(--page)); }
 .round:is(:hover, [aria-expanded=true]) { background: color-mix(in srgb, var(--fg) 20%, var(--page)); }
 .head { flex: none; position: relative; z-index: 3; display: flex; align-items: center; gap: 8px; padding: 12px 10px 8px 16px; }

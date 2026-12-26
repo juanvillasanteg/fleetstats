@@ -38,7 +38,7 @@
     <defs>
       {#each gradients as { name, stops } (name)}
         <linearGradient id={name} gradientUnits="userSpaceOnUse" x1="0" x2="0" y1={size.height} y2="0">
-          {#each stops as { at, ink, opacity }, i (i)}<stop class="stop-{ink}" offset={at} stop-opacity={opacity} />{/each}
+          {#each stops as { at, ink, opacity }, i (i)}<stop class={ink} offset={at} stop-opacity={opacity} />{/each}
         </linearGradient>
       {/each}
     </defs>

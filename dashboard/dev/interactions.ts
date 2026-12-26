@@ -5,7 +5,8 @@ import { after, before, describe, test } from 'node:test'
 import type { Browser, Locator, Page } from 'playwright-core'
 import type { MachineView } from '../../src/model.ts'
 import { AT_ONCE, launch, ORIGIN, serve, show, type Shown } from './browser.ts'
-import { COLORS, DEFAULTS } from '../src/data/prefs.ts'
+import { BY_HEIGHT, COLORS, DEFAULTS, STYLES } from '../src/data/prefs.ts'
+import { PARTS } from '../src/model/host.ts'
 import { TRIES, type FakeOrca } from './fake-orca.ts'
 import { ALIASES, SCENES, type Scene } from './samples.ts'
 
@@ -264,13 +265,13 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   test('at 300 px a note with no room beside its figure goes under it, whole, and nothing moves when the graph is read', () =>
     on({ ...at('local'), scene: 'odd', width: 300 }, async (page) => {
       for (const part of ['power', 'gpu']) {
-        const card = page.locator(`[data-layer="page"] [data-part="${part}"]`)
-        const places = (): Promise<number[]> => card.locator('.plot').evaluateAll((all) => all.map((one) => Math.round(one.getBoundingClientRect().top - one.closest('.card')!.getBoundingClientRect().top)))
+        const shown = card(page, part)
+        const places = (): Promise<number[]> => shown.locator('.plot').evaluateAll((all) => all.map((one) => Math.round(one.getBoundingClientRect().top - one.closest('.card')!.getBoundingClientRect().top)))
         const rest = await places()
         assert.equal(new Set(rest).size, 1, 'two side by side are level')
-        const last = card.locator('.figures').last()
+        const last = shown.locator('.figures').last()
         assert.deepEqual(await last.evaluate((all) => [all.clientHeight > 30, ...[...all.querySelectorAll('.cut')].map((note) => note.scrollWidth - note.clientWidth)]), [true, 0], part)
-        await card.locator('.plot').last().hover()
+        await shown.locator('.plot').last().hover()
         assert.match((await last.locator('.note').textContent())!, /\d\d:\d\d/)
         assert.deepEqual(await places(), rest, part)
       }
@@ -335,7 +336,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await settings.getByRole('button', { name: 'Lines' }).click()
       assert.equal(await behind.locator('path.line').count(), 1)
       await settings.getByRole('button', { name: 'Heatmap' }).click()
-      assert.equal(await behind.locator('.stop-h4').count() > 0, true)
+      assert.equal(await behind.locator('stop.h4').count() > 0, true)
       await settings.getByRole('button', { name: 'Pixels' }).click()
       assert.equal(await behind.locator('path.pixels').count(), 1)
       await settings.getByRole('button', { name: 'Every 500 ms' }).click()
@@ -867,7 +868,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       on({ ...at('linux-amd', 'power'), theme }, async (page) => {
         await sheet(page).locator('td').first().waitFor()
         for (const colors of COLORS) {
-          for (const style of ['bars', 'pixels', 'lines']) {
+          for (const style of STYLES) {
             await choose(page, { colors, style })
             await sheet(page).locator('td').first().waitFor()
             const swatches = await lightness(sheet(page).locator('table i'), 'backgroundColor')
@@ -877,7 +878,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
             for (const now of ['.now', ':not(.now)']) {
               const bars = sheet(page).locator(`[data-graph="power"] .mean${now}`)
               // However high they are, in the palettes that go by that.
-              for (const height of colors === 'traffic' || colors === 'heatmap' ? [0, 1, 2, 3, 4] : [null]) {
+              for (const height of BY_HEIGHT.has(colors) ? [0, 1, 2, 3, 4] : [null]) {
                 if (height !== null) await bars.evaluateAll((all, height) => all.forEach((one) => one.setAttribute('class', one.getAttribute('class')!.replace(/\bh\d\b/, `h${height}`))), height)
                 const [whole, part] = await lightness(bars, 'fill').then((all) => [all[0]!, all.at(-1)!])
                 assert.ok(Math.abs(whole! - part!) >= 15, `${colors}, bars ${now} ${height}: ${[whole, part].map((l) => Math.round(l!))}`)
@@ -920,9 +921,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
     test(`no colour can be taken for the red of a warning, in any palette of the ${theme} theme`, () =>
       on({ ...at('linux-amd'), theme }, async (page) => {
-        const parts = ['cpu', 'memory', 'gpu', 'network', 'disk', 'temperature', 'power', 'battery']
-        const inks = [...parts.flatMap((part) => [`tone tone-${part}`, `tone tone-${part} second`]), ...[0, 1, 2, 3, 4].map((step) => `h${step}`), 'charging'].map((name) => [name, 'var(--tone)'])
-        const all = [...inks, ...[0, 1, 2, 3, 4, 5].map((i) => ['', `var(--p${i}, transparent)`]), ['', 'var(--red)']]
+        const inks = [...PARTS.flatMap((part) => [`tone tone-${part}`, `tone tone-${part} second`]), ...[0, 1, 2, 3, 4].map((step) => `h${step}`), 'flat', 'charging'].map((name) => [name, 'var(--tone)'])
+        const all = [...inks, ...[1, 2, 3, 4, 5].map((i) => ['', `var(--p${i}, transparent)`]), ['', 'var(--red)']]
         for (const colors of COLORS) {
           await choose(page, { colors })
           await card(page, 'cpu').waitFor()
@@ -955,14 +955,28 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.equal(seen.size, COLORS.length, 'and each is another')
     }))
 
+  test('the sample of a palette is the same whichever one is chosen, and no two are alike', () =>
+    on({ live: false }, async (page) => {
+      await page.getByRole('button', { name: 'Options' }).click()
+      await page.getByRole('menuitem', { name: 'Settings' }).click()
+      const group = page.locator('[data-layer="settings"]').getByRole('group', { name: 'Colours' })
+      const samples = (): Promise<string[]> => group.locator('[data-colors]').evaluateAll((all) => all.map((sample) => [...sample.querySelectorAll('path')].map((path) => getComputedStyle(path).fill).join()))
+      const first = await samples()
+      assert.equal(new Set(first).size, COLORS.length)
+      for (const button of await group.getByRole('button').all()) {
+        await button.click()
+        assert.deepEqual(await samples(), first, await button.innerText())
+      }
+    }))
+
   test('by height, what has no most is blue, and how full a disk is goes by that', () =>
     on(at('linux-amd'), async (page) => {
-      for (const colors of ['traffic', 'heatmap']) for (const style of ['bars', 'pixels', 'lines']) {
+      for (const colors of ['traffic', 'heatmap']) for (const style of STYLES) {
         await choose(page, { colors, style })
-        const drawn = { bars: '.mean', pixels: '.pixels', lines: '.line' }[style]!
-        await card(page, 'network').locator(drawn).first().waitFor()
-        for (const part of ['network', 'disk']) assert.equal(await card(page, part).locator('.plot :is(.h0, .h1, .h2, .h3, .h4, .stop-h0, .stop-h4)').count(), 0, `${colors}, ${style}, ${part}`)
-        assert.ok((await card(page, 'cpu').locator('.plot :is(.h0, .h1, .stop-h0)').count()) > 0, `${colors}, ${style}`)
+        const drawn = { bars: '.mean.flat', pixels: 'stop.flat', lines: 'stop.flat' }[style]
+        await card(page, 'network').locator(drawn).first().waitFor({ state: 'attached' })
+        for (const part of ['network', 'disk']) assert.equal(await card(page, part).locator('.plot :is(.h0, .h1, .h2, .h3, .h4)').count(), 0, `${colors}, ${style}, ${part}`)
+        assert.ok((await card(page, 'cpu').locator('.plot :is(.h0, .h1)').count()) > 0, `${colors}, ${style}`)
         assert.match((await card(page, 'disk').locator('.tube').getAttribute('class'))!, /\bh3\b/)
       }
     }))
@@ -1282,7 +1296,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   for (const scale of [1, 1.25, 1.5]) for (const theme of ['dark', 'light'] as const) {
     test(`nothing shows between the parts of the memory, at ${scale * 100}% in the ${theme} theme`, async () => {
       // Hardly anything and nearly everything taken, both with several tiny parts.
-      for (const [host, palettes] of [['wsl', ['blue', 'vivid', 'cool', 'grey']], ['linux-amd', ['traffic', 'heatmap']]] as const) {
+      for (const [host, palettes] of [['wsl', COLORS.filter((colors) => !BY_HEIGHT.has(colors))], ['linux-amd', [...BY_HEIGHT]]] as const) {
         await on({ live: false, theme, scale, prefs: { [PREFS]: { page: host, panel: { host, part: 'memory' }, colors: palettes[0] } } }, async (page) => {
           const shares = sheet(page).locator('.shares').first()
           const parts = shares.locator('.parts')
@@ -1314,7 +1328,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       on({ ...at('wsl', 'memory'), theme }, async (page) => {
         const shares = sheet(page).locator('.shares').first()
         await shares.locator('li').nth(7).waitFor()
-        for (const [colors, heat] of COLORS.flatMap((colors): string[][] => (colors === 'traffic' || colors === 'heatmap' ? [0, 1, 2, 3, 4].map((step) => [colors, `h${step}`]) : [[colors, '']]))) {
+        for (const [colors, heat] of COLORS.flatMap((colors): string[][] => (BY_HEIGHT.has(colors) ? [0, 1, 2, 3, 4].map((step) => [colors, `h${step}`]) : [[colors, '']]))) {
           await shares.evaluate((shares, [colors, heat]) => {
             shares.closest<HTMLElement>('[data-colors]')!.dataset.colors = colors!
             shares.setAttribute('class', `${shares.getAttribute('class')!.replace(/\bh\d\b/, '')} ${heat}`)

@@ -45,7 +45,8 @@
   const { machine: seen, fleet, by, coming } = $derived(host)
   const { period, now } = $derived(fleet)
   /** The word can still be seen while it is covered. Why it is so cannot be reached, and is left. */
-  const how = $derived({ ...howOf(seen, fleet), text: say(`state.${status.level}`) })
+  const why = $derived(howOf(seen, fleet).why)
+  const how = $derived({ text: say(`state.${status.level}`), why })
   const cards = $derived(cardsOf(host))
   const live = $derived(isRead(seen))
   const parent = $derived(live ? parentOf(seen, fleet.machines) : null)

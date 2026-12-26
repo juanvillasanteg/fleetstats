@@ -6,15 +6,11 @@
   type Props = { figure: Figure | null; note: Note; /** What they say is being read off a drawing, and is not what there is now. */ reading: boolean; children?: Snippet }
   let { figure, note, reading, children }: Props = $props()
 
-  let height = $state(0)
-  /** What is drawn under it stays where it is while it is read. */
+  /** How high it is, but not of what is being read: what is drawn under it stays where it is. */
   let kept = $state(0)
-  $effect(() => {
-    if (!reading) kept = height
-  })
 </script>
 
-<div class={['figures', reading && 'reading']} style:min-height={reading ? `${kept}px` : undefined} bind:clientHeight={height}>
+<div class={['figures', reading && 'reading']} style:min-height={reading ? `${kept}px` : undefined} bind:clientHeight={null, (height: number) => { if (!reading) kept = height }}>
   {#if figure}<b class={['big', figure.red && 'red']}>{figure.value}<small>{figure.unit}</small></b>{/if}
   {@render children?.()}
   <Hint {note} class="note cut" />

@@ -15,6 +15,6 @@ export const processes: PartView = {
   name: () => say('part.processes'),
   // What cannot be listed is said in its card: every system has processes.
   has: () => true,
-  card: ({ processes, by }) => ({ figure: null, note: noteOf(), blocks: [{ kind: 'heaviest', by, processes }] }),
+  card: ({ processes, by }) => ({ figure: null, note: noteOf(), tone: by, blocks: [{ kind: 'heaviest', by, processes }] }),
   panel: ({ processes, fleet }) => ({ blocks: processes.none ? [{ kind: 'processes' }] : [{ kind: 'processes' }, { kind: 'note', text: aboutList(processes, fleet.now) }] })
 }

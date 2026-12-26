@@ -10,6 +10,9 @@ const MINUTE = 60_000
 /** A series to draw, and the component it has the colour of, unless it is that of where it is. */
 export type Toned = Spec & { tone?: Part }
 
+/** A series with nothing to warn of, out of a hundred. */
+export const plainSpec = (series: Series, of: Partial<Spec> = {}): Spec => ({ series, top: 100, limit: null, alarm: false, fills: false, ...of })
+
 export type Divided = { frame: Frame; slots: (Slot | null)[] }
 
 /** What fills up has no peaks to speak of, and neither has a battery: beside what is only estimated, a
@@ -82,8 +85,8 @@ export function divideEstimate({ level, to, at, charging }: Estimate, top: numbe
     const t = now + (k + 0.5) * frame.step
     return { mean: levelAt(t), peak: levelAt(t), pick: levelAt(t), at: t }
   })
-  const series = { t: [until], v: [levelAt(until)] }
-  return { spec: { series, top, limit: null, alarm: false, fills: false, charging: charging ? [{ from: now, to: until }] : [] }, divided: { frame, slots } }
+  const spec = plainSpec({ t: [until], v: [levelAt(until)] }, { top, charging: charging ? [{ from: now, to: until }] : [] })
+  return { spec, divided: { frame, slots } }
 }
 
 /** The hours under a graph `width` wide: where each one is, in % of the width. */
@@ -99,7 +102,7 @@ export function hoursOf(style: Style, width: number, period: number, now: number
 
 /** For the samples of the settings, enough of a host to tell one palette from another: a processor that
  *  ends over its limit, a memory that fills up, and what comes in and goes out of the network. */
-const demo = (tone: Part, v: readonly number[], of: Partial<Spec> = {}): Toned => ({ tone, series: { t: v.map((_, k) => k + 0.5), v }, top: 100, limit: null, alarm: false, fills: false, ...of })
+const demo = (tone: Part, v: readonly number[], of?: Partial<Spec>): Toned => ({ tone, ...plainSpec({ t: v.map((_, k) => k + 0.5), v }, of) })
 export const DEMO: readonly (readonly Toned[])[] = [
   [demo('cpu', [18, 34, 26, 47, 60, 54, 72, 94], { limit: 85 })],
   [demo('memory', [38, 38, 56, 74], { fills: true })],
@@ -107,13 +110,9 @@ export const DEMO: readonly (readonly Toned[])[] = [
 ]
 
 /** One of them in as many stretches as the style draws in `width`. */
-export function divideDemo({ series: { v } }: Spec, style: Style, width: number): Divided {
-  const n = style === 'pixels' ? slotsFor(style, width) : v.length
-  const slots = Array.from({ length: n }, (_, k): Slot => {
-    const at = (k / (n - 1)) * (v.length - 1)
-    const [low, high] = [v[Math.floor(at)]!, v[Math.ceil(at)]!]
-    const value = low + (high - low) * (at % 1)
-    return { mean: value, peak: Math.min(100, value + 9), pick: value, at: k + 0.5 }
-  })
-  return { frame: { n, step: 1, start: 0, end: n }, slots }
+export function divideDemo({ series: { t, v } }: Spec, style: Style, width: number): Divided {
+  const frame = frameOf(t.length, style === 'pixels' ? slotsFor(style, width) : t.length, t.length)
+  // With a reading from before, for there to be no gap at its start.
+  const slots = slotsOf({ t: [0, ...t], v: [v[0], ...v] }, frame)
+  return { frame, slots: slots.map((slot) => slot && { ...slot, peak: Math.min(100, slot.mean + 9) }) }
 }

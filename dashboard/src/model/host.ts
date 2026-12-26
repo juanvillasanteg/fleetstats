@@ -9,7 +9,7 @@ import type { Age } from './coming.ts'
 import { label, modelName, parentOf, seriesOf, systemOf, tagOf, type Fleet, type System } from './fleet.ts'
 import type { Read } from './graph.ts'
 import { troubleStory, troubleTitle } from './ssh.ts'
-import { isRead, limitOf, memoryOf, statusOf, type Level } from './status.ts'
+import { isAlarming, isRead, limitOf, memoryOf, statusOf, type Level } from './status.ts'
 import { asideOf, howOf, lastWords } from './story.ts'
 import { joined, some, type Note } from './view.ts'
 
@@ -87,7 +87,6 @@ function graphsOf(machine: MachineView, guest: boolean, fleet: Fleet): Graph[] {
   const temp = guest ? null : system?.temp
   const power = guest ? null : system?.power
   const heat = (celsius: number | null | undefined): string | null => some(celsius, (value) => degrees(value, fleet.fahrenheit))
-  const bad = (level: string | null): boolean => level === 'strained' || level === 'critical'
   const graphs: Graph[] = []
 
   const load = seriesOf(machine, 'tot')
@@ -95,7 +94,7 @@ function graphsOf(machine: MachineView, guest: boolean, fleet: Fleet): Graph[] {
     const estimated = cpu.source === 'load'
     const cores = some(host.cores ?? cpu.perCore?.length, (count) => say('note.cores', { count }))
     graphs.push({
-      part: 'cpu', name: say('part.cpu'), value: cpu.percent, red: bad(health.cpu), alarm: bad(health.cpu), limit: limitOf(machine, 'cpu', fleet.thresholds),
+      part: 'cpu', name: say('part.cpu'), value: cpu.percent, red: isAlarming(health.cpu), alarm: isAlarming(health.cpu), limit: limitOf(machine, 'cpu', fleet.thresholds),
       series: load ?? NOTHING, top: 100, fills: false,
       note: joined(estimated ? [say('note.estimated'), cores] : [heat(temp?.cpuC), some(power?.cpuW, watts)]) || (cores ?? '')
     })
@@ -114,7 +113,7 @@ function graphsOf(machine: MachineView, guest: boolean, fleet: Fleet): Graph[] {
   const memory = memoryOf(machine)
   if (memory) {
     graphs.push({
-      part: 'memory', name: say('part.memory'), value: memory.percent, red: bad(health.memory), alarm: bad(health.memory), limit: limitOf(machine, 'memory', fleet.thresholds),
+      part: 'memory', name: say('part.memory'), value: memory.percent, red: isAlarming(health.memory), alarm: isAlarming(health.memory), limit: limitOf(machine, 'memory', fleet.thresholds),
       series: seriesOf(machine, 'mem') ?? NOTHING, top: 100, fills: true,
       // What Orca reads of a Mac is its memory pressure, which is not memory in use.
       note: memory.kind === 'pressure' ? say('note.pressure') : usedOf(memory.used, memory.total)

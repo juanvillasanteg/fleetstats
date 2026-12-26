@@ -84,7 +84,7 @@ export function howOf(machine: MachineView, fleet: Fleet): Note {
   return noteOf([say(`state.${status.level}`), storyOf(machine, status, fleet)])
 }
 
-export function storyOf(machine: MachineView, status: Status, fleet: Fleet): string {
+function storyOf(machine: MachineView, status: Status, fleet: Fleet): string {
   const { now } = fleet
   if (status.level === 'connecting') return say('story.connecting')
   if (status.level === 'waiting') return say('story.waiting')

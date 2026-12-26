@@ -17,14 +17,14 @@ export function hostOf(machine: MachineView, fleet: Fleet, cores: Cores | null, 
   return { machine, fleet, guest: parentOf(machine, fleet.machines) !== null, cores, processes, by, coming }
 }
 
-export type PageCard = CardView & { part: Part; name: string; wide: boolean }
+export type PageCard = CardView & { part: Part; name: string; tone: Part; wide: boolean }
 
 export function cardsOf(host: Host): PageCard[] {
   if (!isRead(host.machine)) return []
   const cards = CARDS.flatMap(({ part, wide, show }): PageCard[] => {
     const view = VIEWS[part]
     const card = show && view.has(host) ? view.card(host) : null
-    return card ? [{ ...card, part, wide: wide || card.wide === true, name: view.name(host) }] : []
+    return card ? [{ ...card, part, tone: card.tone ?? part, wide: wide || card.wide === true, name: view.name(host) }] : []
   })
   return fillRows(cards)
 }

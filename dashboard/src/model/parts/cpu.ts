@@ -3,7 +3,7 @@ import type { MachineView } from '../../../../src/model.ts'
 import { clock, degrees, span } from '../../text/figures.ts'
 import { figure, say } from '../../text/index.ts'
 import { modelName, seriesOf } from '../fleet.ts'
-import { limitOf } from '../status.ts'
+import { isAlarming, limitOf } from '../status.ts'
 import { chartOf, graph, noteOf, some, table, type Chart, type CoreGroup, type Host, type PanelBlock, type PartView } from '../view.ts'
 import { limitsOf } from './limits.ts'
 import { heaviestOf } from './processes.ts'
@@ -23,7 +23,7 @@ function usage({ machine, guest, fleet }: Host): Chart | null {
     note: estimated ? noteOf([say('note.estimated'), say('why.estimated')]) : noteOf(some(temp?.cpuC, (value) => degrees(value, fleet.fahrenheit)), sensorOf(temp)),
     now: machine.cpu.percent,
     limit: limitOf(machine, 'cpu', fleet.thresholds),
-    alarm: machine.health.cpu === 'strained' || machine.health.cpu === 'critical'
+    alarm: isAlarming(machine.health.cpu)
   })
 }
 

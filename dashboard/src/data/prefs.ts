@@ -7,13 +7,13 @@ import { SCALES, SORTS, type Scale, type Sort } from '../model/processes.ts'
 export const STYLES = ['lines', 'bars', 'pixels'] as const satisfies readonly Style[]
 export const COLORS = ['blue', 'vivid', 'cool', 'grey', 'traffic', 'heatmap'] as const
 /** The palettes in which the colour says how high something is, and not what it is. */
-const BY_HEIGHT: ReadonlySet<Colors> = new Set(['traffic', 'heatmap'])
+export const BY_HEIGHT: ReadonlySet<Colors> = new Set(['traffic', 'heatmap'])
 export const RATES = [100, 200, 500, 1_000, 2_000, 5_000, 10_000] as const
 export const MINUTES = [5, 15, 30] as const
 /** How the cores are seen in the panel of the processor: a small graph for each, or a map of them all. */
-export const CORES = ['graphs', 'map'] as const
+const CORES = ['graphs', 'map'] as const
 export type CoresView = (typeof CORES)[number]
-export type Colors = (typeof COLORS)[number]
+type Colors = (typeof COLORS)[number]
 
 export type Prefs = {
   style: Style

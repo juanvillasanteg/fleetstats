@@ -5,15 +5,13 @@ import { say } from '../../text/index.ts'
 import { seriesOf } from '../fleet.ts'
 import { forecastOf, type Forecast } from '../history.ts'
 import { heaviest } from '../processes.ts'
-import { limitOf, memoryOf as readable } from '../status.ts'
+import { isAlarming, limitOf, memoryOf as readable } from '../status.ts'
 import { chart, chartOf, graph, noteOf, sentences, table, type Block, type Chart, type Host, type Note, type PartView, type Share } from '../view.ts'
 import { limitsOf } from './limits.ts'
 
 type Memory = NonNullable<MachineView['memory']>
 
 const HEIGHT = 108
-
-const alarmed = (machine: MachineView): boolean => machine.health.memory === 'strained' || machine.health.memory === 'critical'
 
 /** When it gets to its next limit, if it is clearly on its way there. */
 function forecast({ machine, fleet }: Host): Forecast | null {
@@ -41,7 +39,7 @@ function usage(host: Host, memory: Memory): Chart | null {
     note: amountOf(memory),
     now: memory.percent,
     limit: limitOf(machine, 'memory', fleet.thresholds),
-    alarm: alarmed(machine),
+    alarm: isAlarming(machine.health.memory),
     fills: true,
     ahead: near
   })
@@ -116,7 +114,7 @@ function pressureGraph({ machine, fleet }: Host, memory: Memory): Block[] {
       note: noteOf(word && say(`note.pressure.${word}`)),
       now: memory.pressurePercent,
       limit: fleet.thresholds.memory.strained,
-      alarm: alarmed(machine),
+      alarm: isAlarming(machine.health.memory),
       fills: true
     }),
     HEIGHT

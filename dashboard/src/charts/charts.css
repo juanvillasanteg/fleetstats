@@ -7,9 +7,11 @@
 .h2 { --tone: var(--h2); }
 .h3 { --tone: var(--h3); }
 .h4 { --tone: var(--h4); }
+/* What has no most, among them. */
+.flat { --tone: var(--blue); }
 /* What a battery held while it was charging. */
 .charging { --tone: var(--charging); }
-.tone, .h0, .h1, .h2, .h3, .h4, .charging {
+.tone, .h0, .h1, .h2, .h3, .h4, .flat, .charging {
   --b1: color-mix(in srgb, var(--tone) var(--strong), var(--card));
   --b2: color-mix(in srgb, var(--tone) var(--faint), var(--card));
   --b0: color-mix(in srgb, var(--tone) var(--lit), var(--hi));
@@ -17,7 +19,7 @@
 }
 /* The second of two that add up, and what is only estimated: the same inks but weaker, for whoever does
    not see their colours. */
-.weak, .weak :is(.h0, .h1, .h2, .h3, .h4, .charging) {
+.weak, .weak :is(.h0, .h1, .h2, .h3, .h4, .flat, .charging) {
   --b1: color-mix(in srgb, var(--tone) calc(var(--strong) * var(--less)), var(--card));
   --b0: color-mix(in srgb, color-mix(in srgb, var(--tone) var(--lit), var(--hi)) min(100%, var(--less) * 100% + 8%), var(--card));
   --line: var(--b1);
@@ -47,18 +49,8 @@
 .graph .dot.over { fill: var(--red); }
 .graph .under { fill: var(--card); }
 .graph .rule { fill: color-mix(in srgb, var(--fg) 45%, transparent); }
-.graph .stop-tone { stop-color: var(--line); }
-.graph .stop-h0 { stop-color: var(--h0); }
-.graph .stop-h1 { stop-color: var(--h1); }
-.graph .stop-h2 { stop-color: var(--h2); }
-.graph .stop-h3 { stop-color: var(--h3); }
-.graph .stop-h4 { stop-color: var(--h4); }
-.graph .stop-over { stop-color: var(--red); }
-.weak .stop-h0 { stop-color: color-mix(in srgb, var(--h0) calc(var(--less) * 100%), var(--card)); }
-.weak .stop-h1 { stop-color: color-mix(in srgb, var(--h1) calc(var(--less) * 100%), var(--card)); }
-.weak .stop-h2 { stop-color: color-mix(in srgb, var(--h2) calc(var(--less) * 100%), var(--card)); }
-.weak .stop-h3 { stop-color: color-mix(in srgb, var(--h3) calc(var(--less) * 100%), var(--card)); }
-.weak .stop-h4 { stop-color: color-mix(in srgb, var(--h4) calc(var(--less) * 100%), var(--card)); }
+.graph stop { stop-color: var(--line); }
+.graph stop.over { stop-color: var(--red); }
 /* The one in front has it. */
 .weak .rule { display: none; }
 

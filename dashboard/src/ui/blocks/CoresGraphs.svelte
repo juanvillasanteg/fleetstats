@@ -4,7 +4,7 @@
   import type { Look } from '../../charts/plan.ts'
   import { NOTHING } from '../../charts/slots.ts'
   import type { Cores } from '../../data/cores.ts'
-  import type { Read } from '../../model/graph.ts'
+  import { plainSpec, type Read } from '../../model/graph.ts'
   import { some, type CoreGroup } from '../../model/view.ts'
   import { inWords, percent } from '../../text/figures.ts'
   import { say } from '../../text/index.ts'
@@ -49,7 +49,7 @@
           <p><span>{core + 1}</span><b>{loadOf(core, reads[core]) ?? '–'}</b></p>
           <div class="area">
             <Plot
-              specs={[{ series: series[core] ?? NOTHING, top: 100, limit: null, alarm: false, fills: false }]}
+              specs={[plainSpec(series[core] ?? NOTHING)]}
               {look} {period} {now}
               skipped={core !== start}
               label={say('cores.graph', { core: core + 1, time: inWords(period) })}

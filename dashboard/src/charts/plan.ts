@@ -16,8 +16,8 @@ export type Spec = {
   alarm: boolean
   /** Something that fills up, drawn as solid steps, rather than something that comes and goes. */
   fills: boolean
-  /** It has no most, so its height is only against the rest of the graph: it keeps the colour of its
-   *  component in a palette that goes by height. */
+  /** Traffic: it has no most, and a lot of it is not worse than a little. It is all of one colour in a
+   *  palette that goes by height. */
   boundless?: boolean
   /** When it was charging, for a battery: that is drawn in green. Then how high it is has no colour of
    *  its own, not even in a palette that goes by height, whose green would pass for it. */
@@ -33,7 +33,7 @@ export type Look = {
 /** One path and the classes it is drawn with. */
 export type Shape = { ink: string; d: string }
 /** One step of the colour that runs up a line or its area: `at`, from 0 (the bottom) to 1. */
-export type Stop = { at: number; ink: 'tone' | `h${0 | 1 | 2 | 3 | 4}` | 'over'; opacity: number }
+export type Stop = { at: number; ink: '' | 'flat' | `h${0 | 1 | 2 | 3 | 4}` | 'over'; opacity: number }
 
 /** The side of a pixel with the space after it. */
 const DOT = 4
@@ -72,7 +72,8 @@ export function shapesOf(spec: Spec, look: Look, slots: readonly (Slot | null)[]
     const height = whole?.[k]?.mean ?? value
     if (over(height, k)) return ' over'
     if (spec.charging) return chargingOf(spec, slots[k]!.at)
-    return spec.boundless ? '' : heatOf((height / spec.top) * 100, look)
+    if (spec.boundless) return look.heat ? ' flat' : ''
+    return heatOf((height / spec.top) * 100, look)
   }
   const draw = { bars: spec.fills ? steps : bars, lines, pixels }[look.style]
   draw({ spec, slots, frame, ...size, lit, part: whole !== null, add, over, tint })
@@ -216,15 +217,16 @@ export function stopsOf(spec: Spec, look: Look, size: Size, area = false): Stop[
   const rows = look.style === 'pixels' ? pixelLimit(spec, size.height) : null
   const limit = rows !== null ? (rows * DOT - (DOT - DOT_INK) / 2) / Math.max(1, size.height) : spec.limit === null ? null : spec.limit / spec.top
   const opacity = (at: number): number => (area ? round((spec.fills ? 0.16 : 0.04) + at * (spec.fills ? 0.26 : 0.36)) : 1)
-  const inks: [number, Stop['ink']][] = look.heat && !spec.charging && !spec.boundless
+  const only = look.heat && spec.boundless ? 'flat' : ''
+  const inks: [number, Stop['ink']][] = look.heat && !spec.charging && !only
     ? [
         [0, 'h0'],
         ...([0, 1, 2, 3, 4] as const).map((k): [number, Stop['ink']] => [(COLD + ((WARM - COLD) * k) / 4) / 100, `h${k}`]),
         [1, 'h4']
       ]
     : [
-        [0, 'tone'],
-        [1, 'tone']
+        [0, only],
+        [1, only]
       ]
   const under = limit === null || limit >= 1 ? inks : inks.filter(([at]) => at < limit)
   const stops = under.map(([at, ink]) => ({ at, ink, opacity: opacity(at) }))

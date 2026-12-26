@@ -49,13 +49,12 @@
   /* Any two that can be neighbours are at least 6 apart in lightness (L*), in every palette and theme,
      for whoever does not see the colours: interactions.ts measures it. Six steps from strong to weak
      do not fit so far apart, so the strong and the weak ones alternate. */
-  .part { --own: color-mix(in srgb, var(--b1) var(--of, 100%), var(--shade, var(--card))); }
-  .p0 { --ink: var(--p0, var(--own)); }
-  .p1 { --of: 70%; --ink: var(--p1, var(--own)); }
-  .p2 { --of: 92%; --ink: var(--p2, var(--own)); }
-  .p3 { --of: 65%; --ink: var(--p3, var(--own)); }
-  .p4 { --of: 85%; --ink: var(--p4, var(--own)); }
-  .p5 { --of: 60%; --ink: var(--p5, var(--own)); }
+  .part { --ink: var(--own, color-mix(in srgb, var(--b1) var(--of, 100%), var(--shade, var(--card)))); }
+  .p1 { --own: var(--p1); --of: 70%; }
+  .p2 { --own: var(--p2); --of: 92%; }
+  .p3 { --own: var(--p3); --of: 65%; }
+  .p4 { --own: var(--p4); --of: 85%; }
+  .p5 { --own: var(--p5); --of: 60%; }
   .rest { --ink: color-mix(in srgb, var(--fg) 20%, var(--card)); }
   .free { --ink: var(--track); }
   ul { list-style: none; display: grid; grid-template-columns: 1fr 1fr; gap: 3px 20px; }

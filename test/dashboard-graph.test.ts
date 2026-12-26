@@ -121,13 +121,13 @@ describe('shapes', () => {
   test('a heatmap gives each bar the tone of its height, and leaves red for the limit', () => {
     const series = readings(360, 5 * SEC, (i) => (i < 120 ? 90 : i < 240 ? 60 : 5))
     assert.equal(inks(draw('bars', { series, alarm: false }, null, true)), 'mean h0, mean h2, mean over, mean over now')
-    assert.equal(inks(draw('bars', { series, limit: null, alarm: false, boundless: true }, null, true)), 'mean, mean now', 'but not what has no most')
+    assert.equal(inks(draw('bars', { series, limit: null, alarm: false, boundless: true }, null, true)), 'mean flat, mean flat now', 'but not what has no most')
   })
 
   test('the colour of a line turns to a warning at the limit, with a clean edge', () => {
-    assert.deepEqual(stopsOf(spec(), { style: 'lines', heat: false }, SIZE).map(({ at, ink }) => `${ink} ${at}`), ['tone 0', 'tone 0.85', 'over 0.85', 'over 1'])
+    assert.deepEqual(stopsOf(spec(), { style: 'lines', heat: false }, SIZE).map(({ at, ink }) => `${ink} ${at}`), [' 0', ' 0.85', 'over 0.85', 'over 1'])
     assert.deepEqual(stopsOf(spec({ limit: null }), { style: 'lines', heat: true }, SIZE).map(({ ink }) => ink), ['h0', 'h0', 'h1', 'h2', 'h3', 'h4', 'h4'])
-    assert.deepEqual(stopsOf(spec({ limit: null, boundless: true }), { style: 'lines', heat: true }, SIZE).map(({ ink }) => ink), ['tone', 'tone'], 'with no most, there is no high')
+    assert.deepEqual(stopsOf(spec({ limit: null, boundless: true }), { style: 'lines', heat: true }, SIZE).map(({ ink }) => ink), ['flat', 'flat'], 'with no most, there is no high')
   })
 
   test('nothing is drawn before the size is known', () => {
@@ -151,7 +151,7 @@ describe('a battery', () => {
   })
   test('has no other green in a heatmap', () => {
     assert.equal(inks(draw('bars', over, null, true)), 'mean, mean charging, mean now')
-    assert.deepEqual(stopsOf(spec(over), { style: 'lines', heat: true }, SIZE).map(({ ink }) => ink), ['tone', 'tone'])
+    assert.deepEqual(stopsOf(spec(over), { style: 'lines', heat: true }, SIZE).map(({ ink }) => ink), ['', ''])
   })
   test('is one line, that changes colour where it is', () => {
     const [level, green] = ['line', 'line charging'].map((ink) => draw('lines', over).find((shape) => shape.ink === ink)!.d.split('M').slice(1))
