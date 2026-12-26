@@ -88,8 +88,8 @@ const ARCH = new Map([['x86_64', 'x64'], ['amd64', 'x64'], ['i686', 'ia32'], ['i
 
 /** A program's answer, network included, is waited for at least this long. */
 const PROGRAM_DEADLINE_MS = 5_000
-/** nvidia-smi answers a question asked over a network within this, or it had to wake the driver. */
-const GPU_QUICK_OVER_SSH_MS = 1_000
+/** nvidia-smi and the battery answer a question asked over a network within this, or it is not a quick one. */
+const QUICK_OVER_SSH_MS = 1_000
 const MAC_HELPER_DEADLINE_MS = 5_000
 /** A Mac works out when it started from its clock, which is set right now and then. */
 const BOOT_MARGIN_MS = 60_000
@@ -251,7 +251,7 @@ class LinuxHost implements Host {
       mono: () => this.stamp,
       timer: () => performance.now(),
       statfs: spaceOf(this.link),
-      gpuQuickMs: GPU_QUICK_OVER_SSH_MS
+      quickMs: QUICK_OVER_SSH_MS
     })
     const memory = (key: string): number => meminfoBytes(this.now.file('/proc/meminfo'), key)
     const source: OsSource = {
@@ -465,6 +465,7 @@ class MacHost implements Host {
         cpuModel: known.model,
         // Starting `osascript` for each would cost far more: the helper is one already.
         temps: async (keys) => (await this.link.askHelper(`temps ${keys}`, MAC_HELPER_DEADLINE_MS))?.replace(/^temps /, '') ?? null,
+        battery: async () => (await this.link.askHelper('battery', MAC_HELPER_DEADLINE_MS))?.replace(/^battery /, '') ?? null,
         volumeName: async () => (await this.link.ask('volume'))?.text.split('\n')[0] || null,
         heavyAllowed: () => sampler.latest()?.macMemory?.pressure !== 'critical'
       }),

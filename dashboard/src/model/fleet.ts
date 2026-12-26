@@ -78,7 +78,7 @@ export function modelName(name: string | null | undefined): string | null {
 }
 
 /** What each history of a host is called here, and the worker's column for it. */
-const FIGURES = { tot: 'cpu', sys: 'cs', user: 'user', mem: 'mem', pressure: 'mem', gpu: 'gpu', vram: 'vram', bat: 'bat', down: 'rx', up: 'tx', dr: 'dr', dw: 'dw', cpuw: 'cw', gpuw: 'gw', power: 'watts', cput: 'ct', gput: 'gt' } as const satisfies Record<string, MinuteFigure>
+const FIGURES = { tot: 'cpu', sys: 'cs', user: 'user', mem: 'mem', pressure: 'mem', gpu: 'gpu', vram: 'vram', bat: 'bat', flow: 'bw', down: 'rx', up: 'tx', dr: 'dr', dw: 'dw', cpuw: 'cw', gpuw: 'gw', power: 'watts', cput: 'ct', gput: 'gt' } as const satisfies Record<string, MinuteFigure>
 export type SeriesName = keyof typeof FIGURES
 type Column = (number | null)[] | undefined
 type Columns = { [K in MinuteFigure]?: Column }

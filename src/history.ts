@@ -3,9 +3,9 @@
 // when somebody wants to see a longer time (`fleet.minutes`).
 //
 // A reading of the CPU, the network, the disk or the watts is what there was since the one before, so it
-// stands for the time between them. One of the memory, the battery or a temperature is what there is at
-// its moment: nobody knows what there was in between, and it is taken for that too, as the panel's graphs
-// do when they join two readings.
+// stands for the time between them. One of the memory, the battery (its watts too) or a temperature is what
+// there is at its moment: nobody knows what there was in between, and it is taken for that too, as the
+// panel's graphs do when they join two readings.
 import type { HistoryColumns, HistoryPoint, MinuteFigure, Minutes } from './model.ts'
 
 export const MINUTE_MS = 60_000
@@ -141,7 +141,7 @@ export class HistoryRing {
 
 /** The optional history keys (HistoryPoint in src/model.ts says what each one is). Each is in a machine's
  *  columns only when some point has it. */
-export const EXTRA_HISTORY_KEYS = ['cs', 'rx', 'tx', 'dr', 'dw', 'gpu', 'vram', 'bat', 'cw', 'gw', 'ct', 'gt'] as const
+export const EXTRA_HISTORY_KEYS = ['cs', 'rx', 'tx', 'dr', 'dw', 'gpu', 'vram', 'bat', 'bw', 'cw', 'gw', 'ct', 'gt'] as const
 /** Bytes per second and what a battery holds, which is read in whole points, are sent whole; other
  *  percentages, watts and temperatures to one decimal. */
 const WHOLE_KEYS: ReadonlySet<MinuteFigure> = new Set(['rx', 'tx', 'dr', 'dw', 'bat'])

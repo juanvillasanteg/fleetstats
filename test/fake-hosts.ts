@@ -147,7 +147,7 @@ export function linuxHost(clock: { up: number; boot?: string }, over: Record<str
     if (word === 'disk') return `=/sys/block/sda\t\n/proc/diskstats:   8       0 sda 100 0 ${clock.up * 2} 0 100 0 ${clock.up * 4} 0 0 0 0`
     if (word === 'gpu') return '=/sys/class/drm/card0\t\n=/sys/class/drm/card0/device/power/runtime_status\tactive\n=/sys/class/drm/card0/device/gpu_busy_percent\t12'
     if (word === 'temp') return '=/sys/class/hwmon/hwmon0/name\tcoretemp\n=/sys/class/hwmon/hwmon0/temp1_label\tPackage id 0\n=/sys/class/hwmon/hwmon0/temp1_input\t51000'
-    if (word === 'battery') return '=/sys/class/power_supply\t\n=/sys/class/power_supply/BAT0/type\tBattery\n=/sys/class/power_supply/BAT0/status\tDischarging\n=/sys/class/power_supply/BAT0/capacity\t80'
+    if (word === 'battery') return '=/sys/class/power_supply\t\n=/sys/class/power_supply/BAT0/type\tBattery\n=/sys/class/power_supply/BAT0/status\tDischarging\n=/sys/class/power_supply/BAT0/capacity\t80\n=/sys/class/power_supply/BAT0/power_now\t12000000\n=/sys/class/power_supply/BAT0/energy_full\t46200000\n=/sys/class/power_supply/BAT0/energy_full_design\t57000000\n=/sys/class/power_supply/BAT0/cycle_count\t193'
     if (word === 'processes') return `1 (systemd) S 0 10 10 5 1000 100 900 100 40\n77 (Web Content) R 1 ${clock.up * 50} 0 9000 1000 300 900 300 50\n88 ((sd-pam)) S 1 0 0 9001 1000 1 9 1 1\n=/proc/uptime\t${clock.up}.00 1.00`
     if (word === 'who' || word === 'owners') return rest.flatMap((pid) => [`${pid} ${pid === '1' ? 0 : 1000}`, ...(word === 'who' && pid === '77' ? [`${pid}/firefox (deleted)`] : [])]).join('\n')
     if (word === 'about') return LINUX_ABOUT
@@ -168,6 +168,9 @@ export const MAC_MEMORY = JSON.stringify({ SPMemoryDataType: [{ dimm_manufacture
 /** When the Mac started, in seconds. */
 const BOOTED = 1_799_000_000
 
+/** What MAC_BATTERY_SCRIPT says of a battery in use at 11.4 W. */
+export const MAC_BATTERY = '{"Amperage":-1000,"Voltage":11400,"AppleRawMaxCapacity":4100,"MaxCapacity":100,"DesignCapacity":5000,"CycleCount":193}'
+
 /** A Mac with four cores: one busy all the time, one half of it, and two not at all. A third of that is
  *  for the system. A program that uses half a core. `clock.at` is its time, in ms. */
 export function macHost(clock = { at: (BOOTED + 5_000) * 1_000 }, over: Record<string, string | null> = {}) {
@@ -176,6 +179,7 @@ export function macHost(clock = { at: (BOOTED + 5_000) * 1_000 }, over: Record<s
     const ticks = (part: number): string => Math.round(up * 100 * part).toString(36)
     if (question === 'helper now') return `\u0001now ${clock.at.toString(36)} 1.50 1.25 1.00 ${ticks(0.5)} ${ticks(1)}.0 ${ticks(0.5)}.${ticks(0.5)} 0.${ticks(1)} 0.${ticks(1)}`
     if (question.startsWith('helper temps')) return '\u0001temps {"Tp1h":61.5,"Tg0f":48}'
+    if (question === 'helper battery') return `\u0001battery ${MAC_BATTERY}`
     if (question.startsWith('/usr/sbin/sysctl -n hw.logicalcpu')) return `4\n17179869184\n{ sec = ${BOOTED}, usec = 0 } Sun Jan  3 18:13:20 2027\nApple M2\n`
     if (question.startsWith('/usr/sbin/sysctl -n hw.memsize')) return '17179869184\ntotal = 1024.00M  used = 0.00M  free = 1024.00M  (encrypted)\n1\n80\n'
     if (question.startsWith('/usr/sbin/sysctl -n hw.perflevel0')) return '2\n2\n'

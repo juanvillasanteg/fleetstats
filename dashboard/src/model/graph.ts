@@ -2,7 +2,7 @@
 // is read with the pointer or the keys.
 import { GAP_MS, HISTORY_WINDOW_MS, PARTS_KNOWN } from '../../../src/history.ts'
 import { DOT, slotsFor, type Spec, type Style } from '../charts/plan.ts'
-import { frameOf, known, newestIn, placeIn, slotsOf, type Frame, type Series, type Slot } from '../charts/slots.ts'
+import { frameOf, known, newestIn, placeIn, slotsOf, type Frame, type Series, type Slot, type Span } from '../charts/slots.ts'
 import type { Cores } from '../data/cores.ts'
 import { clock } from '../text/figures.ts'
 import { say } from '../text/index.ts'
@@ -49,12 +49,33 @@ const level = (divided: Divided): Divided => ({ ...divided, slots: divided.slots
 
 /** A series in as many stretches as its style draws in `width`. Bars and columns of pixels end with the newest
  *  reading, and a line gets to it by itself. What fills up has no peaks to speak of, and neither has a
- *  battery, beside what is only estimated: a faint one would pass for more of that. */
+ *  battery, beside what is only estimated: a faint one would pass for more of that. Of what goes both ways,
+ *  the highest is not the furthest from the middle. */
 export function divide(spec: Spec, style: Style, width: number, period: number, now: number): Divided {
   const frame = frameOf(period, slotsFor(style, width), now)
   const whole: Divided = { frame, slots: slotsOf(spec.series, frame) }
   const divided = style === 'lines' ? whole : endAtNewest(whole, newestOf(spec, now))
-  return spec.fills || spec.charging ? level(divided) : divided
+  return spec.fills || spec.charging || spec.bothWays ? level(divided) : divided
+}
+
+const ALWAYS: readonly Span[] = [{ from: Number.NEGATIVE_INFINITY, to: Number.POSITIVE_INFINITY }]
+
+/** The two halves of a graph of what goes both ways, each a graph of its own that begins in the middle: what
+ *  goes in, in the green of a battery that charges, and what goes out, to be turned over. Where nothing does,
+ *  that is said in the second one. `lit`, the stretch that is being read, has its mark in only one. */
+export function waysOf(spec: Spec, { frame, slots }: Divided, style: Style, lit: number | null): { spec: Spec; divided: Divided; lit: number | null }[] {
+  return [1, -1].map((way) => {
+    const along = (value: number): number => Math.max(0, value * way)
+    const isHere = (slot: Slot | null | undefined): boolean => Boolean(slot) && (style === 'bars' ? slot!.mean : slot!.pick) > 0 === way > 0
+    // A line gets to the middle, where the other half goes on with it.
+    const isBeside = (k: number): boolean => style === 'lines' && (isHere(slots[k - 1]) || isHere(slots[k + 1]))
+    const { t, v } = spec.series
+    return {
+      spec: { ...spec, series: { t, v: v.map((value) => (known(value) ? along(value) : value)) }, ...(way > 0 && { charging: ALWAYS }) },
+      lit: style === 'lines' && lit !== null && !isHere(slots[lit]) ? null : lit,
+      divided: { frame, slots: slots.map((slot, k) => slot && (isHere(slot) || isBeside(k) ? { ...slot, mean: along(slot.mean), peak: along(slot.mean), pick: along(slot.pick) } : null)) }
+    }
+  })
 }
 
 /** How much of the height is for the first of two series, the other one hanging from it: what comes in

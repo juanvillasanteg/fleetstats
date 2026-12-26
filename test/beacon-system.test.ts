@@ -1,10 +1,14 @@
 // The beacon's 1.2 keys (src/beacon.ts): network, disk, GPU, battery and the process-line flag,
 // round trip, hostile values, how a line too long sheds them, and 1.0.0 / 1.1.0 both ways.
 import { assert, describe, test } from 'orca/testing'
-import { BEACON_PREFIX, decodeBeacon, encodeBeacon } from '../src/beacon.ts'
+import { ABOUT_MAX } from '../src/about.ts'
+import { BEACON_MAX_CHARS, BEACON_PREFIX, decodeBeacon, encodeBeacon, readBeaconLog, withTold } from '../src/beacon.ts'
+import { DAY_MAX_BYTES } from '../src/daily-traffic.ts'
+import { DAYS_TOLD } from '../src/days.ts'
 import { toColumns } from '../src/history.ts'
+import { GPU_NAME_MAX, MAX_VOLUMES, VOLUME_NAME_MAX } from '../src/mac-system.ts'
 import { systemPointOf } from '../src/merge.ts'
-import type { MacSystem } from '../src/model.ts'
+import type { About, BatteryReading, BatteryWear, BeaconRecord, DayTotals, LocalSample, MacSystem } from '../src/model.ts'
 import * as v100 from './fixtures/beacon-1.0.0.ts'
 import * as v110 from './fixtures/beacon-1.1.0.ts'
 import { localSample, macMemory } from './helpers.ts'
@@ -14,9 +18,14 @@ const SYSTEM: MacSystem = {
   net: { iface: 'en0', rxBytesPerSec: 4_200_000, txBytesPerSec: 310_000 },
   disk: { totalBytes: 994_662_584_320, usedBytes: 412_000_000_000, spaceAgeMs: 35_000, readBytesPerSec: 2_100_000, writeBytesPerSec: 640_000, ioAgeMs: 5_000 },
   gpu: { percent: 12, ageMs: 10_000 },
-  battery: { present: true, percent: 82, state: 'charging', source: 'ac', minutesRemaining: 38, ageMs: 20_000 }
+  battery: { present: true, percent: 82, state: 'charging', source: 'ac', minutesRemaining: 38, ageMs: 20_000, wear: { cycles: [87] } }
 }
 const mac = () => localSample({ platform: 'darwin', macMemory: macMemory(), system: SYSTEM })
+/** What is read in a line that has something more, or something else. */
+const wire = (extra: Record<string, unknown>) => {
+  const base = JSON.parse(encodeBeacon(localSample(), meta)!.slice(BEACON_PREFIX.length)) as Record<string, unknown>
+  return decodeBeacon(BEACON_PREFIX + JSON.stringify({ ...base, ...extra }))!
+}
 
 describe('the 1.2 keys', () => {
   test('remote swap and GPU memory survive transport but never exceed capacity', () => {
@@ -68,10 +77,6 @@ describe('the 1.2 keys', () => {
   })
 
   test('hostile values are bounded or dropped, never trusted', () => {
-    const wire = (extra: Record<string, unknown>) => {
-      const base = JSON.parse(encodeBeacon(localSample(), meta)!.slice(BEACON_PREFIX.length)) as Record<string, unknown>
-      return decodeBeacon(BEACON_PREFIX + JSON.stringify({ ...base, ...extra }))!
-    }
     assert.equal(wire({ nw: { i: 'en0;rm', r: 1 } }).system, undefined, 'an interface that is not plain')
     assert.deepEqual(wire({ nw: { i: 'en0', r: -5, t: 1e20, a: 'x' } }).system?.net, { iface: 'en0', rxBytesPerSec: null, txBytesPerSec: null, ageMs: 3_600_000 })
     assert.deepEqual(wire({ dk: { s: 100, u: 5_000, r: 'fast' } }).system, undefined, 'used past the size, and no rate: nothing')
@@ -85,7 +90,7 @@ describe('the 1.2 keys', () => {
   })
 
   test('a line too long sheds per-core values, then these keys, before any text', () => {
-    const big = localSample({ cores: 1_500, cpu: { total: 50, perCore: Array.from({ length: 1_500 }, () => 50) }, system: SYSTEM })
+    const big = localSample({ cores: 3_000, cpu: { total: 50, perCore: Array.from({ length: 3_000 }, () => 50) }, system: SYSTEM })
     const shed = decodeBeacon(encodeBeacon(big, meta)!)!
     assert.equal(shed.perCore, null)
     assert.deepEqual(shed.system, SYSTEM, 'per-core values went first')
@@ -96,7 +101,114 @@ describe('the 1.2 keys', () => {
   })
 })
 
+describe('what a battery does, and how worn it is', () => {
+  const inUse: MacSystem = { ...SYSTEM, battery: { present: true, percent: 47, state: 'discharging', source: 'battery', minutesRemaining: 130, watts: -14.237 } }
+  const wear = { capacity: { now: 46.2, new: 57, unit: 'Wh' as const }, cycles: [193] }
+
+  test('the watts go in every beacon, with one decimal, and are kept in the history', () => {
+    const line = encodeBeacon(localSample({ system: inUse }), meta)!
+    const without = encodeBeacon(localSample({ system: { ...inUse, battery: { ...inUse.battery!, watts: undefined } } }), meta)!
+    assert.ok(line.length - without.length <= 10, `${line.length - without.length} characters more`)
+    const back = decodeBeacon(line)!.system!
+    assert.equal(back.battery!.watts, -14.2)
+    assert.equal(systemPointOf(back).bw, -14.2)
+    assert.deepEqual(toColumns([{ t: 1, cpu: 1, mem: 1 }, { t: 2, cpu: 1, mem: 1, bw: -14.237 }, { t: 3, cpu: 1, mem: 1, bw: 42 }]).bw, [null, -14.2, 42])
+    assert.equal('bw' in systemPointOf(SYSTEM), false)
+  })
+
+  /** The same laptop, of whose battery this is known. */
+  const worn = (wear?: BatteryWear, over: Partial<BatteryReading> = {}): LocalSample => localSample({ system: { ...inUse, battery: { ...inUse.battery!, ...over, ...(wear && { wear }) } } })
+  const wearIn = (one: BeaconRecord | null) => one!.system!.battery!.wear
+
+  test('how worn it is takes few letters, and is left out of a beacon while it is as in the last one', () => {
+    const [told, plain] = [worn(wear), worn()].map((sample) => encodeBeacon(sample, meta)!) as [string, string]
+    assert.ok(told.length - plain.length < 40, `${told.length - plain.length} characters more`)
+    const inCharge = { capacity: { now: 4_100, new: 5_000, unit: 'mAh' as const } }
+    assert.deepEqual(wearIn(decodeBeacon(encodeBeacon(worn(inCharge), meta))), inCharge)
+    /** What a line says after one of `before`: nothing, or null when it says that it is not known. */
+    const after = (sample: LocalSample, before: LocalSample | null) => wearIn(decodeBeacon(encodeBeacon(sample, { ...meta, told: before })))
+    assert.deepEqual([after(worn(wear), null), after(worn(wear), worn({ cycles: [192] }))], [wear, wear])
+    assert.deepEqual([after(worn(wear), worn({ ...wear })), after(worn(), worn())], [undefined, undefined], 'as it was')
+    assert.deepEqual([after(worn(), null), after(worn(), worn(wear))], [null, null], 'it is not known, or not any more')
+    assert.equal('wear' in decodeBeacon(encodeBeacon(localSample({ system: { ...inUse, battery: { ...inUse.battery!, present: false } } }), meta))!.system!.battery!, false)
+  })
+
+  test('and is then that of every beacon of the same run, until another one says otherwise', () => {
+    /** With nothing of how worn it is, unless it is given: null says that it is not known. */
+    const line = (seq: number, wear?: BatteryWear | null, run = 'run-a', over: Partial<BatteryReading> = {}) => ({ ts: seq, level: 'info', line: encodeBeacon(worn(wear ?? undefined, over), { ...meta, run, seq, told: wear === undefined ? worn(undefined, over) : null })! })
+    const read = (lines: object[], before: BeaconRecord | null = null): BeaconRecord | null => {
+      const { records, latest } = readBeaconLog(lines)
+      return withTold(latest, records, before)
+    }
+    const first = read([line(1, wear), line(2), line(3)])
+    assert.deepEqual([first!.seq, wearIn(first), first!.system!.battery!.percent], [3, wear, 47])
+    const second = read([line(4), line(5)], first)
+    assert.deepEqual([second!.seq, wearIn(second)], [5, wear], 'from the last time the log was read')
+    assert.deepEqual(wearIn(read([line(6)], second)), wear, 'and the time before that')
+    const another = { cycles: [1] }
+    assert.deepEqual(wearIn(read([line(4), line(5, another), line(6)], first)), another)
+    assert.equal(wearIn(read([line(1, undefined, 'run-b')], first)), undefined, 'another run')
+    assert.equal(wearIn(read([line(4, undefined, 'run-a', { present: false })], first)), undefined, 'it was taken out')
+    const gone = read([line(4), line(5, null), line(6)], first)
+    assert.equal('wear' in gone!.system!.battery!, false, 'it is not known any more')
+    assert.equal('wear' in read([line(7)], gone)!.system!.battery!, false)
+    assert.equal(read([], first), null)
+  })
+
+  test('hostile values are bounded or dropped', () => {
+    const battery = (bt: object) => wire({ bt: { b: 1, ...bt } }).system!.battery!
+    for (const w of ['14', 1e9, -1e9, null]) assert.equal('watts' in battery({ st: 'd', w }), false, String(w))
+    assert.equal(battery({ st: 'd', w: -14 }).watts, -14)
+    assert.equal('watts' in battery({ b: 0, st: 'd', w: -14 }), false)
+    for (const h of [{ f: 1e9, n: 1e9 }, { f: 40, n: -1 }, { c: [0] }, { c: Array(500).fill('x') }, { f: 46.2 }]) assert.equal(battery({ h }).wear, null, JSON.stringify(h).slice(0, 40))
+    for (const h of ['x', 7, [], null]) assert.equal('wear' in battery({ h }), false, 'nothing is said')
+    assert.equal('watts' in battery({ st: 'd', ps: 'b', w: 14 }), false, 'what does not go with the rest is not told of another one either')
+    assert.equal('wear' in battery({ b: 0, h: { c: [193] } }), false)
+    assert.equal(battery({ h: { c: Array(500).fill(9) } }).wear!.cycles!.length, 8)
+  })
+})
+
+test('all that there is to tell of a computer with 512 cores, each thing at its longest, is in one line', () => {
+  const [GIB, TIB] = [2 ** 30, 2 ** 40]
+  const system: MacSystem = {
+    net: { iface: 'vEthernet-Defaul', rxBytesPerSec: 123_456_789_012, txBytesPerSec: 123_456_789_012, ageMs: 11_000 },
+    disk: { totalBytes: 900 * TIB, usedBytes: 899 * TIB, spaceAgeMs: 155_000, readBytesPerSec: 123_456_789_012, writeBytesPerSec: 123_456_789_012, ioAgeMs: 45_000, volumes: Array.from({ length: MAX_VOLUMES }, (_, i) => ({ name: 'v'.repeat(VOLUME_NAME_MAX), totalBytes: 900 * TIB, usedBytes: 899 * TIB, ...(i === 0 && { main: true as const }) })) },
+    gpu: { percent: 100, ageMs: 65_000, name: 'g'.repeat(GPU_NAME_MAX), vram: { used: TIB - 1, total: TIB } },
+    swap: { used: 64 * TIB - 1, total: 64 * TIB },
+    battery: { present: true, percent: 100, state: 'discharging', source: 'battery', minutesRemaining: 99_999, watts: -299.9, wear: { capacity: { now: 199_999, new: 199_999, unit: 'mAh' }, cycles: Array(8).fill(9_999) }, ageMs: 155_000 },
+    temp: { cpuC: 101, gpuC: 101, cpuZone: true, ageMs: 65_000 },
+    power: { cpuW: 1_234.5, gpuW: 1_234.5, ageMs: 65_000 },
+    winMemory: { available: 64 * TIB, committed: 64 * TIB, commitLimit: 64 * TIB, cached: 64 * TIB, pagedPool: 64 * TIB, nonPagedPool: 64 * TIB, ageMs: 11_000 }
+  }
+  const kinds = Array.from({ length: ABOUT_MAX.kinds }, (_, i) => ({ at: Array.from({ length: 16 }, (_, k) => i + 8 * k), bytes: 512 * GIB, type: 'LPDDR5X', speed: 14_800, top: 16_400, maker: 'Ma'.repeat(ABOUT_MAX.maker / 2), part: 'P1'.repeat(ABOUT_MAX.part / 2), fixed: true as const }))
+  const about: About = { system: 'Sy'.repeat(ABOUT_MAX.system / 2), model: 'Mo'.repeat(ABOUT_MAX.model / 2), board: true, memory: { slots: ABOUT_MAX.slots, kinds } }
+  const traffic: DayTotals = { today: 20_800, since: 20_000, days: Array.from({ length: DAYS_TOLD }, (_, i) => [20_800 - DAYS_TOLD + 1 + i, DAY_MAX_BYTES, DAY_MAX_BYTES]) }
+  const sample = localSample({
+    hostname: 'h'.repeat(255), platform: 'win32', release: 'r'.repeat(64), cpuModel: 'm'.repeat(128), cores: 512, uptimeSec: 999_999_999, load: [1_234.56, 1_234.56, 1_234.56], memory: { total: 64 * TIB, free: 64 * TIB - 1 }, system, about,
+    cpu: { total: 99.9, system: 99.9, perCore: Array.from({ length: 512 }, () => 100) }, coreGroups: [{ kind: 'performance', start: 0, count: 256 }, { kind: 'efficiency', start: 256, count: 256 }]
+  })
+  const line = encodeBeacon(sample, { run: 'r'.repeat(16), seq: 999_999_999, intervalMs: 5_000, version: '100.200.300', processes: 'unavailable', told: null, traffic })!
+  assert.ok(line.length <= BEACON_MAX_CHARS && BEACON_MAX_CHARS < 8_192, `${line.length} characters`)
+  const back = decodeBeacon(line)!
+  assert.deepEqual([back.system, back.about, back.traffic, back.perCore?.length], [system, about, traffic, 512])
+  // The one after it says none of the three, and whoever reads both has them all the same.
+  const next = decodeBeacon(encodeBeacon(sample, { run: 'r'.repeat(16), seq: 1_000_000_000, intervalMs: 5_000, told: sample }))!
+  assert.deepEqual([next.about, next.traffic, 'wear' in next.system!.battery!], [undefined, undefined, false])
+  const known = withTold(next, [next], back)!
+  assert.deepEqual([known.about, known.traffic, known.system!.battery!.wear], [about, traffic, system.battery!.wear])
+})
+
 describe('compatibility', () => {
+  test('1.0.0 and 1.1.0 read a beacon that says what the battery does, and one that says it is in use while plugged in', () => {
+    const battery = { present: true, percent: 62, state: 'discharging', source: 'ac', minutesRemaining: 200, watts: -8, wear: { cycles: [193] } } satisfies BatteryReading
+    const line = encodeBeacon(localSample({ system: { ...SYSTEM, battery } }), meta)!
+    for (const old of [v100, v110]) assert.deepEqual([old.decodeBeacon(line)!.seq, old.decodeBeacon(line)!.cpu], [7, localSample().cpu!.total])
+    // What an earlier version of this one reads: every key it knows means what it did.
+    const { w, h, ...bt } = (JSON.parse(line.slice(BEACON_PREFIX.length)) as { bt: Record<string, unknown> }).bt
+    assert.deepEqual([w, h, bt], [-8, { c: [193] }, { b: 1, p: 62, st: 'd', ps: 'a', m: 200 }])
+  })
+
+
   test('1.0.0 and 1.1.0 read a 1.2 beacon as they always read beacons', () => {
     const line = encodeBeacon(mac(), { ...meta, processes: true })!
     const sample = mac()

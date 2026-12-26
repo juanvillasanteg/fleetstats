@@ -25,6 +25,9 @@ export type Spec = {
   /** Traffic and watts: they have no most that is known, and a lot is not worse than a little. They are all
    *  of one colour in a palette that goes by height. */
   boundless?: boolean
+  /** What goes in and, below zero, what goes out, of the same thing: up and down from the middle, where there
+   *  is none. `top` is as far as it gets on either side. */
+  bothWays?: boolean
   /** When it was charging, for a battery: that is drawn in green. Then how high it is has no colour of
    *  its own, not even in a palette that goes by height, whose green would pass for it. */
   charging?: readonly Span[]

@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs'
 import { assert, describe, hostError, mockHost, mountWorker, test } from 'orca/testing'
 import { BEACON_PREFIX, decodeBeacon } from '../src/beacon.ts'
-import type { About, FleetSnapshot } from '../src/model.ts'
+import type { About, BatteryWear, FleetSnapshot, LocalSample } from '../src/model.ts'
 import { readOrcaVersion } from '../src/orca-version.ts'
 import { startMonitor, type Monitor, type MonitorDeps } from '../src/monitor.ts'
 import * as worker from '../src/worker.ts'
@@ -62,7 +62,7 @@ function fakeCli(time: FakeTime, options: { failList?: () => boolean } = {}): Fa
 async function mount(
   settings: Record<string, JsonValue> = {},
   statusBar?: () => unknown,
-  options: { platform?: string; failList?: () => boolean; /** Orca's command does not answer yet. */ hold?: boolean } = {}
+  options: { platform?: string; failList?: () => boolean; /** Orca's command does not answer yet. */ hold?: boolean; more?: (time: FakeTime) => Partial<MonitorDeps> } = {}
 ) {
   const time = new FakeTime()
   const cli = fakeCli(time, { failList: options.failList })
@@ -74,7 +74,7 @@ async function mount(
     {
       default: async (orca) => {
         workerOrca = orca
-        monitor = await startMonitor(orca, fakeDeps(time, cli, { platform: options.platform }))
+        monitor = await startMonitor(orca, fakeDeps(time, cli, { platform: options.platform, more: options.more?.(time) }))
       },
       deactivate: async () => monitor?.stop()
     },
@@ -228,6 +228,27 @@ test('writes a beacon line every 5 s that decodes back', async () => {
   const decoded = beacons.map((line) => decodeBeacon(line))
   assert.deepEqual(decoded.map((b) => [b?.run, b?.seq]), [['cafe01', 1], ['cafe01', 2]])
   assert.ok(beacons.every((line) => line.length < 4_096))
+  await t.mounted.deactivate()
+})
+
+test('how worn the battery is goes in a beacon as soon as it is known or is another, and once a minute', async () => {
+  const wears: Record<number, BatteryWear | undefined> = { 3: { cycles: [193] }, 20: { cycles: [194] }, 30: undefined }
+  let seq = 0
+  const more = (time: FakeTime): Partial<MonitorDeps> => {
+    let wear: BatteryWear | undefined
+    const sample = (): LocalSample => {
+      seq += 1
+      if (seq in wears) wear = wears[seq]
+      return localSample({ t: time.now(), system: { net: null, disk: null, gpu: null, battery: { present: true, percent: 47, state: 'discharging', source: 'battery', minutesRemaining: 130, watts: -14 - seq / 10, ...(wear && { wear }) } } })
+    }
+    return { sampler: { sample, latest: () => null } }
+  }
+  const t = await mount({}, undefined, { more })
+  for (let i = 0; i < 50; i += 1) t.time.advance(5_000)
+  const beacons = t.mounted.logs.filter((line) => line.startsWith(BEACON_PREFIX)).map((line) => decodeBeacon(line)!)
+  assert.equal(beacons.length, 50)
+  assert.deepEqual(beacons.flatMap(({ seq, system }) => ('wear' in system!.battery! ? [[seq, system!.battery.wear]] : [])), [[1, null], [3, { cycles: [193] }], [12, { cycles: [193] }], [20, { cycles: [194] }], [24, { cycles: [194] }], [30, null], [36, null], [48, null]])
+  assert.ok(beacons.every(({ system }) => system!.battery!.watts! < -14), 'and the watts in every one')
   await t.mounted.deactivate()
 })
 

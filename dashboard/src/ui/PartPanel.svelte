@@ -77,7 +77,7 @@
         <section class="card"><Block {block} {whose} {look} {period} {now} /></section>
       {:else if 'title' in block && block.title}
         <section class="card">
-          <Title title={block.title} note={block.note} />
+          <Title title={block.title} note={block.note} figure={block.figure} />
           <Block {block} {whose} {look} {period} {now} />
         </section>
       {:else}

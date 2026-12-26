@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 import { assert, describe, test } from 'orca/testing'
 import ts from 'typescript'
 import { createProcessRunner } from '../src/cli.ts'
@@ -159,9 +160,16 @@ for (const [on, run] of Object.entries(RUNS)) {
       const at = program.asks[0]!.findIndex((arg) => arg.startsWith('<the script'))
       assert.equal(program.uses !== undefined, at >= 0, `${program.files[0]}: a script has uses, and nothing else does`)
       if (!program.uses) continue
-      const { file, args } = started.find((start) => allows(program, start.file, start.args))!
-      const { uses, odd } = file.endsWith('osascript') ? inJavaScript(args[at]!) : inPowerShell(args[at]!)
-      assert.deepEqual([uses, odd], [[...program.uses].sort(), []], `what the script of ${program.files[0]} uses`)
+      const scripts = started.filter(({ file, args }) => allows(program, file, args)).map(({ file, args }) => {
+        const { uses, odd } = file.endsWith('osascript') ? inJavaScript(args[at]!) : inPowerShell(args[at]!)
+        return [uses, odd]
+      })
+      // Others can be asked for in the same way, with another script: each has to be on the list.
+      const alike = listed.filter(({ files, asks, uses }) => uses && allows({ files, asks }, program.files[0]!, program.asks[0]!)).map(({ uses }) => [[...uses!].sort(), []])
+      const own = [[...program.uses].sort(), []]
+      const isIn = (list: unknown[], one: unknown): boolean => list.some((other) => isDeepStrictEqual(other, one))
+      assert.deepEqual(isIn(scripts, own) ? own : scripts[0], own, `what the script of ${program.files[0]} uses`)
+      assert.deepEqual(scripts.filter((script) => !isIn(alike, script)), [], `what another script of ${program.files[0]} uses`)
     }
   })
 }
@@ -169,9 +177,10 @@ for (const [on, run] of Object.entries(RUNS)) {
 if (process.platform === 'win32') {
   // A script goes on without a command that is not found, and only its figure is missing.
   test('PowerShell finds every command of the scripts among its own modules', () => {
-    const commands = sorted(PROGRAMS.flatMap(({ files, uses = [] }) => (files.some(isPowerShell) ? uses.filter((word) => /^[A-Z][a-z]+-[A-Z]\w+$/.test(word)) : [])))
+    const commands = sorted(PROGRAMS.flatMap(({ files, uses = [] }) => (files.some(isPowerShell) ? uses.filter((word) => /^[A-Z]\w+-[A-Z]\w+$/.test(word)) : [])))
     const found = execFileSync(powershellPath(process.env), ['-NoProfile', '-NonInteractive', '-Command', `${OWN_MODULES}; (Get-Command ${commands.join(',')} -ErrorAction SilentlyContinue).Name -join ' '`], { encoding: 'utf8' })
-    assert.ok(commands.length > 0)
+    // One whose verb is of two words, too.
+    assert.ok(commands.includes('ConvertTo-Json'))
     assert.deepEqual(sorted(found.trim().split(' ')), commands)
   })
 }

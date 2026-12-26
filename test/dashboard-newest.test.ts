@@ -8,7 +8,7 @@ import { coreHistory, type Cores } from '../dashboard/src/data/cores.ts'
 import { CORE_MINUTES } from '../dashboard/src/data/past.ts'
 import { MINUTES } from '../dashboard/src/data/prefs.ts'
 import type { Fleet, Machine } from '../dashboard/src/model/fleet.ts'
-import { addUp, divide, divideAll, divideCores, divideDemo, divideEstimate, plainSpec, readAt, spanOf, type Divided, type Read } from '../dashboard/src/model/graph.ts'
+import { addUp, divide, divideAll, divideCores, divideDemo, divideEstimate, plainSpec, readAt, spanOf, waysOf, type Divided, type Read } from '../dashboard/src/model/graph.ts'
 import { cardOf, shown } from '../dashboard/src/model/host.ts'
 import { cardsOf, hostOf, panelOf, partsOf } from '../dashboard/src/model/page.ts'
 import { processesOf } from '../dashboard/src/model/processes.ts'
@@ -102,6 +102,17 @@ describe('the last bar of a graph', () => {
     for (const over of [{ fills: true }, { charging: [] }]) {
       const { slots } = divide(plainSpec(series, over), 'bars', 150, 360 * MIN, NOW)
       assert.deepEqual([last(slots)!.mean, last(slots)!.peak], [restless(0), restless(0)])
+    }
+  })
+
+  test('of what goes both ways is on the side of the newest reading, whatever its stretch came to', () => {
+    for (const { style, period, width, name } of all) for (const now of [30, -30]) {
+      // The rest of the stretch went the other way, and by more.
+      const spec = plainSpec(readings((i) => (i ? -2 * now : now)), { bothWays: true, now })
+      const divided = divide(spec, style, width, period, NOW)
+      assert.equal(readLast(divided, style).value, now, name)
+      const [up, down] = waysOf(spec, divided, style, null).map((way) => last(way.divided.slots))
+      assert.deepEqual([up?.mean, up?.peak, down?.mean, down?.peak], now > 0 ? [30, 30, undefined, undefined] : [undefined, undefined, 30, 30], name)
     }
   })
 
@@ -321,7 +332,7 @@ describe('the last bar of every graph there is', () => {
   // At some moment of a minute, and at the very end of one.
   for (const now of [NOW, HOUR]) test(`says the same as the figure it goes with, ${now === HOUR ? 'at the end of a minute' : 'in any period'}`, () => {
     const seen = new Set<string>()
-    for (const scene of ['three', 'macs', 'linux', 'laptops', 'odd', 'restarted'] as const) {
+    for (const scene of ['three', 'macs', 'linux', 'laptops', 'batteries', 'odd', 'restarted'] as const) {
       const { machines } = sent(scene, now)
       for (const period of PERIODS) {
         const fleet: Fleet = { machines: period > 30 * MIN ? machines : machines.map(({ past: _, ...machine }) => machine), now, period, rate: 2_000, thresholds: THRESHOLDS, fahrenheit: false }
@@ -352,7 +363,7 @@ describe('the last bar of every graph there is', () => {
         }
       }
     }
-    assert.deepEqual([...seen].sort(), ['bat', 'cput', 'cpuw', 'down', 'dr', 'dw', 'gpu', 'gput', 'gpuw', 'mem', 'power', 'pressure', 'sys', 'tot', 'up', 'user', 'vram'])
+    assert.deepEqual([...seen].sort(), ['bat', 'cput', 'cpuw', 'down', 'dr', 'dw', 'flow', 'gpu', 'gput', 'gpuw', 'mem', 'power', 'pressure', 'sys', 'tot', 'up', 'user', 'vram'])
   })
 })
 

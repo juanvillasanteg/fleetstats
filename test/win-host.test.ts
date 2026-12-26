@@ -48,15 +48,18 @@ describe('the script', () => {
     // building native calls at run time is what security tools look for; this script does neither.
     assert.equal(/Add-Type\s+-(?!AssemblyName\b)|TypeDefinition|DllImport|DefinePInvokeMethod|DefineDynamicAssembly/i.test(HOST_SCRIPT), false)
     assert.equal(/Get-Process|Get-WmiObject|Win32_Process|CommandLine|MainWindowTitle|\.Path\b/i.test(HOST_SCRIPT), false, 'nothing that reads a path, a command line or a title')
-    // WMI is asked three things, each with a time limit: the names of the display adapters, once;
-    // where the one that is shown is on the PCI bus, once; and the local fixed volumes (Win32_Volume,
+    // WMI is asked four things, each with a time limit: the names of the display adapters, once;
+    // where the one that is shown is on the PCI bus, once; the local fixed volumes (Win32_Volume,
     // DriveType 3: never a network or removable one), once a minute, for the ones mounted in a
-    // folder that System.IO.DriveInfo cannot see.
+    // folder that System.IO.DriveInfo cannot see; and how many times each battery has been charged,
+    // every six hours, and never what else WMI has of one, which is its serial number too.
     assert.deepEqual(HOST_SCRIPT.match(/(?:Get-CimInstance|Invoke-CimMethod)[^|\n]*/g)!.map((asked) => asked.replace(/\)\.deviceProperties.*/, '')), [
       "Get-CimInstance -ClassName Win32_Volume -Filter 'DriveType=3' -Property Name, Label, Capacity, FreeSpace -OperationTimeoutSec 5)",
       'Get-CimInstance -ClassName Win32_VideoController -Property PNPDeviceID, InfFilename, Name -OperationTimeoutSec 5 ',
-      'Invoke-CimMethod -InputObject $e -MethodName GetDeviceProperties -Arguments @{ devicePropertyKeys = $keys } -OperationTimeoutSec 5'
+      'Invoke-CimMethod -InputObject $e -MethodName GetDeviceProperties -Arguments @{ devicePropertyKeys = $keys } -OperationTimeoutSec 5',
+      'Get-CimInstance -Namespace root/wmi -ClassName BatteryCycleCount -Property CycleCount -OperationTimeoutSec 5 '
     ])
+    assert.equal(/Win32_(?:Portable)?Battery|BatteryStaticData|SerialNumber|UniqueID/i.test(HOST_SCRIPT), false)
   })
 
   test('the flags: the script as plain text, never encoded', () => {
@@ -196,7 +199,7 @@ function Counters($name) {
 `
       + HOST_SCRIPT.replaceAll(/\(New-Object System\.Diagnostics\.PerformanceCounterCategory\(('[^']+')\)\)\.ReadCategory\(\)/g, '(Counters $1)')
         .replace('[System.Diagnostics.Process]::GetProcesses()', '$readings[$turn].programs')
-        .replace(/\[Microsoft\.Win32\.Registry\]::GetValue\([^)]*\)/, '$readings[$turn].product')
+        .replace(/\[Microsoft\.Win32\.Registry\]::GetValue\([^)]*ProductOptions[^)]*\)/, '$readings[$turn].product')
     const host = new PowerShellHost({ spawn: (file, _args, env) => realSpawnHost(file, [...HOST_FLAGS, script], env) })
     try {
       const said: unknown[] = []
@@ -261,17 +264,34 @@ function Adapters { $global:lists++; $wifi }
 
   describe('the script, with an invented battery', () => {
     const REPORT = '[Windows.Devices.Power.Battery,Windows.Devices.Power,ContentType=WindowsRuntime]::AggregateBattery.GetReport()'
-    const GIVEN = '@{ ChargeRateInMilliwatts = 1000 * $turn; RemainingCapacityInMilliwattHours = $null; FullChargeCapacityInMilliwattHours = 60000 }'
-    /** What comes without the report. */
-    const STATUS = { line: 1, flag: 8, pct: 75, secs: -1 }
+    const GIVEN = '@{ ChargeRateInMilliwatts = 1000 * $turn; RemainingCapacityInMilliwattHours = $null; FullChargeCapacityInMilliwattHours = 46200; DesignCapacityInMilliwattHours = 57000 }'
+    const UPS = "[Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\HidBatt\\Enum', 'Count', 0)"
+    const PRODUCT = "[Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\\HARDWARE\\DESCRIPTION\\System\\BIOS', 'SystemProductName', '')"
+    /** What comes without the report, on a computer that does not count its charges. */
+    const STATUS = { line: 1, flag: 8, pct: 75, secs: -1, cycles: null, own: true }
+    const { cycles: _, own: __, ...NO_BATTERY } = STATUS
+    const HOLDS = { left: null, full: 46_200, design: 57_000 }
 
     /** What the script says to `bat`, twice, with `report` in place of the real one: `$turn` is how
-     *  many times it has been asked for. */
-    async function said(report: string, { flag = STATUS.flag, edit = (script: string): string => script } = {}): Promise<unknown[]> {
+     *  many times it has been asked for, and `$counted` how many WMI has for how many times each battery
+     *  has been `charged`. `ups` is how many there are, null as when there has never been one, and `product`
+     *  what the computer's maker calls it. How long the report took (`ms`) is never the same, and only that it is there with it is looked at. */
+    async function said(report: string, { flag = STATUS.flag, charged = "throw 'no such class'", ups = null as number | null, product = 'Example Book 14' as string | null, edit = (script: string): string => script } = {}): Promise<unknown[]> {
       const status = `@{ PowerLineStatus = 1; BatteryChargeStatus = ${flag}; BatteryLifePercent = 0.75; BatteryLifeRemaining = -1 }`
-      const host = running(`$turn = 0\n${edit(HOST_SCRIPT.replace('[System.Windows.Forms.SystemInformation]::PowerStatus', status).replace(REPORT, `$($global:turn++; ${report})`))}`)
+      const invented = `
+$turn = 0
+$counted = 0
+function Get-CimInstance { param($Namespace, $ClassName, $Property, $OperationTimeoutSec) $global:counted++; foreach ($count in $(${charged})) { @{ CycleCount = $count } } }
+`
+      assert.ok([UPS, PRODUCT, REPORT].every((real) => HOST_SCRIPT.includes(real)))
+      const host = running(invented + edit(HOST_SCRIPT.replace('[System.Windows.Forms.SystemInformation]::PowerStatus', status).replace(UPS, `(${ups ?? '$null'})`).replace(PRODUCT, product === null ? '$null' : `'${product}'`).replace(REPORT, `$($global:turn++; ${report})`)))
       try {
-        return [await host.request('bat', 60_000), await host.request('bat', 60_000)]
+        const answers = [await host.request('bat', 60_000), await host.request('bat', 60_000)] as Record<string, unknown>[]
+        return answers.map(({ ms, ...rest }) => {
+          if ('rate' in rest) assert.equal(typeof ms, 'number', 'it comes with the report')
+          if (!('cycles' in rest)) assert.equal(ms, undefined, 'the report was not asked for')
+          return rest
+        })
       } finally {
         host.stop()
       }
@@ -279,9 +299,9 @@ function Adapters { $global:lists++; $wifi }
 
     test('its rate and what it holds come with the rest, unless there is no battery or Windows does not know', async () => {
       const [battery, none, unknown] = await Promise.all([said(GIVEN), said(GIVEN, { flag: 128 }), said(GIVEN, { flag: 255 })])
-      assert.deepEqual(battery, [1_000, 2_000].map((rate) => ({ ...STATUS, rate, left: null, full: 60_000 })))
-      assert.deepEqual(none, Array(2).fill({ ...STATUS, flag: 128 }))
-      assert.deepEqual(unknown, Array(2).fill({ ...STATUS, flag: 255 }))
+      assert.deepEqual(battery, [1_000, 2_000].map((rate) => ({ ...STATUS, rate, ...HOLDS })))
+      assert.deepEqual(none, Array(2).fill({ ...NO_BATTERY, flag: 128 }))
+      assert.deepEqual(unknown, Array(2).fill({ ...NO_BATTERY, flag: 255 }))
     })
 
     test('where Windows does not have it, the rest comes as before, and it is asked for again only after a while', async () => {
@@ -292,11 +312,30 @@ function Adapters { $global:lists++; $wifi }
         said(failing, { edit: (script) => script.replace('AddMinutes(10)', 'AddMinutes(0)') })
       ])
       assert.deepEqual([failed, missing], [[STATUS, STATUS], [STATUS, STATUS]])
-      assert.deepEqual(later, [STATUS, { ...STATUS, rate: 2_000, left: null, full: 60_000 }])
+      assert.deepEqual(later, [STATUS, { ...STATUS, rate: 2_000, ...HOLDS }])
+    })
+
+    test('how many times each battery has been charged is asked for once, and again hours later', async () => {
+      const countOf = async (options: object): Promise<unknown[]> => (await said(GIVEN, options)).map((answer) => (answer as { cycles: unknown }).cycles)
+      const again = { charged: '193 + $counted', edit: (script: string) => script.replace('AddHours(6)', 'AddHours(0)') }
+      assert.deepEqual(await Promise.all([countOf({ charged: '193 + $counted' }), countOf(again), countOf({ charged: '193, 45' }), countOf({ charged: '0' })]), [[[194], [194]], [[194], [195]], [[193, 45], [193, 45]], [[0], [0]]])
+    })
+
+    test('says when the figures are not of a battery of its own: with a UPS connected, or in a virtual machine', async () => {
+      const cases: [object, own: boolean][] = [
+        [{ ups: 1 }, false], [{ ups: 0 }, true], [{ product: null }, true],
+        ...['Virtual Machine', 'VirtualBox', 'VMware20,1', 'Parallels ARM Virtual Machine'].map((product): [object, boolean] => [{ product }, false])
+      ]
+      const all = await Promise.all(cases.map(([options]) => said(GIVEN, options)))
+      for (const [i, [options, own]] of cases.entries()) assert.deepEqual(all[i]![0], { ...STATUS, rate: 1_000, ...HOLDS, own }, JSON.stringify(options))
     })
 
     test('whatever this computer has, asking for the real one breaks nothing', async () => {
-      for (const answer of await said(REPORT)) assert.deepEqual(answer, { ...(answer as object), ...STATUS })
+      const real = running(HOST_SCRIPT)
+      const answers = [...await said(REPORT), await real.request('bat', 60_000)]
+      real.stop()
+      for (const answer of answers.slice(0, 2)) assert.deepEqual(answer, { ...(answer as object), ...STATUS })
+      assert.equal(typeof (answers[2] as { flag?: unknown }).flag, 'number')
     })
   })
 }

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { after, before, describe, test } from 'node:test'
 import type { Browser, Frame, Locator, Page } from 'playwright-core'
-import type { MachineView } from '../../src/model.ts'
+import type { BatteryReading, MachineView } from '../../src/model.ts'
 import { AT_ONCE, launch, ORIGIN, serve, show, type Shown } from './browser.ts'
 import { BY_HEIGHT, COLORS, DEFAULTS, STYLES } from '../src/data/prefs.ts'
 import { PARTS } from '../src/model/host.ts'
@@ -64,6 +64,15 @@ const rows = (page: Page): Promise<string[]> => page.locator('tr[data-pid]').eva
 const setup = (page: Page) => page.locator('[data-layer="setup"]')
 /** The space between a figure and its unit does not break. Here it is written as any other. */
 const plain = (text: string): string => text.replaceAll('\u00a0', ' ')
+/** The words in sight, with a space between them: not what is only for a screen reader. */
+const seen = async (where: Locator): Promise<string> => plain(await where.evaluate((node) => {
+  const copy = node.cloneNode(true) as Element
+  copy.querySelectorAll('.spoken').forEach((spoken) => spoken.remove())
+  const texts = document.createTreeWalker(copy, NodeFilter.SHOW_TEXT)
+  const all: string[] = []
+  while (texts.nextNode()) all.push(texts.currentNode.textContent!)
+  return all.join(' ').replace(/\s+/g, ' ').trim()
+}))
 /** What a screen reader says that a graph, a map or a row of bars is at. */
 const said = async (what: Locator): Promise<string> => plain((await what.getAttribute('aria-valuetext'))!)
 /** Stops the readings, or has them go on, from the options of what is in front. */
@@ -1652,6 +1661,21 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         }
       }))
 
+    test(`what goes into a battery and what goes out of it differ in how light they are, as ${style}, in every palette of the ${theme} theme`, () =>
+      on({ ...at('local', 'battery'), scene: 'batteries', theme }, async (page) => {
+        for (const colors of COLORS) {
+          await choose(page, { colors, style })
+          const [into, out] = [0, 1].map((i) => sheet(page).locator('[data-graph="flow"] .half').nth(i)) as [Locator, Locator]
+          await into.locator('.charging').first().waitFor({ state: 'attached' })
+          assert.equal(await out.locator('.charging').count(), 0)
+          // What is charging has its colour in itself, and not in what runs up the graph.
+          const [what, as] = style === 'bars' ? (['.mean:not(.now)', 'fill'] as const) : ([':is(.line, .pixels)', 'stroke'] as const)
+          const [green] = await lightness(into.locator(what), as)
+          const rest = style === 'bars' ? await lightness(out.locator(what), as) : await lightness(out.locator(inkOf(style).what), 'stopColor')
+          assert.ok(rest.length && rest.every((light) => Math.abs(light - green!) >= 10), `${colors}: ${[green!, ...rest].map(Math.round)}`)
+        }
+      }))
+
   }
 
   for (const theme of ['dark', 'light'] as const) {
@@ -1833,7 +1857,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.ok((await read(3)) > 18)
       assert.equal((await cell())[1], '', 'and neither that nor the red of now')
       await page.mouse.move(2, 2)
-      await battery.getByText('41 min left').waitFor()
+      await battery.getByText('15 min left').waitFor()
       assert.equal((await cell())[1], 'low')
     }))
 
@@ -1857,6 +1881,55 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.deepEqual(await card(page, 'battery').locator('.chart li').allInnerTexts(), ['Charging', 'Estimated'])
       assert.match(plain((await card(page, 'battery').locator('.plot').getAttribute('aria-valuetext'))!), /^Now: 60%\. Estimated: 100% at about \d\d:\d\d$/)
     }))
+
+  test('each thing a battery can be doing is told on its card and in its panel', async () => {
+    const said: Record<string, [card: RegExp, flow: RegExp, health: RegExp | null]> = {
+      local: [/^62 % 31 min to go · \+4\d W$/, /^Power into the battery \+4\d W$/, /^Health 193 cycles 81 % 46\.2 Wh now 57\.0 Wh new$/],
+      roaming: [/^47 % 2h 10m left · 1\d W$/, /^Power the whole laptop 1\d W$/, /^Health 212 cycles 86 % 64\.5 Wh now 75\.0 Wh new$/],
+      topped: [/^100 % charged$/, /^Power nothing goes in or out 0 W$/, /^Health 4 cycles 100 % 58\.6 Wh now 57\.0 Wh new$/],
+      untold: [/^47 % 2h 10m left · 1\d W$/, /^Power the whole laptop 1\d W$/, null],
+      two: [/^68 % 6h 42m left · [\d.]+ W$/, /^Power the whole laptop [\d.]+ W$/, /^Health 193 \+ 45 cycles 81 % 92\.9 Wh now 114\.0 Wh new$/],
+      weak: [/^71 % 4h 28m left · plugged in · −[\d.]+ W$/, /^Power out of the battery −[\d.]+ W$/, /^Health 88 % 50\.4 Wh now 57\.0 Wh new$/]
+    }
+    await Promise.all(Object.entries(said).map(([id, [card_, flow, health]]) => on({ ...at(id), scene: 'batteries' }, async (page) => {
+      assert.match(await seen(card(page, 'battery').locator('.figures')), card_, id)
+      await card(page, 'battery').click()
+      await sheet(page).locator('[data-graph="bat"]').waitFor()
+      const [title, bar] = [sheet(page).locator('[data-graph="flow"] h2'), sheet(page).locator('.card').filter({ has: page.locator('.tube.tall') }).filter({ hasText: 'Health' })]
+      assert.match(await seen(title), flow, id)
+      if (health) assert.match(await seen(bar), health, id)
+      else assert.equal(await bar.count(), 0, id)
+      assert.equal(await sheet(page).locator('.red, .over').filter({ visible: true }).count(), 0, `${id}: nothing of it is a warning`)
+    })))
+  })
+
+  test('where the watts do not fit on the card of a battery they go, and the time that is left is always whole', async () => {
+    const parts = (page: Page): Promise<{ time: boolean; watts: boolean; within: boolean }> => card(page, 'battery').locator('.figures').evaluate((figures) => {
+      const line = figures.querySelector('.tail')!
+      const box = line.getBoundingClientRect()
+      const [time, watts] = [...line.children].map((one) => one.getBoundingClientRect())
+      const note = line.children[0]!
+      return { time: note.scrollWidth <= note.clientWidth && time!.top < box.bottom, watts: watts!.top < box.bottom - 2, within: figures.scrollWidth <= figures.clientWidth }
+    })
+    /** Its next reading goes on from the last one there is. */
+    const become = (page: Page, watts: number, battery: Partial<BatteryReading>): Promise<void> =>
+      page.evaluate(([watts, battery]) => window.fake.change((machines) => machines.map((machine) => (machine.id === 'local' ? { ...machine, history: { ...machine.history, bw: machine.history.t.map(() => watts) }, system: { ...machine.system!, battery: { ...machine.system!.battery!, ...battery } } } : machine))), [watts, battery] as const)
+    await Promise.all([264, 300, 406, 540].map((width) => on({ ...at('local'), scene: 'batteries', width }, async (page) => {
+      const fits: Record<string, boolean> = {}
+      for (const [minutesRemaining, time] of [[7, '7 min to go'], [31, '31 min to go'], [130, '2h 10m to go'], [1_439, '23h 59m to go'], [6_000, '4d 4h to go']] as const) for (const [watts, shown] of [[4.2, '\\d\\.\\d'], [42, '4\\d'], [142, '14\\d']] as const) {
+        await become(page, watts, { minutesRemaining })
+        await card(page, 'battery').locator('.figures', { hasText: new RegExp(`${time.replaceAll(' ', '\\s')}.*\\+${shown}\\sW`) }).waitFor()
+        const now = await parts(page)
+        assert.deepEqual([now.time, now.within], [true, true], `${width} px, ${time}, ${watts} W`)
+        fits[`${time} ${watts}`] = now.watts
+      }
+      assert.equal(fits['31 min to go 42'], true, `${width} px: ${JSON.stringify(fits)}`)
+      // With the longest there is, the watts are what goes.
+      await become(page, -8, { state: 'discharging', source: 'ac', minutesRemaining: 1_439, watts: -8 })
+      await card(page, 'battery').getByText('23h 59m left · plugged in').waitFor()
+      if (width === 300) assert.equal((await parts(page)).watts, false, 'they are on a line that is not seen')
+    })))
+  })
 
   test('the watts of only one chip have what they come to', () =>
     on({ ...at('local', 'power'), scene: 'laptops' }, async (page) => {
@@ -2709,11 +2782,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         page.evaluate(([cpu, online]) => window.fake.change((machines) => machines.map((machine) => (machine.id === 'wsl' ? { ...machine, online: online as boolean, status: online ? 'online' : 'offline', cpu: { ...machine.cpu, percent: cpu as number }, health: { ...machine.health, level: cpu > 85 ? 'strained' : 'ok', cpu: cpu > 85 ? 'strained' : 'ok' } } : machine))), [cpu, online] as const)
       const how = page.locator('[data-id="wsl"] .how > span').first()
       /** What the line has in sight, and what the panel is called. */
-      const said = async (): Promise<[string, string | null]> => [await line.evaluate((line) => {
-        const copy = line.cloneNode(true) as HTMLElement
-        copy.querySelectorAll('.spoken').forEach((one) => one.remove())
-        return copy.textContent!.trim()
-      }), await sheet(page).getAttribute('aria-label')]
+      const said = async (): Promise<[string, string | null]> => [await seen(line), await sheet(page).getAttribute('aria-label')]
       await answer(90)
       await how.getByText('Strained').waitFor()
       const red = await ink(how)
