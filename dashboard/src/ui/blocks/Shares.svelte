@@ -28,7 +28,7 @@
   </div>
   <ul>
     {#each shares as share, i (i)}
-      <li class={[i === lit && 'now']} onpointerenter={() => (lit = i)} onpointerleave={() => (lit = null)}><i class={inkOf(share, i)}></i><span class="cut">{share.name}</span><b>{share.text}</b></li>
+      <li class={[i === lit && 'now']} onpointerenter={() => (lit = i)} onpointerleave={() => (lit = null)}><i class={['swatch', inkOf(share, i)]}></i><span class="cut">{share.name}</span><b>{share.text}</b></li>
     {/each}
   </ul>
 </div>
@@ -54,7 +54,7 @@
   .free { --ink: var(--track); }
   ul { list-style: none; display: grid; grid-template-columns: 1fr 1fr; gap: 3px 20px; }
   li { display: flex; align-items: center; gap: 7px; min-width: 0; line-height: 17px; }
-  li i { flex: none; width: 8px; height: 8px; border-radius: 2.5px; background: var(--ink); }
+  li i { background: var(--ink); }
   li span { flex: 1; }
   li b { font-weight: 400; color: var(--muted); white-space: nowrap; }
   .reading li:not(.now) { opacity: .45; }

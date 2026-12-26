@@ -24,7 +24,6 @@ export const en = {
   'host.tag.local': 'This computer',
   'host.tag.wsl': 'WSL on {host}',
   'host.tag.remote': 'Remote',
-  'host.tag.remote.basic': 'Remote, basic',
   'host.tag.basic': 'basic',
   'system.linux': 'Linux',
   'system.mac': 'Mac',

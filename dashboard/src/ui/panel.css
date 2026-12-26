@@ -114,6 +114,9 @@ small { font-size: 11px; font-weight: 400; color: var(--muted); }
 /* The page of a host begins with a button. */
 .page > .head { padding-left: 10px; }
 
+/* What tells in a list which colour something has in the drawing. */
+.swatch { flex: none; width: 8px; height: 8px; border-radius: 2.5px; background: var(--b1); }
+
 /* A narrow sidebar: less air, the same text. */
 @media (max-width: 350px) {
   .scroll { padding-left: 7px; padding-right: 7px; gap: 8px; }

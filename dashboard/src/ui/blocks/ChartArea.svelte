@@ -2,7 +2,7 @@
      dotted to a limit, or lighter where the system says it. Only what has been can be read. -->
 <script lang="ts">
   import type { Look } from '../../charts/plan.ts'
-  import { divide, divideEstimate, estimatedUntil, HANGS_AT, hoursOf, type Read } from '../../model/graph.ts'
+  import { divideEstimate, HANGS_AT, hoursOf, type Read } from '../../model/graph.ts'
   import { chartsOf, legendOf, valueOf, type Chart, type Pair } from '../../model/view.ts'
   import { clock, inWords } from '../../text/figures.ts'
   import { say } from '../../text/index.ts'
@@ -13,8 +13,6 @@
   let { drawn, axes, height, host, look, period, now, onread }: Props = $props()
 
   let width = $state(0)
-  /** For what is to come. */
-  let room = $state(0)
   const charts = $derived(chartsOf(drawn))
   /** The one its scale is of: the only one, or the whole of two. */
   const main = $derived(charts.at(-1)!)
@@ -22,11 +20,12 @@
   const hangs = $derived('halves' in drawn && !drawn.whole)
   const zero = (1 - HANGS_AT) * 100
   const { ahead, next } = $derived(main)
-  const until = $derived(ahead?.at ?? (next && estimatedUntil(next, period, now)))
-  /** How much of the width is for what has been. */
-  const past = $derived(until ? (period / (period + until - now)) * 100 : 100)
-  const estimate = $derived(next && divideEstimate(next, look.style, width, room, period, now))
-  const legend = $derived(main.charging ? legendOf(main, divide(main, look.style, width, period, now)) : [])
+  const estimate = $derived(next && divideEstimate(next, main.top, look.style, width, period, now))
+  const until = $derived(ahead?.at ?? estimate?.divided.frame.end)
+  /** What is to come has as much room as its time in what has been, which is `width` wide. */
+  const share = $derived(until ? (until - now) / period : 0)
+  const past = $derived(100 / (1 + share))
+  const legend = $derived(legendOf(main, look.style, width, period, now))
   const current = $derived(main.series.v.at(-1) ?? 0)
   /** One too near the limit gives way to it. With one series hanging from another, the top of each. */
   const marks: Chart['marks'] = $derived(
@@ -59,9 +58,7 @@
       <svg class="ahead" style:width="{100 - past}%" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="M0 {100 - current}L100 {100 - ahead.limit}" /></svg>
     {/if}
     {#if estimate}
-      <div class={['next weak estimated', next!.charging && 'charging']} style:width="{100 - past}%" bind:clientWidth={room}>
-        <Graph spec={{ series: estimate.series, top: main.top, limit: null, alarm: false, fills: false }} look={{ ...look, heat: false }} divided={estimate} size={{ width: room, height }} />
-      </div>
+      <div class="estimated weak" style:width="{100 - past}%"><Graph spec={estimate.spec} {look} divided={estimate.divided} size={{ width: width * share, height }} /></div>
     {/if}
     {#if empty}<span class="empty">{say('graph.empty')}</span>{/if}
   </div>
@@ -74,7 +71,7 @@
   {:else if estimate}
     <div class="ends" aria-hidden="true"><span>{clock(now - period)}</span><span class="now" style:left="{past}%">{say('block.nowTitle')}</span><span>{clock(until!)}</span></div>
   {/if}
-  {#if legend.length}<ul>{#each legend as { text, ink } (text)}<li><i class={ink}></i>{text}</li>{/each}</ul>{/if}
+  {#if legend.length}<ul>{#each legend as { text, ink } (text)}<li><i class={['swatch', ink]}></i>{text}</li>{/each}</ul>{/if}
 </div>
 
 <style>
@@ -86,12 +83,11 @@
   .limit { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--muted); pointer-events: none; }
   .ahead { position: absolute; top: 0; right: 0; height: 100%; background: color-mix(in srgb, var(--fg) 4%, transparent); pointer-events: none; overflow: visible; }
   .ahead path { fill: none; stroke: var(--b0); stroke-width: 2; stroke-dasharray: .1 5; stroke-linecap: round; vector-effect: non-scaling-stroke; }
-  .next { position: absolute; top: 0; right: 0; height: 100%; pointer-events: none; }
+  .estimated { position: absolute; top: 0; right: 0; height: 100%; pointer-events: none; }
   .ends { position: relative; }
   .now { position: absolute; translate: -50% 0; }
   ul { grid-column: 1 / -1; list-style: none; display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; font-size: 11px; line-height: 14px; color: var(--muted); white-space: nowrap; }
   li { display: flex; align-items: center; gap: 5px; }
-  i:not(.limit) { width: 8px; height: 8px; border-radius: 2.5px; background: var(--b1); }
   .empty { position: absolute; top: 50%; left: 50%; translate: -50% -50%; padding: 0 8px; background: var(--card); font-size: 11px; color: var(--muted); white-space: nowrap; pointer-events: none; }
   .scale { position: relative; min-width: 30px; font-size: 11px; line-height: 11px; color: var(--muted); }
   /* As wide as the longest thing it says. */

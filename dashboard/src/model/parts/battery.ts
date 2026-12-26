@@ -45,7 +45,7 @@ export const battery: PartView = {
     const reading = host.machine.system?.battery
     const battery = batteryOf(reading)
     const level = reading && battery && levelOf(host, reading, battery)
-    return level ? { figure: { value: String(battery.percent), unit: '%', red: battery.low }, note: level.note, battery, blocks: smallGraph(level) } : null
+    return level ? { figure: level.figure, note: level.note, battery, blocks: smallGraph(level) } : null
   },
 
   panel(host) {

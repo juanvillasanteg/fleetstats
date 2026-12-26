@@ -91,7 +91,5 @@ export function tagOf(machine: MachineView, machines: readonly MachineView[]): s
   if (machine.kind === 'local') return say('host.tag.local')
   const parent = parentOf(machine, machines)
   if (parent) return say('host.tag.wsl', { host: label(parent) })
-  const basic = machine.online && machine.tier === 'basic'
-  if (systemOf(machine)) return basic ? say('host.tag.basic') : ''
-  return say(basic ? 'host.tag.remote.basic' : 'host.tag.remote')
+  return [!systemOf(machine) && say('host.tag.remote'), machine.online && machine.tier === 'basic' && say('host.tag.basic')].filter(Boolean).join(', ')
 }

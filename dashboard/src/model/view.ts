@@ -1,6 +1,6 @@
 // What a host's page and the panels of its components are made of: cards and blocks, as data. The
 // functions of parts/ choose them for each host, and ui/blocks/Block.svelte draws each kind.
-import type { Spec } from '../charts/plan.ts'
+import type { Spec, Style } from '../charts/plan.ts'
 import { isIn, NOTHING, type Series } from '../charts/slots.ts'
 import type { Cores } from '../data/cores.ts'
 import type { CoresView } from '../data/prefs.ts'
@@ -9,7 +9,7 @@ import { say } from '../text/index.ts'
 import type { MachineView } from '../../../src/model.ts'
 import type { Age } from './coming.ts'
 import { seriesOf, type Fleet, type SeriesName } from './fleet.ts'
-import type { Divided, Estimate, Read } from './graph.ts'
+import { divide, type Estimate, type Read } from './graph.ts'
 import { coveredOf, summaryOf, totalOf, type Forecast } from './history.ts'
 import type { Processes, Weight } from './processes.ts'
 
@@ -59,7 +59,7 @@ export type Chart = Spec & {
   /** Where it is heading, when it is worth drawing: to a limit, or as the system says, which is drawn as
    *  more of the same graph. */
   ahead: Forecast | null
-  next: (Estimate & { charging: boolean }) | null
+  next: Estimate | null
 }
 
 /** One of the two series of a graph: how it is told from the other, by its mark or by its colour. */
@@ -218,7 +218,7 @@ export type Out = { figure: Figure; note: Note }
 
 /** A graph's, in the stretch being read. */
 export function readOff(chart: Chart, read: Read): Out {
-  const peak = read.peak === null || read.value === null || chart.fills || chart.charging ? null : chart.show(read.peak)
+  const peak = read.peak === null || read.value === null ? null : chart.show(read.peak)
   const note = peak && peak !== chart.show(read.value!) ? say('block.upTo', { span: read.when, value: peak }) : read.when
   return { figure: { ...split(valueOf(chart, read)), red: chart.limit !== null && read.value !== null && read.value >= chart.limit }, note: noteOf(note) }
 }
@@ -246,11 +246,12 @@ export const timeOf = ({ halves, whole }: Pair): string | null => {
   return told ? lasting(told) : null
 }
 
-/** What the graph of a battery has at this moment, and the classes each thing is drawn with
- *  (charts.css). Nothing for any other. */
-export function legendOf({ charging, next }: Chart, { slots }: Divided): { text: string; ink: string }[] {
+/** What the graph of a battery has at this moment and at this size, and the classes each thing is drawn
+ *  with (charts.css). Nothing for any other. */
+export function legendOf(chart: Chart, style: Style, width: number, period: number, now: number): { text: string; ink: string }[] {
+  const { charging, next } = chart
   if (!charging) return []
-  const drawn = slots.flatMap((slot) => (slot ? [isIn(charging, slot.at)] : []))
+  const drawn = divide(chart, style, width, period, now).slots.flatMap((slot) => (slot ? [isIn(charging, slot.at)] : []))
   return [
     ...(drawn.includes(false) ? [{ text: say('block.level'), ink: '' }] : []),
     ...(drawn.includes(true) ? [{ text: say('block.charging'), ink: 'charging' }] : []),

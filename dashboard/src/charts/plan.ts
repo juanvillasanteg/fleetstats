@@ -53,6 +53,9 @@ export function slotsFor(style: Style, width: number): number {
 /** The class that gives something its colour by how high it is, or none without a heatmap. */
 export const heatOf = (value: number, look: Pick<Look, 'heat'>): string => (look.heat ? ` h${within(Math.round(((value - COLD) / (WARM - COLD)) * 4), 0, 4)}` : '')
 
+/** The class that gives a battery its colour, which is of whether it was charging and not of how high it is. */
+const chargingOf = ({ charging }: Spec, at: number): string => (charging && isIn(charging, at) ? ' charging' : '')
+
 /** The graph's shapes. `lit` is the stretch being read with the pointer or the keys, or null. `whole`
  *  is what this is a part of, when that is drawn behind it: nothing of it shows through, and both have
  *  the colour of how high it is. */
@@ -65,7 +68,7 @@ export function shapesOf(spec: Spec, look: Look, slots: readonly (Slot | null)[]
   const tint = (value: number, k: number): string => {
     const height = whole?.[k]?.mean ?? value
     if (over(height, k)) return ' over'
-    if (spec.charging) return isIn(spec.charging, slots[k]!.at) ? ' charging' : ''
+    if (spec.charging) return chargingOf(spec, slots[k]!.at)
     return heatOf((height / spec.top) * 100, look)
   }
   const draw = { bars: spec.fills ? steps : bars, lines, pixels }[look.style]
@@ -100,8 +103,7 @@ function bars({ spec, slots, width, height, lit, add, tint }: Pen): void {
     const high = (value: number): number => round((within(value / spec.top, 0, 1) * height))
     const colour = tint(slot.mean, k)
     const now = k === (lit ?? slots.length - 1) ? ' now' : ''
-    // Beside what is only estimated, what is faint is not a peak.
-    if (!spec.charging && high(slot.peak) > high(slot.mean)) add(`peak${colour}${now && lit !== null ? ' now' : ''}`, bar(k, high(slot.peak)))
+    if (high(slot.peak) > high(slot.mean)) add(`peak${colour}${now && lit !== null ? ' now' : ''}`, bar(k, high(slot.peak)))
     add(`mean${colour}${now}`, bar(k, Math.max(1.5, high(slot.mean))))
   })
 }
@@ -157,7 +159,7 @@ function lines({ spec, slots, frame, width, height, lit, part, add, over, tint }
   const runs: { ink: string; points: Point[] }[] = []
   slots.forEach((slot, k) => {
     if (!slot) return
-    const ink = isIn(spec.charging ?? [], slot.at) ? ' charging' : ''
+    const ink = chargingOf(spec, slot.at)
     const before = slots[k - 1] ? runs.at(-1)! : null
     // One of another colour goes on from where the last one ends.
     if (before?.ink !== ink) runs.push({ ink, points: before ? [before.points.at(-1)!] : [] })
@@ -198,7 +200,7 @@ function pixels({ spec, slots, width, height, lit, add }: Pen): void {
     if (spec.limit !== null && limit !== null) tall = slot.pick >= spec.limit ? Math.max(tall, limit + 1) : Math.min(tall, limit)
     const alarm = spec.limit === null && spec.alarm && k === slots.length - 1
     const x = round(width - (slots.length - k) * DOT + 1.5)
-    const colour = alarm ? ' over' : isIn(spec.charging ?? [], slot.at) ? ' charging' : ''
+    const colour = alarm ? ' over' : chargingOf(spec, slot.at)
     add(`pixels${colour}${k === lit ? ' now' : ''}`, `M${x} ${height}v${-tall * DOT}`)
   })
 }

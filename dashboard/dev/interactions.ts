@@ -2,7 +2,7 @@
 // *.test.ts file, so that `orca plugin test`, which has no browser, leaves it alone.
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
-import type { Browser, Page } from 'playwright-core'
+import type { Browser, Locator, Page } from 'playwright-core'
 import type { MachineView } from '../../src/model.ts'
 import { AT_ONCE, launch, ORIGIN, serve, show, type Shown } from './browser.ts'
 import { DEFAULTS } from '../src/data/prefs.ts'
@@ -39,6 +39,12 @@ const opened = async (page: Page, { broken, wait, scene }: Shown): Promise<void>
 }
 const order = (page: Page, which = '.host'): Promise<string[]> => page.locator(which).evaluateAll((cards) => cards.map((card) => (card as HTMLElement).dataset.id!))
 const saved = (page: Page): Promise<Record<string, unknown>> => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? '{}'), PREFS)
+/** Opens the panel again with something else chosen in the settings. */
+async function choose(page: Page, prefs: object): Promise<void> {
+  await page.evaluate(([key, prefs]) => localStorage.setItem(key, prefs), [PREFS, JSON.stringify({ ...(await saved(page)), ...prefs })] as const)
+  await page.reload()
+}
+const ink = (what: Locator): Promise<string> => what.first().evaluate((node) => getComputedStyle(node).color)
 const focused = (page: Page): Promise<string> => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.tagName ?? '')
 /** The first button of the overview, which has the focus when there is no card to give it to. */
 const FIRST = 'Period of every graph: 30\u00a0min'
@@ -231,8 +237,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       const icons = (where: string): Promise<(string | null)[]> => page.locator(`${where} .system-icon`).evaluateAll((all) => all.map((icon) => `${icon.getAttribute('role')} ${icon.getAttribute('aria-label')} ${icon.querySelector('title')!.textContent}`))
       const three = ['img Windows Windows', 'img Linux Linux', 'img Linux Linux']
       assert.deepEqual(await icons('.host'), three)
-      const ink = (what: string): Promise<string> => page.locator(what).first().evaluate((node) => getComputedStyle(node).color)
-      assert.equal(await ink('.host .system-icon'), await ink('.host .who b'), 'in the colour of the text')
+      assert.equal(await ink(page.locator('.host .system-icon')), await ink(page.locator('.host .who b')), 'in the colour of the text')
       await page.locator('[data-id="wsl"] .who').click()
       assert.deepEqual(await icons('[data-layer="page"] .names'), ['img Linux Linux'])
       assert.match((await page.locator('[data-layer="page"] .names p').textContent())!, /^Idle.* · WSL on Windows$/)
@@ -252,8 +257,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     for (const theme of ['dark', 'light'] as const) {
       await on({ ...at('linux-amd', 'power'), theme }, async (page) => {
         for (const colors of ['cool', 'grey', 'heat']) {
-          await page.evaluate(([key, colors]) => localStorage.setItem(key!, JSON.stringify({ ...JSON.parse(localStorage.getItem(key!)!), colors })), [PREFS, colors])
-          await page.reload()
+          await choose(page, { colors })
           await sheet(page).locator('td').first().waitFor()
           const others = await page.locator('.icon').evaluateAll((icons) => {
             const probe = icons[0]!.parentElement!.appendChild(document.createElement('i'))
@@ -384,7 +388,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await setup(page).getByRole('heading', { name: 'Connected over SSH' }).waitFor()
       await setup(page).getByText('SSH name: render').waitFor()
       await later(page)
-      assert.equal(...((await setup(page).locator('h2:has(.icon), h2 .icon').evaluateAll((all) => all.map((one) => getComputedStyle(one).color))) as [string, string]), 'its icon is no greener than its title')
+      assert.equal(await ink(setup(page).locator('h2 .icon')), await ink(setup(page).locator('h2:has(.icon)')), 'its icon is no greener than its title')
       assert.deepEqual([await asksName(page), await setup(page).getByRole('button', { name: /^Test/ }).count()], [0, 0])
       await pressSetup(page, 'Change the SSH name')
       assert.deepEqual(await nameField(page), [true, 'render'], 'it begins from the one there is')
@@ -841,8 +845,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         await sheet(page).locator('td').first().waitFor()
         for (const colors of ['grey', 'cool', 'heat']) {
           for (const style of ['bars', 'pixels', 'lines']) {
-            await page.evaluate(([key, colors, style]) => localStorage.setItem(key!, JSON.stringify({ ...JSON.parse(localStorage.getItem(key!)!), colors, style })), [PREFS, colors, style])
-            await page.reload()
+            await choose(page, { colors, style })
             await sheet(page).locator('td').first().waitFor()
             const swatches = await lightness(sheet(page).locator('table i'), 'backgroundColor')
             assert.ok(Math.abs(swatches[0]! - swatches[1]!) >= 15, `${colors}, ${style}: ${swatches.map(Math.round)}`)

@@ -8,9 +8,12 @@ const MINUTE = 60_000
 
 export type Divided = { frame: Frame; slots: (Slot | null)[] }
 
+/** What fills up has no peaks to speak of, and neither has a battery: beside what is only estimated, a
+ *  faint one would pass for more of that. */
 export function divide(spec: Spec, style: Style, width: number, period: number, now: number): Divided {
   const frame = frameOf(period, slotsFor(style, width), now)
-  return { frame, slots: slotsOf(spec.series, frame) }
+  const slots = slotsOf(spec.series, frame)
+  return { frame, slots: spec.fills || spec.charging ? slots.map((slot) => slot && { ...slot, peak: slot.mean }) : slots }
 }
 
 /** How much of the height is for the first of two series, the other one hanging from it: what comes in
@@ -61,23 +64,22 @@ export function spanOf({ start, step }: Frame, k: number): string {
 }
 
 /** What a battery will hold if it goes on as the system says: `level` now, and `to` when it gets there. */
-export type Estimate = { level: number; to: number; at: number }
+export type Estimate = { level: number; to: number; at: number; charging: boolean }
 
-/** Until when an estimate is drawn: it goes on past the graph, but has no more room than what has been. */
-export const estimatedUntil = ({ at }: Estimate, period: number, now: number): number => Math.min(at, now + period)
-
-/** An estimate as more of a graph whose `period` is `width` wide: the same kind of stretches, in `room`. */
-export function divideEstimate(estimate: Estimate, style: Style, width: number, room: number, period: number, now: number): { series: Series } & Divided {
-  const { level, to, at } = estimate
-  const until = estimatedUntil(estimate, period, now)
-  const n = style === 'pixels' ? slotsFor(style, room) : Math.max(1, Math.round((slotsFor(style, width) * (until - now)) / period))
-  const levelAt = (t: number): number => level + (to - level) * Math.min(1, (t - now) / (at - now))
+/** An estimate as more of a graph whose `period` is `width` wide, in stretches of the same kind. It is
+ *  drawn until it gets there, but in no more room than what has been. */
+export function divideEstimate({ level, to, at, charging }: Estimate, top: number, style: Style, width: number, period: number, now: number): { spec: Spec; divided: Divided } {
+  const until = Math.min(at, now + period)
+  const share = (until - now) / period
+  const n = style === 'pixels' ? slotsFor(style, width * share) : Math.max(1, Math.round(slotsFor(style, width) * share))
+  const levelAt = (t: number): number => level + ((to - level) * (t - now)) / (at - now)
   const frame = { n, step: (until - now) / n, start: now, end: until }
   const slots = Array.from({ length: n }, (_, k): Slot => {
     const t = now + (k + 0.5) * frame.step
     return { mean: levelAt(t), peak: levelAt(t), pick: levelAt(t), at: t }
   })
-  return { series: { t: [until], v: [levelAt(until)] }, frame, slots }
+  const series = { t: [until], v: [levelAt(until)] }
+  return { spec: { series, top, limit: null, alarm: false, fills: false, charging: charging ? [{ from: now, to: until }] : [] }, divided: { frame, slots } }
 }
 
 /** The hours under a graph `width` wide: where each one is, in % of the width. */

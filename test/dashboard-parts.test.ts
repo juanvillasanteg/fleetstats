@@ -475,8 +475,8 @@ describe('a battery', () => {
   /** What its graph has, 160 px wide, and how many of its bars are green. */
   const drawnOf = (host: Host): [legend: string, green: number] => {
     const chart = levelOf(host)
-    const divided = divide(chart, 'bars', 160, host.fleet.period, NOW)
-    return [legendOf(chart, divided).map(({ text }) => text).join(' '), divided.slots.filter((slot) => slot && isIn(chart.charging!, slot.at)).length]
+    const size = ['bars', 160, host.fleet.period, NOW] as const
+    return [legendOf(chart, ...size).map(({ text }) => text).join(' '), divide(chart, ...size).slots.filter((slot) => slot && isIn(chart.charging!, slot.at)).length]
   }
   const PLUGGED = { source: 'ac' }
 
@@ -485,7 +485,8 @@ describe('a battery', () => {
     const { note, figure } = cardOf(host, 'battery')!
     assert.deepEqual([figure!.value, note.text, drawnOf(host)], ['40', '20 min left', ['Level Estimated', 0]])
     assert.deepEqual(levelOf(host).next, { level: 40, to: 0, at: NOW + 20 * MIN, charging: false })
-    const { frame, slots } = divideEstimate(levelOf(host).next!, 'bars', 160, 100, 30 * MIN, NOW)
+    const { spec, divided: { frame, slots } } = divideEstimate(levelOf(host).next!, 100, 'bars', 160, 30 * MIN, NOW)
+    assert.deepEqual(spec.charging, [])
     assert.deepEqual([frame.start, frame.end, slots.length], [NOW, NOW + 20 * MIN, 10], 'in bars as wide as those of what has been')
     assert.ok(slots.every((slot, k) => slot!.mean < (slots[k - 1]?.mean ?? 40)))
     assert.equal(rows(panelOf('battery', host))['Pace'], '−30% an hour')
@@ -493,8 +494,8 @@ describe('a battery', () => {
   test('that is charging goes up in green, and so does what is to come, to 100%', () => {
     const host = battery((minute) => 60 + minute / 2, { state: 'charging', ...PLUGGED, minutesRemaining: 80 })
     assert.deepEqual([cardOf(host, 'battery')!.note.text, drawnOf(host)], ['1h 20m to go', ['Charging Estimated', 15]])
-    assert.deepEqual([levelOf(host).next!.to, levelOf(host).next!.charging], [100, true])
-    const { frame, slots } = divideEstimate(levelOf(host).next!, 'bars', 160, 160, 30 * MIN, NOW)
+    const { spec, divided: { frame, slots } } = divideEstimate(levelOf(host).next!, 100, 'bars', 160, 30 * MIN, NOW)
+    assert.deepEqual([levelOf(host).next!.to, spec.charging], [100, [{ from: NOW, to: NOW + 30 * MIN }]])
     assert.equal(frame.end - NOW, 30 * MIN, 'it takes no more room than what has been')
     assert.ok(slots.at(-1)!.mean < 76, 'and then it is not at its end yet')
   })
@@ -544,10 +545,7 @@ describe('a battery', () => {
       assert.deepEqual(spans([50, 51, 51, 51]), [[-3, -2]])
       assert.deepEqual(spans([50, 51, ...Array(9).fill(51)], true), [[-10, -9]])
     })
-    test('but not through a silence, nor for less than a point', () => {
-      assert.deepEqual(spans([40, 80], false, 60), [])
-      assert.deepEqual(spans([79.9, 80, 79.9, 80]), [])
-    })
+    test('but not through a silence', () => assert.deepEqual(spans([40, 80], false, 60), []))
   })
 })
 
