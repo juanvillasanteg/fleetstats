@@ -103,13 +103,16 @@ function bars({ spec, slots, width, height, lit, add, tint }: Pen): void {
     const right = round((k + 1) * step - inset)
     return `M${x} ${height}V${round(height - tall + r)}q0 ${-r} ${r} ${-r}H${round(right - r)}q${r} 0 ${r} ${r}V${height}Z`
   }
+  const high = (value: number): number => round((within(value / spec.top, 0, 1) * height))
+  const inkOf = (slot: Slot, k: number): [colour: string, now: string] => [tint(slot.whole ?? slot.mean, k), k === (lit ?? slots.length - 1) ? ' now' : '']
+  // All the faint parts before any average, which goes over them: a path is drawn where its ink came first.
   slots.forEach((slot, k) => {
-    if (!slot) return
-    const high = (value: number): number => round((within(value / spec.top, 0, 1) * height))
-    const colour = tint(slot.whole ?? slot.mean, k)
-    const now = k === (lit ?? slots.length - 1) ? ' now' : ''
-    if (high(slot.peak) > high(slot.mean)) add(`peak${colour}${now && lit !== null ? ' now' : ''}`, bar(k, high(slot.peak)))
-    add(`mean${colour}${now}`, bar(k, Math.max(1.5, high(slot.mean))))
+    if (!slot || high(slot.peak) <= high(slot.mean)) return
+    const [colour, now] = inkOf(slot, k)
+    add(`peak${colour}${now && lit !== null ? ' now' : ''}`, bar(k, high(slot.peak)))
+  })
+  slots.forEach((slot, k) => {
+    if (slot) add(`mean${inkOf(slot, k).join('')}`, bar(k, Math.max(1.5, high(slot.mean))))
   })
 }
 

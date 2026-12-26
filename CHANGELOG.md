@@ -8,6 +8,7 @@ The first version of FleetStats, which starts from [Fleet Monitor](https://githu
 - Each graph covers the last 5, 15 or 30 minutes, as lines, bars or pixels, and in six sets of colours. Red is kept for what is over its limit.
 - How much of the processor is of the programs and how much of the system, on every host with this version. On Windows, what runs in WSL and in other virtual machines is of the programs.
 - What each core does now, and has done in the last half hour, on every host that reports its cores.
+- How hot the processor and the GPU have been, on every host with this version that reports it.
 - The GPU's name and memory on Windows, and the history of its memory.
 - The full list of processes, to search and sort, with each one's CPU as a share of the whole processor or of one core.
 - Hosts with Linux or macOS can be read over SSH, with nothing to install on them, whether Orca has them paired or not. They are chosen and tested in the panel, under Settings.

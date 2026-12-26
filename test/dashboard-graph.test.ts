@@ -87,6 +87,14 @@ describe('shapes', () => {
     assert.equal(inks(draw('bars', { limit: 95, alarm: false })), 'mean, mean now')
   })
 
+  test('an average is drawn over what goes up to the highest, whichever of the two the first bar has', () => {
+    // The first ones are steady, and only then does it go up and down.
+    for (const limit of [null, 45]) {
+      const all = draw('bars', { series: readings(360, 5 * SEC, (i) => (i > 200 ? 40 : 40 + (i % 5) * 4)), limit, alarm: false }).map(({ ink }) => ink.split(' ')[0])
+      assert.ok(all.includes('peak') && all.lastIndexOf('peak') < all.indexOf('mean'), String(all))
+    }
+  })
+
   test('something that fills is solid steps', () => {
     assert.equal(inks(draw('bars', { fills: true })), 'body, body over, edge, edge over now')
   })

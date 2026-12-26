@@ -113,7 +113,7 @@ describe('the cards of a page', () => {
   test('tell a reading that is old, and a GPU that is asleep, in a word or two', () => {
     const { host } = named('odd', 'old')
     const said = (part: Part) => cardOf(host, part)!.note
-    assert.deepEqual(said('temperature'), { text: '7 min ago · GPU asleep', why: 'Read 7 min ago. The GPU is at rest and its sensors are off.' })
+    assert.deepEqual(said('temperature'), { text: '7 min ago', why: 'Read 7 min ago.' })
     assert.match(said('disk').text, /^free · 7 min ago$/)
     assert.equal(blockOf(cardOf(host, 'gpu')!.blocks, 'beside')!.charts[0]!.note.text, '7 min ago')
   })
@@ -426,10 +426,41 @@ describe('the rest of the components', () => {
     const red = (value: number | null): unknown => readOff(chart, { value, peak: null, when: '13:44-13:46', at: NOW }).figure.red
     assert.deepEqual([chart.limit, chart.figure!.red, red(84), red(85), red(null)], [85, false, false, true, false])
   })
-  test('a temperature is never a warning: no limit is known', () => {
-    const { host } = named('three', 'linux-amd')
-    assert.equal(cardOf(host, 'temperature')!.figure!.red, undefined)
-    assert.match(blockOf(panelOf('temperature', host).blocks, 'chips')!.title!.why, /does not read how hot each chip may get/)
+  test('each chip has a row on the card and a graph in the panel, with its name, its figure and its history', () => {
+    const { host, machine } = named('three', 'linux-amd')
+    const card = cardOf(host, 'temperature')!
+    const rows = blockOf(card.blocks, 'rows')!.charts
+    assert.deepEqual([card.figure, card.note.text, rows.map(({ title, now, short }) => [title.text, short(now!)])], [null, '', [['CPU', '78°'], ['GPU', '71°']]])
+    const graphs = panelOf('temperature', host).blocks.flatMap((block) => (block.kind === 'graph' ? [block.chart] : []))
+    assert.deepEqual(graphs.map(({ title, figure, marks }) => [title.text, figure!.value + figure!.unit, marks.map(({ text }) => text)]), [['CPU', '78°C', ['100°', '60°', '20°']], ['GPU', '71°C', ['100°', '60°', '20°']]])
+    assert.equal(graphs[0]!.range!.high, `${Math.max(...(machine.history.ct as number[]))} °C`)
+    // In the other scale, what is said changes and what is drawn does not.
+    const [fahrenheit] = panelOf('temperature', { ...host, fleet: { ...host.fleet, fahrenheit: true } }).blocks.flatMap((block) => (block.kind === 'graph' ? [block.chart] : []))
+    assert.deepEqual([fahrenheit!.marks.map(({ text }) => text), fahrenheit!.figure!.value, fahrenheit!.series.v], [['212°', '140°', '68°'], '172', graphs[0]!.series.v])
+  })
+  test('a temperature is never a warning: no limit is known, and it has one colour in a palette that goes by height', () => {
+    const { host, machine } = named('three', 'linux-amd')
+    const hot = panelOf('temperature', ready(withSystem(machine, { temp: { cpuC: 104, gpuC: 112 } })))
+    for (const block of hot.blocks) {
+      const { chart } = block as Extract<PanelBlock, { kind: 'graph' }>
+      assert.deepEqual([chart.limit, chart.alarm, chart.figure!.red, chart.boundless], [null, false, false, true])
+      assert.ok(chart.now! <= chart.top, 'and it fits')
+      assert.match(chart.title.why, /does not read how hot each chip may get/)
+    }
+    assert.equal(hot.blocks.length, 2)
+    assert.ok(host)
+  })
+  test('a GPU that is asleep has its row, with a hole and why, and a chip that is not known has none', () => {
+    const rows = (host: Host) => panelOf('temperature', host).blocks.flatMap((block) => (block.kind === 'graph' ? [[block.chart.title.text, block.chart.figure?.value ?? null, block.chart.note.text]] : []))
+    const { host, machine } = named('odd', 'laptop')
+    assert.deepEqual(rows(host), [['CPU', '54', ''], ['GPU', null, 'Asleep']])
+    const [, gpu] = blockOf(cardOf(host, 'temperature')!.blocks, 'rows')!.charts
+    assert.deepEqual([gpu!.note.why, gpu!.series.v.at(-1), typeof gpu!.series.v[0]], ['The GPU is at rest and its sensors are off.', null, 'number'])
+    // One that has not been awake since there are readings, and one that nobody knows of.
+    const { gt: _, ...history } = machine.history
+    assert.deepEqual(rows(ready({ ...machine, history })).length, 2)
+    const alone = ready({ ...withSystem(machine, { temp: { cpuC: 54, gpuC: null } }), history })
+    assert.deepEqual([rows(alone), cardOf(alone, 'temperature')!.figure!.value, cardOf(alone, 'temperature')!.note.text], [[['CPU', '54', '']], '54', 'CPU only'])
   })
   test('a temperature that is not what it seems says which sensor it is, wherever it is told', () => {
     const { machine } = named('three', 'local')

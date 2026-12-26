@@ -1,7 +1,7 @@
 // What a host's page and the panels of its components are made of: cards and blocks, as data. The
 // functions of parts/ choose them for each host, and ui/blocks/Block.svelte draws each kind.
 import type { Spec, Style } from '../charts/plan.ts'
-import { isIn, NOTHING, type Series } from '../charts/slots.ts'
+import { isIn, known, NOTHING, type Series } from '../charts/slots.ts'
 import type { Cores } from '../data/cores.ts'
 import type { CoresView } from '../data/prefs.ts'
 import { clock, lasting, percent, split } from '../text/figures.ts'
@@ -73,7 +73,6 @@ type Told = { tone: Part; mark?: string }
 
 export type Share = { name: string; value: number; text: string; kind: 'part' | 'rest' | 'free' }
 export type Tube = { name: string; full: number; value: string }
-export type Chip = { name: string; celsius: number; value: string }
 
 /** In a panel, over a block in a card of its own: its name, and a word or two at the other end. */
 type Titled = { title?: Note; note?: Note }
@@ -85,10 +84,11 @@ export type Block =
   | { kind: 'pair'; pair: Pair; height: number; leads?: true; under?: 'now' | 'moved'; axes?: true }
   /** Two graphs side by side, each with its figure. */
   | { kind: 'beside'; charts: Chart[] }
+  /** One under another, each in a row with its name and its figure. */
+  | { kind: 'rows'; charts: Chart[] }
   | { kind: 'coresNow'; loads: readonly number[]; groups: CoreGroup[] }
   | (Titled & { kind: 'shares'; shares: Share[]; total: number; limit: number | null; full: number })
   | (Titled & { kind: 'heaviest'; by: Weight; processes: Processes })
-  | (Titled & { kind: 'chips'; chips: Chip[]; large: boolean })
   | (Titled & { kind: 'tubes'; tubes: Tube[] })
   /** `also` is something else of the same kind that is worth telling: its name, and how it is. */
   | { kind: 'fill'; full: number; left: string; right: string; also?: Row | null }
@@ -166,8 +166,10 @@ type Heading = { title: string; /** What explains it. */ why?: string | null | f
 type ChartOptions = Heading & {
   show?: (value: number) => string
   axis?: (value: number) => string
-  /** The least the top of the graph stands for; 100, a percentage, when not given. */
+  /** The least the top of the graph stands for over its foot; 100, a percentage, when not given. */
   least?: number
+  /** What the foot of the graph stands for, when it is not zero. */
+  foot?: number
   limit?: number | null
   alarm?: boolean
   fills?: boolean
@@ -186,15 +188,20 @@ export function chartOf({ machine, fleet }: Pick<Host, 'machine' | 'fleet'>, nam
   return series || typeof options.now === 'number' ? chart(name, series ?? NOTHING, fleet, options) : null
 }
 
-export function chart(id: string, series: Series, { period, now }: Fleet, options: ChartOptions): Chart {
-  const { title, why, note = noteOf(), show = percent, axis = show, least, limit = null, alarm = false, fills = false, boundless = false, ahead = null, next = null, charging, now: current, sum } = options
+export function chart(id: string, read: Series, { period, now }: Fleet, options: ChartOptions): Chart {
+  const { title, why, note = noteOf(), show: said = percent, axis: short = said, foot = 0, least, limit = null, alarm = false, fills = false, boundless = false, ahead = null, next = null, charging, now: latest, sum } = options
+  // It is drawn by how much each reading is over the foot, and says what it is.
+  const series = foot ? { t: read.t, v: read.v.map((value) => (known(value) ? value - foot : value)) } : read
+  const current = latest === null ? null : latest - foot
+  const show = (value: number): string => said(value + foot)
+  const axis = (value: number): string => short(value + foot)
   const summary = summaryOf(series, period, now)
   const told = coveredOf(series, period, now)
   const top = least === undefined ? 100 : roundUp(Math.max(least, summary?.high ?? 0, current ?? 0))
   const marks: Chart['marks'] = [
     { at: 100, text: axis(top) },
     { at: 50, text: axis(top / 2) },
-    { at: 0, text: '0' }
+    { at: 0, text: foot ? axis(0) : '0' }
   ]
   if (limit !== null) marks.splice(1, 0, { at: (limit / top) * 100, text: show(limit), strong: true })
   return {

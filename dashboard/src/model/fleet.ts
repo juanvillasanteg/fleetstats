@@ -57,7 +57,7 @@ export function modelName(name: string | null | undefined): string | null {
 
 /** What each history of a host is called here, and the worker's column for it. `mem`, `power` and `user`
  *  are worked out (seriesOf). */
-const COLUMNS = { tot: 'cpu', sys: 'cs', gpu: 'gpu', vram: 'vram', bat: 'bat', down: 'rx', up: 'tx', dr: 'dr', dw: 'dw', cpuw: 'cw', gpuw: 'gw' } as const
+const COLUMNS = { tot: 'cpu', sys: 'cs', gpu: 'gpu', vram: 'vram', bat: 'bat', down: 'rx', up: 'tx', dr: 'dr', dw: 'dw', cpuw: 'cw', gpuw: 'gw', cput: 'ct', gput: 'gt' } as const
 export type SeriesName = keyof typeof COLUMNS | 'mem' | 'power' | 'user'
 type Column = (number | null)[] | undefined
 

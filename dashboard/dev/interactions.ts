@@ -1151,7 +1151,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         await choose(page, { colors, style })
         const drawn = { bars: '.mean.flat', pixels: 'stop.flat', lines: 'stop.flat' }[style]
         await card(page, 'network').locator(drawn).first().waitFor({ state: 'attached' })
-        for (const part of ['network', 'disk', 'power']) assert.equal(await card(page, part).locator('.plot :is(.h0, .h1, .h2, .h3, .h4)').count(), 0, `${colors}, ${style}, ${part}`)
+        for (const part of ['network', 'disk', 'power', 'temperature']) assert.equal(await card(page, part).locator('.plot :is(.h0, .h1, .h2, .h3, .h4)').count(), 0, `${colors}, ${style}, ${part}`)
         assert.ok((await card(page, 'cpu').locator('.plot :is(.h0, .h1)').count()) > 0, `${colors}, ${style}`)
         assert.match((await card(page, 'disk').locator('.tube').getAttribute('class'))!, /\bh3\b/)
       }
@@ -1387,6 +1387,36 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       const load = sheet(page).locator('[data-graph="tot"]')
       await load.locator('.bars').waitFor()
       assert.deepEqual([await load.locator('.over').count(), await load.locator('li').count()], [0, 0])
+    }))
+
+  test('each chip has a graph of how hot it has been, on its card and in its panel, and pointing at one leaves the other as it is', () =>
+    on({ ...at('linux-amd'), clock: true }, async (page) => {
+      const rows = card(page, 'temperature').locator('.row')
+      const said = async (): Promise<string[]> => (await rows.locator('h3').allInnerTexts()).map((text) => plain(text).replace(/\s+/g, ' ').trim())
+      const now = await said()
+      assert.deepEqual(now.map((text) => /^(CPU|GPU) \d+°$/.exec(text)?.[1]), ['CPU', 'GPU'], String(now))
+      const box = (await rows.first().locator('.plot').boundingBox())!
+      await page.mouse.move(box.x + 4, box.y + 20)
+      await page.waitForFunction(() => document.querySelector('.reading'))
+      const [cpu, gpu] = await said()
+      assert.match(cpu!, /^CPU \d\d:\d\d(-\d\d:\d\d)? \d+°$/)
+      assert.equal(gpu, now[1])
+      await page.mouse.click(box.x + 4, box.y + 20)
+      const graphs = sheet(page).locator('.card[data-graph]')
+      await graphs.nth(1).waitFor()
+      const plot = graphs.nth(1).locator('.plot')
+      await plot.focus()
+      await page.keyboard.press('Home')
+      assert.match(plain((await plot.getAttribute('aria-valuetext'))!), /^\d\d:\d\d-\d\d:\d\d: \d+ °C$/)
+      assert.equal(await plot.getAttribute('aria-label'), 'Temperature of render-box, GPU, last 30 minutes')
+    }))
+
+  test('a GPU that is asleep says so in its row, with what there was before it slept', () =>
+    on({ ...at('laptop'), scene: 'odd' }, async (page) => {
+      const gpu = card(page, 'temperature').locator('.row', { hasText: 'GPU' })
+      assert.deepEqual([await gpu.locator('small').getByText('Asleep').count(), await gpu.locator('b').count()], [1, 0])
+      const bars = await gpu.locator('.mean').first().evaluate((path) => [(path as SVGPathElement).getBBox().width, path.closest('.plot')!.clientWidth])
+      assert.ok(bars[0]! > 10 && bars[0]! < bars[1]! * 0.7, `${bars[0]} of ${bars[1]}`)
     }))
 
   test('the cores are seen in one of two ways, and the one that was chosen stays', () =>
@@ -2608,13 +2638,13 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   const places: [Scene, string, string[]][] = [
     ['one', 'local', ['cpu', 'memory', 'processes', 'gpu', 'temperature', 'battery']],
-    ['three', 'linux-amd', ['cpu', 'memory', 'processes', 'gpu', 'power', 'network', 'disk']],
+    ['three', 'linux-amd', ['cpu', 'memory', 'processes', 'gpu', 'temperature', 'power', 'network', 'disk']],
     ['three', 'local', ['cpu', 'memory', 'gpu', 'temperature', 'power', 'battery']],
     ['three', 'wsl', ['disk']],
     ['odd', 'local', ['cpu', 'gpu', 'disk']],
     ['odd', 'blocked', ['memory']],
     ['laptops', 'local', ['power', 'battery']],
-    ['laptops', 'dozing', ['power', 'memory']],
+    ['laptops', 'dozing', ['power', 'memory', 'temperature']],
     ['sparse', 'basic', ['cpu']]
   ]
   /** What sticks out of a layer, or is cut short without saying so. */
