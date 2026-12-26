@@ -26,7 +26,7 @@ import { parseProcStat, pidsOf } from '../src/linux-processes.ts'
 import { createWslHostTemp, LinuxSystemReader, linuxSystemRunBounded } from '../src/linux-system.ts'
 import { isAppleChip, readMacAbout } from '../src/mac-about.ts'
 import { MacSystemReader, SYSTEM_CADENCE, systemRunBounded } from '../src/mac-system.ts'
-import type { Adapter, MacSystem } from '../src/model.ts'
+import type { Adapter, MacSystem, NetCount } from '../src/model.ts'
 import { decodeProcessLine } from '../src/process-line.ts'
 import { problemOf, sshReader } from '../src/ssh.ts'
 import { alive, until } from '../test/helpers.ts'
@@ -138,10 +138,10 @@ const askWindows = createWslHostTemp()
 const direct = mac ? new MacSystemReader({ exec: patient(systemRunBounded) }) : new LinuxSystemReader({ exec: patient(linuxSystemRunBounded), hostTemp: askWindows })
 const NOTHING: MacSystem = { net: null, disk: null, gpu: null, battery: null }
 /** What they have said, and when. */
-const here: { at: number; system: MacSystem }[] = []
+const here: { at: number; system: MacSystem; count: NetCount | null }[] = []
 async function readHere(): Promise<void> {
   await direct.refresh(true)
-  here.push({ at: performance.now(), system: direct.snapshot() ?? NOTHING })
+  here.push({ at: performance.now(), system: direct.snapshot() ?? NOTHING, count: direct.netCount() })
 }
 /** What a figure was here just before and just after it was read over SSH, which is `ageMs` before
  *  `asked`. It may have come a reading late, and its age is then less than it says. */
@@ -165,7 +165,7 @@ function cores(): { busy: number; system: number; idle: number }[] {
 /** What this computer says of itself now, without SSH. */
 const mark = () => ({ ...used(), cores: cores(), uptime: os.uptime(), free: os.freemem(), load: os.loadavg()[0]! })
 type Mark = ReturnType<typeof mark>
-type Reading = { asked: Mark; come: Mark; beacon: NonNullable<ReturnType<typeof decodeBeacon>>; list: ReturnType<typeof decodeProcessLine> }
+type Reading = { asked: Mark; come: Mark; beacon: NonNullable<ReturnType<typeof decodeBeacon>>; list: ReturnType<typeof decodeProcessLine>; counted: NetCount | undefined }
 type Lists = LastTwo<{ list: NonNullable<Reading['list']> }>
 
 /** What a computer that takes too long comes to. */
@@ -173,8 +173,9 @@ const LATE = new Set(['no-answer', 'waiting', 'broken'])
 
 async function read(processes: boolean, asked: Mark): Promise<Reading | null> {
   try {
-    const lines = (await reader.read(processes, true)).map(({ line }) => line)
-    return { asked, come: mark(), beacon: decodeBeacon(lines.at(-1))!, list: lines.length > 1 ? decodeProcessLine(lines[0], null, true) : null }
+    const read = await reader.read(processes, true)
+    const lines = read.map(({ line }) => line)
+    return { asked, come: mark(), beacon: decodeBeacon(lines.at(-1))!, list: lines.length > 1 ? decodeProcessLine(lines[0], null, true) : null, counted: read.at(-1)!.counted?.netCount }
   } catch (error) {
     if (!LATE.has(problemOf(error))) throw error
     console.log(`     no reading: ${error}`)
@@ -202,10 +203,11 @@ const both = (one: unknown, other: unknown): string => `${JSON.stringify(one ?? 
 const isNumber = (value: unknown): boolean => typeof value === 'number'
 
 function ofComputer(before: Reading, last: Reading): Verdict[] {
-  const { asked, come, beacon } = last
+  const { asked, come, beacon, counted } = last
   const system = beacon.system ?? NOTHING
   const now = here.at(-1)!.system
   const { net, disk, battery, gpu, temp, power, swap } = system
+  const own = here.slice(-2).flatMap(({ count }) => count ?? [])
   const cores = os.cpus().length
   const [least, most] = workedBetween('busy', before, last)
   const [leastSystem, mostSystem] = workedBetween('system', before, last)
@@ -230,6 +232,8 @@ function ofComputer(before: Reading, last: Reading): Verdict[] {
     // It comes with the figures of the cores, and is 0 without them.
     { ok: beacon.perCore ? within(beacon.load?.[0], [asked.load, come.load], 0.3, 2) : null, what: `load: ${beacon.load?.join(' ')}; here ${come.load.toFixed(2)}` },
     { ok: now.net && isNumber(net?.rxBytesPerSec) && isNumber(net?.txBytesPerSec) ? net?.iface === now.net.iface : null, what: `network: in and out (${both(net, now.net)})` },
+    // It was read between the last two of here, and each of those can be of a moment before.
+    { ok: counted && own.length === 2 ? own.every(({ of }) => of === counted.of) && (['rx', 'tx'] as const).every((way) => within(counted[way], own.map((one) => one[way]), 0, 4e6)) : null, what: `network: what its adapter has counted (${both(counted, own)})` },
     { ok: isNumber(disk?.totalBytes) && isNumber(now.disk?.totalBytes) ? disk?.totalBytes === now.disk?.totalBytes && within(disk?.usedBytes, around(asked.at, disk?.spaceAgeMs, (one) => one.disk?.usedBytes), 0.02) : null, what: `disk: its space (${both([disk?.usedBytes, disk?.totalBytes], [now.disk?.usedBytes, now.disk?.totalBytes])})` },
     // One that takes long to answer is left out of the list for a while.
     { ok: sameDisks || null, what: `disk: the list of them (${names(disk) || 'none'}; here ${names(now.disk) || 'none'})` },

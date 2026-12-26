@@ -1,8 +1,9 @@
 // What comes in and what goes out of the default network interface.
 import { speed, speedFull, traffic } from '../../text/figures.ts'
 import { say } from '../../text/index.ts'
+import { daysOf } from '../days.ts'
 import { seriesOf } from '../fleet.ts'
-import { chartOf, leadOf, noteOf, notNow, oldOf, pairGraph, pairOf, type Host, type Note, type Pair, type PartView } from '../view.ts'
+import { chartOf, leadOf, noteOf, notNow, oldOf, pairGraph, pairOf, type Host, type Note, type Pair, type PanelBlock, type PartView } from '../view.ts'
 
 /** Traffic under this is background noise, bytes per second. */
 const QUIET = 1e5
@@ -43,6 +44,9 @@ export const network: PartView = {
 
   panel(host) {
     const pair = flow(host)
-    return { blocks: pairGraph(pair, { height: 150 }), ...(!pair && { none: notYet() }) }
+    if (!pair) return { blocks: [], none: notYet() }
+    const blocks: PanelBlock[] = pairGraph(pair, { height: 150 })
+    if (host.traffic) blocks.push({ kind: 'days', days: daysOf(host.traffic, pair, host.machine.ssh !== undefined) })
+    return { blocks }
   }
 }

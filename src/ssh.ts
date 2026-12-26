@@ -15,17 +15,20 @@ import { BEACON_INTERVAL_MS, encodeBeacon } from './beacon.ts'
 import { isSshAlias } from './bounds.ts'
 import { isRunnable, pathFolders } from './cli.ts'
 import { withDeadline } from './mac-system.ts'
-import type { Adapter, SshProblem } from './model.ts'
+import type { Adapter, Counted, SshProblem } from './model.ts'
 import { encodeProcessLine } from './process-line.ts'
 import { hostFor, type Answer, type AskOptions, type Host, type HostLink } from './ssh-host.ts'
 import { FIRST_COMMAND, greeting } from './ssh-scripts.ts'
 import { killTree, spawn } from './start.ts'
 import { readEnv, systemRoot } from './win-host.ts'
 
+/** `counted`, beside a beacon: what its network adapter had counted, which is in no line. */
+export type ReadLine = { line: string; counted?: Counted }
+
 export interface RemoteReader {
   /** One reading: its beacon, and before it the machine's process list unless `processes` is
    *  false (listing every process costs the machine far more than the rest of a reading). */
-  read(processes?: boolean, watched?: boolean): Promise<{ line: string }[]>
+  read(processes?: boolean, watched?: boolean): Promise<ReadLine[]>
   /** The addresses it has now, asked over the connection there is; none without one, or when it does not
    *  say. They are not in what `read` gives. */
   adapters(): Promise<Adapter[]>
@@ -432,7 +435,7 @@ class SshReader implements RemoteReader, HostLink {
     this.patience = patience
   }
 
-  async read(processes = true, watched = false): Promise<{ line: string }[]> {
+  async read(processes = true, watched = false): Promise<ReadLine[]> {
     if (this.reading) throw new Error('SSH reading already in progress')
     this.reading = true
     clearTimeout(this.idle)
@@ -468,7 +471,7 @@ class SshReader implements RemoteReader, HostLink {
     this.disconnect(new Error('SSH reading stopped'))
   }
 
-  private async readNow(processes: boolean, watched: boolean): Promise<{ line: string }[]> {
+  private async readNow(processes: boolean, watched: boolean): Promise<ReadLine[]> {
     if (this.helperLostAt !== null && performance.now() - this.helperLostAt >= HELPER_RETRY_MS) this.disconnect(new Error('starting again'))
     this.lastEnd = null
     const host = this.connection?.started && this.host ? this.host : await this.connect()
@@ -482,7 +485,7 @@ class SshReader implements RemoteReader, HostLink {
     if (processes) this.listable = !!list
     const beacon = encodeBeacon(sample, { ...meta, version: this.version, processes: this.listable ? true : 'unavailable' })
     if (!beacon) throw new Error('the reading does not fit')
-    return [...(list ? [{ line: list }] : []), { line: beacon }]
+    return [...(list ? [{ line: list }] : []), { line: beacon, counted: { who: `${this.alias} ${sample.hostname}`, netCount: sample.netCount, uptimeSec: sample.uptimeSec } }]
   }
 
   private async connect(): Promise<Host> {

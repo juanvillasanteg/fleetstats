@@ -74,6 +74,14 @@ const realSsh: SshDeps = {
   before: () => readBefore()
 }
 
+/** Node, and the Bun that Orca runs this in, keep the time zone there was when they started, and only ask for it
+ *  again when this variable changes: taking it out counts, also where it was not (seen on Linux, in both). It
+ *  costs less than 0.1 ms, or 20 where the system has a copy of its zone and not a link to it, as some containers
+ *  do. One that somebody has set is the one they want. */
+function followZone(): void {
+  if (process.env.TZ === undefined) delete process.env.TZ
+}
+
 /** The real clock, timers, sampler and CLI. Timers are unref'd so they never hold Node open. */
 export function realDeps(): MonitorDeps {
   const unref = (handle: ReturnType<typeof setTimeout>): ReturnType<typeof setTimeout> => {
@@ -138,6 +146,7 @@ export function realDeps(): MonitorDeps {
     adapters: () => ownAdapters(),
     dispose: () => host?.stop(),
     wall: Date.now,
+    followZone,
     osLocales
   }
 }

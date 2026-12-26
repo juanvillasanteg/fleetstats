@@ -40,6 +40,8 @@ export type SshEvents = {
   /** The alias that host `id` is read with has been tried by the person: it answers, and is the same
    *  computer as far as is known or the person says so, or else why it does not. */
   onTried?: (id: string, problem: SshProblem | null) => void
+  /** Host `from` is `to` from now on (`join`): it is kept so, and neither has been read since. */
+  onJoined?: (from: string, to: string) => void
   log?: (message: string) => void
 }
 
@@ -101,6 +103,7 @@ export class SshHosts {
   private readonly store: SshStore
   private readonly onChange: (id: string) => void
   private readonly onTried: (id: string, problem: SshProblem | null) => void
+  private readonly onJoined: (from: string, to: string) => void
   private readonly log: (message: string) => void
   private kept: Copy = { rev: 0, hosts: new Map() }
   /** One change after another, each from what the last one left. */
@@ -112,11 +115,12 @@ export class SshHosts {
   private readonly answered = new Map<string, { sure: boolean; name: string | null }>()
   private stopped = false
 
-  constructor(deps: SshDeps, store: SshStore, { onChange = () => undefined, onTried = () => undefined, log = () => undefined }: SshEvents = {}) {
+  constructor(deps: SshDeps, store: SshStore, { onChange = () => undefined, onTried = () => undefined, onJoined = () => undefined, log = () => undefined }: SshEvents = {}) {
     this.deps = deps
     this.store = store
     this.onChange = onChange
     this.onTried = onTried
+    this.onJoined = onJoined
     this.log = log
   }
 
@@ -210,7 +214,7 @@ export class SshHosts {
       hosts.delete(from)
       hosts.set(to, { ...(hosts.get(to) ?? added), only: true })
       return true
-    })
+    }, () => this.onJoined(from, to))
   }
 
   /** Forgets how a host is read, and ends its connection. */
@@ -231,12 +235,12 @@ export class SshHosts {
   }
 
   /** Makes a change to the newest there is, when `edit` says that there is one to make. False when it
-   *  was not kept. */
-  private change(edit: (hosts: Hosts) => boolean): Promise<boolean> {
+   *  was not kept. `onKept`: once it is, and before anything is read by it. */
+  private change(edit: (hosts: Hosts) => boolean, onKept?: () => void): Promise<boolean> {
     return this.next(async () => {
       await this.refresh()
       const hosts = new Map(this.kept.hosts)
-      return edit(hosts) && this.write(hosts)
+      return edit(hosts) && this.write(hosts, onKept)
     }).catch(() => false)
   }
 
@@ -268,9 +272,10 @@ export class SshHosts {
 
   /** Keeps `hosts`, and reads them and no other. What could not be kept is not read either: it would
    *  be lost with the next start. */
-  private async write(hosts: Hosts): Promise<boolean> {
+  private async write(hosts: Hosts, onKept?: () => void): Promise<boolean> {
     const next = { rev: this.kept.rev + 1, hosts }
     if (!(await this.put(next))) return false
+    onKept?.()
     this.take(next)
     return true
   }
