@@ -117,12 +117,12 @@ export const PROGRAMS: readonly Program[] = [
     asks: [['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', '<the script in src/win-host.ts>']],
     uses: [
       'New-Object', 'Where-Object', 'ConvertTo-Json', 'Add-Type', 'Get-CimInstance', 'New-CimInstance', 'Invoke-CimMethod', 'Win32_Volume', 'Win32_VideoController', 'Win32_PnPEntity', 'GetDeviceProperties',
-      'System.Diagnostics.PerformanceCounter', 'System.Diagnostics.PerformanceCounterCategory', 'System.Diagnostics.CounterSampleCalculator',
+      'System.Diagnostics.PerformanceCounter', 'System.Diagnostics.PerformanceCounterCategory', 'System.Diagnostics.CounterSampleCalculator', 'System.Diagnostics.Process',
       'System.Net.NetworkInformation.NetworkInterface', 'System.Net.IPAddress', 'System.IO.DriveInfo', 'System.IO.DriveType',
       'Microsoft.Win32.Registry', 'System.Windows.Forms.SystemInformation',
       'System.IO.StreamWriter', 'System.Text.UTF8Encoding', 'System.Collections.ArrayList', 'System.Collections.Generic.List'
     ],
-    why: "Memory, network, disks, GPU, battery, temperature, power and processes, from Windows' own counters. One is kept running, because starting it is what costs."
+    why: "Memory, network, disks, GPU, battery, temperature, power, processes and how long the virtual machines have run, from Windows' own counters. Where those have none of these, the names of the programs that are open say whether there is one of another maker. One is kept running, because starting it is what costs."
   },
   {
     on: 'Windows',

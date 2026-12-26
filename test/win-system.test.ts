@@ -5,7 +5,7 @@ import type { ExecFile } from '../src/mac-memory.ts'
 import { EnergyMeter, heldPower, isInterfaceName, SYSTEM_CADENCE, SYSTEM_MAX_AGE, WATCHED_CADENCE_MS, wattsBetween } from '../src/mac-system.ts'
 import type { SystemReader } from '../src/sampler.ts'
 import { HOST_ZONE_MIN_C, NVIDIA_SMI_ARGS, parseNvidiaSmi } from '../src/linux-system.ts'
-import { GPU_FIND_MS, interfaceLabel, NVIDIA_RETRY_MS, NVIDIA_TRIES, nvidiaAt, nvidiaSmiEnv, nvidiaSmiPaths, parseBatteryAnswer, parseDiskAnswer, parseGpuAnswer, parseMemAnswer, parseNetAnswer, parsePowAnswer, parseTempAnswer, POWER_RETRY_MS, POWER_TRIES, systemDriveRoot, WindowsSystemReader } from '../src/win-system.ts'
+import { GPU_FIND_MS, interfaceLabel, NVIDIA_RETRY_MS, NVIDIA_TRIES, nvidiaAt, nvidiaSmiEnv, nvidiaSmiPaths, parseBatteryAnswer, parseDiskAnswer, parseGpuAnswer, parseMemAnswer, parseNetAnswer, parsePowAnswer, parseTempAnswer, parseVmsAnswer, POWER_RETRY_MS, POWER_TRIES, systemDriveRoot, WindowsSystemReader } from '../src/win-system.ts'
 
 describe('watts from an energy counter', () => {
   test('the energy between two counts over the time between them', () => {
@@ -198,6 +198,7 @@ function fakeWindows(options: { heavyAllowed?: () => boolean; exec?: ExecFile } 
     bat: { line: 1, flag: 8, pct: 70, secs: -1 } as unknown,
     temp: null as unknown,
     pow: null as unknown,
+    vms: { t: 70_000 } as unknown,
     fail: new Set<string>()
   }
   const calls: string[] = []
@@ -253,6 +254,18 @@ describe('WindowsSystemReader', () => {
     assert.deepEqual([third.disk?.readBytesPerSec, third.disk?.writeBytesPerSec], [1_000_000, 100_000])
     assert.equal(third.disk?.ioAgeMs, undefined, 'just read')
     assert.equal(win.timeouts.size, 1, 'one timeout for every request')
+  })
+
+  test('how long the virtual machines have run is said to who asks, before the rest is known', async () => {
+    const win = fakeWindows()
+    const said: unknown[] = []
+    const heard = (ms: number | null): void => void said.push(ms, win.reader.snapshot()?.battery)
+    await win.reader.refresh(true, heard)
+    assert.deepEqual(win.calls.slice(0, 3), ['net', 'vms', 'mem'], 'the network first: it reads no counters')
+    win.state.vms = null
+    await Promise.all([win.reader.refresh(true, heard), win.reader.refresh(true, () => assert.fail('that reading was for another'))])
+    assert.deepEqual(said.slice(0, 3), [70_000, null, null])
+    assert.deepEqual([{ t: 0 }, { t: -1 }, { t: '5' }, {}, null, 5].map(parseVmsAnswer), [0, null, null, null, null, null])
   })
 
   test('the first GPU answer is none, so the second is asked for with the next reading, once', async () => {

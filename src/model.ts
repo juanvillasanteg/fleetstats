@@ -210,7 +210,8 @@ export type LocalSample = {
   uptimeSec: number
   /** Percent busy since the previous reading, 0..100; null on the first reading. On Windows this is
    *  CPU time over elapsed time, the figure Task Manager shows on Windows 11 since 2025. `system`
-   *  is how much of `total` was the system's own work (cpuDelta in src/sampler.ts). */
+   *  is how much of `total` was the system's own work, where that is known (cpuDelta in
+   *  src/sampler.ts). */
   cpu: { total: number; perCore: number[]; system?: number } | null
   /** `os.freemem()` is not "available" memory on macOS, so this is a fallback only. */
   memory: { total: number; free: number }
@@ -506,7 +507,8 @@ export type MachineState = {
     /** How much of `percent` was the system's own work, never more than it. The rest is the user's
      *  programs, which is always worked out as what is left: of the two figures as they are shown, or
      *  rounding each on its own could have them add up to another. Absent where they are not told
-     *  apart: an estimate, or a host with an earlier version. */
+     *  apart: an estimate, a host with an earlier version, or a Windows that does not say how long its
+     *  virtual machines have worked. */
     system?: number
     source: 'sampler' | 'beacon' | 'load' | null
     perCore: number[] | null

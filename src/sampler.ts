@@ -25,8 +25,9 @@ export type MemoryReader = { read(): Promise<MacMemory | null> }
 /** Reads network, disk, GPU, battery and temperatures: src/mac-system.ts's MacSystemReader,
  *  src/linux-system.ts's LinuxSystemReader or src/win-system.ts's WindowsSystemReader. `refresh`
  *  runs what is due, more often for some parts while a panel shows the machine (`watched`);
- *  `snapshot` gives what is known now with its ages. */
-export type SystemReader = { refresh(watched?: boolean): Promise<void>; snapshot(): MacSystem | null }
+ *  `snapshot` gives what is known now with its ages. On Windows a refresh calls `guests` as soon as it
+ *  knows how long this computer's virtual machines have run, in ms, or with null if that is not known. */
+export type SystemReader = { refresh(watched?: boolean, guests?: (ms: number | null) => void): Promise<void>; snapshot(): MacSystem | null }
 
 export type CpuTimes = { user: number; nice: number; sys: number; idle: number; irq: number }
 export type CpuInfo = { model: string; times: CpuTimes }
@@ -87,16 +88,18 @@ function busyAndTotal(times: CpuTimes, platform: string): { busy: number; total:
  * sum alone would read a core that mostly waited for disk as busy. A core's total is never taken
  * as less than the time that passed.
  *
- * `system` is how much of `total` was the system's own work, interrupts included: what every system
- * calls so. The rest is of the programs, at whatever priority (Linux and macOS count the ones with a
- * low one apart, as `nice`). What Node leaves out on Linux is in neither. `systemMs` is that time, where
- * the cores do not say it.
+ * `system` is how much of `total` was the system's own work, interrupts included. The rest is of the
+ * programs, at whatever priority (Linux and macOS count the ones with a low one apart, as `nice`), and
+ * of those that run in a virtual machine: Linux counts it so, but Windows counts it as its own work, so
+ * that WSL 2 would be most of it. `guestMs` is how long that was; with null it is not known, and neither
+ * is `system`. What macOS does with it has not been seen. What Node leaves out on Linux is in neither
+ * part. `systemMs` is the system's time, where the cores do not say it.
  */
 export function cpuDelta(
   previous: readonly CpuInfo[],
   current: readonly CpuInfo[],
-  options: { platform?: string; elapsedMs?: number | null; systemMs?: number } = {}
-): { total: number; perCore: number[]; system: number } | null {
+  options: { platform?: string; elapsedMs?: number | null; systemMs?: number; guestMs?: number | null } = {}
+): { total: number; perCore: number[]; system?: number } | null {
   const platform = options.platform ?? ''
   const elapsed = platform === 'linux' && typeof options.elapsedMs === 'number' && Number.isFinite(options.elapsedMs) ? options.elapsedMs : 0
   if (previous.length === 0 || previous.length !== current.length) {
@@ -121,8 +124,9 @@ export function cpuDelta(
     perCore.push(clampPercent((busy / total) * 100))
   }
   const share = (ms: number): number => (totalSum > 0 ? clampPercent((ms / totalSum) * 100) : 0)
+  const { systemMs = systemSum, guestMs = 0 } = options
   // Counters that are not read at the same moment can say a little more than there was, or less than none.
-  return { total: share(busySum), perCore, system: share(Math.min(options.systemMs ?? systemSum, busySum)) }
+  return { total: share(busySum), perCore, ...(guestMs !== null && { system: share(Math.min(systemMs - guestMs, busySum)) }) }
 }
 
 export function clampPercent(value: number): number {
@@ -140,7 +144,9 @@ export class LocalSampler {
   private readonly mono: () => number
   private readonly later: (fn: () => void, ms: number) => unknown
   private readonly cancel: (handle: unknown) => void
-  private previous: { cpus: CpuInfo[]; /** On the monotonic clock. */ at: number; /** What `systemTime` said. */ system: number }
+  private previous: { cpus: CpuInfo[]; /** On the monotonic clock. */ at: number; /** What `systemTime` said. */ system: number; /** How long the virtual machines had run; null if not known. */ guests: number | null }
+  /** The same for the next sample, taken as soon as `prepare` was told of the virtual machines. */
+  private taken: LocalSampler['previous'] | null = null
   private last: LocalSample | null = null
   private coreGroups: CoreGroup[] | null = null
   /** The last good reading, and whether the next sample is the first to carry it. */
@@ -166,7 +172,7 @@ export class LocalSampler {
     this.mono = mono
     this.later = timers.setTimeout ?? ((fn, ms) => setTimeout(fn, ms).unref?.())
     this.cancel = timers.clearTimeout ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>))
-    this.previous = this.readTimes()
+    this.previous = this.readTimes(null)
   }
 
   latest(): LocalSample | null {
@@ -188,19 +194,25 @@ export class LocalSampler {
    *  SYSTEM_WAIT_MS: the memory reading, and so the beacon and this computer's alerts, are never
    *  held up longer than that by a slow one. sample() takes what they last read, with its age. */
   private systemRead(watched: boolean): Promise<void> {
+    this.taken = null
     if (!this.system) return Promise.resolve()
+    let waiting = true
     let refresh: Promise<void>
     try {
-      refresh = this.system.refresh(watched).catch(() => undefined)
+      refresh = this.system.refresh(watched, (ms) => {
+        if (waiting) this.taken = this.readTimes(ms)
+      }).catch(() => undefined)
     } catch {
       return Promise.resolve()
     }
     return new Promise((resolve) => {
-      const handle = this.later(resolve, SYSTEM_WAIT_MS)
-      void refresh.then(() => {
+      const done = (): void => {
+        waiting = false
         this.cancel(handle)
         resolve()
-      })
+      }
+      const handle = this.later(done, SYSTEM_WAIT_MS)
+      void refresh.then(done)
     })
   }
 
@@ -252,15 +264,20 @@ export class LocalSampler {
   sample(): LocalSample {
     const src = this.source
     const before = this.previous
-    const { cpus, at, system } = (this.previous = this.readTimes())
-    const delta = cpuDelta(before.cpus, cpus, { platform: String(src.platform() ?? ''), elapsedMs: at - before.at, ...(src.systemTime && { systemMs: system - before.system }) })
+    const { cpus, at, system, guests } = (this.previous = this.taken ?? this.readTimes(null))
+    this.taken = null
+    const platform = String(src.platform() ?? '')
+    // Less than there was: one of them has ended, and took its time with it.
+    const ran = guests === null || before.guests === null || guests < before.guests ? null : guests - before.guests
+    const guestMs = platform === 'win32' ? ran : 0
+    const delta = cpuDelta(before.cpus, cpus, { platform, elapsedMs: at - before.at, guestMs, ...(src.systemTime && { systemMs: system - before.system }) })
     const load = src.loadavg()
     const total = Math.max(0, finite(src.totalmem()))
     const cores = cpus.length > 0 ? cpus.length : Math.max(1, finite(src.availableParallelism?.(), 1))
     const sample: LocalSample = {
       t: src.now(),
       hostname: String(src.hostname() ?? ''),
-      platform: String(src.platform() ?? ''),
+      platform,
       arch: String(src.arch() ?? ''),
       release: String(src.release() ?? ''),
       cpuModel: String(cpus[0]?.model ?? '').trim(),
@@ -298,8 +315,8 @@ export class LocalSampler {
     return sample
   }
 
-  private readTimes(): LocalSampler['previous'] {
-    return { cpus: this.readCpus(), at: this.mono(), system: this.source.systemTime?.() ?? 0 }
+  private readTimes(guests: number | null): LocalSampler['previous'] {
+    return { cpus: this.readCpus(), at: this.mono(), system: this.source.systemTime?.() ?? 0, guests }
   }
 
   private readCpus(): CpuInfo[] {

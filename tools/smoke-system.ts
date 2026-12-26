@@ -16,7 +16,7 @@ import { MacSystemReader, systemRunBounded } from '../src/mac-system.ts'
 import type { LocalSample, MacSystem } from '../src/model.ts'
 import type { ProcessSource } from '../src/monitor.ts'
 import { processRunBounded, ProcessSampler, type ProcessTable } from '../src/processes.ts'
-import { LocalSampler, type SystemReader } from '../src/sampler.ts'
+import { LocalSampler, realOs, type SystemReader } from '../src/sampler.ts'
 import { PowerShellHost } from '../src/win-host.ts'
 import { WindowsOwners } from '../src/win-owners.ts'
 import { WindowsProcessSampler } from '../src/win-processes.ts'
@@ -71,7 +71,8 @@ type Lists = LastTwo<{ table: ProcessTable }>
 
 async function main(): Promise<void> {
   console.log(`${platform} ${os.release()}, ${cores()} cores, node ${process.version}`)
-  const sampler = new LocalSampler()
+  // On Windows the part of the system is known only with the time of its virtual machines.
+  const sampler = new LocalSampler(realOs, null, undefined, {}, platform === 'win32' ? system : null)
   let snapshot: MacSystem | null = null
   let table: ProcessTable | null = null
   const lists: Lists = new LastTwo()
@@ -89,6 +90,7 @@ async function main(): Promise<void> {
     const asked = used()
     table = await timed(`process list ${round + 1}`, () => processes.localTable())
     lists.add(asked, table && { table })
+    await sampler.prepare()
     verdicts = [ofCpu(sampler.sample().cpu), ...ofSystem(snapshot), ...ofProcesses(lists)]
   }
   console.log('system:', JSON.stringify(snapshot, null, 1))
@@ -112,8 +114,8 @@ async function main(): Promise<void> {
 
 /** Every system works a little for itself in some seconds, and this process does for its own. */
 function ofCpu(cpu: LocalSample['cpu']): Verdict {
-  const { total = 0, system = 0 } = cpu ?? {}
-  return { ok: system > 0 && system < total, what: `processor: ${total.toFixed(1)}% busy, and ${system.toFixed(1)}% of it for the system` }
+  const { total = 0, system } = cpu ?? {}
+  return { ok: (system !== undefined && system > 0 && system < total) || null, what: `processor: ${total.toFixed(1)}% busy, and ${system?.toFixed(1) ?? 'nobody knows how many'}% of it for the system` }
 }
 
 function ofSystem(snapshot: MacSystem | null): Verdict[] {
