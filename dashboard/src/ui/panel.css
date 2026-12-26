@@ -14,8 +14,8 @@ html, body { height: 100%; margin: 0; }
   --green: #35c65a;
   --lift: 0 10px 30px rgb(0 0 0 / .5);
   --cool-cpu: #6aa5e8; --cool-memory: #5bb8c4; --cool-gpu: #8f93e6; --cool-rest: #94a3b3;
-  --cold: #3aa98a; --warm: #e9b93c;
-  --lit: 58%;
+  --blue: #0a84ff; --orange: #ff9f0a; --purple: #bf5af2; --cyan: #40c8e0; --magenta: #ff5fd2; --lime: #30d158; --yellow: #ffd60a; --slate: #8e9aa8;
+  --charging: var(--lime);
 }
 :root.light {
   color-scheme: light;
@@ -27,8 +27,8 @@ html, body { height: 100%; margin: 0; }
   --green: #2ba84a;
   --lift: 0 8px 24px rgb(0 0 0 / .18);
   --cool-cpu: #2b6fc4; --cool-memory: #1f8797; --cool-gpu: #5a5fc8; --cool-rest: #64748b;
-  --cold: #1f9a72; --warm: #b07d00;
-  --lit: 72%;
+  --blue: #007aff; --orange: #f59300; --purple: #af52de; --cyan: #17a2bd; --magenta: #dd3fb4; --lime: #2bb34f; --yellow: #dba500; --slate: #64748b;
+  --charging: #38cc61;
 }
 body {
   background: var(--bg);
@@ -57,20 +57,63 @@ small { font-size: 11px; font-weight: 400; color: var(--muted); }
 .cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .spoken { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
-/* Palettes. --strong and --faint say how much tone the two parts of a bar take. With the cool one
-   the overview stays grey: its colours tell components apart inside a host (`.inside`), and out
-   there every host has the same ones. */
-[data-colors] { --cpu: var(--fg); --memory: var(--fg); --gpu: var(--fg); --rest: var(--fg); --strong: 54%; --faint: 23%; --strong-inside: 54%; --faint-inside: 23%; }
-.light [data-colors] { --strong: 46%; --faint: 17%; --strong-inside: 46%; --faint-inside: 17%; }
-[data-colors=cool], .light [data-colors=cool] { --cpu: var(--cool-cpu); --memory: var(--cool-memory); --gpu: var(--cool-gpu); --rest: var(--cool-rest); --strong-inside: 84%; --faint-inside: 38%; }
-.inside { --strong: var(--strong-inside); --faint: var(--faint-inside); }
-[data-colors] :is(.h0, .h1, .h2, .h3, .h4, .charging) { --strong: 84%; --faint: 38%; }
-.light [data-colors] :is(.h0, .h1, .h2, .h3, .h4, .charging) { --strong: 98%; }
+/* Palettes: a colour for each component, the same in the overview and inside a host, and one for the
+   second of two in the same graph (-2). The first rule says everything, because the samples of the
+   settings have one palette inside another.
+     --strong, --faint  how much of its colour an average takes, and up to the highest
+     --lit              the same for the newest, on white, or on black in a light theme
+     --second, --hung   how much of its own the second of two takes, on top of the first or hanging
+     --marks            how much of it the letter or the arrow of each of the two takes
+     --p0 to --p5       who has the memory, when it is not one colour in several strengths
+     --h0 to --h4       from low to high, in the ones that go by height */
+[data-colors] {
+  --rest: var(--fg);
+  --cpu: var(--rest); --memory: var(--rest); --gpu: var(--rest); --network: var(--rest); --disk: var(--rest);
+  --temperature: var(--rest); --power: var(--rest); --battery: var(--rest);
+  --gpu-2: var(--gpu); --network-2: var(--network); --disk-2: var(--disk);
+  --p0: initial; --p1: initial; --p2: initial; --p3: initial; --p4: initial; --p5: initial; --shade: initial;
+  --strong: 54%; --faint: 23%; --lit: 58%; --second: .5; --hung: .62; --marks: 0%;
+}
+.light [data-colors] { --strong: 46%; --faint: 17%; --lit: 72%; }
+[data-colors=cool], .light [data-colors=cool] {
+  --cpu: var(--cool-cpu); --memory: var(--cool-memory); --gpu: var(--cool-gpu); --rest: var(--cool-rest);
+  --strong: 84%; --faint: 38%;
+}
+:is([data-colors=blue], [data-colors=vivid]) { --hung: 1; --marks: 100%; }
+:is([data-colors=blue], [data-colors=vivid]), .light :is([data-colors=blue], [data-colors=vivid]) { --strong: 100%; --faint: 42%; --lit: 84%; }
+.light :is([data-colors=blue], [data-colors=vivid]) { --lit: 88%; }
+[data-colors=blue] {
+  --rest: var(--blue); --gpu-2: var(--orange); --network-2: var(--orange); --disk-2: var(--orange); --second: 1;
+  --p0: var(--blue); --p1: var(--orange); --p2: var(--purple); --p3: var(--cyan); --p4: var(--magenta); --p5: var(--yellow);
+}
+[data-colors=vivid] {
+  --cpu: var(--blue); --memory: var(--orange); --gpu: var(--purple); --network: var(--cyan); --network-2: var(--magenta); --disk: var(--lime); --disk-2: var(--yellow);
+  --temperature: var(--yellow); --power: var(--blue); --battery: var(--slate);
+  --p0: var(--orange); --p1: var(--blue); --p2: var(--cyan); --p3: var(--purple); --p4: var(--yellow); --p5: var(--magenta);
+}
+/* Traffic has no most, so it does not go by height. */
+:is([data-colors=traffic], [data-colors=heatmap]) { --network: var(--blue); --disk: var(--blue); --second: .4; }
+[data-colors=traffic] { --h0: #30d158; --h1: #9bd33a; --h2: #ffd60a; --h3: #ffb80a; --h4: #ff9500; }
+.light [data-colors=traffic] { --h0: #2bb34f; --h1: #85b52a; --h2: #dba500; --h3: #ec9200; --h4: #f27a00; }
+[data-colors=heatmap] { --h0: #0a84ff; --h1: #22c1dc; --h2: #30d158; --h3: #ffd60a; --h4: #ff9500; }
+.light [data-colors=heatmap] { --h0: #007aff; --h1: #17a2bd; --h2: #2bb34f; --h3: #dba500; --h4: #f27a00; }
+/* Over white, the weaker of these would be as light as what nobody has: who has the memory gets darker. */
+.light :is([data-colors=traffic], [data-colors=heatmap]) { --shade: #000; }
+/* What has a colour where the rest is grey. */
+[data-colors] :is(.h0, .h1, .h2, .h3, .h4, .charging), :is([data-colors=traffic], [data-colors=heatmap]) :is(.tone-network, .tone-disk) { --strong: 100%; --faint: 42%; }
+
 .tone { --tone: var(--fg); }
-.inside .tone-cpu { --tone: var(--cpu); }
-.inside .tone-memory { --tone: var(--memory); }
-.inside .tone-gpu { --tone: var(--gpu); }
-.inside .tone-rest { --tone: var(--rest); }
+.tone-cpu, .tone-processes { --tone: var(--cpu); }
+.tone-memory { --tone: var(--memory); }
+.tone-gpu { --tone: var(--gpu); }
+.tone-temperature { --tone: var(--temperature); }
+.tone-power { --tone: var(--power); }
+.tone-network { --tone: var(--network); }
+.tone-disk { --tone: var(--disk); }
+.tone-battery { --tone: var(--battery); }
+.tone-gpu.second { --tone: var(--gpu-2); }
+.tone-network.second { --tone: var(--network-2); }
+.tone-disk.second { --tone: var(--disk-2); }
 
 /* A layer covers the ones before it: the overview, a host's page, a panel from below. */
 .layer { position: absolute; inset: 0; isolation: isolate; display: flex; flex-direction: column; background: var(--page); --page: var(--bg); --card: color-mix(in srgb, var(--fg) 8%, var(--bg)); }

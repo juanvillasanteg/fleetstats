@@ -11,13 +11,13 @@ const QUIET = 1e5
 const rate = (value: number): string => (value ? say('unit.perSecond', { value: speed(value) }) : '0')
 
 /** How a rate of bytes is drawn. */
-export const RATE = { show: speedFull, axis: rate, least: QUIET, sum: traffic }
+export const RATE = { show: speedFull, axis: rate, least: QUIET, boundless: true, sum: traffic }
 
 function flow(host: Host): Pair | null {
   const net = host.machine.system?.net
   const down = chartOf(host, 'down', { ...RATE, title: say('block.received'), now: net?.rxBytesPerSec ?? null })
   const up = chartOf(host, 'up', { ...RATE, title: say('block.sent'), now: net?.txBytesPerSec ?? null })
-  return pairOf('network', [down, up], [{ mark: '↓' }, { mark: '↑' }], {
+  return pairOf('network', [down, up], [{ tone: 'network', mark: '↓' }, { tone: 'network', mark: '↑' }], {
     title: say('block.traffic'),
     note: noteOf(oldOf(net?.ageMs), net?.iface)
   })
@@ -26,7 +26,6 @@ function flow(host: Host): Pair | null {
 const notYet = (): Note => noteOf([say('note.notYet'), say('why.notYet')])
 
 export const network: PartView = {
-  tone: 'rest',
   name: () => say('part.network'),
   has: ({ machine }) => Boolean(machine.system?.net) || seriesOf(machine, 'down') !== null,
 

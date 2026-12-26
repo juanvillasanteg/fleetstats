@@ -23,8 +23,10 @@ These are settled. Do not reopen them while working on something else.
 
 - Three levels: a sober overview, a page for each host, and a panel for each component that comes up over it. Only the component is a panel.
 - The page says how the host is now. The panel has the history and the detail.
-- Bars and cool colours come first. Lines, pixels and the other colours are a choice in Settings, and change every graph at once. The overview stays grey with the cool colours.
+- Bars and blue come first. Lines, pixels and the other palettes are a choice in Settings, and change every graph at once. Each palette is the same in the overview and inside a host.
+- What touches in a graph can be told apart by how light it is, in every palette and both themes: `interactions.ts` measures it.
 - Red is only a warning: something is over its limit, or the key of a host over SSH has changed. Temperatures have no limit, because each chip has its own.
+- Icons have no colour: they are grey, or as the text beside them.
 - Pointing at a graph shows the figures of that graph and of no other.
 
 ## How to work

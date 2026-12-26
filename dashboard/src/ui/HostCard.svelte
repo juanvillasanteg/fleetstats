@@ -22,7 +22,7 @@
 
 <!-- The card is one big target for the mouse; the button with its name is the same for the keyboard. -->
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-<section class={['card tone host', (card.live || card.coming) && 'live', card.live && !card.facts.length && 'short', movable && 'movable']} data-id={card.id} aria-label={card.name} onclick={() => onopen(null)}>
+<section class={['card host', (card.live || card.coming) && 'live', card.live && !card.facts.length && 'short', movable && 'movable']} data-id={card.id} aria-label={card.name} onclick={() => onopen(null)}>
   {#if movable}<i class="grip"></i>{/if}
   <header>
     <SystemIcon system={card.system} size={15} />

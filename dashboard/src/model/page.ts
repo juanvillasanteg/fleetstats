@@ -11,27 +11,27 @@ import { VIEWS } from './parts/index.ts'
 import type { Processes } from './processes.ts'
 import { isComing, isRead } from './status.ts'
 import { howOf } from './story.ts'
-import { joined, noteOf, notNow, some, type CardView, type Host, type Note, type PanelView, type Tone } from './view.ts'
+import { joined, noteOf, notNow, some, type CardView, type Host, type Note, type PanelView } from './view.ts'
 
 export function hostOf(machine: MachineView, fleet: Fleet, cores: Cores | null, processes: Processes, by: Host['by'] = 'cpu', coming: Age | null = null): Host {
   return { machine, fleet, guest: parentOf(machine, fleet.machines) !== null, cores, processes, by, coming }
 }
 
-export type PageCard = CardView & { part: Part; name: string; tone: Tone; wide: boolean }
+export type PageCard = CardView & { part: Part; name: string; wide: boolean }
 
 export function cardsOf(host: Host): PageCard[] {
   if (!isRead(host.machine)) return []
   const cards = CARDS.flatMap(({ part, wide, show }): PageCard[] => {
     const view = VIEWS[part]
     const card = show && view.has(host) ? view.card(host) : null
-    return card ? [{ ...card, part, wide: wide || card.wide === true, name: view.name(host), tone: view.tone }] : []
+    return card ? [{ ...card, part, wide: wide || card.wide === true, name: view.name(host) }] : []
   })
   return fillRows(cards)
 }
 
 /** The components a host has a panel for. */
-export const partsOf = (host: Host): { part: Part; name: string; tone: Tone }[] =>
-  isRead(host.machine) ? PARTS.filter((part) => VIEWS[part].has(host)).map((part) => ({ part, name: VIEWS[part].name(host), tone: VIEWS[part].tone })) : []
+export const partsOf = (host: Host): { part: Part; name: string }[] =>
+  isRead(host.machine) ? PARTS.filter((part) => VIEWS[part].has(host)).map((part) => ({ part, name: VIEWS[part].name(host) })) : []
 
 /** One component's panel. One that was open and is not there any more says so, or that it is on its way. */
 export function panelOf(part: Part, host: Host): PanelView {

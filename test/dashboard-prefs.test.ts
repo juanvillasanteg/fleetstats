@@ -1,6 +1,6 @@
 // What the panel remembers (dashboard/src/data/prefs.ts). Every value is invented.
 import { assert, test } from 'orca/testing'
-import { DEFAULTS, loadPrefs, savePrefs, storeOf } from '../dashboard/src/data/prefs.ts'
+import { COLORS, DEFAULTS, loadPrefs, lookOf, savePrefs, storeOf } from '../dashboard/src/data/prefs.ts'
 
 function store(saved: Record<string, unknown> = {}) {
   const items = new Map(Object.entries(saved).map(([key, value]) => [key, typeof value === 'string' ? value : JSON.stringify(value)]))
@@ -8,9 +8,9 @@ function store(saved: Record<string, unknown> = {}) {
 }
 const KEY = 'fleetstats:panel'
 
-test('bars and cool colours to begin with, and what was chosen afterwards', () => {
+test('bars and blue to begin with, and what was chosen afterwards', () => {
   assert.deepEqual(loadPrefs(store()), DEFAULTS)
-  assert.deepEqual([DEFAULTS.style, DEFAULTS.colors], ['bars', 'cool'])
+  assert.deepEqual([DEFAULTS.style, DEFAULTS.colors], ['bars', 'blue'])
   const s = store()
   const chosen = { ...DEFAULTS, style: 'pixels', rate: 500, cores: 'map', order: ['b', 'a'], hosts: 3, page: 'b', panel: { host: 'b', part: 'gpu' } } as const
   savePrefs(s, { ...chosen, order: [...chosen.order] })
@@ -18,10 +18,17 @@ test('bars and cool colours to begin with, and what was chosen afterwards', () =
 })
 
 test('what is not understood is the default, one by one', () => {
-  const prefs = loadPrefs(store({ [KEY]: { style: 'pie', colors: 'heat', rate: 3, minutes: '30', cores: 'list', order: [1, 'a'], page: 7, panel: { host: 'a', part: 'fan' } } }))
-  assert.deepEqual(prefs, { ...DEFAULTS, colors: 'heat', order: ['a'] })
+  const prefs = loadPrefs(store({ [KEY]: { style: 'pie', colors: 'vivid', rate: 3, minutes: '30', cores: 'list', order: [1, 'a'], page: 7, panel: { host: 'a', part: 'fan' } } }))
+  assert.deepEqual(prefs, { ...DEFAULTS, colors: 'vivid', order: ['a'] })
   assert.deepEqual(loadPrefs(store({ [KEY]: 'not json' })), DEFAULTS)
   assert.deepEqual(loadPrefs(store({ [KEY]: 'null' })), DEFAULTS)
+})
+
+test('whoever chose a palette keeps it, or the nearest: the one by height went from green to amber', () => {
+  const colorsOf = (colors: unknown) => loadPrefs(store({ [KEY]: { colors } })).colors
+  assert.deepEqual(['cool', 'grey', 'heat', 'heatmap', 'traffic'].map(colorsOf), ['cool', 'grey', 'traffic', 'heatmap', 'traffic'])
+  assert.deepEqual(['toString', null, undefined].map(colorsOf), ['blue', 'blue', 'blue'])
+  assert.deepEqual(COLORS.filter((colors) => lookOf({ ...DEFAULTS, colors }).heat), ['traffic', 'heatmap'])
 })
 
 test('the panel that was open is still there after it has moved into another one', () => {

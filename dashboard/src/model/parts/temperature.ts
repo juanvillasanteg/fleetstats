@@ -24,7 +24,6 @@ function aside(temp: TempReading, { machine }: Host): Note {
 }
 
 export const temperature: PartView = {
-  tone: 'rest',
   name: () => say('part.temperature'),
   has: (host) => tempOf(host) !== null,
 

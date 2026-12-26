@@ -12,7 +12,6 @@ export const heaviestOf = ({ processes }: Host, by: Weight, note?: Note): Block 
 export const spendersOf = (host: Host): Block => (host.processes.hasEnergy ? heaviestOf(host, 'energy', noteOf(say('note.byEnergy'))) : heaviestOf(host, 'cpu', noteOf([say('note.byCpu'), say('why.byCpu')])))
 
 export const processes: PartView = {
-  tone: 'cpu',
   name: () => say('part.processes'),
   // What cannot be listed is said in its card: every system has processes.
   has: () => true,

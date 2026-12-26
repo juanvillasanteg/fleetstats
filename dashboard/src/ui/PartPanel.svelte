@@ -48,7 +48,7 @@
   {/each}
 </nav>
 {#key `${machine.id} ${part}`}
-  <main class="scroll tone tone-{current?.tone ?? 'rest'}" in:fly={step()}>
+  <main class="scroll tone tone-{part}" in:fly={step()}>
     {#if view.none}<p class="none"><Hint note={view.none} /></p>{/if}
     {#if host.coming}<Coming card height={300} age={host.coming} />{/if}
     {#each view.blocks as block, i (`${i} ${block.kind}`)}

@@ -3,8 +3,12 @@
 import { slotsFor, type Spec, type Style } from '../charts/plan.ts'
 import { frameOf, slotsOf, type Frame, type Series, type Slot } from '../charts/slots.ts'
 import { clock } from '../text/figures.ts'
+import type { Part } from './host.ts'
 
 const MINUTE = 60_000
+
+/** A series to draw, and the component it has the colour of, unless it is that of where it is. */
+export type Toned = Spec & { tone?: Part }
 
 export type Divided = { frame: Frame; slots: (Slot | null)[] }
 
@@ -93,22 +97,21 @@ export function hoursOf(style: Style, width: number, period: number, now: number
   return out.filter(({ at }) => at < room)
 }
 
-/** A rising series that ends over its limit, for the samples of the settings. */
-const RISING = [14, 22, 17, 33, 27, 44, 38, 56, 47, 62, 55, 71, 90, 94]
-export const DEMO: Spec = {
-  series: { t: RISING.map((_, k) => k + 0.5), v: RISING },
-  top: 100,
-  limit: 85,
-  alarm: true,
-  fills: false
-}
+/** For the samples of the settings, enough of a host to tell one palette from another: a processor that
+ *  ends over its limit, a memory that fills up, and what comes in and goes out of the network. */
+const demo = (tone: Part, v: readonly number[], of: Partial<Spec> = {}): Toned => ({ tone, series: { t: v.map((_, k) => k + 0.5), v }, top: 100, limit: null, alarm: false, fills: false, ...of })
+export const DEMO: readonly (readonly Toned[])[] = [
+  [demo('cpu', [18, 34, 26, 47, 60, 54, 72, 94], { limit: 85 })],
+  [demo('memory', [38, 38, 56, 74], { fills: true })],
+  [demo('network', [52, 88, 64, 78], { boundless: true }), demo('network', [70, 46, 84, 58], { boundless: true })]
+]
 
-/** The sample in as many stretches as the style draws in `width`. */
-export function divideDemo(style: Style, width: number): Divided {
-  const n = style === 'pixels' ? slotsFor(style, width) : RISING.length
+/** One of them in as many stretches as the style draws in `width`. */
+export function divideDemo({ series: { v } }: Spec, style: Style, width: number): Divided {
+  const n = style === 'pixels' ? slotsFor(style, width) : v.length
   const slots = Array.from({ length: n }, (_, k): Slot => {
-    const at = (k / (n - 1)) * (RISING.length - 1)
-    const [low, high] = [RISING[Math.floor(at)]!, RISING[Math.ceil(at)]!]
+    const at = (k / (n - 1)) * (v.length - 1)
+    const [low, high] = [v[Math.floor(at)]!, v[Math.ceil(at)]!]
     const value = low + (high - low) * (at % 1)
     return { mean: value, peak: Math.min(100, value + 9), pick: value, at: k + 0.5 }
   })

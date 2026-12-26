@@ -18,7 +18,7 @@ test('everything it says is written back', () => {
     '?scene=ssh&over=settings',
     '?scene=ssh&page=basic&over=ssh&try=key-changed&aliases=none',
     '?scene=real&width=540&height=300&page=a+b%26c&part=cpu',
-    '?scene=one&style=lines&colors=heat&rate=500&minutes=5&cores=map&scale=core&sort=memory&order=b&order=a'
+    '?scene=one&style=lines&colors=heatmap&rate=500&minutes=5&cores=map&scale=core&sort=memory&order=b&order=a'
   ]) assert.equal(writeAddress(readAddress(said)).split('&').sort().join('&'), said.split('&').sort().join('&'))
 })
 

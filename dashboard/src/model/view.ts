@@ -11,6 +11,7 @@ import type { Age } from './coming.ts'
 import { seriesOf, type Fleet, type SeriesName } from './fleet.ts'
 import { divide, type Estimate, type Read } from './graph.ts'
 import { coveredOf, summaryOf, totalOf, type Forecast } from './history.ts'
+import type { Part } from './host.ts'
 import type { Processes, Weight } from './processes.ts'
 
 /** Everything a card or a panel is worked out from. */
@@ -27,8 +28,6 @@ export type Host = {
   coming: Age | null
 }
 
-/** The components that share a colour of the cool palette. */
-export type Tone = 'cpu' | 'memory' | 'gpu' | 'rest'
 export type Figure = { value: string; unit: string; red?: boolean }
 export type Row = { name: string; value: string }
 /** What goes beside a figure or a title: a word or two in sight, and all that they stand for (`why`)
@@ -63,12 +62,13 @@ export type Chart = Spec & {
 }
 
 /** One of the two series of a graph: how it is told from the other, by its mark or by its colour. */
-export type Half = Chart & { mark: string; tone: Tone }
+export type Half = Chart & { mark: string; tone: Part }
 /** Two series in one graph. With a `whole`, which is what they add up to, one is on top of the other;
  *  without it the second hangs from the first, each in its own scale. */
 export type Pair = { id: string; title: Note; note: Note; halves: readonly [Half, Half]; whole: Chart | null }
-/** What tells one of them from the other, as it is given: the one that hangs has no colour of its own. */
-type Told = { mark: string } | { tone: Tone }
+/** What tells one of them from the other, as it is given: which component it has the colour of, and its
+ *  mark when both are of the same one. */
+type Told = { tone: Part; mark?: string }
 
 export type Share = { name: string; value: number; text: string; kind: 'part' | 'rest' | 'free' }
 export type Tube = { name: string; full: number; value: string }
@@ -118,7 +118,6 @@ export type PanelView = { about?: string | null; blocks: PanelBlock[]; none?: No
 
 /** What a component has to say of itself. */
 export type PartView = {
-  tone: Tone
   /** Its name on this host: a GPU's memory is not always its own. */
   name(host: Host): string
   /** Whether the host has it at all. What it has and could not be read is said, not hidden. */
@@ -169,6 +168,7 @@ type ChartOptions = Heading & {
   ahead?: Forecast | null
   next?: Chart['next']
   charging?: Chart['charging']
+  boundless?: boolean
   /** What a rate comes to over a time, as text. */
   sum?: (total: number) => string
 }
@@ -180,7 +180,7 @@ export function chartOf({ machine, fleet }: Pick<Host, 'machine' | 'fleet'>, nam
 }
 
 export function chart(id: string, series: Series, { period, now }: Fleet, options: ChartOptions): Chart {
-  const { title, why, note = noteOf(), show = percent, axis = show, least, limit = null, alarm = false, fills = false, ahead = null, next = null, charging, now: current, sum } = options
+  const { title, why, note = noteOf(), show = percent, axis = show, least, limit = null, alarm = false, fills = false, boundless = false, ahead = null, next = null, charging, now: current, sum } = options
   const summary = summaryOf(series, period, now)
   const told = coveredOf(series, period, now)
   const top = least === undefined ? 100 : roundUp(Math.max(least, summary?.high ?? 0, current ?? 0))
@@ -191,7 +191,7 @@ export function chart(id: string, series: Series, { period, now }: Fleet, option
   ]
   if (limit !== null) marks.splice(1, 0, { at: (limit / top) * 100, text: show(limit), strong: true })
   return {
-    id, title: noteOf([title, why || '']), note, series, top, limit, alarm, fills, show, short: axis, marks, ahead, next, now: current, told, ...(charging && { charging }),
+    id, title: noteOf([title, why || '']), note, series, top, limit, alarm, fills, boundless, show, short: axis, marks, ahead, next, now: current, told, ...(charging && { charging }),
     figure: current === null ? null : { ...split(show(current)), red: alarm },
     range: summary && { low: show(summary.low), lowAt: clock(summary.lowAt), mean: told ? show(summary.mean) : null, high: show(summary.high), highAt: clock(summary.highAt) },
     total: told && sum ? sum(totalOf(series, told, now)) : null
@@ -203,7 +203,7 @@ export function chart(id: string, series: Series, { period, now }: Fleet, option
 export function pairOf(id: string, [first, second]: readonly [Chart | null, Chart | null], told: readonly [Told, Told], { title, why, note = noteOf(), whole = null }: Heading & { whole?: Chart | null }): Pair | null {
   if (!first || !second) return null
   const scale = whole && { top: whole.top, limit: whole.limit, alarm: whole.alarm }
-  const half = (chart: Chart, which: Told): Half => ({ ...chart, ...scale, mark: '', tone: 'rest', ...which })
+  const half = (chart: Chart, which: Told): Half => ({ ...chart, ...scale, mark: '', ...which })
   return { id, title: noteOf([title, why || '']), note, halves: [half(first, told[0]), half(second, told[1])], whole }
 }
 

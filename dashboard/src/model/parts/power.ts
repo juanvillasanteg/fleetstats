@@ -35,7 +35,6 @@ function one(host: Host): Chart | null {
 }
 
 export const power: PartView = {
-  tone: 'rest',
   name: () => say('part.power'),
   has: ({ machine, guest }) => !guest && powerOf(machine) !== null,
 

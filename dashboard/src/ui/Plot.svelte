@@ -1,16 +1,14 @@
 <!-- The part of a graph that is drawn and read: with the pointer over it or the arrow keys on it, it
-     says what there was at one moment. Of one series; of two, the second hanging down; or of two and
-     what they add up to, the first one over the whole (model/graph.ts). -->
+     says what there was at one moment. -->
 <script lang="ts">
-  import type { Look, Spec } from '../charts/plan.ts'
+  import type { Look } from '../charts/plan.ts'
   import { slotAt } from '../charts/slots.ts'
-  import { divideAll, HANGS_AT, readAt, type Read } from '../model/graph.ts'
-  import type { Tone } from '../model/view.ts'
+  import { divideAll, readAt, type Read, type Toned } from '../model/graph.ts'
   import { say } from '../text/index.ts'
-  import Graph from './Graph.svelte'
+  import Layers from './Layers.svelte'
 
   type Props = {
-    specs: readonly (Spec & { tone?: Tone })[]
+    specs: readonly Toned[]
     look: Look
     period: number
     now: number
@@ -24,23 +22,11 @@
   }
   let { specs, look, period, now, label, words, onread, onopen, skipped = false }: Props = $props()
 
-  const SHARES = [HANGS_AT, 1 - HANGS_AT]
-
   let box = $state.raw<DOMRectReadOnly>()
   let lit = $state<number | null>(null)
   const width = $derived(box?.width ?? 0)
   const height = $derived(box?.height ?? 0)
   const divided = $derived(divideAll(specs, look.style, width, period, now))
-  /** What is drawn, from the back to the front. */
-  const layers = $derived.by(() => {
-    if (specs.length < 3) return specs.map((spec, i) => ({ spec, divided: divided[i]!, height: specs.length === 1 ? height : height * SHARES[i]!, name: i ? 'half down' : 'half', whole: null }))
-    // Under a line, enough of each colour to see that one is on top of the other.
-    const [first, second, whole] = specs.map((spec) => ({ ...spec, fills: look.style === 'lines' })) as [Props['specs'][0], Props['specs'][0], Props['specs'][0]]
-    return [
-      { spec: whole, divided: divided[2]!, height, name: `over tone tone-${second.tone} weak`, whole: null },
-      { spec: first, divided: divided[0]!, height, name: `over tone tone-${first.tone}`, whole: divided[2]!.slots }
-    ]
-  })
   const count = $derived(divided[0]!.slots.length)
   const at = $derived(lit === null ? null : Math.min(lit, count - 1))
   const reads = $derived(at === null ? null : divided.map((one) => readAt(one, look.style, at)))
@@ -78,15 +64,10 @@
   onblur={() => (lit = null)}
   {onkeydown}
 >
-  {#each layers as { spec, divided, height, name, whole }, i (i)}
-    <div class={name} style:height="{height}px"><Graph {spec} {look} {divided} {whole} size={{ width, height }} lit={at} /></div>
-  {/each}
+  <Layers {specs} {look} {divided} size={{ width, height }} lit={at} />
 </div>
 
 <style>
   .plot { position: relative; height: 100%; touch-action: pan-y; overflow: clip; overflow-clip-margin: 6px; }
   .plot:focus-visible { outline-offset: 3px; border-radius: 3px; }
-  .half { position: relative; }
-  .down { transform: scaleY(-1); opacity: .62; }
-  .over { position: absolute; inset: 0; }
 </style>

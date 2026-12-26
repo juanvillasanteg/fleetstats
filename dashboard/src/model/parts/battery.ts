@@ -37,7 +37,6 @@ function paceNow({ machine }: Host, { state }: BatteryReading): string | null {
 }
 
 export const battery: PartView = {
-  tone: 'rest',
   name: () => say('part.battery'),
   has: ({ machine, guest }) => !guest && batteryOf(machine.system?.battery) !== null,
 

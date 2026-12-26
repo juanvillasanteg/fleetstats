@@ -3,7 +3,7 @@
 import { assert, describe, test } from 'orca/testing'
 import { shapesOf, slotsFor, stopsOf, type Look, type Shape, type Spec } from '../dashboard/src/charts/plan.ts'
 import { frameOf, GAP_MS, slotAt, slotsOf, type Series } from '../dashboard/src/charts/slots.ts'
-import { divide, divideAll, divideDemo, readAt } from '../dashboard/src/model/graph.ts'
+import { DEMO, divide, divideAll, divideDemo, readAt } from '../dashboard/src/model/graph.ts'
 
 const SEC = 1_000
 const MIN = 60 * SEC
@@ -121,11 +121,13 @@ describe('shapes', () => {
   test('a heatmap gives each bar the tone of its height, and leaves red for the limit', () => {
     const series = readings(360, 5 * SEC, (i) => (i < 120 ? 90 : i < 240 ? 60 : 5))
     assert.equal(inks(draw('bars', { series, alarm: false }, null, true)), 'mean h0, mean h2, mean over, mean over now')
+    assert.equal(inks(draw('bars', { series, limit: null, alarm: false, boundless: true }, null, true)), 'mean, mean now', 'but not what has no most')
   })
 
   test('the colour of a line turns to a warning at the limit, with a clean edge', () => {
     assert.deepEqual(stopsOf(spec(), { style: 'lines', heat: false }, SIZE).map(({ at, ink }) => `${ink} ${at}`), ['tone 0', 'tone 0.85', 'over 0.85', 'over 1'])
-    assert.deepEqual(stopsOf(spec({ limit: null }), { style: 'lines', heat: true }, SIZE).map(({ ink }) => ink), ['cold', 'cold', 'warm', 'warm'])
+    assert.deepEqual(stopsOf(spec({ limit: null }), { style: 'lines', heat: true }, SIZE).map(({ ink }) => ink), ['h0', 'h0', 'h1', 'h2', 'h3', 'h4', 'h4'])
+    assert.deepEqual(stopsOf(spec({ limit: null, boundless: true }), { style: 'lines', heat: true }, SIZE).map(({ ink }) => ink), ['tone', 'tone'], 'with no most, there is no high')
   })
 
   test('nothing is drawn before the size is known', () => {
@@ -210,7 +212,8 @@ describe('reading a graph', () => {
   test('where nothing was read there is no value', () => {
     assert.equal(readAt(divide(spec({ series: { t: [NOW], v: [50] } }), 'bars', 150, 30 * MIN, NOW), 'bars', 0).value, null)
   })
-  test('the sample of the settings fills any width', () => {
-    for (const style of ['bars', 'lines', 'pixels'] as const) assert.ok(divideDemo(style, 90).slots.every((slot) => slot !== null && slot.mean >= 14))
+  test('the samples of the settings have several components, and fill any width', () => {
+    assert.deepEqual(DEMO.map((specs) => specs.map(({ tone }) => tone)), [['cpu'], ['memory'], ['network', 'network']])
+    for (const style of ['bars', 'lines', 'pixels'] as const) for (const demo of DEMO.flat()) assert.ok(divideDemo(demo, style, 20).slots.every((slot) => slot !== null && slot.mean >= 14))
   })
 })

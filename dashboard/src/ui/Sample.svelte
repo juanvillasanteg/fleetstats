@@ -1,19 +1,22 @@
-<!-- A small graph that ends over its limit, in one style and one palette. -->
+<!-- A few small graphs of a host, in one style and one palette. -->
 <script lang="ts">
-  import type { Look } from '../charts/plan.ts'
-  import type { Colors } from '../data/prefs.ts'
+  import { lookOf, type Prefs } from '../data/prefs.ts'
   import { DEMO, divideDemo } from '../model/graph.ts'
-  import Graph from './Graph.svelte'
+  import Layers from './Layers.svelte'
 
-  let { look, colors }: { look: Look; colors: Colors } = $props()
-  let box = $state.raw<DOMRectReadOnly>()
-  const size = $derived({ width: box?.width ?? 0, height: box?.height ?? 0 })
+  let { style, colors }: Pick<Prefs, 'style' | 'colors'> = $props()
+  const look = $derived(lookOf({ style, colors }))
+  const boxes = $state<DOMRectReadOnly[]>([])
 </script>
 
-<div data-colors={colors}>
-  <div class="inside sample" bind:contentRect={box}><div class="tone tone-cpu"><Graph spec={DEMO} {look} {size} divided={divideDemo(look.style, size.width)} /></div></div>
+<div class="sample" data-colors={colors} aria-hidden="true">
+  {#each DEMO as specs, i (i)}
+    {const size = $derived({ width: boxes[i]?.width ?? 0, height: boxes[i]?.height ?? 0 })}
+    <div bind:contentRect={boxes[i]}><Layers {specs} {look} {size} divided={specs.map((spec) => divideDemo(spec, style, size.width))} /></div>
+  {/each}
 </div>
 
 <style>
-  .sample { position: relative; height: 40px; }
+  .sample { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 6px; height: 40px; }
+  .sample > div { position: relative; min-width: 0; }
 </style>

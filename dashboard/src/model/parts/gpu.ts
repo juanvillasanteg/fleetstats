@@ -35,7 +35,6 @@ function memory({ machine, fleet }: Host): Chart | null {
 }
 
 export const gpu: PartView = {
-  tone: 'gpu',
   name: () => say('part.gpu'),
   has: ({ machine }) => Boolean(machine.system?.gpu) || seriesOf(machine, 'gpu') !== null,
 

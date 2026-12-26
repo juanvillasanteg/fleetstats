@@ -1,11 +1,13 @@
 // What the panel remembers: the settings, the order of the hosts and what was open. Orca closes
 // the panel's page whenever another tab is picked, so all of it is saved as it changes.
-import type { Style } from '../charts/plan.ts'
+import type { Look, Style } from '../charts/plan.ts'
 import { PARTS, type Part } from '../model/host.ts'
 import { SCALES, SORTS, type Scale, type Sort } from '../model/processes.ts'
 
 export const STYLES = ['lines', 'bars', 'pixels'] as const satisfies readonly Style[]
-export const COLORS = ['grey', 'cool', 'heat'] as const
+export const COLORS = ['blue', 'vivid', 'cool', 'grey', 'traffic', 'heatmap'] as const
+/** The palettes in which the colour says how high something is, and not what it is. */
+const BY_HEIGHT: ReadonlySet<Colors> = new Set(['traffic', 'heatmap'])
 export const RATES = [100, 200, 500, 1_000, 2_000, 5_000, 10_000] as const
 export const MINUTES = [5, 15, 30] as const
 /** How the cores are seen in the panel of the processor: a small graph for each, or a map of them all. */
@@ -36,7 +38,9 @@ export type Prefs = {
 }
 export type Place = { host: string; part: Part }
 
-export const DEFAULTS: Prefs = { style: 'bars', colors: 'cool', rate: 2_000, minutes: 30, cores: 'graphs', scale: 'machine', sort: 'cpu', order: [], hosts: 1, page: null, panel: null }
+export const lookOf = ({ style, colors }: Pick<Prefs, 'style' | 'colors'>): Look => ({ style, heat: BY_HEIGHT.has(colors) })
+
+export const DEFAULTS: Prefs = { style: 'bars', colors: 'blue', rate: 2_000, minutes: 30, cores: 'graphs', scale: 'machine', sort: 'cpu', order: [], hosts: 1, page: null, panel: null }
 
 const KEY = 'fleetstats:panel'
 
@@ -67,6 +71,8 @@ const ids = (value: unknown): string[] => (Array.isArray(value) ? value.filter((
 
 /** Panels that are now in another one: a GPU's memory had its own. */
 const MOVED: ReadonlyMap<unknown, Part> = new Map([['vram', 'gpu']])
+/** Palettes that had another name: the only one by height went from green to amber. */
+const RENAMED: ReadonlyMap<unknown, Colors> = new Map([['heat', 'traffic']])
 
 /** What was saved, with the default for anything missing or not understood. */
 export function loadPrefs(store: Store | null): Prefs {
@@ -75,7 +81,7 @@ export function loadPrefs(store: Store | null): Prefs {
   const part = MOVED.get(panel.part) ?? panel.part
   return {
     style: one(STYLES, saved.style, DEFAULTS.style),
-    colors: one(COLORS, saved.colors, DEFAULTS.colors),
+    colors: one(COLORS, RENAMED.get(saved.colors) ?? saved.colors, DEFAULTS.colors),
     rate: one<number>(RATES, saved.rate, DEFAULTS.rate),
     minutes: one<number>(MINUTES, saved.minutes, DEFAULTS.minutes),
     cores: one(CORES, saved.cores, DEFAULTS.cores),

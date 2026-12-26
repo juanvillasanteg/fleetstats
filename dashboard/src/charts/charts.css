@@ -1,14 +1,14 @@
 /* The inks of plan.ts. A graph takes its tone from where it is (`--tone`, set in panel.css) and in a
-   heatmap from how high it is (.h0, cold, to .h4, warm). Red is only a warning.
+   palette by height from how high it is (.h0 to .h4). Red is only a warning.
      --b1 strong (an average), --b2 faint (up to the highest), --b0 the newest or the one being read
      --r0, --r1, --r2 the same, over a limit */
-.h0 { --tone: var(--cold); }
-.h1 { --tone: color-mix(in oklab, var(--warm) 25%, var(--cold)); }
-.h2 { --tone: color-mix(in oklab, var(--warm) 50%, var(--cold)); }
-.h3 { --tone: color-mix(in oklab, var(--warm) 75%, var(--cold)); }
-.h4 { --tone: var(--warm); }
+.h0 { --tone: var(--h0); }
+.h1 { --tone: var(--h1); }
+.h2 { --tone: var(--h2); }
+.h3 { --tone: var(--h3); }
+.h4 { --tone: var(--h4); }
 /* What a battery held while it was charging. */
-.charging { --tone: var(--green); }
+.charging { --tone: var(--charging); }
 .tone, .h0, .h1, .h2, .h3, .h4, .charging {
   --b1: color-mix(in srgb, var(--tone) var(--strong), var(--card));
   --b2: color-mix(in srgb, var(--tone) var(--faint), var(--card));
@@ -18,10 +18,12 @@
 /* The second of two that add up, and what is only estimated: the same inks but weaker, for whoever does
    not see their colours. */
 .weak, .weak :is(.h0, .h1, .h2, .h3, .h4, .charging) {
-  --b1: color-mix(in srgb, var(--tone) calc(var(--strong) * .5), var(--card));
-  --b0: color-mix(in srgb, color-mix(in srgb, var(--tone) var(--lit), var(--hi)) 58%, var(--card));
+  --b1: color-mix(in srgb, var(--tone) calc(var(--strong) * var(--less)), var(--card));
+  --b0: color-mix(in srgb, color-mix(in srgb, var(--tone) var(--lit), var(--hi)) min(100%, var(--less) * 100% + 8%), var(--card));
   --line: var(--b1);
 }
+.weak { --less: .4; }
+.weak.second { --less: var(--second); }
 
 .graph { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .graph .mean, .graph .edge { fill: var(--b1); }
@@ -46,11 +48,17 @@
 .graph .under { fill: var(--card); }
 .graph .rule { fill: color-mix(in srgb, var(--fg) 45%, transparent); }
 .graph .stop-tone { stop-color: var(--line); }
-.graph .stop-cold { stop-color: var(--cold); }
-.graph .stop-warm { stop-color: var(--warm); }
+.graph .stop-h0 { stop-color: var(--h0); }
+.graph .stop-h1 { stop-color: var(--h1); }
+.graph .stop-h2 { stop-color: var(--h2); }
+.graph .stop-h3 { stop-color: var(--h3); }
+.graph .stop-h4 { stop-color: var(--h4); }
 .graph .stop-over { stop-color: var(--red); }
-.weak .stop-cold { stop-color: color-mix(in srgb, var(--cold) 45%, var(--card)); }
-.weak .stop-warm { stop-color: color-mix(in srgb, var(--warm) 45%, var(--card)); }
+.weak .stop-h0 { stop-color: color-mix(in srgb, var(--h0) calc(var(--less) * 100%), var(--card)); }
+.weak .stop-h1 { stop-color: color-mix(in srgb, var(--h1) calc(var(--less) * 100%), var(--card)); }
+.weak .stop-h2 { stop-color: color-mix(in srgb, var(--h2) calc(var(--less) * 100%), var(--card)); }
+.weak .stop-h3 { stop-color: color-mix(in srgb, var(--h3) calc(var(--less) * 100%), var(--card)); }
+.weak .stop-h4 { stop-color: color-mix(in srgb, var(--h4) calc(var(--less) * 100%), var(--card)); }
 /* The one in front has it. */
 .weak .rule { display: none; }
 

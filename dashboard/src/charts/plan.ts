@@ -16,26 +16,29 @@ export type Spec = {
   alarm: boolean
   /** Something that fills up, drawn as solid steps, rather than something that comes and goes. */
   fills: boolean
+  /** It has no most, so its height is only against the rest of the graph: it keeps the colour of its
+   *  component in a palette that goes by height. */
+  boundless?: boolean
   /** When it was charging, for a battery: that is drawn in green. Then how high it is has no colour of
-   *  its own, not even in a heatmap, whose green would pass for it. */
+   *  its own, not even in a palette that goes by height, whose green would pass for it. */
   charging?: readonly Span[]
 }
 
 export type Look = {
   style: Style
-  /** Coloured by how high it is, from green to amber. */
+  /** Coloured by how high it is, in five steps. */
   heat: boolean
 }
 
 /** One path and the classes it is drawn with. */
 export type Shape = { ink: string; d: string }
 /** One step of the colour that runs up a line or its area: `at`, from 0 (the bottom) to 1. */
-export type Stop = { at: number; ink: 'tone' | 'cold' | 'warm' | 'over'; opacity: number }
+export type Stop = { at: number; ink: 'tone' | `h${0 | 1 | 2 | 3 | 4}` | 'over'; opacity: number }
 
 /** The side of a pixel with the space after it. */
 const DOT = 4
 const DOT_INK = 2.5
-/** Where the colour of a heatmap starts to change and where it is fully warm, in %. */
+/** Up to where it has the first of the five colours and from where the last, in %. */
 const COLD = 38
 const WARM = 74
 
@@ -50,7 +53,7 @@ export function slotsFor(style: Style, width: number): number {
   return width >= 200 ? 120 : within(Math.floor(width / 2), 4, 56)
 }
 
-/** The class that gives something its colour by how high it is, or none without a heatmap. */
+/** The class that gives something its colour by how high it is, or none in the other palettes. */
 export const heatOf = (value: number, look: Pick<Look, 'heat'>): string => (look.heat ? ` h${within(Math.round(((value - COLD) / (WARM - COLD)) * 4), 0, 4)}` : '')
 
 /** The class that gives a battery its colour, which is of whether it was charging and not of how high it is. */
@@ -69,7 +72,7 @@ export function shapesOf(spec: Spec, look: Look, slots: readonly (Slot | null)[]
     const height = whole?.[k]?.mean ?? value
     if (over(height, k)) return ' over'
     if (spec.charging) return chargingOf(spec, slots[k]!.at)
-    return heatOf((height / spec.top) * 100, look)
+    return spec.boundless ? '' : heatOf((height / spec.top) * 100, look)
   }
   const draw = { bars: spec.fills ? steps : bars, lines, pixels }[look.style]
   draw({ spec, slots, frame, ...size, lit, part: whole !== null, add, over, tint })
@@ -208,17 +211,16 @@ function pixels({ spec, slots, width, height, lit, add }: Pen): void {
 const pixelLimit = (spec: Spec, height: number): number | null => (spec.limit === null ? null : Math.round((spec.limit / spec.top) * Math.max(3, Math.floor(height / DOT))))
 
 /** The colour that runs up a line (or its pixels), and up the area under it when `area` is given:
- *  its tone, or cold to warm in a heatmap, and the warning from the limit up. */
+ *  its tone, or the five that go by height, and the warning from the limit up. */
 export function stopsOf(spec: Spec, look: Look, size: Size, area = false): Stop[] {
   const rows = look.style === 'pixels' ? pixelLimit(spec, size.height) : null
   const limit = rows !== null ? (rows * DOT - (DOT - DOT_INK) / 2) / Math.max(1, size.height) : spec.limit === null ? null : spec.limit / spec.top
   const opacity = (at: number): number => (area ? round((spec.fills ? 0.16 : 0.04) + at * (spec.fills ? 0.26 : 0.36)) : 1)
-  const inks: [number, Stop['ink']][] = look.heat && !spec.charging
+  const inks: [number, Stop['ink']][] = look.heat && !spec.charging && !spec.boundless
     ? [
-        [0, 'cold'],
-        [COLD / 100, 'cold'],
-        [WARM / 100, 'warm'],
-        [1, 'warm']
+        [0, 'h0'],
+        ...([0, 1, 2, 3, 4] as const).map((k): [number, Stop['ink']] => [(COLD + ((WARM - COLD) * k) / 4) / 100, `h${k}`]),
+        [1, 'h4']
       ]
     : [
         [0, 'tone'],

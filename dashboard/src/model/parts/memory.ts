@@ -124,7 +124,6 @@ function pressureGraph({ machine, fleet }: Host, memory: Memory): Block[] {
 }
 
 export const memory: PartView = {
-  tone: 'memory',
   name: () => say('part.memory'),
   has: ({ machine }) => readable(machine) !== null,
 

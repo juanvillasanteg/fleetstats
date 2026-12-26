@@ -24,7 +24,7 @@
 
 <!-- One big target for the mouse; the button with its name is the same for the keyboard. -->
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<section class={['card tone', `tone-${card.part === 'processes' ? by : card.tone}`, card.wide && 'wide']} data-part={card.part} onclick={onopen}>
+<section class={['card tone', `tone-${card.part === 'processes' ? by : card.part}`, card.wide && 'wide']} data-part={card.part} onclick={onopen}>
   <h2>
     <button type="button" aria-label={say('part.open', { part: card.name, host })}><Icon name={card.part} size={15} /><span class="cut">{card.name}</span></button>
     {#if sorted}

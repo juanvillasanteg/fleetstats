@@ -46,7 +46,6 @@ function coresOf({ machine, fleet, cores }: Host): PanelBlock[] {
 }
 
 export const cpu: PartView = {
-  tone: 'cpu',
   name: () => say('part.cpu'),
   has: ({ machine }) => machine.cpu.percent !== null || seriesOf(machine, 'tot') !== null,
 

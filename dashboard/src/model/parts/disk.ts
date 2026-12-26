@@ -18,7 +18,7 @@ function flow(host: Host): Pair | null {
   const disk = host.machine.system?.disk
   const read = chartOf(host, 'dr', { ...RATE, title: say('block.read'), now: disk?.readBytesPerSec ?? null })
   const written = chartOf(host, 'dw', { ...RATE, title: say('block.written'), now: disk?.writeBytesPerSec ?? null })
-  return pairOf('disk', [read, written], [{ mark: say('mark.read') }, { mark: say('mark.written') }], {
+  return pairOf('disk', [read, written], [{ tone: 'disk', mark: say('mark.read') }, { tone: 'disk', mark: say('mark.written') }], {
     title: say('block.activity'),
     note: noteOf(oldOf(disk?.ioAgeMs))
   })
@@ -27,7 +27,6 @@ function flow(host: Host): Pair | null {
 const tubeOf = (volume: VolumeReading): Tube => ({ name: volume.name, full: fullness(volume), value: say('note.freeOf', { free: diskSize(volume.totalBytes - volume.usedBytes), total: diskSize(volume.totalBytes) }) })
 
 export const disk: PartView = {
-  tone: 'rest',
   name: () => say('part.disk'),
   has: ({ machine }) => Boolean(machine.system?.disk) || seriesOf(machine, 'dr') !== null,
 
