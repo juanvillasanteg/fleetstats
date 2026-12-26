@@ -76,7 +76,8 @@ writeFileSync(at('config'), [block('this-computer'), block('liar', `Port ${(liar
 writeFileSync(at('mistaken'), `${block('bad-config')}\n  Hostnme here\n`)
 // The `ssh` the plugin finds first: the real one, with that configuration. Of an option that is given
 // twice it takes the first, so it can be told to wait for longer than the plugin tells it.
-const real = execFileSync('/bin/sh', ['-c', 'command -v ssh'], { encoding: 'utf8' }).trim()
+const onPath = (name: string): string => execFileSync('/bin/sh', ['-c', `command -v ${name}`], { encoding: 'utf8' }).trim()
+const real = onPath('ssh')
 writeFileSync(at('ssh'), `#!/bin/sh\nexec '${real}' \${FLEETSTATS_SMOKE_WAIT:+-o ConnectTimeout=\$FLEETSTATS_SMOKE_WAIT} -F "\${FLEETSTATS_SMOKE_CONFIG:-${at('config')}}" "$@"\n`)
 chmodSync(at('ssh'), 0o755)
 process.env.PATH = `${folder}:${process.env.PATH}`
@@ -86,8 +87,9 @@ sshd.stderr.on('data', (text) => (said += String(text)))
 await until(() => said.includes('Server listening'), 20)
 
 // A program with a new line in its name, which anyone on a host can have, on a shell and an `ls`
-// that are not those of the tests. This one itself: a Mac does not run a copy of what is its own.
-copyFileSync(process.execPath, at('mi\nner'))
+// that are not those of the tests. Node, also from Orca's program: a Mac does not run a copy of that one,
+// nor of what is its own.
+copyFileSync(onPath('node'), at('mi\nner'))
 const { child: odd, started } = startChild(at('mi\nner'))
 
 /** The processes the connection has running here. */

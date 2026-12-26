@@ -20,7 +20,8 @@ theirs=$(BUN_BE_BUN=1 "$(dirname "$(command -v orca)")/../runtime/bun-aot/orca-r
 cd "$RUNNER_TEMP"
 curl -fsSL --retry 3 -o bun.zip "https://github.com/oven-sh/bun/releases/download/bun-v$BUN/$name.zip"
 echo "$sha256  bun.zip" | if command -v sha256sum >/dev/null; then sha256sum -c -; else shasum -a 256 -c -; fi
-unzip -q bun.zip
+# The Git Bash of GitHub's Windows has no unzip.
+if [ "$RUNNER_OS" = Windows ]; then 7z x -y bun.zip >/dev/null; else unzip -q bun.zip; fi
 ours=$("$name/bun" --revision)
 [ "$ours" = "$theirs" ] || { echo "::error::The tests would run in Bun $ours, and Orca has $theirs: change .github/bun.sh"; exit 1; }
 echo "Bun $ours, as in Orca"

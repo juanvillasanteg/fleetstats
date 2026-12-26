@@ -97,11 +97,11 @@ export function ownCpu(cpu: number | null | undefined, [before, last]: readonly 
 /** What runs this: Node, or Bun inside Orca's program (in-orca.ts), which says which Node it is like too. */
 export const RUNTIME = process.versions.bun ? `Bun ${process.versions.bun}, in Orca's program` : `Node ${process.version}`
 
-/** Starts another process of this program, or of its copy in `file`, that is ended by whoever asks; and when
+/** Starts another process of this program, or of the Node in `file`, that is ended by whoever asks; and when
  *  that was: between those two seconds. */
 export function startChild(file = process.execPath): { child: ChildProcess; started: [least: number, most: number] } {
   const before = Date.now() / 1000
-  const child = spawn(file, [...(process.versions.bun ? RUN_SCRIPT : []), path.join(import.meta.dirname, 'wait.ts')], { stdio: 'ignore', windowsHide: true })
+  const child = spawn(file, [...(process.versions.bun && file === process.execPath ? RUN_SCRIPT : []), path.join(import.meta.dirname, 'wait.ts')], { stdio: 'ignore', windowsHide: true })
   return { child, started: [before, Date.now() / 1000] }
 }
 
