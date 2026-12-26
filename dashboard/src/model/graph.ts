@@ -78,6 +78,9 @@ function momentsOf({ t, v }: Series, slots: readonly (Slot | null)[], frame: Fra
   return i < 0 ? out : [i, ...out]
 }
 
+/** What is drawn of a part of `whole`, with no peak. */
+const partOf = (whole: number, part: number, at: number): Slot => ({ mean: part, peak: part, pick: part, at, whole })
+
 /** Two parts and their whole with the newest reading of the whole in their last stretch. The first part is what
  *  the second leaves of it, for its own figure is rounded. If they were not known in that reading, there is only
  *  the whole; and while there is no whole, each one has its own newest. */
@@ -85,7 +88,7 @@ function endTogether(divided: Divided[], newest: readonly (Newest | null)[]): Di
   const [first, second, whole] = newest
   if (!whole) return divided[2]!.slots.at(-1) ? divided : divided.map((one, k) => level(endAtNewest(one, newest[k]!)))
   const { at, value, said } = whole
-  const slotOf = (mean: number): Slot => ({ mean, peak: mean, pick: mean, at, whole: value })
+  const slotOf = (part: number): Slot => partOf(value, part, at)
   // The history may not have the reading of the figures yet: they are all of one or of the other.
   const isOfIt = (part: Newest | null | undefined): part is Newest => part?.at === at && part.said === said
   const parts = isOfIt(first) && isOfIt(second) ? [slotOf(value - second.value), slotOf(second.value)] : [null, null]
@@ -96,8 +99,8 @@ function endTogether(divided: Divided[], newest: readonly (Newest | null)[]): Di
  *  read at the same moments: then each is its average alone, with no peak, and a line goes through all of
  *  them where it does through the whole. What stands out in one does not in the others, and a part could
  *  come to more than the whole. Where the whole is not known, a part that is has its own. Where the parts are
- *  not known at some moment of it, all that the stretch comes to is shared out as while they were, and a line
- *  goes through one of the moments at which they were; but if that is too little of it, there are no parts. */
+ *  not known at some moment of it, a bar shares out all that it comes to as while they were, unless that is too
+ *  little of it; and a line and a column of pixels, which are of a moment, have parts if they are known at that. */
 export function divideAll(specs: readonly Spec[], style: Style, width: number, period: number, now: number): Divided[] {
   const sum = specs[2]?.series
   if (!sum) return specs.map((spec) => divide(spec, style, width, period, now))
@@ -106,41 +109,41 @@ export function divideAll(specs: readonly Spec[], style: Style, width: number, p
   const all = specs.map(({ series }) => slotsOf(averages(series), frame))
   const whole = all[2]!
   const isApart = sum.t.map((_, i) => specs.every(({ series }) => known(series.v[i])))
-  // For how much of the time that the whole is known in each stretch they all are.
-  const told = slotsOf({ ...averages(sum), v: sum.v.map((value, i) => (known(value) ? Number(isApart[i]) : null)) }, frame)
-  // The three of them, only at the moments at which they all are.
-  const apart = specs.map(({ series: { t, v, minutes } }): Series => ({ t, v: v.map((value, i) => (isApart[i] ? value : null)), minutes }))
-  const along = apart.map((series) => slotsOf(series, frame))
-  const moments = momentsOf(apart[2]!, along[2]!, frame)
+  const moments = momentsOf(sum, whole, frame)
   const times = moments.map((i) => sum.t[i]!)
   const isRead = new Set(times)
-  // What each was at in the moments that the whole is drawn by, and from one to the next.
-  const picks = apart.map(({ v }) => slotsOf({ t: times, v: moments.map((i) => v[i]) }, frame))
-  const divided = all.map((slots, i): Divided => ({
-    frame,
-    slots: slots.map((own, k): Slot | null => {
-      const [slot, at, of] = [whole[k], picks[i]![k], picks[2]![k]]
-      const [part, all] = [along[i]![k]?.mean ?? 0, along[2]![k]?.mean ?? 0]
-      // Of one that did nothing but while they were not known, there is no saying how it is shared out.
-      const isSplit = slot && at && of && (told[k]?.mean ?? 0) >= PARTS_KNOWN && (all > 0 || slot.mean === 0)
-      if (!isSplit) return own && (i === 2 || !slot) ? { ...own, peak: own.mean } : null
-      // Of a stretch with no reading there is no more than what is drawn in it.
-      const isOwn = isRead.has(of.at)
-      const mean = isOwn ? slot.mean && slot.mean * (part / all) : at.pick
-      return { mean, peak: mean, pick: at.pick, at: of.at, ...(i < 2 && { whole: isOwn ? slot.mean : of.pick }) }
-    })
-  }))
+  /** What something was at in the moments that the whole is drawn by, and from one to the next, as the whole. */
+  const drawnBy = (valueAt: (i: number) => number | null | undefined): (Slot | null)[] => slotsOf({ t: times, v: moments.map(valueAt) }, frame)
+  const picks = specs.map(({ series }) => drawnBy((i) => series.v[i]))
+  const isTold = drawnBy((i) => Number(isApart[i])).map((slot) => slot?.pick === 1)
+  // For how much of the time that the whole is known in each stretch they all are, and what each was then.
+  const share = slotsOf({ ...averages(sum), v: sum.v.map((value, i) => (known(value) ? Number(isApart[i]) : null)) }, frame)
+  const along = specs.map(({ series }) => slotsOf({ ...averages(series), v: series.v.map((value, i) => (isApart[i] ? value : null)) }, frame))
+  const drawnIn = (i: number, k: number): Slot | null => {
+    const slot = whole[k]
+    const own = all[i]![k]
+    if (i === 2 || !slot) return own ? { ...own, peak: own.mean } : null
+    // Of a stretch with no reading there is no more than what is drawn in it.
+    if (style !== 'bars' || !isRead.has(slot.at)) return isTold[k] ? partOf(slot.pick, picks[i]![k]!.pick, slot.at) : null
+    if (share[k]!.mean < PARTS_KNOWN) return null
+    const then = along[2]![k]!.mean
+    // Of one that did nothing but while they were not known, there is no saying how it is shared out.
+    if (then === 0 && slot.mean > 0) return null
+    return partOf(slot.mean, slot.mean && slot.mean * (along[i]![k]!.mean / then), slot.at)
+  }
+  const divided = all.map((slots, i): Divided => ({ frame, slots: slots.map((_, k) => drawnIn(i, k)) }))
   return style === 'lines' ? divided : endTogether(divided, specs.map((spec) => newestOf(spec, now)))
 }
 
 /** What is drawn of two parts and their whole, from the back to the front: the whole, or the second one
  *  alone where the first is not known; the first one over it; and `alone`, the whole where neither part is
- *  told from the other, if there is any such stretch. */
-export function layersOf([first, second, whole]: readonly Divided[]): { behind: Divided; front: Divided; alone: Divided | null } {
-  const apart = (k: number): boolean => Boolean(first!.slots[k] ?? second!.slots[k])
-  const alone = whole!.slots.map((slot, k) => (apart(k) ? null : slot))
+ *  told from the other, if there is any such stretch. A line goes to that from the stretches at its sides. */
+export function layersOf([first, second, whole]: readonly Divided[], style: Style): { behind: Divided; front: Divided; alone: Divided | null } {
+  const isApart = whole!.slots.map((_, k) => Boolean(first!.slots[k] ?? second!.slots[k]))
+  const isAlone = whole!.slots.map((slot, k) => slot !== null && !isApart[k])
+  const alone = whole!.slots.map((slot, k) => (isAlone[k] || (style === 'lines' && (isAlone[k - 1] || isAlone[k + 1])) ? slot : null))
   return {
-    behind: { frame: whole!.frame, slots: whole!.slots.map((slot, k) => (apart(k) ? (slot ?? (first!.slots[k] ? null : second!.slots[k]!)) : null)) },
+    behind: { frame: whole!.frame, slots: whole!.slots.map((slot, k) => (isApart[k] ? (slot ?? (first!.slots[k] ? null : second!.slots[k]!)) : null)) },
     front: first!,
     alone: alone.some(Boolean) ? { frame: whole!.frame, slots: alone } : null
   }

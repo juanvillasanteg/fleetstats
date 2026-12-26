@@ -206,7 +206,7 @@ describe('two series that add up', () => {
   test('while one is not known the other is as it was, and there is no whole', () => {
     for (const style of ['bars', 'lines', 'pixels'] as const) {
       const [a, b, whole] = all(style, without(1, (i) => i < 200))
-      const before = all(style)[0]!.slots
+      const before = divide(specs[0]!, style, SIZE.width, 30 * MIN, NOW).slots
       assert.deepEqual([b!.slots[0], whole!.slots[0]], [null, null], style)
       assert.ok(a!.slots.every((slot) => slot !== null), style)
       assert.equal(a!.slots[1]!.mean, before[1]!.mean, style)
@@ -225,7 +225,7 @@ describe('two series that add up', () => {
   test('and the second alone, where the first is not known, is behind it as the whole would be', () => {
     const divided = all('bars', without(0, (i) => i < 200))
     assert.deepEqual([divided[0]!.slots[0], divided[2]!.slots[0]], [null, null])
-    const { behind, alone } = layersOf(divided)
+    const { behind, alone } = layersOf(divided, 'bars')
     assert.equal(behind.slots[0], divided[1]!.slots[0])
     assert.equal(behind.slots.at(-1), divided[2]!.slots.at(-1))
     assert.equal(alone, null)
@@ -236,9 +236,9 @@ describe('two series that add up', () => {
     const some = specs.map((one, k) => (k === 2 ? one : { ...one, series: { t: one.series.t, v: one.series.v.map((value, i) => (missing(i) ? null : value)) } }))
     for (const style of ['bars', 'lines', 'pixels'] as const) {
       const divided = all(style, some)
-      const { behind, front, alone } = layersOf(divided)
+      const { behind, front, alone } = layersOf(divided, style)
       const which = divided[2]!.slots.map((_, k) => [behind, front, alone!].map(({ slots }) => (slots[k] ? 1 : 0)).join(''))
-      assert.deepEqual([...new Set(which)], ['001', '110'], style)
+      assert.deepEqual([...new Set(which)], style === 'lines' ? ['001', '111', '110'] : ['001', '110'], `${style}: a line has no hole between one and the other`)
       assert.equal(alone!.slots[0], divided[2]!.slots[0])
     }
   })
@@ -249,7 +249,7 @@ describe('two series that add up', () => {
     const system = load.map((value, i) => (isTold(i) ? value * 0.6 : null))
     return [system.map((value, i) => value !== null ? load[i]! - value : null), system, load].map((v) => spec({ series: { t, v }, limit: null, alarm: false }))
   }
-  test('a stretch has its parts while they are known for three quarters of it at least, and else says only the whole', () => {
+  test('a bar has its parts while they are known for three quarters of it at least, and a moment if they are known at it; else they say only the whole', () => {
     const from = 186
     const cases: [name: string, isTold: (i: number) => boolean, always?: true][] = [['from then on', (i) => i >= from], ['until then', (i) => i < from], ['one in three not', (i) => i % 3 !== 0], ['but once', (i) => i !== from, true]]
     for (const [name, isTold, always] of cases) for (const style of ['bars', 'lines', 'pixels'] as const) {
@@ -262,15 +262,16 @@ describe('two series that add up', () => {
         assert.ok(slot && sum !== null, name)
         const readings = first.t.flatMap((t, i) => (t > frame.start + k * frame.step && t <= frame.start + (k + 1) * frame.step ? [i] : []))
         // The last one is not over.
-        if (k < slots.length - 1) assert.equal(user !== null && system !== null, readings.filter(isTold).length >= readings.length * 0.75, `${name}, ${style}, ${k}`)
+        const isApart = style === 'bars' ? readings.filter(isTold).length >= readings.length * 0.75 : isTold(first.t.indexOf(slot.at))
+        if (k < slots.length - 1) assert.equal(user !== null && system !== null, isApart, `${name}, ${style}, ${k}`)
         assert.equal(user === null, system === null)
         if (user === null) return void (whole += 1)
         assert.ok(Math.abs(user! + system! - sum!) < 1e-9, `${name}, ${style}, ${k}: ${user} and ${system} of ${sum}`)
         assert.ok(Math.abs(system! - sum! * 0.6) < 1e-9, 'six tenths of it, as in every reading that says so')
       })
-      assert.ok(always ? whole === 0 : whole > 0, `${name}, ${style}: ${whole}`)
+      assert.ok(always ? whole <= (style === 'bars' ? 0 : 1) : whole > 0, `${name}, ${style}: ${whole}`)
       // And one without them is drawn whole.
-      const { alone, behind } = layersOf(divided)
+      const { alone, behind } = layersOf(divided, 'bars')
       assert.deepEqual((alone ?? { slots: slots.map(() => null) }).slots.map(Boolean), behind.slots.map((slot) => !slot))
     }
   })
@@ -285,11 +286,15 @@ describe('two series that add up', () => {
     const [user, own, whole] = drawn('bars')
     assert.deepEqual([user, own, whole].map((slot) => Math.round(slot!.mean * 100) / 100), [30.75, 10.25, 41])
     assert.equal(user!.whole, whole!.mean)
-    // What is read of a line is of a moment: one of those at which it is all known.
+    // A line and a column of pixels are of the moment that stands out, though nobody knows its parts.
     for (const style of ['lines', 'pixels'] as const) {
-      const slots = drawn(style)
-      assert.deepEqual(slots.map(({ pick }) => pick), [30, 10, 40], style)
-      assert.ok(slots.every(({ at }) => at === slots[0]!.at && load.t.includes(at) && at !== then), style)
+      const [first, second, peak] = drawn(style)
+      assert.deepEqual([first, second, peak!.pick, peak!.at], [null, null, 100, then], style)
+      const divided = all(style, parts)
+      assert.equal(divided[0]!.slots.filter((slot) => slot === null).length, 1, 'and only of that one')
+      const { alone } = layersOf(divided, style)
+      const shapes = shapesOf(parts[2]!, { style, heat: false }, alone!.slots, alone!.frame, SIZE, null)
+      if (style === 'lines') assert.match(shapes.find(({ ink }) => ink === 'line')!.d, /^M[^M]*C[^M]* 0C[^M]*$/, 'one line, up to the top and down again')
     }
     // Of a stretch that did nothing but in that reading, nobody knows what it did.
     const idle = [system.map((value) => value && 0), system.map((value) => value && 0), load.v.map((value) => (value === 100 ? value : 0))].map((v) => spec({ series: { t: load.t, v }, limit: 85, alarm: false }))
