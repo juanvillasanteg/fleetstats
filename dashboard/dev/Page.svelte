@@ -36,6 +36,8 @@
   const shown = $state(readAddress(location.search))
   /** Where the frame starts. Only other hosts or another reader start it again: the rest it is told. */
   let start = $state(writeAddress(readAddress(location.search)))
+  /** How many times it has started: it can be from the same address. */
+  let starts = $state(0)
   let frame: HTMLIFrameElement | undefined = $state()
   let hosts: Told['hosts'] = $state.raw([])
   /** The host that is open, once it is there: with no readings there is none. */
@@ -75,6 +77,7 @@
     hosts = []
     waiting = {}
     start = writeAddress(shown)
+    starts += 1
   }
   function gather(scene: Address['scene']): void {
     shown.scene = scene
@@ -156,7 +159,7 @@
   </label>
 </header>
 <main>
-  {#key start}
+  {#key starts}
     <iframe bind:this={frame} title="FleetStats" src="./frame.html{start}" style:width="{shown.width}px" style:height={shown.height && `${shown.height}px`} {onload}></iframe>
   {/key}
 </main>
