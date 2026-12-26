@@ -2,7 +2,6 @@
 // hosts, or on the readings of this computer. It does what src/main.ts does, keeping hold of the
 // panel so that the bar can change it without starting it again.
 import { mount } from 'svelte'
-import type { FrameOrca } from '../src/data/feed.ts'
 import type { Prefs } from '../src/data/prefs.ts'
 import { label } from '../src/model/fleet.ts'
 import type { Part } from '../src/model/host.ts'
@@ -13,7 +12,7 @@ import '../src/ui/panel.css'
 import '../src/charts/charts.css'
 import { readAddress, writeAddress } from './address.ts'
 import { fakeOrca } from './fake-orca.ts'
-import { realOrca } from './real-orca.ts'
+import { realOrca, shell } from './real-orca.ts'
 import { SCENES } from './samples.ts'
 import { THEMES, type Theme } from './themes.ts'
 
@@ -36,8 +35,8 @@ dress(address.theme)
 // The panel remembers what the address says, and the browser nothing: two tabs do not mix.
 if (address.scene !== 'real') address.prefs.hosts = SCENES[address.scene](Date.now()).length
 Object.defineProperty(window, 'localStorage', { value: { getItem: () => JSON.stringify(address.prefs), setItem() {} } })
-const { scene, live, broken, wait, over, aliases, fahrenheit, refuses } = address
-const panel = new Panel(scene === 'real' ? realOrca(fahrenheit) : (fakeOrca({ scene, live, broken, wait, fahrenheit, refuses, ssh: address.try ?? 'same', ...(aliases && { aliases: [] }) }).orca as FrameOrca))
+const { scene, live, broken, wait, over, aliases, fahrenheit, refuses, links } = address
+const panel = new Panel(scene === 'real' ? realOrca(fahrenheit) : { ...fakeOrca({ scene, live, broken, wait, fahrenheit, refuses, ssh: address.try ?? 'same', ...(aliases && { aliases: [] }) }).orca, shell: links ? undefined : shell })
 mount(App, { target: document.getElementById('app')!, props: { panel } })
 if (over === 'settings') panel.openSettings()
 if (over === 'ssh') {

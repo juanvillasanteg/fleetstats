@@ -240,6 +240,25 @@ test('reads settings, and follows a change', async () => {
   await t.mounted.deactivate()
 })
 
+test('says which Orca this is, asked of its command only when a panel wants to know', async () => {
+  const t = await mount()
+  const asked = () => t.cli.count((args) => args[0] === 'status')
+  await t.settle()
+  assert.equal(asked(), 0)
+  const usual = t.cli.respond
+  const answers = (status: unknown) => (t.cli.respond = (args) => (args[0] === 'status' ? okResult(envelope(status)) : usual(args)))
+  answers({ runtime: { state: 'ready', appVersion: '1.4.300' } })
+  assert.deepEqual(await t.mounted.request('fleet.about'), { orca: '1.4.300' })
+  assert.equal(asked(), 1)
+  for (const status of [null, {}, { runtime: { appVersion: 7 } }, { runtime: { appVersion: 'one of /home/ana' } }]) {
+    answers(status)
+    assert.deepEqual(await t.mounted.request('fleet.about'), { orca: null })
+  }
+  t.cli.respond = () => ({ ...okResult(''), spawnError: 'spawn EACCES' })
+  assert.deepEqual(await t.mounted.request('fleet.about'), { orca: null })
+  await t.mounted.deactivate()
+})
+
 test('fleet.retry reads a machine now, and refuses a request without an id', async () => {
   const t = await mount()
   await t.mounted.request('fleet.heartbeat')

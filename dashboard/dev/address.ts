@@ -13,6 +13,7 @@
 //           what a person chooses in the panel, when it is not what it starts with (prefs.ts)
 //   unit    fahrenheit: the plugin's settings in Orca say so
 //   save    refused: Orca does not let them be changed
+//   links   none: Orca cannot open a page in the browser
 //   over    settings, or ssh: how the host of `page` is connected to, or how to add one with no page
 //   try     what comes of trying to connect to it: one of TRIES (fake-orca.ts); with `over=ssh`, a
 //           name is picked and tried as it opens
@@ -47,6 +48,7 @@ export type Address = {
   aliases: 'none' | null
   fahrenheit: boolean
   refuses: boolean
+  links: 'none' | null
   prefs: Prefs
 }
 
@@ -80,13 +82,14 @@ export function readAddress(search: string): Address {
     aliases: query.get('aliases') === 'none' ? 'none' : null,
     fahrenheit: query.get('unit') === 'fahrenheit',
     refuses: scene !== 'real' && query.get('save') === 'refused',
+    links: scene !== 'real' && query.get('links') === 'none' ? 'none' : null,
     // The panel's own rules say what of it is understood.
     prefs: loadPrefs({ getItem: () => JSON.stringify(saved), setItem() {} })
   }
 }
 
 /** The address that says this. What is as it starts is left out, but for the scene. */
-export function writeAddress({ scene, theme, width, height, live, broken, wait, over, try: tried, aliases, fahrenheit, refuses, prefs }: Address): string {
+export function writeAddress({ scene, theme, width, height, live, broken, wait, over, try: tried, aliases, fahrenheit, refuses, links, prefs }: Address): string {
   const query = new URLSearchParams({ scene })
   if (theme !== 'dark') query.set('theme', theme)
   if (width !== WIDTH) query.set('width', String(width))
@@ -100,6 +103,7 @@ export function writeAddress({ scene, theme, width, height, live, broken, wait, 
   for (const id of prefs.order) query.append('order', id)
   if (fahrenheit) query.set('unit', 'fahrenheit')
   if (refuses) query.set('save', 'refused')
+  if (links) query.set('links', links)
   if (!live) query.set('live', '0')
   if (broken) query.set('broken', broken)
   if (wait !== undefined) query.set('wait', String(wait))

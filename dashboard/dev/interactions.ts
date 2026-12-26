@@ -1,6 +1,7 @@
 // The built panel used as a person uses it, in a real browser: `npm run test:panel`. Not a
 // *.test.ts file, so that `orca plugin test`, which has no browser, leaves it alone.
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { after, before, describe, test } from 'node:test'
 import type { Browser, Locator, Page } from 'playwright-core'
 import type { MachineView } from '../../src/model.ts'
@@ -522,6 +523,73 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await said.waitFor({ state: 'detached' })
       assert.deepEqual([await units(page), await temperatures(page)], [['°C false', '°F true'], inFahrenheit(before)])
     }))
+
+  /** Opens the settings, and gives what is at the end of them. */
+  const openAbout = async (page: Page): Promise<Locator> => {
+    await page.locator('[data-layer]:not([inert])').getByRole('button', { name: 'Options' }).click()
+    await page.getByRole('menuitem', { name: 'Settings' }).click()
+    return page.locator('[data-layer="settings"] .card').last()
+  }
+  const openedPages = (page: Page): Promise<string[]> => page.evaluate(() => window.fake.opened)
+  const { version } = JSON.parse(readFileSync(new URL('../../orca-plugin.json', import.meta.url), 'utf8')) as { version: string }
+  const REPOSITORY = 'https://github.com/juanvillasanteg/fleetstats'
+
+  test('the version is that of the manifest, and only what is pressed opens a page, with nothing of any host in it', async () => {
+    for (const [scene, system] of [['full', 'Windows, x64'], ['ssh', 'Windows, x64'], ['one', 'macOS, arm64'], ['sparse', 'Linux, x64']] as const) {
+      await on({ scene, live: false }, async (page) => {
+        const outside: string[] = []
+        page.on('request', (request) => outside.push(request.url()))
+        const about = await openAbout(page)
+        assert.equal(await about.locator('h2').innerText().then((text) => text.replace(/\s+/g, ' ')), `FleetStats Version ${version}`)
+        await drawn(page)
+        assert.deepEqual(await openedPages(page), [], 'nothing until it is pressed')
+        await about.getByRole('button', { name: 'Report a problem' }).click()
+        await about.getByRole('button', { name: 'Star on GitHub' }).click()
+        const [report, star, ...more] = await openedPages(page)
+        assert.deepEqual([star, more], [REPOSITORY, []])
+        const { origin, pathname, searchParams } = new URL(report!)
+        assert.equal(origin + pathname, `${REPOSITORY}/issues/new`)
+        assert.deepEqual(Object.fromEntries(searchParams), { template: 'problem.yml', version: `FleetStats ${version}, Orca 1.4.321`, system })
+        assert.deepEqual([outside, await about.getByRole('status').innerText()], [[], ''], 'and the panel asks the network for nothing')
+      })
+    }
+  })
+
+  test('a report has what is known: not the version of Orca with an earlier worker, nor the system before any reading', async () => {
+    const reported = async (page: Page): Promise<Record<string, string>> => {
+      await (await openAbout(page)).getByRole('button', { name: 'Report a problem' }).click()
+      return Object.fromEntries(new URL((await openedPages(page))[0]!).searchParams)
+    }
+    await on({ old: true, live: false }, async (page) => assert.deepEqual(await reported(page), { template: 'problem.yml', version: `FleetStats ${version}`, system: 'Windows, x64' }))
+    await on({ broken: 'error' }, async (page) => {
+      await page.getByText('Orca is not answering').first().waitFor()
+      assert.deepEqual(await reported(page), { template: 'problem.yml', version: `FleetStats ${version}` })
+    })
+  })
+
+  test('saying no to Orca is no error, and a page that cannot be opened leaves its address to be copied', async () => {
+    await on({ live: false, opens: 'cancelled' }, async (page) => {
+      const about = await openAbout(page)
+      const before = await about.innerText()
+      await about.getByRole('button', { name: 'Star on GitHub' }).click()
+      await drawn(page)
+      assert.deepEqual([await openedPages(page), await about.innerText()], [[REPOSITORY], before])
+    })
+    for (const opens of ['consent-unavailable', 'rate_limited', 'nowhere'] as const) {
+      await on({ live: false, opens }, async (page) => {
+        const about = await openAbout(page)
+        const address = about.getByRole('status').locator('code')
+        await about.getByRole('button', { name: 'Star on GitHub' }).click()
+        await address.getByText(REPOSITORY, { exact: true }).waitFor()
+        await about.getByRole('button', { name: 'Report a problem' }).click()
+        await address.getByText('template=problem.yml').waitFor()
+        assert.match(await about.getByRole('status').innerText(), /^Orca could not open it/)
+        await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text: string) => void Object.assign(window, { copied: text }) } }))
+        await about.getByRole('button', { name: 'Copy' }).click()
+        assert.equal(await page.evaluate(() => (window as { copied?: string }).copied), await address.textContent())
+      })
+    }
+  })
 
   test('one button says how much time the graphs cover and changes it, in the overview, on a page and in a panel', () =>
     on(at('linux-amd', 'gpu'), async (page) => {
@@ -3121,7 +3189,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   for (const ssh of ['same', 'key-unknown', 'key-changed'] as const) {
     test(`nor of connecting to a host, when it is ${ssh}, or of the settings`, () =>
-      on({ ...at('linux-amd'), scene: 'three', ssh, refuses: true, aliases: ['render', 'a-name-that-is-much-longer-than-any-panel-has-room-for-in-one-line.example.com'] }, async (page) => {
+      on({ ...at('linux-amd'), scene: 'three', ssh, refuses: true, opens: 'nowhere', aliases: ['render', 'a-name-that-is-much-longer-than-any-panel-has-room-for-in-one-line.example.com'] }, async (page) => {
         await connect(page)
         const fits = async (): Promise<void> => {
           for (const width of [240, 300, 406]) {
@@ -3139,6 +3207,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         const settings = page.locator('[data-layer="settings"]')
         await settings.getByRole('button', { name: 'Fahrenheit' }).click()
         await settings.getByText('Orca did not save it').waitFor()
+        await settings.getByRole('button', { name: 'Report a problem' }).click()
+        await settings.getByText('Orca could not open it').waitFor()
         for (const width of [240, 264, 300, 406]) {
           await page.setViewportSize({ width, height: 900 })
           await drawn(page)

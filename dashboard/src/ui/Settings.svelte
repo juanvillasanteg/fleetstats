@@ -2,9 +2,11 @@
      sample is the real drawing, with what is chosen in the other row. -->
 <script lang="ts">
   import { COLORS, RATES, STYLES } from '../data/prefs.ts'
+  import { REPOSITORY } from '../model/report.ts'
   import { rowsOf } from '../model/ssh.ts'
   import { figure, say } from '../text/index.ts'
   import { pace } from '../text/figures.ts'
+  import Copyable from './Copyable.svelte'
   import Icon from './Icon.svelte'
   import type { Panel } from './panel.svelte.ts'
   import Sample from './Sample.svelte'
@@ -16,6 +18,12 @@
   const unit = $derived(panel.fahrenheit === null ? null : panel.fahrenheit ? 'fahrenheit' : 'celsius')
   const hosts = $derived(rowsOf(panel.machines, panel.listed ? panel.chosen : []))
   const rates = RATES.map((value) => ({ value: value as number, text: figure(value / 1_000, value < 1_000 ? 1 : 0), label: say('settings.rate.every', { time: pace(value) }) }))
+
+  /** The page that could not be opened, for the person to open it. */
+  let unopened = $state<string | null>(null)
+  async function visit(url: string): Promise<void> {
+    unopened = (await panel.visit(url)) ? null : url
+  }
 </script>
 
 <header class="head">
@@ -70,6 +78,20 @@
     <button type="button" class="act" onclick={() => panel.connect(null)}>{say('settings.hosts.add')}</button>
     <p class="about">{say('settings.hosts.about')}</p>
   </section>
+  <section class="card">
+    <h2>{say('settings.about.name')}<small>{say('settings.version', { version: panel.version })}</small></h2>
+    <div class="acts">
+      <button type="button" class="act" onclick={() => visit(panel.report)}><Icon name="bug" />{say('settings.report')}</button>
+      <button type="button" class="act" onclick={() => visit(REPOSITORY)}><Icon name="star" />{say('settings.star')}</button>
+    </div>
+    <div role="status">
+      {#if unopened}
+        <p class="about">{say('settings.unopened')}</p>
+        <Copyable text={unopened} />
+      {/if}
+    </div>
+    <p class="about">{say('settings.report.about')}</p>
+  </section>
 </main>
 
 <style>
@@ -88,5 +110,8 @@
   .hosts b { flex: 0 1 auto; font-weight: 500; }
   .hosts small { flex: 1; min-width: 40%; text-align: right; }
   .act { width: 100%; margin-top: 6px; }
+  .acts { margin-top: 8px; }
+  .acts .act { width: auto; margin: 0; display: flex; align-items: center; justify-content: center; gap: 7px; white-space: nowrap; }
+  .about + :global(div) { margin-top: 7px; }
   @media (max-width: 350px) { .samples { gap: 6px; } .samples button { padding: 8px 6px 5px; } }
 </style>

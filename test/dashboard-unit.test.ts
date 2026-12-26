@@ -111,7 +111,7 @@ test('an answer that comes after a newer one does not bring back what there was'
   void choose(true)
   await flush()
   assert.ok(answers.length > 1)
-  for (const answer of answers.toReversed()) {
+  for (const answer of answers.reverse()) {
     answer()
     await flush()
   }

@@ -10,7 +10,7 @@ import type { ProcessTable } from './processes.ts'
 import type { CliResolution, CommandRunner } from './cli.ts'
 import type { CliInfo, LocalSample, Showing } from './model.ts'
 import { openOwnPanel, SHOW_COMMAND_ID } from './open-panel.ts'
-import { record } from './parse.ts'
+import { parseEnvelope, parseOrcaVersion, record } from './parse.ts'
 import { FleetPoller, LOCAL_ID } from './poller.ts'
 import { readSettings, type FleetSettings } from './settings.ts'
 import { isSshAlias, isTime } from './bounds.ts'
@@ -384,6 +384,11 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       const id = idAsked(input)
       activePoller.heartbeat()
       return { ok: activePoller.retry(id) }
+    }),
+    // For who reports a problem. Orca does not tell a plugin which version it is: its command does.
+    orca.panels.handle('fleet.about', async () => {
+      const { stdout, stderr } = await runner.run(['status', '--json'], { timeoutMs: 10_000 })
+      return { orca: parseOrcaVersion(parseEnvelope(stdout, stderr)) }
     }),
     orca.panels.handle('fleet.ssh', () => ssh?.setup() ?? { chosen: [], aliases: [] }),
     // The one request that connects to something new: the panel sends it when its button is pressed.

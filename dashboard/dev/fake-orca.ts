@@ -36,6 +36,9 @@ export type FakeOptions = {
   refuses?: boolean
   /** The worker has not heard yet that a setting has changed: its readings say what there was. */
   behind?: boolean
+  /** What comes of asking Orca to open a page, which the person can refuse; `nowhere` is an Orca without that,
+   *  as in a browser. */
+  opens?: 'cancelled' | 'consent-unavailable' | 'rate_limited' | 'nowhere'
 }
 
 export type FakeOrca = ReturnType<typeof fakeOrca>
@@ -48,10 +51,12 @@ function coresOf({ cpu, history }: MachineView): PackedCores | null {
   return ring.pack()
 }
 
-export function fakeOrca({ scene = 'three', every, live = true, old = false, broken, wait, step = 700, ssh = 'same', aliases = ALIASES, fahrenheit = false, refuses, behind = false }: FakeOptions = {}) {
+export function fakeOrca({ scene = 'three', every, live = true, old = false, broken, wait, step = 700, ssh = 'same', aliases = ALIASES, fahrenheit = false, refuses, behind = false, opens }: FakeOptions = {}) {
   const listeners = new Map<string, Set<(payload: unknown) => void>>()
   /** What the panel asked for, for the tests to look at. */
   const requests: { name: string; input: unknown }[] = []
+  /** The pages that Orca was asked to open. */
+  const opened: string[] = []
   let machines: MachineView[] = SCENES[scene](Date.now(), every)
   const sixHours = new SixHours()
   let listed = true
@@ -205,6 +210,15 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
     host: { has: () => false },
     on: () => ({ dispose() {} }),
     settings: settingsOf(kept),
+    shell: opens === 'nowhere' ? undefined : {
+      async openExternal(url: string): Promise<{ opened: boolean; reason?: 'cancelled' | 'consent-unavailable' }> {
+        // As Orca, which opens nothing that the person has not just asked for.
+        if (!navigator.userActivation.isActive) throw Object.assign(new Error('needs a click or key press in the frame'), { code: 'not_permitted' })
+        opened.push(url)
+        if (opens === 'rate_limited') throw Object.assign(new Error('too many requests'), { code: opens })
+        return opens ? { opened: false, reason: opens } : { opened: true }
+      }
+    },
     plugin: {
       request(name: string, input?: unknown, { timeoutMs = 30_000 }: { timeoutMs?: number } = {}): Promise<unknown> {
         requests.push({ name, input })
@@ -235,6 +249,7 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
           const minutes = (name === 'fleet.minutes' ? ring?.minutes(Date.now(), since, rev) : cores?.packMinutes(Date.now(), since, rev)) ?? null
           return Promise.resolve({ machineId: id, minutes })
         }
+        if (name === 'fleet.about' && !old) return Promise.resolve({ orca: '1.4.321' })
         if (name === 'fleet.ssh') return Promise.resolve({ chosen: [...chosen].map(([id, alias]) => ({ id, alias })), aliases })
         const { id = null, alias = null } = (input ?? {}) as { id?: string | null; alias?: string }
         if (name === 'fleet.testSsh') return test(id, alias)
@@ -258,6 +273,7 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
     orca,
     /** The plugin's settings, as the person changes them in Orca. */
     kept,
+    opened,
     requests,
     read,
     /** Changes the hosts from now on: for the tests, a GPU that arrives late or a host that leaves. */

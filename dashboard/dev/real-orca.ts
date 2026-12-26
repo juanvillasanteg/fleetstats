@@ -2,8 +2,17 @@
 // The `window.orca` of the frame when it shows this computer: what the panel asks goes to the real
 // worker (real-readings.ts) through the connection Vite already has with the page.
 import type { FrameOrca } from '../src/data/feed.ts'
+import type { FrameShell } from '../src/data/links.ts'
 import type { Answer, Ask, Post } from './real-readings.ts'
 import { keptSettings, settingsOf } from './settings.ts'
+
+/** Opens a page as Orca would, which never says no. */
+export const shell: FrameShell = {
+  async openExternal(url) {
+    open(url, '_blank', 'noopener')
+    return { opened: true }
+  }
+}
 
 /** The settings are of the page alone: the worker outside Orca has none (tools/local-worker.ts). */
 export function realOrca(fahrenheit: boolean): FrameOrca {
@@ -14,6 +23,7 @@ export function realOrca(fahrenheit: boolean): FrameOrca {
   return {
     locale: 'en',
     settings: settingsOf(keptSettings({ fahrenheit })),
+    shell,
     plugin: {
       request: (name, input, { timeoutMs = 30_000 } = {}) =>
         new Promise((resolve, reject) => {
