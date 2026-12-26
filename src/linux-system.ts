@@ -326,10 +326,11 @@ export function meminfoBytes(text: string | null, key: string): number {
   return Number(new RegExp(`^${key}:\\s+(\\d+) kB`, 'm').exec(text ?? '')?.[1]) * 1024
 }
 
-/** The names in a directory, or null when it cannot be listed. Never throws. */
+/** The names in a directory, in order, or null when it cannot be listed. Never throws. Node gives them in
+ *  order, and Bun as the disk has them: which GPU comes first would depend on that. */
 export async function listDir(path: string): Promise<string[] | null> {
   try {
-    return await readdir(path)
+    return (await readdir(path)).sort()
   } catch {
     return null
   }

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Puts the `orca` command of one fixed release of Orca on the PATH, for the unit tests, the types
 # and the check of the manifest. Nothing is installed and the app is not started: its package is
-# unpacked, and the command runs by itself.
+# unpacked, and the command runs by itself. The program it runs plugins in comes with it.
 #
 # To move to another release, change VERSION and the six hashes together. They are the sha256 that
-# GitHub shows beside each file of https://github.com/stablyai/orca/releases.
+# GitHub shows beside each file of https://github.com/stablyai/orca/releases. It may need another in bun.sh.
 set -euo pipefail
 
 VERSION=1.4.321

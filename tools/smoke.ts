@@ -6,8 +6,10 @@
 // before and just after.
 import { spawn, type ChildProcess } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { AUXV_PATH, FALLBACK_PAGE_BYTES, parseAuxvPageSize } from '../src/linux-processes.ts'
 import type { ExecFile } from '../src/mac-memory.ts'
+import { PROGRAM, RUN_SCRIPT } from './orca-files.ts'
 
 export const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -89,13 +91,19 @@ export function ownCpu(cpu: number | null | undefined, [before, last]: readonly 
   const step = process.platform === 'win32' ? 40 : 20
   const least = ((last.asked.cpu - before.come.cpu - step) / (last.come.at - before.asked.at + step)) * 100
   const most = ((last.come.cpu - before.asked.cpu + step) / (last.asked.at - before.come.at - step)) * 100
-  return { ok: typeof cpu === 'number' ? cpu >= least && cpu <= most : null, what: `processes: its processor time (${cpu}%; by Node, from ${least.toFixed(1)}% to ${most.toFixed(1)}%)` }
+  return { ok: typeof cpu === 'number' ? cpu >= least && cpu <= most : null, what: `processes: its processor time (${cpu}%; by its own count, from ${least.toFixed(1)}% to ${most.toFixed(1)}%)` }
 }
 
-/** Starts a program that is ended by whoever asks, and when that was: between those two seconds. */
-export function startChild(file: string, args: readonly string[]): { child: ChildProcess; started: [least: number, most: number] } {
+/** Whether this runs in Orca's program (in-orca.ts), and not in Node or in a Bun of its own. */
+const inOrca = process.execPath.endsWith(PROGRAM)
+/** What runs this. Bun says which Node it is like too. */
+export const RUNTIME = process.versions.bun ? `Bun ${process.versions.bun}${inOrca ? ", in Orca's program" : ''}` : `Node ${process.version}`
+
+/** Starts another process of this program, or of the Node in `file`, that is ended by whoever asks; and when
+ *  that was: between those two seconds. */
+export function startChild(file = process.execPath): { child: ChildProcess; started: [least: number, most: number] } {
   const before = Date.now() / 1000
-  const child = spawn(file, args, { stdio: 'ignore', windowsHide: true })
+  const child = spawn(file, [...(inOrca && file === process.execPath ? RUN_SCRIPT : []), path.join(import.meta.dirname, 'wait.ts')], { stdio: 'ignore', windowsHide: true })
   return { child, started: [before, Date.now() / 1000] }
 }
 
