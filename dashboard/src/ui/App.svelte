@@ -44,7 +44,7 @@
   // What the person opens takes the focus, and what opened it has it back when it closes.
   let root: HTMLElement
   let visibility = $state<DocumentVisibilityState>('visible')
-  const openers: { layer: string; from: Element | null; host: string | null }[] = []
+  let openers: { layer: string; from: Element | null; host: string | null }[] = []
   $effect.pre(() => {
     // Before the page changes: what has the focus now is what was pressed.
     const layer = front
@@ -55,15 +55,19 @@
     // A page that comes in the place of its shape, or the other way round, is another one.
     void comingPage
     const names = open.split(' ')
-    const gone = openers.findIndex(({ layer }) => !names.includes(layer))
-    const [opener] = gone < 0 ? [] : openers.splice(gone)
-    if (!panel.used) return
+    // Not all from the first one on: a page that comes back under its panel is noted after it.
+    const opener = openers.find(({ layer }) => !names.includes(layer))
+    openers = openers.filter(({ layer }) => names.includes(layer))
+    // Whoever is writing somewhere else in Orca did not do this: a host has left, or come back.
+    if (!panel.used || !document.hasFocus()) return
     const layer = root.querySelector(`[data-layer="${names.at(-1)}"]`)!
     if (layer.contains(document.activeElement)) return
     const first = (what: string): HTMLElement | null => layer.querySelector<HTMLElement>(what)
     const from = opener?.from instanceof HTMLElement && layer.contains(opener.from) ? opener.from : null
-    const card = first(`[data-id="${CSS.escape(opener?.host ?? '')}"] button`)
-    const to = from ?? card ?? first('[data-first]') ?? first('button')
+    // What is in no card did not open a host: it only had the focus while the plugin started again, without the
+    // cards, and what was open came back by itself.
+    const card = from?.closest('.host') ? null : first(`.host[data-id="${CSS.escape(opener?.host ?? '')}"] button`)
+    const to = card ?? from ?? first('[data-first]') ?? first('button')
     to?.focus({ preventScroll: true })
   })
 

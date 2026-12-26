@@ -18,12 +18,12 @@
   let list = $state<HTMLElement>()
   let spoken = $state('')
   const { cards, list: places, now, period, said } = $derived(panel.overview)
-  /** Not while one is still to come: its place would be lost. */
+  /** Not while there are empty cards: one cannot be moved past them. */
   const movable = $derived(cards.length > 1 && places.length === cards.length)
   setContext('covered', () => panel.still)
 
   /** Puts the cards in their new order at once, for drag.ts to work out how they get there. */
-  const place = (from: number, to: number): void => flushSync(() => panel.choose({ order: movedTo(cards.map(({ id }) => id), from, to) }))
+  const place = (before: string[], after: string[]): void => flushSync(() => panel.reorder(before, after))
 
   function onkeydown(event: KeyboardEvent): void {
     const by = { ArrowUp: -1, ArrowDown: 1 }[event.key]
@@ -37,7 +37,8 @@
     const card = cards[from]
     if (!card || !cards[to]) return
     const focused = document.activeElement as HTMLElement
-    glide(list!, () => place(from, to))
+    const ids = cards.map(({ id }) => id)
+    glide(list!, () => place(ids, movedTo(ids, from, to)))
     // Moving a card in the page takes the focus from what is in it.
     focused.focus({ preventScroll: true })
     focused.closest('[data-id]')?.scrollIntoView({ block: 'nearest' })

@@ -1,7 +1,7 @@
 // Which machines there are, in what order and under what name, and their readings as series
 // (dashboard/src/model/fleet.ts and history.ts). Every value is invented.
 import { assert, describe, test } from 'orca/testing'
-import { arrange, label, modelName, parentOf, seriesOf } from '../dashboard/src/model/fleet.ts'
+import { arrange, label, modelName, parentOf, reordered, seriesOf } from '../dashboard/src/model/fleet.ts'
 import { paceOf } from '../dashboard/src/model/history.ts'
 import type { HistoryColumns, MachineView } from '../src/model.ts'
 
@@ -32,6 +32,17 @@ test('a saved order keeps working when machines come and go', () => {
   assert.equal(ids(arrange([windows, box, wsl], ['box', 'win'])), 'box win wsl', 'a new one, after the one it follows by default')
   assert.equal(ids(arrange([windows, box], ['box'])), 'win box', 'a new first one')
   assert.equal(ids(arrange([windows, box], ['box', 'box', 'win'])), 'box win', 'an id written twice')
+})
+
+test('the hosts that are not there keep their place in the order when the others are moved', () => {
+  const moved = (order: string, before: string, after: string): string => reordered([...order], [...before], [...after]).join('')
+  assert.equal(moved('aXbYc', 'abc', 'cab'), 'cXaYb')
+  assert.equal(moved('XYab', 'ab', 'ba'), 'XYba', 'before all of them')
+  assert.equal(moved('abXY', 'ab', 'ba'), 'baXY', 'after all of them')
+  assert.equal(moved('aXb', 'nab', 'nba'), 'nbXa', 'with a new one that the order does not name')
+  assert.equal(moved('', 'abc', 'bac'), 'bac', 'there was no order')
+  assert.equal(moved('XaXb', 'ab', 'ba'), 'Xba', 'an id written twice')
+  assert.equal(moved('aABCDEFGHIJKLMNOPQRSTUVWXYZb', 'ab', 'ba'), 'bABCDEFGHIJKLMNOPQRSTa', 'no more than there may be: some have left for good')
 })
 
 test('this computer is Windows where it is, and goes by its name elsewhere', () => {

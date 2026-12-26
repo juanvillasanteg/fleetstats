@@ -12,8 +12,6 @@ const IDLE_MS = 15_000
 const TRAFFIC_MS = 10_000
 /** How often the addresses of a host are asked for while they are on screen. */
 const ADDRESSES_MS = 10_000
-/** Processes are not asked for more often than this, however fast the rest is read. */
-const PROCESSES_MS = 1_000
 
 /** The part of the frame's `window.orca` the panel uses. */
 export type FrameOrca = FleetOrca & { readonly locale?: string; readonly settings: FrameSettings; readonly shell?: FrameShell }
@@ -38,8 +36,9 @@ export type Feed = Pick<FleetBinding, 'retry' | 'minutes' | 'coreMinutes' | 'orc
   watchAdapters(id: string, onAnswer: (adapters: Adapter[]) => void): () => void
 }
 
-/** `onView` gets every change with the worker's time, which its readings are dated by. */
-export function openFeed(orca: FrameOrca, showing: Showing, onView: (view: FleetView, now: number) => void): Feed {
+/** `onView` gets every change with the worker's time, which its readings are dated by, and whether it is the
+ *  first one after being hidden or paused. */
+export function openFeed(orca: FrameOrca, showing: Showing, onView: (view: FleetView, now: number, back: boolean) => void): Feed {
   let wanted = showing
   let paused = false
   let idle: ReturnType<typeof setTimeout> | undefined
@@ -56,20 +55,20 @@ export function openFeed(orca: FrameOrca, showing: Showing, onView: (view: Fleet
     }
   })
 
-  function show(): void {
+  function show(back = false): void {
     clearTimeout(idle)
     if (!isVisible()) return
     const view = binding.current()
-    onView(view, Date.now() + (view.ready ? view.clockOffsetMs : 0))
+    onView(view, Date.now() + (view.ready ? view.clockOffsetMs : 0), back)
     idle = setTimeout(show, IDLE_MS)
   }
   function onVisibility(): void {
     for (const handler of awake) handler()
-    show()
+    show(true)
   }
 
   document.addEventListener('visibilitychange', onVisibility)
-  binding.subscribe(show)
+  binding.subscribe(() => show())
   return {
     watch(next) {
       if (next.id === wanted.id && next.intervalMs === wanted.intervalMs) return
@@ -80,7 +79,7 @@ export function openFeed(orca: FrameOrca, showing: Showing, onView: (view: Fleet
       paused = next
       onVisibility()
     },
-    watchProcesses: (id, intervalMs, onAnswer) => binding.watchProcesses(id, Math.max(PROCESSES_MS, intervalMs), onAnswer),
+    watchProcesses: binding.watchProcesses,
     watchCores(id, onAnswer) {
       const ask = (): void => {
         if (isVisible()) void binding.cores(id).then((cores) => awake.has(ask) && onAnswer(cores))
