@@ -44,8 +44,8 @@ type Drag = {
 export type DragOptions = {
   /** A card was picked up (true) or put down (false): nothing else should move meanwhile. */
   onhold(held: boolean): void
-  /** The card that was at `from` is now at `to`: put it there at once. */
-  onmove(from: number, to: number): void
+  /** The cards that were as in `before` (their ids) are as in `after`: put them so at once. There may be others by now. */
+  onmove(before: string[], after: string[]): void
 }
 
 /** Lets the cards of `list` (its children with a `data-id`) be dragged. Returns what undoes it. */
@@ -124,7 +124,8 @@ export function draggable(list: HTMLElement, { onhold, onmove }: DragOptions): (
         for (const { el } of cards) el.style.transform = ''
         settling = false
         onhold(false)
-        if (to !== from) onmove(from, to)
+        const ids = cards.map(({ el }) => el.dataset.id!)
+        if (to !== from) onmove(ids, movedTo(ids, from, to))
       },
       isCalm() ? 0 : SETTLE_MS
     )

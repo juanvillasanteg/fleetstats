@@ -14,7 +14,7 @@ import { loadPrefs, savePrefs, storeOf, type Place, type Prefs } from '../data/p
 import { orcaSetting, type SettingLine } from '../data/setting.ts'
 import { sshLine, type SshLine } from '../data/ssh.ts'
 import { comingOf, withRoom, type Room } from '../model/coming.ts'
-import { arrange, type Fleet, type Machine } from '../model/fleet.ts'
+import { arrange, reordered, type Fleet, type Machine } from '../model/fleet.ts'
 import { cardOf, type Card, type Part } from '../model/host.ts'
 import { awaitedOf, isAlone, isListed, isWaiting, noticeOf } from '../model/notice.ts'
 import { hostOf } from '../model/page.ts'
@@ -201,7 +201,7 @@ export class Panel {
       this.view = view
       this.now = now
       this.#look()
-      if (isListed(view)) this.#forget()
+      if (isListed(view)) this.#clear()
     })
   }
 
@@ -227,11 +227,23 @@ export class Panel {
     if (isListed(view) && view.machines.length !== this.prefs.hosts) this.choose({ hosts: view.machines.length })
   }
 
+  /** Puts the hosts that were as in `before` as in `after`. */
+  reorder(before: readonly string[], after: readonly string[]): void {
+    this.choose({ order: reordered(this.prefs.order, before, after) })
+  }
+
   /** What was open the last time and is not on screen will not open by itself any more: Orca does not
    *  have its host, or the person has done something else since. */
   #forget(): void {
     if (this.prefs.page !== null && !this.page && !this.comingPage) this.choose({ page: null })
     if (this.prefs.panel && !this.place) this.choose({ panel: null })
+  }
+
+  /** Once Orca has said which hosts it has, nothing is kept of any other. */
+  #clear(): void {
+    this.#forget()
+    const order = this.prefs.order.filter((id) => this.#find(id))
+    if (order.length < this.prefs.order.length) this.choose({ order })
   }
 
   #find(id: string | null): Machine | null {

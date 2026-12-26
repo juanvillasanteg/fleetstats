@@ -41,11 +41,23 @@ export function arrange<M extends Placed>(machines: readonly M[], order: readonl
   const natural: M[] = []
   for (const machine of machines) if (!parentOf(machine, machines)) natural.push(machine, ...machines.filter((guest) => parentOf(guest, machines) === machine))
   const byId = new Map(natural.map((machine) => [machine.id, machine]))
-  const out = [...new Set(order)].filter((id) => byId.has(id))
-  natural.forEach(({ id }, i) => {
-    if (!out.includes(id)) out.splice(i ? out.indexOf(natural[i - 1]!.id) + 1 : 0, 0, id)
+  return withThose(order.filter((id) => byId.has(id)), natural.map(({ id }) => id)).map((id) => byId.get(id)!)
+}
+
+/** `ids`, each once, and those of `others` that are not among them, each after the one it follows there. */
+function withThose(ids: readonly string[], others: readonly string[]): string[] {
+  const out = [...new Set(ids)]
+  others.forEach((id, i) => {
+    if (!out.includes(id)) out.splice(i ? out.indexOf(others[i - 1]!) + 1 : 0, 0, id)
   })
-  return out.map((id) => byId.get(id)!)
+  return out
+}
+
+/** The person's `order` once the hosts there are go from `before` to `after`. The others that it names keep
+ *  their place, for when they come. */
+export function reordered(order: readonly string[], before: readonly string[], after: readonly string[]): string[] {
+  const next = [...after]
+  return withThose(before, order).map((id) => (before.includes(id) ? next.shift()! : id))
 }
 
 /** A processor's or a GPU's name without what says nothing about it: "Intel Core i7-1260P" of

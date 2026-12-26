@@ -3156,6 +3156,34 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.deepEqual([await page.locator('.movable').count(), await drag('small')], [9, ['server', 'small']])
     }))
 
+  test('a card that is moved before Orca has said which hosts it has leaves the others their place, and not one that is gone', async () => {
+    const ids = ['server', 'local', 'gone', 'linux-amd', 'small', 'ssh-1', 'new']
+    /** With as many as there are before that: none is waited for. */
+    const shown: Shown = { ...starting(1, { hosts: 4, order: ids }), scene: 'ssh', calm: false }
+    const kept = async (page: Page): Promise<unknown> => (await saved(page)).order
+    const all = (page: Page, order: string[]): Promise<void> => page.waitForFunction((order) => [...document.querySelectorAll<HTMLElement>('.host')].map((card) => card.dataset.id).filter((id) => order.includes(id!)).join() === order.join(), order).then(() => undefined)
+    await on(shown, async (page) => {
+      await page.clock.runFor(1_900)
+      assert.deepEqual(await order(page), ['local', 'small', 'ssh-1', 'new'])
+      await page.locator('[data-id="local"] .who').press('Alt+ArrowDown')
+      assert.deepEqual([await order(page), await kept(page)], [['small', 'local', 'ssh-1', 'new'], ['server', 'small', 'gone', 'linux-amd', 'local', 'ssh-1', 'new']])
+      await page.clock.runFor(8_000)
+      const left = ['server', 'small', 'linux-amd', 'local', 'ssh-1', 'new']
+      await all(page, left)
+      assert.deepEqual(await kept(page), left)
+    })
+    // The others come while it is in the air: it is the one that is moved.
+    await on(shown, async (page) => {
+      await page.clock.runFor(1_900)
+      await lift(page, 'ssh-1', -150)
+      await page.clock.runFor(8_000)
+      assert.equal((await order(page)).length, 4)
+      await page.mouse.up()
+      await later(page)
+      await all(page, ['server', 'local', 'linux-amd', 'ssh-1', 'small', 'new'])
+    })
+  })
+
   test('what comes in under 300 ms has nothing before it', async () => {
     /** Looks at each moment of this long. */
     const nothing = async (page: Page, long: number, since: string): Promise<void> => {
