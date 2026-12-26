@@ -25,6 +25,9 @@
 // it has given itself since (prctl PR_SET_NAME). That is why the executable comes first: Node 24
 // names itself `MainThread`, and a computer full of Node programs would be a column of it.
 //
+// A program that keeps each version in a file of its own, `<program>/versions/2.1.0`, would be called by a
+// number that says nothing, and be another with each update. It is called as it calls itself (programName).
+//
 // Nothing else under /proc/<pid> is read: not cmdline, environ, cwd or status. So no argument,
 // environment or working directory is read at all, and none can be published, answered or logged.
 //
@@ -102,7 +105,7 @@ export type ProcStat = {
   pid: number
   /** The kernel's short name, as it stands in the file (not yet made fit for one line): the
    *  executable's file name cut to 15 bytes, or what the process has named itself since. It names
-   *  the process only where its executable's name cannot be read (exeName). */
+   *  the process only where its executable's name cannot be read, or is only a version (programName). */
   comm: string
   /** One letter: R running, S sleeping, Z zombie and so on. */
   state: string
@@ -271,14 +274,30 @@ export function commName(comm: string): string {
   return oneLineName(slash === -1 ? comm : comm.slice(slash + 1), NAME_MAX)
 }
 
+/** A name that is only a version, such as `2.1.0` or `v3.0.0-beta.1`, or what the kernel leaves of it. */
+const VERSION = /^v?\d+\.[\d.]*(?:[-+].*)?$/i
+/** What a process calls itself, if it is a name: not a path, which is cut short and can end in a folder, nor
+ *  what Node calls the main thread of any program. */
+const OWN_NAME = /^(?!(?:node-)?MainThread$)\p{L}[^/]*$/u
+
+/** What a process is called: its executable's file name, `exe`, or the kernel's short name for it, where
+ *  that cannot be read or is only a version. Then a process that has no other name keeps the version. */
+export function programName(exe: string | null, comm: string): string {
+  if (exe === null) return commName(comm)
+  if (!VERSION.test(exe)) return exe
+  // Its first word. Some write their arguments after it, or whom they serve.
+  const own = oneLineName(comm, NAME_MAX).split(/[\s:]/, 1)[0]!
+  return OWN_NAME.test(own) && !VERSION.test(own) ? own : exe
+}
+
 // --- a table from two readings ---------------------------------------------------------------
 
 /** One process of a reading. */
 export type ProcRow = {
   pid: number
   ppid: number
-  /** Its executable's file name, or the kernel's short name where that cannot be read: never a
-   *  directory or an argument. */
+  /** Its executable's file name, or the kernel's short name (programName): never a directory or an
+   *  argument. */
   name: string
   user: string | null
   /** Cumulative CPU time, user + system, in clock ticks. */
@@ -518,9 +537,8 @@ export class LinuxProcessSampler {
       return {
         pid: stat.pid,
         ppid: stat.ppid,
-        // The executable's file name; where it could not be read, the kernel's short name. A
-        // process may give itself an empty one: its pid then stands in, as on a line from afar.
-        name: exe ?? (commName(stat.comm) || String(stat.pid)),
+        // A process may give itself an empty one: its pid then stands in, as on a line from afar.
+        name: programName(exe, stat.comm) || String(stat.pid),
         // An account /etc/passwd does not name (one from a directory service) shows as its uid.
         user: uid === null ? null : (users.get(uid) ?? String(uid)),
         cpuTicks: stat.cpuTicks,

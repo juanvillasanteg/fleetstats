@@ -11,7 +11,8 @@ import { coreGroupsFrom } from '../src/core-groups.ts'
 import { CORE_STEP_MS, CoreRing } from '../src/core-history.ts'
 import { HISTORY_WINDOW_MS } from '../src/history.ts'
 import { parseOsRelease, parseUdevMemory, windowsOfWsl } from '../src/linux-about.ts'
-import { commName, exeName, parseBootTime, parsePasswd, parseProcStat, parseStatm, parseUptimeTicks } from '../src/linux-processes.ts'
+import { parseCpus } from '../src/linux-cpus.ts'
+import { commName, exeName, parseBootTime, parsePasswd, parseProcStat, parseStatm, parseUptimeTicks, programName } from '../src/linux-processes.ts'
 import * as linux from '../src/linux-system.ts'
 import { parseMacIs, parseMacMemory } from '../src/mac-about.ts'
 import { parseSysctl, parseVmStat } from '../src/mac-memory.ts'
@@ -74,7 +75,7 @@ const PARSERS: Record<string, [sample: string, read: (text: string) => unknown]>
   hostFor: [LINUX, (text) => host.hostFor(text)],
   HostFiles: [linuxSays('gpu'), (text) => [files(text).dir('/sys/class/drm'), files(text).file('/sys/class/drm/card0/device/gpu_busy_percent')]],
   'HostFiles, as grep has them': [linuxNow(1_000), (text) => files(text).file('/proc/stat')],
-  parseCpus: ['cpu  1 2 3 4 5 6 7 8\ncpu0 100 0 20 300 0 1 0 0 0 0\nintr 5', (text) => host.parseCpus(text, 'x')],
+  parseCpus: ['cpu  1 2 3 4 5 6 7 8\ncpu0 100 0 20 300 0 1 0 0 0 0\nintr 5', (text) => parseCpus(text, 'x')],
   parseProcessLine: ['77 (Web Content) R 1 500 0 9000 1000 300 900 300 50', (text) => host.parseProcessLine(text)],
   parseWho: [linuxSays('who 1 77'), (text) => host.parseWho(text)],
   parseDf: [linuxSays('df /'), (text) => host.parseDf(text)],
@@ -101,6 +102,7 @@ const PARSERS: Record<string, [sample: string, read: (text: string) => unknown]>
   parseBootTime: ['cpu 1\nbtime 1799990000\n', parseBootTime],
   parseUptimeTicks: ['1000.25 1.00', parseUptimeTicks],
   exeName: ['/opt/example/firefox (deleted)', (text) => [exeName(text), commName(text)]],
+  programName: ['2.1.0', (text) => [programName(text, 'x'), programName('2.1.0', text)]],
   parseDefaultRoute: [macSays('/sbin/route'), mac.parseDefaultRoute],
   parseNetstat: [macSays('/usr/sbin/netstat'), (text) => mac.parseNetstat(text, 'en0')],
   parseDiskStats: [macSays('IOBlockStorageDriver'), mac.parseDiskStats],

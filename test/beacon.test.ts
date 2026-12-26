@@ -358,7 +358,7 @@ describe('a Mac memory reading (added in 1.1)', () => {
     const line = encodeBeacon(localSample({ platform: 'darwin', macMemory: reading }), meta)!
     const wire = JSON.parse(line.slice(BEACON_PREFIX.length)) as Record<string, unknown>
     assert.equal(wire.v, 1, 'still version 1')
-    assert.deepEqual(Object.keys(wire.mm as object).sort(), ['a', 'c', 'k', 'pa', 'pl', 'ps', 'si', 'so', 'ss', 'st', 'su', 't', 'u', 'w'])
+    assert.deepEqual(Object.keys(wire.mm as object).sort(), ['a', 'c', 'f', 'k', 'pa', 'pl', 'ps', 'si', 'so', 'ss', 'st', 'su', 't', 'u', 'w'])
     assert.equal((wire.mm as { pl: number }).pl, 2, 'the kernel numbering: 2 is warning')
     assert.deepEqual(decodeBeacon(line)?.macMemory, reading)
   })
@@ -367,7 +367,7 @@ describe('a Mac memory reading (added in 1.1)', () => {
     const partial = macMemory({ swapUsed: null, swapTotal: null, pressure: null, availablePercent: null, swapInsPerSec: null, swapOutsPerSec: null })
     const line = encodeBeacon(localSample({ platform: 'darwin', macMemory: partial }), meta)!
     const wire = JSON.parse(line.slice(BEACON_PREFIX.length)) as { mm: Record<string, unknown> }
-    assert.deepEqual(Object.keys(wire.mm).sort(), ['a', 'c', 'k', 'ps', 't', 'u', 'w'])
+    assert.deepEqual(Object.keys(wire.mm).sort(), ['a', 'c', 'f', 'k', 'ps', 't', 'u', 'w'])
     assert.deepEqual(decodeBeacon(line)?.macMemory, partial)
   })
 
@@ -398,6 +398,8 @@ describe('a Mac memory reading (added in 1.1)', () => {
     assert.equal(wire({ ...good, so: -5 })?.swapOutsPerSec, null)
     assert.equal(wire({ ...good, so: 1e20 })?.swapOutsPerSec, 1e9)
     assert.equal(wire({ ...good, st: undefined })?.swapUsed, null, 'swap used without a swap total')
+    assert.equal(wire({ ...good, f: 9 * GIB })?.files, GIB, 'no more of files than is cached')
+    for (const f of [undefined, null, -1, 'x']) assert.equal(Object.hasOwn(wire({ ...good, f })!, 'files'), false, 'and nothing is said of what was not')
     for (const broken of [{ ...good, u: undefined }, { ...good, t: 5 }, { ...good, ps: 0 }, { ...good, a: 'x' }, { ...good, w: -1 }, 'mm', [1, 2], null]) {
       assert.equal(wire(broken), null, JSON.stringify(broken))
     }

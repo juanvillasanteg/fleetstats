@@ -17,11 +17,13 @@ import {
   parseUptimeTicks,
   parseProcStat,
   pidsOf,
+  programName,
   READ_BATCH,
   READ_DEADLINE_MS,
   type ProcReading
 } from '../src/linux-processes.ts'
 import type { ProcessSource } from '../src/monitor.ts'
+import { decodeProcessLine, encodeProcessLine } from '../src/process-line.ts'
 import { LIST_CACHE_MS, MAX_PROCESSES, NAME_MAX } from '../src/processes.ts'
 import { FakeTime, fixtureText, flush } from './helpers.ts'
 
@@ -557,6 +559,58 @@ describe('the process sampler', () => {
     const later = (await pc.sampler.localTable())!
     assert.deepEqual([later.rows.find((r) => r.pid === 100)!.name, later.rows.find((r) => r.pid === 200)!.name], ['node', 'sshd'])
     assert.equal(later.rows.find((r) => r.pid === 100)!.cpu, 0, 'and it is still the same process')
+  })
+
+  test('a program whose file is called like a version has the name it gives itself, the same one once it is updated', async () => {
+    const pc = fakeProc()
+    const versions = '/home/example/.local/share/secret-project-x/versions'
+    pc.put(
+      { pid: 100, comm: 'assistant', ppid: 1, utime: 5, start: 100, rss: 300, exe: `${versions}/2.1.0 (deleted)` },
+      { pid: 101, comm: 'assistant', ppid: 1, utime: 5, start: 101, rss: 300, exe: `${versions}/2.1.1` },
+      { pid: 102, comm: 'assistant', ppid: 1, utime: 5, start: 102, rss: 300, exe: `${versions}/v3.0.0-beta.1+build.7` }
+    )
+    const table = (await pc.sampler.localTable())!
+    assert.deepEqual(table.rows.map((r) => r.name), ['assistant', 'assistant', 'assistant'])
+    // A paired computer is told the same, and nobody the folder.
+    const line = encodeProcessLine(table, { run: 'r', seq: 1, intervalMs: 30_000 })!
+    assert.deepEqual(decodeProcessLine(line)!.rows.map((r) => r.name), ['assistant', 'assistant', 'assistant'])
+    for (const kept of [line, JSON.stringify(table), JSON.stringify(pc.sampler)]) assert.equal(/secret-project-x|versions|\/|deleted|2\.1/.test(kept), false)
+  })
+
+  test('what it calls itself is taken only for a file called like a version, and only if it is a name', () => {
+    const names: [exe: string | null, comm: string, name: string][] = [
+      // The file's own name, whatever the process says.
+      ['node', 'MainThread', 'node'],
+      ['python3.12', 'assistant', 'python3.12'],
+      ['7zz', 'assistant', '7zz'],
+      ['2048', 'assistant', '2048'],
+      // The kernel's cut of the same version, and another one.
+      ['2.1.0', '2.1.0', '2.1.0'],
+      ['v2.1.0', 'V2.0.9', 'v2.1.0'],
+      ['2.1.0-beta.1+build.77', '2.1.0-beta.1+bu', '2.1.0-beta.1+build.77'],
+      ['20261226175900.1', '20261226175900.', '20261226175900.1'],
+      // Nothing to call it by.
+      ['2.1.0', '', '2.1.0'],
+      ['2.1.0', '\n \u2028', '2.1.0'],
+      ['2.1.0', '\u200b', '2.1.0'],
+      ['2.1.0', '3', '2.1.0'],
+      ['2.1.0', 'MainThread', '2.1.0'],
+      ['2.1.0', 'node-MainThread', '2.1.0'],
+      ['2.1.0', 'MainThread --x', '2.1.0'],
+      // Its arguments, or whom it serves, are not part of its name.
+      ['2.1.0', 'assistant --key', 'assistant'],
+      ['2.1.0', 'assistant: anna', 'assistant'],
+      // A path, cut short: what it ends in can be a folder.
+      ['2.1.0', '/home/anna/clie', '2.1.0'],
+      ['2.1.0', 'anna/client', '2.1.0'],
+      // A line of its own for another process, and letters that are read backwards.
+      ['2.1.0', 'a\n1 (sshd) S 0', 'a'],
+      ['2.1.0', 'ab\u202edc', 'ab\ufffddc'],
+      // Where the file cannot be read there is no other, as ever.
+      [null, 'assistant --key', 'assistant --key'],
+      [null, '2.1.0', '2.1.0']
+    ]
+    for (const [exe, comm, name] of names) assert.equal(programName(exe, comm), name, JSON.stringify([exe, comm]))
   })
 
   test('a link read that throws, or gives something that is not text, leaves the kernel name', async () => {

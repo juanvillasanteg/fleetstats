@@ -175,15 +175,17 @@ test('the first reading is of the time since the sampler was made, also where os
     })
     return list
   }
+  const platform = mock.method(os, 'platform', () => 'win32')
   const cpus = mock.method(os, 'cpus', lazy as unknown as typeof os.cpus)
   try {
-    const sampler = new LocalSampler({ ...realOs, platform: () => 'win32' })
+    const sampler = new LocalSampler()
     now = [cpu(300, 0, 700), cpu(100, 0, 900)]
     assert.deepEqual(sampler.sample().cpu?.perCore, [30, 10])
     now = [cpu(400, 0, 1_600), cpu(100, 0, 1_900)]
     assert.deepEqual(sampler.sample().cpu?.perCore, [10, 0])
   } finally {
     cpus.mock.restore()
+    platform.mock.restore()
   }
 })
 
