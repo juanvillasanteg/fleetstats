@@ -820,6 +820,15 @@ describe('a battery', () => {
     assert.equal(frame.end - NOW, 30 * MIN, 'it takes no more room than what has been')
     assert.ok(slots.at(-1)!.mean < 76, 'and then it is not at its end yet')
   })
+  test('that is nearly full says that it is only about, because it charges more slowly there, unless a Mac has counted on that', () => {
+    const note = (percent: number, platform: string, reading: object = { state: 'charging', ...PLUGGED }) => {
+      const { machine } = battery(() => percent, { ...reading, minutesRemaining: 23 })
+      return cardOf(ready({ ...machine, host: { ...machine.host, platform } }), 'battery')!.note
+    }
+    const why = 'An estimate from how fast it charges now. A battery takes longer near the end, so it can be more.'
+    for (const platform of ['win32', 'linux']) assert.deepEqual([note(79, platform), note(80, platform), note(97, platform)], [{ text: '23 min to go', why: '' }, ...Array(2).fill({ text: 'about 23 min to go', why })], platform)
+    assert.deepEqual([note(97, 'darwin').text, note(97, 'win32', {}).text], ['23 min to go', '23 min left'])
+  })
   test('that is full and plugged in is not charging, however long it has been', () => {
     for (const [state, percent, words] of [['charged', 100, 'charged'], ['not-charging', 80, 'plugged in'], ['charging', 80, 'charging']] as const) {
       const host = battery(() => percent, { state, ...PLUGGED })
@@ -924,7 +933,7 @@ describe('a battery', () => {
       const host = flowing(() => -8, { ...PLUGGED, minutesRemaining: 268 })
       assert.deepEqual(told(host), ['4h 28m left · plugged in', '−8.0 W', 'out of the battery, −8.0 W'])
       const { note, battery: cell } = cardOf(host, 'battery')!
-      assert.deepEqual([note.why, flowIn(host)!.note.why, cell!.plugged], [en['why.short'], en['why.short'], true])
+      assert.deepEqual([note.why, flowIn(host)!.note.why, cell!.plugged], [en['why.pluggedInUse'], en['why.pluggedInUse'], true])
       assert.deepEqual(told(flowing(() => -8, PLUGGED)).slice(0, 2), ['plugged in', '−8.0 W'], 'and when nobody knows how long is left')
     })
     test('that are none when it is full, with what went in before; and has no graph of nothing', () => {

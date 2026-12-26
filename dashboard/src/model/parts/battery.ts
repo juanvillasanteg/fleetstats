@@ -3,7 +3,7 @@
 import type { BatteryReading } from '../../../../src/model.ts'
 import { batterySize, lasting, percent, percentChange, split, watts, wattsChange } from '../../text/figures.ts'
 import { figure, say } from '../../text/index.ts'
-import { recentOf, seriesOf } from '../fleet.ts'
+import { recentOf, seriesOf, type Machine } from '../fleet.ts'
 import { chargesOf, paceOf } from '../history.ts'
 import { batteryOf, type Battery } from '../host.ts'
 import { chartOf, graph, noteOf, oldOf, smallGraph, some, table, type Block, type Chart, type Host, type PartView } from '../view.ts'
@@ -20,36 +20,42 @@ function paceNow({ machine }: Host, { state }: BatteryReading): number | null {
   return pace && state === (pace > 0 ? 'charging' : 'discharging') ? pace : null
 }
 
+/** From here up, %, a battery charges more and more slowly. */
+const SLOWS_FROM = 80
+
+/** `about`: why it is only an estimate, if it is no more than that. */
+type Left = { ms: number; about: string | null }
+
 /** How long until it is empty, or full, in ms. The system knows its battery better, when it says: one with
- *  an earlier version of the plugin does not while it charges with Windows. `own`: by how fast it goes. */
-function leftOf(reading: BatteryReading, pace: number | null): { ms: number; own: boolean } | null {
-  const { state, percent, minutesRemaining: minutes } = reading
+ *  an earlier version of the plugin does not while it charges with Windows, and then it is by how fast it goes.
+ *  Only a Mac counts on what slows down near the end. */
+function leftOf({ host }: Machine, { state, percent, minutesRemaining: minutes }: BatteryReading, pace: number | null): Left | null {
   if (state !== 'charging' && state !== 'discharging') return null
-  if (minutes && minutes > 0) return { ms: minutes * MINUTE, own: false }
+  if (minutes && minutes > 0) return { ms: minutes * MINUTE, about: state === 'charging' && percent! >= SLOWS_FROM && host.platform !== 'darwin' ? say('why.slows') : null }
   const points = state === 'charging' ? 100 - percent! : percent!
-  return pace && points > 0 ? { ms: (points / Math.abs(pace)) * HOUR, own: true } : null
+  return pace && points > 0 ? { ms: (points / Math.abs(pace)) * HOUR, about: say('why.left') } : null
 }
 
 /** "41 min left", or "about 41 min left" and why it is only about. */
-function sayLeft({ ms, own }: { ms: number; own: boolean }, charging: boolean): string | readonly [string, string] {
+function sayLeft({ ms, about }: Left, charging: boolean): string | readonly [string, string] {
   const time = lasting(ms)
-  if (own) return [say(charging ? 'note.toGo.about' : 'note.left.about', { time }), say('why.left')]
+  if (about) return [say(charging ? 'note.toGo.about' : 'note.left.about', { time }), about]
   return say(charging ? 'note.toGo' : 'note.left', { time })
 }
 
-/** It is in use beside a charger that is too small. */
-const isShort = ({ state, source }: BatteryReading): boolean => state === 'discharging' && source === 'ac'
+/** It is in use though it is plugged in: its charger gives too little, or it is let down to a limit. */
+const isPluggedInUse = ({ state, source }: BatteryReading): boolean => state === 'discharging' && source === 'ac'
 
 function levelOf(host: Host, reading: BatteryReading, { low, words }: Battery): Chart | null {
   const { machine, fleet } = host
   const series = seriesOf(machine, 'bat')
   const charging = reading.state === 'charging'
-  const left = leftOf(reading, paceNow(host, reading))
-  const short = isShort(reading) && ([say('note.plugged'), say('why.short')] as const)
+  const left = leftOf(machine, reading, paceNow(host, reading))
+  const plugged = isPluggedInUse(reading) && ([say('note.plugged'), say('why.pluggedInUse')] as const)
   return chartOf(host, 'bat', {
     title: say('block.level'),
     // The time first: what comes after it is cut where there is no room.
-    note: noteOf(left && sayLeft(left, charging), short || (!left && words), oldOf(reading.ageMs)),
+    note: noteOf(left && sayLeft(left, charging), plugged || (!left && words), oldOf(reading.ageMs)),
     now: reading.percent,
     alarm: low,
     charging: series ? chargesOf(series, seriesOf(machine, 'flow'), charging) : [],
@@ -65,7 +71,7 @@ function flowNow(reading: BatteryReading): { text: string; of: readonly [text: s
   if (now === 0) return { text: wattsChange(0), of: [say('note.neither'), ''] }
   if (state === 'discharging' && source === 'battery') return { text: watts(-now), of: [say('note.whole'), say('why.whole')] }
   if (now > 0) return { text: wattsChange(now), of: [say('note.into'), say('why.into')] }
-  return { text: wattsChange(now), of: [say('note.outOf'), isShort(reading) ? say('why.short') : ''] }
+  return { text: wattsChange(now), of: [say('note.outOf'), isPluggedInUse(reading) ? say('why.pluggedInUse') : ''] }
 }
 
 /** What has gone in and out of it, up and down from the middle. None of one that has always been full and
