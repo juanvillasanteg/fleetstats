@@ -3,9 +3,10 @@
 import { assert, describe, test } from 'orca/testing'
 import type { ExecFile } from '../src/mac-memory.ts'
 import { EnergyMeter, heldPower, isInterfaceName, SYSTEM_CADENCE, SYSTEM_MAX_AGE, WATCHED_CADENCE_MS, wattsBetween } from '../src/mac-system.ts'
+import type { BatteryReading } from '../src/model.ts'
 import type { SystemReader } from '../src/sampler.ts'
 import { HOST_ZONE_MIN_C, NVIDIA_SMI_ARGS, parseNvidiaSmi } from '../src/linux-system.ts'
-import { GPU_FIND_MS, interfaceLabel, NVIDIA_RETRY_MS, NVIDIA_TRIES, nvidiaAt, nvidiaSmiEnv, nvidiaSmiPaths, parseBatteryAnswer, parseDiskAnswer, parseGpuAnswer, parseMemAnswer, parseNetAnswer, parsePowAnswer, parseTempAnswer, POWER_RETRY_MS, POWER_TRIES, systemDriveRoot, WindowsSystemReader } from '../src/win-system.ts'
+import { GPU_FIND_MS, interfaceLabel, minutesAtRate, NVIDIA_RETRY_MS, NVIDIA_TRIES, nvidiaAt, nvidiaSmiEnv, nvidiaSmiPaths, parseBatteryAnswer, parseDiskAnswer, parseGpuAnswer, parseMemAnswer, parseNetAnswer, parsePowAnswer, parseTempAnswer, POWER_RETRY_MS, POWER_TRIES, systemDriveRoot, WindowsSystemReader } from '../src/win-system.ts'
 
 describe('watts from an energy counter', () => {
   test('the energy between two counts over the time between them', () => {
@@ -155,6 +156,21 @@ describe('answers', () => {
     assert.equal(parseBatteryAnswer({ line: 1, flag: 4096, pct: 50, secs: -1 }), null)
     assert.equal(parseBatteryAnswer(null), null)
     assert.equal(parseBatteryAnswer('charging'), null)
+  })
+
+  test('battery: the time until full or empty at the rate it goes at, and nothing where the figures do not add up', () => {
+    const at = (rate: unknown, left: unknown, full: unknown = 60_000, state: BatteryReading['state'] = 'charging') => minutesAtRate({ rate, left, full }, state)
+    assert.equal(at(30_000, 45_000), 30)
+    assert.equal(at(-12_000, 30_000, 60_000, 'discharging'), 150)
+    assert.equal(at(3_000, 59_400), 12, 'nearly full, at the slower rate it has then')
+    assert.equal(at(2_500, 0), 24 * 60, 'the slowest there is')
+    assert.equal(at(-2_500, 60_000, 60_000, 'discharging'), 24 * 60, 'unplugged when full')
+    assert.deepEqual([at(2_499, 0), at(40, 59_800), at(0, 45_000)], [null, null, null], 'next to no rate, however little is to go')
+    assert.deepEqual([at(-12_000, 30_000), at(12_000, 30_000, 60_000, 'discharging')], [null, null], 'the other way')
+    assert.deepEqual([at(30_000, 60_000), at(30_000, 59_999), at(30_000, 60_001), at(-30_000, 60_001, 60_000, 'discharging')], [null, null, null, null], 'full, or more than it can hold')
+    assert.deepEqual([at(null, 45_000), at(30_000, null), at(30_000, 45_000, null), at('30000', 45_000), at(30_000, -1), at(0, 0, 0)], [null, null, null, null, null, null])
+    for (const state of ['charged', 'not-charging', null] as const) assert.equal(at(30_000, 45_000, 60_000, state), null, 'plugged in and not charging, whatever the rate')
+    for (const answer of [null, 'charging', {}, { line: 1, flag: 8, pct: 75, secs: -1 }]) assert.equal(minutesAtRate(answer, 'charging'), null, 'Windows does not have it')
   })
 
   test('temp: the hottest thermal zone (kelvin), as a zone; never a GPU', () => {
@@ -357,6 +373,35 @@ describe('WindowsSystemReader', () => {
     win.state.net = { n: 'Ethernet 2', rx: 1_000_000 + 200 * 1_000, tx: 50_000 }
     await win.reader.refresh()
     assert.equal(win.reader.snapshot()!.net?.rxBytesPerSec, 1_000)
+  })
+
+  /** The minutes the reader gives at each of `answers` of `bat`, a minute apart. */
+  async function minutesOf(...answers: object[]): Promise<(number | null | undefined)[]> {
+    const win = fakeWindows()
+    const minutes = []
+    for (const bat of answers) {
+      win.state.bat = bat
+      await win.reader.refresh()
+      minutes.push(win.reader.snapshot()!.battery?.minutesRemaining)
+      win.state.t += SYSTEM_CADENCE.batteryMs
+    }
+    return minutes
+  }
+  const charging = { line: 1, flag: 8, pct: 75, secs: -1, rate: 30_000, left: 45_000, full: 60_000 }
+  /** In use at 12 W, of which `secs` is what Windows itself says is left. */
+  const inUse = (secs: number) => ({ line: 0, flag: 0, pct: 50, secs, rate: -12_000, left: 30_000, full: 60_000 })
+
+  test('the time until the battery is full comes with the first reading, and goes with the charge', async () => {
+    const held = { ...charging, flag: 0, pct: 80, left: 48_000 }
+    assert.deepEqual(await minutesOf(charging, { ...charging, left: 50_000, rate: 10_000 }, held), [30, 60, null])
+  })
+
+  test("while it is in use, Windows' own estimate; that of the rate only where it has none, and the two never take turns", async () => {
+    const [none, hour] = [inUse(-1), inUse(3_600)]
+    assert.deepEqual(await minutesOf(none, none, hour, none, hour), [150, 150, 60, 60, 60], 'none for a moment: the last one is carried')
+    assert.deepEqual(await minutesOf(hour, none, none, none, none, none, hour), [60, 60, 60, 60, 150, 150, 60], 'none for longer than a reading is kept')
+    const out = { line: 1, flag: 128, pct: 100, secs: -1 }
+    assert.deepEqual(await minutesOf(hour, charging, none, hour, out, none), [60, 30, 150, 60, null, 150], 'plugged in, or taken out: it starts again')
   })
 
   test('the thermal zone: asked last, on its cadence, carried with its age, then dropped', async () => {

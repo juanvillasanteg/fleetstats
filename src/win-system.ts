@@ -16,7 +16,10 @@
 //             (SOFTWARE\Microsoft\DirectX). All of it is Windows' own record, read without
 //             nvidia-smi (see `temp`) and without waking a GPU, so on a laptop too: its second GPU
 //             is at 0 while it sleeps
-//   battery   `bat` about once a minute: power line, charge, charging or not, time remaining
+//   battery   `bat` about once a minute: power line, charge, charging or not, and the time until it
+//             is empty, as Windows estimates it. Until it is full Windows does not say, nor until it
+//             is empty for some minutes after it is unplugged: then it is worked out from the rate
+//             the battery says it goes at (minutesAtRate)
 //   temp      `temp` about every 30 s: the hottest ACPI thermal zone, which may not be the CPU's
 //             own sensor, and is left out when too cold to be one (HOST_ZONE_MIN_C); and, on a
 //             computer with no battery, unless the GPU above is another maker's, nvidia-smi.exe
@@ -43,7 +46,7 @@ import path from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { HOST_ZONE_MIN_C, NVIDIA_SMI_ARGS, NVIDIA_SMI_MAX_BYTES, parseNvidiaSmi, type NvidiaGpu } from './linux-system.ts'
 import { createRunBounded, type ExecFile, type ExecResult } from './mac-memory.ts'
-import { biggestGpu, cadenceOf, diskSpaceOf, due, GPU_NAME_MAX, heldPower, heldTemp, interfaceLabel, MAX_VOLUMES, plausibleTemp, realStatfs, SYSTEM_CADENCE, systemSnapshot, tooSoonForRate, VOLUME_NAME_MAX, EnergyMeter, ShownGpu, type CpuTemp, type EnergyCount, type Held, type HeldSystem, type StatFs } from './mac-system.ts'
+import { biggestGpu, cadenceOf, diskSpaceOf, due, GPU_NAME_MAX, heldPower, heldTemp, interfaceLabel, MAX_VOLUMES, plausibleTemp, realStatfs, SYSTEM_CADENCE, SYSTEM_MAX_AGE, systemSnapshot, tooSoonForRate, VOLUME_NAME_MAX, young, EnergyMeter, ShownGpu, type CpuTemp, type EnergyCount, type Held, type HeldSystem, type StatFs } from './mac-system.ts'
 
 export { interfaceLabel }
 import type { BatteryReading, GpuMemory, GpuReading, MacSystem, MemoryPair, NetReading, TempReading, WinMemory, VolumeReading } from './model.ts'
@@ -219,7 +222,7 @@ const BATTERY_FLAG = { charging: 8, noBattery: 128, unknown: 255 } as const
 const MAX_MINUTES = 100_000
 
 /**
- * `bat`'s answer, `{ line, flag, pct, secs }`, as .NET's PowerStatus has them: the power line
+ * What .NET's PowerStatus has in `bat`'s answer, `{ line, flag, pct, secs }`: the power line
  * (0 offline, 1 online, 255 unknown), BatteryChargeStatus, the charge in percent and the seconds
  * the battery has left (−1 when Windows has no estimate). Null when out of shape, or when Windows
  * does not know the battery's status at all: .NET reports the charge as 100% then.
@@ -245,6 +248,27 @@ export function parseBatteryAnswer(answer: unknown): BatteryReading | null {
     source: line === 1 ? 'ac' : line === 0 ? 'battery' : null,
     minutesRemaining: minutes !== null && minutes <= MAX_MINUTES ? minutes : null
   }
+}
+
+/** A rate that would take longer than this for the whole battery is next to none: one that is held
+ *  where it is, or that only trickles. */
+const WHOLE_BATTERY_MAX_HOURS = 24
+
+/**
+ * Minutes until the battery is full (charging) or empty (discharging), from the rest of `bat`'s
+ * answer, `{ rate, left, full }`: the rate it goes at, in mW, negative while it discharges, and what
+ * it holds and can hold, in mWh. What is to go over that rate, so too few near the end of a charge,
+ * which slows down there. Null when Windows does not say, or when the figures do not add up: a rate
+ * the other way, or more in it than it can hold.
+ */
+export function minutesAtRate(answer: unknown, state: BatteryReading['state']): number | null {
+  const a = record(answer)
+  if (!a || typeof a.rate !== 'number' || !isCount(a.left) || !isCount(a.full) || a.left > a.full) return null
+  if (state !== 'charging' && state !== 'discharging') return null
+  const [rate, toGo] = state === 'charging' ? [a.rate, a.full - a.left] : [-a.rate, a.left]
+  if (rate * WHOLE_BATTERY_MAX_HOURS < a.full) return null
+  const minutes = Math.round((toGo / rate) * 60)
+  return minutes >= 1 ? minutes : null
 }
 
 /** How many rows of `vol`'s answer are looked at: the host sends at most this many. */
@@ -332,6 +356,8 @@ export class WindowsSystemReader {
   private readonly childEnv: Record<string, string>
   private battery: Held<BatteryReading> | null = null
   private batteryTriedAt = Number.NEGATIVE_INFINITY
+  /** The last minutes Windows itself gave, while the battery is in use. */
+  private estimate: Held<number> | null = null
   private space: Held<{ total: number; used: number }> | null = null
   private volumes: Held<VolumeReading[]> | null = null
   private volumesTriedAt = Number.NEGATIVE_INFINITY
@@ -533,8 +559,17 @@ export class WindowsSystemReader {
 
   private async readBattery(now: number): Promise<void> {
     this.batteryTriedAt = now
-    const battery = parseBatteryAnswer(await this.ask('bat'))
-    if (battery) this.battery = { value: battery, at: this.mono() }
+    const answer = await this.ask('bat')
+    const battery = parseBatteryAnswer(answer)
+    if (!battery) return
+    const { state, minutesRemaining } = battery
+    // The rate is that of the moment, and what comes of it can be hours away from Windows' estimate.
+    // So that the two do not take turns, that estimate is carried when Windows misses one, for as
+    // long as any reading of the battery is.
+    if (state !== 'discharging') this.estimate = null
+    else if (minutesRemaining !== null) this.estimate = { value: minutesRemaining, at: now }
+    const estimate = young(this.estimate, SYSTEM_MAX_AGE.batteryMs, now)
+    this.battery = { value: { ...battery, minutesRemaining: estimate?.value ?? minutesAtRate(answer, state) }, at: this.mono() }
   }
 
   private readSpace(now: number): void {

@@ -143,7 +143,8 @@ export type PowerReading = {
 }
 
 /** The power source, and the internal battery when there is one: `pmset -g batt` on a Mac,
- *  `/sys/class/power_supply` on Linux, the system's power status on Windows. */
+ *  `/sys/class/power_supply` on Linux, the system's power status and the battery's report on
+ *  Windows. */
 export type BatteryReading = {
   /** False on a machine without a battery (a desktop): the other battery fields are then null. */
   present: boolean
@@ -151,8 +152,8 @@ export type BatteryReading = {
   state: 'charging' | 'discharging' | 'charged' | 'not-charging' | null
   /** `ac` (AC power), `battery`, or `ups`; null when pmset did not say. */
   source: 'ac' | 'battery' | 'ups' | null
-  /** Minutes until full (charging) or empty (discharging), when the system gives an estimate
-   *  (Windows gives one only while discharging). */
+  /** Minutes until full (charging) or empty (discharging): the system's estimate, or what is to go
+   *  over the rate it goes at. */
   minutesRemaining: number | null
   /** How old it is, in ms; it is read about once a minute. */
   ageMs?: number
