@@ -1,5 +1,5 @@
 import { assert, describe, test } from 'orca/testing'
-import { BEACON_PREFIX, decodeBeacon, encodeBeacon } from '../src/beacon.ts'
+import { BEACON_PREFIX, decodeBeacon } from '../src/beacon.ts'
 import { estimateCloneBytes, PanelBridge, SNAPSHOT_MAX_BYTES, type BridgeSource } from '../src/bridge.ts'
 import { DEFAULT_HEALTH } from '../src/health.ts'
 import { HistoryRing } from '../src/history.ts'
@@ -8,24 +8,24 @@ import type { FleetMode, FleetUpdate, MachineState } from '../src/model.ts'
 import type { MachineEntry } from '../src/poller.ts'
 import { readSettings } from '../src/settings.ts'
 import { readFileSync } from 'node:fs'
-import { FakeTime, localSample, macMemory } from './helpers.ts'
+import { FakeTime, localSample } from './helpers.ts'
 
-function machine(id: string, over: { status?: MachineState['status']; cpu?: number; name?: string } = {}): MachineState {
+function machine(id: string): MachineState {
   return mergeMachine({
     id,
-    name: over.name ?? id,
+    name: id,
     kind: id === 'local' ? 'local' : 'remote',
     now: 0,
-    status: over.status ?? 'online',
+    status: 'online',
     lastSeenAt: 0,
     latencyMs: 300,
     error: null,
-    local: id === 'local' ? localSample({ cpu: { total: over.cpu ?? 10, perCore: [10] }, memory: { total: 16 * 2 ** 30, free: 12 * 2 ** 30 } }) : null,
+    local: id === 'local' ? localSample({ cpu: { total: 10, perCore: [10] }, memory: { total: 16 * 2 ** 30, free: 12 * 2 ** 30 } }) : null,
     beacon:
       id === 'local'
         ? null
         : {
-            latest: { ...localSample(), run: 'r', seq: 1, intervalMs: 5_000, cpu: over.cpu ?? 10, perCore: null, coreGroups: null, memTotal: 10, memFree: 5, loggedAt: 0 },
+            latest: { ...localSample(), run: 'r', seq: 1, intervalMs: 5_000, cpu: 10, perCore: null, coreGroups: null, memTotal: 10, memFree: 5, loggedAt: 0 },
             fresh: true,
             ageMs: 0,
             pluginKey: 'local.fleetstats',

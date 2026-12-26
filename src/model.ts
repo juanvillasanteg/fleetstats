@@ -655,10 +655,6 @@ export type CliInfo = {
  *  sent it (an older worker) takes the default. */
 export type FleetThresholds = { cpu: HealthThresholds; memory: HealthThresholds; ramUsedBusy?: number }
 
-/** What the status bar item says, which is a setting: nothing, as there is no item; how busy this computer
- *  is; or how many hosts there are. */
-export type StatusBarShows = 'off' | 'local' | 'all'
-
 /** What a panel is showing (one machine, or with a null `id` every machine) and how often it wants
  *  it read. */
 export type Showing = { id: string | null; intervalMs: number }

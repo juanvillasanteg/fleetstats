@@ -1,8 +1,9 @@
 // A stand-in for the `window.orca` of an Orca frame: it answers as the worker does, with the hosts
 // of samples.ts, and posts new readings at the pace the panel asks for.
 import { CoreRing } from '../../src/core-history.ts'
-import type { FleetSnapshot, FleetUpdate, HistoryColumns, MachineView, PackedCores, SshTest, StatusBarShows } from '../../src/model.ts'
+import type { FleetSnapshot, FleetUpdate, HistoryColumns, MachineView, PackedCores, SshTest } from '../../src/model.ts'
 import { isSure } from '../../src/same-host.ts'
+import type { StatusBarShows } from '../../src/status-bar-shows.ts'
 import { loadsAt, SixHours } from './six-hours.ts'
 import { fakeSettings } from './settings.ts'
 import { ALIASES, healthOf, host, KINDS, processesFor, SCENES, THRESHOLDS, unread, type Scene } from './samples.ts'

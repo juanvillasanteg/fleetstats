@@ -1,8 +1,7 @@
 // Health levels from CPU and memory thresholds, and for a Mac from its own memory reading.
-import type { Health, HealthLevel, HealthThresholds, MachineState, MacMemory } from './model.ts'
+import type { Health, HealthLevel, HealthThresholds, MacMemory } from './model.ts'
 import { t } from './i18n.ts'
-
-export const HEALTH_ORDER: readonly HealthLevel[] = ['ok', 'busy', 'strained', 'critical']
+import { isMeasuredCpu, rank } from './trouble.ts'
 
 export type HealthSettings = { cpu: HealthThresholds; memory: HealthThresholds }
 
@@ -27,10 +26,6 @@ export const MAC_FIGURES_MAX_AGE_MS = 12_000
  *  less of memory available, any swap-outs since the last reading, or a strained or critical
  *  level. */
 export const ELEVATED = { ramUsedPercent: 80, availablePercent: 30 } as const
-
-export function rank(level: HealthLevel | 'unknown'): number {
-  return level === 'unknown' ? -1 : HEALTH_ORDER.indexOf(level)
-}
 
 /** Thresholds in rising order whatever order the person typed them in. */
 export function orderedThresholds(raw: HealthThresholds): HealthThresholds {
@@ -239,32 +234,4 @@ export function memorySummary(memory: MemoryInput | null | undefined): string {
   return total > 0
     ? t(pressure ? 'summary.pressureOf' : 'summary.memoryOf', { pct, total: gbText(total) })
     : t(pressure ? 'summary.pressure' : 'summary.memory', { pct })
-}
-
-/** CPU read by a sampler (here or in a remote's beacon), as opposed to estimated from load. */
-export function isMeasuredCpu(source: string | null): boolean {
-  return source === 'sampler' || source === 'beacon'
-}
-
-/** Measured CPU, or 0 where there is only an estimate (which never ranks a machine). */
-function measuredCpu(machine: MachineState): number {
-  return isMeasuredCpu(machine.cpu.source) ? (machine.cpu.percent ?? 0) : 0
-}
-
-/** The machine that most needs attention: highest level, then highest measured CPU. */
-export function worstMachine(machines: readonly MachineState[]): MachineState | null {
-  let worst: MachineState | null = null
-  for (const machine of machines) {
-    if (!machine.online) {
-      continue
-    }
-    if (
-      !worst ||
-      rank(machine.health.level) > rank(worst.health.level) ||
-      (rank(machine.health.level) === rank(worst.health.level) && measuredCpu(machine) > measuredCpu(worst))
-    ) {
-      worst = machine
-    }
-  }
-  return worst
 }

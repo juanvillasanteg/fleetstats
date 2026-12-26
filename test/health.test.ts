@@ -1,5 +1,5 @@
 import { assert, describe, test } from 'orca/testing'
-import { assessHealth, DEFAULT_HEALTH, DEFAULT_MEMORY_RULES, levelFor, memoryElevated, memoryReasons, memorySummary, orderedThresholds, worstMachine } from '../src/health.ts'
+import { assessHealth, DEFAULT_HEALTH, DEFAULT_MEMORY_RULES, levelFor, memoryElevated, memoryReasons, memorySummary, orderedThresholds } from '../src/health.ts'
 import { mergeMachine } from '../src/merge.ts'
 import { localSample, macMemory } from './helpers.ts'
 
@@ -60,70 +60,6 @@ test('offline and no-data machines are unknown', () => {
     cpu: null,
     memory: null
   })
-})
-
-test('worstMachine picks the highest level, then the busiest CPU, and skips offline ones', () => {
-  const make = (id: string, cpu: number, status: 'online' | 'offline' = 'online') =>
-    mergeMachine({
-      id,
-      name: id,
-      kind: 'remote',
-      now: 0,
-      status,
-      lastSeenAt: 0,
-      latencyMs: 1,
-      error: null,
-      beacon: {
-        latest: { ...localSample(), run: 'r', seq: 1, intervalMs: 5000, cpu, perCore: null, coreGroups: null, memTotal: 10, memFree: 9, loggedAt: 0 },
-        fresh: true,
-        ageMs: 0,
-        pluginKey: 'local.fleetstats',
-        remotePlugin: 'running'
-      },
-      health: DEFAULT_HEALTH
-    })
-  const machines = [make('a', 20), make('b', 88), make('c', 99, 'offline'), make('d', 86)]
-  assert.equal(worstMachine(machines)?.id, 'b')
-  assert.equal(worstMachine([make('x', 1, 'offline')]), null)
-})
-
-test('worstMachine never ranks a machine by an estimate', () => {
-  const memoryOnly = (id: string, load1: number) =>
-    mergeMachine({
-      id,
-      name: id,
-      kind: 'remote',
-      now: 0,
-      status: 'online',
-      lastSeenAt: 0,
-      latencyMs: 1,
-      error: null,
-      diag: {
-        collectedAt: 1,
-        runtimeId: null,
-        host: { totalMemory: 100, availableMemory: 50, usedMemory: 50, memoryPercent: 50, availableMemorySource: 'proc-meminfo', cores: 4, load1 }
-      },
-      health: DEFAULT_HEALTH
-    })
-  const measured = mergeMachine({
-    id: 'measured',
-    name: 'measured',
-    kind: 'remote',
-    now: 0,
-    status: 'online',
-    lastSeenAt: 0,
-    latencyMs: 1,
-    error: null,
-    beacon: {
-      latest: { ...localSample(), run: 'r', seq: 1, intervalMs: 5000, cpu: 30, perCore: null, coreGroups: null, memTotal: 10, memFree: 9, loggedAt: 0 },
-      fresh: true,
-      ageMs: 0,
-      pluginKey: 'local.fleetstats',
-      remotePlugin: 'running'
-    },
-    health: DEFAULT_HEALTH
-  })
-  assert.equal(worstMachine([memoryOnly('estimated', 16), measured])?.id, 'measured', 'a 100% estimate does not outrank 30% measured')
 })
 
 describe('memory on a machine that reports RAM in use (a Mac that runs the plugin)', () => {

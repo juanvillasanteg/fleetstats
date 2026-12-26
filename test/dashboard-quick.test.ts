@@ -3,11 +3,11 @@
 import { assert, describe, test } from 'orca/testing'
 import { healthOf, host, KINDS, SCENES, THRESHOLDS, type Scene } from '../dashboard/dev/samples.ts'
 import { onQuick } from '../dashboard/src/data/quick.ts'
-import { label, type Fleet, type Machine } from '../dashboard/src/model/fleet.ts'
-import { byTrouble, glanceOf } from '../dashboard/src/model/quick.ts'
+import type { Fleet, Machine } from '../dashboard/src/model/fleet.ts'
+import { glanceOf, placedOf } from '../dashboard/src/model/quick.ts'
 import { statusBarView } from '../src/status-bar.ts'
 import type { LostReading } from '../src/model.ts'
-import { dice, flush } from './helpers.ts'
+import { flush } from './helpers.ts'
 
 const NOW = 1_800_000_000_000
 const fleetOf = (machines: readonly Machine[]): Fleet => ({ machines, now: NOW, period: 30 * 60_000, rate: 2_000, thresholds: THRESHOLDS, fahrenheit: false })
@@ -33,7 +33,7 @@ describe('a host in the quick view', () => {
     assert.deepEqual(figures(three, 'wsl').map((text) => text.split(' ')[0]), ['CPU', 'RAM'], 'it has no GPU')
     const [windows] = three
     const silent = { ...windows!, cpu: { ...windows!.cpu, percent: null }, system: { ...windows!.system!, gpu: { ...windows!.system!.gpu!, percent: null as never } } }
-    assert.deepEqual([figures([silent], 'local').length, glance([silent], 'local').load], [1, null], 'nor a pulse with no processor to go by')
+    assert.deepEqual(figures([silent], 'local').map((text) => text.split(' ')[0]), ['RAM'])
     assert.deepEqual(figures([{ ...windows!, memory: null }], 'local').map((text) => text.split(' ')[0]), ['CPU', 'GPU'])
   })
 
@@ -43,9 +43,9 @@ describe('a host in the quick view', () => {
     assert.match(figures(macs, 'local').join(), /^CPU \d+%,RAM \d+%,GPU \d+%$/)
   })
 
-  test('that is not read has no bars, no zeros and no pulse, but how it is', () => {
+  test('that is not read has no bars and no zeros, but how it is', () => {
     const sparse = SCENES.sparse(NOW)
-    assert.deepEqual([glance(sparse, 'lab').how, glance(sparse, 'lab').bars, glance(sparse, 'lab').load], ['Offline · 2h 14m ago', [], null])
+    assert.deepEqual([glance(sparse, 'lab').how, glance(sparse, 'lab').bars], ['Offline · 2h 14m ago', []])
     assert.deepEqual([glance(sparse, 'new').how, glance(sparse, 'new').bars], ['Waiting', []])
   })
 
@@ -62,28 +62,21 @@ describe('a host in the quick view', () => {
 describe('the order of the quick view', () => {
   test('as it opens is that of the overview, with those in trouble first and the worst before', () => {
     const all = [as('a', 20), as('b', 86), as('c', 99), as('d', 30, 90), as('e', 40), as('f', 1, 1, {})]
-    assert.deepEqual(ids(byTrouble(all, [])), ['c', 'f', 'b', 'd', 'a', 'e'])
+    assert.deepEqual(ids(placedOf(all, [], false)), ['c', 'f', 'b', 'd', 'a', 'e'])
   })
 
-  test('begins with the host that the status bar names, whatever is wrong with the others', () => {
-    const roll = dice(7)
-    let named = 0
-    for (let i = 0; i < 300; i += 1) {
-      const level = () => (['strained', 'critical', 'busy'] as const)[roll(3)]
-      const all = Array.from({ length: 1 + roll(6) }, (_, k) => ({ ...as(`host-${k}`, 60 + roll(41), 60 + roll(41), roll(5) ? undefined : { level: level()!, since: NOW - roll(9) * 1_000 }), kind: k ? ('remote' as const) : ('local' as const) }))
-      const { text, tone } = statusBarView(all, { shows: 'local', listed: true })
-      if (tone === 'neutral') continue
-      named += 1
-      const [first] = byTrouble(all, [])
-      assert.ok(text.startsWith(`${label(first!)} `), `${text}, and the first one is ${first!.id}`)
+  test('begins with the host that the status bar names, also when two are as badly and the person has them in another order', () => {
+    const [far, near, also] = [as('zeta', 30, 90), as('local', 30, 90), as('alpha', 30, 90)].map((machine) => ({ ...machine, cpu: { ...machine.cpu, source: 'load' as const }, kind: machine.id === 'local' ? ('local' as const) : ('remote' as const) })) as [Machine, Machine, Machine]
+    for (const [all, first] of [[[far, near, also], 'local'], [[far, also], 'alpha'], [[also, far, as('hot', 86)], 'hot'], [[far, as('gone', 1, 1, {})], 'gone']] as const) {
+      assert.equal(placedOf(all, [], false)[0]!.id, first)
+      assert.ok(statusBarView([...all].reverse(), { shows: 'local', listed: true }).text.startsWith(`${first} `), first)
     }
-    assert.ok(named > 100, String(named))
   })
 
   test('changes only for one that gets into trouble, and not each time that it comes and goes over its limit', () => {
     const at = (b: number, c: number) => [as('a', 20), as('b', b), as('c', c), as('d', 10)]
     let placed: string[] = []
-    const next = (machines: Machine[], held = false): string => (placed = ids(byTrouble(machines, placed, held))).join('')
+    const next = (machines: Machine[], held = false): string => (placed = ids(placedOf(machines, placed, held))).join('')
     assert.equal(next(at(30, 30)), 'abcd')
     assert.equal(next(at(30, 90)), 'cabd')
     assert.equal(next(at(30, 84)), 'cabd', 'it stays where it is')
@@ -99,8 +92,8 @@ describe('the order of the quick view', () => {
   test('is not of less than all the hosts there are', () => {
     for (const scene of Object.keys(SCENES) as Scene[]) {
       const all = SCENES[scene](NOW)
-      const opened = byTrouble(all, [])
-      assert.deepEqual([ids(opened).sort(), ids(byTrouble(all, ids(opened)))], [ids(all).sort(), ids(opened)], scene)
+      const opened = placedOf(all, [], false)
+      assert.deepEqual([ids(opened).sort(), ids(placedOf(all, ids(opened), false))], [ids(all).sort(), ids(opened)], scene)
     }
   })
 })

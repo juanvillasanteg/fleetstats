@@ -574,18 +574,18 @@ describe('pressing the status bar item', () => {
     await t.mounted.command('fleet.show')
     assert.deepEqual([opened(t), told(t), await quick(t)], [2, 1, false], 'nor with the command that only shows it')
     await t.mounted.command('fleet.quick')
-    await runFor(t, 11_000)
+    await runFor(t, 31_000)
     assert.equal(await quick(t), false, 'nor one that opens long after')
     assert.deepEqual(t.mounted.refusals, [])
     await t.mounted.deactivate()
   })
 
-  test('is told to a panel that is open before Orca has shown it, however long that takes', async () => {
+  test('is told to a panel that is open before Orca has shown it', async () => {
     const t = await mount()
     await t.settle()
     t.cli.hold = true
     const pressed = t.mounted.command('fleet.quick')
-    await runFor(t, 30_000)
+    await runFor(t, 15_000)
     assert.deepEqual([told(t), opened(t), await quick(t)], [1, 0, true])
     t.cli.hold = false
     t.cli.release()
@@ -594,12 +594,12 @@ describe('pressing the status bar item', () => {
     await t.mounted.deactivate()
   })
 
-  test('leaves nothing for later when Orca cannot show the panel', async () => {
+  test('says when Orca cannot show the panel', async () => {
     const t = await mount()
     const usual = t.cli.respond
     t.cli.respond = (args) => (args[1] === 'open' ? errorResult('unavailable', 'no window') : usual(args))
-    await t.mounted.command('fleet.quick').then(() => assert.ok(false, 'it says that it failed'), () => {})
-    assert.equal(await quick(t), false)
+    const failed = await t.mounted.command('fleet.quick').then(() => null, (error: unknown) => String(error))
+    assert.match(String(failed), /no window/)
     await t.mounted.deactivate()
   })
 })

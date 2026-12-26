@@ -1,11 +1,13 @@
 // A host in the quick view, which the status bar item opens: how it is now and nothing of before.
 import type { MachineView } from '../../../src/model.ts'
+import { byTrouble, urgencyOf } from '../../../src/trouble.ts'
 import { percent } from '../text/figures.ts'
 import { say } from '../text/index.ts'
 import type { Age } from './coming.ts'
-import { arrange, type Fleet, type Machine } from './fleet.ts'
-import { sayingOf } from './host.ts'
-import { isAlarming, isRead, memoryOf, urgencyOf } from './status.ts'
+import { arrange, label, type Fleet, type Machine } from './fleet.ts'
+import { besideOf } from './host.ts'
+import { isAlarming, isRead, memoryOf, statusOf } from './status.ts'
+import { howOf } from './story.ts'
 import { joined } from './view.ts'
 
 /** Something that is more or less full, or busy. */
@@ -20,8 +22,6 @@ export type Glance = {
   /** For how long its first readings have been on their way, if they are. */
   coming: Age | null
   bars: Bar[]
-  /** How busy its processor is, which its pulse goes by; null when that is not known. */
-  load: number | null
 }
 
 /** Only what it says now: with no GPU, or with one that says nothing, there is no bar for it. */
@@ -40,8 +40,11 @@ function barsOf(machine: MachineView): Bar[] {
 }
 
 export function glanceOf(machine: Machine, fleet: Fleet, coming: Age | null = null): Glance {
-  const { id, name, how, alarm, aside } = sayingOf(machine, fleet)
-  return { id, name, how: alarm && !aside ? how.why : joined([how.text, aside]), alarm, coming, bars: barsOf(machine), load: isRead(machine) ? machine.cpu.percent : null }
+  const { level, alarm } = statusOf(machine)
+  const beside = besideOf(machine, fleet)
+  // Why a host is as it is takes going over its history, so it is asked only of the ones that say it.
+  const how = alarm && !beside ? howOf(machine, fleet).why : joined([say(`state.${level}`), beside])
+  return { id: machine.id, name: label(machine), how, alarm, coming, bars: barsOf(machine) }
 }
 
 /**
@@ -50,12 +53,8 @@ export function glanceOf(machine: Machine, fleet: Fleet, coming: Age | null = nu
  * to the top: one that comes and goes over its limit does not move the others each time. While they are `held`
  * not even that one does, for nobody to press another than the one that was there.
  */
-export function byTrouble(machines: readonly Machine[], before: readonly string[], held = false): Machine[] {
-  if (before.length) {
-    const placed = arrange(machines, before)
-    return held ? placed : [...placed.filter(urgencyOf), ...placed.filter((machine) => !urgencyOf(machine))]
-  }
-  const measured = ({ cpu }: Machine): number => (cpu.source === 'load' ? 0 : (cpu.percent ?? 0))
-  const worse = (a: Machine, b: Machine): number => urgencyOf(b) - urgencyOf(a) || (b.lost?.since ?? 0) - (a.lost?.since ?? 0) || measured(b) - measured(a)
-  return [...machines.filter(urgencyOf).sort(worse), ...machines.filter((machine) => !urgencyOf(machine))]
+export function placedOf(machines: readonly Machine[], before: readonly string[], held: boolean): Machine[] {
+  if (!before.length) return byTrouble(machines)
+  const placed = arrange(machines, before)
+  return held ? placed : [...placed.filter(urgencyOf), ...placed.filter((machine) => !urgencyOf(machine))]
 }

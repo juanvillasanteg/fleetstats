@@ -151,31 +151,29 @@ function factsOf(machine: MachineView, guest: boolean, graphs: readonly Graph[])
   return facts.some(Boolean) ? facts : []
 }
 
-/** How a host is and what goes beside it, for wherever there is a card of it. */
-export function sayingOf(machine: Machine, fleet: Fleet): Pick<Card, 'id' | 'name' | 'how' | 'alarm' | 'aside'> {
-  const how = howOf(machine, fleet)
-  const troubled = troubleStory(machine)
-  return {
-    id: machine.id,
-    name: label(machine),
-    how: troubled ? { ...how, why: troubled } : how,
-    alarm: statusOf(machine).alarm,
-    aside: troubleTitle(machine) ?? asideOf(machine, fleet)
-  }
-}
+/** What goes in sight beside the word for how a host is: that something is wrong with how it is read, or since
+ *  when there is nothing new of it. */
+export const besideOf = (machine: Machine, fleet: Fleet): string => troubleTitle(machine) ?? asideOf(machine, fleet)
 
 export function cardOf(machine: Machine, fleet: Fleet, coming: Age | null = null): Card {
+  const status = statusOf(machine)
+  const how = howOf(machine, fleet)
+  const troubled = troubleStory(machine)
   const live = isRead(machine)
   const guest = parentOf(machine, fleet.machines) !== null
   const graphs = live ? graphsOf(machine, guest, fleet) : []
   const power = live && !guest ? powerOf(machine) : null
   return {
-    ...sayingOf(machine, fleet),
+    id: machine.id,
+    name: label(machine),
     system: systemOf(machine),
     tag: tagOf(machine, fleet.machines),
     live,
     coming,
-    level: statusOf(machine).level,
+    level: status.level,
+    how: troubled ? { ...how, why: troubled } : how,
+    alarm: status.alarm,
+    aside: besideOf(machine, fleet),
     last: live || machine.online ? null : lastWords(machine),
     graphs,
     facts: live ? factsOf(machine, guest, graphs) : [],

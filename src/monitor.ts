@@ -40,8 +40,9 @@ const HEADLESS_AFTER_MS = 2 * 60_000
 /** While judged headless, the status bar is still tried this often. */
 const HEADLESS_RETRY_MS = 60_000
 const LOG_REPEAT_MS = 10 * 60_000
-/** Once Orca says that it shows the panel, how long that may take to ask what for. */
-const QUICK_WAIT_MS = 10_000
+/** How long after the status bar item is pressed the panel that opens is for that: Orca's command is run twice,
+ *  which can take 10 s each, and then its page loads. */
+const QUICK_MS = 30_000
 /** Longest wait for the sampler's own reads (a Mac's memory) before a sample is taken anyway. */
 const PREPARE_WAIT_MS = 3_000
 /** After memory pressure was last critical, process reads wait this long (one slow `top` beat). */
@@ -307,7 +308,6 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   const languageChanged = (): void => {
     // The CLI's problem, if any, is said in the new language too.
     cli = deps.resolveCli(settings.cliPath)
-    if (lastStatus?.visible) lastStatus = null
     // Every machine judged again, so its health reasons are in the new language at once.
     activePoller.updateSettings(settings)
     scheduleStatus()
@@ -460,16 +460,10 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   // takes as long as Orca's command and its page do.
   if (deps.declaredCommands?.includes(QUICK_COMMAND_ID)) {
     disposables.push(
-      orca.commands.register(QUICK_COMMAND_ID, async () => {
-        quickUntil = Number.POSITIVE_INFINITY
+      orca.commands.register(QUICK_COMMAND_ID, () => {
+        quickUntil = deps.now() + QUICK_MS
         orca.panels.post('fleet.quick', null)
-        try {
-          await showPanel()
-        } catch (error) {
-          quickUntil = Number.NEGATIVE_INFINITY
-          throw error
-        }
-        if (quickUntil === Number.POSITIVE_INFINITY) quickUntil = deps.now() + QUICK_WAIT_MS
+        return showPanel()
       })
     )
   }

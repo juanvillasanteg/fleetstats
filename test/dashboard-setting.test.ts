@@ -3,7 +3,7 @@
 import { assert, test } from 'orca/testing'
 import { fakeSettings } from '../dashboard/dev/settings.ts'
 import { orcaSetting, type FrameSettings } from '../dashboard/src/data/setting.ts'
-import { statusBarShows } from '../src/bounds.ts'
+import { statusBarShows } from '../src/status-bar-shows.ts'
 import { flush } from './helpers.ts'
 
 const kept = (fahrenheit: unknown) => fakeSettings({ fahrenheit })

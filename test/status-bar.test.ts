@@ -117,6 +117,7 @@ describe('with a host over a limit', () => {
     const item = view([machine('local'), basic('env-b', 'Basic Box', 20, { load1: 8 })])
     assert.deepEqual(said(item), ['10% · 40%', 'neutral'])
     assert.match(item.tooltip, /Basic Box: ok · CPU ~100% \(estimate\) · mem 20%$/)
+    assert.equal(view([basic('env-b', 'Basic Box', 90, { load1: 8 }), machine('env-c', { cpu: 30, memory: 90 })]).text, 'env-c memory 90%', 'nor does it go before one that was measured')
   })
 
   test('one that stopped answering while its memory was short goes before any at its level, and not before a worse one', () => {

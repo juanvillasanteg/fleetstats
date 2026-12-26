@@ -5,8 +5,6 @@
   import { cubicOut } from 'svelte/easing'
   import { fly } from 'svelte/transition'
   import { heatOf, type Look } from '../charts/plan.ts'
-  import type { Room } from '../model/coming.ts'
-  import type { Glance } from '../model/quick.ts'
   import { say } from '../text/index.ts'
   import Coming from './Coming.svelte'
   import { isCalm } from './drag.ts'
@@ -17,16 +15,8 @@
   let { panel, look, front }: { panel: Panel; look: Look; /** Nothing covers it. */ front: boolean } = $props()
 
   let list = $state<HTMLElement>()
-  /** The hosts as they are placed, and the press that was for. */
-  let placed: string[] = []
-  let press = 0
-  const places: (Glance | Room)[] = $derived.by(() => {
-    if (press !== panel.presses) placed = []
-    press = panel.presses
-    const places = panel.glances(placed, Boolean(list?.querySelector(':hover, :focus-visible')))
-    placed = places.filter((place) => !('room' in place)).map(({ id }) => id)
-    return places
-  })
+  // Not from under the pointer, nor under the focus, which one that is moved loses.
+  const places = $derived(panel.glances(Boolean(list?.querySelector(':hover, :focus-visible'))))
 
   /** How high the card of a host is, in pixels, and in it what goes under its name before it has any reading. */
   const HEIGHT = { card: 117, readings: 53 }
@@ -41,7 +31,7 @@
   <h1 class="cut">{say('quick.title')}</h1>
   {#if panel.paused}<span class="muted cut">{say('fleet.paused')}</span>{/if}
   <span class="push"></span>
-  <button type="button" class="round whole" onclick={() => panel.back()}>{say('quick.full')}</button>
+  <button type="button" class="round wide" onclick={() => panel.back()}>{say('quick.full')}</button>
 </header>
 <main class="scroll">
   {#if panel.notice && !panel.coming}<Notice notice={panel.notice} />{/if}
@@ -51,7 +41,8 @@
         {#if 'room' in place}
           <Coming card height={HEIGHT.card} age={place.coming} />
         {:else}
-          {const { id, name, how, alarm, coming, bars, load } = $derived(place)}
+          {const { id, name, how, alarm, coming, bars } = $derived(place)}
+          {const cpu = $derived(bars.find(({ part }) => part === 'cpu'))}
           <button type="button" class={['card', bars.length > 0 && 'read']} onclick={() => panel.open({ page: id })}>
             <span class="who"><b class="cut">{name}</b><span class={['how', alarm ? 'red' : 'muted']}>{how}</span></span>
             {#if bars.length}
@@ -61,7 +52,7 @@
                 {/each}
               </span>
             {/if}
-            {#if load !== null}<span class={['beats tone tone-cpu', heatOf(load, look), alarm && 'over']}><Pulse {load} {nth} /></span>{/if}
+            {#if cpu}<span class={['beats tone tone-cpu', heatOf(cpu.value, look), alarm && 'over']}><Pulse load={cpu.value} {nth} /></span>{/if}
             {#if coming}<Coming age={coming} height={HEIGHT.readings} />{/if}
           </button>
         {/if}
@@ -72,7 +63,7 @@
 <p class="spoken" role="status">{panel.said}</p>
 
 <style>
-  .whole { width: auto; padding: 0 11px; border-radius: 15px; font-weight: 600; white-space: nowrap; }
+  .wide { padding: 0 11px; }
   ul { display: flex; flex-direction: column; gap: 10px; list-style: none; }
   button.card { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px 14px; line-height: 15px; }
   button.card:hover { background: var(--press); }

@@ -40,7 +40,7 @@ const panel = new Panel(scene === 'real' ? realOrca({ fahrenheit, statusBar }) :
 if (quick) {
   const { page, panel: part } = address.prefs
   panel.openQuick()
-  if (page !== null || part) panel.choose({ page, panel: part })
+  if (page !== null || part) panel.show({ page, panel: part })
 }
 mount(App, { target: document.getElementById('app')!, props: { panel } })
 if (over === 'settings') panel.openSettings()
@@ -59,7 +59,7 @@ $effect.root(() => {
   $effect(() => {
     const hosts = panel.machines.map((machine) => ({ id: machine.id, name: label(machine), parts: partsOf(panel.hostOf(machine)).map(({ part, name }) => ({ part, name })) }))
     const { quick, fahrenheit, statusBar } = panel
-    const now: Told = { prefs: $state.snapshot(panel.prefs), quick, fahrenheit: fahrenheit ?? address.fahrenheit, statusBar: statusBar ?? address.statusBar, hosts }
+    const now: Told = { prefs: $state.snapshot(panel.prefs), quick: quick !== null, fahrenheit: fahrenheit ?? address.fahrenheit, statusBar: statusBar ?? address.statusBar, hosts }
     const text = JSON.stringify(now)
     // Every reading comes this way, and hardly any changes this.
     if (text === told) return
@@ -74,5 +74,7 @@ $effect.root(() => {
 addEventListener('message', ({ origin, source, data }: MessageEvent<Asked>) => {
   if (origin !== location.origin || source !== parent || parent === window) return
   dress(data.theme)
-  panel.choose(data.prefs)
+  const { page, panel: part, ...chosen } = data.prefs
+  panel.choose(chosen)
+  if (page !== undefined || part !== undefined) panel.show({ ...(page !== undefined && { page }), ...(part !== undefined && { panel: part }) })
 })

@@ -10,10 +10,11 @@
 // - A machine that stops answering while its memory is elevated says so, with its last reading.
 // - At most 6 notifications an hour per machine, with room always kept for a critical alert and for
 //   "stopped answering".
-import { neutralizeBidi } from './bounds.ts'
-import { gbText, memoryReasons, pressureWords, rank, type HealthSettings, type MemoryRules } from './health.ts'
+import { neutralizeBidi, shorten } from './bounds.ts'
+import { gbText, memoryReasons, pressureWords, type HealthSettings, type MemoryRules } from './health.ts'
 import type { HealthLevel, LostReading, MachineState } from './model.ts'
 import { joinReasons, t } from './i18n.ts'
+import { rank } from './trouble.ts'
 
 /** Readings in a row at strained before it alerts. */
 export const ALERT_CONFIRM_READINGS = 2
@@ -96,8 +97,6 @@ export type AlertDeps = {
   log?: (line: string) => void
 }
 
-const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
-
 /** Control characters (C0, DEL, C1) and the Unicode line and paragraph separators. */
 const CONTROLS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g
 
@@ -107,7 +106,7 @@ export function oneLine(text: string): string {
   return neutralizeBidi(text.replace(CONTROLS, ' ')).replace(/\s+/g, ' ').trim()
 }
 
-const plainName = (name: string, id: string): string => clip(oneLine(name) || oneLine(id) || t('alert.someMachine'), NAME_MAX)
+const plainName = (name: string, id: string): string => shorten(oneLine(name) || oneLine(id) || t('alert.someMachine'), NAME_MAX)
 
 export class MemoryAlerts {
   private readonly deps: AlertDeps
@@ -188,8 +187,8 @@ export class MemoryAlerts {
       name: event.name,
       level,
       kind: 'lost',
-      title: clip(title, TITLE_MAX),
-      body: clip(body, BODY_MAX)
+      title: shorten(title, TITLE_MAX),
+      body: shorten(body, BODY_MAX)
     }
   }
 
@@ -274,8 +273,8 @@ export class MemoryAlerts {
       name: reading.name,
       level,
       kind,
-      title: clip(t('alert.title', { name, headline }), TITLE_MAX),
-      body: clip(oneLine(body), BODY_MAX)
+      title: shorten(t('alert.title', { name, headline }), TITLE_MAX),
+      body: shorten(oneLine(body), BODY_MAX)
     }
   }
 }

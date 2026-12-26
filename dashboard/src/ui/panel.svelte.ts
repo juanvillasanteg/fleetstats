@@ -3,8 +3,8 @@
 import { SvelteMap } from 'svelte/reactivity'
 import { repository, version } from '../../../orca-plugin.json'
 import { HISTORY_WINDOW_MS } from '../../../src/history.ts'
-import { statusBarShows } from '../../../src/bounds.ts'
-import type { SshSetup, StatusBarShows } from '../../../src/model.ts'
+import type { SshSetup } from '../../../src/model.ts'
+import { statusBarShows, type StatusBarShows } from '../../../src/status-bar-shows.ts'
 import type { FleetReadyView, FleetView } from '../data/binding.ts'
 import { coreHistory } from '../data/cores.ts'
 import { openFeed, type Feed, type FrameOrca } from '../data/feed.ts'
@@ -19,7 +19,7 @@ import { arrange, type Fleet, type Machine } from '../model/fleet.ts'
 import { cardOf, type Card, type Part } from '../model/host.ts'
 import { awaitedOf, isAlone, isListed, isWaiting, noticeOf } from '../model/notice.ts'
 import { hostOf } from '../model/page.ts'
-import { byTrouble, glanceOf, type Glance } from '../model/quick.ts'
+import { glanceOf, placedOf, type Glance } from '../model/quick.ts'
 import { reportAddress } from '../model/report.ts'
 import { onWindows } from '../model/ssh.ts'
 import { processesOf, type ProcessAnswer } from '../model/processes.ts'
@@ -29,7 +29,9 @@ import { Setup } from './setup.svelte.ts'
 import { Wait } from './wait.svelte.ts'
 
 const MINUTE = 60_000
-const NOTHING: Pick<Prefs, 'page' | 'panel'> = { page: null, panel: null }
+/** What is open over the overview or the quick view. */
+type Open = Pick<Prefs, 'page' | 'panel'>
+const NOTHING: Open = { page: null, panel: null }
 /** The components whose panel names processes. */
 const NAMING: ReadonlySet<Part> = new Set<Part>(['cpu', 'memory', 'processes', 'power', 'battery'])
 
@@ -52,14 +54,12 @@ export class Panel {
   view: FleetView | null = $state.raw(null)
   now = $state(0)
   settings = $state(false)
-  /** The quick view covers the overview: the status bar item opens it, and a host opened from it goes back to it. */
-  quick = $state(false)
-  /** How many times it has been asked for. */
-  presses = $state(0)
-  /** Nothing has been opened since then. What was open before is kept, for when the panel is opened in another
-   *  way, but is not on screen. */
-  #aside = $state(false)
-  #open = $derived(this.#aside ? NOTHING : this.prefs)
+  /** The quick view, when it covers the overview: the status bar item opens it, and a host opened from it goes
+   *  back to it. With the ids of its hosts as they are placed, which are none as it opens. */
+  quick: { placed: string[] } | null = $state.raw(null)
+  /** It is what was open the last time, and is kept as it changes; but the quick view opens over nothing and
+   *  leaves that as it was, for when the panel is opened in another way. */
+  #open: Open = $state.raw({ page: this.prefs.page, panel: this.prefs.panel })
   /** The hosts that were chosen over SSH, as the settings ask for them. */
   chosen: SshSetup['chosen'] = $state.raw([])
   /** That of FleetStats, which the build takes from the manifest, and that of Orca, asked for as the settings open. */
@@ -185,11 +185,11 @@ export class Panel {
     this.#drawn = { cards, list: withRoom(cards, this.prefs.order, this.coming, this.wait.age), said: this.said, now: this.now, period: this.#period }
     return this.#drawn
   })
-  /** The same for the quick view: the hosts as they were there, `before`, but for the ones that have got into
-   *  trouble since; and with none before, as it opens. `held`: not even those are moved. */
-  glances(before: readonly string[], held: boolean): (Glance | Room)[] {
-    const glances = byTrouble(this.machines, before, held).map((machine) => glanceOf(machine, this.fleet, this.#waits.get(machine.id)?.age))
-    return withRoom(glances, this.prefs.order, this.coming, this.wait.age)
+  /** The same for the quick view. `held`: the ones that are there stay where they are. */
+  glances(held: boolean): (Glance | Room)[] {
+    const machines = placedOf(this.machines, this.quick?.placed ?? [], held)
+    if (this.quick) this.quick.placed = machines.map(({ id }) => id)
+    return withRoom(machines.map((machine) => glanceOf(machine, this.fleet, this.#waits.get(machine.id)?.age)), this.prefs.order, this.coming, this.wait.age)
   }
 
   constructor(orca: FrameOrca) {
@@ -236,8 +236,8 @@ export class Panel {
   /** What was open the last time and is not on screen will not open by itself any more: Orca does not
    *  have its host, or the person has done something else since. */
   #forget(): void {
-    if (this.#open.page !== null && !this.page && !this.comingPage) this.choose({ page: null })
-    if (this.#open.panel && !this.place) this.choose({ panel: null })
+    if (this.#open.page !== null && !this.page && !this.comingPage) this.show({ page: null })
+    if (this.#open.panel && !this.place) this.show({ panel: null })
   }
 
   #find(id: string | null): Machine | null {
@@ -254,9 +254,10 @@ export class Panel {
   }
 
   /** Asks for what a longer time needs of the hosts on screen, when it is not here or not up to date. The
-   *  panel hidden or paused gets no readings, and so asks for nothing, unless something else is chosen. */
+   *  panel hidden or paused gets no readings, and so asks for nothing, unless something else is chosen. Nor
+   *  does the quick view, which has nothing of before. */
   #look(): void {
-    if (!this.#ready || !this.#long) return
+    if (!this.#ready || !this.#long || (this.quick && this.host === null)) return
     const { run, machines } = this.#ready
     const from = this.now - this.#period
     const shown = machines.filter((machine) => isRead(machine) && (this.host === null || machine.id === this.host)).map(({ id, history }) => ({ id, last: history.t.at(-1) ?? this.now }))
@@ -265,14 +266,16 @@ export class Panel {
   }
 
   choose(change: Partial<Prefs>): void {
-    if (this.#aside && ('page' in change || 'panel' in change)) {
-      this.#aside = false
-      change = { ...NOTHING, ...change }
-    }
     Object.assign(this.prefs, change)
     savePrefs(this.#store, this.prefs)
     this.#feed.watch(this.#watching())
     this.#look()
+  }
+
+  /** Has this open from now on, and the next time. */
+  show(change: Partial<Open>): void {
+    this.#open = { ...this.#open, ...change }
+    this.choose(this.#open)
   }
 
   /** The person opens or closes something. */
@@ -282,13 +285,13 @@ export class Panel {
   }
   open(place: { page: string } | { panel: Place }): void {
     this.#use()
-    this.choose(place)
+    this.show(place)
   }
 
   /** The status bar item has been pressed: its quick view goes in the place of whatever is open. */
   openQuick(): void {
-    this.quick = this.#aside = true
-    this.presses += 1
+    this.quick = { placed: [] }
+    this.#open = NOTHING
     this.settings = false
     this.setup = null
     this.#feed.watch(this.#watching())
@@ -330,11 +333,11 @@ export class Panel {
     this.#use()
     if (this.setup) this.finish(this.setup)
     else if (this.settings) this.settings = false
-    else if (this.place) this.choose({ panel: null })
-    else if (this.page || this.comingPage) this.choose({ page: null })
+    else if (this.place) this.show({ panel: null })
+    else if (this.page || this.comingPage) this.show({ page: null })
     else if (this.quick) {
-      this.quick = false
-      this.choose(NOTHING)
+      this.quick = null
+      this.show(NOTHING)
     } else return false
     return true
   }

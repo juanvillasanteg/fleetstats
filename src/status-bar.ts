@@ -1,11 +1,12 @@
 // The one status bar item. It says how busy this computer is, or how many hosts there are, as the person
 // chose; and in its place the host that is worst, if any is over a limit or stopped answering while its
 // memory was elevated (`lost`): that one may have run out of it.
-import { clipText } from './bounds.ts'
-import { gbText, isMeasuredCpu, pressureWords, rank } from './health.ts'
-import { lostLevel } from './merge.ts'
-import type { MachineState, StatusBarShows } from './model.ts'
+import { shorten } from './bounds.ts'
+import { gbText, pressureWords } from './health.ts'
+import type { MachineState } from './model.ts'
 import { joinReasons, t } from './i18n.ts'
+import type { StatusBarShows } from './status-bar-shows.ts'
+import { byTrouble, isMeasuredCpu, urgencyOf } from './trouble.ts'
 
 export const STATUS_BAR_ID = 'fleet'
 /** What Orca takes. When either is longer it refuses the whole update, and the item goes on saying what
@@ -35,7 +36,6 @@ export type StatusBarOptions = {
   remotesPaused?: boolean
 }
 
-const clip = (text: string, max: number): string => (text.length > max ? `${clipText(text, max - 1)}…` : text)
 const pct = (value: number | null | undefined): string => (value === null || value === undefined ? '–' : `${Math.round(value)}%`)
 
 function cpuText(m: MachineState): string {
@@ -67,21 +67,6 @@ function memoryText(m: MachineState): string {
 /** "stopped answering" or "readings stopped", for a lost machine. */
 const lostWords = (lost: NonNullable<MachineState['lost']>): string => (lost.how === 'stale' ? t('lost.stale') : t('lost.gone'))
 
-/** How much a machine needs attention: 0 when it needs none. One that is lost goes before one that is
- *  at the level it was at. */
-function trouble(m: MachineState): number {
-  if (m.lost) return rank(lostLevel(m.lost)) + 0.5
-  const level = m.online ? rank(m.health.level) : 0
-  return level >= rank('strained') ? level : 0
-}
-
-/** The ones in trouble first, the worst before: of two alike, the one lost last or the one with the
- *  busiest CPU. The others stay as they were. */
-function byTrouble(machines: readonly MachineState[]): MachineState[] {
-  const measured = (m: MachineState): number => (isMeasuredCpu(m.cpu.source) ? (m.cpu.percent ?? 0) : 0)
-  return [...machines].sort((a, b) => trouble(b) - trouble(a) || (trouble(a) === 0 ? 0 : (b.lost?.since ?? 0) - (a.lost?.since ?? 0) || measured(b) - measured(a)))
-}
-
 /** What is wrong with a machine in trouble, with the figure that is over its limit: "memory 91%". */
 function whatIsWrong(m: MachineState): string {
   if (m.lost) return lostWords(m.lost)
@@ -108,7 +93,7 @@ function levelText(m: MachineState): string {
 }
 
 function lineOf(m: MachineState): string {
-  const name = clip(m.name, 40)
+  const name = shorten(m.name, 40)
   if (m.lost) {
     const now = m.online ? t('status.lineNow', { cpu: cpuText(m), mem: memoryText(m) }) : ''
     return t('status.lineLost', { name, what: lostWords(m.lost), summary: m.lost.summary, now })
@@ -125,16 +110,16 @@ function fitted(lines: readonly string[], end: readonly string[]): string {
   }
   let count = lines.length
   while (count > 1 && saying(count).length > TOOLTIP_MAX) count -= 1
-  return clip(saying(count), TOOLTIP_MAX)
+  return shorten(saying(count), TOOLTIP_MAX)
 }
 
 export function statusBarView(all: readonly MachineState[], { shows, listed, remotesPaused = false }: StatusBarOptions): StatusBarItem {
   const machines = byTrouble(remotesPaused ? all.filter((m) => m.kind === 'local') : all)
-  const worst = machines[0] && trouble(machines[0]) > 0 ? machines[0] : null
+  const worst = machines[0] && urgencyOf(machines[0]) > 0 ? machines[0] : null
   let text: string
   let tone: StatusBarItem['tone'] = 'neutral'
   if (worst) {
-    text = t('status.named', { name: clip(worst.name, 24), what: whatIsWrong(worst) })
+    text = t('status.named', { name: shorten(worst.name, 24), what: whatIsWrong(worst) })
     tone = worst.lost || worst.health.level === 'critical' ? 'danger' : 'warning'
   } else if (shows === 'local') text = busyText(machines.find((m) => m.kind === 'local')) ?? 'FleetStats'
   else text = listed ? t('status.hosts', { count: all.length }) : 'FleetStats'
@@ -144,6 +129,6 @@ export function statusBarView(all: readonly MachineState[], { shows, listed, rem
     if (text.length + more.length <= TEXT_MAX) text += more
     if (offline > 0 && tone === 'neutral') tone = 'warning'
   }
-  const lines = machines.map((m) => clip(lineOf(m), LINE_MAX))
+  const lines = machines.map((m) => shorten(lineOf(m), LINE_MAX))
   return { visible: true, text, icon: 'activity', tone, tooltip: fitted(lines, all.length > machines.length ? [t('status.paused')] : []) }
 }

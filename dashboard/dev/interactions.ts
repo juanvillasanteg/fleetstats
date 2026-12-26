@@ -168,8 +168,10 @@ function hueOf([r, g, b]: number[]): { hue: number; chroma: number } {
 }
 /** How many times the processes of a host were asked for. */
 const asked = (page: Page): Promise<number> => page.evaluate(() => window.fake.requests.filter(({ name }) => name === 'fleet.processes').length)
-/** Until all that moves has stopped, but for the pulses of the quick view, which do not. */
-const settled = (page: Page): Promise<void> => page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== 'running' || (animation as CSSAnimation).animationName?.match(/-(trace|dot)$/))).then(() => undefined)
+/** Until all that moves has stopped, but for what goes on for as long as it is seen, as the pulses of the quick view. */
+const settled = (page: Page): Promise<void> => page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== 'running' || animation.effect!.getComputedTiming().iterations === Infinity)).then(() => undefined)
+/** What there is to choose in one of the settings, and whether it is what is chosen. */
+const choices = (page: Page, setting: string): Promise<string[]> => page.locator('[data-layer="settings"]').getByRole('group', { name: setting }).getByRole('button').evaluateAll((all) => all.map((one) => `${one.textContent} ${one.getAttribute('aria-pressed')}`))
 /** Until all that has been done so far is on screen: the frame after the next one. For what should not
  *  happen it is too soon: `later` gives that a second. */
 const drawn = (page: Page): Promise<void> => page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
@@ -535,6 +537,15 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.deepEqual(await layers(page), ['overview'], 'there is nothing further back')
     }))
 
+  test('the quick view asks for nothing of before, however long the graphs of the overview are', () =>
+    on({ ...longer(360), quick: true }, async (page) => {
+      const asked = (): Promise<number> => page.evaluate(() => window.fake.requests.filter(({ name }) => name === 'fleet.minutes').length)
+      assert.equal(await asked(), 0)
+      await quick(page).getByRole('button', { name: 'Full view' }).click()
+      await quick(page).waitFor({ state: 'detached' })
+      assert.equal(await asked(), 3)
+    }))
+
   test('the quick view has a button for the overview, which has everything as soon as it is there', () =>
     on({ quick: true, clock: true }, async (page) => {
       await quick(page).getByRole('button', { name: 'Full view' }).click()
@@ -693,7 +704,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('nothing is worked out again for the pulses to go, nor for the bars to move with a reading', () =>
     on({ quick: true, live: false, calm: false, clock: true }, async (page) => {
-      await page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== 'running' || animation.effect!.getComputedTiming().iterations === Infinity))
+      await settled(page)
       const line = await page.context().newCDPSession(page)
       await line.send('Performance.enable')
       const styles = async (): Promise<number> => (await line.send('Performance.getMetrics')).metrics.find(({ name }) => name === 'RecalcStyleCount')!.value
@@ -772,7 +783,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     })
   })
 
-  const says = (page: Page): Promise<string[]> => page.locator('[data-layer="settings"]').getByRole('group', { name: 'Status bar' }).getByRole('button').evaluateAll((all) => all.map((one) => `${one.textContent} ${one.getAttribute('aria-pressed')}`))
+  const says = (page: Page): Promise<string[]> => choices(page, 'Status bar')
   const sayInBar = (page: Page, name: string): Promise<void> => page.locator('[data-layer="settings"]').getByRole('group', { name: 'Status bar' }).getByRole('button', { name }).click()
 
   test('what the status bar says is chosen in the settings too, which is the setting of Orca and no copy of it', () =>
@@ -805,7 +816,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   const temperatures = (page: Page): Promise<string[]> =>
     page.locator('[data-layer]:not([data-layer="settings"])').evaluateAll((layers) => layers.flatMap((layer) => (layer as HTMLElement).textContent!.match(/\d+\s*°[CF]?/g) ?? []).map((text) => text.replace(/\s/g, '')))
   const chooseUnit = (page: Page, name: string): Promise<void> => page.locator('[data-layer="settings"]').getByRole('button', { name }).click()
-  const units = (page: Page): Promise<string[]> => page.locator('[data-layer="settings"]').getByRole('group', { name: 'Temperatures' }).getByRole('button').evaluateAll((all) => all.map((one) => `${one.textContent} ${one.getAttribute('aria-pressed')}`))
+  const units = (page: Page): Promise<string[]> => choices(page, 'Temperatures')
   const inFahrenheit = (all: string[]): string[] => all.map((text) => text.replace(/\d+/, (value) => String(Math.round((Number(value) * 9) / 5 + 32))).replace('C', 'F'))
   /** The unit as somebody else changes it: another panel, or the person in the settings of Orca. */
   const changeInOrca = (page: Page, fahrenheit: boolean): Promise<void> => page.evaluate((fahrenheit) => window.fake.orca.settings.set('fahrenheit', fahrenheit), fahrenheit)

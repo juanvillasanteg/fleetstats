@@ -1,8 +1,7 @@
 // The person's settings (contributes.settings), read defensively: Orca checks types against the
 // manifest, but values can still be out of range or in the wrong order.
-import { statusBarShows } from './bounds.ts'
 import { DEFAULT_HEALTH, DEFAULT_MEMORY_RULES, orderedThresholds, type HealthSettings, type MemoryRules } from './health.ts'
-import type { StatusBarShows } from './model.ts'
+import { statusBarShows, type StatusBarShows } from './status-bar-shows.ts'
 
 export type FleetSettings = {
   /** How often hosts are read while a panel is open that has not said yet how often it wants them. */

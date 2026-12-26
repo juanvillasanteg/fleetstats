@@ -1,6 +1,7 @@
 <!-- The settings, over whatever is open: it stays in sight, and changes as they are chosen. Every
      sample is the real drawing, with what is chosen in the other row. -->
 <script lang="ts">
+  import { STATUS_BAR_SHOWS } from '../../../src/status-bar-shows.ts'
   import { COLORS, RATES, STYLES } from '../data/prefs.ts'
   import { SCALES } from '../model/processes.ts'
   import { rowsOf } from '../model/ssh.ts'
@@ -16,7 +17,7 @@
   const { style, colors, rate, scale } = $derived(panel.prefs)
   const scales = SCALES.map((value) => ({ value, text: say(`settings.scale.${value}`), label: say(`settings.scale.${value}.label`) }))
   const units = [{ value: false, text: say('unit.celsius.short'), label: say('settings.unit.celsius') }, { value: true, text: say('unit.fahrenheit.short'), label: say('settings.unit.fahrenheit') }]
-  const bars = (['off', 'local', 'all'] as const).map((value) => ({ value, text: say(`settings.statusBar.${value}`) }))
+  const bars = STATUS_BAR_SHOWS.map((value) => ({ value, text: say(`settings.statusBar.${value}`) }))
   const hosts = $derived(rowsOf(panel.machines, panel.listed ? panel.chosen : []))
   const rates = RATES.map((value) => ({ value: value as number, text: figure(value / 1_000, value < 1_000 ? 1 : 0), label: say('settings.rate.every', { time: pace(value) }) }))
 

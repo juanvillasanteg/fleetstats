@@ -24,8 +24,7 @@
 //   broken  error or silent: the worker fails, or never answers; never the one of this computer
 //   wait    always, or how many seconds the worker takes to answer as it starts: the panel waits for as
 //           many hosts as there are
-import { statusBarShows } from '../../src/bounds.ts'
-import type { StatusBarShows } from '../../src/model.ts'
+import { statusBarShows, type StatusBarShows } from '../../src/status-bar-shows.ts'
 import { DEFAULTS, loadPrefs, type Prefs } from '../src/data/prefs.ts'
 import { TRIES, type FakeOptions, type Try } from './fake-orca.ts'
 import { SCENES, type Scene } from './samples.ts'
