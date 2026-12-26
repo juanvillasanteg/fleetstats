@@ -101,7 +101,9 @@ export function slotsOf(series: Series, frame: Frame): (Slot | null)[] {
   for (let k = 0; k < n; k += 1) {
     const slot = slots[k]
     if (!slot) continue
-    const around = (slot.mean + (slots[k - 1]?.mean ?? slot.mean) + (slots[k + 1]?.mean ?? slot.mean)) / 3
+    // The last one goes on: what is read in it does not change what stands out in the one before.
+    const next = k < n - 2 ? slots[k + 1] : null
+    const around = (slot.mean + (slots[k - 1]?.mean ?? slot.mean) + (next?.mean ?? slot.mean)) / 3
     slot.pick = v[to[k]!]!
     slot.at = t[to[k]!]!
     const take = (value: number | null | undefined, j: number): void => {

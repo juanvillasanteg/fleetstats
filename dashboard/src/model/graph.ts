@@ -18,8 +18,8 @@ export const plainSpec = (series: Series, of: Partial<Spec> = {}): Spec => ({ se
 
 export type Divided = { frame: Frame; slots: (Slot | null)[] }
 
-/** The newest reading of a series: when it was taken and what it is. */
-type Newest = { at: number; value: number }
+/** The newest reading of a series: when it was taken, what it is and whether that is what the figure says. */
+type Newest = { at: number; value: number; said: boolean }
 
 /** Null for one from too long ago to be how it is now, and where there is only the average of its minute. */
 function newestOf({ series: { t, v, minutes = 0, last }, now: figure }: Spec, now: number): Newest | null {
@@ -27,20 +27,21 @@ function newestOf({ series: { t, v, minutes = 0, last }, now: figure }: Spec, no
   if (i < 0) return null
   // One at the very end of a minute is in it, and that is told by its middle.
   const at = last ?? (i < minutes ? t[i]! + MINUTE / 2 : t[i]!)
-  const value = figure ?? (i < minutes ? null : v[i]!)
-  return value === null || now - at > GAP_MS ? null : { at, value }
+  // What the history leaves out, as a memory that cannot be trusted, is not of that moment.
+  const said = i === v.length - 1 ? (figure ?? null) : null
+  const value = said ?? (i < minutes ? null : v[i]!)
+  return value === null || now - at > GAP_MS ? null : { at, value, said: said !== null }
 }
 
 const endWith = ({ frame, slots }: Divided, slot: Slot | null, newest: number): Divided => ({ frame: { ...frame, newest }, slots: [...slots.slice(0, -1), slot] })
 
 /** With its last stretch, which has not ended, as the newest reading: it says how it is now, and changes with
- *  each one. How high it got in it so far is still there. One in which nothing is drawn stays so. */
+ *  each one, even before there is any in it. How high it got in it so far is still there. */
 function endAtNewest(divided: Divided, newest: Newest | null): Divided {
-  const last = divided.slots.at(-1)
-  if (!last || !newest) return divided
+  if (!newest) return divided
   const { at, value } = newest
-  const own = placeIn(divided.frame, at) === divided.frame.n - 1
-  return endWith(divided, { mean: value, peak: own ? Math.max(last.peak, value) : value, pick: value, at }, at)
+  const own = placeIn(divided.frame, at) === divided.frame.n - 1 ? divided.slots.at(-1) : null
+  return endWith(divided, { mean: value, peak: Math.max(own?.peak ?? value, value), pick: value, at }, at)
 }
 
 /** With nothing over its averages. */
@@ -94,15 +95,16 @@ function splitIn([first, second, whole]: readonly Series[], frame: Frame): boole
 }
 
 /** Two parts and their whole with the newest reading of the whole in their last stretch. The first part is what
- *  the second leaves of it, for its own figure is rounded. If they were not known at that moment, there is only
+ *  the second leaves of it, for its own figure is rounded. If they were not known in that reading, there is only
  *  the whole; and while there is no whole, each one has its own newest. */
 function endTogether(divided: Divided[], newest: readonly (Newest | null)[]): Divided[] {
   const [first, second, whole] = newest
-  if (!divided[2]!.slots.at(-1)) return divided.map((one, k) => level(endAtNewest(one, newest[k]!)))
-  if (!whole) return divided
-  const { at, value } = whole
+  if (!whole) return divided[2]!.slots.at(-1) ? divided : divided.map((one, k) => level(endAtNewest(one, newest[k]!)))
+  const { at, value, said } = whole
   const slotOf = (mean: number): Slot => ({ mean, peak: mean, pick: mean, at, whole: value })
-  const parts = first?.at === at && second?.at === at ? [slotOf(value - second.value), slotOf(second.value)] : [null, null]
+  // The history may not have the reading of the figures yet: they are all of one or of the other.
+  const isOfIt = (part: Newest | null | undefined): part is Newest => part?.at === at && part.said === said
+  const parts = isOfIt(first) && isOfIt(second) ? [slotOf(value - second.value), slotOf(second.value)] : [null, null]
   return [...parts, slotOf(value)].map((slot, k) => endWith(divided[k]!, slot, at))
 }
 
@@ -198,7 +200,7 @@ export function spanOf(frame: Frame, k: number): string {
 export function divideCores(cores: Cores | null, loads: readonly number[], n: number, period: number, now: number): { frame: Frame; columns: (readonly number[] | null)[] } {
   const frame = frameOf(period, n, now)
   const columns = cores?.columns(frame) ?? []
-  if (!cores || !columns.at(-1) || now - cores.last > GAP_MS) return { frame, columns }
+  if (!cores || now - cores.last > GAP_MS) return { frame, columns }
   return { frame: { ...frame, newest: cores.last }, columns: [...columns.slice(0, -1), loads] }
 }
 

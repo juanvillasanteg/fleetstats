@@ -58,8 +58,7 @@ describe('the last bar of a graph', () => {
         assert.equal(readLast(next, style).value, value, name)
         // The narrowest columns may have moved on meanwhile.
         if (next.frame.end !== now.frame.end) continue
-        const before = ({ slots }: Divided) => slots.slice(0, -1).map((slot) => [slot!.mean, slot!.peak])
-        assert.deepEqual(before(next), before(now), `${name}: and nothing before it does`)
+        assert.deepEqual(next.slots.slice(0, -1), now.slots.slice(0, -1), `${name}: and nothing before it does`)
       }
     }
   })
@@ -186,22 +185,28 @@ describe('the last bar, with no reading of now', () => {
     }
   })
 
-  test('of a stretch that has just begun is what was read last, where that is drawn, and not what stood out before it', () => {
+  test('a figure that the history leaves out, as a memory that cannot be trusted, is not drawn at the time of another reading', () => {
+    for (const { style, width } of HELD) for (const period of PERIODS) {
+      const divided = divide(plainSpec(readings((i) => (i < 6 ? null : 45)), { now: 97 }), style, width, period, NOW)
+      assert.deepEqual([readLast(divided, style).value, divided.frame.newest], [45, NOW - 30 * SEC], `${style}, ${period / MIN}`)
+    }
+  })
+
+  test('of a stretch that has just begun is still what was read last, and not what stood out before it', () => {
     // The newest reading is of the stretch before, in which there was a peak too.
     const at = HOUR - SEC
     const series = readings((i) => (i === 3 ? 95 : 20 + (i % 2)), at)
     for (const { style, width } of HELD) for (const period of PERIODS) {
       const now = HOUR + SEC
-      const before = slotsOf(series, frameOf(period, slotsFor(style, width), now))
       const { slots, frame } = divide(plainSpec(series), style, width, period, now)
-      if (last(before) === null) assert.deepEqual([last(slots), frame.newest], [null, undefined], `${style}, ${period / MIN}`)
-      else {
-        const { mean, peak, pick, at: taken } = last(slots)!
-        assert.deepEqual([mean, peak, pick, taken, frame.newest], [20, 20, 20, at, at], `${style}, ${period / MIN}`)
-        assert.equal(readAt({ frame, slots }, style, slots.length - 1).when, clock(at, true))
-      }
+      const { mean, peak, pick, at: taken } = last(slots)!
+      assert.deepEqual([mean, peak, pick, taken, frame.newest], [20, 20, 20, at, at], `${style}, ${period / MIN}`)
+      assert.equal(readAt({ frame, slots }, style, slots.length - 1).when, clock(at, true))
     }
-    assert.deepEqual(PERIODS.map((period) => last(divide(plainSpec(series), 'bars', 150, period, HOUR + SEC).slots) !== null), [true, true, true, true, false], 'of twelve minutes there is nothing yet')
+    // Two that add up too. And with nothing from so recently, there is nothing.
+    const both = divideAll([15, 5, 20].map((value) => plainSpec(readings(() => value, at))), 'bars', 200, 360 * MIN, HOUR + SEC)
+    assert.deepEqual(both.map(({ slots }) => last(slots)!.mean), [15, 5, 20])
+    assert.equal(last(divide(plainSpec(readings(restless, HOUR - GAP_MS)), 'bars', 200, 360 * MIN, HOUR + SEC).slots), null)
   })
 
   test('of which there is only the average of a minute is not a reading', () => {
@@ -250,6 +255,14 @@ describe('the last bar of two that add up', () => {
       const [user, system, whole] = lasts(parts((i) => i > 0), style, width, period)
       assert.deepEqual([user!.value, system!.value, whole!.value], [null, null, load(0)], name)
       assert.deepEqual([user!.when, system!.when], [clock(NOW, true), clock(NOW, true)], `${name}: all three say of when it is`)
+    }
+  })
+
+  test('has no parts while only the whole has a figure of a reading that the history does not have yet', () => {
+    // Read many times a second, and the system's part is not told this time: with that of the one before, the programs' would be under nothing.
+    for (const { style, period, width, name } of all) {
+      const now = lasts([10, 10, 20].map((value, k) => plainSpec(readings(() => value), { now: [null, null, 3][k]! })), style, width, period)
+      assert.deepEqual(now.map(({ value }) => value), [null, null, 3], name)
     }
   })
 
@@ -370,7 +383,7 @@ describe('the newest reading of the cores', () => {
     }
   })
 
-  test('is not there for a host that is not read any more, nor in a column of which nothing has been read', () => {
+  test('is there as soon as a column begins, and not for a host that is not read any more', () => {
     const cores = coresOf(machine.id, true)!
     const period = 360 * MIN
     const late = divideCores({ ...cores, last: NOW - GAP_MS - 1 }, loads, 60, period, NOW)
@@ -378,7 +391,7 @@ describe('the newest reading of the cores', () => {
     assert.match(spanOf(late.frame, 59), /^\d\d:\d\d-\d\d:\d\d$/)
     const { frame } = divideCores(cores, loads, 60, period, NOW)
     const begun = divideCores({ ...cores, last: frame.end }, loads, 60, period, frame.end + SEC)
-    assert.deepEqual([last(begun.columns), begun.frame.newest], [null, undefined])
+    assert.deepEqual([last(begun.columns), begun.frame.newest], [loads, frame.end])
     assert.deepEqual(divideCores(null, loads, 60, period, NOW).columns, [])
   })
 })

@@ -181,6 +181,11 @@ async function read(page: Page, times = 1): Promise<void> {
   await page.evaluate((times) => { for (let i = 0; i < times; i += 1) window.fake.read() }, times)
   await later(page)
 }
+/** One more, in which their processors are at `load`. */
+async function readAt(page: Page, load: number): Promise<void> {
+  await page.evaluate((load) => window.fake.read(load), load)
+  await later(page)
+}
 /** Counts what changes from now on, in the page or in what is told. */
 const count = (page: Page, where = 'body'): Promise<void> =>
   page.evaluate((where) => {
@@ -881,7 +886,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       const scale = ['Share of the whole CPU, check, true', 'Share of one core, false']
       assert.deepEqual(await options(), ['Pause, pause, Pause the readings', 'SSH connection, terminal', 'Settings, system', ...scale])
       await page.getByRole('menuitem', { name: 'Pause the readings' }).click()
-      await page.locator('[data-layer="page"] .names').getByText('Paused').waitFor()
+      await page.locator('[data-layer="page"] .names').getByText('Paused · Strained').waitFor()
       assert.deepEqual(await options(), ['Resume, play, Resume the readings, which are paused', 'SSH connection, terminal', 'Settings, system', ...scale])
       await page.getByRole('menuitem', { name: 'Resume the readings' }).click()
       await page.locator('[data-layer="page"] .names').getByText('Paused').waitFor({ state: 'detached' })
@@ -911,7 +916,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     test(`the last of the ${style} is what the figure says and changes with each reading, whatever the period`, () =>
       on({ ...at('linux-amd', 'cpu'), clock: 'stopped' }, async (page) => {
         const load = sheet(page).locator('[data-graph="tot"]')
-        /** When the last reading was: `read` lets a second go by after it. */
+        /** When the last reading was: `readAt` lets a second go by after it. */
         const moment = (): Promise<string> => page.evaluate(() => Date.now()).then((now) => clock(now - 1_000, true))
         /** What a graph says it is now, and what its last bar or column says. */
         const both = async (plot: Locator): Promise<[now: string, last: string]> => {
@@ -929,24 +934,22 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
           await choose(page, { style, minutes, cores: 'graphs' })
           const plot = load.locator('.plot')
           await plot.waitFor()
-          const seen = new Set<string>()
-          for (let i = 0; i < 3; i += 1) {
-            await read(page)
+          for (const [i, total] of [60, 20, 45].entries()) {
+            await readAt(page, total)
             const [now, last] = await both(plot)
             assert.equal(last, now, `${minutes}`)
-            assert.match(now, /^User \d+%, System \d+%, Total \d+%$/)
-            seen.add(await load.locator('h2 b').innerText())
+            assert.match(now, new RegExp(`^User \\d+%, System \\d+%, Total ${total}%$`))
+            assert.equal(await load.locator('h2 b').innerText(), `${total}%`)
             if (style === 'bars') {
               // And so it is drawn, the whole of it: the average of six hours would hardly move.
               const tall = await load.locator('.over').first().locator('.mean.now').evaluate((bar) => ((bar as SVGPathElement).getBBox().height / bar.closest('.plot')!.clientHeight) * 100)
-              assert.ok(Math.abs(tall - Number.parseInt(await load.locator('h2 b').innerText())) <= 0.6, `${minutes}: ${tall}`)
+              assert.ok(Math.abs(tall - total) < 0.1, `${minutes}: ${tall}`)
             }
             // Each core, by its own figure.
             const core = sheet(page).locator('ol li').nth(i)
             const [, one] = await both(core.locator('.plot'))
             assert.equal(one, await core.locator('p b').innerText(), `${minutes}, core ${i + 1}`)
           }
-          assert.ok(seen.size > 1, [...seen].join())
         }
       }))
   }
@@ -962,12 +965,12 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
           await read(page)
           await map.focus()
           await page.keyboard.press('End')
-          const [, second, core] = /^\d\d:\d\d:(\d\d): (Core 1: \d+%)$/.exec(await said(map))!
+          const [, when, core] = /^(\d\d:\d\d:\d\d): (Core 1: \d+%)$/.exec(await said(map))!
           assert.equal(core, await said(bars), period)
-          seen.add(second!)
+          seen.add(when!)
           await page.keyboard.press('Escape')
         }
-        assert.equal(seen.size, 3, 'each at its own second')
+        assert.equal(seen.size, 3, 'each at its own moment')
       }
     }))
 
@@ -1656,6 +1659,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         await read(page)
         await sheet(page).getByRole('button', { name: 'Graphs' }).click()
         await sheet(page).getByRole('slider', { name: /^Core 1, last 30 minutes, since \d\d:\d\d$/ }).waitFor()
+        await later(page)
         assert.equal(await sheet(page).getByText(/since/i).count(), 0)
       })
     }
@@ -1903,6 +1907,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.match(plain((await plot.getAttribute('aria-valuetext'))!), /^\d\d:\d\d-\d\d:\d\d: no reading$/, 'and not a zero')
       await page.keyboard.press('End')
       assert.match(plain((await plot.getAttribute('aria-valuetext'))!), /^\d\d:\d\d:\d\d: \d+%$/)
+      await later(page)
       assert.equal(await plot.innerText(), '')
       // It has been read for 2.3 of the six hours.
       const from = await plot.evaluate((plot) => (Math.min(...[...plot.querySelectorAll('path')].map((path) => path.getBoundingClientRect().left)) - plot.getBoundingClientRect().left) / plot.clientWidth)
