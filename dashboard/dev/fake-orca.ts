@@ -280,6 +280,14 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
       machines = edit(machines)
       read()
     },
+    /** What part of the newest reading of every host was the system's was not sure, and turns out to be this. */
+    settle(system: number): void {
+      machines = machines.map((machine) => ({ ...machine, cpu: { ...machine.cpu, ...(machine.history.cs && { system }) } }))
+      for (const { history } of machines) if (history.cs?.length) history.cs[history.cs.length - 1] = system
+      const appended = Object.fromEntries(machines.map(({ id, history }) => [id, Object.fromEntries(Object.entries(history).map(([key, values]) => [key, values.slice(-1)])) as unknown as HistoryColumns]))
+      seq += 1
+      emit('fleet.update', { ...common(), recentMs: 30_000, appended, machines: machines.map(({ history: _, ...state }) => state) } satisfies FleetUpdate)
+    },
     /** The worker answers from the next request on, or fails in this way. */
     mend: (how?: FakeOptions['broken']): void => void (broken = how),
     /** The worker starts over, and Orca has not said yet which hosts it has. */

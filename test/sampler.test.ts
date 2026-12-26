@@ -256,13 +256,13 @@ describe('on Windows, a reading that is told of the virtual machines too late', 
     // The virtual machines stop, and it is the system that works.
     work(200, 800)
     const sample = await late()
-    assert.deepEqual(sharesOf(sample), [100, 20], 'a quarter of what the kernel did, as in the reading before')
+    assert.deepEqual([sharesOf(sample), sample.cpu!.unsure], [[100, 20], true], 'a quarter of what the kernel did, as in the reading before')
     assert.deepEqual(changed, [])
     // Of the 1 000 ms that the kernel has worked since they were last known, 100 were theirs.
     work(0, 200)
     tell(1_400)
     assert.deepEqual(changed, [[sample]])
-    assert.deepEqual(sharesOf(sample), [100, 72])
+    assert.deepEqual([sharesOf(sample), 'unsure' in sample.cpu!], [[100, 72], false])
     assert.equal(sampler.latest(), sample)
     // The next one goes on from there: of its 600, 20 were before the answer.
     work(0, 400)
@@ -306,17 +306,29 @@ describe('on Windows, a reading that is told of the virtual machines too late', 
     }
   })
 
-  test('says nothing of them when they were last known too long ago, or never', async () => {
-    const { time, work, late, tell, sharesOf, changed } = await steady()
+  test('goes by them no longer than one reading, and neither do those before it: nobody knows it any more', async () => {
+    const { time, work, late, tell, read, sharesOf, changed } = await steady()
+    work(100, 400)
+    const first = await late()
+    assert.deepEqual([sharesOf(first), first.cpu!.unsure], [[50, 10], true])
     time.advance(GUESTS_MAX_AGE_MS)
     work(100, 400)
-    const sample = await late()
-    assert.deepEqual(sharesOf(sample), [50, undefined])
+    const second = await late()
+    assert.deepEqual([first, second].map((sample) => [sharesOf(sample), sample.cpu!.unsure]), [[[50, undefined], undefined], [[50, undefined], undefined]])
+    assert.deepEqual(changed, [[first]])
+    // What comes at last is only where the next one begins.
     tell(1_600)
-    assert.deepEqual([sharesOf(sample), changed], [[50, undefined], []])
-    const other = windows()
-    other.work(100, 400)
-    assert.deepEqual(other.sharesOf(await other.late()), [50, undefined])
+    assert.equal(changed.length, 1)
+    work(100, 400)
+    assert.deepEqual(await read(1_700), [50, undefined])
+    work(100, 400)
+    assert.deepEqual(await read(1_900), [50, 20])
+  })
+
+  test('says nothing of them while they have never been known', async () => {
+    const { work, late, sharesOf } = windows()
+    work(100, 400)
+    assert.deepEqual(sharesOf(await late()), [50, undefined])
   })
 })
 

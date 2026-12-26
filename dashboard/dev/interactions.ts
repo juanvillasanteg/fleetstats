@@ -1700,6 +1700,39 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       }
     }))
 
+  test('when what each part has of the newest reading is put right, nothing else moves, and the last bar is still what the figures say', () =>
+    on({ ...at('local'), scene: 'limit', clock: 'stopped', calm: false }, async (page) => {
+      for (const style of STYLES) {
+        await choose(page, { style })
+        const where = card(page, 'cpu')
+        const plot = where.locator('.plot')
+        await where.locator('li').nth(1).waitFor()
+        await readAt(page, 98)
+        const seen = async (): Promise<{ whole: string; user: string; figures: string[]; words: string; moving: number }> => ({
+          ...(await where.locator('.over:has(> svg)').evaluateAll(([whole, user]) => {
+            const pathsOf = (layer: Element): string => [...layer.querySelectorAll('path')].map((path) => `${path.getAttribute('class')} ${path.getAttribute('d')}`).join()
+            return { whole: pathsOf(whole!), user: pathsOf(user!) }
+          })),
+          figures: await Promise.all([where.locator('li').nth(0), where.locator('li').nth(1), where.locator('.big')].map(async (one) => /\d+/.exec(await one.innerText())![0])),
+          words: await said(plot),
+          moving: await where.evaluate((card) => card.getAnimations({ subtree: true }).filter(({ playState }) => playState === 'running').length)
+        })
+        await page.clock.runFor(2_000)
+        const before = await seen()
+        await page.evaluate(() => window.fake.settle(12))
+        await page.clock.runFor(100)
+        const after = await seen()
+        assert.deepEqual([after.whole, after.moving], [before.whole, 0], style)
+        assert.notEqual(after.user, before.user, style)
+        assert.deepEqual([after.figures, after.words], [['86', '12', '98'], 'Now: User 86%, System 12%, Total 98%'], style)
+        await plot.focus()
+        await page.keyboard.press('End')
+        assert.match(await said(plot), /: User 86%, System 12%, Total 98%$/)
+        await page.keyboard.press('ArrowLeft')
+        assert.doesNotMatch(await said(plot), /System 12%/, 'and only of that one')
+      }
+    }))
+
   test('a host that does not tell them apart has one bar, and nothing under it', () =>
     on({ ...at('server'), scene: 'linux', clock: true }, async (page) => {
       const load = sheet(page).locator('[data-graph="tot"]')

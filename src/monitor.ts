@@ -56,8 +56,8 @@ export type MonitorDeps = {
   setTimeout: (fn: () => void, ms: number) => unknown
   clearTimeout: (handle: unknown) => void
   /** `prepare`, when there is one, reads what a sample needs that takes a child process (a Mac's
-   *  memory) and is awaited before each `sample()`. `onParts` says which samples have another
-   *  `cpu.system` than they went out with (LocalSampler in src/sampler.ts). */
+   *  memory) and is awaited before each `sample()`. `onParts` says which of those that were
+   *  `unsure` of their `cpu.system` are not any more (LocalSampler in src/sampler.ts). */
   sampler: {
     sample(): LocalSample
     latest(): LocalSample | null
@@ -270,8 +270,8 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       pluginIds: READ_PLUGIN_IDS,
       localProcessesAt: () => localListAt,
       idleWhenSlow,
-      onChange: () => {
-        bridge?.notify()
+      onChange: (next) => {
+        bridge?.notify(next)
         scheduleStatus()
       },
       onMemoryReading: (reading) => {
@@ -462,10 +462,10 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   let preparing = false
   let sampledAt = Number.NEGATIVE_INFINITY
   let lastSample: LocalSample | null = null
-  /** What the last beacon was of, and the system's part it told. */
-  let told: { sample: LocalSample; system: number | undefined } | null = null
+  /** What the last beacon was of, when it was not sure of the system's part. */
+  let unsure: LocalSample | null = null
   deps.sampler.onParts?.((samples) => {
-    if (!stopped) activePoller.onLocalParts(samples)
+    if (!stopped) activePoller.onLocalParts(samples, sampledAt + Math.min(BEACON_INTERVAL_MS, activePoller.viewIntervalOf(LOCAL_ID) ?? BEACON_INTERVAL_MS))
   })
   /** `beacon`: false for a reading between two beacons, taken at the pace a panel showing this
    *  computer asks for, which is for the panel only. A beacon due within SAMPLE_MIN_GAP_MS of
@@ -481,16 +481,16 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     syncPublishing()
     if (settings.beacon && beacon) {
       seq += 1
-      const before = told?.sample.cpu?.system
+      const before = unsure?.cpu?.unsure ? undefined : unsure?.cpu?.system
       const line = encodeBeacon(sample, {
         run: runId,
         seq,
         intervalMs: BEACON_INTERVAL_MS,
         processes: processes?.unavailable?.() ? 'unavailable' : publishingProcesses(),
         version: deps.version ?? null,
-        ...(before !== told?.system && { systemBefore: before ?? null })
+        ...(before !== undefined && { systemBefore: before })
       })
-      told = { sample, system: sample.cpu?.system }
+      unsure = sample.cpu?.unsure ? sample : null
       if (line) orca.log(line)
     }
     activePoller.onLocalSample()

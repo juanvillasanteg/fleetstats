@@ -134,10 +134,17 @@ describe('PanelBridge', () => {
     assert.equal(posts[0]!.recentMs, 30_000)
     assert.ok(recent.length >= 6 && recent.length <= 7, 'about 30 s of 5 s points')
     assert.equal(bridge.snapshot().seq, 2)
+    // Something else is due in 1.9 s: this would go out in one, and that would then wait for its turn.
+    bridge.notify(time.now() + 1_900)
+    time.advance(1_900)
+    assert.equal(posts.length, 2)
+    bridge.notify(time.now() + 1_000)
+    time.advance(0)
+    assert.equal(posts.length, 3, 'there is time for both')
     mode.value = 'slow'
     bridge.notify()
     time.advance(5_000)
-    assert.equal(posts.length, 2, 'nothing posts while no panel heartbeats')
+    assert.equal(posts.length, 3, 'nothing posts while no panel heartbeats')
   })
 
   test('an update over the post cap becomes a resync request', () => {
