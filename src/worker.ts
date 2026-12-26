@@ -69,6 +69,13 @@ const realSsh: SshDeps = {
   before: () => readBefore()
 }
 
+/** Node keeps the time zone there was when it started, and only asks for it again when this variable changes:
+ *  taking it out counts, also where it was not. It costs less than 0.1 ms, or 20 where the system has a copy of
+ *  its zone and not a link to it, as some containers do. One that somebody has set is the one they want. */
+function followZone(): void {
+  if (process.env.TZ === undefined) delete process.env.TZ
+}
+
 /** The real clock, timers, sampler and CLI. Timers are unref'd so they never hold Node open. */
 export function realDeps(): MonitorDeps {
   const unref = (handle: ReturnType<typeof setTimeout>): ReturnType<typeof setTimeout> => {
@@ -126,6 +133,7 @@ export function realDeps(): MonitorDeps {
     processes,
     dispose: () => host?.stop(),
     wall: Date.now,
+    followZone,
     osLocales
   }
 }

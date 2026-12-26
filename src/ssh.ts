@@ -15,17 +15,21 @@ import { BEACON_INTERVAL_MS, encodeBeacon } from './beacon.ts'
 import { isSshAlias } from './bounds.ts'
 import { isRunnable, pathFolders } from './cli.ts'
 import { withDeadline } from './mac-system.ts'
-import type { SshProblem } from './model.ts'
+import type { LocalSample, SshProblem } from './model.ts'
 import { encodeProcessLine } from './process-line.ts'
 import { hostFor, type Answer, type AskOptions, type Host, type HostLink } from './ssh-host.ts'
 import { FIRST_COMMAND, greeting } from './ssh-scripts.ts'
 import { killTree, spawn } from './start.ts'
 import { readEnv, systemRoot } from './win-host.ts'
 
+type Counted = Pick<LocalSample, 'netCount' | 'uptimeSec'>
+
 export interface RemoteReader {
   /** One reading: its beacon, and before it the machine's process list unless `processes` is
    *  false (listing every process costs the machine far more than the rest of a reading). */
   read(processes?: boolean, watched?: boolean): Promise<{ line: string }[]>
+  /** What its network adapter had counted in the last reading, which is in no line of it. */
+  counted?(): Counted | null
   close(): void
 }
 
@@ -421,6 +425,7 @@ class SshReader implements RemoteReader, HostLink {
   private onTop: ((line: string) => void) | null = null
   /** Whether the last list of processes asked for came: what a reading without one says. */
   private listable = true
+  private last: Counted | null = null
 
   constructor(alias: string, version: string | null, start: StartSsh, patience: Patience) {
     this.alias = alias
@@ -456,6 +461,10 @@ class SshReader implements RemoteReader, HostLink {
     }
   }
 
+  counted(): Counted | null {
+    return this.last
+  }
+
   close(): void {
     clearTimeout(this.idle)
     this.disconnect(new Error('SSH reading stopped'))
@@ -470,6 +479,7 @@ class SshReader implements RemoteReader, HostLink {
       void this.ask('stay')
     }
     const { sample, table } = await host.read(processes, watched)
+    this.last = { netCount: sample.netCount, uptimeSec: sample.uptimeSec }
     const meta = { run: this.run, seq: ++this.seq, intervalMs: BEACON_INTERVAL_MS }
     const list = table && encodeProcessLine(table, { ...meta, full: true })
     if (processes) this.listable = !!list

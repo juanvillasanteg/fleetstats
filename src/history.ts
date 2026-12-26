@@ -11,6 +11,8 @@ import type { HistoryColumns, HistoryPoint, MinuteFigure, Minutes } from './mode
 export const MINUTE_MS = 60_000
 export const HISTORY_WINDOW_MS = 30 * MINUTE_MS
 export const LONG_WINDOW_MS = 6 * 60 * MINUTE_MS
+/** How many days are told of what the network has moved (src/daily-traffic.ts), this one among them. */
+export const DAYS_TOLD = 30
 /** Readings further apart than this have a gap between them, unless the host is read more seldom
  *  (HistoryPoint `gap`). The panel's graphs join readings up to the same time. */
 export const GAP_MS = 150_000

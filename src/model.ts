@@ -68,6 +68,30 @@ export type NetReading = {
   ageMs?: number
 }
 
+/** What the counters of the network adapter in use said when they were read: bytes since they began, which
+ *  is when the computer started or some later time. For src/daily-traffic.ts alone: it is in no beacon and no
+ *  machine's state. */
+export type NetCount = {
+  /** Which adapter it is, by the name its system gives it. */
+  of: string
+  rx: number
+  tx: number
+  /** When, on the reader's clock: what is carried over a failed read has the same. */
+  at: number
+}
+
+/** How much a computer has received and sent each day (src/daily-traffic.ts). A day is one of its own
+ *  calendar, as a number: how many there are since the 1st of January of 1970. */
+export type DayTotals = {
+  /** The day it is there. */
+  today: number
+  /** The first one there is anything of, which can be before all of `days`. */
+  since: number
+  /** Bytes received and sent on each of the last DAYS_TOLD, oldest first. One that is not here was not
+   *  counted, and nobody knows how much it was. */
+  days: [day: number, rx: number, tx: number][]
+}
+
 /** The main volume's space (`statfs`) and every disk's traffic: on a Mac `ioreg`'s block storage
  *  statistics, as Activity Monitor's Disk tab sums them; on Linux `/proc/diskstats` over physical
  *  disks; on Windows the PhysicalDisk counters' total. */
@@ -223,6 +247,8 @@ export type LocalSample = {
   macMemory?: MacMemory | null
   /** On a Mac, its network, disk, GPU and battery; absent elsewhere. */
   system?: MacSystem | null
+  /** Absent while there is no adapter with a way out. */
+  netCount?: NetCount
 }
 
 /** A beacon read back from a remote worker's log. Times are on the remote's clock. */
@@ -253,6 +279,8 @@ export type BeaconRecord = {
   /** From a machine whose plugin reads them;
    *  absent or null otherwise. */
   system?: MacSystem | null
+  /** Only in one of every so many, from a writer that counts it. */
+  traffic?: DayTotals
   /** The beacon says its writer also publishes process lines (publishing on; from Fleet Monitor
    *  1.2 on a Mac, 1.3 on
    *  Linux and Windows). */

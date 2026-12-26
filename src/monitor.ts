@@ -8,6 +8,7 @@ import { localAnswer, remoteAnswer, unavailableAnswer } from './process-answer.t
 import { encodeProcessLine, PROCESS_INTERVAL_MS } from './process-line.ts'
 import type { ProcessTable } from './processes.ts'
 import type { CliResolution, CommandRunner } from './cli.ts'
+import { DailyTraffic, SAVE_MS } from './daily-traffic.ts'
 import type { CliInfo, LocalSample, Showing } from './model.ts'
 import { openOwnPanel, SHOW_COMMAND_ID } from './open-panel.ts'
 import { readOrcaVersion } from './orca-version.ts'
@@ -31,6 +32,10 @@ const TICK_MS = 1_000
 const VIEW_TICK_MS = 50
 /** Two readings of this computer are never closer than this. */
 const SAMPLE_MIN_GAP_MS = 80
+/** One beacon of every so many says what this computer has moved each day, which is once a minute. A line has
+ *  a limit, so what else is told that seldom goes in another. */
+const TRAFFIC_EVERY = 12
+const TRAFFIC_AT = 6
 const STATUS_BAR_DEBOUNCE_MS = 1_000
 /** `statusBar.update` failing with `unavailable` for this long, without a success in between,
  *  means this Orca has no status bar. Orca's own desktop and `orca serve` both construct the
@@ -77,6 +82,8 @@ export type MonitorDeps = {
   dispose?: () => void
   /** Wall clock, epoch ms (process tables carry wall times); Date.now when not given. */
   wall?: () => number
+  /** Has this process see that the computer is in another time zone, if it is. */
+  followZone?: () => void
   /** The operating system's locales, most preferred first, for when no panel has said Orca's
    *  (src/language.ts osLocales). */
   osLocales?: () => readonly string[]
@@ -251,12 +258,20 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     poller?.onLocalProcesses()
   }
   let bridge: PanelBridge | null = null
-  await ssh?.load()
+  const traffic = new DailyTraffic({
+    storage: orca.storage,
+    settings: orca.settings,
+    now: wall,
+    isKept: (id) => id === LOCAL_ID || ssh?.keptAs(id) !== undefined,
+    log: (message) => logOnce(message, message)
+  })
+  await Promise.all([ssh?.load(), traffic.load()])
   const activePoller = new FleetPoller(
     {
       run: runner.run,
       ssh: ssh?.readers,
       kept: (id) => ssh?.keptAs(id),
+      traffic,
       now: deps.now,
       localSample: () => deps.sampler.latest(),
       localName: deps.localName,
@@ -384,6 +399,10 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       const id = idAsked(input)
       return { machineId: id, minutes: activePoller.coreMinutesOf(id, ...minutesAsked(input)) }
     }),
+    orca.panels.handle('fleet.traffic', (input) => {
+      const id = idAsked(input)
+      return { machineId: id, traffic: activePoller.trafficOf(id) }
+    }),
     orca.panels.handle('fleet.retry', (input) => {
       const id = idAsked(input)
       activePoller.heartbeat()
@@ -411,7 +430,12 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     orca.panels.handle('fleet.joinSsh', async (input) => {
       const id = idAsked(input)
       const like = activePoller.stateOf(id)?.ssh?.like
-      return like !== undefined && (await ssh?.join(id, like)) ? { ok: true, id: like } : { ok: false }
+      if (like === undefined) return { ok: false }
+      // Before it is read as that one, which would begin another count.
+      const moved = traffic.move(id, like)
+      if (await ssh?.join(id, like)) return { ok: true, id: like }
+      if (moved) traffic.move(like, id)
+      return { ok: false }
     }),
     orca.panels.handle('fleet.removeSsh', async (input) => {
       return { ok: (await ssh?.remove(idAsked(input))) ?? false }
@@ -456,6 +480,8 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   let preparing = false
   let sampledAt = Number.NEGATIVE_INFINITY
   let lastSample: LocalSample | null = null
+  /** The last day that a beacon said what was moved on. */
+  let toldDay: number | null = null
   /** `beacon`: false for a reading between two beacons, taken at the pace a panel showing this
    *  computer asks for, which is for the panel only. A beacon due within SAMPLE_MIN_GAP_MS of
    *  such a reading carries it: CPU measured over a few milliseconds is no reading. */
@@ -466,16 +492,21 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     if (!reuse) {
       lastSample = sample
       sampledAt = deps.now()
+      traffic.see(LOCAL_ID, sample)
     }
     syncPublishing()
     if (settings.beacon && beacon) {
       seq += 1
+      // A new day is told at once: until then, whoever reads this takes the one before for today.
+      const totals = seq % TRAFFIC_EVERY === TRAFFIC_AT || traffic.today() !== toldDay ? traffic.of(LOCAL_ID) : null
+      if (totals) toldDay = totals.today
       const line = encodeBeacon(sample, {
         run: runId,
         seq,
         intervalMs: BEACON_INTERVAL_MS,
         processes: processes?.unavailable?.() ? 'unavailable' : publishingProcesses(),
-        version: deps.version ?? null
+        version: deps.version ?? null,
+        traffic: totals
       })
       if (line) orca.log(line)
     }
@@ -508,6 +539,10 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   }
   const sampleTimer = deps.setInterval(() => void sampleNow(), BEACON_INTERVAL_MS)
   const processTimer = deps.setInterval(() => void publishProcesses(), PROCESS_INTERVAL_MS)
+  const saveTimer = deps.setInterval(() => {
+    deps.followZone?.()
+    void traffic.save()
+  }, SAVE_MS)
   syncPublishing()
   const tickTimer = deps.setInterval(() => activePoller.tick(), TICK_MS)
   // While a panel says how often it wants what it shows read, reads are started on a finer beat
@@ -533,6 +568,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       stopped = true
       deps.clearInterval(sampleTimer)
       deps.clearInterval(processTimer)
+      deps.clearInterval(saveTimer)
       deps.clearInterval(tickTimer)
       deps.clearInterval(viewTimer)
       processStopped = true
@@ -544,6 +580,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       activePoller.stop()
       runner.stop()
       for (const d of disposables) d.dispose()
+      await traffic.save()
     }
   }
 }
