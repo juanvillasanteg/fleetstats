@@ -47,7 +47,10 @@
 //   find   asks WMI those two things again, for when it did not have them: while a driver is
 //          changed there may be no GPU. It says nothing
 //   bat    the power line, the battery's charge and flags, and the seconds it has left
-//          (System.Windows.Forms.SystemInformation.PowerStatus)
+//          (System.Windows.Forms.SystemInformation.PowerStatus); and, of a computer with a battery,
+//          the rate it charges or discharges at, what it holds and what it can hold, of several all
+//          together (Windows.Devices.Power.Battery, Windows 10 and later). Where Windows does not
+//          give that report the rest comes without it, and it is not asked for again in ten minutes
 //   temp   the hottest ACPI thermal zone, in kelvin, from the "Thermal Zone Information"
 //          counters: often the motherboard's zone, not the CPU's own sensor, which Windows does
 //          not give without elevation. The GPU's own sensor, which Task Manager shows, is only
@@ -117,6 +120,7 @@ $global:fmGpus = $null
 $global:fmPlaces = @{}
 $global:fmReset = [DateTime]::MinValue
 $global:fmForms = $false
+$global:fmRateFrom = [DateTime]::MinValue
 
 function FmJson($value) {
   ConvertTo-Json -InputObject $value -Compress -Depth 4
@@ -295,7 +299,16 @@ function FmBat {
     $global:fmForms = $true
   }
   $p = [System.Windows.Forms.SystemInformation]::PowerStatus
-  FmJson @{ line = [int]$p.PowerLineStatus; flag = [int]$p.BatteryChargeStatus; pct = [int][Math]::Round(100 * $p.BatteryLifePercent); secs = [int]$p.BatteryLifeRemaining }
+  $r = @{ line = [int]$p.PowerLineStatus; flag = [int]$p.BatteryChargeStatus; pct = [int][Math]::Round(100 * $p.BatteryLifePercent); secs = [int]$p.BatteryLifeRemaining }
+  if (-not ($r.flag -band 128) -and [DateTime]::UtcNow -ge $global:fmRateFrom) {
+    try {
+      $b = [Windows.Devices.Power.Battery,Windows.Devices.Power,ContentType=WindowsRuntime]::AggregateBattery.GetReport()
+      $r.rate = $b.ChargeRateInMilliwatts
+      $r.left = $b.RemainingCapacityInMilliwattHours
+      $r.full = $b.FullChargeCapacityInMilliwattHours
+    } catch { $global:fmRateFrom = [DateTime]::UtcNow.AddMinutes(10) }
+  }
+  FmJson $r
 }
 
 function FmTemp {

@@ -258,7 +258,8 @@ function inPowerShell(script: string): { uses: string[]; odd: string[] } {
   return {
     uses: sorted([
       ...all(script, /(?<![\w-])([A-Za-z]{3,}-[A-Za-z]{2,})\b/g),
-      ...all(script, /\[([A-Za-z][\w.]*)[\][]/g).filter((type) => !PLAIN_TYPES.includes(type)),
+      // What comes after a comma says where the type is.
+      ...all(script, /\[([A-Za-z][\w.]*)[\][,]/g).filter((type) => !PLAIN_TYPES.includes(type)),
       ...all(script, /New-Object ([\w.]+)/g),
       ...all(script, /-(?:ClassName|MethodName) (\S+)/g)
     ]),
@@ -312,6 +313,7 @@ function inShell(script: string): { uses: string[]; odd: string[] } {
 
 test('what a script uses is found', () => {
   assert.deepEqual(inPowerShell("$x = Get-Item 'a'; [System.Net.WebClient]::new(); New-Object System.IO.File; if ($a -eq 1) { }"), { uses: ['Get-Item', 'New-Object', 'System.IO.File', 'System.Net.WebClient'], odd: [] })
+  assert.deepEqual(inPowerShell('[Windows.Media.SpeechSynthesis.SpeechSynthesizer,Windows.Media,ContentType=WindowsRuntime]::new()').uses, ['Windows.Media.SpeechSynthesis.SpeechSynthesizer'])
   assert.deepEqual(inPowerShell('start-process x; Invoke-CimMethod -ClassName Win32_Process -MethodName Create').uses, ['Create', 'Invoke-CimMethod', 'Win32_Process', 'start-process'])
   assert.deepEqual(inPowerShell('& $x; whoami.exe; iwr y').odd, ['&', '.exe', 'iwr'])
   assert.deepEqual(inJavaScript("ObjC.import('Cocoa'); $.NSTask.launch; Application('Finder')"), { uses: ['Cocoa', 'NSTask'], odd: ['Application'] })
