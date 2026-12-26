@@ -9,6 +9,10 @@
 //   Swap Used     = the `used` figure of `vm.swapusage`
 // Pages are `vm_stat`'s own page size (its header: 16384 on Apple silicon, 4096 on Intel).
 //
+// Memory Used, the file-backed pages (`files`) and the free ones come to all there is. With Cached Files in
+// the place of `files`, the purgeable pages would be counted twice, because `vm_stat` has them among the
+// anonymous ones. That has not been seen on a Mac with many of them.
+//
 // The kernel's own judgement of memory pressure, readable without privileges:
 //   kern.memorystatus_vm_pressure_level  1 normal, 2 warning, 4 critical (Activity Monitor's
 //                                        green, yellow and red)
@@ -185,6 +189,7 @@ export function macMemoryOf(vm: VmStat, sys: SysctlMemory, osTotal = 0): Omit<Ma
     wired: Math.min(total, wired),
     compressed: Math.min(total, compressed),
     cached: Math.min(total, (vm.fileBacked + vm.purgeable) * ps),
+    files: Math.min(total, vm.fileBacked * ps),
     swapUsed: sys.swapUsed,
     swapTotal: sys.swapTotal,
     pressure: sys.pressure,

@@ -19,8 +19,11 @@ import { aboutList, heaviest, listed, processesOf, type Processes, type Scale } 
 import { chartOf, highOf, leadOf, legendOf, readOff, roundUp, sumsOf, valueOf, type Host, type PanelBlock, type PanelView } from '../dashboard/src/model/view.ts'
 import { en } from '../dashboard/src/text/en.ts'
 import { percent } from '../dashboard/src/text/figures.ts'
+import { BEACON_PREFIX, decodeBeacon, encodeBeacon } from '../src/beacon.ts'
 import { CoreRing } from '../src/core-history.ts'
+import { macMemoryOf, parseSysctl } from '../src/mac-memory.ts'
 import type { About, BatteryReading, MachineView, MemoryKind, MemoryKit, ProcessList } from '../src/model.ts'
+import { localSample, macMemory } from './helpers.ts'
 
 const SEC = 1_000
 const MIN = 60 * SEC
@@ -48,6 +51,8 @@ const cardOf = (host: Host, part: Part): PageCard | undefined => cardsOf(host).f
 const kinds = (view: PanelView): string => view.blocks.map((block) => (block.kind === 'graph' ? `graph:${block.chart.id}` : block.kind === 'pair' ? `pair:${block.pair.id}` : block.kind)).join(' ')
 const rows = (view: PanelView): Record<string, string> => Object.fromEntries(view.blocks.flatMap((block) => (block.kind === 'table' ? block.rows.map(({ name, value }) => [name, value]) : [])))
 const blockOf = <K extends PanelBlock['kind']>(blocks: readonly PanelBlock[], kind: K): Extract<PanelBlock, { kind: K }> | undefined => blocks.find((block) => block.kind === kind) as never
+/** What its memory is made of, where that is said. */
+const breakdownOf = (machine: MachineView) => blockOf(panelOf('memory', ready(machine)).blocks.filter((block) => 'title' in block && block.title?.text === 'Breakdown'), 'shares')!.shares
 /** The same machine with other readings. */
 const withSystem = (machine: MachineView, system: Partial<NonNullable<MachineView['system']>>): MachineView => ({ ...machine, system: { ...machine.system!, ...system } })
 
@@ -460,9 +465,30 @@ describe('memory', () => {
   test('the cached files of a Mac never take more than the others leave', () => {
     const { machine } = named('one', 'local')
     const mac = machine.memory!.mac!
-    const full = { ...machine, memory: { ...machine.memory!, mac: { ...mac, cached: mac.total - mac.used + GIB } } }
-    const { shares } = blockOf(panelOf('memory', ready(full)).blocks.filter((block) => 'title' in block && block.title?.text === 'Breakdown'), 'shares')!
-    assert.ok(Math.abs(shares.reduce((sum, { value }) => sum + value, 0) - mac.total) < 1_000)
+    const tooMuch = mac.total - mac.used + GIB
+    for (const said of [{ files: tooMuch }, { cached: tooMuch, files: undefined }]) {
+      const shares = breakdownOf({ ...machine, memory: { ...machine.memory!, mac: { ...mac, ...said } } })
+      assert.ok(Math.abs(shares.reduce((sum, { value }) => sum + value, 0) - mac.total) < 1_000)
+    }
+  })
+  test('what a Mac is made of adds up to all there is, with what apps can do without counted once', () => {
+    /** What the panel makes of a Mac of 16 GB with these, with its line of the log in between. */
+    const madeOf = (gb: { free: number; apps: number; disposable: number; files: number; wired: number; compressed: number }, sent = (mm: Record<string, unknown>) => mm): unknown => {
+      const pages = (size: number): number => (size * GIB) / 16_384
+      const vm = { pageSize: 16_384, free: pages(gb.free), active: pages(gb.apps + gb.files), inactive: 0, speculative: 0, throttled: 0, wired: pages(gb.wired), purgeable: pages(gb.disposable), fileBacked: pages(gb.files), anonymous: pages(gb.apps), compressor: pages(gb.compressed), swapIns: null, swapOuts: null }
+      const reading = macMemory(macMemoryOf(vm, parseSysctl('', 16 * GIB), 16 * GIB)!)
+      const line = encodeBeacon(localSample({ platform: 'darwin', macMemory: reading }), { run: 'r', seq: 1, intervalMs: 5_000 })!
+      const wire = JSON.parse(line.slice(BEACON_PREFIX.length))
+      const mac = decodeBeacon(BEACON_PREFIX + JSON.stringify({ ...wire, mm: sent(wire.mm) }))!.macMemory!
+      const { machine } = named('one', 'local')
+      return Object.fromEntries(breakdownOf({ ...machine, memory: { ...machine.memory!, total: mac.total, mac } }).map(({ name, value }) => [name, value / GIB]))
+    }
+    const mac = { free: 3, apps: 6, disposable: 1, files: 4, wired: 2, compressed: 1 }
+    assert.deepEqual(madeOf(mac), { Apps: 6, Wired: 2, Compressed: 1, 'Cached files': 4, Free: 3 })
+    assert.deepEqual(madeOf({ ...mac, disposable: 5 }), { Apps: 6, Wired: 2, Compressed: 1, 'Cached files': 4, Free: 3 }, 'nearly all of the apps')
+    assert.deepEqual(madeOf({ ...mac, disposable: 0 }), { Apps: 6, Wired: 2, Compressed: 1, 'Cached files': 4, Free: 3 }, 'nothing')
+    // One with an earlier version does not say how much of the cached is of files alone.
+    assert.deepEqual(madeOf(mac, (mm) => ({ ...mm, f: undefined })), { Apps: 6, Wired: 2, Compressed: 1, 'Cached files': 5, Free: 2 })
   })
   test('on Linux it says what is counted of each process, which depends on its version', () => {
     const { machine } = named('three', 'wsl')

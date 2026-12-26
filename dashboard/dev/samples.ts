@@ -204,7 +204,7 @@ export function host(kind: Kind, now: number, every = 5_000): MachineView {
   }
   const used0 = (percent / 100) * total
   const macMemory: MacMemory | null = mac
-    ? { total, used: used0, app: used0 * 0.62, wired: used0 * 0.2, compressed: used0 * 0.18, cached: (total - used0) * 0.8, swapUsed: 1.4 * GIB, swapTotal: 3 * GIB, pressure: 'normal', availablePercent: 100 - pressure, pageSize: 16_384, swapInsPerSec: 0, swapOutsPerSec: 0, sustainedSwapOutsPerSec: null }
+    ? { total, used: used0, app: used0 * 0.62, wired: used0 * 0.2, compressed: used0 * 0.18, cached: (total - used0) * 0.8, files: (total - used0) * 0.7, swapUsed: 1.4 * GIB, swapTotal: 3 * GIB, pressure: 'normal', availablePercent: 100 - pressure, pageSize: 16_384, swapInsPerSec: 0, swapOutsPerSec: 0, sustainedSwapOutsPerSec: null }
     : null
   const processes: ProcessAvailability = { state: 'full', reason: null, takenAt: now }
   ADAPTERS.set(kind.id, (kind.adapters ?? []).map(([name, ...addresses]) => ({ name, addresses })))

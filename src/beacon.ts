@@ -3,8 +3,8 @@
 //
 // Compatibility: the version stays 1 for as long as fields are only added. A reader ignores keys
 // it does not know, and every key added since Fleet Monitor's first release (`cg`; `mm` in its 1.1;
-// `nw`, `dk`, `gp`, `bt` and `pl` in 1.2; `wm` in 1.3; `fv` in 1.4; `sw`, `pw`, `cs` and `ab` here) is
-// optional, so a machine that runs any Fleet Monitor is read too.
+// `nw`, `dk`, `gp`, `bt` and `pl` in 1.2; `wm` in 1.3; `fv` in 1.4; `sw`, `pw`, `cs`, `ab` and `f` in `mm`
+// here) is optional, so a machine that runs any Fleet Monitor is read too.
 //
 // Any computer paired with this one reads it. What is private to this one is not in a sample, so that it
 // cannot get here: see src/addresses.ts.
@@ -368,6 +368,8 @@ type WireMac = {
   w: number
   c: number
   k: number
+  /** of the cached, what is of files alone and so in none of the others */
+  f?: number
   /** swap used, swap total */
   su?: number
   st?: number
@@ -400,6 +402,7 @@ function encodeMac(m: MacMemory | null | undefined): WireMac | undefined {
     w: m.wired,
     c: m.compressed,
     k: m.cached,
+    ...opt('f', m.files ?? null),
     ...opt('su', m.swapUsed),
     ...opt('st', m.swapTotal),
     ...opt('pl', m.pressure === null ? null : WIRE_PRESSURE[m.pressure]),
@@ -437,6 +440,7 @@ function decodeMac(raw: unknown): MacMemory | null {
   const compressed = bytes(w.c)
   const cached = bytes(w.k)
   if (used === null || app === null || wired === null || compressed === null || cached === null) return null
+  const files = bytes(w.f, cached)
   const swapTotal = bytes(w.st, MAX_MEMORY_BYTES)
   const swapUsed = swapTotal === null ? null : bytes(w.su, swapTotal)
   const level = num(w.pl)
@@ -460,6 +464,7 @@ function decodeMac(raw: unknown): MacMemory | null {
     wired,
     compressed,
     cached,
+    ...(files === null ? {} : { files }),
     swapUsed,
     swapTotal: swapUsed === null ? null : swapTotal,
     pressure: level === 1 ? 'normal' : level === 2 ? 'warning' : level === 4 ? 'critical' : null,
