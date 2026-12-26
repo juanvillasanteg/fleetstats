@@ -9,8 +9,9 @@ import { assert, describe, test } from 'orca/testing'
 import { decodeBeacon } from '../src/beacon.ts'
 import { toColumns } from '../src/history.ts'
 import { beaconPoint } from '../src/merge.ts'
+import { parseCpus } from '../src/linux-cpus.ts'
 import { decodeProcessLine } from '../src/process-line.ts'
-import { HostFiles, hostFor, parseCpus, parseDf, parseMacNow, parseProcessLine, parseWho } from '../src/ssh-host.ts'
+import { HostFiles, hostFor, parseDf, parseMacNow, parseProcessLine, parseWho } from '../src/ssh-host.ts'
 import { FleetPoller } from '../src/poller.ts'
 import { readSettings } from '../src/settings.ts'
 import { findSsh, PATIENCE, problemIn, problemOf, SshConnection, sshReader, type RemoteReader } from '../src/ssh.ts'
@@ -18,7 +19,7 @@ import { STAY_SECONDS } from '../src/ssh-scripts.ts'
 import { alive, answered, envelope, FakeTime, flush, gone, inStoppedTime, localSample, okResult, signal, until } from './helpers.ts'
 import { startedBy } from './started.ts'
 import { sleep } from '../tools/smoke.ts'
-import { FakeSsh, LINUX, linuxHost, MAC, macHost, reading, WSL } from './fake-hosts.ts'
+import { FakeSsh, LINUX, linuxHost, linuxNow, MAC, macHost, reading, WSL } from './fake-hosts.ts'
 
 describe('the conversation', () => {
   function open() {
@@ -124,6 +125,34 @@ describe('a Linux host', () => {
     ])
     // What does not change is not asked again.
     assert.equal(host.asked.filter((question) => question.startsWith('who') || question === 'users' || question === 'once').length, 3)
+    reader.close()
+  })
+
+  test('that passes on the traffic of a network is as busy as its `top` says, with the time of software interrupts', async () => {
+    const over = { now: '' }
+    const { reader } = reading(linuxHost({ up: 1_000 }, over).answers)
+    const at = (up: number, busy: string, idle: string): void => {
+      over.now = linuxNow(up).replace(/cpu0 .*/, `cpu0 ${busy}`).replace(/cpu1 .*/, `cpu1 ${idle}`)
+    }
+    at(1_000, '0 0 0 0 0 0 0 0 0 0', '0 0 0 0 0 0 0 0 0 0')
+    await reader.read(false)
+    // User, nice, system, idle, waiting for the disk, interrupts, software interrupts and what a hypervisor took.
+    at(1_010, '100 20 80 500 50 10 200 40 0 0', '0 0 0 1000 0 0 0 0 0 0')
+    const { cpu, cpuSystem, perCore } = decoded(await reader.read(false)).beacon
+    reader.close()
+    assert.deepEqual([cpu, cpuSystem, perCore], [20.5, 14.5, [41, 0]])
+  })
+
+  test('names a program whose file is called like a version as it calls itself, also once it is updated', async () => {
+    const clock = { up: 1_000 }
+    const list = (...rows: string[]): string => `${rows.join('\n')}\n=/proc/uptime\t${clock.up}.00 1.00`
+    const over = { processes: list('50 (assistant) S 1 5 5 7000 1000 100 900 100 40'), who: '50 1000\n50=2.1.0' }
+    const { reader } = reading(linuxHost(clock, over).answers)
+    const names = async (): Promise<unknown> => decoded(await reader.read(true)).list!.rows.map(({ pid, name }) => [pid, name])
+    assert.deepEqual(await names(), [[50, 'assistant']])
+    clock.up += 4
+    Object.assign(over, { processes: list('50 (assistant) S 1 5 5 7000 1000 100 900 100 40', '51 (assistant) S 1 5 5 8000 1000 100 900 100 40'), who: '51 1000\n51=2.1.1' })
+    assert.deepEqual(await names(), [[50, 'assistant'], [51, 'assistant']])
     reader.close()
   })
 
@@ -808,7 +837,7 @@ describe('what a host says is not believed as it is', () => {
     assert.deepEqual(parseMacNow(`${now} 1.5 1 0.5 5 a.z`), { at: when, load: [1.5, 1, 0.5], system: 50, cores: [{ busy: 100, idle: 350 }] })
     assert.equal(parseDf('df: /x: No such file'), null)
     assert.deepEqual(parseDf('Filesystem 1024-blocks Used Available Capacity Mounted on\nC:\\ 100 400 60 40% /mnt/c 1 2 3% /x'), { bsize: 1024, blocks: 100, bavail: 60 })
-    assert.deepEqual(parseCpus('cpu  1 1 1 1\ncpu0 1 2 3 4 5 6 7 8\nbtime 5\n', 'x'), [{ model: 'x', times: { user: 10, nice: 20, sys: 30, idle: 40, irq: 60 } }])
+    assert.deepEqual(parseCpus('cpu  1 1 1 1\ncpu0 1 2 3 4 5 6 7 8\nbtime 5\n', 'x'), [{ model: 'x', times: { user: 10, nice: 20, sys: 30, idle: 40, irq: 130 } }])
     assert.deepEqual([...parseWho('1 0\n1/a 2 (deleted)\n77/\n/etc 5\n88 x\n9 1 2')], [[1, { uid: 0, exe: 'a 2' }], [77, { uid: null, exe: null }]])
     assert.deepEqual(parseProcessLine('7 (a) (b) S 1 2 3 4 5 6 9 6 2'), { pid: 7, comm: 'a) (b', state: 'S', ppid: 1, cpuTicks: 5, startTicks: 4, vsize: 5, rssPages: 6, pages: { own: 4, shared: 2 } })
     assert.deepEqual(parseProcessLine('7 (a) S 1 2 3 4 5 6 ')!.pages, null, 'one that has just started')

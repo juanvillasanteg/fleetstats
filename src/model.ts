@@ -29,8 +29,12 @@ export type MacMemory = {
   wired: number
   /** Pages occupied by the compressor. */
   compressed: number
-  /** Activity Monitor's "Cached Files": file-backed plus purgeable pages. */
+  /** Activity Monitor's "Cached Files": file-backed plus purgeable pages. The second, what an app says
+   *  can be thrown away, are in `app` too. */
   cached: number
+  /** The file-backed ones alone, which are in none of the others. Absent from a host with an earlier
+   *  version. */
+  files?: number
   /** `vm.swapusage`; null when it could not be read. */
   swapUsed: number | null
   swapTotal: number | null
