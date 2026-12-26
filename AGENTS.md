@@ -45,7 +45,7 @@ These are settled. Do not reopen them while working on something else.
 - **What should not happen is given time too:** a second of the page's clock, with `later` or `read` in `dashboard/dev/interactions.ts`. A frame is too soon for what comes late.
 - **A test cannot depend on the time zone of the computer.** That of the CI is UTC, and not all are a whole number of hours away from it: `TZ=Pacific/Chatham npm test`.
 - `on()` in that file opens the panel with no animations, unless a test is about something that moves, with `calm: false`. Everything that moves is in its list `motions`, whose tests fail if it does not get to its end. What is new goes there.
-- **In what Orca runs it in:** `node tools/in-orca.ts <script>` runs a script in the program of the `orca` on the PATH, and fails if that is not Bun. It has no test runner: `npm run test:bun` runs the unit tests in the public Bun, which has to be installed, in the version that `.github/orca.sh` names.
+- **In what Orca runs it in:** `node tools/in-orca.ts <script>` runs a script in the program of the `orca` on the PATH, and fails if that is not Bun. It has no test runner: `npm run test:bun` runs the unit tests in the public Bun, which has to be installed, in the version that `.github/bun.sh` names.
 - **One file or one test:** `npm run test:one -- --test-name-pattern="a timeout" test/cli.test.ts`. In the browser, once the panel is built: `node --test --test-name-pattern="keeps its order" dashboard/dev/interactions.ts`.
 
 Before calling something done:
@@ -62,7 +62,7 @@ Before calling something done:
 
 - **On Linux**: the manifest, the types, the unit tests, with every shell a host may have as its `sh`, the browser tests, that `dashboard/dist` is what its source builds, `tools/smoke-system.ts`, and `tools/smoke-ssh.ts` there and in a container with BusyBox.
 - **On Windows, on Windows and Linux with ARM processors, and on Macs with Apple and Intel ones**: the unit tests and `tools/smoke-system.ts`, and on all but Windows `tools/smoke-ssh.ts`.
-- **What reads a computer runs in Node and in Orca's program**, on every one of those systems, but for the container. The unit tests run in Node, and in Bun too on all but the first Linux, whose job is the longest. `.github/orca.sh` stops if that Bun is not the one inside Orca.
+- **In what Orca runs the plugin in, too**: both of those tools on every one of those systems, but for the container, and the unit tests in Bun on Linux, Windows and an Intel Mac. `.github/bun.sh` stops if that Bun is not the one inside Orca.
 
 It runs on each pull request, on `main` and by hand on any branch: `gh workflow run ci.yml --ref <branch>`. Only a release and its rehearsal have the Mac with Apple silicon: GitHub does not always have one to give, and a run that does not get it ends as failed. Before a change to what is read on a Mac is merged, ask for it by hand, with `-f without=none`. The machines with ARM are in every run, because GitHub has them as soon as the others.
 
