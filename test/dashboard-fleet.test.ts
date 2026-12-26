@@ -42,6 +42,7 @@ test('the hosts that are not there keep their place in the order when the others
   assert.equal(moved('aXb', 'nab', 'nba'), 'nbXa', 'with a new one that the order does not name')
   assert.equal(moved('', 'abc', 'bac'), 'bac', 'there was no order')
   assert.equal(moved('XaXb', 'ab', 'ba'), 'Xba', 'an id written twice')
+  assert.equal(moved('aABCDEFGHIJKLMNOPQRSTUVWXYZb', 'ab', 'ba'), 'bABCDEFGHIJKLMNOPQRSTa', 'no more than there may be: some have left for good')
 })
 
 test('this computer is Windows where it is, and goes by its name elsewhere', () => {

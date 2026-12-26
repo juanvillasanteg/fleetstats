@@ -33,8 +33,8 @@ const NAMING: ReadonlySet<Part> = new Set<Part>(['cpu', 'memory', 'processes', '
 
 /** Processes are not asked for more often than this, however fast the rest is read. */
 const PROCESSES_MS = 1_000
-/** For how many readings a list of processes that is not asked for is still taken for how the host is. */
-const LIST_READINGS = 3
+/** For how many times that it would have been asked for a list of processes is still taken for how the host is. */
+const LIST_TIMES = 3
 
 /** Every host's card, the same with room for those that are still to come, what is said of these, and
  *  the time the graphs end at and cover. */
@@ -168,15 +168,19 @@ export class Panel {
     return this.#feed.watchTraffic(id, (days) => (this.#traffic = { id, days }))
   }
 
-  /** Keeps a host's processes coming; returns what stops it. What was known of them long ago is not left
-   *  there meanwhile. */
+  /** The processes are asked for after a while without: what was known long ago is not left there meanwhile. */
+  #awaitProcesses(): void {
+    if (this.now > this.#recent) this.#answer = null
+    this.#list.begin()
+  }
+
+  /** Keeps a host's processes coming; returns what stops it. */
   nameProcesses(id: string): () => void {
     const every = Math.max(PROCESSES_MS, this.prefs.rate)
-    if (untrack(() => this.now) > this.#recent) this.#answer = null
-    this.#list.begin()
+    untrack(() => this.#awaitProcesses())
     const stop = this.#feed.watchProcesses(id, every, (answer) => {
       this.#answer = answer
-      this.#recent = this.now + LIST_READINGS * every
+      this.#recent = this.now + LIST_TIMES * every
       if (answer.state === 'ok') this.#list.end()
       else this.#list.begin()
     })
@@ -219,7 +223,7 @@ export class Panel {
     this.#ssh = sshLine(orca)
     this.unit = orcaSetting(orca.settings, 'fahrenheit', (value) => value === true, (fahrenheit) => (this.#unit = fahrenheit))
     this.bar = orcaSetting(orca.settings, 'statusBar', statusBarShows, (shows) => (this.statusBar = shows))
-    this.#feed = openFeed(orca, this.#watching(), (view, now) => {
+    this.#feed = openFeed(orca, this.#watching(), (view, now, back) => {
       this.#cores.record(view.machines)
       this.#expect(view)
       // It may be an old one, so what it says is only a reason to ask.
@@ -227,7 +231,8 @@ export class Panel {
       this.view = view
       this.now = now
       this.#look()
-      if (isListed(view)) this.#clear()
+      if (isListed(view)) this.#forget()
+      if (back && this.naming !== null) this.#awaitProcesses()
     })
   }
 
@@ -263,13 +268,6 @@ export class Panel {
   #forget(): void {
     if (this.prefs.page !== null && !this.page && !this.comingPage) this.choose({ page: null })
     if (this.prefs.panel && !this.place) this.choose({ panel: null })
-  }
-
-  /** Once Orca has said which hosts it has, nothing is kept of any other. */
-  #clear(): void {
-    this.#forget()
-    const order = this.prefs.order.filter((id) => this.#find(id))
-    if (order.length < this.prefs.order.length) this.choose({ order })
   }
 
   #find(id: string | null): Machine | null {

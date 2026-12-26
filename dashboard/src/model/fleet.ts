@@ -53,11 +53,15 @@ function withThose(ids: readonly string[], others: readonly string[]): string[] 
   return out
 }
 
+/** How many hosts that are not there keep their place in the order: those that left for good are among them. */
+const MISSING_MAX = 20
+
 /** The person's `order` once the hosts there are go from `before` to `after`. The others that it names keep
- *  their place, for when they come. */
+ *  their place, for when they come: one that is missing from a list may be in the next one. */
 export function reordered(order: readonly string[], before: readonly string[], after: readonly string[]): string[] {
   const next = [...after]
-  return withThose(before, order).map((id) => (before.includes(id) ? next.shift()! : id))
+  const missing = order.filter((id) => !before.includes(id)).slice(0, MISSING_MAX)
+  return withThose(before, order.filter((id) => before.includes(id) || missing.includes(id))).map((id) => (before.includes(id) ? next.shift()! : id))
 }
 
 /** A processor's or a GPU's name without what says nothing about it: "Intel Core i7-1260P" of

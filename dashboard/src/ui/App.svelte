@@ -44,7 +44,7 @@
   // What the person opens takes the focus, and what opened it has it back when it closes.
   let root: HTMLElement
   let visibility = $state<DocumentVisibilityState>('visible')
-  const openers: { layer: string; from: Element | null; host: string | null }[] = []
+  let openers: { layer: string; from: Element | null; host: string | null }[] = []
   $effect.pre(() => {
     // Before the page changes: what has the focus now is what was pressed.
     const layer = front
@@ -55,8 +55,9 @@
     // A page that comes in the place of its shape, or the other way round, is another one.
     void comingPage
     const names = open.split(' ')
-    const gone = openers.findIndex(({ layer }) => !names.includes(layer))
-    const [opener] = gone < 0 ? [] : openers.splice(gone)
+    // Not all from the first one on: a page that comes back under its panel is noted after it.
+    const opener = openers.find(({ layer }) => !names.includes(layer))
+    openers = openers.filter(({ layer }) => names.includes(layer))
     // Whoever is writing somewhere else in Orca did not do this: a host has left, or come back.
     if (!panel.used || !document.hasFocus()) return
     const layer = root.querySelector(`[data-layer="${names.at(-1)}"]`)!

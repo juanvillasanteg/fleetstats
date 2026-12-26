@@ -36,8 +36,9 @@ export type Feed = Pick<FleetBinding, 'retry' | 'minutes' | 'coreMinutes' | 'orc
   watchAdapters(id: string, onAnswer: (adapters: Adapter[]) => void): () => void
 }
 
-/** `onView` gets every change with the worker's time, which its readings are dated by. */
-export function openFeed(orca: FrameOrca, showing: Showing, onView: (view: FleetView, now: number) => void): Feed {
+/** `onView` gets every change with the worker's time, which its readings are dated by, and whether it is the
+ *  first one after being hidden or paused. */
+export function openFeed(orca: FrameOrca, showing: Showing, onView: (view: FleetView, now: number, back: boolean) => void): Feed {
   let wanted = showing
   let paused = false
   let idle: ReturnType<typeof setTimeout> | undefined
@@ -54,20 +55,20 @@ export function openFeed(orca: FrameOrca, showing: Showing, onView: (view: Fleet
     }
   })
 
-  function show(): void {
+  function show(back = false): void {
     clearTimeout(idle)
     if (!isVisible()) return
     const view = binding.current()
-    onView(view, Date.now() + (view.ready ? view.clockOffsetMs : 0))
+    onView(view, Date.now() + (view.ready ? view.clockOffsetMs : 0), back)
     idle = setTimeout(show, IDLE_MS)
   }
   function onVisibility(): void {
     for (const handler of awake) handler()
-    show()
+    show(true)
   }
 
   document.addEventListener('visibilitychange', onVisibility)
-  binding.subscribe(show)
+  binding.subscribe(() => show())
   return {
     watch(next) {
       if (next.id === wanted.id && next.intervalMs === wanted.intervalMs) return
