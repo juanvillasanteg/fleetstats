@@ -71,7 +71,7 @@ type Running = [name: string, cpu: number, memory: number, user: string | null]
 const RUNNING: Record<'darwin' | 'linux' | 'win32', Running[]> = {
   darwin: [['Google Chrome', 48, 1_434, 'ana'], ['Google Chrome', 21, 988, 'ana'], ['node', 86, 2_150, 'ana'], ['WindowServer', 33, 1_126, '_windowserver'], ['Xcode', 26, 3_277, 'ana'], ['swift-frontend', 18, 812, 'ana'], ['Finder', 1, 212, 'ana'], ['mds_stores', 3, 264, 'root'], ['kernel_task', 5, 942, 'root'], ['launchd', 0.3, 22, 'root'], ['Mail', 0.6, 388, 'ana'], ['Music', 4, 301, 'ana']],
   linux: [['python3.12', 486, 25_390, 'ml'], ['python3.12', 58, 2_140, 'ml'], ['node', 31, 1_220, 'dev'], ['postgres', 12, 940, 'postgres'], ['dockerd', 3, 188, 'root'], ['Xorg', 7, 164, 'root'], ['nginx', 0.4, 18, 'www-data'], ['systemd', 0.04, 14, 'root'], ['sshd', 0, 9, 'root'], ['bash', 0, 6, 'dev']],
-  win32: [['MsMpEng', 131, 412, null], ['chrome', 62, 3_380, null], ['chrome', 24, 1_120, null], ['node', 48, 1_890, null], ['explorer', 9, 240, null], ['Teams', 22, 1_460, null], ['vmmemWSL', 14, 2_930, null], ['Code', 18, 1_080, null], ['svchost', 2, 96, null], ['System', 4, 12, null]]
+  win32: [['MsMpEng', 131, 412, null], ['chrome', 62, 3_380, null], ['chrome', 24, 1_120, null], ['node', 48, 1_890, null], ['explorer', 9, 240, null], ['Teams', 22, 1_460, null], ['vmmemWSL', 14, 2_930, null], ['Code', 18, 1_080, null], ['svchost', 2, 96, null], ['System', 4, 12, null], ['Orca', 8, 230, null], ['claude', 7, 220, null], ['OneDrive', 1, 88, null], ['tailscaled', 0.5, 41, null], ['StartMenuExperienceHost', 0, 62, null]]
 }
 
 /** The answer to `fleet.processes`, with quiet ones enough to fill a list. */

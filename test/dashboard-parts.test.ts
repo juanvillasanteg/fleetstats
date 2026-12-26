@@ -10,7 +10,7 @@ import type { Fleet } from '../dashboard/src/model/fleet.ts'
 import { divide, divideEstimate } from '../dashboard/src/model/graph.ts'
 import { climbsOf, coveredOf, forecastOf, totalOf } from '../dashboard/src/model/history.ts'
 import { cardOf as overview, type Part } from '../dashboard/src/model/host.ts'
-import { kindOf as kindOfProgram } from '../dashboard/src/model/kinds.ts'
+import { kindOf as kindOfProgram, NAMES, type Kind } from '../dashboard/src/model/kinds.ts'
 import { CARDS, fillRows } from '../dashboard/src/model/layout.ts'
 import { aboutHost, cardsOf, hostOf, kindOf, panelOf, partsOf, type PageCard } from '../dashboard/src/model/page.ts'
 import { aboutList, heaviest, listed, processesOf, type Processes, type Scale } from '../dashboard/src/model/processes.ts'
@@ -662,13 +662,56 @@ describe('what a program is for', () => {
     assert.equal(of('python3.12, node, node22, ruby3.2, java'), Array(5).fill('runtime').join(' '))
     assert.equal(of('gcc-13, rustc, postgres, dockerd, bash, MsMpEng, vmmemWSL, explorer, WindowServer, svchost'), 'compiler compiler database container terminal security machine files desktop system')
   })
+  test('of every kind, as Windows, a Mac and Linux name what people run the most', () => {
+    const all: Partial<Record<Kind, string>> = {
+      assistant: 'claude, Claude, Claude Helper (Renderer), codex, ChatGPT, Copilot, copilotapp, copilotapphost, gemini, cursor-agent, opencode, aider, ollama, ollama app, LM Studio, LM Studio Helper',
+      editor: 'Orca, Orca Helper (GPU), orca-ide, orca-agents, orca-terminal-host, orca-provider-exec, Notepad, Code - Insiders, rust-analyzer',
+      cloud: 'OneDrive, OneDrive.Sync.Service, FileCoAuth, Dropbox, Google Drive, GoogleDriveFS, iCloudDrive, cloudd, nextcloud, syncthing',
+      vpn: 'tailscaled, tailscale-ipn, Tailscale, wireguard, openvpn, zerotier-one, zerotier-one_x64, NordVPN, nordvpn-service',
+      browser: 'msedgewebview2',
+      system: 'StartMenuExperienceHost, ShellExperienceHost, LogonUI, LockApp, audiodg, RtkAudUService64, TextInputHost, TabTip, coreaudiod, pipewire, init, login, SessionLeader, (sd-pam)',
+      security: 'SecurityHealthSystray, MsSense, CSFalconService, SentinelAgent, SophosUI, ZSATray, ekrn, wdavdaemon',
+      server: 'ssh, ssh-agent, sshd',
+      terminal: 'btop, htop, top'
+    }
+    for (const [kind, names] of Object.entries(all)) for (const name of names.split(', ')) assert.equal(kindOfProgram(name), kind, name)
+  })
+  test('whatever WSL says in brackets', () => {
+    for (const name of ['init-systemd(Ub', 'init(Ubuntu)', 'Relay(3133)', 'Relay(787491)']) assert.equal(kindOfProgram(name), 'system', name)
+    for (const name of ['relay', 'init-systemd', 'python(3)', '()']) assert.equal(kindOfProgram(name), 'program', name)
+  })
+  test('and each name is of one kind only, whole and cut', () => {
+    const kinds = new Map<string, string>()
+    for (const [kind, names] of Object.entries(NAMES)) for (const name of names.split(', ')) {
+      assert.equal(kinds.get(name), undefined, name)
+      assert.equal(name, name.trim().toLowerCase(), 'as it is looked for')
+      kinds.set(name, kind)
+    }
+    for (const [name, kind] of kinds) for (const most of [15, 16]) {
+      const cut = name.slice(0, most).trim()
+      for (const [other, its] of kinds) if (other.slice(0, most).trim() === cut) assert.equal(its, kind, `${name} and ${other}`)
+    }
+  })
   test('and when it comes cut, at 16 letters on a Mac and at 15 on Linux', () => {
-    const cut = { browser: 'Google Chrome He, Microsoft Edge H, Brave Browser He', editor: 'Code Helper (Ren, Code Helper (Plu, Visual Studio Co, Android Studio H', container: 'com.docker.backe, Docker Desktop H, kube-controller', chat: 'Slack Helper (GP, Microsoft Teams', mail: 'Microsoft Outloo', machine: 'com.apple.Virtua, qemu-system-aar', system: 'systemd-resolve, systemd-journal', terminal: 'gnome-terminal-' }
+    const cut: Partial<Record<Kind, string>> = {
+      browser: 'Google Chrome He, Microsoft Edge H, Brave Browser He, com.apple.WebKit',
+      editor: 'Code Helper (Ren, Code Helper (Plu, Visual Studio Co, Android Studio H, Orca Helper (Ren, orca-terminal-h, orca-provider-e',
+      assistant: 'Claude Helper (R, ChatGPT Helper (, copilot-languag',
+      container: 'com.docker.backe, Docker Desktop H, kube-controller',
+      chat: 'Slack Helper (GP, Microsoft Teams',
+      mail: 'Microsoft Outloo',
+      security: 'com.crowdstrike.',
+      machine: 'com.apple.Virtua, qemu-system-aar',
+      cloud: 'OneDrive Helper, Google Drive Hel, Dropbox Helper (',
+      vpn: 'io.tailscale.ipn',
+      system: 'systemd-resolve, systemd-journal, at-spi-bus-laun, unattended-upgr',
+      terminal: 'gnome-terminal-'
+    }
     for (const [kind, names] of Object.entries(cut)) for (const name of names.split(', ')) assert.equal(kindOfProgram(name), kind, name)
-    for (const name of ['Google Chro', 'com.docker.vmnet', 'com.apple.WebKit', 'systemd-coredum', 'Preview Helper (', 'My Own Program H']) assert.equal(kindOfProgram(name), 'program', name)
+    for (const name of ['Google Chro', 'com.docker.vmnet', 'systemd-coredum', 'orca-provider-', 'claude-code-rou', 'Preview Helper (', 'My Own Program H']) assert.equal(kindOfProgram(name), 'program', name)
   })
   test('is not guessed from a name that is only like another', () => {
-    for (const name of ['node_exporter', 'ldapd', 'makemkv', 'obsidian', 'operator', 'codesign', 'systemsettings-extra', 'worker-5', 'zoomies', 'searchd', 'toString', '', '3']) assert.equal(kindOfProgram(name), 'program', name)
+    for (const name of ['node_exporter', 'ldapd', 'makemkv', 'obsidian', 'operator', 'codesign', 'systemsettings-extra', 'worker-5', 'zoomies', 'searchd', 'toString', '', '3', 'orcas', 'claudette', 'onedriver', 'topgrade', 'ssh-askpass', 'cloud', 'vpn', 'Relay']) assert.equal(kindOfProgram(name), 'program', name)
   })
 })
 

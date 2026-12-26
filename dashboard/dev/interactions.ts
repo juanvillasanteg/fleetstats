@@ -380,6 +380,16 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }
   })
 
+  test('a program that is not known has an icon as clear as the others, and not an empty box', () =>
+    on(at('linux-amd', 'processes'), async (page) => {
+      const seen = async (name: RegExp): Promise<[string, number, string]> => {
+        const icon = sheet(page).locator('tr[data-pid]', { hasText: name }).first().locator('.program-icon')
+        return icon.evaluate((one) => [one.querySelector('.icon')!.getAttribute('class')!.split(' ')[1]!, one.querySelectorAll('path, rect, circle').length, `${getComputedStyle(one).color} ${getComputedStyle(one).opacity}`])
+      }
+      const [kind, shapes, ink] = await seen(/worker-/)
+      assert.deepEqual([kind, shapes, ink], ['program', 3, (await seen(/nginx/))[2]])
+    }))
+
   test('a host whose system is not known has no icon, nor a gap where it would be', async () => {
     for (const width of [406, 300]) {
       await on({ live: false, width }, async (page) => {

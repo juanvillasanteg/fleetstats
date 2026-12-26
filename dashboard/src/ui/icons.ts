@@ -6,7 +6,7 @@
 // triangle-alert, more is ellipsis, browser is globe, editor is code, runtime is braces, compiler is
 // hammer, container is box, terminal is square-terminal, chat is message-circle, media is circle-play,
 // security is shield-check, machine is layers, files is folder, desktop is app-window, system is settings,
-// program is square.
+// assistant is bot, vpn is waypoints, program is shapes.
 import type { System } from '../model/fleet.ts'
 
 export const ICONS = {
@@ -47,7 +47,10 @@ export const ICONS = {
   search: '<path d="m21 21l-4.34-4.34"/><circle cx="11" cy="11" r="8"/>',
   desktop: '<rect width="20" height="16" x="2" y="4" rx="2"/><path d="M14 4v4m4-4v4M2 8h20"/>',
   system: '<path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0a2.34 2.34 0 0 0 3.319 1.915a2.34 2.34 0 0 1 2.33 4.033a2.34 2.34 0 0 0 0 3.831a2.34 2.34 0 0 1-2.33 4.033a2.34 2.34 0 0 0-3.319 1.915a2.34 2.34 0 0 1-4.659 0a2.34 2.34 0 0 0-3.32-1.915a2.34 2.34 0 0 1-2.33-4.033a2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/>',
-  program: '<rect width="18" height="18" x="3" y="3" rx="2"/>'
+  assistant: '<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2m16 0h2m-7-1v2m-6-2v2"/>',
+  cloud: '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9"/>',
+  vpn: '<path d="m10.586 5.414l-5.172 5.172m13.172 2.828l-5.172 5.172M6 12h12"/><circle cx="12" cy="20" r="2"/><circle cx="12" cy="4" r="2"/><circle cx="20" cy="12" r="2"/><circle cx="4" cy="12" r="2"/>',
+  program: '<path d="M8.3 10a.7.7 0 0 1-.626-1.079L11.4 3a.7.7 0 0 1 1.198-.043L16.3 8.9a.7.7 0 0 1-.572 1.1Z"/><rect width="7" height="7" x="3" y="14" rx="1"/><circle cx="17.5" cy="17.5" r="3.5"/>'
 } as const
 export type IconName = keyof typeof ICONS
 
