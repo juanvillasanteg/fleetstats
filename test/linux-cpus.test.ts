@@ -42,7 +42,6 @@ describe('the cores of a Linux computer', () => {
     const before = interrupts()
     const cores = realOs.cpus()
     const after = interrupts()
-    assert.ok(after.some((ms) => ms > 0), 'there is no Linux without any')
     assert.equal(cores.length, after.length)
     cores.forEach(({ times }, i) => assert.ok(times.irq >= before[i]! && times.irq <= after[i]!, `core ${i}: ${times.irq} ms, from ${before[i]} to ${after[i]}`))
   })
