@@ -60,7 +60,7 @@ import { createRunBounded, type ExecFile, type ExecResult } from './mac-memory.t
 import { biggestGpu, cadenceOf, diskSpaceOf, due, GPU_NAME_MAX, heldPower, heldTemp, interfaceLabel, MAX_VOLUMES, plausibleTemp, QUICK_MS, realStatfs, SYSTEM_CADENCE, SYSTEM_MAX_AGE, systemSnapshot, tooSoonForRate, VOLUME_NAME_MAX, young, EnergyMeter, ShownGpu, type CpuTemp, type EnergyCount, type Held, type HeldSystem, type StatFs } from './mac-system.ts'
 
 export { interfaceLabel }
-import type { BatteryReading, GpuMemory, GpuReading, MacSystem, MemoryPair, NetReading, TempReading, WinMemory, VolumeReading } from './model.ts'
+import type { BatteryReading, GpuMemory, GpuReading, MacSystem, MemoryPair, NetCount, NetReading, TempReading, WinMemory, VolumeReading } from './model.ts'
 import { NVIDIA_VENDOR, PowerShellHost, programFiles, readEnv, systemRoot } from './win-host.ts'
 
 /** How long PowerShell has to answer one request. Long, because a slow answer costs nothing
@@ -460,6 +460,11 @@ export class WindowsSystemReader {
     return { ...system, winMemory: age >= 1_000 ? { ...memory.value, ageMs: age } : memory.value }
   }
 
+
+  netCount(): NetCount | null {
+    const last = this.netCounters
+    return last && { of: last.name, rx: last.rx, tx: last.tx, at: last.at }
+  }
 
   private async readDue(watched: boolean): Promise<void> {
     const now = this.mono()

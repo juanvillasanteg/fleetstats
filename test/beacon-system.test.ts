@@ -1,11 +1,14 @@
 // The beacon's 1.2 keys (src/beacon.ts): network, disk, GPU, battery and the process-line flag,
 // round trip, hostile values, how a line too long sheds them, and 1.0.0 / 1.1.0 both ways.
 import { assert, describe, test } from 'orca/testing'
-import { BEACON_PREFIX, decodeBeacon, encodeBeacon, readBeaconLog, withTold } from '../src/beacon.ts'
+import { ABOUT_MAX } from '../src/about.ts'
+import { BEACON_MAX_CHARS, BEACON_PREFIX, decodeBeacon, encodeBeacon, readBeaconLog, withTold } from '../src/beacon.ts'
+import { DAY_MAX_BYTES } from '../src/daily-traffic.ts'
+import { DAYS_TOLD } from '../src/days.ts'
 import { toColumns } from '../src/history.ts'
-import { MAX_VOLUMES, VOLUME_NAME_MAX } from '../src/mac-system.ts'
+import { GPU_NAME_MAX, MAX_VOLUMES, VOLUME_NAME_MAX } from '../src/mac-system.ts'
 import { systemPointOf } from '../src/merge.ts'
-import type { About, BatteryReading, BatteryWear, BeaconRecord, LocalSample, MacSystem } from '../src/model.ts'
+import type { About, BatteryReading, BatteryWear, BeaconRecord, DayTotals, LocalSample, MacSystem } from '../src/model.ts'
 import * as v100 from './fixtures/beacon-1.0.0.ts'
 import * as v110 from './fixtures/beacon-1.1.0.ts'
 import { localSample, macMemory } from './helpers.ts'
@@ -87,7 +90,7 @@ describe('the 1.2 keys', () => {
   })
 
   test('a line too long sheds per-core values, then these keys, before any text', () => {
-    const big = localSample({ cores: 1_500, cpu: { total: 50, perCore: Array.from({ length: 1_500 }, () => 50) }, system: SYSTEM })
+    const big = localSample({ cores: 3_000, cpu: { total: 50, perCore: Array.from({ length: 3_000 }, () => 50) }, system: SYSTEM })
     const shed = decodeBeacon(encodeBeacon(big, meta)!)!
     assert.equal(shed.perCore, null)
     assert.deepEqual(shed.system, SYSTEM, 'per-core values went first')
@@ -165,24 +168,34 @@ describe('what a battery does, and how worn it is', () => {
   })
 })
 
-test('a laptop with everything there is to tell, on the line that says it all, leaves nothing out', () => {
-  const GIB = 2 ** 30
+test('all that there is to tell of a computer with 512 cores, each thing at its longest, is in one line', () => {
+  const [GIB, TIB] = [2 ** 30, 2 ** 40]
   const system: MacSystem = {
-    net: { iface: 'vEthernet-Defaul', rxBytesPerSec: 123_456_789, txBytesPerSec: 123_456_789, ageMs: 5_000 },
-    disk: { totalBytes: 2 ** 41, usedBytes: 2 ** 40, spaceAgeMs: 55_000, readBytesPerSec: 3_456_789_012, writeBytesPerSec: 3_456_789_012, ioAgeMs: 15_000, volumes: Array.from({ length: MAX_VOLUMES }, (_, i) => ({ name: `${i}${'long-name-'.repeat(8)}`.slice(0, VOLUME_NAME_MAX), totalBytes: 2 ** 41, usedBytes: 2 ** 40, ...(i === 0 && { main: true as const }) })) },
-    gpu: { percent: 97, ageMs: 5_000, name: 'NVIDIA GeForce RTX 4090 Laptop GPU with a name as long as it can'.slice(0, 64), vram: { used: 16 * GIB - 1, total: 16 * GIB } },
-    swap: { used: 32 * GIB - 1, total: 32 * GIB },
-    battery: { present: true, percent: 100, state: 'discharging', source: 'battery', minutesRemaining: 5_999, watts: -123.4, wear: { capacity: { now: 123.4, new: 156.7, unit: 'Wh' }, cycles: [1_234, 1_234] }, ageMs: 55_000 },
-    temp: { cpuC: 101, gpuC: 101, cpuZone: true, ageMs: 25_000 },
-    power: { cpuW: 123.4, gpuW: 123.4, ageMs: 25_000 },
-    winMemory: { available: 2 ** 36 - 1, committed: 2 ** 36 - 1, commitLimit: 2 ** 36 - 1, cached: 2 ** 36 - 1, pagedPool: 2 ** 32 - 1, nonPagedPool: 2 ** 32 - 1, ageMs: 5_000 }
+    net: { iface: 'vEthernet-Defaul', rxBytesPerSec: 123_456_789_012, txBytesPerSec: 123_456_789_012, ageMs: 11_000 },
+    disk: { totalBytes: 900 * TIB, usedBytes: 899 * TIB, spaceAgeMs: 155_000, readBytesPerSec: 123_456_789_012, writeBytesPerSec: 123_456_789_012, ioAgeMs: 45_000, volumes: Array.from({ length: MAX_VOLUMES }, (_, i) => ({ name: 'v'.repeat(VOLUME_NAME_MAX), totalBytes: 900 * TIB, usedBytes: 899 * TIB, ...(i === 0 && { main: true as const }) })) },
+    gpu: { percent: 100, ageMs: 65_000, name: 'g'.repeat(GPU_NAME_MAX), vram: { used: TIB - 1, total: TIB } },
+    swap: { used: 64 * TIB - 1, total: 64 * TIB },
+    battery: { present: true, percent: 100, state: 'discharging', source: 'battery', minutesRemaining: 99_999, watts: -299.9, wear: { capacity: { now: 199_999, new: 199_999, unit: 'mAh' }, cycles: Array(8).fill(9_999) }, ageMs: 155_000 },
+    temp: { cpuC: 101, gpuC: 101, cpuZone: true, ageMs: 65_000 },
+    power: { cpuW: 1_234.5, gpuW: 1_234.5, ageMs: 65_000 },
+    winMemory: { available: 64 * TIB, committed: 64 * TIB, commitLimit: 64 * TIB, cached: 64 * TIB, pagedPool: 64 * TIB, nonPagedPool: 64 * TIB, ageMs: 11_000 }
   }
-  const kinds = [0, 2].map((at) => ({ at: [at, at + 1], bytes: 32 * GIB, type: 'DDR5', speed: 5_600, top: 6_400, maker: 'Example maker 16', part: 'PART-NUMBER-OF-32-LETTERS-IN-ALL' }))
-  const about: About = { system: 'Windows 11 Pro for Workstations 25H2', model: 'Example Laptop 16 inches Gen 12 with a name that is long', memory: { slots: 4, kinds } }
-  const sample = localSample({ hostname: 'a-computer-with-a-long-name.example.internal', platform: 'win32', cores: 32, cpu: { total: 100, system: 12.3, perCore: Array.from({ length: 32 }, () => 100) }, coreGroups: [{ kind: 'performance', start: 0, count: 16 }, { kind: 'efficiency', start: 16, count: 16 }], system, about })
-  const line = encodeBeacon(sample, { ...meta, version: '10.20.30', processes: true, told: null })!
+  const kinds = Array.from({ length: ABOUT_MAX.kinds }, (_, i) => ({ at: Array.from({ length: 16 }, (_, k) => i + 8 * k), bytes: 512 * GIB, type: 'LPDDR5X', speed: 14_800, top: 16_400, maker: 'Ma'.repeat(ABOUT_MAX.maker / 2), part: 'P1'.repeat(ABOUT_MAX.part / 2), fixed: true as const }))
+  const about: About = { system: 'Sy'.repeat(ABOUT_MAX.system / 2), model: 'Mo'.repeat(ABOUT_MAX.model / 2), board: true, memory: { slots: ABOUT_MAX.slots, kinds } }
+  const traffic: DayTotals = { today: 20_800, since: 20_000, days: Array.from({ length: DAYS_TOLD }, (_, i) => [20_800 - DAYS_TOLD + 1 + i, DAY_MAX_BYTES, DAY_MAX_BYTES]) }
+  const sample = localSample({
+    hostname: 'h'.repeat(255), platform: 'win32', release: 'r'.repeat(64), cpuModel: 'm'.repeat(128), cores: 512, uptimeSec: 999_999_999, load: [1_234.56, 1_234.56, 1_234.56], memory: { total: 64 * TIB, free: 64 * TIB - 1 }, system, about,
+    cpu: { total: 99.9, system: 99.9, perCore: Array.from({ length: 512 }, () => 100) }, coreGroups: [{ kind: 'performance', start: 0, count: 256 }, { kind: 'efficiency', start: 256, count: 256 }]
+  })
+  const line = encodeBeacon(sample, { run: 'r'.repeat(16), seq: 999_999_999, intervalMs: 5_000, version: '100.200.300', processes: 'unavailable', told: null, traffic })!
+  assert.ok(line.length <= BEACON_MAX_CHARS && BEACON_MAX_CHARS < 8_192, `${line.length} characters`)
   const back = decodeBeacon(line)!
-  assert.deepEqual([back.system, back.about, back.perCore?.length], [system, about, 32])
+  assert.deepEqual([back.system, back.about, back.traffic, back.perCore?.length], [system, about, traffic, 512])
+  // The one after it says none of the three, and whoever reads both has them all the same.
+  const next = decodeBeacon(encodeBeacon(sample, { run: 'r'.repeat(16), seq: 1_000_000_000, intervalMs: 5_000, told: sample }))!
+  assert.deepEqual([next.about, next.traffic, 'wear' in next.system!.battery!], [undefined, undefined, false])
+  const known = withTold(next, [next], back)!
+  assert.deepEqual([known.about, known.traffic, known.system!.battery!.wear], [about, traffic, system.battery!.wear])
 })
 
 describe('compatibility', () => {

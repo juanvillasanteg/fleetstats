@@ -47,15 +47,15 @@ describe('encode and decode', () => {
   })
 
   test('drops per-core values first when a huge machine would not fit', () => {
-    const perCore = Array.from({ length: 1_500 }, () => 99)
-    const line = encodeBeacon(localSample({ cores: 1_500, cpu: { total: 99, perCore } }), meta)
+    const perCore = Array.from({ length: 3_000 }, () => 99)
+    const line = encodeBeacon(localSample({ cores: 3_000, cpu: { total: 99, perCore } }), meta)
     assert.ok(line)
     assert.ok(line.length <= BEACON_MAX_CHARS)
     const back = decodeBeacon(line)
     assert.ok(back)
     assert.equal(back.perCore, null)
     assert.equal(back.cpu, 99)
-    assert.equal(back.cores, 1_500)
+    assert.equal(back.cores, 3_000)
   })
 
   test('then trims long text fields', () => {
@@ -87,7 +87,7 @@ describe('encode and decode', () => {
   })
 
   test('bounds what a beacon may claim', () => {
-    // 2,100 per-core values: more than a 4096-character beacon can hold, within Orca's 8192 cut.
+    // 2,100 per-core values: more than are taken, within Orca's 8192 cut.
     const raw = { v: 1, r: 'x', q: 1, t: 1, iv: 1e15, n: 1e9, u: 1e300, mt: 1e300, mf: 5, c: 5, pc: new Array(2_100).fill(1), l: [1e300, -4, 2, 9] }
     const back = decodeBeacon(`${BEACON_PREFIX}${JSON.stringify(raw)}`)
     assert.ok(back)
@@ -95,7 +95,7 @@ describe('encode and decode', () => {
     assert.equal(back.cores, 4_096)
     assert.equal(back.uptimeSec, 100 * 365 * 86_400)
     assert.equal(back.memTotal, 2 ** 52)
-    assert.equal(back.perCore, null, 'more per-core values than any beacon line can hold')
+    assert.equal(back.perCore, null, 'more per-core values than are taken')
     assert.deepEqual(back.load, [1_000_000, 0, 2])
     assert.equal(decodeBeacon(`${BEACON_PREFIX}${JSON.stringify({ ...raw, q: -1 })}`), null, 'a negative sequence')
     assert.equal(decodeBeacon(`${BEACON_PREFIX}${JSON.stringify({ ...raw, q: 1.5 })}`), null, 'a fractional sequence')
@@ -164,7 +164,7 @@ describe('the time of the system (added later)', () => {
   })
 
   test('stays in a line that has had to leave out nearly all the rest', () => {
-    const back = decodeBeacon(encodeBeacon(localSample({ cores: 1_500, cpu: { total: 99, perCore: new Array(1_500).fill(99), system: 33 } }), meta))!
+    const back = decodeBeacon(encodeBeacon(localSample({ cores: 3_000, cpu: { total: 99, perCore: new Array(3_000).fill(99), system: 33 } }), meta))!
     assert.deepEqual([back.perCore, back.cpu, back.cpuSystem], [null, 99, 33])
   })
 })
@@ -378,8 +378,8 @@ describe('a Mac memory reading (added in 1.1)', () => {
   })
 
   test('stays when per-core values are dropped to fit a huge machine', () => {
-    const perCore = Array.from({ length: 1_500 }, () => 99)
-    const line = encodeBeacon(localSample({ cores: 1_500, cpu: { total: 99, perCore }, macMemory: reading }), meta)!
+    const perCore = Array.from({ length: 3_000 }, () => 99)
+    const line = encodeBeacon(localSample({ cores: 3_000, cpu: { total: 99, perCore }, macMemory: reading }), meta)!
     assert.ok(line.length <= BEACON_MAX_CHARS)
     const back = decodeBeacon(line)!
     assert.equal(back.perCore, null)
@@ -504,10 +504,10 @@ describe('what a computer is (added later)', () => {
     const most: About = { system: 'Sy'.repeat(32), model: 'Mo'.repeat(48), board: true, memory: { slots: 128, kinds } }
     // The most that there can be of it fits beside the figures of a common computer.
     assert.deepEqual(decodeBeacon(lineOf(most))!.about, most)
-    const perCore = Array.from({ length: 1_000 }, () => 99)
-    const line = lineOf(most, { cores: 1_000, cpu: { total: 99, perCore } })
+    const perCore = Array.from({ length: 2_000 }, () => 99)
+    const line = lineOf(most, { cores: 2_000, cpu: { total: 99, perCore } })
     assert.ok(line.length <= BEACON_MAX_CHARS)
-    assert.deepEqual([decodeBeacon(line)!.about, decodeBeacon(line)!.perCore?.length], [undefined, 1_000])
+    assert.deepEqual([decodeBeacon(line)!.about, decodeBeacon(line)!.perCore?.length], [undefined, 2_000])
   })
 
   test('nothing in it is trusted: each thing is what it should be or is left out', () => {

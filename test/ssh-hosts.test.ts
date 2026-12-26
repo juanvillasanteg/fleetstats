@@ -10,7 +10,7 @@ import { readSettings } from '../src/settings.ts'
 import { isSameSize } from '../src/same-host.ts'
 import { SshFailure, type RemoteReader } from '../src/ssh.ts'
 import { SSH_HOSTS_MAX, SshHosts, type SshDeps, type SshSaved } from '../src/ssh-hosts.ts'
-import { diagnosticsFor, envelope, errorResult, FakeCli, FakeTime, flush, localSample, okResult } from './helpers.ts'
+import { diagnosticsFor, envelope, errorResult, FakeCli, fakeStore, FakeTime, flush, localSample, okResult } from './helpers.ts'
 
 const GIB = 2 ** 30
 
@@ -53,24 +53,6 @@ function fakeSsh({ aliases = ['build', 'db'], before = () => null, free = 0.5, n
     }
   }
   return { deps, made, read, closed, ends, sizes, names }
-}
-
-/** Orca's two files for a plugin. */
-function fakeStore(first: Record<string, unknown> = {}, second: Record<string, unknown> = {}) {
-  const files = { storage: first, settings: second }
-  /** What Orca cannot do for a moment with each: read it, or neither that nor write it. */
-  const refuses: Record<keyof typeof files, false | 'reading' | 'both'> = { storage: false, settings: false }
-  const api = (name: keyof typeof files) => ({
-    get: async (key: string) => {
-      if (refuses[name]) throw new Error('busy')
-      return structuredClone(files[name][key]) ?? null
-    },
-    set: async (key: string, value: unknown) => {
-      if (refuses[name] === 'both') throw new Error('busy')
-      files[name][key] = structuredClone(value)
-    }
-  })
-  return { files, refuses, store: { storage: api('storage'), settings: api('settings') } as never }
 }
 
 const same = async (): Promise<SshSize> => SIZE

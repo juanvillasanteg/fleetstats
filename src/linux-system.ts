@@ -88,7 +88,7 @@ import {
   VOLUME_DEADLINE_MS,
   VOLUME_READS_MAX
 } from './mac-system.ts'
-import type { BatteryReading, BatteryWear, MacSystem, MemoryPair, NetReading, TempReading, VolumeReading } from './model.ts'
+import type { BatteryReading, BatteryWear, MacSystem, MemoryPair, NetCount, NetReading, TempReading, VolumeReading } from './model.ts'
 import { spawn } from './start.ts'
 import { READ_PC } from './win-about.ts'
 import { OWN_MODULES } from './win-host.ts'
@@ -1060,6 +1060,11 @@ export class LinuxSystemReader {
     const snapshot = systemSnapshot({ net: this.net, diskIo: this.diskIo, space: this.space, volumes: this.volumes, gpu, battery: this.battery, temp: heldTemp(this.cpuTemp, temp ?? this.chipsTemp(), this.mono()), power: heldPower(this.cpuPower, watts, this.mono()) }, this.mono())
     if (snapshot && this.swap) snapshot.swap = this.swap
     return snapshot
+  }
+
+  netCount(): NetCount | null {
+    const last = this.netCounters
+    return last && { of: last.iface, rx: last.rx, tx: last.tx, at: last.at }
   }
 
   private async readDue(watched: boolean): Promise<void> {

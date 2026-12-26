@@ -81,6 +81,8 @@ export function waysOf(spec: Spec, { frame, slots }: Divided, style: Style, lit:
 /** How much of the height is for the first of two series, the other one hanging from it: what comes in
  *  has more room than what goes out. */
 export const HANGS_AT = 0.6
+/** What is beside two such graphs: the top of each, and the zero they share. */
+export const hangingMarks = (top: string, bottom: string): { at: number; text: string }[] => [{ at: 100, text: top }, { at: (1 - HANGS_AT) * 100, text: '0' }, { at: 0, text: bottom }]
 
 const averages = ({ t, v, minutes }: Series): Series => ({ t, v, minutes })
 

@@ -18,7 +18,7 @@ import { LinuxProcessSampler } from '../src/linux-processes.ts'
 import { createWslHostTemp, LinuxSystemReader, linuxSystemRunBounded } from '../src/linux-system.ts'
 import { isAppleChip, readMacAbout } from '../src/mac-about.ts'
 import { MacSystemReader, systemRunBounded } from '../src/mac-system.ts'
-import type { LocalSample, MacSystem } from '../src/model.ts'
+import type { LocalSample, MacSystem, NetCount } from '../src/model.ts'
 import type { ProcessSource } from '../src/monitor.ts'
 import { processRunBounded, ProcessSampler, type ProcessTable } from '../src/processes.ts'
 import { LocalSampler, realOs, type SystemReader } from '../src/sampler.ts'
@@ -110,7 +110,7 @@ async function main(): Promise<void> {
     table = await timed(`process list ${round + 1}`, () => processes.localTable())
     lists.add(asked, table && { table })
     await sampler.prepare()
-    verdicts = [ofCpu(sampler.sample().cpu, silent >= 4), ...ofSystem(snapshot), ...ofProcesses(lists)]
+    verdicts = [ofCpu(sampler.sample().cpu, silent >= 4), ...ofSystem(snapshot, system.netCount?.()), ...ofProcesses(lists)]
   }
   console.log('system:', JSON.stringify(snapshot, null, 1))
   console.log(`     gpu: ${snapshot?.gpu ? `${snapshot.gpu.percent}%` : 'none reported'}; battery: ${snapshot?.battery ? JSON.stringify(snapshot.battery) : 'none reported'}`)
@@ -145,7 +145,7 @@ function ofCpu(cpu: LocalSample['cpu'], whole: boolean): Verdict {
   return { ok: (system !== undefined && system > 0 && system < total) || null, what: `processor: ${total.toFixed(1)}% busy, and ${system?.toFixed(1) ?? 'nobody knows how many'}% of it for the system` }
 }
 
-function ofSystem(snapshot: MacSystem | null): Verdict[] {
+function ofSystem(snapshot: MacSystem | null, count: NetCount | null | undefined): Verdict[] {
   const { net, disk } = snapshot ?? { net: null, disk: null }
   const rates = isCount(net?.rxBytesPerSec) && isCount(net?.txBytesPerSec)
   const space = isCount(disk?.totalBytes) && isCount(disk?.usedBytes)
@@ -154,6 +154,7 @@ function ofSystem(snapshot: MacSystem | null): Verdict[] {
     { ok: snapshot !== null || null, what: 'the system reader gives a snapshot' },
     { ok: net ? !!net.iface : null, what: `network: an interface (${net?.iface ?? 'none'})` },
     { ok: rates || null, what: `network: bytes per second in and out (${net?.rxBytesPerSec}, ${net?.txBytesPerSec})` },
+    { ok: count ? isCount(count.rx) && isCount(count.tx) && count.rx + count.tx > 0 : null, what: `network: what its adapter has counted (${count?.rx}, ${count?.tx})` },
     { ok: space ? disk!.totalBytes! > 2 ** 30 && disk!.usedBytes! <= disk!.totalBytes! : null, what: `disk: space used and total (${disk?.usedBytes}, ${disk?.totalBytes})` },
     { ok: traffic || null, what: `disk: bytes per second read and written (${disk?.readBytesPerSec}, ${disk?.writeBytesPerSec})` }
   ]

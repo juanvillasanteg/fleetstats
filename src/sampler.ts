@@ -8,7 +8,7 @@ import type { AboutReader } from './about.ts'
 import { groupsFit } from './core-groups.ts'
 import { cpuNameOf } from './cpu-name.ts'
 import { linuxCpus } from './linux-cpus.ts'
-import type { CoreGroup, LocalSample, MacMemory, MacSystem } from './model.ts'
+import type { CoreGroup, LocalSample, MacMemory, MacSystem, NetCount } from './model.ts'
 
 /** A Mac memory reading older than this (two sample intervals and a bit) is not attached. Until
  *  then, a sample whose own read failed carries the last one, marked with its age, so one failed
@@ -30,8 +30,9 @@ export type MemoryReader = { read(): Promise<MacMemory | null> }
  *  runs what is due, more often for some parts while a panel shows the machine (`watched`);
  *  `snapshot` gives what is known now with its ages. On Windows a refresh calls `guests` as soon as it
  *  knows how long this computer's virtual machines have run, in ms, or with null if that is not known: with
- *  the answer of an earlier one, if that is still on its way. */
-export type SystemReader = { refresh(watched?: boolean, guests?: (ms: number | null) => void): Promise<void>; snapshot(): MacSystem | null }
+ *  the answer of an earlier one, if that is still on its way. `netCount`: what the counters that the network's
+ *  speed is worked out from said last. */
+export type SystemReader = { refresh(watched?: boolean, guests?: (ms: number | null) => void): Promise<void>; snapshot(): MacSystem | null; netCount?(): NetCount | null }
 
 /** In ms. `irq` is what it takes to serve interrupts; on Linux, those of software too (src/linux-cpus.ts). */
 export type CpuTimes = { user: number; nice: number; sys: number; idle: number; irq: number }
@@ -350,6 +351,8 @@ export class LocalSampler {
         system = null
       }
       if (system) sample.system = system
+      const netCount = this.system.netCount?.()
+      if (netCount) sample.netCount = netCount
     }
     if (this.about?.value) sample.about = this.about.value
     this.about?.look()
