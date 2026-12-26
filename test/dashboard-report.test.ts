@@ -4,16 +4,17 @@ import { readFileSync } from 'node:fs'
 import { assert, test } from 'orca/testing'
 import { ALIASES, SCENES, type Scene } from '../dashboard/dev/samples.ts'
 import { openLink, type FrameShell } from '../dashboard/src/data/links.ts'
-import { reportAddress, REPOSITORY } from '../dashboard/src/model/report.ts'
+import { reportAddress } from '../dashboard/src/model/report.ts'
 import type { MachineView } from '../src/model.ts'
 
+const REPOSITORY = 'https://github.com/example/fleetstats'
 const fields = (address: string): Record<string, string> => Object.fromEntries(new URL(address).searchParams)
 const local = (host: Partial<MachineView['host']>) => ({ kind: 'local', host }) as MachineView
 
 test('it has two versions and the system of this computer, and nothing else of any host', () => {
   for (const scene of Object.keys(SCENES) as Scene[]) {
     const machines = SCENES[scene](1_800_000_000_000)
-    const address = reportAddress('1.2.3', '1.4.300', machines)
+    const address = reportAddress(REPOSITORY, '1.2.3', '1.4.300', machines)
     assert.ok(address.startsWith(`${REPOSITORY}/issues/new?`))
     const { template, version, system, ...more } = fields(address)
     assert.deepEqual([template, version, more], ['problem.yml', 'FleetStats 1.2.3, Orca 1.4.300', {}], scene)
@@ -28,15 +29,15 @@ test('it has two versions and the system of this computer, and nothing else of a
 test('it is this computer that is told of, wherever it is in the list, and only what is on the list of what can be said', () => {
   const others = SCENES.macs(0).filter(({ kind }) => kind === 'remote')
   assert.ok(others.length)
-  assert.equal(fields(reportAddress('1.2.3', null, [...others, local({ platform: 'win32', arch: 'arm64' })])).system, 'Windows, arm64')
-  assert.deepEqual(fields(reportAddress('1.2.3', null, others)), { template: 'problem.yml', version: 'FleetStats 1.2.3' })
-  assert.deepEqual(fields(reportAddress('1.2.3', null, [local({ platform: 'my-computer', arch: '/home/ana' })])), { template: 'problem.yml', version: 'FleetStats 1.2.3' })
+  assert.equal(fields(reportAddress(REPOSITORY, '1.2.3', null, [...others, local({ platform: 'win32', arch: 'arm64' })])).system, 'Windows, arm64')
+  assert.deepEqual(fields(reportAddress(REPOSITORY, '1.2.3', null, others)), { template: 'problem.yml', version: 'FleetStats 1.2.3' })
+  assert.deepEqual(fields(reportAddress(REPOSITORY, '1.2.3', null, [local({ platform: 'my-computer', arch: '/home/ana' })])), { template: 'problem.yml', version: 'FleetStats 1.2.3' })
 })
 
 test('the form has the fields that are filled, as text, and puts its label', () => {
   const form = readFileSync(new URL('../.github/ISSUE_TEMPLATE/problem.yml', import.meta.url), 'utf8')
   const kinds = Object.fromEntries([...form.matchAll(/- type: (\w+)\n\s+id: (\w+)/g)].map(([, type, id]) => [id, type]))
-  const { template, ...filled } = fields(reportAddress('1.2.3', null, [local({ platform: 'linux', arch: 'x64' })]))
+  const { template, ...filled } = fields(reportAddress(REPOSITORY, '1.2.3', null, [local({ platform: 'linux', arch: 'x64' })]))
   assert.equal(template, 'problem.yml')
   assert.deepEqual(Object.keys(filled).map((id) => kinds[id]), ['input', 'input'])
   assert.match(form, /^labels: \[reported\]$/m)

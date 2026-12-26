@@ -383,7 +383,10 @@ describe('nothing else starts a program or makes a network request', () => {
     const scripts = all(page, /<script\b[^>]*>([\s\S]*?)<\/script>/g)
     assert.equal(scripts.length, 1)
     assert.ok(scripts[0]!.length > 50_000, 'the whole panel')
-    assert.deepEqual(problemsIn('panel.js', scripts[0]!), [])
+    // One address, that of the repository, for Orca to open in the browser when the person presses for it
+    // (dashboard/src/data/links.ts): the panel has nothing to ask it with.
+    assert.deepEqual(problemsIn('panel.js', scripts[0]!).map((problem) => problem.replace(/^panel\.js:\d+ /, '')), [`has the address ${(JSON.parse(read('orca-plugin.json')) as { repository: string }).repository}`])
+    assert.equal(all(scripts[0]!, /(\.openExternal\()/g).length, 1)
     // What a page loads without a script: anything it points at that is not inside it.
     assert.deepEqual(all(page.replace(scripts[0]!, ''), /((?:\b(?:src|srcset|href|action|data|poster)=|url\(|@import)\s*["']?(?!["']?(?:data:|#))[^\s"')>]+)/gi), [])
     assert.deepEqual(all(scripts[0]!, /(<(?:script|link|iframe|img|object|embed|form)\b)/gi), [])

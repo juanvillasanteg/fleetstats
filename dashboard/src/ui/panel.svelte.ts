@@ -1,7 +1,7 @@
 // The panel's state: what was read, what is open and what the person chose. The components show it
 // and call its methods; everything they show is worked out by the functions of model/.
 import { SvelteMap } from 'svelte/reactivity'
-import { version } from '../../../orca-plugin.json'
+import { repository, version } from '../../../orca-plugin.json'
 import { HISTORY_WINDOW_MS } from '../../../src/history.ts'
 import type { SshSetup } from '../../../src/model.ts'
 import type { FleetReadyView, FleetView } from '../data/binding.ts'
@@ -11,7 +11,7 @@ import { CORE_MINUTES, MINUTES, pastKeeper } from '../data/past.ts'
 import { openLink } from '../data/links.ts'
 import { DEFAULTS, loadPrefs, savePrefs, storeOf, type Place, type Prefs } from '../data/prefs.ts'
 import { sshLine, type SshLine } from '../data/ssh.ts'
-import { unitSetting, type Unit } from '../data/unit.ts'
+import { unitSetting } from '../data/unit.ts'
 import { comingOf, withRoom, type Room } from '../model/coming.ts'
 import { arrange, type Fleet, type Machine } from '../model/fleet.ts'
 import { cardOf, type Card, type Part } from '../model/host.ts'
@@ -38,9 +38,9 @@ export class Panel {
   #orca: FrameOrca
   #feed: Feed
   #ssh: SshLine
-  /** Changes the unit of the temperatures, in Orca: `unit` is what comes of it. */
-  readonly chooseUnit: (fahrenheit: boolean) => Promise<void>
-  unit: Unit = $state.raw({ fahrenheit: null, refused: false })
+  /** Changes the unit of the temperatures, in Orca; false when it did not keep it. */
+  readonly chooseUnit: (fahrenheit: boolean) => Promise<boolean>
+  #unit: boolean | null = $state(null)
   prefs: Prefs = $state(loadPrefs(this.#store))
   view: FleetView | null = $state.raw(null)
   now = $state(0)
@@ -49,6 +49,7 @@ export class Panel {
   chosen: SshSetup['chosen'] = $state.raw([])
   /** That of FleetStats, which the build takes from the manifest, and that of Orca, asked for as the settings open. */
   readonly version = version
+  readonly repository = repository
   #orcaVersion: string | null = $state(null)
   /** How a host is connected to over SSH, while that is open. */
   setup: Setup | null = $state.raw(null)
@@ -62,7 +63,7 @@ export class Panel {
   #ready: FleetReadyView | null = $derived(this.view?.ready ? this.view : null)
   /** Orca's own word goes before that of a reading, which can be from before it was changed. Null while neither
    *  has come. */
-  fahrenheit: boolean | null = $derived(this.unit.fahrenheit ?? this.#ready?.fahrenheit ?? null)
+  fahrenheit: boolean | null = $derived(this.#unit ?? this.#ready?.fahrenheit ?? null)
   #period = $derived(this.prefs.minutes * MINUTE)
   /** Whether more is looked at than what every reading comes with. */
   #long = $derived(this.#period > HISTORY_WINDOW_MS)
@@ -78,7 +79,7 @@ export class Panel {
     return machines.map((machine) => ({ ...machine, past: this.#minutes.of(machine.id, this.now - this.#period, this.now) }))
   })
   /** Where a problem is reported. */
-  report = $derived(reportAddress(version, this.#orcaVersion, this.machines))
+  report = $derived(reportAddress(repository, version, this.#orcaVersion, this.machines))
   fleet: Fleet = $derived({
     machines: this.machines,
     now: this.now,
@@ -173,7 +174,7 @@ export class Panel {
   constructor(orca: FrameOrca) {
     this.#orca = orca
     this.#ssh = sshLine(orca)
-    this.chooseUnit = unitSetting(orca.settings, (unit) => (this.unit = unit))
+    this.chooseUnit = unitSetting(orca.settings, (fahrenheit) => (this.#unit = fahrenheit))
     this.#feed = openFeed(orca, this.#watching(), (view, now) => {
       this.#cores.record(view.machines)
       this.#expect(view)
@@ -263,10 +264,9 @@ export class Panel {
   openSettings(): void {
     this.#use()
     this.settings = true
-    // What was refused the last time they were open is not news.
-    this.unit = { ...this.unit, refused: false }
     this.#ssh.setup().then(({ chosen }) => (this.chosen = chosen), () => (this.chosen = []))
-    void this.#feed.orcaVersion().then((version) => (this.#orcaVersion = version))
+    // Once is enough: each time, the worker runs a command.
+    if (this.#orcaVersion === null) void this.#feed.orcaVersion().then((version) => (this.#orcaVersion = version))
   }
   /** Opens a page in the browser; false when it cannot be. */
   readonly visit = (url: string): Promise<boolean> => openLink(this.#orca.shell, url)

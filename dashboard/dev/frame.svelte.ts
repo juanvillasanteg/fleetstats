@@ -36,7 +36,7 @@ dress(address.theme)
 if (address.scene !== 'real') address.prefs.hosts = SCENES[address.scene](Date.now()).length
 Object.defineProperty(window, 'localStorage', { value: { getItem: () => JSON.stringify(address.prefs), setItem() {} } })
 const { scene, live, broken, wait, over, aliases, fahrenheit, refuses, links } = address
-const panel = new Panel(scene === 'real' ? realOrca(fahrenheit) : { ...fakeOrca({ scene, live, broken, wait, fahrenheit, refuses, ssh: address.try ?? 'same', ...(aliases && { aliases: [] }) }).orca, shell: links ? undefined : shell })
+const panel = new Panel(scene === 'real' ? realOrca(fahrenheit) : { ...fakeOrca({ scene, live, broken, wait, fahrenheit, refuses, ssh: address.try ?? 'same', ...(aliases && { aliases: [] }) }).orca, shell: links ? shell : undefined })
 mount(App, { target: document.getElementById('app')!, props: { panel } })
 if (over === 'settings') panel.openSettings()
 if (over === 'ssh') {

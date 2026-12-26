@@ -104,6 +104,12 @@ async function connect(page: Page): Promise<void> {
 const asksName = (page: Page): Promise<number> => setup(page).locator('input').count()
 /** Whether the focus is where a name is written, and what is there. */
 const nameField = (page: Page): Promise<[boolean, string]> => setup(page).getByRole('textbox').evaluate((field) => [field === document.activeElement, (field as HTMLInputElement).value])
+/** Opens the settings with the keyboard. */
+const press = (page: Page, name: string): Promise<void> => page.getByRole('button', { name, exact: true }).press('Enter')
+const pressSettings = async (page: Page): Promise<void> => {
+  await press(page, 'Options')
+  await page.getByRole('menuitem', { name: 'Settings' }).press('Enter')
+}
 const pressSetup = (page: Page, name: string): Promise<void> => setup(page).getByRole('button', { name, exact: true }).click()
 /** How light each of these is drawn, as L* of CIELAB: the same for whoever does not tell colours apart. */
 const lightness = async (all: Locator, what: Drawn): Promise<number[]> =>
@@ -466,8 +472,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         }
         const before = await temperatures(page)
         assert.ok(before.length > 1 && before.some((text) => text.endsWith('C')), String(before))
-        await page.getByRole('button', { name: 'Options' }).click()
-        await page.getByRole('menuitem', { name: 'Settings' }).click()
+        await pressSettings(page)
         assert.deepEqual(await units(page), ['°C true', '°F false'])
         await chooseUnit(page, 'Fahrenheit')
         await page.locator('[aria-pressed="true"]', { hasText: '°F' }).waitFor()
@@ -493,8 +498,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await page.keyboard.press('Escape')
       await sheet(page).waitFor({ state: 'detached' })
       assert.ok(await all('C'))
-      await page.getByRole('button', { name: 'Options' }).click()
-      await page.getByRole('menuitem', { name: 'Settings' }).click()
+      await pressSettings(page)
       assert.deepEqual(await units(page), ['°C true', '°F false'])
       await changeInOrca(page, true)
       await drawn(page)
@@ -504,35 +508,46 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   test('a unit that Orca does not keep is not chosen, and that is said until it is', () =>
     on({ live: false, refuses: true }, async (page) => {
       const before = await temperatures(page)
-      const openSettings = async (): Promise<void> => {
-        await page.getByRole('button', { name: 'Options' }).click()
-        await page.getByRole('menuitem', { name: 'Settings' }).click()
-      }
       const said = page.locator('[data-layer="settings"]').getByRole('status').getByText('Orca did not save it')
-      await openSettings()
+      await pressSettings(page)
       await chooseUnit(page, 'Fahrenheit')
       await said.waitFor()
       assert.deepEqual([await units(page), await temperatures(page)], [['°C true', '°F false'], before])
       await page.keyboard.press('Escape')
-      await openSettings()
+      await pressSettings(page)
       assert.equal(await said.count(), 0, 'nor is it said again another time')
       await chooseUnit(page, 'Fahrenheit')
       await said.waitFor()
-      await page.evaluate(() => void (window.fake.kept.refuses = false))
+      await page.evaluate(() => void (window.fake.settings.refuses = false))
       await chooseUnit(page, 'Fahrenheit')
       await said.waitFor({ state: 'detached' })
       assert.deepEqual([await units(page), await temperatures(page)], [['°C false', '°F true'], inFahrenheit(before)])
     }))
 
+  test('a unit that was kept although its answer was lost is not said to have been refused', () =>
+    on({ live: false }, async (page) => {
+      await page.evaluate(() => {
+        const { settings } = window.fake
+        const set = settings.set
+        settings.set = async (key, value) => {
+          await set(key, value)
+          throw Object.assign(new Error('host did not answer'), { code: 'timeout' })
+        }
+      })
+      await pressSettings(page)
+      await chooseUnit(page, 'Fahrenheit')
+      await page.locator('[aria-pressed="true"]', { hasText: '°F' }).waitFor()
+      await drawn(page)
+      assert.equal(await page.getByText('Orca did not save it').count(), 0)
+    }))
+
   /** Opens the settings, and gives what is at the end of them. */
   const openAbout = async (page: Page): Promise<Locator> => {
-    await page.locator('[data-layer]:not([inert])').getByRole('button', { name: 'Options' }).click()
-    await page.getByRole('menuitem', { name: 'Settings' }).click()
+    await pressSettings(page)
     return page.locator('[data-layer="settings"] .card').last()
   }
   const openedPages = (page: Page): Promise<string[]> => page.evaluate(() => window.fake.opened)
-  const { version } = JSON.parse(readFileSync(new URL('../../orca-plugin.json', import.meta.url), 'utf8')) as { version: string }
-  const REPOSITORY = 'https://github.com/juanvillasanteg/fleetstats'
+  const { version, repository: REPOSITORY } = JSON.parse(readFileSync(new URL('../../orca-plugin.json', import.meta.url), 'utf8')) as { version: string; repository: string }
 
   test('the version is that of the manifest, and only what is pressed opens a page, with nothing of any host in it', async () => {
     for (const [scene, system] of [['full', 'Windows, x64'], ['ssh', 'Windows, x64'], ['one', 'macOS, arm64'], ['sparse', 'Linux, x64']] as const) {
@@ -2479,11 +2494,6 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       for (const event of ['transitioncancel', 'animationcancel']) listen(event, 'cut short')
     })
 
-  const press = (page: Page, name: string): Promise<void> => page.getByRole('button', { name, exact: true }).press('Enter')
-  const pressSettings = async (page: Page): Promise<void> => {
-    await press(page, 'Options')
-    await page.getByRole('menuitem', { name: 'Settings' }).press('Enter')
-  }
   const lift = async (page: Page, id = 'local', by = 375): Promise<void> => {
     const { x, y } = (await page.locator(`[data-id="${id}"]`).boundingBox())!
     await page.mouse.move(x + 90, y + 45)
@@ -3191,17 +3201,17 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     test(`nor of connecting to a host, when it is ${ssh}, or of the settings`, () =>
       on({ ...at('linux-amd'), scene: 'three', ssh, refuses: true, opens: 'nowhere', aliases: ['render', 'a-name-that-is-much-longer-than-any-panel-has-room-for-in-one-line.example.com'] }, async (page) => {
         await connect(page)
-        const fits = async (): Promise<void> => {
-          for (const width of [240, 300, 406]) {
+        const fits = async (layer: string): Promise<void> => {
+          for (const width of [240, 264, 300, 406]) {
             await page.setViewportSize({ width, height: 900 })
             await drawn(page)
-            assert.deepEqual(await spilt(page, 'setup'), [], `at ${width}`)
+            assert.deepEqual(await spilt(page, layer), [], `at ${width}`)
           }
         }
-        await fits()
+        await fits('setup')
         await tryName(page)
         await setup(page).getByRole('status').getByRole('heading').waitFor()
-        await fits()
+        await fits('setup')
         await page.keyboard.press('Escape')
         await pressSettings(page)
         const settings = page.locator('[data-layer="settings"]')
@@ -3209,11 +3219,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         await settings.getByText('Orca did not save it').waitFor()
         await settings.getByRole('button', { name: 'Report a problem' }).click()
         await settings.getByText('Orca could not open it').waitFor()
-        for (const width of [240, 264, 300, 406]) {
-          await page.setViewportSize({ width, height: 900 })
-          await drawn(page)
-          assert.deepEqual(await spilt(page, 'settings'), [], `at ${width}`)
-        }
+        await fits('settings')
       }))
   }
 

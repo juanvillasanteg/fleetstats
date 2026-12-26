@@ -48,7 +48,7 @@ export type Address = {
   aliases: 'none' | null
   fahrenheit: boolean
   refuses: boolean
-  links: 'none' | null
+  links: boolean
   prefs: Prefs
 }
 
@@ -82,7 +82,7 @@ export function readAddress(search: string): Address {
     aliases: query.get('aliases') === 'none' ? 'none' : null,
     fahrenheit: query.get('unit') === 'fahrenheit',
     refuses: scene !== 'real' && query.get('save') === 'refused',
-    links: scene !== 'real' && query.get('links') === 'none' ? 'none' : null,
+    links: scene === 'real' || query.get('links') !== 'none',
     // The panel's own rules say what of it is understood.
     prefs: loadPrefs({ getItem: () => JSON.stringify(saved), setItem() {} })
   }
@@ -103,7 +103,7 @@ export function writeAddress({ scene, theme, width, height, live, broken, wait, 
   for (const id of prefs.order) query.append('order', id)
   if (fahrenheit) query.set('unit', 'fahrenheit')
   if (refuses) query.set('save', 'refused')
-  if (links) query.set('links', links)
+  if (!links) query.set('links', 'none')
   if (!live) query.set('live', '0')
   if (broken) query.set('broken', broken)
   if (wait !== undefined) query.set('wait', String(wait))

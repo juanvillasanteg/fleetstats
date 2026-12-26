@@ -10,16 +10,9 @@ export type FrameSettings = {
   onDidChange(listener: (change: { key: string }) => void): { dispose(): void }
 }
 
-export type Unit = {
-  /** Null while Orca has not said it: then it is as the worker says with each reading. */
-  fahrenheit: boolean | null
-  /** Orca did not keep the last one that was pressed. */
-  refused: boolean
-}
-
-/** Tells the unit there is, now and after every change; returns what changes it. */
-export function unitSetting(settings: FrameSettings, tell: (unit: Unit) => void): (fahrenheit: boolean) => Promise<void> {
-  let known: boolean | null = null
+/** Tells whether it is °F, now and after every change; null when Orca does not say. Returns what changes it, which
+ *  gives false when Orca did not keep it, unless another has been pressed since. */
+export function unitSetting(settings: FrameSettings, tell: (fahrenheit: boolean | null) => void): (fahrenheit: boolean) => Promise<boolean> {
   let reads = 0
   let presses = 0
 
@@ -27,9 +20,7 @@ export function unitSetting(settings: FrameSettings, tell: (unit: Unit) => void)
   async function read(otherwise: boolean | null = null): Promise<void> {
     const own = (reads += 1)
     const value = await settings.get(KEY).then((value) => value === true, () => otherwise)
-    if (own !== reads) return
-    known = value
-    tell({ fahrenheit: known, refused: false })
+    if (own === reads) tell(value)
   }
 
   settings.onDidChange(({ key }) => {
@@ -41,7 +32,6 @@ export function unitSetting(settings: FrameSettings, tell: (unit: Unit) => void)
     const own = (presses += 1)
     const kept = await settings.set(KEY, fahrenheit).then(() => true, () => false)
     if (kept) await read(fahrenheit)
-    // It may have been kept, and only its answer lost.
-    else if (own === presses) tell({ fahrenheit: known, refused: known !== fahrenheit })
+    return kept || own !== presses
   }
 }

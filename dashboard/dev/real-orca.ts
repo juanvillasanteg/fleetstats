@@ -4,7 +4,7 @@
 import type { FrameOrca } from '../src/data/feed.ts'
 import type { FrameShell } from '../src/data/links.ts'
 import type { Answer, Ask, Post } from './real-readings.ts'
-import { keptSettings, settingsOf } from './settings.ts'
+import { fakeSettings } from './settings.ts'
 
 /** Opens a page as Orca would, which never says no. */
 export const shell: FrameShell = {
@@ -22,7 +22,7 @@ export function realOrca(fahrenheit: boolean): FrameOrca {
   hot.on('fleetstats:answer', (answer: Answer) => waiting.get(answer.id)?.(answer))
   return {
     locale: 'en',
-    settings: settingsOf(keptSettings({ fahrenheit })),
+    settings: fakeSettings({ fahrenheit }),
     shell,
     plugin: {
       request: (name, input, { timeoutMs = 30_000 } = {}) =>

@@ -2,7 +2,6 @@
      sample is the real drawing, with what is chosen in the other row. -->
 <script lang="ts">
   import { COLORS, RATES, STYLES } from '../data/prefs.ts'
-  import { REPOSITORY } from '../model/report.ts'
   import { rowsOf } from '../model/ssh.ts'
   import { figure, say } from '../text/index.ts'
   import { pace } from '../text/figures.ts'
@@ -14,11 +13,16 @@
 
   let { panel }: { panel: Panel } = $props()
   const { style, colors, rate } = $derived(panel.prefs)
-  const units = [{ value: 'celsius', text: say('unit.celsius.short'), label: say('settings.unit.celsius') }, { value: 'fahrenheit', text: say('unit.fahrenheit.short'), label: say('settings.unit.fahrenheit') }] as const
-  const unit = $derived(panel.fahrenheit === null ? null : panel.fahrenheit ? 'fahrenheit' : 'celsius')
+  const units = [{ value: false, text: say('unit.celsius.short'), label: say('settings.unit.celsius') }, { value: true, text: say('unit.fahrenheit.short'), label: say('settings.unit.fahrenheit') }]
   const hosts = $derived(rowsOf(panel.machines, panel.listed ? panel.chosen : []))
   const rates = RATES.map((value) => ({ value: value as number, text: figure(value / 1_000, value < 1_000 ? 1 : 0), label: say('settings.rate.every', { time: pace(value) }) }))
 
+  /** The unit that Orca did not keep. Once it is the one there is, there is nothing to say. */
+  let refused = $state<boolean | null>(null)
+  async function chooseUnit(fahrenheit: boolean): Promise<void> {
+    refused = null
+    if (!(await panel.chooseUnit(fahrenheit))) refused = fahrenheit
+  }
   /** The page that could not be opened, for the person to open it. */
   let unopened = $state<string | null>(null)
   async function visit(url: string): Promise<void> {
@@ -57,8 +61,8 @@
   </section>
   <section class="card row">
     <h2>{say('settings.unit')}</h2>
-    <Segments name={say('settings.unit')} options={units} value={unit} onpick={(value) => void panel.chooseUnit(value === 'fahrenheit')} />
-    <div role="status">{#if panel.unit.refused}<p class="about">{say('settings.unit.refused')}</p>{/if}</div>
+    <Segments name={say('settings.unit')} options={units} value={panel.fahrenheit} onpick={chooseUnit} />
+    <div role="status">{#if refused !== null && refused !== panel.fahrenheit}<p class="about">{say('settings.unit.refused')}</p>{/if}</div>
   </section>
   <section class="card">
     <h2>{say('settings.hosts')}</h2>
@@ -82,12 +86,12 @@
     <h2>{say('settings.about.name')}<small>{say('settings.version', { version: panel.version })}</small></h2>
     <div class="acts">
       <button type="button" class="act" onclick={() => visit(panel.report)}><Icon name="bug" />{say('settings.report')}</button>
-      <button type="button" class="act" onclick={() => visit(REPOSITORY)}><Icon name="star" />{say('settings.star')}</button>
+      <button type="button" class="act" onclick={() => visit(panel.repository)}><Icon name="star" />{say('settings.star')}</button>
     </div>
     <div role="status">
       {#if unopened}
         <p class="about">{say('settings.unopened')}</p>
-        <Copyable text={unopened} />
+        <div class="copy"><Copyable text={unopened} /></div>
       {/if}
     </div>
     <p class="about">{say('settings.report.about')}</p>
@@ -109,9 +113,9 @@
   .hosts button:hover { background: var(--press); }
   .hosts b { flex: 0 1 auto; font-weight: 500; }
   .hosts small { flex: 1; min-width: 40%; text-align: right; }
-  .act { width: 100%; margin-top: 6px; }
+  .card > .act { width: 100%; margin-top: 6px; }
   .acts { margin-top: 8px; }
-  .acts .act { width: auto; margin: 0; display: flex; align-items: center; justify-content: center; gap: 7px; white-space: nowrap; }
-  .about + :global(div) { margin-top: 7px; }
+  .acts .act { display: flex; align-items: center; justify-content: center; gap: 7px; white-space: nowrap; }
+  .copy { margin-top: 7px; }
   @media (max-width: 350px) { .samples { gap: 6px; } .samples button { padding: 8px 6px 5px; } }
 </style>

@@ -4,7 +4,7 @@ import { CoreRing } from '../../src/core-history.ts'
 import type { FleetSnapshot, FleetUpdate, HistoryColumns, MachineView, PackedCores, SshTest } from '../../src/model.ts'
 import { isSure } from '../../src/same-host.ts'
 import { loadsAt, SixHours } from './six-hours.ts'
-import { keptSettings, settingsOf } from './settings.ts'
+import { fakeSettings } from './settings.ts'
 import { ALIASES, healthOf, host, KINDS, processesFor, SCENES, THRESHOLDS, unread, type Scene } from './samples.ts'
 
 /** What comes of trying to connect to a host: it is the one that Orca has, it is another, that
@@ -62,7 +62,7 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
   let listed = true
   let seq = 1
   let beat = 0
-  const kept = keptSettings({ fahrenheit }, refuses)
+  const settings = fakeSettings({ fahrenheit }, refuses)
   let timer: ReturnType<typeof setInterval> | undefined
 
   const chosen = new Map(machines.filter((machine) => machine.ssh).map(({ id, name }) => [id, aliases.find((alias) => name.replaceAll('-', '').startsWith(alias)) ?? name]))
@@ -109,7 +109,7 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
     return came
   }
 
-  const common = () => ({ v: 1 as const, seq, generatedAt: Date.now(), mode: 'fast' as const, intervalMs: beat, cli: { path: '/usr/bin/orca', source: null, error: null, ...(listed && !old ? { listed } : {}) }, thresholds: THRESHOLDS, fahrenheit: behind ? fahrenheit : kept.values.fahrenheit === true, historyRev: 0, run: 'sample' })
+  const common = () => ({ v: 1 as const, seq, generatedAt: Date.now(), mode: 'fast' as const, intervalMs: beat, cli: { path: '/usr/bin/orca', source: null, error: null, ...(listed && !old ? { listed } : {}) }, thresholds: THRESHOLDS, fahrenheit: behind ? fahrenheit : settings.values.fahrenheit === true, historyRev: 0, run: 'sample' })
   const emit = (event: string, payload: unknown): void => listeners.get(event)?.forEach((handler) => handler(payload))
 
   /** One more reading of every host that answers. */
@@ -209,7 +209,7 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
     locale: 'en',
     host: { has: () => false },
     on: () => ({ dispose() {} }),
-    settings: settingsOf(kept),
+    settings,
     shell: opens === 'nowhere' ? undefined : {
       async openExternal(url: string): Promise<{ opened: boolean; reason?: 'cancelled' | 'consent-unavailable' }> {
         // As Orca, which opens nothing that the person has not just asked for.
@@ -271,8 +271,7 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
   }
   return {
     orca,
-    /** The plugin's settings, as the person changes them in Orca. */
-    kept,
+    settings,
     opened,
     requests,
     read,

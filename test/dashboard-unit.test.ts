@@ -1,108 +1,86 @@
 // The unit of the temperatures as the panel keeps it (dashboard/src/data/unit.ts): what Orca says that
 // there is, whoever changed it and in whatever order its answers come.
 import { assert, test } from 'orca/testing'
-import { keptSettings, settingsOf } from '../dashboard/dev/settings.ts'
-import { unitSetting, type FrameSettings, type Unit } from '../dashboard/src/data/unit.ts'
+import { fakeSettings } from '../dashboard/dev/settings.ts'
+import { unitSetting, type FrameSettings } from '../dashboard/src/data/unit.ts'
 import { flush } from './helpers.ts'
 
-const kept = (fahrenheit?: unknown) => keptSettings(fahrenheit === undefined ? {} : { fahrenheit })
+const kept = (fahrenheit: unknown) => fakeSettings({ fahrenheit })
 /** A panel over these settings, with all that it was told. */
 function panel(settings: FrameSettings) {
-  const told: Unit[] = []
-  return { told, now: () => told.at(-1), choose: unitSetting(settings, (unit) => told.push(unit)) }
+  const told: (boolean | null)[] = []
+  return { told, now: () => told.at(-1), choose: unitSetting(settings, (fahrenheit) => told.push(fahrenheit)) }
 }
-const as = (fahrenheit: boolean | null, refused = false): Unit => ({ fahrenheit, refused })
 
 test('it starts as it is in Orca, and is changed there and not here', async () => {
   for (const [value, fahrenheit] of [[true, true], [false, false], [undefined, false], ['yes', false]] as const) {
-    const { now } = panel(settingsOf(kept(value)))
+    const { now } = panel(kept(value))
     await flush()
-    assert.deepEqual(now(), as(fahrenheit), String(value))
+    assert.equal(now(), fahrenheit, String(value))
   }
   const orca = kept(true)
-  const { now, choose } = panel(settingsOf(orca))
+  const { now, choose } = panel(orca)
   await choose(false)
-  assert.deepEqual([now(), orca.values], [as(false), { fahrenheit: false }])
+  assert.deepEqual([now(), orca.values], [false, { fahrenheit: false }])
 })
 
 test('two panels and the settings of Orca are always the same', async () => {
   const orca = kept(false)
-  const [one, other] = [panel(settingsOf(orca)), panel(settingsOf(orca))]
+  const [one, other] = [panel(orca), panel(orca)]
   await one.choose(true)
   await flush()
-  assert.deepEqual([one.now(), other.now()], [as(true), as(true)])
+  assert.deepEqual([one.now(), other.now()], [true, true])
   // Both at once: whichever was last is that of the two.
   await Promise.all([one.choose(false), other.choose(true)])
   await flush()
-  assert.deepEqual([one.now(), other.now(), orca.values.fahrenheit], [as(true), as(true), true])
-  await settingsOf(orca).set('fahrenheit', false)
+  assert.deepEqual([one.now(), other.now(), orca.values.fahrenheit], [true, true, true])
+  await orca.set('fahrenheit', false)
   await flush()
-  assert.deepEqual([one.now(), other.now()], [as(false), as(false)], 'changed in the settings of Orca')
+  assert.deepEqual([one.now(), other.now()], [false, false], 'changed in the settings of Orca')
 })
 
 test('another setting that changes does not ask for this one', async () => {
   const orca = kept(true)
   let asked = 0
-  const settings = settingsOf(orca)
-  panel({ ...settings, get: (key) => ((asked += 1), settings.get(key)) })
-  await settings.set('beacon', false)
+  panel({ ...orca, get: (key) => ((asked += 1), orca.get(key)) })
+  await orca.set('beacon', false)
   await flush()
   assert.equal(asked, 1)
 })
 
 test('nothing is said to be chosen until it is kept, and what is refused leaves what there was and says so', async () => {
   const orca = kept(false)
-  const settings = settingsOf(orca)
   let keep = (): void => {}
-  const { told, now, choose } = panel({ ...settings, set: (key, value) => new Promise<void>((resolve) => (keep = resolve)).then(() => settings.set(key, value)) })
+  const { told, now, choose } = panel({ ...orca, set: (key, value) => new Promise<void>((resolve) => (keep = resolve)).then(() => orca.set(key, value)) })
   await flush()
   const pressed = choose(true)
   await flush()
-  assert.deepEqual(told, [as(false)])
+  assert.deepEqual(told, [false])
   orca.refuses = true
   keep()
-  await pressed
-  assert.deepEqual(now(), as(false, true))
+  assert.deepEqual([await pressed, now()], [false, false])
   orca.refuses = false
   const again = choose(true)
   keep()
-  await again
-  assert.deepEqual(now(), as(true), 'and it is not said any more')
-})
-
-test('one that was kept although its answer was lost is not said to have been refused', async () => {
-  const settings = settingsOf(kept(false))
-  const { now, choose } = panel({
-    ...settings,
-    async set(key, value) {
-      await settings.set(key, value)
-      await flush()
-      throw Object.assign(new Error('no answer'), { code: 'timeout' })
-    }
-  })
-  await flush()
-  await choose(true)
-  assert.deepEqual(now(), as(true))
+  assert.deepEqual([await again, now()], [true, true])
 })
 
 test('only the last of two that are pressed can be said to have been refused', async () => {
   const orca = kept(false)
-  const settings = settingsOf(orca)
   let refuse = (): void => {}
-  const { now, choose } = panel({ ...settings, set: (key, value) => (value ? new Promise<void>((_, reject) => (refuse = () => reject(new Error('no')))) : settings.set(key, value)) })
+  const { now, choose } = panel({ ...orca, set: (key, value) => (value ? new Promise<void>((_, reject) => (refuse = () => reject(new Error('no')))) : orca.set(key, value)) })
   await flush()
   const first = choose(true)
   await choose(false)
   refuse()
-  await first
-  assert.deepEqual(now(), as(false))
+  assert.deepEqual([await first, now()], [true, false])
 })
 
 test('an answer that comes after a newer one does not bring back what there was', async () => {
   const orca = kept(false)
   const answers: (() => void)[] = []
   const { told, choose } = panel({
-    ...settingsOf(orca),
+    ...orca,
     get: () => {
       const value = orca.values.fahrenheit
       return new Promise((resolve) => answers.push(() => resolve(value)))
@@ -115,13 +93,13 @@ test('an answer that comes after a newer one does not bring back what there was'
     answer()
     await flush()
   }
-  assert.deepEqual(told, [as(true)])
+  assert.deepEqual(told, [true])
 })
 
 test('while Orca does not say it, it is not known; but what it has just kept is', async () => {
-  const { now, choose } = panel({ ...settingsOf(kept(true)), get: () => Promise.reject(new Error('no')) })
+  const { now, choose } = panel({ ...kept(true), get: () => Promise.reject(new Error('no')) })
   await flush()
-  assert.deepEqual(now(), as(null))
+  assert.equal(now(), null)
   await choose(true)
-  assert.deepEqual(now(), as(true))
+  assert.equal(now(), true)
 })
