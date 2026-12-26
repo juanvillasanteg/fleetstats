@@ -127,6 +127,15 @@ export const udevDevice = (at: number, more: Record<string, string | number> = {
   Object.entries({ SIZE: 16 * 2 ** 30, FORM_FACTOR: 'SODIMM', LOCATOR: `DIMM ${at}`, TYPE: 'DDR5', SPEED_MTS: 5_600, MANUFACTURER: 'Example', PART_NUMBER: 'AB16G56S46', CONFIGURED_SPEED_MTS: 4_800, ...more }).map(([key, value]) => `E:MEMORY_DEVICE_${at}_${key}=${value}`)
 export const LINUX_MODULES = [...udevDevice(0), ...udevDevice(1), 'E:MEMORY_ARRAY_NUM_DEVICES=2'].join('\n')
 
+/** What the Windows of a WSL says of the computer it is on, as src/win-about.ts has it say it; and the answer
+ *  to `about <n>`: a piece of that. */
+export const WINDOWS_PC = { x: 0, f: { maker: 'Example Inc.', product: 'System Product Name', enclosure: 3, boardMaker: 'Example Inc.', board: 'X670 CREATOR ÑÜ 9' }, n: 4, m: [1, 3].map((at) => ({ t: `Physical Memory ${at}`, l: `DIMM ${at}`, b: 32 * 2 ** 30, k: 34, s: 6_000, r: 4_800, m: 'Example', p: 'AB32G60C36' })) }
+export function pieceOf(question: string, pc: object = WINDOWS_PC, length = 400): string {
+  const all = Buffer.from(JSON.stringify(pc)).toString('base64')
+  const at = Number(question.split(' ')[1]) * length
+  return `about ${Math.ceil(all.length / length)} ${all.slice(at, at + length)}\r`
+}
+
 export function linuxHost(clock: { up: number; boot?: string }, over: Record<string, string | null> = {}) {
   return answering((question) => {
     const [word, ...rest] = question.split(' ')
@@ -146,6 +155,7 @@ export function linuxHost(clock: { up: number; boot?: string }, over: Record<str
     if (word === 'modules') return LINUX_MODULES
     if (word === 'addresses') return '1: lo    inet 127.0.0.1/8 scope host lo\\       valid_lft forever\n2: eth0    inet 192.0.2.7/24 brd 192.0.2.255 scope global eth0\\       valid_lft forever'
     if (question === 'helper temp') return '\u0001cpu 61 energy 100000 5000\r'
+    if (question.startsWith('helper about ')) return `\u0001${pieceOf(question.replace('helper ', ''))}`
     return ''
   }, over)
 }

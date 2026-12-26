@@ -10,7 +10,7 @@ import { parseIpAddr, parseNwi } from '../src/addresses.ts'
 import { coreGroupsFrom } from '../src/core-groups.ts'
 import { CORE_STEP_MS, CoreRing } from '../src/core-history.ts'
 import { HISTORY_WINDOW_MS } from '../src/history.ts'
-import { parseOsRelease, parseUdevMemory } from '../src/linux-about.ts'
+import { parseOsRelease, parseUdevMemory, windowsOfWsl } from '../src/linux-about.ts'
 import { commName, exeName, parseBootTime, parsePasswd, parseProcStat, parseStatm, parseUptimeTicks } from '../src/linux-processes.ts'
 import * as linux from '../src/linux-system.ts'
 import { parseMacIs, parseMacMemory } from '../src/mac-about.ts'
@@ -23,7 +23,7 @@ import { oneLineName, parseCpuTime, parsePs, parseTopMem, parseTopSample, proces
 import { readSettings } from '../src/settings.ts'
 import * as host from '../src/ssh-host.ts'
 import { PATIENCE, SshConnection } from '../src/ssh.ts'
-import { FakeSsh, LINUX, LINUX_MODULES, linuxHost, type Answers, linuxNow, MAC, MAC_MEMORY, macHost, reading, WSL } from './fake-hosts.ts'
+import { FakeSsh, LINUX, LINUX_MODULES, linuxHost, type Answers, linuxNow, MAC, MAC_MEMORY, macHost, pieceOf, reading, WSL } from './fake-hosts.ts'
 import { diagnosticsFor, envelope, FakeCli, FakeTime, fixtureText, inStoppedTime, isEnvList, localSample, macMemory, machineOf, okResult } from './helpers.ts'
 
 type Part = 'parsers' | 'more parsers' | 'connection' | 'times' | 'linux' | 'wsl' | 'mac'
@@ -120,6 +120,7 @@ const PARSERS: Record<string, [sample: string, read: (text: string) => unknown]>
   coreGroupsFrom: ['2\n2\n', (text) => coreGroupsFrom(text, 4)],
   parseOsRelease: ['NAME="x"\nPRETTY_NAME="Example \\"Linux\\" 12"\n', parseOsRelease],
   parseUdevMemory: [LINUX_MODULES, parseUdevMemory],
+  windowsOfWsl: [pieceOf('about 0', { x: 0, f: { board: 'X' } }), (text) => windowsOfWsl(async () => text)],
   parseMacIs: ['27.2\nMac14,2\n17179869184\n', parseMacIs],
   parseMacMemory: [MAC_MEMORY, (text) => parseMacMemory(text, 2 ** 34)],
   modelOf: ['Example Technology Co., Ltd. 0x80CE', (text) => modelOf({ maker: text, product: text, version: text, boardMaker: text, board: text, enclosure: text })],

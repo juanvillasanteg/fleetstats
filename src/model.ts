@@ -208,6 +208,9 @@ export type About = {
   model?: string
   board?: true
   memory?: MemoryKit
+  /** Of a WSL: which computer its Windows is on, and all the memory that has. WSL has only a part of it,
+   *  and is no computer of its own. */
+  windows?: Omit<About, 'system' | 'windows'>
 }
 
 /** The memory a computer has, by its modules. */
@@ -545,6 +548,8 @@ export type MachineState = {
     cpuModel: string | null
     cores: number | null
     uptimeSec: number | null
+    /** It is a WSL, by its kernel. */
+    wsl?: true
     about?: About
   }
   cpu: {

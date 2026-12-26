@@ -10,14 +10,17 @@
 //            module beside the rest, so it is never read here: `grep` takes out of it the lines that are
 //            wanted, and no other gets to this process, or leaves the host over SSH
 //
-// Without systemd, or on ARM, there is no memory to tell of. In WSL there is only the system: which computer
-// it is, and what memory that has, its Windows says.
+// Without systemd, or on ARM, there is no memory to tell of.
 //
-// Cost: some small files and one `grep`, once. In WSL, where there is only the first, 3 ms.
+// WSL has only the system: which computer it is on, and what memory that has, is asked of its Windows, of the
+// PowerShell that says the processor's temperature (src/linux-system.ts), where it can be run.
+//
+// Cost: some small files and one `grep`, once. In WSL, 3 ms, and 60 of that PowerShell, which nobody waits for.
 import { ABOUT_MAX, aboutRunBounded, isBuiltIn, kitOf, modelOf, saidOf, type Firmware, type Module, type Read } from './about.ts'
-import { isWslRelease, PROC_OSRELEASE_PATH, readTextBounded, type ReadFile } from './linux-system.ts'
+import { isWslRelease, PROC_OSRELEASE_PATH, readTextBounded, type HostTemp, type ReadFile } from './linux-system.ts'
 import type { ExecFile } from './mac-memory.ts'
 import type { About } from './model.ts'
+import { parseWindowsAbout } from './win-about.ts'
 
 /** The second is where the first points to, on the systems that have no first. */
 export const OS_RELEASE_PATHS = ['/etc/os-release', '/usr/lib/os-release'] as const
@@ -67,15 +70,41 @@ async function grepMemory(exec: ExecFile): Promise<string | null> {
   return null
 }
 
-type Options = { readFile?: ReadFile; exec?: ExecFile; /** The lines UDEV_MEMORY_ARGS takes, from somewhere else. */ memory?: () => Promise<string | null> }
+/** What the Windows of a WSL says of the computer it is on: the same as by itself, in pieces, each
+ *  `about <how many> <base64>`. Null when it does not answer. */
+export async function windowsOfWsl(ask: HostTemp): Promise<Read | null> {
+  let text = ''
+  for (let i = 0, count = 1; i < count; i += 1) {
+    const found = /^about (\d{1,2}) ([\w+/=]{1,512})\r?$/.exec((await ask(`about ${i}`)) ?? '')
+    if (!found || (i > 0 && Number(found[1]) !== count)) return null
+    count = Number(found[1])
+    text += found[2]
+  }
+  return parseWindowsAbout(Buffer.from(text, 'base64').toString('utf8'))
+}
 
-export async function readLinuxAbout({ readFile = (path) => readTextBounded(path), exec = aboutRunBounded, memory = () => grepMemory(exec) }: Options = {}): Promise<Read> {
+type Options = {
+  readFile?: ReadFile
+  exec?: ExecFile
+  /** The lines UDEV_MEMORY_ARGS takes, from somewhere else. */
+  memory?: () => Promise<string | null>
+  /** Asks the Windows of a WSL. */
+  askWindows?: HostTemp
+  tell?: (about: About) => void
+}
+
+export async function readLinuxAbout({ readFile = (path) => readTextBounded(path), exec = aboutRunBounded, memory = () => grepMemory(exec), askWindows, tell }: Options = {}): Promise<Read> {
   const [release, etc, lib] = await Promise.all([PROC_OSRELEASE_PATH, ...OS_RELEASE_PATHS].map((path) => readFile(path)))
   const system = parseOsRelease(etc) ?? parseOsRelease(lib)
   const about: About = system === null ? {} : { system }
   // Over SSH it is nothing at all when the connection is lost.
   const whole = system !== null
-  if (isWslRelease(release ?? '')) return { about, whole }
+  if (isWslRelease(release ?? '')) {
+    // PowerShell may take seconds to start.
+    tell?.(about)
+    const windows = askWindows ? await windowsOfWsl(askWindows) : null
+    return { about: { ...about, ...(windows && Object.keys(windows.about).length > 0 && { windows: windows.about }) }, whole: whole && windows?.whole === true }
+  }
   const [udev, board, ...said] = await Promise.all([memory(), readFile(DEVICE_TREE_MODEL_PATH), ...Object.values(DMI_FILES).map((file) => readFile(`${SYS_DMI_PATH}/${file}`))])
   const firmware: Firmware = Object.fromEntries(Object.keys(DMI_FILES).map((key, i) => [key, said[i]]))
   const arm = saidOf(board, ABOUT_MAX.model)

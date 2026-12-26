@@ -17,6 +17,7 @@
     one: 'One Mac',
     macs: 'Three Macs',
     laptops: 'Laptops',
+    wsl: 'WSL, with its Windows and without',
     linux: 'Windows and two Linux',
     sparse: 'With little to show',
     ten: 'Ten, of every kind',

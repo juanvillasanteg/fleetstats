@@ -2,7 +2,7 @@
 import type { MacMemory, MachineView, MemoryKind, MemoryKit, WinMemory } from '../../../../src/model.ts'
 import { gib, memorySize, memoryTotal, percent } from '../../text/figures.ts'
 import { figure, say, type Key } from '../../text/index.ts'
-import { recentOf } from '../fleet.ts'
+import { parentOf, recentOf } from '../fleet.ts'
 import { forecastOf, type Forecast } from '../history.ts'
 import { heaviest } from '../processes.ts'
 import { isAlarming, limitOf, memoryOf as readable } from '../status.ts'
@@ -151,11 +151,19 @@ const FACTS: readonly (readonly [name: Key, of: (kind: MemoryKind) => string | n
 const MOST_DRAWN = 32
 const MOST_TOLD = 8
 
-/** Its modules, drawn in their places with the ones that are free, and what they are. The ones that are not
- *  the same are told apart by the number of their place. */
-function modulesOf(machine: MachineView): Block[] {
-  const kit = kitOf(machine)
-  if (!kit) return []
+/** The modules of a host; or, of a WSL, those of the computer its Windows is on, unless that is in the fleet
+ *  and says them itself. */
+function modulesOf({ machine, fleet }: Host): Block[] {
+  const own = kitOf(machine)
+  if (own) return slotsBlock(own, [say('modules.title'), ''])
+  const windows = machine.host.about?.windows?.memory
+  const parent = parentOf(machine, fleet.machines)
+  return windows && !(parent && kitOf(parent)) ? slotsBlock(windows, [say('modules.windows'), say('why.windowsMemory')]) : []
+}
+
+/** Modules drawn in their places with the ones that are free, and what they are. The ones that are not the
+ *  same are told apart by the number of their place. */
+function slotsBlock(kit: MemoryKit, title: readonly [text: string, why: string]): Block[] {
   const { slots, kinds } = kit
   const loose = kinds.filter(({ fixed }) => !fixed)
   const count = loose.reduce((sum, { at }) => sum + at.length, 0)
@@ -176,7 +184,7 @@ function modulesOf(machine: MachineView): Block[] {
     })
   ]
   const note = count === 0 ? say('modules.builtIn') : slots === null ? say('modules.count', { count }) : say('modules.slots', { count: slots, used: count })
-  return [{ kind: 'slots', title: noteOf([say('modules.title'), mixed && count ? say('why.slots') : '']), note: noteOf(note), slots: all, dense: all.length > MOST_TOLD, rows }]
+  return [{ kind: 'slots', title: noteOf(title, ['', mixed && count ? say('why.slots') : '']), note: noteOf(note), slots: all, dense: all.length > MOST_TOLD, rows }]
 }
 
 export const memory: PartView = {
@@ -216,7 +224,7 @@ export const memory: PartView = {
         ...(memory.kind === 'pressure' || nobody ? [] : [sharesBlock(host, memory, 6, noteOf([say('block.byProcess'), counted || '']))]),
         ...(memory.mac ? [{ kind: 'shares', title: noteOf(say('block.breakdown')), shares: macShares(memory.mac), total: memory.total, limit: null, full: memory.percent } as const] : []),
         ...rowsOf(machine, memory, nobody && memory.kind !== 'pressure' && !memory.mac ? memory.available : null),
-        ...modulesOf(machine)
+        ...modulesOf(host)
       ]
     }
   }

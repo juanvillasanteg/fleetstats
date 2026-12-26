@@ -97,9 +97,10 @@ type WireBattery = { b: 0 | 1; p?: number; st?: 'c' | 'd' | 'f' | 'n'; ps?: 'a' 
 type WireWinMemory = { a: number; c?: number; cl?: number; k?: number; pp?: number; np?: number; ag?: number }
 
 /** `ab`: its system (`o`) and its model (`m`), with `b` 1 when that is only its board's; how many modules
- *  of memory there is a place for (`s`), when that is known; and each kind of module there is (`k`). It is in
- *  one line of every so many, and all of it is in that one. */
-type WireAbout = { o?: string; m?: string; b?: 1; s?: number; k?: WireKind[] }
+ *  of memory there is a place for (`s`), when that is known; and each kind of module there is (`k`). Of a WSL,
+ *  all but the system is of the computer its Windows is on, and goes apart (`w`). It is in one line of every so
+ *  many, and all of it is in that one. */
+type WireAbout = { o?: string; m?: string; b?: 1; s?: number; k?: WireKind[]; w?: WireAbout }
 /** Bytes of one; where each is; its type; what it runs at and the most it can; its maker and its part; and
  *  1 when it is built in. The last ones are left out when there is nothing of them, and the others are null. */
 type WireKind = [bytes: number, at: number[], ...rest: (string | number | null)[]]
@@ -488,7 +489,7 @@ function decodeGroups(raw: unknown, cores: number): CoreGroup[] | null {
   return groupsFit(groups, cores) ? groups : null
 }
 
-function encodeAbout({ system, model, board, memory }: About): WireAbout {
+function encodeAbout({ system, model, board, memory, windows }: About): WireAbout {
   const kindOf = ({ bytes, at, type, speed, top, maker, part, fixed }: MemoryKind): WireKind => {
     const rest = [type, speed, top, maker, part, fixed && 1].map((value) => value ?? null)
     while (rest.length > 0 && rest.at(-1) === null) rest.pop()
@@ -498,7 +499,8 @@ function encodeAbout({ system, model, board, memory }: About): WireAbout {
     ...(system && { o: system }),
     ...(model && { m: model }),
     ...(board && { b: 1 as const }),
-    ...(memory && { ...(memory.slots !== null && { s: memory.slots }), k: memory.kinds.map(kindOf) })
+    ...(memory && { ...(memory.slots !== null && { s: memory.slots }), k: memory.kinds.map(kindOf) }),
+    ...(windows && { w: encodeAbout(windows) })
   }
 }
 
@@ -527,13 +529,17 @@ function decodeKit(raw: Record<string, unknown>): MemoryKit | null {
   return { slots, kinds }
 }
 
+/** The computer in another machine's `ab`, or in its `w`; null without anything of it. */
+function decodePc(raw: Record<string, unknown> | null): NonNullable<About['windows']> | null {
+  const [model, memory] = raw ? [saidOf(raw.m, ABOUT_MAX.model), decodeKit(raw)] : [null, null]
+  return model === null && memory === null ? null : { ...(model && { model, ...(raw!.b === 1 && { board: true as const }) }), ...(memory && { memory }) }
+}
+
 /** What another machine says it is: what of it is text that says something, and nothing without any. */
 function decodeAbout(raw: unknown): About | null {
   const ab = record(raw)
-  if (!ab) return null
-  const [system, model, memory] = [saidOf(ab.o, ABOUT_MAX.system), saidOf(ab.m, ABOUT_MAX.model), decodeKit(ab)]
-  if (system === null && model === null && memory === null) return null
-  return { ...(system && { system }), ...(model && { model, ...(ab.b === 1 && { board: true as const }) }), ...(memory && { memory }) }
+  const [system, own, windows] = [ab && saidOf(ab.o, ABOUT_MAX.system), decodePc(ab), decodePc(ab && record(ab.w))]
+  return system || own || windows ? { ...(system && { system }), ...own, ...(windows && { windows }) } : null
 }
 
 const round1 = (value: number): number => Math.round(value * 10) / 10

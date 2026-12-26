@@ -35,7 +35,8 @@ import {
   SYS_POWER_SUPPLY_PATH,
   SYS_THERMAL_PATH,
   WSL_HOST_TEMP_TIMEOUT_MS,
-  WSL_LIB_PATH
+  WSL_LIB_PATH,
+  type HostTemp
 } from './linux-system.ts'
 import { isAppleChip, readMacAbout } from './mac-about.ts'
 import { MacMemoryReader, SYSCTL_PATH, type ExecFile } from './mac-memory.ts'
@@ -247,12 +248,13 @@ class LinuxHost implements Host {
     this.who.clear()
     const readFile = (path: string): Promise<string | null> => this.readFile(path)
     const readDir = (path: string): Promise<string[] | null> => this.readDir(path)
+    const askWindows: HostTemp = (question = 'temp') => this.link.askHelper(question, WSL_HOST_TEMP_TIMEOUT_MS)
     const system = new LinuxSystemReader({
       platform: 'linux',
       readFile,
       readDir,
       exec: programsOf(this.link),
-      hostTemp: (question = 'temp') => this.link.askHelper(question, WSL_HOST_TEMP_TIMEOUT_MS),
+      hostTemp: askWindows,
       mono: () => this.stamp,
       timer: () => performance.now(),
       statfs: spaceOf(this.link),
@@ -273,7 +275,7 @@ class LinuxHost implements Host {
     }
     // Its cores are counted over the host's own time, exactly: the counters and the uptime are
     // read together.
-    const about = new AboutReader(() => readLinuxAbout({ readFile, memory: async () => (await this.link.ask('modules'))?.text ?? null }))
+    const about = new AboutReader((tell) => readLinuxAbout({ readFile, askWindows, tell, memory: async () => (await this.link.ask('modules'))?.text ?? null }))
     this.sampler = new LocalSampler(source, null, () => this.stamp, {}, system, about)
     this.list = new LinuxProcessSampler({
       platform: 'linux',

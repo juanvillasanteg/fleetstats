@@ -4,6 +4,7 @@ import { DEFAULT_HEALTH } from '../src/health.ts'
 import { toColumns } from '../src/history.ts'
 import { backfillPoints, historyPointOf, loadEstimate, mergeMachine, type MergeInput } from '../src/merge.ts'
 import { parseDiagnostics, parseEnvelope } from '../src/parse.ts'
+import * as released from './fixtures/beacon-1.0.0.ts'
 import { fixtureText, localSample, macMemory } from './helpers.ts'
 
 const diag = parseDiagnostics(parseEnvelope(fixtureText('diagnostics-remote.json')))!
@@ -61,6 +62,19 @@ describe('local machine', () => {
     const windows = mergeMachine(base({ id: 'local', kind: 'local', local: localSample({ platform: 'win32' }), diag: free }))
     assert.deepEqual([windows.memory?.source, windows.memory?.reliable], ['os', true], 'on Windows free memory is the figure')
   })
+})
+
+test('a Linux is a WSL by its kernel, which every version sends, and no other is', () => {
+  const of = (latest: ReturnType<typeof beaconOf>) => mergeMachine(base({ beacon: { latest, fresh: true, ageMs: 1_000, pluginKey: 'local.fleetstats', remotePlugin: 'running' } })).host.wsl
+  const wsl = (release: string, platform = 'linux') => of(beaconOf({ platform, release }))
+  const line = released.encodeBeacon(localSample({ platform: 'linux', release: '5.15.90.1-microsoft-standard-WSL2' }), { run: 'r', seq: 1, intervalMs: 5_000 })!
+  assert.equal(of(decodeBeacon(line)!), true, 'the first version')
+  assert.deepEqual(['6.6.87.2-microsoft-standard-WSL2', '4.4.0-19041-Microsoft'].map((release) => wsl(release)), [true, true])
+  // One of a distribution, of Azure's, of Hyper-V's guests, and a Windows.
+  assert.deepEqual(['6.8.0-45-generic', '6.11.0-1018-azure', '6.6.57.1-7.azl3', '5.14.0-503.el9.x86_64'].map((release) => wsl(release)), [undefined, undefined, undefined, undefined])
+  assert.equal(wsl('10.0.26100-microsoft', 'win32'), undefined)
+  const local = (release: string) => mergeMachine(base({ kind: 'local', local: localSample({ platform: 'linux', release }) })).host.wsl
+  assert.deepEqual([local('6.6.87.2-microsoft-standard-WSL2'), local('6.8.0-45-generic')], [true, undefined])
 })
 
 describe('remote machine', () => {

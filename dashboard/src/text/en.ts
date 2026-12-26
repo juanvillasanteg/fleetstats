@@ -23,6 +23,7 @@ export const en = {
 
   'host.tag.local': 'This computer',
   'host.tag.wsl': 'WSL on {host}',
+  'host.tag.wsl.alone': 'WSL',
   'host.tag.remote': 'Remote',
   'host.tag.basic': 'basic',
   'system.linux': 'Linux',
@@ -318,6 +319,7 @@ export const en = {
   'why.temperature': 'The plugin does not read how hot each chip may get, so nothing here is a warning.',
   'why.power': 'The chips\' own figures, not what the plug gives.',
   'why.power.one': 'Only the {chip} says what it draws.',
+  'why.windowsMemory': 'WSL has only a part of it.',
   'why.slots': 'Numbered as the computer counts them, which may not be as they are on its board.',
   'why.byCpu': 'Only a Mac measures the energy of each process. This is each one\'s share of the processor.',
   'why.wslDisk': 'A virtual disk: it takes its room from {host}\'s.',
@@ -384,11 +386,14 @@ export const en = {
   'about.cpu': 'Processor',
   'about.gpu': 'Graphics',
   'about.processor': '{model}, {cores}',
+  'about.wsl': '{system} (WSL)',
+  'about.windows': 'Its Windows',
   'about.memory': '{memory}, {speed}',
   'about.disk.more': '{size}, and {count} more',
 
   // The modules of its memory
   'modules.title': 'Modules',
+  'modules.windows': 'Memory of its Windows',
   'modules.slots': { one: '{used} of {count} slot', other: '{used} of {count} slots' },
   'modules.count': { one: '{count} module', other: '{count} modules' },
   'modules.builtIn': 'Built in',

@@ -13,7 +13,7 @@ import { createProcessRunner, resolveCli, workerCliEnvironment } from './cli.ts'
 import { readCoreGroups } from './core-groups.ts'
 import { readLinuxAbout } from './linux-about.ts'
 import { LinuxProcessSampler } from './linux-processes.ts'
-import { LinuxSystemReader } from './linux-system.ts'
+import { createWslHostTemp, LinuxSystemReader } from './linux-system.ts'
 import { isAppleChip, readMacAbout } from './mac-about.ts'
 import { MacMemoryReader } from './mac-memory.ts'
 import { MacSystemReader } from './mac-system.ts'
@@ -101,9 +101,11 @@ export function realDeps(): MonitorDeps {
     processes = new ProcessSampler({ cores })
     about = new AboutReader(() => readMacAbout({ apple: isAppleChip(os.cpus()[0]?.model) }))
   } else if (platform === 'linux') {
-    system = new LinuxSystemReader()
+    // One PowerShell for both, where this is a WSL.
+    const askWindows = createWslHostTemp()
+    system = new LinuxSystemReader({ hostTemp: askWindows })
     processes = new LinuxProcessSampler({ cores })
-    about = new AboutReader(() => readLinuxAbout())
+    about = new AboutReader((tell) => readLinuxAbout({ askWindows, tell }))
   } else if (host) {
     system = new WindowsSystemReader({ host })
     processes = new WindowsProcessSampler({ host, cores, owners: new WindowsOwners() })

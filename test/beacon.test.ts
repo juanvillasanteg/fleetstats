@@ -475,6 +475,13 @@ describe('what a computer is (added later)', () => {
     ] as About[]) assert.deepEqual(decodeBeacon(lineOf(one))!.about, one)
   })
 
+  test('of a WSL, what its Windows says goes apart, with the same limits', () => {
+    const wsl: About = { system: 'Example Linux 12', windows: { model: about.model, board: true, memory } }
+    assert.deepEqual(decodeBeacon(lineOf(wsl))!.about, wsl)
+    assert.deepEqual(read({ w: { m: 'X1', o: 'Windows', w: { m: 'X2' } } }), { windows: { model: 'X1' } }, 'and no more than that')
+    for (const w of [null, 7, [], {}, { o: 'Windows' }, { m: 'Default string', k: 'x' }]) assert.deepEqual(read({ o: 'Example Linux 12', w }), { system: 'Example Linux 12' }, JSON.stringify(w))
+  })
+
   test('is not there until it is known, nor on a host that does not say it', () => {
     assert.ok(!('ab' in wireOf(lineOf(undefined))))
     assert.ok(!('about' in decodeBeacon(lineOf(undefined))!))

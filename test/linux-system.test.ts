@@ -366,7 +366,7 @@ function fakeLinux(options: { platform?: string; heavyAllowed?: () => boolean } 
     state.t += state.smiTakesMs
     return state.smi === null ? { error: Object.assign(new Error('failed'), { code: 9 }), stdout: '' } : { error: null, stdout: state.smi }
   }
-  const hostTemp = async (question?: 'temp' | 'power'): Promise<string | null> => {
+  const hostTemp = async (question?: string): Promise<string | null> => {
     state.hostAsks += 1
     state.hostQuestions.push(question ?? 'temp')
     return state.host
@@ -794,15 +794,24 @@ describe('LinuxSystemReader', () => {
       return child as unknown as ChildProcessWithoutNullStreams
     })
     const first = ask()
-    assert.equal(await ask(), null, 'one question at a time')
-    assert.deepEqual(started[0]!.written, ['temp\n'])
+    const second = ask('power')
+    await flush()
+    assert.deepEqual(started[0]!.written, ['temp\n'], 'one question at a time')
     started[0]!.stdout.emit('data', 'cpu 5')
     started[0]!.stdout.emit('data', '4\r\n')
     assert.equal(await first, 'cpu 54\r')
-    const second = ask('power')
+    // Whoever comes now is after the one that waits.
+    const next = ask('about 0')
+    await flush()
     assert.deepEqual(started[0]!.written, ['temp\n', 'power\n'], 'the energy count alone')
     started[0]!.stdout.emit('data', 'energy 120 4000\r\n')
     assert.equal(await second, 'energy 120 4000\r')
+    await flush()
+    assert.deepEqual(started[0]!.written.slice(2), ['about 0\n'])
+    // A piece of it is longer than any of the others.
+    const piece = `about 2 ${'A'.repeat(400)}\r`
+    started[0]!.stdout.emit('data', `${piece}\n`)
+    assert.equal(await next, piece)
     assert.equal(started.length, 1, 'the same PowerShell')
     // It exits: the question it was asked has no answer, and the next one starts another.
     const third = ask()

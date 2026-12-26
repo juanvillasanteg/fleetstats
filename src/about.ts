@@ -163,6 +163,9 @@ export type Read = { about: About; whole: boolean }
 /** How long after a try that did not give all the next one is. After those there are no more. */
 export const ABOUT_RETRY_MS = [60_000, 10 * 60_000] as const
 
+/** A reader of what a computer is. With `tell` it says what it has before the rest, which may take seconds. */
+export type ReadAbout = (tell: (about: About) => void) => Promise<Read | null>
+
 /**
  * Reads what a computer is, once. `look` goes with every reading of the rest, once that is over, and
  * nothing waits for it: it starts what is due, and `value` has it when it comes. What has been read stays
@@ -170,12 +173,12 @@ export const ABOUT_RETRY_MS = [60_000, 10 * 60_000] as const
  */
 export class AboutReader {
   value: About | null = null
-  private readonly read: () => Promise<Read | null>
+  private readonly read: ReadAbout
   private readonly mono: () => number
   private tries = 0
   private due = Number.NEGATIVE_INFINITY
 
-  constructor(read: () => Promise<Read | null>, mono: () => number = () => performance.now()) {
+  constructor(read: ReadAbout, mono: () => number = () => performance.now()) {
     this.read = read
     this.mono = mono
   }
@@ -185,8 +188,11 @@ export class AboutReader {
     // Until it is known what came of this one.
     this.due = Number.POSITIVE_INFINITY
     const wait = ABOUT_RETRY_MS[this.tries++]
-    void this.read().catch(() => null).then((got) => {
-      if (got && Object.keys(got.about).length > 0) this.value = { ...this.value, ...got.about }
+    const tell = (about: About): void => {
+      if (Object.keys(about).length > 0) this.value = { ...this.value, ...about }
+    }
+    void this.read(tell).catch(() => null).then((got) => {
+      if (got) tell(got.about)
       if (!got?.whole && wait !== undefined) this.due = this.mono() + wait
     })
   }

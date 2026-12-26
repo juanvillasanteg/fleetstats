@@ -1,10 +1,10 @@
 // The computer itself: how long it has been on, how much it runs and how soon it answers; and which one
 // it is. It is the last card of the page. What it is does not change, so it is told also of a host that is
 // not read now.
-import type { Adapter } from '../../../../src/model.ts'
+import type { About, Adapter } from '../../../../src/model.ts'
 import { diskSize, lasting, latency, memoryTotal } from '../../text/figures.ts'
 import { figure, say } from '../../text/index.ts'
-import { modelName } from '../fleet.ts'
+import { modelName, parentOf } from '../fleet.ts'
 import { isRead } from '../status.ts'
 import { noteOf, some, table, type Block, type Host, type PartView, type Stat } from '../view.ts'
 import { kitOf, speedOf, typeOf } from './memory.ts'
@@ -25,11 +25,8 @@ function stats({ machine, processes }: Host): Block[] {
   return known.length ? [{ kind: 'stats', stats: known }] : []
 }
 
-/** Its system, and which computer it is or, when it was built from parts, which board it has. */
-function named({ machine }: Host, name: string): [system: Fact, model: Fact] {
-  const { system, model, board } = machine.host.about ?? {}
-  return [[say('about.system'), system ?? null], [board ? say('about.board') : name, model ?? null]]
-}
+/** Which computer it is or, when it was built from parts, which board it has. */
+const modelOf = ({ model, board }: Pick<About, 'model' | 'board'> = {}, name = say('about.model')): Fact => [board ? say('about.board') : name, model ?? null]
 
 function processorOf({ machine: { host, cpu } }: Host): string | null {
   const cores = some(host.cores ?? cpu.perCore?.length, (count) => say('note.cores', { count }))
@@ -58,9 +55,16 @@ function diskOf({ machine, guest }: Host): string | null {
 const rowOf = ({ name, addresses }: Adapter): [string, string] => [name, addresses.join(', ')]
 
 const computer = (host: Host): Block[] => {
-  const [system, model] = named(host, say('about.model'))
-  const rows: Fact[] = [model, system, [say('about.cpu'), processorOf(host)], [say('about.gpu'), modelName(host.machine.system?.gpu?.name)], [say('part.memory'), memoryOf(host)], [say('part.disk'), diskOf(host)]]
+  const { about, wsl } = host.machine.host
+  const system = about?.system ?? null
+  const rows: Fact[] = [modelOf(about), [say('about.system'), wsl ? (system ? say('about.wsl', { system }) : say('host.tag.wsl.alone')) : system], [say('about.cpu'), processorOf(host)], [say('about.gpu'), modelName(host.machine.system?.gpu?.name)], [say('part.memory'), memoryOf(host)], [say('part.disk'), diskOf(host)]]
   return table(rows, noteOf(say('about.computer')), true)
+}
+
+/** The computer that the Windows of a WSL is on, unless that is in the fleet and says it itself. */
+function windowsOf({ machine, fleet }: Host): Block[] {
+  if (parentOf(machine, fleet.machines)?.host.about?.model) return []
+  return table([modelOf(machine.host.about?.windows)], noteOf(say('about.windows')), true)
 }
 
 export const system: PartView = {
@@ -69,13 +73,14 @@ export const system: PartView = {
   has: (host) => computer(host).length > 0 || stats(host).length > 0,
 
   card(host) {
-    const known = [...stats(host), ...table(named(host, say('about.computer')))]
+    const { about } = host.machine.host
+    const known = [...stats(host), ...table([[say('about.system'), about?.system], modelOf(about, say('about.computer'))])]
     // With nothing else there is still its processor to know it by.
     return { figure: null, note: noteOf(), blocks: known.length ? known : table([[say('about.cpu'), processorOf(host)]]) }
   },
 
   panel(host) {
     // Where there are no addresses to know, there is no word of them.
-    return { blocks: [...stats(host), ...computer(host), ...table(host.adapters.map(rowOf), noteOf(say('part.network')), true)] }
+    return { blocks: [...stats(host), ...computer(host), ...windowsOf(host), ...table(host.adapters.map(rowOf), noteOf(say('part.network')), true)] }
   }
 }

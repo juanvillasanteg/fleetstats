@@ -9,12 +9,13 @@ import vm from 'node:vm'
 import { assert, describe, test } from 'orca/testing'
 import { ABOUT_MAX, ABOUT_RETRY_MS, AboutReader, kitOf, makerOf, modelOf, saidOf, type Module, type Read } from '../src/about.ts'
 import { DMI_FILES, GREP_PATHS, parseOsRelease, parseUdevMemory, readLinuxAbout, UDEV_DMI_PATH, UDEV_MEMORY_ARGS } from '../src/linux-about.ts'
+import { WSL_HOST_TEMP_ARGS } from '../src/linux-system.ts'
 import { MAC_NAME_SCRIPT, modelOfId, parseMacIs, parseMacMemory, readMacAbout } from '../src/mac-about.ts'
 import type { ExecFile } from '../src/mac-memory.ts'
 import { LocalSampler, type CpuInfo } from '../src/sampler.ts'
-import { parseWindowsAbout, readWindowsAbout, WIN_ABOUT_SCRIPT } from '../src/win-about.ts'
+import { parseWindowsAbout, READ_PC, readWindowsAbout, WIN_ABOUT_SCRIPT } from '../src/win-about.ts'
 import { flush } from './helpers.ts'
-import { LINUX, LINUX_MODULES, linuxHost, MAC, MAC_MEMORY, macHost, reading, udevDevice, WSL } from './fake-hosts.ts'
+import { LINUX, LINUX_MODULES, linuxHost, MAC, MAC_MEMORY, macHost, pieceOf, reading, udevDevice, WINDOWS_PC, WSL } from './fake-hosts.ts'
 import { decodeBeacon } from '../src/beacon.ts'
 
 const GIB = 2 ** 30
@@ -147,8 +148,8 @@ describe('Windows', () => {
 
   test('is asked for each thing by its name, and for no other: there is a serial number and a UUID beside them', async () => {
     const queries = [...WIN_ABOUT_SCRIPT.matchAll(/Get-CimInstance -ClassName (\w+)([^)|]*)/g)]
-    assert.deepEqual(queries.map(([, name]) => name), ['Win32_OperatingSystem', 'Win32_PhysicalMemory', 'Win32_PhysicalMemoryArray'])
-    for (const [, name, rest] of queries) assert.match(rest!, / -Property \w+(, \w+)* -OperationTimeoutSec \d+$/, name)
+    assert.deepEqual(queries.map(([, name]) => name), ['Win32_PhysicalMemory', 'Win32_PhysicalMemoryArray', 'Win32_OperatingSystem'])
+    for (const [, name, rest] of queries) assert.match(rest!, /^ -Property \w+(, \w+)* -OperationTimeoutSec \d+( -ErrorAction Stop)?$/, name)
     assert.ok(!/serial|uuid|identifying|asset|username|owner|GetValueNames|Get-ItemProperty/i.test(WIN_ABOUT_SCRIPT))
     // As src/win-host.ts explains.
     assert.ok(!/["`]|\$input\b/.test(WIN_ABOUT_SCRIPT))
@@ -174,12 +175,56 @@ describe('Linux', () => {
     assert.deepEqual(asked.filter((file) => /serial|uuid|asset|udev|machine-id/.test(file)), [])
   })
 
-  test('says neither in WSL, which has those of its Windows if it has any, nor on a board that has neither', async () => {
-    const wsl = await readLinuxAbout({ readFile: files({ ...release, ...dmi({ product: 'Laptop 13' }), '/proc/sys/kernel/osrelease': '6.6.0-microsoft-standard-WSL2' }), memory: async () => assert.fail('nor is it looked for') })
-    assert.deepEqual(wsl.about, { system: 'Example Linux 12 (test)' })
+  test('says no memory on an ARM board, which has its name elsewhere', async () => {
     const arm = await readLinuxAbout({ readFile: files({ '/usr/lib/os-release': release['/etc/os-release'], '/proc/device-tree/model': 'Example Pi 5 Model B Rev 1.0\u0000' }), memory: async () => null })
     assert.deepEqual(arm.about, { system: 'Example Linux 12 (test)', model: 'Example Pi 5 Model B Rev 1.0' })
     assert.deepEqual(await readLinuxAbout({ readFile: files({}), memory: async () => null }), { about: {}, whole: false })
+  })
+
+  describe('in WSL', () => {
+    const wsl = { ...release, '/proc/sys/kernel/osrelease': '6.6.0-microsoft-standard-WSL2' }
+    const windows = { model: 'Example X670 CREATOR ÑÜ 9', board: true, memory: { slots: 4, kinds: [{ at: [1, 3], bytes: 32 * GIB, type: 'DDR5', speed: 4_800, top: 6_000, maker: 'Example', part: 'AB32G60C36' }] } }
+
+    test('says apart which computer its Windows is on and what memory that has, asked in pieces', async () => {
+      const asked: string[] = []
+      const askWindows = async (question = 'temp') => (asked.push(question), pieceOf(question))
+      const told: unknown[] = []
+      const read = await readLinuxAbout({ readFile: files(wsl), askWindows, tell: (about) => told.push(about), memory: async () => assert.fail('nor is it looked for') })
+      assert.deepEqual(read, { whole: true, about: { system: 'Example Linux 12 (test)', windows } })
+      assert.deepEqual(told, [{ system: 'Example Linux 12 (test)' }], 'its own is said before')
+      assert.ok(asked.length > 1)
+      assert.deepEqual(asked, asked.map((_, i) => `about ${i}`))
+    })
+
+    test('says its system alone where Windows does not answer, and asks again a few times', async () => {
+      const [first, second] = [pieceOf('about 0'), pieceOf('about 1')]
+      const ways: Record<string, (string | null)[]> = {
+        'no PowerShell': [null], 'it ended in the middle': [first, null], 'it could not': ['about 0\r'], 'another question': ['cpu 61 energy 100000 5000\r'],
+        'another number of pieces': [first, second.replace(/^about \d/, 'about 9')], 'not base64': ['about 1 {}\r'], 'not what was asked': [`about 1 ${Buffer.from('{"y":1}').toString('base64')}\r`]
+      }
+      for (const [how, answers] of Object.entries(ways)) {
+        const read = await readLinuxAbout({ readFile: files(wsl), askWindows: async (question = 'temp') => answers[Number(question.split(' ')[1])] ?? null })
+        assert.deepEqual(read, { whole: false, about: { system: 'Example Linux 12 (test)' } }, how)
+      }
+      // Where Windows can say one of the two, that is said, and the other asked for again.
+      const half = await readLinuxAbout({ readFile: files(wsl), askWindows: async (question = 'temp') => pieceOf(question, { ...WINDOWS_PC, x: 1, m: undefined, n: undefined }) })
+      assert.deepEqual(half, { whole: false, about: { system: 'Example Linux 12 (test)', windows: { model: windows.model, board: true } } })
+      // On a virtual machine there is nothing to say of it, and nothing to wait for.
+      const virtual = await readLinuxAbout({ readFile: files(wsl), askWindows: async (question = 'temp') => pieceOf(question, { x: 0, f: {}, n: 1, m: [] }) })
+      assert.deepEqual(virtual, { whole: true, about: { system: 'Example Linux 12 (test)' } })
+    })
+
+    test('and no other Linux asks any Windows', async () => {
+      const { about } = await readLinuxAbout({ readFile: files({ ...release, ...dmi({ product: 'Laptop 13' }) }), askWindows: async () => assert.fail('it has none'), memory: async () => null })
+      assert.deepEqual(about, { system: 'Example Linux 12 (test)', model: 'Laptop 13' })
+    })
+
+    test('the PowerShell it asks is given each thing by its name too, in one line and with no double quote', () => {
+      const script = WSL_HOST_TEMP_ARGS.at(-1)!
+      assert.ok(!/["\n]/.test(script))
+      assert.ok(!/serial|uuid|identifying|asset|username|owner/i.test(script))
+      assert.ok(script.includes(READ_PC.split('\n')[2]!.trim()), 'as the one on Windows')
+    })
   })
 
   test('has the free slots of its memory, and none of it when the list was cut short', () => {
@@ -270,6 +315,16 @@ describe('reading it once', () => {
     assert.deepEqual(seen, [null, { system: 'A' }, { system: 'A', model: 'B' }])
   })
 
+  test('has what comes first at once, and the rest when it comes', async () => {
+    let rest!: (read: Read) => void
+    const reader = new AboutReader((tell) => (tell({ system: 'A' }), tell({}), new Promise((resolve) => (rest = resolve))), () => 0)
+    reader.look()
+    assert.deepEqual(reader.value, { system: 'A' })
+    rest({ about: { system: 'A', windows: { model: 'B' } }, whole: true })
+    await flush()
+    assert.deepEqual(reader.value, { system: 'A', windows: { model: 'B' } })
+  })
+
   test('is not tried again once all has come, nor while one has not ended, and an error is a try', async () => {
     let now = 0
     let tries = 0
@@ -302,12 +357,12 @@ describe('reading it once', () => {
 })
 
 describe('over SSH', () => {
-  test('a host says the same as by itself, once for each start of it, and WSL only its system', async () => {
+  test('a host says the same as by itself, once for each start of it, and WSL what its Windows says', async () => {
     const clock = { up: 1_000, boot: 'first' }
     const mac = macHost()
     for (const [about, host, first, says] of [
       [LINUX, linuxHost(clock), 'about', { system: 'Example Linux 12 (test)', model: 'Example Laptop 13', memory: { slots: 2, kinds: [{ at: [0, 1], bytes: 16 * GIB, type: 'DDR5', speed: 4_800, top: 5_600, maker: 'Example', part: 'AB16G56S46' }] } }],
-      [WSL, linuxHost(clock), 'about', { system: 'Example Linux 12 (test)' }],
+      [WSL, linuxHost(clock), 'about', { system: 'Example Linux 12 (test)', windows: { model: 'Example X670 CREATOR ÑÜ 9', board: true, memory: { slots: 4, kinds: [{ at: [1, 3], bytes: 32 * GIB, type: 'DDR5', speed: 4_800, top: 6_000, maker: 'Example', part: 'AB32G60C36' }] } } }],
       [MAC, mac, '/usr/sbin/sysctl -n kern.osproductversion hw.model hw.memsize', { system: 'macOS 27.2', model: 'MacBook Air (13-inch, M2, 2022)', memory: { slots: 0, kinds: [{ at: [0], bytes: 16 * GIB, type: 'LPDDR5', maker: 'Example', fixed: true }] } }]
     ] as const) {
       const { reader } = reading(host.answers, about)
@@ -321,6 +376,7 @@ describe('over SSH', () => {
       await beacon()
       assert.equal(host.asked.filter((question) => question === first).length, 1)
       assert.equal(host.asked.includes('modules'), about === LINUX)
+      assert.deepEqual(host.asked.filter((question) => question.startsWith('helper about ')), about === WSL ? ['helper about 0', 'helper about 1'] : [])
       reader.close()
     }
   })

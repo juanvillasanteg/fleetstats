@@ -161,7 +161,7 @@ describe('the computer itself', () => {
   test('says nothing of what a host does not say', () => {
     const wsl = named('three', 'wsl').host
     assert.deepEqual(cardRows(wsl), { System: 'Ubuntu 24.04.3 LTS' })
-    assert.deepEqual(Object.keys(rows(panelOf('system', wsl))), ['System', 'Processor', 'Memory'], 'its graphics, its modules and its disk are its Windows\'')
+    assert.deepEqual(Object.keys(rows(panelOf('system', wsl))), ['System', 'Processor', 'Memory'], 'its graphics, its modules and its disk are its Windows\', which is there')
     // An earlier version of the plugin does not say what the host is: the figures are there, as they were.
     const earlier = named('linux', 'server').host
     assert.deepEqual([statsOf(cardOf(earlier, 'system')!.blocks).length, cardRows(earlier)], [3, {}])
@@ -171,6 +171,24 @@ describe('the computer itself', () => {
     const { machine } = basic
     const nothing = ready({ ...machine, latencyMs: null, memory: null, host: { ...machine.host, cores: null, cpuModel: null }, cpu: { ...machine.cpu, perCore: null } })
     assert.deepEqual([cardOf(nothing, 'system'), partsOf(nothing).some(({ part }) => part === 'system')], [undefined, false])
+  })
+
+  test('of a WSL says that it is one, and which its Windows is on, apart, unless that is there to say it', () => {
+    const { host } = named('wsl', 'wsl-alone')
+    const panel = panelOf('system', host)
+    const tables = panel.blocks.flatMap((block) => (block.kind === 'table' ? [[block.title!.text, block.rows.map(({ name, value }) => `${name}: ${value}`)]] : []))
+    assert.deepEqual(tables, [
+      ['Computer', ['System: Debian GNU/Linux 13 (trixie) (WSL)', 'Processor: AMD Ryzen 9 7950X, 32 cores', 'Memory: 31 GB', 'Disk: 1.1 TB']],
+      ['Its Windows', ['Board: Example X670 CREATOR WIFI']]
+    ])
+    assert.deepEqual(cardRows(host), { System: 'Debian GNU/Linux 13 (trixie)' }, 'and the card is as it was')
+    assert.equal(rows(panelOf('system', named('wsl', 'wsl-earlier').host))['System'], 'WSL', 'an earlier version does not say which')
+    const { machine, host: guest } = named('wsl', 'wsl')
+    assert.equal(rows(panelOf('system', guest))['System'], 'Ubuntu 24.04.3 LTS (WSL)')
+    assert.ok(!JSON.stringify(panelOf('system', guest)).includes('Its Windows'))
+    // Its Windows is there, and has an earlier version that does not say it.
+    const [windows] = SCENES.wsl(NOW)
+    assert.equal(rows(panelOf('system', ready(machine, [saying(windows!, undefined)])))['Model'], 'Example Book 14 Gen 3')
   })
 
   test('is told of one that does not answer too, without what is not so any more', () => {
@@ -242,6 +260,19 @@ describe('what the memory is', () => {
     assert.deepEqual(slotsOf(withKit({ slots: 128, kinds: [stick(Array.from({ length: 64 }, (_, i) => i))] })).slots, [], 'more than there is room for')
     const blocked = named('odd', 'blocked').host
     assert.deepEqual([drawn(blocked), slotsOf(blocked).note!.text, facts(blocked)], [['8 GB DDR4'], '1 module', { Type: 'DDR4', Speed: 'up to 2400 MT/s' }])
+  })
+
+  test('of a WSL is that of its Windows, and is called so: its own figures are what they were', () => {
+    const { host } = named('wsl', 'wsl-alone')
+    assert.deepEqual([slotsOf(host).title!.text, slotsOf(host).note!.text, drawn(host)], ['Memory of its Windows', '2 of 4 slots', ['free', '32 GB DDR5', 'free', '32 GB DDR5']])
+    assert.match(slotsOf(host).title!.why, /only a part/)
+    const card = cardOf(host, 'memory')!
+    assert.deepEqual([/of 31 GB$/.test(card.note.text), card.more], [true, undefined])
+    // Once: its Windows is there to say it, unless it does not.
+    const { machine, host: guest } = named('wsl', 'wsl')
+    assert.equal(blockOf(panelOf('memory', guest).blocks, 'slots'), undefined)
+    const [windows] = SCENES.wsl(NOW)
+    assert.equal(slotsOf(ready(machine, [{ ...windows!, host: { ...windows!.host, about: undefined } }])).title!.text, 'Memory of its Windows')
   })
 
   test('is not there when the host does not say it', () => {

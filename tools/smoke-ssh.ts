@@ -21,7 +21,7 @@ import { ownAdapters } from '../src/addresses.ts'
 import { decodeBeacon } from '../src/beacon.ts'
 import { readLinuxAbout } from '../src/linux-about.ts'
 import { parseProcStat, pidsOf } from '../src/linux-processes.ts'
-import { LinuxSystemReader, linuxSystemRunBounded } from '../src/linux-system.ts'
+import { createWslHostTemp, LinuxSystemReader, linuxSystemRunBounded } from '../src/linux-system.ts'
 import { isAppleChip, readMacAbout } from '../src/mac-about.ts'
 import { MacSystemReader, SYSTEM_CADENCE, systemRunBounded } from '../src/mac-system.ts'
 import type { Adapter, MacSystem } from '../src/model.ts'
@@ -131,7 +131,8 @@ const connect = () => sshReader('this-computer', '0.0.0', { patience: { readMs: 
 let reader = connect()
 
 /** The same readers, on this computer's own files and programs. They say what is true. */
-const direct = mac ? new MacSystemReader({ exec: patient(systemRunBounded) }) : new LinuxSystemReader({ exec: patient(linuxSystemRunBounded) })
+const askWindows = createWslHostTemp()
+const direct = mac ? new MacSystemReader({ exec: patient(systemRunBounded) }) : new LinuxSystemReader({ exec: patient(linuxSystemRunBounded), hostTemp: askWindows })
 const NOTHING: MacSystem = { net: null, disk: null, gpu: null, battery: null }
 /** What they have said, and when. */
 const here: { at: number; system: MacSystem }[] = []
@@ -147,7 +148,7 @@ function around(asked: number, ageMs: number | undefined, figure: (system: MacSy
 }
 
 /** What this computer is, by the same readers. */
-const { about } = await (mac ? readMacAbout({ exec: patient(aboutRunBounded), apple: isAppleChip(os.cpus()[0]?.model) }) : readLinuxAbout({ exec: patient(aboutRunBounded) }))
+const { about } = await (mac ? readMacAbout({ exec: patient(aboutRunBounded), apple: isAppleChip(os.cpus()[0]?.model) }) : readLinuxAbout({ exec: patient(aboutRunBounded), askWindows }))
 
 /** What Node says of this computer now. */
 const mark = () => ({ ...used(), cores: os.cpus().map(({ times }) => ({ busy: times.user + times.nice + times.sys + times.irq, system: times.sys + times.irq, idle: times.idle })), uptime: os.uptime(), free: os.freemem(), load: os.loadavg()[0]! })

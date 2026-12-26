@@ -19,31 +19,38 @@ import type { About } from './model.ts'
 import { record } from './parse.ts'
 import { powershellEnv, powershellPath } from './win-host.ts'
 
-/** Its answer is one line of JSON: `s` and `v` (system), `f` (firmware), `m` and `n` (modules and places),
- *  and `x`, how many of its parts could not be read. As in src/win-host.ts, it holds no double quote. */
+/** Puts in `$r` which computer it is (`f`, the firmware) and what memory it has (`m` and `n`, modules and
+ *  places), with `x`, how many of the two could not be read. A WSL asks its Windows for this too, in a script
+ *  that is all in one line (src/linux-system.ts): each statement ends in a semicolon. */
+export const READ_PC = String.raw`
+$r = @{ x = 0 };
+try {
+  $k = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('HARDWARE\DESCRIPTION\System\BIOS');
+  $r.f = @{ maker = $k.GetValue('SystemManufacturer'); product = $k.GetValue('SystemProductName'); version = $k.GetValue('SystemVersion'); boardMaker = $k.GetValue('BaseBoardManufacturer'); board = $k.GetValue('BaseBoardProduct'); enclosure = $k.GetValue('EnclosureType') };
+} catch { $r.x++ };
+try {
+  $m = @();
+  foreach ($d in (Get-CimInstance -ClassName Win32_PhysicalMemory -Property Tag, DeviceLocator, Capacity, SMBIOSMemoryType, Speed, ConfiguredClockSpeed, Manufacturer, PartNumber -OperationTimeoutSec 10 -ErrorAction Stop)) {
+    $m += @{ t = $d.Tag; l = $d.DeviceLocator; b = $d.Capacity; k = $d.SMBIOSMemoryType; s = $d.Speed; r = $d.ConfiguredClockSpeed; m = $d.Manufacturer; p = $d.PartNumber };
+  };
+  $n = 0;
+  foreach ($d in (Get-CimInstance -ClassName Win32_PhysicalMemoryArray -Property MemoryDevices, Use -OperationTimeoutSec 10 -ErrorAction Stop)) { if ($d.Use -eq 3) { $n += $d.MemoryDevices } };
+  $r.m = $m;
+  $r.n = $n;
+} catch { $r.x++ };
+`.trim()
+
+/** Its answer is one line of JSON: what READ_PC has, and `s` and `v` (system). As in src/win-host.ts, it
+ *  holds no double quote. */
 export const WIN_ABOUT_SCRIPT = String.raw`
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { }
-$r = @{ x = 0 }
+${READ_PC}
 try {
   $r.s = (Get-CimInstance -ClassName Win32_OperatingSystem -Property Caption -OperationTimeoutSec 10).Caption
   $k = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\Microsoft\Windows NT\CurrentVersion')
   $r.v = $k.GetValue('DisplayVersion')
-} catch { $r.x++ }
-try {
-  $k = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('HARDWARE\DESCRIPTION\System\BIOS')
-  $r.f = @{ maker = $k.GetValue('SystemManufacturer'); product = $k.GetValue('SystemProductName'); version = $k.GetValue('SystemVersion'); boardMaker = $k.GetValue('BaseBoardManufacturer'); board = $k.GetValue('BaseBoardProduct'); enclosure = $k.GetValue('EnclosureType') }
-} catch { $r.x++ }
-try {
-  $m = @()
-  foreach ($d in (Get-CimInstance -ClassName Win32_PhysicalMemory -Property Tag, DeviceLocator, Capacity, SMBIOSMemoryType, Speed, ConfiguredClockSpeed, Manufacturer, PartNumber -OperationTimeoutSec 10)) {
-    $m += @{ t = $d.Tag; l = $d.DeviceLocator; b = $d.Capacity; k = $d.SMBIOSMemoryType; s = $d.Speed; r = $d.ConfiguredClockSpeed; m = $d.Manufacturer; p = $d.PartNumber }
-  }
-  $n = 0
-  foreach ($a in (Get-CimInstance -ClassName Win32_PhysicalMemoryArray -Property MemoryDevices, Use -OperationTimeoutSec 10)) { if ($a.Use -eq 3) { $n += $a.MemoryDevices } }
-  $r.m = $m
-  $r.n = $n
 } catch { $r.x++ }
 ConvertTo-Json -InputObject $r -Compress -Depth 4
 `.trim()

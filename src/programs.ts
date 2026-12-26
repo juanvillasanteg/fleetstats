@@ -184,8 +184,11 @@ export const PROGRAMS: readonly Program[] = [
     on: 'WSL',
     files: ['/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe'],
     asks: [['-NoProfile', '-NonInteractive', '-Command', '<the script in src/linux-system.ts>']],
-    uses: ['New-Object', 'Get-CimInstance', 'Invoke-CimMethod', 'GSA1_ACPIMethod', 'ZFCGetCurrentTemp', 'System.Diagnostics.PerformanceCounterCategory'],
-    why: "The processor's temperature and power, which WSL does not have and its Windows does. GSA1_ACPIMethod is how a Gigabyte board says its temperature; other boards do not have it."
+    uses: [
+      'New-Object', 'Get-CimInstance', 'Invoke-CimMethod', 'GSA1_ACPIMethod', 'ZFCGetCurrentTemp', 'System.Diagnostics.PerformanceCounterCategory',
+      'ConvertTo-Json', 'Win32_PhysicalMemory', 'Win32_PhysicalMemoryArray', 'Microsoft.Win32.Registry', 'System.Convert', 'System.Text.Encoding'
+    ],
+    why: "The processor's temperature and power, which WSL does not have and its Windows does; and once, which computer or board that is, and what memory it has, without the serial number of any of it. GSA1_ACPIMethod is how a Gigabyte board says its temperature; other boards do not have it."
   },
 
   // --- Mac -----------------------------------------------------------------------------------

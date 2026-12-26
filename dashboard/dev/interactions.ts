@@ -3073,7 +3073,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     ['odd', 'blocked', ['memory']],
     ['laptops', 'local', ['power', 'battery']],
     ['laptops', 'dozing', ['power', 'memory', 'temperature']],
-    ['sparse', 'basic', ['cpu']]
+    ['sparse', 'basic', ['cpu']],
+    ['wsl', 'wsl-alone', ['memory', 'system']]
   ]
   /** What sticks out of a layer, or is cut short without saying so. */
   const spilt = (page: Page, layer: string): Promise<string[]> =>

@@ -14,7 +14,7 @@ import { aboutRunBounded, type Read } from '../src/about.ts'
 import { ownAdapters } from '../src/addresses.ts'
 import { readLinuxAbout } from '../src/linux-about.ts'
 import { LinuxProcessSampler } from '../src/linux-processes.ts'
-import { LinuxSystemReader, linuxSystemRunBounded } from '../src/linux-system.ts'
+import { createWslHostTemp, LinuxSystemReader, linuxSystemRunBounded } from '../src/linux-system.ts'
 import { isAppleChip, readMacAbout } from '../src/mac-about.ts'
 import { MacSystemReader, systemRunBounded } from '../src/mac-system.ts'
 import type { LocalSample, MacSystem } from '../src/model.ts'
@@ -38,9 +38,10 @@ let processes: ProcessSource
 /** What the computer is. */
 let readAbout: () => Promise<Read | null>
 if (platform === 'linux') {
-  system = new LinuxSystemReader({ exec: patient(linuxSystemRunBounded) })
+  const askWindows = createWslHostTemp()
+  system = new LinuxSystemReader({ exec: patient(linuxSystemRunBounded), hostTemp: askWindows })
   processes = new LinuxProcessSampler({ cores, deadlineMs: 60_000 })
-  readAbout = () => readLinuxAbout({ exec: patient(aboutRunBounded) })
+  readAbout = () => readLinuxAbout({ exec: patient(aboutRunBounded), askWindows })
 } else if (platform === 'win32') {
   host = new PowerShellHost()
   system = new WindowsSystemReader({ host })

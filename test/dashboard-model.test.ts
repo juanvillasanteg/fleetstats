@@ -286,6 +286,13 @@ describe('a card', () => {
     const windows = { ...machine(), host: { ...machine().host, platform: 'win32' } } as MachineView
     assert.equal(said(card(windows)), 'windows: ')
   })
+  test('a WSL is said to be one, wherever its Windows is', () => {
+    const tags = all('wsl').map(({ tag }) => tag)
+    assert.deepEqual(tags, ['This computer', 'WSL on Windows', 'WSL', 'WSL'], 'also by an earlier version')
+    const own = { ...machine(), kind: 'local', host: { ...machine().host, platform: 'linux', wsl: true } } as MachineView
+    assert.equal(card(own).tag, 'This computer, WSL')
+    assert.equal(card({ ...own, kind: 'remote', online: false }).tag, 'WSL', 'and when it does not answer')
+  })
   test('one whose system is not known has no icon, and says what is known of it', () => {
     // An earlier version does not say it, and nor does Orca of a host without the plugin.
     for (const platform of [null, undefined, 'freebsd', 'toString']) {
