@@ -102,7 +102,7 @@ export const battery: PartView = {
     const battery = batteryOf(reading)
     const level = reading && battery && levelOf(host, reading, battery)
     const flow = reading?.watts ? flowNow(reading) : null
-    return level ? { figure: level.figure, note: level.note, spare: flow && noteOf([flow.text, flow.of[1]]), battery, blocks: smallGraph(level) } : null
+    return level ? { figure: level.figure, note: level.note, ...(flow && { more: [flow.text] }), battery, blocks: smallGraph(level) } : null
   },
 
   panel(host) {

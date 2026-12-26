@@ -127,8 +127,8 @@ export const systemOf = ({ host }: Pick<MachineView, 'host'>): System | null => 
 
 /** What kind of host it is, for beside its name. Of one with nothing else to say, its icon is enough. */
 export function tagOf(machine: MachineView, machines: readonly MachineView[]): string {
-  if (machine.kind === 'local') return say('host.tag.local')
   const parent = parentOf(machine, machines)
-  if (parent) return say('host.tag.wsl', { host: label(parent) })
-  return [!systemOf(machine) && say('host.tag.remote'), machine.online && machine.tier === 'basic' && say('host.tag.basic')].filter(Boolean).join(', ')
+  const wsl = parent ? say('host.tag.wsl', { host: label(parent) }) : machine.host.wsl && say('host.tag.wsl.alone')
+  if (machine.kind === 'local') return [say('host.tag.local'), wsl].filter(Boolean).join(', ')
+  return wsl || [!systemOf(machine) && say('host.tag.remote'), machine.online && machine.tier === 'basic' && say('host.tag.basic')].filter(Boolean).join(', ')
 }

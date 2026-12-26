@@ -30,7 +30,7 @@ import {
   BEACON_STALE_INTERVALS,
   emptyTracker,
   readBeaconLog,
-  withWear,
+  withTold,
   type BeaconTracker
 } from './beacon.ts'
 import { clipText, isPluginKey, TEXT_LIMITS } from './bounds.ts'
@@ -141,7 +141,8 @@ export const RESUME_QUIET_MS = 60_000
 export type PollerSettings = { fastIntervalMs: number; slowIntervalMs: number; health: HealthSettings; memoryRules?: MemoryRules }
 
 export type PollerDeps = {
-  ssh?: ReadonlyMap<string, RemoteReader>
+  /** Without their addresses, which are for the panel alone. */
+  ssh?: ReadonlyMap<string, Pick<RemoteReader, 'read' | 'close'>>
   /** How a host over SSH was chosen. One that the person added (`only`) is there whether Orca has it or
    *  not, and is then called its alias: that is shown here, and never logged. */
   kept?: (id: string) => Kept | undefined
@@ -1044,7 +1045,7 @@ export class FleetPoller {
     slot.logPlannedAt = slot.due.beacon
     slot.latencyMs = latencyMs
     const { records, latest: newest } = readBeaconLog(lines)
-    const latest = withWear(newest, records, slot.latest)
+    const latest = withTold(newest, records, slot.latest)
     if (ssh && latest) {
       // This sample was produced on demand, not replayed from a log.
       slot.offsetMs = latest.t - now

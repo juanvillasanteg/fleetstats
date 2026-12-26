@@ -27,11 +27,14 @@
 // reading starts one `grep`, and a list of processes two and an `awk`, and an `ls` and an `awk`
 // more when there are new ones. BusyBox, whose `ls` cannot write every name in one line, starts a
 // `readlink` for each of those besides: all of them the first time. On a Mac a reading
-// starts `vm_stat`, `sysctl` and `netstat`, as it does on this computer when it is one.
+// starts `vm_stat`, `sysctl` and `netstat`, as it does on this computer when it is one. What a host is
+// (src/about.ts) is asked once, and its addresses (src/addresses.ts) only while the panel shows them.
 //
 // It has to run in dash, bash (3.2 too), zsh, BusyBox and ksh, so it has only what they all do.
 // Questions are read from file 6, so that no program can take one for itself.
+import { DEVICE_TREE_MODEL_PATH, DMI_FILES, OS_RELEASE_PATHS, SYS_DMI_PATH, UDEV_MEMORY_ARGS } from './linux-about.ts'
 import { BATTERY_FILES, CPU_CHIPS, DISK_FS, GPU_CHIPS, WSL_HOST_TEMP_ARGS, WSL_LIB_PATH, WSL_POWERSHELL_PATH } from './linux-system.ts'
+import { MAC_NAME_SCRIPT } from './mac-about.ts'
 import { macBatteryFunction, macTempFunction, OSASCRIPT_PATH } from './mac-system.ts'
 import { TOP_ARGS, TOP_PATH } from './processes.ts'
 
@@ -240,6 +243,13 @@ awake() { show "$1/power/runtime_status"; case $v in suspend*) false ;; esac; }
       # An ARM processor does not say its name there. Some versions of \`lscpu\` indent what they print.
       once) grep -m 1 '^model name' /proc/cpuinfo /dev/null || lscpu | awk '/^ *Model name:/ { print "/proc/cpuinfo:" $0; exit }'; grep -m 1 '^KernelPageSize' /proc/self/smaps /dev/null ;;
       users) awk -F : '{ print $1 "::" $3 ":" }' /etc/passwd ;;
+      about)
+        grep '^PRETTY_NAME=' ${OS_RELEASE_PATHS.join(' ')}
+        show ${Object.values(DMI_FILES).map((file) => `${SYS_DMI_PATH}/${file}`).join(' ')} ${DEVICE_TREE_MODEL_PATH}
+        ;;
+      # The file has a serial number for each module, which stays here.
+      modules) grep ${UDEV_MEMORY_ARGS.map(quoted).join(' ')} ;;
+      addresses) ip -o -4 addr; for d in /sys/class/net/*; do show "$d/operstate"; done ;;
 `,
     // ksh goes on as soon as the last part of a pipe ends, and PowerShell can end before the rest.
     wsl ? `serve 4>&1 >&3 | ${powershell} | { while IFS= read -r l; do ${FRAME} "$l" >&3; done; ${GONE}; }; wait` : 'serve'
@@ -316,8 +326,10 @@ export const MAC_SCRIPT = script(
 unset LC_ALL LANG
 export N LC_CTYPE=UTF-8 TZ=UTC PATH=${PROGRAMS_PATH}
 cd /
+K=${quoted(MAC_NAME_SCRIPT)}
 `,
     `
+      name) run ${OSASCRIPT_PATH} -l JavaScript -e "$K" ;;
       volume) for v in /Volumes/*; do [ -L "$v" ] && [ "$v" -ef / ] && printf '%s\\n' "\${v##*/}"; done ;;
       'top '*)
         [ "$top" ] && kill "$top"

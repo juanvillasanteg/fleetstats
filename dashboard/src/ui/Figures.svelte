@@ -3,8 +3,8 @@
   import type { Snippet } from 'svelte'
   import type { Figure, Note } from '../model/view.ts'
   import Hint from './Hint.svelte'
-  type Props = { figure: Figure | null; note: Note; /** After the note, where there is room for all of it. */ spare?: Note | null; /** What they say is being read off a drawing, and is not what there is now. */ reading: boolean; children?: Snippet }
-  let { figure, note, spare = null, reading, children }: Props = $props()
+  type Props = { figure: Figure | null; note: Note; /** What goes after the note, for as much as there is room. */ more?: readonly string[]; /** What they say is being read off a drawing, and is not what there is now. */ reading: boolean; children?: Snippet }
+  let { figure, note, more = [], reading, children }: Props = $props()
 
   /** How high it is, but not of what is being read: what is drawn under it stays where it is. */
   let kept = $state(0)
@@ -13,8 +13,11 @@
 <div class={['figures', reading && 'reading']} style:min-height={reading ? `${kept}px` : undefined} bind:clientHeight={null, (height: number) => { if (!reading) kept = height }}>
   {#if figure}<b class={['big', figure.red && 'red']}>{figure.value}<small>{figure.unit}</small></b>{/if}
   {@render children?.()}
-  <!-- What does not fit goes to a second line, which is not seen. -->
-  <span class={['beside', spare && 'line']}><Hint {note} class="note cut" />{#if spare}<span class="note spare">{' · '}<Hint note={spare} /></span>{/if}</span>
+  {#if more.length}
+    <span class="note tail"><Hint {note} class="cut" />{#each more as text (text)}<span>{` · ${text}`}</span>{/each}</span>
+  {:else}
+    <Hint {note} class="note cut" />
+  {/if}
 </div>
 
 <style>
@@ -22,8 +25,8 @@
   .figures { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; min-width: 0; min-height: 30px; }
   .figures :global(.cell) { align-self: center; }
   .figures :global(.note) { font-size: 11px; line-height: 16px; color: var(--muted); }
-  .beside { display: flex; min-width: 0; }
-  .reading .beside { flex: 1; }
-  .line { flex-wrap: wrap; height: 16px; overflow: hidden; }
-  .spare { white-space: pre; }
+  .reading :global(.note) { flex: 1; }
+  /* As wide as the note, and what is left of the line is for what goes after it: with no room for one of
+     them, that one and the next go to a line that is not seen. */
+  .tail { flex: 1 1 0; display: flex; flex-wrap: wrap; min-width: min-content; max-width: 100%; height: 16px; overflow: hidden; white-space: pre; }
 </style>

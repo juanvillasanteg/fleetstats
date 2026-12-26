@@ -6,12 +6,16 @@ import os from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { performance } from 'node:perf_hooks'
 import type { OrcaWorkerApi } from 'orca/worker'
+import { AboutReader } from './about.ts'
+import { ownAdapters } from './addresses.ts'
 import { isPluginVersion } from './bounds.ts'
 import { createProcessRunner, resolveCli, workerCliEnvironment } from './cli.ts'
 import { readCoreGroups } from './core-groups.ts'
 import { readCpuName } from './cpu-name.ts'
+import { readLinuxAbout } from './linux-about.ts'
 import { LinuxProcessSampler } from './linux-processes.ts'
-import { LinuxSystemReader } from './linux-system.ts'
+import { createWslHostTemp, LinuxSystemReader } from './linux-system.ts'
+import { isAppleChip, readMacAbout } from './mac-about.ts'
 import { MacMemoryReader } from './mac-memory.ts'
 import { MacSystemReader } from './mac-system.ts'
 import { ProcessSampler } from './processes.ts'
@@ -21,6 +25,7 @@ import { osLocales } from './language.ts'
 import { sshReader } from './ssh.ts'
 import { sshAliases } from './ssh-aliases.ts'
 import { readBefore, type SshDeps } from './ssh-hosts.ts'
+import { readWindowsAbout } from './win-about.ts'
 import { PowerShellHost } from './win-host.ts'
 import { WindowsOwners } from './win-owners.ts'
 import { WindowsProcessSampler } from './win-processes.ts'
@@ -90,18 +95,24 @@ export function realDeps(): MonitorDeps {
   const host = platform === 'win32' ? new PowerShellHost() : null
   let system: SystemReader | null = null
   let processes: ProcessSource | null = null
+  let about: AboutReader | null = null
   if (mac) {
     // The I/O Kit reads wait while macOS memory pressure is critical.
     system = new MacSystemReader({ heavyAllowed: () => own.sampler?.latest()?.macMemory?.pressure !== 'critical' })
     processes = new ProcessSampler({ cores })
+    about = new AboutReader(() => readMacAbout({ apple: isAppleChip(os.cpus()[0]?.model) }))
   } else if (platform === 'linux') {
-    system = new LinuxSystemReader()
+    // One PowerShell for both, where this is a WSL.
+    const askWindows = createWslHostTemp()
+    system = new LinuxSystemReader({ hostTemp: askWindows })
     processes = new LinuxProcessSampler({ cores })
+    about = new AboutReader((tell) => readLinuxAbout({ askWindows, tell }))
   } else if (host) {
     system = new WindowsSystemReader({ host })
     processes = new WindowsProcessSampler({ host, cores, owners: new WindowsOwners() })
+    about = new AboutReader(() => readWindowsAbout())
   }
-  const sampler = new LocalSampler(realOs, memory, undefined, {}, system)
+  const sampler = new LocalSampler(realOs, memory, undefined, {}, system, about)
   own.sampler = sampler
   const cpus = os.cpus()
   // Once per worker start; until it answers (and wherever there is no split) cores are one group.
@@ -124,6 +135,7 @@ export function realDeps(): MonitorDeps {
     declaredCommands: declaredCommands(),
     version: pluginVersion(),
     processes,
+    adapters: () => ownAdapters(),
     dispose: () => host?.stop(),
     wall: Date.now,
     osLocales

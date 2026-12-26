@@ -7,7 +7,7 @@ A plugin for [Orca](https://github.com/stablyai/orca) that shows how this comput
   <img src="media/fleet-dark.png" alt="The overview of three hosts, the page of one of them and its CPU panel, with invented data.">
 </picture>
 
-- **Overview**: a card for each host, which you can drag into the order you want. A WSL host sits under its Windows computer.
+- **Overview**: a card for each host, which you can drag into the order you want. A WSL host sits under its Windows computer, and says that it is WSL also when that is not there.
 - **A host's page**: a card for each component, with what it is at now and how it has been.
 - **A component's panel**: its history, who is using it and its details. The one for processes is the full list, to search and sort.
 - **Status bar and alerts**: how the hosts are at a glance, and a desktop notification when one runs short of memory.
@@ -47,6 +47,8 @@ Everything is read without administrator rights, from what the system already of
 | --- | --- | --- | --- |
 | CPU, whole and per core | Yes | Yes | Yes, performance and efficiency cores apart |
 | Memory | In use, with Task Manager's breakdown | In use | In use, with its breakdown, pressure and swap |
+| Memory modules | Slots, type, speed, maker and part | The same, with systemd 248 or newer. In WSL, those of its Windows | Type and maker, with an Apple chip |
+| System and model | Yes | Yes. In WSL, its own system and the computer of its Windows | Yes. With an Intel processor, the model's identifier |
 | GPU load | Yes, from Windows 10 1709 | AMD and NVIDIA | Yes |
 | GPU name and memory | Yes | NVIDIA | No |
 | CPU temperature | The hottest thermal zone, which may not be the CPU's own sensor | Yes, where the kernel has a sensor | Yes, on the chips it knows |
@@ -60,6 +62,9 @@ Everything is read without administrator rights, from what the system already of
 
 - **Of several GPUs, the one with the most memory of its own is shown, and only that one**: its name, load, memory, temperature and power. What it does not give is left out, never taken from another; if it gives nothing at all, the next one is shown. A Mac does not say how much memory each has: there it is the first that is not in the processor, and if there are two of those the temperature is that of the hottest.
 - **A GPU that is asleep is left alone.** Asking a laptop's second GPU for its figures would wake it and use its battery. It is at 0% while it sleeps, though the processor's own graphics, which are not shown, may be at work. WSL cannot tell whether it is asleep, so on battery it gives none of its GPU's figures.
+- **Which computer it is and what memory it has** is what its maker wrote in it, and many wrote nothing: that is left out. A computer built from parts has the name of its board instead. Each module's speed is the one it runs at, with the most it can beside it when that is higher.
+- **WSL has only a part of the memory of its Windows.** Its own figures are of that part. The modules and the model of the computer are there too, under the name of its Windows, unless that Windows is one of your hosts and says them itself. Where WSL cannot run Windows programs they are left out.
+- **Local addresses** are those of this computer and of the hosts read over SSH, of the adapters that are connected, and only IPv4. A paired host's are not shown: it would have to write them where other computers can read them.
 - **Intel GPUs on Linux** give no load without administrator rights, so they have none here.
 - **User and System**, on the processor, are the programs' part and the system's own. What runs in a virtual machine or in WSL is of the programs on Windows and on Linux. What a Mac does with it has not been checked. A host with an earlier version gives only the two together, and so does a Windows that does not say how long its virtual machines have run. In a graph, a bar whose time is over gives only the total if they were not known all of it.
 - **The memory of a process** is what its own system says: Task Manager's on Windows, and Activity Monitor's on a Mac. On Linux files and shared memory are left out, even those that no other process uses, so it is less than the `RES` of `top`. What several copies of a process still have in common is counted in each of them. A host with an earlier version gives `RES`, and so does one whose system does not tell them apart: its memory panel says so.
@@ -73,7 +78,7 @@ Everything is read without administrator rights, from what the system already of
 
 ### What has been tried, and what has not
 
-This panel has been used on real computers with **Windows and WSL 2 only**, three of them, one with an NVIDIA GPU beside its processor's own graphics. The rest has been tried only with invented data and automatic tests: Macs, Linux on its own hardware, Windows and Linux on ARM, AMD and Intel GPUs on Linux, laptops with two GPUs, and fleets of more than three hosts.
+This panel has been used on real computers with **Windows and WSL 2 only**, three of them, one with an NVIDIA GPU beside its processor's own graphics. The rest has been tried only with invented data and automatic tests: Macs, Linux on its own hardware, Windows and Linux on ARM, AMD and Intel GPUs on Linux, laptops with two GPUs, and fleets of more than three hosts. So have the model and the memory modules of a computer with Linux or macOS, but for those that WSL asks of its Windows.
 
 The code that reads a computer also runs on GitHub's virtual machines, and has worked on all of them: Linux and Windows, with Intel or AMD processors and with ARM ones, and Macs with Intel processors with every change, and Macs with Apple ones before a version is published, unless its notes say otherwise. Those machines have no battery, and hardly any has a GPU or a sensor to read. So nobody has seen yet how a real laptop with ARM is read, such as one with a Snapdragon: its battery, its Adreno GPU and its sensors.
 
@@ -116,8 +121,9 @@ FleetStats keeps one connection open while it reads the host, and sends it a scr
 
 ## Privacy
 
-- **What is read**: the figures above, the computer's name, its system, processor and uptime, and the name, process id, owner, start time and use of its processes. Never their arguments or their environment. Where a program's name comes from its path, only the name is kept.
-- **What leaves the computer**: FleetStats makes no network requests of its own and sends nothing to its author or to anyone else. So that a paired computer can show this one, it writes a reading to its own log in Orca every 5 seconds, and its busiest processes every 30. Any Orca paired with this computer can read that log, and so can anyone who can run Orca's command line on it. Turn off **Publish this computer's readings** in the plugin's settings to stop it.
+- **What is read**: the figures above, the computer's name, its system, processor and uptime, its model or its board and its memory modules, and the name, process id, owner, start time and use of its processes. Never their arguments or their environment. Where a program's name comes from its path, only the name is kept. It asks for no serial number and no UUID.
+- **Local addresses** are read only while the System panel of this computer or of a host over SSH is open, to be shown in it. FleetStats does not keep them, write them to the log, say them in an alert or send them to any other computer. Whoever can manage this Orca, also from a paired computer that you let do it, can open the panel here and see them, as anybody in front of it can.
+- **What leaves the computer**: FleetStats makes no network requests of its own and sends nothing to its author or to anyone else. So that a paired computer can show this one, it writes a reading to its own log in Orca every 5 seconds, with what the computer is, and its busiest processes every 30. Any Orca paired with this computer can read that log, and so can anyone who can run Orca's command line on it. Turn off **Publish this computer's readings** in the plugin's settings to stop it.
 - **Report a problem** and **Star on GitHub**, at the end of **Settings**, ask Orca to open a page of GitHub in your browser, and only when you press them. The address of a report has the versions of FleetStats and of Orca, and whether this computer has Windows, macOS or Linux and an x64 or an arm64 processor: nothing else, and nothing of your other hosts. What you write there is public, and you can read it all before you send it.
 - **Over SSH**, only for the hosts you choose, the host answers through your own connection. To offer you the names there are, FleetStats reads your `~/.ssh/config` and the files it includes when you open that part of the panel, and takes nothing but those names. The ones you choose stay on this computer: they are never written to the log, nor said in an alert. The folders its programs are in stay on it: only their names are sent.
 - **It only looks.** It never changes anything on a host, and never closes a process other than the ones it starts itself.

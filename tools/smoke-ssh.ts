@@ -16,12 +16,16 @@ import { createServer } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
+import { aboutRunBounded } from '../src/about.ts'
+import { ownAdapters } from '../src/addresses.ts'
 import { decodeBeacon } from '../src/beacon.ts'
 import { readCpuName } from '../src/cpu-name.ts'
+import { readLinuxAbout } from '../src/linux-about.ts'
 import { parseProcStat, pidsOf } from '../src/linux-processes.ts'
-import { LinuxSystemReader, linuxSystemRunBounded } from '../src/linux-system.ts'
+import { createWslHostTemp, LinuxSystemReader, linuxSystemRunBounded } from '../src/linux-system.ts'
+import { isAppleChip, readMacAbout } from '../src/mac-about.ts'
 import { MacSystemReader, SYSTEM_CADENCE, systemRunBounded } from '../src/mac-system.ts'
-import type { MacSystem } from '../src/model.ts'
+import type { Adapter, MacSystem } from '../src/model.ts'
 import { decodeProcessLine } from '../src/process-line.ts'
 import { problemOf, sshReader } from '../src/ssh.ts'
 import { alive, until } from '../test/helpers.ts'
@@ -128,7 +132,8 @@ const connect = () => sshReader('this-computer', '0.0.0', { patience: { readMs: 
 let reader = connect()
 
 /** The same readers, on this computer's own files and programs. They say what is true. */
-const direct = mac ? new MacSystemReader({ exec: patient(systemRunBounded) }) : new LinuxSystemReader({ exec: patient(linuxSystemRunBounded) })
+const askWindows = createWslHostTemp()
+const direct = mac ? new MacSystemReader({ exec: patient(systemRunBounded) }) : new LinuxSystemReader({ exec: patient(linuxSystemRunBounded), hostTemp: askWindows })
 const NOTHING: MacSystem = { net: null, disk: null, gpu: null, battery: null }
 /** What they have said, and when. */
 const here: { at: number; system: MacSystem }[] = []
@@ -142,6 +147,9 @@ function around(asked: number, ageMs: number | undefined, figure: (system: MacSy
   const before = here.filter(({ at }) => at <= asked - (ageMs ?? 0)).length
   return here.slice(Math.max(0, before - 2)).flatMap(({ system }) => figure(system) ?? [])
 }
+
+/** What this computer is, by the same readers. */
+const { about } = await (mac ? readMacAbout({ exec: patient(aboutRunBounded), apple: isAppleChip(os.cpus()[0]?.model) }) : readLinuxAbout({ exec: patient(aboutRunBounded), askWindows }))
 
 /** What Node says of this computer now. */
 const mark = () => ({ ...used(), cores: os.cpus().map(({ times }) => ({ busy: times.user + times.nice + times.sys + times.irq, system: times.sys + times.irq, idle: times.idle })), uptime: os.uptime(), free: os.freemem(), load: os.loadavg()[0]! })
@@ -199,6 +207,8 @@ function ofComputer(before: Reading, last: Reading): Verdict[] {
   const near = (value: number | null | undefined, ageMs: number | undefined, margin: number, figure: (system: MacSystem) => number | null | undefined): boolean => value == null || within(value, around(asked.at, ageMs, figure), 0, margin)
   return [
     { ok: beacon.platform === process.platform && beacon.arch === os.arch() && beacon.release === os.release(), what: 'the system is this one' },
+    // Asked once the first reading is over, so it is in none before the second.
+    { ok: beacon.about ? isDeepStrictEqual(beacon.about, about) : null, what: `what it is (${both(beacon.about, about)})` },
     { ok: beacon.perCore ? beacon.cores === cores && beacon.perCore.length === cores : null, what: `cores: ${beacon.cores}, and figures of ${beacon.perCore?.length}; here ${cores}` },
     { ok: isNumber(beacon.cpu) ? within(beacon.cpu, [least, most], 0, 5) : null, what: `processor: ${beacon.cpu}%; here from ${least.toFixed(1)}% to ${most.toFixed(1)}%` },
     { ok: beacon.cpuSystem !== undefined ? beacon.cpuSystem <= beacon.cpu! && within(beacon.cpuSystem, [leastSystem, mostSystem], 0, 5) : null, what: `processor: of it, for the system (${beacon.cpuSystem}%; here from ${leastSystem.toFixed(1)}% to ${mostSystem.toFixed(1)}%)` },
@@ -215,7 +225,7 @@ function ofComputer(before: Reading, last: Reading): Verdict[] {
     // Only that there is some: it is never the same for two moments.
     { ok: traffic || null, what: `disk: read and written (${both([disk?.readBytesPerSec, disk?.writeBytesPerSec], [now.disk?.readBytesPerSec, now.disk?.writeBytesPerSec])})` },
     { ok: !battery === !now.battery && same(battery?.percent, now.battery?.percent) ? battery?.present === now.battery?.present && near(battery?.percent, battery?.ageMs, 2, (one) => one.battery?.percent) : null, what: `battery: ${both(battery, now.battery)}` },
-    { ok: isDeepStrictEqual(beacon.wear ?? null, now.battery?.wear ?? null) || null, what: `battery: how worn it is (${both(beacon.wear, now.battery?.wear)})` },
+    { ok: isDeepStrictEqual(battery?.wear ?? null, now.battery?.wear ?? null) || null, what: `battery: how worn it is (${both(battery?.wear, now.battery?.wear)})` },
     { ok: !gpu === !now.gpu ? gpu?.name === now.gpu?.name : null, what: `GPU: ${both(gpu, now.gpu)}` },
     { ok: same(temp?.cpuC, now.temp?.cpuC) && same(temp?.gpuC, now.temp?.gpuC) ? near(temp?.cpuC, temp?.ageMs, 20, (one) => one.temp?.cpuC) && near(temp?.gpuC, temp?.ageMs, 20, (one) => one.temp?.gpuC) : null, what: `temperature: ${both(temp, now.temp)}` },
     { ok: samePower || null, what: `power: ${both(power, now.power)}` },
@@ -285,6 +295,15 @@ async function main(): Promise<void> {
   const self = lists.both?.[1].list.rows.find(({ pid }) => pid === process.pid)
   console.log(`     this process: ${JSON.stringify({ ...self, user: self?.user === os.userInfo().username ? '<me>' : self?.user })}`)
   checkAll(verdicts)
+  // How many, and not which: this may end up in a log that others read. A Mac says only those it has in use.
+  // One can come up or go down between the two, as Docker's do with their containers.
+  let [adapters, own, same]: [Adapter[], Adapter[], boolean] = [[], [], false]
+  await until(async () => {
+    ;[adapters, own] = [await reader.adapters(), ownAdapters()]
+    same = adapters.length > 0 && adapters.every((one) => own.some((other) => isDeepStrictEqual(one, other))) && (mac || adapters.length === own.length)
+    return same
+  }, 500)
+  check(same, `addresses: those of ${adapters.length} adapters; here of ${own.length}, and ${same ? 'the same' : 'others'}`)
 
   reader.close()
   const remain = await left(running)

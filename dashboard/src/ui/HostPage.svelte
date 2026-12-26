@@ -6,7 +6,7 @@
   import type { Look } from '../charts/plan.ts'
   import { COMING } from '../model/coming.ts'
   import { label, parentOf, systemOf, tagOf } from '../model/fleet.ts'
-  import { aboutHost, cardsOf, kindOf } from '../model/page.ts'
+  import { cardsOf, kindOf, type PageCard } from '../model/page.ts'
   import { canSsh, doubtOf, offersSsh, onWindows, troubleOf } from '../model/ssh.ts'
   import { isRead, statusOf } from '../model/status.ts'
   import { asideOf, howOf, lastWords } from '../model/story.ts'
@@ -43,6 +43,8 @@
   const aside = $derived(asideOf(seen, fleet))
   const kind = $derived(kindOf(seen, fleet.machines))
   const cards = $derived(cardsOf(host))
+  const first = $derived(cards.filter(({ last }) => !last))
+  const last = $derived(cards.filter(({ last }) => last))
   const live = $derived(isRead(seen))
   const parent = $derived(live ? parentOf(seen, fleet.machines) : null)
   let retrying = $state(false)
@@ -70,6 +72,14 @@
   /** Another host in the same page comes in with a short step, from its top. */
   const step = () => ({ y: 8, opacity: 0.2, duration: isCalm() ? 0 : 180 })
 </script>
+
+{#snippet cardsIn(some: PageCard[])}
+  <div class="cards">
+    {#each some as card (card.part)}
+      <PartCard {card} host={label(seen)} {look} {period} {now} {by} onby={(next) => (chosen = { host: machine.id, by: next })} onopen={() => panel.open({ panel: { host: machine.id, part: card.part } })} />
+    {/each}
+  </div>
+{/snippet}
 
 <header class="head">
   <button type="button" class="round" data-first aria-label={say('nav.back')} onclick={() => panel.back()}><Icon name="left" size={17} /></button>
@@ -102,12 +112,8 @@
         <button type="button" class="act" onclick={() => (doubt.act === 'join' ? panel.join(machine.id) : panel.connect(machine.id))}>{say(doubt.act === 'join' ? 'ssh.like.act' : 'ssh.check')}</button>
       </SaidCard>
     {/if}
-    {#if cards.length}
-      <div class="cards">
-        {#each cards as card (card.part)}
-          <PartCard {card} host={label(seen)} {look} {period} {now} {by} onby={(next) => (chosen = { host: machine.id, by: next })} onopen={() => panel.open({ panel: { host: machine.id, part: card.part } })} />
-        {/each}
-      </div>
+    {#if first.length}
+      {@render cardsIn(first)}
     {:else if coming}
       {#each COMING as height (height)}<Coming card {height} age={coming} />{/each}
     {/if}
@@ -118,7 +124,7 @@
       <button type="button" class="card link" onclick={() => panel.open({ page: parent.id })}><span>{say('page.parent', { host: label(parent) })}</span><Icon name="right" size={12} /></button>
     {/if}
     {#if seen.error}<section class="card"><h2>{say('page.error')}</h2><p class="mono">{seen.error}</p></section>{/if}
-    <p class="foot">{#each aboutHost(seen) as line, i (i)}{#if i}<br />{/if}{line}{/each}</p>
+    {#if last.length}{@render cardsIn(last)}{/if}
   </main>
 {/key}
 

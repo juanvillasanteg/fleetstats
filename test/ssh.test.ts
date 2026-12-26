@@ -114,7 +114,7 @@ describe('a Linux host', () => {
     assert.equal(net.iface, 'eth0')
     assert.deepEqual([net.rxBytesPerSec, net.txBytesPerSec], [1_000, 100])
     assert.deepEqual(beacon.system?.swap, { used: 0.5e6 * 1024, total: 2e6 * 1024 })
-    assert.deepEqual([beacon.system?.battery?.state, beacon.system?.battery?.watts, beacon.wear], ['discharging', -12, { capacity: { now: 46.2, new: 57, unit: 'Wh' }, cycles: [193] }])
+    assert.deepEqual([beacon.system?.battery?.state, beacon.system?.battery?.watts, beacon.system?.battery?.wear], ['discharging', -12, { capacity: { now: 46.2, new: 57, unit: 'Wh' }, cycles: [193] }])
     assert.deepEqual([beacon.system?.disk?.totalBytes, beacon.system?.disk?.usedBytes, beacon.system?.disk?.volumes?.map(({ name }) => name)], [1e8 * 1024, 3e7 * 1024, ['/']])
     assert.deepEqual([list!.full, list!.own], [true, true])
     assert.equal(list!.rows[1]!.cpu, 50)
@@ -418,7 +418,7 @@ describe('a host that does not go well', () => {
 
   test('that never answers does not keep the others waiting, however many there are', () => inStoppedTime(async ({ pass }) => {
     const time = new FakeTime(1_800_000_000_000)
-    const never = { read: () => new Promise<never>(() => undefined), close: () => undefined }
+    const never = { read: () => new Promise<never>(() => undefined), adapters: async () => [], close: () => undefined }
     const well = linuxHost({ up: 1_000 })
     const { reader } = reading(well.answers)
     const ids = ['a', 'b', 'c', 'd', 'well'].map((name) => `env-${name}`)
@@ -750,7 +750,7 @@ describe('a Mac', () => {
     assert.deepEqual(net, { iface: 'en0', rxBytesPerSec: 1_000, txBytesPerSec: 500 })
     assert.deepEqual([temp?.cpuC, temp?.gpuC, gpu?.percent], [62, 48, 12])
     assert.deepEqual([battery?.percent, battery?.state, battery?.minutesRemaining, battery?.watts], [81, 'discharging', 65, -11.4])
-    assert.deepEqual([beacon.wear, mac.asked.filter((question) => question.endsWith('battery')).length], [{ capacity: { now: 4_100, new: 5_000, unit: 'mAh' }, cycles: [193] }, 1], 'asked of the helper that is running already')
+    assert.deepEqual([beacon.system?.battery?.wear, mac.asked.filter((question) => question.endsWith('battery')).length], [{ capacity: { now: 4_100, new: 5_000, unit: 'mAh' }, cycles: [193] }, 1], 'asked of the helper that is running already')
     assert.deepEqual(disk?.volumes?.map(({ name, totalBytes, main }) => [name, totalBytes, main]), [['Example HD', 2e8 * 1024, true], ['Example Disk', 2e8 * 1024, undefined]])
     const app = list!.rows.find(({ pid }) => pid === 321)!
     assert.deepEqual([app.name, app.user, app.mem], ['Example App', 'example', 300 * 2 ** 20])

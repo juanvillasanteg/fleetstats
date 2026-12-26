@@ -2,6 +2,7 @@ import { assert, describe, test } from 'orca/testing'
 import { FAST_LINGER_MS, FleetPoller, LOCAL_ID, type PollerDeps } from '../src/poller.ts'
 import { readSettings } from '../src/settings.ts'
 import { encodeBeacon } from '../src/beacon.ts'
+import type { About, BatteryReading } from '../src/model.ts'
 import { sshReader } from '../src/ssh.ts'
 import {
   beaconLogs,
@@ -549,10 +550,10 @@ describe('tiers and the beacon', () => {
     t.state.plugins.set('env-a', runningPlugin())
     const wear = { capacity: { now: 46.2, new: 57, unit: 'Wh' as const }, cycles: [193] }
     const lines: { ts: number; level: string; line: string }[] = []
-    const write = (seq: number, watts: number, told?: object): void => {
+    const write = (seq: number, watts: number, told?: Partial<BatteryReading>): void => {
       const at = t.time.now() + SKEW
-      const battery = { present: true, percent: 47, state: watts < 0 ? 'discharging' : 'charging', source: watts < 0 ? 'battery' : 'ac', minutesRemaining: 90, watts } as const
-      lines.push({ ts: at, level: 'info', line: encodeBeacon(localSample({ t: at, system: { net: null, disk: null, gpu: null, battery } }), { run: 'run-r', seq, intervalMs: 5_000, ...told })! })
+      const battery = { present: true, percent: 47, state: watts < 0 ? 'discharging' : 'charging', source: watts < 0 ? 'battery' : 'ac', minutesRemaining: 90, watts, ...told } as const
+      lines.push({ ts: at, level: 'info', line: encodeBeacon(localSample({ t: at, system: { net: null, disk: null, gpu: null, battery } }), { run: 'run-r', seq, intervalMs: 5_000 })! })
     }
     // Only what it wrote since the last time is there to be read.
     t.state.logs.set('env-a', () => envelope({ pluginKey: 'local.fleetstats', lines: lines.splice(0) }))
@@ -578,6 +579,34 @@ describe('tiers and the beacon', () => {
     assert.deepEqual([state.tier, state.cpu.percent, state.beacon.state, state.beacon.pluginKey], ['full', 37, 'fresh', 'someone.fleet-monitor'])
     assert.ok(history.size >= 10, 'with the readings it had written before')
     assert.ok(t.poller.coresOf('env-a'))
+  })
+
+  test('what a machine is stays while it says no more of it, and until its worker starts again', async () => {
+    const t = setup({ envs: [env] })
+    t.state.plugins.set('env-a', runningPlugin())
+    let run = 'run-a'
+    let seq = 0
+    let about: About | undefined = { system: 'Example Linux 12' }
+    t.state.logs.set('env-a', () => {
+      const at = t.time.now() + SKEW
+      return envelope({ lines: [{ ts: at, line: encodeBeacon(localSample({ t: at, about }), { run, seq: (seq += 1), intervalMs: 5_000 }) }] })
+    })
+    const said = async () => {
+      t.time.advance(400_000)
+      await t.poller.runOnce()
+      return t.machine('env-a')!.state.host.about
+    }
+    assert.deepEqual(await said(), { system: 'Example Linux 12' })
+    // A line with no room for it, and one that says something else.
+    about = undefined
+    assert.deepEqual(await said(), { system: 'Example Linux 12' })
+    about = { system: 'Example Linux 13' }
+    assert.deepEqual(await said(), about)
+    // Another worker, of another version perhaps: only what it says.
+    run = 'run-b'
+    about = undefined
+    assert.equal(await said(), undefined)
+    assert.ok(!('about' in t.machine('env-a')!.state.host))
   })
 
   test('a beacon older than three intervals on the remote clock is stale: basic tier', async () => {

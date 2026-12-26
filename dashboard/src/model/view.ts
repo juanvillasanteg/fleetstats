@@ -1,6 +1,7 @@
 // What a host's page and the panels of its components are made of: cards and blocks, as data. The
 // functions of parts/ choose them for each host, and ui/blocks/Block.svelte draws each kind.
 import type { Spec, Style } from '../charts/plan.ts'
+import type { Adapter } from '../../../src/model.ts'
 import { isIn, known, NOTHING, type Series } from '../charts/slots.ts'
 import type { Cores } from '../data/cores.ts'
 import type { CoresView } from '../data/prefs.ts'
@@ -25,6 +26,8 @@ export type Host = {
   by: 'cpu' | 'memory'
   /** For how long its first readings have been on their way, if they are. */
   coming: Age | null
+  /** Its local addresses, while something shows them: none of a host that is only paired. */
+  adapters: readonly Adapter[]
 }
 
 export type Figure = { value: string; unit: string; red?: boolean }
@@ -75,6 +78,11 @@ type Told = { tone: Part; mark?: string }
 
 export type Share = { name: string; value: number; text: string; kind: 'part' | 'rest' | 'free' }
 export type Tube = { name: string; full: number; value: string }
+/** Something that is worth a figure and no graph. */
+export type Stat = { icon: 'uptime' | 'processes' | 'latency'; value: string; name: string }
+/** A place for a module of memory, and what is in it; `mark` is its number, when something is said of it by
+ *  that. What is built in has no slot. */
+export type Slot = { size: string | null; type: string | null; fixed: boolean; mark: string }
 
 /** In a panel, over a block in a card of its own: its name, and a word or two and its figure at the other
  *  end. */
@@ -96,7 +104,11 @@ export type Block =
   /** `also` is something else of the same kind that is worth telling: its name, and how it is. `even`: it has
    *  the same colour however full it is. */
   | (Titled & { kind: 'fill'; full: number; left: string; right: string; also?: Row | null; even?: true })
-  | (Titled & { kind: 'table'; rows: Row[] })
+  /** `long`: one under another in a card too, because their values take most of a line. */
+  | (Titled & { kind: 'table'; rows: Row[]; long?: boolean })
+  | { kind: 'stats'; stats: Stat[] }
+  /** `dense`: there are so many that each has room for its size alone. */
+  | (Titled & { kind: 'slots'; slots: Slot[]; dense: boolean; rows: Row[] })
   | { kind: 'note'; text: string }
 
 /** What only a panel has: the processor, the cores over time, seen in one of two ways, and every process,
@@ -114,8 +126,8 @@ export type CardView = {
   figure: Figure | null
   /** Beside the figure, or in its place where it is not known. */
   note: Note
-  /** After the note, where there is room for all of it. */
-  spare?: Note | null
+  /** What goes after the note for as much as there is room: the last is the first to go. */
+  more?: readonly string[]
   blocks: Block[]
   /** It takes the whole row, wherever it is. */
   wide?: boolean
@@ -133,6 +145,8 @@ export type PanelView = { about?: string | null; blocks: PanelBlock[]; none?: No
 /** What a component has to say of itself. */
 export type PartView = {
   name(): string
+  /** It is known also of a host that is not read now. */
+  always?: true
   /** Whether the host has it at all. What it has and could not be read is said, not hidden. */
   has(host: Host): boolean
   card(host: Host): CardView | null
@@ -153,9 +167,9 @@ type MaybeRow = readonly [name: string, value: string | null | undefined | false
 /** The rows whose value is known. */
 const knownOf = (rows: readonly MaybeRow[]): Row[] => rows.flatMap(([name, value]) => (value ? [{ name, value }] : []))
 /** Them as a table, if there is any. */
-export function table(rows: readonly MaybeRow[], title?: Note): Block[] {
+export function table(rows: readonly MaybeRow[], title?: Note, long = false): Block[] {
   const known = knownOf(rows)
-  return known.length ? [{ kind: 'table', ...(title && { title }), rows: known }] : []
+  return known.length ? [{ kind: 'table', ...(title && { title }), ...(long && { long }), rows: known }] : []
 }
 
 /** Readings are refreshed every minute at most: one older than this is told as old. */

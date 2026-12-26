@@ -1,10 +1,10 @@
 // The beacon's 1.2 keys (src/beacon.ts): network, disk, GPU, battery and the process-line flag,
 // round trip, hostile values, how a line too long sheds them, and 1.0.0 / 1.1.0 both ways.
 import { assert, describe, test } from 'orca/testing'
-import { BEACON_PREFIX, decodeBeacon, encodeBeacon, readBeaconLog, withWear } from '../src/beacon.ts'
+import { BEACON_PREFIX, decodeBeacon, encodeBeacon, readBeaconLog, withoutTold, withTold } from '../src/beacon.ts'
 import { toColumns } from '../src/history.ts'
 import { systemPointOf } from '../src/merge.ts'
-import type { BeaconRecord, MacSystem } from '../src/model.ts'
+import type { BatteryReading, BatteryWear, BeaconRecord, LocalSample, MacSystem } from '../src/model.ts'
 import * as v100 from './fixtures/beacon-1.0.0.ts'
 import * as v110 from './fixtures/beacon-1.1.0.ts'
 import { localSample, macMemory } from './helpers.ts'
@@ -112,56 +112,58 @@ describe('what a battery does, and how worn it is', () => {
     assert.equal('bw' in systemPointOf(SYSTEM), false)
   })
 
-  test('how worn it is goes only in a beacon that is told to say it, in few letters', () => {
-    const sample = localSample({ system: { ...inUse, battery: { ...inUse.battery!, wear } } })
-    const [plain, told, gone] = [encodeBeacon(sample, meta)!, encodeBeacon(sample, { ...meta, wear })!, encodeBeacon(sample, { ...meta, wear: null })!]
+  /** The same laptop, of whose battery this is known. */
+  const worn = (wear?: BatteryWear, over: Partial<BatteryReading> = {}): LocalSample => localSample({ system: { ...inUse, battery: { ...inUse.battery!, ...over, ...(wear && { wear }) } } })
+  const wearIn = (one: BeaconRecord | null) => one!.system!.battery!.wear
+
+  test('how worn it is takes few letters, and is left out of a beacon while it is as in the last one', () => {
+    const [told, plain] = [worn(wear), worn()].map((sample) => encodeBeacon(sample, meta)!) as [string, string]
     assert.ok(told.length - plain.length < 40, `${told.length - plain.length} characters more`)
-    assert.deepEqual([plain, told, gone].map((line) => decodeBeacon(line)!.wear), [undefined, wear, null])
-    assert.deepEqual(decodeBeacon(encodeBeacon(sample, { ...meta, wear: { capacity: { now: 4_100, new: 5_000, unit: 'mAh' } } }))!.wear, { capacity: { now: 4_100, new: 5_000, unit: 'mAh' } })
+    const inCharge = { capacity: { now: 4_100, new: 5_000, unit: 'mAh' as const } }
+    assert.deepEqual([told, plain, encodeBeacon(worn(inCharge), meta)!].map((line) => wearIn(decodeBeacon(line))), [wear, undefined, inCharge])
+    const after = (sample: LocalSample, before: LocalSample | null) => encodeBeacon(withoutTold(sample, before), meta)
+    assert.equal(after(worn(wear), null), told, 'the first one')
+    assert.equal(after(worn(wear), worn({ ...wear })), plain)
+    assert.equal(after(worn(wear), worn({ cycles: [192] })), told)
+    assert.equal(after(worn(), worn(wear)), plain)
   })
 
   test('and is then that of every beacon of the same run, until another one says otherwise', () => {
-    const line = (seq: number, told?: object, run = 'run-a', system = inUse) => ({ ts: seq, level: 'info', line: encodeBeacon(localSample({ system }), { ...meta, run, seq, ...told })! })
+    const line = (seq: number, sample = worn(), run = 'run-a') => ({ ts: seq, level: 'info', line: encodeBeacon(sample, { ...meta, run, seq })! })
     const read = (lines: object[], before: BeaconRecord | null = null): BeaconRecord | null => {
       const { records, latest } = readBeaconLog(lines)
-      return withWear(latest, records, before)
+      return withTold(latest, records, before)
     }
-    const first = read([line(1, { wear }), line(2), line(3)])
-    assert.deepEqual([first!.seq, first!.system!.battery!.wear, first!.system!.battery!.percent], [3, wear, 47])
+    const first = read([line(1, worn(wear)), line(2), line(3)])
+    assert.deepEqual([first!.seq, wearIn(first), first!.system!.battery!.percent], [3, wear, 47])
     const second = read([line(4), line(5)], first)
-    assert.deepEqual([second!.seq, second!.system!.battery!.wear], [5, wear], 'from the last time the log was read')
-    assert.deepEqual(read([line(6)], second)!.system!.battery!.wear, wear, 'and the time before that')
+    assert.deepEqual([second!.seq, wearIn(second)], [5, wear], 'from the last time the log was read')
+    assert.deepEqual(wearIn(read([line(6)], second)), wear, 'and the time before that')
     const another = { cycles: [1] }
-    assert.deepEqual(read([line(4), line(5, { wear: another }), line(6)], first)!.system!.battery!.wear, another)
-    for (const [lines, why] of [[[line(4, { wear: null }), line(5)], 'it is not known any more'], [[line(1, {}, 'run-b')], 'another run'], [[line(4, {}, 'run-a', { ...inUse, battery: { ...inUse.battery!, present: false } })], 'it was taken out']] as const) {
-      assert.equal(read([...lines], first)!.system!.battery!.wear, undefined, why)
-    }
+    assert.deepEqual(wearIn(read([line(4), line(5, worn(another)), line(6)], first)), another)
+    assert.equal(wearIn(read([line(1, worn(), 'run-b')], first)), undefined, 'another run')
+    assert.equal(wearIn(read([line(4, worn(undefined, { present: false }))], first)), undefined, 'it was taken out')
     assert.equal(read([], first), null)
   })
 
   test('hostile values are bounded or dropped', () => {
-    for (const w of ['14', 1e9, null, Number.NaN]) assert.equal('watts' in wire({ bt: { b: 1, w } }).system!.battery!, false, String(w))
-    assert.equal('watts' in wire({ bt: { b: 0, w: -14 } }).system!.battery!, false)
-    for (const bh of [{ f: 1e9, n: 1e9 }, { f: 40, n: -1 }, { c: [0] }, { c: Array(500).fill('x') }, { f: 46.2 }]) assert.equal(wire({ bh }).wear, null, JSON.stringify(bh).slice(0, 40))
-    for (const bh of ['x', 7, [], null]) assert.equal(wire({ bh }).wear, undefined, 'nothing is said')
-    assert.equal(wire({ bh: { c: Array(500).fill(9) } }).wear!.cycles!.length, 8)
-  })
-
-  test('a line too long goes without it', () => {
-    const tight = encodeBeacon(localSample({ hostname: 'h'.repeat(200), system: inUse, macMemory: macMemory() }), { ...meta, wear }, 700)!
-    const back = decodeBeacon(tight)!
-    assert.deepEqual([back.system, back.wear], [undefined, undefined])
+    const battery = (bt: object) => wire({ bt: { b: 1, ...bt } }).system!.battery!
+    for (const w of ['14', 1e9, null, Number.NaN]) assert.equal('watts' in battery({ w }), false, String(w))
+    assert.equal('watts' in battery({ b: 0, w: -14 }), false)
+    for (const h of [{ f: 1e9, n: 1e9 }, { f: 40, n: -1 }, { c: [0] }, { c: Array(500).fill('x') }, { f: 46.2 }, 'x', 7, [], null]) assert.equal('wear' in battery({ h }), false, JSON.stringify(h).slice(0, 40))
+    assert.equal('wear' in battery({ b: 0, h: { c: [193] } }), false)
+    assert.equal(battery({ h: { c: Array(500).fill(9) } }).wear!.cycles!.length, 8)
   })
 })
 
 describe('compatibility', () => {
   test('1.0.0 and 1.1.0 read a beacon that says what the battery does, and one that says it is in use while plugged in', () => {
-    const battery = { present: true, percent: 62, state: 'discharging', source: 'ac', minutesRemaining: 200, watts: -8 } as const
-    const line = encodeBeacon(localSample({ system: { ...SYSTEM, battery } }), { ...meta, wear: { cycles: [193] } })!
+    const battery = { present: true, percent: 62, state: 'discharging', source: 'ac', minutesRemaining: 200, watts: -8, wear: { cycles: [193] } } satisfies BatteryReading
+    const line = encodeBeacon(localSample({ system: { ...SYSTEM, battery } }), meta)!
     for (const old of [v100, v110]) assert.deepEqual([old.decodeBeacon(line)!.seq, old.decodeBeacon(line)!.cpu], [7, localSample().cpu!.total])
     // What an earlier version of this one reads: every key it knows means what it did.
-    const { w, ...bt } = (JSON.parse(line.slice(BEACON_PREFIX.length)) as { bt: Record<string, unknown> }).bt
-    assert.deepEqual([w, bt], [-8, { b: 1, p: 62, st: 'd', ps: 'a', m: 200 }])
+    const { w, h, ...bt } = (JSON.parse(line.slice(BEACON_PREFIX.length)) as { bt: Record<string, unknown> }).bt
+    assert.deepEqual([w, h, bt], [-8, { c: [193] }, { b: 1, p: 62, st: 'd', ps: 'a', m: 200 }])
   })
 
 
