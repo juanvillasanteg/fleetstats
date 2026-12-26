@@ -255,7 +255,7 @@ function fakeWindows(options: { heavyAllowed?: () => boolean; exec?: ExecFile } 
     bat: { line: 1, flag: 8, pct: 70, secs: -1 } as unknown,
     temp: null as unknown,
     pow: null as unknown,
-    vms: { t: 70_000 } as unknown,
+    vms: { t: 70_000, s: 9 } as unknown,
     fail: new Set<string>()
   }
   const calls: string[] = []
@@ -322,16 +322,16 @@ describe('WindowsSystemReader', () => {
 
   test('how long the virtual machines have run is said to who asks', async () => {
     const win = fakeWindows()
-    const said: (number | null)[] = []
-    const heard = (ms: number | null): void => void said.push(ms)
+    const said: unknown[] = []
+    const heard = (guests: unknown): void => void said.push(guests)
     await win.reader.refresh(true, heard)
     assert.deepEqual(win.calls.slice(0, 2), ['vms', 'net'])
     win.state.vms = null
     await win.reader.refresh(true, heard)
-    assert.deepEqual(said, [70_000, null])
+    assert.deepEqual(said, [{ ms: 70_000, since: 9 }, null])
     await win.reader.refresh(true)
     assert.equal(win.count('vms'), 2, 'nor is it asked when nobody wants to know')
-    assert.deepEqual([{ t: 0 }, { t: -1 }, { t: '5' }, {}, null, 5].map(parseVmsAnswer), [0, null, null, null, null, null])
+    assert.deepEqual([{ t: 0, s: 0 }, { t: -1, s: 0 }, { t: '5', s: 0 }, { t: 5 }, { s: 5 }, null, 5].map(parseVmsAnswer), [{ ms: 0, since: 0 }, null, null, null, null, null, null])
   })
 
   test('it is asked before all that waits, and also while the rest of an earlier reading is being read, but once at a time', async () => {
@@ -340,14 +340,14 @@ describe('WindowsSystemReader', () => {
     const reader = new WindowsSystemReader({ host, mono: () => 0, statfs: () => null, platform: 'win32', env: {}, heavyAllowed: () => false })
     const commands = (): string[] => asked.splice(0).map(({ command, ahead }) => (ahead ? `${command} first` : command))
     const told: [string, number | null][] = []
-    const refresh = (name: string): Promise<void> => reader.refresh(false, (ms) => void told.push([name, ms]))
+    const refresh = (name: string): Promise<void> => reader.refresh(false, (guests) => void told.push([name, guests?.ms ?? null]))
     const first = refresh('first')
     const answers = [...asked]
     assert.deepEqual(commands(), ['vms first', 'net', 'mem', 'bat', 'vol'])
     const second = refresh('second')
     assert.deepEqual(commands(), [], 'it is on its way')
     const answer = (command: string, value: unknown): void => answers.find((one) => one.command === command)!.answer(value)
-    answer('vms', { t: 5 })
+    answer('vms', { t: 5, s: 0 })
     await flush()
     const third = refresh('third')
     answers.push(...asked)
@@ -357,7 +357,7 @@ describe('WindowsSystemReader', () => {
     for (const command of ['net', 'mem', 'bat', 'vol']) answer(command, null)
     await flush()
     assert.deepEqual([told, over], [[['first', 5], ['second', 5]], 2], 'who waits for the third waits for this too')
-    answers.at(-1)!.answer({ t: 6 })
+    answers.at(-1)!.answer({ t: 6, s: 0 })
     await flush()
     assert.deepEqual([told.slice(2), over], [[['third', 6]], 3])
   })
