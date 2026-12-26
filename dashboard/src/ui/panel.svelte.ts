@@ -11,7 +11,7 @@ import { CORE_MINUTES, MINUTES, pastKeeper } from '../data/past.ts'
 import { openLink } from '../data/links.ts'
 import { DEFAULTS, loadPrefs, savePrefs, storeOf, type Place, type Prefs } from '../data/prefs.ts'
 import { sshLine, type SshLine } from '../data/ssh.ts'
-import { unitSetting } from '../data/unit.ts'
+import { unitSetting, type UnitLine } from '../data/unit.ts'
 import { comingOf, withRoom, type Room } from '../model/coming.ts'
 import { arrange, type Fleet, type Machine } from '../model/fleet.ts'
 import { cardOf, type Card, type Part } from '../model/host.ts'
@@ -38,8 +38,8 @@ export class Panel {
   #orca: FrameOrca
   #feed: Feed
   #ssh: SshLine
-  /** Changes the unit of the temperatures, in Orca; false when it did not keep it. */
-  readonly chooseUnit: (fahrenheit: boolean) => Promise<boolean>
+  /** The unit of the temperatures, in Orca. */
+  readonly unit: UnitLine
   #unit: boolean | null = $state(null)
   prefs: Prefs = $state(loadPrefs(this.#store))
   view: FleetView | null = $state.raw(null)
@@ -174,10 +174,12 @@ export class Panel {
   constructor(orca: FrameOrca) {
     this.#orca = orca
     this.#ssh = sshLine(orca)
-    this.chooseUnit = unitSetting(orca.settings, (fahrenheit) => (this.#unit = fahrenheit))
+    this.unit = unitSetting(orca.settings, (fahrenheit) => (this.#unit = fahrenheit))
     this.#feed = openFeed(orca, this.#watching(), (view, now) => {
       this.#cores.record(view.machines)
       this.#expect(view)
+      // It may be an old one, so what it says is only a reason to ask.
+      if (view.ready && this.#ready && view.fahrenheit !== this.#ready.fahrenheit) this.unit.check()
       this.view = view
       this.now = now
       this.#look()
@@ -265,7 +267,6 @@ export class Panel {
     this.#use()
     this.settings = true
     this.#ssh.setup().then(({ chosen }) => (this.chosen = chosen), () => (this.chosen = []))
-    // Once is enough: each time, the worker runs a command.
     if (this.#orcaVersion === null) void this.#feed.orcaVersion().then((version) => (this.#orcaVersion = version))
   }
   /** Opens a page in the browser; false when it cannot be. */

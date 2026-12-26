@@ -15,6 +15,7 @@ import { readCoreGroups } from '../src/core-groups.ts'
 import { LinuxSystemReader, NVIDIA_VERSION_PATH, PROC_MOUNTINFO_PATH, PROC_OSRELEASE_PATH } from '../src/linux-system.ts'
 import { MacMemoryReader } from '../src/mac-memory.ts'
 import { MacSystemReader } from '../src/mac-system.ts'
+import { readOrcaVersion } from '../src/orca-version.ts'
 import { openOwnPanel } from '../src/open-panel.ts'
 import { FleetPoller } from '../src/poller.ts'
 import { ProcessSampler, PS_ARGS, PS_PATH } from '../src/processes.ts'
@@ -75,8 +76,8 @@ async function windows(): Promise<void> {
   killTree({ pid: 4242, kill: () => true }, 'win32', { systemRoot: 'D:\\Windows' })
 }
 
-/** Everything asked of Orca's command: by the poller, for this computer and a paired one, and to
- *  show the panel. */
+/** Everything asked of Orca's command: by the poller, for this computer and a paired one, to show the
+ *  panel, and which version it is. */
 async function orca(): Promise<void> {
   const cli = createProcessRunner(() => '/opt/orca/orca')
   const time = new FakeTime(1_800_000_000_000)
@@ -97,6 +98,7 @@ async function orca(): Promise<void> {
   await poller.whenIdle()
   poller.stop()
   await openOwnPanel(run, 'fleetstats', null)
+  await readOrcaVersion(run)
 }
 
 async function ssh(): Promise<void> {

@@ -161,12 +161,6 @@ export function parseLocalHostName(envelope: Envelope): string | null {
   return null
 }
 
-/** This Orca's version, from `orca status --json`; null when the answer has none. */
-export function parseOrcaVersion(envelope: Envelope): string | null {
-  const version = envelope.ok ? record(record(envelope.result).runtime).appVersion : null
-  return isPluginVersion(version) ? version : null
-}
-
 export type RemotePluginInfo = {
   state: 'running' | 'installed' | 'absent'
   /** Keys to read beacons from, best first. */

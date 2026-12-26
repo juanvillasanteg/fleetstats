@@ -10,7 +10,8 @@ import type { ProcessTable } from './processes.ts'
 import type { CliResolution, CommandRunner } from './cli.ts'
 import type { CliInfo, LocalSample, Showing } from './model.ts'
 import { openOwnPanel, SHOW_COMMAND_ID } from './open-panel.ts'
-import { parseEnvelope, parseOrcaVersion, record } from './parse.ts'
+import { readOrcaVersion } from './orca-version.ts'
+import { record } from './parse.ts'
 import { FleetPoller, LOCAL_ID } from './poller.ts'
 import { readSettings, type FleetSettings } from './settings.ts'
 import { isSshAlias, isTime } from './bounds.ts'
@@ -335,6 +336,8 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     if (!ssh || !known || !isSshAlias(alias)) throw Object.assign(new Error('needs { id, alias } of a host that can be read over SSH'), { code: 'invalid_params' })
     return { id, alias }
   }
+  /** Asked for once, when a panel first wants it: an Orca that is updated starts the worker again. */
+  let orcaVersion: Promise<string | null> | null = null
   const disposables: { dispose(): void }[] = []
   disposables.push(
     orca.panels.handle('fleet.snapshot', (input) => {
@@ -385,11 +388,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       activePoller.heartbeat()
       return { ok: activePoller.retry(id) }
     }),
-    // For who reports a problem. Orca does not tell a plugin which version it is: its command does.
-    orca.panels.handle('fleet.about', async () => {
-      const { stdout, stderr } = await runner.run(['status', '--json'], { timeoutMs: 10_000 })
-      return { orca: parseOrcaVersion(parseEnvelope(stdout, stderr)) }
-    }),
+    orca.panels.handle('fleet.about', async () => ({ orca: await (orcaVersion ??= readOrcaVersion(runner.run)) })),
     orca.panels.handle('fleet.ssh', () => ssh?.setup() ?? { chosen: [], aliases: [] }),
     // The one request that connects to something new: the panel sends it when its button is pressed.
     orca.panels.handle('fleet.testSsh', async (input) => {
@@ -418,6 +417,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     if (next.cliPath !== settings.cliPath) {
       cli = deps.resolveCli(next.cliPath)
       if (cli.error) logOnce('cli', cli.error)
+      orcaVersion = null
     }
     settings = next
     if (language.apply(next.language)) languageChanged()

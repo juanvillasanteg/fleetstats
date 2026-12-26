@@ -9,7 +9,7 @@ const kept = (fahrenheit: unknown) => fakeSettings({ fahrenheit })
 /** A panel over these settings, with all that it was told. */
 function panel(settings: FrameSettings) {
   const told: (boolean | null)[] = []
-  return { told, now: () => told.at(-1), choose: unitSetting(settings, (fahrenheit) => told.push(fahrenheit)) }
+  return { told, now: () => told.at(-1), choose: unitSetting(settings, (fahrenheit) => told.push(fahrenheit)).choose }
 }
 
 test('it starts as it is in Orca, and is changed there and not here', async () => {

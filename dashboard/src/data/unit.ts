@@ -10,9 +10,15 @@ export type FrameSettings = {
   onDidChange(listener: (change: { key: string }) => void): { dispose(): void }
 }
 
-/** Tells whether it is °F, now and after every change; null when Orca does not say. Returns what changes it, which
- *  gives false when Orca did not keep it, unless another has been pressed since. */
-export function unitSetting(settings: FrameSettings, tell: (fahrenheit: boolean | null) => void): (fahrenheit: boolean) => Promise<boolean> {
+export type UnitLine = {
+  /** Changes it; false when Orca did not keep it, unless another has been pressed since. */
+  choose(fahrenheit: boolean): Promise<boolean>
+  /** Asks Orca again, when something else says that it has changed. */
+  check(): void
+}
+
+/** Tells whether it is °F, now and after every change; null when Orca does not say. */
+export function unitSetting(settings: FrameSettings, tell: (fahrenheit: boolean | null) => void): UnitLine {
   let reads = 0
   let presses = 0
 
@@ -28,10 +34,13 @@ export function unitSetting(settings: FrameSettings, tell: (fahrenheit: boolean 
   })
   void read()
 
-  return async (fahrenheit) => {
-    const own = (presses += 1)
-    const kept = await settings.set(KEY, fahrenheit).then(() => true, () => false)
-    if (kept) await read(fahrenheit)
-    return kept || own !== presses
+  return {
+    async choose(fahrenheit) {
+      const own = (presses += 1)
+      const kept = await settings.set(KEY, fahrenheit).then(() => true, () => false)
+      if (kept) await read(fahrenheit)
+      return kept || own !== presses
+    },
+    check: () => void read()
   }
 }

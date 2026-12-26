@@ -188,10 +188,14 @@ export const en = {
   'settings.unit.celsius': 'Celsius, °C',
   'settings.unit.fahrenheit': 'Fahrenheit, °F',
   'settings.unit.refused': 'Orca did not save it, so nothing has changed. Try again in a moment.',
+  'settings.scale': 'CPU of each process',
+  'settings.scale.machine': 'Of the whole CPU',
+  'settings.scale.machine.label': 'Share of the whole CPU',
+  'settings.scale.core': 'Of one core',
+  'settings.scale.core.label': 'Share of one core',
   'settings.about.name': 'FleetStats',
   'settings.version': 'Version {version}',
   'settings.report': 'Report a problem',
-  'settings.report.about': 'A report opens on GitHub and is public. Read it before you send it.',
   'settings.star': 'Star on GitHub',
   'settings.unopened': 'Orca could not open it. Copy the address and open it in your browser:',
   'settings.hosts': 'Hosts',
@@ -303,9 +307,6 @@ export const en = {
   'page.answers': 'Answers in {time}',
   'page.about.processor': '{model}, {cores}',
   'page.about.memory': '{size} of memory',
-  'menu.scale': 'CPU of a process',
-  'menu.scale.machine': 'Share of the whole CPU',
-  'menu.scale.core': 'Share of one core',
 
   // What explains a figure or a title, for whoever points at it and for a screen reader: what is in
   // sight is a word or two

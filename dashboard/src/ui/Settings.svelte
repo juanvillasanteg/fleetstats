@@ -2,6 +2,7 @@
      sample is the real drawing, with what is chosen in the other row. -->
 <script lang="ts">
   import { COLORS, RATES, STYLES } from '../data/prefs.ts'
+  import { SCALES } from '../model/processes.ts'
   import { rowsOf } from '../model/ssh.ts'
   import { figure, say } from '../text/index.ts'
   import { pace } from '../text/figures.ts'
@@ -12,16 +13,20 @@
   import Segments from './Segments.svelte'
 
   let { panel }: { panel: Panel } = $props()
-  const { style, colors, rate } = $derived(panel.prefs)
+  const { style, colors, rate, scale } = $derived(panel.prefs)
+  const scales = SCALES.map((value) => ({ value, text: say(`settings.scale.${value}`), label: say(`settings.scale.${value}.label`) }))
   const units = [{ value: false, text: say('unit.celsius.short'), label: say('settings.unit.celsius') }, { value: true, text: say('unit.fahrenheit.short'), label: say('settings.unit.fahrenheit') }]
   const hosts = $derived(rowsOf(panel.machines, panel.listed ? panel.chosen : []))
   const rates = RATES.map((value) => ({ value: value as number, text: figure(value / 1_000, value < 1_000 ? 1 : 0), label: say('settings.rate.every', { time: pace(value) }) }))
 
-  /** The unit that Orca did not keep. Once it is the one there is, there is nothing to say. */
+  /** The unit that Orca did not keep, until it is the one there is. */
   let refused = $state<boolean | null>(null)
+  $effect.pre(() => {
+    if (refused === panel.fahrenheit) refused = null
+  })
   async function chooseUnit(fahrenheit: boolean): Promise<void> {
     refused = null
-    if (!(await panel.chooseUnit(fahrenheit))) refused = fahrenheit
+    if (!(await panel.unit.choose(fahrenheit))) refused = fahrenheit
   }
   /** The page that could not be opened, for the person to open it. */
   let unopened = $state<string | null>(null)
@@ -62,7 +67,11 @@
   <section class="card row">
     <h2>{say('settings.unit')}</h2>
     <Segments name={say('settings.unit')} options={units} value={panel.fahrenheit} onpick={chooseUnit} />
-    <div role="status">{#if refused !== null && refused !== panel.fahrenheit}<p class="about">{say('settings.unit.refused')}</p>{/if}</div>
+    <div role="status">{#if refused !== null}<p class="about">{say('settings.unit.refused')}</p>{/if}</div>
+  </section>
+  <section class="card row">
+    <h2>{say('settings.scale')}</h2>
+    <Segments name={say('settings.scale')} options={scales} value={scale} onpick={(value) => panel.choose({ scale: value })} />
   </section>
   <section class="card">
     <h2>{say('settings.hosts')}</h2>
@@ -94,7 +103,6 @@
         <div class="copy"><Copyable text={unopened} /></div>
       {/if}
     </div>
-    <p class="about">{say('settings.report.about')}</p>
   </section>
 </main>
 

@@ -525,7 +525,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }))
 
   test('a unit that was kept although its answer was lost is not said to have been refused', () =>
-    on({ live: false }, async (page) => {
+    on({ live: false, clock: true }, async (page) => {
       await page.evaluate(() => {
         const { settings } = window.fake
         const set = settings.set
@@ -537,8 +537,34 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await pressSettings(page)
       await chooseUnit(page, 'Fahrenheit')
       await page.locator('[aria-pressed="true"]', { hasText: '°F' }).waitFor()
-      await drawn(page)
+      await later(page)
       assert.equal(await page.getByText('Orca did not save it').count(), 0)
+    }))
+
+  test('that a unit was refused is not said again when it comes and goes from somewhere else', () =>
+    on({ live: false, clock: true, refuses: true }, async (page) => {
+      const said = page.getByText('Orca did not save it')
+      await pressSettings(page)
+      await chooseUnit(page, 'Fahrenheit')
+      await said.waitFor()
+      await page.evaluate(() => void (window.fake.settings.refuses = false))
+      await changeInOrca(page, true)
+      await said.waitFor({ state: 'detached' })
+      await changeInOrca(page, false)
+      await page.locator('[aria-pressed="true"]', { hasText: '°C' }).waitFor()
+      await later(page)
+      assert.equal(await said.count(), 0)
+    }))
+
+  test('a unit that is changed in Orca comes with the readings too, if Orca does not tell the panel', () =>
+    on({ live: false, clock: true }, async (page) => {
+      await pressSettings(page)
+      assert.deepEqual(await units(page), ['°C true', '°F false'])
+      // Written where Orca keeps it, with nobody told.
+      await page.evaluate(() => void (window.fake.settings.values.fahrenheit = true))
+      await read(page)
+      assert.deepEqual(await units(page), ['°C false', '°F true'])
+      assert.ok((await temperatures(page)).every((text) => !text.endsWith('C')))
     }))
 
   /** Opens the settings, and gives what is at the end of them. */
@@ -551,12 +577,12 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('the version is that of the manifest, and only what is pressed opens a page, with nothing of any host in it', async () => {
     for (const [scene, system] of [['full', 'Windows, x64'], ['ssh', 'Windows, x64'], ['one', 'macOS, arm64'], ['sparse', 'Linux, x64']] as const) {
-      await on({ scene, live: false }, async (page) => {
+      await on({ scene, live: false, clock: true }, async (page) => {
         const outside: string[] = []
         page.on('request', (request) => outside.push(request.url()))
         const about = await openAbout(page)
         assert.equal(await about.locator('h2').innerText().then((text) => text.replace(/\s+/g, ' ')), `FleetStats Version ${version}`)
-        await drawn(page)
+        await later(page)
         assert.deepEqual(await openedPages(page), [], 'nothing until it is pressed')
         await about.getByRole('button', { name: 'Report a problem' }).click()
         await about.getByRole('button', { name: 'Star on GitHub' }).click()
@@ -583,11 +609,11 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   })
 
   test('saying no to Orca is no error, and a page that cannot be opened leaves its address to be copied', async () => {
-    await on({ live: false, opens: 'cancelled' }, async (page) => {
+    await on({ live: false, clock: true, opens: 'cancelled' }, async (page) => {
       const about = await openAbout(page)
       const before = await about.innerText()
       await about.getByRole('button', { name: 'Star on GitHub' }).click()
-      await drawn(page)
+      await later(page)
       assert.deepEqual([await openedPages(page), await about.innerText()], [[REPOSITORY], before])
     })
     for (const opens of ['consent-unavailable', 'rate_limited', 'nowhere'] as const) {
@@ -2109,14 +2135,20 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await list.getByRole('button', { name: 'Copy PID' }).waitFor()
     }))
 
+  test('whoever chose the share of one core before it was in the settings still has it', () =>
+    on({ live: false, prefs: { [PREFS]: { scale: 'core' } } }, async (page) => {
+      await pressSettings(page)
+      assert.equal(await page.getByRole('button', { name: 'Share of one core' }).getAttribute('aria-pressed'), 'true')
+    }))
+
   test('the CPU of a process can be its share of one core, in every place it is said', () =>
     on({ ...at('linux-amd'), clock: true }, async (page) => {
       const share = async (): Promise<number> => Number.parseFloat(await card(page, 'processes').locator('li .cpu').first().innerText())
       await card(page, 'processes').getByText('python3.12').waitFor()
       await stop(page)
       const machine = await share()
-      await page.locator('[data-layer="page"]').getByRole('button', { name: 'Options' }).click()
-      await page.getByRole('menuitemcheckbox', { name: 'Share of one core' }).click()
+      await pressSettings(page)
+      await page.locator('[data-layer="settings"]').getByRole('button', { name: 'Share of one core' }).click()
       assert.ok(Math.abs((await share()) / machine - 32) < 2, 'it has 32 cores')
       assert.equal((await saved(page)).scale, 'core')
     }))
