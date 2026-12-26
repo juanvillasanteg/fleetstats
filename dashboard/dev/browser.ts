@@ -33,13 +33,13 @@ let fake: Promise<string> | undefined
 const fakeScript = (): Promise<string> =>
   (fake ??= build({ stdin: { contents: `import { fakeOrca } from './fake-orca.ts'\nwindow.fakeOrca = fakeOrca`, resolveDir: here('.') }, bundle: true, format: 'iife', write: false }).then(({ outputFiles }) => outputFiles[0]!.text))
 
-export type Shown = FakeOptions & { theme?: Theme; width?: number; height?: number; /** Pixels of the screen for each of the page's. */ scale?: number; calm?: boolean; /** The page's clock can be moved on: `page.clock`. Stopped, it only goes on so, from before the page opens. */ clock?: boolean | 'stopped'; prefs?: Record<string, unknown> }
+export type Shown = FakeOptions & { theme?: Theme; width?: number; height?: number; /** Pixels of the screen for each of the page's. */ scale?: number; calm?: boolean; /** The page's clock can be moved on: `page.clock`. Stopped, it only goes on so, from before the page opens. */ clock?: boolean | 'stopped'; /** The time zone it is in, when it is not that of this computer. */ zone?: string; /** Styles that it has from the start. */ css?: string; prefs?: Record<string, unknown> }
 
 /** Serves the panel as an Orca frame would in `context`: its page, with the theme and `window.orca`. */
-export async function serve(context: BrowserContext, { theme = 'dark', prefs, width: _w, height: _h, scale: _s, calm: _c, clock: _k, ...options }: Shown): Promise<void> {
+export async function serve(context: BrowserContext, { theme = 'dark', prefs, width: _w, height: _h, scale: _s, calm: _c, clock: _k, zone: _z, css = '', ...options }: Shown): Promise<void> {
   const tokens = Object.entries(THEMES[theme]).map(([name, value]) => `--orca-${name}:${value}`).join(';')
   const script = `${await fakeScript()};window.fake=fakeOrca(${JSON.stringify(options)});window.orca=window.fake.orca;${prefs ? `if(!localStorage.length)for(const [k,v] of Object.entries(${JSON.stringify(prefs)}))localStorage.setItem(k,JSON.stringify(v))` : ''}`
-  const shell = `<style>:root{${tokens}}</style><script>document.documentElement.classList.add('${theme}');${script}</script>`
+  const shell = `<style>${css}:root{${tokens}}</style><script>document.documentElement.classList.add('${theme}');${script}</script>`
   const panel = readFileSync(here('../dist/index.html'), 'utf8').replace('<head>', (head) => head + shell)
   await context.route(`${ORIGIN}/**`, (route) => (new URL(route.request().url()).pathname === '/' ? route.fulfill({ contentType: 'text/html', body: panel }) : route.fulfill({ status: 404 })))
 }
@@ -50,7 +50,7 @@ const START = Date.UTC(2027, 0, 15, 8, 0, 1)
 
 /** Opens the panel in a page of its own, once it has drawn. */
 export async function show(browser: Browser, shown: Shown = {}): Promise<Page> {
-  const context = await browser.newContext({ viewport: { width: shown.width ?? 406, height: shown.height ?? 1060 }, deviceScaleFactor: shown.scale ?? 1, reducedMotion: shown.calm ? 'reduce' : 'no-preference' })
+  const context = await browser.newContext({ viewport: { width: shown.width ?? 406, height: shown.height ?? 1060 }, deviceScaleFactor: shown.scale ?? 1, reducedMotion: shown.calm ? 'reduce' : 'no-preference', ...(shown.zone && { timezoneId: shown.zone }) })
   await serve(context, shown)
   const page = await context.newPage()
   // Only what is broken takes this long, or a very busy computer to open a page.

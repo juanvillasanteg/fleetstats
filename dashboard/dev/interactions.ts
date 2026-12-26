@@ -519,7 +519,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('an icon has the colour of the text or its grey in every palette', async () => {
     for (const theme of ['dark', 'light'] as const) {
-      await on({ ...at('linux-amd', 'power'), theme }, async (page) => {
+      await on({ ...at('local', 'power'), scene: 'linux', theme }, async (page) => {
         for (const colors of COLORS) {
           await choose(page, { colors })
           await sheet(page).locator('td').first().waitFor()
@@ -1541,7 +1541,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }))
 
   test('the watts of both chips are one on top of the other, and pointing at them says each one and the total of that moment', () =>
-    on({ ...at('linux-amd', 'power'), clock: true }, async (page) => {
+    on({ ...at('local', 'power'), scene: 'linux', clock: true }, async (page) => {
       const pair = sheet(page).locator('[data-graph="power"]')
       const cells = (): Promise<string[][]> => pair.locator('tr').evaluateAll((all) => all.map((row) => [...row.children].map((cell) => cell.textContent!.trim()))).then((all) => all.map((row) => row.map(plain)))
       const sums = ([, cpu, gpu, total]: string[][]): void => {
@@ -1569,7 +1569,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   for (const theme of ['dark', 'light'] as const) for (const style of STYLES) {
     test(`the two parts of a graph differ in how light they are, as ${style}, in every palette of the ${theme} theme`, () =>
-      on({ ...at('linux-amd', 'power'), theme }, async (page) => {
+      on({ ...at('local', 'power'), scene: 'linux', theme }, async (page) => {
         for (const colors of COLORS) {
           await choose(page, { colors, style })
           await sheet(page).locator('td').first().waitFor()
@@ -1796,7 +1796,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   for (const theme of ['dark', 'light'] as const) {
     test(`the squares under the graph of the watts have the colours of what is drawn, in every palette of the ${theme} theme`, () =>
-      on({ ...at('linux-amd'), theme }, async (page) => {
+      on({ ...at('local'), scene: 'linux', theme }, async (page) => {
         for (const colors of COLORS) {
           await choose(page, { colors })
           const power = card(page, 'power')
@@ -2576,7 +2576,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await list.getByRole('button', { name: 'Name', exact: true }).click()
       assert.match(await list.locator('tr[data-pid] .name').first().innerText(), /^bash/)
       await list.getByRole('button', { name: 'Name', exact: true }).click()
-      assert.match(await list.locator('tr[data-pid] .name').first().innerText(), /^Xorg|^worker/)
+      assert.match(await list.locator('tr[data-pid] .name').first().innerText(), /^worker/)
       assert.equal(await list.locator('th').first().getAttribute('aria-sort'), 'descending')
       const find = list.getByRole('searchbox')
       await find.fill('PYTHON')
@@ -3841,7 +3841,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     ['three', 'linux-amd', ['cpu', 'memory', 'processes', 'gpu', 'temperature', 'power', 'network', 'disk', 'system']],
     ['three', 'local', ['cpu', 'memory', 'gpu', 'temperature', 'power', 'network', 'battery']],
     ['three', 'wsl', ['network', 'disk']],
-    ['linux', 'local', ['memory']],
+    ['linux', 'local', ['memory', 'power']],
     ['odd', 'local', ['cpu', 'gpu', 'disk', 'memory', 'system']],
     ['odd', 'laptop', ['memory']],
     ['odd', 'blocked', ['memory']],
@@ -3867,7 +3867,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     test(`nor of ${scene}/${host} ${part ?? 'page'}`, () =>
       atEachWidth({ ...at(host, part), scene }, async (page, width) => assert.deepEqual(await spilt(page, part ? 'part' : 'page'), [], `at ${width}`)))
   }
-  for (const [scene, host, part] of [['three', 'local', undefined], ['three', 'local', 'battery'], ['three', 'linux-amd', 'power'], ['three', 'linux-amd', 'disk'], ['macs', 'mac-intel', undefined], ['macs', 'mac-intel', 'cpu']] as const) {
+  for (const [scene, host, part] of [['three', 'local', undefined], ['three', 'local', 'battery'], ['linux', 'local', 'power'], ['three', 'linux-amd', 'disk'], ['macs', 'mac-intel', undefined], ['macs', 'mac-intel', 'cpu']] as const) {
     test(`nor of ${scene}/${host} ${part ?? 'page'} in six hours`, () =>
       atEachWidth({ ...longer(360, host, part), scene }, async (page, width) => assert.deepEqual(await spilt(page, part ? 'part' : 'page'), [], `at ${width}`)))
   }

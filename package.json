@@ -16,6 +16,7 @@
     "media": "npm run -s build:panel && node dashboard/dev/media.ts"
   },
   "devDependencies": {
+    "@fontsource-variable/geist": "5.2.9",
     "@sveltejs/vite-plugin-svelte": "7.4.0",
     "@types/node": "24.19.2",
     "esbuild": "0.28.2",

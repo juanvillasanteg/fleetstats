@@ -263,7 +263,7 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
         if (name === 'fleet.traffic' && !old) {
           const { id } = input as { id: string }
           const machine = machines.find((one) => one.id === id)
-          return Promise.resolve({ machineId: id, traffic: machine?.online ? trafficFor(machine, Date.now()) : null })
+          return Promise.resolve({ machineId: id, traffic: machine?.online ? trafficFor(machine, Date.now(), sixHours.of(machine).ring.minutes(Date.now())) : null })
         }
         if (name === 'fleet.ssh') return Promise.resolve({ chosen: [...chosen].map(([id, alias]) => ({ id, alias })), aliases })
         const { id = null, alias = null } = (input ?? {}) as { id?: string | null; alias?: string }
