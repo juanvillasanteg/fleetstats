@@ -11,7 +11,9 @@ export type Series = {
   /** The highest and the lowest there was in each of those. */
   readonly high?: Values
   readonly low?: Values
-  /** For a time longer than what is always there: since when anything is kept of its host. */
+  /** When the newest reading was, where `t` does not say it: each is the average of some seconds. */
+  readonly last?: number
+  /** Since when anything is kept of its host, when that is known to be all there is. */
   readonly since?: number
   /** What there was before is on its way: nothing can be said yet of all that time. */
   readonly awaited?: boolean
@@ -19,15 +21,17 @@ export type Series = {
 
 export const NOTHING: Series = { t: [], v: [] }
 
-/** The stretches a graph is divided into: `n` of them, `step` ms long, from `start` to `end`. */
-export type Frame = { n: number; step: number; start: number; end: number }
+/** The stretches a graph is divided into: `n` of them, `step` ms long, from `start` to `end`. `newest`: when the
+ *  newest reading was, if the last one is of it alone and not of all there was in it. */
+export type Frame = { n: number; step: number; start: number; end: number; newest?: number }
 
 /** A stretch of time: from just after `from`, when what is read is still of before, to `to`. */
 export type Span = { from: number; to: number }
 export const isIn = (spans: readonly Span[], at: number): boolean => spans.some(({ from, to }) => at > from && at <= to)
 
 /** What was read in one stretch. `mean` and `peak` are its bar; `pick`, read at `at`, is the
- *  reading that stands out most, which a line goes through so that no spike is lost. */
+ *  reading that stands out most, which a line goes through so that no spike is lost. The last
+ *  bar has the newest reading in all of them, but the peak (model/graph.ts). */
 export type Slot = {
   mean: number
   peak: number
@@ -49,6 +53,13 @@ export function lastsOf({ t, minutes = 0 }: Series, i: number): number {
 
 /** Whether something was read: a reading that is missing is null, or not there at all. */
 export const known = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
+
+/** The place of the newest one that was read, from `from` back; -1 for none. */
+export function newestIn(values: Values, from = values.length - 1): number {
+  let i = from
+  while (i >= 0 && !known(values[i])) i -= 1
+  return i
+}
 
 /** `n` stretches over the last `period` ms, aligned with the clock and not with now: a new reading
  *  then changes the last one only, until it is over and all of them move on by one. */
@@ -90,7 +101,9 @@ export function slotsOf(series: Series, frame: Frame): (Slot | null)[] {
   for (let k = 0; k < n; k += 1) {
     const slot = slots[k]
     if (!slot) continue
-    const around = (slot.mean + (slots[k - 1]?.mean ?? slot.mean) + (slots[k + 1]?.mean ?? slot.mean)) / 3
+    // The last one goes on: what is read in it does not change what stands out in the one before.
+    const next = k < n - 2 ? slots[k + 1] : null
+    const around = (slot.mean + (slots[k - 1]?.mean ?? slot.mean) + (next?.mean ?? slot.mean)) / 3
     slot.pick = v[to[k]!]!
     slot.at = t[to[k]!]!
     const take = (value: number | null | undefined, j: number): void => {
@@ -105,7 +118,7 @@ export function slotsOf(series: Series, frame: Frame): (Slot | null)[] {
       take(low[j], j)
     }
   }
-  while (i >= 0 && !known(v[i])) i -= 1
+  i = newestIn(v, i)
   fill(slots, frame, i >= 0 ? { at: t[i]!, value: v[i]! } : null)
   return slots
 }

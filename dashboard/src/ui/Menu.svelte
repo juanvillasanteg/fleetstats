@@ -4,6 +4,8 @@
   import type { IconName } from './icons.ts'
   export type Item = {
     text: string
+    /** The same for a screen reader, where the text says too little by itself. */
+    spoken?: string
     /** Before it, for a host. */
     system?: System | null
     /** Under the text, and at the end of the line. */
@@ -80,8 +82,8 @@
         {#if item === 'line'}
           <hr />
         {:else}
-          <button type="button" role={item.on === undefined ? 'menuitem' : 'menuitemcheckbox'} aria-checked={item.on} onclick={() => pick(item)}>
-            <span class="mark">{#if item.icon}<Icon name={item.icon} />{:else if item.on}<Icon name="check" />{/if}</span>
+          <button type="button" role={item.on === undefined ? 'menuitem' : 'menuitemcheckbox'} aria-checked={item.on} aria-label={item.spoken} onclick={() => pick(item)}>
+            <span class={['mark', item.icon && 'muted']}>{#if item.icon}<Icon name={item.icon} />{:else if item.on}<Icon name="check" />{/if}</span>
             <span class="text"><span class="name">{#if item.system}<SystemIcon system={item.system} size={15} />{/if}<span class="cut">{item.text}</span></span>{#if item.detail}<small class="cut">{item.detail}</small>{/if}</span>
             {#if item.note}<small class={[item.red && 'red']}>{item.note}</small>{/if}
           </button>

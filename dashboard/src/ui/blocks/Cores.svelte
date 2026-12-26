@@ -13,7 +13,7 @@
   type Props = { block: CoresBlock; panel: Panel; look: Look; period: number; now: number }
   let { block, panel, look, period, now }: Props = $props()
 
-  const { loads, groups, cores, views, note } = $derived(block)
+  const { loads, groups, cores, views } = $derived(block)
   const view = $derived(views.find((one) => one === panel.prefs.cores) ?? views[0]!)
   const options = $derived(views.map((value) => ({ value, text: say(`cores.view.${value}`) })))
   const Drawing = $derived(view === 'graphs' ? CoresGraphs : CoresMap)
@@ -21,7 +21,7 @@
 </script>
 
 <section class="card">
-  <Title title={noteOf(say('cores.title'))} note={noteOf(when ?? note)}>
+  <Title title={noteOf(say('cores.title'))} note={noteOf(when)}>
     {#if options.length > 1}<Segments name={say('cores.view')} {options} value={view} onpick={(cores) => panel.choose({ cores })} small />{/if}
   </Title>
   <Drawing {loads} {groups} {cores} {look} {period} {now} onread={(next) => (when = next)} />

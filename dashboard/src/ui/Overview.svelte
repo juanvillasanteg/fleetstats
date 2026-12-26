@@ -7,8 +7,9 @@
   import { draggable, glide, movedTo } from './drag.ts'
   import HostCard from './HostCard.svelte'
   import Icon from './Icon.svelte'
-  import Menu, { type Item } from './Menu.svelte'
+  import Menu from './Menu.svelte'
   import Coming from './Coming.svelte'
+  import { pauseItem, settingsItem } from './options.ts'
   import type { Panel } from './panel.svelte.ts'
   import Periods from './Periods.svelte'
 
@@ -44,11 +45,6 @@
   }
 
   const open = (card: Card, part: Part | null): void => panel.open(part ? { panel: { host: card.id, part } } : { page: card.id })
-  const items: Item[] = $derived([
-    { text: say('menu.pause'), on: panel.paused, act: () => panel.pause() },
-    ...(panel.reordered ? [{ text: say('menu.order'), act: () => glide(list!, () => flushSync(() => panel.resetOrder())) }] : []),
-    { text: say('menu.settings'), icon: 'settings' as const, act: () => panel.openSettings() }
-  ])
 </script>
 
 <header class="head">
@@ -56,7 +52,7 @@
   {#if panel.paused}<span class="muted cut">{say('fleet.paused')}</span>{/if}
   <span class="push"></span>
   <Periods {panel} />
-  <Menu name={say('menu.options')} {items}><Icon name="more" /></Menu>
+  <Menu name={say('menu.options')} items={[pauseItem(panel), settingsItem(panel)]}><Icon name="more" /></Menu>
 </header>
 <!-- The keys are for the cards in it, which are focused themselves. -->
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
