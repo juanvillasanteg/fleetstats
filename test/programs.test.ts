@@ -161,9 +161,10 @@ for (const [on, run] of Object.entries(RUNS)) {
 if (process.platform === 'win32') {
   // A script goes on without a command that is not found, and only its figure is missing.
   test('PowerShell finds every command of the scripts among its own modules', () => {
-    const commands = sorted(PROGRAMS.flatMap(({ files, uses = [] }) => (files.some(isPowerShell) ? uses.filter((word) => /^[A-Z][a-z]+-[A-Z]\w+$/.test(word)) : [])))
+    const commands = sorted(PROGRAMS.flatMap(({ files, uses = [] }) => (files.some(isPowerShell) ? uses.filter((word) => /^[A-Z]\w+-[A-Z]\w+$/.test(word)) : [])))
     const found = execFileSync(powershellPath(process.env), ['-NoProfile', '-NonInteractive', '-Command', `${OWN_MODULES}; (Get-Command ${commands.join(',')} -ErrorAction SilentlyContinue).Name -join ' '`], { encoding: 'utf8' })
-    assert.ok(commands.length > 0)
+    // One whose verb is of two words, too.
+    assert.ok(commands.includes('ConvertTo-Json'))
     assert.deepEqual(sorted(found.trim().split(' ')), commands)
   })
 }

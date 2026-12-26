@@ -426,10 +426,10 @@ export class WindowsSystemReader {
   private async readDue(watched: boolean, guests?: (ms: number | null) => void): Promise<void> {
     const now = this.mono()
     const heavy = this.heavyAllowed()
-    // PowerShell answers one request at a time, in the order asked. The network first: it reads no
-    // performance counters, so a new PowerShell has answered something before any counter read
-    // can stall, which is what lets the host leave a stalling command alone (src/win-host.ts).
-    // Then the guests, which the sampler waits for: what else is due can take longer.
+    // PowerShell answers one request at a time, in the order asked. The network first, which reads no
+    // performance counters, and then the guests, which the sampler waits for: what else is due can take
+    // longer. Nothing has to be answered before a command that stalls can be left alone: a new PowerShell
+    // says that it has started with a line of its own, `ready` (src/win-host.ts).
     const jobs: Promise<void>[] = [this.readNet()]
     if (guests) jobs.push(this.ask('vms').then((answer) => guests(parseVmsAnswer(answer))))
     jobs.push(this.readMemory())
