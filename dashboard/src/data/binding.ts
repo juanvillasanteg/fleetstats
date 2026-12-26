@@ -9,6 +9,7 @@
 //   request('fleet.cores')      what each core of one machine has done (src/core-history.ts)
 //   request('fleet.minutes')    what one machine did before the half hour of its history (data/past.ts)
 //   request('fleet.coreMinutes') the same of its cores
+//   request('fleet.about')      which version of Orca this is (orcaVersion)
 //   on('fleet.update')          every machine's state, and its last readings
 import { EXTRA_HISTORY_KEYS } from '../../../src/history.ts'
 import type { CliInfo, FleetSnapshot, FleetThresholds, FleetUpdate, HistoryColumns, MachineState, MachineView, Minutes, PackedCoreMinutes, PackedCores, Showing } from '../../../src/model.ts'
@@ -46,6 +47,8 @@ export type FleetBinding = {
   current(): FleetView
   /** "Try again now": true when the worker took the request. */
   retry(id: string): Promise<boolean>
+  /** Null when it cannot be told, as with a worker of an earlier version. */
+  orcaVersion(): Promise<string | null>
   /** Asks for one machine's processes now and every `intervalMs` while the panel is visible;
    *  returns what stops it. */
   watchProcesses(id: string, intervalMs: number, listener: (answer: ProcessAnswer) => void): () => void
@@ -305,6 +308,7 @@ export function createFleetBinding(orca: FleetOrca, options: FleetBindingOptions
       ask('fleet.retry', { id })
         .then((answer) => Boolean(answer?.ok))
         .catch(() => false),
+    orcaVersion: () => ask('fleet.about').then((answer) => answer?.orca ?? null, () => null),
     cores: (id) =>
       ask('fleet.cores', { id })
         .then((answer) => answer?.cores ?? null)

@@ -1,19 +1,23 @@
 // The panel's state: what was read, what is open and what the person chose. The components show it
 // and call its methods; everything they show is worked out by the functions of model/.
 import { SvelteMap } from 'svelte/reactivity'
+import { repository, version } from '../../../orca-plugin.json'
 import { HISTORY_WINDOW_MS } from '../../../src/history.ts'
 import type { SshSetup } from '../../../src/model.ts'
 import type { FleetReadyView, FleetView } from '../data/binding.ts'
 import { coreHistory } from '../data/cores.ts'
 import { openFeed, type Feed, type FrameOrca } from '../data/feed.ts'
 import { CORE_MINUTES, MINUTES, pastKeeper } from '../data/past.ts'
+import { openLink } from '../data/links.ts'
 import { DEFAULTS, loadPrefs, savePrefs, storeOf, type Place, type Prefs } from '../data/prefs.ts'
 import { sshLine, type SshLine } from '../data/ssh.ts'
+import { unitSetting, type UnitLine } from '../data/unit.ts'
 import { comingOf, withRoom, type Room } from '../model/coming.ts'
 import { arrange, type Fleet, type Machine } from '../model/fleet.ts'
 import { cardOf, type Card, type Part } from '../model/host.ts'
 import { awaitedOf, isAlone, isListed, isWaiting, noticeOf } from '../model/notice.ts'
 import { hostOf } from '../model/page.ts'
+import { reportAddress } from '../model/report.ts'
 import { onWindows } from '../model/ssh.ts'
 import { processesOf, type ProcessAnswer } from '../model/processes.ts'
 import type { Host } from '../model/view.ts'
@@ -31,14 +35,22 @@ export type Overview = { cards: Card[]; list: (Card | Room)[]; said: string; now
 
 export class Panel {
   #store = storeOf(window)
+  #orca: FrameOrca
   #feed: Feed
   #ssh: SshLine
+  /** The unit of the temperatures, in Orca. */
+  readonly unit: UnitLine
+  #unit: boolean | null = $state(null)
   prefs: Prefs = $state(loadPrefs(this.#store))
   view: FleetView | null = $state.raw(null)
   now = $state(0)
   settings = $state(false)
   /** The hosts that were chosen over SSH, as the settings ask for them. */
   chosen: SshSetup['chosen'] = $state.raw([])
+  /** That of FleetStats, which the build takes from the manifest, and that of Orca, asked for as the settings open. */
+  readonly version = version
+  readonly repository = repository
+  #orcaVersion: string | null = $state(null)
   /** How a host is connected to over SSH, while that is open. */
   setup: Setup | null = $state.raw(null)
   paused = $state(false)
@@ -49,6 +61,9 @@ export class Panel {
   used = false
 
   #ready: FleetReadyView | null = $derived(this.view?.ready ? this.view : null)
+  /** Orca's own word goes before that of a reading, which can be from before it was changed. Null while neither
+   *  has come. */
+  fahrenheit: boolean | null = $derived(this.#unit ?? this.#ready?.fahrenheit ?? null)
   #period = $derived(this.prefs.minutes * MINUTE)
   /** Whether more is looked at than what every reading comes with. */
   #long = $derived(this.#period > HISTORY_WINDOW_MS)
@@ -63,13 +78,15 @@ export class Panel {
     void this.#recalled
     return machines.map((machine) => ({ ...machine, past: this.#minutes.of(machine.id, this.now - this.#period, this.now) }))
   })
+  /** Where a problem is reported. */
+  report = $derived(reportAddress(repository, version, this.#orcaVersion, this.machines))
   fleet: Fleet = $derived({
     machines: this.machines,
     now: this.now,
     period: this.#period,
     rate: this.prefs.rate,
     thresholds: this.#ready!.thresholds,
-    fahrenheit: this.#ready!.fahrenheit
+    fahrenheit: this.fahrenheit === true
   })
   notice = $derived(noticeOf(this.view))
   /** Whether Orca has said which hosts it has: until then, none is said to be missing. */
@@ -155,10 +172,14 @@ export class Panel {
   })
 
   constructor(orca: FrameOrca) {
+    this.#orca = orca
     this.#ssh = sshLine(orca)
+    this.unit = unitSetting(orca.settings, (fahrenheit) => (this.#unit = fahrenheit))
     this.#feed = openFeed(orca, this.#watching(), (view, now) => {
       this.#cores.record(view.machines)
       this.#expect(view)
+      // It may be an old one, so what it says is only a reason to ask.
+      if (view.ready && this.#ready && view.fahrenheit !== this.#ready.fahrenheit) this.unit.check()
       this.view = view
       this.now = now
       this.#look()
@@ -246,7 +267,10 @@ export class Panel {
     this.#use()
     this.settings = true
     this.#ssh.setup().then(({ chosen }) => (this.chosen = chosen), () => (this.chosen = []))
+    if (this.#orcaVersion === null) void this.#feed.orcaVersion().then((version) => (this.#orcaVersion = version))
   }
+  /** Opens a page in the browser; false when it cannot be. */
+  readonly visit = (url: string): Promise<boolean> => openLink(this.#orca.shell, url)
   /** The person says that a host is the paired one it looks the same as: that one opens in its place. */
   async join(id: string): Promise<void> {
     const paired = this.#find(id)?.ssh?.like

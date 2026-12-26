@@ -1,6 +1,7 @@
 // The built panel used as a person uses it, in a real browser: `npm run test:panel`. Not a
 // *.test.ts file, so that `orca plugin test`, which has no browser, leaves it alone.
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { after, before, describe, test } from 'node:test'
 import type { Browser, Locator, Page } from 'playwright-core'
 import type { MachineView } from '../../src/model.ts'
@@ -103,6 +104,12 @@ async function connect(page: Page): Promise<void> {
 const asksName = (page: Page): Promise<number> => setup(page).locator('input').count()
 /** Whether the focus is where a name is written, and what is there. */
 const nameField = (page: Page): Promise<[boolean, string]> => setup(page).getByRole('textbox').evaluate((field) => [field === document.activeElement, (field as HTMLInputElement).value])
+/** Opens the settings with the keyboard. */
+const press = (page: Page, name: string): Promise<void> => page.getByRole('button', { name, exact: true }).press('Enter')
+const pressSettings = async (page: Page): Promise<void> => {
+  await press(page, 'Options')
+  await page.getByRole('menuitem', { name: 'Settings' }).press('Enter')
+}
 const pressSetup = (page: Page, name: string): Promise<void> => setup(page).getByRole('button', { name, exact: true }).click()
 /** How light each of these is drawn, as L* of CIELAB: the same for whoever does not tell colours apart. */
 const lightness = async (all: Locator, what: Drawn): Promise<number[]> =>
@@ -446,6 +453,184 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.deepEqual({ style, colors, rate, minutes }, { style: 'pixels', colors: 'heatmap', rate: 500, minutes: 5 })
       assert.equal(await covered(page), '5m')
     }))
+
+  /** Every temperature in what is open, but for the settings: each figure with its unit, if it has one. */
+  const temperatures = (page: Page): Promise<string[]> =>
+    page.locator('[data-layer]:not([data-layer="settings"])').evaluateAll((layers) => layers.flatMap((layer) => (layer as HTMLElement).textContent!.match(/\d+\s*°[CF]?/g) ?? []).map((text) => text.replace(/\s/g, '')))
+  const chooseUnit = (page: Page, name: string): Promise<void> => page.locator('[data-layer="settings"]').getByRole('button', { name }).click()
+  const units = (page: Page): Promise<string[]> => page.locator('[data-layer="settings"]').getByRole('group', { name: 'Temperatures' }).getByRole('button').evaluateAll((all) => all.map((one) => `${one.textContent} ${one.getAttribute('aria-pressed')}`))
+  const inFahrenheit = (all: string[]): string[] => all.map((text) => text.replace(/\d+/, (value) => String(Math.round((Number(value) * 9) / 5 + 32))).replace('C', 'F'))
+  /** The unit as somebody else changes it: another panel, or the person in the settings of Orca. */
+  const changeInOrca = (page: Page, fahrenheit: boolean): Promise<void> => page.evaluate((fahrenheit) => window.fake.orca.settings.set('fahrenheit', fahrenheit), fahrenheit)
+
+  test('every temperature on screen changes with its unit at once, and no reading that comes late brings the other back', async () => {
+    for (const [shown, paused] of [[at(null), false], [at('linux-amd'), true]] as const) {
+      await on({ ...shown, clock: true, behind: true }, async (page) => {
+        if (paused) {
+          await page.getByRole('button', { name: 'Options' }).click()
+          await page.getByRole('menuitemcheckbox', { name: 'Pause the readings' }).click()
+        }
+        const before = await temperatures(page)
+        assert.ok(before.length > 1 && before.some((text) => text.endsWith('C')), String(before))
+        await pressSettings(page)
+        assert.deepEqual(await units(page), ['°C true', '°F false'])
+        await chooseUnit(page, 'Fahrenheit')
+        await page.locator('[aria-pressed="true"]', { hasText: '°F' }).waitFor()
+        assert.deepEqual([await temperatures(page), await units(page)], [inFahrenheit(before), ['°C false', '°F true']])
+        assert.equal(await page.evaluate(() => window.fake.orca.settings.get('fahrenheit')), true, 'it is the setting of Orca')
+        assert.equal('fahrenheit' in (await saved(page)), false, 'and the panel keeps none')
+        await read(page, 2)
+        assert.ok((await temperatures(page)).every((text) => !text.endsWith('C')))
+      })
+    }
+  })
+
+  test('the unit is the one that there was in Orca, and follows it when it is changed there, under a panel too', () =>
+    on({ ...at('linux-amd', 'temperature'), clock: true, fahrenheit: true }, async (page) => {
+      const all = async (unit: string): Promise<boolean> => {
+        const found = (await temperatures(page)).filter((text) => /[CF]$/.test(text))
+        return found.length > 0 && found.every((text) => text.endsWith(unit))
+      }
+      await drawn(page)
+      assert.ok(await all('F'))
+      await changeInOrca(page, false)
+      await drawn(page)
+      await page.keyboard.press('Escape')
+      await sheet(page).waitFor({ state: 'detached' })
+      assert.ok(await all('C'))
+      await pressSettings(page)
+      assert.deepEqual(await units(page), ['°C true', '°F false'])
+      await changeInOrca(page, true)
+      await drawn(page)
+      assert.deepEqual([await units(page), await all('F')], [['°C false', '°F true'], true])
+    }))
+
+  test('a unit that Orca does not keep is not chosen, and that is said until it is', () =>
+    on({ live: false, refuses: true }, async (page) => {
+      const before = await temperatures(page)
+      const said = page.locator('[data-layer="settings"]').getByRole('status').getByText('Orca did not save it')
+      await pressSettings(page)
+      await chooseUnit(page, 'Fahrenheit')
+      await said.waitFor()
+      assert.deepEqual([await units(page), await temperatures(page)], [['°C true', '°F false'], before])
+      await page.keyboard.press('Escape')
+      await pressSettings(page)
+      assert.equal(await said.count(), 0, 'nor is it said again another time')
+      await chooseUnit(page, 'Fahrenheit')
+      await said.waitFor()
+      await page.evaluate(() => void (window.fake.settings.refuses = false))
+      await chooseUnit(page, 'Fahrenheit')
+      await said.waitFor({ state: 'detached' })
+      assert.deepEqual([await units(page), await temperatures(page)], [['°C false', '°F true'], inFahrenheit(before)])
+    }))
+
+  test('a unit that was kept although its answer was lost is not said to have been refused', () =>
+    on({ live: false, clock: true }, async (page) => {
+      await page.evaluate(() => {
+        const { settings } = window.fake
+        const set = settings.set
+        settings.set = async (key, value) => {
+          await set(key, value)
+          throw Object.assign(new Error('host did not answer'), { code: 'timeout' })
+        }
+      })
+      await pressSettings(page)
+      await chooseUnit(page, 'Fahrenheit')
+      await page.locator('[aria-pressed="true"]', { hasText: '°F' }).waitFor()
+      await later(page)
+      assert.equal(await page.getByText('Orca did not save it').count(), 0)
+    }))
+
+  test('that a unit was refused is not said again when it comes and goes from somewhere else', () =>
+    on({ live: false, clock: true, refuses: true }, async (page) => {
+      const said = page.getByText('Orca did not save it')
+      await pressSettings(page)
+      await chooseUnit(page, 'Fahrenheit')
+      await said.waitFor()
+      await page.evaluate(() => void (window.fake.settings.refuses = false))
+      await changeInOrca(page, true)
+      await said.waitFor({ state: 'detached' })
+      await changeInOrca(page, false)
+      await page.locator('[aria-pressed="true"]', { hasText: '°C' }).waitFor()
+      await later(page)
+      assert.equal(await said.count(), 0)
+    }))
+
+  test('a unit that is changed in Orca comes with the readings too, if Orca does not tell the panel', () =>
+    on({ live: false, clock: true }, async (page) => {
+      await pressSettings(page)
+      assert.deepEqual(await units(page), ['°C true', '°F false'])
+      // Written where Orca keeps it, with nobody told.
+      await page.evaluate(() => void (window.fake.settings.values.fahrenheit = true))
+      await read(page)
+      assert.deepEqual(await units(page), ['°C false', '°F true'])
+      assert.ok((await temperatures(page)).every((text) => !text.endsWith('C')))
+    }))
+
+  /** Opens the settings, and gives what is at the end of them. */
+  const openAbout = async (page: Page): Promise<Locator> => {
+    await pressSettings(page)
+    return page.locator('[data-layer="settings"] .card').last()
+  }
+  const openedPages = (page: Page): Promise<string[]> => page.evaluate(() => window.fake.opened)
+  const { version, repository: REPOSITORY } = JSON.parse(readFileSync(new URL('../../orca-plugin.json', import.meta.url), 'utf8')) as { version: string; repository: string }
+
+  test('the version is that of the manifest, and only what is pressed opens a page, with nothing of any host in it', async () => {
+    for (const [scene, system] of [['full', 'Windows, x64'], ['ssh', 'Windows, x64'], ['one', 'macOS, arm64'], ['sparse', 'Linux, x64']] as const) {
+      await on({ scene, live: false, clock: true }, async (page) => {
+        const outside: string[] = []
+        page.on('request', (request) => outside.push(request.url()))
+        const about = await openAbout(page)
+        assert.equal(await about.locator('h2').innerText().then((text) => text.replace(/\s+/g, ' ')), `FleetStats Version ${version}`)
+        await later(page)
+        assert.deepEqual(await openedPages(page), [], 'nothing until it is pressed')
+        await about.getByRole('button', { name: 'Report a problem' }).click()
+        await about.getByRole('button', { name: 'Star on GitHub' }).click()
+        const [report, star, ...more] = await openedPages(page)
+        assert.deepEqual([star, more], [REPOSITORY, []])
+        const { origin, pathname, searchParams } = new URL(report!)
+        assert.equal(origin + pathname, `${REPOSITORY}/issues/new`)
+        assert.deepEqual(Object.fromEntries(searchParams), { template: 'problem.yml', version: `FleetStats ${version}, Orca 1.4.321`, system })
+        assert.deepEqual([outside, await about.getByRole('status').innerText()], [[], ''], 'and the panel asks the network for nothing')
+      })
+    }
+  })
+
+  test('a report has what is known: not the version of Orca with an earlier worker, nor the system before any reading', async () => {
+    const reported = async (page: Page): Promise<Record<string, string>> => {
+      await (await openAbout(page)).getByRole('button', { name: 'Report a problem' }).click()
+      return Object.fromEntries(new URL((await openedPages(page))[0]!).searchParams)
+    }
+    await on({ old: true, live: false }, async (page) => assert.deepEqual(await reported(page), { template: 'problem.yml', version: `FleetStats ${version}`, system: 'Windows, x64' }))
+    await on({ broken: 'error' }, async (page) => {
+      await page.getByText('Orca is not answering').first().waitFor()
+      assert.deepEqual(await reported(page), { template: 'problem.yml', version: `FleetStats ${version}` })
+    })
+  })
+
+  test('saying no to Orca is no error, and a page that cannot be opened leaves its address to be copied', async () => {
+    await on({ live: false, clock: true, opens: 'cancelled' }, async (page) => {
+      const about = await openAbout(page)
+      const before = await about.innerText()
+      await about.getByRole('button', { name: 'Star on GitHub' }).click()
+      await later(page)
+      assert.deepEqual([await openedPages(page), await about.innerText()], [[REPOSITORY], before])
+    })
+    for (const opens of ['consent-unavailable', 'rate_limited', 'nowhere'] as const) {
+      await on({ live: false, opens }, async (page) => {
+        const about = await openAbout(page)
+        const address = about.getByRole('status').locator('code')
+        await about.getByRole('button', { name: 'Star on GitHub' }).click()
+        await address.getByText(REPOSITORY, { exact: true }).waitFor()
+        await about.getByRole('button', { name: 'Report a problem' }).click()
+        await address.getByText('template=problem.yml').waitFor()
+        assert.match(await about.getByRole('status').innerText(), /^Orca could not open it/)
+        await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text: string) => void Object.assign(window, { copied: text }) } }))
+        await about.getByRole('button', { name: 'Copy' }).click()
+        assert.equal(await page.evaluate(() => (window as { copied?: string }).copied), await address.textContent())
+      })
+    }
+  })
 
   test('one button says how much time the graphs cover and changes it, in the overview, on a page and in a panel', () =>
     on(at('linux-amd', 'gpu'), async (page) => {
@@ -1950,14 +2135,20 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await list.getByRole('button', { name: 'Copy PID' }).waitFor()
     }))
 
+  test('whoever chose the share of one core before it was in the settings still has it', () =>
+    on({ live: false, prefs: { [PREFS]: { scale: 'core' } } }, async (page) => {
+      await pressSettings(page)
+      assert.equal(await page.getByRole('button', { name: 'Share of one core' }).getAttribute('aria-pressed'), 'true')
+    }))
+
   test('the CPU of a process can be its share of one core, in every place it is said', () =>
     on({ ...at('linux-amd'), clock: true }, async (page) => {
       const share = async (): Promise<number> => Number.parseFloat(await card(page, 'processes').locator('li .cpu').first().innerText())
       await card(page, 'processes').getByText('python3.12').waitFor()
       await stop(page)
       const machine = await share()
-      await page.locator('[data-layer="page"]').getByRole('button', { name: 'Options' }).click()
-      await page.getByRole('menuitemcheckbox', { name: 'Share of one core' }).click()
+      await pressSettings(page)
+      await page.locator('[data-layer="settings"]').getByRole('button', { name: 'Share of one core' }).click()
       assert.ok(Math.abs((await share()) / machine - 32) < 2, 'it has 32 cores')
       assert.equal((await saved(page)).scale, 'core')
     }))
@@ -2335,11 +2526,6 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       for (const event of ['transitioncancel', 'animationcancel']) listen(event, 'cut short')
     })
 
-  const press = (page: Page, name: string): Promise<void> => page.getByRole('button', { name, exact: true }).press('Enter')
-  const pressSettings = async (page: Page): Promise<void> => {
-    await press(page, 'Options')
-    await page.getByRole('menuitem', { name: 'Settings' }).press('Enter')
-  }
   const lift = async (page: Page, id = 'local', by = 375): Promise<void> => {
     const { x, y } = (await page.locator(`[data-id="${id}"]`).boundingBox())!
     await page.mouse.move(x + 90, y + 45)
@@ -3045,22 +3231,27 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   for (const ssh of ['same', 'key-unknown', 'key-changed'] as const) {
     test(`nor of connecting to a host, when it is ${ssh}, or of the settings`, () =>
-      on({ ...at('linux-amd'), scene: 'three', ssh, aliases: ['render', 'a-name-that-is-much-longer-than-any-panel-has-room-for-in-one-line.example.com'] }, async (page) => {
+      on({ ...at('linux-amd'), scene: 'three', ssh, refuses: true, opens: 'nowhere', aliases: ['render', 'a-name-that-is-much-longer-than-any-panel-has-room-for-in-one-line.example.com'] }, async (page) => {
         await connect(page)
-        const fits = async (): Promise<void> => {
-          for (const width of [240, 300, 406]) {
+        const fits = async (layer: string): Promise<void> => {
+          for (const width of [240, 264, 300, 406]) {
             await page.setViewportSize({ width, height: 900 })
             await drawn(page)
-            assert.deepEqual(await spilt(page, 'setup'), [], `at ${width}`)
+            assert.deepEqual(await spilt(page, layer), [], `at ${width}`)
           }
         }
-        await fits()
+        await fits('setup')
         await tryName(page)
         await setup(page).getByRole('status').getByRole('heading').waitFor()
-        await fits()
+        await fits('setup')
         await page.keyboard.press('Escape')
         await pressSettings(page)
-        assert.deepEqual(await spilt(page, 'settings'), [])
+        const settings = page.locator('[data-layer="settings"]')
+        await settings.getByRole('button', { name: 'Fahrenheit' }).click()
+        await settings.getByText('Orca did not save it').waitFor()
+        await settings.getByRole('button', { name: 'Report a problem' }).click()
+        await settings.getByText('Orca could not open it').waitFor()
+        await fits('settings')
       }))
   }
 

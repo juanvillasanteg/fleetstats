@@ -86,7 +86,7 @@ export const PLUGIN_VERSION_MAX = 64
  *  identifiers that are not empty. */
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/
 
-/** A version of the plugin, from this copy's manifest or another machine's beacon: a semantic
+/** A version of the plugin, from this copy's manifest or another machine's beacon, or of Orca: a semantic
  *  version of at most PLUGIN_VERSION_MAX characters. */
 export function isPluginVersion(value: unknown): value is string {
   return typeof value === 'string' && value.length <= PLUGIN_VERSION_MAX && SEMVER.test(value)

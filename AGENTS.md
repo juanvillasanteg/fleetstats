@@ -31,7 +31,7 @@ These are settled. Do not reopen them while working on something else.
 
 ## How to work
 
-- Each topic is a GitHub issue. It gets a branch from `main` and a pull request back into it, which the maintainer merges. `main` is the only branch that stays. Something else you find broken is another issue.
+- Each topic is a GitHub issue. It gets a branch from `main` and a pull request back into it, which the maintainer merges. `main` is the only branch that stays. Something else you find broken is another issue. What people report from the panel comes with a form, `.github/ISSUE_TEMPLATE/problem.yml`, and the label `reported`.
 - A pull request is short: what changes, why, how it was tested, and `Closes #N`.
 - **Each pull request becomes one commit in `main`, with its title as the message.** The title starts with the kind of change, `feat:`, `fix:`, `perf:`, `refactor:`, `docs:`, `test:`, `build:`, `ci:` or `chore:`, with a `!` before the colon if it breaks something. Then comes a plain sentence: "fix: Leave out a thermal zone that never changes".
 - A branch is called `<kind>/<what it is about>`, with the same kinds as the titles: `fix/refresh-rate-on-open`.
@@ -71,7 +71,7 @@ It does not check the panel inside Orca, a paired host, SSH over a network or fr
 Only when the maintainer asks. Orca lists the newest `vX.Y.Z` tag within the hour, and a version it has listed cannot be changed, so the tag is the last thing to be made. `.github/workflows/release.yml` makes it, never a person.
 
 1. Choose the version (below). `git log --format=%s <last tag>..main` has the title of every change since the last one.
-2. Raise `version` in `orca-plugin.json`. It is the only place that has it.
+2. Raise `version` in `orca-plugin.json`. It is the only place that has it: the panel takes it from there when it is built.
 3. Add the version to `CHANGELOG.md`, in words for the people who use it: the titles are only a reminder. Say so if Orca will ask to approve the update. This is also the text of the release.
 4. If the panel looks different, run `npm run media` for the cover and the screenshots.
 5. Build the panel and commit it all together, `dashboard/dist` included, in a pull request like any other.

@@ -1,0 +1,31 @@
+# What "Report a problem", in the panel's Settings, opens. The `id` of a field is its name in the address, which
+# dashboard/src/model/report.ts writes: GitHub fills only fields of text that way. A label that the
+# repository does not have is not put.
+name: Report a problem
+description: Something in FleetStats is wrong or does not work
+labels: [reported]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This is public. Please leave out the names of your computers, addresses, paths and anything else that is private, in pictures too.
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened?
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: That of FleetStats, which is at the end of its Settings, and that of Orca.
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: Windows, macOS or Linux, and whether its processor is x64 or arm64.
