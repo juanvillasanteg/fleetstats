@@ -10,6 +10,8 @@
   import Readings from './Readings.svelte'
   import Rows from './Rows.svelte'
   import Shares from './Shares.svelte'
+  import Slots from './Slots.svelte'
+  import Stats from './Stats.svelte'
   import Tube from './Tube.svelte'
 
   type Props = { block: Block; whose: Whose; look: Look; period: number; now: number; /** What is being read off it, for whoever shows its figure. */ onout?: (out: Out | null) => void }
@@ -42,7 +44,11 @@
     {#if block.also}<div class="ends"><span class="cut">{block.also.name}</span><span>{block.also.value}</span></div>{/if}
   </div>
 {:else if block.kind === 'table'}
-  <Readings readings={block.rows} two={block.title !== undefined} />
+  <Readings readings={block.rows} two={block.title !== undefined && !block.long} />
+{:else if block.kind === 'stats'}
+  <Stats stats={block.stats} />
+{:else if block.kind === 'slots'}
+  <Slots slots={block.slots} dense={block.dense} rows={block.rows} />
 {:else if block.kind === 'note'}
   <p class="foot">{block.text}</p>
 {/if}

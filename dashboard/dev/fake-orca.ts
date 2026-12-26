@@ -4,7 +4,7 @@ import { CoreRing } from '../../src/core-history.ts'
 import type { FleetSnapshot, FleetUpdate, HistoryColumns, MachineView, PackedCores, SshTest } from '../../src/model.ts'
 import { isSure } from '../../src/same-host.ts'
 import { loadsAt, SixHours } from './six-hours.ts'
-import { ALIASES, healthOf, host, KINDS, processesFor, SCENES, THRESHOLDS, unread, type Scene } from './samples.ts'
+import { adaptersOf, ALIASES, healthOf, host, KINDS, processesFor, SCENES, THRESHOLDS, unread, type Scene } from './samples.ts'
 
 /** What comes of trying to connect to a host: it is the one that Orca has, it is another, that
  *  cannot be told, nothing yet, or why it cannot be read. */
@@ -219,6 +219,11 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
           const { id } = input as { id: string }
           const machine = machines.find((one) => one.id === id)
           return Promise.resolve({ machineId: id, cores: machine ? coresOf(machine) : null })
+        }
+        if (name === 'fleet.addresses' && !old) {
+          const { id } = input as { id: string }
+          const machine = machines.find((one) => one.id === id)
+          return Promise.resolve({ machineId: id, adapters: machine ? adaptersOf(machine) : [] })
         }
         if ((name === 'fleet.minutes' || name === 'fleet.coreMinutes') && !old) {
           const { id, since, rev } = input as { id: string; since?: number; rev?: number }

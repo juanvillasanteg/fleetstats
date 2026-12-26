@@ -14,7 +14,7 @@ import { asideOf, howOf, lastWords } from './story.ts'
 import { joined, some, type Note } from './view.ts'
 
 /** Everything a host can have, in the order it is listed. Each one has its panel. */
-export const PARTS = ['cpu', 'processes', 'memory', 'gpu', 'temperature', 'power', 'network', 'disk', 'battery'] as const
+export const PARTS = ['cpu', 'processes', 'memory', 'gpu', 'temperature', 'power', 'network', 'disk', 'battery', 'system'] as const
 export type Part = (typeof PARTS)[number]
 
 /** One component with its history. */

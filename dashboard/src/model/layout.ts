@@ -2,7 +2,7 @@
 // one day each person can have their own.
 import type { Part } from './host.ts'
 
-export type CardPlace = { part: Part; /** The whole row, or half of it. */ wide: boolean; show: boolean }
+export type CardPlace = { part: Part; /** The whole row, or half of it. */ wide: boolean; show: boolean; /** After everything else of the page, and not only after the other cards. */ last?: true }
 
 export const CARDS: readonly CardPlace[] = [
   { part: 'cpu', wide: true, show: true },
@@ -13,7 +13,8 @@ export const CARDS: readonly CardPlace[] = [
   { part: 'power', wide: false, show: true },
   { part: 'network', wide: false, show: true },
   { part: 'disk', wide: false, show: true },
-  { part: 'battery', wide: false, show: true }
+  { part: 'battery', wide: false, show: true },
+  { part: 'system', wide: true, show: true, last: true }
 ]
 
 /** Two halves in a row go side by side, and one left alone takes the row: there are no holes, whatever

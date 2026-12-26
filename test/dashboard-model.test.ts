@@ -59,8 +59,8 @@ describe('texts', () => {
     assert.deepEqual([say('note.cores', { count: 1 }), say('note.cores', { count: 8 })], ['1 core', '8 cores'])
   })
   test('every plural has its form for any number', () => {
-    // The cores say their number above the word, in a line of its own.
-    for (const [key, text] of Object.entries(en)) if (typeof text !== 'string' && key !== 'cores.count') assert.ok(text.other.includes('{count}'), key)
+    // These say their number above the word, in a line of its own; and the slots say which they are.
+    for (const [key, text] of Object.entries(en)) if (typeof text !== 'string' && !['cores.count', 'stat.processes', 'modules.slot'].includes(key)) assert.ok(text.other.includes('{count}'), key)
   })
   test('no text is left with a hole in it: a value that is not given shows its name', () => {
     assert.equal(say('host.tag.wsl' as Key), 'WSL on {host}')
