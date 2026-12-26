@@ -175,9 +175,9 @@ const guestsAt = (times: Times, from: Times, share: number): number => from.gues
  * Keeps the previous `os.cpus()` reading so each `sample()` reports CPU since the last one.
  *
  * On Windows, telling the system's part takes how long the virtual machines have run, and a reading does not
- * wait for an answer that comes late. That hardly ever happens: with every core of a desktop busy, in none of
- * 38 readings a second or more apart, and in 7 of 70 of those read five or ten times a second, which had it
- * a fifth of a second later at most. Such a reading goes out with its total, which is measured, shared out by
+ * wait for an answer that comes late. That hardly ever happens: with every core of a desktop busy, in 1 of 50
+ * readings a second or more apart, and in 7 of 99 of those read five or ten times a second, which had it a
+ * fifth of a second later at most. Such a reading goes out with its total, which is measured, shared out by
  * the part that they had of the kernel's time the last time that was, and marked (`unsure`). Once the answer
  * comes it has the part that they had between the answer before it and this one; and if none comes, or it is
  * that nobody knows, its total alone (`onParts`).
