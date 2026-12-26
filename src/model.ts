@@ -660,8 +660,8 @@ export type SshSetup = {
 }
 
 /** A network adapter, by the name its system gives it, and its local addresses. Private too: only this
- *  computer's and those of the hosts read over SSH are known, and they go only to the panel of this
- *  computer, when that asks for them (src/addresses.ts). */
+ *  computer's and those of the hosts read over SSH are known, and they go only in the answer to a panel of
+ *  this Orca that asks for them (src/addresses.ts). */
 export type Adapter = { name: string; addresses: string[] }
 
 /** How much of a computer there is: what it is told by. */

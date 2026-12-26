@@ -178,11 +178,12 @@ describe('the computer itself', () => {
     const panel = panelOf('system', host)
     const tables = panel.blocks.flatMap((block) => (block.kind === 'table' ? [[block.title!.text, block.rows.map(({ name, value }) => `${name}: ${value}`)]] : []))
     assert.deepEqual(tables, [
-      ['Computer', ['System: Debian GNU/Linux 13 (trixie) (WSL)', 'Processor: AMD Ryzen 9 7950X, 32 cores', 'Memory: 31 GB', 'Disk: 1.1 TB']],
+      ['Computer', ['System: Debian GNU/Linux 13 (trixie) (WSL)', 'Processor: AMD Ryzen 9 7950X, 32 cores', 'Memory: 31 GB']],
       ['Its Windows', ['Board: Example X670 CREATOR WIFI']]
     ])
     assert.deepEqual(cardRows(host), { System: 'Debian GNU/Linux 13 (trixie)' }, 'and the card is as it was')
-    assert.equal(rows(panelOf('system', named('wsl', 'wsl-earlier').host))['System'], 'WSL', 'an earlier version does not say which')
+    const earlier = rows(panelOf('system', named('wsl', 'wsl-earlier').host))
+    assert.deepEqual([earlier['System'], earlier['Disk']], ['WSL', undefined], 'an earlier version does not say which, and its disk is virtual too')
     const { machine, host: guest } = named('wsl', 'wsl')
     assert.equal(rows(panelOf('system', guest))['System'], 'Ubuntu 24.04.3 LTS (WSL)')
     assert.ok(!JSON.stringify(panelOf('system', guest)).includes('Its Windows'))

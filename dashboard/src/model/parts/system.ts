@@ -44,10 +44,10 @@ function memoryOf({ machine }: Host): string | null {
   return sized && speed ? say('about.memory', { memory: sized, speed }) : sized || null
 }
 
-/** The disk it runs from. A WSL's is a file on the one of its computer. */
+/** The disk it runs from. A WSL has none: it is a file on the one of its computer. */
 function diskOf({ machine, guest }: Host): string | null {
   const { totalBytes, volumes = [] } = machine.system?.disk ?? { totalBytes: null }
-  if (!totalBytes || guest) return null
+  if (!totalBytes || guest || machine.host.wsl) return null
   const others = volumes.filter(({ main }) => !main).length
   return others ? say('about.disk.more', { size: diskSize(totalBytes), count: others }) : diskSize(totalBytes)
 }
