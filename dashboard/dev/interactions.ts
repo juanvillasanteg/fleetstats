@@ -875,6 +875,72 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.deepEqual(await texts(), at)
     }))
 
+  for (const style of ['bars', 'pixels'] as const) {
+    test(`the last of the ${style} is what the figure says and changes with each reading, whatever the period`, () =>
+      on({ ...at('linux-amd', 'cpu'), clock: 'stopped' }, async (page) => {
+        const load = sheet(page).locator('[data-graph="tot"]')
+        const said = async (what: Locator): Promise<string> => plain((await what.getAttribute('aria-valuetext'))!)
+        /** When the last reading was: `read` lets a second go by after it. */
+        const moment = (): Promise<string> => page.evaluate(() => new Intl.DateTimeFormat('en', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).format(Date.now() - 1_000))
+        /** What a graph says it is now, and what its last bar or column says. */
+        const both = async (plot: Locator): Promise<[now: string, last: string]> => {
+          const now = await said(plot)
+          await plot.focus()
+          await page.keyboard.press('End')
+          const last = await said(plot)
+          await page.keyboard.press('Escape')
+          // With when it was taken, and not the stretch it is in.
+          const [when, value] = [last.slice(0, 8), last.slice(10)]
+          assert.equal(when, await moment())
+          return [now.replace('Now: ', ''), value]
+        }
+        for (const minutes of [5, 30, 360]) {
+          await choose(page, { style, minutes, cores: 'graphs' })
+          const plot = load.locator('.plot')
+          await plot.waitFor()
+          const seen = new Set<string>()
+          for (let i = 0; i < 3; i += 1) {
+            await read(page)
+            const [now, last] = await both(plot)
+            assert.equal(last, now, `${minutes}`)
+            assert.match(now, /^User \d+%, System \d+%, Total \d+%$/)
+            seen.add(await load.locator('h2 b').innerText())
+            if (style === 'bars') {
+              // And so it is drawn, the whole of it: the average of six hours would hardly move.
+              const tall = await load.locator('.over').first().locator('.mean.now').evaluate((bar) => ((bar as SVGPathElement).getBBox().height / bar.closest('.plot')!.clientHeight) * 100)
+              assert.ok(Math.abs(tall - Number.parseInt(await load.locator('h2 b').innerText())) <= 0.6, `${minutes}: ${tall}`)
+            }
+            // Each core, by its own figure.
+            const core = sheet(page).locator('ol li').nth(i)
+            const [, one] = await both(core.locator('.plot'))
+            assert.equal(one, await core.locator('p b').innerText(), `${minutes}, core ${i + 1}`)
+          }
+          assert.ok(seen.size > 1, [...seen].join())
+        }
+      }))
+  }
+
+  test('the last column of the map of the cores is how busy they are now, and changes with each reading', () =>
+    on({ ...mapped('linux-amd', 'cpu'), clock: true }, async (page) => {
+      const [bars, map] = ['.bars', '.map'].map((what) => sheet(page).locator(what)) as [Locator, Locator]
+      const said = async (what: Locator): Promise<string> => plain((await what.getAttribute('aria-valuetext'))!)
+      for (const period of ['5 min', '6 hours']) {
+        await cover(page, period)
+        await page.waitForFunction(() => document.querySelectorAll('.map g').length >= 58)
+        const seen = new Set<string>()
+        for (let i = 0; i < 3; i += 1) {
+          await read(page)
+          await map.focus()
+          await page.keyboard.press('End')
+          const [, second, core] = /^\d\d:\d\d:(\d\d): (Core 1: \d+%)$/.exec(await said(map))!
+          assert.equal(core, await said(bars), period)
+          seen.add(second!)
+          await page.keyboard.press('Escape')
+        }
+        assert.equal(seen.size, 3, 'each at its own second')
+      }
+    }))
+
   test('a graph is read with the arrows, and Enter opens it', () =>
     on({ live: false }, async (page) => {
       const plot = graph(page, 'linux-amd', 'gpu').locator('.plot')
@@ -1193,11 +1259,11 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       }
       await page.mouse.move(past.x + 4, past.y + 40)
       await battery.locator('.figures .note', { hasText: /^\d\d:\d\d-\d\d:\d\d$/ }).waitFor()
-      // Its last stretch is that of now, and the keys go no further.
+      // Its last bar is the newest reading, and the keys go no further.
       await plot.focus()
       await page.keyboard.press('End')
       await page.keyboard.press('ArrowRight')
-      assert.match(plain((await plot.getAttribute('aria-valuetext'))!), /^\d\d:\d\d-\d\d:\d\d: 1[78]%$/)
+      assert.match(plain((await plot.getAttribute('aria-valuetext'))!), /^\d\d:\d\d:\d\d: 17%$/)
       assert.equal(await battery.locator('.fill, .tube').count(), 0)
     }))
 
@@ -1814,7 +1880,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await page.keyboard.press('Home')
       assert.match(plain((await plot.getAttribute('aria-valuetext'))!), /^\d\d:\d\d-\d\d:\d\d: no reading$/, 'and not a zero')
       await page.keyboard.press('End')
-      assert.match(plain((await plot.getAttribute('aria-valuetext'))!), /^\d\d:\d\d-\d\d:\d\d: \d+%$/)
+      assert.match(plain((await plot.getAttribute('aria-valuetext'))!), /^\d\d:\d\d:\d\d: \d+%$/)
       // What is written in it stays in it.
       const [text, first] = [(await plot.locator('i').boundingBox())!, await plot.locator('.graph path').first().evaluate((path) => path.getBoundingClientRect().left)]
       assert.ok(text.x + text.width <= first, `${text.x + text.width} and ${first}`)

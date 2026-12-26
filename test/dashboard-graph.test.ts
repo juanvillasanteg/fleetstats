@@ -305,8 +305,8 @@ describe('reading a graph', () => {
   const at = (value: string): RegExp => new RegExp(`^${value}$`)
   test('a bar gives its average and its stretch, a line the moment of its reading', () => {
     const s = spec()
-    const bars = readAt(divide(s, 'bars', 150, 30 * MIN, NOW), 'bars', 14)
-    assert.equal(bars.value, 90)
+    const bars = readAt(divide(s, 'bars', 150, 30 * MIN, NOW), 'bars', 13)
+    assert.equal(bars.value, 40)
     assert.match(bars.when, at('\\d\\d:\\d\\d-\\d\\d:\\d\\d'))
     assert.match(readAt(divide(s, 'lines', 150, 5 * MIN, NOW), 'lines', 10).when, at('\\d\\d:\\d\\d:\\d\\d'))
   })

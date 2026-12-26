@@ -11,6 +11,8 @@ export type Series = {
   /** The highest and the lowest there was in each of those. */
   readonly high?: Values
   readonly low?: Values
+  /** When the newest reading was, where `t` does not say it: each is the average of some seconds. */
+  readonly last?: number
   /** For a time longer than what is always there: since when anything is kept of its host. */
   readonly since?: number
   /** What there was before is on its way: nothing can be said yet of all that time. */
@@ -27,7 +29,8 @@ export type Span = { from: number; to: number }
 export const isIn = (spans: readonly Span[], at: number): boolean => spans.some(({ from, to }) => at > from && at <= to)
 
 /** What was read in one stretch. `mean` and `peak` are its bar; `pick`, read at `at`, is the
- *  reading that stands out most, which a line goes through so that no spike is lost. */
+ *  reading that stands out most, which a line goes through so that no spike is lost. The last
+ *  bar has the newest reading in all of them, but the peak (model/graph.ts). */
 export type Slot = {
   mean: number
   peak: number

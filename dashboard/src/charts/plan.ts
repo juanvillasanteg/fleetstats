@@ -10,6 +10,9 @@ export type Spec = {
   series: Series
   /** The value at the top of the graph. */
   top: number
+  /** What it is at now, as its figure says it: the series has it rounded, and not every one when it is read
+   *  many times a second. */
+  now?: number | null
   /** From here up it is drawn as a warning; null where nothing is. */
   limit: number | null
   /** It is over a limit of another kind now: only the newest reading is a warning. */
@@ -94,7 +97,7 @@ type Pen = Size & {
   tint(value: number, k: number): string
 }
 
-/** A bar's two parts: its average, strong, and up to its highest reading, faint. */
+/** A bar's two parts: its average, or the newest reading, strong, and up to its highest reading, faint. */
 function bars({ spec, slots, width, height, lit, add, tint }: Pen): void {
   const step = width / slots.length
   const inset = step * 0.14

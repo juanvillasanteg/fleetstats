@@ -3,9 +3,9 @@
 <script lang="ts">
   import { mapColumn, mapRow } from '../../charts/cores.ts'
   import type { Look } from '../../charts/plan.ts'
-  import { frameOf, slotAt } from '../../charts/slots.ts'
+  import { slotAt } from '../../charts/slots.ts'
   import type { Cores } from '../../data/cores.ts'
-  import { hoursOf, spanOf } from '../../model/graph.ts'
+  import { divideCores, hoursOf, whenOf } from '../../model/graph.ts'
   import type { CoreGroup } from '../../model/view.ts'
   import { inLast, percent } from '../../text/figures.ts'
   import { say } from '../../text/index.ts'
@@ -17,10 +17,10 @@
   const COLUMNS = 60
   let width = $state(0)
   let lit = $state<{ column: number; line: number } | null>(null)
-  const frame = $derived(frameOf(period, COLUMNS, now))
+  const divided = $derived(divideCores(cores, loads, COLUMNS, period, now))
+  const { frame, columns } = $derived(divided)
   // The fast cores of an Apple chip first.
   const order = $derived(groups.flatMap(({ start, count }) => Array.from({ length: count }, (_, i) => start + i)))
-  const columns = $derived(cores?.columns(frame) ?? [])
   const row = $derived(mapRow(loads.length))
   const step = $derived(width / COLUMNS)
   const hours = $derived(hoursOf(look.style, width, period, now))
@@ -28,7 +28,7 @@
   const core = $derived(order[Math.min(at.line, order.length - 1)] ?? 0)
   const read = $derived(columns[at.column]?.[core])
   const said = $derived(read === undefined ? say('graph.none') : percent(read))
-  $effect(() => onread(lit && spanOf(frame, lit.column)))
+  $effect(() => onread(lit && whenOf(divided, lit.column)))
 
   function point(event: PointerEvent & { currentTarget: HTMLElement }): void {
     const { left, top } = event.currentTarget.getBoundingClientRect()
@@ -57,7 +57,7 @@
     aria-valuemin={1}
     aria-valuemax={COLUMNS}
     aria-valuenow={at.column + 1}
-    aria-valuetext={say('graph.then', { span: spanOf(frame, at.column), value: say('cores.one.at', { core: core + 1, value: said }) })}
+    aria-valuetext={say('graph.then', { span: whenOf(divided, at.column), value: say('cores.one.at', { core: core + 1, value: said }) })}
     onpointermove={point}
     onpointerleave={() => (lit = null)}
     onblur={() => (lit = null)}

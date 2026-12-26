@@ -10,8 +10,9 @@ import type { CoreMinutes, Past } from './past.ts'
 
 /** What is known of one host. */
 export type Cores = {
-  /** The start of the oldest time there is something of. */
+  /** The start of the oldest time there is something of, and when the newest reading was. */
   since: number
+  last: number
   /** Whether the worker has been asked: until it answers, there may be more. */
   asked: boolean
   /** The average of each core in each stretch of `frame`, or null where nothing was read. */
@@ -92,7 +93,7 @@ function eachOf(host: Host, past: CoreMinutes | null): Series[] {
     t.push(start + CORE_STEP_MS / 2)
     loads.forEach((load, i) => v[i]!.push(load))
   }
-  const series = v.map((values, i) => ({ t, v: values, ...(minutes && { minutes, high: tops[i]! }) }))
+  const series = v.map((values, i) => ({ t, v: values, last: ring.last, ...(minutes && { minutes, high: tops[i]! }) }))
   host.each = { last: ring.last, past, series }
   return series
 }
@@ -137,6 +138,7 @@ export function coreHistory(): CoreHistory {
       const [first] = kept?.read.keys() ?? []
       return {
         since: Math.min(since, first ?? since),
+        last: host.ring.last,
         asked: host.asked && !past?.awaited,
         columns: (frame) => (kept ? longColumnsOf(host, kept, frame) : columnsOf(host, frame)),
         each: () => eachOf(host, kept)
