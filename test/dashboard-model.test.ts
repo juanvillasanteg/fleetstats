@@ -23,7 +23,7 @@ const NOW = 1_800_000_000_000
 
 /** The space between a figure and its unit does not break. Here it is written as any other. */
 const written = { ...en }
-for (const [key, text] of Object.entries(en)) if (typeof text === 'string') Object.assign(en, { [key]: text.replaceAll('\u00a0', ' ') })
+Object.assign(en, JSON.parse(JSON.stringify(en).replaceAll('\u00a0', ' ')))
 
 const fleetOf = (machines: readonly MachineView[], over: Partial<Fleet> = {}): Fleet => ({ machines, now: NOW, period: 30 * MIN, rate: 2_000, thresholds: THRESHOLDS, fahrenheit: false, ...over })
 const card = (machine: MachineView, others: readonly MachineView[] = [], over: Partial<Fleet> = {}): Card => cardOf(machine, fleetOf([machine, ...others], over))
@@ -80,7 +80,7 @@ describe('texts', () => {
     assert.equal(figure(1234.5, 1), '1,234.5')
   })
   test('the time the graphs cover is said in hours from one up, for whenever there are longer ones', () => {
-    assert.deepEqual([5, 30, 60, 360].map(span), ['5 min', '30 min', '1 h', '6 h'])
+    assert.deepEqual([5, 30, 60, 360].map(span), ['5 min', '30 min', '1 hour', '6 hours'])
     assert.deepEqual([5, 15, 30, 60, 360].map(spanShort), ['5m', '15m', '30m', '1h', '6h'], 'and in short on its button')
     const hours = (period: number): number => hoursOf('bars', 320, period * MIN, NOW).length
     assert.ok([5, 15, 30, 60, 360].map(hours).every((count) => count >= 2 && count <= 5))

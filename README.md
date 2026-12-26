@@ -1,6 +1,6 @@
 # FleetStats
 
-A plugin for [Orca](https://github.com/stablyai/orca) that shows how this computer and every host you have paired with it are doing: processor, memory, GPU, temperatures, power, network, disks, battery and processes, each with its last half hour.
+A plugin for [Orca](https://github.com/stablyai/orca) that shows how this computer and every host you have paired with it are doing: processor, memory, GPU, temperatures, power, network, disks, battery and processes, each with its last half hour, or up to its last six.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="media/fleet-light.png">
@@ -8,7 +8,7 @@ A plugin for [Orca](https://github.com/stablyai/orca) that shows how this comput
 </picture>
 
 - **Overview**: a card for each host, which you can drag into the order you want. A WSL host sits under its Windows computer.
-- **A host's page**: a card for each component, with what it is at now and its last half hour.
+- **A host's page**: a card for each component, with what it is at now and how it has been.
 - **A component's panel**: its history, who is using it and its details. The one for processes is the full list, to search and sort.
 - **Status bar and alerts**: how the hosts are at a glance, and a desktop notification when one runs short of memory.
 
@@ -63,6 +63,7 @@ Everything is read without administrator rights, from what the system already of
 - **User and System**, on the processor, are the programs' part and the system's own. What runs in a virtual machine or in WSL is of the programs on Windows and on Linux. What a Mac does with it has not been checked. A host with an earlier version gives only the two together, and so does a Windows that does not say how long its virtual machines have run.
 - **The memory of a process** is what its own system says: Task Manager's on Windows, and Activity Monitor's on a Mac. On Linux files and shared memory are left out, even those that no other process uses, so it is less than the `RES` of `top`. What several copies of a process still have in common is counted in each of them. A host with an earlier version gives `RES`, and so does one whose system does not tell them apart: its memory panel says so.
 - **A paired host sends its busiest processes**, about 60, every 30 seconds. This computer and the hosts read over SSH have the full list.
+- **The last six hours are kept while Orca is open**, in memory only: closing it forgets them, but for some 15 minutes that a paired host has in its own log. Of the last half hour there is every reading, and of the rest each minute, with its average, its highest and its lowest. What was not read is a hole, as while a computer slept, and a graph says since when there is anything of its host.
 - **There are no temperature limits.** The systems do not say what is too hot for each chip, so a temperature is never called high.
 
 ### What has been tried, and what has not

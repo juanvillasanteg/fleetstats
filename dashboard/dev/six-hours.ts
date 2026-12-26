@@ -1,0 +1,83 @@
+// What the invented hosts did before the half hour they come with, kept and told as the worker does
+// (src/history.ts, src/core-history.ts): six hours of most, and less of some.
+import { LongCoreRing } from '../../src/core-history.ts'
+import { HistoryRing } from '../../src/history.ts'
+import type { HistoryColumns, HistoryPoint, MachineView } from '../../src/model.ts'
+import { dice } from './samples.ts'
+
+const MIN = 60_000
+const HOUR = 60 * MIN
+const EVERY = 15_000
+
+/** From how many hours ago to how many there is something of them; all of the six hours of any other. */
+const KEPT: Readonly<Record<string, readonly (readonly [from: number, to: number])[]>> = {
+  // A laptop that slept, and what runs in it.
+  local: [[6, 3.6], [1.9, 0]],
+  wsl: [[6, 3.6], [1.9, 0]],
+  laptop: [[5.1, 0]],
+  // Paired this morning.
+  'mac-intel': [[2.3, 0]],
+  gamer: [[0.8, 0]]
+}
+
+/** From -1 to 1, slowly up and down, and none at the moment it gets to the half hour: another for each host
+ *  and figure. */
+const wave = (before: number, seed: number): number => Math.min(1, before / (20 * MIN)) * (0.6 * Math.sin(before / (47 * MIN) + seed) + 0.4 * Math.sin(before / (11 * MIN) + seed * 2.3))
+/** What goes up for a moment now and then. */
+const SPIKES: ReadonlySet<string> = new Set(['cpu', 'gpu', 'dr', 'dw', 'rx'])
+/** How far each figure goes from where it was, in what it is told in; of any other, a part of what it was. */
+const SWAYS: Partial<Record<keyof HistoryColumns, number>> = { cpu: 28, mem: 9, ram: 9, gpu: 38, vram: 14, bat: 30, ct: 8, gt: 9 }
+
+type Kept = { ring: HistoryRing; cores: LongCoreRing | null; last: number }
+
+export class SixHours {
+  private readonly hosts = new Map<string, Kept>()
+
+  /** What there is of a host up to now. */
+  of(machine: MachineView): Kept {
+    const { history, cpu, id } = machine
+    const kept = this.hosts.get(id) ?? this.before(machine)
+    this.hosts.set(id, kept)
+    history.t.forEach((t, i) => {
+      if (t <= kept.last) return
+      const point = Object.fromEntries(Object.entries(history).map(([figure, values]) => [figure, values[i] ?? null])) as unknown as HistoryPoint
+      this.add(kept, point, cpu)
+    })
+    return kept
+  }
+
+  private add(kept: Kept, point: HistoryPoint, { perCore, percent }: MachineView['cpu']): void {
+    kept.ring.add(point, point.t)
+    kept.cores?.add(perCore!.map((load, i) => Math.min(100, ((load * (point.cpu ?? 0)) / percent!) * (0.75 + 0.25 * Math.sin(point.t / 9e4 + i * 2.4)))), point.t)
+    kept.last = point.t
+  }
+
+  private before(machine: MachineView): Kept {
+    const { history, cpu, id } = machine
+    const kept: Kept = { ring: new HistoryRing(), cores: cpu.perCore && cpu.percent ? new LongCoreRing(cpu.perCore.length) : null, last: 0 }
+    const [start, end] = [history.t[0], history.t.at(-1)]
+    // Nor did one that has just been found.
+    if (start === undefined || end! - start < 25 * MIN) return kept
+    const seed = [...id].reduce((sum, letter) => sum * 31 + letter.charCodeAt(0), 7) % 97
+    const first = Object.fromEntries(Object.entries(history).map(([figure, values]) => [figure, (values as (number | null)[]).find((value) => value !== null) ?? null])) as Record<keyof HistoryColumns, number | null>
+    const spans = KEPT[id] ?? [[6, 0]]
+    const roll = dice(seed)
+    for (let at = start - Math.floor((6 * HOUR - (end! - start)) / EVERY) * EVERY; at < start; at += EVERY) {
+      if (!spans.some(([from, to]) => end! - at <= from * HOUR && end! - at >= to * HOUR)) continue
+      const point = Object.fromEntries(
+        Object.entries(first).map(([figure, value], i) => {
+          if (value === null) return [figure, null]
+          const sway = SWAYS[figure as keyof HistoryColumns]
+          const spike = SPIKES.has(figure) && roll() < 0.02 ? roll() * (sway ?? value * 9) : 0
+          const moved = value + (sway ?? value * 0.8) * (wave(start - at, seed + (figure === 'ram' ? 1 : i)) + (figure === 'bat' ? 0 : (roll() - 0.5) * 0.2)) + spike
+          return [figure, Math.max(sway ? 1 : 0, sway ? Math.min(99, moved) : moved)]
+        })
+      ) as unknown as HistoryPoint
+      point.t = at
+      if (first.cs !== null && first.cs !== undefined) point.cs = (point.cpu! * first.cs) / Math.max(1, first.cpu!)
+      if (typeof point.bat === 'number') point.bat = Math.round(point.bat)
+      this.add(kept, point, cpu)
+    }
+    return kept
+  }
+}

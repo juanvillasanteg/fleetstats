@@ -21,6 +21,9 @@
 <ChartArea drawn={pair} {axes} {height} {whose} {look} {period} {now} onread={read} />
 {#if under === 'moved' && time}
   <ul>{#each pair.halves as half (half.id)}<li><Swatch {pair} {half} {look} /><span class="spoken">{`${half.title.text} `}</span><b>{half.total}</b></li>{/each}<li>{time}</li></ul>
+{:else if under === 'moved' && pair.halves[0].series.since === null}
+  <!-- The room of what is on its way. -->
+  <ul aria-hidden="true"><li>&nbsp;</li></ul>
 {:else if under === 'now'}
   <Parts {pair} {reads} {look} timed={!leads} />
 {/if}

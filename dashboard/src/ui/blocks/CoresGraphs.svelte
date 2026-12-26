@@ -6,7 +6,7 @@
   import type { Cores } from '../../data/cores.ts'
   import { plainSpec, type Read } from '../../model/graph.ts'
   import { some, type CoreGroup } from '../../model/view.ts'
-  import { inWords, percent } from '../../text/figures.ts'
+  import { inLast, percent } from '../../text/figures.ts'
   import { say } from '../../text/index.ts'
   import Plot from '../Plot.svelte'
 
@@ -52,7 +52,7 @@
               specs={[plainSpec(series[core] ?? NOTHING, { even: true })]}
               {look} {period} {now}
               skipped={core !== start}
-              label={say('cores.graph', { core: core + 1, time: inWords(period) })}
+              label={say('cores.graph', { core: core + 1, time: inLast(period) })}
               words={(all) => loadOf(core, all?.[0]) ?? say('graph.none')}
               onread={(all) => read(core, all && all[0]!)}
             />

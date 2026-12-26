@@ -4,11 +4,10 @@ import type { Spec, Style } from '../charts/plan.ts'
 import { isIn, known, NOTHING, type Series } from '../charts/slots.ts'
 import type { Cores } from '../data/cores.ts'
 import type { CoresView } from '../data/prefs.ts'
-import { clock, lasting, percent, split } from '../text/figures.ts'
+import { clock, covered, lasting, percent, split } from '../text/figures.ts'
 import { say } from '../text/index.ts'
-import type { MachineView } from '../../../src/model.ts'
 import type { Age } from './coming.ts'
-import { seriesOf, type Fleet, type SeriesName } from './fleet.ts'
+import { seriesOf, type Fleet, type Machine, type SeriesName } from './fleet.ts'
 import { divide, type Estimate, type Read } from './graph.ts'
 import { coveredOf, summaryOf, totalOf, type Forecast } from './history.ts'
 import type { Part } from './host.ts'
@@ -16,7 +15,7 @@ import type { Processes, Weight } from './processes.ts'
 
 /** Everything a card or a panel is worked out from. */
 export type Host = {
-  machine: MachineView
+  machine: Machine
   fleet: Fleet
   /** A WSL whose Windows is in the fleet: the hardware is that computer's. */
   guest: boolean
@@ -188,10 +187,16 @@ export function chartOf({ machine, fleet }: Pick<Host, 'machine' | 'fleet'>, nam
   return series || typeof options.now === 'number' ? chart(name, series ?? NOTHING, fleet, options) : null
 }
 
+/** The same readings, `by` less. */
+function lowered(series: Series, by: number): Series {
+  const less = (values: Series['v']): Series['v'] => values.map((value) => (known(value) ? value - by : value))
+  return { ...series, v: less(series.v), ...(series.high && { high: less(series.high) }), ...(series.low && { low: less(series.low) }) }
+}
+
 export function chart(id: string, read: Series, { period, now }: Fleet, options: ChartOptions): Chart {
   const { title, why, note = noteOf(), show: said = percent, axis: short = said, foot = 0, least, limit = null, alarm = false, fills = false, boundless = false, ahead = null, next = null, charging, now: latest, sum } = options
   // It is drawn by how much each reading is over the foot, and says what it is.
-  const series = foot ? { t: read.t, v: read.v.map((value) => (known(value) ? value - foot : value)) } : read
+  const series = foot ? lowered(read, foot) : read
   const current = latest === null ? null : latest - foot
   const show = (value: number): string => said(value + foot)
   const axis = (value: number): string => short(value + foot)
@@ -266,7 +271,7 @@ export const longestOf = (pair: Pair): number => Math.max(...chartsOf(pair).map(
 /** What time the totals of a pair are of, as text. */
 export const timeOf = (pair: Pair): string | null => {
   const told = longestOf(pair)
-  return told ? lasting(told) : null
+  return told ? covered(told) : null
 }
 
 /** What the graph of a battery has at this moment and at this size, and the classes each thing is drawn

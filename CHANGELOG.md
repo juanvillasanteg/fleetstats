@@ -5,9 +5,10 @@
 The first version of FleetStats, which starts from [Fleet Monitor](https://github.com/mswdev/orca-fleet-monitor) 1.6.1 and [Activity Monitor](https://github.com/aamonnaig4/orca-plugins).
 
 - A new panel: the overview of every host, a page for each host with a card for each component, and a panel for each component with its history, who uses it and its details.
-- Each graph covers the last 5, 15 or 30 minutes, as lines, bars or pixels, and in six sets of colours. Red is kept for what is over its limit.
+- Each graph covers the last 5, 15 or 30 minutes, or the last hour or six, as lines, bars or pixels, and in six sets of colours. Red is kept for what is over its limit.
+- The six hours are kept while Orca is open. Of a host that has been read for less time, each graph says since when.
 - How much of the processor is of the programs and how much of the system, on every host with this version. On Windows, what runs in WSL and in other virtual machines is of the programs.
-- What each core does now, and has done in the last half hour, on every host that reports its cores.
+- What each core does now, and has done, on every host that reports its cores.
 - How hot the processor and the GPU have been, on every host with this version that reports it.
 - The GPU's name and memory on Windows, and the history of its memory.
 - The full list of processes, to search and sort, with each one's CPU as a share of the whole processor or of one core.

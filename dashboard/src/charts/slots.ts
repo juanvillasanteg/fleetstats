@@ -1,7 +1,19 @@
 // Readings by time, put into the equal stretches of time a graph draws. No drawing and no DOM.
 
+type Values = readonly (number | null | undefined)[]
 /** Readings in columns: when each was taken (oldest first) and its value, missing where it was not read. */
-export type Series = { readonly t: readonly number[]; readonly v: readonly (number | null | undefined)[] }
+export type Series = {
+  readonly t: readonly number[]
+  readonly v: Values
+  /** How many of them, the first ones, are each the average of a minute, at the middle of it. */
+  readonly minutes?: number
+  /** The highest and the lowest there was in each of those. */
+  readonly high?: Values
+  readonly low?: Values
+  /** For a time longer than what is always there: since when anything is kept of its host, or null while that
+   *  is not known. */
+  readonly since?: number | null
+}
 
 export const NOTHING: Series = { t: [], v: [] }
 
@@ -27,6 +39,20 @@ export type Slot = {
  *  worker's slowest beat (a minute by default), which it keeps for hosts that are not on screen. */
 export const GAP_MS = 150_000
 
+const MINUTE = 60_000
+/** What a reading stands for with none near it. */
+const ALONE_MS = 5_000
+
+/** For how long a reading counts, ms: a minute, or the time since the one before it. The first one after a
+ *  gap counts for as long as the next one does. */
+export function lastsOf({ t, minutes = 0 }: Series, i: number): number {
+  if (i < minutes) return MINUTE
+  const before = t[i]! - (t[i - 1] ?? Number.NEGATIVE_INFINITY) - (i && i === minutes ? MINUTE / 2 : 0)
+  if (before <= GAP_MS) return before
+  const next = (t[i + 1] ?? Number.POSITIVE_INFINITY) - t[i]!
+  return next <= GAP_MS ? next : ALONE_MS
+}
+
 /** Whether something was read: a reading that is missing is null, or not there at all. */
 export const known = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
 
@@ -41,7 +67,7 @@ export function frameOf(period: number, n: number, now: number): Frame {
 /** The series in the stretches of `frame`. One with no reading of its own takes the value between
  *  its neighbours', or is null where they are too far apart to know. */
 export function slotsOf(series: Series, frame: Frame): (Slot | null)[] {
-  const { t, v } = series
+  const { t, v, minutes = 0, high = v, low = v } = series
   const { n, step, start } = frame
   const slots: (Slot | null)[] = new Array(n).fill(null)
   const from: number[] = new Array(n).fill(-1)
@@ -54,25 +80,33 @@ export function slotsOf(series: Series, frame: Frame): (Slot | null)[] {
     const slot = slots[k]
     if (to[k] === -1) to[k] = i
     from[k] = i
-    // `mean` is a sum, and `at` how many readings are in it, until all of them are in.
+    // `mean` is a sum, and `at` for how long are the readings in it, until all of them are in.
+    const ms = lastsOf(series, i)
+    const top = high[i] ?? value
     if (slot) {
-      slot.mean += value
-      slot.at += 1
-      if (value > slot.peak) slot.peak = value
-    } else slots[k] = { mean: value, peak: value, pick: value, at: 1 }
+      slot.mean += value * ms
+      slot.at += ms
+      if (top > slot.peak) slot.peak = top
+    } else slots[k] = { mean: value * ms, peak: top, pick: value, at: ms }
   }
   for (const slot of slots) if (slot) slot.mean /= slot.at
   for (let k = 0; k < n; k += 1) {
     const slot = slots[k]
     if (!slot) continue
     const around = (slot.mean + (slots[k - 1]?.mean ?? slot.mean) + (slots[k + 1]?.mean ?? slot.mean)) / 3
-    let best = to[k]!
-    for (let j = from[k]!; j < to[k]!; j += 1) {
-      const value = v[j]
-      if (known(value) && Math.abs(value - around) > Math.abs(v[best]! - around)) best = j
+    slot.pick = v[to[k]!]!
+    slot.at = t[to[k]!]!
+    const take = (value: number | null | undefined, j: number): void => {
+      if (!known(value) || Math.abs(value - around) <= Math.abs(slot.pick - around)) return
+      slot.pick = value
+      slot.at = t[j]!
     }
-    slot.pick = v[best]!
-    slot.at = t[best]!
+    for (let j = from[k]!; j <= to[k]!; j += 1) {
+      take(v[j], j)
+      if (j >= minutes) continue
+      take(high[j], j)
+      take(low[j], j)
+    }
   }
   while (i >= 0 && !known(v[i])) i -= 1
   fill(slots, frame, i >= 0 ? { at: t[i]!, value: v[i]! } : null)

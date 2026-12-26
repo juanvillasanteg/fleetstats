@@ -4,7 +4,7 @@
   import type { Look } from '../charts/plan.ts'
   import type { Read } from '../model/graph.ts'
   import { shown, type Graph as GraphModel, type Part } from '../model/host.ts'
-  import { inWords } from '../text/figures.ts'
+  import { inLast } from '../text/figures.ts'
   import { say } from '../text/index.ts'
   import Icon from './Icon.svelte'
   import Plot from './Plot.svelte'
@@ -31,7 +31,7 @@
     <b class={['figure', view.red && 'red']}>{view.figure}<small>%</small></b>
   </div>
   <div class="area lines">
-    <Plot specs={[graph]} {look} {period} {now} label={say('graph.label', { part: graph.name, host, time: inWords(period) })} {words} onread={(reads) => (read = reads?.[0] ?? null)} onopen={() => onopen(graph.part)} />
+    <Plot specs={[graph]} {look} {period} {now} label={say('graph.label', { part: graph.name, host, time: inLast(period) })} {words} onread={(reads) => (read = reads?.[0] ?? null)} onopen={() => onopen(graph.part)} />
   </div>
   <div class="note cut">{view.note}</div>
 </div>

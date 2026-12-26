@@ -3,7 +3,7 @@
 <script lang="ts">
   import type { Look } from '../../charts/plan.ts'
   import { noteOf, type CoresBlock } from '../../model/view.ts'
-  import { inWords } from '../../text/figures.ts'
+  import { inLast } from '../../text/figures.ts'
   import { say } from '../../text/index.ts'
   import type { Panel } from '../panel.svelte.ts'
   import Segments from '../Segments.svelte'
@@ -27,6 +27,6 @@
   {#if view === 'graphs'}
     <CoresGraphs {loads} {groups} {cores} {look} {period} {now} onread={(next) => (when = next)} />
   {:else}
-    <CoresMap {loads} {groups} {cores} {look} {period} {now} label={say('cores.map', { time: inWords(period) })} onread={(next) => (when = next)} />
+    <CoresMap {loads} {groups} {cores} {look} {period} {now} label={say('cores.map', { time: inLast(period) })} onread={(next) => (when = next)} />
   {/if}
 </section>

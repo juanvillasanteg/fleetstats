@@ -1,6 +1,6 @@
 <!-- What a series has been: its highest and its lowest, each with when, its average and what it comes to. -->
 <script lang="ts">
-  import { lasting } from '../../text/figures.ts'
+  import { covered } from '../../text/figures.ts'
   import type { Chart } from '../../model/view.ts'
   import { say } from '../../text/index.ts'
   let { chart }: { chart: Chart } = $props()
@@ -12,8 +12,11 @@
     <div><dt>{say('block.highest', { at: highAt })}</dt><dd>{high}</dd></div>
     <div><dt>{say('block.lowest', { at: lowAt })}</dt><dd>{low}</dd></div>
     {#if mean}<div><dt>{say('block.average')}</dt><dd>{mean}</dd></div>{/if}
-    {#if chart.total}<div><dt>{say('block.inTime', { time: lasting(chart.told) })}</dt><dd>{chart.total}</dd></div>{/if}
+    {#if chart.total}<div><dt>{say('block.inTime', { time: covered(chart.told) })}</dt><dd>{chart.total}</dd></div>{/if}
   </dl>
+{:else if chart.series.since === null}
+  <!-- The room of what is on its way. -->
+  <dl aria-hidden="true"><div><dt>&nbsp;</dt><dd>&nbsp;</dd></div></dl>
 {/if}
 
 <style>

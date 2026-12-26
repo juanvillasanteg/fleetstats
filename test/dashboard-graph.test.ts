@@ -54,7 +54,8 @@ describe('stretches of time', () => {
 
   test('missing values are passed over, and nothing at all draws nothing', () => {
     const series: Series = { t: [NOW - 50 * SEC, NOW - 40 * SEC, NOW], v: [10, null, 30] }
-    assert.deepEqual(means(series, MIN, 1), [20])
+    // The second one stands for the 40 s since the time that nothing was read, and the first for 10.
+    assert.deepEqual(means(series, MIN, 1), [26])
     assert.deepEqual(means({ t: [], v: [] }, MIN, 3), [null, null, null])
     assert.deepEqual(means({ t: [NOW], v: [undefined] }, MIN, 2), [null, null])
   })

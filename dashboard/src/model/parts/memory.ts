@@ -2,11 +2,11 @@
 import type { MacMemory, MachineView, WinMemory } from '../../../../src/model.ts'
 import { gib, memorySize, memoryTotal, percent } from '../../text/figures.ts'
 import { say } from '../../text/index.ts'
-import { seriesOf } from '../fleet.ts'
+import { recentOf } from '../fleet.ts'
 import { forecastOf, type Forecast } from '../history.ts'
 import { heaviest } from '../processes.ts'
 import { isAlarming, limitOf, memoryOf as readable } from '../status.ts'
-import { chart, chartOf, graph, noteOf, sentences, table, type Block, type Chart, type Host, type Note, type PartView, type Share } from '../view.ts'
+import { chartOf, graph, noteOf, sentences, table, type Block, type Chart, type Host, type Note, type PartView, type Share } from '../view.ts'
 import { limitsOf } from './limits.ts'
 
 type Memory = NonNullable<MachineView['memory']>
@@ -15,7 +15,7 @@ const HEIGHT = 108
 
 /** When it gets to its next limit, if it is clearly on its way there. */
 function forecast({ machine, fleet }: Host): Forecast | null {
-  const series = seriesOf(machine, 'mem')
+  const series = recentOf(machine, 'mem')
   const limit = limitOf(machine, 'memory', fleet.thresholds)
   if (!series || limit === null) return null
   return forecastOf(series, (machine.memory?.percent ?? 0) >= limit ? fleet.thresholds.memory.critical : limit, fleet.now)
@@ -109,7 +109,7 @@ function pressureGraph({ machine, fleet }: Host, memory: Memory): Block[] {
   if (memory.kind !== 'used' || typeof memory.pressurePercent !== 'number') return []
   const word = memory.mac?.pressure
   return graph(
-    chart('pressure', { t: machine.history.t, v: machine.history.mem }, fleet, {
+    chartOf({ machine, fleet }, 'pressure', {
       title: say('block.pressure'),
       why: sentences(say('why.macMemory'), limitsOf(fleet.thresholds.memory)),
       note: noteOf(word && say(`note.pressure.${word}`)),

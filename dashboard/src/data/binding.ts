@@ -7,10 +7,13 @@
 //   request('fleet.retry')      reads one machine now
 //   request('fleet.processes')  one machine's processes
 //   request('fleet.cores')      what each core of one machine has done (src/core-history.ts)
+//   request('fleet.minutes')    what one machine did before the half hour of its history (data/past.ts)
+//   request('fleet.coreMinutes') the same of its cores
 //   on('fleet.update')          every machine's state, and its last readings
 import { EXTRA_HISTORY_KEYS } from '../../../src/history.ts'
-import type { CliInfo, FleetSnapshot, FleetThresholds, FleetUpdate, HistoryColumns, MachineState, MachineView, PackedCores, Showing } from '../../../src/model.ts'
+import type { CliInfo, FleetSnapshot, FleetThresholds, FleetUpdate, HistoryColumns, MachineState, MachineView, Minutes, PackedCoreMinutes, PackedCores, Showing } from '../../../src/model.ts'
 import type { ProcessAnswer } from '../model/processes.ts'
+import type { Asked } from './past.ts'
 import { say } from '../text/index.ts'
 
 const HEARTBEAT_MS = 5_000
@@ -48,6 +51,10 @@ export type FleetBinding = {
   watchProcesses(id: string, intervalMs: number, listener: (answer: ProcessAnswer) => void): () => void
   /** What each core of one machine has done in the last half hour; null where it is not kept. */
   cores(id: string): Promise<PackedCores | null>
+  /** Each minute of one machine that is over, and of its cores: what is asked for, or null with none. They
+   *  fail when nothing answers. */
+  minutes(id: string, asked: Asked): Promise<Minutes | null>
+  coreMinutes(id: string, asked: Asked): Promise<PackedCoreMinutes | null>
   /** Calls `listener` at once with the current view, then after every change. */
   subscribe(listener: (view: FleetView) => void): () => void
   /** Tells the worker what is on screen now, without waiting for the next heartbeat. */
@@ -303,6 +310,8 @@ export function createFleetBinding(orca: FleetOrca, options: FleetBindingOptions
         .then((answer) => answer?.cores ?? null)
         // A worker from before it kept them does not know the question.
         .catch(() => null),
+    minutes: (id, asked) => ask('fleet.minutes', { id, ...asked }).then((answer) => answer?.minutes ?? null),
+    coreMinutes: (id, asked) => ask('fleet.coreMinutes', { id, ...asked }).then((answer) => answer?.minutes ?? null),
     // Never two at once, and not while hidden: it asks again as the panel comes back.
     watchProcesses(id, intervalMs, listener) {
       let stopped = false

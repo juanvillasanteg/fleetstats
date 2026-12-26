@@ -1,9 +1,9 @@
 // Why a host is as it is, in one sentence: what its figures alone do not say.
-import type { HealthLevel, MachineView } from '../../../src/model.ts'
+import type { HealthLevel } from '../../../src/model.ts'
 import type { Series } from '../charts/slots.ts'
 import { clock, inWords, lasting, percent } from '../text/figures.ts'
 import { say } from '../text/index.ts'
-import { seriesOf, type Fleet } from './fleet.ts'
+import { seriesOf, type Fleet, type Machine } from './fleet.ts'
 import { changeOf, lastOf, NOTABLE, overSince, toldOf } from './history.ts'
 import { memoryOf, statusOf, type Status } from './status.ts'
 import { noteOf, some, type Note } from './view.ts'
@@ -29,12 +29,12 @@ function above(metric: string, series: Series | null, limit: number, { now, peri
 }
 
 /** Which of the worker's rules set a host's memory level (src/health.ts), told as one of them. */
-function memoryStory(machine: MachineView, level: Exclude<HealthLevel, 'ok'>, fleet: Fleet): string {
+function memoryStory(machine: Machine, level: Exclude<HealthLevel, 'ok'>, fleet: Fleet): string {
   const { thresholds } = fleet
   const memory = memoryOf(machine)
   const limit = thresholds.memory[level]
   // A Mac's `mem` column is its memory pressure; the memory in use is in another one.
-  const pressure: Series | null = machine.history.mem ? { t: machine.history.t, v: machine.history.mem } : null
+  const pressure = seriesOf(machine, 'pressure')
   if (memory?.kind === 'pressure') return above(say('part.pressure'), pressure, limit, fleet)
   if (memory?.kind !== 'used') return above(say('part.memory'), pressure, limit, fleet)
   const fresh = (memory.mac?.pressureAgeMs ?? 0) <= MAC_FIGURES_MAX_AGE_MS
@@ -53,7 +53,7 @@ function changed(metric: string, series: Series | null, { period, now }: Fleet):
 }
 
 /** What it was doing when it was last read, for a host that cannot be read now. */
-export function lastWords(machine: MachineView): string | null {
+export function lastWords(machine: Machine): string | null {
   const cpu = lastOf(seriesOf(machine, 'tot'))
   const memory = lastOf(seriesOf(machine, 'mem'))
   if (cpu !== null && memory !== null) return say('story.last', { cpu: percent(cpu), memory: percent(memory) })
@@ -63,13 +63,13 @@ export function lastWords(machine: MachineView): string | null {
 
 /** For how long the newest reading of a host that is read has been the newest, once that is too long
  *  for its figures to be of now. */
-function staleFor(machine: MachineView, { now, rate }: Fleet): number | null {
+function staleFor(machine: Machine, { now, rate }: Fleet): number | null {
   const age = now - (machine.history.t.at(-1) ?? machine.updatedAt)
   return machine.online && age > Math.max(STALE_MS, 4 * rate) ? age : null
 }
 
 /** What goes in sight beside the word for how a host is: since when there is nothing new of it. */
-export function asideOf(machine: MachineView, fleet: Fleet): string {
+export function asideOf(machine: Machine, fleet: Fleet): string {
   const { lost, lastSeenAt: seen, online, status } = machine
   const stale = staleFor(machine, fleet)
   if (stale) return say('aside.stale', { ago: lasting(stale) })
@@ -79,19 +79,19 @@ export function asideOf(machine: MachineView, fleet: Fleet): string {
 }
 
 /** How a host is, in a word, and why. */
-export function howOf(machine: MachineView, fleet: Fleet): Note {
+export function howOf(machine: Machine, fleet: Fleet): Note {
   const status = statusOf(machine)
   return noteOf([say(`state.${status.level}`), storyOf(machine, status, fleet)])
 }
 
 /** The same where there is only room for what is wrong: a warning, which is red, or that it does not
  *  answer. Null for any other. */
-export function wrongOf(machine: MachineView, fleet: Fleet): (Note & { red: boolean }) | null {
+export function wrongOf(machine: Machine, fleet: Fleet): (Note & { red: boolean }) | null {
   const { alarm, level } = statusOf(machine)
   return alarm || level === 'offline' ? { ...howOf(machine, fleet), red: alarm } : null
 }
 
-function storyOf(machine: MachineView, status: Status, fleet: Fleet): string {
+function storyOf(machine: Machine, status: Status, fleet: Fleet): string {
   const { now } = fleet
   if (status.level === 'connecting') return say('story.connecting')
   if (status.level === 'waiting') return say('story.waiting')
@@ -118,7 +118,7 @@ function storyOf(machine: MachineView, status: Status, fleet: Fleet): string {
 }
 
 /** Nothing to tell: the averages, or how it is now while there is too little to average. */
-function usual(machine: MachineView, cpu: Series | null, memory: Series | null, { period, now }: Fleet): string {
+function usual(machine: Machine, cpu: Series | null, memory: Series | null, { period, now }: Fleet): string {
   const current = { cpu: machine.cpu.percent, memory: memoryOf(machine)?.percent ?? null }
   const told = { cpu: toldOf(cpu, period, now), memory: toldOf(memory, period, now) }
   // Both of the same kind: an average beside a figure of now would pass for one.

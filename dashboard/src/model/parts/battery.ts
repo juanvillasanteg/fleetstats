@@ -3,7 +3,7 @@
 import type { BatteryReading } from '../../../../src/model.ts'
 import { lasting, percentChange } from '../../text/figures.ts'
 import { say } from '../../text/index.ts'
-import { seriesOf } from '../fleet.ts'
+import { recentOf, seriesOf } from '../fleet.ts'
 import { climbsOf, paceOf } from '../history.ts'
 import { batteryOf, type Battery } from '../host.ts'
 import { chartOf, graph, noteOf, oldOf, smallGraph, some, table, type Chart, type Host, type PartView } from '../view.ts'
@@ -14,7 +14,7 @@ const HOUR = 60 * MINUTE
 
 /** How fast it is emptying or filling up, in % an hour, if that is clear and is what the system says. */
 function paceNow({ machine }: Host, { state }: BatteryReading): number | null {
-  const series = seriesOf(machine, 'bat')
+  const series = recentOf(machine, 'bat')
   const pace = series && paceOf(series)
   return pace && state === (pace > 0 ? 'charging' : 'discharging') ? pace : null
 }

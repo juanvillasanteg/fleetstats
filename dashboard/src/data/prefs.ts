@@ -9,7 +9,9 @@ export const COLORS = ['blue', 'vivid', 'cool', 'grey', 'traffic', 'heatmap'] as
 /** The palettes in which the colour says how high something is, and not what it is. */
 export const BY_HEIGHT: ReadonlySet<Colors> = new Set(['traffic', 'heatmap'])
 export const RATES = [100, 200, 500, 1_000, 2_000, 5_000, 10_000] as const
-export const MINUTES = [5, 15, 30] as const
+export const MINUTES = [5, 15, 30, 60, 360] as const
+/** The most of them that every reading comes with. What was before is asked for apart. */
+export const RECENT = 30
 /** How the cores are seen in the panel of the processor: a small graph for each, or a map of them all. */
 const CORES = ['graphs', 'map'] as const
 export type CoresView = (typeof CORES)[number]

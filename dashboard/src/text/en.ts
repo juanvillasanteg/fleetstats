@@ -134,14 +134,18 @@ export const en = {
   'mark.written': 'W',
 
   // Graphs
-  'graph.label': '{part} of {host}, last {time}',
-  'graph.label.one': '{part} of {host}, {graph}, last {time}',
+  'graph.label': '{part} of {host}, {time}',
+  'graph.label.one': '{part} of {host}, {graph}, {time}',
+  'graph.label.since': '{label}, since {at}',
+  'graph.last.minutes': 'last {count} minutes',
+  'graph.last.hours': { one: 'last hour', other: 'last {count} hours' },
   'graph.now': 'Now: {value}',
   'graph.then': '{span}: {value}',
   'graph.none': 'no reading',
   'graph.ahead': '{value} at about {at}',
   'graph.estimated': 'Estimated: {value} at about {at}',
   'graph.empty': 'No history yet',
+  'graph.since': 'Since {at}',
 
   // Controls
   'period.name': 'Period of every graph: {time}',
@@ -359,8 +363,8 @@ export const en = {
   'cores.one': 'Core {core}',
   'cores.one.at': 'Core {core}: {value}',
   'cores.label': { one: '{count} core, now', other: '{count} cores, now' },
-  'cores.map': 'Load of each core over the last {time}',
-  'cores.graph': 'Core {core}, last {time}',
+  'cores.map': 'Load of each core over the {time}',
+  'cores.graph': 'Core {core}, {time}',
   'cores.count': { one: 'core', other: 'cores' },
 
   'share.rest': 'Everything else',
@@ -443,7 +447,7 @@ export const en = {
   'time.seconds': '{count}\u00a0s',
   'time.minutes': '{count}\u00a0min',
   'time.hours': '{hours}h\u00a0{minutes}m',
-  'time.hours.whole': '{count}\u00a0h',
+  'time.hours.whole': { one: '{count}\u00a0hour', other: '{count}\u00a0hours' },
   'time.minutes.short': '{count}m',
   'time.hours.short': '{count}h',
   'time.days': '{days}d\u00a0{hours}h',

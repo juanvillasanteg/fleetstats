@@ -1,6 +1,6 @@
 // What a stretch of a host's readings says: its average, since when it is over a limit, and
 // whether it jumped. Pure functions over columns of readings (charts/slots.ts).
-import { frameOf, GAP_MS, known, slotsOf, type Series, type Span } from '../charts/slots.ts'
+import { frameOf, GAP_MS, known, lastsOf, slotsOf, type Series, type Span } from '../charts/slots.ts'
 
 const MINUTE = 60_000
 /** A dip under a limit shorter than this does not end the time over it. */
@@ -10,21 +10,25 @@ const mean = (values: readonly number[]): number => values.reduce((a, b) => a + 
 
 export type Summary = { mean: number; high: number; highAt: number; low: number; lowAt: number }
 
-/** Average, highest and lowest over the last `period` ms, and when; null with no readings there. */
-export function summaryOf({ t, v }: Series, period: number, now: number): Summary | null {
+/** Average, highest and lowest over the last `period` ms, and when; null with no readings there, or while
+ *  there are more of them to come. */
+export function summaryOf(series: Series, period: number, now: number): Summary | null {
+  const { t, v, high = v, low = v } = series
+  if (series.since === null) return null
   let sum = 0
-  let count = 0
-  let high = -1
-  let low = -1
+  let ms = 0
+  const out: Summary = { mean: 0, high: Number.NEGATIVE_INFINITY, highAt: 0, low: Number.POSITIVE_INFINITY, lowAt: 0 }
   for (let i = t.length - 1; i >= 0 && t[i]! > now - period; i -= 1) {
     const value = v[i]
     if (!known(value)) continue
-    sum += value
-    count += 1
-    if (high < 0 || value > v[high]!) high = i
-    if (low < 0 || value < v[low]!) low = i
+    const lasts = lastsOf(series, i)
+    sum += value * lasts
+    ms += lasts
+    const [top, bottom] = [high[i] ?? value, low[i] ?? value]
+    if (top > out.high) [out.high, out.highAt] = [top, t[i]!]
+    if (bottom < out.low) [out.low, out.lowAt] = [bottom, t[i]!]
   }
-  return count ? { mean: sum / count, high: v[high]!, highAt: t[high]!, low: v[low]!, lowAt: t[low]! } : null
+  return ms ? { ...out, mean: sum / ms } : null
 }
 
 /** A rate added up over the last `period` ms, per second: bytes of bytes a second, watt-seconds
@@ -157,8 +161,10 @@ export function forecastOf({ t, v }: Series, limit: number, now: number): Foreca
 const ENOUGH = 0.5
 
 /** How much of the last `period` ms was read without a break, up to now. Zero when it is too little
- *  to speak of the period: a host found a moment ago has no half hour to tell of. */
-export function coveredOf({ t, v }: Series, period: number, now: number): number {
+ *  to speak of the period: a host found a moment ago has no half hour to tell of. So it is while what there
+ *  was before is on its way. */
+export function coveredOf({ t, v, since }: Series, period: number, now: number): number {
+  if (since === null) return 0
   let first = now
   for (let i = t.length - 1; i >= 0 && first > now - period; i -= 1) {
     if (!known(v[i])) continue

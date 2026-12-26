@@ -8,7 +8,7 @@ const HOUR = 60 * MIN
 export const THRESHOLDS = { cpu: { busy: 70, strained: 85, critical: 95 }, memory: { busy: 75, strained: 88, critical: 95 }, ramUsedBusy: 90 }
 
 /** Numbers that look random and are the same every time. */
-function dice(seed: number): () => number {
+export function dice(seed: number): () => number {
   let state = seed
   return () => (state = (state * 1_664_525 + 1_013_904_223) >>> 0) / 2 ** 32
 }

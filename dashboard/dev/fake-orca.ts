@@ -3,6 +3,7 @@
 import { CoreRing } from '../../src/core-history.ts'
 import type { FleetSnapshot, FleetUpdate, HistoryColumns, MachineView, PackedCores, SshTest } from '../../src/model.ts'
 import { isSure } from '../../src/same-host.ts'
+import { SixHours } from './six-hours.ts'
 import { ALIASES, healthOf, host, KINDS, processesFor, SCENES, THRESHOLDS, unread, type Scene } from './samples.ts'
 
 /** What comes of trying to connect to a host: it is the one that Orca has, it is another, that
@@ -16,8 +17,8 @@ export type FakeOptions = {
   every?: number
   /** False: no new readings. */
   live?: boolean
-  /** The worker is one from before it kept what each core does, and said that Orca has told it which
-   *  hosts there are. */
+  /** The worker is one from before it kept what each core does and more than half an hour, and said that
+   *  Orca has told it which hosts there are. */
   old?: boolean
   /** The worker answers with an error, or never. */
   broken?: 'error' | 'silent'
@@ -49,6 +50,7 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
   /** What the panel asked for, for the tests to look at. */
   const requests: { name: string; input: unknown }[] = []
   let machines: MachineView[] = SCENES[scene](Date.now(), every)
+  const sixHours = new SixHours()
   let listed = true
   let seq = 1
   let beat = 0
@@ -220,6 +222,13 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
           const { id } = input as { id: string }
           const machine = machines.find((one) => one.id === id)
           return Promise.resolve({ machineId: id, cores: machine ? coresOf(machine) : null })
+        }
+        if ((name === 'fleet.minutes' || name === 'fleet.coreMinutes') && !old) {
+          const { id, since, rev } = input as { id: string; since?: number; rev?: number }
+          const machine = machines.find((one) => one.id === id)
+          const { ring, cores } = machine ? sixHours.of(machine) : { ring: null, cores: null }
+          const minutes = (name === 'fleet.minutes' ? ring?.minutes(Date.now(), since, rev) : cores?.packMinutes(Date.now(), since, rev)) ?? null
+          return Promise.resolve({ machineId: id, minutes })
         }
         if (name === 'fleet.ssh') return Promise.resolve({ chosen: [...chosen].map(([id, alias]) => ({ id, alias })), aliases })
         const { id = null, alias = null } = (input ?? {}) as { id?: string | null; alias?: string }
