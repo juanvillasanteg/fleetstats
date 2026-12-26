@@ -18,6 +18,7 @@
     macs: 'Three Macs',
     laptops: 'Laptops',
     batteries: 'Batteries',
+    limit: 'At their limit',
     wsl: 'WSL, with its Windows and without',
     linux: 'Windows and two Linux',
     sparse: 'With little to show',

@@ -18,7 +18,7 @@
     if (specs.length < 3) return specs.map((spec, i) => ({ spec, divided: divided[i]!, height: specs.length === 1 ? height : height * SHARES[i]!, name: `half${toneOf(spec)}${i ? ' down second' : ''}`, part: false, lit }))
     // Under a line, enough of each colour to see that one is on top of the other.
     const [first, second, whole] = specs.map((spec) => ({ ...spec, fills: look.style === 'lines' })) as [Toned, Toned, Toned]
-    const { behind, front, alone } = layersOf(divided)
+    const { behind, front, alone } = layersOf(divided, look.style)
     return [
       { spec: whole, divided: behind, height, name: `over${toneOf(second)} weak second${second.tone === first.tone ? ' same' : ''}`, part: false, lit },
       { spec: first, divided: front, height, name: `over${toneOf(first)}`, part: true, lit },

@@ -47,6 +47,8 @@ export type Kind = {
   memory: [total: number, used: Course]
   memoryKind?: 'used' | 'pressure'
   cpu: Course
+  /** How much of that is the system's own, in % of it; a little that goes up and down when not given. */
+  system?: Course
   /** `slept`, from which minute to which it was asleep: nothing asks for its watts then. */
   gpu?: { load: Course; name?: string; vram?: [used: number, total: number, shared?: true]; asleep?: true; slept?: [from: number, to: number] }
   net?: [down: Course, up: Course]
@@ -144,7 +146,7 @@ export function host(kind: Kind, now: number, every = 5_000): MachineView {
   const history: HistoryColumns = { t, cpu, mem: mac ? used.map((value) => value * 0.55) : used }
   if (mac) history.ram = used
   if (basic) history.ce = t.map(() => 1)
-  else if (!kind.earlier) history.cs = column(flat(12 + (seed % 18), 5), t, now, seed + 10).map((share, i) => (cpu[i]! * share) / 100)
+  else if (!kind.earlier) history.cs = column(kind.system ?? flat(12 + (seed % 18), 5), t, now, seed + 10).map((share, i) => (cpu[i]! * share) / 100)
   const gpu = kind.gpu && column(kind.gpu.load, t, now, seed + 2)
   if (gpu) history.gpu = gpu
   const vram = kind.gpu?.vram
@@ -278,6 +280,8 @@ export const KINDS = {
   twoBatteries: { id: 'two', name: 'field-notebook', platform: 'linux', cpuModel: 'Intel(R) Core(TM) i7-8650U CPU @ 1.90GHz', cores: 8, memory: [15.5, flat(44, 0.4)], cpu: flat(9, 4, 14), net: quiet, disk: [96, 512], temp: [49, null], battery: [68, 'discharging', 402], charge: { at: [[0, 73], [30, 68]], noise: 0 }, flow: [[0, -9], [30, -9.4]], wear: { capacity: { now: 92.9, new: 114, unit: 'Wh' }, cycles: [193, 45] } },
   /** On a charger of a phone. */
   weak: { id: 'weak', name: 'hotel-laptop', platform: 'win32', cpuModel: '13th Gen Intel(R) Core(TM) i7-1360P', cores: 16, memory: [31.7, flat(63, 0.4)], cpu: flat(38, 8, 12), net: quiet, disk: [612, 951], watts: [24, null], battery: [71, 'discharging', 268], charge: { at: [[0, 86], [12, 76], [30, 71]], noise: 0 }, flow: [[0, -26], [12, -27], [12.1, -8], [30, -8]], wear: { capacity: { now: 50.4, new: 57, unit: 'Wh' } }, weak: true },
+  /** At its limit for most of the time: first of its programs, and then of Windows too. */
+  limit: { id: 'limit', name: 'LAB-2', platform: 'win32', hostname: 'LAB-2', cpuModel: 'Intel(R) Core(TM) i5-9500T CPU @ 2.20GHz', cores: 6, memory: [15.7, flat(71, 0.4)], cpu: { at: [[0, 44], [6, 51], [7, 99], [30, 100]], noise: 2 }, system: { at: [[0, 22], [6, 20], [7, 4], [17, 5], [18, 36], [30, 41]], noise: 2 }, net: quiet, disk: [301, 475], temp: [94, null], watts: [28, null] },
   gamer: { id: 'gamer', name: 'tower-nvidia', platform: 'win32', cpuModel: 'AMD Ryzen 7 7800X3D 8-Core Processor', cores: 16, memory: [31.8, flat(42, 0.4)], cpu: flat(12, 6, 20), gpu: { load: flat(36, 16, 30), name: 'NVIDIA GeForce RTX 4070 Ti SUPER', vram: [6.8, 16] }, net: quiet, disk: [1_640, 1_999], temp: [62, 54], watts: [48, 210], about: { system: 'Windows 11 Pro 25H2', model: 'MSI MAG B650 TOMAHAWK WIFI (MS-7D75)', board: true, memory: { slots: 4, kinds: [modules(8, [0, 2], { type: 'DDR5', speed: 4_800, top: 5_600, maker: 'Example', part: 'AB8G56C46' }), modules(8, [1], { type: 'DDR5', speed: 4_800, maker: 'Other', part: 'CD8G48C40' }), modules(8, [3], { type: 'DDR5', speed: 4_800 })] } }, adapters: [['Ethernet', '192.0.2.12']] }
 } satisfies Record<string, Kind>
 
@@ -339,6 +343,8 @@ export const SCENES = {
   /** What a battery can be doing: charging, in use, full, in use with no more to say, two of them, and in use
    *  while it is plugged in. */
   batteries: (now: number, every?: number) => [{ ...KINDS.plugged, local: true, id: 'local' }, KINDS.roaming, KINDS.topped, KINDS.untold, KINDS.twoBatteries, KINDS.weak].map((kind) => host(kind, now, every)),
+  /** At their limit: one that tells its programs from its system, and one that does not. */
+  limit: (now: number, every?: number) => [host({ ...KINDS.limit, local: true, id: 'local' }, now, every), host({ ...KINDS.server, cpu: flat(96, 4) }, now, every)],
   /** Every way of reading a host, and what can go wrong with SSH. */
   ssh: (now: number, every?: number) => [
     host(KINDS.windows, now, every),

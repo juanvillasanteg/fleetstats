@@ -226,6 +226,42 @@ function Counters($name) {
     for (const [i, [, wanted, why]] of cases.entries()) assert.deepEqual(said[i], wanted, why)
   })
 
+  describe('the script, with the network', () => {
+    /** What `script` answers to each of `commands`, one after the other. */
+    async function said(script: string, ...commands: string[]): Promise<unknown[]> {
+      const host = running(script)
+      try {
+        const answers: unknown[] = []
+        for (const command of commands) answers.push(await host.request(command, 60_000))
+        return answers
+      } finally {
+        host.stop()
+      }
+    }
+
+    test('the adapter that was found is read without listing them again, until it is not there', async () => {
+      // It has carried 100 bytes more each time that it is read, and is gone after the third. What it has
+      // sent is how many times they have been listed.
+      const ADAPTERS = `
+$lists = 0
+$wifi = New-Object PSObject -Property @{ Name = 'Wi-Fi'; OperationalStatus = 'Up'; NetworkInterfaceType = 'Wireless80211'; carried = 0 }
+Add-Member -InputObject $wifi -MemberType ScriptMethod -Name GetIPProperties -Value { @{ GatewayAddresses = @(@{ Address = [System.Net.IPAddress]::Parse('192.0.2.1') }) } }
+Add-Member -InputObject $wifi -MemberType ScriptMethod -Name GetIPStatistics -Value { $this.carried += 100; if ($this.carried -gt 300) { throw 'gone' }; @{ BytesReceived = $this.carried; BytesSent = $lists } }
+function Adapters { $global:lists++; $wifi }
+`
+      const script = ADAPTERS + HOST_SCRIPT.replace('[System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()', '(Adapters)')
+      const wifi = (rx: number) => ({ n: 'Wi-Fi', rx, tx: 1 })
+      assert.deepEqual(await said(script, 'nic', 'net', 'nic', 'nic', 'nic', 'nic'), [null, wifi(100), wifi(200), wifi(300), null, null])
+      assert.deepEqual(await said(script.replace("'Up'; NetworkInterfaceType", "'Down'; NetworkInterfaceType"), 'net', 'nic'), [{}, null], 'with no network')
+    })
+
+    test('those of this computer: the same adapter, and its counters go on', async () => {
+      const [found, again] = (await said(HOST_SCRIPT, 'net', 'nic')) as ({ n: string; rx: number; tx: number } | null)[]
+      assert.equal(again?.n, found?.n)
+      if (found && again) assert.ok(again.rx >= found.rx && again.tx >= found.tx)
+    })
+  })
+
   describe('the script, with an invented battery', () => {
     const REPORT = '[Windows.Devices.Power.Battery,Windows.Devices.Power,ContentType=WindowsRuntime]::AggregateBattery.GetReport()'
     const GIVEN = '@{ ChargeRateInMilliwatts = 1000 * $turn; RemainingCapacityInMilliwattHours = $null; FullChargeCapacityInMilliwattHours = 46200; DesignCapacityInMilliwattHours = 57000 }'
@@ -891,6 +927,16 @@ describe('the PowerShell host', () => {
     for (const command of ['', 'NET', 'net disk', 'net\n2 proc', 'x'.repeat(17), 'gpu;']) assert.equal(await host.request(command, 2_000), null, JSON.stringify(command))
     for (const timeout of [0, -1, Number.NaN]) assert.equal(await host.request('net', timeout), null)
     assert.equal(ps.children.length, 0)
+  })
+
+  test('one that goes ahead is asked before all that waits, and after what is being answered', async () => {
+    const { ps, host } = setup()
+    const all = [host.request('net', 2_000), host.request('gpu', 2_000), host.request('vms', 2_000, true)]
+    const child = ps.children[0]!
+    for (const id of [1, 2, 3]) child.say(`${id} ${id}\n`)
+    assert.deepEqual(child.written, ['1 net\n', '2 vms\n', '3 gpu\n'])
+    assert.deepEqual(await Promise.all(all), [1, 3, 2], 'each has its own answer')
+    host.stop()
   })
 
   test('only so many requests may wait', async () => {
