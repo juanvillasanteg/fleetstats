@@ -175,7 +175,7 @@ describe('why', () => {
   const story = (m: MachineView, over: Partial<Fleet> = {}): string => card(m, [], over).how.why
   test('what is over its limit, and since when', () => {
     assert.equal(story(machine((i) => [i < 36 ? 91 : 30, 40])), 'CPU has been above 85% for 3 minutes.')
-    assert.equal(story(machine(() => [20, 90])), 'Memory has been above 88% for at least 29 minutes.')
+    assert.equal(story(machine(() => [20, 90])), 'Memory has been above 88% for at least 30 minutes.')
     assert.equal(story(machine((i) => [i < 2 ? 91 : 30, 40])), 'CPU is above 85%.')
   })
   test('a GPU that is full, and what changed, before the averages', () => {
@@ -205,7 +205,7 @@ describe('why', () => {
     assert.equal(young(3, falling, { period: 5 * MIN }), 'CPU averages 26% and memory 40%.', 'it is enough of a shorter period')
     // Over its limit since before it was read: for how long is not known.
     assert.equal(young(6, () => [91, 40]), 'CPU is above 85%.')
-    assert.equal(young(20, () => [91, 40]), 'CPU has been above 85% for at least 19 minutes.')
+    assert.equal(young(20, () => [91, 40]), 'CPU has been above 85% for at least 20 minutes.')
     assert.equal(young(6, (i) => [i < 36 ? 91 : 30, 40]), 'CPU has been above 85% for 3 minutes.', 'but when it was seen to start, it is')
   })
   test('an average is not put beside a figure of now', () => {
@@ -227,9 +227,9 @@ describe('why', () => {
       const m = machine(() => [20, pressure])
       return { ...m, health: { level, reasons: [], cpu: 'ok', memory: level }, memory: { ...m.memory!, kind: 'used', percent, pressurePercent: pressure }, history: { ...m.history, ram: m.history.t.map(() => percent) } }
     }
-    assert.equal(story(mac('strained', 97, 90)), 'Memory pressure has been above 88% for at least 29 minutes.')
+    assert.equal(story(mac('strained', 97, 90)), 'Memory pressure has been above 88% for at least 30 minutes.')
     assert.equal(story(mac('strained', 97, 50)), 'The Mac says its memory is short.')
-    assert.equal(story(mac('busy', 93, 50)), 'Memory has been above 90% for at least 29 minutes.')
+    assert.equal(story(mac('busy', 93, 50)), 'Memory has been above 90% for at least 30 minutes.')
     assert.equal(story(mac('busy', 80, 50)), 'Memory is full and is going to disk.')
   })
   test('a host that is gone says since when, and what it was doing', () => {

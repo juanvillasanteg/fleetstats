@@ -421,6 +421,14 @@ describe('what is told of a time is the same whatever the period', () => {
     assert.deepEqual(since(6), new Set(['CPU is above 85%.']), 'too little is known')
     for (const minutes of [15.6, 20, 27.2, 29.9]) assert.deepEqual(since(minutes), new Set([`CPU has been above 85% for at least ${Math.floor(minutes)} minutes.`]), 'and never of more than is known')
     for (const [minutes, said] of [[40.9, '40 minutes'], [44.6, '44 minutes'], [90, 'an hour'], [115, 'an hour'], [125, '2 hours']] as const) assert.equal(whyOf(over('cpu', minutes / 60, () => 93), 6), `CPU has been above 85% for at least ${said}.`)
+    // Of the half hour as it is kept, however often it is read, and though each reading comes a moment early or late.
+    for (const every of [SEC, 2 * SEC, 5 * SEC, 7 * SEC, 60 * SEC]) for (let shift = 0; shift < 12; shift += 1) {
+      const machine = over('cpu', 0.5, () => 93)
+      const all = Array.from({ length: 2 + (31 * MIN) / every }, (_, i) => NOW - i * every + (((i * 7 + shift) % 5) - 2) * 40).filter((t) => t <= NOW)
+      const t = all.filter((at) => at >= all[0]! - 30 * MIN).reverse()
+      const column = (value: number): number[] => t.map(() => value)
+      assert.equal(whyOf({ ...machine, history: { t, cpu: column(93), mem: column(40) } }, 0.5), 'CPU has been above 85% for at least 30 minutes.', `every ${every} ms, ${shift}`)
+    }
     // What was only estimated is never over a limit.
     const guessed = past(6, (ago) => ({ cpu: 93, mem: 40, ...(ago > 5 * MIN && { cpuEst: true }) }), 5 * SEC)
     assert.deepEqual(new Set(whys({ ...over('cpu', 6, () => 93), history: guessed.history, past: guessed.past })), new Set(['CPU is above 85%.']))
@@ -430,7 +438,7 @@ describe('what is told of a time is the same whatever the period', () => {
   })
 
   test('with a longer one it is also known of before the half hour, and what is said of less is as true', () => {
-    assert.deepEqual(whys(over('cpu', 6, (ago) => (ago <= 47 * MIN ? 93 : 30))).slice(1), ['CPU has been above 85% for at least 29 minutes.', 'CPU has been above 85% for at least 29 minutes.', 'CPU has been above 85% for 47 minutes.', 'CPU has been above 85% for 47 minutes.'])
+    assert.deepEqual(whys(over('cpu', 6, (ago) => (ago <= 47 * MIN ? 93 : 30))).slice(1), ['CPU has been above 85% for at least 30 minutes.', 'CPU has been above 85% for at least 30 minutes.', 'CPU has been above 85% for 47 minutes.', 'CPU has been above 85% for 47 minutes.'])
   })
 
   /** What each figure of a host comes to and its average, and the same as if every one of its readings were there. */

@@ -1,7 +1,7 @@
 // Why a host is as it is, in one sentence: what its figures alone do not say.
 import type { HealthLevel } from '../../../src/model.ts'
 import { HISTORY_WINDOW_MS } from '../../../src/history.ts'
-import { newestIn, type Series } from '../charts/slots.ts'
+import { lastsOf, newestIn, type Series } from '../charts/slots.ts'
 import { clock, inWords, lasting, percent } from '../text/figures.ts'
 import { say } from '../text/index.ts'
 import { closelyOf, seriesOf, type Fleet, type Machine, type SeriesName } from './fleet.ts'
@@ -17,6 +17,8 @@ const GPU_FULL = 90
 /** What was already so in the first reading there is, is told with its time from this on: half of the time that
  *  there is every reading of. */
 const ENOUGH_MS = HISTORY_WINDOW_MS / 2
+/** Readings come a moment early or late, less than this. */
+const LATE_MS = 1_000
 /** To whole minutes or, from one up, to whole hours, as it is said (inWords). */
 const roundDown = (ms: number): number => ms - (ms % (ms < 60 * MINUTE ? MINUTE : 60 * MINUTE))
 /** Older than this, and than a few readings at the pace asked for, the newest reading is not "now".
@@ -31,7 +33,10 @@ function above(metric: string, machine: Machine, name: SeriesName, limit: number
   if (!since) return say('story.above.now', values)
   // Since before there were readings nobody knows for how long: only that of the readings, if they are enough.
   if (since.whole) {
-    const known = series.t[newestIn(series.v)]! - since.at
+    const read = series.t[newestIn(series.v)]! - since.at
+    // The first of them counts for some time too: half an hour of readings is that, and not 29 minutes.
+    const first = series.t.indexOf(since.at, series.minutes)
+    const known = first < 0 ? read : Math.max(read, Math.min(HISTORY_WINDOW_MS, read + lastsOf(series, first) + LATE_MS))
     return known < ENOUGH_MS ? say('story.above.now', values) : say('story.above.atLeast', { ...values, time: inWords(roundDown(known)) })
   }
   return now - since.at < MINUTE ? say('story.above.now', values) : say('story.above', { ...values, time: inWords(now - since.at) })
