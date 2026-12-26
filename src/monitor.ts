@@ -336,7 +336,8 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     if (!ssh || !known || !isSshAlias(alias)) throw Object.assign(new Error('needs { id, alias } of a host that can be read over SSH'), { code: 'invalid_params' })
     return { id, alias }
   }
-  /** Asked for once, when a panel first wants it: an Orca that is updated starts the worker again. */
+  /** The question on its way, and then its answer: an Orca that is updated starts the worker again. One that
+   *  failed is not kept, and the next panel that wants it asks again. */
   let orcaVersion: Promise<string | null> | null = null
   const disposables: { dispose(): void }[] = []
   disposables.push(
@@ -388,7 +389,12 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       activePoller.heartbeat()
       return { ok: activePoller.retry(id) }
     }),
-    orca.panels.handle('fleet.about', async () => ({ orca: await (orcaVersion ??= readOrcaVersion(runner.run)) })),
+    orca.panels.handle('fleet.about', async () => {
+      const asked = (orcaVersion ??= readOrcaVersion(runner.run).catch(() => null))
+      const version = await asked
+      if (version === null && orcaVersion === asked) orcaVersion = null
+      return { orca: version }
+    }),
     orca.panels.handle('fleet.ssh', () => ssh?.setup() ?? { chosen: [], aliases: [] }),
     // The one request that connects to something new: the panel sends it when its button is pressed.
     orca.panels.handle('fleet.testSsh', async (input) => {

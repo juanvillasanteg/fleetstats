@@ -8,6 +8,7 @@ import { readOrcaVersion } from '../src/orca-version.ts'
 import { startMonitor, type Monitor, type MonitorDeps } from '../src/monitor.ts'
 import * as worker from '../src/worker.ts'
 import type { JsonValue, OrcaWorkerApi } from 'orca/worker'
+import type { CommandResult } from '../src/cli.ts'
 import { diagnosticsFor, envelope, FakeCli, FakeTime, flush, isDiag, localSample, okResult } from './helpers.ts'
 
 function fakeDeps(time: FakeTime, cli: FakeCli, override: { cliPath?: string | null; platform?: string; more?: Partial<MonitorDeps> } = {}): MonitorDeps {
@@ -247,13 +248,20 @@ test('says which Orca this is, asked of its command once and only when a panel w
   const about = () => t.mounted.request('fleet.about')
   await t.settle()
   assert.equal(asked(), 0)
-  // The stand-in does not say it, and it is not asked again and again for that.
-  assert.deepEqual([await about(), await about(), asked()], [{ orca: null }, { orca: null }, 1])
   const usual = t.cli.respond
-  t.cli.respond = (args) => (args[0] === 'status' ? okResult(envelope({ runtime: { appVersion: '1.4.300' } })) : usual(args))
+  const says = (answer: () => ReturnType<typeof usual>): void => void (t.cli.respond = (args) => (args[0] === 'status' ? answer() : usual(args)))
+  const version = (appVersion: string) => (): CommandResult => okResult(envelope({ runtime: { appVersion } }))
+  // One that fails is not kept, in whatever way it does, and two panels at once are one question.
+  says(() => ({ ...okResult(''), spawnError: 'spawn EACCES' }))
+  assert.deepEqual([await Promise.all([about(), about()]), asked()], [[{ orca: null }, { orca: null }], 1])
+  says(() => Promise.reject(new Error('it broke')))
+  assert.deepEqual([await about(), asked()], [{ orca: null }, 2])
+  says(version('1.4.300'))
+  assert.deepEqual([await about(), await about(), asked()], [{ orca: '1.4.300' }, { orca: '1.4.300' }, 3])
+  says(version('1.4.301'))
   await t.orca().settings.set('cliPath', '/another/orca')
   await t.settle()
-  assert.deepEqual([await about(), await about(), asked()], [{ orca: '1.4.300' }, { orca: '1.4.300' }, 2], 'but it is of another command')
+  assert.deepEqual([await about(), asked()], [{ orca: '1.4.301' }, 4], 'that is of another command')
   await t.mounted.deactivate()
 })
 
