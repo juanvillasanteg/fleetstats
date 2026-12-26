@@ -5,6 +5,7 @@
 // the way to it that every Windows has is powershell.exe (Windows PowerShell 5.1), which costs a
 // few hundred ms of CPU each time it starts. So one is started with the first request and kept:
 //
+//   PowerShell says it started    ready
 //   Node writes one line          <id> <command>
 //   PowerShell answers with one   <id> <compact JSON>      (`<id> null` when the read failed)
 //
@@ -101,6 +102,11 @@ export const NVIDIA_VENDOR = 0x10de
 /** What the script answers to; anything else is answered `null`. */
 export const HOST_COMMANDS = ['mem', 'net', 'disk', 'vol', 'gpu', 'bat', 'proc', 'temp', 'pow', 'vms', 'find'] as const
 
+/** The first line of whatever PowerShell is given: only its own modules. Before its first command it
+ *  may look through every one that has been installed, for this user or for all, which where there are
+ *  hundreds took over 20 s in a virtual machine with an ARM processor. It holds for that process alone. */
+export const OWN_MODULES = String.raw`$env:PSModulePath = $PSHOME + '\Modules'`
+
 /**
  * The script, as powershell.exe is given it after `-Command`. Three things it must never hold:
  *   a double quote    Windows passes arguments as one command line, and a quote in one has to be
@@ -115,6 +121,7 @@ export const HOST_COMMANDS = ['mem', 'net', 'disk', 'vol', 'gpu', 'bat', 'proc',
  * as the entry of that name (a process called `values`, say).
  */
 export const HOST_SCRIPT = String.raw`
+${OWN_MODULES}
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $utf8 = New-Object System.Text.UTF8Encoding($false)
@@ -394,6 +401,8 @@ function FmProc {
   '{' + $q + 't' + $q + ':' + $t + ',' + $q + 'p' + $q + ':[' + ($rows -join ',') + ']}'
 }
 
+$out.WriteLine('ready')
+$out.Flush()
 while ($true) {
   $line = [Console]::In.ReadLine()
   if ($null -eq $line) { break }
@@ -495,10 +504,17 @@ const realTimers: Timers = {
   clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>)
 }
 
-/** A new process's first answer may take this much longer than the request's own timeout:
- *  PowerShell has to start first (an estimate: well under a second as a rule, several on a
- *  computer that is busy, as one often is just after signing in). */
+/** How much longer than its own timeout a command may take the first time a process runs it: it may
+ *  load the performance counters or WMI, which can take seconds. */
+export const HOST_FIRST_RUN_MS = 10_000
+/** And the same for PowerShell to start, which comes before (an estimate: well under a second as a
+ *  rule, several on a computer that is busy, as one often is just after signing in). On a computer where
+ *  it takes longer still, each one that is ended before it has started gives the next twice as long, up
+ *  to HOST_START_MAX_MS: with the same time for all, none would ever get to answer. One that starts
+ *  within HOST_START_MS puts it back. It is never given to a command, or one that hangs would keep
+ *  the others waiting for as long. */
 export const HOST_START_MS = 10_000
+export const HOST_START_MAX_MS = 60_000
 /** After a process that ended, stalled or could not be started, the next one waits: 5 s, then
  *  twice as long each time up to 5 minutes, and 5 s again only after a process that lasted
  *  5 minutes. */
@@ -556,16 +572,18 @@ export class PowerShellHost {
   private child: HostChild | null = null
   private decoder = new StringDecoder('utf8')
   private buffer = ''
-  /** Whether this process has answered anything: until it has, it may still be starting. */
+  /** Whether this process has started: it has said so, or answered. */
+  private ready = false
+  /** Whether it has answered anything. */
   private answered = false
   private active: (Waiting & { id: number; timer: unknown; sentAt: number }) | null = null
-  /** Whether any PowerShell process has answered anything, ever: it can run here. */
-  private worked = false
   private queue: Waiting[] = []
   /** Ids go on across processes, so an answer from one is never taken for another's. */
   private nextId = 1
   private pause: unknown = null
   private restartDelay = HOST_RESTART_MIN_MS
+  /** What the next process is given to start. */
+  private startMs = HOST_START_MS
   /** When the running process was started, and how many in a row have ended without answering. */
   private startedAt = 0
   private barren = 0
@@ -599,8 +617,9 @@ export class PowerShellHost {
    * Asks for one reading: the parsed JSON of the answer, or null when there is none (the read
    * failed, PowerShell did not answer in time, it ended, it is not running and may not be started
    * yet, or the command is being left alone). "In time" is `timeoutMs` from when the request is
-   * sent, and HOST_START_MS more for a command's first run in a process. The time a request waits
-   * for the ones before it does not count, so a caller with a deadline of its own keeps its own.
+   * sent, or from when a new process has started, and HOST_FIRST_RUN_MS more for a command's first
+   * run in a process. The time a request waits for the ones before it does not count, so a caller
+   * with a deadline of its own keeps its own.
    */
   request(command: string, timeoutMs: number): Promise<unknown | null> {
     return this.ask(command, timeoutMs).then((answer) => answer.value)
@@ -652,7 +671,7 @@ export class PowerShellHost {
     if (this.active || this.queue.length === 0) return
     if (!this.child && !this.start()) {
       // Nothing started at all: as barren as a process that never answered.
-      this.answered = false
+      this.ready = this.answered = false
       this.failed()
       return
     }
@@ -660,35 +679,40 @@ export class PowerShellHost {
     const next = this.queue.shift()
     if (!child || !next) return
     const id = this.nextId++
-    const timer = this.timers.setTimeout(
-      () => {
-        if (this.active?.id !== id) return
-        // The same command, too slow again and again (a counter provider or WMI that hangs):
-        // asking it only costs every other reading its PowerShell, so it is left alone a while.
-        // Only where PowerShell has answered something, in this process or an earlier one: until
-        // it has, it may be PowerShell that cannot start, which is counted another way.
-        if (this.worked) {
-          const stalls = (this.stalls.get(next.command) ?? 0) + 1
-          this.stalls.set(next.command, stalls)
-          if (stalls >= stallLimitOf(next.command)) {
-            // Ten minutes the first time (it may have been a bad moment), an hour after that.
-            const before = this.refusals.get(next.command) ?? 0
-            this.refusals.set(next.command, before + 1)
-            this.refusedUntil.set(next.command, this.mono() + (before === 0 ? HOST_FIRST_REFUSAL_MS : HOST_GIVE_UP_MS))
-          }
-        }
-        this.failed(true)
-      },
-      // The first run of a command in a process may load the performance counters or WMI,
-      // which can take seconds: it gets the allowance a new process's first answer does.
-      next.timeoutMs + (this.warm.has(next.command) ? 0 : HOST_START_MS)
-    )
-    this.active = { ...next, id, timer, sentAt: this.mono() }
+    this.active = { ...next, id, timer: null, sentAt: this.mono() }
+    this.limit(next.timeoutMs + (this.ready ? this.firstRunMs(next.command) : this.startMs))
     try {
       child.stdin?.write(`${id} ${next.command}\n`)
     } catch {
       this.failed()
     }
+  }
+
+  private firstRunMs(command: string): number {
+    return this.warm.has(command) ? 0 : HOST_FIRST_RUN_MS
+  }
+
+  /** Gives the request that is being answered `ms` from now. */
+  private limit(ms: number): void {
+    const active = this.active!
+    this.timers.clearTimeout(active.timer)
+    active.timer = this.timers.setTimeout(() => {
+      if (this.active !== active) return
+      // The same command, too slow again and again (a counter provider or WMI that hangs):
+      // asking it only costs every other reading its PowerShell, so it is left alone a while.
+      // Not where it was PowerShell that did not start, which is not the command's doing.
+      if (this.ready) {
+        const stalls = (this.stalls.get(active.command) ?? 0) + 1
+        this.stalls.set(active.command, stalls)
+        if (stalls >= stallLimitOf(active.command)) {
+          // Ten minutes the first time (it may have been a bad moment), an hour after that.
+          const before = this.refusals.get(active.command) ?? 0
+          this.refusals.set(active.command, before + 1)
+          this.refusedUntil.set(active.command, this.mono() + (before === 0 ? HOST_FIRST_REFUSAL_MS : HOST_GIVE_UP_MS))
+        }
+      }
+      this.failed(true)
+    }, ms)
   }
 
   private start(): boolean {
@@ -718,6 +742,7 @@ export class PowerShellHost {
     this.child = child
     this.decoder = new StringDecoder('utf8')
     this.buffer = ''
+    this.ready = false
     this.answered = false
     this.warm.clear()
     this.startedAt = this.mono()
@@ -743,18 +768,32 @@ export class PowerShellHost {
     if (this.buffer.length > HOST_LINE_MAX) this.failed()
   }
 
+  private started(): void {
+    this.ready = true
+    if (this.mono() - this.startedAt <= HOST_START_MS) this.startMs = HOST_START_MS
+  }
+
   private answer(line: string): void {
     const active = this.active
     const text = line.replace(/^\uFEFF/, '').replace(/\r$/, '')
+    if (!this.ready && text === 'ready') {
+      this.started()
+      // What it took to start is not of the request that waits for it.
+      if (active) {
+        active.sentAt = this.mono()
+        this.limit(active.timeoutMs + this.firstRunMs(active.command))
+      }
+      return
+    }
     const space = text.indexOf(' ')
     // Any line but the answer waited for is dropped: one for a request already given up on, or
     // something PowerShell printed by itself.
     if (!active || space < 1 || text.slice(0, space) !== String(active.id)) return
     this.timers.clearTimeout(active.timer)
     this.active = null
+    if (!this.ready) this.started()
     this.answered = true
     this.barren = 0
-    this.worked = true
     // The command is well again only when it answered within its own time: an answer that needed
     // the first-run allowance would otherwise wipe the slate each time PowerShell is started
     // again, and a command that is always a little too slow would never be left alone.
@@ -784,6 +823,7 @@ export class PowerShellHost {
     // A process that was only slow (a disk busy after sign-in) is not one that cannot run: only
     // one that ended, or never started, without a word counts towards giving up.
     if (!this.answered && !timedOut) this.barren += 1
+    if (!this.ready && timedOut) this.startMs = Math.min(HOST_START_MAX_MS, this.startMs * 2)
     this.kill()
     this.release()
     if (this.stopped || this.pause !== null) return

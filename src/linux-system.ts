@@ -84,6 +84,7 @@ import {
 } from './mac-system.ts'
 import type { BatteryReading, MacSystem, MemoryPair, NetReading, TempReading, VolumeReading } from './model.ts'
 import { spawn } from './start.ts'
+import { OWN_MODULES } from './win-host.ts'
 
 export const PROC_NET_ROUTE_PATH = '/proc/net/route'
 export const PROC_NET_IPV6_ROUTE_PATH = '/proc/net/ipv6_route'
@@ -155,6 +156,7 @@ export const WSL_HOST_TEMP_ARGS = [
   '-NonInteractive',
   '-Command',
   [
+    `${OWN_MODULES};`,
     '$g = $true;',
     'while ($null -ne ($q = [Console]::In.ReadLine())) {',
     "$t = ''; $w = '';",
@@ -538,11 +540,14 @@ export function parseHostEnergy(text: unknown): EnergyCount | null {
  *  has none) and value in millidegrees. */
 export type HwmonChip = { name: string; inputs: { label: string | null; milli: string | null }[] }
 
-/** A SoC's thermal zone (device tree names, as `cpu-thermal` on a Raspberry Pi or Allwinner, and
- *  `soc-thermal`, `bigcore0-thermal`, `littlecore-thermal` on a Rockchip RK3588), and the hwmon
- *  chip the kernel makes of it, named the same with `_` for `-`. */
-const SOC_CPU_ZONE = /^(?:cpu\d{0,2}|soc|bigcore\d|littlecore)[-_]thermal$/
-const SOC_GPU_ZONE = /^gpu\d?[-_]thermal$/
+/** A SoC's thermal zone (device tree names, as `cpu-thermal` on a Raspberry Pi or Allwinner;
+ *  `soc-thermal`, `bigcore0-thermal`, `littlecore-thermal` on a Rockchip RK3588; and on a Snapdragon
+ *  a few for each core, for what the cores share and for the GPU: `cpu0-3-top-thermal`,
+ *  `cpuss1-btm-thermal`, `gpuss-0-thermal`), and the hwmon chip the kernel makes of it, named the
+ *  same with `_` for `-`. */
+const WHERE = '(?:[-_](?:\\d{1,2}|top|middle|bottom|btm))*'
+const SOC_CPU_ZONE = new RegExp(`^(?:cpu(?:ss)?\\d{0,2}${WHERE}|soc|bigcore\\d|littlecore)[-_]thermal$`)
+const SOC_GPU_ZONE = new RegExp(`^gpu(?:ss)?\\d?${WHERE}[-_]thermal$`)
 /** Chips whose temperatures are the CPU's: Intel's package and cores, AMD's die, a SoC's. */
 export const CPU_CHIPS = new Set(['coretemp', 'k10temp', 'zenpower'])
 /** Chips whose temperatures are a GPU's. NVIDIA's own driver has none: `nvidia-smi` gives it. */

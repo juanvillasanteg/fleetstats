@@ -7,7 +7,7 @@ An Orca plugin that shows how this computer and every host paired with Orca are 
 Everyone who uses Orca, with nothing to set up: any mix of Windows, Mac and Linux, one host or many, with or without a GPU or a battery.
 
 - **Any figure may be missing.** What a host does not report is left out: no empty box, no zero, no guess. An average or a length of time is said only once enough has been read.
-- **Used on real computers only with Windows and WSL 2.** Macs, Linux on its own hardware, and AMD and Intel GPUs on Linux have been tried only with invented data, unit tests and the virtual machines of the CI. Do not say that something works there because its tests pass, and keep "What has been tried" in the README true.
+- **Used on real computers only with Windows and WSL 2.** Macs, Linux on its own hardware, Windows and Linux on ARM, and AMD and Intel GPUs on Linux have been tried only with invented data, unit tests and the virtual machines of the CI. Do not say that something works there because its tests pass, and keep "What has been tried" in the README true.
 
 ## How it is built
 
@@ -60,9 +60,9 @@ Before calling something done:
 `.github/workflows/ci.yml` runs on GitHub's machines, with the release of Orca that `.github/orca.sh` names:
 
 - **On Linux**: the manifest, the types, the unit tests, with every shell a host may have as its `sh`, the browser tests, that `dashboard/dist` is what its source builds, `tools/smoke-system.ts`, and `tools/smoke-ssh.ts` there and in a container with BusyBox.
-- **On Windows and on Macs with Apple and Intel processors**: the unit tests and `tools/smoke-system.ts`, and on the Macs `tools/smoke-ssh.ts`.
+- **On Windows, on Windows and Linux with ARM processors, and on Macs with Apple and Intel ones**: the unit tests and `tools/smoke-system.ts`, and on all but Windows `tools/smoke-ssh.ts`.
 
-It runs on each pull request, on `main` and by hand on any branch: `gh workflow run ci.yml --ref <branch>`. Only a release and its rehearsal have the Mac with Apple silicon: GitHub does not always have one to give, and a run that does not get it ends as failed. Before a change to what is read on a Mac is merged, ask for it by hand, with `-f without=none`.
+It runs on each pull request, on `main` and by hand on any branch: `gh workflow run ci.yml --ref <branch>`. Only a release and its rehearsal have the Mac with Apple silicon: GitHub does not always have one to give, and a run that does not get it ends as failed. Before a change to what is read on a Mac is merged, ask for it by hand, with `-f without=none`. The machines with ARM are in every run, because GitHub has them as soon as the others.
 
 It does not check the panel inside Orca, a paired host, SSH over a network or from Windows, or what a virtual machine does not have: a GPU, a battery and most sensors. Those need a real computer.
 
@@ -78,10 +78,10 @@ Only when the maintainer asks. Orca lists the newest `vX.Y.Z` tag within the hou
 6. Once it is in `main`, rehearse: `gh workflow run release.yml`. It runs the CI on every system, checks the version and shows the text, and publishes nothing.
 7. Publish: `gh workflow run release.yml -f publish=true`. It checks everything again and makes the tag and the release, unless something has been merged since it started. Within the hour, look at `https://orca.dev/plugins/juanvillasanteg/fleetstats`. If it says `under-review`, somebody at Orca has to look at it first: ask for it in an issue of `stablyai/orca-community-plugins`, with what the worker runs and why.
 
-**When the job of a Mac ends up `cancelled`**, nothing is published, and `gh run view <run>` says why:
+**When the job of a Mac, or of a machine with ARM, ends up `cancelled`**, nothing is published, and `gh run view <run>` says why:
 
-- "Was not acquired by Runner": GitHub had none to give, and it never started. The maintainer decides whether to try later or to do without it, with `-f without=macos-latest` in both commands. The text of the release then says that it was not checked there.
-- "Has exceeded the maximum execution time": it started and hung. Try again. A Mac that hangs or fails is never left out.
+- "Was not acquired by Runner": GitHub had none to give, and it never started. The maintainer decides whether to try later or to do without it, with `-f without=macos-latest`, or the name of the one that is missing, in both commands. The text of the release then says that it was not checked there.
+- "Has exceeded the maximum execution time": it started and hung. Try again. One that hangs or fails is never left out.
 
 **If a version is bad, publish another one.** GitHub does not let a published tag be moved, nor its number be used again even if the release is deleted. Only the title and the text of a release can be corrected. Copies installed from Orca's directory update by themselves, but only after twelve hours, so a quick fix spares most people the bad one. Those installed from the repository wait for `orca plugin update`.
 

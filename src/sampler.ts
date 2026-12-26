@@ -1,10 +1,11 @@
 // Local machine sampler: node:os, plus on a Mac its memory as Activity Monitor counts it
 // (src/mac-memory.ts, one `vm_stat` and one `sysctl` per reading, read by `prepare()` just before
-// each sample). The core split, which needs `sysctl`, is read once elsewhere
-// (src/core-groups.ts) and handed in with `setCoreGroups`.
+// each sample). The core split, which needs `sysctl`, and the name of a processor that Node does not
+// know are read once elsewhere (src/core-groups.ts, src/cpu-name.ts) and handed in.
 import os from 'node:os'
 import { performance } from 'node:perf_hooks'
 import { groupsFit } from './core-groups.ts'
+import { cpuNameOf } from './cpu-name.ts'
 import type { CoreGroup, LocalSample, MacMemory, MacSystem } from './model.ts'
 
 /** A Mac memory reading older than this (two sample intervals and a bit) is not attached. Until
@@ -149,6 +150,7 @@ export class LocalSampler {
   private taken: LocalSampler['previous'] | null = null
   private last: LocalSample | null = null
   private coreGroups: CoreGroup[] | null = null
+  private cpuName = ''
   /** The last good reading, and whether the next sample is the first to carry it. */
   private mac: { value: MacMemory; at: number; fresh: boolean } | null = null
   private reading: Promise<void> | null = null
@@ -261,6 +263,11 @@ export class LocalSampler {
     this.coreGroups = groups
   }
 
+  /** What the processor is called, for where Node does not know it (src/cpu-name.ts). */
+  setCpuName(name: string): void {
+    this.cpuName = name
+  }
+
   sample(): LocalSample {
     const src = this.source
     const before = this.previous
@@ -280,7 +287,7 @@ export class LocalSampler {
       platform,
       arch: String(src.arch() ?? ''),
       release: String(src.release() ?? ''),
-      cpuModel: String(cpus[0]?.model ?? '').trim(),
+      cpuModel: cpuNameOf(cpus[0]?.model) || this.cpuName,
       cores,
       uptimeSec: Math.max(0, Math.round(finite(src.uptime()))),
       cpu: delta,

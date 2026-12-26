@@ -68,9 +68,9 @@ Everything is read without administrator rights, from what the system already of
 
 ### What has been tried, and what has not
 
-This panel has been used on real computers with **Windows and WSL 2 only**, three of them, one with an NVIDIA GPU beside its processor's own graphics. The rest has been tried only with invented data and automatic tests: Macs, Linux on its own hardware, AMD and Intel GPUs on Linux, laptops with two GPUs, and fleets of more than three hosts.
+This panel has been used on real computers with **Windows and WSL 2 only**, three of them, one with an NVIDIA GPU beside its processor's own graphics. The rest has been tried only with invented data and automatic tests: Macs, Linux on its own hardware, Windows and Linux on ARM, AMD and Intel GPUs on Linux, laptops with two GPUs, and fleets of more than three hosts.
 
-The code that reads a computer also runs on GitHub's virtual machines, and has worked on all of them: Linux, Windows and Macs with Intel processors with every change, and Macs with Apple ones before a version is published, unless its notes say otherwise. Those machines have no battery, and hardly any has a GPU or a sensor to read.
+The code that reads a computer also runs on GitHub's virtual machines, and has worked on all of them: Linux and Windows, with Intel or AMD processors and with ARM ones, and Macs with Intel processors with every change, and Macs with Apple ones before a version is published, unless its notes say otherwise. Those machines have no battery, and hardly any has a GPU or a sensor to read. So nobody has seen yet how a real laptop with ARM is read, such as one with a Snapdragon: its battery, its Adreno GPU and its sensors.
 
 Over SSH, a real host has been read only with WSL 2, from Windows and from Linux. GitHub's Linux and Mac machines read themselves over SSH, with the same figures as without it, and so does a container with BusyBox. There they are also made to fail to connect in most of the ways the panel tells apart. A log in in a browser and a security key have only been tried with invented ones. No Mac has been read over a network yet, nor one with a battery.
 

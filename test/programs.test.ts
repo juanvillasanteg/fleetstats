@@ -5,6 +5,7 @@
 //
 // The readers of all three systems run here for real, down to where a program would start
 // (src/start.ts), and nothing is started (started.ts).
+import { execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -12,7 +13,8 @@ import { assert, describe, test } from 'orca/testing'
 import ts from 'typescript'
 import { createProcessRunner } from '../src/cli.ts'
 import { readCoreGroups } from '../src/core-groups.ts'
-import { LinuxSystemReader, NVIDIA_VERSION_PATH, PROC_MOUNTINFO_PATH, PROC_OSRELEASE_PATH } from '../src/linux-system.ts'
+import { readCpuName } from '../src/cpu-name.ts'
+import { LinuxSystemReader, NVIDIA_VERSION_PATH, PROC_MOUNTINFO_PATH, PROC_OSRELEASE_PATH, WSL_HOST_TEMP_ARGS } from '../src/linux-system.ts'
 import { MacMemoryReader } from '../src/mac-memory.ts'
 import { MacSystemReader } from '../src/mac-system.ts'
 import { openOwnPanel } from '../src/open-panel.ts'
@@ -20,11 +22,11 @@ import { FleetPoller } from '../src/poller.ts'
 import { ProcessSampler, PS_ARGS, PS_PATH } from '../src/processes.ts'
 import { OVER_SSH, PROGRAMS, type Program } from '../src/programs.ts'
 import { readSettings } from '../src/settings.ts'
-import { FIRST_COMMAND, greeting, linuxScript, MAC_HELPER_SCRIPT, MAC_SCRIPT } from '../src/ssh-scripts.ts'
+import { FIRST_COMMAND, greeting, linuxScript, MAC_HELPER_SCRIPT, MAC_SCRIPT, quoted } from '../src/ssh-scripts.ts'
 import { sshReader, type RemoteReader } from '../src/ssh.ts'
 import { readBefore } from '../src/ssh-hosts.ts'
 import { allows, isListed, killTree, spawn } from '../src/start.ts'
-import { PowerShellHost } from '../src/win-host.ts'
+import { OWN_MODULES, PowerShellHost, powershellPath } from '../src/win-host.ts'
 import { WindowsOwners } from '../src/win-owners.ts'
 import { WindowsSystemReader } from '../src/win-system.ts'
 import { diagnosticsFor, envelope, errorResult, FakeTime, localSample, okResult } from './helpers.ts'
@@ -103,11 +105,14 @@ async function ssh(): Promise<void> {
   await sshReader('build-box').read().catch(() => null)
 }
 
+const isPowerShell = (file: string): boolean => /\bpowershell\.exe$/i.test(file)
+
 /** What runs every program there is on each system. */
 const RUNS: Record<Program['on'], () => Promise<unknown>> = {
   'every computer': () => Promise.all([orca(), ssh()]),
   Windows: windows,
   Linux: () => Promise.all([
+    readCpuName('linux', 'unknown'),
     linux({ [NVIDIA_VERSION_PATH]: 'loaded', [PROC_MOUNTINFO_PATH]: '32 22 0:44 / /tank rw - zfs tank rw' }),
     overSsh(LINUX, linuxHost({ up: 1_000 }, { gpu: `=${NVIDIA_VERSION_PATH}\t`, mounts: `${PROC_MOUNTINFO_PATH}:32 22 0:44 / /tank rw - zfs tank rw` }))
   ]),
@@ -131,6 +136,9 @@ for (const [on, run] of Object.entries(RUNS)) {
     const strays = started.filter(({ file, args }) => !listed.some((program) => allows(program, file, args)))
     assert.deepEqual([refused, strays], [[], []], 'add what is missing to src/programs.ts, or put its system or its arguments right there')
 
+    // Every script, and not only one for each program: without that line it may take PowerShell 20 s to start.
+    for (const { file, args } of started) if (isPowerShell(file)) assert.ok(args.at(-1)!.startsWith(OWN_MODULES), `starts with OWN_MODULES (src/win-host.ts): ${args.at(-1)!.slice(0, 200)}`)
+
     const unused = listed.flatMap(({ files, asks }) => [
       ...files.filter((file) => !isRun({ files: [file], asks })),
       ...asks.filter((ask) => !isRun({ files, asks: [ask] })).map((ask) => `${files[0]} ${ask.join(' ')}`)
@@ -148,11 +156,23 @@ for (const [on, run] of Object.entries(RUNS)) {
   })
 }
 
+if (process.platform === 'win32') {
+  // A script goes on without a command that is not found, and only its figure is missing.
+  test('PowerShell finds every command of the scripts among its own modules', () => {
+    const commands = sorted(PROGRAMS.flatMap(({ files, uses = [] }) => (files.some(isPowerShell) ? uses.filter((word) => /^[A-Z][a-z]+-[A-Z]\w+$/.test(word)) : [])))
+    const found = execFileSync(powershellPath(process.env), ['-NoProfile', '-NonInteractive', '-Command', `${OWN_MODULES}; (Get-Command ${commands.join(',')} -ErrorAction SilentlyContinue).Name -join ' '`], { encoding: 'utf8' })
+    assert.ok(commands.length > 0)
+    assert.deepEqual(sorted(found.trim().split(' ')), commands)
+  })
+}
+
 for (const { on, uses, helper } of OVER_SSH) {
   test(`the script for a host with ${on} uses what the list says, and nothing else`, () => {
     const scripts = on === 'Mac' ? [MAC_SCRIPT] : [linuxScript(false), linuxScript(true)]
     const found = scripts.map((script) => inShell(`${FIRST_COMMAND}\n${greeting('m')}\n${script}`))
     assert.deepEqual(sorted(found.flatMap((one) => one.uses)), [...uses].sort())
+    // A PowerShell in there too. It is between quotes, where its own are doubled.
+    for (const script of scripts) for (const rest of script.split('powershell.exe ').slice(1)) assert.ok(rest.startsWith(`${WSL_HOST_TEMP_ARGS.slice(0, -1).map(quoted).join(' ')} ${quoted(OWN_MODULES).slice(0, -1)}`), 'starts with OWN_MODULES (src/win-host.ts)')
     // The script itself, and what it is asked to run: only what src/start.ts lets this side ask for.
     for (const { odd } of found) assert.deepEqual(odd, ['eval "$s"', 'eval "$s"', '"$@"', '"$@"'])
     // The other script of a Mac is in quotes in the first, where that does not look.

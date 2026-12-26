@@ -237,8 +237,8 @@ awake() { show "$1/power/runtime_status"; case $v in suspend*) false ;; esac; }
         done
         ;;
       'owners '*) ls -ldn \${q#owners } | awk '/^d/ { print $NF, $3 }' ;;
-      # An ARM processor does not say its name there.
-      once) grep -m 1 '^model name' /proc/cpuinfo /dev/null || lscpu | awk '/^Model name/ { print "/proc/cpuinfo:" $0; exit }'; grep -m 1 '^KernelPageSize' /proc/self/smaps /dev/null ;;
+      # An ARM processor does not say its name there. Some versions of \`lscpu\` indent what they print.
+      once) grep -m 1 '^model name' /proc/cpuinfo /dev/null || lscpu | awk '/^ *Model name:/ { print "/proc/cpuinfo:" $0; exit }'; grep -m 1 '^KernelPageSize' /proc/self/smaps /dev/null ;;
       users) awk -F : '{ print $1 "::" $3 ":" }' /etc/passwd ;;
 `,
     // ksh goes on as soon as the last part of a pipe ends, and PowerShell can end before the rest.
