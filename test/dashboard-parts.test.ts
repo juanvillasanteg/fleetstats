@@ -1071,7 +1071,7 @@ describe('what a program is for', () => {
       service: 'StartMenuExperienceHost, ShellExperienceHost, LogonUI, LockApp, audiodg, RtkAudUService64, TextInputHost, TabTip, coreaudiod, pipewire, init, login, SessionLeader, (sd-pam)',
       security: 'SecurityHealthSystray, MsSense, CSFalconService, SentinelAgent, SophosUI, ZSATray, ekrn, wdavdaemon',
       server: 'ssh, ssh-agent, sshd',
-      terminal: 'btop, htop, top'
+      terminal: 'btop, htop'
     }
     for (const [kind, names] of Object.entries(all)) for (const name of names.split(', ')) assert.equal(kindOfProgram(name), kind, name)
   })
@@ -1111,6 +1111,9 @@ describe('what a program is for', () => {
   })
   test('is not guessed from a name that is only like another', () => {
     for (const name of ['node_exporter', 'ldapd', 'makemkv', 'obsidian', 'operator', 'codesign', 'systemsettings-extra', 'worker-5', 'zoomies', 'searchd', 'toString', '', '3', 'orcas', 'claudette', 'onedriver', 'topgrade', 'ssh-askpass', 'cloud', 'vpn', 'Relay']) assert.equal(kindOfProgram(name), 'program', name)
+  })
+  test('nor from a word that anybody would call a program of their own', () => {
+    for (const name of ['go', 'top', 'find', 'screen', 'Go', 'top2']) assert.equal(kindOfProgram(name), 'program', name)
   })
 })
 
