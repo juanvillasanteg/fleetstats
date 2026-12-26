@@ -128,6 +128,8 @@ export type CardView = {
   note: Note
   /** What goes after the note for as much as there is room: the last is the first to go. */
   more?: readonly string[]
+  /** With no room beside the figure for all of that, it goes under it before any is left out. */
+  under?: true
   blocks: Block[]
   /** It takes the whole row, wherever it is. */
   wide?: boolean
