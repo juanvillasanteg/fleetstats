@@ -240,6 +240,33 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.deepEqual(await icons('[role^=menuitem]'), three)
     }))
 
+  test('beside a logo there is room at 300 px for a name of ten letters, and for the menu of hosts', () =>
+    on({ ...at('linux-amd'), width: 300 }, async (page) => {
+      assert.deepEqual(await page.locator('[data-layer="page"] h1').evaluate((name) => [name.textContent, name.scrollWidth - name.clientWidth]), ['render-box', 0])
+      await page.getByRole('button', { name: 'Host', exact: true }).click()
+      const { x, width } = (await page.getByRole('menu').boundingBox())!
+      assert.ok(x >= 0 && x + width <= 300, `from ${x} to ${x + width}`)
+    }))
+
+  test('an icon has the colour of the text or its grey in every palette', async () => {
+    for (const theme of ['dark', 'light'] as const) {
+      await on({ ...at('linux-amd', 'power'), theme }, async (page) => {
+        for (const colors of ['cool', 'grey', 'heat']) {
+          await page.evaluate(([key, colors]) => localStorage.setItem(key!, JSON.stringify({ ...JSON.parse(localStorage.getItem(key!)!), colors })), [PREFS, colors])
+          await page.reload()
+          await sheet(page).locator('td').first().waitFor()
+          const others = await page.locator('.icon').evaluateAll((icons) => {
+            const probe = icons[0]!.parentElement!.appendChild(document.createElement('i'))
+            const plain = ['var(--fg)', 'var(--muted)'].map((color) => ((probe.style.color = color), getComputedStyle(probe).color))
+            probe.remove()
+            return icons.filter((icon) => !plain.includes(getComputedStyle(icon).color)).map((icon) => icon.getAttribute('class'))
+          })
+          assert.deepEqual(others, [], `${theme}, ${colors}`)
+        }
+      })
+    }
+  })
+
   test('a host whose system is not known has no icon, nor a gap where it would be', async () => {
     for (const width of [406, 300]) {
       await on({ live: false, width }, async (page) => {
@@ -357,6 +384,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await setup(page).getByRole('heading', { name: 'Connected over SSH' }).waitFor()
       await setup(page).getByText('SSH name: render').waitFor()
       await later(page)
+      assert.equal(...((await setup(page).locator('h2:has(.icon), h2 .icon').evaluateAll((all) => all.map((one) => getComputedStyle(one).color))) as [string, string]), 'its icon is no greener than its title')
       assert.deepEqual([await asksName(page), await setup(page).getByRole('button', { name: /^Test/ }).count()], [0, 0])
       await pressSetup(page, 'Change the SSH name')
       assert.deepEqual(await nameField(page), [true, 'render'], 'it begins from the one there is')

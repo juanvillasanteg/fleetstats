@@ -101,7 +101,7 @@
     position: absolute; z-index: 9; top: calc(100% + 6px); right: 0; width: 226px; max-height: calc(100vh - 80px); overflow: hidden auto; scrollbar-width: none; padding: 5px;
     border-radius: 13px; border: 1px solid color-mix(in srgb, var(--fg) 14%, var(--bg)); background: color-mix(in srgb, var(--fg) 9%, var(--orca-popover, var(--bg))); box-shadow: var(--lift); animation: pop .12s ease-out;
   }
-  .menu.start { right: auto; left: 0; width: 250px; }
+  .menu.start { right: auto; left: 0; width: min(250px, 100vw - 55px); }
   :global(.light) .menu { background: var(--orca-popover, var(--bg)); }
   @keyframes pop { from { opacity: 0; transform: translateY(-5px); } }
   .menu button { width: 100%; min-height: 32px; display: flex; align-items: center; gap: 7px; padding: 4px 9px 4px 6px; border-radius: 8px; }

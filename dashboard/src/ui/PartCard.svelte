@@ -47,7 +47,6 @@
   .card:hover:not(:has(.by:hover)) { background: var(--press); }
   .card:hover:not(:has(.by:hover)) h2 > :global(.right) { color: var(--fg); }
   h2 button { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; }
-  h2 button :global(.icon) { color: var(--tone); }
   .by { flex: none; }
   /* Beside a taller card, what is drawn stays at the foot. */
   .zone { display: grid; gap: 8px; margin-top: auto; padding-top: 8px; }

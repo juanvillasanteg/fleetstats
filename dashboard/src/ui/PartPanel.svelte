@@ -34,7 +34,7 @@
   const step = () => ({ y: 8, opacity: 0.2, duration: isCalm() ? 0 : 180 })
 </script>
 
-<header class="head tone tone-{current?.tone ?? 'rest'}">
+<header class="head">
   <div class="names">
     <h1><Icon name={part} size={17} /><span class="cut">{current?.name ?? say(`part.${part}`)}</span></h1>
     <p class="muted cut">{#if panel.paused}{say('fleet.paused')} · {/if}{joined([name, view.about])}</p>
@@ -44,7 +44,7 @@
 </header>
 <nav class={[parts.length < 7 && 'few']} aria-label={say('part.choose')}>
   {#each parts as other (other.part)}
-    <button type="button" class="tone tone-{other.tone}" title={other.name} aria-label={other.name} aria-current={other.part === part ? 'page' : undefined} onclick={() => panel.open({ panel: { host: machine.id, part: other.part } })}><Icon name={other.part} size={16} /></button>
+    <button type="button" title={other.name} aria-label={other.name} aria-current={other.part === part ? 'page' : undefined} onclick={() => panel.open({ panel: { host: machine.id, part: other.part } })}><Icon name={other.part} size={16} /></button>
   {/each}
 </nav>
 {#key `${machine.id} ${part}`}
@@ -74,12 +74,11 @@
 
 <style>
   h1 { display: flex; align-items: center; gap: 7px; }
-  h1 :global(.icon) { color: var(--tone); }
   nav { flex: none; display: flex; justify-content: space-between; min-height: 44px; padding: 0 10px 10px; }
   .few { justify-content: flex-start; gap: 10px; }
   nav button { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: var(--muted); }
   nav button:hover { background: var(--press); color: var(--fg); }
-  nav button[aria-current] { background: color-mix(in srgb, var(--fg) 20%, var(--page)); color: var(--tone); }
+  nav button[aria-current] { background: color-mix(in srgb, var(--fg) 20%, var(--page)); color: var(--fg); }
   :global(.light) nav button[aria-current] { background: var(--bg); }
   .table { padding: 0 6px; }
   .none { padding: 2px 6px; }

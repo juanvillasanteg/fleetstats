@@ -54,7 +54,7 @@
   const doubt = $derived(trouble ? null : doubtOf(seen, fleet.machines))
 
   const hosts: (Item | 'line')[] = $derived([
-    { text: say('menu.allHosts'), icon: 'hosts', act: () => void panel.back() },
+    { text: say('menu.allHosts'), icon: 'host', act: () => void panel.back() },
     'line',
     ...panel.machines.map((other): Item => {
       const { level, alarm } = statusOf(other)
@@ -130,8 +130,9 @@
 {/key}
 
 <style>
-  .title { display: flex; align-items: center; }
-  .title > :global(.pop) { flex: 0 1 auto; width: max-content; }
+  /* The menu opens from the logo, not from the name: there is no room to spare. */
+  .title { position: relative; display: flex; align-items: center; }
+  .title > :global(.pop) { position: static; flex: 0 1 auto; width: max-content; }
   .title > :global(.pop:only-child) { margin-left: -6px; }
   .names :global(.pick) { display: flex; align-items: center; gap: 4px; max-width: 100%; padding: 0 6px; border-radius: 7px; }
   .names :global(.pick:is(:hover, [aria-expanded='true'])) { background: var(--card); }
