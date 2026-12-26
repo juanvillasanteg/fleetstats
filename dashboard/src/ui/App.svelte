@@ -28,6 +28,7 @@
   const front = $derived(open.split(' ').at(-1)!)
 
   $effect(() => (panel.naming === null ? undefined : panel.nameProcesses(panel.naming)))
+  $effect(() => (panel.locating === null ? undefined : panel.locate(panel.locating)))
   $effect(() => {
     void panel.history
     return panel.mapping === null ? undefined : panel.recallCores(panel.mapping)

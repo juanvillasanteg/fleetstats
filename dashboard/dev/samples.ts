@@ -1,6 +1,6 @@
 // Invented hosts of every kind, as the worker describes them (src/model.ts): what the panel is
 // developed, tested and measured with. Nothing here is a real machine.
-import type { GpuMemory, HealthLevel, HistoryColumns, MachineView, MacMemory, MacSystem, ProcessAvailability, ProcessList, SshState, WinMemory } from '../../src/model.ts'
+import type { About, Adapter, GpuMemory, HealthLevel, HistoryColumns, MachineView, MacMemory, MemoryKind, MacSystem, ProcessAvailability, ProcessList, SshState, WinMemory } from '../../src/model.ts'
 
 const GIB = 2 ** 30
 const MIN = 60_000
@@ -68,9 +68,21 @@ export type Kind = {
   /** What it says of its processes; everything when not given. */
   processes?: ProcessAvailability['reason'] | 'top'
   /** It has an earlier version of the plugin, which does not say how much of its processor is the
-   *  system's. */
+   *  system's, nor what it is. */
   earlier?: true
+  about?: About
+  /** It is a WSL, by its kernel. */
+  wsl?: true
+  /** Its local addresses, which only this computer and a host over SSH tell of. */
+  adapters?: [name: string, ...addresses: string[]][]
 }
+
+/** Modules of `gb` each in these places. */
+const modules = (gb: number, at: number[], more: Omit<MemoryKind, 'at' | 'bytes'>): MemoryKind => ({ at, bytes: gb * GIB, ...more })
+/** The local addresses of each host there is, by its id: they are not in what is known of it. */
+const ADAPTERS = new Map<string, Adapter[]>()
+/** Those of a host, as the worker says them. */
+export const adaptersOf = ({ id, kind, ssh }: Pick<MachineView, 'id' | 'kind' | 'ssh'>): Adapter[] => (kind === 'local' || ssh ? (ADAPTERS.get(id) ?? []) : [])
 
 /** The processes of a system: name, % of one core, MB, and who runs it. */
 type Running = [name: string, cpu: number, memory: number, user: string | null]
@@ -186,9 +198,10 @@ export function host(kind: Kind, now: number, every = 5_000): MachineView {
   }
   const used0 = (percent / 100) * total
   const macMemory: MacMemory | null = mac
-    ? { total, used: used0, app: used0 * 0.62, wired: used0 * 0.2, compressed: used0 * 0.18, cached: (total - used0) * 0.8, swapUsed: 1.4 * GIB, swapTotal: 3 * GIB, pressure: 'normal', availablePercent: 100 - pressure, pageSize: 16_384, swapInsPerSec: 0, swapOutsPerSec: 0, sustainedSwapOutsPerSec: null }
+    ? { total, used: used0, app: used0 * 0.62, wired: used0 * 0.2, compressed: used0 * 0.18, cached: (total - used0) * 0.8, files: (total - used0) * 0.7, swapUsed: 1.4 * GIB, swapTotal: 3 * GIB, pressure: 'normal', availablePercent: 100 - pressure, pageSize: 16_384, swapInsPerSec: 0, swapOutsPerSec: 0, sustainedSwapOutsPerSec: null }
     : null
   const processes: ProcessAvailability = { state: 'full', reason: null, takenAt: now }
+  ADAPTERS.set(kind.id, (kind.adapters ?? []).map(([name, ...addresses]) => ({ name, addresses })))
   if (basic) Object.assign(processes, { state: 'unavailable', reason: 'basic', takenAt: null })
   else if (kind.processes === 'top') processes.state = 'top'
   else if (kind.processes) Object.assign(processes, { state: 'unavailable', reason: kind.processes, takenAt: null })
@@ -202,7 +215,7 @@ export function host(kind: Kind, now: number, every = 5_000): MachineView {
     lastSeenAt: now,
     latencyMs: kind.local ? null : 38,
     error: null,
-    host: { hostname: kind.hostname ?? kind.id, platform: kind.platform, arch: kind.split ? 'arm64' : 'x64', cpuModel: kind.cpuModel ?? null, cores: kind.cores, uptimeSec: kind.uptime ?? 4 * 86_400 },
+    host: { hostname: kind.hostname ?? kind.id, platform: kind.platform, arch: kind.split ? 'arm64' : 'x64', cpuModel: kind.cpuModel ?? null, cores: kind.cores, uptimeSec: basic ? null : (kind.uptime ?? 4 * 86_400), ...(kind.wsl && { wsl: true as const }), ...(kind.about && !basic && !kind.earlier && { about: kind.about }) },
     cpu: { percent: last(cpu), ...(history.cs && { system: last(history.cs)! }), source: basic ? 'load' : kind.local ? 'sampler' : 'beacon', perCore: basic ? null : skew.map((share) => within(last(cpu)! * share, 0, 100)), groups: kind.split ? [{ kind: 'performance', start: kind.split[1], count: kind.split[0] }, { kind: 'efficiency', start: 0, count: kind.split[1] }] : null },
     memory: {
       total, used: (percent / 100) * total, available: (1 - percent / 100) * total, percent, source: basic ? 'orca' : 'beacon', reliable: true,
@@ -227,29 +240,31 @@ const quiet: [Course, Course] = [flat(24 * K, 2e4, 9e5, 1e9), flat(14 * K, 1e4, 
 const busyNet: [Course, Course] = [flat(42 * M, 1.6e7, 0, 1e9), flat(1.1 * M, 5e5, 0, 1e9)]
 
 export const KINDS = {
-  macbook: { id: 'local', name: 'Anas-MacBook', local: true, platform: 'darwin', cpuModel: 'Apple M4 Pro', cores: 14, split: [10, 4], memory: [24, flat(81, 0.6)], memoryKind: 'used', cpu: flat(17, 9, 24), gpu: { load: flat(12, 6, 18) }, net: quiet, disk: [612, 994], temp: [58, 47], battery: [82, 'charging', 38] },
-  macIntel: { id: 'mac-intel', name: 'editing-imac', platform: 'darwin', cpuModel: 'Intel(R) Core(TM) i7-10700K CPU @ 3.80GHz', cores: 16, memory: [64, { at: [[0, 52], [30, 63]], noise: 0.5 }], memoryKind: 'used', cpu: { at: [[0, 22], [16, 24], [17, 63], [30, 58]], noise: 9, spikes: 12 }, gpu: { load: flat(41, 14, 20), name: 'AMD Radeon Pro 5500 XT' }, net: busyNet, disk: [1_420, 2_000], temp: [71, 66] },
-  windows: { id: 'local', name: 'DESK-4', local: true, platform: 'win32', hostname: 'DESK-4', cpuModel: '12th Gen Intel(R) Core(TM) i7-1260P', cores: 16, memory: [31.7, { at: [[0, 68], [30, 73]], noise: 0.5 }], cpu: { at: [[0, 34], [25, 52], [26, 93], [30, 91]], noise: 6, spikes: 6, max: 99 }, gpu: { load: flat(4, 4, 14), name: 'Intel(R) Iris(R) Xe Graphics', vram: [1.1, 15.9, true] }, net: quiet, disk: [518, 1_015], disks: [['Data (D:)', 1_850, 1_999]], temp: [76, null], watts: [21, null], battery: [17, 'discharging', 41], charge: { at: [[0, 24], [8, 18], [16, 33], [30, 17]], noise: 0 } },
-  wsl: { id: 'wsl', name: 'desk-wsl', platform: 'linux', hostname: 'desk-4', cpuModel: '12th Gen Intel(R) Core(TM) i7-1260P', cores: 16, memory: [15.5, flat(11, 0.4)], cpu: flat(3, 3, 12), net: [flat(400, 400, 0, 1e9), flat(300, 300, 0, 1e9)], disk: [108, 1_081], temp: [76, null], watts: [21, null] },
-  linuxAmd: { id: 'linux-amd', name: 'render-box', platform: 'linux', cpuModel: 'AMD Ryzen 9 7950X 16-Core Processor', cores: 32, memory: [62.7, { at: [[0, 34], [9, 36], [13, 72], [24, 87], [30, 90]], noise: 0.6 }], cpu: { at: [[0, 6], [9, 6], [10, 44], [30, 40]], noise: 9, spikes: 16 }, gpu: { load: { at: [[0, 1], [9, 1], [9.6, 97], [30, 98]], noise: 3 }, name: 'AMD Radeon RX 7900 XTX', vram: [21.4, 24] }, net: busyNet, disk: [1_310, 1_900], temp: [78, 71], watts: [96, 318], swap: [1.8, 12] },
+  macbook: { id: 'local', name: 'Anas-MacBook', local: true, platform: 'darwin', cpuModel: 'Apple M4 Pro', cores: 14, split: [10, 4], memory: [24, flat(81, 0.6)], memoryKind: 'used', cpu: flat(17, 9, 24), gpu: { load: flat(12, 6, 18) }, net: quiet, disk: [612, 994], temp: [58, 47], battery: [82, 'charging', 38], about: { system: 'macOS 27.2', model: 'MacBook Pro (14-inch, 2024)', memory: { slots: 0, kinds: [modules(24, [0], { type: 'LPDDR5', maker: 'Example', fixed: true })] } }, adapters: [['en0', '192.0.2.61']] },
+  macIntel: { id: 'mac-intel', name: 'editing-imac', platform: 'darwin', cpuModel: 'Intel(R) Core(TM) i7-10700K CPU @ 3.80GHz', cores: 16, memory: [64, { at: [[0, 52], [30, 63]], noise: 0.5 }], memoryKind: 'used', cpu: { at: [[0, 22], [16, 24], [17, 63], [30, 58]], noise: 9, spikes: 12 }, gpu: { load: flat(41, 14, 20), name: 'AMD Radeon Pro 5500 XT' }, net: busyNet, disk: [1_420, 2_000], temp: [71, 66], about: { system: 'macOS 15.7', model: 'iMac 20,1' } },
+  windows: { id: 'local', name: 'DESK-4', local: true, platform: 'win32', hostname: 'DESK-4', cpuModel: '12th Gen Intel(R) Core(TM) i7-1260P', cores: 16, memory: [31.7, { at: [[0, 68], [30, 73]], noise: 0.5 }], cpu: { at: [[0, 34], [25, 52], [26, 93], [30, 91]], noise: 6, spikes: 6, max: 99 }, gpu: { load: flat(4, 4, 14), name: 'Intel(R) Iris(R) Xe Graphics', vram: [1.1, 15.9, true] }, net: quiet, disk: [518, 1_015], disks: [['Data (D:)', 1_850, 1_999]], temp: [76, null], watts: [21, null], battery: [17, 'discharging', 41], charge: { at: [[0, 24], [8, 18], [16, 33], [30, 17]], noise: 0 }, about: { system: 'Windows 11 Pro 24H2', model: 'Example Book 14 Gen 3', memory: { slots: 2, kinds: [modules(16, [0, 1], { type: 'DDR4', speed: 3_200, maker: 'Example', part: 'AB16G32S22' })] } }, adapters: [['Wi-Fi', '192.0.2.24'], ['WSL', '192.0.2.193']] },
+  wsl: { id: 'wsl', name: 'desk-wsl', platform: 'linux', hostname: 'desk-4', cpuModel: '12th Gen Intel(R) Core(TM) i7-1260P', cores: 16, memory: [15.5, flat(11, 0.4)], cpu: flat(3, 3, 12), net: [flat(400, 400, 0, 1e9), flat(300, 300, 0, 1e9)], disk: [108, 1_081], temp: [76, null], watts: [21, null], wsl: true, about: { system: 'Ubuntu 24.04.3 LTS', windows: { model: 'Example Book 14 Gen 3', memory: { slots: 2, kinds: [modules(16, [0, 1], { type: 'DDR4', speed: 3_200, maker: 'Example', part: 'AB16G32S22' })] } } } },
+  /** Its Windows is in no list: what is known of that is what it says. */
+  wslAlone: { id: 'wsl-alone', name: 'build-wsl', platform: 'linux', hostname: 'tower-7', cpuModel: 'AMD Ryzen 9 7950X 16-Core Processor', cores: 32, memory: [31.2, flat(38, 0.4)], cpu: flat(9, 5, 20), net: quiet, disk: [231, 1_081], temp: [64, null], watts: [58, null], wsl: true, about: { system: 'Debian GNU/Linux 13 (trixie)', windows: { model: 'Example X670 CREATOR WIFI', board: true, memory: { slots: 4, kinds: [modules(32, [1, 3], { type: 'DDR5', speed: 4_800, top: 6_000, maker: 'Example', part: 'AB32G60C36' })] } } }, adapters: [['eth0', '192.0.2.77']] },
+  linuxAmd: { id: 'linux-amd', name: 'render-box', platform: 'linux', cpuModel: 'AMD Ryzen 9 7950X 16-Core Processor', cores: 32, memory: [62.7, { at: [[0, 34], [9, 36], [13, 72], [24, 87], [30, 90]], noise: 0.6 }], cpu: { at: [[0, 6], [9, 6], [10, 44], [30, 40]], noise: 9, spikes: 16 }, gpu: { load: { at: [[0, 1], [9, 1], [9.6, 97], [30, 98]], noise: 3 }, name: 'AMD Radeon RX 7900 XTX', vram: [21.4, 24] }, net: busyNet, disk: [1_310, 1_900], temp: [78, 71], watts: [96, 318], swap: [1.8, 12], about: { system: 'Fedora Linux 43 (Workstation Edition)', model: 'Example X670 CREATOR WIFI', board: true, memory: { slots: 4, kinds: [modules(32, [1, 3], { type: 'DDR5', speed: 4_800, top: 6_000, maker: 'Example', part: 'AB32G60C36' })] } }, adapters: [['enp6s0', '192.0.2.7'], ['docker0', '192.0.2.129']] },
   server: { id: 'server', name: 'db-02', platform: 'linux', cpuModel: 'Intel(R) Xeon(R) Gold 6330 CPU @ 2.00GHz', cores: 56, memory: [251, flat(64, 0.3)], cpu: flat(31, 8, 14), net: busyNet, disk: [6_100, 7_600], uptime: 212 * 86_400, earlier: true },
-  small: { id: 'small', name: 'pi-garage', platform: 'linux', cpuModel: 'Cortex-A76', cores: 4, memory: [1.9, flat(38, 1)], cpu: flat(5, 3, 9), net: quiet, disk: [14, 62], temp: [51, null] },
+  small: { id: 'small', name: 'pi-garage', platform: 'linux', cpuModel: 'Cortex-A76', cores: 4, memory: [1.9, flat(38, 1)], cpu: flat(5, 3, 9), net: quiet, disk: [14, 62], temp: [51, null], about: { system: 'Debian GNU/Linux 13 (trixie)', model: 'Raspberry Pi 5 Model B Rev 1.0' }, adapters: [['eth0', '192.0.2.31']] },
   /** Many of everything. */
-  many: { id: 'many', name: 'epyc-node-1', platform: 'linux', cpuModel: 'AMD EPYC 9554 64-Core Processor', cores: 128, memory: [1_007, flat(57, 0.3)], cpu: { at: [[0, 41], [30, 58]], noise: 7 }, gpu: { load: flat(88, 6), name: 'NVIDIA H200', vram: [118, 141] }, net: busyNet, disk: [388, 960], disks: [['/data', 24_300, 30_720], ['/scratch', 7_100, 7_680], ['/home', 610, 3_840], ['/mnt/a-backup-with-a-long-name', 11_000, 16_000]], temp: [69, 63], watts: [288, 611], swap: [0, 8] },
-  laptop: { id: 'laptop', name: 'field-laptop', platform: 'linux', cpuModel: 'AMD Ryzen 7 PRO 7840U w/ Radeon 780M Graphics', cores: 16, memory: [30.6, { at: [[0, 41], [22, 43], [30, 71]], noise: 0.3 }], cpu: flat(14, 6, 16), gpu: { load: { at: [[0, 38], [11, 52], [11.5, 0], [30, 0]], noise: 0 }, name: 'NVIDIA GeForce RTX 4060 Laptop GPU', asleep: true }, net: quiet, disk: [210, 512], temp: [54, null], battery: [96, 'charged', null] },
-  blocked: { id: 'blocked', name: 'kiosk-3', platform: 'win32', cpuModel: 'Intel(R) Celeron(R) J4125 CPU @ 2.00GHz', cores: 4, memory: [7.8, flat(63, 0.5)], cpu: flat(22, 9), net: quiet, disk: [71, 119], processes: 'no-reader' },
-  top: { id: 'top', name: 'mac-studio', platform: 'darwin', cpuModel: 'Apple M2 Ultra', cores: 24, split: [16, 8], memory: [128, flat(58, 0.4)], memoryKind: 'used', cpu: flat(34, 9), gpu: { load: flat(61, 12) }, net: busyNet, disk: [1_420, 2_000], disks: [['Media', 3_100, 4_000]], temp: [71, null], processes: 'top' },
+  many: { id: 'many', name: 'epyc-node-1', platform: 'linux', cpuModel: 'AMD EPYC 9554 64-Core Processor', cores: 128, memory: [1_007, flat(57, 0.3)], cpu: { at: [[0, 41], [30, 58]], noise: 7 }, gpu: { load: flat(88, 6), name: 'NVIDIA H200', vram: [118, 141] }, net: busyNet, disk: [388, 960], disks: [['/data', 24_300, 30_720], ['/scratch', 7_100, 7_680], ['/home', 610, 3_840], ['/mnt/a-backup-with-a-long-name', 11_000, 16_000]], temp: [69, 63], watts: [288, 611], swap: [0, 8], about: { system: 'Red Hat Enterprise Linux 10.1 (Coughlan)', model: 'Example Rack Server R7625 with a name that goes on and on for longer than any card is wide', memory: { slots: 24, kinds: [modules(64, Array.from({ length: 16 }, (_, i) => i), { type: 'DDR5', speed: 4_800, maker: 'Example', part: 'AB64G48R40-LONG-PART-NUMBER-32X' })] } }, adapters: [['bond0', '192.0.2.90', '192.0.2.91'], ['a-bridge-with-15', '192.0.2.161']] },
+  laptop: { id: 'laptop', name: 'field-laptop', platform: 'linux', cpuModel: 'AMD Ryzen 7 PRO 7840U w/ Radeon 780M Graphics', cores: 16, memory: [30.6, { at: [[0, 41], [22, 43], [30, 71]], noise: 0.3 }], cpu: flat(14, 6, 16), gpu: { load: { at: [[0, 38], [11, 52], [11.5, 0], [30, 0]], noise: 0 }, name: 'NVIDIA GeForce RTX 4060 Laptop GPU', asleep: true }, net: quiet, disk: [210, 512], temp: [54, null], battery: [96, 'charged', null], about: { system: 'Arch Linux', model: 'Example Laptop 13', memory: { slots: 1, kinds: [modules(8, [0], { type: 'DDR5', speed: 5_600, maker: 'Example', part: 'AB8G56S46' }), modules(8, [0, 1, 2], { type: 'LPDDR5', speed: 6_400, maker: 'Other', fixed: true })] } }, adapters: [['wlan0', '192.0.2.52']] },
+  blocked: { id: 'blocked', name: 'kiosk-3', platform: 'win32', cpuModel: 'Intel(R) Celeron(R) J4125 CPU @ 2.00GHz', cores: 4, memory: [7.8, flat(63, 0.5)], cpu: flat(22, 9), net: quiet, disk: [71, 119], processes: 'no-reader', about: { system: 'Windows 10 IoT Enterprise LTSC 21H2', memory: { slots: null, kinds: [modules(8, [0], { type: 'DDR4', top: 2_400 })] } } },
+  top: { id: 'top', name: 'mac-studio', platform: 'darwin', cpuModel: 'Apple M2 Ultra', cores: 24, split: [16, 8], memory: [128, flat(58, 0.4)], memoryKind: 'used', cpu: flat(34, 9), gpu: { load: flat(61, 12) }, net: busyNet, disk: [1_420, 2_000], disks: [['Media', 3_100, 4_000]], temp: [71, null], processes: 'top', about: { system: 'macOS 26.4.1', model: 'Mac Studio (2023)', memory: { slots: 0, kinds: [modules(128, [0], { type: 'LPDDR5', fixed: true })] } } },
   basic: { id: 'basic', name: 'ci-runner-07', platform: 'linux', cores: 8, tier: 'basic', memory: [15.6, flat(47, 1)], cpu: flat(26, 12) },
   basicMac: { id: 'basic-mac', name: 'mac-mini-build', platform: 'darwin', cores: 10, tier: 'basic', memory: [16, flat(44, 1)], memoryKind: 'pressure', cpu: flat(18, 10) },
   /** It does not say how long its battery takes to charge, and only its processor says what it draws. */
-  charging: { id: 'charging', name: 'travel-laptop', platform: 'win32', cpuModel: 'Intel(R) Core(TM) Ultra 7 155H', cores: 22, memory: [31.5, flat(48, 0.4)], cpu: flat(9, 4, 14), gpu: { load: flat(3, 3, 9), name: 'Intel(R) Arc(TM) Graphics', vram: [0.9, 15.8, true] }, net: quiet, disk: [402, 951], watts: [14, null], battery: [60, 'charging', null], charge: { at: [[0, 40], [30, 60]], noise: 0 } },
+  charging: { id: 'charging', name: 'travel-laptop', platform: 'win32', cpuModel: 'Intel(R) Core(TM) Ultra 7 155H', cores: 22, memory: [31.5, flat(48, 0.4)], cpu: flat(9, 4, 14), gpu: { load: flat(3, 3, 9), name: 'Intel(R) Arc(TM) Graphics', vram: [0.9, 15.8, true] }, net: quiet, disk: [402, 951], watts: [14, null], battery: [60, 'charging', null], charge: { at: [[0, 40], [30, 60]], noise: 0 }, about: { system: 'Windows 11 Home 25H2', model: 'Example Slim 7', memory: { slots: 0, kinds: [modules(4, [0, 1, 2, 3, 4, 5, 6, 7], { type: 'LPDDR5', speed: 6_400, maker: 'Example', part: 'AB4G64L', fixed: true })] } }, adapters: [['WLAN', '192.0.2.44']] },
   /** It runs on its battery, which Windows has not worked out yet, and whose level is read a point higher for a moment. */
   unplugged: { id: 'unplugged', name: 'meeting-room', platform: 'win32', cpuModel: '11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz', cores: 8, memory: [15.7, flat(66, 0.4)], cpu: flat(13, 5, 12), gpu: { load: flat(5, 3, 9), name: 'Intel(R) Iris(R) Xe Graphics', vram: [0.7, 7.9, true] }, net: quiet, disk: [188, 475], watts: [9, null], battery: [71, 'discharging', null], charge: { at: [[0, 80], [12, 76.4], [12.1, 77], [14, 77], [14.1, 76], [30, 71]], noise: 0 } },
   /** Its GPU goes to sleep and wakes up, and it has a little in its swap. */
   dozing: { id: 'dozing', name: 'thesis-laptop', platform: 'linux', cpuModel: 'AMD Ryzen 9 7940HS w/ Radeon 780M Graphics', cores: 16, memory: [30.6, flat(52, 0.4)], cpu: { at: [[0, 24], [6, 26], [7, 6], [26, 6], [27, 30], [30, 32]], noise: 5, spikes: 9 }, gpu: { load: { at: [[0, 60], [6, 64], [6.1, 0], [26, 0], [26.1, 58], [30, 71]], noise: 0 }, name: 'NVIDIA GeForce RTX 4070 Laptop GPU', vram: [2.1, 8], slept: [6, 26] }, net: quiet, disk: [340, 1_003], temp: [61, 57], watts: [34, 82], swap: [0.012, 2], battery: [64, 'discharging', 95] },
   /** At its limit for most of the time: first of its programs, and then of Windows too. */
   limit: { id: 'limit', name: 'LAB-2', platform: 'win32', hostname: 'LAB-2', cpuModel: 'Intel(R) Core(TM) i5-9500T CPU @ 2.20GHz', cores: 6, memory: [15.7, flat(71, 0.4)], cpu: { at: [[0, 44], [6, 51], [7, 99], [30, 100]], noise: 2 }, system: { at: [[0, 22], [6, 20], [7, 4], [17, 5], [18, 36], [30, 41]], noise: 2 }, net: quiet, disk: [301, 475], temp: [94, null], watts: [28, null] },
-  gamer: { id: 'gamer', name: 'tower-nvidia', platform: 'win32', cpuModel: 'AMD Ryzen 7 7800X3D 8-Core Processor', cores: 16, memory: [31.8, flat(42, 0.4)], cpu: flat(12, 6, 20), gpu: { load: flat(36, 16, 30), name: 'NVIDIA GeForce RTX 4070 Ti SUPER', vram: [6.8, 16] }, net: quiet, disk: [1_640, 1_999], temp: [62, 54], watts: [48, 210] }
+  gamer: { id: 'gamer', name: 'tower-nvidia', platform: 'win32', cpuModel: 'AMD Ryzen 7 7800X3D 8-Core Processor', cores: 16, memory: [31.8, flat(42, 0.4)], cpu: flat(12, 6, 20), gpu: { load: flat(36, 16, 30), name: 'NVIDIA GeForce RTX 4070 Ti SUPER', vram: [6.8, 16] }, net: quiet, disk: [1_640, 1_999], temp: [62, 54], watts: [48, 210], about: { system: 'Windows 11 Pro 25H2', model: 'MSI MAG B650 TOMAHAWK WIFI (MS-7D75)', board: true, memory: { slots: 4, kinds: [modules(8, [0, 2], { type: 'DDR5', speed: 4_800, top: 5_600, maker: 'Example', part: 'AB8G56C46' }), modules(8, [1], { type: 'DDR5', speed: 4_800, maker: 'Other', part: 'CD8G48C40' }), modules(8, [3], { type: 'DDR5', speed: 4_800 })] } }, adapters: [['Ethernet', '192.0.2.12']] }
 } satisfies Record<string, Kind>
 
 /** It answered until two hours ago. */
@@ -303,6 +318,8 @@ export const SCENES = {
   /** Many cores, many disks; and what goes wrong with each: a short history, no permission, only
    *  the busiest processes, readings that stopped. */
   odd: (now: number, every?: number) => [host({ ...KINDS.many, local: true, id: 'local' }, now, every), young({ ...KINDS.gamer, id: 'started', name: 'just-paired' }, now, 5_000), host(KINDS.blocked, now, every), host(KINDS.top, now, every), old({ ...KINDS.gamer, id: 'old', name: 'old-tower' }, now), host(KINDS.laptop, now, every)],
+  /** A WSL under its Windows, one whose Windows is not there, and one with an earlier version. */
+  wsl: (now: number, every?: number) => [host(KINDS.windows, now, every), host(KINDS.wsl, now, every), overSsh(host(KINDS.wslAlone, now, every)), host({ ...KINDS.wslAlone, id: 'wsl-earlier', name: 'old-wsl', hostname: 'tower-8', earlier: true }, now, every)],
   /** What comes and goes in a laptop: its power, and a GPU that sleeps. */
   laptops: (now: number, every?: number) => [{ ...KINDS.charging, local: true, id: 'local' }, KINDS.dozing, KINDS.unplugged, KINDS.laptop].map((kind) => host(kind, now, every)),
   /** At their limit: one that tells its programs from its system, and one that does not. */

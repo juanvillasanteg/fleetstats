@@ -1,11 +1,13 @@
 // Local machine sampler: node:os, plus on a Mac its memory as Activity Monitor counts it
 // (src/mac-memory.ts, one `vm_stat` and one `sysctl` per reading, read by `prepare()` just before
-// each sample). The core split, which needs `sysctl`, and the name of a processor that Node does not
-// know are read once elsewhere (src/core-groups.ts, src/cpu-name.ts) and handed in.
+// each sample) and on Linux its cores (src/linux-cpus.ts). The core split, which needs `sysctl`, and the
+// name of the processor are read once elsewhere (src/core-groups.ts, src/cpu-name.ts) and handed in.
 import os from 'node:os'
 import { performance } from 'node:perf_hooks'
+import type { AboutReader } from './about.ts'
 import { groupsFit } from './core-groups.ts'
 import { cpuNameOf } from './cpu-name.ts'
+import { linuxCpus } from './linux-cpus.ts'
 import type { CoreGroup, LocalSample, MacMemory, MacSystem } from './model.ts'
 
 /** A Mac memory reading older than this (two sample intervals and a bit) is not attached. Until
@@ -31,6 +33,7 @@ export type MemoryReader = { read(): Promise<MacMemory | null> }
  *  the answer of an earlier one, if that is still on its way. */
 export type SystemReader = { refresh(watched?: boolean, guests?: (ms: number | null) => void): Promise<void>; snapshot(): MacSystem | null }
 
+/** In ms. `irq` is what it takes to serve interrupts; on Linux, those of software too (src/linux-cpus.ts). */
 export type CpuTimes = { user: number; nice: number; sys: number; idle: number; irq: number }
 export type CpuInfo = { model: string; times: CpuTimes }
 
@@ -53,7 +56,10 @@ export type OsSource = {
 }
 
 export const realOs: OsSource = {
-  cpus: () => os.cpus(),
+  // `os.cpus()` is copied, to be read now: Orca runs the worker in Bun, where it reads nothing until something of
+  // it is looked at. The first one, kept until there is another to compare it with, was of the same moment as
+  // that other, and the CPU at 0. It can change how long it is too, as it is read, which `map` does not see.
+  cpus: () => (os.platform() === 'linux' ? linuxCpus() : Array.from(os.cpus(), ({ model, times }) => ({ model, times: { ...times } }))),
   totalmem: () => os.totalmem(),
   freemem: () => os.freemem(),
   loadavg: () => os.loadavg(),
@@ -84,17 +90,16 @@ function busyAndTotal(times: CpuTimes, platform: string): { busy: number; total:
 /**
  * Percent busy per core between two `os.cpus()` readings; null when they cannot be compared.
  *
- * `elapsedMs` is the time between the two readings. Only Linux uses it: Node leaves a core's time
- * waiting for disk, serving soft interrupts and taken by a hypervisor out of `os.cpus()` there, so
- * the times it does give can add up to much less than the time that passed, and dividing by their
- * sum alone would read a core that mostly waited for disk as busy. A core's total is never taken
- * as less than the time that passed.
+ * `elapsedMs` is the time between the two readings. Only Linux uses it: a core's time waiting for
+ * disk and what a hypervisor takes are not in its times there (src/linux-cpus.ts), which can add up
+ * to much less than the time that passed, and dividing by their sum alone would read a core that
+ * mostly waited for disk as busy. A core's total is never taken as less than the time that passed.
  *
  * `system` is how much of `total` was the system's own work, interrupts included. The rest is of the
  * programs, at whatever priority (Linux and macOS count the ones with a low one apart, as `nice`), and
  * of those that run in a virtual machine: Linux counts it so, but Windows counts it as its own work, so
  * that WSL 2 would be most of it. `guestMs` is how long that was; with null it is not known, and neither
- * is `system`. What macOS does with it has not been seen. What Node leaves out on Linux is in neither
+ * is `system`. What macOS does with it has not been seen. What is left out on Linux is in neither
  * part. `systemMs` is the system's time, where the cores do not say it.
  */
 export function cpuDelta(
@@ -154,12 +159,13 @@ type Times = {
  *
  * On Windows, telling the system's part takes how long the virtual machines have run at the start of that time
  * and at its end. A reading does not wait for an answer that comes late: it has its total and no more. The next
- * one is then of the time since that answer, which it is known at, and not of all since the last reading.
+ * one is of the time since that answer came, and not of all since the last reading, for it to have both.
  */
 export class LocalSampler {
   private readonly source: OsSource
   private readonly memory: MemoryReader | null
   private readonly system: SystemReader | null
+  private readonly about: AboutReader | null
   private readonly mono: () => number
   private readonly later: (fn: () => void, ms: number) => unknown
   private readonly cancel: (handle: unknown) => void
@@ -180,17 +186,19 @@ export class LocalSampler {
   /** `memory` reads a Mac's memory (null elsewhere); `mono` is a monotonic clock in ms; `timers`
    *  are for the reads' deadlines (test seams); `system` reads network, disk, GPU, battery and
    *  temperatures (null on a platform without a reader), started with each prepare() and waited
-   *  for SYSTEM_WAIT_MS at most. */
+   *  for SYSTEM_WAIT_MS at most; `about` reads what the computer is, once, after the first sample. */
   constructor(
     source: OsSource = realOs,
     memory: MemoryReader | null = null,
     mono: () => number = () => performance.now(),
     timers: { setTimeout?: (fn: () => void, ms: number) => unknown; clearTimeout?: (handle: unknown) => void } = {},
-    system: SystemReader | null = null
+    system: SystemReader | null = null,
+    about: AboutReader | null = null
   ) {
     this.source = source
     this.memory = memory
     this.system = system
+    this.about = about
     this.mono = mono
     this.later = timers.setTimeout ?? ((fn, ms) => setTimeout(fn, ms).unref?.())
     this.cancel = timers.clearTimeout ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>))
@@ -284,7 +292,7 @@ export class LocalSampler {
     this.coreGroups = groups
   }
 
-  /** What the processor is called, for where Node does not know it (src/cpu-name.ts). */
+  /** What the processor is called, for where its cores do not say it (src/cpu-name.ts). */
   setCpuName(name: string): void {
     this.cpuName = name
   }
@@ -343,6 +351,8 @@ export class LocalSampler {
       }
       if (system) sample.system = system
     }
+    if (this.about?.value) sample.about = this.about.value
+    this.about?.look()
     this.last = sample
     return sample
   }

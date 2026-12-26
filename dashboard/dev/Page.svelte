@@ -18,6 +18,7 @@
     macs: 'Three Macs',
     laptops: 'Laptops',
     limit: 'At their limit',
+    wsl: 'WSL, with its Windows and without',
     linux: 'Windows and two Linux',
     sparse: 'With little to show',
     ten: 'Ten, of every kind',
@@ -67,6 +68,7 @@
     if (origin !== location.origin || source !== frame?.contentWindow) return
     shown.prefs = { ...data.prefs, ...waiting }
     shown.fahrenheit = data.fahrenheit
+    shown.statusBar = data.statusBar
     hosts = data.hosts
   }
 

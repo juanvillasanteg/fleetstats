@@ -59,8 +59,8 @@ describe('texts', () => {
     assert.deepEqual([say('note.cores', { count: 1 }), say('note.cores', { count: 8 })], ['1 core', '8 cores'])
   })
   test('every plural has its form for any number', () => {
-    // The cores say their number above the word, in a line of its own.
-    for (const [key, text] of Object.entries(en)) if (typeof text !== 'string' && key !== 'cores.count') assert.ok(text.other.includes('{count}'), key)
+    // These say their number above the word, in a line of its own; and the slots say which they are.
+    for (const [key, text] of Object.entries(en)) if (typeof text !== 'string' && !['cores.count', 'stat.processes', 'modules.slot'].includes(key)) assert.ok(text.other.includes('{count}'), key)
   })
   test('no text is left with a hole in it: a value that is not given shows its name', () => {
     assert.equal(say('host.tag.wsl' as Key), 'WSL on {host}')
@@ -285,6 +285,13 @@ describe('a card', () => {
     assert.deepEqual([laptop, wsl, amd, mac, build].map(said), ['windows: This computer', 'linux: WSL on Windows', 'linux: ', 'mac: This computer', 'mac: basic'])
     const windows = { ...machine(), host: { ...machine().host, platform: 'win32' } } as MachineView
     assert.equal(said(card(windows)), 'windows: ')
+  })
+  test('a WSL is said to be one, wherever its Windows is', () => {
+    const tags = all('wsl').map(({ tag }) => tag)
+    assert.deepEqual(tags, ['This computer', 'WSL on Windows', 'WSL', 'WSL'], 'also by an earlier version')
+    const own = { ...machine(), kind: 'local', host: { ...machine().host, platform: 'linux', wsl: true } } as MachineView
+    assert.equal(card(own).tag, 'This computer, WSL')
+    assert.equal(card({ ...own, kind: 'remote', online: false }).tag, 'WSL', 'and when it does not answer')
   })
   test('one whose system is not known has no icon, and says what is known of it', () => {
     // An earlier version does not say it, and nor does Orca of a host without the plugin.

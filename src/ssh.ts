@@ -15,7 +15,7 @@ import { BEACON_INTERVAL_MS, encodeBeacon } from './beacon.ts'
 import { isSshAlias } from './bounds.ts'
 import { isRunnable, pathFolders } from './cli.ts'
 import { withDeadline } from './mac-system.ts'
-import type { SshProblem } from './model.ts'
+import type { Adapter, SshProblem } from './model.ts'
 import { encodeProcessLine } from './process-line.ts'
 import { hostFor, type Answer, type AskOptions, type Host, type HostLink } from './ssh-host.ts'
 import { FIRST_COMMAND, greeting } from './ssh-scripts.ts'
@@ -26,6 +26,9 @@ export interface RemoteReader {
   /** One reading: its beacon, and before it the machine's process list unless `processes` is
    *  false (listing every process costs the machine far more than the rest of a reading). */
   read(processes?: boolean, watched?: boolean): Promise<{ line: string }[]>
+  /** The addresses it has now, asked over the connection there is; none without one, or when it does not
+   *  say. They are not in what `read` gives. */
+  adapters(): Promise<Adapter[]>
   close(): void
 }
 
@@ -454,6 +457,10 @@ class SshReader implements RemoteReader, HostLink {
       this.idle = setTimeout(() => this.close(), this.patience.idleMs)
       this.idle.unref?.()
     }
+  }
+
+  async adapters(): Promise<Adapter[]> {
+    return this.connection?.started && this.host ? this.host.adapters() : []
   }
 
   close(): void {

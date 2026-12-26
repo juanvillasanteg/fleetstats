@@ -141,9 +141,9 @@ describe('t()', () => {
   })
 
   test('picks the plural form for the count', () => {
-    assert.equal(t('status.allOk', { count: 1 }), '1 machine ok')
-    assert.equal(t('status.allOk', { count: 3 }), '3 machines ok')
-    assert.equal(t('status.allOk', { count: 1 }, 'zh-CN'), '1 台机器正常')
+    assert.equal(t('status.hosts', { count: 1 }), '1 host')
+    assert.equal(t('status.hosts', { count: 3 }), '3 hosts')
+    assert.equal(t('status.hosts', { count: 1 }, 'zh-CN'), '1 台机器')
   })
 
   test('a key a language leaves out is said in English, never as the key or blank', () => {
@@ -233,12 +233,13 @@ describe('the worker in Chinese', () => {
   }
 
   test('the status bar says it in Chinese, and in English again after', () => {
-    const zh = inLanguage('zh-CN', () => statusBarView([machine('a', 10), machine('b', 99, 'Build Box')]))
-    assert.equal(zh.text, 'Build Box 严重')
+    const view = (...machines: MachineState[]) => statusBarView(machines, { shows: 'all', listed: true })
+    const zh = inLanguage('zh-CN', () => view(machine('a', 10), machine('b', 99, 'Build Box')))
+    assert.equal(zh.text, 'Build Box CPU 99%')
     assert.ok(zh.tooltip.includes('Build Box：严重（CPU 99% ≥ 95%）'), zh.tooltip)
-    const ok = inLanguage('zh-CN', () => statusBarView([machine('a', 10), machine('b', 10)]))
-    assert.equal(ok.text, '2 台机器正常')
-    assert.equal(statusBarView([machine('a', 10), machine('b', 10)]).text, '2 machines ok')
+    const ok = inLanguage('zh-CN', () => view(machine('a', 10), machine('b', 10)))
+    assert.equal(ok.text, '2 台机器')
+    assert.equal(view(machine('a', 10), machine('b', 10)).text, '2 hosts')
   })
 
   test('health reasons and memory summaries are said in the language in use', () => {

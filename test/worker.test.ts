@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs'
 import { assert, describe, hostError, mockHost, mountWorker, test } from 'orca/testing'
 import { BEACON_PREFIX, decodeBeacon } from '../src/beacon.ts'
-import type { FleetSnapshot } from '../src/model.ts'
+import type { About, FleetSnapshot } from '../src/model.ts'
 import { readOrcaVersion } from '../src/orca-version.ts'
 import { startMonitor, type Monitor, type MonitorDeps } from '../src/monitor.ts'
 import * as worker from '../src/worker.ts'
@@ -62,10 +62,11 @@ function fakeCli(time: FakeTime, options: { failList?: () => boolean } = {}): Fa
 async function mount(
   settings: Record<string, JsonValue> = {},
   statusBar?: () => unknown,
-  options: { platform?: string; failList?: () => boolean } = {}
+  options: { platform?: string; failList?: () => boolean; /** Orca's command does not answer yet. */ hold?: boolean } = {}
 ) {
   const time = new FakeTime()
   const cli = fakeCli(time, { failList: options.failList })
+  cli.hold = options.hold === true
   let monitor: Monitor | null = null
   let workerOrca: OrcaWorkerApi | null = null
   const host = mockHost(statusBar ? { settings, results: { 'statusBar.update': statusBar } } : { settings })
@@ -122,6 +123,36 @@ test('answers fleet.snapshot and fleet.heartbeat, and a heartbeat turns on fast 
   assert.deepEqual(machines, ['local', 'env-a'])
   assert.deepEqual(t.mounted.refusals, [])
   await t.mounted.deactivate()
+})
+
+test('what this computer is goes in the log as soon as it is known, and then once a minute', async () => {
+  const time = new FakeTime()
+  const cli = fakeCli(time)
+  let about: About | undefined
+  let monitor: Monitor | null = null
+  const deps = fakeDeps(time, cli)
+  const sample = deps.sampler.sample
+  const mounted = await mountWorker({
+    default: async (orca) => void (monitor = await startMonitor(orca, { ...deps, sampler: { ...deps.sampler, sample: () => ({ ...sample(), ...(about && { about }) }) } })),
+    deactivate: async () => monitor?.stop()
+  }, { host: mockHost({ settings: {} }) })
+  const beacons = () => mounted.logs.flatMap((line) => decodeBeacon(line) ?? [])
+  const pass = async (ms: number) => {
+    for (let i = 0; i < ms; i += 1_000) {
+      time.advance(1_000)
+      await flush()
+    }
+  }
+  await pass(10_000)
+  assert.ok(beacons().length > 1 && beacons().every((one) => !one.about))
+  about = { system: 'Example Linux 12' }
+  const before = beacons().length
+  await pass(180_000)
+  const since = beacons().slice(before).map((one) => one.about?.system ?? '')
+  assert.deepEqual([since.length, since[0], since.filter(Boolean).length], [36, 'Example Linux 12', 4])
+  // Nothing else is left out with it.
+  assert.ok(beacons().every((one) => one.cpu !== null && one.perCore?.length === 4))
+  await mounted.deactivate()
 })
 
 describe('the pace a panel asks for', () => {
@@ -220,7 +251,7 @@ test('posts fleet.update to open panels and keeps the status bar item current', 
   const statusCalls = t.host.callsOf('statusBar.update') as { id: string; text: string; tone: string }[]
   assert.ok(statusCalls.length >= 1)
   assert.equal(statusCalls[statusCalls.length - 1]!.id, 'fleet')
-  assert.match(statusCalls[statusCalls.length - 1]!.text, /Build Box busy|machines ok/)
+  assert.match(statusCalls[statusCalls.length - 1]!.text, /^~?\d+% · \d+%$/)
   assert.deepEqual(t.mounted.refusals, [])
   await t.mounted.deactivate()
 })
@@ -453,6 +484,12 @@ test('the manifest declares the background monitoring setting, on by default', (
   assert.deepEqual(setting && [setting.type, setting.default], ['boolean', true])
 })
 
+test('the manifest offers what the status bar can say, and this computer when nobody chooses', () => {
+  const { contributes } = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8')) as { contributes: { settings: { key: string; enum?: string[]; enumLabels?: string[]; default: unknown }[] } }
+  const setting = contributes.settings.find(({ key }) => key === 'statusBar')!
+  assert.deepEqual([setting.enum, setting.enumLabels, setting.default], [['off', 'local', 'all'], ['Off', 'This computer', 'All hosts'], 'local'])
+})
+
 test('the snapshot says why paired machines cannot be listed', async () => {
   let failing = true
   const t = await mount({}, undefined, { platform: 'linux', failList: () => failing })
@@ -467,9 +504,93 @@ test('the snapshot says why paired machines cannot be listed', async () => {
   await t.mounted.deactivate()
 })
 
+describe('what the status bar says', () => {
+  type Item = { id: string; visible: boolean; text?: string }
+  const items = (t: Awaited<ReturnType<typeof mount>>): Item[] => t.host.callsOf('statusBar.update') as Item[]
+  const last = (t: Awaited<ReturnType<typeof mount>>): Item => items(t).at(-1)!
+  const choose = async (t: Awaited<ReturnType<typeof mount>>, statusBar: string): Promise<void> => {
+    await t.orca().settings.set('statusBar', statusBar)
+    await t.settle()
+  }
+
+  /** How many more timers than usual there are at each second of two minutes with no panel open. */
+  async function waiting(t: Awaited<ReturnType<typeof mount>>): Promise<number[]> {
+    const seen: number[] = []
+    for (let i = 0; i < 120; i += 1) {
+      await runFor(t, 1_000)
+      seen.push(t.time.pending)
+    }
+    const least = Math.min(...seen)
+    return [...new Set(seen.map((count) => count - least))].sort()
+  }
+
+  test('is what is chosen, at once: Off takes the item away, and it comes back as it is then', async () => {
+    const t = await mount()
+    await runFor(t, 10_000)
+    assert.match(last(t).text!, /^\d+% · \d+%$/, 'this computer, when nobody has chosen')
+    await choose(t, 'all')
+    assert.equal(last(t).text, '2 hosts')
+    await choose(t, 'off')
+    assert.deepEqual(last(t), { id: 'fleet', visible: false })
+    await choose(t, 'local')
+    assert.deepEqual([last(t).visible, /^\d+% · \d+%$/.test(last(t).text!)], [true, true])
+    assert.deepEqual(t.mounted.refusals, [])
+    await t.mounted.deactivate()
+  })
+
+  test('is nothing with Off, for which nothing is done any more, but the hosts are read for their alerts', async () => {
+    const t = await mount({ statusBar: 'off' })
+    await t.settle()
+    assert.deepEqual(items(t), [{ id: 'fleet', visible: false }], 'from the start, without waiting')
+    const reads = t.cli.count(isDiag('env-a'))
+    assert.deepEqual(await waiting(t), [0], 'no reading leaves anything for later')
+    await t.mounted.request('fleet.heartbeat', { locale: 'es' })
+    await runFor(t, 30_000)
+    assert.equal(items(t).length, 1)
+    assert.ok(t.cli.count(isDiag('env-a')) - reads >= 2)
+    await t.mounted.request('fleet.heartbeat', { locale: 'en' })
+    await choose(t, 'local')
+    await runFor(t, 30_000)
+    assert.deepEqual(await waiting(t), [0, 1], 'as each one does when there is an item')
+    await t.mounted.deactivate()
+  })
+
+  test('is tried again when it could not be hidden, and a host with no status bar is still told apart', async () => {
+    let refused = 3
+    const t = await mount({ statusBar: 'off' }, () => {
+      if (refused-- > 0) throw hostError('unavailable', 'not ready')
+      return { ok: true }
+    })
+    await runFor(t, 30_000)
+    assert.deepEqual([items(t).length, t.monitor().statusBar()], [4, { visible: false }])
+    await t.mounted.deactivate()
+    const server = await mount({ statusBar: 'off' }, () => {
+      throw hostError('unavailable', 'this Orca has no status bar')
+    })
+    await runFor(server, 130_000)
+    assert.equal(server.monitor().headless(), true)
+    await server.mounted.deactivate()
+  })
+
+  test('does not count the hosts before Orca has said which it has, but does when it cannot', async () => {
+    let failing = true
+    const t = await mount({ statusBar: 'all' }, undefined, { failList: () => failing, hold: true })
+    await runFor(t, 10_000)
+    assert.equal(last(t).text, 'FleetStats')
+    t.cli.hold = false
+    t.cli.release()
+    await runFor(t, 5_000)
+    assert.equal(last(t).text, '1 host')
+    failing = false
+    await runFor(t, 65_000)
+    assert.equal(last(t).text, '2 hosts')
+    await t.mounted.deactivate()
+  })
+})
+
 test("the status bar follows Orca's language as a panel reports it, and the language setting over it", async () => {
   const { setLanguage } = await import('../src/i18n.ts')
-  const t = await mount()
+  const t = await mount({ statusBar: 'all' })
   try {
     const lastText = () => {
       const calls = t.host.callsOf('statusBar.update') as { text: string; tooltip: string }[]
@@ -479,17 +600,17 @@ test("the status bar follows Orca's language as a panel reports it, and the lang
     await t.settle()
     t.time.advance(1_000)
     await t.settle()
-    assert.match(lastText().text, /台机器正常|Build Box 繁忙/)
+    assert.match(lastText().text, /^2 台机器$/)
     await t.orca().settings.set('language', 'en')
     await t.settle()
     t.time.advance(1_000)
     await t.settle()
-    assert.match(lastText().text, /machines ok|Build Box busy/)
+    assert.match(lastText().text, /^2 hosts$/)
     await t.orca().settings.set('language', 'auto')
     await t.settle()
     t.time.advance(1_000)
     await t.settle()
-    assert.match(lastText().text, /台机器正常|Build Box 繁忙/, 'back to following Orca')
+    assert.match(lastText().text, /^2 台机器$/, 'back to following Orca')
     assert.deepEqual(t.mounted.refusals, [])
   } finally {
     await t.mounted.deactivate()

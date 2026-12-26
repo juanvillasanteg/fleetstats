@@ -3,15 +3,16 @@
 import { SvelteMap } from 'svelte/reactivity'
 import { repository, version } from '../../../orca-plugin.json'
 import { HISTORY_WINDOW_MS } from '../../../src/history.ts'
-import type { SshSetup } from '../../../src/model.ts'
+import type { Adapter, SshSetup } from '../../../src/model.ts'
+import { statusBarShows, type StatusBarShows } from '../../../src/status-bar-shows.ts'
 import type { FleetReadyView, FleetView } from '../data/binding.ts'
 import { coreHistory } from '../data/cores.ts'
 import { openFeed, type Feed, type FrameOrca } from '../data/feed.ts'
 import { CORE_MINUTES, MINUTES, pastKeeper } from '../data/past.ts'
 import { openLink } from '../data/links.ts'
 import { loadPrefs, savePrefs, storeOf, type Place, type Prefs } from '../data/prefs.ts'
+import { orcaSetting, type SettingLine } from '../data/setting.ts'
 import { sshLine, type SshLine } from '../data/ssh.ts'
-import { unitSetting, type UnitLine } from '../data/unit.ts'
 import { comingOf, withRoom, type Room } from '../model/coming.ts'
 import { arrange, type Fleet, type Machine } from '../model/fleet.ts'
 import { cardOf, type Card, type Part } from '../model/host.ts'
@@ -26,8 +27,8 @@ import { Setup } from './setup.svelte.ts'
 import { Wait } from './wait.svelte.ts'
 
 const MINUTE = 60_000
-/** The components whose panel names processes. */
-const NAMING: ReadonlySet<Part> = new Set<Part>(['cpu', 'memory', 'processes', 'power', 'battery'])
+/** The components whose panel names processes, or says how many there are. */
+const NAMING: ReadonlySet<Part> = new Set<Part>(['cpu', 'memory', 'processes', 'power', 'battery', 'system'])
 
 /** Every host's card, the same with room for those that are still to come, what is said of these, and
  *  the time the graphs end at and cover. */
@@ -39,8 +40,11 @@ export class Panel {
   #feed: Feed
   #ssh: SshLine
   /** The unit of the temperatures, in Orca. */
-  readonly unit: UnitLine
+  readonly unit: SettingLine<boolean>
   #unit: boolean | null = $state(null)
+  /** What the status bar item says, in Orca too; null while it does not say. */
+  readonly bar: SettingLine<StatusBarShows>
+  statusBar: StatusBarShows | null = $state(null)
   prefs: Prefs = $state(loadPrefs(this.#store))
   view: FleetView | null = $state.raw(null)
   now = $state(0)
@@ -127,6 +131,10 @@ export class Panel {
   #cores = coreHistory()
   /** The host whose cores are on screen over time, if any. */
   mapping: string | null = $derived(this.place?.part === 'cpu' && this.place.machine.cpu.perCore?.length ? this.place.machine.id : null)
+  /** The addresses of the host whose system is on screen: only those of this computer and of the hosts read
+   *  over SSH are known, and they are not in what is read of a host. */
+  #adapters: { host: string; list: Adapter[] } | null = $state.raw(null)
+  locating: string | null = $derived(this.place?.part === 'system' && this.place.machine.online && (this.place.machine.kind === 'local' || this.place.machine.ssh) ? this.place.machine.id : null)
   /** Which history the worker has: another one, or one filled in further back, is asked for anew. */
   history = $derived(`${this.#ready?.run} ${this.#ready?.historyRev}`)
 
@@ -135,7 +143,7 @@ export class Panel {
     void this.#recalled
     const answer = this.#answer?.machineId === machine.id ? this.#answer : null
     const past = this.#long ? this.#coreMinutes.of(machine.id, this.now - this.#period, this.now) : undefined
-    return hostOf(machine, this.fleet, this.#cores.of(machine.id, past), processesOf(machine, answer, this.prefs.scale, this.#list.age), by, this.#waits.get(machine.id)?.age)
+    return hostOf(machine, this.fleet, this.#cores.of(machine.id, past), processesOf(machine, answer, this.prefs.scale, this.#list.age), by, this.#waits.get(machine.id)?.age, this.#adapters?.host === machine.id ? this.#adapters.list : [])
   }
 
   /** Keeps a host's processes coming; returns what stops it. */
@@ -160,6 +168,15 @@ export class Panel {
     })
   }
 
+  /** Keeps the addresses of a host coming; returns what stops it, and forgets them. */
+  locate(id: string): () => void {
+    const stop = this.#feed.watchAdapters(id, (list) => (this.#adapters = { host: id, list }))
+    return () => {
+      stop()
+      this.#adapters = null
+    }
+  }
+
   /** While something covers the overview, or a card is in the air, it is left as it was. */
   still = $derived(Boolean(this.page || this.comingPage || this.place || this.held))
   #drawn: Overview = { cards: [], list: [], said: '', now: 0, period: 0 }
@@ -174,7 +191,8 @@ export class Panel {
   constructor(orca: FrameOrca) {
     this.#orca = orca
     this.#ssh = sshLine(orca)
-    this.unit = unitSetting(orca.settings, (fahrenheit) => (this.#unit = fahrenheit))
+    this.unit = orcaSetting(orca.settings, 'fahrenheit', (value) => value === true, (fahrenheit) => (this.#unit = fahrenheit))
+    this.bar = orcaSetting(orca.settings, 'statusBar', statusBarShows, (shows) => (this.statusBar = shows))
     this.#feed = openFeed(orca, this.#watching(), (view, now) => {
       this.#cores.record(view.machines)
       this.#expect(view)
@@ -266,6 +284,8 @@ export class Panel {
   openSettings(): void {
     this.#use()
     this.settings = true
+    // Nothing else says so when it has changed and Orca has not told.
+    this.bar.check()
     this.#ssh.setup().then(({ chosen }) => (this.chosen = chosen), () => (this.chosen = []))
     if (this.#orcaVersion === null) void this.#feed.orcaVersion().then((version) => (this.#orcaVersion = version))
   }

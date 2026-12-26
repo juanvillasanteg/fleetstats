@@ -1,6 +1,6 @@
 // A stand-in for the `orca.settings` of a frame: the plugin's settings as Orca keeps them. Panels that share one
 // see the changes of each other.
-import type { FrameSettings } from '../src/data/unit.ts'
+import type { FrameSettings } from '../src/data/setting.ts'
 
 export type FakeSettings = FrameSettings & { values: Record<string, unknown>; /** Nothing can be saved. */ refuses: boolean }
 

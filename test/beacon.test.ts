@@ -10,6 +10,7 @@ import {
 } from '../src/beacon.ts'
 import * as released from './fixtures/beacon-1.0.0.ts'
 import * as released110 from './fixtures/beacon-1.1.0.ts'
+import type { About, MemoryKit } from '../src/model.ts'
 import { localSample, macMemory } from './helpers.ts'
 
 const meta = { run: 'run-a', seq: 7, intervalMs: 5_000 }
@@ -357,7 +358,7 @@ describe('a Mac memory reading (added in 1.1)', () => {
     const line = encodeBeacon(localSample({ platform: 'darwin', macMemory: reading }), meta)!
     const wire = JSON.parse(line.slice(BEACON_PREFIX.length)) as Record<string, unknown>
     assert.equal(wire.v, 1, 'still version 1')
-    assert.deepEqual(Object.keys(wire.mm as object).sort(), ['a', 'c', 'k', 'pa', 'pl', 'ps', 'si', 'so', 'ss', 'st', 'su', 't', 'u', 'w'])
+    assert.deepEqual(Object.keys(wire.mm as object).sort(), ['a', 'c', 'f', 'k', 'pa', 'pl', 'ps', 'si', 'so', 'ss', 'st', 'su', 't', 'u', 'w'])
     assert.equal((wire.mm as { pl: number }).pl, 2, 'the kernel numbering: 2 is warning')
     assert.deepEqual(decodeBeacon(line)?.macMemory, reading)
   })
@@ -366,7 +367,7 @@ describe('a Mac memory reading (added in 1.1)', () => {
     const partial = macMemory({ swapUsed: null, swapTotal: null, pressure: null, availablePercent: null, swapInsPerSec: null, swapOutsPerSec: null })
     const line = encodeBeacon(localSample({ platform: 'darwin', macMemory: partial }), meta)!
     const wire = JSON.parse(line.slice(BEACON_PREFIX.length)) as { mm: Record<string, unknown> }
-    assert.deepEqual(Object.keys(wire.mm).sort(), ['a', 'c', 'k', 'ps', 't', 'u', 'w'])
+    assert.deepEqual(Object.keys(wire.mm).sort(), ['a', 'c', 'f', 'k', 'ps', 't', 'u', 'w'])
     assert.deepEqual(decodeBeacon(line)?.macMemory, partial)
   })
 
@@ -397,6 +398,8 @@ describe('a Mac memory reading (added in 1.1)', () => {
     assert.equal(wire({ ...good, so: -5 })?.swapOutsPerSec, null)
     assert.equal(wire({ ...good, so: 1e20 })?.swapOutsPerSec, 1e9)
     assert.equal(wire({ ...good, st: undefined })?.swapUsed, null, 'swap used without a swap total')
+    assert.equal(wire({ ...good, f: 9 * GIB })?.files, GIB, 'no more of files than is cached')
+    for (const f of [undefined, null, -1, 'x']) assert.equal(Object.hasOwn(wire({ ...good, f })!, 'files'), false, 'and nothing is said of what was not')
     for (const broken of [{ ...good, u: undefined }, { ...good, t: 5 }, { ...good, ps: 0 }, { ...good, a: 'x' }, { ...good, w: -1 }, 'mm', [1, 2], null]) {
       assert.equal(wire(broken), null, JSON.stringify(broken))
     }
@@ -456,3 +459,66 @@ describe('a reading carried over a failed read (1.1.0, this round)', () => {
   })
 })
 
+describe('what a computer is (added later)', () => {
+  const GIB = 2 ** 30
+  const memory: MemoryKit = { slots: 4, kinds: [{ at: [1, 3], bytes: 16 * GIB, type: 'DDR5', speed: 4_800, top: 6_000, maker: 'Example', part: 'AB16G60C36' }, { at: [0], bytes: 8 * GIB }] }
+  const about: About = { system: 'Example Linux 12', model: 'Example B650 WIFI', board: true, memory }
+  const lineOf = (about: About | undefined, over = {}): string => encodeBeacon(localSample({ about, ...over }), meta)!
+  const wireOf = (line: string): Record<string, unknown> => JSON.parse(line.slice(BEACON_PREFIX.length))
+  const read = (ab: unknown): About | undefined => decodeBeacon(BEACON_PREFIX + JSON.stringify({ ...wireOf(lineOf(undefined)), ab }))!.about
+
+  test('travels under one optional key and comes back the same', () => {
+    const line = lineOf(about)
+    assert.deepEqual([wireOf(line).v, Object.keys(wireOf(line).ab as object)], [1, ['o', 'm', 'b', 's', 'k']])
+    assert.deepEqual(decodeBeacon(line)!.about, about)
+    for (const one of [
+      { system: 'macOS 27.2' }, { model: 'Example Laptop 13' }, { memory: { slots: null, kinds: [{ at: [0, 1], bytes: GIB, top: 3_200 }] } },
+      { memory: { slots: 1, kinds: [{ at: [0], bytes: GIB, part: 'AB1' }, { at: [0, 1, 2, 3], bytes: GIB, type: 'LPDDR5', fixed: true }] } }, { memory: { slots: 0, kinds: [{ at: [0], bytes: GIB, type: 'LPDDR5', fixed: true }] } }
+    ] as About[]) assert.deepEqual(decodeBeacon(lineOf(one))!.about, one)
+  })
+
+  test('of a WSL, what its Windows says goes apart, with the same limits', () => {
+    const wsl: About = { system: 'Example Linux 12', windows: { model: about.model, board: true, memory } }
+    assert.deepEqual(decodeBeacon(lineOf(wsl))!.about, wsl)
+    assert.deepEqual(read({ w: { m: 'X1', o: 'Windows', w: { m: 'X2' } } }), { windows: { model: 'X1' } }, 'and no more than that')
+    for (const w of [null, 7, [], {}, { o: 'Windows' }, { m: 'Default string', k: 'x' }]) assert.deepEqual(read({ o: 'Example Linux 12', w }), { system: 'Example Linux 12' }, JSON.stringify(w))
+  })
+
+  test('is not there until it is known, nor on a host that does not say it', () => {
+    assert.ok(!('ab' in wireOf(lineOf(undefined))))
+    assert.ok(!('about' in decodeBeacon(lineOf(undefined))!))
+  })
+
+  test('both earlier versions read the line as they did, and theirs say nothing of it', () => {
+    for (const earlier of [released, released110]) {
+      const [with_, without] = [about, undefined].map((one) => earlier.decodeBeacon(lineOf(one), 5))
+      assert.ok(with_)
+      assert.deepEqual(with_, without)
+      const theirs = decodeBeacon(earlier.encodeBeacon(localSample(), meta))!
+      assert.ok(!('about' in theirs))
+    }
+  })
+
+  test('is the first to go when a line is too long: the figures are in every one', () => {
+    const kinds = Array.from({ length: 8 }, (_, i) => ({ at: Array.from({ length: 16 }, (_, k) => i + 8 * k), bytes: 64 * GIB, type: 'LPDDR5X', speed: 4_800, top: 6_400, maker: 'M'.repeat(16) + 'aker of modules', part: `PART-NUMBER-OF-32-LETTERS-IN-ALL${i}`.slice(-32) }))
+    const most: About = { system: 'Sy'.repeat(32), model: 'Mo'.repeat(48), board: true, memory: { slots: 128, kinds } }
+    // The most that there can be of it fits beside the figures of a common computer.
+    assert.deepEqual(decodeBeacon(lineOf(most))!.about, most)
+    const perCore = Array.from({ length: 1_000 }, () => 99)
+    const line = lineOf(most, { cores: 1_000, cpu: { total: 99, perCore } })
+    assert.ok(line.length <= BEACON_MAX_CHARS)
+    assert.deepEqual([decodeBeacon(line)!.about, decodeBeacon(line)!.perCore?.length], [undefined, 1_000])
+  })
+
+  test('nothing in it is trusted: each thing is what it should be or is left out', () => {
+    for (const bad of [null, 7, 'x', [], {}, { o: 7, m: null, k: 'x' }, { o: 'To be filled by O.E.M.', m: '0000' }, { k: [] }, { s: 4 }]) assert.equal(read(bad), undefined, JSON.stringify(bad))
+    assert.deepEqual(read({ o: `A\nB${'cd'.repeat(500)}`, b: 1 }), { system: `A B${'cd'.repeat(500)}`.slice(0, 64) }, 'one line, of its size, and no board without a model')
+    assert.deepEqual(read({ m: 'X1', b: 'yes', __proto__: { o: 'x' } }), { model: 'X1' })
+    // A module with a word that is not one, and memory that cannot be so.
+    assert.deepEqual(read({ s: 2, k: [[GIB, [0], 'FAST', 9e9, -1, 'Unknown', 7, 'yes']] })!.memory, { slots: 2, kinds: [{ at: [0], bytes: GIB }] })
+    for (const [s, ...k] of [
+      [2, [GIB, [0, 1, 2]]], [2, [GIB, [0]], [GIB, [0]]], [2, [GIB, [2]]], [2, [GIB, []]], [2, [GIB, 1]], [2, [GIB, [1.5]]], [2, [GIB, ['0']]], [2, [GIB, [0, 0]]], [129, [GIB, [0]]], [-1, [GIB, [0]]], ['2', [GIB, [0]]],
+      [2, [0, [0]]], [2, ['1', [0]]], [2, [1e30, [0]]], [2, [GIB]], [2, GIB], [2, null], [undefined, [GIB, [128]]], [undefined, [GIB, Array(129).fill(0)]], [undefined, ...Array.from({ length: 9 }, (_, i) => [GIB, [i]])]
+    ]) assert.equal(read({ s, k }), undefined, JSON.stringify([s, k]))
+  })
+})

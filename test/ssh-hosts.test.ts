@@ -47,6 +47,7 @@ function fakeSsh({ aliases = ['build', 'db'], before = () => null, free = 0.5, n
           seq += 1
           return [{ line: beacon({ t: now(), seq, size: sizes.get(alias) ?? SIZE, free, hostname: names.get(alias) }) }]
         },
+        adapters: async () => [],
         close: () => void closed.push(alias)
       }
     }
@@ -198,7 +199,7 @@ describe('an alias is kept only once it has answered', () => {
     let most = 0
     const hosts = new SshHosts({ aliases: async () => [], before: () => null, reader: (alias) => {
       let end: (error: Error) => void
-      return { read: () => new Promise((_, reject) => { running.add(alias); most = Math.max(most, running.size); end = reject }), close: () => { running.delete(alias); end(new Error('closed')) } }
+      return { read: () => new Promise((_, reject) => { running.add(alias); most = Math.max(most, running.size); end = reject }), adapters: async () => [], close: () => { running.delete(alias); end(new Error('closed')) } }
     } }, fakeStore().store)
     const tries = Array.from({ length: 10 }, (_, i) => hosts.test(null, `box${i}`, null))
     await flush()
@@ -337,6 +338,7 @@ describe('one that cannot be read', () => {
         if (end.problem) throw new SshFailure(end.problem, 'x')
         return [{ line: beacon({ t: time.now(), seq: tries[id]!.length, size: SIZE }) }]
       },
+      adapters: async () => [],
       close: () => undefined
     })
     const cli = new FakeCli(time, (args) => {
@@ -711,6 +713,10 @@ describe('the worker', () => {
       }
       assert.ok(shown.length > 1)
       assert.ok(!/secretalias|hiddenalias/.test(written + JSON.stringify(shown)), written.split('\n').find((line) => /secretalias|hiddenalias/.test(line)) ?? JSON.stringify(shown))
+      // The status bar is only on this screen, and calls each host as the panel does: a paired one by its name in Orca.
+      const items = JSON.stringify(host.callsOf('statusBar.update'))
+      assert.match(items, /Build Box/)
+      assert.ok(!items.includes('secretalias'), items)
       // What the panel is given for a paired host has no alias either: only the answer to `fleet.ssh`.
       const snapshot = await ask<FleetSnapshot>('fleet.snapshot')
       assert.ok(!/secretalias|hiddenalias/.test(JSON.stringify([snapshot.machines.filter(({ id }) => id !== 'ssh-1'), snapshot.cli])))

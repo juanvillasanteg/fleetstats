@@ -3,9 +3,10 @@
 import { CoreRing } from '../../src/core-history.ts'
 import type { FleetSnapshot, FleetUpdate, HistoryColumns, MachineView, PackedCores, SshTest } from '../../src/model.ts'
 import { isSure } from '../../src/same-host.ts'
+import type { StatusBarShows } from '../../src/status-bar-shows.ts'
 import { loadsAt, SixHours } from './six-hours.ts'
 import { fakeSettings } from './settings.ts'
-import { ALIASES, healthOf, host, KINDS, processesFor, SCENES, THRESHOLDS, unread, type Scene } from './samples.ts'
+import { adaptersOf, ALIASES, healthOf, host, KINDS, processesFor, SCENES, THRESHOLDS, unread, type Scene } from './samples.ts'
 
 /** What comes of trying to connect to a host: it is the one that Orca has, it is another, that
  *  cannot be told, nothing yet, or why it cannot be read. */
@@ -31,8 +32,10 @@ export type FakeOptions = {
   /** What comes of trying an alias, and the names there are in the SSH configuration. */
   ssh?: Try
   aliases?: string[]
-  /** What the plugin's settings in Orca say of the temperatures, and whether Orca lets them be changed. */
+  /** What the plugin's settings in Orca say of the temperatures and of the status bar, and whether Orca lets them
+   *  be changed. */
   fahrenheit?: boolean
+  statusBar?: StatusBarShows
   refuses?: boolean
   /** The worker has not heard yet that a setting has changed: its readings say what there was. */
   behind?: boolean
@@ -51,7 +54,7 @@ function coresOf({ cpu, history }: MachineView): PackedCores | null {
   return ring.pack()
 }
 
-export function fakeOrca({ scene = 'three', every, live = true, old = false, broken, wait, step = 700, ssh = 'same', aliases = ALIASES, fahrenheit = false, refuses, behind = false, opens }: FakeOptions = {}) {
+export function fakeOrca({ scene = 'three', every, live = true, old = false, broken, wait, step = 700, ssh = 'same', aliases = ALIASES, fahrenheit = false, statusBar = 'local', refuses, behind = false, opens }: FakeOptions = {}) {
   const listeners = new Map<string, Set<(payload: unknown) => void>>()
   /** What the panel asked for, for the tests to look at. */
   const requests: { name: string; input: unknown }[] = []
@@ -62,7 +65,7 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
   let listed = true
   let seq = 1
   let beat = 0
-  const settings = fakeSettings({ fahrenheit }, refuses)
+  const settings = fakeSettings({ fahrenheit, statusBar }, refuses)
   let timer: ReturnType<typeof setInterval> | undefined
 
   const chosen = new Map(machines.filter((machine) => machine.ssh).map(({ id, name }) => [id, aliases.find((alias) => name.replaceAll('-', '').startsWith(alias)) ?? name]))
@@ -241,6 +244,11 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
           const { id } = input as { id: string }
           const machine = machines.find((one) => one.id === id)
           return Promise.resolve({ machineId: id, cores: machine ? coresOf(machine) : null })
+        }
+        if (name === 'fleet.addresses' && !old) {
+          const { id } = input as { id: string }
+          const machine = machines.find((one) => one.id === id)
+          return Promise.resolve({ machineId: id, adapters: machine ? adaptersOf(machine) : [] })
         }
         if ((name === 'fleet.minutes' || name === 'fleet.coreMinutes') && !old) {
           const { id, since, rev } = input as { id: string; since?: number; rev?: number }

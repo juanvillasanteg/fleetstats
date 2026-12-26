@@ -105,7 +105,8 @@ describe('compatibility', () => {
       assert.deepEqual([back.run, back.seq, back.cpu, back.memTotal, back.cores], ['run-a', 7, sample.cpu!.total, sample.memory.total, sample.cores])
       assert.equal(old.readBeacons([{ ts: 1, level: 'info', line }]).length, 1)
     }
-    assert.deepEqual(v110.decodeBeacon(line)!.macMemory, decodeBeacon(line)!.macMemory, '1.1.0 still reads the Mac memory')
+    const { files: _files, ...known } = decodeBeacon(line)!.macMemory!
+    assert.deepEqual(v110.decodeBeacon(line)!.macMemory, known, '1.1.0 still reads the Mac memory')
   })
 
   test('this version reads 1.0.0 and 1.1.0 beacons exactly as they did, with nothing of 1.2', () => {
