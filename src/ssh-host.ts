@@ -11,7 +11,10 @@
 // between two answers is not the time between two readings.
 import { EventEmitter } from 'node:events'
 import { performance } from 'node:perf_hooks'
+import { AboutReader } from './about.ts'
+import { parseIpAddr, parseNwi } from './addresses.ts'
 import { readCoreGroups } from './core-groups.ts'
+import { DEVICE_TREE_MODEL_PATH, OS_RELEASE_PATHS, readLinuxAbout, SYS_DMI_PATH } from './linux-about.ts'
 import { CLOCK_TICKS_PER_SECOND, exeName, FALLBACK_PAGE_BYTES, LinuxProcessSampler, parseStatm, PASSWD_PATH, PROC_UPTIME_PATH, type FoundProcess, type ProcStat } from './linux-processes.ts'
 import {
   isWslRelease,
@@ -32,11 +35,13 @@ import {
   SYS_POWER_SUPPLY_PATH,
   SYS_THERMAL_PATH,
   WSL_HOST_TEMP_TIMEOUT_MS,
-  WSL_LIB_PATH
+  WSL_LIB_PATH,
+  type AskWindows
 } from './linux-system.ts'
+import { isAppleChip, readMacAbout } from './mac-about.ts'
 import { MacMemoryReader, SYSCTL_PATH, type ExecFile } from './mac-memory.ts'
 import { MacSystemReader, withDeadline, type StatFsAsync } from './mac-system.ts'
-import type { LocalSample } from './model.ts'
+import type { Adapter, LocalSample } from './model.ts'
 import { MAX_PROCESSES, ProcessSampler, selectTop, type ProcessTable, type SpawnTop, type TopChild } from './processes.ts'
 import { LocalSampler, type CpuInfo, type OsSource } from './sampler.ts'
 import { linuxScript, MAC_SCRIPT } from './ssh-scripts.ts'
@@ -60,6 +65,8 @@ export interface HostLink {
 
 export interface Host {
   read(processes: boolean, watched: boolean): Promise<{ sample: LocalSample; table: ProcessTable | null }>
+  /** Its addresses now, which are in no sample; none when it does not say. */
+  adapters(): Promise<Adapter[]>
   /** The connection has ended: nothing of it is running on the host. */
   disconnected(): void
 }
@@ -159,7 +166,8 @@ const FILES: readonly (readonly [question: string, ...paths: string[]])[] = [
   ['mounts', PROC_MOUNTINFO_PATH, PROC_MOUNTS_PATH],
   ['gpu', SYS_DRM_PATH, NVIDIA_VERSION_PATH, NVIDIA_GPUS_PATH, SYS_PCI_DEVICES_PATH, WSL_LIB_PATH],
   ['temp', SYS_HWMON_PATH, SYS_THERMAL_PATH],
-  ['battery', SYS_POWER_SUPPLY_PATH]
+  ['battery', SYS_POWER_SUPPLY_PATH],
+  ['about', ...OS_RELEASE_PATHS, SYS_DMI_PATH, DEVICE_TREE_MODEL_PATH]
 ]
 
 /** Another with each start of the computer. How long it has been on says it too, unless that is
@@ -240,12 +248,13 @@ class LinuxHost implements Host {
     this.who.clear()
     const readFile = (path: string): Promise<string | null> => this.readFile(path)
     const readDir = (path: string): Promise<string[] | null> => this.readDir(path)
+    const askWindows: AskWindows = (question = 'temp') => this.link.askHelper(question, WSL_HOST_TEMP_TIMEOUT_MS)
     const system = new LinuxSystemReader({
       platform: 'linux',
       readFile,
       readDir,
       exec: programsOf(this.link),
-      hostTemp: (question = 'temp') => this.link.askHelper(question, WSL_HOST_TEMP_TIMEOUT_MS),
+      hostTemp: askWindows,
       mono: () => this.stamp,
       timer: () => performance.now(),
       statfs: spaceOf(this.link),
@@ -266,7 +275,8 @@ class LinuxHost implements Host {
     }
     // Its cores are counted over the host's own time, exactly: the counters and the uptime are
     // read together.
-    this.sampler = new LocalSampler(source, null, () => this.stamp, {}, system)
+    const about = new AboutReader((tell) => readLinuxAbout({ readFile, askWindows, tell, memory: async () => (await this.link.ask('modules'))?.text ?? null }))
+    this.sampler = new LocalSampler(source, null, () => this.stamp, {}, system, about)
     this.list = new LinuxProcessSampler({
       platform: 'linux',
       readFile,
@@ -300,6 +310,10 @@ class LinuxHost implements Host {
     }
     const [table] = await Promise.all([processes ? this.list.publishTable() : null, this.sampler.prepare(watched)])
     return { sample: this.sampler.sample(), table }
+  }
+
+  async adapters(): Promise<Adapter[]> {
+    return parseIpAddr((await this.link.ask('addresses'))?.text ?? '')
   }
 
   disconnected(): void {
@@ -387,6 +401,9 @@ export function parseWho(text: string): Map<number, Who> {
 
 // --- Mac -----------------------------------------------------------------------------------------
 
+const SCUTIL_PATH = '/usr/sbin/scutil'
+/** The interfaces that are in use. `ifconfig` has the rest too, and the adapter's own address in all. */
+const SCUTIL_ARGS = ['--nwi'] as const
 const MAC_ONCE_ARGS = ['-n', 'hw.logicalcpu', 'hw.memsize', 'kern.boottime', 'machdep.cpu.brand_string'] as const
 
 /** What MAC_HELPER_SCRIPT answers to `now`: when, the load, how long all the cores together have worked
@@ -457,7 +474,8 @@ class MacHost implements Host {
         temps: async (keys) => (await this.link.askHelper(`temps ${keys}`, MAC_HELPER_DEADLINE_MS))?.replace(/^temps /, '') ?? null,
         volumeName: async () => (await this.link.ask('volume'))?.text.split('\n')[0] || null,
         heavyAllowed: () => sampler.latest()?.macMemory?.pressure !== 'critical'
-      })
+      }),
+      new AboutReader(() => readMacAbout({ exec: this.programs, apple: isAppleChip(known.model), name: async () => (await this.link.ask('name'))?.text ?? null }))
     )
     const list = new ProcessSampler({
       platform: 'darwin',
@@ -516,6 +534,11 @@ class MacHost implements Host {
     const at = parseMacNow(now)?.at
     if (at !== undefined) this.latest = { at, here: performance.now() }
     return out
+  }
+
+  async adapters(): Promise<Adapter[]> {
+    const { error, stdout } = await this.programs(SCUTIL_PATH, SCUTIL_ARGS, { timeout: 0, maxBuffer: 64 * 1024 })
+    return error ? [] : parseNwi(stdout)
   }
 
   disconnected(): void {
