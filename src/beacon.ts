@@ -6,7 +6,7 @@
 // `nw`, `dk`, `gp`, `bt` and `pl` in 1.2; `wm` in 1.3; `fv` in 1.4; `sw` and `pw` here) is optional,
 // so a machine that runs any Fleet Monitor is read too.
 // The process list travels in lines of its own (src/process-line.ts), which beacon readers skip.
-import { clipText, COUNT_LIMITS, firstEntries, isPluginVersion, lastEntries } from './bounds.ts'
+import { clipText, COUNT_LIMITS, firstEntries, isPluginVersion, isTime, lastEntries } from './bounds.ts'
 import { groupsFit } from './core-groups.ts'
 import { GPU_NAME_MAX, isInterfaceName, MAX_VOLUMES, plausibleWatts, TEMP_MAX_C, TEMP_MIN_C, VOLUME_NAME_MAX } from './mac-system.ts'
 import type { BatteryReading, BeaconRecord, CoreGroup, DiskReading, GpuReading, LocalSample, MacMemory, MacSystem, NetReading, PowerReading, PressureLevel, TempReading, VolumeReading, WinMemory } from './model.ts'
@@ -554,7 +554,7 @@ export function decodeBeacon(line: unknown, loggedAt: number | null = null): Bea
     return null
   }
   const seq = num(w.q)
-  const t = num(w.t)
+  const t = w.t
   const iv = num(w.iv)
   const cores = num(w.n)
   const memTotal = num(w.mt)
@@ -564,7 +564,7 @@ export function decodeBeacon(line: unknown, loggedAt: number | null = null): Bea
     seq === null ||
     !Number.isSafeInteger(seq) ||
     seq < 0 ||
-    t === null ||
+    !isTime(t) ||
     iv === null ||
     iv <= 0 ||
     cores === null ||
@@ -613,7 +613,7 @@ export function decodeBeacon(line: unknown, loggedAt: number | null = null): Bea
 }
 
 export type BeaconLog = {
-  /** Every beacon, oldest first by the remote's log time, then by sequence. */
+  /** Every beacon, in the order it was logged. */
   records: BeaconRecord[]
   /** The newest beacon: the highest sequence of the run that wrote the last beacon line. */
   latest: BeaconRecord | null
@@ -641,14 +641,13 @@ export function readBeaconLog(lines: readonly unknown[]): BeaconLog {
   for (const record of inLogOrder) {
     if (latest && record.run === latest.run && record.seq > latest.seq) latest = record
   }
-  const records = [...inLogOrder].sort((a, b) => a.loggedAt - b.loggedAt || a.t - b.t || a.seq - b.seq)
-  return { records, latest }
+  return { records: inLogOrder, latest }
 }
 
 /** Every beacon in a `plugin logs` answer, oldest first. Lines from older worker runs are kept;
  *  ordering is by the remote's log time, then by sequence. */
 export function readBeacons(lines: readonly unknown[]): BeaconRecord[] {
-  return readBeaconLog(lines).records
+  return readBeaconLog(lines).records.sort((a, b) => a.loggedAt - b.loggedAt || a.t - b.t || a.seq - b.seq)
 }
 
 export type BeaconTracker = {

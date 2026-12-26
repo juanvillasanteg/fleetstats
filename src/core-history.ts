@@ -3,6 +3,7 @@
 // one for each machine that gives its cores, and hands it to a panel that asks (`fleet.cores`).
 // The panel puts it in one of its own and goes on with the readings each post brings, so there is
 // nothing of Node or of a browser here.
+import { isTime } from './bounds.ts'
 import { HISTORY_WINDOW_MS } from './history.ts'
 import type { PackedCores } from './model.ts'
 
@@ -37,9 +38,10 @@ export class CoreRing {
     this.sum = new Float64Array(count)
   }
 
-  /** Adds a reading, 0 to 100 for each core. One that is not newer than the last is left out. */
+  /** Adds a reading, 0 to 100 for each core. One that is not newer than the last is left out, and so
+   *  is one at no real time. */
   add(loads: readonly number[], at: number): void {
-    if (at <= this.last) return
+    if (at <= this.last || !isTime(at)) return
     const stretch = stretchOf(at)
     const before = this.newest
     if (stretch !== before) {
@@ -78,11 +80,13 @@ export class CoreRing {
     return { count: this.count, start, last: this.last, loads: btoa(bytes) }
   }
 
-  /** Puts in what another one had, over what this one has of the same time. */
+  /** Puts in what another one had, over what this one has of the same time. Nothing, if it does not
+   *  end at the time it says. */
   take({ start, last, loads }: PackedCores): void {
     const bytes = atob(loads)
     const first = start / CORE_STEP_MS
     const end = first + bytes.length / this.count - 1
+    if (!isTime(last) || end !== stretchOf(last)) return
     if (end > this.newest) this.moveTo(end)
     for (let n = Math.max(first, this.oldest); n <= end; n += 1) {
       const from = (n - first) * this.count

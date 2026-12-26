@@ -8,6 +8,7 @@ import {
   isEnvironmentId,
   isPluginKey,
   isPluginVersion,
+  isTime,
   lastEntries,
   TEXT_LIMITS
 } from './bounds.ts'
@@ -92,7 +93,7 @@ export function parseDiagnostics(envelope: Envelope): DiagnosticsSample | null {
   const used = Math.min(total, bytes(host.usedMemory, total - available))
   const runtimeId = envelope.meta ? clipText(envelope.meta.runtimeId, TEXT_LIMITS.name) || null : null
   return {
-    collectedAt: Math.max(0, num(result.collectedAt, 0)),
+    collectedAt: isTime(result.collectedAt) ? result.collectedAt : 0,
     runtimeId,
     host: {
       totalMemory: total,
