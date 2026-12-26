@@ -1,19 +1,28 @@
-<!-- A small graph that ends over its limit, in one style and one palette. -->
+<!-- A small graph in one style and one palette. In the colours of several components it is still one graph,
+     drawn once in each and seen only where that one is. -->
 <script lang="ts">
-  import type { Look } from '../charts/plan.ts'
-  import type { Colors } from '../data/prefs.ts'
-  import { DEMO, divideDemo } from '../model/graph.ts'
+  import { lookOf, type Prefs } from '../data/prefs.ts'
+  import { DEMO, demoEdges, divideDemo } from '../model/graph.ts'
+  import type { Part } from '../model/host.ts'
   import Graph from './Graph.svelte'
 
-  let { look, colors }: { look: Look; colors: Colors } = $props()
+  let { tones, style, colors }: { tones: readonly Part[] } & Pick<Prefs, 'style' | 'colors'> = $props()
+  const look = $derived(lookOf({ style, colors }))
   let box = $state.raw<DOMRectReadOnly>()
   const size = $derived({ width: box?.width ?? 0, height: box?.height ?? 0 })
+  const divided = $derived(divideDemo(style, size.width))
+  /** The mark of what is over the limit is a little larger than the graph, all around. */
+  const OUT = -6
+  const edges = $derived([OUT, ...demoEdges(tones.length, style, size.width), size.width - OUT])
 </script>
 
-<div data-colors={colors}>
-  <div class="inside sample" bind:contentRect={box}><div class="tone tone-cpu"><Graph spec={DEMO} {look} {size} divided={divideDemo(look.style, size.width)} /></div></div>
+<div class="sample" data-colors={colors} aria-hidden="true" bind:contentRect={box}>
+  {#each tones as tone, i (tone)}
+    <div class="tone tone-{tone}" style:clip-path="inset({OUT}px {size.width - edges[i + 1]!}px {OUT}px {edges[i]}px)"><Graph spec={DEMO} {look} {size} {divided} /></div>
+  {/each}
 </div>
 
 <style>
   .sample { position: relative; height: 40px; }
+  .sample > div { position: absolute; inset: 0; }
 </style>

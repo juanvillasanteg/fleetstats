@@ -11,11 +11,10 @@ html, body { height: 100%; margin: 0; }
   --hi: #fff;
   --ring: var(--orca-ring, #8c8c8c);
   --red: var(--orca-destructive, #ff6568);
-  --green: #35c65a;
   --lift: 0 10px 30px rgb(0 0 0 / .5);
   --cool-cpu: #6aa5e8; --cool-memory: #5bb8c4; --cool-gpu: #8f93e6; --cool-rest: #94a3b3;
-  --cold: #3aa98a; --warm: #e9b93c;
-  --lit: 58%;
+  --blue: #0a84ff; --orange: #ff9f0a; --purple: #bf5af2; --cyan: #40c8e0; --magenta: #ff5fd2; --lime: #30d158; --yellow: #ffd60a; --amber: #ff9500; --slate: #8e9aa8;
+  --charging: var(--lime);
 }
 :root.light {
   color-scheme: light;
@@ -24,11 +23,10 @@ html, body { height: 100%; margin: 0; }
   --muted: var(--orca-muted-foreground, #6b6b6b);
   --hi: #000;
   --red: color-mix(in srgb, var(--orca-destructive, #dc2626) 88%, #000);
-  --green: #2ba84a;
   --lift: 0 8px 24px rgb(0 0 0 / .18);
   --cool-cpu: #2b6fc4; --cool-memory: #1f8797; --cool-gpu: #5a5fc8; --cool-rest: #64748b;
-  --cold: #1f9a72; --warm: #b07d00;
-  --lit: 72%;
+  --blue: #007aff; --orange: #f59300; --purple: #af52de; --cyan: #17a2bd; --magenta: #dd3fb4; --lime: #2bb34f; --yellow: #dba500; --amber: #f27a00; --slate: #64748b;
+  --charging: #38cc61;
 }
 body {
   background: var(--bg);
@@ -57,20 +55,58 @@ small { font-size: 11px; font-weight: 400; color: var(--muted); }
 .cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .spoken { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
-/* Palettes. --strong and --faint say how much tone the two parts of a bar take. With the cool one
-   the overview stays grey: its colours tell components apart inside a host (`.inside`), and out
-   there every host has the same ones. */
-[data-colors] { --cpu: var(--fg); --memory: var(--fg); --gpu: var(--fg); --rest: var(--fg); --strong: 54%; --faint: 23%; --strong-inside: 54%; --faint-inside: 23%; }
-.light [data-colors] { --strong: 46%; --faint: 17%; --strong-inside: 46%; --faint-inside: 17%; }
-[data-colors=cool], .light [data-colors=cool] { --cpu: var(--cool-cpu); --memory: var(--cool-memory); --gpu: var(--cool-gpu); --rest: var(--cool-rest); --strong-inside: 84%; --faint-inside: 38%; }
-.inside { --strong: var(--strong-inside); --faint: var(--faint-inside); }
-[data-colors] :is(.h0, .h1, .h2, .h3, .h4) { --strong: 84%; --faint: 38%; }
-.light [data-colors] :is(.h0, .h1, .h2, .h3, .h4) { --strong: 98%; }
-.tone { --tone: var(--fg); }
-.inside .tone-cpu { --tone: var(--cpu); }
-.inside .tone-memory { --tone: var(--memory); }
-.inside .tone-gpu { --tone: var(--gpu); }
-.inside .tone-rest { --tone: var(--rest); }
+/* Palettes: a colour for each component, the same in the overview and inside a host, and one for the
+   second of two in the same graph (-2). The first rule says everything there is in a graph, because the
+   samples of the settings have one palette inside another.
+     --strong, --faint  how much of its colour an average takes, and up to the highest
+     --lit              the same for the newest, on white, or on black in a light theme
+     --second, --hung   how much of its own the second of two takes, on top of the first or hanging
+     --marks            how much of it the letter or the arrow of each of the two takes
+     --h0 to --h4       from low to high, in the ones that go by height
+     --p1 to --p5       who has the memory after the first, when it is not one colour in several strengths */
+[data-colors] {
+  --rest: var(--fg);
+  --cpu: var(--rest); --memory: var(--rest); --gpu: var(--rest); --network: var(--rest); --disk: var(--rest);
+  --temperature: var(--rest); --power: var(--rest); --battery: var(--rest);
+  --gpu-2: var(--gpu); --network-2: var(--network); --disk-2: var(--disk);
+  --strong: 54%; --faint: 23%; --lit: 58%; --second: .5; --hung: .62; --marks: 0%;
+}
+:where(.light) [data-colors] { --strong: 46%; --faint: 17%; --lit: 72%; }
+:is([data-colors=blue], [data-colors=vivid]) { --strong: 100%; --faint: 42%; --lit: 84%; --hung: 1; --marks: 100%; }
+.light :is([data-colors=blue], [data-colors=vivid]) { --lit: 88%; }
+[data-colors=blue] {
+  --rest: var(--blue); --gpu-2: var(--orange); --network-2: var(--orange); --disk-2: var(--orange); --second: 1;
+  --p1: var(--orange); --p2: var(--purple); --p3: var(--cyan); --p4: var(--magenta); --p5: var(--yellow);
+}
+[data-colors=vivid] {
+  --cpu: var(--blue); --memory: var(--orange); --gpu: var(--purple); --network: var(--cyan); --network-2: var(--magenta); --disk: var(--lime); --disk-2: var(--yellow);
+  --temperature: var(--yellow); --power: var(--blue); --battery: var(--slate);
+  --p1: var(--blue); --p2: var(--cyan); --p3: var(--purple); --p4: var(--yellow); --p5: var(--magenta);
+}
+[data-colors=cool] {
+  --cpu: var(--cool-cpu); --memory: var(--cool-memory); --gpu: var(--cool-gpu); --rest: var(--cool-rest);
+  --strong: 84%; --faint: 38%;
+}
+[data-colors=traffic] { --second: .4; --h0: var(--lime); --h1: #9bd33a; --h2: var(--yellow); --h3: #ffb80a; --h4: var(--amber); }
+.light [data-colors=traffic] { --h1: #85b52a; --h3: #ec9200; }
+[data-colors=heatmap] { --second: .4; --h0: var(--blue); --h1: #22c1dc; --h2: var(--lime); --h3: var(--yellow); --h4: var(--amber); }
+.light [data-colors=heatmap] { --h1: var(--cyan); }
+/* Over white, the weaker of these would be as light as what nobody has: who has the memory gets darker. */
+.light :is([data-colors=traffic], [data-colors=heatmap]) { --shade: #000; }
+/* What has a colour where the rest is grey. */
+:is(.h0, .h1, .h2, .h3, .h4, .flat, .charging) { --strong: 100%; --faint: 42%; }
+
+.tone-cpu { --tone: var(--cpu); }
+.tone-memory { --tone: var(--memory); }
+.tone-gpu { --tone: var(--gpu); }
+.tone-temperature { --tone: var(--temperature); }
+.tone-power { --tone: var(--power); }
+.tone-network { --tone: var(--network); }
+.tone-disk { --tone: var(--disk); }
+.tone-battery { --tone: var(--battery); }
+.tone-gpu.second { --tone: var(--gpu-2); }
+.tone-network.second { --tone: var(--network-2); }
+.tone-disk.second { --tone: var(--disk-2); }
 
 /* A layer covers the ones before it: the overview, a host's page, a panel from below. */
 .layer { position: absolute; inset: 0; isolation: isolate; display: flex; flex-direction: column; background: var(--page); --page: var(--bg); --card: color-mix(in srgb, var(--fg) 8%, var(--bg)); }
@@ -100,32 +136,31 @@ small { font-size: 11px; font-weight: 400; color: var(--muted); }
 .acts > .act { flex: 1 1 130px; }
 .about { font-size: 11px; line-height: 15px; color: var(--muted); text-wrap: pretty; }
 /* What is said under everything else, in the middle. */
-.foot { padding: 2px 20px 4px; font-size: 11px; line-height: 16px; text-align: center; color: var(--muted); text-wrap: pretty; }
+.foot { padding: 2px 20px 4px; font-size: 11px; line-height: 16px; text-align: center; color: var(--muted); text-wrap: pretty; overflow-wrap: anywhere; }
 /* The bottom, the middle and the top of a graph. */
 .lines { background: linear-gradient(var(--hair) 0 0) top, linear-gradient(var(--hair) 0 0) center, linear-gradient(var(--hair) 0 0) bottom; background-size: 100% 1px; background-repeat: no-repeat; }
 .ends { display: flex; justify-content: space-between; gap: 8px; min-height: 13px; margin-top: 4px; font-size: 11px; line-height: 13px; color: var(--muted); white-space: nowrap; }
 .big { font-size: 24px; line-height: 28px; letter-spacing: -.02em; white-space: nowrap; }
-.big small { margin-left: 2px; font-size: 13px; font-weight: 500; letter-spacing: 0; }
-.hero { padding: 2px 6px 4px; font-size: 17px; line-height: 22px; font-weight: 600; letter-spacing: -.01em; text-wrap: pretty; overflow-wrap: anywhere; }
+.big small { margin-left: 2px; font-size: 13px; line-height: 1; font-weight: 500; letter-spacing: 0; }
 .round { flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb, var(--fg) 11%, var(--page)); }
 .round:is(:hover, [aria-expanded=true]) { background: color-mix(in srgb, var(--fg) 20%, var(--page)); }
 .head { flex: none; position: relative; z-index: 3; display: flex; align-items: center; gap: 8px; padding: 12px 10px 8px 16px; }
 .head > .names { flex: 1; min-width: 0; }
 .head p { font-size: 11px; line-height: 15px; }
-/* The page of a host begins with a button, and has the period of its graphs under the header. */
+/* The page of a host begins with a button. */
 .page > .head { padding-left: 10px; }
-.page > .bar { flex: none; padding: 0 10px 10px; }
+
+/* What tells in a list which colour something has in the drawing. */
+.swatch { flex: none; width: 8px; height: 8px; border-radius: 2.5px; background: var(--b1); }
 
 /* A narrow sidebar: less air, the same text. */
 @media (max-width: 350px) {
   .scroll { padding-left: 7px; padding-right: 7px; gap: 8px; }
   .card { padding-left: 11px; padding-right: 11px; }
-  .head { padding-left: 13px; }
-  .page > .bar { padding: 0 7px 8px; }
+  .head { gap: 5px; padding-left: 13px; }
 }
 @media (max-width: 270px) {
   h1 { font-size: 17px; }
-  .head { gap: 5px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after { transition: none !important; animation: none !important; }

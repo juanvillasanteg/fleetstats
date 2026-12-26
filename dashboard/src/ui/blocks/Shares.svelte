@@ -1,7 +1,7 @@
 <!-- An amount by who has it: one bar in parts, and what each one is. -->
 <script lang="ts">
   import { heatOf, type Look } from '../../charts/plan.ts'
-  import type { Share, Out } from '../../model/view.ts'
+  import { noteOf, type Share, type Out } from '../../model/view.ts'
   import { percent, split } from '../../text/figures.ts'
 
   type Props = { shares: readonly Share[]; total: number; limit: number | null; full: number; look: Look; onout?: (out: Out | null) => void }
@@ -13,9 +13,10 @@
     const share = lit === null ? null : shares[lit]
     // The list can get shorter, and what goes from under the pointer never says that it has left.
     if (!share) lit = null
-    onout?.(share ? { figure: split(percent((share.value / total) * 100)), note: share.name } : null)
+    onout?.(share ? { figure: split(percent((share.value / total) * 100)), note: noteOf(share.name) } : null)
   })
-  /** The strongest is who has the most. After it a strong tone and a weak one take turns. */
+  /** The strongest is who has the most. After it a strong ink and a weak one take turns, or each has a
+   *  colour of its own (panel.css). */
   const inkOf = ({ kind }: Share, i: number): string => (kind === 'part' ? `part p${Math.min(i, 5)}` : kind)
 </script>
 
@@ -28,7 +29,7 @@
   </div>
   <ul>
     {#each shares as share, i (i)}
-      <li class={[i === lit && 'now']} onpointerenter={() => (lit = i)} onpointerleave={() => (lit = null)}><i class={inkOf(share, i)}></i><span class="cut">{share.name}</span><b>{share.text}</b></li>
+      <li class={[i === lit && 'now']} onpointerenter={() => (lit = i)} onpointerleave={() => (lit = null)}><i class={['swatch', inkOf(share, i)]}></i><span class="cut">{share.name}</span><b>{share.text}</b></li>
     {/each}
   </ul>
 </div>
@@ -48,13 +49,17 @@
   /* Any two that can be neighbours are at least 6 apart in lightness (L*), in every palette and theme,
      for whoever does not see the colours: interactions.ts measures it. Six steps from strong to weak
      do not fit so far apart, so the strong and the weak ones alternate. */
-  .part { --ink: color-mix(in srgb, var(--b1) var(--of, 100%), var(--card)); }
-  .p1 { --of: 70%; } .p2 { --of: 92%; } .p3 { --of: 65%; } .p4 { --of: 85%; } .p5 { --of: 60%; }
+  .part { --ink: var(--own, color-mix(in srgb, var(--b1) var(--of, 100%), var(--shade, var(--card)))); }
+  .p1 { --own: var(--p1); --of: 70%; }
+  .p2 { --own: var(--p2); --of: 92%; }
+  .p3 { --own: var(--p3); --of: 65%; }
+  .p4 { --own: var(--p4); --of: 85%; }
+  .p5 { --own: var(--p5); --of: 60%; }
   .rest { --ink: color-mix(in srgb, var(--fg) 20%, var(--card)); }
   .free { --ink: var(--track); }
   ul { list-style: none; display: grid; grid-template-columns: 1fr 1fr; gap: 3px 20px; }
   li { display: flex; align-items: center; gap: 7px; min-width: 0; line-height: 17px; }
-  li i { flex: none; width: 8px; height: 8px; border-radius: 2.5px; background: var(--ink); }
+  li i { background: var(--ink); }
   li span { flex: 1; }
   li b { font-weight: 400; color: var(--muted); white-space: nowrap; }
   .reading li:not(.now) { opacity: .45; }

@@ -118,7 +118,11 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
       if (history.dr) Object.assign(point, { dr: [roll(history.dr.at(-1), 1e6, 1e9)], dw: [roll(history.dw!.at(-1), 5e5, 1e9)] })
       if (history.cw) point.cw = [roll(history.cw.at(-1), 4, 900)]
       if (history.gw) point.gw = [roll(history.gw.at(-1), 12, 900)]
-      if (history.bat) point.bat = [history.bat.at(-1)!]
+      // It goes on for as long as somebody looks at it, a point every minute and a half.
+      const goes = { charging: 1, discharging: -1 }[system?.battery?.state as string] ?? 0
+      const level = history.bat?.at(-1)
+      const isNew = level !== history.bat?.[history.t.findIndex((at) => at > now - 90_000) - 1]
+      if (typeof level === 'number') point.bat = [isNew ? level : Math.max(1, Math.min(99, level + goes))]
       appended[machine.id] = point
       // In place, so that a reading costs next to nothing here: what is measured is the panel.
       for (const [key, values] of Object.entries(history)) (values as unknown[]).push(point[key as keyof HistoryColumns]?.[0] ?? null)
@@ -133,6 +137,7 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
           net: system.net && { ...system.net, rxBytesPerSec: point.rx![0]!, txBytesPerSec: point.tx![0]! },
           disk: system.disk && { ...system.disk, readBytesPerSec: point.dr?.[0] ?? null, writeBytesPerSec: point.dw?.[0] ?? null },
           gpu: system.gpu && { ...system.gpu, percent: point.gpu![0]! },
+          battery: system.battery && { ...system.battery, percent: point.bat?.[0] ?? system.battery.percent },
           power: system.power && { cpuW: point.cw?.[0] ?? null, gpuW: point.gw?.[0] ?? null }
         }
       }

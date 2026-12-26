@@ -8,6 +8,10 @@ export const NOTHING: Series = { t: [], v: [] }
 /** The stretches a graph is divided into: `n` of them, `step` ms long, from `start` to `end`. */
 export type Frame = { n: number; step: number; start: number; end: number }
 
+/** A stretch of time: from just after `from`, when what is read is still of before, to `to`. */
+export type Span = { from: number; to: number }
+export const isIn = (spans: readonly Span[], at: number): boolean => spans.some(({ from, to }) => at > from && at <= to)
+
 /** What was read in one stretch. `mean` and `peak` are its bar; `pick`, read at `at`, is the
  *  reading that stands out most, which a line goes through so that no spike is lost. */
 export type Slot = { mean: number; peak: number; pick: number; at: number }

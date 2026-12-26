@@ -6,11 +6,16 @@
   import { label } from '../model/fleet.ts'
   import type { Part } from '../model/host.ts'
   import { panelOf, partsOf } from '../model/page.ts'
+  import { wrongOf } from '../model/story.ts'
   import { say } from '../text/index.ts'
   import Block from './blocks/Block.svelte'
+  import Cores from './blocks/Cores.svelte'
   import GraphCard from './blocks/GraphCard.svelte'
+  import PairCard from './blocks/PairCard.svelte'
   import ProcessTable from './blocks/ProcessTable.svelte'
+  import Title from './blocks/Title.svelte'
   import Coming from './Coming.svelte'
+  import Hint from './Hint.svelte'
   import { isCalm } from './drag.ts'
   import Icon from './Icon.svelte'
   import type { Panel } from './panel.svelte.ts'
@@ -24,42 +29,51 @@
   const current = $derived(parts.find((other) => other.part === part))
   const view = $derived(panelOf(part, host))
   const name = $derived(label(machine))
-  /** What it says with a graph of its own is said in all of them for the same time. */
-  const timed = $derived(view.blocks.some(({ kind }) => kind === 'graph' || kind === 'cores' || kind === 'levels'))
+  /** The header behind, which says it, cannot be seen. */
+  const wrong = $derived(wrongOf(machine, panel.fleet))
+  const title = $derived(current?.name ?? say(`part.${part}`))
+  const whose = $derived({ part: title, host: name })
+  /** Whether there is a graph of a time that can be chosen. */
+  const timed = $derived(view.blocks.some(({ kind }) => kind === 'graph' || kind === 'pair' || kind === 'cores'))
   const step = () => ({ y: 8, opacity: 0.2, duration: isCalm() ? 0 : 180 })
 </script>
 
-<header class="head tone tone-{current?.tone ?? 'rest'}">
+<header class="head">
   <div class="names">
-    <h1><Icon name={part} size={17} /><span class="cut">{current?.name ?? say(`part.${part}`)}</span></h1>
-    <p class="muted cut">{#if panel.paused}{say('fleet.paused')} · {/if}{name}</p>
+    <h1><Icon name={part} size={17} /><span class="cut">{title}</span></h1>
+    <p class="muted">
+      <!-- Only the word is said again when it changes: why it is so does every minute. -->
+      <span class="who">{#if panel.paused}<span>{`${say('fleet.paused')} · `}</span>{/if}<span class={[wrong?.red && 'red']} title={wrong?.why}><span role="status">{wrong?.text}</span>{#if wrong}<span class="spoken">. {wrong.why}</span>{/if}</span>{#if wrong}<span>{' · '}</span>{/if}<span class="cut">{name}</span></span>{#if view.about}<span class="model cut">{` · ${view.about}`}</span>{/if}
+    </p>
   </div>
   {#if timed}<Periods {panel} />{/if}
   <button type="button" class="round" data-first aria-label={say('nav.close')} onclick={() => panel.back()}><Icon name="close" /></button>
 </header>
 <nav class={[parts.length < 7 && 'few']} aria-label={say('part.choose')}>
   {#each parts as other (other.part)}
-    <button type="button" class="tone tone-{other.tone}" title={other.name} aria-label={other.name} aria-current={other.part === part ? 'page' : undefined} onclick={() => panel.open({ panel: { host: machine.id, part: other.part } })}><Icon name={other.part} size={16} /></button>
+    <button type="button" title={other.name} aria-label={other.name} aria-current={other.part === part ? 'page' : undefined} onclick={() => panel.open({ panel: { host: machine.id, part: other.part } })}><Icon name={other.part} size={16} /></button>
   {/each}
 </nav>
 {#key `${machine.id} ${part}`}
-  <main class="scroll tone tone-{current?.tone ?? 'rest'}" in:fly={step()}>
-    {#if view.say}<p class="hero">{view.say}</p>{/if}
+  <main class="scroll tone tone-{part}" in:fly={step()}>
+    {#if view.none}<p class="none"><Hint note={view.none} /></p>{/if}
     {#if host.coming}<Coming card height={300} age={host.coming} />{/if}
     {#each view.blocks as block, i (`${i} ${block.kind}`)}
       {#if block.kind === 'graph'}
-        <GraphCard chart={block.chart} height={block.height} host={name} {look} {period} {now} />
+        <GraphCard chart={block.chart} height={block.height} {whose} {look} {period} {now} />
+      {:else if block.kind === 'pair'}
+        <PairCard pair={block.pair} height={block.height} {whose} {look} {period} {now} />
+      {:else if block.kind === 'cores'}
+        <Cores {block} {panel} {look} {period} {now} />
       {:else if block.kind === 'processes'}
         <section class="card"><ProcessTable {panel} /></section>
-      {:else if block.kind === 'table' || block.kind === 'note'}
-        <div class={block.kind}><Block {block} host={name} {look} {period} {now} /></div>
-      {:else}
+      {:else if 'title' in block && block.title}
         <section class="card">
-          {#if block.kind === 'levels'}<h2>{say('block.levels')}</h2>
-          {:else if 'title' in block && block.title && block.kind !== 'cores'}<h2>{block.title}{#if 'note' in block}<small>{block.note}</small>{/if}</h2>{/if}
-          <Block {block} host={name} {look} {period} {now} />
-          {#if 'about' in block && block.about && block.kind !== 'cores'}<p class="about">{block.about}</p>{/if}
+          <Title title={block.title} note={block.note} />
+          <Block {block} {whose} {look} {period} {now} />
         </section>
+      {:else}
+        <div class={block.kind}><Block {block} {whose} {look} {period} {now} /></div>
       {/if}
     {/each}
   </main>
@@ -67,16 +81,21 @@
 
 <style>
   h1 { display: flex; align-items: center; gap: 7px; }
-  h1 :global(.icon) { color: var(--tone); }
+  /* With little room the model gets shorter, and goes, to a line that is not seen; then the name is cut, and
+     never how the host is. */
+  p { display: flex; flex-wrap: wrap; height: 15px; overflow: hidden; }
+  p span { white-space: pre; }
+  .who { display: flex; max-width: 100%; }
+  .who > :not(.cut) { flex: none; }
+  .model { flex: 1 1 60px; }
   nav { flex: none; display: flex; justify-content: space-between; min-height: 44px; padding: 0 10px 10px; }
   .few { justify-content: flex-start; gap: 10px; }
   nav button { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: var(--muted); }
   nav button:hover { background: var(--press); color: var(--fg); }
-  nav button[aria-current] { background: color-mix(in srgb, var(--fg) 20%, var(--page)); color: var(--tone); }
+  nav button[aria-current] { background: color-mix(in srgb, var(--fg) 20%, var(--page)); color: var(--fg); }
   :global(.light) nav button[aria-current] { background: var(--bg); }
-  .card h2 { margin-bottom: 8px; }
   .table { padding: 0 6px; }
-  .about { margin-top: 8px; }
+  .none { padding: 2px 6px; }
   @media (max-width: 350px) {
     nav { min-height: 38px; padding: 0 7px 8px; }
     nav button { width: 28px; height: 30px; }

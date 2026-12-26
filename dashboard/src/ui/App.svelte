@@ -5,8 +5,9 @@
   import { untrack } from 'svelte'
   import { cubicOut } from 'svelte/easing'
   import { fade, fly } from 'svelte/transition'
-  import type { Look } from '../charts/plan.ts'
+  import { lookOf } from '../data/prefs.ts'
   import { label } from '../model/fleet.ts'
+  import { wrongOf } from '../model/story.ts'
   import { say } from '../text/index.ts'
   import { isCalm } from './drag.ts'
   import ComingPage from './ComingPage.svelte'
@@ -19,7 +20,7 @@
 
   let { panel }: { panel: Panel } = $props()
 
-  const look: Look = $derived({ style: panel.prefs.style, heat: panel.prefs.colors === 'heat' })
+  const look = $derived(lookOf(panel.prefs))
   const { page, comingPage, place, settings, setup } = $derived(panel)
   /** What is open, from the back to the front: only the last one can be used. As text, so that a
    *  reading, which makes every host anew, does not count as opening something. */
@@ -76,7 +77,7 @@
 <div class={['panel', (visibility === 'hidden' || panel.paused) && 'away']} bind:this={root} data-colors={panel.prefs.colors}>
   <div class={['layer', open.includes('page') && 'aside']} data-layer="overview" inert={front !== 'overview'}><Overview {panel} {look} /></div>
   {#if page || comingPage}
-    <div class="layer inside page" data-layer="page" role="region" aria-label={page ? label(page) : say('menu.host')} inert={front !== 'page'} transition:fly={aside()}>
+    <div class="layer page" data-layer="page" role="region" aria-label={page ? label(page) : say('menu.host')} inert={front !== 'page'} transition:fly={aside()}>
       {#if page}<HostPage {panel} machine={page} {look} />{:else}<ComingPage {panel} />{/if}
     </div>
   {/if}
@@ -84,17 +85,17 @@
     <!-- The keyboard closes it with Escape, and with its button. -->
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="shade" onclick={() => panel.back()} transition:fade={shade()}></div>
-    <div class="layer inside sheet" data-layer="part" role="dialog" aria-modal="true" aria-label="{say(`part.${place.part}`)}, {label(place.machine)}" inert={front !== 'part'} transition:fly={below()}><PartPanel {panel} machine={place.machine} part={place.part} {look} /></div>
+    <div class="layer sheet" data-layer="part" role="dialog" aria-modal="true" aria-label={[say(`part.${place.part}`), label(place.machine), wrongOf(place.machine, panel.fleet)?.text].filter(Boolean).join(', ')} inert={front !== 'part'} transition:fly={below()}><PartPanel {panel} machine={place.machine} part={place.part} {look} /></div>
   {/if}
   {#if settings}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="shade light-shade" onclick={() => panel.back()} transition:fade={shade()}></div>
-    <div class="layer inside sheet low" data-layer="settings" role="dialog" aria-modal="true" aria-label={say('settings.title')} inert={front !== 'settings'} transition:fly={below()}><Settings {panel} /></div>
+    <div class="layer sheet low" data-layer="settings" role="dialog" aria-modal="true" aria-label={say('settings.title')} inert={front !== 'settings'} transition:fly={below()}><Settings {panel} /></div>
   {/if}
   {#if setup}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="shade" onclick={() => panel.back()} transition:fade={shade()}></div>
-    <div class="layer inside sheet low" data-layer="setup" role="dialog" aria-modal="true" aria-label={say('menu.ssh')} inert={front !== 'setup'} transition:fly={below()}><SetupPanel {panel} {setup} /></div>
+    <div class="layer sheet low" data-layer="setup" role="dialog" aria-modal="true" aria-label={say('menu.ssh')} inert={front !== 'setup'} transition:fly={below()}><SetupPanel {panel} {setup} /></div>
   {/if}
 </div>
 
@@ -104,7 +105,9 @@
   .layer { transition: transform .28s cubic-bezier(.22, .8, .3, 1), opacity .28s, visibility 0s; }
   .aside { transform: translateX(-24%); opacity: .4; visibility: hidden; transition-delay: 0s, 0s, .28s; }
   .page { box-shadow: -14px 0 34px rgb(0 0 0 / .34); }
-  .sheet { top: 58px; border-radius: 20px 20px 0 0; }
+  /* A component covers the header behind it, which says the same as its own, all but an edge. What is as
+     tall as it needs leaves it in sight. */
+  .sheet { top: 9px; border-radius: 20px 20px 0 0; }
   .low { top: auto; max-height: calc(100% - 58px); }
   @media (max-height: 420px) { .low { max-height: calc(100% - 10px); } }
   .shade { position: absolute; inset: 0; background: rgb(0 0 0 / .55); }

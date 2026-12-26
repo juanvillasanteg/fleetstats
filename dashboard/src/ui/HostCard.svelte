@@ -5,9 +5,11 @@
   import { say } from '../text/index.ts'
   import BatteryCell from './BatteryCell.svelte'
   import Coming from './Coming.svelte'
+  import Hint from './Hint.svelte'
   import HostFact from './HostFact.svelte'
   import HostGraph from './HostGraph.svelte'
   import Icon from './Icon.svelte'
+  import SystemIcon from './SystemIcon.svelte'
 
   type Props = { card: Card; look: Look; period: number; now: number; movable: boolean; onopen: (part: Part | null) => void }
   let { card, look, period, now, movable, onopen }: Props = $props()
@@ -20,11 +22,12 @@
 
 <!-- The card is one big target for the mouse; the button with its name is the same for the keyboard. -->
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-<section class={['card tone host', (card.live || card.coming) && 'live', card.live && !card.facts.length && 'short', movable && 'movable']} data-id={card.id} aria-label={card.name} onclick={() => onopen(null)}>
+<section class={['card host', (card.live || card.coming) && 'live', card.live && !card.facts.length && 'short', movable && 'movable']} data-id={card.id} aria-label={card.name} onclick={() => onopen(null)}>
   {#if movable}<i class="grip"></i>{/if}
   <header>
+    <SystemIcon system={card.system} size={15} />
     <button type="button" class="who" aria-label={say('host.open', { host: card.name })} aria-keyshortcuts={movable ? 'Alt+ArrowUp Alt+ArrowDown' : undefined} title={movable ? say('host.keys') : undefined}>
-      <b class="cut">{card.name}</b><span class="tag cut">{card.tag}</span>
+      <b class="cut">{card.name}</b>{#if card.tag}<span class="tag cut">{card.tag}</span>{/if}
     </button>
     {#if card.watts}
       <button type="button" class="tap" data-part="power" title={card.watts.words} onclick={open('power')} aria-label={say('part.open.value', { part: say('part.power'), host: card.name, value: card.watts.value })}>{card.watts.value}</button>
@@ -37,14 +40,14 @@
     {/if}
     <Icon name="right" size={12} />
   </header>
-  <p class="story"><span class={card.alarm ? 'red' : 'muted'}>{card.word}.</span> {card.story}</p>
+  <p class="how cut"><Hint note={card.how} class={card.alarm ? 'red' : 'muted'} />{#if card.aside}<span class="muted">{` · ${card.aside}`}</span>{/if}</p>
   {#if card.last}<p class="muted">{card.last}</p>{/if}
   {#if card.graphs.length}
     <div class="parts n{card.graphs.length}">
       {#each card.graphs as graph (graph.part)}
         <HostGraph {graph} host={card.name} {look} {period} {now} {onopen} />
       {/each}
-      {#each card.facts as fact, i (fact?.part ?? i)}
+      {#each card.facts as fact, i (fact?.id ?? i)}
         {#if fact}<HostFact {fact} host={card.name} {look} {onopen} />{:else}<span></span>{/if}
       {/each}
     </div>
@@ -56,8 +59,7 @@
 <style>
   .host { padding: 11px 14px 12px; cursor: pointer; }
   /* The hosts share the height there is, and what each one gains is for its graphs, up to 120 px:
-     a card is that and 152 px of text, or 113 without figures under the graphs. A sentence of two
-     lines takes its second one from the graphs. */
+     a card is that and 152 px of text, or 113 without figures under the graphs. */
   .host.live { flex: 1 0 auto; max-height: var(--tall); display: flex; flex-direction: column; }
   .host > :global(.coming) { flex: 1; min-height: calc(var(--least) - 70px); margin-top: 7px; }
   .host.live.short { max-height: calc(120px + 113px); }
@@ -77,10 +79,11 @@
   .host :global(.tap:hover .name) { color: var(--fg); }
 
   header { display: flex; align-items: center; gap: 13px; min-width: 0; white-space: nowrap; }
+  header > :global(.system-icon) { margin-right: -7px; }
   .who { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 7px; }
   .who b { flex: 0 1 auto; font-size: 17px; line-height: 21px; letter-spacing: -.01em; }
   .tag { flex: 0 1000 auto; color: var(--muted); font-size: 11px; }
-  .story { font-size: 14px; line-height: 19px; font-weight: 500; text-wrap: pretty; overflow-wrap: anywhere; }
+  .how { font-size: 14px; line-height: 19px; font-weight: 500; }
   .battery { display: inline-flex; align-items: center; gap: 5px; }
 
   /* Three columns with a GPU; without one the CPU takes two. */
@@ -94,6 +97,8 @@
   @media (max-width: 350px) {
     .host { padding-left: 11px; padding-right: 11px; }
     .host:has(.battery) .tag { display: none; }
+    header { gap: 8px; }
+    header > :global(.system-icon) { margin-right: -2px; }
     .parts { gap: 8px 10px; }
     .host :global(.tap)::before { inset: -3px -5px; }
   }

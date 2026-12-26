@@ -13,7 +13,7 @@
   }
 </script>
 
-<button type="button" class="tap fact" data-part={fact.part} onclick={open} aria-label={say('part.open.value', { part: fact.name, host, value: fact.value })}>
+<button type="button" class="tap fact tone tone-{fact.part}" data-part={fact.id} onclick={open} aria-label={say('part.open.value', { part: fact.name, host, value: fact.value })}>
   {#if fact.full !== null}
     <svg class={heatOf(fact.full, look)} viewBox="0 0 22 22" aria-hidden="true">
       <circle cx="11" cy="11" r="8.5" /><circle class="full" cx="11" cy="11" r="8.5" pathLength="100" stroke-dasharray="{fact.full.toFixed(1)} 100" />

@@ -53,7 +53,7 @@ describe('the development page', () => {
   test('an address with only the hosts and the theme shows them, at the usual width', () =>
     on('?scene=macs&theme=light', async ({ page, panel }) => {
       await panel.locator('.host').nth(2).waitFor()
-      assert.deepEqual(await chosen(page), ['Three Macs', 'Overview', 'None', 'Nothing', 'Works'])
+      assert.deepEqual(await chosen(page), ['Three Macs', 'Overview', 'None', 'Nothing', 'Works', 'Blue'])
       assert.deepEqual(await inFrame(page, () => [innerWidth, document.documentElement.className]), [406, 'light'])
     }))
 
@@ -61,12 +61,13 @@ describe('the development page', () => {
     on('?scene=three', async ({ page, panel, query }) => {
       await panel.locator('.host').first().waitFor()
       await inFrame(page, () => void Object.assign(window, { same: true }))
-      for (const name of ['Light', '300 px wide', '700 px high', 'Lines', 'Heatmap']) await page.getByRole('button', { name }).click()
+      for (const name of ['Light', '300 px wide', '700 px high', 'Lines']) await page.getByRole('button', { name }).click()
+      await page.getByLabel('Colours').selectOption('Heatmap')
       await page.getByLabel('Page').selectOption('render-box')
       await panel.locator('[data-layer="page"]').waitFor()
       await page.getByLabel('Component').selectOption('GPU')
       await panel.locator('[data-layer="part"] h1', { hasText: 'GPU' }).waitFor()
-      const all = { scene: 'three', theme: 'light', width: '300', height: '700', page: 'linux-amd', part: 'gpu', style: 'lines', colors: 'heat' }
+      const all = { scene: 'three', theme: 'light', width: '300', height: '700', page: 'linux-amd', part: 'gpu', style: 'lines', colors: 'heatmap' }
       await page.waitForURL((url) => url.searchParams.has('part'))
       assert.deepEqual(query(), all)
       assert.deepEqual(await inFrame(page, () => [innerWidth, innerHeight, document.documentElement.className.includes('light'), 'same' in window]), [300, 700, true, true])
@@ -74,14 +75,14 @@ describe('the development page', () => {
       await page.reload()
       await panel.locator('[data-layer="part"] h1', { hasText: 'GPU' }).waitFor()
       assert.deepEqual(query(), all)
-      assert.deepEqual(await chosen(page), ['Laptop, WSL, workstation', 'render-box', 'GPU', 'Nothing', 'Works'])
+      assert.deepEqual(await chosen(page), ['Laptop, WSL, workstation', 'render-box', 'GPU', 'Nothing', 'Works', 'Heatmap'])
 
       // Another host with the same component keeps it open, and other hosts start from the overview.
       await page.getByLabel('Page').selectOption('Windows')
       await panel.locator('[data-layer="part"] p', { hasText: 'Windows' }).waitFor()
       await page.getByLabel('Hosts').selectOption('One Mac')
       await panel.locator('[data-id="local"]').waitFor()
-      assert.deepEqual(query(), { scene: 'one', theme: 'light', width: '300', height: '700', style: 'lines', colors: 'heat' })
+      assert.deepEqual(query(), { scene: 'one', theme: 'light', width: '300', height: '700', style: 'lines', colors: 'heatmap' })
     }))
 
   test('with a reader that fails or never answers there is no host to open, and what was open comes back', () =>
@@ -106,11 +107,12 @@ describe('the development page', () => {
     let start = (): void => {}
     const started = new Promise<void>((resolve) => (start = resolve))
     return on('?scene=three', async ({ page, panel, query }) => {
-      for (const name of ['Lines', 'Heatmap']) await page.getByRole('button', { name }).click()
+      await page.getByRole('button', { name: 'Lines' }).click()
+      await page.getByLabel('Colours').selectOption('Heatmap')
       start()
       await panel.locator('.host').first().waitFor()
-      await panel.locator('[data-colors="heat"] path.line').first().waitFor()
-      assert.deepEqual(query(), { scene: 'three', style: 'lines', colors: 'heat' })
+      await panel.locator('[data-colors="heatmap"] path.line').first().waitFor()
+      assert.deepEqual(query(), { scene: 'three', style: 'lines', colors: 'heatmap' })
     }, server, async (page) => {
       await page.route('**/dev/frame.svelte.ts*', async (route) => {
         await started
@@ -131,8 +133,9 @@ describe('the development page', () => {
     on('?scene=three', async ({ page, panel, query }) => {
       await panel.locator('[data-id="linux-amd"] .who').click()
       await page.waitForURL((url) => url.searchParams.get('page') === 'linux-amd')
-      assert.deepEqual(await chosen(page), ['Laptop, WSL, workstation', 'render-box', 'None', 'Nothing', 'Works'])
-      await panel.locator('[data-layer="page"]').getByRole('button', { name: '5 min', exact: true }).click()
+      assert.deepEqual(await chosen(page), ['Laptop, WSL, workstation', 'render-box', 'None', 'Nothing', 'Works', 'Blue'])
+      await panel.locator('[data-layer="page"]').getByRole('button', { name: /^Period of every graph/ }).click()
+      await panel.getByRole('menuitemcheckbox', { name: '5 min', exact: true }).click()
       await page.waitForURL((url) => url.searchParams.get('minutes') === '5')
       await page.keyboard.press('Escape')
       await page.waitForURL((url) => !url.searchParams.has('page'))

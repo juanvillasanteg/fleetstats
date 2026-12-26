@@ -78,6 +78,9 @@ describe('the script', () => {
 })
 
 if (process.platform === 'win32') {
+  /** A PowerShell with `script` in place of the real one. */
+  const running = (script: string): PowerShellHost => new PowerShellHost({ spawn: (file, _args, env) => realSpawnHost(file, [...HOST_FLAGS, script], env) })
+
   /** What takes the place of Windows' own records, in the script itself: `$gpus` are the GPUs and
    *  `$loads` how busy each is at each reading, in its order. `$listed` says, given how many times
    *  WMI has been asked, whether it lists them; and `$change` runs before each reading. A function
@@ -128,7 +131,7 @@ function Counters($name) {
       + edit(HOST_SCRIPT.replaceAll(/\(New-Object System\.Diagnostics\.PerformanceCounterCategory\(('[^']+')\)\)\.ReadCategory\(\)/g, '(Counters $1)')
         .replace("[System.Diagnostics.PerformanceCounterCategory]::Exists('GPU Engine')", '$true')
         .replace("[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\\Microsoft\\DirectX')", '$registry'))
-    const host = new PowerShellHost({ spawn: (file, _args, env) => realSpawnHost(file, [...HOST_FLAGS, script], env) })
+    const host = running(script)
     try {
       const said: unknown[] = []
       for (const _ of loads) {
@@ -216,6 +219,47 @@ function Counters($name) {
     ]
     const said = await vmsOf(cases.map(([given]) => given))
     for (const [i, [, wanted, why]] of cases.entries()) assert.deepEqual(said[i], wanted, why)
+  })
+
+  describe('the script, with an invented battery', () => {
+    const REPORT = '[Windows.Devices.Power.Battery,Windows.Devices.Power,ContentType=WindowsRuntime]::AggregateBattery.GetReport()'
+    const GIVEN = '@{ ChargeRateInMilliwatts = 1000 * $turn; RemainingCapacityInMilliwattHours = $null; FullChargeCapacityInMilliwattHours = 60000 }'
+    /** What comes without the report. */
+    const STATUS = { line: 1, flag: 8, pct: 75, secs: -1 }
+
+    /** What the script says to `bat`, twice, with `report` in place of the real one: `$turn` is how
+     *  many times it has been asked for. */
+    async function said(report: string, { flag = STATUS.flag, edit = (script: string): string => script } = {}): Promise<unknown[]> {
+      const status = `@{ PowerLineStatus = 1; BatteryChargeStatus = ${flag}; BatteryLifePercent = 0.75; BatteryLifeRemaining = -1 }`
+      const host = running(`$turn = 0\n${edit(HOST_SCRIPT.replace('[System.Windows.Forms.SystemInformation]::PowerStatus', status).replace(REPORT, `$($global:turn++; ${report})`))}`)
+      try {
+        return [await host.request('bat', 60_000), await host.request('bat', 60_000)]
+      } finally {
+        host.stop()
+      }
+    }
+
+    test('its rate and what it holds come with the rest, unless there is no battery or Windows does not know', async () => {
+      const [battery, none, unknown] = await Promise.all([said(GIVEN), said(GIVEN, { flag: 128 }), said(GIVEN, { flag: 255 })])
+      assert.deepEqual(battery, [1_000, 2_000].map((rate) => ({ ...STATUS, rate, left: null, full: 60_000 })))
+      assert.deepEqual(none, Array(2).fill({ ...STATUS, flag: 128 }))
+      assert.deepEqual(unknown, Array(2).fill({ ...STATUS, flag: 255 }))
+    })
+
+    test('where Windows does not have it, the rest comes as before, and it is asked for again only after a while', async () => {
+      const failing = `if ($turn -eq 1) { throw 'none' }; ${GIVEN}`
+      const [failed, missing, later] = await Promise.all([
+        said(failing),
+        said(REPORT.replaceAll('.Power', '.NoSuchThing')),
+        said(failing, { edit: (script) => script.replace('AddMinutes(10)', 'AddMinutes(0)') })
+      ])
+      assert.deepEqual([failed, missing], [[STATUS, STATUS], [STATUS, STATUS]])
+      assert.deepEqual(later, [STATUS, { ...STATUS, rate: 2_000, left: null, full: 60_000 }])
+    })
+
+    test('whatever this computer has, asking for the real one breaks nothing', async () => {
+      for (const answer of await said(REPORT)) assert.deepEqual(answer, { ...(answer as object), ...STATUS })
+    })
   })
 }
 

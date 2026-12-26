@@ -5,11 +5,11 @@
   import type { Divided } from '../model/graph.ts'
   import { isCalm } from './drag.ts'
 
-  type Props = { spec: Spec; look: Look; divided: Divided; size: Size; lit?: number | null }
-  let { spec, look, divided, size, lit = null }: Props = $props()
+  type Props = { spec: Spec; look: Look; divided: Divided; size: Size; lit?: number | null; /** What it is a part of is drawn behind it. */ part?: boolean }
+  let { spec, look, divided, size, lit = null, part = false }: Props = $props()
 
   const id = $props.id()
-  const shapes = $derived(shapesOf(spec, look, divided.slots, divided.frame, size, lit))
+  const shapes = $derived(shapesOf(spec, look, divided.slots, divided.frame, size, lit, part))
   const gradients = $derived(
     look.style === 'bars' ? [] : [{ name: `${id}-line`, stops: stopsOf(spec, look, size) }, { name: `${id}-area`, stops: stopsOf(spec, look, size, true) }]
   )
@@ -38,7 +38,7 @@
     <defs>
       {#each gradients as { name, stops } (name)}
         <linearGradient id={name} gradientUnits="userSpaceOnUse" x1="0" x2="0" y1={size.height} y2="0">
-          {#each stops as { at, ink, opacity }, i (i)}<stop class="stop-{ink}" offset={at} stop-opacity={opacity} />{/each}
+          {#each stops as { at, ink, opacity }, i (i)}<stop class={ink} offset={at} stop-opacity={opacity} />{/each}
         </linearGradient>
       {/each}
     </defs>

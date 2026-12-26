@@ -12,6 +12,8 @@ export type Status = {
 
 const RANK: Record<HealthLevel, number> = { ok: 0, busy: 1, strained: 2, critical: 3 }
 const rank = (level: HealthLevel | null): number => (level === null ? 0 : RANK[level])
+/** Whether something is so loaded that it is a warning. */
+export const isAlarming = (level: HealthLevel | null): boolean => rank(level) >= RANK.strained
 
 /** Memory that can be shown. A host can say how much it has and nothing of how much it uses. */
 export const memoryOf = (machine: MachineView): NonNullable<MachineView['memory']> | null =>
@@ -26,7 +28,7 @@ export function statusOf(machine: MachineView): Status {
   if (!isRead(machine)) return { ...quiet, level: 'waiting' }
   const { level, cpu, memory } = machine.health
   if (level === 'unknown') return { ...quiet, level }
-  if (level !== 'ok') return { level, alarm: rank(level) >= RANK.strained, metric: rank(memory) > rank(cpu) ? 'memory' : 'cpu' }
+  if (level !== 'ok') return { level, alarm: isAlarming(level), metric: rank(memory) > rank(cpu) ? 'memory' : 'cpu' }
   const idle = (machine.cpu.percent ?? 100) < 10 && (machine.system?.gpu?.percent ?? 0) < 10 && (memoryOf(machine)?.percent ?? 100) < 60
   return { ...quiet, level: idle ? 'idle' : 'ok' }
 }

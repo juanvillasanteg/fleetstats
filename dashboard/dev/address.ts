@@ -2,14 +2,14 @@
 // a link opens the same for anyone, and nothing is kept in the browser.
 //
 //   scene   real (this computer), or the invented hosts of samples.ts: one, three, macs, linux,
-//           sparse, ten, odd, ssh, restarted, full, none; three when absent
+//           sparse, laptops, ten, odd, ssh, restarted, full, none; three when absent
 //   theme   dark (when absent) or light
-//   width   300, 406 (when absent) or 540
+//   width   264, 300, 406 (when absent) or 540
 //   height  300 or 700; all there is when absent
 //   page    the id of the host whose page is open
 //   part    the component whose panel is open over that page; over the overview when its host is
 //           said with `host` instead
-//   style, colors, rate, minutes, scale, sort, order
+//   style, colors, rate, minutes, cores, scale, sort, order
 //           what a person chooses in the panel, when it is not what it starts with (prefs.ts)
 //   over    settings, or ssh: how the host of `page` is connected to, or how to add one with no page
 //   try     what comes of trying to connect to it: one of TRIES (fake-orca.ts); with `over=ssh`, a
@@ -24,7 +24,7 @@ import { TRIES, type FakeOptions, type Try } from './fake-orca.ts'
 import { SCENES, type Scene } from './samples.ts'
 import type { Theme } from './themes.ts'
 
-export const WIDTHS = [300, 406, 540] as const
+export const WIDTHS = [264, 300, 406, 540] as const
 const WIDTH: number = 406
 /** What Orca leaves for the panel in its smallest window, of 400 px, and in one of 800: on Windows
  *  and Linux 100 px are for the header, the tabs and the status bar. */
@@ -90,7 +90,7 @@ export function writeAddress({ scene, theme, width, height, live, broken, wait, 
     if (prefs.panel.host !== prefs.page) query.set('host', prefs.panel.host)
     query.set('part', prefs.panel.part)
   }
-  for (const key of ['style', 'colors', 'rate', 'minutes', 'scale', 'sort'] as const) if (prefs[key] !== DEFAULTS[key]) query.set(key, String(prefs[key]))
+  for (const key of ['style', 'colors', 'rate', 'minutes', 'cores', 'scale', 'sort'] as const) if (prefs[key] !== DEFAULTS[key]) query.set(key, String(prefs[key]))
   for (const id of prefs.order) query.append('order', id)
   if (!live) query.set('live', '0')
   if (broken) query.set('broken', broken)

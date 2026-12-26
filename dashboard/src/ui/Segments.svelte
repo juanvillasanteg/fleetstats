@@ -1,10 +1,10 @@
 <!-- A choice between a few short options, all in sight. -->
 <script lang="ts" generics="T extends string | number">
-  type Props = { name: string; options: readonly { value: T; text: string; label?: string }[]; value: T; onpick: (value: T) => void }
-  let { name, options, value, onpick }: Props = $props()
+  type Props = { name: string; options: readonly { value: T; text: string; label?: string }[]; value: T; onpick: (value: T) => void; /** In the title of a card. */ small?: boolean }
+  let { name, options, value, onpick, small = false }: Props = $props()
 </script>
 
-<div class="segments" role="group" aria-label={name}>
+<div class={['segments', small && 'small']} role="group" aria-label={name}>
   {#each options as option (option.value)}
     <button type="button" aria-pressed={option.value === value} aria-label={option.label} onclick={() => onpick(option.value)}>{option.text}</button>
   {/each}
@@ -16,6 +16,8 @@
   button:hover { color: var(--fg); }
   button[aria-pressed='true'] { background: color-mix(in srgb, var(--fg) 26%, var(--bg)); color: var(--hi); font-weight: 600; }
   :global(.light) button[aria-pressed='true'] { background: var(--bg); box-shadow: 0 1px 2px rgb(0 0 0 / .16); }
+  .small { margin: -3px 0; background: var(--track); }
+  .small button { flex: none; padding: 1px 9px; font-size: 11px; line-height: 18px; }
   @media (max-width: 350px) { button { padding: 2px 6px; font-size: 11px; } }
   @media (max-width: 270px) { button { padding: 2px 3px; } }
 </style>

@@ -4,7 +4,7 @@ import type { ProcessList as Answer, ProcessUnavailable, MachineView } from '../
 import { impact, lasting, memorySize, percentFine } from '../text/figures.ts'
 import { compare, say, type Key } from '../text/index.ts'
 import type { Age } from './coming.ts'
-import { sentences, some } from './view.ts'
+import { joined, noteOf, some, type Note } from './view.ts'
 
 export type Process = {
   pid: number
@@ -29,8 +29,8 @@ export type Scale = (typeof SCALES)[number]
 export type ProcessAnswer = Answer | { state: 'error'; error: string; machineId: string }
 
 export type Processes = {
-  /** Why there is no list: it is on its way, or it cannot be had. Null when there is one. */
-  why: string | null
+  /** In the place of the list: it is on its way, or why it cannot be had. Null when there is one. */
+  none: Note | null
   /** For how long it has been on its way, if it is. */
   coming: Age | null
   rows: Process[]
@@ -44,16 +44,21 @@ export type Processes = {
   scale: Scale
 }
 
-const WHY: Record<ProcessUnavailable, Key> = {
-  'not-mac': 'processes.why.platform',
-  basic: 'processes.why.basic',
-  outdated: 'processes.why.outdated',
-  'no-reader': 'processes.why.noReader',
-  'publishing-off': 'processes.why.publishingOff',
-  'not-read-yet': 'processes.loading',
-  offline: 'story.neverSeen',
-  'unknown-machine': 'processes.why.failed',
-  failed: 'processes.why.failed'
+/** In a word or two, and in full. */
+const NONE: Record<ProcessUnavailable, readonly [Key, Key?]> = {
+  'not-mac': ['processes.no.platform', 'processes.why.platform'],
+  basic: ['processes.no.basic', 'processes.why.basic'],
+  outdated: ['processes.no.outdated', 'processes.why.outdated'],
+  'no-reader': ['processes.no.noReader', 'processes.why.noReader'],
+  'publishing-off': ['processes.no.publishingOff', 'processes.why.publishingOff'],
+  'not-read-yet': ['processes.loading'],
+  offline: ['processes.no.offline', 'story.neverSeen'],
+  'unknown-machine': ['note.notNow', 'processes.why.failed'],
+  failed: ['note.notNow', 'processes.why.failed']
+}
+function noneOf(reason: ProcessUnavailable): Note {
+  const [text, why] = NONE[reason]
+  return noteOf([say(text), why ? say(why) : ''])
 }
 
 /** Why a host gives no list, if it does not: what the answer says, or before one comes, the host. */
@@ -65,11 +70,11 @@ function reasonOf(machine: MachineView, answer: Answer | null): ProcessUnavailab
 /** The list as the panel uses it. `answer` is null until the first one comes, and `coming` is for how
  *  long it has been waited for. */
 export function processesOf(machine: MachineView, answer: ProcessAnswer | null, scale: Scale, coming: Age | null = 'new'): Processes {
-  const none = { coming: null, rows: [], total: null, complete: false, hasEnergy: false, own: false, takenAt: null, scale }
-  const waiting = { ...none, why: say('processes.loading'), coming }
-  if (answer?.state === 'error') return { ...none, why: say('processes.why.error', { error: answer.error }) }
+  const empty = { coming: null, rows: [], total: null, complete: false, hasEnergy: false, own: false, takenAt: null, scale }
+  const waiting = { ...empty, none: noneOf('not-read-yet'), coming }
+  if (answer?.state === 'error') return { ...empty, none: noteOf([say('note.notNow'), say('processes.why.error', { error: answer.error })]) }
   const reason = reasonOf(machine, answer)
-  if (reason && reason !== 'not-read-yet') return { ...none, why: say(WHY[reason]) }
+  if (reason && reason !== 'not-read-yet') return { ...empty, none: noneOf(reason) }
   if (answer?.state !== 'ok') return waiting
   // The worker counts in cores on every system: 100 is one core busy.
   const cores = machine.host.cores ?? machine.cpu.perCore?.length ?? null
@@ -93,8 +98,11 @@ export function processesOf(machine: MachineView, answer: ProcessAnswer | null, 
       started: c.start[i] ? c.start[i]! * 1_000 : null
     }]
   })
-  return { why: null, coming: null, rows, total: answer.total, complete: answer.scope === 'full' && !answer.truncated, hasEnergy: rows.some((row) => row.energy !== null), own: answer.own === true, takenAt: answer.takenAt, scale: usable }
+  return { none: null, coming: null, rows, total: answer.total, complete: answer.scope === 'full' && !answer.truncated, hasEnergy: rows.some((row) => row.energy !== null), own: answer.own === true, takenAt: answer.takenAt, scale: usable }
 }
+
+/** How many are named where the ones that use the most are. */
+export const NAMED = 5
 
 export type Weight = 'cpu' | 'memory' | 'energy'
 const WRITTEN: Record<Weight, (value: number) => string> = { cpu: percentFine, memory: memorySize, energy: impact }
@@ -167,5 +175,5 @@ export function aboutList({ rows, total, complete, takenAt, scale }: Processes, 
   const age = takenAt === null ? 0 : now - takenAt
   let which = say('processes.all', { count })
   if (!complete) which = total === null ? say('processes.some.unknown', { count }) : say('processes.some', { count, total })
-  return sentences(which, age > OLD_LIST_MS && say('processes.old', { ago: lasting(age) }), say(`processes.scale.${scale}`))
+  return joined([which, age > OLD_LIST_MS ? say('processes.old', { ago: lasting(age) }) : null, say(`processes.scale.${scale}`)])
 }

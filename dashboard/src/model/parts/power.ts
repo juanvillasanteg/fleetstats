@@ -1,75 +1,60 @@
 // The watts the chips say they draw, and what makes them.
-import { inWords, percent, split, wattHours, watts } from '../../text/figures.ts'
+import { NOTHING } from '../../charts/slots.ts'
+import { wattHours, watts } from '../../text/figures.ts'
 import { say } from '../../text/index.ts'
 import { powerOf } from '../host.ts'
 import { seriesOf } from '../fleet.ts'
-import { toldOf, totalOf } from '../history.ts'
-import type { Processes } from '../processes.ts'
-import { chartOf, graph, note, oldNote, sentences, table, type Block, type Host, type PartView, type Tube } from '../view.ts'
+import { chart, chartOf, graph, longestOf, noteOf, oldOf, pairGraph, pairOf, smallGraph, type Chart, type Host, type Pair, type PartView } from '../view.ts'
+import { spendersOf } from './processes.ts'
 
-const NAMED = 8
 /** Joules in a watt-hour. */
 const HOUR_S = 3_600
+/** How watts are drawn: nobody knows how many a computer can draw. */
+const WATTS = { show: watts, least: 10, boundless: true, sum: (joules: number): string => wattHours(joules / HOUR_S) }
 
-/** What has been used, and in how much time. */
-function energyOf({ machine, fleet }: Host): { energy: string; time: string } | null {
-  const series = seriesOf(machine, 'power')
-  const told = toldOf(series, fleet.period, fleet.now)
-  return series && told ? { energy: wattHours(totalOf(series, told.ms, fleet.now) / HOUR_S), time: inWords(told.ms) } : null
+/** What both chips draw, one on top of the other. While one of them is not known, as that of a GPU that
+ *  is asleep, there is only the other, and no total: it would drop for as long as that lasts. */
+function both(host: Host): Pair | null {
+  const { machine, fleet } = host
+  const power = powerOf(machine)
+  const [cpu, gpu] = [seriesOf(machine, 'cpuw'), seriesOf(machine, 'gpuw')]
+  if (!power || power.cpu === null || power.gpu === null) return null
+  const parts = [chart('cpuw', cpu ?? NOTHING, fleet, { ...WATTS, title: say('part.cpu'), now: power.cpu }), chart('gpuw', gpu ?? NOTHING, fleet, { ...WATTS, title: say('part.gpu'), now: power.gpu })] as const
+  // One on its own can have drawn more than both together when they are both known.
+  const least = Math.max(...parts.map(({ top }) => top))
+  const whole = chart('power', (cpu && gpu && seriesOf(machine, 'power')) ?? NOTHING, fleet, { ...WATTS, least, title: say('block.total'), now: power.total })
+  return pairOf('power', parts, [{ tone: 'cpu' }, { tone: 'gpu' }], { title: say('block.watts'), why: say('why.power'), note: noteOf(oldOf(machine.system?.power?.ageMs)), whole })
 }
 
-/** Who weighs most on the energy. Only a Mac measures it: elsewhere it is each one's share of the
- *  processor, which is most of what makes a computer draw. */
-export function energyBlock(processes: Processes): Block {
-  const by = processes.hasEnergy ? 'energy' : 'cpu'
-  return { kind: 'heaviest', title: say('block.energy'), note: say('block.now'), by, count: NAMED, processes, about: by === 'cpu' && !processes.why ? say('about.energy.estimated') : null }
-}
-
-function sayPower(host: Host, { cpu, gpu, total }: NonNullable<ReturnType<typeof powerOf>>): string {
-  const used = energyOf(host)
-  const share = cpu !== null && gpu !== null && total > 0 ? percent((gpu / total) * 100) : null
-  let words: string
-  if (used) words = share ? say('say.energy.gpu', { ...used, share }) : say('say.energy', used)
-  else words = share ? say('say.power.gpu', { share }) : say('say.power.one', { chip: say(cpu === null ? 'part.gpu' : 'part.cpu') })
-  return sentences(words, oldNote(host.machine.system?.power?.ageMs))
+/** What the only chip that says it draws. */
+function one(host: Host): Chart | null {
+  const power = powerOf(host.machine)
+  if (!power) return null
+  const only = power.cpu === null ? 'gpu' : 'cpu'
+  const chip = say(`part.${only}`)
+  return chartOf(host, `${only}w`, { ...WATTS, title: say('block.watts'), why: say('why.power'), now: power[only], note: noteOf([say('note.only', { chip }), say('why.power.one', { chip })], oldOf(host.machine.system?.power?.ageMs)) })
 }
 
 export const power: PartView = {
-  tone: 'rest',
   name: () => say('part.power'),
   has: ({ machine, guest }) => !guest && powerOf(machine) !== null,
 
   card(host) {
-    const { machine, fleet } = host
-    const power = powerOf(machine)
-    if (!power) return null
-    const told = toldOf(seriesOf(machine, 'power'), fleet.period, fleet.now)
-    const high = Math.max(power.total, told?.high ?? 0, 1)
-    const tube = (name: string, value: number | null): Tube[] => (value === null ? [] : [{ name, full: (value / high) * 100, value: watts(value) }])
-    return {
-      figure: split(watts(power.total)),
-      note: told ? say('note.upTo', { value: watts(high) }) : '',
-      say: sayPower(host, power),
-      blocks: [{ kind: 'tubes', title: null, note: '', tubes: [...tube(say('part.cpu'), power.cpu), ...tube(say('part.gpu'), power.gpu)] }]
-    }
+    const pair = both(host)
+    const main = pair?.whole ?? one(host)
+    if (!main) return null
+    const { figure, note, told, range } = main
+    // As in the table of the panel (sumsOf).
+    const high = told && range && (!pair || told === longestOf(pair)) ? say('note.upTo', { value: range.high }) : ''
+    const old = oldOf(host.machine.system?.power?.ageMs)
+    return pair
+      ? { figure, note: noteOf([high, say('why.power')], old), blocks: pairGraph(pair, { leads: true, under: 'now' }) }
+      : { figure, note: noteOf(high, [note.text, note.why]), blocks: smallGraph(main) }
   },
 
   panel(host) {
-    const power = powerOf(host.machine)
-    if (!power) return { say: say('say.notNow'), blocks: [] }
-    const both = power.cpu !== null && power.gpu !== null
-    const watt = (name: 'power' | 'cpuw' | 'gpuw', title: string, now: number | null): Block[] => (now === null ? [] : graph(chartOf(host, name, { title, show: watts, least: 10, now })))
-    const used = energyOf(host)
-    return {
-      say: sayPower(host, power),
-      blocks: [
-        ...(both ? watt('power', say('block.power.both'), power.total) : []),
-        ...watt('cpuw', say('part.cpu'), power.cpu),
-        ...watt('gpuw', say('part.gpu'), power.gpu),
-        energyBlock(host.processes),
-        ...(used ? [table([[say('reading.energy', { time: used.time }), used.energy]])] : []),
-        note(say('about.power'))
-      ]
-    }
+    const pair = both(host)
+    const blocks = pair ? pairGraph(pair, { height: 136 }) : graph(one(host), 136)
+    return { blocks: [...blocks, spendersOf(host)] }
   }
 }
