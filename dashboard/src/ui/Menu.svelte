@@ -17,8 +17,6 @@
     on?: boolean
     act: () => void
   }
-  /** What the items after it are about. */
-  export type Heading = { heading: string }
 </script>
 
 <script lang="ts">
@@ -26,7 +24,7 @@
   import Icon from './Icon.svelte'
   import SystemIcon from './SystemIcon.svelte'
 
-  type Props = { name: string; items: readonly (Item | Heading | 'line')[]; start?: boolean; look?: string; children: Snippet }
+  type Props = { name: string; items: readonly (Item | 'line')[]; start?: boolean; look?: string; children: Snippet }
   let { name, items, start = false, look = 'round', children }: Props = $props()
 
   let open = $state(false)
@@ -83,8 +81,6 @@
       {#each items as item, i (i)}
         {#if item === 'line'}
           <hr />
-        {:else if 'heading' in item}
-          <p>{item.heading}</p>
         {:else}
           <button type="button" role={item.on === undefined ? 'menuitem' : 'menuitemcheckbox'} aria-checked={item.on} aria-label={item.spoken} onclick={() => pick(item)}>
             <span class={['mark', item.icon && 'muted']}>{#if item.icon}<Icon name={item.icon} />{:else if item.on}<Icon name="check" />{/if}</span>
@@ -108,7 +104,6 @@
   @keyframes pop { from { opacity: 0; transform: translateY(-5px); } }
   .menu button { width: 100%; min-height: 32px; display: flex; align-items: center; gap: 7px; padding: 4px 9px 4px 6px; border-radius: 8px; }
   .menu button:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--fg) 12%, transparent); outline: none; }
-  p { padding: 5px 9px 2px 27px; font-size: 11px; color: var(--muted); }
   hr { margin: 5px 9px; border: 0; border-top: 1px solid color-mix(in srgb, var(--fg) 14%, transparent); }
   .mark { width: 14px; flex: none; }
   .text { flex: 1; min-width: 0; }

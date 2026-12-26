@@ -10,6 +10,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
+import { readCpuName } from '../src/cpu-name.ts'
 import { LinuxProcessSampler } from '../src/linux-processes.ts'
 import { LinuxSystemReader, linuxSystemRunBounded } from '../src/linux-system.ts'
 import { MacSystemReader, systemRunBounded } from '../src/mac-system.ts'
@@ -17,7 +18,7 @@ import type { LocalSample, MacSystem } from '../src/model.ts'
 import type { ProcessSource } from '../src/monitor.ts'
 import { processRunBounded, ProcessSampler, type ProcessTable } from '../src/processes.ts'
 import { LocalSampler, realOs, type SystemReader } from '../src/sampler.ts'
-import { PowerShellHost } from '../src/win-host.ts'
+import { OWN_MODULES, PowerShellHost } from '../src/win-host.ts'
 import { WindowsOwners } from '../src/win-owners.ts'
 import { WindowsProcessSampler } from '../src/win-processes.ts'
 import { WindowsSystemReader } from '../src/win-system.ts'
@@ -49,7 +50,7 @@ if (platform === 'linux') {
 function displayAdapters(): string {
   try {
     const root = process.env.SystemRoot ?? process.env.windir ?? 'C:\\Windows'
-    const command = 'Get-CimInstance Win32_VideoController | Select-Object Name, PNPDeviceID, InfFilename | ConvertTo-Json -Compress'
+    const command = `${OWN_MODULES}; Get-CimInstance Win32_VideoController | Select-Object Name, PNPDeviceID, InfFilename | ConvertTo-Json -Compress`
     return execFileSync(`${root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`, ['-NoProfile', '-NonInteractive', '-Command', command], { encoding: 'utf8', timeout: 30_000 }).trim() || 'none'
   } catch (error) {
     return `could not be listed (${error instanceof Error ? error.message.split('\n')[0] : 'error'})`
@@ -70,7 +71,8 @@ async function timed<T>(label: string, fn: () => Promise<T>): Promise<T> {
 type Lists = LastTwo<{ table: ProcessTable }>
 
 async function main(): Promise<void> {
-  console.log(`${platform} ${os.release()}, ${cores()} cores, node ${process.version}`)
+  console.log(`${platform} ${os.release()} on ${os.machine()}, ${cores()} cores, node ${process.version} for ${os.arch()}`)
+  console.log(`     processor: ${(await readCpuName(platform, os.cpus()[0]?.model)) || 'neither Node nor lscpu knows its name'}`)
   // On Windows the part of the system is known only with the time of its virtual machines. Not every one
   // says it: then there is no such part, and nothing to wait for.
   let silent = 0

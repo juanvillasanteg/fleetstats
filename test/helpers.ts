@@ -8,6 +8,7 @@ import { setTimeout } from 'node:timers/promises'
 import { encodeBeacon } from '../src/beacon.ts'
 import type { CommandResult, CommandRunner } from '../src/cli.ts'
 import type { LocalSample, MacMemory } from '../src/model.ts'
+import { isListed } from '../src/start.ts'
 
 const GIB = 2 ** 30
 
@@ -149,6 +150,8 @@ export class FakeCli {
 
   run: CommandRunner = async (args) => {
     const list = [...args]
+    // The real one is refused before it starts, and answers as if there were no Orca.
+    if (!isListed('/opt/orca/orca', list)) throw new Error(`src/programs.ts does not list: orca ${list.join(' ')}`)
     this.calls.push({ args: list, at: this.time.now() })
     const machine = machineOf(list)
     this.inFlight += 1

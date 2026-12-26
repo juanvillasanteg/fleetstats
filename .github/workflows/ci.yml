@@ -7,7 +7,8 @@
 #
 # All but the Mac with Apple silicon, which only a release has, or a run by hand that asks for it with
 # `without=none`. GitHub does not always have one to give, and a run that is left waiting for it ends
-# as failed, even with `continue-on-error`, though nothing is wrong.
+# as failed, even with `continue-on-error`, though nothing is wrong. Those with ARM and Linux or Windows
+# have not been seen to be missing: they come as soon as the others.
 name: CI
 
 on:
@@ -54,10 +55,14 @@ jobs:
         id: orca
         run: .github/orca.sh
         background: true
-      # What a host may have as its `sh`: the unit tests run in each what a host is sent.
-      - name: Get the shells
+      # What a host may have as its `sh`: the unit tests run in each what a host is sent. With no `if`,
+      # because a `wait` cannot have one for where there is nothing to wait for.
+      - &shells
+        name: Get the shells
         id: shells
-        run: sudo apt-get update -q && sudo apt-get install -y -q zsh ksh mksh busybox-static
+        run: |
+          [ "$RUNNER_OS" = Linux ] || exit 0
+          sudo apt-get update -q && sudo apt-get install -y -q zsh ksh mksh busybox-static
         background: true
       - &node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -100,7 +105,8 @@ jobs:
         background: true
       - name: The manifest
         run: npm run validate
-      - wait: shells
+      - &with-shells
+        wait: shells
       - &unit
         name: Unit tests
         run: npm test
@@ -120,6 +126,8 @@ jobs:
       matrix:
         os:
           - windows-latest
+          - windows-11-arm
+          - ubuntu-26.04-arm # What ubuntu-latest is, on ARM
           - macos-latest # Apple silicon
           - macos-26-intel
         exclude:
@@ -129,9 +137,11 @@ jobs:
     steps:
       - *checkout
       - *orca
+      - *shells
       - *node
       - *read
       - *read-ssh
       - *packages
       - *with-orca
+      - *with-shells
       - *unit

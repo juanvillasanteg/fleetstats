@@ -226,10 +226,10 @@ describe('the real readings', () => {
   test('start again when src/ changes, say nothing is wrong, and do not need the SSH hosts', async () => {
     // On a copy, so that nothing is written in the project.
     const copy = mkdtempSync(join(tmpdir(), 'fleetstats-'))
-    for (const path of ['src', 'tools', 'package.json', 'orca-plugin.json', 'dashboard/dev/real-orca.ts']) cpSync(join(root, path), join(copy, path), { recursive: true })
+    for (const path of ['src', 'tools', 'package.json', 'orca-plugin.json', 'dashboard/dev/real-orca.ts', 'dashboard/dev/settings.ts']) cpSync(join(root, path), join(copy, path), { recursive: true })
     writeFileSync(join(copy, 'ssh-hosts.json'), '{ not json')
     mkdirSync(join(copy, 'dashboard/dev'), { recursive: true })
-    writeFileSync(join(copy, 'dashboard/index.html'), `<!doctype html><script type="module">import { realOrca } from './dev/real-orca.ts'; window.orca = realOrca()</script>`)
+    writeFileSync(join(copy, 'dashboard/index.html'), `<!doctype html><script type="module">import { realOrca } from './dev/real-orca.ts'; window.orca = realOrca(false)</script>`)
     const own = await serve('127.0.0.1', { configFile: false, root: join(copy, 'dashboard'), cacheDir: join(copy, 'cache'), plugins: [realReadings()] })
     const page = await browser.newPage()
     try {

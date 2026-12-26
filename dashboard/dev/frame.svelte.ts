@@ -2,7 +2,6 @@
 // hosts, or on the readings of this computer. It does what src/main.ts does, keeping hold of the
 // panel so that the bar can change it without starting it again.
 import { mount } from 'svelte'
-import type { FrameOrca } from '../src/data/feed.ts'
 import type { Prefs } from '../src/data/prefs.ts'
 import { label } from '../src/model/fleet.ts'
 import type { Part } from '../src/model/host.ts'
@@ -13,14 +12,14 @@ import '../src/ui/panel.css'
 import '../src/charts/charts.css'
 import { readAddress, writeAddress } from './address.ts'
 import { fakeOrca } from './fake-orca.ts'
-import { realOrca } from './real-orca.ts'
+import { realOrca, shell } from './real-orca.ts'
 import { SCENES } from './samples.ts'
 import { THEMES, type Theme } from './themes.ts'
 
 /** What the bar can ask of the frame. */
 export type Asked = { theme: Theme; prefs: Partial<Prefs> }
 /** What the frame tells the bar: what is open and chosen, and what there is to open. */
-export type Told = { prefs: Prefs; hosts: { id: string; name: string; parts: { part: Part; name: string }[] }[] }
+export type Told = { prefs: Prefs; fahrenheit: boolean; hosts: { id: string; name: string; parts: { part: Part; name: string }[] }[] }
 
 const address = readAddress(location.search)
 
@@ -36,8 +35,8 @@ dress(address.theme)
 // The panel remembers what the address says, and the browser nothing: two tabs do not mix.
 if (address.scene !== 'real') address.prefs.hosts = SCENES[address.scene](Date.now()).length
 Object.defineProperty(window, 'localStorage', { value: { getItem: () => JSON.stringify(address.prefs), setItem() {} } })
-const { scene, live, broken, wait, over, aliases } = address
-const panel = new Panel(scene === 'real' ? realOrca() : (fakeOrca({ scene, live, broken, wait, ssh: address.try ?? 'same', ...(aliases && { aliases: [] }) }).orca as FrameOrca))
+const { scene, live, broken, wait, over, aliases, fahrenheit, refuses, links } = address
+const panel = new Panel(scene === 'real' ? realOrca(fahrenheit) : { ...fakeOrca({ scene, live, broken, wait, fahrenheit, refuses, ssh: address.try ?? 'same', ...(aliases && { aliases: [] }) }).orca, shell: links ? shell : undefined })
 mount(App, { target: document.getElementById('app')!, props: { panel } })
 if (over === 'settings') panel.openSettings()
 if (over === 'ssh') {
@@ -54,12 +53,13 @@ let told = ''
 $effect.root(() => {
   $effect(() => {
     const hosts = panel.machines.map((machine) => ({ id: machine.id, name: label(machine), parts: partsOf(panel.hostOf(machine)).map(({ part, name }) => ({ part, name })) }))
-    const now: Told = { prefs: $state.snapshot(panel.prefs), hosts }
+    const now: Told = { prefs: $state.snapshot(panel.prefs), fahrenheit: panel.fahrenheit ?? address.fahrenheit, hosts }
     const text = JSON.stringify(now)
     // Every reading comes this way, and hardly any changes this.
     if (text === told) return
     told = text
     address.prefs = now.prefs
+    address.fahrenheit = now.fahrenheit
     // Its own address too, so that it is the same after the code changes and it starts again.
     history.replaceState(null, '', writeAddress(address))
     parent.postMessage(now, location.origin)

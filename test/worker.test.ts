@@ -4,9 +4,11 @@ import { readFileSync } from 'node:fs'
 import { assert, describe, hostError, mockHost, mountWorker, test } from 'orca/testing'
 import { BEACON_PREFIX, decodeBeacon } from '../src/beacon.ts'
 import type { FleetSnapshot } from '../src/model.ts'
+import { readOrcaVersion } from '../src/orca-version.ts'
 import { startMonitor, type Monitor, type MonitorDeps } from '../src/monitor.ts'
 import * as worker from '../src/worker.ts'
 import type { JsonValue, OrcaWorkerApi } from 'orca/worker'
+import type { CommandResult } from '../src/cli.ts'
 import { diagnosticsFor, envelope, FakeCli, FakeTime, flush, isDiag, localSample, okResult } from './helpers.ts'
 
 function fakeDeps(time: FakeTime, cli: FakeCli, override: { cliPath?: string | null; platform?: string; more?: Partial<MonitorDeps> } = {}): MonitorDeps {
@@ -238,6 +240,36 @@ test('reads settings, and follows a change', async () => {
   assert.match(snap.cli.error ?? '', /cannot be run/)
   assert.deepEqual(t.mounted.refusals, [])
   await t.mounted.deactivate()
+})
+
+test('says which Orca this is, asked of its command once and only when a panel wants to know', async () => {
+  const t = await mount()
+  const asked = () => t.cli.count((args) => args[0] === 'status')
+  const about = () => t.mounted.request('fleet.about')
+  await t.settle()
+  assert.equal(asked(), 0)
+  const usual = t.cli.respond
+  const says = (answer: () => ReturnType<typeof usual>): void => void (t.cli.respond = (args) => (args[0] === 'status' ? answer() : usual(args)))
+  const version = (appVersion: string) => (): CommandResult => okResult(envelope({ runtime: { appVersion } }))
+  // One that fails is not kept, in whatever way it does, and two panels at once are one question.
+  says(() => ({ ...okResult(''), spawnError: 'spawn EACCES' }))
+  assert.deepEqual([await Promise.all([about(), about()]), asked()], [[{ orca: null }, { orca: null }], 1])
+  says(() => Promise.reject(new Error('it broke')))
+  assert.deepEqual([await about(), asked()], [{ orca: null }, 2])
+  says(version('1.4.300'))
+  assert.deepEqual([await about(), await about(), asked()], [{ orca: '1.4.300' }, { orca: '1.4.300' }, 3])
+  says(version('1.4.301'))
+  await t.orca().settings.set('cliPath', '/another/orca')
+  await t.settle()
+  assert.deepEqual([await about(), asked()], [{ orca: '1.4.301' }, 4], 'that is of another command')
+  await t.mounted.deactivate()
+})
+
+test('the version of Orca is a version, or it is not known', async () => {
+  const read = (stdout: string, spawnError: string | null = null) => readOrcaVersion(async () => ({ ...okResult(stdout), spawnError }))
+  assert.equal(await read(envelope({ runtime: { state: 'ready', appVersion: '1.4.300' } })), '1.4.300')
+  for (const status of [null, {}, { runtime: { appVersion: 7 } }, { runtime: { appVersion: 'one of /home/ana' } }]) assert.equal(await read(envelope(status)), null)
+  assert.equal(await read('', 'spawn EACCES'), null)
 })
 
 test('fleet.retry reads a machine now, and refuses a request without an id', async () => {

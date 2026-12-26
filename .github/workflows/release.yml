@@ -7,7 +7,7 @@
 #
 # GitHub does not always have a Mac to give. Then its job ends up cancelled and nothing is published,
 # until whoever publishes decides to do without that Mac and starts it again. A Mac that hangs also
-# ends up cancelled: AGENTS.md says how to tell them apart.
+# ends up cancelled: AGENTS.md says how to tell them apart. The same goes for the machines with ARM.
 name: Release
 
 on:
@@ -19,9 +19,9 @@ on:
         type: boolean
         default: false
       without:
-        description: Do without a Mac that GitHub does not give. Never because its checks fail.
+        description: Do without a machine that GitHub does not give. Never because its checks fail.
         type: choice
-        options: [none, macos-latest, macos-26-intel]
+        options: [none, macos-latest, macos-26-intel, windows-11-arm, ubuntu-26.04-arm]
         default: none
 
 permissions:

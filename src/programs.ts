@@ -39,6 +39,7 @@ export const PROGRAMS: readonly Program[] = [
     asks: [
       ['environment', 'list', '--json'],
       ['host', 'list', '--json'],
+      ['status', '--json'],
       ['diagnostics', 'memory', '--json'],
       ['diagnostics', 'memory', '--json', '--environment', '<host>'],
       ['plugin', 'list', '--json'],
@@ -46,7 +47,7 @@ export const PROGRAMS: readonly Program[] = [
       ['plugin', 'logs', '<plugin>', '--environment', '<host>', '--json'],
       ['plugin', 'open', '<plugin>', '--panel', 'fleet', '--json']
     ],
-    why: 'Which hosts are paired, what they say about themselves, and showing the panel. Orca is what talks to the hosts.'
+    why: 'Which hosts are paired, what they say about themselves, and showing the panel. Orca is what talks to the hosts. And which version Orca is, once the settings of the panel are opened, for the report of a problem.'
   },
   {
     on: 'every computer',
@@ -158,6 +159,12 @@ export const PROGRAMS: readonly Program[] = [
     files: ['/usr/sbin/zfs', '/sbin/zfs', '/usr/local/sbin/zfs'],
     asks: [['list', '-Hp', '-o', 'name,used,available', '-d', '0', '<pools...>']],
     why: 'How full each ZFS pool is. Only where there is one.'
+  },
+  {
+    on: 'Linux',
+    files: ['/usr/bin/lscpu'],
+    asks: [[]],
+    why: 'What an ARM processor is called, where Node does not know it. Once.'
   },
   {
     on: 'WSL',
