@@ -1,49 +1,39 @@
-// The battery: what it holds, and when it runs out or fills up if it goes on as it is going.
+// The battery: what it holds, when it was charging, and what it will hold if the system is right about
+// the time that is left.
 import type { BatteryReading } from '../../../../src/model.ts'
-import { clock, lasting, percentChange } from '../../text/figures.ts'
+import { lasting, percentChange } from '../../text/figures.ts'
 import { say } from '../../text/index.ts'
 import { seriesOf } from '../fleet.ts'
-import { paceOf } from '../history.ts'
-import { batteryOf } from '../host.ts'
-import { chartOf, graph, noteOf, oldOf, some, table, type Block, type Host, type PartView } from '../view.ts'
-import { heaviestOf } from './processes.ts'
+import { climbsOf, paceOf } from '../history.ts'
+import { batteryOf, type Battery } from '../host.ts'
+import { chartOf, graph, noteOf, oldOf, smallGraph, table, type Chart, type Host, type PartView } from '../view.ts'
+import { spendersOf } from './processes.ts'
 
 const MINUTE = 60_000
-const HOUR = 60 * MINUTE
-/** A battery that has moved less than this since it last turned round is going nowhere clear. */
-const CLEAR_POINTS = 1
 
-type Outlook = {
-  /** % an hour, negative while it empties. */
-  pace: number
-  /** Since when it goes this way, and the moment it ends, full or empty. */
-  since: number
-  from: number
-  at: number
-}
+/** How long until it is empty, or full, in ms: only as the system says. */
+const leftOf = ({ state, minutesRemaining: minutes }: BatteryReading): number | null => (minutes && minutes > 0 && (state === 'charging' || state === 'discharging') ? minutes * MINUTE : null)
 
-/** Where the charge is heading: only when it has been moving one way for some minutes and still is. */
-function outlookOf({ machine, fleet }: Host, reading: BatteryReading): Outlook | null {
+function levelOf(host: Host, reading: BatteryReading, { low, words }: Battery): Chart | null {
+  const { machine, fleet } = host
   const series = seriesOf(machine, 'bat')
-  const perHour = series && paceOf(series)
-  const level = reading.percent
-  if (!series || !perHour || level === null) return null
-  if ((reading.state === 'discharging' && perHour > 0) || (reading.state === 'charging' && perHour < 0)) return null
-  if (reading.state !== 'charging' && reading.state !== 'discharging') return null
-  // Back to where it last turned round.
-  let i = series.v.length - 1
-  while (i > 0 && (typeof series.v[i - 1] !== 'number' || (series.v[i - 1]! - series.v[i]!) * perHour <= 0)) i -= 1
-  const from = series.v[i]!
-  if (Math.abs(level - from) < CLEAR_POINTS) return null
-  const own = ((perHour > 0 ? 100 - level : level) / Math.abs(perHour)) * HOUR
-  // The system knows its battery better, when it says.
-  const left = reading.minutesRemaining ? reading.minutesRemaining * MINUTE : own
-  return left > 0 ? { pace: perHour, since: series.t[i]!, from, at: fleet.now + left } : null
+  const charging = reading.state === 'charging'
+  const left = leftOf(reading)
+  return chartOf(host, 'bat', {
+    title: say('block.level'),
+    note: noteOf(left ? say(charging ? 'note.toGo' : 'note.left', { time: lasting(left) }) : words, oldOf(reading.ageMs)),
+    now: reading.percent,
+    alarm: low,
+    charging: series ? climbsOf(series, charging) : [],
+    next: left ? { level: reading.percent!, to: charging ? 100 : 0, at: fleet.now + left, charging } : null
+  })
 }
 
-/** What it has done and what is to come, as one line to its end. */
-function chargeBlock({ now }: { now: number }, level: number, { pace, since, from, at }: Outlook): Block {
-  return { kind: 'charge', title: noteOf(say(pace < 0 ? 'block.untilEmpty' : 'block.untilFull')), note: noteOf(lasting(at - now)), past: (now - since) / MINUTE, next: (at - now) / MINUTE, from, now: level, to: pace < 0 ? 0 : 100, ends: clock(at) }
+/** How fast it is emptying or filling up, once it has done so for some minutes and still does. */
+function paceNow({ machine }: Host, { state }: BatteryReading): string | null {
+  const series = seriesOf(machine, 'bat')
+  const pace = series && paceOf(series)
+  return pace && state === (pace > 0 ? 'charging' : 'discharging') ? say('reading.pace.hour', { pace: percentChange(pace) }) : null
 }
 
 export const battery: PartView = {
@@ -54,35 +44,14 @@ export const battery: PartView = {
   card(host) {
     const reading = host.machine.system?.battery
     const battery = batteryOf(reading)
-    if (!reading || !battery) return null
-    const outlook = outlookOf(host, reading)
-    const left = outlook && lasting(outlook.at - host.fleet.now)
-    return {
-      figure: { value: String(battery.percent), unit: '%', red: battery.low },
-      note: noteOf(oldOf(reading.ageMs)),
-      battery,
-      blocks: [{ kind: 'fill', full: battery.percent, left: left ? say(outlook.pace < 0 ? 'note.left' : 'note.toGo', { time: left }) : battery.words, right: outlook ? say('unit.perHour', { value: percentChange(outlook.pace) }) : '', red: battery.low, flip: true }]
-    }
+    const level = reading && battery && levelOf(host, reading, battery)
+    return level ? { figure: { value: String(battery.percent), unit: '%', red: battery.low }, note: level.note, battery, blocks: smallGraph(level) } : null
   },
 
   panel(host) {
-    const { machine, fleet } = host
-    const reading = machine.system?.battery
+    const reading = host.machine.system?.battery
     const battery = batteryOf(reading)
     if (!reading || !battery) return null
-    const outlook = outlookOf(host, reading)
-    const system = some(reading.minutesRemaining, (minutes) => (minutes > 0 ? lasting(minutes * MINUTE) : null))
-    return {
-      blocks: [
-        ...graph(chartOf(host, 'bat', { title: say('block.level'), note: noteOf(oldOf(reading.ageMs)), fills: true, now: reading.percent, alarm: battery.low }), 150),
-        ...(outlook ? [chargeBlock(fleet, reading.percent!, outlook)] : []),
-        heaviestOf(host, host.processes.hasEnergy ? 'energy' : 'cpu'),
-        ...table([
-          [say('reading.state'), battery.words],
-          [say('reading.pace'), outlook && say('reading.pace.hour', { pace: percentChange(outlook.pace) })],
-          [say(battery.plugged ? 'reading.toFull' : 'reading.left'), system]
-        ])
-      ]
-    }
+    return { blocks: [...graph(levelOf(host, reading, battery), 130), spendersOf(host), ...table([[say('reading.pace'), paceNow(host, reading)]])] }
   }
 }

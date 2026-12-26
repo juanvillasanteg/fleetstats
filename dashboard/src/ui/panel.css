@@ -64,8 +64,8 @@ small { font-size: 11px; font-weight: 400; color: var(--muted); }
 .light [data-colors] { --strong: 46%; --faint: 17%; --strong-inside: 46%; --faint-inside: 17%; }
 [data-colors=cool], .light [data-colors=cool] { --cpu: var(--cool-cpu); --memory: var(--cool-memory); --gpu: var(--cool-gpu); --rest: var(--cool-rest); --strong-inside: 84%; --faint-inside: 38%; }
 .inside { --strong: var(--strong-inside); --faint: var(--faint-inside); }
-[data-colors] :is(.h0, .h1, .h2, .h3, .h4) { --strong: 84%; --faint: 38%; }
-.light [data-colors] :is(.h0, .h1, .h2, .h3, .h4) { --strong: 98%; }
+[data-colors] :is(.h0, .h1, .h2, .h3, .h4, .charging) { --strong: 84%; --faint: 38%; }
+.light [data-colors] :is(.h0, .h1, .h2, .h3, .h4, .charging) { --strong: 98%; }
 .tone { --tone: var(--fg); }
 .inside .tone-cpu { --tone: var(--cpu); }
 .inside .tone-memory { --tone: var(--memory); }

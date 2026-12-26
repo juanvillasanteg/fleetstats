@@ -1,6 +1,6 @@
 // What a stretch of a host's readings says: its average, since when it is over a limit, and
 // whether it jumped. Pure functions over columns of readings (charts/slots.ts).
-import { frameOf, GAP_MS, known, slotsOf, type Series } from '../charts/slots.ts'
+import { frameOf, GAP_MS, known, slotsOf, type Series, type Span } from '../charts/slots.ts'
 
 const MINUTE = 60_000
 /** A dip under a limit shorter than this does not end the time over it. */
@@ -68,6 +68,39 @@ export function paceOf({ t, v }: Series): number | null {
 
 /** Where a series is heading: the moment it gets to `limit`. */
 export type Forecast = { at: number; limit: number }
+
+/** A battery goes up by a point at least this often while it charges: 12% an hour. */
+const POINT_MS = 5 * MINUTE
+/** One that has gone up by less than this may be only a reading that shakes. */
+const CLIMB = 1
+
+/** When a battery was charging, which nobody keeps: while its level went up. It is read in whole points,
+ *  so that it stays the same for some minutes on its way: what is told of one is the time it took to get
+ *  to the next, unless that is too long. One that stays where it is was not charging, plugged in or not.
+ *  `still`: the system says that it is charging now, and the last point is not over yet. */
+export function climbsOf({ t, v }: Series, still: boolean): Span[] {
+  const climbs: (Span & { by: number })[] = []
+  let last = -1
+  /** Since when it has been at the level it is at. */
+  let since = 0
+  for (let i = 0; i < t.length; i += 1) {
+    if (!known(v[i])) continue
+    // Of the first reading there is, it is not known what it was before.
+    if (last < 0 || t[i]! - t[last]! > GAP_MS) since = t[i]! - 1
+    else if (v[i] !== v[last]) {
+      const by = v[i]! - v[last]!
+      const from = Math.max(since, t[i]! - POINT_MS)
+      const climb = climbs.at(-1)
+      if (by > 0 && climb && climb.to >= from) Object.assign(climb, { to: t[i]!, by: climb.by + by })
+      else if (by > 0) climbs.push({ from, to: t[i]!, by })
+      since = t[i]!
+    }
+    last = i
+  }
+  const newest = climbs.at(-1)
+  if (still && newest && t[last]! - newest.to <= POINT_MS) newest.to = Number.POSITIVE_INFINITY
+  return climbs.filter(({ by }) => by >= CLIMB).map(({ from, to }) => ({ from, to }))
+}
 
 const LATELY_MS = 5 * MINUTE
 /** Fewer readings than this, or in less time, are no trend. */

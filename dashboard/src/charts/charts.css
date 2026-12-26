@@ -7,14 +7,17 @@
 .h2 { --tone: color-mix(in oklab, var(--warm) 50%, var(--cold)); }
 .h3 { --tone: color-mix(in oklab, var(--warm) 75%, var(--cold)); }
 .h4 { --tone: var(--warm); }
-.tone, .h0, .h1, .h2, .h3, .h4 {
+/* What a battery held while it was charging. */
+.charging { --tone: var(--green); }
+.tone, .h0, .h1, .h2, .h3, .h4, .charging {
   --b1: color-mix(in srgb, var(--tone) var(--strong), var(--card));
   --b2: color-mix(in srgb, var(--tone) var(--faint), var(--card));
   --b0: color-mix(in srgb, var(--tone) var(--lit), var(--hi));
   --line: color-mix(in srgb, var(--tone) max(var(--strong), 78%), var(--card));
 }
-/* The second of two that add up: the same inks but weaker, for whoever does not see their colours. */
-.second, .second :is(.h0, .h1, .h2, .h3, .h4) {
+/* The second of two that add up, and what is only estimated: the same inks but weaker, for whoever does
+   not see their colours. */
+.weak, .weak :is(.h0, .h1, .h2, .h3, .h4, .charging) {
   --b1: color-mix(in srgb, var(--tone) calc(var(--strong) * .5), var(--card));
   --b0: color-mix(in srgb, color-mix(in srgb, var(--tone) var(--lit), var(--hi)) 58%, var(--card));
   --line: var(--b1);
@@ -33,6 +36,11 @@
 .graph .line { fill: none; stroke-width: 1.35; stroke-linejoin: round; stroke-linecap: round; }
 .graph .pixels { fill: none; stroke-width: 2.5; stroke-dasharray: 2.5 1.5; }
 .graph .pixels.over { stroke: var(--red); }
+.graph :is(.line, .pixels).charging { stroke: var(--line); }
+.graph .area.charging { fill: var(--b1); opacity: .3; }
+/* What is to come, which nobody has read. */
+.estimated .line { stroke-dasharray: 4 4; }
+.estimated .mean.now { fill: var(--b1); }
 .graph .dot { fill: var(--b0); stroke: var(--card); stroke-width: 2; paint-order: stroke; }
 .graph .dot.over { fill: var(--red); }
 .graph .under { fill: var(--card); }
@@ -41,10 +49,10 @@
 .graph .stop-cold { stop-color: var(--cold); }
 .graph .stop-warm { stop-color: var(--warm); }
 .graph .stop-over { stop-color: var(--red); }
-.second .stop-cold { stop-color: color-mix(in srgb, var(--cold) 45%, var(--card)); }
-.second .stop-warm { stop-color: color-mix(in srgb, var(--warm) 45%, var(--card)); }
+.weak .stop-cold { stop-color: color-mix(in srgb, var(--cold) 45%, var(--card)); }
+.weak .stop-warm { stop-color: color-mix(in srgb, var(--warm) 45%, var(--card)); }
 /* The one in front has it. */
-.second .rule { display: none; }
+.weak .rule { display: none; }
 
 /* The cores: how much each one could be loaded. */
 .graph .track { fill: var(--track); }

@@ -37,7 +37,7 @@
     // Under a line, enough of each colour to see that one is on top of the other.
     const [first, second, whole] = specs.map((spec) => ({ ...spec, fills: look.style === 'lines' })) as [Props['specs'][0], Props['specs'][0], Props['specs'][0]]
     return [
-      { spec: whole, divided: divided[2]!, height, name: `over tone tone-${second.tone} second`, whole: null },
+      { spec: whole, divided: divided[2]!, height, name: `over tone tone-${second.tone} weak`, whole: null },
       { spec: first, divided: divided[0]!, height, name: `over tone tone-${first.tone}`, whole: divided[2]!.slots }
     ]
   })

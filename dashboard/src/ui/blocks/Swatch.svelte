@@ -4,7 +4,7 @@
   let { pair, half }: { pair: Pair; half: Half } = $props()
 </script>
 
-{#if half.mark}<em aria-hidden="true">{half.mark}</em>{:else}<i class={['tone', `tone-${half.tone}`, half.id === pair.halves[1].id && 'second']}></i>{/if}
+{#if half.mark}<em aria-hidden="true">{half.mark}</em>{:else}<i class={['tone', `tone-${half.tone}`, half.id === pair.halves[1].id && 'weak']}></i>{/if}
 
 <style>
   em { display: inline-block; min-width: 10px; margin-right: 5px; font-style: normal; font-weight: 600; color: var(--muted); }

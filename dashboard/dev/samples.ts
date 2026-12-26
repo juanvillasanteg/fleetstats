@@ -52,6 +52,8 @@ export type Kind = {
   temp?: [cpu: number | null, gpu: number | null]
   watts?: [cpu: number | null, gpu: number | null]
   battery?: [percent: number, state: 'charging' | 'discharging' | 'charged' | 'not-charging', minutes: number | null]
+  /** How it got there; steady, or straight to it, when not given. */
+  charge?: Course
   uptime?: number
   /** An Apple chip's performance and efficiency cores. */
   split?: [performance: number, efficiency: number]
@@ -132,7 +134,12 @@ export function host(kind: Kind, now: number, every = 5_000): MachineView {
   }
   if (kind.watts?.[0]) history.cw = cpu.map((value) => kind.watts![0]! * (0.5 + value / 100))
   if (kind.watts?.[1] && gpu) history.gw = gpu.map((value) => 11 + kind.watts![1]! * (value / 100))
-  if (kind.battery) history.bat = t.map((_, i) => kind.battery![0] + (kind.battery![1] === 'discharging' ? 1 : -1) * ((t.length - 1 - i) / t.length) * 12)
+  if (kind.battery) {
+    const [level, state] = kind.battery
+    const before = level + ({ discharging: 12, charging: -12 }[state as string] ?? 0)
+    // It is read in whole points.
+    history.bat = column(kind.charge ?? { at: [[0, before], [30, level]], noise: 0 }, t, now, seed + 7).map(Math.round)
+  }
 
   // Each core has its own share of the load, always the same.
   const roll = dice(seed + 9)
@@ -204,7 +211,7 @@ const busyNet: [Course, Course] = [flat(42 * M, 1.6e7, 0, 1e9), flat(1.1 * M, 5e
 export const KINDS = {
   macbook: { id: 'local', name: 'Anas-MacBook', local: true, platform: 'darwin', cpuModel: 'Apple M4 Pro', cores: 14, split: [10, 4], memory: [24, flat(81, 0.6)], memoryKind: 'used', cpu: flat(17, 9, 24), gpu: { load: flat(12, 6, 18) }, net: quiet, disk: [612, 994], temp: [58, 47], battery: [82, 'charging', 38] },
   macIntel: { id: 'mac-intel', name: 'editing-imac', platform: 'darwin', cpuModel: 'Intel(R) Core(TM) i7-10700K CPU @ 3.80GHz', cores: 16, memory: [64, { at: [[0, 52], [30, 63]], noise: 0.5 }], memoryKind: 'used', cpu: { at: [[0, 22], [16, 24], [17, 63], [30, 58]], noise: 9, spikes: 12 }, gpu: { load: flat(41, 14, 20), name: 'AMD Radeon Pro 5500 XT' }, net: busyNet, disk: [1_420, 2_000], temp: [71, 66] },
-  windows: { id: 'local', name: 'DESK-4', local: true, platform: 'win32', hostname: 'DESK-4', cpuModel: '12th Gen Intel(R) Core(TM) i7-1260P', cores: 16, memory: [31.7, { at: [[0, 68], [30, 73]], noise: 0.5 }], cpu: { at: [[0, 34], [25, 52], [26, 93], [30, 91]], noise: 6, spikes: 6, max: 99 }, gpu: { load: flat(4, 4, 14), name: 'Intel(R) Iris(R) Xe Graphics', vram: [1.1, 15.9, true] }, net: quiet, disk: [518, 1_015], disks: [['Data (D:)', 1_850, 1_999]], temp: [76, null], watts: [21, null], battery: [17, 'discharging', 41] },
+  windows: { id: 'local', name: 'DESK-4', local: true, platform: 'win32', hostname: 'DESK-4', cpuModel: '12th Gen Intel(R) Core(TM) i7-1260P', cores: 16, memory: [31.7, { at: [[0, 68], [30, 73]], noise: 0.5 }], cpu: { at: [[0, 34], [25, 52], [26, 93], [30, 91]], noise: 6, spikes: 6, max: 99 }, gpu: { load: flat(4, 4, 14), name: 'Intel(R) Iris(R) Xe Graphics', vram: [1.1, 15.9, true] }, net: quiet, disk: [518, 1_015], disks: [['Data (D:)', 1_850, 1_999]], temp: [76, null], watts: [21, null], battery: [17, 'discharging', 41], charge: { at: [[0, 24], [8, 18], [16, 33], [30, 17]], noise: 0 } },
   wsl: { id: 'wsl', name: 'desk-wsl', platform: 'linux', hostname: 'desk-4', cpuModel: '12th Gen Intel(R) Core(TM) i7-1260P', cores: 16, memory: [15.5, flat(11, 0.4)], cpu: flat(3, 3, 12), net: [flat(400, 400, 0, 1e9), flat(300, 300, 0, 1e9)], disk: [108, 1_081], temp: [76, null], watts: [21, null] },
   linuxAmd: { id: 'linux-amd', name: 'render-box', platform: 'linux', cpuModel: 'AMD Ryzen 9 7950X 16-Core Processor', cores: 32, memory: [62.7, { at: [[0, 34], [9, 36], [13, 72], [24, 87], [30, 90]], noise: 0.6 }], cpu: { at: [[0, 6], [9, 6], [10, 44], [30, 40]], noise: 9, spikes: 16 }, gpu: { load: { at: [[0, 1], [9, 1], [9.6, 97], [30, 98]], noise: 3 }, name: 'AMD Radeon RX 7900 XTX', vram: [21.4, 24] }, net: busyNet, disk: [1_310, 1_900], temp: [78, 71], watts: [96, 318], swap: [1.8, 12] },
   server: { id: 'server', name: 'db-02', platform: 'linux', cpuModel: 'Intel(R) Xeon(R) Gold 6330 CPU @ 2.00GHz', cores: 56, memory: [251, flat(64, 0.3)], cpu: flat(31, 8, 14), net: busyNet, disk: [6_100, 7_600], uptime: 212 * 86_400 },

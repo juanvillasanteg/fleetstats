@@ -5,7 +5,7 @@ import { say } from '../../text/index.ts'
 import { powerOf } from '../host.ts'
 import { seriesOf } from '../fleet.ts'
 import { chart, chartOf, graph, noteOf, oldOf, pairGraph, pairOf, smallGraph, type Chart, type Host, type Pair, type PartView } from '../view.ts'
-import { heaviestOf } from './processes.ts'
+import { spendersOf } from './processes.ts'
 
 /** Joules in a watt-hour. */
 const HOUR_S = 3_600
@@ -57,7 +57,6 @@ export const power: PartView = {
   panel(host) {
     const pair = both(host)
     const blocks = pair ? pairGraph(pair, { height: 136 }) : graph(one(host), 136)
-    const by = host.processes.hasEnergy ? 'energy' : 'cpu'
-    return { blocks: [...blocks, heaviestOf(host, by, by === 'cpu' ? noteOf([say('note.byCpu'), say('why.byCpu')]) : noteOf(say('note.byEnergy')))] }
+    return { blocks: [...blocks, spendersOf(host)] }
   }
 }

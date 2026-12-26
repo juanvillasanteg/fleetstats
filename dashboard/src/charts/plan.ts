@@ -1,7 +1,7 @@
 // A series as a graph in one of three styles: which shapes it is made of, as SVG paths. Each shape
 // has the ink it is drawn with, a class of charts.css, so colours and themes stay in CSS and a new
 // reading rewrites only the few paths it changes. No DOM here.
-import { known, type Frame, type Series, type Slot } from './slots.ts'
+import { isIn, known, type Frame, type Series, type Slot, type Span } from './slots.ts'
 
 export type Style = 'lines' | 'bars' | 'pixels'
 export type Size = { width: number; height: number }
@@ -16,6 +16,9 @@ export type Spec = {
   alarm: boolean
   /** Something that fills up, drawn as solid steps, rather than something that comes and goes. */
   fills: boolean
+  /** When it was charging, for a battery: that is drawn in green. Then how high it is has no colour of
+   *  its own, not even in a heatmap, whose green would pass for it. */
+  charging?: readonly Span[]
 }
 
 export type Look = {
@@ -61,7 +64,9 @@ export function shapesOf(spec: Spec, look: Look, slots: readonly (Slot | null)[]
   const over = (value: number, k: number): boolean => (spec.limit === null ? spec.alarm && k === last : value >= spec.limit)
   const tint = (value: number, k: number): string => {
     const height = whole?.[k]?.mean ?? value
-    return over(height, k) ? ' over' : heatOf((height / spec.top) * 100, look)
+    if (over(height, k)) return ' over'
+    if (spec.charging) return isIn(spec.charging, slots[k]!.at) ? ' charging' : ''
+    return heatOf((height / spec.top) * 100, look)
   }
   const draw = { bars: spec.fills ? steps : bars, lines, pixels }[look.style]
   draw({ spec, slots, frame, ...size, lit, part: whole !== null, add, over, tint })
@@ -95,7 +100,8 @@ function bars({ spec, slots, width, height, lit, add, tint }: Pen): void {
     const high = (value: number): number => round((within(value / spec.top, 0, 1) * height))
     const colour = tint(slot.mean, k)
     const now = k === (lit ?? slots.length - 1) ? ' now' : ''
-    if (high(slot.peak) > high(slot.mean)) add(`peak${colour}${now && lit !== null ? ' now' : ''}`, bar(k, high(slot.peak)))
+    // Beside what is only estimated, what is faint is not a peak.
+    if (!spec.charging && high(slot.peak) > high(slot.mean)) add(`peak${colour}${now && lit !== null ? ' now' : ''}`, bar(k, high(slot.peak)))
     add(`mean${colour}${now}`, bar(k, Math.max(1.5, high(slot.mean))))
   })
 }
@@ -148,18 +154,21 @@ function lines({ spec, slots, frame, width, height, lit, part, add, over, tint }
   const x = (at: number): number => within((at - frame.start) / (frame.end - frame.start), 0, 1) * width
   const y = (value: number): number => (1 - within(value / spec.top, 0, 1)) * height
   // Stretches that follow one another are one line; a missing one breaks it.
-  const runs: Point[][] = []
+  const runs: { ink: string; points: Point[] }[] = []
   slots.forEach((slot, k) => {
     if (!slot) return
-    if (!slots[k - 1]) runs.push([])
-    runs.at(-1)!.push([x(slot.at), y(slot.pick)])
+    const ink = isIn(spec.charging ?? [], slot.at) ? ' charging' : ''
+    const before = slots[k - 1] ? runs.at(-1)! : null
+    // One of another colour goes on from where the last one ends.
+    if (before?.ink !== ink) runs.push({ ink, points: before ? [before.points.at(-1)!] : [] })
+    runs.at(-1)!.points.push([x(slot.at), y(slot.pick)])
   })
   const end = newest(spec.series, frame)
-  const tip = slots.at(-1) ? runs.at(-1) : null
+  const tip = slots.at(-1) ? runs.at(-1)!.points : null
   if (end && tip && x(end.at) > tip.at(-1)![0]) tip.push([x(end.at), y(end.value)])
   // The graph starts at its left edge where it was read before that too.
-  if (slots[0]) runs[0]!.unshift([0, runs[0]![0]![1]])
-  for (const run of runs) {
+  if (slots[0]) runs[0]!.points.unshift([0, runs[0]!.points[0]![1]])
+  for (const { ink, points: run } of runs) {
     if (run.length === 1) {
       add('dot', dot(run[0]![0], run[0]![1], 1.25))
       continue
@@ -167,8 +176,8 @@ function lines({ spec, slots, frame, width, height, lit, part, add, over, tint }
     const d = curve(run)
     const area = `${d}L${round(run.at(-1)![0])} ${height}L${round(run[0]![0])} ${height}Z`
     if (part) add('under', area)
-    add('area', area)
-    add('line', d)
+    add(`area${ink}`, area)
+    add(`line${ink}`, d)
   }
   const mark = (at: number, value: number, k: number): void => add(`dot${tint(value, k)}`, dot(x(at), y(value), 3.5))
   const read = lit === null ? null : slots[lit]
@@ -189,7 +198,8 @@ function pixels({ spec, slots, width, height, lit, add }: Pen): void {
     if (spec.limit !== null && limit !== null) tall = slot.pick >= spec.limit ? Math.max(tall, limit + 1) : Math.min(tall, limit)
     const alarm = spec.limit === null && spec.alarm && k === slots.length - 1
     const x = round(width - (slots.length - k) * DOT + 1.5)
-    add(`pixels${alarm ? ' over' : ''}${k === lit ? ' now' : ''}`, `M${x} ${height}v${-tall * DOT}`)
+    const colour = alarm ? ' over' : isIn(spec.charging ?? [], slot.at) ? ' charging' : ''
+    add(`pixels${colour}${k === lit ? ' now' : ''}`, `M${x} ${height}v${-tall * DOT}`)
   })
 }
 
@@ -201,7 +211,7 @@ export function stopsOf(spec: Spec, look: Look, size: Size, area = false): Stop[
   const rows = look.style === 'pixels' ? pixelLimit(spec, size.height) : null
   const limit = rows !== null ? (rows * DOT - (DOT - DOT_INK) / 2) / Math.max(1, size.height) : spec.limit === null ? null : spec.limit / spec.top
   const opacity = (at: number): number => (area ? round((spec.fills ? 0.16 : 0.04) + at * (spec.fills ? 0.26 : 0.36)) : 1)
-  const inks: [number, Stop['ink']][] = look.heat
+  const inks: [number, Stop['ink']][] = look.heat && !spec.charging
     ? [
         [0, 'cold'],
         [COLD / 100, 'cold'],

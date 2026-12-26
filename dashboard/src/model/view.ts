@@ -1,7 +1,7 @@
 // What a host's page and the panels of its components are made of: cards and blocks, as data. The
 // functions of parts/ choose them for each host, and ui/blocks/Block.svelte draws each kind.
 import type { Spec } from '../charts/plan.ts'
-import { NOTHING, type Series } from '../charts/slots.ts'
+import { isIn, NOTHING, type Series } from '../charts/slots.ts'
 import type { Cores } from '../data/cores.ts'
 import type { CoresView } from '../data/prefs.ts'
 import { clock, lasting, percent, split } from '../text/figures.ts'
@@ -9,7 +9,7 @@ import { say } from '../text/index.ts'
 import type { MachineView } from '../../../src/model.ts'
 import type { Age } from './coming.ts'
 import { seriesOf, type Fleet, type SeriesName } from './fleet.ts'
-import type { Read } from './graph.ts'
+import type { Divided, Estimate, Read } from './graph.ts'
 import { coveredOf, summaryOf, totalOf, type Forecast } from './history.ts'
 import type { Processes, Weight } from './processes.ts'
 
@@ -56,8 +56,10 @@ export type Chart = Spec & {
   told: number
   /** What it comes to in all in that time, for a rate. */
   total: string | null
-  /** Where it is heading, when it is worth drawing. */
+  /** Where it is heading, when it is worth drawing: to a limit, or as the system says, which is drawn as
+   *  more of the same graph. */
   ahead: Forecast | null
+  next: (Estimate & { charging: boolean }) | null
 }
 
 /** One of the two series of a graph: how it is told from the other, by its mark or by its colour. */
@@ -87,8 +89,7 @@ export type Block =
   | (Titled & { kind: 'heaviest'; by: Weight; processes: Processes })
   | (Titled & { kind: 'chips'; chips: Chip[]; large: boolean })
   | (Titled & { kind: 'tubes'; tubes: Tube[] })
-  | { kind: 'fill'; full: number; left: string; right: string; red: boolean; /** Little is what is bad. */ flip: boolean }
-  | (Titled & { kind: 'charge'; /** Minutes so far and to come. */ past: number; next: number; from: number; now: number; to: number; ends: string })
+  | { kind: 'fill'; full: number; left: string; right: string }
   | (Titled & { kind: 'table'; rows: Row[] })
   | { kind: 'note'; text: string }
 
@@ -166,6 +167,8 @@ type ChartOptions = Heading & {
   fills?: boolean
   now: number | null
   ahead?: Forecast | null
+  next?: Chart['next']
+  charging?: Chart['charging']
   /** What a rate comes to over a time, as text. */
   sum?: (total: number) => string
 }
@@ -177,7 +180,7 @@ export function chartOf({ machine, fleet }: Pick<Host, 'machine' | 'fleet'>, nam
 }
 
 export function chart(id: string, series: Series, { period, now }: Fleet, options: ChartOptions): Chart {
-  const { title, why, note = noteOf(), show = percent, axis = show, least, limit = null, alarm = false, fills = false, ahead = null, now: current, sum } = options
+  const { title, why, note = noteOf(), show = percent, axis = show, least, limit = null, alarm = false, fills = false, ahead = null, next = null, charging, now: current, sum } = options
   const summary = summaryOf(series, period, now)
   const told = coveredOf(series, period, now)
   const top = least === undefined ? 100 : roundUp(Math.max(least, summary?.high ?? 0, current ?? 0))
@@ -188,7 +191,7 @@ export function chart(id: string, series: Series, { period, now }: Fleet, option
   ]
   if (limit !== null) marks.splice(1, 0, { at: (limit / top) * 100, text: show(limit), strong: true })
   return {
-    id, title: noteOf([title, why || '']), note, series, top, limit, alarm, fills, show, short: axis, marks, ahead, now: current, told,
+    id, title: noteOf([title, why || '']), note, series, top, limit, alarm, fills, show, short: axis, marks, ahead, next, now: current, told, ...(charging && { charging }),
     figure: current === null ? null : { ...split(show(current)), red: alarm },
     range: summary && { low: show(summary.low), lowAt: clock(summary.lowAt), mean: told ? show(summary.mean) : null, high: show(summary.high), highAt: clock(summary.highAt) },
     total: told && sum ? sum(totalOf(series, told, now)) : null
@@ -215,7 +218,7 @@ export type Out = { figure: Figure; note: Note }
 
 /** A graph's, in the stretch being read. */
 export function readOff(chart: Chart, read: Read): Out {
-  const peak = read.peak === null || read.value === null || chart.fills ? null : chart.show(read.peak)
+  const peak = read.peak === null || read.value === null || chart.fills || chart.charging ? null : chart.show(read.peak)
   const note = peak && peak !== chart.show(read.value!) ? say('block.upTo', { span: read.when, value: peak }) : read.when
   return { figure: { ...split(valueOf(chart, read)), red: chart.limit !== null && read.value !== null && read.value >= chart.limit }, note: noteOf(note) }
 }
@@ -241,6 +244,18 @@ export function leadOf({ halves, whole }: Pair, reads: readonly Read[] | null): 
 export const timeOf = ({ halves, whole }: Pair): string | null => {
   const { told } = whole ?? halves[0]
   return told ? lasting(told) : null
+}
+
+/** What the graph of a battery has at this moment, and the classes each thing is drawn with
+ *  (charts.css). Nothing for any other. */
+export function legendOf({ charging, next }: Chart, { slots }: Divided): { text: string; ink: string }[] {
+  if (!charging) return []
+  const drawn = slots.flatMap((slot) => (slot ? [isIn(charging, slot.at)] : []))
+  return [
+    ...(drawn.includes(false) ? [{ text: say('block.level'), ink: '' }] : []),
+    ...(drawn.includes(true) ? [{ text: say('block.charging'), ink: 'charging' }] : []),
+    ...(next ? [{ text: say('block.estimated'), ink: next.charging ? 'weak charging' : 'weak' }] : [])
+  ]
 }
 
 /** The table under a graph of two series: a row for each and for their whole, with what it is at (now,

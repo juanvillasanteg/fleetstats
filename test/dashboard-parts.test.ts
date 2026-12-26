@@ -3,20 +3,21 @@
 // is invented.
 import { assert, describe, test } from 'orca/testing'
 import { coreBars, coreSlots, mapColumn, mapRow } from '../dashboard/src/charts/cores.ts'
-import { frameOf } from '../dashboard/src/charts/slots.ts'
+import { frameOf, isIn } from '../dashboard/src/charts/slots.ts'
 import { coreHistory } from '../dashboard/src/data/cores.ts'
 import { host as sample, KINDS, processesFor, SCENES, THRESHOLDS, young } from '../dashboard/dev/samples.ts'
 import type { Fleet } from '../dashboard/src/model/fleet.ts'
-import { coveredOf, forecastOf, totalOf } from '../dashboard/src/model/history.ts'
+import { divide, divideEstimate } from '../dashboard/src/model/graph.ts'
+import { climbsOf, coveredOf, forecastOf, totalOf } from '../dashboard/src/model/history.ts'
 import { cardOf as overview, type Part } from '../dashboard/src/model/host.ts'
 import { kindOf as kindOfProgram } from '../dashboard/src/model/kinds.ts'
 import { CARDS, fillRows } from '../dashboard/src/model/layout.ts'
 import { aboutHost, cardsOf, hostOf, kindOf, panelOf, partsOf, type PageCard } from '../dashboard/src/model/page.ts'
 import { aboutList, heaviest, listed, processesOf, type Processes, type Scale } from '../dashboard/src/model/processes.ts'
-import { leadOf, roundUp, sumsOf, type Host, type PanelBlock, type PanelView } from '../dashboard/src/model/view.ts'
+import { leadOf, legendOf, roundUp, sumsOf, type Host, type PanelBlock, type PanelView } from '../dashboard/src/model/view.ts'
 import { en } from '../dashboard/src/text/en.ts'
 import { CoreRing } from '../src/core-history.ts'
-import type { MachineView, ProcessList } from '../src/model.ts'
+import type { BatteryReading, MachineView, ProcessList } from '../src/model.ts'
 
 const SEC = 1_000
 const MIN = 60 * SEC
@@ -220,7 +221,8 @@ describe('with little read', () => {
       for (const [period, minutes] of [[30, 16], [30, 22], [30, 30], [15, 9], [5, 3]] as const) {
         const words = wordsOf(young(kind, NOW, minutes * MIN), period * MIN)
         assert.ok(words.some((text) => OF_A_TIME.test(text)), kind.name)
-        for (const text of words) for (const [, said] of text.matchAll(/(\d+) min(?:ute)?s?\b/g)) assert.ok(Number(said) <= minutes, `${kind.name}: "${text}" with ${minutes} min`)
+        // How long a battery will last is not of what has been read.
+        for (const text of words.filter((text) => !/ left$| to go$/.test(text))) for (const [, said] of text.matchAll(/(\d+) min(?:ute)?s?\b/g)) assert.ok(Number(said) <= minutes, `${kind.name}: "${text}" with ${minutes} min`)
       }
     }
   })
@@ -461,14 +463,91 @@ describe('the watts', () => {
 })
 
 describe('a battery', () => {
-  const battery = (levels: (minute: number) => number, reading: object): Host => {
+  /** One whose level goes as `levels` says, by minutes before now, in whole points as it is read. */
+  const battery = (levels: ((minute: number) => number) | null, reading: object = {}, period = 30): Host => {
     const { machine } = named('three', 'local')
-    const bat = machine.history.t.map((at) => levels((at - NOW) / MIN))
-    return ready({ ...withSystem(machine, { battery: { present: true, percent: Math.round(bat.at(-1)!), state: 'discharging', source: 'battery', minutesRemaining: null, ...reading } }), history: { ...machine.history, bat } })
+    const bat = machine.history.t.map((at) => (levels ? Math.round(levels((at - NOW) / MIN)) : null))
+    const now = { present: true, percent: bat.at(-1) ?? 60, state: 'discharging', source: 'battery', minutesRemaining: null, ...reading } as BatteryReading
+    const host = ready({ ...withSystem(machine, { battery: now }), history: { ...machine.history, bat } })
+    return { ...host, fleet: { ...host.fleet, period: period * MIN } }
   }
-  test('says how long is left while it moves one way', () => {
-    const down = battery((minute) => 60 - minute / 2, {})
-    assert.equal(blockOf(cardOf(down, 'battery')!.blocks, 'fill')!.left, '2h 0m left')
+  const levelOf = (host: Host) => blockOf(cardOf(host, 'battery')!.blocks, 'graph')!.chart
+  /** What its graph has, 160 px wide, and how many of its bars are green. */
+  const drawnOf = (host: Host): [legend: string, green: number] => {
+    const chart = levelOf(host)
+    const divided = divide(chart, 'bars', 160, host.fleet.period, NOW)
+    return [legendOf(chart, divided).map(({ text }) => text).join(' '), divided.slots.filter((slot) => slot && isIn(chart.charging!, slot.at)).length]
+  }
+  const PLUGGED = { source: 'ac' }
+
+  test('that is running out has its level, and lighter what it will be until the hour that the system says', () => {
+    const host = battery((minute) => 40 - minute / 2, { minutesRemaining: 20 })
+    const { note, figure } = cardOf(host, 'battery')!
+    assert.deepEqual([figure!.value, note.text, drawnOf(host)], ['40', '20 min left', ['Level Estimated', 0]])
+    assert.deepEqual(levelOf(host).next, { level: 40, to: 0, at: NOW + 20 * MIN, charging: false })
+    const { frame, slots } = divideEstimate(levelOf(host).next!, 'bars', 160, 100, 30 * MIN, NOW)
+    assert.deepEqual([frame.start, frame.end, slots.length], [NOW, NOW + 20 * MIN, 10], 'in bars as wide as those of what has been')
+    assert.ok(slots.every((slot, k) => slot!.mean < (slots[k - 1]?.mean ?? 40)))
+    assert.equal(rows(panelOf('battery', host))['Pace'], '−30% an hour')
+  })
+  test('that is charging goes up in green, and so does what is to come, to 100%', () => {
+    const host = battery((minute) => 60 + minute / 2, { state: 'charging', ...PLUGGED, minutesRemaining: 80 })
+    assert.deepEqual([cardOf(host, 'battery')!.note.text, drawnOf(host)], ['1h 20m to go', ['Charging Estimated', 15]])
+    assert.deepEqual([levelOf(host).next!.to, levelOf(host).next!.charging], [100, true])
+    const { frame, slots } = divideEstimate(levelOf(host).next!, 'bars', 160, 160, 30 * MIN, NOW)
+    assert.equal(frame.end - NOW, 30 * MIN, 'it takes no more room than what has been')
+    assert.ok(slots.at(-1)!.mean < 76, 'and then it is not at its end yet')
+  })
+  test('that is full and plugged in is not charging, however long it has been', () => {
+    for (const [state, percent, words] of [['charged', 100, 'charged'], ['not-charging', 80, 'plugged in'], ['charging', 80, 'charging']] as const) {
+      const host = battery(() => percent, { state, ...PLUGGED })
+      assert.deepEqual([cardOf(host, 'battery')!.note.text, drawnOf(host), levelOf(host).next], [words, ['Level', 0], null], state)
+    }
+  })
+  test('of which the system does not say how long is left has nothing after now', () => {
+    for (const minutesRemaining of [null, 0]) {
+      const host = battery((minute) => 40 - minute / 2, { minutesRemaining })
+      assert.deepEqual([cardOf(host, 'battery')!.note.text, drawnOf(host)[0]], ['on battery', 'Level'])
+    }
+    assert.equal(levelOf(battery(() => 80, { state: 'not-charging', ...PLUGGED, minutesRemaining: 30 })).next, null, 'nor when it is not going anywhere')
+  })
+  test('with no history yet has what is to come, and nothing green', () => {
+    const host = battery(null, { percent: 60, minutesRemaining: 90 })
+    assert.deepEqual([cardOf(host, 'battery')!.figure!.value, drawnOf(host)], ['60', ['Estimated', 0]])
+  })
+  test('that was charging for a while in the middle is green only then', () => {
+    const middle = (minute: number): number => (minute < -20 ? 30 - (minute + 30) : minute < -10 ? 20 + (minute + 20) * 1.5 : 35 - (minute + 10))
+    const host = battery(middle)
+    const [span, ...others] = levelOf(host).charging!
+    assert.deepEqual([others.length, Math.round((span!.from - NOW) / MIN), Math.round((span!.to - NOW) / MIN)], [0, -20, -10])
+    assert.deepEqual(drawnOf(host), ['Level Charging', 5])
+    assert.deepEqual(drawnOf({ ...host, fleet: { ...host.fleet, period: 5 * MIN } }), ['Level', 0], 'and it is not said of a time when it was not')
+  })
+  test('is low, and red, only when nothing feeds it', () => {
+    const red = (reading: object): unknown[] => {
+      const host = battery(() => 12, reading)
+      return [cardOf(host, 'battery')!.figure!.red, levelOf(host).alarm]
+    }
+    assert.deepEqual([red({}), red({ state: 'charging', ...PLUGGED })], [[true, true], [false, false]])
+  })
+
+  describe('was charging while its level went up', () => {
+    const at = (levels: readonly (number | null)[], minutes = 1) => ({ t: levels.map((_, i) => NOW - (levels.length - 1 - i) * minutes * MIN), v: levels })
+    const spans = (levels: readonly (number | null)[], still = false, minutes = 1): number[][] => climbsOf(at(levels, minutes), still).map(({ from, to }) => [from, to].map((at) => Math.round(((at - NOW) / MIN) * 100) / 100))
+    test('from one point to the next, and not while it stays at one', () => {
+      assert.deepEqual(spans([50, 50, 51, 51, 52, 52]), [[-5, -1]])
+      assert.deepEqual(spans(Array(12).fill(50).concat(51)), [[-5, 0]], 'it was plugged in at some time since, and it is not known when')
+      assert.deepEqual([spans(Array(20).fill(80)), spans([50, 49, 48]), spans([])], [[], [], []])
+    })
+    test('up to now if the system says that it still is and it has not stopped', () => {
+      assert.deepEqual(spans([50, 51, 51, 51], true), [[-3, Infinity]])
+      assert.deepEqual(spans([50, 51, 51, 51]), [[-3, -2]])
+      assert.deepEqual(spans([50, 51, ...Array(9).fill(51)], true), [[-10, -9]])
+    })
+    test('but not through a silence, nor for less than a point', () => {
+      assert.deepEqual(spans([40, 80], false, 60), [])
+      assert.deepEqual(spans([79.9, 80, 79.9, 80]), [])
+    })
   })
 })
 

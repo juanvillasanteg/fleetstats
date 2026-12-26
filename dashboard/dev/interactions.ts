@@ -733,7 +733,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await page.mouse.move(load.x + 4, load.y + 20)
       await page.waitForFunction(() => document.querySelector('.reading'))
       const [first, second] = await texts()
-      assert.match(first!, /^Usage\s+[01]\s*%\s+\d\d:\d\d-\d\d:\d\d/)
+      assert.match(first!, /^Usage\s+\d\s*%\s+\d\d:\d\d-\d\d:\d\d/)
       assert.equal(second, before[1])
       await page.mouse.move(2, 2)
       await page.waitForFunction(() => !document.querySelector('.reading'))
@@ -798,6 +798,40 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         }
       }))
   }
+
+  test('a battery has its history, green while it was charging, and what is only estimated cannot be read off it', () =>
+    on({ ...at('local'), clock: true }, async (page) => {
+      const battery = card(page, 'battery')
+      const plot = battery.locator('.plot')
+      await plot.scrollIntoViewIfNeeded()
+      assert.deepEqual(await battery.locator('.chart li').allInnerTexts(), ['Level', 'Charging', 'Estimated'])
+      const [level, charging, estimated] = await lightness(battery.locator('.chart li i'), 'backgroundColor')
+      assert.ok(Math.abs(level! - estimated!) >= 15 && Math.abs(charging! - estimated!) >= 15, `${[level, charging, estimated].map((l) => Math.round(l!))}`)
+      assert.match(plain((await plot.getAttribute('aria-valuetext'))!), /^Now: 17%\. Estimated: 0% at about \d\d:\d\d$/)
+      const before = await battery.innerText()
+      const [past, next] = [(await plot.boundingBox())!, (await battery.locator('.estimated').boundingBox())!]
+      assert.ok(Math.abs(past.x + past.width - next.x) < 1 && next.width > 50, 'one after the other')
+      for (const share of [0.05, 0.5, 0.95]) {
+        await page.mouse.move(next.x + next.width * share, next.y + next.height - 3)
+        await drawn(page)
+        assert.deepEqual([await battery.innerText(), await page.locator('.reading').count()], [before, 0], 'it has not been read')
+      }
+      await page.mouse.move(past.x + 4, past.y + 40)
+      await battery.locator('.figures .note', { hasText: /^\d\d:\d\d-\d\d:\d\d$/ }).waitFor()
+      // Its last stretch is that of now, and the keys go no further.
+      await plot.focus()
+      await page.keyboard.press('End')
+      await page.keyboard.press('ArrowRight')
+      assert.match(plain((await plot.getAttribute('aria-valuetext'))!), /^\d\d:\d\d-\d\d:\d\d: 1[78]%$/)
+      assert.equal(await battery.locator('.fill, .tube').count(), 0)
+    }))
+
+  test('a battery that is full and plugged in has only its level', () =>
+    on({ ...at('laptop', 'battery'), scene: 'odd' }, async (page) => {
+      const level = sheet(page).locator('[data-graph="bat"]')
+      assert.deepEqual([await level.locator('.chart li').allInnerTexts(), await level.locator('.estimated').count(), await level.locator('.charging').count()], [['Level'], 0, 0])
+      assert.match(await level.innerText(), /charged/)
+    }))
 
   test('a disk keeps its bar, and what is read and written has its own figures under its graph', () =>
     on({ ...at('linux-amd'), clock: true }, async (page) => {

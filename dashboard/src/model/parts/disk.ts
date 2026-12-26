@@ -45,7 +45,7 @@ export const disk: PartView = {
     return {
       figure: split(diskSize(total - used)),
       note: noteOf(say('note.freeRoom'), old),
-      blocks: [{ kind: 'fill', full, left: say('note.fullness', { value: percent(full) }), right: diskSize(total), red: false, flip: false }, ...moves(34)]
+      blocks: [{ kind: 'fill', full, left: say('note.fullness', { value: percent(full) }), right: diskSize(total) }, ...moves(34)]
     }
   },
 

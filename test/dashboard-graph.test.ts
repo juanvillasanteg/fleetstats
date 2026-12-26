@@ -136,6 +136,33 @@ describe('shapes', () => {
   })
 })
 
+describe('a battery', () => {
+  const charging = [{ from: NOW - 20 * MIN, to: NOW - 10 * MIN }]
+  const series = readings(360, 5 * SEC, (i) => (i > 240 ? 30 : i > 120 ? 30 + (240 - i) / 6 : 50))
+  const over = { series, limit: null, alarm: false, charging }
+  test('is drawn in green while it was charging, in every style', () => {
+    assert.equal(inks(draw('bars', over)), 'mean, mean charging, mean now', 'and nothing fainter over a bar, which would pass for what is only estimated')
+    assert.equal(inks(draw('lines', over)), 'area, area charging, line, line charging')
+    assert.equal(inks(draw('pixels', over)), 'pixels, pixels charging')
+    const bars = draw('bars', over).find(({ ink }) => ink === 'mean charging')!
+    assert.equal(bars.d.split('M').length - 1, 5, 'ten minutes, in bars of two')
+  })
+  test('has no other green in a heatmap', () => {
+    assert.equal(inks(draw('bars', over, null, true)), 'mean, mean charging, mean now')
+    assert.deepEqual(stopsOf(spec(over), { style: 'lines', heat: true }, SIZE).map(({ ink }) => ink), ['tone', 'tone'])
+  })
+  test('is one line, that changes colour where it is', () => {
+    const [level, green] = ['line', 'line charging'].map((ink) => draw('lines', over).find((shape) => shape.ink === ink)!.d.split('M').slice(1))
+    const ends = (d: string): string => d.trim().split(/[ C]/).slice(-2).join(' ')
+    assert.deepEqual([level!.length, green!.length], [2, 1])
+    assert.ok(green![0]!.startsWith(ends(level![0]!)))
+    assert.ok(level![1]!.startsWith(ends(green![0]!)))
+  })
+  test('that is low is red now, charging or not', () => {
+    assert.match(inks(draw('bars', { ...over, alarm: true, charging: [{ from: 0, to: Infinity }] })), /mean charging, mean over now/)
+  })
+})
+
 describe('two series that add up', () => {
   // They stand out at different moments: the first when the second falls.
   const first = readings(360, 5 * SEC, (i) => (i % 12 === 3 ? 90 : 20))

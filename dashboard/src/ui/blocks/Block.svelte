@@ -4,7 +4,6 @@
   import { readOff, type Block, type Out } from '../../model/view.ts'
   import Beside from './Beside.svelte'
   import ChartArea from './ChartArea.svelte'
-  import Charge from './Charge.svelte'
   import Chips from './Chips.svelte'
   import CoresNow from './CoresNow.svelte'
   import Heaviest from './Heaviest.svelte'
@@ -38,11 +37,9 @@
   </ul>
 {:else if block.kind === 'fill'}
   <div>
-    <Tube full={block.full} red={block.red} heat={heatOf(block.flip ? 100 - block.full : block.full, look)} tall />
+    <Tube full={block.full} heat={heatOf(block.full, look)} tall />
     <div class="ends"><span>{block.left}</span><span>{block.right}</span></div>
   </div>
-{:else if block.kind === 'charge'}
-  <Charge past={block.past} next={block.next} from={block.from} now={block.now} to={block.to} ends={block.ends} />
 {:else if block.kind === 'table'}
   <Readings readings={block.rows} two={block.title !== undefined} />
 {:else if block.kind === 'note'}
