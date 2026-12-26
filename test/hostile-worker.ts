@@ -5,12 +5,16 @@ import { isDeepStrictEqual } from 'node:util'
 import { parentPort, workerData } from 'node:worker_threads'
 import { coreHistory } from '../dashboard/src/data/cores.ts'
 import { BEACON_PREFIX, encodeBeacon } from '../src/beacon.ts'
+import { modelOf, saidOf, makerOf, memoryTypeOf, isBuiltIn } from '../src/about.ts'
+import { parseIpAddr, parseNwi } from '../src/addresses.ts'
 import { coreGroupsFrom } from '../src/core-groups.ts'
 import { CORE_STEP_MS, CoreRing } from '../src/core-history.ts'
 import { HISTORY_WINDOW_MS } from '../src/history.ts'
+import { parseOsRelease, parseUdevMemory, windowsOfWsl } from '../src/linux-about.ts'
 import { parseCpus } from '../src/linux-cpus.ts'
 import { commName, exeName, parseBootTime, parsePasswd, parseProcStat, parseStatm, parseUptimeTicks, programName } from '../src/linux-processes.ts'
 import * as linux from '../src/linux-system.ts'
+import { parseMacIs, parseMacMemory } from '../src/mac-about.ts'
 import { parseSysctl, parseVmStat } from '../src/mac-memory.ts'
 import * as mac from '../src/mac-system.ts'
 import type { MachineView } from '../src/model.ts'
@@ -20,7 +24,7 @@ import { oneLineName, parseCpuTime, parsePs, parseTopMem, parseTopSample, proces
 import { readSettings } from '../src/settings.ts'
 import * as host from '../src/ssh-host.ts'
 import { PATIENCE, SshConnection } from '../src/ssh.ts'
-import { FakeSsh, LINUX, linuxHost, type Answers, linuxNow, MAC, macHost, reading, WSL } from './fake-hosts.ts'
+import { FakeSsh, LINUX, LINUX_MODULES, linuxHost, type Answers, linuxNow, MAC, MAC_MEMORY, macHost, pieceOf, reading, WSL } from './fake-hosts.ts'
 import { diagnosticsFor, envelope, FakeCli, FakeTime, fixtureText, inStoppedTime, isEnvList, localSample, macMemory, machineOf, okResult } from './helpers.ts'
 
 type Part = 'parsers' | 'more parsers' | 'connection' | 'times' | 'linux' | 'wsl' | 'mac'
@@ -115,7 +119,16 @@ const PARSERS: Record<string, [sample: string, read: (text: string) => unknown]>
   parseCpuTime: ['1-02:03:04.55', parseCpuTime],
   parseTopSample: ['Processes: 2 total\n\nPID    MEM    POWER\n321    300M   0.0', parseTopSample],
   parseTopMem: ['300.5M+', parseTopMem],
-  coreGroupsFrom: ['2\n2\n', (text) => coreGroupsFrom(text, 4)]
+  coreGroupsFrom: ['2\n2\n', (text) => coreGroupsFrom(text, 4)],
+  parseOsRelease: ['NAME="x"\nPRETTY_NAME="Example \\"Linux\\" 12"\n', parseOsRelease],
+  parseUdevMemory: [LINUX_MODULES, parseUdevMemory],
+  windowsOfWsl: [pieceOf('about 0', { x: 0, f: { board: 'X' } }), (text) => windowsOfWsl(async () => text)],
+  parseMacIs: ['27.2\nMac14,2\n17179869184\n', parseMacIs],
+  parseMacMemory: [MAC_MEMORY, (text) => parseMacMemory(text, 2 ** 34)],
+  modelOf: ['Example Technology Co., Ltd. 0x80CE', (text) => modelOf({ maker: text, product: text, version: text, boardMaker: text, board: text, enclosure: text })],
+  saidOf: ['To be filled by O.E.M.', (text) => [saidOf(text, 64), makerOf(text), memoryTypeOf(text), isBuiltIn(null, text)]],
+  parseIpAddr: [linuxSays('addresses'), parseIpAddr],
+  parseNwi: [macSays('/usr/sbin/scutil --nwi'), parseNwi]
 }
 
 /** `sample` with a long run of something at each place where one kind of letter gives way to
@@ -194,12 +207,12 @@ const ANSWERS: Record<string, (size: number) => string | null> = {
 }
 
 /** Every question of a kind of host answered with each of those, and the rest as it should be:
- *  whatever comes, a reading ends, and one of another host does not wait for it. */
+ *  whatever comes, a reading ends, and its addresses, and one of another host does not wait for it. */
 async function hostile(kind: string, about: string, make: (over: Record<string, string | null>) => { asked: string[]; answers: Answers }): Promise<void> {
   await inStoppedTime(async ({ pass }) => {
     const usual = make({})
     const once = reading(usual.answers, about)
-    await Promise.all([once.reader.read(true, true), pass(1_000)])
+    await Promise.all([once.reader.read(true, true).then(() => once.reader.adapters()), pass(1_000)])
     once.reader.close()
     // A program with what it is asked, and of anything else its first word.
     const asked = new Set(usual.asked.map((question) => (question.startsWith('/') ? question : question.split(' ').slice(0, question.startsWith('helper') ? 2 : 1).join(' '))))
@@ -215,7 +228,7 @@ async function hostile(kind: string, about: string, make: (over: Record<string, 
         })
         const well = reading(linuxHost({ up: 1_000 }).answers).reader
         let left = readers.length
-        for (const reader of readers) void reader.read(true, true).catch(() => undefined).then(() => (left -= 1))
+        for (const reader of readers) void reader.read(true, true).catch(() => undefined).then(() => reader.adapters()).then(() => (left -= 1))
         let waits = true
         void well.read(false).then(() => (waits = false))
         await pass(100)

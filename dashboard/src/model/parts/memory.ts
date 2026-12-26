@@ -1,12 +1,12 @@
 // Memory: who has it, how close to its limit it is and, where the system tells, what it is made of.
-import type { MacMemory, MachineView, WinMemory } from '../../../../src/model.ts'
+import type { MacMemory, MachineView, MemoryKind, MemoryKit, WinMemory } from '../../../../src/model.ts'
 import { gib, memorySize, memoryTotal, percent } from '../../text/figures.ts'
-import { say } from '../../text/index.ts'
-import { recentOf } from '../fleet.ts'
+import { figure, say, type Key } from '../../text/index.ts'
+import { parentOf, recentOf } from '../fleet.ts'
 import { forecastOf, type Forecast } from '../history.ts'
 import { heaviest } from '../processes.ts'
 import { isAlarming, limitOf, memoryOf as readable } from '../status.ts'
-import { chartOf, graph, noteOf, sentences, table, type Block, type Chart, type Host, type Note, type PartView, type Share } from '../view.ts'
+import { chartOf, graph, noteOf, sentences, some, table, type Block, type Chart, type Host, type Note, type PartView, type Row, type Share, type Slot } from '../view.ts'
 import { limitsOf } from './limits.ts'
 
 type Memory = NonNullable<MachineView['memory']>
@@ -122,6 +122,71 @@ function pressureGraph({ machine, fleet }: Host, memory: Memory): Block[] {
   )
 }
 
+/** What its memory is, of a host that says it. */
+export const kitOf = ({ host }: MachineView): MemoryKit | null => host.about?.memory ?? null
+
+/** What all of its modules have, or null when they do not have the same. */
+function common<T>({ kinds }: MemoryKit, of: (kind: MemoryKind) => T): T | null {
+  const all = new Set(kinds.map(of))
+  return all.size === 1 ? [...all][0]! : null
+}
+/** Written as they are sold, with nothing between their figures. */
+const transfers = (value: number): string => say('unit.transfers', { value: String(value) })
+export const typeOf = (kit: MemoryKit): string | null => common(kit, ({ type }) => type) ?? null
+export const speedOf = (kit: MemoryKit): string | null => some(common(kit, ({ speed }) => speed), transfers)
+
+/** What a module runs at and the most it can, which is no fault: it is as whoever set up the computer has it. */
+function pace({ speed, top }: MemoryKind): string | null {
+  if (speed === undefined) return some(top, (most) => say('note.upTo', { value: transfers(most) }))
+  return top === undefined ? transfers(speed) : say('modules.speeds', { speed: String(speed), top: transfers(top) })
+}
+const FACTS: readonly (readonly [name: Key, of: (kind: MemoryKind) => string | null])[] = [
+  ['modules.type', ({ type }) => type ?? null],
+  ['modules.speed', pace],
+  ['modules.maker', ({ maker }) => maker ?? null],
+  ['modules.part', ({ part }) => part ?? null]
+]
+/** With more places than this there is no room to draw them, and with more than the other none for more
+ *  than the size of what is in each. */
+const MOST_DRAWN = 32
+const MOST_TOLD = 8
+
+/** The modules of a host; or, of a WSL, those of the computer its Windows is on, unless that is in the fleet
+ *  and says them itself. */
+function modulesOf({ machine, fleet }: Host): Block[] {
+  const own = kitOf(machine)
+  if (own) return slotsBlock(own, [say('modules.title'), ''])
+  const windows = machine.host.about?.windows?.memory
+  if (!windows || parentOf(machine, fleet.machines)?.host.about?.memory) return []
+  return slotsBlock(windows, [say('modules.windows'), say('why.windowsMemory')])
+}
+
+/** Modules drawn in their places with the ones that are free, and what they are. The ones that are not the
+ *  same are told apart by the number of their place. */
+function slotsBlock(kit: MemoryKit, title: readonly [text: string, why: string]): Block[] {
+  const { slots, kinds } = kit
+  const loose = kinds.filter(({ fixed }) => !fixed)
+  const count = loose.reduce((sum, { at }) => sum + at.length, 0)
+  const places = slots ?? count
+  const mixed = kinds.length > 1
+  const drawn: Slot[] = Array.from({ length: places <= MOST_DRAWN ? places : 0 }, (_, i) => {
+    const kind = loose.find(({ at }) => at.includes(i))
+    return { size: some(kind, ({ bytes }) => memoryTotal(bytes)), type: kind?.type ?? null, fixed: false, mark: mixed && kind ? figure(i + 1) : '' }
+  })
+  // However many chips it is in, what is built in is one.
+  const builtIn = kinds.filter(({ fixed }) => fixed).map(({ bytes, at, type }): Slot => ({ size: memoryTotal(bytes * at.length), type: type ?? null, fixed: true, mark: '' }))
+  const all = [...builtIn, ...drawn]
+  const rows = [
+    ...FACTS.flatMap(([name, of]): Row[] => some(common(kit, of), (value) => [{ name: say(name), value }]) ?? []),
+    ...kinds.flatMap((kind): Row[] => {
+      const own = FACTS.flatMap(([, of]) => (common(kit, of) === null ? (of(kind) ?? []) : []))
+      return own.length ? [{ name: kind.fixed ? say('modules.builtIn') : say('modules.slot', { count: kind.at.length, slots: kind.at.map((at) => figure(at + 1)).join(', ') }), value: own.join(', ') }] : []
+    })
+  ]
+  const note = count === 0 ? say('modules.builtIn') : slots === null ? say('modules.count', { count }) : say('modules.slots', { count: slots, used: count })
+  return [{ kind: 'slots', title: noteOf(title, ['', mixed && count ? say('why.slots') : '']), note: noteOf(note), slots: all, dense: all.length > MOST_TOLD, rows }]
+}
+
 export const memory: PartView = {
   name: () => say('part.memory'),
   has: ({ machine }) => readable(machine) !== null,
@@ -134,9 +199,11 @@ export const memory: PartView = {
     const { text, why } = amountOf(memory)
     // What a Mac is judged by, which its figure is not.
     const pressure = memory.kind === 'used' && typeof memory.pressurePercent === 'number' ? ([say('note.pressureAt', { value: percent(memory.pressurePercent) }), say('why.macMemory')] as const) : null
+    const kit = kitOf(machine)
     return {
       figure: chart?.figure ?? null,
       note: noteOf([text, why], pressure),
+      ...(kit && { more: [typeOf(kit), speedOf(kit)].filter((word) => word !== null) }),
       // Pressure cannot be shared out: it is not an amount.
       blocks: memory.kind === 'pressure' ? graph(chart, 90) : [sharesBlock(host, memory, 4)]
     }
@@ -156,7 +223,8 @@ export const memory: PartView = {
         ...pressureGraph(host, memory),
         ...(memory.kind === 'pressure' || nobody ? [] : [sharesBlock(host, memory, 6, noteOf([say('block.byProcess'), counted || '']))]),
         ...(memory.mac ? [{ kind: 'shares', title: noteOf(say('block.breakdown')), shares: macShares(memory.mac), total: memory.total, limit: null, full: memory.percent } as const] : []),
-        ...rowsOf(machine, memory, nobody && memory.kind !== 'pressure' && !memory.mac ? memory.available : null)
+        ...rowsOf(machine, memory, nobody && memory.kind !== 'pressure' && !memory.mac ? memory.available : null),
+        ...modulesOf(host)
       ]
     }
   }

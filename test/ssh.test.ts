@@ -446,7 +446,7 @@ describe('a host that does not go well', () => {
 
   test('that never answers does not keep the others waiting, however many there are', () => inStoppedTime(async ({ pass }) => {
     const time = new FakeTime(1_800_000_000_000)
-    const never = { read: () => new Promise<never>(() => undefined), close: () => undefined }
+    const never = { read: () => new Promise<never>(() => undefined), adapters: async () => [], close: () => undefined }
     const well = linuxHost({ up: 1_000 })
     const { reader } = reading(well.answers)
     const ids = ['a', 'b', 'c', 'd', 'well'].map((name) => `env-${name}`)

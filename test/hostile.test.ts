@@ -69,7 +69,7 @@ test('and with any answer to any question a reading ends, and one of another hos
 test('every reader of an answer is on the list', () => {
   const list = readFileSync(new URL('./hostile-worker.ts', import.meta.url), 'utf8')
   const read = new URL('../src/', import.meta.url)
-  const readers = readdirSync(read).filter((file) => /^(ssh|mac|linux|processes|core-groups)[\w-]*\.ts$/.test(file))
+  const readers = readdirSync(read).filter((file) => /^(ssh|mac|linux|processes|core-groups|about|addresses)[\w-]*\.ts$/.test(file))
   const names = readers.flatMap((file) => [...readFileSync(new URL(file, read), 'utf8').matchAll(/^export function (parse\w+|\w+(?:From|Name|Places|Temps|Bytes))\(/gm)].map((found) => found[1]!))
   // Not what a host over SSH says: read from this computer's own memory.
   assert.deepEqual(names.filter((name) => name !== 'parseAuxvPageSize' && !new RegExp(`\\b${name}\\b`).test(list)), [])

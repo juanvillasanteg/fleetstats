@@ -14,7 +14,7 @@ import { climbsOf, coveredOf, forecastOf, summaryOf } from '../dashboard/src/mod
 import { cardOf as overview, type Part } from '../dashboard/src/model/host.ts'
 import { kindOf as kindOfProgram, NAMES, type Kind } from '../dashboard/src/model/kinds.ts'
 import { CARDS, fillRows } from '../dashboard/src/model/layout.ts'
-import { aboutHost, cardsOf, hostOf, kindOf, panelOf, partsOf, type PageCard } from '../dashboard/src/model/page.ts'
+import { cardsOf, hostOf, kindOf, panelOf, partsOf, type PageCard } from '../dashboard/src/model/page.ts'
 import { aboutList, heaviest, listed, processesOf, type Processes, type Scale } from '../dashboard/src/model/processes.ts'
 import { chartOf, highOf, leadOf, legendOf, readOff, roundUp, sumsOf, valueOf, type Host, type PanelBlock, type PanelView } from '../dashboard/src/model/view.ts'
 import { en } from '../dashboard/src/text/en.ts'
@@ -22,7 +22,7 @@ import { percent } from '../dashboard/src/text/figures.ts'
 import { BEACON_PREFIX, decodeBeacon, encodeBeacon } from '../src/beacon.ts'
 import { CoreRing } from '../src/core-history.ts'
 import { macMemoryOf, parseSysctl } from '../src/mac-memory.ts'
-import type { BatteryReading, MachineView, ProcessList } from '../src/model.ts'
+import type { About, BatteryReading, MachineView, MemoryKind, MemoryKit, ProcessList } from '../src/model.ts'
 import { localSample, macMemory } from './helpers.ts'
 
 const SEC = 1_000
@@ -64,7 +64,7 @@ describe('every host', () => {
       for (const machine of machines) {
         for (const answer of [processesFor(machine, NOW), null, { state: 'error' as const, error: 'timeout', machineId: machine.id }]) {
           const host = hostOf(machine, fleetOf(machines), null, processesOf(machine, answer, 'machine'))
-          const views = [cardsOf(host), ...partsOf(host).map(({ part }) => panelOf(part, host)), aboutHost(machine), kindOf(machine, machines)]
+          const views = [cardsOf(host), ...partsOf(host).map(({ part }) => panelOf(part, host)), kindOf(machine, machines)]
           const text = JSON.stringify(views, (key, value) => (['series', 'processes', 'mean', 'total', 'about'].includes(key) ? null : value === undefined && key !== 'red' ? 'UNDEFINED' : Number.isNaN(value) ? 'NAN' : value))
           assert.equal(/UNDEFINED|NAN|undefined|Infinity|\{\w+\}/.exec(text)?.[0] ?? '', '', `${scene} ${machine.name}: ${text.slice(0, 400)}`)
         }
@@ -72,9 +72,9 @@ describe('every host', () => {
     }
   })
 
-  test('one that does not answer has no cards, and its panels say so', () => {
+  test('one that does not answer has no cards but what it is, and its panels say so', () => {
     const { host } = named('sparse', 'lab')
-    assert.deepEqual([cardsOf(host), partsOf(host)], [[], []])
+    assert.deepEqual([cardsOf(host).map(({ part }) => part), partsOf(host).map(({ part }) => part)], [['system'], ['system']])
     assert.deepEqual(panelOf('cpu', host), { blocks: [], none: { text: 'Not read now', why: 'It cannot be read just now.' } })
   })
 })
@@ -94,7 +94,7 @@ describe('the cards of a page', () => {
       for (const machine of machines) {
         const host = ready(machine, machines.filter((other) => other !== machine))
         const card = overview(machine, host.fleet)
-        const said = inSight([card, cardsOf(host), partsOf(host).map(({ part }) => panelOf(part, host)), aboutHost(machine), kindOf(machine, machines)])
+        const said = inSight([card, cardsOf(host), partsOf(host).map(({ part }) => panelOf(part, host)), kindOf(machine, machines)])
         assert.deepEqual(said.filter((text) => /\.$/.test(text)), [], `${scene} ${machine.name}`)
         assert.match(card.how.why, /\.$/, 'and why the host is as it is can still be known')
       }
@@ -110,12 +110,12 @@ describe('the cards of a page', () => {
 
   test('are those of what the host has', () => {
     const parts = (scene: keyof typeof SCENES, id: string): string => cardsOf(named(scene, id).host).map(({ part }) => part).join(' ')
-    assert.equal(parts('three', 'linux-amd'), 'cpu processes memory gpu temperature power network disk')
-    assert.equal(parts('three', 'local'), 'cpu processes memory gpu temperature power network disk battery')
-    assert.equal(parts('three', 'wsl'), 'cpu processes memory network disk', 'the hardware is its Windows\'')
-    assert.equal(parts('one', 'local'), 'cpu processes memory gpu temperature network disk battery')
-    assert.equal(parts('sparse', 'basic'), 'cpu processes memory')
-    assert.equal(parts('laptops', 'local'), 'cpu processes memory gpu power network disk battery')
+    assert.equal(parts('three', 'linux-amd'), 'cpu processes memory gpu temperature power network disk system')
+    assert.equal(parts('three', 'local'), 'cpu processes memory gpu temperature power network disk battery system')
+    assert.equal(parts('three', 'wsl'), 'cpu processes memory network disk system', 'the hardware is its Windows\'')
+    assert.equal(parts('one', 'local'), 'cpu processes memory gpu temperature network disk battery system')
+    assert.equal(parts('sparse', 'basic'), 'cpu processes memory system')
+    assert.equal(parts('laptops', 'local'), 'cpu processes memory gpu power network disk battery system')
   })
 
   test('tell a reading that is old, and a GPU that is asleep, in a word or two', () => {
@@ -126,12 +126,163 @@ describe('the cards of a page', () => {
     assert.equal(blockOf(cardOf(host, 'gpu')!.blocks, 'beside')!.charts[0]!.note.text, '7 min ago')
   })
 
-  test('at the foot, for how long it has been running and how soon it answers', () => {
-    const { machine } = named('three', 'linux-amd')
-    assert.equal(aboutHost(machine).at(-1), 'Running for 4d 0h · Answers in 38 ms')
-    assert.equal(aboutHost(named('three', 'local').machine).at(-1), 'Running for 4d 0h', 'there is nothing to answer here')
-    assert.equal(aboutHost({ ...machine, latencyMs: null, host: { ...machine.host, uptimeSec: null } }).length, 2)
+  test('of one with only what Orca tells say so beside its name', () => {
     assert.deepEqual(kindOf(named('sparse', 'basic').machine, []), { text: 'basic', why: 'Only its processor, estimated, and its memory can be read. The plugin has to run on it for the rest.' })
+  })
+})
+
+describe('the computer itself', () => {
+  const statsOf = (blocks: readonly PanelBlock[]): string[] => (blockOf(blocks, 'stats')?.stats ?? []).map(({ value, name }) => `${value} ${name}`)
+  const cardRows = (host: Host): Record<string, string> => Object.fromEntries((blockOf(cardOf(host, 'system')!.blocks, 'table')?.rows ?? []).map(({ name, value }) => [name, value]))
+  /** The same host saying this of itself. */
+  const saying = (machine: MachineView, about: About | undefined): MachineView => ({ ...machine, host: { ...machine.host, about } })
+
+  test('is the last card: for how long it has been on, how much it runs, how soon it answers, and what it is', () => {
+    const { host } = named('three', 'linux-amd')
+    assert.equal(cardsOf(host).at(-1)!.part, 'system')
+    assert.deepEqual(statsOf(cardOf(host, 'system')!.blocks), ['4d 0h running', `${processesFor(host.machine, NOW).total} processes`, '38 ms to answer'])
+    assert.deepEqual(cardRows(host), { System: 'Fedora Linux 43 (Workstation Edition)', Board: 'Example X670 CREATOR WIFI' }, 'one built from parts has a board and no model')
+    const local = named('three', 'local').host
+    assert.deepEqual(statsOf(cardOf(local, 'system')!.blocks).length, 2, 'there is nobody to answer here')
+    assert.deepEqual(cardRows(local), { System: 'Windows 11 Pro 24H2', Computer: 'Example Book 14 Gen 3' })
+  })
+
+  test('has in its panel all there is to know of it, each once', () => {
+    const { host } = named('three', 'linux-amd')
+    assert.equal(kinds(panelOf('system', host)), 'stats table')
+    assert.deepEqual(rows(panelOf('system', host)), { Board: 'Example X670 CREATOR WIFI', System: 'Fedora Linux 43 (Workstation Edition)', Processor: 'AMD Ryzen 9 7950X, 32 cores', Graphics: 'AMD Radeon RX 7900 XTX', Memory: '64 GB DDR5, 4800 MT/s', Disk: '1.9 TB' })
+    assert.equal(rows(panelOf('system', named('three', 'local').host))['Disk'], '1.0 TB, and 1 more')
+  })
+
+  test('and its addresses, when there are any to know', () => {
+    const { host } = named('three', 'local')
+    const adapters = [{ name: 'Wi-Fi', addresses: ['192.0.2.24'] }, { name: 'bond0', addresses: ['192.0.2.90', '192.0.2.91'] }]
+    const tables = panelOf('system', { ...host, adapters }).blocks.flatMap((block) => (block.kind === 'table' ? [block] : []))
+    assert.deepEqual([tables.length, tables[1]!.title!.text, tables[1]!.rows], [2, 'Network', [{ name: 'Wi-Fi', value: '192.0.2.24' }, { name: 'bond0', value: '192.0.2.90, 192.0.2.91' }]])
+    // Without them not a word is said of it.
+    assert.ok(!/Network|address/i.test(JSON.stringify(panelOf('system', host))))
+  })
+
+  test('says nothing of what a host does not say', () => {
+    const wsl = named('three', 'wsl').host
+    assert.deepEqual(cardRows(wsl), { System: 'Ubuntu 24.04.3 LTS' })
+    assert.deepEqual(Object.keys(rows(panelOf('system', wsl))), ['System', 'Processor', 'Memory'], 'its graphics, its modules and its disk are its Windows\', which is there')
+    // An earlier version of the plugin does not say what the host is: the figures are there, as they were.
+    const earlier = named('linux', 'server').host
+    assert.deepEqual([statsOf(cardOf(earlier, 'system')!.blocks).length, cardRows(earlier)], [3, {}])
+    assert.deepEqual(Object.keys(rows(panelOf('system', earlier))), ['Processor', 'Memory', 'Disk'])
+    const basic = named('sparse', 'basic').host
+    assert.deepEqual([statsOf(cardOf(basic, 'system')!.blocks), cardRows(basic)], [['38 ms to answer'], {}])
+    const { machine } = basic
+    const nothing = ready({ ...machine, latencyMs: null, memory: null, host: { ...machine.host, cores: null, cpuModel: null }, cpu: { ...machine.cpu, perCore: null } })
+    assert.deepEqual([cardOf(nothing, 'system'), partsOf(nothing).some(({ part }) => part === 'system')], [undefined, false])
+  })
+
+  test('of a WSL says that it is one, and which its Windows is on, apart, unless that is there to say it', () => {
+    const { host } = named('wsl', 'wsl-alone')
+    const panel = panelOf('system', host)
+    const tables = panel.blocks.flatMap((block) => (block.kind === 'table' ? [[block.title!.text, block.rows.map(({ name, value }) => `${name}: ${value}`)]] : []))
+    assert.deepEqual(tables, [
+      ['Computer', ['System: Debian GNU/Linux 13 (trixie) (WSL)', 'Processor: AMD Ryzen 9 7950X, 32 cores', 'Memory: 31 GB']],
+      ['Its Windows', ['Board: Example X670 CREATOR WIFI']]
+    ])
+    assert.deepEqual(cardRows(host), { System: 'Debian GNU/Linux 13 (trixie)' }, 'and the card is as it was')
+    const earlier = rows(panelOf('system', named('wsl', 'wsl-earlier').host))
+    assert.deepEqual([earlier['System'], earlier['Disk']], ['WSL', undefined], 'an earlier version does not say which, and its disk is virtual too')
+    const { machine, host: guest } = named('wsl', 'wsl')
+    assert.equal(rows(panelOf('system', guest))['System'], 'Ubuntu 24.04.3 LTS (WSL)')
+    assert.ok(!JSON.stringify(panelOf('system', guest)).includes('Its Windows'))
+    // Its Windows is there, and has an earlier version that does not say it.
+    const [windows] = SCENES.wsl(NOW)
+    assert.equal(rows(panelOf('system', ready(machine, [saying(windows!, undefined)])))['Model'], 'Example Book 14 Gen 3')
+  })
+
+  test('is told of one that does not answer too, without what is not so any more', () => {
+    const lab = named('sparse', 'lab').host
+    assert.deepEqual([kinds({ blocks: cardOf(lab, 'system')!.blocks }), Object.keys(cardRows(lab))], ['table', ['Processor']], 'what it is known by, when it says no more')
+    const known = ready(saying(lab.machine, { system: 'Example Linux 12', model: 'Example Mini' }))
+    assert.deepEqual(cardRows(known), { System: 'Example Linux 12', Computer: 'Example Mini' })
+    assert.equal(blockOf(panelOf('system', known).blocks, 'stats'), undefined)
+    // How much memory it has, by its modules: nothing else says it now.
+    const { machine } = named('linux', 'local')
+    const off = ready({ ...machine, online: false, memory: null })
+    assert.equal(rows(panelOf('system', off))['Memory'], '32 GB DDR5, 4800 MT/s')
+    // One not read yet has nothing: what is known of it comes with its first reading.
+    const fresh = SCENES.sparse(NOW).at(-1)!
+    assert.deepEqual(cardsOf(ready(saying(fresh, { system: 'Example Linux 12' }))), [])
+  })
+})
+
+describe('what the memory is', () => {
+  const slotsOf = (host: Host) => blockOf(panelOf('memory', host).blocks, 'slots')!
+  const drawn = (host: Host): string[] => slotsOf(host).slots.map(({ size, type, fixed, mark }) => [mark, size ?? 'free', type, fixed && 'fixed'].filter(Boolean).join(' '))
+  const facts = (host: Host): Record<string, string> => Object.fromEntries(slotsOf(host).rows.map(({ name, value }) => [name, value]))
+  const withKit = (memory: MemoryKit | undefined): Host => {
+    const { machine } = named('three', 'local')
+    return ready({ ...machine, host: { ...machine.host, about: { ...machine.host.about, memory } } })
+  }
+  const stick = (at: number[], more: Partial<MemoryKind> = {}): MemoryKind => ({ at, bytes: 16 * GIB, type: 'DDR4', speed: 3_200, ...more })
+
+  test('goes after the figure on the card, its type first', () => {
+    const { note, more } = cardOf(named('three', 'local').host, 'memory')!
+    assert.match(note.text, /of 32 GB$/)
+    assert.deepEqual(more, ['DDR4', '3200 MT/s'])
+    assert.deepEqual(cardOf(named('one', 'local').host, 'memory')!.more, ['LPDDR5'], 'a Mac does not say its speed')
+    // Two kinds in one computer: it is not said that it has one of them.
+    assert.deepEqual(cardOf(withKit({ slots: 2, kinds: [stick([0]), stick([1], { speed: 2_666 })] }), 'memory')!.more, ['DDR4'])
+    assert.deepEqual(cardOf(withKit({ slots: 2, kinds: [stick([0]), stick([1], { type: undefined })] }), 'memory')!.more, ['3200 MT/s'])
+    assert.equal(cardOf(named('three', 'wsl').host, 'memory')!.more, undefined)
+  })
+
+  test('is drawn in its slots, the free ones too, with what all of its modules are', () => {
+    const { host } = named('three', 'linux-amd')
+    assert.deepEqual(drawn(host), ['free', '32 GB DDR5', 'free', '32 GB DDR5'])
+    assert.deepEqual([slotsOf(host).title!.text, slotsOf(host).note!.text], ['Modules', '2 of 4 slots'])
+    assert.deepEqual(facts(host), { Type: 'DDR5', Speed: '4800 of 6000 MT/s', Maker: 'Example', Part: 'AB32G60C36' })
+    assert.equal(slotsOf(host).slots.length, 4)
+    assert.ok(!/red|slow|below/i.test(JSON.stringify(slotsOf(host))), 'what it could run at is no fault')
+  })
+
+  test('of modules that are not the same tells what each is, by the number of its slot', () => {
+    const { host } = named('linux', 'local')
+    assert.deepEqual(drawn(host), ['1 8 GB DDR5', '2 8 GB DDR5', '3 8 GB DDR5', '4 8 GB DDR5'])
+    assert.deepEqual(facts(host), { Type: 'DDR5', 'Slots 1, 3': '4800 of 5600 MT/s, Example, AB8G56C46', 'Slot 2': '4800 MT/s, Other, CD8G48C40', 'Slot 4': '4800 MT/s' })
+    assert.match(slotsOf(host).title!.why, /may not be as they are on its board/)
+    assert.deepEqual(facts(withKit({ slots: 2, kinds: [stick([0]), stick([1], { bytes: 8 * GIB })] })), { Type: 'DDR4', Speed: '3200 MT/s' }, 'only their size, which is drawn')
+  })
+
+  test('that is built in is one piece with no slot, and what is beside it has its own', () => {
+    const { host } = named('odd', 'laptop')
+    assert.deepEqual(drawn(host), ['24 GB LPDDR5 fixed', '1 8 GB DDR5'])
+    assert.deepEqual([slotsOf(host).note!.text, facts(host)], ['1 of 1 slot', { 'Slot 1': 'DDR5, 5600 MT/s, Example, AB8G56S46', 'Built in': 'LPDDR5, 6400 MT/s, Other' }])
+    assert.deepEqual([drawn(named('laptops', 'local').host), slotsOf(named('laptops', 'local').host).note!.text], [['32 GB LPDDR5 fixed'], 'Built in'])
+    // One slot beside it with nothing in it.
+    assert.deepEqual(drawn(withKit({ slots: 1, kinds: [stick([0, 1], { fixed: true })] })), ['32 GB DDR4 fixed', 'free'])
+  })
+
+  test('of a server fits, however many there are, and one that does not say its slots is said to have modules', () => {
+    const { host } = named('odd', 'local')
+    assert.deepEqual([slotsOf(host).dense, slotsOf(host).slots.length, slotsOf(host).slots.filter(({ size }) => size === null).length, slotsOf(host).slots[0]], [true, 24, 8, { size: '64 GB', type: 'DDR5', fixed: false, mark: '' }])
+    assert.deepEqual(slotsOf(withKit({ slots: 128, kinds: [stick(Array.from({ length: 64 }, (_, i) => i))] })).slots, [], 'more than there is room for')
+    const blocked = named('odd', 'blocked').host
+    assert.deepEqual([drawn(blocked), slotsOf(blocked).note!.text, facts(blocked)], [['8 GB DDR4'], '1 module', { Type: 'DDR4', Speed: 'up to 2400 MT/s' }])
+  })
+
+  test('of a WSL is that of its Windows, and is called so: its own figures are what they were', () => {
+    const { host } = named('wsl', 'wsl-alone')
+    assert.deepEqual([slotsOf(host).title!.text, slotsOf(host).note!.text, drawn(host)], ['Memory of its Windows', '2 of 4 slots', ['free', '32 GB DDR5', 'free', '32 GB DDR5']])
+    assert.match(slotsOf(host).title!.why, /only a part/)
+    const card = cardOf(host, 'memory')!
+    assert.deepEqual([/of 31 GB$/.test(card.note.text), card.more], [true, undefined])
+    // Once: its Windows is there to say it, unless it does not.
+    const { machine, host: guest } = named('wsl', 'wsl')
+    assert.equal(blockOf(panelOf('memory', guest).blocks, 'slots'), undefined)
+    const [windows] = SCENES.wsl(NOW)
+    assert.equal(slotsOf(ready(machine, [{ ...windows!, host: { ...windows!.host, about: undefined } }])).title!.text, 'Memory of its Windows')
+  })
+
+  test('is not there when the host does not say it', () => {
+    for (const [scene, id] of [['three', 'wsl'], ['linux', 'server'], ['macs', 'mac-intel'], ['sparse', 'basic']] as const) assert.equal(blockOf(panelOf('memory', named(scene, id).host).blocks, 'slots'), undefined, id)
   })
 })
 
@@ -359,7 +510,7 @@ describe('memory', () => {
   })
   test('a Mac tells what it is made of and its pressure, which is what is judged', () => {
     const panel = panelOf('memory', named('one', 'local').host)
-    assert.equal(kinds(panel), 'graph:mem graph:pressure shares shares table')
+    assert.equal(kinds(panel), 'graph:mem graph:pressure shares shares table slots')
     const charts = panel.blocks.flatMap((block) => (block.kind === 'graph' ? [block.chart] : []))
     assert.deepEqual(charts.map(({ limit }) => limit), [null, 88])
     assert.deepEqual([charts[1]!.note.text, rows(panel)['Swap']], ['normal', '1.4 GB of 3.0 GB'])
@@ -771,7 +922,7 @@ describe('what a program is for', () => {
     const of = (names: string): string => names.split(', ').map(kindOfProgram).join(' ')
     assert.equal(of('chrome, Google Chrome, Google Chrome Helper (Renderer), firefox-esr, msedge'), Array(5).fill('browser').join(' '))
     assert.equal(of('python3.12, node, node22, ruby3.2, java'), Array(5).fill('runtime').join(' '))
-    assert.equal(of('gcc-13, rustc, postgres, dockerd, bash, MsMpEng, vmmemWSL, explorer, WindowServer, svchost'), 'compiler compiler database container terminal security machine files desktop system')
+    assert.equal(of('gcc-13, rustc, postgres, dockerd, bash, MsMpEng, vmmemWSL, explorer, WindowServer, svchost'), 'compiler compiler database container terminal security machine files desktop service')
   })
   test('of every kind, as Windows, a Mac and Linux name what people run the most', () => {
     const all: Partial<Record<Kind, string>> = {
@@ -780,7 +931,7 @@ describe('what a program is for', () => {
       cloud: 'OneDrive, OneDrive.Sync.Service, FileCoAuth, Dropbox, Google Drive, GoogleDriveFS, iCloudDrive, cloudd, nextcloud, syncthing',
       vpn: 'tailscaled, tailscale-ipn, Tailscale, wireguard, openvpn, zerotier-one, zerotier-one_x64, NordVPN, nordvpn-service',
       browser: 'msedgewebview2',
-      system: 'StartMenuExperienceHost, ShellExperienceHost, LogonUI, LockApp, audiodg, RtkAudUService64, TextInputHost, TabTip, coreaudiod, pipewire, init, login, SessionLeader, (sd-pam)',
+      service: 'StartMenuExperienceHost, ShellExperienceHost, LogonUI, LockApp, audiodg, RtkAudUService64, TextInputHost, TabTip, coreaudiod, pipewire, init, login, SessionLeader, (sd-pam)',
       security: 'SecurityHealthSystray, MsSense, CSFalconService, SentinelAgent, SophosUI, ZSATray, ekrn, wdavdaemon',
       server: 'ssh, ssh-agent, sshd',
       terminal: 'btop, htop, top'
@@ -788,7 +939,7 @@ describe('what a program is for', () => {
     for (const [kind, names] of Object.entries(all)) for (const name of names.split(', ')) assert.equal(kindOfProgram(name), kind, name)
   })
   test('whatever WSL says in brackets', () => {
-    for (const name of ['init-systemd(Ub', 'init(Ubuntu)', 'Relay(3133)', 'Relay(787491)']) assert.equal(kindOfProgram(name), 'system', name)
+    for (const name of ['init-systemd(Ub', 'init(Ubuntu)', 'Relay(3133)', 'Relay(787491)']) assert.equal(kindOfProgram(name), 'service', name)
     for (const name of ['relay', 'init-systemd', 'python(3)', '()']) assert.equal(kindOfProgram(name), 'program', name)
   })
   test('and each name is of one kind only, whole and cut', () => {
@@ -815,7 +966,7 @@ describe('what a program is for', () => {
       machine: 'com.apple.Virtua, qemu-system-aar',
       cloud: 'OneDrive Helper, Google Drive Hel, Dropbox Helper (',
       vpn: 'io.tailscale.ipn',
-      system: 'systemd-resolve, systemd-journal, at-spi-bus-laun, unattended-upgr',
+      service: 'systemd-resolve, systemd-journal, at-spi-bus-laun, unattended-upgr',
       terminal: 'gnome-terminal-'
     }
     for (const [kind, names] of Object.entries(cut)) for (const name of names.split(', ')) assert.equal(kindOfProgram(name), kind, name)
