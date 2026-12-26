@@ -19,7 +19,11 @@
 //          lists and the modified list)
 //   net    the adapter that is up, is neither loopback nor a tunnel, and has a default gateway
 //          (the first with an IPv4 one): its name and cumulative bytes received and sent
-//          (System.Net.NetworkInformation)
+//          (System.Net.NetworkInformation). To find it .NET lists every adapter there is, which
+//          takes tens of ms of processor, against a few to read one
+//   nic    the same of the adapter that `net` found last, and nothing else: null if none was found
+//          or it is not there any more. Nor is it said to be up or not, which .NET only knows of
+//          those it lists
 //   disk   cumulative bytes read and written over every physical disk: the raw values of the
 //          PhysicalDisk counters "Disk Read Bytes/sec" and "Disk Write Bytes/sec", instance _Total
 //   vol    each local fixed volume that is mounted, at a drive letter or in a folder (CIM's
@@ -100,7 +104,7 @@ import { spawn } from './start.ts'
 export const NVIDIA_VENDOR = 0x10de
 
 /** What the script answers to; anything else is answered `null`. */
-export const HOST_COMMANDS = ['mem', 'net', 'disk', 'vol', 'gpu', 'bat', 'proc', 'temp', 'pow', 'vms', 'find'] as const
+export const HOST_COMMANDS = ['mem', 'net', 'nic', 'disk', 'vol', 'gpu', 'bat', 'proc', 'temp', 'pow', 'vms', 'find'] as const
 
 /** The first line of whatever PowerShell is given: only its own modules. Before its first command it
  *  may look through every one that has been installed, for this user or for all, which where there are
@@ -130,6 +134,7 @@ $out = New-Object System.IO.StreamWriter([Console]::OpenStandardOutput(), $utf8)
 $out.NewLine = [string][char]10
 $q = [string][char]34
 $bad = [regex]'[\x00-\x1f]'
+$global:fmNic = $null
 $global:fmDisk = $null
 $global:fmGpu = $null
 $global:fmGpus = $null
@@ -161,9 +166,16 @@ function FmNet {
     if ($null -ne $pick) { break }
   }
   if ($null -eq $pick) { $pick = $spare }
-  if ($null -eq $pick) { return $null }
-  $s = $pick.GetIPStatistics()
-  FmJson @{ n = $pick.Name; rx = $s.BytesReceived; tx = $s.BytesSent }
+  $global:fmNic = $pick
+  FmNic
+}
+
+function FmNic {
+  if ($null -eq $global:fmNic) { return $null }
+  try {
+    $s = $global:fmNic.GetIPStatistics()
+    FmJson @{ n = $global:fmNic.Name; rx = $s.BytesReceived; tx = $s.BytesSent }
+  } catch { $global:fmNic = $null }
 }
 
 function FmDisk {
@@ -414,6 +426,7 @@ while ($true) {
     $ErrorActionPreference = 'Stop'
     switch ($line.Substring($at + 1)) {
       'net' { $r = FmNet }
+      'nic' { $r = FmNic }
       'disk' { $r = FmDisk }
       'vol' { $r = FmVol }
       'mem' { $r = FmMem }

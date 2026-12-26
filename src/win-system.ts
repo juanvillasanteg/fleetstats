@@ -2,8 +2,9 @@
 // but the disk's space are asked of the one resident PowerShell (src/win-host.ts), which reads
 // them from .NET:
 //
-//   network   `net` every reading (5 s), for the adapter that is up and has a default gateway:
-//             bytes in and out per second from the adapter's cumulative 64-bit counters
+//   network   `nic` every reading (5 s), for the adapter that is up and has a default gateway:
+//             bytes in and out per second from the adapter's cumulative 64-bit counters. Which one
+//             that is, `net` says about once a minute, and at once when there is a doubt (readNet)
 //   disk      `statfs` of the system drive about once a minute (no request): the volume's size,
 //             and used = size − what is free to this user;
 //             `disk` about every 20 s: bytes read and written per second over every physical
@@ -60,6 +61,9 @@ import { NVIDIA_VENDOR, PowerShellHost, programFiles, readEnv, systemRoot } from
  *  (readings are never waited for) while giving up kills PowerShell, and its first use of the
  *  performance counters can take seconds. */
 const REQUEST_TIMEOUT_MS = 10_000
+/** How often, at most, the adapter in use is looked for because its counters do not move: with each reading
+ *  of every 5 s, and not with those of a panel that asks for one a second. */
+const STILL_MS = 4_500
 /** The memory figures are dropped once this old (a reading is every 5 s). */
 const WIN_MEMORY_MAX_AGE_MS = 12_000
 /** Longest adapter name kept to tell one adapter from another; Windows allows 255 characters. */
@@ -338,6 +342,8 @@ export class WindowsSystemReader {
    *  asked for then, and what they last read is carried until it is too old. */
   private readonly heavyAllowed: () => boolean
   private netCounters: { name: string; rx: number; tx: number; at: number } | null = null
+  /** When the adapter in use was last looked for. */
+  private adapterAt = Number.NEGATIVE_INFINITY
   private net: Held<NetReading> | null = null
   private diskCounters: { read: number; write: number; at: number } | null = null
   private diskIo: Held<{ read: number | null; write: number | null }> | null = null
@@ -413,7 +419,7 @@ export class WindowsSystemReader {
   refresh(watched = false): Promise<void> {
     if (this.platform !== 'win32') return Promise.resolve()
     // PowerShell answers one request at a time. This one, which the sampler waits for, takes 3 ms and goes
-    // before all the rest: with the processor at its limit the network alone can take over a second.
+    // before all the rest: with the processor at its limit, finding the network adapter can take over a second.
     if (this.guestsListener) {
       this.guests ??= this.ask('vms', true).then((answer) => {
         this.guests = null
@@ -487,13 +493,22 @@ export class WindowsSystemReader {
   }
 
   private async readNet(): Promise<void> {
-    if (this.netCounters && tooSoonForRate(this.netCounters.at, this.mono())) return
-    // No answer is a failed read or no adapter with a default gateway (offline): either way
-    // there is nothing to show, and what was shown grows old.
-    const counters = parseNetAnswer(await this.ask('net'))
+    const last = this.netCounters
+    const now = this.mono()
+    if (last && tooSoonForRate(last.at, now)) return
+    // Finding the adapter costs far more than its counters (src/win-host.ts), and it is nearly always the same.
+    let counters = due(this.adapterAt, now, SYSTEM_CADENCE.routeMs) ? null : parseNetAnswer(await this.ask('nic'))
+    // One that is not connected any more is not said to be: its counters stay as they were.
+    const isStill = counters?.rx === last?.rx && counters?.tx === last?.tx && due(this.adapterAt, now, STILL_MS)
+    const wentBack = counters && last && (counters.rx < last.rx || counters.tx < last.tx)
+    if (!counters || isStill || wentBack) {
+      this.adapterAt = now
+      // No answer is a failed read or no adapter with a default gateway (offline): either way
+      // there is nothing to show, and what was shown grows old.
+      counters = parseNetAnswer(await this.ask('net'))
+    }
     const at = this.mono()
     if (!counters) return
-    const last = this.netCounters
     let rates: { rx: number; tx: number } | null = null
     // By the name Windows has, not the label made of it: two adapters can share a label.
     if (last && last.name === counters.name && counters.rx >= last.rx && counters.tx >= last.tx) {

@@ -210,6 +210,7 @@ function fakeWindows(options: { heavyAllowed?: () => boolean; exec?: ExecFile } 
   const state = {
     t: 0,
     net: { n: 'Ethernet 2', rx: 1_000_000, tx: 50_000 } as unknown,
+    nic: null as unknown,
     disk: { r: 10_000_000, w: 5_000_000 } as unknown,
     gpu: [{ p: 20 }] as unknown,
     bat: { line: 1, flag: 8, pct: 70, secs: -1 } as unknown,
@@ -220,11 +221,18 @@ function fakeWindows(options: { heavyAllowed?: () => boolean; exec?: ExecFile } 
   }
   const calls: string[] = []
   const timeouts = new Set<number>()
+  /** The adapter that `net` found last, the only one that `nic` reads: `state.nic` where a test gives its
+   *  counters, or else those of `state.net`, which stay as they were once that is another one. */
+  let found: unknown = null
+  const nameOf = (adapter: unknown): unknown => (adapter as { n: string } | null)?.n
   const host = {
     request: async (command: string, timeoutMs: number): Promise<unknown> => {
       calls.push(command)
       timeouts.add(timeoutMs)
-      return state.fail.has(command) ? null : ((state as Record<string, unknown>)[command] ?? null)
+      if (state.fail.has(command)) return null
+      if (command === 'nic') return found && (state.nic ?? (found = nameOf(state.net) === nameOf(found) ? state.net : found))
+      if (command === 'net') found = state.net
+      return (state as Record<string, unknown>)[command] ?? null
     }
   }
   const paths: string[] = []
@@ -262,7 +270,7 @@ describe('WindowsSystemReader', () => {
     assert.equal(second.gpu?.ageMs, 5_000)
     assert.equal(second.battery?.ageMs, 5_000)
     assert.equal(second.disk?.spaceAgeMs, 5_000)
-    assert.deepEqual([win.count('net'), win.count('disk'), win.count('gpu'), win.count('bat'), win.paths.length], [2, 1, 1, 1, 1])
+    assert.deepEqual([win.count('net'), win.count('nic'), win.count('disk'), win.count('gpu'), win.count('bat'), win.paths.length], [1, 1, 1, 1, 1, 1])
     win.state.t = SYSTEM_CADENCE.diskIoMs
     const seconds = SYSTEM_CADENCE.diskIoMs / 1000
     win.state.disk = { r: 10_000_000 + seconds * 1_000_000, w: 5_000_000 + seconds * 100_000 }
@@ -367,6 +375,71 @@ describe('WindowsSystemReader', () => {
     assert.equal(win.reader.snapshot()!.net?.rxBytesPerSec, null)
   })
 
+  /** Reads the network every `step` ms from `from` to `to`, with `before(t)` first: what each one gives. */
+  async function readNet(win: ReturnType<typeof fakeWindows>, from: number, to: number, step: number, before: (t: number) => void) {
+    const given: [string | undefined, number | null | undefined, number | null | undefined][] = []
+    for (let t = from; t <= to; t += step) {
+      win.state.t = t
+      before(t)
+      await win.reader.refresh()
+      const net = win.reader.snapshot()!.net
+      given.push([net?.iface, net?.rxBytesPerSec, net?.txBytesPerSec])
+    }
+    return given
+  }
+  /** An adapter that has carried 1,000 bytes in and 100 out each second, from `start`. */
+  const busy = (n: string, t: number, start = 0) => ({ n, rx: start + t, tx: start + t / 10 })
+
+  test('the network adapter is looked for once a minute, and only its counters are read in between', async () => {
+    const win = fakeWindows({ heavyAllowed: () => false })
+    const given = await readNet(win, 0, 120_000, 5_000, (t) => void (win.state.net = busy('Wi-Fi', t)))
+    assert.deepEqual([win.count('net'), win.count('nic')], [3, 22])
+    assert.deepEqual(given[0], ['Wi-Fi', null, null])
+    assert.deepEqual(new Set(given.slice(1).map(String)), new Set(['Wi-Fi,1000,100']), 'no reading goes without its speed')
+  })
+
+  test('another adapter, while the one before goes on: within a minute, and the counters of the two are never mixed', async () => {
+    const win = fakeWindows({ heavyAllowed: () => false })
+    // The cable is plugged in at 10 s, and the wifi still says something now and then.
+    const given = await readNet(win, 0, 70_000, 5_000, (t) => {
+      win.state.net = t < 10_000 ? busy('Wi-Fi', t) : busy('Ethernet', t, 9_000_000)
+      win.state.nic = t <= 60_000 ? busy('Wi-Fi', t) : null
+    })
+    assert.deepEqual(given.slice(1, 12).map(String), Array(11).fill('Wi-Fi,1000,100'))
+    assert.deepEqual(given.slice(12), [['Ethernet', null, null], ['Ethernet', 1_000, 100], ['Ethernet', 1_000, 100]], 'no speed until it has been read twice')
+  })
+
+  test('an adapter that stops is looked for with the next reading, though not with every one of a panel that is open', async () => {
+    const win = fakeWindows({ heavyAllowed: () => false })
+    // The wifi goes off after its reading at 10 s. The cable has carried less than it.
+    const change = (t: number): void => void (win.state.net = t <= 10_000 ? busy('Wi-Fi', t, 9_000_000) : busy('Ethernet', t))
+    assert.deepEqual((await readNet(win, 0, 20_000, 5_000, change)).slice(2), [['Wi-Fi', 1_000, 100], ['Ethernet', null, null], ['Ethernet', 1_000, 100]])
+    assert.equal(win.count('net'), 2)
+    // With nothing to carry, the same one is found each time.
+    const quiet = fakeWindows({ heavyAllowed: () => false })
+    const given = await readNet(quiet, 0, 20_000, 1_000, () => {})
+    assert.deepEqual(given.at(-1), ['Ethernet-2', 0, 0])
+    assert.deepEqual([quiet.count('net'), quiet.count('nic')], [5, 20])
+  })
+
+  test('counters that cannot be read, or that go back: the adapter is looked for in the same reading', async () => {
+    const win = fakeWindows({ heavyAllowed: () => false })
+    await readNet(win, 0, 5_000, 5_000, (t) => void (win.state.net = busy('Wi-Fi', t)))
+    // PowerShell has been started again, or the adapter is not there.
+    win.state.fail.add('nic')
+    assert.deepEqual(await readNet(win, 10_000, 10_000, 1, (t) => void (win.state.net = busy('Wi-Fi', t))), [['Wi-Fi', 1_000, 100]])
+    assert.equal(win.count('net'), 2)
+    win.state.fail.delete('nic')
+    // Its place is now of another one, which has carried little.
+    win.state.nic = { n: 'Wi-Fi', rx: 5, tx: 5 }
+    assert.deepEqual(await readNet(win, 15_000, 15_000, 1, (t) => void (win.state.net = busy('Ethernet', t))), [['Ethernet', null, null]])
+    assert.equal(win.count('net'), 3)
+    // No network at all, and then the wifi again.
+    win.state.nic = null
+    const back = await readNet(win, 20_000, 35_000, 5_000, (t) => void (win.state.net = t < 30_000 ? null : busy('Wi-Fi', t)))
+    assert.deepEqual(back.slice(2), [['Wi-Fi', null, null], ['Wi-Fi', 1_000, 100]])
+  })
+
   test('a disk total that went back gives no rate for that reading', async () => {
     const win = fakeWindows()
     await win.reader.refresh()
@@ -394,7 +467,7 @@ describe('WindowsSystemReader', () => {
   test('a failed read carries the last value until it is too old', async () => {
     const win = fakeWindows()
     await win.reader.refresh()
-    for (const command of ['net', 'disk', 'gpu', 'bat']) win.state.fail.add(command)
+    for (const command of ['net', 'nic', 'disk', 'gpu', 'bat']) win.state.fail.add(command)
     win.state.t = 5_000
     await win.reader.refresh()
     assert.equal(win.reader.snapshot()!.net?.ageMs, 5_000)
@@ -717,8 +790,9 @@ describe('WindowsSystemReader', () => {
     assert.equal(win.reader.snapshot()!.disk?.totalBytes, 1_024_000_000_000, 'space needs no request')
     heavy = true
     win.state.t = 5_000
+    win.state.net = { n: 'Ethernet 2', rx: 2_000_000, tx: 60_000 }
     await win.reader.refresh()
-    assert.deepEqual(win.calls, ['net', 'mem', 'bat', 'vol', 'net', 'mem', 'disk', 'gpu', 'temp', 'pow'])
+    assert.deepEqual(win.calls, ['net', 'mem', 'bat', 'vol', 'nic', 'mem', 'disk', 'gpu', 'temp', 'pow'])
   })
 
   test('the memory: read with every reading, carried with its age, then dropped', async () => {
