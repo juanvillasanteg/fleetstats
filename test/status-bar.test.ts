@@ -63,6 +63,8 @@ describe('with nothing wrong', () => {
     assert.equal(view([{ ...known, memory: null }]).text, 'CPU 12%')
     assert.equal(view([{ ...known, memory: { ...known.memory!, reliable: false } }]).text, 'CPU 12%')
     assert.equal(view([{ ...none, memory: null }]).text, 'FleetStats', 'as before the first reading')
+    assert.equal(view([{ ...known, cpu: { ...known.cpu, source: 'load' } }]).text, '~12% · 45%', 'nor is an estimate passed off as a reading')
+    assert.equal(view([{ ...known, memory: { ...known.memory!, kind: 'pressure' } }]).text, 'CPU 12%', 'nor the pressure of a Mac as memory in use')
     assert.equal(view([]).text, 'FleetStats')
   })
 

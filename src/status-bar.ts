@@ -90,10 +90,14 @@ function whatIsWrong(m: MachineState): string {
   return cpu === level || !memory ? t('status.cpu', { pct: pct(m.cpu.percent) }) : (pressureWords(memory) ?? t('summary.memory', { pct: Math.round(memory.percent) }))
 }
 
-/** The CPU and the memory of a machine: "12% · 45%", in that order. With only one of them it says which. */
+/** How busy a machine is: "12% · 45%", its CPU and its memory in use. With only one of them it says which. */
 function busyText(m: MachineState | undefined): string | null {
-  const known = [m && m.cpu.percent !== null && cpuText(m), m && memoryOf(m) && memoryText(m)].filter((text) => typeof text === 'string')
-  return known.length < 2 ? (known[0] ?? null) : `${m!.cpu.source === 'load' ? '~' : ''}${pct(m!.cpu.percent)} · ${pct(m!.memory!.percent)}`
+  const memory = m ? memoryOf(m) : null
+  const cpu = m && m.cpu.percent !== null ? `${m.cpu.source === 'load' ? '~' : ''}${pct(m.cpu.percent)}` : null
+  // The pressure of a Mac, which is all there is before its own reading, is not that.
+  const used = memory && memory.kind !== 'pressure' ? pct(memory.percent) : null
+  if (cpu && used) return `${cpu} · ${used}`
+  return cpu ? t('status.cpu', { pct: cpu }) : used && t('status.mem', { pct: used })
 }
 
 /** The level and, when it is not ok, why. */
@@ -141,5 +145,5 @@ export function statusBarView(all: readonly MachineState[], { shows, listed, rem
     if (offline > 0 && tone === 'neutral') tone = 'warning'
   }
   const lines = machines.map((m) => clip(lineOf(m), LINE_MAX))
-  return { visible: true, text: clip(text, TEXT_MAX), icon: 'activity', tone, tooltip: fitted(lines, all.length > machines.length ? [t('status.paused')] : []) }
+  return { visible: true, text, icon: 'activity', tone, tooltip: fitted(lines, all.length > machines.length ? [t('status.paused')] : []) }
 }

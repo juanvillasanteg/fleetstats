@@ -28,8 +28,8 @@
     return places
   })
 
-  /** Of a card, more or less: as high as its bars. */
-  const HEIGHT = 118
+  /** How high the card of a host is, in pixels, and in it what goes under its name before it has any reading. */
+  const HEIGHT = { card: 117, readings: 53 }
   /** Until the first host is in. Those that are there by then come in one after another; the rest, and all of
    *  them if there were empty cards in their place, are just there. */
   let opening = $state(true)
@@ -49,7 +49,7 @@
     {#each places as place, nth (place.id)}
       <li class="place" data-id={place.id} animate:flip={move()} in:fly|global={come(nth)} onintroend={() => (opening = false)}>
         {#if 'room' in place}
-          <Coming card height={HEIGHT} age={place.coming} />
+          <Coming card height={HEIGHT.card} age={place.coming} />
         {:else}
           {const { id, name, how, alarm, coming, bars, load } = $derived(place)}
           <button type="button" class={['card', bars.length > 0 && 'read']} onclick={() => panel.open({ page: id })}>
@@ -62,7 +62,7 @@
               </span>
             {/if}
             {#if load !== null}<span class={['beats tone tone-cpu', heatOf(load, look), alarm && 'over']}><Pulse {load} {nth} /></span>{/if}
-            {#if coming}<Coming age={coming} height={56} />{/if}
+            {#if coming}<Coming age={coming} height={HEIGHT.readings} />{/if}
           </button>
         {/if}
       </li>
@@ -74,14 +74,13 @@
 <style>
   .whole { width: auto; padding: 0 11px; border-radius: 15px; font-weight: 600; white-space: nowrap; }
   ul { display: flex; flex-direction: column; gap: 10px; list-style: none; }
-  button.card { width: 100%; display: grid; gap: 6px 14px; line-height: 15px; }
+  button.card { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px 14px; line-height: 15px; }
   button.card:hover { background: var(--press); }
-  .read { grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto 1fr; }
-  .who { min-width: 0; }
+  button.read { grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto 1fr; }
   .who > * { display: block; }
   .who b { font-size: 14px; line-height: 18px; }
   .how { font-size: 11px; overflow-wrap: anywhere; text-wrap: pretty; }
-  .beats { align-self: end; min-width: 0; color: var(--line); }
+  .beats { align-self: end; color: var(--line); }
   .beats.over { color: var(--r0); }
 
   /* What it is goes under the bar, and how much over it; but it is said first. */

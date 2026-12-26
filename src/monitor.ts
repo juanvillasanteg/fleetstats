@@ -147,8 +147,9 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   let unavailableSince: number | null = null
   let nextStatusRetryAt = 0
   const headless = (): boolean => unavailableSince !== null && deps.now() - unavailableSince >= HEADLESS_AFTER_MS
-  // Slow-mode reads only feed the status bar. With background monitoring off (a server that is
-  // there to publish its beacon, say) or no status bar, they would go unused.
+  // Slow-mode reads feed the status bar, the alerts and the history of paired hosts: they go on with the item
+  // turned off. With background monitoring off, or on a server with no status bar and nobody to alert, they
+  // would go unused.
   const idleWhenSlow = (): boolean => !settings.backgroundMonitoring || headless()
   const pushStatus = async (): Promise<void> => {
     if (statusTimer !== null) deps.clearTimeout(statusTimer)
