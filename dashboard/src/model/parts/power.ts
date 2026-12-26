@@ -4,13 +4,17 @@ import { wattHours, watts } from '../../text/figures.ts'
 import { say } from '../../text/index.ts'
 import { powerOf } from '../host.ts'
 import { seriesOf } from '../fleet.ts'
-import { chart, chartOf, graph, longestOf, noteOf, oldOf, pairGraph, pairOf, smallGraph, type Chart, type Host, type Pair, type PartView } from '../view.ts'
+import { chart, chartOf, graph, longestOf, noteOf, oldOf, pairGraph, pairOf, sentences, smallGraph, type Chart, type Host, type Pair, type PartView } from '../view.ts'
 import { spendersOf } from './processes.ts'
 
 /** Joules in a watt-hour. */
 const HOUR_S = 3_600
 /** How watts are drawn: nobody knows how many a computer can draw. */
 const WATTS = { show: watts, least: 10, boundless: true, sum: (joules: number): string => wattHours(joules / HOUR_S) }
+
+/** Of a laptop, where the watts of all of it are: they are another figure, and not one that contradicts this. */
+const elsewhere = ({ machine }: Host): string => (machine.system?.battery?.watts === undefined ? '' : say('why.power.laptop'))
+const whyOf = (host: Host): string => sentences(say('why.power'), elsewhere(host))
 
 /** What both chips draw, one on top of the other. While one of them is not known, as that of a GPU that
  *  is asleep, there is only the other, and no total: it would drop for as long as that lasts. */
@@ -23,7 +27,7 @@ function both(host: Host): Pair | null {
   // One on its own can have drawn more than both together when they are both known.
   const least = Math.max(...parts.map(({ top }) => top))
   const whole = chart('power', (cpu && gpu && seriesOf(machine, 'power')) ?? NOTHING, fleet, { ...WATTS, least, title: say('block.total'), now: power.total })
-  return pairOf('power', parts, [{ tone: 'cpu' }, { tone: 'gpu' }], { title: say('block.watts'), why: say('why.power'), note: noteOf(oldOf(machine.system?.power?.ageMs)), whole })
+  return pairOf('power', parts, [{ tone: 'cpu' }, { tone: 'gpu' }], { title: say('block.watts'), why: whyOf(host), note: noteOf(oldOf(machine.system?.power?.ageMs)), whole })
 }
 
 /** What the only chip that says it draws. */
@@ -32,7 +36,7 @@ function one(host: Host): Chart | null {
   if (!power) return null
   const only = power.cpu === null ? 'gpu' : 'cpu'
   const chip = say(`part.${only}`)
-  return chartOf(host, `${only}w`, { ...WATTS, title: say('block.watts'), why: say('why.power'), now: power[only], note: noteOf([say('note.only', { chip }), say('why.power.one', { chip })], oldOf(host.machine.system?.power?.ageMs)) })
+  return chartOf(host, `${only}w`, { ...WATTS, title: say('block.watts'), why: say('why.power'), now: power[only], note: noteOf([say('note.only', { chip }), sentences(say('why.power.one', { chip }), elsewhere(host))], oldOf(host.machine.system?.power?.ageMs)) })
 }
 
 export const power: PartView = {
@@ -48,7 +52,7 @@ export const power: PartView = {
     const high = told && range && (!pair || told === longestOf(pair)) ? say('note.upTo', { value: range.high }) : ''
     const old = oldOf(host.machine.system?.power?.ageMs)
     return pair
-      ? { figure, note: noteOf([high, say('why.power')], old), blocks: pairGraph(pair, { leads: true, under: 'now' }) }
+      ? { figure, note: noteOf([high, whyOf(host)], old), blocks: pairGraph(pair, { leads: true, under: 'now' }) }
       : { figure, note: noteOf(high, [note.text, note.why]), blocks: smallGraph(main) }
   },
 

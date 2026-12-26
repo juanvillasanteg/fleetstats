@@ -1,12 +1,12 @@
 // The battery: what it holds, when it was charging, and what it will hold if it goes on as the system
-// says or, where it says nothing, as it has been going.
+// says or, where it says nothing, as it has been going. What goes in and out of it, and how worn it is.
 import type { BatteryReading } from '../../../../src/model.ts'
-import { lasting, percentChange } from '../../text/figures.ts'
-import { say } from '../../text/index.ts'
+import { batterySize, lasting, percent, percentChange, split, watts, wattsChange } from '../../text/figures.ts'
+import { figure, say } from '../../text/index.ts'
 import { recentOf, seriesOf } from '../fleet.ts'
-import { climbsOf, paceOf } from '../history.ts'
+import { chargesOf, paceOf } from '../history.ts'
 import { batteryOf, type Battery } from '../host.ts'
-import { chartOf, graph, noteOf, oldOf, smallGraph, some, table, type Chart, type Host, type PartView } from '../view.ts'
+import { chartOf, graph, noteOf, oldOf, smallGraph, some, table, type Block, type Chart, type Host, type PartView } from '../view.ts'
 import { spendersOf } from './processes.ts'
 
 const MINUTE = 60_000
@@ -36,19 +36,59 @@ function sayLeft({ ms, own }: { ms: number; own: boolean }, charging: boolean): 
   return say(charging ? 'note.toGo' : 'note.left', { time })
 }
 
+/** It is in use beside a charger that is too small. */
+const isShort = ({ state, source }: BatteryReading): boolean => state === 'discharging' && source === 'ac'
+
 function levelOf(host: Host, reading: BatteryReading, { low, words }: Battery): Chart | null {
   const { machine, fleet } = host
   const series = seriesOf(machine, 'bat')
   const charging = reading.state === 'charging'
   const left = leftOf(reading, paceNow(host, reading))
+  const short = isShort(reading) && ([say('note.plugged'), say('why.short')] as const)
   return chartOf(host, 'bat', {
     title: say('block.level'),
-    note: noteOf(left ? sayLeft(left, charging) : words, oldOf(reading.ageMs)),
+    // The time first: what comes after it is cut where there is no room.
+    note: noteOf(left && sayLeft(left, charging), short || (!left && words), oldOf(reading.ageMs)),
     now: reading.percent,
     alarm: low,
-    charging: series ? climbsOf(series, charging) : [],
+    charging: series ? chargesOf(series, seriesOf(machine, 'flow'), charging) : [],
     next: left ? { level: reading.percent!, to: charging ? 100 : 0, at: fleet.now + left.ms, charging } : null
   })
+}
+
+/** The watts of now as text, and what they are. Only on battery are they those of the whole laptop, and then
+ *  they have no sign: with one, they are what the battery takes or gives. */
+function flowNow(reading: BatteryReading): { text: string; of: readonly [text: string, why: string] } | null {
+  const { watts: now, state, source } = reading
+  if (now === undefined) return null
+  if (now === 0) return { text: wattsChange(0), of: [say('note.neither'), ''] }
+  if (state === 'discharging' && source === 'battery') return { text: watts(-now), of: [say('note.whole'), say('why.whole')] }
+  if (now > 0) return { text: wattsChange(now), of: [say('note.into'), say('why.into')] }
+  return { text: wattsChange(now), of: [say('note.outOf'), isShort(reading) ? say('why.short') : ''] }
+}
+
+/** What has gone in and out of it, up and down from the middle. None of one that has always been full and
+ *  plugged in, of which there is nothing to see. */
+function flowOf(host: Host, reading: BatteryReading): Chart | null {
+  const now = flowNow(reading)
+  if (!reading.watts && !seriesOf(host.machine, 'flow')?.v.some(Boolean)) return null
+  const chart = chartOf(host, 'flow', { title: say('part.power'), note: noteOf(now?.of, oldOf(reading.ageMs)), now: reading.watts ?? null, show: wattsChange, axis: (value) => watts(Math.abs(value)), least: 10, boundless: true, bothWays: true })
+  return chart && { ...chart, figure: now && split(now.text) }
+}
+
+/** How many times each battery has been charged. */
+const countsOf = (cycles: readonly number[]): string => cycles.map((count) => figure(count)).join(' + ')
+
+/** What is left of it, over what it was. One that is new can hold more than what is written on it, and is
+ *  whole and no more. */
+function healthOf({ wear }: BatteryReading): Block[] {
+  if (!wear?.capacity) return []
+  const { capacity: { now, new: first, unit }, cycles } = wear
+  const full = Math.min(100, (now / first) * 100)
+  return [{
+    kind: 'fill', even: true, full, title: noteOf([say('block.health'), say('why.health')]), ...(cycles && { note: noteOf(cycles.length > 1 ? say('note.cycles.each', { list: countsOf(cycles) }) : say('note.cycles', { count: cycles[0]! })) }), figure: split(percent(full)),
+    left: say('note.holdsNow', { size: batterySize(now, unit) }), right: say('note.heldNew', { size: batterySize(first, unit) })
+  }]
 }
 
 export const battery: PartView = {
@@ -59,13 +99,26 @@ export const battery: PartView = {
     const reading = host.machine.system?.battery
     const battery = batteryOf(reading)
     const level = reading && battery && levelOf(host, reading, battery)
-    return level ? { figure: level.figure, note: level.note, battery, blocks: smallGraph(level) } : null
+    const flow = reading?.watts ? flowNow(reading) : null
+    return level ? { figure: level.figure, note: level.note, spare: flow && noteOf([flow.text, flow.of[1]]), battery, blocks: smallGraph(level) } : null
   },
 
   panel(host) {
     const reading = host.machine.system?.battery
     const battery = batteryOf(reading)
     if (!reading || !battery) return null
-    return { blocks: [...graph(levelOf(host, reading, battery), 130), spendersOf(host), ...table([[say('reading.pace'), some(paceNow(host, reading), (pace) => say('reading.pace.hour', { pace: percentChange(pace) }))]])] }
+    const { wear } = reading
+    return {
+      blocks: [
+        ...graph(levelOf(host, reading, battery), 130),
+        ...graph(flowOf(host, reading), 104),
+        ...healthOf(reading),
+        spendersOf(host),
+        ...table([
+          [say('reading.cycles'), wear?.capacity ? null : some(wear?.cycles, countsOf)],
+          [say('reading.pace'), some(paceNow(host, reading), (pace) => say('reading.pace.hour', { pace: percentChange(pace) }))]
+        ])
+      ]
+    }
   }
 }

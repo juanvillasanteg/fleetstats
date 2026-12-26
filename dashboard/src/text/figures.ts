@@ -61,7 +61,11 @@ export function split(text: string): { value: string; unit: string } {
 }
 
 export const watts = (value: number): string => say('unit.watts', { value: brief(value) })
+/** With its sign, for what goes in and out: "+42 W", "−8.1 W", "0 W". */
+export const wattsChange = (value: number): string => (Math.abs(value) < 0.05 ? say('unit.watts', { value: 0 }) : `${value > 0 ? '+' : '−'}${watts(Math.abs(value))}`)
 export const wattHours = (value: number): string => say('unit.wattHours', { value: brief(value) })
+/** What a battery holds when it is full: "46.2 Wh", or "4,100 mAh" where only that is known. */
+export const batterySize = (value: number, unit: 'Wh' | 'mAh'): string => (unit === 'Wh' ? say('unit.wattHours', { value: figure(value, 1) }) : say('unit.milliampHours', { value }))
 /** A temperature where the scale goes without saying: "76°". */
 export const degreesShort = (celsius: number, fahrenheit: boolean): string => say('unit.degrees', { value: figure(fahrenheit ? (celsius * 9) / 5 + 32 : celsius) })
 /** What a process weighs on a Mac's energy: a figure of its own, with no unit. */

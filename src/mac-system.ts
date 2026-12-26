@@ -512,8 +512,8 @@ export const MAC_BATTERY_SCRIPT = macBatteryFunction('run')
 /**
  * What MAC_BATTERY_SCRIPT gives: mA (below zero while it gives), mV and mAh. `watts` go into the battery,
  * or out of it when below zero. What it holds is in `AppleRawMaxCapacity`, or in `MaxCapacity` on a Mac that
- * does not have that: on one with an Apple chip this is a percentage. Nothing says at what voltage those
- * are, so they are not turned into Wh.
+ * does not have that: on one with an Apple chip this is a percentage, of which `wearOf` makes nothing.
+ * Nothing says at what voltage those are, so they are not turned into Wh.
  */
 export function parseMacBattery(text: unknown): { watts: number | null; wear?: BatteryWear } {
   let said: unknown = null
@@ -526,10 +526,10 @@ export function parseMacBattery(text: unknown): { watts: number | null; wear?: B
     const value: unknown = said && typeof said === 'object' && Object.hasOwn(said, key) ? (said as Record<string, unknown>)[key] : null
     return typeof value === 'number' ? value : null
   }
-  const [amperage, voltage, percent, design] = [figure('Amperage'), figure('Voltage'), figure('MaxCapacity'), figure('DesignCapacity')]
+  const [amperage, voltage, design] = [figure('Amperage'), figure('Voltage'), figure('DesignCapacity')]
   // One below zero may come as if it had no sign.
   const current = amperage !== null && amperage >= 2 ** 31 && amperage < 2 ** 32 ? amperage - 2 ** 32 : amperage
-  const now = figure('AppleRawMaxCapacity') ?? (percent !== null && percent > 100 ? percent : null)
+  const now = figure('AppleRawMaxCapacity') ?? figure('MaxCapacity')
   const wear = wearOf(now === null || design === null ? null : { now, new: design, unit: 'mAh' }, [figure('CycleCount')])
   return { watts: current === null || voltage === null || voltage <= 0 ? null : (current * voltage) / 1e6, ...(wear && { wear }) }
 }

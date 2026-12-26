@@ -1,7 +1,7 @@
 // What a stretch of a host's readings says: its average, since when it is over a limit, and
 // whether it jumped. Pure functions over columns of readings (charts/slots.ts).
 import { GAP_MS } from '../../../src/history.ts'
-import { frameOf, known, lastsOf, slotsOf, type Series, type Span } from '../charts/slots.ts'
+import { frameOf, isIn, known, lastsOf, slotsOf, type Series, type Span } from '../charts/slots.ts'
 
 const MINUTE = 60_000
 /** A dip under a limit shorter than this does not end the time over it. */
@@ -110,6 +110,24 @@ export function climbsOf({ t, v }: Series, still: boolean): Span[] {
   const newest = still ? runs.at(-1)?.climbs.at(-1) : undefined
   if (newest) newest.to = Number.POSITIVE_INFINITY
   return runs.flatMap(({ climbs, points }) => (points > 1 || climbs.at(-1) === newest ? climbs : []))
+}
+
+/** The same where it is known what went into it, which says it better: its level only goes up some minutes after
+ *  it is plugged in. Where that is not known, by its level. */
+export function chargesOf(level: Series, flow: Series | null, still: boolean): Span[] {
+  const climbs = climbsOf(level, still)
+  if (!flow) return climbs
+  const out: Span[] = []
+  // Both are of the same readings.
+  level.t.forEach((t, i) => {
+    const watts = flow.v[i]
+    if (!(known(watts) ? watts > 0 : isIn(climbs, t))) return
+    const from = level.t[i - 1] ?? t - 1
+    if (out.at(-1)?.to === from) out.at(-1)!.to = t
+    else out.push({ from, to: t })
+  })
+  if (still && out.at(-1)?.to === level.t.at(-1)) out.at(-1)!.to = Number.POSITIVE_INFINITY
+  return out
 }
 
 const LATELY_MS = 5 * MINUTE

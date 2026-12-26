@@ -17,6 +17,7 @@
     one: 'One Mac',
     macs: 'Three Macs',
     laptops: 'Laptops',
+    batteries: 'Batteries',
     linux: 'Windows and two Linux',
     sparse: 'With little to show',
     ten: 'Ten, of every kind',

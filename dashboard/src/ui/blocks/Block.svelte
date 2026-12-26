@@ -37,7 +37,7 @@
   </ul>
 {:else if block.kind === 'fill'}
   <div>
-    <Tube full={block.full} heat={heatOf(block.full, look)} tall />
+    <Tube full={block.full} heat={block.even ? '' : heatOf(block.full, look)} tall />
     <div class="ends"><span>{block.left}</span><span>{block.right}</span></div>
     {#if block.also}<div class="ends"><span class="cut">{block.also.name}</span><span>{block.also.value}</span></div>{/if}
   </div>
