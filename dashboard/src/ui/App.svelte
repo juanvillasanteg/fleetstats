@@ -104,7 +104,9 @@
   .layer { transition: transform .28s cubic-bezier(.22, .8, .3, 1), opacity .28s, visibility 0s; }
   .aside { transform: translateX(-24%); opacity: .4; visibility: hidden; transition-delay: 0s, 0s, .28s; }
   .page { box-shadow: -14px 0 34px rgb(0 0 0 / .34); }
-  .sheet { top: 58px; border-radius: 20px 20px 0 0; }
+  /* A component covers the header behind it, which says the same as its own, all but an edge. What is as
+     tall as it needs leaves it in sight. */
+  .sheet { top: 9px; border-radius: 20px 20px 0 0; }
   .low { top: auto; max-height: calc(100% - 58px); }
   @media (max-height: 420px) { .low { max-height: calc(100% - 10px); } }
   .shade { position: absolute; inset: 0; background: rgb(0 0 0 / .55); }

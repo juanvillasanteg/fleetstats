@@ -26,27 +26,22 @@
 
   let { panel, machine, look }: { panel: Panel; machine: MachineView; look: Look } = $props()
 
-  const name = $derived(label(machine))
-  const status = $derived(statusOf(machine))
-  const aside = $derived(asideOf(machine, panel.fleet))
-  const kind = $derived(kindOf(machine, panel.machines))
   /** What its processes go by: what was chosen for this host, or else what it is short of. */
   let chosen = $state<{ host: string; by: 'cpu' | 'memory' } | null>(null)
   /** By a component's panel. */
   const covered = $derived(panel.place !== null)
   setContext('covered', () => covered)
   let drawn: Host | null = null
-  /** What is shown of it under the header. While that is covered it is left as it was, with the time its
-   *  graphs end at. The header can still be seen, and goes on. */
+  /** What is shown of it. While it is covered it is left as it was, with the time its graphs end at. */
   const host = $derived.by(() => {
-    if (!covered || drawn?.machine.id !== machine.id) drawn = panel.hostOf(machine, chosen?.host === machine.id ? chosen.by : (status.metric ?? 'cpu'))
+    if (!covered || drawn?.machine.id !== machine.id) drawn = panel.hostOf(machine, chosen?.host === machine.id ? chosen.by : (statusOf(machine).metric ?? 'cpu'))
     return drawn
   })
   const { machine: seen, fleet, by, coming } = $derived(host)
   const { period, now } = $derived(fleet)
-  /** The word can still be seen while it is covered. Why it is so cannot be reached, and is left. */
-  const why = $derived(howOf(seen, fleet).why)
-  const how = $derived({ text: say(`state.${status.level}`), why })
+  const how = $derived(howOf(seen, fleet))
+  const aside = $derived(asideOf(seen, fleet))
+  const kind = $derived(kindOf(seen, fleet.machines))
   const cards = $derived(cardsOf(host))
   const live = $derived(isRead(seen))
   const parent = $derived(live ? parentOf(seen, fleet.machines) : null)
@@ -83,10 +78,10 @@
   <button type="button" class="round" data-first aria-label={say('nav.back')} onclick={() => panel.back()}><Icon name="left" size={17} /></button>
   <div class="names">
     <div class="title">
-      <SystemIcon system={systemOf(machine)} size={16} />
-      <Menu name={say('menu.host')} items={hosts} start look="pick"><h1 class="cut">{name}</h1><Icon name="down" /></Menu>
+      <SystemIcon system={systemOf(seen)} size={16} />
+      <Menu name={say('menu.host')} items={hosts} start look="pick"><h1 class="cut">{label(seen)}</h1><Icon name="down" /></Menu>
     </div>
-    <p class="muted cut">{#if panel.paused}{say('fleet.paused')} · {/if}<Hint note={how} class={[status.alarm && 'red']} />{#if aside}{` · ${aside}`}{/if}{#if kind.text}{' · '}<Hint note={kind} />{/if}</p>
+    <p class="muted cut">{#if panel.paused}{say('fleet.paused')} · {/if}<Hint note={how} class={[statusOf(seen).alarm && 'red']} />{#if aside}{` · ${aside}`}{/if}{#if kind.text}{' · '}<Hint note={kind} />{/if}</p>
   </div>
   {#if live || coming}<Periods {panel} />{/if}
   <Menu name={say('menu.options')} items={options}><Icon name="more" /></Menu>

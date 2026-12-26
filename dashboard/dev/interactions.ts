@@ -1576,29 +1576,64 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   test('a page is not touched while a panel covers it, and is up to date when it is back', () =>
     on({ ...at('linux-amd'), calm: false, clock: true }, async (page) => {
       await card(page, 'disk').click()
-      // Its header is over the panel, and goes on.
-      await leftAlone(page, '[data-layer="page"] main')
+      await leftAlone(page, '[data-layer="page"]')
     }))
 
-  test('what can still be seen of a page goes on: its header over a panel, and all of it behind the settings', () =>
+  test('the panel of a component covers the header behind it, and pressing the strip that is left closes it', async () => {
+    const tops = (page: Page, what: string): Promise<number[]> => page.locator(what).evaluateAll((all) => all.map((one) => one.getBoundingClientRect().top))
+    for (const [width, height] of [[264, 1_060], [300, 1_060], [406, 1_060], [406, 300]] as const) {
+      for (const [behind, opens] of [[null, '[data-id="linux-amd"] .tap[data-part="disk"]'], ['linux-amd', '[data-layer="page"] [data-part="cpu"] h2 button']] as const) {
+        await on({ ...at(behind), width, height }, async (page) => {
+          const opener = page.locator(opens).first()
+          await opener.focus()
+          await page.keyboard.press('Enter')
+          await sheet(page).waitFor()
+          const [top] = await tops(page, '[data-layer="part"]')
+          assert.ok(top! >= 8 && top! <= 10, `${width} x ${height}: ${top}`)
+          const header = await tops(page, `[data-layer="${behind ? 'page' : 'overview'}"] .head > *`)
+          assert.ok(header.length > 1 && Math.min(...header) >= top!, `nothing of it is in the strip: ${header}`)
+          await page.mouse.click(width / 2, 4)
+          await sheet(page).waitFor({ state: 'detached' })
+          assert.deepEqual([await layers(page), await opener.evaluate((one) => one === document.activeElement)], [[behind ? 'page' : 'overview'], true])
+        })
+      }
+    }
+  })
+
+  test('the settings and how a host is connected to leave the header in sight, but in the lowest windows', () =>
+    on(at('linux-amd'), async (page) => {
+      const top = async (layer: string, height: number): Promise<number> => {
+        await page.setViewportSize({ width: 300, height })
+        return page.locator(`[data-layer="${layer}"]`).evaluate((one) => one.getBoundingClientRect().top)
+      }
+      await pressSettings(page)
+      assert.deepEqual([await top('settings', 500), await top('settings', 300)], [58, 10])
+      await page.setViewportSize({ width: 300, height: 1_060 })
+      await page.keyboard.press('Escape')
+      await connect(page)
+      assert.deepEqual([await top('setup', 430), await top('setup', 300)], [58, 10])
+    }))
+
+  test('a page goes on behind the settings, where it can still be seen, and not behind a panel', () =>
     on({ ...at('linux-amd'), clock: true }, async (page) => {
-      const [header, main] = [page.locator('[data-layer="page"] .names'), page.locator('[data-layer="page"] main')]
+      const [behind, header] = [page.locator('[data-layer="page"]'), page.locator('[data-layer="page"] .names')]
       const answer = (online: boolean): Promise<void> =>
         page.evaluate((online) => window.fake.change((machines) => machines.map((machine) => (machine.id === 'linux-amd' ? { ...machine, online, status: online ? 'online' : 'offline' } : machine))), online)
       await card(page, 'disk').click()
-      await header.getByText('Strained').waitFor()
-      await count(page, '[data-layer="page"] main')
+      await sheet(page).waitFor()
+      await count(page, '[data-layer="page"]')
       await answer(false)
-      await header.getByText('Offline').waitFor()
+      await sheet(page).getByText('Not read now').waitFor()
       await later(page)
       assert.equal(await changes(page), 0)
       await page.keyboard.press('Escape')
-      await main.getByText('Last reading').waitFor()
+      await header.getByText('Offline').waitFor()
+      await behind.getByText('Last reading').waitFor()
       await pressSettings(page)
       await page.locator('[data-layer="settings"]').waitFor()
       await answer(true)
       await header.getByText('Strained').waitFor()
-      await main.getByText('Last reading').waitFor({ state: 'detached' })
+      await behind.getByText('Last reading').waitFor({ state: 'detached' })
       await count(page, '[data-layer="page"] main')
       await read(page)
       assert.ok((await changes(page)) > 5)
