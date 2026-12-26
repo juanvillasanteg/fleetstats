@@ -389,7 +389,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   test('the cover has the logo of no system, and all the rest', async () => {
     assert.equal(COVER.length, 2)
     for (const view of COVER) {
-      const page = await openMedia(browser, view, 'dark', 860, true)
+      const page = await openMedia(browser, view, 'dark', 1, true)
       assert.equal(await page.locator('.system-icon').count(), 0)
       assert.ok((await page.locator('.icon').count()) > 5 && (await page.getByText('render-box').count()) > 0)
       await page.context().close()
@@ -2653,7 +2653,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('the CPU of a process can be its share of one core, in every place it is said', () =>
     on({ ...at('linux-amd'), clock: true }, async (page) => {
-      const share = async (): Promise<number> => Number.parseFloat(await card(page, 'processes').locator('li .cpu').first().innerText())
+      const share = async (): Promise<number> => Number.parseFloat((await card(page, 'processes').locator('li .cpu').first().innerText()).replace(',', ''))
       await card(page, 'processes').getByText('python3.12').waitFor()
       await stop(page)
       const machine = await share()
