@@ -69,9 +69,6 @@ export function paceOf({ t, v }: Series): number | null {
   return t[last]! - t[got]! > Math.max(PACE_MS, 2 * point) ? null : (way * 60 * MINUTE) / point
 }
 
-/** Where a series is heading: the moment it gets to `limit`. */
-export type Forecast = { at: number; limit: number }
-
 /** Before its first point a battery is told to have been charging for this long at most: nobody knows
  *  when it was plugged in. */
 const POINT_MS = 5 * MINUTE
@@ -142,37 +139,6 @@ export function chargesOf(level: Series, flow: Series | null, still: boolean): S
   })
   if (still && out.at(-1)?.to === level.t.at(-1)) out.at(-1)!.to = Number.POSITIVE_INFINITY
   return out
-}
-
-const LATELY_MS = 5 * MINUTE
-/** Fewer readings than this, or in less time, are no trend. */
-const TREND_READINGS = 8
-const TREND_MS = 4 * MINUTE
-
-/** When a series gets to `limit` if it goes on as in the last 5 minutes: only when it rises
- *  clearly, along a line, and gets there within the hour. */
-export function forecastOf({ t, v }: Series, limit: number, now: number): Forecast | null {
-  const points: { x: number; y: number }[] = []
-  for (let i = t.length - 1; i >= 0 && t[i]! > now - LATELY_MS; i -= 1) {
-    const value = v[i]
-    if (known(value)) points.push({ x: (t[i]! - now) / MINUTE, y: value })
-  }
-  const last = points[0]
-  if (!last || points.length < TREND_READINGS || (last.x - points.at(-1)!.x) * MINUTE < TREND_MS || last.y >= limit) return null
-  const x = mean(points.map((point) => point.x))
-  const y = mean(points.map((point) => point.y))
-  let xy = 0
-  let xx = 0
-  let yy = 0
-  for (const point of points) {
-    xy += (point.x - x) * (point.y - y)
-    xx += (point.x - x) ** 2
-    yy += (point.y - y) ** 2
-  }
-  const perMinute = xy / xx
-  const fits = yy > 0 && (xy * xy) / (xx * yy) > 0.7
-  const minutes = (limit - last.y) / perMinute
-  return fits && perMinute > 0.15 && minutes < 60 ? { at: now + minutes * MINUTE, limit } : null
 }
 
 /** With readings of less than this part of a period, nothing is said of it as a whole. */

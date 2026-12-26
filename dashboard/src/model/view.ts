@@ -12,7 +12,7 @@ import type { Age } from './coming.ts'
 import type { Days } from './days.ts'
 import { seriesOf, type Fleet, type Machine, type SeriesName } from './fleet.ts'
 import { divide, type Estimate, type Read } from './graph.ts'
-import { coveredOf, summaryOf, type Forecast } from './history.ts'
+import { coveredOf, summaryOf } from './history.ts'
 import type { Part } from './host.ts'
 import type { Processes, Weight } from './processes.ts'
 
@@ -64,9 +64,7 @@ export type Chart = Spec & {
   told: number
   /** What it comes to in all in that time, for a rate. */
   total: string | null
-  /** Where it is heading, when it is worth drawing: to a limit, as a line; or until a battery is empty or
-   *  full, as more of the same graph. */
-  ahead: Forecast | null
+  /** What a battery will hold until it is empty or full, drawn as more of the same graph. */
   next: Estimate | null
 }
 
@@ -203,7 +201,6 @@ type ChartOptions = Heading & {
   alarm?: boolean
   fills?: boolean
   now: number | null
-  ahead?: Forecast | null
   next?: Chart['next']
   charging?: Chart['charging']
   boundless?: boolean
@@ -225,7 +222,7 @@ function lowered(series: Series, by: number): Series {
 }
 
 export function chart(id: string, read: Series, { period, now }: Fleet, options: ChartOptions): Chart {
-  const { title, why, note = noteOf(), show: said = percent, axis: short = said, foot = 0, least, limit = null, alarm = false, fills = false, boundless = false, bothWays = false, ahead = null, next = null, charging, now: latest, sum } = options
+  const { title, why, note = noteOf(), show: said = percent, axis: short = said, foot = 0, least, limit = null, alarm = false, fills = false, boundless = false, bothWays = false, next = null, charging, now: latest, sum } = options
   // It is drawn by how much each reading is over the foot, and says what it is.
   const series = foot ? lowered(read, foot) : read
   const current = latest === null ? null : latest - foot
@@ -257,7 +254,7 @@ export function chart(id: string, read: Series, { period, now }: Fleet, options:
         [say('block.inTime', { time: covered(told) }), total]
       ]
   return {
-    id, title: noteOf([title, why || '']), note, series, top, limit, alarm, fills, boundless, bothWays, show, short: axis, marks, ahead, next, now: current, told, ...(charging && { charging }),
+    id, title: noteOf([title, why || '']), note, series, top, limit, alarm, fills, boundless, bothWays, show, short: axis, marks, next, now: current, told, ...(charging && { charging }),
     figure: current === null ? null : { ...split(show(current)), red: alarm },
     range: summary && { low: show(low), mean, high: show(high) },
     extremes: knownOf(extremes),
