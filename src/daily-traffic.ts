@@ -151,6 +151,8 @@ export class DailyTraffic {
   private readonly counts = new Map<string, Count>()
   /** What was kept has been read. Until then nothing is written, which would take its place. */
   private read = false
+  /** The hosts that were forgotten, for what was kept of them not to come back if it is only read later. */
+  private readonly gone = new Set<string>()
   /** There is something that is not written. */
   private changed = false
   /** One thing after another. */
@@ -189,11 +191,10 @@ export class DailyTraffic {
 
   /** The person does not want host `id` read any more: what it had goes, here and in the store. */
   forget(id: string): Promise<void> {
-    return this.next(async () => {
-      await this.resume()
-      if (this.counts.delete(id)) this.changed = true
-      await this.write()
-    })
+    this.gone.add(id)
+    this.counts.delete(id)
+    this.changed = true
+    return this.save()
   }
 
   /** Reads what was kept. What cannot be read now is read before anything is written. */
@@ -224,7 +225,7 @@ export class DailyTraffic {
     const kept = record(await this.deps.storage.get(KEY))
     this.read = true
     for (const [id, count] of Object.entries(kept)) {
-      if (!isEnvironmentId(id)) continue
+      if (!isEnvironmentId(id) || this.gone.has(id)) continue
       const { days, from } = record(count)
       this.countOf(id).resume(daysIn(days), seenIn(from))
     }

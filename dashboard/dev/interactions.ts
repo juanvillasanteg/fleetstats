@@ -1364,7 +1364,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await stop(page)
       const [before, traffic] = [await totals(page), await sheet(page).locator('[data-graph="network"]').innerText()]
       assert.deepEqual(before.map((text) => text.replace(/ .*[↓].*/, '')), ['Today', 'Yesterday', '7', '30'])
-      assert.match(before[0]!, /^Today ↓\s?Received [\d.]+ GB ↑\s?Sent [\d.]+ [GM]B$/)
+      // How much it is by now goes with the hour, which is another in each time zone.
+      assert.match(before[0]!, /^Today ↓\s?Received [\d.]+ [KMG]B ↑\s?Sent [\d.]+ [KMG]B$/)
       const bars = daily(page).getByRole('slider')
       await bars.scrollIntoViewIfNeeded()
       const box = (await bars.boundingBox())!
@@ -3589,12 +3590,15 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         await daily(page).getByText('28 of 30 days').waitFor()
         await drawn(page)
         assert.deepEqual(await spilt(page, 'part'), [], `at ${width}`)
-        // Nor does a figure touch the next one.
-        const gaps = await daily(page).locator('dl > div').evaluateAll((all) => all.flatMap((one, i) => {
-          const next = all[i + 1]?.getBoundingClientRect()
-          const range = document.createRange()
-          range.selectNodeContents(one)
-          return next && next.top === one.getBoundingClientRect().top ? [next.left - range.getBoundingClientRect().right] : []
+        // Nor does what is written of one total touch the next one, or the edge of the card.
+        const gaps = await daily(page).locator('dl > div').evaluateAll((all) => all.map((one, i) => {
+          const [next, card] = [all[i + 1]?.getBoundingClientRect(), one.closest('.card')!.getBoundingClientRect()]
+          const ends = [...one.children].map((line) => {
+            const range = document.createRange()
+            range.selectNodeContents(line)
+            return range.getBoundingClientRect().right
+          })
+          return (next?.top === one.getBoundingClientRect().top ? next.left : card.right) - Math.max(...ends)
         }))
         assert.ok(gaps.length && gaps.every((gap) => gap >= 4), `at ${width}: ${gaps}`)
       }

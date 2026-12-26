@@ -114,7 +114,7 @@ describe('the beacon', () => {
 
 /** The log of a host that writes a beacon every 5 s, and says it every so many. `run` and `says` are what
  *  was so at a time, because the last lines of a run are still there when the next one writes. */
-function paired({ run = () => 'feed34', says = () => totals(), length = 12 }: { run?: (t: number) => string; says?: (t: number) => DayTotals | undefined; length?: number } = {}) {
+function paired({ run = () => 'feed34', says = () => totals(), length = 12, about }: { /** What it is, in one of as many, and never in the same. */ about?: About; run?: (t: number) => string; says?: (t: number) => DayTotals | undefined; length?: number } = {}) {
   let stopped = Number.POSITIVE_INFINITY
   const respond = (args: string[], time: FakeTime): string | null => {
     if (args[0] !== 'plugin' || !args.includes('--environment')) return null
@@ -122,7 +122,7 @@ function paired({ run = () => 'feed34', says = () => totals(), length = 12 }: { 
     const lines = Array.from({ length }, (_, i) => length - 1 - i).map((back) => {
       const t = Math.floor(Math.min(stopped, time.now()) / 5_000 - back) * 5_000
       const seq = (t - NINE) / 5_000 + 1_000
-      return { ts: t, level: 'info', line: encodeBeacon(localSample({ t, hostname: 'build' }), { run: run(t), seq, intervalMs: 5_000, version: '1.0.0', traffic: seq % 12 === 6 ? says(t) : null }) }
+      return { ts: t, level: 'info', line: encodeBeacon(localSample({ t, hostname: 'build', ...(seq % 12 === 0 && { about }) }), { run: run(t), seq, intervalMs: 5_000, version: '1.0.0', traffic: seq % 12 === 6 ? says(t) : null }) }
     })
     return envelope({ pluginKey: 'example.fleetstats', lines, cursor: 'x' })
   }
@@ -261,13 +261,20 @@ describe('a paired host', () => {
     // What it says grows, and its log is too short for there always to be a line that says it.
     const own = (t: number): DayTotals => totals({ today: TUESDAY + 1, days: [[TUESDAY, 40 * MB, 5 * MB], [TUESDAY + 1, t - NINE + HOUR, 0]] })
     let last = 0
-    const { respond } = paired({ says: (t) => own((last = t)), length: 4 })
+    const about = { system: 'Example Linux 12' }
+    const { respond } = paired({ says: (t) => own((last = t)), length: 4, about })
+    let knows = false
     const w = await worker({ respond })
     await w.mounted.request('fleet.snapshot' as never)
     for (let i = 0; i < 20; i += 1) {
       await w.watch(1)
       if (i > 2) assert.deepEqual(await w.told('env-a'), own(last), 'also between two lines that say it')
+      // What it is comes in another line, and neither takes the place of the other.
+      const known = w.monitor().poller.stateOf('env-a')!.host.about
+      knows ||= known !== undefined
+      if (knows) assert.deepEqual(known, about)
     }
+    assert.ok(knows)
     await w.settle(6 * MINUTE)
     assert.deepEqual(Object.keys(w.kept().traffic as object), ['local'])
     await w.mounted.deactivate()

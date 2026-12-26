@@ -481,12 +481,15 @@ describe('what is kept', () => {
     assert.deepEqual(days('env-a', 'env-b', 'env-c', 'ssh-1', 'ssh-2'), [1, 3, undefined, undefined, undefined])
     await pc.traffic.forget('env-a')
     assert.deepEqual([days('env-a'), Object.keys(pc.disk.files.storage.traffic as object)], [[undefined], ['env-b']])
-    // Also one that has not been read yet, because the store did not answer until now.
+    // Also while the store does not answer, with what is there and what has been counted since.
     pc.disk.refuses.storage = 'reading'
     await pc.open()
-    pc.disk.refuses.storage = false
+    for (const at of [1, 2, 3]) pc.traffic.see('env-b', { netCount: { of: 'eth0', rx: at, tx: at, at }, uptimeSec: 9_000 })
+    assert.deepEqual(days('env-b'), [1])
     await pc.traffic.forget('env-b')
-    assert.deepEqual([days('env-b'), pc.disk.files.storage.traffic], [[undefined], {}])
+    pc.disk.refuses.storage = false
+    await pc.settle().traffic.save()
+    assert.deepEqual([days('env-b'), Object.keys(pc.disk.files.storage.traffic as object)], [[undefined], ['local']])
   })
 
   test('what cannot be written is written the next time', async () => {

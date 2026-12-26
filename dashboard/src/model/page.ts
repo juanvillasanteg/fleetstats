@@ -2,7 +2,6 @@
 import type { MachineView } from '../../../src/model.ts'
 import type { Cores } from '../data/cores.ts'
 import { say } from '../text/index.ts'
-import type { Age } from './coming.ts'
 import { parentOf, tagOf, type Fleet, type Machine } from './fleet.ts'
 import { PARTS, type Part } from './host.ts'
 import { CARDS, fillRows } from './layout.ts'
