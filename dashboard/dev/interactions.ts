@@ -2192,9 +2192,10 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.ok(bars[0]! > 10 && bars[0]! < bars[1]! * 0.7, `${bars[0]} of ${bars[1]}`)
     }))
 
+  const coresCard = '[data-layer="part"] .card:has(> .map, [aria-label="How to see the cores"])'
   test('the cores are seen in one of two ways, and the one that was chosen stays', () =>
     on({ ...at('linux-amd', 'cpu'), clock: true }, async (page) => {
-      const cores = sheet(page).locator('.card', { has: page.getByRole('group', { name: 'How to see the cores' }) })
+      const cores = page.locator(coresCard)
       await page.waitForFunction(() => document.querySelectorAll('[data-layer="part"] ol .plot').length === 32)
       assert.equal(await cores.locator('.map').count(), 0)
       await cores.getByRole('button', { name: 'Heatmap' }).click()
@@ -2215,69 +2216,128 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       return { ...machine, cpu: { ...machine.cpu, groups, perCore: Array.from({ length: fast + (slow ?? 0) }, (_, i) => (i % 5) * 25) } }
     })), kinds)
 
-  type Box = { x: number; y: number; width: number; height: number }
   test('the card of the cores takes the same room in both ways, whatever its width and however many there are', async () =>
     void (await Promise.all([264, 300, 406, 540].map((width) => on({ ...at('local', 'cpu'), width }, async (page) => {
-      const cores = '[data-layer="part"] .card:has([aria-label="How to see the cores"])'
-      for (const kinds of [[1], [4], [5], [16], [17], [24], [32], [10, 4], [16, 8]]) {
+      const pick = (view: string): Promise<void> => page.locator(coresCard).getByRole('button', { name: view }).click()
+      for (const kinds of [[1], [4], [5], [16], [17], [24], [32], [10, 4], [16, 8], [24, 8], [16, 16], [10, 1], [1, 2], [4, 4]]) {
         const [where, count] = [`${kinds} at ${width}`, kinds.reduce((sum, own) => sum + own)]
         await withCores(page, ...kinds)
         await page.waitForFunction((count) => document.querySelectorAll('[data-layer="part"] li .plot').length === count, count)
-        // The card, the next one, what is drawn in it and all there is in the panel.
-        const places = async (): Promise<number[][]> => [...(await placesOf(page, `${cores}, ${cores} + .card, ${cores} .views`)), [await sheet(page).locator('.scroll').evaluate((all) => all.scrollHeight)]]
+        // The card, the next one, the name of each kind and all there is in the panel.
+        const places = async (): Promise<number[][]> => [...(await placesOf(page, `${coresCard}, ${coresCard} + .card, ${coresCard} h3`)), [await sheet(page).locator('.scroll').evaluate((all) => all.scrollHeight)]]
         const before = await places()
-        assert.equal(before.length, 4, where)
-        assert.equal(await page.locator(`${cores} h3`).count(), kinds.length === 2 ? 2 : 0, where)
-        await page.locator(cores).getByRole('button', { name: 'Heatmap' }).click()
-        await page.locator(`${cores} .map`).waitFor()
+        assert.equal(before.length, kinds.length === 2 ? 5 : 3, where)
+        await pick('Heatmap')
+        await page.locator(`${coresCard} .hours`).waitFor()
         assert.deepEqual(await places(), before, where)
-        const [map, buttons, views, hours] = (await Promise.all(['.map', '.segments', '.views', '.hours'].map(async (what) => (await page.locator(`${cores} ${what}`).boundingBox())!))) as [Box, Box, Box, Box]
-        const under = map.y - buttons.y - buttons.height
-        assert.deepEqual([map.x, map.y, map.width, map.height + hours.height], [views.x, views.y, views.width, views.height], `${where}: all the room there is`)
-        assert.ok(under >= 8 && map.height / count >= 4, `${where}: ${under} under the buttons, ${map.height / count} for each`)
-        await page.locator(cores).getByRole('button', { name: 'Graphs' }).click()
-        await page.locator(`${cores} .plot`).first().waitFor()
+        const [title, buttons, rooms, maps, hours] = (await Promise.all(['h2', '.segments', '.room', '.drawn', '.hours'].map((what) => placesOf(page, `${coresCard} ${what}`)))) as [number[][], number[][], number[][], number[][], number[][]]
+        const foot = ([, top, , tall]: number[]): number => Math.round((top! + tall!) * 10) / 10
+        assert.deepEqual(maps.map(([left, , wide]) => [left, wide]), kinds.map(() => [title[0]![0], title[0]![2]]), `${where}: the whole width`)
+        assert.deepEqual([maps.map(([, top]) => top), maps.map((map, k) => foot(map) + (k === kinds.length - 1 ? hours[0]![3]! : 0))], [rooms.map(([, top]) => top), rooms.map(foot)], `${where}: all the room there is`)
+        const [first] = await placesOf(page, `${coresCard} :is(h3, .drawn)`)
+        assert.ok(first![1]! - foot(buttons[0]!) >= 8, `${where}: under the buttons`)
+        // Of a few there are all that can be seen well.
+        const least = kinds.length === 1 && count <= 4 ? 10 : 3.8
+        kinds.forEach((own, k) => assert.ok(maps[k]![3]! / own >= least, `${where}: ${maps[k]![3]} for ${own}`))
+        await pick('Graphs')
+        await page.locator(`${coresCard} .plot`).first().waitFor()
         assert.deepEqual(await places(), before, `${where}, and back`)
       }
     })))))
 
   test('what is read off the map of the cores is whole in its heading at any width, and moves nothing', async () =>
-    void (await Promise.all([264, 300, 406, 540].map((width) => on({ ...mapped('local', 'cpu'), width, clock: true }, async (page) => {
-      for (const count of [32, 128]) {
-        await withCores(page, count)
-        const map = sheet(page).locator('.map')
-        await page.waitForFunction((count) => document.querySelector('.map')!.clientHeight >= count * 4, count)
+    void (await Promise.all(([[32, 256, 278], [32, 279, 300], [32, 349, 351], [128, 256, 257]] as const).map(([count, from, to]) => on({ ...mapped('local', 'cpu'), clock: true }, async (page) => {
+      const [map, note] = [page.locator(`${coresCard} .drawn`), page.locator(`${coresCard} h2 small`)]
+      await withCores(page, count)
+      const places = (): Promise<number[][]> => placesOf(page, `${coresCard}, ${coresCard} :is(h2, h2 > :not(small), button, .drawn, .hours)`)
+      for (let width = from; width <= to; width += 1) {
+        const where = `${count} at ${width}`
+        await page.mouse.move(2, 2)
+        await page.setViewportSize({ width, height: 1060 })
+        await page.waitForFunction((width) => innerWidth === width, width)
         const { width: wide, height } = (await map.boundingBox())!
+        const last = { x: wide - 2, y: height - 1 }
         // It scrolls to where it is pointed at, and that is not to be taken for something that moves.
-        await map.hover({ position: { x: wide - 2, y: height - 2 } })
+        await map.hover({ position: last })
         await page.mouse.move(2, 2)
         await sheet(page).locator('.reading').waitFor({ state: 'detached' })
-        const before = await placesOf(page, '.card:has(.map), .card:has(.map) h2, .map')
-        await map.hover({ position: { x: wide - 2, y: height - 2 } })
-        const note = sheet(page).locator('.card:has(.map) h2 small')
+        const before = await places()
+        await map.hover({ position: last })
         await note.getByText(`Core ${count}: `).waitFor()
-        const [when, what] = plain(await note.innerText()).split('\n')
-        assert.match(`${when} ${what}`, new RegExp(`^\\d\\d:\\d\\d:\\d\\d Core ${count}: \\d+%$`))
-        assert.equal(await said(map), `${when}: ${what}`)
-        // The longest there is to say.
+        if (width === from) await later(page)
+        assert.match(await note.innerText(), new RegExp(`^\\d\\d:\\d\\d:\\d\\d\\nCore ${count}: \\d+%$`), where)
+        // The longest there is to say: of any other stretch, and at its most.
         await note.locator('span').evaluate((span, count) => void (span.firstChild!.textContent = `00:00-00:00\nCore ${count}: 100%`), count)
-        assert.deepEqual(await note.evaluate((small) => [small.scrollWidth - small.clientWidth, small.scrollHeight - small.clientHeight]), [0, 0], `${count} at ${width}`)
-        assert.deepEqual(await placesOf(page, '.card:has(.map), .card:has(.map) h2, .map'), before, `${count} at ${width}`)
-        await page.mouse.move(2, 2)
-        await note.getByText('Core').waitFor({ state: 'detached' })
+        assert.deepEqual(await places(), before, where)
+        // Neither it nor the words of the buttons are cut.
+        const cut = await page.locator(`${coresCard} :is(h2 small, button)`).evaluateAll((all) => all.map((one) => Math.max(0, one.scrollWidth - one.clientWidth)))
+        assert.deepEqual(cut, cut.map(() => 0), where)
       }
     })))))
 
-  test('with more cores than there is room for a graph of there is only the map, as tall as its rows need, and nothing to choose', () =>
-    on({ ...at('local', 'cpu'), scene: 'odd' }, async (page) => {
-      const map = sheet(page).locator('.map')
+  test('with more cores than there is room for a graph of there is only the map, and its heading is in sight in a low panel', async () =>
+    void (await Promise.all([264, 406].map((width) => on({ ...at('local', 'cpu'), scene: 'odd', width, height: 500 }, async (page) => {
+      const [map, note] = [page.locator(`${coresCard} .drawn`), page.locator(`${coresCard} h2 small`)]
       await map.waitFor()
-      assert.deepEqual([await sheet(page).getByRole('group', { name: 'How to see the cores' }).count(), await sheet(page).locator('.views ol').count()], [0, 0])
-      assert.equal(await map.evaluate((map) => map.clientHeight), 128 * 4)
-      for (const row of [0, 76, 127]) {
-        await map.hover({ position: { x: 100, y: row * 4 + 2 } })
-        await sheet(page).locator('h2 small', { hasText: `Core ${row + 1}: ` }).waitFor()
+      assert.deepEqual([await sheet(page).getByRole('group', { name: 'How to see the cores' }).count(), await page.locator(`${coresCard} ol`).count()], [0, 0])
+      assert.equal(await map.evaluate((map) => map.clientHeight), 256)
+      await map.scrollIntoViewIfNeeded()
+      const inSight = (): Promise<boolean> => note.evaluate((note) => {
+        const [box, all] = [note.getBoundingClientRect(), note.closest('.scroll')!.getBoundingClientRect()]
+        return box.top >= all.top && box.bottom <= all.bottom
+      })
+      // Each one is there for the pointer, and for the keys.
+      const { x, y } = (await map.boundingBox())!
+      for (let core = 1; core <= 128; core += 1) {
+        await page.mouse.move(x + 100, y + core * 2 - 1)
+        assert.match(await note.innerText(), new RegExp(`\nCore ${core}: `))
       }
+      assert.ok(await inSight(), `the last one, at ${width}`)
+      await page.mouse.move(2, 2)
+      await sheet(page).locator('.map').focus()
+      await page.keyboard.press('End')
+      for (let core = 2; core <= 128; core += 1) {
+        await page.keyboard.press('ArrowDown')
+        assert.match(await said(sheet(page).locator('.map')), new RegExp(`: Core ${core}: `))
+      }
+      assert.ok(await inSight(), `with the keys, at ${width}`)
+    })))))
+
+  test('the two kinds of core of an Apple chip have a map each, read as one', () =>
+    on({ ...mapped('local', 'cpu'), scene: 'one', clock: true }, async (page) => {
+      const [map, maps, note] = [sheet(page).locator('.map'), page.locator(`${coresCard} .drawn`), page.locator(`${coresCard} h2 small`)]
+      await page.waitForFunction(() => document.querySelectorAll('.map g').length >= 2 * 59)
+      assert.deepEqual([await page.locator(`${coresCard} h3`).allInnerTexts(), await maps.count(), await page.locator(`${coresCard} .hours`).count(), await page.locator(`${coresCard} [tabindex="0"]`).count()], [['Performance', 'Efficiency'], 2, 1, 1])
+      await map.focus()
+      await page.keyboard.press('End')
+      for (const [k, name, core] of [...Array.from({ length: 10 }, (_, i) => [0, 'Performance', 5 + i] as const), ...Array.from({ length: 4 }, (_, i) => [1, 'Efficiency', 1 + i] as const)]) {
+        assert.match(await said(map), new RegExp(`^\\d\\d:\\d\\d:\\d\\d: ${name}, Core ${core}: \\d+%$`))
+        assert.match(await note.innerText(), new RegExp(`\nCore ${core}: \\d+%$`))
+        assert.deepEqual([await maps.nth(k).locator('i').count(), await map.locator('i').count(), await map.locator('g.now').count()], [1, 1, 2], `${core}`)
+        await page.keyboard.press('ArrowDown')
+      }
+      await page.keyboard.press('Escape')
+      for (const [k, core] of [[1, 4], [0, 14]] as const) {
+        const { width, height } = (await maps.nth(k).boundingBox())!
+        await maps.nth(k).hover({ position: { x: width - 2, y: height - 2 } })
+        await note.getByText(`Core ${core}: `).waitFor()
+      }
+    }))
+
+  test('with fewer cores than there were, the one that is read is the last there is, and its frame is in the map', () =>
+    on(mapped('local', 'cpu'), async (page) => {
+      const map = sheet(page).locator('.map')
+      await withCores(page, 14)
+      await map.focus()
+      await page.keyboard.press('End')
+      for (let i = 1; i < 14; i += 1) await page.keyboard.press('ArrowDown')
+      assert.match(await said(map), /: Core 14: /)
+      await withCores(page, 8)
+      await page.locator(`${coresCard} h2 small`, { hasText: 'Core 8: ' }).waitFor()
+      const [[, top, , tall], [, y, , height]] = [(await placesOf(page, `${coresCard} .drawn`))[0]!, (await placesOf(page, `${coresCard} i`))[0]!] as [number[], number[]]
+      assert.ok(y! >= top! && y! + height! <= top! + tall! + 0.2, `${y} and ${height}, in ${top} and ${tall}`)
+      await page.keyboard.press('ArrowUp')
+      assert.match(await said(map), /: Core 7: /)
     }))
 
   test('the graph of a core is read on its own, with the pointer or with the keyboard', () =>

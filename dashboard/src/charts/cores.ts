@@ -52,6 +52,10 @@ export function coreBars(loads: readonly number[], groups: readonly Group[], siz
   return [...paths].map(([ink, d]) => ({ ink, d }))
 }
 
+/** How tall a core's row is in a map that takes the room it needs, with the space under it: enough to point
+ *  at it, and no more than what leaves the title in sight, which says what is read. */
+export const mapRow = (count: number): number => Math.max(1, Math.min(7, 256 / count))
+
 const SHADES = 8
 
 /** One stretch of time of the map: its cores by how loaded they were, from faint to strong. */

@@ -1,94 +1,80 @@
-<!-- A map of what each core has done: a row for each, stronger the busier. With the pointer over it or
-     the arrow keys on it, it says how busy one core was in one stretch of time. It is as tall
-     as where it is, and never less than what its rows need. -->
+<!-- A map of what each core has done, each kind of them under its name. With the pointer over it or the arrow
+     keys on it, it says how busy one core was in one stretch of time. It is one control, however many kinds
+     there are. -->
 <script lang="ts">
-  import { mapColumn } from '../../charts/cores.ts'
+  import { mapRow } from '../../charts/cores.ts'
   import type { Look } from '../../charts/plan.ts'
-  import { slotAt } from '../../charts/slots.ts'
   import type { Cores } from '../../data/cores.ts'
   import { divideCores, hoursOf, labelOf, spanOf } from '../../model/graph.ts'
   import type { CoreGroup } from '../../model/view.ts'
   import { inLast, percent } from '../../text/figures.ts'
   import { say } from '../../text/index.ts'
   import { stepTo } from '../keys.ts'
+  import CoresGrid from './CoresGrid.svelte'
+  import CoresKind from './CoresKind.svelte'
 
-  type Props = { loads: readonly number[]; groups: readonly CoreGroup[]; cores: Cores | null; look: Look; period: number; now: number; /** What is being read, in words: when, and under it which core and how busy it was. */ onread: (when: string | null) => void }
-  let { loads, groups, cores, look, period, now, onread }: Props = $props()
+  type Props = { loads: readonly number[]; groups: readonly CoreGroup[]; cores: Cores | null; look: Look; period: number; now: number; /** There are too many for a graph of each, whose room it would take. */ crowded: boolean; /** What is being read, in words: when, and under it which core and how busy it was. */ onread: (when: string | null) => void }
+  let { loads, groups, cores, look, period, now, crowded, onread }: Props = $props()
 
   const COLUMNS = 60
-  /** The least a row can take, px, to be told from the next one and pointed at. */
-  const ROW = 4
   let width = $state(0)
-  let height = $state(0)
-  let lit = $state<{ column: number; line: number } | null>(null)
+  /** What is being read. */
+  let lit = $state<{ column: number; core: number } | null>(null)
   const { frame, columns } = $derived(divideCores(cores, loads, COLUMNS, period, now))
   // The fast cores of an Apple chip first.
   const order = $derived(groups.flatMap(({ start, count }) => Array.from({ length: count }, (_, i) => start + i)))
-  const row = $derived(height / order.length)
-  const step = $derived(width / COLUMNS)
   const hours = $derived(hoursOf(look.style, width, period, now))
-  const at = $derived(lit ?? { column: COLUMNS - 1, line: 0 })
-  const core = $derived(order[Math.min(at.line, order.length - 1)] ?? 0)
-  const read = $derived(columns[at.column]?.[core])
-  const said = $derived(read === undefined ? say('graph.none') : percent(read))
-  $effect(() => onread(lit && `${spanOf(frame, lit.column)}\n${say('cores.one.at', { core: core + 1, value: read === undefined ? '–' : said })}`))
+  const column = $derived(lit?.column ?? COLUMNS - 1)
+  // There can be fewer than when it was pointed at: then it is the last one.
+  const core = $derived(order.at(lit ? order.indexOf(lit.core) : 0)!)
+  const kind = $derived(groups.find(({ start, count }) => core >= start && core < start + count)!.name)
+  const read = $derived(columns[column]?.[core])
+  const saidOf = (none: string): string => say('cores.one.at', { core: core + 1, value: read === undefined ? none : percent(read) })
+  $effect(() => onread(lit && `${spanOf(frame, column)}\n${saidOf('–')}`))
 
-  function point(event: PointerEvent & { currentTarget: HTMLElement }): void {
-    const { left, top } = event.currentTarget.getBoundingClientRect()
-    lit = { column: slotAt(event.clientX - left, width, COLUMNS), line: slotAt(event.clientY - top, height, order.length) }
-  }
   function onkeydown(event: KeyboardEvent): void {
     const down = { ArrowUp: -1, ArrowDown: 1 }[event.key]
-    const column = stepTo(event.key, lit && lit.column, COLUMNS)
-    if (down) lit = { ...at, line: Math.max(0, Math.min(order.length - 1, at.line + down)) }
-    else if (column === undefined) return
-    else lit = column === null ? null : { ...at, column }
+    const next = stepTo(event.key, lit && column, COLUMNS)
+    if (down) lit = { column, core: order[Math.max(0, Math.min(order.length - 1, order.indexOf(core) + down))]! }
+    else if (next === undefined) return
+    else lit = next === null ? null : { column: next, core }
     event.preventDefault()
     event.stopPropagation()
   }
-  const ordered = (column: readonly number[]): readonly number[] => (groups.length > 1 ? order.map((core) => column[core]!) : column)
 </script>
 
-<div class="axes">
-  <div
-    class="map"
-    style:min-height="{ROW * order.length}px"
-    bind:clientWidth={width}
-    bind:clientHeight={height}
-    role="slider"
-    tabindex="0"
-    aria-label={labelOf(say('cores.map', { time: inLast(period) }), cores?.since, period, now)}
-    aria-valuemin={1}
-    aria-valuemax={COLUMNS}
-    aria-valuenow={at.column + 1}
-    aria-valuetext={say('graph.then', { span: spanOf(frame, at.column), value: say('cores.one.at', { core: core + 1, value: said }) })}
-    onpointermove={point}
-    onpointerleave={() => (lit = null)}
-    onblur={() => (lit = null)}
-    {onkeydown}
-  >
-    <svg class={['graph', lit && 'reading']} aria-hidden="true">
-      {#each columns as column, k (frame.start + k * frame.step)}
-        {#if column}
-          <g class={[k === lit?.column && 'now']} transform="translate({(k * step).toFixed(2)} 0)">
-            {#each mapColumn(ordered(column), Math.max(0, step - 1), row, look) as { ink, d, opacity } (`${ink}${opacity}`)}<path class={ink} {d} {opacity} />{/each}
-          </g>
-        {/if}
-      {/each}
-    </svg>
-    {#if lit}<i style:left="{(lit.column * step).toFixed(2)}px" style:top="{(lit.line * row).toFixed(2)}px" style:width="{step.toFixed(2)}px" style:height="{row.toFixed(2)}px"></i>{/if}
-  </div>
-  <div class="hours" aria-hidden="true">{#each hours as { at, text } (text)}<span style:left="{at.toFixed(2)}%">{text}</span>{/each}</div>
+<div
+  class="map"
+  bind:clientWidth={width}
+  role="slider"
+  tabindex="0"
+  aria-label={labelOf(say('cores.map', { time: inLast(period) }), cores?.since, period, now)}
+  aria-valuemin={1}
+  aria-valuemax={COLUMNS}
+  aria-valuenow={column + 1}
+  aria-valuetext={say('graph.then', { span: spanOf(frame, column), value: kind ? say('cores.one.of', { kind, one: saidOf(say('graph.none')) }) : saidOf(say('graph.none')) })}
+  onblur={() => (lit = null)}
+  {onkeydown}
+>
+  <CoresGrid {groups} {crowded}>
+    {#snippet map(group)}
+      <div class="axes">
+        <CoresKind
+          start={group.start} count={group.count} {columns} {frame} {width} {look}
+          least={crowded ? mapRow(order.length) * group.count : 0}
+          column={lit && column} {core}
+          onpoint={(column, core) => (lit = { column, core })}
+          onleave={() => (lit = null)}
+        />
+        {#if group === groups.at(-1)}<div class="hours" aria-hidden="true">{#each hours as { at, text } (text)}<span style:left="{at.toFixed(2)}%">{text}</span>{/each}</div>{/if}
+      </div>
+    {/snippet}
+  </CoresGrid>
 </div>
 
 <style>
-  .axes { display: flex; flex-direction: column; }
-  .map { flex: 1; position: relative; background: var(--press); touch-action: pan-y; }
   .map:focus-visible { outline-offset: 3px; }
-  .map .reading g:not(.now) { opacity: .4; }
-  .map .reading path { opacity: revert-layer; }
-  /* The one that is being read, however low its row is. */
-  .map i { position: absolute; border-radius: 1px; outline: 1.5px solid var(--fg); pointer-events: none; }
+  .axes { display: flex; flex-direction: column; }
   .hours { position: relative; height: 17px; overflow: clip; font-size: 11px; line-height: 13px; color: var(--muted); }
   .hours span { position: absolute; top: 4px; padding-left: 4px; border-left: 1px solid var(--hair); }
 </style>

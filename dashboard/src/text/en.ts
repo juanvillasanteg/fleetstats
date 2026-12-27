@@ -407,6 +407,7 @@ export const en = {
   'cores.efficiency': 'Efficiency',
   'cores.one': 'Core {core}',
   'cores.one.at': 'Core {core}: {value}',
+  'cores.one.of': '{kind}, {one}',
   'cores.label': { one: '{count} core, now', other: '{count} cores, now' },
   'cores.map': 'Load of each core over the {time}',
   'cores.graph': 'Core {core}, {time}',

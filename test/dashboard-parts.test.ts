@@ -3,7 +3,7 @@
 // is invented.
 import { assert, describe, test } from 'orca/testing'
 import { runInNewContext } from 'node:vm'
-import { coreBars, coreLabels, coreSlots, mapColumn } from '../dashboard/src/charts/cores.ts'
+import { coreBars, coreLabels, coreSlots, mapColumn, mapRow } from '../dashboard/src/charts/cores.ts'
 import { shapesOf } from '../dashboard/src/charts/plan.ts'
 import { frameOf, isIn } from '../dashboard/src/charts/slots.ts'
 import { coreHistory } from '../dashboard/src/data/cores.ts'
@@ -1218,10 +1218,11 @@ describe('the cores over time', () => {
     assert.deepEqual([percent(read.value!), highOf(read, percent), highOf({ ...read, value: 80 }, percent), highOf({ ...read, value: null }, percent)], ['25%', '80%', null, null])
     assert.ok(shapesOf(own, { style: 'bars', heat: false }, slots, frame, { width: 60, height: 22 }, null).every(({ ink }) => !ink.includes('peak')))
   })
-  test('any number of cores fits in the width', () => {
+  test('any number of cores fits in the width, and in the height of the map', () => {
     for (const count of [1, 4, 16, 64, 128, 256]) {
       const slots = coreSlots([{ start: 0, count }], 320)
       assert.ok(slots.every(({ width }) => width > 0) && slots.at(-1)!.x + slots.at(-1)!.width <= 320, String(count))
+      assert.ok(mapRow(count) * count <= 256 && mapRow(count) >= 1, String(count))
     }
     const [performance, efficiency] = [coreSlots([{ start: 4, count: 10 }, { start: 0, count: 4 }], 320)[0]!, coreSlots([{ start: 4, count: 10 }, { start: 0, count: 4 }], 320)[10]!]
     assert.deepEqual([performance.core, efficiency.core], [4, 0])

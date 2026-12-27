@@ -18,8 +18,10 @@
   :global(.light) button[aria-pressed='true'] { background: var(--bg); box-shadow: 0 1px 2px rgb(0 0 0 / .16); }
   /* Each is as wide as when it is chosen, in bold, so that choosing moves none of them. */
   .segments:not(.small) button::after { content: attr(data-text); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 600; }
-  .small { margin: -3px 0; background: var(--track); }
-  .small button { flex: none; padding: 1px 9px; font-size: 11px; line-height: 18px; }
+  /* In a row with no room for all of it, the space at the sides of each word gives way. */
+  .small { --side: 9px; flex: 0 1000 auto; margin: -3px 0; background: var(--track); }
+  .small button { flex: 0 1 auto; display: grid; grid-template-columns: minmax(1px, var(--side)) auto minmax(1px, var(--side)); padding: 1px 0; font-size: 11px; line-height: 18px; }
+  .small button::before, .small button::after { content: ''; }
   @media (max-width: 350px) { button { padding: 2px 6px; font-size: 11px; } }
-  @media (max-width: 270px) { button { padding: 2px 3px; } .small button { padding: 1px var(--side, 6px); } }
+  @media (max-width: 270px) { button { padding: 2px 3px; } .small { --side: 6px; } }
 </style>
