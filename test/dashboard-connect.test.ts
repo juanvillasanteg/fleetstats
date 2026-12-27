@@ -68,9 +68,9 @@ describe('what is not right is said beside its own field', () => {
 
   test('in few words, that say what goes there', () => {
     assert.deepEqual(Object.keys(wrong({ address: 'a b', user: '-l', port: '0', key: 'key' })), ['address', 'user', 'port', 'key'])
-    assert.match(wrong({ address: 'server/x' }).address!, /^Write a name or an address/)
+    assert.match(wrong({ address: 'server/x' }).address!, /^A name or an address/)
     assert.match(wrong({ address: 'ssh -J bastion server' }).address!, /^Only -p, -l and -i /)
-    assert.match(wrong({ address: 'fe80::1%eth0' }).address!, /SSH configuration/)
+    assert.match(wrong({ address: 'fe80::1%eth0' }).address!, /SSH config/)
     for (const user of ['CORP\\me', 'a b', '$USER', '%u', 'me:secret']) assert.match(wrong({ address: 'server', user }).user!, /^Only letters/, user)
     for (const port of ['0', '65536', 'ssh', '-1', '22.0', '1e3', '0x16', '２２']) assert.equal(wrong({ address: 'server', port }).port, 'From 1 to 65535', port)
     // What came in the address is said where it goes.
@@ -80,8 +80,8 @@ describe('what is not right is said beside its own field', () => {
 
   test('of where the key is: what is missing, or what it cannot have', () => {
     const key = (text: string, windows = false) => wrong({ address: 'server', key: text }, windows).key
-    for (const text of ['key', '.ssh/key', '../key', '~', '~/', '~someone/key', '/folder/', '//server/key', 'none']) assert.equal(key(text), 'Write the whole path, from / or ~/', text)
-    for (const text of ['key', '\\key', 'C:key', '\\\\server\\share\\key', '/home/me/key', 'C:\\folder\\']) assert.equal(key(text, true), 'Write the whole path, from C:\\ or ~/', text)
+    for (const text of ['key', '.ssh/key', '../key', '~', '~/', '~someone/key', '/folder/', '//server/key', 'none']) assert.equal(key(text), 'The whole path, from / or ~/', text)
+    for (const text of ['key', '\\key', 'C:key', '\\\\server\\share\\key', '/home/me/key', 'C:\\folder\\']) assert.equal(key(text, true), 'The whole path, from C:\\ or ~/', text)
     assert.equal(key('~/my$key%h'), 'It cannot have $ %')
     assert.equal(key('${HOME}/key'), 'It cannot have $ { }')
     assert.equal(key('C:\\Users\\me\\key'), 'It cannot have : \\', 'which is not a path here')

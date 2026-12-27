@@ -1,8 +1,15 @@
-<!-- A word or two, and all that they stand for, for whoever points at them and for a screen reader. -->
+<!-- A word or two, with their icon if they have one, and all that they stand for, for whoever points at them and for
+     a screen reader. -->
 <script lang="ts">
   import type { ClassValue } from 'svelte/elements'
   import type { Note } from '../model/view.ts'
-  let { note, class: name }: { note: Note; class?: ClassValue } = $props()
+  import Icon from './Icon.svelte'
+  import type { IconName } from './icons.ts'
+  let { note, icon, class: name }: { note: Note; icon?: IconName; class?: ClassValue } = $props()
 </script>
 
-{#if note.text}<span class={name} title={note.why || undefined}>{note.text}{#if note.why}<span class="spoken">. {note.why}</span>{/if}</span>{/if}
+{#if note.text}<span class={[icon && 'iconed', name]} title={note.why || undefined}>{#if icon}<Icon name={icon} size={13} /><span class="cut">{note.text}</span>{:else}{note.text}{/if}{#if note.why}<span class="spoken">. {note.why}</span>{/if}</span>{/if}
+
+<style>
+  .iconed { position: relative; min-width: 0; display: flex; align-items: center; gap: 6px; }
+</style>

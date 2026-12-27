@@ -588,7 +588,7 @@ describe('the rest of the components', () => {
     assert.deepEqual([card.figure, card.note.text, card.blocks.length], [null, 'Not read now', 1])
   })
   test('an Apple chip has one memory, and says so', () => {
-    assert.equal(rows(panelOf('gpu', named('one', 'local').host))['Memory'], '24 GB, one for the CPU and the GPU')
+    assert.equal(rows(panelOf('gpu', named('one', 'local').host))['Memory'], '24 GB, shared with the CPU')
   })
   test('a laptop with Windows says why its GPU has no temperature', () => {
     const { text, why } = blockOf(panelOf('gpu', named('three', 'local').host).blocks, 'graph')!.chart.note
@@ -932,7 +932,7 @@ describe('a battery', () => {
     })
     test('that are none when it is full, whether any went in before or not', () => {
       const full = { state: 'charged', ...PLUGGED, percent: 100 }
-      for (const before of [40, 0]) assert.deepEqual(told(flowing((minute) => (minute < -10 ? before : 0), full)), ['charged', null, 'nothing goes in or out, 0 W'], String(before))
+      for (const before of [40, 0]) assert.deepEqual(told(flowing((minute) => (minute < -10 ? before : 0), full)), ['charged', null, 'in or out, 0 W'], String(before))
       const scaleOf = (now: number) => flowIn(flowing((minute) => (minute < -1 ? 0 : now), full))!.marks.map(({ text }) => text)
       for (const now of [0, 3]) assert.deepEqual(scaleOf(now), ['10 W', '0', '10 W'], 'the first watts move nothing')
       // What nobody read is no zero, neither before nor now.
@@ -1149,8 +1149,8 @@ describe('processes', () => {
     assert.equal(of(answer({}, { pid: [10, 10, 12, 13] })).rows.length, 3)
   })
   test('when only the busiest come, it is said, and how old they are', () => {
-    assert.equal(aboutList(of(answer()), NOW), '4 processes · CPU of the whole processor')
-    assert.equal(aboutList(of(answer({ scope: 'top', total: 412, takenAt: NOW - 3 * MIN }), 'core'), NOW), 'The 4 busiest of 412 · listed 3 min ago · CPU of one core, so it can pass 100%')
+    assert.equal(aboutList(of(answer()), NOW), '4 processes')
+    assert.equal(aboutList(of(answer({ scope: 'top', total: 412, takenAt: NOW - 3 * MIN }), 'core'), NOW), 'The 4 busiest of 412 · listed 3 min ago · 100% is one core')
     assert.equal(of(answer({ truncated: true })).complete, false)
   })
   test('why there are none', () => {

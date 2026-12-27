@@ -31,7 +31,8 @@ These are settled. Do not reopen them while working on something else.
 - The CPU of the overview is drawn as on the page of its host, and which part is which is told only there.
 - What touches in a graph can be told apart by how light it is, in every palette, style and theme: `interactions.ts` measures it.
 - Red is only a warning: something is over its limit, or the key of a host over SSH has changed. Temperatures have no limit, because each chip has its own.
-- Icons have no colour: they are grey, or as the text beside them.
+- An icon or two words come before a sentence: what a person has to do is a line, and what explains it is said on pointing, under "More" or in `docs/`. Each icon means one thing in the whole panel, and a screen reader has it in words.
+- Icons have no colour: they are grey, or as the text beside them. The one exception is the green tick of a test over SSH that went well.
 - Pointing at a graph shows the figures of that graph and of no other.
 
 ## How to work

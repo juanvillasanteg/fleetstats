@@ -5,6 +5,7 @@ import { say } from '../text/index.ts'
 import { localSystem } from './fleet.ts'
 import { canSsh, readingOf } from './ssh.ts'
 import { isRead } from './status.ts'
+import type { Line } from './view.ts'
 
 /** What there is to say of a host that has only what Orca tells of it. `plugin` is why: it is not there, it is and
  *  does not run, it runs and its readings do not arrive, its Orca has no plugins, or Orca does not say. */
@@ -25,7 +26,19 @@ export function moreOf(machine: MachineView, now: number): More | null {
 }
 
 /** What is read of it now, in a sentence or in a few words. */
-export const readNow = (machine: MachineView): string => (machine.online && machine.tier === 'basic' ? say(machine.cpu.percent === null ? 'more.now.memory' : 'more.now') : readingOf(machine))
+export function readNow(machine: MachineView): string {
+  if (machine.online && machine.tier === 'basic') return say(machine.cpu.percent === null ? 'more.now.memory' : 'more.now')
+  const { text, why } = readingOf(machine)
+  return why || text
+}
+
+/** The steps to add one with Orca, before what is to be written in a terminal. */
+export const stepsToAdd = (): Line[] => (['add.share', 'add.pair', 'add.install'] as const).map((key) => ({ icon: null, text: say(key) }))
+/** What there is to do on a host that has the plugin, or may have it. */
+export function toDoOn(plugin: More['plugin']): Line[] {
+  if (plugin === 'absent' || plugin === 'unsupported') return []
+  return [{ icon: plugin === 'unknown' ? 'plug' : 'on', text: say(`more.plugin.${plugin}.do`) }]
+}
 
 /** A name that every terminal takes as it is between double quotes: Bash, Zsh, PowerShell and cmd.exe among them. It
  *  has nothing that ends them, names a variable or runs something, nor begins as an option does. */
