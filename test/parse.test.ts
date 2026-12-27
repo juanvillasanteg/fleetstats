@@ -128,6 +128,7 @@ describe('findPluginKeys', () => {
 
   test('is unknown (null) when the list could not be read', () => {
     assert.equal(findPluginKeys(parseEnvelope(fixtureText('error-unknown-environment.json')), ['fleetstats', 'fleet-monitor']), null)
+    for (const result of [null, {}, { plugins: null }]) assert.equal(findPluginKeys(parseEnvelope(JSON.stringify({ ok: true, result })), READ_PLUGIN_IDS), null, 'no list does not say that it is not there')
   })
 })
 

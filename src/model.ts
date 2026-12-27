@@ -594,8 +594,8 @@ export type MachineState = {
   /** Orca's command does not take that name for it, only its id: to Orca another host has it too, it is not
    *  written quite so there, or it is a word that stands for something else. */
   idOnly?: true
-  /** Since when, on this clock, it answers and there is only what Orca tells of it: since it was reached, or
-   *  since its own readings stopped. Absent otherwise. */
+  /** Since when, on this clock, it answers and there is only what Orca tells of it: since it was reached, its own
+   *  readings stopped, its plugin was installed or, if later, this desktop began to read again. Absent otherwise. */
   basicSince?: number
   kind: 'local' | 'remote'
   tier: Tier

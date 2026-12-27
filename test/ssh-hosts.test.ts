@@ -217,7 +217,7 @@ describe('a host that Orca did not have, and has now', () => {
         return okResult(envelope({ lines: [{ ts: time.now(), level: 'log', line }] }))
       }
       if (args[1] === 'list' && args.includes('--environment') && paired.none) return errorResult('runtime_error', 'Plugin service is not available on this runtime')
-      return okResult(args.includes('--environment') && paired.hostname ? plugin : envelope({}))
+      return okResult(args.includes('--environment') && paired.hostname ? plugin : envelope({ plugins: [] }))
     }
     const w = await worker(ssh, { time, storage: { sshHosts: { rev: 1, hosts: { 'ssh-1': { alias: 'box', only: true } } } }, respond })
     await w.ask('fleet.snapshot')

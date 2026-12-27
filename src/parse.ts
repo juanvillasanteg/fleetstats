@@ -194,6 +194,8 @@ export function findPluginKeys(envelope: Envelope, pluginIds: readonly string[])
     return envelope.message.startsWith('Plugin service is not available') ? { state: 'unsupported', keys: [] } : null
   }
   const list = record(envelope.result).plugins
+  // Without a list it has not said that it is not there.
+  if (!Array.isArray(list)) return null
   const matches: { key: string; status: string; isDev: boolean }[] = []
   for (const entry of firstEntries(list, COUNT_LIMITS.plugins)) {
     const p = record(entry)

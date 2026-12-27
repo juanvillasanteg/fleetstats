@@ -1214,58 +1214,53 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.deepEqual(await sshAsked(page), [], 'and nothing is connected to')
     }))
 
-  test('that is a strip from side to side of the card, a target of its own that lights up as one, and the card can be dragged from there', () =>
+  test('that line is a target of its own, which lights up within the card: the rest of the card opens the host, and it can be dragged from there', () =>
     on({ scene: 'basic', live: false }, async (page) => {
       const host = page.locator('.host[data-id="basic"]')
-      const strip = more(page, 'basic')
-      for (const width of [264, 406]) {
+      const line = more(page, 'basic')
+      /** How far in the card is what the line paints around it: its light or, with the focus, its ring. */
+      const within = (what: 'light' | 'ring'): Promise<number[]> =>
+        line.evaluate((line, what) => {
+          const [card, box] = [line.closest('.host')!, line].map((one) => one.getBoundingClientRect()) as [DOMRect, DOMRect]
+          const [light, own] = [getComputedStyle(line, '::before'), getComputedStyle(line)]
+          const ring = -parseFloat(own.outlineWidth) - parseFloat(own.outlineOffset)
+          const [top, right, bottom, left] = what === 'ring' ? [ring, ring, ring, ring] : [light.top, light.right, light.bottom, light.left].map(parseFloat) as [number, number, number, number]
+          return [box.top + top - card.top, card.right - box.right + right, card.bottom - box.bottom + bottom, box.left + left - card.left]
+        }, what)
+      for (const width of [240, 264, 350, 406, 540]) {
         await page.setViewportSize({ width, height: 900 })
         await drawn(page)
-        const [card, box] = [(await host.boundingBox())!, (await strip.boundingBox())!]
-        const near = (one: number, other: number): boolean => Math.abs(one - other) < 0.6
-        assert.ok(near(box.x, card.x) && near(box.width, card.width) && near(box.y + box.height, card.y + card.height), `${width}: ${JSON.stringify([card, box])}`)
-        assert.notEqual(await strip.evaluate((strip) => getComputedStyle(strip).borderTopWidth), '0px')
-        assert.equal(await strip.evaluate((strip) => getComputedStyle(strip, '::before').inset), '0px', `what lights up, at ${width}`)
-        // The text begins where that of the card does, and the arrow is under its arrow.
-        const edges = await host.evaluate((card) => {
-          const at = (what: string): DOMRect => card.querySelector(what)!.getBoundingClientRect()
-          const text = document.createRange()
-          text.selectNodeContents(card.querySelector('.offer span')!)
-          return [text.getBoundingClientRect().left - at('.parts').left, at('.offer .icon').right - at('header > .right').right]
-        })
-        assert.ok(edges.every((by) => Math.abs(by) < 1.5), `${width}: ${edges}`)
+        await line.press('Shift')
+        for (const what of ['light', 'ring'] as const) {
+          const by = await within(what)
+          assert.ok(by.every((px) => px >= 5), `${what}, ${width} px: ${by}`)
+        }
       }
-      const light = (): Promise<unknown[]> => host.evaluate((card) => [getComputedStyle(card).backgroundColor, getComputedStyle(card.querySelector('.offer')!, '::before').opacity])
+      await page.setViewportSize({ width: 406, height: 900 })
+      const lit = (): Promise<unknown[]> => host.evaluate((card) => [getComputedStyle(card).backgroundColor, getComputedStyle(card.querySelector('.offer')!, '::before').opacity])
       await page.mouse.move(1, 1)
-      const [dark] = await light()
-      await strip.hover({ position: { x: 3, y: 4 } })
-      assert.deepEqual(await light(), [dark, '1'], 'the strip and not the card')
+      const [rest] = await lit()
+      await line.hover()
+      assert.deepEqual(await lit(), [rest, '1'], 'the line and not the card')
       await host.locator('.how').hover()
-      assert.equal((await light())[1], '0')
-      const { x, y, height, width } = (await strip.boundingBox())!
-      const { height: tall } = (await host.boundingBox())!
+      assert.equal((await lit())[1], '0')
+      const { x, y, height } = (await line.boundingBox())!
+      const { y: top, height: tall } = (await host.boundingBox())!
       await page.mouse.move(x + 10, y + height / 2)
       await page.mouse.down()
       await page.mouse.move(x + 10, y + height / 2 + tall + 40, { steps: 8 })
       await page.mouse.up()
       await page.waitForFunction(() => !document.querySelector('.lifted'))
       assert.deepEqual([(await order(page)).slice(0, 3), await layers(page)], [['local', 'basic-mac', 'basic'], ['overview']])
-      await strip.press('Alt+ArrowUp')
+      await line.press('Alt+ArrowUp')
       assert.deepEqual((await order(page)).slice(0, 3), ['local', 'basic', 'basic-mac'])
-      // From one end to the other, and just over it the card.
-      for (const at of [2, width - 3]) {
-        await strip.click({ position: { x: at, y: height / 2 } })
-        await adding(page).waitFor()
-        await page.keyboard.press('Escape')
-        await adding(page).waitFor({ state: 'detached' })
-      }
-      const box = (await strip.boundingBox())!
-      await page.mouse.click(box.x + 30, box.y - 4)
+      // Beside it, at the same height.
+      await host.click({ position: { x: 300, y: y + height / 2 - top } })
       await page.locator('[data-layer="page"] h1', { hasText: 'ci-runner-07' }).waitFor()
       assert.deepEqual(await layers(page), ['page'])
     }))
 
-  test('the card with that strip is as tall as it has to be: its graphs grow as those of the others, and no more', async () => {
+  test('the card with that line is as tall as it has to be: its graphs grow as those of the others, and no more', async () => {
     for (const width of [264, 406]) {
       await on({ scene: 'basic', live: false, width, height: 1_000 }, async (page) => {
         await page.evaluate(() => window.fake.change((all) => all.slice(0, 3)))

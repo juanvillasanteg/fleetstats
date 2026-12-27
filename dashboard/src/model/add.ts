@@ -1,5 +1,6 @@
 // What is said to add another computer, or to see more of one that has only what Orca tells of it.
 import type { BeaconState, MachineView } from '../../../src/model.ts'
+import { hasNoPlugin } from '../../../src/same-host.ts'
 import { say } from '../text/index.ts'
 import { localSystem } from './fleet.ts'
 import { canSsh, readingOf } from './ssh.ts'
@@ -9,15 +10,16 @@ import { isRead } from './status.ts'
  *  does not run, it runs and its readings do not arrive, its Orca has no plugins, or Orca does not say. */
 export type More = { plugin: BeaconState['remotePlugin']; /** It can be read over SSH. */ ssh: boolean }
 
-/** For this long a host may only be on its way to being read in full: it takes some seconds from when it is
- *  reached or this computer wakes up, and one read of its log that fails is tried again within this. */
+/** For this long a host that may have the plugin may only be on its way to being read in full: it takes some seconds
+ *  from when it is reached or this computer wakes up, and one read of its log that fails is tried again within this. */
 export const FOUND_OUT_MS = 60_000
 
-/** That there is more to see of a paired host; null of any other, and until that is known. One that was set up over
- *  SSH says itself what is wrong. */
+/** That there is more to see of a paired host; null of any other, and until that is known: at once if its Orca says
+ *  that it has no plugin. One that was set up over SSH says itself what is wrong. */
 export function moreOf(machine: MachineView, now: number): More | null {
-  const { ssh, basicSince = now, beacon } = machine
-  return !ssh && isRead(machine) && now - basicSince >= FOUND_OUT_MS ? { plugin: beacon.remotePlugin, ssh: canSsh(machine) } : null
+  const { ssh, basicSince, beacon: { remotePlugin: plugin } } = machine
+  if (ssh || basicSince === undefined || !isRead(machine)) return null
+  return hasNoPlugin(plugin) || now - basicSince >= FOUND_OUT_MS ? { plugin, ssh: canSsh(machine) } : null
 }
 
 /** What is read of it now, in a sentence or in a few words. */

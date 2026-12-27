@@ -23,12 +23,14 @@ describe('that there is more to see of a host', () => {
     }
   })
 
-  test('is not said until it has had time to be read in full, whatever is known of its plugin', () => {
-    for (const machine of SCENES.basic(NOW).slice(1)) {
+  test('is said at once where Orca has said that it is not there or that it has no plugins, and of the rest once they have had time to be read in full', () => {
+    const early = SCENES.basic(NOW).slice(1).map((machine) => {
       const { basicSince: _, ...rest } = machine
-      assert.deepEqual([said(rest), said({ ...rest, basicSince: NOW - FOUND_OUT_MS + 1 })], ['', ''], machine.name)
-      assert.notEqual(said({ ...rest, basicSince: NOW - FOUND_OUT_MS }), '')
-    }
+      assert.equal(said(rest), '', `${machine.name}: it is read in full`)
+      assert.equal(said({ ...rest, basicSince: NOW - FOUND_OUT_MS }), said(machine))
+      return said({ ...rest, basicSince: NOW - FOUND_OUT_MS + 1 })
+    })
+    assert.deepEqual(early, ['absent, ssh', 'absent, ssh', 'absent', 'unsupported, ssh', '', '', '', ''])
   })
 
   test('what is read of one now is said too', () => {

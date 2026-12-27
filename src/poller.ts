@@ -37,7 +37,7 @@ import { clipText, isPluginKey, TEXT_LIMITS } from './bounds.ts'
 import type { CommandResult, CommandRunner } from './cli.ts'
 import type { DailyTraffic } from './daily-traffic.ts'
 import { problemOf, type RemoteReader } from './ssh.ts'
-import { isSameHost, isSameName, type Known } from './same-host.ts'
+import { hasNoPlugin, isSameHost, isSameName, type Known } from './same-host.ts'
 import { isAdded, type Kept } from './ssh-hosts.ts'
 import { MAC_FIGURES_MAX_AGE_MS, memoryElevated, memoryReasons, memorySummary, type HealthSettings, type MemoryRules } from './health.ts'
 import { LongCoreRing, MAX_CORES_KEPT } from './core-history.ts'
@@ -312,6 +312,10 @@ export class FleetPoller {
   /** When the poller's 1 s tick last ran, and when it last came after a long gap (sleep). */
   private lastTickAt: number | null = null
   private resumedAt: number | null = null
+  /** When its tick last read the machines, and when it last did again after a long gap: this desktop was asleep,
+   *  or no panel was open and it reads nothing then. */
+  private readingAt: number | null = null
+  private startedOverAt = -Infinity
   private idleWaiters: (() => void)[] = []
 
   constructor(deps: PollerDeps, settings: PollerSettings) {
@@ -621,6 +625,8 @@ export class FleetPoller {
     for (const slot of [...this.slots.values()]) this.reassessBeacon(slot, now)
     const fast = this.mode(now) === 'fast'
     if (!fast && this.deps.idleWhenSlow?.()) return
+    if (this.readingAt !== null && now - this.readingAt > TICK_GAP_MS) this.startOver(now)
+    this.readingAt = now
     if (!this.envBusy && now >= this.envDue && this.hasRoom('main')) {
       void this.refreshEnvironments()
     }
@@ -640,6 +646,24 @@ export class FleetPoller {
     if (!this.nameBusy && now >= this.nameDue && this.hasRoom('main')) {
       void this.refreshLocalName()
     }
+  }
+
+  /** Nothing has been read for a while: what is known is from before that, and each machine with only what Orca
+   *  tells of it may be on its way to being read in full, as when it was reached. */
+  private startOver(now: number): void {
+    this.startedOverAt = now
+    for (const slot of this.slots.values()) {
+      if (slot.state.basicSince === undefined) continue
+      this.forgetNoPlugin(slot)
+      delete slot.state.basicSince
+      this.remerge(slot, false)
+    }
+    this.changed()
+  }
+
+  /** That it had no plugin may not be so any more. The keys of one that has it are kept: its log is read by them. */
+  private forgetNoPlugin(slot: Slot): void {
+    if (hasNoPlugin(slot.plugin?.state)) slot.plugin = null
   }
 
   // --- scheduling -----------------------------------------------------------------------------
@@ -969,6 +993,7 @@ export class FleetPoller {
     if (slot.failures >= 2 || slot.status !== 'online') {
       slot.status = 'offline'
       slot.beaconFresh = false
+      this.forgetNoPlugin(slot)
     }
     // Its memory came from Orca's diagnostics, or it is now offline: that reading stopped.
     if (before.memory?.source === 'orca' || slot.status === 'offline') {
@@ -978,11 +1003,17 @@ export class FleetPoller {
   }
 
   private async readPluginKeys(slot: Slot): Promise<void> {
+    const askedAt = this.deps.now()
     const { envelope } = await this.callCli(['plugin', 'list', '--environment', slot.id, '--json'])
     if (this.stopped || this.slots.get(slot.id) !== slot) return
     const now = this.deps.now()
-    slot.keysReadAt = now
     const info = findPluginKeys(envelope, this.deps.pluginIds)
+    if (askedAt < this.startedOverAt && hasNoPlugin(info?.state)) {
+      // It may be from before this desktop slept.
+      slot.due.keys = now
+      return
+    }
+    slot.keysReadAt = now
     if (!info) {
       // An older Orca, plugins turned off there, or a failing call: ask less and less often.
       slot.keyFailures += 1
@@ -993,6 +1024,8 @@ export class FleetPoller {
     slot.keyFailures = 0
     slot.callFailed = false
     const changed = JSON.stringify(info.keys) !== JSON.stringify(slot.plugin?.keys ?? [])
+    // Installed meanwhile: its first readings are on their way.
+    if (hasNoPlugin(slot.plugin?.state) && !hasNoPlugin(info.state)) delete slot.state.basicSince
     slot.plugin = info
     if (changed) {
       slot.keyIndex = 0

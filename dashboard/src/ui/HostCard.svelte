@@ -57,18 +57,18 @@
     <Coming age={card.coming} />
   {/if}
   {#if card.more}
-    <button type="button" class="tap offer" onclick={only(onmore)} aria-label={say('more.title', { host: card.name })}><span>{say('more.open')}</span><Icon name="right" size={12} /></button>
+    <button type="button" class="tap offer" onclick={only(onmore)} aria-label={say('more.title', { host: card.name })}>{say('more.open')}<Icon name="right" size={11} /></button>
   {/if}
 </section>
 
 <style>
-  .host { --side: 14px; padding: 11px var(--side) 12px; cursor: pointer; }
+  .host { padding: 11px 14px 12px; cursor: pointer; }
   /* The hosts share the height there is, and what each one gains is for its graphs, up to 120 px:
      a card is that and 152 px of text, or 113 without figures under the graphs. */
   .host.live { flex: 1 0 auto; max-height: var(--tall); display: flex; flex-direction: column; }
   .host > :global(.coming) { flex: 1; min-height: calc(var(--least) - 70px); margin-top: 7px; }
   .host.live.short { max-height: calc(120px + 113px); }
-  .host.live.short:has(.offer) { max-height: calc(120px + 140px); }
+  .host.live.short:has(.offer) { max-height: calc(120px + 137px); }
   /* It can be dragged from anywhere: this only says so. */
   .grip { position: absolute; left: 50%; top: 4px; width: 26px; height: 3px; margin-left: -13px; border-radius: 2px; background: var(--muted); opacity: 0; transition: opacity .12s; }
   .host:hover .grip { opacity: .6; }
@@ -84,12 +84,10 @@
   .host :global(.tap:is(:hover, :focus-visible, :has(:focus-visible)) .icon) { opacity: 1; }
   .host :global(.tap:hover .name) { color: var(--fg); }
 
-  /* A strip at the foot of the card, from side to side, which lights up as one. */
-  .offer { display: flex; align-items: center; justify-content: space-between; margin: 8px calc(-1 * var(--side)) -12px; padding: 7px var(--side) 8px; border-top: 1px solid var(--hair); border-radius: 0 0 18px 18px; font-size: 11px; line-height: 15px; color: var(--muted); }
+  /* There where a card has the figures under its graphs, which such a host does not have. */
+  .offer { align-self: flex-start; display: flex; align-items: center; gap: 3px; margin-top: 9px; font-size: 11px; line-height: 15px; color: var(--muted); }
   .offer:hover { color: var(--fg); }
-  .offer:focus-visible { outline-offset: -3px; }
-  .host .tap.offer::before { inset: 0; border-radius: inherit; }
-  .host .offer > :global(.icon) { display: block; margin: -1px 0 0; color: inherit; opacity: 1; }
+  .host .offer > :global(.icon) { display: block; margin: 0; color: inherit; opacity: 1; }
 
   header { display: flex; align-items: center; gap: 13px; min-width: 0; white-space: nowrap; }
   header > :global(.system-icon) { margin-right: -7px; }
@@ -108,7 +106,7 @@
 
   @media (max-width: 395px) { .host :global(.top .icon) { display: none; } }
   @media (max-width: 350px) {
-    .host { --side: 11px; }
+    .host { padding-left: 11px; padding-right: 11px; }
     .host:has(.battery) .tag { display: none; }
     header { gap: 8px; }
     header > :global(.system-icon) { margin-right: -2px; }
