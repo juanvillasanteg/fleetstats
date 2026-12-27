@@ -11,6 +11,7 @@
 //           said with `host` instead
 //   style, colors, rate, minutes, cores, scale, sort, order
 //           what a person chooses in the panel, when it is not what it starts with (prefs.ts)
+//   peaks=1 how high each bar got is drawn over it
 //   unit    fahrenheit: the plugin's settings in Orca say so
 //   bar     off, or all: what they say of the status bar, when it is not this computer
 //   save    refused: Orca does not let them be changed
@@ -71,6 +72,7 @@ export function readAddress(search: string): Address {
     ...Object.fromEntries(query),
     rate: Number(query.get('rate')),
     minutes: Number(query.get('minutes')),
+    peaks: query.get('peaks') === '1',
     order: query.getAll('order'),
     page,
     panel: { host: query.get('host') ?? page, part: query.get('part') }
@@ -108,6 +110,7 @@ export function writeAddress({ scene, theme, width, height, live, broken, wait, 
     query.set('part', prefs.panel.part)
   }
   for (const key of ['style', 'colors', 'rate', 'minutes', 'cores', 'scale', 'sort'] as const) if (prefs[key] !== DEFAULTS[key]) query.set(key, String(prefs[key]))
+  if (prefs.peaks) query.set('peaks', '1')
   for (const id of prefs.order) query.append('order', id)
   if (fahrenheit) query.set('unit', 'fahrenheit')
   if (statusBar !== 'local') query.set('bar', statusBar)

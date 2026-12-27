@@ -8,7 +8,7 @@ import { coreHistory, type Cores } from '../dashboard/src/data/cores.ts'
 import { CORE_MINUTES } from '../dashboard/src/data/past.ts'
 import { MINUTES } from '../dashboard/src/data/prefs.ts'
 import type { Fleet, Machine } from '../dashboard/src/model/fleet.ts'
-import { addUp, divide, divideAll, divideCores, divideDemo, divideEstimate, plainSpec, readAt, spanOf, waysOf, type Divided, type Read, type Toned } from '../dashboard/src/model/graph.ts'
+import { addUp, divide, divideAll, divideCores, divideDemo, divideEstimate, plainSpec, readAt, spanOf, waysOf, withPeaks, type Divided, type Read, type Toned } from '../dashboard/src/model/graph.ts'
 import { cardOf, shown, specsOf } from '../dashboard/src/model/host.ts'
 import { cardsOf, hostOf, panelOf, partsOf } from '../dashboard/src/model/page.ts'
 import { processesOf } from '../dashboard/src/model/processes.ts'
@@ -348,6 +348,35 @@ describe('the last bar of every graph there is', () => {
       }
     }
     assert.deepEqual([...seen].sort(), ['bat', 'cput', 'cpuw', 'down', 'dr', 'dw', 'flow', 'gpu', 'gput', 'gpuw', 'mem', 'power', 'pressure', 'sys', 'tot', 'up', 'user', 'vram'])
+  })
+})
+
+describe('the peaks over the bars of every graph there is', () => {
+  test('are never over the top of it, nor under its bar, and change nothing else', () => {
+    const seen = new Map<string, number>()
+    for (const scene of ['three', 'macs', 'linux', 'laptops', 'batteries', 'limit', 'odd', 'restarted'] as const) for (const period of PERIODS) {
+      const { machines } = sent(scene, NOW)
+      const fleet = fleetOf(lookedAt(machines, period), period, NOW)
+      for (const machine of fleet.machines) {
+        const host = hostOf(machine, fleet, null, processesOf(machine, null, 'machine'))
+        for (const drawn of drawnIn(partsOf(host).flatMap(({ part }) => panelOf(part, host).blocks))) for (const width of WIDTHS) {
+          const charts = chartsOf(drawn)
+          const divided = divideAll(charts, 'bars', width, period, NOW)
+          withPeaks(charts, divided).forEach(({ frame, slots }, i) => {
+            const chart = charts[i]!
+            const highs = slots.flatMap((slot) => (slot?.high === undefined ? [] : [{ high: slot.high, mean: slot.mean }]))
+            // The top is a round number, which can be a thousandth short of the highest: that is not seen.
+            for (const { high, mean } of highs) assert.ok(high > mean && high * 0.999 <= chart.top, `${scene}, ${machine.name}, ${chart.id} of ${period / MIN} min: ${mean} to ${high} of ${chart.top}`)
+            seen.set(chart.id, (seen.get(chart.id) ?? 0) + highs.length)
+            assert.deepEqual({ frame, slots: slots.map((slot) => slot && (({ high: _, ...rest }) => rest)(slot)) }, divided[i])
+          })
+        }
+      }
+    }
+    const none = [...seen].flatMap(([id, count]) => (count ? [] : [id])).sort()
+    // What fills up, a battery and what goes in and out of it; and the parts of what is known as a whole.
+    assert.deepEqual(none, ['bat', 'flow', 'mem', 'pressure', 'sys', 'user'])
+    assert.deepEqual([...seen.keys()].filter((id) => !none.includes(id)).sort(), ['cput', 'cpuw', 'down', 'dr', 'dw', 'gpu', 'gput', 'gpuw', 'power', 'tot', 'up', 'vram'])
   })
 })
 

@@ -34,6 +34,8 @@ export type Look = {
   style: Style
   /** Coloured by how high it is, in five steps. */
   heat: boolean
+  /** Over each bar, how high it got. */
+  peaks?: boolean
 }
 
 /** One path and the classes it is drawn with. */
@@ -44,6 +46,8 @@ export type Stop = { at: number; ink: '' | 'flat' | `h${0 | 1 | 2 | 3 | 4}` | 'o
 /** The side of a pixel with the space after it. */
 export const DOT = 4
 const DOT_INK = 2.5
+/** What is left between a bar and the peak over it: in most palettes the peak is as light as the weaker of two parts. */
+const APART = 1
 /** Up to where it has the first of the five colours and from where the last, in %. */
 const COLD = 38
 const WARM = 74
@@ -97,18 +101,25 @@ type Pen = Size & {
   tint(value: number, k: number): string
 }
 
-/** The average of each stretch, or the newest reading. How high it got in it is only said: over its bar, it would
- *  pass for a part of something. */
+/** The average of each stretch, or the newest reading, and how high it got in it where that is asked for. */
 function bars({ spec, slots, width, height, lit, add, tint }: Pen): void {
   const step = width / slots.length
   const inset = step * 0.14
+  const tallOf = (value: number): number => Math.max(1.5, round(within(value / spec.top, 0, 1) * height))
   slots.forEach((slot, k) => {
     if (!slot) return
-    const tall = Math.max(1.5, round(within(slot.mean / spec.top, 0, 1) * height))
     const x = round(k * step + inset)
-    const r = Math.min(2, tall)
     const right = round((k + 1) * step - inset)
-    add(`mean${tint(slot.whole ?? slot.mean, k)}${k === (lit ?? slots.length - 1) ? ' now' : ''}`, `M${x} ${height}V${round(height - tall + r)}q0 ${-r} ${r} ${-r}H${round(right - r)}q${r} 0 ${r} ${r}V${height}Z`)
+    /** Its two sides and its round top, from a foot that is still to be closed. */
+    const rise = (foot: number, tall: number, r: number): string => `M${x} ${foot}V${round(height - tall + r)}q0 ${-r} ${r} ${-r}H${round(right - r)}q${r} 0 ${r} ${r}V${foot}`
+    const tall = tallOf(slot.mean)
+    // The last ones change with each reading: they are apart from the others, which stay as they are.
+    const now = k === (lit ?? slots.length - 1) ? ' now' : ''
+    add(`mean${tint(slot.whole ?? slot.mean, k)}${now}`, `${rise(height, tall, Math.min(2, tall))}Z`)
+    if (slot.high === undefined) return
+    const [from, to] = [tall + APART, tallOf(slot.high)]
+    // The foot of the peak is hollow, as the top of the bar under it is round.
+    if (to > from) add(`peak${now}`, `${rise(round(height - from + 2), to, Math.min(2, to - from))}q0 -2 -2 -2H${round(x + 2)}q-2 0 -2 2Z`)
   })
 }
 

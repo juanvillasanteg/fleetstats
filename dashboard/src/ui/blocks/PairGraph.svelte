@@ -16,5 +16,5 @@
   }
 </script>
 
-<ChartArea drawn={pair} {axes} {height} {whose} {look} {period} {now} onread={read} />
+<ChartArea drawn={pair} {axes} {height} {whose} {look} {period} {now} keyed={under !== undefined} onread={read} />
 {#if under}<Parts {pair} reads={under === 'now' ? reads : null} {look} timed={!leads} moved={under === 'moved'} />{/if}

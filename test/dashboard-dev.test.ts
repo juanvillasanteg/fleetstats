@@ -6,7 +6,7 @@ import { DEFAULTS } from '../dashboard/src/data/prefs.ts'
 test('an address that says nothing shows three invented hosts as the panel starts', () => {
   const start = { scene: 'three', theme: 'dark', width: 406, height: null, live: true, broken: undefined, wait: undefined, over: null, write: null, try: null, aliases: null, fahrenheit: false, statusBar: 'local', refuses: false, links: true, prefs: DEFAULTS }
   assert.deepEqual(readAddress(''), start)
-  assert.deepEqual(readAddress('?scene=toString&theme=blue&width=9999&height=0&broken=yes&style=pie&rate=3&part=cpu&over=all&try=toString&aliases=many&unit=kelvin&bar=some&save=maybe&links=all'), start, 'nor does one that makes no sense')
+  assert.deepEqual(readAddress('?scene=toString&theme=blue&width=9999&height=0&broken=yes&style=pie&rate=3&peaks=yes&part=cpu&over=all&try=toString&aliases=many&unit=kelvin&bar=some&save=maybe&links=all'), start, 'nor does one that makes no sense')
   assert.equal(writeAddress(readAddress('')), '?scene=three')
 })
 
@@ -22,7 +22,7 @@ test('everything it says is written back', () => {
     '?scene=ssh&page=basic&over=ssh&try=key-changed&aliases=none',
     '?scene=three&over=ssh&write=ssh+-p+2222+me%40server&try=denied',
     '?scene=real&width=540&height=300&page=a+b%26c&part=cpu',
-    '?scene=one&style=lines&colors=heatmap&rate=500&minutes=5&cores=map&scale=core&sort=memory&order=b&order=a'
+    '?scene=one&style=lines&colors=heatmap&rate=500&minutes=5&peaks=1&cores=map&scale=core&sort=memory&order=b&order=a'
   ]) assert.equal(writeAddress(readAddress(said)).split('&').sort().join('&'), said.split('&').sort().join('&'))
 })
 

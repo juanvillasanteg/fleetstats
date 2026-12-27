@@ -16,8 +16,10 @@
     /** False when it was not kept. */
     onpick: (value: T) => void | Promise<boolean>
     about?: string
+    /** It is for something that is not chosen now: it stays as it was left. */
+    disabled?: boolean
   }
-  let { title, aside, name = title, options, value, onpick, about }: Props = $props()
+  let { title, aside, name = title, options, value, onpick, about, disabled = false }: Props = $props()
 
   /** The one that was not kept, until it is the one there is. */
   let refused = $state.raw<T | null>(null)
@@ -30,9 +32,9 @@
   }
 </script>
 
-<section class="card">
+<section class={['card', disabled && 'off']}>
   <h2>{title}{#if aside}<small>{aside}</small>{/if}</h2>
-  <Segments {name} {options} {value} onpick={pick} />
+  <Segments {name} {options} {value} {disabled} onpick={pick} />
   {#if about}<p class="about">{about}</p>{/if}
   <div role="status">{#if refused !== null}<p class="about">{say('settings.refused')}</p>{/if}</div>
 </section>
@@ -41,4 +43,5 @@
   .card > :global(.segments) { margin-top: 8px; background: var(--track); }
   .card > :global(.segments button) { padding: 3px 6px; }
   .about { margin-top: 7px; }
+  .off > :global(*) { opacity: .55; }
 </style>

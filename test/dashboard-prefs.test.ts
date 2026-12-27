@@ -1,6 +1,6 @@
 // What the panel remembers (dashboard/src/data/prefs.ts). Every value is invented.
 import { assert, test } from 'orca/testing'
-import { COLORS, DEFAULTS, loadPrefs, lookOf, savePrefs, storeOf } from '../dashboard/src/data/prefs.ts'
+import { COLORS, DEFAULTS, loadPrefs, lookOf, savePrefs, storeOf, STYLES } from '../dashboard/src/data/prefs.ts'
 
 function store(saved: Record<string, unknown> = {}) {
   const items = new Map(Object.entries(saved).map(([key, value]) => [key, typeof value === 'string' ? value : JSON.stringify(value)]))
@@ -12,7 +12,7 @@ test('bars and blue to begin with, and what was chosen afterwards', () => {
   assert.deepEqual(loadPrefs(store()), DEFAULTS)
   assert.deepEqual([DEFAULTS.style, DEFAULTS.colors], ['bars', 'blue'])
   const s = store()
-  const chosen = { ...DEFAULTS, style: 'pixels', rate: 500, cores: 'map', order: ['b', 'a'], hosts: 3, page: 'b', panel: { host: 'b', part: 'gpu' } } as const
+  const chosen = { ...DEFAULTS, style: 'pixels', peaks: true, rate: 500, cores: 'map', order: ['b', 'a'], hosts: 3, page: 'b', panel: { host: 'b', part: 'gpu' } } as const
   savePrefs(s, { ...chosen, order: [...chosen.order] })
   assert.deepEqual(loadPrefs(s), chosen)
 })
@@ -29,6 +29,13 @@ test('whoever chose a palette keeps it, or the nearest: the one by height went f
   assert.deepEqual(['cool', 'grey', 'heat', 'heatmap', 'traffic'].map(colorsOf), ['cool', 'grey', 'traffic', 'heatmap', 'traffic'])
   assert.deepEqual(['toString', null, undefined].map(colorsOf), ['blue', 'blue', 'blue'])
   assert.deepEqual(COLORS.filter((colors) => lookOf({ ...DEFAULTS, colors }).heat), ['traffic', 'heatmap'])
+})
+
+test('the peaks are off until somebody asks for them, and are of the bars alone', () => {
+  const peaksOf = (peaks: unknown) => loadPrefs(store({ [KEY]: { peaks } })).peaks
+  assert.deepEqual([undefined, null, 'true', 1, false, true].map(peaksOf), [false, false, false, false, false, true])
+  assert.deepEqual(STYLES.filter((style) => lookOf({ ...DEFAULTS, style, peaks: true }).peaks), ['bars'])
+  assert.deepEqual(STYLES.filter((style) => lookOf({ ...DEFAULTS, style }).peaks), [])
 })
 
 test('the panel that was open is still there after it has moved into another one', () => {

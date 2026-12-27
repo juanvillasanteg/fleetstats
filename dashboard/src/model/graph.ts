@@ -2,7 +2,7 @@
 // is read with the pointer or the keys.
 import { GAP_MS, HISTORY_WINDOW_MS, PARTS_KNOWN } from '../../../src/history.ts'
 import { DOT, slotsFor, type Spec, type Style } from '../charts/plan.ts'
-import { endsAt, frameOf, known, newestIn, slotsOf, type Frame, type Series, type Slot, type Span } from '../charts/slots.ts'
+import { endsAt, frameOf, highestIn, known, newestIn, slotsOf, type Frame, type Series, type Slot, type Span } from '../charts/slots.ts'
 import type { Cores } from '../data/cores.ts'
 import { clock } from '../text/figures.ts'
 import { say } from '../text/index.ts'
@@ -44,13 +44,16 @@ const endAtNewest = (divided: Divided, newest: Newest | null): Divided =>
 /** The same with nothing to tell of how high it got. */
 const level = (slots: readonly (Slot | null)[]): (Slot | null)[] => slots.map((slot) => slot && { ...slot, peak: undefined })
 
+/** Whether there is anything to tell of how high it got in a stretch. What fills up has no peaks to speak of, and
+ *  neither has a battery. Of what goes both ways, the highest is not the furthest from the middle. */
+export const hasPeaks = ({ fills, charging, bothWays }: Spec): boolean => !(fills || charging || bothWays)
+
 /** A series in as many stretches as its style draws in `width`. Bars and columns of pixels end with the newest
- *  reading, and a line gets to it by itself. What fills up has no peaks to speak of, and neither has a
- *  battery. Of what goes both ways, the highest is not the furthest from the middle. */
+ *  reading, and a line gets to it by itself. */
 export function divide(spec: Spec, style: Style, width: number, period: number, now: number): Divided {
   const frame = frameOf(period, slotsFor(style, width), now)
   const slots = slotsOf(spec.series, frame)
-  const divided = { frame, slots: spec.fills || spec.charging || spec.bothWays ? level(slots) : slots }
+  const divided = { frame, slots: hasPeaks(spec) ? slots : level(slots) }
   return style === 'lines' ? divided : endAtNewest(divided, newestOf(spec, now))
 }
 
@@ -165,6 +168,19 @@ export function divideAll(specs: readonly Spec[], style: Style, width: number, p
   }
   const divided = [...parts.map((_, i) => whole.map((_, k) => partIn(i, k))), whole].map((slots): Divided => ({ frame, slots }))
   return style === 'lines' ? divided : endTogether(divided, specs.map((spec) => newestOf(spec, now)))
+}
+
+/** The same with how high each of its bars got, to be drawn over it: also over the newest reading, if there has been
+ *  more in its stretch. Of two parts it is of what they come to; where that is not known, of the one that is. There is
+ *  none while what was before is on its way: nothing is told of all that time, and the top of the graph may be under it. */
+export function withPeaks(specs: readonly Spec[], divided: readonly Divided[]): Divided[] {
+  return divided.map((one, i) => {
+    const spec = specs[i]!
+    if (!hasPeaks(spec) || spec.series.awaited) return one
+    const whole = i < 2 ? divided[2]?.slots : undefined
+    const highs = highestIn(spec.series, one.frame)
+    return { ...one, slots: one.slots.map((slot, k) => (slot && !whole?.[k] && highs[k]! > slot.mean ? { ...slot, high: highs[k]! } : slot)) }
+  })
 }
 
 /** What is drawn of two parts and their whole, from the back to the front: the whole, or the second one
@@ -283,12 +299,16 @@ const RISING = [14, 22, 17, 33, 27, 44, 38, 56, 47, 62, 55, 71, 90, 94]
 /** What the samples of the settings draw: something that ends over its limit. */
 export const DEMO: Spec = plainSpec({ t: RISING.map((_, k) => k + 0.5), v: RISING }, { limit: 85 })
 
+/** How high each of its bars got. */
+const PEAKS = [21, 39, 25, 44, 36, 60, 49, 76, 56, 71, 82, 80, 97, 99]
+
 /** The sample in as many stretches as the style draws in `width`. */
-export function divideDemo(style: Style, width: number): Divided {
+export function divideDemo(style: Style, width: number, peaks = false): Divided {
   const { t, v } = DEMO.series
   const frame = frameOf(t.length, style === 'pixels' ? slotsFor(style, width) : t.length, t.length)
   // With a reading from before, for there to be no gap at its start.
-  return { frame, slots: slotsOf({ t: [0, ...t], v: [v[0], ...v] }, frame) }
+  const slots = slotsOf({ t: [0, ...t], v: [v[0], ...v] }, frame)
+  return { frame, slots: peaks ? slots.map((slot, k) => slot && { ...slot, high: PEAKS[k]! }) : slots }
 }
 
 /** Where the sample goes from each of `count` colours to the next one, in px from its left: between two

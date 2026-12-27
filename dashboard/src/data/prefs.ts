@@ -17,6 +17,8 @@ type Colors = (typeof COLORS)[number]
 
 export type Prefs = {
   style: Style
+  /** Over each bar, how high it got. */
+  peaks: boolean
   colors: Colors
   /** How often what is on screen is read, ms. */
   rate: number
@@ -38,9 +40,9 @@ export type Prefs = {
 }
 export type Place = { host: string; part: Part }
 
-export const lookOf = ({ style, colors }: Pick<Prefs, 'style' | 'colors'>): Look => ({ style, heat: BY_HEIGHT.has(colors) })
+export const lookOf = ({ style, colors, peaks }: Pick<Prefs, 'style' | 'colors' | 'peaks'>): Look => ({ style, heat: BY_HEIGHT.has(colors), peaks: peaks && style === 'bars' })
 
-export const DEFAULTS: Prefs = { style: 'bars', colors: 'blue', rate: 2_000, minutes: 30, cores: 'graphs', scale: 'machine', sort: 'cpu', order: [], hosts: 1, page: null, panel: null }
+export const DEFAULTS: Prefs = { style: 'bars', peaks: false, colors: 'blue', rate: 2_000, minutes: 30, cores: 'graphs', scale: 'machine', sort: 'cpu', order: [], hosts: 1, page: null, panel: null }
 
 const KEY = 'fleetstats:panel'
 
@@ -81,6 +83,7 @@ export function loadPrefs(store: Store | null): Prefs {
   const part = MOVED.get(panel.part) ?? panel.part
   return {
     style: one(STYLES, saved.style, DEFAULTS.style),
+    peaks: saved.peaks === true,
     colors: one(COLORS, RENAMED.get(saved.colors) ?? saved.colors, DEFAULTS.colors),
     rate: one<number>(RATES, saved.rate, DEFAULTS.rate),
     minutes: one<number>(MINUTES, saved.minutes, DEFAULTS.minutes),

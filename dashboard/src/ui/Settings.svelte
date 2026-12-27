@@ -14,9 +14,10 @@
   import Sample from './Sample.svelte'
 
   let { panel }: { panel: Panel } = $props()
-  const { style, colors, rate, scale } = $derived(panel.prefs)
+  const { style, colors, peaks, rate, scale } = $derived(panel.prefs)
   const scales = SCALES.map((value) => ({ value, text: say(`settings.scale.${value}`), label: say(`settings.scale.${value}.label`) }))
   const units = [{ value: false, text: say('unit.celsius.short'), label: say('settings.unit.celsius') }, { value: true, text: say('unit.fahrenheit.short'), label: say('settings.unit.fahrenheit') }]
+  const shows = [{ value: false, text: say('settings.peaks.off') }, { value: true, text: say('settings.peaks.on') }]
   const bars = STATUS_BAR_SHOWS.map((value) => ({ value, text: say(`settings.statusBar.${value}`) }))
   const hosts = $derived(rowsOf(panel.machines, panel.listed ? panel.chosen : []))
   const rates = RATES.map((value) => ({ value: value as number, text: figure(value / 1_000, value < 1_000 ? 1 : 0), label: say('settings.rate.every', { time: pace(value) }) }))
@@ -40,15 +41,16 @@
     <h2>{say('settings.style')}</h2>
     <div class="samples" role="group" aria-label={say('settings.style')}>
       {#each STYLES as value (value)}
-        <button type="button" aria-pressed={value === style} onclick={() => panel.choose({ style: value })}><Sample tones={['cpu']} style={value} {colors} /><span>{say(`settings.style.${value}`)}</span></button>
+        <button type="button" aria-pressed={value === style} onclick={() => panel.choose({ style: value })}><Sample tones={['cpu']} style={value} {colors} {peaks} /><span>{say(`settings.style.${value}`)}</span></button>
       {/each}
     </div>
   </section>
+  <Choice title={say('settings.peaks')} options={shows} value={peaks} onpick={(value) => panel.choose({ peaks: value })} disabled={style !== 'bars'} />
   <section class="card">
     <h2>{say('settings.colors')}</h2>
     <div class="samples" role="group" aria-label={say('settings.colors')}>
       {#each COLORS as value (value)}
-        <button type="button" aria-pressed={value === colors} onclick={() => panel.choose({ colors: value })}><Sample tones={['cpu', 'gpu', 'memory']} {style} colors={value} /><span>{say(`settings.colors.${value}`)}<i class="spoken">{`. ${say(`settings.colors.${value}.about`)}`}</i></span></button>
+        <button type="button" aria-pressed={value === colors} onclick={() => panel.choose({ colors: value })}><Sample tones={['cpu', 'gpu', 'memory']} {style} colors={value} {peaks} /><span>{say(`settings.colors.${value}`)}<i class="spoken">{`. ${say(`settings.colors.${value}.about`)}`}</i></span></button>
       {/each}
     </div>
   </section>

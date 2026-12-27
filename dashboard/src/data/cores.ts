@@ -140,7 +140,10 @@ export function coreHistory(): CoreHistory {
         since,
         last: host.ring.last,
         columns: (frame) => (kept ? longColumnsOf(host, kept, frame) : columnsOf(host, frame)),
-        each: () => eachOf(host, kept).map((series) => (since === null ? series : { ...series, since }))
+        each: () => {
+          const whole = past?.awaited ? { awaited: true } : since !== null && { since }
+          return eachOf(host, kept).map((series) => ({ ...series, ...whole }))
+        }
       }
     }
   }

@@ -1,7 +1,7 @@
 // What a host's page and the panels of its components are made of: cards and blocks, as data. The
 // functions of parts/ choose them for each host, and ui/blocks/Block.svelte draws each kind.
 import type { DayTotals } from '../../../src/model.ts'
-import type { Spec, Style } from '../charts/plan.ts'
+import type { Look, Spec, Style } from '../charts/plan.ts'
 import type { Adapter } from '../../../src/model.ts'
 import { isIn, known, NOTHING, type Series } from '../charts/slots.ts'
 import type { Cores } from '../data/cores.ts'
@@ -11,7 +11,7 @@ import { say } from '../text/index.ts'
 import type { Age } from './coming.ts'
 import type { Days } from './days.ts'
 import { seriesOf, type Fleet, type Machine, type SeriesName } from './fleet.ts'
-import { divide, whenOf, type Estimate, type Read } from './graph.ts'
+import { divide, hasPeaks, whenOf, type Estimate, type Read } from './graph.ts'
 import { coveredOf, summaryOf } from './history.ts'
 import type { Part } from './host.ts'
 import type { Processes, Weight } from './processes.ts'
@@ -302,6 +302,15 @@ export function readOff(chart: Chart, read: Read): Out {
 
 /** The series of a graph, in the order they are read in: the one that is a whole is the last. */
 export const chartsOf = (drawn: Chart | Pair): Chart[] => ('halves' in drawn ? [...drawn.halves, ...(drawn.whole ? [drawn.whole] : [])] : [drawn])
+
+/** What is said of the peaks over the bars of some graphs: what they are, where any of them can have some and was read
+ *  in this time; only its room, while what was before is on its way; or nothing. */
+export type Peaks = 'named' | 'awaited'
+export function peaksOf({ peaks }: Look, charts: readonly Chart[]): Peaks | null {
+  const all = peaks ? charts.filter(hasPeaks) : []
+  if (all.some(({ range }) => range)) return 'named'
+  return all.some(({ series }) => series.awaited) ? 'awaited' : null
+}
 
 /** What a series is at as text: now, or in the stretch being read. */
 export function valueOf(chart: Chart, read?: Read, how: 'show' | 'short' = 'show'): string {
