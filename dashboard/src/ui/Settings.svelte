@@ -1,5 +1,5 @@
 <!-- The settings, over whatever is open: it stays in sight, and changes as they are chosen. Every
-     sample is the real drawing, with what is chosen in the other row. -->
+     sample of a graph is the real drawing, with what is chosen in the other row. -->
 <script lang="ts">
   import { tick } from 'svelte'
   import { SvelteSet } from 'svelte/reactivity'
@@ -8,6 +8,7 @@
   import { ordered } from '../model/fleet.ts'
   import { rowsOf } from '../model/hosts.ts'
   import { SCALES } from '../model/processes.ts'
+  import type { Reading } from '../model/ssh.ts'
   import { say } from '../text/index.ts'
   import { pace } from '../text/figures.ts'
   import Copyable from './Copyable.svelte'
@@ -80,22 +81,21 @@
   <Choice title={say('settings.unit')} options={units} value={panel.fahrenheit} onpick={panel.unit.choose} />
   <Choice title={say('settings.scale')} options={scales} value={scale} onpick={(value) => panel.choose({ scale: value })} />
   <Choice title={say('settings.statusBar')} options={bars} value={panel.statusBar} onpick={panel.bar.choose}>
-    <p class="bar">{#if panel.statusBar && panel.statusBar !== 'off'}<Hint icon="gauge" note={{ text: say(`settings.statusBar.${panel.statusBar}.sample`), why: say(`settings.statusBar.${panel.statusBar}.why`) }} />{/if}</p>
+    <p class="bar">{#if panel.statusBar && panel.statusBar !== 'off'}<Hint class="sample" icon="gauge" note={{ text: say(`settings.statusBar.${panel.statusBar}.sample`), why: say(`settings.statusBar.${panel.statusBar}.why`) }} />{/if}</p>
   </Choice>
   <section class="card">
     <h2>{say('settings.hosts')}</h2>
     {#if hosts.length}
       <ul class="hosts" bind:this={list}>
         {#each hosts as { id, name, called, own, how, opens } (id)}
-          {const { icon, red } = $derived(how)}
           <li data-id={id}>
             {#if naming.has(id)}
               <NameField {called} {own} keep={(next) => panel.rename(id, next)} onclose={(focused) => named(id, focused)} />
             {:else}
               {#if opens}
-                <button type="button" class="one" onclick={() => (opens === 'more' ? panel.add(id) : panel.connect(id))}><b class="cut">{name}</b><small class={[red && 'red']}><Hint {icon} note={how} /></small><Icon name="right" size={12} /></button>
+                <button type="button" class="one" onclick={() => (opens === 'more' ? panel.add(id) : panel.connect(id))}>{@render one(name, how)}<Icon name="right" size={12} /></button>
               {:else}
-                <div class="one"><b class="cut">{name}</b><small><Hint {icon} note={how} /></small></div>
+                <div class="one">{@render one(name, how)}</div>
               {/if}
               <button type="button" class="pen" aria-label={say('name.rename', { host: name })} onclick={() => naming.add(id)}><Icon name="pencil" size={13} /></button>
             {/if}
@@ -120,6 +120,8 @@
   </section>
 </main>
 
+{#snippet one(name: string, how: Reading)}<b class="cut">{name}</b><small class={[how.red && 'red']}><Hint icon={how.icon} note={how} /></small>{/snippet}
+
 <style>
   .samples { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
   .samples button { padding: 9px 9px 6px; border-radius: 12px; border: 1.5px solid transparent; background: var(--press); text-align: center; font-size: 11px; line-height: 18px; color: color-mix(in srgb, var(--muted) 55%, var(--fg)); white-space: nowrap; }
@@ -129,7 +131,7 @@
   .about { margin-top: 7px; }
   /* As wide as what it says, and as high with nothing in it. */
   .bar { display: flex; height: 23px; margin-top: 9px; font-size: 11px; }
-  .bar > :global(*) { padding: 0 9px; border-radius: 6px; background: var(--page); }
+  .bar :global(.sample) { padding: 0 9px; border-radius: 6px; background: var(--page); }
   .hosts { margin: 4px -7px 0; list-style: none; }
   .hosts li { --side: 7px; min-height: 32px; display: flex; align-items: center; }
   .hosts .one { flex: 1; min-width: 0; min-height: 32px; display: flex; align-items: center; gap: 9px; padding: 4px 7px; border-radius: 9px; }

@@ -27,8 +27,7 @@ export type Reading = Note & { icon: Mark; red?: boolean }
 
 /** How it is read now, or what is wrong with that. */
 export function readingOf(machine: MachineView): Reading {
-  const { kind, online, status, tier, ssh } = machine
-  if (kind === 'local') return { icon: 'host', text: say('host.tag.local'), why: '' }
+  const { online, status, tier, ssh } = machine
   if (ssh?.problem) {
     const { title, tone } = problemSaid(ssh.problem, null, false)
     return { icon: 'warning', text: title, why: '', red: tone === 'red' }
@@ -104,9 +103,7 @@ const PLAIN: Omit<Said, 'icon' | 'title'> = { size: null, note: null, both: [], 
 /** Whether this computer has Windows, where the terminal to use has to be said: WSL is another one. */
 export const onWindows = (machines: readonly MachineView[]): boolean => localSystem(machines) === 'windows'
 
-/** The icon of each line and what it says or, where the person has to see which one is theirs, a question and what
- *  that means. */
-type Look = readonly (readonly [icon: Mark | null, text: Key] | readonly [icon: Mark, ask: Key, text: Key])[]
+type Look = readonly (readonly [icon: Mark | null, text: Key, answer?: Key])[]
 /** Its icon, whether a terminal says more of it, what to look at, the most likely first, and what there is to know
  *  besides. A `warning` explains itself in sight, in `text`. */
 type Problem = { icon: Mark; terminal?: true; text?: readonly Key[]; look?: Look; more?: readonly Key[]; warning?: true }
@@ -148,7 +145,7 @@ export function problemSaid(problem: SshProblem, to: SshTo | null, windows: bool
     note: terminal ? say(windows ? 'ssh.try.windows' : 'ssh.try') : null,
     text: text.map((key) => say(key)),
     command: terminal && to ? commandOf(to) : null,
-    look: look.map(([icon, first, then]) => (then ? { icon, ask: say(first), text: say(then) } : { icon, text: say(first) })),
+    look: look.map(([icon, text, answer]) => ({ icon, text: say(text), answer: answer && say(answer) })),
     more: [...more.map((key) => say(key)), ...(terminal && windows ? [say('ssh.try.windows.more')] : [])],
     tone: warning ? 'red' : 'plain'
   }
@@ -165,7 +162,7 @@ const sizeOf = ({ cores, memory }: SshSize): Size => {
  *  another now; and `problem`, why it cannot be read so, if it could not. That it matches is not that it is the same:
  *  two can have as much of everything, so what is seen first is its hostname, and when that is not its own name the
  *  person is asked. The one it was given says nothing of which computer it is. */
-export function testSaid(test: SshTest | 'trying' | 'lost', { to, host, own = host, chosen, was, problem, windows }: { to: SshTo; host: string | null; own?: string | null | undefined; chosen: SshTo | null; was?: string | undefined; problem?: SshProblem | null | undefined; windows: boolean }): Said {
+export function testSaid(test: SshTest | 'trying' | 'lost', { to, host, own, chosen, was, problem, windows }: { to: SshTo; host: string | null; own?: string | undefined; chosen: SshTo | null; was?: string | undefined; problem?: SshProblem | null | undefined; windows: boolean }): Said {
   if (test === 'trying') return { ...PLAIN, icon: 'terminal', title: say('ssh.testing', { address: addressOf(to) }), note: say('ssh.testing.about') }
   if (test === 'lost') return { ...PLAIN, icon: 'warning', title: say('ssh.test.failed') }
   if (!test.ok) return problemSaid(test.problem, to, windows)
@@ -176,7 +173,7 @@ export function testSaid(test: SshTest | 'trying' | 'lost', { to, host, own = ho
   const isRead = isSameTo(to, chosen) && (sure || !problem)
   const save = say(isRead ? 'ssh.save.again' : !sure ? 'ssh.save.anyway' : host === null ? 'ssh.save.new' : 'ssh.save')
   if (!sure) {
-    const both = [{ name: name ?? say('ssh.other.this'), size: found }, { name: say('ssh.other.orca', { host: host ?? addressOf(to) }), size: known && sizeOf(known) }]
+    const both = [{ name: name ?? say('ssh.other.this'), size: found }, { name: say('host.inOrca', { name: own ?? host ?? addressOf(to) }), size: known && sizeOf(known) }]
     return { ...PLAIN, icon: 'warning', title: say(known ? 'ssh.other' : 'ssh.unsure'), both, save, anyway: true }
   }
   return {
@@ -192,10 +189,10 @@ export function testSaid(test: SshTest | 'trying' | 'lost', { to, host, own = ho
 }
 
 /** What the person has to look at of a hostname, if anything. */
-function asked(name: string | null, { host, own, was }: { host: string | null; own: string | null; was: string | undefined }): string[] {
+function asked(name: string | null, { host, own, was }: { host: string | null; own: string | undefined; was: string | undefined }): string[] {
   if (name === null) return [say('ssh.answers.nameless')]
   if (was) return [say('ssh.answers.was', { was })]
-  return host !== null && name.toLowerCase() !== own?.toLowerCase() ? [say('ssh.answers.called', { host })] : []
+  return host !== null && name.toLowerCase() !== (own ?? host).toLowerCase() ? [say('ssh.answers.called', { host })] : []
 }
 
 /** What is wrong with how a host is read over SSH now, and when it will be tried again; null when it

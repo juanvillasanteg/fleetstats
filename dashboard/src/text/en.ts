@@ -214,8 +214,8 @@ export const en = {
   'settings.statusBar.off': 'Off',
   'settings.statusBar.local': 'This computer',
   'settings.statusBar.all': 'All hosts',
-  // What it says, word for word but with invented figures, and that it is a sample, for whoever points at it and for
-  // a screen reader
+  // What it says there, in the words of src/locales (`status.hosts`) but with invented figures; and, for whoever points
+  // at it and for a screen reader, that it is a sample
   'settings.statusBar.local.sample': '34% · 61%',
   'settings.statusBar.local.why': 'A sample: how busy its CPU and memory are. A host that is over a limit takes their place.',
   'settings.statusBar.all.sample': '3 hosts',
@@ -329,7 +329,6 @@ export const en = {
   'ssh.other': 'Looks like another computer',
   'ssh.unsure': 'May be another computer',
   'ssh.other.this': 'This one',
-  'ssh.other.orca': '{host}, in Orca',
   'ssh.other.unknown': 'Orca does not say what it has',
   'ssh.save': 'Save',
   'ssh.save.again': 'Keep reading it',
@@ -368,9 +367,9 @@ export const en = {
   'ssh.denied.nothing': 'Asks for nothing?',
   'ssh.denied.nothing.do': 'Orca does not see your agent. Open Orca from that terminal',
   'ssh.denied.more': 'FleetStats cannot type a passphrase or a password: the key has to work by itself.',
-  'ssh.denied.more.agent': 'The SSH agent keeps your key unlocked while you use the computer. To load the key in it, run ssh-add.',
-  'ssh.denied.more.windows': 'In Windows the agent comes turned off. First turn on its service, OpenSSH Authentication Agent.',
-  'ssh.denied.more.host': 'A host knows the keys that are in its ~/.ssh/authorized_keys. Add there the line of your .pub file.',
+  'ssh.denied.more.agent': 'The SSH agent keeps your key unlocked. To load it there, run ssh-add with the path of the key.',
+  'ssh.denied.more.windows': 'In Windows the agent comes turned off: turn on its service first, OpenSSH Authentication Agent.',
+  'ssh.denied.more.host': 'The keys that a host knows are in its ~/.ssh/authorized_keys: add there the line of your .pub file.',
   'ssh.key-denied': 'Key not accepted',
   'ssh.key-denied.more': 'It may also be a host on the way that does not let you in.',
   'ssh.no-answer': 'No answer',

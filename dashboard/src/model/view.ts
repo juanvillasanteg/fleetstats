@@ -41,9 +41,9 @@ export type Row = { name: string; value: string }
 export type Note = { text: string; why: string }
 /** What is drawn beside words that say the same: some of the icons of the panel (ui/icons.ts). */
 export type Mark = 'check' | 'warning' | 'terminal' | 'key' | 'lock' | 'fingerprint' | 'silent' | 'on' | 'address' | 'vpn' | 'route' | 'server' | 'browser' | 'files' | 'security' | 'plug' | 'network' | 'cpu' | 'bug' | 'search' | 'waiting' | 'host' | 'eye'
-/** A line to look at, with its icon, or one of several steps, with none: it has its number. `ask` is a question that
- *  goes over it: whether it is so, which `text` is the answer to. */
-export type Line = { icon: Mark | null; ask?: string; text: string }
+/** A line to look at, with its icon, or one of several steps, with none: it has its number. With an `answer`,
+ *  `text` is a question for the person to find which one is theirs. */
+export type Line = { icon: Mark | null; text: string; answer?: string | undefined }
 
 /** A graph with what is read off it. */
 export type Chart = Spec & {

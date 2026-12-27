@@ -14,8 +14,10 @@ export type HostRow = { id: string; name: string; called: string | undefined; ow
  *  paired again is another for it. `chosen` is only given once Orca has said which it has. */
 export function rowsOf(machines: readonly MachineView[], now: number, chosen: SshSetup['chosen'] = []): HostRow[] {
   const there = machines.map((machine): HostRow => {
-    const row = { id: machine.id, name: label(machine), called: machine.called, own: ownName(machine), how: readingOf(machine) }
-    return moreOf(machine, now) ? { ...row, how: { ...row.how, text: say('more.open') }, opens: 'more' } : { ...row, opens: canSsh(machine) ? 'ssh' : null }
+    const row = { id: machine.id, name: label(machine), called: machine.called, own: ownName(machine) }
+    if (machine.kind === 'local') return { ...row, how: { icon: 'host', text: say('host.tag.local'), why: '' }, opens: null }
+    const how = readingOf(machine)
+    return moreOf(machine, now) ? { ...row, how: { ...how, text: say('more.open') }, opens: 'more' } : { ...row, how, opens: canSsh(machine) ? 'ssh' : null }
   })
   const gone = chosen
     .filter(({ id }) => !machines.some((machine) => machine.id === id))

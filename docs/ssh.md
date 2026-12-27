@@ -15,6 +15,8 @@ Anything else that a host needs, such as another one on the way to it (`ProxyJum
 
 Only `ssh` opens the key. FleetStats keeps where it is, and does not even look whether it is there. With a key of its own, a host is tried with that one and those that your configuration has for it, and not with every key in your agent (`IdentitiesOnly`): `ssh` would try those first, and many hosts send away whoever tries more than a few. If the key has a passphrase, load it in the agent, which is still asked for it: FleetStats cannot give it, and `ssh` does not say that this is what is missing. On Windows the agent is one of its services, **OpenSSH Authentication Agent**, which comes turned off.
 
+Tailscale SSH uses neither a key nor a password, but from time to time it may ask you to log in with a browser. FleetStats cannot do that for you: connect once in a terminal, open the address it shows, and test the connection again.
+
 **Test the connection** connects once and keeps nothing yet. It says the hostname, and how many cores and how much memory the host has. If it is paired and that is not what Orca says of it, it says so. Two computers can have the same: check that the hostname is the one you expect, and save it. Press the host again in **Settings** to test it, to change how it connects or to stop reading it.
 
 It has to connect without asking for anything: with a key, and with the host already in `known_hosts`, and so does any host on the way to it (`ProxyJump`). A Mac needs **Remote Login**, in System Settings > General > Sharing. On Windows, use PowerShell for what you do in a terminal: WSL has another `ssh`, with keys and a configuration of its own.

@@ -35,7 +35,7 @@ test('writing leaves the names that have it, and one that has been picked all of
 const PROBLEMS: SshProblem[] = ['key-unknown', 'key-changed', 'denied', 'no-answer', 'refused', 'no-alias', 'waiting', 'no-ssh', 'bad-config', 'bad-key', 'key-denied', 'not-supported', 'broken', 'unclear']
 
 /** All that is said of something, in sight or under "More". */
-const wordsOf = ({ title, note, text, look, more }: Said): string => [title, note, ...text, ...look.flatMap((line) => [line.ask, line.text]), ...more].filter(Boolean).join(' | ')
+const wordsOf = ({ title, note, text, look, more }: Said): string => [title, note, ...text, ...look.flatMap((line) => [line.text, line.answer]), ...more].filter(Boolean).join(' | ')
 /** What is in sight without opening anything. */
 const inSight = (said: Said): string => wordsOf({ ...said, more: [] })
 
@@ -50,9 +50,9 @@ test('each problem has an icon, a short title and what to look at first, in line
       // A key that has changed goes on explaining itself: it may be an attack.
       assert.deepEqual([text.length > 0, look.length > 0], [isChanged, !isChanged], title)
       for (const line of look) {
-        assert.ok(line.text.length <= 70, `${title}: ${line.text}`)
-        // The question is a line by itself, and it is what the terminal does or what the host is.
-        if (line.ask) assert.ok(line.ask.length <= 28 && line.ask.endsWith('?') && !line.text.includes('?'), `${title}: ${line.ask}`)
+        assert.ok((line.answer ?? line.text).length <= 70, `${title}: ${line.answer ?? line.text}`)
+        // A question that is answered is a line by itself.
+        if (line.answer) assert.ok(line.text.length <= 28 && line.text.endsWith('?') && !line.answer.includes('?'), `${title}: ${line.text}`)
       }
       assert.ok(!/ssh\.|\{/.test(wordsOf(one)), title)
       assert.equal(save, null, 'there is nothing to keep')
@@ -75,7 +75,7 @@ test('what to do is what helps, on the computer it has to be done', () => {
   const said = (problem: SshProblem, windows = false) => problemSaid(problem, RENDER, windows)
   const first = (problem: SshProblem, windows = false) => inSight(said(problem, windows))
   const all = (problem: SshProblem, windows = false) => wordsOf(said(problem, windows))
-  const asks = (problem: SshProblem, windows = false) => said(problem, windows).look.flatMap(({ ask, text }) => (ask ? [[ask, text]] : []))
+  const asks = (problem: SshProblem, windows = false) => said(problem, windows).look.flatMap(({ text, answer }) => (answer ? [[text, answer]] : []))
   for (const problem of ['denied', 'key-denied'] as const) {
     // What it asks for, and what that means with what to do.
     const [passphrase, password, nothing] = [
@@ -93,7 +93,7 @@ test('what to do is what helps, on the computer it has to be done', () => {
   // `ssh` says the same of a key that is not taken, of one with a passphrase and of a host on the way.
   assert.match(all('key-denied'), /host on the way that does not let you in/)
   // It may be that, or that the name is not being found; and whatever is there may ask for anything.
-  assert.deepEqual(asks('waiting').map(([ask]) => ask), ['Shows an address?', 'Waits for your security key?', 'Says nothing?'])
+  assert.deepEqual(asks('waiting').map(([question]) => question), ['Shows an address?', 'Waits for your security key?', 'Says nothing?'])
   assert.match(first('waiting'), /log in with a browser.*only if you expected it.*security key.*network/)
   // Who gets in with neither a key nor a password finds what is theirs.
   assert.match(said('waiting').more.join(' '), /Tailscale SSH.*neither a key nor a password.*log in/)
@@ -105,7 +105,7 @@ test('what to do is what helps, on the computer it has to be done', () => {
   for (const problem of ['no-answer', 'key-unknown', 'key-denied'] as const) assert.match(all(problem), /host on the way/, problem)
   assert.deepEqual([false, true].map((windows) => /Optional features/.test(first('no-ssh', windows))), [false, true])
   assert.deepEqual(said('no-ssh').look.map(({ icon }) => icon), [null, null], 'steps, one after another')
-  assert.deepEqual(asks('not-supported').map(([ask]) => ask), ['Windows?', 'Linux or Mac?'])
+  assert.deepEqual(asks('not-supported').map(([question]) => question), ['Windows?', 'Linux or Mac?'])
   // A key accepted in WSL is no use to the ssh of Windows.
   for (const problem of ['key-unknown', 'denied', 'key-denied', 'bad-config', 'bad-key', 'waiting', 'unclear'] as const) {
     assert.match(first(problem, true), /PowerShell, not in WSL/, problem)
@@ -161,10 +161,12 @@ test('what answers can be kept: as it is when it is the same computer, and else 
   // With a doubt there is no tick, and both are there to be compared.
   const no = said({ same: 'no', found: small, known: big, name: 'pi' })
   assert.deepEqual([no.tone, no.icon, no.anyway, no.title, no.size, no.text], ['plain', 'warning', true, 'Looks like another computer', null, []])
-  assert.deepEqual(no.both.map((one) => [one.name, sizes(one)?.[2]]), [['pi', '4 cores and 1.9 GB of memory'], ['render-box, in Orca', '32 cores and 62.7 GB of memory']])
+  assert.deepEqual(no.both.map((one) => [one.name, sizes(one)?.[2]]), [['pi', '4 cores and 1.9 GB of memory'], ['render-box in Orca', '32 cores and 62.7 GB of memory']])
+  // That one goes by its name there, whatever the person calls it.
+  assert.equal(said({ same: 'no', found: small, known: big }, { host: 'Attic', own: 'render-box' }).both[1]!.name, 'render-box in Orca')
   const unsure = said({ same: 'unknown', found: big, known: null })
   assert.deepEqual([unsure.tone, unsure.icon, unsure.anyway, unsure.title], ['plain', 'warning', true, 'May be another computer'])
-  assert.deepEqual(unsure.both.map((one) => [one.name, sizes(one)?.[0] ?? null]), [['This one', '32 cores'], ['render-box, in Orca', null]], 'what Orca does not say is said to be so')
+  assert.deepEqual(unsure.both.map((one) => [one.name, sizes(one)?.[0] ?? null]), [['This one', '32 cores'], ['render-box in Orca', null]], 'what Orca does not say is said to be so')
   // What is saved already is not saved again, but the doubt is said.
   assert.deepEqual([unsure.save, said({ same: 'no', found: small, known: big }, { chosen: { alias: 'other' } }).save], ['It is the same one, save it', 'It is the same one, save it'])
   for (const test of [{ same: 'unknown', found: big, known: null }, { same: 'no', found: small, known: big }] satisfies Answer[]) {

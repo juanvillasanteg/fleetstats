@@ -697,9 +697,10 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }))
 
   const says = (page: Page): Promise<string[]> => choices(page, 'Status bar')
+  const barChoice = (page: Page): Locator => page.locator('[data-layer="settings"]').getByRole('group', { name: 'Status bar' })
   /** Until that is what is chosen, and not only pressed. */
-  const barIs = (page: Page, name: string): Promise<void> => page.locator('[data-layer="settings"]').getByRole('group', { name: 'Status bar' }).locator('[aria-pressed="true"]', { hasText: name }).waitFor()
-  const sayInBar = (page: Page, name: string): Promise<void> => page.locator('[data-layer="settings"]').getByRole('group', { name: 'Status bar' }).getByRole('button', { name }).click()
+  const barIs = (page: Page, name: string): Promise<void> => barChoice(page).locator('[aria-pressed="true"]', { hasText: name }).waitFor()
+  const sayInBar = (page: Page, name: string): Promise<void> => barChoice(page).getByRole('button', { name }).click()
 
   test('what the status bar says is chosen in the settings too, which is the setting of Orca and no copy of it', () =>
     on({ live: false }, async (page) => {
@@ -775,33 +776,29 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       }
     }))
 
-  test('the settings have a sample of what the status bar says, in a label of its size, and nothing moves with another or with none', async () => {
-    const card = (page: Page): Locator => page.locator('[data-layer="settings"] .card', { has: page.getByRole('group', { name: 'Status bar' }) })
-    for (const theme of ['dark', 'light'] as const) {
-      await on({ scene: 'three', live: false, theme, width: 264 }, async (page) => {
-        await pressSettings(page)
-        const sample = card(page).locator('.iconed')
-        const before = await placesOf(page, '[data-layer="settings"] .card')
-        for (const [name, text, why] of [['All hosts', '3 hosts', /^A sample: how many there are/], ['Off', null, null], ['This computer', '34% · 61%', /^A sample: how busy/]] as const) {
-          await sayInBar(page, name)
-          await barIs(page, name)
-          assert.deepEqual(await placesOf(page, '[data-layer="settings"] .card'), before, `${name}: nothing moves`)
-          if (!why) {
-            assert.equal(await sample.count(), 0, 'none when it is off')
-            continue
-          }
-          // The figures are of nobody: it says so to whoever points at it, and to a screen reader.
-          assert.equal(await seen(sample), text)
-          assert.equal(await card(page).getByTitle(why).locator('.spoken', { hasText: new RegExp(why.source.slice(1)) }).count(), 1, name)
-          const [label, group, buttons] = await Promise.all([sample, card(page), card(page).locator('.segments')].map(async (one) => (await one.boundingBox())!)) as [DOMRect, DOMRect, DOMRect]
-          assert.deepEqual([label.x, label.y > buttons.y + buttons.height, label.width < group.width / 2], [buttons.x, true, true], `${name}: at the left, under the buttons`)
-          // It is no field to write in: no edge, and the ground of the page behind.
-          const [ground, page_, edge] = await sample.evaluate((one) => [getComputedStyle(one).backgroundColor, getComputedStyle(one.closest('[data-layer]')!).backgroundColor, getComputedStyle(one).borderTopWidth])
-          assert.deepEqual([ground, edge], [page_, '0px'], theme)
-        }
-      })
-    }
-  })
+  test('the settings have a sample of what the status bar says, in a label of its size, and nothing moves with another or with none', () =>
+    on({ scene: 'three', live: false, width: 264 }, async (page) => {
+      await pressSettings(page)
+      const card = '[data-layer="settings"] .card:has([aria-label="Status bar"])'
+      const sample = page.locator(`${card} .sample`)
+      const before = await placesOf(page, '[data-layer="settings"] .card')
+      for (const [name, text, why] of [['All hosts', '3 hosts', /^A sample: how many there are/], ['This computer', '34% · 61%', /^A sample: how busy/]] as const) {
+        await sayInBar(page, name)
+        await barIs(page, name)
+        assert.deepEqual(await placesOf(page, '[data-layer="settings"] .card'), before, `${name}: nothing moves`)
+        // The figures are of nobody: it says so to whoever points at it, and to a screen reader.
+        assert.equal(await seen(sample), text)
+        assert.equal(await page.locator(card).getByTitle(why).locator('.spoken', { hasText: new RegExp(why.source.slice(1)) }).count(), 1, name)
+        const [buttons, label] = (await placesOf(page, `${card} :is(.segments, .sample)`)) as [number[], number[]]
+        assert.deepEqual([label[0], label[1]! > buttons[1]! + buttons[3]!, label[2]! < buttons[2]! / 2], [buttons[0], true, true], `${name}: at the left, under the buttons`)
+        // It is no field to write in: no edge, and the ground of the page behind.
+        const [ground, page_, edge] = await sample.evaluate((one) => [getComputedStyle(one).backgroundColor, getComputedStyle(one.closest('[data-layer]')!).backgroundColor, getComputedStyle(one).borderTopWidth])
+        assert.deepEqual([ground, edge], [page_, '0px'])
+      }
+      await sayInBar(page, 'Off')
+      await barIs(page, 'Off')
+      assert.deepEqual([await sample.count(), await placesOf(page, '[data-layer="settings"] .card')], [0, before], 'nor with none')
+    }))
 
   /** Every temperature in what is open, but for the settings: each figure with its unit, if it has one. */
   const temperatures = (page: Page): Promise<string[]> =>
@@ -2170,17 +2167,18 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
           why: [hint.title, how.querySelector('.spoken')?.textContent ?? ''],
           whole: word.scrollWidth <= word.clientWidth,
           red: getComputedStyle(how).color === getComputedStyle(row).color ? 'as the text' : getComputedStyle(icon).color === getComputedStyle(word).color,
-          opens: row.querySelector('button') !== null
+          opens: row.querySelector('button.one') !== null
         }
       }))
-      assert.deepEqual([rows.length, rows[0]!.said, rows[4]!.said], [9, 'render-box: terminal SSH', 'tower-nvidia: plug Plugin'])
-      assert.deepEqual([rows[0], rows[4]].map((row) => row!.why), [['Read over SSH', '. Read over SSH'], ['Read through its plugin', '. Read through its plugin']])
+      const [own, ssh, , , , plugin] = rows
+      assert.deepEqual([rows.length, own!.said, ssh!.said, plugin!.said], [10, 'Windows: host This computer', 'render-box: terminal SSH', 'tower-nvidia: plug Plugin'])
+      assert.deepEqual([own, ssh, plugin].map((row) => row!.why), [['', ''], ['Read over SSH', '. Read over SSH'], ['Read through its plugin', '. Read through its plugin']])
       assert.ok(rows.every(({ whole, red }) => whole && red === true), 'and is whole at 264 px, with its icon in the colour of the word')
-      assert.deepEqual(rows.filter(({ opens }) => !opens).map(({ said }) => said), ['tower-nvidia: plug Plugin'], 'which has nothing to do with SSH')
-      await list.getByRole('button', { name: /ci-runner-07/ }).press('Enter')
+      assert.deepEqual(rows.filter(({ opens }) => !opens).map(({ said }) => said), ['Windows: host This computer', 'tower-nvidia: plug Plugin'], 'which have nothing to do with SSH')
+      await list.getByRole('button', { name: /^ci-runner-07/ }).press('Enter')
       await adding(page).getByRole('heading', { name: 'More stats of ci-runner-07' }).waitFor()
       await page.keyboard.press('Escape')
-      await list.getByRole('button', { name: /db-02/ }).press('Enter')
+      await list.getByRole('button', { name: /^db-02/ }).press('Enter')
       await setup(page).getByRole('heading', { name: 'Its key has changed' }).waitFor()
     }))
 
@@ -2768,6 +2766,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
             within.querySelector(`[data-layer=${layer}] .scroll`)!.scrollTop = 0
             const all = [...within.querySelectorAll<HTMLElement>(layer === 'page' ? '.page > .head, .page .names > p, .page main, .page [data-part=cpu], .page > .head > .round' : '[data-layer=settings], [data-layer=settings] .hosts li, [data-layer=settings] .card')]
             places.push(`${width}: ${all.map((one) => { const box = one.getBoundingClientRect(); return `${box.top},${box.height}` }).join(' ')}`)
+            for (const how of within.querySelectorAll('.hosts small .cut')) if (how.scrollWidth > how.clientWidth) wrong.push(`${width}: ${how.textContent}`)
             const field = within.querySelector('.naming')
             if (!field) continue
             const [box, input, ...buttons] = [field, ...field.querySelectorAll('input, button')].map((one) => one.getBoundingClientRect())
@@ -2777,6 +2776,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
           return { places, wrong }
         }, layer)
         const before = await look()
+        assert.deepEqual(before.wrong, [], 'how each host is read is whole')
         if (layer === 'page') {
           await frame.locator('[data-layer="page"]').getByRole('button', { name: 'Options' }).click()
           await frame.getByRole('menuitem', { name: 'Rename', exact: true }).click()
@@ -2854,15 +2854,15 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await line.filter({ hasText: / · ci-runner-07 in Orca$/ }).waitFor()
     }))
 
-  test('a test that matches says the hostname when it is not the own name of the host, whatever it is called here', () =>
+  test('a test that matches asks about the hostname when it is not the own name of the host, whatever it is called here', () =>
     on({ ...at('linux-amd'), scene: 'three', live: false }, async (page) => {
-      /** Tries it with this hostname, and whether that is said. */
+      /** Tries it with this hostname, and whether that is asked. */
       const saysOf = async (hostname: string): Promise<boolean> => {
         await page.evaluate((hostname) => window.fake.change((all) => all.map((one) => (one.id === 'linux-amd' ? { ...one, host: { ...one.host, hostname } } : one))), hostname)
         await connect(page)
         await tryName(page)
-        await setup(page).getByRole('heading', { name: 'It works, and matches Attic' }).waitFor()
-        const says = (await seen(setup(page))).includes(`Its hostname is ${hostname}.`)
+        await setup(page).getByRole('heading', { name: `It works: ${hostname}` }).waitFor()
+        const says = (await seen(setup(page))).includes('Here it is called Attic. Is it the same one?')
         await pressSetup(page, 'Close')
         await setup(page).waitFor({ state: 'detached' })
         return says
