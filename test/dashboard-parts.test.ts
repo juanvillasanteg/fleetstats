@@ -935,10 +935,17 @@ describe('a battery', () => {
       assert.deepEqual([note.why, flowIn(host)!.note.why, cell!.plugged], [en['why.pluggedInUse'], en['why.pluggedInUse'], true])
       assert.deepEqual(told(flowing(() => -8, PLUGGED)).slice(0, 2), ['plugged in', '−8.0 W'], 'and when nobody knows how long is left')
     })
-    test('that are none when it is full, with what went in before; and has no graph of nothing', () => {
+    test('that are none when it is full, whether any went in before or not', () => {
       const full = { state: 'charged', ...PLUGGED, percent: 100 }
-      assert.deepEqual(told(flowing((minute) => (minute < -10 ? 40 : 0), full)), ['charged', null, 'nothing goes in or out, 0 W'])
-      assert.deepEqual(told(flowing(() => 0, full)), ['charged', null, null])
+      for (const before of [40, 0]) assert.deepEqual(told(flowing((minute) => (minute < -10 ? before : 0), full)), ['charged', null, 'nothing goes in or out, 0 W'], String(before))
+      const scaleOf = (now: number) => flowIn(flowing((minute) => (minute < -1 ? 0 : now), full))!.marks.map(({ text }) => text)
+      for (const now of [0, 3]) assert.deepEqual(scaleOf(now), ['10 W', '0', '10 W'], 'the first watts move nothing')
+      // What nobody read is no zero, neither before nor now.
+      const late = flowIn(flowing((minute) => (minute < -15 ? null : 0), full))!
+      assert.deepEqual(divide(late, 'bars', 160, 30 * MIN, NOW).slots.map((slot) => slot?.mean ?? null), [...Array(7).fill(null), ...Array(8).fill(0)])
+      assert.deepEqual(late.extremes.map(({ name, value }) => [name, value]), [['Average', '0 W']])
+      assert.equal(flowIn(flowing((minute) => (minute > -1 ? null : 0), full))!.figure, null)
+      assert.equal(flowIn(flowing(() => null, full)), undefined)
     })
     test('and nothing of them where they are not told, as with an earlier version', () => {
       const host = battery((minute) => 60 + minute / 2, { ...CHARGING, minutesRemaining: 80 })
@@ -1215,7 +1222,7 @@ describe('the cores over time', () => {
     for (const count of [1, 4, 16, 64, 128, 256]) {
       const slots = coreSlots([{ start: 0, count }], 320)
       assert.ok(slots.every(({ width }) => width > 0) && slots.at(-1)!.x + slots.at(-1)!.width <= 320, String(count))
-      assert.ok(mapRow(count) * count <= 257 && mapRow(count) >= 1, String(count))
+      assert.ok(mapRow(count) * count <= 256 && mapRow(count) >= 1, String(count))
     }
     const [performance, efficiency] = [coreSlots([{ start: 4, count: 10 }, { start: 0, count: 4 }], 320)[0]!, coreSlots([{ start: 4, count: 10 }, { start: 0, count: 4 }], 320)[10]!]
     assert.deepEqual([performance.core, efficiency.core], [4, 0])

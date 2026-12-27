@@ -9,11 +9,11 @@
   import { inLast, percent } from '../../text/figures.ts'
   import { say } from '../../text/index.ts'
   import Plot from '../Plot.svelte'
+  import CoresGrid from './CoresGrid.svelte'
 
   type Props = { loads: readonly number[]; groups: readonly CoreGroup[]; cores: Cores | null; look: Look; period: number; now: number; /** The time being read, in words, and under it how high it got then. */ onread: (when: string | null) => void }
   let { loads, groups, cores, look, period, now, onread }: Props = $props()
 
-  const MANY = 16
   const series = $derived(cores?.each() ?? [])
   /** What is being read off each. */
   const reads = $state<(Read | null)[]>([])
@@ -47,39 +47,27 @@
 <!-- The keys are for the graphs in it, which are focused themselves. -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div bind:this={root} {onkeydown}>
-  {#each groups as { name, start: from, count } (from)}
-    {#if name}<h3>{name}</h3>{/if}
-    <ol class={[loads.length > MANY && 'many']}>
-      {#each { length: count } as _, i (i)}
-        {const core = $derived(from + i)}
-        <li onfocusin={() => (first = core)}>
-          <p><span>{core + 1}</span><b>{loadOf(core, reads[core]) ?? '–'}</b></p>
-          <div class="area">
-            <Plot
-              specs={[plainSpec(series[core] ?? NOTHING, { even: true, now: loads[core]! })]}
-              {look} {period} {now}
-              skipped={core !== start}
-              label={say('cores.graph', { core: core + 1, time: inLast(period) })}
-              words={(all) => words(core, all?.[0])}
-              onread={(all) => read(core, all && all[0]!)}
-            />
-          </div>
-        </li>
-      {/each}
-    </ol>
-  {/each}
+  <CoresGrid {groups}>
+    {#snippet cell(core)}
+      <p><span>{core + 1}</span><b>{loadOf(core, reads[core]) ?? '–'}</b></p>
+      <div class="area" onfocusin={() => (first = core)}>
+        <Plot
+          specs={[plainSpec(series[core] ?? NOTHING, { even: true, now: loads[core]! })]}
+          {look} {period} {now}
+          skipped={core !== start}
+          label={say('cores.graph', { core: core + 1, time: inLast(period) })}
+          words={(all) => words(core, all?.[0])}
+          onread={(all) => read(core, all && all[0]!)}
+        />
+      </div>
+    {/snippet}
+  </CoresGrid>
 </div>
 
 <style>
-  h3 { margin: 10px 0 5px; font-size: 11px; font-weight: 400; color: var(--muted); }
-  h3:first-child { margin-top: 0; }
-  ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 10px; }
-  .many { grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 7px 6px; }
-  p { display: flex; justify-content: space-between; font-size: 11px; line-height: 14px; }
+  p { display: flex; justify-content: space-between; }
   span { color: var(--muted); }
   b { font-weight: 500; }
-  .area { height: 22px; border-bottom: 1px solid var(--hair); border-radius: 3px 3px 0 0; background: var(--press); }
-  .many p { font-size: 10px; }
-  @media (max-width: 350px) { ol { gap: 7px 8px; } .many { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
-  @media (max-width: 270px) { ol { grid-template-columns: repeat(3, minmax(0, 1fr)); } .many { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+  /* As tall as its row leaves it, whatever is drawn in it. */
+  .area { flex: 1; contain: size; border-bottom: 1px solid var(--hair); border-radius: 3px 3px 0 0; background: var(--press); }
 </style>

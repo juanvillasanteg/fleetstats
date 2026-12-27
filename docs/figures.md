@@ -32,7 +32,7 @@ What the [table of the README](../README.md#what-is-read-on-each-system) does no
 
 ## Battery
 
-- **Its watts are those that go into it or out of it.** On battery, that is what the whole laptop uses, with its screen. Plugged in, it is only what the battery takes: what the charger gives to the rest is not known. With a charger that gives too little, the battery is in use too, and it says so. The power of the processor and the GPU is of those two alone.
+- **Its watts are those that go into it or out of it.** On battery, that is what the whole laptop uses, with its screen. Plugged in, it is only what the battery takes: what the charger gives to the rest is not known. With a charger that gives too little, the battery is in use too, and it says so. One that is full and plugged in is at 0 W, which is a reading too: a battery that does not say its watts has no graph of them. The power of the processor and the GPU is of those two alone.
 - **Its health** is what it holds when it is full, out of what it held when it was new. Many do not count how many times they have been charged. What cannot be right is left out, such as watts that never change.
 - **How long it takes to be full** is what is missing at the rate it charges now, but on a Mac, which works it out by itself. It charges more slowly near the end, so from 80% on it says "about", and it can be more.
 - **In WSL and in other virtual machines** the battery is made up: it has the charge of the real one and the time that is left, but neither its watts nor its health.

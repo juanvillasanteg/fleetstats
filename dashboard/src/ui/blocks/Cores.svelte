@@ -3,6 +3,7 @@
 <script lang="ts">
   import type { Look } from '../../charts/plan.ts'
   import { noteOf, type CoresBlock } from '../../model/view.ts'
+  import { percent } from '../../text/figures.ts'
   import { say } from '../../text/index.ts'
   import type { Panel } from '../panel.svelte.ts'
   import Segments from '../Segments.svelte'
@@ -16,13 +17,17 @@
   const { loads, groups, cores, views } = $derived(block)
   const view = $derived(views.find((one) => one === panel.prefs.cores) ?? views[0]!)
   const options = $derived(views.map((value) => ({ value, text: say(`cores.view.${value}`) })))
-  const Drawing = $derived(view === 'graphs' ? CoresGraphs : CoresMap)
-  let when = $state<string | null>(null)
+  let read = $state<string | null>(null)
+  const onread = (next: string | null): void => void (read = next)
 </script>
 
 <section class="card">
-  <Title title={noteOf(say('cores.title'))} note={noteOf(when)}>
+  <Title title={noteOf(say('cores.title'))} note={noteOf(read)} longest={say('cores.one.at', { core: loads.length, value: percent(100) })}>
     {#if options.length > 1}<Segments name={say('cores.view')} {options} value={view} onpick={(cores) => panel.choose({ cores })} small />{/if}
   </Title>
-  <Drawing {loads} {groups} {cores} {look} {period} {now} onread={(next) => (when = next)} />
+  {#if view === 'graphs'}
+    <CoresGraphs {loads} {groups} {cores} {look} {period} {now} {onread} />
+  {:else}
+    <CoresMap {loads} {groups} {cores} {look} {period} {now} crowded={options.length === 1} {onread} />
+  {/if}
 </section>
