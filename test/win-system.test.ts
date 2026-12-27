@@ -5,7 +5,7 @@ import { FIXED_MS } from '../src/battery.ts'
 import type { ExecFile } from '../src/mac-memory.ts'
 import { SYSTEM_MAX_AGE } from '../src/held.ts'
 import { EnergyMeter, heldPower, isInterfaceName, QUICK_MS, SYSTEM_CADENCE, WATCHED_CADENCE_MS, wattsBetween } from '../src/mac-system.ts'
-import type { BatteryReading } from '../src/model.ts'
+import type { BatteryReading, MacSystem } from '../src/model.ts'
 import type { SystemReader } from '../src/sampler.ts'
 import { flush } from './helpers.ts'
 import { HOST_ZONE_MIN_C, NVIDIA_SMI_ARGS, parseNvidiaSmi } from '../src/linux-system.ts'
@@ -116,7 +116,9 @@ describe('answers', () => {
     for (const kind of [IN_PROCESSOR, IN_PROCESSOR + 3, IN_PROCESSOR + 0x2000]) assert.deepEqual(memory(kind), { ...own, reserved: true }, String(kind))
     for (const kind of [undefined, 0, 3, APART, APART + 3, INDIRECT + 2]) assert.deepEqual(memory(kind), own, `it does not say so: ${kind}`)
     for (const kind of [null, '32', '', true, [32], {}, -32, 32.5, Number.NaN, 2 ** 32 + 32, 2 ** 60, IN_PROCESSOR + APART]) assert.deepEqual(memory(kind), own, `it makes no sense: ${JSON.stringify(kind)}`)
-    for (const kind of [undefined, IN_PROCESSOR, APART, INDIRECT, 'x']) assert.deepEqual(memory(kind, [0, GB / 8]), { used: GB, total: 16.125 * GB, shared: true }, 'with next to none it borrows, as ever')
+    for (const kind of [undefined, IN_PROCESSOR, INDIRECT, IN_PROCESSOR + APART, 'x']) assert.deepEqual(memory(kind, [0, GB / 8]), { used: GB, total: 16.125 * GB, shared: true }, 'with next to none it borrows, as ever')
+    assert.deepEqual(memory(APART, [0, GB / 8]), { used: 0, total: GB / 8 }, 'one that is not in the processor has its own, however little')
+    assert.deepEqual(memory(APART, [0, 0])!.shared, true, 'unless it has none')
   })
 
   test('what tells a GPU from another, and the line of nvidia-smi that is about the same one', () => {
@@ -801,19 +803,46 @@ describe('WindowsSystemReader', () => {
     assert.deepEqual(gpus, [{ id: 1, percent: 99, name: RTX.n, vram: { used: GIB, total: 8 * GIB }, celsius: 84, watts: 310 }])
   })
 
-  test('that one is in the processor changes only what is said of its memory: neither which is the first nor the watts', async () => {
-    for (const [own, first] of [[4, RTX.n], [24, BUILT_IN.n]] as const) {
-      const [said, unsaid] = await Promise.all([0x23, undefined].map(async (t) => {
-        const win = nvidiaDesktop(['99, 84, 310, 1, 8192, NVIDIA GeForce RTX 3070, 00000000:01:00.0\n'])
-        win.state.gpu = [{ ...BUILT_IN, d: [GIB, own * GIB], p: 3, t }, { ...RTX, p: 99, t: t && 0x13 }]
-        for (const at of [0, 5_000, 5_000 + SYSTEM_CADENCE.tempMs]) await refreshAt(win, at)
-        return win.reader.snapshot()!
-      }))
-      const inProcessor = [said!.gpu!, ...said!.gpus!].filter(({ vram }) => vram!.reserved)
-      assert.deepEqual([said!.gpu!.name, inProcessor.map(({ name }) => name)], [first, [BUILT_IN.n]])
-      delete inProcessor[0]!.vram!.reserved
-      assert.deepEqual(said, unsaid)
+  describe('which GPU is the first, when Windows says that one is in the processor', () => {
+    const [IN_PROCESSOR, APART] = [0x23, 0x13]
+    /** What is told of a processor's own with 4 GB kept for it, and of an NVIDIA one with these GB. Each reading has what
+     *  kind each of them is. */
+    const told = async (own: number, ...readings: (readonly [builtIn: unknown, other: unknown])[]) => {
+      const win = nvidiaDesktop(['99, 84, 310, 1, 8192, NVIDIA GeForce RTX 3070, 00000000:01:00.0\n'])
+      for (const [i, [builtIn, other]] of [readings[0]!, ...readings, readings.at(-1)!].entries()) {
+        win.state.gpu = [{ ...BUILT_IN, d: [GIB, 4 * GIB], p: 3, t: builtIn }, { ...RTX, d: [GIB / 4, own * GIB], p: 99, t: other }]
+        await refreshAt(win, i * SYSTEM_CADENCE.tempMs)
+        // Each has its number once it is told of.
+        win.reader.snapshot()
+      }
+      return win.reader.snapshot()!
     }
+    const numbered = ({ gpu, gpus }: MacSystem): unknown[] => [gpu!, ...gpus!].map(({ name, id = 0 }) => [name, id])
+
+    test('it is another that has memory of its own; and with none that has, or where Windows says nothing, the one with the most', async () => {
+      for (const [builtIn, other, own, first, why] of [
+        [IN_PROCESSOR, APART, 2, RTX.n, 'however much is kept for that one'],
+        [IN_PROCESSOR, APART, 0.5, RTX.n, 'however little it has'],
+        [IN_PROCESSOR, undefined, 2, RTX.n, 'though it does not say that it is not'],
+        [IN_PROCESSOR, undefined, 0.5, BUILT_IN.n, 'which may be in the processor too'],
+        [IN_PROCESSOR, IN_PROCESSOR, 2, BUILT_IN.n, 'both are'],
+        [APART, APART, 2, BUILT_IN.n, 'neither is'],
+        [undefined, undefined, 2, BUILT_IN.n, 'as ever'],
+        [undefined, undefined, 16, RTX.n, 'as ever'],
+        ['x', 0x40, 2, BUILT_IN.n, 'as ever']
+      ] as const) assert.equal((await told(own, [builtIn, other])).gpu!.name, first, `${builtIn}, ${other} with ${own} GB: ${why}`)
+    })
+
+    test('its memory, its temperature and its watts are those that are told first', async () => {
+      const { gpu, gpus, temp, power } = await told(2, [IN_PROCESSOR, APART])
+      assert.deepEqual([gpu!.vram, temp!.gpuC, power], [{ used: GIB / 4, total: 2 * GIB }, 84, { cpuW: null, gpuW: 310 }])
+      assert.deepEqual(gpus!.map(({ vram }) => vram), [{ used: GIB, total: 4 * GIB, reserved: true }])
+    })
+
+    test('when it is known only later another is the first from then on, and each goes on with its number', async () => {
+      assert.deepEqual(numbered(await told(2, [undefined, undefined])), [[BUILT_IN.n, 0], [RTX.n, 1]])
+      assert.deepEqual(numbered(await told(2, [undefined, undefined], [IN_PROCESSOR, APART])), [[RTX.n, 1], [BUILT_IN.n, 0]])
+    })
   })
 
   test('none of NVIDIA: nvidia-smi is not run', async () => {

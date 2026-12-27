@@ -3,7 +3,8 @@
 // other by, and goes with it: nothing passes from one to another, and only what they draw is ever added up.
 //
 // One of them is the first: the one that a computer is told by where there is room for only one, and that
-// other versions know of. The readers choose it by how much memory it has of its own, and not by which works.
+// other versions know of. The readers choose it by the memory of its own and by whether it is in the processor, and
+// never by which works.
 import { GPU_NUMBERS, GPUS_MAX } from './bounds.ts'
 import { aged, SYSTEM_MAX_AGE, young, type GpuTemp, type Held } from './held.ts'
 import type { GpuMemory, GpuReading, OtherGpu } from './model.ts'

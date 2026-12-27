@@ -13,8 +13,8 @@
 //   (the battery, the GPU and the thermal zone about every 5 s instead while a panel shows this
 //   computer)
 //   GPU       `gpu` about every 30 s, which tells of all there are in one answer: the first is the one
-//             with the most memory of its own. Its
-//             utilisation between two requests, from the "GPU Engine" counters (none before
+//             with the most memory of its own. What is kept for one in the processor counts only when no
+//             other has any. Its utilisation between two requests, from the "GPU Engine" counters (none before
 //             Windows 10 1709); its name; and its memory, in use from the "GPU Adapter Memory"
 //             counters, in all from what Windows writes in the registry about each GPU
 //             (SOFTWARE\Microsoft\DirectX). All of it is Windows' own record, read without
@@ -107,8 +107,9 @@ export function parseDiskAnswer(answer: unknown): { read: number; write: number 
   return a && isCount(a.r) && isCount(a.w) ? { read: a.r, write: a.w } : null
 }
 
-/** A GPU with less memory of its own than this is an integrated one, which works in the
- *  computer's: Intel's are given 128 MB. */
+/** Where Windows does not say what kind a GPU is, one with less memory of its own than this is an
+ *  integrated one, which works in the computer's: Intel's are given 128 MB. One that it says is in the
+ *  processor is told with what it borrows when it has less. */
 const OWN_MEMORY_MIN_BYTES = 2 ** 30
 /** Two bits of `AdapterType`, which Windows writes in the registry beside the memory of a GPU: its driver says that it
  *  is in the processor, or that it is not. Microsoft does not document that value, so it may be missing, or be
@@ -117,8 +118,8 @@ const OWN_MEMORY_MIN_BYTES = 2 ** 30
  *  https://learn.microsoft.com/windows-hardware/drivers/ddi/d3dkmthk/ns-d3dkmthk-_d3dkmt_adaptertype */
 const IN_PROCESSOR = 0x20
 const NOT_IN_PROCESSOR = 0x10
-/** Whether it says that it is in the processor. Both bits, neither, or no number of 32 bits say nothing. */
-const isInProcessor = (kind: unknown): boolean => isCount(kind) && kind < 2 ** 32 && (kind & (IN_PROCESSOR | NOT_IN_PROCESSOR)) === IN_PROCESSOR
+/** Which of the two it says. Both, neither, or no number of 32 bits say nothing. */
+const kindOf = (value: unknown): number => (isCount(value) && value < 2 ** 32 ? value & (IN_PROCESSOR | NOT_IN_PROCESSOR) : 0)
 /** The most rows of `gpu`'s answer looked at. */
 const GPU_ROWS_MAX = 32
 /** What the only GPU there is goes by where Windows does not say which it is. */
@@ -134,16 +135,17 @@ function usedOf(value: unknown): MemoryPair | null {
 }
 
 /** One GPU of `gpu`'s answer: what tells it from another (new with each start of Windows or of the
- *  driver), the memory of its own, whether it is NVIDIA's and where it is on the PCI bus, as
- *  pciPlace has it, and its reading, null in the first answer, which has no utilisation. What
- *  Windows does not say is null. */
-export type WindowsGpu = { id: string; own: number; nvidia: boolean | null; place: number | null; reading: Omit<GpuReading, 'ageMs' | 'id'> | null }
+ *  driver), its memory without what it borrows (`own`) and whether it is taken as one that is not in the
+ *  processor (`apart`); whether it is NVIDIA's and where it is on the PCI bus, as pciPlace has it; and its
+ *  reading, null in the first answer, which has no utilisation. What Windows does not say is null. */
+export type WindowsGpu = { id: string; own: number; apart: boolean; nvidia: boolean | null; place: number | null; reading: Omit<GpuReading, 'ageMs' | 'id'> | null }
 
 /** `gpu`'s answer, a row `{ i, v, b, t, n, d, s, p }` for each GPU: its id (`i`), maker (`v`) and place
- *  (`b`); its kind (`t`, isInProcessor); its name (`n`); the memory of its own (`d`) and the part of the computer's it may use
- *  (`s`), each in use and in all; and its utilisation, 0 to 100 (`p`). An integrated GPU's memory
- *  is the two together, as Task Manager's "GPU memory" is, unless the computer keeps 1 GB or more for it. Where Windows does not say which is
- *  which there is one row, with only a utilisation. */
+ *  (`b`); its kind (`t`, kindOf); its name (`n`); the memory of its own (`d`) and the part of the
+ *  computer's it may use (`s`), each in use and in all; and its utilisation, 0 to 100 (`p`). An
+ *  integrated GPU's memory is the two together, as Task Manager's "GPU memory" is, unless the computer
+ *  keeps 1 GB or more for it. Where Windows does not say which is which there is one row, with only a
+ *  utilisation. */
 export function parseGpuAnswer(answer: unknown): WindowsGpu[] {
   return (Array.isArray(answer) ? answer.slice(0, GPU_ROWS_MAX) : []).flatMap((row) => {
     const a = record(row)
@@ -151,8 +153,11 @@ export function parseGpuAnswer(answer: unknown): WindowsGpu[] {
     const name = typeof a.n === 'string' ? a.n.trim().slice(0, GPU_NAME_MAX) : ''
     const own = usedOf(a.d)
     const lent = usedOf(a.s)
+    const kind = kindOf(a.t)
+    const apart = own !== null && kind !== IN_PROCESSOR && own.total >= (kind === NOT_IN_PROCESSOR ? 1 : OWN_MEMORY_MIN_BYTES)
     let vram: GpuMemory | null = null
-    if (own && own.total >= OWN_MEMORY_MIN_BYTES) vram = isInProcessor(a.t) ? { ...own, reserved: true } : own
+    if (apart) vram = own
+    else if (own && own.total >= OWN_MEMORY_MIN_BYTES) vram = { ...own, reserved: true }
     else if (own && lent) vram = { used: own.used + lent.used, total: own.total + lent.total, shared: true }
     const reading = typeof a.p === 'number' && a.p >= 0 && a.p <= 100 && {
       percent: Math.round(a.p),
@@ -160,7 +165,7 @@ export function parseGpuAnswer(answer: unknown): WindowsGpu[] {
       // The counter can pass the size by a little: Windows keeps some of the memory for itself.
       ...(vram && vram.total > 0 ? { vram: { ...vram, used: Math.min(vram.used, vram.total) } } : {})
     }
-    return [{ id: typeof a.i === 'string' ? a.i : NAMELESS, own: own?.total ?? 0, nvidia: isCount(a.v) ? a.v === NVIDIA_VENDOR : null, place: isCount(a.b) ? a.b : null, reading: reading || null }]
+    return [{ id: typeof a.i === 'string' ? a.i : NAMELESS, own: own?.total ?? 0, apart, nvidia: isCount(a.v) ? a.v === NVIDIA_VENDOR : null, place: isCount(a.b) ? a.b : null, reading: reading || null }]
   })
 }
 
@@ -589,7 +594,8 @@ export class WindowsSystemReader {
       this.found = found
       this.gpus.there(found.map(({ id }) => id))
       for (const { id, reading } of found) if (reading) this.gpus.says({ id, ...reading }, at)
-      this.gpus.first = biggestGpu(found, this.gpus.first)!.id
+      const apart = found.filter((gpu) => gpu.apart)
+      this.gpus.first = biggestGpu(apart.length > 0 ? apart : found, this.gpus.first)!.id
     }
     // The first request has WMI asked. What it did not have then it may have later.
     if (!this.gpuAsked) this.gpuFoundAt = now

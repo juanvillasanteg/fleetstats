@@ -753,6 +753,17 @@ describe('tiers and the beacon', () => {
     assert.deepEqual(await after(small, both, both), [[82, 82], { 0: [4, 4] }])
   })
 
+  test('an update that tells of more GPUs: the first keeps what it did if it is the same, and takes nothing of the one that was told before', async () => {
+    const both: Gpus = { gpu: { percent: 82, name: 'Dedicated' }, gpus: [{ id: 1, percent: 3, name: 'Built in' }] }
+    for (const [before, did] of [['Dedicated', [80, 82, 82]], ['Built in', [82, 82]]] as const) {
+      const { startAgain, after } = gpuMachine()
+      await after({ gpu: { percent: 80, name: before } })
+      startAgain()
+      await after({ gpu: null })
+      assert.deepEqual(await after(both, both), [did, { 1: [3, 3] }], before)
+    }
+  })
+
   test('the watts of the GPUs of a machine: once it says those of all of them, what there was of one is not made up to be that', async () => {
     const [alone, all] = [{ cpuW: 20, gpuW: 200 }, { cpuW: 20, gpuW: 210, gpusW: 260 }]
     const gpu = { percent: 80, name: 'One' }
