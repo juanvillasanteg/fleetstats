@@ -10,11 +10,12 @@ cd "$(dirname "$0")/.."
 
 SHA256=46fb018af43fa9e47b4a4c9f681a66ecc871d231be896298301cd0e2c2e8d952
 
+stop() { echo "::error::$*"; exit 1; }
 # Orca has files in /tmp with the same name for all of one user, and leaves a process running.
-folder=${RUNNER_TEMP:?It is only for the machines of the CI, because it could disturb an Orca that is open}/oldest
+[ "${GITHUB_ACTIONS:-}" = true ] || stop "It is only for GitHub Actions, because it could disturb an Orca that is open"
+folder=$RUNNER_TEMP/oldest
 mkdir -p "$folder/home" "$folder/plugin"
 
-stop() { echo "::error::$*"; exit 1; }
 tree=$(.github/pack.sh)
 git archive "$tree" | tar -x -C "$folder/plugin"
 version=$(jq -r '.engines.orca | ltrimstr(">=")' "$folder/plugin/orca-plugin.json")
@@ -22,4 +23,5 @@ grep -qF "It needs Orca $version or newer" "$folder/plugin/README.md" || stop "R
 curl -fsSL --retry 3 -o "$folder/orca.deb" "https://github.com/stablyai/orca/releases/download/v$version/orca-ide_${version}_amd64.deb"
 sha256sum -c - <<<"$SHA256  $folder/orca.deb" || stop "Put the SHA256 of Orca $version in .github/try-oldest.sh"
 dpkg-deb -x "$folder/orca.deb" "$folder/orca"
-HOME=$folder/home xvfb-run -a node tools/smoke-oldest.ts "$folder/orca/opt/Orca" "$folder/plugin"
+# With nothing else of the environment: XDG_CONFIG_HOME alone would take its profile out of that folder.
+env -i GITHUB_ACTIONS=true PATH="$PATH" HOME="$folder/home" xvfb-run -a node tools/smoke-oldest.ts "$folder/orca/opt/Orca" "$folder/plugin"

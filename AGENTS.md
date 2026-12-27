@@ -65,7 +65,7 @@ Before calling something done:
 `.github/workflows/ci.yml` runs on GitHub's machines, with the release of Orca that `.github/orca.sh` names:
 
 - **On Linux**: what is published, which has to work by itself, with its manifest and what it takes, the types, the unit tests, with every shell a host may have as its `sh`, the browser tests, that `dashboard/dist` is what its source builds, `tools/smoke-system.ts`, and `tools/smoke-ssh.ts` there and in a container with BusyBox.
-- **In the oldest Orca that the manifest asks for**, on Linux: `.github/try-oldest.sh` installs what is published there and opens its panel.
+- **In the oldest Orca that the manifest asks for**, on Linux, and not in that of `.github/orca.sh`: `.github/try-oldest.sh` installs what is published there and opens its panel.
 - **On Windows, on Windows and Linux with ARM processors, and on Macs with Apple and Intel ones**: the unit tests and `tools/smoke-system.ts`, and on all but Windows `tools/smoke-ssh.ts`.
 - **In what Orca runs the plugin in, too**: each of those two tools wherever it runs in Node, but for the container, and the unit tests in Bun on Linux, Windows and an Intel Mac. `.github/bun.sh` stops if that Bun is not the one inside Orca.
 

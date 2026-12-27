@@ -137,7 +137,7 @@ jobs:
   oldest:
     name: The oldest Orca it works with
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - *checkout
       - *node
