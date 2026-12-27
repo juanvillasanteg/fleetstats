@@ -158,12 +158,10 @@ test('what answers can be kept: as it is when it is the same computer, and else 
   for (const name of ['render-box', 'Render-Box']) assert.deepEqual([said({ ...matches, name }).title, said({ ...matches, name }).text], [name, []])
   assert.deepEqual([said(matches).title, said(matches).spoken, said(matches).text], ['It works', undefined, ['It does not say its hostname.']], 'and one that does not say it is not taken for known')
   // What is nearly the same is what a person has to see.
-  for (const [host, name] of [['rack1-12', 'rack11-2'], ['db-1.example', 'db-2.example'], ['web-1', 'web1']] as const) assert.deepEqual([said({ ...matches, name }, { host }).title, said({ ...matches, name }, { host }).text.length], [name, 1])
+  for (const [host, name] of [['rack1-12', 'rack11-2'], ['db.prod.example', 'db.staging.example'], ['web-1', 'web1']] as const) assert.deepEqual([said({ ...matches, name }, { host }).title, said({ ...matches, name }, { host }).text.length], [name, 1])
   assert.deepEqual(said({ ...matches, name: 'render-box' }, { chosen: RENDER, was: 'web-1' }).text, ['It was web-1 when you saved it. Is it the same one?'])
-  // It is another name or not as for the worker: that of a Mac has another domain in each network. And the one that
-  // it had when it was saved is the one that the person expects, whatever Orca calls it.
-  assert.deepEqual(['web-1', 'WEB-1.lan'].map((name) => said({ ...matches, name }, { chosen: { alias: 'other' }, was: 'web-1.home' }).text), [[], []])
-  assert.deepEqual(said({ ...matches, name: 'Render-Box.lan' }).text, [])
+  // The one that it had when it was saved is the one that the person expects, whatever Orca calls it.
+  assert.deepEqual(['web-1', 'WEB-1.home', 'web-1.lan'].map((name) => said({ ...matches, name }, { chosen: { alias: 'other' }, was: 'web-1.home' }).text.length), [0, 0, 1])
   // Of one that Orca does not have, what there is to go by is what it is connected to, and what it is called.
   const only = { chosen: { alias: 'deploy@web-1', port: 2222, called: 'Attic' }, host: 'Attic', own: 'deploy@web-1:2222', only: true as const }
   assert.deepEqual(['web-1.lan', 'attic', 'db-1'].map((name) => said({ ...matches, name }, only).text.length), [0, 0, 1])
@@ -194,6 +192,15 @@ test('what answers can be kept: as it is when it is the same computer, and else 
   assert.deepEqual(said(added, { to: { alias: 'me@nas.lan' }, host: null }).text, ['It does not say its hostname.'])
   assert.equal(said(added, { host: 'pi' }).save, 'Save', 'one there was, with another name')
   assert.equal(testSaid({ ok: false, problem: 'denied' }, { to: RENDER, ...hostOf('render-box'), chosen: null, windows: false }).save, null)
+})
+
+test('after a test that goes well the person is asked of any other name, and of the same one only when both have a domain and it is another', () => {
+  const size = { cores: 4, memory: GIB }
+  const asks = (host: string, name: string) => testSaid({ ok: true, same: 'yes', found: size, known: size, name }, { to: RENDER, ...hostOf(host), chosen: null, windows: false }).text.length > 0
+  const same = [['db', 'db'], ['db', 'DB'], ['db', 'db.prod.example'], ['DB.prod.example', 'db'], ['db.prod.example', 'db.Prod.example.'], ['db.', 'db.prod.example'], ['192.0.2.30', '192.0.2.30'], ['2001:db8::5', '2001:DB8::5']]
+  const other = [['db.prod.example', 'db.staging.example'], ['db.prod.example', 'db.prod'], ['db.prod', 'db.prod.example'], ['db', 'db2.prod.example'], ['prod', 'db.prod.example'], ['192.0.2.30', '192.0.2.31'], ['192.0.2.30', '192'], ['192', '192.0.2.30'], ['192.0.2.30', 'db'], ['2001:db8::5', 'db']]
+  // Whichever of the two is the hostname.
+  for (const [pairs, isAsked] of [[same, false], [other, true]] as const) for (const [one, two] of pairs) assert.deepEqual([asks(one!, two!), asks(two!, one!)], [isAsked, isAsked], `${one} and ${two}`)
 })
 
 test('while one is tried it is said that nothing is saved, but for one that is saved already', () => {

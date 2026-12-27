@@ -2,7 +2,7 @@
 // connect with, and what came of trying one, in words. Only what the worker says it is: what `ssh`
 // or a host wrote never gets here.
 import type { MachineView, SshProblem, SshSize, SshTest, SshTo } from '../../../src/model.ts'
-import { isSameName, isSure } from '../../../src/same-host.ts'
+import { isSure } from '../../../src/same-host.ts'
 import { addressOf, commandOf, hostAndUser, isSameTo } from '../../../src/ssh-to.ts'
 import { lasting, memorySize } from '../text/figures.ts'
 import { compare, say, type Key } from '../text/index.ts'
@@ -190,14 +190,23 @@ export function testSaid(test: SshTest | 'trying' | 'lost', { to, machine, isNew
   }
 }
 
+/** Whether two names leave nothing to ask: they are the same, or one has no domain and is the other without its own. With
+ *  two domains the person has to look twice: "db.prod" and "db.staging" are two computers. The worker goes by less
+ *  (src/same-host.ts), because what it wants to know is whether one that it reads has another name than before. An
+ *  address has no domain. */
+function isAlike(one: string, other: string): boolean {
+  const [short, long] = [one, other].map((name) => name.toLowerCase().replace(/\.$/, '')).sort((a, b) => a.length - b.length) as [string, string]
+  return short === long || (!short.includes('.') && !/^[\d.]+$/.test(long) && long.startsWith(`${short}.`))
+}
+
 /** What the person is asked of a hostname, when it is another one than when the host was saved or, if that is not known,
  *  than its name in Orca. The one that the person gave it says nothing of which computer that is. Of a host that Orca
  *  does not have there is nothing but that and what it is connected to. */
 function asked(name: string, machine: MachineView | null, to: Called): string[] {
   const was = machine?.ssh?.was
-  if (was) return isSameName(name, was) ? [] : [say('ssh.answers.was', { was })]
+  if (was) return isAlike(name, was) ? [] : [say('ssh.answers.was', { was })]
   const names = machine && !machine.ssh?.only ? [machine.name] : [hostAndUser(to.alias).host, chosenName(to)]
-  return names.some((one) => isSameName(name, one)) ? [] : [say('ssh.answers.called', { host: machine ? label(machine) : chosenName(to) })]
+  return names.some((one) => isAlike(name, one)) ? [] : [say('ssh.answers.called', { host: machine ? label(machine) : chosenName(to) })]
 }
 
 /** What is wrong with how a host is read over SSH now, and when it will be tried again; null when it
