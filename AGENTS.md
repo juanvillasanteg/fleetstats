@@ -57,13 +57,14 @@ Before calling something done:
 2. `npm run test:panel` builds the panel and uses it in a real browser. It needs Chromium: `node node_modules/playwright-core/cli.js install chromium`.
 3. Look at what you changed, in both themes and in a narrow sidebar. `npm run dev:panel` shows it at `/dev/` with invented hosts, under a bar to choose them, the theme and the width; all of it is in the address, which `dashboard/dev/address.ts` explains. `dashboard/dev/shoot.ts` captures every screen.
 4. If you touched a reader, run `node tools/smoke-system.ts` on the system it reads, and on Linux or a Mac `node tools/smoke-ssh.ts` too, which reads the same computer over SSH, compares both, and makes that connection fail in each way. Run each in Orca's program too: `node tools/in-orca.ts tools/smoke-system.ts`. If you cannot, say so. `/dev/?scene=real` shows what it reads in the panel, and starts the worker again when `src/` changes.
-5. If you touched the panel, `dashboard/dist` is built and goes in the same commit. Orca installs the repository as it is and builds nothing.
+5. If you touched the panel, `dashboard/dist` is built and goes in the same commit. It is published as it is there, and Orca builds nothing.
+6. If the worker, the manifest or a text now needs a file that is new, commit it and run `.github/try-pack.sh` ("What is published", below).
 
 ### What the CI checks
 
 `.github/workflows/ci.yml` runs on GitHub's machines, with the release of Orca that `.github/orca.sh` names:
 
-- **On Linux**: how much the repository takes, the manifest, the types, the unit tests, with every shell a host may have as its `sh`, the browser tests, that `dashboard/dist` is what its source builds, `tools/smoke-system.ts`, and `tools/smoke-ssh.ts` there and in a container with BusyBox.
+- **On Linux**: what is published, which has to work by itself, with its manifest and what it takes, the types, the unit tests, with every shell a host may have as its `sh`, the browser tests, that `dashboard/dist` is what its source builds, `tools/smoke-system.ts`, and `tools/smoke-ssh.ts` there and in a container with BusyBox.
 - **On Windows, on Windows and Linux with ARM processors, and on Macs with Apple and Intel ones**: the unit tests and `tools/smoke-system.ts`, and on all but Windows `tools/smoke-ssh.ts`.
 - **In what Orca runs the plugin in, too**: each of those two tools wherever it runs in Node, but for the container, and the unit tests in Bun on Linux, Windows and an Intel Mac. `.github/bun.sh` stops if that Bun is not the one inside Orca.
 
@@ -71,15 +72,20 @@ It runs on each pull request, on `main` and by hand on any branch: `gh workflow 
 
 It does not check the panel inside Orca, a paired host, SSH over a network or from Windows, or what a virtual machine does not have: a GPU, a battery and most sensors. Those need a real computer.
 
-### How much it takes
+### What is published
 
-Orca installs the whole repository, tests and pictures included, and its directory holds a version that is too large until somebody there looks at it. It has not said from where on: 5.3 MB was too much. So **all the files together have to be under 5 MB**, and `.github/size.sh` says how much they are and what takes the most. Each pull request gets a warning from 4.8 MB on and fails over 5, and so does a release, before the tag. Data that a function can make is not kept in a file, and a test is never taken out for its size.
+Orca installs every file there is at the tag of a version. So the tag is not on a commit of `main` but on one made from it, on no branch, that has only what Orca uses and what a person may want to read.
+
+- **What goes in is `FILES`, in `.github/pack.sh`.** A new file outside those folders is not published until it is there.
+- **A link in the README or in `docs/` to any other file has to be a whole address**, to `main`: it is not there for whoever reads them in a version.
+- **It has to take less than 5 MB**, and `.github/size.sh` says what takes the most. The rest of the repository has no limit, and a test is never taken out for its size.
+- **`.github/try-pack.sh` tries the last commit as Orca will have it**, with nothing else beside it. Each pull request does it too, so what is missing is known long before a release.
 
 ## How to publish
 
 Only when the maintainer asks. Orca lists the newest `vX.Y.Z` tag within the hour, and a version it has listed cannot be changed, so the tag is the last thing to be made. `.github/workflows/release.yml` makes it, never a person.
 
-1. Choose the version (below). `git log --format=%s <last tag>..main` has the title of every change since the last one.
+1. Choose the version (below). `git fetch --tags`, because the tags are not on `main` and do not come by themselves, and then `git log --format=%s <last tag>..main` has the title of every change since the last one.
 2. Raise `version` in `orca-plugin.json`. It is the only place that has it: the panel takes it from there when it is built.
 3. Add the version to `CHANGELOG.md`, in words for the people who use it: the titles are only a reminder. Say so if Orca will ask to approve the update. This is also the text of the release.
 4. If the panel looks different, run `npm run media` for the cover and the screenshots. They are of the dark theme, and one of the light one.

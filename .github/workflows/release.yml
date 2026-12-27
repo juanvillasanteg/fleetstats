@@ -1,9 +1,13 @@
 # Publishes the version that is in main. It is started by hand, in Actions > Release > Run workflow,
 # and unless "Publish" is ticked it is a rehearsal: it checks the same things and stops there.
 #
+# The tag is not on the commit of main, but on one made from it that has only what Orca uses
+# (.github/pack.sh). Its parent is that commit of main, which every system has just checked, and it is
+# on no branch.
+#
 # Orca's directory lists a new tag within the hour, and what it has listed cannot be changed. So the
-# tag is the last thing to be made, at the same time as the release, and only on a commit that every
-# system has just checked. That is why this runs here and not on somebody's computer.
+# tag is the last thing to be made, at the same time as the release. That is why this runs here and
+# not on somebody's computer.
 #
 # GitHub does not always have a Mac to give. Then its job ends up cancelled and nothing is published,
 # until whoever publishes decides to do without that Mac and starts it again. A Mac that hangs also
@@ -60,14 +64,10 @@ jobs:
         run: |
           {
             echo "# FleetStats $(jq -r .version orca-plugin.json)"
-            echo "Commit $GITHUB_SHA, with this text:"
+            echo "$(git ls-tree -r "$(.github/pack.sh)" | wc -l) files of commit $GITHUB_SHA, with this text:"
             echo
             cat "$RUNNER_TEMP/text.md"
           } >>"$GITHUB_STEP_SUMMARY"
-      - name: Get Orca
-        run: .github/orca.sh
-      - name: Orca can install this commit
-        run: orca plugin release-entry .
 
   checks:
     name: CI
@@ -87,7 +87,9 @@ jobs:
     steps:
       - *checkout
       - *text
-      - name: Make the tag and the release
+      # GitHub has the files already, from main, and is only told which of them to put together. Nobody
+      # sees that commit until the tag is on it, so when a step fails there is nothing to undo.
+      - name: Make the commit, and then the tag and the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -98,5 +100,15 @@ jobs:
             exit 1
           fi
           version=$(jq -r .version orca-plugin.json)
-          gh release create "v$version" --target "$GITHUB_SHA" --title "FleetStats $version" --notes-file "$RUNNER_TEMP/text.md"
+          tree=$(.github/pack.sh)
+          made=$(git ls-tree -r --format='{"mode":"%(objectmode)","type":"%(objecttype)","sha":"%(objectname)","path":"%(path)"}' "$tree" |
+            jq -s '{tree: .}' | gh api "repos/$GITHUB_REPOSITORY/git/trees" --input - --jq .sha)
+          if [ "$made" != "$tree" ]; then
+            echo "::error::GitHub has put together $made, and what was checked is $tree"
+            exit 1
+          fi
+          # It has no author here, for GitHub to sign it.
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/git/commits" -f "tree=$tree" -f "parents[]=$GITHUB_SHA" \
+            -f "message=FleetStats $version"$'\n\n'"What Orca uses of $GITHUB_SHA, unchanged." --jq .sha)
+          gh release create "v$version" --target "$commit" --title "FleetStats $version" --notes-file "$RUNNER_TEMP/text.md"
           echo "Published. Its state in Orca's directory: https://orca.dev/plugins/$GITHUB_REPOSITORY" >>"$GITHUB_STEP_SUMMARY"

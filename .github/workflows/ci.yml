@@ -1,5 +1,6 @@
 # What is checked before a change gets into main, once it is there, and before a release. People get
-# what is tagged and not main, but every tag is a commit of main and Orca updates to it by itself.
+# what is tagged and not main, but every tag is made from a commit of main and Orca updates to it by
+# itself.
 #
 # The repository is public, so GitHub's machines are free and every pull request runs on all the
 # systems. In a private one a Mac's minutes cost ten times a Linux one's: the condition of `systems`
@@ -22,7 +23,7 @@ on:
         description: The system to leave out, or none.
         type: string
         default: macos-latest
-  # Before a release, on the commit that will be tagged (release.yml).
+  # Before a release, on the commit it is made from (release.yml).
   workflow_call:
     inputs: *inputs
 
@@ -49,7 +50,7 @@ jobs:
         with:
           persist-credentials: false
       # Here, for a pull request to say it and not the release. It takes no time.
-      - name: What Orca installs is not too large
+      - name: What is published is not too large
         run: .github/size.sh
       # What runs in the background goes on beside the steps after it, and the job still fails if it
       # does.
@@ -116,8 +117,10 @@ jobs:
       - name: Types
         run: npm run typecheck
         background: true
-      - name: The manifest
-        run: npm run validate
+      # With the manifest. In a pull request too, for it to say what is missing, and not the release.
+      - name: What is published works by itself
+        run: .github/try-pack.sh
+        background: true
       - &with-shells
         wait: shells
       - &unit
