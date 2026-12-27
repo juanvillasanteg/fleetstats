@@ -63,3 +63,11 @@ export async function show(browser: Browser, shown: Shown = {}): Promise<Page> {
   await page.goto(ORIGIN)
   return page
 }
+
+/** Gives the page another size, and waits until all that goes by the size of something has heard of it. That is a frame
+ *  later: what is under the pointer can still move away from it. */
+export async function resize(page: Page, width: number, height = 900): Promise<void> {
+  await page.setViewportSize({ width, height })
+  // One that begins to look is told at once, with the others and after them.
+  await page.evaluate(() => new Promise<void>((resolve) => new ResizeObserver((_, own) => (own.disconnect(), resolve())).observe(document.body)))
+}

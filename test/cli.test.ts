@@ -1,10 +1,10 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { mock } from 'node:test'
 import path from 'node:path'
-import { afterEach, assert, describe, test } from 'orca/testing'
+import { afterEach, assert, beforeEach, describe, test } from 'orca/testing'
 import { cliCandidates, cliProcessEnv, createProcessRunner, orcaDataDirFromPluginFile, resolveCli, workerCliEnvironment } from '../src/cli.ts'
 import { killTree, type Spawner } from '../src/start.ts'
-import { answered, gone, signal } from './helpers.ts'
+import { answered, come, gone, signal } from './helpers.ts'
 
 // Invented install locations; nothing here is read from this machine.
 describe('cliCandidates', () => {
@@ -226,6 +226,8 @@ describe('createProcessRunner (spawns the Node running these tests)', () => {
   // Node is not one of the programs in src/programs.ts, so it is started without src/start.ts.
   const start: Spawner = (file, args, options) => (child = spawn(file, args, options))
   const runnerOf = (options: Parameters<typeof createProcessRunner>[1] = {}) => createProcessRunner(() => node, { spawn: start, now: () => now, ...options })
+  // A call has a limit of time, which only comes for those that are of it: this computer may take longer to start Node.
+  beforeEach(() => mock.timers.enable({ apis: ['setTimeout'] }))
   afterEach(() => {
     mock.timers.reset()
     // Only a test that fails leaves it running.
@@ -245,7 +247,7 @@ describe('createProcessRunner (spawns the Node running these tests)', () => {
   ].join('\n')
   /** The PID it says, however long this computer takes to start it. */
   const ready = (): Promise<number> =>
-    new Promise((resolve, reject) => {
+    come(new Promise((resolve, reject) => {
       let said = ''
       child!.stdout!.on('data', (chunk) => {
         said += chunk
@@ -253,13 +255,13 @@ describe('createProcessRunner (spawns the Node running these tests)', () => {
         if (pid) resolve(Number(pid))
       })
       child!.once('close', () => reject(new Error(`it ended, and had only said ${JSON.stringify(said)}`)))
-    })
+    }))
 
   test('captures stdout, the exit code and how long it took', async () => {
     const { run } = runnerOf()
     const call = run(['-e', 'process.stdout.write(JSON.stringify({ok:true,result:1})); process.exitCode = 3'])
     now += 1_250
-    const r = await call
+    const r = await come(call)
     assert.equal(r.durationMs, 1_250)
     assert.equal(r.code, 3)
     assert.equal(r.stdout, '{"ok":true,"result":1}')
@@ -268,7 +270,6 @@ describe('createProcessRunner (spawns the Node running these tests)', () => {
   })
 
   test('kills a call that runs past its timeout, and not before', async () => {
-    mock.timers.enable({ apis: ['setTimeout'] })
     const { run } = runnerOf()
     const call = run(['-e', STAYS], { timeoutMs: 300 })
     const pid = await ready()
@@ -281,21 +282,20 @@ describe('createProcessRunner (spawns the Node running these tests)', () => {
 
   test('stops reading at the output cap', async () => {
     const { run } = runnerOf({ maxOutputBytes: 1_000 })
-    const r = await run(['-e', 'process.stdout.write("x".repeat(200000))'])
+    const r = await come(run(['-e', 'process.stdout.write("x".repeat(200000))']))
     assert.equal(r.truncated, true)
     assert.ok(r.stdout.length <= 1_000)
   })
 
   test('reports a CLI that does not exist instead of throwing', async () => {
     const { run } = createProcessRunner(() => '/nonexistent/path/to/orca')
-    const r = await run(['host', 'list', '--json'])
+    const r = await come(run(['host', 'list', '--json']))
     assert.match(r.spawnError ?? '', /ENOENT/)
     const none = await createProcessRunner(() => null).run(['--version'])
     assert.equal(none.spawnError, 'Orca CLI not found')
   })
 
   test('a timeout kills the whole tree and settles at once, not when the grandchild lets go', async () => {
-    mock.timers.enable({ apis: ['setTimeout'] })
     const { run } = runnerOf()
     const call = run(['-e', LAUNCHER], { timeoutMs: 700 })
     const grandchild = await ready()
@@ -311,7 +311,6 @@ describe('createProcessRunner (spawns the Node running these tests)', () => {
     // This grandchild starts its own process group, so a group kill misses it, and it keeps the
     // pipes open: only settling at the timeout, without waiting for them, ends the call.
     const escaping = LAUNCHER.replace("{ stdio: 'inherit' }", "{ stdio: 'inherit', detached: true }")
-    mock.timers.enable({ apis: ['setTimeout'] })
     const { run } = runnerOf()
     const call = run(['-e', escaping], { timeoutMs: 700 })
     const grandchild = await ready()
@@ -323,7 +322,7 @@ describe('createProcessRunner (spawns the Node running these tests)', () => {
 
   test('stop() kills whole trees and settles their calls', async () => {
     const { run, stop, running } = runnerOf()
-    const call = run(['-e', LAUNCHER], { timeoutMs: 30_000 })
+    const call = run(['-e', LAUNCHER])
     const grandchild = await ready()
     now += 420
     stop()
@@ -336,7 +335,7 @@ describe('createProcessRunner (spawns the Node running these tests)', () => {
 
   test('stop() kills what is still running', async () => {
     const { run, stop, running } = runnerOf()
-    const call = run(['-e', STAYS], { timeoutMs: 30_000 })
+    const call = run(['-e', STAYS])
     const pid = await ready()
     assert.equal(running(), 1)
     stop()

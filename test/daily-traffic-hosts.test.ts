@@ -31,13 +31,14 @@ describe('the counters', () => {
   test('are those the speed is worked out from, by the name the system has for the adapter', async () => {
     let t = 0
     const clock = { mono: () => t, statfs: () => null }
-    const mac = new MacSystemReader({ ...clock, platform: 'darwin', cpuModel: '', exec: async (file) => ({ error: null, stdout: file.endsWith('route') ? '  interface: en0\n' : file.endsWith('netstat') ? `Name Mtu Network Address Ipkts Ierrs Ibytes Opkts Oerrs Obytes Coll\nen0 1500 <Link#5> 02:00:00:00:00:01 1 0 ${7_000 + t} 1 0 ${70 + t} 0\n` : '' }) })
+    const mac = new MacSystemReader({ ...clock, platform: 'darwin', cpuModel: '', volumeName: () => null, exec: async (file) => ({ error: null, stdout: file.endsWith('route') ? '  interface: en0\n' : file.endsWith('netstat') ? `Name Mtu Network Address Ipkts Ierrs Ibytes Opkts Oerrs Obytes Coll\nen0 1500 <Link#5> 02:00:00:00:00:01 1 0 ${7_000 + t} 1 0 ${70 + t} 0\n` : '' }) })
     const linux = new LinuxSystemReader({ ...clock, platform: 'linux', readDir: async () => null, readFile: async (path) => (path === '/proc/net/route' ? 'Iface Destination Gateway Flags RefCnt Use Metric Mask\n9lives 00000000 0100000A 0003 0 0 0 00000000\n' : path === '/proc/net/dev' ? `9lives: ${7_000 + t} 0 0 0 0 0 0 0 ${70 + t} 0\n` : null) })
     const windows = new WindowsSystemReader({ ...clock, platform: 'win32', env: {}, host: { request: async (command: string) => (command === 'net' ? { n: 'Example Wi-Fi 2', rx: 7_000 + t, tx: 70 + t } : null) } })
     for (const [reader, of] of [[mac, 'en0'], [linux, '9lives'], [windows, 'Example Wi-Fi 2']] as const) {
       t = 0
       assert.equal(reader.netCount(), null)
-      const sampler = new LocalSampler(realOs, null, undefined, {}, reader)
+      // Its limit never comes: a sample that did not wait for the reader would have the count of the one before.
+      const sampler = new LocalSampler(realOs, null, undefined, new FakeTime(), reader)
       await sampler.prepare()
       assert.deepEqual(sampler.sample().netCount, { of, rx: 7_000, tx: 70, at: 0 })
       t = 5_000

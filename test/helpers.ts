@@ -223,7 +223,8 @@ type StoppedTime = {
 }
 
 /** Runs `use` with the time of this computer stopped, for what cannot be given a FakeTime. One at a
- *  time: it replaces what the whole process shares. */
+ *  time: it replaces what the whole process shares. Real programs go on meanwhile, so with no time
+ *  passed none can be late, however slow this computer is: what they answer is waited for with `come`. */
 export async function inStoppedTime(use: (time: StoppedTime) => Promise<void>): Promise<void> {
   // Whole, or what is added to it is rounded, and a minute can come out as a little less.
   let now = Math.ceil(performance.now())
@@ -255,6 +256,38 @@ export async function inStoppedTime(use: (time: StoppedTime) => Promise<void>): 
   }
 }
 
+/** What works on a text is given a long one, and as much again in sixteen short ones. What looks at a text once
+ *  takes the same with both; what looks at all of it again from each place, sixteen times as long with the
+ *  long one. That holds on any computer, and a limit of time does not. */
+const PIECES = 16
+const TOO_MANY = 4
+/** The steps in which Windows counts what a thread has worked, in ms. */
+const STEP = 16
+
+/** For how long this thread works at `run`, in ms: not what it waits while a busy computer does something else. */
+async function worked(run: () => unknown): Promise<number> {
+  const before = process.threadCpuUsage()
+  await run()
+  const { user, system } = process.threadCpuUsage(before)
+  return (user + system) / 1_000
+}
+
+/** What is wrong with how `run` grows up to `size`, if something is. Of less than `least` ms nothing has to be
+ *  said. It has to be so ten times: once can be the runtime, which compiles it or tidies its memory. */
+export async function growsTooFast(run: (size: number) => unknown, size: number, least = TOO_MANY * STEP): Promise<string | undefined> {
+  let long = Number.POSITIVE_INFINITY
+  let short = Number.POSITIVE_INFINITY
+  for (let i = 0; i < 10; i += 1) {
+    long = Math.min(long, await worked(() => run(size)))
+    if (long < least) return undefined
+    short = Math.min(short, await worked(async () => {
+      for (let i = 0; i < PIECES; i += 1) await run(size / PIECES)
+    }))
+    if (long <= TOO_MANY * Math.max(short, STEP)) return undefined
+  }
+  return `it takes ${Math.round(long)} ms, and ${Math.round(short)} in ${PIECES} pieces`
+}
+
 /** False if the process is gone. Signal 0 only asks. */
 export function signal(pid: number, name: 'SIGKILL' | 0): boolean {
   try {
@@ -282,6 +315,16 @@ export function alive(pid: number): boolean {
 export async function until(so: () => boolean | Promise<boolean>, every = 10): Promise<boolean> {
   for (const end = Date.now() + 60_000; !(await so()); await setTimeout(every)) if (Date.now() > end) return false
   return true
+}
+
+/** What comes of `promise`, which waits for something outside. What has no limit of its own, or has it stopped, ends
+ *  here when it is broken, as with `until`. */
+export async function come<T>(promise: Promise<T>): Promise<T> {
+  let over = false
+  const end = (): void => void (over = true)
+  promise.then(end, end)
+  if (!(await until(() => over))) throw new Error('it has not ended in a minute')
+  return promise
 }
 
 /** Whether a process that was told to end does. One that does not is ended here. */

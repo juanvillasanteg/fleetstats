@@ -15,7 +15,7 @@ import { createServer, type InlineConfig, type ViteDevServer } from 'vite'
 import type { FleetSnapshot } from '../../src/model.ts'
 import type { FrameOrca } from '../src/data/feed.ts'
 import { en } from '../src/text/en.ts'
-import { launch } from './browser.ts'
+import { launch, resize } from './browser.ts'
 import { realReadings } from './real-readings.ts'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -123,8 +123,8 @@ describe('the development page', () => {
 
   test('the bar takes two rows at 1000 px', () =>
     on('?scene=three&page=linux-amd&part=temperature', async ({ page, panel }) => {
-      await page.setViewportSize({ width: 1_000, height: 700 })
       await panel.locator('[data-layer="part"]').waitFor()
+      await resize(page, 1_000, 700)
       const tops = await page.locator('header > *').evaluateAll((all) => all.map((one) => Math.round(one.getBoundingClientRect().top + one.getBoundingClientRect().height / 2)))
       assert.equal(new Set(tops).size, 2, tops.join())
     }))

@@ -15,7 +15,7 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:net'
+import { createConnection, createServer } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -38,14 +38,23 @@ const mac = process.platform === 'darwin'
 
 const folder = mkdtempSync(path.join(os.tmpdir(), 'fleetstats-ssh-'))
 const at = (name: string): string => path.join(folder, name)
-/** A port of this computer where nothing listens. */
-const freePort = (): Promise<number> =>
+/** Whether a connection to that port of this computer is refused at once. */
+const refuses = (port: number): Promise<boolean> =>
   new Promise((resolve) => {
-    const server = createServer().listen(0, '127.0.0.1', () => {
-      const { port } = server.address() as { port: number }
-      server.close(() => resolve(port))
-    })
+    const socket = createConnection(port, '127.0.0.1')
+    socket.on('connect', () => (socket.destroy(), resolve(false)))
+    socket.on('error', ({ code }: NodeJS.ErrnoException) => resolve(code === 'ECONNREFUSED'))
   })
+/** A port of this computer where nothing listens. In WSL with its network mirrored, one that has just been closed
+ *  takes connections and cuts them for some ms, so it is given once it refuses them. */
+async function freePort(): Promise<number> {
+  const server = createServer().listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const { port } = server.address() as { port: number }
+  server.close()
+  if (!(await until(() => refuses(port)))) throw new Error('a port that was closed does not refuse connections')
+  return port
+}
 const port = await freePort()
 for (const key of ['host', 'key', 'other', 'with words']) execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', key === 'with words' ? 'some words' : '', '-f', at(key)])
 /** The addresses of this computer that no other can reach: an IPv6 one too, where there is. */

@@ -23,7 +23,7 @@ import {
   type SpawnHost
 } from '../src/win-host.ts'
 import { parseGpuAnswer } from '../src/win-system.ts'
-import { FakeTime, flush } from './helpers.ts'
+import { come, FakeTime, flush } from './helpers.ts'
 
 const ENV = { SystemRoot: 'C:\\Windows' }
 
@@ -83,8 +83,12 @@ describe('the script', () => {
 })
 
 if (process.platform === 'win32') {
-  /** A PowerShell with `script` in place of the real one. */
-  const running = (script: string): PowerShellHost => new PowerShellHost({ spawn: (file, _args, env) => realSpawnHost(file, [...HOST_FLAGS, script], env) })
+  /** A PowerShell with `script` in place of the real one, and what it answers to each question. Its limits of time never
+   *  come: there may be eight of them starting at once. */
+  function running(script: string): { ask: (command: string) => Promise<unknown>; stop: () => void } {
+    const host = new PowerShellHost({ timers: new FakeTime(), spawn: (file, _args, env) => realSpawnHost(file, [...HOST_FLAGS, script], env) })
+    return { ask: (command) => come(host.request(command, 60_000)), stop: () => host.stop() }
+  }
 
   /** What takes the place of Windows' own records, in the script itself: `$gpus` are the GPUs and
    *  `$loads` how busy each is at each reading, in its order. `$listed` says, given how many times
@@ -140,8 +144,8 @@ function Counters($name) {
     try {
       const said: unknown[] = []
       for (const _ of loads) {
-        if (said.length > 0) await host.request('find', 60_000)
-        said.push(parseGpuAnswer(await host.request('gpu', 60_000)).map(({ own, place, reading }) => [reading?.percent ?? null, place, own / 2 ** 20]))
+        if (said.length > 0) await host.ask('find')
+        said.push(parseGpuAnswer(await host.ask('gpu')).map(({ own, place, reading }) => [reading?.percent ?? null, place, own / 2 ** 20]))
       }
       return said
     } finally {
@@ -201,10 +205,10 @@ function Counters($name) {
       + HOST_SCRIPT.replaceAll(/\(New-Object System\.Diagnostics\.PerformanceCounterCategory\(('[^']+')\)\)\.ReadCategory\(\)/g, '(Counters $1)')
         .replace('[System.Diagnostics.Process]::GetProcesses()', '$readings[$turn].programs')
         .replace(/\[Microsoft\.Win32\.Registry\]::GetValue\([^)]*ProductOptions[^)]*\)/, '$readings[$turn].product')
-    const host = new PowerShellHost({ spawn: (file, _args, env) => realSpawnHost(file, [...HOST_FLAGS, script], env) })
+    const host = running(script)
     try {
       const said: Told[] = []
-      for (const _ of readings) said.push((await host.request('vms', 60_000)) as Told)
+      for (const _ of readings) said.push((await host.ask('vms')) as Told)
       return said
     } finally {
       host.stop()
@@ -257,7 +261,7 @@ function Counters($name) {
       const host = running(script)
       try {
         const answers: unknown[] = []
-        for (const command of commands) answers.push(await host.request(command, 60_000))
+        for (const command of commands) answers.push(await host.ask(command))
         return answers
       } finally {
         host.stop()
@@ -311,7 +315,7 @@ function Get-CimInstance { param($Namespace, $ClassName, $Property, $OperationTi
       assert.ok([UPS, PRODUCT, REPORT].every((real) => HOST_SCRIPT.includes(real)))
       const host = running(invented + edit(HOST_SCRIPT.replace('[System.Windows.Forms.SystemInformation]::PowerStatus', status).replace(UPS, `(${ups ?? '$null'})`).replace(PRODUCT, product === null ? '$null' : `'${product}'`).replace(REPORT, `$($global:turn++; ${report})`)))
       try {
-        const answers = [await host.request('bat', 60_000), await host.request('bat', 60_000)] as Record<string, unknown>[]
+        const answers = [await host.ask('bat'), await host.ask('bat')] as Record<string, unknown>[]
         return answers.map(({ ms, ...rest }) => {
           if ('rate' in rest) assert.equal(typeof ms, 'number', 'it comes with the report')
           if (!('cycles' in rest)) assert.equal(ms, undefined, 'the report was not asked for')
@@ -356,11 +360,13 @@ function Get-CimInstance { param($Namespace, $ClassName, $Property, $OperationTi
     })
 
     test('whatever this computer has, asking for the real one breaks nothing', async () => {
+      for (const answer of await said(REPORT)) assert.deepEqual(answer, { ...(answer as object), ...STATUS })
       const real = running(HOST_SCRIPT)
-      const answers = [...await said(REPORT), await real.request('bat', 60_000)]
-      real.stop()
-      for (const answer of answers.slice(0, 2)) assert.deepEqual(answer, { ...(answer as object), ...STATUS })
-      assert.equal(typeof (answers[2] as { flag?: unknown }).flag, 'number')
+      try {
+        assert.equal(typeof ((await real.ask('bat')) as { flag?: unknown }).flag, 'number')
+      } finally {
+        real.stop()
+      }
     })
   })
 }

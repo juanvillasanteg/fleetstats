@@ -16,11 +16,13 @@ import { BATTERY_FILES, LinuxSystemReader, readTextBounded, WSL_HOST_TEMP_ARGS, 
 import { parseMacBattery, SMC_KEYS, smcKeyList } from '../src/mac-system.ts'
 import { decodeProcessLine } from '../src/process-line.ts'
 import { LinuxProcessSampler } from '../src/linux-processes.ts'
+import { realOs, type CpuInfo } from '../src/sampler.ts'
 import { sshReader, type RemoteReader } from '../src/ssh.ts'
 import { HostFiles, parseDf, parseMacNow, parseOnce, parseProcessLine, parseWho } from '../src/ssh-host.ts'
 import { CHECK_SECONDS, FIRST_COMMAND, greeting, linuxScript, MAC_HELPER_SCRIPT, MAC_SCRIPT, quoted, STAY_SECONDS } from '../src/ssh-scripts.ts'
+import { within as between } from '../tools/smoke.ts'
 import { LINUX_MODULES } from './fake-hosts.ts'
-import { gpuFiles, signal, until } from './helpers.ts'
+import { come, gpuFiles, inStoppedTime, signal, until } from './helpers.ts'
 
 const MARK = 'm4rk'
 const mac = process.platform === 'darwin'
@@ -193,20 +195,23 @@ for (const { file, sh } of SHELLS) {
   })
 }
 
-/** A reader of this computer, as `sh` would have it answer, with `change` made to its script. */
-function readBy(sh = '/bin/sh', change = (all: string): string => all): RemoteReader {
-  return sshReader({ alias: 'here' }, null, { start: (args) => {
+/** A reader of this computer, as `sh` would have it answer, with `change` made to its script. What it runs is real, and
+ *  the reader has limits of time for it: it has to be read `inStoppedTime`, for a slow computer not to pass them. But for
+ *  the Windows of a WSL, whose PowerShell is looked for where there is none: nothing here is of it. */
+function readBy(sh = '/bin/sh', change = (all: string): string => all): Pick<RemoteReader, 'read' | 'close'> {
+  const reader = sshReader({ alias: 'here' }, null, { start: (args) => {
     const child = spawn('/bin/sh', ['-c', args.at(-1)!.replace('/bin/sh', sh)], { stdio: ['pipe', 'pipe', 'pipe'] })
     const write = child.stdin.write.bind(child.stdin)
-    child.stdin.write = ((text: string) => write(change(text))) as typeof child.stdin.write
+    child.stdin.write = ((text: string) => write(change(text).replaceAll('/mnt/c/', '/nowhere/'))) as typeof child.stdin.write
     // As when an `ssh` ends: what is on the host has no more to read.
     child.kill = () => !!child.stdin.end()
     return child
   } })
+  return { read: (processes) => come(reader.read(processes)), close: () => reader.close() }
 }
 
 if (SHELLS.length > 0) {
-  test('this computer, as if it were a host', async () => {
+  test('this computer, as if it were a host', () => inStoppedTime(async () => {
     const reader = readBy()
     try {
       let lines: { line: string }[] = []
@@ -219,7 +224,7 @@ if (SHELLS.length > 0) {
     } finally {
       reader.close()
     }
-  })
+  }))
 
   test('nothing of the environment it is started in gets to what it runs', async () => {
     // What `ssh` sends of the computer that reads, what the person has set there, and a function in
@@ -343,7 +348,7 @@ if (SHELLS.length > 0 && !mac) {
   }
 
   // The script for real, with an invented `nvidia-smi` too, and what is understood of it here.
-  test('a host with two GPUs: whichever works, every figure is of the one with the most memory of its own', async () => {
+  test('a host with two GPUs: whichever works, every figure is of the one with the most memory of its own', () => inStoppedTime(async () => {
     const { put, shown, end } = invented()
     const { amd, nvidia } = gpuFiles(put)
     try {
@@ -362,9 +367,9 @@ if (SHELLS.length > 0 && !mac) {
     } finally {
       end()
     }
-  })
+  }))
 
-  test('WSL on battery: nvidia-smi is not started, and on mains it is', async () => {
+  test('WSL on battery: nvidia-smi is not started, and on mains it is', () => inStoppedTime(async () => {
     const { root, put, shown, end } = invented()
     const started = path.join(root, 'started')
     const supply = '/sys/class/power_supply'
@@ -381,7 +386,7 @@ if (SHELLS.length > 0 && !mac) {
     } finally {
       end()
     }
-  })
+  }))
 
   test('what is asleep, or is not the computer\'s own, is not asked', async () => {
     const { root, put, within, end } = invented()
@@ -464,15 +469,26 @@ if (SHELLS.length > 0 && !mac) {
       const file = path.join(root, name)
       mkdirSync(path.dirname(file), { recursive: true })
       copyFileSync('/bin/sh', file)
-      return spawn(file, ['-c', 'read -r x'], { argv0: 'sh', stdio: ['pipe', 'ignore', 'ignore'] })
+      return spawn(file, ['-c', 'echo; read -r x'], { argv0: 'sh', stdio: ['pipe', 'pipe', 'ignore'] })
     })
-    await Promise.all(children.map((child) => new Promise((resolve, reject) => child.on('spawn', resolve).on('error', reject))))
-    return { children, end: () => { for (const child of children) child.kill('SIGKILL'); rmSync(root, { recursive: true, force: true }) } }
+    const end = (): void => {
+      for (const child of children) child.kill('SIGKILL')
+      rmSync(root, { recursive: true, force: true })
+    }
+    // Until each has said something: Bun may say that one has started when it is still a copy of Bun, by its name too.
+    await come(Promise.all(children.map((child) => new Promise((resolve, reject) => {
+      child.stdout!.once('data', resolve)
+      child.on('error', reject).on('exit', () => reject(new Error(`${child.spawnfile} has ended`)))
+    })))).catch((error) => {
+      end()
+      throw error
+    })
+    return { children, end }
   }
 
   // Not every `ls` can write a name in one line whatever it has: where it cannot, it goes another way.
   const ways: [what: string, change: (all: string) => string][] = [['with what there is', (all) => all], ['with an ls like the one of BusyBox', (all) => all.replace('ls -db /', 'false')]]
-  for (const [what, change] of ways) test(`nobody hides a process, or passes it for another, with its name or its folder, ${what}`, async () => {
+  for (const [what, change] of ways) test(`nobody hides a process, or passes it for another, with its name or its folder, ${what}`, () => inStoppedTime(async () => {
     const victim = await named(['victim'])
     const pid = victim.children[0]!.pid!
     const tricks = await named([
@@ -490,12 +506,15 @@ if (SHELLS.length > 0 && !mac) {
       'Música 音楽',
       'back\\n\\303 *',
       '\n'
-    ])
+    ]).catch((error) => {
+      victim.end()
+      throw error
+    })
     try {
       // Only these: the others take time, more so where the computer is busy.
       const children = [...victim.children, ...tricks.children]
       const only = (all: string): string => change(all).replace(/\[0-9\]\*\/(statm?)/g, (_, file: string) => children.map((child) => `${child.pid}/${file}`).join(' '))
-      const own = (await new LinuxProcessSampler({ readDir: async () => children.map((child) => String(child.pid)) }).localTable())!.rows
+      const own = (await come(new LinuxProcessSampler({ readDir: async () => children.map((child) => String(child.pid)) }).localTable()))!.rows
       const lists = await Promise.all(SHELLS.map(async ({ file, sh }) => {
         const reader = readBy(sh, only)
         return { file, rows: decodeProcessLine((await reader.read(true).finally(() => reader.close()))[0]!.line, null, true)!.rows }
@@ -520,7 +539,7 @@ if (SHELLS.length > 0 && !mac) {
       tricks.end()
       victim.end()
     }
-  })
+  }))
 
   type Invented = { pid: number; parent?: string; name?: string; space?: number; statm?: string | null; folder?: string }
   /** What the script lists of these processes, with `change` made to it. */
@@ -628,21 +647,24 @@ test('the temperatures and the watts of any Mac fit in a frame, with every senso
 
 if (mac) {
   test('the Mac\'s helper says how busy each core is, and so does Node', async () => {
+    // Node reads them before and after: however long it takes, what the helper reads is between the two.
+    const [before, since] = [realOs.cpus(), Date.now()]
+    const system = (cores: CpuInfo[]): number => cores.reduce((sum, { times }) => sum + times.sys, 0)
     const helper = spawn('/usr/bin/osascript', ['-l', 'JavaScript', '-e', MAC_HELPER_SCRIPT], { stdio: ['pipe', 'pipe', 'inherit'], env: { N: MARK } })
     let said = ''
     helper.stdout.setEncoding('latin1').on('data', (text: string) => (said += text))
     helper.stdin.end('now\ntemps ["TC0C","Tp01"]\nnow\n')
-    const code = await new Promise((resolve) => helper.on('close', resolve))
+    const code = await come(new Promise((resolve) => helper.on('close', resolve))).finally(() => helper.kill())
     const frames = [...said.matchAll(new RegExp(`\u0001${MARK} ([^\u0002]*)\u0002`, 'g'))].map((found) => found[1]!)
     assert.equal(frames.length, 3)
     assert.notEqual(code, 0, 'it is not started again once the script has ended')
     const now = parseMacNow(frames[2]!)!
-    assert.equal(now.cores.length, os.cpus().length)
-    assert.ok(Math.abs(now.at - Date.now()) < 10_000)
+    const after = realOs.cpus()
+    assert.equal(now.cores.length, after.length)
+    assert.ok(between(now.at, [since, Date.now()], 0, 1))
     assert.ok(Math.abs(now.load[2]! - os.loadavg()[2]!) < 5)
-    const system = os.cpus().reduce((sum, { times }) => sum + times.sys, 0)
-    assert.ok(Math.abs(system - now.system) < 10_000 * now.cores.length, `for the system: ${now.system}; by Node, ${system}`)
-    for (const [i, { times }] of os.cpus().entries()) assert.ok(Math.abs(times.idle - now.cores[i]!.idle) < 10_000, `core ${i}`)
+    assert.ok(between(now.system, [system(before), system(after)], 0, 10_000 * after.length), `for the system: ${now.system}; by Node, from ${system(before)} to ${system(after)}`)
+    for (const [i, { times }] of after.entries()) assert.ok(between(now.cores[i]!.idle, [before[i]!.times.idle, times.idle], 0, 10_000), `core ${i}`)
     assert.equal(typeof JSON.parse(frames[1]!.replace('temps ', '')), 'object')
   })
 }
