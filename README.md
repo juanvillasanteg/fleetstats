@@ -29,7 +29,10 @@ The command finds it only if Orca has its community catalog, which the button do
 
 Orca lists what the plugin asks for and gives you the command that approves it. Then run **Show FleetStats** from the command palette, or click what it says in the status bar.
 
-**Install it on each paired host too**, to see everything about it:
+**To see everything about another computer**, pair it and install FleetStats there too:
+
+1. Open the Orca app on the other computer. Under **Settings > Remote Orca Servers**, share it there and add it here.
+2. In a terminal on this computer, not the other, install FleetStats there with this. Its name in Orca goes at the end.
 
 ```bash
 orca plugin install juanvillasanteg.fleetstats --environment "<host name>"
@@ -38,7 +41,7 @@ orca plugin install juanvillasanteg.fleetstats --environment "<host name>"
 **Add a computer**, the **+** after the last host of the panel, has these steps too.
 
 - **Without the plugin**, a paired host has only what Orca itself tells: its memory and, if it is not a Windows one, an estimate of its CPU. **More stats**, on its card, has the command with its name in it, or says why there is none.
-- **The server that Orca itself puts in a host**, over SSH or in WSL, has no plugins yet, so FleetStats cannot be installed there.
+- **A server without the app** has no plugins yet, so FleetStats cannot be installed there: the one that Orca itself puts in a host, over SSH or in WSL, and usually that of `orca serve`.
 - **A host with Linux or macOS** can be [read over SSH](#hosts-over-ssh) instead, with nothing to install on it.
 - **A host with [Fleet Monitor](https://github.com/mswdev/orca-fleet-monitor)**, which FleetStats comes from, is read too, with [what that plugin tells](docs/figures.md#hosts-with-fleet-monitor).
 
