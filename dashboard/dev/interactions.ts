@@ -233,15 +233,27 @@ async function read(page: Page, times = 1): Promise<void> {
   await page.evaluate((times) => { for (let i = 0; i < times; i += 1) window.fake.read() }, times)
   await later(page)
 }
-/** Goes over every stretch of a graph with the arrow keys, from the first one, and has `look` see what it says
- *  of each. */
-async function along(page: Page, plot: Locator, look: (said: string) => Promise<void>): Promise<void> {
+/** What the graph in `where` says to a screen reader, and the texts of each of these there. They are read at once:
+ *  with no reading for a while the panel draws itself again, and the graph can move on between two looks. */
+type Told = { heard: string; written: string[][] }
+async function told(where: Locator, ...what: string[]): Promise<Told> {
+  const { heard, written } = await where.evaluate((where, what) => ({
+    heard: where.querySelector('.plot')!.getAttribute('aria-valuetext')!,
+    written: what.map((one) => [...where.querySelectorAll<HTMLElement>(one)].map((text) => text.innerText))
+  }), what)
+  return { heard: plain(heard), written: written.map((texts) => texts.map(plain)) }
+}
+/** The same of every stretch of the graph, going over it with the arrow keys from the first one. */
+async function along(page: Page, where: Locator, ...what: string[]): Promise<Told[]> {
+  const plot = where.locator('.plot')
   await plot.focus()
   await page.keyboard.press('Home')
+  const all: Told[] = []
   for (let left = Number(await plot.getAttribute('aria-valuemax')); left > 0; left -= 1) {
-    await look(plain((await plot.getAttribute('aria-valuetext'))!))
+    all.push(await told(where, ...what))
     await page.keyboard.press('ArrowRight')
   }
+  return all
 }
 /** One more, in which their processors are at `load`. */
 async function readAt(page: Page, load: number): Promise<void> {
@@ -1918,10 +1930,9 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       const cpu = graph(page, 'local', 'cpu')
       const hears = async (where: Locator, written: string): Promise<void> => {
         await layersOf(where).first().or(where.locator('.half').first()).waitFor()
-        const times: (string | undefined)[][] = []
-        await along(page, where.locator('.plot'), async (heard) => void times.push([/^[\d:-]+(?=: )/.exec(heard)?.[0], await where.locator(written).innerText()]))
+        const times = (await along(page, where, written)).map(({ heard, written }) => [/^[\d:-]+(?=: )/.exec(heard)?.[0], ...written[0]!])
         assert.ok(times.length > 20)
-        assert.deepEqual(times.filter(([heard, seen]) => heard !== seen), [], written)
+        assert.deepEqual(times.filter(([heard, seen, ...more]) => heard !== seen || more.length), [], written)
         await page.keyboard.press('Escape')
       }
       await layersOf(cpu).nth(2).waitFor({ state: 'attached' })
@@ -2507,17 +2518,15 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     on({ ...at('local'), scene: 'limit', clock: true }, async (page) => {
       const load = sheet(page).locator('[data-graph="tot"]')
       for (const where of [card(page, 'cpu'), load]) {
-        const plot = where.locator('.plot')
         await where.locator('li').first().waitFor()
-        const shares: number[] = []
-        const look = async (said: string): Promise<void> => {
-          const [user, system, total] = /User (\d+)%, System (\d+)%, Total (\d+)%$/.exec(said)?.slice(1).map(Number) ?? assert.fail(said)
-          assert.deepEqual([user! + system!, (await where.locator('li').allInnerTexts()).map((text) => Number(/\d+/.exec(text)![0]))], [total, [user, system]])
-          if (total! > 85) shares.push(system!)
+        /** The system's part, if it is at its limit. */
+        const shareOf = ({ heard, written: [parts] }: Told): number[] => {
+          const [user, system, total] = /User (\d+)%, System (\d+)%, Total (\d+)%$/.exec(heard)?.slice(1).map(Number) ?? assert.fail(heard)
+          assert.deepEqual([user! + system!, parts!.map((text) => Number(/\d+/.exec(text)![0]))], [total, [user, system]])
+          return total! > 85 ? [system!] : []
         }
-        await look(plain((await plot.getAttribute('aria-valuetext'))!))
-        assert.equal(shares.length, 1, 'it is at its limit now')
-        await along(page, plot, look)
+        assert.equal(shareOf(await told(where, 'li')).length, 1, 'it is at its limit now')
+        const shares = (await along(page, where, 'li')).flatMap(shareOf)
         assert.ok(shares.length > 15 && Math.min(...shares) < 10 && Math.max(...shares) > 30, String(shares))
         // As high as the two together, and the programs' part, which goes over it.
         const [whole, user] = await tallOf(where)
@@ -2547,14 +2556,13 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await become(page, 'hidden')
       await become(page, 'visible')
       await load.locator('.over').nth(2).waitFor({ state: 'attached' })
-      const kinds: string[] = []
-      await along(page, load.locator('.plot'), async (words) => {
-        const said = words.replace(/^[\d:-]+: /, '')
-        const [user, system, total] = (await Promise.all([load.locator('li').nth(0).innerText(), load.locator('li').nth(1).innerText(), load.locator('h2 b').innerText()])).map((text) => /\d+|–/.exec(text)![0])
+      const kinds = (await along(page, load, 'li', 'h2 b')).map(({ heard, written }) => {
+        const said = heard.replace(/^[\d:-]+: /, '')
+        const [user, system, total] = written.flat().map((text) => /\d+|–/.exec(text)![0])
         const apart = /^User (\d+)%, System (\d+)%, Total (\d+)%$/.exec(said)
         if (apart) assert.deepEqual([Number(apart[1]) + Number(apart[2]), apart.slice(1)], [Number(apart[3]), [user, system, total]], said)
         else assert.deepEqual([said, user, system], [`Total ${total}%`, '–', '–'])
-        kinds.push(apart ? 'apart' : 'whole')
+        return apart ? 'apart' : 'whole'
       })
       const first = kinds.indexOf('apart')
       assert.ok(first > 9 && first < 13 && !kinds.includes('whole', first), String(kinds))
