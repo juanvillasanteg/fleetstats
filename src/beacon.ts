@@ -3,8 +3,8 @@
 //
 // Compatibility: the version stays 1 for as long as fields are only added. A reader ignores keys
 // it does not know, and every key added since Fleet Monitor's first release (`cg`; `mm` in its 1.1;
-// `nw`, `dk`, `gp`, `bt` and `pl` in 1.2; `wm` in 1.3; `fv` in 1.4; `sw`, `pw`, `cs`, `ab`, `td`, `gx`, `k` in
-// `gp`, `s` in `pw` and `f` in `mm` here) is optional, so a machine that runs any Fleet Monitor is read too.
+// `nw`, `dk`, `gp`, `bt` and `pl` in 1.2; `wm` in 1.3; `fv` in 1.4; `sw`, `pw`, `cs`, `ab`, `td`, `gx`, `k` and
+// `rs` in `gp`, `s` in `pw` and `f` in `mm` here) is optional, so a machine that runs any Fleet Monitor is read too.
 //
 // Any computer paired with this one reads it. What is private to this one is not in a sample, so that it
 // cannot get here: see src/addresses.ts.
