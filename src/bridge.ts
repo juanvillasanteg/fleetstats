@@ -49,11 +49,12 @@ export function plainMachine(state: MachineState): MachineState {
 }
 
 /** The least a panel needs to list a machine: who it is, and that its readings did not come. */
-function stubMachine(state: Pick<MachineState, 'id' | 'name' | 'kind'>): MachineState {
+function stubMachine(state: Pick<MachineState, 'id' | 'name' | 'called' | 'kind'>): MachineState {
   const id = typeof state.id === 'string' ? clipText(state.id, 128) : 'unknown'
   return {
     id,
     name: typeof state.name === 'string' ? clipText(state.name, 128) : id,
+    ...(typeof state.called === 'string' && { called: clipText(state.called, 128) }),
     kind: state.kind === 'local' ? 'local' : 'remote',
     tier: 'basic',
     status: 'offline',

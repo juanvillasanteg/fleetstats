@@ -427,7 +427,7 @@ export const SCENES = {
     overSsh({ ...offline({ ...KINDS.small, name: 'pi' }, now), error: null }, { only: true, problem: 'no-answer', retryAt: now + 2 * MIN }),
     host(KINDS.basic, now, every),
     host(KINDS.gamer, now, every),
-    overSsh(host({ ...KINDS.server, id: 'ssh-1', name: 'gitea' }, now, every), { only: true, like: 'server' }),
+    { ...overSsh(host({ ...KINDS.server, id: 'ssh-1', name: 'git@192.0.2.30:2222' }, now, every), { only: true, like: 'server' }), called: 'gitea' },
     overSsh(host({ ...KINDS.laptop, name: 'web' }, now, every), { was: 'web-1' }),
     overSsh(unread(host(fresh, now), true), { only: true })
   ],

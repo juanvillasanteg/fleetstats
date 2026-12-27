@@ -14,7 +14,7 @@ import { openOwnPanel, SHOW_COMMAND_ID } from './open-panel.ts'
 import { adaptersToShow } from './addresses.ts'
 import { readOrcaVersion } from './orca-version.ts'
 import { record } from './parse.ts'
-import { FleetPoller, LOCAL_ID } from './poller.ts'
+import { FleetPoller, LOCAL_ID, type MachineEntry } from './poller.ts'
 import { readSettings, type FleetSettings } from './settings.ts'
 import { isTime, oneLine } from './bounds.ts'
 import { SshHosts, type SshDeps } from './ssh-hosts.ts'
@@ -131,7 +131,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   }
 
   let settings = readSettings(await orca.settings.get().catch(() => ({})))
-  const ssh = deps.ssh ? new SshHosts(deps.ssh, orca, { onChange: (id, isSame) => poller?.sshChanged(id, isSame), onTried: (id, problem) => poller?.sshTried(id, problem), onJoined: (from, to) => traffic.move(from, to), log: (message) => logOnce(message, message) }) : null
+  const ssh = deps.ssh ? new SshHosts(deps.ssh, orca, { isThere: (id) => id === LOCAL_ID || (poller?.isPaired(id) ?? true), onChange: (id) => poller?.sshChanged(id), onCalled: () => renamed(), onTried: (id, problem) => poller?.sshTried(id, problem), onJoined: (from, to) => traffic.move(from, to), log: (message) => logOnce(message, message) }) : null
   // The status bar, alerts and health reasons are said in the panel's language: the setting, else
   // Orca's own language as a panel last reported it, else the operating system's.
   const language = new WorkerLanguage(deps.osLocales ?? (() => []))
@@ -159,6 +159,13 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   // turned off. With background monitoring off, or on a server with no status bar and nobody to alert, they
   // would go unused.
   const idleWhenSlow = (): boolean => !settings.backgroundMonitoring || headless()
+  /** Every host as a person sees it, here in the panel and in the status bar: with the name that they give it. The
+   *  poller, which makes the alerts and writes in the log, does not know it (src/host-label.ts). */
+  const shown = (): MachineEntry[] =>
+    (poller?.entries() ?? []).map((entry) => {
+      const called = ssh?.calledAs(entry.state.id)
+      return called === undefined ? entry : { ...entry, state: { ...entry.state, called } }
+    })
   const pushStatus = async (): Promise<void> => {
     if (statusTimer !== null) deps.clearTimeout(statusTimer)
     statusTimer = null
@@ -166,7 +173,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     const { statusBar: shows, backgroundMonitoring } = settings
     // With a list that cannot be had, the hosts there are here are all that can be counted.
     const listed = poller.listed || poller.environmentError() !== null
-    const view: StatusBarView = shows === 'off' ? { visible: false } : statusBarView(poller.entries().map((e) => e.state), { shows, listed, remotesPaused: !backgroundMonitoring && poller.mode() === 'slow' })
+    const view: StatusBarView = shows === 'off' ? { visible: false } : statusBarView(shown().map((e) => e.state), { shows, listed, remotesPaused: !backgroundMonitoring && poller.mode() === 'slow' })
     if (lastStatus && JSON.stringify(lastStatus) === JSON.stringify(view)) return
     try {
       await orca.host.call('statusBar.update', { id: STATUS_BAR_ID, ...view })
@@ -181,6 +188,11 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
         logOnce('status', `status bar update failed: ${String(code ?? error)}`)
       }
     }
+  }
+  /** Somebody is looking at what comes of it. */
+  const renamed = (): void => {
+    bridge?.notify()
+    void pushStatus()
   }
   const scheduleStatus = (): void => {
     // Once it is hidden there is nothing to say of any reading.
@@ -305,7 +317,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   )
   poller = activePoller
   bridge = new PanelBridge({
-    source: activePoller,
+    source: { entries: shown, mode: () => activePoller.mode(), intervalMs: () => activePoller.intervalMs(), historyRevision: () => activePoller.historyRevision(), postGapMs: () => activePoller.postGapMs() },
     post: (payload) => orca.panels.post('fleet.update', payload),
     now: deps.now,
     cli: cliInfo,
@@ -452,6 +464,13 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       const ok = (await ssh?.remove(id)) ?? false
       if (ok) void traffic.forget(id)
       return { ok }
+    }),
+    // Of any host there is, on or off, and of one that Orca does not have any more: only what it is called changes.
+    orca.panels.handle('fleet.rename', async (input) => {
+      const id = idAsked(input)
+      const { name } = record(input)
+      if (typeof name !== 'string') throw Object.assign(new Error('needs { id, name }'), { code: 'invalid_params' })
+      return { ok: (await ssh?.rename(id, name)) ?? false }
     })
   )
 

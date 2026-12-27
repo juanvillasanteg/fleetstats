@@ -9,7 +9,7 @@ A host is one that you write under **New host**, or a name of your SSH configura
 - **Address**: a name, an IPv4 or an IPv6 address. Pasting `deploy@server:2222`, `[2001:db8::5]:2222` or a command such as `ssh -p 2222 -i ~/.ssh/key deploy@server` fills in the other fields. A command with any other option is not taken, and says so.
 - **Username** and **Port**: when they are empty, `ssh` uses what your configuration says or, without that, your own username here and port 22. The same address with another port or username is another host.
 - **Key file**: its whole path, or from `~/`, your own folder. On Windows, from a drive such as `C:\`, or from `~/`. It can have spaces, letters of any language, digits and `. _ - + @ = , ( ) ~`. It is refused with anything else, such as quotes, `%` or `$`, which `ssh` or a terminal could read in another way, and so is one on another computer (`\\server\key`).
-- **Name**: what the host is called here. Without one, it goes by what you connect to. A host that is paired has its name in Orca.
+- **Name**: what the host is called here. Without one, it goes by what you connect to. You can change it afterwards as that of any other host, with **Rename** on its page or the pencil in **Settings > Hosts**, and nothing is connected to for that.
 
 Anything else that a host needs, such as another one on the way to it (`ProxyJump`), an IPv6 address with its adapter (`fe80::1%eth0`) or two keys, goes in your `~/.ssh/config`: give it a name there, and choose that one.
 
@@ -26,7 +26,7 @@ It has to connect without asking for anything: with a key, and with the host alr
 - **Nothing is copied to the host or changed on it.** One connection stays open, and the host's own `/bin/sh` runs a script from memory, as your SSH user. It ends with the connection, or by itself some five minutes after one that was cut.
 - **It costs little.** On a desktop with 450 processes, a reading takes 2 to 4 ms of one core, and up to 20 with the list of processes, or 30 with BusyBox, as in Alpine. The first list costs more. The script takes about 9 MB of memory; on a Mac, some 30 MB more.
 - **When it cannot connect** it says why and what to do, and tries again less and less often: at the latest after 5 minutes when the host does not answer, and after an hour when somebody has to do something. You can try again at any moment, from the host's page.
-- **A host that you add here and pair afterwards** is there twice, until you say on its page that they are the same one. One that you pair again is another for Orca: remove the old one under **Settings > Hosts**.
+- **A host that you add here and pair afterwards** is there twice, until you say on its page that they are the same one. One that you pair again is another for Orca, and begins with its name there: remove the old one under **Settings > Hosts**.
 - **What you choose or write is kept by Orca** on this computer. An update leaves it alone, and uninstalling the plugin deletes it.
 
 [src/ssh-scripts.ts](../src/ssh-scripts.ts) is the script, and [src/programs.ts](../src/programs.ts) lists what it runs on the host.

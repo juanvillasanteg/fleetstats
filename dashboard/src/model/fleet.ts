@@ -1,7 +1,7 @@
 // What everything the panel says about a host is worked out from.
 import type { FleetThresholds, MachineView, MinuteFigure, Minutes } from '../../../src/model.ts'
 import { GAP_MS, MINUTE_MS } from '../../../src/history.ts'
-import { label } from '../../../src/host-label.ts'
+import { givenName, label, ownName } from '../../../src/host-label.ts'
 import { endsAt, known, newestIn, NOTHING, type Series } from '../charts/slots.ts'
 import { cutAt, endOf, type Past } from '../data/past.ts'
 import { say } from '../text/index.ts'
@@ -22,7 +22,20 @@ export type Fleet = {
   fahrenheit: boolean
 }
 
-export { label }
+export { label, ownName }
+
+/** What to keep of what is written in the place of a host's name; null when that changes nothing. `called`: the one it
+ *  was given, if any. Its own name, or nothing, takes that out, and it goes by its own again. */
+export function nameToKeep(written: string, called: string | undefined, own: string): string | null {
+  const name = givenName(written)
+  const next = name === own ? '' : name
+  return next === (called ?? '') ? null : next
+}
+
+/** Which one it is in Orca, of a paired host that goes by another name here; null for any other. `known`: Orca has
+ *  said which hosts it has. Until then one that was added over SSH, and is a paired one now, goes by its address. */
+export const inOrca = (machine: MachineView, known: boolean): string | null =>
+  known && machine.kind === 'remote' && !machine.ssh?.only && label(machine) !== machine.name ? say('host.inOrca', { name: machine.name }) : null
 
 type Placed = Pick<MachineView, 'id' | 'host'>
 
@@ -40,8 +53,13 @@ export function parentOf<M extends Placed>(machine: Placed, machines: readonly M
 export function arrange<M extends Placed>(machines: readonly M[], order: readonly string[] = []): M[] {
   const natural: M[] = []
   for (const machine of machines) if (!parentOf(machine, machines)) natural.push(machine, ...machines.filter((guest) => parentOf(guest, machines) === machine))
-  const byId = new Map(natural.map((machine) => [machine.id, machine]))
-  return withThose(order.filter((id) => byId.has(id)), natural.map(({ id }) => id)).map((id) => byId.get(id)!)
+  return ordered(natural, order)
+}
+
+/** `all` as in `order` (ids), and one that it does not name after the one it follows there. */
+export function ordered<T extends { id: string }>(all: readonly T[], order: readonly string[]): T[] {
+  const byId = new Map(all.map((one) => [one.id, one]))
+  return withThose(order.filter((id) => byId.has(id)), all.map(({ id }) => id)).map((id) => byId.get(id)!)
 }
 
 /** `ids`, each once, and those of `others` that are not among them, each after the one it follows there. */

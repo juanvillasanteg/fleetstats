@@ -23,6 +23,7 @@ export const en = {
   'host.tag.wsl': 'WSL on {host}',
   'host.tag.wsl.alone': 'WSL',
   'host.tag.remote': 'Remote',
+  'host.inOrca': '{name} in Orca',
   'system.linux': 'Linux',
   'system.mac': 'Mac',
   'system.windows': 'Windows',
@@ -161,11 +162,19 @@ export const en = {
   'menu.resume': 'Resume',
   'menu.resume.spoken': 'Resume the readings, which are paused',
   'menu.settings': 'Settings',
+  'menu.rename': 'Rename',
   'menu.ssh': 'SSH connection',
   'menu.host': 'Host',
   'menu.allHosts': 'All hosts',
   'nav.back': 'Back to all hosts',
   'nav.close': 'Close',
+
+  // The name of a host, written where it is
+  'name.rename': 'Rename {host}',
+  'name.field': 'Name',
+  'name.keep': 'Save',
+  'name.leave': 'Cancel',
+  'name.refused': 'Orca did not save it',
 
   'settings.title': 'Settings',
   'settings.about': 'For every host and every graph',
@@ -330,7 +339,7 @@ export const en = {
   'ssh.like.why': 'Orca has {host} now, with the same name, cores and memory. If they are the same computer, it can be here only once.',
   'ssh.like.act': 'They are the same one',
   'ssh.was': 'Its hostname is now {now}',
-  'ssh.was.why': 'It was {was} when you saved it. If nobody has renamed it, this may be another computer.',
+  'ssh.was.why': 'It was {was} when you saved it. If nobody has changed it, this may be another computer.',
 
   // What can be wrong with it, what it means and what to do
   'ssh.key-unknown': 'Its key is not known here yet',

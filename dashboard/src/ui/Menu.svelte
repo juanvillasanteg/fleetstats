@@ -24,8 +24,8 @@
   import Icon from './Icon.svelte'
   import SystemIcon from './SystemIcon.svelte'
 
-  type Props = { name: string; items: readonly (Item | 'line')[]; start?: boolean; look?: string; children: Snippet }
-  let { name, items, start = false, look = 'round', children }: Props = $props()
+  type Props = { name: string; items: readonly (Item | 'line')[]; start?: boolean; look?: string; /** The one that opens it. */ button?: HTMLElement | undefined; children: Snippet }
+  let { name, items, start = false, look = 'round', button = $bindable(), children }: Props = $props()
 
   let open = $state(false)
   let root: HTMLElement
@@ -39,7 +39,7 @@
   }
   function close(): void {
     open = false
-    root.querySelector('button')?.focus({ preventScroll: true })
+    button?.focus({ preventScroll: true })
   }
   function onkeydown(event: KeyboardEvent): void {
     if (!open) return
@@ -75,7 +75,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="pop" bind:this={root} {onkeydown}>
-  <button type="button" class={look} aria-haspopup="menu" aria-expanded={open} aria-label={name} onclick={toggle}>{@render children()}</button>
+  <button type="button" class={look} bind:this={button} aria-haspopup="menu" aria-expanded={open} aria-label={name} onclick={toggle}>{@render children()}</button>
   {#if open}
     <div class={['menu', start && 'start']} role="menu" aria-label={name}>
       {#each items as item, i (i)}

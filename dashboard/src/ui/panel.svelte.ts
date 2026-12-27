@@ -6,7 +6,7 @@ import { repository, version } from '../../../orca-plugin.json'
 import { HISTORY_WINDOW_MS } from '../../../src/history.ts'
 import type { Adapter, DayTotals, SshSetup } from '../../../src/model.ts'
 import { statusBarShows, type StatusBarShows } from '../../../src/status-bar-shows.ts'
-import type { FleetReadyView, FleetView } from '../data/binding.ts'
+import { renamed, type FleetReadyView, type FleetView } from '../data/binding.ts'
 import { coreHistory } from '../data/cores.ts'
 import { openFeed, type Feed, type FrameOrca } from '../data/feed.ts'
 import { CORE_MINUTES, MINUTES, pastKeeper } from '../data/past.ts'
@@ -108,6 +108,8 @@ export class Panel {
   notice = $derived(noticeOf(this.view))
   /** Whether Orca has said which hosts it has: until then, none is said to be missing. */
   listed = $derived(isListed(this.view))
+  /** Whether it has ever said it, also when it cannot say it again just now. */
+  known = $derived(isKnown(this.view))
   /** For Orca to say which hosts it has. A worker of an earlier version never does. */
   wait = new Wait().begin({ limited: false })
   #waiting = $derived(this.wait.age !== null && isWaiting(this.view))
@@ -228,8 +230,7 @@ export class Panel {
     const cards = this.machines.map((machine) => cardOf(machine, this.fleet, this.#waits.get(machine.id)?.age))
     const said = this.coming && this.wait.age === 'late' ? this.awaited : ''
     const list = withRoom(cards, this.prefs.order, this.coming, this.wait.age)
-    const known = isKnown(this.view)
-    const adds = known || (this.#waiting && list.length) ? { alone: list.length === 1 && !this.#ready?.omitted, soon: !known } : null
+    const adds = this.known || (this.#waiting && list.length) ? { alone: list.length === 1 && !this.#ready?.omitted, soon: !this.known } : null
     this.#drawn = { cards, list, adds, said, now: this.now, period: this.#period }
     return this.#drawn
   })
@@ -357,6 +358,16 @@ export class Panel {
     if (paired === undefined) return
     this.open({ page: paired })
     if ((await this.#ssh.join(id)) === null && this.prefs.page === paired) this.open({ page: id })
+  }
+
+  /** Calls a host something else here, or with an empty `name` by its own; false when that was not kept. */
+  async rename(id: string, name: string): Promise<boolean> {
+    if (!(await this.#feed.rename(id, name))) return false
+    // While the readings are paused nothing comes from there, and what is on screen has only another name.
+    if (this.paused && this.view?.ready) this.view = { ...this.view, machines: renamed(this.view.machines, id, name) }
+    // Some of these have no readings.
+    this.chosen = this.chosen.map((one) => (one.id === id ? { ...one, called: name || undefined } : one))
+    return true
   }
 
   /** Closes `setup`, and nothing else if the person has closed it already. The settings behind it say what has

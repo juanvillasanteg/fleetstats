@@ -10,7 +10,7 @@ import type { Adapter, MachineState } from '../src/model.ts'
 import { startMonitor, type Monitor } from '../src/monitor.ts'
 import { LocalSampler, realOs } from '../src/sampler.ts'
 import { LINUX, linuxHost, linuxNow, MAC, macHost, NWI, reading } from './fake-hosts.ts'
-import { diagnosticsFor, envelope, FakeCli, FakeTime, flush, localSample, okResult, panelRequests } from './helpers.ts'
+import { diagnosticsFor, envelope, FakeCli, FakeTime, flush, inStoppedTime, localSample, okResult, panelRequests } from './helpers.ts'
 
 type Interfaces = ReturnType<typeof os.networkInterfaces>
 const MAC_ADDRESS = '02:00:5e:10:00:01'
@@ -89,10 +89,11 @@ test('a host over SSH is asked for them only when somebody wants to know, and sa
 /** Where the invented addresses of this computer and of a host over SSH begin: nothing else has them. */
 const HERE = '192.0.2.'
 
-test('they get to nobody but the panel that asks for them, by any way there is', async () => {
+test('they get to nobody but the panel that asks for them, by any way there is', () => inStoppedTime(async ({ pass, through }) => {
   const interfaces = mock.method(os, 'networkInterfaces', has({ eth0: [four(`${HERE}101`)] }))
   const time = new FakeTime()
-  // A host over SSH whose memory fills up, for there to be alerts of it, and that ends up failing.
+  // A host over SSH whose memory fills up, for there to be alerts of it, and that ends up failing. The time that is
+  // stopped is that of its connection, and passes only once it fails: until then it cannot be late.
   const clock = { up: 1_000 }
   let full = false
   let broken = false
@@ -117,7 +118,7 @@ test('they get to nobody but the panel that asks for them, by any way there is',
     default: async (orca) => {
       monitor = await startMonitor(orca, {
         now: time.now, setInterval: time.setInterval, clearInterval: time.clearInterval, setTimeout: time.setTimeout, clearTimeout: time.clearTimeout,
-        ssh: { reader: () => reading(answers, LINUX, { stuckMs: 20, readMs: 200 }).reader, aliases: async () => ['box'], before: () => null },
+        ssh: { reader: () => reading(answers).reader, aliases: async () => ['box'], before: () => null },
         sampler: new LocalSampler(realOs), adapters,
         resolveCli: () => ({ path: '/fake/orca', source: 'bundled', tried: [], error: null }), createRunner: () => ({ run: cli.run, stop: () => undefined }),
         localName: () => 'desk', runId: () => 'cafe01', platform: 'linux', declaredCommands: ['fleet.testAlert']
@@ -126,6 +127,7 @@ test('they get to nobody but the panel that asks for them, by any way there is',
     deactivate: async () => monitor?.stop()
   }, { host })
   const ask = (name: string, input?: unknown): Promise<unknown> => (mounted.request(name as never, input as never) as Promise<unknown>).catch((error: Error) => `${error.name} ${error.message}`)
+  const come = <T>(answer: Promise<T>): Promise<T> => (broken ? through(answer) : answer)
   const requests = panelRequests()
   assert.ok(requests.includes('fleet.addresses') && requests.includes('fleet.snapshot'))
   const answered: unknown[] = []
@@ -135,14 +137,15 @@ test('they get to nobody but the panel that asks for them, by any way there is',
       full = round > 8
       broken = round > 30
       for (const id of ['local', 'env-paired', 'env-ssh', 'nobody']) {
-        const { adapters = [] } = (await ask('fleet.addresses', { id })) as { adapters: Adapter[] }
+        const { adapters = [] } = (await come(ask('fleet.addresses', { id }))) as { adapters: Adapter[] }
         if (adapters.length) told[id] = adapters
         const others = requests.filter((name) => !['fleet.addresses', 'fleet.removeSsh', 'fleet.joinSsh'].includes(name))
-        answered.push(...(await Promise.all(others.map((name) => ask(name, { id, alias: 'box', view: { id: null, intervalMs: 1_000 } })))))
+        answered.push(...(await come(Promise.all(others.map((name) => ask(name, { id, alias: 'box', view: { id: null, intervalMs: 1_000 } }))))))
       }
       for (let i = 0; i < 60; i += 1) {
         time.advance(1_000)
         for (let k = 0; k < 4; k += 1) await flush()
+        if (broken) await pass(1_000, 1_000)
       }
     }
     assert.deepEqual(told, { local: [{ name: 'eth0', addresses: [`${HERE}101`] }], 'env-ssh': [{ name: 'eth0', addresses: [`${HERE}7`] }] }, 'a paired host has none, and nobody asks it')
@@ -152,14 +155,14 @@ test('they get to nobody but the panel that asks for them, by any way there is',
       calls: host.calls, kept: host.data(), mounted, answered, states, asked: cli.calls
     }
     const text = JSON.stringify(everywhere, (_, value) => (typeof value === 'function' ? undefined : value))
-    for (const what of ['FLEETMON1', 'notifications.show', 'statusBar.update', 'fleet.update']) assert.ok(text.includes(what), `${what} is among what is looked at`)
+    for (const what of ['SSH env-ssh: broken', 'FLEETMON1', 'notifications.show', 'statusBar.update', 'fleet.update']) assert.ok(text.includes(what), `${what} is among what is looked at`)
     assert.equal(new RegExp(`.{0,80}${HERE.replaceAll('.', '\\.')}.{0,20}`).exec(text)?.[0], undefined)
     assert.ok(!text.includes(MAC_ADDRESS))
   } finally {
     interfaces.mock.restore()
     await mounted.deactivate()
   }
-})
+}))
 
 test('nothing else in the worker reads them or is given them', () => {
   const src = new URL('../src/', import.meta.url)

@@ -107,6 +107,9 @@ test('what answers can be kept: as it is when it is the same computer, and else 
   assert.deepEqual([yes.title, yes.text[1]], ['It works, and matches render-box', 'Its hostname is web-2. Check that it is the computer you expect.'])
   assert.ok(!/same (computer|one)/.test([yes.title, ...yes.text].join()))
   assert.equal(said(matches, { chosen: RENDER }).save, 'Keep reading it', 'which it was already')
+  // It is with its name in Orca that the hostname is compared, whatever the person calls it.
+  const hostname = (name: string) => said({ ...matches, name }, { host: 'Attic', own: 'render-box' }).text.some((text) => text.startsWith('Its hostname is'))
+  assert.deepEqual([hostname('attic'), hostname('Render-Box')], [true, false])
   assert.equal(said(matches, { chosen: RENDER, problem: 'denied' }).save, 'Keep reading it', 'which it is again')
   assert.equal(said(matches, { chosen: { alias: 'other' } }).save, 'Save and start reading it')
   // The name that is on screen already says nothing more.
@@ -157,10 +160,11 @@ test('the sheet of a host that is read says how that goes, and asks for nothing 
   assert.deepEqual([nowOf(basic, at)!.title, rowsOf([basic])[0]!.how], ['Connecting over SSH', 'Connecting over SSH'])
 })
 
-test('the settings say how each host is read, and this computer is not one of them', () => {
+test('the settings say how each host is read, after this computer', () => {
   const machines = SCENES.ssh(NOW)
   const rows = (chosen?: Parameters<typeof rowsOf>[1]) => rowsOf(machines, chosen).map(({ name, how, red, can }) => [name, how, red, can])
   assert.deepEqual(rows(), [
+    ['Windows', 'This computer', false, false],
     ['render-box', 'Read over SSH', false, true],
     ['db-02', 'Its key has changed', true, true],
     ['pi', 'It does not answer', false, true],
@@ -171,8 +175,11 @@ test('the settings say how each host is read, and this computer is not one of th
     ['new-host', 'Connecting over SSH', false, true]
   ])
   // One that is paired again is another for Orca, and what was chosen for the first can be removed.
-  assert.deepEqual(rows([{ id: 'linux-amd', alias: 'render' }, { id: 'before', alias: 'old-nas' }]).slice(8), [['old-nas', 'Not in Orca any more', false, true]])
+  assert.deepEqual(rows([{ id: 'linux-amd', alias: 'render' }, { id: 'before', alias: 'old-nas' }]).slice(9), [['old-nas', 'Not in Orca any more', false, true]])
   assert.equal(canSsh(machines[0]!), false)
+  // Each goes by the name that the person has given it, and knows the one it goes back to.
+  const named = rowsOf(machines.slice(0, 2).map((machine) => ({ ...machine, called: `My ${machine.id}` })), [{ id: 'before', alias: 'nas', port: 2222, called: 'Old one' }])
+  assert.deepEqual(named.map(({ name, own }) => [name, own]), [['My local', 'Windows'], ['My linux-amd', 'render-box'], ['Old one', 'nas:2222']])
 })
 
 test('what is wrong now, and when the next try is', () => {
@@ -198,4 +205,12 @@ test('what is not known for sure is asked of the person, and what has changed is
   assert.deepEqual([doubt('laptop')!.title, doubt('laptop')!.act], ['Its hostname is now laptop', 'check'])
   assert.match(doubt('laptop')!.text[0]!, /^It was web-1 when you saved it/)
   assert.equal(doubt('linux-amd'), null)
+  // Orca has the paired one by its name there, which is the one that is like that of the other.
+  const like = doubtOf(machines.find(({ id }) => id === 'ssh-1')!, machines.map((machine) => (machine.id === 'server' ? { ...machine, called: 'Attic' } : machine)))!
+  assert.deepEqual([like.title, /^Orca has (\S+) now/.exec(like.text[0]!)?.[1]], ['It may be Attic', 'db-02'])
+})
+
+test('a name is suggested by what a host is called in Orca and calls itself, and not by the name that the person gives it', () => {
+  const machine = { ...SCENES.three(NOW)[2]!, called: 'gitea' }
+  assert.equal(likeliest(machine, ['gitea', 'render']), 'render')
 })

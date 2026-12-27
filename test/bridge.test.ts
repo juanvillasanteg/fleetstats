@@ -219,6 +219,12 @@ describe('only plain data, never over the cap', () => {
     assert.equal(posts[0]?.resync, undefined)
   })
 
+  test('one that cannot be sent as it is still has the names it goes by', () => {
+    const { bridge } = bridgeOf([{ state: { ...machine('env-a'), id: { toString: Object } as never, called: 'Attic' }, history: new HistoryRing() }])
+    const [sent] = bridge.snapshot().machines
+    assert.deepEqual([sent!.id, sent!.called, sent!.status], ['unknown', 'Attic', 'offline'])
+  })
+
   test('the cap holds without history: thin, then drop detail, then leave machines out (counted)', () => {
     const huge = (id: string): MachineState => {
       const m = machine(id)

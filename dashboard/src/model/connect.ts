@@ -1,13 +1,15 @@
 // How the person says that a host is connected to over SSH: what there is to begin from, what is understood of
 // each field and of what is pasted in the address, and what is said of the rest. What may be given to `ssh` is in src/ssh-to.ts, and the worker looks
 // at it again.
-import { oneLine, unquoted } from '../../../src/bounds.ts'
+import { unquoted } from '../../../src/bounds.ts'
+import { givenName } from '../../../src/host-label.ts'
 import type { MachineView, SshSetup, SshTo } from '../../../src/model.ts'
 import { hostAndUser, isKeyPath, isSameTo, isSshHost, isSshPort, isSshUser, oddInKey, WITH_A_KEY } from '../../../src/ssh-to.ts'
 import { say } from '../text/index.ts'
 import { likeliest } from './ssh.ts'
 
-/** What is written in each field. `called`: the name for the host. */
+/** What is written in each field. `called`: the name for a host that is new. That of one there is already is changed
+ *  where it is written. */
 export type Fields = { address: string; user: string; port: string; key: string; called: string }
 export const EMPTY: Fields = { address: '', user: '', port: '', key: '', called: '' }
 
@@ -53,7 +55,7 @@ function fromCommand(text: string): Partial<Fields> | null {
  *  `~\`, which `ssh` does not know. */
 function tidy({ address, user, port, key, called }: Fields, windows: boolean): Fields {
   const path = unquoted(key)
-  return { address: address.trim(), user: user.trim(), port: port.trim().replace(/^0+(?=\d)/, ''), key: windows ? path.replace(/^~\\/, '~/') : path, called: oneLine(called) }
+  return { address: address.trim(), user: user.trim(), port: port.trim().replace(/^0+(?=\d)/, ''), key: windows ? path.replace(/^~\\/, '~/') : path, called: givenName(called) }
 }
 
 /** What the fields show once the person is done with one of them, which is what is connected to. What the address
@@ -89,9 +91,9 @@ export function toOf(fields: Fields, windows: boolean): SshTo | null {
 }
 
 /** A host that is there, to be changed. */
-export function fieldsOf({ alias, port, key = '', called = '' }: SshTo & { called?: string }): Fields {
+export function fieldsOf({ alias, port, key = '' }: SshTo): Fields {
   const { host, user = '' } = hostAndUser(alias)
-  return { address: host, user, port: port === undefined ? '' : String(port), key, called }
+  return { ...EMPTY, address: host, user, port: port === undefined ? '' : String(port), key }
 }
 
 /** A new host that is written, or a name of the person's SSH configuration. */
@@ -106,7 +108,3 @@ export function beginning(machine: MachineView | null, chosen: Chosen | null, al
   const first = (chosen ? name : likeliest(machine, aliases)) ? 'config' : 'new'
   return { tab: machine?.ssh && !chosen ? null : first, searched: name ?? '', fields: chosen ? fieldsOf(chosen) : EMPTY }
 }
-
-/** The name to keep for a host. An empty one takes out only the one that was there to see: a host that is new may
- *  be there already with its own, and then nothing is said of it. */
-export const nameToKeep = (called: string, chosen: Chosen | null): string | undefined => (called || chosen ? called : undefined)

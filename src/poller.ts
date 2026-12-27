@@ -145,8 +145,7 @@ export type PollerDeps = {
   /** Without their addresses, which are for the panel alone. */
   ssh?: ReadonlyMap<string, Pick<RemoteReader, 'read' | 'close'>>
   /** A host over SSH as it was chosen. One that the person added (`only`) is there whether Orca has it or
-   *  not, and is then called what they say, or else what it is connected to: that is shown here, and never
-   *  logged. */
+   *  not, and then goes by what it is connected to: that is shown here, and never logged. */
   kept?: (id: string) => Chosen | undefined
   /** What this computer and each host over SSH have moved each day. */
   traffic?: Pick<DailyTraffic, 'see' | 'of'>
@@ -455,22 +454,26 @@ export class FleetPoller {
   }
 
   /** Machine `id` is read in another way from now on: over SSH, by another address, or not over SSH
-   *  any more. `isSame`: it is only called something else. */
-  sshChanged(id: string, isSame = false): void {
-    this.settle(id, !isSame)
-    const slot = this.slots.get(id)
-    if (isSame && slot) this.remerge(slot, false)
+   *  any more. */
+  sshChanged(id: string): void {
+    this.settle(id, true)
     this.changed()
     this.tick()
   }
 
+  /** Whether Orca has machine `id`, as far as is known: until it has said which it has, any that the person did not
+   *  add over SSH. */
+  isPaired(id: string): boolean {
+    return this.listed ? this.paired.has(id) : !isAdded(id)
+  }
+
   /** Puts machine `id` where it has to be. It is there when Orca has it or the person added it over
-   *  SSH, and is called what Orca calls it, or else what the person does. Read in another way (`anew`), it begins
+   *  SSH, and goes by its name in Orca, or else by what it is connected to. Read in another way (`anew`), it begins
    *  again, with the history there was. */
   private settle(id: string, anew = false): void {
     const paired = this.paired.get(id)
     const kept = this.deps.kept?.(id)
-    const name = paired?.name ?? (kept?.only ? kept.called : undefined)
+    const name = paired?.name ?? (kept?.only ? kept.address : undefined)
     const before = this.slots.get(id)
     if (name === undefined) this.slots.delete(id)
     else if (before && !anew) Object.assign(before, { name, runtimeId: paired?.runtimeId ?? null })
@@ -486,8 +489,8 @@ export class FleetPoller {
     return slot.kind === 'remote' && !this.paired.has(slot.id)
   }
 
-  /** What an alert calls a machine. Orca hands alerts on to the phones paired with it, and what a host
-   *  that Orca does not have is called here can be how it is connected to: there it is what it calls itself. */
+  /** What an alert calls a machine. Orca hands alerts on to the phones paired with it, and `name` of a host that
+   *  Orca does not have is how it is connected to: there it is what it calls itself. */
   private alertName(slot: Slot): string {
     return this.isOnly(slot) ? (slot.latest?.hostname ?? '') : slot.name
   }
@@ -1607,7 +1610,7 @@ export class FleetPoller {
     const was = this.deps.kept?.(slot.id)?.name
     const now = state.host.hostname
     return {
-      ...(this.isOnly(slot) && (this.listed || isAdded(slot.id)) ? { only: true } : {}),
+      ...(this.isPaired(slot.id) ? {} : { only: true }),
       problem: ssh?.problem ?? null,
       retryAt: ssh ? due.beacon : null,
       ...(like !== null ? { like } : {}),

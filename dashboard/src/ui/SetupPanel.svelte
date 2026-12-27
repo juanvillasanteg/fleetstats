@@ -5,9 +5,9 @@
 <script lang="ts">
   import { tick } from 'svelte'
   import { TEXT_LIMITS } from '../../../src/bounds.ts'
-  import { addressOf, calledOf } from '../../../src/ssh-to.ts'
+  import { addressOf } from '../../../src/ssh-to.ts'
   import type { Fields } from '../model/connect.ts'
-  import { likeliest, nowOf, offered, testSaid } from '../model/ssh.ts'
+  import { chosenName, likeliest, nowOf, offered, testSaid } from '../model/ssh.ts'
   import { label } from '../model/fleet.ts'
   import { say } from '../text/index.ts'
   import Icon from './Icon.svelte'
@@ -20,10 +20,12 @@
 
   const machine = $derived(panel.machines.find(({ id }) => id === setup.id) ?? null)
   const name = $derived(machine && label(machine))
+  /** Without the one that the person gave it. */
+  const nameless = $derived(machine?.name)
   /** How it is, when there is something to say before asking how to connect to it. */
   const now = $derived(setup.id !== null ? nowOf(machine, { now: panel.now, windows: panel.windows, to: setup.chosen, listed: panel.listed }) : null)
   const title = $derived.by(() => {
-    if (name === null) return setup.chosen ? calledOf(setup.chosen, setup.chosen.called) : say(setup.id === null ? 'ssh.title.new' : 'menu.ssh')
+    if (name === null) return setup.chosen ? chosenName(setup.chosen) : say(setup.id === null ? 'ssh.title.new' : 'menu.ssh')
     return now ? name : say('ssh.title', { host: name })
   })
   /** Whether that is asked. */
@@ -37,7 +39,7 @@
   const trying = $derived(setup.tried === 'trying')
   const was = $derived(machine?.ssh?.was)
   const problem = $derived(machine?.ssh?.problem)
-  const said = $derived(setup.to && setup.tried && typeof setup.tried === 'object' ? testSaid(setup.tried, { to: setup.to, host: setup.id === null ? null : (name ?? ''), chosen: setup.chosen, was, problem, windows: panel.windows }) : null)
+  const said = $derived(setup.to && setup.tried && typeof setup.tried === 'object' ? testSaid(setup.tried, { to: setup.to, host: setup.id === null ? null : (name ?? ''), own: nameless, chosen: setup.chosen, was, problem, windows: panel.windows }) : null)
   /** What to say of the names there are, when there is nothing to choose. */
   const without = $derived.by(() => {
     if (setup.lost) return say('ssh.name.failed')
@@ -128,7 +130,7 @@
           {@render written('port')}
         </div>
         {@render written('key', true)}
-        {#if setup.named}{@render written('called', true, setup.to ? addressOf(setup.to) : undefined)}{/if}
+        {#if setup.id === null}{@render written('called', true, setup.to ? addressOf(setup.to) : undefined)}{/if}
       {:else}
         <input type="text" aria-label={say('ssh.name.search')} autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="128" placeholder={say('ssh.name.search')} value={setup.searched} oninput={(event) => setup.search(event.currentTarget.value)} onkeydown={enter} />
         {#if names.length}

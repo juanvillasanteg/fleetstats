@@ -5,6 +5,7 @@
 //   request('fleet.snapshot')   the whole fleet with its history; counts as a heartbeat
 //   request('fleet.heartbeat')  keeps the worker reading fast while the panel is visible
 //   request('fleet.retry')      reads one machine now
+//   request('fleet.rename')     calls one machine something else here
 //   request('fleet.processes')  one machine's processes
 //   request('fleet.cores')      what each core of one machine has done (src/core-history.ts)
 //   request('fleet.minutes')    what one machine did before the half hour of its history (data/past.ts)
@@ -49,6 +50,9 @@ export type FleetBinding = {
   current(): FleetView
   /** "Try again now": true when the worker took the request. */
   retry(id: string): Promise<boolean>
+  /** Calls a machine something else here, or with an empty `name` by its own; false when that was not kept. It is so
+   *  at once, without waiting for the worker to say it with a reading. */
+  rename(id: string, name: string): Promise<boolean>
   /** Null when it cannot be told, as with a worker of an earlier version. */
   orcaVersion(): Promise<string | null>
   /** Asks for one machine's processes now and every `intervalMs` while the panel is visible;
@@ -136,6 +140,9 @@ export function keepDetail<S extends MachineState>(state: S, previous: MachineSt
   if (state.tier !== previous.tier || state.cpu.source !== previous.cpu.source || state.cpu.perCore) return state
   return { ...state, cpu: { ...state.cpu, perCore: previous.cpu.perCore, groups: previous.cpu.groups } }
 }
+
+/** The machines with another name for one of them, as `rename` takes it. */
+export const renamed = (machines: readonly MachineView[], id: string, name: string): MachineView[] => machines.map((machine) => (machine.id === id ? { ...machine, called: name || undefined } : machine))
 
 /** What the panel keeps between a snapshot and the posts after it. */
 type Kept = {
@@ -337,6 +344,15 @@ export function createFleetBinding(orca: FleetOrca, options: FleetBindingOptions
       ask('fleet.retry', { id })
         .then((answer) => Boolean(answer?.ok))
         .catch(() => false),
+    async rename(id, name) {
+      const answer = await ask('fleet.rename', { id, name }).catch(() => null)
+      if (answer?.ok !== true) return false
+      if (kept) {
+        kept = { ...kept, machines: new Map(renamed([...kept.machines.values()], id, name).map((machine) => [machine.id, machine])) }
+        emit()
+      }
+      return true
+    },
     orcaVersion: () => ask('fleet.about').then((answer) => answer?.orca ?? null, () => null),
     cores: (id) =>
       ask('fleet.cores', { id })

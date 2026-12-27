@@ -6,18 +6,19 @@
   import type { Look } from '../charts/plan.ts'
   import { moreOf } from '../model/add.ts'
   import { COMING } from '../model/coming.ts'
-  import { label, parentOf, systemOf, tagOf } from '../model/fleet.ts'
+  import { inOrca, label, ownName, parentOf, systemOf, tagOf } from '../model/fleet.ts'
   import { cardsOf, type PageCard } from '../model/page.ts'
   import { canSsh, doubtOf, onWindows, troubleOf } from '../model/ssh.ts'
   import { isRead, statusOf } from '../model/status.ts'
   import { asideOf, howOf, lastWords } from '../model/story.ts'
-  import type { Host } from '../model/view.ts'
+  import { joined, type Host } from '../model/view.ts'
   import { say } from '../text/index.ts'
   import { isCalm } from './drag.ts'
   import Coming from './Coming.svelte'
   import Hint from './Hint.svelte'
   import Icon from './Icon.svelte'
   import Menu, { type Item } from './Menu.svelte'
+  import NameField from './NameField.svelte'
   import { pauseItem, settingsItem } from './options.ts'
   import type { Panel } from './panel.svelte.ts'
   import PartCard from './PartCard.svelte'
@@ -42,7 +43,7 @@
   const { period, now } = $derived(fleet)
   const how = $derived(howOf(seen, fleet))
   const aside = $derived(asideOf(seen, fleet))
-  const tag = $derived(tagOf(seen, fleet.machines))
+  const tag = $derived(joined([tagOf(seen, fleet.machines), inOrca(seen, panel.known)]))
   const cards = $derived(cardsOf(host))
   const first = $derived(cards.filter(({ last }) => !last))
   const last = $derived(cards.filter(({ last }) => last))
@@ -60,7 +61,15 @@
       return { text: label(other), system: systemOf(other), detail: tagOf(other, panel.machines), note: say(`state.${level}`), red: alarm, on: other.id === machine.id, act: () => panel.open({ page: other.id }) }
     })
   ])
+  /** The host whose name is being written, in the place of its title. */
+  let naming = $state<string | null>(null)
+  let more = $state<HTMLElement>()
+  function named(focused: boolean): void {
+    naming = null
+    if (focused) more?.focus({ preventScroll: true })
+  }
   const options: Item[] = $derived([
+    { text: say('menu.rename'), icon: 'pencil', act: () => void (naming = machine.id) },
     pauseItem(panel),
     ...(canSsh(machine) ? [{ text: say('menu.ssh'), icon: 'terminal' as const, act: () => panel.connect(machine.id) }] : []),
     settingsItem(panel)
@@ -87,12 +96,17 @@
   <div class="names">
     <div class="title">
       <SystemIcon system={systemOf(seen)} size={16} />
-      <Menu name={say('menu.host')} items={hosts} start look="pick"><h1 class="cut">{label(seen)}</h1><Icon name="down" /></Menu>
+      {#if naming === machine.id}
+        <NameField called={machine.called} own={ownName(machine)} keep={(name) => panel.rename(machine.id, name)} onclose={named} />
+      {:else}
+        <Menu name={say('menu.host')} items={hosts} start look="pick"><h1 class="cut">{label(seen)}</h1><Icon name="down" /></Menu>
+      {/if}
     </div>
     <p class="muted cut">{#if panel.paused}{`${say('fleet.paused')} · `}{/if}<Hint note={how} class={[statusOf(seen).alarm && 'red']} />{#if aside}{` · ${aside}`}{/if}{#if tag}{` · ${tag}`}{/if}</p>
   </div>
-  {#if live || coming}<Periods {panel} />{/if}
-  <Menu name={say('menu.options')} items={options}><Icon name="more" /></Menu>
+  <!-- Its place is for the name while that is written. -->
+  {#if (live || coming) && naming !== machine.id}<Periods {panel} />{/if}
+  <Menu name={say('menu.options')} items={options} bind:button={more}><Icon name="more" /></Menu>
 </header>
 {#key machine.id}
   <main class="scroll" in:fly={step()}>
@@ -133,7 +147,11 @@
   /* The menu opens from the logo, not from the name: there is no room to spare. */
   .title { position: relative; display: flex; align-items: center; }
   .title > :global(.pop) { position: static; flex: 0 1 auto; width: max-content; }
-  .title > :global(.pop:only-child) { margin-left: -6px; }
+  .title > :global(:is(.pop, .naming):only-child) { margin-left: -6px; }
+  .title > :global(.naming) { font-size: 20px; letter-spacing: -.01em; }
+  /* What went wrong takes the place of how the host is. */
+  .title:has(> :global(.refused)) + p { display: none; }
+  .title:has(> :global(.refused)) > :global(.system-icon) { align-self: flex-start; margin-top: 4px; }
   .names :global(.pick) { display: flex; align-items: center; gap: 4px; max-width: 100%; padding: 0 6px; border-radius: 7px; }
   .names :global(.pick:is(:hover, [aria-expanded='true'])) { background: var(--card); }
   .plain { padding: 0 6px; }
@@ -143,6 +161,6 @@
   .link { display: flex; align-items: center; gap: 8px; }
   .link span { flex: 1; }
   button.card:hover { background: var(--press); }
-  @media (max-width: 350px) { .cards { gap: 8px; } h1 { font-size: 17px; } }
+  @media (max-width: 350px) { .cards { gap: 8px; } h1, .title > :global(.naming) { font-size: 17px; } }
   @media (max-width: 270px) { .cards { grid-template-columns: minmax(0, 1fr); } }
 </style>

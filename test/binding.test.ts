@@ -28,6 +28,7 @@ function fakeOrca(options: { snapshots?: unknown[]; heartbeatSeq?: () => number;
           return list[Math.min(snapshotIndex++, list.length - 1)]
         }
         if (name === 'fleet.heartbeat') return { ok: true, mode: 'fast', seq: options.heartbeatSeq?.() ?? 0 }
+        if (name === 'fleet.rename') return { ok: (input as { id?: string } | undefined)?.id !== 'env-b' }
         if (name === 'fleet.retry') return { ok: (input as { id?: string } | undefined)?.id === 'env-a' }
         if (name === 'fleet.cores' && options.cores !== undefined) return { machineId: (input as { id: string }).id, cores: options.cores }
         throw Object.assign(new Error('nope'), { code: 'unknown_method' })
@@ -237,6 +238,23 @@ describe('createFleetBinding', () => {
     }
     const fetched = fake.snapshotCount() - 1
     assert.ok(fetched >= 3 && fetched <= 5, `${fetched} re-fetches in a minute of rewrites`)
+  })
+
+  test('a machine is called something else as soon as the worker has kept it, and by its own name again without one', async () => {
+    const { orca, inputs, post } = fakeOrca({ snapshots: [snapshot(1, 5_000)] })
+    const binding = createFleetBinding(orca, { isVisible: () => true, onVisibilityChange: () => () => {} })
+    await binding.ready
+    const heard: unknown[] = []
+    binding.subscribe(({ machines }) => heard.push(machines.map(({ name, called }) => [name, called])))
+    assert.deepEqual([await binding.rename('env-a', 'Attic'), await binding.rename('env-a', ''), await binding.rename('env-a', 'Cellar')], [true, true, true])
+    assert.deepEqual(heard.splice(0), [undefined, 'Attic', undefined, 'Cellar'].map((called) => [['env-a', called]]))
+    // One that is not there any more has no reading to change, and one that was not kept changes none.
+    assert.deepEqual([await binding.rename('gone', 'x'), await binding.rename('env-b', 'x')], [true, false])
+    assert.deepEqual(inputs.at(-1), { id: 'env-b', name: 'x' })
+    // From then on it is what the worker says.
+    post(update(2, 6_000))
+    assert.deepEqual([heard.at(-1), binding.current().machines[0]!.history.t.length], [[['env-a', undefined]], 2])
+    binding.dispose()
   })
 
   test('retry asks the worker and says whether it took the request', async () => {
