@@ -113,13 +113,15 @@ FleetStats connects only to the hosts you have chosen, with your own `ssh`, and 
 
 ## Develop
 
+A version has only what Orca uses. The source of the panel, the tests and the tools are in [`main`](https://github.com/juanvillasanteg/fleetstats/tree/main), and this needs them:
+
 ```bash
 npm ci
 npm run build:panel       # builds dashboard/dist/index.html
 orca plugin dev load .    # loads this folder into Orca
 ```
 
-`npm run dev:panel` shows the panel in a browser without Orca, at `http://127.0.0.1:4196/dev/`: with invented hosts, or with the real readings of the computer it runs on. [AGENTS.md](AGENTS.md) explains how the project is built, tested and published.
+`npm run dev:panel` shows the panel in a browser without Orca, at `http://127.0.0.1:4196/dev/`: with invented hosts, or with the real readings of the computer it runs on. [AGENTS.md](https://github.com/juanvillasanteg/fleetstats/blob/main/AGENTS.md) explains how the project is built, tested and published.
 
 ## Credits
 

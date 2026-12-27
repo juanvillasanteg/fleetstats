@@ -252,8 +252,6 @@ describe('ssh is started only for a host the person has chosen', () => {
     // Which is what src/ssh-hosts.ts is given: once to test an alias, and once to read a host.
     assert.deepEqual(asks(/\bdeps\.reader\(/), ['src/ssh-hosts.ts'])
     assert.equal(all(read('src/ssh-hosts.ts'), /(deps\.reader\()/g).length, 2)
-    // What it reads that comes with it, or is put beside it by hand. The rest is the system's.
-    assert.deepEqual(sorted(files().flatMap((file) => all(read(file), /new URL\('([^']+)', import\.meta\.url\)/g))), ['../orca-plugin.json', '../ssh-hosts.json'])
   })
 })
 
@@ -410,6 +408,25 @@ const root = fileURLToPath(new URL('..', import.meta.url))
 const read = (file: string): string => readFileSync(path.join(root, file), 'utf8')
 /** Every file of the worker. */
 const files = (): string[] => readdirSync(path.join(root, 'src'), { recursive: true, encoding: 'utf8' }).filter((file) => file.endsWith('.ts')).map((file) => `src/${file.replaceAll('\\', '/')}`)
+
+describe('what the worker uses of this repository', () => {
+  const published = /^FILES=\((.+)\)$/m.exec(read('.github/pack.sh'))![1]!.split(' ')
+  /** What a file uses and is not published with it, but for what the person puts beside it by hand. And any
+   *  way to find a file but these two, because what is put together cannot be told here. */
+  const unpublished = (file: string, text: string): string[] => [
+    ...all(text, /['"`](\.\.\/[^'"`]*)['"`]/g).map((to) => path.posix.join(path.posix.dirname(file), to)).filter((to) => to !== 'ssh-hosts.json' && !published.some((one) => to === one || to.startsWith(`${one}/`))),
+    ...all(text.replace(/new URL\('[^']+', import\.meta\.url\)|fileURLToPath\(import\.meta\.url\)/g, ''), /(import\.meta[.\w]*)/g)
+  ]
+
+  test('is published', () => assert.deepEqual(files().flatMap((file) => unpublished(file, read(file))), []))
+
+  test('and what is not is found', () => {
+    assert.deepEqual(unpublished('src/worker.ts', "import '../src/cli.ts'; new URL('../orca-plugin.json', import.meta.url)"), [])
+    assert.deepEqual(unpublished('src/worker.ts', "await import('../tools/wait.ts')"), ['tools/wait.ts'])
+    assert.deepEqual(unpublished('src/locales/en.ts', "import '../model.ts'; new URL('../../package.json', import.meta.url)"), ['package.json'])
+    assert.deepEqual(unpublished('src/worker.ts', 'path.join(import.meta.dirname, name); new URL(name, import.meta.url)'), ['import.meta.dirname', 'import.meta.url'])
+  })
+})
 
 describe('nothing else starts a program or makes a network request', () => {
   test('the worker', () => {
