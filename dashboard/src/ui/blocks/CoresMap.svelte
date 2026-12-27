@@ -1,7 +1,8 @@
 <!-- A map of what each core has done: a row for each, stronger the busier. With the pointer over it or
-     the arrow keys on it, it says how busy one core was in one stretch of time. -->
+     the arrow keys on it, it says how busy one core was in one stretch of time. It is as tall
+     as where it is, and never less than what its rows need. -->
 <script lang="ts">
-  import { mapColumn, mapRow } from '../../charts/cores.ts'
+  import { mapColumn } from '../../charts/cores.ts'
   import type { Look } from '../../charts/plan.ts'
   import { slotAt } from '../../charts/slots.ts'
   import type { Cores } from '../../data/cores.ts'
@@ -11,27 +12,30 @@
   import { say } from '../../text/index.ts'
   import { stepTo } from '../keys.ts'
 
-  type Props = { loads: readonly number[]; groups: readonly CoreGroup[]; cores: Cores | null; look: Look; period: number; now: number; /** The time being read, in words. */ onread: (when: string | null) => void }
+  type Props = { loads: readonly number[]; groups: readonly CoreGroup[]; cores: Cores | null; look: Look; period: number; now: number; /** What is being read, in words: when, and under it which core and how busy it was. */ onread: (when: string | null) => void }
   let { loads, groups, cores, look, period, now, onread }: Props = $props()
 
   const COLUMNS = 60
+  /** The least a row can take, px, to be told from the next one and pointed at. */
+  const ROW = 4
   let width = $state(0)
+  let height = $state(0)
   let lit = $state<{ column: number; line: number } | null>(null)
   const { frame, columns } = $derived(divideCores(cores, loads, COLUMNS, period, now))
   // The fast cores of an Apple chip first.
   const order = $derived(groups.flatMap(({ start, count }) => Array.from({ length: count }, (_, i) => start + i)))
-  const row = $derived(mapRow(loads.length))
+  const row = $derived(height / order.length)
   const step = $derived(width / COLUMNS)
   const hours = $derived(hoursOf(look.style, width, period, now))
   const at = $derived(lit ?? { column: COLUMNS - 1, line: 0 })
   const core = $derived(order[Math.min(at.line, order.length - 1)] ?? 0)
   const read = $derived(columns[at.column]?.[core])
   const said = $derived(read === undefined ? say('graph.none') : percent(read))
-  $effect(() => onread(lit && spanOf(frame, lit.column)))
+  $effect(() => onread(lit && `${spanOf(frame, lit.column)}\n${say('cores.one.at', { core: core + 1, value: read === undefined ? '–' : said })}`))
 
   function point(event: PointerEvent & { currentTarget: HTMLElement }): void {
     const { left, top } = event.currentTarget.getBoundingClientRect()
-    lit = { column: slotAt(event.clientX - left, width, COLUMNS), line: slotAt(event.clientY - top, row * order.length, order.length) }
+    lit = { column: slotAt(event.clientX - left, width, COLUMNS), line: slotAt(event.clientY - top, height, order.length) }
   }
   function onkeydown(event: KeyboardEvent): void {
     const down = { ArrowUp: -1, ArrowDown: 1 }[event.key]
@@ -48,8 +52,9 @@
 <div class="axes">
   <div
     class="map"
-    style:height="{Math.ceil(row * loads.length)}px"
+    style:min-height="{ROW * order.length}px"
     bind:clientWidth={width}
+    bind:clientHeight={height}
     role="slider"
     tabindex="0"
     aria-label={labelOf(say('cores.map', { time: inLast(period) }), cores?.since, period, now)}
@@ -73,21 +78,17 @@
     </svg>
     {#if lit}<i style:left="{(lit.column * step).toFixed(2)}px" style:top="{(lit.line * row).toFixed(2)}px" style:width="{step.toFixed(2)}px" style:height="{row.toFixed(2)}px"></i>{/if}
   </div>
-  <div class="count" aria-hidden="true">{#if lit}<b>{read === undefined ? '–' : said}</b><br />{say('cores.one', { core: core + 1 })}{:else}{loads.length}<br />{say('cores.count', { count: loads.length })}{/if}</div>
   <div class="hours" aria-hidden="true">{#each hours as { at, text } (text)}<span style:left="{at.toFixed(2)}%">{text}</span>{/each}</div>
 </div>
 
 <style>
-  .axes { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 7px; }
-  .map { position: relative; background: var(--press); touch-action: pan-y; }
+  .axes { display: flex; flex-direction: column; }
+  .map { flex: 1; position: relative; background: var(--press); touch-action: pan-y; }
   .map:focus-visible { outline-offset: 3px; }
   .map .reading g:not(.now) { opacity: .4; }
   .map .reading path { opacity: revert-layer; }
   /* The one that is being read, however low its row is. */
   .map i { position: absolute; border-radius: 1px; outline: 1.5px solid var(--fg); pointer-events: none; }
-  /* As wide as the longest it says, for the map to stay as it is. */
-  .count { min-width: 44px; align-self: center; text-align: right; font-size: 11px; line-height: 14px; color: var(--muted); }
-  .count b { font-weight: 600; color: var(--fg); }
-  .hours { grid-column: 1; position: relative; height: 17px; overflow: clip; font-size: 11px; line-height: 13px; color: var(--muted); }
+  .hours { position: relative; height: 17px; overflow: clip; font-size: 11px; line-height: 13px; color: var(--muted); }
   .hours span { position: absolute; top: 4px; padding-left: 4px; border-left: 1px solid var(--hair); }
 </style>

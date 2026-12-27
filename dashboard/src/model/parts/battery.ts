@@ -76,11 +76,10 @@ function flowNow(reading: BatteryReading): { text: string; of: readonly [text: s
   return { text: wattsChange(now), of: [say('note.outOf'), isPluggedInUse(reading) ? say('why.pluggedInUse') : ''] }
 }
 
-/** What has gone in and out of it, up and down from the middle. None of one that has always been full and
- *  plugged in, of which there is nothing to see. */
+/** What has gone in and out of it, up and down from the middle: also of one that has always been
+ *  full and plugged in, for zero is a reading like any other. */
 function flowOf(host: Host, reading: BatteryReading): Chart | null {
   const now = flowNow(reading)
-  if (!reading.watts && !seriesOf(host.machine, 'flow')?.v.some(Boolean)) return null
   const chart = chartOf(host, 'flow', { title: say('part.power'), note: noteOf(now?.of, oldOf(reading.ageMs)), now: reading.watts ?? null, ...WATTS, show: wattsChange, axis: watts, bothWays: true })
   return chart && { ...chart, figure: now && split(now.text) }
 }

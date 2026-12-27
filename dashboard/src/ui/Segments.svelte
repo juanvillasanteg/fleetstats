@@ -21,5 +21,5 @@
   .small { margin: -3px 0; background: var(--track); }
   .small button { flex: none; padding: 1px 9px; font-size: 11px; line-height: 18px; }
   @media (max-width: 350px) { button { padding: 2px 6px; font-size: 11px; } }
-  @media (max-width: 270px) { button { padding: 2px 3px; } .small button { padding: 1px 6px; } }
+  @media (max-width: 270px) { button { padding: 2px 3px; } .small button { padding: 1px var(--side, 6px); } }
 </style>
