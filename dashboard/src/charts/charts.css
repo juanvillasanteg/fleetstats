@@ -57,7 +57,7 @@
 .estimated .mean.now { fill: var(--b1); }
 .graph .dot { fill: var(--b0); stroke: var(--card); stroke-width: 2; paint-order: stroke; }
 .graph .dot.over { fill: var(--red); }
-.graph .under { fill: var(--card); }
+.graph .under { fill: var(--ground, var(--card)); }
 .graph .rule { fill: color-mix(in srgb, var(--fg) 45%, transparent); }
 .graph stop { stop-color: var(--line); }
 .graph stop.over { stop-color: var(--r0); }

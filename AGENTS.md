@@ -26,7 +26,7 @@ These are settled. Do not reopen them while working on something else.
 - The page says how the host is now. The panel has the history and the detail.
 - Bars and blue come first. Lines, pixels and the other palettes are a choice in Settings, and change every graph at once. Each palette is the same in the overview and inside a host.
 - What the network has moved each day is the exception: it is bars in every style, because a day is an amount and there is nothing between it and the next one.
-- A faint part of a bar is always a part of the whole, as System is of the CPU. How high something got in that time is not drawn: where it is told, it is on pointing at the bar.
+- Two tones in a bar are two parts of a whole, as User and System of the CPU. Only what fills up, as the memory, has an edge stronger than what is under it. How high something got in that time is not drawn: where it is told, it is on pointing at the bar.
 - The CPU of the overview is drawn as on the page of its host, and which part is which is told only there.
 - What touches in a graph can be told apart by how light it is, in every palette, style and theme: `interactions.ts` measures it.
 - Red is only a warning: something is over its limit, or the key of a host over SSH has changed. Temperatures have no limit, because each chip has its own.

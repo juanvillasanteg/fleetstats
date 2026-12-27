@@ -77,7 +77,8 @@
   .host:hover:not(:has(:global(.tap:hover))) { background: var(--press); }
   .host:hover:not(:has(:global(.tap:hover))) > header > :global(.right) { color: var(--fg); }
   .host :global(.tap) { position: relative; }
-  .host :global(.tap)::before { content: ''; position: absolute; z-index: -1; inset: -4px -6px; border-radius: 10px; background: color-mix(in srgb, var(--fg) 8%, var(--card)); opacity: 0; }
+  .host :global(.tap)::before { content: ''; position: absolute; z-index: -1; inset: -4px -6px; border-radius: 10px; background: var(--ground); opacity: 0; }
+  .host :global(.tap:hover) { --ground: color-mix(in srgb, var(--fg) 8%, var(--card)); }
   .host :global(.tap:hover)::before { opacity: 1; }
   .host :global(.tap:active)::before { background: color-mix(in srgb, var(--fg) 13%, var(--card)); }
   .host :global(.tap .icon) { display: inline-block; margin: 0 -13px -1px 2px; color: var(--fg); opacity: 0; }

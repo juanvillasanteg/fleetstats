@@ -1909,10 +1909,48 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.equal(await page.locator('.reading').count(), 2, 'both parts of it, and no other graph')
     }))
 
+  test('a screen reader hears the time that is written, also of what has no parts just then', () =>
+    on({ live: false, scene: 'linux', clock: true, prefs: { [PREFS]: { style: 'lines' } } }, async (page) => {
+      // Neither those of the processor in the first half, nor the watts of the GPU for a while.
+      await page.evaluate(() => window.fake.change((machines) => machines.map(({ history, ...machine }) => ({ ...machine, history: { ...history, ...(history.cs && { cs: history.cs.map((part, i) => (i < 180 ? null : part)) }), ...(history.gw && { gw: history.gw.map((part, i) => (i > 90 && i < 150 ? null : part)) }) } }))))
+      await become(page, 'hidden')
+      await become(page, 'visible')
+      const cpu = graph(page, 'local', 'cpu')
+      const hears = async (where: Locator, written: string): Promise<void> => {
+        await layersOf(where).first().or(where.locator('.half').first()).waitFor()
+        const times: (string | undefined)[][] = []
+        await along(page, where.locator('.plot'), async (heard) => void times.push([/^[\d:-]+(?=: )/.exec(heard)?.[0], await where.locator(written).innerText()]))
+        assert.ok(times.length > 20)
+        assert.deepEqual(times.filter(([heard, seen]) => heard !== seen), [], written)
+        await page.keyboard.press('Escape')
+      }
+      await layersOf(cpu).nth(2).waitFor({ state: 'attached' })
+      await hears(cpu, '.note')
+      await page.locator('[data-id="local"] [data-part="power"]').click()
+      await hears(sheet(page).locator('[data-graph="power"]'), 'th.now')
+      await sheet(page).locator('nav button[aria-label="Network"]').click()
+      await hears(sheet(page).locator('[data-graph="network"]'), 'th.now')
+      await sheet(page).locator('nav button[aria-label="CPU"]').click()
+      await hears(sheet(page).locator('[data-graph="tot"]'), 'h2 > small')
+    }))
+
+  test('what is under the programs\' part of a line is of the ground that lights up under the pointer', async () =>
+    void (await Promise.all((['dark', 'light'] as const).map((theme) => on({ live: false, theme, prefs: { [PREFS]: { style: 'lines' } } }, async (page) => {
+      const cpu = graph(page, 'linux-amd', 'cpu')
+      const grounds = (): Promise<string[]> => cpu.evaluate((tap) => [getComputedStyle(tap.querySelector('.under')!).fill, getComputedStyle(tap, '::before').backgroundColor, getComputedStyle(tap.closest('.card')!).backgroundColor])
+      const [before, , card] = await grounds()
+      assert.equal(before, card)
+      await cpu.locator('.plot').hover()
+      const [under, ground, own] = await grounds()
+      assert.deepEqual([under, own], [ground, card])
+      assert.notEqual(under, before)
+    })))))
+
   test('one that does not tell them apart has one bar in the overview, and so has every other graph there', () =>
-    on({ live: false, scene: 'linux' }, async (page) => {
+    on({ live: false, scene: 'linux', clock: true }, async (page) => {
       const layers = (host: string, part: string): Promise<number> => graph(page, host, part).locator('.plot svg').count()
       await graph(page, 'server', 'cpu').locator('.mean').first().waitFor({ state: 'attached' })
+      await read(page)
       assert.deepEqual(await Promise.all([layers('local', 'cpu'), layers('server', 'cpu'), layers('local', 'gpu'), layers('local', 'memory')]), [2, 1, 1, 1])
       const inks = await page.locator('.host :is([data-part="cpu"], [data-part="gpu"]) .plot path').evaluateAll((all) => [...new Set(all.map((bars) => bars.classList[0]))])
       assert.deepEqual(inks, ['mean'])

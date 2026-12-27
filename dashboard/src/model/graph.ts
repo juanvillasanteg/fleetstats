@@ -194,6 +194,10 @@ export function addUp(reads: Read[]): Read[] {
  *  stretch; `at`, when what is drawn there was read. */
 export type Read = { value: number | null; peak: number | null; when: string; at: number | null }
 
+/** When what is read of a graph was: of the whole, whose moment its parts may not have, or of the first of two
+ *  with none. */
+export const whenOf = (reads: readonly Read[]): string => (reads[2] ?? reads[0]!).when
+
 export function readAt({ frame, slots }: Divided, style: Style, k: number): Read {
   const slot = slots[k] ?? null
   const at = slot?.at ?? null
