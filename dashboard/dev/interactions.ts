@@ -1173,57 +1173,116 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   /** The line on the card of a host that has only what Orca tells of it. */
   const more = (page: Page, id: string) => page.locator(`.host[data-id="${id}"]`).getByRole('button', { name: /^More stats of / })
 
-  test('the card of a host with only what Orca tells says how to see more of it, for that host', () =>
+  test('the card of a host with only what Orca tells says that there is more, and what that opens says how to see it, or why not', () =>
     on({ scene: 'basic', live: false, clock: true }, async (page) => {
       const cards = page.locator('.host')
-      assert.deepEqual(await cards.evaluateAll((all) => all.map((card) => card.querySelector('.offer')?.textContent ?? '')), ['', ...Array(4).fill('More stats')])
-      assert.equal(await cards.getByText(/basic/i).count(), 0)
-      const windows = await page.locator('.host').nth(3).getAttribute('data-id')
-      const shown: unknown[] = []
-      for (const id of ['basic', 'basic-mac', windows!, 'unpublished']) {
+      const ids = await order(page)
+      assert.deepEqual(await cards.evaluateAll((all) => all.map((card) => card.querySelector('.offer')?.textContent ?? '')), ['', ...Array(ids.length - 1).fill('More stats')])
+      const estimate = 'Orca tells only its memory and an estimate of its CPU.'
+      const install = 'Install it there from this computer: write this in a terminal.'
+      const arrive = 'It runs on this host, but its readings do not arrive. See that "Publish this computer\'s readings" is on there, in its settings in Orca.'
+      const shown: Record<string, [now: string, plugin: string, command: string | null, ssh: boolean]> = {
+        'ci-runner-07': [estimate, install, '"ci-runner-07"', true],
+        'Ana’s Mac mini': [estimate, install, '"Ana’s Mac mini"', true],
+        'Lab & "kiosk" 100%': ['Orca tells only its memory.', install, `"${ids[3]}"`, false],
+        'build-server': [estimate, 'It cannot be installed there: the Orca of this host has no plugins.', null, true],
+        'backup-2': [estimate, arrive, null, true],
+        'front-desk': ['Orca tells only its memory.', arrive, null, false],
+        'lab-3': [estimate, 'It is on this host, but it does not run. Turn it on there, in Orca, under Settings > Plugins.', null, true],
+        attic: [estimate, 'Orca does not say whether it is on this host. Look there, in Orca, under Settings > Plugins.', null, true]
+      }
+      for (const [i, [name, [now, plugin, command, ssh]]] of Object.entries(shown).entries()) {
+        const id = ids[i + 1]!
         await more(page, id).press('Enter')
-        await adding(page).waitFor()
-        assert.deepEqual([await layers(page), await focused(page)], [['add'], 'Close'])
-        const [title, state] = [await adding(page).locator('h1').innerText(), await adding(page).locator('.head p').innerText()]
-        assert.equal(state, 'Only what Orca tells of it')
-        const command = await adding(page).locator('code').allTextContents()
-        shown.push([title, command.map((one) => one.split('--environment ')[1]), await adding(page).getByRole('button', { name: 'Or read it over SSH' }).count()])
+        await adding(page).getByRole('heading', { name: `More stats of ${name}` }).waitFor()
+        assert.deepEqual([await layers(page), await focused(page), await adding(page).locator('.head p').innerText()], [['add'], 'Close', now])
+        const all = adding(page).locator('.card')
+        assert.deepEqual(await all.locator('h2').allInnerTexts(), ['With FleetStats', ...(ssh ? ['Over SSH'] : [])], name)
+        assert.deepEqual([await all.first().locator('.prose').innerText(), (await all.locator('code').allTextContents()).map((one) => one.split('--environment ')[1])], [plugin, command ? [command] : []])
+        if (ssh) assert.deepEqual([await all.last().locator('.prose').innerText(), await all.last().getByRole('button').innerText()], ['There is nothing to install on it. It is read with your own ssh.', 'Read it over SSH'])
+        for (const width of [240, 264, 300, 406, 540]) {
+          await page.setViewportSize({ width, height: 700 })
+          await drawn(page)
+          assert.deepEqual(await spilt(page, 'add'), [], `${name}, ${width} px`)
+        }
         await page.keyboard.press('Escape')
         await adding(page).waitFor({ state: 'detached' })
         assert.deepEqual([await layers(page), await more(page, id).evaluate((line) => line === document.activeElement)], [['overview'], true])
       }
-      assert.deepEqual(shown, [
-        ['More stats of ci-runner-07', ['"ci-runner-07"'], 1],
-        ['More stats of Ana’s Mac mini', ['"Ana’s Mac mini"'], 1],
-        ['More stats of Lab & "kiosk" 100%', [`"${windows}"`], 0],
-        ['More stats of backup-2', [], 1]
-      ])
+      assert.equal(ids.length, 1 + Object.keys(shown).length)
       await later(page)
       assert.deepEqual(await sshAsked(page), [], 'and nothing is connected to')
     }))
 
-  test('that line is a target of its own: the rest of the card opens the host, and it can be dragged from there', () =>
+  test('that is a strip from side to side of the card, a target of its own that lights up as one, and the card can be dragged from there', () =>
     on({ scene: 'basic', live: false }, async (page) => {
-      const { x, y, height } = (await more(page, 'basic').boundingBox())!
-      const { y: top, height: tall } = (await page.locator('.host[data-id="basic"]').boundingBox())!
+      const host = page.locator('.host[data-id="basic"]')
+      const strip = more(page, 'basic')
+      for (const width of [264, 406]) {
+        await page.setViewportSize({ width, height: 900 })
+        await drawn(page)
+        const [card, box] = [(await host.boundingBox())!, (await strip.boundingBox())!]
+        const near = (one: number, other: number): boolean => Math.abs(one - other) < 0.6
+        assert.ok(near(box.x, card.x) && near(box.width, card.width) && near(box.y + box.height, card.y + card.height), `${width}: ${JSON.stringify([card, box])}`)
+        assert.notEqual(await strip.evaluate((strip) => getComputedStyle(strip).borderTopWidth), '0px')
+        assert.equal(await strip.evaluate((strip) => getComputedStyle(strip, '::before').inset), '0px', `what lights up, at ${width}`)
+        // The text begins where that of the card does, and the arrow is under its arrow.
+        const edges = await host.evaluate((card) => {
+          const at = (what: string): DOMRect => card.querySelector(what)!.getBoundingClientRect()
+          const text = document.createRange()
+          text.selectNodeContents(card.querySelector('.offer span')!)
+          return [text.getBoundingClientRect().left - at('.parts').left, at('.offer .icon').right - at('header > .right').right]
+        })
+        assert.ok(edges.every((by) => Math.abs(by) < 1.5), `${width}: ${edges}`)
+      }
+      const light = (): Promise<unknown[]> => host.evaluate((card) => [getComputedStyle(card).backgroundColor, getComputedStyle(card.querySelector('.offer')!, '::before').opacity])
+      await page.mouse.move(1, 1)
+      const [dark] = await light()
+      await strip.hover({ position: { x: 3, y: 4 } })
+      assert.deepEqual(await light(), [dark, '1'], 'the strip and not the card')
+      await host.locator('.how').hover()
+      assert.equal((await light())[1], '0')
+      const { x, y, height, width } = (await strip.boundingBox())!
+      const { height: tall } = (await host.boundingBox())!
       await page.mouse.move(x + 10, y + height / 2)
       await page.mouse.down()
       await page.mouse.move(x + 10, y + height / 2 + tall + 40, { steps: 8 })
       await page.mouse.up()
       await page.waitForFunction(() => !document.querySelector('.lifted'))
       assert.deepEqual([(await order(page)).slice(0, 3), await layers(page)], [['local', 'basic-mac', 'basic'], ['overview']])
-      await more(page, 'basic').press('Alt+ArrowUp')
+      await strip.press('Alt+ArrowUp')
       assert.deepEqual((await order(page)).slice(0, 3), ['local', 'basic', 'basic-mac'])
-      // Beside it, at the same height.
-      await page.locator('.host[data-id="basic"]').click({ position: { x: 300, y: y + height / 2 - top } })
+      // From one end to the other, and just over it the card.
+      for (const at of [2, width - 3]) {
+        await strip.click({ position: { x: at, y: height / 2 } })
+        await adding(page).waitFor()
+        await page.keyboard.press('Escape')
+        await adding(page).waitFor({ state: 'detached' })
+      }
+      const box = (await strip.boundingBox())!
+      await page.mouse.click(box.x + 30, box.y - 4)
       await page.locator('[data-layer="page"] h1', { hasText: 'ci-runner-07' }).waitFor()
       assert.deepEqual(await layers(page), ['page'])
     }))
 
+  test('the card with that strip is as tall as it has to be: its graphs grow as those of the others, and no more', async () => {
+    for (const width of [264, 406]) {
+      await on({ scene: 'basic', live: false, width, height: 1_000 }, async (page) => {
+        await page.evaluate(() => window.fake.change((all) => all.slice(0, 3)))
+        await page.locator('.host').nth(3).waitFor({ state: 'detached' })
+        // There is more room than they take. The tallest that a graph may be is 120 px.
+        const plots = await page.locator('.host .plot').evaluateAll((all) => all.map((plot) => plot.clientHeight))
+        assert.ok(plots.length === 7 && plots.every((height) => height >= 118 && height <= 120), `${width}: ${plots}`)
+        const [full, basic] = await page.locator('.host').evaluateAll((all) => all.map((card) => card.getBoundingClientRect().height)) as [number, number]
+        assert.ok(basic < full, `${basic} and ${full}`)
+      })
+    }
+  })
+
   test('it goes on to how that host is read over SSH, and once it is there is nothing more to offer', () =>
     on({ scene: 'basic', live: false }, async (page) => {
       await more(page, 'basic').press('Enter')
-      const over = adding(page).getByRole('button', { name: 'Or read it over SSH' })
+      const over = adding(page).getByRole('button', { name: 'Read it over SSH' })
       await over.press('Enter')
       await setup(page).getByRole('heading', { name: 'Read ci-runner-07 over SSH' }).waitFor()
       await page.keyboard.press('Escape')
@@ -1236,21 +1295,59 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.deepEqual([await layers(page), await more(page, 'basic').count(), await focused(page)], [['overview'], 0, 'Open ci-runner-07'])
     }))
 
-  test('its page offers the same, also with Windows, and it says when its plugin is read', () =>
+  test('its page offers the same, and neither it nor the menu of hosts says that it is basic', () =>
     on({ scene: 'basic', live: false }, async (page) => {
       const layer = page.locator('[data-layer="page"]')
-      const open = layer.getByRole('button', { name: 'More stats' })
-      const id = (await page.locator('.host').nth(3).getAttribute('data-id'))!
+      const id = (await order(page))[3]!
       await page.locator(`.host[data-id="${id}"] .who`).press('Enter')
+      await layer.getByRole('button', { name: 'Host', exact: true }).click()
+      assert.deepEqual([await layer.getByText(/basic/i).count(), await layer.locator('.head').innerHTML().then((html) => /basic/i.test(html))], [0, false])
+      await page.keyboard.press('Escape')
+      const open = layer.getByRole('button', { name: 'More stats' })
       await open.press('Enter')
-      await adding(page).getByRole('heading', { name: 'Install FleetStats on it' }).waitFor()
-      const state = adding(page).locator('.head p')
-      assert.equal(await state.innerText(), 'Only what Orca tells of it')
-      await page.evaluate((id) => window.fake.change((all) => all.map((one) => (one.id === id ? { ...one, tier: 'full' } : one))), id)
-      await adding(page).getByText('Read through its plugin').waitFor()
+      await adding(page).getByRole('heading', { name: 'With FleetStats' }).waitFor()
       await page.keyboard.press('Escape')
       await adding(page).waitFor({ state: 'detached' })
-      assert.deepEqual([await layers(page), await open.count()], [['page'], 0])
+      assert.deepEqual([await layers(page), await open.evaluate((button) => button === document.activeElement)], [['page'], true])
+    }))
+
+  test('when all of a host is read while that is open, it says so and nothing else, also to who was copying', () =>
+    on({ scene: 'basic', live: false }, async (page) => {
+      await more(page, 'basic').press('Enter')
+      await adding(page).getByRole('button', { name: 'Copy' }).press('Enter')
+      await page.evaluate(() => window.fake.change((all) => all.map((one) => (one.id === 'basic' ? { ...one, tier: 'full', basicSince: undefined } : one))))
+      const done = adding(page).getByRole('status').filter({ hasText: 'All of it is read now' })
+      await done.waitFor()
+      assert.deepEqual([await adding(page).locator('.card').count(), await adding(page).locator('.head p').innerText(), await done.evaluate((said) => said === document.activeElement)], [1, 'Read through its plugin', true])
+      await page.keyboard.press('Escape')
+      await adding(page).waitFor({ state: 'detached' })
+      assert.deepEqual([await layers(page), await focused(page)], [['overview'], 'Open ci-runner-07'])
+    }))
+
+  test('the processes of a page are not asked for while how to add a computer covers it', () =>
+    on({ ...at('linux-amd'), scene: 'three', live: false, clock: true }, async (page) => {
+      await card(page, 'processes').locator('.cut').first().waitFor()
+      await pressSettings(page)
+      await adder(page, 'settings').press('Enter')
+      await adding(page).waitFor()
+      const before = await asked(page)
+      await page.clock.runFor(20_000)
+      assert.equal(await asked(page), before)
+      await page.keyboard.press('Escape')
+      await page.keyboard.press('Escape')
+      await page.clock.runFor(5_000)
+      assert.ok((await asked(page)) > before)
+    }))
+
+  test('another computer can still be added while Orca fails to say its hosts again', () =>
+    on({ scene: 'three', live: false }, async (page) => {
+      await adder(page).waitFor()
+      await page.evaluate(() => window.fake.failList('it timed out'))
+      await page.getByText('Other hosts cannot be read: it timed out').waitFor()
+      assert.equal(await adder(page).count(), 1)
+      await page.evaluate(() => window.fake.failList(null))
+      await page.getByText('Other hosts cannot be read').waitFor({ state: 'detached' })
+      assert.equal(await adder(page).count(), 1)
     }))
 
   test('how to see more of a host closes while it is not there, and is not left to come back once something else is done', () =>
@@ -4397,7 +4494,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         await page.keyboard.press('Escape')
         await page.locator('[data-layer="page"]').waitFor({ state: 'detached' })
         // And with only what Orca tells of it: its card has a line for that, and what that opens has its name.
-        await page.evaluate(() => window.fake.change((all) => all.map((one) => (one.id === 'linux-amd' ? { ...one, tier: 'basic', processes: { state: 'unavailable', reason: 'basic', takenAt: null } } : one))))
+        await page.evaluate(() => window.fake.change((all) => all.map((one) => (one.id === 'linux-amd' ? { ...one, tier: 'basic', basicSince: 0, processes: { state: 'unavailable', reason: 'basic', takenAt: null } } : one))))
         for (const layer of ['overview', 'add']) {
           if (layer === 'add') await page.locator('.offer').press('Enter')
           for (const width of [406, 300, 264, 240]) {

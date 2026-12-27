@@ -17,7 +17,7 @@ import { sshLine, type SshLine } from '../data/ssh.ts'
 import { comingOf, withRoom, type Room } from '../model/coming.ts'
 import { arrange, reordered, type Fleet, type Machine } from '../model/fleet.ts'
 import { cardOf, type Card, type Part } from '../model/host.ts'
-import { BOTH, waysOf, type Ways } from '../model/add.ts'
+import { moreOf, type More } from '../model/add.ts'
 import { awaitedOf, isKnown, isListed, isWaiting, noticeOf } from '../model/notice.ts'
 import { hostOf } from '../model/page.ts'
 import { reportAddress } from '../model/report.ts'
@@ -63,8 +63,9 @@ export class Panel {
   readonly version = version
   readonly repository = repository
   #orcaVersion: string | null = $state(null)
-  /** The ways to add a computer are open, or those to see more of the host with this id: the ones there were then. */
-  #adding: { id: string | null; ways: Ways } | null = $state.raw(null)
+  /** The ways to add a computer are open, or those to see more of the host with this id, with what there was to say
+   *  of it then: the command that somebody is copying does not go away as the plugin starts there. */
+  #adding: { id: string | null; more: More | null } | null = $state.raw(null)
   /** How a host is connected to over SSH, while that is open. */
   setup: Setup | null = $state.raw(null)
   paused = $state(false)
@@ -123,11 +124,11 @@ export class Panel {
     return machine ? { machine, part: this.prefs.panel!.part } : null
   })
   /** As its page, it closes while its host is not there. */
-  adding: { host: Machine | null; ways: Ways } | null = $derived.by(() => {
+  adding: { host: Machine | null; more: More | null } | null = $derived.by(() => {
     if (!this.#adding) return null
-    const { id, ways } = this.#adding
+    const { id, more } = this.#adding
     const host = this.#find(id)
-    return id === null || host ? { host, ways } : null
+    return id === null || host ? { host, more } : null
   })
   /** The page that was open the last time is on its way, as its host is. */
   comingPage = $derived(this.#waiting && this.prefs.page !== null && !this.page)
@@ -325,12 +326,12 @@ export class Panel {
     this.choose(place)
   }
 
-  /** Opens the ways to add a computer, or to see more of a host, if there are any. */
+  /** Opens the ways to add a computer, or to see more of a host, if there is more. */
   add(id: string | null = null): void {
     const host = this.#find(id)
-    const ways = id === null ? BOTH : host && waysOf(host, this.now)
+    const more = host && moreOf(host, this.now)
     this.#use()
-    this.#adding = ways && { id, ways }
+    this.#adding = id === null || more ? { id, more } : null
   }
   /** Opens how a host is connected to over SSH, or with null how to add one. */
   connect(id: string | null): void {

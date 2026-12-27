@@ -3,42 +3,44 @@
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { assert, describe, test } from 'orca/testing'
-import { SCENES, type Scene } from '../dashboard/dev/samples.ts'
-import { installCommand, waysOf } from '../dashboard/src/model/add.ts'
+import { SCENES } from '../dashboard/dev/samples.ts'
+import { FOUND_OUT_MS, installCommand, moreOf, readNow } from '../dashboard/src/model/add.ts'
 import type { MachineView } from '../src/model.ts'
 
 const NOW = 1_800_000_000_000
 const read = (path: string): string => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
-const of = (scene: Scene, id: string): MachineView => SCENES[scene](NOW).find((machine) => machine.id === id)!
 
-describe('the ways to see more of a host', () => {
-  const ways = (machine: MachineView, now = NOW): string => {
-    const { install, ssh } = waysOf(machine, now) ?? {}
-    return [install && 'install', ssh && 'ssh'].filter(Boolean).join(' ')
+describe('that there is more to see of a host', () => {
+  const said = (machine: MachineView, now = NOW): string => {
+    const more = moreOf(machine, now)
+    return more ? `${more.plugin}${more.ssh ? ', ssh' : ''}` : ''
   }
 
-  test('are for one that is read and has only what Orca tells; over SSH, not with Windows', () => {
-    assert.deepEqual(SCENES.basic(NOW).map((machine) => ways(machine)), ['', 'install ssh', 'install ssh', 'install', 'ssh'], 'nor is a plugin that is there installed again')
+  test('is said of each one with only what Orca tells, with why, and not over SSH with Windows', () => {
+    assert.deepEqual(SCENES.basic(NOW).map((machine) => said(machine)), ['', 'absent, ssh', 'absent, ssh', 'absent', 'unsupported, ssh', 'running, ssh', 'running', 'installed, ssh', 'unknown, ssh'])
     for (const scene of ['three', 'sparse', 'ssh', 'ten'] as const) {
-      assert.deepEqual(SCENES[scene](NOW).filter((machine) => ways(machine)).map(({ id }) => id), scene === 'three' ? [] : ['basic'], `${scene}: not of one that is offline or waiting, or that has SSH, well or badly`)
+      assert.deepEqual(SCENES[scene](NOW).filter((machine) => said(machine)).map(({ id }) => id), scene === 'three' ? [] : ['basic'], `${scene}: not of one that is offline or waiting, or that has SSH, well or badly`)
     }
-    const { processes, ...windows } = SCENES.basic(NOW)[3]!
-    assert.equal(ways({ ...windows, processes: { ...processes!, reason: 'publishing-off' } }), '', 'there is nothing to offer')
   })
 
-  test('are not said while its plugin may only not have been read yet', () => {
-    const basic = of('basic', 'basic')
-    const [first] = basic.history.t as [number]
-    const unknown: MachineView = { ...basic, processes: { state: 'unavailable', reason: 'not-read-yet', takenAt: null } }
-    assert.deepEqual([first, first + 19_000, first + 21_000].map((now) => ways(unknown, now)), ['', '', 'install ssh'], 'an Orca that does not say it never does')
-    assert.equal(ways({ ...unknown, history: { t: [], cpu: [], mem: [] } }), '')
+  test('is not said until it has had time to be read in full, whatever is known of its plugin', () => {
+    for (const machine of SCENES.basic(NOW).slice(1)) {
+      const { basicSince: _, ...rest } = machine
+      assert.deepEqual([said(rest), said({ ...rest, basicSince: NOW - FOUND_OUT_MS + 1 })], ['', ''], machine.name)
+      assert.notEqual(said({ ...rest, basicSince: NOW - FOUND_OUT_MS }), '')
+    }
+  })
+
+  test('what is read of one now is said too', () => {
+    const [, linux, , windows] = SCENES.basic(NOW)
+    assert.deepEqual([linux, windows, { ...linux!, tier: 'full' }, { ...linux!, online: false, status: 'offline' }].map((machine) => readNow(machine as MachineView)), ['Orca tells only its memory and an estimate of its CPU.', 'Orca tells only its memory.', 'Read through its plugin', 'Offline'])
   })
 })
 
 describe('what installs FleetStats on a paired host', () => {
   /** The host, as it is named in the command. */
   const named = (name: string, more: Partial<MachineView> = {}): string => {
-    const command = installCommand(SCENES.three(NOW), { ...of('basic', 'basic'), id: 'env-1', name, ...more })
+    const command = installCommand(SCENES.three(NOW), { id: 'env-1', name, ...more })
     const [, which] = /^orca plugin install juanvillasanteg\.fleetstats --environment "([^"]*)"$/.exec(command) ?? []
     assert.ok(which, command)
     return which

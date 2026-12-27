@@ -140,10 +140,6 @@
   .names-list small { margin-left: auto; flex: 0 1 auto; }
   .card > .act { width: 100%; margin-top: 11px; }
   .card > .act + .about { margin-top: 6px; }
-  .came { display: grid; gap: 10px; outline: none; }
-  /* It takes no room while there is nothing in it, but it is there: a screen reader only says what
-     comes into what it had already. */
-  .came:not(:has(*)) { position: absolute; }
   .came > .about { padding: 0 6px; }
   .again { background: var(--card); }
   .change { padding: 4px 11px; font-weight: 400; }

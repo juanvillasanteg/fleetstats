@@ -19,7 +19,7 @@ const isWindows = ({ host, cpu, online }: MachineView): boolean => host.platform
 export const canSsh = (machine: MachineView): boolean => machine.kind === 'remote' && (machine.ssh !== undefined || !isWindows(machine))
 
 /** Whether the readings of a host that was chosen are coming. What Orca tells of it is not one. */
-const isReadOver = ({ online, tier }: MachineView): boolean => online && tier === 'full'
+export const isReadOver = ({ online, tier }: MachineView): boolean => online && tier === 'full'
 
 /** A host in the settings: what it is called and how it is read. */
 export type HostRow = { id: string; name: string; how: string; red: boolean; can: boolean }

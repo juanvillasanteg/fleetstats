@@ -37,7 +37,8 @@ orca plugin install juanvillasanteg.fleetstats --environment "<host name>"
 
 **Add a computer**, the **+** after the last host of the panel, has these steps too.
 
-- **Without the plugin**, a paired host has only what Orca itself tells: its memory and, if it is not a Windows one, an estimate of its CPU. **More stats**, on its card, has the command with its name in it.
+- **Without the plugin**, a paired host has only what Orca itself tells: its memory and, if it is not a Windows one, an estimate of its CPU. **More stats**, on its card, has the command with its name in it, or says why there is none.
+- **The server that Orca itself puts in a host**, over SSH or in WSL, has no plugins yet, so FleetStats cannot be installed there.
 - **A host with Linux or macOS** can be [read over SSH](#hosts-over-ssh) instead, with nothing to install on it.
 - **A host with [Fleet Monitor](https://github.com/mswdev/orca-fleet-monitor)**, which FleetStats comes from, is read too, with [what that plugin tells](docs/figures.md#hosts-with-fleet-monitor).
 

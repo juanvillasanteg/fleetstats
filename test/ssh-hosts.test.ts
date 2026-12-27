@@ -204,7 +204,7 @@ describe('an alias is kept only once it has answered', () => {
 
 describe('a host that Orca did not have, and has now', () => {
   /** The worker reading `box` over SSH, added by hand, with these hosts paired in Orca since. */
-  async function since(paired: { name: string; hostname?: string; cores?: number; bootedMinutesAgo?: number }) {
+  async function since(paired: { name: string; hostname?: string; cores?: number; bootedMinutesAgo?: number; /** Its Orca has no plugins. */ none?: true }) {
     const time = new FakeTime()
     const ssh = fakeSsh({ now: time.now })
     let there = false
@@ -216,6 +216,7 @@ describe('a host that Orca did not have, and has now', () => {
         const line = beaconOf({ t: time.now(), hostname: paired.hostname!, cores: paired.cores ?? 8, uptimeSec: (paired.bootedMinutesAgo ?? 60) * 60 })
         return okResult(envelope({ lines: [{ ts: time.now(), level: 'log', line }] }))
       }
+      if (args[1] === 'list' && args.includes('--environment') && paired.none) return errorResult('runtime_error', 'Plugin service is not available on this runtime')
       return okResult(args.includes('--environment') && paired.hostname ? plugin : envelope({}))
     }
     const w = await worker(ssh, { time, storage: { sshHosts: { rev: 1, hosts: { 'ssh-1': { alias: 'box', only: true } } } }, respond })
@@ -235,7 +236,7 @@ describe('a host that Orca did not have, and has now', () => {
   }
 
   test('is not taken for it, however alike: the person is asked, and then it is there once', async () => {
-    for (const paired of [{ name: 'Anything', hostname: 'TEST-host' }, { name: 'Test Host' }]) {
+    for (const paired of [{ name: 'Anything', hostname: 'TEST-host' }, { name: 'Test Host' }, { name: 'Test Host', none: true as const }]) {
       const { names, ask, pair, mounted, monitor } = await since(paired)
       assert.deepEqual(names().sort(), [paired.name, 'box'].sort(), 'nothing is joined by itself')
       assert.equal(monitor().poller.stateOf('ssh-1')!.ssh?.like, 'env-a')

@@ -5,7 +5,7 @@ import type { Spec } from '../charts/plan.ts'
 import { NOTHING } from '../charts/slots.ts'
 import { degrees, diskSize, memoryOf as usedOf, speed, watts } from '../text/figures.ts'
 import { figure, say, type Key } from '../text/index.ts'
-import { waysOf } from './add.ts'
+import { moreOf } from './add.ts'
 import type { Age } from './coming.ts'
 import { label, modelName, parentOf, seriesOf, systemOf, tagOf, type Fleet, type Machine, type System } from './fleet.ts'
 import type { Read } from './graph.ts'
@@ -57,7 +57,7 @@ export type Card = {
   facts: (Fact | null)[]
   watts: { value: string; words: string } | null
   battery: Battery | null
-  /** There is more to see of it, and a way to. */
+  /** More could be seen of it. */
   more: boolean
 }
 
@@ -166,7 +166,7 @@ export function cardOf(machine: Machine, fleet: Fleet, coming: Age | null = null
     id: machine.id,
     name: label(machine),
     system: systemOf(machine),
-    tag: tagOf(machine, fleet.machines, true),
+    tag: tagOf(machine, fleet.machines),
     live,
     coming,
     level: status.level,
@@ -181,7 +181,7 @@ export function cardOf(machine: Machine, fleet: Fleet, coming: Age | null = null
       words: joined([some(power.cpu, (value) => `${say('part.cpu')} ${watts(value)}`), some(power.gpu, (value) => `${say('part.gpu')} ${watts(value)}`)])
     },
     battery: live && !guest ? batteryOf(machine.system?.battery) : null,
-    more: waysOf(machine, fleet.now) !== null
+    more: moreOf(machine, fleet.now) !== null
   }
 }
 

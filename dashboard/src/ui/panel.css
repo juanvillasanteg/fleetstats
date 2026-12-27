@@ -127,10 +127,6 @@ small { font-size: 11px; font-weight: 400; color: var(--muted); }
 .card { position: relative; isolation: isolate; min-width: 0; padding: 12px 14px 13px; border-radius: 18px; background: var(--card); }
 .card > h2 { display: flex; align-items: center; gap: 7px; min-height: 18px; margin-bottom: 3px; line-height: 18px; }
 .card > h2 small { margin-left: auto; }
-/* A card that is a button, and one that goes somewhere else. */
-button.card:hover { background: var(--press); }
-.link { display: flex; align-items: center; gap: 8px; }
-.link span { flex: 1; }
 /* A button inside a card, two side by side where there is room, what is said beside one, and what a card is there to say. */
 .act { min-width: 0; padding: 6px 10px; border-radius: 10px; text-align: center; font-weight: 600; background: var(--track); }
 .act:hover { background: color-mix(in srgb, var(--fg) 20%, var(--card)); }
@@ -141,6 +137,10 @@ button.card:hover { background: var(--press); }
 .acts > .act { flex: 1 1 130px; }
 .about { font-size: 11px; line-height: 15px; color: var(--muted); text-wrap: pretty; }
 .prose { line-height: 18px; color: color-mix(in srgb, var(--muted) 45%, var(--fg)); text-wrap: pretty; }
+/* Where something is said as it comes. It takes no room while there is nothing in it, but it is there: a screen
+   reader only says what comes into what it had already. */
+.came { display: grid; gap: 10px; outline: none; }
+.came:not(:has(*)) { position: absolute; }
 /* What is said under everything else, in the middle. */
 .foot { padding: 2px 20px 4px; font-size: 11px; line-height: 16px; text-align: center; color: var(--muted); text-wrap: pretty; overflow-wrap: anywhere; }
 /* The bottom, the middle and the top of a graph. */

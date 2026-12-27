@@ -1,7 +1,7 @@
 // Invented hosts of every kind, as the worker describes them (src/model.ts): what the panel is
 // developed, tested and measured with. Nothing here is a real machine.
 import { dayOf } from '../../src/days.ts'
-import type { About, Adapter, BatteryWear, DayTotals, GpuMemory, HealthLevel, HistoryColumns, MachineView, MacMemory, MemoryKind, MacSystem, Minutes, ProcessAvailability, ProcessList, SshState, WinMemory } from '../../src/model.ts'
+import type { About, Adapter, BatteryWear, BeaconState, DayTotals, GpuMemory, HealthLevel, HistoryColumns, MachineView, MacMemory, MemoryKind, MacSystem, Minutes, ProcessAvailability, ProcessList, SshState, WinMemory } from '../../src/model.ts'
 
 const GIB = 2 ** 30
 const MIN = 60_000
@@ -77,6 +77,8 @@ export type Kind = {
   swap?: [number, number]
   /** What it says of its processes; everything when not given. */
   processes?: ProcessAvailability['reason'] | 'top'
+  /** What Orca says of its plugin, of one with only what Orca tells; that it is not there when not given. */
+  plugin?: BeaconState['remotePlugin']
   /** It has an earlier version of the plugin, which does not say how much of its processor is the
    *  system's, nor what it is. */
   earlier?: true
@@ -214,7 +216,7 @@ export function host(kind: Kind, now: number, every = 5_000): MachineView {
     : null
   const processes: ProcessAvailability = { state: 'full', reason: null, takenAt: now }
   ADAPTERS.set(kind.id, (kind.adapters ?? []).map(([name, ...addresses]) => ({ name, addresses })))
-  if (basic) Object.assign(processes, { state: 'unavailable', reason: kind.processes ?? 'basic', takenAt: null })
+  if (basic) Object.assign(processes, { state: 'unavailable', reason: ({ running: 'publishing-off', unknown: 'not-read-yet' } as Record<string, string>)[kind.plugin ?? ''] ?? 'basic', takenAt: null })
   else if (kind.processes === 'top') processes.state = 'top'
   else if (kind.processes) Object.assign(processes, { state: 'unavailable', reason: kind.processes, takenAt: null })
   return {
@@ -235,7 +237,8 @@ export function host(kind: Kind, now: number, every = 5_000): MachineView {
     },
     load: null,
     health: healthOf(last(cpu), pressure, basic),
-    beacon: { state: basic ? 'absent' : 'fresh', ageMs: 1_000, seq: 1, pluginKey: null, remotePlugin: basic ? 'absent' : 'running' },
+    beacon: { state: basic ? 'absent' : 'fresh', ageMs: 1_000, seq: 1, pluginKey: null, remotePlugin: basic ? (kind.plugin ?? 'absent') : 'running' },
+    ...(basic && { basicSince: now - 30 * MIN }),
     system: basic ? null : system,
     processes,
     updatedAt: now,
@@ -428,14 +431,17 @@ export const SCENES = {
     overSsh(host({ ...KINDS.laptop, name: 'web' }, now, every), { was: 'web-1' }),
     overSsh(unread(host(fresh, now), true), { only: true })
   ],
-  /** Paired, and with only what Orca tells of them: one with Linux, a Mac, one with Windows, and one whose plugin does
-   *  not publish its readings. */
+  /** Paired, and with only what Orca tells of them, for each reason there is. */
   basic: (now: number, every?: number) => [
     host(KINDS.windows, now, every),
     host(KINDS.basic, now, every),
     host({ ...KINDS.basicMac, name: 'Ana’s Mac mini' }, now, every),
     silent(host(KINDS.basicWindows, now, every)),
-    host({ ...KINDS.basic, id: 'unpublished', name: 'backup-2', processes: 'publishing-off' }, now, every)
+    host({ ...KINDS.basic, id: 'unsupported', name: 'build-server', plugin: 'unsupported' }, now, every),
+    host({ ...KINDS.basic, id: 'silent', name: 'backup-2', plugin: 'running' }, now, every),
+    silent(host({ ...KINDS.basicWindows, id: 'silent-windows', name: 'front-desk', plugin: 'running' }, now, every)),
+    host({ ...KINDS.basic, id: 'stopped', name: 'lab-3', plugin: 'installed' }, now, every),
+    host({ ...KINDS.basic, id: 'unknown', name: 'attic', plugin: 'unknown' }, now, every)
   ],
   /** The worker started 20 seconds ago. */
   restarted: (now: number) => [KINDS.windows, KINDS.wsl, KINDS.linuxAmd].map((kind) => guessed(young(kind, now, 20_000))),

@@ -33,7 +33,7 @@ export function isSameHost(added: Known, paired: Known): boolean {
   const [size, known] = [sizeOf(added.state), sizeOf(paired.state)]
   if (!own.hostname || !size || !known || !isSameSize(size, known)) return false
   // Not until it is known that it has no plugin, which could say that its name is another.
-  if (!theirs.hostname) return paired.state.beacon.remotePlugin === 'absent' && bare(own.hostname) !== '' && bare(own.hostname) === bare(paired.state.name)
+  if (!theirs.hostname) return ['absent', 'unsupported'].includes(paired.state.beacon.remotePlugin) && bare(own.hostname) !== '' && bare(own.hostname) === bare(paired.state.name)
   const alike = isSameName(own.hostname, theirs.hostname) && own.platform === theirs.platform
   return alike && added.startedAt !== null && paired.startedAt !== null && Math.abs(added.startedAt - paired.startedAt) <= SAME_START_MS
 }

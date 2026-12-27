@@ -84,13 +84,17 @@ describe('parseEnvironments', () => {
   test('says which ones Orca does not find by the name that is shown', () => {
     const named = (...names: unknown[]) => parseEnvelope(JSON.stringify({ ok: true, result: { environments: names.map((name, i) => ({ id: `env-${i}`, name, runtimeId: i < 2 ? 'rt-0' : `rt-${i}` })) } }))
     const only = (...names: unknown[]): string[] => parseEnvironments(named(...names)).filter(({ idOnly }) => idOnly).map(({ id }) => id)
-    assert.deepEqual(only('web', 'db', 'Web', 'Ana’s Mac', 'a "b" $c'), [], 'it goes by the very name, whatever it has')
+    assert.deepEqual(only('web', 'db', 'Ana’s Mac', 'a "b" $c'), [], 'whatever a name has')
     assert.deepEqual(only('web', 'db', 'nas', 'nas'), ['env-2', 'env-3'], 'two with the same one')
     assert.deepEqual(only('web', 'web', 'nas'), ['env-0'], 'also when the other is the same computer, paired twice')
-    assert.deepEqual(only('web', 'db', ' web'), ['env-2'], 'not written as it is shown, which is another')
+    // Orca takes these for the same name, and then for none of them: it asks for the id.
+    for (const [one, other] of [['web', 'Web'], ['web', ' web'], ['web', '"web"'], ["' Web '", 'web'], ['caf\u00e9', 'cafe\u0301'], ['ÁGORA', 'ágora']]) {
+      assert.deepEqual(only('db', 'db-2', one, other, 'nas'), ['env-2', 'env-3'], `${one} and ${other}`)
+    }
+    assert.deepEqual(only('web', 'db', 'web"', "we'b", '"', ''), ['env-5'], 'quotes count but for a pair around it')
     assert.deepEqual(only(' nas ', 'db', 'n'.repeat(200), null, '\u202egpj'), ['env-0', 'env-2', 'env-3', 'env-4'])
     assert.deepEqual(only('env-2', 'db', 'nas'), ['env-0'], 'the id of another goes first')
-    assert.deepEqual(only('local', 'db', 'LOCAL', '"local"', 'locals'), ['env-0', 'env-2', 'env-3'], 'which stands for this computer')
+    for (const name of ['local', 'LOCAL', '"local"', "' Local '"]) assert.deepEqual(only(name, 'db', 'locals', 'my local'), ['env-0'], `${name} stands for this computer`)
   })
 
   test('answers nothing for an error', () => {

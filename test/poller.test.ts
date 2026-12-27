@@ -493,6 +493,29 @@ describe('tiers and the beacon', () => {
     assert.equal(asked.at(-1), false, 'no longer wanted 15 s after the last ask')
   })
 
+  test('one that is not read over SSH any more begins again: since when there is only what Orca tells of it, and what is known of its plugin', async () => {
+    const ssh = new Map([['env-a', {
+      read: async () => [{ line: encodeBeacon(localSample({ t: t.time.now() + SKEW, platform: 'linux' }), { run: 'linux', seq: 1, intervalMs: 5000 })! }],
+      close: () => {}
+    }]])
+    const t = setup({ envs: [env], ssh })
+    t.state.plugins.set('env-a', runningPlugin())
+    t.state.logs.set('env-a', () => envelope({ pluginKey: 'local.fleetstats', lines: [], cursor: 'x:0' }))
+    await t.poller.runOnce()
+    assert.deepEqual([t.machine('env-a')!.state.tier, t.machine('env-a')!.state.basicSince], ['full', undefined])
+    t.time.advance(10 * 60_000)
+    ssh.delete('env-a')
+    t.poller.sshChanged('env-a')
+    t.poller.heartbeat()
+    await t.drain()
+    const { tier, basicSince } = t.machine('env-a')!.state
+    assert.deepEqual([tier, basicSince], ['basic', t.time.now()])
+    t.time.advance(4_000)
+    t.poller.heartbeat()
+    await t.drain()
+    assert.equal(t.machine('env-a')!.state.basicSince, basicSince, 'and it goes on from there')
+  })
+
   test('SSH failure leaves basic diagnostics available; aliases cannot supply options', async () => {
     assert.throws(() => sshReader('-oProxyCommand=bad'))
     const ssh = new Map([['env-a', {

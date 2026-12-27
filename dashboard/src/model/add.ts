@@ -1,28 +1,27 @@
 // What is said to add another computer, or to see more of one that has only what Orca tells of it.
-import type { MachineView } from '../../../src/model.ts'
+import type { BeaconState, MachineView } from '../../../src/model.ts'
 import { say } from '../text/index.ts'
 import { localSystem } from './fleet.ts'
-import { canSsh } from './ssh.ts'
+import { canSsh, readingOf } from './ssh.ts'
 import { isRead } from './status.ts'
 
-/** Which of the two ways there are. */
-export type Ways = { install: boolean; ssh: boolean }
-/** For a computer that is not here yet, nobody knows. */
-export const BOTH: Ways = { install: true, ssh: true }
+/** What there is to say of a host that has only what Orca tells of it. `plugin` is why: it is not there, it is and
+ *  does not run, it runs and its readings do not arrive, its Orca has no plugins, or Orca does not say. */
+export type More = { plugin: BeaconState['remotePlugin']; /** It can be read over SSH. */ ssh: boolean }
 
-/** For this long after a host is first read, its plugin may only not have been asked for yet. */
-const YET_MS = 20_000
+/** For this long a host may only be on its way to being read in full: it takes some seconds from when it is
+ *  reached or this computer wakes up, and one read of its log that fails is tried again within this. */
+export const FOUND_OUT_MS = 60_000
 
-/** The ways to see more of a paired host; null when there are none, when all that can be seen is here, or while
- *  that is not known. One that was set up over SSH says itself what is wrong. */
-export function waysOf(machine: MachineView, now: number): Ways | null {
-  const { kind, tier, ssh, processes, history } = machine
-  if (kind !== 'remote' || tier !== 'basic' || ssh || !isRead(machine)) return null
-  if (processes?.reason === 'not-read-yet' && now - (history.t[0] ?? now) < YET_MS) return null
-  // It runs there already, and its readings do not arrive: installing it again changes nothing.
-  const ways = { install: processes?.reason !== 'publishing-off', ssh: canSsh(machine) }
-  return ways.install || ways.ssh ? ways : null
+/** That there is more to see of a paired host; null of any other, and until that is known. One that was set up over
+ *  SSH says itself what is wrong. */
+export function moreOf(machine: MachineView, now: number): More | null {
+  const { ssh, basicSince = now, beacon } = machine
+  return !ssh && isRead(machine) && now - basicSince >= FOUND_OUT_MS ? { plugin: beacon.remotePlugin, ssh: canSsh(machine) } : null
 }
+
+/** What is read of it now, in a sentence or in a few words. */
+export const readNow = (machine: MachineView): string => (machine.online && machine.tier === 'basic' ? say(machine.cpu.percent === null ? 'more.now.memory' : 'more.now') : readingOf(machine))
 
 /** A name that every terminal takes as it is between double quotes: Bash, Zsh, PowerShell and cmd.exe among them. It
  *  has nothing that ends them, names a variable or runs something, nor begins as an option does. */

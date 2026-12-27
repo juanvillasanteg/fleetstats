@@ -693,6 +693,8 @@ export class FleetPoller {
   private dueOf(slot: Slot, feed: Feed, now: number): number {
     const at = slot.due[feed]
     if (feed !== 'keys' || slot.beaconFresh || slot.failures > 0 || slot.keyFailures > 0 || slot.keysReadAt === null) return at
+    // An Orca with no plugins does not have one from one moment to the next.
+    if (slot.plugin?.state === 'unsupported') return at
     if (this.mode(now) !== 'fast') return at
     return Math.min(at, slot.keysReadAt + BASIC_PLUGIN_RECHECK_MS)
   }
@@ -1457,6 +1459,7 @@ export class FleetPoller {
     }
     const staleLocalDiag = slot.kind === 'local' && slot.diagAt !== null && now - slot.diagAt > this.localDiagMaxAge(now)
     const wasWatched = slot.watch
+    const before: MachineState | null = slot.state
     slot.state = mergeMachine({
       id: slot.id,
       name: slot.name,
@@ -1491,6 +1494,7 @@ export class FleetPoller {
     })
     if (this.deps.ssh?.has(slot.id)) slot.state.ssh = this.sshStateOf(slot)
     if (this.paired.get(slot.id)?.idOnly) slot.state.idOnly = true
+    if (slot.state.online && slot.state.tier === 'basic') slot.state.basicSince = before?.basicSince ?? now
     // Watch mode follows the last reading; offline, it keeps what it was.
     if (slot.state.online) slot.watch = this.elevated(slot.state)
     if (pointAt !== null) {

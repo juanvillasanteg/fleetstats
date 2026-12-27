@@ -6,7 +6,7 @@ import { host, SCENES, THRESHOLDS } from '../dashboard/dev/samples.ts'
 import { en } from '../dashboard/src/text/en.ts'
 import { clock, degrees, diskSize, gibTotal, inWords, lasting, memorySize, span, spanShort, speed, speedFull, watts } from '../dashboard/src/text/figures.ts'
 import { figure, say, type Key } from '../dashboard/src/text/index.ts'
-import { tagOf, type Fleet } from '../dashboard/src/model/fleet.ts'
+import type { Fleet } from '../dashboard/src/model/fleet.ts'
 import { hoursOf } from '../dashboard/src/model/graph.ts'
 import { changeOf, lastOf, overSince, summaryOf } from '../dashboard/src/model/history.ts'
 import { batteryOf, cardOf, gpuName, shown, type Card } from '../dashboard/src/model/host.ts'
@@ -298,7 +298,7 @@ describe('a card', () => {
     for (const platform of [null, undefined, 'freebsd', 'toString']) {
       const unknown = { ...machine(), host: { ...machine().host, platform } } as MachineView
       assert.deepEqual([card(unknown).system, card(unknown).tag], [null, 'Remote'], String(platform))
-      assert.deepEqual([card({ ...unknown, tier: 'basic' }).tag, tagOf({ ...unknown, tier: 'basic' }, [])], ['Remote', 'Remote, basic'], 'that there is little to see has its own line on the card')
+      assert.equal(card({ ...unknown, tier: 'basic' }).tag, 'Remote', 'that there is little to see has its own line on the card')
     }
   })
   test('a WSL leaves its temperature, watts, battery and how full its disk is to its Windows', () => {
@@ -360,10 +360,9 @@ describe('what is said instead of the hosts, or above them', () => {
     assert.deepEqual(noticeOf(ready({ cli: { error: 'no CLI' } })), { text: 'Other hosts cannot be read: no CLI', more: null, alone: false })
     assert.equal(noticeOf(ready({ omitted: 2 }))?.text, '2 more hosts do not fit here.')
   })
-  test('another can be added once Orca has said which hosts it has, and while it answers', () => {
+  test('another can be added once Orca has said which hosts it has, also while it fails to say them again', () => {
     const known = (over: object = {}, cli: object = {}): boolean => isKnown(ready({ cli: { error: null, listed: true, ...cli }, ...over }))
-    assert.deepEqual([known(), known({ omitted: 2 })], [true, true], 'also when they do not all fit')
-    assert.deepEqual([isKnown(null), known({ ready: false }), known({ machines: [] }), known({ error: 'timed out' })], [false, false, false, false])
-    assert.deepEqual([known({}, { listed: undefined }), known({}, { error: 'no CLI' }), known({}, { runError: 'it failed' })], [false, false, false])
+    assert.deepEqual([known(), known({ omitted: 2 }), known({ error: 'timed out' }), known({}, { error: 'no CLI' }), known({}, { runError: 'it failed' })], [true, true, true, true, true])
+    assert.deepEqual([isKnown(null), known({ ready: false }), known({ machines: [] }), known({}, { listed: undefined }), known({}, { listed: undefined, runError: 'it failed' })], [false, false, false, false, false])
   })
 })

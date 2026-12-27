@@ -1,15 +1,13 @@
 // The page of a host: its cards in their places, and what is said around them.
-import type { MachineView } from '../../../src/model.ts'
 import type { Cores } from '../data/cores.ts'
-import { say } from '../text/index.ts'
-import { parentOf, tagOf, type Fleet, type Machine } from './fleet.ts'
+import { parentOf, type Fleet, type Machine } from './fleet.ts'
 import { PARTS, type Part } from './host.ts'
 import { CARDS, fillRows } from './layout.ts'
 import { VIEWS } from './parts/index.ts'
 import type { Processes } from './processes.ts'
 import { isComing, isRead } from './status.ts'
 import { howOf } from './story.ts'
-import { noteOf, notNow, type CardView, type Host, type Note, type PanelView } from './view.ts'
+import { notNow, type CardView, type Host, type PanelView } from './view.ts'
 
 /** `more`: what only some places know or have asked for. */
 export function hostOf(machine: Machine, fleet: Fleet, cores: Cores | null, processes: Processes, more: Partial<Pick<Host, 'by' | 'coming' | 'adapters' | 'traffic'>> = {}): Host {
@@ -41,6 +39,3 @@ export function panelOf(part: Part, host: Host): PanelView {
   if (isComing(machine)) return { blocks: [], none: howOf(machine, fleet) }
   return (isThere(part, host) ? VIEWS[part].panel(host) : null) ?? { blocks: [], none: notNow() }
 }
-
-/** What kind of host it is, and what is missing of one that has only what Orca tells. */
-export const kindOf = (machine: MachineView, machines: readonly MachineView[]): Note => noteOf([tagOf(machine, machines), machine.online && machine.tier === 'basic' ? say('why.basic') : ''])

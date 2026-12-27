@@ -1,42 +1,57 @@
 <!-- The two ways to add another computer, or to see more of a host that has only what Orca tells of it. It says
      how: nothing is connected to from here. -->
 <script lang="ts">
-  import { installCommand, type Ways } from '../model/add.ts'
+  import { installCommand, readNow, type More } from '../model/add.ts'
   import { label, type Machine } from '../model/fleet.ts'
-  import { readingOf } from '../model/ssh.ts'
+  import { isReadOver } from '../model/ssh.ts'
   import { say } from '../text/index.ts'
   import Copyable from './Copyable.svelte'
   import Icon from './Icon.svelte'
   import type { Panel } from './panel.svelte.ts'
 
-  let { panel, host, ways }: { panel: Panel; host: Machine | null; ways: Ways } = $props()
-</script>
+  let { panel, host, more }: { panel: Panel; host: Machine | null; more: More | null } = $props()
 
-{#snippet command()}
-  <Copyable text={installCommand(panel.machines, host)} whole />
-  <p class="about">{say('add.approve')}</p>
-{/snippet}
+  /** What was to be done has been, while this was open. */
+  const isDone = $derived(host !== null && isReadOver(host))
+  let came = $state<HTMLElement>()
+  $effect(() => {
+    // The button that had the focus has gone with the rest.
+    if (isDone && document.hasFocus() && document.activeElement === document.body) came!.focus({ preventScroll: true })
+  })
+</script>
 
 <header class="head">
   <div class="names">
     <h1 class="cut">{host ? say('more.title', { host: label(host) }) : say('add.title')}</h1>
-    <p class="muted cut">{host ? readingOf(host) : say('add.about')}</p>
+    <p class="muted">{host ? readNow(host) : say('add.about')}</p>
   </div>
   <button type="button" class="round" data-first aria-label={say('nav.close')} onclick={() => panel.back()}><Icon name="close" /></button>
 </header>
+{#snippet install()}
+  <Copyable text={installCommand(panel.machines, host)} whole />
+  <p class="about">{say('add.approve')}</p>
+{/snippet}
+
 <main class="scroll">
   {#if host}
-    <section class="card">
-      {#if ways.install}
-        <h2>{say('more.install')}</h2>
-        <p class="prose">{say('more.install.how')}</p>
-        {@render command()}
-      {:else}
-        <p class="prose">{say('processes.why.publishingOff')}</p>
+    <div class="came" role="status" tabindex="-1" bind:this={came}>
+      {#if isDone}<section class="card"><h2><Icon name="check" size={16} />{say('more.done')}</h2></section>{/if}
+    </div>
+  {/if}
+  {#if host && more}
+    {#if !isDone}
+      <section class="card">
+        <h2>{say('more.plugin')}</h2>
+        <p class="prose">{say(`more.plugin.${more.plugin}`)}</p>
+        {#if more.plugin === 'absent'}{@render install()}{/if}
+      </section>
+      {#if more.ssh}
+        <section class="card">
+          <h2>{say('add.ssh')}</h2>
+          <p class="prose">{say('more.ssh.about')}</p>
+          <button type="button" class="act" onclick={() => panel.connect(host.id)}>{say('more.ssh.act')}</button>
+        </section>
       {/if}
-    </section>
-    {#if ways.ssh}
-      <button type="button" class="card link" onclick={() => panel.connect(host.id)}><span>{say('more.ssh')}</span><Icon name="right" size={12} /></button>
     {/if}
   {:else}
     <section class="card">
@@ -45,7 +60,7 @@
         <li>{say('add.pair')}</li>
         <li>{say('add.install')}</li>
       </ol>
-      {@render command()}
+      {@render install()}
       <p class="about">{say('add.without')}</p>
     </section>
     <section class="card">

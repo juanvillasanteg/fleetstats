@@ -10,7 +10,8 @@ import {
   isPluginVersion,
   isTime,
   lastEntries,
-  TEXT_LIMITS
+  TEXT_LIMITS,
+  unquoted
 } from './bounds.ts'
 import type { DiagnosticsSample, SshSize } from './model.ts'
 import { t } from './i18n.ts'
@@ -116,8 +117,11 @@ export function parseSize(envelope: Envelope): SshSize | null {
 /** `idOnly`: Orca would not take that name for it (src/model.ts, `MachineState`). */
 export type EnvironmentEntry = { id: string; name: string; runtimeId: string | null; idOnly?: true }
 
-/** What `--environment` takes for the computer it is run on, however it is written. */
-const THIS_ONE = /^\W*local\W*$/i
+/** A name as Orca compares it: with no regard for capitals, for a pair of quotes around it, or for the spaces
+ *  before and after. */
+const asCompared = (name: unknown): string => unquoted(text(name)).toLowerCase().normalize('NFC')
+/** What `--environment` takes for the computer it is run on. */
+const THIS_ONE = 'local'
 
 /** Paired Orca servers from `orca environment list --json`, one per runtime, minus this one. */
 export function parseEnvironments(envelope: Envelope, localRuntimeId: string | null = null): EnvironmentEntry[] {
@@ -146,8 +150,9 @@ export function parseEnvironments(envelope: Envelope, localRuntimeId: string | n
       seenRuntimes.add(runtimeId)
     }
     const name = text(e.name, id).trim() || id
-    // Orca looks for the id first and then for the very name, also among those that are left out here.
-    const isTaken = e.name === name && !THIS_ONE.test(name) && !list.some((other) => other !== entry && [record(other).id, record(other).name].includes(name))
+    // Orca looks for an id first, and then for the only one with that name, also among those that are left out here.
+    const key = asCompared(name)
+    const isTaken = e.name === name && key !== THIS_ONE && !list.some((other) => other !== entry && (record(other).id === name || asCompared(record(other).name) === key))
     out.push({ id, name, runtimeId, ...(!isTaken && { idOnly: true as const }) })
   }
   return out
@@ -170,7 +175,7 @@ export function parseLocalHostName(envelope: Envelope): string | null {
 }
 
 export type RemotePluginInfo = {
-  state: 'running' | 'installed' | 'absent'
+  state: 'running' | 'installed' | 'absent' | 'unsupported'
   /** Keys to read beacons from, best first. */
   keys: string[]
 }
@@ -185,7 +190,8 @@ const READABLE_STATUSES = ['running', 'idle']
  */
 export function findPluginKeys(envelope: Envelope, pluginIds: readonly string[]): RemotePluginInfo | null {
   if (!envelope.ok) {
-    return null
+    // The server that Orca puts in a host over SSH or in WSL has no plugins (1.4.323), and has no code for it.
+    return envelope.message.startsWith('Plugin service is not available') ? { state: 'unsupported', keys: [] } : null
   }
   const list = record(envelope.result).plugins
   const matches: { key: string; status: string; isDev: boolean }[] = []

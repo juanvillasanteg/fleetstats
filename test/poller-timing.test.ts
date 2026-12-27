@@ -11,6 +11,7 @@ import type { MachineView, MacSystem } from '../src/model.ts'
 import { FleetPoller, LOCAL_ID } from '../src/poller.ts'
 import { readSettings } from '../src/settings.ts'
 import { statusBarView } from '../src/status-bar.ts'
+import { moreOf } from '../dashboard/src/model/add.ts'
 import { seriesOf } from '../dashboard/src/model/fleet.ts'
 import { summaryOf } from '../dashboard/src/model/history.ts'
 import { diagnosticsFor, envelope, errorResult, FakeTime, flush, gaps, localSample, machineOf, okResult, timeoutResult } from './helpers.ts'
@@ -96,12 +97,15 @@ function simulate(options: {
     },
     /** Moves the clock in 50 ms steps, letting promise chains run in between. */
     advance,
-    /** Each machine's tier at the end of every second for `seconds`. */
-    async watch(ids: string[], seconds: number) {
+    /** Each machine's tier at the end of every second for `seconds`, or what `note` says of it. */
+    async watch(ids: string[], seconds: number, note = (machine: ReturnType<typeof poller.entries>[number]): string => machine.state.tier) {
       const seen = new Map<string, string[]>(ids.map((id) => [id, []]))
       for (let s = 0; s < seconds; s += 1) {
         await advance(1_000)
-        for (const id of ids) seen.get(id)!.push(poller.entries().find((e) => e.state.id === id)?.state.tier ?? 'gone')
+        for (const id of ids) {
+          const machine = poller.entries().find((e) => e.state.id === id)
+          seen.get(id)!.push(machine ? note(machine) : 'gone')
+        }
       }
       return seen
     },
@@ -537,6 +541,74 @@ describe('remote plugin lists', () => {
     await sim.advance(30_000)
     assert.equal(sim.times(isLogs('env-a')).length, 0)
     assert.equal(sim.machine('env-a').state.beacon.remotePlugin, 'absent')
+  })
+})
+
+describe('that there is more to see of a machine', () => {
+  const env = { id: 'env-a', name: 'A', runtimeId: 'rt-a' }
+  const others = Array.from({ length: 9 }, (_, i) => ({ id: `env-${i}`, name: `Box ${i}`, runtimeId: `rt-${i}` }))
+  /** What is known of its plugin at the end of every second for `seconds`, once that is said. */
+  const saidFor = async (sim: ReturnType<typeof simulate>, seconds: number): Promise<string[]> =>
+    (await sim.watch(['env-a'], seconds, ({ state, history }) => moreOf({ ...state, history: toColumns(history.all()) }, sim.time.now())?.plugin ?? '')).get('env-a')!.map((one) => (one === 'gone' ? '' : one))
+
+  test('is never said of one with the plugin: not at the start, nor when a read of its log fails, nor after this desktop has slept', async () => {
+    let fails = 0
+    const respond = (args: string[]): Answer => {
+      if (!isLogs('env-a')(args) || !fails) return { ms: 1_500 }
+      fails -= 1
+      return { result: timeoutResult(), ms: 15_000 }
+    }
+    const sim = simulate({ envs: [...others, env], respond })
+    for (const { id } of [env, ...others]) sim.plugins.set(id, running)
+    for (const { id } of [env, ...others]) sim.logs.set(id, beaconRing(sim.time))
+    sim.openPanel()
+    const start = await saidFor(sim, 120)
+    fails = 1
+    const failed = await saidFor(sim, 120)
+    // Its timers stop while it sleeps, and then all that it knows is old.
+    sim.time.t += 20 * 60_000
+    fails = 1
+    const slept = await saidFor(sim, 120)
+    assert.deepEqual([fails, sim.machine('env-a').state.tier], [0, 'full'])
+    assert.deepEqual([start, failed, slept].map((all) => all.filter(Boolean)), [[], [], []])
+  })
+
+  test('is said of one without it once that is known, and from then on, with what is known of the plugin', async () => {
+    const service = 'Plugin service is not available on this runtime'
+    const cases: [plugin: string, plugins: unknown[], list?: CommandResult][] = [
+      ['absent', []],
+      ['installed', [{ pluginKey: KEY, status: 'disabled', isDev: false }]],
+      ['running', running],
+      ['unsupported', [], errorResult('runtime_error', service)],
+      ['unknown', [], errorResult('unknown_method', 'Unknown method: plugins.list')],
+      ['unknown', [], timeoutResult()]
+    ]
+    for (const [plugin, plugins, list] of cases) {
+      const sim = simulate({ envs: [env], respond: (args) => (list && isList('env-a')(args) ? { result: list, ms: 350 } : null) })
+      sim.plugins.set('env-a', plugins)
+      sim.openPanel()
+      const all = await saidFor(sim, 180)
+      const since = all.findIndex(Boolean)
+      assert.ok(since > 0 && since <= 60, `${plugin}: ${since}`)
+      assert.deepEqual([...new Set(all.slice(since))], [plugin])
+      // One that has no plugins has said so, and is a host as any other: it is only asked again now and then.
+      if (plugin === 'unsupported') assert.deepEqual([sim.times(isList('env-a')).length, gaps(sim.times(isDiag('env-a'), START + 60_000)).every((gap) => gap < 6_000)], [1, true])
+    }
+  })
+
+  test('is not said again until it is known when one without it connects again', async () => {
+    let isAway = false
+    const sim = simulate({ envs: [env], respond: (args) => (isAway && machineOf(args) === 'env-a' ? { result: errorResult('unreachable', 'It does not answer'), ms: 350 } : null) })
+    sim.openPanel()
+    assert.equal((await saidFor(sim, 90)).at(-1), 'absent')
+    isAway = true
+    assert.equal((await saidFor(sim, 60)).at(-1), '')
+    assert.equal(sim.machine('env-a').state.online, false)
+    isAway = false
+    const all = await saidFor(sim, 180)
+    const since = all.findIndex(Boolean)
+    assert.ok(since > 20, `${since} s`)
+    assert.deepEqual([...new Set(all.slice(since))], ['absent'])
   })
 })
 

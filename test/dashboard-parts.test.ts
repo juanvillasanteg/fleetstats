@@ -14,7 +14,7 @@ import { climbsOf, coveredOf, summaryOf } from '../dashboard/src/model/history.t
 import { cardOf as overview, type Part } from '../dashboard/src/model/host.ts'
 import { kindOf as kindOfProgram, NAMES, type Kind } from '../dashboard/src/model/kinds.ts'
 import { CARDS, fillRows } from '../dashboard/src/model/layout.ts'
-import { cardsOf, hostOf, kindOf, panelOf, partsOf, type PageCard } from '../dashboard/src/model/page.ts'
+import { cardsOf, hostOf, panelOf, partsOf, type PageCard } from '../dashboard/src/model/page.ts'
 import { aboutList, heaviest, listed, processesOf, type Processes, type Scale } from '../dashboard/src/model/processes.ts'
 import { chartOf, highOf, leadOf, legendOf, readOff, roundUp, sumsOf, valueOf, type Host, type PanelBlock, type PanelView } from '../dashboard/src/model/view.ts'
 import { en } from '../dashboard/src/text/en.ts'
@@ -64,7 +64,7 @@ describe('every host', () => {
       for (const machine of machines) {
         for (const answer of [processesFor(machine, NOW), null, { state: 'error' as const, error: 'timeout', machineId: machine.id }]) {
           const host = hostOf(machine, fleetOf(machines), null, processesOf(machine, answer, 'machine'))
-          const views = [cardsOf(host), ...partsOf(host).map(({ part }) => panelOf(part, host)), kindOf(machine, machines)]
+          const views = [cardsOf(host), ...partsOf(host).map(({ part }) => panelOf(part, host))]
           const text = JSON.stringify(views, (key, value) => (['series', 'processes', 'mean', 'total', 'about'].includes(key) ? null : value === undefined && key !== 'red' ? 'UNDEFINED' : Number.isNaN(value) ? 'NAN' : value))
           assert.equal(/UNDEFINED|NAN|undefined|Infinity|\{\w+\}/.exec(text)?.[0] ?? '', '', `${scene} ${machine.name}: ${text.slice(0, 400)}`)
         }
@@ -94,7 +94,7 @@ describe('the cards of a page', () => {
       for (const machine of machines) {
         const host = ready(machine, machines.filter((other) => other !== machine))
         const card = overview(machine, host.fleet)
-        const said = inSight([card, cardsOf(host), partsOf(host).map(({ part }) => panelOf(part, host)), kindOf(machine, machines)])
+        const said = inSight([card, cardsOf(host), partsOf(host).map(({ part }) => panelOf(part, host))])
         assert.deepEqual(said.filter((text) => /\.$/.test(text)), [], `${scene} ${machine.name}`)
         assert.match(card.how.why, /\.$/, 'and why the host is as it is can still be known')
       }
@@ -124,10 +124,6 @@ describe('the cards of a page', () => {
     assert.deepEqual(said('temperature'), { text: '7 min ago', why: 'Read 7 min ago.' })
     assert.match(said('disk').text, /^free · 7 min ago$/)
     assert.equal(blockOf(cardOf(host, 'gpu')!.blocks, 'beside')!.charts[0]!.note.text, '7 min ago')
-  })
-
-  test('of one with only what Orca tells say so beside its name', () => {
-    assert.deepEqual(kindOf(named('sparse', 'basic').machine, []), { text: 'basic', why: 'Only its processor, estimated, and its memory can be read. The plugin has to run on it for the rest.' })
   })
 })
 

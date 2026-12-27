@@ -10,6 +10,7 @@
 import type { ChildProcess } from 'node:child_process'
 import { accessSync, constants, statSync } from 'node:fs'
 import path from 'node:path'
+import { unquoted } from './bounds.ts'
 import { t } from './i18n.ts'
 import { killTree, spawn, type Spawner } from './start.ts'
 
@@ -60,13 +61,6 @@ function resourcesFromEntry(entry: string, p: typeof path.posix): string | null 
   return joined || p.sep
 }
 
-/** The CLI path setting as typed, less the quotes Windows' "Copy as path" wraps a path in. */
-function unquoted(value: string | null | undefined): string {
-  const text = value?.trim() ?? ''
-  const quoted = /^"(.*)"$/.exec(text) ?? /^'(.*)'$/.exec(text)
-  return quoted ? quoted[1]!.trim() : text
-}
-
 /** The folders of a PATH. Only the absolute ones: any other is wherever Orca was started from, a
  *  folder somebody else can have filled, such as a repository. */
 export function pathFolders(pathEnv: string | null | undefined, platform: string): string[] {
@@ -81,7 +75,8 @@ export function cliCandidates(env: CliEnvironment): CliCandidate[] {
   const add = (file: string | null, source: string): void => {
     if (file && !out.some((c) => c.path === file)) out.push({ path: file, source })
   }
-  const override = unquoted(env.override)
+  // As typed: Windows' "Copy as path" puts quotes around a path.
+  const override = unquoted(env.override ?? '')
   // A setting that names Windows' `orca.cmd` means the `orca.exe` beside it: a .cmd cannot be run
   // without a shell (spawn EINVAL), and it only passes its arguments on to that .exe anyway.
   const cmdShim = env.platform === 'win32' && override ? /^(.*[\\/])orca\.cmd$/i.exec(override) : null
