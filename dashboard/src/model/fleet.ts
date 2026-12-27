@@ -1,7 +1,7 @@
 // What everything the panel says about a host is worked out from.
 import type { FleetThresholds, MachineView, MinuteFigure, Minutes } from '../../../src/model.ts'
 import { GAP_MS, MINUTE_MS } from '../../../src/history.ts'
-import { label } from '../../../src/host-label.ts'
+import { givenName, label, ownName } from '../../../src/host-label.ts'
 import { endsAt, known, newestIn, NOTHING, type Series } from '../charts/slots.ts'
 import { cutAt, endOf, type Past } from '../data/past.ts'
 import { say } from '../text/index.ts'
@@ -22,7 +22,19 @@ export type Fleet = {
   fahrenheit: boolean
 }
 
-export { label }
+export { label, ownName }
+
+/** What to keep of what is written in the place of a host's name, which is now `name`; null when that changes nothing.
+ *  Its own name, or nothing, takes out the one it was given, and it goes by its own again. */
+export function nameToKeep(written: string, name: string, own: string): string | null {
+  const next = givenName(written) || own
+  if (next === name) return null
+  return next === own ? '' : next
+}
+
+/** Which one it is in Orca, of a paired host that goes by another name here; null for any other. */
+export const inOrca = (machine: MachineView): string | null =>
+  machine.kind === 'remote' && !machine.ssh?.only && label(machine) !== machine.name ? say('host.inOrca', { name: machine.name }) : null
 
 type Placed = Pick<MachineView, 'id' | 'host'>
 

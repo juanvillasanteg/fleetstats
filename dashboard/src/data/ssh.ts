@@ -11,7 +11,7 @@ export type SshLine = {
   setup(): Promise<SshSetup>
   /** Connects so: only for the person who has just asked for it. */
   test(id: string | null, to: SshTo): Promise<SshTest>
-  /** `called`: the name for the host, or '' for none; as it is when absent. */
+  /** `called`: the name for the host; as it is without one. */
   save(id: string | null, to: SshTo, anyway: boolean, called?: string): Promise<Done>
   remove(id: string): Promise<Done>
   /** Says that a host is the paired one it looks the same as; gives the id of that one, or null. */
@@ -30,7 +30,7 @@ export function sshLine({ plugin }: FleetOrca): SshLine {
   return {
     setup: () => plugin.request('fleet.ssh', undefined, { timeoutMs: ANSWER_MS }),
     test: (id, to) => plugin.request('fleet.testSsh', { id, ...to }, { timeoutMs: TEST_MS }),
-    save: (id, to, anyway, called) => done('fleet.saveSsh', { id, ...to, anyway, ...(called !== undefined && { called }) }),
+    save: (id, to, anyway, called) => done('fleet.saveSsh', { id, ...to, anyway, ...(called && { called }) }),
     remove: (id) => done('fleet.removeSsh', { id }),
     join: async (id) => (await ask('fleet.joinSsh', { id }))?.id ?? null
   }

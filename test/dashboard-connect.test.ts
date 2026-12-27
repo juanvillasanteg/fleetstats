@@ -1,7 +1,7 @@
 // The fields of a new host over SSH (dashboard/src/model/connect.ts): what is understood of what is written
 // or pasted in them, what is said of the rest, and what comes to be given to `ssh`. Everything is invented.
 import { assert, describe, test } from 'orca/testing'
-import { beginning, EMPTY, fieldsOf, nameToKeep, settled, toOf, wrongIn, type Fields } from '../dashboard/src/model/connect.ts'
+import { beginning, EMPTY, fieldsOf, settled, toOf, wrongIn, type Fields } from '../dashboard/src/model/connect.ts'
 import type { MachineView } from '../src/model.ts'
 import { commandOf } from '../src/ssh-to.ts'
 
@@ -111,7 +111,7 @@ describe('what is given to `ssh`', () => {
 test('a field that the person is done with has what is going to be used, and it is the same again', () => {
   const cases: [Partial<Fields>, Partial<Fields>, boolean?][] = [
     [{ address: ' deploy@server:2222 ', user: 'root', port: '22' }, { address: 'server', user: 'deploy', port: '2222' }],
-    [{ address: 'server', user: ' me ', port: '0022', key: ' "~/my key" ', called: '  my\t  na\u202es ' }, { address: 'server', user: 'me', port: '22', key: '~/my key', called: 'my na\ufffds' }],
+    [{ address: 'server', user: ' me ', port: '0022', key: ' "~/my key" ', called: '  my\t  na\u202es ' }, { address: 'server', user: 'me', port: '22', key: '~/my key', called: 'my nas' }],
     [{ address: '', port: '000', key: '~\\.ssh\\key' }, { port: '0', key: '~/.ssh\\key' }, true],
     // What is not understood stays, and the rest is as it is going to be used all the same.
     [{ address: ' ssh -J bastion server', user: ' me' }, { address: 'ssh -J bastion server', user: 'me' }]
@@ -139,13 +139,13 @@ describe('what there is to begin from', () => {
 
   test('is what it has, in both: a name of the configuration is an address too', () => {
     const chosen = { id: 'ssh-1', alias: 'gitea', called: 'Attic' }
-    assert.deepEqual(beginning(host('Attic', read), chosen, ALIASES), { tab: 'config', searched: 'gitea', fields: { ...EMPTY, address: 'gitea', called: 'Attic' } })
+    assert.deepEqual(beginning(host('Attic', read), chosen, ALIASES), { tab: 'config', searched: 'gitea', fields: { ...EMPTY, address: 'gitea' } })
     for (const own of [{ port: 22 }, { key: '~/key' }, { alias: 'me@gitea' }]) {
       const { tab, searched, fields: written } = beginning(host('Attic', read), { ...chosen, ...own }, ALIASES)
       assert.deepEqual([tab, searched, toOf(written, false)], ['new', '', { alias: 'gitea', ...own }], 'which is more than a name')
     }
     // Its name is not there any more.
-    assert.deepEqual(beginning(host('Attic', read), chosen, ['bastion']), { tab: 'new', searched: '', fields: { ...EMPTY, address: 'gitea', called: 'Attic' } })
+    assert.deepEqual(beginning(host('Attic', read), chosen, ['bastion']), { tab: 'new', searched: '', fields: { ...EMPTY, address: 'gitea' } })
   })
 
   test('is neither of the two when it is read already and it is not known how: what is written would take the place of what it has', () => {
@@ -153,13 +153,7 @@ describe('what there is to begin from', () => {
   })
 })
 
-test('a name that is empty takes one out only of a host whose name was there to see', () => {
-  const chosen = { id: 'ssh-1', alias: 'gitea' }
-  assert.deepEqual([nameToKeep('Attic', null), nameToKeep('Attic', chosen), nameToKeep('', chosen)], ['Attic', 'Attic', ''])
-  assert.equal(nameToKeep('', null), undefined, 'as one that is new, and may be there already, or one that is not known')
-})
-
 test('a host that is there goes back to its fields, and from them to the same', () => {
   for (const to of [{ alias: 'pi@192.0.2.7' }, { alias: 'me@corp@2001:db8::5', port: 2222, key: '~/my key' }, { alias: 'server', port: 22 }]) assert.deepEqual(toOf(fieldsOf(to), false), to)
-  assert.deepEqual(fieldsOf({ alias: 'pi@server', port: 2222, called: 'Attic' }), { address: 'server', user: 'pi', port: '2222', key: '', called: 'Attic' })
+  assert.deepEqual(fieldsOf({ alias: 'pi@server', port: 2222 }), { address: 'server', user: 'pi', port: '2222', key: '', called: '' }, 'and its name is not one of them: it is changed where it is')
 })

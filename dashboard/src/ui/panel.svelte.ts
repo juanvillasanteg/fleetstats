@@ -6,7 +6,7 @@ import { repository, version } from '../../../orca-plugin.json'
 import { HISTORY_WINDOW_MS } from '../../../src/history.ts'
 import type { Adapter, DayTotals, SshSetup } from '../../../src/model.ts'
 import { statusBarShows, type StatusBarShows } from '../../../src/status-bar-shows.ts'
-import type { FleetReadyView, FleetView } from '../data/binding.ts'
+import { renamed, type FleetReadyView, type FleetView } from '../data/binding.ts'
 import { coreHistory } from '../data/cores.ts'
 import { openFeed, type Feed, type FrameOrca } from '../data/feed.ts'
 import { CORE_MINUTES, MINUTES, pastKeeper } from '../data/past.ts'
@@ -357,6 +357,16 @@ export class Panel {
     if (paired === undefined) return
     this.open({ page: paired })
     if ((await this.#ssh.join(id)) === null && this.prefs.page === paired) this.open({ page: id })
+  }
+
+  /** Calls a host something else here, or with an empty `name` by its own; false when that was not kept. */
+  async rename(id: string, name: string): Promise<boolean> {
+    if (!(await this.#feed.rename(id, name))) return false
+    // While the readings are paused nothing comes from there, and what is on screen has only another name.
+    if (this.paused && this.view?.ready) this.view = { ...this.view, machines: renamed(this.view.machines, id, name) }
+    // Some of these have no readings.
+    this.chosen = this.chosen.map((one) => (one.id === id ? { ...one, called: name || undefined } : one))
+    return true
   }
 
   /** Closes `setup`, and nothing else if the person has closed it already. The settings behind it say what has

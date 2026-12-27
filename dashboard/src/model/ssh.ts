@@ -3,10 +3,10 @@
 // or a host wrote never gets here.
 import type { MachineView, SshProblem, SshSetup, SshSize, SshTest, SshTo } from '../../../src/model.ts'
 import { isSure } from '../../../src/same-host.ts'
-import { addressOf, calledOf, commandOf, isSameTo } from '../../../src/ssh-to.ts'
+import { addressOf, commandOf, isSameTo } from '../../../src/ssh-to.ts'
 import { lasting, memorySize } from '../text/figures.ts'
 import { compare, say } from '../text/index.ts'
-import { label, localSystem } from './fleet.ts'
+import { label, localSystem, ownName } from './fleet.ts'
 import { sentences } from './view.ts'
 
 type Named = Pick<MachineView, 'name' | 'host'>
@@ -21,8 +21,8 @@ export const canSsh = (machine: MachineView): boolean => machine.kind === 'remot
 /** Whether the readings of a host that was chosen are coming. What Orca tells of it is not one. */
 export const isReadOver = ({ online, tier }: MachineView): boolean => online && tier === 'full'
 
-/** A host in the settings: what it is called and how it is read. */
-export type HostRow = { id: string; name: string; how: string; red: boolean; can: boolean }
+/** A host in the settings: what it is called, the name it has by itself and how it is read. */
+export type HostRow = { id: string; name: string; own: string; how: string; red: boolean; can: boolean }
 
 /** How it is read now, or what is wrong with that. */
 export function readingOf(machine: MachineView): string {
@@ -33,11 +33,14 @@ export function readingOf(machine: MachineView): string {
   return say(machine.tier === 'basic' ? 'ssh.how.basic' : 'ssh.how.plugin')
 }
 
-/** Every host, and last those that were chosen and Orca does not have any more: one that is paired
- *  again is another for it. `chosen` is only given once Orca has said which it has. */
+/** What a host that was chosen is called when it is not there: what the person calls it, or what it is connected to. */
+export const chosenName = (one: SshSetup['chosen'][number]): string => one.called ?? addressOf(one)
+
+/** Every host, this computer too, and last those that were chosen and Orca does not have any more: one that is
+ *  paired again is another for it. `chosen` is only given once Orca has said which it has. */
 export function rowsOf(machines: readonly MachineView[], chosen: SshSetup['chosen'] = []): HostRow[] {
-  const there = machines.filter(({ kind }) => kind === 'remote').map((machine) => ({ id: machine.id, name: label(machine), how: readingOf(machine), red: machine.ssh?.problem === 'key-changed', can: canSsh(machine) }))
-  const gone = chosen.filter(({ id }) => !machines.some((machine) => machine.id === id)).map((one) => ({ id: one.id, name: calledOf(one, one.called), how: say('ssh.how.gone'), red: false, can: true }))
+  const there = machines.map((machine): HostRow => ({ id: machine.id, name: label(machine), own: ownName(machine), how: machine.kind === 'local' ? say('host.tag.local') : readingOf(machine), red: machine.ssh?.problem === 'key-changed', can: canSsh(machine) }))
+  const gone = chosen.filter(({ id }) => !machines.some((machine) => machine.id === id)).map((one): HostRow => ({ id: one.id, name: chosenName(one), own: addressOf(one), how: say('ssh.how.gone'), red: false, can: true }))
   return [...there, ...gone]
 }
 
@@ -142,7 +145,8 @@ const renamed = ({ ssh, host }: MachineView): Said | null => (ssh?.was && host.h
  *  its hostname is another one now. */
 export function doubtOf(machine: MachineView, machines: readonly MachineView[]): (Said & { act: 'join' | 'check' }) | null {
   const like = machines.find(({ id }) => id === machine.ssh?.like)
-  if (like) return { ...PLAIN, title: say('ssh.like', { host: label(like) }), text: [say('ssh.like.why', { host: label(like) })], act: 'join' }
+  // It is its name in Orca that is like that of this one.
+  if (like) return { ...PLAIN, title: say('ssh.like', { host: label(like) }), text: [say('ssh.like.why', { host: like.name })], act: 'join' }
   const said = renamed(machine)
   return said && { ...said, act: 'check' }
 }

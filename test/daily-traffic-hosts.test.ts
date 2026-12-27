@@ -490,9 +490,11 @@ describe('a host over SSH', () => {
     const w = await sshWorker({ 'ssh-1': { alias: 'build', only: true } }, () => null, { traffic: { 'ssh-1': { days: [[TUESDAY - 2, 7 * GB, GB]], from: null } } })
     await w.watch(8)
     let had = (await w.told('ssh-1'))!
-    for (const to of [{ alias: 'build', key: '~/.ssh/key' }, { alias: 'build', called: 'Build box' }, { alias: 'me@build', port: 2222, key: '~/.ssh/key' }, { alias: 'db' }]) {
+    for (const to of [{ alias: 'build', key: '~/.ssh/key' }, { alias: 'build' }, { alias: 'me@build', port: 2222, key: '~/.ssh/key' }, { alias: 'db' }]) {
       assert.ok(((await w.mounted.request('fleet.testSsh' as never, { id: 'ssh-1', ...to } as never)) as { ok: boolean }).ok)
       assert.deepEqual(await w.mounted.request('fleet.saveSsh' as never, { id: 'ssh-1', ...to } as never), { ok: true })
+      // Nor does it go by what it is called.
+      assert.deepEqual(await w.mounted.request('fleet.rename' as never, { id: 'ssh-1', name: `Name ${to.alias}` } as never), { ok: true })
       await w.watch(8)
       const now = (await w.told('ssh-1'))!
       assert.deepEqual([now.since, now.days.length, now.days[0]], [TUESDAY - 2, 2, [TUESDAY - 2, 7 * GB, GB]], JSON.stringify(to))

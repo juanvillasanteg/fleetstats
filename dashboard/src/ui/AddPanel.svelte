@@ -2,7 +2,7 @@
      how: nothing is connected to from here. -->
 <script lang="ts">
   import { installCommand, readNow, type More } from '../model/add.ts'
-  import { label, type Machine } from '../model/fleet.ts'
+  import { inOrca, label, type Machine } from '../model/fleet.ts'
   import { isReadOver } from '../model/ssh.ts'
   import { say } from '../text/index.ts'
   import Copyable from './Copyable.svelte'
@@ -41,7 +41,8 @@
   {#if host && more}
     {#if !isDone}
       <section class="card">
-        <h2>{say('more.plugin')}</h2>
+        <!-- The command has that name, and not the one it goes by here. -->
+        <h2>{say('more.plugin')}{#if inOrca(host)}<small class="cut">{inOrca(host)}</small>{/if}</h2>
         <p class="prose">{say(`more.plugin.${more.plugin}`)}</p>
         {#if more.plugin === 'absent'}{@render install()}{/if}
       </section>

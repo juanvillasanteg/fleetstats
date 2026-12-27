@@ -8,7 +8,7 @@ A plugin for [Orca](https://github.com/stablyai/orca) that shows how this comput
 </picture>
 
 - **Overview**: a card for each host, in the order you drag them into. A WSL host is under its Windows, unless you move it.
-- **A host's page**: a card for each component, with what it is at now and how it has been.
+- **A host's page**: a card for each component, with what it is at now and how it has been. **Rename**, in its options, calls the host something else in FleetStats on this computer, and nowhere else.
 - **A component's panel**: its history, which processes use it and its details, such as each core of the CPU, the health of a battery or what the network has moved each day.
 - **Status bar**: how busy the CPU and the memory of this computer are, or which host is over a limit and why.
 - **Alerts**: a desktop notification when a host runs short of memory.
@@ -106,7 +106,7 @@ FleetStats connects only to the hosts you have chosen, with your own `ssh`, and 
 - **It reads** the figures above, which computer it is, its local addresses, and the name, id, owner, start time and use of its processes. It also reads the names in your `~/.ssh/config`, to offer them when you add a host. Never the arguments or the environment of a process, nor a serial number.
 - **It sends nothing** to its author or to anyone else, and makes no network requests of its own.
 - **It writes its readings to its own log in Orca**, for paired computers to show this one, with its busiest processes, but never its local addresses or how you connect to a host. Any Orca paired with this computer can read that log, and so can anyone who can run Orca's command line on it. Turn off **Publish this computer's readings**, in the plugin's settings, to stop it.
-- **It keeps** on this computer the hosts you read over SSH, with where the key is if you write it, and how much was received and sent each day. The history is only in memory, until Orca closes. Uninstalling the plugin deletes it all.
+- **It keeps** on this computer the hosts you read over SSH, with where the key is if you write it, the names you give to any host, and how much was received and sent each day. The history is only in memory, until Orca closes. Uninstalling the plugin deletes it all.
 - **It opens GitHub** only when you press **Report a problem** or **Star on GitHub**. The address of a report says your versions of FleetStats and Orca and which system and processor you have, and nothing else.
 
 [More about privacy](docs/privacy.md) has the detail, and [src/programs.ts](src/programs.ts) lists every program it runs and what it asks of each.

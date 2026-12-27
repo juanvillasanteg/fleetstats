@@ -16,9 +16,9 @@ const ADDRESSES_MS = 10_000
 /** The part of the frame's `window.orca` the panel uses. */
 export type FrameOrca = FleetOrca & { readonly locale?: string; readonly settings: FrameSettings; readonly shell?: FrameShell }
 
-/** What is asked for once and goes straight to the worker: the reads a host is due, what it did before, and
- *  which Orca this is. */
-export type Feed = Pick<FleetBinding, 'retry' | 'minutes' | 'coreMinutes' | 'orcaVersion'> & {
+/** What is asked for once and goes straight to the worker: the reads a host is due, what it is called, what it did
+ *  before, and which Orca this is. */
+export type Feed = Pick<FleetBinding, 'retry' | 'rename' | 'minutes' | 'coreMinutes' | 'orcaVersion'> & {
   /** Tells the worker that something else is on screen, or that it is wanted at another pace. */
   watch(showing: Showing): void
   pause(paused: boolean): void
@@ -91,6 +91,7 @@ export function openFeed(orca: FrameOrca, showing: Showing, onView: (view: Fleet
     watchTraffic: (id, onAnswer) => binding.watchTraffic(id, TRAFFIC_MS, onAnswer),
     watchAdapters: (id, onAnswer) => binding.watchAdapters(id, ADDRESSES_MS, onAnswer),
     retry: binding.retry,
+    rename: binding.rename,
     orcaVersion: binding.orcaVersion,
     minutes: binding.minutes,
     coreMinutes: binding.coreMinutes

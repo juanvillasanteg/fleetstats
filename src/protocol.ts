@@ -45,14 +45,16 @@ declare module 'orca' {
      *  have, and says what is there. */
     'fleet.testSsh': { input: { id: string | null } & SshTo; output: SshTest }
     /** Keeps how a host was tried and answered, and reads it so from now on. `anyway`: the person knows that
-     *  it is not, or may not be, the same computer. `called`: the name they give it; '' for none, and as it is
-     *  when absent. */
+     *  it is not, or may not be, the same computer. `called`: the name they give it; as it is when absent. */
     'fleet.saveSsh': { input: { id: string | null; anyway?: boolean; called?: string } & SshTo; output: { ok: boolean; why?: 'untested' | 'full' } }
     /** The person says that a host added over SSH is the paired one it looks the same as (`like`): it
      *  is there once from now on, as `id`. */
     'fleet.joinSsh': { input: { id: string }; output: { ok: boolean; id?: string } }
     /** Forgets how a host is read over SSH, and ends its connection. */
     'fleet.removeSsh': { input: { id: string }; output: { ok: boolean } }
+    /** Calls a host, of any kind, something else here: only FleetStats on this computer knows (`called` of its
+     *  state, src/host-label.ts). With nothing in `name` it goes by its own again. False when Orca did not keep it. */
+    'fleet.rename': { input: { id: string; name: string }; output: { ok: boolean } }
   }
   // oxlint-disable-next-line typescript/consistent-type-definitions -- declaration merging needs an interface
   interface PluginPanelEvents {

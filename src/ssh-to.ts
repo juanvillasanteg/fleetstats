@@ -87,9 +87,6 @@ export function addressOf({ alias, port }: SshTo): string {
   return `${user === undefined ? '' : `${user}@`}${host.includes(':') ? `[${host}]` : host}:${port}`
 }
 
-/** What a host is called that Orca does not have: the name that the person gave it or, with none, that. */
-export const calledOf = (to: SshTo, called?: string): string => called || addressOf(to)
-
 /** What goes with a key of its own, for that one to be used and no other. */
 export const WITH_A_KEY = ['IdentityFile=none', 'IdentitiesOnly=yes'] as const
 

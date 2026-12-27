@@ -9,7 +9,7 @@ import path from 'node:path'
 import { describe, test } from 'node:test'
 import { assert } from 'orca/testing'
 import { findSsh } from '../src/ssh.ts'
-import { addressOf, argsOf, calledOf, commandOf, hostAndUser, isKeyPath, isSameTo, isSshAlias, isSshHost, isSshPort, isSshUser, oddInKey, placeOf, sshToIn } from '../src/ssh-to.ts'
+import { addressOf, argsOf, commandOf, hostAndUser, isKeyPath, isSameTo, isSshAlias, isSshHost, isSshPort, isSshUser, oddInKey, placeOf, sshToIn } from '../src/ssh-to.ts'
 
 /** What means something to a shell, to `ssh` or to a terminal: none of it may be in anything. */
 const TRICKS = ['%h', '%', '${HOME}', '$HOME', '$(id)', '`id`', ';id', '|id', '&id', '&&id', '>x', '<x', "'", '"', '\\"', '*', '?', '#', '!', '\n', '\r', '\0', '\t', '\u2019', '\u201c', '\u202e', '\u2028']
@@ -104,7 +104,6 @@ test('a host is another with another port, username or address, and the same wit
 
 test('a host is written with its port, and an IPv6 address then in brackets', () => {
   const written = [{ alias: 'build' }, { alias: 'me@server', port: 2222 }, { alias: '2001:db8::5' }, { alias: 'pi@2001:db8::5', port: 2222 }, { alias: 'server', key: '~/.ssh/secret' }].map(addressOf)
-  assert.deepEqual([calledOf({ alias: 'server', port: 22 }, 'Attic'), calledOf({ alias: 'server', port: 22 })], ['Attic', 'server:22'])
   assert.deepEqual(written, ['build', 'me@server:2222', '2001:db8::5', 'pi@[2001:db8::5]:2222', 'server'], 'and never with its key')
 })
 

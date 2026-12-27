@@ -3,7 +3,8 @@
 import { CoreRing } from '../../src/core-history.ts'
 import type { FleetSnapshot, FleetUpdate, HistoryColumns, MachineView, PackedCores, SshSetup, SshTest, SshTo } from '../../src/model.ts'
 import { isSure } from '../../src/same-host.ts'
-import { calledOf, isSameTo, sshToIn } from '../../src/ssh-to.ts'
+import { givenName } from '../../src/host-label.ts'
+import { addressOf, isSameTo, sshToIn } from '../../src/ssh-to.ts'
 import { onWindows } from '../src/model/ssh.ts'
 import type { StatusBarShows } from '../../src/status-bar-shows.ts'
 import { loadsAt, SixHours } from './six-hours.ts'
@@ -74,10 +75,10 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
   const settings = fakeSettings({ fahrenheit, statusBar }, refuses)
   let timer: ReturnType<typeof setInterval> | undefined
 
-  const chosen = new Map<string, SshTo & { called?: string }>(machines.filter((machine) => machine.ssh).map(({ id, name }) => [id, { alias: aliases.find((alias) => name.replaceAll('-', '').startsWith(alias)) ?? name }]))
+  const chosen = new Map<string, SshTo>(machines.filter((machine) => machine.ssh).map(({ id, name }) => [id, { alias: aliases.find((alias) => name.replaceAll('-', '').startsWith(alias)) ?? name }]))
   if (scene === 'ssh') {
     // One that was written, with all there can be of it.
-    chosen.set('ssh-1', { alias: 'git@192.0.2.30', port: 2222, key: '~/.ssh/deploy key', called: 'gitea' })
+    chosen.set('ssh-1', { alias: 'git@192.0.2.30', port: 2222, key: '~/.ssh/deploy key' })
     // One that was paired again since, which is another for Orca.
     chosen.set('gone', { alias: 'old-nas' })
   }
@@ -93,21 +94,30 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
   }
   const setSsh = (id: string, ssh: MachineView['ssh']): void => void (machines = machines.map((machine) => (machine.id === id ? { ...machine, ssh } : machine)))
   const sshOf = (id: string): MachineView['ssh'] => machines.find((machine) => machine.id === id)?.ssh
+  /** What each host is called here, also one that is not there any more. */
+  const names = new Map<string, string>(machines.flatMap(({ id, called }) => (called ? [[id, called]] : [])))
+  function rename(id: string, name: string): { ok: boolean } {
+    if (refuses) return { ok: false }
+    names.set(id, givenName(name))
+    machines = machines.map((machine) => (machine.id === id ? { ...machine, called: names.get(id) || undefined } : machine))
+    read()
+    return { ok: true }
+  }
   /** As the worker does: from now on it is connected to so, or not any more. */
-  function keep(id: string | null, to: SshTo | null, called?: string): { ok: boolean } {
+  function keep(id: string | null, to: SshTo | null, called = ''): { ok: boolean } {
     if (to === null) {
       chosen.delete(id!)
       if (sshOf(id!)?.only) machines = machines.filter((machine) => machine.id !== id)
       setSsh(id!, undefined)
     } else if (id === null) {
       const added = `ssh-${chosen.size}`
-      chosen.set(added, { ...to, ...(called && { called }) })
-      machines = [...machines, { ...host({ ...KINDS.small, id: added, name: calledOf(to, called) }, Date.now(), every), ssh: { only: true, problem: null, retryAt: null } }]
+      chosen.set(added, to)
+      names.set(added, called)
+      machines = [...machines, { ...host({ ...KINDS.small, id: added, name: addressOf(to) }, Date.now(), every), called: called || undefined, ssh: { only: true, problem: null, retryAt: null } }]
     } else {
-      const name = called ?? chosen.get(id)?.called
-      chosen.set(id, { ...to, ...(name && { called: name }) })
+      chosen.set(id, to)
       setSsh(id, { ...sshOf(id), was: undefined, problem: null, retryAt: null })
-      if (sshOf(id)?.only) machines = machines.map((machine) => (machine.id === id ? { ...machine, name: calledOf(to, name) } : machine))
+      if (sshOf(id)?.only) machines = machines.map((machine) => (machine.id === id ? { ...machine, name: addressOf(to) } : machine))
     }
     read()
     return { ok: true }
@@ -277,8 +287,9 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
           const machine = machines.find((one) => one.id === id)
           return Promise.resolve({ machineId: id, traffic: machine?.online ? trafficFor(machine, Date.now(), sixHours.of(machine).ring.minutes(Date.now())) : null })
         }
-        if (name === 'fleet.ssh') return Promise.resolve({ chosen: [...chosen].map(([id, one]) => ({ id, ...one })), aliases } satisfies SshSetup)
-        const { id = null, called } = (input ?? {}) as { id?: string | null; called?: string }
+        if (name === 'fleet.ssh') return Promise.resolve({ chosen: [...chosen].map(([id, to]) => ({ id, ...to, ...(names.get(id) && { called: names.get(id)! }) })), aliases } satisfies SshSetup)
+        const { id = null, called, name: next } = (input ?? {}) as { id?: string | null; called?: string; name?: string }
+        if (name === 'fleet.rename' && !old) return Promise.resolve(rename(id!, next!))
         if (name === 'fleet.testSsh' || name === 'fleet.saveSsh') {
           const to = sshToIn(input, onWindows(machines))
           if (!to) return Promise.reject(Object.assign(new Error('needs { id, alias }'), { code: 'invalid_params' }))

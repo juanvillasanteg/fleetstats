@@ -2,7 +2,7 @@
 // try and what came of it. One of these for each time the sheet is opened.
 import type { MachineView, SshSetup, SshTest, SshTo } from '../../../src/model.ts'
 import type { Done, SshLine } from '../data/ssh.ts'
-import { beginning, EMPTY, nameToKeep, settled, toOf, wrongIn, type Fields, type Tab } from '../model/connect.ts'
+import { beginning, EMPTY, settled, toOf, wrongIn, type Fields, type Tab } from '../model/connect.ts'
 
 const FIELDS = Object.keys(EMPTY) as (keyof Fields)[]
 
@@ -34,8 +34,6 @@ export class Setup {
   searched = $state('')
   /** What it is read with now. */
   chosen: SshSetup['chosen'][number] | null = $derived(this.known?.chosen.find(({ id }) => id === this.id) ?? null)
-  /** The person gives it its name: Orca has none for it. */
-  named: boolean = $derived.by(() => this.id === null || this.#around.machine()?.ssh?.only === true)
   /** How it would be connected to, by what is in front; null while that is not enough. */
   to: SshTo | null = $derived.by(() => (this.tab === 'config' ? this.#picked() : toOf(this.fields, this.#windows)))
   /** What came of trying it: null before, and 'lost' when the worker did not answer. */
@@ -157,8 +155,9 @@ export class Setup {
   }
 
   async save(anyway: boolean): Promise<boolean> {
-    // A name that is picked says nothing of what the person calls the host.
-    const called = this.named && this.tab === 'new' ? nameToKeep(this.fields.called, this.chosen) : undefined
+    // One that is new can be there already with its own name, and without another it keeps it. A name that is picked
+    // says nothing of what the person calls the host.
+    const called = this.id === null && this.tab === 'new' ? this.fields.called : ''
     const isDone = await this.#keep(() => this.#line.save(this.id, this.to!, anyway, called))
     if (isDone) this.#isWritten = false
     return isDone

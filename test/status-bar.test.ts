@@ -4,6 +4,7 @@ import { assert, describe, mockHost, mountWorker, test } from 'orca/testing'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { decodeBeacon, encodeBeacon } from '../src/beacon.ts'
 import { DEFAULT_HEALTH } from '../src/health.ts'
+import { givenName } from '../src/host-label.ts'
 import { setLanguage, SOURCE, t } from '../src/i18n.ts'
 import { LOCALES } from '../src/locales/index.ts'
 import { mergeMachine } from '../src/merge.ts'
@@ -190,6 +191,18 @@ describe('Orca takes all that is said', () => {
       assert.deepEqual([tooltip.length, tooltip.endsWith(`… | ${t('status.paused')}`)], [TOOLTIP_MAX, true], tooltip)
     } finally {
       setLanguage(SOURCE)
+    }
+  })
+
+  test('a name that the person gives, whatever it has', () => {
+    const called = (name: string) => view(Array.from({ length: 4 }, (_, i) => ({ ...machine(`env-${i}`, { cpu: 99 }), called: givenName(name) })), { shows: 'all' })
+    assert.match(called('Attic').text, /^Attic/)
+    assert.ok(/Attic/.test(called('Attic').tooltip) && !/env-/.test(called('Attic').tooltip), called('Attic').tooltip)
+    assert.match(called('{name}{what}').text, /^\{name\}\{what\}/, 'and what it has is not filled in')
+    for (const name of ['M'.repeat(500), '👩‍💻'.repeat(40), 'e\u0301'.repeat(200), '\u202eNAS\u202c'.repeat(30), 'a | b · c', 'a\nb']) {
+      const { text, tooltip } = called(name)
+      assert.ok(text.length <= TEXT_MAX && tooltip.length <= TOOLTIP_MAX, `${name.slice(0, 10)}: ${text.length} and ${tooltip.length}`)
+      assert.ok(!/[\u202a-\u202e\u2066-\u2069\n]/.test(text + tooltip))
     }
   })
 
