@@ -131,7 +131,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   }
 
   let settings = readSettings(await orca.settings.get().catch(() => ({})))
-  const ssh = deps.ssh ? new SshHosts(deps.ssh, orca, { onChange: (id) => poller?.sshChanged(id), onCalled: () => renamed(), onTried: (id, problem) => poller?.sshTried(id, problem), onJoined: (from, to) => traffic.move(from, to), log: (message) => logOnce(message, message) }) : null
+  const ssh = deps.ssh ? new SshHosts(deps.ssh, orca, { isThere: (id) => id === LOCAL_ID || (poller?.isPaired(id) ?? true), onChange: (id) => poller?.sshChanged(id), onCalled: () => renamed(), onTried: (id, problem) => poller?.sshTried(id, problem), onJoined: (from, to) => traffic.move(from, to), log: (message) => logOnce(message, message) }) : null
   // The status bar, alerts and health reasons are said in the panel's language: the setting, else
   // Orca's own language as a panel last reported it, else the operating system's.
   const language = new WorkerLanguage(deps.osLocales ?? (() => []))
@@ -461,7 +461,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     }),
     orca.panels.handle('fleet.removeSsh', async (input) => {
       const id = idAsked(input)
-      const ok = (await ssh?.remove(id, !activePoller.isPaired(id))) ?? false
+      const ok = (await ssh?.remove(id)) ?? false
       if (ok) void traffic.forget(id)
       return { ok }
     }),
@@ -470,7 +470,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       const id = idAsked(input)
       const { name } = record(input)
       if (typeof name !== 'string') throw Object.assign(new Error('needs { id, name }'), { code: 'invalid_params' })
-      return { ok: (await ssh?.rename(id, name, () => activePoller.stateOf(id) !== null)) ?? false }
+      return { ok: (await ssh?.rename(id, name)) ?? false }
     })
   )
 

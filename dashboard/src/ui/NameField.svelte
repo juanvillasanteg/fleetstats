@@ -24,7 +24,8 @@
   let busy = $state(false)
   let refused = $state(false)
   let closed = false
-  /** The person is in it, wherever the focus is: another window can have it, or nothing. */
+  /** The person is in it, wherever the focus is: another window can have it, or nothing. Who writes in it is, too: the
+   *  buttons of another field do not take the focus from this one. */
   let inside = true
   let root = $state<HTMLElement>()
   const isFocused = (): boolean => inside && document.hasFocus() && root?.contains(document.activeElement) === true
@@ -76,6 +77,10 @@
     inside = false
     void save()
   }
+  function oninput(): void {
+    inside = true
+    refused = false
+  }
   function begin(input: HTMLInputElement): void {
     input.focus({ preventScroll: true })
     input.select()
@@ -87,7 +92,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class={['naming', refused && 'refused']} bind:this={root} {onkeydown} onfocusin={() => (inside = true)} {onfocusout}>
   <div class="row">
-    <input type="text" aria-label={say('name.field')} autocomplete="off" autocapitalize="off" spellcheck="false" maxlength={TEXT_LIMITS.label} placeholder={own} readonly={busy} bind:value={text} oninput={() => (refused = false)} {@attach begin} />
+    <input type="text" aria-label={say('name.field')} autocomplete="off" autocapitalize="off" spellcheck="false" maxlength={TEXT_LIMITS.label} placeholder={own} readonly={busy} bind:value={text} {oninput} {@attach begin} />
     <button type="button" class="round keep" aria-label={say('name.keep')} onclick={save}><Icon name="check" /></button>
     <button type="button" class="round" aria-label={say('name.leave')} onclick={leave}><Icon name="close" /></button>
   </div>

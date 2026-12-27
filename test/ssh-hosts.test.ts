@@ -63,8 +63,6 @@ function fakeSsh({ aliases = ['build', 'db'], before = () => null, free = 0.5, n
 }
 
 const same = async (): Promise<SshSize> => SIZE
-/** Gives a name to a host that is there. */
-const rename = (hosts: SshHosts, id: string, name: string): Promise<boolean> => hosts.rename(id, name, () => true)
 /** Chooses an alias as the panel does: it is tried, and then kept. */
 async function choose(hosts: SshHosts, id: string | null, alias: string, more: Partial<SshTo> = {}, called?: string): Promise<SshSaved> {
   await hosts.test(id, { alias, ...more }, same)
@@ -218,7 +216,7 @@ describe('the name that the person gives to a host', () => {
     await choose(hosts, null, 'other', {}, 'My NAS')
     assert.deepEqual(await named(hosts), [['me@server:2222', undefined], ['nas', 'My NAS'], ['other', 'My NAS']])
     const [first, second] = (await hosts.setup()).chosen
-    assert.deepEqual([await rename(hosts, first!.id, 'Attic'), await rename(hosts, second!.id, '')], [true, true])
+    assert.deepEqual([await hosts.rename(first!.id, 'Attic'), await hosts.rename(second!.id, '')], [true, true])
     // It is still there after Orca starts again.
     assert.deepEqual(await named(new SshHosts(fakeSsh().deps, store)), [['me@server:2222', 'Attic'], ['nas', undefined], ['other', 'My NAS']])
     // Added again it is the same one, and is called something else only if that is said.
@@ -236,14 +234,14 @@ describe('the name that the person gives to a host', () => {
     await choose(hosts, 'env-a', 'build')
     const reader = hosts.readers.get('env-a')
     told.length = ssh.made.length = ssh.read.length = ssh.closed.length = 0
-    for (const id of ['local', 'env-a', 'env-b']) assert.equal(await rename(hosts, id, `Name of ${id}`), true)
+    for (const id of ['local', 'env-a', 'env-b']) assert.equal(await hosts.rename(id, `Name of ${id}`), true)
     assert.deepEqual(told.splice(0), [['called', 'local'], ['called', 'env-a'], ['called', 'env-b']])
     assert.deepEqual([ssh.made, ssh.read, ssh.closed, hosts.readers.get('env-a') === reader, hosts.readers.size], [[], [], [], true, 1])
     assert.deepEqual(kept(files).names, { local: 'Name of local', 'env-a': 'Name of env-a', 'env-b': 'Name of env-b' })
     assert.deepEqual(files.settings.sshHostsCopy, files.storage.sshHosts, 'in both copies')
     // The same again is nothing new, and without it each has its own.
-    await rename(hosts, 'local', 'Name of local')
-    await rename(hosts, 'env-b', ' \u200b ')
+    await hosts.rename('local', 'Name of local')
+    await hosts.rename('env-b', ' \u200b ')
     assert.deepEqual([told, hosts.calledAs('env-b'), hosts.calledAs('local')], [[['called', 'env-b']], undefined, 'Name of local'])
   })
 
@@ -253,8 +251,8 @@ describe('the name that the person gives to a host', () => {
     const now = new SshHosts(fakeSsh().deps, store)
     assert.deepEqual(await named(now), [['build', undefined], ['pi', 'Attic'], ['me@server:2222', 'x'.repeat(64)]])
     // From the next change on they are in their place, and one that is taken out does not come back.
-    await rename(now, 'ssh-1', '')
-    await rename(now, 'env-a', 'Builder')
+    await now.rename('ssh-1', '')
+    await now.rename('env-a', 'Builder')
     assert.deepEqual(kept(files).names, { 'ssh-2': 'x'.repeat(64), 'env-a': 'Builder' })
     assert.ok(!JSON.stringify(kept(files).hosts).includes('called'))
     assert.deepEqual(await named(new SshHosts(fakeSsh().deps, store)), [['build', 'Builder'], ['pi', undefined], ['me@server:2222', 'x'.repeat(64)]])
@@ -273,10 +271,10 @@ describe('the name that the person gives to a host', () => {
     const { refuses, store } = fakeStore()
     const told: unknown[] = []
     const hosts = new SshHosts(fakeSsh().deps, store, { onCalled: (id) => told.push(id) })
-    assert.equal(await rename(hosts, 'local', 'Attic'), true)
+    assert.equal(await hosts.rename('local', 'Attic'), true)
     for (const what of ['writing', 'both'] as const) {
       refuses.storage = refuses.settings = what
-      assert.deepEqual([await rename(hosts, 'local', 'Cellar'), hosts.calledAs('local')], [false, 'Attic'], what)
+      assert.deepEqual([await hosts.rename('local', 'Cellar'), hosts.calledAs('local')], [false, 'Attic'], what)
     }
     assert.deepEqual(told, ['local'])
   })
@@ -290,20 +288,55 @@ describe('the name that the person gives to a host', () => {
     }
   })
 
-  test('is one of so many: the one that was given the longest ago makes room', async () => {
-    const names = Object.fromEntries(Array.from({ length: NAMES_MAX }, (_, i) => [`env-${i}`, `Name ${i}`]))
-    const { files, store } = fakeStore({ sshHosts: { rev: 1, hosts: {}, names } })
-    const hosts = new SshHosts(fakeSsh().deps, store)
-    await rename(hosts, 'env-0', 'Again')
-    await rename(hosts, 'local', 'Attic')
-    assert.deepEqual([Object.keys(kept(files).names).length, hosts.calledAs('env-0'), hosts.calledAs('env-1'), hosts.calledAs('local')], [NAMES_MAX, 'Again', undefined, 'Attic'])
-    assert.ok(NAMES_MAX > 2 * SSH_HOSTS_MAX + 1, 'more than there can be hosts')
+  describe('is one of so many', () => {
+    // The oldest is of this computer, and the next of one that is only read over SSH.
+    const ids = ['local', 'ssh-1', ...Array.from({ length: NAMES_MAX - 2 }, (_, i) => `env-${i}`)]
+    const full = (isThere?: (id: string) => boolean) => {
+      const { files, store } = fakeStore({ sshHosts: { rev: 1, hosts: { 'ssh-1': { alias: 'pi', only: true } }, names: Object.fromEntries(ids.map((id) => [id, `Name of ${id}`])) } })
+      return { files, hosts: new SshHosts(fakeSsh().deps, store, { isThere }) }
+    }
+    /** Those that are not called anything any more. */
+    const gone = (hosts: SshHosts): string[] => ids.filter((id) => hosts.calledAs(id) === undefined)
+
+    test('and the oldest of a host that is not there makes room, never that of one that is', async () => {
+      // Orca does not have the one that is read over SSH either.
+      const { files, hosts } = full((id) => !['ssh-1', 'env-1', 'env-2', 'env-3'].includes(id))
+      assert.equal(await hosts.rename('env-0', 'Again'), true)
+      assert.deepEqual(gone(hosts), [], 'another name for the same one takes no room')
+      assert.equal(await hosts.rename('new-1', 'Attic'), true)
+      assert.deepEqual([gone(hosts), hosts.calledAs('new-1'), Object.keys(kept(files).names).length], [['env-1'], 'Attic', NAMES_MAX])
+      // One that is added over SSH with its name, too.
+      assert.equal(await choose(hosts, null, 'build', {}, 'Cellar'), 'kept')
+      assert.deepEqual([gone(hosts), (await named(hosts)).at(-1), Object.keys(kept(files).names).length], [['env-1', 'env-2'], ['build', 'Cellar'], NAMES_MAX])
+      assert.ok(NAMES_MAX > 2 * SSH_HOSTS_MAX + 1, 'more than there can be hosts')
+    })
+
+    test('and with all of them there one more is not kept, which is said, and the others can still be changed', async () => {
+      const { files, hosts } = full()
+      await hosts.load()
+      const before = structuredClone(kept(files))
+      assert.equal(await hosts.rename('new-1', 'Attic'), false)
+      assert.equal(await choose(hosts, null, 'build', {}, 'Cellar'), 'failed')
+      assert.deepEqual([gone(hosts), hosts.calledAs('new-1'), hosts.readers.size, kept(files)], [[], undefined, 1, before])
+      // Without a name it takes no room.
+      assert.equal(await hosts.save(null, { alias: 'build' }, false), 'kept')
+      assert.deepEqual([await hosts.rename('local', 'Again'), await hosts.rename('env-0', '')], [true, true])
+      assert.equal(await hosts.rename('new-1', 'Attic'), true)
+      assert.deepEqual([gone(hosts), hosts.calledAs('local'), hosts.calledAs('new-1')], [['env-0'], 'Again', 'Attic'])
+    })
+
+    test('and none goes for being read, however many there are', async () => {
+      const names = Object.fromEntries(Array.from({ length: NAMES_MAX + 5 }, (_, i) => [`env-${i}`, 'x']))
+      const hosts = new SshHosts(fakeSsh().deps, fakeStore({ sshHosts: { rev: 1, hosts: {}, names } }).store, { isThere: (id) => id !== 'env-2' })
+      assert.deepEqual([await hosts.rename('env-0', ''), await hosts.rename('env-1', 'y'), await hosts.rename('new-1', 'y')], [true, true, true])
+      assert.deepEqual(Object.keys(names).filter((id) => hosts.calledAs(id) === undefined), ['env-0', 'env-2'])
+    })
   })
 
   test('goes with a host that is taken out, and stays with one that is only read in another way', async () => {
     const { files, store } = fakeStore({ sshHosts: { rev: 1, hosts: { 'ssh-1': { alias: 'pi', only: true }, 'env-a': { alias: 'build' } }, names: { 'ssh-1': 'Attic', 'env-a': 'Builder' } } })
-    const hosts = new SshHosts(fakeSsh().deps, store)
-    assert.deepEqual([await hosts.remove('ssh-1', true), await hosts.remove('env-a', false)], [true, true])
+    const hosts = new SshHosts(fakeSsh().deps, store, { isThere: (id) => id === 'env-a' })
+    assert.deepEqual([await hosts.remove('ssh-1'), await hosts.remove('env-a')], [true, true])
     assert.deepEqual([kept(files).hosts, kept(files).names], [{}, { 'env-a': 'Builder' }])
   })
 })
@@ -564,6 +597,24 @@ describe('a host that is called something else', () => {
     assert.deepEqual(await ask('fleet.rename', { id: 'local', name: 'Attic' }), { ok: false })
     assert.equal(label((await ask<FleetSnapshot>('fleet.snapshot')).machines[0]!), 'desk')
     await mounted.deactivate()
+  })
+
+  test('keeps its name however many there are, this computer and one that Orca has or may have', async () => {
+    const more = Object.fromEntries(Array.from({ length: NAMES_MAX - 2 }, (_, i) => [`env-old-${i}`, `Name ${i}`]))
+    for (const hold of [false, true]) {
+      const { ask, settle, mounted, host } = await worker(fakeSsh(), { hold, storage: { sshHosts: { ...STORAGE.sshHosts, names: { local: 'My desk', 'env-a': 'Builder', ...more } } } })
+      await settle(1_000)
+      const names = () => Object.keys((host.data().storage.sshHosts as { names: object }).names)
+      const before = names()
+      // Until Orca says which it has, any of them may be there.
+      assert.deepEqual(await ask('fleet.rename', { id: 'ssh-1', name: 'Attic' }), { ok: !hold })
+      assert.deepEqual(names(), hold ? before : [...before.filter((id) => id !== 'env-old-0'), 'ssh-1'])
+      // The same goes for one that is added with its name.
+      await ask('fleet.testSsh', { id: null, alias: 'build' })
+      assert.deepEqual(await ask('fleet.saveSsh', { id: null, alias: 'build', called: 'Cellar' }), { ok: !hold })
+      assert.deepEqual(names().slice(0, 3), hold ? before.slice(0, 3) : ['local', 'env-a', 'env-old-2'])
+      await mounted.deactivate()
+    }
   })
 
   test('loses its name as it is taken out, unless Orca has it; and one that Orca does not have any more can still be called something', async () => {

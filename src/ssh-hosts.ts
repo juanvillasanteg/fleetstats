@@ -8,7 +8,7 @@
 // host, this computer too, and whether it is read over SSH or not. One that is added over SSH can be given its name
 // then, and both are written at once. A host that is paired again has another id, so it begins with the name it has
 // in Orca. The one there was is still of the old one, which Orca may only not have said just now: it goes when there
-// are too many.
+// are too many. That of a host that is there never does.
 //
 // Where all of it is kept: in the store Orca gives each plugin (`storage:own`). An update leaves it
 // alone, only this computer has it, Orca writes it whole or not at all, and it goes when the plugin
@@ -52,6 +52,8 @@ export type SshSaved = 'kept' | 'untested' | 'full' | 'failed'
 export type SshStore = { storage: Pick<OrcaWorkerApi['storage'], 'get' | 'set'>; settings: Pick<OrcaWorkerApi['settings'], 'get' | 'set'> }
 
 export type SshEvents = {
+  /** Whether host `id`, which is not read over SSH, is one there is, as far as is known. */
+  isThere?: (id: string) => boolean
   /** Host `id` is connected to in another way from now on, or not over SSH any more. */
   onChange?: (id: string) => void
   /** The person calls host `id` something else from now on. */
@@ -77,7 +79,7 @@ const KEY = 'sshHosts'
 const COPY_KEY = 'sshHostsCopy'
 /** Hosts there can be, as many as Orca's own that are read. */
 export const SSH_HOSTS_MAX = COUNT_LIMITS.environments
-/** Names that are kept: more than there can be hosts at once, for the oldest to be of one that has left. */
+/** Names that are kept: more than there can be hosts at once, so that there is always one of a host that has left. */
 export const NAMES_MAX = 3 * COUNT_LIMITS.environments
 /** Tests there can be at once, of as many windows; and the answers of theirs that are remembered. */
 const TESTS_MAX = 4
@@ -95,20 +97,24 @@ function hostsIn(value: unknown): Hosts {
 }
 
 /** The names in what was kept. Between 0.1.0, which had none, and the version after it, that of a host over SSH was
- *  beside how it is connected to. */
+ *  beside how it is connected to. None goes for being read, however many there are. */
 function namesIn(names: unknown, hosts: unknown): Names {
   const before = Object.entries(record(hosts)).map(([id, one]) => [id, record(one).called] as const)
   const all: Names = new Map()
-  for (const [id, name] of [...before, ...Object.entries(record(names))]) if (isEnvironmentId(id)) nameHost(all, id, name)
+  for (const [id, name] of [...before, ...Object.entries(record(names))]) if (isEnvironmentId(id)) nameHost(all, id, name, () => true)
   return all
 }
 
-/** Has host `id` called so from now on or, with nothing in that, by its own name. */
-function nameHost(names: Names, id: string, name: unknown): void {
+/** Has host `id` called so from now on or, with nothing in that, by its own name. One more than fit takes the place of
+ *  the oldest whose host is not there, as `isThere` says. False when all of them are: there is no room for it. */
+function nameHost(names: Names, id: string, name: unknown, isThere: (id: string) => boolean): boolean {
   const called = givenName(name)
+  const isMore = called !== '' && !names.has(id)
   names.delete(id)
   if (called) names.set(id, called)
-  if (names.size > NAMES_MAX) names.delete(names.keys().next().value!)
+  if (!isMore || names.size <= NAMES_MAX) return true
+  const left = [...names.keys()].find((one) => !isThere(one))
+  return left !== undefined && names.delete(left)
 }
 
 /** How a host is kept. One with only an alias, as all were at first. One with a port or a key has them in
@@ -145,6 +151,7 @@ export class SshHosts {
   readonly readers = new Map<string, RemoteReader>()
   private readonly deps: SshDeps
   private readonly store: SshStore
+  private readonly isThere: (id: string) => boolean
   private readonly onChange: (id: string) => void
   private readonly onCalled: (id: string) => void
   private readonly onTried: (id: string, problem: SshProblem | null) => void
@@ -160,9 +167,10 @@ export class SshHosts {
   private readonly answered = new Map<string, { sure: boolean; name: string | null }>()
   private stopped = false
 
-  constructor(deps: SshDeps, store: SshStore, { onChange = () => undefined, onCalled = () => undefined, onTried = () => undefined, onJoined = () => undefined, log = () => undefined }: SshEvents = {}) {
+  constructor(deps: SshDeps, store: SshStore, { isThere = () => true, onChange = () => undefined, onCalled = () => undefined, onTried = () => undefined, onJoined = () => undefined, log = () => undefined }: SshEvents = {}) {
     this.deps = deps
     this.store = store
+    this.isThere = isThere
     this.onChange = onChange
     this.onCalled = onCalled
     this.onTried = onTried
@@ -255,9 +263,8 @@ export class SshHosts {
       const before = hosts.get(own)
       again = isSameTo(before?.to, to)
       hosts.set(own, { to, only: id === null || before?.only === true, name: answered.name })
-      if (givenName(called)) nameHost(names, own, called)
       full = hosts.size > SSH_HOSTS_MAX
-      return !full
+      return !full && (!givenName(called) || nameHost(names, own, called, this.among(hosts)))
     })
     // It is not read in another way, so nothing else says that it can be read now.
     if (done && again) this.onTried(own, null)
@@ -281,24 +288,28 @@ export class SshHosts {
     }, () => this.onJoined(from, to))
   }
 
-  /** Forgets how a host is read, and ends its connection. `isGone`: Orca does not have it either, so what it was
-   *  called goes too. */
-  remove(id: string, isGone = false): Promise<boolean> {
+  /** Forgets how a host is read, and ends its connection. When Orca does not have it either, what it was called goes
+   *  too. */
+  remove(id: string): Promise<boolean> {
     return this.change(({ hosts, names }) => {
-      if (isGone) names.delete(id)
+      if (!this.isThere(id)) names.delete(id)
       return hosts.delete(id)
     })
   }
 
   /** Calls host `id`, of any kind, as the person says, or with an empty `name` by its own. False when it was not
-   *  kept, or there is no such host: `isThere` says it of one that is not read over SSH, when its turn comes, for it
-   *  may have been taken out in another window. */
-  rename(id: string, name: string, isThere: () => boolean): Promise<boolean> {
+   *  kept, there is no room for it or no such host, which is looked at when its turn comes: it may have been taken out
+   *  in another window. */
+  rename(id: string, name: string): Promise<boolean> {
     return this.change(({ hosts, names }) => {
-      if (!hosts.has(id) && !isThere()) return false
-      nameHost(names, id, name)
-      return true
+      const isThere = this.among(hosts)
+      return isThere(id) && nameHost(names, id, name, isThere)
     })
+  }
+
+  /** Whether a host is there, read over SSH, as `hosts` are, or not. */
+  private among(hosts: Hosts): (id: string) => boolean {
+    return (id) => hosts.has(id) || this.isThere(id)
   }
 
   /** Ends every connection there is. */

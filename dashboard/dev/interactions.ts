@@ -2280,6 +2280,37 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }
   })
 
+  test('a name that was not kept, and is written again after pressing something else, is kept on going out of it', () =>
+    on({ ...at('linux-amd'), scene: 'three', live: false }, async (page) => {
+      const row = (id: string): Locator => page.locator(`[data-layer="settings"] li[data-id="${id}"]`)
+      const refused = (id: string): Promise<void> => row(id).getByText('Orca did not save it').waitFor()
+      await answers(page, 'fleet.rename', { ok: false })
+      await pressSettings(page)
+      await pencil(page, 'desk-wsl').click()
+      await page.keyboard.type('Peng')
+      await pencil(page, 'render-box').click()
+      await refused('wsl')
+      await page.keyboard.type('Att')
+      // The tick of the other one, which leaves the focus where it is.
+      await row('wsl').getByRole('button', { name: 'Save' }).click()
+      await refused('linux-amd')
+      await page.keyboard.type('ic')
+      assert.deepEqual(await typed(page), [['Peng', 'Attic'], true])
+      await answers(page, 'fleet.rename', { ok: true })
+      await page.locator('[data-layer="settings"] .head p').click()
+      await pencil(page, 'Attic').waitFor()
+      // And with the other one kept by its tick, the focus is not taken back to where nobody is any more.
+      await answers(page, 'fleet.rename', { ok: false })
+      await pencil(page, 'Attic').click()
+      await page.keyboard.type('Cellar')
+      await answers(page, 'fleet.rename', { ok: true })
+      await row('wsl').getByRole('button', { name: 'Save' }).click()
+      await pencil(page, 'Cellar').waitFor()
+      await pencil(page, 'Peng').waitFor()
+      await drawn(page)
+      assert.equal(await focused(page), 'BODY')
+    }))
+
   test('a name is another one while the readings are paused too, and follows what is said of it later from somewhere else', () =>
     on({ ...at('linux-amd'), scene: 'three', clock: true }, async (page) => {
       await pause(page)
@@ -2563,6 +2594,49 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       // It is still the name that Orca said, also when it cannot say it again.
       await page.evaluate(() => window.fake.failList('timed out'))
       assert.equal(await more(), now)
+    }))
+
+  test('until Orca has said which hosts it has, what one goes by is not said to be its name there', () =>
+    on({ ...at('basic'), scene: 'basic', live: false }, async (page) => {
+      await renameTo(page, 'Attic')
+      const line = page.locator('[data-layer="page"] .names > p')
+      const inOrca = page.getByText(/ in Orca$/)
+      await line.filter({ hasText: / · ci-runner-07 in Orca$/ }).waitFor()
+      const open = (): Promise<void> => page.locator('[data-layer="page"]').getByRole('button', { name: 'More stats' }).click()
+      await open()
+      await adding(page).getByText('ci-runner-07 in Orca', { exact: true }).waitFor()
+      // The plugin starts again, and one that was added over SSH goes by its address until then.
+      await page.evaluate(() => {
+        let all: MachineView[] = []
+        window.fake.change((machines) => (all = machines))
+        window.fake.startOver()
+        window.fake.change(() => all.map((one) => (one.id === 'basic' ? { ...one, name: '192.0.2.7' } : one)))
+      })
+      await adding(page).getByText('ci-runner-07 in Orca', { exact: true }).waitFor({ state: 'detached' })
+      await adding(page).getByRole('heading', { name: 'More stats of Attic' }).waitFor()
+      assert.equal(await inOrca.count(), 0)
+      await page.keyboard.press('Escape')
+      await adding(page).waitFor({ state: 'detached' })
+      assert.deepEqual([await title(page), await inOrca.count()], ['Attic', 0], await line.innerText())
+      await page.evaluate(() => window.fake.list())
+      await line.filter({ hasText: / · ci-runner-07 in Orca$/ }).waitFor()
+    }))
+
+  test('a test that matches says the hostname when it is not the own name of the host, whatever it is called here', () =>
+    on({ ...at('linux-amd'), scene: 'three', live: false }, async (page) => {
+      /** Tries it with this hostname, and whether that is said. */
+      const saysOf = async (hostname: string): Promise<boolean> => {
+        await page.evaluate((hostname) => window.fake.change((all) => all.map((one) => (one.id === 'linux-amd' ? { ...one, host: { ...one.host, hostname } } : one))), hostname)
+        await connect(page)
+        await tryName(page)
+        await setup(page).getByRole('heading', { name: 'It works, and matches Attic' }).waitFor()
+        const says = (await seen(setup(page))).includes(`Its hostname is ${hostname}.`)
+        await pressSetup(page, 'Close')
+        await setup(page).waitFor({ state: 'detached' })
+        return says
+      }
+      await renameTo(page, 'Attic')
+      assert.deepEqual([await saysOf('render-box'), await saysOf('attic')], [false, true], 'the name that it was given says nothing of which computer it is')
     }))
 
   test('pointing at a graph changes its own figure and note, and no other', () =>
