@@ -1,6 +1,7 @@
 // A stand-in for the `window.orca` of an Orca frame: it answers as the worker does, with the hosts
 // of samples.ts, and posts new readings at the pace the panel asks for.
 import { CoreRing } from '../../src/core-history.ts'
+import { useOf } from '../../src/history.ts'
 import type { FleetSnapshot, FleetUpdate, HistoryColumns, MachineView, PackedCores, PowerReading, SshSetup, SshTest, SshTo } from '../../src/model.ts'
 import { isSure } from '../../src/same-host.ts'
 import { givenName } from '../../src/host-label.ts'
@@ -182,7 +183,11 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
       const use = gpus && gpusOf(machine.id)
       if (use) {
         use.t.push(now)
-        for (const [id, values] of use.gpus) values.push(gpus.find((gpu) => gpu.id === id)?.percent ?? null)
+        const read = new Map(gpus.map((gpu) => [gpu.id, useOf(gpu)]))
+        for (const { id, gpu, vram } of use.gpus) {
+          gpu.push(read.get(id)?.gpu ?? null)
+          vram?.push(read.get(id)?.vram ?? null)
+        }
       }
       // In place, so that a reading costs next to nothing here: what is measured is the panel.
       for (const [key, values] of Object.entries(history)) (values as unknown[]).push(point[key as keyof HistoryColumns]?.[0] ?? null)

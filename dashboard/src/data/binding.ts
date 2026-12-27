@@ -101,7 +101,7 @@ export type FleetOrca = {
 }
 
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
-const emptyColumns = (): HistoryColumns => ({ t: [], cpu: [], mem: [] })
+export const emptyColumns = (): HistoryColumns => ({ t: [], cpu: [], mem: [] })
 /** The columns a machine has only when some reading of it had them. */
 const OPTIONAL_KEYS = ['ram', 'ce', ...EXTRA_HISTORY_KEYS] as const
 

@@ -389,7 +389,7 @@ test('fleet.cores and those of the minutes answer for one machine, null for one 
   const told = minutes({ id: LOCAL_ID }) as { machineId: string; minutes: Minutes }
   assert.deepEqual([told.machineId, told.minutes.t.length, told.minutes.mean.cpu], [LOCAL_ID, 4, [20, 20, 20, 20]])
   const [use, ofGpus] = [handlers.get('fleet.gpus')!, handlers.get('fleet.gpuMinutes')!]
-  assert.deepEqual((use({ id: LOCAL_ID }) as { gpus: GpusUse }).gpus.gpus.map(([id, values]) => [id, new Set(values)]), [[1, new Set([33])]])
+  assert.deepEqual((use({ id: LOCAL_ID }) as { gpus: GpusUse }).gpus.gpus.map(({ id, gpu }) => [id, new Set(gpu)]), [[1, new Set([33])]])
   assert.deepEqual([use({ id: 'gone' }), told.minutes.mean.gpu], [{ machineId: 'gone', gpus: null }, [7, 7, 7, 7]])
   assert.deepEqual((ofGpus({ id: LOCAL_ID, since: NOW + 2 * MIN }) as { minutes: GpuMinutes }).minutes.gpus.map(({ id, mean }) => [id, mean.gpu]), [[1, [33, 33]]])
   const read = coreMinutes((ofCores({ id: LOCAL_ID }) as { minutes: PackedCoreMinutes }).minutes)

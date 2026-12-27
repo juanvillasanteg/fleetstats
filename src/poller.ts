@@ -553,7 +553,7 @@ export class FleetPoller {
     return this.slots.get(id)?.cores?.pack() ?? null
   }
 
-  /** How busy each GPU of a machine but the first was in the last half hour, for a panel; null with one. */
+  /** What each GPU of a machine but the first has done in the last half hour, for a panel; null with one. */
   gpusOf(id: string): GpusUse | null {
     return this.slots.get(id)?.history.use() ?? null
   }

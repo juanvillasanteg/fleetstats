@@ -34,7 +34,7 @@ These are settled. Do not reopen them while working on something else.
 - An icon or two words come before a sentence: what a person has to do is a line, and what explains it is said on pointing, under "More" or in `docs/`. An icon can stand for two things that are close, as a terminal and SSH, or a computer and the settings, so its words go with it: beside it or, where there is only a button, for a screen reader.
 - Icons have no colour: they are grey, or as the text beside them. The one exception is the green tick of a test over SSH that went well.
 - Pointing at a graph shows the figures of that graph and of no other.
-- Of several GPUs the overview has only the first, and the page has one card: that one, and a line for each of the others. In the panel each has its own graph and figures, all in the same order. They are never added up nor averaged, but for their watts: the total is of the processor and of every GPU that says its own.
+- Of several GPUs the overview has only the first, and the page has one card: that one, and a line for each of the others. In the panel each has its own graphs, of its use and of the memory of its own, and its figures, all in the same order. They are never added up nor averaged, but for their watts: the total is of the processor and of every GPU that says its own.
 
 ## How to work
 

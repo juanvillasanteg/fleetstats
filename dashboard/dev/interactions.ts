@@ -3267,18 +3267,23 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await card(page, 'gpu').locator('li').last().click()
       const graphs = sheet(page).locator('[data-graph]')
       await graphs.nth(3).waitFor()
-      const [first, ...others] = [1, 2, 3, 4].map((n) => `${n} · RTX 6000 Ada Generation`)
-      assert.deepEqual(await graphs.locator('h2 > span').allInnerTexts(), [first, 'VRAM', ...others])
-      assert.deepEqual(await graphs.locator('dl').evaluateAll((all) => all.map((list) => list.querySelector('dt')!.textContent!.split(',')[0])), ['Highest', 'Highest', 'Memory', 'Memory', 'Memory'])
-      const hours = await graphs.evaluateAll((all) => all.map((one) => [...one.querySelectorAll('.times span, .hours span')].map((hour) => `${hour.textContent} ${Math.round(hour.getBoundingClientRect().x)}`).join()))
-      assert.equal(new Set(hours).size, 1, 'the same hours, in the same places')
+      assert.deepEqual(await graphs.locator('h2 > span').allInnerTexts(), [1, 2, 3, 4].flatMap((n) => [`${n} · RTX 6000 Ada Generation`, 'VRAM']))
+      assert.deepEqual(await sheet(page).locator('.card').evaluateAll((all) => all.map((card) => [...card.querySelectorAll('dt')].map((name) => name.textContent!.split(',')[0]))), [['Highest', 'Lowest', 'Average', 'Highest', 'Lowest', 'Average', 'Temperature', 'Power'], ...[2, 3, 4].map(() => ['Temperature', 'Power'])])
+      // One under another, with the same hours. The scale of the memory takes a little more room beside its graph.
+      const drawn = await graphs.evaluateAll((all) => all.map((one) => {
+        const [{ left, top, width, height }, hours] = [one.querySelector('.plot')!.getBoundingClientRect(), [...one.querySelectorAll('span')].filter((name) => /^\d\d:\d\d$/.test(name.textContent!))]
+        return { top, shape: [left, width, height].map(Math.round).join(), hours: hours.map((hour) => hour.textContent).join(), at: hours.map((hour) => Math.round(hour.getBoundingClientRect().x)).join() }
+      }))
+      assert.ok(drawn.every(({ top }, i) => i === 0 || top > drawn[i - 1]!.top))
+      assert.deepEqual([new Set(drawn.map(({ hours }) => hours)).size, drawn[0]!.hours.split(',').length > 1], [1, true])
+      for (const figure of [0, 1]) assert.equal(new Set(drawn.filter((_, i) => i % 2 === figure).map(({ shape, at }) => `${shape} ${at}`)).size, 1, 'the same hours, in the same places')
       const texts = (): Promise<string[]> => graphs.locator('h2').allInnerTexts()
       const before = await texts()
-      const second = (await graphs.nth(2).locator('.plot').boundingBox())!
+      const second = (await sheet(page).locator('[data-graph="vram-1"] .plot').boundingBox())!
       await page.mouse.move(second.x + 30, second.y + 20)
       await page.waitForFunction(() => document.querySelector('[data-layer="part"] .reading'))
       const after = await texts()
-      assert.deepEqual(after.flatMap((text, i) => (text === before[i] ? [] : [i])), [2], 'pointing at one says nothing of the others')
+      assert.deepEqual(after.flatMap((text, i) => (text === before[i] ? [] : [i])), [3], 'pointing at one says nothing of the others, nor of its own use')
     }))
 
   test('several GPUs: what they have done is asked for only while they are on screen, and goes on with each reading', () =>
@@ -3292,10 +3297,13 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await page.clock.runFor(5_000)
       assert.deepEqual(await asked(), [['eight'], ['eight']])
       // The first stretch of the hour is of before the half hour.
-      await bars(7).focus()
-      await page.keyboard.press('Home')
-      assert.match(await said(bars(7)), /\d+%/)
-      await page.keyboard.press('Escape')
+      const memory = sheet(page).locator('[data-graph="vram-7"]').getByRole('slider')
+      for (const [graph, says] of [[bars(7), /\d+%/], [memory, /\d GB/]] as const) {
+        await graph.focus()
+        await page.keyboard.press('Home')
+        assert.match(await said(graph), says)
+        await page.keyboard.press('Escape')
+      }
       // From 93% to near 40%, in the next reading.
       await page.evaluate(() => window.fake.change((machines) => machines.map((machine) => (machine.id === 'eight' ? { ...machine, system: { ...machine.system!, gpus: machine.system!.gpus!.map((gpu) => ({ ...gpu, percent: 40 })) } } : machine))))
       await page.clock.runFor(6_000)
@@ -3334,6 +3342,30 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       }
     })))
   })
+
+  test('several GPUs: the panel of eight is gone through to its end in a narrow sidebar, with the wheel and with the keyboard', () =>
+    on({ ...at('eight', 'gpu'), scene: 'gpus', width: 264, height: 600 }, async (page) => {
+      const last = sheet(page).locator('.card').last()
+      await last.getByText('Power').waitFor({ state: 'attached' })
+      const isSeen = (): Promise<boolean> => last.evaluate((card) => card.getBoundingClientRect().bottom <= innerHeight)
+      const scrolled = (): Promise<number> => sheet(page).locator('.scroll').evaluate((all) => all.scrollTop)
+      assert.equal(await isSeen(), false)
+      await page.mouse.move(130, 400)
+      await page.mouse.wheel(0, 20_000)
+      await page.waitForFunction(() => { const all = document.querySelector('[data-layer="part"] .scroll')!; return all.scrollTop > 0 && all.scrollTop + all.clientHeight >= all.scrollHeight - 1 })
+      assert.equal(await isSeen(), true)
+      await page.mouse.wheel(0, -20_000)
+      await page.waitForFunction(() => document.querySelector('[data-layer="part"] .scroll')!.scrollTop === 0)
+      // Each graph takes the focus in its turn, and is in sight when it does.
+      const graphs = sheet(page).getByRole('slider')
+      assert.equal(await graphs.count(), 16)
+      await graphs.first().focus()
+      for (let i = 1; i < 16; i += 1) await page.keyboard.press('Tab')
+      assert.equal(await graphs.last().evaluate((one) => one === document.activeElement), true)
+      assert.ok((await scrolled()) > 0)
+      const { y, height } = (await graphs.last().boundingBox())!
+      assert.ok(y >= 0 && y + height <= 600, `from ${y} to ${y + height}`)
+    }))
 
   test('several GPUs: with a worker that does not know of them there is what each is at', () =>
     on({ ...at('four', 'gpu'), scene: 'gpus', old: true }, async (page) => {

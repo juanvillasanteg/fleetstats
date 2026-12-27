@@ -668,7 +668,7 @@ describe('tiers and the beacon', () => {
       await t.drain()
     }
     const known = (figure: 'gpu' | 'gw'): number[] => t.machine('env-a')!.history.all().flatMap(({ [figure]: value }) => (typeof value === 'number' ? [value] : []))
-    const others = () => Object.fromEntries((t.poller.gpusOf('env-a')?.gpus ?? []).map(([id, values]) => [id, values.filter((value) => value !== null)]))
+    const others = () => Object.fromEntries((t.poller.gpusOf('env-a')?.gpus ?? []).map(({ id, gpu }) => [id, gpu.filter((value) => value !== null)]))
     return {
       t, read, known, startAgain,
       /** After this reading, how busy its first GPU has been, and each of the others by its number. */

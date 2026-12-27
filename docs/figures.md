@@ -31,7 +31,7 @@ What the [table of the README](../README.md#what-is-read-on-each-system) does no
 ## GPU
 
 - **Of several, the first is the one with the most memory of its own**, and on a Mac the first that is not in the processor. The overview and the temperature are of that one. If it gives nothing at all, the next one takes its place. It never changes because another works more.
-- **Each has its own use and figures**, on the page and in the panel of the GPU. They are never added up nor averaged, but for what they draw, and what one does not give is left out, never taken from another. Of its use there is what it has been in the time that the graphs cover, and of the rest, what it is now. When one is unplugged, what was known of it goes with it.
+- **Each has its own use and figures**, on the page and in the panel of the GPU. They are never added up nor averaged, but for what they draw, and what one does not give is left out, never taken from another. Of its use, and of the memory of its own, there is what they have been in the time that the graphs cover, and of the rest, what it is now. One that works in the memory of the computer says how much of that it has, with no graph, unless it is the first. While one is not read, its graphs have a hole. While it is asleep it is at 0%, and how much of its memory is in use is not known: that graph is not there until it wakes, and then it has a hole. When one is unplugged, what was known of it goes with it.
 
   | Of each GPU but the first | Windows | Linux | Mac with an Intel processor |
   | --- | --- | --- | --- |

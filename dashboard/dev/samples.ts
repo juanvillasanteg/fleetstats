@@ -200,7 +200,14 @@ export function host(kind: Kind, now: number, every = 5_000): MachineView {
   // What they all draw: of each of the others, more the more it does.
   const drawing = others.filter(({ watts }) => watts)
   if (drawing.length) history.gw = t.map((_, i) => drawing.reduce((sum, { watts, use }) => sum + watts! * ((8 + use[i]!) / (8 + use.at(-1)!)), history.gw?.[i] ?? 0))
-  if (others.length) GPUS.set(kind.id, { t: [...t], gpus: others.map(({ id, use }) => [id, use]) })
+  /** How full its memory has been: that of some was taken a while ago, and ends as it is now. */
+  const filling = ({ id, vram }: (typeof others)[number]): number[] | undefined => {
+    if (!vram) return undefined
+    const full = (vram[0] / vram[1]) * 100
+    const course = column(id % 2 && full > 5 ? { at: [[0, full * 0.2], [9, full * 0.25], [12, full], [30, full]], noise: 0.6 } : flat(full, 0.4), t, now, seed + 40 + id)
+    return [...course.slice(0, -1), full]
+  }
+  if (others.length) GPUS.set(kind.id, { t: [...t], gpus: others.map((other) => ({ id: other.id, gpu: other.use, vram: filling(other) })) })
 
   // Each core has its own share of the load, always the same.
   const roll = dice(seed + 9)

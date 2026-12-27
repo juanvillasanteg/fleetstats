@@ -602,8 +602,19 @@ describe('several GPUs', () => {
       assert.equal('vram' in alone, id !== 'laptop')
       assert.ok(alone.gpu!.extremes.length >= 3)
       const [first, ...others] = panelOf('gpu', host).blocks.filter((block) => block.kind === 'graph')
-      assert.deepEqual([first!.brief, ...others.map(({ brief, also }) => [brief, also])], [undefined, ...others.map(() => [true, undefined])], 'the others have what they are at')
+      assert.deepEqual([first!.brief, ...others.map(({ brief }) => brief)], [undefined, ...others.map(() => true)], 'the others have what they are at')
     }
+  })
+
+  test('each one with memory of its own has it over time under its use, told as that of the first; one that borrows it, or says none, has no graph', () => {
+    const told = (id: string) => panelOf('gpu', named('gpus', id).host).blocks.flatMap((block) => (block.kind === 'graph' ? [[block.chart.title.text, block.also ? [block.also.title.text, block.also.note.text, `${block.also.figure!.value} ${block.also.figure!.unit}`].join() : null, block.rows!.map(({ name }) => name).join()]] : []))
+    assert.deepEqual(told('two'), [['RTX 4090', 'VRAM,of 24 GB,13.7 GB', 'Temperature,Power'], ['RTX 3060', 'VRAM,of 12 GB,3.1 GB', 'Temperature,Power']])
+    assert.deepEqual(told('four').map(([, memory, rows]) => [memory, rows]), ['39.2', '40.8', '0.4', '26.7'].map((used) => [`VRAM,of 48 GB,${used} GB`, 'Temperature,Power']))
+    assert.deepEqual(told('gamer')[1], ['Radeon', null, 'Shared memory'])
+    for (const id of ['laptop', 'mac-two']) assert.deepEqual(told(id)[1]!.slice(1), [null, 'Temperature'], id)
+    const { host } = named('gpus', 'eight')
+    const ids = panelOf('gpu', host).blocks.flatMap((block) => (block.kind === 'graph' ? [block.chart.id, block.also!.id] : []))
+    assert.equal(new Set(ids).size, 16, 'each graph has a name of its own')
   })
 
   test('one that sleeps is said to be asleep, whichever it is', () => {
@@ -616,8 +627,15 @@ describe('several GPUs', () => {
 
   test('hardly any memory in use is said as it is, and not as none', () => {
     const { machine } = named('gpus', 'gamer')
-    const memory = (used: number, total: number): string | undefined => each(ready(withSystem(machine, { gpus: [{ id: 1, percent: 0, vram: { used, total } }] })))[1]!.rows['Memory']
+    const memory = (used: number, total: number): string | undefined => each(ready(withSystem(machine, { gpus: [{ id: 1, percent: 0, vram: { used, total, shared: true } }] })))[1]!.rows['Shared memory']
     assert.deepEqual([memory(3 * 2 ** 20, 2 * 2 ** 30), memory(300, 2 * 2 ** 30), memory(0, 2 * 2 ** 30), memory(1.2 * 2 ** 30, 8 * 2 ** 30)], ['3 MB of 2 GB', '<1 MB of 2 GB', '0 MB of 2 GB', '1.2 of 8 GB'])
+    /** Beside its graph too, where it has one: of the first and of the rest. */
+    const figures = (used: number): string[] => {
+      const vram = { used, total: 2 * 2 ** 30 }
+      const host = ready(withSystem(machine, { gpu: { percent: 0, vram }, gpus: [{ id: 1, percent: 0, vram }] }))
+      return panelOf('gpu', host).blocks.flatMap((block) => (block.kind === 'graph' ? [`${block.also!.figure!.value} ${block.also!.figure!.unit}`] : []))
+    }
+    assert.deepEqual([3 * 2 ** 20, 300, 0, 1.2 * 2 ** 30].map(figures), [['3 MB', '3 MB'], ['<1 MB', '<1 MB'], ['0 MB', '0 MB'], ['1.2 GB', '1.2 GB']])
   })
 
   test('those with the same name have a number too, and so has one with none', () => {
@@ -639,12 +657,12 @@ describe('several GPUs', () => {
     const { machine } = named('gpus', 'four')
     const done = gpuHistory()
     done.record([machine], machine.id)
-    done.recall(machine.id, { t: [NOW - 60_000, NOW - 30_000], gpus: [[1, [11, 12]], [2, [21, 22]]] })
-    const minutes = new Map([[1, { rev: 0, t: [NOW - HOUR], mean: { gpu: [55] }, high: { gpu: [60] }, low: { gpu: [50] } }]])
+    done.recall(machine.id, { t: [NOW - 60_000, NOW - 30_000], gpus: [{ id: 1, gpu: [11, 12], vram: [31, null] }, { id: 2, gpu: [21, 22] }] })
+    const minutes = new Map([[1, { rev: 0, t: [NOW - HOUR], mean: { gpu: [55], vram: [45] }, high: { gpu: [60], vram: [46] }, low: { gpu: [50], vram: [44] } }]])
     const host = { ...ready(machine), gpus: done.of(machine.id, { kept: minutes, awaited: false }) }
-    const graphs = panelOf('gpu', host).blocks.flatMap((block) => (block.kind === 'graph' ? [block.chart.series.v] : []))
-    const now = machine.system!.gpus!.map(({ percent }) => percent)
-    assert.deepEqual(graphs.slice(1), [[55, 11, 12, now[0]], [21, 22, now[1]], [now[2]]])
+    const graphs = panelOf('gpu', host).blocks.flatMap((block) => (block.kind === 'graph' ? [[block.chart.series.v, block.also!.series.v]] : []))
+    const now = machine.system!.gpus!.map(({ percent, vram }) => [percent, (vram!.used / vram!.total) * 100].map((value) => Math.round(value * 10) / 10))
+    assert.deepEqual(graphs.slice(1), [[[55, 11, 12, now[0]![0]], [45, 31, null, now[0]![1]]], [[21, 22, now[1]![0]], [null, null, now[1]![1]]], now[2]!.map((one) => [one])])
     done.record([machine], null)
     assert.equal(done.of(machine.id).size, 0, 'nothing is kept of a host that is not on screen')
   })

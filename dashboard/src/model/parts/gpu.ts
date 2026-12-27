@@ -1,7 +1,7 @@
 // The graphics: its load, and its memory where it has its own or the system says what it borrows. Of several,
 // the first is told of as the only one of any other host, and the rest, each by itself, after it.
 import type { MachineView, OtherGpu } from '../../../../src/model.ts'
-import { degrees, gib, gibTotal, inUse, memoryTotal, percent, watts } from '../../text/figures.ts'
+import { degrees, gib, inUse, memoryTotal, memoryUsed, percent, watts } from '../../text/figures.ts'
 import { say } from '../../text/index.ts'
 import { modelName, seriesOf } from '../fleet.ts'
 import { gpuName } from '../host.ts'
@@ -24,17 +24,17 @@ function usage({ machine, guest, fleet }: Host, laptop = false, hot = true): Cha
   return chartOf({ machine, fleet }, 'gpu', { title: say('block.usage'), note, now: gpu?.percent ?? null })
 }
 
-/** What is in use of its memory, or of what it borrows, over time. */
-function memory({ machine, fleet }: Host): Chart | null {
+/** What is in use of its memory, or of what it borrows, over time. `size` is how that is written. */
+function memory({ machine, fleet }: Host, size = (bytes: number): string => say('unit.gb', { value: gib(bytes) })): Chart | null {
   const vram = machine.system?.gpu?.vram
   if (!vram?.total) return null
-  const sized = (size: (bytes: number) => string) => (value: number): string => say('unit.gb', { value: size((value / 100) * vram.total) })
+  const sized = (size: (bytes: number) => string) => (value: number): string => size((value / 100) * vram.total)
   return chartOf({ machine, fleet }, 'vram', {
     title: say(vram.shared ? 'part.shared' : 'part.vram'),
     why: vram.shared && say('why.shared'),
     note: noteOf(say('note.ofAll', { total: memoryTotal(vram.total) })),
-    show: sized(gib),
-    axis: sized(gibTotal),
+    show: sized(size),
+    axis: sized(memoryTotal),
     now: (vram.used / vram.total) * 100
   })
 }
@@ -76,8 +76,8 @@ export function wattsOfEach(machine: MachineView): Block[] {
   return knownOf(rows).length > 1 ? table(rows, noteOf(say('part.gpus')), true) : []
 }
 
-/** Each GPU of several, by itself, in a card of its own. Of the first there is all that there is of the only one of
- *  another host, and of the rest how busy they have been and what they are at. */
+/** Each GPU of several, in a card of its own: its use, its memory, and what more it is at. Only the first also has its
+ *  highest, its lowest and its average, and a graph of what it borrows. */
 function each(host: Host, laptop: boolean): Block[] {
   const { machine } = host
   const names = namesOf(machine)
@@ -85,9 +85,10 @@ function each(host: Host, laptop: boolean): Block[] {
     const isFirst = i === 0
     const load = usage(one, laptop && isFirst, false)
     if (!load) return []
-    const chart: Chart = { ...load, id: isFirst ? load.id : `gpu-${i}`, title: noteOf(names[i]!), named: true }
-    const vram = isFirst ? memory(one) : null
-    return [{ kind: 'graph', chart, axes: true, height: EACH, ...(vram && { also: vram }), rows: rowsOf(one, vram !== null), ...(!isFirst && { brief: true }) }]
+    const own = (chart: Chart): Chart => (isFirst ? chart : { ...chart, id: `${chart.id}-${i}` })
+    const chart: Chart = { ...own(load), title: noteOf(names[i]!), named: true }
+    const vram = isFirst || !one.machine.system?.gpu?.vram?.shared ? memory(one, memoryUsed) : null
+    return [{ kind: 'graph', chart, axes: true, height: EACH, ...(vram && { also: own(vram) }), rows: rowsOf(one, vram !== null), ...(!isFirst && { brief: true }) }]
   })
 }
 

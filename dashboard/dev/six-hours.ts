@@ -2,7 +2,7 @@
 // (src/history.ts, src/core-history.ts): six hours of most, and less of some.
 import { LongCoreRing } from '../../src/core-history.ts'
 import { HistoryRing } from '../../src/history.ts'
-import type { HistoryColumns, HistoryPoint, MachineView } from '../../src/model.ts'
+import type { GpuUse, HistoryColumns, HistoryPoint, MachineView } from '../../src/model.ts'
 import { dice, gpusOf, seedOf } from './samples.ts'
 
 const MIN = 60_000
@@ -47,7 +47,7 @@ export class SixHours {
     history.t.forEach((t, i) => {
       if (t <= last) return
       const point = Object.fromEntries(Object.entries(history).map(([figure, values]) => [figure, values[i] ?? null])) as unknown as HistoryPoint
-      const gpus = others && new Map(others.gpus.map(([gpu, use]) => [gpu, use[i] ?? 0]))
+      const gpus = others && new Map(others.gpus.map(({ id, gpu, vram }) => [id, { gpu: gpu[i] ?? 0, vram: vram?.[i] }]))
       this.add(kept, { ...point, cpuEst: history.ce?.[i] === 1, ...(gpus && { gpus }) }, cpu)
     })
     return kept
@@ -90,7 +90,8 @@ export class SixHours {
         point.bw = ((points / 100) * (machine.system?.battery?.wear?.capacity?.unit === 'Wh' ? machine.system.battery.wear.capacity.now : 60) * HOUR) / EVERY
       }
       // One that sleeps now has slept all the time.
-      const others = gpusOf(id)?.gpus.map(([gpu, use], i): [number, number] => [gpu, use.at(-1) ? Math.max(1, Math.min(99, use[0]! + 38 * wave(start - at, seed + 5 * i) + (roll() - 0.5) * 8)) : 0])
+      const near = (figure: keyof GpuUse, value: number, i: number): number => Math.max(1, Math.min(99, value + SWAYS[figure]! * (wave(start - at, i) + (roll() - 0.5) * 0.2)))
+      const others = gpusOf(id)?.gpus.map(({ id, gpu, vram }, i): [number, GpuUse] => [id, { gpu: gpu.at(-1) ? near('gpu', gpu[0]!, seed + 5 * i) : 0, vram: vram && near('vram', vram[0]!, seed + 5 * i + 2) }])
       if (others) point.gpus = new Map(others)
       this.add(kept, point, cpu)
     }

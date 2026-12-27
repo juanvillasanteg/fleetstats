@@ -530,10 +530,10 @@ export type HistoryPoint = {
   gt?: number | null
   /** `cpu` is an estimate from the load average (a basic-tier machine), never judged. */
   cpuEst?: boolean
-  /** Which GPU `gpu`, `vram` and `gt` are of (GpuReading `id`), and how busy each of the others was, by
-   *  its number. Not sent with the rest. */
+  /** Which GPU `gpu`, `vram` and `gt` are of (GpuReading `id`), and what is kept of each of the others, by its
+   *  number. Not sent with the rest. */
   gpuId?: number
-  gpus?: ReadonlyMap<number, number>
+  gpus?: ReadonlyMap<number, GpuUse>
   /** How long after the one before it this may come with nothing missing between them, in ms, when the
    *  person has the host read so seldom that it is more than GAP_MS (src/history.ts). Not sent. */
   gap?: number
@@ -555,8 +555,12 @@ export type PackedCores = { count: number; start: number; last: number; loads: s
  *  each, and the highest it was at in 5 s of it. `rev` is as in Minutes. */
 export type PackedCoreMinutes = { rev: number; count: number; start: number; mean: string; high: string }
 
-/** How busy each of a machine's other GPUs was at each reading of the last half hour, by its id. */
-export type GpusUse = { t: number[]; gpus: [id: number, percent: (number | null)[]][] }
+/** What is kept over time of each GPU of a machine but the first: how busy it is and how full its memory, as the first has
+ *  them (HistoryPoint `gpu` and `vram`). */
+export type GpuUse = { gpu: number; vram?: number | null }
+
+/** The same at each reading of the last half hour. */
+export type GpusUse = { t: number[]; gpus: { id: number; gpu: (number | null)[]; vram?: (number | null)[] }[] }
 
 /** Column form of a history ring, which is what crosses the panel bridge. `ram` and the optional
  *  columns are there only when some point has them. */
@@ -597,8 +601,8 @@ export type Minutes = {
   read?: MinuteColumns
 }
 
-/** How busy each of its other GPUs was in those minutes: the same for each, with nothing but its use, of those of
- *  which something was read in some of them. */
+/** The same of each of its other GPUs, with what is kept of them (GpuUse), of those of which something was read in some
+ *  of those minutes. */
 export type GpuMinutes = Pick<Minutes, 'rev' | 't'> & { gpus: ({ id: number } & Pick<Minutes, 'mean' | 'high' | 'low' | 'read'>)[] }
 
 export type HealthThresholds = { busy: number; strained: number; critical: number }
