@@ -221,9 +221,24 @@ test('the page of a host, which does not know how it is connected to, sends nobo
   assert.equal(troubleOnPage({ online: true } as MachineView, { now: NOW, windows: false }), null)
 })
 
+test('its sheet says what to look at too while it is not known how it connects, and that it is not known in the place of the command', () => {
+  for (const windows of [false, true]) {
+    for (const problem of PROBLEMS) {
+      const machine = { ...SCENES.ssh(NOW)[1]!, ssh: { problem, retryAt: NOW + 12 * 60_000 } }
+      const said = (of: Partial<Parameters<typeof nowOf>[1]>) => nowOf(machine, { now: NOW, windows, to: null, asking: false, listed: true, ...of })!
+      const whole = said({ to: RENDER })
+      assert.equal(whole.missing, null)
+      const [note, missing] = whole.command ? [null, 'Orca did not say how it connects'] : [whole.note, null]
+      assert.deepEqual(said({}), { ...whole, note, command: null, missing }, problem)
+      assert.deepEqual(said({ asking: true }), { ...whole, note, command: null, missing: missing && '' }, `${problem}, while it is asked`)
+      assert.ok(whole.look.length || whole.text.length, problem)
+    }
+  }
+})
+
 test('the sheet of a host that is read says how that goes, and asks for nothing when it goes well', () => {
   const machines = SCENES.ssh(NOW)
-  const at: Parameters<typeof nowOf>[1] = { now: NOW, windows: false, to: RENDER, listed: true }
+  const at: Parameters<typeof nowOf>[1] = { now: NOW, windows: false, to: RENDER, asking: false, listed: true }
   const said = (id: string, of: Partial<typeof at> = {}) => nowOf(machines.find((machine) => machine.id === id) ?? null, { ...at, ...of })!
   const brief = (id: string, of?: Partial<typeof at>) => [said(id, of).title, said(id, of).tone, said(id, of).again]
   assert.deepEqual(brief('linux-amd'), ['Connected over SSH', 'plain', false], 'green is only of a test')
@@ -232,7 +247,6 @@ test('the sheet of a host that is read says how that goes, and asks for nothing 
   assert.deepEqual(brief('new'), ['Connecting over SSH', 'plain', false])
   assert.deepEqual(brief('gone'), ['Not in Orca any more', 'plain', false])
   assert.deepEqual(brief('gone', { listed: false }), ['Read over SSH', 'plain', false], 'until Orca says which hosts it has')
-  assert.equal(nowOf(machines.find(({ id }) => id === 'server')!, { ...at, to: null })!.again, false, 'with no name there is nothing to test')
   assert.deepEqual(['linux-amd', 'ssh-1', 'gone'].map((id) => [said(id).change, said(id).remove]), [[true, 'Stop reading it over SSH'], [true, 'Remove this host'], [false, 'Remove this host']])
   assert.deepEqual([said('gone', { listed: false }).change, said('gone', { listed: false }).remove], [false, 'Stop reading it over SSH'])
   // One that was never chosen and is not in Orca any more: there is nothing to take away.

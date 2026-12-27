@@ -16,12 +16,23 @@
   let opened = $state<string | null>(null)
   const open = $derived(opened === said.title)
   const id = $props.id()
+
+  /** One with options is seen whole: the person is going to run it. But one that comes once what is under it is being
+   *  read, and not while the sheet comes up, takes the room that there was for it and no more. */
+  const COMES_UP_MS = 300
+  let late = $state(false)
+  const missing = $derived(said.missing !== null)
+  $effect(() => {
+    if (!missing) return
+    const timer = setTimeout(() => (late = true), COMES_UP_MS)
+    return () => clearTimeout(timer)
+  })
 </script>
 
 <section class="card said">
   <Lead icon={said.icon} title={said.title} spoken={said.spoken} tone={said.tone}>
     {#if said.size}<SizeOf size={said.size} />{/if}
-    {#if said.note}<span class="muted">{said.note}</span>{/if}
+    {#if said.note}<span class="muted">{said.note}</span>{:else if missing}<span aria-hidden="true">&nbsp;</span>{/if}
   </Lead>
   {#if said.both.length}
     <dl>
@@ -31,8 +42,7 @@
     </dl>
   {/if}
   {#each said.text as text (text)}<p class="prose">{text}</p>{/each}
-  <!-- One with options is seen whole: the person is going to run it. -->
-  {#if said.command}<Copyable text={said.command} whole={said.command.includes(' -')} />{/if}
+  {#if said.command}<Copyable text={said.command} whole={!late && said.command.includes(' -')} />{:else if missing}<p class="room">{said.missing}</p>{/if}
   {#if said.look.length}<Lines lines={said.look} />{/if}
   {#if said.more.length}
     <button type="button" class="opens" aria-expanded={open} aria-controls={id} onclick={() => (opened = open ? null : said.title)}>{say('ssh.more')}<Icon name="down" size={13} /></button>
@@ -43,9 +53,11 @@
 </section>
 
 <style>
-  .said { display: grid; gap: 9px; }
+  .said { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; }
   .said > :global(:is(.act, .acts)) { margin-top: 2px; }
   .prose { line-height: 18px; color: color-mix(in srgb, var(--muted) 45%, var(--fg)); text-wrap: pretty; overflow-wrap: anywhere; }
+  /* As high as a command in one line. */
+  .room { height: 32px; padding: 0 11px; border-radius: 9px; font-size: 11px; line-height: 32px; color: var(--muted); background: var(--track); }
   /* Side by side where both fit: they are there to be compared. */
   dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); gap: 8px; margin: 0; }
   dl > div { min-width: 0; padding: 7px 11px 8px; border-radius: 9px; background: var(--track); }

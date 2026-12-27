@@ -77,7 +77,7 @@ const adder = (page: Page, layer: 'overview' | 'settings' = 'overview') => page.
 const cut = (page: Page, what: string): Promise<string[]> => page.locator(what).evaluateAll((all) => all.filter((one) => one.scrollWidth > one.clientWidth).map((one) => one.textContent!))
 /** The sheets that are of words, and what may end in dots there: only a name or an address, as long as it may be. A page
  *  and its panels have names everywhere, of programs, disks and chips. */
-const NAMES: Record<string, string> = { settings: 'code', setup: 'h1, .over .cut, .names-list .cut', add: 'h1' }
+const NAMES: Record<string, string> = { settings: '', setup: 'h1, .over .cut, .names-list .cut', add: 'h1' }
 /** What sticks out of a layer, or is cut short without saying so or with what is lost nowhere else. */
 const spilt = (page: Page, layer: string): Promise<string[]> =>
   page.locator(`[data-layer="${layer}"]`).evaluate((layer, names) => {
@@ -90,7 +90,7 @@ const spilt = (page: Page, layer: string): Promise<string[]> =>
     // Text cut short without saying so: its box is smaller than it and has no ellipsis.
     const cut = [...layer.querySelectorAll<HTMLElement>('b, dd, p, h1, h2, td, th, small')].filter((el) => el.scrollWidth > el.clientWidth + 1 && el.clientWidth && getComputedStyle(el).display !== 'inline' && getComputedStyle(el).textOverflow !== 'ellipsis' && !el.querySelector('.cut, button'))
     // What ends in dots has to be whole for whoever points at it.
-    const dotted = names === undefined ? [] : [...layer.querySelectorAll<HTMLElement>('*')].filter((el) => !el.matches(names) && getComputedStyle(el).textOverflow === 'ellipsis' && el.scrollWidth > el.clientWidth && !el.closest<HTMLElement>('[title]')?.title.includes(el.textContent!))
+    const dotted = names === undefined ? [] : [...layer.querySelectorAll<HTMLElement>('*')].filter((el) => !(names && el.matches(names)) && getComputedStyle(el).textOverflow === 'ellipsis' && el.scrollWidth > el.clientWidth && !el.closest<HTMLElement>('[title]')?.title.includes(el.textContent!))
     return [...past, ...cut, ...dotted].map((el) => `${el.tagName}.${el.className}: ${el.textContent!.slice(0, 40)}`)
   }, NAMES[layer])
 /** The widths a sidebar may have, with those where the styles change on both sides. */
@@ -2218,6 +2218,63 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.equal(await setup(page).locator('code').innerText(), 'ssh render')
     }))
 
+  /** The problems that a terminal says more of. */
+  const IN_TERMINAL = ['key-unknown', 'denied', 'key-denied', 'waiting', 'bad-config', 'bad-key', 'unclear'] as const
+  /** The sheet of a host with this problem, until it says what that is. */
+  async function openTrouble(page: Page, problem: (typeof IN_TERMINAL)[number], id: string): Promise<void> {
+    await alter(page, { ssh: { problem, retryAt: null } }, id)
+    await openSetup(page)
+    await setup(page).locator('.said li').first().waitFor()
+  }
+
+  test('the sheet of a host that fails says what to look at before it is known how it connects, and nothing moves when the command comes', async () => {
+    for (const [id, width, command] of [['linux-amd', 264, 'ssh render'], ['linux-amd', 406, 'ssh render'], ['ssh-1', 264, /^ssh -p 2222 -i .* git@192\.0\.2\.30$/]] as const) {
+      await on({ ...at(id), scene: 'ssh', live: false, width, clock: true }, async (page) => {
+        const places = (): Promise<number[][]> => placesOf(page, '[data-layer="setup"] :is(h1, .lead b, li, .opens, .act)')
+        for (const problem of IN_TERMINAL) {
+          await answers(page, 'fleet.ssh', 'late')
+          await openTrouble(page, problem, id)
+          await later(page)
+          const [before, words] = [await places(), await seen(setup(page).locator('.said'))]
+          assert.ok(!/terminal|PowerShell/.test(words.replace('Open Orca from that terminal', '')), `${problem}: ${words}`)
+          assert.equal(await setup(page).getByRole('button', { name: 'Test it again' }).getAttribute('aria-disabled'), 'true', 'there is nothing to test yet')
+          await page.evaluate(() => window.answer())
+          const code = setup(page).locator('code')
+          await code.waitFor()
+          assert.match(await code.innerText(), typeof command === 'string' ? new RegExp(`^${command}$`) : command)
+          assert.deepEqual(await places(), before, `${problem} at ${width}`)
+          await setup(page).getByText('Try it in PowerShell, not in WSL').waitFor()
+          assert.equal(await setup(page).getByRole('button', { name: 'Test it again' }).getAttribute('aria-disabled'), 'false')
+          // What does not fit in the room there was is whole on pointing at it.
+          assert.ok(await code.evaluate((code: HTMLElement) => code.scrollWidth <= code.clientWidth || code.title === code.textContent), problem)
+          await page.keyboard.press('Escape')
+          await setup(page).waitFor({ state: 'detached' })
+        }
+        // One that comes at once, as they do now, is seen whole however long it is.
+        await openTrouble(page, 'denied', id)
+        await setup(page).locator('code').waitFor()
+        assert.deepEqual(await cut(page, '[data-layer="setup"] code'), [])
+      })
+    }
+  })
+
+  test('and when it is never known it says so, with all that there is to look at', () =>
+    on({ ...at('linux-amd'), scene: 'ssh', live: false, width: 264 }, async (page) => {
+      await answers(page, 'fleet.ssh', 'never')
+      for (const problem of IN_TERMINAL) {
+        await openTrouble(page, problem, 'linux-amd')
+        await setup(page).getByText('Orca did not say how it connects', { exact: true }).waitFor()
+        assert.deepEqual([await setup(page).locator('code').count(), await setup(page).getByText('Try it in').count()], [0, 0], problem)
+        const more = setup(page).getByRole('button', { name: 'More', exact: true })
+        await more.click()
+        assert.ok(await setup(page).locator('.more .prose').first().isVisible(), problem)
+        await fits(page, 'setup', problem)
+        await page.setViewportSize({ width: 264, height: 900 })
+        await page.keyboard.press('Escape')
+        await setup(page).waitFor({ state: 'detached' })
+      }
+    }))
+
   test('what is wrong with a host is read in the settings at any width, before its name: the key that has changed always whole, and the rest at least on pointing', () =>
     on({ scene: 'ssh', live: false }, async (page) => {
       /** Has a host with this name for each of them. */
@@ -2438,7 +2495,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     await isCalled(page, shows)
   }
   /** Changes something of a host as the worker says it. */
-  const alter = (page: Page, over: Partial<MachineView>): Promise<void> => page.evaluate((over) => window.fake.change((all) => all.map((one) => (one.id === 'linux-amd' ? { ...one, ...over } : one))), over)
+  const alter = (page: Page, over: Partial<MachineView>, id = 'linux-amd'): Promise<void> => page.evaluate(([over, id]) => window.fake.change((all) => all.map((one) => (one.id === id ? { ...one, ...over } : one))), [over, id] as const)
   const pencil = (page: Page | Frame, name: string): Locator => page.locator('[data-layer="settings"]').getByRole('button', { name: `Rename ${name}`, exact: true })
   /** What the worker has been asked to call each host. */
   const renames = (page: Page | Frame): Promise<unknown[]> => page.evaluate(() => window.fake.requests.filter(({ name }) => name === 'fleet.rename').map(({ input }) => input))

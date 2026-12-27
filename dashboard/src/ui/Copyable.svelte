@@ -4,7 +4,8 @@
   import { copyText } from './clipboard.ts'
   import Icon from './Icon.svelte'
 
-  /** `whole`: in as many lines as it takes, for what the person has to see to the end. */
+  /** `whole`: in as many lines as it takes, for what the person has to see to the end. Else what does not fit in one is
+   *  there on pointing at it. */
   let { text, whole = false }: { text: string; whole?: boolean } = $props()
 
   const COPIED_MS = 1_200
@@ -20,7 +21,7 @@
      does the name of the button. For a screen reader that is said too, and only that: what is around it may be announced
      by itself, and would be read all again. -->
 <div class={[whole && 'whole']}>
-  <code>{#if whole}{#each text.split(/ (?=[-"])/) as piece, i (i)}{i ? ' ' : ''}<span>{piece}</span>{/each}{:else}{text}{/if}</code>
+  <code title={whole ? undefined : text}>{#if whole}{#each text.split(/ (?=[-"])/) as piece, i (i)}{i ? ' ' : ''}<span>{piece}</span>{/each}{:else}{text}{/if}</code>
   <button type="button" title={said || say('ssh.copy')} aria-label={said || say('ssh.copy')} onclick={copy}><Icon name={copied === null ? 'copy' : copied ? 'check' : 'warning'} size={14} /></button>
   <span class="spoken" role="status">{said}</span>
 </div>

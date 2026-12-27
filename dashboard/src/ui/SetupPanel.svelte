@@ -22,7 +22,7 @@
 
   const machine = $derived(panel.machines.find(({ id }) => id === setup.id) ?? null)
   /** How it is, when there is something to say before asking how to connect to it. */
-  const now = $derived(setup.id !== null ? nowOf(machine, { now: panel.now, windows: panel.windows, to: setup.chosen, listed: panel.listed }) : null)
+  const now = $derived(setup.id !== null ? nowOf(machine, { now: panel.now, windows: panel.windows, to: setup.chosen, asking: !setup.known && !setup.lost, listed: panel.listed }) : null)
   const title = $derived(machine ? label(machine) : setup.chosen ? chosenName(setup.chosen) : say(setup.id === null ? 'ssh.title.new' : 'menu.ssh'))
   /** Whether that is asked. */
   const asks = $derived(!now || (setup.changing && now.change))
@@ -106,7 +106,7 @@
     {#if setup.tried !== 'trying' && (!said?.save || setup.keeping === 'untested')}<button type="button" class="act again" onclick={test}>{say('ssh.test.again')}</button>{/if}
   {:else if now && !asks}
     <SaidCard said={now}>
-      {#if now.again}<button type="button" class="act main" onclick={test}>{say('ssh.test.again')}</button>{/if}
+      {#if now.again}<button type="button" class={['act', setup.chosen && 'main']} aria-disabled={!setup.chosen} onclick={() => setup.chosen && test()}>{say('ssh.test.again')}</button>{/if}
       {#if now.remove}
         <div class="acts">
           {#if now.change}<button type="button" class="act" bind:this={changer} onclick={change}>{say('ssh.name.changeIt')}</button>{/if}

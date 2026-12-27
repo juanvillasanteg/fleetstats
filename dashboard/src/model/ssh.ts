@@ -89,6 +89,8 @@ export type Said = {
   text: string[]
   /** What to write in a terminal, when that is what helps. */
   command: string | null
+  /** What goes in its place when it would help and is not known: that it is not or, while that is asked, nothing. */
+  missing: string | null
   look: Line[]
   /** What explains the rest, which opens under it. */
   more: string[]
@@ -100,7 +102,7 @@ export type Said = {
   /** When it will be tried again. */
   next: string | null
 }
-const PLAIN: Omit<Said, 'icon' | 'title'> = { size: null, note: null, both: [], text: [], command: null, look: [], more: [], tone: 'plain', save: null, anyway: false, next: null }
+const PLAIN: Omit<Said, 'icon' | 'title'> = { size: null, note: null, both: [], text: [], command: null, missing: null, look: [], more: [], tone: 'plain', save: null, anyway: false, next: null }
 
 /** Whether this computer has Windows, where the terminal to use has to be said: WSL is another one. */
 export const onWindows = (machines: readonly MachineView[]): boolean => localSystem(machines) === 'windows'
@@ -136,19 +138,18 @@ function problemsOn(windows: boolean): Record<SshProblem, Problem> {
   }
 }
 
-/** Why a host cannot be read over SSH. `to` is how it is connected to, null where that is not known: then nothing is
- *  said of what a terminal would tell, because there is nothing to write in it. `windows`: this computer has it. */
+/** Why a host cannot be read over SSH. `to` is how it is connected to, null where that is not known: then nobody is sent
+ *  to a terminal, because there is nothing to write in it. `windows`: this computer has it. */
 export function problemSaid(problem: SshProblem, to: SshTo | null, windows: boolean): Said {
   const { icon, terminal, text = [], look = [], more = [], warning } = problemsOn(windows)[problem]
-  const title = say(`ssh.${problem}`)
-  if (terminal && !to) return { ...PLAIN, icon, title }
   return {
     ...PLAIN,
     icon,
-    title,
-    note: terminal ? say(windows ? 'ssh.try.windows' : 'ssh.try') : null,
+    title: say(`ssh.${problem}`),
+    note: terminal && to ? say(windows ? 'ssh.try.windows' : 'ssh.try') : null,
     text: text.map((key) => say(key)),
     command: terminal && to ? commandOf(to) : null,
+    missing: terminal && !to ? say('ssh.lost') : null,
     look: look.map(([icon, text, answer]) => ({ icon, text: say(text), answer: answer && say(answer) })),
     more: [...more.map((key) => say(key)), ...(terminal && windows ? [say('ssh.try.windows.more')] : [])],
     tone: warning ? 'red' : 'plain'
@@ -218,11 +219,11 @@ export function troubleOf({ ssh }: MachineView, { now, windows, to = null }: { n
   return { ...problemSaid(ssh.problem, to, windows), next }
 }
 
-/** The same on the page of the host, which does not know how it is connected to: where there is nothing to look at, it
- *  leads to where that is known. */
+/** The same on the page of the host, which does not know how it is connected to: where that is missing, it leads to where
+ *  it is known. */
 export function troubleOnPage(machine: MachineView, at: { now: number; windows: boolean }): Said | null {
   const said = troubleOf(machine, at)
-  return said && !said.text.length && !said.look.length ? { ...said, note: say('ssh.try.there') } : said
+  return said && said.missing !== null ? { ...said, note: say('ssh.try.there'), missing: null, look: [], more: [] } : said
 }
 
 /** That a host has another hostname than when it was chosen. */
@@ -241,8 +242,9 @@ export function doubtOf(machine: MachineView, machines: readonly MachineView[]):
 /** How a host is read now, which its sheet says before anything else, and what can be done with it:
  *  testing it `again` when there is something to look at, changing how it connects, and removing it, in
  *  words. Null for one that was not chosen, unless it has gone. `machine` is null when it is not there,
- *  because Orca does not have it any more or has not said yet which it has (`listed`). */
-export function nowOf(machine: MachineView | null, { listed, ...at }: { now: number; windows: boolean; to: SshTo | null; listed: boolean }): Said & { again: boolean; change: boolean; remove: string | null } | null {
+ *  because Orca does not have it any more or has not said yet which it has (`listed`). `to` is null too while it is
+ *  being asked for (`asking`). */
+export function nowOf(machine: MachineView | null, { listed, asking, ...at }: { now: number; windows: boolean; to: SshTo | null; asking: boolean; listed: boolean }): Said & { again: boolean; change: boolean; remove: string | null } | null {
   const gone = !machine && listed
   const kept = machine?.ssh !== undefined || at.to !== null
   if (!kept && !gone) return null
@@ -251,7 +253,8 @@ export function nowOf(machine: MachineView | null, { listed, ...at }: { now: num
   const how = gone ? 'ssh.how.gone' : well ? 'ssh.now' : machine ? 'ssh.how.connecting' : 'ssh.how.ssh'
   return {
     ...(wrong ?? { ...PLAIN, icon: well ? 'check' : gone ? 'warning' : 'terminal', title: say(how), text: gone && kept ? [say('ssh.now.gone')] : [] }),
-    again: wrong !== null && at.to !== null,
+    ...(asking && wrong?.missing && { missing: '' }),
+    again: wrong !== null,
     change: machine !== null,
     remove: kept ? say(gone || machine?.ssh?.only ? 'ssh.remove.only' : 'ssh.remove') : null
   }
