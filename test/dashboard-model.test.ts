@@ -350,11 +350,11 @@ describe('what is said instead of the hosts, or above them', () => {
     assert.equal(noticeOf({ ready: false, error: null, machines: [] })?.text, 'Connecting to Orca…')
     const failed = noticeOf({ ready: false, error: 'unavailable', machines: [] })!
     assert.equal(failed.text, 'Orca is not answering')
-    assert.match(failed.more!, /asks again .* Settings > Plugins, or restart Orca/, 'and what to do, instead of the error as it came')
+    assert.match(failed.more!, /^Trying again\. .* Settings > Plugins, or restart Orca/, 'and what to do, instead of the error as it came')
     assert.ok(!failed.more!.includes('unavailable'))
     assert.equal(noticeOf(ready({})), null)
     // Above the hosts there is nothing to say, but those that are still to come are only empty cards.
-    assert.deepEqual([awaitedOf(null), awaitedOf(ready({}))], ['Connecting to Orca… The first readings take a few seconds.', 'The first readings are on their way.'])
+    assert.deepEqual([awaitedOf(null), awaitedOf(ready({}))], ['Connecting to Orca…', 'The first readings are on their way.'])
   })
   test('hosts that cannot be read are told above the ones that can', () => {
     assert.deepEqual(noticeOf(ready({ cli: { error: 'no CLI' } })), { text: 'Other hosts cannot be read: no CLI', more: null, alone: false })

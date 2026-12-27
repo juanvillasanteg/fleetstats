@@ -8,7 +8,7 @@
   import { COMING } from '../model/coming.ts'
   import { inOrca, label, ownName, parentOf, systemOf, tagOf } from '../model/fleet.ts'
   import { cardsOf, type PageCard } from '../model/page.ts'
-  import { canSsh, doubtOf, onWindows, troubleOf } from '../model/ssh.ts'
+  import { canSsh, doubtOf, onWindows, troubleOnPage } from '../model/ssh.ts'
   import { isRead, statusOf } from '../model/status.ts'
   import { asideOf, howOf, lastWords } from '../model/story.ts'
   import { joined, type Host } from '../model/view.ts'
@@ -50,7 +50,7 @@
   const live = $derived(isRead(seen))
   const parent = $derived(live ? parentOf(seen, fleet.machines) : null)
   let retrying = $state(false)
-  const trouble = $derived(troubleOf(seen, { now, windows: onWindows(fleet.machines) }))
+  const trouble = $derived(troubleOnPage(seen, { now, windows: onWindows(fleet.machines) }))
   const doubt = $derived(trouble ? null : doubtOf(seen, fleet.machines))
 
   const hosts: (Item | 'line')[] = $derived([
@@ -118,13 +118,13 @@
       <SaidCard said={trouble}>
         <div class="acts">
           <button type="button" class="act" disabled={retrying} onclick={retry}>{say(retrying ? 'page.retrying' : 'page.retry')}</button>
-          <button type="button" class="act" onclick={() => panel.connect(machine.id)}>{say('ssh.check')}</button>
+          <button type="button" class="act" onclick={() => panel.connect(machine.id)}>{say('menu.ssh')}</button>
         </div>
       </SaidCard>
     {/if}
     {#if doubt}
       <SaidCard said={doubt}>
-        <button type="button" class="act" onclick={() => (doubt.act === 'join' ? panel.join(machine.id) : panel.connect(machine.id))}>{say(doubt.act === 'join' ? 'ssh.like.act' : 'ssh.check')}</button>
+        <button type="button" class="act" onclick={() => (doubt.act === 'join' ? panel.join(machine.id) : panel.connect(machine.id))}>{say(doubt.act === 'join' ? 'ssh.like.act' : 'menu.ssh')}</button>
       </SaidCard>
     {/if}
     {#if first.length}
@@ -136,7 +136,7 @@
       <button type="button" class="card link" onclick={() => panel.add(machine.id)}><span>{say('more.open')}</span><Icon name="right" size={12} /></button>
     {/if}
     {#if parent}
-      <button type="button" class="card link" onclick={() => panel.open({ page: parent.id })}><span>{say('page.parent', { host: label(parent) })}</span><Icon name="right" size={12} /></button>
+      <button type="button" class="card link" title={say('page.parent', { host: label(parent) })} aria-label={say('page.parent', { host: label(parent) })} onclick={() => panel.open({ page: parent.id })}><span class="there"><Icon name="temperature" size={15} /><Icon name="power" size={15} /><Icon name="battery" size={15} /><span class="cut">{say('page.parent.short', { host: label(parent) })}</span></span><Icon name="right" size={12} /></button>
     {/if}
     {#if seen.error}<section class="card"><h2>{say('page.error')}</h2><p class="mono">{seen.error}</p></section>{/if}
     {#if last.length}{@render cardsIn(last)}{/if}
@@ -158,9 +158,7 @@
   .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .mono { font: 11px/16px var(--orca-font-mono, ui-monospace, monospace); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
   .retry { text-align: center; font-weight: 600; }
-  .link { display: flex; align-items: center; gap: 8px; }
-  .link span { flex: 1; }
-  button.card:hover { background: var(--press); }
+  .there { display: flex; align-items: center; gap: 9px; }
   @media (max-width: 350px) { .cards { gap: 8px; } h1, .title > :global(.naming) { font-size: 17px; } }
   @media (max-width: 270px) { .cards { grid-template-columns: minmax(0, 1fr); } }
 </style>

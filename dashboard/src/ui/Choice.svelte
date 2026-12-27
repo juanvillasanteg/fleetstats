@@ -1,25 +1,24 @@
 <!-- A card of the settings with a choice between a few. Where it is Orca that keeps it, it can say no: then what
      there was is still what is chosen, and that is said until another is. -->
 <script lang="ts" generics="T extends string | number | boolean">
+  import type { Snippet } from 'svelte'
   import { say } from '../text/index.ts'
   import Segments from './Segments.svelte'
 
   type Props = {
     title: string
-    /** Beside it. */
-    aside?: string
-    /** What the choice is called, where that is not the title. */
-    name?: string
-    options: readonly { value: T; text: string; label?: string }[]
+    /** Beside it, and under what there is to choose. */
+    aside?: Snippet
+    children?: Snippet
+    options: readonly { value: T; text: string; label?: string; why?: string }[]
     /** Null while it is not known. */
     value: T | null
     /** False when it was not kept. */
     onpick: (value: T) => void | Promise<boolean>
-    about?: string
     /** It is for something that is not chosen now: it stays as it was left. */
     disabled?: boolean
   }
-  let { title, aside, name = title, options, value, onpick, about, disabled = false }: Props = $props()
+  let { title, aside, children, options, value, onpick, disabled = false }: Props = $props()
 
   /** The one that was not kept, until it is the one there is. */
   let refused = $state.raw<T | null>(null)
@@ -33,15 +32,15 @@
 </script>
 
 <section class={['card', disabled && 'off']}>
-  <h2>{title}{#if aside}<small>{aside}</small>{/if}</h2>
-  <Segments {name} {options} {value} {disabled} onpick={pick} />
-  {#if about}<p class="about">{about}</p>{/if}
+  <h2>{title}{@render aside?.()}</h2>
+  <Segments name={title} {options} {value} {disabled} onpick={pick} />
+  {@render children?.()}
   <div role="status">{#if refused !== null}<p class="about">{say('settings.refused')}</p>{/if}</div>
 </section>
 
 <style>
   .card > :global(.segments) { margin-top: 8px; background: var(--track); }
-  .card > :global(.segments button) { padding: 3px 6px; }
+  .card > :global(.segments button) { padding-top: 3px; padding-bottom: 3px; }
   .about { margin-top: 7px; }
   .off > :global(*) { opacity: .55; }
 </style>

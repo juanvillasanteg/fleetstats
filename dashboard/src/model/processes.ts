@@ -175,5 +175,5 @@ export function aboutList({ rows, total, complete, takenAt, scale }: Processes, 
   const age = takenAt === null ? 0 : now - takenAt
   let which = say('processes.all', { count })
   if (!complete) which = total === null ? say('processes.some.unknown', { count }) : say('processes.some', { count, total })
-  return joined([which, age > OLD_LIST_MS ? say('processes.old', { ago: lasting(age) }) : null, say(`processes.scale.${scale}`)])
+  return joined([which, age > OLD_LIST_MS ? say('processes.old', { ago: lasting(age) }) : null, scale === 'core' ? say('processes.scale.core') : null])
 }

@@ -8,7 +8,7 @@ export type Notice = { text: string; more: string | null; /** There is nothing e
 
 export function noticeOf(view: FleetView | null): Notice | null {
   if (view && !view.ready && view.error) return { text: say('fleet.failed'), more: say('fleet.failed.more'), alone: true, error: view.error }
-  if (!view?.ready || !view.machines.length) return { text: say('fleet.connecting'), more: say('fleet.connecting.more'), alone: true }
+  if (!view?.ready || !view.machines.length) return { text: say('fleet.connecting'), more: null, alone: true }
   const text = missingFrom(view)
   return text === null ? null : { text, more: null, alone: false }
 }

@@ -36,7 +36,7 @@ describe('that there is more to see of a host', () => {
 
   test('what is read of one now is said too', () => {
     const [, linux, , windows] = SCENES.basic(NOW)
-    assert.deepEqual([linux, windows, { ...linux!, tier: 'full' }, { ...linux!, online: false, status: 'offline' }].map((machine) => readNow(machine as MachineView)), ['Orca tells only its memory and an estimate of its CPU.', 'Orca tells only its memory.', 'Read through its plugin', 'Offline'])
+    assert.deepEqual([linux, windows, { ...linux!, tier: 'full' }, { ...linux!, online: false, status: 'offline' }].map((machine) => readNow(machine as MachineView)), ['Only memory and an estimate of its CPU', 'Only memory', 'Read through its plugin', 'Offline'])
   })
 })
 
@@ -53,7 +53,7 @@ describe('what installs FleetStats on a paired host', () => {
     const [windows, mac, linux] = (['three', 'one', 'sparse'] as const).map((scene) => installCommand(SCENES[scene](NOW)))
     const { id, repository } = JSON.parse(read('orca-plugin.json')) as { id: string; repository: string }
     // Orca names a plugin by the owner of its repository.
-    assert.equal(windows, `orca plugin install ${repository.split('/').at(-2)}.${id} --environment "<host name>"`)
+    assert.equal(windows, `orca plugin install ${repository.split('/').at(-2)}.${id} --environment "<its name in Orca>"`)
     assert.deepEqual([mac, linux], [windows, windows!.replace(/^orca/, 'orca-ide')])
     assert.ok(read('README.md').includes(`\n${windows}\n`))
   })

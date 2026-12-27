@@ -122,5 +122,5 @@ export const covered = (ms: number): string => (ms >= HOUR && ms % HOUR === 0 ? 
 /** The same on the button that says it, beside a name that needs the room: "30m". */
 export const spanShort = (minutes: number): string => (minutes < 60 ? say('time.minutes.short', { count: minutes }) : say('time.hours.short', { count: minutes / 60 }))
 
-/** How often, for the settings: "500 ms", "2 s". */
-export const pace = (ms: number): string => (ms < SECOND ? latency(ms) : say('unit.seconds', { value: figure(ms / SECOND) }))
+/** How often, for the settings: "0.5 s", "2 s". */
+export const pace = (ms: number): string => say('unit.seconds', { value: figure(ms / SECOND, ms < SECOND ? 1 : 0) })

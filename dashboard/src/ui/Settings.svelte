@@ -1,17 +1,19 @@
 <!-- The settings, over whatever is open: it stays in sight, and changes as they are chosen. Every
-     sample is the real drawing, with what is chosen in the other row. -->
+     sample of a graph is the real drawing, with what is chosen in the other row. -->
 <script lang="ts">
   import { tick } from 'svelte'
   import { SvelteSet } from 'svelte/reactivity'
   import { STATUS_BAR_SHOWS } from '../../../src/status-bar-shows.ts'
   import { COLORS, RATES, STYLES } from '../data/prefs.ts'
   import { ordered } from '../model/fleet.ts'
+  import { rowsOf } from '../model/hosts.ts'
   import { SCALES } from '../model/processes.ts'
-  import { rowsOf } from '../model/ssh.ts'
-  import { figure, say } from '../text/index.ts'
+  import type { Reading } from '../model/ssh.ts'
+  import { say } from '../text/index.ts'
   import { pace } from '../text/figures.ts'
   import Copyable from './Copyable.svelte'
   import Choice from './Choice.svelte'
+  import Hint from './Hint.svelte'
   import Icon from './Icon.svelte'
   import NameField from './NameField.svelte'
   import type { Panel } from './panel.svelte.ts'
@@ -28,7 +30,7 @@
   let order: string[] = []
   /** Meanwhile each stays in its place: a row that moves loses the focus. */
   const hosts = $derived.by(() => {
-    const rows = rowsOf(panel.machines, panel.listed ? panel.chosen : [])
+    const rows = rowsOf(panel.machines, panel.now, panel.listed ? panel.chosen : [])
     const placed = naming.size ? ordered(rows, order) : rows
     order = placed.map(({ id }) => id)
     return placed
@@ -38,7 +40,8 @@
     naming.delete(id)
     if (focused) void tick().then(() => list?.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"] .pen`)?.focus({ preventScroll: true }))
   }
-  const rates = RATES.map((value) => ({ value: value as number, text: figure(value / 1_000, value < 1_000 ? 1 : 0), label: say('settings.rate.every', { time: pace(value) }) }))
+  const isFast = (rate: number): boolean => rate < 1_000
+  const rates = RATES.map((value) => ({ value: value as number, text: pace(value), label: say('settings.rate.every', { time: pace(value) }), why: isFast(value) ? say('settings.rate.fast.why') : undefined }))
 
   /** The page that could not be opened, for the person to open it. */
   let unopened = $state<string | null>(null)
@@ -72,23 +75,27 @@
       {/each}
     </div>
   </section>
-  <Choice title={say('settings.rate')} aside={say('settings.rate.every', { time: pace(rate) })} name={say('settings.rate.name')} options={rates} value={rate} onpick={(value) => panel.choose({ rate: value })} about={say(rate < 1_000 ? 'settings.rate.fast' : 'settings.rate.about')} />
+  <Choice title={say('settings.rate')} options={rates} value={rate} onpick={(value) => panel.choose({ rate: value })}>
+    {#snippet aside()}{#if isFast(rate)}<small><Hint icon="cpu" note={{ text: say('settings.rate.fast'), why: say('settings.rate.fast.why') }} /></small>{/if}{/snippet}
+  </Choice>
   <Choice title={say('settings.unit')} options={units} value={panel.fahrenheit} onpick={panel.unit.choose} />
   <Choice title={say('settings.scale')} options={scales} value={scale} onpick={(value) => panel.choose({ scale: value })} />
-  <Choice title={say('settings.statusBar')} options={bars} value={panel.statusBar} onpick={panel.bar.choose} about={panel.statusBar ? say(`settings.statusBar.${panel.statusBar}.about`) : undefined} />
+  <Choice title={say('settings.statusBar')} options={bars} value={panel.statusBar} onpick={panel.bar.choose}>
+    <p class="bar">{#if panel.statusBar && panel.statusBar !== 'off'}<Hint class="sample" icon="gauge" note={{ text: say(`settings.statusBar.${panel.statusBar}.sample`), why: say(`settings.statusBar.${panel.statusBar}.why`) }} />{/if}</p>
+  </Choice>
   <section class="card">
     <h2>{say('settings.hosts')}</h2>
     {#if hosts.length}
       <ul class="hosts" bind:this={list}>
-        {#each hosts as { id, name, called, own, how, red, can } (id)}
+        {#each hosts as { id, name, called, own, how, opens } (id)}
           <li data-id={id}>
             {#if naming.has(id)}
               <NameField {called} {own} keep={(next) => panel.rename(id, next)} onclose={(focused) => named(id, focused)} />
             {:else}
-              {#if can}
-                <button type="button" class="one" onclick={() => panel.connect(id)}><b class="cut">{name}</b><small class={['cut', red && 'red']}>{how}</small><Icon name="right" size={12} /></button>
+              {#if opens}
+                <button type="button" class="one" onclick={() => (opens === 'more' ? panel.add(id) : panel.connect(id))}>{@render one(name, how)}<Icon name="right" size={12} /></button>
               {:else}
-                <div class="one"><b class="cut">{name}</b><small class="cut">{how}</small></div>
+                <div class="one">{@render one(name, how)}</div>
               {/if}
               <button type="button" class="pen" aria-label={say('name.rename', { host: name })} onclick={() => naming.add(id)}><Icon name="pencil" size={13} /></button>
             {/if}
@@ -97,7 +104,6 @@
       </ul>
     {/if}
     <button type="button" class="act" onclick={() => panel.add()}>{say('add.title')}</button>
-    <p class="about">{say('settings.hosts.about')}</p>
   </section>
   <section class="card">
     <h2>{say('settings.about.name')}<small>{say('settings.version', { version: panel.version })}</small></h2>
@@ -114,6 +120,8 @@
   </section>
 </main>
 
+{#snippet one(name: string, how: Reading)}<b class="cut" title={name}>{name}</b><small class={[how.red && 'red']}><Hint icon={how.icon} note={how} /></small>{/snippet}
+
 <style>
   .samples { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
   .samples button { padding: 9px 9px 6px; border-radius: 12px; border: 1.5px solid transparent; background: var(--press); text-align: center; font-size: 11px; line-height: 18px; color: color-mix(in srgb, var(--muted) 55%, var(--fg)); white-space: nowrap; }
@@ -121,16 +129,21 @@
   .samples button[aria-pressed='true'] { border-color: var(--fg); color: var(--hi); font-weight: 600; }
   .samples span { display: block; margin-top: 5px; }
   .about { margin-top: 7px; }
+  /* As wide as what it says, and as high with nothing in it. */
+  .bar { display: flex; height: 23px; margin-top: 9px; font-size: 11px; }
+  .bar :global(.sample) { padding: 0 9px; border-radius: 6px; background: var(--page); }
   .hosts { margin: 4px -7px 0; list-style: none; }
   .hosts li { --side: 7px; min-height: 32px; display: flex; align-items: center; }
-  .hosts .one { flex: 1; min-width: 0; min-height: 32px; display: flex; align-items: center; gap: 9px; padding: 4px 7px; border-radius: 9px; }
+  /* The name gives way first, down to its first letters, and then what is said of the host; a warning never does. */
+  .hosts .one { flex: 1; min-width: 0; min-height: 32px; display: grid; grid-auto-flow: column; grid-template-columns: minmax(42px, 1fr) minmax(0, auto); align-items: center; gap: 9px; padding: 4px 7px; border-radius: 9px; }
+  .hosts .one:has(> .red) { grid-template-columns: minmax(0, 1fr) auto; }
   .hosts div.one { padding-right: 28px; }
   .hosts :global(.refused .about) { margin: 3px 0 4px; }
   .hosts .pen { flex: none; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 9px; color: var(--muted); }
   .hosts button:hover { background: var(--press); }
   .hosts .pen:hover { color: var(--fg); }
-  .hosts b { flex: 0 1 auto; font-weight: 500; }
-  .hosts small { flex: 1; min-width: 40%; text-align: right; }
+  .hosts b { font-weight: 500; }
+  .hosts small { min-width: 0; display: flex; }
   .card > .act { width: 100%; margin-top: 6px; }
   .acts { margin-top: 8px; }
   .acts .act { display: flex; align-items: center; justify-content: center; gap: 7px; white-space: nowrap; }
