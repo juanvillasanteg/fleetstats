@@ -79,8 +79,8 @@ Everything is read without administrator rights, from what the system already of
 
 ### What has been tried, and what has not
 
-- **On real computers**: only Windows and WSL 2, on four of them, one a laptop with a battery and one with an ARM processor. Over SSH, only WSL 2.
-- **On GitHub's virtual machines**: Macs, and Linux without WSL, on ARM too. They have no battery, and hardly any has a GPU or a sensor.
+- **On real computers**: only Windows and WSL 2, on four of them, one a laptop with a battery and one with an ARM processor, and one Mac with an Intel processor. Over SSH, only WSL 2.
+- **On GitHub's virtual machines**: Macs with Apple silicon, and Linux without WSL, on ARM too. They have no battery, and hardly any has a GPU or a sensor.
 - **With invented data only**: the battery of a Mac or of a laptop with Linux, AMD GPUs on Linux, laptops with two GPUs, more than three hosts, and [some more](docs/figures.md#what-has-been-tried-and-what-has-not).
 
 If something looks wrong on yours, please say so: **Report a problem**, at the end of **Settings**, begins an [issue](https://github.com/juanvillasanteg/fleetstats/issues) for you.
