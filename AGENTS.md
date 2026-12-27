@@ -78,8 +78,9 @@ Orca installs every file there is at the tag of a version. So the tag is not on 
 
 - **What goes in is `FILES`, in `.github/pack.sh`.** A new file outside those folders is not published until it is there.
 - **A link in the README or in `docs/` to any other file has to be a whole address**, to `main`: it is not there for whoever reads them in a version.
-- **It has to take less than 5 MB**, and `.github/size.sh` says what takes the most. The rest of the repository has no limit, and a test is never taken out for its size.
+- **It has to take less than 5 MB**: each pull request gets a warning from 4.8 MB on and fails over 5, and `.github/size.sh` says what takes the most. The rest of the repository has no limit. Still, data that a function can make is not kept in a file, and a test is never taken out for its size.
 - **`.github/try-pack.sh` tries the last commit as Orca will have it**, with nothing else beside it. Each pull request does it too, so what is missing is known long before a release.
+- **Anyone can check that a version is only files of `main`, unchanged.** After `git fetch --tags`, `git diff --diff-filter=d --stat vX.Y.Z^ vX.Y.Z` says nothing, and `git merge-base --is-ancestor vX.Y.Z^ origin/main && echo yes` says yes. Not with 0.1.0, which is a commit of `main` itself.
 
 ## How to publish
 

@@ -2,7 +2,7 @@
 # Checks how much what is published takes (pack.sh), which is what Orca installs. Its directory holds a
 # version that is too large until somebody there looks at it. It does not say from where on: it held
 # 0.1.0, with 7.8 MB, and those of others with 5.3 and 5.6. The rest of the repository has no limit,
-# because nobody installs it. It changes nothing.
+# because nobody installs it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

@@ -62,9 +62,10 @@ jobs:
         run: .github/release.sh >"$RUNNER_TEMP/text.md"
       - name: Show what would be published
         run: |
+          tree=$(.github/pack.sh)
           {
             echo "# FleetStats $(jq -r .version orca-plugin.json)"
-            echo "$(git ls-tree -r "$(.github/pack.sh)" | wc -l) files of commit $GITHUB_SHA, with this text:"
+            echo "$(git ls-tree -r "$tree" | wc -l) files of commit $GITHUB_SHA, with this text:"
             echo
             cat "$RUNNER_TEMP/text.md"
           } >>"$GITHUB_STEP_SUMMARY"
@@ -93,22 +94,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          stop() { echo "::error::$*"; exit 1; }
           # A run that is started again keeps its first commit, and main may have a fix since then.
           tip=$(git ls-remote origin refs/heads/main | cut -f 1)
-          if [ "$tip" != "$GITHUB_SHA" ]; then
-            echo "::error::main is now at $tip and this run checked $GITHUB_SHA. Start a new one"
-            exit 1
-          fi
+          [ "$tip" = "$GITHUB_SHA" ] || stop "main is now at $tip and this run checked $GITHUB_SHA. Start a new one"
           version=$(jq -r .version orca-plugin.json)
           tree=$(.github/pack.sh)
           made=$(git ls-tree -r --format='{"mode":"%(objectmode)","type":"%(objecttype)","sha":"%(objectname)","path":"%(path)"}' "$tree" |
             jq -s '{tree: .}' | gh api "repos/$GITHUB_REPOSITORY/git/trees" --input - --jq .sha)
-          if [ "$made" != "$tree" ]; then
-            echo "::error::GitHub has put together $made, and what was checked is $tree"
-            exit 1
-          fi
+          [ "$made" = "$tree" ] || stop "GitHub has put together $made, and what was checked is $tree"
           # It has no author here, for GitHub to sign it.
           commit=$(gh api "repos/$GITHUB_REPOSITORY/git/commits" -f "tree=$tree" -f "parents[]=$GITHUB_SHA" \
             -f "message=FleetStats $version"$'\n\n'"What Orca uses of $GITHUB_SHA, unchanged." --jq .sha)
+          # Without one, `gh` would put the tag on main, with all the repository.
+          [[ $commit =~ ^[0-9a-f]{40}$ ]] || stop "GitHub has not said which commit it has made, but \"$commit\""
           gh release create "v$version" --target "$commit" --title "FleetStats $version" --notes-file "$RUNNER_TEMP/text.md"
           echo "Published. Its state in Orca's directory: https://orca.dev/plugins/$GITHUB_REPOSITORY" >>"$GITHUB_STEP_SUMMARY"

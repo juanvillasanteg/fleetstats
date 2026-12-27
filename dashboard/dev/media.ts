@@ -2,8 +2,8 @@
 // on invented hosts: `npm run media`. They are the same each time: the hosts, the hour, the time zone
 // and the font, which is Orca's own, never change. Another Chromium may draw a line another way.
 //
-// All but the icon are lossless WebP, at its highest effort: each picture counts for what the whole
-// repository takes (.github/size.sh). Chromium writes it too, but with half the effort, and twice as large.
+// All but the icon are lossless WebP, at its highest effort: each picture counts for how much
+// is published (.github/size.sh). Chromium writes it too, but with half the effort, and twice as large.
 //
 // Orca takes six screenshots at most, of 1536 KB each, and a cover of 1024 KB. It recommends 2560×1600
 // and 1600×1000, and its directory shows them 426 and 870 px wide: three panels are what can be read there.

@@ -1,5 +1,5 @@
-// What the tools that try the readers for real share (smoke-system.ts, smoke-ssh.ts): saying what
-// is right and what is not, and how a run ends.
+// What the tools that try the worker for real share (smoke-system.ts, smoke-ssh.ts,
+// smoke-published.ts): saying what is right and what is not, and how a run ends.
 //
 // The computer may be so busy that a program takes seconds to start. So nothing is expected after a
 // fixed time: what has not come is waited for, and what changes is compared with what it was just
