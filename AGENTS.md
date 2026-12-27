@@ -65,12 +65,13 @@ Before calling something done:
 `.github/workflows/ci.yml` runs on GitHub's machines, with the release of Orca that `.github/orca.sh` names:
 
 - **On Linux**: what is published, which has to work by itself, with its manifest and what it takes, the types, the unit tests, with every shell a host may have as its `sh`, the browser tests, that `dashboard/dist` is what its source builds, `tools/smoke-system.ts`, and `tools/smoke-ssh.ts` there and in a container with BusyBox.
+- **In the oldest Orca that the manifest asks for**, on Linux, and not in that of `.github/orca.sh`: `.github/try-oldest.sh` installs what is published there and opens its panel.
 - **On Windows, on Windows and Linux with ARM processors, and on Macs with Apple and Intel ones**: the unit tests and `tools/smoke-system.ts`, and on all but Windows `tools/smoke-ssh.ts`.
 - **In what Orca runs the plugin in, too**: each of those two tools wherever it runs in Node, but for the container, and the unit tests in Bun on Linux, Windows and an Intel Mac. `.github/bun.sh` stops if that Bun is not the one inside Orca.
 
 It runs on each pull request, on `main` and by hand on any branch: `gh workflow run ci.yml --ref <branch>`. Only a release and its rehearsal have the Mac with Apple silicon: GitHub does not always have one to give, and a run that does not get it ends as failed. Before a change to what is read on a Mac is merged, ask for it by hand, with `-f without=none`. The machines with ARM are in every run, because GitHub has them as soon as the others.
 
-It does not check the panel inside Orca, a paired host, SSH over a network or from Windows, or what a virtual machine does not have: a GPU, a battery and most sensors. Those need a real computer.
+It does not check the panel inside Orca, but for that it opens in the oldest one, a paired host, SSH over a network or from Windows, or what a virtual machine does not have: a GPU, a battery and most sensors. Those need a real computer.
 
 ### What is published
 
@@ -80,6 +81,7 @@ Orca installs every file there is at the tag of a version. So the tag is not on 
 - **A link in the README or in `docs/` to any other file has to be a whole address**, to `main`: it is not there for whoever reads them in a version.
 - **It has to take less than 5 MB**: each pull request gets a warning from 4.8 MB on and fails over 5, and `.github/size.sh` says what takes the most. The rest of the repository has no limit. Still, data that a function can make is not kept in a file, and a test is never taken out for its size.
 - **`.github/try-pack.sh` tries the last commit as Orca will have it**, with nothing else beside it. Each pull request does it too, so what is missing is known long before a release.
+- **`engines.orca` is the oldest Orca in which it installs, starts and shows its panel.** To raise it, change the manifest, the README and the hash in `.github/try-oldest.sh`: the CI stops until the three agree.
 - **Anyone can check that a version is only files of `main`, unchanged.** After `git fetch --tags`, `git diff --diff-filter=d --stat vX.Y.Z^ vX.Y.Z` says nothing, and `git merge-base --is-ancestor vX.Y.Z^ origin/main && echo yes` says yes. Not with 0.1.0, which is a commit of `main` itself.
 
 ## How to publish
