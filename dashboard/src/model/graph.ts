@@ -1,7 +1,7 @@
 // A graph at the size it has on screen: its stretches of time, and what one of them says when it
 // is read with the pointer or the keys.
 import { GAP_MS, HISTORY_WINDOW_MS, PARTS_KNOWN } from '../../../src/history.ts'
-import { DOT, slotsFor, type Look, type Spec, type Style } from '../charts/plan.ts'
+import { DOT, slotsFor, type Spec, type Style } from '../charts/plan.ts'
 import { endsAt, frameOf, highestIn, known, newestIn, slotsOf, type Frame, type Series, type Slot, type Span } from '../charts/slots.ts'
 import type { Cores } from '../data/cores.ts'
 import { clock } from '../text/figures.ts'
@@ -47,9 +47,6 @@ const level = (slots: readonly (Slot | null)[]): (Slot | null)[] => slots.map((s
 /** Whether there is anything to tell of how high it got in a stretch. What fills up has no peaks to speak of, and
  *  neither has a battery. Of what goes both ways, the highest is not the furthest from the middle. */
 export const hasPeaks = ({ fills, charging, bothWays }: Spec): boolean => !(fills || charging || bothWays)
-
-/** Whether what is over the bars of a graph is told: where they can have that, and something was read. */
-export const namesPeaks = ({ peaks }: Look, specs: readonly Spec[]): boolean => peaks === true && specs.some((spec) => hasPeaks(spec) && spec.series.t.length > 0)
 
 /** A series in as many stretches as its style draws in `width`. Bars and columns of pixels end with the newest
  *  reading, and a line gets to it by itself. */

@@ -2,8 +2,10 @@
 // high each bar got. Every value is invented.
 import { assert, describe, test } from 'orca/testing'
 import { shapesOf, type Shape, type Spec } from '../dashboard/src/charts/plan.ts'
-import type { Series } from '../dashboard/src/charts/slots.ts'
+import { NOTHING, type Series } from '../dashboard/src/charts/slots.ts'
+import type { Fleet } from '../dashboard/src/model/fleet.ts'
 import { divideAll, layersOf, plainSpec, withPeaks, type Divided } from '../dashboard/src/model/graph.ts'
+import { chart, peaksOf } from '../dashboard/src/model/view.ts'
 import { MINUTE_MS } from '../src/history.ts'
 
 const SEC = 1_000
@@ -103,6 +105,17 @@ describe('how high two parts got', () => {
     const { behind, front } = layersOf(withPeaks(specs, divide(specs)), 'bars')
     assert.deepEqual([highsOf(front), highsOf(behind)], [none.map((_, k) => (k < 5 ? 70 : null)), none.map((_, k) => (k < 5 ? null : 71))])
   })
+})
+
+test('what the peaks are is told where any of some graphs was read in this time, though it has none, and has its room while that is on its way', () => {
+  const told = (all: readonly Series[], { peaks = true, minutes = 30, fills = false } = {}) =>
+    peaksOf({ style: 'bars', heat: false, peaks }, all.map((series, i) => chart(`${i}`, series, { period: minutes * MIN, now: HOUR } as Fleet, { title: '', now: null, fills })))
+  const steady = readings(() => 20)
+  assert.deepEqual([told([steady]), told([NOTHING]), told([NOTHING, steady]), told([steady, NOTHING]), told([])], ['named', null, 'named', 'named', null])
+  assert.deepEqual([told([{ ...steady, awaited: true }]), told([{ ...steady, awaited: true }, NOTHING])], ['awaited', 'awaited'])
+  // It was read, but longer ago than what is looked at.
+  assert.equal(told([readings((i) => (i < 120 ? null : 20))], { minutes: 5 }), null)
+  assert.deepEqual([told([steady], { peaks: false }), told([steady], { fills: true })], [null, null])
 })
 
 describe('the peak over a bar', () => {

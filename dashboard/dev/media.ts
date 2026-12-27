@@ -34,7 +34,8 @@ const SHOTS: { name: string; theme: Theme; views: View[] }[] = [
 
 /** A picture is 1280×800, and a panel as high as three hosts need. */
 const [PAGE, PANEL] = [{ width: 1_280, height: 800 }, { width: 392, height: 752 }]
-const FONT = `@font-face{font-family:Geist;font-weight:100 900;src:url(data:font/woff2;base64,${readFileSync(root('node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2'), 'base64')})}`
+/** Orca's own font, which is not in every computer. */
+export const FONT = `@font-face{font-family:Geist;font-weight:100 900;src:url(data:font/woff2;base64,${readFileSync(root('node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2'), 'base64')})}`
 /** From top to bottom, and with no shadows: at an angle, or under a shadow, a gradient takes as much as the panels. */
 const PAGES: Record<Theme, { back: string; ink: string; edge: string }> = {
   dark: { back: 'linear-gradient(180deg, #10233b, #0b1120 55%, #0a0f1a)', ink: '#e8edf4', edge: '#ffffff24' },

@@ -2,8 +2,8 @@
      to, beside what tells it from the other. -->
 <script lang="ts">
   import type { Look } from '../../charts/plan.ts'
-  import { namesPeaks, type Read } from '../../model/graph.ts'
-  import { chartsOf, timeOf, valueOf, type Pair } from '../../model/view.ts'
+  import type { Read } from '../../model/graph.ts'
+  import { chartsOf, peaksOf, timeOf, valueOf, type Pair } from '../../model/view.ts'
   import Hint from '../Hint.svelte'
   import Highest from './Highest.svelte'
   import Swatch from './Swatch.svelte'
@@ -13,25 +13,44 @@
 
   const time = $derived(moved ? timeOf(pair) : null)
   const isTold = $derived(!moved || time !== null)
-  const peaks = $derived(namesPeaks(look, chartsOf(pair)))
+  /** What is on its way has the room that it will take. */
+  const isAwaited = $derived(!isTold && pair.halves[0].series.awaited)
+  const peaks = $derived(peaksOf(look, chartsOf(pair)))
 </script>
 
-{#if isTold || peaks}
-  <ul class={[pair.round && 'close']} aria-hidden={!isTold || undefined}>
-    {#if reads && timed}<li class="cut">{reads[0]!.when}</li>{/if}
-    {#if isTold}{#each pair.halves as half, i (half.id)}<li><Swatch {pair} {half} {look} at={reads?.[2]?.value ?? pair.whole?.now} />{#if half.mark}<span class="spoken">{`${half.title.text} `}</span>{:else}<Hint note={half.title} />{' '}{/if}<b>{moved ? (half.total ?? '–') : valueOf(half, reads?.[i], 'short')}</b></li>{/each}{/if}
-    {#if time}<li>{time}</li>{/if}
-    {#if peaks}<li aria-hidden="true"><Highest /></li>{/if}
+{#if isTold || isAwaited || peaks}
+  <ul class={[pair.round ? 'close' : !pair.halves[0].mark && 'names', moved && 'moved']} aria-hidden={!isTold || undefined}>
+    {#if reads && timed}<li class="when">{#each reads[0]!.when.split(/(?=-)/) as part (part)}<span>{part}</span>{/each}</li>{/if}
+    {#if isTold || isAwaited}
+      {#each pair.halves as half, i (half.id)}<li class="amount">{#if isTold}<Swatch {pair} {half} {look} at={reads?.[2]?.value ?? pair.whole?.now} />{#if half.mark}<span class="spoken">{`${half.title.text} `}</span>{:else}<Hint note={half.title} />{' '}{/if}<b>{moved ? (half.total ?? '–') : valueOf(half, reads?.[i], 'short')}</b>{:else}&nbsp;{/if}</li>{/each}
+      {#if moved}<li>{time ?? '\u00a0'}</li>{/if}
+    {/if}
+    {#if peaks}<li class="peaks" aria-hidden="true"><Highest {peaks} /></li>{/if}
   </ul>
-{:else if pair.halves[0].series.awaited}
-  <!-- The room of what is on its way. -->
-  <ul aria-hidden="true"><li>&nbsp;</li></ul>
 {/if}
 
 <style>
-  ul { list-style: none; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; margin-top: -2px; font-size: 11px; line-height: 14px; color: var(--muted); white-space: nowrap; }
-  .close { justify-content: flex-start; gap: 2px 16px; }
-  @container (max-width: 150px) { .cut { display: none; } }
+  /* What there is in each line goes by the width of the card, and not by how long the figures are just now: the card is
+     always as tall, also while its graph is read. Each of these widths is what the longest take. */
+  ul { list-style: none; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 4px; margin-top: -2px; font-size: 11px; line-height: 14px; color: var(--muted); white-space: nowrap; }
+  .close { justify-content: flex-start; column-gap: 16px; }
+  /* With no room for all of the time, there is when it starts: the rest goes to a line that is not seen. */
+  ul:has(> .when) { column-gap: 2px; }
+  .when { flex: 1 1 0; min-width: min-content; max-width: max-content; display: flex; flex-wrap: wrap; height: 14px; overflow: hidden; }
+  @container (max-width: 225px) { .peaks { flex-basis: 100%; } }
+  @container (max-width: 183px) { .when span + span { display: none; } }
+  @container (max-width: 159px) { .when { display: none; } }
+  @container (114px < width <= 156px) {
+    /* The time goes under both, and the peaks beside it. */
+    .moved .amount { flex: 1 0 45%; }
+    .moved .amount + .amount { text-align: right; }
+    .moved .peaks { flex-basis: auto; }
+  }
+  @container (max-width: 151px) { .names .amount { flex-basis: 100%; } }
+  @container (max-width: 114px) {
+    .amount { flex-basis: 100%; }
+    .moved .amount + .amount { flex-basis: auto; }
+  }
   li > :global(em) { min-width: 0; }
   b { font-weight: 500; color: var(--fg); }
 </style>

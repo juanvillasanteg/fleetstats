@@ -24,7 +24,7 @@
 
 <section class="card">
   <Title title={noteOf(say('cores.title'))} note={noteOf(read)} longest={say('cores.one.at', { core: loads.length, value: percent(100) })}>
-    {#snippet idle()}{#if look.peaks && view === 'graphs'}<Highest />{/if}{/snippet}
+    {#snippet idle()}{#if look.peaks && view === 'graphs' && cores && !cores.each()[0]?.awaited}<Highest peaks="named" />{/if}{/snippet}
     {#if options.length > 1}<Segments name={say('cores.view')} {options} value={view} onpick={(cores) => panel.choose({ cores })} small />{/if}
   </Title>
   {#if view === 'graphs'}

@@ -29,6 +29,7 @@
 </section>
 
 <style>
+  .card { container-type: inline-size; }
   .parts { margin-top: 8px; }
   .cores { margin-top: 10px; }
 </style>

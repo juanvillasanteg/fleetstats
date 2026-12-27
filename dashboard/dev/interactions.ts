@@ -11,7 +11,7 @@ import { PARTS } from '../src/model/host.ts'
 import { en } from '../src/text/en.ts'
 import { clock } from '../src/text/figures.ts'
 import { TRIES, type FakeOrca } from './fake-orca.ts'
-import { COVER, open as openMedia } from './media.ts'
+import { COVER, FONT, open as openMedia } from './media.ts'
 import { ALIASES, SCENES, type Scene } from './samples.ts'
 
 declare global {
@@ -2717,10 +2717,12 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await settings.getByRole('group', { name: 'Show peaks' }).getByRole('button', { name: 'On' }).click()
       // The overview may be all that there is behind: what they are is seen here.
       assert.deepEqual([await peaksIn(style), await peaksIn(colours), await peaksIn(samples.filter({ hasText: 'Lines' }))], [2, 6, 0])
+      await later(page)
       assert.deepEqual(await bars(), before)
       await page.keyboard.press('Escape')
       await page.reload()
       await graph(page, 'linux-amd', 'cpu').locator('.mean').first().waitFor({ state: 'attached' })
+      await later(page)
       assert.deepEqual([(await saved(page)).peaks, await bars(), await overview.getByText('Highest').count()], [true, before, 0])
       await page.locator('[data-id="linux-amd"] .who').click()
       await card(page, 'cpu').locator('path.peak').first().waitFor({ state: 'attached' })
@@ -2731,7 +2733,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }))
 
   test('in lines and pixels the setting is there and says that it is of the bars, and nothing changes with it', () =>
-    on(at('linux-amd'), async (page) => {
+    on({ ...at('linux-amd'), clock: 'stopped' }, async (page) => {
       const settings = page.locator('[data-layer="settings"]')
       const said = (): Promise<string> => settings.locator('.card', { has: page.getByRole('heading', { name: 'Show peaks' }) }).locator('.about').innerText()
       const all = (): Promise<string[]> => page.locator('[data-layer="page"] :is(path, .card, li)').evaluateAll((all) => all.map((one) => `${one.getAttribute('d')} ${getComputedStyle(one).stroke} ${one.getBoundingClientRect().height}`))
@@ -2742,7 +2744,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         assert.equal(await said(), en['settings.peaks.bars'])
         const before = await all()
         await settings.getByRole('group', { name: 'Show peaks' }).getByRole('button', { name: 'On' }).click()
-        await drawn(page)
+        await later(page)
         assert.deepEqual([await choices(page, 'Show peaks'), await all(), await page.getByText('Highest').count()], [['Off false', 'On true'], before, 0], style)
         await settings.getByRole('button', { name: 'Bars', exact: true }).click()
         await card(page, 'cpu').locator('path.peak').first().waitFor({ state: 'attached' })
@@ -2807,6 +2809,103 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       })
     }
   })
+
+  /** How many times it is said what the peaks are: not how high they got, "Highest, 12:03". */
+  const named = (where: Locator): Promise<number> => where.getByText('Highest', { exact: true }).count()
+
+  test('what the peaks are is not told of what was never read, but by the others of its card, whichever they are', async () =>
+    void (await Promise.all(([['gput', 'cput'], ['cput', 'gput']] as const).map(([never, other]) => on(peaked({ ...at('local', 'temperature'), scene: 'linux', clock: 'stopped' }), async (page) => {
+      const graphOf = (id: string): Locator => sheet(page).locator(`[data-graph="${id}"]`)
+      await graphOf(never).locator('path.peak').first().waitFor({ state: 'attached' })
+      // As a GPU that is asleep since before there is anything of it.
+      await page.evaluate((never) => window.fake.change((machines) => machines.map((machine) => {
+        const { history, system } = machine
+        const [column, chip] = never === 'gput' ? (['gt', 'gpuC'] as const) : (['ct', 'cpuC'] as const)
+        return { ...machine, system: system && { ...system, temp: system.temp && { ...system.temp, [chip]: null, gpuOff: true } }, history: { ...history, ...(history[column] && { [column]: history[column].map(() => null) }) } }
+      })), never)
+      await become(page, 'hidden')
+      await become(page, 'visible')
+      await graphOf(never).locator('.plot path').first().waitFor({ state: 'detached' })
+      await later(page)
+      assert.deepEqual([await named(graphOf(never)), await named(graphOf(other))], [0, 1], never)
+      await page.keyboard.press('Escape')
+      await sheet(page).waitFor({ state: 'detached' })
+      await later(page)
+      assert.equal(await named(card(page, 'temperature')), 1, never)
+    })))))
+
+  test('nor while the six hours are on their way, and nothing moves as they come', () =>
+    on({ ...peaked({ ...at('linux-amd'), clock: 'stopped' }), height: 2_600 }, async (page) => {
+      await card(page, 'cpu').locator('path.peak').first().waitFor({ state: 'attached' })
+      await answers(page, 'fleet.minutes', 'late')
+      await cover(page, '6 hours')
+      await later(page)
+      assert.deepEqual([await named(front(page)), await peaksIn(front(page))], [0, 0])
+      const before = await placesOf(page, '[data-layer="page"] :is([data-part], .plot)')
+      await page.evaluate(() => window.answer())
+      await card(page, 'cpu').locator('path.peak').first().waitFor({ state: 'attached' })
+      assert.ok((await named(front(page))) >= 6)
+      assert.deepEqual(await placesOf(page, '[data-layer="page"] :is([data-part], .plot)'), before)
+    }))
+
+  test('nor beside the cores while theirs are', () =>
+    on(peaked({ ...at('linux-amd', 'cpu'), clock: 'stopped' }), async (page) => {
+      const cores = page.locator(coresCard)
+      await cores.locator('path.peak').first().waitFor({ state: 'attached' })
+      assert.equal(await named(cores), 1)
+      await answers(page, 'fleet.coreMinutes', 'late')
+      await cover(page, '6 hours')
+      await later(page)
+      assert.deepEqual([await named(cores), await peaksIn(cores)], [0, 0])
+      await page.evaluate(() => window.answer())
+      await cores.locator('path.peak').first().waitFor({ state: 'attached' })
+      assert.equal(await named(cores), 1)
+    }))
+
+  for (const [how, peaks] of [['with the peaks', true], ['without them', false]] as const) for (const [scene, host, minutes, time] of [['linux', 'local', 30, /^30\smin$/], ['laptops', 'laptop', 360, /^\dh\s\d+m$/]] as const) {
+    test(`no card changes its height as its graph is pointed at, nor with the longest figures, at any width, ${how}: ${scene}/${host} in ${minutes} minutes`, () =>
+      on(having({ ...at(host), scene, height: 1_400, css: FONT }, { peaks, minutes }), async (page) => {
+        await card(page, 'cpu').locator('.mean').first().waitFor({ state: 'attached' })
+        await card(page, 'network').getByText(time).waitFor()
+        await page.evaluate(() => document.fonts.load('11px Geist'))
+        const wrong: string[] = []
+        for (let width = 256; width <= 560; width += 1) {
+          await page.setViewportSize({ width, height: 1_400 })
+          wrong.push(...(await page.evaluate(async (width) => {
+            // Until it is that wide, and what goes by the size of something has heard of it.
+            do await new Promise((done) => requestAnimationFrame(() => setTimeout(done)))
+            while (innerWidth !== width)
+            const cards = [...document.querySelectorAll<HTMLElement>('[data-layer="page"] [data-part]')].filter((card) => ['cpu', 'power', 'network', 'disk'].includes(card.dataset.part!))
+            const tall = (): string => cards.map((card) => card.getBoundingClientRect().height).join()
+            const figures = cards.flatMap((card) => [...card.querySelectorAll<HTMLElement>('.zone > ul b')].map((figure) => figure.firstChild as Text))
+            /** Writes in all of them the longest that there can be, and gives what puts them back. */
+            const lengthen = (): (() => void) => {
+              const before = figures.map(({ data }) => data)
+              for (const figure of figures) figure.data = figure.data.replace(/^[\d.,<]+/, '888').replace(/[KG](?=B|\/s)/, 'M').replace('888%', figures.indexOf(figure) % 2 ? '42%' : '58%')
+              return () => figures.forEach((figure, i) => (figure.data = before[i]!))
+            }
+            const [out, rest] = [[] as string[], tall()]
+            const check = (what: string): void => {
+              if (tall() !== rest) out.push(`${width}, ${what}: ${rest} to ${tall()}`)
+              const back = lengthen()
+              if (tall() !== rest) out.push(`${width}, ${what}, the longest: ${rest} to ${tall()}`)
+              back()
+            }
+            check('as it is')
+            for (const card of cards) for (const plot of card.querySelectorAll('.plot')) {
+              const { left, width, top } = plot.getBoundingClientRect()
+              plot.dispatchEvent(new PointerEvent('pointermove', { clientX: left + width * 0.8, clientY: top + 5, bubbles: true }))
+              await Promise.resolve()
+              check(`${card.dataset.part} pointed at`)
+              plot.dispatchEvent(new PointerEvent('pointerleave'))
+              await Promise.resolve()
+            }
+            return out
+          }, width)))
+        }
+        assert.deepEqual(wrong.slice(0, 12), [], `${wrong.length}`)
+      }))
+  }
 
   test('between a bar and its peak there is always some of the card, for they can be as light as each other', () =>
     on(peaked({ ...at('local'), scene: 'limit' }, { minutes: 360 }), async (page) => {

@@ -2,8 +2,8 @@
      will hold. Only what has been can be read. -->
 <script lang="ts">
   import type { Look } from '../../charts/plan.ts'
-  import { addUp, divideEstimate, HANGS_AT, hangingMarks, hoursOf, namesPeaks, type Read } from '../../model/graph.ts'
-  import { chartsOf, legendOf, valueOf, type Chart, type Pair, type Whose } from '../../model/view.ts'
+  import { addUp, divideEstimate, HANGS_AT, hangingMarks, hoursOf, type Read } from '../../model/graph.ts'
+  import { chartsOf, legendOf, peaksOf, valueOf, type Chart, type Pair, type Whose } from '../../model/view.ts'
   import { clock, inLast } from '../../text/figures.ts'
   import { say } from '../../text/index.ts'
   import Graph from '../Graph.svelte'
@@ -11,7 +11,7 @@
   import Axes from './Axes.svelte'
   import Highest from './Highest.svelte'
 
-  type Props = { drawn: Chart | Pair; axes: boolean; height: number; whose: Whose; look: Look; period: number; now: number; /** What its marks are is told in another list beside it. */ keyed?: boolean; onread: (reads: Read[] | null) => void }
+  type Props = { drawn: Chart | Pair; axes: boolean; height: number; whose: Whose; look: Look; period: number; now: number; /** What the peaks are is told by whoever shows it. */ keyed?: boolean; onread: (reads: Read[] | null) => void }
   let { drawn, axes, height, whose, look, period, now, keyed = false, onread }: Props = $props()
 
   let width = $state(0)
@@ -28,6 +28,7 @@
   const share = $derived(until ? (until - now) / period : 0)
   const past = $derived(100 / (1 + share))
   const legend = $derived(legendOf(main, look.style, width, period, now))
+  const peaks = $derived(keyed ? null : peaksOf(look, charts))
   /** One too near the limit gives way to it. With one series hanging from another, the top of each. */
   const marks: Chart['marks'] = $derived(
     hangs
@@ -69,7 +70,7 @@
     <div class="ends" aria-hidden="true"><span>{clock(now - period)}</span><span class="now" style:--at="{past}%">{say('block.nowTitle')}</span><span>{clock(until!)}</span></div>
   {/if}
   {#if legend.length}<ul>{#each legend as { text, ink } (text)}<li><i class={['swatch', ink]}></i>{text}</li>{/each}</ul>{/if}
-  {#if namesPeaks(look, charts) && !keyed}<p aria-hidden="true"><Highest /></p>{/if}
+  {#if peaks}<div class="peaks"><Highest {peaks} /></div>{/if}
 </div>
 
 <style>
@@ -83,8 +84,8 @@
   .ends { position: relative; }
   /* The hour at the end has its room, however little there is to come. */
   .now { position: absolute; left: min(var(--at), 100% - 50px); translate: -50% 0; }
-  ul, p { grid-column: 1 / -1; margin-top: 6px; font-size: 11px; line-height: 14px; color: var(--muted); white-space: nowrap; }
-  ul { list-style: none; display: flex; flex-wrap: wrap; gap: 2px 14px; }
+  ul { grid-column: 1 / -1; list-style: none; display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; font-size: 11px; line-height: 14px; color: var(--muted); white-space: nowrap; }
+  .peaks { grid-column: 1 / -1; margin-top: 6px; }
   li { display: flex; align-items: center; gap: 5px; }
   .empty { position: absolute; top: 50%; left: 50%; translate: -50% -50%; padding: 0 8px; background: var(--card); font-size: 11px; color: var(--muted); white-space: nowrap; pointer-events: none; }
 </style>
