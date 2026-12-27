@@ -38,7 +38,9 @@ function one(host: Host): Chart | null {
   if (!power) return null
   const only = power.cpu === null ? 'gpu' : 'cpu'
   const chip = say(only === 'gpu' ? power.gpus : 'part.cpu')
-  const why = only === 'gpu' && power.gpus === 'part.gpus' ? say('why.power.gpus') : say('why.power.one', { chip })
+  // Of several GPUs one has not said it now: that there is only the processor's is told, and not that no other says it.
+  const isLost = host.machine.system?.power?.gpusW === null
+  const why = isLost ? '' : only === 'gpu' && power.gpus === 'part.gpus' ? say('why.power.gpus') : say('why.power.one', { chip })
   return chartOf(host, `${only}w`, { ...WATTS, title: say('block.watts'), why: say('why.power'), now: power[only], note: noteOf([say('note.only', { chip }), sentences(why, elsewhere(host))], oldOf(host.machine.system?.power?.ageMs)) })
 }
 

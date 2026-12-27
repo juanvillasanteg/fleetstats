@@ -27,7 +27,7 @@
 //             the first and may be put to sleep (`power/control` is `auto`) is not asked more than every
 //             30 s, or it would not be still for long enough (`isSpared`); nor are NVIDIA's when none of
 //             them is the first, but when one is, they are asked with it, every 5 s while a panel shows
-//             the machine. So is every GPU of a host over SSH that is awake: which of them is the first is
+//             the machine. So is every AMD one of a host over SSH that is awake: which GPU is the first is
 //             not known there (src/ssh-scripts.ts). Each AMD one after the first costs five small files and
 //             those of its sensor; each of NVIDIA's, nothing
 //             WSL has `nvidia-smi`, but nothing there says whether the GPU sleeps: while the

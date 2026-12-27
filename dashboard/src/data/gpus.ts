@@ -26,10 +26,13 @@ export function gpuHistory(): GpuHistory {
       const machine = machines.find((one) => one.id === id)
       if (host?.id !== machine?.id) host = null
       const at = machine?.history.t.at(-1)
-      if (!machine?.online || !machine.system?.gpus || at === undefined || at <= (host?.last ?? 0)) return
+      if (!machine?.online || at === undefined || at <= (host?.last ?? 0)) return
+      // A reading that does not have them is one too, once there are some.
+      const others = machine.system?.gpus ?? (host && [])
+      if (!others) return
       const { gpus } = (host ??= { id: machine.id, last: at, gpus: new Map() })
       host.last = at
-      const read = new Map(machine.system.gpus.map((gpu) => [gpu.id, gpu.percent]))
+      const read = new Map(others.map((gpu) => [gpu.id, gpu.percent]))
       for (const gpu of new Set([...gpus.keys(), ...read.keys()])) gpus.set(gpu, mergeColumns(gpus.get(gpu) ?? null, columns([at], [read.get(gpu) ?? null]), HISTORY_WINDOW_MS))
     },
     recall(id, use) {

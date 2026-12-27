@@ -141,7 +141,7 @@ const either = (names: Iterable<string>): string => [...names].join('|')
  * itself, the first line of each file, as `=<path><tab><text>`. Which of those may be read depends
  * on what others say: a GPU that is asleep is not asked for its load or its temperature, which
  * would wake it; nor a mouse for its battery, which may ask the mouse itself; nor a sensor that is
- * not the processor's or a GPU's, which may be a disk's. Every GPU that is awake is asked each time,
+ * not the processor's or a GPU's, which may be a disk's. Every AMD GPU that is awake is asked each time,
  * because which one is the first is decided on this side.
  */
 export function linuxScript(wsl: boolean): string {

@@ -652,8 +652,8 @@ describe('several GPUs', () => {
   test('one that is taken out for a while still has what it did when it is back', () => {
     const { machine } = named('gpus', 'four')
     const done = gpuHistory()
-    for (const [i, gpus] of [[1, 2], [1], [1, 2]].entries()) done.record([withSystem({ ...machine, history: { ...machine.history, t: [NOW + i * 5_000] } }, { gpus: gpus.map((id) => ({ id, percent: 5 })) })], machine.id)
-    assert.deepEqual(done.of(machine.id).get(2)!.history.gpu, [5, null, 5])
+    for (const [i, gpus] of [[1, 2], [1], undefined, [1, 2]].entries()) done.record([withSystem({ ...machine, history: { ...machine.history, t: [NOW + i * 5_000] } }, { gpus: gpus?.map((id) => ({ id, percent: 5 })) })], machine.id)
+    assert.deepEqual(done.of(machine.id).get(2)!.history.gpu, [5, null, null, 5], 'and nothing of the readings that did not have it')
   })
 })
 
@@ -846,7 +846,12 @@ describe('the watts', () => {
     test('have no total while one of them is not known: it would be less than there is', () => {
       const lost = ready(withSystem(machine, { power: { cpuW, gpuW, gpusW: null } }))
       assert.deepEqual([pairOf(lost), each(lost), cardOf(lost, 'power')!.figure!.value], [undefined, undefined, String(Math.round(cpuW!))])
-      assert.match(cardOf(lost, 'power')!.note.text, /CPU only$/)
+      const { note } = cardOf(lost, 'power')!
+      assert.match(note.text, /CPU only$/)
+      assert.equal(note.why, '', 'the CPU is not the only one that says it')
+      assert.equal(blockOf(panelOf('power', lost).blocks, 'graph')!.chart.note.why, '')
+      const laptop = ready(withSystem(lost.machine, { battery: { present: true, percent: 50, state: 'discharging', source: 'battery', minutesRemaining: 60, watts: -20 } }))
+      assert.equal(cardOf(laptop, 'power')!.note.why, en['why.power.laptop'])
       assert.equal(wattsOf(lost)!.words, `CPU ${watts(cpuW!)}`)
     })
     test('of which only one says it, are those of a GPU, as of one with an earlier version, which does not say that there are more', () => {

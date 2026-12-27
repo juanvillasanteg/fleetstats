@@ -127,17 +127,11 @@ export class HistoryRing {
     return wasAny
   }
 
-  /** How busy each GPU but the first was at each reading; null with no other. */
+  /** How busy each GPU but the first was at each reading; null with no other. Those that repeat the one before are here
+   *  too, as in what is told of the first: a reading stands for the time since the one before it. */
   use(): GpusUse | null {
-    // One that only repeats what they were at is left out, but for one a minute, which leaves no gap, and the last.
-    let told: HistoryPoint | null = null
-    const read = this.points.filter((point, i, all) => {
-      const isTold = point.gpus && (i === all.length - 1 || point.gpus !== told?.gpus || point.t - told.t >= MINUTE_MS)
-      if (isTold) told = point
-      return isTold
-    })
-    const ids = [...new Set(read.flatMap(({ gpus }) => [...gpus!.keys()]))]
-    return ids.length ? { t: read.map(({ t }) => t), gpus: ids.map((id) => [id, read.map(({ gpus }) => fit('gpu', gpus!.get(id)))]) } : null
+    const ids = [...new Set(this.points.flatMap(({ gpus }) => [...(gpus?.keys() ?? [])]))]
+    return ids.length ? { t: this.points.map(({ t }) => t), gpus: ids.map((id) => [id, this.points.map(({ gpus }) => fit('gpu', gpus?.get(id)))]) } : null
   }
 
   /** What a counter says is of all the time since it was last read, and so of the readings on the way that did not

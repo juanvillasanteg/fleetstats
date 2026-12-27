@@ -145,8 +145,9 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
 
   /** What the chips draw in this reading. `gw` is of all the GPUs, and the first one draws its part of that. */
   const drawn = ({ gpuW, gpusW }: PowerReading, { cw, gw }: HistoryColumns): PowerReading => {
-    const all = gw?.[0] ?? null
-    return { cpuW: cw?.[0] ?? null, ...(gpusW == null ? { gpuW: all } : { gpuW: gpuW && all && (all * gpuW) / gpusW, gpusW: all }) }
+    const [cpuW, all] = [cw?.[0] ?? null, gw?.[0] ?? null]
+    if (gpusW === undefined) return { cpuW, gpuW: all }
+    return { cpuW, gpuW: gpusW && gpuW && all ? (all * gpuW) / gpusW : gpuW, gpusW: gpusW === null ? null : all }
   }
 
   /** One more reading of every host that answers. `load`: of its processor, which is else near what it was. */
@@ -168,7 +169,7 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
       if (history.rx) Object.assign(point, { rx: [roll(history.rx.at(-1), 1e6, 1e9)], tx: [roll(history.tx!.at(-1), 1e5, 1e9)] })
       if (history.dr) Object.assign(point, { dr: [roll(history.dr.at(-1), 1e6, 1e9)], dw: [roll(history.dw!.at(-1), 5e5, 1e9)] })
       if (history.cw) point.cw = [roll(history.cw.at(-1), 4, 900)]
-      if (history.gw) point.gw = [roll(history.gw.at(-1), 12, 9_000)]
+      if (history.gw) point.gw = [system?.power?.gpusW === null ? null : roll(history.gw.at(-1), 12, 9_000)]
       // It goes on for as long as somebody looks at it, a point every minute and a half.
       const goes = { charging: 1, discharging: -1 }[system?.battery?.state as string] ?? 0
       const level = history.bat?.at(-1)

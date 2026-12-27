@@ -1,6 +1,7 @@
 // What is kept of each GPU of a computer that has several (src/history.ts): each by its number, whichever is the
 // first, and nothing of one is ever told of another.
 import { assert, describe, test } from 'orca/testing'
+import { frameOf, slotsOf, type Series } from '../dashboard/src/charts/slots.ts'
 import { GPU_NUMBERS } from '../src/bounds.ts'
 import { GPU_FIGURES, HistoryRing, LONG_WINDOW_MS, MINUTE_MS, toColumns } from '../src/history.ts'
 import { systemPointOf } from '../src/merge.ts'
@@ -31,13 +32,30 @@ describe('the history of each GPU', () => {
     assert.equal(new HistoryRing().use(), null)
   })
 
-  test('one that goes on at the same is told often enough for its graph to have no hole', () => {
-    const ring = new HistoryRing()
-    for (let t = 0; t <= 20 * MINUTE_MS; t += 1_000) add(ring, START + t, system([0, 10], [1, 0]))
-    const { t } = ring.use()!
-    assert.ok(t.length <= 22, 'and not each time')
-    assert.ok(t.every((at, i) => i === 0 || at - t[i - 1]! <= MINUTE_MS + 1_000))
-    assert.deepEqual([t[0], t.at(-1)], [START, START + 20 * MINUTE_MS])
+  test('one that does the same as the first is drawn as the first, whatever it does and however it was read', () => {
+    const loads: Record<string, (seconds: number) => number | null> = {
+      'at rest, and then not': (seconds) => (seconds < 55 ? 0 : 100),
+      'always at the same': () => 40,
+      'up and down': (seconds) => (seconds % 95 < 40 ? 10 : 80),
+      'each time another': (seconds) => (seconds * 7) % 100,
+      'not read at all for a while, nor alone at times': (seconds) => (seconds > 100 && seconds < 400 ? null : seconds % 60 === 30 ? null : seconds < 450 ? 20 : 90)
+    }
+    for (const [what, load] of Object.entries(loads)) {
+      const ring = new HistoryRing()
+      let now = START
+      for (let seconds = 5; seconds <= 600; seconds += 5) {
+        const percent = load(seconds)
+        now = START + seconds * 1_000
+        if (percent !== null) add(ring, now, system([0, percent], [1, percent]))
+        // Between those there is one of the rest of the computer, but for a while when there is none of anything.
+        else if (seconds > 380 || seconds < 100) add(ring, now, { ...system([0, 0]), gpu: null })
+      }
+      const [first, { t, gpus: [[, others]] }] = [toColumns(ring.all()), ring.use()!]
+      for (const step of [5_000, 30_000, 120_000]) {
+        const bars = (series: Series) => slotsOf(series, frameOf(600_000, 600_000 / step, now)).map((slot) => slot && Math.round(slot.mean * 10) / 10)
+        assert.deepEqual(bars({ t, v: others }), bars({ t: first.t, v: first.gpu! }), `${what}, in bars of ${step / 1_000} s`)
+      }
+    }
   })
 
   test('with one there is nothing more, nor a number', () => {
@@ -94,7 +112,7 @@ describe('the history of each GPU', () => {
       assert.equal(ring.forget(isSame ? ['gpus'] : ['gpus', ...GPU_FIGURES]), true)
       add(ring, now, system([1, 9], [0, 3]))
       const { gpu, cpu } = toColumns(ring.all())
-      assert.deepEqual([gpu![0], gpu!.at(-1), cpu[0], useOf(ring)], [isSame ? 80 : null, 9, 5, { 0: [3] }], String(isSame))
+      assert.deepEqual([gpu![0], gpu!.at(-1), cpu[0], Object.entries(useOf(ring)).map(([id, use]) => [id, use.filter((percent) => percent !== null)])], [isSame ? 80 : null, 9, 5, [['0', [3]]]], String(isSame))
       assert.deepEqual([ring.minutes(now)!.mean.gpu?.[1] ?? null, ring.gpuMinutes(now)!.gpus.map(({ id, mean }) => [id, mean.gpu])], [isSame ? 80 : null, [[0, [3]]]])
     }
   })
