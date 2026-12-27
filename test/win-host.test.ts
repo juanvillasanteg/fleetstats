@@ -22,7 +22,7 @@ import {
   type HostChild,
   type SpawnHost
 } from '../src/win-host.ts'
-import { parseGpuAnswer } from '../src/win-system.ts'
+import { parseGpuAnswer, type WindowsGpu } from '../src/win-system.ts'
 import { come, FakeTime, flush } from './helpers.ts'
 
 const ENV = { SystemRoot: 'C:\\Windows' }
@@ -112,12 +112,13 @@ function Invoke-CimMethod { param($InputObject, $MethodName, $Arguments, $Operat
 function Counters($name) {
   $rows = @{}
   if ($name -eq 'GPU Adapter Memory') {
-    foreach ($g in $gpus) { $rows['luid_0x00000000_0x{0:x8}_phys_0' -f $g.AdapterLuid] = @{ RawValue = $g.used } }
+    foreach ($g in $gpus) { if (-not $g.indirect) { $rows['luid_0x00000000_0x{0:x8}_phys_0' -f $g.AdapterLuid] = @{ RawValue = $g.used } } }
     return @{ 'dedicated usage' = $rows; 'shared usage' = $rows }
   }
   $global:turn++
   . $change
   for ($i = 0; $i -lt $gpus.Count; $i++) {
+    if ($gpus[$i].indirect) { continue }
     foreach ($process in 7, 8) {
       $busy = [long]0
       for ($t = 0; $t -le $turn; $t++) { $busy += $loads[$t][$i] * 50000 }
@@ -133,9 +134,9 @@ function Counters($name) {
   const rtx = (luid: number, bus: number | '$null'): string => `@{ id = 'PCI\\VEN_10DE&DEV_${luid}'; AdapterLuid = [long]${luid}; bus = ${bus}; VendorId = 4318; Description = 'NVIDIA GeForce RTX 4080'; DedicatedVideoMemory = 16GB; SharedSystemMemory = 16GB; used = 1GB }`
 
   /** What the script says of `gpus` at each of `loads`, as the reader understands it: of each GPU,
-   *  its use, where it is on the PCI bus and the MB of its own. WMI is asked to `find` them again
-   *  before each reading but the first. */
-  async function told(gpus: string[], loads: number[][], { listed = '$true', change = '', edit = (script: string): string => script } = {}): Promise<unknown[]> {
+   *  its use, where it is on the PCI bus and the MB of its own, or what `of` takes. WMI is asked to
+   *  `find` them again before each reading but the first. */
+  async function told(gpus: string[], loads: number[][], { listed = '$true', change = '', edit = (script: string): string => script, of = ({ own, place, reading }: WindowsGpu): unknown => [reading?.percent ?? null, place, own / 2 ** 20] } = {}): Promise<unknown[]> {
     const script = `\n$gpus = @(${gpus.join(', ')})\n$loads = @(${loads.map((each) => `,@(${each.join(', ')})`).join(' + ')})\n$listed = { param($times) ${listed} }\n$change = { ${change} }${INVENTED}`
       + edit(HOST_SCRIPT.replaceAll(/\(New-Object System\.Diagnostics\.PerformanceCounterCategory\(('[^']+')\)\)\.ReadCategory\(\)/g, '(Counters $1)')
         .replace("[System.Diagnostics.PerformanceCounterCategory]::Exists('GPU Engine')", '$true')
@@ -145,7 +146,7 @@ function Counters($name) {
       const said: unknown[] = []
       for (const _ of loads) {
         if (said.length > 0) await host.ask('find')
-        said.push(parseGpuAnswer(await host.ask('gpu')).map(({ own, place, reading }) => [reading?.percent ?? null, place, own / 2 ** 20]))
+        said.push(parseGpuAnswer(await host.ask('gpu')).map(of))
       }
       return said
     } finally {
@@ -160,6 +161,16 @@ function Counters($name) {
     test('of each GPU, its own use, and where one of NVIDIA is on the PCI bus, if Windows says it', async () => {
       const all = (amd: number | null, first: number | null, second: number | null) => [[amd, null, 512], nvidia(first), nvidia(second, null)]
       assert.deepEqual(await told([AMD, rtx(257, 65), rtx(300, '$null')], [[0, 0, 0], [90, 0, 0], [0, 60, 5]]), [all(null, null, null), all(90, 0, 0), all(0, 60, 5)])
+    })
+
+    test('which one is in the processor, by its own entry: a display that is not there has one with the same name', async () => {
+      const amd = (luid: number, kind: string, indirect = false): string => `@{ id = 'PCI\\VEN_1002&DEV_${luid}'; AdapterLuid = [long]${luid}; bus = 116; VendorId = 4098; Description = 'AMD Radeon(TM) Graphics'; DedicatedVideoMemory = 4GB; SharedSystemMemory = 16GB; used = 100MB; AdapterType = ${kind}; indirect = $${indirect} }`
+      const of = ({ id, reading }: WindowsGpu): unknown => [Number(id.split('_')[1]), reading?.vram?.reserved ?? false]
+      const kinds = async (...gpus: string[]): Promise<unknown> => (await told(gpus, [gpus.map(() => 0), gpus.map(() => 5)], { of }))[1]
+      assert.deepEqual(await Promise.all([
+        kinds(amd(300, '66', true), amd(258, '35'), rtx(257, 65)),
+        kinds(amd(300, '35', true), amd(258, '$null'))
+      ]), [[[258, true], [257, false]], [[258, false]]])
     })
 
     test('when Windows does not say which is which: the use of the only one, and nothing of two', async () => {

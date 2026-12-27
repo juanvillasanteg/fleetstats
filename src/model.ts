@@ -246,8 +246,9 @@ export type WinMemory = {
  *  null when it could not be read or the machine has no such thing. */
 export type MemoryPair = { used: number; total: number }
 /** A GPU's memory in use, and in all. `shared`: the GPU has next to none of its own (an integrated
- *  one) and borrows the computer's; `total` is then the most Windows lets it take. */
-export type GpuMemory = MemoryPair & { shared?: true }
+ *  one) and borrows the computer's; `total` is then the most Windows lets it take. `reserved`: the GPU
+ *  is in the processor, and this part of the computer's memory is kept for it alone. */
+export type GpuMemory = MemoryPair & { shared?: true; reserved?: true }
 
 export type MacSystem = {
   swap?: MemoryPair

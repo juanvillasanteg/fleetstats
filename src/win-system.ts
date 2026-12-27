@@ -110,6 +110,15 @@ export function parseDiskAnswer(answer: unknown): { read: number; write: number 
 /** A GPU with less memory of its own than this is an integrated one, which works in the
  *  computer's: Intel's are given 128 MB. */
 const OWN_MEMORY_MIN_BYTES = 2 ** 30
+/** Two bits of `AdapterType`, which Windows writes in the registry beside the memory of a GPU: its driver says that it
+ *  is in the processor, or that it is not. Microsoft does not document that value, so it may be missing, or be
+ *  another thing in another Windows. As far as they have been compared its bits are those of D3DKMT_ADAPTERTYPE,
+ *  which it does document, and these two are HybridIntegrated and HybridDiscrete there:
+ *  https://learn.microsoft.com/windows-hardware/drivers/ddi/d3dkmthk/ns-d3dkmthk-_d3dkmt_adaptertype */
+const IN_PROCESSOR = 0x20
+const NOT_IN_PROCESSOR = 0x10
+/** Whether it says that it is in the processor. Both bits, neither, or no number of 32 bits say nothing. */
+const isInProcessor = (kind: unknown): boolean => isCount(kind) && kind < 2 ** 32 && (kind & (IN_PROCESSOR | NOT_IN_PROCESSOR)) === IN_PROCESSOR
 /** The most rows of `gpu`'s answer looked at. */
 const GPU_ROWS_MAX = 32
 /** What the only GPU there is goes by where Windows does not say which it is. */
@@ -130,10 +139,10 @@ function usedOf(value: unknown): MemoryPair | null {
  *  Windows does not say is null. */
 export type WindowsGpu = { id: string; own: number; nvidia: boolean | null; place: number | null; reading: Omit<GpuReading, 'ageMs' | 'id'> | null }
 
-/** `gpu`'s answer, a row `{ i, v, b, n, d, s, p }` for each GPU: its id (`i`), maker (`v`) and place
- *  (`b`); its name (`n`); the memory of its own (`d`) and the part of the computer's it may use
+/** `gpu`'s answer, a row `{ i, v, b, t, n, d, s, p }` for each GPU: its id (`i`), maker (`v`) and place
+ *  (`b`); its kind (`t`, isInProcessor); its name (`n`); the memory of its own (`d`) and the part of the computer's it may use
  *  (`s`), each in use and in all; and its utilisation, 0 to 100 (`p`). An integrated GPU's memory
- *  is the two together, as Task Manager's "GPU memory" is. Where Windows does not say which is
+ *  is the two together, as Task Manager's "GPU memory" is, unless the computer keeps 1 GB or more for it. Where Windows does not say which is
  *  which there is one row, with only a utilisation. */
 export function parseGpuAnswer(answer: unknown): WindowsGpu[] {
   return (Array.isArray(answer) ? answer.slice(0, GPU_ROWS_MAX) : []).flatMap((row) => {
@@ -143,7 +152,7 @@ export function parseGpuAnswer(answer: unknown): WindowsGpu[] {
     const own = usedOf(a.d)
     const lent = usedOf(a.s)
     let vram: GpuMemory | null = null
-    if (own && own.total >= OWN_MEMORY_MIN_BYTES) vram = own
+    if (own && own.total >= OWN_MEMORY_MIN_BYTES) vram = isInProcessor(a.t) ? { ...own, reserved: true } : own
     else if (own && lent) vram = { used: own.used + lent.used, total: own.total + lent.total, shared: true }
     const reading = typeof a.p === 'number' && a.p >= 0 && a.p <= 100 && {
       percent: Math.round(a.p),

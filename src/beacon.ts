@@ -89,9 +89,10 @@ type WireNet = { i: string; r?: number; t?: number; a?: number }
  *  local volume (`v`): [name, size, used, 1 for the main one else 0], the main one first. */
 type WireDisk = { s?: number; u?: number; sa?: number; r?: number; w?: number; ia?: number; v?: [string, number, number, 0 | 1][] }
 /** `gp`: GPU utilisation % (`u`) and its age (`a`, ms); its name (`n`); its memory in use and in
- *  all, in bytes (`mem`), with `sh` 1 when that is the computer's own; and the number it goes by while its
+ *  all, in bytes (`mem`), with `sh` 1 when that is the computer's own, and `rs` 1 when the computer keeps it for
+ *  this one, which is in its processor; and the number it goes by while its
  *  writer runs (`k`), left out when it is 0. */
-type WireGpu = { u: number; a?: number; n?: string; mem?: [number, number]; sh?: 1; k?: number }
+type WireGpu = { u: number; a?: number; n?: string; mem?: [number, number]; sh?: 1; rs?: 1; k?: number }
 /** `gx`: each of the others, with a number of its own (`k`), and what of the first is in `tp` and `pw`: its
  *  temperature (`c`, in whole °C), its watts (`w`, to one decimal) and that it is at rest (`o` 1). With two there
  *  are some 110 characters more in the line, and with eight some 720. */
@@ -230,7 +231,7 @@ function encodeSystem(system: MacSystem | null | undefined, told: MacSystem | nu
 
 function encodeGpu({ percent, ageMs, name, vram }: GpuReading): WireGpu {
   const called = clipText(name, GPU_NAME_MAX)
-  return { u: Math.round(percent), ...opt('a', ageMs), ...(called && { n: called }), ...(vram && { mem: [vram.used, vram.total] }), ...(vram?.shared && { sh: 1 as const }) }
+  return { u: Math.round(percent), ...opt('a', ageMs), ...(called && { n: called }), ...(vram && { mem: [vram.used, vram.total] }), ...(vram?.shared && { sh: 1 as const }), ...(vram?.reserved && { rs: 1 as const }) }
 }
 
 /** A GPU in another machine's `gp` or in its `gx`; null without how busy it is. */
@@ -239,7 +240,7 @@ function decodeGpu(raw: unknown): GpuReading | null {
   const percent = gp && within(gp.u, 0, 100)
   if (!gp || percent === null) return null
   const [age, vram, name] = [ageOf(gp.a), memoryPair(gp.mem), str(gp.n, GPU_NAME_MAX)]
-  return { percent, ...(age === undefined ? {} : { ageMs: age }), ...(vram && { vram: { ...vram, ...(gp.sh === 1 ? { shared: true as const } : {}) } }), ...(name && { name }) }
+  return { percent, ...(age === undefined ? {} : { ageMs: age }), ...(vram && { vram: { ...vram, ...(gp.sh === 1 && { shared: true as const }), ...(gp.rs === 1 && { reserved: true as const }) } }), ...(name && { name }) }
 }
 
 /** The number that a GPU goes by, if it is one that there is. */

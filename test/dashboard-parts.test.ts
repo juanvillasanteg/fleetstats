@@ -569,7 +569,8 @@ describe('what readings come to', () => {
 
 describe('several GPUs', () => {
   const lines = (card: PageCard) => blockOf(card.blocks, 'others')
-  const each = (host: Host) => panelOf('gpu', host).blocks.flatMap((block) => (block.kind === 'graph' ? [{ id: block.chart.id, name: block.chart.title.text, now: block.chart.now, note: block.chart.note.text, rows: Object.fromEntries(block.rows!.map(({ name, value }) => [name, value])) }] : []))
+  const chartsIn = (host: Host) => panelOf('gpu', host).blocks.flatMap((block) => (block.kind === 'graph' ? [block.chart, ...(block.also ? [block.also] : [])] : []))
+  const each = (host: Host) => panelOf('gpu', host).blocks.flatMap((block) => (block.kind === 'graph' ? [{ id: block.chart.id, also: block.also?.id ?? null, name: block.chart.title.text, now: block.chart.now, note: block.chart.note.text, rows: Object.fromEntries(block.rows!.map(({ name, value }) => [name, value])) }] : []))
 
   test('the card is that of the first, with its name, and a line for each of the others', () => {
     const { machine, host } = named('gpus', 'mac-two')
@@ -596,7 +597,7 @@ describe('several GPUs', () => {
     for (const id of ['mac-two', 'four', 'gamer', 'laptop']) {
       const { machine, host } = named('gpus', id)
       /** What each graph says, by what it is of. */
-      const said = (host: Host) => Object.fromEntries(panelOf('gpu', host).blocks.flatMap((block) => (block.kind === 'graph' ? [block.chart, ...(block.also ? [block.also] : [])] : [])).map(({ id, series, extremes, figure }) => [id, { series, extremes, figure }]))
+      const said = (host: Host) => Object.fromEntries(chartsIn(host).map(({ id, series, extremes, figure }) => [id, { series, extremes, figure }]))
       const alone = said(ready(withSystem(machine, { gpus: undefined })))
       const all = said(host)
       assert.deepEqual(Object.fromEntries(Object.keys(alone).map((id) => [id, all[id]])), alone, id)
@@ -618,11 +619,26 @@ describe('several GPUs', () => {
     assert.equal(new Set(ids).size, 16, 'each graph has a name of its own')
   })
 
+  test('what the computer keeps for the one in its processor has its figure and no graph; of the first, and of the only one, all is said as if it were its own', () => {
+    const { machine } = named('gpus', 'gamer')
+    const vram = { used: 0.5 * 2 ** 30, total: 4 * 2 ** 30 }
+    const kinds = [vram, { ...vram, reserved: true as const }]
+    const others = kinds.map((vram) => each(ready(withSystem(machine, { gpus: [{ id: 1, percent: 3, vram }] })))[1]!)
+    assert.deepEqual(others.map(({ also, rows }) => [also, rows]), [['vram-1', {}], [null, { Memory: '0.5 of 4 GB' }]])
+    for (const gpus of [undefined, machine.system!.gpus]) {
+      const said = kinds.map((vram) => {
+        const host = ready(withSystem(machine, { gpu: { percent: 3, vram }, gpus }))
+        return JSON.stringify([overview(host.machine, fleetOf([host.machine])), cardOf(host, 'gpu'), panelOf('gpu', host)])
+      })
+      assert.equal(said[1], said[0])
+      assert.match(said[0]!, /VRAM/)
+    }
+  })
+
   test('to a screen reader each graph says which GPU it is of, on the page too; and with one there is nothing to say', () => {
     const spoken = (host: Host) => {
-      const inPanel = panelOf('gpu', host).blocks.flatMap((block) => (block.kind === 'graph' ? [block.chart, ...(block.also ? [block.also] : [])] : []))
       const onPage = cardOf(host, 'gpu')!.blocks.flatMap((block) => (block.kind === 'beside' ? block.charts : block.kind === 'graph' ? [block.chart] : []))
-      return [onPage, inPanel].map((charts) => charts.map((chart) => chart.spoken))
+      return [onPage, chartsIn(host)].map((charts) => charts.map((chart) => chart.spoken))
     }
     const of = (name: string, ...graphs: string[]): string[] => graphs.map((graph) => `${name}, ${graph}`)
     assert.deepEqual(spoken(named('gpus', 'two').host), [of('RTX 4090', 'Usage', 'VRAM'), [...of('RTX 4090', 'Usage', 'VRAM'), ...of('RTX 3060', 'Usage', 'VRAM')]])

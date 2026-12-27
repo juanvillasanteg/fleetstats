@@ -108,6 +108,17 @@ describe('answers', () => {
     assert.deepEqual(answer({ n: 'x'.repeat(200) })?.name?.length, 64)
   })
 
+  test('what the computer keeps for the GPU in its processor is told apart, by the bits of what kind Windows says it is, and by nothing else', () => {
+    const GB = 2 ** 30
+    const memory = (t: unknown, own = [GB, 4 * GB]) => parseGpuAnswer([{ i: 'a', n: 'AMD Radeon(TM) Graphics', d: own, s: [GB, 16 * GB], p: 4, t }])[0]!.reading!.vram
+    const [IN_PROCESSOR, APART, INDIRECT] = [0x20, 0x10, 0x40]
+    const own = { used: GB, total: 4 * GB }
+    for (const kind of [IN_PROCESSOR, IN_PROCESSOR + 3, IN_PROCESSOR + 0x2000]) assert.deepEqual(memory(kind), { ...own, reserved: true }, String(kind))
+    for (const kind of [undefined, 0, 3, APART, APART + 3, INDIRECT + 2]) assert.deepEqual(memory(kind), own, `it does not say so: ${kind}`)
+    for (const kind of [null, '32', '', true, [32], {}, -32, 32.5, Number.NaN, 2 ** 32 + 32, 2 ** 60, IN_PROCESSOR + APART]) assert.deepEqual(memory(kind), own, `it makes no sense: ${JSON.stringify(kind)}`)
+    for (const kind of [undefined, IN_PROCESSOR, APART, INDIRECT, 'x']) assert.deepEqual(memory(kind, [0, GB / 8]), { used: GB, total: 16.125 * GB, shared: true }, 'with next to none it borrows, as ever')
+  })
+
   test('what tells a GPU from another, and the line of nvidia-smi that is about the same one', () => {
     const [nvidia, other] = parseGpuAnswer([{ i: '0x00000000_0x0000a001', v: 4318, b: 32, d: [1, 9], p: 4 }, { i: 'a', v: 4098, b: null }])
     assert.deepEqual([nvidia!.id, nvidia!.nvidia, nvidia!.place, nvidia!.own], ['0x00000000_0x0000a001', true, 32, 9])
@@ -788,6 +799,21 @@ describe('WindowsSystemReader', () => {
     const { gpu, gpus, temp, power } = win.reader.snapshot()!
     assert.deepEqual([gpu?.name, gpu?.percent, temp, power], ['AMD Radeon(TM) Graphics', 3, undefined, { cpuW: null, gpuW: null, gpusW: 310 }])
     assert.deepEqual(gpus, [{ id: 1, percent: 99, name: RTX.n, vram: { used: GIB, total: 8 * GIB }, celsius: 84, watts: 310 }])
+  })
+
+  test('that one is in the processor changes only what is said of its memory: neither which is the first nor the watts', async () => {
+    for (const [own, first] of [[4, RTX.n], [24, BUILT_IN.n]] as const) {
+      const [said, unsaid] = await Promise.all([0x23, undefined].map(async (t) => {
+        const win = nvidiaDesktop(['99, 84, 310, 1, 8192, NVIDIA GeForce RTX 3070, 00000000:01:00.0\n'])
+        win.state.gpu = [{ ...BUILT_IN, d: [GIB, own * GIB], p: 3, t }, { ...RTX, p: 99, t: t && 0x13 }]
+        for (const at of [0, 5_000, 5_000 + SYSTEM_CADENCE.tempMs]) await refreshAt(win, at)
+        return win.reader.snapshot()!
+      }))
+      const inProcessor = [said!.gpu!, ...said!.gpus!].filter(({ vram }) => vram!.reserved)
+      assert.deepEqual([said!.gpu!.name, inProcessor.map(({ name }) => name)], [first, [BUILT_IN.n]])
+      delete inProcessor[0]!.vram!.reserved
+      assert.deepEqual(said, unsaid)
+    }
   })
 
   test('none of NVIDIA: nvidia-smi is not run', async () => {

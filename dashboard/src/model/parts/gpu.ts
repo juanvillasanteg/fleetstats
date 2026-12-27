@@ -80,7 +80,7 @@ export function wattsOfEach(machine: MachineView): Block[] {
 }
 
 /** Each GPU of several, in a card of its own: its use, its memory, and what more it is at. Only the first also has its
- *  highest, its lowest and its average, and a graph of what it borrows. */
+ *  highest, its lowest and its average, and a graph of its memory when that is the computer's. */
 function each(host: Host, laptop: boolean): Block[] {
   const { machine } = host
   const names = namesOf(machine)
@@ -90,7 +90,8 @@ function each(host: Host, laptop: boolean): Block[] {
     if (!load) return []
     const own = (chart: Chart): Chart => ({ ...graphOf(name, chart), ...(!isFirst && { id: `${chart.id}-${i}` }) })
     const chart: Chart = { ...own(load), title: noteOf(name), named: true }
-    const vram = isFirst || !one.machine.system?.gpu?.vram?.shared ? memory(one, memoryUsed) : null
+    const { shared, reserved } = one.machine.system?.gpu?.vram ?? {}
+    const vram = isFirst || !(shared || reserved) ? memory(one, memoryUsed) : null
     return [{ kind: 'graph', chart, axes: true, height: EACH, ...(vram && { also: own(vram) }), rows: rowsOf(one, vram !== null), ...(!isFirst && { brief: true }) }]
   })
 }
@@ -104,8 +105,7 @@ function lines(machine: MachineView): Block[] {
 
 /** The first one, as if there were no other, but for a screen reader. */
 function first(host: Host): CardView {
-  const name = othersOf(host.machine).length ? namesOf(host.machine)[0]! : null
-  const own = (chart: Chart | null): Chart | null => (chart && name !== null ? graphOf(name, chart) : chart)
+  const own = (chart: Chart | null): Chart | null => (chart && othersOf(host.machine).length ? graphOf(namesOf(host.machine)[0]!, chart) : chart)
   const [load, vram] = [own(usage(host)), own(memory(host))]
   if (load && vram) return { figure: null, note: noteOf(), wide: true, blocks: [{ kind: 'beside', charts: [load, vram] }] }
   // It is there, as there are others beside it.

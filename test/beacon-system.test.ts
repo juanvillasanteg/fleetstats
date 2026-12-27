@@ -212,6 +212,17 @@ describe('several GPUs', () => {
     assert.deepEqual(decodeBeacon(lineOf(system))!.system, JSON.parse(JSON.stringify(system)))
   })
 
+  test('what the computer keeps for one goes with its memory, in a key that earlier versions leave out', () => {
+    const kept = { used: 5, total: 9, reserved: true as const }
+    const line = lineOf(several([other(1, { vram: kept })], { percent: 12, vram: kept }))
+    assert.deepEqual([decodeBeacon(line)!.system!.gpu!.vram, decodeBeacon(line)!.system!.gpus![0]!.vram], [kept, kept])
+    const unsaid = lineOf(several([other(1, { vram: { used: 5, total: 9 } })], { percent: 12, vram: { used: 5, total: 9 } }))
+    assert.equal(line.length - unsaid.length, 2 * ',"rs":1'.length)
+    for (const old of [v100, v110]) assert.deepEqual(old.decodeBeacon(line), old.decodeBeacon(unsaid))
+    const read = (rs: unknown) => decodeBeacon(BEACON_PREFIX + JSON.stringify({ ...wireOf(unsaid), gx: [{ k: 1, u: 7, mem: [5, 9], rs }] }))!.system!.gpus![0]!.vram
+    assert.deepEqual([read(1), read(0), read('yes'), read(null)], [kept, { used: 5, total: 9 }, { used: 5, total: 9 }, { used: 5, total: 9 }])
+  })
+
   test('with one there is nothing more in the line than there was', () => {
     const line = lineOf(several([]))
     assert.equal(line, lineOf({ ...SYSTEM, gpu: several([]).gpu }))
