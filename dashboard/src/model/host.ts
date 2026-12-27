@@ -7,7 +7,7 @@ import { degrees, diskSize, memoryOf as usedOf, speed, watts } from '../text/fig
 import { figure, say, type Key } from '../text/index.ts'
 import { moreOf } from './add.ts'
 import type { Age } from './coming.ts'
-import { label, modelName, parentOf, seriesOf, systemOf, tagOf, type Fleet, type Machine, type System } from './fleet.ts'
+import { label, modelName, parentOf, seriesOf, systemOf, tagOf, userAndSystemOf, type Fleet, type Machine, type System } from './fleet.ts'
 import type { Read } from './graph.ts'
 import { troubleStory, troubleTitle } from './ssh.ts'
 import { isAlarming, isRead, limitOf, memoryOf, statusOf, type Level } from './status.ts'
@@ -28,6 +28,9 @@ export type Graph = Spec & {
   red: boolean
   /** The line under the graph. */
   note: string
+  /** What it is made of, from the bottom up: what the programs take of the processor and what the system does, for a
+   *  host that tells them apart. */
+  parts?: readonly Pick<Spec, 'series' | 'now'>[]
 }
 /** One figure with its name, and how full it is where it is something that fills up. `part` is the
  *  component it belongs to: a GPU has its memory in its own panel. */
@@ -96,9 +99,10 @@ function graphsOf(machine: Machine, guest: boolean, fleet: Fleet): Graph[] {
   if (cpu.percent !== null || load) {
     const estimated = cpu.source === 'load'
     const cores = some(host.cores ?? cpu.perCore?.length, (count) => say('note.cores', { count }))
+    const parts = userAndSystemOf(machine, fleet)
     graphs.push({
       part: 'cpu', name: say('part.cpu'), now: cpu.percent, red: isAlarming(health.cpu), alarm: isAlarming(health.cpu), limit: limitOf(machine, 'cpu', fleet.thresholds),
-      series: load ?? NOTHING, top: 100, fills: false,
+      series: load ?? NOTHING, top: 100, fills: false, ...(parts && { parts }),
       note: joined(estimated ? [say('note.estimated'), cores] : [heat(temp?.cpuC), some(power?.cpuW, watts)]) || (cores ?? '')
     })
   }
@@ -185,8 +189,12 @@ export function cardOf(machine: Machine, fleet: Fleet, coming: Age | null = null
   }
 }
 
-/** A graph's figure and the line under it, now or in the stretch being read. */
-export function shown(graph: Graph, read: Read | null): { figure: string; note: string; red: boolean } {
+/** What is drawn of a graph: its parts, if it has them, on its own scale and red when it is, and last the whole. */
+export const specsOf = (graph: Graph): readonly Spec[] => [...(graph.parts ?? []).map((part) => ({ ...graph, ...part })), graph]
+
+/** A graph's figure and the line under it, now or in the stretch being read: those of the whole. */
+export function shown(graph: Graph, reads: readonly Read[] | null): { figure: string; note: string; red: boolean } {
+  const read = reads?.at(-1)
   const value = read ? read.value : graph.now
   return {
     figure: value === null ? '–' : figure(Math.round(value)),

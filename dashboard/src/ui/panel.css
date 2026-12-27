@@ -58,7 +58,7 @@ small { font-size: 11px; font-weight: 400; color: var(--muted); }
 /* Palettes: a colour for each component, the same in the overview and inside a host, and one for the
    second of two in the same graph (-2). The first rule says everything there is in a graph, because the
    samples of the settings have one palette inside another.
-     --strong, --faint  how much of its colour an average takes, and up to the highest
+     --strong, --faint  how much of its colour an average takes, and what is under the edge of what fills up
      --lit              the same for the newest, on white, or on black in a light theme
      --second, --hung   how much of its own the second of two takes, on top of the first or hanging
      --marks            how much of it the letter or the arrow of each of the two takes

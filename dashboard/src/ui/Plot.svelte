@@ -3,7 +3,7 @@
 <script lang="ts">
   import type { Look } from '../charts/plan.ts'
   import { slotAt } from '../charts/slots.ts'
-  import { divideAll, labelOf, readAt, type Read, type Toned } from '../model/graph.ts'
+  import { divideAll, labelOf, readAt, whenOf, type Read, type Toned } from '../model/graph.ts'
   import { say } from '../text/index.ts'
   import { stepTo } from './keys.ts'
   import Layers from './Layers.svelte'
@@ -56,7 +56,7 @@
   aria-valuemin={1}
   aria-valuemax={count}
   aria-valuenow={(at ?? count - 1) + 1}
-  aria-valuetext={reads ? say('graph.then', { span: reads[0]!.when, value: words(reads) }) : say('graph.now', { value: words(null) })}
+  aria-valuetext={reads ? say('graph.then', { span: whenOf(reads), value: words(reads) }) : say('graph.now', { value: words(null) })}
   bind:contentRect={box}
   onpointermove={point}
   onpointerleave={() => (lit = null)}

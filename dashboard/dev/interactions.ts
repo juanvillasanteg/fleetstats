@@ -165,6 +165,27 @@ async function apart(one: Locator, other: Locator, style: string): Promise<numbe
   assert.ok(a.length && (style === 'bars' || a.length === b.length), `${style}: ${a.length} and ${b.length}`)
   return Math.min(...(style === 'bars' ? [Math.abs(a[0]! - b[0]!)] : a.map((light, i) => Math.abs(light - b[i]!))))
 }
+/** The layers of a graph of two parts: the whole, and the first part over it. */
+const layersOf = (where: Locator): Locator => where.locator('.over:has(> svg)')
+/** How high the last bar of each of them is, in % of the graph. */
+const tallOf = (where: Locator): Promise<number[]> =>
+  layersOf(where).evaluateAll((all) => all.map((layer) => (layer.querySelector<SVGPathElement>('.mean.now')!.getBBox().height / layer.clientHeight) * 100))
+/** Checks that both can be told apart by how light they are, over a limit too, and gives the inks that the bars have. */
+async function partsApart(where: Locator, style: string, name: string): Promise<string[]> {
+  const [whole, part] = [0, 1].map((i) => layersOf(where).nth(i)) as [Locator, Locator]
+  if (style !== 'bars') {
+    // The last colours of each are of what is over its limit.
+    const far = await apart(whole, part, style)
+    assert.ok(far >= 15, `${name}: ${Math.round(far)}`)
+    return []
+  }
+  const inks = await part.locator('.mean').evaluateAll((all) => all.map((bars) => bars.getAttribute('class')!))
+  for (const ink of inks) {
+    const [behind, front] = await Promise.all([whole, part].map(async (layer) => (await lightness(layer.locator(`[class="${ink}"]`), 'fill'))[0]!))
+    assert.ok(Math.abs(behind! - front!) >= 15, `${name}, ${ink}: ${[behind, front].map((light) => Math.round(light!))}`)
+  }
+  return inks
+}
 /** The hue of a colour in OKLCH, in degrees, and how much of it there is. */
 function hueOf([r, g, b]: number[]): { hue: number; chroma: number } {
   const [l, m, s] = [0.4122 * r! + 0.5363 * g! + 0.0514 * b!, 0.2119 * r! + 0.6807 * g! + 0.1074 * b!, 0.0883 * r! + 0.2817 * g! + 0.63 * b!].map(Math.cbrt) as [number, number, number]
@@ -212,15 +233,27 @@ async function read(page: Page, times = 1): Promise<void> {
   await page.evaluate((times) => { for (let i = 0; i < times; i += 1) window.fake.read() }, times)
   await later(page)
 }
-/** Goes over every stretch of a graph with the arrow keys, from the first one, and has `look` see what it says
- *  of each. */
-async function along(page: Page, plot: Locator, look: (said: string) => Promise<void>): Promise<void> {
+/** What the graph in `where` says to a screen reader, and the texts of each of these there. They are read at once:
+ *  with no reading for a while the panel draws itself again, and the graph can move on between two looks. */
+type Told = { heard: string; written: string[][] }
+async function told(where: Locator, ...what: string[]): Promise<Told> {
+  const { heard, written } = await where.evaluate((where, what) => ({
+    heard: where.querySelector('.plot')!.getAttribute('aria-valuetext')!,
+    written: what.map((one) => [...where.querySelectorAll<HTMLElement>(one)].map((text) => text.innerText))
+  }), what)
+  return { heard: plain(heard), written: written.map((texts) => texts.map(plain)) }
+}
+/** The same of every stretch of the graph, going over it with the arrow keys from the first one. */
+async function along(page: Page, where: Locator, ...what: string[]): Promise<Told[]> {
+  const plot = where.locator('.plot')
   await plot.focus()
   await page.keyboard.press('Home')
+  const all: Told[] = []
   for (let left = Number(await plot.getAttribute('aria-valuemax')); left > 0; left -= 1) {
-    await look(plain((await plot.getAttribute('aria-valuetext'))!))
+    all.push(await told(where, ...what))
     await page.keyboard.press('ArrowRight')
   }
+  return all
 }
 /** One more, in which their processors are at `load`. */
 async function readAt(page: Page, load: number): Promise<void> {
@@ -589,11 +622,11 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       const behind = page.locator('[data-layer="overview"] .plot').first()
       assert.equal(await behind.locator('.mean').count() > 0, true, 'bars to begin with')
       await settings.getByRole('button', { name: 'Lines' }).click()
-      assert.equal(await behind.locator('path.line').count(), 1)
+      assert.equal(await behind.locator('path.line').count(), 2, 'of the processor, one on the other')
       await settings.getByRole('button', { name: 'Heatmap' }).click()
       assert.equal(await behind.locator('stop.h4').count() > 0, true)
       await settings.getByRole('button', { name: 'Pixels' }).click()
-      assert.equal(await behind.locator('path.pixels').count(), 1)
+      assert.equal(await behind.locator('path.pixels').count(), 2)
       await settings.getByRole('button', { name: 'Every 500 ms' }).click()
       assert.deepEqual(await watched(page), { id: null, intervalMs: 500 })
       assert.match(await settings.innerText(), /uses more CPU/)
@@ -1638,8 +1671,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
             assert.equal(await load.locator('h2 b').innerText(), `${total}%`)
             if (style === 'bars') {
               // And so it is drawn, the whole of it: the average of six hours would hardly move.
-              const tall = await load.locator('.over').first().locator('.mean.now').evaluate((bar) => ((bar as SVGPathElement).getBBox().height / bar.closest('.plot')!.clientHeight) * 100)
-              assert.ok(Math.abs(tall - total) < 0.1, `${minutes}: ${tall}`)
+              const [tall] = await tallOf(load)
+              assert.ok(Math.abs(tall! - total) < 0.1, `${minutes}: ${tall}`)
             }
             // Each core, by its own figure.
             const core = sheet(page).locator('ol li').nth(i)
@@ -1861,6 +1894,79 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.equal(await sheet(page).locator('nav button[aria-current]').getAttribute('aria-label'), 'GPU')
     }))
 
+  test('the bars of the processor in the overview are its programs and its system too, in the last one with each reading, and they say what it all is', () =>
+    on({ live: false, clock: 'stopped' }, async (page) => {
+      const cpu = graph(page, 'linux-amd', 'cpu')
+      const plot = cpu.locator('.plot')
+      for (const minutes of [5, 30, 360]) {
+        await choose(page, { minutes })
+        await plot.waitFor()
+        const users = new Set<number>()
+        for (const total of [60, 20, 45]) {
+          await readAt(page, total)
+          const [whole, user] = await tallOf(cpu)
+          assert.ok(Math.abs(whole! - total) < 0.1 && user! > 1 && user! < total - 1, `${minutes}: ${user} of ${whole}, at ${total}`)
+          users.add(user!)
+          assert.deepEqual([await said(plot), plain(await cpu.locator('.figure').innerText())], [`Now: ${total}%`, `${total}%`])
+        }
+        assert.equal(users.size, 3)
+        assert.equal(await cpu.locator('li').count(), 0, 'which is which is told on its page')
+      }
+      // Any other, by its average.
+      const box = (await plot.boundingBox())!
+      await page.mouse.move(box.x + 8, box.y + 30)
+      await page.waitForFunction(() => document.querySelector('.reading'))
+      assert.match(await said(plot), /^\d\d:\d\d-\d\d:\d\d: \d+%$/)
+      assert.match(await cpu.innerText(), /^CPU\s+\d+\s*%\s+\d\d:\d\d-\d\d:\d\d$/)
+      assert.equal(await page.locator('.reading').count(), 2, 'both parts of it, and no other graph')
+    }))
+
+  test('a screen reader hears the time that is written, also of what has no parts just then', () =>
+    on({ live: false, scene: 'linux', clock: true, prefs: { [PREFS]: { style: 'lines' } } }, async (page) => {
+      // Neither those of the processor in the first half, nor the watts of the GPU for a while.
+      await page.evaluate(() => window.fake.change((machines) => machines.map(({ history, ...machine }) => ({ ...machine, history: { ...history, ...(history.cs && { cs: history.cs.map((part, i) => (i < 180 ? null : part)) }), ...(history.gw && { gw: history.gw.map((part, i) => (i > 90 && i < 150 ? null : part)) }) } }))))
+      await become(page, 'hidden')
+      await become(page, 'visible')
+      const cpu = graph(page, 'local', 'cpu')
+      const hears = async (where: Locator, written: string): Promise<void> => {
+        await layersOf(where).first().or(where.locator('.half').first()).waitFor()
+        const times = (await along(page, where, written)).map(({ heard, written }) => [/^[\d:-]+(?=: )/.exec(heard)?.[0], ...written[0]!])
+        assert.ok(times.length > 20)
+        assert.deepEqual(times.filter(([heard, seen, ...more]) => heard !== seen || more.length), [], written)
+        await page.keyboard.press('Escape')
+      }
+      await layersOf(cpu).nth(2).waitFor({ state: 'attached' })
+      await hears(cpu, '.note')
+      await page.locator('[data-id="local"] [data-part="power"]').click()
+      await hears(sheet(page).locator('[data-graph="power"]'), 'th.now')
+      await sheet(page).locator('nav button[aria-label="Network"]').click()
+      await hears(sheet(page).locator('[data-graph="network"]'), 'th.now')
+      await sheet(page).locator('nav button[aria-label="CPU"]').click()
+      await hears(sheet(page).locator('[data-graph="tot"]'), 'h2 > small')
+    }))
+
+  test('what is under the programs\' part of a line is of the ground that lights up under the pointer', async () =>
+    void (await Promise.all((['dark', 'light'] as const).map((theme) => on({ live: false, theme, prefs: { [PREFS]: { style: 'lines' } } }, async (page) => {
+      const cpu = graph(page, 'linux-amd', 'cpu')
+      const grounds = (): Promise<string[]> => cpu.evaluate((tap) => [getComputedStyle(tap.querySelector('.under')!).fill, getComputedStyle(tap, '::before').backgroundColor, getComputedStyle(tap.closest('.card')!).backgroundColor])
+      const [before, , card] = await grounds()
+      assert.equal(before, card)
+      await cpu.locator('.plot').hover()
+      const [under, ground, own] = await grounds()
+      assert.deepEqual([under, own], [ground, card])
+      assert.notEqual(under, before)
+    })))))
+
+  test('one that does not tell them apart has one bar in the overview, and so has every other graph there', () =>
+    on({ live: false, scene: 'linux', clock: true }, async (page) => {
+      const layers = (host: string, part: string): Promise<number> => graph(page, host, part).locator('.plot svg').count()
+      await graph(page, 'server', 'cpu').locator('.mean').first().waitFor({ state: 'attached' })
+      await read(page)
+      assert.deepEqual(await Promise.all([layers('local', 'cpu'), layers('server', 'cpu'), layers('local', 'gpu'), layers('local', 'memory')]), [2, 1, 1, 1])
+      const inks = await page.locator('.host :is([data-part="cpu"], [data-part="gpu"]) .plot path').evaluateAll((all) => [...new Set(all.map((bars) => bars.classList[0]))])
+      assert.deepEqual(inks, ['mean'])
+    }))
+
   test('the watts of both chips are one on top of the other, and pointing at them says each one and the total of that moment', () =>
     on({ ...at('local', 'power'), scene: 'linux', clock: true }, async (page) => {
       const pair = sheet(page).locator('[data-graph="power"]')
@@ -1896,17 +2002,9 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
           await sheet(page).locator('td').first().waitFor()
           const swatches = await lightness(sheet(page).locator('table i'), 'backgroundColor')
           assert.ok(Math.abs(swatches[0]! - swatches[1]!) >= 15, `${colors}: ${swatches.map(Math.round)}`)
-          if (style !== 'bars') {
-            const layers = sheet(page).locator('[data-graph="power"] .over')
-            const far = await apart(layers.nth(0), layers.nth(1), style)
-            assert.ok(far >= 15, `${colors}: ${Math.round(far)}`)
-            continue
-          }
+          const inks = await partsApart(sheet(page).locator('[data-graph="power"]'), style, colors)
           // The newest bar, which is lit, and any other.
-          for (const now of ['.now', ':not(.now)']) {
-            const [whole, part] = await lightness(sheet(page).locator(`[data-graph="power"] .mean${now}`), 'fill').then((all) => [all[0]!, all.at(-1)!])
-            assert.ok(Math.abs(whole! - part!) >= 15, `${colors}, ${now}: ${[whole, part].map((l) => Math.round(l!))}`)
-          }
+          if (style === 'bars') assert.equal(inks.length, 2, `${colors}: ${inks}`)
         }
       }))
 
@@ -1918,17 +2016,27 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
           await load.locator('li i').nth(1).waitFor()
           const [user, system] = await lightness(load.locator('li i'), 'backgroundColor')
           assert.ok(Math.abs(user! - system!) >= 15, `${colors}: ${[user, system].map((light) => Math.round(light!))}`)
-          const layers = load.locator('.over:has(> svg)')
-          if (style !== 'bars') {
-            // The last colours of each are of what is over its limit.
-            const far = await apart(layers.nth(0), layers.nth(1), style)
-            assert.ok(far >= 15, `${colors}: ${Math.round(far)}`)
-            continue
-          }
-          for (const which of ['.over.now', '.over:not(.now)', ':not(.over)']) {
-            const [whole, part] = [(await lightness(layers.nth(0).locator(`.mean${which}`), 'fill'))[0]!, (await lightness(layers.nth(1).locator(`.mean${which}`), 'fill'))[0]!]
-            assert.ok(Math.abs(whole - part) >= 15, `${colors}, ${which}: ${[whole, part].map(Math.round)}`)
-          }
+          const inks = await partsApart(load, style, colors)
+          if (style === 'bars') assert.deepEqual([inks.filter((ink) => ink.includes('over')).length, inks.some((ink) => !ink.includes('over'))], [2, true], String(inks))
+        }
+      }))
+
+    test(`and so they do in the overview, however high it is, as ${style}, in every palette of the ${theme} theme`, () =>
+      on({ live: false, scene: 'limit', theme }, async (page) => {
+        const load = graph(page, 'local', 'cpu')
+        for (const colors of COLORS) {
+          await choose(page, { colors, style })
+          await layersOf(load).nth(1).waitFor()
+          // From nothing to its limit, for there to be a bar in each colour.
+          await page.evaluate(() => window.fake.change((machines) => machines.map((machine) => {
+            const cpu = machine.history.cpu.map((_, i, { length }) => (100 * i) / length)
+            return { ...machine, history: { ...machine.history, cpu, ...(machine.history.cs && { cs: cpu.map((value) => value * 0.4) }) } }
+          })))
+          await become(page, 'hidden')
+          await become(page, 'visible')
+          await drawn(page)
+          const inks = await partsApart(load, style, colors)
+          if (style === 'bars') assert.deepEqual(inks.sort(), [...(BY_HEIGHT.has(colors) ? [0, 1, 2, 3, 4].map((step) => `mean h${step}`) : ['mean']), 'mean over', 'mean over now'], colors)
         }
       }))
 
@@ -2021,7 +2129,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('a palette is the same in the overview and inside a host', () =>
     on({ live: false }, async (page) => {
-      const inks = (where: Locator, what: string): Promise<string[]> => where.locator(what).evaluateAll((all) => [...new Set(all.map((one) => `${getComputedStyle(one).getPropertyValue('--tone')} ${getComputedStyle(one).getPropertyValue('--strong')}`))].sort())
+      const inks = (where: Locator, what: string): Promise<string[]> => where.locator(what).evaluateAll((all) => [...new Set(all.map((one) => `${['--tone', '--strong'].map((name) => getComputedStyle(one).getPropertyValue(name)).join(' ')} ${one instanceof SVGPathElement ? getComputedStyle(one).fill : ''}`))].sort())
       const overview = page.locator('[data-layer="overview"] [data-id="linux-amd"]')
       const seen = new Set<string>()
       for (const colors of COLORS) {
@@ -2400,7 +2508,6 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         await page.mouse.move(box.x + 6, box.y + 60)
         await page.waitForFunction(() => document.querySelector('.reading'))
         assert.notDeepEqual(await parts(), now)
-        assert.equal(await where.locator('.peak').count(), 0, 'and nothing over them')
         await page.mouse.move(2, 2)
         if (figure === '.big') await where.locator('h2 button').click()
       }
@@ -2411,21 +2518,20 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     on({ ...at('local'), scene: 'limit', clock: true }, async (page) => {
       const load = sheet(page).locator('[data-graph="tot"]')
       for (const where of [card(page, 'cpu'), load]) {
-        const plot = where.locator('.plot')
         await where.locator('li').first().waitFor()
-        const shares: number[] = []
-        const look = async (said: string): Promise<void> => {
-          const [user, system, total] = /User (\d+)%, System (\d+)%, Total (\d+)%$/.exec(said)?.slice(1).map(Number) ?? assert.fail(said)
-          assert.deepEqual([user! + system!, (await where.locator('li').allInnerTexts()).map((text) => Number(/\d+/.exec(text)![0]))], [total, [user, system]])
-          if (total! > 85) shares.push(system!)
+        /** The system's part, if it is at its limit. */
+        const shareOf = ({ heard, written: [parts] }: Told): number[] => {
+          const [user, system, total] = /User (\d+)%, System (\d+)%, Total (\d+)%$/.exec(heard)?.slice(1).map(Number) ?? assert.fail(heard)
+          assert.deepEqual([user! + system!, parts!.map((text) => Number(/\d+/.exec(text)![0]))], [total, [user, system]])
+          return total! > 85 ? [system!] : []
         }
-        await look(plain((await plot.getAttribute('aria-valuetext'))!))
-        assert.equal(shares.length, 1, 'it is at its limit now')
-        await along(page, plot, look)
+        assert.equal(shareOf(await told(where, 'li')).length, 1, 'it is at its limit now')
+        const shares = (await along(page, where, 'li')).flatMap(shareOf)
         assert.ok(shares.length > 15 && Math.min(...shares) < 10 && Math.max(...shares) > 30, String(shares))
         // As high as the two together, and the programs' part, which goes over it.
-        const [whole, user] = await where.locator('.over:has(> svg)').evaluateAll((all) => all.map((layer) => layer.querySelector<SVGPathElement>('.mean.over.now')!.getBBox().height))
+        const [whole, user] = await tallOf(where)
         assert.ok(user! > 40 && whole! > user! * 1.4, `${user} of ${whole}`)
+        assert.equal(await layersOf(where).locator('.mean.over.now').count(), 2)
         if (where !== load) await where.locator('h2 button').click()
       }
     }))
@@ -2434,8 +2540,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     on({ ...at('server'), scene: 'linux', clock: true }, async (page) => {
       const load = sheet(page).locator('[data-graph="tot"]')
       for (const where of [card(page, 'cpu'), load]) {
-        // With how high it got, as it was, once it is drawn.
-        await where.locator('.peak').first().waitFor({ state: 'attached' })
+        await where.locator('.mean').first().waitFor({ state: 'attached' })
         await read(page)
         assert.deepEqual([await where.locator('.over').count(), await where.locator('li').count()], [0, 0])
         if (where !== load) await where.locator('h2 button').click()
@@ -2451,14 +2556,13 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await become(page, 'hidden')
       await become(page, 'visible')
       await load.locator('.over').nth(2).waitFor({ state: 'attached' })
-      const kinds: string[] = []
-      await along(page, load.locator('.plot'), async (words) => {
-        const said = words.replace(/^[\d:-]+: /, '')
-        const [user, system, total] = (await Promise.all([load.locator('li').nth(0).innerText(), load.locator('li').nth(1).innerText(), load.locator('h2 b').innerText()])).map((text) => /\d+|–/.exec(text)![0])
+      const kinds = (await along(page, load, 'li', 'h2 b')).map(({ heard, written }) => {
+        const said = heard.replace(/^[\d:-]+: /, '')
+        const [user, system, total] = written.flat().map((text) => /\d+|–/.exec(text)![0])
         const apart = /^User (\d+)%, System (\d+)%, Total (\d+)%$/.exec(said)
         if (apart) assert.deepEqual([Number(apart[1]) + Number(apart[2]), apart.slice(1)], [Number(apart[3]), [user, system, total]], said)
         else assert.deepEqual([said, user, system], [`Total ${total}%`, '–', '–'])
-        kinds.push(apart ? 'apart' : 'whole')
+        return apart ? 'apart' : 'whole'
       })
       const first = kinds.indexOf('apart')
       assert.ok(first > 9 && first < 13 && !kinds.includes('whole', first), String(kinds))
@@ -2686,9 +2790,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await page.waitForFunction(() => document.querySelector('.reading'))
       const after = await figures()
       assert.deepEqual(after.flatMap((text, i) => (text === before[i] ? [] : [i + 1])), [3])
-      // Of when it is and, under it, how high it got then, which is not drawn: whole in the narrowest, and nothing moves.
+      // Of when it is and, under it, how high it got then: whole in the narrowest, and nothing moves.
       assert.match(await note.innerText(), /^\d\d:\d\d-\d\d:\d\d\nup to \d+%$/)
-      assert.equal(await sheet(page).locator('ol .peak').count(), 0)
       for (const width of [406, 300, 264]) {
         await page.setViewportSize({ width, height: 900 })
         await one(3).locator('.plot').hover({ position: { x: 4, y: 8 } })

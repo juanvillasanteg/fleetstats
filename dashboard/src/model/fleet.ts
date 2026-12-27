@@ -2,7 +2,7 @@
 import type { FleetThresholds, MachineView, MinuteFigure, Minutes } from '../../../src/model.ts'
 import { GAP_MS, MINUTE_MS } from '../../../src/history.ts'
 import { label } from '../../../src/host-label.ts'
-import { known, newestIn, type Series } from '../charts/slots.ts'
+import { endsAt, known, newestIn, NOTHING, type Series } from '../charts/slots.ts'
 import { cutAt, endOf, type Past } from '../data/past.ts'
 import { say } from '../text/index.ts'
 
@@ -173,6 +173,20 @@ export function closelyOf(machine: Machine, name: SeriesName): Series | null {
   if (!past?.kept) return seriesOf(machine, name)
   const kept = cutAt(past.kept, history.t[0] ?? Number.POSITIVE_INFINITY)
   return seriesOf({ ...machine, past: { ...past, kept } }, name)
+}
+
+/** What there is of something, and what it is at. */
+type Told = { series: Series; now: number | null }
+/** What the programs take of the processor and what the system does, which come to the whole as they are shown. Null
+ *  for a host that does not tell them apart: its load is estimated, or it has an earlier version. */
+export function userAndSystemOf(machine: Machine, { period, now }: Pick<Fleet, 'period' | 'now'>): readonly [user: Told, system: Told] | null {
+  const { percent, system = null } = machine.cpu
+  const series = seriesOf(machine, 'sys')
+  // Not in this reading, but in others that are looked at.
+  const isTold = system !== null || (series !== null && endsAt(series, newestIn(series.v)) > now - period)
+  if (!isTold) return null
+  const left = percent !== null && system !== null ? Math.round(percent) - Math.round(system) : null
+  return [{ series: seriesOf(machine, 'user') ?? NOTHING, now: left }, { series: series ?? NOTHING, now: system }]
 }
 
 export type System = 'mac' | 'windows' | 'linux'

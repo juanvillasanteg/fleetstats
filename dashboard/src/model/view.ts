@@ -11,7 +11,7 @@ import { say } from '../text/index.ts'
 import type { Age } from './coming.ts'
 import type { Days } from './days.ts'
 import { seriesOf, type Fleet, type Machine, type SeriesName } from './fleet.ts'
-import { divide, type Estimate, type Read } from './graph.ts'
+import { divide, whenOf, type Estimate, type Read } from './graph.ts'
 import { coveredOf, summaryOf } from './history.ts'
 import type { Part } from './host.ts'
 import type { Processes, Weight } from './processes.ts'
@@ -349,7 +349,7 @@ export function sumsOf(pair: Pair, reads: readonly Read[] | null): Sums {
    *  over all that is known of it. */
   const ranges = charts.map((chart) => (chart === pair.whole && chart.told !== longest ? null : chart.range))
   const all: (Column & { cells: (string | null | undefined)[] })[] = [
-    { id: 'now', text: reads ? reads[0]!.when : say('block.nowTitle'), cells: charts.map((chart, i) => valueOf(chart, reads?.[i])) },
+    { id: 'now', text: reads ? whenOf(reads) : say('block.nowTitle'), cells: charts.map((chart, i) => valueOf(chart, reads?.[i])) },
     { id: 'low', text: say('block.low'), cells: ranges.map((range) => range?.low) },
     { id: 'mean', text: say('block.average'), cells: ranges.map((range) => range?.mean) },
     { id: 'high', text: say('block.high'), cells: ranges.map((range) => range?.high) },

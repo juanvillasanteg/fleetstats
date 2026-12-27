@@ -300,7 +300,7 @@ describe('the minutes and the readings as one', () => {
     const { high, highAt, low, lowAt } = summaryOf(series(machine), 6 * HOUR, NOW)!
     assert.deepEqual([high, low], [99, 1])
     assert.ok(Math.abs(highAt - (NOW - 3 * HOUR)) <= MIN && Math.abs(lowAt - (NOW - 4 * HOUR)) <= MIN)
-    // A bar goes up to it, and a line through it.
+    // A bar says it, and a line goes through it.
     const spike = slotsOf(series(machine), frameOf(6 * HOUR, 30, NOW)).filter((slot) => slot!.peak === 99)
     assert.deepEqual([spike.length, spike[0]!.pick], [1, 99])
   })
@@ -506,7 +506,7 @@ describe('what was only estimated of the processor', () => {
   const chart = (machine: Machine, hours: number) => chartOf(fleetOf(inPeriod(machine, hours), hours), 'tot', { title: 'Usage', now: machine.cpu.percent })!
   /** All that is drawn of it, from the lowest to the highest, in every style. */
   const drawn = (machine: Machine, hours: number): number[] => {
-    const all = STYLES.flatMap((style) => divideAll([chart(machine, hours)], style, 300, hours * HOUR, NOW)[0]!.slots.flatMap((slot) => (slot ? [slot.mean, slot.peak, slot.pick] : [])))
+    const all = STYLES.flatMap((style) => divideAll([chart(machine, hours)], style, 300, hours * HOUR, NOW)[0]!.slots.flatMap((slot) => (slot ? [slot.mean, slot.peak ?? slot.mean, slot.pick] : [])))
     return [Math.min(...all), Math.max(...all)]
   }
   const extremes = (machine: Machine, hours: number): (string | null)[] => {
@@ -541,11 +541,11 @@ describe('what was only estimated of the processor', () => {
     for (const hours of PERIODS) assert.deepEqual(drawn(machine, hours), [30, 30], `${hours} h`)
   })
 
-  test('leaves the last bar to the reading that has just been measured, also with nothing over it', () => {
+  test('leaves the last bar to the reading that has just been measured', () => {
     for (const before of [5 * SEC, 20 * SEC]) for (const hours of PERIODS) for (const style of ['bars', 'pixels'] as const) {
       const machine = at30(past(1, (ago) => (ago === before ? ESTIMATE : ago ? null : MEASURED), 5 * SEC))
       const { slots, frame } = divideAll([chart(machine, hours)], style, 300, hours * HOUR, NOW)[0]!
-      assert.deepEqual([slots.at(-1)!.mean, slots.at(-1)!.peak, frame.newest, slots.filter(Boolean).length], [30, 30, NOW, 1], `${style}, ${hours} h`)
+      assert.deepEqual([slots.at(-1), frame.newest, slots.filter(Boolean).length], [{ mean: 30, pick: 30, at: NOW }, NOW, 1], `${style}, ${hours} h`)
     }
   })
 

@@ -34,12 +34,13 @@ export type Frame = { n: number; step: number; start: number; end: number; newes
 export type Span = { from: number; to: number }
 export const isIn = (spans: readonly Span[], at: number): boolean => spans.some(({ from, to }) => at > from && at <= to)
 
-/** What was read in one stretch. `mean` and `peak` are its bar; `pick`, read at `at`, is the
- *  reading that stands out most, which a line goes through so that no spike is lost. The last
- *  bar has the newest reading in all of them, but the peak (model/graph.ts). */
+/** What was read in one stretch. `mean` is its bar; `pick`, read at `at`, is the reading that stands out
+ *  most, which a line goes through so that no spike is lost. The last bar has the newest reading in both
+ *  (model/graph.ts). */
 export type Slot = {
   mean: number
-  peak: number
+  /** How high it got, where that is told. It is never drawn. */
+  peak?: number
   pick: number
   at: number
   /** Of a part, the average of all that it is a part of: a bar has the colour of that. */
@@ -102,7 +103,7 @@ export function slotsOf(series: Series, frame: Frame): (Slot | null)[] {
     if (slot) {
       slot.mean += value * ms
       slot.at += ms
-      if (top > slot.peak) slot.peak = top
+      if (top > slot.peak!) slot.peak = top
     } else slots[k] = { mean: value * ms, peak: top, pick: value, at: ms }
   }
   for (const slot of slots) if (slot) slot.mean /= slot.at
@@ -146,7 +147,7 @@ function fill(slots: (Slot | null)[], frame: Frame, before: { at: number; value:
     const at = frame.start + (k + 0.5) * frame.step
     if ((next ? next.at - last.at : at - last.at) > GAP_MS) continue
     const value = next ? last.value + ((next.pick - last.value) * (at - last.at)) / (next.at - last.at) : last.value
-    slots[k] = { mean: value, peak: value, pick: value, at }
+    slots[k] = { mean: value, pick: value, at }
   }
 }
 
