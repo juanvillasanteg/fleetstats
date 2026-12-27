@@ -1,7 +1,7 @@
 // The real panel without Orca, inside the frame of the development page (Page.svelte): on invented
 // hosts, or on the readings of this computer. It does what src/main.ts does, keeping hold of the
 // panel so that the bar can change it without starting it again.
-import { mount } from 'svelte'
+import { mount, untrack } from 'svelte'
 import type { StatusBarShows } from '../../src/status-bar-shows.ts'
 import type { Prefs } from '../src/data/prefs.ts'
 import { label } from '../src/model/fleet.ts'
@@ -52,6 +52,14 @@ if (over === 'ssh') {
 
 let told = ''
 $effect.root(() => {
+  // Once the host it is about has come, if it is about one.
+  let isDue = over === 'add'
+  $effect(() => {
+    const id = address.prefs.page
+    if (!isDue || (id !== null && !panel.machines.some((machine) => machine.id === id))) return
+    isDue = false
+    untrack(() => panel.add(id))
+  })
   $effect(() => {
     const hosts = panel.machines.map((machine) => ({ id: machine.id, name: label(machine), parts: partsOf(panel.hostOf(machine)).map(({ part, name }) => ({ part, name })) }))
     const now: Told = { prefs: $state.snapshot(panel.prefs), fahrenheit: panel.fahrenheit ?? address.fahrenheit, statusBar: panel.statusBar ?? address.statusBar, hosts }

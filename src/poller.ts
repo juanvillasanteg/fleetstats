@@ -1490,6 +1490,7 @@ export class FleetPoller {
       processesAt: (slot.kind === 'local' ? this.deps.localProcessesAt?.() : slot.processes?.takenAt) ?? null,
     })
     if (this.deps.ssh?.has(slot.id)) slot.state.ssh = this.sshStateOf(slot)
+    if (this.paired.get(slot.id)?.idOnly) slot.state.idOnly = true
     // Watch mode follows the last reading; offline, it keeps what it was.
     if (slot.state.online) slot.watch = this.elevated(slot.state)
     if (pointAt !== null) {

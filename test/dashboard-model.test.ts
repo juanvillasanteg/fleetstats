@@ -6,11 +6,11 @@ import { host, SCENES, THRESHOLDS } from '../dashboard/dev/samples.ts'
 import { en } from '../dashboard/src/text/en.ts'
 import { clock, degrees, diskSize, gibTotal, inWords, lasting, memorySize, span, spanShort, speed, speedFull, watts } from '../dashboard/src/text/figures.ts'
 import { figure, say, type Key } from '../dashboard/src/text/index.ts'
-import type { Fleet } from '../dashboard/src/model/fleet.ts'
+import { tagOf, type Fleet } from '../dashboard/src/model/fleet.ts'
 import { hoursOf } from '../dashboard/src/model/graph.ts'
 import { changeOf, lastOf, overSince, summaryOf } from '../dashboard/src/model/history.ts'
 import { batteryOf, cardOf, gpuName, shown, type Card } from '../dashboard/src/model/host.ts'
-import { awaitedOf, noticeOf } from '../dashboard/src/model/notice.ts'
+import { awaitedOf, isKnown, noticeOf } from '../dashboard/src/model/notice.ts'
 import { limitOf, statusOf } from '../dashboard/src/model/status.ts'
 import { howOf, wrongOf } from '../dashboard/src/model/story.ts'
 import type { FleetView } from '../dashboard/src/data/binding.ts'
@@ -282,7 +282,7 @@ describe('a card', () => {
     const [laptop, wsl, amd] = all('three') as [Card, Card, Card]
     const [mac, , build] = all('macs') as [Card, Card, Card]
     const said = ({ system, tag }: Card): string => `${system}: ${tag}`
-    assert.deepEqual([laptop, wsl, amd, mac, build].map(said), ['windows: This computer', 'linux: WSL on Windows', 'linux: ', 'mac: This computer', 'mac: basic'])
+    assert.deepEqual([laptop, wsl, amd, mac, build].map(said), ['windows: This computer', 'linux: WSL on Windows', 'linux: ', 'mac: This computer', 'mac: '])
     const windows = { ...machine(), host: { ...machine().host, platform: 'win32' } } as MachineView
     assert.equal(said(card(windows)), 'windows: ')
   })
@@ -298,7 +298,7 @@ describe('a card', () => {
     for (const platform of [null, undefined, 'freebsd', 'toString']) {
       const unknown = { ...machine(), host: { ...machine().host, platform } } as MachineView
       assert.deepEqual([card(unknown).system, card(unknown).tag], [null, 'Remote'], String(platform))
-      assert.equal(card({ ...unknown, tier: 'basic' }).tag, 'Remote, basic')
+      assert.deepEqual([card({ ...unknown, tier: 'basic' }).tag, tagOf({ ...unknown, tier: 'basic' }, [])], ['Remote', 'Remote, basic'], 'that there is little to see has its own line on the card')
     }
   })
   test('a WSL leaves its temperature, watts, battery and how full its disk is to its Windows', () => {
@@ -359,5 +359,11 @@ describe('what is said instead of the hosts, or above them', () => {
   test('hosts that cannot be read are told above the ones that can', () => {
     assert.deepEqual(noticeOf(ready({ cli: { error: 'no CLI' } })), { text: 'Other hosts cannot be read: no CLI', more: null, alone: false })
     assert.equal(noticeOf(ready({ omitted: 2 }))?.text, '2 more hosts do not fit here.')
+  })
+  test('another can be added once Orca has said which hosts it has, and while it answers', () => {
+    const known = (over: object = {}, cli: object = {}): boolean => isKnown(ready({ cli: { error: null, listed: true, ...cli }, ...over }))
+    assert.deepEqual([known(), known({ omitted: 2 })], [true, true], 'also when they do not all fit')
+    assert.deepEqual([isKnown(null), known({ ready: false }), known({ machines: [] }), known({ error: 'timed out' })], [false, false, false, false])
+    assert.deepEqual([known({}, { listed: undefined }), known({}, { error: 'no CLI' }), known({}, { runError: 'it failed' })], [false, false, false])
   })
 })

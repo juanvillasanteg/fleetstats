@@ -590,6 +590,9 @@ export type BeaconState = {
 export type MachineState = {
   id: string
   name: string
+  /** Orca's command does not take that name for it, only its id: another host has it too, it is not
+   *  written quite so there, or it is a word that stands for something else. */
+  idOnly?: true
   kind: 'local' | 'remote'
   tier: Tier
   status: 'connecting' | 'online' | 'offline'

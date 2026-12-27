@@ -81,6 +81,18 @@ describe('parseEnvironments', () => {
     ])
   })
 
+  test('says which ones Orca does not find by the name that is shown', () => {
+    const named = (...names: unknown[]) => parseEnvelope(JSON.stringify({ ok: true, result: { environments: names.map((name, i) => ({ id: `env-${i}`, name, runtimeId: i < 2 ? 'rt-0' : `rt-${i}` })) } }))
+    const only = (...names: unknown[]): string[] => parseEnvironments(named(...names)).filter(({ idOnly }) => idOnly).map(({ id }) => id)
+    assert.deepEqual(only('web', 'db', 'Web', 'Ana’s Mac', 'a "b" $c'), [], 'it goes by the very name, whatever it has')
+    assert.deepEqual(only('web', 'db', 'nas', 'nas'), ['env-2', 'env-3'], 'two with the same one')
+    assert.deepEqual(only('web', 'web', 'nas'), ['env-0'], 'also when the other is the same computer, paired twice')
+    assert.deepEqual(only('web', 'db', ' web'), ['env-2'], 'not written as it is shown, which is another')
+    assert.deepEqual(only(' nas ', 'db', 'n'.repeat(200), null, '\u202egpj'), ['env-0', 'env-2', 'env-3', 'env-4'])
+    assert.deepEqual(only('env-2', 'db', 'nas'), ['env-0'], 'the id of another goes first')
+    assert.deepEqual(only('local', 'db', 'LOCAL', '"local"', 'locals'), ['env-0', 'env-2', 'env-3'], 'which stands for this computer')
+  })
+
   test('answers nothing for an error', () => {
     assert.deepEqual(parseEnvironments(parseEnvelope(fixtureText('error-unknown-environment.json'))), [])
   })

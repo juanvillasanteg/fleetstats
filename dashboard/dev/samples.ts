@@ -214,7 +214,7 @@ export function host(kind: Kind, now: number, every = 5_000): MachineView {
     : null
   const processes: ProcessAvailability = { state: 'full', reason: null, takenAt: now }
   ADAPTERS.set(kind.id, (kind.adapters ?? []).map(([name, ...addresses]) => ({ name, addresses })))
-  if (basic) Object.assign(processes, { state: 'unavailable', reason: 'basic', takenAt: null })
+  if (basic) Object.assign(processes, { state: 'unavailable', reason: kind.processes ?? 'basic', takenAt: null })
   else if (kind.processes === 'top') processes.state = 'top'
   else if (kind.processes) Object.assign(processes, { state: 'unavailable', reason: kind.processes, takenAt: null })
   return {
@@ -307,6 +307,9 @@ export const KINDS = {
   blocked: { id: 'blocked', name: 'kiosk-3', platform: 'win32', cpuModel: 'Intel(R) Celeron(R) J4125 CPU @ 2.00GHz', cores: 4, memory: [7.8, flat(63, 0.5)], cpu: flat(22, 9), net: quiet, disk: [71, 119], processes: 'no-reader', about: { system: 'Windows 10 IoT Enterprise LTSC 21H2', memory: { slots: null, kinds: [modules(8, [0], { type: 'DDR4', top: 2_400 })] } } },
   top: { id: 'top', name: 'mac-studio', platform: 'darwin', cpuModel: 'Apple M2 Ultra', cores: 24, split: [16, 8], memory: [128, flat(58, 0.4)], memoryKind: 'used', cpu: flat(34, 9), gpu: { load: flat(61, 12) }, net: workNet, disk: [1_420, 2_000], disks: [['Media', 3_100, 4_000]], temp: [71, null], processes: 'top', about: { system: 'macOS 26.4.1', model: 'Mac Studio (2023)', memory: { slots: 0, kinds: [modules(128, [0], { type: 'LPDDR5', fixed: true })] } } },
   basic: { id: 'basic', name: 'ci-runner-07', platform: 'linux', cores: 8, tier: 'basic', memory: [15.6, flat(47, 1)], cpu: flat(26, 12) },
+  /** What Orca tells of one with Windows: not its system, nor anything of its processor (`silent`). A name like that is
+   *  not for a terminal, so its command has its id. */
+  basicWindows: { id: '3f6c2b1e-93b4-4f0e-8a55-2c6b1f7d9e30', name: 'Lab & "kiosk" 100%', platform: null, cores: 4, tier: 'basic', memory: [7.8, flat(58, 1)], cpu: flat(0, 0) },
   basicMac: { id: 'basic-mac', name: 'mac-mini-build', platform: 'darwin', cores: 10, tier: 'basic', memory: [16, flat(44, 1)], memoryKind: 'pressure', cpu: flat(18, 10) },
   /** An earlier version: it does not say how long its battery takes to charge, nor its watts, and only its
    *  processor says what it draws. */
@@ -367,6 +370,12 @@ function old(kind: Kind, now: number): MachineView {
   return { ...machine, system: { ...system!, gpu: system!.gpu && { ...system!.gpu, ageMs }, disk: { ...system!.disk!, spaceAgeMs: ageMs }, temp: { ...system!.temp!, ageMs, gpuOff: true, gpuC: null }, power: null } }
 }
 
+/** Its processor says nothing. */
+function silent(machine: MachineView): MachineView {
+  const { ce: _, ...history } = machine.history
+  return { ...machine, cpu: { ...machine.cpu, percent: null }, history: { ...history, cpu: history.t.map(() => null) } }
+}
+
 /** Read over SSH, and how that goes. One that is not paired with Orca has nothing else. */
 const overSsh = (machine: MachineView, ssh: Partial<SshState> = {}): MachineView => ({ ...machine, ssh: { problem: null, retryAt: null, ...ssh } })
 
@@ -418,6 +427,15 @@ export const SCENES = {
     overSsh(host({ ...KINDS.server, id: 'ssh-1', name: 'gitea' }, now, every), { only: true, like: 'server' }),
     overSsh(host({ ...KINDS.laptop, name: 'web' }, now, every), { was: 'web-1' }),
     overSsh(unread(host(fresh, now), true), { only: true })
+  ],
+  /** Paired, and with only what Orca tells of them: one with Linux, a Mac, one with Windows, and one whose plugin does
+   *  not publish its readings. */
+  basic: (now: number, every?: number) => [
+    host(KINDS.windows, now, every),
+    host(KINDS.basic, now, every),
+    host({ ...KINDS.basicMac, name: 'Ana’s Mac mini' }, now, every),
+    silent(host(KINDS.basicWindows, now, every)),
+    host({ ...KINDS.basic, id: 'unpublished', name: 'backup-2', processes: 'publishing-off' }, now, every)
   ],
   /** The worker started 20 seconds ago. */
   restarted: (now: number) => [KINDS.windows, KINDS.wsl, KINDS.linuxAmd].map((kind) => guessed(young(kind, now, 20_000))),

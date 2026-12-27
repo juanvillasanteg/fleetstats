@@ -26,6 +26,7 @@
     ten: 'Ten, of every kind',
     odd: 'With something odd',
     ssh: 'Over SSH, well and badly',
+    basic: 'With only what Orca tells',
     restarted: 'Just started',
     full: 'Ten, with everything',
     none: 'None'
@@ -90,9 +91,10 @@
     shown.wait = how === 'always' ? how : Number(how) || undefined
     restart()
   }
-  /** What is over the page: the settings, or connecting over SSH, with what comes of it. */
+  /** What is over the page: the settings, how to add a computer or see more of it, or connecting over SSH, with
+   *  what comes of it. */
   function lay(what: string): void {
-    shown.over = what === 'settings' ? 'settings' : what ? 'ssh' : null
+    shown.over = what === 'settings' || what === 'add' ? what : what ? 'ssh' : null
     shown.try = TRIES.find((one) => one === what) ?? null
     // How the host that is open is connected to; this computer has nothing to connect to.
     if (shown.over === 'ssh' && shown.prefs.page === 'local') shown.prefs.page = null
@@ -128,6 +130,7 @@
     <select value={shown.try ?? shown.over ?? ''} disabled={shown.scene === 'real'} onchange={(event) => lay(event.currentTarget.value)}>
       <option value="">Nothing</option>
       <option value="settings">Settings</option>
+      <option value="add">Adding, or more</option>
       <option value="ssh">SSH: choosing</option>
       {#each TRIES as one (one)}<option value={one}>SSH: {one}</option>{/each}
     </select>

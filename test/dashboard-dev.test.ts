@@ -16,6 +16,7 @@ test('everything it says is written back', () => {
     '?scene=three&wait=always',
     '?scene=three&wait=2.5&page=wsl',
     '?scene=ssh&over=settings',
+    '?scene=three&width=264&over=add',
     '?scene=three&over=settings&unit=fahrenheit&bar=off&save=refused&links=none',
     '?scene=ten&bar=all',
     '?scene=ssh&page=basic&over=ssh&try=key-changed&aliases=none',

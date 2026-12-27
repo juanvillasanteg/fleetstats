@@ -113,18 +113,23 @@ export function parseSize(envelope: Envelope): SshSize | null {
   return typeof cores === 'number' && cores >= 1 && typeof memory === 'number' && memory > 0 ? { cores, memory } : null
 }
 
-export type EnvironmentEntry = { id: string; name: string; runtimeId: string | null }
+/** `idOnly`: Orca would not take that name for it (src/model.ts, `MachineState`). */
+export type EnvironmentEntry = { id: string; name: string; runtimeId: string | null; idOnly?: true }
+
+/** What `--environment` takes for the computer it is run on, however it is written. */
+const THIS_ONE = /^\W*local\W*$/i
 
 /** Paired Orca servers from `orca environment list --json`, one per runtime, minus this one. */
 export function parseEnvironments(envelope: Envelope, localRuntimeId: string | null = null): EnvironmentEntry[] {
   if (!envelope.ok) {
     return []
   }
-  const list = record(envelope.result).environments
+  const { environments } = record(envelope.result)
+  const list: unknown[] = Array.isArray(environments) ? environments : []
   const out: EnvironmentEntry[] = []
   const seenRuntimes = new Set<string>()
   const seenIds = new Set<string>()
-  for (const entry of Array.isArray(list) ? list : []) {
+  for (const entry of list) {
     if (out.length >= COUNT_LIMITS.environments) break
     const e = record(entry)
     // Orca makes the id when a server is paired; anything else could not be passed to the CLI.
@@ -140,7 +145,10 @@ export function parseEnvironments(envelope: Envelope, localRuntimeId: string | n
     if (runtimeId) {
       seenRuntimes.add(runtimeId)
     }
-    out.push({ id, name: text(e.name, id).trim() || id, runtimeId })
+    const name = text(e.name, id).trim() || id
+    // Orca looks for the id first and then for the very name, also among those that are left out here.
+    const isTaken = e.name === name && !THIS_ONE.test(name) && !list.some((other) => other !== entry && [record(other).id, record(other).name].includes(name))
+    out.push({ id, name, runtimeId, ...(!isTaken && { idOnly: true as const }) })
   }
   return out
 }

@@ -62,6 +62,10 @@ const card = (page: Page, part: string) => page.locator(`[data-layer="page"] [da
 const sheet = (page: Page) => page.locator('[data-layer="part"]')
 const rows = (page: Page): Promise<string[]> => page.locator('tr[data-pid]').evaluateAll((all) => all.map((row) => (row as HTMLElement).dataset.pid!))
 const setup = (page: Page) => page.locator('[data-layer="setup"]')
+/** The ways to add a computer or to see more of one, and what opens those to add it, after the hosts and in the
+ *  settings. */
+const adding = (page: Page) => page.locator('[data-layer="add"]')
+const adder = (page: Page, layer: 'overview' | 'settings' = 'overview') => page.locator(`[data-layer="${layer}"]`).getByRole('button', { name: 'Add a computer', exact: true })
 /** The space between a figure and its unit does not break. Here it is written as any other. */
 const plain = (text: string): string => text.replaceAll('\u00a0', ' ')
 /** The words in sight, with a space between them: not what is only for a screen reader. */
@@ -191,10 +195,8 @@ const become = (page: Page, state: 'hidden' | 'visible'): Promise<void> =>
 /** The plugin starts again: for so long of the page's clock there are only the hosts it has by itself. */
 const restart = (on: Page | Frame, ms = 1_000): Promise<void> =>
   on.evaluate((ms) => {
-    let all: MachineView[]
-    window.fake.change((machines) => (all = machines))
     window.fake.startOver()
-    setTimeout(() => window.fake.change(() => all), ms)
+    setTimeout(() => window.fake.list(), ms)
   }, ms)
 /** The shapes of what is on its way: how many are seen, and how many move. */
 const coming = (page: Page): Promise<[seen: number, moving: number]> =>
@@ -1033,29 +1035,253 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.equal((await sshAsked(page)).filter(({ name }) => name === 'fleet.testSsh').length, 1)
     }))
 
-  test('who has only this computer is told that there can be others, and nobody else is', async () => {
-    await on({ scene: 'one', live: false }, async (page) => {
-      await page.getByText('Your other computers can be here too.').waitFor()
-      await page.getByRole('button', { name: /^Or add one .* over SSH/ }).click()
-      await setup(page).getByRole('heading', { name: 'Add a host over SSH' }).waitFor()
-      await tryName(page, 'nas')
-      await pressSetup(page, 'Add this host')
-      await page.getByRole('button', { name: 'Open nas', exact: true }).waitFor()
-      assert.equal(await page.getByText('Your other computers can be here too.').count(), 0)
-      await page.getByRole('button', { name: 'Open nas', exact: true }).click()
-      await openSetup(page)
-      await pressSetup(page, 'Remove this host')
-      await page.getByText('Your other computers can be here too.').waitFor()
-    })
-    await on({ scene: 'three', live: false }, async (page) => assert.equal(await page.getByText('Your other computers can be here too.').count(), 0))
+  test('after the hosts, however many there are, comes a button to add another computer, which takes nothing from their cards', async () => {
+    for (const [scene, width] of [['one', 406], ['one', 264], ['three', 406], ['three', 264], ['ten', 300]] as const) {
+      // They do not fit, but for the one that is alone: each is as low as it can be.
+      await on({ scene, width, height: 500, live: false }, async (page) => {
+        await adder(page).scrollIntoViewIfNeeded()
+        assert.equal(await adder(page).evaluate((row) => row === row.parentElement!.lastElementChild), true)
+        const all = await placesOf(page, '.host, main > .add')
+        const gaps = all.slice(1).map(([, y], i) => Math.round(y! - all[i]![1]! - all[i]![3]!))
+        const [left, , wide, high] = all.at(-1)!
+        assert.deepEqual([new Set(gaps).size, high, Math.round(left! * 2 + wide!)], [1, 32, width], `${scene}: ${all}`)
+        // It says what it does while there is one host. With more it is round, and says it to who points at it.
+        const text = await adder(page).innerText()
+        assert.deepEqual([text, await adder(page).getAttribute('title'), wide! > 100, (await adder(page).evaluate((button) => button.scrollWidth - button.clientWidth))], scene === 'one' ? ['Add a computer', null, true, 0] : ['', 'Add a computer', false, 0])
+        if (scene !== 'one') assert.equal(wide, 32)
+        await adder(page).evaluate((row) => (row.style.display = 'none'))
+        const without = await placesOf(page, '.host')
+        if (scene !== 'one') assert.deepEqual(without.map(([, , , height]) => height), all.slice(0, -1).map(([, , , height]) => height))
+      })
+    }
   })
 
-  test('until Orca says which hosts it has, no host is missing and this computer is not alone', async () => {
+  test('which of the two it is goes by how many hosts there are, and not by how they are', () =>
+    on({ scene: 'one', live: false }, async (page) => {
+      const shape = (): Promise<string> => adder(page).innerText()
+      assert.equal(await shape(), 'Add a computer')
+      await page.evaluate(() => window.fake.change(([own]) => [own!, { ...own!, id: 'nas', name: 'nas', kind: 'remote' }]))
+      await page.locator('.host[data-id="nas"]').waitFor()
+      assert.equal(await shape(), '')
+      await page.evaluate(() => window.fake.change(([own, nas]) => [own!, { ...nas!, status: 'offline', online: false, memory: null }]))
+      await page.locator('.host[data-id="nas"]').getByText('Offline').waitFor()
+      assert.equal(await shape(), '')
+      await page.evaluate(() => window.fake.change(([own]) => [own!]))
+      await page.locator('.host[data-id="nas"]').waitFor({ state: 'detached' })
+      assert.equal(await shape(), 'Add a computer')
+    }))
+
+  test('it is not dragged, nor has a place among the hosts', () =>
+    on({ live: false }, async (page) => {
+      const drag = async (id: string, by: number): Promise<string[]> => {
+        await lift(page, id, by)
+        assert.equal(await adder(page).getAttribute('style'), null, 'and does not make room for one')
+        await page.mouse.up()
+        await page.waitForFunction(() => !document.querySelector('.lifted'))
+        assert.equal(await adder(page).evaluate((row) => row === row.parentElement!.lastElementChild), true)
+        return order(page)
+      }
+      assert.deepEqual(await drag('linux-amd', 400), ['local', 'wsl', 'linux-amd'], 'the last one has nothing to pass')
+      assert.deepEqual(await drag('local', 900), ['wsl', 'linux-amd', 'local'])
+      const { x, y } = (await adder(page).boundingBox())!
+      await page.mouse.move(x + 16, y + 15)
+      await page.mouse.down()
+      await page.mouse.move(x + 16, y - 300, { steps: 6 })
+      await page.mouse.up()
+      for (const key of ['Alt+ArrowUp', 'Alt+ArrowDown']) await adder(page).press(key)
+      assert.deepEqual([await order(page), await layers(page)], [['wsl', 'linux-amd', 'local'], ['overview']])
+      assert.deepEqual((await saved(page)).order, ['wsl', 'linux-amd', 'local'])
+    }))
+
+  test('the two ways to add a computer open from the hosts and from the settings, with the keyboard, and go back there', async () => {
+    for (const from of ['overview', 'settings'] as const) {
+      await on({ scene: 'three', clock: true }, async (page) => {
+        if (from === 'settings') await pressSettings(page)
+        const before = (await sshAsked(page)).length
+        await adder(page, from).press('Enter')
+        await adding(page).getByRole('heading', { name: 'Add a computer' }).waitFor()
+        assert.deepEqual([await layers(page), await focused(page)], [['add'], 'Close'], 'what is behind cannot be used')
+        const over = adding(page).getByRole('button', { name: 'Add it over SSH' })
+        await over.press('Enter')
+        await setup(page).getByRole('heading', { name: 'Add a host over SSH' }).waitFor()
+        await later(page)
+        assert.deepEqual((await sshAsked(page)).slice(before).map(({ name }) => name), ['fleet.ssh'], 'it only asks for the names')
+        const own = (button: Locator): Promise<boolean> => button.evaluate((button) => button === document.activeElement)
+        await page.keyboard.press('Escape')
+        await setup(page).waitFor({ state: 'detached' })
+        assert.deepEqual([await layers(page), await own(over)], [['add'], true])
+        for (const close of ['Escape', 'Enter']) {
+          if (close === 'Enter') {
+            await adder(page, from).press('Enter')
+            await adding(page).waitFor()
+          }
+          await page.keyboard.press(close)
+          await adding(page).waitFor({ state: 'detached' })
+          assert.deepEqual([await layers(page), await own(adder(page, from))], [[from], true], close)
+        }
+      })
+    }
+  })
+
+  test('one that is added over SSH is there, before the button to add another, and closes all that was opened for it', async () => {
     await on({ scene: 'one', live: false }, async (page) => {
-      const others = page.getByText('Your other computers can be here too.')
-      await others.waitFor()
-      await page.evaluate(() => window.fake.startOver())
-      await others.waitFor({ state: 'detached' })
+      const add = async (from: 'overview' | 'settings', name: string): Promise<void> => {
+        await adder(page, from).click()
+        await adding(page).getByRole('button', { name: 'Add it over SSH' }).click()
+        await tryName(page, name)
+        await pressSetup(page, 'Add this host')
+        await adding(page).waitFor({ state: 'detached' })
+        assert.deepEqual(await layers(page), [from])
+      }
+      await add('overview', 'nas')
+      await page.getByRole('button', { name: 'Open nas', exact: true }).waitFor()
+      assert.equal(await adder(page).evaluate((row) => row.previousElementSibling!.getAttribute('aria-label')), 'nas')
+      await pressSettings(page)
+      await add('settings', 'gitea')
+      await page.locator('[data-layer="settings"]').getByRole('button', { name: /^gitea/ }).waitFor()
+    })
+  })
+
+  test('the command that installs FleetStats on a paired host is whole at any width, and says that it is copied', () =>
+    on({ scene: 'sparse', live: false, clock: true }, async (page) => {
+      await adder(page).press('Enter')
+      const command = 'orca-ide plugin install juanvillasanteg.fleetstats --environment "<host name>"'
+      const code = adding(page).locator('code')
+      for (const width of [240, 264, 300, 406, 540]) {
+        await page.setViewportSize({ width, height: 700 })
+        await drawn(page)
+        assert.equal(await code.textContent(), command)
+        assert.deepEqual([await code.evaluate((code) => code.scrollWidth - code.clientWidth), await spilt(page, 'add')], [0, []], `${width} px`)
+        // And all that there is can be reached in the smallest window Orca has.
+        await page.setViewportSize({ width, height: 300 })
+        const over = adding(page).getByRole('button', { name: 'Add it over SSH' })
+        await over.scrollIntoViewIfNeeded()
+        const { y, height } = (await over.boundingBox())!
+        assert.ok(y > 40 && y + height <= 300, `from ${y} to ${y + height}, ${width} px`)
+      }
+      const copy = adding(page).getByRole('button', { name: 'Copy' })
+      const said = adding(page).getByRole('status')
+      await page.evaluate(() => document.addEventListener('copy', () => Object.assign(window, { copied: (document.activeElement as HTMLTextAreaElement).value })))
+      await copy.press('Enter')
+      await adding(page).getByRole('button', { name: 'Copied' }).waitFor()
+      assert.equal(await page.evaluate(() => (window as { copied?: string }).copied), command)
+      assert.deepEqual([await said.innerText(), await page.evaluate(() => document.activeElement!.textContent)], ['Copied', 'Copied'], 'and the focus stays there')
+      await page.clock.runFor(2_000)
+      assert.deepEqual([await copy.count(), await said.textContent()], [1, ''])
+    }))
+
+  /** The line on the card of a host that has only what Orca tells of it. */
+  const more = (page: Page, id: string) => page.locator(`.host[data-id="${id}"]`).getByRole('button', { name: /^More stats of / })
+
+  test('the card of a host with only what Orca tells says how to see more of it, for that host', () =>
+    on({ scene: 'basic', live: false, clock: true }, async (page) => {
+      const cards = page.locator('.host')
+      assert.deepEqual(await cards.evaluateAll((all) => all.map((card) => card.querySelector('.offer')?.textContent ?? '')), ['', ...Array(4).fill('More stats')])
+      assert.equal(await cards.getByText(/basic/i).count(), 0)
+      const windows = await page.locator('.host').nth(3).getAttribute('data-id')
+      const shown: unknown[] = []
+      for (const id of ['basic', 'basic-mac', windows!, 'unpublished']) {
+        await more(page, id).press('Enter')
+        await adding(page).waitFor()
+        assert.deepEqual([await layers(page), await focused(page)], [['add'], 'Close'])
+        const [title, state] = [await adding(page).locator('h1').innerText(), await adding(page).locator('.head p').innerText()]
+        assert.equal(state, 'Only what Orca tells of it')
+        const command = await adding(page).locator('code').allTextContents()
+        shown.push([title, command.map((one) => one.split('--environment ')[1]), await adding(page).getByRole('button', { name: 'Or read it over SSH' }).count()])
+        await page.keyboard.press('Escape')
+        await adding(page).waitFor({ state: 'detached' })
+        assert.deepEqual([await layers(page), await more(page, id).evaluate((line) => line === document.activeElement)], [['overview'], true])
+      }
+      assert.deepEqual(shown, [
+        ['More stats of ci-runner-07', ['"ci-runner-07"'], 1],
+        ['More stats of Ana’s Mac mini', ['"Ana’s Mac mini"'], 1],
+        ['More stats of Lab & "kiosk" 100%', [`"${windows}"`], 0],
+        ['More stats of backup-2', [], 1]
+      ])
+      await later(page)
+      assert.deepEqual(await sshAsked(page), [], 'and nothing is connected to')
+    }))
+
+  test('that line is a target of its own: the rest of the card opens the host, and it can be dragged from there', () =>
+    on({ scene: 'basic', live: false }, async (page) => {
+      const { x, y, height } = (await more(page, 'basic').boundingBox())!
+      const { y: top, height: tall } = (await page.locator('.host[data-id="basic"]').boundingBox())!
+      await page.mouse.move(x + 10, y + height / 2)
+      await page.mouse.down()
+      await page.mouse.move(x + 10, y + height / 2 + tall + 40, { steps: 8 })
+      await page.mouse.up()
+      await page.waitForFunction(() => !document.querySelector('.lifted'))
+      assert.deepEqual([(await order(page)).slice(0, 3), await layers(page)], [['local', 'basic-mac', 'basic'], ['overview']])
+      await more(page, 'basic').press('Alt+ArrowUp')
+      assert.deepEqual((await order(page)).slice(0, 3), ['local', 'basic', 'basic-mac'])
+      // Beside it, at the same height.
+      await page.locator('.host[data-id="basic"]').click({ position: { x: 300, y: y + height / 2 - top } })
+      await page.locator('[data-layer="page"] h1', { hasText: 'ci-runner-07' }).waitFor()
+      assert.deepEqual(await layers(page), ['page'])
+    }))
+
+  test('it goes on to how that host is read over SSH, and once it is there is nothing more to offer', () =>
+    on({ scene: 'basic', live: false }, async (page) => {
+      await more(page, 'basic').press('Enter')
+      const over = adding(page).getByRole('button', { name: 'Or read it over SSH' })
+      await over.press('Enter')
+      await setup(page).getByRole('heading', { name: 'Read ci-runner-07 over SSH' }).waitFor()
+      await page.keyboard.press('Escape')
+      await setup(page).waitFor({ state: 'detached' })
+      assert.deepEqual([await layers(page), await over.evaluate((button) => button === document.activeElement)], [['add'], true])
+      await over.press('Enter')
+      await tryName(page, 'ci-07')
+      await pressSetup(page, 'Save and start reading it')
+      await adding(page).waitFor({ state: 'detached' })
+      assert.deepEqual([await layers(page), await more(page, 'basic').count(), await focused(page)], [['overview'], 0, 'Open ci-runner-07'])
+    }))
+
+  test('its page offers the same, also with Windows, and it says when its plugin is read', () =>
+    on({ scene: 'basic', live: false }, async (page) => {
+      const layer = page.locator('[data-layer="page"]')
+      const open = layer.getByRole('button', { name: 'More stats' })
+      const id = (await page.locator('.host').nth(3).getAttribute('data-id'))!
+      await page.locator(`.host[data-id="${id}"] .who`).press('Enter')
+      await open.press('Enter')
+      await adding(page).getByRole('heading', { name: 'Install FleetStats on it' }).waitFor()
+      const state = adding(page).locator('.head p')
+      assert.equal(await state.innerText(), 'Only what Orca tells of it')
+      await page.evaluate((id) => window.fake.change((all) => all.map((one) => (one.id === id ? { ...one, tier: 'full' } : one))), id)
+      await adding(page).getByText('Read through its plugin').waitFor()
+      await page.keyboard.press('Escape')
+      await adding(page).waitFor({ state: 'detached' })
+      assert.deepEqual([await layers(page), await open.count()], [['page'], 0])
+    }))
+
+  test('how to see more of a host closes while it is not there, and is not left to come back once something else is done', () =>
+    on({ scene: 'basic', live: false, clock: 'stopped' }, async (page) => {
+      await more(page, 'basic').press('Enter')
+      await restart(page)
+      assert.deepEqual(await layers(page), ['overview'])
+      await page.clock.runFor(1_500)
+      assert.deepEqual(await layers(page), ['add'])
+      await restart(page)
+      await page.locator('[data-id="local"] .who').press('Enter')
+      await page.clock.runFor(1_500)
+      assert.deepEqual(await layers(page), ['page'])
+    }))
+
+  test('until Orca says which hosts it has, no host is missing and there is nothing to add one', async () => {
+    await on({ scene: 'three', live: false, clock: 'stopped' }, async (page) => {
+      const close = async (): Promise<string[]> => {
+        await page.keyboard.press('Escape')
+        await adding(page).waitFor({ state: 'detached' })
+        return page.evaluate(() => [String(document.activeElement!.getAttribute('aria-label')), String(document.activeElement!.closest('[data-layer]')?.getAttribute('data-layer'))])
+      }
+      await adder(page).press('Enter')
+      await restart(page)
+      assert.deepEqual([await layers(page), await adder(page).count()], [['add'], 0], 'what is open stays')
+      assert.equal((await close())[1], 'overview')
+      await page.clock.runFor(1_500)
+      await adder(page).press('Enter')
+      await restart(page)
+      await page.clock.runFor(1_500)
+      assert.deepEqual(await close(), ['Add a computer', 'overview'], 'the focus is where it was')
     })
     await on({ ...at('linux-amd'), scene: 'ssh', clock: true }, async (page) => {
       await openSetup(page)
@@ -3258,15 +3484,25 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       moves: ['panel div.shade ended', 'settings div.layer ended'],
       gone: '[data-layer="settings"], .shade'
     },
+    'the two ways to add a computer come up': {
+      act: (page) => press(page, 'Add a computer'),
+      moves: ['add div.layer ended', 'panel div.shade ended']
+    },
+    'and go': {
+      first: (page) => press(page, 'Add a computer'),
+      act: (page) => page.keyboard.press('Escape'),
+      moves: ['add div.layer ended', 'panel div.shade ended'],
+      gone: '[data-layer="add"], .shade'
+    },
     'how a host is connected to comes up over them': {
-      first: pressSettings,
-      act: (page) => press(page, 'Add a host over SSH'),
+      first: (page) => press(page, 'Add a computer'),
+      act: (page) => press(page, 'Add it over SSH'),
       moves: ['panel div.shade ended', 'setup div.layer ended']
     },
     'and goes': {
       first: async (page) => {
-        await pressSettings(page)
-        await press(page, 'Add a host over SSH')
+        await press(page, 'Add a computer')
+        await press(page, 'Add it over SSH')
       },
       act: (page) => page.keyboard.press('Escape'),
       moves: ['panel div.shade ended', 'setup div.layer ended'],
@@ -3353,7 +3589,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       const still = async (seconds: number): Promise<void> => {
         for (let s = 0; s < seconds; s += 1) {
           await page.clock.runFor(1_000)
-          assert.deepEqual([await failed.count(), await page.locator('.coming').count()], [1, 0], `try ${await tries()}`)
+          assert.deepEqual([await failed.count(), await page.locator('.coming').count(), await adder(page).count()], [1, 0, 0], `try ${await tries()}`)
         }
       }
       await page.clock.runFor(9_999)
@@ -3365,12 +3601,12 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await still(12)
       await page.evaluate(() => window.fake.mend())
       await page.clock.runFor(5_000)
-      assert.deepEqual([await failed.count(), await page.locator('.coming').count(), (await order(page)).length], [0, 0, 3])
+      assert.deepEqual([await failed.count(), await page.locator('.coming').count(), (await order(page)).length, await adder(page).count()], [0, 0, 3, 1])
     }))
 
   test('the hosts come to where their empty cards were, one after another, and nothing moves from its place', async () => {
-    // In 500 px they do not fit, and are as low as they can be.
-    for (const [width, height] of [[406, 1_060], [300, 1_060], [406, 500], [300, 500]] as const) {
+    // In 500 px they do not fit, and are as low as they can be. In 800 they share what there is.
+    for (const [width, height] of [[406, 1_060], [300, 1_060], [406, 800], [300, 800], [406, 500], [300, 500]] as const) {
       await on({ ...starting(1), width, height }, async (page) => {
         const places = (): Promise<number[][]> => placesOf(page, '[data-layer="overview"] > .head, main > .card')
         await page.clock.runFor(900)
@@ -3378,7 +3614,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         assert.deepEqual([before.length, (await coming(page))[0], await page.locator('.host').count()], [4, 3, 0], 'as many as there were')
         for (const [hosts, plots] of [[1, 0], [1, 3], [3, 3], [3, 5], [3, 8]]) {
           await page.clock.runFor(hosts === 1 && !plots ? 150 : 700)
-          assert.deepEqual([await page.locator('.host').count(), await page.locator('.plot').count()], [hosts, plots])
+          assert.deepEqual([await page.locator('.host').count(), await page.locator('.plot').count(), await adder(page).count()], [hosts, plots, hosts === 3 ? 1 : 0])
           assert.deepEqual(await places(), before, `${hosts} hosts and ${plots} graphs, ${width} x ${height} px`)
         }
         assert.deepEqual(await coming(page), [0, 0])
@@ -4160,10 +4396,15 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         }
         await page.keyboard.press('Escape')
         await page.locator('[data-layer="page"]').waitFor({ state: 'detached' })
-        for (const width of [406, 300, 264, 240]) {
-          await page.setViewportSize({ width, height: 900 })
-          await drawn(page)
-          assert.deepEqual([await out('overview'), await spilt(page, 'overview')], [[], []], `the overview at ${width}`)
+        // And with only what Orca tells of it: its card has a line for that, and what that opens has its name.
+        await page.evaluate(() => window.fake.change((all) => all.map((one) => (one.id === 'linux-amd' ? { ...one, tier: 'basic', processes: { state: 'unavailable', reason: 'basic', takenAt: null } } : one))))
+        for (const layer of ['overview', 'add']) {
+          if (layer === 'add') await page.locator('.offer').press('Enter')
+          for (const width of [406, 300, 264, 240]) {
+            await page.setViewportSize({ width, height: 900 })
+            await drawn(page)
+            assert.deepEqual([await out(layer), await spilt(page, layer)], [[], []], `${layer} at ${width}`)
+          }
         }
       }))
   }

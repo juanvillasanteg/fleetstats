@@ -799,6 +799,20 @@ describe('the machine list', () => {
     assert.equal(t.poller.environmentError(), null)
     assert.equal(t.poller.entries().length, 2)
   })
+
+  test('two with the same name say so, until one of them has another', async () => {
+    const t = setup({ envs: ['nas', 'nas'].map((name, i) => ({ id: `env-${i}`, name, runtimeId: `rt-${i}` })) })
+    const only = (): unknown[] => ['env-0', 'env-1'].map((id) => t.machine(id)!.state.idOnly)
+    await t.poller.runOnce()
+    assert.deepEqual(only(), [true, true])
+    t.state.envs[1]!.name = 'attic'
+    for (let s = 0; s < 60; s += 5) {
+      t.time.advance(5_000)
+      t.poller.heartbeat()
+      await t.drain()
+    }
+    assert.deepEqual([only(), t.machine('env-1')!.state.name], [[undefined, undefined], 'attic'])
+  })
 })
 
 describe('retry', () => {

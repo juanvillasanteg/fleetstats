@@ -17,7 +17,7 @@
 
   let list = $state<HTMLElement>()
   let spoken = $state('')
-  const { cards, list: places, now, period, said } = $derived(panel.overview)
+  const { cards, list: places, adds, now, period, said } = $derived(panel.overview)
   /** Not while there are empty cards: one cannot be moved past them. */
   const movable = $derived(cards.length > 1 && places.length === cards.length)
   setContext('covered', () => panel.still)
@@ -66,11 +66,14 @@
     {#if 'room' in card}
       <Coming card age={card.coming} />
     {:else}
-      <HostCard {card} {look} {period} {now} {movable} onopen={(part) => open(card, part)} />
+      <HostCard {card} {look} {period} {now} {movable} onopen={(part) => open(card, part)} onmore={() => panel.add(card.id)} />
     {/if}
   {/each}
-  {#if panel.alone}
-    <p class="foot">{say('fleet.alone')} <button type="button" onclick={() => panel.connect(null)}>{say('fleet.alone.ssh')}</button></p>
+  {#if adds}
+    <!-- With other hosts there, it says what it does only to who points at it and to a screen reader. -->
+    {const { alone, soon } = $derived(adds)}
+    {const name = $derived(alone ? undefined : say('add.title'))}
+    <button type="button" class={['add', alone && 'alone', soon && 'soon']} title={name} aria-label={name} onclick={() => panel.add()}><Icon name="plus" size={14} />{#if alone}{say('add.title')}{/if}</button>
   {/if}
 </main>
 <p class="spoken" role="status">{spoken}</p>
@@ -82,13 +85,16 @@
      the least, when there is no room for them all. */
   main { --tall: calc(120px + 152px); --least: 218px; }
   @media (max-width: 350px) { main { --least: 216px; } }
-  main > :global(.coming) { flex: 1 0 auto; min-height: var(--least); max-height: var(--tall); }
+  main > :global(.coming) { flex: 1 0 var(--least); max-height: var(--tall); }
   .notice { padding: 2px 6px; font-size: 11px; line-height: 15px; color: var(--muted); overflow-wrap: anywhere; }
   .notice b { font-weight: 400; }
   .notice.alone { margin: auto; padding: 24px; display: grid; gap: 4px; text-align: center; font-size: 13px; line-height: 18px; }
-  .foot button { text-decoration: underline; text-underline-offset: 2px; }
-  .foot button:hover { color: var(--fg); }
   .notice.alone b { font-weight: 600; color: var(--fg); }
+  /* It has no data-id, so it is not dragged nor has a place among the hosts. */
+  .add { align-self: center; min-width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; gap: 6px; border-radius: 16px; background: var(--card); color: var(--muted); white-space: nowrap; }
+  .add.alone { padding: 0 16px 0 12px; }
+  .add:hover { background: color-mix(in srgb, var(--fg) 9%, var(--card)); color: var(--fg); }
+  .soon { visibility: hidden; }
 
   main:global(.dragging), main:global(.dragging) :global(*) { cursor: grabbing !important; }
   main:global(.dragging) > :global(.card) { transition: transform .2s cubic-bezier(.22, .8, .3, 1); }

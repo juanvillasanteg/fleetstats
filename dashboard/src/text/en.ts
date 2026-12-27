@@ -18,8 +18,6 @@ export const en = {
   'fleet.omitted': { one: '{count} more host does not fit here.', other: '{count} more hosts do not fit here.' },
   'fleet.moved': '{host}, position {position} of {count}',
   'fleet.paused': 'Paused',
-  'fleet.alone': 'Your other computers can be here too. Pair them with this one in Orca, under Settings > Remote Orca Servers, and install FleetStats on them: without it there is little more than their memory to see.',
-  'fleet.alone.ssh': 'Or add one with Linux or macOS over SSH, with nothing to install on it',
 
   'host.tag.local': 'This computer',
   'host.tag.wsl': 'WSL on {host}',
@@ -218,7 +216,28 @@ export const en = {
   'settings.unopened': 'Orca could not open it. Copy the address and open it in your browser:',
   'settings.hosts': 'Hosts',
   'settings.hosts.about': 'Over SSH, a host with Linux or macOS is read in full, with nothing installed on it.',
-  'settings.hosts.add': 'Add a host over SSH',
+
+  // Adding another computer
+  'add.title': 'Add a computer',
+  'add.about': 'There are two ways',
+  'add.orca': 'With Orca',
+  'add.orca.systems': 'Windows, Linux or Mac',
+  'add.pair': 'Pair it with this one in Orca, under Settings > Remote Orca Servers.',
+  'add.install': 'Install FleetStats on it from this computer: write this in a terminal, with its name in Orca at the end.',
+  'add.name': '<host name>',
+  'add.approve': 'Orca then lists what FleetStats asks for, and gives you the command that approves it.',
+  'add.without': 'Without FleetStats, only its memory can be seen and, if it does not have Windows, an estimate of its CPU.',
+  'add.ssh': 'Over SSH',
+  'add.ssh.systems': 'Linux or Mac',
+  'add.ssh.about': 'There is nothing to install on it, not even Orca. It is read with your own ssh.',
+  'add.ssh.act': 'Add it over SSH',
+
+  // The same for a host that has only what Orca tells of it
+  'more.open': 'More stats',
+  'more.title': 'More stats of {host}',
+  'more.install': 'Install FleetStats on it',
+  'more.install.how': 'From this computer: write this in a terminal.',
+  'more.ssh': 'Or read it over SSH',
 
   // Reading a host over SSH
   'ssh.how.ssh': 'Read over SSH',
@@ -277,7 +296,6 @@ export const en = {
   'ssh.next': 'The next try is in {time}.',
   'ssh.next.now': 'Trying again now.',
   'ssh.check': 'Look at its connection',
-  'ssh.offer': 'Read all of it over SSH',
   'ssh.copy': 'Copy',
   'ssh.powershell': 'Use PowerShell: WSL has another ssh, with keys of its own.',
   'ssh.like': 'It may be {host}',

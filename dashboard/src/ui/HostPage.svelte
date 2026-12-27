@@ -4,10 +4,11 @@
   import { fly } from 'svelte/transition'
   import type { MachineView } from '../../../src/model.ts'
   import type { Look } from '../charts/plan.ts'
+  import { waysOf } from '../model/add.ts'
   import { COMING } from '../model/coming.ts'
   import { label, parentOf, systemOf, tagOf } from '../model/fleet.ts'
   import { cardsOf, kindOf, type PageCard } from '../model/page.ts'
-  import { canSsh, doubtOf, offersSsh, onWindows, troubleOf } from '../model/ssh.ts'
+  import { canSsh, doubtOf, onWindows, troubleOf } from '../model/ssh.ts'
   import { isRead, statusOf } from '../model/status.ts'
   import { asideOf, howOf, lastWords } from '../model/story.ts'
   import type { Host } from '../model/view.ts'
@@ -117,8 +118,8 @@
     {:else if coming}
       {#each COMING as height (height)}<Coming card {height} age={coming} />{/each}
     {/if}
-    {#if offersSsh(seen)}
-      <button type="button" class="card link" onclick={() => panel.connect(machine.id)}><span>{say('ssh.offer')}</span><Icon name="right" size={12} /></button>
+    {#if waysOf(seen, now)}
+      <button type="button" class="card link" onclick={() => panel.add(machine.id)}><span>{say('more.open')}</span><Icon name="right" size={12} /></button>
     {/if}
     {#if parent}
       <button type="button" class="card link" onclick={() => panel.open({ page: parent.id })}><span>{say('page.parent', { host: label(parent) })}</span><Icon name="right" size={12} /></button>
@@ -139,9 +140,6 @@
   .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .mono { font: 11px/16px var(--orca-font-mono, ui-monospace, monospace); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
   .retry { text-align: center; font-weight: 600; }
-  .link { display: flex; align-items: center; gap: 8px; }
-  .link span { flex: 1; }
-  button.card:hover { background: var(--press); }
   @media (max-width: 350px) { .cards { gap: 8px; } h1 { font-size: 17px; } }
   @media (max-width: 270px) { .cards { grid-template-columns: minmax(0, 1fr); } }
 </style>

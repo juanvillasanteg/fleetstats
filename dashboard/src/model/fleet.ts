@@ -180,10 +180,17 @@ const SYSTEMS: ReadonlyMap<unknown, System> = new Map([['darwin', 'mac'], ['win3
 /** The system of a host, which goes before its name as an icon; null where it is not known. */
 export const systemOf = ({ host }: Pick<MachineView, 'host'>): System | null => SYSTEMS.get(host.platform) ?? null
 
-/** What kind of host it is, for beside its name. Of one with nothing else to say, its icon is enough. */
-export function tagOf(machine: MachineView, machines: readonly MachineView[]): string {
+/** That of this computer. */
+export function localSystem(machines: readonly Pick<MachineView, 'kind' | 'host'>[]): System | null {
+  const local = machines.find(({ kind }) => kind === 'local')
+  return local ? systemOf(local) : null
+}
+
+/** What kind of host it is, for beside its name. Of one with nothing else to say, its icon is enough. That only
+ *  what Orca tells of it is read is said too, but on its card (`onCard`), which has a line of its own for that. */
+export function tagOf(machine: MachineView, machines: readonly MachineView[], onCard = false): string {
   const parent = parentOf(machine, machines)
   const wsl = parent ? say('host.tag.wsl', { host: label(parent) }) : machine.host.wsl && say('host.tag.wsl.alone')
   if (machine.kind === 'local') return [say('host.tag.local'), wsl].filter(Boolean).join(', ')
-  return wsl || [!systemOf(machine) && say('host.tag.remote'), machine.online && machine.tier === 'basic' && say('host.tag.basic')].filter(Boolean).join(', ')
+  return wsl || [!systemOf(machine) && say('host.tag.remote'), !onCard && machine.online && machine.tier === 'basic' && say('host.tag.basic')].filter(Boolean).join(', ')
 }

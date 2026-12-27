@@ -15,7 +15,8 @@
 //   bar     off, or all: what they say of the status bar, when it is not this computer
 //   save    refused: Orca does not let them be changed
 //   links   none: Orca cannot open a page in the browser
-//   over    settings, or ssh: how the host of `page` is connected to, or how to add one with no page
+//   over    settings; add: the ways to see more of the host of `page`, or with no page to add another; or
+//           ssh: how the host of `page` is connected to, or how to add one with no page
 //   try     what comes of trying to connect to it: one of TRIES (fake-orca.ts); with `over=ssh`, a
 //           name is picked and tried as it opens
 //   aliases none: the SSH configuration has no names
@@ -44,7 +45,7 @@ export type Address = {
   live: boolean
   broken: FakeOptions['broken']
   wait: FakeOptions['wait']
-  over: 'settings' | 'ssh' | null
+  over: 'settings' | 'add' | 'ssh' | null
   /** Null until it is tried by hand, which then goes well. */
   try: Try | null
   aliases: 'none' | null
@@ -80,7 +81,7 @@ export function readAddress(search: string): Address {
     live: query.get('live') !== '0',
     broken: scene !== 'real' && (broken === 'error' || broken === 'silent') ? broken : undefined,
     wait: scene === 'real' || wait === null ? undefined : wait === 'always' ? wait : Number(wait) || 0,
-    over: over === 'settings' || (over === 'ssh' && scene !== 'real') ? over : null,
+    over: over === 'settings' || over === 'add' || (over === 'ssh' && scene !== 'real') ? over : null,
     try: TRIES.find((one) => one === tried) ?? null,
     aliases: query.get('aliases') === 'none' ? 'none' : null,
     fahrenheit: query.get('unit') === 'fahrenheit',

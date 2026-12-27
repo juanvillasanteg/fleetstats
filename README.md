@@ -35,7 +35,9 @@ Orca lists what the plugin asks for and gives you the command that approves it. 
 orca plugin install juanvillasanteg.fleetstats --environment "<host name>"
 ```
 
-- **Without the plugin**, a paired host has only what Orca itself tells: its memory and, if it is not a Windows one, an estimate of its CPU.
+**Add a computer**, the **+** after the last host of the panel, has these steps too.
+
+- **Without the plugin**, a paired host has only what Orca itself tells: its memory and, if it is not a Windows one, an estimate of its CPU. **More stats**, on its card, has the command with its name in it.
 - **A host with Linux or macOS** can be [read over SSH](#hosts-over-ssh) instead, with nothing to install on it.
 - **A host with [Fleet Monitor](https://github.com/mswdev/orca-fleet-monitor)**, which FleetStats comes from, is read too, with [what that plugin tells](docs/figures.md#hosts-with-fleet-monitor).
 
@@ -86,7 +88,7 @@ If something looks wrong on yours, please say so: **Report a problem**, at the e
 
 A host with Linux or macOS can be read over SSH, with its full list of processes. Nothing has to be installed on it, and it does not have to be paired with Orca.
 
-1. Open **Settings** in the panel and, under **Hosts**, press the host, or **Add a host over SSH**.
+1. Press the **+** after the last host, or **Add a computer** in **Settings > Hosts**, and then **Add it over SSH**. If it is paired already, press its name there instead.
 2. Choose the name you connect with, which is what you write after `ssh` in a terminal: one of those in your `~/.ssh/config`, or any other.
 3. **Test the connection**, check that it is the computer you expect, and save it.
 
