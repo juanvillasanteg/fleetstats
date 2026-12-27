@@ -247,7 +247,7 @@ export const PROGRAMS: readonly Program[] = [
       ['-r', '-d', '1', '-w', '0', '-c', 'IOBlockStorageDriver'],
       ['-r', '-d', '1', '-w', '0', '-c', 'IOAccelerator']
     ],
-    why: 'How much the disks have read and written, and how busy the GPU is.'
+    why: 'How much the disks have read and written, and how busy the GPU is. One of AMD says there too how much of its memory is in use, its temperature and its watts.'
   },
   {
     on: 'Mac',
@@ -269,7 +269,7 @@ export const PROGRAMS: readonly Program[] = [
       'Foundation', 'IOKit', 'NSData', 'mach_task_self',
       'IOServiceMatching', 'IOServiceGetMatchingService', 'IOServiceOpen', 'IOServiceClose', 'IOObjectRelease', 'IOConnectCallStructMethod'
     ],
-    why: "The temperature of the processor and the GPU, from the Mac's own sensors. It only reads them."
+    why: "The temperature of the processor and the GPU, and the watts of a processor of Intel, from the Mac's own sensors. It only reads them."
   },
   {
     on: 'Mac',
@@ -281,15 +281,32 @@ export const PROGRAMS: readonly Program[] = [
   {
     on: 'Mac',
     files: ['/usr/bin/osascript'],
+    asks: [['-l', 'JavaScript', '-e', '<the script in src/mac-system.ts>']],
+    uses: [
+      'Foundation', 'IOKit', 'NSMutableData', 'NSString', 'IOServiceMatching', 'IOServiceGetMatchingService', 'IOServiceGetMatchingServices', 'IOIteratorNext', 'IOObjectConformsTo',
+      'IORegistryEntryGetRegistryEntryID', 'IORegistryEntryGetParentEntry', 'IORegistryEntryCreateCFProperty', 'IOObjectRelease'
+    ],
+    why: 'What each GPU is called, once, and only with an Intel processor. It asks for that one property of the card: `ioreg` would print all there is of every card in the Mac.'
+  },
+  {
+    on: 'Mac',
+    files: ['/usr/bin/osascript'],
     asks: [['-l', 'JavaScript', '-e', '<the script in src/mac-about.ts>']],
     uses: ['Foundation', 'IOKit', 'NSString', 'IORegistryEntryFromPath', 'IORegistryEntryCreateCFProperty', 'IOObjectRelease'],
     why: "The name the Mac is sold by, once. It asks for that one property: `system_profiler` would say the serial number beside it."
   },
   {
     on: 'Mac',
+    files: ['/usr/bin/osascript'],
+    asks: [['-l', 'JavaScript', '-e', '<the script in src/mac-about.ts>']],
+    uses: ['Foundation', 'IOKit', 'IORegistryEntryFromPath', 'IORegistryEntryCreateCFProperty', 'IOObjectRelease'],
+    why: 'The size, type, speed, maker and part of each memory module, once, and only with an Intel processor. Each is asked for by its name: the serial number of the module is beside them.'
+  },
+  {
+    on: 'Mac',
     files: ['/usr/sbin/system_profiler'],
     asks: [['SPMemoryDataType', '-json']],
-    why: "The type and the maker of its memory, once. Only on a Mac with an Apple chip: of the others it would say the serial number of each module."
+    why: "The type and the maker of its memory, once. Only on a Mac with an Apple chip: with Intel it would say the serial number of each module."
   },
   {
     on: 'Mac',
@@ -306,8 +323,8 @@ type HostScript = {
   /** The commands in the script, from the system's own folders. Those of the shell itself, such as
    *  `read` and `printf`, start nothing and are not here. */
   uses: readonly string[]
-  /** The frameworks and functions in the scripts that `osascript` is given (MAC_HELPER_SCRIPT, and
-   *  MAC_NAME_SCRIPT once). */
+  /** The frameworks and functions in the scripts that `osascript` is given (MAC_HELPER_SCRIPT and, once, those
+   *  of MAC_ONCE). */
   helper?: readonly string[]
   why: string
 }
@@ -325,8 +342,9 @@ export const OVER_SSH: readonly HostScript[] = [
       'Foundation', 'IOKit', 'NSData', 'NSMakeRange', 'NSMutableData', 'NSProcessInfo', 'NSString', 'mach_host_self', 'mach_task_self',
       'IOServiceMatching', 'IOServiceGetMatchingService', 'IOServiceOpen', 'IOServiceClose', 'IOObjectRelease', 'IOConnectCallStructMethod',
       'IORegistryEntryFromPath', 'IORegistryEntryCreateCFProperty',
+      'IOServiceGetMatchingServices', 'IOIteratorNext', 'IOObjectConformsTo', 'IORegistryEntryGetRegistryEntryID', 'IORegistryEntryGetParentEntry',
       'host_processor_info', 'getloadavg', 'vm_deallocate', 'memcpy', 'read', 'write', 'exit'
     ],
-    why: "It is asked for the programs of Mac above, and for no other. `osascript` is kept running, for the temperatures, for the battery and for how busy each core is, which it asks the kernel; it reads the questions and writes the answers by itself. `top` is kept running too, for the memory of each process, and `awk` marks what it says."
+    why: "It is asked for the programs of Mac above, and for no other. `osascript` is kept running, for the temperatures and the watts, for the battery and for how busy each core is, which it asks the kernel; it reads the questions and writes the answers by itself. `top` is kept running too, for the memory of each process, and `awk` marks what it says."
   }
 ]

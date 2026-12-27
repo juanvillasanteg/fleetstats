@@ -63,6 +63,7 @@ export type Answers = (question: string) => string | null | Promise<string>
 export const LINUX = 'Linux box 6.1 x86_64'
 export const WSL = 'Linux box 6.6-microsoft-standard-WSL2 x86_64'
 export const MAC = 'Darwin mac.local 25.6.0 arm64'
+export const INTEL_MAC = 'Darwin mac.local 24.6.0 x86_64'
 
 type Options = NonNullable<Parameters<typeof sshReader>[2]>['patience']
 
@@ -165,6 +166,26 @@ export const NWI = ['Network information', '', 'IPv4 network interface informati
 /** What `system_profiler` says of the memory of a Mac with an Apple chip. */
 export const MAC_MEMORY = JSON.stringify({ SPMemoryDataType: [{ dimm_manufacturer: 'Example', dimm_type: 'LPDDR5', SPMemoryDataType: '16 GB' }] }, null, 2)
 
+/** What MAC_MODULES_SCRIPT says of the memory of a Mac with Intel, with a module of each of these sizes and 0 for
+ *  a slot with none; and with other lists in the place of its own, or without one. */
+export function macModules(sizes = [16 * 2 ** 30, 16 * 2 ** 30], { type = 'DDR4', speed = '2400 MHz', part = 'AB16G24S17' } = {}, lists: Record<string, string[] | null> = {}): string {
+  const each = (text: string, none = ''): string[] => sizes.map((size) => (size ? text : none))
+  const all: Record<string, string[] | null> = { 'dimm-types': each(type, 'Unknown'), 'dimm-speeds': each(speed, '0 MHz'), 'dimm-manufacturer': each('Example'), 'dimm-part-number': each(part), ...lists }
+  const reg = Buffer.concat(sizes.map((size) => Buffer.from(Uint32Array.of(size / 2 ** 32, size % 2 ** 32).buffer)))
+  const said = Object.entries(all).map(([key, list]) => [key, list?.length ? Buffer.from(list.map((text) => `${text}\0`).join('')).toString('base64') : undefined])
+  return `${JSON.stringify({ reg: reg.toString('base64'), ...Object.fromEntries(said) })}\n`
+}
+
+export const INTEL_CPU = 'Intel(R) Core(TM) i9-9980HK CPU @ 2.40GHz'
+/** One GPU as `ioreg` writes it: `id` is that of its object in the registry. */
+export const accelerator = (driver: string, id: string, stats: Record<string, number>, more = ''): string =>
+  `+-o ${driver}  <class ${driver}, id ${id}, registered, matched, active, busy 0 (0 ms), retain 9>\n    {\n      "IOClass" = "${driver}"\n${more}      "PerformanceStatistics" = {${Object.entries(stats).map(([key, value]) => `"${key}"=${value}`).join(',')}}\n    }\n`
+export const AMD = 'AMDRadeonX5000_AMDVega12GraphicsAccelerator'
+/** A card of 8 GB, of which it says nothing but what comes to that less 16 MB. */
+export const AMD_SAYS = { 'Device Utilization %': 7, 'inUseVidMemoryBytes': 2_000_003_072, 'vramFreeBytes': 1_000_001_536, 'orphanedReusableVidMemoryBytes': 5_573_152_768, 'GPU Activity(%)': 9, 'Temperature(C)': 51, 'Total Power(W)': 18, 'inUseSysMemoryBytes': 77_000_704 }
+export const VRAM = { used: 2_000_003_072, total: 8 * 2 ** 30 - 16 * 2 ** 20 }
+export const INTEL_SAYS = { 'Device Utilization % at cur p-state': 41, 'Device Unit 0 Utilization %': 40, 'Device Utilization %': 3, 'inUseVidMemoryBytes': 0, 'inUseSysMemoryBytes': 300_003_328 }
+
 /** When the Mac started, in seconds. */
 const BOOTED = 1_799_000_000
 
@@ -203,4 +224,17 @@ export function macHost(clock = { at: (BOOTED + 5_000) * 1_000 }, over: Record<s
     if (question === 'top 5' || question === 'top 120') return `\u0001${['top Processes: 2 total, 2 running', 'top ', 'top PID    MEM    POWER', 'top 321    300M   0.0', 'top 1      20M    0.0'].join('\n')}`
     return ''
   }, over)
+}
+
+/** One with an Intel processor and a GPU of AMD beside the processor's own, which `ioreg` writes twice. */
+export function intelMacHost(clock?: { at: number }, over: Record<string, string | null> = {}) {
+  return macHost(clock, {
+    'helper temps': '\u0001temps {"TC1C":61.5,"TGDD":48,"PCPT":24.5}',
+    '/usr/sbin/sysctl -n hw.logicalcpu': `4\n34359738368\n{ sec = ${BOOTED}, usec = 0 } Sun Jan  3 18:13:20 2027\n${INTEL_CPU}\n`,
+    '/usr/sbin/sysctl -n kern.osproductversion': '15.7.1\niMac99,1\n34359738368\n',
+    '/usr/sbin/ioreg -r -d 1 -w 0 -c IOAccelerator': accelerator(AMD, '0x100000a01', AMD_SAYS) + accelerator(AMD, '0x100000a01', { ...AMD_SAYS, 'Device Utilization %': 30 }) + accelerator('IntelAccelerator', '0x100000a02', INTEL_SAYS),
+    gpus: '{"0x100000a01":"AMD Radeon Pro Example\\u0000","0x100000a02":"Intel Example Graphics\\u0000"}\n',
+    modules: macModules(),
+    ...over
+  })
 }

@@ -13,7 +13,7 @@ import { parseIpAddr } from '../src/addresses.ts'
 import { decodeBeacon } from '../src/beacon.ts'
 import { DEVICE_TREE_MODEL_PATH, OS_RELEASE_PATHS, parseOsRelease, SYS_DMI_PATH, UDEV_DMI_PATH } from '../src/linux-about.ts'
 import { BATTERY_FILES, LinuxSystemReader, readTextBounded, WSL_HOST_TEMP_ARGS, WSL_POWERSHELL_PATH } from '../src/linux-system.ts'
-import { parseMacBattery } from '../src/mac-system.ts'
+import { parseMacBattery, SMC_KEYS, smcKeyList } from '../src/mac-system.ts'
 import { decodeProcessLine } from '../src/process-line.ts'
 import { LinuxProcessSampler } from '../src/linux-processes.ts'
 import { sshReader, type RemoteReader } from '../src/ssh.ts'
@@ -617,6 +617,13 @@ test("what the Mac's helper says of its battery is what the script of a Mac with
   const [, said] = new RegExp(`^\u0001${MARK} battery ([^\u0002]*)\u0002$`).exec(helperSays({ battery }, MARK, 'battery'))!
   assert.deepEqual(Object.keys(JSON.parse(said!)), ['Amperage', 'Voltage', 'AppleRawMaxCapacity', 'DesignCapacity', 'CycleCount'])
   assert.deepEqual(parseMacBattery(said), { watts: -14, wear: { capacity: { now: 4_100, new: 5_000, unit: 'mAh' }, cycles: [193] } })
+})
+
+test('the temperatures and the watts of any Mac fit in a frame, with every sensor there is and the longest figures', () => {
+  for (const [kind, keys] of Object.entries(SMC_KEYS)) {
+    const said = JSON.stringify(Object.fromEntries(smcKeyList(keys).map((key) => [key, 124.5])))
+    assert.ok(`\u0001${'f'.repeat(18)} temps ${said}\u0002`.length <= 512, `${kind}: ${said.length} characters`)
+  }
 })
 
 if (mac) {

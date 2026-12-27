@@ -45,7 +45,7 @@ import { MacSystemReader, withDeadline, type StatFsAsync } from './mac-system.ts
 import type { Adapter, LocalSample } from './model.ts'
 import { MAX_PROCESSES, ProcessSampler, selectTop, type ProcessTable, type SpawnTop, type TopChild } from './processes.ts'
 import { LocalSampler, type OsSource } from './sampler.ts'
-import { linuxScript, MAC_SCRIPT } from './ssh-scripts.ts'
+import { linuxScript, MAC_SCRIPT, type MAC_ONCE } from './ssh-scripts.ts'
 import { isListed } from './start.ts'
 
 /** What a host prints for a question, and how what printed it ended. */
@@ -88,7 +88,8 @@ const ARCH = new Map([['x86_64', 'x64'], ['amd64', 'x64'], ['i686', 'ia32'], ['i
 
 /** A program's answer, network included, is waited for at least this long. */
 const PROGRAM_DEADLINE_MS = 5_000
-/** nvidia-smi and the battery answer a question asked over a network within this, or it is not a quick one. */
+/** nvidia-smi, the battery and a Mac's GPU and sensors answer a question asked over a network within this, or it is
+ *  not a quick one. */
 const QUICK_OVER_SSH_MS = 1_000
 const MAC_HELPER_DEADLINE_MS = 5_000
 /** A Mac works out when it started from its clock, which is set right now and then. */
@@ -438,6 +439,7 @@ class MacHost implements Host {
   }
 
   private begin(known: NonNullable<MacHost['known']>): NonNullable<MacHost['readers']> {
+    const script = async (which: keyof typeof MAC_ONCE): Promise<string | null> => (await this.link.ask(which))?.text ?? null
     const sampler: LocalSampler = new LocalSampler(
       {
         cpus: () => (this.now?.cores ?? []).map(({ busy, idle }) => ({ model: known.model, times: { user: busy, nice: 0, sys: 0, idle, irq: 0 } })),
@@ -461,15 +463,18 @@ class MacHost implements Host {
         platform: 'darwin',
         exec: this.programs,
         mono: () => this.stamp,
+        timer: () => performance.now(),
+        quickMs: QUICK_OVER_SSH_MS,
         statfs: spaceOf(this.link),
         cpuModel: known.model,
         // Starting `osascript` for each would cost far more: the helper is one already.
         temps: async (keys) => (await this.link.askHelper(`temps ${keys}`, MAC_HELPER_DEADLINE_MS))?.replace(/^temps /, '') ?? null,
         battery: async () => (await this.link.askHelper('battery', MAC_HELPER_DEADLINE_MS))?.replace(/^battery /, '') ?? null,
+        gpuNames: () => script('gpus'),
         volumeName: async () => (await this.link.ask('volume'))?.text.split('\n')[0] || null,
         heavyAllowed: () => sampler.latest()?.macMemory?.pressure !== 'critical'
       }),
-      new AboutReader(() => readMacAbout({ exec: this.programs, apple: isAppleChip(known.model), name: async () => (await this.link.ask('name'))?.text ?? null }))
+      new AboutReader(() => readMacAbout({ exec: this.programs, apple: isAppleChip(known.model), script }))
     )
     const list = new ProcessSampler({
       platform: 'darwin',

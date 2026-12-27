@@ -278,7 +278,7 @@ describe('what the memory is', () => {
   })
 
   test('is not there when the host does not say it', () => {
-    for (const [scene, id] of [['three', 'wsl'], ['linux', 'server'], ['macs', 'mac-intel'], ['sparse', 'basic']] as const) assert.equal(blockOf(panelOf('memory', named(scene, id).host).blocks, 'slots'), undefined, id)
+    for (const [scene, id] of [['three', 'wsl'], ['linux', 'server'], ['macs', 'basic-mac'], ['sparse', 'basic']] as const) assert.equal(blockOf(panelOf('memory', named(scene, id).host).blocks, 'slots'), undefined, id)
   })
 })
 

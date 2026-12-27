@@ -6,7 +6,7 @@ What the [table of the README](../README.md#what-is-read-on-each-system) does no
 
 - **The last bar is the newest reading**, and so is the last column of pixels or of the map of the cores: it is what the figure says, and changes with each one, unless nothing has been read for two and a half minutes. Once its time is over, a bar is the average of its time, and a column of pixels is the reading that stands out in it.
 - **The last six hours are kept while Orca is open.** Closing it forgets them, but for some 15 minutes that a paired host has in its own log. Of the last half hour there is every reading, and of the rest each minute, with its average, its highest and its lowest. What was not read is a hole, as while a computer slept.
-- **An average and a total are of what was read.** What the network and the disk move, and the watts of the processor, are counted by the system itself, so nothing of them is missed when some readings are, for up to two and a half minutes. When the network was gone or it is another adapter, the count begins again: a total can say less than there was, and never more.
+- **An average and a total are of what was read.** What the network and the disk move, and the watts of the processor, are counted by the system itself, so nothing of them is missed when some readings are, for up to two and a half minutes. Only a Mac says what its processor draws at that moment, and is read every half a minute, or every 5 seconds while the panel shows it. When the network was gone or it is another adapter, the count begins again: a total can say less than there was, and never more.
 - **For how long something has been over its limit** does not depend on the time that the graphs cover, up to the last half hour. Of before that it is only known with the last hour or six chosen: with less it says "at least", and never more than there are readings of.
 
 ## CPU and processes
@@ -15,19 +15,21 @@ What the [table of the README](../README.md#what-is-read-on-each-system) does no
 - **The first reading of a host's CPU can be an estimate**, from its load. It leaves the graph as soon as the CPU is measured. Estimates of a minute or more stay in it, as when the plugin of a host stopped for a while, but the average, the highest and the lowest are only of what was measured, if there is any. A host without the plugin has nothing else, and beside its CPU it says "estimated".
 - **On Linux the CPU comes to what `top` says.** Serving interrupts is work, and of the system. What the host of a virtual machine takes from it (`st`) is not work of that computer.
 - **The memory of a process** is Task Manager's on Windows and Activity Monitor's on a Mac. On Linux files and shared memory are left out, so it is less than the `RES` of `top`; where the system does not tell them apart it is `RES`, and the memory panel says so. What several copies of a process have in common is counted in each.
+- **The watts of a Mac**, only with an Intel processor, are those of the whole chip, with the graphics in it, as it counts them itself: the same as Windows gives. Those of an AMD GPU are its own count too, in whole watts. What goes into their supplies is more, and is not told.
 - **A paired host sends its busiest processes**, about 60, every 30 seconds. This computer and the hosts read over SSH have the full list, to search and sort.
 
 ## Memory, system and temperatures
 
 - **WSL has only a part of the memory of its Windows**, and its figures are of that part. The modules and the model of the computer are shown under the name of its Windows, unless that Windows is one of your hosts and says them itself, or WSL cannot run Windows programs.
 - **In what a Mac's memory is made of**, what an app says can be thrown away is counted once, with the apps. This has not been compared with Activity Monitor on a Mac yet.
-- **The model and the modules** are what the maker wrote in the computer, and many wrote nothing. One built from parts has the name of its board. The speed of a module is the one it runs at, with the most it can beside it when that is higher.
+- **The model and the modules** are what the maker wrote in the computer, and many wrote nothing. One built from parts has the name of its board. The speed of a module is the one it runs at, with the most it can beside it when that is higher. A Mac with an Intel processor says that a slot is empty, but memory that is soldered looks the same as slots that are full: with none empty, only the modules are told.
 - **There are no temperature limits.** The systems do not say what is too hot for each chip, so a temperature is never called high.
 
 ## GPU
 
-- **Of several, only the one with the most memory of its own is shown**, and what it does not give is left out, never taken from another. If it gives nothing at all, the next one is shown. A Mac does not say how much memory each has: there it is the first that is not in the processor, and if there are two of those the temperature is that of the hottest.
-- **One that is asleep is left alone.** Asking a laptop's second GPU for its figures would wake it and use its battery. It is at 0% while it sleeps, though the processor's own graphics may be at work. WSL cannot tell whether it is asleep, so on battery it gives no GPU.
+- **Of several, only the one with the most memory of its own is shown**, and what it does not give is left out, never taken from another. If it gives nothing at all, the next one is shown. On a Mac it is the first that is not in the processor. If there are two of those, the temperature is that of the hottest, but for an AMD one, which says its own.
+- **The memory of an AMD GPU on a Mac** is told only when what is in use, what is free and what waits to be used again come to the size of a card, less the few MB it keeps for itself. On some they do not, and then not all that it calls in use is in there.
+- **One that is asleep is left alone.** Asking a laptop's second GPU for its figures would wake it and use its battery. It is at 0% while it sleeps, though the processor's own graphics may be at work, and so is one that a Mac has turned off. Whether reading one that is on keeps a Mac from turning it off is not known, so on battery it is never read more than every half a minute. WSL cannot tell whether it is asleep, so on battery it gives no GPU.
 - **Intel GPUs on Linux** give no load without administrator rights, so they are not shown.
 
 ## Battery
@@ -62,6 +64,7 @@ Fleet Monitor 1.6.1 does not tell User and System, nor what the computer and its
   - the battery of a Mac or of a laptop with Linux, two batteries, a UPS, and a charger that gives too little
   - AMD GPUs on Linux, and laptops with two GPUs
   - the model and the memory modules of a computer with Linux or macOS, but for what WSL asks of its Windows
+  - the watts and the AMD GPU of a Mac with an Intel processor, though how they are written comes from a real one
   - over SSH, a login in a browser and a security key
   - more than three hosts
 

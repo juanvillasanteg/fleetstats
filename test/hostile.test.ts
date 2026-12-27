@@ -40,7 +40,7 @@ function faults(part: string): Promise<{ wrong: string[]; done: string[] }> {
 }
 
 // All at once: each is in a thread of its own.
-const hosts = ['linux', 'wsl', 'mac'].map(faults)
+const hosts = ['linux', 'wsl', 'mac', 'intel mac'].map(faults)
 const parsers = ['parsers', 'more parsers'].map(faults)
 const connection = faults('connection')
 const times = faults('times')

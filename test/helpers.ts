@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs'
 import { performance } from 'node:perf_hooks'
 import { mock } from 'node:test'
 import { setTimeout } from 'node:timers/promises'
+import { runInNewContext } from 'node:vm'
 import { encodeBeacon } from '../src/beacon.ts'
 import type { CommandResult, CommandRunner } from '../src/cli.ts'
 import type { LocalSample, MacMemory } from '../src/model.ts'
@@ -423,4 +424,18 @@ export function gpuFiles(put: (path: string, text: string) => void) {
       put(`/sys/bus/pci/devices/0000:${bus}:00.0/power/runtime_status`, `${status}\n`)
     }
   }
+}
+
+/** Runs a script of `osascript` for real, with what that has and with the `functions` that are asked, which are
+ *  made up: its numbers go in and out in buffers. */
+export function inOsascript(functions: Record<string, unknown>) {
+  const data = (b: Buffer): object => ({ mutableBytes: b, base64EncodedStringWithOptions: () => b.toString('base64'), get mutableCopy() { return data(Buffer.from(b)) } })
+  const $ = Object.assign((text: string) => text, {
+    NSData: { alloc: { initWithBase64EncodedStringOptions: (text: string) => data(Buffer.from(text, 'base64')) } },
+    NSMutableData: { dataWithLength: (size: number) => data(Buffer.alloc(size)) },
+    NSString: { alloc: { initWithDataEncoding: (text: Buffer | null) => text?.toString('utf8') ?? '' } },
+    IOServiceMatching: (name: string) => name,
+    ...functions
+  })
+  return (script: string, ...args: unknown[]): string => runInNewContext(`${script}\nrun`, { $, ObjC: { import: () => undefined, bindFunction: () => undefined, unwrap: (value: unknown) => value } })(...args) as string
 }

@@ -10,12 +10,12 @@ const NOON = new Date(2027, 0, 15, 12).getTime()
 const machines: MachineView[] = (Object.keys(SCENES) as (keyof typeof SCENES)[]).filter((scene) => scene !== 'full').flatMap((scene) => SCENES[scene](NOON))
 
 test('a host with Linux or macOS does not say what the plugin cannot read there', () => {
-  for (const { name, host: { platform, wsl }, system } of machines) {
+  for (const { name, host: { platform, wsl, cpuModel }, system } of machines) {
     if (platform === 'win32' || !system) continue
+    const intelMac = platform === 'darwin' && cpuModel?.startsWith('Intel')
     // One is there for what the panel does when only one of two is known.
-    if (!wsl && name !== KINDS.dozing.name) assert.equal(system.power?.cpuW ?? null, null, `${name}: the watts of its processor`)
-    if (platform === 'darwin') assert.deepEqual([system.gpu?.name, system.gpu?.vram, system.power?.gpuW ?? null], [undefined, undefined, null], name)
-    else if (!system.gpu?.name?.startsWith('NVIDIA')) assert.deepEqual([system.gpu?.name, system.gpu?.vram, system.power?.gpuW ?? null], [undefined, undefined, null], name)
+    if (!wsl && !intelMac && name !== KINDS.dozing.name) assert.equal(system.power?.cpuW ?? null, null, `${name}: the watts of its processor`)
+    if (!system.gpu?.name?.startsWith(intelMac ? 'AMD' : 'NVIDIA')) assert.deepEqual([system.gpu?.name, system.gpu?.vram, system.power?.gpuW ?? null], [undefined, undefined, null], name)
   }
 })
 
