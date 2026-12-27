@@ -93,9 +93,15 @@ describe('what a counter says is of all the time since it was last read', () => 
   })
 
   test('but not from before it began again: those of the network with another adapter, or after there was none', () => {
-    assert.deepEqual(kept(at(0, all), at(5), at(10, { netBegins: true }), at(15), at(20, all)).map(([rx, dr]) => [rx, dr]), [[7, 8], [undefined, 8], [undefined, 8], [7, 8], [7, 8]])
+    assert.deepEqual(kept(at(0, all), at(5), at(10, { begins: ['rx', 'tx'] }), at(15), at(20, all)).map(([rx, dr]) => [rx, dr]), [[7, 8], [undefined, 8], [undefined, 8], [7, 8], [7, 8]])
     const system = (net: object | null) => systemPointOf({ net, disk: null, gpu: null, battery: null } as MacSystem)
-    assert.deepEqual([system({ iface: 'eth0', rxBytesPerSec: null, txBytesPerSec: null }), system({ iface: 'eth0', rxBytesPerSec: 0, txBytesPerSec: 0 }), system(null)], [{ netBegins: true }, { rx: 0, tx: 0 }, {}])
+    assert.deepEqual([system({ iface: 'eth0', rxBytesPerSec: null, txBytesPerSec: null }), system({ iface: 'eth0', rxBytesPerSec: 0, txBytesPerSec: 0 }), system(null)], [{ begins: ['rx', 'tx'] }, { rx: 0, tx: 0 }, {}])
+  })
+
+  test('nor the watts of a Mac, which are what its processor draws at that moment', () => {
+    assert.deepEqual(kept(at(0, all), at(5), at(10, { ...all, begins: ['cw'] })).map(([rx, , cw]) => [rx, cw]), [[7, 9], [7, undefined], [7, 9]])
+    const system = { net: { iface: 'en0', rxBytesPerSec: null, txBytesPerSec: null }, disk: null, gpu: null, battery: null, power: { cpuW: 9, gpuW: null } } as MacSystem
+    assert.deepEqual([systemPointOf(system, 'darwin'), systemPointOf({ ...system, power: null }, 'darwin')], [{ cw: 9, begins: ['rx', 'tx', 'cw'] }, { begins: ['rx', 'tx'] }])
   })
 
   test('and a minute that had been told is told again, with who asked for the readings told how far back that goes', () => {

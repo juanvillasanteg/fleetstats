@@ -29,10 +29,11 @@
 //             driver. Both are what the chip counts for itself, and not what goes into its supply,
 //             which the SMC has too and is more. Of an Apple chip there are none
 //
-// While a panel shows the Mac, what gives watts is read every 5 s, for them to go with the graph: the SMC,
-// the GPU or both, some 110 ms of work each time by the figures here, 2% of one core. Not when the last
-// read took long (QUICK_MS); nor the GPU on battery, because it is not known whether asking its driver keeps
-// it awake.
+// While a panel shows a Mac that is plugged in, what gives watts is read every 5 s, for them to go with the
+// graph: the SMC, the GPU or both. On the one Mac with Intel where it was measured, that of the SMC takes
+// 0.18 s, 0.15 of them of processor, and that of the GPU 0.03 s: some 3% of one core. Not if it takes longer
+// than QUICK_MS, nor on battery, which `pmset` is asked as often: it is not known whether asking its driver
+// keeps the GPU awake.
 //
 // What is read less often than every reading is carried until the next read, with its age; a
 // read that fails carries the last value for a while longer, then the value is dropped. Every
@@ -56,7 +57,7 @@ export const PMSET_PATH = '/usr/bin/pmset'
 export const MOUNT_PATH = '/sbin/mount'
 export const OSASCRIPT_PATH = '/usr/bin/osascript'
 const TIMEOUT_MS = 2_000
-/** A Mac whose SMC answers this many times in a row with no temperature (a virtual machine's
+/** A Mac whose SMC answers this many times in a row with no figure (a virtual machine's
  *  has none) is not asked again; one whose script fails this many times in a row (timed out, too
  *  many commands running, or stopped by security software) is asked every TEMP_RETRY_MS instead. */
 export const TEMP_TRIES = 3
@@ -86,8 +87,8 @@ export const WATCHED_CADENCE_MS = 5_000
 export function cadenceOf(ms: number, watched: boolean): number {
   return watched ? Math.min(ms, WATCHED_CADENCE_MS) : ms
 }
-/** A read of the GPU or of the battery slower than this is not made more often while a panel shows the
- *  machine. On a desktop, WSL included, nvidia-smi answers in 30 ms; some laptops take long to ask
+/** A read of the GPU, of the battery or of a Mac's SMC slower than this is not made more often while a panel
+ *  shows the machine. On a desktop, WSL included, nvidia-smi answers in 30 ms; some laptops take long to ask
  *  their battery, and hold the keyboard meanwhile. */
 export const QUICK_MS = 250
 /** Whether a read that took `ms` is one of those; `quickMs` is more where the answer comes from another
@@ -200,25 +201,45 @@ const INTEL_DRIVER = /intel|^Gen\d+Accelerator/i
 
 /** AMD's, which say more than the others: "AMDRadeonX5000_…". ATI is what it was called before. */
 const AMD_DRIVER = /^(?:AMD|ATI)/
-/** The most that a card keeps of its memory for itself: one of 4 GB had 16 MB. */
-const VRAM_KEPT_MAX = 64 * 2 ** 20
 
-/** What is in use of the memory of a GPU of AMD, and all it has, which nothing says: it is what is in
- *  use, what is free and what waits to be used again, when together they come to just under some whole
- *  number of GB. On one Mac they come to more than there is, so what it calls in use is not all in there:
- *  then neither is known. */
-function amdMemory(figure: (name: string) => number | null): GpuMemory | null {
-  const used = figure('inUseVidMemoryBytes')
-  const free = figure('vramFreeBytes')
-  const waiting = figure('orphanedReusableVidMemoryBytes')
-  if (used === null || free === null || waiting === null) return null
-  const total = used + free + waiting
-  const kept = Math.ceil(total / 2 ** 30) * 2 ** 30 - total
-  return total > 0 && kept <= VRAM_KEPT_MAX && kept % 2 ** 20 === 0 ? { used, total } : null
+/** What is in use of the memory of a GPU of AMD; and with what is free and what waits to be used again, `sum`. */
+type AmdMemory = { used: number; sum: number }
+
+function amdMemory(figure: (name: string) => number | null): AmdMemory | null {
+  const [used, free, waiting] = [figure('inUseVidMemoryBytes'), figure('vramFreeBytes'), figure('orphanedReusableVidMemoryBytes')]
+  // All of them at zero is that it does not know.
+  return used !== null && free !== null && waiting !== null && used + free + waiting > 0 ? { used, sum: used + free + waiting } : null
+}
+
+/** The most that may be missing from the sum for it to be of a whole number of GB. On the one card where it has
+ *  been seen, of 4 GB, there were 16 MB missing one time and 56 KB more another: this is twice as much. On an
+ *  iMac where the sum is of more than its card has, there were 411. */
+const VRAM_MISSING_MAX = 32 * 2 ** 20
+/** What makes a sum be of another size than what a card has: a quarter of what there is from one to the next. */
+const VRAM_FAR = 2 ** 28
+
+/**
+ * All the memory that a card of AMD has, which nothing says (it has neither `VRAM,totalMB` nor `VRAM,totalsize`, as
+ * others do): the whole number of GB that the sum comes just short of. What does not fit in the card can be in use
+ * too, so the sum may be of more, and never of less: a size counts only if no sum has been far below it. Once it is
+ * known it stays, because the sum is not the same each time. While that is far above it nothing is told, because not
+ * all that is in use is in there.
+ */
+export class CardMemory {
+  private total = Number.POSITIVE_INFINITY
+  private least = Number.POSITIVE_INFINITY
+
+  told({ used, sum }: AmdMemory): GpuMemory | null {
+    this.least = Math.min(this.least, sum)
+    const size = Math.ceil(sum / 2 ** 30) * 2 ** 30
+    if (size - sum <= VRAM_MISSING_MAX) this.total = Math.min(this.total, size)
+    const { total } = this
+    return this.least >= total - VRAM_FAR && sum <= total + VRAM_FAR ? { used: Math.min(used, total), total } : null
+  }
 }
 
 /** The GPU that is shown, as its driver tells of it. */
-type MacGpu = GpuSays & {
+type MacGpu = Omit<GpuSays, 'name' | 'vram'> & {
   /** Its driver's in the I/O registry, the same while the Mac is on. */
   id: string
   /** Null when it reports none (some Intel GPUs, virtual machines). */
@@ -226,8 +247,9 @@ type MacGpu = GpuSays & {
   /** There is one in the processor too, whose figures are not this one's. */
   beside: boolean
   /** macOS has turned it off (its automatic graphics switching), and what it says is of before. That it says
-   *  so is known from Stats, and has not been seen on a Mac that does. */
+   *  so is known from Stats, and has not been seen on a Mac that does. Only with another to go on with. */
   asleep?: true
+  memory?: AmdMemory
 }
 
 /** The GPU that is shown, from `ioreg -r -d 1 -c IOAccelerator`. It is the first that is not in the
@@ -253,7 +275,7 @@ export function parseGpu(text: unknown): MacGpu | null {
   if (!shown) return null
   const { id, driver, stats, asleep } = shown
   const beside = own !== undefined && all.some(({ driver }) => INTEL_DRIVER.test(driver))
-  if (asleep) return { id, percent: 0, beside, asleep }
+  if (asleep && all.length > 1) return { id, percent: 0, beside, asleep }
   const figure = (name: string): number | null => {
     const at = stats.indexOf(`"${name}"=`)
     const value = at < 0 ? null : /^\d{1,15}(?=[,}])/.exec(stats.slice(at + name.length + 3))
@@ -265,11 +287,11 @@ export function parseGpu(text: unknown): MacGpu | null {
   }
   const percent = share('Device Utilization %')
   if (!AMD_DRIVER.test(driver)) return { id, percent, beside }
-  const vram = amdMemory(figure)
+  const memory = amdMemory(figure)
   const tempC = plausibleTemp(figure('Temperature(C)'))
   // Whole watts, of all the chip. A zero is one that it does not know.
   const watts = plausibleWatts(figure('Total Power(W)'))
-  return { id, percent: percent ?? share('GPU Activity(%)'), beside, ...(vram && { vram }), ...(tempC !== null && { tempC }), ...(watts && { watts }) }
+  return { id, percent: percent ?? share('GPU Activity(%)'), beside, ...(memory && { memory }), ...(tempC !== null && { tempC }), ...(watts && { watts }) }
 }
 
 /** The lowest and highest temperature kept, in °C, on every platform: a sensor that reads 0 is
@@ -994,6 +1016,10 @@ export function due(triedAt: number, now: number, interval: number): boolean {
   return now - triedAt >= interval || now < triedAt
 }
 
+/** For how long what has taken longer than QUICK_MS is taken to be slow, so that one on the edge does not go from
+ *  one cadence to the other. */
+const SLOW_FOR_MS = 5 * 60_000
+
 /**
  * Reads a Mac's network, disk, GPU, battery and temperatures, each on its own cadence. `refresh()`
  * runs the commands that are due (with every reading), side by side, each with a timeout;
@@ -1019,15 +1045,17 @@ export class MacSystemReader {
   private diskIo: Held<{ read: number; write: number }> | null = null
   private diskIoTriedAt = Number.NEGATIVE_INFINITY
   private readonly shown = new ShownGpu()
-  /** The one that is shown, as last read. */
+  /** The one that is shown, as last read, and its memory. */
   private gpu: MacGpu | null = null
+  private card = new CardMemory()
   private gpuTriedAt = Number.NEGATIVE_INFINITY
-  /** Whether the last read of the GPU was quick, and that of the SMC. */
-  private gpuQuick = true
-  private smcQuick = true
-  /** What each GPU is called, by its id, or null for one that has no name; when they may be asked for again;
-   *  and how many times that was in vain. */
-  private readonly gpuNames = new Map<string, string | null>()
+  /** When each last took long, and when it was last asked whether the Mac is plugged in. */
+  private gpuSlowAt = Number.NEGATIVE_INFINITY
+  private smcSlowAt = Number.NEGATIVE_INFINITY
+  private pluggedAskedAt = Number.NEGATIVE_INFINITY
+  /** What each GPU is called, by its id, or null for one that has no name, as last answered; when they may be
+   *  asked for again; and how many times in a row that was in vain. */
+  private gpuNames: ReadonlyMap<string, string | null> = new Map()
   private namesDue = Number.NEGATIVE_INFINITY
   private nameFailures = 0
   private battery: Held<BatteryReading> | null = null
@@ -1133,14 +1161,36 @@ export class MacSystemReader {
       jobs.push(this.readNet())
     }
     if (heavy && due(this.diskIoTriedAt, now, SYSTEM_CADENCE.diskIoMs)) jobs.push(this.readDiskIo(now))
-    const gpu = heavy && due(this.gpuTriedAt, now, cadenceOf(SYSTEM_CADENCE.gpuMs, watched && this.gpuQuick && this.shown.watts !== null && this.battery?.value.source !== 'battery')) ? this.readGpu(now) : Promise.resolve()
+    // What gave watts the last time, so one that fails goes back to its own cadence.
+    const soon = (watts: Held<number> | null, triedAt: number, slowAt: number): boolean =>
+      watched && watts !== null && watts.at >= triedAt && due(slowAt, now, SLOW_FOR_MS) && due(triedAt, now, WATCHED_CADENCE_MS)
+    const gpuSoon = soon(this.shown.watts, this.gpuTriedAt, this.gpuSlowAt)
+    const smcSoon = soon(this.cpuWatts, this.tempTriedAt, this.smcSlowAt)
+    const plugged = heavy && (gpuSoon || smcSoon) ? this.isPluggedIn(now) : null
+    const when = (isDue: boolean, isSoon: boolean, read: () => Promise<void>): Promise<void> =>
+      heavy && isDue ? read() : isSoon && plugged ? plugged.then((yes) => (yes ? read() : undefined)) : Promise.resolve()
+    const gpu = when(due(this.gpuTriedAt, now, SYSTEM_CADENCE.gpuMs), gpuSoon, () => this.readGpu(now))
+    const tempEvery = this.tempFailures >= TEMP_TRIES ? TEMP_RETRY_MS : SYSTEM_CADENCE.tempMs
+    const { smcKeys } = this
     jobs.push(gpu)
-    const tempEvery = this.tempFailures >= TEMP_TRIES ? TEMP_RETRY_MS : cadenceOf(SYSTEM_CADENCE.tempMs, watched && this.smcQuick && this.cpuWatts !== null)
-    if (heavy && this.smcKeys && due(this.tempTriedAt, now, tempEvery)) jobs.push(this.readTemp(now, this.smcKeys, gpu))
+    if (smcKeys) jobs.push(when(due(this.tempTriedAt, now, tempEvery), smcSoon, () => this.readTemp(now, smcKeys, gpu)))
     if (due(this.batteryTriedAt, now, SYSTEM_CADENCE.batteryMs)) jobs.push(this.readBattery(now, heavy))
     if (due(this.spaceTriedAt, now, SYSTEM_CADENCE.spaceMs)) jobs.push(this.readSpace(now))
     if (due(this.volumesTriedAt, now, SYSTEM_CADENCE.spaceMs)) jobs.push(this.readVolumes(now))
     await Promise.all(jobs)
+  }
+
+  /** Whether it is plugged in, as far as is known: asked again, some 5 ms, because its battery is read only once a
+   *  minute; but not with every reading, nor of a Mac that has none. */
+  private async isPluggedIn(now: number): Promise<boolean> {
+    if (this.battery?.value.present === false) return true
+    if (!due(this.pluggedAskedAt, now, WATCHED_CADENCE_MS)) return false
+    this.pluggedAskedAt = now
+    return (await this.askPower())?.source === 'ac'
+  }
+
+  private async askPower(): Promise<BatteryReading | null> {
+    return parsePmset(await this.run(PMSET_PATH, ['-g', 'batt']))
   }
 
   /** The SMC's CPU and GPU temperatures and the CPU's watts, from the keys this Mac's chip has; the GPU's, of
@@ -1149,7 +1199,7 @@ export class MacSystemReader {
     this.tempTriedAt = now
     const started = this.timer()
     const answer = await this.askTemps(JSON.stringify(smcKeyList(keys)))
-    this.smcQuick = isQuick(this.timer() - started, this.quickMs)
+    if (!isQuick(this.timer() - started, this.quickMs)) this.smcSlowAt = now
     await gpu
     // An answer the script did not give is no sign that the SMC has none: tried again, less often.
     this.tempFailures = answerIn(answer) ? 0 : this.tempFailures + 1
@@ -1268,10 +1318,11 @@ export class MacSystemReader {
     this.gpuTriedAt = now
     const started = this.timer()
     const gpu = parseGpu(await this.run(IOREG_PATH, ['-r', '-d', '1', '-w', '0', '-c', 'IOAccelerator'], IOREG_MAX_BYTES))
-    this.gpuQuick = isQuick(this.timer() - started, this.quickMs)
+    if (!isQuick(this.timer() - started, this.quickMs)) this.gpuSlowAt = now
     if (!gpu) return
+    if (gpu.id !== this.gpu?.id) this.card = new CardMemory()
     this.gpu = gpu
-    this.shown.says(gpu, this.mono())
+    this.shown.says({ ...gpu, vram: gpu.memory && this.card.told(gpu.memory) }, this.mono())
     this.findNames(gpu.id)
   }
 
@@ -1283,14 +1334,19 @@ export class MacSystemReader {
     this.namesDue = Number.POSITIVE_INFINITY
     void this.askGpuNames().catch(() => null).then((answer) => {
       const names = parseGpuNames(answer)
-      this.namesDue = names ? Number.NEGATIVE_INFINITY : this.mono() + (ABOUT_RETRY_MS[this.nameFailures++] ?? Number.POSITIVE_INFINITY)
-      if (names) for (const [other, name] of [[id, null] as const, ...names]) this.gpuNames.set(other, name)
+      if (!names) {
+        this.namesDue = this.mono() + (ABOUT_RETRY_MS[this.nameFailures++] ?? Number.POSITIVE_INFINITY)
+        return
+      }
+      this.namesDue = Number.NEGATIVE_INFINITY
+      this.nameFailures = 0
+      this.gpuNames = new Map([[id, null], ...names])
     })
   }
 
   private async readBattery(now: number, heavy: boolean): Promise<void> {
     this.batteryTriedAt = now
-    const battery = parsePmset(await this.run(PMSET_PATH, ['-g', 'batt']))
+    const battery = await this.askPower()
     if (!battery) return
     // One without a battery is not asked what it holds.
     const said = battery.present && heavy ? parseMacBattery(await this.askBattery()) : null

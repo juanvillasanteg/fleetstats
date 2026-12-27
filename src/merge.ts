@@ -305,7 +305,7 @@ function macMemoryState(mac: MacMemory, source: 'sampler' | 'beacon', diag: Diag
 
 /** The optional history fields, from a machine's network, disk, GPU, battery, power and temperature
  *  readings: each only where there is a figure, so a machine without them adds nothing. */
-export function systemPointOf(system: MacSystem | null | undefined): Partial<HistoryPoint> {
+export function systemPointOf(system: MacSystem | null | undefined, platform?: string | null): Partial<HistoryPoint> {
   if (!system) return {}
   const out: Partial<HistoryPoint> = {}
   const put = (key: ExtraHistoryKey, value: number | null | undefined): void => {
@@ -313,7 +313,7 @@ export function systemPointOf(system: MacSystem | null | undefined): Partial<His
   }
   put('rx', system.net?.rxBytesPerSec)
   put('tx', system.net?.txBytesPerSec)
-  if (system.net && out.rx === undefined) out.netBegins = true
+  if (system.net && out.rx === undefined) out.begins = ['rx', 'tx']
   put('dr', system.disk?.readBytesPerSec)
   put('dw', system.disk?.writeBytesPerSec)
   put('gpu', system.gpu?.percent)
@@ -324,6 +324,7 @@ export function systemPointOf(system: MacSystem | null | undefined): Partial<His
     put('bw', system.battery.watts)
   }
   put('cw', system.power?.cpuW)
+  if (platform === 'darwin' && out.cw !== undefined) out.begins = [...(out.begins ?? []), 'cw']
   put('gw', system.power?.gpuW)
   put('ct', system.temp?.cpuC)
   put('gt', system.temp?.gpuC)
@@ -355,7 +356,7 @@ export function historyPointOf(state: MachineState, t: number): HistoryPoint | n
   // An estimate is marked, so a chart drawn once the machine is measured can leave it out.
   if (state.cpu.source === 'load' && state.cpu.percent !== null) base.cpuEst = true
   if (state.cpu.system !== undefined) base.cs = state.cpu.system
-  return { ...base, ...systemPointOf(state.system) }
+  return { ...base, ...systemPointOf(state.system, state.host.platform) }
 }
 
 /** Memory from a beacon itself, when it can be trusted: a Mac's own pressure reading, or
@@ -377,7 +378,7 @@ export function beaconPoint(r: BeaconRecord, offsetMs: number, fallbackMem: numb
   const mem = beaconMemoryPercent(r) ?? fallbackMem
   const base: HistoryPoint = ram === null ? { t: r.t - offsetMs, cpu: r.cpu, mem } : { t: r.t - offsetMs, cpu: r.cpu, mem, ram }
   if (r.cpuSystem !== undefined) base.cs = r.cpuSystem
-  return { ...base, ...systemPointOf(r.system) }
+  return { ...base, ...systemPointOf(r.system, r.platform) }
 }
 
 /** Older beacons as history points on the local clock (`offsetMs` = remote minus local). */

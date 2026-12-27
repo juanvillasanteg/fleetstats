@@ -12,12 +12,12 @@
 //            serial number, and there is no way to ask it for the rest alone. There, `osascript` asks the
 //            I/O registry for some properties of `IODeviceTree:/memory`, each by its name (MAC_MODULES_SCRIPT)
 //
-// What an Intel Mac says of its memory has been seen on one, where it is soldered. How it says that a slot is
+// What an Intel Mac says of its memory has been read on one, where it is soldered. How it says that a slot is
 // empty is what Apple's own source does (AppleSMBIOS.cpp, processSMBIOSStructureType17). The rest is written from what
 // others say these print, and tried with invented answers: no Mac with an Apple chip has been at hand.
 //
-// Cost: three programs, once, or two with Intel. `osascript` takes about 90 ms on an M1 Max
-// (src/mac-system.ts).
+// Cost: three programs, once, or two with Intel. `osascript` takes about 90 ms, on an M1 Max and on a Mac with
+// Intel.
 import { ABOUT_MAX, aboutRunBounded, isBuiltIn, kitOf, memoryTypeOf, saidOf, type Read } from './about.ts'
 import { SYSCTL_PATH, type ExecFile } from './mac-memory.ts'
 import { answerIn, OSASCRIPT_PATH } from './mac-system.ts'
@@ -50,7 +50,8 @@ return ObjC.unwrap($.NSString.alloc.initWithDataEncoding(name, 4)) || '';
 }`
 
 /** What is asked of the memory of an Intel Mac, and nothing else there: the serial number of each module is
- *  beside these. */
+ *  beside these. Nor for `slot-names`, which says nothing more: soldered memory has names of slots too, and it
+ *  begins with one that is of none. */
 export const MAC_MODULE_KEYS = ['reg', 'dimm-types', 'dimm-speeds', 'dimm-manufacturer', 'dimm-part-number'] as const
 
 /** The same for those that are there, `{ <key>: <its bytes in base64> }`: they are lists, with a zero after each

@@ -14,7 +14,7 @@ import { MAC_MODULE_KEYS, MAC_MODULES_SCRIPT, MAC_NAME_SCRIPT, modelOfId, parseM
 import type { ExecFile } from '../src/mac-memory.ts'
 import { LocalSampler, type CpuInfo } from '../src/sampler.ts'
 import { parseWindowsAbout, readWindowsAbout, WIN_ABOUT_SCRIPT } from '../src/win-about.ts'
-import { flush, inOsascript } from './helpers.ts'
+import { flush, inOsascript, inStoppedTime } from './helpers.ts'
 import { INTEL_MAC, intelMacHost, LINUX, LINUX_MODULES, linuxHost, MAC, MAC_MEMORY, macHost, macModules, pieceOf, reading, udevDevice, WINDOWS_PC, WSL } from './fake-hosts.ts'
 import { decodeBeacon } from '../src/beacon.ts'
 
@@ -412,6 +412,24 @@ describe('reading it once', () => {
 })
 
 describe('over SSH', () => {
+  test('a Mac is asked again for what `osascript` did not manage to say, as one that is not over SSH is', () => inStoppedTime(async ({ pass }) => {
+    const mac = intelMacHost()
+    let fails = true
+    const { reader } = reading((question) => {
+      const text = mac.answers(question)
+      return fails && question === 'modules' ? { text: '', status: 1 } : text
+    }, INTEL_MAC)
+    const memoryAfter = async (ms: number) => {
+      await pass(ms, 1_000)
+      return decodeBeacon((await reader.read(false)).at(-1)!.line)!.about?.memory?.kinds.length
+    }
+    assert.deepEqual([await memoryAfter(0), await memoryAfter(1_000)], [undefined, undefined])
+    fails = false
+    await memoryAfter(ABOUT_RETRY_MS[0])
+    assert.deepEqual([await memoryAfter(1_000), mac.asked.filter((question) => question === 'modules').length], [1, 2])
+    reader.close()
+  }))
+
   test('a host says the same as by itself, once for each start of it, and WSL what its Windows says', async () => {
     const clock = { up: 1_000, boot: 'first' }
     const sysctl = '/usr/sbin/sysctl -n kern.osproductversion hw.model hw.memsize'

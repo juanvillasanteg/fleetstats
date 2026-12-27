@@ -3,8 +3,8 @@
 // when somebody wants to see a longer time (`fleet.minutes`).
 //
 // A reading of the CPU, the network, the disk or the watts is what there was since the one before, so it
-// stands for the time between them. One of the memory, the battery (its watts too) or a temperature is what
-// there is at its moment: nobody knows what there was in between, and it is taken for that too, as the
+// stands for the time between them. One of the memory, the battery (its watts too), a temperature or the watts
+// of a Mac is what there is at its moment: nobody knows what there was in between, and it is taken for that too, as the
 // panel's graphs do when they join two readings.
 import type { HistoryColumns, HistoryPoint, MinuteFigure, Minutes } from './model.ts'
 
@@ -92,9 +92,9 @@ export class HistoryRing {
     const point = this.points[index]!
     let first = index
     for (const figure of COUNTED) {
-      if (!isRead(point[figure])) continue
+      if (!isRead(point[figure]) || point.begins?.includes(figure)) continue
       let last = index - 1
-      const isMissing = ({ netBegins, [figure]: value }: HistoryPoint): boolean => !isRead(value) && !(netBegins && (figure === 'rx' || figure === 'tx'))
+      const isMissing = ({ begins, [figure]: value }: HistoryPoint): boolean => !isRead(value) && !begins?.includes(figure)
       while (last >= 0 && isMissing(this.points[last]!)) last -= 1
       if (last < 0 || point.t - this.points[last]!.t > GAP_MS) continue
       for (let i = last + 1; i < index; i += 1) this.points[i] = { ...this.points[i]!, [figure]: point[figure] }

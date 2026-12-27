@@ -2,6 +2,7 @@
 // answer through it. Every name and figure is invented.
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
+import type { Answer } from '../src/ssh-host.ts'
 import { sshReader, type SshProcess, type StartSsh } from '../src/ssh.ts'
 import { fixtureText, flush } from './helpers.ts'
 
@@ -56,9 +57,9 @@ export class FakeSsh extends EventEmitter {
   }
 }
 
-/** What a host answers to a question, at once or in a while. Null: it never does, nor to any after
+/** What a host answers to a question, with the status it ends with if that is not 0, at once or in a while. Null: it never does, nor to any after
  *  it. */
-export type Answers = (question: string) => string | null | Promise<string>
+export type Answers = (question: string) => string | Answer | null | Promise<string>
 
 export const LINUX = 'Linux box 6.1 x86_64'
 export const WSL = 'Linux box 6.6-microsoft-standard-WSL2 x86_64'
@@ -82,9 +83,10 @@ export function reading(answers: Answers, about = LINUX, options: Options = {}) 
       if (text === null) stuck = true
       // One after the other, as they were asked.
       else turn = turn.then(async () => {
-        const said = await text
+        const answer = await text
+        const { text: said, status } = typeof answer === 'string' ? { text: answer, status: 0 } : answer
         const framed = said.startsWith('\u0001') ? said.slice(1).split('\n').map((one) => `\u0001${mark} ${one}\u0002`).join('') : said
-        ssh.stdout.write(`${framed}\n${mark} 0\n`, 'latin1')
+        ssh.stdout.write(`${framed}\n${mark} ${status}\n`, 'latin1')
       })
     })
     return ssh.child
@@ -181,9 +183,10 @@ export const INTEL_CPU = 'Intel(R) Core(TM) i9-9980HK CPU @ 2.40GHz'
 export const accelerator = (driver: string, id: string, stats: Record<string, number>, more = ''): string =>
   `+-o ${driver}  <class ${driver}, id ${id}, registered, matched, active, busy 0 (0 ms), retain 9>\n    {\n      "IOClass" = "${driver}"\n${more}      "PerformanceStatistics" = {${Object.entries(stats).map(([key, value]) => `"${key}"=${value}`).join(',')}}\n    }\n`
 export const AMD = 'AMDRadeonX5000_AMDVega12GraphicsAccelerator'
-/** A card of 8 GB, of which it says nothing but what comes to that less 16 MB. */
+/** A card of 8 GB, of which it says nothing but what comes to that less 16 MB (AMD_SUM). */
 export const AMD_SAYS = { 'Device Utilization %': 7, 'inUseVidMemoryBytes': 2_000_003_072, 'vramFreeBytes': 1_000_001_536, 'orphanedReusableVidMemoryBytes': 5_573_152_768, 'GPU Activity(%)': 9, 'Temperature(C)': 51, 'Total Power(W)': 18, 'inUseSysMemoryBytes': 77_000_704 }
-export const VRAM = { used: 2_000_003_072, total: 8 * 2 ** 30 - 16 * 2 ** 20 }
+export const AMD_SUM = 8 * 2 ** 30 - 16 * 2 ** 20
+export const VRAM = { used: 2_000_003_072, total: 8 * 2 ** 30 }
 export const INTEL_SAYS = { 'Device Utilization % at cur p-state': 41, 'Device Unit 0 Utilization %': 40, 'Device Utilization %': 3, 'inUseVidMemoryBytes': 0, 'inUseSysMemoryBytes': 300_003_328 }
 
 /** When the Mac started, in seconds. */

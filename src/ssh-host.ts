@@ -439,7 +439,10 @@ class MacHost implements Host {
   }
 
   private begin(known: NonNullable<MacHost['known']>): NonNullable<MacHost['readers']> {
-    const script = async (which: keyof typeof MAC_ONCE): Promise<string | null> => (await this.link.ask(which))?.text ?? null
+    const script = async (which: keyof typeof MAC_ONCE): Promise<string | null> => {
+      const answer = await this.link.ask(which)
+      return answer?.status === 0 ? answer.text : null
+    }
     const sampler: LocalSampler = new LocalSampler(
       {
         cpus: () => (this.now?.cores ?? []).map(({ busy, idle }) => ({ model: known.model, times: { user: busy, nice: 0, sys: 0, idle, irq: 0 } })),

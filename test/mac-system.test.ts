@@ -3,6 +3,7 @@ import { runInNewContext } from 'node:vm'
 import { assert, describe, test } from 'orca/testing'
 import type { ExecFile, ExecResult } from '../src/mac-memory.ts'
 import {
+  CardMemory,
   diskSpaceOf,
   isInterfaceName,
   MAC_BATTERY_KEYS,
@@ -31,7 +32,7 @@ import {
 } from '../src/mac-system.ts'
 import { ABOUT_RETRY_MS } from '../src/about.ts'
 import { FIXED_MS } from '../src/battery.ts'
-import { accelerator, AMD, AMD_SAYS, INTEL_CPU, INTEL_SAYS, VRAM } from './fake-hosts.ts'
+import { accelerator, AMD, AMD_SAYS, AMD_SUM, INTEL_CPU, INTEL_SAYS, VRAM } from './fake-hosts.ts'
 import { flush, inOsascript } from './helpers.ts'
 
 const NETSTAT_HEAD = 'Name       Mtu   Network       Address            Ipkts Ierrs     Ibytes    Opkts Oerrs     Obytes  Coll'
@@ -106,7 +107,7 @@ describe('parsers', () => {
   test('ioreg GPU: one of AMD that comes twice is one, with all the figures of the first time', () => {
     const again = accelerator(AMD, '0x100000a01', { ...AMD_SAYS, 'Device Utilization %': 1, 'Temperature(C)': 52, 'Total Power(W)': 33, 'inUseVidMemoryBytes': 1 })
     const intel = accelerator('IntelAccelerator', '0x100000a02', INTEL_SAYS, '      "VRAM,totalMB" = 1536\n')
-    const says = { id: '0x100000a01', percent: 7, beside: true, vram: VRAM, tempC: 51, watts: 18 }
+    const says = { id: '0x100000a01', percent: 7, beside: true, memory: { used: VRAM.used, sum: AMD_SUM }, tempC: 51, watts: 18 }
     assert.deepEqual(parseGpu(accelerator(AMD, '0x100000a01', AMD_SAYS) + again + intel), says)
     assert.deepEqual(parseGpu(intel + accelerator(AMD, '0x100000a01', AMD_SAYS) + again), says, 'in whichever order they come')
     // One that said nothing the first time is not completed with what it says later.
@@ -114,29 +115,32 @@ describe('parsers', () => {
     // Two that are alike are two.
     assert.deepEqual(parseGpu(accelerator(AMD, '0x100000a01', { 'Device Utilization %': 5 }) + again.replaceAll('a01', 'a03')), { id: '0x100000a01', percent: 5, beside: false })
     assert.deepEqual(parseGpu(intel), { id: '0x100000a02', percent: 3, beside: false }, "the processor's own has none of the others' figures, and borrows its memory")
+    // Of another maker, what is written the same may be something else.
+    assert.deepEqual(parseGpu(accelerator('nvAccelerator', '0x100000a04', AMD_SAYS)), { id: '0x100000a04', percent: 7, beside: false })
   })
 
-  test('ioreg GPU: what one of AMD does not say is left out, and so is a memory that does not add up', () => {
+  test('ioreg GPU: what one of AMD does not say is left out', () => {
     const read = (over: Record<string, number>, without: string[] = []) => {
-      const { id, percent, beside, ...rest } = parseGpu(accelerator(AMD, '0x1', Object.fromEntries(Object.entries({ ...AMD_SAYS, ...over }).filter(([key]) => !without.includes(key)))))!
+      const { id: _id, percent, beside: _beside, ...rest } = parseGpu(accelerator(AMD, '0x1', Object.fromEntries(Object.entries({ ...AMD_SAYS, ...over }).filter(([key]) => !without.includes(key)))))!
       return [percent, rest]
     }
-    const rest = { tempC: 51, watts: 18 }
-    assert.deepEqual(read({}, ['Device Utilization %']), [9, { vram: VRAM, ...rest }], 'what it says instead')
+    const [memory, rest] = [{ memory: { used: VRAM.used, sum: AMD_SUM } }, { tempC: 51, watts: 18 }]
+    assert.deepEqual(read({}, ['Device Utilization %']), [9, { ...memory, ...rest }], 'what it says instead')
     for (const key of ['inUseVidMemoryBytes', 'vramFreeBytes', 'orphanedReusableVidMemoryBytes']) assert.deepEqual(read({}, [key]), [7, rest], key)
-    // In use with what does not fit in it, as another did: the three come to more than there is.
-    assert.deepEqual(read({ inUseVidMemoryBytes: 4_400_001_024 }), [7, rest])
-    assert.deepEqual(read({ inUseVidMemoryBytes: VRAM.used + 4_096 }), [7, rest], 'nor to nearly the same')
     assert.deepEqual(read({ inUseVidMemoryBytes: 0, vramFreeBytes: 0, orphanedReusableVidMemoryBytes: 0 }), [7, rest])
-    assert.deepEqual(read({ 'Temperature(C)': 0, 'Total Power(W)': 0 }), [7, { vram: VRAM }], 'a zero is what it says when it does not know')
-    assert.deepEqual(read({ 'Temperature(C)': 255, 'Total Power(W)': 65_535 }), [7, { vram: VRAM }])
+    assert.deepEqual(read({ inUseVidMemoryBytes: 0 }), [7, { memory: { used: 0, sum: AMD_SUM - VRAM.used }, ...rest }])
+    assert.deepEqual(read({ 'Temperature(C)': 0, 'Total Power(W)': 0 }), [7, memory], 'a zero is what it says when it does not know')
+    assert.deepEqual(read({ 'Temperature(C)': 255, 'Total Power(W)': 65_535 }), [7, memory])
   })
 
   test('ioreg GPU: one that macOS has turned off is asleep, and its other figures are of before', () => {
     const agc = (off: string) => `      "AGCInfo" = {"fLastSubmissionPID"=0,"poweredOffByAGC"=${off},"fBusyCount"=0}\n`
-    for (const yes of ['Yes', '1']) assert.deepEqual(parseGpu(accelerator(AMD, '0x1', AMD_SAYS, agc(yes))), { id: '0x1', percent: 0, beside: false, asleep: true }, yes)
-    for (const no of ['No', '0']) assert.equal(parseGpu(accelerator(AMD, '0x1', AMD_SAYS, agc(no)))?.percent, 7, no)
+    const intel = accelerator('IntelAccelerator', '0x2', INTEL_SAYS)
+    for (const yes of ['Yes', '1']) assert.deepEqual(parseGpu(accelerator(AMD, '0x1', AMD_SAYS, agc(yes)) + intel), { id: '0x1', percent: 0, beside: true, asleep: true }, yes)
+    for (const no of ['No', '0']) assert.equal(parseGpu(accelerator(AMD, '0x1', AMD_SAYS, agc(no)) + intel)?.percent, 7, no)
     assert.equal(parseGpu(accelerator('IntelAccelerator', '0x2', INTEL_SAYS, agc('Yes')) + accelerator(AMD, '0x1', AMD_SAYS))?.asleep, undefined, 'of another')
+    // With no other to go on with it cannot be off: neither on a Mac with an Apple chip.
+    assert.deepEqual(parseGpu(accelerator('AGXAcceleratorG14G', '0x3', { 'Device Utilization %': 12 }, agc('Yes'))), { id: '0x3', percent: 12, beside: false })
   })
 
   test('the names of the GPUs, each by its id', () => {
@@ -212,6 +216,39 @@ function fakeMac() {
   const reader = new MacSystemReader({ exec, mono: () => state.t, statfs, platform: 'darwin', cpuModel: '' })
   return { state, calls, exec, reader }
 }
+
+describe("the memory of a card of AMD, of which only what is in use, free and waiting is told", () => {
+  const [GB, MB, KB] = [2 ** 30, 2 ** 20, 2 ** 10]
+  /** The GB that are told after each of these sums, with one in use. */
+  const told = (...sums: number[]) => {
+    const card = new CardMemory()
+    return sums.map((sum) => card.told({ used: GB, sum })).map((memory) => memory && memory.total / GB)
+  }
+
+  test('is of a whole number of GB, a little of which is missing: 16 MB, and some KB more or less each time', () => {
+    assert.deepEqual(new CardMemory().told({ used: 3 * GB + 5, sum: 8 * GB - 16 * MB }), { used: 3 * GB + 5, total: 8 * GB }, 'in use is what it says')
+    assert.deepEqual(told(8 * GB - 16 * MB, 8 * GB - 16 * MB - 56 * KB, 8 * GB - 16 * MB - 4 * KB), [8, 8, 8])
+    assert.deepEqual([told(8 * GB - 16 * MB - 56 * KB), told(2 * GB - 16 * MB - 300 * KB), told(16 * GB)], [[8], [2], [16]])
+  })
+
+  test('is not told when it does not add up, as on an iMac whose three figures come to more than its card has', () => {
+    // 4 GB, and what does not fit in them is in use too.
+    assert.deepEqual(told(5.6 * GB), [null])
+    assert.deepEqual(told(5.6 * GB, 5.7 * GB, 6 * GB - 20 * MB, 5.9 * GB, 7 * GB - 20 * MB), [null, null, null, null, null], 'nor once that they come near another size: they have been less than that')
+    assert.deepEqual(told(4 * GB - 100 * MB), [null])
+  })
+
+  test('once it is known it stays, unless what it says is far from it', () => {
+    assert.deepEqual(told(8 * GB - 16 * MB, 8 * GB - 90 * MB, 8 * GB + 90 * MB), [8, 8, 8])
+    assert.deepEqual(told(4 * GB - 16 * MB, 6 * GB - 20 * MB, 4 * GB + 90 * MB), [4, null, 4])
+    const card = new CardMemory()
+    card.told({ used: GB, sum: 8 * GB - 16 * MB })
+    assert.deepEqual(card.told({ used: 8 * GB + MB, sum: 8 * GB + 2 * MB }), { used: 8 * GB, total: 8 * GB }, 'no more than all of it')
+    assert.equal(card.told({ used: 6 * GB, sum: 9.6 * GB }), null, 'then not all of that is in there')
+    assert.deepEqual(card.told({ used: GB, sum: 8 * GB - 17 * MB }), { used: GB, total: 8 * GB })
+    assert.deepEqual(told(8 * GB - 16 * MB, 3.9 * GB, 4 * GB - 16 * MB, 8 * GB - 16 * MB), [8, null, 4, null], 'it was of 4 all along')
+  })
+})
 
 describe('MacSystemReader', () => {
   test('rates from counters between readings; the first reading has none', async () => {
@@ -489,6 +526,10 @@ describe('the script for the SMC', () => {
   })
 })
 
+const PLUGGED = "Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t80%; charging; 0:40 remaining present: true"
+const ON_BATTERY = "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t55%; discharging; 3:00 remaining present: true"
+const NO_BATTERY = "Now drawing from 'AC Power'\n"
+
 describe('temperatures (the SMC)', () => {
   const M2 = SMC_KEYS.m2!
   // Figures as an M2 Pro gave them: P-cores off at rest (under 10), E-cores warm, the GPU off.
@@ -599,31 +640,35 @@ describe('temperatures (the SMC)', () => {
     assert.equal(mac.reader.snapshot()!.temp, undefined, 'too old: gone')
   })
 
-  /** A Mac with Intel and two GPUs, and what each of its programs says now. */
+  /** A Mac with Intel and two GPUs, and what each of its programs says now, if it answers. */
   function intelMac() {
     const state = {
-      t: 0, intel: 0, amd: { 'Device Utilization %': 0 } as Record<string, number>, agc: '', outside: true, battery: "Now drawing from 'AC Power'\n", smc: {} as Record<string, number>,
-      names: '{"0x100000a01":"AMD Radeon Pro Example","0x100000a02":"Intel Example Graphics"}' as string | null, slow: 0, remote: false, now: 0
+      t: 0, intel: 0, amd: { 'Device Utilization %': 0 } as Record<string, number>, id: '0x100000a01', agc: '', outside: true, battery: PLUGGED as string | null, smc: {} as Record<string, number> | null,
+      names: '{"0x100000a01":"AMD Radeon Pro Example","0x100000a02":"Intel Example Graphics"}' as string | null, slow: 0, slowGpu: 0, remote: false, now: 0
     }
-    const asked = { gpu: 0, smc: 0, names: 0 }
+    const asked = { gpu: 0, smc: 0, names: 0, power: 0 }
     const exec: ExecFile = async (file, args) => {
-      const ok = (stdout: string): ExecResult => ({ error: null, stdout })
-      if (file.endsWith('pmset')) return ok(state.battery)
+      const said = (stdout: string | null): ExecResult => (stdout === null ? { error: new Error('timed out'), stdout: '' } : { error: null, stdout })
+      if (file.endsWith('pmset')) {
+        asked.power += 1
+        return said(state.battery)
+      }
       if (args.includes('IOAccelerator')) {
         asked.gpu += 1
-        const amd = accelerator(AMD, '0x100000a01', state.amd, state.agc)
-        return ok(accelerator('IntelAccelerator', '0x100000a02', { ...INTEL_SAYS, 'Device Utilization %': state.intel }) + (state.outside ? amd + amd : ''))
+        state.t += state.slowGpu
+        const amd = accelerator(AMD, state.id, state.amd, state.agc)
+        return said(accelerator('IntelAccelerator', '0x100000a02', { ...INTEL_SAYS, 'Device Utilization %': state.intel }) + (state.outside ? amd + amd : ''))
       }
       if (args.includes(MAC_GPU_SCRIPT)) {
         asked.names += 1
-        return state.names === null ? { error: new Error('timed out'), stdout: '' } : ok(`${state.names}\n`)
+        return said(state.names)
       }
-      if (!args.includes(MAC_TEMP_SCRIPT)) return ok('')
+      if (!args.includes(MAC_TEMP_SCRIPT)) return said('')
       asked.smc += 1
       // Once the GPU has answered.
       await new Promise((resolve) => setImmediate(resolve))
       state.t += state.slow
-      return ok(JSON.stringify(state.smc))
+      return said(state.smc && JSON.stringify(state.smc))
     }
     // Of another computer the clock stands still while it answers, and what times its answers is this one's.
     const reader = new MacSystemReader({ exec, mono: () => (state.remote ? state.now : state.t), timer: () => state.t, statfs: () => null, platform: 'darwin', volumeName: () => null, cpuModel: INTEL_CPU })
@@ -636,6 +681,21 @@ describe('temperatures (the SMC)', () => {
       return reader.snapshot()!
     }
     return { state, asked, read }
+  }
+  /** One whose processor and GPU say their watts. */
+  const withWatts = (over: Partial<ReturnType<typeof intelMac>['state']> = {}) => {
+    const mac = intelMac()
+    Object.assign(mac.state, { amd: AMD_SAYS, smc: { TC1C: 60, PCPT: 9 }, ...over })
+    return mac
+  }
+  /** How many times each was read from `from` to `to`, with a panel that asks for a reading `every` so long. */
+  async function readsIn({ state, asked, read }: ReturnType<typeof intelMac>, from: number, to: number, { watched = true, every = WATCHED_CADENCE_MS } = {}) {
+    const before = { ...asked }
+    for (let t = from; t < to; t += every) {
+      state.t = t
+      await read({}, watched)
+    }
+    return [asked.gpu - before.gpu, asked.smc - before.smc]
   }
 
   test("an Intel Mac with two GPUs: whichever works, the use and the temperature are of the one that is not the processor's", async () => {
@@ -680,41 +740,128 @@ describe('temperatures (the SMC)', () => {
     assert.deepEqual([gpu, temp, power], [{ percent: 0, name: 'AMD Radeon Pro Example' }, { cpuC: 60, gpuC: null, gpuOff: true }, { cpuW: 9, gpuW: null }])
   })
 
+  test('the temperature that the SMC gives of a GPU is not given of another', async () => {
+    const { read } = intelMac()
+    const { 'Temperature(C)': _said, ...silent } = AMD_SAYS
+    assert.equal((await read({ amd: silent, smc: { TC1C: 60, TGDD: 70 } })).temp?.gpuC, 70)
+    assert.equal((await read({ t: SYSTEM_CADENCE.gpuMs, id: '0x100000a09', smc: null })).temp?.gpuC, null)
+  })
+
+  test('the memory of a card of AMD stays when a little of it is missing, and is not that of another', async () => {
+    const { read } = intelMac()
+    const less = { ...AMD_SAYS, orphanedReusableVidMemoryBytes: AMD_SAYS.orphanedReusableVidMemoryBytes - 56 * 1024 }
+    assert.deepEqual([(await read({ amd: AMD_SAYS })).gpu?.vram, (await read({ t: SYSTEM_CADENCE.gpuMs, amd: less })).gpu?.vram], [VRAM, VRAM])
+    // Another, whose figures do not add up.
+    assert.equal((await read({ t: 2 * SYSTEM_CADENCE.gpuMs, id: '0x100000a09', amd: { ...AMD_SAYS, vramFreeBytes: 1_100_001_280 } })).gpu?.vram, undefined)
+  })
+
   test('the names are asked for again when they do not come, a few times, or when there is another GPU', async () => {
-    const { state, asked, read } = intelMac()
-    state.names = null
-    for (let i = 0; i < TEMP_TRIES + 2; i += 1) assert.deepEqual((await read({ t: i * SYSTEM_CADENCE.gpuMs, amd: AMD_SAYS })).gpu, { percent: 7, vram: VRAM }, 'the rest is still told')
+    const { asked, read } = intelMac()
+    for (let i = 0; i < 5; i += 1) assert.deepEqual((await read({ names: null, t: i * SYSTEM_CADENCE.gpuMs, amd: AMD_SAYS })).gpu, { percent: 7, vram: VRAM }, 'the rest is still told')
     assert.equal(asked.names, 2)
     for (let i = 0; i < 40; i += 1) await read({ t: ABOUT_RETRY_MS[0] + i * 60_000 })
     assert.equal(asked.names, 1 + ABOUT_RETRY_MS.length)
+
     const other = intelMac()
-    await other.read({ outside: false, names: '{"0x100000a02":"Intel Example Graphics"}' })
+    const nameAt = async (minute: number, over: Parameters<typeof other.read>[0] = {}) => (await other.read({ t: minute * 60_000, amd: AMD_SAYS, ...over })).gpu?.name
+    const intel = '{"0x100000a02":"Intel Example Graphics"}'
+    assert.deepEqual([await nameAt(0, { names: null }), await nameAt(1), await nameAt(11, { names: intel, outside: false })], [undefined, undefined, 'Intel Example Graphics'])
     // One in a case of its own is plugged in, and has no name.
-    for (let i = 1; i < 4; i += 1) assert.equal((await other.read({ t: i * SYSTEM_CADENCE.gpuMs, outside: true, amd: AMD_SAYS })).gpu?.name, undefined)
-    assert.equal(other.asked.names, 2)
+    for (let i = 12; i < 15; i += 1) assert.equal(await nameAt(i, { outside: true }), undefined)
+    assert.equal(other.asked.names, 4)
+    // What was asked in vain before it was answered does not count for a new one.
+    assert.deepEqual([await nameAt(15, { id: '0x100000a05', names: null }), await nameAt(16, { names: '{"0x100000a05":"AMD Radeon Pro Example"}' })], [undefined, 'AMD Radeon Pro Example'])
+    // Only what the last answer said is kept.
+    await nameAt(17, { id: '0x100000a01', names: intel })
+    assert.equal(other.asked.names, 7)
   })
 
-  test('while a panel shows an Intel Mac, its watts are read every few seconds, if that is quick', async () => {
-    const often = async (over: Parameters<ReturnType<typeof intelMac>['read']>[0], watched = true) => {
-      const { state, asked, read } = intelMac()
-      Object.assign(state, { amd: AMD_SAYS, smc: { TC1C: 60, PCPT: 9 }, ...over })
-      for (let i = 0; i < SYSTEM_CADENCE.gpuMs / WATCHED_CADENCE_MS; i += 1) {
-        state.t = i * WATCHED_CADENCE_MS
-        await read({}, watched)
-      }
-      return [asked.gpu, asked.smc]
-    }
-    assert.deepEqual(await often({}, false), [1, 1])
-    assert.deepEqual(await often({}), [6, 6])
-    for (const remote of [false, true]) assert.deepEqual(await often({ slow: 400, remote }), [6, 1], 'not what takes long')
-    assert.deepEqual(await often({ amd: { 'Device Utilization %': 7 }, smc: { TC1C: 60 } }), [1, 1], 'nor what says no watts')
-    assert.deepEqual(await often({ battery: "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t55%; discharging; 3:00 remaining present: true" }), [1, 6], 'nor the GPU on battery: nobody knows whether that keeps it awake')
+  test('while a panel shows an Intel Mac that is plugged in, its watts are read every few seconds', async () => {
+    const first = (over: Parameters<typeof withWatts>[0], how?: Parameters<typeof readsIn>[3]) => readsIn(withWatts(over), 0, SYSTEM_CADENCE.gpuMs, how)
+    for (const every of [1_000, 2_500, 5_000]) assert.deepEqual(await first({}, { every }), [6, 6], `${every}`)
+    assert.deepEqual(await first({}, { watched: false }), [1, 1])
+    assert.deepEqual(await first({ battery: NO_BATTERY }), [6, 6])
+    assert.deepEqual(await first({ battery: ON_BATTERY }), [1, 1], 'nobody knows whether reading it keeps the GPU awake')
+    assert.deepEqual(await first({ battery: null }), [1, 1], 'nor what it is drawing from')
+    assert.deepEqual(await first({ amd: { 'Device Utilization %': 7 }, smc: { TC1C: 60 } }), [1, 1], 'nor what says no watts')
     // Asleep it says none.
-    assert.deepEqual(await often({ agc: '      "AGCInfo" = {"poweredOffByAGC"=Yes}\n' }), [1, 6])
+    assert.deepEqual(await first({ agc: '      "AGCInfo" = {"poweredOffByAGC"=Yes}\n' }), [1, 6])
     // One with an Apple chip is read as ever.
     const apple = smcMac([JSON.stringify(M2_REST)])
     for (; apple.state.t < SYSTEM_CADENCE.tempMs; apple.state.t += WATCHED_CADENCE_MS) await apple.reader.refresh(true)
     assert.equal(apple.runs.length, 1)
+  })
+
+  test('that ends as soon as it is unplugged, or no watts come', async () => {
+    const mac = withWatts()
+    assert.deepEqual(await readsIn(mac, 0, 15_000), [3, 3])
+    mac.state.battery = ON_BATTERY
+    assert.deepEqual(await readsIn(mac, 15_000, 40_000), [0, 0])
+    assert.deepEqual(await readsIn(mac, 40_000, 100_000), [2, 2])
+    mac.state.battery = PLUGGED
+    assert.deepEqual(await readsIn(mac, 100_000, 115_000), [3, 3])
+    Object.assign(mac.state, { amd: { 'Device Utilization %': 7 }, smc: { TC1C: 60 } })
+    assert.deepEqual(await readsIn(mac, 115_000, 175_000), [2, 2], 'once more, and then as ever')
+  })
+
+  test('whether it is plugged in is asked no more often than that, and never of a Mac without a battery', async () => {
+    const powerIn = async (battery: string) => {
+      const mac = withWatts({ battery })
+      await readsIn(mac, 0, 60_000, { every: 500 })
+      return mac.asked.power
+    }
+    // Once a minute is that of the battery itself.
+    assert.deepEqual([await powerIn(ON_BATTERY) <= 13, await powerIn(PLUGGED) <= 13, await powerIn(NO_BATTERY)], [true, true, 1])
+    const desktop = withWatts({ battery: NO_BATTERY })
+    await readsIn(desktop, 0, 15_000)
+    desktop.state.battery = null
+    assert.deepEqual(await readsIn(desktop, 15_000, 45_000), [6, 6], 'it has none either when it does not say')
+  })
+
+  test('the rest does not wait to know whether it is plugged in', async () => {
+    let answer = (_said: ExecResult): void => undefined
+    let t = 0
+    const done: string[] = []
+    const exec: ExecFile = async (file, args) => {
+      const name = file.split('/').pop()!
+      if (name === 'pmset' && t > 0) return new Promise((resolve) => (answer = resolve))
+      done.push(args.includes('IOAccelerator') ? 'gpu' : name)
+      return { error: null, stdout: name === 'pmset' ? PLUGGED : name === 'route' ? '  interface: en0\n' : name === 'netstat' ? netstat('en0', 5, 6) : args.includes('IOAccelerator') ? accelerator(AMD, '0x1', AMD_SAYS) : '' }
+    }
+    const reader = new MacSystemReader({ exec, mono: () => t, statfs: () => null, platform: 'darwin', volumeName: () => null, cpuModel: INTEL_CPU })
+    await reader.refresh(true)
+    done.length = 0
+    t = WATCHED_CADENCE_MS
+    const read = reader.refresh(true)
+    await flush()
+    assert.deepEqual(done, ['netstat'])
+    answer({ error: null, stdout: PLUGGED })
+    await read
+    assert.deepEqual(done, ['netstat', 'gpu'])
+  })
+
+  test('one that takes long is read as ever for some minutes, so that one on the edge does not come and go', async () => {
+    for (const remote of [false, true]) for (const [slow, at] of [['slowGpu', 0], ['slow', 1]] as const) {
+      const mac = withWatts({ remote, [slow]: 400 })
+      const often = async (from: number, to: number) => (await readsIn(mac, from * 60_000, to * 60_000))[at]
+      assert.equal(await often(0, 0.25), 1, slow)
+      mac.state[slow] = 0
+      assert.equal(await often(0.5, 4.5), 8, slow)
+      assert.equal(await often(6, 7), 12, slow)
+      // The other is not slow for that.
+      assert.equal((await readsIn(mac, 7 * 60_000, 8 * 60_000))[1 - at], 12)
+    }
+  })
+
+  test('an SMC that fails for a while is not given up sooner because it was being read more often', async () => {
+    for (const fails of [null, {}]) {
+      const mac = withWatts()
+      await readsIn(mac, 0, 20_000)
+      mac.state.smc = fails
+      assert.equal((await readsIn(mac, 20_000, 75_000))[1], 2, 'half a minute between them')
+      mac.state.smc = { TC1C: 60, PCPT: 9 }
+      assert.equal((await readsIn(mac, 80_000, 95_000))[1], 3)
+    }
   })
 
   test('a chip that is not known is never asked; one that answers no temperature, a few times only', async () => {
