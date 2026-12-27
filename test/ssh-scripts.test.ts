@@ -196,12 +196,13 @@ for (const { file, sh } of SHELLS) {
 }
 
 /** A reader of this computer, as `sh` would have it answer, with `change` made to its script. What it runs is real, and
- *  the reader has limits of time for it: it has to be read `inStoppedTime`, for a slow computer not to pass them. */
+ *  the reader has limits of time for it: it has to be read `inStoppedTime`, for a slow computer not to pass them. But for
+ *  the Windows of a WSL, whose PowerShell is looked for where there is none: nothing here is of it. */
 function readBy(sh = '/bin/sh', change = (all: string): string => all): Pick<RemoteReader, 'read' | 'close'> {
   const reader = sshReader({ alias: 'here' }, null, { start: (args) => {
     const child = spawn('/bin/sh', ['-c', args.at(-1)!.replace('/bin/sh', sh)], { stdio: ['pipe', 'pipe', 'pipe'] })
     const write = child.stdin.write.bind(child.stdin)
-    child.stdin.write = ((text: string) => write(change(text))) as typeof child.stdin.write
+    child.stdin.write = ((text: string) => write(change(text).replaceAll('/mnt/c/', '/nowhere/'))) as typeof child.stdin.write
     // As when an `ssh` ends: what is on the host has no more to read.
     child.kill = () => !!child.stdin.end()
     return child
@@ -323,15 +324,15 @@ if (SHELLS.length > 0) {
 }
 
 if (SHELLS.length > 0 && !mac) {
-  /** A folder with the files of an invented host; `within`, that has a script look there, also for the Windows of this
-   *  computer when it has one; and what is shown of its GPU when it is read by that script for the first time. */
+  /** A folder with the files of an invented host; `within`, that has a script look there; and what is
+   *  shown of its GPU when it is read by that script for the first time. */
   function invented() {
     const root = mkdtempSync(path.join(os.tmpdir(), 'fleetstats-host-'))
     const put = (file: string, text: string, mode = 0o644): void => {
       mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
       writeFileSync(path.join(root, file), `${text}\n`, { mode })
     }
-    const within = (text: string): string => text.replaceAll(/\/(?:sys|proc\/driver|usr\/lib\/wsl|mnt\/c)\/|\/usr\/bin\/(?=nvidia-smi)/g, (there) => root + there)
+    const within = (text: string): string => text.replaceAll(/\/(?:sys|proc\/driver|usr\/lib\/wsl)\/|\/usr\/bin\/(?=nvidia-smi)/g, (there) => root + there)
     // It says what is in the folder as if it were where it is on a host.
     const change = (text: string): string => within(text).replace(`"$f" "$v"`, `"\${f#${root}}" "$v"`).replace(`'=%s\\t\\n' "$f"`, `'=%s\\t\\n' "\${f#${root}}"`)
     const shown = async (): Promise<unknown[]> => {
@@ -470,12 +471,19 @@ if (SHELLS.length > 0 && !mac) {
       copyFileSync('/bin/sh', file)
       return spawn(file, ['-c', 'echo; read -r x'], { argv0: 'sh', stdio: ['pipe', 'pipe', 'ignore'] })
     })
+    const end = (): void => {
+      for (const child of children) child.kill('SIGKILL')
+      rmSync(root, { recursive: true, force: true })
+    }
     // Until each has said something: Bun may say that one has started when it is still a copy of Bun, by its name too.
-    await Promise.all(children.map((child) => new Promise((resolve, reject) => {
+    await come(Promise.all(children.map((child) => new Promise((resolve, reject) => {
       child.stdout!.once('data', resolve)
       child.on('error', reject).on('exit', () => reject(new Error(`${child.spawnfile} has ended`)))
-    })))
-    return { children, end: () => { for (const child of children) child.kill('SIGKILL'); rmSync(root, { recursive: true, force: true }) } }
+    })))).catch((error) => {
+      end()
+      throw error
+    })
+    return { children, end }
   }
 
   // Not every `ls` can write a name in one line whatever it has: where it cannot, it goes another way.
@@ -498,7 +506,10 @@ if (SHELLS.length > 0 && !mac) {
       'Música 音楽',
       'back\\n\\303 *',
       '\n'
-    ])
+    ]).catch((error) => {
+      victim.end()
+      throw error
+    })
     try {
       // Only these: the others take time, more so where the computer is busy.
       const children = [...victim.children, ...tricks.children]
@@ -643,7 +654,7 @@ if (mac) {
     let said = ''
     helper.stdout.setEncoding('latin1').on('data', (text: string) => (said += text))
     helper.stdin.end('now\ntemps ["TC0C","Tp01"]\nnow\n')
-    const code = await new Promise((resolve) => helper.on('close', resolve))
+    const code = await come(new Promise((resolve) => helper.on('close', resolve))).finally(() => helper.kill())
     const frames = [...said.matchAll(new RegExp(`\u0001${MARK} ([^\u0002]*)\u0002`, 'g'))].map((found) => found[1]!)
     assert.equal(frames.length, 3)
     assert.notEqual(code, 0, 'it is not started again once the script has ended')

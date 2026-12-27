@@ -247,7 +247,7 @@ describe('createProcessRunner (spawns the Node running these tests)', () => {
   ].join('\n')
   /** The PID it says, however long this computer takes to start it. */
   const ready = (): Promise<number> =>
-    new Promise((resolve, reject) => {
+    come(new Promise((resolve, reject) => {
       let said = ''
       child!.stdout!.on('data', (chunk) => {
         said += chunk
@@ -255,7 +255,7 @@ describe('createProcessRunner (spawns the Node running these tests)', () => {
         if (pid) resolve(Number(pid))
       })
       child!.once('close', () => reject(new Error(`it ended, and had only said ${JSON.stringify(said)}`)))
-    })
+    }))
 
   test('captures stdout, the exit code and how long it took', async () => {
     const { run } = runnerOf()
@@ -289,7 +289,7 @@ describe('createProcessRunner (spawns the Node running these tests)', () => {
 
   test('reports a CLI that does not exist instead of throwing', async () => {
     const { run } = createProcessRunner(() => '/nonexistent/path/to/orca')
-    const r = await run(['host', 'list', '--json'])
+    const r = await come(run(['host', 'list', '--json']))
     assert.match(r.spawnError ?? '', /ENOENT/)
     const none = await createProcessRunner(() => null).run(['--version'])
     assert.equal(none.spawnError, 'Orca CLI not found')

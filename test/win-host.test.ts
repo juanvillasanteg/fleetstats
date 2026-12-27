@@ -360,11 +360,13 @@ function Get-CimInstance { param($Namespace, $ClassName, $Property, $OperationTi
     })
 
     test('whatever this computer has, asking for the real one breaks nothing', async () => {
+      for (const answer of await said(REPORT)) assert.deepEqual(answer, { ...(answer as object), ...STATUS })
       const real = running(HOST_SCRIPT)
-      const answers = [...await said(REPORT), await real.ask('bat')]
-      real.stop()
-      for (const answer of answers.slice(0, 2)) assert.deepEqual(answer, { ...(answer as object), ...STATUS })
-      assert.equal(typeof (answers[2] as { flag?: unknown }).flag, 'number')
+      try {
+        assert.equal(typeof ((await real.ask('bat')) as { flag?: unknown }).flag, 'number')
+      } finally {
+        real.stop()
+      }
     })
   })
 }

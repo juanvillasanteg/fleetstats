@@ -9,18 +9,22 @@ import { Worker } from 'node:worker_threads'
 import { assert, test } from 'orca/testing'
 import { used } from '../tools/smoke.ts'
 
-/** With this much of a processor used and nothing said, in ms, it is not coming back: each thing takes a tenth of a
- *  second of it at most, and this is not for telling whether it is fast. Not of time, of which a busy computer may give
- *  it hardly any. */
+/** With this much of a processor used and nothing said, in ms, it is not coming back: each thing takes some tenths of
+ *  a second of it at most, and this is not for telling whether it is fast. Not of time, of which a busy computer may
+ *  give it hardly any. */
 const HUNG_MS = 20_000
+/** Nor is one that has said nothing for this long: it may be waiting, which uses no processor. It is far from
+ *  what a slow computer takes: with eighty of these threads on one processor the longest silence was of 8 s. But Bun
+ *  ends a test at 120 s, and would not say which reader it was. */
+const SILENT_MS = 80_000
 
-/** The threads that go on, each with what it has used since it last said something and how to give it up. */
-const running = new Set<{ used: number; giveUp: () => void }>()
+/** The threads that go on, each with what it has used since it last said something, when that was and how to give it up. */
+const running = new Set<{ used: number; said: number; giveUp: () => void }>()
 let before = used().cpu
 /** One that is hung cannot say how much it has used: each has its part of what all of them have. */
 const watch = setInterval(() => {
   const now = used().cpu
-  for (const one of running) if ((one.used += (now - before) / running.size) > HUNG_MS) one.giveUp()
+  for (const one of running) if ((one.used += (now - before) / running.size) > HUNG_MS || performance.now() - one.said > SILENT_MS) one.giveUp()
   before = now
 }, 1_000)
 watch.unref()
@@ -31,7 +35,8 @@ function faults(part: string): Promise<{ wrong: string[]; done: string[] }> {
   const done: string[] = []
   const worker = new Worker(new URL('./hostile-worker.ts', import.meta.url), { workerData: part })
   let on = 'the start'
-  const own = { used: 0, giveUp: (): void => undefined }
+  // Until it has started there is nothing to wait for: that is not what is looked at here.
+  const own = { used: 0, said: Infinity, giveUp: (): void => undefined }
   return new Promise<void>((resolve, reject) => {
     own.giveUp = () => {
       // It is also told of its end once it is over.
@@ -44,7 +49,7 @@ function faults(part: string): Promise<{ wrong: string[]; done: string[] }> {
     // One that waits for what does not come has nothing left to do, and ends.
     worker.on('exit', own.giveUp)
     worker.on('message', (said: { what: string; wrong?: string; done?: true; over?: true }) => {
-      own.used = 0
+      Object.assign(own, { used: 0, said: performance.now() })
       if (said.over) return resolve()
       on = said.what
       if (said.done) done.push(on)

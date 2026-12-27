@@ -601,8 +601,8 @@ describe('why ssh could not connect', () => {
     assert.equal(problemOf(await endsWith(long(3_800_000, 'Permission denied ('))), 'broken')
     // As much as there can be before that, and as much as is kept of it.
     assert.equal(await growsTooFast((size) => endsWith(long(size, 'Permission denied (')), 1_000_000), undefined)
-    for (const [again, first] of [['connect to host '], ['a', 'connect to host '], ['host key '], ['line 1'], [' line 1', '/'], ['https://a '], ['/ line 1\n'], ['Load key "'], ['Load key "x\n'], ['\\303', 'Load key "']] as [string, string?][]) {
-      assert.equal(await growsTooFast((size) => problemIn(`${long(size, again, first)}\nPermission denied (publickey).`, '~/key'), 16_000), undefined, `${first} ${again}`)
+    for (const [again, first = ''] of [['connect to host '], ['a', 'connect to host '], ['host key '], ['line 1'], [' line 1', '/'], ['https://a '], ['/ line 1\n'], ['Load key "'], ['Load key "x\n'], ['\\303', 'Load key "']] as [string, string?][]) {
+      assert.equal(await growsTooFast((size) => problemIn(`${long(size, again, first)}\nPermission denied (publickey).`, '~/key'), 16_000), undefined, `${first}${again}`)
     }
   })
 
