@@ -19,7 +19,7 @@ What a host does not report is left out. The hosts in the pictures, and all thei
 
 ## Install
 
-It needs Orca 1.4.274 or newer. Open [its page in Orca's directory](https://orca.dev/plugins/juanvillasanteg/fleetstats) and press **Open in Orca**, or use a terminal. On a Linux desktop, Orca's command is `orca-ide` rather than `orca`.
+It needs Orca 1.4.277 or newer: an older one refuses to install it, so update Orca first. Open [its page in Orca's directory](https://orca.dev/plugins/juanvillasanteg/fleetstats) and press **Open in Orca**, or use a terminal. On a Linux desktop, Orca's command is `orca-ide` rather than `orca`.
 
 ```bash
 orca plugin install juanvillasanteg.fleetstats

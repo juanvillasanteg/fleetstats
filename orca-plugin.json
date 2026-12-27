@@ -36,7 +36,7 @@
       "caption": "The same with Orca's light theme. Invented data."
     }
   ],
-  "engines": { "orca": ">=1.4.274" },
+  "engines": { "orca": ">=1.4.277" },
   "pluginApi": 1,
   "main": "src/worker.ts",
   "contributes": {

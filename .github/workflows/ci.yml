@@ -133,6 +133,18 @@ jobs:
       - name: Browser tests
         run: npm run test:panel
 
+  # In a job of its own, which ends before others do: a pull request does not wait any longer for it.
+  oldest:
+    name: The oldest Orca it works with
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - *checkout
+      - *node
+      - *packages
+      - name: What is published installs there, and its panel opens
+        run: .github/try-oldest.sh
+
   # The readers on the real system, and the unit tests. Only some of these depend on it, but choosing
   # them would save a few seconds, and nobody would notice that a new one had been left out.
   systems:
