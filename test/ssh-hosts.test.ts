@@ -9,11 +9,11 @@ import { startMonitor, type Monitor, type MonitorDeps } from '../src/monitor.ts'
 import { FleetPoller, SSH_RETRY } from '../src/poller.ts'
 import { readSettings } from '../src/settings.ts'
 import { isSameSize } from '../src/same-host.ts'
-import { SshFailure, sshReader, type RemoteReader } from '../src/ssh.ts'
+import { PATIENCE, SshFailure, sshReader, type RemoteReader } from '../src/ssh.ts'
 import { NAMES_MAX, SSH_HOSTS_MAX, SshHosts, type SshDeps, type SshSaved } from '../src/ssh-hosts.ts'
 import { addressOf } from '../src/ssh-to.ts'
 import { FakeSsh, LINUX, linuxHost } from './fake-hosts.ts'
-import { diagnosticsFor, envelope, errorResult, FakeCli, fakeStore, FakeTime, flush, localSample, okResult, panelRequests, until } from './helpers.ts'
+import { diagnosticsFor, envelope, errorResult, FakeCli, fakeStore, FakeTime, flush, inStoppedTime, localSample, okResult, panelRequests, until } from './helpers.ts'
 
 const GIB = 2 ** 30
 
@@ -1014,19 +1014,20 @@ describe('the worker', () => {
     }
   })
 
-  test('says where a key is to nobody but the panel that asks how the hosts are connected to, by any way there is', async () => {
+  test('says where a key is to nobody but the panel that asks how the hosts are connected to, by any way there is', () => inStoppedTime(async ({ pass, through }) => {
     const SECRET = '~/secretfolder/secretkey'
     const [paired, added, tried] = [{ alias: 'build', key: SECRET }, { alias: 'me@server', port: 2222, key: SECRET }, { alias: 'other', key: SECRET }]
     const clock = { up: 1_000 }
     const base = linuxHost(clock)
     let way: 'well' | 'stuck' | 'refused' = 'well'
-    // What reads them is the real one, down to where `ssh` would start.
-    const reader = (to: SshTo): RemoteReader => sshReader(to, '1.2.3', { patience: { stuckMs: 20, readMs: 200 }, start: () => {
+    // What reads them is the real one, down to where `ssh` would start. Its limits go by the time that is stopped,
+    // which passes only once they fail: what has to go well has as long as a busy computer needs.
+    const reader = (to: SshTo): RemoteReader => sshReader(to, '1.2.3', { start: () => {
       const ssh = new FakeSsh()
       if (way === 'refused') {
-        setImmediate(() => {
+        process.nextTick(() => {
           ssh.stderr.write('Load key "/home/me/secretfolder/secretkey": invalid format\r\nme@server: Permission denied (publickey).\r\n')
-          setImmediate(() => ssh.emit('close', 255))
+          void flush().then(() => ssh.emit('close', 255))
         })
       } else ssh.host(LINUX, (question, mark) => {
         if (question === 'now') clock.up += 5
@@ -1042,11 +1043,17 @@ describe('the worker', () => {
     const problem = () => monitor().poller.stateOf('env-a')!.ssh!.problem
     for (way of ['well', 'stuck', 'refused'] as const) {
       for (const input of [{ id: 'env-a', ...paired }, { id: 'ssh-1', ...added }, { id: null, ...tried }, { id: null, alias: 'other', key: `${SECRET}/` }, { id: 'nobody', ...tried }]) {
-        for (const name of requests.filter((name) => !['fleet.ssh', 'fleet.removeSsh', 'fleet.joinSsh'].includes(name))) answered.push(await ask(name, { view: { id: null, intervalMs: 1_000 }, ...input }).catch((error: Error) => `${error.name} ${error.message}`))
+        for (const name of requests.filter((name) => !['fleet.ssh', 'fleet.removeSsh', 'fleet.joinSsh'].includes(name))) {
+          const answer = ask(name, { view: { id: null, intervalMs: 1_000 }, ...input }).catch((error: Error) => `${error.name} ${error.message}`)
+          answered.push(await (way === 'well' ? answer : through(answer)))
+        }
       }
-      // The limits of a connection go by the real clock, so what comes of them is waited for.
       const says = { well: null, stuck: 'SSH env-a: broken', refused: 'SSH env-a: bad-key' }[way]
-      await until(async () => (await settle(60_000, 5_000), says === null || mounted.logs.some((line) => line.includes(says))))
+      await until(async () => {
+        await settle(60_000, 5_000)
+        if (way !== 'well') await pass(PATIENCE.stuckMs)
+        return says === null || mounted.logs.some((line) => line.includes(says))
+      })
     }
     assert.equal(problem(), 'bad-key')
     // The log, which paired computers read, is one of the calls, and so are posts and the status bar. All but the store.
@@ -1058,7 +1065,7 @@ describe('the worker', () => {
     // The one that asks for it has it, and so has the store.
     assert.deepEqual((await ask<SshSetup>('fleet.ssh')).chosen.map(({ key }) => key), [SECRET, SECRET, SECRET], 'the two there were and the one that was added')
     await mounted.deactivate()
-  })
+  }))
 
   test('knows one that was added without Orca while Orca cannot say which it has, and only that one', async () => {
     // One that was added without Orca, and one that turned out to be its `Build Box`.
