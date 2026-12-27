@@ -19,7 +19,7 @@
   {const read = $derived(reads[i])}
   <div class="row" data-graph={chart.id}>
     <h3><span>{chart.title.text}</span><small class="cut">{#if read}{read.when}{:else}<Hint note={chart.note} />{/if}</small>{#if read || chart.now !== null}<b>{valueOf(chart, read ?? undefined, 'short')}</b>{/if}</h3>
-    <ChartArea drawn={chart} axes={false} height={HEIGHT} {whose} {look} {period} {now} onread={(all) => (reads[i] = all && all[0]!)} />
+    <ChartArea drawn={chart} axes={false} height={HEIGHT} {whose} {look} {period} {now} keyed={i < charts.length - 1} onread={(all) => (reads[i] = all && all[0]!)} />
   </div>
 {/each}
 

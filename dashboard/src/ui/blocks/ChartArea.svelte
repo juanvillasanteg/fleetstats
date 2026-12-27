@@ -2,16 +2,17 @@
      will hold. Only what has been can be read. -->
 <script lang="ts">
   import type { Look } from '../../charts/plan.ts'
-  import { addUp, divideEstimate, HANGS_AT, hangingMarks, hoursOf, type Read } from '../../model/graph.ts'
+  import { addUp, divideEstimate, HANGS_AT, hangingMarks, hoursOf, namesPeaks, type Read } from '../../model/graph.ts'
   import { chartsOf, legendOf, valueOf, type Chart, type Pair, type Whose } from '../../model/view.ts'
   import { clock, inLast } from '../../text/figures.ts'
   import { say } from '../../text/index.ts'
   import Graph from '../Graph.svelte'
   import Plot from '../Plot.svelte'
   import Axes from './Axes.svelte'
+  import Highest from './Highest.svelte'
 
-  type Props = { drawn: Chart | Pair; axes: boolean; height: number; whose: Whose; look: Look; period: number; now: number; onread: (reads: Read[] | null) => void }
-  let { drawn, axes, height, whose, look, period, now, onread }: Props = $props()
+  type Props = { drawn: Chart | Pair; axes: boolean; height: number; whose: Whose; look: Look; period: number; now: number; /** What its marks are is told in another list beside it. */ keyed?: boolean; onread: (reads: Read[] | null) => void }
+  let { drawn, axes, height, whose, look, period, now, keyed = false, onread }: Props = $props()
 
   let width = $state(0)
   const charts = $derived(chartsOf(drawn))
@@ -68,6 +69,7 @@
     <div class="ends" aria-hidden="true"><span>{clock(now - period)}</span><span class="now" style:--at="{past}%">{say('block.nowTitle')}</span><span>{clock(until!)}</span></div>
   {/if}
   {#if legend.length}<ul>{#each legend as { text, ink } (text)}<li><i class={['swatch', ink]}></i>{text}</li>{/each}</ul>{/if}
+  {#if namesPeaks(look, charts) && !keyed}<p aria-hidden="true"><Highest /></p>{/if}
 </div>
 
 <style>
@@ -81,7 +83,8 @@
   .ends { position: relative; }
   /* The hour at the end has its room, however little there is to come. */
   .now { position: absolute; left: min(var(--at), 100% - 50px); translate: -50% 0; }
-  ul { grid-column: 1 / -1; list-style: none; display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; font-size: 11px; line-height: 14px; color: var(--muted); white-space: nowrap; }
+  ul, p { grid-column: 1 / -1; margin-top: 6px; font-size: 11px; line-height: 14px; color: var(--muted); white-space: nowrap; }
+  ul { list-style: none; display: flex; flex-wrap: wrap; gap: 2px 14px; }
   li { display: flex; align-items: center; gap: 5px; }
   .empty { position: absolute; top: 50%; left: 50%; translate: -50% -50%; padding: 0 8px; background: var(--card); font-size: 11px; color: var(--muted); white-space: nowrap; pointer-events: none; }
 </style>

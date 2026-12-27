@@ -22,7 +22,7 @@
 
 <section class="card" data-graph={chart.id}>
   <Title title={chart.title} {note} {figure} />
-  <ChartArea drawn={pair ?? chart} axes {height} {whose} {look} {period} {now} onread={(next) => (reads = next)} />
+  <ChartArea drawn={pair ?? chart} axes {height} {whose} {look} {period} {now} keyed={pair !== null} onread={(next) => (reads = next)} />
   {#if pair}<div class="parts"><Parts {pair} {reads} {look} /></div>{/if}
   {#if loads.length}<div class="cores"><CoresNow {loads} {groups} {look} numbered onout={(out) => (core = out)} /></div>{/if}
   <Extremes {chart} />

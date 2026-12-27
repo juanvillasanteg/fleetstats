@@ -49,7 +49,7 @@ Installed like this, it updates by itself. Installed from this repository, as `j
 
 ## Settings
 
-The graphs cover the last 5, 15 or 30 minutes, or the last hour or six. Under **Settings**, in the panel, they can be bars, lines or pixels, in six sets of colours. Red is only a warning, as when something is over its limit.
+The graphs cover the last 5, 15 or 30 minutes, or the last hour or six. Under **Settings**, in the panel, they can be bars, lines or pixels, in six sets of colours. Bars can also show how high each one got, with **Show peaks**. Red is only a warning, as when something is over its limit.
 
 <img src="media/styles-dark.webp" alt="The same three hosts with lines, with pixels and over six hours, each in another set of colours, with invented data.">
 

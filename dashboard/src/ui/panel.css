@@ -87,6 +87,10 @@ small { font-size: 11px; font-weight: 400; color: var(--muted); }
   --cpu: var(--cool-cpu); --memory: var(--cool-memory); --gpu: var(--cool-gpu); --rest: var(--cool-rest);
   --strong: 84%; --faint: 38%;
 }
+/* With the peaks over the bars there is one grey more, which was as light as the second of two. */
+[data-colors=grey][data-peaks] { --strong: 66%; --second: .67; }
+.light [data-colors=grey][data-peaks] { --strong: 60%; --second: .7; }
+[data-colors=grey][data-peaks] .weak.second { --less: var(--second); }
 [data-colors=traffic] { --second: .4; --h0: var(--lime); --h1: #9bd33a; --h2: var(--yellow); --h3: #ffb80a; --h4: var(--amber); }
 .light [data-colors=traffic] { --h1: #85b52a; --h3: #ec9200; }
 [data-colors=heatmap] { --second: .4; --h0: var(--blue); --h1: #22c1dc; --h2: var(--lime); --h3: var(--yellow); --h4: var(--amber); }

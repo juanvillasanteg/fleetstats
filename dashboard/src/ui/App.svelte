@@ -22,6 +22,8 @@
   let { panel }: { panel: Panel } = $props()
 
   const look = $derived(lookOf(panel.prefs))
+  /** The overview has no peaks: there is no room there to say what they are. */
+  const plain = $derived({ ...look, peaks: false })
   const { page, comingPage, place, settings, adding, setup } = $derived(panel)
   /** What is open, from the back to the front: only the last one can be used. As text, so that a
    *  reading, which makes every host anew, does not count as opening something. */
@@ -84,8 +86,8 @@
 <svelte:window {onkeydown} />
 <svelte:document bind:visibilityState={visibility} onpointerdowncapture={() => byMouse(true)} onkeydowncapture={() => byMouse(false)} />
 
-<div class={['panel', (visibility === 'hidden' || panel.paused) && 'away']} bind:this={root} data-colors={panel.prefs.colors}>
-  <div class={['layer', open.includes('page') && 'aside']} data-layer="overview" inert={front !== 'overview'}><Overview {panel} {look} /></div>
+<div class={['panel', (visibility === 'hidden' || panel.paused) && 'away']} bind:this={root} data-colors={panel.prefs.colors} data-peaks={look.peaks || undefined}>
+  <div class={['layer', open.includes('page') && 'aside']} data-layer="overview" inert={front !== 'overview'}><Overview {panel} look={plain} /></div>
   {#if page || comingPage}
     <div class="layer page" data-layer="page" role="region" aria-label={page ? label(page) : say('menu.host')} inert={front !== 'page'} transition:fly={aside()}>
       {#if page}<HostPage {panel} machine={page} {look} />{:else}<ComingPage {panel} />{/if}

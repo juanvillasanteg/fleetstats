@@ -34,6 +34,6 @@
 <style>
   .half { position: relative; }
   .down { transform: scaleY(-1); }
-  .down.second { opacity: var(--hung); }
+  .down.second { opacity: var(--hung); --fade: var(--hung); }
   .over { position: absolute; inset: 0; }
 </style>

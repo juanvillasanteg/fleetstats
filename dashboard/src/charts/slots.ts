@@ -39,8 +39,10 @@ export const isIn = (spans: readonly Span[], at: number): boolean => spans.some(
  *  (model/graph.ts). */
 export type Slot = {
   mean: number
-  /** How high it got, where that is told. It is never drawn. */
+  /** How high it got, where that is told on reading it. */
   peak?: number
+  /** The same where it is drawn over its bar: only for who asks for that, and where it is more than the bar is at. */
+  high?: number
   pick: number
   at: number
   /** Of a part, the average of all that it is a part of: a bar has the colour of that. */
@@ -130,6 +132,19 @@ export function slotsOf(series: Series, frame: Frame): (Slot | null)[] {
   i = newestIn(v, i)
   fill(slots, frame, i >= 0 ? { at: t[i]!, value: v[i]! } : null)
   return slots
+}
+
+/** The highest that was read in each stretch of `frame`, or less than anything where nothing was. Of a minute it is
+ *  the one that is kept of it: where there is none, its average would pass for that. */
+export function highestIn({ t, v, minutes = 0, high }: Series, frame: Frame): number[] {
+  const out: number[] = new Array(frame.n).fill(Number.NEGATIVE_INFINITY)
+  for (let i = t.length - 1; i >= 0 && t[i]! > frame.start; i -= 1) {
+    const value = i < minutes ? high?.[i] : v[i]
+    if (!known(value)) continue
+    const k = placeIn(frame, t[i]!)
+    if (value > out[k]!) out[k] = value
+  }
+  return out
 }
 
 /** Gives the stretches with no reading a value, where the ones on either side are near enough.

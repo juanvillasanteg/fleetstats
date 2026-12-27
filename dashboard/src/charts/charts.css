@@ -33,13 +33,17 @@
 .weak.second.same { --less: .42; }
 /* Over a limit they are told apart too. */
 .weak {
-  --r0: color-mix(in srgb, var(--red) calc(100% * var(--less)), var(--card));
-  --r1: color-mix(in srgb, var(--red) calc(88% * var(--less)), var(--card));
+  --r0: color-mix(in srgb, var(--red) 42%, var(--card));
+  --r1: color-mix(in srgb, var(--red) calc(88% * .42), var(--card));
 }
 
 .graph { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .graph .mean, .graph .edge { fill: var(--b1); }
 .graph .body { fill: var(--b2); }
+/* How high a bar got: the same grey over any colour, and under any opacity (`--fade`) that its bar has. */
+.peak { --peak: color-mix(in srgb, var(--muted) calc(36% / var(--fade, 1)), transparent); }
+.graph .peak { fill: var(--peak); }
+.swatch.peak { background: var(--peak); }
 .graph :is(.mean, .edge).now { fill: var(--b0); }
 .graph .body.now { fill: var(--b1); }
 .graph :is(.mean, .edge).over { fill: var(--r1); }
@@ -68,4 +72,4 @@
 .graph .track { fill: var(--track); }
 
 /* While one stretch is read the others step back. */
-.graph.reading :is(.mean, .body, .edge, .pixels):not(.now) { opacity: .45; }
+.graph.reading :is(.mean, .peak, .body, .edge, .pixels):not(.now) { opacity: .45; }

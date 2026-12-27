@@ -3,7 +3,7 @@
 <script lang="ts">
   import type { Look } from '../charts/plan.ts'
   import { slotAt } from '../charts/slots.ts'
-  import { divideAll, labelOf, readAt, whenOf, type Read, type Toned } from '../model/graph.ts'
+  import { divideAll, labelOf, readAt, whenOf, withPeaks, type Read, type Toned } from '../model/graph.ts'
   import { say } from '../text/index.ts'
   import { stepTo } from './keys.ts'
   import Layers from './Layers.svelte'
@@ -28,6 +28,8 @@
   const width = $derived(box?.width ?? 0)
   const height = $derived(box?.height ?? 0)
   const divided = $derived(divideAll(specs, look.style, width, period, now))
+  /** What is said is the same with the peaks. */
+  const shown = $derived(look.peaks ? withPeaks(specs, divided) : divided)
   const count = $derived(divided[0]!.slots.length)
   const at = $derived(lit === null ? null : Math.min(lit, count - 1))
   const reads = $derived(at === null ? null : divided.map((one) => readAt(one, look.style, at)))
@@ -63,7 +65,7 @@
   onblur={() => (lit = null)}
   {onkeydown}
 >
-  <Layers {specs} {look} {divided} size={{ width, height }} lit={at} />
+  <Layers {specs} {look} divided={shown} size={{ width, height }} lit={at} />
 </div>
 
 <style>
