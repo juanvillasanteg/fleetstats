@@ -55,11 +55,11 @@
   /* What is read off these graphs goes beside the large figure, with when that was. Where the longest have no room there
      they have a line of their own, which is always there: the card stays as tall. */
   @container (max-width: 199px) {
-    [data-part='network'] > :global(.figures) { min-height: 46px; }
+    [data-part='network'] > :global(.figures) { min-height: 44px; }
     [data-part='network'] > :global(.reading > .note) { flex-basis: 100%; }
   }
   @container (max-width: 128px) {
-    [data-part='power'] > :global(.figures) { min-height: 46px; }
+    [data-part='power'] > :global(.figures) { min-height: 44px; }
     [data-part='power'] > :global(.reading > .note) { flex-basis: 100%; }
   }
   @container (max-width: 130px) { h2 button :global(.icon) { display: none; } }

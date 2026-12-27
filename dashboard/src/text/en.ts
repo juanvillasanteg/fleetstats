@@ -176,8 +176,6 @@ export const en = {
   'settings.peaks': 'Show peaks',
   'settings.peaks.off': 'Off',
   'settings.peaks.on': 'On',
-  'settings.peaks.about': 'Over each bar, up to its highest reading. Not in the overview.',
-  'settings.peaks.bars': 'Only bars have them.',
   'settings.colors': 'Colours',
   'settings.colors.blue': 'Blue',
   'settings.colors.vivid': 'Vivid',

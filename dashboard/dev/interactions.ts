@@ -8,7 +8,6 @@ import type { BatteryReading, MachineView } from '../../src/model.ts'
 import { AT_ONCE, launch, ORIGIN, serve, show, type Shown } from './browser.ts'
 import { BY_HEIGHT, COLORS, DEFAULTS, STYLES } from '../src/data/prefs.ts'
 import { PARTS } from '../src/model/host.ts'
-import { en } from '../src/text/en.ts'
 import { clock } from '../src/text/figures.ts'
 import { TRIES, type FakeOrca } from './fake-orca.ts'
 import { COVER, FONT, open as openMedia } from './media.ts'
@@ -2703,11 +2702,18 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   const front = (page: Page): Locator => page.locator('[data-layer]:not([inert])')
   const peaksIn = (where: Locator): Promise<number> => where.locator('path.peak').count()
 
-  test('the peaks are off at first, and once they are asked for they are over the bars of a page and of its panels, and not in the overview', () =>
+  test('the peaks are off at first, and once they are asked for they are over the bars of the overview, of a page and of its panels', () =>
     on({ live: false, clock: 'stopped' }, async (page) => {
       const overview = page.locator('[data-layer="overview"]')
-      const bars = (): Promise<string[]> => overview.locator('path').evaluateAll((all) => all.map((path) => `${path.getAttribute('class')} ${path.getAttribute('d')} ${getComputedStyle(path).fill}`))
-      const before = await bars()
+      /** All that there is in the overview but for the peaks, and where each thing is. */
+      const rest = async (): Promise<unknown[]> => [
+        await overview.locator('path:not(.peak)').evaluateAll((all) => all.map((path) => `${path.getAttribute('class')} ${path.getAttribute('d')} ${getComputedStyle(path).fill}`)),
+        await placesOf(page, '[data-layer="overview"] :is(.host, .tap, .plot, .note)'),
+        await overview.evaluate((layer) => (layer as HTMLElement).innerText)
+      ]
+      const peaked = (): Promise<number[]> => Promise.all(['cpu', 'gpu', 'memory'].map((part) => peaksIn(graph(page, 'linux-amd', part))))
+      const before = await rest()
+      assert.deepEqual(await peaked(), [0, 0, 0])
       await pressSettings(page)
       assert.deepEqual(await choices(page, 'Show peaks'), ['Off true', 'On false'])
       const settings = page.locator('[data-layer="settings"]')
@@ -2715,15 +2721,18 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       const [style, colours] = [samples.filter({ hasText: 'Bars' }), samples.filter({ hasText: 'Heatmap' })]
       assert.equal(await peaksIn(settings), 0)
       await settings.getByRole('group', { name: 'Show peaks' }).getByRole('button', { name: 'On' }).click()
-      // The overview may be all that there is behind: what they are is seen here.
+      // What they are is seen here, and not told.
       assert.deepEqual([await peaksIn(style), await peaksIn(colours), await peaksIn(samples.filter({ hasText: 'Lines' }))], [2, 6, 0])
+      assert.equal(await settings.locator('.card', { has: page.getByRole('heading', { name: 'Show peaks' }) }).innerText().then((text) => text.replace(/\s+/g, ' ').trim()), 'Show peaks Off On')
       await later(page)
-      assert.deepEqual(await bars(), before)
+      assert.deepEqual(await rest(), before)
+      const [cpu, gpu, memory] = await peaked()
+      assert.ok(cpu! > 0 && gpu! > 0 && memory === 0, `${cpu}, ${gpu} and ${memory}`)
       await page.keyboard.press('Escape')
       await page.reload()
       await graph(page, 'linux-amd', 'cpu').locator('.mean').first().waitFor({ state: 'attached' })
       await later(page)
-      assert.deepEqual([(await saved(page)).peaks, await bars(), await overview.getByText('Highest').count()], [true, before, 0])
+      assert.deepEqual([(await saved(page)).peaks, await rest(), await overview.getByText('Highest').count()], [true, before, 0])
       await page.locator('[data-id="linux-amd"] .who').click()
       await card(page, 'cpu').locator('path.peak').first().waitFor({ state: 'attached' })
       for (const part of ['cpu', 'gpu', 'temperature', 'power', 'network', 'disk']) assert.ok((await peaksIn(card(page, part))) > 0, part)
@@ -2732,25 +2741,32 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.ok((await peaksIn(sheet(page).locator('li .plot'))) > 20, 'and over those of the cores')
     }))
 
-  test('in lines and pixels the setting is there and says that it is of the bars, and nothing changes with it', () =>
-    on({ ...at('linux-amd'), clock: 'stopped' }, async (page) => {
-      const settings = page.locator('[data-layer="settings"]')
-      const said = (): Promise<string> => settings.locator('.card', { has: page.getByRole('heading', { name: 'Show peaks' }) }).locator('.about').innerText()
-      const all = (): Promise<string[]> => page.locator('[data-layer="page"] :is(path, .card, li)').evaluateAll((all) => all.map((one) => `${one.getAttribute('d')} ${getComputedStyle(one).stroke} ${one.getBoundingClientRect().height}`))
-      for (const style of ['lines', 'pixels']) {
-        await choose(page, { style, peaks: false, colors: 'grey' })
-        await card(page, 'cpu').locator('.plot path').first().waitFor({ state: 'attached' })
-        await pressSettings(page)
-        assert.equal(await said(), en['settings.peaks.bars'])
-        const before = await all()
-        await settings.getByRole('group', { name: 'Show peaks' }).getByRole('button', { name: 'On' }).click()
-        await later(page)
-        assert.deepEqual([await choices(page, 'Show peaks'), await all(), await page.getByText('Highest').count()], [['Off false', 'On true'], before, 0], style)
-        await settings.getByRole('button', { name: 'Bars', exact: true }).click()
-        await card(page, 'cpu').locator('path.peak').first().waitFor({ state: 'attached' })
-        assert.equal(await said(), en['settings.peaks.about'])
-      }
-    }))
+  for (const style of ['lines', 'pixels'] as const) {
+    test(`in ${style} the setting is there, greyed out, as it was left, and nothing is drawn of it`, async () => {
+      const drawings = await Promise.all([false, true].map(async (peaks) => {
+        let drawing: string[] = []
+        await on(having({ ...at('linux-amd'), clock: 'stopped' }, { style, peaks, colors: 'grey' }), async (page) => {
+          await card(page, 'cpu').locator('.plot path').first().waitFor({ state: 'attached' })
+          await later(page)
+          drawing = await page.locator('[data-layer="page"] :is(path, .card, li)').evaluateAll((all) => all.map((one) => `${one.getAttribute('d')} ${getComputedStyle(one).stroke} ${one.getBoundingClientRect().height}`))
+          assert.equal(await page.getByText('Highest').count(), 0)
+          await pressSettings(page)
+          const settings = page.locator('[data-layer="settings"]')
+          const looks = (): Promise<[off: boolean[], through: number]> => settings.getByRole('group', { name: 'Show peaks' }).evaluate((group) => [[...group.querySelectorAll('button')].map(({ disabled }) => disabled), Number(getComputedStyle(group).opacity)])
+          const [off, through] = await looks()
+          assert.deepEqual([await choices(page, 'Show peaks'), off], [[`Off ${!peaks}`, `On ${peaks}`], [true, true]])
+          assert.ok(through < 0.7, String(through))
+          const places = await placesOf(page, '[data-layer="settings"] .card')
+          await settings.getByRole('button', { name: 'Bars', exact: true }).click()
+          await card(page, 'cpu').locator(peaks ? 'path.peak' : '.mean').first().waitFor({ state: 'attached' })
+          assert.deepEqual([await looks(), await placesOf(page, '[data-layer="settings"] .card')], [[[false, false], 1], places])
+        })
+        return drawing
+      }))
+      assert.ok(drawings[0]!.length > 20)
+      assert.deepEqual(drawings[1], drawings[0])
+    })
+  }
 
   /** All that a page or a panel draws and says but for the peaks: every bar, what is beside the graphs, and what a
    *  screen reader is told, of each stretch of each graph too. */
@@ -2765,11 +2781,11 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     const spoken = await layer.ariaSnapshot()
     const heard: Told[] = []
     // Those that are alone in their card, or in a part of it with a name: not each core.
-    for (const one of await layer.locator('.card:not(:has(ol)), [data-graph]').all()) if ((await one.locator('.plot').count()) === 1) heard.push(...(await along(page, one, '.figure, h2 b, h2 small, h3, td')))
+    for (const one of await layer.locator('.card:not(:has(ol)), [data-graph], .tap').all()) if ((await one.locator('.plot').count()) === 1) heard.push(...(await along(page, one, '.figure, .note, h2 b, h2 small, h3, td')))
     return { ...all, spoken, heard }
   }
-  for (const [scene, host, part] of [['three', 'linux-amd', undefined], ['linux', 'local', undefined], ['three', 'linux-amd', 'cpu'], ['linux', 'local', 'power'], ['three', 'local', 'network'], ['three', 'local', 'battery'], ['linux', 'local', 'temperature']] as const) for (const minutes of [30, 360]) {
-    test(`with the peaks, the bars and the scale of ${scene}/${host} ${part ?? 'page'} in ${minutes} minutes are as they were, and so is all that is said of them`, async () => {
+  for (const [scene, host, part] of [['three', null, undefined], ['limit', null, undefined], ['three', 'linux-amd', undefined], ['linux', 'local', undefined], ['three', 'linux-amd', 'cpu'], ['linux', 'local', 'power'], ['three', 'local', 'network'], ['three', 'local', 'battery'], ['linux', 'local', 'temperature']] as const) for (const minutes of [30, 360]) {
+    test(`with the peaks, the bars and the scale of ${scene}/${host ?? 'overview'} ${part ?? (host ? 'page' : '')} in ${minutes} minutes are as they were, and so is all that is said of them`, async () => {
       const seen: Record<string, Whole> = {}
       await Promise.all([false, true].map((peaks) => on(having({ ...at(host, part), scene, clock: 'stopped' }, { minutes, peaks }), async (page) => {
         await front(page).locator('.plot :is(.mean, .body)').first().waitFor({ state: 'attached' })
@@ -2966,7 +2982,10 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       on(peaked({ ...at('local'), scene: 'limit', theme }, { minutes: 360 }), async (page) => {
         const greys: number[][] = []
         for (const colors of COLORS) {
-          await choose(page, { colors })
+          await choose(page, { colors, page: null })
+          await graph(page, 'local', 'cpu').locator('path.peak').first().waitFor({ state: 'attached' })
+          greys.push(...(await colours(page.locator('[data-layer="overview"] path.peak'), 'fill')))
+          await choose(page, { page: 'local' })
           await card(page, 'network').locator('.down path.peak').first().waitFor({ state: 'attached' })
           assert.ok((await card(page, 'cpu').locator('.mean.over').count()) > 1)
           const [drawn, marks] = [await colours(page.locator('[data-layer="page"] path.peak'), 'fill'), await colours(page.locator('[data-layer="page"] .swatch.peak'), 'backgroundColor')]

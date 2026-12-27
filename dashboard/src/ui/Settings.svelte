@@ -45,7 +45,7 @@
       {/each}
     </div>
   </section>
-  <Choice title={say('settings.peaks')} options={shows} value={peaks} onpick={(value) => panel.choose({ peaks: value })} about={say(style === 'bars' ? 'settings.peaks.about' : 'settings.peaks.bars')} />
+  <Choice title={say('settings.peaks')} options={shows} value={peaks} onpick={(value) => panel.choose({ peaks: value })} disabled={style !== 'bars'} />
   <section class="card">
     <h2>{say('settings.colors')}</h2>
     <div class="samples" role="group" aria-label={say('settings.colors')}>
