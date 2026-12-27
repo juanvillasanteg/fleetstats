@@ -10,12 +10,12 @@ import { assert, describe, test } from 'orca/testing'
 import { ABOUT_MAX, ABOUT_RETRY_MS, AboutReader, kitOf, makerOf, modelOf, saidOf, type Module, type Read } from '../src/about.ts'
 import { DMI_FILES, GREP_PATHS, parseOsRelease, parseUdevMemory, readLinuxAbout, UDEV_DMI_PATH, UDEV_MEMORY_ARGS } from '../src/linux-about.ts'
 import { WSL_HOST_TEMP_ARGS } from '../src/linux-system.ts'
-import { MAC_NAME_SCRIPT, modelOfId, parseMacIs, parseMacMemory, readMacAbout } from '../src/mac-about.ts'
+import { MAC_MODULE_KEYS, MAC_MODULES_SCRIPT, MAC_NAME_SCRIPT, modelOfId, parseMacIs, parseMacMemory, parseMacModules, readMacAbout } from '../src/mac-about.ts'
 import type { ExecFile } from '../src/mac-memory.ts'
 import { LocalSampler, type CpuInfo } from '../src/sampler.ts'
 import { parseWindowsAbout, readWindowsAbout, WIN_ABOUT_SCRIPT } from '../src/win-about.ts'
-import { flush } from './helpers.ts'
-import { LINUX, LINUX_MODULES, linuxHost, MAC, MAC_MEMORY, macHost, pieceOf, reading, udevDevice, WINDOWS_PC, WSL } from './fake-hosts.ts'
+import { flush, inOsascript, inStoppedTime } from './helpers.ts'
+import { INTEL_MAC, intelMacHost, LINUX, LINUX_MODULES, linuxHost, MAC, MAC_MEMORY, macHost, macModules, pieceOf, reading, udevDevice, WINDOWS_PC, WSL } from './fake-hosts.ts'
 import { decodeBeacon } from '../src/beacon.ts'
 
 const GIB = 2 ** 30
@@ -274,15 +274,53 @@ describe('a Mac', () => {
     assert.equal((await readMacAbout({ exec: says({ 'kern.osproductversion': '27.2\nVirtualMac2,1\n', osascript: '\n', SPMemoryDataType: memory }), apple: true })).about.model, 'VirtualMac2,1')
   })
 
-  test('with an Intel one is not asked for its modules, which come with their serial numbers, nor for a name it does not have', async () => {
+  test('with an Intel one says its modules, and is not asked for a name it does not have', async () => {
     const asked: string[] = []
-    const { about, whole } = await readMacAbout({ exec: says({ 'kern.osproductversion': 'MacBookPro16,1\n' }, asked), apple: false })
-    assert.deepEqual([about, whole, asked], [{ model: 'MacBook Pro 16,1' }, true, ['/usr/sbin/sysctl -n kern.osproductversion hw.model hw.memsize']])
-    // Should it ever say them, none of it is taken.
+    const { about, whole } = await readMacAbout({ exec: says({ 'kern.osproductversion': `15.7.1\niMac99,1\n${32 * GIB}\n`, osascript: macModules() }, asked), apple: false })
+    assert.deepEqual([about, whole], [{ system: 'macOS 15.7.1', model: 'iMac 99,1', memory: { slots: null, kinds: [{ at: [0, 1], bytes: 16 * GIB, type: 'DDR4', speed: 2_400, maker: 'Example', part: 'AB16G24S17' }] } }, true])
+    assert.deepEqual(asked, ['/usr/sbin/sysctl -n kern.osproductversion hw.model hw.memsize', `/usr/bin/osascript -l JavaScript -e ${MAC_MODULES_SCRIPT}`], 'nor is system_profiler, which would say their serial numbers')
+    // It has not answered, or has nothing to say, as a virtual one.
+    assert.deepEqual(await readMacAbout({ exec: says({ 'kern.osproductversion': 'iMac99,1\n' }), apple: false }), { about: { model: 'iMac 99,1' }, whole: false })
+    assert.deepEqual(await readMacAbout({ exec: says({ 'kern.osproductversion': 'iMac99,1\n', osascript: '{}\n' }), apple: false }), { about: { model: 'iMac 99,1' }, whole: true })
+    // Should the other ever say them, none of it is taken.
     const slots = { _name: 'global_name', _items: [{ _name: 'BANK 0/ChannelA-DIMM0', dimm_size: '8 GB', dimm_type: 'DDR4', dimm_serial_number: '0x1234' }], dimm_type: 'DDR4' }
     assert.equal(parseMacMemory(JSON.stringify({ SPMemoryDataType: [slots] }), 8 * GIB), null)
     for (const text of ['', null, '[]', '{"SPMemoryDataType":{}}', '{"SPMemoryDataType":[]}', '{"SPMemoryDataType":[null]}', memory.slice(0, 40)]) assert.equal(parseMacMemory(text, 8 * GIB), null)
     assert.equal(parseMacMemory(memory, null), null)
+  })
+
+  test('with an Intel one has slots when one of them is empty, and else nobody knows', () => {
+    const kind = { bytes: 8 * GIB, type: 'DDR3', speed: 1_600, maker: 'Example', part: 'AB8G16S11' }
+    const modules = (sizes: number[], over: Parameters<typeof macModules>[1] = {}, all = sizes.reduce((sum, size) => sum + size, 0)) => parseMacModules(macModules(sizes, { type: 'DDR3', speed: '1600 MHz', part: 'AB8G16S11', ...over }), all)
+    assert.deepEqual(modules([8 * GIB, 0, 8 * GIB, 0]), { slots: 4, kinds: [{ at: [0, 2], ...kind }] })
+    assert.deepEqual(modules([0, 8 * GIB]), { slots: 2, kinds: [{ at: [1], ...kind }] })
+    assert.deepEqual(modules([8 * GIB, 8 * GIB]), { slots: null, kinds: [{ at: [0, 1], ...kind }] }, 'full slots and soldered memory look the same')
+    assert.deepEqual(modules([4 * GIB, 4 * GIB], { type: 'LPDDR3' })?.slots, 0, 'this kind is always soldered')
+    assert.equal(modules([0, 0]), null)
+    // The number for "32 GB or more", in as many bits as there were for it.
+    const big = 32 * GIB - 2 ** 20
+    assert.deepEqual(modules([big, big, 0, 0], {}, 64 * GIB)?.kinds[0]?.bytes, 32 * GIB)
+    assert.equal(modules([big, 0], {}, 64 * GIB), null, 'which of the two it is, only all the memory says')
+    assert.equal(modules([big, 0], {}, null!), null)
+  })
+
+  test('with an Intel one leaves out what is missing, says nothing, or is not one for each module', () => {
+    const [one, two] = [16 * GIB, 8 * GIB]
+    const read = (lists: Record<string, string[] | null>) => parseMacModules(macModules([one, two], {}, lists), one + two)
+    const all = { type: 'DDR4', speed: 2_400, maker: 'Example', part: 'AB16G24S17' }
+    assert.deepEqual(read({}), { slots: null, kinds: [{ at: [0], bytes: one, ...all }, { at: [1], bytes: two, ...all }] })
+    const { speed: _speed, maker: _maker, ...some } = all
+    assert.deepEqual(read({ 'dimm-speeds': null, 'dimm-manufacturer': null }), { slots: null, kinds: [{ at: [0], bytes: one, ...some }, { at: [1], bytes: two, ...some }] })
+    // Whose it is, of fewer or more than there are, is not known.
+    assert.deepEqual(read({ 'dimm-speeds': ['2400 MHz'], 'dimm-manufacturer': ['Example', '', 'Other'] }), read({ 'dimm-speeds': null, 'dimm-manufacturer': null }))
+    assert.deepEqual(read({ 'dimm-speeds': ['0 MHz', 'Unknown'], 'dimm-manufacturer': ['0x80CE', '0x802C'] }), read({ 'dimm-speeds': null, 'dimm-manufacturer': null }))
+    // On the older ones the part is in hexadecimal, with its spaces.
+    const hex = (text: string) => `0x${Buffer.from(text).toString('hex').toUpperCase()}`
+    assert.deepEqual(read({ 'dimm-part-number': [hex('AB16G24S17  '), hex('\u0001\u0002AB')] })?.kinds.map(({ part }) => part), ['AB16G24S17', undefined])
+    for (const reg of [[], null]) assert.equal(read({ reg }), null, 'nothing without how many there are')
+    // A virtual one's are none that anybody could buy.
+    assert.equal(read({ 'dimm-types': ['DRAM', 'DRAM'] }), null)
+    for (const text of [null, '', '{}', '[]', 'execution error', '{"reg":7}', '{"reg":"AAAA"}']) assert.equal(parseMacModules(text, one), null, String(text))
   })
 
   test('is told by what it answers, and by its identifier when that says what it is', () => {
@@ -295,6 +333,24 @@ describe('a Mac', () => {
     assert.ok(!/serial|uuid|CreateCFProperties/i.test(MAC_NAME_SCRIPT))
     // It is given to a shell in single quotes, and is one function.
     assert.equal(typeof new vm.Script(`(${MAC_NAME_SCRIPT})`), 'object')
+  })
+
+  test('with an Intel one is asked for each thing of its modules by its name, and never for a serial number', () => {
+    const memory: Record<string, Buffer> = { reg: Buffer.from([1, 2]), 'dimm-types': Buffer.from('DDR4\0'), 'dimm-serial-number': Buffer.from('EXAMPLE\0'), 'slot-names': Buffer.from('EXAMPLE\0') }
+    const run = (at: number) => {
+      const asked: string[] = []
+      let held = 0
+      const said = inOsascript({
+        IORegistryEntryFromPath: (_port: number, path: string) => (assert.equal(path, 'IODeviceTree:/memory'), (held = at)),
+        // One that is not there has nothing to ask it.
+        IORegistryEntryCreateCFProperty: (_at: number, key: string) => (assert.ok(held), asked.push(key), memory[key] ? { base64EncodedStringWithOptions: () => memory[key]!.toString('base64') } : {}),
+        IOObjectRelease: () => void (held = 0)
+      })(MAC_MODULES_SCRIPT)
+      return [said, asked, held]
+    }
+    assert.deepEqual(run(7), ['{"reg":"AQI=","dimm-types":"RERSNAA="}', [...MAC_MODULE_KEYS], 0])
+    assert.deepEqual(run(0), ['{}', [], 0], 'a Mac without them')
+    assert.ok(!/serial|uuid|CreateCFProperties/i.test(MAC_MODULES_SCRIPT))
   })
 })
 
@@ -356,13 +412,32 @@ describe('reading it once', () => {
 })
 
 describe('over SSH', () => {
+  test('a Mac is asked again for what `osascript` did not manage to say, as one that is not over SSH is', () => inStoppedTime(async ({ pass }) => {
+    const mac = intelMacHost()
+    let fails = true
+    const { reader } = reading((question) => {
+      const text = mac.answers(question)
+      return fails && question === 'modules' ? { text: '', status: 1 } : text
+    }, INTEL_MAC)
+    const memoryAfter = async (ms: number) => {
+      await pass(ms, 1_000)
+      return decodeBeacon((await reader.read(false)).at(-1)!.line)!.about?.memory?.kinds.length
+    }
+    assert.deepEqual([await memoryAfter(0), await memoryAfter(1_000)], [undefined, undefined])
+    fails = false
+    await memoryAfter(ABOUT_RETRY_MS[0])
+    assert.deepEqual([await memoryAfter(1_000), mac.asked.filter((question) => question === 'modules').length], [1, 2])
+    reader.close()
+  }))
+
   test('a host says the same as by itself, once for each start of it, and WSL what its Windows says', async () => {
     const clock = { up: 1_000, boot: 'first' }
-    const mac = macHost()
+    const sysctl = '/usr/sbin/sysctl -n kern.osproductversion hw.model hw.memsize'
     for (const [about, host, first, says] of [
       [LINUX, linuxHost(clock), 'about', { system: 'Example Linux 12 (test)', model: 'Example Laptop 13', memory: { slots: 2, kinds: [{ at: [0, 1], bytes: 16 * GIB, type: 'DDR5', speed: 4_800, top: 5_600, maker: 'Example', part: 'AB16G56S46' }] } }],
       [WSL, linuxHost(clock), 'about', { system: 'Example Linux 12 (test)', windows: { model: 'Example X670 CREATOR ÑÜ 9', board: true, memory: { slots: 4, kinds: [{ at: [1, 3], bytes: 32 * GIB, type: 'DDR5', speed: 4_800, top: 6_000, maker: 'Example', part: 'AB32G60C36' }] } } }],
-      [MAC, mac, '/usr/sbin/sysctl -n kern.osproductversion hw.model hw.memsize', { system: 'macOS 27.2', model: 'MacBook Air (13-inch, M2, 2022)', memory: { slots: 0, kinds: [{ at: [0], bytes: 16 * GIB, type: 'LPDDR5', maker: 'Example', fixed: true }] } }]
+      [INTEL_MAC, intelMacHost(), sysctl, { system: 'macOS 15.7.1', model: 'iMac 99,1', memory: { slots: null, kinds: [{ at: [0, 1], bytes: 16 * GIB, type: 'DDR4', speed: 2_400, maker: 'Example', part: 'AB16G24S17' }] } }],
+      [MAC, macHost(), sysctl, { system: 'macOS 27.2', model: 'MacBook Air (13-inch, M2, 2022)', memory: { slots: 0, kinds: [{ at: [0], bytes: 16 * GIB, type: 'LPDDR5', maker: 'Example', fixed: true }] } }]
     ] as const) {
       const { reader } = reading(host.answers, about)
       const beacon = async () => decodeBeacon((await reader.read(false)).at(-1)!.line)!
@@ -374,7 +449,7 @@ describe('over SSH', () => {
       clock.up += 5
       await beacon()
       assert.equal(host.asked.filter((question) => question === first).length, 1)
-      assert.equal(host.asked.includes('modules'), about === LINUX)
+      assert.equal(host.asked.includes('modules'), about === LINUX || about === INTEL_MAC)
       assert.deepEqual(host.asked.filter((question) => question.startsWith('helper about ')), about === WSL ? ['helper about 0', 'helper about 1'] : [])
       reader.close()
     }

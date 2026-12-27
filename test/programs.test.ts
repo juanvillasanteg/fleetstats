@@ -17,7 +17,7 @@ import { readCoreGroups } from '../src/core-groups.ts'
 import { readCpuName } from '../src/cpu-name.ts'
 import { readLinuxAbout } from '../src/linux-about.ts'
 import { LinuxSystemReader, NVIDIA_VERSION_PATH, PROC_MOUNTINFO_PATH, PROC_OSRELEASE_PATH, WSL_HOST_TEMP_ARGS } from '../src/linux-system.ts'
-import { MAC_NAME_SCRIPT, readMacAbout } from '../src/mac-about.ts'
+import { readMacAbout } from '../src/mac-about.ts'
 import { MacMemoryReader } from '../src/mac-memory.ts'
 import { MacSystemReader } from '../src/mac-system.ts'
 import { readOrcaVersion } from '../src/orca-version.ts'
@@ -26,7 +26,7 @@ import { FleetPoller } from '../src/poller.ts'
 import { ProcessSampler, PS_ARGS, PS_PATH } from '../src/processes.ts'
 import { OVER_SSH, PROGRAMS, type Program } from '../src/programs.ts'
 import { readSettings } from '../src/settings.ts'
-import { FIRST_COMMAND, greeting, linuxScript, MAC_HELPER_SCRIPT, MAC_SCRIPT, quoted } from '../src/ssh-scripts.ts'
+import { FIRST_COMMAND, greeting, linuxScript, MAC_HELPER_SCRIPT, MAC_ONCE, MAC_SCRIPT, quoted } from '../src/ssh-scripts.ts'
 import { sshReader, type RemoteReader } from '../src/ssh.ts'
 import { readBefore } from '../src/ssh-hosts.ts'
 import { allows, isListed, killTree, spawn } from '../src/start.ts'
@@ -35,7 +35,7 @@ import { OWN_MODULES, PowerShellHost, powershellPath } from '../src/win-host.ts'
 import { WindowsOwners } from '../src/win-owners.ts'
 import { WindowsSystemReader } from '../src/win-system.ts'
 import { diagnosticsFor, envelope, errorResult, FakeTime, flush, localSample, okResult } from './helpers.ts'
-import { LINUX, linuxHost, MAC, macHost, reading, WSL } from './fake-hosts.ts'
+import { INTEL_MAC, intelMacHost, LINUX, linuxHost, MAC, macHost, reading, WSL } from './fake-hosts.ts'
 import { startedBy, type Start } from './started.ts'
 
 /** What a host over SSH was asked to run, by the readers of its system. */
@@ -59,11 +59,13 @@ async function mac(): Promise<void> {
   processes.setPublishing(true)
   await Promise.all([
     new MacMemoryReader({ platform: 'darwin' }).read(),
-    new MacSystemReader({ ...nothing, platform: 'darwin', cpuModel: 'Apple M2', volumeName: () => null }).refresh(),
+    ...['Apple M2', 'Intel(R) Core(TM) i9'].map((cpuModel) => new MacSystemReader({ ...nothing, platform: 'darwin', cpuModel, volumeName: () => null }).refresh()),
     readCoreGroups('darwin', 10),
     readMacAbout({ apple: true }),
+    readMacAbout({ apple: false }),
     processes.publishTable(),
-    overSsh(MAC, macHost())
+    overSsh(MAC, macHost()),
+    overSsh(INTEL_MAC, intelMacHost())
   ])
   processes.stop()
 }
@@ -195,7 +197,7 @@ for (const { on, uses, helper } of OVER_SSH) {
     // The script itself, and what it is asked to run: only what src/start.ts lets this side ask for.
     for (const { odd } of found) assert.deepEqual(odd, ['eval "$s"', 'eval "$s"', '"$@"', '"$@"'])
     // The other scripts of a Mac are in quotes in the first, where that does not look.
-    if (on === 'Mac') assert.deepEqual(inJavaScript(`${MAC_HELPER_SCRIPT}\n${MAC_NAME_SCRIPT}`), { uses: sorted(helper!), odd: [] })
+    if (on === 'Mac') assert.deepEqual(inJavaScript([MAC_HELPER_SCRIPT, ...Object.values(MAC_ONCE)].join('\n')), { uses: sorted(helper!), odd: [] })
   })
 }
 

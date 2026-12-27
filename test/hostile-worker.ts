@@ -14,7 +14,7 @@ import { parseOsRelease, parseUdevMemory, windowsOfWsl } from '../src/linux-abou
 import { parseCpus } from '../src/linux-cpus.ts'
 import { commName, exeName, parseBootTime, parsePasswd, parseProcStat, parseStatm, parseUptimeTicks, programName } from '../src/linux-processes.ts'
 import * as linux from '../src/linux-system.ts'
-import { parseMacIs, parseMacMemory } from '../src/mac-about.ts'
+import { parseMacIs, parseMacMemory, parseMacModules } from '../src/mac-about.ts'
 import { parseSysctl, parseVmStat } from '../src/mac-memory.ts'
 import * as mac from '../src/mac-system.ts'
 import type { MachineView } from '../src/model.ts'
@@ -24,10 +24,10 @@ import { oneLineName, parseCpuTime, parsePs, parseTopMem, parseTopSample, proces
 import { readSettings } from '../src/settings.ts'
 import * as host from '../src/ssh-host.ts'
 import { PATIENCE, SshConnection } from '../src/ssh.ts'
-import { FakeSsh, LINUX, LINUX_MODULES, linuxHost, type Answers, linuxNow, MAC, MAC_MEMORY, macHost, pieceOf, reading, WSL } from './fake-hosts.ts'
+import { FakeSsh, INTEL_MAC, intelMacHost, LINUX, LINUX_MODULES, linuxHost, type Answers, linuxNow, MAC, MAC_MEMORY, macHost, macModules, pieceOf, reading, WSL } from './fake-hosts.ts'
 import { diagnosticsFor, envelope, FakeCli, FakeTime, fixtureText, inStoppedTime, isEnvList, localSample, macMemory, machineOf, okResult } from './helpers.ts'
 
-type Part = 'parsers' | 'more parsers' | 'connection' | 'times' | 'linux' | 'wsl' | 'mac'
+type Part = 'parsers' | 'more parsers' | 'connection' | 'times' | 'linux' | 'wsl' | 'mac' | 'intel mac'
 const part = workerData as Part
 /** What it is on now; and at the end, or in the middle, what is wrong with it if something is. */
 const tell = (what: string, wrong?: string): void => parentPort!.postMessage({ what, wrong })
@@ -107,6 +107,9 @@ const PARSERS: Record<string, [sample: string, read: (text: string) => unknown]>
   parseNetstat: [macSays('/usr/sbin/netstat'), (text) => mac.parseNetstat(text, 'en0')],
   parseDiskStats: [macSays('IOBlockStorageDriver'), mac.parseDiskStats],
   parseGpu: [macSays('IOAccelerator'), mac.parseGpu],
+  'parseGpu, one of AMD': ['+-o AMDX <class AMDX, id 0x1>\n "AGCInfo" = {"poweredOffByAGC"=No}\n "PerformanceStatistics" = {"Temperature(C)"=51,"inUseVidMemoryBytes"=1}', mac.parseGpu],
+  parseGpuNames: ['{"0x100000a01":"AMD Radeon Pro Example"}', mac.parseGpuNames],
+  parseMacWatts: ['{"PCPT":24.5}', (text) => mac.parseMacWatts(text, mac.SMC_KEYS.intel!)],
   parseMacTemps: ['{"Tp1h":61.5,"Tg0f":48}', (text) => mac.parseMacTemps(text, M2)],
   parsePmset: [macSays('/usr/bin/pmset'), mac.parsePmset],
   'parsePmset, a short one': ["Now drawing from 'AC Power'\n -InternalBattery-0\t0%;;", mac.parsePmset],
@@ -126,6 +129,7 @@ const PARSERS: Record<string, [sample: string, read: (text: string) => unknown]>
   windowsOfWsl: [pieceOf('about 0', { x: 0, f: { board: 'X' } }), (text) => windowsOfWsl(async () => text)],
   parseMacIs: ['27.2\nMac14,2\n17179869184\n', parseMacIs],
   parseMacMemory: [MAC_MEMORY, (text) => parseMacMemory(text, 2 ** 34)],
+  parseMacModules: [macModules(), (text) => parseMacModules(text, 2 ** 35)],
   modelOf: ['Example Technology Co., Ltd. 0x80CE', (text) => modelOf({ maker: text, product: text, version: text, boardMaker: text, board: text, enclosure: text })],
   saidOf: ['To be filled by O.E.M.', (text) => [saidOf(text, 64), makerOf(text), memoryTypeOf(text), isBuiltIn(null, text)]],
   parseIpAddr: [linuxSays('addresses'), parseIpAddr],
@@ -393,7 +397,8 @@ const parts: Record<Part, () => Promise<void>> = {
   linux: () => hostile('a Linux host', LINUX, (over) => linuxHost({ up: 1_000 }, over)),
   // With no sensor of its own, so that its Windows is asked for the temperature.
   wsl: () => hostile('WSL', WSL, (over) => linuxHost({ up: 1_000 }, { temp: '', ...over })),
-  mac: () => hostile('a Mac', MAC, (over) => macHost(undefined, over))
+  mac: () => hostile('a Mac', MAC, (over) => macHost(undefined, over)),
+  'intel mac': () => hostile('a Mac with Intel', INTEL_MAC, (over) => intelMacHost(undefined, over))
 }
 // From here on, what takes long is what is tried and not to load it.
 tell('the start')

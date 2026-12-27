@@ -65,13 +65,13 @@ Everything is read without administrator rights, from what the system already of
 | --- | --- | --- | --- |
 | CPU, whole and per core | Yes | Yes | Yes, performance and efficiency cores apart |
 | CPU temperature | The hottest thermal zone, which may not be the CPU's own sensor | Where the kernel has a sensor | On the chips it knows |
-| CPU power | Where Windows has an energy meter | Only in WSL, from its Windows | No |
+| CPU power | Where Windows has an energy meter | Only in WSL, from its Windows | With an Intel processor |
 | Memory | In use, with Task Manager's breakdown | In use | In use, with its breakdown, pressure and swap |
-| Memory modules | Slots, type, speed, maker and part | The same, with systemd 248 or newer. In WSL, those of its Windows | Type and maker, with an Apple chip |
+| Memory modules | Slots, type, speed, maker and part | The same, with systemd 248 or newer. In WSL, those of its Windows | Type and maker. With an Intel processor, speed and part too, and the slots if one is empty |
 | GPU load | From Windows 10 1709 | AMD and NVIDIA | Yes |
-| GPU name and memory | Yes | NVIDIA | No |
-| GPU temperature | NVIDIA, not on laptops | Where there is a sensor | On the chips it knows |
-| GPU power | NVIDIA, not on laptops | NVIDIA | No |
+| GPU name and memory | Yes | NVIDIA | With an Intel processor, the name, and the memory of an AMD one |
+| GPU temperature | NVIDIA, not on laptops | Where there is a sensor | On the chips it knows, and AMD |
+| GPU power | NVIDIA, not on laptops | NVIDIA | AMD |
 | Network and disks | Yes | Yes | Yes |
 | Battery, and how long it will last or take to be full | Yes | Yes | Yes |
 | Watts, health and cycles of the battery | What the battery reports | What the battery reports, but not in WSL | What the battery reports |
@@ -82,9 +82,9 @@ Everything is read without administrator rights, from what the system already of
 
 ### What has been tried, and what has not
 
-- **On real computers**: only Windows and WSL 2, on four of them, one a laptop with a battery and one with an ARM processor, and one Mac with an Intel processor. Over SSH, only WSL 2.
+- **On real computers**: only Windows and WSL 2, on four of them, one a laptop with a battery and one with an ARM processor, and one Mac with an Intel processor and an AMD GPU. Over SSH, only WSL 2.
 - **On GitHub's virtual machines**: Macs with Apple silicon, and Linux without WSL, on ARM too. They have no battery, and hardly any has a GPU or a sensor.
-- **With invented data only**: the battery of a Mac or of a laptop with Linux, AMD GPUs on Linux, laptops with two GPUs, more than three hosts, and [some more](docs/figures.md#what-has-been-tried-and-what-has-not).
+- **With invented data only**: the battery of a Mac or of a laptop with Linux, AMD GPUs on Linux, laptops with two GPUs but for that Mac, more than three hosts, and [some more](docs/figures.md#what-has-been-tried-and-what-has-not).
 
 If something looks wrong on yours, please say so: **Report a problem**, at the end of **Settings**, begins an [issue](https://github.com/juanvillasanteg/fleetstats/issues) for you.
 

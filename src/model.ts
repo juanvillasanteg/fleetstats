@@ -127,13 +127,13 @@ export type DiskReading = {
  *  which does not say how much, the first that is not in the processor), and so are its temperature
  *  and its watts, below: a figure that one does not give is left out, never taken from another. One
  *  that is asleep is at 0. A Mac: `ioreg`'s "Device Utilization %" (Apple silicon
- *  and most Intel GPUs). Linux: the driver's `gpu_busy_percent` (AMD) or `nvidia-smi`; Intel reports
+ *  and most GPUs of a Mac with Intel). Linux: the driver's `gpu_busy_percent` (AMD) or `nvidia-smi`; Intel reports
  *  none. Windows: its busiest engine, from the "GPU Engine" counters, as Task Manager shows one
  *  figure. */
 export type GpuReading = {
   percent: number
-  /** What the GPU is called, and its memory: Windows' own figures, or NVIDIA's on Linux; absent
-   *  elsewhere. */
+  /** What the GPU is called, and its memory: Windows' own figures, or NVIDIA's on Linux; of a Mac with
+   *  Intel, its name, and the memory of one of AMD. Absent elsewhere. */
   name?: string
   vram?: GpuMemory
   /** How old it is, in ms; it is read about every 30 s. */
@@ -141,7 +141,8 @@ export type GpuReading = {
 }
 
 /** The CPU's and the GPU's temperature, in whole °C, each null where it could not be read.
- *  A Mac: the SMC, the hottest CPU core and the hottest GPU sensor of its chip's keys. Linux:
+ *  A Mac: the SMC, the hottest CPU core and the hottest GPU sensor of its chip's keys, or what a GPU of AMD
+ *  says of itself. Linux:
  *  hwmon (`coretemp`, `k10temp`, a SoC's zones; `amdgpu`, `nouveau`, `i915`, `xe`) and
  *  `nvidia-smi`. Windows: the hottest ACPI thermal zone (`cpuZone`), and on a computer with no
  *  battery an NVIDIA GPU's, from `nvidia-smi`. Only TEMP_MIN_C to TEMP_MAX_C (src/mac-system.ts)
@@ -153,7 +154,8 @@ export type TempReading = {
   cpuZone?: true
   /** The GPU has sensors but they are off because it is at rest: an M2 Pro's switch off within a
    *  second of the GPU going idle (an M1 Max's do not), and read again as soon as it works. On
-   *  Linux, the kernel has put it to sleep, and asking would wake it. */
+   *  Linux, the kernel has put it to sleep, and asking would wake it. On a Mac with two, macOS has turned
+   *  it off. */
   gpuOff?: true
   /** How old it is, in ms; it is read about every 30 s. */
   ageMs?: number
@@ -162,7 +164,8 @@ export type TempReading = {
 /** The watts the CPU and the GPU draw, each null where it could not be read. The CPU's is its
  *  whole package (cores, cache and an integrated GPU), worked out from the processor's own energy
  *  counter (RAPL) between two reads: Windows serves it as the "Energy Meter" counters, which a
- *  WSL machine asks its Windows host for. The GPU's is NVIDIA's, from `nvidia-smi`. Neither is the
+ *  WSL machine asks its Windows host for. A Mac with Intel says it at once, through the SMC, as it is at that
+ *  moment. The GPU's is NVIDIA's, from `nvidia-smi`, or on such a Mac AMD's, from its driver. Neither is the
  *  computer's draw at the wall. */
 export type PowerReading = {
   cpuW: number | null
@@ -508,9 +511,10 @@ export type HistoryPoint = {
   /** How long after the one before it this may come with nothing missing between them, in ms, when the
    *  person has the host read so seldom that it is more than GAP_MS (src/history.ts). Not sent. */
   gap?: number
-  /** The counters of its network begin here, for there was no network before or it has another adapter: what
-   *  comes next says nothing of what there was until now. Not sent. */
-  netBegins?: true
+  /** The figures of which nothing here says what there was until now. Those of the network, when there was none
+   *  before or it has another adapter; and the watts of the CPU of a Mac, which are those of this moment. Not
+   *  sent. */
+  begins?: readonly ExtraHistoryKey[]
 }
 
 /** The optional history keys, each present in columns only when some point has it. */

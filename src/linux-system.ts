@@ -56,6 +56,7 @@ import { createRunBounded, type ExecFile } from './mac-memory.ts'
 import {
   biggestGpu,
   cadenceOf,
+  isQuick,
   QUICK_MS,
   diskSpaceOf,
   due,
@@ -1240,28 +1241,17 @@ export class LinuxSystemReader {
       } else if (await this.showGpu(tried, only)) break
       else gpus = gpus.filter((other) => other !== tried)
     }
-    this.gpuQuick = this.isQuick(started)
-  }
-
-  /** Whether what began at `started` took no longer than `quickMs`. */
-  private isQuick(started: number): boolean {
-    const took = this.timer() - started
-    return took >= 0 && took <= this.quickMs
+    this.gpuQuick = isQuick(this.timer() - started, this.quickMs)
   }
 
   /** Shows this GPU, if it says something now, or did a moment ago. `only`: there is no other. */
   private async showGpu({ id, asleep, device, says }: FoundGpu, only: boolean): Promise<boolean> {
     const percent = asleep ? 0 : device ? parseGpuBusyPercent(await this.file(`${device}/gpu_busy_percent`)) : (says.percent ?? null)
-    const { name, vram, tempC = null, watts = null } = says
+    const { tempC = null, watts = null } = says
     const at = this.mono()
     if (percent === null && tempC === null && watts === null) return id === this.shown.id && young(this.shown.gpu, SYSTEM_MAX_AGE.gpuMs, at) !== null
     this.shownChips = !device ? [] : only ? null : ((await this.dir(`${device}/hwmon`)) ?? [])
-    // Awake, nothing is left of when it was asleep, nor the other way round.
-    this.shown.is(asleep ? `${id} asleep` : id)
-    if (percent !== null) this.shown.gpu = { value: { percent, ...(vram ? { vram } : {}), ...(name ? { name } : {}) }, at }
-    if (asleep) this.shown.temp = { value: { gpuC: null, gpuOff: true }, at }
-    else if (tempC !== null) this.shown.temp = { value: { gpuC: tempC }, at }
-    if (watts !== null) this.shown.watts = { value: watts, at }
+    this.shown.says({ ...says, id, asleep, percent }, at)
     return true
   }
 
@@ -1439,7 +1429,7 @@ export class LinuxSystemReader {
     // Entries, but not one whose type could be read: the read failed; it says nothing.
     if (supplies.length > 0 && supplies.every((supply) => attribute(supply, 'type') === null)) return
     const reading = parsePowerSupplies(supplies)
-    this.batteryQuick = reading.present && this.isQuick(started)
+    this.batteryQuick = reading.present && isQuick(this.timer() - started, this.quickMs)
     const at = this.mono()
     // Linux has no estimate of its own: all there is comes from the watts.
     this.battery = { value: this.batteryMeter.read({ ...reading, minutesRemaining: null }, at, () => reading.minutesRemaining), at }

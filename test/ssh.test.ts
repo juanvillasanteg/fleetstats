@@ -19,7 +19,7 @@ import { STAY_SECONDS } from '../src/ssh-scripts.ts'
 import { alive, answered, envelope, FakeTime, flush, gone, inStoppedTime, localSample, okResult, signal, until } from './helpers.ts'
 import { startedBy } from './started.ts'
 import { sleep } from '../tools/smoke.ts'
-import { FakeSsh, LINUX, linuxHost, linuxNow, MAC, macHost, reading, WSL } from './fake-hosts.ts'
+import { AMD_SAYS, FakeSsh, INTEL_MAC, intelMacHost, LINUX, linuxHost, linuxNow, MAC, macHost, reading, VRAM, WSL } from './fake-hosts.ts'
 
 describe('the conversation', () => {
   function open() {
@@ -796,6 +796,26 @@ describe('a Mac', () => {
     assert.deepEqual(mac.asked.filter((question) => question.startsWith('top')), ['top 120'])
     assert.equal(mac.asked.filter((question) => question.includes('brand_string')).length, 1)
   }))
+
+  test('with an Intel processor says its watts and its GPU, as one that is not over SSH does', async () => {
+    const clock = { at: 1_799_005_000_000 }
+    const host = intelMacHost(clock)
+    const { reader } = reading(host.answers, INTEL_MAC)
+    for (let i = 0; i < 3; i += 1) {
+      const { gpu, temp, power } = decoded(await reader.read(false)).beacon.system!
+      const { name, ...rest } = gpu!
+      assert.deepEqual(rest, { percent: AMD_SAYS['Device Utilization %'], vram: VRAM })
+      // The first reading does not wait for it.
+      if (i > 0) assert.equal(name, 'AMD Radeon Pro Example')
+      assert.deepEqual([temp, power], [{ cpuC: 62, gpuC: 51 }, { cpuW: 24.5, gpuW: 18 }])
+      for (let k = 0; k < 20; k += 1) await flush()
+      clock.at += 30_000
+    }
+    reader.close()
+    assert.equal(host.asked.filter((question) => question === 'gpus').length, 1)
+    const keys = host.asked.find((question) => question.startsWith('helper temps '))!.replace('helper temps ', '')
+    assert.ok(JSON.parse(keys).includes('PCPT'), 'with one question for the temperatures and the watts')
+  })
 
   test('has its processes counted over its own time, however slow the network is', () => inStoppedTime(async ({ pass }) => {
     const clock = { at: 1_800_000_000_000 }

@@ -34,8 +34,8 @@
 // Questions are read from file 6, so that no program can take one for itself.
 import { DEVICE_TREE_MODEL_PATH, DMI_FILES, OS_RELEASE_PATHS, SYS_DMI_PATH, UDEV_MEMORY_ARGS } from './linux-about.ts'
 import { BATTERY_FILES, CPU_CHIPS, DISK_FS, GPU_CHIPS, WSL_HOST_TEMP_ARGS, WSL_LIB_PATH, WSL_POWERSHELL_PATH } from './linux-system.ts'
-import { MAC_NAME_SCRIPT } from './mac-about.ts'
-import { macBatteryFunction, macTempFunction, OSASCRIPT_PATH } from './mac-system.ts'
+import { MAC_MODULES_SCRIPT, MAC_NAME_SCRIPT } from './mac-about.ts'
+import { MAC_GPU_SCRIPT, macBatteryFunction, macTempFunction, OSASCRIPT_PATH, VIEW } from './mac-system.ts'
 import { TOP_ARGS, TOP_PATH } from './processes.ts'
 
 /** What `ssh` is asked to run. The host gives it to the person's own shell, whichever it is, so
@@ -267,7 +267,7 @@ const MAC_HELPER_ANSWERS = 5_000
  *                   each, in ticks of 1/100 s since the Mac started. All but the load is in base 36,
  *                   and what is the system's comes once for all the cores, or the most that a Mac has,
  *                   32, would not fit in a frame
- *   temps <keys>    `temps <JSON>`: what macTempFunction gives for those keys
+ *   temps <keys>    `temps <JSON>`: what macTempFunction gives for those keys, of temperatures and watts
  *   battery         `battery <JSON>`: what macBatteryFunction gives
  */
 export const MAC_HELPER_SCRIPT = `${macTempFunction('temps')}
@@ -283,9 +283,7 @@ ObjC.bindFunction('getloadavg', ['int', ['void *', 'int']]);
 ObjC.bindFunction('read', ['long', ['int', 'void *', 'unsigned long']]);
 ObjC.bindFunction('write', ['long', ['int', 'void *', 'unsigned long']]);
 ObjC.bindFunction('exit', ['void', ['int']]);
-var A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-function view(d) { var s = ObjC.unwrap(d.base64EncodedStringWithOptions(0)).replace(/=+$/, ''), v = new DataView(new ArrayBuffer(s.length * 6 >> 3)); for (var i = 0, n = 0, at = 0; i < s.length; i++) { n = (n << 6 | A.indexOf(s[i])) & 65535; if (i % 4) v.setUint8(at++, n >> 6 - i % 4 * 2 & 255); } return v; }
-function room(size) { return $.NSMutableData.dataWithLength(size); }
+${VIEW}
 var mark = ObjC.unwrap($.NSProcessInfo.processInfo.environment.objectForKey('N')), host = $.mach_host_self(), task = $.mach_task_self(), count = room(4), where = room(8), size = room(4), loads = room(24), input = room(1024), held = '';
 function now() {
   if ($.host_processor_info(host, 2, count.mutableBytes, where.mutableBytes, size.mutableBytes) !== 0) return 'now';
@@ -319,6 +317,10 @@ for (var left = ${MAC_HELPER_ANSWERS}; left > 0 || held !== ''; ) {
 }
 }`
 
+/** What `osascript` is asked once, by the question for each: the name of a Mac with an Apple chip, and the
+ *  memory modules and the GPUs of one with Intel. */
+export const MAC_ONCE = { name: MAC_NAME_SCRIPT, modules: MAC_MODULES_SCRIPT, gpus: MAC_GPU_SCRIPT } as const
+
 /** The script for a Mac: its answers are what the programs of macOS print, as they print it. What
  *  `top` says is put in frames by `awk`: a shell would read it one letter at a time. */
 export const MAC_SCRIPT = script(
@@ -326,10 +328,10 @@ export const MAC_SCRIPT = script(
 unset LC_ALL LANG
 export N LC_CTYPE=UTF-8 TZ=UTC PATH=${PROGRAMS_PATH}
 cd /
-K=${quoted(MAC_NAME_SCRIPT)}
+${Object.entries(MAC_ONCE).map(([question, text]) => `J_${question}=${quoted(text)}`).join('\n')}
 `,
     `
-      name) run ${OSASCRIPT_PATH} -l JavaScript -e "$K" ;;
+${Object.keys(MAC_ONCE).map((question) => `      ${question}) run ${OSASCRIPT_PATH} -l JavaScript -e "$J_${question}" ;;`).join('\n')}
       volume) for v in /Volumes/*; do [ -L "$v" ] && [ "$v" -ef / ] && printf '%s\\n' "\${v##*/}"; done ;;
       'top '*)
         [ "$top" ] && kill "$top"

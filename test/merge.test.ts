@@ -283,6 +283,14 @@ describe('memory from a Mac’s own reading (1.1)', () => {
     assert.deepEqual(historyPointOf(orca, 8), { t: 8, cpu: 75, mem: 50, cpuEst: true }, 'no ram key without a Mac reading')
   })
 
+  test('history: the watts of a Mac are said to be of that moment, by itself and from its beacons, and those of others are not', () => {
+    const system = { net: null, disk: null, gpu: null, battery: null, power: { cpuW: 9, gpuW: null } }
+    for (const [platform, begins] of [['darwin', ['cw']], ['win32', undefined]] as const) {
+      const local = mergeMachine(base({ id: 'local', kind: 'local', local: localSample({ platform, system }) }))
+      assert.deepEqual([historyPointOf(local, 7)!, ...backfillPoints([beaconOf({ platform, system })], 0)].map((point) => [point.cw, point.begins]), [[9, begins], [9, begins]], platform)
+    }
+  })
+
   test('back-fill from a Mac’s beacons carries RAM in use and pressure', () => {
     const points = backfillPoints([macBeacon({ t: 10_000 }), beaconOf({ t: 15_000, platform: 'darwin' })], 2_000)
     assert.deepEqual(points.map((p) => [p.t, p.mem, typeof p.ram === 'number' ? Math.round(p.ram * 10) / 10 : 'none']), [
