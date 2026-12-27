@@ -175,7 +175,8 @@ export function parseLocalHostName(envelope: Envelope): string | null {
 }
 
 export type RemotePluginInfo = {
-  state: 'running' | 'installed' | 'absent' | 'unsupported'
+  /** Of the first of the ids. `other`: only another of them may be read. */
+  state: 'running' | 'installed' | 'other' | 'absent' | 'unsupported'
   /** Keys to read beacons from, best first. */
   keys: string[]
 }
@@ -205,9 +206,6 @@ export function findPluginKeys(envelope: Envelope, pluginIds: readonly string[])
     }
     matches.push({ key: p.pluginKey, status: text(p.status, '', TEXT_LIMITS.label), isDev: p.isDev === true })
   }
-  if (matches.length === 0) {
-    return { state: 'absent', keys: [] }
-  }
   const rank = (status: string): number => {
     const index = READABLE_STATUSES.indexOf(status)
     return index === -1 ? READABLE_STATUSES.length : index
@@ -216,8 +214,10 @@ export function findPluginKeys(envelope: Envelope, pluginIds: readonly string[])
   const readable = matches
     .filter((m) => READABLE_STATUSES.includes(m.status))
     .sort((a, b) => rank(a.status) - rank(b.status) || preference(a.key) - preference(b.key) || Number(b.isDev) - Number(a.isDev))
+  const own = matches.filter((m) => preference(m.key) === 0)
+  const without = readable.length ? 'other' : 'absent'
   return {
-    state: matches.some((m) => m.status === 'running') ? 'running' : 'installed',
+    state: own.some((m) => m.status === 'running') ? 'running' : own.length ? 'installed' : without,
     keys: readable.map((m) => m.key)
   }
 }

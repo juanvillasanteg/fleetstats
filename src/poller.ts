@@ -410,6 +410,8 @@ export class FleetPoller {
       this.view = null
       this.envDue = Math.min(this.envDue, now)
       for (const slot of this.slots.values()) {
+        // Until now it was read seldom: a read that failed may not have been tried again yet.
+        this.waitAgain(slot)
         if (slot.failures > 0) continue // keep the back-off
         this.sooner(slot, 'diag', now)
         this.sooner(slot, 'beacon', now)
@@ -648,17 +650,21 @@ export class FleetPoller {
     }
   }
 
-  /** Nothing has been read for a while: what is known is from before that, and each machine with only what Orca
-   *  tells of it may be on its way to being read in full, as when it was reached. */
+  /** Nothing has been read for a while: what is known is from before that. */
   private startOver(now: number): void {
     this.startedOverAt = now
     for (const slot of this.slots.values()) {
-      if (slot.state.basicSince === undefined) continue
       this.forgetNoPlugin(slot)
-      delete slot.state.basicSince
-      this.remerge(slot, false)
+      this.waitAgain(slot)
     }
     this.changed()
+  }
+
+  /** One with only what Orca tells of it may be on its way to being read in full, as when it was reached. */
+  private waitAgain(slot: Slot): void {
+    if (slot.state.basicSince === undefined) return
+    delete slot.state.basicSince
+    this.remerge(slot, false)
   }
 
   /** That it had no plugin may not be so any more. The keys of one that has it are kept: its log is read by them. */

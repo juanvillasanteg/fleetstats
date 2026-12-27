@@ -580,9 +580,9 @@ export type BeaconState = {
   ageMs: number | null
   seq: number | null
   pluginKey: string | null
-  /** What `orca plugin list` said about the plugin on that machine: `unsupported` where its Orca has no plugins,
-   *  and `unknown` until it says something, or when it cannot. */
-  remotePlugin: 'running' | 'installed' | 'absent' | 'unsupported' | 'unknown'
+  /** What `orca plugin list` said about the plugin on that machine: `other` where only Fleet Monitor may be read,
+   *  `unsupported` where its Orca has no plugins, and `unknown` until it says something, or when it cannot. */
+  remotePlugin: 'running' | 'installed' | 'other' | 'absent' | 'unsupported' | 'unknown'
   /** The version its newest beacon names; null when it names none, and absent when it is not
    *  known. */
   version?: string | null
@@ -595,7 +595,7 @@ export type MachineState = {
    *  written quite so there, or it is a word that stands for something else. */
   idOnly?: true
   /** Since when, on this clock, it answers and there is only what Orca tells of it: since it was reached, its own
-   *  readings stopped, its plugin was installed or, if later, this desktop began to read again. Absent otherwise. */
+   *  readings stopped, its plugin was installed or, if later, a panel was opened or this desktop woke up. Absent otherwise. */
   basicSince?: number
   kind: 'local' | 'remote'
   tier: Tier

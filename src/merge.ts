@@ -73,7 +73,7 @@ export function processAvailability(input: Pick<MergeInput, 'kind' | 'status' | 
   if (!fresh) {
     const plugin = input.beacon?.remotePlugin ?? 'unknown'
     if (plugin === 'unknown') return none('not-read-yet')
-    if (plugin === 'running') return none(input.beacon?.logRead ? 'publishing-off' : 'not-read-yet')
+    if (plugin === 'running' || plugin === 'other') return none(input.beacon?.logRead ? 'publishing-off' : 'not-read-yet')
     return none('basic')
   }
   if (!PROCESS_PLATFORMS.has(fresh.platform)) return none('not-mac')

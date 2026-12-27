@@ -11,7 +11,7 @@ import type { MachineView, MacSystem } from '../src/model.ts'
 import { FleetPoller, LOCAL_ID } from '../src/poller.ts'
 import { readSettings } from '../src/settings.ts'
 import { statusBarView } from '../src/status-bar.ts'
-import { moreOf } from '../dashboard/src/model/add.ts'
+import { FOUND_OUT_MS, moreOf } from '../dashboard/src/model/add.ts'
 import { seriesOf } from '../dashboard/src/model/fleet.ts'
 import { summaryOf } from '../dashboard/src/model/history.ts'
 import { diagnosticsFor, envelope, errorResult, FakeTime, flush, gaps, localSample, machineOf, okResult, timeoutResult } from './helpers.ts'
@@ -608,6 +608,51 @@ describe('that there is more to see of a machine', () => {
       // One that has no plugins has said so, and is a host as any other: it is only asked again now and then.
       if (plugin === 'unsupported') assert.deepEqual([sim.times(isList('env-a')).length, gaps(sim.times(isDiag('env-a'), START + 60_000)).every((gap) => gap < 6_000)], [1, true])
     }
+  })
+
+  test('is said that it is not there, with what installs it, of one with only Fleet Monitor: at once if that does not run, and after a minute if its readings may be on their way', async () => {
+    const other = 'example-owner.fleet-monitor'
+    for (const status of ['disabled', 'idle', 'running']) {
+      const sim = simulate({ envs: [env] })
+      sim.plugins.set('env-a', [{ pluginKey: other, status, isDev: false }])
+      sim.openPanel()
+      const [[what, since] = ['', 0], ...rest] = turns(await saidFor(sim, 180))
+      assert.deepEqual([what, rest], ['absent', []], status)
+      assert.ok(status === 'disabled' ? since <= 2 : since >= 60 && since <= 62, `${status}: ${since}`)
+      assert.equal(sim.times((args) => args[1] === 'logs' && args[2] === other).length > 0, status !== 'disabled', `${status}: its log`)
+    }
+    const well = simulate({ envs: [...others, env], respond: () => ({ ms: 1_500 }) })
+    well.plugins.set('env-a', [{ pluginKey: other, status: 'running', isDev: false }])
+    well.logs.set('env-a', beaconRing(well.time))
+    well.openPanel()
+    assert.deepEqual(turns(await saidFor(well, 120)), [])
+    sleep(well)
+    assert.deepEqual([turns(await saidFor(well, 120)), well.machine('env-a').state.tier], [[], 'full'])
+  })
+
+  test('is not said of one with the plugin when a panel is opened after reads of its log that failed in the background, and is at once of one known to be without it', async () => {
+    let fails = 0
+    const sim = simulate({
+      envs: [...others, env],
+      respond: (args) => {
+        if (!isLogs('env-a')(args) || !fails) return { ms: 1_500 }
+        fails -= 1
+        return { result: errorResult('runtime_error', 'boom'), ms: 1_500 }
+      }
+    })
+    sim.plugins.set('env-a', running)
+    sim.logs.set('env-a', beaconRing(sim.time))
+    // Without a panel it is read once a minute.
+    await sim.advance(3 * 60_000)
+    fails = 2
+    while (fails) await sim.advance(1_000)
+    await sim.advance(50_000)
+    const { tier, basicSince } = sim.machine('env-a').state
+    assert.ok(tier === 'basic' && sim.time.now() - basicSince! > FOUND_OUT_MS, `${tier}, ${sim.time.now() - basicSince!} ms`)
+    sim.openPanel()
+    const known = sim.machine('env-0').state
+    assert.equal(moreOf({ ...known, history: toColumns([]) }, sim.time.now())?.plugin, 'absent', 'in the first that the panel is given')
+    assert.deepEqual([turns(await saidFor(sim, 120)), sim.machine('env-a').state.tier], [[], 'full'])
   })
 
   /** One without the plugin, once that is said. Its list answers as `list` says from when that is set. */

@@ -8,7 +8,7 @@ import { isRead } from './status.ts'
 
 /** What there is to say of a host that has only what Orca tells of it. `plugin` is why: it is not there, it is and
  *  does not run, it runs and its readings do not arrive, its Orca has no plugins, or Orca does not say. */
-export type More = { plugin: BeaconState['remotePlugin']; /** It can be read over SSH. */ ssh: boolean }
+export type More = { plugin: Exclude<BeaconState['remotePlugin'], 'other'>; /** It can be read over SSH. */ ssh: boolean }
 
 /** For this long a host that may have the plugin may only be on its way to being read in full: it takes some seconds
  *  from when it is reached or this computer wakes up, and one read of its log that fails is tried again within this. */
@@ -19,7 +19,9 @@ export const FOUND_OUT_MS = 60_000
 export function moreOf(machine: MachineView, now: number): More | null {
   const { ssh, basicSince, beacon: { remotePlugin: plugin } } = machine
   if (ssh || basicSince === undefined || !isRead(machine)) return null
-  return hasNoPlugin(plugin) || now - basicSince >= FOUND_OUT_MS ? { plugin, ssh: canSsh(machine) } : null
+  if (!hasNoPlugin(plugin) && now - basicSince < FOUND_OUT_MS) return null
+  // Fleet Monitor is there and its readings do not arrive: FleetStats can be installed beside it.
+  return { plugin: plugin === 'other' ? 'absent' : plugin, ssh: canSsh(machine) }
 }
 
 /** What is read of it now, in a sentence or in a few words. */

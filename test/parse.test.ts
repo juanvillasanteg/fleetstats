@@ -111,10 +111,17 @@ describe('findPluginKeys', () => {
   test('finds FleetStats and Fleet Monitor, a running copy first and FleetStats before the other', () => {
     const found = (...plugins: [pluginKey: string, status: string][]) =>
       findPluginKeys(parseEnvelope(JSON.stringify({ ok: true, result: { plugins: plugins.map(([pluginKey, status]) => ({ pluginKey, status })) } })), READ_PLUGIN_IDS)
-    assert.deepEqual(found(['someone.fleet-monitor', 'running']), { state: 'running', keys: ['someone.fleet-monitor'] }, 'a machine with the original alone is read')
     assert.deepEqual(found(['someone.fleet-monitor', 'running'], ['local.fleetstats', 'running'])?.keys, ['local.fleetstats', 'someone.fleet-monitor'])
     assert.deepEqual(found(['local.fleetstats', 'idle'], ['someone.fleet-monitor', 'running'])?.keys, ['someone.fleet-monitor', 'local.fleetstats'])
     assert.deepEqual(found(['local.my-fleetstats', 'running'], ['local.other', 'running']), { state: 'absent', keys: [] })
+  })
+
+  test('says of Fleet Monitor alone that FleetStats is not there, and that it is another that may be read while it can be', () => {
+    const found = (...plugins: [pluginKey: string, status: string][]) => findPluginKeys(parseEnvelope(JSON.stringify({ ok: true, result: { plugins: plugins.map(([pluginKey, status]) => ({ pluginKey, status })) } })), READ_PLUGIN_IDS)
+    for (const status of ['running', 'idle']) assert.deepEqual(found(['someone.fleet-monitor', status]), { state: 'other', keys: ['someone.fleet-monitor'] })
+    for (const status of ['disabled', 'pending', 'errored']) assert.deepEqual(found(['someone.fleet-monitor', status]), { state: 'absent', keys: [] })
+    assert.deepEqual(found(['someone.fleet-monitor', 'running'], ['local.fleetstats', 'disabled']), { state: 'installed', keys: ['someone.fleet-monitor'] }, 'it is there, and is not the one that runs')
+    assert.deepEqual(found(['someone.fleet-monitor', 'disabled'], ['local.fleetstats', 'running']), { state: 'running', keys: ['local.fleetstats'] })
   })
 
   test('says absent when no copy is installed, installed when none can be read', () => {
