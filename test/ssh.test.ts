@@ -17,7 +17,7 @@ import { readSettings } from '../src/settings.ts'
 import type { SshProblem, SshTo } from '../src/model.ts'
 import { findSsh, PATIENCE, problemIn, problemOf, SshConnection, sshReader, type RemoteReader } from '../src/ssh.ts'
 import { STAY_SECONDS } from '../src/ssh-scripts.ts'
-import { alive, answered, envelope, FakeTime, flush, gone, inStoppedTime, localSample, okResult, signal, until } from './helpers.ts'
+import { alive, answered, envelope, FakeTime, flush, gone, growsTooFast, inStoppedTime, localSample, okResult, signal, until } from './helpers.ts'
 import { startedBy } from './started.ts'
 import { sleep } from '../tools/smoke.ts'
 import { AMD_SAYS, FakeSsh, INTEL_MAC, intelMacHost, LINUX, linuxHost, linuxNow, MAC, macHost, reading, VRAM, WSL } from './fake-hosts.ts'
@@ -597,13 +597,12 @@ describe('why ssh could not connect', () => {
 
   test('however much is written: what counts is at the start, and one that does not end is ended', async () => {
     assert.equal(problemOf(await endsWith(`${SAID['a key that has changed']![1]}${'x'.repeat(500_000)}`)), 'key-changed')
-    const began = performance.now()
-    assert.equal(problemOf(await endsWith('Permission denied ('.repeat(200_000))), 'broken')
-    assert.ok(performance.now() - began < 2_000)
-    for (const text of ['connect to host '.repeat(1_000), `connect to host ${'a'.repeat(16_000)}`, 'host key '.repeat(2_000), 'line 1'.repeat(3_000), `/${' line 1'.repeat(3_000)}`, 'https://a '.repeat(2_000), '/ line 1\n'.repeat(2_000), 'Load key "'.repeat(1_600), 'Load key "x\n'.repeat(1_300), `Load key "${'\\303'.repeat(4_000)}`]) {
-      const start = performance.now()
-      problemIn(`${text}\nPermission denied (publickey).`, '~/key')
-      assert.ok(performance.now() - start < 200, text.slice(0, 20))
+    const long = (size: number, again: string, first = ''): string => first + again.repeat(size / again.length)
+    assert.equal(problemOf(await endsWith(long(3_800_000, 'Permission denied ('))), 'broken')
+    // As much as there can be before that, and as much as is kept of it.
+    assert.equal(await growsTooFast((size) => endsWith(long(size, 'Permission denied (')), 1_000_000), undefined)
+    for (const [again, first] of [['connect to host '], ['a', 'connect to host '], ['host key '], ['line 1'], [' line 1', '/'], ['https://a '], ['/ line 1\n'], ['Load key "'], ['Load key "x\n'], ['\\303', 'Load key "']] as [string, string?][]) {
+      assert.equal(await growsTooFast((size) => problemIn(`${long(size, again, first)}\nPermission denied (publickey).`, '~/key'), 16_000), undefined, `${first} ${again}`)
     }
   })
 

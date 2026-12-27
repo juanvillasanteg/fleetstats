@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import { after, before, describe, test } from 'node:test'
 import type { Browser, Frame, Locator, Page } from 'playwright-core'
 import type { BatteryReading, MachineView } from '../../src/model.ts'
-import { AT_ONCE, launch, ORIGIN, serve, show, type Shown } from './browser.ts'
+import { AT_ONCE, launch, ORIGIN, resize, serve, show, type Shown } from './browser.ts'
 import { BY_HEIGHT, COLORS, DEFAULTS, STYLES } from '../src/data/prefs.ts'
 import { PARTS } from '../src/model/host.ts'
 import { clock } from '../src/text/figures.ts'
@@ -479,7 +479,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('the addresses of a host are asked for only while they are on screen, and are those it has now', async () => {
     const asked = (page: Page): Promise<unknown[]> => page.evaluate(() => window.fake.requests.filter(({ name }) => name === 'fleet.addresses').map(({ input }) => input))
-    await on({ ...at('local'), clock: true }, async (page) => {
+    await on({ ...at('local'), clock: 'stopped' }, async (page) => {
       await page.clock.runFor(30_000)
       assert.deepEqual(await asked(page), [], 'nobody is looking at them')
       await card(page, 'system').locator('h2 button').first().click()
@@ -498,7 +498,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await page.clock.runFor(10_000)
       assert.equal(await network.count(), 0, 'what is not known now is not left there')
     })
-    await on({ ...at('linux-amd', 'system'), scene: 'ssh', clock: true }, async (page) => {
+    await on({ ...at('linux-amd', 'system'), scene: 'ssh', clock: 'stopped' }, async (page) => {
       await sheet(page).getByText('192.0.2.7', { exact: true }).waitFor()
       await page.keyboard.press('Escape')
       await sheet(page).waitFor({ state: 'detached' })
@@ -517,8 +517,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       const values = sheet(page).locator('dd').filter({ hasText: address })
       await values.first().waitFor()
       for (const width of [264, 240]) {
-        await page.setViewportSize({ width, height: 900 })
-        await drawn(page)
+        await resize(page, width)
         const lines = await values.evaluateAll((all, address) => all.flatMap(({ firstChild: text }) => [...text!.textContent!.matchAll(new RegExp(address, 'g'))].map(({ index }) => {
           const range = document.createRange()
           range.setStart(text!, index)
@@ -560,8 +559,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.deepEqual(all.slice(1), [' · DDR4', ' · 3200 MT/s'])
       const fits: number[] = []
       for (const width of [406, 300, 264, 240, 200]) {
-        await page.setViewportSize({ width, height: 900 })
-        await drawn(page)
+        await resize(page, width)
         const now = (await seen(page)).map(plain)
         assert.deepEqual(now, all.slice(0, now.length), `at ${width}`)
         assert.equal(await card(page, 'memory').locator('.tail > .cut').evaluate((figure) => figure.scrollWidth - figure.clientWidth), 0, `the figure at ${width}`)
@@ -701,7 +699,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     on({ live: false }, async (page) => {
       await pressSettings(page)
       for (const width of [264, 240]) {
-        await page.setViewportSize({ width, height: 900 })
+        await resize(page, width)
         for (const setting of ['Status bar', 'CPU of each process']) {
           const group = page.locator('[data-layer="settings"]').getByRole('group', { name: setting })
           const seen: string[] = []
@@ -1498,8 +1496,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         assert.ok((await setup(page).getByRole('status').innerText()).length > 60, ssh)
         // In the smallest window Orca has, and in a narrow sidebar, without going down to it.
         for (const width of [406, 300]) {
-          await page.setViewportSize({ width, height: 300 })
-          await drawn(page)
+          await resize(page, width, 300)
           const { y, height } = (await setup(page).locator('.said').boundingBox())!
           assert.ok(y >= 0 && y + height <= 300, `${ssh}, ${width} wide: from ${y} to ${y + height}`)
         }
@@ -1637,17 +1634,16 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   })
 
   test('the command that installs FleetStats on a paired host is whole at any width, and says that it is copied', () =>
-    on({ scene: 'sparse', live: false, clock: true }, async (page) => {
+    on({ scene: 'sparse', live: false, clock: 'stopped' }, async (page) => {
       await adder(page).press('Enter')
       const command = 'orca-ide plugin install juanvillasanteg.fleetstats --environment "<host name>"'
       const code = adding(page).locator('code')
       for (const width of [240, 264, 300, 406, 540]) {
-        await page.setViewportSize({ width, height: 700 })
-        await drawn(page)
+        await resize(page, width, 700)
         assert.equal(await code.textContent(), command)
         assert.deepEqual([await code.evaluate((code) => code.scrollWidth - code.clientWidth), await spilt(page, 'add')], [0, []], `${width} px`)
         // And all that there is can be reached in the smallest window Orca has.
-        await page.setViewportSize({ width, height: 300 })
+        await resize(page, width, 300)
         const over = adding(page).getByRole('button', { name: 'Add it over SSH' })
         await over.scrollIntoViewIfNeeded()
         const { y, height } = (await over.boundingBox())!
@@ -1695,8 +1691,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         assert.deepEqual([await all.first().locator('.prose').innerText(), (await all.locator('code').allTextContents()).map((one) => one.split('--environment ')[1])], [plugin, command ? [command] : []])
         if (ssh) assert.deepEqual([await all.last().locator('.prose').innerText(), await all.last().getByRole('button').innerText()], ['There is nothing to install on it. It is read with your own ssh.', 'Read it over SSH'])
         for (const width of [240, 264, 300, 406, 540]) {
-          await page.setViewportSize({ width, height: 700 })
-          await drawn(page)
+          await resize(page, width, 700)
           assert.deepEqual(await spilt(page, 'add'), [], `${name}, ${width} px`)
         }
         await page.keyboard.press('Escape')
@@ -1722,15 +1717,14 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
           return [box.top + top - card.top, card.right - box.right + right, card.bottom - box.bottom + bottom, box.left + left - card.left]
         }, what)
       for (const width of [240, 264, 350, 406, 540]) {
-        await page.setViewportSize({ width, height: 900 })
-        await drawn(page)
+        await resize(page, width)
         await line.press('Shift')
         for (const what of ['light', 'ring'] as const) {
           const by = await within(what)
           assert.ok(by.every((px) => px >= 5), `${what}, ${width} px: ${by}`)
         }
       }
-      await page.setViewportSize({ width: 406, height: 900 })
+      await resize(page, 406)
       const lit = (): Promise<unknown[]> => host.evaluate((card) => [getComputedStyle(card).backgroundColor, getComputedStyle(card.querySelector('.offer')!, '::before').opacity])
       await page.mouse.move(1, 1)
       const [rest] = await lit()
@@ -2565,8 +2559,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         await pressSettings(page)
         await pencil(page, name).waitFor()
         for (const width of [406, 300, 264, 240]) {
-          await page.setViewportSize({ width, height: 900 })
-          await drawn(page)
+          await resize(page, width)
           assert.deepEqual([await spilt(page, 'page'), await spilt(page, 'settings')], [[], []], `${name.slice(0, 4)} at ${width}`)
           const beside = await page.locator('[data-layer="settings"] .hosts small').evaluateAll((all) => Math.min(...all.map((one) => one.clientWidth)))
           assert.ok(beside >= 60, `${beside} px to say how it is read, at ${width}`)
@@ -3442,11 +3435,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         await page.evaluate(() => document.fonts.load('11px Geist'))
         const wrong: string[] = []
         for (let width = 256; width <= 560; width += 1) {
-          await page.setViewportSize({ width, height: 1_400 })
+          await resize(page, width, 1_400)
           wrong.push(...(await page.evaluate(async (width) => {
-            // Until it is that wide, and what goes by the size of something has heard of it.
-            do await new Promise((done) => requestAnimationFrame(() => setTimeout(done)))
-            while (innerWidth !== width)
             const cards = [...document.querySelectorAll<HTMLElement>('[data-layer="page"] [data-part]')].filter((card) => ['cpu', 'power', 'network', 'disk'].includes(card.dataset.part!))
             /** How tall each card is, and where its graph is and it says what the peaks are. */
             const tall = (): string => cards.map((card) => [card.getBoundingClientRect().height, ...[...card.querySelectorAll('.plot, .zone > ul .swatch.peak')].map((one) => { const { x, y } = one.getBoundingClientRect(); return [x, y].map(Math.round) })].join('/')).join()
@@ -4009,15 +3999,14 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     })))))
 
   test('what is read off the map of the cores is whole in its heading at any width, and moves nothing', async () =>
-    void (await Promise.all(([[32, 256, 278], [32, 279, 300], [32, 349, 351], [128, 256, 257]] as const).map(([count, from, to]) => on({ ...mapped('local', 'cpu'), clock: true }, async (page) => {
+    void (await Promise.all(([[32, 256, 278], [32, 279, 300], [32, 349, 351], [128, 256, 257]] as const).map(([count, from, to]) => on({ ...mapped('local', 'cpu'), clock: 'stopped' }, async (page) => {
       const [map, note] = [page.locator(`${coresCard} .drawn`), page.locator(`${coresCard} h2 small`)]
       await withCores(page, count)
       const places = (): Promise<number[][]> => placesOf(page, `${coresCard}, ${coresCard} :is(h2, h2 > :not(small), button, .drawn, .hours)`)
       for (let width = from; width <= to; width += 1) {
         const where = `${count} at ${width}`
         await page.mouse.move(2, 2)
-        await page.setViewportSize({ width, height: 1060 })
-        await page.waitForFunction((width) => innerWidth === width, width)
+        await resize(page, width, 1060)
         const { width: wide, height } = (await map.boundingBox())!
         const last = { x: wide - 2, y: height - 1 }
         // It scrolls to where it is pointed at, and that is not to be taken for something that moves.
@@ -4134,11 +4123,11 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       // Of when it is and, under it, how high it got then: whole in the narrowest, and nothing moves.
       assert.match(await note.innerText(), /^\d\d:\d\d-\d\d:\d\d\nup to \d+%$/)
       for (const width of [406, 300, 264]) {
-        await page.setViewportSize({ width, height: 900 })
+        await resize(page, width)
         await one(3).locator('.plot').hover({ position: { x: 4, y: 8 } })
         assert.deepEqual(await note.evaluate((small) => [small.scrollWidth - small.clientWidth, small.scrollHeight - small.clientHeight]), [0, 0], `at ${width}`)
       }
-      await page.setViewportSize({ width: 406, height: 1060 })
+      await resize(page, 406, 1060)
       assert.equal(await tall(), height)
       await page.mouse.move(2, 2)
       // The Tab key goes to one of them, and the arrows to the rest.
@@ -4245,7 +4234,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }))
 
   test('until what there was before comes, what there is is drawn, and nothing is said of the period', () =>
-    on({ ...at('linux-amd', 'cpu'), clock: true }, async (page) => {
+    on({ ...at('linux-amd', 'cpu'), clock: 'stopped' }, async (page) => {
       const drawnBars = (): Promise<number> => barsIn(sheet(page).locator('.card').first().locator('.over').first().locator('path'))
       const half = await extremes(page)
       assert.match(half.join(), /^Highest, \d\d:\d\d \d+%,Lowest, \d\d:\d\d \d+%,Average \d+%$/)
@@ -4596,7 +4585,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
           // The line of the limit is over the bar.
           await page.addStyleTag({ content: '.shares .bar s { visibility: hidden; }' })
           for (const width of [406, 300, 540]) {
-            await page.setViewportSize({ width, height: 1060 })
+            await resize(page, width, 1060)
             const widths = await parts.locator('i').evaluateAll((all) => all.map((part) => part.clientWidth))
             assert.ok(widths.every((part) => part >= 2), `each can be seen: ${widths}`)
             const { x, y, width: wide, height } = (await parts.boundingBox())!
@@ -4736,7 +4725,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       const named = (name: string): Promise<void> => page.evaluate((name) => window.fake.change((machines) => machines.map((machine) => (machine.id === 'linux-amd' ? { ...machine, name } : machine))), name)
       /** Of the word, the name and the model: whether it is seen, and whether it is whole. */
       const seen = async (width: number): Promise<string> => {
-        await page.setViewportSize({ width, height: 900 })
+        await resize(page, width)
         return line.evaluate((line) => [line.querySelector('[role=status]')!, line.querySelector('.who > .cut')!, line.querySelector('.model')!].map((one) => {
           const [box, its] = [line.getBoundingClientRect(), one.getBoundingClientRect()]
           return its.top >= box.bottom ? 'gone' : its.right > box.right + 1 || one.scrollWidth > one.clientWidth && getComputedStyle(one).display !== 'inline' ? 'cut' : 'whole'
@@ -4752,12 +4741,12 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   test('the settings and how a host is connected to leave the header in sight, but in the lowest windows', () =>
     on(at('linux-amd'), async (page) => {
       const top = async (layer: string, height: number): Promise<number> => {
-        await page.setViewportSize({ width: 300, height })
+        await resize(page, 300, height)
         return page.locator(`[data-layer="${layer}"]`).evaluate((one) => one.getBoundingClientRect().top)
       }
       await pressSettings(page)
       assert.deepEqual([await top('settings', 500), await top('settings', 300)], [58, 10])
-      await page.setViewportSize({ width: 300, height: 1_060 })
+      await resize(page, 300, 1_060)
       await page.keyboard.press('Escape')
       await connect(page)
       assert.deepEqual([await top('setup', 430), await top('setup', 300)], [58, 10])
@@ -4806,7 +4795,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
           await page.locator(cover).first().click()
         }
         // Drawn again, for the width there is now.
-        await page.setViewportSize({ width: 390, height: 1_060 })
+        await resize(page, 390, 1_060)
         await page.clock.pauseAt(minute + 1_000)
         await read(page)
         await noteMoves(page)
@@ -5811,7 +5800,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await sheet(page).getByRole('button', { name: 'Disk' }).click()
       await sheet(page).getByRole('button', { name: 'Network' }).click()
       for (const width of [406, 380, 368, 300, 264, 240]) {
-        await page.setViewportSize({ width, height: 900 })
+        await resize(page, width)
         await daily(page).getByRole('slider').focus()
         await page.keyboard.press('End')
         await page.keyboard.press('ArrowLeft')
@@ -5852,7 +5841,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
           return all
         }, longest)
         for (const width of [406, 264, 240]) {
-          await page.setViewportSize({ width, height: 900 })
+          await resize(page, width)
           assert.deepEqual(await wrong(), [], `at ${width}`)
         }
         await table.evaluate((table, rate) => {
@@ -5917,16 +5906,14 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
           }).map((one) => `${(card as HTMLElement).dataset.part ?? 'card'}: ${one.tagName}.${one.className} ${one.textContent!.slice(0, 20)}`)
         }))
         for (const width of [406, 300, 264, 240]) {
-          await page.setViewportSize({ width, height: 900 })
-          await drawn(page)
+          await resize(page, width)
           assert.deepEqual([await out('page'), await spilt(page, 'page')], [[], []], `at ${width}`)
         }
         for (const part of ['disk', 'cpu', 'memory', 'network', 'processes']) {
           await card(page, part).locator('h2 button').first().click()
           await sheet(page).locator(`main.tone-${part}`).waitFor()
           for (const width of [406, 300, 264, 240]) {
-            await page.setViewportSize({ width, height: 900 })
-            await drawn(page)
+            await resize(page, width)
             assert.deepEqual([await out('part'), await spilt(page, 'part')], [[], []], `${part} at ${width}`)
           }
           await page.keyboard.press('Escape')
@@ -5939,8 +5926,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         for (const layer of ['overview', 'add']) {
           if (layer === 'add') await page.locator('.offer').press('Enter')
           for (const width of [406, 300, 264, 240]) {
-            await page.setViewportSize({ width, height: 900 })
-            await drawn(page)
+            await resize(page, width)
             assert.deepEqual([await out(layer), await spilt(page, layer)], [[], []], `${layer} at ${width}`)
           }
         }
@@ -5953,8 +5939,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         await connect(page)
         const fits = async (layer: string): Promise<void> => {
           for (const width of [240, 264, 300, 406]) {
-            await page.setViewportSize({ width, height: 900 })
-            await drawn(page)
+            await resize(page, width)
             assert.deepEqual(await spilt(page, layer), [], `at ${width}`)
           }
         }

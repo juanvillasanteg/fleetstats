@@ -7,13 +7,23 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { Worker } from 'node:worker_threads'
 import { assert, test } from 'orca/testing'
+import { used } from '../tools/smoke.ts'
 
-/** With nothing said for this long, in ms, it is not coming back: each thing takes a moment, and
- *  this is not for telling whether it is fast. */
+/** With this much of a processor used and nothing said, in ms, it is not coming back: each thing takes a tenth of a
+ *  second of it at most, and this is not for telling whether it is fast. Not of time, of which a busy computer may give
+ *  it hardly any. */
 const HUNG_MS = 20_000
-/** The same until it says that it has started. That is not what is looked at here, and a busy computer has taken
- *  over 20 s to load it all: this is only for not waiting for ever. */
-const START_MS = 5 * 60_000
+
+/** The threads that go on, each with what it has used since it last said something and how to give it up. */
+const running = new Set<{ used: number; giveUp: () => void }>()
+let before = used().cpu
+/** One that is hung cannot say how much it has used: each has its part of what all of them have. */
+const watch = setInterval(() => {
+  const now = used().cpu
+  for (const one of running) if ((one.used += (now - before) / running.size) > HUNG_MS) one.giveUp()
+  before = now
+}, 1_000)
+watch.unref()
 
 /** What is wrong with something in `part`; after what never ends nothing else is tried. */
 function faults(part: string): Promise<{ wrong: string[]; done: string[] }> {
@@ -21,22 +31,29 @@ function faults(part: string): Promise<{ wrong: string[]; done: string[] }> {
   const done: string[] = []
   const worker = new Worker(new URL('./hostile-worker.ts', import.meta.url), { workerData: part })
   let on = 'the start'
+  const own = { used: 0, giveUp: (): void => undefined }
   return new Promise<void>((resolve, reject) => {
-    const hung = (): void => {
+    own.giveUp = () => {
+      // It is also told of its end once it is over.
+      if (!running.has(own)) return
       wrong.push(`${on}: never ends`)
       resolve()
     }
-    let timer = setTimeout(hung, START_MS)
+    running.add(own)
     worker.on('error', reject)
+    // One that waits for what does not come has nothing left to do, and ends.
+    worker.on('exit', own.giveUp)
     worker.on('message', (said: { what: string; wrong?: string; done?: true; over?: true }) => {
-      clearTimeout(timer)
+      own.used = 0
       if (said.over) return resolve()
       on = said.what
-      timer = setTimeout(hung, HUNG_MS)
       if (said.done) done.push(on)
       if (said.wrong) wrong.push(`${on}: ${said.wrong}`)
     })
-  }).finally(() => worker.terminate()).then(() => ({ wrong, done }))
+  }).finally(() => {
+    running.delete(own)
+    return worker.terminate()
+  }).then(() => ({ wrong, done }))
 }
 
 // All at once: each is in a thread of its own.

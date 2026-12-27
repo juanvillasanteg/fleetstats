@@ -174,8 +174,9 @@ function ofProcesses({ both }: Lists): Verdict[] {
   const { rows, cpuWindowMs } = last.table
   const between = [last.asked.at - before.come.at, last.come.at - before.asked.at]
   const withMemory = rows.filter((r) => isCount(r.mem)).length >= rows.length / 2
-  // macOS allows a `/` inside a process's short name; nowhere does a name hold a directory.
-  const pathLike = (name: string): boolean => name.includes('\\') || name.startsWith('/') || (platform !== 'darwin' && name.includes('/'))
+  // macOS allows a `/` inside a process's short name, and all but Windows a `\`: a unit test that runs beside this
+  // starts one with it. Nowhere does a name hold a directory.
+  const pathLike = (name: string): boolean => (platform === 'win32' && name.includes('\\')) || name.startsWith('/') || (platform !== 'darwin' && name.includes('/'))
   const verdicts: Verdict[] = [
     { ok: rows.length >= 5, what: `processes: at least a handful (${rows.length})` },
     { ok: cpuWindowMs === null ? null : within(cpuWindowMs, between, 0, 500), what: `processes: CPU measured over the time between two readings (${cpuWindowMs} ms; from ${between.map(Math.round).join(' to ')})` },

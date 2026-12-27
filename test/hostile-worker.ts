@@ -25,45 +25,13 @@ import { readSettings } from '../src/settings.ts'
 import * as host from '../src/ssh-host.ts'
 import { PATIENCE, SshConnection } from '../src/ssh.ts'
 import { FakeSsh, INTEL_MAC, intelMacHost, LINUX, LINUX_MODULES, linuxHost, type Answers, linuxNow, MAC, MAC_MEMORY, macHost, macModules, pieceOf, reading, WSL } from './fake-hosts.ts'
-import { diagnosticsFor, envelope, FakeCli, FakeTime, fixtureText, inStoppedTime, isEnvList, localSample, macMemory, machineOf, okResult } from './helpers.ts'
+import { diagnosticsFor, envelope, FakeCli, FakeTime, fixtureText, growsTooFast, inStoppedTime, isEnvList, localSample, macMemory, machineOf, okResult } from './helpers.ts'
 
 type Part = 'parsers' | 'more parsers' | 'connection' | 'times' | 'linux' | 'wsl' | 'mac' | 'intel mac'
 const part = workerData as Part
 /** What it is on now; and at the end, or in the middle, what is wrong with it if something is. */
 const tell = (what: string, wrong?: string): void => parentPort!.postMessage({ what, wrong })
 const done = (what: string, wrong?: string): void => parentPort!.postMessage({ what, wrong, done: true })
-
-/** Each thing is given a long text, and as much again in sixteen short ones. What looks at a text
- *  once takes the same with both; what looks at all of it again from each place, sixteen times as long
- *  with the long one. That holds on any computer, slow or busy, and a limit of time does not. */
-const PIECES = 16
-const TOO_MANY = 4
-/** The real one: a part of this stops the time. */
-const later = setTimeout
-
-async function took(run: () => unknown): Promise<number> {
-  const started = process.hrtime.bigint()
-  await run()
-  return Number(process.hrtime.bigint() - started) / 1e6
-}
-
-/** What is wrong with the time `run` takes with `size`, if something is. Of less than `least` ms
- *  nothing has to be said. It has to be so ten times, some time apart: once can be this computer,
- *  which was doing something else. */
-async function tooSlow(run: (size: number) => unknown, size: number, least: number): Promise<string | undefined> {
-  let long = Number.POSITIVE_INFINITY
-  let short = Number.POSITIVE_INFINITY
-  for (let i = 0; i < 10; i += 1) {
-    if (i > 0) await new Promise((resolve) => later(resolve, 50))
-    long = Math.min(long, await took(() => run(size)))
-    if (long < least) return undefined
-    short = Math.min(short, await took(async () => {
-      for (let i = 0; i < PIECES; i += 1) await run(size / PIECES)
-    }))
-    if (long / short <= TOO_MANY) return undefined
-  }
-  return `it takes ${(long / short).toFixed(1)} times as long as in ${PIECES} pieces`
-}
 
 const M2 = mac.smcKeysFor('Apple M2')!
 const macSays = (question: string): string => macHost().answers(question)!.replace(/^\u0001/, '')
@@ -161,13 +129,18 @@ async function parsers(half: number): Promise<void> {
   for (const [name, [sample, read]] of Object.entries(PARSERS).filter((_, i) => i % 2 === half)) {
     tell(name)
     const all: { text: (size: number) => string; ms: number }[] = []
-    for (const text of stretched(sample)) all.push({ text, ms: await took(() => read(text(15_000))) })
+    // By the clock: what a thread has worked comes in steps too large for this on Windows, and it is only to choose.
+    for (const text of stretched(sample)) {
+      const from = performance.now()
+      await read(text(15_000))
+      all.push({ text, ms: performance.now() - from })
+    }
     // What grows too fast is already among the slowest by then.
     let wrong: string | undefined
     for (const { text } of all.sort((a, b) => b.ms - a.ms).slice(0, 5)) {
       tell(name)
       // Within the 64 KB that some take at most.
-      wrong ??= await tooSlow((size) => read(text(size)), 64_000, 20)
+      wrong ??= await growsTooFast((size) => read(text(size)), 64_000)
     }
     done(name, wrong)
   }
@@ -186,14 +159,14 @@ async function connection(): Promise<void> {
   }
   for (const [name, [size, bytes]] of Object.entries(cases)) {
     tell(name)
-    done(name, await tooSlow(async (size) => {
+    done(name, await growsTooFast(async (size) => {
       const ssh = new FakeSsh()
       const talk = new SshConnection(ssh.child, () => undefined, () => undefined)
       if (!name.startsWith('a greeting')) await ssh.greet(talk.mark)
       void talk.ask('now', 2 * size).catch(() => undefined)
       for (const piece of bytes(talk.mark, size)) ssh.stdout.emit('data', piece)
       talk.end(new Error('done'))
-    }, size, 20))
+    }, size))
   }
 }
 
@@ -226,7 +199,7 @@ async function hostile(kind: string, about: string, make: (over: Record<string, 
     for (const question of asked) {
       const what = `${kind}, ${question.split(' ').slice(0, 3).join(' ')}`
       tell(what)
-      done(what, await tooSlow(async (size) => {
+      done(what, await growsTooFast(async (size) => {
         const readers = Object.values(ANSWERS).map((answer) => {
           const text = answer(size)
           return reading(make({ [question]: question.startsWith('helper') && text !== null ? `\u0001${text.replaceAll('\n', ' ')}` : text }).answers, about).reader
