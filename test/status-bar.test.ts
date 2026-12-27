@@ -5,6 +5,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { decodeBeacon, encodeBeacon } from '../src/beacon.ts'
 import { DEFAULT_HEALTH } from '../src/health.ts'
 import { givenName } from '../src/host-label.ts'
+import { say } from '../dashboard/src/text/index.ts'
 import { setLanguage, SOURCE, t } from '../src/i18n.ts'
 import { LOCALES } from '../src/locales/index.ts'
 import { mergeMachine } from '../src/merge.ts'
@@ -67,6 +68,11 @@ describe('with nothing wrong', () => {
     assert.equal(view([{ ...known, cpu: { ...known.cpu, source: 'load' } }]).text, '~12% · 45%', 'nor is an estimate passed off as a reading')
     assert.equal(view([{ ...known, memory: { ...known.memory!, kind: 'pressure' } }]).text, 'CPU 12%', 'nor the pressure of a Mac as memory in use')
     assert.equal(view([]).text, 'FleetStats')
+  })
+
+  test('the samples in the settings of the panel are what it says with each choice', () => {
+    const calm = [machine('local', { cpu: 34, memory: 61 }), machine('env-a'), machine('env-b')]
+    for (const shows of ['local', 'all'] as const) assert.equal(say(`settings.statusBar.${shows}.sample`), view(calm, { shows }).text)
   })
 
   test('a host that is only busy is not over any limit', () => {

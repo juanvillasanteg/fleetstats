@@ -10,7 +10,9 @@
   import { chosenName, likeliest, nowOf, offered, testSaid } from '../model/ssh.ts'
   import { label } from '../model/fleet.ts'
   import { say } from '../text/index.ts'
+  import Hint from './Hint.svelte'
   import Icon from './Icon.svelte'
+  import Lead from './Lead.svelte'
   import type { Panel } from './panel.svelte.ts'
   import SaidCard from './SaidCard.svelte'
   import Segments from './Segments.svelte'
@@ -19,15 +21,9 @@
   let { panel, setup }: { panel: Panel; setup: Setup } = $props()
 
   const machine = $derived(panel.machines.find(({ id }) => id === setup.id) ?? null)
-  const name = $derived(machine && label(machine))
-  /** Without the one that the person gave it. */
-  const nameless = $derived(machine?.name)
   /** How it is, when there is something to say before asking how to connect to it. */
-  const now = $derived(setup.id !== null ? nowOf(machine, { now: panel.now, windows: panel.windows, to: setup.chosen, listed: panel.listed }) : null)
-  const title = $derived.by(() => {
-    if (name === null) return setup.chosen ? chosenName(setup.chosen) : say(setup.id === null ? 'ssh.title.new' : 'menu.ssh')
-    return now ? name : say('ssh.title', { host: name })
-  })
+  const now = $derived(setup.id !== null ? nowOf(machine, { now: panel.now, windows: panel.windows, to: setup.chosen, asking: !setup.known && !setup.lost, listed: panel.listed }) : null)
+  const title = $derived(machine ? label(machine) : setup.chosen ? chosenName(setup.chosen) : say(setup.id === null ? 'ssh.title.new' : 'menu.ssh'))
   /** Whether that is asked. */
   const asks = $derived(!now || (setup.changing && now.change))
   /** What is on screen is about this way to connect. */
@@ -36,10 +32,7 @@
   const first = $derived(likeliest(machine, aliases))
   const picked = $derived(setup.searched.trim())
   const names = $derived(offered(aliases, picked, first))
-  const trying = $derived(setup.tried === 'trying')
-  const was = $derived(machine?.ssh?.was)
-  const problem = $derived(machine?.ssh?.problem)
-  const said = $derived(setup.to && setup.tried && typeof setup.tried === 'object' ? testSaid(setup.tried, { to: setup.to, host: setup.id === null ? null : (name ?? ''), own: nameless, chosen: setup.chosen, was, problem, windows: panel.windows }) : null)
+  const said = $derived(setup.to && setup.tried ? testSaid(setup.tried, { to: setup.to, machine, isNew: setup.id === null, chosen: setup.chosen, windows: panel.windows }) : null)
   /** What to say of the names there are, when there is nothing to choose. */
   const without = $derived.by(() => {
     if (setup.lost) return say('ssh.name.failed')
@@ -88,8 +81,13 @@
 
 <header class="head">
   <div class="names">
-    <h1 class={[now && 'cut']}>{title}</h1>
-    <p class="muted cut">{at ? say('ssh.with', { address: addressOf(at) }) : say(now?.remove ? 'menu.ssh' : 'ssh.about')}</p>
+    <!-- In one line each: what is under them stays where it is as they change. -->
+    <h1 class="cut">{title}</h1>
+    <p class="muted over">
+      <Icon name="terminal" size={12} />
+      {#if at}<span class="spoken">{say('ssh.with', { address: addressOf(at) })}</span><span class="cut" aria-hidden="true">{addressOf(at)}</span>
+      {:else}<span class="cut">{say(now?.remove ? 'menu.ssh' : panel.adding ? 'ssh.systems' : 'ssh.about')}</span>{/if}
+    </p>
   </div>
   {#if setup.tried}<button type="button" class="act change" aria-label={say('ssh.name.changeIt')} onclick={change}>{say('ssh.name.change')}</button>
   {:else if now && asks}<button type="button" class="act change" onclick={leave}>{say('ssh.name.leave')}</button>{/if}
@@ -97,22 +95,18 @@
 </header>
 <main class="scroll">
   <div class="came" role="status" tabindex="-1" bind:this={came}>
-    {#if trying}
-      <section class="card"><h2>{say('ssh.testing', { address: addressOf(setup.to!) })}</h2><p class="about">{say('ssh.testing.about')}</p></section>
-    {:else if said}
+    {#if said}
       <SaidCard {said}>
         {#if said.save}<button type="button" class={['act', !said.anyway && 'main']} aria-disabled={setup.keeping === 'busy'} onclick={() => finish(setup.save(said.anyway))}>{said.save}</button>{/if}
       </SaidCard>
-    {:else if setup.tried === 'lost'}
-      <section class="card"><h2>{say('ssh.test.failed')}</h2></section>
     {/if}
     {#if setup.keeping && setup.keeping !== 'busy'}<p class="about">{say(`ssh.save.${setup.keeping}`)}</p>{/if}
   </div>
   {#if setup.tried}
-    {#if !trying && (!said?.save || setup.keeping === 'untested')}<button type="button" class="act again" onclick={test}>{say('ssh.test.again')}</button>{/if}
+    {#if setup.tried !== 'trying' && (!said?.save || setup.keeping === 'untested')}<button type="button" class="act again" onclick={test}>{say('ssh.test.again')}</button>{/if}
   {:else if now && !asks}
     <SaidCard said={now}>
-      {#if now.again}<button type="button" class="act main" onclick={test}>{say('ssh.test.again')}</button>{/if}
+      {#if now.again}<button type="button" class={['act', setup.chosen && 'main']} aria-disabled={!setup.chosen} onclick={() => setup.chosen && test()}>{say('ssh.test.again')}</button>{/if}
       {#if now.remove}
         <div class="acts">
           {#if now.change}<button type="button" class="act" bind:this={changer} onclick={change}>{say('ssh.name.changeIt')}</button>{/if}
@@ -145,15 +139,15 @@
         {/if}
       {/if}
       <button type="button" class={['act', setup.to && 'main']} aria-disabled={!setup.to} onclick={test}>{say('ssh.test')}</button>
-      <p class="about">{say('ssh.test.about')}</p>
+      <p class="about keys"><Hint icon="security" note={{ text: say('ssh.keys'), why: '' }} /></p>
     </section>
   {:else if setup.known || setup.lost}
-    <section class="card"><h2>{say('ssh.lost')}</h2><p class="about">{say('ssh.lost.about')}</p></section>
+    <section class="card"><Lead icon="warning" title={say('ssh.lost')}><span class="muted">{say('ssh.lost.about')}</span></Lead></section>
   {/if}
 </main>
 
-<!-- What is wrong makes the sheet higher, and all that is above goes up: a button that is being pressed would no
-     longer be under the pointer. So on the way to one it is not said yet. And when the sheet closes, the field that
+<!-- What is wrong is said under its field, and moves down all that comes after: a button that is being pressed would
+     no longer be under the pointer. So on the way to one it is not said yet. And when the sheet closes, the field that
      had the focus is left once there is no `setup`. -->
 {#snippet written(field: keyof Fields, optional = false, instead: string = say(`ssh.new.${field}.example`))}
   {const wrong = $derived(setup.left.has(field) ? setup.wrong[field] : undefined)}
@@ -167,7 +161,6 @@
 <style>
   /* What comes after the two tabs. */
   .form > :nth-child(2) { margin-top: 12px; }
-  .about { margin-top: 3px; }
   .field { min-width: 0; margin-top: 10px; }
   .field label { display: flex; align-items: baseline; gap: 5px; margin-bottom: 4px; font-weight: 600; }
   .field small { font-weight: 400; }
@@ -183,10 +176,11 @@
   .names-list input { flex: none; margin: 0; accent-color: var(--fg); outline: none; }
   .names-list small { margin-left: auto; flex: 0 1 auto; }
   .card > .act { width: 100%; margin-top: 11px; }
-  .card > .act + .about { margin-top: 6px; }
-  .came > .about { padding: 0 6px; }
+  .keys { display: flex; justify-content: center; margin-top: 8px; }
+  .over { display: flex; align-items: center; gap: 5px; }
+  .came > .about { margin-top: 3px; padding: 0 6px; }
   .again { background: var(--card); }
   .change { padding: 4px 11px; font-weight: 400; }
   /* All of what came, in the smallest window Orca has. */
-  @media (max-height: 420px) { h1 { font-size: 15px; line-height: 19px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .head { padding-top: 8px; padding-bottom: 6px; } }
+  @media (max-height: 420px) { h1 { font-size: 15px; line-height: 19px; } .head { padding-top: 8px; padding-bottom: 6px; } }
 </style>

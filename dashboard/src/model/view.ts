@@ -39,6 +39,11 @@ export type Row = { name: string; value: string }
 /** What goes beside a figure or a title: a word or two in sight, and all that they stand for (`why`)
  *  for whoever points at them and for a screen reader. Nothing is explained in sight. */
 export type Note = { text: string; why: string }
+/** What is drawn beside words that say the same: some of the icons of the panel (ui/icons.ts). */
+export type Mark = 'check' | 'warning' | 'terminal' | 'key' | 'lock' | 'fingerprint' | 'silent' | 'on' | 'address' | 'vpn' | 'route' | 'server' | 'browser' | 'files' | 'security' | 'plug' | 'network' | 'cpu' | 'bug' | 'search' | 'waiting' | 'host' | 'eye'
+/** A line to look at, with its icon, or one of several steps, with none: it has its number. With an `answer`,
+ *  `text` is a question for the person to find which one is theirs. */
+export type Line = { icon: Mark | null; text: string; answer?: string | undefined }
 
 /** A graph with what is read off it. */
 export type Chart = Spec & {

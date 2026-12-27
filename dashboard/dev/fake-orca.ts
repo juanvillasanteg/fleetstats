@@ -10,11 +10,11 @@ import { onWindows } from '../src/model/ssh.ts'
 import type { StatusBarShows } from '../../src/status-bar-shows.ts'
 import { loadsAt, SixHours } from './six-hours.ts'
 import { fakeSettings } from './settings.ts'
-import { adaptersOf, ALIASES, healthOf, host, KINDS, processesFor, SCENES, THRESHOLDS, trafficFor, unread, type Scene } from './samples.ts'
+import { adaptersOf, ALIASES, healthOf, host, KINDS, PROBLEMS, processesFor, SCENES, THRESHOLDS, trafficFor, unread, type Scene } from './samples.ts'
 
 /** What comes of trying to connect to a host: it is the one that Orca has, it is another, that
  *  cannot be told, nothing yet, or why it cannot be read. */
-export const TRIES = ['same', 'other', 'unsure', 'trying', 'key-unknown', 'key-changed', 'denied', 'no-answer', 'key-denied', 'refused', 'no-alias', 'no-ssh', 'bad-config', 'bad-key', 'waiting', 'unclear', 'not-supported', 'broken'] as const
+export const TRIES = ['same', 'other', 'unsure', 'trying', ...PROBLEMS] as const
 export type Try = (typeof TRIES)[number]
 
 export type FakeOptions = {
