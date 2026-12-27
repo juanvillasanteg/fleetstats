@@ -229,7 +229,7 @@ export function macHost(clock = { at: (BOOTED + 5_000) * 1_000 }, over: Record<s
   }, over)
 }
 
-/** One with an Intel processor and a GPU of AMD beside the processor's own, which `ioreg` writes twice. */
+/** One with an Intel processor and a GPU of AMD beside the processor's own, which `ioreg` writes more than once. */
 export function intelMacHost(clock?: { at: number }, over: Record<string, string | null> = {}) {
   return macHost(clock, {
     'helper temps': '\u0001temps {"TC1C":61.5,"TGDD":48,"PCPT":24.5}',

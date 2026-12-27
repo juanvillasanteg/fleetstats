@@ -58,13 +58,13 @@ Fleet Monitor 1.6.1 does not tell User and System, nor what the computer and its
 
 ## What has been tried, and what has not
 
-- **On real computers: only Windows and WSL 2**, on four of them, **and one Mac with an Intel processor**. Of those with Windows, one is a laptop, whose battery has been read charging and in use, with the same watts and health that Windows itself says. Another has an NVIDIA GPU beside its processor's own graphics. A third has Windows on an ARM processor, where FleetStats works, but its figures have not been checked one by one. On the Mac it works too. There, the scripts that read the name, the use, the temperature and the watts of its AMD GPU, its memory modules, its temperatures and the watts of its processor have given what they should. Its other figures have not been checked. Over SSH, only WSL 2 has been read, from Windows and from Linux.
+- **On real computers: only Windows and WSL 2**, on four of them, **and one Mac with an Intel processor**. Of those with Windows, one is a laptop, whose battery has been read charging and in use, with the same watts and health that Windows itself says. Another has an NVIDIA GPU beside its processor's own graphics. A third has Windows on an ARM processor, where FleetStats works, but its figures have not been checked one by one. On the Mac it works too. There, the scripts that read the name, the use, the memory, the temperature and the watts of its AMD GPU, its memory modules, its temperatures and the watts of its processor have given what they should. Its other figures have not been checked. Over SSH, only WSL 2 has been read, from Windows and from Linux.
 - **On GitHub's machines only: Macs with an Apple chip, and Linux without WSL, on ARM too.** They run the code that reads a computer with every change, but for those Macs, which do before a version is published unless its notes say otherwise. The ones with Linux and macOS read themselves over SSH too, and so does a container with BusyBox. They are virtual: they have no battery, and hardly any has a GPU or a sensor.
 - **With invented data only:**
   - the battery of a Mac or of a laptop with Linux, two batteries, a UPS, and a charger that gives too little
   - AMD GPUs on Linux, and laptops with two GPUs but for that Mac
   - the model and the memory modules of a computer with Linux or a Mac with an Apple chip, but for what WSL asks of its Windows
-  - of a Mac with an Intel processor, the memory of its AMD GPU, one that macOS has turned off, and slots that are empty
+  - of a Mac with an Intel processor, a GPU that macOS has turned off, and slots that are empty
   - over SSH, a login in a browser and a security key
   - more than three hosts
 

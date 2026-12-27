@@ -104,11 +104,11 @@ describe('parsers', () => {
     assert.equal(parseGpu(''), null)
   })
 
-  test('ioreg GPU: one of AMD that comes twice is one, with all the figures of the first time', () => {
+  test('ioreg GPU: one of AMD that comes several times is one, with all the figures of the first', () => {
     const again = accelerator(AMD, '0x100000a01', { ...AMD_SAYS, 'Device Utilization %': 1, 'Temperature(C)': 52, 'Total Power(W)': 33, 'inUseVidMemoryBytes': 1 })
     const intel = accelerator('IntelAccelerator', '0x100000a02', INTEL_SAYS, '      "VRAM,totalMB" = 1536\n')
     const says = { id: '0x100000a01', percent: 7, beside: true, memory: { used: VRAM.used, sum: AMD_SUM }, tempC: 51, watts: 18 }
-    assert.deepEqual(parseGpu(accelerator(AMD, '0x100000a01', AMD_SAYS) + again + intel), says)
+    for (const times of [1, 2, 4]) assert.deepEqual(parseGpu(accelerator(AMD, '0x100000a01', AMD_SAYS) + again.repeat(times - 1) + intel), says, `${times}`)
     assert.deepEqual(parseGpu(intel + accelerator(AMD, '0x100000a01', AMD_SAYS) + again), says, 'in whichever order they come')
     // One that said nothing the first time is not completed with what it says later.
     assert.deepEqual(parseGpu(accelerator(AMD, '0x100000a01', {}) + again), { id: '0x100000a01', percent: null, beside: false })
@@ -225,17 +225,17 @@ describe("the memory of a card of AMD, of which only what is in use, free and wa
     return sums.map((sum) => card.told({ used: GB, sum })).map((memory) => memory && memory.total / GB)
   }
 
-  test('is of a whole number of GB, a little of which is missing: 16 MB, and some KB more or less each time', () => {
+  test('is of a whole number of GB, a little of which is missing, and not always the same', () => {
     assert.deepEqual(new CardMemory().told({ used: 3 * GB + 5, sum: 8 * GB - 16 * MB }), { used: 3 * GB + 5, total: 8 * GB }, 'in use is what it says')
-    assert.deepEqual(told(8 * GB - 16 * MB, 8 * GB - 16 * MB - 56 * KB, 8 * GB - 16 * MB - 4 * KB), [8, 8, 8])
-    assert.deepEqual([told(8 * GB - 16 * MB - 56 * KB), told(2 * GB - 16 * MB - 300 * KB), told(16 * GB)], [[8], [2], [16]])
+    assert.deepEqual(told(8 * GB - 12 * MB, 8 * GB - 13 * MB - 20 * KB, 8 * GB - 12 * MB - 4 * KB), [8, 8, 8])
+    assert.deepEqual([told(8 * GB - 13 * MB - 20 * KB), told(2 * GB - 30 * MB), told(16 * GB)], [[8], [2], [16]])
   })
 
   test('is not told when it does not add up, as on an iMac whose three figures come to more than its card has', () => {
     // 4 GB, and what does not fit in them is in use too.
     assert.deepEqual(told(5.6 * GB), [null])
     assert.deepEqual(told(5.6 * GB, 5.7 * GB, 6 * GB - 20 * MB, 5.9 * GB, 7 * GB - 20 * MB), [null, null, null, null, null], 'nor once that they come near another size: they have been less than that')
-    assert.deepEqual(told(4 * GB - 100 * MB), [null])
+    assert.deepEqual([told(4 * GB - 40 * MB), told(4 * GB - 100 * MB)], [[null], [null]], 'nor with more missing than has been seen')
   })
 
   test('once it is known it stays, unless what it says is far from it', () => {
@@ -749,7 +749,7 @@ describe('temperatures (the SMC)', () => {
 
   test('the memory of a card of AMD stays when a little of it is missing, and is not that of another', async () => {
     const { read } = intelMac()
-    const less = { ...AMD_SAYS, orphanedReusableVidMemoryBytes: AMD_SAYS.orphanedReusableVidMemoryBytes - 56 * 1024 }
+    const less = { ...AMD_SAYS, orphanedReusableVidMemoryBytes: AMD_SAYS.orphanedReusableVidMemoryBytes - 300 * 1024 }
     assert.deepEqual([(await read({ amd: AMD_SAYS })).gpu?.vram, (await read({ t: SYSTEM_CADENCE.gpuMs, amd: less })).gpu?.vram], [VRAM, VRAM])
     // Another, whose figures do not add up.
     assert.equal((await read({ t: 2 * SYSTEM_CADENCE.gpuMs, id: '0x100000a09', amd: { ...AMD_SAYS, vramFreeBytes: 1_100_001_280 } })).gpu?.vram, undefined)

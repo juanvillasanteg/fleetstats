@@ -212,8 +212,8 @@ function amdMemory(figure: (name: string) => number | null): AmdMemory | null {
 }
 
 /** The most that may be missing from the sum for it to be of a whole number of GB. On the one card where it has
- *  been seen, of 4 GB, there were 16 MB missing one time and 56 KB more another: this is twice as much. On an
- *  iMac where the sum is of more than its card has, there were 411. */
+ *  been seen it falls short by some 16 MB, and not always by the same: this is twice as much. On an iMac where
+ *  the sum is of more than its card has, there were 411. */
 const VRAM_MISSING_MAX = 32 * 2 ** 20
 /** What makes a sum be of another size than what a card has: a quarter of what there is from one to the next. */
 const VRAM_FAR = 2 ** 28
@@ -254,9 +254,9 @@ type MacGpu = Omit<GpuSays, 'name' | 'vram'> & {
 
 /** The GPU that is shown, from `ioreg -r -d 1 -c IOAccelerator`. It is the first that is not in the
  *  processor, whether it works or not: how much memory each has is not said here. One with an id that has
- *  come already is the same one, read again a moment later. Only what it said first is taken, all of it: its
- *  figures are then of one moment, and of before it was asked twice, which may be what they show by the second
- *  time (busier, and drawing more). */
+ *  come already is the same one, read again a moment later: `ioreg` writes it once for each way there is to it,
+ *  and there can be several. Only what it said first is taken, all of it: its figures are then of one moment, and
+ *  of before it was asked again, which may be what the later ones show (busier, and drawing more). */
 export function parseGpu(text: unknown): MacGpu | null {
   type Found = { id: string; driver: string; stats: string; asleep: boolean }
   const gpus = new Map<string, Found>()
