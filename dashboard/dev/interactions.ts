@@ -3262,7 +3262,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }))
 
   test('several GPUs: a line on the card for each of the others, and pressing any opens them all, each with its own graph', () =>
-    on({ ...at('four'), scene: 'gpus', clock: true }, async (page) => {
+    on({ ...at('four'), scene: 'gpus', clock: 'stopped' }, async (page) => {
       const lines = await card(page, 'gpu').locator('li').evaluateAll((all) => all.map((line) => line.textContent!.replace(/\s+/g, ' ')))
       assert.deepEqual(lines.map((line) => /^\d · RTX 6000 Ada Generation/.exec(line)?.[0]), [2, 3, 4].map((n) => `${n} · RTX 6000 Ada Generation`))
       await card(page, 'gpu').locator('li').last().click()
@@ -3289,7 +3289,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }))
 
   test('several GPUs: what they have done is asked for only while they are on screen, and goes on with each reading', () =>
-    on({ scene: 'gpus', clock: true, prefs: { [PREFS]: { page: 'eight', minutes: 60 } } }, async (page) => {
+    on({ scene: 'gpus', clock: 'stopped', prefs: { [PREFS]: { page: 'eight', minutes: 60 } } }, async (page) => {
       const asked = async (): Promise<string[][]> => [await askedBefore(page, 'fleet.gpus'), await askedBefore(page, 'fleet.gpuMinutes')]
       await page.clock.runFor(20_000)
       assert.deepEqual(await asked(), [[], []])
@@ -3333,7 +3333,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       })), names)
       await page.locator(`[data-layer="${layer}"]`).getByText('A GPU whose maker').first().waitFor()
       for (const width of widths) {
-        await page.setViewportSize({ width, height: 900 })
+        await resize(page, width)
         const out = await page.evaluate((layer) => [...document.querySelectorAll<HTMLElement>(`[data-layer="${layer}"] .card`)].flatMap((card) => {
           const edge = card.getBoundingClientRect().right - Number.parseFloat(getComputedStyle(card).paddingRight)
           const whole = [...card.querySelectorAll<HTMLElement>('b, dd, li > .figure, li > .muted, h2 > small')].filter((one) => one.getBoundingClientRect().right > edge + 0.5 || one.scrollWidth > one.clientWidth + 1 && getComputedStyle(one).display !== 'inline')
