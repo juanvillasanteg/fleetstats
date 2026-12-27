@@ -2269,8 +2269,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         // The longest there is to say: of any other stretch, and at its most.
         await note.locator('span').evaluate((span, count) => void (span.firstChild!.textContent = `00:00-00:00\nCore ${count}: 100%`), count)
         assert.deepEqual(await places(), before, where)
-        // Neither it nor the words of the buttons are cut.
-        const cut = await page.locator(`${coresCard} :is(h2 small, button)`).evaluateAll((all) => all.map((one) => Math.max(0, one.scrollWidth - one.clientWidth)))
+        // Neither it, nor the title, nor the words of the buttons are cut: what gives way is their sides.
+        const cut = await page.locator(`${coresCard} :is(h2 > .cut, button)`).evaluateAll((all) => all.map((one) => Math.max(0, one.scrollWidth - one.clientWidth)))
         assert.deepEqual(cut, cut.map(() => 0), where)
       }
     })))))
@@ -2322,6 +2322,20 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         await maps.nth(k).hover({ position: { x: width - 2, y: height - 2 } })
         await note.getByText(`Core ${core}: `).waitFor()
       }
+    }))
+
+  test('the map of each kind of core is of what its own did, from the first to the last', () =>
+    on({ ...mapped('local', 'cpu'), scene: 'one' }, async (page) => {
+      await withCores(page, 10, 4)
+      const maps = page.locator(`${coresCard} .drawn`)
+      await page.locator(`${coresCard} .drawn g:last-child path`).nth(1).waitFor({ state: 'attached' })
+      /** How busy each row of the newest column is, by which of its eight steps it is drawn with. */
+      const drawn = (map: Element): number[] => [...map.querySelectorAll('g:last-child path')]
+        .flatMap((path) => [...path.getAttribute('d')!.matchAll(/M0 ([\d.]+)/g)].map(([, y]) => [Number(y), Math.round(((Number(path.getAttribute('opacity')) - 0.1) / 0.9) * 8) * 12.5] as const))
+        .sort(([one], [other]) => one - other)
+        .map(([, load]) => load)
+      // The efficient ones are the first four by their numbers, and go last.
+      assert.deepEqual([await maps.nth(0).evaluate(drawn), await maps.nth(1).evaluate(drawn)], [[100, 0, 25, 50, 75, 100, 0, 25, 50, 75], [0, 25, 50, 75]])
     }))
 
   test('with fewer cores than there were, the one that is read is the last there is, and its frame is in the map', () =>
