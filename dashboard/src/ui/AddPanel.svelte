@@ -40,7 +40,7 @@
   <button type="button" class="card link" onclick={() => panel.connect(host?.id ?? null)}><Lead icon="terminal" title={say('add.ssh')} heading={false}><small>{about}</small></Lead><Icon name="right" size={14} /></button>
 {/snippet}
 {#snippet install()}
-  <Copyable text={installCommand(panel.machines, host)} whole alone />
+  <Copyable text={installCommand(panel.machines, host)} whole />
   <p class="about">{say('add.approve')}</p>
 {/snippet}
 

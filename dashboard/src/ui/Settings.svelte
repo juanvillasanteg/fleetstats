@@ -120,7 +120,7 @@
   </section>
 </main>
 
-{#snippet one(name: string, how: Reading)}<b class="cut">{name}</b><small class={[how.red && 'red']}><Hint icon={how.icon} note={how} /></small>{/snippet}
+{#snippet one(name: string, how: Reading)}<b class="cut" title={name}>{name}</b><small class={[how.red && 'red']}><Hint icon={how.icon} note={how} /></small>{/snippet}
 
 <style>
   .samples { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
@@ -134,14 +134,16 @@
   .bar :global(.sample) { padding: 0 9px; border-radius: 6px; background: var(--page); }
   .hosts { margin: 4px -7px 0; list-style: none; }
   .hosts li { --side: 7px; min-height: 32px; display: flex; align-items: center; }
-  .hosts .one { flex: 1; min-width: 0; min-height: 32px; display: flex; align-items: center; gap: 9px; padding: 4px 7px; border-radius: 9px; }
+  /* The name gives way first, down to its first letters, and then what is said of the host; a warning never does. */
+  .hosts .one { flex: 1; min-width: 0; min-height: 32px; display: grid; grid-auto-flow: column; grid-template-columns: minmax(42px, 1fr) minmax(0, auto); align-items: center; gap: 9px; padding: 4px 7px; border-radius: 9px; }
+  .hosts .one:has(> .red) { grid-template-columns: minmax(0, 1fr) auto; }
   .hosts div.one { padding-right: 28px; }
   .hosts :global(.refused .about) { margin: 3px 0 4px; }
   .hosts .pen { flex: none; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 9px; color: var(--muted); }
   .hosts button:hover { background: var(--press); }
   .hosts .pen:hover { color: var(--fg); }
-  .hosts b { flex: 0 1 auto; font-weight: 500; }
-  .hosts small { flex: 1; min-width: 40%; display: flex; justify-content: flex-end; }
+  .hosts b { font-weight: 500; }
+  .hosts small { min-width: 0; display: flex; }
   .card > .act { width: 100%; margin-top: 6px; }
   .acts { margin-top: 8px; }
   .acts .act { display: flex; align-items: center; justify-content: center; gap: 7px; white-space: nowrap; }

@@ -351,6 +351,8 @@ export const en = {
   'ssh.copy': 'Copy',
   'ssh.try': 'Try it in a terminal',
   'ssh.try.windows': 'Try it in PowerShell, not in WSL',
+  // By the name of the button under it, `menu.ssh`
+  'ssh.try.there': 'See SSH connection',
   'ssh.try.windows.more': 'WSL has another ssh, with keys of its own.',
   'ssh.key-unknown': 'Host key not known yet',
   'ssh.key-unknown.yes': 'Before you say yes, check that the fingerprint is the host\'s own',

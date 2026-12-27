@@ -1,7 +1,7 @@
 // Invented hosts of every kind, as the worker describes them (src/model.ts): what the panel is
 // developed, tested and measured with. Nothing here is a real machine.
 import { dayOf } from '../../src/days.ts'
-import type { About, Adapter, BatteryWear, BeaconState, DayTotals, GpuMemory, HealthLevel, HistoryColumns, MachineView, MacMemory, MemoryKind, MacSystem, Minutes, ProcessAvailability, ProcessList, SshState, WinMemory } from '../../src/model.ts'
+import type { About, Adapter, BatteryWear, BeaconState, DayTotals, GpuMemory, HealthLevel, HistoryColumns, MachineView, MacMemory, MemoryKind, MacSystem, Minutes, ProcessAvailability, ProcessList, SshProblem, SshState, WinMemory } from '../../src/model.ts'
 
 const GIB = 2 ** 30
 const MIN = 60_000
@@ -283,6 +283,9 @@ export function trafficFor({ name, id }: Pick<MachineView, 'name' | 'id'>, now: 
   }).filter((day) => day !== null).reverse()
   return { today, since: today - counts.days + 1, days }
 }
+
+/** Why a host cannot be read over SSH: every reason there is. */
+export const PROBLEMS = ['key-unknown', 'key-changed', 'denied', 'no-answer', 'key-denied', 'refused', 'no-alias', 'no-ssh', 'bad-config', 'bad-key', 'waiting', 'unclear', 'not-supported', 'broken'] as const satisfies readonly SshProblem[]
 
 /** The names in an invented SSH configuration. */
 export const ALIASES = ['bastion', 'ci-07', 'db02', 'gitea', 'nas', 'pi', 'render', 'staging-eu']

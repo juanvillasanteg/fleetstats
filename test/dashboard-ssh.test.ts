@@ -1,10 +1,10 @@
 // What the panel says of reading a host over SSH (dashboard/src/model/ssh.ts): which name it offers
 // first, and what each outcome is in words. The hosts are invented.
 import { assert, test } from 'orca/testing'
-import { ALIASES, SCENES } from '../dashboard/dev/samples.ts'
-import { canSsh, doubtOf, likeliest, nowOf, offered, onWindows, problemSaid, testSaid, troubleOf, troubleStory, type Said } from '../dashboard/src/model/ssh.ts'
+import { ALIASES, PROBLEMS, SCENES } from '../dashboard/dev/samples.ts'
+import { canSsh, doubtOf, likeliest, nowOf, offered, onWindows, problemSaid, testSaid, troubleOf, troubleOnPage, troubleStory, type Said } from '../dashboard/src/model/ssh.ts'
 import { rowsOf } from '../dashboard/src/model/hosts.ts'
-import type { MachineView, SshProblem, SshSetup, SshTest } from '../src/model.ts'
+import type { MachineView, SshProblem, SshSetup, SshState, SshTest, SshTo } from '../src/model.ts'
 
 const NOW = 1_800_000_000_000
 const GIB = 2 ** 30
@@ -32,7 +32,10 @@ test('writing leaves the names that have it, and one that has been picked all of
   assert.deepEqual(offered(ALIASES, 'zz', 'render'), [])
 })
 
-const PROBLEMS: SshProblem[] = ['key-unknown', 'key-changed', 'denied', 'no-answer', 'refused', 'no-alias', 'waiting', 'no-ssh', 'bad-config', 'bad-key', 'key-denied', 'not-supported', 'broken', 'unclear']
+type Has = Partial<Pick<SshState, 'problem' | 'was' | 'only'>> & { own?: string }
+/** The host that a test is of, by what it is called here and, when that is another, its `own` name; null for one that is new. */
+const hostOf = (host: string | null, { own = host ?? '', ...ssh }: Has = {}): Pick<Parameters<typeof testSaid>[1], 'machine' | 'isNew'> =>
+  host === null ? { machine: null, isNew: true } : { machine: { kind: 'remote', name: own, called: host === own ? undefined : host, host: { hostname: null }, ssh: { problem: null, retryAt: null, ...ssh } } as MachineView, isNew: false }
 
 /** All that is said of something, in sight or under "More". */
 const wordsOf = ({ title, note, text, look, more }: Said): string => [title, note, ...text, ...look.flatMap((line) => [line.text, line.answer]), ...more].filter(Boolean).join(' | ')
@@ -123,14 +126,12 @@ test('of a host with a port and a key of its own, what to write has them, and th
   const command = 'ssh -p 2222 -i "~/.ssh/my key" -o IdentityFile=none -o IdentitiesOnly=yes me@server'
   for (const windows of [false, true]) {
     assert.deepEqual((['key-unknown', 'key-denied', 'bad-key', 'key-changed', 'refused'] as const).map((problem) => problemSaid(problem, to, windows).command), [command, command, command, null, null])
-    // A host's page does not know how it is connected to, and says the same.
-    assert.equal(wordsOf(problemSaid('key-denied', null, windows)), wordsOf(problemSaid('key-denied', to, windows)))
   }
-  const said = testSaid({ ok: true, same: null, found: { cores: 4, memory: GIB }, known: null, name: 'attic' }, { to, host: null, chosen: null, windows: false })
+  const said = testSaid({ ok: true, same: null, found: { cores: 4, memory: GIB }, known: null, name: 'attic' }, { to, ...hostOf(null), chosen: null, windows: false })
   assert.ok(!JSON.stringify(said).includes('my key'))
   // With another key or port it is not how it is read already.
   const matches: SshTest = { ok: true, same: 'yes', found: { cores: 4, memory: GIB }, known: { cores: 4, memory: GIB }, name: null }
-  const saves = [to, { ...to, key: '~/other' }, { ...to, port: 22 }, { alias: 'me@server' }].map((chosen) => testSaid(matches, { to, host: 'attic', chosen, windows: false }).save)
+  const saves = [to, { ...to, key: '~/other' }, { ...to, port: 22 }, { alias: 'me@server' }].map((chosen) => testSaid(matches, { to, ...hostOf('attic'), chosen, windows: false }).save)
   assert.deepEqual(saves, ['Keep reading it', 'Save', 'Save', 'Save'])
   assert.deepEqual(rowsOf([], NOW, [{ id: 'a', ...to }, { id: 'b', ...to, called: 'Attic' }]).map(({ name }) => name), ['me@server:2222', 'Attic'])
 })
@@ -138,7 +139,8 @@ test('of a host with a port and a key of its own, what to write has them, and th
 test('what answers can be kept: as it is when it is the same computer, and else only knowing it', () => {
   const [big, small] = [{ cores: 32, memory: 62.7 * GIB }, { cores: 4, memory: 1.9 * GIB }]
   type Answer = Omit<Extract<SshTest, { ok: true }>, 'ok' | 'name'> & { name?: string | null }
-  const said = (test: Answer, of: Partial<Parameters<typeof testSaid>[1]> = {}) => testSaid({ ok: true, name: null, ...test }, { to: RENDER, host: 'render-box', chosen: null, windows: false, ...of })
+  type Of = Partial<Pick<Parameters<typeof testSaid>[1], 'to' | 'chosen'> & Has & { host: string | null }>
+  const said = (test: Answer, { host = 'render-box', to = RENDER, chosen = null, ...has }: Of = {}) => testSaid({ ok: true, name: null, ...test }, { to, chosen, windows: false, ...hostOf(host, has) })
   const sizes = ({ size }: { size: Said['size'] }) => size && [size.cores, size.memory, size.spoken].map((text) => text.replaceAll('\u00a0', ' '))
   const matches: Answer = { same: 'yes', found: big, known: big }
   const yes = said({ ...matches, name: 'web-2' })
@@ -156,8 +158,18 @@ test('what answers can be kept: as it is when it is the same computer, and else 
   for (const name of ['render-box', 'Render-Box']) assert.deepEqual([said({ ...matches, name }).title, said({ ...matches, name }).text], [name, []])
   assert.deepEqual([said(matches).title, said(matches).spoken, said(matches).text], ['It works', undefined, ['It does not say its hostname.']], 'and one that does not say it is not taken for known')
   // What is nearly the same is what a person has to see.
-  for (const [host, name] of [['rack1-12', 'rack11-2'], ['db.prod.example', 'db.staging.example'], ['web-1', 'web1']] as const) assert.deepEqual([said({ ...matches, name }, { host }).title, said({ ...matches, name }, { host }).text.length], [name, 1])
+  for (const [host, name] of [['rack1-12', 'rack11-2'], ['db-1.example', 'db-2.example'], ['web-1', 'web1']] as const) assert.deepEqual([said({ ...matches, name }, { host }).title, said({ ...matches, name }, { host }).text.length], [name, 1])
   assert.deepEqual(said({ ...matches, name: 'render-box' }, { chosen: RENDER, was: 'web-1' }).text, ['It was web-1 when you saved it. Is it the same one?'])
+  // It is another name or not as for the worker: that of a Mac has another domain in each network. And the one that
+  // it had when it was saved is the one that the person expects, whatever Orca calls it.
+  assert.deepEqual(['web-1', 'WEB-1.lan'].map((name) => said({ ...matches, name }, { chosen: { alias: 'other' }, was: 'web-1.home' }).text), [[], []])
+  assert.deepEqual(said({ ...matches, name: 'Render-Box.lan' }).text, [])
+  // Of one that Orca does not have, what there is to go by is what it is connected to, and what it is called.
+  const only = { chosen: { alias: 'deploy@web-1', port: 2222, called: 'Attic' }, host: 'Attic', own: 'deploy@web-1:2222', only: true as const }
+  assert.deepEqual(['web-1.lan', 'attic', 'db-1'].map((name) => said({ ...matches, name }, only).text.length), [0, 0, 1])
+  // And one that is not there any more goes by the same.
+  const gone = (name: string, chosen: typeof only.chosen | null) => testSaid({ ok: true, ...matches, name }, { to: RENDER, machine: null, isNew: false, chosen, windows: false }).text
+  assert.deepEqual([gone('web-1', only.chosen), gone('box', only.chosen), gone('box', null)], [[], ['Here it is called Attic. Is it the same one?'], ['Here it is called render. Is it the same one?']])
   // With a doubt there is no tick, and both are there to be compared.
   const no = said({ same: 'no', found: small, known: big, name: 'pi' })
   assert.deepEqual([no.tone, no.icon, no.anyway, no.title, no.size, no.text], ['plain', 'warning', true, 'Looks like another computer', null, []])
@@ -181,7 +193,25 @@ test('what answers can be kept: as it is when it is the same computer, and else 
   assert.deepEqual([fresh.title, fresh.tone, fresh.save, fresh.text], ['attic', 'good', 'Add this host', []])
   assert.deepEqual(said(added, { to: { alias: 'me@nas.lan' }, host: null }).text, ['It does not say its hostname.'])
   assert.equal(said(added, { host: 'pi' }).save, 'Save', 'one there was, with another name')
-  assert.equal(testSaid({ ok: false, problem: 'denied' }, { to: RENDER, host: 'render-box', chosen: null, windows: false }).save, null)
+  assert.equal(testSaid({ ok: false, problem: 'denied' }, { to: RENDER, ...hostOf('render-box'), chosen: null, windows: false }).save, null)
+})
+
+test('while one is tried it is said that nothing is saved, but for one that is saved already', () => {
+  const note = (chosen: SshTo | null) => testSaid('trying', { to: RENDER, ...hostOf('render-box'), chosen, windows: false }).note
+  assert.deepEqual([null, { alias: 'other' }, { ...RENDER, port: 2222 }, RENDER].map(note), ['Nothing is saved yet', 'Nothing is saved yet', 'Nothing is saved yet', null])
+})
+
+test('the page of a host, which does not know how it is connected to, sends nobody to a terminal but to where that is', () => {
+  const machine = (problem: SshProblem) => ({ online: true, ssh: { problem, retryAt: NOW + 12 * 60_000 } }) as MachineView
+  for (const windows of [false, true]) {
+    for (const problem of PROBLEMS) {
+      const [page, whole] = [troubleOnPage(machine(problem), { now: NOW, windows })!, troubleOf(machine(problem), { now: NOW, windows, to: RENDER })!]
+      assert.deepEqual([page.title, page.icon, page.tone, page.next], [whole.title, whole.icon, whole.tone, whole.next])
+      if (whole.command) assert.deepEqual([page.command, page.note, page.look, page.more], [null, 'See SSH connection', [], []], problem)
+      else assert.deepEqual(page, whole, problem)
+    }
+  }
+  assert.equal(troubleOnPage({ online: true } as MachineView, { now: NOW, windows: false }), null)
 })
 
 test('the sheet of a host that is read says how that goes, and asks for nothing when it goes well', () => {

@@ -1,9 +1,9 @@
 // Reading a host over SSH, as the person sees it: how each host is read, the names there are to
 // connect with, and what came of trying one, in words. Only what the worker says it is: what `ssh`
 // or a host wrote never gets here.
-import type { MachineView, SshProblem, SshSetup, SshSize, SshTest, SshTo } from '../../../src/model.ts'
-import { isSure } from '../../../src/same-host.ts'
-import { addressOf, commandOf, isSameTo } from '../../../src/ssh-to.ts'
+import type { MachineView, SshProblem, SshSize, SshTest, SshTo } from '../../../src/model.ts'
+import { isSameName, isSure } from '../../../src/same-host.ts'
+import { addressOf, commandOf, hostAndUser, isSameTo } from '../../../src/ssh-to.ts'
 import { lasting, memorySize } from '../text/figures.ts'
 import { compare, say, type Key } from '../text/index.ts'
 import { label, localSystem } from './fleet.ts'
@@ -37,8 +37,10 @@ export function readingOf(machine: MachineView): Reading {
   return tier === 'basic' ? { icon: 'eye', text: say('how.orca'), why: say('ssh.how.basic') } : { icon: 'plug', text: say('how.plugin'), why: say('ssh.how.plugin') }
 }
 
+/** How a host is connected to, with the name that the person gave it, if any. */
+type Called = SshTo & { called?: string | undefined }
 /** What a host that was chosen is called when it is not there: what the person calls it, or what it is connected to. */
-export const chosenName = (one: SshSetup['chosen'][number]): string => one.called ?? addressOf(one)
+export const chosenName = (one: Called): string => one.called ?? addressOf(one)
 
 /** A name in the pieces it is made of, without its user or its domain: "db", "02" of "DB-02.lan". */
 const piecesOf = (name: string): string[] => name.replace(/^.*@/, '').split('.')[0]!.toLowerCase().match(/[a-z]+|\d+/g) ?? []
@@ -134,14 +136,16 @@ function problemsOn(windows: boolean): Record<SshProblem, Problem> {
   }
 }
 
-/** Why a host cannot be read over SSH. `to` is how it is connected to, null where that is not known;
- *  `windows`, whether it is this computer that has it. */
+/** Why a host cannot be read over SSH. `to` is how it is connected to, null where that is not known: then nothing is
+ *  said of what a terminal would tell, because there is nothing to write in it. `windows`: this computer has it. */
 export function problemSaid(problem: SshProblem, to: SshTo | null, windows: boolean): Said {
   const { icon, terminal, text = [], look = [], more = [], warning } = problemsOn(windows)[problem]
+  const title = say(`ssh.${problem}`)
+  if (terminal && !to) return { ...PLAIN, icon, title }
   return {
     ...PLAIN,
     icon,
-    title: say(`ssh.${problem}`),
+    title,
     note: terminal ? say(windows ? 'ssh.try.windows' : 'ssh.try') : null,
     text: text.map((key) => say(key)),
     command: terminal && to ? commandOf(to) : null,
@@ -156,24 +160,22 @@ const sizeOf = ({ cores, memory }: SshSize): Size => {
   return { ...size, spoken: say('ssh.size', size) }
 }
 
-/** `test` is what came of a try, that it is still being tried, or that the worker did not say (`lost`). `host` is what
- *  the host is called, or null for one that Orca does not have; `own`, its name without the one that the person gave
- *  it; `chosen`, how it is connected to already, if it is; `was`, the hostname it had when it was saved, if it has
- *  another now; and `problem`, why it cannot be read so, if it could not. That it matches is not that it is the same:
- *  two can have as much of everything, so what is seen first is its hostname, and when that is not its own name the
- *  person is asked. The one it was given says nothing of which computer it is. */
-export function testSaid(test: SshTest | 'trying' | 'lost', { to, host, own, chosen, was, problem, windows }: { to: SshTo; host: string | null; own?: string | undefined; chosen: SshTo | null; was?: string | undefined; problem?: SshProblem | null | undefined; windows: boolean }): Said {
-  if (test === 'trying') return { ...PLAIN, icon: 'terminal', title: say('ssh.testing', { address: addressOf(to) }), note: say('ssh.testing.about') }
+/** `test` is what came of a try, that it is still being tried, or that the worker did not say (`lost`). `machine` is
+ *  the host, or null for one that is new (`isNew`) or has gone; and `chosen`, how it is connected to already, if it is.
+ *  That it matches is not that it is the same: two can have as much of everything, so what is seen first is its
+ *  hostname, and when that is another name the person is asked. */
+export function testSaid(test: SshTest | 'trying' | 'lost', { to, machine, isNew, chosen, windows }: { to: SshTo; machine: MachineView | null; isNew: boolean; chosen: Called | null; windows: boolean }): Said {
+  if (test === 'trying') return { ...PLAIN, icon: 'terminal', title: say('ssh.testing', { address: addressOf(to) }), note: isSameTo(to, chosen) ? null : say('ssh.testing.about') }
   if (test === 'lost') return { ...PLAIN, icon: 'warning', title: say('ssh.test.failed') }
   if (!test.ok) return problemSaid(test.problem, to, windows)
   const { same, known, name } = test
   const sure = isSure(same)
   const found = sizeOf(test.found)
   // With a doubt, one that was failing is not read again until the person says that it is the same one.
-  const isRead = isSameTo(to, chosen) && (sure || !problem)
-  const save = say(isRead ? 'ssh.save.again' : !sure ? 'ssh.save.anyway' : host === null ? 'ssh.save.new' : 'ssh.save')
+  const isRead = isSameTo(to, chosen) && (sure || !machine?.ssh?.problem)
+  const save = say(isRead ? 'ssh.save.again' : !sure ? 'ssh.save.anyway' : isNew ? 'ssh.save.new' : 'ssh.save')
   if (!sure) {
-    const both = [{ name: name ?? say('ssh.other.this'), size: found }, { name: say('host.inOrca', { name: own ?? host ?? addressOf(to) }), size: known && sizeOf(known) }]
+    const both = [{ name: name ?? say('ssh.other.this'), size: found }, { name: say('host.inOrca', { name: machine?.name ?? chosenName(chosen ?? to) }), size: known && sizeOf(known) }]
     return { ...PLAIN, icon: 'warning', title: say(known ? 'ssh.other' : 'ssh.unsure'), both, save, anyway: true }
   }
   return {
@@ -182,26 +184,36 @@ export function testSaid(test: SshTest | 'trying' | 'lost', { to, host, own, cho
     title: name ?? say('ssh.answers'),
     spoken: name === null ? undefined : say('ssh.answers.name', { name }),
     size: found,
-    text: asked(name, { host, own, was }),
+    text: name === null ? [say('ssh.answers.nameless')] : isNew ? [] : asked(name, machine, chosen ?? to),
     tone: 'good',
     save
   }
 }
 
-/** What the person has to look at of a hostname, if anything. */
-function asked(name: string | null, { host, own, was }: { host: string | null; own: string | undefined; was: string | undefined }): string[] {
-  if (name === null) return [say('ssh.answers.nameless')]
-  if (was) return [say('ssh.answers.was', { was })]
-  return host !== null && name.toLowerCase() !== (own ?? host).toLowerCase() ? [say('ssh.answers.called', { host })] : []
+/** What the person is asked of a hostname, when it is another one than when the host was saved or, if that is not known,
+ *  than its name in Orca. The one that the person gave it says nothing of which computer that is. Of a host that Orca
+ *  does not have there is nothing but that and what it is connected to. */
+function asked(name: string, machine: MachineView | null, to: Called): string[] {
+  const was = machine?.ssh?.was
+  if (was) return isSameName(name, was) ? [] : [say('ssh.answers.was', { was })]
+  const names = machine && !machine.ssh?.only ? [machine.name] : [hostAndUser(to.alias).host, chosenName(to)]
+  return names.some((one) => isSameName(name, one)) ? [] : [say('ssh.answers.called', { host: machine ? label(machine) : chosenName(to) })]
 }
 
 /** What is wrong with how a host is read over SSH now, and when it will be tried again; null when it
- *  is well. A host's page does not know how it is connected to. */
+ *  is well. */
 export function troubleOf({ ssh }: MachineView, { now, windows, to = null }: { now: number; windows: boolean; to?: SshTo | null }): Said | null {
   if (!ssh?.problem) return null
   const wait = ssh.retryAt === null ? null : ssh.retryAt - now
   const next = wait === null ? null : wait < 1_000 ? say('ssh.next.now') : say('ssh.next', { time: lasting(wait) })
   return { ...problemSaid(ssh.problem, to, windows), next }
+}
+
+/** The same on the page of the host, which does not know how it is connected to: where there is nothing to look at, it
+ *  leads to where that is known. */
+export function troubleOnPage(machine: MachineView, at: { now: number; windows: boolean }): Said | null {
+  const said = troubleOf(machine, at)
+  return said && !said.text.length && !said.look.length ? { ...said, note: say('ssh.try.there') } : said
 }
 
 /** That a host has another hostname than when it was chosen. */

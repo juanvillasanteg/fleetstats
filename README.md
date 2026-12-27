@@ -92,7 +92,7 @@ If something looks wrong on yours, please say so: **Report a problem**, at the e
 
 A host with Linux or macOS can be read over SSH, with its full list of processes. Nothing has to be installed on it, and it does not have to be paired with Orca.
 
-1. Press the **+** after the last host, or **Add a computer** in **Settings > Hosts**, and then **Over SSH**. If it is paired already, press its name there instead.
+1. Press the **+** after the last host, or **Add a computer** in **Settings > Hosts**, and then **Over SSH**. If it is paired already, press its name there instead and, if that opens **More stats**, then **Over SSH**.
 2. Write its address and, if it needs them, your username there, the port and where the key is. Pasting `deploy@server:2222`, or a whole `ssh` command, fills in the rest. Or choose one of the names in your `~/.ssh/config`.
 3. **Test the connection**, check that it is the computer you expect, and save it.
 

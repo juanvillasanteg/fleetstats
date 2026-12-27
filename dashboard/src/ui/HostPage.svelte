@@ -8,7 +8,7 @@
   import { COMING } from '../model/coming.ts'
   import { inOrca, label, ownName, parentOf, systemOf, tagOf } from '../model/fleet.ts'
   import { cardsOf, type PageCard } from '../model/page.ts'
-  import { canSsh, doubtOf, onWindows, troubleOf } from '../model/ssh.ts'
+  import { canSsh, doubtOf, onWindows, troubleOnPage } from '../model/ssh.ts'
   import { isRead, statusOf } from '../model/status.ts'
   import { asideOf, howOf, lastWords } from '../model/story.ts'
   import { joined, type Host } from '../model/view.ts'
@@ -50,7 +50,7 @@
   const live = $derived(isRead(seen))
   const parent = $derived(live ? parentOf(seen, fleet.machines) : null)
   let retrying = $state(false)
-  const trouble = $derived(troubleOf(seen, { now, windows: onWindows(fleet.machines) }))
+  const trouble = $derived(troubleOnPage(seen, { now, windows: onWindows(fleet.machines) }))
   const doubt = $derived(trouble ? null : doubtOf(seen, fleet.machines))
 
   const hosts: (Item | 'line')[] = $derived([
