@@ -2247,13 +2247,15 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         // As a worker of an earlier version, which does not know what it is asked.
         if (how === 'unknown') await answers(page, 'fleet.rename', 'never')
         await startNaming(page)
-        const { height } = (await page.locator('[data-layer="page"] .head').boundingBox())!
+        const places = (): Promise<number[][]> => placesOf(page, '.page > .head, .page > .head .system-icon, .page .naming input, .page [data-part=cpu]')
+        const before = await places()
+        assert.equal(before.length, 4)
         await naming(page).fill('Attic')
         for (const act of [() => page.keyboard.press('Enter'), () => card(page, 'cpu').locator('h2').click({ position: { x: 60, y: 9 } })]) {
           await naming(page).focus()
           await act()
           await page.locator('[data-layer="page"]').getByRole('status').getByText('Orca did not save it').waitFor()
-          assert.deepEqual([await naming(page).inputValue(), (await page.locator('[data-layer="page"] .head').boundingBox())!.height], ['Attic', height])
+          assert.deepEqual([await naming(page).inputValue(), await places()], ['Attic', before], 'and nothing has moved')
           if (await sheet(page).count()) await page.keyboard.press('Escape')
         }
         await naming(page).fill('Attics')

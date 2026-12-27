@@ -151,6 +151,7 @@
   .title > :global(.naming) { font-size: 20px; letter-spacing: -.01em; }
   /* What went wrong takes the place of how the host is. */
   .title:has(> :global(.refused)) + p { display: none; }
+  .title:has(> :global(.refused)) > :global(.system-icon) { align-self: flex-start; margin-top: 4px; }
   .names :global(.pick) { display: flex; align-items: center; gap: 4px; max-width: 100%; padding: 0 6px; border-radius: 7px; }
   .names :global(.pick:is(:hover, [aria-expanded='true'])) { background: var(--card); }
   .plain { padding: 0 6px; }

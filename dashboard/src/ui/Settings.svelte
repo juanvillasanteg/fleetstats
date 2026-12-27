@@ -117,6 +117,7 @@
   .hosts li { --side: 7px; min-height: 32px; display: flex; align-items: center; }
   .hosts .one { flex: 1; min-width: 0; min-height: 32px; display: flex; align-items: center; gap: 9px; padding: 4px 7px; border-radius: 9px; }
   .hosts div.one { padding-right: 28px; }
+  .hosts :global(.refused .about) { margin: 3px 0 4px; }
   .hosts .pen { flex: none; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 9px; color: var(--muted); }
   .hosts button:hover { background: var(--press); }
   .hosts .pen:hover { color: var(--fg); }
