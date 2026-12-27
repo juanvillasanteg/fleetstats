@@ -71,7 +71,7 @@
         {/each}
       </ul>
     {/if}
-    <button type="button" class="act" onclick={() => panel.connect(null)}>{say('settings.hosts.add')}</button>
+    <button type="button" class="act" onclick={() => panel.add()}>{say('add.title')}</button>
     <p class="about">{say('settings.hosts.about')}</p>
   </section>
   <section class="card">

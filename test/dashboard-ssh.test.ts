@@ -2,9 +2,7 @@
 // first, and what each outcome is in words. The hosts are invented.
 import { assert, test } from 'orca/testing'
 import { ALIASES, SCENES } from '../dashboard/dev/samples.ts'
-import { canSsh, doubtOf, likeliest, nowOf, offered, offersSsh, onWindows, problemSaid, rowsOf, testSaid, troubleOf, troubleStory } from '../dashboard/src/model/ssh.ts'
-import type { FleetView } from '../dashboard/src/data/binding.ts'
-import { isAlone } from '../dashboard/src/model/notice.ts'
+import { canSsh, doubtOf, likeliest, nowOf, offered, onWindows, problemSaid, rowsOf, testSaid, troubleOf, troubleStory } from '../dashboard/src/model/ssh.ts'
 import type { MachineView, SshProblem, SshTest } from '../src/model.ts'
 
 const NOW = 1_800_000_000_000
@@ -163,22 +161,12 @@ test('what is wrong now, and when the next try is', () => {
   assert.equal(troubleOf(machine(null), at)!.next, null)
   assert.deepEqual([troubleOf(machine(null), at)!.command, troubleOf(machine(null), { ...at, alias: 'render' })!.command], [null, 'ssh render'])
   assert.deepEqual([troubleStory(machine(null)), troubleStory(machine(null, false))], ['It does not let you in, so only what Orca tells is shown.', 'It does not let you in.'])
-  const [, well, , , basic, windows] = SCENES.ssh(NOW)
+  const [, well, , , basic] = SCENES.ssh(NOW)
   assert.deepEqual([troubleOf(well!, at), troubleStory(well!), troubleOf(basic!, at)], [null, null, null])
-  assert.deepEqual([well!, basic!, windows!].map(offersSsh), [false, true, false], 'only where there is more to see')
   // Orca does not say that a host without the plugin has Windows, but only Windows has no load; and
   // one with Linux that is idle has a load of zero.
   const idle = (percent: number | null) => ({ ...basic!, host: { ...basic!.host, platform: null }, cpu: { ...basic!.cpu, percent } }) as MachineView
-  assert.deepEqual([null, 0].map((percent) => [offersSsh(idle(percent)), canSsh(idle(percent))]), [[false, false], [true, true]])
-})
-
-test('this computer is alone when there is no other, and nothing says that one is missing', () => {
-  const view = (machines: MachineView[], error: string | null = null) => ({ ready: true, error, cli: { listed: true }, omitted: 0, machines }) as unknown as FleetView
-  assert.equal(isAlone(view(SCENES.one(NOW))), true)
-  assert.equal(isAlone(view(SCENES.one(NOW), 'the hosts could not be listed')), false)
-  assert.equal(isAlone(view(SCENES.three(NOW))), false)
-  assert.equal(isAlone(null), false)
-  assert.equal(isAlone({ ...view(SCENES.one(NOW)), cli: {} } as unknown as FleetView), false, 'nor before Orca has said which hosts it has')
+  assert.deepEqual([null, 0].map((percent) => canSsh(idle(percent))), [false, true])
 })
 
 test('what is not known for sure is asked of the person, and what has changed is told', () => {

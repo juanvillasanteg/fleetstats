@@ -6,7 +6,7 @@ import type { MachineView, SshProblem, SshSetup, SshSize, SshTest } from '../../
 import { isSure } from '../../../src/same-host.ts'
 import { lasting, memorySize } from '../text/figures.ts'
 import { compare, say } from '../text/index.ts'
-import { label } from './fleet.ts'
+import { label, localSystem } from './fleet.ts'
 import { sentences } from './view.ts'
 
 type Named = Pick<MachineView, 'name' | 'host'>
@@ -18,16 +18,14 @@ const isWindows = ({ host, cpu, online }: MachineView): boolean => host.platform
 /** Whether a host can be read over SSH, as far as is known: Windows cannot. */
 export const canSsh = (machine: MachineView): boolean => machine.kind === 'remote' && (machine.ssh !== undefined || !isWindows(machine))
 
-/** Whether its page offers it: there is little to see of it, and there would be more. */
-export const offersSsh = (machine: MachineView): boolean => canSsh(machine) && machine.online && machine.tier === 'basic' && !machine.ssh
-
 /** Whether the readings of a host that was chosen are coming. What Orca tells of it is not one. */
-const isReadOver = ({ online, tier }: MachineView): boolean => online && tier === 'full'
+export const isReadOver = ({ online, tier }: MachineView): boolean => online && tier === 'full'
 
 /** A host in the settings: what it is called and how it is read. */
 export type HostRow = { id: string; name: string; how: string; red: boolean; can: boolean }
 
-function howOf(machine: MachineView): string {
+/** How it is read now, or what is wrong with that. */
+export function readingOf(machine: MachineView): string {
   const problem = troubleTitle(machine)
   if (problem) return problem
   if (machine.ssh) return say(isReadOver(machine) ? 'ssh.how.ssh' : 'ssh.how.connecting')
@@ -38,7 +36,7 @@ function howOf(machine: MachineView): string {
 /** Every host, and last those that were chosen and Orca does not have any more: one that is paired
  *  again is another for it. `chosen` is only given once Orca has said which it has. */
 export function rowsOf(machines: readonly MachineView[], chosen: SshSetup['chosen'] = []): HostRow[] {
-  const there = machines.filter(({ kind }) => kind === 'remote').map((machine) => ({ id: machine.id, name: label(machine), how: howOf(machine), red: machine.ssh?.problem === 'key-changed', can: canSsh(machine) }))
+  const there = machines.filter(({ kind }) => kind === 'remote').map((machine) => ({ id: machine.id, name: label(machine), how: readingOf(machine), red: machine.ssh?.problem === 'key-changed', can: canSsh(machine) }))
   const gone = chosen.filter(({ id }) => !machines.some((machine) => machine.id === id)).map(({ id, alias }) => ({ id, name: alias, how: say('ssh.how.gone'), red: false, can: true }))
   return [...there, ...gone]
 }
@@ -95,7 +93,7 @@ const PLAIN: Omit<Said, 'title' | 'text'> = { command: null, tone: 'plain', save
 const IN_A_TERMINAL: ReadonlySet<SshProblem> = new Set<SshProblem>(['key-unknown', 'denied', 'bad-config', 'waiting', 'unclear'])
 
 /** Whether this computer has Windows, where the terminal to use has to be said: WSL is another one. */
-export const onWindows = (machines: readonly MachineView[]): boolean => machines.some(({ kind, host }) => kind === 'local' && host.platform === 'win32')
+export const onWindows = (machines: readonly MachineView[]): boolean => localSystem(machines) === 'windows'
 
 /** Why a host cannot be read over SSH. `alias` is null where it is not known; `windows`, whether it is
  *  this computer that has it. */

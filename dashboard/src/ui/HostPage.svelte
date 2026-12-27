@@ -4,10 +4,11 @@
   import { fly } from 'svelte/transition'
   import type { MachineView } from '../../../src/model.ts'
   import type { Look } from '../charts/plan.ts'
+  import { moreOf } from '../model/add.ts'
   import { COMING } from '../model/coming.ts'
   import { label, parentOf, systemOf, tagOf } from '../model/fleet.ts'
-  import { cardsOf, kindOf, type PageCard } from '../model/page.ts'
-  import { canSsh, doubtOf, offersSsh, onWindows, troubleOf } from '../model/ssh.ts'
+  import { cardsOf, type PageCard } from '../model/page.ts'
+  import { canSsh, doubtOf, onWindows, troubleOf } from '../model/ssh.ts'
   import { isRead, statusOf } from '../model/status.ts'
   import { asideOf, howOf, lastWords } from '../model/story.ts'
   import type { Host } from '../model/view.ts'
@@ -41,7 +42,7 @@
   const { period, now } = $derived(fleet)
   const how = $derived(howOf(seen, fleet))
   const aside = $derived(asideOf(seen, fleet))
-  const kind = $derived(kindOf(seen, fleet.machines))
+  const tag = $derived(tagOf(seen, fleet.machines))
   const cards = $derived(cardsOf(host))
   const first = $derived(cards.filter(({ last }) => !last))
   const last = $derived(cards.filter(({ last }) => last))
@@ -88,7 +89,7 @@
       <SystemIcon system={systemOf(seen)} size={16} />
       <Menu name={say('menu.host')} items={hosts} start look="pick"><h1 class="cut">{label(seen)}</h1><Icon name="down" /></Menu>
     </div>
-    <p class="muted cut">{#if panel.paused}{`${say('fleet.paused')} · `}{/if}<Hint note={how} class={[statusOf(seen).alarm && 'red']} />{#if aside}{` · ${aside}`}{/if}{#if kind.text}{' · '}<Hint note={kind} />{/if}</p>
+    <p class="muted cut">{#if panel.paused}{`${say('fleet.paused')} · `}{/if}<Hint note={how} class={[statusOf(seen).alarm && 'red']} />{#if aside}{` · ${aside}`}{/if}{#if tag}{` · ${tag}`}{/if}</p>
   </div>
   {#if live || coming}<Periods {panel} />{/if}
   <Menu name={say('menu.options')} items={options}><Icon name="more" /></Menu>
@@ -117,8 +118,8 @@
     {:else if coming}
       {#each COMING as height (height)}<Coming card {height} age={coming} />{/each}
     {/if}
-    {#if offersSsh(seen)}
-      <button type="button" class="card link" onclick={() => panel.connect(machine.id)}><span>{say('ssh.offer')}</span><Icon name="right" size={12} /></button>
+    {#if moreOf(seen, now)}
+      <button type="button" class="card link" onclick={() => panel.add(machine.id)}><span>{say('more.open')}</span><Icon name="right" size={12} /></button>
     {/if}
     {#if parent}
       <button type="button" class="card link" onclick={() => panel.open({ page: parent.id })}><span>{say('page.parent', { host: label(parent) })}</span><Icon name="right" size={12} /></button>

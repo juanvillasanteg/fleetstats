@@ -18,14 +18,11 @@ export const en = {
   'fleet.omitted': { one: '{count} more host does not fit here.', other: '{count} more hosts do not fit here.' },
   'fleet.moved': '{host}, position {position} of {count}',
   'fleet.paused': 'Paused',
-  'fleet.alone': 'Your other computers can be here too. Pair them with this one in Orca, under Settings > Remote Orca Servers, and install FleetStats on them: without it there is little more than their memory to see.',
-  'fleet.alone.ssh': 'Or add one with Linux or macOS over SSH, with nothing to install on it',
 
   'host.tag.local': 'This computer',
   'host.tag.wsl': 'WSL on {host}',
   'host.tag.wsl.alone': 'WSL',
   'host.tag.remote': 'Remote',
-  'host.tag.basic': 'basic',
   'system.linux': 'Linux',
   'system.mac': 'Mac',
   'system.windows': 'Windows',
@@ -218,7 +215,37 @@ export const en = {
   'settings.unopened': 'Orca could not open it. Copy the address and open it in your browser:',
   'settings.hosts': 'Hosts',
   'settings.hosts.about': 'Over SSH, a host with Linux or macOS is read in full, with nothing installed on it.',
-  'settings.hosts.add': 'Add a host over SSH',
+
+  // Adding another computer
+  'add.title': 'Add a computer',
+  'add.about': 'There are two ways',
+  'add.orca': 'With Orca',
+  'add.orca.systems': 'Windows, Linux or Mac',
+  'add.pair': 'Open the Orca app on the other computer. Under Settings > Remote Orca Servers, share it there and add it here.',
+  'add.install': 'In a terminal on this computer, not the other, install FleetStats there with this. Its name in Orca goes at the end.',
+  'add.name': '<host name>',
+  'add.approve': 'Orca then lists what FleetStats asks for, and gives you the command that approves it.',
+  'add.without': 'Without FleetStats, only its memory can be seen and, if it does not have Windows, an estimate of its CPU.',
+  'add.ssh': 'Over SSH',
+  'add.ssh.systems': 'Linux or Mac',
+  'add.ssh.about': 'There is nothing to install on it, not even Orca. It is read with your own ssh.',
+  'add.ssh.act': 'Add it over SSH',
+
+  // The same for a host that has only what Orca tells of it: what that is, how to see the rest and, when the
+  // plugin cannot be installed there or already is, why
+  'more.open': 'More stats',
+  'more.title': 'More stats of {host}',
+  'more.now': 'Orca tells only its memory and an estimate of its CPU.',
+  'more.now.memory': 'Orca tells only its memory.',
+  'more.done': 'All of it is read now',
+  'more.plugin': 'With FleetStats',
+  'more.plugin.absent': 'Install it there from this computer: write this in a terminal.',
+  'more.plugin.installed': 'It is on this host, but it does not run. Turn it on there, in Orca, under Settings > Plugins.',
+  'more.plugin.running': 'It runs on this host, but its readings do not arrive. See that "Publish this computer\'s readings" is on there, in its settings in Orca.',
+  'more.plugin.unsupported': 'It cannot be installed there: the Orca of this host has no plugins.',
+  'more.plugin.unknown': 'Orca does not say whether it is on this host. Look there, in Orca, under Settings > Plugins.',
+  'more.ssh.about': 'There is nothing to install on it. It is read with your own ssh.',
+  'more.ssh.act': 'Read it over SSH',
 
   // Reading a host over SSH
   'ssh.how.ssh': 'Read over SSH',
@@ -277,7 +304,6 @@ export const en = {
   'ssh.next': 'The next try is in {time}.',
   'ssh.next.now': 'Trying again now.',
   'ssh.check': 'Look at its connection',
-  'ssh.offer': 'Read all of it over SSH',
   'ssh.copy': 'Copy',
   'ssh.powershell': 'Use PowerShell: WSL has another ssh, with keys of its own.',
   'ssh.like': 'It may be {host}',
@@ -324,7 +350,6 @@ export const en = {
 
   // What explains a figure or a title, for whoever points at it and for a screen reader: what is in
   // sight is a word or two
-  'why.basic': 'Only its processor, estimated, and its memory can be read. The plugin has to run on it for the rest.',
   'why.limits': 'Busy from {busy}, strained from {strained}, critical from {critical}.',
   'why.estimated': 'An estimate from how many tasks are waiting for the processor, not a measure of its use. It is never judged.',
   'why.user': 'What the programs take, those in a virtual machine or in WSL among them.',

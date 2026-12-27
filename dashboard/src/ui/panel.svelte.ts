@@ -17,7 +17,8 @@ import { sshLine, type SshLine } from '../data/ssh.ts'
 import { comingOf, withRoom, type Room } from '../model/coming.ts'
 import { arrange, reordered, type Fleet, type Machine } from '../model/fleet.ts'
 import { cardOf, type Card, type Part } from '../model/host.ts'
-import { awaitedOf, isAlone, isListed, isWaiting, noticeOf } from '../model/notice.ts'
+import { moreOf, type More } from '../model/add.ts'
+import { awaitedOf, isKnown, isListed, isWaiting, noticeOf } from '../model/notice.ts'
 import { hostOf } from '../model/page.ts'
 import { reportAddress } from '../model/report.ts'
 import { onWindows } from '../model/ssh.ts'
@@ -37,8 +38,9 @@ const PROCESSES_MS = 1_000
 const LIST_TIMES = 3
 
 /** Every host's card, the same with room for those that are still to come, what is said of these, and
- *  the time the graphs end at and cover. */
-export type Overview = { cards: Card[]; list: (Card | Room)[]; said: string; now: number; period: number }
+ *  the time the graphs end at and cover. `adds`: another can be added after them. `soon`: only its room is there
+ *  while they are on their way, for the cards not to move when it comes. `alone`: there is one host, however it is. */
+export type Overview = { cards: Card[]; list: (Card | Room)[]; adds: { alone: boolean; soon: boolean } | null; said: string; now: number; period: number }
 
 export class Panel {
   #store = storeOf(window)
@@ -61,6 +63,9 @@ export class Panel {
   readonly version = version
   readonly repository = repository
   #orcaVersion: string | null = $state(null)
+  /** The ways to add a computer are open, or those to see more of the host with this id, with what there was to say
+   *  of it then: the command that somebody is copying does not go away as the plugin starts there. */
+  #adding: { id: string | null; more: More | null } | null = $state.raw(null)
   /** How a host is connected to over SSH, while that is open. */
   setup: Setup | null = $state.raw(null)
   paused = $state(false)
@@ -101,7 +106,6 @@ export class Panel {
   notice = $derived(noticeOf(this.view))
   /** Whether Orca has said which hosts it has: until then, none is said to be missing. */
   listed = $derived(isListed(this.view))
-  alone = $derived(isAlone(this.view))
   /** For Orca to say which hosts it has. A worker of an earlier version never does. */
   wait = new Wait().begin({ limited: false })
   #waiting = $derived(this.wait.age !== null && isWaiting(this.view))
@@ -119,6 +123,13 @@ export class Panel {
     const machine = this.#find(this.prefs.panel?.host ?? null)
     return machine ? { machine, part: this.prefs.panel!.part } : null
   })
+  /** As its page, it closes while its host is not there. */
+  adding: { host: Machine | null; more: More | null } | null = $derived.by(() => {
+    if (!this.#adding) return null
+    const { id, more } = this.#adding
+    const host = this.#find(id)
+    return id === null || host ? { host, more } : null
+  })
   /** The page that was open the last time is on its way, as its host is. */
   comingPage = $derived(this.#waiting && this.prefs.page !== null && !this.page)
 
@@ -131,7 +142,7 @@ export class Panel {
   #list = new Wait()
   /** The host whose processes something on screen names, if any: only then are they asked for. */
   naming: string | null = $derived.by(() => {
-    let machine = this.setup ? null : this.page
+    let machine = this.setup || this.adding ? null : this.page
     if (this.place) machine = NAMING.has(this.place.part) ? this.place.machine : null
     const { state, reason } = machine?.processes ?? {}
     // There is no list to ask for: what is said instead is known already.
@@ -209,12 +220,15 @@ export class Panel {
 
   /** While something covers the overview, or a card is in the air, it is left as it was. */
   still = $derived(Boolean(this.page || this.comingPage || this.place || this.held))
-  #drawn: Overview = { cards: [], list: [], said: '', now: 0, period: 0 }
+  #drawn: Overview = { cards: [], list: [], adds: null, said: '', now: 0, period: 0 }
   overview: Overview = $derived.by(() => {
     if (this.still) return this.#drawn
     const cards = this.machines.map((machine) => cardOf(machine, this.fleet, this.#waits.get(machine.id)?.age))
     const said = this.coming && this.wait.age === 'late' ? this.awaited : ''
-    this.#drawn = { cards, list: withRoom(cards, this.prefs.order, this.coming, this.wait.age), said, now: this.now, period: this.#period }
+    const list = withRoom(cards, this.prefs.order, this.coming, this.wait.age)
+    const known = isKnown(this.view)
+    const adds = known || (this.#waiting && list.length) ? { alone: list.length === 1 && !this.#ready?.omitted, soon: !known } : null
+    this.#drawn = { cards, list, adds, said, now: this.now, period: this.#period }
     return this.#drawn
   })
 
@@ -268,6 +282,7 @@ export class Panel {
   #forget(): void {
     if (this.prefs.page !== null && !this.page && !this.comingPage) this.choose({ page: null })
     if (this.prefs.panel && !this.place) this.choose({ panel: null })
+    if (!this.adding) this.#adding = null
   }
 
   #find(id: string | null): Machine | null {
@@ -311,6 +326,13 @@ export class Panel {
     this.choose(place)
   }
 
+  /** Opens the ways to add a computer, or to see more of a host, if there is more. */
+  add(id: string | null = null): void {
+    const host = this.#find(id)
+    const more = host && moreOf(host, this.now)
+    this.#use()
+    this.#adding = id === null || more ? { id, more } : null
+  }
   /** Opens how a host is connected to over SSH, or with null how to add one. */
   connect(id: string | null): void {
     this.#use()
@@ -335,17 +357,21 @@ export class Panel {
     if ((await this.#ssh.join(id)) === null && this.prefs.page === paired) this.open({ page: id })
   }
 
-  /** Closes `setup`, and nothing else if the person has closed it already. The settings behind it say
-   *  what has been done. */
-  finish(setup: Setup): void {
-    if (this.setup === setup) this.setup = null
+  /** Closes `setup`, and nothing else if the person has closed it already. The settings behind it say what has
+   *  been done. When something has, the ways to do it close too. */
+  finish(setup: Setup, isDone = true): void {
+    if (this.setup === setup) {
+      this.setup = null
+      if (isDone) this.#adding = null
+    }
     if (this.settings) this.openSettings()
   }
 
   /** Closes what is in front; false when that is the overview. */
   back(): boolean {
     this.#use()
-    if (this.setup) this.finish(this.setup)
+    if (this.setup) this.finish(this.setup, false)
+    else if (this.adding) this.#adding = null
     else if (this.settings) this.settings = false
     else if (this.place) this.choose({ panel: null })
     else if (this.page || this.comingPage) this.choose({ page: null })

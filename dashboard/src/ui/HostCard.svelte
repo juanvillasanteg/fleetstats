@@ -11,13 +11,15 @@
   import Icon from './Icon.svelte'
   import SystemIcon from './SystemIcon.svelte'
 
-  type Props = { card: Card; look: Look; period: number; now: number; movable: boolean; onopen: (part: Part | null) => void }
-  let { card, look, period, now, movable, onopen }: Props = $props()
+  type Props = { card: Card; look: Look; period: number; now: number; movable: boolean; onopen: (part: Part | null) => void; onmore: () => void }
+  let { card, look, period, now, movable, onopen, onmore }: Props = $props()
 
-  const open = (part: Part) => (event: MouseEvent): void => {
+  /** What is a target of its own in the card. */
+  const only = (act: () => void) => (event: MouseEvent): void => {
     event.stopPropagation()
-    onopen(part)
+    act()
   }
+  const open = (part: Part) => only(() => onopen(part))
 </script>
 
 <!-- The card is one big target for the mouse; the button with its name is the same for the keyboard. -->
@@ -54,6 +56,9 @@
   {:else if card.coming}
     <Coming age={card.coming} />
   {/if}
+  {#if card.more}
+    <button type="button" class="tap offer" onclick={only(onmore)} aria-label={say('more.title', { host: card.name })}>{say('more.open')}<Icon name="right" size={11} /></button>
+  {/if}
 </section>
 
 <style>
@@ -63,6 +68,7 @@
   .host.live { flex: 1 0 auto; max-height: var(--tall); display: flex; flex-direction: column; }
   .host > :global(.coming) { flex: 1; min-height: calc(var(--least) - 70px); margin-top: 7px; }
   .host.live.short { max-height: calc(120px + 113px); }
+  .host.live.short:has(.offer) { max-height: calc(120px + 137px); }
   /* It can be dragged from anywhere: this only says so. */
   .grip { position: absolute; left: 50%; top: 4px; width: 26px; height: 3px; margin-left: -13px; border-radius: 2px; background: var(--muted); opacity: 0; transition: opacity .12s; }
   .host:hover .grip { opacity: .6; }
@@ -77,6 +83,11 @@
   .host :global(.tap .icon) { display: inline-block; margin: 0 -13px -1px 2px; color: var(--fg); opacity: 0; }
   .host :global(.tap:is(:hover, :focus-visible, :has(:focus-visible)) .icon) { opacity: 1; }
   .host :global(.tap:hover .name) { color: var(--fg); }
+
+  /* There where a card has the figures under its graphs, which such a host does not have. */
+  .offer { align-self: flex-start; display: flex; align-items: center; gap: 3px; margin-top: 9px; font-size: 11px; line-height: 15px; color: var(--muted); }
+  .offer:hover { color: var(--fg); }
+  .host .offer > :global(.icon) { display: block; margin: 0; color: inherit; opacity: 1; }
 
   header { display: flex; align-items: center; gap: 13px; min-width: 0; white-space: nowrap; }
   header > :global(.system-icon) { margin-right: -7px; }

@@ -63,6 +63,10 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
   let machines: MachineView[] = SCENES[scene](Date.now(), every)
   const sixHours = new SixHours()
   let listed = true
+  /** Why Orca does not say its hosts just now. */
+  let runError: string | null = null
+  /** The hosts there were before the worker started over. */
+  let before: MachineView[] = []
   let seq = 1
   let beat = 0
   const settings = fakeSettings({ fahrenheit, statusBar }, refuses)
@@ -112,7 +116,7 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
     return came
   }
 
-  const common = () => ({ v: 1 as const, seq, generatedAt: Date.now(), mode: 'fast' as const, intervalMs: beat, cli: { path: '/usr/bin/orca', source: null, error: null, ...(listed && !old ? { listed } : {}) }, thresholds: THRESHOLDS, fahrenheit: behind ? fahrenheit : settings.values.fahrenheit === true, historyRev: 0, run: 'sample' })
+  const common = () => ({ v: 1 as const, seq, generatedAt: Date.now(), mode: 'fast' as const, intervalMs: beat, cli: { path: '/usr/bin/orca', source: null, error: null, runError, ...(listed && !old ? { listed } : {}) }, thresholds: THRESHOLDS, fahrenheit: behind ? fahrenheit : settings.values.fahrenheit === true, historyRev: 0, run: 'sample' })
   const emit = (event: string, payload: unknown): void => listeners.get(event)?.forEach((handler) => handler(payload))
 
   /** One more reading of every host that answers. `load`: of its processor, which is else near what it was. */
@@ -121,7 +125,7 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
     const appended: Record<string, HistoryColumns> = {}
     const roll = (value: number | null | undefined, by: number, max = 100): number | null => (typeof value === 'number' ? Math.max(0, Math.min(max, value + (Math.random() - 0.5) * by)) : null)
     machines = machines.map((machine) => {
-      if (!machine.online || machine.cpu.percent === null || !machine.memory) return machine
+      if (!machine.online || !machine.memory) return machine
       const { history, memory, system } = machine
       const point: HistoryColumns = { t: [now], cpu: [load ?? roll(machine.cpu.percent, 6)], mem: [roll(history.mem.at(-1), 0.6)] }
       if (history.ram) point.ram = [roll(history.ram.at(-1), 0.6)]
@@ -300,7 +304,19 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
     /** The worker starts over, and Orca has not said yet which hosts it has. */
     startOver(): void {
       listed = false
+      before = machines
       machines = machines.filter(own)
+      read()
+    },
+    /** Orca fails to say them again, for this reason; or not any more. */
+    failList(reason: string | null): void {
+      runError = reason
+      read()
+    },
+    /** And now it has: the same as before. */
+    list(): void {
+      listed = true
+      machines = before
       read()
     }
   }

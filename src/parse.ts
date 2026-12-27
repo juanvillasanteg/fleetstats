@@ -10,7 +10,8 @@ import {
   isPluginVersion,
   isTime,
   lastEntries,
-  TEXT_LIMITS
+  TEXT_LIMITS,
+  unquoted
 } from './bounds.ts'
 import type { DiagnosticsSample, SshSize } from './model.ts'
 import { t } from './i18n.ts'
@@ -113,18 +114,26 @@ export function parseSize(envelope: Envelope): SshSize | null {
   return typeof cores === 'number' && cores >= 1 && typeof memory === 'number' && memory > 0 ? { cores, memory } : null
 }
 
-export type EnvironmentEntry = { id: string; name: string; runtimeId: string | null }
+/** `idOnly`: Orca would not take that name for it (src/model.ts, `MachineState`). */
+export type EnvironmentEntry = { id: string; name: string; runtimeId: string | null; idOnly?: true }
+
+/** A name as Orca compares it: with no regard for capitals, for a pair of quotes around it, or for the spaces
+ *  before and after. */
+const asCompared = (name: unknown): string => unquoted(text(name)).toLowerCase().normalize('NFC')
+/** What `--environment` takes for the computer it is run on. */
+const THIS_ONE = 'local'
 
 /** Paired Orca servers from `orca environment list --json`, one per runtime, minus this one. */
 export function parseEnvironments(envelope: Envelope, localRuntimeId: string | null = null): EnvironmentEntry[] {
   if (!envelope.ok) {
     return []
   }
-  const list = record(envelope.result).environments
+  const { environments } = record(envelope.result)
+  const list: unknown[] = Array.isArray(environments) ? environments : []
   const out: EnvironmentEntry[] = []
   const seenRuntimes = new Set<string>()
   const seenIds = new Set<string>()
-  for (const entry of Array.isArray(list) ? list : []) {
+  for (const entry of list) {
     if (out.length >= COUNT_LIMITS.environments) break
     const e = record(entry)
     // Orca makes the id when a server is paired; anything else could not be passed to the CLI.
@@ -140,7 +149,11 @@ export function parseEnvironments(envelope: Envelope, localRuntimeId: string | n
     if (runtimeId) {
       seenRuntimes.add(runtimeId)
     }
-    out.push({ id, name: text(e.name, id).trim() || id, runtimeId })
+    const name = text(e.name, id).trim() || id
+    // Orca looks for an id first, and then for the only one with that name, also among those that are left out here.
+    const key = asCompared(name)
+    const isTaken = e.name === name && key !== THIS_ONE && !list.some((other) => other !== entry && (record(other).id === name || asCompared(record(other).name) === key))
+    out.push({ id, name, runtimeId, ...(!isTaken && { idOnly: true as const }) })
   }
   return out
 }
@@ -162,7 +175,8 @@ export function parseLocalHostName(envelope: Envelope): string | null {
 }
 
 export type RemotePluginInfo = {
-  state: 'running' | 'installed' | 'absent'
+  /** Of the first of the ids. `other`: only another of them may be read. */
+  state: 'running' | 'installed' | 'other' | 'absent' | 'unsupported'
   /** Keys to read beacons from, best first. */
   keys: string[]
 }
@@ -177,9 +191,12 @@ const READABLE_STATUSES = ['running', 'idle']
  */
 export function findPluginKeys(envelope: Envelope, pluginIds: readonly string[]): RemotePluginInfo | null {
   if (!envelope.ok) {
-    return null
+    // The server that Orca puts in a host over SSH or in WSL has no plugins (1.4.323), and has no code for it.
+    return envelope.message.startsWith('Plugin service is not available') ? { state: 'unsupported', keys: [] } : null
   }
   const list = record(envelope.result).plugins
+  // Without a list it has not said that it is not there.
+  if (!Array.isArray(list)) return null
   const matches: { key: string; status: string; isDev: boolean }[] = []
   for (const entry of firstEntries(list, COUNT_LIMITS.plugins)) {
     const p = record(entry)
@@ -189,9 +206,6 @@ export function findPluginKeys(envelope: Envelope, pluginIds: readonly string[])
     }
     matches.push({ key: p.pluginKey, status: text(p.status, '', TEXT_LIMITS.label), isDev: p.isDev === true })
   }
-  if (matches.length === 0) {
-    return { state: 'absent', keys: [] }
-  }
   const rank = (status: string): number => {
     const index = READABLE_STATUSES.indexOf(status)
     return index === -1 ? READABLE_STATUSES.length : index
@@ -200,8 +214,10 @@ export function findPluginKeys(envelope: Envelope, pluginIds: readonly string[])
   const readable = matches
     .filter((m) => READABLE_STATUSES.includes(m.status))
     .sort((a, b) => rank(a.status) - rank(b.status) || preference(a.key) - preference(b.key) || Number(b.isDev) - Number(a.isDev))
+  const own = matches.filter((m) => preference(m.key) === 0)
+  const without = readable.length ? 'other' : 'absent'
   return {
-    state: matches.some((m) => m.status === 'running') ? 'running' : 'installed',
+    state: own.some((m) => m.status === 'running') ? 'running' : own.length ? 'installed' : without,
     keys: readable.map((m) => m.key)
   }
 }

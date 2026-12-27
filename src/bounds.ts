@@ -47,6 +47,13 @@ export function clipText(value: unknown, max: number, fallback = ''): string {
 /** Text cut short, with something that says so. */
 export const shorten = (text: string, max: number): string => (text.length > max ? `${clipText(text, max - 1)}…` : text)
 
+/** Text less the spaces around it and one pair of quotes, with those in it. */
+export function unquoted(value: string): string {
+  const text = value.trim()
+  const quoted = /^(["'])(.*)\1$/s.exec(text)
+  return quoted ? quoted[2]!.trim() : text
+}
+
 /** A finite number within [min, max], or `fallback` for anything else. */
 export function boundedNumber(value: unknown, min: number, max: number, fallback: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback

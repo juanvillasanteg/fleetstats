@@ -1,7 +1,10 @@
 // Whether two computers look like the same one, going by what each says of itself. It can never be
 // known for sure: two can have the same name and as much of everything. So it is only ever said to the
 // person, who decides.
-import type { MachineState, SshSize, SshTest } from './model.ts'
+import type { BeaconState, MachineState, SshSize, SshTest } from './model.ts'
+
+/** Its Orca has said that the plugin is not there, or that it has no plugins. */
+export const hasNoPlugin = (plugin: BeaconState['remotePlugin'] | undefined): boolean => plugin === 'absent' || plugin === 'unsupported'
 
 /** The same memory: what a system keeps for itself can change a little with each start. */
 const SAME_MEMORY = 0.02
@@ -33,7 +36,7 @@ export function isSameHost(added: Known, paired: Known): boolean {
   const [size, known] = [sizeOf(added.state), sizeOf(paired.state)]
   if (!own.hostname || !size || !known || !isSameSize(size, known)) return false
   // Not until it is known that it has no plugin, which could say that its name is another.
-  if (!theirs.hostname) return paired.state.beacon.remotePlugin === 'absent' && bare(own.hostname) !== '' && bare(own.hostname) === bare(paired.state.name)
+  if (!theirs.hostname) return hasNoPlugin(paired.state.beacon.remotePlugin) && bare(own.hostname) !== '' && bare(own.hostname) === bare(paired.state.name)
   const alike = isSameName(own.hostname, theirs.hostname) && own.platform === theirs.platform
   return alike && added.startedAt !== null && paired.startedAt !== null && Math.abs(added.startedAt - paired.startedAt) <= SAME_START_MS
 }

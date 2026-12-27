@@ -29,13 +29,19 @@ The command finds it only if Orca has its community catalog, which the button do
 
 Orca lists what the plugin asks for and gives you the command that approves it. Then run **Show FleetStats** from the command palette, or click what it says in the status bar.
 
-**Install it on each paired host too**, to see everything about it:
+**To see everything about another computer**, pair it and install FleetStats there too:
+
+1. Open the Orca app on the other computer. Under **Settings > Remote Orca Servers**, share it there and add it here.
+2. In a terminal on this computer, not the other, install FleetStats there with this. Its name in Orca goes at the end.
 
 ```bash
 orca plugin install juanvillasanteg.fleetstats --environment "<host name>"
 ```
 
-- **Without the plugin**, a paired host has only what Orca itself tells: its memory and, if it is not a Windows one, an estimate of its CPU.
+**Add a computer**, the **+** after the last host of the panel, has these steps too.
+
+- **Without the plugin**, a paired host has only what Orca itself tells: its memory and, if it is not a Windows one, an estimate of its CPU. **More stats**, on its card, has the command with its name in it, or says why there is none.
+- **A server without the app** has no plugins yet, so FleetStats cannot be installed there: the one that Orca itself puts in a host, over SSH or in WSL, and usually that of `orca serve`.
 - **A host with Linux or macOS** can be [read over SSH](#hosts-over-ssh) instead, with nothing to install on it.
 - **A host with [Fleet Monitor](https://github.com/mswdev/orca-fleet-monitor)**, which FleetStats comes from, is read too, with [what that plugin tells](docs/figures.md#hosts-with-fleet-monitor).
 
@@ -76,8 +82,8 @@ Everything is read without administrator rights, from what the system already of
 
 ### What has been tried, and what has not
 
-- **On real computers**: only Windows and WSL 2, on three of them, one a laptop with a battery. Over SSH, only WSL 2.
-- **On GitHub's virtual machines**: Macs, Linux without WSL, and Windows and Linux on ARM. They have no battery, and hardly any has a GPU or a sensor.
+- **On real computers**: only Windows and WSL 2, on four of them, one a laptop with a battery and one with an ARM processor, and one Mac with an Intel processor. Over SSH, only WSL 2.
+- **On GitHub's virtual machines**: Macs with Apple silicon, and Linux without WSL, on ARM too. They have no battery, and hardly any has a GPU or a sensor.
 - **With invented data only**: the battery of a Mac or of a laptop with Linux, AMD GPUs on Linux, laptops with two GPUs, more than three hosts, and [some more](docs/figures.md#what-has-been-tried-and-what-has-not).
 
 If something looks wrong on yours, please say so: **Report a problem**, at the end of **Settings**, begins an [issue](https://github.com/juanvillasanteg/fleetstats/issues) for you.
@@ -86,7 +92,7 @@ If something looks wrong on yours, please say so: **Report a problem**, at the e
 
 A host with Linux or macOS can be read over SSH, with its full list of processes. Nothing has to be installed on it, and it does not have to be paired with Orca.
 
-1. Open **Settings** in the panel and, under **Hosts**, press the host, or **Add a host over SSH**.
+1. Press the **+** after the last host, or **Add a computer** in **Settings > Hosts**, and then **Add it over SSH**. If it is paired already, press its name there instead.
 2. Choose the name you connect with, which is what you write after `ssh` in a terminal: one of those in your `~/.ssh/config`, or any other.
 3. **Test the connection**, check that it is the computer you expect, and save it.
 

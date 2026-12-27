@@ -81,6 +81,22 @@ describe('parseEnvironments', () => {
     ])
   })
 
+  test('says which ones Orca does not find by the name that is shown', () => {
+    const named = (...names: unknown[]) => parseEnvelope(JSON.stringify({ ok: true, result: { environments: names.map((name, i) => ({ id: `env-${i}`, name, runtimeId: i < 2 ? 'rt-0' : `rt-${i}` })) } }))
+    const only = (...names: unknown[]): string[] => parseEnvironments(named(...names)).filter(({ idOnly }) => idOnly).map(({ id }) => id)
+    assert.deepEqual(only('web', 'db', 'Ana’s Mac', 'a "b" $c'), [], 'whatever a name has')
+    assert.deepEqual(only('web', 'db', 'nas', 'nas'), ['env-2', 'env-3'], 'two with the same one')
+    assert.deepEqual(only('web', 'web', 'nas'), ['env-0'], 'also when the other is the same computer, paired twice')
+    // Orca takes these for the same name, and then for none of them: it asks for the id.
+    for (const [one, other] of [['web', 'Web'], ['web', ' web'], ['web', '"web"'], ["' Web '", 'web'], ['caf\u00e9', 'cafe\u0301'], ['ÁGORA', 'ágora']]) {
+      assert.deepEqual(only('db', 'db-2', one, other, 'nas'), ['env-2', 'env-3'], `${one} and ${other}`)
+    }
+    assert.deepEqual(only('web', 'db', 'web"', "we'b", '"', ''), ['env-5'], 'quotes count but for a pair around it')
+    assert.deepEqual(only(' nas ', 'db', 'n'.repeat(200), null, '\u202egpj'), ['env-0', 'env-2', 'env-3', 'env-4'])
+    assert.deepEqual(only('env-2', 'db', 'nas'), ['env-0'], 'the id of another goes first')
+    for (const name of ['local', 'LOCAL', '"local"', "' Local '"]) assert.deepEqual(only(name, 'db', 'locals', 'my local'), ['env-0'], `${name} stands for this computer`)
+  })
+
   test('answers nothing for an error', () => {
     assert.deepEqual(parseEnvironments(parseEnvelope(fixtureText('error-unknown-environment.json'))), [])
   })
@@ -95,10 +111,17 @@ describe('findPluginKeys', () => {
   test('finds FleetStats and Fleet Monitor, a running copy first and FleetStats before the other', () => {
     const found = (...plugins: [pluginKey: string, status: string][]) =>
       findPluginKeys(parseEnvelope(JSON.stringify({ ok: true, result: { plugins: plugins.map(([pluginKey, status]) => ({ pluginKey, status })) } })), READ_PLUGIN_IDS)
-    assert.deepEqual(found(['someone.fleet-monitor', 'running']), { state: 'running', keys: ['someone.fleet-monitor'] }, 'a machine with the original alone is read')
     assert.deepEqual(found(['someone.fleet-monitor', 'running'], ['local.fleetstats', 'running'])?.keys, ['local.fleetstats', 'someone.fleet-monitor'])
     assert.deepEqual(found(['local.fleetstats', 'idle'], ['someone.fleet-monitor', 'running'])?.keys, ['someone.fleet-monitor', 'local.fleetstats'])
     assert.deepEqual(found(['local.my-fleetstats', 'running'], ['local.other', 'running']), { state: 'absent', keys: [] })
+  })
+
+  test('says of Fleet Monitor alone that FleetStats is not there, and that it is another that may be read while it can be', () => {
+    const found = (...plugins: [pluginKey: string, status: string][]) => findPluginKeys(parseEnvelope(JSON.stringify({ ok: true, result: { plugins: plugins.map(([pluginKey, status]) => ({ pluginKey, status })) } })), READ_PLUGIN_IDS)
+    for (const status of ['running', 'idle']) assert.deepEqual(found(['someone.fleet-monitor', status]), { state: 'other', keys: ['someone.fleet-monitor'] })
+    for (const status of ['disabled', 'pending', 'errored']) assert.deepEqual(found(['someone.fleet-monitor', status]), { state: 'absent', keys: [] })
+    assert.deepEqual(found(['someone.fleet-monitor', 'running'], ['local.fleetstats', 'disabled']), { state: 'installed', keys: ['someone.fleet-monitor'] }, 'it is there, and is not the one that runs')
+    assert.deepEqual(found(['someone.fleet-monitor', 'disabled'], ['local.fleetstats', 'running']), { state: 'running', keys: ['local.fleetstats'] })
   })
 
   test('says absent when no copy is installed, installed when none can be read', () => {
@@ -112,6 +135,7 @@ describe('findPluginKeys', () => {
 
   test('is unknown (null) when the list could not be read', () => {
     assert.equal(findPluginKeys(parseEnvelope(fixtureText('error-unknown-environment.json')), ['fleetstats', 'fleet-monitor']), null)
+    for (const result of [null, {}, { plugins: null }]) assert.equal(findPluginKeys(parseEnvelope(JSON.stringify({ ok: true, result })), READ_PLUGIN_IDS), null, 'no list does not say that it is not there')
   })
 })
 

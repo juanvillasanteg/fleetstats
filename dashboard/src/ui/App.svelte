@@ -1,6 +1,6 @@
 <!-- What is over what: the overview, the page of a host (it comes in from the side) and a panel (it
-     comes up from below): that of a component, the settings, or how a host is connected to. Escape
-     closes what is in front. -->
+     comes up from below): that of a component, the settings, the ways to add a computer or to see more of one,
+     or how a host is connected to. Escape closes what is in front. -->
 <script lang="ts">
   import { untrack } from 'svelte'
   import { cubicOut } from 'svelte/easing'
@@ -9,6 +9,7 @@
   import { label } from '../model/fleet.ts'
   import { wrongOf } from '../model/story.ts'
   import { say } from '../text/index.ts'
+  import AddPanel from './AddPanel.svelte'
   import { isCalm } from './drag.ts'
   import ComingPage from './ComingPage.svelte'
   import HostPage from './HostPage.svelte'
@@ -21,10 +22,10 @@
   let { panel }: { panel: Panel } = $props()
 
   const look = $derived(lookOf(panel.prefs))
-  const { page, comingPage, place, settings, setup } = $derived(panel)
+  const { page, comingPage, place, settings, adding, setup } = $derived(panel)
   /** What is open, from the back to the front: only the last one can be used. As text, so that a
    *  reading, which makes every host anew, does not count as opening something. */
-  const open = $derived(['overview', (page || comingPage) && 'page', place && 'part', settings && 'settings', setup && 'setup'].filter(Boolean).join(' '))
+  const open = $derived(['overview', (page || comingPage) && 'page', place && 'part', settings && 'settings', adding && 'add', setup && 'setup'].filter(Boolean).join(' '))
   const front = $derived(open.split(' ').at(-1)!)
 
   $effect(() => (panel.naming === null ? undefined : panel.nameProcesses(panel.naming)))
@@ -49,7 +50,7 @@
     // Before the page changes: what has the focus now is what was pressed.
     const layer = front
     if (layer === 'overview' || openers.some((opener) => opener.layer === layer)) return
-    openers.push({ layer, from: document.activeElement, host: untrack(() => panel.host) })
+    openers.push({ layer, from: document.activeElement, host: untrack(() => panel.host ?? panel.adding?.host?.id ?? null) })
   })
   $effect(() => {
     // A page that comes in the place of its shape, or the other way round, is another one.
@@ -67,8 +68,11 @@
     // What is in no card did not open a host: it only had the focus while the plugin started again, without the
     // cards, and what was open came back by itself.
     const card = from?.closest('.host') ? null : first(`.host[data-id="${CSS.escape(opener?.host ?? '')}"] button`)
-    const to = card ?? from ?? first('[data-first]') ?? first('button')
-    to?.focus({ preventScroll: true })
+    // The first that can take it: what opened it may be out of sight while the plugin starts again.
+    for (const to of [card, from, first('[data-first]'), first('button')]) {
+      to?.focus({ preventScroll: true })
+      if (layer.contains(document.activeElement)) return
+    }
   })
 
   const byMouse = (on: boolean): void => void document.documentElement.classList.toggle('mouse', on)
@@ -97,6 +101,11 @@
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="shade light-shade" onclick={() => panel.back()} transition:fade={shade()}></div>
     <div class="layer sheet low" data-layer="settings" role="dialog" aria-modal="true" aria-label={say('settings.title')} inert={front !== 'settings'} transition:fly={below()}><Settings {panel} /></div>
+  {/if}
+  {#if adding}
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+    <div class="shade" onclick={() => panel.back()} transition:fade={shade()}></div>
+    <div class="layer sheet low" data-layer="add" role="dialog" aria-modal="true" aria-label={adding.host ? say('more.title', { host: label(adding.host) }) : say('add.title')} inert={front !== 'add'} transition:fly={below()}><AddPanel {panel} {...adding} /></div>
   {/if}
   {#if setup}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
