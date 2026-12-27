@@ -56,8 +56,8 @@ Fleet Monitor 1.6.1 does not tell User and System, nor what the computer and its
 
 ## What has been tried, and what has not
 
-- **On real computers: Windows and WSL 2 only**, on three of them. One is a laptop, whose battery has been read charging and in use, with the same watts and health that Windows itself says. Another has an NVIDIA GPU beside its processor's own graphics. Over SSH, only WSL 2 has been read, from Windows and from Linux.
-- **On GitHub's machines only: Macs, Linux without WSL, and Windows and Linux on ARM.** They run the code that reads a computer with every change, but for the Macs with an Apple chip, which do before a version is published unless its notes say otherwise. The ones with Linux and macOS read themselves over SSH too, and so does a container with BusyBox. They are virtual: they have no battery, and hardly any has a GPU or a sensor.
+- **On real computers: Windows and WSL 2 only**, on four of them. One is a laptop, whose battery has been read charging and in use, with the same watts and health that Windows itself says. Another has an NVIDIA GPU beside its processor's own graphics. A third has Windows on an ARM processor, where FleetStats works, but its figures have not been checked one by one. Over SSH, only WSL 2 has been read, from Windows and from Linux.
+- **On GitHub's machines only: Macs, and Linux without WSL, on ARM too.** They run the code that reads a computer with every change, but for the Macs with an Apple chip, which do before a version is published unless its notes say otherwise. The ones with Linux and macOS read themselves over SSH too, and so does a container with BusyBox. They are virtual: they have no battery, and hardly any has a GPU or a sensor.
 - **With invented data only:**
   - the battery of a Mac or of a laptop with Linux, two batteries, a UPS, and a charger that gives too little
   - AMD GPUs on Linux, and laptops with two GPUs
@@ -65,4 +65,4 @@ Fleet Monitor 1.6.1 does not tell User and System, nor what the computer and its
   - over SSH, a login in a browser and a security key
   - more than three hosts
 
-So nobody has seen yet how FleetStats reads a real Mac, a computer with only Linux or a laptop with ARM. Most of that code comes from Fleet Monitor, whose author measured it on Macs with an M1 Max and an M2 Max and on a Windows 11 desktop.
+So nobody has seen yet how FleetStats reads a real Mac or a computer with only Linux. Most of that code comes from Fleet Monitor, whose author measured it on Macs with an M1 Max and an M2 Max and on a Windows 11 desktop.

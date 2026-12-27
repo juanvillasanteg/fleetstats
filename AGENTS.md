@@ -7,7 +7,7 @@ An Orca plugin that shows how this computer and every host paired with Orca are 
 Everyone who uses Orca, with nothing to set up: any mix of Windows, Mac and Linux, one host or many, with or without a GPU or a battery.
 
 - **Any figure may be missing.** What a host does not report is left out: no empty box, no zero, no guess. An average or a length of time is said only once enough has been read.
-- **Used on real computers only with Windows and WSL 2.** Macs, Linux on its own hardware, Windows and Linux on ARM, and AMD and Intel GPUs on Linux have been tried only with invented data, unit tests and the virtual machines of the CI. Do not say that something works there because its tests pass, and keep true what is said of it in three places: "What has been tried" in the README, which is three lines, the same part of `docs/figures.md`, which has all of it, and the version in `CHANGELOG.md`.
+- **Used on real computers only with Windows and WSL 2**, one of them with an ARM processor. Macs, Linux on its own hardware or on ARM, and AMD and Intel GPUs on Linux have been tried only with invented data, unit tests and the virtual machines of the CI. Do not say that something works there because its tests pass, and keep true what is said of it in three places: "What has been tried" in the README, which is three lines, the same part of `docs/figures.md`, which has all of it, and the version in `CHANGELOG.md`.
 
 ## How it is built
 
