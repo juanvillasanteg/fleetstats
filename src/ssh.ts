@@ -12,13 +12,13 @@ import { randomBytes } from 'node:crypto'
 import path from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 import { BEACON_INTERVAL_MS, encodeBeacon } from './beacon.ts'
-import { isSshAlias } from './bounds.ts'
 import { isRunnable, pathFolders } from './cli.ts'
 import { withDeadline } from './mac-system.ts'
-import type { Adapter, Counted, SshProblem } from './model.ts'
+import type { Adapter, Counted, SshProblem, SshTo } from './model.ts'
 import { encodeProcessLine } from './process-line.ts'
 import { hostFor, type Answer, type AskOptions, type Host, type HostLink } from './ssh-host.ts'
 import { FIRST_COMMAND, greeting } from './ssh-scripts.ts'
+import { argsOf, placeOf, sshToIn } from './ssh-to.ts'
 import { killTree, spawn } from './start.ts'
 import { readEnv, systemRoot } from './win-host.ts'
 
@@ -36,7 +36,7 @@ export interface RemoteReader {
 }
 
 /** Why a host could not be read. Its message can end up in the log, which paired computers read, so
- *  it never has an alias, or anything that `ssh` or the host wrote. */
+ *  it never has how it is connected to, or anything that `ssh` or the host wrote. */
 export class SshFailure extends Error {
   readonly problem: SshProblem
 
@@ -89,11 +89,29 @@ const WARNING = /^.*\bline \d{1,9}: Unsupported option .*\n?/gm
  *  its key has been checked, which is when anybody on the way can be the other side. */
 const THEIRS = /Received disconnect from|Unable to negotiate with|Bad remote protocol version/
 
+/** That it cannot use a key, and which: it is not there, others can read it, or it is not one. It goes on with
+ *  any other there is, so it is only what was wrong when nobody has let it in. */
+const BAD_KEY = /^(?:Warning: Identity file |Load key ")(.{1,1000})(?: not accessible: |": )/gm
+
+/** Whether the path that it says is that of `key`, which can have a `~` for the person's own folder. In some
+ *  lines it writes each byte that is not plain text by its number, and a `\` twice. */
+function isOfKey(path: string, key: string): boolean {
+  const plain = path.replace(/\\(\\|[0-7]{3})/g, (_, code: string) => (code === '\\' ? code : String.fromCharCode(parseInt(code, 8))))
+  return [path, plain].some((one) => utf8(one).endsWith(key.replace(/^~/, '')))
+}
+
 /** What was wrong, from what `ssh` wrote before it gave up. What the other side wrote tells nothing but
- *  that it lets nobody in: it could have the person open an address, or accept a key. */
-export function problemIn(said: string): SshProblem {
+ *  that it lets nobody in: it could have the person open an address, or accept a key. `key`: where the one is
+ *  that the host was given, which is then what does not do. */
+export function problemIn(said: string, key?: string): SshProblem {
   const [first = '', theirs] = said.split(THEIRS)
   const own = first.replace(WARNING, '')
+  const problem = whyIn(said, own, theirs)
+  if (problem !== 'denied' || key === undefined) return problem
+  return [...own.matchAll(BAD_KEY)].some(([, path]) => isOfKey(path!, key)) ? 'bad-key' : 'key-denied'
+}
+
+function whyIn(said: string, own: string, theirs: string | undefined): SshProblem {
   const problem = SAID.find(([, words]) => words.test(own))?.[0]
   // What was lost was a host on the way: this one was never spoken to.
   const onTheWay = /UNKNOWN port \d/.test(own)
@@ -151,14 +169,19 @@ const startSsh: StartSsh = (args) => {
   return child
 }
 
-/** Reads the host the person connects to as `alias`. Making it connects to nothing. */
-export function sshReader(alias: string, version: string | null = null, { start = startSsh, patience = {} }: { start?: StartSsh; patience?: Partial<Patience> } = {}): RemoteReader {
-  if (!isSshAlias(alias)) throw new Error('Not an SSH alias')
-  return new SshReader(alias, version, start, { ...PATIENCE, ...patience })
+/** How to connect to a host, in what the panel sent or what was kept, for the `ssh` of this computer; null
+ *  when it is not that. */
+export const sshToHere = (value: unknown): SshTo | null => sshToIn(value, process.platform === 'win32')
+
+/** Reads the host the person connects to so. Making it connects to nothing. */
+export function sshReader(to: SshTo, version: string | null = null, { start = startSsh, patience = {} }: { start?: StartSsh; patience?: Partial<Patience> } = {}): RemoteReader {
+  const own = sshToHere(to)
+  if (!own) throw new Error('Not a way to connect over SSH')
+  return new SshReader(own, version, start, { ...PATIENCE, ...patience })
 }
 
-/** What `ssh` is started with, before the host's alias. It asks nothing, takes no key it does not
- *  know, forwards nothing, and shares no connection; src/programs.ts says why each. */
+/** What `ssh` is started with, before what each host has of its own (argsOf, src/ssh-to.ts). It asks nothing,
+ *  takes no key it does not know, forwards nothing, and shares no connection; src/programs.ts says why each. */
 export const SSH_ARGS = [
   '-T',
   '-o', 'LogLevel=ERROR',
@@ -246,6 +269,7 @@ export class SshConnection {
   private readonly onFrame: (text: string) => void
   private readonly onEnd: (why: Error) => void
   private readonly stuckMs: number
+  private readonly key: string | undefined
   private readonly questions: Question[] = []
   /** Running while the host is busy with the first of them. */
   private patience?: ReturnType<typeof setTimeout>
@@ -261,10 +285,12 @@ export class SshConnection {
   private errors = ''
   private errorsSize = 0
 
-  constructor(child: SshProcess, onFrame: (text: string) => void, onEnd: (why: Error) => void, stuckMs = PATIENCE.stuckMs) {
+  /** `key`: the one that `ssh` was given, if any: what is wrong can be that. */
+  constructor(child: SshProcess, onFrame: (text: string) => void, onEnd: (why: Error) => void, stuckMs = PATIENCE.stuckMs, key?: string) {
     this.onFrame = onFrame
     this.onEnd = onEnd
     this.stuckMs = stuckMs
+    this.key = key
     this.child = child
     child.on('error', () => this.end(new SshFailure('no-ssh', 'ssh could not be started')))
     child.stdout.on('error', () => this.end(new SshFailure('broken', 'the connection could not be read')))
@@ -297,7 +323,7 @@ export class SshConnection {
   /** 255 is `ssh`'s own: it did not get as far as the host's shell, or lost it. */
   private whyEnded(code: number | null): SshFailure {
     const greeting = this.questions[0]?.text === HELLO
-    if (code === 255) return new SshFailure(greeting ? problemIn(this.errors) : 'no-answer', 'ssh ended (255)')
+    if (code === 255) return new SshFailure(greeting ? problemIn(this.errors, this.key) : 'no-answer', 'ssh ended (255)')
     // With no code, something ended it here, and the host has said nothing.
     if (greeting && code === null) return new SshFailure('unclear', 'ssh was ended by a signal')
     if (greeting) return new SshFailure('not-supported', `the host could not run /bin/sh (${code}): only Linux and Macs can be read over SSH`)
@@ -405,7 +431,7 @@ const utf8 = (bytes: string): string => Buffer.from(bytes, 'latin1').toString('u
 /** Reads one host, for as long as it is asked to. What it knows of the host (the last counters,
  *  which rates are worked out from) outlives each connection. */
 class SshReader implements RemoteReader, HostLink {
-  private readonly alias: string
+  private readonly to: SshTo
   private readonly version: string | null
   private readonly startSsh: StartSsh
   private readonly patience: Patience
@@ -428,8 +454,8 @@ class SshReader implements RemoteReader, HostLink {
   /** Whether the last list of processes asked for came: what a reading without one says. */
   private listable = true
 
-  constructor(alias: string, version: string | null, start: StartSsh, patience: Patience) {
-    this.alias = alias
+  constructor(to: SshTo, version: string | null, start: StartSsh, patience: Patience) {
+    this.to = to
     this.version = version
     this.startSsh = start
     this.patience = patience
@@ -485,13 +511,13 @@ class SshReader implements RemoteReader, HostLink {
     if (processes) this.listable = !!list
     const beacon = encodeBeacon(sample, { ...meta, version: this.version, processes: this.listable ? true : 'unavailable' })
     if (!beacon) throw new Error('the reading does not fit')
-    return [...(list ? [{ line: list }] : []), { line: beacon, counted: { who: `${this.alias} ${sample.hostname}`, netCount: sample.netCount, uptimeSec: sample.uptimeSec } }]
+    return [...(list ? [{ line: list }] : []), { line: beacon, counted: { who: `${placeOf(this.to)} ${sample.hostname}`, netCount: sample.netCount, uptimeSec: sample.uptimeSec } }]
   }
 
   private async connect(): Promise<Host> {
-    const connection = new SshConnection(this.startSsh([...SSH_ARGS, this.alias, FIRST_COMMAND]), (text) => this.takeFrame(text), (why) => {
+    const connection = new SshConnection(this.startSsh([...SSH_ARGS, ...argsOf(this.to), FIRST_COMMAND]), (text) => this.takeFrame(text), (why) => {
       if (this.connection === connection) this.disconnect(why)
-    }, this.patience.stuckMs)
+    }, this.patience.stuckMs, this.to.key)
     this.connection = connection
     const about = await connection.greeted
     const kind = hostFor(about)

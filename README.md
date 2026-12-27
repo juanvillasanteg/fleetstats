@@ -93,20 +93,20 @@ If something looks wrong on yours, please say so: **Report a problem**, at the e
 A host with Linux or macOS can be read over SSH, with its full list of processes. Nothing has to be installed on it, and it does not have to be paired with Orca.
 
 1. Press the **+** after the last host, or **Add a computer** in **Settings > Hosts**, and then **Add it over SSH**. If it is paired already, press its name there instead.
-2. Choose the name you connect with, which is what you write after `ssh` in a terminal: one of those in your `~/.ssh/config`, or any other.
+2. Write its address and, if it needs them, your username there, the port and where the key is. Pasting `deploy@server:2222`, or a whole `ssh` command, fills in the rest. Or choose one of the names in your `~/.ssh/config`.
 3. **Test the connection**, check that it is the computer you expect, and save it.
 
 It has to connect without asking for anything: with a key, and with the host already in `known_hosts`. A Mac needs **Remote Login**, in System Settings > General > Sharing. On Windows, try it first in PowerShell: WSL has another `ssh`, with keys of its own.
 
-FleetStats connects only to the hosts you have chosen, with your own `ssh`, and never sees your keys. It copies nothing to the host and changes nothing on it. [More about SSH](docs/ssh.md): what it costs, what it does when it cannot connect, and what it runs there.
+FleetStats connects only to the hosts you have chosen, with your own `ssh`, and never sees your keys. It copies nothing to the host and changes nothing on it. [More about SSH](docs/ssh.md): what you can write, what it costs, what it does when it cannot connect, and what it runs there.
 
 ## Privacy
 
 - **It only looks.** It never changes anything on a host, nor closes a process that it did not start itself.
 - **It reads** the figures above, which computer it is, its local addresses, and the name, id, owner, start time and use of its processes. It also reads the names in your `~/.ssh/config`, to offer them when you add a host. Never the arguments or the environment of a process, nor a serial number.
 - **It sends nothing** to its author or to anyone else, and makes no network requests of its own.
-- **It writes its readings to its own log in Orca**, for paired computers to show this one, with its busiest processes, but never its local addresses or your SSH names. Any Orca paired with this computer can read that log, and so can anyone who can run Orca's command line on it. Turn off **Publish this computer's readings**, in the plugin's settings, to stop it.
-- **It keeps** on this computer the hosts you read over SSH, and how much was received and sent each day. The history is only in memory, until Orca closes. Uninstalling the plugin deletes it all.
+- **It writes its readings to its own log in Orca**, for paired computers to show this one, with its busiest processes, but never its local addresses or how you connect to a host. Any Orca paired with this computer can read that log, and so can anyone who can run Orca's command line on it. Turn off **Publish this computer's readings**, in the plugin's settings, to stop it.
+- **It keeps** on this computer the hosts you read over SSH, with where the key is if you write it, and how much was received and sent each day. The history is only in memory, until Orca closes. Uninstalling the plugin deletes it all.
 - **It opens GitHub** only when you press **Report a problem** or **Star on GitHub**. The address of a report says your versions of FleetStats and Orca and which system and processor you have, and nothing else.
 
 [More about privacy](docs/privacy.md) has the detail, and [src/programs.ts](src/programs.ts) lists every program it runs and what it asks of each.

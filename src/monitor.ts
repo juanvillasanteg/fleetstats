@@ -1,7 +1,7 @@
 // Wires the pieces together inside a worker. Everything that touches the outside world comes in
 // through `MonitorDeps`, so tests run the real wiring with a fake CLI and a fake clock.
 import type { OrcaWorkerApi } from 'orca/worker'
-import { MemoryAlerts, oneLine, type AlertNotice } from './alerts.ts'
+import { MemoryAlerts, type AlertNotice } from './alerts.ts'
 import { BEACON_INTERVAL_MS, encodeBeacon } from './beacon.ts'
 import { PanelBridge } from './bridge.ts'
 import { localAnswer, remoteAnswer, unavailableAnswer } from './process-answer.ts'
@@ -9,15 +9,16 @@ import { encodeProcessLine, PROCESS_INTERVAL_MS } from './process-line.ts'
 import type { ProcessTable } from './processes.ts'
 import type { CliResolution, CommandRunner } from './cli.ts'
 import { DailyTraffic, SAVE_MS } from './daily-traffic.ts'
-import type { Adapter, CliInfo, LocalSample, Showing } from './model.ts'
+import type { Adapter, CliInfo, LocalSample, Showing, SshTo } from './model.ts'
 import { openOwnPanel, SHOW_COMMAND_ID } from './open-panel.ts'
 import { adaptersToShow } from './addresses.ts'
 import { readOrcaVersion } from './orca-version.ts'
 import { record } from './parse.ts'
 import { FleetPoller, LOCAL_ID } from './poller.ts'
 import { readSettings, type FleetSettings } from './settings.ts'
-import { isSshAlias, isTime } from './bounds.ts'
+import { isTime, oneLine } from './bounds.ts'
 import { SshHosts, type SshDeps } from './ssh-hosts.ts'
+import { sshToHere } from './ssh.ts'
 import { WorkerLanguage } from './language.ts'
 import { STATUS_BAR_ID, statusBarView, type StatusBarView } from './status-bar.ts'
 // src/protocol.ts types `fleet.*` requests and posts; tsconfig includes it, nothing imports it.
@@ -130,7 +131,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   }
 
   let settings = readSettings(await orca.settings.get().catch(() => ({})))
-  const ssh = deps.ssh ? new SshHosts(deps.ssh, orca, { onChange: (id) => poller?.sshChanged(id), onTried: (id, problem) => poller?.sshTried(id, problem), onJoined: (from, to) => traffic.move(from, to), log: (message) => logOnce(message, message) }) : null
+  const ssh = deps.ssh ? new SshHosts(deps.ssh, orca, { onChange: (id, isSame) => poller?.sshChanged(id, isSame), onTried: (id, problem) => poller?.sshTried(id, problem), onJoined: (from, to) => traffic.move(from, to), log: (message) => logOnce(message, message) }) : null
   // The status bar, alerts and health reasons are said in the panel's language: the setting, else
   // Orca's own language as a panel last reported it, else the operating system's.
   const language = new WorkerLanguage(deps.osLocales ?? (() => []))
@@ -200,7 +201,8 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
    *  macOS's notification settings can still hide it). The line never starts like a beacon: the
    *  machine's name in it is on one line, after "fleetstats:". */
   const showAlert = async (notice: AlertNotice): Promise<void> => {
-    // What a host that Orca does not have calls itself can be its SSH alias too, which is not for the log.
+    // What a host that Orca does not have calls itself can be its SSH alias or its address too, which are not
+    // for the log.
     const about = !ssh?.keptAs(notice.id)?.only ? `"${notice.title}"` : `about ${notice.id}`
     const what = oneLine(`${notice.kind} alert ${about}`).slice(0, 200)
     try {
@@ -350,11 +352,12 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   /** What a panel asks about a host over SSH, taken as if anybody could have sent it: a host there is,
    *  or null for a new one, and what `ssh` can be given. Not which of them was wrong, nor what it
    *  was: Orca can write down why a request failed. */
-  const sshAsked = (input: unknown): { id: string | null; alias: string } => {
-    const { id, alias } = input && typeof input === 'object' ? (input as { id?: unknown; alias?: unknown }) : {}
+  const sshAsked = (input: unknown): { id: string | null; to: SshTo } => {
+    const { id } = record(input)
+    const to = sshToHere(input)
     const known = id === null || (typeof id === 'string' && activePoller.stateOf(id)?.kind === 'remote')
-    if (!ssh || !known || !isSshAlias(alias)) throw Object.assign(new Error('needs { id, alias } of a host that can be read over SSH'), { code: 'invalid_params' })
-    return { id, alias }
+    if (!ssh || !known || !to) throw Object.assign(new Error('needs { id, alias } of a host that can be read over SSH'), { code: 'invalid_params' })
+    return { id, to }
   }
   /** The question on its way, and then its answer: an Orca that is updated starts the worker again. One that
    *  failed is not kept, and the next panel that wants it asks again. */
@@ -429,13 +432,13 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     orca.panels.handle('fleet.ssh', () => ssh?.setup() ?? { chosen: [], aliases: [] }),
     // The one request that connects to something new: the panel sends it when its button is pressed.
     orca.panels.handle('fleet.testSsh', async (input) => {
-      const { id, alias } = sshAsked(input)
+      const { id, to } = sshAsked(input)
       activePoller.heartbeat()
-      return ssh!.test(id, alias, id === null || activePoller.stateOf(id)?.ssh?.only ? null : () => activePoller.sizeOf(id))
+      return ssh!.test(id, to, id === null || activePoller.stateOf(id)?.ssh?.only ? null : () => activePoller.sizeOf(id))
     }),
     orca.panels.handle('fleet.saveSsh', async (input) => {
-      const { id, alias } = sshAsked(input)
-      const saved = await ssh!.save(id, alias, input.anyway === true)
+      const { id, to } = sshAsked(input)
+      const saved = await ssh!.save(id, to, input.anyway === true, typeof input.called === 'string' ? input.called : undefined)
       if (saved === 'kept') return { ok: true }
       return saved === 'failed' ? { ok: false } : { ok: false, why: saved }
     }),

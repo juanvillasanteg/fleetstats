@@ -195,7 +195,7 @@ for (const { file, sh } of SHELLS) {
 
 /** A reader of this computer, as `sh` would have it answer, with `change` made to its script. */
 function readBy(sh = '/bin/sh', change = (all: string): string => all): RemoteReader {
-  return sshReader('here', null, { start: (args) => {
+  return sshReader({ alias: 'here' }, null, { start: (args) => {
     const child = spawn('/bin/sh', ['-c', args.at(-1)!.replace('/bin/sh', sh)], { stdio: ['pipe', 'pipe', 'pipe'] })
     const write = child.stdin.write.bind(child.stdin)
     child.stdin.write = ((text: string) => write(change(text))) as typeof child.stdin.write

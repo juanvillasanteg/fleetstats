@@ -7,7 +7,7 @@
 // some say anything for a moment; and what goes through a VPN goes through the adapter under it too. So:
 //   - a reading is only compared with the one before it, and with another of the same computer and adapter:
 //     what an adapter did while another was in use was counted there, and coming back to it begins again from
-//     where it is; and an alias of SSH can take to another computer from one reading to the next
+//     where it is; and an alias or an address of SSH can take to another computer from one reading to the next
 //   - counters that have gone back begin again from where they are; if the computer has started again, all that
 //     they say is new. Where they are past what they were, only the difference is counted, also if it has
 //     started: what says so is for how long it has been on, and some computers take that from their clock

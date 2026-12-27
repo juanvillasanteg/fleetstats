@@ -12,7 +12,8 @@
 <section class="card said">
   <h2 class={[said.tone === 'red' && 'red']}>{#if said.tone !== 'plain'}<Icon name={said.tone === 'red' ? 'warning' : 'check'} size={16} />{/if}{said.title}</h2>
   {#each said.text as text (text)}<p class="prose">{text}</p>{/each}
-  {#if said.command}<Copyable text={said.command} />{/if}
+  <!-- One with options is seen whole: the person is going to run it. -->
+  {#if said.command}<Copyable text={said.command} whole={said.command.includes(' -')} />{/if}
   {#if said.next}<p class="about">{said.next}</p>{/if}
   {@render children?.()}
 </section>

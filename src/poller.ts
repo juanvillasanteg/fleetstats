@@ -3,7 +3,7 @@
 //
 // Rules:
 // - At most one CLI call per machine at a time, and every call has a timeout. The one there can be
-//   besides is what a person asks for as they test an alias (`sizeOf`).
+//   besides is what a person asks for as they test a host over SSH (`sizeOf`).
 // - Calls run in two lanes. This computer's own calls and those to machines that answer share
 //   `maxConcurrent` slots. A machine moves to `maxProbes` slots of its own (the probe lane) as
 //   soon as a call to it fails or times out, and stays there while it is connecting, offline or
@@ -38,7 +38,7 @@ import type { CommandResult, CommandRunner } from './cli.ts'
 import type { DailyTraffic } from './daily-traffic.ts'
 import { problemOf, type RemoteReader } from './ssh.ts'
 import { hasNoPlugin, isSameHost, isSameName, type Known } from './same-host.ts'
-import { isAdded, type Kept } from './ssh-hosts.ts'
+import { isAdded, type Chosen } from './ssh-hosts.ts'
 import { MAC_FIGURES_MAX_AGE_MS, memoryElevated, memoryReasons, memorySummary, type HealthSettings, type MemoryRules } from './health.ts'
 import { LongCoreRing, MAX_CORES_KEPT } from './core-history.ts'
 import { GAP_MS, HistoryRing, LONG_WINDOW_MS } from './history.ts'
@@ -144,9 +144,10 @@ export type PollerSettings = { fastIntervalMs: number; slowIntervalMs: number; h
 export type PollerDeps = {
   /** Without their addresses, which are for the panel alone. */
   ssh?: ReadonlyMap<string, Pick<RemoteReader, 'read' | 'close'>>
-  /** How a host over SSH was chosen. One that the person added (`only`) is there whether Orca has it or
-   *  not, and is then called its alias: that is shown here, and never logged. */
-  kept?: (id: string) => Kept | undefined
+  /** A host over SSH as it was chosen. One that the person added (`only`) is there whether Orca has it or
+   *  not, and is then called what they say, or else what it is connected to: that is shown here, and never
+   *  logged. */
+  kept?: (id: string) => Chosen | undefined
   /** What this computer and each host over SSH have moved each day. */
   traffic?: Pick<DailyTraffic, 'see' | 'of'>
   run: CommandRunner
@@ -437,8 +438,8 @@ export class FleetPoller {
     return true
   }
 
-  /** The person has tried machine `id` over SSH, with the alias it is read with. If it answers it is
-   *  read now. Else this is what is wrong with it, and its next read comes when it was going to. */
+  /** The person has tried machine `id` over SSH, as it is read. If it answers it is read now. Else this is
+   *  what is wrong with it, and its next read comes when it was going to. */
   sshTried(id: string, problem: SshProblem | null): void {
     const slot = this.slots.get(id)
     if (!slot) return
@@ -453,21 +454,23 @@ export class FleetPoller {
     this.changed()
   }
 
-  /** Machine `id` is read in another way from now on: over SSH, with another alias, or not over SSH
-   *  any more. */
-  sshChanged(id: string): void {
-    this.settle(id, true)
+  /** Machine `id` is read in another way from now on: over SSH, by another address, or not over SSH
+   *  any more. `isSame`: it is only called something else. */
+  sshChanged(id: string, isSame = false): void {
+    this.settle(id, !isSame)
+    const slot = this.slots.get(id)
+    if (isSame && slot) this.remerge(slot, false)
     this.changed()
     this.tick()
   }
 
   /** Puts machine `id` where it has to be. It is there when Orca has it or the person added it over
-   *  SSH, and is called what Orca calls it, or else its alias. Read in another way (`anew`), it begins
+   *  SSH, and is called what Orca calls it, or else what the person does. Read in another way (`anew`), it begins
    *  again, with the history there was. */
   private settle(id: string, anew = false): void {
     const paired = this.paired.get(id)
     const kept = this.deps.kept?.(id)
-    const name = paired?.name ?? (kept?.only ? kept.alias : undefined)
+    const name = paired?.name ?? (kept?.only ? kept.called : undefined)
     const before = this.slots.get(id)
     if (name === undefined) this.slots.delete(id)
     else if (before && !anew) Object.assign(before, { name, runtimeId: paired?.runtimeId ?? null })
@@ -484,7 +487,7 @@ export class FleetPoller {
   }
 
   /** What an alert calls a machine. Orca hands alerts on to the phones paired with it, and what a host
-   *  that Orca does not have is called here is its alias: there it is what it calls itself. */
+   *  that Orca does not have is called here can be how it is connected to: there it is what it calls itself. */
   private alertName(slot: Slot): string {
     return this.isOnly(slot) ? (slot.latest?.hostname ?? '') : slot.name
   }
@@ -1173,7 +1176,7 @@ export class FleetPoller {
 
   /** A host could not be read over SSH: Orca's own figures stand in for a paired one, and the next try
    *  waits longer each time. Its id is what is logged: paired computers can read that, and the name
-   *  of one that Orca has not paired is its alias. */
+   *  of one that Orca has not paired can be how it is connected to. */
   private sshFailed(slot: Slot, problem: SshProblem, now: number, started: number): void {
     this.deps.log?.(`SSH ${slot.id}: ${problem}`)
     const kind = BY_ITSELF.has(problem) ? 'itself' : 'somebody'

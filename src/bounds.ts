@@ -34,6 +34,15 @@ export function neutralizeBidi(text: string): string {
   return text.replace(BIDI_CONTROLS, '�')
 }
 
+/** Control characters (C0, DEL, C1) and the Unicode line and paragraph separators. */
+const CONTROLS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g
+
+/** Text from another machine, or that a person writes, made fit for one line: controls and line breaks
+ *  become spaces, runs of space one, bidirectional controls U+FFFD. */
+export function oneLine(text: string): string {
+  return neutralizeBidi(text.replace(CONTROLS, ' ')).replace(/\s+/g, ' ').trim()
+}
+
 /** `value` when it is a string, with bidirectional controls neutralized, cut to `max` characters
  *  without splitting a surrogate pair. */
 export function clipText(value: unknown, max: number, fallback = ''): string {
@@ -106,14 +115,6 @@ export function isPluginVersion(value: unknown): value is string {
  *  not starting with `-`. Orca makes these ids itself (UUIDs) when a server is paired. */
 export function isEnvironmentId(id: unknown): id is string {
   return typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id)
-}
-
-/** What `ssh` is given to connect to: an alias of the person's SSH configuration, or a name or an
- *  address, with the user before it or not. It never starts with a dash, which `ssh` would read as
- *  an option, and has nothing a shell would read in its own way: `ssh` may give it to one, for a
- *  `ProxyCommand` of the person's. */
-export function isSshAlias(alias: unknown): alias is string {
-  return typeof alias === 'string' && alias.length <= 128 && /^(?:[A-Za-z0-9_][A-Za-z0-9._-]*@)?[A-Za-z0-9][A-Za-z0-9._-]*$/.test(alias)
 }
 
 export type PlainJson = null | boolean | number | string | PlainJson[] | { [key: string]: PlainJson }

@@ -2,8 +2,9 @@
 // started here only for this, on a port of this computer that no other can reach, with keys and a
 // configuration of its own in a folder that goes at the end. Yours are not touched. It says what
 // comes, compares it with what this computer reads of itself without SSH, and exits 1 when
-// something is missing or wrong. Then it makes the same connection fail in each way it can, for what
-// that `ssh` writes to be told apart (problemIn, src/ssh.ts). On a busy computer it goes on until all
+// something is missing or wrong. Then it connects as to a host that is written in the panel, with its port and
+// its key, and makes the connection fail in each way it can, for what that `ssh` writes to be told apart
+// (problemIn, src/ssh.ts). On a busy computer it goes on until all
 // has come: a figure that is late is not a wrong one.
 //
 //   node tools/smoke-ssh.ts
@@ -27,7 +28,7 @@ import { parseProcStat, pidsOf } from '../src/linux-processes.ts'
 import { createWslHostTemp, LinuxSystemReader, linuxSystemRunBounded } from '../src/linux-system.ts'
 import { isAppleChip, readMacAbout } from '../src/mac-about.ts'
 import { MacSystemReader, SYSTEM_CADENCE, systemRunBounded } from '../src/mac-system.ts'
-import type { Adapter, MacSystem, NetCount } from '../src/model.ts'
+import type { Adapter, MacSystem, NetCount, SshTo } from '../src/model.ts'
 import { decodeProcessLine } from '../src/process-line.ts'
 import { problemOf, sshReader } from '../src/ssh.ts'
 import { alive, until } from '../test/helpers.ts'
@@ -46,9 +47,11 @@ const freePort = (): Promise<number> =>
     })
   })
 const port = await freePort()
-for (const key of ['host', 'key', 'other']) execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', at(key)])
-writeFileSync(at('sshd_config'), [`Port ${port}`, 'ListenAddress 127.0.0.1', `HostKey ${at('host')}`, `AuthorizedKeysFile ${at('key.pub')}`, 'PidFile none', 'StrictModes no', 'UsePAM no', 'PasswordAuthentication no', 'KbdInteractiveAuthentication no'].join('\n'))
-writeFileSync(at('known'), `[127.0.0.1]:${port} ${readFileSync(at('host.pub'), 'utf8')}`)
+for (const key of ['host', 'key', 'other', 'with words']) execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', key === 'with words' ? 'some words' : '', '-f', at(key)])
+/** The addresses of this computer that no other can reach: an IPv6 one too, where there is. */
+const own = Object.values(os.networkInterfaces()).flat().flatMap((one) => (one?.address === '127.0.0.1' || one?.address === '::1' ? one.address : []))
+writeFileSync(at('sshd_config'), [`Port ${port}`, ...own.map((address) => `ListenAddress ${address}`), `HostKey ${at('host')}`, `AuthorizedKeysFile ${at('key.pub')}`, 'PidFile none', 'StrictModes no', 'UsePAM no', 'PasswordAuthentication no', 'KbdInteractiveAuthentication no'].join('\n'))
+writeFileSync(at('known'), own.map((address) => `[${address}]:${port} ${readFileSync(at('host.pub'), 'utf8')}`).join(''))
 writeFileSync(at('none'), '')
 writeFileSync(at('changed'), `[127.0.0.1]:${port} ${readFileSync(at('other.pub'), 'utf8')}`)
 /** A way to connect to this computer, where the first that says something is the one that counts. */
@@ -75,6 +78,17 @@ const liar = createServer((socket) => {
 await once(liar, 'listening')
 writeFileSync(at('config'), [block('this-computer'), block('liar', `Port ${(liar.address() as { port: number }).port}`), ...Object.entries(WRONG).map(([alias, first]) => (alias === 'denied' ? block(alias, ...first).replace(`IdentityFile ${at('key')}\n`, '') : block(alias, ...first)))].join('\n\n'))
 writeFileSync(at('mistaken'), `${block('bad-config')}\n  Hostnme here\n`)
+// One that is written in the panel has whose key this is in the configuration, and a file that is no key: what is
+// wrong with that one is not of the one that is written.
+writeFileSync(at('of the configuration'), 'nothing\n', { mode: 0o600 })
+appendFileSync(at('config'), `\n\nHost ${own.join(' ')}\nIdentityAgent none\nUserKnownHostsFile ${at('known')}\nIdentityFile "${at('of the configuration')}"`)
+/** A key with a space and a letter of another language in its name, one that others can read, and what is none. */
+const KEYS = { good: at('mi clave ñ'), open: at('open'), junk: at('junk'), missing: at('missing') }
+for (const copy of [KEYS.good, KEYS.open]) copyFileSync(at('key'), copy)
+chmodSync(KEYS.good, 0o600)
+chmodSync(KEYS.open, 0o644)
+writeFileSync(KEYS.junk, 'nothing\n', { mode: 0o600 })
+const written = (address: string, key: string): SshTo => ({ alias: `${os.userInfo().username}@${address}`, port, key })
 // The `ssh` the plugin finds first: the real one, with that configuration. Of an option that is given
 // twice it takes the first, so it can be told to wait for longer than the plugin tells it.
 const onPath = (name: string): string => execFileSync('/bin/sh', ['-c', `command -v ${name}`], { encoding: 'utf8' }).trim()
@@ -131,7 +145,7 @@ Object.assign(SYSTEM_CADENCE, { routeMs: 0, diskIoMs: 0, gpuMs: 0, tempMs: 0, ba
 
 /** Slow is not wrong, here either: what is waited for less is in `fails`. */
 process.env.FLEETSTATS_SMOKE_WAIT = '60'
-const connect = () => sshReader('this-computer', '0.0.0', { patience: { readMs: 60_000, stuckMs: 30_000 } })
+const connect = (to: SshTo = { alias: 'this-computer' }) => sshReader(to, '0.0.0', { patience: { readMs: 60_000, stuckMs: 30_000 } })
 let reader = connect()
 
 /** The same readers, on this computer's own files and programs. They say what is true. */
@@ -315,21 +329,34 @@ async function main(): Promise<void> {
   checkAll(verdicts)
   // How many, and not which: this may end up in a log that others read. A Mac says only those it has in use.
   // One can come up or go down between the two, as Docker's do with their containers.
-  let [adapters, own, same]: [Adapter[], Adapter[], boolean] = [[], [], false]
+  let [adapters, there, same]: [Adapter[], Adapter[], boolean] = [[], [], false]
   await until(async () => {
-    ;[adapters, own] = [await reader.adapters(), ownAdapters()]
-    same = adapters.length > 0 && adapters.every((one) => own.some((other) => isDeepStrictEqual(one, other))) && (mac || adapters.length === own.length)
+    ;[adapters, there] = [await reader.adapters(), ownAdapters()]
+    same = adapters.length > 0 && adapters.every((one) => there.some((other) => isDeepStrictEqual(one, other))) && (mac || adapters.length === there.length)
     return same
   }, 500)
-  check(same, `addresses: those of ${adapters.length} adapters; here of ${own.length}, and ${same ? 'the same' : 'others'}`)
+  check(same, `addresses: those of ${adapters.length} adapters; here of ${there.length}, and ${same ? 'the same' : 'others'}`)
 
   reader.close()
   const remain = await left(running)
   check(remain === 0, `nothing is left on the host (${remain} of ${running.length})`)
 
+  for (const address of own) {
+    const one = connect(written(address, KEYS.good))
+    const came = await one.read(false).then((read) => decodeBeacon(read.at(-1)!.line)?.hostname, problemOf)
+    one.close()
+    check(came === os.hostname(), `one that is written, with its port and its key, at ${address}${came === os.hostname() ? '' : `: it says ${came}`}`)
+  }
+  if (!own.includes('::1')) console.log('     this computer has no IPv6, so nothing has been read over it')
+
   // Its port is chosen only now: one that was free at the start may be of another program by this time.
   appendFileSync(at('config'), `\n\n${block('refused', `Port ${await freePort()}`)}`)
-  await Promise.all([...Object.keys(WRONG).map((alias) => fails(alias)), fails('refused'), fails('liar', 'unclear')])
+  await Promise.all([
+    ...Object.keys(WRONG).map((alias) => fails(alias)), fails('refused'), fails('liar', 'unclear'),
+    ...(['missing', 'open', 'junk'] as const).map((key) => fails(`a key that is ${key}`, 'bad-key', '', written('127.0.0.1', KEYS[key]))),
+    // `ssh` does not say that it is for want of its passphrase.
+    ...['other', 'with words'].map((key) => fails(`the key "${key}"`, 'key-denied', '', written('127.0.0.1', at(key))))
+  ])
   // `ssh` has a shell start that program, and each says in its own way that it is not there: the one of
   // whoever runs this has said it already.
   for (const shell of ['/bin/sh', '/bin/bash'].filter((file) => existsSync(file))) {
@@ -345,13 +372,13 @@ async function main(): Promise<void> {
 /** That connecting as `alias` ends with the problem it is called after, or another. On a busy computer
  *  `ssh` may give up before the program or the shell it waits for has started: then it is tried again, with
  *  more seconds each time. */
-async function fails(alias: string, why = alias, how = ''): Promise<void> {
+async function fails(alias: string, why = alias, how = '', to: SshTo = { alias }): Promise<void> {
   let problem = ''
   for (const seconds of [null, 20, 40]) {
     // It is started before this goes on, with what there is here by then.
     if (seconds) process.env.FLEETSTATS_SMOKE_WAIT = String(seconds)
     else delete process.env.FLEETSTATS_SMOKE_WAIT
-    const one = sshReader(alias, null, seconds ? { patience: { readMs: (seconds + 20) * 1_000 } } : {})
+    const one = sshReader(to, null, seconds ? { patience: { readMs: (seconds + 20) * 1_000 } } : {})
     problem = await one.read().then(() => 'none', problemOf)
     one.close()
     if (problem === why || !LATE.has(problem)) break

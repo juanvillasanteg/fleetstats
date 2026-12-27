@@ -8,8 +8,8 @@
 import { realpath, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { isSshAlias } from './bounds.ts'
 import { listDir, readTextBounded } from './linux-system.ts'
+import { isSshAlias } from './ssh-to.ts'
 
 export const ALIAS_LIMITS = {
   /** Larger than this, a file is not read at all: half of one could end in half of a name. */

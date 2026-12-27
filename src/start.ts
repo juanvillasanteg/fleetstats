@@ -6,7 +6,7 @@
 // Cost: about a microsecond, where starting a program takes a thousand times that or more.
 import childProcess from 'node:child_process'
 import path from 'node:path'
-import { PROGRAMS, type Program } from './programs.ts'
+import { PROGRAMS, type Asked, type Program } from './programs.ts'
 
 /** `%SystemRoot%\…` is the rest of the path in whichever folder Windows is; `<PATH>/…` a program in
  *  any folder, by its full path; any other `<…>` is any file. */
@@ -20,6 +20,10 @@ function isFile(file: string, listed: string): boolean {
   return file === listed
 }
 
+/** Each way there is to ask what is listed: with and without each of the lists inside it. */
+export const waysOf = (listed: Asked): string[][] =>
+  listed.reduce<string[][]>((ways, one) => (typeof one === 'string' ? ways.map((way) => [...way, one]) : ways.flatMap((way) => [way, [...way, ...one]])), [[]])
+
 /** Each argument is the one listed, or a value where the list leaves a blank. A value is never
  *  taken for an option, so it cannot start with a dash. */
 function isAsked(args: readonly string[], listed: readonly string[]): boolean {
@@ -32,7 +36,7 @@ function isAsked(args: readonly string[], listed: readonly string[]): boolean {
 }
 
 export function allows(program: Pick<Program, 'files' | 'asks'>, file: string, args: readonly string[]): boolean {
-  return program.files.some((listed) => isFile(file, listed)) && program.asks.some((asked) => isAsked(args, asked))
+  return program.files.some((listed) => isFile(file, listed)) && program.asks.some((asked) => waysOf(asked).some((way) => isAsked(args, way)))
 }
 
 /** Whether src/programs.ts says that `file` may be run with `args`. */

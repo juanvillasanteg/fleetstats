@@ -1,38 +1,43 @@
 <!-- How a host is connected to over SSH. One that is read already says how that goes, and what can be
-     done with it. Else, or when the person asks to change it: a name to choose or to write, a try that
-     only the person starts, what came of it, and only then the button that keeps it. -->
+     done with it. Else, or when the person asks to change it: a new one to write or a name of their
+     configuration to choose, a try that only the person starts, what came of it, and only then the button
+     that keeps it. -->
 <script lang="ts">
   import { tick } from 'svelte'
+  import { TEXT_LIMITS } from '../../../src/bounds.ts'
+  import { addressOf, calledOf } from '../../../src/ssh-to.ts'
+  import type { Fields } from '../model/connect.ts'
   import { likeliest, nowOf, offered, testSaid } from '../model/ssh.ts'
   import { label } from '../model/fleet.ts'
   import { say } from '../text/index.ts'
-  import Copyable from './Copyable.svelte'
   import Icon from './Icon.svelte'
   import type { Panel } from './panel.svelte.ts'
   import SaidCard from './SaidCard.svelte'
+  import Segments from './Segments.svelte'
   import type { Setup } from './setup.svelte.ts'
 
   let { panel, setup }: { panel: Panel; setup: Setup } = $props()
 
   const machine = $derived(panel.machines.find(({ id }) => id === setup.id) ?? null)
   const name = $derived(machine && label(machine))
-  /** How it is, when there is something to say before asking for a name. */
-  const now = $derived(setup.id !== null ? nowOf(machine, { now: panel.now, windows: panel.windows, alias: setup.chosen, listed: panel.listed }) : null)
+  /** How it is, when there is something to say before asking how to connect to it. */
+  const now = $derived(setup.id !== null ? nowOf(machine, { now: panel.now, windows: panel.windows, to: setup.chosen, listed: panel.listed }) : null)
   const title = $derived.by(() => {
-    if (name === null) return setup.chosen ?? say(setup.id === null ? 'ssh.title.new' : 'menu.ssh')
+    if (name === null) return setup.chosen ? calledOf(setup.chosen, setup.chosen.called) : say(setup.id === null ? 'ssh.title.new' : 'menu.ssh')
     return now ? name : say('ssh.title', { host: name })
   })
-  /** Whether a name is asked for. */
+  /** Whether that is asked. */
   const asks = $derived(!now || (setup.changing && now.change))
-  /** The name that what is on screen is about. */
-  const alias = $derived(setup.tried ? setup.alias : machine && setup.chosen)
+  /** What is on screen is about this way to connect. */
+  const at = $derived(setup.tried ? setup.to : machine && setup.chosen)
   const aliases = $derived(setup.known?.aliases ?? [])
   const first = $derived(likeliest(machine, aliases))
-  const names = $derived(offered(aliases, setup.alias, first, setup.chosen))
+  const picked = $derived(setup.searched.trim())
+  const names = $derived(offered(aliases, picked, first))
   const trying = $derived(setup.tried === 'trying')
   const was = $derived(machine?.ssh?.was)
   const problem = $derived(machine?.ssh?.problem)
-  const said = $derived(setup.tried && typeof setup.tried === 'object' ? testSaid(setup.tried, { alias: setup.alias, host: setup.id === null ? null : (name ?? ''), chosen: setup.chosen, was, problem, windows: panel.windows }) : null)
+  const said = $derived(setup.to && setup.tried && typeof setup.tried === 'object' ? testSaid(setup.tried, { to: setup.to, host: setup.id === null ? null : (name ?? ''), chosen: setup.chosen, was, problem, windows: panel.windows }) : null)
   /** What to say of the names there are, when there is nothing to choose. */
   const without = $derived.by(() => {
     if (setup.lost) return say('ssh.name.failed')
@@ -40,20 +45,32 @@
     return aliases.length ? say('ssh.name.noMatch') : say('ssh.name.none')
   })
 
-  /** What came of trying a name takes the place of the names, to be read without going down to it. */
+  /** What came of trying takes the place of what is asked, to be read without going down to it. */
   let came = $state<HTMLElement>()
-  let field = $state<HTMLElement>()
+  let form = $state<HTMLElement>()
   let changer = $state<HTMLElement>()
-  /** The button that is pressed goes with the names, so the focus goes to what comes: a screen reader
-   *  says it, and Tab is then at what can be done. */
+  /** The button that is pressed goes with the rest, so the focus goes to what comes: a screen reader
+   *  says it, and Tab is then at what can be done. When something is wrong, to where that is. */
   function test(): void {
     void setup.test()
-    if (setup.tried) focus(() => came)
+    focus(() => (setup.tried ? came : (form?.querySelector<HTMLElement>('[aria-invalid=true]') ?? field())))
   }
+  /** Where the first thing is written. */
+  const field = (): HTMLElement | undefined => form?.querySelector<HTMLElement>('input[type=text]') ?? undefined
   function change(): void {
     setup.change()
-    focus(() => field)
+    focus(field)
   }
+  /** It came whole, and not a letter at a time. */
+  const isPasted = (event: Event): boolean => event instanceof InputEvent && /^insertFrom(?:Paste|Drop)$/.test(event.inputType)
+  function write(field: keyof Fields, event: Event & { currentTarget: HTMLInputElement }): void {
+    const input = event.currentTarget
+    setup.write(field, input.value, isPasted(event))
+    // What is pasted can come to what there was before, which Svelte takes for nothing to do.
+    input.value = setup.fields[field]
+  }
+  /** In some languages Enter also accepts a word that is being composed. */
+  const enter = (event: KeyboardEvent): unknown => event.key === 'Enter' && !event.isComposing && test()
   function leave(): void {
     setup.leave()
     focus(() => changer)
@@ -70,7 +87,7 @@
 <header class="head">
   <div class="names">
     <h1 class={[now && 'cut']}>{title}</h1>
-    <p class="muted cut">{alias !== null ? say('ssh.with', { alias }) : say(now?.remove ? 'menu.ssh' : 'ssh.about')}</p>
+    <p class="muted cut">{at ? say('ssh.with', { address: addressOf(at) }) : say(now?.remove ? 'menu.ssh' : 'ssh.about')}</p>
   </div>
   {#if setup.tried}<button type="button" class="act change" aria-label={say('ssh.name.changeIt')} onclick={change}>{say('ssh.name.change')}</button>
   {:else if now && asks}<button type="button" class="act change" onclick={leave}>{say('ssh.name.leave')}</button>{/if}
@@ -79,7 +96,7 @@
 <main class="scroll">
   <div class="came" role="status" tabindex="-1" bind:this={came}>
     {#if trying}
-      <section class="card"><h2>{say('ssh.testing', { alias: setup.alias })}</h2><p class="about">{say('ssh.testing.about')}</p></section>
+      <section class="card"><h2>{say('ssh.testing', { address: addressOf(setup.to!) })}</h2><p class="about">{say('ssh.testing.about')}</p></section>
     {:else if said}
       <SaidCard {said}>
         {#if said.save}<button type="button" class={['act', !said.anyway && 'main']} aria-disabled={setup.keeping === 'busy'} onclick={() => finish(setup.save(said.anyway))}>{said.save}</button>{/if}
@@ -101,36 +118,61 @@
         </div>
       {/if}
     </SaidCard>
-  {:else}
-    <section class="card">
-      <h2><label for="ssh-name">{say('ssh.name')}</label></h2>
-      <p class="about">{say(panel.windows ? 'ssh.name.about.windows' : 'ssh.name.about')}</p>
-      <input id="ssh-name" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="128" placeholder={say('ssh.name.field')} bind:this={field} value={setup.written} oninput={(event) => setup.write(event.currentTarget.value)} onkeydown={(event) => event.key === 'Enter' && test()} />
-      {#if setup.alias && !setup.valid}
-        <p class="about">{say(panel.windows ? 'ssh.name.wrong.windows' : 'ssh.name.wrong')}</p>
-        <div class="example"><Copyable text={say('ssh.name.example')} /></div>
-      {:else if names.length}
-        <!-- Radios of the page itself: the arrows go through them, and Tab goes past. -->
-        <div class="names-list" role="radiogroup" aria-label={say('ssh.name.list')}>
-          {#each names as one (one)}
-            <label><input type="radio" name="ssh-alias" value={one} checked={one === setup.alias} onchange={() => setup.write(one)} /><span class="cut">{one}</span>{#if one === first && one !== setup.chosen}<small class="cut">{say('ssh.name.like')}</small>{/if}</label>
-          {/each}
+  {:else if setup.tab}
+    <section class="card form" bind:this={form}>
+      <Segments name={say('ssh.tabs')} options={[{ value: 'new', text: say('ssh.tab.new') }, { value: 'config', text: say('ssh.tab.config') }]} value={setup.tab} onpick={(tab) => setup.show(tab)} />
+      {#if setup.tab === 'new'}
+        {@render written('address')}
+        <div class="two">
+          {@render written('user')}
+          {@render written('port')}
         </div>
-      {:else if without}
-        <p class="about">{without}</p>
+        {@render written('key', true)}
+        {#if setup.named}{@render written('called', true, setup.to ? addressOf(setup.to) : undefined)}{/if}
+      {:else}
+        <input type="text" aria-label={say('ssh.name.search')} autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="128" placeholder={say('ssh.name.search')} value={setup.searched} oninput={(event) => setup.search(event.currentTarget.value)} onkeydown={enter} />
+        {#if names.length}
+          <!-- Radios of the page itself: the arrows go through them, and Tab goes past. -->
+          <div class="names-list" role="radiogroup" aria-label={say('ssh.name.list')}>
+            {#each names as one (one)}
+              <label><input type="radio" name="ssh-alias" value={one} checked={one === picked} onchange={() => setup.search(one)} /><span class="cut">{one}</span>{#if one === first && one !== setup.chosen?.alias}<small class="cut">{say('ssh.name.like')}</small>{/if}</label>
+            {/each}
+          </div>
+        {:else if without}
+          <p class="about">{without}</p>
+        {/if}
       {/if}
-      <button type="button" class="act" aria-disabled={!setup.valid} onclick={test}>{say('ssh.test')}</button>
+      <button type="button" class={['act', setup.to && 'main']} aria-disabled={!setup.to} onclick={test}>{say('ssh.test')}</button>
       <p class="about">{say('ssh.test.about')}</p>
-      <p class="about">{say('ssh.test.keys')}</p>
     </section>
+  {:else if setup.known || setup.lost}
+    <section class="card"><h2>{say('ssh.lost')}</h2><p class="about">{say('ssh.lost.about')}</p></section>
   {/if}
 </main>
 
+<!-- What is wrong makes the sheet higher, and all that is above goes up: a button that is being pressed would no
+     longer be under the pointer. So on the way to one it is not said yet. And when the sheet closes, the field that
+     had the focus is left once there is no `setup`. -->
+{#snippet written(field: keyof Fields, optional = false, instead: string = say(`ssh.new.${field}.example`))}
+  {const wrong = $derived(setup.left.has(field) ? setup.wrong[field] : undefined)}
+  <div class="field">
+    <label for="ssh-{field}">{say(`ssh.new.${field}`)}{#if optional}<small>{say('ssh.new.optional')}</small>{/if}</label>
+    <input id="ssh-{field}" type="text" inputmode={field === 'port' ? 'numeric' : undefined} autocomplete="off" autocapitalize="off" spellcheck="false" maxlength={field === 'called' ? TEXT_LIMITS.label : undefined} placeholder={instead} aria-invalid={wrong !== undefined} aria-describedby={wrong && `ssh-${field}-wrong`} value={setup.fields[field]} oninput={(event) => write(field, event)} onblur={({ relatedTarget }) => setup?.leaveField(field, relatedTarget instanceof HTMLButtonElement)} onkeydown={enter} />
+    {#if wrong}<p class="wrong" id="ssh-{field}-wrong">{wrong}</p>{/if}
+  </div>
+{/snippet}
+
 <style>
-  .card .about { margin-top: 3px; }
-  input[type='text'] { margin-top: 9px; }
-  input[type='text'] + .about { margin-top: 7px; }
-  .example { margin-top: 7px; }
+  /* What comes after the two tabs. */
+  .form > :nth-child(2) { margin-top: 12px; }
+  .about { margin-top: 3px; }
+  .field { min-width: 0; margin-top: 10px; }
+  .field label { display: flex; align-items: baseline; gap: 5px; margin-bottom: 4px; font-weight: 600; }
+  .field small { font-weight: 400; }
+  .wrong { margin-top: 4px; font-size: 11px; line-height: 15px; overflow-wrap: anywhere; }
+  /* Each says what is wrong with it under itself, and the other stays where it is. */
+  .two { display: grid; grid-template-columns: minmax(0, 1fr) 84px; gap: 10px; }
+  input + .about { margin-top: 7px; }
   .names-list { max-height: 201px; margin-top: 6px; overflow: hidden auto; scrollbar-width: thin; }
   .names-list label { display: flex; align-items: center; gap: 9px; min-height: 31px; padding: 3px 9px; border-radius: 9px; cursor: pointer; }
   .names-list label:hover { background: var(--press); }

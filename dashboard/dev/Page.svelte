@@ -96,6 +96,7 @@
   function lay(what: string): void {
     shown.over = what === 'settings' || what === 'add' ? what : what ? 'ssh' : null
     shown.try = TRIES.find((one) => one === what) ?? null
+    if (shown.over !== 'ssh') shown.write = null
     // How the host that is open is connected to; this computer has nothing to connect to.
     if (shown.over === 'ssh' && shown.prefs.page === 'local') shown.prefs.page = null
     restart()

@@ -1,6 +1,6 @@
 // What the panel asks the worker about hosts over SSH, which no reading brings: how each one is
 // connected to is private to this computer, and goes only where it is asked for.
-import type { SshSetup, SshTest } from '../../../src/model.ts'
+import type { SshSetup, SshTest, SshTo } from '../../../src/model.ts'
 import type { FleetOrca } from './binding.ts'
 
 /** Longer than the worker takes to give a connection up (src/ssh.ts). */
@@ -9,9 +9,10 @@ const ANSWER_MS = 15_000
 
 export type SshLine = {
   setup(): Promise<SshSetup>
-  /** Connects to `alias`: only for the person who has just asked for it. */
-  test(id: string | null, alias: string): Promise<SshTest>
-  save(id: string | null, alias: string, anyway: boolean): Promise<Done>
+  /** Connects so: only for the person who has just asked for it. */
+  test(id: string | null, to: SshTo): Promise<SshTest>
+  /** `called`: the name for the host, or '' for none; as it is when absent. */
+  save(id: string | null, to: SshTo, anyway: boolean, called?: string): Promise<Done>
   remove(id: string): Promise<Done>
   /** Says that a host is the paired one it looks the same as; gives the id of that one, or null. */
   join(id: string): Promise<string | null>
@@ -28,8 +29,8 @@ export function sshLine({ plugin }: FleetOrca): SshLine {
   }
   return {
     setup: () => plugin.request('fleet.ssh', undefined, { timeoutMs: ANSWER_MS }),
-    test: (id, alias) => plugin.request('fleet.testSsh', { id, alias }, { timeoutMs: TEST_MS }),
-    save: (id, alias, anyway) => done('fleet.saveSsh', { id, alias, anyway }),
+    test: (id, to) => plugin.request('fleet.testSsh', { id, ...to }, { timeoutMs: TEST_MS }),
+    save: (id, to, anyway, called) => done('fleet.saveSsh', { id, ...to, anyway, ...(called !== undefined && { called }) }),
     remove: (id) => done('fleet.removeSsh', { id }),
     join: async (id) => (await ask('fleet.joinSsh', { id }))?.id ?? null
   }
