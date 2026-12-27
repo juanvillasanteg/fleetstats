@@ -451,7 +451,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   }
 
   test('no two graphs of a page or of a panel have the same name for a screen reader', async () => {
-    for (const [scene, id] of [['three', 'linux-amd'], ['three', 'local'], ['macs', 'local'], ['laptops', 'dozing']] as const) {
+    for (const [scene, id] of [['three', 'linux-amd'], ['three', 'local'], ['macs', 'local'], ['laptops', 'dozing'], ['gpus', 'four'], ['gpus', 'gamer']] as const) {
       await on({ ...at(id), scene }, async (page) => {
         const names = (): Promise<string[]> => page.locator('[data-layer]:not([inert]) [role="slider"]').evaluateAll((all) => all.map((one) => one.getAttribute('aria-label')!))
         const parts = await page.locator('[data-layer="page"] [data-part]').evaluateAll((all) => all.map((card) => (card as HTMLElement).dataset.part!))
@@ -463,7 +463,9 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         }
         const name = await page.locator('[data-layer="page"] h1').innerText()
         const all = await unlike('page')
-        for (const part of ['CPU', 'GPU']) assert.ok(all.includes(`${part} of ${name}, Usage, last 30 minutes`), String(all))
+        // Of several GPUs, the page has the graphs of the first.
+        const first = { four: '1 · RTX 6000 Ada Generation, ', gamer: 'RTX 4070 Ti SUPER, ' }[id as string] ?? ''
+        for (const graph of ['CPU', 'GPU']) assert.ok(all.includes(`${graph} of ${name}, ${graph === 'GPU' ? first : ''}Usage, last 30 minutes`), String(all))
         for (const part of parts) {
           await card(page, part).locator('h2 button').first().click()
           await sheet(page).locator(`main.tone-${part}`).waitFor()
@@ -3268,6 +3270,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       const graphs = sheet(page).locator('[data-graph]')
       await graphs.nth(3).waitFor()
       assert.deepEqual(await graphs.locator('h2 > span').allInnerTexts(), [1, 2, 3, 4].flatMap((n) => [`${n} · RTX 6000 Ada Generation`, 'VRAM']))
+      const spoken = await graphs.getByRole('slider').evaluateAll((all) => all.map((one) => one.getAttribute('aria-label')))
+      assert.deepEqual(spoken, [1, 2, 3, 4].flatMap((n) => ['Usage', 'VRAM'].map((graph) => `GPU of render-4, ${n} · RTX 6000 Ada Generation, ${graph}, last 30 minutes`)))
       assert.deepEqual(await sheet(page).locator('.card').evaluateAll((all) => all.map((card) => [...card.querySelectorAll('dt')].map((name) => name.textContent!.split(',')[0]))), [['Highest', 'Lowest', 'Average', 'Highest', 'Lowest', 'Average', 'Temperature', 'Power'], ...[2, 3, 4].map(() => ['Temperature', 'Power'])])
       // One under another, with the same hours. The scale of the memory takes a little more room beside its graph.
       const drawn = await graphs.evaluateAll((all) => all.map((one) => {

@@ -36,6 +36,7 @@
       : main.marks.filter(({ at, strong }) => strong || !main.marks.some((other) => other.strong && (Math.abs(other.at - at) / 100) * height < 13))
   )
   const hours = $derived(axes ? hoursOf(look.style, width, period, now, width * share) : [])
+  const name = $derived(('spoken' in drawn && drawn.spoken) || drawn.title.text)
   const empty = $derived(charts.every(({ series }) => !series.t.length))
   const shown = (reads: Read[] | null): Read[] | null => (reads && 'halves' in drawn && drawn.round ? addUp(reads) : reads)
   function words(all: Read[] | null): string {
@@ -56,7 +57,7 @@
 <div class={['chart', axes && 'axes']} style:--height="{height}px" style:--zero="{100 - zero}%">
   <div class={['area lines', hangs && 'hangs']}>
     <div class="past" style:width="{past}%" bind:clientWidth={width}>
-      <Plot specs={charts} {look} {period} {now} label={say('graph.label.one', { ...whose, graph: drawn.title.text, time: inLast(period) })} {words} onread={(reads) => onread(shown(reads))} />
+      <Plot specs={charts} {look} {period} {now} label={say('graph.label.one', { ...whose, graph: name, time: inLast(period) })} {words} onread={(reads) => onread(shown(reads))} />
     </div>
     {#if main.limit !== null && axes}<i class="limit" style:bottom="{(main.limit / main.top) * 100}%"></i>{/if}
     {#if estimate}

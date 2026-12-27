@@ -94,6 +94,7 @@ export const en = {
   // One of several GPUs: with others of its name, and with none.
   'gpu.numbered': '{number} · {name}',
   'gpu.unnamed': 'GPU {number}',
+  'gpu.graph': '{gpu}, {graph}',
 
   'note.cores': { one: '{count} core', other: '{count} cores' },
   'note.estimated': 'estimated',

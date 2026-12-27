@@ -576,7 +576,8 @@ describe('several GPUs', () => {
     const card = cardOf(host, 'gpu')!
     const { gpus: _gpus, ...system } = machine.system!
     const alone = cardOf(ready({ ...machine, system }), 'gpu')!
-    assert.equal(JSON.stringify({ ...card, blocks: card.blocks.slice(0, -1) }), JSON.stringify(alone), 'nothing else of it changes')
+    const shown = (card: PageCard): string => JSON.stringify(card, (key, value: unknown) => (key === 'spoken' ? undefined : value))
+    assert.equal(shown({ ...card, blocks: card.blocks.slice(0, -1) }), shown(alone), 'nothing else of it changes')
     assert.equal(lines(card)!.first, 'Radeon Pro 450')
     assert.deepEqual(lines(card)!.rows.map(({ name, value }) => [name, value.text]), [['HD Graphics 530', `${Math.round(machine.system!.gpus![0]!.percent)}%`]])
     const { note } = overview(machine, fleetOf([machine])).graphs.find(({ part }) => part === 'gpu')!
@@ -615,6 +616,18 @@ describe('several GPUs', () => {
     const { host } = named('gpus', 'eight')
     const ids = panelOf('gpu', host).blocks.flatMap((block) => (block.kind === 'graph' ? [block.chart.id, block.also!.id] : []))
     assert.equal(new Set(ids).size, 16, 'each graph has a name of its own')
+  })
+
+  test('to a screen reader each graph says which GPU it is of, on the page too; and with one there is nothing to say', () => {
+    const spoken = (host: Host) => {
+      const inPanel = panelOf('gpu', host).blocks.flatMap((block) => (block.kind === 'graph' ? [block.chart, ...(block.also ? [block.also] : [])] : []))
+      const onPage = cardOf(host, 'gpu')!.blocks.flatMap((block) => (block.kind === 'beside' ? block.charts : block.kind === 'graph' ? [block.chart] : []))
+      return [onPage, inPanel].map((charts) => charts.map((chart) => chart.spoken))
+    }
+    const of = (name: string, ...graphs: string[]): string[] => graphs.map((graph) => `${name}, ${graph}`)
+    assert.deepEqual(spoken(named('gpus', 'two').host), [of('RTX 4090', 'Usage', 'VRAM'), [...of('RTX 4090', 'Usage', 'VRAM'), ...of('RTX 3060', 'Usage', 'VRAM')]])
+    assert.deepEqual(spoken(named('gpus', 'laptop').host), [of('RTX 4060 Laptop GPU', 'Usage'), [...of('RTX 4060 Laptop GPU', 'Usage'), ...of('Radeon 780M', 'Usage')]])
+    assert.deepEqual(spoken(ready(withSystem(named('gpus', 'two').machine, { gpus: undefined }))), [[undefined, undefined], [undefined, undefined]])
   })
 
   test('one that sleeps is said to be asleep, whichever it is', () => {

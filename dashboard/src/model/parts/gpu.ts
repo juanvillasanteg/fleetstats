@@ -52,6 +52,9 @@ function namesOf(machine: MachineView): string[] {
   })
 }
 
+/** A graph of one of several, which says which it is of to who does not see where it is. */
+const graphOf = (name: string, chart: Chart): Chart => ({ ...chart, spoken: say('gpu.graph', { gpu: name, graph: chart.title.text }) })
+
 /** The host with this GPU as its first and only one. */
 function through(host: Host, { id, celsius, watts, asleep: isAsleep, ...reading }: OtherGpu): Host {
   const { machine, gpus } = host
@@ -82,11 +85,11 @@ function each(host: Host, laptop: boolean): Block[] {
   const { machine } = host
   const names = namesOf(machine)
   return [host, ...othersOf(machine).map((other) => through(host, other))].flatMap((one, i): Block[] => {
-    const isFirst = i === 0
+    const [isFirst, name] = [i === 0, names[i]!]
     const load = usage(one, laptop && isFirst, false)
     if (!load) return []
-    const own = (chart: Chart): Chart => (isFirst ? chart : { ...chart, id: `${chart.id}-${i}` })
-    const chart: Chart = { ...own(load), title: noteOf(names[i]!), named: true }
+    const own = (chart: Chart): Chart => ({ ...graphOf(name, chart), ...(!isFirst && { id: `${chart.id}-${i}` }) })
+    const chart: Chart = { ...own(load), title: noteOf(name), named: true }
     const vram = isFirst || !one.machine.system?.gpu?.vram?.shared ? memory(one, memoryUsed) : null
     return [{ kind: 'graph', chart, axes: true, height: EACH, ...(vram && { also: own(vram) }), rows: rowsOf(one, vram !== null), ...(!isFirst && { brief: true }) }]
   })
@@ -99,13 +102,15 @@ function lines(machine: MachineView): Block[] {
   return rows.length ? [{ kind: 'others', first: first!, rows }] : []
 }
 
-/** The first one, as if there were no other. */
+/** The first one, as if there were no other, but for a screen reader. */
 function first(host: Host): CardView {
-  const [load, vram] = [usage(host), memory(host)]
+  const name = othersOf(host.machine).length ? namesOf(host.machine)[0]! : null
+  const own = (chart: Chart | null): Chart | null => (chart && name !== null ? graphOf(name, chart) : chart)
+  const [load, vram] = [own(usage(host)), own(memory(host))]
   if (load && vram) return { figure: null, note: noteOf(), wide: true, blocks: [{ kind: 'beside', charts: [load, vram] }] }
   // It is there, as there are others beside it.
-  const own = load?.note ?? notNow()
-  return { figure: load?.figure ?? null, note: own.text || !isUnified(host.machine) ? own : noteOf(say('note.builtIn')), blocks: smallGraph(load) }
+  const note = load?.note ?? notNow()
+  return { figure: load?.figure ?? null, note: note.text || !isUnified(host.machine) ? note : noteOf(say('note.builtIn')), blocks: smallGraph(load) }
 }
 
 export const gpu: PartView = {

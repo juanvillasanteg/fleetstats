@@ -57,6 +57,8 @@ export type Chart = Spec & {
   title: Note
   /** That is what a maker calls it, and can be long: where there is no room for all of it, it is what gives way. */
   named?: true
+  /** Its name for a screen reader, where what is written over it does not say all that it is of. */
+  spoken?: string
   /** What it is now, over its foot as the series; null when it is not known. */
   now: number | null
   figure: Figure | null
