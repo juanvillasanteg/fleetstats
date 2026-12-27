@@ -1,6 +1,6 @@
 // The panel <-> worker contract, declared once so the worker type-checks against it.
 // The panel (dashboard/src/data/binding.ts) follows the same names by hand.
-import type { Adapter, DayTotals, FleetSnapshot, FleetUpdate, Minutes, PackedCoreMinutes, PackedCores, ProcessList, Showing, SshSetup, SshTest } from './model.ts'
+import type { Adapter, DayTotals, FleetSnapshot, FleetUpdate, Minutes, PackedCoreMinutes, PackedCores, ProcessList, Showing, SshSetup, SshTest, SshTo } from './model.ts'
 
 export {}
 
@@ -41,12 +41,13 @@ declare module 'orca' {
     'fleet.addresses': { input: { id: string }; output: { machineId: string; adapters: Adapter[] } }
     /** What the person has chosen to read over SSH, and what there is to choose from. */
     'fleet.ssh': { input: undefined; output: SshSetup }
-    /** Connects once to an alias the person has just chosen, for a paired host or (a null `id`) for
-     *  one Orca does not have, and says what is there. */
-    'fleet.testSsh': { input: { id: string | null; alias: string }; output: SshTest }
-    /** Keeps an alias that was tried and answered, and reads the host with it from now on.
-     *  `anyway`: the person knows that it is not, or may not be, the same computer. */
-    'fleet.saveSsh': { input: { id: string | null; alias: string; anyway?: boolean }; output: { ok: boolean; why?: 'untested' | 'full' } }
+    /** Connects once as the person has just said, for a paired host or (a null `id`) for one Orca does not
+     *  have, and says what is there. */
+    'fleet.testSsh': { input: { id: string | null } & SshTo; output: SshTest }
+    /** Keeps how a host was tried and answered, and reads it so from now on. `anyway`: the person knows that
+     *  it is not, or may not be, the same computer. `called`: the name they give it; '' for none, and as it is
+     *  when absent. */
+    'fleet.saveSsh': { input: { id: string | null; anyway?: boolean; called?: string } & SshTo; output: { ok: boolean; why?: 'untested' | 'full' } }
     /** The person says that a host added over SSH is the paired one it looks the same as (`like`): it
      *  is there once from now on, as `id`. */
     'fleet.joinSsh': { input: { id: string }; output: { ok: boolean; id?: string } }

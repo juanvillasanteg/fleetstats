@@ -315,7 +315,7 @@ export type LocalSample = {
 }
 
 /** What src/daily-traffic.ts takes of a reading. `who`: of a host over SSH, what it was reached as and what it
- *  calls itself, to know another computer from it. It has the alias, and goes nowhere else. */
+ *  calls itself, to know another computer from it. It has its address, and goes nowhere else. */
 export type Counted = Pick<LocalSample, 'netCount' | 'uptimeSec'> & { who?: string }
 
 /** A beacon read back from a remote worker's log. Times are on the remote's clock. */
@@ -672,8 +672,8 @@ export type MachineState = {
   system?: MacSystem | null
   /** Whether `fleet.processes` has a list for this machine, and what kind. */
   processes?: ProcessAvailability
-  /** Set on a machine the person chose to read over SSH. The alias is not here: only the answers
-   *  about SSH have it (SshSetup). */
+  /** Set on a machine the person chose to read over SSH. How it is connected to is not here: only the
+   *  answers about SSH have it (SshSetup). */
   ssh?: SshState
   updatedAt: number
   /** Set by the panel bridge on a machine it sent without its per-core values, to fit
@@ -689,10 +689,13 @@ export type SshProblem =
   /** It is, and is another one; or it has been revoked. */
   | 'key-changed'
   | 'denied'
+  /** The same with the key that the host was given: it does not take it, that has a passphrase and is not in
+   *  the agent, or it is a host on the way that lets nobody in. `ssh` does not say which. */
+  | 'key-denied'
   | 'no-answer'
   /** The computer is there, and nothing listens at that port. */
   | 'refused'
-  /** Neither the network nor the SSH configuration knows the name. */
+  /** Neither the network nor the SSH configuration knows the name or the address. */
   | 'no-alias'
   /** `ssh` does not get to its end: it waits for the person, to log in in a browser or to touch a key,
    *  or for the network to find the name. It says nothing that tells one from the other. */
@@ -700,6 +703,8 @@ export type SshProblem =
   | 'no-ssh'
   /** `ssh` does not accept its own configuration. */
   | 'bad-config'
+  /** `ssh` cannot use the key that the host was given: it is not there, it is not one, or others can read it. */
+  | 'bad-key'
   /** Neither Linux nor a Mac, or a user with no shell. */
   | 'not-supported'
   /** It connects, and what comes then is cut short, too long or not what was asked for. */
@@ -720,10 +725,21 @@ export type SshState = {
   was?: string
 }
 
+/** How the person connects to a host (src/ssh-to.ts). Private to this computer, as all of SshSetup. */
+export type SshTo = {
+  /** A name of their SSH configuration, or a name or an address, with the username before it or not. */
+  alias: string
+  /** Of what is not here, `ssh` does what it does by itself, with the person's configuration. */
+  port?: number
+  /** Where the key is. */
+  key?: string
+}
+
 /** How the person connects to each host, and the names there are to choose from. Private to this
  *  computer: it goes only to its own panel, when that asks for it. */
 export type SshSetup = {
-  chosen: { id: string; alias: string }[]
+  /** `called`: the name that the person gave it. */
+  chosen: (SshTo & { id: string; called?: string })[]
   /** The names in `~/.ssh/config`, and nothing else of it. */
   aliases: string[]
 }
@@ -736,7 +752,7 @@ export type Adapter = { name: string; addresses: string[] }
 /** How much of a computer there is: what it is told by. */
 export type SshSize = { cores: number; memory: number }
 
-/** What came of trying an alias. `same`: whether it is the machine Orca has paired, going by its
+/** What came of trying to connect. `same`: whether it is the machine Orca has paired, going by its
  *  cores and its memory; `unknown` when Orca does not say them, and null for one it does not have. */
 export type SshTest =
   | { ok: false; problem: SshProblem }

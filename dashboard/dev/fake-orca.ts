@@ -1,8 +1,10 @@
 // A stand-in for the `window.orca` of an Orca frame: it answers as the worker does, with the hosts
 // of samples.ts, and posts new readings at the pace the panel asks for.
 import { CoreRing } from '../../src/core-history.ts'
-import type { FleetSnapshot, FleetUpdate, HistoryColumns, MachineView, PackedCores, SshTest } from '../../src/model.ts'
+import type { FleetSnapshot, FleetUpdate, HistoryColumns, MachineView, PackedCores, SshSetup, SshTest, SshTo } from '../../src/model.ts'
 import { isSure } from '../../src/same-host.ts'
+import { calledOf, isSameTo, sshToIn } from '../../src/ssh-to.ts'
+import { onWindows } from '../src/model/ssh.ts'
 import type { StatusBarShows } from '../../src/status-bar-shows.ts'
 import { loadsAt, SixHours } from './six-hours.ts'
 import { fakeSettings } from './settings.ts'
@@ -10,7 +12,7 @@ import { adaptersOf, ALIASES, healthOf, host, KINDS, processesFor, SCENES, THRES
 
 /** What comes of trying to connect to a host: it is the one that Orca has, it is another, that
  *  cannot be told, nothing yet, or why it cannot be read. */
-export const TRIES = ['same', 'other', 'unsure', 'trying', 'key-unknown', 'key-changed', 'denied', 'no-answer', 'refused', 'no-alias', 'no-ssh', 'bad-config', 'waiting', 'unclear', 'not-supported', 'broken'] as const
+export const TRIES = ['same', 'other', 'unsure', 'trying', 'key-unknown', 'key-changed', 'denied', 'no-answer', 'key-denied', 'refused', 'no-alias', 'no-ssh', 'bad-config', 'bad-key', 'waiting', 'unclear', 'not-supported', 'broken'] as const
 export type Try = (typeof TRIES)[number]
 
 export type FakeOptions = {
@@ -29,7 +31,7 @@ export type FakeOptions = {
   wait?: number | 'always'
   /** How long after one another they do, ms. */
   step?: number
-  /** What comes of trying an alias, and the names there are in the SSH configuration. */
+  /** What comes of trying to connect, and the names there are in the SSH configuration. */
   ssh?: Try
   aliases?: string[]
   /** What the plugin's settings in Orca say of the temperatures and of the status bar, and whether Orca lets them
@@ -72,10 +74,14 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
   const settings = fakeSettings({ fahrenheit, statusBar }, refuses)
   let timer: ReturnType<typeof setInterval> | undefined
 
-  const chosen = new Map(machines.filter((machine) => machine.ssh).map(({ id, name }) => [id, aliases.find((alias) => name.replaceAll('-', '').startsWith(alias)) ?? name]))
-  // One that was paired again since, which is another for Orca.
-  if (scene === 'ssh') chosen.set('gone', 'old-nas')
-  function tryAlias(id: string | null): Promise<SshTest> {
+  const chosen = new Map<string, SshTo & { called?: string }>(machines.filter((machine) => machine.ssh).map(({ id, name }) => [id, { alias: aliases.find((alias) => name.replaceAll('-', '').startsWith(alias)) ?? name }]))
+  if (scene === 'ssh') {
+    // One that was written, with all there can be of it.
+    chosen.set('ssh-1', { alias: 'git@192.0.2.30', port: 2222, key: '~/.ssh/deploy key', called: 'gitea' })
+    // One that was paired again since, which is another for Orca.
+    chosen.set('gone', { alias: 'old-nas' })
+  }
+  function connect(id: string | null): Promise<SshTest> {
     if (ssh === 'trying') return new Promise(() => {})
     if (ssh !== 'same' && ssh !== 'other' && ssh !== 'unsure') return Promise.resolve({ ok: false, problem: ssh })
     const machine = machines.find((one) => one.id === id)
@@ -87,31 +93,33 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
   }
   const setSsh = (id: string, ssh: MachineView['ssh']): void => void (machines = machines.map((machine) => (machine.id === id ? { ...machine, ssh } : machine)))
   const sshOf = (id: string): MachineView['ssh'] => machines.find((machine) => machine.id === id)?.ssh
-  /** As the worker does: from now on it is read with that alias, or not any more. */
-  function keep(id: string | null, alias: string | null): { ok: boolean } {
-    if (alias === null) {
+  /** As the worker does: from now on it is connected to so, or not any more. */
+  function keep(id: string | null, to: SshTo | null, called?: string): { ok: boolean } {
+    if (to === null) {
       chosen.delete(id!)
       if (sshOf(id!)?.only) machines = machines.filter((machine) => machine.id !== id)
       setSsh(id!, undefined)
     } else if (id === null) {
       const added = `ssh-${chosen.size}`
-      chosen.set(added, alias)
-      machines = [...machines, { ...host({ ...KINDS.small, id: added, name: alias }, Date.now(), every), ssh: { only: true, problem: null, retryAt: null } }]
+      chosen.set(added, { ...to, ...(called && { called }) })
+      machines = [...machines, { ...host({ ...KINDS.small, id: added, name: calledOf(to, called) }, Date.now(), every), ssh: { only: true, problem: null, retryAt: null } }]
     } else {
-      chosen.set(id, alias)
+      const name = called ?? chosen.get(id)?.called
+      chosen.set(id, { ...to, ...(name && { called: name }) })
       setSsh(id, { ...sshOf(id), was: undefined, problem: null, retryAt: null })
+      if (sshOf(id)?.only) machines = machines.map((machine) => (machine.id === id ? { ...machine, name: calledOf(to, name) } : machine))
     }
     read()
     return { ok: true }
   }
-  /** As the worker does: testing the name a host is read with says how it is now, unless another
-   *  computer may have answered. */
-  async function test(id: string | null, alias: string | null): Promise<SshTest> {
-    const came = await tryAlias(id)
-    if (id === null || chosen.get(id) !== alias) return came
-    const now = sshOf(id)
-    if (!came.ok && now?.problem) setSsh(id, { ...now, problem: came.problem })
-    if (came.ok && isSure(came.same)) setSsh(id, { ...now, problem: null, retryAt: null })
+  /** As the worker does: testing what a host is read with says how it is now, unless another computer may
+   *  have answered. */
+  async function test(id: string | null, to: SshTo): Promise<SshTest> {
+    const came = await connect(id)
+    if (id === null || !isSameTo(chosen.get(id), to)) return came
+    const ssh = sshOf(id)
+    if (!came.ok && ssh?.problem) setSsh(id, { ...ssh, problem: came.problem })
+    if (came.ok && isSure(came.same)) setSsh(id, { ...ssh, problem: null, retryAt: null })
     read()
     return came
   }
@@ -269,10 +277,13 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
           const machine = machines.find((one) => one.id === id)
           return Promise.resolve({ machineId: id, traffic: machine?.online ? trafficFor(machine, Date.now(), sixHours.of(machine).ring.minutes(Date.now())) : null })
         }
-        if (name === 'fleet.ssh') return Promise.resolve({ chosen: [...chosen].map(([id, alias]) => ({ id, alias })), aliases })
-        const { id = null, alias = null } = (input ?? {}) as { id?: string | null; alias?: string }
-        if (name === 'fleet.testSsh') return test(id, alias)
-        if (name === 'fleet.saveSsh') return Promise.resolve(keep(id, alias))
+        if (name === 'fleet.ssh') return Promise.resolve({ chosen: [...chosen].map(([id, one]) => ({ id, ...one })), aliases } satisfies SshSetup)
+        const { id = null, called } = (input ?? {}) as { id?: string | null; called?: string }
+        if (name === 'fleet.testSsh' || name === 'fleet.saveSsh') {
+          const to = sshToIn(input, onWindows(machines))
+          if (!to) return Promise.reject(Object.assign(new Error('needs { id, alias }'), { code: 'invalid_params' }))
+          return name === 'fleet.testSsh' ? test(id, to) : Promise.resolve(keep(id, to, called))
+        }
         if (name === 'fleet.joinSsh') {
           const like = sshOf(id!)?.like
           return Promise.resolve(like ? { ...keep(id, null), id: like } : { ok: false })

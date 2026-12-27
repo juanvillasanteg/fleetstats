@@ -29,7 +29,7 @@ import { readSettings } from '../src/settings.ts'
 import { FIRST_COMMAND, greeting, linuxScript, MAC_HELPER_SCRIPT, MAC_ONCE, MAC_SCRIPT, quoted } from '../src/ssh-scripts.ts'
 import { sshReader, type RemoteReader } from '../src/ssh.ts'
 import { readBefore } from '../src/ssh-hosts.ts'
-import { allows, isListed, killTree, spawn } from '../src/start.ts'
+import { allows, isListed, killTree, spawn, waysOf } from '../src/start.ts'
 import { readWindowsAbout } from '../src/win-about.ts'
 import { OWN_MODULES, PowerShellHost, powershellPath } from '../src/win-host.ts'
 import { WindowsOwners } from '../src/win-owners.ts'
@@ -114,8 +114,9 @@ async function orca(): Promise<void> {
   await readOrcaVersion(run)
 }
 
+/** With and without what a host may have of its own. */
 async function ssh(): Promise<void> {
-  await sshReader('build-box').read().catch(() => null)
+  for (const port of [undefined, 2222]) for (const key of [undefined, '~/.ssh/key']) await sshReader({ alias: 'build-box', port, key }).read().catch(() => null)
 }
 
 const isPowerShell = (file: string): boolean => /\bpowershell\.exe$/i.test(file)
@@ -154,12 +155,13 @@ for (const [on, run] of Object.entries(RUNS)) {
 
     const unused = listed.flatMap(({ files, asks }) => [
       ...files.filter((file) => !isRun({ files: [file], asks })),
-      ...asks.filter((ask) => !isRun({ files, asks: [ask] })).map((ask) => `${files[0]} ${ask.join(' ')}`)
+      ...asks.flatMap(waysOf).filter((ask) => !isRun({ files, asks: [ask] })).map((ask) => `${files[0]} ${ask.join(' ')}`)
     ])
     assert.deepEqual(unused, [], 'take it off src/programs.ts, or make RUNS reach what uses it')
 
     for (const program of listed) {
-      const at = program.asks[0]!.findIndex((arg) => arg.startsWith('<the script'))
+      const [first] = waysOf(program.asks[0]!) as [string[]]
+      const at = first.findIndex((arg) => arg.startsWith('<the script'))
       assert.equal(program.uses !== undefined, at >= 0, `${program.files[0]}: a script has uses, and nothing else does`)
       if (!program.uses) continue
       const scripts = started.filter(({ file, args }) => allows(program, file, args)).map(({ file, args }) => {
@@ -167,7 +169,7 @@ for (const [on, run] of Object.entries(RUNS)) {
         return [uses, odd]
       })
       // Others can be asked for in the same way, with another script: each has to be on the list.
-      const alike = listed.filter(({ files, asks, uses }) => uses && allows({ files, asks }, program.files[0]!, program.asks[0]!)).map(({ uses }) => [[...uses!].sort(), []])
+      const alike = listed.filter(({ files, asks, uses }) => uses && allows({ files, asks }, program.files[0]!, first)).map(({ uses }) => [[...uses!].sort(), []])
       const own = [[...program.uses].sort(), []]
       const isIn = (list: unknown[], one: unknown): boolean => list.some((other) => isDeepStrictEqual(other, one))
       assert.deepEqual(isIn(scripts, own) ? own : scripts[0], own, `what the script of ${program.files[0]} uses`)
@@ -232,9 +234,9 @@ describe('ssh is started only for a host the person has chosen', () => {
   const paired = { 'env-a': 'Build Box', 'env-b': 'build-box', 'env-c': 'chosen-box', 'env-d': 'laptop.example' }
 
   test('not for one that is only paired, whatever it is called', async () => {
-    assert.deepEqual(await aliasesTried(paired, new Map([['env-a', sshReader('chosen-box')]])), ['chosen-box'])
+    assert.deepEqual(await aliasesTried(paired, new Map([['env-a', sshReader({ alias: 'chosen-box' })]])), ['chosen-box'])
     // Chosen once, and not paired any more.
-    assert.deepEqual(await aliasesTried({ 'env-b': 'build-box' }, new Map([['env-a', sshReader('chosen-box')]])), [])
+    assert.deepEqual(await aliasesTried({ 'env-b': 'build-box' }, new Map([['env-a', sshReader({ alias: 'chosen-box' })]])), [])
   })
 
   test('for none when nobody has chosen, which is how it is installed', async () => {
@@ -244,7 +246,7 @@ describe('ssh is started only for a host the person has chosen', () => {
   })
 
   test('and choosing one does not connect to it: only reading it does', async () => {
-    const { started } = await startedBy(async () => void new Map([['env-a', sshReader('chosen-box')]]))
+    const { started } = await startedBy(async () => void new Map([['env-a', sshReader({ alias: 'chosen-box' })]]))
     assert.deepEqual(started, [])
   })
 
@@ -272,6 +274,18 @@ describe('a program that is not on the list', () => {
     assert.equal(isListed('/usr/sbin/netstat', ['-ibn', '-I', '-r']), false)
     const zfs = ['list', '-Hp', '-o', 'name,used,available', '-d', '0']
     assert.deepEqual([[], ['tank'], ['tank', 'backup'], ['tank', '-r']].map((pools) => isListed('/sbin/zfs', [...zfs, ...pools])), [false, true, true, false])
+  })
+
+  test('and what is only there sometimes is there whole or not at all, and in its place', () => {
+    const ask = [...PROGRAMS.find(({ files }) => files[0] === '<PATH>/ssh')!.asks[0]!]
+    const [before, after] = [ask.slice(0, -4) as string[], ask.at(-1) as string]
+    const key = ['-i', '~/key', '-o', 'IdentityFile=none', '-o', 'IdentitiesOnly=yes']
+    const ssh = process.platform === 'win32' ? 'C:\\Windows\\System32\\OpenSSH\\ssh.exe' : '/usr/bin/ssh'
+    const is = (...own: string[]): boolean => isListed(ssh, [...before, ...own, after])
+    for (const own of [['box'], ['-p', '2222', 'box'], [...key, 'me@box'], ['-p', '2222', ...key, 'box']]) assert.equal(is(...own), true, own.join(' '))
+    const wrong = [[], ['-p', 'box'], ['-p', '-l', 'box'], ['-l', 'me', 'box'], ['-i', '~/key', 'box'], [...key.slice(0, 4), 'box'], [...key, '-p', '2222', 'box'], ['-p', '22', '-p', '23', 'box'], [...key, ...key, 'box'], ['-o', 'ProxyCommand=x', 'box'], ['-J', 'other', 'box'], ['-F', '/x', 'box'], ['-oProxyCommand=x'], ['box', '-p', '2222']]
+    for (const own of wrong) assert.equal(is(...own), false, own.join(' '))
+    assert.equal(isListed(ssh, ['box', after]), false, 'nor without the rest')
   })
 
   test('is not started, and says so once', async () => {

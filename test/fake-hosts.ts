@@ -2,6 +2,7 @@
 // answer through it. Every name and figure is invented.
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
+import type { SshTo } from '../src/model.ts'
 import type { Answer } from '../src/ssh-host.ts'
 import { sshReader, type SshProcess, type StartSsh } from '../src/ssh.ts'
 import { fixtureText, flush } from './helpers.ts'
@@ -70,7 +71,7 @@ type Options = NonNullable<Parameters<typeof sshReader>[2]>['patience']
 
 /** A reader over fake connections to a host that says it is `about` and answers `answers`. What
  *  starts with \u0001 is said by a helper or by `top`, a line in each frame. */
-export function reading(answers: Answers, about = LINUX, options: Options = {}) {
+export function reading(answers: Answers, about = LINUX, options: Options = {}, to: SshTo = { alias: 'build-box' }) {
   const opened: FakeSsh[] = []
   const start: StartSsh = () => {
     const ssh = new FakeSsh()
@@ -91,7 +92,7 @@ export function reading(answers: Answers, about = LINUX, options: Options = {}) 
     })
     return ssh.child
   }
-  return { opened, reader: sshReader('build-box', '1.2.3', { start, patience: options }) }
+  return { opened, reader: sshReader(to, '1.2.3', { start, patience: options }) }
 }
 
 /** A Linux host with two cores, up for `up` seconds since the start `boot`: one core busy all the

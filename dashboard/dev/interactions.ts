@@ -28,11 +28,14 @@ after(() => browser.close())
 
 const PREFS = 'fleetstats:panel'
 /** Runs `use` on a panel of its own, with no animations unless `calm` is false. */
-async function on(shown: Shown, use: (page: Page) => Promise<void>): Promise<void> {
-  const page = await show(browser, { calm: true, ...shown })
+async function on(shown: Shown, use: (page: Page) => Promise<void>, from = browser): Promise<void> {
+  const page = await show(from, { calm: true, ...shown })
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(String(error)))
   try {
     await opened(page, shown)
     await use(page)
+    assert.deepEqual(errors, [], 'nothing fails in the page')
   } finally {
     await page.context().close()
   }
@@ -124,10 +127,26 @@ async function connect(page: Page): Promise<void> {
   await openSetup(page)
   await setup(page).getByRole('radio').first().waitFor()
 }
-/** The names there are to choose from, and where one is written: how many of them are on screen. */
+/** A field of a new host, by what it is called. */
+const fieldOf = (page: Page, name: string): Locator => setup(page).getByRole('textbox', { name: new RegExp(`^${name}`) })
+/** Presses the button that tries it, which says so itself when there is nothing to try. */
+const tryNew = (page: Page): Promise<void> => setup(page).getByRole('button', { name: 'Test the connection' }).press('Enter')
+/** What is in the fields of a new host, in their order. */
+const written = (page: Page): Promise<string[]> => setup(page).locator('.field input').evaluateAll((all) => all.map((input) => (input as HTMLInputElement).value))
+/** Puts a text where there was another, whole, as the browser does with one that is pasted. */
+const paste = (field: Locator, text: string): Promise<void> =>
+  field.evaluate((input: HTMLInputElement, text) => {
+    input.focus()
+    input.value = text
+    input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste', data: text }))
+  }, text)
+/** Goes to a new host or to the names of the configuration. */
+const showTab = (page: Page, name: 'New host' | 'From SSH config'): Promise<void> => pressSetup(page, name)
+const tab = (page: Page): Promise<string> => setup(page).getByRole('group', { name: 'How to connect to it' }).locator('[aria-pressed=true]').innerText()
+/** What there is to choose from and to write in: how many of them are on screen. */
 const asksName = (page: Page): Promise<number> => setup(page).locator('input').count()
-/** Whether the focus is where a name is written, and what is there. */
-const nameField = (page: Page): Promise<[boolean, string]> => setup(page).getByRole('textbox').evaluate((field) => [field === document.activeElement, (field as HTMLInputElement).value])
+/** Whether the focus is where the first thing is written, and what is there. */
+const nameField = (page: Page): Promise<[boolean, string]> => setup(page).getByRole('textbox').first().evaluate((field) => [field === document.activeElement, (field as HTMLInputElement).value])
 /** Opens the settings with the keyboard. */
 const press = (page: Page, name: string): Promise<void> => page.getByRole('button', { name, exact: true }).press('Enter')
 const pressSettings = async (page: Page): Promise<void> => {
@@ -936,17 +955,17 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     on({ ...at('linux-amd'), scene: 'ssh', clock: true }, async (page) => {
       await openSetup(page)
       await setup(page).getByRole('heading', { name: 'Connected over SSH' }).waitFor()
-      await setup(page).getByText('SSH name: render').waitFor()
+      await setup(page).getByText('Over SSH: render').waitFor()
       await later(page)
       assert.equal(await ink(setup(page).locator('h2 .icon')), await ink(setup(page).locator('h2:has(.icon)')), 'its icon is no greener than its title')
       assert.deepEqual([await asksName(page), await setup(page).getByRole('button', { name: /^Test/ }).count()], [0, 0])
-      await pressSetup(page, 'Change the SSH name')
+      await pressSetup(page, 'Change how it connects')
       assert.deepEqual(await nameField(page), [true, 'render'], 'it begins from the one there is')
       await setup(page).getByRole('textbox').fill('gitea')
       await pressSetup(page, 'Cancel')
-      assert.deepEqual([await asksName(page), await setup(page).getByRole('button', { name: 'Change the SSH name' }).evaluate((button) => button === document.activeElement)], [0, true])
-      await setup(page).getByText('SSH name: render').waitFor()
-      await pressSetup(page, 'Change the SSH name')
+      assert.deepEqual([await asksName(page), await setup(page).getByRole('button', { name: 'Change how it connects' }).evaluate((button) => button === document.activeElement)], [0, true])
+      await setup(page).getByText('Over SSH: render').waitFor()
+      await pressSetup(page, 'Change how it connects')
       assert.deepEqual(await nameField(page), [true, 'render'], 'and forgets what was not tested')
       assert.equal(await setup(page).getByText(/^Suggested/).count(), 0, 'nor is the one it has suggested')
       assert.deepEqual((await sshAsked(page)).map(({ name }) => name), ['fleet.ssh'])
@@ -956,14 +975,449 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.deepEqual((await sshAsked(page)).slice(1).map(({ input }) => input), [{ id: 'linux-amd', alias: 'gitea' }, { id: 'linux-amd', alias: 'gitea', anyway: false }])
     }))
 
-  test('every name is there to change the one of a host that is not among them', () =>
-    on({ ...at('laptop'), scene: 'ssh' }, async (page) => {
-      await openSetup(page)
-      await pressSetup(page, 'Change the SSH name')
-      assert.deepEqual([await nameField(page), await setup(page).getByRole('radio').count()], [[true, 'web'], ALIASES.length])
-      await setup(page).getByRole('textbox').fill('me@render')
-      await setup(page).getByText('None of the names in your SSH configuration is like that.').waitFor()
+  test('what goes first is a name when there is one for that host, and else a new one', async () => {
+    const cases: [Shown, string, string[]][] = [
+      // One that is paired, with a name like its own; and one that is read with a name.
+      [{ ...at('linux-amd'), scene: 'three' }, 'From SSH config', ['', '', '', '']],
+      [{ ...at('linux-amd'), scene: 'ssh' }, 'From SSH config', ['render', '', '', '']],
+      // One like none of them, and one with nothing to choose from.
+      [{ ...at('linux-amd'), scene: 'three', aliases: ['bastion', 'nas'] }, 'New host', ['', '', '', '']],
+      [{ ...at('linux-amd'), scene: 'three', aliases: [] }, 'New host', ['', '', '', '']],
+      // One that is read by something that was written, and one that Orca does not have, with its name.
+      [{ ...at('laptop'), scene: 'ssh' }, 'New host', ['web', '', '', '']],
+      [{ ...at('ssh-1'), scene: 'ssh' }, 'New host', ['192.0.2.30', 'git', '2222', '~/.ssh/deploy key', 'gitea']]
+    ]
+    for (const [shown, first, fields] of cases) {
+      await on(shown, async (page) => {
+        await openSetup(page)
+        const change = setup(page).getByRole('button', { name: 'Change how it connects' })
+        await setup(page).locator('.segments').or(change).waitFor()
+        if (await change.count()) await change.click()
+        assert.equal(await tab(page), first, JSON.stringify(shown))
+        await showTab(page, 'New host')
+        assert.deepEqual(await written(page), fields, 'what it has is there already')
+        await showTab(page, 'From SSH config')
+        if (shown.aliases?.length === 0) await setup(page).getByText('Your SSH configuration has no names. Write the address under New host.').waitFor()
+        else assert.equal(await setup(page).getByRole('radio').count(), (shown.aliases ?? ALIASES).length, 'and every name is there')
+      })
+    }
+    // To add one it is always a new one.
+    await on({ live: false }, async (page) => {
+      await press(page, 'Add a computer')
+      await press(page, 'Add it over SSH')
+      assert.deepEqual([await tab(page), await written(page)], ['New host', ['', '', '', '', '']])
+    })
+  })
+
+  test('a new host is written, tried and kept with its port, its key and its name', () =>
+    on({ scene: 'three', clock: true }, async (page) => {
+      await press(page, 'Add a computer')
+      await press(page, 'Add it over SSH')
+      await fieldOf(page, 'Address').fill('server.example.com')
+      assert.equal(await fieldOf(page, 'Name').getAttribute('placeholder'), 'server.example.com', 'what it is called with none')
+      await fieldOf(page, 'Username').fill('deploy')
+      await fieldOf(page, 'Port').fill('2222')
+      await fieldOf(page, 'Key file').fill('~/.ssh/deploy key')
+      await fieldOf(page, 'Name').fill('render-box')
+      await later(page)
+      assert.deepEqual((await sshAsked(page)).map(({ name }) => name), ['fleet.ssh'], 'writing connects to nothing')
+      await pressSetup(page, 'Test the connection')
+      await setup(page).getByRole('heading', { name: 'It works' }).waitFor()
+      await setup(page).getByText('Over SSH: deploy@server.example.com:2222').waitFor()
+      const to = { alias: 'deploy@server.example.com', port: 2222, key: '~/.ssh/deploy key' }
+      assert.deepEqual((await sshAsked(page)).slice(1), [{ name: 'fleet.testSsh', input: { id: null, ...to } }])
+      await pressSetup(page, 'Add this host')
+      await setup(page).waitFor({ state: 'detached' })
+      assert.deepEqual((await sshAsked(page)).at(-1), { name: 'fleet.saveSsh', input: { id: null, ...to, anyway: false, called: 'render-box' } })
+      // There is one that is called so already, and it is no problem.
+      await page.getByRole('button', { name: 'Open render-box', exact: true }).nth(1).waitFor()
     }))
+
+  test('its name is changed with the rest, and what is empty is left for ssh to know', () =>
+    on({ ...at('ssh-1'), scene: 'ssh', clock: true }, async (page) => {
+      await openSetup(page)
+      await setup(page).getByText('Over SSH: git@192.0.2.30:2222').waitFor()
+      await pressSetup(page, 'Change how it connects')
+      for (const name of ['Username', 'Port', 'Key file']) await fieldOf(page, name).fill('')
+      await fieldOf(page, 'Name').fill('  Attic  ')
+      await fieldOf(page, 'Name').press('Enter')
+      await pressSetup(page, 'Save and start reading it')
+      await setup(page).waitFor({ state: 'detached' })
+      assert.deepEqual((await sshAsked(page)).slice(1).map(({ input }) => input), [{ id: 'ssh-1', alias: '192.0.2.30' }, { id: 'ssh-1', alias: '192.0.2.30', anyway: false, called: 'Attic' }])
+    }))
+
+  test('one that Orca has is called what Orca says, and there is no other name to give it', () =>
+    on({ ...at('linux-amd'), scene: 'three', aliases: [] }, async (page) => {
+      await openSetup(page)
+      await paste(fieldOf(page, 'Address'), 'me@server')
+      assert.equal(await fieldOf(page, 'Name').count(), 0)
+      await pressSetup(page, 'Test the connection')
+      await pressSetup(page, 'Save and start reading it')
+      await setup(page).waitFor({ state: 'detached' })
+      assert.deepEqual((await sshAsked(page)).at(-1)!.input, { id: 'linux-amd', alias: 'me@server', anyway: false })
+    }))
+
+  test('what is pasted in the address goes where it goes, and what is written there does once the person leaves it', () =>
+    on({ scene: 'three', clock: true }, async (page) => {
+      await press(page, 'Add a computer')
+      await press(page, 'Add it over SSH')
+      const address = fieldOf(page, 'Address')
+      await paste(address, 'ssh -p 2222 -i "~/.ssh/my key" deploy@server')
+      assert.deepEqual(await written(page), ['server', 'deploy', '2222', '~/.ssh/my key', ''])
+      // What it does not say stays, and it is the last word on the rest.
+      await paste(address, 'root@[2001:db8::5]')
+      assert.deepEqual(await written(page), ['2001:db8::5', 'root', '2222', '~/.ssh/my key', ''])
+      await address.fill('')
+      await address.pressSequentially('me@nas:22')
+      assert.deepEqual(await written(page), ['me@nas:22', 'root', '2222', '~/.ssh/my key', ''], 'nothing moves as it is written')
+      assert.equal(await setup(page).getByRole('button', { name: 'Test the connection' }).getAttribute('aria-disabled'), 'false')
+      await page.keyboard.press('Tab')
+      assert.deepEqual(await written(page), ['nas', 'me', '22', '~/.ssh/my key', ''])
+      // What is not understood stays as it was, and that is said there: no option is left out in silence.
+      await paste(address, 'ssh -J bastion me@server')
+      assert.deepEqual(await written(page), ['ssh -J bastion me@server', 'me', '22', '~/.ssh/my key', ''])
+      await setup(page).getByText('Only -p, -l and -i are understood here.').waitFor()
+      await address.press('Enter')
+      await later(page)
+      assert.deepEqual((await sshAsked(page)).map(({ name }) => name), ['fleet.ssh'])
+      // Written and sent with Enter, without leaving it.
+      await address.fill('me@server:2222')
+      await address.press('Enter')
+      await setup(page).getByRole('heading', { name: 'It works' }).waitFor()
+      assert.deepEqual((await sshAsked(page)).at(-1)!.input, { id: null, alias: 'me@server', port: 2222, key: '~/.ssh/my key' })
+    }))
+
+  test('what is wrong is said beside its own field, once the person leaves it or tries, and the focus goes there', () =>
+    on({ scene: 'three', clock: true }, async (page) => {
+      await press(page, 'Add a computer')
+      await press(page, 'Add it over SSH')
+      const said = (name: string): Promise<string | null> => fieldOf(page, name).evaluate((field) => (field.getAttribute('aria-invalid') === 'true' ? document.getElementById(field.getAttribute('aria-describedby')!)!.innerText : null))
+      await fieldOf(page, 'Address').fill('server')
+      await fieldOf(page, 'Key file').pressSequentially('key')
+      assert.equal(await said('Key file'), null, 'not while it is being written')
+      await fieldOf(page, 'Port').fill('70000')
+      assert.deepEqual([await said('Key file'), await said('Port')], ['Write the whole path, from C:\\ or ~/', null])
+      await fieldOf(page, 'Username').fill('two words')
+      await tryNew(page)
+      assert.deepEqual([await said('Username'), await said('Port'), await said('Address')], ['Only letters, digits and . _ - @', 'From 1 to 65535', null])
+      assert.equal(await fieldOf(page, 'Username').evaluate((field) => field === document.activeElement), true, 'the first that is wrong')
+      // It goes as soon as it is right.
+      await fieldOf(page, 'Username').fill('me')
+      assert.equal(await said('Username'), null)
+      await fieldOf(page, 'Port').fill('')
+      await fieldOf(page, 'Key file').fill('"C:\\Users\\me\\my key"')
+      assert.deepEqual([await said('Port'), await said('Key file')], [null, null])
+      // With no address there is nothing to say, only where to write it.
+      await fieldOf(page, 'Address').fill('')
+      await tryNew(page)
+      assert.equal(await fieldOf(page, 'Address').evaluate((field) => field === document.activeElement), true)
+      await later(page)
+      assert.deepEqual((await sshAsked(page)).map(({ name }) => name), ['fleet.ssh'])
+      await fieldOf(page, 'Address').fill('server')
+      await pressSetup(page, 'Test the connection')
+      await setup(page).getByRole('heading', { name: 'It works' }).waitFor()
+      assert.deepEqual((await sshAsked(page)).at(-1)!.input, { id: null, alias: 'me@server', key: 'C:\\Users\\me\\my key' })
+    }))
+
+  test('what the fields show is what is connected to, whatever is pasted over what there was', async () => {
+    // A browser of its own, with a clipboard of its own: the others copy too.
+    const own = await launch()
+    try {
+      for (const how of ['the keyboard', 'the menu']) await on({ scene: 'three' }, async (page) => {
+        await press(page, 'Add a computer')
+        await press(page, 'Add it over SSH')
+        const keys = await page.context().newCDPSession(page)
+        /** Leaves `text` where there was another, as a person does. */
+        const over = async (name: string, text: string): Promise<void> => {
+          await page.evaluate((text) => {
+            const area = document.body.appendChild(Object.assign(document.createElement('textarea'), { value: text }))
+            area.select()
+          }, text)
+          await page.keyboard.press('ControlOrMeta+C')
+          await page.evaluate(() => document.querySelector('textarea')!.remove())
+          await fieldOf(page, name).focus()
+          await page.keyboard.press('ControlOrMeta+A')
+          if (how === 'the keyboard') await page.keyboard.press('ControlOrMeta+V')
+          else await keys.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', commands: ['paste'] })
+        }
+        for (const [name, text] of [['Address', 'server'], ['Username', 'me'], ['Port', '22'], ['Key file', '~/.ssh/key'], ['Name', 'attic']] as const) await fieldOf(page, name).fill(text)
+        // All that is there comes to what there was, or has it.
+        const pasted: [string, string, string[]][] = [
+          ['Address', 'deploy@server:2222', ['server', 'deploy', '2222', '~/.ssh/key', 'attic']],
+          ['Address', 'ssh -p 2200 server', ['server', 'deploy', '2200', '~/.ssh/key', 'attic']],
+          ['Username', ' deploy ', ['server', 'deploy', '2200', '~/.ssh/key', 'attic']],
+          ['Port', ' 02200', ['server', 'deploy', '2200', '~/.ssh/key', 'attic']],
+          ['Key file', '"~/.ssh/key"', ['server', 'deploy', '2200', '~/.ssh/key', 'attic']],
+          ['Name', '  attic ', ['server', 'deploy', '2200', '~/.ssh/key', 'attic']]
+        ]
+        for (const [name, text, shows] of pasted) {
+          await over(name, text)
+          assert.deepEqual(await written(page), shows, `${text}, with ${how}`)
+        }
+        await fieldOf(page, 'Username').fill('root')
+        await fieldOf(page, 'Username').press('Enter')
+        await setup(page).getByRole('heading', { name: 'It works' }).waitFor()
+        assert.deepEqual((await sshAsked(page)).at(-1)!.input, { id: null, alias: 'root@server', port: 2200, key: '~/.ssh/key' })
+      }, own)
+    } finally {
+      await own.close()
+    }
+  })
+
+  test('what is written in a field is there as it is used once the person leaves it', () =>
+    on({ scene: 'three' }, async (page) => {
+      await press(page, 'Add a computer')
+      await press(page, 'Add it over SSH')
+      for (const [name, text, shows] of [['Address', ' server ', 'server'], ['Username', ' me', 'me'], ['Port', '0022', '22'], ['Key file', '"C:\\Users\\me\\my key"', 'C:\\Users\\me\\my key'], ['Name', ' the  attic ', 'the attic']] as const) {
+        await fieldOf(page, name).fill(text)
+        await page.keyboard.press('Tab')
+        assert.equal(await fieldOf(page, name).inputValue(), shows)
+      }
+    }))
+
+  test('a word that is accepted with Enter, as in Japanese or Chinese, does not start the test', () =>
+    on({ scene: 'three', clock: true }, async (page) => {
+      await press(page, 'Add a computer')
+      await press(page, 'Add it over SSH')
+      await fieldOf(page, 'Address').fill('server')
+      const enter = (isComposing: boolean): Promise<unknown> => fieldOf(page, 'Name').evaluate((field, isComposing) => field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing, bubbles: true })), isComposing)
+      await enter(true)
+      await later(page)
+      assert.deepEqual((await sshAsked(page)).map(({ name }) => name), ['fleet.ssh'])
+      await enter(false)
+      await setup(page).getByRole('heading', { name: 'It works' }).waitFor()
+    }))
+
+  test('nothing is said of what is being written after going from one tab to the other', () =>
+    on({ ...at('linux-amd'), scene: 'three' }, async (page) => {
+      await connect(page)
+      await showTab(page, 'New host')
+      // Past one that is left empty too.
+      await fieldOf(page, 'Key file').focus()
+      await fieldOf(page, 'Address').focus()
+      const wrong = (): Promise<number> => setup(page).locator('[aria-invalid=true]').count()
+      for (const letter of 'ssh -p 22 me@server') {
+        await page.keyboard.type(letter)
+        assert.equal(await wrong(), 0, await fieldOf(page, 'Address').inputValue())
+      }
+      await fieldOf(page, 'Key file').pressSequentially('key')
+      assert.equal(await wrong(), 0)
+      await showTab(page, 'From SSH config')
+      await showTab(page, 'New host')
+      assert.equal(await wrong(), 1, 'what was written there is')
+      // One that is begun again from nothing is being written.
+      await fieldOf(page, 'Key file').fill('')
+      await fieldOf(page, 'Key file').pressSequentially('k')
+      assert.equal(await wrong(), 0)
+    }))
+
+  test('what was written is still there after closing, until it is saved or the person takes it out', async () => {
+    await on({ scene: 'three', clock: true }, async (page) => {
+      await press(page, 'Add a computer')
+      const open = (): Promise<void> => press(page, 'Add it over SSH')
+      await open()
+      const names = ['Address', 'Username', 'Port', 'Key file', 'Name']
+      const texts = ['server', 'me', '2222', 'key', 'attic']
+      for (const [i, name] of names.entries()) await fieldOf(page, name).fill(texts[i]!)
+      // With the focus in each of them, and nothing fails in the page (`on`).
+      for (const name of names) {
+        await fieldOf(page, name).focus()
+        await page.keyboard.press('Escape')
+        await setup(page).waitFor({ state: 'detached' })
+        await open()
+        assert.deepEqual(await written(page), texts, name)
+      }
+      await pressSetup(page, 'Close')
+      await open()
+      assert.deepEqual([await written(page), await setup(page).getByText('Write the whole path').count()], [texts, 1], 'with what is wrong')
+      await fieldOf(page, 'Key file').fill('')
+      await fieldOf(page, 'Key file').press('Enter')
+      await setup(page).getByRole('heading', { name: 'It works' }).waitFor()
+      await page.keyboard.press('Escape')
+      await setup(page).waitFor({ state: 'detached' })
+      await open()
+      assert.deepEqual(await written(page), ['server', 'me', '2222', '', 'attic'], 'also when it was tried, and it is tried again')
+      await tryNew(page)
+      await pressSetup(page, 'Add this host')
+      await setup(page).waitFor({ state: 'detached' })
+      await press(page, 'Add a computer')
+      await open()
+      assert.deepEqual(await written(page), ['', '', '', '', ''])
+      // It is nowhere but in memory.
+      assert.ok(!(await page.evaluate(() => JSON.stringify(localStorage))).includes('attic'))
+    })
+    // Of one that is there, what was written of it, and not of another.
+    await on({ ...at('ssh-1'), scene: 'ssh' }, async (page) => {
+      const change = async (): Promise<void> => {
+        await openSetup(page)
+        await setup(page).getByText('Over SSH: git@192.0.2.30:2222').waitFor()
+        await pressSetup(page, 'Change how it connects')
+      }
+      await change()
+      await fieldOf(page, 'Port').fill('2200')
+      await page.keyboard.press('Escape')
+      await setup(page).waitFor({ state: 'detached' })
+      // To add one there is nothing of that, nor here of what is written there.
+      await page.keyboard.press('Escape')
+      await page.locator('[data-layer="page"]').waitFor({ state: 'detached' })
+      await press(page, 'Add a computer')
+      await press(page, 'Add it over SSH')
+      assert.deepEqual(await written(page), ['', '', '', '', ''])
+      await fieldOf(page, 'Address').fill('server')
+      for (const layer of ['setup', 'add']) {
+        await page.keyboard.press('Escape')
+        await page.locator(`[data-layer="${layer}"]`).waitFor({ state: 'detached' })
+      }
+      await press(page, 'Open gitea')
+      await change()
+      assert.deepEqual(await written(page), ['192.0.2.30', 'git', '2200', '~/.ssh/deploy key', 'gitea'])
+      await pressSetup(page, 'Cancel')
+      await pressSetup(page, 'Close')
+      await change()
+      assert.equal(await fieldOf(page, 'Port').inputValue(), '2222', 'which Cancel takes out')
+    })
+  })
+
+  test('what was left written of a host comes back only to change it: the rest of its sheet is of how it is connected to', async () => {
+    const open = async (page: Page): Promise<void> => {
+      await openSetup(page)
+      await setup(page).getByText('Over SSH: pi', { exact: true }).waitFor()
+    }
+    const close = async (page: Page): Promise<void> => {
+      await page.keyboard.press('Escape')
+      await setup(page).waitFor({ state: 'detached' })
+    }
+    for (const ssh of ['same', 'refused'] as const) {
+      await on({ ...at('small'), scene: 'ssh', ssh }, async (page) => {
+        await open(page)
+        await pressSetup(page, 'Change how it connects')
+        await showTab(page, 'New host')
+        await paste(fieldOf(page, 'Address'), 'other.example.org:2200')
+        // Also when it is closed again with nothing done.
+        for (let i = 0; i < 2; i += 1) {
+          await close(page)
+          await open(page)
+        }
+        await pressSetup(page, 'Test it again')
+        await setup(page).getByRole('heading', { name: ssh === 'same' ? /^It works/ : 'It is on, but takes no SSH connections' }).waitFor()
+        await setup(page).getByText('Over SSH: pi', { exact: true }).waitFor()
+        assert.deepEqual((await sshAsked(page)).at(-1), { name: 'fleet.testSsh', input: { id: 'small', alias: 'pi' } })
+        if (ssh === 'same') {
+          await pressSetup(page, 'Keep reading it')
+          await setup(page).waitFor({ state: 'detached' })
+          assert.deepEqual((await sshAsked(page)).at(-1), { name: 'fleet.saveSsh', input: { id: 'small', alias: 'pi', anyway: false } })
+          await open(page)
+        }
+        // That was neither tried nor saved: it is still there.
+        await pressSetup(page, 'Change how it connects')
+        assert.deepEqual([await tab(page), (await written(page)).slice(0, 3)], ['New host', ['other.example.org', '', '2200']])
+        if (ssh !== 'same') return
+        await tryNew(page)
+        await pressSetup(page, 'Save and start reading it')
+        await setup(page).waitFor({ state: 'detached' })
+        await openSetup(page)
+        await setup(page).getByText('Over SSH: other.example.org:2200').waitFor()
+        await pressSetup(page, 'Change how it connects')
+        await pressSetup(page, 'Cancel')
+        await setup(page).getByText('Over SSH: other.example.org:2200').waitFor()
+      })
+    }
+  })
+
+  test('how a host is connected to is not changed without knowing what it has, and nothing of that is lost', () =>
+    on({ ...at('ssh-1'), scene: 'ssh', clock: true }, async (page) => {
+      await page.evaluate(() => {
+        const { plugin } = window.fake.orca
+        const usual = plugin.request
+        // It fails twice, and the third time it says nothing of this host.
+        let asked = 0
+        plugin.request = (name, ...rest) => (name !== 'fleet.ssh' || (asked += 1) > 3 ? usual(name, ...rest) : asked < 3 ? Promise.reject(new Error('busy')) : Promise.resolve({ chosen: [], aliases: ['nas'] }))
+      })
+      await openSetup(page)
+      await setup(page).getByRole('heading', { name: 'Connected over SSH' }).waitFor()
+      for (let i = 0; i < 2; i += 1) {
+        await pressSetup(page, 'Change how it connects')
+        await setup(page).getByText('Orca did not say how this host is connected to').waitFor()
+        assert.equal(await asksName(page), 0, 'there is nowhere to write over it')
+        await pressSetup(page, 'Cancel')
+      }
+      // Each time it is asked again.
+      await pressSetup(page, 'Change how it connects')
+      await fieldOf(page, 'Address').waitFor()
+      assert.deepEqual(await written(page), ['192.0.2.30', 'git', '2222', '~/.ssh/deploy key', 'gitea'])
+      await fieldOf(page, 'Port').fill('')
+      await tryNew(page)
+      await pressSetup(page, 'Save and start reading it')
+      await setup(page).waitFor({ state: 'detached' })
+      assert.deepEqual((await sshAsked(page)).at(-1)!.input, { id: 'ssh-1', alias: 'git@192.0.2.30', key: '~/.ssh/deploy key', anyway: false, called: 'gitea' })
+    }))
+
+  test('something wrong in a field does not take from under the pointer a button that is being pressed', () =>
+    on({ scene: 'three', live: false, clock: true }, async (page) => {
+      await press(page, 'Add a computer')
+      await press(page, 'Add it over SSH')
+      for (const name of ['From SSH config', 'Close']) {
+        await fieldOf(page, 'Key file').fill('key')
+        const button = setup(page).getByRole('button', { name })
+        const { x, y, width, height } = (await button.boundingBox())!
+        await page.mouse.move(x + width / 2, y + height / 2)
+        await page.mouse.down()
+        await later(page)
+        assert.deepEqual(await button.boundingBox(), { x, y, width, height }, name)
+        await page.mouse.up()
+        if (name === 'Close') await setup(page).waitFor({ state: 'detached' })
+        else {
+          assert.equal(await tab(page), name)
+          await showTab(page, 'New host')
+          await setup(page).getByText('Write the whole path').waitFor()
+        }
+      }
+    }))
+
+  test('what is written in one tab is still there on coming back from the other, and only what is in front is tried', () =>
+    on({ ...at('linux-amd'), scene: 'three', clock: true }, async (page) => {
+      await connect(page)
+      await setup(page).getByRole('radio', { name: 'gitea' }).click()
+      await showTab(page, 'New host')
+      await fieldOf(page, 'Address').fill('server')
+      await fieldOf(page, 'Port').fill('99999')
+      await showTab(page, 'From SSH config')
+      assert.deepEqual([await setup(page).getByRole('textbox').inputValue(), await setup(page).getByRole('radio', { checked: true }).inputValue()], ['gitea', 'gitea'])
+      await showTab(page, 'New host')
+      assert.deepEqual(await written(page), ['server', '', '99999', ''])
+      await setup(page).getByText('From 1 to 65535').waitFor()
+      await showTab(page, 'From SSH config')
+      await pressSetup(page, 'Test the connection')
+      await setup(page).getByRole('heading', { name: 'It works, and matches render-box' }).waitFor()
+      assert.deepEqual((await sshAsked(page)).slice(1), [{ name: 'fleet.testSsh', input: { id: 'linux-amd', alias: 'gitea' } }])
+      // Going back to what was asked, both are as they were.
+      await pressSetup(page, 'Change how it connects')
+      assert.deepEqual([await tab(page), await nameField(page)], ['From SSH config', [true, 'gitea']])
+      await showTab(page, 'New host')
+      assert.deepEqual(await written(page), ['server', '', '99999', ''])
+      // A name that is searched and is not one cannot be tried.
+      await showTab(page, 'From SSH config')
+      await setup(page).getByRole('textbox').fill('me@gitea')
+      await setup(page).getByText('None of the names in your SSH configuration is like that. Write the address under New host.').waitFor()
+      await setup(page).getByRole('textbox').press('Enter')
+      await later(page)
+      assert.equal((await sshAsked(page)).length, 2)
+    }))
+
+  test('what to write in a terminal has all that the host was given, whole and as that system takes it', async () => {
+    for (const [scene, key] of [['three', 'C:\\Users\\some one\\key'], ['one', '/Users/someone/my key']] as const) {
+      await on({ scene, ssh: 'key-unknown', live: false, width: 264 }, async (page) => {
+        await press(page, 'Add a computer')
+        await press(page, 'Add it over SSH')
+        await paste(fieldOf(page, 'Address'), `ssh -p 2222 -i "${key}" deploy@server.example.com`)
+        await pressSetup(page, 'Test the connection')
+        const code = setup(page).locator('.said code')
+        await code.waitFor()
+        assert.equal(await code.innerText(), `ssh -p 2222 -i "${key}" -o IdentityFile=none -o IdentitiesOnly=yes deploy@server.example.com`)
+        assert.deepEqual(await code.evaluate((node) => [node.scrollWidth - node.clientWidth, node.scrollHeight - node.clientHeight]), [0, 0], 'to the end')
+      })
+    }
+  })
 
   test('what is wrong with a host comes first, and its name is tested again without writing it', async () => {
     for (const [id, alias, wrong] of [['server', 'db02', 'Its key has changed'], ['laptop', 'web', 'Its hostname is now laptop']] as const) {
@@ -1004,7 +1458,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await row.press('Enter')
       await setup(page).getByRole('radio').first().waitFor()
       assert.deepEqual(await layers(page), ['setup'], 'what is behind cannot be used')
-      await page.keyboard.press('Tab')
+      // Past what closes it and the two tabs.
+      for (let i = 0; i < 3; i += 1) await page.keyboard.press('Tab')
       await page.keyboard.type('git')
       assert.equal(await setup(page).getByRole('radio').count(), 1, 'what is written leaves only the names that have it')
       await page.keyboard.press('Tab')
@@ -1016,7 +1471,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.equal(await inFront(), 'status', 'the focus is on what came, which a screen reader says')
       await page.keyboard.press('Tab')
       assert.equal(await inFront(), 'Save and start reading it', 'and then on what can be done')
-      await setup(page).getByRole('button', { name: 'Change the SSH name' }).press('Enter')
+      await setup(page).getByRole('button', { name: 'Change how it connects' }).press('Enter')
       await setup(page).getByRole('radio', { checked: true }).waitFor()
       assert.deepEqual(await nameField(page), [true, 'gitea'])
       await page.keyboard.press('Escape')
@@ -1056,14 +1511,10 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await connect(page)
       await tryName(page)
       await setup(page).getByRole('heading', { name: 'Connecting to render…' }).waitFor()
-      await pressSetup(page, 'Change the SSH name')
-      await setup(page).getByRole('textbox').fill('me@192.0.2.7')
+      await pressSetup(page, 'Change how it connects')
+      await setup(page).getByRole('textbox').fill('gitea')
       await setup(page).getByRole('button', { name: 'Test the connection' }).waitFor()
       await setup(page).getByRole('textbox').fill('two words')
-      await setup(page).getByText('Only a name or an address').waitFor()
-      // Where the rest goes, with something to begin from.
-      assert.match(await setup(page).locator('code').innerText(), /^Host my-server\n +HostName /)
-      await setup(page).getByRole('textbox').press('Enter')
       await later(page)
       assert.equal((await sshAsked(page)).filter(({ name }) => name === 'fleet.testSsh').length, 1)
     }))
@@ -1161,6 +1612,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       const add = async (from: 'overview' | 'settings', name: string): Promise<void> => {
         await adder(page, from).click()
         await adding(page).getByRole('button', { name: 'Add it over SSH' }).click()
+        await showTab(page, 'From SSH config')
         await tryName(page, name)
         await pressSetup(page, 'Add this host')
         await adding(page).waitFor({ state: 'detached' })
@@ -1415,7 +1867,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       // How it is connected to can still be taken away, but there is nothing to try a name for.
       await setup(page).getByRole('heading', { name: 'render', exact: true }).waitFor()
       await setup(page).getByRole('button', { name: 'Stop reading it over SSH' }).waitFor()
-      assert.deepEqual([await setup(page).getByRole('button', { name: 'Change the SSH name' }).count(), await setup(page).getByText(/any more/).count()], [0, 0])
+      assert.deepEqual([await setup(page).getByRole('button', { name: 'Change how it connects' }).count(), await setup(page).getByText(/any more/).count()], [0, 0])
       await pressSetup(page, 'Close')
       // Its page is on its way until it takes too long.
       await page.clock.runFor(10_000)
@@ -1431,7 +1883,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   test('a host that goes away while its name is chosen leaves something in the sheet, and what was written', async () => {
     await on({ ...at('linux-amd'), scene: 'ssh', clock: true }, async (page) => {
       await openSetup(page)
-      await pressSetup(page, 'Change the SSH name')
+      await pressSetup(page, 'Change how it connects')
       await setup(page).getByRole('textbox').fill('gitea')
       await page.evaluate(() => window.fake.startOver())
       await setup(page).getByRole('heading', { name: 'Read over SSH' }).waitFor()
@@ -1543,8 +1995,11 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       for (const name of ['fleet.ssh', 'fleet.testSsh']) await answers(page, name, 'never')
       await page.locator('[data-layer="page"]').getByRole('button', { name: 'Options' }).click()
       await page.getByRole('menuitem', { name: 'SSH connection' }).click()
+      await setup(page).locator('.segments').waitFor()
+      await showTab(page, 'From SSH config')
       await setup(page).getByText('Orca did not give the names').waitFor()
-      await setup(page).getByRole('textbox').fill('render')
+      await showTab(page, 'New host')
+      await fieldOf(page, 'Address').fill('render')
       await pressSetup(page, 'Test the connection')
       await setup(page).getByText('Orca did not answer.').waitFor()
       await page.keyboard.press('Escape')
@@ -4617,6 +5072,18 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         }
         await fits('setup')
         await tryName(page)
+        await setup(page).getByRole('status').getByRole('heading').waitFor()
+        await fits('setup')
+        await pressSetup(page, 'Change how it connects')
+        await showTab(page, 'New host')
+        for (const text of ['ssh -J bastion server', 'CORP\\a-long-user@a-name-that-is-much-longer-than-any-panel-has-room-for-in-one-line.example.com:99999']) {
+          await paste(fieldOf(page, 'Address'), text)
+          await fieldOf(page, 'Key file').fill('%$!#;&{}[]"<>|')
+          await fieldOf(page, 'Address').focus()
+          await fits('setup')
+        }
+        await paste(fieldOf(page, 'Address'), `ssh -p 2222 -i "C:\\Users\\${'a long folder '.repeat(6)}key" deploy@a-name-that-is-much-longer-than-any-panel-has-room-for-in-one-line.example.com`)
+        await pressSetup(page, 'Test the connection')
         await setup(page).getByRole('status').getByRole('heading').waitFor()
         await fits('setup')
         await page.keyboard.press('Escape')

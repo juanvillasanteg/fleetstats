@@ -1,6 +1,8 @@
 // Which hosts are read over SSH: the ones the person has chosen in the panel, and no other. That a
 // host is paired with Orca is not a choice, nor is an alias that is like its name: one is only
-// connected to once it is here, or when the person presses the button that tests it.
+// connected to once it is here, or when the person presses the button that tests it. How each one is
+// connected to is an alias of the person's SSH configuration, or an address with its username, its port and
+// where its key is (src/ssh-to.ts).
 //
 // Where the choice is kept: in the store Orca gives each plugin (`storage:own`). An update leaves it
 // alone, only this computer has it, Orca writes it whole or not at all, and it goes when the plugin
@@ -10,21 +12,27 @@
 // a name the manifest does not have, so that no settings page shows it. The newer of the two is the
 // good one, and mends the other.
 //
-// An alias is private to this computer. It is given only to the panel, when it asks for it: never to
-// the log, which any paired computer can read, nor in the error of anything.
+// How a host is connected to is private to this computer, where its key is above all. It is given only to the
+// panel, when it asks for it, and to what reads the host: never to the log, which any paired computer can
+// read, nor in the error of anything. The rest of the worker knows no more of a host than `Chosen`.
 import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { decodeBeacon } from './beacon.ts'
-import { COUNT_LIMITS, isEnvironmentId, isSshAlias } from './bounds.ts'
-import type { SshProblem, SshSetup, SshSize, SshTest } from './model.ts'
+import { clipText, COUNT_LIMITS, isEnvironmentId, oneLine, TEXT_LIMITS } from './bounds.ts'
+import type { SshProblem, SshSetup, SshSize, SshTest, SshTo } from './model.ts'
 import { record } from './parse.ts'
 import { isSameSize, isSure } from './same-host.ts'
-import { problemOf, type RemoteReader } from './ssh.ts'
+import { problemOf, sshToHere, type RemoteReader } from './ssh.ts'
+import { calledOf, isSameTo, placeOf } from './ssh-to.ts'
 
 /** `only`: it is there whether Orca has it or not. The person added it without Orca, and may have said
- *  since which of Orca's own it is (`join`): `isAdded` tells one from the other. */
-export type Kept = { alias: string; only: boolean; /** What it called itself when it was chosen; null when that is not known. */ name: string | null }
+ *  since which of Orca's own it is (`join`): `isAdded` tells one from the other. `called`: the name that
+ *  the person gave it. */
+type Kept = { to: SshTo; only: boolean; /** What it called itself when it was chosen; null when that is not known. */ name: string | null; called?: string }
+/** What the rest of the worker knows of a host that was chosen. `called`: that name or, with none, what it is
+ *  connected to, which is as private as that is. */
+export type Chosen = Pick<Kept, 'only' | 'name'> & { called: string }
 type Hosts = Map<string, Kept>
 type Copy = { rev: number; hosts: Hosts }
 
@@ -35,10 +43,11 @@ export type SshSaved = 'kept' | 'untested' | 'full' | 'failed'
 export type SshStore = { storage: Pick<OrcaWorkerApi['storage'], 'get' | 'set'>; settings: Pick<OrcaWorkerApi['settings'], 'get' | 'set'> }
 
 export type SshEvents = {
-  /** Host `id` is read with another alias from now on, or not over SSH any more. */
-  onChange?: (id: string) => void
-  /** The alias that host `id` is read with has been tried by the person: it answers, and is the same
-   *  computer as far as is known or the person says so, or else why it does not. */
+  /** Host `id` is connected to in another way from now on, or not over SSH any more. `isSame`: it is only
+   *  called something else. */
+  onChange?: (id: string, isSame: boolean) => void
+  /** What host `id` is read with has been tried by the person: it answers, and is the same computer as far
+   *  as is known or the person says so, or else why it does not. */
   onTried?: (id: string, problem: SshProblem | null) => void
   /** Host `from` is `to` from now on (`join`): it is kept so, and neither has been read since. */
   onJoined?: (from: string, to: string) => void
@@ -46,8 +55,8 @@ export type SshEvents = {
 }
 
 export type SshDeps = {
-  /** Makes what reads the host the person connects to as `alias`. */
-  reader: (alias: string) => RemoteReader
+  /** Makes what reads the host the person connects to so. */
+  reader: (to: SshTo) => RemoteReader
   /** The names in the person's SSH configuration. */
   aliases: () => Promise<string[]>
   /** What `ssh-hosts.json` has, from before the choice was made in the panel. */
@@ -64,16 +73,28 @@ const ANSWERS_MAX = 16
 /** The hosts in what was kept, leaving out only what is not one. */
 function hostsIn(value: unknown): Hosts {
   const hosts: Hosts = new Map()
-  for (const [id, kept] of Object.entries(record(value))) {
-    // As it was in ssh-hosts.json, or as it is kept now.
-    const { alias, only, name } = typeof kept === 'string' ? { alias: kept, only: false, name: null } : record(kept)
-    if (hosts.size < SSH_HOSTS_MAX && isEnvironmentId(id) && isSshAlias(alias)) hosts.set(id, { alias, only: only === true, name: nameIn(name) })
+  for (const [id, one] of Object.entries(record(value))) {
+    // As it was in ssh-hosts.json, or as it is kept now (keptOf).
+    const kept = typeof one === 'string' ? { alias: one } : record(one)
+    const to = sshToHere(kept.to ?? kept)
+    if (hosts.size < SSH_HOSTS_MAX && isEnvironmentId(id) && to) hosts.set(id, { to, only: kept.only === true, name: nameIn(kept.name), ...calledIn(kept.called) })
   }
   return hosts
 }
 
+/** How a host is kept. One with only an alias, as all were at first. One with a port or a key has them in
+ *  another place, `to`: a FleetStats that does not know of it finds no alias and leaves the host out, where
+ *  with one it would connect to the same address by another port. */
+const keptOf = ({ to, ...rest }: Kept): Omit<Kept, 'to'> & (SshTo | { to: SshTo }) => (to.port === undefined && to.key === undefined ? { ...to, ...rest } : { to, ...rest })
+
 /** What a host calls itself, when it is a name: it can answer anything. */
 const nameIn = (name: unknown): string | null => (typeof name === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name) ? name : null)
+
+/** The name that a person gave to a host; nothing when there is none. */
+function calledIn(value: unknown): { called?: string } {
+  const called = clipText(typeof value === 'string' ? oneLine(value) : '', TEXT_LIMITS.label).trim()
+  return called ? { called } : {}
+}
 
 function copyIn(value: unknown): Copy | null {
   const { rev, hosts } = record(value)
@@ -90,27 +111,27 @@ const ADDED = 'ssh-'
 /** Whether a host is one of those, going by its id alone: Orca's own are UUIDs. */
 export const isAdded = (id: string): boolean => id.startsWith(ADDED)
 
-/** The host that was added before with an alias, if any. */
-const addedAs = (alias: string, hosts: Hosts): string | null => [...hosts].find(([, kept]) => kept.only && kept.alias === alias)?.[0] ?? null
+/** The host that was added before and is the same one, if any. */
+const addedAs = (to: SshTo, hosts: Hosts): string | null => [...hosts].find(([, kept]) => kept.only && placeOf(kept.to) === placeOf(to))?.[0] ?? null
 
-/** What a test was of: an alias, for one host. */
-const testOf = (id: string | null, alias: string): string => `${id ?? ''} ${alias}`
+/** What a test was of: a way to connect, for one host. */
+const testOf = (id: string | null, { alias, port, key }: SshTo): string => JSON.stringify([id, alias, port, key])
 
 export class SshHosts {
   /** What reads each chosen host. It is the same map for as long as this lives. */
   readonly readers = new Map<string, RemoteReader>()
   private readonly deps: SshDeps
   private readonly store: SshStore
-  private readonly onChange: (id: string) => void
+  private readonly onChange: (id: string, isSame: boolean) => void
   private readonly onTried: (id: string, problem: SshProblem | null) => void
   private readonly onJoined: (from: string, to: string) => void
   private readonly log: (message: string) => void
   private kept: Copy = { rev: 0, hosts: new Map() }
   /** One change after another, each from what the last one left. */
   private turn: Promise<unknown> = Promise.resolve()
-  /** The connections there are to test an alias, the oldest first. */
+  /** The connections there are to test a host, the oldest first. */
   private readonly testing = new Set<RemoteReader>()
-  /** The aliases that answered their last test, by the host each was for (`testOf`). `sure`: it is as
+  /** What answered its last test, by the host each was for (`testOf`). `sure`: it is as
    *  the one Orca has, as far as there is anything to compare. */
   private readonly answered = new Map<string, { sure: boolean; name: string | null }>()
   private stopped = false
@@ -124,9 +145,10 @@ export class SshHosts {
     this.log = log
   }
 
-  /** How host `id` was chosen; undefined when it was not. */
-  keptAs(id: string): Kept | undefined {
-    return this.kept.hosts.get(id)
+  /** Host `id` as it was chosen; undefined when it was not. */
+  keptAs(id: string): Chosen | undefined {
+    const kept = this.kept.hosts.get(id)
+    return kept && { only: kept.only, name: kept.name, called: calledOf(kept.to, kept.called) }
   }
 
   /** Has the readers of what was chosen before, connecting to none. What cannot be read now is read
@@ -138,16 +160,16 @@ export class SshHosts {
   /** Everything the panel needs to choose. */
   async setup(): Promise<SshSetup> {
     const [aliases] = await Promise.all([this.deps.aliases().catch(() => []), this.load()])
-    return { chosen: [...this.kept.hosts].map(([id, { alias }]) => ({ id, alias })), aliases }
+    return { chosen: [...this.kept.hosts].map(([id, { to, called }]) => ({ id, ...to, ...(called !== undefined && { called }) })), aliases }
   }
 
-  /** Connects to `alias` once, reads it and closes it. `known` asks Orca how much there is of the host
+  /** Connects to a host once, reads it and closes it. `known` asks Orca how much there is of the host
    *  it is for, which is null when it does not say; and it is null itself for one that Orca does not
    *  have. */
-  async test(id: string | null, alias: string, known: (() => Promise<SshSize | null>) | null): Promise<SshTest> {
-    const came = await this.attempt(id, alias, known)
-    const own = id ?? addedAs(alias, this.kept.hosts)
-    if (own !== null && this.kept.hosts.get(own)?.alias === alias) {
+  async test(id: string | null, to: SshTo, known: (() => Promise<SshSize | null>) | null): Promise<SshTest> {
+    const came = await this.attempt(id, to, known)
+    const own = id ?? addedAs(to, this.kept.hosts)
+    if (own !== null && isSameTo(this.kept.hosts.get(own)?.to, to)) {
       // Another computer in its place is not read until the person says that it is the same one.
       if (!came.ok) this.onTried(own, came.problem)
       else if (isSure(came.same)) this.onTried(own, null)
@@ -155,16 +177,16 @@ export class SshHosts {
     return came
   }
 
-  private async attempt(id: string | null, alias: string, known: (() => Promise<SshSize | null>) | null): Promise<SshTest> {
-    if (!isSshAlias(alias) || this.stopped) return { ok: false, problem: 'no-alias' }
-    const test = testOf(id, alias)
+  private async attempt(id: string | null, to: SshTo, known: (() => Promise<SshSize | null>) | null): Promise<SshTest> {
+    if (this.stopped) return { ok: false, problem: 'no-alias' }
+    const test = testOf(id, to)
     this.answered.delete(test)
     const [oldest] = this.testing
     if (oldest && this.testing.size >= TESTS_MAX) {
       this.testing.delete(oldest)
       oldest.close()
     }
-    const reader = this.deps.reader(alias)
+    const reader = this.deps.reader(to)
     this.testing.add(reader)
     try {
       const [lines, own] = await Promise.all([reader.read(false), known?.().catch(() => null) ?? null])
@@ -184,17 +206,19 @@ export class SshHosts {
     }
   }
 
-  /** Reads a host with an alias from now on: only one that has just answered a test, and that is the
-   *  same computer unless the person says that it does not matter. */
-  async save(id: string | null, alias: string, anyway: boolean): Promise<SshSaved> {
-    const answered = this.answered.get(testOf(id, alias))
+  /** Connects to a host so from now on: only as it has just answered a test, and to the same computer
+   *  unless the person says that it does not matter. `called` is the name they give it, or '' for none;
+   *  when nothing is said of it, it keeps the one it has. */
+  async save(id: string | null, to: SshTo, anyway: boolean, called?: string): Promise<SshSaved> {
+    const answered = this.answered.get(testOf(id, to))
     if (!answered || (!answered.sure && !anyway)) return 'untested'
     let [own, again, full] = ['', false, false]
     const done = await this.change((hosts) => {
       // One that was added before is the same one.
-      own = id ?? addedAs(alias, hosts) ?? `${ADDED}${randomBytes(6).toString('hex')}`
-      again = hosts.get(own)?.alias === alias
-      hosts.set(own, { alias, only: id === null || hosts.get(own)?.only === true, name: answered.name })
+      own = id ?? addedAs(to, hosts) ?? `${ADDED}${randomBytes(6).toString('hex')}`
+      const before = hosts.get(own)
+      again = isSameTo(before?.to, to)
+      hosts.set(own, { to, only: id === null || before?.only === true, name: answered.name, ...calledIn(called ?? before?.called) })
       full = hosts.size > SSH_HOSTS_MAX
       return !full
     })
@@ -282,7 +306,7 @@ export class SshHosts {
 
   /** One copy after the other, so that there is a whole one at every moment. */
   private async put({ rev, hosts }: Copy): Promise<boolean> {
-    const value = { rev, hosts: Object.fromEntries(hosts) }
+    const value = { rev, hosts: Object.fromEntries([...hosts].map(([id, kept]) => [id, keptOf(kept)])) }
     const done = await this.store.storage.set(KEY, value).then(() => true, () => false)
     const copied = await this.store.settings.set(COPY_KEY, value).then(() => true, () => false)
     if (!done) this.log('the hosts over SSH could not be written to the store')
@@ -295,12 +319,15 @@ export class SshHosts {
     this.kept = next
     if (this.stopped) return
     for (const id of new Set([...before.keys(), ...next.hosts.keys()])) {
-      const alias = next.hosts.get(id)?.alias
-      if (alias === before.get(id)?.alias) continue
-      this.readers.get(id)?.close()
-      this.readers.delete(id)
-      if (alias !== undefined) this.readers.set(id, this.deps.reader(alias))
-      this.onChange(id)
+      const [was, now] = [before.get(id), next.hosts.get(id)]
+      const isSame = isSameTo(was?.to, now?.to)
+      if (isSame && was?.called === now?.called) continue
+      if (!isSame) {
+        this.readers.get(id)?.close()
+        this.readers.delete(id)
+        if (now) this.readers.set(id, this.deps.reader(now.to))
+      }
+      this.onChange(id, isSame)
     }
   }
 }

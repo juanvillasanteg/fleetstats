@@ -1,9 +1,9 @@
 // Reading a host over SSH, as the person sees it: how each host is read, the names there are to
 // connect with, and what came of trying one, in words. Only what the worker says it is: what `ssh`
 // or a host wrote never gets here.
-import { isSshAlias } from '../../../src/bounds.ts'
-import type { MachineView, SshProblem, SshSetup, SshSize, SshTest } from '../../../src/model.ts'
+import type { MachineView, SshProblem, SshSetup, SshSize, SshTest, SshTo } from '../../../src/model.ts'
 import { isSure } from '../../../src/same-host.ts'
+import { addressOf, calledOf, commandOf, isSameTo } from '../../../src/ssh-to.ts'
 import { lasting, memorySize } from '../text/figures.ts'
 import { compare, say } from '../text/index.ts'
 import { label, localSystem } from './fleet.ts'
@@ -37,7 +37,7 @@ export function readingOf(machine: MachineView): string {
  *  again is another for it. `chosen` is only given once Orca has said which it has. */
 export function rowsOf(machines: readonly MachineView[], chosen: SshSetup['chosen'] = []): HostRow[] {
   const there = machines.filter(({ kind }) => kind === 'remote').map((machine) => ({ id: machine.id, name: label(machine), how: readingOf(machine), red: machine.ssh?.problem === 'key-changed', can: canSsh(machine) }))
-  const gone = chosen.filter(({ id }) => !machines.some((machine) => machine.id === id)).map(({ id, alias }) => ({ id, name: alias, how: say('ssh.how.gone'), red: false, can: true }))
+  const gone = chosen.filter(({ id }) => !machines.some((machine) => machine.id === id)).map((one) => ({ id: one.id, name: calledOf(one, one.called), how: say('ssh.how.gone'), red: false, can: true }))
   return [...there, ...gone]
 }
 
@@ -65,14 +65,11 @@ export function likeliest(machine: Named | null, aliases: readonly string[]): st
 }
 
 /** The aliases to choose from once something has been written: those that have it, the likeliest
- *  first. One that has been picked leaves all of them in sight, and so does the one the host is read
- *  with (`chosen`), which is written there from the start. */
-export function offered(aliases: readonly string[], written: string, first: string | null, chosen: string | null = null): string[] {
-  const found = written === chosen || aliases.includes(written) ? aliases : aliases.filter((alias) => alias.toLowerCase().includes(written.toLowerCase()))
+ *  first. One that has been picked leaves all of them in sight. */
+export function offered(aliases: readonly string[], written: string, first: string | null): string[] {
+  const found = aliases.includes(written) ? aliases : aliases.filter((alias) => alias.toLowerCase().includes(written.toLowerCase()))
   return [...found].sort((a, b) => Number(b === first) - Number(a === first) || compare(a, b))
 }
-
-export { isSshAlias }
 
 /** What came of a try, in words: what happened, what it means and what to do. */
 export type Said = {
@@ -90,50 +87,52 @@ export type Said = {
 }
 const PLAIN: Omit<Said, 'title' | 'text'> = { command: null, tone: 'plain', save: null, anyway: false, next: null }
 
-const IN_A_TERMINAL: ReadonlySet<SshProblem> = new Set<SshProblem>(['key-unknown', 'denied', 'bad-config', 'waiting', 'unclear'])
+const IN_A_TERMINAL: ReadonlySet<SshProblem> = new Set<SshProblem>(['key-unknown', 'denied', 'key-denied', 'bad-config', 'bad-key', 'waiting', 'unclear'])
 
 /** Whether this computer has Windows, where the terminal to use has to be said: WSL is another one. */
 export const onWindows = (machines: readonly MachineView[]): boolean => localSystem(machines) === 'windows'
 
-/** Why a host cannot be read over SSH. `alias` is null where it is not known; `windows`, whether it is
- *  this computer that has it. */
-export function problemSaid(problem: SshProblem, alias: string | null, windows: boolean): Said {
+/** Why a host cannot be read over SSH. `to` is how it is connected to, null where that is not known;
+ *  `windows`, whether it is this computer that has it. */
+export function problemSaid(problem: SshProblem, to: SshTo | null, windows: boolean): Said {
   // The agent of Windows is a service, the same for everything that runs on it.
-  const text = [say(problem === 'denied' && windows ? 'ssh.denied.why.windows' : `ssh.${problem}.why`)]
-  if (problem === 'key-unknown' || problem === 'key-changed' || (problem === 'denied' && !windows)) text.push(say(`ssh.${problem}.more`))
+  const isDenied = problem === 'denied' || problem === 'key-denied'
+  const text = [say(isDenied && windows ? `ssh.${problem}.why.windows` : `ssh.${problem}.why`)]
+  if (problem === 'key-unknown' || problem === 'key-changed') text.push(say(`ssh.${problem}.more`))
+  if (isDenied && !windows) text.push(say('ssh.denied.more'))
   const terminal = IN_A_TERMINAL.has(problem)
   if (terminal && windows) text.push(say('ssh.powershell'))
-  return { ...PLAIN, title: say(`ssh.${problem}`), text, command: terminal && alias !== null ? `ssh ${alias}` : null, tone: problem === 'key-changed' ? 'red' : 'plain' }
+  return { ...PLAIN, title: say(`ssh.${problem}`), text, command: terminal && to ? commandOf(to) : null, tone: problem === 'key-changed' ? 'red' : 'plain' }
 }
 
 const sizeOf = ({ cores, memory }: SshSize): string => say('ssh.size', { cores: say('note.cores', { count: cores }), memory: memorySize(memory) })
 
-/** `host` is what the host is called, or null for one that Orca does not have; `chosen`, the name it is
- *  read with already, if any; `was`, the hostname it had when it was saved, if it has another now; and
- *  `problem`, why it cannot be read with that name, if it could not. That it matches is not that it is
+/** `host` is what the host is called, or null for one that Orca does not have; `chosen`, how it is
+ *  connected to already, if it is; `was`, the hostname it had when it was saved, if it has another now; and
+ *  `problem`, why it cannot be read so, if it could not. That it matches is not that it is
  *  the same: two can have as much of everything, so its hostname is said too. Not when that very name is
  *  on screen already and there is no doubt. */
-export function testSaid(test: SshTest, { alias, host, chosen, was, problem, windows }: { alias: string; host: string | null; chosen: string | null; was?: string | undefined; problem?: SshProblem | null | undefined; windows: boolean }): Said {
-  if (!test.ok) return problemSaid(test.problem, alias, windows)
+export function testSaid(test: SshTest, { to, host, chosen, was, problem, windows }: { to: SshTo; host: string | null; chosen: SshTo | null; was?: string | undefined; problem?: SshProblem | null | undefined; windows: boolean }): Said {
+  if (!test.ok) return problemSaid(test.problem, to, windows)
   const { same, known, name } = test
   const sure = isSure(same)
   const what = same === 'yes' ? 'same' : same === null ? 'answers' : known ? 'other' : 'unsure'
-  const called = host ?? alias
+  const called = host ?? addressOf(to)
   const text = [say(`ssh.${what}.why`, { host: called, found: sizeOf(test.found), known: known ? sizeOf(known) : '' })]
   if (name !== null && (!sure || was || name.toLowerCase() !== called.toLowerCase())) text.push(sentences(say('ssh.hostname', { name }), sure && say('ssh.hostname.check')))
   // With a doubt, one that was failing is not read again until the person says that it is the same one.
-  const isRead = alias === chosen && (sure || !problem)
+  const isRead = isSameTo(to, chosen) && (sure || !problem)
   const save = isRead ? 'ssh.save.again' : !sure ? 'ssh.save.anyway' : host === null ? 'ssh.save.new' : 'ssh.save'
   return { ...PLAIN, title: say(`ssh.${what}`, { host: called }), text, tone: sure ? 'good' : 'plain', save: say(save), anyway: !sure }
 }
 
 /** What is wrong with how a host is read over SSH now, and when it will be tried again; null when it
- *  is well. A host's page does not know its `alias`. */
-export function troubleOf({ ssh }: MachineView, { now, windows, alias = null }: { now: number; windows: boolean; alias?: string | null }): Said | null {
+ *  is well. A host's page does not know how it is connected to. */
+export function troubleOf({ ssh }: MachineView, { now, windows, to = null }: { now: number; windows: boolean; to?: SshTo | null }): Said | null {
   if (!ssh?.problem) return null
   const wait = ssh.retryAt === null ? null : ssh.retryAt - now
   const next = wait === null ? null : wait < 1_000 ? say('ssh.next.now') : say('ssh.next', { time: lasting(wait) })
-  return { ...problemSaid(ssh.problem, alias, windows), next }
+  return { ...problemSaid(ssh.problem, to, windows), next }
 }
 
 /** That a host has another hostname than when it was chosen. */
@@ -149,19 +148,19 @@ export function doubtOf(machine: MachineView, machines: readonly MachineView[]):
 }
 
 /** How a host is read now, which its sheet says before anything else, and what can be done with it:
- *  testing the same name `again` when there is something to look at, changing it, and removing it, in
+ *  testing it `again` when there is something to look at, changing how it connects, and removing it, in
  *  words. Null for one that was not chosen, unless it has gone. `machine` is null when it is not there,
  *  because Orca does not have it any more or has not said yet which it has (`listed`). */
-export function nowOf(machine: MachineView | null, { listed, ...at }: { now: number; windows: boolean; alias: string | null; listed: boolean }): Said & { again: boolean; change: boolean; remove: string | null } | null {
+export function nowOf(machine: MachineView | null, { listed, ...at }: { now: number; windows: boolean; to: SshTo | null; listed: boolean }): Said & { again: boolean; change: boolean; remove: string | null } | null {
   const gone = !machine && listed
-  const kept = machine?.ssh !== undefined || at.alias !== null
+  const kept = machine?.ssh !== undefined || at.to !== null
   if (!kept && !gone) return null
   const wrong = machine && (troubleOf(machine, at) ?? renamed(machine))
   const well = machine !== null && isReadOver(machine)
   const how = gone ? 'ssh.how.gone' : well ? 'ssh.now' : machine ? 'ssh.how.connecting' : 'ssh.how.ssh'
   return {
     ...(wrong ?? { ...PLAIN, title: say(how), text: gone && kept ? [say('ssh.now.gone')] : [], tone: well ? 'good' : 'plain' }),
-    again: wrong !== null && at.alias !== null,
+    again: wrong !== null && at.to !== null,
     change: machine !== null,
     remove: kept ? say(gone || machine?.ssh?.only ? 'ssh.remove.only' : 'ssh.remove') : null
   }

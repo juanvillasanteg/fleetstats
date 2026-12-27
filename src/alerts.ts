@@ -10,7 +10,7 @@
 // - A machine that stops answering while its memory is elevated says so, with its last reading.
 // - At most 6 notifications an hour per machine, with room always kept for a critical alert and for
 //   "stopped answering".
-import { neutralizeBidi, shorten } from './bounds.ts'
+import { oneLine, shorten } from './bounds.ts'
 import { gbText, memoryReasons, pressureWords, rank, type HealthSettings, type MemoryRules } from './health.ts'
 import type { HealthLevel, LostReading, MachineState } from './model.ts'
 import { joinReasons, t } from './i18n.ts'
@@ -94,15 +94,6 @@ export type AlertDeps = {
   memoryRules: () => MemoryRules | undefined
   /** A line for the plugin log (the cap holding a notification back). */
   log?: (line: string) => void
-}
-
-/** Control characters (C0, DEL, C1) and the Unicode line and paragraph separators. */
-const CONTROLS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g
-
-/** Text from another machine made fit for one line of a notification or the log: controls and
- *  line breaks become spaces, runs of space one, bidirectional controls U+FFFD. */
-export function oneLine(text: string): string {
-  return neutralizeBidi(text.replace(CONTROLS, ' ')).replace(/\s+/g, ' ').trim()
 }
 
 const plainName = (name: string, id: string): string => shorten(oneLine(name) || oneLine(id) || t('alert.someMachine'), NAME_MAX)

@@ -11,6 +11,7 @@ import { startMonitor, type Monitor, type MonitorDeps } from '../src/monitor.ts'
 import { LocalSampler, realOs } from '../src/sampler.ts'
 import type { RemoteReader } from '../src/ssh.ts'
 import type { SshDeps } from '../src/ssh-hosts.ts'
+import { addressOf } from '../src/ssh-to.ts'
 import { WindowsSystemReader } from '../src/win-system.ts'
 import { linuxHost, MAC, macHost, reading } from './fake-hosts.ts'
 import * as v100 from './fixtures/beacon-1.0.0.ts'
@@ -388,8 +389,9 @@ describe('a host over SSH', () => {
     const deps: SshDeps = {
       aliases: async () => ['build', 'db'],
       before: () => null,
-      reader: (alias): RemoteReader => ({
+      reader: (to): RemoteReader => ({
         read: async () => {
+          const alias = addressOf(to)
           read.push(alias)
           counts.set(alias, (counts.get(alias) ?? 30 * GB) + 2 * MB)
           seq += 1
@@ -482,6 +484,27 @@ describe('a host over SSH', () => {
     await w.watch(2)
     assert.ok((await w.told('ssh-1'))!.days[0]![1] > had![1])
     await w.mounted.deactivate()
+  })
+
+  test('keeps the days it had however its connection is edited, and goes on counting', async () => {
+    const w = await sshWorker({ 'ssh-1': { alias: 'build', only: true } }, () => null, { traffic: { 'ssh-1': { days: [[TUESDAY - 2, 7 * GB, GB]], from: null } } })
+    await w.watch(8)
+    let had = (await w.told('ssh-1'))!
+    for (const to of [{ alias: 'build', key: '~/.ssh/key' }, { alias: 'build', called: 'Build box' }, { alias: 'me@build', port: 2222, key: '~/.ssh/key' }, { alias: 'db' }]) {
+      assert.ok(((await w.mounted.request('fleet.testSsh' as never, { id: 'ssh-1', ...to } as never)) as { ok: boolean }).ok)
+      assert.deepEqual(await w.mounted.request('fleet.saveSsh' as never, { id: 'ssh-1', ...to } as never), { ok: true })
+      await w.watch(8)
+      const now = (await w.told('ssh-1'))!
+      assert.deepEqual([now.since, now.days.length, now.days[0]], [TUESDAY - 2, 2, [TUESDAY - 2, 7 * GB, GB]], JSON.stringify(to))
+      assert.ok(now.days[1]![1] > had.days[1]![1] && now.days[1]![1] <= had.days[1]![1] + 2 * MB * 10, JSON.stringify(to))
+      had = now
+    }
+    // Added again as it is now, it is the same one: with another key too.
+    await w.mounted.request('fleet.testSsh' as never, { id: null, alias: 'db', key: '~/other' } as never)
+    assert.deepEqual(await w.mounted.request('fleet.saveSsh' as never, { id: null, alias: 'db', key: '~/other' } as never), { ok: true })
+    assert.equal((await w.told('ssh-1'))!.days.length, 2)
+    await w.mounted.deactivate()
+    assert.deepEqual(Object.keys(w.kept().traffic as object).sort(), ['local', 'ssh-1'])
   })
 
   test('that is another computer from now on begins again from what that one says, and keeps the days it had', async () => {

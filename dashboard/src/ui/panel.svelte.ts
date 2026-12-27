@@ -25,7 +25,7 @@ import { onWindows } from '../model/ssh.ts'
 import { processesOf, type ProcessAnswer } from '../model/processes.ts'
 import type { Host } from '../model/view.ts'
 import { isComing, isRead } from '../model/status.ts'
-import { Setup } from './setup.svelte.ts'
+import { Setup, type Draft } from './setup.svelte.ts'
 import { Wait } from './wait.svelte.ts'
 
 const MINUTE = 60_000
@@ -68,6 +68,8 @@ export class Panel {
   #adding: { id: string | null; more: More | null } | null = $state.raw(null)
   /** How a host is connected to over SSH, while that is open. */
   setup: Setup | null = $state.raw(null)
+  /** What was written of each host, null for a new one, and neither saved nor taken out. */
+  readonly #drafts = new Map<string | null, Draft | null>()
   paused = $state(false)
   /** A card is being dragged: the overview stays as it is until it is put down. */
   held = $state(false)
@@ -336,7 +338,7 @@ export class Panel {
   /** Opens how a host is connected to over SSH, or with null how to add one. */
   connect(id: string | null): void {
     this.#use()
-    this.setup = new Setup(this.#ssh, id)
+    this.setup = new Setup(this.#ssh, id, { machine: () => this.#find(id), windows: () => this.windows }, this.#drafts.get(id))
   }
   /** With the hosts that were chosen over SSH: some may not be in Orca any more, and no reading has them. */
   openSettings(): void {
@@ -360,6 +362,7 @@ export class Panel {
   /** Closes `setup`, and nothing else if the person has closed it already. The settings behind it say what has
    *  been done. When something has, the ways to do it close too. */
   finish(setup: Setup, isDone = true): void {
+    this.#drafts.set(setup.id, setup.draft)
     if (this.setup === setup) {
       this.setup = null
       if (isDone) this.#adding = null

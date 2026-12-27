@@ -197,6 +197,10 @@ export async function flush(): Promise<void> {
   for (let i = 0; i < 2; i += 1) await new Promise<void>((resolve) => process.nextTick(resolve))
 }
 
+/** The name of everything a panel can ask of the worker: for a test that asks for it all, a request that is added is
+ *  one more. */
+export const panelRequests = (): string[] => [...readFileSync(new URL('../src/protocol.ts', import.meta.url), 'utf8').matchAll(/'(fleet\.\w+)': \{ input/g)].map(([, name]) => name!)
+
 /** The time from each to the next. */
 export const gaps = (times: readonly number[]): number[] => times.slice(1).map((t, i) => t - times[i]!)
 

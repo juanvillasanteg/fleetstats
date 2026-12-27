@@ -3,8 +3,9 @@
   import { say } from '../text/index.ts'
   import { copyText } from './clipboard.ts'
 
-  /** `whole`: in as many lines as it takes, for what the person has to see to the end. */
-  let { text, whole = false }: { text: string; whole?: boolean } = $props()
+  /** `whole`: in as many lines as it takes, for what the person has to see to the end. `alone`: it is in nothing
+   *  whose changes are said already, so that it is copied is said here. */
+  let { text, whole = false, alone = false }: { text: string; whole?: boolean; alone?: boolean } = $props()
 
   const COPIED_MS = 1_200
   let copied = $state<boolean | null>(null)
@@ -16,9 +17,8 @@
 </script>
 
 {#if whole}
-  <!-- A line breaks before an option or a name with spaces, and not in them. That it is copied is said here: the
-       others are in something whose changes are said already. -->
-  <div class="whole"><code>{#each text.split(/ (?=--|")/) as piece, i (i)}{i ? ' ' : ''}<span>{piece}</span>{/each}</code>{@render copier()}<p class="spoken" role="status">{said}</p></div>
+  <!-- A line breaks before an option or something between quotes, and not in them. -->
+  <div class="whole"><code>{#each text.split(/ (?=[-"])/) as piece, i (i)}{i ? ' ' : ''}<span>{piece}</span>{/each}</code>{@render copier()}{#if alone}<p class="spoken" role="status">{said}</p>{/if}</div>
 {:else}
   <div><code>{text}</code>{@render copier()}</div>
 {/if}

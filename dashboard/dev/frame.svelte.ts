@@ -40,25 +40,34 @@ const { scene, live, broken, wait, over, aliases, fahrenheit, statusBar, refuses
 const panel = new Panel(scene === 'real' ? realOrca({ fahrenheit, statusBar }) : { ...fakeOrca({ scene, live, broken, wait, fahrenheit, statusBar, refuses, ssh: address.try ?? 'same', ...(aliases && { aliases: [] }) }).orca, shell: links ? shell : undefined })
 mount(App, { target: document.getElementById('app')!, props: { panel } })
 if (over === 'settings') panel.openSettings()
-if (over === 'ssh') {
-  const id = address.prefs.page
+/** Opens how a host is connected to, or how to add one with a null `id`, and does there what the address says, as
+ *  a person would. */
+function connect(id: string | null): void {
   panel.connect(id)
-  // As a person would: a name, and then the button.
-  if (address.try) {
-    panel.setup!.write(address.try === 'no-alias' ? 'rendr' : id ? 'render' : 'nas')
-    void panel.setup!.test()
-  }
+  const setup = panel.setup!
+  const { write, try: tried } = address
+  // Once the names have come.
+  setTimeout(() => {
+    if (write !== null || (tried && (id === null || tried === 'no-alias' || !setup.known?.aliases.includes('render')))) {
+      setup.show('new')
+      setup.write('address', write ?? (tried === 'no-alias' ? 'rendr' : 'nas'), true)
+    } else if (tried) {
+      setup.show('config')
+      setup.search('render')
+    }
+    if (tried) void setup.test()
+  })
 }
 
 let told = ''
 $effect.root(() => {
-  // Once the host it is about has come, if it is about one.
-  let isDue = over === 'add'
+  // Once the host it is about has come, if it is about one, or it is known not to be there.
+  let isDue = over === 'add' || over === 'ssh'
   $effect(() => {
     const id = address.prefs.page
-    if (!isDue || (id !== null && !panel.machines.some((machine) => machine.id === id))) return
+    if (!isDue || (id !== null && !panel.listed && !panel.machines.some((machine) => machine.id === id))) return
     isDue = false
-    untrack(() => panel.add(id))
+    untrack(() => (over === 'add' ? panel.add(id) : connect(id)))
   })
   $effect(() => {
     const hosts = panel.machines.map((machine) => ({ id: machine.id, name: label(machine), parts: partsOf(panel.hostOf(machine)).map(({ part, name }) => ({ part, name })) }))

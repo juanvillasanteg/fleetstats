@@ -17,8 +17,9 @@
 //   links   none: Orca cannot open a page in the browser
 //   over    settings; add: the ways to see more of the host of `page`, or with no page to add another; or
 //           ssh: how the host of `page` is connected to, or how to add one with no page
-//   try     what comes of trying to connect to it: one of TRIES (fake-orca.ts); with `over=ssh`, a
-//           name is picked and tried as it opens
+//   write   with `over=ssh`, what is pasted in the address of a new host as it opens
+//   try     what comes of trying to connect to it: one of TRIES (fake-orca.ts); with `over=ssh`, that
+//           or a name is tried as it opens
 //   aliases none: the SSH configuration has no names
 //   live=0  no new readings
 //   broken  error or silent: the worker fails, or never answers; never the one of this computer
@@ -46,6 +47,7 @@ export type Address = {
   broken: FakeOptions['broken']
   wait: FakeOptions['wait']
   over: 'settings' | 'add' | 'ssh' | null
+  write: string | null
   /** Null until it is tried by hand, which then goes well. */
   try: Try | null
   aliases: 'none' | null
@@ -82,6 +84,7 @@ export function readAddress(search: string): Address {
     broken: scene !== 'real' && (broken === 'error' || broken === 'silent') ? broken : undefined,
     wait: scene === 'real' || wait === null ? undefined : wait === 'always' ? wait : Number(wait) || 0,
     over: over === 'settings' || over === 'add' || (over === 'ssh' && scene !== 'real') ? over : null,
+    write: query.get('write') || null,
     try: TRIES.find((one) => one === tried) ?? null,
     aliases: query.get('aliases') === 'none' ? 'none' : null,
     fahrenheit: query.get('unit') === 'fahrenheit',
@@ -94,7 +97,7 @@ export function readAddress(search: string): Address {
 }
 
 /** The address that says this. What is as it starts is left out, but for the scene. */
-export function writeAddress({ scene, theme, width, height, live, broken, wait, over, try: tried, aliases, fahrenheit, statusBar, refuses, links, prefs }: Address): string {
+export function writeAddress({ scene, theme, width, height, live, broken, wait, over, write, try: tried, aliases, fahrenheit, statusBar, refuses, links, prefs }: Address): string {
   const query = new URLSearchParams({ scene })
   if (theme !== 'dark') query.set('theme', theme)
   if (width !== WIDTH) query.set('width', String(width))
@@ -114,6 +117,7 @@ export function writeAddress({ scene, theme, width, height, live, broken, wait, 
   if (broken) query.set('broken', broken)
   if (wait !== undefined) query.set('wait', String(wait))
   if (over) query.set('over', over)
+  if (write) query.set('write', write)
   if (tried) query.set('try', tried)
   if (aliases) query.set('aliases', aliases)
   return `?${query}`

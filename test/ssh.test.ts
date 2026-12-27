@@ -14,6 +14,7 @@ import { decodeProcessLine } from '../src/process-line.ts'
 import { HostFiles, hostFor, parseDf, parseMacNow, parseProcessLine, parseWho } from '../src/ssh-host.ts'
 import { FleetPoller } from '../src/poller.ts'
 import { readSettings } from '../src/settings.ts'
+import type { SshProblem, SshTo } from '../src/model.ts'
 import { findSsh, PATIENCE, problemIn, problemOf, SshConnection, sshReader, type RemoteReader } from '../src/ssh.ts'
 import { STAY_SECONDS } from '../src/ssh-scripts.ts'
 import { alive, answered, envelope, FakeTime, flush, gone, inStoppedTime, localSample, okResult, signal, until } from './helpers.ts'
@@ -297,7 +298,7 @@ describe('a host that does not go well', () => {
     assert.equal(opened[0]!.killed, true)
     // 255 is ssh's own: it did not get as far as a shell. And with none, something ended it here.
     for (const [code, problem] of [[1, 'not-supported'], [255, 'unclear'], [null, 'unclear']] as const) {
-      const ends = sshReader('pc', null, { start: () => {
+      const ends = sshReader({ alias: 'pc' }, null, { start: () => {
         const ssh = new FakeSsh()
         process.nextTick(() => ssh.emit('close', code))
         return ssh.child
@@ -523,8 +524,8 @@ const SAID: Record<string, [problem: string, said: string]> = {
 
 describe('why ssh could not connect', () => {
   /** What a reading ends with when `ssh` writes `said` and gives up. */
-  async function endsWith(said: string, { code = 255, size = 65_536, how = 'close' } = {}): Promise<unknown> {
-    const reader = sshReader('box', null, { start: () => {
+  async function endsWith(said: string, { code = 255, size = 65_536, how = 'close', key }: { code?: number; size?: number; how?: string; key?: string } = {}): Promise<unknown> {
+    const reader = sshReader({ alias: 'box', ...(key !== undefined && { key }) }, null, { start: () => {
       const ssh = new FakeSsh()
       void (async () => {
         await flush()
@@ -554,6 +555,42 @@ describe('why ssh could not connect', () => {
     }
   })
 
+  test('is that it cannot use the key that the host was given, when that is what it says and nobody lets it in', async () => {
+    const denied = 'me@box: Permission denied (publickey).\r\n'
+    const open = `${'@'.repeat(59)}\r\n@         WARNING: UNPROTECTED PRIVATE KEY FILE!          @\r\n${'@'.repeat(59)}\r\nPermissions 0644 for '/home/me/my key' are too open.\r\nIt is required that your private key files are NOT accessible by others.\r\nThis private key will be ignored.\r\n`
+    const complaints = ['Warning: Identity file /home/me/my key not accessible: No such file or directory.\n', 'Warning: Identity file C:\\Users\\me\\key not accessible: No such file or directory.\r\n', `${open}Load key "/home/me/my key": bad permissions\r\n`, 'Load key "/home/me/my key": invalid format\r\n', 'Load key "/home/me/my key": error in libcrypto\r\n', 'Load key "/home/me/my key": Permission denied\r\n']
+    for (const complaint of complaints) {
+      const error = await endsWith(complaint + denied, { key: '~/my key' })
+      assert.deepEqual([problemOf(error), /my key|home|Users/.test(String(error))], [complaint.includes('C:') ? 'key-denied' : 'bad-key', false], complaint)
+      // The host has no key of its own: it is one of those that `ssh` finds, and there may be others.
+      assert.equal(problemOf(await endsWith(complaint + denied)), 'denied', complaint)
+      // It went on with the ones of the configuration, and it is something else.
+      const key = complaint.includes('C:') ? 'C:\\Users\\me\\key' : '~/my key'
+      assert.equal(problemIn(`${complaint}Host key verification failed.\r\n`, key), 'key-unknown')
+      assert.equal(problemIn(`${complaint}ssh: connect to host box port 22: Connection refused\r\n`, key), 'refused')
+      assert.equal(problemIn(`${complaint}Received disconnect from 192.0.2.1 port 22:2: Too many authentication failures\r\n`, key), 'bad-key')
+    }
+    // Of one with a passphrase it says no more than of one that the host does not take.
+    assert.equal(problemIn(denied, '~/my key'), 'key-denied')
+    // What the other side writes is not it.
+    assert.equal(problemIn(`Received disconnect from 192.0.2.1 port 22:2: Too many authentication failures\r\nLoad key "/home/me/my key": invalid format\r\n`, '~/my key'), 'key-denied')
+  })
+
+  test('is that only of the key that the host was given, and not of another that the configuration has for it', () => {
+    const denied = 'me@box: Permission denied (publickey).\r\n'
+    const says = (path: string, key: string): SshProblem => problemIn(`Load key "${path}": error in libcrypto\r\n${denied}`, key)
+    const missing = (path: string, key: string): SshProblem => problemIn(`Warning: Identity file ${path} not accessible: No such file or directory.\n${denied}`, key)
+    assert.deepEqual([says('/home/me/.ssh/work', '~/.ssh/key'), says('/home/me/.ssh/work', '/home/me/.ssh/key')], ['key-denied', 'key-denied'])
+    assert.equal(problemIn(`Load key "/home/me/.ssh/work": invalid format\r\nLoad key "/home/me/.ssh/key": invalid format\r\n${denied}`, '~/.ssh/key'), 'bad-key', 'among others')
+    // It writes what is not plain text by its number in some lines, and as it is in others, each byte a letter here.
+    const bytes = (text: string): string => Buffer.from(text).toString('latin1')
+    assert.deepEqual([says('/home/me/clave \\303\\261', '~/clave ñ'), missing(bytes('/home/me/clave ñ'), '~/clave ñ')], ['bad-key', 'bad-key'])
+    // Of Windows, with its bars once or twice, wherever its folder is, and with one that looks like a number.
+    for (const path of ['C:\\Users\\me\\101 keys\\key', 'C:\\\\Users\\\\me\\\\101 keys\\\\key']) assert.equal(says(path, 'C:\\Users\\me\\101 keys\\key'), 'bad-key', path)
+    assert.equal(missing('C:\\Users\\me\\101 keys\\key', 'C:\\Users\\me\\101 keys\\key'), 'bad-key')
+    assert.deepEqual([missing('C:\\Users\\me/.ssh/key', '~/.ssh/key'), missing('/c/Users/me/.ssh/key', '~/.ssh/key')], ['bad-key', 'bad-key'])
+  })
+
   test('also when something it started keeps its words open after it has ended', () => inStoppedTime(async ({ through }) => {
     assert.equal(problemOf(await through(endsWith(SAID['no key of yours is good']![1], { how: 'exit' }))), 'denied')
   }))
@@ -563,9 +600,9 @@ describe('why ssh could not connect', () => {
     const began = performance.now()
     assert.equal(problemOf(await endsWith('Permission denied ('.repeat(200_000))), 'broken')
     assert.ok(performance.now() - began < 2_000)
-    for (const text of ['connect to host '.repeat(1_000), `connect to host ${'a'.repeat(16_000)}`, 'host key '.repeat(2_000), 'line 1'.repeat(3_000), `/${' line 1'.repeat(3_000)}`, 'https://a '.repeat(2_000), '/ line 1\n'.repeat(2_000)]) {
+    for (const text of ['connect to host '.repeat(1_000), `connect to host ${'a'.repeat(16_000)}`, 'host key '.repeat(2_000), 'line 1'.repeat(3_000), `/${' line 1'.repeat(3_000)}`, 'https://a '.repeat(2_000), '/ line 1\n'.repeat(2_000), 'Load key "'.repeat(1_600), 'Load key "x\n'.repeat(1_300), `Load key "${'\\303'.repeat(4_000)}`]) {
       const start = performance.now()
-      problemIn(text)
+      problemIn(`${text}\nPermission denied (publickey).`, '~/key')
       assert.ok(performance.now() - start < 200, text.slice(0, 20))
     }
   })
@@ -582,7 +619,7 @@ describe('why ssh could not connect', () => {
   })
 
   test('is that it waits for somebody when it has not ended by the time a reading does', () => inStoppedTime(async ({ through }) => {
-    const reader = sshReader('box', null, { start: () => new FakeSsh().child })
+    const reader = sshReader({ alias: 'box' }, null, { start: () => new FakeSsh().child })
     assert.equal(problemOf(await through(reader.read().catch((error: unknown) => error))), 'waiting')
     // And not when it had connected: it is the host that has stopped then.
     const { reader: stuck } = reading(linuxHost({ up: 1_000 }, { now: null }).answers)
@@ -594,7 +631,7 @@ describe('why ssh could not connect', () => {
   }))
 
   test('is that there is none when it cannot be started', async () => {
-    const reader = sshReader('box', null, { start: () => {
+    const reader = sshReader({ alias: 'box' }, null, { start: () => {
       const ssh = new FakeSsh()
       process.nextTick(() => ssh.emit('error', Object.assign(new Error('spawn /home/me/bin/ssh ENOENT'), { code: 'ENOENT' })))
       return ssh.child
@@ -668,7 +705,7 @@ describe('of each host there is one ssh at most, and none once it is closed', ()
   /** What there is of `ssh` at each moment. What one does is `act`'s to say, with its number. */
   function counted(act: (ssh: FakeSsh, nth: number) => void) {
     const all: FakeSsh[] = []
-    const reader = sshReader('build-box', null, { start: () => {
+    const reader = sshReader({ alias: 'build-box' }, null, { start: () => {
       const ssh = new FakeSsh()
       all.push(ssh)
       act(ssh, all.length)
@@ -704,7 +741,7 @@ describe('of each host there is one ssh at most, and none once it is closed', ()
     const pids = (): number[] => (existsSync(path.join(root, 'pids')) ? readFileSync(path.join(root, 'pids'), 'utf8').trim().split(' ').map(Number) : [])
     try {
       // Not given up before a busy computer has started them.
-      const reader = sshReader('build-box', null, { patience: { readMs: 120_000 } })
+      const reader = sshReader({ alias: 'build-box' }, null, { patience: { readMs: 120_000 } })
       const reading = assert.rejects(reader.read(), /stopped/)
       assert.ok(await until(() => pids().length === 2))
       assert.deepEqual(pids().map(alive), [true, true])
@@ -878,8 +915,7 @@ describe('what a host says is not believed as it is', () => {
   })
 })
 
-test('ssh never asks, never trusts a key it does not know nor learns one, shares nothing and forwards nothing', async () => {
-  const { started } = await startedBy(async () => void sshReader('build-box').read().catch(() => undefined))
+test('ssh never asks, never trusts a key it does not know nor learns one, shares nothing and forwards nothing, however the host is connected to', async () => {
   // Written out, and not taken from src/ssh.ts: taking one away has to be meant.
   const options = [
     'LogLevel=ERROR',
@@ -895,16 +931,38 @@ test('ssh never asks, never trusts a key it does not know nor learns one, shares
     'RemoteCommand=none',
     'PermitLocalCommand=no'
   ]
-  // By its full path, whichever comes first in the PATH: src/programs.ts says why.
-  assert.ok(path.isAbsolute(started[0]!.file))
-  assert.deepEqual(started.map(({ file, args }) => [path.basename(file, '.exe'), args]), [['ssh', ['-T', ...options.flatMap((option) => ['-o', option]), 'build-box', `exec /usr/bin/env -i /bin/sh -c 'read -r s; eval "$s"'`]]])
-  // A host on the way (ProxyJump) is another ssh, which has none of those: it is left without a
-  // window and without a terminal to ask in.
-  assert.equal(started[0]!.env?.SSH_ASKPASS_REQUIRE, 'never')
-  assert.equal(started[0]!.detached, process.platform !== 'win32')
-  // The reasons the system gives are then in English, whatever language it is in.
-  assert.equal(started[0]!.env?.LC_ALL, 'C')
-  for (const alias of ['-oProxyCommand=x', 'a b', '', 'x;y']) assert.throws(() => sshReader(alias))
+  const ways: [SshTo, string[]][] = [
+    [{ alias: 'build-box' }, ['build-box']],
+    [{ alias: 'me@build-box', port: 2222 }, ['-p', '2222', 'me@build-box']],
+    [{ alias: '2001:db8::5', key: '~/.ssh/my key' }, ['-i', '~/.ssh/my key', '-o', 'IdentityFile=none', '-o', 'IdentitiesOnly=yes', '2001:db8::5']],
+    [{ alias: 'me@192.0.2.7', port: 22, key: '~/key' }, ['-p', '22', '-i', '~/key', '-o', 'IdentityFile=none', '-o', 'IdentitiesOnly=yes', 'me@192.0.2.7']]
+  ]
+  for (const [to, own] of ways) {
+    const { started, refused } = await startedBy(async () => void sshReader(to).read().catch(() => undefined))
+    assert.deepEqual(refused, [])
+    // By its full path, whichever comes first in the PATH: src/programs.ts says why.
+    assert.ok(path.isAbsolute(started[0]!.file))
+    assert.deepEqual(started.map(({ file, args }) => [path.basename(file, '.exe'), args]), [['ssh', ['-T', ...options.flatMap((option) => ['-o', option]), ...own, `exec /usr/bin/env -i /bin/sh -c 'read -r s; eval "$s"'`]]])
+    // A host on the way (ProxyJump) is another ssh, which has none of those: it is left without a
+    // window and without a terminal to ask in.
+    assert.equal(started[0]!.env?.SSH_ASKPASS_REQUIRE, 'never')
+    assert.equal(started[0]!.detached, process.platform !== 'win32')
+    // The reasons the system gives are then in English, whatever language it is in.
+    assert.equal(started[0]!.env?.LC_ALL, 'C')
+  }
+  for (const to of [{ alias: '-oProxyCommand=x' }, { alias: 'a b' }, { alias: '' }, { alias: 'x;y' }, { alias: 'x', port: 0 }, { alias: 'x', key: 'key' }, { alias: 'x', key: '-oProxyCommand=x' }]) assert.throws(() => sshReader(to), /^Error: Not a way to connect over SSH$/)
+})
+
+test('what a host has counted is told from another by its address and its port, and not by the key', async () => {
+  const who = async (to: SshTo): Promise<string | undefined> => {
+    const { reader } = reading(linuxHost({ up: 1_000 }).answers, LINUX, {}, to)
+    const read = await reader.read(false)
+    reader.close()
+    return read.at(-1)!.counted?.who
+  }
+  assert.equal(await who({ alias: 'build-box' }), 'build-box box', 'as it always was: what was counted goes on from there')
+  assert.equal(await who({ alias: 'build-box', key: '~/key' }), 'build-box box')
+  assert.equal(await who({ alias: 'build-box', port: 2222 }), 'build-box 2222 box')
 })
 
 // `ssh` has a shell start another for a host on the way, by the name it was itself started with and
@@ -914,7 +972,7 @@ test('the ssh of a host on the way is the same one, found by its name in absolut
   const { PATH } = process.env
   // An empty entry, and one that is not absolute, lead to the folder Orca was started from.
   process.env.PATH = `:here:${PATH}:`
-  const { started: [ssh] } = await startedBy(async () => void sshReader('build-box').read().catch(() => undefined)).finally(() => (process.env.PATH = PATH))
+  const { started: [ssh] } = await startedBy(async () => void sshReader({ alias: 'build-box' }).read().catch(() => undefined)).finally(() => (process.env.PATH = PATH))
   assert.equal(ssh!.argv0, 'ssh')
   const folders = ssh!.env!.PATH!.split(':')
   assert.deepEqual(folders.filter((folder) => !path.isAbsolute(folder)), [])

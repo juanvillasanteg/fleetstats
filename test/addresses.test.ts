@@ -10,7 +10,7 @@ import type { Adapter, MachineState } from '../src/model.ts'
 import { startMonitor, type Monitor } from '../src/monitor.ts'
 import { LocalSampler, realOs } from '../src/sampler.ts'
 import { LINUX, linuxHost, linuxNow, MAC, macHost, NWI, reading } from './fake-hosts.ts'
-import { diagnosticsFor, envelope, FakeCli, FakeTime, flush, localSample, okResult } from './helpers.ts'
+import { diagnosticsFor, envelope, FakeCli, FakeTime, flush, localSample, okResult, panelRequests } from './helpers.ts'
 
 type Interfaces = ReturnType<typeof os.networkInterfaces>
 const MAC_ADDRESS = '02:00:5e:10:00:01'
@@ -126,8 +126,7 @@ test('they get to nobody but the panel that asks for them, by any way there is',
     deactivate: async () => monitor?.stop()
   }, { host })
   const ask = (name: string, input?: unknown): Promise<unknown> => (mounted.request(name as never, input as never) as Promise<unknown>).catch((error: Error) => `${error.name} ${error.message}`)
-  /** Everything a panel can ask: a request that is added is asked here too. */
-  const requests = [...readFileSync(new URL('../src/protocol.ts', import.meta.url), 'utf8').matchAll(/'(fleet\.\w+)': \{ input/g)].map(([, name]) => name!)
+  const requests = panelRequests()
   assert.ok(requests.includes('fleet.addresses') && requests.includes('fleet.snapshot'))
   const answered: unknown[] = []
   const told: Record<string, Adapter[]> = {}

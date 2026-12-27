@@ -517,7 +517,7 @@ describe('tiers and the beacon', () => {
   })
 
   test('SSH failure leaves basic diagnostics available; aliases cannot supply options', async () => {
-    assert.throws(() => sshReader('-oProxyCommand=bad'))
+    assert.throws(() => sshReader({ alias: '-oProxyCommand=bad' }))
     const ssh = new Map([['env-a', {
       read: async () => { throw new Error('unreachable') },
       close: () => {}

@@ -69,7 +69,7 @@ export function steadyClock(wall: () => number = Date.now, mono: () => number = 
 }
 
 const realSsh: SshDeps = {
-  reader: (alias) => sshReader(alias, pluginVersion()),
+  reader: (to) => sshReader(to, pluginVersion()),
   aliases: () => sshAliases(),
   before: () => readBefore()
 }

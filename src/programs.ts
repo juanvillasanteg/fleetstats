@@ -6,7 +6,8 @@
 //           in its place. `%SystemRoot%` and `%ProgramFiles%` are Windows' own folders, and
 //           `<PATH>` those of your PATH: only for `ssh`, which says why.
 //   asks    its arguments, one list for each way it is run. `<this>` is a value filled in when it
-//           runs, never an option; `<these...>` is one or more.
+//           runs, never an option; `<these...>` is one or more. A list inside one is there whole or
+//           not at all.
 //   uses    for a program that is given a script: the commands, classes and functions in it.
 //
 // How it is kept true
@@ -23,10 +24,13 @@
 //     some unusual way, or put together as it runs, would get past.
 //   - Someone who means to get round it. It is there for what slips in unnoticed.
 
+/** The arguments of a program, with those that are only there sometimes in a list of their own. */
+export type Asked = readonly (string | readonly string[])[]
+
 export type Program = {
   on: 'every computer' | 'Windows' | 'Linux' | 'WSL' | 'Mac'
   files: readonly string[]
-  asks: readonly (readonly string[])[]
+  asks: readonly Asked[]
   uses?: readonly string[]
   why: string
 }
@@ -86,6 +90,8 @@ export const PROGRAMS: readonly Program[] = [
         '-o', 'ForwardX11=no',
         '-o', 'RemoteCommand=none',
         '-o', 'PermitLocalCommand=no',
+        ['-p', '<port>'],
+        ['-i', '<key file>', '-o', 'IdentityFile=none', '-o', 'IdentitiesOnly=yes'],
         '<host>',
         `exec /usr/bin/env -i /bin/sh -c 'read -r s; eval "$s"'`
       ]
@@ -105,6 +111,18 @@ export const PROGRAMS: readonly Program[] = [
     //   PermitLocalCommand   nor one of it here, which it may have for each time you connect: this does it
     //                    by itself, and again and again.
     //   ServerAliveInterval, ConnectTimeout   one that does not answer is noticed.
+    // And what the person wrote for that host, with the rules of src/ssh-to.ts, which leave nothing in it that
+    // `ssh` or a shell could read as anything else:
+    //   <host>           a name of your SSH configuration, or a name or an address, with the username before
+    //                    it if there is one.
+    //   -p               its port. Without it, `ssh` uses what your configuration says, or 22.
+    //   -i               where its key is. `ssh` opens it; FleetStats does not even look whether it is there.
+    //   IdentitiesOnly   then that key is used, and those that your configuration has for that host: not every
+    //                    one that your agent has, which `ssh` would try first. A host sends away who tries too
+    //                    many, and another that would do would hide that this one does not. Your agent is still
+    //                    asked for that very key: it is what opens one with a passphrase.
+    //   IdentityFile=none   nor those that `ssh` looks for by itself, as ~/.ssh/id_ed25519, which it would do
+    //                    when that file is not there.
     // A host on the way to another (ProxyJump) is another `ssh`, which these do not reach. It is
     // started with SSH_ASKPASS_REQUIRE=never, so that it opens no window to ask for a password, and
     // away from the terminal Orca may have been started from, so that it does not ask there.

@@ -28,7 +28,7 @@
   <button type="button" class="round" data-first aria-label={say('nav.close')} onclick={() => panel.back()}><Icon name="close" /></button>
 </header>
 {#snippet install()}
-  <Copyable text={installCommand(panel.machines, host)} whole />
+  <Copyable text={installCommand(panel.machines, host)} whole alone />
   <p class="about">{say('add.approve')}</p>
 {/snippet}
 
