@@ -2,9 +2,9 @@
 import type { MachineView } from '../../../../src/model.ts'
 import { degrees } from '../../text/figures.ts'
 import { figure, say } from '../../text/index.ts'
-import { modelName, seriesOf } from '../fleet.ts'
+import { modelName, seriesOf, userAndSystemOf } from '../fleet.ts'
 import { isAlarming, limitOf } from '../status.ts'
-import { chartOf, graph, noteOf, pairGraph, pairOf, some, table, type Chart, type CoreGroup, type Host, type Pair, type PanelBlock, type PartView } from '../view.ts'
+import { chart, chartOf, graph, noteOf, pairGraph, pairOf, some, table, type Chart, type CoreGroup, type Host, type Pair, type PanelBlock, type PartView } from '../view.ts'
 import { limitsOf } from './limits.ts'
 import { heaviestOf } from './processes.ts'
 import { sensorOf } from './temperature.ts'
@@ -27,15 +27,16 @@ function usage({ machine, guest, fleet }: Host): Chart | null {
   })
 }
 
-/** The same in two parts, what the programs take and what the system does. Null for a host that does not
- *  tell them apart: its load is estimated, or it has an earlier version. */
-function partsOf(host: Host, whole: Chart): Pair | null {
-  const { cpu } = host.machine
-  const system = chartOf(host, 'sys', { title: say('block.system'), why: say('why.system'), now: cpu.system ?? null })
-  if (!system || (system.now === null && !system.range)) return null
-  const left = cpu.percent !== null && system.now !== null ? Math.round(cpu.percent) - Math.round(system.now) : null
-  const user = chartOf(host, 'user', { title: say('block.user'), why: say('why.user'), now: left })
-  return pairOf('tot', [user, system], [{ tone: 'cpu' }, { tone: 'cpu' }], { title: whole.title.text, why: whole.title.why, note: whole.note, whole: { ...whole, title: noteOf(say('block.total')) }, round: true })
+/** The same in its two parts, for a host that tells them apart. */
+function partsOf({ machine, fleet }: Host, whole: Chart): Pair | null {
+  const parts = userAndSystemOf(machine, fleet)
+  if (!parts) return null
+  const [user, system] = parts
+  const charts = [
+    chart('user', user.series, fleet, { title: say('block.user'), why: say('why.user'), now: user.now }),
+    chart('sys', system.series, fleet, { title: say('block.system'), why: say('why.system'), now: system.now })
+  ] as const
+  return pairOf('tot', charts, [{ tone: 'cpu' }, { tone: 'cpu' }], { title: whole.title.text, why: whole.title.why, note: whole.note, whole: { ...whole, title: noteOf(say('block.total')) }, round: true })
 }
 
 /** The two kinds of core of an Apple chip, the fast ones first; one group with no name elsewhere. */

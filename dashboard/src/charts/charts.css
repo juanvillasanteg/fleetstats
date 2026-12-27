@@ -1,7 +1,8 @@
 /* The inks of plan.ts. A graph takes its tone from where it is (`--tone`, set in panel.css) and in a
    palette by height from how high it is (.h0 to .h4). Red is only a warning.
-     --b1 strong (an average), --b2 faint (up to the highest), --b0 the newest or the one being read
-     --r0, --r1, --r2 the newest, an average and up to the highest, over a limit */
+     --b1 strong (an average), --b2 faint (what is under the edge of something that fills up), --b0 the newest or
+     the one being read
+     --r0, --r1, --r2 the newest, an average and what is under an edge, over a limit */
 .h0 { --tone: var(--h0); }
 .h1 { --tone: var(--h1); }
 .h2 { --tone: var(--h2); }
@@ -38,11 +39,11 @@
 
 .graph { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .graph .mean, .graph .edge { fill: var(--b1); }
-.graph .peak, .graph .body { fill: var(--b2); }
+.graph .body { fill: var(--b2); }
 .graph :is(.mean, .edge).now { fill: var(--b0); }
 .graph .body.now { fill: var(--b1); }
 .graph :is(.mean, .edge).over { fill: var(--r1); }
-.graph :is(.peak, .body).over { fill: var(--r2); }
+.graph .body.over { fill: var(--r2); }
 .graph :is(.mean, .edge).over.now { fill: var(--r0); }
 .graph .body.over.now { fill: var(--r1); }
 
@@ -67,4 +68,4 @@
 .graph .track { fill: var(--track); }
 
 /* While one stretch is read the others step back. */
-.graph.reading :is(.mean, .peak, .body, .edge, .pixels):not(.now) { opacity: .45; }
+.graph.reading :is(.mean, .body, .edge, .pixels):not(.now) { opacity: .45; }

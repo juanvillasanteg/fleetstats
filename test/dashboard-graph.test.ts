@@ -96,12 +96,9 @@ describe('shapes', () => {
     assert.equal(inks(draw('bars', { limit: 95, alarm: false })), 'mean, mean now')
   })
 
-  test('an average is drawn over what goes up to the highest, whichever of the two the first bar has', () => {
-    // The first ones are steady, and only then does it go up and down.
-    for (const limit of [null, 45]) {
-      const all = draw('bars', { series: readings(360, 5 * SEC, (i) => (i > 200 ? 40 : 40 + (i % 5) * 4)), limit, alarm: false }).map(({ ink }) => ink.split(' ')[0])
-      assert.ok(all.includes('peak') && all.lastIndexOf('peak') < all.indexOf('mean'), String(all))
-    }
+  test('a bar is of one tone however high it got', () => {
+    const restless = { series: readings(360, 5 * SEC, (i) => 40 + (i % 5) * 4), alarm: false }
+    for (const [limit, all] of [[null, 'mean, mean now'], [45, 'mean now, mean over']] as const) assert.equal(inks(draw('bars', { ...restless, limit })), all)
   })
 
   test('something that fills is solid steps', () => {
@@ -160,7 +157,7 @@ describe('a battery', () => {
   const series = readings(360, 5 * SEC, (i) => (i > 240 ? 30 : i > 120 ? 30 + (240 - i) / 6 : 50))
   const over = { series, limit: null, alarm: false, charging }
   test('is drawn in green while it was charging, in every style', () => {
-    assert.equal(inks(draw('bars', over)), 'mean, mean charging, mean now', 'and nothing fainter over a bar, which would pass for what is only estimated')
+    assert.equal(inks(draw('bars', over)), 'mean, mean charging, mean now')
     assert.equal(inks(draw('lines', over)), 'area, area charging, line, line charging')
     assert.equal(inks(draw('pixels', over)), 'pixels, pixels charging')
     const bars = draw('bars', over).find(({ ink }) => ink === 'mean charging')!
@@ -248,7 +245,6 @@ describe('two series that add up', () => {
       assert.deepEqual([b!.slots[0], whole!.slots[0]], [null, null], style)
       assert.ok(a!.slots.every((slot) => slot !== null), style)
       assert.equal(a!.slots[1]!.mean, before[1]!.mean, style)
-      assert.equal(a!.slots[1]!.peak, a!.slots[1]!.mean, 'with nothing over it that would pass for the second')
       const drawn = shapesOf(specs[0]!, { style, heat: false }, a!.slots, a!.frame, SIZE, null, true)
       assert.ok(Math.min(...drawn.flatMap(({ d }) => [...d.matchAll(/M(-?[\d.]+)/g)].map(([, x]) => Number(x)))) < SIZE.width / 20, 'and it is drawn from the start')
     }
@@ -370,7 +366,7 @@ describe('two series that add up', () => {
       const [a] = all(style)
       return inks(shapesOf(specs[0]!, { style, heat: false }, a!.slots, a!.frame, SIZE, null, true))
     }
-    assert.equal(inkOf('bars'), 'mean, mean now', 'without the faint part, which would pass for the second')
+    assert.equal(inkOf('bars'), 'mean, mean now')
     assert.equal(inkOf('lines'), 'area, line, under')
   })
 })
@@ -383,6 +379,10 @@ describe('reading a graph', () => {
     assert.equal(bars.value, 40)
     assert.match(bars.when, at('\\d\\d:\\d\\d-\\d\\d:\\d\\d'))
     assert.match(readAt(divide(s, 'lines', 150, 5 * MIN, NOW), 'lines', 10).when, at('\\d\\d:\\d\\d:\\d\\d'))
+  })
+  test('and how high it got in it, but of what fills up and of a battery', () => {
+    const got = (over: Partial<Spec>): number | null => readAt(divide(spec({ series: readings(360, 5 * SEC, (i) => (i % 12 ? 20 : 80)), ...over }), 'bars', 150, 30 * MIN, NOW), 'bars', 8).peak
+    assert.deepEqual([got({}), got({ fills: true }), got({ charging: [] })], [80, null, null])
   })
   test('where nothing was read there is no value', () => {
     assert.equal(readAt(divide(spec({ series: { t: [NOW], v: [50] } }), 'bars', 150, 30 * MIN, NOW), 'bars', 0).value, null)

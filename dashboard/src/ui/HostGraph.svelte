@@ -3,7 +3,7 @@
 <script lang="ts">
   import type { Look } from '../charts/plan.ts'
   import type { Read } from '../model/graph.ts'
-  import { shown, type Graph as GraphModel, type Part } from '../model/host.ts'
+  import { shown, specsOf, type Graph as GraphModel, type Part } from '../model/host.ts'
   import { inLast } from '../text/figures.ts'
   import { say } from '../text/index.ts'
   import Icon from './Icon.svelte'
@@ -12,10 +12,10 @@
   type Props = { graph: GraphModel; host: string; look: Look; period: number; now: number; onopen: (part: Part) => void }
   let { graph, host, look, period, now, onopen }: Props = $props()
 
-  let read = $state.raw<Read | null>(null)
-  const view = $derived(shown(graph, read))
+  let reads = $state.raw<Read[] | null>(null)
+  const view = $derived(shown(graph, reads))
   const valueOf = (figure: string): string => (figure === '–' ? say('graph.none') : say('unit.percent', { value: figure }))
-  const words = (reads: Read[] | null): string => valueOf(shown(graph, reads && reads[0]!).figure)
+  const words = (reads: Read[] | null): string => valueOf(shown(graph, reads).figure)
 
   const open = (event: MouseEvent): void => {
     event.stopPropagation()
@@ -31,7 +31,7 @@
     <b class={['figure', view.red && 'red']}>{view.figure}<small>%</small></b>
   </div>
   <div class="area lines">
-    <Plot specs={[graph]} {look} {period} {now} label={say('graph.label', { part: graph.name, host, time: inLast(period) })} {words} onread={(reads) => (read = reads?.[0] ?? null)} onopen={() => onopen(graph.part)} />
+    <Plot specs={specsOf(graph)} {look} {period} {now} label={say('graph.label', { part: graph.name, host, time: inLast(period) })} {words} onread={(next) => (reads = next)} onopen={() => onopen(graph.part)} />
   </div>
   <div class="note cut">{view.note}</div>
 </div>

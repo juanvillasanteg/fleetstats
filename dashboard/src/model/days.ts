@@ -75,7 +75,7 @@ const LEAST = 1e6
 export function drawnOf({ days, pair }: Days): { specs: Toned[]; divided: Divided[]; marks: Chart['marks']; style: Style } {
   const tops = pair.halves.map((_, i) => roundUp(Math.max(LEAST, ...days.map(({ moved }) => moved?.[i] ?? 0))))
   const frame = { n: days.length, step: 1, start: days[0]!.day, end: days.at(-1)!.day + 1 }
-  const slotOf = (value: number, at: number): Slot => ({ mean: value, peak: value, pick: value, at })
+  const slotOf = (value: number, at: number): Slot => ({ mean: value, pick: value, at })
   return {
     specs: pair.halves.map(({ tone }, i) => ({ ...plainSpec(NOTHING, { top: tops[i]!, boundless: true }), tone })),
     divided: pair.halves.map((_, i) => ({ frame, slots: days.map(({ day, moved }) => moved && slotOf(moved[i]!, day)) })),

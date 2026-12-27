@@ -19,9 +19,6 @@ export type Spec = {
   alarm: boolean
   /** Something that fills up, drawn as solid steps, rather than something that comes and goes. */
   fills: boolean
-  /** Of each stretch only its average is drawn, and how high it got is said: a faint part would pass for the
-   *  system's, as it is over the bars of the whole processor. */
-  even?: boolean
   /** Traffic and watts: they have no most that is known, and a lot is not worse than a little. They are all
    *  of one colour in a palette that goes by height. */
   boundless?: boolean
@@ -100,26 +97,18 @@ type Pen = Size & {
   tint(value: number, k: number): string
 }
 
-/** A bar's two parts: its average, or the newest reading, strong, and up to its highest reading, faint. */
+/** The average of each stretch, or the newest reading. How high it got in it is only said: over its bar, it would
+ *  pass for a part of something. */
 function bars({ spec, slots, width, height, lit, add, tint }: Pen): void {
   const step = width / slots.length
   const inset = step * 0.14
-  const bar = (k: number, tall: number): string => {
+  slots.forEach((slot, k) => {
+    if (!slot) return
+    const tall = Math.max(1.5, round(within(slot.mean / spec.top, 0, 1) * height))
     const x = round(k * step + inset)
     const r = Math.min(2, tall)
     const right = round((k + 1) * step - inset)
-    return `M${x} ${height}V${round(height - tall + r)}q0 ${-r} ${r} ${-r}H${round(right - r)}q${r} 0 ${r} ${r}V${height}Z`
-  }
-  const high = (value: number): number => round((within(value / spec.top, 0, 1) * height))
-  const inkOf = (slot: Slot, k: number): [colour: string, now: string] => [tint(slot.whole ?? slot.mean, k), k === (lit ?? slots.length - 1) ? ' now' : '']
-  // All the faint parts before any average, which goes over them: a path is drawn where its ink came first.
-  slots.forEach((slot, k) => {
-    if (!slot || spec.even || high(slot.peak) <= high(slot.mean)) return
-    const [colour, now] = inkOf(slot, k)
-    add(`peak${colour}${now && lit !== null ? ' now' : ''}`, bar(k, high(slot.peak)))
-  })
-  slots.forEach((slot, k) => {
-    if (slot) add(`mean${inkOf(slot, k).join('')}`, bar(k, Math.max(1.5, high(slot.mean))))
+    add(`mean${tint(slot.whole ?? slot.mean, k)}${k === (lit ?? slots.length - 1) ? ' now' : ''}`, `M${x} ${height}V${round(height - tall + r)}q0 ${-r} ${r} ${-r}H${round(right - r)}q${r} 0 ${r} ${r}V${height}Z`)
   })
 }
 

@@ -329,7 +329,7 @@ describe('a card', () => {
   test('a warning is on the figure over its limit and no other', () => {
     const c = card(machine(() => [20, 90]))
     assert.deepEqual(c.graphs.map(({ red }) => red), [false, true])
-    assert.deepEqual(shown(c.graphs[1]!, { value: 40, peak: 44, when: '13:44-13:46', at: NOW }), { figure: '40', note: '13:44-13:46', red: false })
+    assert.deepEqual(shown(c.graphs[1]!, [{ value: 40, peak: 44, when: '13:44-13:46', at: NOW }]), { figure: '40', note: '13:44-13:46', red: false })
   })
   test('names are short enough for a third of a card', () => {
     assert.deepEqual(['NVIDIA GeForce RTX 4080', 'Intel(R) Iris(R) Xe Graphics', 'AMD Radeon RX 7900 XTX', '', null].map(gpuName), ['RTX 4080', 'Iris Xe', 'Radeon RX 7900 XTX', null, null])

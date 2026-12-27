@@ -4,12 +4,11 @@
 import { assert, describe, test } from 'orca/testing'
 import { runInNewContext } from 'node:vm'
 import { coreBars, coreLabels, coreSlots, mapColumn, mapRow } from '../dashboard/src/charts/cores.ts'
-import { shapesOf } from '../dashboard/src/charts/plan.ts'
 import { frameOf, isIn } from '../dashboard/src/charts/slots.ts'
 import { coreHistory } from '../dashboard/src/data/cores.ts'
 import { host as sample, KINDS, processesFor, SCENES, THRESHOLDS, young } from '../dashboard/dev/samples.ts'
 import type { Fleet } from '../dashboard/src/model/fleet.ts'
-import { addUp, divide, divideEstimate, labelOf, plainSpec, readAt } from '../dashboard/src/model/graph.ts'
+import { addUp, divide, divideEstimate, labelOf, readAt } from '../dashboard/src/model/graph.ts'
 import { climbsOf, coveredOf, summaryOf } from '../dashboard/src/model/history.ts'
 import { cardOf as overview, type Part } from '../dashboard/src/model/host.ts'
 import { kindOf as kindOfProgram, NAMES, type Kind } from '../dashboard/src/model/kinds.ts'
@@ -1206,13 +1205,9 @@ describe('the cores over time', () => {
     cores.record([])
     assert.equal(cores.of('a'), null)
   })
-  test('how high a core got in a stretch is there to be said, and is not drawn', () => {
-    const load = { t: Array.from({ length: 360 }, (_, i) => NOW - (359 - i) * 5 * SEC), v: Array.from({ length: 360 }, (_, i) => (i % 12 ? 20 : 80)) }
-    const own = plainSpec(load, { even: true })
-    const { frame, slots } = divide(own, 'bars', 60, 30 * MIN, NOW)
-    const read = readAt({ frame, slots }, 'bars', 10)
-    assert.deepEqual([percent(read.value!), highOf(read, percent), highOf({ ...read, value: 80 }, percent), highOf({ ...read, value: null }, percent)], ['25%', '80%', null, null])
-    assert.ok(shapesOf(own, { style: 'bars', heat: false }, slots, frame, { width: 60, height: 22 }, null).every(({ ink }) => !ink.includes('peak')))
+  test('how high one got in a stretch is said, unless it is what it says already', () => {
+    const got = (value: number | null, peak: number | null): string | null => highOf({ value, peak, when: '', at: NOW }, percent)
+    assert.deepEqual([got(25, 80), got(79.8, 80), got(null, 80), got(25, null)], ['80%', null, null, null])
   })
   test('any number of cores fits in the width, and in the height of the map', () => {
     for (const count of [1, 4, 16, 64, 128, 256]) {
