@@ -43,7 +43,7 @@
   const { period, now } = $derived(fleet)
   const how = $derived(howOf(seen, fleet))
   const aside = $derived(asideOf(seen, fleet))
-  const tag = $derived(joined([tagOf(seen, fleet.machines), inOrca(seen)]))
+  const tag = $derived(joined([tagOf(seen, fleet.machines), inOrca(seen, panel.known)]))
   const cards = $derived(cardsOf(host))
   const first = $derived(cards.filter(({ last }) => !last))
   const last = $derived(cards.filter(({ last }) => last))
@@ -97,7 +97,7 @@
     <div class="title">
       <SystemIcon system={systemOf(seen)} size={16} />
       {#if naming === machine.id}
-        <NameField name={label(machine)} own={ownName(machine)} keep={(name) => panel.rename(machine.id, name)} onclose={named} />
+        <NameField called={machine.called} own={ownName(machine)} keep={(name) => panel.rename(machine.id, name)} onclose={named} />
       {:else}
         <Menu name={say('menu.host')} items={hosts} start look="pick"><h1 class="cut">{label(seen)}</h1><Icon name="down" /></Menu>
       {/if}

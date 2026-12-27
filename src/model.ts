@@ -594,7 +594,8 @@ export type BeaconState = {
 
 export type MachineState = {
   id: string
-  /** What Orca calls it or, when Orca does not have it, what it is connected to. */
+  /** What Orca calls it or, when Orca does not have it or has not said yet, how it is connected to over SSH: that is
+   *  never for the log, a beacon or an alert. */
   name: string
   /** What the person calls it here, when they have given it a name (src/host-label.ts). It is only there in what goes
    *  to the panel and to the status bar of this computer. */

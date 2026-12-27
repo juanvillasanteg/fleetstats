@@ -107,6 +107,9 @@ test('what answers can be kept: as it is when it is the same computer, and else 
   assert.deepEqual([yes.title, yes.text[1]], ['It works, and matches render-box', 'Its hostname is web-2. Check that it is the computer you expect.'])
   assert.ok(!/same (computer|one)/.test([yes.title, ...yes.text].join()))
   assert.equal(said(matches, { chosen: RENDER }).save, 'Keep reading it', 'which it was already')
+  // It is with its name in Orca that the hostname is compared, whatever the person calls it.
+  const hostname = (name: string) => said({ ...matches, name }, { host: 'Attic', own: 'render-box' }).text.some((text) => text.startsWith('Its hostname is'))
+  assert.deepEqual([hostname('attic'), hostname('Render-Box')], [true, false])
   assert.equal(said(matches, { chosen: RENDER, problem: 'denied' }).save, 'Keep reading it', 'which it is again')
   assert.equal(said(matches, { chosen: { alias: 'other' } }).save, 'Save and start reading it')
   // The name that is on screen already says nothing more.

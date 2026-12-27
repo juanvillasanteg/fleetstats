@@ -2,7 +2,7 @@
 // kept, that it is the same computer, what goes wrong and when it is tried again; and that nothing is
 // connected to, nor any alias told, beyond that. The hosts and their names are invented.
 import { assert, describe, mockHost, mountWorker, test } from 'orca/testing'
-import type { FleetSnapshot, LocalSample, SshProblem, SshSetup, SshSize, SshTest, SshTo } from '../src/model.ts'
+import type { FleetSnapshot, FleetUpdate, LocalSample, SshProblem, SshSetup, SshSize, SshTest, SshTo } from '../src/model.ts'
 import { encodeBeacon } from '../src/beacon.ts'
 import { label } from '../src/host-label.ts'
 import { startMonitor, type Monitor, type MonitorDeps } from '../src/monitor.ts'
@@ -10,7 +10,7 @@ import { FleetPoller, SSH_RETRY } from '../src/poller.ts'
 import { readSettings } from '../src/settings.ts'
 import { isSameSize } from '../src/same-host.ts'
 import { SshFailure, sshReader, type RemoteReader } from '../src/ssh.ts'
-import { SSH_HOSTS_MAX, SshHosts, type SshDeps, type SshSaved } from '../src/ssh-hosts.ts'
+import { NAMES_MAX, SSH_HOSTS_MAX, SshHosts, type SshDeps, type SshSaved } from '../src/ssh-hosts.ts'
 import { addressOf } from '../src/ssh-to.ts'
 import { FakeSsh, LINUX, linuxHost } from './fake-hosts.ts'
 import { diagnosticsFor, envelope, errorResult, FakeCli, fakeStore, FakeTime, flush, localSample, okResult, panelRequests, until } from './helpers.ts'
@@ -63,6 +63,8 @@ function fakeSsh({ aliases = ['build', 'db'], before = () => null, free = 0.5, n
 }
 
 const same = async (): Promise<SshSize> => SIZE
+/** Gives a name to a host that is there. */
+const rename = (hosts: SshHosts, id: string, name: string): Promise<boolean> => hosts.rename(id, name, () => true)
 /** Chooses an alias as the panel does: it is tried, and then kept. */
 async function choose(hosts: SshHosts, id: string | null, alias: string, more: Partial<SshTo> = {}, called?: string): Promise<SshSaved> {
   await hosts.test(id, { alias, ...more }, same)
@@ -216,7 +218,7 @@ describe('the name that the person gives to a host', () => {
     await choose(hosts, null, 'other', {}, 'My NAS')
     assert.deepEqual(await named(hosts), [['me@server:2222', undefined], ['nas', 'My NAS'], ['other', 'My NAS']])
     const [first, second] = (await hosts.setup()).chosen
-    assert.deepEqual([await hosts.rename(first!.id, 'Attic'), await hosts.rename(second!.id, '')], [true, true])
+    assert.deepEqual([await rename(hosts, first!.id, 'Attic'), await rename(hosts, second!.id, '')], [true, true])
     // It is still there after Orca starts again.
     assert.deepEqual(await named(new SshHosts(fakeSsh().deps, store)), [['me@server:2222', 'Attic'], ['nas', undefined], ['other', 'My NAS']])
     // Added again it is the same one, and is called something else only if that is said.
@@ -234,14 +236,14 @@ describe('the name that the person gives to a host', () => {
     await choose(hosts, 'env-a', 'build')
     const reader = hosts.readers.get('env-a')
     told.length = ssh.made.length = ssh.read.length = ssh.closed.length = 0
-    for (const id of ['local', 'env-a', 'env-b']) assert.equal(await hosts.rename(id, `Name of ${id}`), true)
+    for (const id of ['local', 'env-a', 'env-b']) assert.equal(await rename(hosts, id, `Name of ${id}`), true)
     assert.deepEqual(told.splice(0), [['called', 'local'], ['called', 'env-a'], ['called', 'env-b']])
     assert.deepEqual([ssh.made, ssh.read, ssh.closed, hosts.readers.get('env-a') === reader, hosts.readers.size], [[], [], [], true, 1])
     assert.deepEqual(kept(files).names, { local: 'Name of local', 'env-a': 'Name of env-a', 'env-b': 'Name of env-b' })
     assert.deepEqual(files.settings.sshHostsCopy, files.storage.sshHosts, 'in both copies')
     // The same again is nothing new, and without it each has its own.
-    await hosts.rename('local', 'Name of local')
-    await hosts.rename('env-b', ' \u200b ')
+    await rename(hosts, 'local', 'Name of local')
+    await rename(hosts, 'env-b', ' \u200b ')
     assert.deepEqual([told, hosts.calledAs('env-b'), hosts.calledAs('local')], [[['called', 'env-b']], undefined, 'Name of local'])
   })
 
@@ -251,8 +253,8 @@ describe('the name that the person gives to a host', () => {
     const now = new SshHosts(fakeSsh().deps, store)
     assert.deepEqual(await named(now), [['build', undefined], ['pi', 'Attic'], ['me@server:2222', 'x'.repeat(64)]])
     // From the next change on they are in their place, and one that is taken out does not come back.
-    await now.rename('ssh-1', '')
-    await now.rename('env-a', 'Builder')
+    await rename(now, 'ssh-1', '')
+    await rename(now, 'env-a', 'Builder')
     assert.deepEqual(kept(files).names, { 'ssh-2': 'x'.repeat(64), 'env-a': 'Builder' })
     assert.ok(!JSON.stringify(kept(files).hosts).includes('called'))
     assert.deepEqual(await named(new SshHosts(fakeSsh().deps, store)), [['build', 'Builder'], ['pi', undefined], ['me@server:2222', 'x'.repeat(64)]])
@@ -271,10 +273,10 @@ describe('the name that the person gives to a host', () => {
     const { refuses, store } = fakeStore()
     const told: unknown[] = []
     const hosts = new SshHosts(fakeSsh().deps, store, { onCalled: (id) => told.push(id) })
-    assert.equal(await hosts.rename('local', 'Attic'), true)
+    assert.equal(await rename(hosts, 'local', 'Attic'), true)
     for (const what of ['writing', 'both'] as const) {
       refuses.storage = refuses.settings = what
-      assert.deepEqual([await hosts.rename('local', 'Cellar'), hosts.calledAs('local')], [false, 'Attic'], what)
+      assert.deepEqual([await rename(hosts, 'local', 'Cellar'), hosts.calledAs('local')], [false, 'Attic'], what)
     }
     assert.deepEqual(told, ['local'])
   })
@@ -286,6 +288,16 @@ describe('the name that the person gives to a host', () => {
       assert.equal(await hosts.join('ssh-1', 'env-a'), true)
       assert.deepEqual(kept(files).names, { 'env-a': now })
     }
+  })
+
+  test('is one of so many: the one that was given the longest ago makes room', async () => {
+    const names = Object.fromEntries(Array.from({ length: NAMES_MAX }, (_, i) => [`env-${i}`, `Name ${i}`]))
+    const { files, store } = fakeStore({ sshHosts: { rev: 1, hosts: {}, names } })
+    const hosts = new SshHosts(fakeSsh().deps, store)
+    await rename(hosts, 'env-0', 'Again')
+    await rename(hosts, 'local', 'Attic')
+    assert.deepEqual([Object.keys(kept(files).names).length, hosts.calledAs('env-0'), hosts.calledAs('env-1'), hosts.calledAs('local')], [NAMES_MAX, 'Again', undefined, 'Attic'])
+    assert.ok(NAMES_MAX > 2 * SSH_HOSTS_MAX + 1, 'more than there can be hosts')
   })
 
   test('goes with a host that is taken out, and stays with one that is only read in another way', async () => {
@@ -487,6 +499,33 @@ describe('a host that is called something else', () => {
       assert.deepEqual((await states()).map(label), Object.values(NAMES))
       for (const id of Object.keys(NAMES)) assert.deepEqual(await ask('fleet.rename', { id, name: ' ' }), { ok: true })
       assert.deepEqual((await states()).map(label), ['desk', 'Build Box', 'db'])
+      await mounted.deactivate()
+    }
+  })
+
+  test('is said to every panel that is open as soon as it is kept, with no reading in between', async () => {
+    const { ask, settle, mounted, host, cli } = await worker(fakeSsh(), { storage: structuredClone(STORAGE) })
+    await ask('fleet.snapshot')
+    // The first readings have been told, and there is nothing else to tell.
+    await settle(9_000)
+    // Only one of the two copies can be written: the other is in the settings, and changing those is told by itself.
+    host.respond('settings.set', () => { throw new Error('busy') })
+    const [before, asked] = [mounted.posts.length, cli.calls.length]
+    assert.deepEqual(await ask('fleet.rename', { id: 'env-a', name: 'Attic' }), { ok: true })
+    await settle()
+    const said = mounted.posts.slice(before).map(({ payload }) => (payload as FleetUpdate).machines.map(({ called }) => called))
+    assert.deepEqual([said, cli.calls.length], [[[undefined, 'Attic', undefined]], asked])
+    await mounted.deactivate()
+  })
+
+  test('is taken out of one window as it is renamed in another, and leaves no name behind', async () => {
+    for (const first of ['fleet.removeSsh', 'fleet.rename']) {
+      const { ask, settle, mounted, host } = await worker(fakeSsh(), { storage: structuredClone(STORAGE) })
+      await settle(1_000)
+      const [renaming, removing] = [{ id: 'ssh-1', name: 'Attic' }, { id: 'ssh-1' }]
+      const both = first === 'fleet.rename' ? [ask('fleet.rename', renaming), ask('fleet.removeSsh', removing)] : [ask('fleet.removeSsh', removing), ask('fleet.rename', renaming)]
+      assert.deepEqual(await Promise.all(both), [{ ok: true }, { ok: first === 'fleet.rename' }], first)
+      assert.ok(!JSON.stringify(host.data()).includes('Attic'), first)
       await mounted.deactivate()
     }
   })

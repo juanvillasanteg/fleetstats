@@ -470,8 +470,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       const id = idAsked(input)
       const { name } = record(input)
       if (typeof name !== 'string') throw Object.assign(new Error('needs { id, name }'), { code: 'invalid_params' })
-      const isThere = activePoller.stateOf(id) !== null || ssh?.keptAs(id) !== undefined
-      return { ok: isThere && ((await ssh?.rename(id, name)) ?? false) }
+      return { ok: (await ssh?.rename(id, name, () => activePoller.stateOf(id) !== null)) ?? false }
     })
   )
 

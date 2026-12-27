@@ -2,9 +2,12 @@
 // give it here or, with none, its own.
 //
 // That name is only of FleetStats on this computer. It is kept by the host's id (src/ssh-hosts.ts), it goes with the
-// state of the host (`called`) to those two alone, and nothing else goes by it. What leaves this computer has the
-// name in Orca (`name`): the log, a beacon, and also an alert. Orca shows an alert here and hands the same text on to
-// the phones that are paired with it, so there cannot be one name for each.
+// state of the host (`called`) to those two alone, and nothing else goes by it.
+//
+// Nor is `name` for all that leaves this computer. Of a paired host it is the one in Orca, but of one that Orca does
+// not have it is how it is connected to over SSH, which never goes in the log, a beacon or an alert. There each says
+// its own hostname or goes by its id (`alertName` in src/poller.ts). Orca shows an alert here and hands the same text
+// on to the phones that are paired with it, so it cannot have one name for each.
 import { clipText, oneLine, TEXT_LIMITS } from './bounds.ts'
 import type { MachineState } from './model.ts'
 

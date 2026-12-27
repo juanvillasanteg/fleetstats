@@ -5,6 +5,7 @@
   import { SvelteSet } from 'svelte/reactivity'
   import { STATUS_BAR_SHOWS } from '../../../src/status-bar-shows.ts'
   import { COLORS, RATES, STYLES } from '../data/prefs.ts'
+  import { ordered } from '../model/fleet.ts'
   import { SCALES } from '../model/processes.ts'
   import { rowsOf } from '../model/ssh.ts'
   import { figure, say } from '../text/index.ts'
@@ -22,9 +23,16 @@
   const units = [{ value: false, text: say('unit.celsius.short'), label: say('settings.unit.celsius') }, { value: true, text: say('unit.fahrenheit.short'), label: say('settings.unit.fahrenheit') }]
   const shows = [{ value: false, text: say('settings.peaks.off') }, { value: true, text: say('settings.peaks.on') }]
   const bars = STATUS_BAR_SHOWS.map((value) => ({ value, text: say(`settings.statusBar.${value}`) }))
-  const hosts = $derived(rowsOf(panel.machines, panel.listed ? panel.chosen : []))
   /** Those whose name is being written: one that was not kept stays there while another is. */
   const naming = new SvelteSet<string>()
+  let order: string[] = []
+  /** Meanwhile each stays in its place: a row that moves loses the focus. */
+  const hosts = $derived.by(() => {
+    const rows = rowsOf(panel.machines, panel.listed ? panel.chosen : [])
+    const placed = naming.size ? ordered(rows, order) : rows
+    order = placed.map(({ id }) => id)
+    return placed
+  })
   let list = $state<HTMLElement>()
   function named(id: string, focused: boolean): void {
     naming.delete(id)
@@ -72,10 +80,10 @@
     <h2>{say('settings.hosts')}</h2>
     {#if hosts.length}
       <ul class="hosts" bind:this={list}>
-        {#each hosts as { id, name, own, how, red, can } (id)}
+        {#each hosts as { id, name, called, own, how, red, can } (id)}
           <li data-id={id}>
             {#if naming.has(id)}
-              <NameField {name} {own} keep={(next) => panel.rename(id, next)} onclose={(focused) => named(id, focused)} />
+              <NameField {called} {own} keep={(next) => panel.rename(id, next)} onclose={(focused) => named(id, focused)} />
             {:else}
               {#if can}
                 <button type="button" class="one" onclick={() => panel.connect(id)}><b class="cut">{name}</b><small class={['cut', red && 'red']}>{how}</small><Icon name="right" size={12} /></button>

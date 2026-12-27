@@ -31,17 +31,20 @@ describe('the name that a person writes', () => {
 })
 
 test('what is written in the place of a name is kept only when it is another, and its own is no name', () => {
-  /** What it is called, its own name, what is written, and what is kept: null for nothing to do. */
-  const cases: [string, string, string, string | null][] = [
-    ['nas', 'nas', ' Attic ', 'Attic'],
-    ['nas', 'nas', ' nas ', null],
-    ['nas', 'nas', '  ', null],
+  /** The name it was given, its own, what is written, and what is kept: null for nothing to do. */
+  const cases: [string | undefined, string, string, string | null][] = [
+    [undefined, 'nas', ' Attic ', 'Attic'],
+    [undefined, 'nas', ' nas ', null],
+    [undefined, 'nas', '  ', null],
     ['Attic', 'nas', 'Attic\u202e', null],
     ['Attic', 'nas', '', ''],
     ['Attic', 'nas', '\u200b', ''],
     ['Attic', 'nas', 'nas', ''],
     ['Attic', 'nas', 'Cellar', 'Cellar'],
-    ['nas', 'nas', '0', '0']
+    [undefined, 'nas', '0', '0'],
+    // The one in Orca has come to be the same as the one it was given.
+    ['nas', 'nas', '', ''],
+    ['nas', 'nas', 'Cellar', 'Cellar']
   ]
   for (const [called, own, written, kept] of cases) assert.equal(nameToKeep(written, called, own), kept, JSON.stringify([called, own, written]))
 })

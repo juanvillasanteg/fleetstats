@@ -20,6 +20,8 @@
 
   const machine = $derived(panel.machines.find(({ id }) => id === setup.id) ?? null)
   const name = $derived(machine && label(machine))
+  /** Without the one that the person gave it. */
+  const nameless = $derived(machine?.name)
   /** How it is, when there is something to say before asking how to connect to it. */
   const now = $derived(setup.id !== null ? nowOf(machine, { now: panel.now, windows: panel.windows, to: setup.chosen, listed: panel.listed }) : null)
   const title = $derived.by(() => {
@@ -37,7 +39,7 @@
   const trying = $derived(setup.tried === 'trying')
   const was = $derived(machine?.ssh?.was)
   const problem = $derived(machine?.ssh?.problem)
-  const said = $derived(setup.to && setup.tried && typeof setup.tried === 'object' ? testSaid(setup.tried, { to: setup.to, host: setup.id === null ? null : (name ?? ''), chosen: setup.chosen, was, problem, windows: panel.windows }) : null)
+  const said = $derived(setup.to && setup.tried && typeof setup.tried === 'object' ? testSaid(setup.tried, { to: setup.to, host: setup.id === null ? null : (name ?? ''), own: nameless, chosen: setup.chosen, was, problem, windows: panel.windows }) : null)
   /** What to say of the names there are, when there is nothing to choose. */
   const without = $derived.by(() => {
     if (setup.lost) return say('ssh.name.failed')

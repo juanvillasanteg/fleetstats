@@ -152,8 +152,8 @@ const asksName = (page: Page): Promise<number> => setup(page).locator('input').c
 /** Whether the focus is where the first thing is written, and what is there. */
 const nameField = (page: Page): Promise<[boolean, string]> => setup(page).getByRole('textbox').first().evaluate((field) => [field === document.activeElement, (field as HTMLInputElement).value])
 /** Opens the settings with the keyboard. */
-const press = (page: Page, name: string): Promise<void> => page.getByRole('button', { name, exact: true }).press('Enter')
-const pressSettings = async (page: Page): Promise<void> => {
+const press = (page: Page | Frame, name: string): Promise<void> => page.getByRole('button', { name, exact: true }).press('Enter')
+const pressSettings = async (page: Page | Frame): Promise<void> => {
   await press(page, 'Options')
   await page.getByRole('menuitem', { name: 'Settings' }).press('Enter')
 }
@@ -236,6 +236,11 @@ const become = (page: Page, state: 'hidden' | 'visible'): Promise<void> =>
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
     document.dispatchEvent(new Event('visibilitychange'))
   }, state)
+/** Opens the panel again as it is in Orca: in a frame, with somewhere else to write out of it. */
+async function framed(page: Page): Promise<Frame> {
+  await page.setContent(`<textarea></textarea><iframe src="${ORIGIN}/" style="width:406px;height:900px"></iframe>`)
+  return (await (await page.waitForSelector('iframe')).contentFrame())!
+}
 /** The plugin starts again: for so long of the page's clock there are only the hosts it has by itself. */
 const restart = (on: Page | Frame, ms = 1_000): Promise<void> =>
   on.evaluate((ms) => {
@@ -1967,7 +1972,9 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await layer.getByRole('heading', { name: 'It may be db-02' }).waitFor()
       assert.equal((await sshAsked(page)).length, 0, 'nothing is done by itself')
       await layer.getByRole('button', { name: 'They are the same one' }).click()
-      await layer.locator('h1', { hasText: 'db-02' }).waitFor()
+      // It is the paired one now, with the name that it had here.
+      await layer.locator('.names > p', { hasText: / · db-02 in Orca$/ }).waitFor()
+      assert.deepEqual([await layer.getAttribute('aria-label'), (await saved(page)).page], ['gitea', 'server'])
       assert.deepEqual(await sshAsked(page), [{ name: 'fleet.joinSsh', input: { id: 'ssh-1' } }])
       await page.keyboard.press('Escape')
       await layer.waitFor({ state: 'detached' })
@@ -2084,16 +2091,16 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }))
 
   /** The name of a host while it is written, on its page or in the settings. */
-  const naming = (page: Page, layer: 'page' | 'settings' = 'page'): Locator => page.locator(`[data-layer="${layer}"]`).getByRole('textbox', { name: 'Name', exact: true })
+  const naming = (page: Page | Frame, layer: 'page' | 'settings' = 'page'): Locator => page.locator(`[data-layer="${layer}"]`).getByRole('textbox', { name: 'Name', exact: true })
   const title = (page: Page): Promise<string> => page.locator('[data-layer="page"] h1').innerText()
   /** Has the name of a host written: with its option, or in the settings with its pencil. */
-  async function startNaming(page: Page): Promise<void> {
+  async function startNaming(page: Page | Frame): Promise<void> {
     await page.locator('[data-layer="page"]').getByRole('button', { name: 'Options' }).click()
     await page.getByRole('menuitem', { name: 'Rename', exact: true }).click()
     await naming(page).waitFor()
   }
   /** Until the page of a host has this name, and no more than that. */
-  const isCalled = (page: Page, name: string): Promise<void> => page.locator('[data-layer="page"] h1').getByText(name, { exact: true }).waitFor()
+  const isCalled = (page: Page | Frame, name: string): Promise<void> => page.locator('[data-layer="page"] h1').getByText(name, { exact: true }).waitFor()
   /** Writes another over the one there is, and has it kept. */
   async function renameTo(page: Page, name: string, shows = name): Promise<void> {
     await startNaming(page)
@@ -2103,9 +2110,9 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   }
   /** Changes something of a host as the worker says it. */
   const alter = (page: Page, over: Partial<MachineView>): Promise<void> => page.evaluate((over) => window.fake.change((all) => all.map((one) => (one.id === 'linux-amd' ? { ...one, ...over } : one))), over)
-  const pencil = (page: Page, name: string): Locator => page.locator('[data-layer="settings"]').getByRole('button', { name: `Rename ${name}`, exact: true })
+  const pencil = (page: Page | Frame, name: string): Locator => page.locator('[data-layer="settings"]').getByRole('button', { name: `Rename ${name}`, exact: true })
   /** What the worker has been asked to call each host. */
-  const renames = (page: Page): Promise<unknown[]> => page.evaluate(() => window.fake.requests.filter(({ name }) => name === 'fleet.rename').map(({ input }) => input))
+  const renames = (page: Page | Frame): Promise<unknown[]> => page.evaluate(() => window.fake.requests.filter(({ name }) => name === 'fleet.rename').map(({ input }) => input))
   /** The names in the list of hosts of the settings. */
   const listed = (page: Page): Promise<string[]> => page.locator('[data-layer="settings"] .hosts b').allInnerTexts()
   /** All that a screen reader hears of the hosts, in sight or not, but for the name of the logo of each system. */
@@ -2312,10 +2319,17 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.deepEqual(await renames(page), [])
     }))
 
+  /** The hosts of the settings, by their ids. */
+  const rowIds = (page: Page): Promise<string[]> => order(page, '[data-layer="settings"] .hosts li')
+  /** What is written in the fields that are open, wherever they are, and whether one has the focus. */
+  const typed = (page: Page | Frame): Promise<[texts: string[], hasFocus: boolean]> => page.locator('.naming input').evaluateAll((all) => [all.map((input) => (input as HTMLInputElement).value), all.some((input) => input === document.activeElement)])
+
   test('half a name is not kept when it is its host or its page that goes, and not the person', async () => {
     for (const calm of [true, false]) {
       for (const what of ['leaves', 'startOver'] as const) {
-        await on({ ...at('linux-amd'), scene: 'three', clock: true, calm }, async (page) => {
+        // Opened by the person, so what comes in front takes the focus as this goes.
+        await on({ scene: 'three', clock: true, calm }, async (page) => {
+          await page.locator('[data-id="linux-amd"] .who').click()
           await startNaming(page)
           await page.keyboard.type('Att')
           await page.evaluate((what) => (what === 'startOver' ? window.fake.startOver() : window.fake.change((all) => all.filter(({ id }) => id !== 'linux-amd'))), what)
@@ -2334,6 +2348,141 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.deepEqual(await layers(page), ['overview'])
     })
   })
+
+  test('the hosts of the settings stay where they are while a name is written, and take their place after that', () =>
+    on({ ...at('linux-amd'), scene: 'three', clock: true }, async (page) => {
+      // Until its first reading nobody knows that it is the WSL of the first one.
+      await page.evaluate(() => window.fake.change(([own, wsl, other]) => [own!, other!, { ...wsl!, host: { ...wsl!.host, hostname: null, platform: null } }]))
+      await pressSettings(page)
+      assert.deepEqual(await rowIds(page), ['local', 'linux-amd', 'wsl'])
+      await pencil(page, 'desk-wsl').click()
+      await page.keyboard.type('Peng')
+      await page.evaluate(() => window.fake.change((all) => all.map((one) => (one.id === 'wsl' ? { ...one, host: { ...one.host, hostname: all[0]!.host.hostname, platform: 'linux' } } : one))))
+      await later(page)
+      assert.deepEqual([await rowIds(page), await typed(page), await renames(page)], [['local', 'linux-amd', 'wsl'], [['Peng'], true], []])
+      // One that comes meanwhile goes after the one it follows, and one that leaves takes nothing else with it.
+      await page.evaluate(() => window.fake.change((all) => [{ ...all[1]!, id: 'late', name: 'late' }, ...all.filter(({ id }) => id !== 'linux-amd')]))
+      await later(page)
+      assert.deepEqual([(await rowIds(page)).filter((id) => id !== 'late'), await typed(page), await renames(page)], [['local', 'wsl'], [['Peng'], true], []])
+      await page.keyboard.type('uin')
+      await page.keyboard.press('Enter')
+      await pencil(page, 'Penguin').waitFor()
+      const now = await rowIds(page)
+      assert.equal(now.indexOf('wsl'), now.indexOf('local') + 1, String(now))
+      await later(page)
+      assert.equal(await focused(page), 'Rename Penguin')
+    }))
+
+  test('what the person does out of the panel, or the plugin starting again, neither keeps half a name nor closes it', async () => {
+    for (const layer of ['page', 'settings'] as const) {
+      await on({ ...at('local'), scene: 'three', clock: true }, async (page) => {
+        const frame = await framed(page)
+        await frame.locator('[data-layer="page"] h1').waitFor()
+        if (layer === 'page') await startNaming(frame)
+        else {
+          await pressSettings(frame)
+          await pencil(frame, 'Windows').click()
+        }
+        await page.keyboard.type('My')
+        // Another window, or the rest of Orca.
+        await page.locator('textarea').click()
+        await later(page)
+        assert.deepEqual([await page.evaluate(() => document.activeElement!.localName), (await typed(frame))[0], await renames(frame)], ['textarea', ['My'], []], layer)
+        for (const what of ['startOver', 'list'] as const) {
+          await frame.evaluate((what) => window.fake[what](), what)
+          await later(page)
+          assert.deepEqual([(await typed(frame))[0], await renames(frame)], [['My'], []], `${layer}, ${what}`)
+        }
+        // Back in the panel, a press anywhere but there is of the person.
+        await frame.locator(`[data-layer="${layer}"] .head > .names`).click({ position: { x: 5, y: 34 } })
+        await isCalled(frame, 'My')
+        assert.deepEqual([(await typed(frame))[0], await renames(frame)], [[], [{ id: 'local', name: 'My' }]])
+      })
+    }
+  })
+
+  test('a field that has gone does not open by itself, and what comes of it late closes no other', async () => {
+    // In the settings, as the plugin starts again.
+    await on({ scene: 'three', clock: true }, async (page) => {
+      await pressSettings(page)
+      await pencil(page, 'desk-wsl').click()
+      await page.keyboard.type('Peng')
+      await page.evaluate(() => window.fake.startOver())
+      await naming(page, 'settings').waitFor({ state: 'detached' })
+      await page.evaluate(() => window.fake.list())
+      await pencil(page, 'desk-wsl').waitFor()
+      await later(page)
+      assert.deepEqual([await typed(page), await renames(page)], [[[], false], []])
+    })
+    /** From the page of the WSL to that of its Windows. */
+    const toWindows = async (page: Page): Promise<void> => {
+      await page.locator('[data-layer="page"]').getByRole('button', { name: /, in Windows$/ }).click()
+      await isCalled(page, 'Windows')
+    }
+    // On a page, when its name was not kept.
+    await on({ ...at('wsl'), scene: 'three', live: false, refuses: true }, async (page) => {
+      await startNaming(page)
+      await page.keyboard.type('Penguin')
+      await page.keyboard.press('Enter')
+      await page.getByText('Orca did not save it').waitFor()
+      await toWindows(page)
+      await page.getByRole('button', { name: 'Host', exact: true }).click()
+      await page.getByRole('menuitemcheckbox', { name: /desk-wsl/ }).click()
+      await isCalled(page, 'desk-wsl')
+      assert.deepEqual(await typed(page), [[], false])
+    })
+    // And there too, when the answer comes once another one is being written.
+    await on({ ...at('wsl'), scene: 'three', clock: true }, async (page) => {
+      await answers(page, 'fleet.rename', 'late')
+      await startNaming(page)
+      await page.keyboard.type('Penguin')
+      await page.keyboard.press('Enter')
+      await toWindows(page)
+      await startNaming(page)
+      await page.keyboard.type('My')
+      await page.evaluate(() => window.answer())
+      await later(page)
+      assert.deepEqual([await typed(page), await renames(page)], [[['My'], true], [{ id: 'wsl', name: 'Penguin' }]])
+      await page.keyboard.press('Escape')
+      await isCalled(page, 'Windows')
+    })
+  })
+
+  test('while a name is being saved there is nothing to leave: neither Escape nor the cross does anything', () =>
+    on({ ...at('linux-amd'), scene: 'three', clock: true }, async (page) => {
+      await answers(page, 'fleet.rename', 'late')
+      await startNaming(page)
+      await page.keyboard.type('Attic')
+      await page.keyboard.press('Enter')
+      await page.keyboard.press('Escape')
+      await page.locator('[data-layer="page"] .naming').getByRole('button', { name: 'Cancel' }).click()
+      await later(page)
+      assert.deepEqual([(await typed(page))[0], await layers(page)], [['Attic'], ['page']])
+      await page.evaluate(() => window.answer())
+      await isCalled(page, 'Attic')
+    }))
+
+  test('a name that is the same as the one in Orca is taken out as any other', () =>
+    on({ ...at('linux-amd'), scene: 'three', live: false }, async (page) => {
+      await alter(page, { called: 'render-box' })
+      await startNaming(page)
+      await page.keyboard.press('Backspace')
+      await page.keyboard.press('Enter')
+      await naming(page).waitFor({ state: 'detached' })
+      assert.deepEqual(await renames(page), [{ id: 'linux-amd', name: '' }])
+    }))
+
+  test('a name goes with a host that is taken out', () =>
+    on({ scene: 'ssh', live: false }, async (page) => {
+      await pressSettings(page)
+      await pencil(page, 'old-nas').click()
+      await page.keyboard.type('Old one')
+      await page.keyboard.press('Enter')
+      await page.locator('[data-layer="settings"]').getByRole('button', { name: /^Old one/ }).click()
+      await pressSetup(page, 'Remove this host')
+      await setup(page).waitFor({ state: 'detached' })
+      await pencil(page, 'Old one').waitFor({ state: 'detached' })
+    }))
 
   test('writing a name moves nothing at any width a sidebar may have, on the page or in the settings, and it fits', async () => {
     for (const layer of ['page', 'settings'] as const) {
@@ -2411,6 +2560,9 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await renameTo(page, 'Attic')
       const now = await more()
       assert.ok(now.startsWith('More stats of Attic') && now.includes(command) && now.includes('With FleetStats ci-runner-07 in Orca'), now)
+      // It is still the name that Orca said, also when it cannot say it again.
+      await page.evaluate(() => window.fake.failList('timed out'))
+      assert.equal(await more(), now)
     }))
 
   test('pointing at a graph changes its own figure and note, and no other', () =>
@@ -5057,8 +5209,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('what closes or opens by itself leaves the focus where the person is writing, out of the panel', () =>
     on({ scene: 'ten', live: false, clock: 'stopped' }, async (page) => {
-      await page.setContent(`<textarea></textarea><iframe src="${ORIGIN}/" style="width:406px;height:900px"></iframe>`)
-      const frame = (await (await page.waitForSelector('iframe')).contentFrame())!
+      const frame = await framed(page)
       const writing = page.locator('textarea')
       /** Where the focus is, out of the panel and in it. */
       const focus = async (): Promise<string[]> => [await page.evaluate(() => document.activeElement!.localName), await focused(frame)]

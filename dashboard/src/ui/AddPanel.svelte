@@ -11,6 +11,8 @@
 
   let { panel, host, more }: { panel: Panel; host: Machine | null; more: More | null } = $props()
 
+  /** Its name in Orca, when it goes by another here. */
+  const known = $derived(host && inOrca(host, panel.known))
   /** What was to be done has been, while this was open. */
   const isDone = $derived(host !== null && isReadOver(host))
   let came = $state<HTMLElement>()
@@ -42,7 +44,7 @@
     {#if !isDone}
       <section class="card">
         <!-- The command has that name, and not the one it goes by here. -->
-        <h2>{say('more.plugin')}{#if inOrca(host)}<small class="cut">{inOrca(host)}</small>{/if}</h2>
+        <h2>{say('more.plugin')}{#if known}<small class="cut">{known}</small>{/if}</h2>
         <p class="prose">{say(`more.plugin.${more.plugin}`)}</p>
         {#if more.plugin === 'absent'}{@render install()}{/if}
       </section>

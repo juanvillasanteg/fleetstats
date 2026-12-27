@@ -52,8 +52,9 @@ declare module 'orca' {
     'fleet.joinSsh': { input: { id: string }; output: { ok: boolean; id?: string } }
     /** Forgets how a host is read over SSH, and ends its connection. */
     'fleet.removeSsh': { input: { id: string }; output: { ok: boolean } }
-    /** Calls a host, of any kind, something else here: only FleetStats on this computer knows (`called` of its
-     *  state, src/host-label.ts). With nothing in `name` it goes by its own again. False when Orca did not keep it. */
+    /** Calls a host, of any kind, something else in the panel and the status bar of this computer (`called` of its
+     *  state, src/host-label.ts). With nothing in `name`, or only what cannot be seen, it goes by its own again.
+     *  False when there is no such host any more or Orca did not keep it. */
     'fleet.rename': { input: { id: string; name: string }; output: { ok: boolean } }
   }
   // oxlint-disable-next-line typescript/consistent-type-definitions -- declaration merging needs an interface

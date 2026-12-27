@@ -7,7 +7,8 @@
 // The names that the person gives to the hosts (src/host-label.ts) are kept with that, by the id of each: of any
 // host, this computer too, and whether it is read over SSH or not. One that is added over SSH can be given its name
 // then, and both are written at once. A host that is paired again has another id, so it begins with the name it has
-// in Orca. The one there was is still of the old one: Orca may only not have said that one just now.
+// in Orca. The one there was is still of the old one, which Orca may only not have said just now: it goes when there
+// are too many.
 //
 // Where all of it is kept: in the store Orca gives each plugin (`storage:own`). An update leaves it
 // alone, only this computer has it, Orca writes it whole or not at all, and it goes when the plugin
@@ -39,7 +40,7 @@ type Kept = { to: SshTo; only: boolean; /** What it called itself when it was ch
  *  private as how. */
 export type Chosen = Pick<Kept, 'only' | 'name'> & { address: string }
 type Hosts = Map<string, Kept>
-/** By the id of each host. */
+/** By the id of each host, the one that was given the longest ago first. */
 type Names = Map<string, string>
 type Copy = { rev: number; hosts: Hosts; names: Names }
 const NOTHING: Copy = { rev: 0, hosts: new Map(), names: new Map() }
@@ -76,6 +77,8 @@ const KEY = 'sshHosts'
 const COPY_KEY = 'sshHostsCopy'
 /** Hosts there can be, as many as Orca's own that are read. */
 export const SSH_HOSTS_MAX = COUNT_LIMITS.environments
+/** Names that are kept: more than there can be hosts at once, for the oldest to be of one that has left. */
+export const NAMES_MAX = 3 * COUNT_LIMITS.environments
 /** Tests there can be at once, of as many windows; and the answers of theirs that are remembered. */
 const TESTS_MAX = 4
 const ANSWERS_MAX = 16
@@ -103,8 +106,9 @@ function namesIn(names: unknown, hosts: unknown): Names {
 /** Has host `id` called so from now on or, with nothing in that, by its own name. */
 function nameHost(names: Names, id: string, name: unknown): void {
   const called = givenName(name)
+  names.delete(id)
   if (called) names.set(id, called)
-  else names.delete(id)
+  if (names.size > NAMES_MAX) names.delete(names.keys().next().value!)
 }
 
 /** How a host is kept. One with only an alias, as all were at first. One with a port or a key has them in
@@ -287,9 +291,11 @@ export class SshHosts {
   }
 
   /** Calls host `id`, of any kind, as the person says, or with an empty `name` by its own. False when it was not
-   *  kept. */
-  rename(id: string, name: string): Promise<boolean> {
-    return this.change(({ names }) => {
+   *  kept, or there is no such host: `isThere` says it of one that is not read over SSH, when its turn comes, for it
+   *  may have been taken out in another window. */
+  rename(id: string, name: string, isThere: () => boolean): Promise<boolean> {
+    return this.change(({ hosts, names }) => {
+      if (!hosts.has(id) && !isThere()) return false
       nameHost(names, id, name)
       return true
     })

@@ -63,7 +63,9 @@ describe('what installs FleetStats on a paired host', () => {
     assert.ok(installCommand(SCENES.basic(NOW), machine).endsWith(' --environment "ci-runner-07"'))
     // Which is said then of one that Orca has, and not of this computer, whose name nobody has to write.
     const [local, , , over] = SCENES.ssh(NOW)
-    assert.deepEqual([machine, { ...machine, called: undefined }, { ...local!, called: 'Desk' }, { ...over!, called: 'Attic' }].map((one) => inOrca(one as MachineView)), ['ci-runner-07 in Orca', null, null, null])
+    assert.deepEqual([machine, { ...machine, called: undefined }, { ...local!, called: 'Desk' }, { ...over!, called: 'Attic' }].map((one) => inOrca(one as MachineView, true)), ['ci-runner-07 in Orca', null, null, null])
+    // Until Orca says which hosts it has, one that was added over SSH first and is a paired one now goes by its address.
+    assert.equal(inOrca({ ...over!, name: 'deploy@server:2222', called: 'Attic', ssh: { problem: null, retryAt: null } }, false), null)
   })
 
   const PLAIN = ['ci-runner-07', 'Build Box', 'Ana’s Mac mini', "Ana's Mac mini", 'nas.lan', 'Café (salón)', '工作站', 'сервер_2', '7']

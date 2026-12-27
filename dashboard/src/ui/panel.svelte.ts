@@ -108,6 +108,8 @@ export class Panel {
   notice = $derived(noticeOf(this.view))
   /** Whether Orca has said which hosts it has: until then, none is said to be missing. */
   listed = $derived(isListed(this.view))
+  /** Whether it has ever said it, also when it cannot say it again just now. */
+  known = $derived(isKnown(this.view))
   /** For Orca to say which hosts it has. A worker of an earlier version never does. */
   wait = new Wait().begin({ limited: false })
   #waiting = $derived(this.wait.age !== null && isWaiting(this.view))
@@ -228,8 +230,7 @@ export class Panel {
     const cards = this.machines.map((machine) => cardOf(machine, this.fleet, this.#waits.get(machine.id)?.age))
     const said = this.coming && this.wait.age === 'late' ? this.awaited : ''
     const list = withRoom(cards, this.prefs.order, this.coming, this.wait.age)
-    const known = isKnown(this.view)
-    const adds = known || (this.#waiting && list.length) ? { alone: list.length === 1 && !this.#ready?.omitted, soon: !known } : null
+    const adds = this.known || (this.#waiting && list.length) ? { alone: list.length === 1 && !this.#ready?.omitted, soon: !this.known } : null
     this.#drawn = { cards, list, adds, said, now: this.now, period: this.#period }
     return this.#drawn
   })
