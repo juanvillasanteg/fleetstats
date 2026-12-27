@@ -1,20 +1,25 @@
-// The graphics: its load, and its memory where it has its own or the system says what it borrows.
-import type { MachineView } from '../../../../src/model.ts'
-import { degrees, gib, gibTotal, memoryTotal } from '../../text/figures.ts'
+// The graphics: its load, and its memory where it has its own or the system says what it borrows. Of several,
+// the first is told of as the only one of any other host, and the rest, each by itself, after it.
+import type { MachineView, OtherGpu } from '../../../../src/model.ts'
+import { degrees, gib, gibTotal, inUse, memoryTotal, percent, watts } from '../../text/figures.ts'
 import { say } from '../../text/index.ts'
 import { modelName, seriesOf } from '../fleet.ts'
-import { chartOf, graph, noteOf, notNow, oldOf, smallGraph, some, table, type Chart, type Host, type PartView } from '../view.ts'
+import { gpuName } from '../host.ts'
+import { asleep, chartOf, graph, knownOf, noteOf, notNow, oldOf, smallGraph, some, table, type Block, type CardView, type Chart, type Host, type OtherRow, type PanelView, type PartView, type Row } from '../view.ts'
 
 const HEIGHT = 110
+/** Of each of several. */
+const EACH = 84
 
 /** An Apple chip has one memory for everything: its GPU has none to show apart. */
 export const isUnified = ({ host, system }: MachineView): boolean => host.platform === 'darwin' && !system?.gpu?.vram && (host.arch === 'arm64' || /^Apple/.test(host.cpuModel ?? ''))
 
-function usage({ machine, guest, fleet }: Host, laptop = false): Chart | null {
+/** `hot`: with its temperature beside it, where that is not told apart. */
+function usage({ machine, guest, fleet }: Host, laptop = false, hot = true): Chart | null {
   const { gpu, temp } = machine.system ?? {}
   // Beside no figure there is only why there is none.
   const note = gpu
-    ? noteOf(oldOf(gpu.ageMs), gpu.percent === 0 && temp?.gpuOff && [say('note.asleep'), say('why.asleep')], guest ? null : some(temp?.gpuC, (value) => degrees(value, fleet.fahrenheit)), laptop && [say('note.noHeat'), say('why.laptopGpu')])
+    ? noteOf(oldOf(gpu.ageMs), gpu.percent === 0 && temp?.gpuOff && asleep(), guest || !hot ? null : some(temp?.gpuC, (value) => degrees(value, fleet.fahrenheit)), laptop && [say('note.noHeat'), say('why.laptopGpu')])
     : notNow()
   return chartOf({ machine, fleet }, 'gpu', { title: say('block.usage'), note, now: gpu?.percent ?? null })
 }
@@ -34,20 +39,88 @@ function memory({ machine, fleet }: Host): Chart | null {
   })
 }
 
+const othersOf = ({ system }: MachineView): readonly OtherGpu[] => system?.gpus ?? []
+
+/** What each GPU of a host is called, the first one first. With a number, by its place, where that is what tells
+ *  it from another: two of the same name, or one that does not say it. */
+function namesOf(machine: MachineView): string[] {
+  const names = [machine.system?.gpu, ...othersOf(machine)].map((one) => gpuName(one?.name))
+  return names.map((name, i) => {
+    const number = i + 1
+    if (name === null) return say('gpu.unnamed', { number })
+    return names.filter((other) => other === name).length > 1 ? say('gpu.numbered', { number, name }) : name
+  })
+}
+
+/** The host with this GPU as its first and only one. */
+function through(host: Host, { id, celsius, watts, asleep: isAsleep, ...reading }: OtherGpu): Host {
+  const { machine, gpus } = host
+  const temp = { cpuC: null, gpuC: celsius ?? null, ...(isAsleep && { gpuOff: true as const }) }
+  return { ...host, machine: { ...machine, history: { t: [], cpu: [], mem: [] }, past: undefined, ...gpus.get(id), system: { ...machine.system!, gpu: reading, temp, power: { cpuW: null, gpuW: watts ?? null } } } }
+}
+
+/** What a GPU gives besides how busy it is. Its memory is not here where it has a graph (`isDrawn`). */
+function rowsOf({ machine, guest, fleet }: Host, isDrawn: boolean): Row[] {
+  const { gpu, temp, power } = machine.system ?? {}
+  return knownOf([
+    [say(gpu?.vram?.shared ? 'part.shared.long' : 'part.memory'), !isDrawn && some(gpu?.vram, inUse)],
+    [say('part.temperature'), guest ? null : some(temp?.gpuC, (value) => degrees(value, fleet.fahrenheit))],
+    [say('part.power'), guest ? null : some(power?.gpuW, watts)]
+  ])
+}
+
+/** What each GPU of several draws, by its name; nothing unless more than one says it. */
+export function wattsOfEach(machine: MachineView): Block[] {
+  const names = namesOf(machine)
+  const rows = [machine.system?.power?.gpuW, ...othersOf(machine).map((other) => other.watts)].map((drawn, i) => [names[i]!, some(drawn, watts)] as const)
+  return knownOf(rows).length > 1 ? table(rows, noteOf(say('part.gpus')), true) : []
+}
+
+/** Each GPU of several, by itself, in a card of its own. Of the first there is all that there is of the only one of
+ *  another host, and of the rest how busy they have been and what they are at. */
+function each(host: Host, laptop: boolean): Block[] {
+  const { machine } = host
+  const names = namesOf(machine)
+  return [host, ...othersOf(machine).map((other) => through(host, other))].flatMap((one, i): Block[] => {
+    const isFirst = i === 0
+    const load = usage(one, laptop && isFirst, false)
+    if (!load) return []
+    const chart: Chart = { ...load, id: isFirst ? load.id : `gpu-${i}`, title: noteOf(names[i]!), named: true }
+    const vram = isFirst ? memory(one) : null
+    return [{ kind: 'graph', chart, axes: true, height: EACH, ...(vram && { also: vram }), rows: rowsOf(one, vram !== null), ...(!isFirst && { brief: true }) }]
+  })
+}
+
+/** Under the first one, the name of that and a line for each of the others. */
+function lines(machine: MachineView): Block[] {
+  const [first, ...names] = namesOf(machine)
+  const rows = othersOf(machine).map(({ percent: load, asleep: isAsleep }, i): OtherRow => ({ name: names[i]!, ...(isAsleep ? { value: noteOf(asleep()), quiet: true } : { value: noteOf(percent(load)) }) }))
+  return rows.length ? [{ kind: 'others', first: first!, rows }] : []
+}
+
+/** The first one, as if there were no other. */
+function first(host: Host): CardView {
+  const [load, vram] = [usage(host), memory(host)]
+  if (load && vram) return { figure: null, note: noteOf(), wide: true, blocks: [{ kind: 'beside', charts: [load, vram] }] }
+  // It is there, as there are others beside it.
+  const own = load?.note ?? notNow()
+  return { figure: load?.figure ?? null, note: own.text || !isUnified(host.machine) ? own : noteOf(say('note.builtIn')), blocks: smallGraph(load) }
+}
+
 export const gpu: PartView = {
   name: () => say('part.gpu'),
-  has: ({ machine }) => Boolean(machine.system?.gpu) || seriesOf(machine, 'gpu') !== null,
+  has: ({ machine }) => Boolean(machine.system?.gpu) || othersOf(machine).length > 0 || seriesOf(machine, 'gpu') !== null,
 
   card(host) {
-    const [load, vram] = [usage(host), memory(host)]
-    if (load && vram) return { figure: null, note: noteOf(), wide: true, blocks: [{ kind: 'beside', charts: [load, vram] }] }
-    const own = load?.note ?? noteOf()
-    return { figure: load?.figure ?? null, note: own.text || !isUnified(host.machine) ? own : noteOf(say('note.builtIn')), blocks: smallGraph(load) }
+    const card = first(host)
+    const others = lines(host.machine)
+    return { ...card, ...(othersOf(host.machine).length > 1 && { wide: true }), blocks: [...card.blocks, ...others] }
   },
 
-  panel(host) {
+  panel(host): PanelView {
     const { machine, guest } = host
     const laptop = !guest && machine.host.platform === 'win32' && machine.system?.battery?.present === true && typeof machine.system.temp?.gpuC !== 'number'
+    if (othersOf(machine).length) return { blocks: each(host, laptop) }
     return {
       about: modelName(machine.system?.gpu?.name),
       blocks: [

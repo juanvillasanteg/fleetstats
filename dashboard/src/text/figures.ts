@@ -33,6 +33,8 @@ export function memorySize(bytes: number): string {
 }
 /** "24 GB", for how much a computer has. */
 export const memoryTotal = (bytes: number): string => say('unit.gb', { value: gibTotal(bytes) })
+/** "6.8 of 16 GB"; what would come to no GB is said as what it is, "3 MB of 2.0 GB". */
+export const inUse = ({ used, total }: { used: number; total: number }): string => say('note.ofTotal', { used: gib(used) === gib(0) ? memorySize(used) : gib(used), total: memoryTotal(total) })
 export const memoryOf = (used: number, total: number): string => say('note.of', { used: gib(used), total: gibTotal(total) })
 
 /** Disks are counted in units of 1000, as they are sold. */

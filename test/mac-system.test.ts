@@ -2,6 +2,7 @@
 import { runInNewContext } from 'node:vm'
 import { assert, describe, test } from 'orca/testing'
 import type { ExecFile, ExecResult } from '../src/mac-memory.ts'
+import { SYSTEM_MAX_AGE } from '../src/held.ts'
 import {
   CardMemory,
   diskSpaceOf,
@@ -15,7 +16,7 @@ import {
   parseDefaultRoute,
   parseMacTemps,
   parseDiskStats,
-  parseGpu,
+  parseGpus,
   parseGpuNames,
   parseNetstat,
   parseMacBattery,
@@ -25,7 +26,6 @@ import {
   smcKeyList,
   smcKeysFor,
   SYSTEM_CADENCE,
-  SYSTEM_MAX_AGE,
   TEMP_RETRY_MS,
   TEMP_TRIES,
   WATCHED_CADENCE_MS
@@ -56,6 +56,9 @@ const gpus = (...percents: (number | string)[]): string =>
   percents
     .map((p, i) => `+-o AGXAcceleratorExample  <class AGXAcceleratorExample, id 0x1000${i}, registered>\n      "PerformanceStatistics" = {"Tiler Utilization %"=3,"Device Utilization %"=${p},"Renderer Utilization %"=2}`)
     .join('\n')
+
+/** The one that goes before the rest, as `ioreg` tells of it. */
+const firstGpu = (text: string) => parseGpus(text)[0]
 
 describe('parsers', () => {
   test('the default route names its interface, and only a plain one', () => {
@@ -93,35 +96,41 @@ describe('parsers', () => {
   })
 
   test('ioreg GPU: 0 to 100 only, and none from one that does not say', () => {
-    const shown = { id: '0x10000', beside: false }
-    assert.deepEqual(parseGpu(gpus(12)), { ...shown, percent: 12 })
-    assert.deepEqual(parseGpu(gpus(4, 37)), { ...shown, percent: 4 }, 'the first of two alike')
-    assert.deepEqual(parseGpu(gpus(250)), { ...shown, percent: null })
-    assert.deepEqual(parseGpu('+-o IntelAccelerator <class IntelAccelerator, id 0x2>\n      "PerformanceStatistics" = {"GPU Core Utilization"=5}'), { id: '0x2', percent: null, beside: false })
-    const both = (intel: string) => parseGpu(`+-o ${intel}  <class ${intel}, id 0x2>\n+-o AMDRadeonAccelerator  <class AMDRadeonAccelerator, id 0x3>`)
+    const shown = { id: '0x10000', builtIn: false }
+    assert.deepEqual(firstGpu(gpus(12)), { ...shown, percent: 12 })
+    assert.deepEqual(firstGpu(gpus(4, 37)), { ...shown, percent: 4 }, 'the first of two alike')
+    assert.deepEqual(firstGpu(gpus(250)), { ...shown, percent: null })
+    assert.deepEqual(firstGpu('+-o IntelAccelerator <class IntelAccelerator, id 0x2>\n      "PerformanceStatistics" = {"GPU Core Utilization"=5}'), { id: '0x2', percent: null, builtIn: true })
+    const both = (intel: string) => parseGpus(`+-o ${intel}  <class ${intel}, id 0x2>\n+-o AMDRadeonAccelerator  <class AMDRadeonAccelerator, id 0x3>`)
     // That of 2011's processors has no maker in its name.
-    for (const intel of ['IntelAccelerator', 'Gen6Accelerator']) assert.deepEqual(both(intel), { id: '0x3', percent: null, beside: true }, intel)
-    assert.equal(parseGpu(''), null)
+    for (const intel of ['IntelAccelerator', 'Gen6Accelerator']) assert.deepEqual(both(intel), [{ id: '0x3', percent: null, builtIn: false }, { id: '0x2', percent: null, builtIn: true }], intel)
+    assert.deepEqual(parseGpus(''), [])
   })
 
   test('ioreg GPU: one of AMD that comes several times is one, with all the figures of the first', () => {
     const again = accelerator(AMD, '0x100000a01', { ...AMD_SAYS, 'Device Utilization %': 1, 'Temperature(C)': 52, 'Total Power(W)': 33, 'inUseVidMemoryBytes': 1 })
     const intel = accelerator('IntelAccelerator', '0x100000a02', INTEL_SAYS, '      "VRAM,totalMB" = 1536\n')
-    const says = { id: '0x100000a01', percent: 7, beside: true, memory: { used: VRAM.used, sum: AMD_SUM }, tempC: 51, watts: 18 }
-    for (const times of [1, 2, 4]) assert.deepEqual(parseGpu(accelerator(AMD, '0x100000a01', AMD_SAYS) + again.repeat(times - 1) + intel), says, `${times}`)
-    assert.deepEqual(parseGpu(intel + accelerator(AMD, '0x100000a01', AMD_SAYS) + again), says, 'in whichever order they come')
+    const says = { id: '0x100000a01', percent: 7, builtIn: false, memory: { used: VRAM.used, sum: AMD_SUM }, tempC: 51, watts: 18 }
+    for (const times of [1, 2, 4]) assert.deepEqual(firstGpu(accelerator(AMD, '0x100000a01', AMD_SAYS) + again.repeat(times - 1) + intel), says, `${times}`)
+    assert.deepEqual(firstGpu(intel + accelerator(AMD, '0x100000a01', AMD_SAYS) + again), says, 'in whichever order they come')
     // One that said nothing the first time is not completed with what it says later.
-    assert.deepEqual(parseGpu(accelerator(AMD, '0x100000a01', {}) + again), { id: '0x100000a01', percent: null, beside: false })
+    assert.deepEqual(firstGpu(accelerator(AMD, '0x100000a01', {}) + again), { id: '0x100000a01', percent: null, builtIn: false })
     // Two that are alike are two.
-    assert.deepEqual(parseGpu(accelerator(AMD, '0x100000a01', { 'Device Utilization %': 5 }) + again.replaceAll('a01', 'a03')), { id: '0x100000a01', percent: 5, beside: false })
-    assert.deepEqual(parseGpu(intel), { id: '0x100000a02', percent: 3, beside: false }, "the processor's own has none of the others' figures, and borrows its memory")
+    assert.deepEqual(firstGpu(accelerator(AMD, '0x100000a01', { 'Device Utilization %': 5 }) + again.replaceAll('a01', 'a03')), { id: '0x100000a01', percent: 5, builtIn: false })
+    assert.deepEqual(firstGpu(intel), { id: '0x100000a02', percent: 3, builtIn: true }, "the processor's own has none of the others' figures, and borrows its memory")
     // Of another maker, what is written the same may be something else.
-    assert.deepEqual(parseGpu(accelerator('nvAccelerator', '0x100000a04', AMD_SAYS)), { id: '0x100000a04', percent: 7, beside: false })
+    assert.deepEqual(firstGpu(accelerator('nvAccelerator', '0x100000a04', AMD_SAYS)), { id: '0x100000a04', percent: 7, builtIn: false })
+  })
+
+  test('ioreg GPU: no more than sixteen are taken, and nothing of any other is given to them', () => {
+    const many = Array.from({ length: 40 }, (_, i) => accelerator(AMD, `0x${(256 + i).toString(16)}`, i < 16 ? {} : AMD_SAYS)).join('')
+    const found = parseGpus(many)
+    assert.deepEqual([found.length, found.at(-1)], [16, { id: '0x10f', percent: null, builtIn: false }])
   })
 
   test('ioreg GPU: what one of AMD does not say is left out', () => {
     const read = (over: Record<string, number>, without: string[] = []) => {
-      const { id: _id, percent, beside: _beside, ...rest } = parseGpu(accelerator(AMD, '0x1', Object.fromEntries(Object.entries({ ...AMD_SAYS, ...over }).filter(([key]) => !without.includes(key)))))!
+      const { id: _id, percent, builtIn: _builtIn, ...rest } = firstGpu(accelerator(AMD, '0x1', Object.fromEntries(Object.entries({ ...AMD_SAYS, ...over }).filter(([key]) => !without.includes(key)))))!
       return [percent, rest]
     }
     const [memory, rest] = [{ memory: { used: VRAM.used, sum: AMD_SUM } }, { tempC: 51, watts: 18 }]
@@ -136,11 +145,11 @@ describe('parsers', () => {
   test('ioreg GPU: one that macOS has turned off is asleep, and its other figures are of before', () => {
     const agc = (off: string) => `      "AGCInfo" = {"fLastSubmissionPID"=0,"poweredOffByAGC"=${off},"fBusyCount"=0}\n`
     const intel = accelerator('IntelAccelerator', '0x2', INTEL_SAYS)
-    for (const yes of ['Yes', '1']) assert.deepEqual(parseGpu(accelerator(AMD, '0x1', AMD_SAYS, agc(yes)) + intel), { id: '0x1', percent: 0, beside: true, asleep: true }, yes)
-    for (const no of ['No', '0']) assert.equal(parseGpu(accelerator(AMD, '0x1', AMD_SAYS, agc(no)) + intel)?.percent, 7, no)
-    assert.equal(parseGpu(accelerator('IntelAccelerator', '0x2', INTEL_SAYS, agc('Yes')) + accelerator(AMD, '0x1', AMD_SAYS))?.asleep, undefined, 'of another')
+    for (const yes of ['Yes', '1']) assert.deepEqual(firstGpu(accelerator(AMD, '0x1', AMD_SAYS, agc(yes)) + intel), { id: '0x1', percent: 0, builtIn: false, asleep: true, watts: null }, yes)
+    for (const no of ['No', '0']) assert.equal(firstGpu(accelerator(AMD, '0x1', AMD_SAYS, agc(no)) + intel)?.percent, 7, no)
+    assert.equal(firstGpu(accelerator('IntelAccelerator', '0x2', INTEL_SAYS, agc('Yes')) + accelerator(AMD, '0x1', AMD_SAYS))?.asleep, undefined, 'of another')
     // With no other to go on with it cannot be off: neither on a Mac with an Apple chip.
-    assert.deepEqual(parseGpu(accelerator('AGXAcceleratorG14G', '0x3', { 'Device Utilization %': 12 }, agc('Yes'))), { id: '0x3', percent: 12, beside: false })
+    assert.deepEqual(firstGpu(accelerator('AGXAcceleratorG14G', '0x3', { 'Device Utilization %': 12 }, agc('Yes'))), { id: '0x3', percent: 12, builtIn: false })
   })
 
   test('the names of the GPUs, each by its id', () => {
@@ -643,7 +652,7 @@ describe('temperatures (the SMC)', () => {
   /** A Mac with Intel and two GPUs, and what each of its programs says now, if it answers. */
   function intelMac() {
     const state = {
-      t: 0, intel: 0, amd: { 'Device Utilization %': 0 } as Record<string, number>, id: '0x100000a01', agc: '', outside: true, battery: PLUGGED as string | null, smc: {} as Record<string, number> | null,
+      t: 0, intel: 0, amd: { 'Device Utilization %': 0 } as Record<string, number>, id: '0x100000a01', agc: '', agcIntel: '', more: '', outside: true, battery: PLUGGED as string | null, smc: {} as Record<string, number> | null,
       names: '{"0x100000a01":"AMD Radeon Pro Example","0x100000a02":"Intel Example Graphics"}' as string | null, slow: 0, slowGpu: 0, remote: false, now: 0
     }
     const asked = { gpu: 0, smc: 0, names: 0, power: 0 }
@@ -657,7 +666,7 @@ describe('temperatures (the SMC)', () => {
         asked.gpu += 1
         state.t += state.slowGpu
         const amd = accelerator(AMD, state.id, state.amd, state.agc)
-        return said(accelerator('IntelAccelerator', '0x100000a02', { ...INTEL_SAYS, 'Device Utilization %': state.intel }) + (state.outside ? amd + amd : ''))
+        return said(accelerator('IntelAccelerator', '0x100000a02', { ...INTEL_SAYS, 'Device Utilization %': state.intel }, state.agcIntel) + (state.outside ? amd + amd : '') + state.more)
       }
       if (args.includes(MAC_GPU_SCRIPT)) {
         asked.names += 1
@@ -716,7 +725,7 @@ describe('temperatures (the SMC)', () => {
     assert.deepEqual([first.gpu, first.temp, first.power], [{ percent: 7, name: 'AMD Radeon Pro Example', vram: VRAM }, { cpuC: 80, gpuC: 51 }, { cpuW: 24.5, gpuW: 18 }], 'the temperature is what it says itself')
     // Without the other, nothing is left of what it said.
     const alone = await read({ t: SYSTEM_CADENCE.gpuMs, outside: false, intel: 30, smc: { TC1C: 60, TCGC: 61, PCPT: 9 } })
-    assert.deepEqual([alone.gpu, alone.temp, alone.power], [{ percent: 30, name: 'Intel Example Graphics' }, { cpuC: 60, gpuC: 61 }, { cpuW: 9, gpuW: null }])
+    assert.deepEqual([alone.gpu, alone.temp, alone.power], [{ percent: 30, name: 'Intel Example Graphics', id: 1 }, { cpuC: 60, gpuC: 61 }, { cpuW: 9, gpuW: null }])
     assert.equal(asked.names, 1, 'it was told of both at once')
     // The SMC may have watts and no temperature that is known.
     const cold = await read({ t: 2 * SYSTEM_CADENCE.gpuMs, smc: { PCPT: 12 } })
@@ -738,6 +747,34 @@ describe('temperatures (the SMC)', () => {
     await read({ amd: AMD_SAYS, smc })
     const { gpu, temp, power } = await read({ t: SYSTEM_CADENCE.gpuMs, agc: '      "AGCInfo" = {"poweredOffByAGC"=Yes}\n' })
     assert.deepEqual([gpu, temp, power], [{ percent: 0, name: 'AMD Radeon Pro Example' }, { cpuC: 60, gpuC: null, gpuOff: true }, { cpuW: 9, gpuW: null }])
+  })
+
+  test("the processor's own beside another is told of too, with the sensor that is its own, and goes on being itself when it is left alone", async () => {
+    const { asked, read } = intelMac()
+    const smc = { TC1C: 80, TCGC: 66, TGDD: 41 }
+    await read({ amd: AMD_SAYS, intel: 12, smc })
+    const both = await read({ t: SYSTEM_CADENCE.gpuMs, amd: AMD_SAYS, intel: 15 })
+    assert.deepEqual([both.gpu?.id, both.gpus], [undefined, [{ id: 1, percent: 15, name: 'Intel Example Graphics', celsius: 66 }]])
+    assert.deepEqual(both.power, { cpuW: null, gpuW: 18 }, "its watts are in the processor's")
+    assert.equal(asked.names, 1)
+    const alone = await read({ t: 2 * SYSTEM_CADENCE.gpuMs, outside: false, intel: 30 })
+    assert.deepEqual([alone.gpu?.id, alone.gpu?.percent, alone.gpus], [1, 30, undefined])
+    const back = await read({ t: 3 * SYSTEM_CADENCE.gpuMs, outside: true, amd: AMD_SAYS, intel: 30 })
+    assert.deepEqual([back.gpu?.id, back.gpus?.map(({ id }) => id)], [undefined, [1]], 'the system does not give its id to any other')
+  })
+
+  test('one that macOS has turned off is at 0 and asleep beside the first, and nothing of what it said is left', async () => {
+    const { read } = intelMac()
+    const off = await read({ amd: AMD_SAYS, agcIntel: '      "AGCInfo" = {"poweredOffByAGC"=Yes}\n', smc: { TC1C: 80 } })
+    assert.deepEqual(off.gpus?.map(({ percent, asleep }) => [percent, asleep]), [[0, true]])
+  })
+
+  test('of two that are not in the processor, each has only the temperature that it says itself', async () => {
+    const { read } = intelMac()
+    const { 'Temperature(C)': _said, ...silent } = AMD_SAYS
+    const { gpu, gpus, temp, power } = await read({ amd: silent, more: accelerator(AMD, '0x100000a08', { ...AMD_SAYS, 'Device Utilization %': 44 }), smc: { TC1C: 60, TGDD: 90 } })
+    assert.deepEqual([gpu?.percent, temp?.gpuC, gpus?.map(({ percent, celsius, watts }) => [percent, celsius, watts])], [7, null, [[44, 51, 18], [0, undefined, undefined]]], 'the sensor does not say of which it is')
+    assert.deepEqual([power?.gpuW, power?.gpusW], [18, 36])
   })
 
   test('the temperature that the SMC gives of a GPU is not given of another', async () => {

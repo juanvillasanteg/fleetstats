@@ -125,8 +125,8 @@ export type DiskReading = {
 
 /** What a computer's GPU does. Of several it is the one with the most memory of its own (on a Mac,
  *  which does not say how much, the first that is not in the processor), and so are its temperature
- *  and its watts, below: a figure that one does not give is left out, never taken from another. One
- *  that is asleep is at 0. A Mac: `ioreg`'s "Device Utilization %" (Apple silicon
+ *  and its watts, below: a figure that one does not give is left out, never taken from another. The
+ *  rest are in `gpus`. One that is asleep is at 0. A Mac: `ioreg`'s "Device Utilization %" (Apple silicon
  *  and most GPUs of a Mac with Intel). Linux: the driver's `gpu_busy_percent` (AMD) or `nvidia-smi`; Intel reports
  *  none. Windows: its busiest engine, from the "GPU Engine" counters, as Task Manager shows one
  *  figure. */
@@ -136,8 +136,23 @@ export type GpuReading = {
    *  Intel, its name, and the memory of one of AMD. Absent elsewhere. */
   name?: string
   vram?: GpuMemory
+  /** Which one it is, by a number of its own (OtherGpu). Absent is 0, which the first one there was has. */
+  id?: number
   /** How old it is, in ms; it is read about every 30 s. */
   ageMs?: number
+}
+
+/** Another GPU of the same computer, with all that is known of it: nothing here is of any other. */
+export type OtherGpu = Pick<GpuReading, 'percent' | 'name' | 'vram' | 'ageMs'> & {
+  /** The one it is for as long as whoever reads the computer goes on, and no other is it later: one that is
+   *  unplugged and comes back is another, unless its system knows that it is not. It says nothing of which
+   *  GPU or which computer it is. */
+  id: number
+  /** In whole °C, and in watts, which one in the processor never says: they are in the processor's. */
+  celsius?: number
+  watts?: number
+  /** It is at rest and has not been asked anything: it is at 0. */
+  asleep?: true
 }
 
 /** The CPU's and the GPU's temperature, in whole °C, each null where it could not be read.
@@ -169,7 +184,12 @@ export type TempReading = {
  *  computer's draw at the wall. */
 export type PowerReading = {
   cpuW: number | null
+  /** The first GPU's. */
   gpuW: number | null
+  /** What all of its GPUs that say it draw together, where another than the first one does; null while one of them
+   *  does not say it, as when it sleeps. No GPU that is in the processor is ever counted, in this or in `gpuW`: the
+   *  processor's have what it draws. An earlier version has only that of the first, and does not say that it is. */
+  gpusW?: number | null
   /** How old it is, in ms. */
   ageMs?: number
 }
@@ -234,6 +254,8 @@ export type MacSystem = {
   net: NetReading | null
   disk: DiskReading | null
   gpu: GpuReading | null
+  /** The other GPUs it has, always in the same order; absent with one. */
+  gpus?: OtherGpu[]
   battery: BatteryReading | null
   /** CPU and GPU temperature; absent where none could be read. */
   temp?: TempReading | null
@@ -500,7 +522,7 @@ export type HistoryPoint = {
   vram?: number | null
   /** The watts that go into the battery, or out of it when below zero. */
   bw?: number | null
-  /** The watts the CPU (`cw`) and the GPU (`gw`) draw. */
+  /** The watts the CPU (`cw`) and the GPU (`gw`) draw: of several GPUs, all of them together. */
   cw?: number | null
   gw?: number | null
   /** The temperature of the CPU (`ct`) and of the GPU (`gt`), in °C: none while a GPU is at rest. */
@@ -508,6 +530,10 @@ export type HistoryPoint = {
   gt?: number | null
   /** `cpu` is an estimate from the load average (a basic-tier machine), never judged. */
   cpuEst?: boolean
+  /** Which GPU `gpu`, `vram` and `gt` are of (GpuReading `id`), and how busy each of the others was, by
+   *  its number. Not sent with the rest. */
+  gpuId?: number
+  gpus?: ReadonlyMap<number, number>
   /** How long after the one before it this may come with nothing missing between them, in ms, when the
    *  person has the host read so seldom that it is more than GAP_MS (src/history.ts). Not sent. */
   gap?: number
@@ -528,6 +554,9 @@ export type PackedCores = { count: number; start: number; last: number; loads: s
 /** The same of its last six hours, in minutes from `start` with none missing: the average of each core in
  *  each, and the highest it was at in 5 s of it. `rev` is as in Minutes. */
 export type PackedCoreMinutes = { rev: number; count: number; start: number; mean: string; high: string }
+
+/** How busy each of a machine's other GPUs was at each reading of the last half hour, by its id. */
+export type GpusUse = { t: number[]; gpus: [id: number, percent: (number | null)[]][] }
 
 /** Column form of a history ring, which is what crosses the panel bridge. `ram` and the optional
  *  columns are there only when some point has them. */
@@ -567,6 +596,10 @@ export type Minutes = {
    *  minute, and present only when there is one. */
   read?: MinuteColumns
 }
+
+/** How busy each of its other GPUs was in those minutes: the same for each, with nothing but its use, of those of
+ *  which something was read in some of them. */
+export type GpuMinutes = Pick<Minutes, 'rev' | 't'> & { gpus: ({ id: number } & Pick<Minutes, 'mean' | 'high' | 'low' | 'read'>)[] }
 
 export type HealthThresholds = { busy: number; strained: number; critical: number }
 

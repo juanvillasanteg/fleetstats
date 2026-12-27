@@ -88,7 +88,7 @@ const spilt = (page: Page, layer: string): Promise<string[]> =>
       return box.width && !el.closest('svg, .hours, .tube') && !el.parentElement!.closest('.cut') && (box.right > right + 1 || box.left < left - 1)
     })
     // Text cut short without saying so: its box is smaller than it and has no ellipsis.
-    const cut = [...layer.querySelectorAll<HTMLElement>('b, dd, p, h1, h2, td, th, small')].filter((el) => el.scrollWidth > el.clientWidth + 1 && el.clientWidth && getComputedStyle(el).display !== 'inline' && getComputedStyle(el).textOverflow !== 'ellipsis' && !el.querySelector('.cut, button'))
+    const cut = [...layer.querySelectorAll<HTMLElement>('b, dd, p, h1, h2, td, th, small, [data-part="gpu"] li > span')].filter((el) => el.scrollWidth > el.clientWidth + 1 && el.clientWidth && getComputedStyle(el).display !== 'inline' && getComputedStyle(el).textOverflow !== 'ellipsis' && !el.querySelector('.cut, button'))
     // What ends in dots has to be whole for whoever points at it.
     const dotted = names === undefined ? [] : [...layer.querySelectorAll<HTMLElement>('*')].filter((el) => !(names && el.matches(names)) && getComputedStyle(el).textOverflow === 'ellipsis' && el.scrollWidth > el.clientWidth && !el.closest<HTMLElement>('[title]')?.title.includes(el.textContent!))
     return [...past, ...cut, ...dotted].map((el) => `${el.tagName}.${el.className}: ${el.textContent!.slice(0, 40)}`)
@@ -3260,6 +3260,87 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.match((await totals(page))[0]!, /^Today /)
     }))
 
+  test('several GPUs: a line on the card for each of the others, and pressing any opens them all, each with its own graph', () =>
+    on({ ...at('four'), scene: 'gpus', clock: true }, async (page) => {
+      const lines = await card(page, 'gpu').locator('li').evaluateAll((all) => all.map((line) => line.textContent!.replace(/\s+/g, ' ')))
+      assert.deepEqual(lines.map((line) => /^\d · RTX 6000 Ada Generation/.exec(line)?.[0]), [2, 3, 4].map((n) => `${n} · RTX 6000 Ada Generation`))
+      await card(page, 'gpu').locator('li').last().click()
+      const graphs = sheet(page).locator('[data-graph]')
+      await graphs.nth(3).waitFor()
+      const [first, ...others] = [1, 2, 3, 4].map((n) => `${n} · RTX 6000 Ada Generation`)
+      assert.deepEqual(await graphs.locator('h2 > span').allInnerTexts(), [first, 'VRAM', ...others])
+      assert.deepEqual(await graphs.locator('dl').evaluateAll((all) => all.map((list) => list.querySelector('dt')!.textContent!.split(',')[0])), ['Highest', 'Highest', 'Memory', 'Memory', 'Memory'])
+      const hours = await graphs.evaluateAll((all) => all.map((one) => [...one.querySelectorAll('.times span, .hours span')].map((hour) => `${hour.textContent} ${Math.round(hour.getBoundingClientRect().x)}`).join()))
+      assert.equal(new Set(hours).size, 1, 'the same hours, in the same places')
+      const texts = (): Promise<string[]> => graphs.locator('h2').allInnerTexts()
+      const before = await texts()
+      const second = (await graphs.nth(2).locator('.plot').boundingBox())!
+      await page.mouse.move(second.x + 30, second.y + 20)
+      await page.waitForFunction(() => document.querySelector('[data-layer="part"] .reading'))
+      const after = await texts()
+      assert.deepEqual(after.flatMap((text, i) => (text === before[i] ? [] : [i])), [2], 'pointing at one says nothing of the others')
+    }))
+
+  test('several GPUs: what they have done is asked for only while they are on screen, and goes on with each reading', () =>
+    on({ scene: 'gpus', clock: true, prefs: { [PREFS]: { page: 'eight', minutes: 60 } } }, async (page) => {
+      const asked = async (): Promise<string[][]> => [await askedBefore(page, 'fleet.gpus'), await askedBefore(page, 'fleet.gpuMinutes')]
+      await page.clock.runFor(20_000)
+      assert.deepEqual(await asked(), [[], []])
+      await card(page, 'gpu').click()
+      const bars = (n: number) => sheet(page).locator(`[data-graph="gpu-${n}"]`).getByRole('slider')
+      await bars(7).waitFor()
+      await page.clock.runFor(5_000)
+      assert.deepEqual(await asked(), [['eight'], ['eight']])
+      // The first stretch of the hour is of before the half hour.
+      await bars(7).focus()
+      await page.keyboard.press('Home')
+      assert.match(await said(bars(7)), /\d+%/)
+      await page.keyboard.press('Escape')
+      // From 93% to near 40%, in the next reading.
+      await page.evaluate(() => window.fake.change((machines) => machines.map((machine) => (machine.id === 'eight' ? { ...machine, system: { ...machine.system!, gpus: machine.system!.gpus!.map((gpu) => ({ ...gpu, percent: 40 })) } } : machine))))
+      await page.clock.runFor(6_000)
+      assert.match(await said(bars(7)), /^Now: [34]\d%$/)
+    }))
+
+  test('several GPUs: one that is taken out goes from the page and from its panel, and with one it is all as with any other', () =>
+    on({ ...at('mac-two', 'gpu'), scene: 'gpus' }, async (page) => {
+      await sheet(page).locator('[data-graph]').nth(1).waitFor()
+      await page.evaluate(() => window.fake.change((machines) => machines.map((machine) => (machine.id === 'mac-two' ? { ...machine, system: { ...machine.system!, gpus: undefined } } : machine))))
+      await sheet(page).getByText('Highest').first().waitFor()
+      assert.deepEqual(await sheet(page).locator('[data-graph]').evaluateAll((all) => all.map((one) => (one as HTMLElement).dataset.graph)), ['gpu', 'vram'])
+      await page.keyboard.press('Escape')
+      assert.equal(await card(page, 'gpu').locator('li').count(), 0)
+    }))
+
+  test('several GPUs: however long their names are, no figure leaves its card at any width, and it is the name that is cut', async () => {
+    const names = ['NVIDIA RTX 5000 Ada Generation Laptop GPU', 'Quadro RTX 8000 with Max-Q Design', 'NVIDIA RTX 4000 SFF Ada Generation', 'A GPU whose maker has given it a name of eighty letters, which is as long as it is']
+    const widths = Array.from({ length: 39 }, (_, i) => 256 + i * 8)
+    await Promise.all([undefined, 'gpu', 'power'].map((part) => on({ ...at('four', part), scene: 'gpus' }, async (page) => {
+      const layer = part ? 'part' : 'page'
+      await page.evaluate((names) => window.fake.change((machines) => machines.map((machine) => {
+        const { gpu, gpus, ...system } = machine.system!
+        return machine.id !== 'four' ? machine : { ...machine, system: { ...system, gpu: { ...gpu!, name: names[0]! }, gpus: gpus!.map((one, i) => ({ ...one, name: names[i + 1]!, ...(i === 1 && { percent: 0, asleep: true as const }) })) } }
+      })), names)
+      await page.locator(`[data-layer="${layer}"]`).getByText('A GPU whose maker').first().waitFor()
+      for (const width of widths) {
+        await page.setViewportSize({ width, height: 900 })
+        const out = await page.evaluate((layer) => [...document.querySelectorAll<HTMLElement>(`[data-layer="${layer}"] .card`)].flatMap((card) => {
+          const edge = card.getBoundingClientRect().right - Number.parseFloat(getComputedStyle(card).paddingRight)
+          const whole = [...card.querySelectorAll<HTMLElement>('b, dd, li > .figure, li > .muted, h2 > small')].filter((one) => one.getBoundingClientRect().right > edge + 0.5 || one.scrollWidth > one.clientWidth + 1 && getComputedStyle(one).display !== 'inline')
+          const lost = [...card.querySelectorAll<HTMLElement>('h2 > .cut:first-child, li > .cut')].filter((name) => name.clientWidth < 40)
+          return [...whole, ...lost].map((one) => `${one.tagName} ${one.textContent}`)
+        }), layer)
+        assert.deepEqual(out, [], `${part ?? 'page'} at ${width}`)
+      }
+    })))
+  })
+
+  test('several GPUs: with a worker that does not know of them there is what each is at', () =>
+    on({ ...at('four', 'gpu'), scene: 'gpus', old: true }, async (page) => {
+      await sheet(page).locator('[data-graph]').nth(3).waitFor()
+      assert.match(await said(sheet(page).locator('[data-graph="gpu-1"]').getByRole('slider')), /\d+%/)
+    }))
+
   test('a GPU and its memory are side by side, and pointing at one leaves the other as it is', () =>
     on({ ...at('linux-amd'), clock: true }, async (page) => {
       const half = (id: string) => card(page, 'gpu').locator(`[data-graph="${id}"]`)
@@ -6152,7 +6233,11 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     ['laptops', 'local', ['power', 'battery']],
     ['laptops', 'dozing', ['power', 'memory', 'temperature']],
     ['sparse', 'basic', ['cpu']],
-    ['wsl', 'wsl-alone', ['memory', 'system']]
+    ['wsl', 'wsl-alone', ['memory', 'system']],
+    ['gpus', 'laptop', ['gpu']],
+    ['gpus', 'two', ['gpu', 'power']],
+    ['gpus', 'four', ['gpu', 'power']],
+    ['gpus', 'eight', ['gpu']]
   ]
   for (const [scene, host, part] of places.flatMap(([scene, host, parts]) => [undefined, ...parts].map((part) => [scene, host, part] as const))) {
     test(`nor of ${scene}/${host} ${part ?? 'page'}`, () =>

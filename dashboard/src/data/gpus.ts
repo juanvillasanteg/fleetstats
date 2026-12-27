@@ -1,0 +1,51 @@
+// How busy each of the other GPUs of a host has been, while its GPU is on screen. As with its cores (cores.ts), the
+// worker keeps it, and is asked for the last half hour then; from there on it is added to with the readings of
+// every post. The first GPU is not here: what it does is in the history that every host comes with.
+import { HISTORY_WINDOW_MS } from '../../../src/history.ts'
+import type { GpusUse, HistoryColumns, MachineView, Minutes } from '../../../src/model.ts'
+import { mergeColumns } from './binding.ts'
+import type { Past } from './past.ts'
+
+/** What there is of one of them, as a host has it of its first. */
+export type GpuPast = { history: HistoryColumns; past?: Past<Minutes> }
+
+export type GpuHistory = {
+  /** What has been read of the host with this id, the one on screen; null while there is none. */
+  record(machines: readonly MachineView[], id: string | null): void
+  /** What the worker answered about it, which takes the place of what there was: it may have counted them anew. */
+  recall(id: string, use: GpusUse | null): void
+  /** Of each GPU of a host, by its number. `past`: the minutes there were before, while a longer time is looked at. */
+  of(id: string, past?: Past<ReadonlyMap<number, Minutes>>): ReadonlyMap<number, GpuPast>
+}
+
+export function gpuHistory(): GpuHistory {
+  let host: { id: string; last: number; gpus: Map<number, HistoryColumns> } | null = null
+  const columns = (t: number[], gpu: (number | null)[]): HistoryColumns => ({ t, cpu: [], mem: [], gpu })
+  return {
+    record(machines, id) {
+      const machine = machines.find((one) => one.id === id)
+      if (host?.id !== machine?.id) host = null
+      const at = machine?.history.t.at(-1)
+      if (!machine?.online || !machine.system?.gpus || at === undefined || at <= (host?.last ?? 0)) return
+      const { gpus } = (host ??= { id: machine.id, last: at, gpus: new Map() })
+      host.last = at
+      const read = new Map(machine.system.gpus.map((gpu) => [gpu.id, gpu.percent]))
+      for (const gpu of new Set([...gpus.keys(), ...read.keys()])) gpus.set(gpu, mergeColumns(gpus.get(gpu) ?? null, columns([at], [read.get(gpu) ?? null]), HISTORY_WINDOW_MS))
+    },
+    recall(id, use) {
+      const told = use?.t.at(-1) ?? 0
+      const gpus = new Map((use?.gpus ?? []).map(([gpu, values]) => [gpu, columns(use!.t, values)]))
+      const since = host?.id === id ? host : null
+      for (const [gpu, { t, gpu: values }] of since?.gpus ?? []) {
+        const isLater = (_: unknown, i: number): boolean => t[i]! > told
+        if (t.some(isLater)) gpus.set(gpu, mergeColumns(gpus.get(gpu) ?? null, columns(t.filter(isLater), values!.filter(isLater)), HISTORY_WINDOW_MS))
+      }
+      host = { id, last: Math.max(told, since?.last ?? 0), gpus }
+    },
+    of(id, past) {
+      const gpus = host?.id === id ? host.gpus : new Map<number, HistoryColumns>()
+      const ids = new Set([...gpus.keys(), ...(past?.kept?.keys() ?? [])])
+      return new Map([...ids].map((gpu) => [gpu, { history: gpus.get(gpu) ?? columns([], []), ...(past && { past: { kept: past.kept?.get(gpu) ?? null, awaited: past.awaited } }) }]))
+    }
+  }
+}

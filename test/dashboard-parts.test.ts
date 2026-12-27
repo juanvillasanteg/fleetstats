@@ -6,6 +6,7 @@ import { runInNewContext } from 'node:vm'
 import { coreBars, coreLabels, coreSlots, mapColumn, mapRow } from '../dashboard/src/charts/cores.ts'
 import { frameOf, isIn } from '../dashboard/src/charts/slots.ts'
 import { coreHistory } from '../dashboard/src/data/cores.ts'
+import { gpuHistory } from '../dashboard/src/data/gpus.ts'
 import { host as sample, KINDS, processesFor, SCENES, THRESHOLDS, young } from '../dashboard/dev/samples.ts'
 import type { Fleet } from '../dashboard/src/model/fleet.ts'
 import { addUp, divide, divideEstimate, labelOf, readAt } from '../dashboard/src/model/graph.ts'
@@ -17,7 +18,7 @@ import { cardsOf, hostOf, panelOf, partsOf, type PageCard } from '../dashboard/s
 import { aboutList, heaviest, listed, processesOf, type Processes, type Scale } from '../dashboard/src/model/processes.ts'
 import { chartOf, highOf, leadOf, legendOf, readOff, roundUp, sumsOf, valueOf, type Host, type PanelBlock, type PanelView } from '../dashboard/src/model/view.ts'
 import { en } from '../dashboard/src/text/en.ts'
-import { percent } from '../dashboard/src/text/figures.ts'
+import { percent, watts } from '../dashboard/src/text/figures.ts'
 import { BEACON_PREFIX, decodeBeacon, encodeBeacon } from '../src/beacon.ts'
 import { CoreRing } from '../src/core-history.ts'
 import { macMemoryOf, parseSysctl } from '../src/mac-memory.ts'
@@ -26,6 +27,7 @@ import { localSample, macMemory } from './helpers.ts'
 
 const SEC = 1_000
 const MIN = 60 * SEC
+const HOUR = 60 * MIN
 const GIB = 2 ** 30
 const NOW = 1_800_000_000_000
 
@@ -565,6 +567,96 @@ describe('what readings come to', () => {
   })
 })
 
+describe('several GPUs', () => {
+  const lines = (card: PageCard) => blockOf(card.blocks, 'others')
+  const each = (host: Host) => panelOf('gpu', host).blocks.flatMap((block) => (block.kind === 'graph' ? [{ id: block.chart.id, name: block.chart.title.text, now: block.chart.now, note: block.chart.note.text, rows: Object.fromEntries(block.rows!.map(({ name, value }) => [name, value])) }] : []))
+
+  test('the card is that of the first, with its name, and a line for each of the others', () => {
+    const { machine, host } = named('gpus', 'mac-two')
+    const card = cardOf(host, 'gpu')!
+    const { gpus: _gpus, ...system } = machine.system!
+    const alone = cardOf(ready({ ...machine, system }), 'gpu')!
+    assert.equal(JSON.stringify({ ...card, blocks: card.blocks.slice(0, -1) }), JSON.stringify(alone), 'nothing else of it changes')
+    assert.equal(lines(card)!.first, 'Radeon Pro 450')
+    assert.deepEqual(lines(card)!.rows.map(({ name, value }) => [name, value.text]), [['HD Graphics 530', `${Math.round(machine.system!.gpus![0]!.percent)}%`]])
+    const { note } = overview(machine, fleetOf([machine])).graphs.find(({ part }) => part === 'gpu')!
+    assert.equal(note, overview({ ...machine, system }, fleetOf([machine])).graphs.find(({ part }) => part === 'gpu')!.note, 'and nothing of the overview does')
+  })
+
+  test('the panel has each one with its own use and figures, and nothing of what it does not give', () => {
+    const { machine, host } = named('gpus', 'mac-two')
+    const [first, other] = each(host)
+    assert.deepEqual([first!.name, Object.keys(first!.rows), first!.rows['Temperature']], ['Radeon Pro 450', ['Temperature', 'Power'], '59 °C'], 'of its memory there is a graph')
+    assert.deepEqual([other!.name, other!.now, other!.rows], ['HD Graphics 530', machine.system!.gpus![0]!.percent, { Temperature: '56 °C' }])
+    assert.equal(panelOf('gpu', host).about, undefined, 'the name of one is not that of all')
+  })
+
+  test('the first one has all that it has when it is alone: its memory over time, and what each has been', () => {
+    for (const id of ['mac-two', 'four', 'gamer', 'laptop']) {
+      const { machine, host } = named('gpus', id)
+      /** What each graph says, by what it is of. */
+      const said = (host: Host) => Object.fromEntries(panelOf('gpu', host).blocks.flatMap((block) => (block.kind === 'graph' ? [block.chart, ...(block.also ? [block.also] : [])] : [])).map(({ id, series, extremes, figure }) => [id, { series, extremes, figure }]))
+      const alone = said(ready(withSystem(machine, { gpus: undefined })))
+      const all = said(host)
+      assert.deepEqual(Object.fromEntries(Object.keys(alone).map((id) => [id, all[id]])), alone, id)
+      assert.equal('vram' in alone, id !== 'laptop')
+      assert.ok(alone.gpu!.extremes.length >= 3)
+      const [first, ...others] = panelOf('gpu', host).blocks.filter((block) => block.kind === 'graph')
+      assert.deepEqual([first!.brief, ...others.map(({ brief, also }) => [brief, also])], [undefined, ...others.map(() => [true, undefined])], 'the others have what they are at')
+    }
+  })
+
+  test('one that sleeps is said to be asleep, whichever it is', () => {
+    const { machine } = named('gpus', 'laptop')
+    assert.deepEqual(each(ready(machine)).map(({ note, now }) => [note, now === 0]), [['Asleep', true], ['', false]])
+    const other = ready(withSystem(machine, { gpus: [{ id: 1, percent: 0, asleep: true }] }))
+    assert.deepEqual(lines(cardOf(other, 'gpu')!)!.rows.map(({ name, value, quiet }) => [name, value.text, quiet]), [['GPU 2', 'Asleep', true]])
+    assert.equal(each(other)[1]!.note, 'Asleep')
+  })
+
+  test('hardly any memory in use is said as it is, and not as none', () => {
+    const { machine } = named('gpus', 'gamer')
+    const memory = (used: number, total: number): string | undefined => each(ready(withSystem(machine, { gpus: [{ id: 1, percent: 0, vram: { used, total } }] })))[1]!.rows['Memory']
+    assert.deepEqual([memory(3 * 2 ** 20, 2 * 2 ** 30), memory(300, 2 * 2 ** 30), memory(0, 2 * 2 ** 30), memory(1.2 * 2 ** 30, 8 * 2 ** 30)], ['3 MB of 2 GB', '<1 MB of 2 GB', '0 MB of 2 GB', '1.2 of 8 GB'])
+  })
+
+  test('those with the same name have a number too, and so has one with none', () => {
+    assert.deepEqual(each(named('gpus', 'four').host).map(({ name }) => name), [1, 2, 3, 4].map((n) => `${n} · RTX 6000 Ada Generation`))
+    const { machine } = named('gpus', 'four')
+    const mixed = ready(withSystem(machine, { gpus: [{ id: 3, percent: 4, name: 'NVIDIA T400' }, { id: 9, percent: 5 }, { id: 12, percent: 5, name: machine.system!.gpu!.name! }] }))
+    assert.deepEqual(each(mixed).map(({ name }) => name), ['1 · RTX 6000 Ada Generation', 'T400', 'GPU 3', '4 · RTX 6000 Ada Generation'])
+    assert.equal(new Set(each(mixed).map(({ id }) => id)).size, 4)
+  })
+
+  test('the first cannot be read just now: it says so, and the others are there', () => {
+    const { machine } = named('gpus', 'four')
+    const host = ready({ ...withSystem(machine, { gpu: null, temp: null, power: null }), history: { t: machine.history.t, cpu: machine.history.cpu, mem: machine.history.mem } })
+    assert.deepEqual(each(host).map(({ now }) => now === null), [false, false, false])
+    assert.deepEqual([cardOf(host, 'gpu')!.note.text, lines(cardOf(host, 'gpu')!)!.rows.length], ['Not read now', 3])
+  })
+
+  test('what each has done is its own, over the half hour and over the hours before it', () => {
+    const { machine } = named('gpus', 'four')
+    const done = gpuHistory()
+    done.record([machine], machine.id)
+    done.recall(machine.id, { t: [NOW - 60_000, NOW - 30_000], gpus: [[1, [11, 12]], [2, [21, 22]]] })
+    const minutes = new Map([[1, { rev: 0, t: [NOW - HOUR], mean: { gpu: [55] }, high: { gpu: [60] }, low: { gpu: [50] } }]])
+    const host = { ...ready(machine), gpus: done.of(machine.id, { kept: minutes, awaited: false }) }
+    const graphs = panelOf('gpu', host).blocks.flatMap((block) => (block.kind === 'graph' ? [block.chart.series.v] : []))
+    const now = machine.system!.gpus!.map(({ percent }) => percent)
+    assert.deepEqual(graphs.slice(1), [[55, 11, 12, now[0]], [21, 22, now[1]], [now[2]]])
+    done.record([machine], null)
+    assert.equal(done.of(machine.id).size, 0, 'nothing is kept of a host that is not on screen')
+  })
+
+  test('one that is taken out for a while still has what it did when it is back', () => {
+    const { machine } = named('gpus', 'four')
+    const done = gpuHistory()
+    for (const [i, gpus] of [[1, 2], [1], [1, 2]].entries()) done.record([withSystem({ ...machine, history: { ...machine.history, t: [NOW + i * 5_000] } }, { gpus: gpus.map((id) => ({ id, percent: 5 })) })], machine.id)
+    assert.deepEqual(done.of(machine.id).get(2)!.history.gpu, [5, null, 5])
+  })
+})
+
 describe('the rest of the components', () => {
   test('a GPU and its memory are side by side, each with its history drawn as the same kind of graph', () => {
     for (const [scene, id, name, size] of [['three', 'linux-amd', 'VRAM', '24 GB'], ['three', 'local', 'Shared', '16 GB'], ['odd', 'local', 'VRAM', '141 GB']] as const) {
@@ -727,6 +819,43 @@ describe('the watts', () => {
     assert.deepEqual(cardOf(asleep, 'power')!.figure, { value: '40', unit: 'W', red: false })
     assert.equal(cardOf(ready(withSystem(both.machine, { power: { cpuW: null, gpuW: 90 } })), 'power')!.note.text, 'up to 215 W · GPU only')
     assert.equal(cardOf(ready(withSystem(both.machine, { power: null })), 'power'), undefined)
+  })
+  describe('of several GPUs', () => {
+    const { machine, host } = named('gpus', 'two')
+    const { gpusW, gpuW, cpuW } = machine.system!.power!
+    const each = (host: Host) => blockOf(panelOf('power', host).blocks, 'table')
+    const wattsOf = (host: Host) => cardIn(host).watts
+    const cardIn = ({ machine, fleet }: Host) => overview(machine, fleet)
+    test('are one part of the graph, and the total is of all of them, in the overview too', () => {
+      assert.ok(gpusW! > gpuW! + 70)
+      const { rows } = sumsOf(pairOf(host)!, null)
+      assert.deepEqual(rows.map(({ chart, cells }) => [chart.title.text, cells[0]]), [['CPU', watts(cpuW!)], ['GPUs', watts(gpusW!)], ['Total', watts(cpuW! + gpusW!)]])
+      assert.deepEqual(wattsOf(host), { value: watts(cpuW! + gpusW!), words: `CPU ${watts(cpuW!)} · GPUs ${watts(gpusW!)}` })
+      assert.equal(cardOf(host, 'power')!.figure!.value, String(Math.round(cpuW! + gpusW!)))
+    })
+    test('are told one by one in the panel, by their names', () => {
+      assert.equal(kinds(panelOf('power', host)), 'pair:power table heaviest')
+      assert.deepEqual([each(host)!.title!.text, each(host)!.rows], ['GPUs', [{ name: 'RTX 4090', value: watts(gpuW!) }, { name: 'RTX 3060', value: watts(74) }]])
+      assert.deepEqual(each(named('gpus', 'four').host)!.rows.map(({ name }) => name), [1, 2, 3, 4].map((n) => `${n} · RTX 6000 Ada Generation`))
+    })
+    test('that alone say it, say that', () => {
+      const card = cardOf(named('gpus', 'four').host, 'power')!
+      assert.match(card.note.text, /^up to \d+ W · GPUs only$/)
+      assert.equal(card.note.why, 'Only the GPUs say what they draw.')
+    })
+    test('have no total while one of them is not known: it would be less than there is', () => {
+      const lost = ready(withSystem(machine, { power: { cpuW, gpuW, gpusW: null } }))
+      assert.deepEqual([pairOf(lost), each(lost), cardOf(lost, 'power')!.figure!.value], [undefined, undefined, String(Math.round(cpuW!))])
+      assert.match(cardOf(lost, 'power')!.note.text, /CPU only$/)
+      assert.equal(wattsOf(lost)!.words, `CPU ${watts(cpuW!)}`)
+    })
+    test('of which only one says it, are those of a GPU, as of one with an earlier version, which does not say that there are more', () => {
+      for (const { host } of [named('gpus', 'mac-two'), named('gpus', 'gamer'), { host: ready(withSystem(machine, { gpus: undefined, power: { cpuW, gpuW } })) }]) {
+        assert.deepEqual([sumsOf(pairOf(host)!, null).rows.map(({ chart }) => chart.title.text), each(host)], [['CPU', 'GPU', 'Total'], undefined])
+      }
+      const silent = ready(withSystem(machine, { gpus: [{ ...machine.system!.gpus![0]!, watts: 74 }], power: { cpuW, gpuW: null, gpusW: 74 } }))
+      assert.deepEqual([sumsOf(pairOf(silent)!, null).rows[1]!.chart.title.text, each(silent)], ['GPU', undefined], 'nor is the one that says it the first')
+    })
   })
   describe('of a GPU that sleeps, which nobody asks then', () => {
     /** The same host with the watts of its GPU only from this minute to that, before now. */

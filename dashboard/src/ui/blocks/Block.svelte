@@ -6,6 +6,7 @@
   import ChartArea from './ChartArea.svelte'
   import CoresNow from './CoresNow.svelte'
   import Heaviest from './Heaviest.svelte'
+  import Others from './Others.svelte'
   import PairGraph from './PairGraph.svelte'
   import Readings from './Readings.svelte'
   import Rows from './Rows.svelte'
@@ -27,6 +28,8 @@
   <Beside charts={block.charts} {whose} {look} {period} {now} />
 {:else if block.kind === 'coresNow'}
   <CoresNow loads={block.loads} groups={block.groups} {look} {onout} />
+{:else if block.kind === 'others'}
+  <Others first={block.first} rows={block.rows} />
 {:else if block.kind === 'shares'}
   <Shares shares={block.shares} total={block.total} limit={block.limit} full={block.full} {look} {onout} />
 {:else if block.kind === 'heaviest'}

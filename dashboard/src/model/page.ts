@@ -10,8 +10,8 @@ import { howOf } from './story.ts'
 import { notNow, type CardView, type Host, type PanelView } from './view.ts'
 
 /** `more`: what only some places know or have asked for. */
-export function hostOf(machine: Machine, fleet: Fleet, cores: Cores | null, processes: Processes, more: Partial<Pick<Host, 'by' | 'coming' | 'adapters' | 'traffic'>> = {}): Host {
-  return { machine, fleet, guest: parentOf(machine, fleet.machines) !== null, cores, processes, by: 'cpu', coming: null, adapters: [], traffic: null, ...more }
+export function hostOf(machine: Machine, fleet: Fleet, cores: Cores | null, processes: Processes, more: Partial<Pick<Host, 'by' | 'coming' | 'adapters' | 'traffic' | 'gpus'>> = {}): Host {
+  return { machine, fleet, guest: parentOf(machine, fleet.machines) !== null, cores, processes, by: 'cpu', coming: null, adapters: [], traffic: null, gpus: new Map(), ...more }
 }
 
 /** Whether a host has a component that can be told of now. One whose first reading is on its way has none,

@@ -3,7 +3,7 @@
 import { LongCoreRing } from '../../src/core-history.ts'
 import { HistoryRing } from '../../src/history.ts'
 import type { HistoryColumns, HistoryPoint, MachineView } from '../../src/model.ts'
-import { dice, seedOf } from './samples.ts'
+import { dice, gpusOf, seedOf } from './samples.ts'
 
 const MIN = 60_000
 const HOUR = 60 * MIN
@@ -43,10 +43,12 @@ export class SixHours {
     const kept = this.hosts.get(id) ?? this.before(machine)
     this.hosts.set(id, kept)
     const last = kept.ring.last()?.t ?? 0
+    const others = gpusOf(id)
     history.t.forEach((t, i) => {
       if (t <= last) return
       const point = Object.fromEntries(Object.entries(history).map(([figure, values]) => [figure, values[i] ?? null])) as unknown as HistoryPoint
-      this.add(kept, { ...point, cpuEst: history.ce?.[i] === 1 }, cpu)
+      const gpus = others && new Map(others.gpus.map(([gpu, use]) => [gpu, use[i] ?? 0]))
+      this.add(kept, { ...point, cpuEst: history.ce?.[i] === 1, ...(gpus && { gpus }) }, cpu)
     })
     return kept
   }
@@ -87,6 +89,9 @@ export class SixHours {
         const points = SWAYS.bat! * (wave(start - at - EVERY, seed + i) - wave(start - at, seed + i))
         point.bw = ((points / 100) * (machine.system?.battery?.wear?.capacity?.unit === 'Wh' ? machine.system.battery.wear.capacity.now : 60) * HOUR) / EVERY
       }
+      // One that sleeps now has slept all the time.
+      const others = gpusOf(id)?.gpus.map(([gpu, use], i): [number, number] => [gpu, use.at(-1) ? Math.max(1, Math.min(99, use[0]! + 38 * wave(start - at, seed + 5 * i) + (roll() - 0.5) * 8)) : 0])
+      if (others) point.gpus = new Map(others)
       this.add(kept, point, cpu)
     }
     return kept

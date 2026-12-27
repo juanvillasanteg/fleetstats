@@ -8,14 +8,16 @@
 //   request('fleet.rename')     calls one machine something else here
 //   request('fleet.processes')  one machine's processes
 //   request('fleet.cores')      what each core of one machine has done (src/core-history.ts)
+//   request('fleet.gpus')       the same of each of its GPUs but the first
 //   request('fleet.minutes')    what one machine did before the half hour of its history (data/past.ts)
 //   request('fleet.coreMinutes') the same of its cores
+//   request('fleet.gpuMinutes') and of those GPUs
 //   request('fleet.traffic')    how much one machine has received and sent each day (src/daily-traffic.ts)
 //   request('fleet.addresses')  the local addresses one machine has now (src/addresses.ts)
 //   request('fleet.about')      which version of Orca this is (orcaVersion)
 //   on('fleet.update')          every machine's state, and its last readings
 import { EXTRA_HISTORY_KEYS } from '../../../src/history.ts'
-import type { Adapter, CliInfo, DayTotals, FleetSnapshot, FleetThresholds, FleetUpdate, HistoryColumns, MachineState, MachineView, Minutes, PackedCoreMinutes, PackedCores, Showing } from '../../../src/model.ts'
+import type { Adapter, CliInfo, DayTotals, FleetSnapshot, FleetThresholds, FleetUpdate, GpuMinutes, GpusUse, HistoryColumns, MachineState, MachineView, Minutes, PackedCoreMinutes, PackedCores, Showing } from '../../../src/model.ts'
 import type { ProcessAnswer } from '../model/processes.ts'
 import type { Asked } from './past.ts'
 import { say } from '../text/index.ts'
@@ -64,10 +66,13 @@ export type FleetBinding = {
   watchAdapters(id: string, intervalMs: number, listener: (adapters: Adapter[]) => void): () => void
   /** What each core of one machine has done in the last half hour; null where it is not kept. */
   cores(id: string): Promise<PackedCores | null>
-  /** Each minute of one machine that is over, and of its cores: what is asked for, or null with none, as with a
+  /** How busy each of its GPUs but the first has been in the same time; null where there is none. */
+  gpus(id: string): Promise<GpusUse | null>
+  /** Each minute of one machine that is over, of its cores and of those GPUs: what is asked for, or null with none, as with a
    *  worker from before it kept them. They fail when nothing answers. */
   minutes(id: string, asked: Asked): Promise<Minutes | null>
   coreMinutes(id: string, asked: Asked): Promise<PackedCoreMinutes | null>
+  gpuMinutes(id: string, asked: Asked): Promise<GpuMinutes | null>
   /** Calls `listener` at once with the current view, then after every change. */
   subscribe(listener: (view: FleetView) => void): () => void
   /** Tells the worker what is on screen now, without waiting for the next heartbeat. */
@@ -354,13 +359,12 @@ export function createFleetBinding(orca: FleetOrca, options: FleetBindingOptions
       return true
     },
     orcaVersion: () => ask('fleet.about').then((answer) => answer?.orca ?? null, () => null),
-    cores: (id) =>
-      ask('fleet.cores', { id })
-        .then((answer) => answer?.cores ?? null)
-        // A worker from before it kept them does not know the question.
-        .catch(() => null),
+    // A worker from before it kept them does not know the question.
+    cores: (id) => ask('fleet.cores', { id }).then((answer) => answer?.cores ?? null, () => null),
+    gpus: (id) => ask('fleet.gpus', { id }).then((answer) => answer?.gpus ?? null, () => null),
     minutes: (id, asked) => ask('fleet.minutes', { id, ...asked }).then((answer) => answer?.minutes ?? null, noneIfUnknown),
     coreMinutes: (id, asked) => ask('fleet.coreMinutes', { id, ...asked }).then((answer) => answer?.minutes ?? null, noneIfUnknown),
+    gpuMinutes: (id, asked) => ask('fleet.gpuMinutes', { id, ...asked }).then((answer) => answer?.minutes ?? null, noneIfUnknown),
     watchProcesses: (id, intervalMs, listener) => again(() => processes(id), intervalMs, listener),
     // What was known is not left there when this time there is no answer: it may not be so any more.
     watchAdapters: (id, intervalMs, listener) =>

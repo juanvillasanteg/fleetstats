@@ -5,6 +5,7 @@ import type { Look, Spec, Style } from '../charts/plan.ts'
 import type { Adapter } from '../../../src/model.ts'
 import { isIn, known, NOTHING, type Series } from '../charts/slots.ts'
 import type { Cores } from '../data/cores.ts'
+import type { GpuPast } from '../data/gpus.ts'
 import type { CoresView } from '../data/prefs.ts'
 import { clock, covered, lasting, percent, split } from '../text/figures.ts'
 import { say } from '../text/index.ts'
@@ -23,6 +24,8 @@ export type Host = {
   /** A WSL whose Windows is in the fleet: the hardware is that computer's. */
   guest: boolean
   cores: Cores | null
+  /** What its other GPUs have done, by their ids, while its GPU is on screen. */
+  gpus: ReadonlyMap<number, GpuPast>
   processes: Processes
   /** What its card of processes goes by: the person's choice. */
   by: 'cpu' | 'memory'
@@ -36,6 +39,8 @@ export type Host = {
 
 export type Figure = { value: string; unit: string; red?: boolean }
 export type Row = { name: string; value: string }
+/** `quiet`: it says why there is no figure. */
+export type OtherRow = { name: string; value: Note; quiet?: true }
 /** What goes beside a figure or a title: a word or two in sight, and all that they stand for (`why`)
  *  for whoever points at them and for a screen reader. Nothing is explained in sight. */
 export type Note = { text: string; why: string }
@@ -50,6 +55,8 @@ export type Chart = Spec & {
   id: string
   /** Its name, and what it needs explained, if anything. */
   title: Note
+  /** That is what a maker calls it, and can be long: where there is no room for all of it, it is what gives way. */
+  named?: true
   /** What it is now, over its foot as the series; null when it is not known. */
   now: number | null
   figure: Figure | null
@@ -96,7 +103,9 @@ export type Slot = { size: string | null; type: string | null; fixed: boolean; m
 type Titled = { title?: Note; note?: Note; figure?: Figure }
 
 export type Block =
-  | { kind: 'graph'; chart: Chart; /** With its hours and its scale. */ axes: boolean; height: number }
+  /** In a panel, `also` is another of the same thing, under it in its card, and `rows` is what more there is to tell
+   *  of that. `brief`: only what it is at, and not what it has been. */
+  | { kind: 'graph'; chart: Chart; /** With its hours and its scale. */ axes: boolean; height: number; also?: Chart; rows?: Row[]; brief?: true }
   /** On a card: whether its figure is this graph's, what is told of each series under it, which is what
    *  it is at or how much it has moved, and whether it has its hours and its scale. */
   | { kind: 'pair'; pair: Pair; height: number; leads?: true; under?: 'now' | 'moved'; axes?: true }
@@ -105,6 +114,9 @@ export type Block =
   /** One under another, each in a row with its name and its figure. */
   | { kind: 'rows'; charts: Chart[] }
   | { kind: 'coresNow'; loads: readonly number[]; groups: CoreGroup[] }
+  /** The others of the same kind that there are, with what each is at, under the name of the one that is told of
+   *  over them. */
+  | { kind: 'others'; first: string; rows: OtherRow[] }
   | (Titled & { kind: 'shares'; shares: Share[]; total: number; limit: number | null; full: number })
   | (Titled & { kind: 'heaviest'; by: Weight; processes: Processes })
   | (Titled & { kind: 'tubes'; tubes: Tube[] })
@@ -174,7 +186,7 @@ export function noteOf(...words: readonly (string | readonly [text: string, why:
 }
 type MaybeRow = readonly [name: string, value: string | null | undefined | false]
 /** The rows whose value is known. */
-const knownOf = (rows: readonly MaybeRow[]): Row[] => rows.flatMap(([name, value]) => (value ? [{ name, value }] : []))
+export const knownOf = (rows: readonly MaybeRow[]): Row[] => rows.flatMap(([name, value]) => (value ? [{ name, value }] : []))
 /** Them as a table, if there is any. */
 export function table(rows: readonly MaybeRow[], title?: Note, long = false): Block[] {
   const known = knownOf(rows)
@@ -185,6 +197,8 @@ export function table(rows: readonly MaybeRow[], title?: Note, long = false): Bl
 const OLD_MS = 3 * 60_000
 export const oldOf = (ageMs: number | null | undefined): readonly [string, string] | null =>
   ageMs && ageMs > OLD_MS ? [say('note.ago', { ago: lasting(ageMs) }), say('why.old', { ago: lasting(ageMs) })] : null
+/** Beside a GPU that is at rest. */
+export const asleep = (): readonly [string, string] => [say('note.asleep'), say('why.asleep')]
 /** In the place of a figure that a host gives, and has not given this time. */
 export const notNow = (): Note => noteOf([say('note.notNow'), say('why.notNow')])
 

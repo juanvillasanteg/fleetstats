@@ -35,6 +35,10 @@
     void panel.history
     return panel.mapping === null ? undefined : panel.recallCores(panel.mapping)
   })
+  $effect(() => {
+    void panel.history
+    return panel.drawing === null ? undefined : panel.recallGpus(panel.drawing)
+  })
 
   // What was open when the panel was last shown is there as soon as its host is, without coming in.
   const over = (ms: number): number => (panel.used && !isCalm() ? ms : 0)

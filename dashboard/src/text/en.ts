@@ -75,10 +75,12 @@ export const en = {
   // Components
   'part.cpu': 'CPU',
   'part.gpu': 'GPU',
+  'part.gpus': 'GPUs',
   'part.memory': 'Memory',
   'part.pressure': 'Memory pressure',
   'part.vram': 'VRAM',
   'part.shared': 'Shared',
+  'part.shared.long': 'Shared memory',
   'part.disk': 'Disk',
   'part.network': 'Network',
   'part.temperature': 'Temperature',
@@ -89,6 +91,9 @@ export const en = {
   'part.open': '{part} of {host}, details',
   'part.open.value': '{part} of {host}, {value}, details',
   'part.choose': 'Component',
+  // One of several GPUs: with others of its name, and with none.
+  'gpu.numbered': '{number} · {name}',
+  'gpu.unnamed': 'GPU {number}',
 
   'note.cores': { one: '{count} core', other: '{count} cores' },
   'note.estimated': 'estimated',
@@ -459,6 +464,7 @@ export const en = {
   'why.power': 'The chips\' own figures, not what the plug gives.',
   'why.power.laptop': 'What the whole laptop uses, its screen too, is told by its battery, only while it is not plugged in.',
   'why.power.one': 'Only the {chip} says what it draws.',
+  'why.power.gpus': 'Only the GPUs say what they draw.',
   'why.windowsMemory': 'WSL has only a part of it.',
   'why.slots': 'Numbered as the computer counts them, which may not be as they are on its board.',
   'why.byCpu': 'Only a Mac measures the energy of each process. This is each one\'s share of the processor.',

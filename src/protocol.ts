@@ -1,6 +1,6 @@
 // The panel <-> worker contract, declared once so the worker type-checks against it.
 // The panel (dashboard/src/data/binding.ts) follows the same names by hand.
-import type { Adapter, DayTotals, FleetSnapshot, FleetUpdate, Minutes, PackedCoreMinutes, PackedCores, ProcessList, Showing, SshSetup, SshTest, SshTo } from './model.ts'
+import type { Adapter, DayTotals, FleetSnapshot, FleetUpdate, GpuMinutes, GpusUse, Minutes, PackedCoreMinutes, PackedCores, ProcessList, Showing, SshSetup, SshTest, SshTo } from './model.ts'
 
 export {}
 
@@ -19,6 +19,8 @@ declare module 'orca' {
     /** What each core of one machine has done in the last half hour, asked for once, when it comes
      *  on screen: what is new since is in the states of each post. Null `cores` where none is kept. */
     'fleet.cores': { input: { id: string }; output: { machineId: string; cores: PackedCores | null } }
+    /** The same of how busy each of its GPUs but the first has been. Null `gpus` with no other. */
+    'fleet.gpus': { input: { id: string }; output: { machineId: string; gpus: GpusUse | null } }
     /** Each minute of one machine's last six hours, for a panel that shows more than the half hour every
      *  snapshot has. Asked for when it does, and again now and then while it goes on: well before the
      *  readings it has been getting since cover more than that half hour. Null `minutes` when there are none.
@@ -32,6 +34,8 @@ declare module 'orca' {
     'fleet.minutes': { input: { id: string; since?: number; rev?: number }; output: { machineId: string; minutes: Minutes | null } }
     /** The same of each of its cores, apart because of its size, with a `rev` of its own. */
     'fleet.coreMinutes': { input: { id: string; since?: number; rev?: number }; output: { machineId: string; minutes: PackedCoreMinutes | null } }
+    /** And of each of its GPUs but the first. */
+    'fleet.gpuMinutes': { input: { id: string; since?: number; rev?: number }; output: { machineId: string; minutes: GpuMinutes | null } }
     /** How much one machine has received and sent each day, asked for while its network is on screen. Null
      *  `traffic` when nothing has been counted, it is not being read, or it has a version that does not count. */
     'fleet.traffic': { input: { id: string }; output: { machineId: string; traffic: DayTotals | null } }

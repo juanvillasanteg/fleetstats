@@ -5,7 +5,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { encodeBeacon } from '../src/beacon.ts'
 import { estimateCloneBytes, PanelBridge, SNAPSHOT_MAX_BYTES } from '../src/bridge.ts'
 import { CORE_STEP_MS, coreMinutes, CoreRing, LongCoreRing, MAX_CORES_KEPT } from '../src/core-history.ts'
-import type { Minutes, PackedCoreMinutes, PackedCores } from '../src/model.ts'
+import type { GpuMinutes, GpusUse, Minutes, PackedCoreMinutes, PackedCores } from '../src/model.ts'
 import { HistoryRing } from '../src/history.ts'
 import { startMonitor, type MonitorDeps } from '../src/monitor.ts'
 import { FleetPoller, LOCAL_ID, type PollerDeps } from '../src/poller.ts'
@@ -371,7 +371,7 @@ test('fleet.cores and those of the minutes answer for one machine, null for one 
   let last: ReturnType<typeof localSample> | null = null
   const deps: MonitorDeps = {
     now: time.now, setInterval: time.setInterval, clearInterval: time.clearInterval, setTimeout: time.setTimeout, clearTimeout: time.clearTimeout,
-    sampler: { sample: () => (last = localSample({ t: time.now(), cpu: { total: 20, perCore: [20, 40] } })), latest: () => last },
+    sampler: { sample: () => (last = localSample({ t: time.now(), cpu: { total: 20, perCore: [20, 40] }, system: { net: null, disk: null, battery: null, gpu: { percent: 7 }, gpus: [{ id: 1, percent: 33 }] } })), latest: () => last },
     resolveCli: () => ({ path: '/fake/orca', source: 'bundled', tried: [], error: null }),
     createRunner: () => ({ run: cli.run, stop: () => {} }),
     localName: () => 'desk', runId: () => 'cafe01', platform: 'linux'
@@ -388,13 +388,17 @@ test('fleet.cores and those of the minutes answer for one machine, null for one 
   const [minutes, ofCores] = [handlers.get('fleet.minutes')!, handlers.get('fleet.coreMinutes')!]
   const told = minutes({ id: LOCAL_ID }) as { machineId: string; minutes: Minutes }
   assert.deepEqual([told.machineId, told.minutes.t.length, told.minutes.mean.cpu], [LOCAL_ID, 4, [20, 20, 20, 20]])
+  const [use, ofGpus] = [handlers.get('fleet.gpus')!, handlers.get('fleet.gpuMinutes')!]
+  assert.deepEqual((use({ id: LOCAL_ID }) as { gpus: GpusUse }).gpus.gpus.map(([id, values]) => [id, new Set(values)]), [[1, new Set([33])]])
+  assert.deepEqual([use({ id: 'gone' }), told.minutes.mean.gpu], [{ machineId: 'gone', gpus: null }, [7, 7, 7, 7]])
+  assert.deepEqual((ofGpus({ id: LOCAL_ID, since: NOW + 2 * MIN }) as { minutes: GpuMinutes }).minutes.gpus.map(({ id, mean }) => [id, mean.gpu]), [[1, [33, 33]]])
   const read = coreMinutes((ofCores({ id: LOCAL_ID }) as { minutes: PackedCoreMinutes }).minutes)
   assert.deepEqual([...read.get(NOW + 3 * MIN)!.mean], [20, 40])
   for (const [request, since, count] of [[minutes, NOW + 2 * MIN, 2], [minutes, 'yesterday', 4], [minutes, 1e300, 4], [minutes, -1, 4], [ofCores, NOW + 2 * MIN, 2]] as const) {
     const { minutes: some } = request({ id: LOCAL_ID, since }) as { minutes: Minutes | PackedCoreMinutes }
     assert.equal('t' in some ? some.t.length : atob(some.mean).length / some.count, count, String(since))
   }
-  for (const request of [minutes, ofCores]) {
+  for (const request of [minutes, ofCores, ofGpus]) {
     assert.deepEqual(request({ id: 'gone' }), { machineId: 'gone', minutes: null })
     assert.throws(() => request(undefined), /needs \{ id \}/)
   }

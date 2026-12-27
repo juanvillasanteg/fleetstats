@@ -435,7 +435,6 @@ class SshReader implements RemoteReader, HostLink {
   private readonly version: string | null
   private readonly startSsh: StartSsh
   private readonly patience: Patience
-  private readonly run = randomBytes(4).toString('hex')
   private seq = 0
   private connection: SshConnection | null = null
   private host: Host | null = null
@@ -506,7 +505,7 @@ class SshReader implements RemoteReader, HostLink {
       void this.ask('stay')
     }
     const { sample, table } = await host.read(processes, watched)
-    const meta = { run: this.run, seq: ++this.seq, intervalMs: BEACON_INTERVAL_MS }
+    const meta = { run: host.run, seq: ++this.seq, intervalMs: BEACON_INTERVAL_MS }
     const list = table && encodeProcessLine(table, { ...meta, full: true })
     if (processes) this.listable = !!list
     const beacon = encodeBeacon(sample, { ...meta, version: this.version, processes: this.listable ? true : 'unavailable' })

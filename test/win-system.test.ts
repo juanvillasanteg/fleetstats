@@ -3,7 +3,8 @@
 import { assert, describe, test } from 'orca/testing'
 import { FIXED_MS } from '../src/battery.ts'
 import type { ExecFile } from '../src/mac-memory.ts'
-import { EnergyMeter, heldPower, isInterfaceName, QUICK_MS, SYSTEM_CADENCE, SYSTEM_MAX_AGE, WATCHED_CADENCE_MS, wattsBetween } from '../src/mac-system.ts'
+import { SYSTEM_MAX_AGE } from '../src/held.ts'
+import { EnergyMeter, heldPower, isInterfaceName, QUICK_MS, SYSTEM_CADENCE, WATCHED_CADENCE_MS, wattsBetween } from '../src/mac-system.ts'
 import type { BatteryReading } from '../src/model.ts'
 import type { SystemReader } from '../src/sampler.ts'
 import { flush } from './helpers.ts'
@@ -36,6 +37,9 @@ describe('watts from an energy counter', () => {
   test('the CPU\'s and the GPU\'s watts are held apart, each until it is too old', () => {
     assert.deepEqual(heldPower({ value: 18, at: 10_000 }, { value: 212.4, at: 4_000 }, 12_000), { value: { cpuW: 18, gpuW: 212.4 }, at: 4_000 })
     assert.deepEqual(heldPower({ value: 18, at: 10_000 }, null, 12_000), { value: { cpuW: 18, gpuW: null }, at: 10_000 })
+    assert.deepEqual(heldPower({ value: 18, at: 10_000 }, { value: 200, at: 9_000 }, 12_000, { value: 260, at: 8_000 }), { value: { cpuW: 18, gpuW: 200, gpusW: 260 }, at: 8_000 })
+    assert.deepEqual(heldPower(null, null, 12_000, { value: 60, at: 8_000 }), { value: { cpuW: null, gpuW: null, gpusW: 60 }, at: 8_000 }, 'only one that is not the first')
+    assert.deepEqual([heldPower({ value: 18, at: 10_000 }, null, 12_000, { value: null, at: 8_000 })?.value, heldPower(null, null, 12_000, { value: null, at: 8_000 })], [{ cpuW: 18, gpuW: null, gpusW: null }, null])
     assert.deepEqual(heldPower({ value: 18, at: 0 }, { value: 30, at: 60_000 }, SYSTEM_MAX_AGE.powerMs + 1), { value: { cpuW: null, gpuW: 30 }, at: 60_000 }, 'too old: left out')
     assert.equal(heldPower(null, null, 0), null)
   })
@@ -777,12 +781,70 @@ describe('WindowsSystemReader', () => {
     assert.equal(win.reader.snapshot()!.gpu?.percent, 4)
   })
 
-  test("an NVIDIA GPU that is not the one shown: nvidia-smi is not run, and nothing of it is said", async () => {
+  test("an NVIDIA GPU that is not the first: nvidia-smi says its own temperature and watts, and nothing of the first", async () => {
     const win = nvidiaDesktop(['99, 84, 310, 1, 8192, NVIDIA GeForce RTX 3070, 00000000:01:00.0\n'])
-    win.state.gpu = answer({ ...BUILT_IN, d: [GIB, 24 * GIB] }, 3)
+    win.state.gpu = [{ ...BUILT_IN, d: [GIB, 24 * GIB], p: 3 }, { ...RTX, d: [GIB, 8 * GIB], p: 99 }]
     for (const t of [0, 5_000, 5_000 + SYSTEM_CADENCE.tempMs]) await refreshAt(win, t)
-    const { gpu, temp, power } = win.reader.snapshot()!
-    assert.deepEqual([gpu?.name, gpu?.percent, temp, power, win.runs.length], ['AMD Radeon(TM) Graphics', 3, undefined, undefined, 0])
+    const { gpu, gpus, temp, power } = win.reader.snapshot()!
+    assert.deepEqual([gpu?.name, gpu?.percent, temp, power], ['AMD Radeon(TM) Graphics', 3, undefined, { cpuW: null, gpuW: null, gpusW: 310 }])
+    assert.deepEqual(gpus, [{ id: 1, percent: 99, name: RTX.n, vram: { used: GIB, total: 8 * GIB }, celsius: 84, watts: 310 }])
+  })
+
+  test('none of NVIDIA: nvidia-smi is not run', async () => {
+    const win = nvidiaDesktop(['99, 84\n'])
+    win.state.gpu = [{ ...BUILT_IN, p: 3 }, { ...BUILT_IN, i: '0x00000000_0x0000c003', p: 9 }]
+    for (const t of [0, 5_000, 5_000 + SYSTEM_CADENCE.tempMs]) await refreshAt(win, t)
+    assert.deepEqual([win.reader.snapshot()!.gpus?.map(({ percent }) => percent), win.runs.length], [[9], 0])
+  })
+
+  test('four alike: each line of nvidia-smi goes to the one that is where it says, whatever order they come in', async () => {
+    const places = [1, 0x21, 0x41, 0x61].map((bus) => bus * 32)
+    const line = (bus: string, n: number): string => `1, ${40 + n}, ${100 + n}, 1, 16384, NVIDIA GeForce RTX 4080, 00000000:${bus}:00.0\n`
+    const win = nvidiaDesktop([line('61', 3) + line('01', 0) + line('41', 2) + line('21', 1)])
+    win.state.gpu = places.map((b, n) => ({ ...RTX, i: `0x00000000_0x0000a00${n}`, b, p: 10 * n }))
+    for (const t of [0, 5_000]) await refreshAt(win, t)
+    const { gpu, gpus, temp, power } = win.reader.snapshot()!
+    assert.equal(power!.gpusW, 406)
+    assert.deepEqual([[gpu!.percent, temp!.gpuC, power!.gpuW], ...gpus!.map(({ percent, celsius, watts }) => [percent, celsius, watts])], [0, 1, 2, 3].map((n) => [10 * n, 40 + n, 100 + n]))
+    // Windows does not say where one of them is: the line that is left could be of it, or of one that Windows does not list.
+    win.state.gpu = places.map((b, n) => ({ ...RTX, i: `0x00000000_0x0000b00${n}`, b: n === 2 ? null : b, p: n }))
+    for (const runs of [1, 2]) await refreshAt(win, 5_000 + runs * SYSTEM_CADENCE.tempMs)
+    assert.deepEqual(win.reader.snapshot()!.gpus!.map(({ celsius }) => celsius), [41, undefined, 43])
+  })
+
+  test('one outside that is taken out goes with all that was known of it, and the one that is left is not taken for it', async () => {
+    const win = nvidiaDesktop(['31, 52, 180, 1, 16384, NVIDIA GeForce RTX 4080, 00000000:01:00.0\n'])
+    const told = async (t: number, gpu: unknown) => {
+      win.state.gpu = gpu
+      await refreshAt(win, t)
+      const { gpu: first, gpus } = win.reader.snapshot()!
+      return [first?.id ?? 0, first?.percent, gpus?.map(({ id, percent }) => [id, percent])]
+    }
+    await told(0, [RTX, BUILT_IN])
+    assert.deepEqual(await told(5_000, [{ ...RTX, p: 31 }, { ...BUILT_IN, p: 4 }]), [0, 31, [[1, 4]]])
+    assert.deepEqual(await told(40_000, [{ ...BUILT_IN, p: 5 }]), [1, 5, undefined])
+    // Windows gives another id to what is plugged in, even if it is the same.
+    assert.deepEqual(await told(80_000, [{ ...RTX, i: '0x00000000_0x0000f001', p: 8 }, { ...BUILT_IN, p: 6 }]), [2, 8, [[1, 6]]])
+  })
+
+  test('two of NVIDIA, and Windows says where neither is: the only line there is could be of either', async () => {
+    const win = nvidiaDesktop(['31, 52, 180, 1, 16384, NVIDIA GeForce RTX 4080, 00000000:01:00.0\n'])
+    win.state.gpu = [{ ...RTX, b: null, p: 31 }, { ...RTX, i: '0x00000000_0x0000a00f', b: null, p: 4 }]
+    for (const t of [0, 5_000]) await refreshAt(win, t)
+    const { gpus, temp, power } = win.reader.snapshot()!
+    assert.deepEqual([win.runs.length, temp, power, gpus!.map(({ celsius, watts }) => [celsius, watts])], [1, undefined, undefined, [[undefined, undefined]]])
+  })
+
+  test('the only one is the first whatever Windows calls it: before it says so, and once its driver has started again', async () => {
+    const win = nvidiaDesktop([null])
+    const told: unknown[] = []
+    for (const [n, gpu] of [{ p: 1 }, { ...RTX, p: 2 }, null, { ...RTX, i: '0x00000000_0x0000f001', p: 3 }].entries()) {
+      win.state.gpu = gpu && [gpu]
+      await refreshAt(win, n * SYSTEM_CADENCE.gpuMs)
+      const { gpu: first, gpus } = win.reader.snapshot()!
+      told.push([first?.id, first?.percent, gpus])
+    }
+    assert.deepEqual(told, [[undefined, 1, undefined], [undefined, 2, undefined], [undefined, 2, undefined], [undefined, 3, undefined]])
   })
 
   test('another GPU from now on, as one outside that is taken out: nothing is carried from the one before', async () => {

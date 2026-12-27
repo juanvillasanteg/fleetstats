@@ -41,11 +41,12 @@ import { hasNoPlugin, isSameHost, isSameName, type Known } from './same-host.ts'
 import { isAdded, type Chosen } from './ssh-hosts.ts'
 import { MAC_FIGURES_MAX_AGE_MS, memoryElevated, memoryReasons, memorySummary, type HealthSettings, type MemoryRules } from './health.ts'
 import { LongCoreRing, MAX_CORES_KEPT } from './core-history.ts'
+import { GpuRuns } from './gpu-runs.ts'
 import { GAP_MS, HistoryRing, LONG_WINDOW_MS } from './history.ts'
 import { beaconMemoryOf, beaconPoint, historyPointOf, mergeMachine } from './merge.ts'
 import { PROCESS_INTERVAL_MS, readProcessLog, type ProcessRecord } from './process-line.ts'
 import { t } from './i18n.ts'
-import type { BeaconRecord, Counted, DayTotals, DiagnosticsSample, FleetMode, HistoryPoint, LocalSample, LostReading, MacMemory, MachineState, Minutes, PackedCoreMinutes, PackedCores, Showing, SshProblem, SshSize, SshState } from './model.ts'
+import type { BeaconRecord, Counted, DayTotals, DiagnosticsSample, FleetMode, GpuMinutes, GpusUse, HistoryPoint, LocalSample, LostReading, MacMemory, MachineState, Minutes, PackedCoreMinutes, PackedCores, Showing, SshProblem, SshSize, SshState } from './model.ts'
 import {
   findPluginKeys,
   parseDiagnostics,
@@ -246,6 +247,8 @@ type Slot = {
   pointRun: string | null
   pointSeq: number
   history: HistoryRing
+  /** Whether its GPUs are those there were. */
+  gpuRuns: GpuRuns
   /** How long after its last reading the next may come with nothing missing between them. */
   gapMs: number
   /** What each core has done; null until it gives them. */
@@ -548,6 +551,15 @@ export class FleetPoller {
   /** The load of each core of a machine over the last half hour, or null where it is not known. */
   coresOf(id: string): PackedCores | null {
     return this.slots.get(id)?.cores?.pack() ?? null
+  }
+
+  /** How busy each GPU of a machine but the first was in the last half hour, for a panel; null with one. */
+  gpusOf(id: string): GpusUse | null {
+    return this.slots.get(id)?.history.use() ?? null
+  }
+
+  gpuMinutesOf(id: string, since?: number, rev?: number): GpuMinutes | null {
+    return this.slots.get(id)?.history.gpuMinutes(this.deps.now(), since, rev) ?? null
   }
 
   /** Each minute of a machine's last six hours, and of its cores', or since `since` for who has the
@@ -1338,9 +1350,15 @@ export class FleetPoller {
     // The pressure figure history's `mem` holds (for a Mac's own reading, not its RAM in use).
     const diagMemory = memory ? (memory.kind === 'used' ? (memory.pressurePercent ?? null) : memory.percent) : null
     let rewritten = false
+    // What there is of GPUs that are not those that it tells of now goes, before what it tells comes.
+    const see = (r: BeaconRecord): void => {
+      if (slot.history.forget(slot.gpuRuns.see(r))) rewritten = true
+    }
     // By the time each says: one that says a later one would leave out those logged after it.
     for (const r of [...records].sort((a, b) => a.t - b.t)) {
-      if (r.run !== latest.run || r.seq <= after || r.seq >= latest.seq || r.cpu === null) continue
+      if (r.run !== latest.run || r.seq <= after || r.seq >= latest.seq) continue
+      see(r)
+      if (r.cpu === null) continue
       const t = r.t - offset
       // Written before the remote's clock was set: it would land in the future here, or before all
       // that is kept. One from before the half hour still has its minute: a host that has slept has
@@ -1355,6 +1373,7 @@ export class FleetPoller {
         rewritten = true
       }
     }
+    see(latest)
     slot.pointRun = latest.run
     slot.pointSeq = latest.seq
     if (rewritten) this.historyRev += 1
@@ -1462,6 +1481,7 @@ export class FleetPoller {
       pointRun: null,
       pointSeq: 0,
       history: new HistoryRing(),
+      gpuRuns: new GpuRuns(),
       gapMs: GAP_MS,
       cores: null,
       state: null as unknown as MachineState,

@@ -30,14 +30,28 @@ What the [table of the README](../README.md#what-is-read-on-each-system) does no
 
 ## GPU
 
-- **Of several, only the one with the most memory of its own is shown**, and what it does not give is left out, never taken from another. If it gives nothing at all, the next one is shown. On a Mac it is the first that is not in the processor. If there are two of those, the temperature is that of the hottest, but for an AMD one, which says its own.
+- **Of several, the first is the one with the most memory of its own**, and on a Mac the first that is not in the processor. The overview and the temperature are of that one. If it gives nothing at all, the next one takes its place. It never changes because another works more.
+- **Each has its own use and figures**, on the page and in the panel of the GPU. They are never added up nor averaged, but for what they draw, and what one does not give is left out, never taken from another. Of its use there is what it has been in the time that the graphs cover, and of the rest, what it is now. When one is unplugged, what was known of it goes with it.
+
+  | Of each GPU but the first | Windows | Linux | Mac with an Intel processor |
+  | --- | --- | --- | --- |
+  | Which are told | All | NVIDIA and AMD, the processor's own among them | All |
+  | Name | Yes | NVIDIA | Yes |
+  | Memory | Yes | NVIDIA | AMD |
+  | Temperature and watts | NVIDIA, not on laptops | NVIDIA. Of an AMD one, only the temperature | AMD. Of the one in the processor, only the temperature |
+  | Said to be asleep | No, it is at 0% | Yes | When macOS has turned it off |
+
+- **The watts in all are those of the processor and of every GPU that says its own**, in the overview, on the page and in the panel, which tells how much each one draws. What the graphics in the processor draw is never added, because the processor's watts have it already. While a GPU that says its watts is asleep or gives no answer there are only the processor's, and no total: it would look as if less were used. Nor is there one of the time before a host said those of all its GPUs. One with an earlier version says only those of the first, and not that it has more.
+- **Two of the same name** have a number, by the order they are told in. It is not the one that the system gives them.
+- **In WSL** there are only those of NVIDIA: the others of its Windows are not seen from there.
+- **On a Mac with two GPUs that are not in the processor**, each has the temperature that it says itself, or none: its sensors do not say which one they are of.
 - **The memory of an AMD GPU on a Mac** has no figure for all there is. It is the whole number of GB that what is in use, what is free and what waits to be used again come just short of. On some Macs they come to more than the card has: then not all that is in use is in there, and nothing of it is told.
-- **One that is asleep is left alone.** Asking a laptop's second GPU for its figures would wake it and use its battery. It is at 0% while it sleeps, though the processor's own graphics may be at work, and so is one that a Mac has turned off. Whether reading one that is on keeps a Mac from turning it off is not known, so on battery it is read every half a minute and no more. WSL cannot tell whether it is asleep, so on battery it gives no GPU.
+- **One that is asleep is left alone.** Asking a laptop's second GPU for its figures would wake it and use its battery. It is at 0% while it sleeps, and so is one that a Mac has turned off. Reading the processor's own graphics does not wake it. On Linux, one that is not the first and may go to sleep is read every half a minute at most, for it to be able to. There are two exceptions, which are read every 5 seconds while the panel shows that host: those of a host over SSH, and those of NVIDIA when the first one is of NVIDIA too, because asking for one asks for all. For the same reason, while one of several NVIDIA GPUs sleeps the others are not read. Whether reading one that is on keeps a Mac from turning it off is not known, so on battery it is read every half a minute and no more. WSL cannot tell whether it is asleep, so on battery it gives no GPU.
 - **Intel GPUs on Linux** give no load without administrator rights, so they are not shown.
 
 ## Battery
 
-- **Its watts are those that go into it or out of it.** On battery, that is what the whole laptop uses, with its screen. Plugged in, it is only what the battery takes: what the charger gives to the rest is not known. With a charger that gives too little, the battery is in use too, and it says so. One that is full and plugged in is at 0 W, which is a reading too: a battery that does not say its watts has no graph of them. The power of the processor and the GPU is of those two alone.
+- **Its watts are those that go into it or out of it.** On battery, that is what the whole laptop uses, with its screen. Plugged in, it is only what the battery takes: what the charger gives to the rest is not known. With a charger that gives too little, the battery is in use too, and it says so. One that is full and plugged in is at 0 W, which is a reading too: a battery that does not say its watts has no graph of them. The power of the processor and the GPUs is of those alone.
 - **Its health** is what it holds when it is full, out of what it held when it was new. Many do not count how many times they have been charged. What cannot be right is left out, such as watts that never change.
 - **How long it takes to be full** is what is missing at the rate it charges now, but on a Mac, which works it out by itself. It charges more slowly near the end, so from 80% on it says "about", and it can be more.
 - **In WSL and in other virtual machines** the battery is made up: it has the charge of the real one and the time that is left, but neither its watts nor its health.
@@ -61,11 +75,12 @@ Fleet Monitor 1.6.1 does not tell User and System, nor what the computer and its
 
 ## What has been tried, and what has not
 
-- **On real computers: only Windows and WSL 2**, on four of them, **and one Mac with an Intel processor**. Of those with Windows, one is a laptop, whose battery has been read charging and in use, with the same watts and health that Windows itself says. Another has an NVIDIA GPU beside its processor's own graphics. A third has Windows on an ARM processor, where FleetStats works, but its figures have not been checked one by one. On the Mac it works too. There, the scripts that read the name, the use, the memory, the temperature and the watts of its AMD GPU, its memory modules, its temperatures and the watts of its processor have given what they should. Its other figures have not been checked. Over SSH, only WSL 2 has been read, from Windows and from Linux.
+- **On real computers: only Windows and WSL 2**, on four of them, **and one Mac with an Intel processor**. Of those with Windows, one is a laptop, whose battery has been read charging and in use, with the same watts and health that Windows itself says. Another has an NVIDIA GPU beside its processor's own graphics, and both have been read. A third has Windows on an ARM processor, where FleetStats works, but its figures have not been checked one by one. On the Mac it works too. There, the scripts that read the name, the use, the memory, the temperature and the watts of its AMD GPU, its memory modules, its temperatures and the watts of its processor have given what they should. Its other figures have not been checked. Over SSH, only WSL 2 has been read, from Windows and from Linux.
 - **On GitHub's machines only: Macs with an Apple chip, and Linux without WSL, on ARM too.** They run the code that reads a computer with every change, but for those Macs, which do before a version is published unless its notes say otherwise. The ones with Linux and macOS read themselves over SSH too, and so does a container with BusyBox. They are virtual: they have no battery, and hardly any has a GPU or a sensor.
 - **With invented data only:**
   - the battery of a Mac or of a laptop with Linux, two batteries, a UPS, and a charger that gives too little
-  - AMD GPUs on Linux, and laptops with two GPUs but for that Mac
+  - AMD GPUs on Linux, and laptops with two GPUs, but for the AMD one of that Mac
+  - more than two GPUs, two that are the same, two that say their watts, and one that is unplugged
   - the model and the memory modules of a computer with Linux or a Mac with an Apple chip, but for what WSL asks of its Windows
   - of a Mac with an Intel processor, a GPU that macOS has turned off, and slots that are empty
   - over SSH, a login in a browser and a security key

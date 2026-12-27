@@ -18,6 +18,7 @@
     one: 'One Mac',
     macs: 'Three Macs',
     laptops: 'Laptops',
+    gpus: 'With several GPUs',
     batteries: 'Batteries',
     limit: 'At their limit',
     wsl: 'WSL, with its Windows and without',

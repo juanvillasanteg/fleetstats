@@ -317,6 +317,8 @@ export function systemPointOf(system: MacSystem | null | undefined, platform?: s
   put('dr', system.disk?.readBytesPerSec)
   put('dw', system.disk?.writeBytesPerSec)
   put('gpu', system.gpu?.percent)
+  if (system.gpu?.id) out.gpuId = system.gpu.id
+  if (system.gpus) out.gpus = new Map(system.gpus.map(({ id, percent }) => [id, percent]))
   const vram = system.gpu?.vram
   if (vram && vram.total > 0) put('vram', clampPercent((vram.used / vram.total) * 100))
   if (system.battery?.present) {
@@ -325,7 +327,8 @@ export function systemPointOf(system: MacSystem | null | undefined, platform?: s
   }
   put('cw', system.power?.cpuW)
   if (platform === 'darwin' && out.cw !== undefined) out.begins = [...(out.begins ?? []), 'cw']
-  put('gw', system.power?.gpuW)
+  const { gpuW, gpusW = gpuW } = system.power ?? {}
+  put('gw', gpusW)
   put('ct', system.temp?.cpuC)
   put('gt', system.temp?.gpuC)
   return out

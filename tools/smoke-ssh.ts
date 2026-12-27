@@ -230,7 +230,7 @@ function ofComputer(before: Reading, last: Reading): Verdict[] {
   const { asked, come, beacon, counted } = last
   const system = beacon.system ?? NOTHING
   const now = here.at(-1)!.system
-  const { net, disk, battery, gpu, temp, power, swap } = system
+  const { net, disk, battery, gpu, gpus, temp, power, swap } = system
   const own = here.slice(-2).flatMap(({ count }) => count ?? [])
   const cores = os.cpus().length
   const [least, most] = workedBetween('busy', before, last)
@@ -240,7 +240,7 @@ function ofComputer(before: Reading, last: Reading): Verdict[] {
   const traffic = isNumber(disk?.readBytesPerSec) && isNumber(now.disk?.readBytesPerSec)
   const pressure = (beacon.macMemory?.used ?? 0) > 0 && beacon.macMemory!.pressure !== null
   const same = (a: number | null | undefined, b: number | null | undefined): boolean => (a == null) === (b == null)
-  const samePower = same(power?.cpuW, now.power?.cpuW) && same(power?.gpuW, now.power?.gpuW)
+  const samePower = same(power?.cpuW, now.power?.cpuW) && same(power?.gpuW, now.power?.gpuW) && same(power?.gpusW, now.power?.gpusW)
   const near = (value: number | null | undefined, ageMs: number | undefined, margin: number, figure: (system: MacSystem) => number | null | undefined): boolean => value == null || within(value, around(asked.at, ageMs, figure), 0, margin)
   return [
     { ok: beacon.platform === process.platform && beacon.arch === os.arch() && beacon.release === os.release(), what: 'the system is this one' },
@@ -268,6 +268,7 @@ function ofComputer(before: Reading, last: Reading): Verdict[] {
       ? { ok: isDeepStrictEqual(battery?.wear ?? null, now.battery.wear ?? null) || null, what: `battery: how worn it is (${both(battery?.wear, now.battery.wear)})` }
       : { ok: true, what: 'battery: there is none here, so nothing of how worn it is has been compared' },
     { ok: !gpu === !now.gpu ? gpu?.name === now.gpu?.name : null, what: `GPU: ${both(gpu, now.gpu)}` },
+    { ok: gpus?.length === now.gpus?.length ? JSON.stringify(gpus?.map(({ name }) => name)) === JSON.stringify(now.gpus?.map(({ name }) => name)) : null, what: `other GPUs: ${both(gpus, now.gpus)}` },
     { ok: same(temp?.cpuC, now.temp?.cpuC) && same(temp?.gpuC, now.temp?.gpuC) ? near(temp?.cpuC, temp?.ageMs, 20, (one) => one.temp?.cpuC) && near(temp?.gpuC, temp?.ageMs, 20, (one) => one.temp?.gpuC) : null, what: `temperature: ${both(temp, now.temp)}` },
     { ok: samePower || null, what: `power: ${both(power, now.power)}` },
     ...(mac ? [] : [{ ok: !swap === !now.swap ? swap?.total === now.swap?.total : null, what: `swap (${both(swap?.total, now.swap?.total)})` }])

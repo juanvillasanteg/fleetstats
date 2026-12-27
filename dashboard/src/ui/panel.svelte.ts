@@ -8,8 +8,9 @@ import type { Adapter, DayTotals, SshSetup } from '../../../src/model.ts'
 import { statusBarShows, type StatusBarShows } from '../../../src/status-bar-shows.ts'
 import { renamed, type FleetReadyView, type FleetView } from '../data/binding.ts'
 import { coreHistory } from '../data/cores.ts'
+import { gpuHistory } from '../data/gpus.ts'
 import { openFeed, type Feed, type FrameOrca } from '../data/feed.ts'
-import { CORE_MINUTES, MINUTES, pastKeeper } from '../data/past.ts'
+import { CORE_MINUTES, GPU_MINUTES, MINUTES, pastKeeper, type Past, type PastKeeper } from '../data/past.ts'
 import { openLink } from '../data/links.ts'
 import { loadPrefs, savePrefs, storeOf, type Place, type Prefs } from '../data/prefs.ts'
 import { orcaSetting, type SettingLine } from '../data/setting.ts'
@@ -89,6 +90,7 @@ export class Panel {
   readonly #recall = (): void => void (this.#recalled += 1)
   #minutes = pastKeeper({ ...MINUTES, ask: (id, asked) => this.#feed.minutes(id, asked) }, this.#recall)
   #coreMinutes = pastKeeper({ ...CORE_MINUTES, ask: (id, asked) => this.#feed.coreMinutes(id, asked) }, this.#recall)
+  #gpuMinutes = pastKeeper({ ...GPU_MINUTES, ask: (id, asked) => this.#feed.gpuMinutes(id, asked) }, this.#recall)
   machines: Machine[] = $derived.by(() => {
     const machines = this.#ready ? arrange(this.#ready.machines, this.prefs.order) : []
     if (!this.#long) return machines
@@ -155,6 +157,9 @@ export class Panel {
   #cores = coreHistory()
   /** The host whose cores are on screen over time, if any. */
   mapping: string | null = $derived(this.place?.part === 'cpu' && this.place.machine.cpu.perCore?.length ? this.place.machine.id : null)
+  #gpus = gpuHistory()
+  /** The host with several GPUs whose graphs are on screen, if any. */
+  drawing: string | null = $derived(this.place?.part === 'gpu' && this.place.machine.system?.gpus ? this.place.machine.id : null)
   /** The addresses of the host whose system is on screen: only those of this computer and of the hosts read
    *  over SSH are known, and they are not in what is read of a host. */
   #adapters: { host: string; list: Adapter[] } | null = $state.raw(null)
@@ -169,12 +174,13 @@ export class Panel {
   hostOf(machine: Machine, by: Host['by'] = 'cpu'): Host {
     void this.#recalled
     const answer = this.#answer?.machineId === machine.id ? this.#answer : null
-    const past = this.#long ? this.#coreMinutes.of(machine.id, this.now - this.#period, this.now) : undefined
-    return hostOf(machine, this.fleet, this.#cores.of(machine.id, past), processesOf(machine, answer, this.prefs.scale, this.#list.age), {
+    const pastOf = <T>(minutes: PastKeeper<T>): Past<T> | undefined => (this.#long ? minutes.of(machine.id, this.now - this.#period, this.now) : undefined)
+    return hostOf(machine, this.fleet, this.#cores.of(machine.id, pastOf(this.#coreMinutes)), processesOf(machine, answer, this.prefs.scale, this.#list.age), {
       by,
       coming: this.#waits.get(machine.id)?.age ?? null,
       adapters: this.#adapters?.host === machine.id ? this.#adapters.list : [],
-      traffic: this.#traffic?.id === machine.id ? this.#traffic.days : null
+      traffic: this.#traffic?.id === machine.id ? this.#traffic.days : null,
+      gpus: this.#gpus.of(machine.id, pastOf(this.#gpuMinutes))
     })
   }
 
@@ -213,6 +219,14 @@ export class Panel {
     })
   }
 
+  /** The same of what its GPUs have. */
+  recallGpus(id: string): () => void {
+    return this.#feed.watchGpus(id, (use) => {
+      this.#gpus.recall(id, use)
+      this.#recall()
+    })
+  }
+
   /** Keeps the addresses of a host coming; returns what stops it, and forgets them. */
   locate(id: string): () => void {
     const stop = this.#feed.watchAdapters(id, (list) => (this.#adapters = { host: id, list }))
@@ -247,6 +261,7 @@ export class Panel {
       if (view.ready && this.#ready && view.fahrenheit !== this.#ready.fahrenheit) this.unit.check()
       this.view = view
       this.now = now
+      this.#gpus.record(view.machines, this.drawing)
       this.#look()
       if (isListed(view)) this.#forget()
       if (back && this.naming !== null) this.#awaitProcesses()
@@ -310,6 +325,7 @@ export class Panel {
     const shown = machines.filter((machine) => isRead(machine) && (this.host === null || machine.id === this.host)).map(({ id, history }) => ({ id, last: history.t.at(-1) ?? this.now }))
     this.#minutes.look(run, shown, from, this.now)
     this.#coreMinutes.look(run, shown.filter(({ id }) => id === this.mapping), from, this.now)
+    this.#gpuMinutes.look(run, shown.filter(({ id }) => id === this.drawing), from, this.now)
   }
 
   choose(change: Partial<Prefs>): void {

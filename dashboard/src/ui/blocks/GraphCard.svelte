@@ -1,21 +1,24 @@
-<!-- A series in a card of its own: what it is, its graph, and its highest, lowest and average. -->
+<!-- A series in a card of its own, or with another of the same thing, and what more there is to tell of that. -->
 <script lang="ts">
   import type { Look } from '../../charts/plan.ts'
-  import type { Read } from '../../model/graph.ts'
-  import { readOff, type Chart, type Whose } from '../../model/view.ts'
-  import ChartArea from './ChartArea.svelte'
-  import Extremes from './Extremes.svelte'
-  import Title from './Title.svelte'
+  import type { Block, Whose } from '../../model/view.ts'
+  import Graphed from './Graphed.svelte'
+  import Readings from './Readings.svelte'
 
-  type Props = { chart: Chart; height: number; whose: Whose; look: Look; period: number; now: number }
-  let { chart, height, whose, look, period, now }: Props = $props()
-
-  let reads = $state.raw<Read[] | null>(null)
-  const { figure, note } = $derived(reads ? readOff(chart, reads[0]!) : chart)
+  type Props = { block: Extract<Block, { kind: 'graph' }>; whose: Whose; look: Look; period: number; now: number }
+  let { block, ...drawn }: Props = $props()
+  const { chart, also, rows = [], height, brief } = $derived(block)
 </script>
 
-<section class="card" data-graph={chart.id}>
-  <Title title={chart.title} {note} {figure} />
-  <ChartArea drawn={chart} axes {height} {whose} {look} {period} {now} onread={(next) => (reads = next)} />
-  <Extremes {chart} />
+<section class="card" data-graph={also ? undefined : chart.id}>
+  {#each also ? [chart, also] : [chart] as one (one.id)}
+    <div class="graphed" data-graph={also && one.id}><Graphed chart={one} {height} {brief} {...drawn} /></div>
+  {/each}
+  {#if rows.length}<div class={['rows', !brief && 'after']}><Readings readings={rows} /></div>{/if}
 </section>
+
+<style>
+  .graphed + .graphed { margin-top: 14px; }
+  .rows { margin-top: 3px; }
+  .after { margin-top: 7px; border-top: 1px solid var(--hair); }
+</style>

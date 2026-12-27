@@ -131,8 +131,8 @@ small { font-size: 11px; font-weight: 400; color: var(--muted); }
 .scroll > * { flex: none; }
 
 .card { --side: 14px; position: relative; isolation: isolate; min-width: 0; padding: 12px var(--side) 13px; border-radius: 18px; background: var(--card); }
-.card > h2 { display: flex; align-items: center; gap: 7px; min-height: 18px; margin-bottom: 3px; line-height: 18px; }
-.card > h2 small { margin-left: auto; }
+:is(.card, .graphed) > h2 { display: flex; align-items: center; gap: 7px; min-height: 18px; margin-bottom: 3px; line-height: 18px; }
+:is(.card, .graphed) > h2 small { margin-left: auto; }
 /* A card, or a part of one, that goes somewhere or opens. */
 .link { width: 100%; display: flex; align-items: center; gap: 8px; }
 .link > :not(.icon) { flex: 1; min-width: 0; }
