@@ -52,5 +52,15 @@
   /* Beside a taller card, what is drawn stays at the foot. A long name in it is cut: it does not widen it. */
   .zone { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: auto; padding-top: 8px; }
   h2 + .zone { margin-top: 0; padding-top: 2px; }
+  /* What is read off these graphs goes beside the large figure, with when that was. Where the longest have no room there
+     they have a line of their own, which is always there: the card stays as tall. */
+  @container (max-width: 199px) {
+    [data-part='network'] > :global(.figures) { min-height: 46px; }
+    [data-part='network'] > :global(.reading > .note) { flex-basis: 100%; }
+  }
+  @container (max-width: 128px) {
+    [data-part='power'] > :global(.figures) { min-height: 46px; }
+    [data-part='power'] > :global(.reading > .note) { flex-basis: 100%; }
+  }
   @container (max-width: 130px) { h2 button :global(.icon) { display: none; } }
 </style>

@@ -2862,8 +2862,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.equal(await named(cores), 1)
     }))
 
-  for (const [how, peaks] of [['with the peaks', true], ['without them', false]] as const) for (const [scene, host, minutes, time] of [['linux', 'local', 30, /^30\smin$/], ['laptops', 'laptop', 360, /^\dh\s\d+m$/]] as const) {
-    test(`no card changes its height as its graph is pointed at, nor with the longest figures, at any width, ${how}: ${scene}/${host} in ${minutes} minutes`, () =>
+  for (const [how, peaks] of [['with the peaks', true], ['without them', false]] as const) for (const [scene, host, minutes, time] of [['linux', 'local', 30, /^30\smin$/], ['laptops', 'laptop', 360, /^\dh\s\d+m$/], ['three', 'linux-amd', 5, /^5\smin$/]] as const) {
+    test(`a graph that is pointed at says when, and no card changes its height for that nor with the longest figures, at any width, ${how}: ${scene}/${host} in ${minutes} minutes`, () =>
       on(having({ ...at(host), scene, height: 1_400, css: FONT }, { peaks, minutes }), async (page) => {
         await card(page, 'cpu').locator('.mean').first().waitFor({ state: 'attached' })
         await card(page, 'network').getByText(time).waitFor()
@@ -2876,14 +2876,39 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
             do await new Promise((done) => requestAnimationFrame(() => setTimeout(done)))
             while (innerWidth !== width)
             const cards = [...document.querySelectorAll<HTMLElement>('[data-layer="page"] [data-part]')].filter((card) => ['cpu', 'power', 'network', 'disk'].includes(card.dataset.part!))
-            const tall = (): string => cards.map((card) => card.getBoundingClientRect().height).join()
-            const figures = cards.flatMap((card) => [...card.querySelectorAll<HTMLElement>('.zone > ul b')].map((figure) => figure.firstChild as Text))
-            /** Writes in all of them the longest that there can be, and gives what puts them back. */
+            /** How tall each card is, and where its graph is and it says what the peaks are. */
+            const tall = (): string => cards.map((card) => [card.getBoundingClientRect().height, ...[...card.querySelectorAll('.plot, .zone > ul .swatch.peak')].map((one) => { const { x, y } = one.getBoundingClientRect(); return [x, y].map(Math.round) })].join('/')).join()
+            const textsOf = (all: Iterable<Element>): Text[] => [...all].flatMap((one) => {
+              const [walk, texts] = [document.createTreeWalker(one, NodeFilter.SHOW_TEXT), [] as Text[]]
+              while (walk.nextNode()) texts.push(walk.currentNode as Text)
+              return texts
+            })
+            /** Writes the longest that there can be in every figure, large or under its graph, and gives what puts them back. */
             const lengthen = (): (() => void) => {
-              const before = figures.map(({ data }) => data)
-              for (const figure of figures) figure.data = figure.data.replace(/^[\d.,<]+/, '888').replace(/[KG](?=B|\/s)/, 'M').replace('888%', figures.indexOf(figure) % 2 ? '42%' : '58%')
-              return () => figures.forEach((figure, i) => (figure.data = before[i]!))
+              const texts = textsOf(cards.flatMap((card) => [...card.querySelectorAll('.zone > ul b, .figures .big, .figures .note')]))
+              const before = texts.map(({ data }) => data)
+              // Both parts of the processor come to 100% at most.
+              for (const text of texts) text.data = text.data.replace(/^([↓↑]?)[\d.,<]+$/, '$1888').replace(/[\d.,<]+(?=\s?(?:[KMG]B|[KMG]\/s|W))/g, '888').replace(/[KG](?=B|\/s)/g, 'M').replace(/^\d+%$/, '58%')
+              return () => texts.forEach((text, i) => (text.data = before[i]!))
             }
+            /** What can be read in a card of a time: each character of it that nothing cuts, nor the dots that say so. */
+            const timeIn = (card: Element): string => textsOf(card.querySelectorAll('.zone > ul, .figures')).map((text) => {
+              const time = /\d\d:[\d:-]+|^-\d\d:\d\d$/.exec(text.data)
+              if (!time) return ''
+              const cuts: DOMRect[] = []
+              for (let box = text.parentElement!; box !== card; box = box.parentElement!) {
+                const { overflowX, textOverflow } = getComputedStyle(box)
+                const { x, y, width, height } = box.getBoundingClientRect()
+                if (overflowX !== 'visible') cuts.push(new DOMRect(x, y, width - (textOverflow === 'ellipsis' && box.scrollWidth > box.clientWidth ? 9 : 0), height))
+              }
+              return [...time[0]].filter((_, i) => {
+                const range = document.createRange()
+                range.setStart(text, time.index + i)
+                range.setEnd(text, time.index + i + 1)
+                const { width, right, bottom } = range.getBoundingClientRect()
+                return width > 0 && cuts.every((cut) => right < cut.right + 0.5 && bottom < cut.bottom + 2)
+              }).join('')
+            }).join('')
             const [out, rest] = [[] as string[], tall()]
             const check = (what: string): void => {
               if (tall() !== rest) out.push(`${width}, ${what}: ${rest} to ${tall()}`)
@@ -2896,7 +2921,15 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
               const { left, width, top } = plot.getBoundingClientRect()
               plot.dispatchEvent(new PointerEvent('pointermove', { clientX: left + width * 0.8, clientY: top + 5, bubbles: true }))
               await Promise.resolve()
-              check(`${card.dataset.part} pointed at`)
+              const what = `${card.dataset.part} pointed at`
+              check(what)
+              // Whole, or at least when it starts.
+              const when = /^[\d:-]+(?=: )/.exec(plot.getAttribute('aria-valuetext')!)![0]
+              const isTold = (): boolean => timeIn(card).length >= 5 && when.startsWith(timeIn(card))
+              if (!isTold()) out.push(`${innerWidth}, ${what}: "${timeIn(card)}" of ${when}`)
+              const back = lengthen()
+              if (!isTold()) out.push(`${innerWidth}, ${what}, the longest: "${timeIn(card)}" of ${when}`)
+              back()
               plot.dispatchEvent(new PointerEvent('pointerleave'))
               await Promise.resolve()
             }
