@@ -5,12 +5,19 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { assert, describe, test } from 'orca/testing'
+// Orca's kit has the same two, but its types do not know `skip`.
+import { describe, test } from 'node:test'
+import { assert } from 'orca/testing'
 import { findSsh } from '../src/ssh.ts'
 import { addressOf, argsOf, calledOf, commandOf, hostAndUser, isKeyPath, isSameTo, isSshAlias, isSshHost, isSshPort, isSshUser, oddInKey, placeOf, sshToIn } from '../src/ssh-to.ts'
 
 /** What means something to a shell, to `ssh` or to a terminal: none of it may be in anything. */
 const TRICKS = ['%h', '%', '${HOME}', '$HOME', '$(id)', '`id`', ';id', '|id', '&id', '&&id', '>x', '<x', "'", '"', '\\"', '*', '?', '#', '!', '\n', '\r', '\0', '\t', '\u2019', '\u201c', '\u202e', '\u2028']
+
+/** The shells there are here, of those a person may have. */
+const SHELLS = ['/bin/sh', '/bin/bash', '/bin/zsh', '/bin/dash', '/usr/bin/fish'].filter((shell) => existsSync(shell))
+/** Why what needs one is left out, where it is. */
+const NO_SHELL = process.platform === 'win32' && 'Windows has no `sh` of its own'
 
 describe('an address', () => {
   test('is a name, or a number of either kind', () => {
@@ -114,11 +121,10 @@ describe('what is written in a terminal', () => {
     assert.equal(commandOf({ alias: 'build', key: 'C:\\Users\\some one\\key' }), 'ssh -i "C:\\Users\\some one\\key" -o IdentityFile=none -o IdentitiesOnly=yes build')
   })
 
-  if (process.platform !== 'win32') test('is read by every shell there is here as what it is', () => {
+  test('is read by every shell there is here as what it is', { skip: NO_SHELL }, () => {
     const to = { alias: 'me@corp.example@2001:db8::5', port: 2222, key: '/home/José/a b/(old) keys/x=1,y+z@w' }
-    const shells = ['/bin/sh', '/bin/bash', '/bin/zsh', '/bin/dash', '/usr/bin/fish'].filter((shell) => existsSync(shell))
-    assert.ok(shells.length > 0)
-    for (const shell of shells) {
+    assert.ok(SHELLS.length > 0)
+    for (const shell of SHELLS) {
       const seen = execFileSync(shell, ['-c', commandOf(to).replace(/^ssh/, 'printf "%s\\n"')], { encoding: 'utf8' })
       assert.deepEqual(seen.trimEnd().split('\n'), argsOf(to), shell)
     }
@@ -127,7 +133,7 @@ describe('what is written in a terminal', () => {
 
 const ssh = findSsh()
 // It is only asked how it reads what it is given (`-G`), with no configuration of anybody: it connects to nothing.
-if (ssh !== null) describe('the real `ssh` of this computer', () => {
+describe('the real `ssh` of this computer', { skip: ssh === null && 'there is no `ssh` here' }, () => {
   const read = (args: string[]): string[] => execFileSync(ssh!, ['-F', 'none', '-G', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split(/\r?\n/)
   const one = (lines: string[], word: string): string[] => lines.filter((line) => line.startsWith(`${word} `)).map((line) => line.slice(word.length + 1))
 
@@ -149,20 +155,25 @@ if (ssh !== null) describe('the real `ssh` of this computer', () => {
     assert.deepEqual(one(lines, 'identityfile'), ['none'])
   })
 
-  if (process.platform !== 'win32') test('gives a shell of the person\'s configuration nothing that it reads in its own way', () => {
+  test('gives a shell of the person\'s configuration nothing that it reads in its own way', { skip: NO_SHELL }, () => {
     const folder = mkdtempSync(path.join(os.tmpdir(), 'fleetstats-'))
     try {
-      const seen = path.join(folder, 'seen')
       const config = path.join(folder, 'config')
-      writeFileSync(config, `Host *\n  ProxyCommand printf '%%s\\n' %h %n %p %r > '${seen}'\n`)
-      for (const to of [{ alias: 'a.b-c_d@x_y.z-1', port: 65_535 }, { alias: 'me@corp.example@2001:db8::5', port: 2222 }]) {
-        const { host, user } = hostAndUser(to.alias)
-        try {
-          execFileSync(ssh!, ['-F', config, '-o', 'BatchMode=yes', ...argsOf(to), 'true'], { stdio: 'ignore' })
-        } catch {
-          // What it was given to connect through ends at once.
+      assert.ok(SHELLS.length > 0)
+      for (const shell of SHELLS) {
+        for (const to of [{ alias: 'a.b-c_d@x_y.z-1', port: 65_535 }, { alias: 'me@corp.example@2001:db8::5', port: 2222 }]) {
+          const { host, user } = hostAndUser(to.alias)
+          const seen = path.join(folder, `${path.basename(shell)}-${to.port}`)
+          // Once nothing has its output open, `ssh` ends what it connects through, and most shells would not
+          // have written yet: `2>&1` keeps it open until they have.
+          writeFileSync(config, `Host *\n  ProxyCommand printf '%%s\\n' %h %n %p %r 2>&1 > '${seen}'\n`)
+          try {
+            execFileSync(ssh!, ['-F', config, '-o', 'BatchMode=yes', ...argsOf(to), 'true'], { stdio: 'ignore', env: { ...process.env, SHELL: shell } })
+          } catch {
+            // What it was given to connect through ends at once.
+          }
+          assert.deepEqual(readFileSync(seen, 'utf8').trim().split('\n'), [host, host, String(to.port), user], shell)
         }
-        assert.deepEqual(readFileSync(seen, 'utf8').trim().split('\n'), [host, host, String(to.port), user])
       }
     } finally {
       rmSync(folder, { recursive: true, force: true })
