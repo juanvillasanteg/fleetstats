@@ -769,7 +769,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       const card = settings.locator('.card', { has: page.getByRole('group', { name: 'Refresh rate' }) })
       assert.deepEqual((await choices(page, 'Refresh rate')).map(plain), ['0.1 s false', '0.2 s false', '0.5 s false', '1 s false', '2 s true', '5 s false', '10 s false'])
       assert.equal(await seen(card.locator('h2')), 'Refresh rate', 'which the button that is chosen says')
-      const why = 'Under a second it uses more CPU, here and on each host.'
+      const why = 'Under a second it uses more CPU, here and on the hosts over SSH. A paired host with FleetStats has something new every 5 s, whatever you choose.'
       const before = await placesOf(page, '[data-layer="settings"] .card')
       for (const [rate, mark] of [['0.5 s', 'Refresh rate More CPU'], ['0.1 s', 'Refresh rate More CPU'], ['1 s', 'Refresh rate']] as const) {
         const button = card.getByRole('button', { name: `Every ${rate}`, exact: true })

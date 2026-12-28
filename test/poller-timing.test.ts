@@ -7,14 +7,14 @@ import { estimateCloneBytes, PanelBridge } from '../src/bridge.ts'
 import type { CommandResult, CommandRunner } from '../src/cli.ts'
 import { coreMinutes } from '../src/core-history.ts'
 import { toColumns } from '../src/history.ts'
-import type { MachineView, MacSystem } from '../src/model.ts'
-import { FleetPoller, LOCAL_ID } from '../src/poller.ts'
+import type { MachineView, MacMemory, MacSystem } from '../src/model.ts'
+import { FleetPoller, LOCAL_ID, type PollerDeps } from '../src/poller.ts'
 import { readSettings } from '../src/settings.ts'
 import { statusBarView } from '../src/status-bar.ts'
 import { FOUND_OUT_MS, moreOf } from '../dashboard/src/model/add.ts'
 import { seriesOf } from '../dashboard/src/model/fleet.ts'
 import { summaryOf } from '../dashboard/src/model/history.ts'
-import { diagnosticsFor, envelope, errorResult, FakeTime, flush, gaps, localSample, machineOf, okResult, timeoutResult } from './helpers.ts'
+import { diagnosticsFor, envelope, errorResult, FakeTime, flush, gaps, localSample, machineOf, macMemory, okResult, timeoutResult } from './helpers.ts'
 
 /** Remote clocks run an hour ahead of ours, so anything judged on the wrong clock shows up. */
 const SKEW = 3_600_000
@@ -34,6 +34,8 @@ function simulate(options: {
   localPlatform?: string
   /** Nothing is read while no panel is open. */
   idle?: true
+  onMemoryReading?: PollerDeps['onMemoryReading']
+  onMemoryLost?: PollerDeps['onMemoryLost']
 }) {
   const time = new FakeTime(START)
   const plugins = new Map<string, unknown[]>()
@@ -69,7 +71,7 @@ function simulate(options: {
   let sample = localSample({ t: time.now(), platform })
   // Production limits: no maxConcurrent, maxProbes or timeout passed.
   const poller = new FleetPoller(
-    { run, now: time.now, localSample: () => sample, localName: () => 'desk', pluginIds: ['fleetstats', 'fleet-monitor'], log: () => {}, idleWhenSlow: () => options.idle === true },
+    { run, now: time.now, localSample: () => sample, localName: () => 'desk', pluginIds: ['fleetstats', 'fleet-monitor'], log: () => {}, idleWhenSlow: () => options.idle === true, onMemoryReading: options.onMemoryReading, onMemoryLost: options.onMemoryLost },
     { ...readSettings(options.settings ?? {}), fastIntervalMs: options.fastIntervalMs ?? 5_000 }
   )
   time.setInterval(() => poller.tick(), 1_000)
@@ -813,6 +815,193 @@ describe('a full-tier machine read less often than its beacon is written', () =>
       assert.ok(demotedAfter > 0 && demotedAfter <= limit, `${panel ? 'panel open' : 'no panel'}: demoted ${demotedAfter} s after the last beacon`)
       assert.deepEqual(tally(tiers.slice(demotedAfter)), { basic: tiers.length - demotedAfter })
     }
+  })
+})
+
+/** A host that writes when it is told to, by a clock of its own, and what it takes to see each line of it: asked
+ *  what a panel that shows it at `rate` has it asked, on the beat of the worker (VIEW_TICK_MS). */
+function awaiting(options: {
+  rate?: number | null
+  /** When it writes each line, ms from the start; null for none. */
+  writes?: (k: number) => number | null
+  clock?: (local: number) => number
+  /** What each line says of who writes it. */
+  run?: (k: number) => string
+  interval?: number
+  mac?: (local: number) => MacMemory
+  answers?: (local: number) => Answer
+}) {
+  const { rate = 2_000, writes = (k) => k * 5_000 + 1_300, clock = (local) => local + SKEW, run = () => 'run-a', interval = 5_000, mac, answers = () => null } = options
+  const seen = new Map<number, number>()
+  const lines: { at: number; ts: number; line: string }[] = []
+  const seqs = new Map<string, number>()
+  for (let k = -60; k < 800; k += 1) {
+    const at = writes(k)
+    if (at === null) continue
+    const seq = (seqs.get(run(k)) ?? 0) + 1
+    seqs.set(run(k), seq)
+    const t = clock(START + at)
+    const line = encodeBeacon(localSample({ t, platform: mac ? 'darwin' : 'linux', cpu: { total: 30, perCore: [30, 30] }, ...(mac && { macMemory: mac(at) }) }), { run: run(k), seq, intervalMs: interval })!
+    lines.push({ at, ts: t + 2, line })
+  }
+  let nothing = 0
+  const alerts: { at: number; level: string | null }[] = []
+  const lost: number[] = []
+  const sim: ReturnType<typeof simulate> = simulate({
+    envs: [{ id: 'env-a', name: 'A', runtimeId: 'rt-a' }],
+    respond: (args) => {
+      const at = sim.time.now() - START
+      if (machineOf(args) !== 'env-a') return null
+      const custom = answers(at)
+      if (custom) return custom
+      if (isDiag('env-a')(args)) return { result: okResult(diagnosticsFor({ collectedAt: clock(sim.time.now()), runtimeId: 'rt-env-a' })), ms: 200 }
+      if (!isLogs('env-a')(args)) return null
+      const written = lines.filter((line) => line.at <= at).slice(-200)
+      const fresh = written.filter((line) => !seen.has(line.at))
+      if (fresh.length === 0) nothing += 1
+      for (const line of fresh) seen.set(line.at, at + 200)
+      return { result: okResult(envelope({ pluginKey: KEY, lines: written.map(({ ts, line }) => ({ ts, level: 'info', line })), cursor: 'c:1' })), ms: 200 }
+    },
+    onMemoryReading: ({ id, level }) => void (id === 'env-a' && alerts.push({ at: sim.time.now() - START, level })),
+    onMemoryLost: () => void lost.push(sim.time.now() - START)
+  })
+  sim.plugins.set('env-a', running)
+  if (rate !== null) {
+    sim.openPanel()
+    sim.poller.setView({ id: null, intervalMs: rate })
+    sim.time.setInterval(() => sim.poller.tick(), 50)
+  }
+  /** How many times it is asked from one moment to another, for nothing and in all; and how long its lines take. */
+  const during = async (from: number, to: number) => {
+    await sim.advance(from - (sim.time.now() - START))
+    const before = nothing
+    const asked = sim.times(isLogs('env-a')).length
+    await sim.advance(to - from)
+    const late = lines.filter(({ at }) => at >= from && at < to - 3_000).map(({ at }) => (seen.get(at) ?? Infinity) - at)
+    return { asked: sim.times(isLogs('env-a')).length - asked, nothing: nothing - before, late: Math.max(...late), mean: late.reduce((a, b) => a + b, 0) / late.length }
+  }
+  return { ...sim, lines, alerts, lost, during }
+}
+
+describe('a paired host is asked when its next line should be there', () => {
+  const MIN = 60_000
+
+  test('whatever the pace of the panel, once for each line and hardly any more, and no line takes over a second', async () => {
+    for (const rate of [100, 5_000]) {
+      const host = awaiting({ rate })
+      const { asked, nothing, late, mean } = await host.during(MIN, 11 * MIN)
+      assert.ok(asked <= 126 && nothing <= 6, `every ${rate} ms: asked ${asked} times in 10 minutes for 120 lines, ${nothing} for nothing`)
+      assert.ok(late <= 1_000 && mean <= 700, `every ${rate} ms: a line takes ${mean} ms, and ${late} at worst`)
+    }
+  })
+
+  test('and at a slower pace, or with no panel open, as often as that', async () => {
+    assert.equal((await awaiting({ rate: 10_000 }).during(MIN, 11 * MIN)).asked, 60)
+    assert.equal((await awaiting({ rate: null }).during(MIN, 11 * MIN)).asked, 10)
+  })
+
+  test('wherever in the interval it writes, with lines that are not quite even, and with a clock that is slow or fast', async () => {
+    const cases: [string, Parameters<typeof awaiting>[0], number][] = [0, 1_100, 2_600, 4_900].map((from) => [`${from} ms after`, { writes: (k: number) => k * 5_000 + from }, 1_000])
+    cases.push(['uneven', { writes: (k) => k * 5_000 + ((k * 7_919) % 400) }, 1_500], ['a timer that is late each time', { writes: (k) => k * 5_020 }, 1_000])
+    // By half a second in ten minutes, which is far more than any goes.
+    for (const way of [1, -1]) cases.push([`a clock out by ${way}`, { clock: (local) => local + SKEW + (way * (local - START)) / 1_200 }, 1_500])
+    for (const [name, options, most] of cases) {
+      const { asked, late } = await awaiting(options).during(MIN, 11 * MIN)
+      assert.ok(asked <= 132, `${name}: asked ${asked} times in 10 minutes`)
+      assert.ok(late <= most, `${name}: a line takes ${late} ms`)
+    }
+  })
+
+  test('one that writes at another pace is asked at that of the panel', async () => {
+    for (const every of [3_000, 8_000]) {
+      const { asked, late } = await awaiting({ writes: (k) => k * every + 700, interval: every }).during(MIN, 6 * MIN)
+      assert.equal(asked, 150, `every ${every} ms`)
+      assert.ok(late <= 2_600, `every ${every} ms: ${late} ms`)
+    }
+  })
+
+  test('a clock that is set, back or on, by an hour or by less than a second, leaves nothing unasked', async () => {
+    for (const by of [-3_600_000, 3_600_000, -700, 700, -20_000]) {
+      const host = awaiting({ clock: (local) => local + SKEW + (local - START >= 2 * MIN ? by : 0) })
+      const { asked, late } = await host.during(2 * MIN, 3 * MIN)
+      assert.ok(late <= 2_600, `by ${by} ms: a line takes ${late} ms`)
+      assert.ok(asked <= 30, `by ${by} ms: asked ${asked} times in the minute`)
+      const later = await host.during(4 * MIN, 6 * MIN)
+      assert.ok(later.asked <= 27 && later.late <= 1_000, `by ${by} ms: ${JSON.stringify(later)} afterwards`)
+    }
+  })
+
+  test('one that stops writing is asked as often as ever, is not taken for live any longer, and its next line is seen as soon', async () => {
+    // Its worker stops, and starts again at another moment and as another run; or the same goes on.
+    for (const run of [(k: number) => (k < 24 ? 'run-a' : 'run-b'), () => 'run-a']) {
+      const host = awaiting({ run, writes: (k) => (k < 24 ? k * 5_000 : k * 5_000 + 40_000 + 3_100) })
+      await host.during(MIN, 2 * MIN)
+      const { asked } = await host.during(2 * MIN + 5_000, 2 * MIN + 38_000)
+      assert.ok(asked >= 15 && asked <= 18, `asked ${asked} times in 33 s with nothing new`)
+      assert.equal(host.machine('env-a').state.tier, 'basic')
+      const { late } = await host.during(2 * MIN + 40_000, 3 * MIN + 40_000)
+      assert.ok(late <= 2_600, `a line takes ${late} ms`)
+      assert.equal(host.machine('env-a').state.tier, 'full')
+    }
+  })
+
+  test('a host that goes is not live 17 s after its last line, whether its answers hang or it refuses', async () => {
+    for (const answer of [{ result: timeoutResult(), ms: 15_000 }, { result: errorResult('runtime_unavailable', 'no'), ms: 200 }]) {
+      for (const goes of [120_100, 121_600, 123_200, 124_700]) {
+        const host = awaiting({ writes: (k) => (k * 5_000 < goes ? k * 5_000 : null), answers: (at) => (at >= goes ? answer : null) })
+        await host.advance(goes)
+        const tiers = (await host.watch(['env-a'], 25)).get('env-a')!
+        const after = goes + 1_000 * (tiers.indexOf('basic') + 1) - 120_000
+        assert.ok(tiers.includes('basic') && after <= 18_500, `goes ${goes - 120_000} ms after its last line: not live ${after} ms after it`)
+      }
+    }
+  })
+
+  test('every line is in its history once, and what it says of its memory is told once, in order', async () => {
+    const host = awaiting({ mac: (at) => macMemory({ pressure: at > 5 * MIN && at < 7 * MIN ? 'critical' : 'normal' }) })
+    await host.during(MIN, 10 * MIN)
+    const points = host.machine('env-a').history.all().map(({ t }) => t - START)
+    const written = host.lines.filter(({ at }) => at > MIN && at < 10 * MIN - 1_000)
+    assert.deepEqual(written.map(({ at }) => points.filter((t) => Math.abs(t - at) < 1_000).length), written.map(() => 1))
+    const levels = host.alerts.filter(({ at }) => at > MIN)
+    assert.equal(levels.length, 108)
+    assert.equal(levels.filter(({ level }) => level === 'critical').length, 24)
+    const first = levels.find(({ level }) => level === 'critical')!.at - 5 * MIN - 1_300
+    assert.ok(first <= 1_000, `the first of them ${first} ms after it was written`)
+  })
+
+  test('one that is short of memory is asked as often as ever, and it is told as soon that it has gone', async () => {
+    const host = awaiting({ mac: () => macMemory({ pressure: 'critical' }), writes: (k) => (k < 36 ? k * 5_000 : null), answers: (at) => (at >= 3 * MIN ? { result: errorResult('runtime_unavailable', 'no'), ms: 200 } : null) })
+    assert.equal((await host.during(MIN, 2 * MIN)).asked, 30)
+    await host.advance(2 * MIN)
+    assert.equal(host.lost.length, 1)
+    assert.ok(host.lost[0]! - 175_000 <= 18_000, `told ${host.lost[0]! - 175_000} ms after its last line`)
+  })
+
+  test('a person who asks again, or opens the panel, does not wait for the next line', async () => {
+    const host = awaiting({})
+    await host.during(MIN, 2 * MIN + 2_500)
+    const asked = (): number => host.times(isLogs('env-a')).length
+    const before = asked()
+    host.poller.retry('env-a')
+    // Its diagnostics and its plugins go first, one call at a time.
+    await host.advance(700)
+    assert.equal(asked() - before, 1)
+    await host.advance(500)
+    host.poller.setView({ id: LOCAL_ID, intervalMs: 2_000 })
+    const alone = asked()
+    host.poller.setView({ id: 'env-a', intervalMs: 2_000 })
+    await host.advance(700)
+    assert.equal(asked() - alone, 1)
+    // While another is shown alone nobody looks at it, and when it writes is not forgotten.
+    host.poller.setView({ id: LOCAL_ID, intervalMs: 2_000 })
+    await host.advance(3 * MIN)
+    host.poller.setView({ id: null, intervalMs: 2_000 })
+    const back = await host.during(host.time.now() - START, host.time.now() - START + MIN)
+    assert.ok(back.asked <= 14 && back.late <= 1_000, JSON.stringify(back))
+    // What was asked in between does not have it asked more afterwards, nor its lines seen later.
+    const later = await host.during(7 * MIN, 9 * MIN)
+    assert.ok(later.asked <= 27 && later.late <= 1_000, JSON.stringify(later))
   })
 })
 

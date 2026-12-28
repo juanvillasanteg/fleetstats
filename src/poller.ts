@@ -13,7 +13,9 @@
 //   list or log cannot be read.
 // - One that is read over SSH and cannot be is tried less and less often too, and opening the panel
 //   does not hurry it: a host may shut out who keeps being refused. Only the person can (`retry`).
-// - Reads keep their own beat: a 5 s interval reads every 5 s, however long each call takes.
+// - Reads keep their own beat: a 10 s interval reads every 10 s, however long each call takes.
+// - A paired host with the plugin writes a line every 5 s. Where a panel wants it that often or more,
+//   it is asked when its next line should be there, and not in between (`nextLineAt`).
 // - A beacon is judged as each read of its log comes back. Between reads it stays as current as
 //   this desktop's own schedule allows (`beaconAllowance`), and no longer once a call fails.
 // - `now` is the worker's steady clock (src/worker.ts), which a wall-clock step never moves back.
@@ -70,8 +72,19 @@ export const PROCESSES_WANTED_MS = 15_000
 export const VIEW_INTERVAL_MIN_MS = 100
 export const VIEW_INTERVAL_MAX_MS = 60_000
 /** The fastest a machine is read through Orca's CLI, which starts a process for every read: the
- *  fast interval's own minimum. Only a host over SSH and this computer's sampler go faster. */
+ *  fast interval's own minimum. Only a host over SSH and this computer's sampler go faster, and a line that is
+ *  late (LINE_RETRY_MS). */
 export const CLI_INTERVAL_MIN_MS = 2_000
+/** A line that is not there yet is asked for again after this long, and then after as long as it is late, up to
+ *  the pace that the panel asks for. */
+const LINE_RETRY_MS = 500
+/** How far from BEACON_INTERVAL_MS two lines of a host may be for the next one to be awaited: any further, its
+ *  clock was set, it slept, it has skipped some or it writes at another pace. */
+const LINE_UNEVEN_MS = 1_000
+/** When a line is written is looked for until it is known to within LINE_NEAR_MS. Each line adds LINE_DRIFT_MS to
+ *  that, because clocks drift. */
+const LINE_NEAR_MS = 500
+const LINE_DRIFT_MS = 10
 /** History keeps at most one reading per this long, so its 30 minutes fit at any pace
  *  (HISTORY_MAX_POINTS). A panel's figures still follow every reading. */
 export const HISTORY_MIN_STEP_MS = 500
@@ -188,6 +201,11 @@ export type RemoteProcessLine = {
 type Feed = 'diag' | 'keys' | 'beacon'
 type Lane = 'main' | 'probe' | 'ssh'
 
+/** When a host writes its next line, counted from the time that its last one says and BEACON_INTERVAL_MS more: the
+ *  earliest that it was `there` when it was asked for, and the latest that it was `not`. The clocks of the two
+ *  computers are both in it, so by itself it says nothing: it is only added to a time that the host says. */
+type Awaited = { there: number; not: number }
+
 /** The memory reading each lost reading was summed up from, so its summary can be said again
  *  in another language. */
 const LOST_MEMORY = new WeakMap<LostReading, NonNullable<MachineState['memory']>>()
@@ -233,9 +251,11 @@ type Slot = {
   answeredAt: number | null
   /** The paired host that it looks the same as, when Orca does not have it. */
   like: string | null
-  /** When the last good `plugin logs` read finished, and when the next one was then due. */
+  /** When the last good `plugin logs` read finished, and when the next one was then due by the interval. */
   logReadAt: number | null
   logPlannedAt: number | null
+  /** What is known of when it writes; null until two of its lines are as far apart as they should. */
+  awaited: Awaited | null
   latest: BeaconRecord | null
   /** The plugin key `latest` was read from: the copy that wrote it, which the key being read
    *  now need not be (the plugin list changed and the next copy's log is not read yet). */
@@ -397,8 +417,8 @@ export class FleetPoller {
     return this.viewIntervalOf(slot.id, now) ?? this.settings.fastIntervalMs
   }
 
-  /** The same for a read through Orca's CLI, which is never asked faster than
-   *  CLI_INTERVAL_MIN_MS. */
+  /** The same for a read through Orca's CLI, which is never faster than CLI_INTERVAL_MIN_MS. When a line of a
+   *  paired host is asked for goes by when it is written (nextLineAt). */
   private cliIntervalOf(slot: Slot, now: number): number {
     return Math.max(this.intervalOf(slot, now), CLI_INTERVAL_MIN_MS)
   }
@@ -1139,6 +1159,7 @@ export class FleetPoller {
       // was set back. Measure the remote clock again now rather than at the next diagnostics.
       this.sooner(slot, 'diag', now)
     }
+    if (!ssh) slot.due.beacon = this.nextLineAt(slot, records, latest, assessed.advanced, started, now)
     const wasFresh = slot.beaconFresh
     slot.tracker = assessed.tracker
     slot.latest = latest
@@ -1187,6 +1208,35 @@ export class FleetPoller {
     if (latest) this.judgeBeacons(slot, records, latest, now)
     this.findSame()
     this.changed()
+  }
+
+  /**
+   * When to ask a paired host again, after a good read that was asked for at `asked` and brought a new line, or
+   * not. Where a panel wants it as often as it writes, or more, it is asked when its next line should be there:
+   * by the time that its last one says, and by when the ones before were there and were not (Awaited). While that
+   * is not known well it is asked halfway between the two, which leaves half of it. It is never much more than
+   * BEACON_INTERVAL_MS away, whatever the host says. One that is short of memory is asked as often as ever, for
+   * whatever comes of it to be told as soon.
+   */
+  private nextLineAt(slot: Slot, records: readonly BeaconRecord[], latest: BeaconRecord | null, isNew: boolean, asked: number, now: number): number {
+    const interval = this.beaconInterval(slot, now)
+    const before = latest && records.find(({ run, seq }) => run === latest.run && seq === latest.seq - 1)
+    const isEven = before && Math.abs(latest.t - before.t - BEACON_INTERVAL_MS) <= LINE_UNEVEN_MS
+    if (!isEven) slot.awaited = null
+    if (!isEven || interval > BEACON_INTERVAL_MS || slot.watch) return slot.due.beacon
+    const next = latest.t + BEACON_INTERVAL_MS
+    let { there, not } = slot.awaited ?? { there: Infinity, not: -Infinity }
+    if (isNew) {
+      const after = asked - before.t - BEACON_INTERVAL_MS
+      there = not < there ? Math.min(there, after) : after
+      not = not < there ? not - LINE_DRIFT_MS : there - LINE_NEAR_MS
+    } else {
+      there = Math.min(there, asked - latest.t)
+      not = Math.max(not, asked - next)
+    }
+    slot.awaited = { there, not }
+    const expected = next + (there - not > LINE_NEAR_MS ? (there + not) / 2 : there)
+    return Math.max(expected, isNew ? now + interval / 2 : Math.min(slot.due.beacon, now + Math.max(LINE_RETRY_MS, now - expected)))
   }
 
   /** A host could not be read over SSH: Orca's own figures stand in for a paired one, and the next try
@@ -1413,7 +1463,8 @@ export class FleetPoller {
    * it is stale. Each read of the log judges the beacon strictly; between reads it is as current
    * as this desktop's own schedule allows, so the allowance is the time since the last good read
    * during which this desktop did not ask for a newer one:
-   * - until the next read is due (the fast or slow interval, however long that is);
+   * - until the next read is due by the interval, fast or slow, however long that is: not for longer
+   *   where the next line is awaited;
    * - while that read waits for a free slot, because a round of reads takes longer than the
    *   interval (up to `MAX_QUEUE_WAIT_MS`);
    * - but not while a call to that machine runs: from when it started, its time counts.
@@ -1423,13 +1474,11 @@ export class FleetPoller {
    */
   private beaconAllowance(slot: Slot, now: number): number {
     if (slot.callFailed || slot.logFailures > 0 || slot.logReadAt === null || slot.logPlannedAt === null) return 0
-    const due = Math.min(slot.due.beacon, slot.logPlannedAt)
-    let askedAt: number
-    if (now < due) askedAt = due
-    else if (slot.busy && slot.callStartedAt !== null) askedAt = Math.min(Math.max(due, slot.callStartedAt), due + MAX_QUEUE_WAIT_MS)
-    else if (this.mode(now) === 'slow' && this.deps.idleWhenSlow?.()) askedAt = due // nothing is being read
-    else askedAt = Math.min(now, due + MAX_QUEUE_WAIT_MS)
-    return Math.max(0, askedAt - slot.logReadAt)
+    const due = slot.due.beacon
+    const isIdle = this.mode(now) === 'slow' && this.deps.idleWhenSlow?.() // nothing is being read
+    const until = slot.callStartedAt ?? (isIdle ? due : now)
+    const waited = Math.min(MAX_QUEUE_WAIT_MS, Math.max(0, until - due))
+    return Math.max(0, Math.min(due, slot.logPlannedAt) + waited - slot.logReadAt)
   }
 
   /** How long this computer's diagnostics stand for its memory: about two of the longest
@@ -1473,6 +1522,7 @@ export class FleetPoller {
       like: null,
       logReadAt: null,
       logPlannedAt: null,
+      awaited: null,
       latest: null,
       latestKey: null,
       tracker: emptyTracker(),
