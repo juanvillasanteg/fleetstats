@@ -144,7 +144,7 @@ export const PROGRAMS: readonly Program[] = [
       'Windows.Devices.Power.Battery', 'BatteryCycleCount',
       'System.IO.StreamWriter', 'System.Text.UTF8Encoding', 'System.Collections.ArrayList', 'System.Collections.Generic.List'
     ],
-    why: "Memory, network, disks, GPU, battery, temperature, power, processes and how long the virtual machines have run, from Windows' own counters. Where those have none of these, the names of the programs that are open say whether there is one of another maker. One is kept running, because starting it is what costs."
+    why: "Memory, network, disks, GPU, battery, temperature, power, how fast the processor goes, processes and how long the virtual machines have run, from Windows' own counters. Where those have none of these, the names of the programs that are open say whether there is one of another maker. One is kept running, because starting it is what costs."
   },
   {
     on: 'Windows',
@@ -213,7 +213,7 @@ export const PROGRAMS: readonly Program[] = [
       'New-Object', 'Get-CimInstance', 'Invoke-CimMethod', 'GSA1_ACPIMethod', 'ZFCGetCurrentTemp', 'System.Diagnostics.PerformanceCounterCategory',
       'ConvertTo-Json', 'Win32_PhysicalMemory', 'Win32_PhysicalMemoryArray', 'Microsoft.Win32.Registry', 'System.Convert', 'System.Text.Encoding'
     ],
-    why: "The processor's temperature and power, which WSL does not have and its Windows does; and once, which computer or board that is, and what memory it has, without the serial number of any of it. GSA1_ACPIMethod is how a Gigabyte board says its temperature; other boards do not have it."
+    why: "The processor's temperature, power and speed, which WSL does not have and its Windows does; and once, which computer or board that is, and what memory it has, without the serial number of any of it. GSA1_ACPIMethod is how a Gigabyte board says its temperature; other boards do not have it."
   },
 
   // --- Mac -----------------------------------------------------------------------------------

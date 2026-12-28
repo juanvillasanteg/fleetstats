@@ -180,6 +180,7 @@ test('all that there is to tell of a computer with 512 cores and eight GPUs, eac
     battery: { present: true, percent: 100, state: 'discharging', source: 'battery', minutesRemaining: 99_999, watts: -299.9, wear: { capacity: { now: 199_999, new: 199_999, unit: 'mAh' }, cycles: Array(8).fill(9_999) }, ageMs: 155_000 },
     temp: { cpuC: 101, gpuC: 101, cpuZone: true, ageMs: 65_000 },
     power: { cpuW: 1_234.5, gpuW: 1_234.5, gpusW: 9_876.5, ageMs: 65_000 },
+    speed: { mhz: 10_000, baseMhz: 10_000 },
     winMemory: { available: 64 * TIB, committed: 64 * TIB, commitLimit: 64 * TIB, cached: 64 * TIB, pagedPool: 64 * TIB, nonPagedPool: 64 * TIB, ageMs: 11_000 }
   }
   const kinds = Array.from({ length: ABOUT_MAX.kinds }, (_, i) => ({ at: Array.from({ length: 16 }, (_, k) => i + 8 * k), bytes: 512 * GIB, type: 'LPDDR5X', speed: 14_800, top: 16_400, maker: 'Ma'.repeat(ABOUT_MAX.maker / 2), part: 'P1'.repeat(ABOUT_MAX.part / 2), fixed: true as const }))

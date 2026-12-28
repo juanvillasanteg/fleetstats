@@ -2,9 +2,9 @@
 // it is. It is the last card of the page. What it is does not change, so it is told also of a host that is
 // not read now.
 import type { About, Adapter } from '../../../../src/model.ts'
-import { diskSize, lasting, latency, memoryTotal } from '../../text/figures.ts'
+import { diskSize, ghz, lasting, latency, memoryTotal } from '../../text/figures.ts'
 import { figure, say } from '../../text/index.ts'
-import { modelName, parentOf } from '../fleet.ts'
+import { baseSpeedOf, modelName, parentOf } from '../fleet.ts'
 import { isRead } from '../status.ts'
 import { noteOf, some, table, type Block, type Host, type PartView, type Stat } from '../view.ts'
 import { kitOf, speedOf, typeOf } from './memory.ts'
@@ -28,10 +28,11 @@ function stats({ machine, processes }: Host): Block[] {
 /** Which computer it is or, when it was built from parts, which board it has. */
 const modelOf = ({ model, board }: Pick<About, 'model' | 'board'> = {}, name = say('about.model')): Fact => [board ? say('about.board') : name, model ?? null]
 
-function processorOf({ machine: { host, cpu } }: Host): string | null {
+/** Its model, its cores and its base speed. A WSL says them too beside its Windows: they are of the processor of both. */
+function processorOf({ machine }: Host): string | null {
+  const { host, cpu } = machine
   const cores = some(host.cores ?? cpu.perCore?.length, (count) => say('note.cores', { count }))
-  const model = modelName(host.cpuModel)
-  return model && cores ? say('about.processor', { model, cores }) : (model ?? cores)
+  return [modelName(host.cpuModel), cores, some(baseSpeedOf(machine), ghz)].filter(Boolean).join(', ') || null
 }
 
 /** How much it has by its modules, where it says them: its system gives some of it to itself, and counts

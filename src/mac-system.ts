@@ -52,7 +52,7 @@ import { HeldGpus, type GpuSays } from './gpus.ts'
 import { aged, SYSTEM_MAX_AGE, young, type CpuTemp, type GpuTemp, type Held } from './held.ts'
 import { createRunBounded, type ExecFile } from './mac-memory.ts'
 import { readdir, readlink, statfs as statfsAsync } from 'node:fs/promises'
-import type { BatteryReading, BatteryWear, DiskReading, GpuMemory, GpuReading, MacSystem, NetCount, NetReading, OtherGpu, PowerReading, TempReading, VolumeReading } from './model.ts'
+import type { BatteryReading, BatteryWear, DiskReading, GpuMemory, GpuReading, MacSystem, NetCount, NetReading, OtherGpu, PowerReading, SpeedReading, TempReading, VolumeReading } from './model.ts'
 
 export const NETSTAT_PATH = '/usr/sbin/netstat'
 export const ROUTE_PATH = '/sbin/route'
@@ -78,8 +78,9 @@ export const SYSTEM_CADENCE = {
   diskIoMs: 20_000,
   gpuMs: 30_000,
   tempMs: 30_000,
-  /** The CPU's watts are an average between two reads of its energy counter, so no closer. */
+  /** The CPU's watts are an average between two reads of its energy counter, so no closer; and so is its speed. */
   powerMs: 1_000,
+  speedMs: 1_000,
   batteryMs: 60_000,
   spaceMs: 60_000
 } as const
@@ -899,6 +900,8 @@ export type HeldSystem = {
   temp?: Held<TempReading> | null
   /** The watts the CPU and the GPU draw, where the platform's reader reads them. */
   power?: Held<PowerReading> | null
+  /** How fast the CPU goes, where the platform's reader reads it. */
+  speed?: SpeedReading | null
 }
 
 /** What is known at `now`: each part with its age (from a second on), or null where there is
@@ -938,7 +941,7 @@ export function systemSnapshot(held: HeldSystem, now: number): MacSystem {
   const temp = held.temp && tempAge !== null ? withAge(held.temp.value, tempAge, 'ageMs') : null
   const powerAge = age(held.power ?? null, SYSTEM_MAX_AGE.powerMs)
   const power = held.power && powerAge !== null ? withAge(held.power.value, powerAge, 'ageMs') : null
-  return { net, disk, gpu, ...(held.gpus?.length ? { gpus: held.gpus } : {}), battery, ...(temp ? { temp } : {}), ...(power ? { power } : {}) }
+  return { net, disk, gpu, ...(held.gpus?.length ? { gpus: held.gpus } : {}), battery, ...(temp ? { temp } : {}), ...(power ? { power } : {}), ...(held.speed ? { speed: held.speed } : {}) }
 }
 
 /** The CPU's and the GPU's part of one reading, read apart: each left out once older than `max`, and

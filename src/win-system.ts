@@ -41,6 +41,8 @@
 //   power     `pow` with every reading, a second apart at least: the energy the CPU has used,
 //             from which the watts between two answers; and each GPU's watts from its line of
 //             nvidia-smi above
+//   speed     `speed` with every reading, a second apart at least: how fast the processor goes, between two
+//             answers, and its base speed (src/cpu-speed.ts)
 //   guests    `vms` every reading: how long the virtual machines have run, WSL 2 among them, which the
 //             sampler takes out of the system's part of the CPU's time (cpuDelta in src/sampler.ts).
 //             It is asked before the rest and told as soon as it is known, for that time to be read
@@ -53,11 +55,12 @@
 // answer is parsed defensively: a figure out of shape is left out, never guessed.
 //
 // Cost (src/win-host.ts has the figures): once PowerShell is running, a refresh is answered in 10
-// to 50 ms, on a desktop with an RTX 4090 too, where `gpu` reads about 1,300 engine counters. The
-// GPU figure matched Windows' own counters and nvidia-smi under load there (50% against 50%).
+// to 50 ms, on a desktop with an RTX 4090 too, where `gpu` reads about 1,300 engine counters. Of that, `speed` is
+// half a millisecond. The GPU figure matched Windows' own counters and nvidia-smi under load there (50% against 50%).
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { BatteryMeter, wearOf, withWatts } from './battery.ts'
+import { SPEED_RETRY_MS, speedCountOf, SpeedMeter } from './cpu-speed.ts'
 import { HOST_ZONE_MIN_C, NVIDIA_SMI_ARGS, NVIDIA_SMI_MAX_BYTES, parseNvidiaSmi, type NvidiaGpu } from './linux-system.ts'
 import { biggestGpu, HeldGpus } from './gpus.ts'
 import { aged, SYSTEM_MAX_AGE, young, type CpuTemp, type Held } from './held.ts'
@@ -225,6 +228,8 @@ export const NVIDIA_RETRY_MS = 10 * 60_000
  *  computer without the meter never has one. */
 export const POWER_TRIES = 3
 export const POWER_RETRY_MS = 10 * 60_000
+/** The same of `speed`, on one whose counters do not have it, and SPEED_RETRY_MS. */
+export const SPEED_TRIES = 3
 
 /** Whether nvidia-smi could not be started from `file` at all: it is not there (no NVIDIA
  *  driver), or not this user's to run. */
@@ -409,6 +414,9 @@ export class WindowsSystemReader {
   private cpuPower: Held<number> | null = null
   private powerTriedAt = Number.NEGATIVE_INFINITY
   private powerFailures = 0
+  private readonly speed = new SpeedMeter()
+  private speedTriedAt = Number.NEGATIVE_INFINITY
+  private speedFailures = 0
   private readonly exec: ExecFile
   private readonly childEnv: Record<string, string>
   private battery: Held<BatteryReading> | null = null
@@ -477,7 +485,7 @@ export class WindowsSystemReader {
     if (this.platform !== 'win32') return null
     const now = this.mono()
     const { gpu, temp, watts, drawn, others } = this.gpus.told(now)
-    const system = systemSnapshot({ net: this.net, diskIo: this.diskIo, space: this.space, volumes: this.volumes, gpu, gpus: others, battery: this.battery, temp: heldTemp(this.temp, temp, now), power: heldPower(this.cpuPower, watts, now, drawn) }, now)
+    const system = systemSnapshot({ net: this.net, diskIo: this.diskIo, space: this.space, volumes: this.volumes, gpu, gpus: others, battery: this.battery, temp: heldTemp(this.temp, temp, now), power: heldPower(this.cpuPower, watts, now, drawn), speed: this.speed.told(now) }, now)
     const memory = young(this.memory, WIN_MEMORY_MAX_AGE_MS, now)
     return memory ? { ...system, winMemory: aged(memory, now) } : system
   }
@@ -504,6 +512,7 @@ export class WindowsSystemReader {
     if (heavy && due(this.tempTriedAt, now, cadenceOf(SYSTEM_CADENCE.tempMs, watched))) jobs.push(this.readTemp(now))
     // After the thermal zone, for the same reason: the first look for its counters can be slow.
     if (heavy && due(this.powerTriedAt, now, this.powerFailures >= POWER_TRIES ? POWER_RETRY_MS : SYSTEM_CADENCE.powerMs)) jobs.push(this.readPower(now))
+    if (heavy && due(this.speedTriedAt, now, this.speedFailures >= SPEED_TRIES ? SPEED_RETRY_MS : SYSTEM_CADENCE.speedMs)) jobs.push(this.readSpeed(now))
     // nvidia-smi stays on its own cadence, watched or not: each run starts its driver library.
     // Not through PowerShell, so it holds up none of its answers; only on a computer known to have
     // no battery, whose NVIDIA GPU never sleeps for the integrated one, and unless every GPU is
@@ -627,6 +636,14 @@ export class WindowsSystemReader {
     this.powerFailures = count ? 0 : this.powerFailures + 1
     const watts = count ? this.energy.note(count) : null
     if (watts !== null) this.cpuPower = { value: watts, at: this.mono() }
+  }
+
+  /** How fast the processor has gone between `speed`'s answers. */
+  private async readSpeed(now: number): Promise<void> {
+    this.speedTriedAt = now
+    const count = speedCountOf(await this.ask('speed'))
+    this.speedFailures = count ? 0 : this.speedFailures + 1
+    if (count) this.speed.note(count, this.mono())
   }
 
   /** Those that nvidia-smi may tell of. Until Windows has said which there are, one is supposed. */

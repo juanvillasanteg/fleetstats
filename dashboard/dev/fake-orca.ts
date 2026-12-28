@@ -204,7 +204,8 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
           gpu: system.gpu && { ...system.gpu, percent: point.gpu![0]! },
           ...(gpus && { gpus }),
           battery: system.battery && { ...system.battery, percent: point.bat?.[0] ?? system.battery.percent, ...(point.bw && { watts: point.bw[0]! }) },
-          power: system.power && drawn(system.power, point)
+          power: system.power && drawn(system.power, point),
+          ...(system.speed && { speed: { ...system.speed, mhz: roll(system.speed.mhz, 180, 10_000) } })
         }
       }
     })

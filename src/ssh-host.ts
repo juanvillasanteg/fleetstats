@@ -19,6 +19,7 @@ import { DEVICE_TREE_MODEL_PATH, OS_RELEASE_PATHS, readLinuxAbout, SYS_DMI_PATH 
 import { parseCpus } from './linux-cpus.ts'
 import { CLOCK_TICKS_PER_SECOND, exeName, FALLBACK_PAGE_BYTES, LinuxProcessSampler, parseStatm, PASSWD_PATH, PROC_UPTIME_PATH, type FoundProcess, type ProcStat } from './linux-processes.ts'
 import {
+  BASE_PATHS,
   isWslRelease,
   LinuxSystemReader,
   meminfoBytes,
@@ -175,6 +176,7 @@ const FILES: readonly (readonly [question: string, ...paths: string[]])[] = [
   ['gpu', SYS_DRM_PATH, NVIDIA_VERSION_PATH, NVIDIA_GPUS_PATH, SYS_PCI_DEVICES_PATH, WSL_LIB_PATH],
   ['temp', SYS_HWMON_PATH, SYS_THERMAL_PATH],
   ['battery', SYS_POWER_SUPPLY_PATH],
+  ['base', ...BASE_PATHS],
   ['about', ...OS_RELEASE_PATHS, SYS_DMI_PATH, DEVICE_TREE_MODEL_PATH]
 ]
 

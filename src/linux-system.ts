@@ -44,6 +44,9 @@
 //             `nvidia-smi`'s `temperature.gpu`, asked in the run that reads its utilisation. Where
 //             no GPU says how busy it is, the hottest chip that is one's (`nouveau`, `i915`, `xe`,
 //             a SoC's GPU zone). A GPU that is asleep is not asked, as above
+//   speed     only the one the processor is sold with, until it is known: cpu0's cpufreq/base_frequency (Intel) or
+//             acpi_cppc/nominal_freq (AMD, and servers with ARM). In WSL, which has neither, its Windows says that
+//             and how fast it goes now, beside the energy that the CPU has used (src/cpu-speed.ts)
 //
 // What is read less often than every reading is carried until the next read, with its age; a
 // read that fails carries the last value for a while longer, then the value is dropped. Every
@@ -54,7 +57,8 @@
 // other parts are a handful of reads each on their cadence. The one child process is
 // `nvidia-smi`, with a 2 s timeout, and only on a computer that has NVIDIA's driver. In a Linux
 // virtual machine on an Apple M1 Max (kernel 7.0, Node 24) a reading took about 1 ms of CPU, and
-// about 4 ms when every part was due; no GPU or battery was there to be read.
+// about 4 ms when every part was due; no GPU or battery was there to be read. In WSL, how fast the processor goes
+// takes its Windows a quarter of a millisecond of each reading, in an answer that comes anyway.
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { close, open, read } from 'node:fs'
 import { readdir } from 'node:fs/promises'
@@ -62,6 +66,7 @@ import { performance } from 'node:perf_hooks'
 import { BatteryMeter, HELD_W, wearOf, withWatts } from './battery.ts'
 import { createRunBounded, type ExecFile } from './mac-memory.ts'
 import { GPUS_MAX } from './bounds.ts'
+import { plausibleMhz, READ_SPEED, SPEED_RETRY_MS, speedCountOf, SpeedMeter, type SpeedCount } from './cpu-speed.ts'
 import { biggestGpu, HeldGpus } from './gpus.ts'
 import { SYSTEM_MAX_AGE, young, type CpuTemp, type GpuTemp, type Held } from './held.ts'
 import {
@@ -109,6 +114,8 @@ export const SYS_BLOCK_PATH = '/sys/block'
 export const SYS_DRM_PATH = '/sys/class/drm'
 export const SYS_PCI_DEVICES_PATH = '/sys/bus/pci/devices'
 export const SYS_POWER_SUPPLY_PATH = '/sys/class/power_supply'
+/** The base speed of the processor, in kHz and in MHz. */
+export const BASE_PATHS = ['/sys/devices/system/cpu/cpu0/cpufreq/base_frequency', '/sys/devices/system/cpu/cpu0/acpi_cppc/nominal_freq'] as const
 export const SYS_HWMON_PATH = '/sys/class/hwmon'
 export const SYS_THERMAL_PATH = '/sys/class/thermal'
 export const NVIDIA_VERSION_PATH = '/proc/driver/nvidia/version'
@@ -145,8 +152,8 @@ const MAX_SUPPLIES = 32
  *  energy its CPU has used are asked of its Windows host, through WSL's interop and Windows' own
  *  PowerShell, by its full path. Starting PowerShell costs seconds of CPU, so one is kept running
  *  and answers a line for each line it is sent (createWslHostTemp). Sent `power`, it answers the
- *  energy alone; sent `about <n>`, which computer that is and what memory it has (see
- *  windowsOfWsl in src/linux-about.ts); sent anything else, the temperature and then the energy:
+ *  energy and the speed alone; sent `about <n>`, which computer that is and what memory it has (see
+ *  windowsOfWsl in src/linux-about.ts); sent anything else, the temperature and then those two:
  *    `cpu <°C>`   the board's own CPU sensor, where it has one that can be read: a Gigabyte
  *                 board's, from its ACPI method `ZFCGetCurrentTemp` (sensor 2 is the CPU's, the
  *                 one that follows its load), which answers only an elevated session; a board
@@ -157,7 +164,10 @@ const MAX_SUPPLIES = 32
  *    `energy <µWh> <ms>`
  *                 the energy every CPU package has used and when the meter took it, as
  *                 src/win-host.ts reads them on Windows (`pow`); left out where Windows has no
- *                 such meter. */
+ *                 such meter;
+ *    `speed <GHz by time> <time> <MHz>`
+ *                 what Windows counts of how fast the processor goes, and its base speed (READ_SPEED in
+ *                 src/cpu-speed.ts). */
 export const PROC_OSRELEASE_PATH = '/proc/sys/kernel/osrelease'
 export const WSL_POWERSHELL_PATH = '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe'
 /** How much of an answer to `about` goes in a line: over SSH each is in a frame (src/ssh-scripts.ts). */
@@ -173,14 +183,15 @@ export const WSL_HOST_TEMP_ARGS = [
     // It is read with the first piece. As base64, because what makers write can have any letter.
     `if ($q.StartsWith('about ')) { try { $b = [int]$q.Substring(6); if ($b -eq 0) { ${READ_PC.replace(/\n\s*/g, ' ')} $a = @([System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $r -Compress -Depth 4))) -split '(.{${ABOUT_PIECE}})' -ne '') };`,
     "[Console]::Out.WriteLine('about ' + $a.Count + ' ' + $a[$b]) } catch { [Console]::Out.WriteLine('about 0') }; continue };",
-    "$t = ''; $w = '';",
+    "$t = ''; $w = ''; $v = '';",
     "if ($q -ne 'power') {",
     '$t = $null;',
     "if ($g) { try { $i = Get-CimInstance -Namespace root/wmi -ClassName GSA1_ACPIMethod -ErrorAction Stop; $r = Invoke-CimMethod -InputObject $i -MethodName ZFCGetCurrentTemp -Arguments @{ id = [uint32]2 } -ErrorAction Stop; if ($r.ReturnValue -and $r.value -gt 0) { $t = 'cpu ' + $r.value } } catch { $g = $false } }",
     "if ($null -eq $t) { $z = 0; try { if ([System.Diagnostics.PerformanceCounterCategory]::Exists('Thermal Zone Information')) { $c = (New-Object System.Diagnostics.PerformanceCounterCategory('Thermal Zone Information')).ReadCategory()['temperature']; if ($null -ne $c) { foreach ($e in $c.GetEnumerator()) { if ($e.Value.RawValue -gt $z) { $z = $e.Value.RawValue } } } } } catch { }; $t = 'zone ' + $z }",
     '}',
     "try { if ([System.Diagnostics.PerformanceCounterCategory]::Exists('Energy Meter')) { $d = (New-Object System.Diagnostics.PerformanceCounterCategory('Energy Meter')).ReadCategory(); $e = [long]0; $m = $null; foreach ($x in $d['energy'].GetEnumerator()) { if ($x.Value.InstanceName -match '_pkg$') { $e = $e + $x.Value.RawValue; if ($null -eq $m) { $m = $d['time'][$x.Key].RawValue } } }; if ($null -ne $m) { $w = ' energy ' + [long][Math]::Floor($e / 1000000) + ' ' + $m } } } catch { }",
-    '[Console]::Out.WriteLine(($t + $w).Trim()) }'
+    `try { ${READ_SPEED.replace(/\n/g, ' ')} $v = ' speed ' + ($s -join ' ') } catch { };`,
+    '[Console]::Out.WriteLine(($t + $w + $v).Trim()) }'
   ].join(' ')
 ] as const
 /** PowerShell takes seconds to start, more on a busy machine. */
@@ -482,10 +493,8 @@ export function parseGpuBusyPercent(text: unknown): number | null {
   return value <= 100 ? value : null
 }
 
-/** `mem_info_vram_total`, in bytes: the memory AMD's driver says a GPU has of its own. */
-function parseVramTotal(text: string | null): number | null {
-  return text !== null && /^\d{1,15}\s*$/.test(text) ? Number(text) : null
-}
+/** The whole number that a file of /sys has, or null for anything else. */
+const numberIn = (text: string | null): number | null => (text !== null && /^\d{1,15}\s*$/.test(text) ? Number(text) : null)
 
 const MIB = 2 ** 20
 /** The columns NVIDIA_SMI_ARGS asks for, one line a GPU: `<percent>, <°C>, <W>, <MiB used>,
@@ -533,22 +542,32 @@ export function parseNvidiaSmi(text: unknown): NvidiaGpu[] {
 
 // --- temperature -----------------------------------------------------------------------------
 
-/** WSL_HOST_TEMP_ARGS' answer as the CPU's temperature in whole °C, and whether it is a thermal
- *  zone's rather than the CPU's own sensor; null for none, or a zone too cold to be a CPU's
- *  (HOST_ZONE_MIN_C). */
+/** What there is of this `shape` among the parts of an answer to WSL_HOST_TEMP_ARGS. Each is by itself: one out of shape
+ *  takes no other with it. */
+function hostPart(text: unknown, shape: RegExp): string[] {
+  const parts = typeof text === 'string' && text.length <= WSL_HOST_TEMP_MAX_BYTES ? text.trim().split(/ (?=energy|speed)/) : []
+  return parts.flatMap((part) => shape.exec(part)?.slice(1) ?? [])
+}
+
+/** The CPU's temperature in whole °C, and whether it is a thermal zone's rather than the CPU's own sensor; null for
+ *  none, or a zone too cold to be a CPU's (HOST_ZONE_MIN_C). */
 export function parseHostTemp(text: unknown): CpuTemp | null {
-  const answer = typeof text === 'string' && text.length <= WSL_HOST_TEMP_MAX_BYTES ? /^\s*(cpu|zone) (\d{1,4})(?: energy \d+ \d+)?\s*$/.exec(text) : null
-  if (!answer) return null
-  const zone = answer[1] === 'zone'
-  const cpuC = zone ? plausibleTemp(Number(answer[2]) - 273.15, HOST_ZONE_MIN_C) : plausibleTemp(Number(answer[2]))
+  const [of, degrees] = hostPart(text, /^(cpu|zone) (\d{1,4})$/)
+  if (!of) return null
+  const zone = of === 'zone'
+  const cpuC = zone ? plausibleTemp(Number(degrees) - 273.15, HOST_ZONE_MIN_C) : plausibleTemp(Number(degrees))
   return cpuC === null ? null : { cpuC, ...(zone ? { cpuZone: true as const } : {}) }
 }
 
-/** The energy count in WSL_HOST_TEMP_ARGS' answer (`energy <µWh> <ms>`, by itself or after the
- *  temperature), or null where the host gave none. */
+/** The energy count, or null where the host gave none. */
 export function parseHostEnergy(text: unknown): EnergyCount | null {
-  const answer = typeof text === 'string' && text.length <= WSL_HOST_TEMP_MAX_BYTES ? /(?:^|\d )\s*energy (\d{1,15}) (\d{1,15})\s*$/.exec(text) : null
-  return answer ? { e: Number(answer[1]), t: Number(answer[2]) } : null
+  const [e, t] = hostPart(text, /^energy (\d{1,15}) (\d{1,15})$/)
+  return e ? { e: Number(e), t: Number(t) } : null
+}
+
+/** What Windows had counted of the processor's speed, or null where it gave nothing of it. */
+export function parseHostSpeed(text: unknown): SpeedCount | null {
+  return speedCountOf(hostPart(text, /^speed (\d{1,16}) (\d{1,16}) (\d{1,16})$/).map(Number))
 }
 
 /** One hwmon chip as read: its driver's `name`, and each temperature input's label (null when it
@@ -997,6 +1016,8 @@ export class LinuxSystemReader {
   private readonly hostEnergy = new EnergyMeter()
   private hostAskedAt = Number.NEGATIVE_INFINITY
   private cpuPower: Held<number> | null = null
+  private readonly speed = new SpeedMeter()
+  private baseTriedAt = Number.NEGATIVE_INFINITY
   private battery: Held<BatteryReading> | null = null
   private readonly batteryMeter = new BatteryMeter()
   private batteryTriedAt = Number.NEGATIVE_INFINITY
@@ -1070,7 +1091,7 @@ export class LinuxSystemReader {
     const { gpu, temp, watts, drawn, others } = (this.sparesGpu() ? new HeldGpus() : this.gpus).told(now)
     // Where no GPU says how busy it is none is shown, and it is the hottest's: there is nothing to show it beside.
     const heat = temp ?? (this.gpus.first === null ? this.chipsTemp(null) : null)
-    const snapshot = systemSnapshot({ net: this.net, diskIo: this.diskIo, space: this.space, volumes: this.volumes, gpu, gpus: others, battery: this.battery, temp: heldTemp(this.cpuTemp, heat, now), power: heldPower(this.cpuPower, watts, now, drawn) }, now)
+    const snapshot = systemSnapshot({ net: this.net, diskIo: this.diskIo, space: this.space, volumes: this.volumes, gpu, gpus: others, battery: this.battery, temp: heldTemp(this.cpuTemp, heat, now), power: heldPower(this.cpuPower, watts, now, drawn), speed: this.speed.told(now) }, now)
     if (snapshot && this.swap) snapshot.swap = this.swap
     return snapshot
   }
@@ -1086,6 +1107,7 @@ export class LinuxSystemReader {
     const route = !this.iface || now - this.iface.at >= SYSTEM_CADENCE.routeMs || now < this.iface.at
     jobs.push(this.part('net', () => (route ? this.readRoute().then(() => this.readNet()) : this.readNet())))
     if (due(this.diskIoTriedAt, now, SYSTEM_CADENCE.diskIoMs)) jobs.push(this.part('disk', () => this.readDiskIo(now)))
+    if (this.speed.base === null && due(this.baseTriedAt, now, SPEED_RETRY_MS)) jobs.push(this.part('base', () => this.readBase(now)))
     // On WSL the GPU waits for this one, which says whether it is to be asked.
     const battery = due(this.batteryTriedAt, now, cadenceOf(SYSTEM_CADENCE.batteryMs, watched && this.batteryQuick)) ? this.part('battery', () => this.readBattery(now)) : null
     jobs.push(battery)
@@ -1224,6 +1246,13 @@ export class LinuxSystemReader {
     this.diskIo = { value: { read: Math.round(read / seconds), write: Math.round(write / seconds) }, at }
   }
 
+  /** The base speed, until it is known: over SSH there may be no answer. In WSL it is askHost that brings it. */
+  private async readBase(now: number): Promise<void> {
+    this.baseTriedAt = now
+    const [khz, mhz] = await Promise.all(BASE_PATHS.map(async (path) => numberIn(await this.file(path))))
+    this.speed.base ??= plausibleMhz(khz && khz / 1_000) ?? plausibleMhz(mhz)
+  }
+
   private async readSwap(): Promise<void> {
     const mem = await this.file('/proc/meminfo')
     const total = meminfoBytes(mem, 'SwapTotal')
@@ -1332,9 +1361,9 @@ export class LinuxSystemReader {
     await this.askHost()
   }
 
-  /** On WSL, asks the Windows host for the CPU's energy count, and for its temperature when
+  /** On WSL, asks the Windows host for the CPU's energy count and its speed, and for its temperature when
    *  readTemp wants it. One question at a time: a temperature wanted while one is out goes with
-   *  the next. The answers are the CPU's watts and temperature from then on. Waited for only
+   *  the next. The answers are the CPU's watts, speed and temperature from then on. Waited for only
    *  WSL_HOST_WAIT_MS: no reading waits behind PowerShell starting. */
   private askHost(): Promise<void> {
     if (this.hostBusy || this.wsl === false) return Promise.resolve()
@@ -1352,6 +1381,8 @@ export class LinuxSystemReader {
       const count = parseHostEnergy(answer)
       const watts = count ? this.hostEnergy.note(count) : null
       if (watts !== null) this.cpuPower = { value: watts, at: this.mono() }
+      const speed = parseHostSpeed(answer)
+      if (speed) this.speed.note(speed, this.mono())
       // No answer carries the last figure until it is too old. A zone that is not the CPU's does
       // not: what it said before is dropped at once, as on Windows (src/win-system.ts).
       if (!withTemp || answer === null) return
@@ -1396,7 +1427,8 @@ export class LinuxSystemReader {
       // The number of one that is taken out is given to the next.
       const id = `${card} ${(await this.file(`${device}/device`))?.trim() ?? ''}`
       const asleep = isRuntimeSuspended(await this.file(`${device}/power/runtime_status`))
-      const own = only && !asleep ? null : parseVramTotal(await this.file(`${device}/mem_info_vram_total`))
+      // In bytes: the memory that AMD's driver says it has of its own.
+      const own = only && !asleep ? null : numberIn(await this.file(`${device}/mem_info_vram_total`))
       // One that sleeps and does not say it is another driver's: there would be nothing to show of
       // it awake. One that is awake may be AMD's on an old kernel, and is tried after the others.
       if (own !== null || !asleep) cards.push({ id, own: own ?? 0, asleep, device, says: {} })

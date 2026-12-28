@@ -65,6 +65,7 @@ Everything is read without administrator rights, from what the system already of
 | --- | --- | --- | --- |
 | CPU, whole and per core | Yes | Yes | Yes, performance and efficiency cores apart |
 | CPU temperature | The hottest thermal zone, which may not be the CPU's own sensor | Where the kernel has a sensor | On the chips it knows |
+| CPU speed, now and base | Yes | Only the base, where the kernel tells it. In WSL, both, from its Windows | With an Intel processor, only the base |
 | CPU power | Where Windows has an energy meter | Only in WSL, from its Windows | With an Intel processor |
 | Memory | In use, with Task Manager's breakdown | In use | In use, with its breakdown, pressure and swap |
 | Memory modules | Slots, type, speed, maker and part | The same, with systemd 248 or newer. In WSL, those of its Windows | Type and maker. With an Intel processor, speed and part too, and the slots if one is empty |
@@ -87,7 +88,7 @@ The power in all is that of the processor and of every GPU that says its own, an
 
 - **On real computers**: only Windows and WSL 2, on four of them, one a laptop with a battery and one with an ARM processor, and one Mac with an Intel processor and an AMD GPU. Over SSH, only WSL 2.
 - **On GitHub's virtual machines**: Macs with Apple silicon, and Linux without WSL, on ARM too. They have no battery, and hardly any has a GPU or a sensor.
-- **With invented data only**: the battery of a Mac or of a laptop with Linux, AMD GPUs on Linux, laptops with two GPUs but for the AMD one of that Mac, more than two GPUs, more than three hosts, and [some more](docs/figures.md#what-has-been-tried-and-what-has-not).
+- **With invented data only**: the battery of a Mac or of a laptop with Linux, AMD GPUs on Linux, the base speed of the processor on Linux without WSL, laptops with two GPUs but for the AMD one of that Mac, more than two GPUs, more than three hosts, and [some more](docs/figures.md#what-has-been-tried-and-what-has-not).
 
 If something looks wrong on yours, please say so: **Report a problem**, at the end of **Settings**, begins an [issue](https://github.com/juanvillasanteg/fleetstats/issues) for you.
 

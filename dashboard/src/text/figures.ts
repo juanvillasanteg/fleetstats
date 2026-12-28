@@ -76,6 +76,8 @@ export function split(text: string): { value: string; unit: string } {
 export const watts = (value: number): string => say('unit.watts', { value: brief(value) })
 /** With its sign, for what goes in and out: "+42 W", "−8.1 W", "0 W". */
 export const wattsChange = (value: number): string => (Math.abs(value) < 0.05 ? say('unit.watts', { value: 0 }) : signed(value, watts))
+/** How fast a processor goes, from MHz: "4.21 GHz". */
+export const ghz = (mhz: number): string => say('unit.ghz', { value: figure(mhz / 1_000, 2) })
 export const wattHours = (value: number): string => say('unit.wattHours', { value: brief(value) })
 /** What a battery holds when it is full: "46.2 Wh", or "4,100 mAh" where only that is known. */
 export const batterySize = (value: number, unit: 'Wh' | 'mAh'): string => (unit === 'Wh' ? say('unit.wattHours', { value: figure(value, 1) }) : say('unit.milliampHours', { value }))

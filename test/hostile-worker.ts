@@ -57,7 +57,7 @@ const PARSERS: Record<string, [sample: string, read: (text: string) => unknown]>
   physicalDisks: ['sda nvme0n1 cciss!c0d0', (text) => linux.physicalDisks(text.split(' '))],
   parseGpuBusyPercent: ['12\n', linux.parseGpuBusyPercent],
   parseNvidiaSmi: ['12, 45, 30.50, 1024, 8192, Example GPU 9000, 00000000:01:00.0', (text) => [linux.parseNvidiaSmi(text), linux.pciPlace(text)]],
-  parseHostTemp: ['cpu 61 energy 100000 5000', (text) => [linux.parseHostTemp(text), linux.parseHostEnergy(text)]],
+  parseHostTemp: ['cpu 61 energy 100000 5000 speed 700 800 4500', (text) => [linux.parseHostTemp(text), linux.parseHostEnergy(text), linux.parseHostSpeed(text)]],
   parseMilliC: ['51000\n', linux.parseMilliC],
   hwmonTemps: ['Package id 0', (text) => linux.hwmonTemps([{ name: 'coretemp', inputs: [{ label: text, milli: '51000' }] }, { name: text, inputs: [{ label: null, milli: text }] }])],
   isCpuZone: ['cpu0-thermal', (text) => [linux.isCpuZone(text), linux.isRuntimeSuspended(text)]],

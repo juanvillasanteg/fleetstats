@@ -45,7 +45,7 @@
     <h1><Icon name={part} size={17} /><span class="cut">{title}</span></h1>
     <p class="muted">
       <!-- Only the word is said again when it changes: why it is so does every minute. -->
-      <span class="who">{#if panel.paused}<span>{`${say('fleet.paused')} · `}</span>{/if}<span class={[wrong?.red && 'red']} title={wrong?.why}><span role="status">{wrong?.text}</span>{#if wrong}<span class="spoken">. {wrong.why}</span>{/if}</span>{#if wrong}<span>{' · '}</span>{/if}<span class="cut">{name}</span></span>{#if view.about}<span class="model cut">{` · ${view.about}`}</span>{/if}
+      <span class="who">{#if panel.paused}<span>{`${say('fleet.paused')} · `}</span>{/if}<span class={[wrong?.red && 'red']} title={wrong?.why}><span role="status">{wrong?.text}</span>{#if wrong}<span class="spoken">. {wrong.why}</span>{/if}</span>{#if wrong}<span>{' · '}</span>{/if}<span class="cut">{name}</span></span><span class="chip">{#if view.about}<span class="model cut">{` · ${view.about}`}</span>{/if}{#if view.base}<span class="base">{' · '}<Hint note={view.base} /></span>{/if}</span>
     </p>
   </div>
   {#if timed}<Periods {panel} />{/if}
@@ -89,13 +89,17 @@
 
 <style>
   h1 { display: flex; align-items: center; gap: 7px; }
-  /* With little room the model gets shorter, and goes, to a line that is not seen; then the name is cut, and
-     never how the host is. */
-  p { display: flex; flex-wrap: wrap; height: 15px; overflow: hidden; }
+  /* With little room the model gets shorter, and goes, to a line that is not seen; then so does its base speed; then
+     the name is cut, and never how the host is. */
+  p, .chip { display: flex; flex-wrap: wrap; height: 15px; overflow: hidden; }
   p span { white-space: pre; }
   .who { display: flex; max-width: 100%; }
   .who > :not(.cut) { flex: none; }
-  .model { flex: 1 1 60px; }
+  /* It is as wide as the speed, and takes what is left. The speed is placed before the model, from the right, for
+     that to be the one that does not fit; before both, something that always does. */
+  .chip { flex: 1 0 auto; flex-direction: row-reverse; justify-content: flex-end; }
+  .chip::before { content: ''; height: 100%; }
+  .model { order: 1; width: 0; flex: 1 1 60px; max-width: max-content; }
   nav { flex: none; display: flex; justify-content: space-between; min-height: 44px; padding: 0 10px 10px; }
   .few { justify-content: flex-start; gap: 10px; }
   nav button { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: var(--muted); }

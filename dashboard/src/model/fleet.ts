@@ -95,6 +95,13 @@ export function modelName(name: string | null | undefined): string | null {
   return short || null
 }
 
+/** The speed a processor is sold with, in MHz: what its host reads of it or, where that says nothing, what is in its name,
+ *  as in those of Intel for years: "Intel(R) Core(TM) i7-10700K CPU @ 3.80GHz". */
+export function baseSpeedOf({ system, host }: Pick<MachineView, 'system' | 'host'>): number | null {
+  const named = /@ (\d{1,2}(?:\.\d{1,2})?) ?GHz$/i.exec(host.cpuModel?.trim() ?? '')
+  return system?.speed?.baseMhz ?? (named && Math.round(Number(named[1]) * 1_000))
+}
+
 /** What each history of a host is called here, and the worker's column for it. */
 const FIGURES = { tot: 'cpu', sys: 'cs', user: 'user', mem: 'mem', pressure: 'mem', gpu: 'gpu', vram: 'vram', bat: 'bat', flow: 'bw', down: 'rx', up: 'tx', dr: 'dr', dw: 'dw', cpuw: 'cw', gpuw: 'gw', power: 'watts', cput: 'ct', gput: 'gt' } as const satisfies Record<string, MinuteFigure>
 export type SeriesName = keyof typeof FIGURES

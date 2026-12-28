@@ -1,10 +1,10 @@
 // The processor: its load, each core's, and what uses it.
 import type { MachineView } from '../../../../src/model.ts'
-import { degrees } from '../../text/figures.ts'
+import { degrees, ghz } from '../../text/figures.ts'
 import { say } from '../../text/index.ts'
-import { modelName, seriesOf, userAndSystemOf } from '../fleet.ts'
+import { baseSpeedOf, modelName, seriesOf, userAndSystemOf } from '../fleet.ts'
 import { isAlarming, limitOf } from '../status.ts'
-import { chart, chartOf, graph, noteOf, pairGraph, pairOf, some, type Chart, type CoreGroup, type Host, type Pair, type PanelBlock, type PartView } from '../view.ts'
+import { chart, chartOf, graph, noteOf, pairGraph, pairOf, sentences, some, type Chart, type CoreGroup, type Host, type Pair, type PanelBlock, type PartView } from '../view.ts'
 import { limitsOf } from './limits.ts'
 import { heaviestOf } from './processes.ts'
 import { sensorOf } from './temperature.ts'
@@ -25,6 +25,12 @@ function usage({ machine, guest, fleet }: Host): Chart | null {
     limit: limitOf(machine, 'cpu', fleet.thresholds),
     alarm: isAlarming(machine.health.cpu)
   })
+}
+
+/** The same with how fast it goes now, in a line of its own under how hot it is: beside each other they have no room. */
+function withSpeed({ machine, guest }: Host, whole: Chart): Chart {
+  const speed = guest ? null : some(machine.system?.speed?.mhz, ghz)
+  return speed === null ? whole : { ...whole, note: { text: [whole.note.text, speed].filter(Boolean).join('\n'), why: sentences(whole.note.why, say('why.speed')) } }
 }
 
 /** The same in its two parts, for a host that tells them apart. */
@@ -70,9 +76,11 @@ export const cpu: PartView = {
 
   panel(host) {
     const { host: about, cpu } = host.machine
-    const chart = usage(host)
+    const whole = usage(host)
+    const chart = whole && withSpeed(host, whole)
     return {
       about: modelName(about.cpuModel),
+      base: some(baseSpeedOf(host.machine), (mhz) => noteOf([ghz(mhz), say('why.base')])),
       blocks: [
         ...(chart ? [{ kind: 'load', chart, pair: partsOf(host, chart), height: HEIGHT, loads: cpu.perCore ?? [], groups: groupsOf(host.machine) } as const] : []),
         ...coresOf(host),
