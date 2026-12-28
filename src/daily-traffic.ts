@@ -14,7 +14,8 @@
 //   - it is added once the reading after it goes on from there, so that one that jumps is left out
 //   - if the clock was put back since the one before, nobody knows when that was
 // Each of these can count less than there was, mostly that of some seconds, and none counts anything twice. The
-// adapter in use is looked for once a minute: when it is another one, what that one has moved since is missing.
+// adapter in use is not looked for with every reading: when it is another one, what that one has moved since is
+// missing.
 //
 // While Orca is closed the counters go on. Opened again on the same day, what they have gone up is of that
 // day. With a midnight on the way nobody knows how much was before it, and it is left out.

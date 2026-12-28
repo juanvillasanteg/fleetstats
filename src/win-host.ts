@@ -19,11 +19,13 @@
 //          lists and the modified list)
 //   net    the adapter that is up, is neither loopback nor a tunnel, and has a default gateway
 //          (the first with an IPv4 one): its name and cumulative bytes received and sent
-//          (System.Net.NetworkInformation); {} when there is none. To find it .NET lists every
-//          adapter there is, which takes tens of ms of processor, against a few to read one
-//   nic    the same of the adapter that `net` found last, and nothing else: null if none was found
-//          or it is not there any more. Nor is it said to be up or not, which .NET only knows of
-//          those it lists
+//          (System.Net.NetworkInformation), or neither when there is none. To find it .NET lists every
+//          adapter there is, which takes 80 ms of processor with 11 of them, against 0.3 to read one.
+//          And how many adapters, addresses and routes there are (`k`), which is another count when a
+//          network comes or goes; null where that cannot be read. They are counted before the list, for
+//          what changes meanwhile to be seen the next time
+//   nic    the same of the adapter that `net` found last, without listing any: null if it is not there
+//          any more. Nor is it said to be up or not, which .NET only knows of those it lists
 //   disk   cumulative bytes read and written over every physical disk: the raw values of the
 //          PhysicalDisk counters "Disk Read Bytes/sec" and "Disk Write Bytes/sec", instance _Total
 //   vol    each local fixed volume that is mounted, at a drive letter or in a folder (CIM's
@@ -166,7 +168,16 @@ function FmJson($value) {
   ConvertTo-Json -InputObject $value -Compress -Depth 4
 }
 
+function FmCount {
+  try {
+    $g = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
+    $n = foreach ($s in $g.GetIPv4GlobalStatistics(), $g.GetIPv6GlobalStatistics()) { $s.NumberOfInterfaces, $s.NumberOfIPAddresses, $s.NumberOfRoutes }
+    $n -join ' '
+  } catch { $null }
+}
+
 function FmNet {
+  $k = FmCount
   $pick = $null
   $spare = $null
   foreach ($i in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
@@ -185,15 +196,14 @@ function FmNet {
   }
   if ($null -eq $pick) { $pick = $spare }
   $global:fmNic = $pick
-  if ($null -eq $pick) { return '{}' }
-  FmNic
+  FmNic $k
 }
 
-function FmNic {
-  if ($null -eq $global:fmNic) { return $null }
+function FmNic($k = (FmCount)) {
+  if ($null -eq $global:fmNic) { return FmJson @{ k = $k } }
   try {
     $s = $global:fmNic.GetIPStatistics()
-    FmJson @{ n = $global:fmNic.Name; rx = $s.BytesReceived; tx = $s.BytesSent }
+    FmJson @{ n = $global:fmNic.Name; rx = $s.BytesReceived; tx = $s.BytesSent; k = $k }
   } catch { $global:fmNic = $null }
 }
 

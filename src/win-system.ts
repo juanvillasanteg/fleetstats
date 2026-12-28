@@ -4,8 +4,10 @@
 //
 //   network   `nic` every reading (5 s), for the adapter that is up and has a default gateway:
 //             bytes in and out per second from the adapter's cumulative 64-bit counters. Which one
-//             that is, `net` says about once a minute, and at once when its counters fail, go back or
-//             stop; and with no network, about every 30 s
+//             that is, `net` says in the same reading when its counters fail or go back, and within
+//             10 s when they stop or when there are more or fewer adapters, addresses or routes than
+//             there were, which `nic` counts; and every 10 minutes. Where they cannot be counted, about
+//             once a minute, and with no network every 30 s
 //   disk      `statfs` of the system drive about once a minute (no request): the volume's size,
 //             and used = size − what is free to this user;
 //             `disk` about every 20 s: bytes read and written per second over every physical
@@ -79,7 +81,16 @@ const REQUEST_TIMEOUT_MS = 10_000
 /** For how long the counters of the adapter in use have to stay as they were, after moving, for it to be looked
  *  for again: a reading of every 5 s, and some of those of a panel that asks for one a second. */
 const STILL_MS = 4_500
-/** How often an adapter is looked for while there is none. */
+/** How often the adapter in use is looked for, or one while there is none, when nothing says that there is another.
+ *  The count stays the same when Windows only puts another of the same adapters first. It can too when one goes as
+ *  another comes, but then the counters of the one that goes stop. */
+const ADAPTER_MS = 10 * 60_000
+/** The least there is between two lists made because the count is another or the counters stop. Virtual machines and
+ *  containers can change that count again and again, and a quiet network stops now and then: at worst that is 6
+ *  lists a minute, under 1% of one core with 11 adapters. A network that takes some seconds to connect, first its
+ *  address and then its gateway, is seen whole by then. */
+const LISTS_APART_MS = 10_000
+/** How often it is looked for where they cannot be counted, while there is none. */
 const OFFLINE_MS = 30_000
 /** The memory figures are dropped once this old (a reading is every 5 s). */
 const WIN_MEMORY_MAX_AGE_MS = 12_000
@@ -103,6 +114,11 @@ export function parseNetAnswer(answer: unknown): { name: string; rx: number; tx:
   return { name: a.n.slice(0, ADAPTER_NAME_MAX), rx: a.rx, tx: a.tx }
 }
 
+/** How many adapters, addresses and routes there are, as `net` and `nic` say it: only to tell it from another. */
+function countIn(answer: unknown): string | null {
+  const count = record(answer)?.k
+  return typeof count === 'string' ? count : null
+}
 
 /** `disk`'s answer, `{ r, w }`: cumulative bytes read and written over every physical disk. */
 export function parseDiskAnswer(answer: unknown): { read: number; write: number } | null {
@@ -385,8 +401,10 @@ export class WindowsSystemReader {
    *  asked for then, and what they last read is carried until it is too old. */
   private readonly heavyAllowed: () => boolean
   private netCounters: { name: string; rx: number; tx: number; at: number } | null = null
-  /** When the adapter in use was last looked for, and whether there was one. */
-  private adapter = { at: Number.NEGATIVE_INFINITY, found: false }
+  /** When the adapter in use was last looked for, whether there was one, and countIn then. */
+  private adapter: { at: number; found: boolean; count: string | null } = { at: Number.NEGATIVE_INFINITY, found: false, count: null }
+  /** When `net` was last asked, whether it answered or not. */
+  private listedAt = Number.NEGATIVE_INFINITY
   /** When its counters were last seen to move. */
   private movedAt = Number.NEGATIVE_INFINITY
   private net: Held<NetReading> | null = null
@@ -549,18 +567,21 @@ export class WindowsSystemReader {
     const now = this.mono()
     if (last && tooSoonForRate(last.at, now)) return
     // Finding the adapter costs far more than its counters (src/win-host.ts), and it is nearly always the same.
-    const { at: soughtAt, found } = this.adapter
-    const isDue = due(soughtAt, now, found ? SYSTEM_CADENCE.routeMs : OFFLINE_MS)
-    if (!found && !isDue) return
-    let counters = isDue ? null : parseNetAnswer(await this.ask('nic'))
+    const { at: soughtAt, found, count } = this.adapter
+    const isDue = due(soughtAt, now, count !== null ? ADAPTER_MS : found ? SYSTEM_CADENCE.routeMs : OFFLINE_MS)
+    if (!found && !isDue && count === null) return
+    const told = isDue ? null : await this.ask('nic')
+    let counters = parseNetAnswer(told)
     // One that is not connected any more is not said to be: its counters stop.
     const hasStopped = counters?.rx === last?.rx && counters?.tx === last?.tx && this.movedAt > soughtAt && now - this.movedAt >= STILL_MS
+    const isAnother = told !== null && count !== null && countIn(told) !== count
     const wentBack = counters && last && (counters.rx < last.rx || counters.tx < last.tx)
-    if (!counters || hasStopped || wentBack) {
+    if (isDue || (found && !counters) || wentBack || ((hasStopped || isAnother) && due(this.listedAt, now, LISTS_APART_MS))) {
+      this.listedAt = now
       const answer = await this.ask('net')
-      counters = parseNetAnswer(answer)
-      // One that failed is asked again with the next reading.
-      if (answer !== null) this.adapter = { at: now, found: counters !== null }
+      // One that failed is asked again. Meanwhile the counters that `nic` gave are good, unless they are of another.
+      if (answer !== null || wentBack) counters = parseNetAnswer(answer)
+      if (answer !== null) this.adapter = { at: now, found: counters !== null, count: countIn(answer) }
     }
     const at = this.mono()
     // There is nothing to show, and what was shown grows old.

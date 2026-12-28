@@ -65,7 +65,7 @@ describe('the counters', () => {
     }))
 })
 
-describe('on Windows, which looks for its adapter once a minute and reads only its counters in between', () => {
+for (const counts of [true, false]) describe(`on Windows, which looks for its adapter ${counts ? 'when there is one more or one less' : 'once a minute where it cannot count them'} and reads only its counters in between`, () => {
   /** A computer whose adapters all go on, whichever is in use, with a reading every 5 s. */
   async function windows() {
     let t = 0
@@ -76,7 +76,8 @@ describe('on Windows, which looks for its adapter once a minute and reads only i
       if (command !== 'net' && command !== 'nic') return null
       asked[command] += 1
       if (command === 'net') found = inUse
-      return found in adapters ? { n: found, ...adapters[found]! } : command === 'net' ? {} : null
+      const k = counts ? `${Object.keys(adapters).length} 9 30` : null
+      return found in adapters ? { n: found, ...adapters[found]!, k } : command === 'net' ? { k } : null
     }
     const reader = new WindowsSystemReader({ platform: 'win32', env: {}, mono: () => t, statfs: () => null, host: { request } })
     const traffic = new DailyTraffic({ storage: { get: async () => null, set: async () => undefined }, now: () => NINE + t, log: () => undefined })
@@ -111,7 +112,7 @@ describe('on Windows, which looks for its adapter once a minute and reads only i
     await pc.read(40, { 'Wi-Fi': MB })
     const after = pc.received()
     assert.ok(after <= 60 * MB && after >= 55 * MB, `${after / MB} of 60 MB`)
-    // It goes on, as with the two connected: for a minute at most what it moves is still counted, which it did move.
+    // It goes on, as with the two connected: until it is looked for what it moves is still counted, which it did move.
     pc.use('Ethernet 2')
     await pc.read(40, { 'Ethernet 2': MB, 'Wi-Fi': MB })
     const back = pc.received() - after
