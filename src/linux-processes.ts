@@ -49,19 +49,22 @@
 // Kernel threads (kthreadd, pid 2, and its children) are left out: they have no memory of their
 // own, and nobody would look for them here.
 //
-// Cost: two small reads, one `stat` and one link read for each process, never more than 64
-// processes at once. With 520 processes, in WSL 2 on a desktop and in the Node that Orca has, one
-// reading takes about 90 ms of CPU (user + system, the threads that read the files included) and 50 ms
-// from start to end. With 1,000, in a Linux virtual machine on an Apple M1 Max, it never held the
-// event loop for more than about 5 ms. The reads are asynchronous although the same pass with
-// synchronous ones takes about 11 ms of CPU: a read that stalls in the kernel (a computer out of
-// memory) then stalls one reading, which is given up on after 5 s, and not the worker and its
-// beacon. Nothing runs between requests: no child process, no stream, no timer but the deadline
-// of a reading under way.
+// Cost: two small reads, one `stat` and one link read for each process, never more than 32
+// processes at once. With 260 processes, in WSL 2 on a desktop, one reading takes about 20 ms of CPU
+// (user + system, the threads that read the files included) and 8 ms from start to end in Orca's own
+// program, and 101 and 67 ms in Node. It never held the event loop for more than about 2 ms, and 5 in
+// Node, with 5,000 processes either. Nothing runs between requests: no child process, no stream, no
+// timer but the deadlines of a reading under way.
+//
+// The same pass with synchronous reads takes about 12 ms, and is not done: one that stalls would stop
+// the worker, its beacon and its alerts. Any can, on a computer out of memory. And `stat` and `statm`
+// hold on to the memory of the process for a moment: if it ends just then, whoever reads is left to
+// take it apart (`mmput` in the kernel), and to wait for what it had asked of a disk. So all are read
+// on other threads, and a process that does not answer is left out of the lists until it does (inTime).
 import { readlink, stat as statPath } from 'node:fs/promises'
 import os from 'node:os'
 import { performance } from 'node:perf_hooks'
-import { listDir, MAX_FILE_BYTES, readBytesBounded, readTextBounded, type ReadDir, type ReadFile } from './linux-system.ts'
+import { listDir, MAX_FILE_BYTES, readBytesBounded, readKernelLine, readTextBounded, type ReadDir, type ReadFile } from './linux-system.ts'
 import type { ProcessRow } from './model.ts'
 import { LIST_CACHE_MS, MAX_PROCESSES, NAME_MAX, oneLineName, USER_MAX, type ProcessTable, type Timers } from './processes.ts'
 
@@ -76,8 +79,8 @@ export const PASSWD_PATH = '/etc/passwd'
 export const CLOCK_TICKS_PER_SECOND = 100
 /** The page size used when /proc/self/auxv cannot be read: x86's, and most arm64 kernels'. */
 export const FALLBACK_PAGE_BYTES = 4096
-/** How many processes are read side by side. */
-export const READ_BATCH = 64
+/** How many processes are read side by side: with more, what comes at once holds the event loop for longer. */
+export const READ_BATCH = 32
 /** A reading that has not finished after this long is answered as failed. */
 export const READ_DEADLINE_MS = 5_000
 /** /proc/<pid>/stat is one line of 52 fields: a few hundred bytes. */
@@ -429,6 +432,8 @@ export type FoundProcess = { stat: ProcStat; pages: Pages | null; uid: number | 
  */
 export class LinuxProcessSampler {
   private readonly readFile: ReadFile
+  /** For the two files of each process. */
+  private readonly readLine: ReadFile
   private readonly readProcesses: () => Promise<{ found: FoundProcess[]; total?: number } | null>
   private readonly readPageBytes: () => Promise<number | null>
   private readonly readDir: ReadDir
@@ -448,9 +453,12 @@ export class LinuxProcessSampler {
   private pageBytes: number | null = null
   private users: { byUid: Map<number, string>; at: number } | null = null
   private boot: { seconds: number | null; at: number } | null = null
+  /** The processes whose files are being read, or have not answered since. */
+  private readonly unanswered = new Set<number>()
 
   constructor(deps: LinuxProcessSamplerDeps = {}) {
-    this.readFile = deps.readFile ?? ((path, oneLine) => readTextBounded(path, MAX_FILE_BYTES, oneLine))
+    this.readFile = deps.readFile ?? ((path) => readTextBounded(path))
+    this.readLine = deps.readFile ?? readKernelLine
     this.readProcesses = deps.readProcesses ?? (async () => ({ found: await this.processesInProc() }))
     const readBytes = deps.readBytes ?? ((path) => readBytesBounded(path, AUXV_MAX_BYTES))
     this.readPageBytes = deps.readPageBytes ?? (async () => parseAuxvPageSize(await readBytes(AUXV_PATH)))
@@ -497,24 +505,22 @@ export class LinuxProcessSampler {
     const cached = this.table
     const now = this.mono()
     if (cached && now - cached.at < LIST_CACHE_MS && now >= cached.at) return Promise.resolve(cached.table)
-    // One reading, shared by every caller while it runs.
+    // One reading, shared by every caller while it runs: none starts beside one that overruns.
     this.reading ??= this.readTable()
       .catch(() => null)
       .finally(() => {
         this.reading = null
       })
-    return this.withDeadline(this.reading)
+    return this.withDeadline(this.reading, this.deadlineMs)
   }
 
-  /** The reading's answer, or null once `deadlineMs` has passed. A reading that overruns is
-   *  left to finish (later callers join it, each for no longer than the deadline) rather than
-   *  have a second one start beside it. */
-  private withDeadline(reading: Promise<ProcessTable | null>): Promise<ProcessTable | null> {
+  /** What `reading` gives, or null once `ms` have passed. One that overruns is left to finish. */
+  private withDeadline<T>(reading: Promise<T | null>, ms: number): Promise<T | null> {
     return new Promise((resolve) => {
-      const timer = this.timers.setTimeout(() => resolve(null), this.deadlineMs)
-      void reading.then((table) => {
+      const timer = this.timers.setTimeout(() => resolve(null), ms)
+      void reading.then((answer) => {
         this.timers.clearTimeout(timer)
-        resolve(table)
+        resolve(answer)
       })
     })
   }
@@ -572,10 +578,21 @@ export class LinuxProcessSampler {
     const pids = pidsOf(await this.dir(PROC_PATH)).slice(0, MAX_PIDS_READ)
     const found: FoundProcess[] = []
     for (let i = 0; i < pids.length && found.length < MAX_PROCESSES; i += READ_BATCH) {
-      const batch = await Promise.all(pids.slice(i, i + READ_BATCH).map((pid) => this.readProcess(pid)))
+      const batch = await Promise.all(pids.slice(i, i + READ_BATCH).map((pid) => this.inTime(pid)))
+      // None answers any more: the rest would only wait behind them, and come all at once.
+      if (this.unanswered.size >= READ_BATCH) return []
       for (const one of batch) if (one) found.push(one)
     }
     return found
+  }
+
+  /** One process, or null too when it does not answer in a fifth of what the whole list may take. The list goes
+   *  on without it, and so do the next ones until it answers: each read that hangs keeps one of the few threads
+   *  there are for files. */
+  private async inTime(pid: number): Promise<FoundProcess | null> {
+    if (this.unanswered.has(pid)) return null
+    this.unanswered.add(pid)
+    return this.withDeadline(this.readProcess(pid).finally(() => this.unanswered.delete(pid)), this.deadlineMs / 5)
   }
 
   /** One process, or null: a kernel thread, or one that ended between the listing of /proc and
@@ -583,9 +600,9 @@ export class LinuxProcessSampler {
    *  owner and its executable's name are asked for side by side, in this same step, so a process
    *  takes one place in its batch from start to end. */
   private async readProcess(pid: number): Promise<FoundProcess | null> {
-    const stat = parseProcStat(await this.file(`${PROC_PATH}/${pid}/stat`, true))
+    const stat = parseProcStat(await this.file(`${PROC_PATH}/${pid}/stat`, this.readLine))
     if (!stat || stat.pid !== pid || isKernelThread(stat)) return null
-    const [statm, uid, exe] = await Promise.all([this.file(`${PROC_PATH}/${pid}/statm`, true), this.ownerOf(pid), this.exeNameOf(pid)])
+    const [statm, uid, exe] = await Promise.all([this.file(`${PROC_PATH}/${pid}/statm`, this.readLine), this.ownerOf(pid), this.exeNameOf(pid)])
     return { stat, pages: parseStatm(statm), uid, exe }
   }
 
@@ -609,9 +626,9 @@ export class LinuxProcessSampler {
     }
   }
 
-  private async file(path: string, oneLine = false): Promise<string | null> {
+  private async file(path: string, read = this.readFile): Promise<string | null> {
     try {
-      const text = await this.readFile(path, oneLine)
+      const text = await read(path)
       return typeof text === 'string' ? text : null
     } catch {
       return null
