@@ -12,7 +12,7 @@
 //                                               PATH that is Node itself, and not a script that starts it
 //
 // For Linux and Macs, which is what can be read. It needs `sshd`, which both have or can install.
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createConnection, createServer } from 'node:net'
@@ -30,7 +30,7 @@ import { isAppleChip, readMacAbout } from '../src/mac-about.ts'
 import { MacSystemReader, SYSTEM_CADENCE, systemRunBounded } from '../src/mac-system.ts'
 import type { Adapter, MacSystem, NetCount, SshTo } from '../src/model.ts'
 import { decodeProcessLine } from '../src/process-line.ts'
-import { problemOf, sshReader } from '../src/ssh.ts'
+import { problemOf, sshReader, startSsh, type StartSsh } from '../src/ssh.ts'
 import { alive, until } from '../test/helpers.ts'
 import { check, checkAll, LastTwo, ownCpu, ownMemory, patient, run, settled, sleep, startChild, startOf, used, within, work, type Verdict } from './smoke.ts'
 
@@ -59,7 +59,13 @@ const port = await freePort()
 for (const key of ['host', 'key', 'other', 'with words']) execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', key === 'with words' ? 'some words' : '', '-f', at(key)])
 /** The addresses of this computer that no other can reach: an IPv6 one too, where there is. */
 const own = Object.values(os.networkInterfaces()).flat().flatMap((one) => (one?.address === '127.0.0.1' || one?.address === '::1' ? one.address : []))
-writeFileSync(at('sshd_config'), [`Port ${port}`, ...own.map((address) => `ListenAddress ${address}`), `HostKey ${at('host')}`, `AuthorizedKeysFile ${at('key.pub')}`, 'PidFile none', 'StrictModes no', 'UsePAM no', 'PasswordAuthentication no', 'KbdInteractiveAuthentication no'].join('\n'))
+writeFileSync(at('sshd_config'), [`Port ${port}`, ...own.map((address) => `ListenAddress ${address}`), `HostKey ${at('host')}`, `AuthorizedKeysFile ${at('key.pub')}`, 'PidFile none', 'StrictModes no', 'UsePAM no', 'PasswordAuthentication no', 'KbdInteractiveAuthentication no', 'MaxStartups 100'].join('\n'))
+/** Every way to fail is tried at once here, and from one address, which is what `sshd` defends itself from: it cuts
+ *  some of those that come while ten have not logged in yet (MaxStartups, above) and, from OpenSSH 9.8 on, for a while,
+ *  all of who has failed several times. One that is cut has seen no key, and what was wrong with it cannot be told.
+ *  An earlier `sshd` does not know of the second, and would not start with it. */
+const NO_PENALTIES = 'PerSourcePenalties=no'
+if (!/Bad configuration option/.test(spawnSync('/usr/sbin/sshd', ['-t', '-f', at('sshd_config'), '-o', NO_PENALTIES], { encoding: 'utf8' }).stderr)) appendFileSync(at('sshd_config'), `\n${NO_PENALTIES}`)
 writeFileSync(at('known'), own.map((address) => `[${address}]:${port} ${readFileSync(at('host.pub'), 'utf8')}`).join(''))
 writeFileSync(at('none'), '')
 writeFileSync(at('changed'), `[127.0.0.1]:${port} ${readFileSync(at('other.pub'), 'utf8')}`)
@@ -379,28 +385,47 @@ async function main(): Promise<void> {
   await fails('bad-config')
   const more = await left()
   check(more === 0, `and nothing of those either (${more})`)
+  if (mistold) console.log(`     what sshd wrote:\n${unnamed(said).trim()}`)
 }
+
+/** Without the name of who runs this, which `ssh` and `sshd` write: it may end up in a log that others read. */
+const unnamed = (text: string): string => text.replaceAll(os.userInfo().username, '<me>')
+/** A connection that fails was told as something else: then what `sshd` wrote is shown too. */
+let mistold = false
 
 /** That connecting as `alias` ends with the problem it is called after, or another. On a busy computer
  *  `ssh` may give up before the program or the shell it waits for has started: then it is tried again, with
  *  more seconds each time. */
 async function fails(alias: string, why = alias, how = '', to: SshTo = { alias }): Promise<void> {
   let problem = ''
+  let wrote = ''
+  /** The `ssh` of the plugin, and what it writes, which the plugin shows nobody. */
+  const overheard: StartSsh = (args) => {
+    const ssh = startSsh(args)
+    ssh.stderr.on('data', (text) => (wrote += String(text)))
+    return ssh
+  }
   for (const seconds of [null, 20, 40]) {
     // It is started before this goes on, with what there is here by then.
     if (seconds) process.env.FLEETSTATS_SMOKE_WAIT = String(seconds)
     else delete process.env.FLEETSTATS_SMOKE_WAIT
-    const one = sshReader(to, null, seconds ? { patience: { readMs: (seconds + 20) * 1_000 } } : {})
+    wrote = ''
+    const one = sshReader(to, null, { start: overheard, patience: seconds ? { readMs: (seconds + 20) * 1_000 } : {} })
     problem = await one.read().then(() => 'none', problemOf)
     one.close()
     if (problem === why || !LATE.has(problem)) break
+  }
+  if (problem !== why) {
+    // Whether it was `ssh` that wrote something else, or what it wrote that was taken for another thing, or lost.
+    console.log(`     ${alias}${how}: ssh wrote ${wrote === '' ? 'nothing' : `this\n${unnamed(wrote).trim()}`}`)
+    mistold = true
   }
   check(problem === why, `a connection that fails: ${alias}${how}${problem === why ? '' : `: it says ${problem}, not ${why}`}`)
 }
 
 await run(
   () => main().catch((error) => {
-    console.log(said)
+    console.log(unnamed(said))
     throw error
   }),
   () => {

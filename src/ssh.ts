@@ -141,7 +141,8 @@ function sshFolders(env: NodeJS.ProcessEnv, platform: string = process.platform)
   return [...pathFolders(windows ? readEnv(env, 'PATH') : env.PATH, platform), windows ? path.win32.join(systemRoot(env), 'System32', 'OpenSSH') : '/usr/bin']
 }
 
-const startSsh: StartSsh = (args) => {
+/** The `ssh` of this computer, as the plugin starts it. */
+export const startSsh: StartSsh = (args) => {
   const env = { ...process.env }
   if (process.platform === 'win32' && !env.ProgramData && !env.PROGRAMDATA) {
     env.ProgramData = `${env.SystemDrive || env.SYSTEMDRIVE || 'C:'}\\ProgramData`
