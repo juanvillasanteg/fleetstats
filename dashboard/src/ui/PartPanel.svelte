@@ -99,7 +99,9 @@
      that to be the one that does not fit; before both, something that always does. */
   .chip { flex: 1 0 auto; flex-direction: row-reverse; justify-content: flex-end; }
   .chip::before { content: ''; height: 100%; }
-  .model { order: 1; width: 0; flex: 1 1 60px; max-width: max-content; }
+  .model { order: 1; width: 0; flex: 1 1 60px; }
+  /* For the speed to come right after it. The pixel is for the edge of its last letter, which goes out of its width. */
+  .model:not(:last-child) { max-width: max-content; padding-right: 1px; margin-right: -1px; }
   nav { flex: none; display: flex; justify-content: space-between; min-height: 44px; padding: 0 10px 10px; }
   .few { justify-content: flex-start; gap: 10px; }
   nav button { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: var(--muted); }
