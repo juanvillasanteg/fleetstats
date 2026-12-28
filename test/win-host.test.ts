@@ -317,16 +317,29 @@ Add-Member -InputObject $wifi -MemberType ScriptMethod -Name GetIPProperties -Va
 Add-Member -InputObject $wifi -MemberType ScriptMethod -Name GetIPStatistics -Value { $this.carried += 100; if ($this.carried -gt 300) { throw 'gone' }; @{ BytesReceived = $this.carried; BytesSent = $lists } }
 function Adapters { $global:lists++; $wifi }
 `
-      const script = ADAPTERS + HOST_SCRIPT.replace('[System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()', '(Adapters)')
-      const wifi = (rx: number) => ({ n: 'Wi-Fi', rx, tx: 1 })
-      assert.deepEqual(await said(script, 'nic', 'net', 'nic', 'nic', 'nic', 'nic'), [null, wifi(100), wifi(200), wifi(300), null, null])
-      assert.deepEqual(await said(script.replace("'Up'; NetworkInterfaceType", "'Down'; NetworkInterfaceType"), 'net', 'nic'), [{}, null], 'with no network')
+      const LIST = '[System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()'
+      const COUNTS = '[System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()'
+      // There is one address more each time that they are counted.
+      const PROPERTIES = `
+$global:addresses = 0
+$properties = New-Object PSObject
+Add-Member -InputObject $properties -MemberType ScriptMethod -Name GetIPv4GlobalStatistics -Value { $global:addresses++; @{ NumberOfInterfaces = 4; NumberOfIPAddresses = $global:addresses; NumberOfRoutes = 30 } }
+Add-Member -InputObject $properties -MemberType ScriptMethod -Name GetIPv6GlobalStatistics -Value { @{ NumberOfInterfaces = 5; NumberOfIPAddresses = 9; NumberOfRoutes = 40 } }
+`
+      const script = ADAPTERS + PROPERTIES + HOST_SCRIPT.replace(LIST, '(Adapters)').replace(COUNTS, '$properties')
+      const k = (addresses: number): string => `4 ${addresses} 30 5 9 40`
+      const wifi = (rx: number, addresses: number) => ({ n: 'Wi-Fi', rx, tx: 1, k: k(addresses) })
+      assert.deepEqual(await said(script, 'nic', 'net', 'nic', 'nic', 'nic', 'nic'), [{ k: k(1) }, wifi(100, 2), wifi(200, 3), wifi(300, 4), null, { k: k(6) }])
+      const off = script.replace("'Up'; NetworkInterfaceType", "'Down'; NetworkInterfaceType")
+      assert.deepEqual(await said(off, 'net', 'nic'), [{ k: k(1) }, { k: k(2) }], 'with no network')
+      assert.deepEqual(await said(off.replace('$properties = New-Object PSObject', '$properties = $null').replace(/Add-Member -InputObject \$properties.*/g, ''), 'net', 'nic'), [{ k: null }, { k: null }], 'and where they cannot be counted')
     })
 
-    test('those of this computer: the same adapter, and its counters go on', async () => {
-      const [found, again] = (await said(HOST_SCRIPT, 'net', 'nic')) as ({ n: string; rx: number; tx: number } | null)[]
-      assert.equal(again?.n, found?.n)
-      if (found && again) assert.ok(again.rx >= found.rx && again.tx >= found.tx)
+    test('those of this computer: the same adapter, its counters go on, and how many there are can be told', async () => {
+      const [found, again] = (await said(HOST_SCRIPT, 'net', 'nic')) as { n?: string; rx?: number; tx?: number; k: string }[]
+      assert.equal(again!.n, found!.n)
+      if (found!.n) assert.ok(again!.rx! >= found!.rx! && again!.tx! >= found!.tx!)
+      for (const { k } of [found!, again!]) assert.match(k, /^[1-9]\d*( \d+){5}$/)
     })
   })
 

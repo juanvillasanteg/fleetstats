@@ -68,7 +68,7 @@ What the [table of the README](../README.md#what-is-read-on-each-system) does no
 What it moves each day is in its panel: today, yesterday, the last 7 and 30 days, and a bar for each day. It is what the adapter in use counts. With a VPN that is its own adapter or the one under it, as the system says, and never both.
 
 - **Each computer counts its own**, by its own calendar. A host over SSH is counted from this computer, by its calendar and only while it is read, also when it is paired.
-- **When in doubt it counts less, and never more.** What was moved while Orca was closed is counted only when it is known to be of today. Up to a minute can be missed when another adapter takes its place, and up to five when the computer is cut off.
+- **When in doubt it counts less, and never more.** What was moved while Orca was closed is counted only when it is known to be of today. Up to a minute can be missed when another adapter takes its place, or ten on Windows if both were connected already, and up to five when the computer is cut off.
 - **A day that was not counted has no bar and no figure**, and a total says how many days it has: "2 of 30 days".
 - **If you travel**, a day that is over stays as it was. The next ones are of the new time zone, at the latest once Orca has started again.
 
