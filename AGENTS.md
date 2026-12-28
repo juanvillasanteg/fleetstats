@@ -96,7 +96,7 @@ Only when the maintainer asks. Orca lists the newest `vX.Y.Z` tag within the hou
 1. Choose the version (below). `git fetch --tags`, because the tags are not on `main` and do not come by themselves, and then `git log --format=%s <last tag>..main` has the title of every change since the last one.
 2. Raise `version` in `orca-plugin.json`. It is the only place that has it: the panel takes it from there when it is built.
 3. Add the version to `CHANGELOG.md`, in words for the people who use it: the titles are only a reminder. Say so if Orca will ask to approve the update. This is also the text of the release.
-4. If the panel looks different, run `npm run media` for the cover and the screenshots. They are of the dark theme, and one of the light one.
+4. If the panel looks different, run `npm run media` for the cover and the screenshots. They are of the dark theme, and one of the light one. It makes `.github/social.png` too, which GitHub shows with a link to the repository: only the maintainer can put it there, in its Settings, under Social preview.
 5. Build the panel and commit it all together, `dashboard/dist` included, in a pull request like any other.
 6. Once it is in `main`, rehearse: `gh workflow run release.yml`. It runs the CI on every system, checks the version and shows the text, and publishes nothing.
 7. Publish: `gh workflow run release.yml -f publish=true`. It checks everything again and makes the tag and the release, unless something has been merged since it started. Within the hour, look at `https://orca.dev/plugins/juanvillasanteg/fleetstats`. If it says `under-review`, somebody at Orca has to look at it first: ask for it in an issue of `stablyai/orca-community-plugins`, with what the worker runs and why.
