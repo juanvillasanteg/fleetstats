@@ -4642,6 +4642,30 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.equal(await one(2).locator('.plot').getAttribute('tabindex'), '0', 'and it goes back to this one')
     }))
 
+  test('going from one core to any other, the time of what is pointed at stays in the heading', () =>
+    on({ ...at('local', 'cpu'), clock: true }, async (page) => {
+      await page.waitForFunction(() => document.querySelectorAll('[data-layer="part"] li .mean').length > 16)
+      const time = (): Promise<string> => page.locator(`${coresCard} h2 small`).first().innerText()
+      /** Leaves a core and enters another at once, with nothing drawn between them, as a quick pointer does. */
+      const go = (from: number | null, to: number | null): Promise<void> =>
+        page.locator(`${coresCard} li .plot`).evaluateAll((plots, [from, to]) => {
+          if (from !== null) plots[from - 1]!.dispatchEvent(new PointerEvent('pointerleave'))
+          if (to === null) return
+          const { x, y } = plots[to - 1]!.getBoundingClientRect()
+          plots[to - 1]!.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: x + 4, clientY: y + 8 }))
+        }, [from, to] as const)
+      let last: number | null = null
+      for (const core of [9, 3, 12, 1]) {
+        await go(last, core)
+        await later(page)
+        assert.match(await time(), /^\d\d:\d\d-\d\d:\d\d\nup to \d+%$/, `core ${core}, from ${last}`)
+        last = core
+      }
+      await go(last, null)
+      await later(page)
+      assert.equal(await time(), '', 'and none once nothing is pointed at')
+    }))
+
   test('the map of cores has the last half hour as it opens, asked for once and only then', () =>
     on({ ...mapped('linux-amd'), clock: true }, async (page) => {
       await read(page)
