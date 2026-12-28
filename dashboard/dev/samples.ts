@@ -259,7 +259,8 @@ export function host(kind: Kind, now: number, every = 5_000): MachineView {
       total, used: (percent / 100) * total, available: (1 - percent / 100) * total, percent, source: basic ? 'orca' : 'beacon', reliable: true,
       ...(kind.memoryKind ? { kind: kind.memoryKind, pressurePercent: pressure, ...(macMemory ? { mac: macMemory } : {}) } : {})
     },
-    load: null,
+    // Windows has none.
+    load: kind.platform === null || kind.platform === 'win32' ? null : { one: 2.04, five: 2.52, fifteen: 3.91 },
     health: healthOf(last(cpu), pressure, basic),
     beacon: { state: basic ? 'absent' : 'fresh', ageMs: 1_000, seq: 1, pluginKey: null, remotePlugin: basic ? (kind.plugin ?? 'absent') : 'running' },
     ...(basic && { basicSince: now - 30 * MIN }),

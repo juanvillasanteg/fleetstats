@@ -304,6 +304,14 @@ describe('the processor', () => {
     assert.deepEqual(blockOf(panel.blocks, 'cores')!.groups, [{ name: 'Performance', start: 4, count: 10 }, { name: 'Efficiency', start: 0, count: 4 }])
     assert.equal(panel.about, 'Apple M4 Pro')
   })
+  test('the load average of a host with Linux or of a Mac is not told, nor is there a card for it', () => {
+    for (const [scene, id, blocks] of [['three', 'linux-amd', 'load cores heaviest'], ['macs', 'mac-intel', 'load cores heaviest'], ['one', 'local', 'load cores heaviest'], ['odd', 'local', 'load cores heaviest'], ['sparse', 'basic', 'load heaviest']] as const) {
+      const { host, machine } = named(scene, id)
+      assert.deepEqual(machine.load, { one: 2.04, five: 2.52, fifteen: 3.91 }, `${id} says it`)
+      assert.equal(kinds(panelOf('cpu', host)), blocks, id)
+    }
+    assert.equal(/load average/i.test(JSON.stringify(en)), false)
+  })
   test('an estimate is never judged', () => {
     const panel = panelOf('cpu', named('sparse', 'basic').host)
     assert.equal(kinds(panel), 'load heaviest', 'nor is there room for the cores that it does not give')

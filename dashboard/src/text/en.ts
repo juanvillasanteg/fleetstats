@@ -609,7 +609,6 @@ export const en = {
   'reading.pagedPool': 'Paged pool',
   'reading.nonPagedPool': 'Non-paged pool',
   'reading.swap': 'Swap',
-  'reading.load': 'Load average',
   'reading.memory': 'Memory',
   'reading.memory.unified': '{size}, shared with the CPU',
   'reading.cycles': 'Cycles',
