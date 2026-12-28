@@ -381,13 +381,13 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       activePoller.heartbeat()
       // One that does not say changes nothing yet: another may be open that has said it.
       const view = viewIn(input)
-      if (view) activePoller.setView(view)
+      if (view) show(view)
       return activeBridge.snapshot()
     }),
     orca.panels.handle('fleet.heartbeat', (input) => {
       noteLocale(input)
       activePoller.heartbeat()
-      activePoller.setView(viewIn(input))
+      show(viewIn(input))
       return { ok: true as const, mode: activePoller.mode(), seq: activeBridge.currentSeq }
     }),
     // This computer's whole process list (read only while asked), or a paired Mac's newest top
@@ -599,11 +599,19 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   const tickTimer = deps.setInterval(() => activePoller.tick(), TICK_MS)
   // While a panel says how often it wants what it shows read, reads are started on a finer beat
   // than TICK_MS, and this computer is also read between its beacons when that is asked for.
-  const viewTimer = deps.setInterval(() => {
+  let viewTimer: unknown = null
+  const show = (view: Showing | null): void => {
+    activePoller.setView(view)
+    if (view) viewTimer ??= deps.setInterval(onView, VIEW_TICK_MS)
+  }
+  const onView = (): void => {
     const every = activePoller.viewIntervalOf(LOCAL_ID)
     if (every !== null && every < BEACON_INTERVAL_MS && deps.now() - sampledAt >= every - VIEW_TICK_MS / 2) void sampleNow(false)
-    if (activePoller.paced()) activePoller.tick()
-  }, VIEW_TICK_MS)
+    activePoller.tick()
+    if (activePoller.paced()) return
+    deps.clearInterval(viewTimer)
+    viewTimer = null
+  }
   activePoller.tick()
   // The item is there from Orca's start, as the manifest has it.
   if (settings.statusBar === 'off') void pushStatus()

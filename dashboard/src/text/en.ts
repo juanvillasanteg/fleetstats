@@ -207,7 +207,7 @@ export const en = {
   'settings.rate': 'Refresh rate',
   'settings.rate.every': 'Every {time}',
   'settings.rate.fast': 'More CPU',
-  'settings.rate.fast.why': 'Under a second it uses more CPU, here and on each host.',
+  'settings.rate.fast.why': 'Under a second it uses more CPU, here and on the hosts over SSH. A paired host with FleetStats has something new every 5 s, whatever you choose.',
   'settings.unit': 'Temperatures',
   'settings.unit.celsius': 'Celsius, °C',
   'settings.unit.fahrenheit': 'Fahrenheit, °F',
