@@ -255,7 +255,11 @@ export const en = {
   'more.done': 'All of it is read now',
   'more.ssh.about': 'Nothing to install',
   'more.plugin': 'With FleetStats',
-  'more.plugin.about': 'Installed there too',
+  // Under that in the menu, in a few words. Nothing when it is not known
+  'more.way.absent': 'Install it there',
+  'more.way.installed': 'It does not run there',
+  'more.way.running': 'Its readings do not arrive',
+  'more.way.unsupported': 'Not possible there',
   'more.plugin.absent': 'Install it from this computer, in a terminal:',
   'more.plugin.installed': 'It is there, but does not run',
   'more.plugin.installed.do': 'Turn it on there, in Orca, under Settings > Plugins',

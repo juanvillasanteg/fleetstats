@@ -14,11 +14,11 @@ const read = (path: string): string => readFileSync(new URL(`../${path}`, import
 describe('that there is more to see of a host', () => {
   const said = (machine: MachineView, now = NOW): string => {
     const more = moreOf(machine, now)
-    return more ? [more.plugin, ...more.ways.filter((way) => way === 'ssh')].join(', ') : ''
+    return more ? more.ways.join(', ') : ''
   }
 
   test('is said of each one with only what Orca tells, with why, and not over SSH with Windows', () => {
-    assert.deepEqual(SCENES.basic(NOW).map((machine) => said(machine)), ['', 'absent, ssh', 'absent, ssh', 'absent', 'unsupported, ssh', 'running, ssh', 'running', 'installed, ssh', 'unknown, ssh'])
+    assert.deepEqual(SCENES.basic(NOW).map((machine) => said(machine)), ['', 'ssh, absent', 'ssh, absent', 'absent', 'ssh, unsupported', 'ssh, running', 'running', 'ssh, installed', 'ssh, unknown'])
     for (const scene of ['three', 'sparse', 'ssh', 'ten'] as const) {
       assert.deepEqual(SCENES[scene](NOW).filter((machine) => said(machine)).map(({ id }) => id), scene === 'three' ? [] : ['basic'], `${scene}: not of one that is offline or waiting, or that has SSH, well or badly`)
     }
@@ -31,7 +31,7 @@ describe('that there is more to see of a host', () => {
       assert.equal(said({ ...rest, basicSince: NOW - FOUND_OUT_MS }), said(machine))
       return said({ ...rest, basicSince: NOW - FOUND_OUT_MS + 1 })
     })
-    assert.deepEqual(early, ['absent, ssh', 'absent, ssh', 'absent', 'unsupported, ssh', '', '', '', ''])
+    assert.deepEqual(early, ['ssh, absent', 'ssh, absent', 'absent', 'ssh, unsupported', '', '', '', ''])
   })
 
   test('what is read of one now is said too', () => {

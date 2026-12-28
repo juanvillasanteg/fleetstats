@@ -1900,23 +1900,28 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       const estimate = 'Only memory and an estimate of its CPU'
       const install = ['Install it from this computer, in a terminal:']
       const arrive = ['It runs, but its readings do not arrive', 'Turn on "Publish this computer\'s readings" there, in its settings in Orca']
-      const shown: Record<string, [now: string, plugin: string[], command: string | null, ssh: boolean]> = {
-        'ci-runner-07': [estimate, install, '"ci-runner-07"', true],
-        'Ana’s Mac mini': [estimate, install, '"Ana’s Mac mini"', true],
-        'Lab & "kiosk" 100%': ['Only memory', install, `"${ids[3]}"`, false],
-        'build-server': [estimate, ['Not possible: its Orca has no plugins'], null, true],
-        'backup-2': [estimate, arrive, null, true],
-        'front-desk': ['Only memory', arrive, null, false],
-        'lab-3': [estimate, ['It is there, but does not run', 'Turn it on there, in Orca, under Settings > Plugins'], null, true],
-        attic: [estimate, ['Orca does not say whether it is there', 'Look there, in Orca, under Settings > Plugins'], null, true]
+      /** `way`: what the menu says of the plugin on that host, and null of one that has no menu. */
+      const shown: Record<string, [now: string, way: string | null, plugin: string[], command?: string]> = {
+        'ci-runner-07': [estimate, 'With FleetStats Install it there', install, '"ci-runner-07"'],
+        'Ana’s Mac mini': [estimate, 'With FleetStats Install it there', install, '"Ana’s Mac mini"'],
+        'Lab & "kiosk" 100%': ['Only memory', null, install, `"${ids[3]}"`],
+        'build-server': [estimate, 'With FleetStats Not possible there', ['Not possible: its Orca has no plugins']],
+        'backup-2': [estimate, 'With FleetStats Its readings do not arrive', arrive],
+        'front-desk': ['Only memory', null, arrive],
+        'lab-3': [estimate, 'With FleetStats It does not run there', ['It is there, but does not run', 'Turn it on there, in Orca, under Settings > Plugins']],
+        attic: [estimate, 'With FleetStats', ['Orca does not say whether it is there', 'Look there, in Orca, under Settings > Plugins']]
       }
-      for (const [i, [name, [now, plugin, command, ssh]]] of Object.entries(shown).entries()) {
+      for (const [i, [name, [now, plugged, plugin, command]]] of Object.entries(shown).entries()) {
         const id = ids[i + 1]!
         await more(page, id).press('Enter')
         // With only one way there is nothing to choose, and it goes there.
-        assert.equal(await more(page, id).getAttribute('aria-haspopup'), ssh ? 'menu' : null, name)
-        if (ssh) {
-          assert.deepEqual(await Promise.all((await page.getByRole('menuitem').all()).map(seen)), ['Over SSH Nothing to install', 'With FleetStats Installed there too'])
+        assert.equal(await more(page, id).getAttribute('aria-haspopup'), plugged ? 'menu' : null, name)
+        if (plugged) {
+          assert.deepEqual(await Promise.all((await page.getByRole('menuitem').all()).map(seen)), ['Over SSH Nothing to install', plugged])
+          for (const width of [240, 264]) {
+            await resize(page, width)
+            assert.deepEqual(await cut(page, '[role=menu] .cut'), [], `${name} at ${width}`)
+          }
           await way(page, 'With FleetStats').press('Enter')
         }
         await page.getByRole('dialog', { name: `More stats of ${name}`, exact: true }).getByRole('heading', { name: `More stats of ${name}` }).waitFor()
@@ -2081,57 +2086,90 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }
   })
 
-  test('while the ways to add a computer are open under the hosts no reading closes or moves them, nor the hosts, which are up to date once they close', () =>
-    on({ scene: 'three', live: false, clock: true, height: 700 }, async (page) => {
-      const now = async (): Promise<unknown[]> => [await placesOf(page, '.host, .add, [role=menu]'), await page.locator('[data-layer="overview"] .scroll').evaluate((list) => list.scrollTop), await hasFocus(way(page, 'Over SSH'))]
-      await adder(page).press('Enter')
-      const before = await now()
-      const steps: [string, () => Promise<unknown>][] = [
-        ['more readings', () => read(page, 3)],
-        ['a host that does not answer', () => alter(page, { online: false, status: 'offline', memory: null }, 'wsl')],
-        ['one more', () => page.evaluate(() => window.fake.change((all) => [...all, { ...all[2]!, id: 'other', name: 'other' }]))],
-        ['one that leaves', () => page.evaluate(() => window.fake.change((all) => all.filter(({ id }) => id !== 'linux-amd')))],
-        ['Orca failing to say them', () => page.evaluate(() => window.fake.failList('it timed out'))],
-        ['the plugin starting again', () => page.evaluate(() => window.fake.startOver())]
-      ]
-      for (const [what, step] of steps) {
-        await step()
-        await later(page)
-        assert.deepEqual(await now(), before, what)
-      }
-      await page.evaluate(() => window.fake.list())
-      await page.keyboard.press('Escape')
-      await page.locator('.host[data-id="other"]').waitFor()
-      assert.deepEqual(await order(page), ['local', 'wsl', 'other'])
-      await page.getByText('Other hosts cannot be read: it timed out').waitFor()
-      // And with one of them chosen they go on behind its sheet, where they are in sight.
-      await add(page)
-      await page.evaluate(() => window.fake.change((all) => all.filter(({ id }) => id !== 'other')))
-      await page.locator('.host[data-id="other"]').waitFor({ state: 'detached' })
-      assert.deepEqual(await layers(page), ['setup'])
-    }))
+  test('while a menu of the ways is open under the hosts, or on the card of one, no reading closes or moves it, nor the hosts, which are up to date once it closes', async () => {
+    // One that comes before that card, which would move with it.
+    for (const [scene, leaves, button] of [['three', 'linux-amd', adder], ['basic', 'basic', (page: Page) => more(page, 'stopped')]] as const) {
+      await on({ scene, live: false, clock: true, height: 700 }, async (page) => {
+        const all = await order(page)
+        await button(page).evaluate((button) => button.scrollIntoView({ block: 'center' }))
+        const now = async (): Promise<unknown[]> => [await placesOf(page, '.host, .add, [role=menu]'), await page.locator('[data-layer="overview"] .scroll').evaluate((list) => list.scrollTop), await hasFocus(way(page, 'Over SSH'))]
+        await button(page).press('Enter')
+        const before = await now()
+        const steps: [string, () => Promise<unknown>][] = [
+          ['more readings', () => read(page, 3)],
+          ['a host that does not answer', () => alter(page, { online: false, status: 'offline', memory: null }, all[1])],
+          ['one more', () => page.evaluate(() => window.fake.change((all) => [...all.slice(0, 1), { ...all[0]!, id: 'other', name: 'other', kind: 'remote' }, ...all.slice(1)]))],
+          ['one that leaves', () => page.evaluate((id) => window.fake.change((all) => all.filter((one) => one.id !== id)), leaves)],
+          ['Orca failing to say them', () => page.evaluate(() => window.fake.failList('it timed out'))]
+        ]
+        // Then only this computer is there, and the menu of a host goes with it.
+        if (scene === 'three') steps.push(['the plugin starting again', () => page.evaluate(() => window.fake.startOver())])
+        for (const [what, step] of steps) {
+          await step()
+          await later(page)
+          assert.deepEqual(await now(), before, `${scene}: ${what}`)
+        }
+        if (scene === 'three') await page.evaluate(() => window.fake.list())
+        await page.keyboard.press('Escape')
+        await page.locator('.host[data-id="other"]').waitFor()
+        assert.deepEqual((await order(page)).sort(), [...all.filter((id) => id !== leaves), 'other'].sort())
+        await page.getByText('Other hosts cannot be read: it timed out').waitFor()
+        // And with one of them chosen they go on behind its sheet, where they are in sight.
+        await button(page).press('Enter')
+        await way(page, 'Over SSH').press('Enter')
+        await page.evaluate(() => window.fake.change((all) => all.filter(({ id }) => id !== 'other')))
+        await page.locator('.host[data-id="other"]').waitFor({ state: 'detached' })
+        assert.deepEqual(await layers(page), ['setup'])
+      })
+    }
+  })
 
-  test('the menu of a host goes with it, and as soon as there is nothing more to see of it, and leaves nothing behind', async () => {
+  test('the menu of a host goes with it, and as soon as there is nothing more to see of it: the focus goes to its name, or to the first there is, and nothing is left behind', async () => {
     const changes: Record<string, (page: Page) => Promise<void>> = {
       'it leaves': (page) => page.evaluate(() => window.fake.change((all) => all.filter(({ id }) => id !== 'basic'))),
       'it is read in full': readInFull
     }
-    for (const where of ['on the card of a host', 'on its page', 'on its row in the settings']) for (const [what, change] of Object.entries(changes)) {
+    const after: [where: string, what: string, front: string, focus: string | null][] = [
+      ['on the card of a host', 'it leaves', 'overview', FIRST],
+      ['on the card of a host', 'it is read in full', 'overview', 'Open ci-runner-07'],
+      ['on its page', 'it leaves', 'overview', FIRST],
+      ['on its page', 'it is read in full', 'page', 'Back to all hosts'],
+      ['on its row in the settings', 'it leaves', 'settings', 'Close'],
+      // Its row is still there, with something else to open.
+      ['on its row in the settings', 'it is read in full', 'settings', null]
+    ]
+    for (const [where, what, front, focus] of after) for (const byMouse of [false, true]) {
       const { shown, first, button } = OPENERS[where]!
-      await on({ live: false, ...shown }, async (page) => {
+      await on({ live: false, clock: true, ...shown }, async (page) => {
         await first?.(page)
-        await button(page).press('Enter')
+        await (byMouse ? button(page).click() : button(page).press('Enter'))
         await way(page, 'Over SSH').waitFor()
-        await change(page)
+        await changes[what]!(page)
         await page.getByRole('menu').waitFor({ state: 'detached' })
-        const front = where === 'on its row in the settings' ? 'settings' : where === 'on its page' && what !== 'it leaves' ? 'page' : 'overview'
-        assert.deepEqual([await layers(page), await page.locator('.fitted').count()], [[front], 0], `${where}, ${what}`)
-        // Nothing is waiting for it to close: the next press does what it has to.
+        const which = `${where}, ${what}`
+        assert.deepEqual([await layers(page), await page.locator('.fitted').count()], [[front], 0], which)
+        assert.equal(focus === null ? await hasFocus(button(page)) : await focused(page), focus ?? true, which)
+        // Nothing waits for it to close: what comes afterwards is there, also if the host is back.
+        await page.evaluate(() => window.fake.change((all) => [...all, { ...all[0]!, id: 'other', name: 'other', kind: 'remote' }]))
+        if (front === 'overview') await page.locator('.host[data-id="other"]').waitFor()
         await page.locator('[data-layer]:not([inert])').getByRole('button', { name: front === 'settings' ? 'Close' : 'Options' }).click()
         assert.equal(await (front === 'settings' ? page.locator('[data-layer="overview"]:not([inert])') : page.getByRole('menu')).count(), 1)
       })
     }
   })
+
+  test('a host that leaves with its menu open, and comes back, does not keep the others still', () =>
+    on({ scene: 'basic', live: false, clock: 'stopped' }, async (page) => {
+      await more(page, 'basic').press('Enter')
+      await restart(page)
+      assert.deepEqual([await page.getByRole('menu').count(), await order(page)], [0, ['local']])
+      await page.clock.runFor(1_500)
+      await more(page, 'basic').waitFor()
+      assert.equal(await page.getByRole('menu').count(), 0)
+      await page.evaluate(() => window.fake.change((all) => all.filter(({ id }) => id !== 'stopped')))
+      await page.clock.runFor(1_500)
+      assert.equal(await page.locator('.host[data-id="stopped"]').count(), 0)
+    }))
 
   test('a menu closes when a sheet comes back over it by itself, with its host', () =>
     on({ scene: 'basic', live: false, clock: 'stopped' }, async (page) => {
@@ -2144,13 +2182,29 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.deepEqual([await layers(page), await page.getByRole('menu').count(), await focused(page)], [['add'], 0, 'Close'])
     }))
 
-  test('and when what was open the last time comes by itself, which takes no focus', () =>
+  test('and when what was open the last time comes by itself, which has then the focus that the menu had', () =>
     on(starting(1, { panel: { host: 'linux-amd', part: 'cpu' } }), async (page) => {
       await press(page, 'Options')
       assert.equal(await page.getByRole('menu').count(), 1)
       await page.clock.runFor(8_000)
       await sheet(page).waitFor()
-      assert.deepEqual([await layers(page), await page.getByRole('menu').count()], [['part'], 0])
+      assert.deepEqual([await layers(page), await page.getByRole('menu').count(), await focused(page)], [['part'], 0, 'Close'])
+    }))
+
+  test('Escape closes a menu, and only that, after its edge has been pressed, and the arrows go through it', () =>
+    on({ ...at('basic'), scene: 'basic', live: false }, async (page) => {
+      const options = page.locator('[data-layer="page"]').getByRole('button', { name: 'Options' })
+      for (const [button, first] of [[options, 'Rename'], [OPENERS['on its page']!.button(page), 'Over SSH']] as const) for (const byMouse of [true, false]) {
+        await (byMouse ? button.click() : button.press('Enter'))
+        const { x, y } = (await page.getByRole('menu').boundingBox())!
+        // Not at its corner, which is round.
+        await page.mouse.click(x + 90, y + 3)
+        assert.equal(await page.getByRole('menu').count(), 1)
+        await page.keyboard.press('ArrowDown')
+        assert.equal(await hasFocus(page.getByRole('menuitem', { name: new RegExp(`^${first}`) })), true)
+        await page.keyboard.press('Escape')
+        assert.deepEqual([await page.getByRole('menu').count(), await layers(page), await hasFocus(button)], [0, ['page'], true], first)
+      }
     }))
 
   test('the menu on the card of a host is not the card: pressing or dragging it neither opens the host nor lifts it, and what it opens gives the focus back', () =>
@@ -2161,7 +2215,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       const rest = await back()
       await more(page, 'basic').click()
       const { x, y } = (await page.getByRole('menu').boundingBox())!
-      await page.mouse.click(x + 3, y + 3)
+      await page.mouse.click(x + 90, y + 3)
       assert.deepEqual([await layers(page), await page.getByRole('menu').count(), await back()], [['overview'], 1, rest], 'its edge does nothing')
       const item = (await way(page, 'Over SSH').boundingBox())!
       await page.mouse.move(item.x + 20, item.y + 10)
@@ -2353,6 +2407,32 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.ok(more > 60 && Math.abs((await tall()) - second) < 20, `${second} and ${await tall()}, with ${more} px more`)
     }))
 
+  test('a sheet gets to its height also where a frame takes longer than all of its way', async () => {
+    for (const what of ['from a new host to the names', 'a test', 'something wrong', 'one that is read in full']) {
+      const { shown, first, act } = CHANGES[what]!
+      await on({ live: false, height: 700, ...shown, calm: false }, async (page) => {
+        await first(page)
+        await settled(page)
+        await drawn(page)
+        // Of what moves from now on no frame is drawn but the first.
+        await page.evaluate(() => {
+          const { animate } = Element.prototype
+          Element.prototype.animate = function (frames, how) {
+            return animate.call(this, frames, { ...(how as KeyframeAnimationOptions), duration: 0.1 })
+          }
+        })
+        const [before] = await tops(page, '.fitted')
+        await act(page)
+        if (what === 'a test') await setup(page).getByRole('button', { name: 'Save' }).waitFor()
+        await page.waitForFunction((before) => {
+          const sheet = document.querySelector('.fitted')!
+          const isThere = [...sheet.querySelectorAll('.fit')].every((part) => Math.abs(part.getBoundingClientRect().height - part.firstElementChild!.getBoundingClientRect().height) < 1)
+          return isThere && Math.abs(sheet.getBoundingClientRect().top - before) > 5 && document.getAnimations().length === 0
+        }, before!, { timeout: 10_000 })
+      })
+    }
+  })
+
   test('in a low panel what comes of a test is in sight from the start, however far down its button was', () =>
     on({ ...at('linux-amd'), live: false, width: 264, height: 300, calm: false }, async (page) => {
       await connect(page)
@@ -2384,7 +2464,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   })
 
   test('what comes while a button of a sheet is being pressed waits until it is let go, and does not take it from under the pointer', async () => {
-    for (const [calm, ends] of [[true, 'on it'], [false, 'out of it']] as const) {
+    for (const [calm, ends] of [[true, 'on it'], [false, 'out of it'], [true, 'pointercancel'], [false, 'pointercancel'], [false, 'blur']] as const) {
       await on({ ...at('linux-amd'), scene: 'three', ssh: 'denied', calm }, async (page) => {
         await connect(page)
         await answers(page, 'fleet.testSsh', 'late')
@@ -2399,8 +2479,13 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         await setup(page).getByRole('heading', { name: 'Access denied' }).waitFor()
         await drawn(page)
         assert.deepEqual(await button.boundingBox(), before)
-        if (ends === 'out of it') await page.mouse.move(before.x - 60, before.y + 15)
-        await page.mouse.up()
+        // A finger that goes on to scroll is let go without saying so, and so is one that is in another window by then.
+        if (ends === 'pointercancel') await button.evaluate((button) => button.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true })))
+        else if (ends === 'blur') await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+        else {
+          if (ends === 'out of it') await page.mouse.move(before.x - 60, before.y + 15)
+          await page.mouse.up()
+        }
         if (ends === 'on it') {
           await setup(page).waitFor({ state: 'detached' })
           assert.deepEqual(await layers(page), ['page'])

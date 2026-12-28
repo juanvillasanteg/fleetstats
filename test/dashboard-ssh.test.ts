@@ -265,7 +265,7 @@ test('the settings say how each host is read, with an icon and a word, after thi
     ['render-box', 'terminal', 'SSH', 'Read over SSH', false, ['ssh']],
     ['db-02', 'warning', 'Its key has changed', '', true, ['ssh']],
     ['pi', 'warning', 'No answer', '', false, ['ssh']],
-    ['ci-runner-07', 'eye', 'More stats', 'Only what Orca tells of it', false, ['ssh', 'plugin']],
+    ['ci-runner-07', 'eye', 'More stats', 'Only what Orca tells of it', false, ['ssh', 'absent']],
     ['tower-nvidia', 'plug', 'Plugin', 'Read through its plugin', false, []],
     ['gitea', 'terminal', 'SSH', 'Read over SSH', false, ['ssh']],
     ['web', 'terminal', 'SSH', 'Read over SSH', false, ['ssh']],
@@ -277,7 +277,7 @@ test('the settings say how each host is read, with an icon and a word, after thi
   // Those that are not read now, and one with Windows: SSH is no way to it, but there may be another.
   const [, , , windows] = SCENES.basic(NOW)
   const away = { ...machines.find(({ name }) => name === 'tower-nvidia')!, online: false }
-  assert.deepEqual(rowsOf([{ ...away, status: 'offline' }, { ...away, status: 'connecting' }, windows!] as MachineView[], NOW).map(({ how, opens }) => [how.icon, how.text, opens]), [['silent', 'Offline', []], ['waiting', 'Connecting', []], ['eye', 'More stats', ['plugin']]])
+  assert.deepEqual(rowsOf([{ ...away, status: 'offline' }, { ...away, status: 'connecting' }, windows!] as MachineView[], NOW).map(({ how, opens }) => [how.icon, how.text, opens]), [['silent', 'Offline', []], ['waiting', 'Connecting', []], ['eye', 'More stats', ['absent']]])
   // One that is paired again is another for Orca, and what was chosen for the first can be removed.
   assert.deepEqual(rows([{ id: 'linux-amd', alias: 'render' }, { id: 'before', alias: 'old-nas' }]).slice(9), [['old-nas', 'warning', 'Not in Orca', 'Not in Orca any more', false, ['ssh']]])
   assert.equal(canSsh(machines[0]!), false)

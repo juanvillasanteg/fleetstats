@@ -39,6 +39,8 @@ export function fitted(sheet: HTMLElement): () => void {
       moves.set(part, { move, to })
       move.onfinish = () => {
         moves.delete(part)
+        // Whatever of its way has been drawn: where a frame takes longer than all of it, that is only how it began.
+        drawn.set(part, to)
         // One of the parts in it may have grown meanwhile.
         look()
       }

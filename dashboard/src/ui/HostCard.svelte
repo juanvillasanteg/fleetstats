@@ -12,8 +12,18 @@
   import Menu, { type Item } from './Menu.svelte'
   import SystemIcon from './SystemIcon.svelte'
 
-  type Props = { card: Card; look: Look; period: number; now: number; movable: boolean; /** The ways to see more of it, if there is more. */ ways: Item[]; onopen: (part: Part | null) => void }
-  let { card, look, period, now, movable, ways, onopen }: Props = $props()
+  type Props = {
+    card: Card
+    look: Look
+    period: number
+    now: number
+    movable: boolean
+    /** The ways to see more of it, if there is more, and whether their menu is open. */
+    ways: Item[]
+    choosing: boolean
+    onopen: (part: Part | null) => void
+  }
+  let { card, look, period, now, movable, ways, choosing = $bindable(), onopen }: Props = $props()
 
   /** What is a target of its own in the card. */
   const open = (part: Part) => (event: MouseEvent): void => {
@@ -57,7 +67,7 @@
     <Coming age={card.coming} />
   {/if}
   {#if ways.length}
-    <Menu name={say('more.title', { host: card.name })} items={ways} at="start" look="tap offer">{say('more.open')}<Icon name="right" size={11} /></Menu>
+    <Menu name={say('more.title', { host: card.name })} items={ways} at="start" look="tap offer" bind:open={choosing}>{say('more.open')}<Icon name="right" size={11} /></Menu>
   {/if}
 </section>
 

@@ -22,8 +22,9 @@
 </script>
 
 <script lang="ts">
-  import { tick, type Snippet } from 'svelte'
+  import { onDestroy, tick, type Snippet } from 'svelte'
   import type { ClassValue } from 'svelte/elements'
+  import { focusIn } from './focus.ts'
   import Icon from './Icon.svelte'
   import SystemIcon from './SystemIcon.svelte'
 
@@ -82,13 +83,26 @@
     // There were several, and there is nothing to choose any more.
     if (only && open) close()
   })
+  /** The host that it is of, where that is one of several. */
+  let host: Element | null = null
   /** It is over everything, so it closes when something comes up over what its button is in. */
   function show(menu: HTMLElement): () => void {
     menu.showPopover()
-    const covered = new MutationObserver(() => (open = false))
+    host = menu.closest('[data-id]')
+    const covered = new MutationObserver(leave)
     covered.observe(menu.closest('[data-layer]')!, { attributeFilter: ['inert'] })
     return () => covered.disconnect()
   }
+  /** It goes and nobody has closed it, with the focus that it had: that goes to the name of its host or, without it, to
+   *  the first of what is in front. */
+  function leave(): void {
+    if (!open) return
+    open = false
+    void tick().then(() => {
+      if (document.hasFocus() && document.activeElement === document.body) focusIn(document.querySelector('[data-layer]:not([inert])')!, host?.querySelector('button'))
+    })
+  }
+  onDestroy(leave)
   /** The press that closes the menu does nothing else. */
   function outside(event: PointerEvent): void {
     if (!open || root.contains(event.target as Node)) return
@@ -103,12 +117,14 @@
 <svelte:window onpointerdowncapture={outside} onblur={() => (open = false)} />
 
 <!-- What it is in, as a card that opens and can be dragged, does not hear of what is pressed here. The list of the cards
-     listens for itself, and Svelte would tell this after it: so the press that could begin to drag is stopped on its way. -->
+     listens for itself, and Svelte would tell this after it: so the press that could begin to drag is stopped on its way.
+     And the menu can have the focus, which a press on its edge would take out of it, and Escape would be for what is
+     behind. -->
 <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
 <div class="pop" bind:this={root} style:--button="--{id}" {onkeydown} onclick={(event) => event.stopPropagation()}>
   <button type="button" {id} class={look} bind:this={button} aria-haspopup={only ? undefined : 'menu'} aria-expanded={only ? undefined : open} aria-label={name} {title} onclick={toggle}>{@render children()}</button>
   {#if open}
-    <div class="menu {at}" role="menu" aria-labelledby={id} popover="manual" onpointerdowncapture={(event) => event.stopPropagation()} {@attach show}>
+    <div class="menu {at}" role="menu" tabindex="-1" aria-labelledby={id} popover="manual" onpointerdowncapture={(event) => event.stopPropagation()} {@attach show}>
       {#each items as item, i (i)}
         {#if item === 'line'}
           <hr />

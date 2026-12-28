@@ -74,9 +74,9 @@ export class Panel {
   paused = $state(false)
   /** A card is being dragged: the overview stays as it is until it is put down. */
   held = $state(false)
-  /** The menu of the ways to add a computer is open, under the hosts: they stay as they are until it closes, for
-   *  nothing to move from under the pointer. */
-  choosing = $state(false)
+  /** Whose menu of ways is open on the overview: that of the host with this `id`, or null for that of the button under
+   *  the hosts. */
+  choosing: { id: string | null } | null = $state.raw(null)
   /** The person has opened or closed something. Until then, what was open the last time comes without
    *  moving or taking the focus: they may be typing somewhere else in Orca. */
   used = false
@@ -238,8 +238,16 @@ export class Panel {
     }
   }
 
-  /** While something covers the overview, a card is in the air or a computer is being added, it is left as it was. */
-  still = $derived(Boolean(this.page || this.comingPage || this.place || this.held || this.choosing))
+  /** That menu is of something that is there: one of a host that has gone, or has no more to see, goes with it. */
+  #isChoosing = $derived.by(() => {
+    if (!this.choosing) return false
+    const { id } = this.choosing
+    const host = this.#find(id)
+    return id === null || (host !== null && moreOf(host, this.now) !== null)
+  })
+  /** The overview is left as it was while a page or the panel of a component covers it, a card is in the air or a menu
+   *  of ways is open on it, for nothing to move from under the pointer. */
+  still = $derived(Boolean(this.page || this.comingPage || this.place || this.held || this.#isChoosing))
   #drawn: Overview = { cards: [], list: [], adds: null, notice: null, said: '', now: 0, period: 0 }
   overview: Overview = $derived.by(() => {
     if (this.still) return this.#drawn

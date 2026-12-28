@@ -45,6 +45,9 @@
     spoken = say('fleet.moved', { host: card.name, position: to + 1, count: cards.length })
   }
 
+  /** Whether the menu of the ways of a host is open or, with null, that of the button under them all. */
+  const isChoosing = (id: string | null): boolean => panel.choosing?.id === id
+  const choose = (id: string | null, open: boolean): void => void (panel.choosing = open ? { id } : null)
   const open = (card: Card, part: Part | null): void => panel.open(part ? { panel: { host: card.id, part } } : { page: card.id })
 </script>
 
@@ -66,14 +69,14 @@
     {#if 'room' in card}
       <Coming card age={card.coming} />
     {:else}
-      <HostCard {card} {look} {period} {now} {movable} onopen={(part) => open(card, part)} ways={waysOf(panel, card.id, card.ways)} />
+      <HostCard {card} {look} {period} {now} {movable} onopen={(part) => open(card, part)} ways={waysOf(panel, card.id, card.ways)} bind:choosing={() => isChoosing(card.id), (open) => choose(card.id, open)} />
     {/if}
   {/each}
   {#if adds}
     <!-- With other hosts there, it says what it does only to who points at it and to a screen reader. -->
     {const { alone, soon } = $derived(adds)}
     {const name = $derived(alone ? undefined : say('add.title'))}
-    <Menu {name} title={name} items={waysOf(panel)} at="middle" look={['add', alone && 'alone', soon && 'soon']} bind:open={panel.choosing}><Icon name="plus" size={14} />{#if alone}{say('add.title')}{/if}</Menu>
+    <Menu {name} title={name} items={waysOf(panel)} at="middle" look={['add', alone && 'alone', soon && 'soon']} bind:open={() => isChoosing(null), (open) => choose(null, open)}><Icon name="plus" size={14} />{#if alone}{say('add.title')}{/if}</Menu>
   {/if}
 </main>
 <p class="spoken" role="status">{spoken}</p>
