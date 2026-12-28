@@ -14,7 +14,7 @@ const read = (path: string): string => readFileSync(new URL(`../${path}`, import
 describe('that there is more to see of a host', () => {
   const said = (machine: MachineView, now = NOW): string => {
     const more = moreOf(machine, now)
-    return more ? `${more.plugin}${more.ssh ? ', ssh' : ''}` : ''
+    return more ? [more.plugin, ...more.ways.filter((way) => way === 'ssh')].join(', ') : ''
   }
 
   test('is said of each one with only what Orca tells, with why, and not over SSH with Windows', () => {

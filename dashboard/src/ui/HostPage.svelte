@@ -19,7 +19,7 @@
   import Icon from './Icon.svelte'
   import Menu, { type Item } from './Menu.svelte'
   import NameField from './NameField.svelte'
-  import { pauseItem, settingsItem } from './options.ts'
+  import { pauseItem, settingsItem, waysOf } from './options.ts'
   import type { Panel } from './panel.svelte.ts'
   import PartCard from './PartCard.svelte'
   import Periods from './Periods.svelte'
@@ -52,6 +52,7 @@
   let retrying = $state(false)
   const trouble = $derived(troubleOnPage(seen, { now, windows: onWindows(fleet.machines) }))
   const doubt = $derived(trouble ? null : doubtOf(seen, fleet.machines))
+  const ways = $derived(moreOf(seen, now)?.ways)
 
   const hosts: (Item | 'line')[] = $derived([
     { text: say('menu.allHosts'), icon: 'host', act: () => void panel.back() },
@@ -99,7 +100,7 @@
       {#if naming === machine.id}
         <NameField called={machine.called} own={ownName(machine)} keep={(name) => panel.rename(machine.id, name)} onclose={named} />
       {:else}
-        <Menu name={say('menu.host')} items={hosts} start look="pick"><h1 class="cut">{label(seen)}</h1><Icon name="down" /></Menu>
+        <Menu name={say('menu.host')} items={hosts} at="start" look="pick"><h1 class="cut">{label(seen)}</h1><Icon name="down" /></Menu>
       {/if}
     </div>
     <p class="muted cut">{#if panel.paused}{`${say('fleet.paused')} · `}{/if}<Hint note={how} class={[statusOf(seen).alarm && 'red']} />{#if aside}{` · ${aside}`}{/if}{#if tag}{` · ${tag}`}{/if}</p>
@@ -132,8 +133,8 @@
     {:else if coming}
       {#each COMING as height (height)}<Coming card {height} age={coming} />{/each}
     {/if}
-    {#if moreOf(seen, now)}
-      <button type="button" class="card link" onclick={() => panel.add(machine.id)}><span>{say('more.open')}</span><Icon name="right" size={12} /></button>
+    {#if ways}
+      <Menu name={say('more.title', { host: label(seen) })} items={waysOf(panel, machine.id, ways)} at="start" look="card link"><span>{say('more.open')}</span><Icon name="right" size={12} /></Menu>
     {/if}
     {#if parent}
       <button type="button" class="card link" title={say('page.parent', { host: label(parent) })} aria-label={say('page.parent', { host: label(parent) })} onclick={() => panel.open({ page: parent.id })}><span class="there"><Icon name="temperature" size={15} /><Icon name="power" size={15} /><Icon name="battery" size={15} /><span class="cut">{say('page.parent.short', { host: label(parent) })}</span></span><Icon name="right" size={12} /></button>
@@ -145,8 +146,9 @@
 
 <style>
   /* The menu opens from the logo, not from the name: there is no room to spare. */
-  .title { position: relative; display: flex; align-items: center; }
-  .title > :global(.pop) { position: static; flex: 0 1 auto; width: max-content; }
+  .title { display: flex; align-items: center; anchor-name: --title; }
+  .title :global(.menu) { position-anchor: --title; width: min(250px, 100vw - 55px); }
+  .title > :global(.pop) { flex: 0 1 auto; width: max-content; }
   .title > :global(:is(.pop, .naming):only-child) { margin-left: -6px; }
   .title > :global(.naming) { font-size: 20px; letter-spacing: -.01em; }
   /* What went wrong takes the place of how the host is. */

@@ -38,9 +38,9 @@ Orca lists what the plugin asks for and gives you the command that approves it. 
 orca plugin install juanvillasanteg.fleetstats --environment "<its name in Orca>"
 ```
 
-**Add a computer**, the **+** after the last host of the panel, has these steps too.
+**With Orca**, under the **+** after the last host of the panel, has these steps too.
 
-- **Without the plugin**, a paired host has only what Orca itself tells: its memory and, if it is not a Windows one, an estimate of its CPU. **More stats**, on its card, has the command with its name in it, or says why there is none.
+- **Without the plugin**, a paired host has only what Orca itself tells: its memory and, if it is not a Windows one, an estimate of its CPU. **More stats**, on its card, has the command with its name in it, under **With FleetStats**, or says why there is none.
 - **A server without the app** has no plugins yet, so FleetStats cannot be installed there: the one that Orca itself puts in a host, over SSH or in WSL, and usually that of `orca serve`.
 - **A host with Linux or macOS** can be [read over SSH](#hosts-over-ssh) instead, with nothing to install on it.
 - **A host with [Fleet Monitor](https://github.com/mswdev/orca-fleet-monitor)**, which FleetStats comes from, is read too, with [what that plugin tells](docs/figures.md#hosts-with-fleet-monitor).
@@ -96,7 +96,7 @@ If something looks wrong on yours, please say so: **Report a problem**, at the e
 
 A host with Linux or macOS can be read over SSH, with its full list of processes. Nothing has to be installed on it, and it does not have to be paired with Orca.
 
-1. Press the **+** after the last host, or **Add a computer** in **Settings > Hosts**, and then **Over SSH**. If it is paired already, press its name there instead and, if that opens **More stats**, then **Over SSH**.
+1. Press the **+** after the last host, or **Add a computer** in **Settings > Hosts**, and then **Over SSH**. If it is paired already, press its name there instead and, if that opens a menu, **Over SSH**.
 2. Write its address and, if it needs them, your username there, the port and where the key is. Pasting `deploy@server:2222`, or a whole `ssh` command, fills in the rest. Or choose one of the names in your `~/.ssh/config`.
 3. **Test the connection**, check that it is the computer you expect, and save it.
 

@@ -261,25 +261,25 @@ test('the settings say how each host is read, with an icon and a word, after thi
   const machines = SCENES.ssh(NOW)
   const rows = (chosen?: SshSetup['chosen']) => rowsOf(machines, NOW, chosen).map(({ name, how, opens }) => [name, how.icon, how.text, how.why, how.red === true, opens])
   assert.deepEqual(rows(), [
-    ['Windows', 'host', 'This computer', '', false, null],
-    ['render-box', 'terminal', 'SSH', 'Read over SSH', false, 'ssh'],
-    ['db-02', 'warning', 'Its key has changed', '', true, 'ssh'],
-    ['pi', 'warning', 'No answer', '', false, 'ssh'],
-    ['ci-runner-07', 'eye', 'More stats', 'Only what Orca tells of it', false, 'more'],
-    ['tower-nvidia', 'plug', 'Plugin', 'Read through its plugin', false, null],
-    ['gitea', 'terminal', 'SSH', 'Read over SSH', false, 'ssh'],
-    ['web', 'terminal', 'SSH', 'Read over SSH', false, 'ssh'],
-    ['new-host', 'terminal', 'Connecting', 'Connecting over SSH', false, 'ssh']
+    ['Windows', 'host', 'This computer', '', false, []],
+    ['render-box', 'terminal', 'SSH', 'Read over SSH', false, ['ssh']],
+    ['db-02', 'warning', 'Its key has changed', '', true, ['ssh']],
+    ['pi', 'warning', 'No answer', '', false, ['ssh']],
+    ['ci-runner-07', 'eye', 'More stats', 'Only what Orca tells of it', false, ['ssh', 'plugin']],
+    ['tower-nvidia', 'plug', 'Plugin', 'Read through its plugin', false, []],
+    ['gitea', 'terminal', 'SSH', 'Read over SSH', false, ['ssh']],
+    ['web', 'terminal', 'SSH', 'Read over SSH', false, ['ssh']],
+    ['new-host', 'terminal', 'Connecting', 'Connecting over SSH', false, ['ssh']]
   ])
   // Until it is known that there is more, one that Orca tells of may still be on its way.
   const early = rowsOf(machines.map((machine) => ({ ...machine, basicSince: undefined })), NOW).find(({ id }) => id === 'basic')!
-  assert.deepEqual([early.how.text, early.opens], ['Orca', 'ssh'])
+  assert.deepEqual([early.how.text, early.opens], ['Orca', ['ssh']])
   // Those that are not read now, and one with Windows: SSH is no way to it, but there may be another.
   const [, , , windows] = SCENES.basic(NOW)
   const away = { ...machines.find(({ name }) => name === 'tower-nvidia')!, online: false }
-  assert.deepEqual(rowsOf([{ ...away, status: 'offline' }, { ...away, status: 'connecting' }, windows!] as MachineView[], NOW).map(({ how, opens }) => [how.icon, how.text, opens]), [['silent', 'Offline', null], ['waiting', 'Connecting', null], ['eye', 'More stats', 'more']])
+  assert.deepEqual(rowsOf([{ ...away, status: 'offline' }, { ...away, status: 'connecting' }, windows!] as MachineView[], NOW).map(({ how, opens }) => [how.icon, how.text, opens]), [['silent', 'Offline', []], ['waiting', 'Connecting', []], ['eye', 'More stats', ['plugin']]])
   // One that is paired again is another for Orca, and what was chosen for the first can be removed.
-  assert.deepEqual(rows([{ id: 'linux-amd', alias: 'render' }, { id: 'before', alias: 'old-nas' }]).slice(9), [['old-nas', 'warning', 'Not in Orca', 'Not in Orca any more', false, 'ssh']])
+  assert.deepEqual(rows([{ id: 'linux-amd', alias: 'render' }, { id: 'before', alias: 'old-nas' }]).slice(9), [['old-nas', 'warning', 'Not in Orca', 'Not in Orca any more', false, ['ssh']]])
   assert.equal(canSsh(machines[0]!), false)
   // Each goes by the name that the person has given it, and knows the one it goes back to.
   const named = rowsOf(machines.slice(0, 2).map((machine) => ({ ...machine, called: `My ${machine.id}` })), NOW, [{ id: 'before', alias: 'nas', port: 2222, called: 'Old one' }])

@@ -1,6 +1,7 @@
 <!-- What is over what: the overview, the page of a host (it comes in from the side) and a panel (it
-     comes up from below): that of a component, the settings, the ways to add a computer or to see more of one,
-     or how a host is connected to. Escape closes what is in front. -->
+     comes up from below): that of a component, the settings, how to add a computer or to see more of one, or how a
+     host is connected to. These two are never open at once, and are as tall as what they have. Escape closes what is
+     in front. -->
 <script lang="ts">
   import { untrack } from 'svelte'
   import { cubicOut } from 'svelte/easing'
@@ -11,6 +12,7 @@
   import { say } from '../text/index.ts'
   import AddPanel from './AddPanel.svelte'
   import { isCalm } from './drag.ts'
+  import { fitted } from './fit.ts'
   import ComingPage from './ComingPage.svelte'
   import HostPage from './HostPage.svelte'
   import Overview from './Overview.svelte'
@@ -54,7 +56,7 @@
     // Before the page changes: what has the focus now is what was pressed.
     const layer = front
     if (layer === 'overview' || openers.some((opener) => opener.layer === layer)) return
-    openers.push({ layer, from: document.activeElement, host: untrack(() => panel.host ?? panel.adding?.host?.id ?? null) })
+    openers.push({ layer, from: document.activeElement, host: untrack(() => panel.host ?? panel.adding?.host?.id ?? panel.setup?.id ?? null) })
   })
   $effect(() => {
     // A page that comes in the place of its shape, or the other way round, is another one.
@@ -109,12 +111,12 @@
   {#if adding}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="shade" onclick={() => panel.back()} transition:fade={shade()}></div>
-    <div class="layer sheet low" data-layer="add" role="dialog" aria-modal="true" aria-label={adding.host ? say('more.title', { host: label(adding.host) }) : say('add.title')} inert={front !== 'add'} transition:fly={below()}><AddPanel {panel} {...adding} /></div>
+    <div class="layer sheet fitted" data-layer="add" role="dialog" aria-modal="true" aria-label={adding.host ? say('more.title', { host: label(adding.host) }) : `${say('add.title')}, ${say('add.orca')}`} inert={front !== 'add'} transition:fly={below()} {@attach fitted}><AddPanel {panel} {...adding} /></div>
   {/if}
   {#if setup}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="shade" onclick={() => panel.back()} transition:fade={shade()}></div>
-    <div class="layer sheet low" data-layer="setup" role="dialog" aria-modal="true" aria-label={say('menu.ssh')} inert={front !== 'setup'} transition:fly={below()}><SetupPanel {panel} {setup} /></div>
+    <div class="layer sheet fitted" data-layer="setup" role="dialog" aria-modal="true" aria-label={say('menu.ssh')} inert={front !== 'setup'} transition:fly={below()} {@attach fitted}><SetupPanel {panel} {setup} /></div>
   {/if}
 </div>
 
@@ -125,10 +127,11 @@
   .aside { transform: translateX(-24%); opacity: .4; visibility: hidden; transition-delay: 0s, 0s, .28s; }
   .page { box-shadow: -14px 0 34px rgb(0 0 0 / .34); }
   /* A component covers the header behind it, which says the same as its own, all but an edge. The others leave
-     it in sight. None is as tall as what it has: its top would move with all that opens in it. */
-  .sheet { top: 9px; border-radius: 20px 20px 0 0; }
-  .low { top: 58px; }
-  @media (max-height: 420px) { .low { top: 10px; } }
+     it in sight, however much they have. */
+  .sheet { --top: 9px; top: var(--top); border-radius: 20px 20px 0 0; }
+  .low, .fitted { --top: 58px; }
+  .fitted { top: auto; max-height: calc(100% - var(--top)); }
+  @media (max-height: 420px) { .low, .fitted { --top: 10px; } }
   .shade { position: absolute; inset: 0; background: rgb(0 0 0 / .55); }
   .light-shade { background: rgb(0 0 0 / .28); }
   :global(.light) .shade { background: rgb(0 0 0 / .3); }
