@@ -1813,6 +1813,48 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }
   })
 
+  test('pressing twice what puts a sheet in the place of another does nothing in the new one: what is under the pointer by then has not been asked for', async () => {
+    for (const [width, count] of [[264, 2], [406, 2], [406, 3]] as const) {
+      await on({ scene: 'three', clock: true, width, height: 420 }, async (page) => {
+        await add(page)
+        await fieldOf(page, 'Address').fill('server')
+        await page.keyboard.press('Escape')
+        await add(page, 'With Orca')
+        const { x, y, width: wide, height } = (await adding(page).getByRole('button', { name: 'Use SSH' }).boundingBox())!
+        const at = [x + wide / 2, y + height / 2] as const
+        await page.mouse.click(...at, { clickCount: count })
+        await setup(page).waitFor()
+        await later(page)
+        const tests = async (): Promise<number> => (await sshAsked(page)).filter(({ name }) => name === 'fleet.testSsh').length
+        assert.equal(await tests(), 0, `${count} at ${width} px`)
+        assert.equal(await fieldOf(page, 'Address').inputValue(), 'server')
+        assert.equal(await page.evaluate((at) => document.elementFromPoint(...at)!.closest('button')?.textContent, at), 'Test the connection')
+        // Who presses it there, twice too, does ask for it.
+        await page.mouse.dblclick(...at)
+        await setup(page).locator('.said').waitFor()
+        assert.equal(await tests(), 1)
+      })
+    }
+  })
+
+  test('a sheet that is still coming up when another takes its place is not seen under it, nor makes it darker', () =>
+    on({ scene: 'three', live: false, calm: false }, async (page) => {
+      await adder(page).press('Enter')
+      await settled(page)
+      await holdMoves(page)
+      await way(page, 'With Orca').press('Enter')
+      await adding(page).waitFor()
+      await moveTo(page, 0.3)
+      await press(page, 'Use SSH')
+      await setup(page).waitFor()
+      await drawn(page)
+      const inSight = (): Promise<string[]> => page.locator('.shade, .sheet').evaluateAll((all) => all.filter((one) => one.checkVisibility({ visibilityProperty: true })).map((one) => (one as HTMLElement).dataset.layer ?? 'shade'))
+      assert.deepEqual(await inSight(), ['shade', 'setup'])
+      await page.evaluate(() => document.getAnimations().forEach((move) => move.finish()))
+      await adding(page).waitFor({ state: 'detached' })
+      assert.deepEqual([await inSight(), await layers(page)], [['shade', 'setup'], ['setup']])
+    }))
+
   test('the way for a server is never broken in two, and what SSH needs is whole, at any width', () =>
     on({ scene: 'three', live: false }, async (page) => {
       await add(page, 'With Orca')
@@ -2373,7 +2415,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     'one that is not saved': { shown: at('linux-amd'), first: async (page) => (await answers(page, 'fleet.saveSsh', { ok: false, why: 'untested' }), await connect(page), await tryName(page), await setup(page).locator('.said .main').waitFor()), act: (page) => pressSetup(page, 'Save') },
     'changing how one is connected to': { shown: { ...at('linux-amd'), scene: 'ssh' }, first: async (page) => (await openSetup(page), await setup(page).getByText('Over SSH: render').waitFor()), act: (page) => pressSetup(page, 'Change how it connects') },
     'one that is read in full': { shown: { scene: 'basic' }, first: (page) => seeMore(page), act: readInFull },
-    'from Orca to SSH': { first: (page) => add(page, 'With Orca'), act: (page) => press(page, 'Use SSH') }
+    'from Orca to SSH': { first: (page) => add(page, 'With Orca'), act: (page) => press(page, 'Use SSH') },
+    'from Orca to SSH, which has more than there is room for': { shown: { height: 480 }, first: (page) => add(page, 'With Orca'), act: (page) => press(page, 'Use SSH') }
   }
 
   test('what changes in a sheet takes it to its new height little by little, with no jump and no hole, and what is under that does not move', async () => {
@@ -2404,7 +2447,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         assert.ok(Math.abs(start.top - before.top) < 1, `${what}: it was at ${before.top} and begins at ${start.top}`)
         assert.ok(Math.abs(end.top - before.top) > 5, `${what}: from ${before.top} to ${end.top}`)
         for (const [i, { top, bottom, under }] of way.entries()) {
-          assert.equal(bottom, 700, `${what}: nothing is seen under it`)
+          assert.equal(bottom, before.bottom, `${what}: nothing is seen under it`)
           assert.deepEqual(under, before.under, what)
           if (i) assert.ok((top - way[i - 1]!.top) * Math.sign(end.top - start.top) >= 0, `${what}: ${way.map(({ top }) => top)}`)
         }
@@ -6123,6 +6166,25 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       for (const event of ['transitionend', 'animationend']) listen(event, 'ended')
       for (const event of ['transitioncancel', 'animationcancel']) listen(event, 'cut short')
     })
+
+  test('the sheet of a host whose page has gone and come back behind it goes as always', () =>
+    on({ ...at('linux-amd'), clock: 'stopped', calm: false }, async (page) => {
+      await openSetup(page)
+      await page.clock.runFor(1_000)
+      // For longer than the panel waits for a host that it had.
+      await restart(page, 14_000)
+      await page.clock.runFor(13_000)
+      await page.locator('[data-layer="page"]').waitFor({ state: 'detached' })
+      assert.deepEqual(await layers(page), ['setup'])
+      await page.clock.runFor(3_000)
+      await page.locator('[data-layer="page"]').waitFor()
+      await settled(page)
+      await noteMoves(page)
+      await page.keyboard.press('Escape')
+      await setup(page).waitFor({ state: 'detached' })
+      assert.deepEqual([...new Set(await page.evaluate(() => window.moves.map(({ what, how }) => `${what} ${how}`)))].sort(), ['panel div.shade ended', 'setup div.layer ended'])
+      assert.deepEqual(await layers(page), ['page'])
+    }))
 
   const lift = async (page: Page, id = 'local', by = 375): Promise<void> => {
     const { x, y } = (await page.locator(`[data-id="${id}"]`).boundingBox())!

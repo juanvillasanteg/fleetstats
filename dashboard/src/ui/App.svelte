@@ -61,9 +61,10 @@
     const layer = front
     stead = undefined
     if (layer === 'overview' || openers.some((opener) => opener.layer === layer)) return
-    const names = open.split(' ')
-    const left = openers.find((opener) => !names.includes(opener.layer))
-    if (left) stead = root.querySelector(`[data-layer="${left.layer}"].fitted`)?.getBoundingClientRect().height
+    // Only the sheet of SSH takes the place of another. What is in front after closing one was there before, also when
+    // it is not among these: the page of a host that has gone and come back behind it.
+    const left = layer === 'setup' ? openers.find((opener) => opener.layer === 'add') : undefined
+    if (left) stead = root.querySelector('[data-layer="add"]')!.getBoundingClientRect().height
     // What was pressed goes with the sheet it was in: whoever closes the new one goes back to what opened that.
     openers.push({ layer, from: left ? left.from : document.activeElement, host: untrack(() => panel.host ?? panel.adding?.host?.id ?? panel.setup?.id ?? null) })
   })
@@ -84,6 +85,18 @@
     focusIn(layer, from?.closest('.host') ? null : layer.querySelector(`.host[data-id="${CSS.escape(opener?.host ?? '')}"] button`), from)
   })
 
+  /** What the first press of several in a row was in. */
+  let pressed: Element | null = null
+  /** Of a sheet that has taken the place of another, what is now under the pointer has not been chosen by who pressed
+   *  twice in the one before. */
+  function onclickcapture(event: MouseEvent): void {
+    const layer = (event.target as Element).closest('[data-layer]')
+    if (event.detail < 2) pressed = layer
+    else if (stead !== undefined && layer !== pressed) {
+      event.preventDefault()
+      event.stopPropagation()
+    }
+  }
   const byMouse = (on: boolean): void => void document.documentElement.classList.toggle('mouse', on)
   function onkeydown(event: KeyboardEvent): void {
     if (event.key === 'Escape' && !event.defaultPrevented && !panel.held && panel.back()) event.preventDefault()
@@ -91,7 +104,7 @@
 </script>
 
 <svelte:window {onkeydown} />
-<svelte:document bind:visibilityState={visibility} onpointerdowncapture={() => byMouse(true)} onkeydowncapture={() => byMouse(false)} />
+<svelte:document bind:visibilityState={visibility} {onclickcapture} onpointerdowncapture={() => byMouse(true)} onkeydowncapture={() => byMouse(false)} />
 
 <div class={['panel', (visibility === 'hidden' || panel.paused) && 'away']} bind:this={root} data-colors={panel.prefs.colors} data-peaks={look.peaks || undefined}>
   <div class={['layer', open.includes('page') && 'aside']} data-layer="overview" inert={front !== 'overview'}><Overview {panel} {look} /></div>
@@ -135,6 +148,8 @@
   .low, .fitted { --top: 58px; }
   .fitted { top: auto; max-height: calc(100% - var(--top)); }
   @media (max-height: 420px) { .low, .fitted { --top: 10px; } }
+  /* One that another has taken the place of while it was still coming up goes on to its end, but is not seen. */
+  .sheet[data-layer="add"][inert]:has(~ [data-layer="setup"]), .shade:has(+ [data-layer="add"][inert] ~ [data-layer="setup"]) { visibility: hidden; }
   .shade { position: absolute; inset: 0; background: rgb(0 0 0 / .55); }
   .light-shade { background: rgb(0 0 0 / .28); }
   :global(.light) .shade { background: rgb(0 0 0 / .3); }

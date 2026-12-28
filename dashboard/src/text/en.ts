@@ -245,7 +245,7 @@ export const en = {
   'add.install': 'On this computer, write in a terminal:',
   'add.name': '<its name in Orca>',
   'add.approve': 'Then approve it with the command that Orca gives you.',
-  // The Orca of a server has no plugins
+  // The Orca of a server usually has no plugins yet
   'add.server': 'Only a server there, without the app?',
   'add.server.do': 'Use SSH',
 

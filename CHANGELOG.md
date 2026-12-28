@@ -16,7 +16,7 @@ More computers, added from the panel, and more of each. It needs Orca 1.4.277 or
 - **A laptop with a full battery** keeps the graph of its power.
 - **Less to read**: icons and a few words instead of sentences, and what to look at first when SSH does not connect.
 - **The load average is no longer in the panel.** It nearly always said the same as the graph of the processor.
-- **Less work with paired hosts**: with the panel open, each one that has the plugin is asked when it should have something new. That is far less often than before, and what it says is seen sooner.
+- **Less work with paired hosts**: with the panel open, each one that has the plugin is asked when it should have something new. At the usual refresh rate that is far less often than before, and what it says is seen sooner.
 - **A lighter download**: 2 MB instead of 8.
 
 **Tried by now** on a Windows computer with a Snapdragon processor and on a Mac with an Intel one, besides Windows and WSL 2. Not yet on a real Mac with Apple silicon, nor on a real computer with only Linux. Over SSH, only WSL 2 has been read, and more than two GPUs have been tried only with invented data. If something looks wrong, please say so with **Report a problem**, at the end of **Settings**.
