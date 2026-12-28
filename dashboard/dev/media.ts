@@ -42,11 +42,10 @@ const [PAGE, PANEL] = [{ width: 1_280, height: 800 }, { width: 392, height: 732 
 const GAP = 10
 /** Orca's own font, which is not in every computer. */
 export const FONT = `@font-face{font-family:Geist;font-weight:100 900;src:url(data:font/woff2;base64,${readFileSync(root('node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2'), 'base64')})}`
-/** The blue of the icon, or white under the light theme. From top to bottom, and with no shadows: at an angle, or under
- *  a shadow, a gradient takes as much as the panels. */
+/** The blue of the icon, or a pale one under the light theme: plain, as the icon is. */
 const PAGES: Record<Theme, { back: string; edge: string }> = {
-  dark: { back: 'linear-gradient(180deg, #22cbee, #1b83f4 52%, #1d4ed8)', edge: '#ffffff30' },
-  light: { back: 'linear-gradient(180deg, #ffffff, #e9f4ff 55%, #cbe4ff)', edge: '#0b1b3418' }
+  dark: { back: '#0a84ff', edge: '#ffffff30' },
+  light: { back: '#e3f1ff', edge: '#0b1b3418' }
 }
 
 /** Which of the panel's screens it is. */
