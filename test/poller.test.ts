@@ -531,7 +531,11 @@ describe('tiers and the beacon', () => {
   test('a fresh beacon promotes the machine to full, backfills history, and relaxes diagnostics', async () => {
     const t = setup({ envs: [env] })
     t.state.plugins.set('env-a', runningPlugin())
-    t.state.logs.set('env-a', () => beaconLogs({ key: 'local.fleetstats', lastT: t.time.now() + SKEW - 1_000, count: 10, cpu: 37, noise: true }))
+    const from = t.time.now() - 1_000
+    t.state.logs.set('env-a', () => {
+      const more = Math.floor((t.time.now() - from) / 5_000)
+      return beaconLogs({ key: 'local.fleetstats', lastT: from + more * 5_000 + SKEW, count: 10 + more, cpu: 37, noise: true })
+    })
     await t.poller.runOnce()
     const m = t.machine('env-a')!
     assert.equal(m.state.tier, 'full')
@@ -558,7 +562,8 @@ describe('tiers and the beacon', () => {
       t.poller.heartbeat()
       await t.drain()
     }
-    assert.equal(t.cli.count(isLogs('env-a')) - logsBefore, 2, 'beacon read every 5 s')
+    const reads = t.cli.count(isLogs('env-a')) - logsBefore
+    assert.ok(reads >= 2 && reads <= 5, `its two lines take ${reads} reads, until it is known when it writes`)
     assert.equal(t.cli.count(isDiag('env-a')) - diagBefore, 0, 'diagnostics wait 15 s on the full tier')
     for (let s = 0; s < 6; s += 1) {
       t.time.advance(1_000)

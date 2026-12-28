@@ -1,6 +1,7 @@
 // The real wiring (src/monitor.ts) under Orca's mountWorker, with a fake CLI and a fake clock, so
 // no real `orca` command runs. The worker's default export is exercised for its shape only.
 import { readFileSync } from 'node:fs'
+import { mock } from 'node:test'
 import { assert, describe, hostError, mockHost, mountWorker, test } from 'orca/testing'
 import { BEACON_PREFIX, decodeBeacon } from '../src/beacon.ts'
 import type { About, BatteryWear, FleetSnapshot, LocalSample } from '../src/model.ts'
@@ -196,6 +197,31 @@ describe('the pace a panel asks for', () => {
     }
     assert.deepEqual(said, [2_000, 10_000, 10_000, 2_000, null])
     await t.mounted.deactivate()
+  })
+
+  test('has a beat of its own, which ends when no panel is open, and is there again with the next', async () => {
+    const t = await running()
+    await runFor(t, 60_000)
+    /** How many times something is done in a second, but for what is done with no panel. */
+    const beats = async (): Promise<number> => {
+      const tick = mock.method(t.monitor().poller, 'tick')
+      await runFor(t, 1_000)
+      tick.mock.restore()
+      return tick.mock.callCount()
+    }
+    const least = t.time.pending
+    assert.ok((await beats()) <= 2)
+    for (let i = 0; i < 2; i += 1) {
+      await t.mounted.request('fleet.snapshot', everyHost(500))
+      await t.mounted.request('fleet.heartbeat', everyHost(500))
+      assert.ok((await beats()) >= 20)
+      await runFor(t, 30_000)
+      assert.ok((await beats()) <= 2, 'it has closed')
+      assert.ok(t.time.pending <= least)
+    }
+    await t.mounted.request('fleet.heartbeat', everyHost(500))
+    await t.mounted.deactivate()
+    assert.equal(t.time.pending, 0)
   })
 
   test('is the usual one for a panel that never says it', async () => {

@@ -137,7 +137,7 @@ export const PROGRAMS: readonly Program[] = [
     uses: [
       'New-Object', 'Where-Object', 'ForEach-Object', 'ConvertTo-Json', 'Add-Type', 'Get-CimInstance', 'New-CimInstance', 'Invoke-CimMethod', 'Win32_Volume', 'Win32_VideoController', 'Win32_PnPEntity', 'GetDeviceProperties',
       'System.Diagnostics.PerformanceCounter', 'System.Diagnostics.PerformanceCounterCategory', 'System.Diagnostics.CounterSampleCalculator', 'System.Diagnostics.Process',
-      'System.Net.NetworkInformation.NetworkInterface', 'System.Net.IPAddress', 'System.IO.DriveInfo', 'System.IO.DriveType',
+      'System.Net.NetworkInformation.NetworkInterface', 'System.Net.NetworkInformation.IPGlobalProperties', 'System.Net.IPAddress', 'System.IO.DriveInfo', 'System.IO.DriveType',
       'Microsoft.Win32.Registry', 'System.Windows.Forms.SystemInformation',
       // How fast the battery charges and what it holds, which the one above does not say, and how many times
       // it has been charged. They are part of Windows, as the rest is, and only that is read of them.
