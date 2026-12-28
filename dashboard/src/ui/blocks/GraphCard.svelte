@@ -2,10 +2,11 @@
 <script lang="ts">
   import type { Look } from '../../charts/plan.ts'
   import type { Block, Whose } from '../../model/view.ts'
+  import type { Stretches } from '../stretches.svelte.ts'
   import Graphed from './Graphed.svelte'
   import Readings from './Readings.svelte'
 
-  type Props = { block: Extract<Block, { kind: 'graph' }>; whose: Whose; look: Look; period: number; now: number }
+  type Props = { block: Extract<Block, { kind: 'graph' }>; stretches: Stretches; whose: Whose; look: Look; period: number; now: number }
   let { block, ...drawn }: Props = $props()
   const { chart, also, rows = [], height, brief } = $derived(block)
 </script>

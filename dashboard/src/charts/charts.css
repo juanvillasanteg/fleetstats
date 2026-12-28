@@ -71,5 +71,20 @@
 /* The cores: how much each one could be loaded. */
 .graph .track { fill: var(--track); }
 
+/* Of a graph with a stretch chosen, the rest goes dim, and there is a little light behind what is chosen: with nothing
+   read in it, it is seen too. It goes with the drawing as that moves on, and choosing draws nothing again. What is read
+   is as it always is, wherever it is. The 6 px are what a mark at an end sticks out. */
+.layers.chosen {
+  --far: rgb(0 0 0 / .28);
+  --glow: color-mix(in srgb, var(--fg) 6%, transparent);
+  background: linear-gradient(90deg, transparent var(--from), var(--glow) 0 var(--to), transparent 0);
+  mask-image: linear-gradient(90deg, var(--far) calc(var(--from) + 6px), #000 0 calc(var(--to) + 6px), var(--far) 0), linear-gradient(90deg, transparent calc(var(--lit-from, 0px) + 6px), #000 0 calc(var(--lit-to, 0px) + 6px), transparent 0);
+  mask-size: calc(100% + 12px) 100%;
+  mask-position: -6px 0;
+  mask-repeat: repeat-y;
+  mask-clip: no-clip;
+}
+.far { opacity: .28; }
+
 /* While one stretch is read the others step back. */
 .graph.reading :is(.mean, .peak, .body, .edge, .pixels):not(.now) { opacity: .45; }

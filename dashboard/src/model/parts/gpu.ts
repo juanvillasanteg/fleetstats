@@ -1,7 +1,7 @@
 // The graphics: its load, and its memory where it has its own or the system says what it borrows. Of several,
 // the first is told of as the only one of any other host, and the rest, each by itself, after it.
 import type { MachineView, OtherGpu } from '../../../../src/model.ts'
-import { degrees, gib, inUse, memoryTotal, memoryUsed, percent, watts } from '../../text/figures.ts'
+import { degrees, gib, inUse, memoryChange, memoryTotal, memoryUsed, percent, watts } from '../../text/figures.ts'
 import { say } from '../../text/index.ts'
 import { modelName, seriesOf } from '../fleet.ts'
 import { gpuName } from '../host.ts'
@@ -35,7 +35,8 @@ function memory({ machine, fleet }: Host, size = (bytes: number): string => say(
     note: noteOf(say('note.ofAll', { total: memoryTotal(vram.total) })),
     show: sized(size),
     axis: sized(memoryTotal),
-    now: (vram.used / vram.total) * 100
+    now: (vram.used / vram.total) * 100,
+    change: sized(memoryChange)
   })
 }
 

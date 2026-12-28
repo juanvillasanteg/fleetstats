@@ -4,7 +4,7 @@
 const EASE = 'cubic-bezier(.22, .8, .3, 1)'
 const SETTLE_MS = 200
 /** A press becomes a drag when it moves this far. */
-const START_PX = 6
+export const START_PX = 6
 /** Near the edges of the list it scrolls. */
 const EDGE_PX = 36
 const SCROLL_PX = 7

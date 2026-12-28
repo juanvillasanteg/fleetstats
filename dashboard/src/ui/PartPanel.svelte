@@ -22,6 +22,8 @@
   import Icon from './Icon.svelte'
   import type { Panel } from './panel.svelte.ts'
   import Periods from './Periods.svelte'
+  import { Stretches } from './stretches.svelte.ts'
+  import { HOW } from './Track.svelte'
 
   let { panel, machine, part, look }: { panel: Panel; machine: MachineView; part: Part; look: Look } = $props()
 
@@ -37,8 +39,22 @@
   const whose = $derived({ part: title, host: name })
   /** Whether there is a graph of a time that can be chosen. */
   const timed = $derived(view.blocks.some(({ kind }) => kind === 'graph' || kind === 'pair' || kind === 'load'))
+  const key = $derived(`${machine.id} ${part}`)
+  /** What is chosen in its graphs goes with them. */
+  const stretches = $derived.by(() => {
+    void key
+    return new Stretches()
+  })
+  /** With a stretch that is chosen, Escape goes back to all of the graph, and does not close the panel. */
+  function onkeydown(event: KeyboardEvent): void {
+    if (event.key === 'Escape' && !event.defaultPrevented && stretches.clear()) event.preventDefault()
+  }
   const step = () => ({ y: 8, opacity: 0.2, duration: isCalm() ? 0 : 180 })
 </script>
+
+<!-- The one that closes the panel listens to the window, and so hears it later. -->
+<svelte:document {onkeydown} />
+<span id={HOW} hidden>{say('stretch.how')}</span>
 
 <header class="head">
   <div class="names">
@@ -56,21 +72,21 @@
     <button type="button" title={other.name} aria-label={other.name} aria-current={other.part === part ? 'page' : undefined} onclick={() => panel.open({ panel: { host: machine.id, part: other.part } })}><Icon name={other.part} size={16} /></button>
   {/each}
 </nav>
-{#key `${machine.id} ${part}`}
+{#key key}
   <main class="scroll tone tone-{part}" in:fly={step()}>
     {#if view.none}<p class="none"><Hint note={view.none} /></p>{/if}
     {#if host.coming}<Coming card height={300} age={host.coming} />{/if}
     {#each view.blocks as block, i (`${i} ${block.kind}`)}
       {#if block.kind === 'graph'}
-        <GraphCard {block} {whose} {look} {period} {now} />
+        <GraphCard {block} {stretches} {whose} {look} {period} {now} />
       {:else if block.kind === 'pair'}
-        <PairCard pair={block.pair} height={block.height} {whose} {look} {period} {now} />
+        <PairCard pair={block.pair} height={block.height} {stretches} {whose} {look} {period} {now} />
       {:else if block.kind === 'load'}
-        <LoadCard {block} {whose} {look} {period} {now} />
+        <LoadCard {block} {stretches} {whose} {look} {period} {now} />
       {:else if block.kind === 'cores'}
         <Cores {block} {panel} {look} {period} {now} />
       {:else if block.kind === 'days'}
-        <DaysCard days={block.days} {whose} {look} />
+        <DaysCard days={block.days} {stretches} {whose} {look} />
       {:else if block.kind === 'processes'}
         <section class="card"><ProcessTable {panel} /></section>
       {:else if block.kind === 'stats'}

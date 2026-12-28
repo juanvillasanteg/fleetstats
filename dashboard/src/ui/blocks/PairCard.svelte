@@ -1,23 +1,30 @@
-<!-- Two series in one graph and in a card of its own, with a table of what each is at and has been. -->
+<!-- Two series in one graph and in a card of its own, with a table of what each is at and has been, in all the time that is
+     looked at or in the stretch that is chosen. -->
 <script lang="ts">
   import type { Look } from '../../charts/plan.ts'
   import type { Read } from '../../model/graph.ts'
+  import { chosenOf, heardOf, rowsIn } from '../../model/stretch.ts'
   import { leadOf, sumsOf, type Chart, type Half, type Pair, type Whose } from '../../model/view.ts'
+  import type { Stretches } from '../stretches.svelte.ts'
   import ChartArea from './ChartArea.svelte'
   import Swatch from './Swatch.svelte'
   import Title from './Title.svelte'
 
-  type Props = { pair: Pair; height: number; whose: Whose; look: Look; period: number; now: number }
-  let { pair, height, whose, look, period, now }: Props = $props()
+  type Props = { pair: Pair; height: number; stretches: Stretches; whose: Whose; look: Look; period: number; now: number }
+  let { pair, height, stretches, whose, look, period, now }: Props = $props()
 
   let reads = $state.raw<Read[] | null>(null)
-  const { heads, rows } = $derived(sumsOf(pair, reads))
+  const stretch = $derived(stretches.of(pair.id))
+  const chosen = $derived(chosenOf(pair, stretch))
+  const sums = $derived(sumsOf(pair, reads, chosen))
+  const { heads, rows } = $derived(sums)
+  const heard = $derived(chosen ? heardOf(chosen, rowsIn(sums)) : undefined)
   const half = (chart: Chart): chart is Half => 'mark' in chart
 </script>
 
 <section class="card" data-graph={pair.id}>
-  <Title title={pair.title} note={pair.note} figure={pair.whole && leadOf(pair, reads).figure} />
-  <ChartArea drawn={pair} axes {height} {whose} {look} {period} {now} onread={(next) => (reads = next)} />
+  <Title title={pair.title} note={pair.note} figure={pair.whole && leadOf(pair, reads).figure} {chosen} onclear={() => stretches.choose(pair.id, null)} />
+  <ChartArea drawn={pair} axes {height} {whose} {look} {period} {now} onread={(next) => (reads = next)} {stretch} {heard} onchoose={(next) => stretches.choose(pair.id, next)} />
   <table>
     <thead><tr><td></td>{#each heads as { id, text } (id)}<th scope="col" class={id}>{text}</th>{/each}</tr></thead>
     <tbody>

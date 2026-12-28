@@ -1,6 +1,6 @@
 // Memory: who has it, how close to its limit it is and, where the system tells, what it is made of.
 import type { MacMemory, MachineView, MemoryKind, MemoryKit, WinMemory } from '../../../../src/model.ts'
-import { inUse, memorySize, memoryTotal, percent } from '../../text/figures.ts'
+import { inUse, memoryChange, memorySize, memoryTotal, percent, percentChange } from '../../text/figures.ts'
 import { figure, say, type Key } from '../../text/index.ts'
 import { parentOf } from '../fleet.ts'
 import { heaviest } from '../processes.ts'
@@ -28,9 +28,12 @@ function usage(host: Host, memory: Memory): Chart | null {
     now: memory.percent,
     limit: limitOf(machine, 'memory', fleet.thresholds),
     alarm: isAlarming(machine.health.memory),
-    fills: true
+    fills: true,
+    change: memory.kind === 'pressure' ? points : (by) => memoryChange((by / 100) * memory.total)
   })
 }
+/** A pressure is no amount. */
+const points = (by: number): string => percentChange(Math.round(by))
 
 /** The memory in use by who has it, and whether somebody is left out. Processes can come to more than is
  *  in use: a Mac counts what is compressed at its full size, Linux what a process and those it started
@@ -103,7 +106,8 @@ function pressureGraph({ machine, fleet }: Host, memory: Memory): Block[] {
       now: memory.pressurePercent,
       limit: fleet.thresholds.memory.strained,
       alarm: isAlarming(machine.health.memory),
-      fills: true
+      fills: true,
+      change: points
     }),
     HEIGHT
   )

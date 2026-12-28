@@ -1,7 +1,7 @@
 // A series as a graph in one of three styles: which shapes it is made of, as SVG paths. Each shape
 // has the ink it is drawn with, a class of charts.css, so colours and themes stay in CSS and a new
 // reading rewrites only the few paths it changes. No DOM here.
-import { isIn, newestIn, type Frame, type Series, type Slot, type Span } from './slots.ts'
+import { isIn, newestIn, placesOf, type Frame, type Series, type Slot, type Span } from './slots.ts'
 
 export type Style = 'lines' | 'bars' | 'pixels'
 export type Size = { width: number; height: number }
@@ -123,9 +123,16 @@ function bars({ spec, slots, width, height, lit, add, tint }: Pen): void {
   })
 }
 
+/** Where the bar at `k` of `n` begins in a graph `width` wide, and where a column of pixels does: these end at the right,
+ *  and what is left over is before the first one. */
+const barAt = (k: number, n: number, width: number): number => Math.round((k * width) / n)
+const columnAt = (k: number, n: number, width: number): number => width - (n - k) * DOT
+/** The same of a moment, in a line. */
+const momentAt = (at: number, { start, end }: Frame, width: number): number => within((at - start) / (end - start), 0, 1) * width
+
 /** Solid steps with a line on top. */
 function steps({ spec, slots, width, height, lit, add, tint }: Pen): void {
-  const x = (k: number): number => Math.round((k * width) / slots.length)
+  const x = (k: number): number => barAt(k, slots.length, width)
   slots.forEach((slot, k) => {
     if (!slot) return
     const y = round(height - within(slot.mean / spec.top, 0, 1) * height)
@@ -165,7 +172,7 @@ function newest({ t, v }: Series, frame: Frame): { at: number; value: number } |
 }
 
 function lines({ spec, slots, frame, width, height, lit, part, add, over, tint }: Pen): void {
-  const x = (at: number): number => within((at - frame.start) / (frame.end - frame.start), 0, 1) * width
+  const x = (at: number): number => momentAt(at, frame, width)
   const y = (value: number): number => (1 - within(value / spec.top, 0, 1)) * height
   // Stretches that follow one another are one line; a missing one breaks it.
   const runs: { ink: string; points: Point[] }[] = []
@@ -211,13 +218,23 @@ function pixels({ spec, slots, width, height, lit, add }: Pen): void {
     // The limit falls between two rows: over it there is a dot of warning at least, under it none.
     if (spec.limit !== null && limit !== null) tall = slot.pick >= spec.limit ? Math.max(tall, limit + 1) : Math.min(tall, limit)
     const alarm = spec.limit === null && spec.alarm && k === slots.length - 1
-    const x = round(width - (slots.length - k) * DOT + 1.5)
+    const x = round(columnAt(k, slots.length, width) + 1.5)
     const colour = alarm ? ' over' : chargingOf(spec, slot.at)
     add(`pixels${colour}${k === lit ? ' now' : ''}`, `M${x} ${height}v${-tall * DOT}`)
   })
 }
 
 const pixelLimit = (spec: Spec, height: number): number | null => (spec.limit === null ? null : Math.round((spec.limit / spec.top) * Math.max(3, Math.floor(height / DOT))))
+
+/** Where a span of a graph `width` wide begins and ends, in px: a line at those moments, and bars and columns of pixels
+ *  between the first and the last one that it has, with nothing cut. Null where it has none (placesOf). */
+export function edgesOf(span: Span, style: Style, frame: Frame, width: number, now?: number): [left: number, right: number] | null {
+  const places = placesOf(span, frame, now)
+  if (!places) return null
+  if (style === 'lines') return [round(momentAt(span.from, frame, width)), round(momentAt(span.to, frame, width))]
+  const edge = (k: number): number => (style === 'bars' ? barAt(k, frame.n, width) : k === 0 ? 0 : round(columnAt(k, frame.n, width)))
+  return [edge(places[0]), edge(places[1] + 1)]
+}
 
 /** The colour that runs up a line (or its pixels), and up the area under it when `area` is given:
  *  its tone, or the five that go by height, and the warning from the limit up. */
