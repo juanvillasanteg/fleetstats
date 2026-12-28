@@ -73,6 +73,8 @@
 //          meter took it, in ms: the "Energy Meter" counters' `energy` and `time`, the instances
 //          named for a package (`RAPL_Package0_PKG`), which are the processor's own energy
 //          counter; null on a computer without that meter (a virtual machine, an older CPU)
+//   speed  what Windows counts of how fast the processor goes, and its base speed (READ_SPEED in
+//          src/cpu-speed.ts)
 //   vms    how long the virtual machines of this computer have run since each started, in ms, all of
 //          their processors added up: WSL 2, Docker Desktop, the sandbox and Hyper-V's own, by the
 //          hypervisor's count of each virtual processor (the root's, which is Windows itself, are
@@ -103,10 +105,12 @@
 // processors, an RTX 4090 and about 430 processes: the first answer took 6 to 7 s, later ones 10
 // to 50 ms; the process held about 150 MB (130 MB private) and used 0.2% of one core with nobody
 // looking, 1.2% with this computer's process list asked for every 3 s. `vms` takes it 3 ms, or 4 where
-// it has to look at the names of 360 processes; how long each process has run, which has it too, 12.
+// it has to look at the names of 360 processes; how long each process has run, which has it too, 12. `speed` takes it
+// half a millisecond with 16 logical processors.
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { StringDecoder } from 'node:string_decoder'
+import { READ_SPEED } from './cpu-speed.ts'
 import type { Timers } from './processes.ts'
 import { spawn } from './start.ts'
 
@@ -114,7 +118,7 @@ import { spawn } from './start.ts'
 export const NVIDIA_VENDOR = 0x10de
 
 /** What the script answers to; anything else is answered `null`. */
-export const HOST_COMMANDS = ['mem', 'net', 'nic', 'disk', 'vol', 'gpu', 'bat', 'proc', 'temp', 'pow', 'vms', 'find'] as const
+export const HOST_COMMANDS = ['mem', 'net', 'nic', 'disk', 'vol', 'gpu', 'bat', 'proc', 'temp', 'pow', 'speed', 'vms', 'find'] as const
 
 /** The first line of whatever PowerShell is given: only its own modules. Before its first command it
  *  may look through every one that has been installed, for this user or for all, which where there are
@@ -400,6 +404,11 @@ function FmPow {
   FmJson @{ e = [long][Math]::Floor($e / 1000000); t = $t }
 }
 
+function FmSpeed {
+  ${READ_SPEED.replace(/\n/g, '\n  ')}
+  FmJson $s
+}
+
 function FmVms {
   $t = $null
   $ran = @{}
@@ -470,6 +479,7 @@ while ($true) {
       'proc' { $r = FmProc }
       'temp' { $r = FmTemp }
       'pow' { $r = FmPow }
+      'speed' { $r = FmSpeed }
       'vms' { $r = FmVms }
       'find' { $r = FmFind }
     }
@@ -586,8 +596,8 @@ export const HOST_STALL_LIMIT = 3
 export const HOST_FIRST_REFUSAL_MS = 10 * 60_000
 /** Commands left alone after their first stall instead: asked with every reading, so each stall
  *  would cost every other reading its PowerShell every few seconds, and they are only detail (the
- *  memory rows, and what part of the CPU's time is the system's). */
-const STALL_LIMIT_OF: Readonly<Record<string, number>> = Object.freeze({ mem: 1, vms: 1 })
+ *  memory rows, what part of the CPU's time is the system's, and how fast it goes). */
+const STALL_LIMIT_OF: Readonly<Record<string, number>> = Object.freeze({ mem: 1, vms: 1, speed: 1 })
 /** How many stalls in a row leave `command` alone. */
 export function stallLimitOf(command: string): number {
   return Object.hasOwn(STALL_LIMIT_OF, command) ? STALL_LIMIT_OF[command]! : HOST_STALL_LIMIT

@@ -194,6 +194,15 @@ export type PowerReading = {
   ageMs?: number
 }
 
+/** How fast the processor goes, in MHz (src/cpu-speed.ts). */
+export type SpeedReading = {
+  /** Now, or a moment ago: the average of its cores, each by how long it has worked. Only Windows says it, and a WSL by
+   *  its Windows. Null where it is not known, and where it is always the same, as in a virtual machine. */
+  mhz: number | null
+  /** The one it is sold with, and of two kinds of core that of the fast ones; null where it is not told. */
+  baseMhz: number | null
+}
+
 /** The power source, and the internal battery when there is one: `pmset -g batt` and the I/O registry
  *  on a Mac, `/sys/class/power_supply` on Linux, the system's power status and the battery's report on
  *  Windows. */
@@ -262,6 +271,8 @@ export type MacSystem = {
   temp?: TempReading | null
   /** The watts the CPU and the GPU draw; absent where neither could be read. */
   power?: PowerReading | null
+  /** Absent where neither figure of it is known. */
+  speed?: SpeedReading | null
   /** Windows only: its memory as Task Manager shows it. Absent elsewhere. */
   winMemory?: WinMemory | null
 }

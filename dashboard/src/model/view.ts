@@ -145,7 +145,7 @@ export type CoreGroup = { name: string | null; start: number; count: number }
 /** A component on the page of its host: how it is now. */
 export type CardView = {
   figure: Figure | null
-  /** Beside the figure, or in its place where it is not known. */
+  /** Beside the figure, or in its place where it is not known. What has two lines goes in one if there is room. */
   note: Note
   /** What goes after the note for as much as there is room: the last is the first to go. */
   more?: readonly string[]
@@ -163,7 +163,13 @@ export type CardView = {
 export type Cell = { percent: number; plugged: boolean; low: boolean }
 /** A component on its own: how it is, and how it has been. `about` is what it is, by its name, and
  *  `none` what is said when there is nothing of it. */
-export type PanelView = { about?: string | null; blocks: PanelBlock[]; none?: Note }
+export type PanelView = {
+  /** The model of its chip, and the speed that one is sold with. */
+  about?: string | null
+  base?: Note | null
+  blocks: PanelBlock[]
+  none?: Note
+}
 
 /** What a component has to say of itself. */
 export type PartView = {

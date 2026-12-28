@@ -230,7 +230,7 @@ function ofComputer(before: Reading, last: Reading): Verdict[] {
   const { asked, come, beacon, counted } = last
   const system = beacon.system ?? NOTHING
   const now = here.at(-1)!.system
-  const { net, disk, battery, gpu, gpus, temp, power, swap } = system
+  const { net, disk, battery, gpu, gpus, temp, power, speed, swap } = system
   const own = here.slice(-2).flatMap(({ count }) => count ?? [])
   const cores = os.cpus().length
   const [least, most] = workedBetween('busy', before, last)
@@ -271,6 +271,8 @@ function ofComputer(before: Reading, last: Reading): Verdict[] {
     { ok: gpus?.length === now.gpus?.length ? JSON.stringify(gpus?.map(({ name }) => name)) === JSON.stringify(now.gpus?.map(({ name }) => name)) : null, what: `other GPUs: ${both(gpus, now.gpus)}` },
     { ok: same(temp?.cpuC, now.temp?.cpuC) && same(temp?.gpuC, now.temp?.gpuC) ? near(temp?.cpuC, temp?.ageMs, 20, (one) => one.temp?.cpuC) && near(temp?.gpuC, temp?.ageMs, 20, (one) => one.temp?.gpuC) : null, what: `temperature: ${both(temp, now.temp)}` },
     { ok: samePower || null, what: `power: ${both(power, now.power)}` },
+    // How fast it goes now is of its own moment, and each side has to see it change before it tells it.
+    { ok: speed?.baseMhz === now.speed?.baseMhz || null, what: `speed: the base one, and that of now (${both(speed, now.speed)})` },
     ...(mac ? [] : [{ ok: !swap === !now.swap ? swap?.total === now.swap?.total : null, what: `swap (${both(swap?.total, now.swap?.total)})` }])
   ]
 }

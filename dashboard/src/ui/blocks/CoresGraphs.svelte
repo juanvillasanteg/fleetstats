@@ -17,6 +17,8 @@
   const series = $derived(cores?.each() ?? [])
   /** What is being read off each. */
   const reads = $state<(Read | null)[]>([])
+  /** The one that said last what is read off it. */
+  let told: number | null = null
   /** The one that the Tab key goes to. */
   let first = $state<number | null>(null)
   const start = $derived(first ?? groups[0]?.start ?? 0)
@@ -25,6 +27,9 @@
   const loadOf = (core: number, read: Read | null | undefined): string | null => some(read ? read.value : loads[core], percent)
   function read(core: number, next: Read | null): void {
     reads[core] = next
+    // The one that is left can say so after the one that is entered has spoken: that is not listened to.
+    if (next) told = core
+    else if (told !== core) return
     const high = next && highOf(next, percent)
     onread(next && (high ? `${next.when}\n${say('note.upTo', { value: high })}` : next.when))
   }

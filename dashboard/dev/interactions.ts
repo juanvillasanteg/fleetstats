@@ -4327,6 +4327,116 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       }
     }))
 
+  test('a processor with a long name is told whole in the details of the system at any width, and the figure of its base speed is not broken', () =>
+    on({ ...at('laptop', 'system'), scene: 'odd' }, async (page) => {
+      const line = sheet(page).locator('dl div').filter({ hasText: 'Processor' }).locator('dd')
+      for (const width of WIDTHS) {
+        await resize(page, width)
+        assert.equal(await seen(line), 'AMD Ryzen 7 PRO 7840U w/ Radeon 780M Graphics, 16 cores, 3.30 GHz')
+        assert.deepEqual(await line.evaluate((dd) => {
+          const text = dd.firstChild as Text
+          const figure = document.createRange()
+          figure.setStart(text, text.data.lastIndexOf('3.30'))
+          figure.setEnd(text, text.length)
+          return [dd.scrollWidth - dd.clientWidth, dd.scrollHeight - dd.clientHeight, figure.getClientRects().length]
+        }), [0, 0, 1], `at ${width}`)
+        assert.deepEqual(await spilt(page, 'part'), [], `at ${width}`)
+      }
+    }))
+
+  /** Has the processor of every host go at this, as hot as one can be and as busy, or as `busy` says. The next reading goes
+   *  on from there, and no further than what can be. */
+  const goes = (page: Page, mhz: number | null, { busy = 900, cpuZone = true }: { busy?: number; cpuZone?: boolean } = {}): Promise<void> =>
+    page.evaluate(([mhz, percent, cpuZone]) => window.fake.change((machines) => machines.map((machine) => ({
+      ...machine, cpu: { ...machine.cpu, percent, system: 40 }, system: machine.system && { ...machine.system, temp: { cpuC: 115, gpuC: null, ...(cpuZone && { cpuZone }) }, speed: { mhz, baseMhz: 10_000 } }
+    }))), [mhz, busy, cpuZone] as const)
+
+  test('how fast the processor goes is whole beside its use at any width, and nothing moves when it changes, is not known or the graph is read', () =>
+    on({ ...at('local', 'cpu'), fahrenheit: true }, async (page) => {
+      const load = sheet(page).locator('[data-graph="tot"]')
+      const note = load.locator('h2 > small')
+      const places = (): Promise<number[][]> => placesOf(page, '[data-graph="tot"], [data-graph="tot"] :is(h2, h2 > span, .area, .parts, .cores, dl), .card')
+      for (const width of WIDTHS) {
+        await resize(page, width)
+        await goes(page, 90_000)
+        await note.getByText('10.00').waitFor()
+        assert.equal(await seen(note), '239 °F · Thermal zone 10.00 GHz')
+        assert.deepEqual(await note.evaluate((small) => [small.scrollWidth - small.clientWidth, small.scrollHeight - small.clientHeight]), [0, 0], `it is whole at ${width}`)
+        assert.deepEqual(await spilt(page, 'part'), [], `at ${width}`)
+        assert.match(await seen(sheet(page).locator('.names p')), / · 10\.00 GHz$/)
+        const before = await places()
+        await goes(page, 400)
+        await note.getByText(/0\.[34]\d/).waitFor()
+        assert.deepEqual(await places(), before, `another speed, at ${width}`)
+        await goes(page, null)
+        await note.getByText('GHz').waitFor({ state: 'detached' })
+        assert.deepEqual(await places(), before, `none, at ${width}`)
+        await load.locator('.plot').hover({ position: { x: 30, y: 40 } })
+        await note.getByText(/^\d\d:\d\d/).waitFor()
+        assert.deepEqual(await places(), before, `while it is read, at ${width}`)
+        await page.mouse.move(2, 2)
+        await note.getByText(/^\d\d:\d\d/).waitFor({ state: 'detached' })
+      }
+    }))
+
+  test('on the page how fast the processor goes is after how hot it is, or under it where they do not fit, and nothing moves when it changes, is not known or the graph is read', async () =>
+    void (await Promise.all((['dark', 'light'] as const).map((theme) => on({ ...at('local'), theme, fahrenheit: true }, async (page) => {
+      const cpu = card(page, 'cpu')
+      const note = cpu.locator('.figures > .note')
+      /** The cards, and what is in this one. */
+      const places = (): Promise<number[][]> => placesOf(page, '[data-layer="page"] .card, [data-layer="page"] [data-part="cpu"] :is(.figures, .zone, .zone > *)')
+      /** What the note says of each thing, where it begins and ends, and whether it is in one line and can be pointed at from end
+       *  to end, which only what is seen can. */
+      const words = (): Promise<{ text: string; x: number; y: number; end: number; whole: boolean }[]> => note.evaluate((note) => {
+        const lines = [...note.querySelectorAll('span:not(.spoken)')]
+        return (lines.length ? lines.map((line) => line.lastChild!) : [note.firstChild!]).map((words) => {
+          const text = document.createRange()
+          text.selectNodeContents(words)
+          const boxes = [...text.getClientRects()]
+          const [{ x, y, right, height }] = boxes as [DOMRect]
+          const [start, top, end] = [x, y, right].map(Math.round) as [number, number, number]
+          return { text: words.textContent!.replaceAll('\u00a0', ' '), x: start, y: top, end, whole: boxes.length === 1 && [x + 1, right - 1].every((at) => note.contains(document.elementFromPoint(at, y + height / 2))) }
+        })
+      })
+      const under: Record<number, string> = {}
+      for (const width of WIDTHS) {
+        await resize(page, width)
+        for (const cpuZone of [true, false]) {
+          // The longest that is told, and the longest that there is.
+          for (const [mhz, text] of [[90_000, /10\.00/], [9_800, /9\.[78]\d/]] as const) {
+            await goes(page, mhz, { cpuZone })
+            await note.getByText(text).waitFor()
+            const [heat, speed] = await words()
+            assert.deepEqual([heat!.text, heat!.whole, speed!.whole], [`239 °F${cpuZone ? ' · Thermal zone' : ''}`, true, true], `at ${width}`)
+            if (speed!.y > heat!.y) assert.equal(speed!.x, heat!.x, `right under it, at ${width}`)
+            else assert.ok(Math.abs(speed!.x - heat!.end - 9) <= 1, `after it, with room for the dot, at ${width}`)
+            assert.deepEqual(await spilt(page, 'page'), [], `at ${width}`)
+          }
+          const [heat, speed] = await words()
+          under[width] = `${under[width] ?? ''}${speed!.y > heat!.y ? 'under ' : 'after '}`
+          const before = await places()
+          await goes(page, null, { cpuZone })
+          await note.getByText('GHz').waitFor({ state: 'detached' })
+          assert.deepEqual([await words(), await places()], [[heat], before], `none, at ${width}`)
+          await goes(page, 400, { cpuZone })
+          await note.getByText(/0\.[2-5]\d/).waitFor()
+          const now = await words()
+          assert.deepEqual([[now[0], { ...now[1], text: speed!.text }], await places()], [[heat, speed], before], `another speed, at ${width}`)
+          await goes(page, 400, { cpuZone, busy: -900 })
+          await cpu.locator('.big', { hasText: /^\d%/ }).waitFor()
+          assert.equal((await words())[1]!.y, speed!.y, `with a shorter figure it stays in its line, at ${width}`)
+          await cpu.locator('.plot').first().hover({ position: { x: 30, y: 40 } })
+          await note.getByText(/^\d\d:\d\d/).waitFor()
+          assert.deepEqual(await places(), before, `while it is read, at ${width}`)
+          await page.mouse.move(2, 2)
+          await note.getByText('GHz').waitFor()
+        }
+      }
+      assert.deepEqual([under[240], under[406], under[560]], ['under after ', 'after after ', 'after after '])
+      assert.equal(await note.getAttribute('title'), 'The average of its cores, each counted by how long it has worked.')
+      assert.match(plain((await note.textContent())!), /^239 °F · 0\.\d\d GHz\. The average of its cores, each counted by how long it has worked\.$/, 'for a screen reader too')
+    })))))
+
   test('the bars of the processor are the programs\' part under the system\'s, with what each one is, now or when it is pointed at', () =>
     on({ ...at('linux-amd'), clock: true }, async (page) => {
       for (const [where, figure] of [[card(page, 'cpu'), '.big'], [sheet(page).locator('[data-graph="tot"]'), 'h2 b']] as const) {
@@ -4642,6 +4752,30 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.equal(await one(2).locator('.plot').getAttribute('tabindex'), '0', 'and it goes back to this one')
     }))
 
+  test('going from one core to any other, the time of what is pointed at stays in the heading', () =>
+    on({ ...at('local', 'cpu'), clock: true }, async (page) => {
+      await page.waitForFunction(() => document.querySelectorAll('[data-layer="part"] li .mean').length > 16)
+      const time = (): Promise<string> => page.locator(`${coresCard} h2 small`).first().innerText()
+      /** Leaves a core and enters another at once, with nothing drawn between them, as a quick pointer does. */
+      const go = (from: number | null, to: number | null): Promise<void> =>
+        page.locator(`${coresCard} li .plot`).evaluateAll((plots, [from, to]) => {
+          if (from !== null) plots[from - 1]!.dispatchEvent(new PointerEvent('pointerleave'))
+          if (to === null) return
+          const { x, y } = plots[to - 1]!.getBoundingClientRect()
+          plots[to - 1]!.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: x + 4, clientY: y + 8 }))
+        }, [from, to] as const)
+      let last: number | null = null
+      for (const core of [9, 3, 12, 1]) {
+        await go(last, core)
+        await later(page)
+        assert.match(await time(), /^\d\d:\d\d-\d\d:\d\d\nup to \d+%$/, `core ${core}, from ${last}`)
+        last = core
+      }
+      await go(last, null)
+      await later(page)
+      assert.equal(await time(), '', 'and none once nothing is pointed at')
+    }))
+
   test('the map of cores has the last half hour as it opens, asked for once and only then', () =>
     on({ ...mapped('linux-amd'), clock: true }, async (page) => {
       await read(page)
@@ -4758,7 +4892,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.match(whole.join(), /^Highest, \d\d:\d\d \d+%,Lowest, \d\d:\d\d \d+%,Average \d+%$/)
       assert.notDeepEqual(whole, half)
       await page.reload()
-      await sheet(page).getByText('Average').waitFor()
+      await sheet(page).getByText('Average', { exact: true }).waitFor()
       await later(page)
       assert.deepEqual(await extremes(page), whole, 'the same as asking for it from the start')
       await cover(page, '30 min')
@@ -4799,7 +4933,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('one that nobody answers is still awaited, and nothing of a shorter time is said to be all there is', () =>
     on(longer(60, 'linux-amd', 'gpu'), async (page) => {
-      await sheet(page).getByText('Average').first().waitFor()
+      await sheet(page).getByText('Average', { exact: true }).first().waitFor()
       // Once, and only the first of what is asked for from now on.
       await page.evaluate(() => {
         const { plugin } = window.fake.orca
@@ -4826,12 +4960,12 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('while it is paused nothing is said of after that, whatever period is chosen, and it goes on from there', () =>
     on({ ...longer(30, 'linux-amd', 'cpu'), live: false }, async (page) => {
-      await sheet(page).getByText('Average').waitFor()
+      await sheet(page).getByText('Average', { exact: true }).waitFor()
       const pauseBehind = async (): Promise<void> => {
         await page.keyboard.press('Escape')
         await pause(page)
         await card(page, 'cpu').locator('h2 button').click()
-        await sheet(page).getByText('Average').waitFor()
+        await sheet(page).getByText('Average', { exact: true }).waitFor()
       }
       const clockIn = async (): Promise<string> => clock(await page.evaluate(() => Date.now()))
       const half = await extremes(page)
@@ -5220,23 +5354,46 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.equal((await said())[0], 'desk-wsl')
     }))
 
-  test('with no room in that line the model goes first, then the name is cut, and never how the host is', () =>
-    on(at('linux-amd', 'cpu'), async (page) => {
+  /** Of the word, the host, the chip and its base speed in the heading of a panel at this width: whether it is there, seen and whole. */
+  async function headed(page: Page, width: number): Promise<string> {
+    await resize(page, width)
+    return sheet(page).locator('.names p').evaluate((line) => ['[role=status]', '.who > .cut', '.model', '.base'].map((which) => {
+      const one = line.querySelector(which)
+      if (!one) return 'none'
+      const [box, its] = [line.getBoundingClientRect(), one.getBoundingClientRect()]
+      return its.top >= box.bottom ? 'gone' : its.right > box.right + 1 || one.scrollWidth > one.clientWidth && getComputedStyle(one).display !== 'inline' ? 'cut' : 'whole'
+    }).join(' '))
+  }
+
+  test('with no room in that line the chip goes first, then its base speed, then the name is cut, and never how the host is', async () =>
+    void (await Promise.all(([
+      ['cpu', ['whole whole whole whole', 'whole whole gone whole', 'whole whole gone whole'], 'whole cut gone gone'],
+      ['gpu', ['whole whole whole none', 'whole whole cut none', 'whole whole gone none'], 'whole cut gone none']
+    ] as const).map(([part, all, long]) => on(at('linux-amd', part), async (page) => {
       const line = sheet(page).locator('.names p')
       const named = (name: string): Promise<void> => page.evaluate((name) => window.fake.change((machines) => machines.map((machine) => (machine.id === 'linux-amd' ? { ...machine, name } : machine))), name)
-      /** Of the word, the name and the model: whether it is seen, and whether it is whole. */
-      const seen = async (width: number): Promise<string> => {
-        await resize(page, width)
-        return line.evaluate((line) => [line.querySelector('[role=status]')!, line.querySelector('.who > .cut')!, line.querySelector('.model')!].map((one) => {
-          const [box, its] = [line.getBoundingClientRect(), one.getBoundingClientRect()]
-          return its.top >= box.bottom ? 'gone' : its.right > box.right + 1 || one.scrollWidth > one.clientWidth && getComputedStyle(one).display !== 'inline' ? 'cut' : 'whole'
-        }).join(' '))
-      }
       await line.getByText('Strained').waitFor()
-      assert.deepEqual([await seen(406), await seen(300), await seen(264)], ['whole whole whole', 'whole whole cut', 'whole whole gone'])
+      assert.deepEqual([await headed(page, 406), await headed(page, 300), await headed(page, 264)], all, part)
       await named('a-name-that-is-longer-than-there-is-room-for')
       await line.getByText('a-name-that').waitFor()
-      assert.deepEqual([await seen(264), await seen(300)], ['whole cut gone', 'whole cut gone'])
+      assert.deepEqual([await headed(page, 264), await headed(page, 300)], [long, long], part)
+    })))))
+
+  test('the base speed of a processor is whole after its name, which gives way at any width, and says what it is', () =>
+    on({ ...at('laptop', 'cpu'), scene: 'odd' }, async (page) => {
+      const line = sheet(page).locator('.names p')
+      const base = line.locator('.base')
+      for (const width of WIDTHS) {
+        const [, host, chip, figure] = (await headed(page, width)).split(' ')
+        assert.deepEqual([host, figure], ['whole', 'whole'], `at ${width}`)
+        if (width < 480) assert.notEqual(chip, 'whole', `at ${width}`)
+      }
+      assert.equal(await seen(line), 'field-laptop · AMD Ryzen 7 PRO 7840U w/ Radeon 780M Graphics · 3.30 GHz')
+      assert.equal(plain((await base.getByTitle('Its base speed, not how fast it goes now.').textContent())!), '3.30 GHz. Its base speed, not how fast it goes now.', 'for a screen reader too')
+      // Where it is not known, nothing is left of it.
+      await page.evaluate(() => window.fake.change((machines) => machines.map((machine) => ({ ...machine, system: machine.system && { ...machine.system, speed: null } }))))
+      await base.waitFor({ state: 'detached' })
+      assert.equal(await seen(line), 'field-laptop · AMD Ryzen 7 PRO 7840U w/ Radeon 780M Graphics')
     }))
 
   test('the settings and how a host is connected to leave the header in sight, but in the lowest windows', () =>

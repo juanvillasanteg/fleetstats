@@ -3,7 +3,7 @@
 //
 // Compatibility: the version stays 1 for as long as fields are only added. A reader ignores keys
 // it does not know, and every key added since Fleet Monitor's first release (`cg`; `mm` in its 1.1;
-// `nw`, `dk`, `gp`, `bt` and `pl` in 1.2; `wm` in 1.3; `fv` in 1.4; `sw`, `pw`, `cs`, `ab`, `td`, `gx`, `k` and
+// `nw`, `dk`, `gp`, `bt` and `pl` in 1.2; `wm` in 1.3; `fv` in 1.4; `sw`, `pw`, `sp`, `cs`, `ab`, `td`, `gx`, `k` and
 // `rs` in `gp`, `s` in `pw` and `f` in `mm` here) is optional, so a machine that runs any Fleet Monitor is read too.
 //
 // Any computer paired with this one reads it. What is private to this one is not in a sample, so that it
@@ -13,11 +13,12 @@ import { ABOUT_MAX, memoryTypeOf, plausibleSpeed, saidOf } from './about.ts'
 import { wearOf, withWatts } from './battery.ts'
 import { clipText, COUNT_LIMITS, firstEntries, GPU_NUMBERS, GPUS_MAX, isPluginVersion, isTime, lastEntries } from './bounds.ts'
 import { groupsFit } from './core-groups.ts'
+import { plausibleMhz } from './cpu-speed.ts'
 import { cpuNameOf } from './cpu-name.ts'
 import { DAY_MAX_BYTES } from './daily-traffic.ts'
 import { DAYS_TOLD } from './days.ts'
 import { GPU_NAME_MAX, isInterfaceName, MAX_VOLUMES, plausibleWatts, POWER_MAX_W, TEMP_MAX_C, TEMP_MIN_C, VOLUME_NAME_MAX } from './mac-system.ts'
-import type { About, BatteryReading, BatteryWear, BeaconRecord, CoreGroup, DayTotals, DiskReading, GpuReading, LocalSample, MacMemory, MacSystem, MemoryKind, MemoryKit, NetReading, OtherGpu, PowerReading, PressureLevel, TempReading, VolumeReading, WinMemory } from './model.ts'
+import type { About, BatteryReading, BatteryWear, BeaconRecord, CoreGroup, DayTotals, DiskReading, GpuReading, LocalSample, MacMemory, MacSystem, MemoryKind, MemoryKit, NetReading, OtherGpu, PowerReading, PressureLevel, SpeedReading, TempReading, VolumeReading, WinMemory } from './model.ts'
 
 /** Fleet Monitor's own, kept so that a machine that runs it is read as one that runs FleetStats. */
 export const BEACON_PREFIX = 'FLEETMON1 '
@@ -67,6 +68,8 @@ type Wire = {
   tp?: WireTemp
   /** The watts the CPU and the GPU draw. See WirePower. */
   pw?: WirePower
+  /** How fast the processor goes. See WireSpeed. */
+  sp?: WireSpeed
   /** A Windows computer's memory as Task Manager shows it. See WireWinMemory. */
   wm?: WireWinMemory
   /** What the computer is, once it has been read. See WireAbout. */
@@ -103,6 +106,8 @@ type WireTemp = { c?: number; g?: number; z?: 1; o?: 1; a?: number }
 /** `pw`: the watts the CPU (`c`) and the first GPU (`g`) draw, to one decimal; age in ms (`a`). Where another GPU says
  *  its own too, those of all of them (`s`), some 10 characters, or null while one of them does not. */
 type WirePower = { c?: number; g?: number; s?: number | null; a?: number }
+/** `sp`: how fast the processor goes now (`c`) and its base speed (`b`), in MHz: some 24 characters. */
+type WireSpeed = { c?: number; b?: number }
 /** `bt`: a battery (`b` 1) or none (`b` 0); its charge % (`p`); state `c` charging, `d`
  *  discharging, `f` charged, `n` not charging (`st`); power source `a` AC, `b` battery, `u` UPS
  *  (`ps`); minutes remaining (`m`); the watts that go into it, or out of it below zero, to one
@@ -166,13 +171,13 @@ function decodeVolumes(raw: unknown): VolumeReading[] | null {
   return out.length > 0 ? out : null
 }
 
-type WireSystem = Pick<Wire, 'nw' | 'dk' | 'gp' | 'gx' | 'bt' | 'tp' | 'pw' | 'wm' | 'sw'>
+type WireSystem = Pick<Wire, 'nw' | 'dk' | 'gp' | 'gx' | 'bt' | 'tp' | 'pw' | 'sp' | 'wm' | 'sw'>
 
 function encodeSystem(system: MacSystem | null | undefined, told: MacSystem | null | undefined): WireSystem {
   if (!system) return {}
   const out: WireSystem = {}
   if (system.swap) out.sw = [system.swap.used, system.swap.total]
-  const { net, disk, gpu, battery, temp, power, winMemory } = system
+  const { net, disk, gpu, battery, temp, power, speed, winMemory } = system
   if (net && isInterfaceName(net.iface)) out.nw = { i: net.iface, ...opt('r', net.rxBytesPerSec), ...opt('t', net.txBytesPerSec), ...opt('a', net.ageMs) }
   if (disk) {
     const dk: WireDisk = {
@@ -203,6 +208,7 @@ function encodeSystem(system: MacSystem | null | undefined, told: MacSystem | nu
     const { gpusW } = power
     out.pw = { ...opt('c', power.cpuW, false), ...opt('g', power.gpuW, false), ...(gpusW !== undefined && { s: gpusW && round1(gpusW) }), ...opt('a', power.ageMs) }
   }
+  if (speed) out.sp = { ...opt('c', speed.mhz), ...opt('b', speed.baseMhz) }
   if (battery) {
     out.bt = {
       b: battery.present ? 1 : 0,
@@ -385,6 +391,12 @@ function decodeSystem(w: Record<string, unknown>): MacSystem | null {
     const age = ageOf(pw.a)
     if ([cpuW, gpuW, gpusW].some((watts) => watts !== null)) power = { cpuW, gpuW, ...(pw.s !== undefined && { gpusW }), ...(age === undefined ? {} : { ageMs: age }) }
   }
+  let speed: SpeedReading | null = null
+  const sp = record(w.sp)
+  if (sp) {
+    const [mhz, baseMhz] = [plausibleMhz(sp.c), plausibleMhz(sp.b)]
+    if (mhz !== null || baseMhz !== null) speed = { mhz, baseMhz }
+  }
   let winMemory: WinMemory | null = null
   const wm = record(w.wm)
   const available = wm ? within(wm.a, 0, MAX_MEMORY_BYTES) : null
@@ -403,8 +415,8 @@ function decodeSystem(w: Record<string, unknown>): MacSystem | null {
     }
   }
   const swap = memoryPair(w.sw)
-  if (!(net || disk || gpu || gpus.length || battery || temp || power || winMemory || swap)) return null
-  return { net, disk, gpu, ...(gpus.length ? { gpus } : {}), battery, ...(swap ? { swap } : {}), ...(temp ? { temp } : {}), ...(power ? { power } : {}), ...(winMemory ? { winMemory } : {}) }
+  if (!(net || disk || gpu || gpus.length || battery || temp || power || speed || winMemory || swap)) return null
+  return { net, disk, gpu, ...(gpus.length ? { gpus } : {}), battery, ...(swap ? { swap } : {}), ...(temp ? { temp } : {}), ...(power ? { power } : {}), ...(speed ? { speed } : {}), ...(winMemory ? { winMemory } : {}) }
 }
 
 /** `mm`: bytes, except `ps` (page size), the page rates and `pl`. Only `t` and `u` are always
@@ -692,14 +704,14 @@ export function encodeBeacon(
   }
   // Degrade in steps: what the computer is first, which whoever reads this one may have from another; what it
   // has moved each day, which is not of now; then the GPUs but the first; then per-core values (and the
-  // groups over them), then the network, disk, GPU, battery, temperature, power and Windows memory figures,
+  // groups over them), then the network, disk, GPU, battery, temperature, power, speed and Windows memory figures,
   // then long free-text fields. The Mac memory figures (about 200 characters) stay in every step: they are
   // what health and alerts are judged on.
   const timely = { ...wire, ab: undefined }
   const figures = { ...timely, td: undefined }
   const alone = { ...figures, gx: undefined }
   const bare = { ...alone, pc: undefined, cg: undefined }
-  const plain = { ...bare, nw: undefined, dk: undefined, gp: undefined, sw: undefined, bt: undefined, tp: undefined, pw: undefined, wm: undefined }
+  const plain = { ...bare, nw: undefined, dk: undefined, gp: undefined, sw: undefined, bt: undefined, tp: undefined, pw: undefined, sp: undefined, wm: undefined }
   const attempts: Wire[] = [wire, timely, figures, alone, bare, plain, { ...plain, h: clip(wire.h, TEXT_LIMIT), m: clip(wire.m, TEXT_LIMIT), rl: clip(wire.rl, 32) }]
   for (const attempt of attempts) {
     const line = BEACON_PREFIX + JSON.stringify(attempt)

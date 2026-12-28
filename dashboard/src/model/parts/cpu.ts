@@ -1,10 +1,10 @@
 // The processor: its load, each core's, and what uses it.
 import type { MachineView } from '../../../../src/model.ts'
-import { degrees } from '../../text/figures.ts'
-import { figure, say } from '../../text/index.ts'
-import { modelName, seriesOf, userAndSystemOf } from '../fleet.ts'
+import { degrees, ghz } from '../../text/figures.ts'
+import { say } from '../../text/index.ts'
+import { baseSpeedOf, modelName, seriesOf, userAndSystemOf } from '../fleet.ts'
 import { isAlarming, limitOf } from '../status.ts'
-import { chart, chartOf, graph, noteOf, pairGraph, pairOf, some, table, type Chart, type CoreGroup, type Host, type Pair, type PanelBlock, type PartView } from '../view.ts'
+import { chart, chartOf, graph, noteOf, pairGraph, pairOf, sentences, some, type Chart, type CoreGroup, type Host, type Pair, type PanelBlock, type PartView } from '../view.ts'
 import { limitsOf } from './limits.ts'
 import { heaviestOf } from './processes.ts'
 import { sensorOf } from './temperature.ts'
@@ -14,13 +14,16 @@ const HEIGHT = 118
 /** Each has a graph of its own up to this many: with more, they would be too small. */
 const MOST_GRAPHS = 32
 
+/** Beside its use go how hot it is and how fast it goes now, each in a line: in a panel they have no room together. */
 function usage({ machine, guest, fleet }: Host): Chart | null {
   const estimated = machine.cpu.source === 'load'
-  const temp = guest ? null : machine.system?.temp
+  const { temp, speed } = (guest ? null : machine.system) ?? {}
+  const heat = estimated ? noteOf([say('note.estimated'), say('why.estimated')]) : noteOf(some(temp?.cpuC, (value) => degrees(value, fleet.fahrenheit)), sensorOf(temp))
+  const pace = noteOf(some(speed?.mhz, (mhz) => [ghz(mhz), say('why.speed')] as const))
   return chartOf({ machine, fleet }, 'tot', {
     title: say('block.usage'),
     why: !estimated && limitsOf(fleet.thresholds.cpu),
-    note: estimated ? noteOf([say('note.estimated'), say('why.estimated')]) : noteOf(some(temp?.cpuC, (value) => degrees(value, fleet.fahrenheit)), sensorOf(temp)),
+    note: { text: [heat.text, pace.text].filter(Boolean).join('\n'), why: sentences(heat.why, pace.why) },
     now: machine.cpu.percent,
     limit: limitOf(machine, 'cpu', fleet.thresholds),
     alarm: isAlarming(machine.health.cpu)
@@ -69,15 +72,15 @@ export const cpu: PartView = {
   },
 
   panel(host) {
-    const { load, host: about, cpu } = host.machine
+    const { host: about, cpu } = host.machine
     const chart = usage(host)
     return {
       about: modelName(about.cpuModel),
+      base: some(baseSpeedOf(host.machine), (mhz) => noteOf([ghz(mhz), say('why.base')])),
       blocks: [
         ...(chart ? [{ kind: 'load', chart, pair: partsOf(host, chart), height: HEIGHT, loads: cpu.perCore ?? [], groups: groupsOf(host.machine) } as const] : []),
         ...coresOf(host),
-        heaviestOf(host, 'cpu'),
-        ...table([[say('reading.load'), load && [load.one, load.five, load.fifteen].filter((value) => value !== null).map((value) => figure(value, 2)).join(', ')]])
+        heaviestOf(host, 'cpu')
       ]
     }
   }

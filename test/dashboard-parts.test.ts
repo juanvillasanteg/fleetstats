@@ -8,10 +8,10 @@ import { frameOf, isIn } from '../dashboard/src/charts/slots.ts'
 import { coreHistory } from '../dashboard/src/data/cores.ts'
 import { gpuHistory } from '../dashboard/src/data/gpus.ts'
 import { host as sample, KINDS, processesFor, SCENES, THRESHOLDS, young } from '../dashboard/dev/samples.ts'
-import type { Fleet } from '../dashboard/src/model/fleet.ts'
+import { baseSpeedOf, type Fleet } from '../dashboard/src/model/fleet.ts'
 import { addUp, divide, divideEstimate, labelOf, readAt } from '../dashboard/src/model/graph.ts'
 import { climbsOf, coveredOf, summaryOf } from '../dashboard/src/model/history.ts'
-import { cardOf as overview, type Part } from '../dashboard/src/model/host.ts'
+import { cardOf as overview, PARTS, type Part } from '../dashboard/src/model/host.ts'
 import { kindOf as kindOfProgram, NAMES, type Kind } from '../dashboard/src/model/kinds.ts'
 import { CARDS, fillRows } from '../dashboard/src/model/layout.ts'
 import { cardsOf, hostOf, panelOf, partsOf, type PageCard } from '../dashboard/src/model/page.ts'
@@ -147,8 +147,31 @@ describe('the computer itself', () => {
   test('has in its panel all there is to know of it, each once', () => {
     const { host } = named('three', 'linux-amd')
     assert.equal(kinds(panelOf('system', host)), 'stats table')
-    assert.deepEqual(rows(panelOf('system', host)), { Board: 'Example X670 CREATOR WIFI', System: 'Fedora Linux 43 (Workstation Edition)', Processor: 'AMD Ryzen 9 7950X, 32 cores', Graphics: 'NVIDIA GeForce RTX 4090', Memory: '64 GB DDR5, 4800 MT/s', Disk: '1.9 TB' })
+    assert.deepEqual(rows(panelOf('system', host)), { Board: 'Example X670 CREATOR WIFI', System: 'Fedora Linux 43 (Workstation Edition)', Processor: 'AMD Ryzen 9 7950X, 32 cores, 4.50 GHz', Graphics: 'NVIDIA GeForce RTX 4090', Memory: '64 GB DDR5, 4800 MT/s', Disk: '1.9 TB' })
     assert.equal(rows(panelOf('system', named('three', 'local').host))['Disk'], '1.0 TB, and 1 more')
+  })
+
+  test('says of its processor what is known, with the same base speed as the panel of the CPU, and never how fast it goes now', () => {
+    const { machine } = named('three', 'local')
+    const line = (cpuModel: string | null, cores: number | null, baseMhz: number | null, mhz: number | null = 3_870): string | undefined => {
+      const host = ready(withSystem({ ...machine, host: { ...machine.host, cpuModel, cores }, cpu: { ...machine.cpu, perCore: null } }, { speed: { mhz, baseMhz } }))
+      const said = rows(panelOf('system', host))['Processor']
+      assert.equal(panelOf('cpu', host).base?.text, /[\d.]+ GHz$/.exec(said ?? '')?.[0], said)
+      return said
+    }
+    const [amd, intel] = ['AMD Ryzen 9 7950X 16-Core Processor', 'Intel(R) Core(TM) i7-10700K CPU @ 3.80GHz']
+    assert.equal(line(amd, 32, 4_500), 'AMD Ryzen 9 7950X, 32 cores, 4.50 GHz')
+    assert.equal(line(amd, 32, null), 'AMD Ryzen 9 7950X, 32 cores', 'as it was')
+    assert.equal(line(amd, null, 4_500), 'AMD Ryzen 9 7950X, 4.50 GHz')
+    assert.equal(line(amd, null, null), 'AMD Ryzen 9 7950X')
+    assert.equal(line(null, 1, 4_500), '1 core, 4.50 GHz')
+    assert.equal(line(null, 32, null), '32 cores')
+    assert.equal(line(null, null, 4_500), '4.50 GHz')
+    assert.equal(line(null, null, null), undefined)
+    assert.equal(line(intel, 16, null), 'Intel Core i7-10700K, 16 cores, 3.80 GHz', 'the one in its name')
+    assert.equal(line(intel, 16, 3_792), 'Intel Core i7-10700K, 16 cores, 3.79 GHz', 'what is read comes before')
+    // Of a WSL it is that of its Windows, which is there with the same.
+    for (const id of ['local', 'wsl']) assert.equal(rows(panelOf('system', named('wsl', id).host))['Processor'], 'Intel Core i7-1260P, 16 cores, 2.10 GHz', id)
   })
 
   test('and its addresses, when there are any to know', () => {
@@ -180,7 +203,7 @@ describe('the computer itself', () => {
     const panel = panelOf('system', host)
     const tables = panel.blocks.flatMap((block) => (block.kind === 'table' ? [[block.title!.text, block.rows.map(({ name, value }) => `${name}: ${value}`)]] : []))
     assert.deepEqual(tables, [
-      ['Computer', ['System: Debian GNU/Linux 13 (trixie) (WSL)', 'Processor: AMD Ryzen 9 7950X, 32 cores', 'Memory: 31 GB']],
+      ['Computer', ['System: Debian GNU/Linux 13 (trixie) (WSL)', 'Processor: AMD Ryzen 9 7950X, 32 cores, 4.50 GHz', 'Memory: 31 GB']],
       ['Its Windows', ['Board: Example X670 CREATOR WIFI']]
     ])
     assert.deepEqual(cardRows(host), { System: 'Debian GNU/Linux 13 (trixie)' }, 'and the card is as it was')
@@ -304,6 +327,54 @@ describe('the processor', () => {
     assert.deepEqual(blockOf(panel.blocks, 'cores')!.groups, [{ name: 'Performance', start: 4, count: 10 }, { name: 'Efficiency', start: 0, count: 4 }])
     assert.equal(panel.about, 'Apple M4 Pro')
   })
+  test('how fast it goes is with how hot it is, on the page as in its panel, and its base speed is only after its name', () => {
+    /** Beside its use, which is the same on the page, and beside its name. */
+    const said = (scene: keyof typeof SCENES, id: string) => {
+      const { host } = named(scene, id)
+      const panel = panelOf('cpu', host)
+      const { note } = blockOf(panel.blocks, 'load')!.chart
+      assert.deepEqual(cardOf(host, 'cpu')!.note, note, `${scene} ${id}`)
+      return [note.text, panel.base?.text]
+    }
+    assert.deepEqual(said('three', 'local'), ['76 °C\n3.87 GHz', '2.10 GHz'], 'one that speeds up')
+    assert.deepEqual(said('limit', 'local'), ['94 °C\n1.79 GHz', '2.20 GHz'], 'one that is held back')
+    assert.deepEqual(said('batteries', 'local'), ['47 °C', '1.70 GHz'], 'with Linux, only its base')
+    assert.deepEqual(said('sparse', 'local'), ['51 °C', undefined], 'neither')
+    assert.deepEqual(said('odd', 'local'), ['69 °C', undefined], 'nor a server')
+    assert.deepEqual(said('wsl', 'wsl-alone'), ['64 °C\n5.14 GHz', '4.50 GHz'], 'of its Windows')
+    assert.deepEqual(said('wsl', 'wsl'), ['', '2.10 GHz'], 'how it goes is its Windows\' to say, which is here; what its processor is, is of both')
+    assert.deepEqual(said('one', 'local'), ['58 °C', undefined], 'an Apple chip')
+    // What nobody reads can be in the name: of a Mac with Intel, and of a host with version 0.1.0.
+    assert.deepEqual(said('macs', 'mac-intel'), ['71 °C', '3.80 GHz'])
+    assert.deepEqual(said('linux', 'server'), ['', '2.00 GHz'])
+    assert.deepEqual(said('sparse', 'basic'), ['estimated', undefined])
+    // Beside a name it could be taken for how fast it goes now.
+    assert.equal(panelOf('cpu', named('three', 'local').host).base!.why, 'Its base speed, not how fast it goes now.')
+    for (const part of PARTS.filter((part) => part !== 'cpu')) assert.equal(panelOf(part, named('three', 'local').host).base, undefined, part)
+  })
+  test('how fast it goes is alone where it does not say how hot it is, explains itself, and is in no overview', () => {
+    const { machine, host } = named('three', 'local')
+    const cold = ready(withSystem(machine, { temp: null }))
+    assert.deepEqual(blockOf(panelOf('cpu', cold).blocks, 'load')!.chart.note, { text: '3.87 GHz', why: 'The average of its cores, each counted by how long it has worked.' })
+    const zone = ready(withSystem(machine, { temp: { cpuC: 61, gpuC: null, cpuZone: true } }))
+    const { note } = blockOf(panelOf('cpu', zone).blocks, 'load')!.chart
+    assert.deepEqual([note.text, /sensor.*average/.test(note.why)], ['61 °C · Thermal zone\n3.87 GHz', true])
+    assert.equal(/GHz/.test(JSON.stringify(overview(machine, host.fleet))), false)
+  })
+  test('the load average of a host with Linux or of a Mac is not told, nor is there a card for it', () => {
+    for (const [scene, id, blocks] of [['three', 'linux-amd', 'load cores heaviest'], ['macs', 'mac-intel', 'load cores heaviest'], ['one', 'local', 'load cores heaviest'], ['odd', 'local', 'load cores heaviest'], ['sparse', 'basic', 'load heaviest']] as const) {
+      const { host, machine } = named(scene, id)
+      assert.deepEqual(machine.load, { one: 2.04, five: 2.52, fifteen: 3.91 }, `${id} says it`)
+      assert.equal(kinds(panelOf('cpu', host)), blocks, id)
+    }
+    assert.equal(/load average/i.test(JSON.stringify(en)), false)
+  })
+  test('a base speed is taken from a name only where it is one', () => {
+    const { machine } = named('macs', 'mac-intel')
+    const base = (cpuModel: string | null) => baseSpeedOf({ host: { ...machine.host, cpuModel }, system: null })
+    const names = ['Intel(R) Xeon(R) CPU @ 2.20GHz', 'Intel(R) Core(TM)2 Duo CPU     T7700  @ 2.4 GHz ', 'AMD EPYC 9554 64-Core Processor', 'Apple M4 Pro', 'x @ 2.40GHz y', 'x @ 240GHz', 'QEMU Virtual CPU version 2.5+', '', null]
+    assert.deepEqual(names.map((name) => base(name)), [2_200, 2_400, null, null, null, null, null, null, null])
+  })
   test('an estimate is never judged', () => {
     const panel = panelOf('cpu', named('sparse', 'basic').host)
     assert.equal(kinds(panel), 'load heaviest', 'nor is there room for the cores that it does not give')
@@ -390,7 +461,8 @@ describe('with little read', () => {
       if (block.kind === 'graph') return block.chart.range?.mean ? ['Average'] : []
       return block.kind === 'pair' ? sumsOf(block.pair, null).heads.map(({ text }) => text) : []
     })
-    return [overview(machine, fleet).how.why, ...cardsOf(host).flatMap(({ note }) => [note.text, note.why]), ...blocks]
+    // How fast it goes now is an average of its cores, and of no time.
+    return [overview(machine, fleet).how.why, ...cardsOf(host).flatMap(({ note }) => [note.text, note.why.replace(en['why.speed'], '')]), ...blocks]
   }
   /** An average, a level that held, or a length of time. */
   const OF_A_TIME = /averag|at least|up to \d|^\d+ min$| in (a|\d+) (minute|min)/i
@@ -789,8 +861,8 @@ describe('the rest of the components', () => {
     const host = ready(withSystem(machine, { temp: { cpuC: 61, gpuC: null, cpuZone: true } }))
     const { chart } = blockOf(panelOf('cpu', host).blocks, 'load')!
     for (const note of [cardOf(host, 'temperature')!.note, cardOf(host, 'cpu')!.note, chart.note]) {
-      assert.match(note.text, /Thermal zone$/)
-      assert.match(note.why, /not the processor's own\.$/)
+      assert.match(note.text, /Thermal zone$/m)
+      assert.match(note.why, /not the processor's own\./)
     }
   })
   test('several disks: the one it runs from on the card, and all of them in the panel', () => {

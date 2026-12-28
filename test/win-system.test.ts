@@ -315,7 +315,7 @@ describe('WindowsSystemReader', () => {
     assert.deepEqual(win.paths, ['D:\\'], 'the system drive')
     assert.equal(first.gpu?.percent, 20)
     assert.deepEqual(first.battery, { present: true, percent: 70, state: 'charging', source: 'ac', minutesRemaining: null })
-    assert.deepEqual(win.calls, ['net', 'mem', 'disk', 'gpu', 'bat', 'vol', 'temp', 'pow'], 'the network first (no counters), then the memory; the thermal zone and the energy meter last')
+    assert.deepEqual(win.calls, ['net', 'mem', 'disk', 'gpu', 'bat', 'vol', 'temp', 'pow', 'speed'], 'the network first (no counters), then the memory; the thermal zone and what the processor does last')
     win.state.t = 5_000
     win.state.net = { n: 'Ethernet 2', rx: 3_500_000, tx: 550_000 }
     await win.reader.refresh()
@@ -1021,7 +1021,7 @@ describe('WindowsSystemReader', () => {
     win.state.t = 5_000
     win.state.net = { n: 'Ethernet 2', rx: 2_000_000, tx: 60_000 }
     await win.reader.refresh()
-    assert.deepEqual(win.calls, ['net', 'mem', 'bat', 'vol', 'nic', 'mem', 'disk', 'gpu', 'temp', 'pow'])
+    assert.deepEqual(win.calls, ['net', 'mem', 'bat', 'vol', 'nic', 'mem', 'disk', 'gpu', 'temp', 'pow', 'speed'])
   })
 
   test('the memory: read with every reading, carried with its age, then dropped', async () => {

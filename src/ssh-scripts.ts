@@ -33,7 +33,7 @@
 // It has to run in dash, bash (3.2 too), zsh, BusyBox and ksh, so it has only what they all do.
 // Questions are read from file 6, so that no program can take one for itself.
 import { DEVICE_TREE_MODEL_PATH, DMI_FILES, OS_RELEASE_PATHS, SYS_DMI_PATH, UDEV_MEMORY_ARGS } from './linux-about.ts'
-import { BATTERY_FILES, CPU_CHIPS, DISK_FS, GPU_CHIPS, WSL_HOST_TEMP_ARGS, WSL_LIB_PATH, WSL_POWERSHELL_PATH } from './linux-system.ts'
+import { BASE_PATHS, BATTERY_FILES, CPU_CHIPS, DISK_FS, GPU_CHIPS, WSL_HOST_TEMP_ARGS, WSL_LIB_PATH, WSL_POWERSHELL_PATH } from './linux-system.ts'
 import { MAC_MODULES_SCRIPT, MAC_NAME_SCRIPT } from './mac-about.ts'
 import { MAC_GPU_SCRIPT, macBatteryFunction, macTempFunction, OSASCRIPT_PATH, VIEW } from './mac-system.ts'
 import { TOP_ARGS, TOP_PATH } from './processes.ts'
@@ -192,6 +192,7 @@ awake() { show "$1/power/runtime_status"; case $v in suspend*) false ;; esac; }
           case $v in x86_pkg_temp|*[-_]thermal) show "$d/temp" ;; esac
         done
         ;;
+      base) show ${BASE_PATHS.join(' ')} ;;
       battery)
         there /sys/class/power_supply
         for d in /sys/class/power_supply/*; do

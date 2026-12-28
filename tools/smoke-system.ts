@@ -6,7 +6,8 @@
 //   node tools/smoke-system.ts
 //   node tools/in-orca.ts tools/smoke-system.ts    in the program Orca runs the plugin in
 //
-// A battery, a GPU and temperatures are printed but never required: not every machine has them.
+// A battery, a GPU, temperatures and the speed of the processor are printed but never required: not every machine has
+// them.
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
@@ -124,6 +125,8 @@ async function main(): Promise<void> {
   if (snapshot?.gpus) console.log(`     other gpus: ${JSON.stringify(snapshot.gpus)}`)
   console.log(`     gpu: ${snapshot?.gpu ? `${snapshot.gpu.percent}%` : 'none reported'}; battery: ${snapshot?.battery ? JSON.stringify(snapshot.battery) : 'none reported'}`)
   console.log(`     temperature: ${snapshot?.temp ? JSON.stringify(snapshot.temp) : 'none reported'}`)
+  // A virtual machine always goes at the same speed, which is not told: then there is only its base, or nothing.
+  console.log(`     speed: ${snapshot?.speed ? JSON.stringify(snapshot.speed) : 'none reported'}`)
   // What the reader's "is there a real GPU" rule had to go on, for whoever reads this log.
   if (platform === 'win32') console.log(`     display adapters: ${displayAdapters()}`)
   if (table) {

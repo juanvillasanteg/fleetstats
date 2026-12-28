@@ -9,6 +9,8 @@ export const SYSTEM_MAX_AGE = {
   gpuMs: 70_000,
   tempMs: 70_000,
   powerMs: 70_000,
+  /** It changes from one moment to the next. */
+  speedMs: 20_000,
   batteryMs: 180_000,
   spaceMs: 180_000
 } as const

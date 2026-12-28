@@ -40,7 +40,7 @@ describe('the script', () => {
 
   test('every command is there, and the counters by their English names', () => {
     for (const command of HOST_COMMANDS) assert.ok(HOST_SCRIPT.includes(`'${command}' { $r = `), command)
-    for (const name of ['PhysicalDisk', 'Disk Read Bytes/sec', 'Disk Write Bytes/sec', 'GPU Engine', 'utilization percentage', 'Process', 'id process', 'creating process id', '% processor time', 'working set - private', 'elapsed time', 'Hyper-V Hypervisor Virtual Processor', 'Hyper-V Hypervisor Root Virtual Processor', '% total run time']) {
+    for (const name of ['PhysicalDisk', 'Disk Read Bytes/sec', 'Disk Write Bytes/sec', 'GPU Engine', 'utilization percentage', 'Process', 'id process', 'creating process id', '% processor time', 'working set - private', 'elapsed time', 'Hyper-V Hypervisor Virtual Processor', 'Hyper-V Hypervisor Root Virtual Processor', '% total run time', 'Processor Information', 'actual frequency', 'processor frequency']) {
       assert.ok(HOST_SCRIPT.includes(`'${name}'`), name)
     }
     assert.ok(HOST_SCRIPT.includes('[Console]::In.ReadLine()'))
@@ -90,6 +90,20 @@ if (process.platform === 'win32') {
     return { ask: (command) => come(host.request(command, 60_000)), stop: () => host.stop() }
   }
 
+  /** What `script` answers to each of `commands`, one after the other. */
+  async function said(script: string, ...commands: string[]): Promise<unknown[]> {
+    const host = running(script)
+    try {
+      const answers: unknown[] = []
+      for (const command of commands) answers.push(await host.ask(command))
+      return answers
+    } finally {
+      host.stop()
+    }
+  }
+
+  /** The script with its counters read from a function of that name. */
+  const COUNTED = HOST_SCRIPT.replaceAll(/\(New-Object System\.Diagnostics\.PerformanceCounterCategory\(('[^']+')\)\)\.ReadCategory\(\)/g, '(Counters $1)')
   /** What takes the place of Windows' own records, in the script itself: `$gpus` are the GPUs and
    *  `$loads` how busy each is at each reading, in its order. `$listed` says, given how many times
    *  WMI has been asked, whether it lists them; and `$change` runs before each reading. A function
@@ -138,7 +152,7 @@ function Counters($name) {
    *  `find` them again before each reading but the first. */
   async function told(gpus: string[], loads: number[][], { listed = '$true', change = '', edit = (script: string): string => script, of = ({ own, place, reading }: WindowsGpu): unknown => [reading?.percent ?? null, place, own / 2 ** 20] } = {}): Promise<unknown[]> {
     const script = `\n$gpus = @(${gpus.join(', ')})\n$loads = @(${loads.map((each) => `,@(${each.join(', ')})`).join(' + ')})\n$listed = { param($times) ${listed} }\n$change = { ${change} }${INVENTED}`
-      + edit(HOST_SCRIPT.replaceAll(/\(New-Object System\.Diagnostics\.PerformanceCounterCategory\(('[^']+')\)\)\.ReadCategory\(\)/g, '(Counters $1)')
+      + edit(COUNTED
         .replace("[System.Diagnostics.PerformanceCounterCategory]::Exists('GPU Engine')", '$true')
         .replace("[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\\Microsoft\\DirectX')", '$registry'))
     const host = running(script)
@@ -192,6 +206,23 @@ function Counters($name) {
     })
   })
 
+  test('the script, of the speed: what Windows counts of all the cores together, and the highest base speed there is among them', async () => {
+    const instances = (of: Record<string, [raw: number, ran: number]>): string => `@{ ${Object.entries(of).map(([name, [raw, ran]]) => `'${name}' = @{ RawValue = [long]${raw}; Sample = @{ BaseValue = [long]${ran} } }`).join('; ')} }`
+    // Two kinds of core, with the slow ones first. What is of them all is no base speed of any.
+    const frequency = instances({ '0,0': [1_800, 0], '0,1': [1_800, 0], '0,_total': [9_000, 0], '0,2': [3_000, 0], '0,3': [2_900, 0], _total: [9_000, 0] })
+    const actual = instances({ _total: [600_000_999, 160_000], '0,0': [900_000_000, 300_000] })
+    const script = `
+$turn = -1
+$readings = @(@{ 'processor frequency' = ${frequency}; 'actual frequency' = ${actual} }, @{ 'processor frequency' = ${frequency} })
+function Counters($name) {
+  $global:turn++
+  if ($name -ne 'Processor Information' -or $turn -ge $readings.Count) { throw 'Access is denied' }
+  $readings[$turn]
+}
+`
+    assert.deepEqual(await said(script + COUNTED, 'speed', 'speed', 'speed'), [[600_001, 160_000, 3_000], null, null])
+  })
+
   /** What there is of virtual machines at a reading: `runs` is how long each virtual processor has run,
    *  in units of 100 ns, or null when the counters cannot be read; `root`, whether Windows' hypervisor
    *  runs; and `programs`, those that are open. */
@@ -213,7 +244,7 @@ function Counters($name) {
   $readings[$turn].runs
 }
 `
-      + HOST_SCRIPT.replaceAll(/\(New-Object System\.Diagnostics\.PerformanceCounterCategory\(('[^']+')\)\)\.ReadCategory\(\)/g, '(Counters $1)')
+      + COUNTED
         .replace('[System.Diagnostics.Process]::GetProcesses()', '$readings[$turn].programs')
         .replace(/\[Microsoft\.Win32\.Registry\]::GetValue\([^)]*ProductOptions[^)]*\)/, '$readings[$turn].product')
     const host = running(script)
@@ -267,18 +298,6 @@ function Counters($name) {
   })
 
   describe('the script, with the network', () => {
-    /** What `script` answers to each of `commands`, one after the other. */
-    async function said(script: string, ...commands: string[]): Promise<unknown[]> {
-      const host = running(script)
-      try {
-        const answers: unknown[] = []
-        for (const command of commands) answers.push(await host.ask(command))
-        return answers
-      } finally {
-        host.stop()
-      }
-    }
-
     test('the adapter that was found is read without listing them again, until it is not there', async () => {
       // It has carried 100 bytes more each time that it is read, and is gone after the third. What it has
       // sent is how many times they have been listed.

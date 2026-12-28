@@ -12,7 +12,7 @@ import { saidOf } from '../src/about.ts'
 import { parseIpAddr } from '../src/addresses.ts'
 import { decodeBeacon } from '../src/beacon.ts'
 import { DEVICE_TREE_MODEL_PATH, OS_RELEASE_PATHS, parseOsRelease, SYS_DMI_PATH, UDEV_DMI_PATH } from '../src/linux-about.ts'
-import { BATTERY_FILES, LinuxSystemReader, readTextBounded, WSL_HOST_TEMP_ARGS, WSL_POWERSHELL_PATH } from '../src/linux-system.ts'
+import { BASE_PATHS, BATTERY_FILES, LinuxSystemReader, readTextBounded, WSL_HOST_TEMP_ARGS, WSL_POWERSHELL_PATH } from '../src/linux-system.ts'
 import { parseMacBattery, SMC_KEYS, smcKeyList } from '../src/mac-system.ts'
 import { decodeProcessLine } from '../src/process-line.ts'
 import { LinuxProcessSampler } from '../src/linux-processes.ts'
@@ -408,6 +408,7 @@ if (SHELLS.length > 0 && !mac) {
       put(`/sys/class/hwmon/${hwmon}/temp1_label`, 'Package id 0')
     }
     for (const hwmon of ['hwmon3', 'hwmon5']) put(`/sys/class/hwmon/${hwmon}/device/power/runtime_status`, 'suspended')
+    for (const file of BASE_PATHS) put(file, '2400')
     put('/sys/class/thermal/thermal_zone0/type', 'x86_pkg_temp')
     put('/sys/class/thermal/thermal_zone0/temp', '51000')
     put('/sys/class/thermal/thermal_zone1/type', 'iwlwifi_1')
@@ -422,7 +423,7 @@ if (SHELLS.length > 0 && !mac) {
     put('/usr/lib/wsl/lib/nvidia-smi', 'x')
     const talk = new Talk(SHELLS[0]!.sh, script, within)
     try {
-      const [gpu, temp, battery] = (await talk.ask('gpu', 'temp', 'battery')).map(({ text }) => new HostFiles(text.replaceAll(root, '')))
+      const [gpu, temp, battery, base] = (await talk.ask('gpu', 'temp', 'battery', 'base')).map(({ text }) => new HostFiles(text.replaceAll(root, '')))
       const drm = '/sys/class/drm'
       assert.deepEqual(gpu!.dir(drm)!.sort(), ['card0', 'card1', 'card2'])
       assert.deepEqual(['card0', 'card1', 'card2'].map((card) => gpu!.file(`${drm}/${card}/device/gpu_busy_percent`)), ['7\n', null, '7\n'])
@@ -439,7 +440,7 @@ if (SHELLS.length > 0 && !mac) {
 
       // What the reader of this computer looks at, there has to be in what a host says. Nothing
       // else would tell that it looks at a file the script knows nothing of.
-      const answers = [gpu!, temp!, battery!]
+      const answers = [gpu!, temp!, battery!, base!]
       const missed: string[] = []
       await new LinuxSystemReader({
         platform: 'linux',
