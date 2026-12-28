@@ -65,7 +65,7 @@ Everything is read without administrator rights, from what the system already of
 | --- | --- | --- | --- |
 | CPU, whole and per core | Yes | Yes | Yes, performance and efficiency cores apart |
 | CPU temperature | The hottest thermal zone, which may not be the CPU's own sensor | Where the kernel has a sensor | On the chips it knows |
-| CPU speed, now and base | Yes | Only the base, where the kernel tells it. In WSL, both, from its Windows | With an Intel processor, only the base |
+| CPU speed, now and base | Yes, that of now where Windows counts it | Only the base, where the kernel tells it. In WSL, that of its Windows | With an Intel processor, only the base |
 | CPU power | Where Windows has an energy meter | Only in WSL, from its Windows | With an Intel processor |
 | Memory | In use, with Task Manager's breakdown | In use | In use, with its breakdown, pressure and swap |
 | Memory modules | Slots, type, speed, maker and part | The same, with systemd 248 or newer. In WSL, those of its Windows | Type and maker. With an Intel processor, speed and part too, and the slots if one is empty |

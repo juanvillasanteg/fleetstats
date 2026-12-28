@@ -112,6 +112,15 @@ describe('Windows', () => {
     assert.deepEqual(lost.map((speed) => speed?.mhz ?? null), [null, null, 4_000, 4_000, 4_000, 4_000, 4_000, null])
   })
 
+  test('an early Windows 10, which counts only its base speed: that one', async () => {
+    const { told, asked } = await windows(Array(SPEED_TRIES + 2).fill([0, 0, 3_000]))
+    assert.deepEqual([told, asked], [Array(SPEED_TRIES + 2).fill({ mhz: null, baseMhz: 3_000 }), SPEED_TRIES + 2])
+    // What it has gone at since it started is not what it goes at.
+    const all = answersOf(counts(3_000, [3_000, 4_000, 4_000]))
+    const { told: lost } = await windows([...all.slice(0, 3), [0, 0, 3_000], all[3]])
+    assert.deepEqual(lost.slice(2).map((speed) => speed?.mhz), [4_000, 4_000, 4_000], 'nor when it comes back')
+  })
+
   test('one whose counters do not have it is asked rarely', async () => {
     const { asked, told } = await windows(Array(SPEED_TRIES + 5).fill(null))
     assert.deepEqual([asked, told.at(-1)], [SPEED_TRIES, undefined])
@@ -182,6 +191,10 @@ describe('WSL', () => {
     const [a, b, c, d] = counts(4_500, [4_500, 5_140, 3_900]).map(line) as [string, string, string, string]
     const told = await wsl([`zone 330 energy 1000000 50000 ${a}\r`, `energy 1010000 55000 ${b}\r`, `${c}\r`, `cpu 61 ${d}\r`])
     assert.deepEqual(told.map((speed) => [speed?.mhz, speed?.baseMhz]), [[null, 4_500], [null, 4_500], [5_140, 4_500], [3_900, 4_500]])
+  })
+
+  test('has only the base speed of a Windows that does not count the other', async () => {
+    assert.deepEqual(await wsl(['zone 330 speed 0 0 4500\r', 'speed 0 0 4500\r']), Array(2).fill({ mhz: null, baseMhz: 4_500 }))
   })
 
   test('has none when its Windows does not say it, or cannot be asked', async () => {

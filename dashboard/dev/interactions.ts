@@ -5373,10 +5373,21 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       const line = sheet(page).locator('.names p')
       const named = (name: string): Promise<void> => page.evaluate((name) => window.fake.change((machines) => machines.map((machine) => (machine.id === 'linux-amd' ? { ...machine, name } : machine))), name)
       await line.getByText('Strained').waitFor()
-      assert.deepEqual([await headed(page, 406), await headed(page, 300), await headed(page, 264)], all, part)
+      const wide = await headed(page, 406)
+      const from = (await placesOf(page, '[data-layer="part"] .names p :is(.who, .model, .base)')).map(([x]) => x!)
+      assert.deepEqual(from, from.toSorted((a, b) => a - b), `${part}: the host, its chip and the base speed, in the order in which they are read out`)
+      assert.deepEqual([wide, await headed(page, 300), await headed(page, 264)], all, part)
       await named('a-name-that-is-longer-than-there-is-room-for')
       await line.getByText('a-name-that').waitFor()
       assert.deepEqual([await headed(page, 264), await headed(page, 300)], [long, long], part)
+    })))))
+
+  test('the name of a chip that fits has all of its last letter, whose edge goes out of its width', async () =>
+    void (await Promise.all(([['linux-amd', 'gpu'], ['wsl', 'cpu']] as const).map(([host, part]) => on(at(host, part), async (page) => {
+      const line = sheet(page).locator('.names p')
+      const before = await line.screenshot()
+      await line.locator('.model').evaluate((chip) => void (chip.style.overflow = 'visible'))
+      assert.ok(before.equals(await line.screenshot()), part)
     })))))
 
   test('the base speed of a processor is whole after its name, which gives way at any width, and says what it is', () =>

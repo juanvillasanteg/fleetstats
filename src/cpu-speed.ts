@@ -18,15 +18,19 @@ export const plausibleMhz = (value: unknown): number | null => (typeof value ===
  * base speed, in MHz. The first over the second is GHz. It is in short statements, each with its semicolon, because
  * a WSL has it in a script of one line (src/linux-system.ts).
  *
+ * An early Windows 10 counts only the base speed, without "Actual Frequency". Then the first two are 0, by asking for
+ * what is of nothing with a dot: brackets would fail, and with a failure all that is known of the counters is let go
+ * of, and the next request takes half a second.
+ *
  * The base is the highest of any core: of two kinds, the first may be a slow one, and that of `_Total` is an average
  * of both, which is the speed of none.
  */
 export const READ_SPEED = String.raw`
 $d = (New-Object System.Diagnostics.PerformanceCounterCategory('Processor Information')).ReadCategory();
-$x = $d['actual frequency']['_total'];
 $f = 0;
 foreach ($k in $d['processor frequency'].GetEnumerator()) { if ($k.Key -notlike '*_total') { $f = [Math]::Max($f, $k.Value.RawValue) } };
-$s = @([long][Math]::Round($x.RawValue / 1000), $x.Sample.BaseValue, $f);
+$x = $d['actual frequency']._total;
+$s = @([long][Math]::Round($x.RawValue / 1000), [long]$x.Sample.BaseValue, $f);
 `.trim()
 
 /** What READ_SPEED gives. */
@@ -60,12 +64,13 @@ export class SpeedMeter {
 
   /** Windows had counted this at `at`. The time that each core has worked goes back to zero every two hours of it.
    *  When it does, there is nothing until the next one; and nothing comes of two that are far apart, because it may
-   *  have done so in between and what they count still have gone up. */
+   *  have done so in between and what they count still have gone up. Nor of one with no time, which is of a Windows that
+   *  did not count it: the next would be compared with all there has been since it started. */
   note(count: SpeedCount, at: number): void {
     const last = young(this.last, SYSTEM_MAX_AGE.speedMs, at)?.value
     this.last = { value: count, at }
     this.base = plausibleMhz(count.base)
-    const mhz = last && count.ran > last.ran ? plausibleMhz(((count.sum - last.sum) / (count.ran - last.ran)) * 1_000) : null
+    const mhz = last?.ran && count.ran > last.ran ? plausibleMhz(((count.sum - last.sum) / (count.ran - last.ran)) * 1_000) : null
     if (mhz === null) return
     this.first ??= mhz
     if (this.now || Math.abs(mhz - this.first) >= CHANGE_MHZ) this.now = { value: mhz, at }

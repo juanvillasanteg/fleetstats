@@ -1,7 +1,9 @@
 // The resident PowerShell (src/win-host.ts): what the script may never hold, and the host's life
 // with a fake child process and a fake clock. The script itself runs only on Windows: there, what
 // it does with two GPUs is tried in PowerShell with invented counters.
+import { execFileSync } from 'node:child_process'
 import { assert, describe, test } from 'orca/testing'
+import { WSL_HOST_TEMP_ARGS } from '../src/linux-system.ts'
 import {
   HOST_COMMANDS,
   HOST_FIRST_REFUSAL_MS,
@@ -103,7 +105,8 @@ if (process.platform === 'win32') {
   }
 
   /** The script with its counters read from a function of that name. */
-  const COUNTED = HOST_SCRIPT.replaceAll(/\(New-Object System\.Diagnostics\.PerformanceCounterCategory\(('[^']+')\)\)\.ReadCategory\(\)/g, '(Counters $1)')
+  const counted = (script: string): string => script.replaceAll(/\(New-Object System\.Diagnostics\.PerformanceCounterCategory\(('[^']+')\)\)\.ReadCategory\(\)/g, '(Counters $1)')
+  const COUNTED = counted(HOST_SCRIPT)
   /** What takes the place of Windows' own records, in the script itself: `$gpus` are the GPUs and
    *  `$loads` how busy each is at each reading, in its order. `$listed` says, given how many times
    *  WMI has been asked, whether it lists them; and `$change` runs before each reading. A function
@@ -206,21 +209,27 @@ function Counters($name) {
     })
   })
 
-  test('the script, of the speed: what Windows counts of all the cores together, and the highest base speed there is among them', async () => {
+  test('the script, and that of a WSL, of the speed: what Windows counts of all the cores together, and the highest base speed there is among them', async () => {
     const instances = (of: Record<string, [raw: number, ran: number]>): string => `@{ ${Object.entries(of).map(([name, [raw, ran]]) => `'${name}' = @{ RawValue = [long]${raw}; Sample = @{ BaseValue = [long]${ran} } }`).join('; ')} }`
     // Two kinds of core, with the slow ones first. What is of them all is no base speed of any.
     const frequency = instances({ '0,0': [1_800, 0], '0,1': [1_800, 0], '0,_total': [9_000, 0], '0,2': [3_000, 0], '0,3': [2_900, 0], _total: [9_000, 0] })
     const actual = instances({ _total: [600_000_999, 160_000], '0,0': [900_000_000, 300_000] })
+    // An early Windows 10 has only the base speed, and that is no failure.
     const script = `
 $turn = -1
 $readings = @(@{ 'processor frequency' = ${frequency}; 'actual frequency' = ${actual} }, @{ 'processor frequency' = ${frequency} })
 function Counters($name) {
+  if ($name -ne 'Processor Information') { throw 'Access is denied' }
   $global:turn++
-  if ($name -ne 'Processor Information' -or $turn -ge $readings.Count) { throw 'Access is denied' }
+  if ($turn -ge $readings.Count) { throw 'Access is denied' }
   $readings[$turn]
 }
 `
-    assert.deepEqual(await said(script + COUNTED, 'speed', 'speed', 'speed'), [[600_001, 160_000, 3_000], null, null])
+    assert.deepEqual(await said(script + COUNTED, 'speed', 'speed', 'speed'), [[600_001, 160_000, 3_000], [0, 0, 3_000], null])
+    // Without the board, the thermal zones and the energy meter of this computer.
+    const wsl = script + counted(WSL_HOST_TEMP_ARGS.at(-1)!.replace('$g = $true;', '$g = $false;').replaceAll(/\[System\.Diagnostics\.PerformanceCounterCategory\]::Exists\('[^']+'\)/g, '$false'))
+    const lines = execFileSync(powershellPath(process.env), [...WSL_HOST_TEMP_ARGS.slice(0, -1), wsl], { input: 'temp\npower\npower\n', encoding: 'utf8' })
+    assert.deepEqual(lines.trimEnd().split(/\r?\n/), ['zone 0 speed 600001 160000 3000', 'speed 0 0 3000'], 'and nothing at the third')
   })
 
   /** What there is of virtual machines at a reading: `runs` is how long each virtual processor has run,
@@ -1013,10 +1022,11 @@ describe('the PowerShell host', () => {
   })
 })
 
-test('the memory and the virtual machines are left alone after one stall; other commands after three', async () => {
+test('the memory, the virtual machines and the speed are left alone after one stall; other commands after three', async () => {
   const { stallLimitOf, HOST_STALL_LIMIT } = await import('../src/win-host.ts')
   assert.equal(stallLimitOf('mem'), 1)
   assert.equal(stallLimitOf('vms'), 1)
+  assert.equal(stallLimitOf('speed'), 1)
   assert.equal(stallLimitOf('cpu'), HOST_STALL_LIMIT, 'no longer a command')
   assert.equal(stallLimitOf('gpu'), HOST_STALL_LIMIT)
   assert.equal(stallLimitOf('constructor'), HOST_STALL_LIMIT, 'only its own keys')
