@@ -7433,6 +7433,40 @@ describe('a stretch of a graph', { concurrency: AT_ONCE }, () => {
       assert.equal(await sheet(page).locator('.pill, .chosen').count(), 0)
     }))
 
+  test('is not said to have no reading in a bar that is drawn between two of them, as when they come once a minute', () =>
+    on(having({ ...at('two', 'gpu'), scene: 'gpus', every: 60_000, live: false, clock: 'stopped' }, { minutes: 15 }), async (page) => {
+      const usage = graphOf(page, 'gpu')
+      await usage.locator('.plot').waitFor()
+      for (const bar of [14, 15]) {
+        await drag(page, usage, (bar + 0.2) / 30, (bar + 0.8) / 30)
+        await page.mouse.move(2, 2)
+        assert.deepEqual([await barsOf(usage), await sheet(page).locator('.pill').count(), await sheet(page).locator('.chosen').count()], [[bar, 1], 1, 4])
+        assert.match(await seen(pill(usage)), /^\d\d:\d\d:\d\d-\d\d:\d\d:\d\d 30 s$/)
+      }
+    }))
+
+  test('keeps the end that stays at its moment when the other one is moved from a graph with wider bars', () =>
+    on({ ...at('roaming', 'battery'), scene: 'batteries', clock: 'stopped' }, async (page) => {
+      const [level, watts] = [graphOf(page, 'bat'), graphOf(page, 'flow')]
+      await watts.locator('.plot').waitFor()
+      // One of each two begins inside a bar of the level.
+      for (const bar of [9, 10]) for (const isBack of [false, true]) {
+        const ends = [(bar + 0.5) / 30, (bar + 5.5) / 30] as const
+        await drag(page, watts, ends[isBack ? 1 : 0], ends[isBack ? 0 : 1])
+        await page.mouse.move(2, 2)
+        const stays = isBack ? 1 : 0
+        const first = (await hoursOf(watts)).split('-')
+        await level.locator('.plot').focus()
+        for (const key of isBack ? ['ArrowLeft', 'ArrowLeft', 'ArrowRight'] : ['ArrowRight', 'ArrowRight', 'ArrowLeft']) {
+          await page.keyboard.press(`Shift+${key}`)
+          const hours = (await hoursOf(level)).split('-')
+          assert.equal(hours[stays], first[stays], `${first} to ${hours}`)
+          assert.notEqual(hours[1 - stays], first[1 - stays])
+        }
+        await page.keyboard.press('Escape')
+      }
+    }))
+
   test('is moved in every graph from the one with the focus, and only that one is heard', () =>
     on({ ...at('linux-amd', 'gpu'), clock: 'stopped' }, async (page) => {
       const [usage, vram] = [graphOf(page, 'gpu'), graphOf(page, 'vram')]

@@ -357,6 +357,31 @@ describe('what was not read', () => {
     }
   })
 
+  test('is not the time between two readings, however short the stretch: it says as much as there is of it, and never more', () => {
+    // Once a minute, as with the panel closed; and nothing from 9 to 3 minutes ago.
+    const seldom = readings((minutes) => (minutes < 9 && minutes > 3 ? undefined : 60), MIN)
+    const kept = [ago(30, 9), ago(3, 0)]
+    for (const period of [5 * MIN, 15 * MIN, 30 * MIN]) {
+      const drawn = chartOf(seldom, SUM, { period })
+      const frame = frameOf(period, 30, NOW)
+      const slots = slotsOf(seldom, frame)
+      for (let first = 0; first < 30; first += 1) for (let last = first; last < Math.min(30, first + 8); last += 1) {
+        const span = spanOfPlaces(frame, first, last, drawn.over)
+        const long = span.to - span.from
+        // A reading on its own, with a gap before it, is of a moment.
+        const read = kept.reduce((all, { from, to }) => all + Math.max(0, Math.min(to, span.to) - Math.max(from, span.from)), 0) || (seldom.t.some((t) => t > span.from && t <= span.to) ? 5 * SEC : 0)
+        const chosen = chosenIn(drawn, span)
+        const says = (ms: number): string => (long < 5 * MIN ? exactly(ms) : covered(ms))
+        assert.equal(plain(chosen.time.text), plain(read === long ? says(long) : read ? partOf(says(read), says(long)) : 'no reading'), `${chosen.hours} of ${period / MIN} min`)
+        assert.equal(toldOver(chosen, false) === null, read === long)
+        if (first === last) assert.equal(slots[first] === null, read === 0, `${chosen.hours} is drawn, or is not read`)
+      }
+    }
+    // There is none in it to tell the figures of.
+    const between = chartOf(seldom, SUM, { period: 15 * MIN })
+    assert.deepEqual([plain(chosenIn(between, ago(12, 11.5)).time.text), figuresOf(between, ago(12, 11.5))], ['30 s', ['High –', 'Low –', 'Average –', 'In 30 s –']])
+  })
+
   test('of one reading alone there is no average, no total and no change, and none is made up', () => {
     const one: Series = { t: [NOW - 10 * MIN], v: [42] }
     assert.deepEqual(figuresOf(chartOf(one, SUM), ago(12, 8)), ['Highest 42%', 'Lowest 42%', 'Average –', 'In 5 s –'])

@@ -83,8 +83,8 @@ function beenIn(chart: Chart, span: Span, timeOf: (read: number) => string): { b
   const summary = summaryOf(cut, period, now)
   const { minutes = 0 } = cut
   const count = cut.v.reduce<number>((all, value, i) => all + (known(value) ? (i < minutes ? LEAST_READINGS : 1) : 0), 0)
-  // One on its own is of a moment.
-  const read = count ? readIn(series, span, over) || ALONE_MS : 0
+  // Between two readings that are joined it was read, with none in it to tell more of. One on its own is of a moment.
+  const read = readIn(series, span, over) || (count ? ALONE_MS : 0)
   const isRead = isWhole(read, span)
   const long = span.to - span.from
   const told = summary && count >= LEAST_READINGS && read >= long * ENOUGH ? (isRead ? long : read) : 0

@@ -62,6 +62,8 @@
   /** Chooses from one place to another, whichever comes first. */
   function choose(from: number, to: number): void {
     const next = { ...spanOfPlaces(frame, Math.min(from, to), Math.max(from, to), choice!.over), back: to < from }
+    // With the keys the end that stays does so at its moment, wherever the bars of this graph begin.
+    if (!press && places && stretch!.back === next.back) next[next.back ? 'to' : 'from'] = stretch![next.back ? 'to' : 'from']
     lit = null
     if (stretch?.from !== next.from || stretch.to !== next.to || stretch.back !== next.back) choice!.chooser.choose(next)
   }
