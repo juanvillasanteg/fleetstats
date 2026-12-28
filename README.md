@@ -51,8 +51,6 @@ Installed like this, it updates by itself. Installed from this repository, as `j
 
 The graphs cover the last 5, 15 or 30 minutes, or the last hour or six. Under **Settings**, in the panel, they can be bars, lines or pixels, in six sets of colours. Bars can also show how high each one got, with **Show peaks**. Red is only a warning, as when something is over its limit.
 
-<img src="media/styles-dark.webp" alt="The same three hosts with lines, with pixels and over six hours, each in another set of colours, with invented data.">
-
 There you also choose how often the hosts are read, °C or °F, what the CPU of a process is a share of, what the status bar says and which hosts are read over SSH. The limits, the alerts and what this computer publishes are among the plugin's settings in Orca.
 
 The panel is in English. The status bar and the alerts follow Orca's language. Corrections to the translations are welcome.
