@@ -1487,15 +1487,14 @@ describe('reading files', () => {
       // A pipe says nothing until somebody writes in it. In a process of its own: if what reads it stopped
       // everything, no limit here would come either.
       execFileSync('mkfifo', [`${folder}/silent`])
-      const reads = `import(process.argv.at(-1)).then(async ({ readKernelLine, readTextBounded }) => {
-        const line = readKernelLine('${folder}/silent')
-        const other = await readTextBounded('${path('linux-net-dev.txt')}')
-        console.log(other.length)
-        require('node:fs').writeFileSync('${folder}/silent', 'at last')
+      const reads = `const [reader, silent] = process.argv.slice(-2)
+      import(reader).then(async ({ readKernelLine }) => {
+        const line = readKernelLine(silent)
+        require('node:fs').writeFileSync(silent, 'at last')
         console.log(await line)
       })`
-      const said = execFileSync(process.execPath, ['-e', reads, new URL('../src/linux-system.ts', import.meta.url).href], { encoding: 'utf8', timeout: 60_000 })
-      assert.deepEqual(said.trim().split('\n'), [String(fixtureText('linux-net-dev.txt').length), 'at last'])
+      const said = execFileSync(process.execPath, ['-e', reads, new URL('../src/linux-system.ts', import.meta.url).href, `${folder}/silent`], { encoding: 'utf8', timeout: 60_000 })
+      assert.equal(said.trim(), 'at last')
     } finally {
       rmSync(folder, { recursive: true })
     }

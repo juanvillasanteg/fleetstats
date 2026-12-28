@@ -49,18 +49,17 @@
 // Kernel threads (kthreadd, pid 2, and its children) are left out: they have no memory of their
 // own, and nobody would look for them here.
 //
-// Cost: two small reads, one `stat` and one link read for each process, never more than 32
-// processes at once. With 260 processes, in WSL 2 on a desktop, one reading takes about 20 ms of CPU
-// (user + system, the threads that read the files included) and 8 ms from start to end in Orca's own
-// program, and 101 and 67 ms in Node. It never held the event loop for more than about 2 ms, and 5 in
+// Cost: two small reads, one `stat` and one link read for each process, never more than 64
+// processes at once. With 250 processes, in WSL 2 on a desktop, one reading takes about 17 ms of CPU
+// (user + system, the threads that read the files included) and 7 ms from start to end in Orca's own
+// program, and 86 and 57 ms in Node. It never held the event loop for more than about 3 ms, and 10 in
 // Node, with 5,000 processes either. Nothing runs between requests: no child process, no stream, no
-// timer but the deadlines of a reading under way.
+// timer but the deadline of a reading under way.
 //
-// The same pass with synchronous reads takes about 12 ms, and is not done: one that stalls would stop
-// the worker, its beacon and its alerts. Any can, on a computer out of memory. And `stat` and `statm`
-// hold on to the memory of the process for a moment: if it ends just then, whoever reads is left to
-// take it apart (`mmput` in the kernel), and to wait for what it had asked of a disk. So all are read
-// on other threads, and a process that does not answer is left out of the lists until it does (inTime).
+// The same pass with synchronous reads takes about 9 ms, and is not done: one that stalls would stop
+// the worker, its beacon and its alerts, and not only this list. Any can, on a computer out of memory,
+// and `stat` and `statm` also if the process ends meanwhile: whoever reads may then be left to take its
+// memory apart (`mmput` in the kernel).
 import { readlink, stat as statPath } from 'node:fs/promises'
 import os from 'node:os'
 import { performance } from 'node:perf_hooks'
@@ -79,8 +78,8 @@ export const PASSWD_PATH = '/etc/passwd'
 export const CLOCK_TICKS_PER_SECOND = 100
 /** The page size used when /proc/self/auxv cannot be read: x86's, and most arm64 kernels'. */
 export const FALLBACK_PAGE_BYTES = 4096
-/** How many processes are read side by side: with more, what comes at once holds the event loop for longer. */
-export const READ_BATCH = 32
+/** How many processes are read side by side. */
+export const READ_BATCH = 64
 /** A reading that has not finished after this long is answered as failed. */
 export const READ_DEADLINE_MS = 5_000
 /** /proc/<pid>/stat is one line of 52 fields: a few hundred bytes. */
@@ -453,8 +452,6 @@ export class LinuxProcessSampler {
   private pageBytes: number | null = null
   private users: { byUid: Map<number, string>; at: number } | null = null
   private boot: { seconds: number | null; at: number } | null = null
-  /** The processes whose files are being read, or have not answered since. */
-  private readonly unanswered = new Set<number>()
 
   constructor(deps: LinuxProcessSamplerDeps = {}) {
     this.readFile = deps.readFile ?? ((path) => readTextBounded(path))
@@ -505,22 +502,24 @@ export class LinuxProcessSampler {
     const cached = this.table
     const now = this.mono()
     if (cached && now - cached.at < LIST_CACHE_MS && now >= cached.at) return Promise.resolve(cached.table)
-    // One reading, shared by every caller while it runs: none starts beside one that overruns.
+    // One reading, shared by every caller while it runs.
     this.reading ??= this.readTable()
       .catch(() => null)
       .finally(() => {
         this.reading = null
       })
-    return this.withDeadline(this.reading, this.deadlineMs)
+    return this.withDeadline(this.reading)
   }
 
-  /** What `reading` gives, or null once `ms` have passed. One that overruns is left to finish. */
-  private withDeadline<T>(reading: Promise<T | null>, ms: number): Promise<T | null> {
+  /** The reading's answer, or null once `deadlineMs` has passed. A reading that overruns is
+   *  left to finish (later callers join it, each for no longer than the deadline) rather than
+   *  have a second one start beside it. */
+  private withDeadline(reading: Promise<ProcessTable | null>): Promise<ProcessTable | null> {
     return new Promise((resolve) => {
-      const timer = this.timers.setTimeout(() => resolve(null), ms)
-      void reading.then((answer) => {
+      const timer = this.timers.setTimeout(() => resolve(null), this.deadlineMs)
+      void reading.then((table) => {
         this.timers.clearTimeout(timer)
-        resolve(answer)
+        resolve(table)
       })
     })
   }
@@ -578,21 +577,10 @@ export class LinuxProcessSampler {
     const pids = pidsOf(await this.dir(PROC_PATH)).slice(0, MAX_PIDS_READ)
     const found: FoundProcess[] = []
     for (let i = 0; i < pids.length && found.length < MAX_PROCESSES; i += READ_BATCH) {
-      const batch = await Promise.all(pids.slice(i, i + READ_BATCH).map((pid) => this.inTime(pid)))
-      // None answers any more: the rest would only wait behind them, and come all at once.
-      if (this.unanswered.size >= READ_BATCH) return []
+      const batch = await Promise.all(pids.slice(i, i + READ_BATCH).map((pid) => this.readProcess(pid)))
       for (const one of batch) if (one) found.push(one)
     }
     return found
-  }
-
-  /** One process, or null too when it does not answer in a fifth of what the whole list may take. The list goes
-   *  on without it, and so do the next ones until it answers: each read that hangs keeps one of the few threads
-   *  there are for files. */
-  private async inTime(pid: number): Promise<FoundProcess | null> {
-    if (this.unanswered.has(pid)) return null
-    this.unanswered.add(pid)
-    return this.withDeadline(this.readProcess(pid).finally(() => this.unanswered.delete(pid)), this.deadlineMs / 5)
   }
 
   /** One process, or null: a kernel thread, or one that ended between the listing of /proc and

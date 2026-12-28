@@ -25,7 +25,7 @@ import {
 import type { ProcessSource } from '../src/monitor.ts'
 import { decodeProcessLine, encodeProcessLine } from '../src/process-line.ts'
 import { LIST_CACHE_MS, MAX_PROCESSES, NAME_MAX } from '../src/processes.ts'
-import { answered, FakeTime, fixtureText, flush } from './helpers.ts'
+import { FakeTime, fixtureText, flush } from './helpers.ts'
 
 /** `exe` is where /proc/<pid>/exe points; without one the link cannot be read. */
 type Proc = { pid: number; comm: string; state?: string; ppid: number; utime: number; stime?: number; start: number; vsize?: number; rss: number; /** Its pages that are of files or shared; null when its statm cannot be read. */ shared?: number | null; uid?: number; exe?: string }
@@ -325,8 +325,8 @@ function fakeProc(platform = 'linux') {
     maxInFlight: 0,
     linksInFlight: 0,
     maxLinksInFlight: 0,
-    /** Files, or the listing of /proc, that say nothing until this ends. */
-    silent: new Map<string, Promise<void>>()
+    /** While set, a listing of /proc waits for it. */
+    gate: null as Promise<void> | null
   }
   const put = (...list: Proc[]): void => {
     for (const p of list) procs.set(p.pid, p)
@@ -335,7 +335,7 @@ function fakeProc(platform = 'linux') {
     state.reads.push(path)
     state.inFlight += 1
     state.maxInFlight = Math.max(state.maxInFlight, state.inFlight)
-    await state.silent.get(path)
+    await Promise.resolve()
     state.inFlight -= 1
     if (path === '/etc/passwd') return state.passwd
     if (path === '/proc/stat') return state.procStat
@@ -349,7 +349,7 @@ function fakeProc(platform = 'linux') {
   }
   const readDir = async (path: string): Promise<string[] | null> => {
     state.lists += 1
-    await state.silent.get(path)
+    if (state.gate) await state.gate
     if (path !== '/proc' || !state.listable) return null
     return ['cpuinfo', 'net', 'self', 'stat', 'thread-self', ...[...procs.keys(), ...state.ghosts].map(String)]
   }
@@ -718,7 +718,9 @@ describe('the process sampler', () => {
   test('one reading is shared by everyone who asks while it runs', async () => {
     const pc = desktop()
     let open: () => void = () => undefined
-    pc.state.silent.set('/proc', new Promise<void>((resolve) => (open = resolve)))
+    pc.state.gate = new Promise<void>((resolve) => {
+      open = resolve
+    })
     const a = pc.sampler.localTable()
     const b = pc.sampler.publishTable()
     const c = pc.sampler.localTable()
@@ -733,7 +735,7 @@ describe('the process sampler', () => {
     assert.equal(pc.time.pending, 0)
   })
 
-  test('thousands of processes are read a few at a time, and no more than the cap are kept', async () => {
+  test('thousands of processes are read 64 at a time, and no more than the cap are kept', async () => {
     const pc = fakeProc()
     for (let pid = 100; pid < 100 + MAX_PROCESSES + 300; pid += 1) pc.put({ pid, comm: `worker-${pid}`, ppid: 1, utime: pid, start: pid, rss: 100 })
     // Kernel threads among them do not count towards the cap.
@@ -751,7 +753,9 @@ describe('the process sampler', () => {
   test('a reading that does not finish is answered as failed, and no second one starts beside it', async () => {
     const pc = desktop()
     let open: () => void = () => undefined
-    pc.state.silent.set('/proc', new Promise<void>((resolve) => (open = resolve)))
+    pc.state.gate = new Promise<void>((resolve) => {
+      open = resolve
+    })
     let first: unknown = 'waiting'
     void pc.sampler.localTable().then((table) => {
       first = table
@@ -768,55 +772,12 @@ describe('the process sampler', () => {
     })
     await flush()
     assert.equal(pc.state.lists, 1, 'the one under way is joined')
+    pc.state.gate = null
     open()
     await flush()
     assert.notEqual(second, null)
     assert.equal(second, pc.sampler.latestTable())
     assert.equal(pc.time.pending, 0)
-  })
-
-  test('a process whose files do not answer is left out of this list and of the next ones, until it does', async () => {
-    const pc = desktop()
-    const pidsNow = async (): Promise<number[]> => {
-      pc.time.advance(LIST_CACHE_MS)
-      return (await answered(pc.sampler.localTable()))!.rows.map((r) => r.pid)
-    }
-    let answer: () => void = () => undefined
-    pc.state.silent.set('/proc/900/statm', new Promise<void>((resolve) => (answer = resolve)))
-    const first = pc.sampler.localTable()
-    await flush()
-    pc.time.advance(READ_DEADLINE_MS / 5 - 1)
-    assert.equal(await answered(first), null)
-    pc.time.advance(1)
-    assert.deepEqual((await answered(first))!.rows.map((r) => r.pid), [1, 4100, 4242])
-    // The next one does not wait for it, nor holds another thread with it.
-    assert.deepEqual(await pidsNow(), [1, 4100, 4242])
-    assert.equal(pc.readsOf('/proc/900/stat'), 1)
-    answer()
-    await flush()
-    assert.deepEqual(await pidsNow(), [1, 900, 4100, 4242])
-    assert.deepEqual(pc.sampler.latestTable()!.rows.map((r) => r.cpu), [0, null, 0, 0], 'it is not new: what it has worked is not of this moment')
-    assert.equal(pc.time.pending, 0)
-  })
-
-  test('when none answers there is no list, and nothing more is asked for until they do', async () => {
-    const pc = fakeProc()
-    let answer: () => void = () => undefined
-    const silence = new Promise<void>((resolve) => (answer = resolve))
-    for (let pid = 100; pid < 100 + 5 * READ_BATCH; pid += 1) {
-      pc.put({ pid, comm: 'worker', ppid: 1, utime: 0, start: 100, rss: 1 })
-      pc.state.silent.set(`/proc/${pid}/stat`, silence)
-    }
-    const first = pc.sampler.localTable()
-    await flush()
-    pc.time.advance(READ_DEADLINE_MS / 5)
-    await flush()
-    assert.equal(pc.time.pending, 0)
-    assert.equal(await first, null)
-    assert.equal(pc.state.inFlight, READ_BATCH)
-    answer()
-    await flush()
-    assert.equal((await pc.sampler.localTable())!.total, 5 * READ_BATCH)
   })
 
   test('/proc that cannot be read, or holds no process, gives no table', async () => {
