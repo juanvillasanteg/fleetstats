@@ -46,7 +46,7 @@
     void key
     return new Stretches()
   })
-  // One that goes, as the watts of a GPU that falls asleep, takes with it what was chosen of it.
+  // One of them may go, as the watts of a GPU that falls asleep.
   $effect(() => stretches.keep(() => graphsIn(view.blocks)))
   /** With a stretch that is chosen, Escape goes back to all of the graph, and does not close the panel. */
   function onkeydown(event: KeyboardEvent): void {

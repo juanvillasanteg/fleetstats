@@ -12,7 +12,7 @@ import { divide } from '../dashboard/src/model/graph.ts'
 import { changeIn, readIn } from '../dashboard/src/model/history.ts'
 import { hostOf, panelOf, partsOf } from '../dashboard/src/model/page.ts'
 import { processesOf } from '../dashboard/src/model/processes.ts'
-import { brieflyOf, chosenOf, heardOf, meansOf, type Chosen } from '../dashboard/src/model/stretch.ts'
+import { brieflyOf, chosenOf, heardOf, meansOf, toldOver, type Chosen } from '../dashboard/src/model/stretch.ts'
 import { chart, chartsOf, pairOf, sumsOf, type Chart, type Pair } from '../dashboard/src/model/view.ts'
 import { clock, covered, exactly, memoryChange, partOf, wattHours } from '../dashboard/src/text/figures.ts'
 import { HistoryRing, MINUTE_MS as MIN, toColumns } from '../src/history.ts'
@@ -374,6 +374,16 @@ describe('what was not read', () => {
     near(sumIn(drawn, ago(20, 10)), 10 * 60 * 1_000 - 5_000)
     near(sumIn(drawn, ago(20, 15)) + sumIn(drawn, ago(15, 10)), sumIn(drawn, ago(20, 10)))
     assert.equal(plain(chosenIn(drawn, ago(20, 10)).time.text), '10 min', 'and it is no gap')
+  })
+
+  test('in a graph where it was not chosen it is told only that a part of it was not read, or none', () => {
+    const drawn = chartOf(readings((m) => (m <= 10 || m >= 20 ? 50 : undefined)))
+    const over = (from: number, to: number, isHere: boolean): string | null => {
+      const told = toldOver(chosenOf(drawn, ago(from, to)), isHere)
+      return told && plain(told.time.text)
+    }
+    assert.deepEqual([[8, 2], [16, 4], [18, 12]].map(([from, to]) => [over(from!, to!, true), over(from!, to!, false)]), [['6 min', null], ['6 of 12 min', '6 of 12 min'], ['no reading', 'no reading']])
+    assert.equal(toldOver(null, true), null)
   })
 
   test('while what was before is on its way nothing is said of it, not even that it was not read', () => {

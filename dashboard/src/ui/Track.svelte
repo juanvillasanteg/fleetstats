@@ -44,9 +44,10 @@
   const places = $derived(stretch && placesOf(stretch, frame, choice!.over.to))
   /** The end of it that moves, and the one that stays. */
   const [head, tail] = $derived(!places ? [last, last] : stretch!.back ? places : [places[1], places[0]])
-  // Once all of it is from before the graph, it is not there any more.
+  // Once all of it is from before the graph where it was chosen, it is not there any more. One with wider bars may have
+  // none of it before.
   $effect(() => {
-    if (stretch && !places) choice!.chooser.choose(null)
+    if (stretch && !places && choice!.chooser.isHere) choice!.chooser.choose(null)
   })
 
   type Press = { id: number; x: number; y: number; /** The moment it was over, which goes on being that as the graph moves on. */ at: number; /** Puts back what was chosen before. */ leave: () => void; hold: ReturnType<typeof setTimeout> | undefined; moved: boolean; chooses: boolean }
@@ -111,7 +112,7 @@
     const place = placeAt(event.clientX)
     if (chooses) put = event.clientX
     // A press out of what is chosen goes back to all of it.
-    else if (!moved && places && (place < places[0] || place > places[1])) choice!.chooser.choose(null)
+    else if (!moved && stretch && !(places && place >= places[0] && place <= places[1])) choice!.chooser.choose(null)
   }
   function onpointerleave(): void {
     lit = null

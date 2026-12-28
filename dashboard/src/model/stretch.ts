@@ -22,6 +22,7 @@ export type Chosen = {
   hours: string
   /** How long it is or, where there are readings of only a part of it, how much of it that is. */
   time: Note
+  isPart: boolean
   /** The time that what it comes to is of. */
   counted: string
   /** Each series of the graph, in their order (chartsOf). */
@@ -43,15 +44,20 @@ export function chosenOf(drawn: Chart | Pair, stretch: Span | null): Chosen | nu
   // The graph is known for as long as any of them is.
   const read = Math.max(...all.map(({ read }) => read))
   const part = timeOf(read)
-  const isAwaited = charts.some(({ series }) => series.awaited)
+  const isPart = part !== long && !charts.some(({ series }) => series.awaited)
   return {
     span,
     hours: `${clock(span.from, isClose)}-${clock(span.to, isClose)}`,
-    time: part === long || isAwaited ? noteOf(long) : read ? noteOf([partOf(part, long), say('stretch.part')]) : noteOf(say('graph.none')),
+    isPart,
+    time: !isPart ? noteOf(long) : read ? noteOf([partOf(part, long), say('stretch.part')]) : noteOf(say('graph.none')),
     counted: read ? part : long,
     been: all.map(({ been }) => been)
   }
 }
+
+/** What the heading of a graph says of it. Its hours are told once, where it was chosen, and the others go on saying what
+ *  there is now; but for one with readings of only a part of it, or none. */
+export const toldOver = (chosen: Chosen | null, isHere: boolean): Chosen | null => (chosen && (isHere || chosen.isPart) ? chosen : null)
 
 const minuteOf = (at: number): number => Math.floor(at / MINUTE) * MINUTE
 /** Shorter than this it is told to the second, unless it goes from one minute to another. */

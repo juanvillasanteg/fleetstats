@@ -3,7 +3,7 @@
 <script lang="ts">
   import type { Look } from '../../charts/plan.ts'
   import type { Read } from '../../model/graph.ts'
-  import { brieflyOf, chosenOf, heardOf } from '../../model/stretch.ts'
+  import { brieflyOf, chosenOf, heardOf, toldOver } from '../../model/stretch.ts'
   import { readOff, type Chart, type Whose } from '../../model/view.ts'
   import type { Stretches } from '../stretches.svelte.ts'
   import ChartArea from './ChartArea.svelte'
@@ -20,6 +20,6 @@
   const { figure, note } = $derived(reads ? readOff(chart, reads[0]!) : chart)
 </script>
 
-<Title title={chart.title} named={chart.named} {note} {figure} {chosen} read={reads !== null} onclear={() => chooser.choose(null)} />
+<Title title={chart.title} named={chart.named} {note} {figure} chosen={toldOver(chosen, chooser.isHere)} read={reads !== null} onclear={() => chooser.choose(null)} />
 <ChartArea drawn={chart} axes {height} {whose} {look} {period} {now} onread={(next) => (reads = next)} {chooser} heard={chosen && been ? heardOf(chosen, been.extremes) : undefined} figures={brief && been ? brieflyOf(been) : null} />
 {#if !brief}<Extremes {chart} {been} />{/if}

@@ -35,8 +35,9 @@
   /** Where in it what is chosen and what is read are, for charts.css to dim the rest. */
   const style = $derived.by(() => {
     const { frame } = divided[0]!
-    const chosen = stretch && edgesOf(stretch, look.style, frame, size.width, now)
-    if (!chosen) return undefined
+    if (!stretch) return undefined
+    // Where none of it is drawn, all is the rest.
+    const chosen = edgesOf(stretch, look.style, frame, size.width, now) ?? [0, 0]
     const { start, step } = frame
     const read = lit === null ? null : edgesOf({ from: start + lit * step, to: start + (lit + 1) * step }, look.style, frame, size.width)
     const mark = look.style === 'lines' ? MARK_PX : 0

@@ -3,7 +3,7 @@
 <script lang="ts">
   import type { Look } from '../../charts/plan.ts'
   import type { Read } from '../../model/graph.ts'
-  import { chosenOf, heardOf, rowsIn } from '../../model/stretch.ts'
+  import { chosenOf, heardOf, rowsIn, toldOver } from '../../model/stretch.ts'
   import { leadOf, sumsOf, type Chart, type Half, type Pair, type Whose } from '../../model/view.ts'
   import type { Stretches } from '../stretches.svelte.ts'
   import ChartArea from './ChartArea.svelte'
@@ -23,7 +23,7 @@
 </script>
 
 <section class="card" data-graph={pair.id}>
-  <Title title={pair.title} note={pair.note} figure={pair.whole && leadOf(pair, reads).figure} {chosen} read={pair.whole !== null && reads !== null} onclear={() => chooser.choose(null)} />
+  <Title title={pair.title} note={pair.note} figure={pair.whole && leadOf(pair, reads).figure} chosen={toldOver(chosen, chooser.isHere)} read={pair.whole !== null && reads !== null} onclear={() => chooser.choose(null)} />
   <ChartArea drawn={pair} axes {height} {whose} {look} {period} {now} onread={(next) => (reads = next)} {chooser} {heard} />
   <table>
     <thead><tr><td></td>{#each heads as { id, text } (id)}<th scope="col" class={id}>{text}</th>{/each}</tr></thead>

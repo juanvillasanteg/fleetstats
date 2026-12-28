@@ -4,7 +4,7 @@
 <script lang="ts">
   import type { Look } from '../../charts/plan.ts'
   import type { Read } from '../../model/graph.ts'
-  import { chosenOf, heardOf, meansOf, partsIn } from '../../model/stretch.ts'
+  import { chosenOf, heardOf, meansOf, partsIn, toldOver } from '../../model/stretch.ts'
   import { readOff, type LoadBlock, type Out, type Whose } from '../../model/view.ts'
   import type { Stretches } from '../stretches.svelte.ts'
   import ChartArea from './ChartArea.svelte'
@@ -30,7 +30,7 @@
 </script>
 
 <section class="card" data-graph={chart.id}>
-  <Title title={chart.title} {note} {figure} {chosen} read={read !== null} onclear={() => chooser.choose(null)} />
+  <Title title={chart.title} {note} {figure} chosen={toldOver(chosen, chooser.isHere)} read={read !== null} onclear={() => chooser.choose(null)} />
   <ChartArea drawn={pair ?? chart} axes {height} {whose} {look} {period} {now} keyed={pair !== null} onread={(next) => (reads = next)} {chooser} {heard} />
   {#if pair}<div class="parts"><Parts {pair} reads={reads ?? means} {look} /></div>{/if}
   {#if loads.length}<div class="cores"><CoresNow {loads} {groups} {look} numbered onout={(out) => (core = out)} /></div>{/if}
