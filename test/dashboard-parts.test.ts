@@ -327,25 +327,27 @@ describe('the processor', () => {
     assert.deepEqual(blockOf(panel.blocks, 'cores')!.groups, [{ name: 'Performance', start: 4, count: 10 }, { name: 'Efficiency', start: 0, count: 4 }])
     assert.equal(panel.about, 'Apple M4 Pro')
   })
-  test('how fast it goes is under how hot it is, only in its panel, and its base speed is after its name', () => {
-    /** Beside its use, in the panel and on the page, and beside its name. */
+  test('how fast it goes is with how hot it is, on the page as in its panel, and its base speed is only after its name', () => {
+    /** Beside its use, which is the same on the page, and beside its name. */
     const said = (scene: keyof typeof SCENES, id: string) => {
       const { host } = named(scene, id)
       const panel = panelOf('cpu', host)
-      return [blockOf(panel.blocks, 'load')!.chart.note.text, cardOf(host, 'cpu')!.note.text, panel.base?.text]
+      const { note } = blockOf(panel.blocks, 'load')!.chart
+      assert.deepEqual(cardOf(host, 'cpu')!.note, note, `${scene} ${id}`)
+      return [note.text, panel.base?.text]
     }
-    assert.deepEqual(said('three', 'local'), ['76 °C\n3.87 GHz', '76 °C', '2.10 GHz'], 'one that speeds up')
-    assert.deepEqual(said('limit', 'local'), ['94 °C\n1.79 GHz', '94 °C', '2.20 GHz'], 'one that is held back')
-    assert.deepEqual(said('batteries', 'local'), ['47 °C', '47 °C', '1.70 GHz'], 'with Linux, only its base')
-    assert.deepEqual(said('sparse', 'local'), ['51 °C', '51 °C', undefined], 'neither')
-    assert.deepEqual(said('odd', 'local'), ['69 °C', '69 °C', undefined], 'nor a server')
-    assert.deepEqual(said('wsl', 'wsl-alone'), ['64 °C\n5.14 GHz', '64 °C', '4.50 GHz'], 'of its Windows')
-    assert.deepEqual(said('wsl', 'wsl'), ['', '', '2.10 GHz'], 'how it goes is its Windows\' to say, which is here; what its processor is, is of both')
-    assert.deepEqual(said('one', 'local'), ['58 °C', '58 °C', undefined], 'an Apple chip')
+    assert.deepEqual(said('three', 'local'), ['76 °C\n3.87 GHz', '2.10 GHz'], 'one that speeds up')
+    assert.deepEqual(said('limit', 'local'), ['94 °C\n1.79 GHz', '2.20 GHz'], 'one that is held back')
+    assert.deepEqual(said('batteries', 'local'), ['47 °C', '1.70 GHz'], 'with Linux, only its base')
+    assert.deepEqual(said('sparse', 'local'), ['51 °C', undefined], 'neither')
+    assert.deepEqual(said('odd', 'local'), ['69 °C', undefined], 'nor a server')
+    assert.deepEqual(said('wsl', 'wsl-alone'), ['64 °C\n5.14 GHz', '4.50 GHz'], 'of its Windows')
+    assert.deepEqual(said('wsl', 'wsl'), ['', '2.10 GHz'], 'how it goes is its Windows\' to say, which is here; what its processor is, is of both')
+    assert.deepEqual(said('one', 'local'), ['58 °C', undefined], 'an Apple chip')
     // What nobody reads can be in the name: of a Mac with Intel, and of a host with version 0.1.0.
-    assert.deepEqual(said('macs', 'mac-intel'), ['71 °C', '71 °C', '3.80 GHz'])
-    assert.deepEqual(said('linux', 'server'), ['', '', '2.00 GHz'])
-    assert.deepEqual(said('sparse', 'basic'), ['estimated', 'estimated', undefined])
+    assert.deepEqual(said('macs', 'mac-intel'), ['71 °C', '3.80 GHz'])
+    assert.deepEqual(said('linux', 'server'), ['', '2.00 GHz'])
+    assert.deepEqual(said('sparse', 'basic'), ['estimated', undefined])
     // Beside a name it could be taken for how fast it goes now.
     assert.equal(panelOf('cpu', named('three', 'local').host).base!.why, 'Its base speed, not how fast it goes now.')
     for (const part of PARTS.filter((part) => part !== 'cpu')) assert.equal(panelOf(part, named('three', 'local').host).base, undefined, part)
@@ -459,7 +461,8 @@ describe('with little read', () => {
       if (block.kind === 'graph') return block.chart.range?.mean ? ['Average'] : []
       return block.kind === 'pair' ? sumsOf(block.pair, null).heads.map(({ text }) => text) : []
     })
-    return [overview(machine, fleet).how.why, ...cardsOf(host).flatMap(({ note }) => [note.text, note.why]), ...blocks]
+    // How fast it goes now is an average of its cores, and of no time.
+    return [overview(machine, fleet).how.why, ...cardsOf(host).flatMap(({ note }) => [note.text, note.why.replace(en['why.speed'], '')]), ...blocks]
   }
   /** An average, a level that held, or a length of time. */
   const OF_A_TIME = /averag|at least|up to \d|^\d+ min$| in (a|\d+) (minute|min)/i

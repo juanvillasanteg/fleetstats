@@ -14,23 +14,20 @@ const HEIGHT = 118
 /** Each has a graph of its own up to this many: with more, they would be too small. */
 const MOST_GRAPHS = 32
 
+/** Beside its use go how hot it is and how fast it goes now, each in a line: in a panel they have no room together. */
 function usage({ machine, guest, fleet }: Host): Chart | null {
   const estimated = machine.cpu.source === 'load'
-  const temp = guest ? null : machine.system?.temp
+  const { temp, speed } = (guest ? null : machine.system) ?? {}
+  const heat = estimated ? noteOf([say('note.estimated'), say('why.estimated')]) : noteOf(some(temp?.cpuC, (value) => degrees(value, fleet.fahrenheit)), sensorOf(temp))
+  const pace = noteOf(some(speed?.mhz, (mhz) => [ghz(mhz), say('why.speed')] as const))
   return chartOf({ machine, fleet }, 'tot', {
     title: say('block.usage'),
     why: !estimated && limitsOf(fleet.thresholds.cpu),
-    note: estimated ? noteOf([say('note.estimated'), say('why.estimated')]) : noteOf(some(temp?.cpuC, (value) => degrees(value, fleet.fahrenheit)), sensorOf(temp)),
+    note: { text: [heat.text, pace.text].filter(Boolean).join('\n'), why: sentences(heat.why, pace.why) },
     now: machine.cpu.percent,
     limit: limitOf(machine, 'cpu', fleet.thresholds),
     alarm: isAlarming(machine.health.cpu)
   })
-}
-
-/** The same with how fast it goes now, in a line of its own under how hot it is: beside each other they have no room. */
-function withSpeed({ machine, guest }: Host, whole: Chart): Chart {
-  const speed = guest ? null : some(machine.system?.speed?.mhz, ghz)
-  return speed === null ? whole : { ...whole, note: { text: [whole.note.text, speed].filter(Boolean).join('\n'), why: sentences(whole.note.why, say('why.speed')) } }
 }
 
 /** The same in its two parts, for a host that tells them apart. */
@@ -76,8 +73,7 @@ export const cpu: PartView = {
 
   panel(host) {
     const { host: about, cpu } = host.machine
-    const whole = usage(host)
-    const chart = whole && withSpeed(host, whole)
+    const chart = usage(host)
     return {
       about: modelName(about.cpuModel),
       base: some(baseSpeedOf(host.machine), (mhz) => noteOf([ghz(mhz), say('why.base')])),
