@@ -7289,6 +7289,64 @@ describe('a stretch of a graph', { concurrency: AT_ONCE }, () => {
       assert.deepEqual(await barsOf(usage), [15, 15])
     }))
 
+  test('with one of another graph chosen, Escape while dragging leaves that one as it was, with the end that moves', () =>
+    on({ ...at('linux-amd', 'gpu'), clock: 'stopped' }, async (page) => {
+      const [usage, vram] = [graphOf(page, 'gpu'), graphOf(page, 'vram')]
+      await usage.locator('.plot').waitFor()
+      await drag(page, usage, 9.5 / 30, 14.5 / 30)
+      const first = await hoursOf(usage)
+      await drag(page, vram, 0.7, 0.9, { drops: false })
+      assert.deepEqual([await pill(usage).count(), await pill(vram).count()], [0, 1])
+      await page.keyboard.press('Escape')
+      await page.mouse.up()
+      assert.deepEqual([await pill(vram).count(), await hoursOf(usage), await layers(page)], [0, first, ['part']])
+      // Dragged back from its end, and left: the end that moved before is still the one that does.
+      await drag(page, usage, 25.5 / 30, 20.5 / 30, { drops: false })
+      await page.keyboard.press('Escape')
+      await page.mouse.up()
+      assert.deepEqual([await hoursOf(usage), await barsOf(usage)], [first, [9, 6]])
+      await usage.locator('.plot').press('Shift+ArrowRight')
+      assert.deepEqual(await barsOf(usage), [9, 7])
+    }))
+
+  test('is over when nobody says that the button was let go, as with a menu of the system in between', () =>
+    on({ ...at('linux-amd', 'gpu'), clock: 'stopped' }, async (page) => {
+      const usage = graphOf(page, 'gpu')
+      const plot = usage.locator('.plot')
+      await plot.waitFor()
+      const { x, y, width } = (await plot.boundingBox())!
+      /** The pointer goes over it with no button pressed. */
+      const goOver = (at: number): Promise<void> => plot.evaluate((plot, clientX) => void plot.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, pointerType: 'mouse', buttons: 0, clientX, clientY: plot.getBoundingClientRect().top + 20, bubbles: true })), x + width * at)
+      await page.mouse.move(x + width * 0.3, y + 20)
+      await page.mouse.down()
+      await goOver(0.6)
+      assert.equal(await pill(usage).count(), 0, 'a press that nobody ended is no drag')
+      await page.mouse.up()
+      await drag(page, usage, 0.3, 0.5, { drops: false })
+      const hours = await hoursOf(usage)
+      for (const at of [0.6, 0.8]) await goOver(at)
+      assert.deepEqual([await hoursOf(usage), await usage.locator('.reading').count()], [hours, 1])
+      await page.mouse.up()
+      assert.equal(await hoursOf(usage), hours)
+    }))
+
+  test('goes with its graph, when a chip does not say its watts any more: then Escape closes the panel at once', () =>
+    on({ ...at('local', 'power'), scene: 'linux', clock: 'stopped' }, async (page) => {
+      const watts = graphOf(page, 'power')
+      await watts.locator('.plot').waitFor()
+      await drag(page, watts, 0.3, 0.6)
+      assert.equal(await pill(watts).count(), 1)
+      await page.evaluate(() => window.fake.change((machines) => machines.map((machine) => {
+        const { gw: _, ...history } = machine.history
+        return { ...machine, history, system: machine.system && { ...machine.system, power: machine.system.power && { ...machine.system.power, gpuW: null } } }
+      })))
+      await later(page)
+      await graphOf(page, 'cpuw').locator('.plot').waitFor()
+      assert.equal(await sheet(page).locator('.pill').count(), 0)
+      await page.keyboard.press('Escape')
+      await sheet(page).waitFor({ state: 'detached' })
+    }))
+
   test('has whole bars, from the one pressed to the one it ends on, and says the hours of those', () =>
     on({ ...at('linux-amd', 'gpu'), clock: 'stopped' }, async (page) => {
       const usage = graphOf(page, 'gpu')
@@ -7412,8 +7470,29 @@ describe('a stretch of a graph', { concurrency: AT_ONCE }, () => {
       assert.equal(await headingOf(usage), heading)
     }))
 
+  test('leaves the heading of what has a total to say that of the moment that is pointed at, and of what has none its pill', () =>
+    on({ ...at('local', 'power'), scene: 'linux', clock: 'stopped' }, async (page) => {
+      for (const [part, id] of [['Power', 'power'], ['Network', 'network']] as const) {
+        await sheet(page).locator('nav').getByRole('button', { name: part }).click()
+        const one = graphOf(page, id)
+        const plot = one.locator('.plot')
+        await plot.waitFor()
+        await settled(page)
+        const { x, y, width } = (await plot.boundingBox())!
+        const point = async (): Promise<string> => (await page.mouse.move(x + width * 0.45, y + 30), headingOf(one))
+        const always = await point()
+        await drag(page, one, 0.32, 0.6)
+        await page.mouse.move(2, 2)
+        const chosen = await headingOf(one)
+        assert.match(chosen, /\d\d:\d\d-\d\d:\d\d \d+ min$/)
+        assert.equal(await point(), id === 'power' ? always : chosen, id)
+        await page.mouse.move(2, 2)
+        assert.equal(await headingOf(one), chosen)
+      }
+    }))
+
   test('with a finger is chosen by holding it, and going over the graph scrolls the panel or reads, as always', () =>
-    on({ ...at('linux-amd', 'gpu'), height: 420, clock: true }, async (page) => {
+    on({ ...at('linux-amd', 'gpu'), height: 420, clock: 'stopped' }, async (page) => {
       const usage = graphOf(page, 'gpu')
       await usage.locator('.plot').waitFor()
       const touch = await page.context().newCDPSession(page)
@@ -7594,6 +7673,16 @@ describe('a stretch of a graph', { concurrency: AT_ONCE }, () => {
             await drag(page, one, 0.34, 0.66)
             await page.mouse.move(2, 2)
             assert.equal(await shape(), before, `${style} at ${width}`)
+            // Nor does the name of a figure touch the next one.
+            const gaps = await one.locator('dl:not(.chart dl)').evaluateAll((all) => all.flatMap((list) => {
+              const names = [...list.querySelectorAll('dt')].filter((name) => name.checkVisibility()).map((name) => {
+                const range = document.createRange()
+                range.selectNodeContents(name)
+                return range.getBoundingClientRect()
+              })
+              return names.slice(1).flatMap((name, i) => (name.top === names[i]!.top ? [name.left - names[i]!.right] : []))
+            }))
+            assert.ok(gaps.every((gap) => gap >= 1), `${style} at ${width}: ${gaps.map((gap) => gap.toFixed(1))}`)
             // With the longest hours and time there can be.
             await pill(one).evaluate((pill, isDays) => {
               pill.querySelector('b')!.textContent = isDays ? 'Nov 28-Dec 28' : '20:48:50-20:58:50'
@@ -7615,9 +7704,12 @@ describe('a stretch of a graph', { concurrency: AT_ONCE }, () => {
       }))
   }
 
-  /** How light the bars, the line or the pixels of a graph are, as they are painted: of each ink there is on its left
-   *  before any of it is chosen, and where that is once what is chosen is on its right. */
-  async function dimmed(page: Page, one: Locator): Promise<{ was: number; is: number; card: number }[]> {
+  /** How light something is that is painted, and how light it is once it is dimmed. */
+  type Light = { was: number; is: number }
+  /** How light the bars, the line or the pixels of a graph are, as they are painted, before any of it is chosen and once a
+   *  stretch at its right is: each ink there is on its left, and what stands out most from the card, which of a line is
+   *  only some points of it. */
+  async function dimmed(page: Page, one: Locator): Promise<{ inks: Light[]; strongest: Light; card: number }> {
     const { x, y, width, height } = (await one.locator('.plot').boundingBox())!
     const clip = { x: Math.round(x), y: Math.round(y), width: Math.floor(width * 0.55), height: Math.floor(height) }
     const paint = async (): Promise<Uint8ClampedArray> => (await drawn(page), (await pixelsOf(page, await page.screenshot({ clip }))).data)
@@ -7627,38 +7719,38 @@ describe('a stretch of a graph', { concurrency: AT_ONCE }, () => {
     await page.mouse.move(2, 2)
     const after = await paint()
     const light = (data: Uint8ClampedArray, i: number): number => lightOf([...data.subarray(i, i + 3)].map(linear))
-    const inks = new Map<string, { count: number; was: number; is: number }>()
+    const points = new Map<string, Light[]>()
     for (let i = 0; i < before.length; i += 4) {
       const ink = before.subarray(i, i + 3).join()
-      const all = inks.get(ink) ?? { count: 0, was: light(before, i), is: 0 }
-      all.count += 1
-      all.is += light(after, i)
-      inks.set(ink, all)
+      const point = { was: light(before, i), is: light(after, i) }
+      if (!points.get(ink)?.push(point)) points.set(ink, [point])
     }
-    const all = [...inks.values()].sort((one, other) => other.count - one.count).map(({ count, was, is }) => ({ count, was, is: is / count }))
-    const card = all[0]!.was
-    // Not the edges, where an ink is mixed with what is beside it.
-    return all.filter(({ count, was }) => count > 40 && Math.abs(was - card) > 12).map(({ was, is }) => ({ was, is, card }))
+    const average = (all: Light[]): Light => ({ was: all.reduce((sum, { was }) => sum + was, 0) / all.length, is: all.reduce((sum, { is }) => sum + is, 0) / all.length })
+    const all = [...points.values()].sort((one, other) => other.length - one.length)
+    const card = all[0]![0]!.was
+    const far = ({ was }: Light): number => Math.abs(was - card)
+    return {
+      // Not the edges, where an ink is mixed with what is beside it.
+      inks: all.filter((ink) => ink.length > 40 && far(ink[0]!) > 12).map(average),
+      strongest: average(all.flat().sort((one, other) => far(other) - far(one)).slice(0, 40)),
+      card
+    }
   }
   /** Without the lines of its scale and of a limit, which stay as they are. */
   const BARE = '.lines { background: none !important } .limit { display: none }'
   for (const theme of ['dark', 'light'] as const) for (const style of STYLES) {
     test(`stands out from the rest by how light it is, as ${style}, in every palette of the ${theme} theme`, () =>
-      on(having({ ...at('linux-amd', 'cpu'), theme, css: BARE }, { style }), async (page) => {
+      on(having({ ...at('linux-amd', 'cpu'), theme, clock: true, css: BARE }, { style }), async (page) => {
         for (const [part, id] of [['cpu', 'tot'], ['memory', 'mem'], ['network', 'network']] as const) for (const colors of COLORS) {
           await choose(page, { colors, panel: { host: 'linux-amd', part } })
           const one = graphOf(page, id)
           await one.locator('.plot path').first().waitFor({ state: 'attached' })
-          const inks = await dimmed(page, one)
-          const name = `${colors} ${id}: ${inks.map(({ was, is }) => `${Math.round(was)} to ${Math.round(is)}`)}`
+          const { inks, strongest, card } = await dimmed(page, one)
+          const name = `${colors} ${id}, on ${Math.round(card)}: ${[strongest, ...inks].map(({ was, is }) => `${Math.round(was)} to ${Math.round(is)}`)}`
           assert.ok(inks.length > 0, name)
-          for (const { was, is, card } of inks) {
-            // It goes most of the way to the card, and what is strongest is still there.
-            assert.ok(Math.abs(was - is) >= Math.min(12, Math.abs(was - card) * 0.6), name)
-            assert.ok(Math.abs(is - card) < Math.abs(was - card), name)
-          }
-          const strongest = inks.reduce((most, ink) => (Math.abs(ink.was - ink.card) > Math.abs(most.was - most.card) ? ink : most))
-          assert.ok(Math.abs(strongest.was - strongest.is) >= 12 && Math.abs(strongest.is - strongest.card) >= 3, name)
+          // Each goes most of the way to the card, and what is strongest is still there.
+          for (const { was, is } of inks) assert.ok(Math.abs(was - is) >= Math.min(12, Math.abs(was - card) * 0.6) && Math.abs(is - card) < Math.abs(was - card), name)
+          assert.ok(Math.abs(strongest.was - strongest.is) >= 15 && Math.abs(strongest.is - card) >= 5, name)
         }
       }))
   }

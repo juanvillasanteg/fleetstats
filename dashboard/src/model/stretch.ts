@@ -35,7 +35,8 @@ export function chosenOf(drawn: Chart | Pair, stretch: Span | null): Chosen | nu
   const { over } = charts[0]!
   if (!stretch || stretch.to <= over.from) return null
   const span = { from: Math.max(stretch.from, over.from), to: Math.min(stretch.to, over.to) }
-  const isClose = isToldClosely(stretch)
+  // Of one that goes out by the left, no second is told until there is hardly any of it: they would change all the time.
+  const isClose = isToldClosely(stretch, CLOSE_MS) || isToldClosely(span, LEAVING_MS)
   const long = isClose ? exactly(span.to - span.from) : covered(minuteOf(span.to) - minuteOf(span.from))
   const timeOf = (read: number): string => (isWhole(read, span) ? long : isClose ? exactly(read) : covered(read))
   const all = charts.map((chart) => beenIn(chart, span, timeOf))
@@ -55,7 +56,8 @@ export function chosenOf(drawn: Chart | Pair, stretch: Span | null): Chosen | nu
 const minuteOf = (at: number): number => Math.floor(at / MINUTE) * MINUTE
 /** Shorter than this it is told to the second, unless it goes from one minute to another. */
 const CLOSE_MS = 5 * MINUTE
-const isToldClosely = ({ from, to }: Span): boolean => to - from < CLOSE_MS && (from !== minuteOf(from) || to !== minuteOf(to))
+const LEAVING_MS = 2 * MINUTE
+const isToldClosely = ({ from, to }: Span, under: number): boolean => to - from < under && (from !== minuteOf(from) || to !== minuteOf(to))
 
 /** Less than this is not missing: its text would be the same, or hardly another. */
 const SLACK_MS = MINUTE / 2
@@ -68,7 +70,7 @@ const LEAST_CHANGE = 2
 
 /** What a series has been in `span`, and for how much of it there are readings, ms, as `timeOf` says that. */
 function beenIn(chart: Chart, span: Span, timeOf: (read: number) => string): { been: BeenIn; read: number } {
-  const { over, show, sum, change, charging, bothWays } = chart
+  const { over, show, sum, change, bothWays } = chart
   const [period, now] = [over.to - over.from, over.to]
   const series = counted(chart.series, over.from)
   const cut = within(series, span)
@@ -76,7 +78,7 @@ function beenIn(chart: Chart, span: Span, timeOf: (read: number) => string): { b
   const { minutes = 0 } = cut
   const count = cut.v.reduce<number>((all, value, i) => all + (known(value) ? (i < minutes ? LEAST_READINGS : 1) : 0), 0)
   // One on its own is of a moment.
-  const read = count ? readIn(series, span, over.from, now) || ALONE_MS : 0
+  const read = count ? readIn(series, span, over) || ALONE_MS : 0
   const isRead = isWhole(read, span)
   const long = span.to - span.from
   const told = summary && count >= LEAST_READINGS && read >= long * ENOUGH ? (isRead ? long : read) : 0
@@ -87,7 +89,7 @@ function beenIn(chart: Chart, span: Span, timeOf: (read: number) => string): { b
   const own = summary ? extremesOf(chart, summary, said) : inBrief(null)
   const came = bothWays
     ? eachWay(cut, (way) => cameTo(summaryOf(way, period, now)))
-    : [...(sum ? [{ name: say('block.inTime', { time: timeOf(read || long) }), value: total ?? '–' }] : []), ...(change || charging ? [changeOf(chart, series, span, isRead)] : [])]
+    : [...(sum ? [{ name: say('block.inTime', { time: timeOf(read || long) }), value: total ?? '–' }] : []), ...(change ? [changeOf(chart, series, span, isRead)] : [])]
   // That is what a stretch is chosen for: the average gives way to it, or all that there is of what goes both ways.
   const isSpare = (i: number): boolean => came.length > 0 && (bothWays || i === 2)
   return {
@@ -109,14 +111,14 @@ function eachWay(cut: Series, cameTo: (of: Series) => string | null): Extreme[] 
   })
 }
 
-/** How much more or less there is; of a battery, how much of it went or was charged, and at what pace. Of one reading alone
- *  there is no saying, nor is there a pace of a time with a gap in it. */
+/** How much more or less there is; of a battery that went only one way, how much was used or charged, and at what pace. Of
+ *  one reading alone there is no saying, nor is there a pace of a time with a gap in it. */
 function changeOf({ change, show, charging }: Chart, series: Series, span: Span, isRead: boolean): Extreme {
-  const { by, ms, oneWay } = changeIn(series, span) ?? { by: 0, ms: 0, oneWay: false }
-  if (!charging) return { name: say('stretch.change'), value: ms ? change!(by) : '–' }
+  const { by, ms, oneWay } = changeIn(series, span) ?? { by: 0, ms: 0, oneWay: true }
+  if (!charging || !oneWay) return { name: say('stretch.change'), value: ms ? change!(by) : '–' }
   const name = say(by > 0 ? 'stretch.charged' : 'stretch.used')
   if (!ms) return { name, value: '–' }
-  const isPaced = isRead && oneWay && ms >= PACE_MS && Math.abs(by) >= LEAST_CHANGE
+  const isPaced = isRead && ms >= PACE_MS && Math.abs(by) >= LEAST_CHANGE
   return { name, value: show(Math.abs(by)), ...(isPaced && { more: say('unit.perHour', { value: show(Math.abs(by / ms) * HOUR) }) }) }
 }
 

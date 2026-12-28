@@ -1,6 +1,6 @@
 // What a stretch of a host's readings says: its average, since when it is over a limit, and
 // whether it jumped. Pure functions over columns of readings (charts/slots.ts).
-import { GAP_MS } from '../../../src/history.ts'
+import { GAP_MS, HISTORY_WINDOW_MS, LONG_WINDOW_MS } from '../../../src/history.ts'
 import { endsAt, frameOf, isIn, known, lastsOf, newestIn, slotsOf, type Series, type Span } from '../charts/slots.ts'
 
 const MINUTE = 60_000
@@ -60,19 +60,33 @@ export function within(series: Series, span: Span): Series {
   return { ...series, v: v.map((value, i) => (has(i) ? value : null)), ...(minutes && { high: extreme(high), low: extreme(low), read: parts }) }
 }
 
-/** For how much of a stretch there are readings, ms: from one to the next, and from the last one to now, where they are as
- *  near each other as for the graphs to join them. Nor is anything missing before the first one there is where that is as
- *  near `since`: what was read before then is not kept. */
-export function readIn({ t, v }: Series, { from, to }: Span, since: number, now: number): number {
+/** For how much of a stretch there are readings, ms, out of the time that is looked at (`over`): from one to the next, and
+ *  from the last one to now, where they are as near each other as for the graphs to join them. */
+export function readIn(series: Series, { from, to }: Span, over: Span): number {
+  const { t, v } = series
   let ms = 0
-  let next = now
+  let next = over.to
+  let first = -1
   const join = (at: number): void => {
     if (next - at <= GAP_MS) ms += Math.max(0, Math.min(next, to) - Math.max(at, from))
     next = at
   }
-  for (let i = t.length - 1; i >= 0 && next > from; i -= 1) if (known(v[i])) join(t[i]!)
-  if (next > since) join(since)
+  for (let i = t.length - 1; i >= 0 && next > from; i -= 1) {
+    if (!known(v[i])) continue
+    join(t[i]!)
+    first = i
+  }
+  if (first >= 0 && next > over.from && reachesBack(series, first, over)) join(over.from)
   return ms
+}
+
+/** Whether the first reading that there is also says what there was as the time that is looked at began. A minute does, if
+ *  that is in it. One from before would be here too, but where that time is all that is kept, of readings or of minutes:
+ *  then nobody knows, for as long as one of them, whether there was any. */
+function reachesBack(series: Series, first: number, { from, to }: Span): boolean {
+  const began = endsAt(series, first) - lastsOf(series, first)
+  if (first < (series.minutes ?? 0)) return began <= (to - from < LONG_WINDOW_MS ? from : from + MINUTE)
+  return to - from >= HISTORY_WINDOW_MS && began <= from
 }
 
 /** How much something has gone up or down in a stretch: from what it was at as it began, or in the first reading there is

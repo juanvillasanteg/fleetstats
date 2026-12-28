@@ -2,10 +2,10 @@
      says what there was at one moment. In a panel a stretch of it can be chosen. -->
 <script lang="ts">
   import type { Look } from '../charts/plan.ts'
-  import type { Span } from '../charts/slots.ts'
   import { divideAll, labelOf, readAt, whenOf, withPeaks, type Read, type Toned } from '../model/graph.ts'
   import { say } from '../text/index.ts'
   import Layers from './Layers.svelte'
+  import type { Chooser } from './stretches.svelte.ts'
   import Track, { type Choice } from './Track.svelte'
 
   type Props = {
@@ -18,14 +18,12 @@
     words: (reads: Read[] | null) => string
     onread: (reads: Read[] | null) => void
     onopen?: () => void
-    /** The stretch that is chosen, and what there is to say of it, in words. */
-    stretch?: Span | null
+    /** Only with this can a stretch be chosen; and what there is to say of the one that is, in words. */
+    chooser?: Chooser | undefined
     heard?: string | undefined
-    /** Only with this can one be chosen. */
-    onchoose?: ((stretch: Span | null) => void) | undefined
     skipped?: boolean
   }
-  let { specs, look, period, now, label, words, onread, onopen, stretch = null, heard, onchoose, skipped }: Props = $props()
+  let { specs, look, period, now, label, words, onread, onopen, chooser, heard, skipped }: Props = $props()
 
   let box = $state.raw<DOMRectReadOnly>()
   let lit = $state<number | null>(null)
@@ -40,9 +38,9 @@
   $effect(() => onread(reads))
   const since = $derived(specs.find(({ series }) => series.t.length)?.series.since)
   const value = $derived(reads ? say('graph.then', { span: whenOf(reads), value: words(reads) }) : (heard ?? say('graph.now', { value: words(null) })))
-  const choice = $derived<Choice | null>(onchoose ? { stretch, over: { from: now - period, to: now }, onchoose } : null)
+  const choice = $derived<Choice | null>(chooser ? { chooser, over: { from: now - period, to: now } } : null)
 </script>
 
 <Track {frame} bind:lit bind:box label={labelOf(label, since, period, now)} {value} {choice} {onopen} {skipped}>
-  <Layers {specs} {look} divided={shown} size={{ width, height }} lit={at} {stretch} {now} />
+  <Layers {specs} {look} divided={shown} size={{ width, height }} lit={at} stretch={chooser?.stretch} {now} />
 </Track>

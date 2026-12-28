@@ -14,8 +14,8 @@
   let { pair, height, stretches, whose, look, period, now }: Props = $props()
 
   let reads = $state.raw<Read[] | null>(null)
-  const stretch = $derived(stretches.of(pair.id))
-  const chosen = $derived(chosenOf(pair, stretch))
+  const chooser = $derived(stretches.of(pair.id))
+  const chosen = $derived(chosenOf(pair, chooser.stretch))
   const sums = $derived(sumsOf(pair, reads, chosen))
   const { heads, rows } = $derived(sums)
   const heard = $derived(chosen ? heardOf(chosen, rowsIn(sums)) : undefined)
@@ -23,8 +23,8 @@
 </script>
 
 <section class="card" data-graph={pair.id}>
-  <Title title={pair.title} note={pair.note} figure={pair.whole && leadOf(pair, reads).figure} {chosen} onclear={() => stretches.choose(pair.id, null)} />
-  <ChartArea drawn={pair} axes {height} {whose} {look} {period} {now} onread={(next) => (reads = next)} {stretch} {heard} onchoose={(next) => stretches.choose(pair.id, next)} />
+  <Title title={pair.title} note={pair.note} figure={pair.whole && leadOf(pair, reads).figure} {chosen} read={pair.whole !== null && reads !== null} onclear={() => chooser.choose(null)} />
+  <ChartArea drawn={pair} axes {height} {whose} {look} {period} {now} onread={(next) => (reads = next)} {chooser} {heard} />
   <table>
     <thead><tr><td></td>{#each heads as { id, text } (id)}<th scope="col" class={id}>{text}</th>{/each}</tr></thead>
     <tbody>

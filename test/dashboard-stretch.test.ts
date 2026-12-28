@@ -14,7 +14,7 @@ import { hostOf, panelOf, partsOf } from '../dashboard/src/model/page.ts'
 import { processesOf } from '../dashboard/src/model/processes.ts'
 import { brieflyOf, chosenOf, heardOf, meansOf, type Chosen } from '../dashboard/src/model/stretch.ts'
 import { chart, chartsOf, pairOf, sumsOf, type Chart, type Pair } from '../dashboard/src/model/view.ts'
-import { clock, exactly, memoryChange, partOf, wattHours } from '../dashboard/src/text/figures.ts'
+import { clock, covered, exactly, memoryChange, partOf, wattHours } from '../dashboard/src/text/figures.ts'
 import { HistoryRing, MINUTE_MS as MIN, toColumns } from '../src/history.ts'
 import type { HistoryPoint } from '../src/model.ts'
 
@@ -144,6 +144,18 @@ describe('its hours', () => {
       const stretch = { from: change - 20 * MIN, to: change + 20 * MIN }
       const { hours, time, been } = chosenIn(drawn, stretch)
       assert.deepEqual([hours, plain(time.text), been[0]!.total], [`${clock(stretch.from)}-${clock(stretch.to)}`, '40 min', String(40 * 60 * 30)])
+    }
+  })
+
+  test('are never the same twice nor no time at all, while the last of it goes out by the left', () => {
+    const stretch = ago(30, 20)
+    for (let later = 0; later < 600; later += 1) {
+      const { hours, time, span } = chosenIn(chartOf(readings(() => 30), {}, { now: NOW + later * SEC }), stretch)
+      const [from, to] = hours.split('-')
+      assert.ok(from !== to && !/^0/.test(time.text), `${hours} ${time.text}, ${later} s later`)
+      // Nor is it said to be much longer than what is left of it.
+      const said = [...time.text.matchAll(/(\d+)\s?(m|s)/g)].reduce((all, [, count, unit]) => all + Number(count) * (unit === 'm' ? MIN : SEC), 0)
+      assert.ok(Math.abs(said - (span.to - span.from)) < Math.min(MIN, (span.to - span.from) / 2 + SEC), `${time.text} of ${(span.to - span.from) / SEC} s`)
     }
   })
 
@@ -303,6 +315,41 @@ describe('what was not read', () => {
     assert.deepEqual([[16, 4], [30, 0], [30, 10]].map(([from, to]) => plain(chosenIn(gone, ago(from!, to!)).time.text)), ['6 of 12 min', '20 of 30 min', '20 min'])
   })
 
+  /** All of the graph of the processor of one that has been read since so many minutes ago, looked at for `minutes`. */
+  const readSince = (since: number, minutes: number, every: number, now = NOW): Chart => {
+    const machine = past(since / 60, () => ({ cpu: 60 }), every, now)
+    return graphsOf(minutes > 30 ? machine : { ...machine, past: undefined }, { period: minutes * MIN, now }).flatMap(chartsOf).find(({ id }) => id === 'tot')!
+  }
+
+  test('nor is what was before a host came, however little that is, in any period and at any pace', () => {
+    /** How much a stretch says that was read of it, in minutes: "50 s of 3 min", "1 of 3 min". */
+    const readOf = (text: string): number => {
+      const [, count, unit = 'min'] = /^(\d+)(?: (s|min|hours?))? of /.exec(text) ?? assert.fail(text)
+      return Number(count) / { s: 60, min: 1, hour: 1 / 60, hours: 1 / 60 }[unit]!
+    }
+    for (const minutes of MINUTES) for (const every of [2, 30, 60]) for (const late of [0.6, 1.1, 1.8, 2.4]) {
+      // Of the half hour and of the six hours nothing is kept from before: there it is not known for as long as a reading.
+      if (late < 1 && (minutes === 360 || (minutes === 30 && every === 60))) continue
+      const drawn = readSince(minutes - late, minutes, every * SEC)
+      const what = `${minutes} min, read since ${late} later, each ${every} s`
+      const { time, counted } = chosenIn(drawn, drawn.over)
+      assert.match(time.why, /not read/, what)
+      // And so in one that begins there: it never says more than there was, nor much less.
+      const said = readOf(plain(chosenIn(drawn, { from: drawn.over.from, to: drawn.over.from + 3 * MIN }).time.text))
+      assert.ok(said <= 3 - late + 0.01 && said > 3 - late - 1.6, `${said} of the first three, ${what}`)
+      // With none chosen it says the same time, but where that is nearly all: then it says that it is all of it.
+      if (drawn.told < minutes * MIN) assert.equal(plain(counted), plain(covered(drawn.told)), what)
+    }
+  })
+
+  test('while one that was read long before has all of it, in every period and at any second', () => {
+    for (const minutes of MINUTES) for (const every of [2, 30, 60]) for (const later of [0, 7, 29, 31, 58]) {
+      const drawn = readSince(minutes + 25, minutes, every * SEC, NOW + later * SEC)
+      const { time } = chosenIn(drawn, drawn.over)
+      assert.deepEqual([time.why, / of /.test(time.text)], ['', false], `${minutes} min, each ${every} s, at ${later} s: ${time.text}`)
+    }
+  })
+
   test('is nothing at the ends: neither before the first of the half hour that is kept nor since the last reading', () => {
     for (const every of [2, 10, 60, 140]) {
       const seldom = chartOf(readings(() => 60, every * SEC), {}, { now: NOW + (every - 1) * SEC })
@@ -337,10 +384,11 @@ describe('what was not read', () => {
 
   test('how much was read counts what is as near as the graphs join it', () => {
     const at = (...minutes: number[]): Series => ({ t: minutes.map((one) => NOW - one * MIN), v: minutes.map(() => 1) })
-    const since = NOW - 30 * MIN
-    assert.equal(readIn(at(20, 18, 15, 14), ago(25, 5), since, NOW), 3 * MIN, 'from 20 to 18 and from 15 to 14')
-    assert.equal(readIn(at(29, 27, 1), ago(30, 0), since, NOW), 4 * MIN, 'since before what is kept, and up to now')
-    assert.equal(readIn(at(29, 27, 1), ago(26, 2), since, NOW), 0)
+    const over = ago(30, 0)
+    assert.equal(readIn(at(20, 18, 15, 14), ago(25, 5), over), 3 * MIN, 'from 20 to 18 and from 15 to 14')
+    assert.equal(readIn(at(29, 27, 1), over, over), 4 * MIN, 'since before what is kept, and up to now')
+    assert.equal(readIn(at(29, 27, 1), ago(26, 2), over), 0)
+    assert.equal(readIn(at(14, 12, 1), ago(15, 0), ago(15, 0)), 3 * MIN, 'but not where what was read before would be here')
   })
 
   test('both times are said with what they are counted in once', () => {
@@ -371,7 +419,7 @@ describe('what fits each graph', () => {
     const last = (level: (minutesAgo: number) => number | undefined, from: number, to: number): string => figuresOf(battery(level).bat!, ago(from, to)).at(-1)!
     assert.equal(last((minutes) => 50 + minutes * 2, 10, 6), 'Used 8%')
     assert.equal(last((minutes) => 50 + minutes * 0.05, 28, 4), 'Used 1%')
-    assert.equal(last((minutes) => (minutes > 15 ? 65 - minutes : 35 + minutes), 20, 5), 'Used 5%')
+    assert.equal(last((minutes) => (minutes > 15 ? 65 - minutes : 35 + minutes), 20, 5), 'Change −5%', 'it is what is left of both')
     assert.equal(last((minutes) => (minutes > 10 && minutes < 20 ? undefined : 50 + minutes), 25, 5), 'Used 20%', 'though what went while it slept did go')
   })
 

@@ -21,6 +21,8 @@ export function percentFine(value: number): string {
 const signed = (value: number, show: (value: number) => string): string => `${value > 0 ? '+' : '−'}${show(Math.abs(value))}`
 /** With its sign: "+16%", "−34%". */
 export const percentChange = (value: number): string => (value === 0 ? percent(0) : signed(value, percent))
+/** The same of what may be less than one: "0%", and never "−0%". */
+export const pointsChange = (value: number): string => percentChange(Math.round(value))
 
 /** Memory is counted in units of 1024, as every system's own tools do. */
 export const gib = (bytes: number): string => figure(bytes / GIB, 1)

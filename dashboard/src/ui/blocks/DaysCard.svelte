@@ -5,7 +5,7 @@
   import type { Look } from '../../charts/plan.ts'
   import { chosenDays, datesOf, drawnOf, movedOf, totalsOf, wordsOf, type Days } from '../../model/days.ts'
   import { HANGS_AT } from '../../model/graph.ts'
-  import type { Whose } from '../../model/view.ts'
+  import { BY_DAY, type Whose } from '../../model/view.ts'
   import { say } from '../../text/index.ts'
   import Layers from '../Layers.svelte'
   import type { Stretches } from '../stretches.svelte.ts'
@@ -17,22 +17,20 @@
   let { days, stretches, whose, look }: { days: Days; stretches: Stretches; whose: Whose; look: Look } = $props()
 
   const HEIGHT = 116
-  const ID = 'days'
   let box = $state.raw<DOMRectReadOnly>()
   let lit = $state<number | null>(null)
   const width = $derived(box?.width ?? 0)
   const count = $derived(days.days.length)
   const { specs, divided, marks, style } = $derived(drawnOf(days))
   const { frame } = $derived(divided[0]!)
-  const stretch = $derived(stretches.of(ID))
-  const chosen = $derived(chosenDays(days, stretch))
+  const chooser = $derived(stretches.of(BY_DAY))
+  const chosen = $derived(chosenDays(days, chooser.stretch))
   const totals = $derived(totalsOf(days, lit, chosen))
   const value = $derived(chosen && lit === null ? chosen.heard : wordsOf(days, totals[0]!))
-  const choose = (next: typeof stretch): void => stretches.choose(ID, next)
 </script>
 
-<section class="card" data-graph={ID}>
-  <Title title={days.title} note={days.note} {chosen} onclear={() => choose(null)} />
+<section class="card" data-graph={BY_DAY}>
+  <Title title={days.title} note={days.note} {chosen} onclear={() => chooser.choose(null)} />
   <dl>
     {#each totals as { name, moved }, i (i)}
       <div>
@@ -46,8 +44,8 @@
       <Track
         {frame} bind:lit bind:box {value}
         label={say('graph.label.one', { ...whose, graph: days.title.text, time: say('graph.last.days', { count }) })}
-        choice={{ stretch, over: { from: frame.start, to: frame.end }, onchoose: choose }}
-      ><Layers {specs} look={{ ...look, style }} {divided} size={{ width, height: HEIGHT }} {lit} {stretch} /></Track>
+        choice={{ chooser, over: { from: frame.start, to: frame.end } }}
+      ><Layers {specs} look={{ ...look, style }} {divided} size={{ width, height: HEIGHT }} {lit} stretch={chooser.stretch} /></Track>
     </div>
     <Axes {marks} times={datesOf(days, width)} />
   </div>

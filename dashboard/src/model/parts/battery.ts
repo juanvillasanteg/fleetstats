@@ -1,7 +1,7 @@
 // The battery: what it holds, when it was charging, and what it will hold if it goes on as the system
 // says or, where it says nothing, as it has been going. What goes in and out of it, and how worn it is.
 import type { BatteryReading } from '../../../../src/model.ts'
-import { batterySize, lasting, percent, percentChange, split, watts, wattsChange } from '../../text/figures.ts'
+import { batterySize, lasting, percent, percentChange, pointsChange, split, watts, wattsChange } from '../../text/figures.ts'
 import { figure, say } from '../../text/index.ts'
 import { recentOf, seriesOf, type Machine } from '../fleet.ts'
 import { chargesOf, paceOf } from '../history.ts'
@@ -61,7 +61,8 @@ function levelOf(host: Host, reading: BatteryReading, { low, words }: Battery): 
     now: reading.percent,
     alarm: low,
     charging: series ? chargesOf(series, seriesOf(machine, 'flow'), charging) : [],
-    next: left ? { level: reading.percent!, to: charging ? 100 : 0, at: fleet.now + left.ms, charging } : null
+    next: left ? { level: reading.percent!, to: charging ? 100 : 0, at: fleet.now + left.ms, charging } : null,
+    change: pointsChange
   })
 }
 

@@ -20,8 +20,8 @@
   let reads = $state.raw<Read[] | null>(null)
   /** The core being read, which goes in the same place. */
   let core = $state.raw<Out | null>(null)
-  const stretch = $derived(stretches.of(chart.id))
-  const chosen = $derived(chosenOf(pair ?? chart, stretch))
+  const chooser = $derived(stretches.of(chart.id))
+  const chosen = $derived(chosenOf(pair ?? chart, chooser.stretch))
   const been = $derived(chosen && chosen.been.at(-1)!)
   const means = $derived(chosen && pair && meansOf(chosen, pair))
   const read = $derived(reads ? readOff(chart, reads.at(-1)!) : core)
@@ -30,8 +30,8 @@
 </script>
 
 <section class="card" data-graph={chart.id}>
-  <Title title={chart.title} {note} {figure} {chosen} read={read !== null} onclear={() => stretches.choose(chart.id, null)} />
-  <ChartArea drawn={pair ?? chart} axes {height} {whose} {look} {period} {now} keyed={pair !== null} onread={(next) => (reads = next)} {stretch} {heard} onchoose={(next) => stretches.choose(chart.id, next)} />
+  <Title title={chart.title} {note} {figure} {chosen} read={read !== null} onclear={() => chooser.choose(null)} />
+  <ChartArea drawn={pair ?? chart} axes {height} {whose} {look} {period} {now} keyed={pair !== null} onread={(next) => (reads = next)} {chooser} {heard} />
   {#if pair}<div class="parts"><Parts {pair} reads={reads ?? means} {look} /></div>{/if}
   {#if loads.length}<div class="cores"><CoresNow {loads} {groups} {look} numbered onout={(out) => (core = out)} /></div>{/if}
   <Extremes {chart} {been} />

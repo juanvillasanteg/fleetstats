@@ -3,14 +3,10 @@
      with a finger that stays before it moves, or with Shift and the arrows. -->
 <script lang="ts" module>
   import type { Span } from '../charts/slots.ts'
+  import type { Chooser } from './stretches.svelte.ts'
 
-  export type Choice = {
-    /** What is chosen, if anything is. */
-    stretch: Span | null
-    /** The time that is looked at, up to now. */
-    over: Span
-    onchoose: (stretch: Span | null) => void
-  }
+  /** `over`: the time that is looked at, up to now. */
+  export type Choice = { chooser: Chooser; over: Span }
   /** What says how that is done to who does not see it: once in a panel, by this id. */
   export const HOW = 'how-to-choose'
 </script>
@@ -44,16 +40,16 @@
   let root: HTMLElement
   const last = $derived(frame.n - 1)
   const at = $derived(lit === null ? null : Math.min(lit, last))
-  const places = $derived(choice?.stretch ? placesOf(choice.stretch, frame, choice.over.to) : null)
-  /** Whether what was chosen last goes back from where it began: its first place is the one that moves. */
-  let isBackwards = $state(false)
-  const head = $derived(places ? places[isBackwards ? 0 : 1] : last)
+  const stretch = $derived(choice?.chooser.stretch ?? null)
+  const places = $derived(stretch && placesOf(stretch, frame, choice!.over.to))
+  /** The end of it that moves, and the one that stays. */
+  const [head, tail] = $derived(!places ? [last, last] : stretch!.back ? places : [places[1], places[0]])
   // Once all of it is from before the graph, it is not there any more.
   $effect(() => {
-    if (choice?.stretch && !places) choice.onchoose(null)
+    if (stretch && !places) choice!.chooser.choose(null)
   })
 
-  type Press = { id: number; x: number; y: number; /** The moment it was over, which goes on being that as the graph moves on. */ at: number; /** What was chosen before. */ before: Span | null; hold: ReturnType<typeof setTimeout> | undefined; moved: boolean; chooses: boolean }
+  type Press = { id: number; x: number; y: number; /** The moment it was over, which goes on being that as the graph moves on. */ at: number; /** Puts back what was chosen before. */ leave: () => void; hold: ReturnType<typeof setTimeout> | undefined; moved: boolean; chooses: boolean }
   let press: Press | null = null
   /** Where the last drag ended: nothing is read until the pointer goes on from there. */
   let put: number | null = null
@@ -64,10 +60,9 @@
   }
   /** Chooses from one place to another, whichever comes first. */
   function choose(from: number, to: number): void {
-    const next = spanOfPlaces(frame, Math.min(from, to), Math.max(from, to), choice!.over)
-    isBackwards = to < from
+    const next = { ...spanOfPlaces(frame, Math.min(from, to), Math.max(from, to), choice!.over), back: to < from }
     lit = null
-    if (choice!.stretch?.from !== next.from || choice!.stretch.to !== next.to) choice!.onchoose(next)
+    if (stretch?.from !== next.from || stretch.to !== next.to || stretch.back !== next.back) choice!.chooser.choose(next)
   }
   function dragTo(x: number): void {
     press!.chooses = true
@@ -82,18 +77,21 @@
   }
   function cancel(): void {
     const was = end()
-    if (was?.chooses) choice?.onchoose(was.before)
+    if (was?.chooses) was.leave()
   }
   $effect(() => () => void end())
 
   function onpointerdown(event: PointerEvent): void {
-    if (event.button !== 0 || press) return
     const { pointerId: id, clientX: x, clientY: y } = event
-    press = { id, x, y, at: frame.start + (placeAt(x) + 0.5) * frame.step, before: choice!.stretch, hold: event.pointerType === 'touch' ? setTimeout(() => dragTo(x), HOLD_MS) : undefined, moved: false, chooses: false }
+    if (event.button !== 0 || (press && press.id !== id)) return
+    end()
+    press = { id, x, y, at: frame.start + (placeAt(x) + 0.5) * frame.step, leave: choice!.chooser.hold(), hold: event.pointerType === 'touch' ? setTimeout(() => dragTo(x), HOLD_MS) : undefined, moved: false, chooses: false }
     root.setPointerCapture(id)
   }
   function onpointermove(event: PointerEvent): void {
     const { pointerId, clientX: x, clientY: y } = event
+    // Nobody said that it was let go, as where a menu of the system comes up with the press.
+    if (press?.id === pointerId && !(event.buttons & 1)) end()
     if (press?.id === pointerId) {
       if (!press.chooses && Math.hypot(x - press.x, y - press.y) > START_PX) {
         press.moved = true
@@ -113,7 +111,7 @@
     const place = placeAt(event.clientX)
     if (chooses) put = event.clientX
     // A press out of what is chosen goes back to all of it.
-    else if (!moved && places && (place < places[0] || place > places[1])) choice!.onchoose(null)
+    else if (!moved && places && (place < places[0] || place > places[1])) choice!.chooser.choose(null)
   }
   function onpointerleave(): void {
     lit = null
@@ -135,7 +133,7 @@
 
   function goBack(): boolean {
     if (press?.chooses) cancel()
-    else if (choice?.stretch) choice.onchoose(null)
+    else if (stretch) choice!.chooser.choose(null)
     else return false
     lit = null
     return true
@@ -144,7 +142,7 @@
   function extend(key: string): boolean {
     const next = stepTo(key, places ? head : at, frame.n)
     if (next === null || next === undefined) return false
-    choose(places ? places[isBackwards ? 1 : 0] : (at ?? last), next)
+    choose(places ? tail : (at ?? last), next)
     return true
   }
   function read(key: string): boolean {

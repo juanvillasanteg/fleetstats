@@ -30,6 +30,8 @@
     .four.line .spare { display: none; }
   }
   dt { font-size: 11px; line-height: 15px; color: var(--muted); white-space: nowrap; }
+  /* So narrow, names with an hour would touch. */
+  @media (max-width: 255px) { dt { font-size: 10px; } }
   dd { font-weight: 600; line-height: 17px; white-space: nowrap; }
   small { line-height: 1; }
 </style>

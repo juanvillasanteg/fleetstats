@@ -14,12 +14,12 @@
   let { chart, height, brief = false, stretches, whose, look, period, now }: Props = $props()
 
   let reads = $state.raw<Read[] | null>(null)
-  const stretch = $derived(stretches.of(chart.id))
-  const chosen = $derived(chosenOf(chart, stretch))
+  const chooser = $derived(stretches.of(chart.id))
+  const chosen = $derived(chosenOf(chart, chooser.stretch))
   const been = $derived(chosen && chosen.been[0]!)
   const { figure, note } = $derived(reads ? readOff(chart, reads[0]!) : chart)
 </script>
 
-<Title title={chart.title} named={chart.named} {note} {figure} {chosen} read={reads !== null} onclear={() => stretches.choose(chart.id, null)} />
-<ChartArea drawn={chart} axes {height} {whose} {look} {period} {now} onread={(next) => (reads = next)} {stretch} heard={chosen && been ? heardOf(chosen, been.extremes) : undefined} figures={brief && been ? brieflyOf(been) : null} onchoose={(next) => stretches.choose(chart.id, next)} />
+<Title title={chart.title} named={chart.named} {note} {figure} {chosen} read={reads !== null} onclear={() => chooser.choose(null)} />
+<ChartArea drawn={chart} axes {height} {whose} {look} {period} {now} onread={(next) => (reads = next)} {chooser} heard={chosen && been ? heardOf(chosen, been.extremes) : undefined} figures={brief && been ? brieflyOf(been) : null} />
 {#if !brief}<Extremes {chart} {been} />{/if}

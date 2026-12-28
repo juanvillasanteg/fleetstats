@@ -2,18 +2,18 @@
      will hold. Only what has been can be read and, in a panel, a stretch of it chosen. -->
 <script lang="ts">
   import type { Look } from '../../charts/plan.ts'
-  import type { Span } from '../../charts/slots.ts'
   import { addUp, divideEstimate, HANGS_AT, hangingMarks, hoursOf, type Read } from '../../model/graph.ts'
   import { chartsOf, legendOf, peaksOf, valueOf, type Chart, type Pair, type Row, type Whose } from '../../model/view.ts'
   import { clock, inLast } from '../../text/figures.ts'
   import { say } from '../../text/index.ts'
   import Graph from '../Graph.svelte'
   import Plot from '../Plot.svelte'
+  import type { Chooser } from '../stretches.svelte.ts'
   import Axes from './Axes.svelte'
   import Highest from './Highest.svelte'
 
-  type Props = { drawn: Chart | Pair; axes: boolean; height: number; whose: Whose; look: Look; period: number; now: number; /** What the peaks are is told by whoever shows it. */ keyed?: boolean; onread: (reads: Read[] | null) => void; /** The stretch that is chosen, what is said of it to who does not see it, and its figures where they have no other place. */ stretch?: Span | null; heard?: string | undefined; figures?: readonly Row[] | null; onchoose?: (stretch: Span | null) => void }
-  let { drawn, axes, height, whose, look, period, now, keyed = false, onread, stretch = null, heard, figures = null, onchoose }: Props = $props()
+  type Props = { drawn: Chart | Pair; axes: boolean; height: number; whose: Whose; look: Look; period: number; now: number; /** What the peaks are is told by whoever shows it. */ keyed?: boolean; onread: (reads: Read[] | null) => void; /** For a stretch to be chosen; what is said of the one that is to who does not see it, and its figures where they have no other place. */ chooser?: Chooser; heard?: string | undefined; figures?: readonly Row[] | null }
+  let { drawn, axes, height, whose, look, period, now, keyed = false, onread, chooser, heard, figures = null }: Props = $props()
 
   let width = $state(0)
   const charts = $derived(chartsOf(drawn))
@@ -57,11 +57,11 @@
 <div class={['chart', axes && 'axes']} style:--height="{height}px" style:--zero="{100 - zero}%">
   <div class={['area lines', hangs && 'hangs']}>
     <div class="past" style:width="{past}%" bind:clientWidth={width}>
-      <Plot specs={charts} {look} {period} {now} label={say('graph.label.one', { ...whose, graph: main.spoken ?? drawn.title.text, time: inLast(period) })} {words} onread={(reads) => onread(shown(reads))} {stretch} {heard} {onchoose} />
+      <Plot specs={charts} {look} {period} {now} label={say('graph.label.one', { ...whose, graph: main.spoken ?? drawn.title.text, time: inLast(period) })} {words} onread={(reads) => onread(shown(reads))} {chooser} {heard} />
     </div>
     {#if main.limit !== null && axes}<i class="limit" style:bottom="{(main.limit / main.top) * 100}%"></i>{/if}
     {#if estimate}
-      <div class={['estimated weak', stretch && 'far']} style:width="{100 - past}%"><Graph spec={estimate.spec} {look} divided={estimate.divided} size={{ width: width * share, height }} /></div>
+      <div class={['estimated weak', chooser?.stretch && 'far']} style:width="{100 - past}%"><Graph spec={estimate.spec} {look} divided={estimate.divided} size={{ width: width * share, height }} /></div>
     {/if}
     {#if empty}<span class="empty">{say('graph.empty')}</span>{/if}
   </div>

@@ -145,6 +145,16 @@ export type Block =
   | (Titled & { kind: 'slots'; slots: Slot[]; dense: boolean; rows: Row[] })
   | { kind: 'note'; text: string }
 
+/** What the graph of each day goes by. */
+export const BY_DAY = 'days'
+/** What each graph with hours or days in a panel goes by. */
+export const graphsIn = (blocks: readonly PanelBlock[]): string[] =>
+  blocks.flatMap((block) => {
+    if (block.kind === 'graph') return [block.chart.id, ...(block.also ? [block.also.id] : [])]
+    if (block.kind === 'pair') return [block.pair.id]
+    return block.kind === 'load' ? [block.chart.id] : block.kind === 'days' ? [BY_DAY] : []
+  })
+
 /** What only a panel has: the processor, the cores over time, seen in one of two ways, what the network has
  *  moved each day, and every process, in a list. */
 export type PanelBlock = Block | LoadBlock | CoresBlock | { kind: 'days'; days: Days } | { kind: 'processes' }

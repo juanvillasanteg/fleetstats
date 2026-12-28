@@ -7,6 +7,7 @@
   import type { Part } from '../model/host.ts'
   import { panelOf, partsOf } from '../model/page.ts'
   import { wrongOf } from '../model/story.ts'
+  import { graphsIn } from '../model/view.ts'
   import { say } from '../text/index.ts'
   import Block from './blocks/Block.svelte'
   import Cores from './blocks/Cores.svelte'
@@ -45,6 +46,8 @@
     void key
     return new Stretches()
   })
+  // One that goes, as the watts of a GPU that falls asleep, takes with it what was chosen of it.
+  $effect(() => stretches.keep(() => graphsIn(view.blocks)))
   /** With a stretch that is chosen, Escape goes back to all of the graph, and does not close the panel. */
   function onkeydown(event: KeyboardEvent): void {
     if (event.key === 'Escape' && !event.defaultPrevented && stretches.clear()) event.preventDefault()
