@@ -4,7 +4,7 @@
   "execution": "trusted-worker",
   "id": "fleetstats",
   "name": "FleetStats",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "System monitor for this computer and every host in Orca: CPU, memory, GPU, temperatures, power, network, disks, battery and processes, with up to six hours of history.",
   "author": { "name": "juanvillasanteg" },
   "repository": "https://github.com/juanvillasanteg/fleetstats",
@@ -12,18 +12,18 @@
   "icon": "media/icon.png",
   "cover": {
     "path": "media/cover.webp",
-    "alt": "FleetStats with invented data: the overview of a Windows laptop, a Mac and a Linux workstation, beside the workstation's own page."
+    "alt": "FleetStats: every computer in your Orca, in one panel. Beside it, how a Windows laptop and a Linux workstation are doing, with invented data."
   },
   "screenshots": [
     {
       "path": "media/fleet-dark.webp",
-      "alt": "Dark theme, invented data: the overview of a Windows laptop, a Mac and a Linux workstation, the workstation's page and its CPU panel.",
-      "caption": "Every host at a glance, a page for each and a panel for each component. Invented data."
+      "alt": "Dark theme, invented data: the overview of a Windows laptop, a Mac and a Linux workstation, and the whole page of the workstation.",
+      "caption": "Every host at a glance, and a page for each with all its components. Invented data."
     },
     {
       "path": "media/details-dark.webp",
-      "alt": "Dark theme, invented data: the battery and the network of a Windows laptop, and the memory of a Linux workstation.",
-      "caption": "Watts and health of the battery, what the network moves each day, and the slots of the memory. Invented data."
+      "alt": "Dark theme, invented data: the CPU, the battery and the network of a Windows laptop.",
+      "caption": "The CPU and each core, the watts and health of the battery, and what the network moves each day. Invented data."
     },
     {
       "path": "media/styles-dark.webp",
@@ -32,7 +32,7 @@
     },
     {
       "path": "media/fleet-light.webp",
-      "alt": "Light theme, invented data: the overview of a Windows laptop, a Mac and a Linux workstation, the workstation's page and its CPU panel.",
+      "alt": "Light theme, invented data: the overview of a Windows laptop, a Mac and a Linux workstation, and the whole page of the workstation.",
       "caption": "The same with Orca's light theme. Invented data."
     }
   ],

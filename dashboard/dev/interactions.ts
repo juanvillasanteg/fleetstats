@@ -486,14 +486,11 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.ok(Math.min(...cards) >= 14, String(cards))
     }))
 
-  test('the cover has the logo of no system, and all the rest', async () => {
-    assert.equal(COVER.length, 2)
-    for (const view of COVER) {
-      const page = await openMedia(browser, view, 'dark', 1, true)
-      assert.equal(await page.locator('.system-icon').count(), 0)
-      assert.ok((await page.locator('.icon').count()) > 5 && (await page.getByText('render-box').count()) > 0)
-      await page.context().close()
-    }
+  test('the cover has the logo of no system, and the hosts that it names, once each', async () => {
+    const page = await openMedia(browser, COVER.view, 'dark', 1, true)
+    assert.deepEqual([await page.locator('.system-icon').count(), (await page.locator('.icon').count()) > 0], [0, true])
+    for (const name of COVER.hosts) assert.equal(await page.locator('[data-layer="overview"] .card', { hasText: name }).count(), 1, name)
+    await page.context().close()
   })
 
   test('at 300 px a note with no room beside its figure goes under it, whole, and nothing moves when the graph is read', () =>

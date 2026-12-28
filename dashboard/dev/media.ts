@@ -2,11 +2,15 @@
 // on invented hosts: `npm run media`. They are the same each time: the hosts, the hour, the time zone
 // and the font, which is Orca's own, never change. Another Chromium may draw a line another way.
 //
-// All but the icon are lossless WebP, at its highest effort: each picture counts for how much
+// All that Orca shows but the icon are lossless WebP, at its highest effort: each picture counts for how much
 // is published (.github/size.sh). Chromium writes it too, but with half the effort, and twice as large.
 //
 // Orca takes six screenshots at most, of 1536 KB each, and a cover of 1024 KB. It recommends 2560×1600
-// and 1600×1000, and its directory shows them 426 and 870 px wide: three panels are what can be read there.
+// and 1600×1000, and its directory shows them 426 and 870 px wide: three panels are what can be read there, and
+// two hosts on the cover, which is seen the smallest.
+//
+// `.github/social.png` is what GitHub shows with a link to the repository, and is not published with the plugin.
+// Only a person can put it there: Settings, Social preview.
 
 // The types of the encoder name these, and do not ask for them.
 /// <reference path="../../node_modules/@jsquash/webp/emscripten-types.d.ts" />
@@ -19,46 +23,65 @@ import type { Scene } from './samples.ts'
 import type { Theme } from './themes.ts'
 
 const root = (path: string): string => fileURLToPath(new URL(`../../${path}`, import.meta.url))
-/** What of the panel is on screen, and what a person has chosen in it. */
-type View = { scene: Scene; host?: string; part?: string; prefs?: Record<string, unknown> }
-/** Those of the cover, which stands for FleetStats and has nobody else's logo. */
-export const COVER: readonly View[] = [{ scene: 'desk' }, { scene: 'desk', host: 'linux-amd' }]
-const FLEET: View[] = [{ scene: 'desk' }, { scene: 'desk', host: 'linux-amd' }, { scene: 'desk', host: 'linux-amd', part: 'cpu' }]
+/** What of the panel is on screen, and what a person has chosen in it. The page of a host is higher than a picture, so it
+ *  is in two parts: the cards that fit in it, as in any other, and the `rest`. */
+type View = { scene: Scene; host?: string; part?: string; prefs?: Record<string, unknown>; rest?: true }
+/** That of the cover, which stands for FleetStats and has nobody else's logo, and the hosts of it that are there. */
+export const COVER = { view: { scene: 'desk' } satisfies View, hosts: ['Windows', 'render-box'] }
+const FLEET: View[] = [{ scene: 'desk' }, { scene: 'desk', host: 'linux-amd' }, { scene: 'desk', host: 'linux-amd', rest: true }]
 /** They show the dark theme, and one of them the light one too. */
 const SHOTS: { name: string; theme: Theme; views: View[] }[] = [
   { name: 'fleet-dark', theme: 'dark', views: FLEET },
   { name: 'fleet-light', theme: 'light', views: FLEET },
-  { name: 'details-dark', theme: 'dark', views: [{ scene: 'desk', host: 'local', part: 'battery' }, { scene: 'desk', host: 'local', part: 'network' }, { scene: 'desk', host: 'linux-amd', part: 'memory' }] },
+  { name: 'details-dark', theme: 'dark', views: [{ scene: 'desk', host: 'local', part: 'cpu' }, { scene: 'desk', host: 'local', part: 'battery' }, { scene: 'desk', host: 'local', part: 'network' }] },
   { name: 'styles-dark', theme: 'dark', views: [{ scene: 'desk', prefs: { style: 'lines', colors: 'vivid' } }, { scene: 'desk', prefs: { style: 'pixels', colors: 'heatmap' } }, { scene: 'desk', prefs: { minutes: 360, colors: 'cool' } }] }
 ]
 
-/** A picture is 1280×800, and a panel as high as three hosts need. */
-const [PAGE, PANEL] = [{ width: 1_280, height: 800 }, { width: 392, height: 752 }]
+/** A picture is 1280×800, and a panel as high as three hosts need, without the half of the button that is under them. */
+const [PAGE, PANEL] = [{ width: 1_280, height: 800 }, { width: 392, height: 732 }]
+/** Between two cards. */
+const GAP = 10
 /** Orca's own font, which is not in every computer. */
 export const FONT = `@font-face{font-family:Geist;font-weight:100 900;src:url(data:font/woff2;base64,${readFileSync(root('node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2'), 'base64')})}`
-/** From top to bottom, and with no shadows: at an angle, or under a shadow, a gradient takes as much as the panels. */
-const PAGES: Record<Theme, { back: string; ink: string; edge: string }> = {
-  dark: { back: 'linear-gradient(180deg, #10233b, #0b1120 55%, #0a0f1a)', ink: '#e8edf4', edge: '#ffffff24' },
-  light: { back: 'linear-gradient(180deg, #d8ecfb, #eef3f9 55%, #e4eaf2)', ink: '#132033', edge: '#0000001c' }
+/** The blue of the icon, or white under the light theme. From top to bottom, and with no shadows: at an angle, or under
+ *  a shadow, a gradient takes as much as the panels. */
+const PAGES: Record<Theme, { back: string; edge: string }> = {
+  dark: { back: 'linear-gradient(180deg, #22cbee, #1b83f4 52%, #1d4ed8)', edge: '#ffffff30' },
+  light: { back: 'linear-gradient(180deg, #ffffff, #e9f4ff 55%, #cbe4ff)', edge: '#0b1b3418' }
 }
+
+/** Which of the panel's screens it is. */
+const layerOf = ({ host, part }: View): string => (part ? 'part' : host ? 'page' : 'overview')
 
 /** The panel as it is in Orca's sidebar, in the afternoon; on the cover, without the logos of the systems. */
 export async function open(browser: Browser, { scene, host, part, prefs }: View, theme: Theme, scale: number, isCover = false): Promise<Page> {
   const page = await show(browser, { scene, theme, scale, ...PANEL, live: false, calm: true, clock: 'stopped', zone: 'Etc/GMT-8', css: FONT, prefs: { 'fleetstats:panel': { ...prefs, page: host ?? null, panel: part ? { host, part } : null } } })
   // What the hosts say is all read at once: with the first graph, or program, the rest is there too.
-  await page.locator(`[data-layer="${part ? 'part' : host ? 'page' : 'overview'}"]`).locator('.plot path, .program-icon').first().waitFor({ state: 'attached' })
+  await page.locator(`[data-layer="${layerOf({ scene, host, part })}"]`).locator('.plot path, .program-icon').first().waitFor({ state: 'attached' })
   await page.clock.runFor(2_000)
   await page.evaluate(() => document.fonts.ready)
   if (isCover) await page.locator('.system-icon').evaluateAll((all) => all.forEach((logo) => logo.remove()))
   return page
 }
 
+const imageOf = (png: Buffer): string => `data:image/png;base64,${png.toString('base64')}`
+
 /** The same as an image for a page to show, with as many pixels as there will be in the picture. */
-async function panel(browser: Browser, view: View, theme: Theme, scale: number, isCover?: boolean): Promise<string> {
-  const page = await open(browser, view, theme, scale, isCover)
-  const image = await page.screenshot({ type: 'png' })
+async function panel(browser: Browser, view: View, theme: Theme, scale: number): Promise<string> {
+  const page = await open(browser, view, theme, scale)
+  if (view.rest) await page.setViewportSize({ width: PANEL.width, height: 3 * PANEL.height })
+  // A card that does not fit whole is left out, for nothing to be cut.
+  const { over, end } = await page.locator(`[data-layer="${layerOf(view)}"] .card`).evaluateAll((all, [height, rest]) => {
+    const boxes = all.map((card) => ({ card, ...card.getBoundingClientRect().toJSON() as DOMRect }))
+    const out = boxes.filter(({ bottom }) => bottom > height)
+    if (!rest) for (const { card } of out) card.style.visibility = 'hidden'
+    return { over: Math.min(...out.map(({ top }) => top)), end: Math.max(...boxes.map(({ bottom }) => bottom)) }
+  }, [PANEL.height, view.rest] as const)
+  const clip = { x: 0, y: view.rest ? over - GAP : 0, ...PANEL }
+  if (view.rest && !(end <= clip.y + PANEL.height)) throw new Error(`the page of ${view.host} is not in two parts`)
+  const image = await page.screenshot({ type: 'png', clip })
   await page.context().close()
-  return `<img src="data:image/png;base64,${image.toString('base64')}" alt="">`
+  return `<img class="panel" src="${imageOf(image)}" alt="">`
 }
 
 /** A PNG as lossless WebP. The browser reads its pixels, which have nothing see-through, and none changes. */
@@ -77,34 +100,75 @@ async function webp(page: Page, png: Buffer): Promise<Buffer> {
   return Buffer.from(await encode({ width, height, data, colorSpace: 'srgb' } as ImageData, { lossless: 1, quality: 100, method: 6 }))
 }
 
-/** A page as a file of so many pixels for each of its own, and no larger than Orca takes. */
-async function save(browser: Browser, path: string, body: string, theme: Theme, scale: number, most: number): Promise<void> {
-  const { back, ink, edge } = PAGES[theme]
-  const context = await browser.newContext({ viewport: PAGE, deviceScaleFactor: scale })
+/** A page as a picture of so many pixels for each of its own. */
+async function draw(browser: Browser, body: string, style: string, scale: number, viewport = PAGE, as = (_page: Page, png: Buffer): Buffer | Promise<Buffer> => png): Promise<Buffer> {
+  const context = await browser.newContext({ viewport, deviceScaleFactor: scale })
   const page = await context.newPage()
   await page.setContent(`<!doctype html><style>
     ${FONT}
     * { box-sizing: border-box; margin: 0; }
-    body { height: 100vh; overflow: hidden; display: flex; align-items: center; justify-content: center; gap: 28px; background: ${back}; color: ${ink}; font-family: Geist; }
-    img { flex: none; width: ${PANEL.width}px; height: ${PANEL.height}px; border-radius: 14px; box-shadow: 0 0 0 1px ${edge}; }
+    body { position: relative; height: 100vh; overflow: hidden; font-family: Geist; }
+    img, svg { display: block; }
+    h1 { line-height: 1; letter-spacing: -.05em; }
+    p { font-weight: 500; line-height: 1.17; letter-spacing: -.02em; }
+    ${style}
   </style>${body}`)
   await page.evaluate(() => document.fonts.ready)
-  const picture = await webp(page, await page.screenshot())
+  const picture = await as(page, await page.screenshot())
   await context.close()
+  return picture
+}
+
+/** One of those that Orca takes, if it is no larger than it does. */
+async function save(browser: Browser, path: string, body: string, theme: Theme, scale: number, most: number): Promise<void> {
+  const { back, edge } = PAGES[theme]
+  const picture = await draw(browser, body, `
+    body { display: flex; align-items: center; justify-content: center; gap: 24px; background: ${back}; }
+    .panel { flex: none; width: ${PANEL.width}px; height: ${PANEL.height}px; border-radius: 14px; box-shadow: 0 0 0 1px ${edge}; }`, scale, PAGE, webp)
   const size = picture.length / 1024
   if (size > most) throw new Error(`${path} has ${Math.round(size)} KB, and Orca takes ${most}`)
   writeFileSync(root(path), picture)
 }
 
+/** What the icon draws, in the order it does: the fin, the water and the pulse. */
+const partsOf = (icon: string): string[] => [...icon.matchAll(/<path[^>]*>/g)].map(([path]) => path)
+
 async function cover(browser: Browser, icon: string): Promise<void> {
-  const scale = 1_600 / PAGE.width
-  const views = await Promise.all(COVER.map((view) => panel(browser, view, 'dark', scale, true)))
-  const drawing = /<svg[\s\S]*<\/svg>/.exec(icon)![0].replace('<svg', '<svg width="112" height="112"')
-  const words = `<div style="width:${PANEL.width}px;padding:0 24px 0 28px">${drawing}
-    <h1 style="margin:24px 0 14px;font-size:60px;letter-spacing:-.035em">FleetStats</h1>
-    <p style="font-size:26px;line-height:35px;opacity:.9;text-wrap:balance">How this computer and every host in your Orca are doing.</p>
-    <p style="margin-top:18px;font-size:17px;line-height:26px;opacity:.6">CPU, memory, GPU, temperatures, power, network, disks, battery and processes.</p></div>`
-  await save(browser, 'media/cover.webp', words + views.join(''), 'dark', scale, 1_024)
+  const [scale, width] = [1_600 / PAGE.width, 500]
+  // As many pixels as there will be in the picture, here too: a card is as wide as the panel but for its sides.
+  const card = PANEL.width - 2 * GAP
+  const page = await open(browser, COVER.view, 'dark', (scale * width) / card, true)
+  // With room, its graphs are as tall as they get.
+  await page.setViewportSize({ width: PANEL.width, height: 3 * PANEL.height })
+  await page.clock.runFor(1_000)
+  const cards = await Promise.all(COVER.hosts.map((name) => page.locator('[data-layer="overview"] .card', { hasText: name }).screenshot({ type: 'png' })))
+  await page.context().close()
+  const [fin, , pulse] = partsOf(icon)
+  const words = `<div style="flex:1;padding-left:61px;color:#fff"><svg width="176" height="157" viewBox="60 60 392 350">${fin}${pulse}</svg>
+    <h1 style="margin:21px 0;font-size:126px">FleetStats</h1>
+    <p style="font-size:46px">Every computer<br>in your Orca,<br>in one panel.</p></div>`
+  // The corners of a card have what is behind it in the panel: they are cut a little more.
+  const images = cards.map((png) => `<img src="${imageOf(png)}" alt="" style="width:${width}px;border-radius:23px">`)
+  await save(browser, 'media/cover.webp', `${words}<div style="display:grid;gap:20px;padding-right:58px">${images.join('')}</div>`, 'dark', scale, 1_024)
+}
+
+/** The bars of a graph as the sea, and the fin of the icon out of it. */
+async function social(browser: Browser, icon: string): Promise<void> {
+  const { width, height } = { width: 1_280, height: 640 }
+  const [deep, each, bar] = ['#071024', 40, 32]
+  const from = { x: 690, y: -8, scale: 1.5 }
+  const middle = from.x + 236 * from.scale
+  const tops = Array.from({ length: width / each + 1 }, (_, i) => height - 0.64 * (262 + 62 * Math.sin(i / 3.1) + 46 * Math.sin(i / 1.35 + 1) + 125 * Math.exp(-((i - middle / each) ** 2) / 60)))
+  const box = (x: number, y: number, wide: number, more: string): string => `<rect x="${x}" y="${y.toFixed(1)}" width="${wide}" height="${height}" ${more}/>`
+  // Between two bars nothing of the fin is seen under the top of the lower one.
+  const water = tops.slice(1).map((top, i) => box((i + 1) * each - 6, Math.max(top, tops[i]!) + 5, 12, `fill="${deep}"`))
+  const bars = tops.map((top, i) => box(i * each + 4, top, bar, 'rx="8" fill="url(#sea)"') + box(i * each + 4, height - (height - top) * 0.42, bar, 'fill="#0b2f9e" fill-opacity=".45"'))
+  const body = `<svg width="${width}" height="${height}" style="position:absolute;inset:0">
+      <defs><linearGradient id="sea" gradientUnits="userSpaceOnUse" x1="0" y1="${height * 0.56}" x2="0" y2="${height}"><stop offset="0" stop-color="#35e0f2"/><stop offset=".55" stop-color="#1b86f5"/><stop offset="1" stop-color="#1b43c9"/></linearGradient></defs>
+      <g transform="translate(${from.x} ${from.y}) scale(${from.scale})">${partsOf(icon)[0]!.replace(/fill="[^"]*"/, 'fill="#eef9ff"')}</g>${water.join('')}${bars.join('')}
+    </svg>
+    <div style="position:absolute;left:72px;top:64px"><h1 style="font-size:128px">FleetStats</h1><p style="margin-top:20px;font-size:40px;color:#bfe6ff">Every computer in your Orca,<br>in one panel.</p></div>`
+  writeFileSync(root('.github/social.png'), await draw(browser, body, `body { background: linear-gradient(180deg, #0a1730, ${deep} 60%); color: #fff; }`, 1, { width, height }))
 }
 
 async function drawIcon(browser: Browser, icon: string): Promise<void> {
@@ -123,6 +187,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   await Promise.all([
     drawIcon(browser, icon),
     cover(browser, icon),
+    social(browser, icon),
     ...SHOTS.map(async ({ name, theme, views }) => {
       const images = await Promise.all(views.map((view) => panel(browser, view, theme, 2)))
       await save(browser, `media/${name}.webp`, images.join(''), theme, 2, 1_536)

@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.2.0
+
+More computers, added from the panel, and more of each. It needs Orca 1.4.277 or newer: 0.1.0 said 1.4.274, but that one does not install it. Orca does not ask to approve this update.
+
+- **Add a computer**: the **+** under your hosts says how, with Orca or over SSH. Of a host that tells little, **More stats** says what is missing and how to have it.
+- **SSH without leaving the panel**: write the address, the username, the port and the key file of a new host, or paste its `ssh` command. The names in your SSH configuration are there as before.
+- **Rename any host**, this computer too, from its page or from **Settings**.
+- **Every GPU of a computer that has several**, with its own graphs and figures. The power in all is that of the processor and of every GPU that says its own, so in such a computer its graph begins again once. On Windows the first one, which the overview shows, may now be another: one that is not in the processor.
+- **How fast the processor goes**, in GHz: now, on Windows and WSL, and its base speed beside its name, wherever it is known.
+- **On a Mac with an Intel processor**: the name of the GPU, the memory modules and the watts of the processor, and of an AMD GPU its memory, temperature and watts too.
+- **User and System in the overview**, as on the page of each host.
+- **The bars no longer show how high each one got.** **Show peaks**, in **Settings**, draws it again, in grey.
+- **The cores** take the same room as graphs and as a heatmap, and the two kinds of an Apple chip have a map each.
+- **A laptop with a full battery** keeps the graph of its power.
+- **Less to read**: icons and a few words instead of sentences, and what to look at first when SSH does not connect.
+- **The load average is no longer in the panel.** It nearly always said the same as the graph of the processor.
+- **A lighter download**: 2 MB instead of 8.
+
+**Tried by now** on a Windows computer with a Snapdragon processor and on a Mac with an Intel one, besides Windows and WSL 2. Not yet on a real Mac with Apple silicon, nor on a real computer with only Linux. Over SSH, only WSL 2 has been read, and more than two GPUs have been tried only with invented data. If something looks wrong, please say so with **Report a problem**, at the end of **Settings**.
+
+**If you go back to 0.1.0**, it leaves out the names you have given, and the hosts over SSH that have a port, a key file, an IPv6 address or an `@` in the username. If you change any host over SSH there, all of those are lost for good.
+
 ## 0.1.0
 
 The first version of FleetStats: how this computer and every host paired with Orca are doing, in Orca's sidebar.

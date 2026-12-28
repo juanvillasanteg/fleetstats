@@ -4,7 +4,7 @@ A plugin for [Orca](https://github.com/stablyai/orca) that shows how this comput
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="media/fleet-light.webp">
-  <img src="media/fleet-dark.webp" alt="The overview of a laptop, a Mac and a workstation, the page of the workstation and the panel of its CPU, with invented data.">
+  <img src="media/fleet-dark.webp" alt="The overview of a laptop, a Mac and a workstation, and the whole page of the workstation, with invented data.">
 </picture>
 
 - **Overview**: a card for each host, in the order you drag them into. A WSL host is under its Windows, unless you move it.
@@ -15,7 +15,7 @@ A plugin for [Orca](https://github.com/stablyai/orca) that shows how this comput
 
 What a host does not report is left out. The hosts in the pictures, and all their data, are invented.
 
-<img src="media/details-dark.webp" alt="The panels of a laptop's battery and network and of a workstation's memory, with invented data.">
+<img src="media/details-dark.webp" alt="The panels of a laptop's CPU, battery and network, with invented data.">
 
 ## Install
 
