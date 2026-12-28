@@ -488,7 +488,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('the cover has the logo of no system, and the hosts that it names, once each', async () => {
     const page = await openMedia(browser, COVER.view, 'dark', 1, true)
-    assert.equal(await page.locator('.system-icon').count(), 0)
+    assert.deepEqual([await page.locator('.system-icon').count(), (await page.locator('.icon').count()) > 0], [0, true])
     for (const name of COVER.hosts) assert.equal(await page.locator('[data-layer="overview"] .card', { hasText: name }).count(), 1, name)
     await page.context().close()
   })

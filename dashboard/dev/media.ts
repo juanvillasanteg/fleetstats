@@ -2,7 +2,7 @@
 // on invented hosts: `npm run media`. They are the same each time: the hosts, the hour, the time zone
 // and the font, which is Orca's own, never change. Another Chromium may draw a line another way.
 //
-// All but the icon are lossless WebP, at its highest effort: each picture counts for how much
+// All that Orca shows but the icon are lossless WebP, at its highest effort: each picture counts for how much
 // is published (.github/size.sh). Chromium writes it too, but with half the effort, and twice as large.
 //
 // Orca takes six screenshots at most, of 1536 KB each, and a cover of 1024 KB. It recommends 2560×1600
@@ -24,11 +24,11 @@ import type { Theme } from './themes.ts'
 
 const root = (path: string): string => fileURLToPath(new URL(`../../${path}`, import.meta.url))
 /** What of the panel is on screen, and what a person has chosen in it. The page of a host is higher than a picture, so it
- *  is in two parts: what is over the card of a component (`until`), and that card and the rest (`from`). */
-type View = { scene: Scene; host?: string; part?: string; prefs?: Record<string, unknown>; until?: string; from?: string }
+ *  is in two parts: the cards that fit in it, as in any other, and the `rest`. */
+type View = { scene: Scene; host?: string; part?: string; prefs?: Record<string, unknown>; rest?: true }
 /** That of the cover, which stands for FleetStats and has nobody else's logo, and the hosts of it that are there. */
 export const COVER = { view: { scene: 'desk' } satisfies View, hosts: ['Windows', 'render-box'] }
-const FLEET: View[] = [{ scene: 'desk' }, { scene: 'desk', host: 'linux-amd', until: 'gpu' }, { scene: 'desk', host: 'linux-amd', from: 'gpu' }]
+const FLEET: View[] = [{ scene: 'desk' }, { scene: 'desk', host: 'linux-amd' }, { scene: 'desk', host: 'linux-amd', rest: true }]
 /** They show the dark theme, and one of them the light one too. */
 const SHOTS: { name: string; theme: Theme; views: View[] }[] = [
   { name: 'fleet-dark', theme: 'dark', views: FLEET },
@@ -50,11 +50,14 @@ const PAGES: Record<Theme, { back: string; edge: string }> = {
   light: { back: 'linear-gradient(180deg, #ffffff, #e9f4ff 55%, #cbe4ff)', edge: '#0b1b3418' }
 }
 
+/** Which of the panel's screens it is. */
+const layerOf = ({ host, part }: View): string => (part ? 'part' : host ? 'page' : 'overview')
+
 /** The panel as it is in Orca's sidebar, in the afternoon; on the cover, without the logos of the systems. */
 export async function open(browser: Browser, { scene, host, part, prefs }: View, theme: Theme, scale: number, isCover = false): Promise<Page> {
   const page = await show(browser, { scene, theme, scale, ...PANEL, live: false, calm: true, clock: 'stopped', zone: 'Etc/GMT-8', css: FONT, prefs: { 'fleetstats:panel': { ...prefs, page: host ?? null, panel: part ? { host, part } : null } } })
   // What the hosts say is all read at once: with the first graph, or program, the rest is there too.
-  await page.locator(`[data-layer="${part ? 'part' : host ? 'page' : 'overview'}"]`).locator('.plot path, .program-icon').first().waitFor({ state: 'attached' })
+  await page.locator(`[data-layer="${layerOf({ scene, host, part })}"]`).locator('.plot path, .program-icon').first().waitFor({ state: 'attached' })
   await page.clock.runFor(2_000)
   await page.evaluate(() => document.fonts.ready)
   if (isCover) await page.locator('.system-icon').evaluateAll((all) => all.forEach((logo) => logo.remove()))
@@ -66,16 +69,16 @@ const imageOf = (png: Buffer): string => `data:image/png;base64,${png.toString('
 /** The same as an image for a page to show, with as many pixels as there will be in the picture. */
 async function panel(browser: Browser, view: View, theme: Theme, scale: number): Promise<string> {
   const page = await open(browser, view, theme, scale)
-  const cards = page.locator('[data-layer="page"] .card')
-  const topOf = (part: string): Promise<number> => page.locator(`[data-layer="page"] [data-part="${part}"]`).evaluate((card) => card.getBoundingClientRect().top)
-  let clip = { x: 0, y: 0, ...PANEL }
-  if (view.until) await cards.evaluateAll((all, top) => all.forEach((card) => card.getBoundingClientRect().top >= top && (card.style.visibility = 'hidden')), await topOf(view.until))
-  if (view.from) {
-    await page.setViewportSize({ width: PANEL.width, height: 3 * PANEL.height })
-    clip = { ...clip, y: (await topOf(view.from)) - GAP }
-    const end = await cards.evaluateAll((all) => Math.max(...all.map((card) => card.getBoundingClientRect().bottom)))
-    if (end > clip.y + PANEL.height) throw new Error(`the page of ${view.host} does not fit in two parts`)
-  }
+  if (view.rest) await page.setViewportSize({ width: PANEL.width, height: 3 * PANEL.height })
+  // A card that does not fit whole is left out, for nothing to be cut.
+  const { over, end } = await page.locator(`[data-layer="${layerOf(view)}"] .card`).evaluateAll((all, [height, rest]) => {
+    const boxes = all.map((card) => ({ card, ...card.getBoundingClientRect().toJSON() as DOMRect }))
+    const out = boxes.filter(({ bottom }) => bottom > height)
+    if (!rest) for (const { card } of out) card.style.visibility = 'hidden'
+    return { over: Math.min(...out.map(({ top }) => top)), end: Math.max(...boxes.map(({ bottom }) => bottom)) }
+  }, [PANEL.height, view.rest] as const)
+  const clip = { x: 0, y: view.rest ? over - GAP : 0, ...PANEL }
+  if (view.rest && !(end <= clip.y + PANEL.height)) throw new Error(`the page of ${view.host} is not in two parts`)
   const image = await page.screenshot({ type: 'png', clip })
   await page.context().close()
   return `<img class="panel" src="${imageOf(image)}" alt="">`
