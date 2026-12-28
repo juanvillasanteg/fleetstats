@@ -82,13 +82,15 @@
 
 <header class="head">
   <div class="names">
-    <!-- In one line each, whatever they say. -->
+    <!-- A name and an address are in one line each, however long they are. -->
     <h1 class="cut">{title}</h1>
-    <p class="muted over">
-      <Icon name="terminal" size={12} />
-      {#if at}<span class="spoken">{say('ssh.with', { address: addressOf(at) })}</span><span class="cut" aria-hidden="true">{addressOf(at)}</span>
-      {:else}<span class="cut">{say(now?.remove ? 'menu.ssh' : 'ssh.about')}</span>{/if}
-    </p>
+    <Fit>
+      <p class="muted over">
+        <Icon name="terminal" size={12} />
+        {#if at}<span class="spoken">{say('ssh.with', { address: addressOf(at) })}</span><span class="cut" aria-hidden="true">{addressOf(at)}</span>
+        {:else}<span>{say(now?.remove ? 'menu.ssh' : 'ssh.about')}</span>{/if}
+      </p>
+    </Fit>
   </div>
   {#if setup.tried}<button type="button" class="act change" aria-label={say('ssh.name.changeIt')} onclick={change}>{say('ssh.name.change')}</button>
   {:else if now && asks}<button type="button" class="act change" onclick={leave}>{say('ssh.name.leave')}</button>{/if}
@@ -181,7 +183,8 @@
   .names-list small { margin-left: auto; flex: 0 1 auto; }
   .card > .act { width: 100%; margin-top: 11px; }
   .keys { display: flex; justify-content: center; margin-top: 8px; }
-  .over { display: flex; align-items: center; gap: 5px; }
+  .over { display: flex; gap: 5px; text-wrap: pretty; }
+  .over > :global(.icon) { margin-top: 1.5px; }
   .came > .about { margin-top: 3px; padding: 0 6px; }
   .again { background: var(--card); }
   .change { padding: 4px 11px; font-weight: 400; }
