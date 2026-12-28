@@ -167,7 +167,7 @@ const MAX_SUPPLIES = 32
  *                 such meter;
  *    `speed <GHz by time> <time> <MHz>`
  *                 what Windows counts of how fast the processor goes, and its base speed (READ_SPEED in
- *                 src/cpu-speed.ts). */
+ *                 src/cpu-speed.ts); the first two are 0 where it only has the base one. */
 export const PROC_OSRELEASE_PATH = '/proc/sys/kernel/osrelease'
 export const WSL_POWERSHELL_PATH = '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe'
 /** How much of an answer to `about` goes in a line: over SSH each is in a frame (src/ssh-scripts.ts). */
