@@ -332,7 +332,7 @@ Add-Member -InputObject $properties -MemberType ScriptMethod -Name GetIPv6Global
       assert.deepEqual(await said(script, 'nic', 'net', 'nic', 'nic', 'nic', 'nic'), [{ k: k(1) }, wifi(100, 2), wifi(200, 3), wifi(300, 4), null, { k: k(6) }])
       const off = script.replace("'Up'; NetworkInterfaceType", "'Down'; NetworkInterfaceType")
       assert.deepEqual(await said(off, 'net', 'nic'), [{ k: k(1) }, { k: k(2) }], 'with no network')
-      assert.deepEqual(await said(off.replace('$properties = New-Object PSObject', '$properties = $null').replace(/Add-Member -InputObject \$properties.*/g, ''), 'net', 'nic'), [{ k: null }, { k: null }], 'and where they cannot be counted')
+      assert.deepEqual(await said(off.replace('$g = $properties', '$g = $null'), 'net', 'nic'), [{ k: null }, { k: null }], 'and where they cannot be counted')
     })
 
     test('those of this computer: the same adapter, its counters go on, and how many there are can be told', async () => {

@@ -112,7 +112,7 @@ for (const counts of [true, false]) describe(`on Windows, which looks for its ad
     await pc.read(40, { 'Wi-Fi': MB })
     const after = pc.received()
     assert.ok(after <= 60 * MB && after >= 55 * MB, `${after / MB} of 60 MB`)
-    // It goes on, as with the two connected: for a minute at most what it moves is still counted, which it did move.
+    // It goes on, as with the two connected: until it is looked for what it moves is still counted, which it did move.
     pc.use('Ethernet 2')
     await pc.read(40, { 'Ethernet 2': MB, 'Wi-Fi': MB })
     const back = pc.received() - after

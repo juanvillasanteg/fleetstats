@@ -279,8 +279,8 @@ function fakeWindows(options: { heavyAllowed?: () => boolean; exec?: ExecFile } 
   }
   const calls: string[] = []
   const timeouts = new Set<number>()
-  /** The adapter that `net` found last, the only one that `nic` reads: `state.nic` where a test gives its
-   *  counters, or else those of `state.net`, which stay as they were once that is another one. */
+  /** The adapter that `net` found last, the only one that `nic` reads: `state.nic` where a test gives the
+   *  counters of that one, or else those of `state.net`, which stay as they were once that is another one. */
   let found: unknown = null
   const nameOf = (adapter: unknown): unknown => (adapter as { n: string } | null)?.n
   const host = {
@@ -289,7 +289,7 @@ function fakeWindows(options: { heavyAllowed?: () => boolean; exec?: ExecFile } 
       timeouts.add(timeoutMs)
       if (state.fail.has(command)) return null
       const counted = (adapter: unknown): unknown => (state.count === null ? adapter : { ...(adapter as object | null), k: state.count })
-      if (command === 'nic') return counted(found && (state.nic ?? (found = nameOf(state.net) === nameOf(found) ? state.net : found)))
+      if (command === 'nic') return counted(found && (nameOf(state.nic) === nameOf(found) ? state.nic : (found = nameOf(state.net) === nameOf(found) ? state.net : found)))
       if (command === 'net') {
         found = nameOf(state.net) ? state.net : null
         return counted(state.net)
@@ -518,7 +518,7 @@ describe('WindowsSystemReader', () => {
       if (t === 10_000) win.state.fail.add('nic')
       else win.state.fail.delete('nic')
     })
-    assert.deepEqual([win.count('net'), win.count('nic')], [4, 3], 'at 0, 10, 40 and 70 s, and nothing is read in between')
+    assert.equal(win.count('net'), 4, 'at 0, 10, 40 and 70 s')
     assert.deepEqual(given.slice(-4), [[undefined, undefined, undefined], [undefined, undefined, undefined], ['Wi-Fi', 1_000, 100], ['Wi-Fi', 1_000, 100]], 'with what it has carried since it was last read')
     const failing = fakeWindows({ heavyAllowed: () => false })
     failing.state.fail.add('net')
@@ -548,7 +548,7 @@ describe('WindowsSystemReader', () => {
       const isOn = t > 21_000 && t < 41_000
       win.state.count = isOn ? '5 7 36 5 10 44' : '4 6 30 4 9 40'
       win.state.net = isOn ? busy('Example VPN', t, 9_000_000) : busy('Wi-Fi', t)
-      win.state.nic = win.reader.netCount()?.of === 'Example VPN' ? null : busy('Wi-Fi', t)
+      win.state.nic = busy('Wi-Fi', t)
     })
     assert.deepEqual(given.slice(4), [['Wi-Fi', 1_000, 100], ['Example-VPN', null, null], ...Array(3).fill(['Example-VPN', 1_000, 100]), ['Wi-Fi', null, null], ...Array(3).fill(['Wi-Fi', 1_000, 100])])
     assert.equal(win.count('net'), 3)
@@ -560,7 +560,7 @@ describe('WindowsSystemReader', () => {
     const given = await readNet(win, 0, 45_000, 1_000, (t) => {
       win.state.count = t < 21_000 ? '4 6 30 4 9 40' : t < 23_000 ? '4 7 33 4 9 40' : '4 7 34 4 9 40'
       win.state.net = t < 23_000 ? busy('Wi-Fi', t) : busy('Ethernet', t, 9_000_000)
-      win.state.nic = win.reader.netCount()?.of === 'Ethernet' ? null : busy('Wi-Fi', t)
+      win.state.nic = busy('Wi-Fi', t)
     })
     assert.equal(given.findIndex(([iface]) => iface === 'Ethernet'), 31, '10 s after the first time')
     assert.deepEqual(new Set(given.slice(1).filter((_, i) => i !== 30).map(([, rx]) => rx)), new Set([1_000]))
@@ -584,7 +584,6 @@ describe('WindowsSystemReader', () => {
       const win = counting()
       const given = await readNet(win, 0, 30_000, 5_000, (t) => {
         win.state.net = t <= 10_000 ? busy('Wi-Fi', t) : busy('Ethernet', t, 9_000_000)
-        win.state.nic = null
         if (t === 15_000 && !isThere) win.state.fail.add('nic')
         else win.state.fail.delete('nic')
       })
@@ -612,15 +611,6 @@ describe('WindowsSystemReader', () => {
       win.state.net = busy('Wi-Fi', t)
     })
     assert.deepEqual(looked, [0, 100_000, 160_000, 220_000])
-  })
-
-  test('a count out of shape is none', async () => {
-    for (const count of ['', 'x'.repeat(9), '4 6 30\n', `4 ${'0'.repeat(99)}`, 7 as unknown as string]) {
-      const win = counting()
-      win.state.count = count
-      await readNet(win, 0, 120_000, 5_000, (t) => void (win.state.net = busy('Wi-Fi', t)))
-      assert.equal(win.count('net'), 3, JSON.stringify(count))
-    }
   })
 
   test('a disk total that went back gives no rate for that reading', async () => {

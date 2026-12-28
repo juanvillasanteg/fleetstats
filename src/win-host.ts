@@ -22,7 +22,8 @@
 //          (System.Net.NetworkInformation), or neither when there is none. To find it .NET lists every
 //          adapter there is, which takes 80 ms of processor with 11 of them, against 0.3 to read one.
 //          And how many adapters, addresses and routes there are (`k`), which is another count when a
-//          network comes or goes; null where that cannot be read
+//          network comes or goes; null where that cannot be read. They are counted before the list, for
+//          what changes meanwhile to be seen the next time
 //   nic    the same of the adapter that `net` found last, without listing any: null if it is not there
 //          any more. Nor is it said to be up or not, which .NET only knows of those it lists
 //   disk   cumulative bytes read and written over every physical disk: the raw values of the
@@ -170,9 +171,8 @@ function FmJson($value) {
 function FmCount {
   try {
     $g = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
-    $a = $g.GetIPv4GlobalStatistics()
-    $b = $g.GetIPv6GlobalStatistics()
-    ($a.NumberOfInterfaces, $a.NumberOfIPAddresses, $a.NumberOfRoutes, $b.NumberOfInterfaces, $b.NumberOfIPAddresses, $b.NumberOfRoutes) -join ' '
+    $n = foreach ($s in $g.GetIPv4GlobalStatistics(), $g.GetIPv6GlobalStatistics()) { $s.NumberOfInterfaces, $s.NumberOfIPAddresses, $s.NumberOfRoutes }
+    $n -join ' '
   } catch { $null }
 }
 

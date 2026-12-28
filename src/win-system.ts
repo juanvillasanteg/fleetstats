@@ -80,12 +80,13 @@ const REQUEST_TIMEOUT_MS = 10_000
 /** For how long the counters of the adapter in use have to stay as they were, after moving, for it to be looked
  *  for again: a reading of every 5 s, and some of those of a panel that asks for one a second. */
 const STILL_MS = 4_500
-/** How often the adapter in use is looked for when nothing says that it is another. What the count of them does not
- *  see is only that Windows puts another one first of those that were there already. */
+/** How often the adapter in use is looked for, or one while there is none, when nothing says that there is another.
+ *  The count stays the same when Windows only puts another of the same adapters first. It can too when one goes as
+ *  another comes, but then the counters of the one that goes stop. */
 const ADAPTER_MS = 10 * 60_000
-/** Between two times that it is looked for because of that count. Virtual machines and containers can change it
- *  again and again: at worst that is 6 lists a minute, under 1% of one core. A network that takes some seconds to
- *  connect, first its address and then its gateway, is seen whole by then. */
+/** The least there is between two lists made because the count is another. Virtual machines and containers can
+ *  change it again and again: at worst that is 6 lists a minute, under 1% of one core with 11 adapters. A network
+ *  that takes some seconds to connect, first its address and then its gateway, is seen whole by then. */
 const RECOUNT_MS = 10_000
 /** How often it is looked for where they cannot be counted, while there is none. */
 const OFFLINE_MS = 30_000
@@ -114,7 +115,7 @@ export function parseNetAnswer(answer: unknown): { name: string; rx: number; tx:
 /** How many adapters, addresses and routes there are, as `net` and `nic` say it: only to tell it from another. */
 function countIn(answer: unknown): string | null {
   const count = record(answer)?.k
-  return typeof count === 'string' && /^[\d ]{1,64}$/.test(count) ? count : null
+  return typeof count === 'string' ? count : null
 }
 
 /** `disk`'s answer, `{ r, w }`: cumulative bytes read and written over every physical disk. */
@@ -564,13 +565,12 @@ export class WindowsSystemReader {
     // Finding the adapter costs far more than its counters (src/win-host.ts), and it is nearly always the same.
     const { at: soughtAt, found, count } = this.adapter
     const isDue = due(soughtAt, now, count !== null ? ADAPTER_MS : found ? SYSTEM_CADENCE.routeMs : OFFLINE_MS)
-    if (!found && !isDue && count === null) return
     const told = isDue ? null : await this.ask('nic')
     let counters = parseNetAnswer(told)
     // One that is not connected any more is not said to be: its counters stop.
     const hasStopped = counters?.rx === last?.rx && counters?.tx === last?.tx && this.movedAt > soughtAt && now - this.movedAt >= STILL_MS
     const wentBack = counters && last && (counters.rx < last.rx || counters.tx < last.tx)
-    const isAnother = told !== null && count !== null && countIn(told) !== count && due(soughtAt, now, RECOUNT_MS)
+    const isAnother = count !== null && countIn(told) !== count && due(soughtAt, now, RECOUNT_MS)
     if (isDue || (found && !counters) || hasStopped || wentBack || isAnother) {
       const answer = await this.ask('net')
       counters = parseNetAnswer(answer)
