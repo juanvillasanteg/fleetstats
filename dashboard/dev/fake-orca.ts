@@ -1,7 +1,8 @@
 // A stand-in for the `window.orca` of an Orca frame: it answers as the worker does, with the hosts
 // of samples.ts, and posts new readings at the pace the panel asks for.
 import { CoreRing } from '../../src/core-history.ts'
-import type { FleetSnapshot, FleetUpdate, HistoryColumns, MachineView, PackedCores, SshSetup, SshTest, SshTo } from '../../src/model.ts'
+import { useOf } from '../../src/history.ts'
+import type { FleetSnapshot, FleetUpdate, HistoryColumns, MachineView, PackedCores, PowerReading, SshSetup, SshTest, SshTo } from '../../src/model.ts'
 import { isSure } from '../../src/same-host.ts'
 import { givenName } from '../../src/host-label.ts'
 import { addressOf, isSameTo, sshToIn } from '../../src/ssh-to.ts'
@@ -10,7 +11,7 @@ import { onWindows } from '../src/model/ssh.ts'
 import type { StatusBarShows } from '../../src/status-bar-shows.ts'
 import { loadsAt, SixHours } from './six-hours.ts'
 import { fakeSettings } from './settings.ts'
-import { adaptersOf, ALIASES, healthOf, host, KINDS, PROBLEMS, processesFor, SCENES, THRESHOLDS, trafficFor, unread, type Scene } from './samples.ts'
+import { adaptersOf, ALIASES, gpusOf, healthOf, host, KINDS, PROBLEMS, processesFor, SCENES, THRESHOLDS, trafficFor, unread, type Scene } from './samples.ts'
 
 /** What comes of trying to connect to a host: it is the one that Orca has, it is another, that
  *  cannot be told, nothing yet, or why it cannot be read. */
@@ -143,6 +144,13 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
   const common = () => ({ v: 1 as const, seq, generatedAt: Date.now(), mode: 'fast' as const, intervalMs: beat, cli: { path: '/usr/bin/orca', source: null, error: null, runError, ...(listed && !old ? { listed } : {}) }, thresholds: THRESHOLDS, fahrenheit: behind ? fahrenheit : settings.values.fahrenheit === true, historyRev: 0, run: 'sample' })
   const emit = (event: string, payload: unknown): void => listeners.get(event)?.forEach((handler) => handler(payload))
 
+  /** What the chips draw in this reading. `gw` is of all the GPUs, and the first one draws its part of that. */
+  const drawn = ({ gpuW, gpusW }: PowerReading, { cw, gw }: HistoryColumns): PowerReading => {
+    const [cpuW, all] = [cw?.[0] ?? null, gw?.[0] ?? null]
+    if (gpusW === undefined) return { cpuW, gpuW: all }
+    return { cpuW, gpuW: gpusW && gpuW && all ? (all * gpuW) / gpusW : gpuW, gpusW: gpusW === null ? null : all }
+  }
+
   /** One more reading of every host that answers. `load`: of its processor, which is else near what it was. */
   function read(load?: number): void {
     const now = Date.now()
@@ -162,7 +170,7 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
       if (history.rx) Object.assign(point, { rx: [roll(history.rx.at(-1), 1e6, 1e9)], tx: [roll(history.tx!.at(-1), 1e5, 1e9)] })
       if (history.dr) Object.assign(point, { dr: [roll(history.dr.at(-1), 1e6, 1e9)], dw: [roll(history.dw!.at(-1), 5e5, 1e9)] })
       if (history.cw) point.cw = [roll(history.cw.at(-1), 4, 900)]
-      if (history.gw) point.gw = [roll(history.gw.at(-1), 12, 900)]
+      if (history.gw) point.gw = [system?.power?.gpusW === null ? null : roll(history.gw.at(-1), 12, 9_000)]
       // It goes on for as long as somebody looks at it, a point every minute and a half.
       const goes = { charging: 1, discharging: -1 }[system?.battery?.state as string] ?? 0
       const level = history.bat?.at(-1)
@@ -171,6 +179,16 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
       const flow = history.bw?.at(-1)
       if (typeof flow === 'number') point.bw = [Math.sign(flow) * Math.max(0.1, roll(Math.abs(flow), 1.5, 300)!)]
       appended[machine.id] = point
+      const gpus = system?.gpus?.map((gpu) => ({ ...gpu, percent: gpu.asleep ? 0 : roll(gpu.percent, 6)! }))
+      const use = gpus && gpusOf(machine.id)
+      if (use) {
+        use.t.push(now)
+        const read = new Map(gpus.map((gpu) => [gpu.id, useOf(gpu)]))
+        for (const { id, gpu, vram } of use.gpus) {
+          gpu.push(read.get(id)?.gpu ?? null)
+          vram?.push(read.get(id)?.vram ?? null)
+        }
+      }
       // In place, so that a reading costs next to nothing here: what is measured is the panel.
       for (const [key, values] of Object.entries(history)) (values as unknown[]).push(point[key as keyof HistoryColumns]?.[0] ?? null)
       const percent = (point.ram ?? point.mem)[0]!
@@ -184,8 +202,9 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
           net: system.net && { ...system.net, rxBytesPerSec: point.rx![0]!, txBytesPerSec: point.tx![0]! },
           disk: system.disk && { ...system.disk, readBytesPerSec: point.dr?.[0] ?? null, writeBytesPerSec: point.dw?.[0] ?? null },
           gpu: system.gpu && { ...system.gpu, percent: point.gpu![0]! },
+          ...(gpus && { gpus }),
           battery: system.battery && { ...system.battery, percent: point.bat?.[0] ?? system.battery.percent, ...(point.bw && { watts: point.bw[0]! }) },
-          power: system.power && { cpuW: point.cw?.[0] ?? null, gpuW: point.gw?.[0] ?? null }
+          power: system.power && drawn(system.power, point)
         }
       }
     })
@@ -275,16 +294,20 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
           const machine = machines.find((one) => one.id === id)
           return Promise.resolve({ machineId: id, cores: machine ? coresOf(machine) : null })
         }
+        if (name === 'fleet.gpus' && !old) {
+          const { id } = input as { id: string }
+          return Promise.resolve({ machineId: id, gpus: gpusOf(id) })
+        }
         if (name === 'fleet.addresses' && !old) {
           const { id } = input as { id: string }
           const machine = machines.find((one) => one.id === id)
           return Promise.resolve({ machineId: id, adapters: machine ? adaptersOf(machine) : [] })
         }
-        if ((name === 'fleet.minutes' || name === 'fleet.coreMinutes') && !old) {
+        if ((name === 'fleet.minutes' || name === 'fleet.coreMinutes' || name === 'fleet.gpuMinutes') && !old) {
           const { id, since, rev } = input as { id: string; since?: number; rev?: number }
           const machine = machines.find((one) => one.id === id)
           const { ring, cores } = machine ? sixHours.of(machine) : { ring: null, cores: null }
-          const minutes = (name === 'fleet.minutes' ? ring?.minutes(Date.now(), since, rev) : cores?.packMinutes(Date.now(), since, rev)) ?? null
+          const minutes = (name === 'fleet.minutes' ? ring?.minutes(Date.now(), since, rev) : name === 'fleet.gpuMinutes' ? ring?.gpuMinutes(Date.now(), since, rev) : cores?.packMinutes(Date.now(), since, rev)) ?? null
           return Promise.resolve({ machineId: id, minutes })
         }
         if (name === 'fleet.about' && !old) return Promise.resolve({ orca: '1.4.321' })

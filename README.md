@@ -72,11 +72,14 @@ Everything is read without administrator rights, from what the system already of
 | GPU name and memory | Yes | NVIDIA | With an Intel processor, the name, and the memory of an AMD one |
 | GPU temperature | NVIDIA, not on laptops | Where there is a sensor | On the chips it knows, and AMD |
 | GPU power | NVIDIA, not on laptops | NVIDIA | AMD |
+| Several GPUs | [Each by itself](docs/figures.md#gpu) | NVIDIA and AMD. In WSL, NVIDIA | With an Intel processor |
 | Network and disks | Yes | Yes | Yes |
 | Battery, and how long it will last or take to be full | Yes | Yes | Yes |
 | Watts, health and cycles of the battery | What the battery reports | What the battery reports, but not in WSL | What the battery reports |
 | Processes | Yes | Yes | Yes, with their energy impact |
 | System and model | Yes | Yes. In WSL, its own system and the computer of its Windows | Yes. With an Intel processor, the model's identifier |
+
+The power in all is that of the processor and of every GPU that says its own, and not what the plug gives.
 
 [How the figures are counted](docs/figures.md) says more of each: what it is, and when it is left out.
 
@@ -84,7 +87,7 @@ Everything is read without administrator rights, from what the system already of
 
 - **On real computers**: only Windows and WSL 2, on four of them, one a laptop with a battery and one with an ARM processor, and one Mac with an Intel processor and an AMD GPU. Over SSH, only WSL 2.
 - **On GitHub's virtual machines**: Macs with Apple silicon, and Linux without WSL, on ARM too. They have no battery, and hardly any has a GPU or a sensor.
-- **With invented data only**: the battery of a Mac or of a laptop with Linux, AMD GPUs on Linux, laptops with two GPUs but for that Mac, more than three hosts, and [some more](docs/figures.md#what-has-been-tried-and-what-has-not).
+- **With invented data only**: the battery of a Mac or of a laptop with Linux, AMD GPUs on Linux, laptops with two GPUs but for the AMD one of that Mac, more than two GPUs, more than three hosts, and [some more](docs/figures.md#what-has-been-tried-and-what-has-not).
 
 If something looks wrong on yours, please say so: **Report a problem**, at the end of **Settings**, begins an [issue](https://github.com/juanvillasanteg/fleetstats/issues) for you.
 

@@ -9,6 +9,7 @@
 //
 // Rates are worked out on the host's own clock, read beside its counters: over a network, the time
 // between two answers is not the time between two readings.
+import { randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { performance } from 'node:perf_hooks'
 import { AboutReader } from './about.ts'
@@ -65,6 +66,9 @@ export interface HostLink {
 }
 
 export interface Host {
+  /** Another each time that its readers begin with nothing, as when the host has started again. They count its
+   *  GPUs anew then, as a worker that starts again does. */
+  readonly run: string
   read(processes: boolean, watched: boolean): Promise<{ sample: LocalSample; table: ProcessTable | null }>
   /** Its addresses now, which are in no sample; none when it does not say. */
   adapters(): Promise<Adapter[]>
@@ -80,6 +84,8 @@ export function hostFor(about: string): { script: string; host: (link: HostLink)
   if (system === 'Darwin') return { script: MAC_SCRIPT, host: (link) => new MacHost(link, is) }
   return null
 }
+
+const newRun = (): string => randomBytes(4).toString('hex')
 
 type Is = { name: string; release: string; arch: string }
 
@@ -211,6 +217,7 @@ type Who = Pick<FoundProcess, 'uid' | 'exe'>
 const NOBODY = { uid: null, exe: null, key: '' }
 
 class LinuxHost implements Host {
+  run = newRun()
   private readonly link: HostLink
   private readonly is: Is
   /** What every reading brings: /proc/stat, meminfo, loadavg, uptime and net/dev. */
@@ -238,6 +245,7 @@ class LinuxHost implements Host {
   /** New readers, which know nothing yet: with the first reading, and when the host has started
    *  again. */
   private begin(): void {
+    this.run = newRun()
     this.now = new HostFiles()
     this.who.clear()
     const readFile = (path: string): Promise<string | null> => this.readFile(path)
@@ -418,6 +426,7 @@ export function parseMacNow(text: string | null): { at: number; load: number[]; 
 }
 
 class MacHost implements Host {
+  run = newRun()
   private readonly link: HostLink
   private readonly is: Is
   private readonly programs: ExecFile
@@ -511,6 +520,7 @@ class MacHost implements Host {
     if (!this.readers) {
       // They take what there is as the reading before, and there is none.
       this.now = null
+      this.run = newRun()
       this.readers = this.begin(this.known!)
     }
     this.now = now

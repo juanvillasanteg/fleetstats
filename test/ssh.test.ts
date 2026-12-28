@@ -20,7 +20,7 @@ import { STAY_SECONDS } from '../src/ssh-scripts.ts'
 import { alive, answered, envelope, FakeTime, flush, gone, growsTooFast, inStoppedTime, localSample, okResult, signal, until } from './helpers.ts'
 import { startedBy } from './started.ts'
 import { sleep } from '../tools/smoke.ts'
-import { AMD_SAYS, FakeSsh, INTEL_MAC, intelMacHost, LINUX, linuxHost, linuxNow, MAC, macHost, reading, VRAM, WSL } from './fake-hosts.ts'
+import { AMD_SAYS, INTEL_SAYS, FakeSsh, INTEL_MAC, intelMacHost, LINUX, linuxHost, linuxNow, MAC, macHost, reading, VRAM, WSL } from './fake-hosts.ts'
 
 describe('the conversation', () => {
   function open() {
@@ -181,9 +181,10 @@ describe('a Linux host', () => {
     for (const up of [20, 9_000]) {
       const clock = { up: 1_000, boot: 'first' }
       const { reader } = reading(linuxHost(clock).answers)
-      await reader.read(false)
+      const { run } = decoded(await reader.read(false)).beacon
       Object.assign(clock, { up, boot: 'second' })
       const { beacon } = decoded(await reader.read(false))
+      assert.notEqual(beacon.run, run, 'its GPUs are counted anew, as by a worker that has started again')
       assert.deepEqual([beacon.cpu, beacon.system?.net?.rxBytesPerSec], [null, null])
       clock.up += 4
       assert.equal(decoded(await reader.read(false)).beacon.cpu, 75)
@@ -234,10 +235,11 @@ describe('a Linux host', () => {
   test('keeps what it knows when the connection is another', async () => {
     const clock = { up: 1_000 }
     const { reader, opened } = reading(linuxHost(clock).answers)
-    await reader.read(false)
+    const { run } = decoded(await reader.read(false)).beacon
     opened[0]!.emit('close', 255)
     clock.up += 10
-    assert.equal(decoded(await reader.read(false)).beacon.cpu, 75)
+    const { beacon } = decoded(await reader.read(false))
+    assert.deepEqual([beacon.cpu, beacon.run], [75, run])
     assert.equal(opened.length, 2)
     reader.close()
   })
@@ -838,11 +840,12 @@ describe('a Mac', () => {
     const host = intelMacHost(clock)
     const { reader } = reading(host.answers, INTEL_MAC)
     for (let i = 0; i < 3; i += 1) {
-      const { gpu, temp, power } = decoded(await reader.read(false)).beacon.system!
+      const { gpu, gpus, temp, power } = decoded(await reader.read(false)).beacon.system!
+      assert.deepEqual(gpus!.map(({ id, percent }) => [id, percent]), [[1, INTEL_SAYS['Device Utilization %']]], 'and the other, in the same answer')
       const { name, ...rest } = gpu!
       assert.deepEqual(rest, { percent: AMD_SAYS['Device Utilization %'], vram: VRAM })
       // The first reading does not wait for it.
-      if (i > 0) assert.equal(name, 'AMD Radeon Pro Example')
+      if (i > 0) assert.deepEqual([name, gpus![0]!.name], ['AMD Radeon Pro Example', 'Intel Example Graphics'])
       assert.deepEqual([temp, power], [{ cpuC: 62, gpuC: 51 }, { cpuW: 24.5, gpuW: 18 }])
       for (let k = 0; k < 20; k += 1) await flush()
       clock.at += 30_000

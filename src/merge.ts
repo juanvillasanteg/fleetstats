@@ -15,6 +15,7 @@ import type {
   MachineState,
   ProcessAvailability
 } from './model.ts'
+import { useOf } from './history.ts'
 import { clampPercent } from './sampler.ts'
 import { t } from './i18n.ts'
 
@@ -316,16 +317,19 @@ export function systemPointOf(system: MacSystem | null | undefined, platform?: s
   if (system.net && out.rx === undefined) out.begins = ['rx', 'tx']
   put('dr', system.disk?.readBytesPerSec)
   put('dw', system.disk?.writeBytesPerSec)
-  put('gpu', system.gpu?.percent)
-  const vram = system.gpu?.vram
-  if (vram && vram.total > 0) put('vram', clampPercent((vram.used / vram.total) * 100))
+  const { gpu, vram } = system.gpu ? useOf(system.gpu) : {}
+  put('gpu', gpu)
+  put('vram', vram)
+  if (system.gpu?.id) out.gpuId = system.gpu.id
+  if (system.gpus) out.gpus = new Map(system.gpus.map((gpu) => [gpu.id, useOf(gpu)]))
   if (system.battery?.present) {
     put('bat', system.battery.percent)
     put('bw', system.battery.watts)
   }
   put('cw', system.power?.cpuW)
   if (platform === 'darwin' && out.cw !== undefined) out.begins = [...(out.begins ?? []), 'cw']
-  put('gw', system.power?.gpuW)
+  const { gpuW, gpusW = gpuW } = system.power ?? {}
+  put('gw', gpusW)
   put('ct', system.temp?.cpuC)
   put('gt', system.temp?.gpuC)
   return out

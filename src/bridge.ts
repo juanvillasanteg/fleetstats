@@ -17,13 +17,14 @@
 import { clipText, plainJson } from './bounds.ts'
 import { t } from './i18n.ts'
 import { DEFAULT_HEALTH } from './health.ts'
-import { coreColumns, downsample, toColumns, HISTORY_WINDOW_MS } from './history.ts'
+import { coreColumns, downsample, oneIn, only, toColumns, HISTORY_WINDOW_MS } from './history.ts'
 import type {
   CliInfo,
   FleetMode,
   FleetSnapshot,
   FleetThresholds,
   FleetUpdate,
+  GpusUse,
   HistoryColumns,
   MachineState,
   MachineView
@@ -39,6 +40,17 @@ const MAX_OBJECTS = 9_000
  *  has no use for many more. */
 const MOST_READINGS = [Number.POSITIVE_INFINITY, 450, 225]
 const EMPTY_HISTORY: HistoryColumns = { t: [], cpu: [], mem: [] }
+
+/** What there is of the GPUs of a machine but the first: every reading, if that fits in an answer, and if not, one in so
+ *  many. */
+export function gpusWithin(use: GpusUse, max = SNAPSHOT_MAX_BYTES): GpusUse {
+  let within = use
+  for (let step = 2; estimateCloneBytes(within) > max && step <= use.t.length; step += 1) {
+    const isKept = oneIn(step, use.t.length)
+    within = { ...only({ t: use.t }, isKept), gpus: use.gpus.map(({ id, ...columns }) => ({ id, ...only(columns, isKept) })) }
+  }
+  return within
+}
 
 /** One machine's state as plain data. Something that is not (a function where a string should
  *  be, say) cannot survive the copy, and a state that lost its identity becomes a stub. */

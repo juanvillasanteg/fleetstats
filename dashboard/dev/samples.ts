@@ -1,7 +1,7 @@
 // Invented hosts of every kind, as the worker describes them (src/model.ts): what the panel is
 // developed, tested and measured with. Nothing here is a real machine.
 import { dayOf } from '../../src/days.ts'
-import type { About, Adapter, BatteryWear, BeaconState, DayTotals, GpuMemory, HealthLevel, HistoryColumns, MachineView, MacMemory, MemoryKind, MacSystem, Minutes, ProcessAvailability, ProcessList, SshProblem, SshState, WinMemory } from '../../src/model.ts'
+import type { About, Adapter, BatteryWear, BeaconState, DayTotals, GpuMemory, GpusUse, HealthLevel, HistoryColumns, MachineView, MacMemory, MemoryKind, MacSystem, Minutes, OtherGpu, ProcessAvailability, ProcessList, SshProblem, SshState, WinMemory } from '../../src/model.ts'
 
 const GIB = 2 ** 30
 const MIN = 60_000
@@ -35,6 +35,9 @@ function column({ at, noise = 2, spikes = 0, min = 0, max = 100 }: Course, times
   })
 }
 
+/** Another GPU of the same computer. */
+type OtherKind = { load: Course; name?: string; vram?: [used: number, total: number, shared?: true]; celsius?: number; watts?: number; asleep?: true }
+
 export type Kind = {
   id: string
   name: string
@@ -51,7 +54,7 @@ export type Kind = {
   /** How much of that is the system's own, in % of it; a little that goes up and down when not given. */
   system?: Course
   /** `slept`, from which minute to which it was asleep: nothing asks for its watts then. */
-  gpu?: { load: Course; name?: string; vram?: [used: number, total: number, shared?: true]; /** How much of its memory was in use, in %, up to now. */ filled?: Course['at']; asleep?: true; slept?: [from: number, to: number] }
+  gpu?: { load: Course; name?: string; vram?: [used: number, total: number, shared?: true]; /** How much of its memory was in use, in %, up to now. */ filled?: Course['at']; asleep?: true; slept?: [from: number, to: number]; others?: OtherKind[] }
   net?: [down: Course, up: Course]
   /** GB used and in all. */
   disk?: [used: number, total: number]
@@ -96,6 +99,10 @@ const ADAPTERS = new Map<string, Adapter[]>()
 /** Those of a host, as the worker says them. */
 export const adaptersOf = ({ id, kind, ssh }: Pick<MachineView, 'id' | 'kind' | 'ssh'>): Adapter[] => (kind === 'local' || ssh ? (ADAPTERS.get(id) ?? []) : [])
 
+/** What the other GPUs of each host did in the half hour, by its id. It is not in what is known of it either. */
+const GPUS = new Map<string, GpusUse>()
+export const gpusOf = (id: string): GpusUse | null => GPUS.get(id) ?? null
+
 /** The processes of a system: name, % of one core, MB, and who runs it. */
 type Running = [name: string, cpu: number, memory: number, user: string | null]
 const RUNNING: Record<'darwin' | 'linux' | 'win32', Running[]> = {
@@ -138,6 +145,8 @@ export function healthOf(cpu: number | null, memory: number | null, estimated: b
   const worst = RANKS[Math.max(RANKS.indexOf(a ?? 'ok'), RANKS.indexOf(b ?? 'ok'))]!
   return { level: worst, reasons: [], cpu: a, memory: b }
 }
+
+const memoryOf = ([used, total, shared]: [used: number, total: number, shared?: true]): GpuMemory => ({ used: used * GIB, total: total * GIB, ...(shared && { shared }) })
 
 /** A host with half an hour of readings, one every `every` ms, the last one at `now`. */
 export function host(kind: Kind, now: number, every = 5_000): MachineView {
@@ -185,13 +194,27 @@ export function host(kind: Kind, now: number, every = 5_000): MachineView {
     if (kind.flow) history.bw = column({ at: kind.flow, min: -500, max: 500 }, t, now, seed + 8)
   }
 
+  const last = (values: readonly (number | null)[] | undefined): number | null => values?.at(-1) ?? null
+  const ofFirst = last(history.gw)
+  const others = (kind.gpu?.others ?? []).map((other, i) => ({ ...other, id: i + 1, use: column(other.load, t, now, seed + 20 + i) }))
+  // What they all draw: of each of the others, more the more it does.
+  const drawing = others.filter(({ watts }) => watts)
+  if (drawing.length) history.gw = t.map((_, i) => drawing.reduce((sum, { watts, use }) => sum + watts! * ((8 + use[i]!) / (8 + use.at(-1)!)), history.gw?.[i] ?? 0))
+  /** How full its memory has been: that of some was taken a while ago, and ends as it is now. */
+  const filling = ({ id, vram }: (typeof others)[number]): number[] | undefined => {
+    if (!vram) return undefined
+    const full = (vram[0] / vram[1]) * 100
+    const course = column(id % 2 && full > 5 ? { at: [[0, full * 0.2], [9, full * 0.25], [12, full], [30, full]], noise: 0.6 } : flat(full, 0.4), t, now, seed + 40 + id)
+    return [...course.slice(0, -1), full]
+  }
+  if (others.length) GPUS.set(kind.id, { t: [...t], gpus: others.map((other) => ({ id: other.id, gpu: other.use, vram: filling(other) })) })
+
   // Each core has its own share of the load, always the same.
   const roll = dice(seed + 9)
   const skew = Array.from({ length: kind.cores }, () => 0.3 + roll() * 1.4)
   const total = kind.memory[0] * GIB
   const percent = used.at(-1)!
   const pressure = mac ? percent * 0.55 : percent
-  const last = (values: readonly (number | null)[] | undefined): number | null => values?.at(-1) ?? null
   const system: MacSystem = {
     net: kind.net ? { iface: kind.adapters?.[0]?.[0] ?? { darwin: 'en0', win32: 'Ethernet', linux: 'eth0' }[kind.platform ?? 'linux'], rxBytesPerSec: last(history.rx), txBytesPerSec: last(history.tx) } : null,
     disk: kind.disk ? { totalBytes: kind.disk[1] * 1e9, usedBytes: kind.disk[0] * 1e9, readBytesPerSec: last(history.dr), writeBytesPerSec: last(history.dw), volumes: [{ name: { darwin: 'Macintosh HD', win32: 'Windows (C:)', linux: '/' }[kind.platform ?? 'linux'], totalBytes: kind.disk[1] * 1e9, usedBytes: kind.disk[0] * 1e9, main: true }, ...(kind.disks ?? []).map(([name, used, size]) => ({ name, usedBytes: used * 1e9, totalBytes: size * 1e9 }))] } : null,
@@ -199,14 +222,15 @@ export function host(kind: Kind, now: number, every = 5_000): MachineView {
       ? {
           percent: last(gpu)!,
           ...(kind.gpu!.name ? { name: kind.gpu!.name } : {}),
-          ...(vram ? { vram: { used: vram[0] * GIB, total: vram[1] * GIB, ...(vram[2] ? { shared: true } : {}) } as GpuMemory } : {})
+          ...(vram ? { vram: memoryOf(vram) } : {})
         }
       : null,
+    ...(others.length && { gpus: others.map(({ id, use, name, vram, celsius, watts, asleep }): OtherGpu => ({ id, percent: use.at(-1)!, ...(name && { name }), ...(vram && { vram: memoryOf(vram) }), ...(celsius && { celsius }), ...(watts && { watts }), ...(asleep && { asleep }) })) }),
     battery: kind.battery
       ? { present: true, percent: kind.battery[0], state: kind.battery[1], source: kind.battery[1] === 'discharging' && !kind.weak ? 'battery' : 'ac', minutesRemaining: kind.battery[2], ...(history.bw && { watts: last(history.bw)! }), ...(kind.wear && { wear: kind.wear }) }
       : { present: false, percent: null, state: null, source: 'ac', minutesRemaining: null },
     temp: kind.temp ? { cpuC: kind.temp[0], gpuC: kind.temp[1], ...(kind.gpu?.asleep ? { gpuOff: true } : {}) } : null,
-    power: kind.watts ? { cpuW: last(history.cw), gpuW: last(history.gw) } : null,
+    power: kind.watts ? { cpuW: last(history.cw), gpuW: ofFirst, ...(drawing.length && { gpusW: last(history.gw) }) } : null,
     ...(kind.swap ? { swap: { used: kind.swap[0] * GIB, total: kind.swap[1] * GIB } } : {}),
     ...(kind.platform === 'win32' ? { winMemory: { available: (1 - percent / 100) * total, committed: total * 0.9, commitLimit: total * 1.4, cached: total * 0.18, pagedPool: 0.9 * GIB, nonPagedPool: 0.7 * GIB } satisfies WinMemory } : {})
   }
@@ -392,6 +416,22 @@ const DESK: Kind[] = [
   { ...KINDS.top, uptime: 11 * 86_400 + 4 * 3_600, latency: 6, memory: [128, { at: [[0, 41], [5, 43], [7, 58], [19, 61], [21, 47], [30, 46]], noise: 0.5 }], cpu: { at: [[0, 11], [5, 13], [6, 47], [19, 52], [20, 16], [30, 14]], noise: 8, spikes: 14 }, gpu: { load: { at: [[0, 7], [5, 9], [6, 78], [19, 83], [20, 11], [30, 9]], noise: 9, spikes: 10 } }, temp: [48, 44] },
   { ...KINDS.linuxAmd, uptime: 23 * 86_400 + 5 * 3_600, latency: 12, memory: [62.7, { at: [[0, 31], [9, 32], [11, 58], [16, 69], [30, 72]], noise: 0.6 }] }
 ]
+/** One of several that are the same, each with work of its own. */
+const alike = (name: string, vram: number, loads: readonly number[]): OtherKind[] => loads.map((load) => ({ load: load ? flat(load, 5) : flat(0, 0), name, vram: [load ? vram * (0.3 + load / 160) : 0.4, vram], celsius: Math.round(31 + load * 0.42), watts: Math.round(24 + load * 2.6) }))
+const several = (kind: Kind, others: OtherKind[], more: Partial<Kind> = {}): Kind => ({ ...kind, ...more, gpu: { ...kind.gpu!, ...more.gpu, others } })
+/** Computers with more than one GPU: a laptop whose own sleeps until something needs it, a desktop, another with two of
+ *  its own, a Mac with an Intel processor, and workstations with four and with eight that are the same. */
+const SEVERAL: Kind[] = [
+  several(KINDS.laptop, [{ load: flat(14, 7, 22), name: 'AMD Radeon 780M', celsius: 49 }], { local: true }),
+  several(KINDS.gamer, [{ load: flat(3, 3, 9), name: 'AMD Radeon(TM) Graphics', vram: [0.6, 17.3, true] }]),
+  several(KINDS.gamer, [{ load: flat(34, 6, 20), name: 'NVIDIA GeForce RTX 3060', vram: [3.1, 12], celsius: 58, watts: 74 }], { id: 'two', name: 'edit-tower', gpu: { load: flat(61, 9, 22), name: 'NVIDIA GeForce RTX 4090', vram: [13.7, 24] }, temp: [64, 66], watts: [92, 402] }),
+  several(KINDS.macIntel, [{ load: flat(5, 4, 11), name: 'Intel HD Graphics 530', celsius: 56 }], {
+    id: 'mac-two', name: 'studio-macbook', cpuModel: 'Intel(R) Core(TM) i7-6700HQ CPU @ 2.60GHz', cores: 8, memory: [16, flat(39, 1)], gpu: { load: flat(23, 8, 19), name: 'AMD Radeon Pro 450', vram: [0.9, 2] },
+    disk: [212, 500], temp: [67, 59], watts: [19, 13], battery: [36, 'discharging', 96], about: { system: 'macOS 12.7', model: 'MacBook Pro 13,3', memory: { slots: null, kinds: [modules(8, [0, 1], { type: 'LPDDR3', speed: 2_133 })] } }
+  }),
+  several(KINDS.linuxAmd, alike('NVIDIA RTX 6000 Ada Generation', 48, [88, 0, 41]), { id: 'four', name: 'render-4', gpu: { load: flat(93, 4), name: 'NVIDIA RTX 6000 Ada Generation', vram: [39.2, 48] }, watts: [null, 271] }),
+  several(KINDS.many, alike('NVIDIA H200', 141, [97, 91, 12, 95, 0, 88, 93]), { id: 'eight', disks: [] })
+]
 const lab: Kind = { ...KINDS.server, id: 'lab', name: 'lab-gpu-3' }
 const fresh: Kind = { ...KINDS.server, id: 'new', name: 'new-host' }
 
@@ -417,6 +457,8 @@ export const SCENES = {
   wsl: (now: number, every?: number) => [host(KINDS.windows, now, every), host(KINDS.wsl, now, every), overSsh(host(KINDS.wslAlone, now, every)), host({ ...KINDS.wslAlone, id: 'wsl-earlier', name: 'old-wsl', hostname: 'tower-8', earlier: true }, now, every)],
   /** What comes and goes in a laptop: its power, and a GPU that sleeps. */
   laptops: (now: number, every?: number) => [{ ...KINDS.charging, local: true, id: 'local' }, KINDS.dozing, KINDS.unplugged, KINDS.laptop].map((kind) => host(kind, now, every)),
+  /** More than one GPU. */
+  gpus: (now: number, every?: number) => SEVERAL.map((kind) => host(kind, now, every)),
   /** What a battery can be doing: charging, in use, full, full all the time, in use with no more to say, two of them, and in use
    *  while it is plugged in. */
   batteries: (now: number, every?: number) => [{ ...KINDS.plugged, local: true, id: 'local' }, KINDS.roaming, KINDS.topped, KINDS.docked, KINDS.untold, KINDS.twoBatteries, KINDS.weak].map((kind) => host(kind, now, every)),

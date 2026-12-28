@@ -56,7 +56,7 @@
 <div class={['chart', axes && 'axes']} style:--height="{height}px" style:--zero="{100 - zero}%">
   <div class={['area lines', hangs && 'hangs']}>
     <div class="past" style:width="{past}%" bind:clientWidth={width}>
-      <Plot specs={charts} {look} {period} {now} label={say('graph.label.one', { ...whose, graph: drawn.title.text, time: inLast(period) })} {words} onread={(reads) => onread(shown(reads))} />
+      <Plot specs={charts} {look} {period} {now} label={say('graph.label.one', { ...whose, graph: main.spoken ?? drawn.title.text, time: inLast(period) })} {words} onread={(reads) => onread(shown(reads))} />
     </div>
     {#if main.limit !== null && axes}<i class="limit" style:bottom="{(main.limit / main.top) * 100}%"></i>{/if}
     {#if estimate}

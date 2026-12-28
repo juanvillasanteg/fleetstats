@@ -1,7 +1,7 @@
 // What there was before the half hour that every snapshot has, for whoever looks at a longer time. It is
 // asked for apart, only of the hosts on screen, and again each minute while they are: then only what is new
 // comes. Nothing here asks on its own. It does so when it is told to look, which is with each reading.
-import type { MinuteFigure, Minutes, PackedCoreMinutes } from '../../../src/model.ts'
+import type { GpuMinutes, MinuteFigure, Minutes, PackedCoreMinutes } from '../../../src/model.ts'
 import { coreMinutes } from '../../../src/core-history.ts'
 import { HISTORY_WINDOW_MS, LONG_WINDOW_MS, MINUTE_MS } from '../../../src/history.ts'
 
@@ -123,6 +123,20 @@ export const MINUTES: Omit<Kind<Minutes, Minutes>, 'ask'> = {
     return kept && kept.rev === answer.rev ? (minutes ? joined(kept, minutes) : kept) : minutes
   },
   next: (kept) => ({ since: endOf(kept), rev: kept.rev })
+}
+
+/** The same of each of the other GPUs of a host, by its id. */
+export const GPU_MINUTES: Omit<Kind<GpuMinutes, ReadonlyMap<number, Minutes>>, 'ask'> = {
+  add(kept, { rev, t, gpus }, until) {
+    // One that is not in the answer has nothing new, unless all of them are told again.
+    const all = new Map([...(kept ?? [])].filter(([, minutes]) => minutes.rev === rev))
+    for (const { id, ...told } of gpus) {
+      const minutes = MINUTES.add(all.get(id) ?? null, { rev, t, ...told }, until)
+      if (minutes) all.set(id, minutes)
+    }
+    return all.size ? all : null
+  },
+  next: (kept) => ({ since: Math.max(...[...kept.values()].map(endOf)), rev: [...kept.values()][0]!.rev })
 }
 
 /** Each minute of the cores of a host, by when it starts, and the end of the last one. */

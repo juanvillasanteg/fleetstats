@@ -62,7 +62,7 @@
     {#if host.coming}<Coming card height={300} age={host.coming} />{/if}
     {#each view.blocks as block, i (`${i} ${block.kind}`)}
       {#if block.kind === 'graph'}
-        <GraphCard chart={block.chart} height={block.height} {whose} {look} {period} {now} />
+        <GraphCard {block} {whose} {look} {period} {now} />
       {:else if block.kind === 'pair'}
         <PairCard pair={block.pair} height={block.height} {whose} {look} {period} {now} />
       {:else if block.kind === 'load'}

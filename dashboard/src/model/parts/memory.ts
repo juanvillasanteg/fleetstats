@@ -1,6 +1,6 @@
 // Memory: who has it, how close to its limit it is and, where the system tells, what it is made of.
 import type { MacMemory, MachineView, MemoryKind, MemoryKit, WinMemory } from '../../../../src/model.ts'
-import { gib, memorySize, memoryTotal, percent } from '../../text/figures.ts'
+import { inUse, memorySize, memoryTotal, percent } from '../../text/figures.ts'
 import { figure, say, type Key } from '../../text/index.ts'
 import { parentOf } from '../fleet.ts'
 import { heaviest } from '../processes.ts'
@@ -15,8 +15,7 @@ const HEIGHT = 108
 /** What is in use, and of how much. What Orca reads of a Mac is its pressure, which is not an amount, and is
  *  said to be that unless the graph it is beside is `named` so. */
 function amountOf(memory: Memory, named = false): Note {
-  const total = memoryTotal(memory.total)
-  return memory.kind === 'pressure' ? noteOf(!named && say('note.pressure'), [say('note.total', { total }), say('why.pressure')]) : noteOf(say('note.ofTotal', { used: gib(memory.used), total }))
+  return memory.kind === 'pressure' ? noteOf(!named && say('note.pressure'), [say('note.total', { total: memoryTotal(memory.total) }), say('why.pressure')]) : noteOf(inUse(memory))
 }
 
 function usage(host: Host, memory: Memory): Chart | null {

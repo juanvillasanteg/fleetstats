@@ -504,10 +504,10 @@ describe('what a computer is (added later)', () => {
     const most: About = { system: 'Sy'.repeat(32), model: 'Mo'.repeat(48), board: true, memory: { slots: 128, kinds } }
     // The most that there can be of it fits beside the figures of a common computer.
     assert.deepEqual(decodeBeacon(lineOf(most))!.about, most)
-    const perCore = Array.from({ length: 2_000 }, () => 99)
-    const line = lineOf(most, { cores: 2_000, cpu: { total: 99, perCore } })
+    const perCore = Array.from({ length: 1_700 }, () => 100)
+    const line = lineOf(most, { cores: 1_700, cpu: { total: 99, perCore } })
     assert.ok(line.length <= BEACON_MAX_CHARS)
-    assert.deepEqual([decodeBeacon(line)!.about, decodeBeacon(line)!.perCore?.length], [undefined, 2_000])
+    assert.deepEqual([decodeBeacon(line)!.about, decodeBeacon(line)!.perCore?.length], [undefined, 1_700])
   })
 
   test('nothing in it is trusted: each thing is what it should be or is left out', () => {

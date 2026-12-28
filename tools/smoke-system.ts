@@ -121,6 +121,7 @@ async function main(): Promise<void> {
     verdicts = [first, ofCpu(cpu, silent >= 4), ...ofSystem(snapshot, system.netCount?.()), ...ofProcesses(lists)]
   }
   console.log('system:', JSON.stringify(snapshot, null, 1))
+  if (snapshot?.gpus) console.log(`     other gpus: ${JSON.stringify(snapshot.gpus)}`)
   console.log(`     gpu: ${snapshot?.gpu ? `${snapshot.gpu.percent}%` : 'none reported'}; battery: ${snapshot?.battery ? JSON.stringify(snapshot.battery) : 'none reported'}`)
   console.log(`     temperature: ${snapshot?.temp ? JSON.stringify(snapshot.temp) : 'none reported'}`)
   // What the reader's "is there a real GPU" rule had to go on, for whoever reads this log.

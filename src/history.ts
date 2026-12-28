@@ -6,7 +6,12 @@
 // stands for the time between them. One of the memory, the battery (its watts too), a temperature or the watts
 // of a Mac is what there is at its moment: nobody knows what there was in between, and it is taken for that too, as the
 // panel's graphs do when they join two readings.
-import type { HistoryColumns, HistoryPoint, MinuteFigure, Minutes } from './model.ts'
+//
+// Of the GPUs of a computer, the first is told of as the rest of it is, and of the others there is how busy they were
+// and how much of their memory was in use. Each is told by its number: when another is the first, what there was of both
+// goes with each.
+import { GPUS_MAX } from './bounds.ts'
+import type { ExtraHistoryKey, GpuMinutes, GpuReading, GpusUse, GpuUse, HistoryColumns, HistoryPoint, MinuteFigure, Minutes } from './model.ts'
 
 export const MINUTE_MS = 60_000
 export const HISTORY_WINDOW_MS = 30 * MINUTE_MS
@@ -28,6 +33,8 @@ export class HistoryRing {
   /** What has left the half hour. Nothing older than it is ever added, so each goes there in its turn. */
   private readonly past = new MinuteRing()
   private readonly told = new Told()
+  /** Which GPU is the first in all the readings; null until one says it. */
+  private gpu: number | null = null
   private readonly windowMs: number
   private readonly maxPoints: number
 
@@ -78,11 +85,58 @@ export class HistoryRing {
   }
 
   /** Puts one in its place. */
-  private put(point: HistoryPoint, index: number): void {
-    this.points.splice(index, 0, point)
+  private put(read: HistoryPoint, index: number): void {
+    const isAnother = index === this.points.length && this.follow(read)
+    const point = this.own(read)
+    // Between two reads of the GPUs they are all as they were: what is kept of them is the same, and not a copy.
+    const before = this.points[index - 1]?.gpus
+    const shares = point.gpus && before && isSameUse(point.gpus, before)
+    this.points.splice(index, 0, shares ? { ...point, gpus: before } : point)
     const first = this.fillBefore(index)
-    this.changedFrom = this.points[first]!.t
+    this.changedFrom = isAnother ? Number.NEGATIVE_INFINITY : this.points[first]!.t
     this.told.changed(startOf(this.points[first]!, this.points[first - 1]?.t ?? this.past.last))
+  }
+
+  /** Tells every reading with the first GPU of the newest one. Whether that is another. */
+  private follow(newest: HistoryPoint): boolean {
+    const [was, is] = [this.gpu, firstGpuOf(newest)]
+    if (is === null || is === was) return false
+    this.gpu = is
+    if (was === null) return false
+    this.points = this.points.map((point) => withFirstGpu(point, was, is))
+    this.past.changeGpu(was, is)
+    this.told.changed(Number.NEGATIVE_INFINITY)
+    return true
+  }
+
+  /** A reading as those here are: with the same GPU first, which goes without saying. */
+  private own(read: HistoryPoint): HistoryPoint {
+    if (read.gpuId === undefined && !this.gpu) return read
+    const was = firstGpuOf(read)
+    const { gpuId: _gpuId, ...point } = read
+    return was === null || this.gpu === null || was === this.gpu ? point : withFirstGpu(point, was, this.gpu)
+  }
+
+  /** What there was of these is not known to be of the same GPUs as what is to come. Without that of the others
+   *  (`gpus`), their numbers are of another count from now on. Whether there was any. */
+  forget(figures: readonly OfGpus[]): boolean {
+    if (figures.length === 0) return false
+    if (figures.includes('gpus')) this.gpu = null
+    const isHere = this.points.some((point) => figures.some((figure) => point[figure] !== undefined))
+    if (isHere) this.points = this.points.map((point) => ({ ...point, ...Object.fromEntries(figures.map((figure) => [figure, undefined])) }))
+    const wasAny = this.past.forget(figures) || isHere
+    if (wasAny) this.told.changed(Number.NEGATIVE_INFINITY)
+    return wasAny
+  }
+
+  /** What there is of each GPU but the first at each reading; null with no other. Those that repeat the one before are
+   *  here too, as in what is told of the first: a reading stands for the time since the one before it. They are no more
+   *  than a computer has, the last that were read: of one that names others each time there may be many more. */
+  use(): GpusUse | null {
+    const ids = new Set(this.all().reverse().flatMap(({ gpus }) => [...(gpus?.keys() ?? [])]))
+    if (ids.size === 0) return null
+    const gpus = [...ids].slice(0, GPUS_MAX - 1).map((id) => ({ id, gpu: [], ...columnsOf(this.points.map(({ gpus }) => gpus?.get(id) ?? {}), GPU_USE_KEYS) }))
+    return { t: this.points.map(({ t }) => t), gpus }
   }
 
   /** What a counter says is of all the time since it was last read, and so of the readings on the way that did not
@@ -124,7 +178,7 @@ export class HistoryRing {
     if (point.t < now - this.windowMs) {
       this.trim(now)
       const before = this.past.last
-      if (this.past.add(point)) this.told.changed(startOf(point, before))
+      if (this.past.add(this.own(point))) this.told.changed(startOf(point, before))
       return false
     }
     let index = this.points.findIndex((p) => p.t > point.t)
@@ -146,13 +200,50 @@ export class HistoryRing {
    *  or later, or all of them when some that had been told have changed since `rev`. Null when there is
    *  nothing in them. */
   minutes(now: number, since = 0, rev = this.told.rev): Minutes | null {
+    const { all, over } = this.over(now, since, rev)
+    const columns = all.columns(over)
+    return columns && { rev: this.told.rev, ...columns }
+  }
+
+  /** The same of each GPU but the first. */
+  gpuMinutes(now: number, since = 0, rev = this.told.rev): GpuMinutes | null {
+    const { all, over } = this.over(now, since, rev)
+    const columns = all.gpuColumns(over)
+    return columns && { rev: this.told.rev, ...columns }
+  }
+
+  private over(now: number, since: number, rev: number): { all: MinuteRing; over: { first: number; last: number } } {
     const all = this.past.copy()
     for (const point of this.points) all.add(point)
     const over = minutesOver(now, all.last, all.gap, rev === this.told.rev ? since : 0)
     this.told.upTo(over.last)
-    const columns = all.columns(over)
-    return columns && { rev: this.told.rev, ...columns }
+    return { all, over }
   }
+}
+
+/** What is told of the first GPU. Its watts are not here: `gw` has those of all the GPUs there were. */
+export const GPU_FIGURES = ['gpu', 'vram', 'gt'] as const
+/** What there is of the GPUs of a host: of the first, of the others (`gpus`), and what they draw (`gw`). */
+export type OfGpus = 'gpus' | 'gw' | (typeof GPU_FIGURES)[number]
+/** Which one that is in a reading; null when it says nothing of how busy it is. */
+const firstGpuOf = ({ gpu, gpuId = 0 }: HistoryPoint): number | null => (isRead(gpu) ? gpuId : null)
+/** What is kept of each GPU but the first. */
+const GPU_USE_KEYS = ['gpu', 'vram'] as const satisfies readonly (keyof GpuUse)[]
+const isSameUse = (one: ReadonlyMap<number, GpuUse>, other: ReadonlyMap<number, GpuUse>): boolean => one.size === other.size && [...one].every(([id, use]) => GPU_USE_KEYS.every((key) => other.get(id)?.[key] === use[key]))
+
+/** What is kept of a GPU, of what it says: how busy it is, and how much of its memory is in use, in % of what there is.
+ *  To a tenth, as it is told: one at rest is then the same from one reading to the next, and is kept once (put). */
+export function useOf({ percent, vram }: Pick<GpuReading, 'percent' | 'vram'>): GpuUse {
+  return { gpu: percent, vram: vram && vram.total > 0 ? fit('vram', Math.min(100, Math.max(0, (vram.used / vram.total) * 100))) : null }
+}
+
+/** A reading whose first GPU is `was`, with `is` in its place. Of that there is only what is kept of the others. */
+function withFirstGpu({ gpu, vram, gt: _gt, gpus, ...point }: HistoryPoint, was: number, is: number): HistoryPoint {
+  const others = new Map(gpus)
+  if (isRead(gpu)) others.set(was, { gpu, vram })
+  const own = others.get(is)
+  others.delete(is)
+  return { ...point, ...own, ...(others.size > 0 && { gpus: others }) }
 }
 
 /** Whether a point is too close to one that is there already. An estimate of the CPU takes no place from what was
@@ -187,25 +278,23 @@ export function toColumns(points: readonly HistoryPoint[]): HistoryColumns {
   }
   if (points.some((p) => typeof p.ram === 'number')) columns.ram = points.map((p) => fit('ram', p.ram))
   if (points.some((p) => p.cpuEst === true)) columns.ce = points.map((p) => (p.cpuEst === true ? 1 : null))
-  for (const key of EXTRA_HISTORY_KEYS) {
-    if (points.some((p) => typeof p[key] === 'number')) columns[key] = points.map((p) => fit(key, p[key]))
-  }
-  return columns
+  return Object.assign(columns, columnsOf(points, EXTRA_HISTORY_KEYS))
 }
 
-/** Every `step`-th point, newest kept, to shrink a snapshot that would be too large. */
-export function downsample(columns: HistoryColumns, step: number): HistoryColumns {
-  if (step <= 1) return columns
-  const keep = (_: unknown, i: number, arr: readonly unknown[]): boolean => (arr.length - 1 - i) % step === 0
-  const out: HistoryColumns = { t: columns.t.filter(keep), cpu: columns.cpu.filter(keep), mem: columns.mem.filter(keep) }
-  if (columns.ram) out.ram = columns.ram.filter(keep)
-  if (columns.ce) out.ce = columns.ce.filter(keep)
-  for (const key of EXTRA_HISTORY_KEYS) {
-    const column = columns[key]
-    if (column) out[key] = column.filter(keep)
-  }
-  return out
+/** These figures of the points, each only when some point has it. */
+function columnsOf<K extends ExtraHistoryKey>(points: readonly { [key in K]?: number | null }[], keys: readonly K[]): { [key in K]?: (number | null)[] } {
+  return Object.fromEntries(keys.flatMap((key) => (points.some((point) => typeof point[key] === 'number') ? [[key, points.map((point) => fit(key, point[key]))]] : []))) as { [key in K]?: (number | null)[] }
 }
+
+/** Some of the readings, by their place, in every column there is. */
+export const only = <C extends object>(columns: C, isKept: (place: number) => boolean): C =>
+  Object.fromEntries(Object.entries(columns).map(([key, values]) => [key, (values as unknown[]).filter((_, i) => isKept(i))])) as C
+
+/** For `only`: one in so many of these, the newest among them. */
+export const oneIn = (step: number, count: number) => (place: number): boolean => (count - 1 - place) % step === 0
+
+/** Every `step`-th point, newest kept, to shrink a snapshot that would be too large. */
+export const downsample = (columns: HistoryColumns, step: number): HistoryColumns => (step <= 1 ? columns : only(columns, oneIn(step, columns.t.length)))
 
 /** The columns without the optional ones: what a snapshot that is too large sheds first. */
 export function coreColumns(columns: HistoryColumns): HistoryColumns {
@@ -261,12 +350,28 @@ export class Told {
 /** One figure, in the place of each minute, or NaN where it was not read, and for how many ms it was; and of
  *  the newest one, how long its readings stand for, and each by how long it does, added up. */
 type Track = { mean: Float32Array; high: Float32Array; low: Float32Array; read: Uint16Array; sum: number; ms: number }
+type Tracks = Map<MinuteFigure, Track>
+
+const middleOf = (minute: number): number => (minute + 0.5) * MINUTE_MS
+
+/** Puts in `out` what there is of a figure in these minutes, if there is anything. */
+function tell(out: Pick<Minutes, 'mean' | 'high' | 'low' | 'read'>, figure: MinuteFigure, track: Track, minutes: readonly number[]): void {
+  if (minutes.every((n) => Number.isNaN(track.mean[n % MINUTES_KEPT]))) return
+  const column = (values: Float32Array): (number | null)[] => minutes.map((n) => fit(figure, values[n % MINUTES_KEPT]))
+  if (figure !== 'user') out.mean[figure] = column(track.mean)
+  out.high[figure] = column(track.high)
+  out.low[figure] = column(track.low)
+  const read = minutes.map((n) => n % MINUTES_KEPT).map((place) => (track.read[place]! < MINUTE_MS && !Number.isNaN(track.mean[place]) ? track.read[place]! : null))
+  if (read.some(isRead)) (out.read ??= {})[figure] = read
+}
 
 /** Each minute of the last six hours: of each figure, its average over the time it was read, how long that
  *  was, the highest reading and the lowest. One that stands for some of two minutes is in both, with what it
  *  has of each. It takes the same whatever the pace they are read at: some 5 kB a figure. */
 class MinuteRing {
-  private readonly tracks = new Map<MinuteFigure, Track>()
+  private readonly tracks: Tracks = new Map()
+  /** What is kept of each GPU but the first, by its number. */
+  private readonly gpus = new Map<number, Tracks>()
   /** 1 where the CPU of a minute is only an estimate from the load. */
   private readonly estimated = new Uint8Array(MINUTES_KEPT)
   /** The newest minute; -1 before the first. */
@@ -299,24 +404,57 @@ class MinuteRing {
   /** Those that are over (minutesOver), from the first one with something in it. */
   columns(over: { first: number; last: number }): Omit<Minutes, 'rev'> | null {
     this.shareOut()
+    const minutes = this.within(over, [...this.tracks.values()])
+    if (!minutes) return null
+    const out: Omit<Minutes, 'rev'> = { t: minutes.map(middleOf), mean: {}, high: {}, low: {} }
+    if (minutes.some((n) => this.estimated[n % MINUTES_KEPT])) out.ce = minutes.map((n) => (this.estimated[n % MINUTES_KEPT] ? 1 : null))
+    for (const [figure, track] of this.tracks) tell(out, figure, track, minutes)
+    return out
+  }
+
+  /** The same of each GPU but the first, and of no more than a computer has: the last that were read. */
+  gpuColumns(over: { first: number; last: number }): Omit<GpuMinutes, 'rev'> | null {
+    const all = [...this.gpus].slice(1 - GPUS_MAX)
+    const minutes = this.within(over, all.flatMap(([, tracks]) => [...tracks.values()]))
+    if (!minutes) return null
+    const told = all.map(([id, tracks]) => {
+      const out: GpuMinutes['gpus'][number] = { id, mean: {}, high: {}, low: {} }
+      for (const [figure, track] of tracks) tell(out, figure, track, minutes)
+      return out
+    })
+    return { t: minutes.map(middleOf), gpus: told.filter(({ mean }) => mean.gpu) }
+  }
+
+  /** Those that are over, from the first one with something in one of these; null with none. */
+  private within(over: { first: number; last: number }, tracks: readonly Track[]): number[] | null {
     const last = Math.min(this.newest, over.last)
     let first = Math.max(0, this.newest - MINUTES_KEPT + 1, over.first)
-    const tracks = [...this.tracks]
-    while (first <= last && tracks.every(([, { mean }]) => Number.isNaN(mean[first % MINUTES_KEPT]))) first += 1
-    if (first > last) return null
-    const minutes = Array.from({ length: last - first + 1 }, (_, i) => first + i)
-    const out: Omit<Minutes, 'rev'> = { t: minutes.map((n) => (n + 0.5) * MINUTE_MS), mean: {}, high: {}, low: {} }
-    if (minutes.some((n) => this.estimated[n % MINUTES_KEPT])) out.ce = minutes.map((n) => (this.estimated[n % MINUTES_KEPT] ? 1 : null))
-    for (const [figure, track] of tracks) {
-      if (minutes.every((n) => Number.isNaN(track.mean[n % MINUTES_KEPT]))) continue
-      const column = (values: Float32Array): (number | null)[] => minutes.map((n) => fit(figure, values[n % MINUTES_KEPT]))
-      if (figure !== 'user') out.mean[figure] = column(track.mean)
-      out.high[figure] = column(track.high)
-      out.low[figure] = column(track.low)
-      const read = minutes.map((n) => n % MINUTES_KEPT).map((place) => (track.read[place]! < MINUTE_MS && !Number.isNaN(track.mean[place]) ? track.read[place]! : null))
-      if (read.some(isRead)) (out.read ??= {})[figure] = read
+    while (first <= last && tracks.every(({ mean }) => Number.isNaN(mean[first % MINUTES_KEPT]))) first += 1
+    return first > last ? null : Array.from({ length: last - first + 1 }, (_, i) => first + i)
+  }
+
+  /** The first GPU is not `was` any more, but `is`: what there is of each goes with it. */
+  changeGpu(was: number, is: number): void {
+    const before: Tracks = new Map([...this.tracks].filter(([figure]) => (GPU_USE_KEYS as readonly MinuteFigure[]).includes(figure)))
+    const own = this.gpus.get(is)
+    this.forget(GPU_FIGURES)
+    this.gpus.delete(is)
+    for (const [figure, track] of own ?? []) this.tracks.set(figure, track)
+    if (before.size > 0) this.gpus.set(was, before)
+  }
+
+  /** As in HistoryRing. With what the GPUs draw goes what it came to with the processor. */
+  forget(figures: readonly OfGpus[]): boolean {
+    let wasAny = false
+    for (const figure of figures) {
+      if (figure !== 'gpus') wasAny = this.tracks.delete(figure) || wasAny
+      else if (this.gpus.size > 0) {
+        this.gpus.clear()
+        wasAny = true
+      }
+      if (figure === 'gw') this.tracks.delete('watts')
     }
-    return out
+    return wasAny
   }
 
   /** Makes `minute` the newest, with nothing read in it nor in those it skips. */
@@ -324,10 +462,15 @@ class MinuteRing {
     this.shareOut()
     for (let n = Math.max(this.newest + 1, minute - MINUTES_KEPT + 1); n <= minute; n += 1) {
       this.estimated[n % MINUTES_KEPT] = 0
-      for (const { mean, high, low } of this.tracks.values()) mean[n % MINUTES_KEPT] = high[n % MINUTES_KEPT] = low[n % MINUTES_KEPT] = Number.NaN
+      for (const { mean, high, low } of this.all()) mean[n % MINUTES_KEPT] = high[n % MINUTES_KEPT] = low[n % MINUTES_KEPT] = Number.NaN
     }
-    for (const track of this.tracks.values()) track.sum = track.ms = 0
+    for (const track of this.all()) track.sum = track.ms = 0
+    for (const [id, tracks] of this.gpus) if ([...tracks.values()].every(({ mean }) => mean.every(Number.isNaN))) this.gpus.delete(id)
     this.newest = minute
+  }
+
+  private all(): Track[] {
+    return [this.tracks, ...this.gpus.values()].flatMap((tracks) => [...tracks.values()])
   }
 
   /** Puts a reading in the newest minute, for `ms` of it. */
@@ -343,9 +486,16 @@ class MinuteRing {
       if (before && estimated && !point.cpuEst) before.sum = before.ms = 0
       this.estimated[place] = point.cpuEst ? 1 : 0
     }
-    for (const figure of POINT_FIGURES) this.follow(figure, figure === 'cpu' ? cpu : point[figure], ms)
-    if (isRead(cpu) && isRead(cs)) this.follow('user', cpu - cs, ms)
-    if (isRead(cw) && isRead(gw)) this.follow('watts', cw + gw, ms)
+    for (const figure of POINT_FIGURES) this.follow(this.tracks, figure, figure === 'cpu' ? cpu : point[figure], ms)
+    if (isRead(cpu) && isRead(cs)) this.follow(this.tracks, 'user', cpu - cs, ms)
+    if (isRead(cw) && isRead(gw)) this.follow(this.tracks, 'watts', cw + gw, ms)
+    for (const [id, use] of point.gpus ?? []) {
+      const tracks: Tracks = this.gpus.get(id) ?? new Map()
+      // The last that was read goes last (gpuColumns).
+      this.gpus.delete(id)
+      this.gpus.set(id, tracks)
+      for (const figure of GPU_USE_KEYS) this.follow(tracks, figure, use[figure], ms)
+    }
   }
 
   /** Once nothing more is put in the newest minute: what it says of the two parts of the CPU, if they were
@@ -368,13 +518,13 @@ class MinuteRing {
     }
   }
 
-  private follow(figure: MinuteFigure, value: number | null | undefined, ms: number): void {
+  private follow(tracks: Tracks, figure: MinuteFigure, value: number | null | undefined, ms: number): void {
     if (!isRead(value)) return
-    let track = this.tracks.get(figure)
+    let track = tracks.get(figure)
     if (!track) {
       const none = (): Float32Array => new Float32Array(MINUTES_KEPT).fill(Number.NaN)
       track = { mean: none(), high: none(), low: none(), read: new Uint16Array(MINUTES_KEPT), sum: 0, ms: 0 }
-      this.tracks.set(figure, track)
+      tracks.set(figure, track)
     }
     const place = this.newest % MINUTES_KEPT
     const first = track.ms === 0

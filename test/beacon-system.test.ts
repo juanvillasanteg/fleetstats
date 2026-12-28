@@ -3,12 +3,13 @@
 import { assert, describe, test } from 'orca/testing'
 import { ABOUT_MAX } from '../src/about.ts'
 import { BEACON_MAX_CHARS, BEACON_PREFIX, decodeBeacon, encodeBeacon, readBeaconLog, withTold } from '../src/beacon.ts'
+import { GPU_NUMBERS } from '../src/bounds.ts'
 import { DAY_MAX_BYTES } from '../src/daily-traffic.ts'
 import { DAYS_TOLD } from '../src/days.ts'
 import { toColumns } from '../src/history.ts'
 import { GPU_NAME_MAX, MAX_VOLUMES, VOLUME_NAME_MAX } from '../src/mac-system.ts'
 import { systemPointOf } from '../src/merge.ts'
-import type { About, BatteryReading, BatteryWear, BeaconRecord, DayTotals, LocalSample, MacSystem } from '../src/model.ts'
+import type { About, BatteryReading, BatteryWear, BeaconRecord, DayTotals, LocalSample, MacSystem, OtherGpu } from '../src/model.ts'
 import * as v100 from './fixtures/beacon-1.0.0.ts'
 import * as v110 from './fixtures/beacon-1.1.0.ts'
 import { localSample, macMemory } from './helpers.ts'
@@ -168,16 +169,17 @@ describe('what a battery does, and how worn it is', () => {
   })
 })
 
-test('all that there is to tell of a computer with 512 cores, each thing at its longest, is in one line', () => {
+test('all that there is to tell of a computer with 512 cores and eight GPUs, each thing at its longest, is in one line', () => {
   const [GIB, TIB] = [2 ** 30, 2 ** 40]
   const system: MacSystem = {
     net: { iface: 'vEthernet-Defaul', rxBytesPerSec: 123_456_789_012, txBytesPerSec: 123_456_789_012, ageMs: 11_000 },
     disk: { totalBytes: 900 * TIB, usedBytes: 899 * TIB, spaceAgeMs: 155_000, readBytesPerSec: 123_456_789_012, writeBytesPerSec: 123_456_789_012, ioAgeMs: 45_000, volumes: Array.from({ length: MAX_VOLUMES }, (_, i) => ({ name: 'v'.repeat(VOLUME_NAME_MAX), totalBytes: 900 * TIB, usedBytes: 899 * TIB, ...(i === 0 && { main: true as const }) })) },
     gpu: { percent: 100, ageMs: 65_000, name: 'g'.repeat(GPU_NAME_MAX), vram: { used: TIB - 1, total: TIB } },
+    gpus: Array.from({ length: 7 }, (_, i) => ({ id: GPU_NUMBERS - 7 + i, percent: 100, ageMs: 65_000, name: 'g'.repeat(GPU_NAME_MAX), vram: { used: TIB - 1, total: TIB }, celsius: 101, watts: 1_234.5 })),
     swap: { used: 64 * TIB - 1, total: 64 * TIB },
     battery: { present: true, percent: 100, state: 'discharging', source: 'battery', minutesRemaining: 99_999, watts: -299.9, wear: { capacity: { now: 199_999, new: 199_999, unit: 'mAh' }, cycles: Array(8).fill(9_999) }, ageMs: 155_000 },
     temp: { cpuC: 101, gpuC: 101, cpuZone: true, ageMs: 65_000 },
-    power: { cpuW: 1_234.5, gpuW: 1_234.5, ageMs: 65_000 },
+    power: { cpuW: 1_234.5, gpuW: 1_234.5, gpusW: 9_876.5, ageMs: 65_000 },
     winMemory: { available: 64 * TIB, committed: 64 * TIB, commitLimit: 64 * TIB, cached: 64 * TIB, pagedPool: 64 * TIB, nonPagedPool: 64 * TIB, ageMs: 11_000 }
   }
   const kinds = Array.from({ length: ABOUT_MAX.kinds }, (_, i) => ({ at: Array.from({ length: 16 }, (_, k) => i + 8 * k), bytes: 512 * GIB, type: 'LPDDR5X', speed: 14_800, top: 16_400, maker: 'Ma'.repeat(ABOUT_MAX.maker / 2), part: 'P1'.repeat(ABOUT_MAX.part / 2), fixed: true as const }))
@@ -196,6 +198,80 @@ test('all that there is to tell of a computer with 512 cores, each thing at its 
   assert.deepEqual([next.about, next.traffic, 'wear' in next.system!.battery!], [undefined, undefined, false])
   const known = withTold(next, [next], back)!
   assert.deepEqual([known.about, known.traffic, known.system!.battery!.wear], [about, traffic, system.battery!.wear])
+})
+
+describe('several GPUs', () => {
+  const GIB = 2 ** 30
+  const other = (id: number, over: Partial<OtherGpu> = {}): OtherGpu => ({ id, percent: 88, name: 'NVIDIA RTX 6000 Ada Generation', vram: { used: 40_123_456_789, total: 48 * GIB }, celsius: 71, watts: 268.4, ...over })
+  const several = (gpus: OtherGpu[], gpu: MacSystem['gpu'] = { percent: 12, name: 'NVIDIA RTX 6000 Ada Generation' }): MacSystem => ({ ...SYSTEM, gpu, gpus })
+  const lineOf = (system: MacSystem, over: Partial<LocalSample> = {}, max?: number) => encodeBeacon(localSample({ system, ...over }), meta, max)!
+  const wireOf = (line: string) => JSON.parse(line.slice(BEACON_PREFIX.length)) as Record<string, unknown>
+
+  test('round-trip: each with its own, one that sleeps, one that says little, and the first by its number', () => {
+    const system = several([other(0), other(3, { percent: 0, asleep: true, name: undefined, vram: undefined, celsius: undefined, watts: undefined }), other(4, { vram: { used: 5, total: 9, shared: true }, ageMs: 5_000 })], { percent: 12, id: 7 })
+    assert.deepEqual(decodeBeacon(lineOf(system))!.system, JSON.parse(JSON.stringify(system)))
+  })
+
+  test('what the computer keeps for one goes with its memory, in a key that earlier versions leave out', () => {
+    const kept = { used: 5, total: 9, reserved: true as const }
+    const line = lineOf(several([other(1, { vram: kept })], { percent: 12, vram: kept }))
+    assert.deepEqual([decodeBeacon(line)!.system!.gpu!.vram, decodeBeacon(line)!.system!.gpus![0]!.vram], [kept, kept])
+    const unsaid = lineOf(several([other(1, { vram: { used: 5, total: 9 } })], { percent: 12, vram: { used: 5, total: 9 } }))
+    assert.equal(line.length - unsaid.length, 2 * ',"rs":1'.length)
+    for (const old of [v100, v110]) assert.deepEqual(old.decodeBeacon(line), old.decodeBeacon(unsaid))
+    const read = (rs: unknown) => decodeBeacon(BEACON_PREFIX + JSON.stringify({ ...wireOf(unsaid), gx: [{ k: 1, u: 7, mem: [5, 9], rs }] }))!.system!.gpus![0]!.vram
+    assert.deepEqual([read(1), read(0), read('yes'), read(null)], [kept, { used: 5, total: 9 }, { used: 5, total: 9 }, { used: 5, total: 9 }])
+  })
+
+  test('with one there is nothing more in the line than there was', () => {
+    const line = lineOf(several([]))
+    assert.equal(line, lineOf({ ...SYSTEM, gpu: several([]).gpu }))
+    assert.equal('gx' in wireOf(line) || 'k' in (wireOf(line).gp as object), false)
+  })
+
+  test('what the line grows by, with two and with eight', () => {
+    const grows = (count: number): number => lineOf(several(Array.from({ length: count - 1 }, (_, i) => other(i + 1)))).length - lineOf(several([])).length
+    assert.deepEqual([grows(2), grows(8)].map((chars) => Math.ceil(chars / 10) * 10), [110, 720])
+  })
+
+  test('where it does not fit the others go before the cores, and the first one never goes before them', () => {
+    const cores = { cores: 64, cpu: { total: 50, perCore: Array.from({ length: 64 }, () => 50) } }
+    const system = several([1, 2, 3].map((id) => other(id)))
+    const whole = lineOf(system, cores)
+    const without = wireOf(lineOf(system, cores, whole.length - 1))
+    assert.deepEqual(['gx', 'gp', 'pc'].map((key) => key in without), [false, true, true])
+  })
+
+  test('from another computer: only what is in shape, each number once, and no more than fifteen', () => {
+    const read = (gx: unknown, gp: unknown = { u: 5 }) => decodeBeacon(BEACON_PREFIX + JSON.stringify({ ...wireOf(lineOf(SYSTEM)), gp, gx }))!.system!
+    const good = { k: 1, u: 7 }
+    assert.deepEqual(read([good, { k: 1, u: 9 }, { k: 0, u: 9 }, { u: 9 }, { k: 2 }, { k: 2, u: 101 }, { k: -3, u: 1 }, { k: 2.5, u: 1 }, { k: GPU_NUMBERS, u: 1 }, { k: 1e15, u: 1 }, null, 'x', [1]]).gpus, [{ id: 1, percent: 7 }], 'nor a number that there is not')
+    assert.deepEqual([GPU_NUMBERS - 1, GPU_NUMBERS, -1, 'x'].map((k) => read([], { u: 5, k }).gpu!.id), [GPU_NUMBERS - 1, undefined, undefined, undefined])
+    assert.deepEqual(read([{ ...good, c: 900, w: -4, o: 'yes', n: 7, mem: [9, 4], a: 'old' }]).gpus, [{ id: 1, percent: 7, ageMs: 3_600_000 }])
+    for (const gx of ['x', 7, {}, null, []]) assert.equal('gpus' in read(gx), false, JSON.stringify(gx))
+    assert.equal(read(Array.from({ length: 400 }, (_, k) => ({ k: k + 1, u: 1 }))).gpus!.length, 15)
+    assert.deepEqual([read([good], null).gpu, read([good], null).gpus?.length], [null, 1], 'the first cannot be told just now')
+  })
+
+  test('what they all draw goes beside what the first does, which means what it did', () => {
+    const watts = (power: MacSystem['power']) => lineOf({ ...several([other(1)]), power })
+    for (const gpusW of [812.4, null]) assert.deepEqual(decodeBeacon(watts({ cpuW: 40, gpuW: 268.4, gpusW }))!.system!.power, { cpuW: 40, gpuW: 268.4, gpusW })
+    assert.deepEqual(decodeBeacon(watts({ cpuW: null, gpuW: null, gpusW: 60 }))!.system!.power, { cpuW: null, gpuW: null, gpusW: 60 })
+    const [sum, one] = [812.4, undefined].map((gpusW) => watts({ cpuW: 40, gpuW: 268.4, ...(gpusW && { gpusW }) }))
+    assert.equal(sum!.length - one!.length, ',"s":812.4'.length)
+    for (const old of [v100, v110]) assert.deepEqual(old.decodeBeacon(sum!), old.decodeBeacon(one!), 'for an earlier version it is the same')
+    // From another computer, one that is out of shape is not known.
+    const read = (s: unknown) => decodeBeacon(BEACON_PREFIX + JSON.stringify({ ...wireOf(one!), pw: { c: 40, g: 268.4, s } }))!.system!.power!.gpusW
+    assert.deepEqual([read('all'), read(-3), read(1e9), read(4_000.04)], [null, null, null, 4_000])
+  })
+
+  test('1.0.0 and 1.1.0 read it as if there were one', () => {
+    const line = lineOf(several([other(1)]))
+    for (const old of [v100, v110]) assert.deepEqual([old.decodeBeacon(line)!.seq, old.decodeBeacon(line)!.cpu], [7, localSample().cpu!.total])
+    // Every key that an earlier version of this one knows means what it did.
+    const { gx: _gx, ...known } = wireOf(line)
+    assert.deepEqual(known, wireOf(lineOf({ ...SYSTEM, gpu: several([]).gpu })))
+  })
 })
 
 describe('compatibility', () => {

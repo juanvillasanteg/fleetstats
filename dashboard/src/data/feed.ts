@@ -1,6 +1,6 @@
 // The panel's line to the worker: binding.ts keeps the readings, this says when they
 // are worth drawing. Nothing arrives while the panel is hidden or paused, and nothing runs then.
-import type { Adapter, DayTotals, PackedCores, Showing } from '../../../src/model.ts'
+import type { Adapter, DayTotals, GpusUse, PackedCores, Showing } from '../../../src/model.ts'
 import type { ProcessAnswer } from '../model/processes.ts'
 import { createFleetBinding, type FleetBinding, type FleetOrca, type FleetView } from './binding.ts'
 import type { FrameShell } from './links.ts'
@@ -18,7 +18,7 @@ export type FrameOrca = FleetOrca & { readonly locale?: string; readonly setting
 
 /** What is asked for once and goes straight to the worker: the reads a host is due, what it is called, what it did
  *  before, and which Orca this is. */
-export type Feed = Pick<FleetBinding, 'retry' | 'rename' | 'minutes' | 'coreMinutes' | 'orcaVersion'> & {
+export type Feed = Pick<FleetBinding, 'retry' | 'rename' | 'minutes' | 'coreMinutes' | 'gpuMinutes' | 'orcaVersion'> & {
   /** Tells the worker that something else is on screen, or that it is wanted at another pace. */
   watch(showing: Showing): void
   pause(paused: boolean): void
@@ -28,6 +28,8 @@ export type Feed = Pick<FleetBinding, 'retry' | 'rename' | 'minutes' | 'coreMinu
   /** Asks for what each core of a host has done while it is on screen: now, and when the panel is
    *  shown again after being hidden, as nothing arrived meanwhile. Returns what stops it. */
   watchCores(id: string, onAnswer: (cores: PackedCores | null) => void): () => void
+  /** The same with each of its GPUs but the first. */
+  watchGpus(id: string, onAnswer: (gpus: GpusUse | null) => void): () => void
   /** Asks for how much a host has received and sent each day, now and again while that is on screen. Returns
    *  what stops it. */
   watchTraffic(id: string, onAnswer: (traffic: DayTotals | null) => void): () => void
@@ -67,6 +69,16 @@ export function openFeed(orca: FrameOrca, showing: Showing, onView: (view: Fleet
     show(true)
   }
 
+  /** Asks now, and each time the panel is shown again. */
+  const whileShown = <T>(ask: (id: string) => Promise<T>) => (id: string, onAnswer: (answer: T) => void): (() => void) => {
+    const again = (): void => {
+      if (isVisible()) void ask(id).then((answer) => awake.has(again) && onAnswer(answer))
+    }
+    awake.add(again)
+    again()
+    return () => awake.delete(again)
+  }
+
   document.addEventListener('visibilitychange', onVisibility)
   binding.subscribe(() => show())
   return {
@@ -80,20 +92,15 @@ export function openFeed(orca: FrameOrca, showing: Showing, onView: (view: Fleet
       onVisibility()
     },
     watchProcesses: binding.watchProcesses,
-    watchCores(id, onAnswer) {
-      const ask = (): void => {
-        if (isVisible()) void binding.cores(id).then((cores) => awake.has(ask) && onAnswer(cores))
-      }
-      awake.add(ask)
-      ask()
-      return () => awake.delete(ask)
-    },
+    watchCores: whileShown(binding.cores),
+    watchGpus: whileShown(binding.gpus),
     watchTraffic: (id, onAnswer) => binding.watchTraffic(id, TRAFFIC_MS, onAnswer),
     watchAdapters: (id, onAnswer) => binding.watchAdapters(id, ADDRESSES_MS, onAnswer),
     retry: binding.retry,
     rename: binding.rename,
     orcaVersion: binding.orcaVersion,
     minutes: binding.minutes,
-    coreMinutes: binding.coreMinutes
+    coreMinutes: binding.coreMinutes,
+    gpuMinutes: binding.gpuMinutes
   }
 }

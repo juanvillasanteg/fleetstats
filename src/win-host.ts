@@ -30,8 +30,8 @@
 //          Win32_Volume, DriveType 3; System.IO.DriveInfo's fixed drives where CIM cannot answer),
 //          at most 32: where it is mounted, its label, its size and the space free on it; never a
 //          network or removable drive, so a mapped share that has gone away cannot hold it up
-//   gpu    a row for each GPU: its name; its memory, from what Windows writes in the registry
-//          about it and from the "GPU Adapter Memory" counters; and its utilisation between this
+//   gpu    a row for each GPU: its name, and of what kind it is; its memory, from what Windows writes in
+//          the registry about it and from the "GPU Adapter Memory" counters; and its utilisation between this
 //          request and the one before, from the "GPU Engine" counters (Windows 10 1709 and
 //          later), so there is none in the first answer. A GPU has several engines (3D, copy,
 //          video decode, ...), each with one counter per process using it: an engine's figure is
@@ -273,7 +273,7 @@ function FmCards {
         if ($null -eq $luid -or $null -eq $size -or $maker -eq 5140) { continue }
         $at = '0x{0:x8}_0x{1:x8}' -f ($luid -shr 32), ($luid -band 4294967295)
         if (-not $own.ContainsKey($at)) { continue }
-        $r = @{ i = $at; v = $maker; n = $a.GetValue('Description'); d = @($own[$at], $size); s = @([long]$lent[$at], $a.GetValue('SharedSystemMemory')) }
+        $r = @{ i = $at; v = $maker; t = $a.GetValue('AdapterType'); n = $a.GetValue('Description'); d = @($own[$at], $size); s = @([long]$lent[$at], $a.GetValue('SharedSystemMemory')) }
         if ($maker -eq ${NVIDIA_VENDOR}) { $r.b = $global:fmPlaces[[string]$luid] }
         $r
       } finally { $a.Close() }

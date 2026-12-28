@@ -3,7 +3,7 @@
 import type { OrcaWorkerApi } from 'orca/worker'
 import { MemoryAlerts, type AlertNotice } from './alerts.ts'
 import { BEACON_INTERVAL_MS, encodeBeacon } from './beacon.ts'
-import { PanelBridge } from './bridge.ts'
+import { gpusWithin, PanelBridge } from './bridge.ts'
 import { localAnswer, remoteAnswer, unavailableAnswer } from './process-answer.ts'
 import { encodeProcessLine, PROCESS_INTERVAL_MS } from './process-line.ts'
 import type { ProcessTable } from './processes.ts'
@@ -410,6 +410,11 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       const id = idAsked(input)
       return { machineId: id, cores: activePoller.coresOf(id) }
     }),
+    orca.panels.handle('fleet.gpus', (input) => {
+      const id = idAsked(input)
+      const use = activePoller.gpusOf(id)
+      return { machineId: id, gpus: use && gpusWithin(use) }
+    }),
     // Nor these, which are six hours: when a panel shows more than the half hour it always has.
     orca.panels.handle('fleet.minutes', (input) => {
       const id = idAsked(input)
@@ -418,6 +423,10 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     orca.panels.handle('fleet.coreMinutes', (input) => {
       const id = idAsked(input)
       return { machineId: id, minutes: activePoller.coreMinutesOf(id, ...minutesAsked(input)) }
+    }),
+    orca.panels.handle('fleet.gpuMinutes', (input) => {
+      const id = idAsked(input)
+      return { machineId: id, minutes: activePoller.gpuMinutesOf(id, ...minutesAsked(input)) }
     }),
     orca.panels.handle('fleet.traffic', (input) => {
       const id = idAsked(input)

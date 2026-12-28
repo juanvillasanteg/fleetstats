@@ -24,6 +24,12 @@ export const COUNT_LIMITS = {
   logLines: 400
 } as const
 
+/** The most GPUs that are told of one computer. */
+export const GPUS_MAX = 16
+/** The numbers there are for the GPUs of a computer (OtherGpu `id`), from 0 up. What is kept of each by its number has
+ *  no more than these. They are far more than its GPUs, so that one that goes leaves its own free for hours. */
+export const GPU_NUMBERS = 64
+
 /** Unicode's bidirectional controls: embeddings, overrides, isolates and the three marks. */
 const BIDI_CONTROLS = /[؜‎‏‪-‮⁦-⁩]/g
 

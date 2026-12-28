@@ -4,7 +4,7 @@ import type { TempReading } from '../../../../src/model.ts'
 import { degrees, degreesShort } from '../../text/figures.ts'
 import { say } from '../../text/index.ts'
 import { seriesOf } from '../fleet.ts'
-import { chart, graph, noteOf, oldOf, smallGraph, type Chart, type Host, type Note, type PartView } from '../view.ts'
+import { asleep as atRest, chart, graph, noteOf, oldOf, smallGraph, type Chart, type Host, type Note, type PartView } from '../view.ts'
 
 const HEIGHT = 84
 /** Its graph goes from 20 to 100 °C, or as far as it has got: from zero, all would look the same. */
@@ -34,7 +34,7 @@ function chipOf({ machine, fleet }: Host, temp: TempReading, which: 'cpu' | 'gpu
   return chart(`${which}t`, series ?? { t: machine.history.t, v: [] }, fleet, {
     title: say(`part.${which}`),
     why: say('why.temperature'),
-    note: noteOf(asleep && [say('note.asleep'), say('why.asleep')], which === 'cpu' && sensorOf(temp)),
+    note: noteOf(asleep && atRest(), which === 'cpu' && sensorOf(temp)),
     now: celsius,
     foot: FOOT,
     least: LEAST,

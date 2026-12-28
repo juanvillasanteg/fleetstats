@@ -8,7 +8,7 @@ import type { HistoryPoint, Minutes } from '../src/model.ts'
 import { frameOf, slotsOf, type Series } from '../dashboard/src/charts/slots.ts'
 import { createFleetBinding } from '../dashboard/src/data/binding.ts'
 import { coreHistory } from '../dashboard/src/data/cores.ts'
-import { CORE_MINUTES, MINUTES, pastKeeper, type Asked, type CoreMinutes } from '../dashboard/src/data/past.ts'
+import { CORE_MINUTES, GPU_MINUTES, MINUTES, pastKeeper, type Asked, type CoreMinutes } from '../dashboard/src/data/past.ts'
 import { MINUTES as CHOICES, STYLES } from '../dashboard/src/data/prefs.ts'
 import { seriesOf, recentOf, type Machine, type SeriesName } from '../dashboard/src/model/fleet.ts'
 import { divideAll, hoursOf, labelOf, plainSpec, readAt } from '../dashboard/src/model/graph.ts'
@@ -712,4 +712,18 @@ describe('the cores of a longer period', () => {
     const { of, kept } = cores(2, () => 20)
     assert.equal(of({ kept: { ...kept, count: 8 }, awaited: false }).each()[0]!.minutes, undefined)
   })
+})
+
+test('the minutes of each GPU go after those it had, and all of them are told anew when another is the first', () => {
+  const told = (rev: number, t: number[], gpus: [id: number, use: number][]) => ({ rev, t, gpus: gpus.map(([id, use]) => ({ id, mean: { gpu: t.map(() => use) }, high: { gpu: t.map(() => use) }, low: { gpu: t.map(() => use) } })) })
+  const at = (n: number): number => NOW - 30 * SEC - (30 - n) * MIN + MIN / 2
+  const { add, next } = GPU_MINUTES
+  const first = add(null, told(1, [at(0), at(1)], [[1, 10], [2, 20]]), ANY)!
+  assert.deepEqual(next(first), { since: at(1) + MIN / 2, rev: 1 })
+  // One that is not there any more, and one that has come.
+  const second = add(first, told(1, [at(2)], [[1, 11], [3, 30]]), ANY)!
+  assert.deepEqual([1, 2, 3].map((id) => second.get(id)?.mean.gpu), [[10, 10, 11], [20, 20], [30]])
+  assert.deepEqual(next(second), { since: at(2) + MIN / 2, rev: 1 })
+  assert.deepEqual([...add(second, told(2, [at(0)], [[2, 5]]), ANY)!].map(([id, { mean }]) => [id, mean.gpu]), [[2, [5]]])
+  assert.equal(add(null, told(1, [at(5)], [[1, 1]]), at(0)), null, 'none was over by then')
 })

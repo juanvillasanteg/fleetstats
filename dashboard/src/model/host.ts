@@ -70,10 +70,14 @@ const LOW_BATTERY = 20
 export const gpuName = (name: string | null | undefined): string | null =>
   modelName(name)?.replace(/^(?:NVIDIA |AMD |Intel |Apple )?(?:GeForce )?/i, '').replace(/ Graphics$/i, '') || null
 
-/** The watts its chips say they draw; null where neither says. Never the draw at the wall. */
-export function powerOf(machine: MachineView): { cpu: number | null; gpu: number | null; total: number } | null {
-  const { cpuW = null, gpuW = null } = machine.system?.power ?? {}
-  return cpuW === null && gpuW === null ? null : { cpu: cpuW, gpu: gpuW, total: (cpuW ?? 0) + (gpuW ?? 0) }
+/** The watts its chips say they draw; null where none says. Never the draw at the wall. Those of its GPUs are of all
+ *  that say them, and not known while one of them does not. `gpus`: what they are called, as one or as several. */
+export function powerOf(machine: MachineView): { cpu: number | null; gpu: number | null; total: number; gpus: 'part.gpu' | 'part.gpus' } | null {
+  const { cpuW = null, gpuW = null, gpusW } = machine.system?.power ?? {}
+  const gpu = gpusW === undefined ? gpuW : gpusW
+  // The first one may be one that does not say them.
+  const areSeveral = gpusW !== undefined && (gpuW !== null || (machine.system?.gpus ?? []).filter(({ watts }) => watts !== undefined).length > 1)
+  return cpuW === null && gpu === null ? null : { cpu: cpuW, gpu, total: (cpuW ?? 0) + (gpu ?? 0), gpus: areSeveral ? 'part.gpus' : 'part.gpu' }
 }
 
 export function batteryOf(reading: BatteryReading | null | undefined): Battery | null {
@@ -182,7 +186,7 @@ export function cardOf(machine: Machine, fleet: Fleet, coming: Age | null = null
     facts: live ? factsOf(machine, guest, graphs) : [],
     watts: power && {
       value: watts(power.total),
-      words: joined([some(power.cpu, (value) => `${say('part.cpu')} ${watts(value)}`), some(power.gpu, (value) => `${say('part.gpu')} ${watts(value)}`)])
+      words: joined([some(power.cpu, (value) => `${say('part.cpu')} ${watts(value)}`), some(power.gpu, (value) => `${say(power.gpus)} ${watts(value)}`)])
     },
     battery: live && !guest ? batteryOf(machine.system?.battery) : null,
     more: moreOf(machine, fleet.now) !== null

@@ -39,7 +39,9 @@ import {
 } from '../src/linux-system.ts'
 import { FIXED_MS } from '../src/battery.ts'
 import type { ExecFile } from '../src/mac-memory.ts'
-import { biggestGpu, heldTemp, QUICK_MS, SYSTEM_CADENCE, SYSTEM_MAX_AGE, WATCHED_CADENCE_MS } from '../src/mac-system.ts'
+import { biggestGpu } from '../src/gpus.ts'
+import { SYSTEM_MAX_AGE } from '../src/held.ts'
+import { heldTemp, QUICK_MS, SYSTEM_CADENCE, WATCHED_CADENCE_MS } from '../src/mac-system.ts'
 import type { SystemReader } from '../src/sampler.ts'
 import { answered, fixtureText, flush, gpuFiles } from './helpers.ts'
 
@@ -654,7 +656,7 @@ describe('LinuxSystemReader', () => {
       },
       exec: async (file, args) => {
         pc.state.runs.push([file, ...args])
-        return { error: null, stdout: '55\n' }
+        return { error: null, stdout: '55, 50, 60, 1024, 8192, Example, 00000000:01:00.0\n' }
       },
       mono: () => pc.state.t,
       statfs: () => pc.state.space,
@@ -1069,7 +1071,7 @@ describe('LinuxSystemReader', () => {
     assert.equal(pc.readsOf('/sys/class/hwmon/hwmon3/temp1_input'), 0, 'not a CPU or a GPU: not read')
     // NVIDIA's driver: its temperature comes with its utilisation, in the one run.
     pc.files.set('/proc/driver/nvidia/version', 'NVRM version: NVIDIA UNIX x86_64 Kernel Module  999.99\n')
-    pc.state.smi = '30, 66\n'
+    pc.state.smi = '30, 66, [N/A], 1024, 8192\n'
     pc.state.t = SYSTEM_CADENCE.gpuMs
     await pc.reader.refresh()
     assert.equal(pc.state.runs.length, 1)
@@ -1634,18 +1636,16 @@ describe('a computer with more than one GPU', () => {
     pc.amd(0, 2, 100, 82)
     pc.amd(1, 16, 0, 36)
     assert.deepEqual(await pc.shown(0), { ...AMD, percent: 0, celsius: 36 })
-    pc.state.reads.length = 0
     pc.amd(0, 2, 1, 44)
     pc.amd(1, 16, 88, 69)
     assert.deepEqual(await pc.shown(NEXT), { ...AMD, percent: 88, celsius: 69 })
-    assert.deepEqual(pc.state.reads.filter((path) => /card0\/|hwmon1\//.test(path)).sort(), ['/sys/class/drm/card0/device/mem_info_vram_total', '/sys/class/drm/card0/device/power/runtime_status', '/sys/class/hwmon/hwmon1/name'], 'the other is asked nothing that would keep it awake')
   })
 
   test('the only one there is: nothing is read to choose it', async () => {
     const pc = manyGpus()
     pc.amd(0, 16, 55, 61)
     assert.deepEqual(await pc.shown(0), { ...AMD, percent: 55, celsius: 61 })
-    assert.deepEqual([...pc.state.reads, ...pc.state.lists].filter((path) => path.startsWith('/sys/class/drm')).sort(), ['/sys/class/drm', '/sys/class/drm/card0/device/gpu_busy_percent', '/sys/class/drm/card0/device/power/runtime_status'])
+    assert.deepEqual([...pc.state.reads, ...pc.state.lists].filter((path) => path.startsWith('/sys/class/drm')).sort(), ['/sys/class/drm', '/sys/class/drm/card0/device/device', '/sys/class/drm/card0/device/gpu_busy_percent', '/sys/class/drm/card0/device/power/runtime_status'])
   })
 
   test('several of NVIDIA: the biggest by itself, with nothing added up; the first of two alike', async () => {
@@ -1679,7 +1679,7 @@ describe('a computer with more than one GPU', () => {
     pc.amd(0, 0.5, 64, 70)
     pc.amd(1, 8, 99, 88, 'suspended')
     assert.deepEqual(await pc.shown(0), { ...AMD, percent: 0, celsius: null, asleep: true })
-    assert.deepEqual(pc.state.reads.filter((path) => /card1\/|hwmon2\//.test(path)).sort(), ['/sys/class/drm/card1/device/mem_info_vram_total', '/sys/class/drm/card1/device/power/runtime_status', '/sys/class/hwmon/hwmon2/device/power/runtime_status', '/sys/class/hwmon/hwmon2/name'])
+    assert.deepEqual(pc.state.reads.filter((path) => /card1\/|hwmon2\//.test(path)).sort(), ['/sys/class/drm/card1/device/device', '/sys/class/drm/card1/device/mem_info_vram_total', '/sys/class/drm/card1/device/power/runtime_status', '/sys/class/hwmon/hwmon2/device/power/runtime_status', '/sys/class/hwmon/hwmon2/name'])
     pc.amd(1, 8, 35, 58)
     assert.deepEqual(await pc.shown(NEXT), { ...AMD, percent: 35, celsius: 58 })
   })
@@ -1693,7 +1693,8 @@ describe('a computer with more than one GPU', () => {
     pc.nvidia('41', '0, 30, 5, 10, 4096, NVIDIA T400', 'suspended')
     assert.deepEqual(await pc.shown(NEXT), { ...RTX, percent: 40, celsius: 60, watts: 80 })
     assert.equal(pc.state.runs.length, 1)
-    assert.deepEqual(await pc.shown(SYSTEM_MAX_AGE.gpuMs + 1), { percent: 0, name: 'NVIDIA T400', gib: null, celsius: null, asleep: true, watts: null }, 'then it is the other, as its own')
+    assert.deepEqual(await pc.shown(SYSTEM_MAX_AGE.gpuMs + 1), { percent: null, name: null, gib: null, celsius: null, asleep: false, watts: null }, 'and the first is not another because of that')
+    assert.deepEqual(pc.reader.snapshot()!.gpus, [{ id: 1, percent: 0, name: 'NVIDIA T400', asleep: true }, { id: 2, percent: 64, celsius: 70 }])
   })
 
   test("nvidia-smi that fails: its last figures are carried, on WSL too, and then the processor's own are shown, if it has them", async () => {
@@ -1754,14 +1755,14 @@ describe('a computer with more than one GPU', () => {
     assert.deepEqual(await pc.shown(NEXT), { ...RTX, percent: 35, gib: null, celsius: 58, watts: 75 }, 'how much of it is in use is not known')
   })
 
-  test('NVIDIA ones that are known to be smaller are not asked again, which would keep them awake', async () => {
+  test('NVIDIA ones that are smaller are the others, and a bigger one that comes is the first', async () => {
     const pc = manyGpus()
     pc.amd(0, 24, 3, 41)
     pc.nvidia('01', '99, 80, 200, 7000, 8192, NVIDIA GeForce RTX 3070')
     for (const t of [0, NEXT, 2 * NEXT, 3 * NEXT]) assert.deepEqual(await pc.shown(t), { ...AMD, percent: 3, celsius: 41 })
-    assert.equal(pc.state.runs.length, 1, 'once, to know how big it is')
     pc.nvidia('41', '50, 60, 300, 9000, 32768, NVIDIA RTX 5000 Ada Generation')
     assert.deepEqual(await pc.shown(4 * NEXT), { percent: 50, name: 'NVIDIA RTX 5000 Ada Generation', gib: 32, celsius: 60, asleep: false, watts: 300 }, 'a new one is')
+    assert.deepEqual(pc.reader.snapshot()!.gpus!.map(({ id, percent, celsius }) => [id, percent, celsius]), [[0, 3, 41], [1, 99, 80]])
   })
 
   test('another GPU from now on: nothing is carried from the one before', async () => {
@@ -1770,5 +1771,161 @@ describe('a computer with more than one GPU', () => {
     await pc.shown(0)
     pc.nvidia('41', '7, [N/A], [N/A], 100, 16384, NVIDIA GeForce RTX 4080')
     assert.deepEqual(await pc.shown(NEXT), { ...RTX, percent: 7, celsius: null, watts: null }, 'a bigger one, plugged in, that does not say all yet')
+  })
+
+  /** What is said of the others after a reading at `t`. */
+  const others = async (pc: ReturnType<typeof manyGpus>, t: number, watched = false) => {
+    pc.state.t = t
+    await pc.reader.refresh(watched)
+    return pc.reader.snapshot()!.gpus
+  }
+  const T400 = '3, 40, 9, 512, 4096, NVIDIA T400'
+  const FOUR = '40, 60, 80, 2048, 16384, NVIDIA GeForce RTX 4080'
+
+  test('the others: each with its own use, memory, temperature and watts, and always in the same order', async () => {
+    const pc = manyGpus()
+    pc.amd(0, 0.5, 64, 70)
+    pc.nvidia('01', T400)
+    pc.nvidia('41', FOUR)
+    const small = { id: 1, percent: 3, name: 'NVIDIA T400', vram: { used: 512 * 2 ** 20, total: 4 * 2 ** 30 }, celsius: 40, watts: 9 }
+    await others(pc, 0)
+    assert.deepEqual(await others(pc, NEXT), [small, { id: 2, percent: 64, celsius: 70 }])
+    assert.equal(pc.reader.snapshot()!.gpu!.id, undefined, 'the first there was')
+    pc.nvidia('01', T400.replace('3, 40, 9', '99, 80, 30'))
+    pc.nvidia('41', FOUR.replace('40, 60', '0, 30'))
+    assert.deepEqual(await others(pc, 2 * NEXT), [{ ...small, percent: 99, celsius: 80, watts: 30 }, { id: 2, percent: 64, celsius: 70 }], 'whichever works')
+    assert.equal(pc.state.runs.length, 3, 'one answer for all of them')
+    assert.deepEqual(pc.reader.snapshot()!.power, { cpuW: null, gpuW: 80, gpusW: 110 }, 'that of AMD does not say what it draws')
+  })
+
+  test('with only one there are no others, nor a number for it', async () => {
+    const pc = manyGpus()
+    pc.nvidia('01', FOUR)
+    assert.equal(await others(pc, 0), undefined)
+    assert.deepEqual(Object.keys(pc.reader.snapshot()!.gpu!), ['percent', 'vram', 'name'])
+  })
+
+  test("a laptop's: the processor's own is read while the other sleeps, which is asked nothing", async () => {
+    const pc = manyGpus()
+    pc.amd(0, 0.5, 64, 70)
+    pc.nvidia('01', '40, 60, 80, 2048, 8192, NVIDIA GeForce RTX 4060 Laptop GPU', 'suspended')
+    await others(pc, 0)
+    for (let t = 0; t <= 2 * NEXT; t += WATCHED_CADENCE_MS) assert.deepEqual(await others(pc, t, true), [{ id: 1, percent: 64, celsius: 70 }])
+    assert.deepEqual([pc.state.runs, pc.reader.snapshot()!.gpu!.percent, pc.reader.snapshot()!.temp!.gpuOff], [[], 0, true])
+    assert.deepEqual([...new Set(pc.state.reads.filter((path) => path.startsWith('/sys/bus/pci')))], ['/sys/bus/pci/devices/0000:01:00.0/power/runtime_status'])
+  })
+
+  test('another that sleeps says so and is not woken; and one that may go to sleep is left in peace to do it', async () => {
+    const pc = manyGpus()
+    pc.amd(0, 16, 20, 50)
+    pc.amd(1, 8, 99, 88, 'suspended')
+    const control = (how: string): void => ['/sys/class/drm/card1', '/sys/class/hwmon/hwmon2'].forEach((path) => pc.files.set(`${path}/device/power/control`, `${how}\n`))
+    control('auto')
+    assert.deepEqual(await others(pc, 0), [{ id: 1, percent: 0, asleep: true }])
+    const asked = () => [pc.readsOf('/sys/class/drm/card1/device/gpu_busy_percent'), pc.readsOf('/sys/class/hwmon/hwmon2/temp1_input')]
+    assert.deepEqual(asked(), [0, 0])
+    pc.amd(1, 8, 99, 88)
+    await others(pc, NEXT)
+    const before = asked()
+    for (let t = NEXT + WATCHED_CADENCE_MS; t < 2 * NEXT; t += WATCHED_CADENCE_MS) assert.equal((await others(pc, t, true))![0]!.percent, 99)
+    assert.deepEqual(asked(), before, 'a panel shows it: every 5 s would keep it awake')
+    await others(pc, 2 * NEXT, true)
+    assert.deepEqual(asked(), before.map((times) => times + 1))
+    // Nothing puts this one to sleep.
+    control('on')
+    await others(pc, 2 * NEXT + WATCHED_CADENCE_MS, true)
+    assert.deepEqual(asked(), before.map((times) => times + 2))
+  })
+
+  test('one that is unplugged goes at once with all that was known of it, and what comes in its place is another', async () => {
+    const pc = manyGpus()
+    pc.amd(0, 0.5, 64, 70)
+    pc.nvidia('41', FOUR)
+    assert.deepEqual((await pc.shown(0)).name, 'NVIDIA GeForce RTX 4080')
+    const unplug = (): void => {
+      for (const path of [...pc.files.keys()]) if (/nvidia|0000:41/.test(path)) pc.files.delete(path)
+      pc.state.smi = null
+    }
+    unplug()
+    assert.deepEqual(await pc.shown(NEXT), { ...AMD, percent: 64, celsius: 70 })
+    assert.deepEqual([pc.reader.snapshot()!.gpu!.id, pc.reader.snapshot()!.gpus], [1, undefined])
+    pc.nvidia('41', FOUR)
+    await pc.shown(2 * NEXT)
+    assert.deepEqual([pc.reader.snapshot()!.gpu!.id, pc.reader.snapshot()!.gpus!.map(({ id }) => id)], [2, [1]], 'it may not be the same')
+  })
+
+  test('a card with the number of the one before, and of another model, is another', async () => {
+    const pc = manyGpus()
+    pc.amd(0, 16, 20, 50)
+    pc.amd(1, 8, 99, 88)
+    pc.files.set('/sys/class/drm/card1/device/device', '0x73df\n')
+    assert.equal((await others(pc, 0))![0]!.id, 1)
+    pc.files.set('/sys/class/drm/card1/device/device', '0x744c\n')
+    assert.equal((await others(pc, NEXT))![0]!.id, 2)
+  })
+
+  test('the first of two alike stays the first when another like it comes before it', async () => {
+    const pc = manyGpus()
+    pc.nvidia('41', FOUR)
+    await pc.shown(0)
+    pc.nvidia('01', FOUR.replace('40, 60', '7, 33'))
+    pc.state.smi = ['7, 33, 80, 2048, 16384, NVIDIA GeForce RTX 4080, 00000000:01:00.0', '40, 60, 80, 2048, 16384, NVIDIA GeForce RTX 4080, 00000000:41:00.0'].join('\n')
+    assert.equal((await pc.shown(NEXT)).percent, 40)
+    assert.deepEqual(pc.reader.snapshot()!.gpus!.map(({ id, percent }) => [id, percent]), [[1, 7]])
+  })
+
+  test('what the kernel lists, once with no answer, as over SSH: the only GPU goes on as it was, beside a card that says nothing', async () => {
+    const pc = manyGpus()
+    pc.nvidia('01', FOUR)
+    // The processor's own graphics, whose driver gives no figure.
+    pc.files.set('/sys/class/drm/card0/device/power/runtime_status', 'active\n')
+    const was = await pc.shown(0)
+    const files = [...pc.files]
+    for (const [path] of files) if (!path.startsWith('/sys/class/hwmon')) pc.files.delete(path)
+    assert.deepEqual(await pc.shown(NEXT), was, 'as when a file cannot be read')
+    for (const [path, text] of files) pc.files.set(path, text)
+    assert.deepEqual([await pc.shown(2 * NEXT), pc.reader.snapshot()!.gpu!.id], [was, undefined])
+  })
+
+  test('one of several that nvidia-smi says nothing of once is not another when it does', async () => {
+    const pc = manyGpus()
+    for (const bus of ['01', '41', '81']) pc.nvidia(bus, FOUR)
+    const all = pc.state.smi!
+    const told = async (t: number, smi = all) => {
+      pc.state.smi = smi
+      return (await others(pc, t))!.map(({ id, ageMs = 0, watts }) => [id, ageMs, watts])
+    }
+    assert.deepEqual(await told(0), [[1, 0, 80], [2, 0, 80]])
+    const without = all.split('\n').filter((line) => !line.includes(':41:')).join('\n')
+    const drawn = () => pc.reader.snapshot()!.power!.gpusW
+    assert.deepEqual([await told(NEXT, without), drawn()], [[[1, NEXT, 80], [2, 0, 80]], 240])
+    assert.deepEqual([await told(2 * NEXT), drawn()], [[[1, 0, 80], [2, 0, 80]], 240])
+    // For so long that nobody knows what it draws: not that all of them draw less.
+    for (const n of [3, 4, 5]) await told(n * NEXT, without)
+    assert.deepEqual([drawn(), pc.reader.snapshot()!.power!.gpuW], [null, 80])
+  })
+
+  test('the sensor of one that may go to sleep is read as often as the rest of it, though each read takes a moment', async () => {
+    const pc = manyGpus()
+    pc.amd(0, 16, 20, 50)
+    pc.amd(1, 8, 99, 88)
+    for (const path of ['/sys/class/drm/card1', '/sys/class/hwmon/hwmon2']) pc.files.set(`${path}/device/power/control`, 'auto\n')
+    const readAt: number[] = []
+    const get = pc.files.get.bind(pc.files)
+    let start = 0
+    pc.files.get = (path) => {
+      pc.state.t += 2
+      if (path === '/sys/class/hwmon/hwmon2/temp1_input') readAt.push(start)
+      return get(path)
+    }
+    for (start = 0; start <= 4 * NEXT; start += WATCHED_CADENCE_MS) await others(pc, start, true)
+    // The first time it is not known yet whose it is.
+    assert.deepEqual(readAt.filter((t) => t >= NEXT), [1, 2, 3, 4].map((n) => n * NEXT))
+  })
+
+  test('as many as sixteen', async () => {
+    const pc = manyGpus()
+    for (let n = 1; n <= 20; n += 1) pc.nvidia(n.toString(16).padStart(2, '0'), FOUR)
+    assert.equal((await others(pc, 0))!.length, 15)
   })
 })

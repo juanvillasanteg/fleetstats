@@ -2,7 +2,7 @@ import { assert, describe, test } from 'orca/testing'
 import { FAST_LINGER_MS, FleetPoller, LOCAL_ID, type PollerDeps } from '../src/poller.ts'
 import { readSettings } from '../src/settings.ts'
 import { encodeBeacon } from '../src/beacon.ts'
-import type { About, LocalSample } from '../src/model.ts'
+import type { About, LocalSample, MacSystem } from '../src/model.ts'
 import { sshReader } from '../src/ssh.ts'
 import {
   beaconLogs,
@@ -621,16 +621,23 @@ describe('tiers and the beacon', () => {
     assert.ok(t.poller.coresOf('env-a'))
   })
 
-  test('what a machine is stays while it says no more of it, and until its worker starts again', async () => {
+  /** A machine whose worker has said each of these of it, in lines that are new each time, 5 s apart. */
+  function sayingMachine(says: () => Partial<LocalSample>[]) {
     const t = setup({ envs: [env] })
     t.state.plugins.set('env-a', runningPlugin())
-    let run = 'run-a'
+    let run = 0
     let seq = 0
-    let about: About | undefined = { system: 'Example Linux 12' }
     t.state.logs.set('env-a', () => {
-      const at = t.time.now() + SKEW
-      return envelope({ lines: [{ ts: at, line: encodeBeacon(localSample({ t: at, about }), { run, seq: (seq += 1), intervalMs: 5_000 }) }] })
+      const now = t.time.now() + SKEW
+      const lines = says().map((one, i, all) => ({ at: now - (all.length - 1 - i) * 5_000, one }))
+      return envelope({ lines: lines.map(({ at, one }) => ({ ts: at, line: encodeBeacon(localSample({ t: at, ...one }), { run: `run-${run}`, seq: (seq += 1), intervalMs: 5_000 }) })) })
     })
+    return { t, startAgain: () => (run += 1) }
+  }
+
+  test('what a machine is stays while it says no more of it, and until its worker starts again', async () => {
+    let about: About | undefined = { system: 'Example Linux 12' }
+    const { t, startAgain } = sayingMachine(() => [{ about }])
     const said = async () => {
       t.time.advance(400_000)
       await t.poller.runOnce()
@@ -643,10 +650,140 @@ describe('tiers and the beacon', () => {
     about = { system: 'Example Linux 13' }
     assert.deepEqual(await said(), about)
     // Another worker, of another version perhaps: only what it says.
-    run = 'run-b'
+    startAgain()
     about = undefined
     assert.equal(await said(), undefined)
     assert.ok(!('about' in t.machine('env-a')!.state.host))
+  })
+
+  type Gpus = Pick<MacSystem, 'gpu' | 'gpus' | 'power'>
+  /** A machine whose worker says this of its GPUs. */
+  function gpuMachine() {
+    let gpus: Gpus[] = []
+    const { t, startAgain } = sayingMachine(() => gpus.map((one) => ({ system: { net: null, disk: null, battery: null, ...one } })))
+    const read = async (...said: Gpus[]): Promise<void> => {
+      gpus = said
+      t.time.advance(20_000)
+      t.poller.heartbeat()
+      await t.drain()
+    }
+    const known = (figure: 'gpu' | 'gw'): number[] => t.machine('env-a')!.history.all().flatMap(({ [figure]: value }) => (typeof value === 'number' ? [value] : []))
+    const others = () => Object.fromEntries((t.poller.gpusOf('env-a')?.gpus ?? []).map(({ id, gpu }) => [id, gpu.filter((value) => value !== null)]))
+    return {
+      t, read, known, startAgain,
+      /** After this reading, how busy its first GPU has been, and each of the others by its number. */
+      after: async (...said: Gpus[]) => read(...said).then(() => [known('gpu'), others()])
+    }
+  }
+
+  test('the GPUs of a machine: its worker starts again and numbers them anew, and what each did goes to no other', async () => {
+    const { t, startAgain, after } = gpuMachine()
+    const two: Gpus = { gpu: { percent: 80, name: 'One' }, gpus: [{ id: 1, percent: 10, name: 'Two' }] }
+    await after(two)
+    assert.deepEqual(await after(two), [[80, 80], { 1: [10, 10] }])
+    // The same two, listed in another order.
+    const rev = t.poller.historyRevision()
+    startAgain()
+    assert.deepEqual(await after({ gpu: { percent: 81, name: 'One', id: 1 }, gpus: [{ id: 0, percent: 11, name: 'Two' }] }), [[80, 80, 81], { 0: [11] }])
+    assert.ok(t.poller.historyRevision() > rev, 'a panel is told that what it has has changed')
+    // Another by its name; and one of two alike, which may be the other.
+    startAgain()
+    const twins: Gpus = { gpu: { percent: 5, name: 'Three' }, gpus: [{ id: 1, percent: 6, name: 'Three' }] }
+    assert.deepEqual(await after(twins), [[5], { 1: [6] }])
+    startAgain()
+    assert.deepEqual(await after(two), [[80], { 1: [10] }])
+    // Its first readings say nothing of any GPU, as on Windows: it is not known yet whether it is the same.
+    startAgain()
+    await after({ gpu: null })
+    assert.deepEqual(await after({ gpu: { percent: 44, name: 'Four' } }), [[44], {}])
+    startAgain()
+    await after({ gpu: null })
+    assert.deepEqual(await after({ gpu: { percent: 45, name: 'Four' } }), [[44, 45], {}])
+  })
+
+  test('the only GPU of a machine keeps what it did when its worker starts again, whatever it is called and whenever that is known', async () => {
+    const names = {
+      'that comes a reading late, as on a Mac': ['One', undefined, 'One', 'One'],
+      'that is not known until it wakes': ['One', ...Array<undefined>(9).fill(undefined), 'One'],
+      'that was not known before': [undefined, 'One', 'One'],
+      'that never is': [undefined, undefined, undefined],
+      'that its driver has changed': ['One', 'One (TM)', 'One (TM)'],
+      'that comes late and is another': ['One', undefined, 'One (TM)']
+    }
+    for (const [why, [before, ...since]] of Object.entries(names)) {
+      const { startAgain, after } = gpuMachine()
+      let did = await after({ gpu: { percent: 80, name: before } })
+      startAgain()
+      for (const name of since) did = await after({ gpu: { percent: 81, name } })
+      assert.deepEqual(did, [[80, ...since.map(() => 81)], {}], why)
+    }
+  })
+
+  test('of several, the first keeps what it did only once its name says that it is the same', async () => {
+    const other = { id: 1, percent: 10, name: 'Two' }
+    const first = async (...names: (string | undefined)[]) => {
+      const { startAgain, after } = gpuMachine()
+      await after({ gpu: { percent: 80, name: 'One' }, gpus: [other] })
+      startAgain()
+      let did = await after({ gpu: { percent: 81, name: names[0] }, gpus: [other] })
+      for (const name of names.slice(1)) did = await after({ gpu: { percent: 81, name }, gpus: [other] })
+      return (did[0] as number[])[0]
+    }
+    assert.equal(await first(undefined, 'One'), 80, 'it comes a reading late')
+    assert.equal(await first(undefined, 'Three'), 81, 'and is another')
+    assert.equal(await first(undefined, undefined), 80, 'nobody can say yet')
+    assert.equal(await first(...Array<undefined>(8).fill(undefined)), 81, 'nor ever: it is not told as if it were')
+  })
+
+  test('what the only GPU did is not that of another which is read before it, once its worker has started again', async () => {
+    const { startAgain, after } = gpuMachine()
+    await after({ gpu: { percent: 80, name: 'Big' } })
+    startAgain()
+    // `nvidia-smi` has not answered yet.
+    await after({ gpu: { percent: 3, name: 'Small' } })
+    assert.deepEqual(await after({ gpu: { percent: 82, name: 'Big', id: 1 }, gpus: [{ id: 0, percent: 4, name: 'Small' }] }), [[82], { 0: [4] }])
+  })
+
+  test('nor when what its worker said since it started again is read all at once', async () => {
+    const small: Gpus = { gpu: { percent: 3, name: 'Small' } }
+    const both: Gpus = { gpu: { percent: 82, name: 'Big', id: 1 }, gpus: [{ id: 0, percent: 4, name: 'Small' }] }
+    const { startAgain, after } = gpuMachine()
+    await after({ gpu: { percent: 80, name: 'Big' } })
+    startAgain()
+    assert.deepEqual(await after(small, both, both), [[82, 82], { 0: [4, 4] }])
+  })
+
+  test('an update that tells of more GPUs: the first keeps what it did if it is the same, and takes nothing of the one that was told before', async () => {
+    const both: Gpus = { gpu: { percent: 82, name: 'Dedicated' }, gpus: [{ id: 1, percent: 3, name: 'Built in' }] }
+    for (const [before, did] of [['Dedicated', [80, 82, 82]], ['Built in', [82, 82]]] as const) {
+      const { startAgain, after } = gpuMachine()
+      await after({ gpu: { percent: 80, name: before } })
+      startAgain()
+      await after({ gpu: null })
+      assert.deepEqual(await after(both, both), [did, { 1: [3, 3] }], before)
+    }
+  })
+
+  test('the watts of the GPUs of a machine: once it says those of all of them, what there was of one is not made up to be that', async () => {
+    const [alone, all] = [{ cpuW: 20, gpuW: 200 }, { cpuW: 20, gpuW: 210, gpusW: 260 }]
+    const gpu = { percent: 80, name: 'One' }
+    const { startAgain, read, known } = gpuMachine()
+    // An earlier version, which has several and tells of one; and then this one, which says them a reading late.
+    await read({ gpu, power: alone })
+    startAgain()
+    await read({ gpu, gpus: [{ id: 1, percent: 10, name: 'Two' }] })
+    assert.deepEqual(known('gw'), [])
+    await read({ gpu, gpus: [{ id: 1, percent: 10, name: 'Two', watts: 50 }], power: all })
+    assert.deepEqual([known('gw'), known('gpu')], [[260], [80, 80, 80]])
+    // The same when it starts again, and while one is not known.
+    startAgain()
+    await read({ gpu, power: { ...all, gpusW: null } })
+    await read({ gpu, power: all })
+    assert.deepEqual(known('gw'), [260, 260])
+    // One that is unplugged and another that comes while it is read: at each moment it was what there was.
+    await read({ gpu, power: alone })
+    await read({ gpu, power: all })
+    assert.deepEqual(known('gw'), [260, 260, 200, 260])
   })
 
   test('a beacon older than three intervals on the remote clock is stale: basic tier', async () => {

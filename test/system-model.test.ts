@@ -31,6 +31,8 @@ describe('history', () => {
   test('watts: a column for the CPU\'s and one for the GPU\'s, to 0.1, only where read', () => {
     assert.deepEqual(systemPointOf({ ...SYSTEM, power: { cpuW: 14.44, gpuW: null } }).cw, 14.44)
     assert.equal('gw' in systemPointOf({ ...SYSTEM, power: { cpuW: 14.44, gpuW: null } }), false)
+    // Of several GPUs, what they all draw; and nothing while that is not known, though the first says its own.
+    assert.deepEqual([260, null].map((gpusW) => systemPointOf({ ...SYSTEM, power: { cpuW: 14, gpuW: 200, gpusW } }).gw), [260, undefined])
     assert.equal('cw' in systemPointOf(SYSTEM), false)
     const cols = toColumns([{ t: 1, cpu: 1, mem: 2, cw: 14.44, gw: 212.36 }, { t: 2, cpu: 1, mem: 2 }])
     assert.deepEqual([cols.cw, cols.gw], [[14.4, null], [212.4, null]])

@@ -357,6 +357,7 @@ if (SHELLS.length > 0 && !mac) {
       assert.deepEqual(await shown(), [0, undefined, undefined, 36, undefined], "AMD's two: the smaller works")
       amd(0, 2, 1, 44)
       amd(1, 16, 88, 69)
+      put('/sys/class/drm/card0/device/device', '0x73df')
       assert.deepEqual(await shown(), [88, undefined, undefined, 69, undefined], "AMD's two: the bigger works")
       nvidia('01')
       const says = (line: string): void => put('/usr/bin/nvidia-smi', `#!/bin/sh\necho '${line}, 1024, 24576, NVIDIA GeForce RTX 4090, 00000000:01:00.0'`, 0o755)

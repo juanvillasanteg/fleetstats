@@ -3,11 +3,11 @@
   import type { Snippet } from 'svelte'
   import type { Figure, Note } from '../../model/view.ts'
   import Hint from '../Hint.svelte'
-  let { title, note, longest, figure = null, idle, children }: { title: Note; note?: Note; /** The longest that the note can be: it always has its room, and what is beside it gives way. */ longest?: string; figure?: Figure | null; /** What goes there while the note is empty. */ idle?: Snippet; children?: Snippet } = $props()
+  let { title, named = false, note, longest, figure = null, idle, children }: { title: Note; /** It is a name of any length: it gives way, and not what is beside it. */ named?: boolean; note?: Note; /** The longest that the note can be: it always has its room, and what is beside it gives way. */ longest?: string; figure?: Figure | null; /** What goes there while the note is empty. */ idle?: Snippet; children?: Snippet } = $props()
 </script>
 
 <h2 class={[children && 'with']}>
-  <Hint note={title} class={longest && 'cut'} /><small class={['cut', longest && 'whole']} data-longest={longest}>{#if note?.text}<Hint {note} />{:else}{@render idle?.()}{/if}</small>
+  <Hint note={title} class={(named || longest) && 'cut'} /><small class={['cut', (named || longest) && 'whole']} data-longest={longest}>{#if note?.text}<Hint {note} />{:else}{@render idle?.()}{/if}</small>
   {#if figure}<b class={[figure.red && 'red']}>{figure.value}<small>{figure.unit}</small></b>{/if}
   {@render children?.()}
 </h2>
