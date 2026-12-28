@@ -84,10 +84,11 @@ const STILL_MS = 4_500
  *  The count stays the same when Windows only puts another of the same adapters first. It can too when one goes as
  *  another comes, but then the counters of the one that goes stop. */
 const ADAPTER_MS = 10 * 60_000
-/** The least there is between two lists made because the count is another. Virtual machines and containers can
- *  change it again and again: at worst that is 6 lists a minute, under 1% of one core with 11 adapters. A network
- *  that takes some seconds to connect, first its address and then its gateway, is seen whole by then. */
-const RECOUNT_MS = 10_000
+/** The least there is between two lists made because the count is another or the counters stop. Virtual machines and
+ *  containers can change that count again and again, and a quiet network stops now and then: at worst that is 6
+ *  lists a minute, under 1% of one core with 11 adapters. A network that takes some seconds to connect, first its
+ *  address and then its gateway, is seen whole by then. */
+const LISTS_APART_MS = 10_000
 /** How often it is looked for where they cannot be counted, while there is none. */
 const OFFLINE_MS = 30_000
 /** The memory figures are dropped once this old (a reading is every 5 s). */
@@ -569,9 +570,9 @@ export class WindowsSystemReader {
     let counters = parseNetAnswer(told)
     // One that is not connected any more is not said to be: its counters stop.
     const hasStopped = counters?.rx === last?.rx && counters?.tx === last?.tx && this.movedAt > soughtAt && now - this.movedAt >= STILL_MS
+    const isAnother = count !== null && countIn(told) !== count
     const wentBack = counters && last && (counters.rx < last.rx || counters.tx < last.tx)
-    const isAnother = count !== null && countIn(told) !== count && due(soughtAt, now, RECOUNT_MS)
-    if (isDue || (found && !counters) || hasStopped || wentBack || isAnother) {
+    if (isDue || (found && !counters) || wentBack || ((hasStopped || isAnother) && due(soughtAt, now, LISTS_APART_MS))) {
       const answer = await this.ask('net')
       counters = parseNetAnswer(answer)
       // One that failed is asked again with the next reading.

@@ -579,6 +579,15 @@ describe('WindowsSystemReader', () => {
     }
   })
 
+  test('nor does a network so quiet that it stops all the time', async () => {
+    for (const step of [1_000, 5_000]) {
+      const win = counting()
+      // It moves something every 6 s, and nothing in between.
+      await readNet(win, 0, 60_000, step, (t) => void (win.state.net = busy('Wi-Fi', t - (t % 6_000))))
+      assert.ok(win.count('net') <= 7, `${win.count('net')} times, every ${step} ms`)
+    }
+  })
+
   test('one that goes as another comes, with as many as there were, is seen as it stops or is not there', async () => {
     for (const isThere of [true, false]) {
       const win = counting()
