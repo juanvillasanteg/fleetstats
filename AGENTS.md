@@ -24,6 +24,7 @@ These are settled. Do not reopen them while working on something else.
 
 - Three levels: a sober overview, a page for each host, and a panel for each component that comes up over it. Only the component is a panel.
 - The page says how the host is now. The panel has the history and the detail.
+- The ways to add a computer, or to see more of one, are a small menu beside what opens them; with only one way there is no menu. What comes up after that, or for how a host is connected to over SSH, is one sheet as tall as what it has, and never two of them. It rests on the bottom of the panel: what comes, goes or changes in it by itself is in a `Fit`, for its height to change little by little and the buttons under that to stay where they are.
 - Bars and blue come first. Lines, pixels and the other palettes are a choice in Settings, and change every graph at once. Each palette is the same in the overview and inside a host.
 - What the network has moved each day is the exception: it is bars in every style, because a day is an amount and there is nothing between it and the next one.
 - Two tones in a bar are two parts of a whole, as User and System of the CPU. Only what fills up, as the memory, has an edge stronger than what is under it.

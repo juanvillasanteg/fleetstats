@@ -23,9 +23,9 @@ import type { Scene } from './samples.ts'
 import type { Theme } from './themes.ts'
 
 const root = (path: string): string => fileURLToPath(new URL(`../../${path}`, import.meta.url))
-/** What of the panel is on screen, and what a person has chosen in it. The page of a host is higher than a picture, so it
+/** What of the panel is on screen. The page of a host is higher than a picture, so it
  *  is in two parts: the cards that fit in it, as in any other, and the `rest`. */
-type View = { scene: Scene; host?: string; part?: string; prefs?: Record<string, unknown>; rest?: true }
+type View = { scene: Scene; host?: string; part?: string; rest?: true }
 /** That of the cover, which stands for FleetStats and has nobody else's logo, and the hosts of it that are there. */
 export const COVER = { view: { scene: 'desk' } satisfies View, hosts: ['Windows', 'render-box'] }
 const FLEET: View[] = [{ scene: 'desk' }, { scene: 'desk', host: 'linux-amd' }, { scene: 'desk', host: 'linux-amd', rest: true }]
@@ -33,8 +33,7 @@ const FLEET: View[] = [{ scene: 'desk' }, { scene: 'desk', host: 'linux-amd' }, 
 const SHOTS: { name: string; theme: Theme; views: View[] }[] = [
   { name: 'fleet-dark', theme: 'dark', views: FLEET },
   { name: 'fleet-light', theme: 'light', views: FLEET },
-  { name: 'details-dark', theme: 'dark', views: [{ scene: 'desk', host: 'local', part: 'cpu' }, { scene: 'desk', host: 'local', part: 'battery' }, { scene: 'desk', host: 'local', part: 'network' }] },
-  { name: 'styles-dark', theme: 'dark', views: [{ scene: 'desk', prefs: { style: 'lines', colors: 'vivid' } }, { scene: 'desk', prefs: { style: 'pixels', colors: 'heatmap' } }, { scene: 'desk', prefs: { minutes: 360, colors: 'cool' } }] }
+  { name: 'details-dark', theme: 'dark', views: [{ scene: 'desk', host: 'local', part: 'cpu' }, { scene: 'desk', host: 'local', part: 'battery' }, { scene: 'desk', host: 'local', part: 'network' }] }
 ]
 
 /** A picture is 1280×800, and a panel as high as three hosts need, without the half of the button that is under them. */
@@ -54,8 +53,8 @@ const PAGES: Record<Theme, { back: string; edge: string }> = {
 const layerOf = ({ host, part }: View): string => (part ? 'part' : host ? 'page' : 'overview')
 
 /** The panel as it is in Orca's sidebar, in the afternoon; on the cover, without the logos of the systems. */
-export async function open(browser: Browser, { scene, host, part, prefs }: View, theme: Theme, scale: number, isCover = false): Promise<Page> {
-  const page = await show(browser, { scene, theme, scale, ...PANEL, live: false, calm: true, clock: 'stopped', zone: 'Etc/GMT-8', css: FONT, prefs: { 'fleetstats:panel': { ...prefs, page: host ?? null, panel: part ? { host, part } : null } } })
+export async function open(browser: Browser, { scene, host, part }: View, theme: Theme, scale: number, isCover = false): Promise<Page> {
+  const page = await show(browser, { scene, theme, scale, ...PANEL, live: false, calm: true, clock: 'stopped', zone: 'Etc/GMT-8', css: FONT, prefs: { 'fleetstats:panel': { page: host ?? null, panel: part ? { host, part } : null } } })
   // What the hosts say is all read at once: with the first graph, or program, the rest is there too.
   await page.locator(`[data-layer="${layerOf({ scene, host, part })}"]`).locator('.plot path, .program-icon').first().waitFor({ state: 'attached' })
   await page.clock.runFor(2_000)

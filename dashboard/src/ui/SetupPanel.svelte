@@ -10,6 +10,7 @@
   import { chosenName, likeliest, nowOf, offered, testSaid } from '../model/ssh.ts'
   import { label } from '../model/fleet.ts'
   import { say } from '../text/index.ts'
+  import Fit from './Fit.svelte'
   import Hint from './Hint.svelte'
   import Icon from './Icon.svelte'
   import Lead from './Lead.svelte'
@@ -81,12 +82,12 @@
 
 <header class="head">
   <div class="names">
-    <!-- In one line each: what is under them stays where it is as they change. -->
+    <!-- In one line each, whatever they say. -->
     <h1 class="cut">{title}</h1>
     <p class="muted over">
       <Icon name="terminal" size={12} />
       {#if at}<span class="spoken">{say('ssh.with', { address: addressOf(at) })}</span><span class="cut" aria-hidden="true">{addressOf(at)}</span>
-      {:else}<span class="cut">{say(now?.remove ? 'menu.ssh' : panel.adding ? 'ssh.systems' : 'ssh.about')}</span>{/if}
+      {:else}<span class="cut">{say(now?.remove ? 'menu.ssh' : 'ssh.about')}</span>{/if}
     </p>
   </div>
   {#if setup.tried}<button type="button" class="act change" aria-label={say('ssh.name.changeIt')} onclick={change}>{say('ssh.name.change')}</button>
@@ -94,74 +95,77 @@
   <button type="button" class="round" data-first aria-label={say('nav.close')} onclick={() => panel.back()}><Icon name="close" /></button>
 </header>
 <main class="scroll">
-  <div class="came" role="status" tabindex="-1" bind:this={came}>
-    {#if said}
-      <SaidCard {said}>
-        {#if said.save}<button type="button" class={['act', !said.anyway && 'main']} aria-disabled={setup.keeping === 'busy'} onclick={() => finish(setup.save(said.anyway))}>{said.save}</button>{/if}
-      </SaidCard>
-    {/if}
-    {#if setup.keeping && setup.keeping !== 'busy'}<p class="about">{say(`ssh.save.${setup.keeping}`)}</p>{/if}
-  </div>
-  {#if setup.tried}
-    {#if setup.tried !== 'trying' && (!said?.save || setup.keeping === 'untested')}<button type="button" class="act again" onclick={test}>{say('ssh.test.again')}</button>{/if}
-  {:else if now && !asks}
-    <SaidCard said={now}>
-      {#if now.again}<button type="button" class={['act', setup.chosen && 'main']} aria-disabled={!setup.chosen} onclick={() => setup.chosen && test()}>{say('ssh.test.again')}</button>{/if}
-      {#if now.remove}
-        <div class="acts">
-          {#if now.change}<button type="button" class="act" bind:this={changer} onclick={change}>{say('ssh.name.changeIt')}</button>{/if}
-          <button type="button" class="act" aria-disabled={setup.keeping === 'busy'} onclick={() => finish(setup.remove())}>{now.remove}</button>
-        </div>
+  <Fit class="stack">
+    <div class="came" role="status" tabindex="-1" bind:this={came}>
+      {#if said}
+        <SaidCard {said}>
+          {#if said.save}<button type="button" class={['act', !said.anyway && 'main']} aria-disabled={setup.keeping === 'busy'} onclick={() => finish(setup.save(said.anyway))}>{said.save}</button>{/if}
+        </SaidCard>
       {/if}
-    </SaidCard>
-  {:else if setup.tab}
-    <section class="card form" bind:this={form}>
-      <Segments name={say('ssh.tabs')} options={[{ value: 'new', text: say('ssh.tab.new') }, { value: 'config', text: say('ssh.tab.config') }]} value={setup.tab} onpick={(tab) => setup.show(tab)} />
-      {#if setup.tab === 'new'}
-        {@render written('address')}
-        <div class="two">
-          {@render written('user')}
-          {@render written('port')}
-        </div>
-        {@render written('key', true)}
-        {#if setup.id === null}{@render written('called', true, setup.to ? addressOf(setup.to) : undefined)}{/if}
-      {:else}
-        <input type="text" aria-label={say('ssh.name.search')} autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="128" placeholder={say('ssh.name.search')} value={setup.searched} oninput={(event) => setup.search(event.currentTarget.value)} onkeydown={enter} />
-        {#if names.length}
-          <!-- Radios of the page itself: the arrows go through them, and Tab goes past. -->
-          <div class="names-list" role="radiogroup" aria-label={say('ssh.name.list')}>
-            {#each names as one (one)}
-              <label><input type="radio" name="ssh-alias" value={one} checked={one === picked} onchange={() => setup.search(one)} /><span class="cut">{one}</span>{#if one === first && one !== setup.chosen?.alias}<small class="cut">{say('ssh.name.like')}</small>{/if}</label>
-            {/each}
+      {#if setup.keeping && setup.keeping !== 'busy'}<p class="about">{say(`ssh.save.${setup.keeping}`)}</p>{/if}
+    </div>
+    {#if setup.tried}
+      {#if setup.tried !== 'trying' && (!said?.save || setup.keeping === 'untested')}<button type="button" class="act again" onclick={test}>{say('ssh.test.again')}</button>{/if}
+    {:else if now && !asks}
+      <SaidCard said={now}>
+        {#if now.again}<button type="button" class={['act', setup.chosen && 'main']} aria-disabled={!setup.chosen} onclick={() => setup.chosen && test()}>{say('ssh.test.again')}</button>{/if}
+        {#if now.remove}
+          <div class="acts">
+            {#if now.change}<button type="button" class="act" bind:this={changer} onclick={change}>{say('ssh.name.changeIt')}</button>{/if}
+            <button type="button" class="act" aria-disabled={setup.keeping === 'busy'} onclick={() => finish(setup.remove())}>{now.remove}</button>
           </div>
-        {:else if without}
-          <p class="about">{without}</p>
         {/if}
-      {/if}
-      <button type="button" class={['act', setup.to && 'main']} aria-disabled={!setup.to} onclick={test}>{say('ssh.test')}</button>
-      <p class="about keys"><Hint icon="security" note={{ text: say('ssh.keys'), why: '' }} /></p>
-    </section>
-  {:else if setup.known || setup.lost}
-    <section class="card"><Lead icon="warning" title={say('ssh.lost')}><span class="muted">{say('ssh.lost.about')}</span></Lead></section>
-  {/if}
+      </SaidCard>
+    {:else if setup.tab}
+      <section class="card form" bind:this={form}>
+        <Segments name={say('ssh.tabs')} options={[{ value: 'new', text: say('ssh.tab.new') }, { value: 'config', text: say('ssh.tab.config') }]} value={setup.tab} onpick={(tab) => setup.show(tab)} />
+        <Fit>
+          {#if setup.tab === 'new'}
+            {@render written('address')}
+            <div class="two">
+              {@render written('user')}
+              {@render written('port')}
+            </div>
+            {@render written('key', true)}
+            {#if setup.id === null}{@render written('called', true, setup.to ? addressOf(setup.to) : undefined)}{/if}
+          {:else}
+            <input type="text" aria-label={say('ssh.name.search')} autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="128" placeholder={say('ssh.name.search')} value={setup.searched} oninput={(event) => setup.search(event.currentTarget.value)} onkeydown={enter} />
+            {#if names.length}
+              <!-- Radios of the page itself: the arrows go through them, and Tab goes past. -->
+              <div class="names-list" role="radiogroup" aria-label={say('ssh.name.list')}>
+                {#each names as one (one)}
+                  <label><input type="radio" name="ssh-alias" value={one} checked={one === picked} onchange={() => setup.search(one)} /><span class="cut">{one}</span>{#if one === first && one !== setup.chosen?.alias}<small class="cut">{say('ssh.name.like')}</small>{/if}</label>
+                {/each}
+              </div>
+            {:else if without}
+              <p class="about">{without}</p>
+            {/if}
+          {/if}
+        </Fit>
+        <button type="button" class={['act', setup.to && 'main']} aria-disabled={!setup.to} onclick={test}>{say('ssh.test')}</button>
+        <p class="about keys"><Hint icon="security" note={{ text: say('ssh.keys'), why: '' }} /></p>
+      </section>
+    {:else if setup.known || setup.lost}
+      <section class="card"><Lead icon="warning" title={say('ssh.lost')}><span class="muted">{say('ssh.lost.about')}</span></Lead></section>
+    {/if}
+  </Fit>
 </main>
 
-<!-- What is wrong is said under its field, and moves down all that comes after: a button that is being pressed would
-     no longer be under the pointer. So on the way to one it is not said yet. And when the sheet closes, the field that
-     had the focus is left once there is no `setup`. -->
+<!-- When the sheet closes, the field that had the focus is left once there is no `setup`. -->
 {#snippet written(field: keyof Fields, optional = false, instead: string = say(`ssh.new.${field}.example`))}
   {const wrong = $derived(setup.left.has(field) ? setup.wrong[field] : undefined)}
   <div class="field">
     <label for="ssh-{field}">{say(`ssh.new.${field}`)}{#if optional}<small>{say('ssh.new.optional')}</small>{/if}</label>
-    <input id="ssh-{field}" type="text" inputmode={field === 'port' ? 'numeric' : undefined} autocomplete="off" autocapitalize="off" spellcheck="false" maxlength={field === 'called' ? TEXT_LIMITS.label : undefined} placeholder={instead} aria-invalid={wrong !== undefined} aria-describedby={wrong && `ssh-${field}-wrong`} value={setup.fields[field]} oninput={(event) => write(field, event)} onblur={({ relatedTarget }) => setup?.leaveField(field, relatedTarget instanceof HTMLButtonElement)} onkeydown={enter} />
-    {#if wrong}<p class="wrong" id="ssh-{field}-wrong">{wrong}</p>{/if}
+    <input id="ssh-{field}" type="text" inputmode={field === 'port' ? 'numeric' : undefined} autocomplete="off" autocapitalize="off" spellcheck="false" maxlength={field === 'called' ? TEXT_LIMITS.label : undefined} placeholder={instead} aria-invalid={wrong !== undefined} aria-describedby={wrong && `ssh-${field}-wrong`} value={setup.fields[field]} oninput={(event) => write(field, event)} onblur={() => setup?.leaveField(field)} onkeydown={enter} />
+    <Fit>{#if wrong}<p class="wrong" id="ssh-{field}-wrong">{wrong}</p>{/if}</Fit>
   </div>
 {/snippet}
 
 <style>
   /* What comes after the two tabs. */
-  .form > :nth-child(2) { margin-top: 12px; }
-  .field { min-width: 0; margin-top: 10px; }
+  .form > :global(.fit) { margin-top: 12px; }
+  .field { min-width: 0; }
+  .two, .two ~ .field { margin-top: 10px; }
   .field label { display: flex; align-items: baseline; gap: 5px; margin-bottom: 4px; font-weight: 600; }
   .field small { font-weight: 400; }
   .wrong { margin-top: 4px; font-size: 11px; line-height: 15px; overflow-wrap: anywhere; }

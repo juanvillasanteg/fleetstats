@@ -1,7 +1,7 @@
 // Moving the cards of a list: dragged with the pointer, or by one place with a glide. Only the
 // DOM: the list tells who asks the new order, and the caller puts the cards in it.
 
-const EASE = 'cubic-bezier(.22, .8, .3, 1)'
+export const EASE = 'cubic-bezier(.22, .8, .3, 1)'
 const SETTLE_MS = 200
 /** A press becomes a drag when it moves this far. */
 export const START_PX = 6

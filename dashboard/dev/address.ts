@@ -16,8 +16,8 @@
 //   bar     off, or all: what they say of the status bar, when it is not this computer
 //   save    refused: Orca does not let them be changed
 //   links   none: Orca cannot open a page in the browser
-//   over    settings; add: the ways to see more of the host of `page`, or with no page to add another; or
-//           ssh: how the host of `page` is connected to, or how to add one with no page
+//   over    settings; add: how to see more of the host of `page` with the plugin, or with no page how to add
+//           another with Orca; or ssh: how the host of `page` is connected to, or how to add one with no page
 //   write   with `over=ssh`, what is pasted in the address of a new host as it opens
 //   try     what comes of trying to connect to it: one of TRIES (fake-orca.ts); with `over=ssh`, that
 //           or a name is tried as it opens

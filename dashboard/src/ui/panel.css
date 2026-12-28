@@ -127,7 +127,10 @@ small { font-size: 11px; font-weight: 400; color: var(--muted); }
   --r1: color-mix(in srgb, var(--red) 88%, var(--card));
   --r2: color-mix(in srgb, var(--red) 38%, var(--card));
 }
-.scroll { position: relative; flex: 1; min-height: 0; overflow: hidden auto; scrollbar-width: none; padding: 2px 10px 14px; display: flex; flex-direction: column; gap: 10px; }
+.scroll { position: relative; flex: 1; min-height: 0; overflow: hidden auto; scrollbar-width: none; padding: 2px 10px 14px; }
+/* A part of a sheet (Fit.svelte), with the margins of what is in it. */
+.fit > * { display: flow-root; }
+.scroll, .stack { display: flex; flex-direction: column; gap: 10px; }
 .scroll > * { flex: none; }
 
 .card { --side: 14px; position: relative; isolation: isolate; min-width: 0; padding: 12px var(--side) 13px; border-radius: 18px; background: var(--card); }
@@ -173,7 +176,8 @@ small { font-size: 11px; font-weight: 400; color: var(--muted); }
 
 /* A narrow sidebar: less air, the same text. */
 @media (max-width: 350px) {
-  .scroll { padding-left: 7px; padding-right: 7px; gap: 8px; }
+  .scroll { padding-left: 7px; padding-right: 7px; }
+  .scroll, .stack { gap: 8px; }
   .card { --side: 11px; }
   .head { gap: 5px; padding-left: 13px; }
 }

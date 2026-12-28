@@ -5,6 +5,7 @@
   import type { Said } from '../model/ssh.ts'
   import { say } from '../text/index.ts'
   import Copyable from './Copyable.svelte'
+  import Fit from './Fit.svelte'
   import Icon from './Icon.svelte'
   import Lead from './Lead.svelte'
   import Lines from './Lines.svelte'
@@ -45,15 +46,17 @@
   {#if said.command}<Copyable text={said.command} whole={!late && said.command.includes(' -')} />{:else if missing}<p class="room">{said.missing}</p>{/if}
   {#if said.look.length}<Lines lines={said.look} />{/if}
   {#if said.more.length}
-    <button type="button" class="opens" aria-expanded={open} aria-controls={id} onclick={() => (opened = open ? null : said.title)}>{say('ssh.more')}<Icon name="down" size={13} /></button>
-    <div class="more" {id} hidden={!open}>{#each said.more as text (text)}<p class="prose">{text}</p>{/each}</div>
+    <div>
+      <button type="button" class="opens" aria-expanded={open} aria-controls={id} onclick={() => (opened = open ? null : said.title)}>{say('ssh.more')}<Icon name="down" size={13} /></button>
+      <Fit><div class="more" {id} hidden={!open}>{#each said.more as text (text)}<p class="prose">{text}</p>{/each}</div></Fit>
+    </div>
   {/if}
   {#if said.next}<p class="about">{said.next}</p>{/if}
   {@render children?.()}
 </section>
 
 <style>
-  .said { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; }
+  .said { --gap: 9px; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); }
   .said > :global(:is(.act, .acts)) { margin-top: 2px; }
   .prose { line-height: 18px; color: color-mix(in srgb, var(--muted) 45%, var(--fg)); text-wrap: pretty; overflow-wrap: anywhere; }
   /* As high as a command in one line. */
@@ -63,8 +66,8 @@
   dl > div { min-width: 0; padding: 7px 11px 8px; border-radius: 9px; background: var(--track); }
   dt { font-weight: 600; overflow-wrap: anywhere; }
   dd { margin: 1px 0 0; }
-  .opens { justify-self: start; display: flex; align-items: center; gap: 4px; margin: -2px -4px; padding: 2px 4px; border-radius: 7px; color: var(--muted); }
+  .opens { display: flex; align-items: center; gap: 4px; margin: -2px -4px; padding: 2px 4px; border-radius: 7px; color: var(--muted); }
   .opens:hover { color: var(--fg); }
-  .more { display: grid; gap: 5px; }
-  @media (max-height: 420px) { .said { gap: 6px; padding-top: 9px; padding-bottom: 9px; } }
+  .more { display: grid; gap: 5px; padding-top: var(--gap); }
+  @media (max-height: 420px) { .said { --gap: 6px; padding-top: 9px; padding-bottom: 9px; } }
 </style>
