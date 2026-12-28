@@ -254,7 +254,7 @@ type Slot = {
   /** When the last good `plugin logs` read finished, and when the next one was then due by the interval. */
   logReadAt: number | null
   logPlannedAt: number | null
-  /** What is known of when it writes; null until two of its lines are as far apart as they should. */
+  /** What is known of when it writes (nextLineAt); null when that has to be looked for. */
   awaited: Awaited | null
   latest: BeaconRecord | null
   /** The plugin key `latest` was read from: the copy that wrote it, which the key being read
@@ -1217,24 +1217,30 @@ export class FleetPoller {
    * is not known well it is asked halfway between the two, which leaves half of it. It is never much more than
    * BEACON_INTERVAL_MS away, whatever the host says. One that is short of memory is asked as often as ever, for
    * whatever comes of it to be told as soon.
+   *
+   * What is known holds only while each new line comes right after the last one that was read (`slot.tracker`,
+   * which has to be still that one here). After any that was read late, together with others, or in the log of
+   * another copy, it is looked for anew: the clock of the host may have been set meanwhile, and nothing says so.
    */
   private nextLineAt(slot: Slot, records: readonly BeaconRecord[], latest: BeaconRecord | null, isNew: boolean, asked: number, now: number): number {
     const interval = this.beaconInterval(slot, now)
     const before = latest && records.find(({ run, seq }) => run === latest.run && seq === latest.seq - 1)
     const isEven = before && Math.abs(latest.t - before.t - BEACON_INTERVAL_MS) <= LINE_UNEVEN_MS
-    if (!isEven) slot.awaited = null
-    if (!isEven || interval > BEACON_INTERVAL_MS || slot.watch) return slot.due.beacon
+    const follows = !isNew || (slot.tracker.run === before?.run && slot.tracker.seq === before?.seq)
+    if (!isEven || !follows) slot.awaited = null
+    if (!isEven) return slot.due.beacon
     const next = latest.t + BEACON_INTERVAL_MS
     let { there, not } = slot.awaited ?? { there: Infinity, not: -Infinity }
     if (isNew) {
       const after = asked - before.t - BEACON_INTERVAL_MS
       there = not < there ? Math.min(there, after) : after
-      not = not < there ? not - LINE_DRIFT_MS : there - LINE_NEAR_MS
+      not = not < there ? not - LINE_DRIFT_MS : -Infinity
     } else {
       there = Math.min(there, asked - latest.t)
       not = Math.max(not, asked - next)
     }
     slot.awaited = { there, not }
+    if (interval > BEACON_INTERVAL_MS || slot.watch) return slot.due.beacon
     const expected = next + (there - not > LINE_NEAR_MS ? (there + not) / 2 : there)
     return Math.max(expected, isNew ? now + interval / 2 : Math.min(slot.due.beacon, now + Math.max(LINE_RETRY_MS, now - expected)))
   }

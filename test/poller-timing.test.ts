@@ -123,9 +123,9 @@ function simulate(options: {
 
 /** A remote that has written a beacon every 5 s since `since` (on its clock, an hour ahead), with
  *  a real sequence, and keeps Orca's 200-line log ring. */
-function beaconRing(time: FakeTime, platform = 'linux', since = START - 20 * 60_000, run = 'run-a', system: MacSystem | null = null) {
+function beaconRing(time: FakeTime, platform = 'linux', since = START - 20 * 60_000, run = 'run-a', system: MacSystem | null = null, stopped = Infinity) {
   return () => {
-    const total = Math.floor((time.now() - since) / 5_000)
+    const total = Math.floor((Math.min(time.now(), stopped) - since) / 5_000)
     const lines = []
     for (let q = Math.max(1, total - 199); q <= total; q += 1) {
       const t = since + q * 5_000 + SKEW
@@ -171,6 +171,8 @@ const isLogs = (machine: string) => (args: string[]) => args[0] === 'plugin' && 
 const isDiag = (machine: string) => (args: string[]) => args[0] === 'diagnostics' && machineOf(args) === machine
 const isList = (machine: string) => (args: string[]) => args[0] === 'plugin' && args[1] === 'list' && machineOf(args) === machine
 const running = [{ pluginKey: KEY, status: 'running', isDev: false }]
+/** The key of another copy of the plugin, which comes before that one. */
+const STOPPED = 'another-owner.fleetstats'
 
 describe('machines that hang', () => {
   test('two machines that time out do not slow the others (production limits)', async () => {
@@ -830,6 +832,10 @@ function awaiting(options: {
   interval?: number
   mac?: (local: number) => MacMemory
   answers?: (local: number) => Answer
+  /** Nothing is read while no panel is open. */
+  idle?: true
+  /** There is another copy of the plugin before this one, which stopped an hour ago. */
+  copy?: true
 }) {
   const { rate = 2_000, writes = (k) => k * 5_000 + 1_300, clock = (local) => local + SKEW, run = () => 'run-a', interval = 5_000, mac, answers = () => null } = options
   const seen = new Map<number, number>()
@@ -849,6 +855,7 @@ function awaiting(options: {
   const lost: number[] = []
   const sim: ReturnType<typeof simulate> = simulate({
     envs: [{ id: 'env-a', name: 'A', runtimeId: 'rt-a' }],
+    idle: options.idle,
     respond: (args) => {
       const at = sim.time.now() - START
       if (machineOf(args) !== 'env-a') return null
@@ -856,6 +863,7 @@ function awaiting(options: {
       if (custom) return custom
       if (isDiag('env-a')(args)) return { result: okResult(diagnosticsFor({ collectedAt: clock(sim.time.now()), runtimeId: 'rt-env-a' })), ms: 200 }
       if (!isLogs('env-a')(args)) return null
+      if (args[2] === STOPPED) return { result: okResult(beaconRing(sim.time, 'linux', START - 5 * 3_600_000, 'run-old', null, START - 3_600_000)()), ms: 200 }
       const written = lines.filter((line) => line.at <= at).slice(-200)
       const fresh = written.filter((line) => !seen.has(line.at))
       if (fresh.length === 0) nothing += 1
@@ -865,12 +873,14 @@ function awaiting(options: {
     onMemoryReading: ({ id, level }) => void (id === 'env-a' && alerts.push({ at: sim.time.now() - START, level })),
     onMemoryLost: () => void lost.push(sim.time.now() - START)
   })
-  sim.plugins.set('env-a', running)
-  if (rate !== null) {
+  sim.plugins.set('env-a', options.copy ? [{ ...running[0]!, pluginKey: STOPPED }, ...running] : running)
+  const look = (): void => {
+    if (rate === null) return
     sim.openPanel()
     sim.poller.setView({ id: null, intervalMs: rate })
-    sim.time.setInterval(() => sim.poller.tick(), 50)
   }
+  look()
+  if (rate !== null) sim.time.setInterval(() => sim.poller.tick(), 50)
   /** How many times it is asked from one moment to another, for nothing and in all; and how long its lines take. */
   const during = async (from: number, to: number) => {
     await sim.advance(from - (sim.time.now() - START))
@@ -880,7 +890,7 @@ function awaiting(options: {
     const late = lines.filter(({ at }) => at >= from && at < to - 3_000).map(({ at }) => (seen.get(at) ?? Infinity) - at)
     return { asked: sim.times(isLogs('env-a')).length - asked, nothing: nothing - before, late: Math.max(...late), mean: late.reduce((a, b) => a + b, 0) / late.length }
   }
-  return { ...sim, lines, alerts, lost, during }
+  return { ...sim, lines, alerts, lost, during, look }
 }
 
 describe('a paired host is asked when its next line should be there', () => {
@@ -920,6 +930,25 @@ describe('a paired host is asked when its next line should be there', () => {
     }
   })
 
+  test('a line that is there before it was thought to be has the next ones asked for sooner, and not little by little', async () => {
+    // Its clock goes on by less than can be told from a line that is uneven, and then all are asked for too late.
+    const host = awaiting({ clock: (local) => local + SKEW + (local - START >= 2 * MIN ? 950 : 0) })
+    const { mean } = await host.during(2 * MIN + 10_000, 2 * MIN + 40_000)
+    assert.ok(mean >= 1_100, `${mean} ms`)
+    // A person asks again just after it writes one: that is asked for after its diagnostics and its plugins.
+    await host.advance(3 * MIN + 1_400 - (2 * MIN + 40_000))
+    host.poller.retry('env-a')
+    const after = await host.during(3 * MIN + 15_000, 4 * MIN)
+    assert.ok(after.late <= 400, `a line takes ${after.late} ms`)
+  })
+
+  test('one that always has a new line is let be for half an interval after each', async () => {
+    // Its clock runs away: it says that 5 s have gone by when it has been a third of one.
+    const host = awaiting({ writes: (k) => k * 300, clock: (local) => START + SKEW + (local - START) * (5_000 / 300) })
+    const { asked } = await host.during(MIN, 3 * MIN)
+    assert.ok(asked <= 105, `asked ${asked} times in two minutes`)
+  })
+
   test('a clock that is set, back or on, by an hour or by less than a second, leaves nothing unasked', async () => {
     for (const by of [-3_600_000, 3_600_000, -700, 700, -20_000]) {
       const host = awaiting({ clock: (local) => local + SKEW + (local - START >= 2 * MIN ? by : 0) })
@@ -929,6 +958,43 @@ describe('a paired host is asked when its next line should be there', () => {
       const later = await host.during(4 * MIN, 6 * MIN)
       assert.ok(later.asked <= 27 && later.late <= 1_000, `by ${by} ms: ${JSON.stringify(later)} afterwards`)
     }
+  })
+
+  describe('and what was known of when it writes is of no use once it was not awaited', () => {
+    /** Its clock is set between two lines that nobody sees, or that are not seen by themselves: from 2 minutes to 6. */
+    const cases: [string, Parameters<typeof awaiting>[0], (host: ReturnType<typeof awaiting>) => void][] = [
+      ['no panel is open', {}, (host) => host.closePanel()],
+      ['nothing is read with no panel open', { idle: true }, (host) => host.closePanel()],
+      ['another host is shown alone', {}, (host) => host.poller.setView({ id: LOCAL_ID, intervalMs: 2_000 })],
+      ['it is wanted every 10 s', {}, (host) => host.poller.setView({ id: null, intervalMs: 10_000 })],
+      ['its answers hang', { answers: (at) => (at > 2 * MIN && at < 6 * MIN ? { result: timeoutResult(), ms: 15_000 } : null) }, () => {}],
+      ['it refuses', { answers: (at) => (at > 2 * MIN && at < 6 * MIN ? { result: errorResult('runtime_unavailable', 'no'), ms: 200 } : null) }, () => {}],
+      ['it is short of memory', { mac: (at) => macMemory({ pressure: at > 2 * MIN && at < 6 * MIN ? 'critical' : 'normal' }) }, () => {}]
+    ]
+    for (const [name, options, away] of cases) for (const by of [3_000, 60_000, -3_000]) {
+      test(`${name}, and its clock is set by ${by / 1_000} s meanwhile`, async () => {
+        const host = awaiting({ ...options, clock: (local) => local + SKEW + (local - START >= 3.5 * MIN ? by : 0) })
+        await host.during(MIN, 2 * MIN)
+        away(host)
+        // Just before a line, so that the first question says little of when they are written.
+        await host.advance(4 * MIN)
+        host.look()
+        host.poller.retry('env-a')
+        const first = await host.during(6 * MIN + 5_000, 7 * MIN)
+        assert.ok(first.late <= 2_600 && first.mean <= 1_200, `a line takes ${first.mean} ms at first, and ${first.late} at worst`)
+        const { asked, late, mean } = await host.during(7 * MIN, 9 * MIN)
+        assert.ok(late <= 1_000 && mean <= 700, `then ${mean} ms, and ${late} at worst`)
+        assert.ok(asked <= 27, `asked ${asked} times in two minutes`)
+      })
+    }
+
+    test('nor of another copy of the plugin', async () => {
+      const host = awaiting({ copy: true })
+      const { asked, late, mean } = await host.during(2 * MIN, 4 * MIN)
+      assert.equal(host.machine('env-a').state.tier, 'full')
+      assert.ok(late <= 1_000 && mean <= 700, `a line takes ${mean} ms, and ${late} at worst`)
+      assert.ok(asked <= 27, `asked ${asked} times in two minutes`)
+    })
   })
 
   test('one that stops writing is asked as often as ever, is not taken for live any longer, and its next line is seen as soon', async () => {
@@ -993,12 +1059,12 @@ describe('a paired host is asked when its next line should be there', () => {
     host.poller.setView({ id: 'env-a', intervalMs: 2_000 })
     await host.advance(700)
     assert.equal(asked() - alone, 1)
-    // While another is shown alone nobody looks at it, and when it writes is not forgotten.
+    // While another is shown alone nobody looks at it, and then when it writes is looked for anew.
     host.poller.setView({ id: LOCAL_ID, intervalMs: 2_000 })
     await host.advance(3 * MIN)
     host.poller.setView({ id: null, intervalMs: 2_000 })
     const back = await host.during(host.time.now() - START, host.time.now() - START + MIN)
-    assert.ok(back.asked <= 14 && back.late <= 1_000, JSON.stringify(back))
+    assert.ok(back.asked <= 15 && back.late <= 2_000, JSON.stringify(back))
     // What was asked in between does not have it asked more afterwards, nor its lines seen later.
     const later = await host.during(7 * MIN, 9 * MIN)
     assert.ok(later.asked <= 27 && later.late <= 1_000, JSON.stringify(later))

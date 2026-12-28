@@ -518,7 +518,7 @@ describe('WindowsSystemReader', () => {
       if (t === 10_000) win.state.fail.add('nic')
       else win.state.fail.delete('nic')
     })
-    assert.equal(win.count('net'), 4, 'at 0, 10, 40 and 70 s')
+    assert.deepEqual([win.count('net'), win.count('nic')], [4, 3], 'at 0, 10, 40 and 70 s, and nothing is read in between')
     assert.deepEqual(given.slice(-4), [[undefined, undefined, undefined], [undefined, undefined, undefined], ['Wi-Fi', 1_000, 100], ['Wi-Fi', 1_000, 100]], 'with what it has carried since it was last read')
     const failing = fakeWindows({ heavyAllowed: () => false })
     failing.state.fail.add('net')
@@ -599,6 +599,45 @@ describe('WindowsSystemReader', () => {
       assert.deepEqual(given.slice(2), [['Wi-Fi', 1_000, 100], ['Ethernet', null, null], ...Array(3).fill(['Ethernet', 1_000, 100])])
       assert.equal(win.count('net'), 2)
     }
+  })
+
+  test('a list that fails takes nothing of what is read meanwhile, and there are 10 s between one and the next', async () => {
+    const win = counting()
+    // The count is another from 21 s on, and none can be listed until 60 s.
+    const given = await readNet(win, 0, 80_000, 1_000, (t) => {
+      win.state.count = t < 21_000 ? '4 6 30 4 9 40' : '5 7 36 5 10 44'
+      win.state.net = t < 21_000 ? busy('Wi-Fi', t) : busy('Ethernet', t, 9_000_000)
+      win.state.nic = busy('Wi-Fi', t)
+      if (t >= 21_000 && t < 60_000) win.state.fail.add('net')
+      else win.state.fail.delete('net')
+    })
+    assert.deepEqual(new Set(given.slice(1, 60).map(String)), new Set(['Wi-Fi,1000,100']))
+    assert.equal(win.count('net'), 6, 'at 0, 21, 31, 41, 51 and 61 s')
+    assert.deepEqual(given.slice(60, 63), [['Wi-Fi', 1_000, 100], ['Ethernet', null, null], ['Ethernet', 1_000, 100]])
+  })
+
+  test('nor are the counters of an adapter that went back, when none can be listed, taken for those of the one before', async () => {
+    const win = counting()
+    await readNet(win, 0, 5_000, 5_000, (t) => void (win.state.net = busy('Wi-Fi', t)))
+    win.state.fail.add('net')
+    win.state.nic = { n: 'Wi-Fi', rx: 5, tx: 5 }
+    await readNet(win, 10_000, 15_000, 5_000, () => {})
+    assert.deepEqual([win.count('net'), win.reader.netCount()], [3, { of: 'Wi-Fi', rx: 5_000, tx: 500, at: 5_000 }], 'looked for in each reading')
+    win.state.fail.delete('net')
+    assert.deepEqual(await readNet(win, 20_000, 20_000, 1, (t) => void (win.state.net = busy('Ethernet', t))), [['Ethernet', null, null]])
+  })
+
+  test('with no network, one that cannot be asked is not taken for another count, and where there is none nothing is asked in between', async () => {
+    const win = counting()
+    await readNet(win, 0, 120_000, 5_000, (t) => {
+      win.state.net = {}
+      if (t >= 20_000) win.state.fail.add('nic')
+    })
+    assert.equal(win.count('net'), 1)
+    win.state.fail.delete('nic')
+    const none = fakeWindows({ heavyAllowed: () => false })
+    await readNet(none, 0, 120_000, 5_000, () => void (none.state.net = {}))
+    assert.deepEqual([none.count('net'), none.count('nic')], [5, 0])
   })
 
   test('with no network nothing is listed until the count is another, and then with the next reading', async () => {

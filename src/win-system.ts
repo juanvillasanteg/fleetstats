@@ -4,9 +4,10 @@
 //
 //   network   `nic` every reading (5 s), for the adapter that is up and has a default gateway:
 //             bytes in and out per second from the adapter's cumulative 64-bit counters. Which one
-//             that is, `net` says at once when its counters fail, go back or stop, or when there are
-//             more or fewer adapters, addresses or routes than there were, which `nic` counts; and every
-//             10 minutes. Where they cannot be counted, about once a minute, and with no network every 30 s
+//             that is, `net` says in the same reading when its counters fail or go back, and within
+//             10 s when they stop or when there are more or fewer adapters, addresses or routes than
+//             there were, which `nic` counts; and every 10 minutes. Where they cannot be counted, about
+//             once a minute, and with no network every 30 s
 //   disk      `statfs` of the system drive about once a minute (no request): the volume's size,
 //             and used = size − what is free to this user;
 //             `disk` about every 20 s: bytes read and written per second over every physical
@@ -402,6 +403,8 @@ export class WindowsSystemReader {
   private netCounters: { name: string; rx: number; tx: number; at: number } | null = null
   /** When the adapter in use was last looked for, whether there was one, and countIn then. */
   private adapter: { at: number; found: boolean; count: string | null } = { at: Number.NEGATIVE_INFINITY, found: false, count: null }
+  /** When `net` was last asked, whether it answered or not. */
+  private listedAt = Number.NEGATIVE_INFINITY
   /** When its counters were last seen to move. */
   private movedAt = Number.NEGATIVE_INFINITY
   private net: Held<NetReading> | null = null
@@ -566,16 +569,18 @@ export class WindowsSystemReader {
     // Finding the adapter costs far more than its counters (src/win-host.ts), and it is nearly always the same.
     const { at: soughtAt, found, count } = this.adapter
     const isDue = due(soughtAt, now, count !== null ? ADAPTER_MS : found ? SYSTEM_CADENCE.routeMs : OFFLINE_MS)
+    if (!found && !isDue && count === null) return
     const told = isDue ? null : await this.ask('nic')
     let counters = parseNetAnswer(told)
     // One that is not connected any more is not said to be: its counters stop.
     const hasStopped = counters?.rx === last?.rx && counters?.tx === last?.tx && this.movedAt > soughtAt && now - this.movedAt >= STILL_MS
-    const isAnother = count !== null && countIn(told) !== count
+    const isAnother = told !== null && count !== null && countIn(told) !== count
     const wentBack = counters && last && (counters.rx < last.rx || counters.tx < last.tx)
-    if (isDue || (found && !counters) || wentBack || ((hasStopped || isAnother) && due(soughtAt, now, LISTS_APART_MS))) {
+    if (isDue || (found && !counters) || wentBack || ((hasStopped || isAnother) && due(this.listedAt, now, LISTS_APART_MS))) {
+      this.listedAt = now
       const answer = await this.ask('net')
-      counters = parseNetAnswer(answer)
-      // One that failed is asked again with the next reading.
+      // One that failed is asked again. Meanwhile the counters that `nic` gave are good, unless they are of another.
+      if (answer !== null || wentBack) counters = parseNetAnswer(answer)
       if (answer !== null) this.adapter = { at: now, found: counters !== null, count: countIn(answer) }
     }
     const at = this.mono()
