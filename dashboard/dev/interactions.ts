@@ -1765,7 +1765,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         const opener = adder(page, from)
         assert.deepEqual([await opener.getAttribute('aria-haspopup'), await opener.getAttribute('aria-expanded')], ['menu', 'false'])
         await opener.press('Enter')
-        assert.deepEqual(await Promise.all((await page.getByRole('menuitem').all()).map(seen)), ['Over SSH Linux or Mac', 'With Orca Windows, Linux or Mac'])
+        assert.deepEqual(await Promise.all((await page.getByRole('menuitem').all()).map(seen)), ['Over SSH Linux, WSL or Mac', 'With Orca Needs the Orca app there'])
         assert.deepEqual([await page.getByRole('menu', { name: 'Add a computer' }).count(), await opener.getAttribute('aria-expanded'), await layers(page), await page.locator('.shade').count()], [1, 'true', [from], from === 'settings' ? 1 : 0], 'and nothing comes up for that')
         // It is gone through as the others, and Escape closes it before what it is on.
         assert.equal(await hasFocus(way(page, 'Over SSH')), true)
@@ -1790,6 +1790,44 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       })
     }
   })
+
+  test('from how to add one with Orca, the way for a server goes to SSH in its place: never two sheets, and closing it goes back to what opened the first', async () => {
+    for (const from of ['overview', 'settings'] as const) {
+      await on({ scene: 'three', live: false, height: 900 }, async (page) => {
+        if (from === 'settings') await pressSettings(page)
+        const shades = await page.locator('.shade').count()
+        for (const close of ['Escape', 'Enter', 'the shade']) {
+          await add(page, 'With Orca', from === 'settings' ? from : undefined)
+          // It is the last thing there is, and says by itself what it is for.
+          for (const _ of ['Copy', 'Use SSH']) await page.keyboard.press('Tab')
+          assert.equal(await hasFocus(adding(page).getByRole('button', { name: 'Use SSH', exact: true, description: 'Only a server there, without the app?' })), true)
+          await page.keyboard.press('Enter')
+          await setup(page).getByRole('heading', { name: 'New SSH host' }).waitFor()
+          assert.deepEqual([await adding(page).count(), await page.getByRole('dialog', { name: 'SSH connection', exact: true }).count(), await page.locator('.shade').count(), await layers(page), await focused(page)], [0, 1, shades + 1, ['setup'], 'Close'])
+          if (close === 'the shade') await page.mouse.click(200, 70)
+          else await page.keyboard.press(close)
+          await setup(page).waitFor({ state: 'detached' })
+          assert.deepEqual([await layers(page), await page.locator('.shade').count(), await hasFocus(adder(page, from))], [[from], shades, true], `${from}, ${close}`)
+        }
+      })
+    }
+  })
+
+  test('the way for a server is never broken in two, and what SSH needs is whole, at any width', () =>
+    on({ scene: 'three', live: false }, async (page) => {
+      await add(page, 'With Orca')
+      const link = adding(page).getByRole('button', { name: 'Use SSH' })
+      for (const width of WIDTHS) {
+        await resize(page, width)
+        assert.ok((await link.boundingBox())!.height < 20, `${width} px`)
+      }
+      await link.press('Enter')
+      await setup(page).getByText('Linux, WSL or Mac · nothing to install', { exact: true }).waitFor()
+      for (const width of WIDTHS) {
+        await resize(page, width)
+        assert.deepEqual([await cut(page, '[data-layer="setup"] .over span'), await spilt(page, 'setup')], [[], []], `${width} px`)
+      }
+    }))
 
   test('the steps with Orca say on which computer each one is', () =>
     on({ scene: 'three', live: false, width: 264 }, async (page) => {
@@ -2296,7 +2334,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
           const { top, bottom, over, room, wide, from, to } = await layer.evaluate((sheet) => {
             const [list, box] = [sheet.querySelector('.scroll')!, sheet.getBoundingClientRect()]
             list.scrollTop = 0
-            const last = Math.max(...[...list.querySelectorAll('.card, .act')].map((one) => one.getBoundingClientRect().bottom))
+            const last = Math.max(...[...list.querySelectorAll('.card, .act, .server')].map((one) => one.getBoundingClientRect().bottom))
             const button = [...sheet.querySelectorAll('button')].at(-1)!
             button.scrollIntoView({ block: 'nearest' })
             const { top: from, bottom: to } = button.getBoundingClientRect()
@@ -2334,7 +2372,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     'what explains a problem': { shown: { ...at('linux-amd'), ssh: 'denied' }, first: async (page) => (await connect(page), await tryName(page), await setup(page).locator('.opens').waitFor()), act: (page) => press(page, 'More'), stays: '.again' },
     'one that is not saved': { shown: at('linux-amd'), first: async (page) => (await answers(page, 'fleet.saveSsh', { ok: false, why: 'untested' }), await connect(page), await tryName(page), await setup(page).locator('.said .main').waitFor()), act: (page) => pressSetup(page, 'Save') },
     'changing how one is connected to': { shown: { ...at('linux-amd'), scene: 'ssh' }, first: async (page) => (await openSetup(page), await setup(page).getByText('Over SSH: render').waitFor()), act: (page) => pressSetup(page, 'Change how it connects') },
-    'one that is read in full': { shown: { scene: 'basic' }, first: (page) => seeMore(page), act: readInFull }
+    'one that is read in full': { shown: { scene: 'basic' }, first: (page) => seeMore(page), act: readInFull },
+    'from Orca to SSH': { first: (page) => add(page, 'With Orca'), act: (page) => press(page, 'Use SSH') }
   }
 
   test('what changes in a sheet takes it to its new height little by little, with no jump and no hole, and what is under that does not move', async () => {
@@ -2408,7 +2447,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }))
 
   test('a sheet gets to its height also where a frame takes longer than all of its way', async () => {
-    for (const what of ['from a new host to the names', 'a test', 'something wrong', 'one that is read in full']) {
+    for (const what of ['from a new host to the names', 'a test', 'something wrong', 'one that is read in full', 'from Orca to SSH']) {
       const { shown, first, act } = CHANGES[what]!
       await on({ live: false, height: 700, ...shown, calm: false }, async (page) => {
         await first(page)
@@ -2449,7 +2488,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }))
 
   test('with less motion asked for, a sheet is at once as tall as what it has', async () => {
-    for (const what of ['from a new host to the names', 'one that is read in full']) {
+    for (const what of ['from a new host to the names', 'one that is read in full', 'from Orca to SSH']) {
       const { shown, first, act } = CHANGES[what]!
       await on({ live: false, height: 700, ...shown }, async (page) => {
         await first(page)
@@ -6173,6 +6212,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       gone: '[data-layer="setup"], .shade'
     },
     'a sheet goes to the height of what takes the place of the rest': { ...CHANGES['from a new host to the names']!, moves: ['setup div.fit ended'] },
+    'a sheet takes the place of another, from its height': { ...CHANGES['from Orca to SSH']!, moves: ['setup div.fit ended'], gone: '[data-layer="add"]' },
     'a sheet makes room for what comes in it': { ...CHANGES['something wrong']!, moves: ['setup div.fit ended'] },
     'a menu opens': {
       act: (page) => press(page, 'Options'),
