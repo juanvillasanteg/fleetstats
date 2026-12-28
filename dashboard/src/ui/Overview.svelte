@@ -9,7 +9,7 @@
   import Icon from './Icon.svelte'
   import Menu from './Menu.svelte'
   import Coming from './Coming.svelte'
-  import { pauseItem, settingsItem } from './options.ts'
+  import { pauseItem, settingsItem, waysOf } from './options.ts'
   import type { Panel } from './panel.svelte.ts'
   import Periods from './Periods.svelte'
 
@@ -17,7 +17,7 @@
 
   let list = $state<HTMLElement>()
   let spoken = $state('')
-  const { cards, list: places, adds, now, period, said } = $derived(panel.overview)
+  const { cards, list: places, adds, notice, now, period, said } = $derived(panel.overview)
   /** Not while there are empty cards: one cannot be moved past them. */
   const movable = $derived(cards.length > 1 && places.length === cards.length)
   setContext('covered', () => panel.still)
@@ -45,6 +45,9 @@
     spoken = say('fleet.moved', { host: card.name, position: to + 1, count: cards.length })
   }
 
+  /** Whether the menu of the ways of a host is open or, with null, that of the button under them all. */
+  const isChoosing = (id: string | null): boolean => panel.choosing?.id === id
+  const choose = (id: string | null, open: boolean): void => void (panel.choosing = open ? { id } : null)
   const open = (card: Card, part: Part | null): void => panel.open(part ? { panel: { host: card.id, part } } : { page: card.id })
 </script>
 
@@ -58,22 +61,22 @@
 <!-- The keys are for the cards in it, which are focused themselves. -->
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <main class="scroll" bind:this={list} {onkeydown} {@attach movable && ((node) => draggable(node, { onhold: (held) => (panel.held = held), onmove: place }))}>
-  {#if panel.notice && !panel.coming}
-    {const { text, more, alone, error } = $derived(panel.notice)}
+  {#if notice}
+    {const { text, more, alone, error } = $derived(notice)}
     <div class={['notice', alone && 'alone']} role="status" title={error}><b>{text}</b>{#if more}<span class="muted">{more}</span>{/if}</div>
   {/if}
   {#each places as card (card.id)}
     {#if 'room' in card}
       <Coming card age={card.coming} />
     {:else}
-      <HostCard {card} {look} {period} {now} {movable} onopen={(part) => open(card, part)} onmore={() => panel.add(card.id)} />
+      <HostCard {card} {look} {period} {now} {movable} onopen={(part) => open(card, part)} ways={waysOf(panel, card.id, card.ways)} bind:choosing={() => isChoosing(card.id), (open) => choose(card.id, open)} />
     {/if}
   {/each}
   {#if adds}
     <!-- With other hosts there, it says what it does only to who points at it and to a screen reader. -->
     {const { alone, soon } = $derived(adds)}
     {const name = $derived(alone ? undefined : say('add.title'))}
-    <button type="button" class={['add', alone && 'alone', soon && 'soon']} title={name} aria-label={name} onclick={() => panel.add()}><Icon name="plus" size={14} />{#if alone}{say('add.title')}{/if}</button>
+    <Menu {name} title={name} items={waysOf(panel)} at="middle" look={['add', alone && 'alone', soon && 'soon']} bind:open={() => isChoosing(null), (open) => choose(null, open)}><Icon name="plus" size={14} />{#if alone}{say('add.title')}{/if}</Menu>
   {/if}
 </main>
 <p class="spoken" role="status">{spoken}</p>
@@ -91,10 +94,14 @@
   .notice.alone { margin: auto; padding: 24px; display: grid; gap: 4px; text-align: center; font-size: 13px; line-height: 18px; }
   .notice.alone b { font-weight: 600; color: var(--fg); }
   /* It has no data-id, so it is not dragged nor has a place among the hosts. */
-  .add { align-self: center; min-width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; gap: 6px; border-radius: 16px; background: var(--card); color: var(--muted); white-space: nowrap; }
-  .add.alone { padding: 0 16px 0 12px; }
-  .add:hover { background: color-mix(in srgb, var(--fg) 9%, var(--card)); color: var(--fg); }
-  .soon { visibility: hidden; }
+  main > :global(.pop) { align-self: center; }
+  main :global(.add) { min-width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; gap: 6px; border-radius: 16px; background: var(--card); color: var(--muted); white-space: nowrap; }
+  main :global(.add.alone) { padding: 0 16px 0 12px; }
+  main :global(.add:is(:hover, [aria-expanded=true])) { background: color-mix(in srgb, var(--fg) 9%, var(--card)); color: var(--fg); }
+  /* With its menu open it is the cross that closes it. */
+  main :global(.add > .icon) { transition: transform .2s; }
+  main :global(.add[aria-expanded=true] > .icon) { transform: rotate(45deg); }
+  main :global(.soon) { visibility: hidden; }
 
   main:global(.dragging), main:global(.dragging) :global(*) { cursor: grabbing !important; }
   main:global(.dragging) > :global(.card) { transition: transform .2s cubic-bezier(.22, .8, .3, 1); }

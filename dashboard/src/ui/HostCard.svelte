@@ -9,17 +9,27 @@
   import HostFact from './HostFact.svelte'
   import HostGraph from './HostGraph.svelte'
   import Icon from './Icon.svelte'
+  import Menu, { type Item } from './Menu.svelte'
   import SystemIcon from './SystemIcon.svelte'
 
-  type Props = { card: Card; look: Look; period: number; now: number; movable: boolean; onopen: (part: Part | null) => void; onmore: () => void }
-  let { card, look, period, now, movable, onopen, onmore }: Props = $props()
+  type Props = {
+    card: Card
+    look: Look
+    period: number
+    now: number
+    movable: boolean
+    /** The ways to see more of it, if there is more, and whether their menu is open. */
+    ways: Item[]
+    choosing: boolean
+    onopen: (part: Part | null) => void
+  }
+  let { card, look, period, now, movable, ways, choosing = $bindable(), onopen }: Props = $props()
 
   /** What is a target of its own in the card. */
-  const only = (act: () => void) => (event: MouseEvent): void => {
+  const open = (part: Part) => (event: MouseEvent): void => {
     event.stopPropagation()
-    act()
+    onopen(part)
   }
-  const open = (part: Part) => only(() => onopen(part))
 </script>
 
 <!-- The card is one big target for the mouse; the button with its name is the same for the keyboard. -->
@@ -56,8 +66,8 @@
   {:else if card.coming}
     <Coming age={card.coming} />
   {/if}
-  {#if card.more}
-    <button type="button" class="tap offer" onclick={only(onmore)} aria-label={say('more.title', { host: card.name })}>{say('more.open')}<Icon name="right" size={11} /></button>
+  {#if ways.length}
+    <Menu name={say('more.title', { host: card.name })} items={ways} at="start" look="tap offer" bind:open={choosing}>{say('more.open')}<Icon name="right" size={11} /></Menu>
   {/if}
 </section>
 
@@ -68,7 +78,7 @@
   .host.live { flex: 1 0 auto; max-height: var(--tall); display: flex; flex-direction: column; }
   .host > :global(.coming) { flex: 1; min-height: calc(var(--least) - 70px); margin-top: 7px; }
   .host.live.short { max-height: calc(120px + 113px); }
-  .host.live.short:has(.offer) { max-height: calc(120px + 137px); }
+  .host.live.short:has(:global(.offer)) { max-height: calc(120px + 137px); }
   /* It can be dragged from anywhere: this only says so. */
   .grip { position: absolute; left: 50%; top: 4px; width: 26px; height: 3px; margin-left: -13px; border-radius: 2px; background: var(--muted); opacity: 0; transition: opacity .12s; }
   .host:hover .grip { opacity: .6; }
@@ -86,9 +96,10 @@
   .host :global(.tap:hover .name) { color: var(--fg); }
 
   /* There where a card has the figures under its graphs, which such a host does not have. */
-  .offer { align-self: flex-start; display: flex; align-items: center; gap: 3px; margin-top: 9px; font-size: 11px; line-height: 15px; color: var(--muted); }
-  .offer:hover { color: var(--fg); }
-  .host .offer > :global(.icon) { display: block; margin: 0; color: inherit; opacity: 1; }
+  .host > :global(.pop) { align-self: flex-start; margin-top: 9px; }
+  .host :global(.offer) { display: flex; align-items: center; gap: 3px; font-size: 11px; line-height: 15px; color: var(--muted); }
+  .host :global(.offer:is(:hover, [aria-expanded=true])) { color: var(--fg); }
+  .host :global(.offer > .icon) { display: block; margin: 0; color: inherit; opacity: 1; }
 
   header { display: flex; align-items: center; gap: 13px; min-width: 0; white-space: nowrap; }
   header > :global(.system-icon) { margin-right: -7px; }

@@ -92,8 +92,8 @@
     shown.wait = how === 'always' ? how : Number(how) || undefined
     restart()
   }
-  /** What is over the page: the settings, how to add a computer or see more of it, or connecting over SSH, with
-   *  what comes of it. */
+  /** What is over the page: the settings, how to add a computer with Orca or see more of it with the plugin, or
+   *  connecting over SSH, with what comes of it. */
   function lay(what: string): void {
     shown.over = what === 'settings' || what === 'add' ? what : what ? 'ssh' : null
     shown.try = TRIES.find((one) => one === what) ?? null
@@ -132,7 +132,7 @@
     <select value={shown.try ?? shown.over ?? ''} disabled={shown.scene === 'real'} onchange={(event) => lay(event.currentTarget.value)}>
       <option value="">Nothing</option>
       <option value="settings">Settings</option>
-      <option value="add">Adding, or more</option>
+      <option value="add">With Orca, or the plugin</option>
       <option value="ssh">SSH: choosing</option>
       {#each TRIES as one (one)}<option value={one}>SSH: {one}</option>{/each}
     </select>

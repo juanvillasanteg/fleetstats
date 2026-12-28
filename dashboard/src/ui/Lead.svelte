@@ -5,16 +5,15 @@
   import Icon from './Icon.svelte'
   import type { IconName } from './icons.ts'
 
-  /** `good` is only that a test went well, and `red` a warning. `heading`: false inside a button, where a screen
-   *  reader has no parts. */
-  type Props = { icon: IconName; title: string; spoken?: string; tone?: 'good' | 'plain' | 'red'; heading?: boolean; children?: Snippet }
-  let { icon, title, spoken, tone = 'plain', heading = true, children }: Props = $props()
+  /** `good` is only that a test went well, and `red` a warning. */
+  type Props = { icon: IconName; title: string; spoken?: string; tone?: 'good' | 'plain' | 'red'; children?: Snippet }
+  let { icon, title, spoken, tone = 'plain', children }: Props = $props()
 </script>
 
 <span class="lead {tone}">
   <span class="disc"><Icon name={icon} size={17} /></span>
   <span class="words">
-    <b role={heading ? 'heading' : undefined} aria-level={heading ? 2 : undefined}>{#if spoken}<span class="spoken">{spoken}</span><span aria-hidden="true">{title}</span>{:else}{title}{/if}</b>
+    <b role="heading" aria-level={2}>{#if spoken}<span class="spoken">{spoken}</span><span aria-hidden="true">{title}</span>{:else}{title}{/if}</b>
     {@render children?.()}
   </span>
 </span>

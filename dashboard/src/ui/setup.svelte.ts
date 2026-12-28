@@ -109,12 +109,11 @@ export class Setup {
     this.forget()
     if (pasted) this.leaveField(field)
   }
-  /** The person is done with a field: what an address says of the others goes to them. `quietly`: nothing is
-   *  said yet of what is wrong. */
-  leaveField(field: keyof Fields, quietly = false): void {
+  /** The person is done with a field: what an address says of the others goes to them. */
+  leaveField(field: keyof Fields): void {
     const before = this.fields
     this.fields = settled(before, this.#windows)
-    if (!quietly) this.#markLeft(FIELDS.filter((one) => one === field || this.fields[one] !== before[one]))
+    this.#markLeft(FIELDS.filter((one) => one === field || this.fields[one] !== before[one]))
   }
   /** These have been left too. One with nothing in it is still to be written. */
   #markLeft(fields: readonly (keyof Fields)[] = FIELDS): void {

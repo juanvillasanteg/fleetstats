@@ -237,6 +237,7 @@ export const en = {
   // Adding another computer. Which of the two each step is done on is always said
   'add.title': 'Add a computer',
   'add.ssh': 'Over SSH',
+  'add.ssh.about': 'Linux or Mac',
   'add.orca': 'With Orca',
   'add.orca.about': 'Windows, Linux or Mac',
   'add.share': 'On the other computer, share it in its Orca, under Settings > Remote Orca Servers',
@@ -254,6 +255,11 @@ export const en = {
   'more.done': 'All of it is read now',
   'more.ssh.about': 'Nothing to install',
   'more.plugin': 'With FleetStats',
+  // Under that in the menu, in a few words. Nothing when it is not known
+  'more.way.absent': 'Install it there',
+  'more.way.installed': 'It does not run there',
+  'more.way.running': 'Its readings do not arrive',
+  'more.way.unsupported': 'Not possible there',
   'more.plugin.absent': 'Install it from this computer, in a terminal:',
   'more.plugin.installed': 'It is there, but does not run',
   'more.plugin.installed.do': 'Turn it on there, in Orca, under Settings > Plugins',
@@ -276,8 +282,6 @@ export const en = {
   'ssh.how.basic': 'Only what Orca tells of it',
   'ssh.how.gone': 'Not in Orca any more',
   'ssh.title.new': 'New SSH host',
-  // Said once: the first where the second has just been read
-  'ssh.systems': 'Linux or Mac',
   'ssh.about': 'Linux or Mac · nothing to install',
   'ssh.now': 'Connected over SSH',
   'ssh.now.gone': 'Paired it again? For Orca it is another one: set that one up, and remove this.',
