@@ -86,7 +86,7 @@ Fleet Monitor 1.6.1 does not tell User and System, nor how fast the processor go
 - **With invented data only:**
   - the battery of a Mac or of a laptop with Linux, two batteries, a UPS, and a charger that gives too little
   - AMD GPUs on Linux, and laptops with two GPUs, but for the AMD one of that Mac
-  - the base speed of the processor on Linux without WSL, and how fast one with two kinds of core goes
+  - the base speed of the processor on Linux without WSL, how fast one with two kinds of core goes, and a Windows that does not count that
   - more than two GPUs, two that are the same, two that say their watts, and one that is unplugged
   - the model and the memory modules of a computer with Linux or a Mac with an Apple chip, but for what WSL asks of its Windows
   - of a Mac with an Intel processor, a GPU that macOS has turned off, and slots that are empty
