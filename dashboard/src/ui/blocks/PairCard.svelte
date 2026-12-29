@@ -10,8 +10,8 @@
   import Swatch from './Swatch.svelte'
   import Title from './Title.svelte'
 
-  type Props = { pair: Pair; height: number; stretches: Stretches; whose: Whose; look: Look; period: number; now: number }
-  let { pair, height, stretches, whose, look, period, now }: Props = $props()
+  type Props = { pair: Pair; height: number; stretches: Stretches; /** It says what the peaks over its bars are. */ highest: boolean; whose: Whose; look: Look; period: number; now: number }
+  let { pair, height, stretches, highest, whose, look, period, now }: Props = $props()
 
   let reads = $state.raw<Read[] | null>(null)
   const chooser = $derived(stretches.of(pair.id))
@@ -24,7 +24,7 @@
 
 <section class="card" data-graph={pair.id}>
   <Title title={pair.title} note={pair.note} figure={pair.whole && leadOf(pair, reads).figure} chosen={toldOver(chosen, chooser.isHere)} read={pair.whole !== null && reads !== null} onclear={() => chooser.choose(null)} />
-  <ChartArea drawn={pair} axes {height} {whose} {look} {period} {now} onread={(next) => (reads = next)} {chooser} {heard} />
+  <ChartArea drawn={pair} axes {height} {highest} {whose} {look} {period} {now} onread={(next) => (reads = next)} {chooser} {heard} />
   <table>
     <thead><tr><td></td>{#each heads as { id, text } (id)}<th scope="col" class={id}>{text}</th>{/each}</tr></thead>
     <tbody>

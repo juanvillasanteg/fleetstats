@@ -49,7 +49,7 @@ Installed like this, it updates by itself. Installed from this repository, as `j
 
 ## Settings
 
-The graphs cover the last 5, 15 or 30 minutes, or the last hour or six. Under **Settings**, in the panel, they can be bars, lines or pixels, in six sets of colours. Bars can also show how high each one got, with **Show peaks**. Red is only a warning, as when something is over its limit.
+The graphs cover the last 5, 15 or 30 minutes, or the last hour or six. Under **Settings**, in the panel, they can be bars, lines or pixels, in six sets of colours. Bars can also show how high each one got, with **Show highest**. Red is only a warning, as when something is over its limit.
 
 There you also choose how often the hosts are read (a paired one with the plugin has something new every 5 seconds), °C or °F, what the CPU of a process is a share of, what the status bar says and which hosts are read over SSH. The limits, the alerts and what this computer publishes are among the plugin's settings in Orca.
 

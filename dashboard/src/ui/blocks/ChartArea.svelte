@@ -12,8 +12,8 @@
   import Axes from './Axes.svelte'
   import Highest from './Highest.svelte'
 
-  type Props = { drawn: Chart | Pair; axes: boolean; height: number; whose: Whose; look: Look; period: number; now: number; /** What the peaks are is told by whoever shows it. */ keyed?: boolean; onread: (reads: Read[] | null) => void; /** For a stretch to be chosen; what is said of the one that is to who does not see it, and its figures where they have no other place. */ chooser?: Chooser; heard?: string | undefined; figures?: readonly Row[] | null }
-  let { drawn, axes, height, whose, look, period, now, keyed = false, onread, chooser, heard, figures = null }: Props = $props()
+  type Props = { drawn: Chart | Pair; axes: boolean; height: number; whose: Whose; look: Look; period: number; now: number; /** It says what the peaks over its bars are. */ highest?: boolean; onread: (reads: Read[] | null) => void; /** For a stretch to be chosen; what is said of the one that is to who does not see it, and its figures where they have no other place. */ chooser?: Chooser; heard?: string | undefined; figures?: readonly Row[] | null }
+  let { drawn, axes, height, whose, look, period, now, highest = false, onread, chooser, heard, figures = null }: Props = $props()
 
   let width = $state(0)
   const charts = $derived(chartsOf(drawn))
@@ -29,7 +29,7 @@
   const share = $derived(until ? (until - now) / period : 0)
   const past = $derived(100 / (1 + share))
   const legend = $derived(legendOf(main, look.style, width, period, now))
-  const peaks = $derived(keyed ? null : peaksOf(look, charts))
+  const peaks = $derived(highest ? peaksOf(look, charts) : null)
   /** One too near the limit gives way to it. With one series hanging from another, the top of each. */
   const marks: Chart['marks'] = $derived(
     hangs

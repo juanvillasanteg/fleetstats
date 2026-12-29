@@ -6,14 +6,14 @@
   import Graphed from './Graphed.svelte'
   import Readings from './Readings.svelte'
 
-  type Props = { block: Extract<Block, { kind: 'graph' }>; stretches: Stretches; whose: Whose; look: Look; period: number; now: number }
-  let { block, ...drawn }: Props = $props()
+  type Props = { block: Extract<Block, { kind: 'graph' }>; stretches: Stretches; /** Which graph says what the peaks over its bars are. */ highest: string | null; whose: Whose; look: Look; period: number; now: number }
+  let { block, highest, ...drawn }: Props = $props()
   const { chart, also, rows = [], height, brief } = $derived(block)
 </script>
 
 <section class="card" data-graph={also ? undefined : chart.id}>
   {#each also ? [chart, also] : [chart] as one (one.id)}
-    <div class="graphed" data-graph={also && one.id}><Graphed chart={one} {height} {brief} {...drawn} /></div>
+    <div class="graphed" data-graph={also && one.id}><Graphed chart={one} {height} {brief} highest={one.id === highest} {...drawn} /></div>
   {/each}
   {#if rows.length}<div class={['rows', !brief && 'after']}><Readings readings={rows} /></div>{/if}
 </section>
