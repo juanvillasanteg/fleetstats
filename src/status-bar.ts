@@ -1,18 +1,19 @@
-// The one status bar item. It says how busy the hosts are that the person has chosen, this computer until they do; or
-// how many hosts there are, and which one works the most (src/busiest.ts). In its place, the host that is worst, if any is
+// The one status bar item. It says how busy the hosts are that the person has chosen, this computer until they do; one of
+// them can be the one that works the most of the others (src/busiest.ts). In their place, the host that is worst, if any is
 // over a limit or stopped answering while its memory was elevated (`lost`), as that one may have run out of it; and how many
-// more are. With none chosen there is no item but for that.
+// more are. It can be only of those in the bar, for who wants it so. With nothing to say there is no item. How many hosts
+// there are, and which are off, is in the tooltip.
 //
 // A host that is off is no warning, as there are many reasons for it: it is only said. And a figure is never said as if it
-// were of now when it is not: of a host that does not answer, or is not being read, there is a word in its place.
-import { barNameIn, barNameOf, barParts, BETWEEN, cutName, gpuText, joined, withName, type InBar } from './bar-text.ts'
+// were of now when it is not, in the tooltip neither: of a host in the bar there is a word in its place.
+import { barNameOf, barParts, BETWEEN, cutName, joined, nameInBar, withName, type InBar } from './bar-text.ts'
 import { shorten, TEXT_LIMITS } from './bounds.ts'
-import { Busiest, type Measured } from './busiest.ts'
+import { Busiest, OLD_MS, type Pace, type Running } from './busiest.ts'
 import { gbText, isMeasuredCpu, lostLevel, pressureWords, rank } from './health.ts'
 import { label } from './host-label.ts'
 import type { MachineState } from './model.ts'
 import { joinReasons, t } from './i18n.ts'
-import type { BarHost, StatusBarShows } from './status-bar-shows.ts'
+import { BUSIEST, type Bar, type BarHost } from './status-bar-shows.ts'
 
 export const STATUS_BAR_ID = 'fleet'
 /** As TEXT_MAX (src/bar-text.ts), of the tooltip. Orca puts it in one line, whatever line breaks it has. */
@@ -24,9 +25,6 @@ const LINE_MAX = 120
 const WRONG_NAME_MAX = 24
 const NAME_MAX = 40
 const CHOSEN_NAME_MAX = TEXT_LIMITS.label
-/** A figure is of now for this long. A paired host that the item tells of is read every 15 s (ALERT_READ_MS, src/poller.ts),
- *  or every 45 for its memory where only Orca tells it; and the others every minute, unless the person says otherwise. */
-const OLD_MS = 75_000
 
 export type StatusBarItem = {
   visible: true
@@ -38,10 +36,9 @@ export type StatusBarItem = {
 export type StatusBarView = StatusBarItem | { visible: false }
 
 export type StatusBarOptions = {
-  shows: StatusBarShows
-  /** For `local`, in their order. What the person calls one of them there is for all that the item says of it. */
-  chosen: readonly BarHost[]
-  /** For `all`: the one that works the most, if that is known. */
+  /** What the person calls a host there is for all that the item says of it. */
+  bar: Bar
+  /** The one that works the most of those that are not chosen, if that is known. */
   busiest?: string | null
   /** The worker's clock, which the hosts were read by. */
   now: number
@@ -77,21 +74,22 @@ function inTroubleOf(machines: readonly MachineState[]): MachineState[] {
 
 const pct = (value: number | null | undefined): string => (value === null || value === undefined ? '–' : `${Math.round(value)}%`)
 
-function cpuText(m: MachineState): string {
-  if (isMeasuredCpu(m.cpu.source)) return t('status.cpu', { pct: pct(m.cpu.percent) })
-  if (m.cpu.source === 'load') return m.cpu.percent === null ? t('status.cpu', { pct: '–' }) : t('status.cpuEstimate', { pct: pct(m.cpu.percent) })
-  return t('status.cpu', { pct: '–' })
-}
+/** When what the plugin of a paired machine wrote was measured, and what Orca tells of it. */
+const takenAt = (m: MachineState, by: 'plugin' | 'orca'): number => (by === 'orca' ? (m.lastSeenAt ?? Number.NEGATIVE_INFINITY) : m.updatedAt - (m.beacon.ageMs ?? 0))
+/** Whether that is too old to be said as of now. This computer is read here, all the time. */
+const isOld = (m: MachineState, now: number, by: 'plugin' | 'orca'): boolean => m.kind === 'remote' && now - takenAt(m, by) > OLD_MS
 
-/** Memory that can be told. */
-const memoryOf = (m: MachineState): MachineState['memory'] => (m.memory?.reliable && m.memory.kind !== 'unavailable' ? m.memory : null)
+/** The CPU of a machine, if it is known now. */
+const cpuOf = (m: MachineState, now: number): number | null => (isOld(m, now, isMeasuredCpu(m.cpu.source) ? 'plugin' : 'orca') ? null : m.cpu.percent)
+const cpuText = (m: MachineState, percent: number): string => t(isMeasuredCpu(m.cpu.source) ? 'status.cpu' : 'status.cpuEstimate', { pct: pct(percent) })
+
+/** Memory that can be told; and if it is known now. */
+const memoryIn = ({ memory }: MachineState): MachineState['memory'] => (memory?.reliable && memory.kind !== 'unavailable' ? memory : null)
+const memoryOf = (m: MachineState, now: number): MachineState['memory'] => (isOld(m, now, m.memory?.source === 'orca' ? 'orca' : 'plugin') ? null : memoryIn(m))
 
 /** Memory as the panel names it: RAM in use for a Mac's own reading, memory pressure for Orca's
  *  reading of a Mac (never "used"), and Orca's figure as before elsewhere. */
-function memoryText(m: MachineState): string {
-  if (m.memory?.kind === 'unavailable') return t('status.memUnavailable')
-  const memory = memoryOf(m)
-  if (!memory) return t('status.mem', { pct: '–' })
+function memoryText(memory: NonNullable<MachineState['memory']>): string {
   if (memory.kind === 'used') {
     const mac = memory.mac ?? null
     let text = t('status.ramUsed', { pct: pct(memory.percent), used: gbText(memory.used), total: gbText(memory.total) })
@@ -99,9 +97,13 @@ function memoryText(m: MachineState): string {
     if (mac?.pressure === 'warning' || mac?.pressure === 'critical') text += t('status.pressureLevel', { level: t(`pressure.${mac.pressure}`) })
     return text
   }
-  if (memory.kind === 'pressure') return t('status.pressure', { pct: pct(memory.percent) })
-  return t('status.mem', { pct: pct(memory.percent) })
+  return t(memory.kind === 'pressure' ? 'status.pressure' : 'status.mem', { pct: pct(memory.percent) })
 }
+
+const isAllOfNow = (m: MachineState, now: number): boolean => cpuOf(m, now) === m.cpu.percent && memoryOf(m, now) === memoryIn(m)
+
+/** What is known now of a machine: its CPU, its memory and, for who wants it, how busy its first GPU is. */
+const figuresOf = (m: MachineState, now: number, withGpu: boolean) => [cpuOf(m, now), memoryOf(m, now), withGpu && !isOld(m, now, 'plugin') ? (m.system?.gpu?.percent ?? null) : null] as const
 
 /** "stopped answering" or "readings stopped", for a lost machine. */
 const lostWords = (lost: NonNullable<MachineState['lost']>): string => (lost.how === 'stale' ? t('lost.stale') : t('lost.gone'))
@@ -110,47 +112,41 @@ const lostWords = (lost: NonNullable<MachineState['lost']>): string => (lost.how
 function whatIsWrong(m: MachineState): string {
   if (m.lost) return lostWords(m.lost)
   const { level, cpu } = m.health
-  const memory = memoryOf(m)
+  const memory = memoryIn(m)
   return cpu === level || !memory ? t('status.cpu', { pct: pct(m.cpu.percent) }) : (pressureWords(memory, level) ?? t('summary.memory', { pct: Math.round(memory.percent) }))
 }
 
 const inTrouble = (m: MachineState, name: string): string => t('status.named', { name, what: whatIsWrong(m) })
 
-/** Whether what the plugin of a paired machine wrote, or what Orca tells of it, is too old to be said as of now. */
-const isOld = (m: MachineState, now: number, by: 'plugin' | 'orca'): boolean =>
-  m.kind === 'remote' && (by === 'plugin' ? (m.beacon.ageMs ?? 0) + now - m.updatedAt : now - (m.lastSeenAt ?? Number.NEGATIVE_INFINITY)) > OLD_MS
-
-/** The hosts whose CPU is measured now. */
-const measuredNow = (machines: readonly MachineState[], now: number): Measured[] =>
-  machines.flatMap((m) => (m.online && isMeasuredCpu(m.cpu.source) && m.cpu.percent !== null && !isOld(m, now, 'plugin') ? [{ id: m.id, cpu: m.cpu.percent }] : []))
-
-/** How busy a machine is: "12% · 45%", its CPU and its memory in use, and its first GPU for who wants it. With only one of
- *  the first two it says which. Null when nothing of it is known now. */
+/** How busy a machine is: "12% · 45%", its CPU and its memory in use, and then its first GPU for who wants it. With only one
+ *  of the first two it says which, and nothing of the third. Null when nothing of it is known now. */
 function busyText(m: MachineState, now: number, withGpu: boolean): string | null {
   if (!m.online) return null
-  const estimated = m.cpu.source === 'load'
-  const cpu = m.cpu.percent !== null && !isOld(m, now, estimated ? 'orca' : 'plugin') ? `${estimated ? '~' : ''}${pct(m.cpu.percent)}` : null
-  const memory = memoryOf(m)
+  const [percent, memory, gpu] = figuresOf(m, now, withGpu)
+  const cpu = percent === null ? null : `${isMeasuredCpu(m.cpu.source) ? '' : '~'}${pct(percent)}`
   // The pressure of a Mac, which is all there is before its own reading, is not that.
-  const used = memory && memory.kind !== 'pressure' && !isOld(m, now, memory.source === 'orca' ? 'orca' : 'plugin') ? pct(memory.percent) : null
-  const both = cpu && used ? joined([cpu, used]) : cpu ? t('status.cpu', { pct: cpu }) : used && t('status.mem', { pct: used })
-  const gpu = withGpu && !isOld(m, now, 'plugin') ? m.system?.gpu : null
-  return joined([both, gpu && gpuText(pct(gpu.percent))]) || null
+  const used = memory && memory.kind !== 'pressure' ? pct(memory.percent) : null
+  if (cpu && used) return joined([cpu, used, gpu !== null && pct(gpu)])
+  return cpu ? t('status.cpu', { pct: cpu }) : used && t('status.mem', { pct: used })
 }
 
-/** A chosen host. `word`: what there is in the place of its figures, of a paired one. `bar`: what the item says of it; null
- *  for this computer while nothing is known of it. */
-type Chosen = { machine: MachineState; word: string | null; bar: InBar | null }
+/** A host in the bar. `word`: what there is in the place of its figures, of a paired one. `says`: what the item says of it;
+ *  null for this computer while nothing is known of it. */
+type There = { machine: MachineState; gpu: boolean; word: string | null; says: InBar | null }
 
-function chosenAs(machine: MachineState, { gpu: withGpu, name }: BarHost, now: number, isPaused: boolean): Chosen {
-  const gpu = withGpu === true
-  const figures = isPaused ? null : busyText(machine, now, gpu)
-  // One that Orca reaches and tells nothing of now is on its way.
-  const state = isPaused ? 'paused' : machine.online ? 'connecting' : machine.status
-  const word = figures === null && machine.kind === 'remote' ? t(`state.${state}`) : null
-  const says = figures ?? word
-  return { machine, word, bar: says === null ? null : { name: barNameOf(machine, name), says, gpu } }
-}
+/** The ones in the bar, in their order. One that is not in the fleet now is left out, and goes on being chosen. */
+const thereIn = (hosts: readonly BarHost[], all: readonly MachineState[], busiest: string | null, now: number, isPaused: (m: MachineState) => boolean): There[] =>
+  hosts.flatMap((one) => {
+    const machine = all.find(({ id }) => id === (one.id === BUSIEST ? busiest : one.id))
+    if (!machine) return []
+    const { gpu = false } = one
+    const figures = isPaused(machine) ? null : busyText(machine, now, gpu)
+    // One that Orca reaches and tells nothing of now is on its way.
+    const state = isPaused(machine) ? 'paused' : machine.online ? 'connecting' : machine.status
+    const word = figures === null && machine.kind === 'remote' ? t(`state.${state}`) : null
+    const text = figures ?? word
+    return [{ machine, gpu, word, says: text === null ? null : { name: nameInBar(machine, one), says: text, gpu } }]
+  })
 
 /** The level and, when it is not ok, why. */
 function levelText(m: MachineState): string {
@@ -159,37 +155,41 @@ function levelText(m: MachineState): string {
   return why.length > 0 ? t('status.levelWhy', { level, why: joinReasons(why) }) : level
 }
 
-function lineOf(m: MachineState, name: string): string {
-  if (m.lost) {
-    const now = m.online ? t('status.lineNow', { cpu: cpuText(m), mem: memoryText(m) }) : ''
-    return t('status.lineLost', { name, what: lostWords(m.lost), summary: m.lost.summary, now })
-  }
-  if (!m.online) return t('status.lineState', { name, state: t(`state.${m.status}`) })
-  return t('status.line', { name, level: levelText(m), cpu: cpuText(m), mem: memoryText(m) })
+/** What the tooltip says of a machine, with its GPU for who has that in the bar. Its level is of the figures that it has, so
+ *  with one of them from before there is none. */
+function lineOf(m: MachineState, name: string, now: number, withGpu = false): string {
+  const [percent, memory, gpu] = figuresOf(m, now, withGpu)
+  const figures = [percent !== null && cpuText(m, percent), memory ? memoryText(memory) : m.memory?.kind === 'unavailable' && t('status.memUnavailable'), gpu !== null && t('status.gpu', { pct: pct(gpu) })]
+  if (m.lost) return t('status.lineLost', { name, what: lostWords(m.lost), summary: m.lost.summary, now: m.online && figures.some(Boolean) ? t('status.lineNow', { figures: joined(figures) }) : '' })
+  const state = (state: string): string => t('status.lineState', { name, state })
+  if (!m.online) return state(t(`state.${m.status}`))
+  return isAllOfNow(m, now) ? joined([state(levelText(m)), ...figures]) : state(joined(figures) || t('state.online'))
 }
 
 /** What the tooltip says of a host, and what is left of that where all of it does not fit in `max`. One with nothing
  *  left is not said then. */
 type Line = { full: string; less?: (max: number) => string }
 
-const plainLine = (m: MachineState): Line => ({ full: lineOf(m, shorten(label(m), NAME_MAX)) })
-const wrongLine = (m: MachineState): Line => ({ ...plainLine(m), less: () => inTrouble(m, shorten(label(m), WRONG_NAME_MAX)) })
-/** `word`: what there is in the place of its figures, if they are not of now. */
-function chosenLine(m: MachineState, word: string | null): Line {
-  const name = cutName(label(m), CHOSEN_NAME_MAX)
-  const full = word === null ? lineOf(m, name) : t('status.lineState', { name, state: word })
+const plainLine = (m: MachineState, now: number): Line => ({ full: lineOf(m, shorten(label(m), NAME_MAX), now) })
+function wrongLine(m: MachineState, now: number): Line {
+  const name = shorten(label(m), WRONG_NAME_MAX)
+  return { ...plainLine(m, now), less: () => (m.lost || isAllOfNow(m, now) ? inTrouble(m, name) : lineOf(m, name, now)) }
+}
+function thereLine({ machine, gpu, word }: There, now: number): Line {
+  const name = cutName(label(machine), CHOSEN_NAME_MAX)
+  const full = word === null ? lineOf(machine, name, now, gpu) : t('status.lineState', { name, state: word })
   return { full, less: (max) => shorten(full, Math.max(name.length + 1, max)) }
 }
 
 /** What there is to say of the hosts, in as much as Orca takes. `lines`: those in trouble, `wrong` of them, before anybody
- *  else, then the chosen ones and then the others; and how many are left. `end` is never cut, but the whole names of
- *  the chosen ones go before it. */
-function tooltipOf(lines: readonly Line[], wrong: number, end: readonly string[]): string {
+ *  else, then the ones in the bar and then the others; and how many are left. `start` and `end` are never cut, but the
+ *  whole names of the ones in the bar go before the end. */
+function tooltipOf(start: string, lines: readonly Line[], wrong: number, end: readonly string[]): string {
   const said = lines.map(({ full }) => shorten(full, LINE_MAX))
   const saying = (): string => {
     const [left, worse] = [lines.length - said.length, wrong - said.length]
     const more = left > 0 ? [t('status.more', { count: left }) + (worse > 0 ? t('status.moreInTrouble', { count: worse }) : '')] : []
-    return ['FleetStats', ...said, ...more, ...end].join(BETWEEN)
+    return [start, ...said, ...more, ...end].join(BETWEEN)
   }
   const over = (): number => saying().length - TOOLTIP_MAX
   while (over() > 0 && said.length > 1 && !lines[said.length - 1]!.less) said.pop()
@@ -200,43 +200,45 @@ function tooltipOf(lines: readonly Line[], wrong: number, end: readonly string[]
   return saying()
 }
 
-/** How many hosts there are and, when that is known, which one works the most: "3 hosts · studio CPU 39%". Those that are
- *  off are left out of the first of two numbers. */
-function fleetText(all: readonly MachineState[], busiest: MachineState | undefined, chosen: readonly BarHost[]): string {
-  const off = all.filter(isOff).length
-  const hosts = t(off ? 'status.hostsOf' : 'status.hosts', { count: all.length, on: all.length - off })
-  return busiest ? withName(barNameIn(busiest, chosen), (name) => joined([hosts, t('status.named', { name, what: cpuText(busiest) })])) : hosts
-}
 const isOff = (m: MachineState): boolean => m.status === 'offline'
+/** How many hosts there are, and first how many of them are on when some are not. */
+function countOf(all: readonly MachineState[]): string {
+  const off = all.filter(isOff).length
+  return t(off ? 'status.hostsOf' : 'status.hosts', { count: all.length, on: all.length - off })
+}
 
-export function statusBarView(all: readonly MachineState[], { shows, chosen, busiest = null, listed, now, remotesPaused = false }: StatusBarOptions): StatusBarView {
-  if (shows === 'off') return { visible: false }
+export const statusBarView = (all: readonly MachineState[], options: StatusBarOptions): StatusBarView => sayOf(all, options).view
+
+/** What the item says, and the hosts that it tells of: those in the bar, and each one that is over a limit and takes their
+ *  place or is counted there. */
+function sayOf(all: readonly MachineState[], { bar: { on, hosts, others }, busiest = null, listed, now, remotesPaused = false }: StatusBarOptions): { view: StatusBarView; told: MachineState[] } {
+  if (!on) return { view: { visible: false }, told: [] }
   const read = remotesPaused ? all.filter((m) => m.kind === 'local') : all
+  const there = thereIn(hosts, all, busiest, now, (machine) => !read.includes(machine))
+  const isThere = (m: MachineState): boolean => there.some(({ machine }) => machine === m)
   const wrong = inTroubleOf(read)
-  const [worst] = wrong
-  // One that is not in the fleet now is left out, and goes on being chosen.
-  const those = shows === 'local' ? chosen.flatMap((one) => all.filter(({ id }) => id === one.id).map((machine) => chosenAs(machine, one, now, !read.includes(machine)))) : []
-  let text: string
+  const first = wrong.filter((m) => others || isThere(m))
+  const told = [...there.map(({ machine }) => machine), ...first]
+  const [worst] = first
+  if (!worst && !hosts.length) return { view: { visible: false }, told }
+  let text = barParts(there.flatMap(({ says }) => says ?? [])).join(BETWEEN) || 'FleetStats'
   if (worst) {
     // With no name, what the item says is of this computer.
-    const isAll = chosen.length === 1 && those[0]?.machine === worst && worst.kind === 'local' && !chosen[0]!.name
-    const more = wrong.length > 1 ? t('status.moreWrong', { count: wrong.length - 1 }) : ''
-    text = isAll ? whatIsWrong(worst) + more : withName(barNameIn(worst, chosen), (name) => inTrouble(worst, name) + more)
-  } else if (shows === 'local') {
-    if (!chosen.length) return { visible: false }
-    text = barParts(those.flatMap(({ bar }) => bar ?? [])).join(BETWEEN) || 'FleetStats'
-  } else if (!listed) text = 'FleetStats'
-  // Of hosts that are not being read nobody knows which are off, nor which one works the most.
-  else text = read.length < all.length ? t('status.hosts', { count: all.length }) : fleetText(all, all.find(({ id }) => id === busiest), chosen)
-  const calm = those.filter(({ machine }) => !wrong.includes(machine))
-  // Of all of them, the item says that some are off, and not which.
-  const rest = read.filter((m) => !wrong.includes(m) && !calm.some(({ machine }) => machine === m))
-  const others = shows === 'all' ? [...rest.filter(isOff), ...rest.filter((m) => !isOff(m))] : rest
+    const isAll = hosts.length === 1 && hosts[0]!.id === worst.id && !nameInBar(worst, hosts[0]!)
+    const more = first.length > 1 ? t('status.moreWrong', { count: first.length - 1 }) : ''
+    text = isAll ? whatIsWrong(worst) + more : withName(barNameOf(worst, hosts.find(({ id }) => id === worst.id)?.name).short, (name) => inTrouble(worst, name) + more)
+  }
+  const calm = there.filter(({ machine }) => !wrong.includes(machine))
   // While one is in trouble, that is what matters.
-  const ofChosen = calm.map(({ machine, word }) => (worst ? { full: chosenLine(machine, word).full } : chosenLine(machine, word)))
-  const lines = [...wrong.map(wrongLine), ...ofChosen, ...others.map(plainLine)]
+  const ofCalm = calm.map((one) => (worst ? { full: thereLine(one, now).full } : thereLine(one, now)))
+  // Those that are off are only said here.
+  const rest = read.filter((m) => !wrong.includes(m) && !isThere(m))
+  const lines = [...wrong.map((m) => wrongLine(m, now)), ...ofCalm, ...[...rest.filter(isOff), ...rest.filter((m) => !isOff(m))].map((m) => plainLine(m, now))]
+  // Of hosts that are not being read nobody knows which are off.
+  const isAllRead = read.length === all.length
+  const count = listed && all.length > 1 && (isAllRead ? countOf(all) : t('status.hosts', { count: all.length }))
   const tone = !worst ? 'neutral' : worst.lost || worst.health.level === 'critical' ? 'danger' : 'warning'
-  return { visible: true, text, icon: 'gauge', tone, tooltip: tooltipOf(lines, wrong.length, all.length > read.length ? [t('status.paused')] : []) }
+  return { view: { visible: true, text, icon: 'gauge', tone, tooltip: tooltipOf(joined(['FleetStats', count]), lines, wrong.length, isAllRead ? [] : [t('status.paused')]) }, told }
 }
 
 /** The item from one reading to the next. */
@@ -245,15 +247,20 @@ export class StatusBar {
   private told: ReadonlySet<string> = new Set()
 
   see(machines: readonly MachineState[], options: Omit<StatusBarOptions, 'busiest'>): StatusBarView {
-    const { shows, chosen, now } = options
-    const busiest = this.busiest.see(shows === 'all' ? measuredNow(machines, now) : [], now)
-    const worst = shows === 'off' ? undefined : inTroubleOf(machines)[0]
-    this.told = new Set([...(worst ? [worst.id] : []), ...(shows === 'local' ? chosen.map(({ id }) => id) : [])])
-    return statusBarView(machines, { ...options, busiest })
+    const { bar: { on, hosts }, now, remotesPaused } = options
+    // Of hosts that are not being read nobody knows which one works the most.
+    const isAsked = on && hosts.some(({ id }) => id === BUSIEST) && !(remotesPaused && machines.length > 1)
+    const running = isAsked ? machines.filter((m) => m.online && !hosts.some(({ id }) => id === m.id)) : []
+    const { view, told } = sayOf(machines, { ...options, busiest: this.busiest.see(running.map((m) => runningOf(m, now)), now) })
+    this.told = new Set(told.map(({ id }) => id))
+    return view
   }
 
-  /** Whether it tells of host `id`, or may soon: that one has to be read often, for what it says to be of now. */
-  follows(id: string): boolean {
-    return this.told.has(id) || this.busiest.follows(id)
+  /** How soon host `id` has to be read, for what the item says to be of now; null when it does not matter to it. */
+  follows(id: string): Pace | null {
+    return this.told.has(id) ? 'said' : this.busiest.follows(id)
   }
 }
+
+/** Only what was measured counts. This computer is read here, all the time. */
+const runningOf = (m: MachineState, now: number): Running => ({ id: m.id, cpu: isMeasuredCpu(m.cpu.source) ? m.cpu.percent : null, at: m.kind === 'local' ? now : takenAt(m, 'plugin') })

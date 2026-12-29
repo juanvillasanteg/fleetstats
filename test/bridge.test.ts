@@ -7,6 +7,7 @@ import { mergeMachine } from '../src/merge.ts'
 import type { FleetMode, FleetUpdate, MachineState } from '../src/model.ts'
 import type { MachineEntry } from '../src/poller.ts'
 import { readSettings } from '../src/settings.ts'
+import { barOf } from '../src/status-bar-shows.ts'
 import { readFileSync } from 'node:fs'
 import { FakeTime, localSample } from './helpers.ts'
 
@@ -306,11 +307,12 @@ describe('readSettings', () => {
     assert.deepEqual(s.health, DEFAULT_HEALTH)
     assert.equal(s.cliPath, null)
     assert.equal(s.beacon, true)
-    assert.equal(s.statusBar, 'local')
+    assert.deepEqual(s.bar, barOf({}))
   })
 
-  test('what the status bar says is one of three, or else what it is when nobody chooses', () => {
-    assert.deepEqual(['off', 'local', 'all', 'ALL', '', true, null].map((statusBar) => readSettings({ statusBar }).statusBar), ['off', 'local', 'all', 'local', 'local', 'local', 'local'])
+  test('what there is in the status bar comes from three of them', () => {
+    const raw = { statusBar: 'off', statusBarHosts: [{ id: 'env-a' }], statusBarOthers: false }
+    assert.deepEqual(readSettings(raw).bar, { on: false, hosts: [{ id: 'env-a' }], others: false })
   })
 
   test('clamps, orders and trims', () => {

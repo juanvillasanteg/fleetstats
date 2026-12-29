@@ -77,8 +77,7 @@
     if ('item' in data) return void (item = data.item)
     shown.prefs = { ...data.prefs, ...waiting }
     shown.fahrenheit = data.fahrenheit
-    shown.statusBar = data.statusBar
-    shown.barHosts = data.barHosts
+    shown.bar = data.bar
     hosts = data.hosts
   }
 

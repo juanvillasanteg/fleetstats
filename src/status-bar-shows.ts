@@ -1,20 +1,22 @@
-// What the status bar item says, in two settings that the panel has too. They are not with the others because what these
-// need brings in every language.
+// What the person has chosen for the status bar item, which the worker and the panel read from Orca's settings in the same
+// way. It is not with the rest of the settings because what these need brings in every language.
 import { isEnvironmentId } from './bounds.ts'
 import { givenName } from './host-label.ts'
 
-export const STATUS_BAR_SHOWS = ['off', 'local', 'all'] as const
-/** Nothing, as there is no item; the hosts that the person has chosen, which is this computer until they do; or how many
- *  hosts there are. The second has the name of when it was only this computer: another would have Orca hold the update
- *  until the person approves it, and an earlier version would not know it. */
-export type StatusBarShows = (typeof STATUS_BAR_SHOWS)[number]
-/** As the setting has it: the chosen ones unless something else is. */
-export const statusBarShows = (value: unknown): StatusBarShows => STATUS_BAR_SHOWS.find((one) => one === value) ?? 'local'
-
-/** The chosen ones. The manifest does not have this setting, for the same reason as that of the alerts of the disks
- *  (src/disk-alerts-setting.ts), and an earlier version, which does not know it, leaves it as it is. */
+/** The setting that the manifest has, with the values that it had when there was no list: nothing; the list, which is this
+ *  computer until there is one, as for an earlier version; and all the hosts, which is a list with only the busiest. Other
+ *  values, or another setting there, would have Orca hold the update until the person approves it. */
+export const STATUS_BAR = 'statusBar'
+/** What the manifest does not have, for the same reason as the setting of the alerts of the disks
+ *  (src/disk-alerts-setting.ts). An earlier version does not know them, and leaves them as they are. */
 export const STATUS_BAR_HOSTS = 'statusBarHosts'
+export const STATUS_BAR_OTHERS = 'statusBarOthers'
+export const BAR_KEYS = [STATUS_BAR, STATUS_BAR_HOSTS, STATUS_BAR_OTHERS] as const
 export const BAR_HOSTS_MAX = 2
+
+/** In the place of a host: the one that works the most of those that are not in the list. No host has this id: Orca makes
+ *  its own, and those of the ones over SSH begin with `ssh-`. */
+export const BUSIEST = 'busiest'
 
 /** A host in the status bar. It stays chosen while Orca does not have it, and only the person takes it out. */
 export type BarHost = {
@@ -27,7 +29,16 @@ export type BarHost = {
   was?: string
 }
 
-/** The chosen ones, in their order. None is a choice too: only who has never made one has this computer. */
+export type Bar = {
+  /** Off, there is no item, whatever happens. */
+  on: boolean
+  /** None is a choice too: only who has never made one has this computer. */
+  hosts: BarHost[]
+  /** Whether a host that is not in the bar takes its place while it is over a limit. */
+  others: boolean
+}
+
+/** The chosen ones, in their order. */
 export function barHosts(value: unknown): BarHost[] {
   if (!Array.isArray(value)) return [{ id: 'local' }]
   const all = new Map<string, BarHost>()
@@ -35,9 +46,32 @@ export function barHosts(value: unknown): BarHost[] {
     const { id, gpu, name, was } = (one ?? {}) as Record<string, unknown>
     if (!isEnvironmentId(id) || all.has(id) || all.size >= BAR_HOSTS_MAX) continue
     const [given, before] = [givenName(name), givenName(was)]
-    all.set(id, { id, ...(gpu === true && { gpu }), ...(given && { name: given }), ...(before && { was: before }) })
+    // The busiest is now one and then another, so it has nothing of its own.
+    all.set(id, id === BUSIEST ? { id } : { id, ...(gpu === true && { gpu }), ...(given && { name: given }), ...(before && { was: before }) })
   }
   return [...all.values()]
+}
+
+export const barOf = (settings: Readonly<Record<string, unknown>>): Bar => ({
+  on: settings[STATUS_BAR] !== 'off',
+  hosts: settings[STATUS_BAR] === 'all' ? [{ id: BUSIEST }] : barHosts(settings[STATUS_BAR_HOSTS]),
+  others: settings[STATUS_BAR_OTHERS] !== false
+})
+
+/** Whether there is no item, however the hosts are. */
+export const saysNothing = ({ on, hosts, others }: Bar): boolean => !on || (!hosts.length && !others)
+
+/** What to write for the bar to be as in `next`, in this order: with all the hosts chosen in Orca's own settings the list
+ *  does not count, so it is written first, and the bar is never as nobody has chosen. It is written as they turn it off too,
+ *  for it to be what comes back. */
+export function barWrites(settings: Readonly<Record<string, unknown>>, next: Bar): [key: string, value: string | boolean | BarHost[]][] {
+  const before = barOf(settings)
+  const isAll = settings[STATUS_BAR] === 'all'
+  const writes: ReturnType<typeof barWrites> = []
+  if (isAll || JSON.stringify(next.hosts) !== JSON.stringify(before.hosts)) writes.push([STATUS_BAR_HOSTS, next.hosts])
+  if (next.others !== before.others) writes.push([STATUS_BAR_OTHERS, next.others])
+  if (isAll || next.on !== before.on) writes.push([STATUS_BAR, next.on ? 'local' : 'off'])
+  return writes
 }
 
 export const withoutHost = (hosts: readonly BarHost[], id: string): BarHost[] => hosts.filter((one) => one.id !== id)

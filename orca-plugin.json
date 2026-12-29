@@ -80,10 +80,10 @@
       {
         "key": "statusBar",
         "title": "Status bar",
-        "description": "What FleetStats says in the status bar: how busy this computer's CPU and memory are, or how many hosts there are. Either way, a host that is over a limit takes that place. It can be chosen in the panel too, under Settings.",
+        "description": "What FleetStats says in the status bar: how busy the hosts are that you choose in the panel, under Settings, which is this computer until you do; or the busiest one. A host that is over a limit takes that place, unless you turn that off there.",
         "type": "string",
         "enum": ["off", "local", "all"],
-        "enumLabels": ["Off", "This computer", "All hosts"],
+        "enumLabels": ["Off", "Chosen in the panel", "The busiest host"],
         "default": "local"
       },
       {

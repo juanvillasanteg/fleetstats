@@ -47,6 +47,7 @@ export default {
 
     // --- status bar (src/status-bar.ts) ---------------------------------------------------------
     'status.cpu': 'CPU {pct}',
+    'status.gpu': 'GPU {pct}',
     'status.cpuEstimate': 'CPU ~{pct} (estimativa)',
     'status.memUnavailable': 'memória indisponível',
     'status.mem': 'mem {pct}',
@@ -61,10 +62,9 @@ export default {
     'status.more': { one: 'mais {count} máquina', many: 'mais {count} máquinas', other: 'mais {count} máquinas' },
     'status.moreInTrouble': ' ({count} com problemas)',
     'status.moreWrong': ' · mais {count}',
-    'status.lineNow': ' · agora {cpu} · {mem}',
+    'status.lineNow': ' · agora {figures}',
     'status.lineLost': '{name}: {what} · última leitura: {summary}{now}',
     'status.lineState': '{name}: {state}',
-    'status.line': '{name}: {level} · {cpu} · {mem}',
     'status.paused': 'As máquinas pareadas só são lidas enquanto o FleetStats está aberto (o monitoramento em segundo plano está desativado).',
 
     // --- memory alerts (src/alerts.ts) ----------------------------------------------------------

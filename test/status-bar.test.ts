@@ -10,7 +10,7 @@ import { setLanguage, SOURCE, t } from '../src/i18n.ts'
 import { LOCALES } from '../src/locales/index.ts'
 import { mergeMachine } from '../src/merge.ts'
 import type { LostReading, MachineState, MacMemory } from '../src/model.ts'
-import type { BarHost } from '../src/status-bar-shows.ts'
+import { BUSIEST, type Bar, type BarHost } from '../src/status-bar-shows.ts'
 import { StatusBar, STATUS_BAR_ID, statusBarView, TOOLTIP_MAX, type StatusBarItem, type StatusBarOptions, type StatusBarView } from '../src/status-bar.ts'
 import { localSample, macMemory } from './helpers.ts'
 
@@ -40,8 +40,12 @@ const basic = (id: string, name: string, memoryPercent: number, { load1 = 1, mac
 const lost = (machine: MachineState, over: Partial<LostReading> = {}): MachineState => ({ ...machine, online: false, status: 'offline', lost: { how: 'unanswered', since: 1, lastReadingAt: 0, level: 'strained', summary: 'memory 91% of 16 GB', ...over } })
 /** What the person has chosen: this computer until they do. */
 const THIS = [{ id: 'local' }]
-const view = (machines: MachineState[], options: Partial<StatusBarOptions> = {}): StatusBarItem => {
-  const item = statusBarView(machines, { shows: 'local', chosen: THIS, listed: true, now: 0, ...options })
+/** Or the one that works the most of the others. */
+const BUSY = [{ id: BUSIEST }]
+type Options = Partial<Omit<StatusBarOptions, 'bar'> & Bar>
+const optionsOf = ({ on = true, hosts = THIS, others = true, ...rest }: Options = {}): StatusBarOptions => ({ bar: { on, hosts, others }, listed: true, now: 0, ...rest })
+const view = (machines: MachineState[], options?: Options): StatusBarItem => {
+  const item = statusBarView(machines, optionsOf(options))
   assert.ok(item.visible)
   return item
 }
@@ -52,29 +56,31 @@ const listed = ({ tooltip }: StatusBarItem): string[] => tooltip.split(' | ')
 describe('with nothing wrong', () => {
   test('it has the CPU and the memory of this computer, and the tooltip every host', () => {
     const item = view([machine('local', { name: 'desk', cpu: 12.4, memory: 45 }), machine('env-a')])
-    assert.deepEqual(item, { visible: true, text: '12% · 45%', icon: 'gauge', tone: 'neutral', tooltip: 'FleetStats | desk: ok · CPU 12% · mem 45% | env-a: ok · CPU 10% · mem 40%' })
+    assert.deepEqual(item, { visible: true, text: '12% · 45%', icon: 'gauge', tone: 'neutral', tooltip: 'FleetStats · 2 hosts | desk: ok · CPU 12% · mem 45% | env-a: ok · CPU 10% · mem 40%' })
   })
 
-  test('or how many hosts there are, once that is known, and how many of them are on, which is no warning', () => {
+  test('how many hosts there are, once that is known, and which of them are off are only in the tooltip, and no warning', () => {
     const three = [machine('local'), machine('env-a'), machine('env-b')]
-    assert.deepEqual(said(view(three, { shows: 'all' })), ['3 hosts', 'neutral'])
-    assert.deepEqual(said(view(three.slice(0, 1), { shows: 'all' })), ['1 host', 'neutral'])
-    assert.deepEqual(said(view(three.slice(0, 1), { shows: 'all', listed: false })), ['FleetStats', 'neutral'], 'not that there is one, before Orca has said which it has')
+    const first = (machines: MachineState[], options?: Options): string => listed(view(machines, options))[0]!
+    assert.deepEqual([first(three), first(three.slice(0, 1)), first(three, { listed: false })], ['FleetStats · 3 hosts', 'FleetStats', 'FleetStats'], 'nothing with one, nor before Orca has said which it has')
     const off = [...three, machine('env-c', { status: 'offline' })]
-    assert.deepEqual(said(view(off, { shows: 'all' })), ['3 of 4 hosts', 'neutral'])
-    assert.equal(listed(view(off, { shows: 'all' }))[1], 'env-c: offline', 'and which one, before the others')
-    assert.deepEqual(said(view(off)), ['10% · 40%', 'neutral'], 'which is nothing of this computer')
-    assert.match(view(off).tooltip, /env-c: offline$/)
+    for (const hosts of [THIS, BUSY]) {
+      const item = view(off, { hosts, busiest: 'env-a' })
+      assert.deepEqual([item.tone, listed(item)[0], listed(item)[2]], ['neutral', 'FleetStats · 3 of 4 hosts', 'env-c: offline'], 'which one, before the others')
+      assert.ok(!/host|offline| of /.test(item.text), item.text)
+    }
   })
 
-  test('and which one works the most, if that is known, by what it goes by in the bar', () => {
+  test('and which one works the most of the others, always by its name, this computer too', () => {
     const all = [machine('local', { name: 'ABC0123456789', platform: 'win32' }), machine('env-a', { name: 'studio.lan', cpu: 39 }), machine('env-b', { name: 'render-farm-second-floor-02' })]
-    const says = (busiest: string | null, machines = all): string => view(machines, { shows: 'all', busiest }).text
-    assert.deepEqual([says('env-a'), says('local'), says('env-b'), says(null), says('gone')], ['3 hosts · studio CPU 39%', '3 hosts · Windows CPU 10%', '3 hosts · render-farm…d-floor-02 CPU 10%', '3 hosts', '3 hosts'])
-    assert.equal(says('env-a', [...all, machine('env-c', { status: 'offline' })]), '3 of 4 hosts · studio CPU 39%')
-    assert.equal(says('local', all.slice(0, 1)), '1 host · Windows CPU 10%')
-    assert.equal(view(all, { shows: 'all', busiest: 'env-a', chosen: [{ id: 'env-a', name: 'box' }] }).text, '3 hosts · box CPU 39%')
-    assert.equal(view(all, { shows: 'all', busiest: 'local', remotesPaused: true }).text, '3 hosts', 'nobody knows it while the others are not read')
+    const says = (busiest: string | null, machines = all, hosts: BarHost[] = BUSY): string => view(machines, { hosts, busiest }).text
+    assert.deepEqual([says('env-a'), says('local'), says('env-b')], ['studio 39% · 40%', 'Windows 10% · 40%', 'render-farm…d-floor-02 10% · 40%'])
+    assert.equal(says('local', [machine('local', { name: 'desk.lan' })]), 'desk 10% · 40%')
+    assert.equal(says('local', [{ ...all[0]!, called: 'Laptop' }]), 'Laptop 10% · 40%', 'the one that the person gives it here')
+    assert.deepEqual([says(null), says('gone')], ['FleetStats', 'FleetStats'])
+    assert.equal(says('env-a', all, [...THIS, ...BUSY]), '10% · 40% | studio 39% · 40%')
+    assert.equal(says('local', all, [...BUSY, { id: 'env-a', gpu: true }]), 'Windows 10% · 40% | studio 39% · 40%')
+    assert.equal(says(null, all, [...THIS, ...BUSY]), '10% · 40%', 'and nothing is in its place when there is no other')
   })
 
   test('a figure that is not known is left out, and the other then says which it is', () => {
@@ -94,13 +100,10 @@ describe('with nothing wrong', () => {
   })
 
   test('with background monitoring off and no panel, nothing is said of the hosts that are not read', () => {
-    const both = [machine('local'), machine('env-a', { name: 'Hot Box', cpu: 99 })]
-    for (const [shows, text] of [['local', '10% · 40%'], ['all', '2 hosts']] as const) {
-      const item = view(both, { shows, remotesPaused: true })
-      assert.deepEqual(said(item), [text, 'neutral'])
-      assert.ok(!/Hot Box/.test(item.tooltip))
-      assert.match(item.tooltip, /background monitoring is off/)
-    }
+    const item = view([machine('local'), machine('env-a', { name: 'Hot Box', cpu: 99 })], { remotesPaused: true })
+    assert.deepEqual(said(item), ['10% · 40%', 'neutral'])
+    assert.ok(!/Hot Box/.test(item.tooltip))
+    assert.match(item.tooltip, /^FleetStats · 2 hosts \| .*background monitoring is off/)
   })
 })
 
@@ -108,20 +111,23 @@ describe('with the hosts that are chosen', () => {
   const own = machine('local', { name: 'desk', cpu: 34, memory: 61, gpus: [12] })
   const other = (over: Over = {}): MachineState => machine('env-a', { name: 'studio-wsl', cpu: 64, memory: 48, gpus: [97, 3], ...over })
   const [here, there] = [{ id: 'local' }, { id: 'env-a' }] as const
-  const says = (chosen: BarHost[], machines = [own, other()], options: Partial<StatusBarOptions> = {}): string => view(machines, { chosen, ...options }).text
+  const says = (hosts: BarHost[], machines = [own, other()], options: Options = {}): string => view(machines, { hosts, ...options }).text
 
   test('each has its CPU and its memory, in the order they were put in, and this computer has no name', () => {
     assert.equal(says([here, there]), '34% · 61% | studio-wsl 64% · 48%')
     assert.equal(says([there, here]), 'studio-wsl 64% · 48% | 34% · 61%')
     assert.equal(says([there]), 'studio-wsl 64% · 48%')
-    assert.match(view([own, machine('env-b'), other()], { chosen: [there] }).tooltip, /^FleetStats \| studio-wsl: .* \| desk: .* \| env-b: /, 'and they are the first in the tooltip')
+    assert.match(view([own, machine('env-b'), other()], { hosts: [there] }).tooltip, /^FleetStats · 3 hosts \| studio-wsl: .* \| desk: .* \| env-b: /, 'and they are the first in the tooltip')
   })
 
-  test('its GPU goes with them for who wants it, the first of several, where it is known', () => {
-    assert.equal(says([{ ...here, gpu: true }, { ...there, gpu: true }]), '34% · 61% · GPU 12% | studio-wsl 64% · 48% · GPU 97%')
-    assert.equal(says([{ ...there, gpu: true }], [machine('env-a', { name: 'studio' })]), 'studio 10% · 40%', 'nothing is said of one that is not there')
+  test('its GPU is the third figure for who wants it, the first of several, and only the tooltip says that it is that', () => {
+    const both = [{ ...here, gpu: true as const }, { ...there, gpu: true as const }]
+    assert.equal(says(both), '34% · 61% · 12% | studio-wsl 64% · 48% · 97%')
+    assert.deepEqual(listed(view([own, other()], { hosts: both })).slice(1), ['desk: ok · CPU 34% · mem 61% · GPU 12%', 'studio-wsl: ok · CPU 64% · mem 48% · GPU 97%'])
+    assert.ok(!view([own, other()], { hosts: [here, there] }).tooltip.includes('GPU'))
+    assert.equal(says([both[1]!], [machine('env-a', { name: 'studio' })]), 'studio 10% · 40%', 'nothing is said of one that is not there')
     const only = { ...other(), memory: null }
-    assert.equal(says([{ ...there, gpu: true }], [{ ...only, cpu: { ...only.cpu, percent: null, source: null } }]), 'studio-wsl GPU 97%')
+    assert.deepEqual([says([both[1]!], [only]), listed(view([only], { hosts: [both[1]!] }))[1]], ['studio-wsl CPU 64%', 'studio-wsl: ok · CPU 64% · GPU 97%'], 'nor where it would be taken for the second')
   })
 
   test('what the person calls one goes first: only for the bar, here in the panel, or its own without the domain', () => {
@@ -130,15 +136,15 @@ describe('with the hosts that are chosen', () => {
     assert.equal(says([there], [called]), 'Studio, 2.0 64% · 48%')
     assert.equal(says([there], [other({ name: 'studio.example.com' })]), 'studio 64% · 48%')
     assert.equal(says([{ ...here, name: 'me' }, there]), 'me 34% · 61% | studio-wsl 64% · 48%', 'this computer too, if it is given one')
-    assert.match(view([called], { chosen: [{ ...there, name: 'box' }] }).tooltip, /Studio, 2\.0: ok/, 'the tooltip has the whole one')
+    assert.match(view([called], { hosts: [{ ...there, name: 'box' }] }).tooltip, /Studio, 2\.0: ok/, 'the tooltip has the whole one')
   })
 
   test('one that does not answer, or is not being read, has a word in the place of its figures, which is no warning', () => {
-    const word = (machine: MachineState, options: Partial<StatusBarOptions> = {}): string[] => said(view([own, machine], { chosen: [here, { ...there, gpu: true }], ...options }))
+    const word = (machine: MachineState, options: Options = {}): string[] => said(view([own, machine], { hosts: [here, { ...there, gpu: true }], ...options }))
     assert.deepEqual(word(other({ status: 'offline' })), ['34% · 61% | studio-wsl offline', 'neutral'])
     assert.deepEqual(word(other({ status: 'connecting' })), ['34% · 61% | studio-wsl connecting', 'neutral'])
     assert.deepEqual(word(other(), { remotesPaused: true }), ['34% · 61% | studio-wsl paused', 'neutral'])
-    const paused = view([own, other({ cpu: 99 })], { chosen: [there], remotesPaused: true })
+    const paused = view([own, other({ cpu: 99 })], { hosts: [there], remotesPaused: true })
     assert.deepEqual([paused.text, listed(paused).slice(1, 3)], ['studio-wsl paused', ['studio-wsl: paused', 'desk: ok · CPU 34% · mem 61%']])
     assert.match(paused.tooltip, /background monitoring is off/)
   })
@@ -147,7 +153,7 @@ describe('with the hosts that are chosen', () => {
     const MINUTE = 60_000
     const fromOrca = basic('env-a', 'studio', 40)
     for (const machine of [other(), fromOrca]) {
-      const at = (now: number): StatusBarItem => view([own, machine], { chosen: [{ ...there, gpu: true }], now })
+      const at = (now: number): StatusBarItem => view([own, machine], { hosts: [{ ...there, gpu: true }], now })
       assert.match(at(MINUTE).text, /%/)
       const old = at(2 * MINUTE)
       assert.ok(old.text.endsWith(' connecting'), old.text)
@@ -155,15 +161,35 @@ describe('with the hosts that are chosen', () => {
     }
     // Its CPU comes from its plugin, and what is in use of its memory from Orca, each in its own time.
     const both = { ...other(), memory: { ...fromOrca.memory! }, updatedAt: 2 * MINUTE }
-    assert.equal(says([there], [both], { now: 2 * MINUTE }), 'studio-wsl CPU 64%')
-    assert.equal(says([there], [{ ...both, lastSeenAt: MINUTE }], { now: 2 * MINUTE }), 'studio-wsl 64% · 40%')
-    // Nor does an old one, or an estimate, count for which works the most.
-    const all = (machines: MachineState[], now: number): string => {
-      const item = new StatusBar().see(machines, { shows: 'all', chosen: [], listed: true, now })
+    for (const [lastSeenAt, text, line] of [[0, 'CPU 64%', 'CPU 64% · GPU 97%'], [MINUTE, '64% · 40%', 'ok · CPU 64% · mem 40% · GPU 97%']] as const) {
+      const item = view([{ ...both, lastSeenAt }], { hosts: [{ ...there, gpu: true }], now: 2 * MINUTE })
+      assert.deepEqual([item.text.replace(' · 97%', ''), listed(item)[1]], [`studio-wsl ${text}`, `studio-wsl: ${line}`], 'its level is of both')
+    }
+    // Of the rest only that they are there.
+    const hot = other({ cpu: 99 })
+    assert.deepEqual(listed(view([own, hot, fromOrca], { now: 2 * MINUTE })).slice(1), ['studio-wsl: online', 'desk: ok · CPU 34% · mem 61%', 'studio: online'])
+    assert.equal(listed(view([own, { ...both, health: hot.health, cpu: hot.cpu, updatedAt: 0, lastSeenAt: 2 * MINUTE }], { now: 2 * MINUTE }))[1], 'studio-wsl: mem 40%', 'nor why it is as bad as it was')
+    const crowd = Array.from({ length: 9 }, (_, i) => machine(`env-${i}`, { name: `workstation-${i} of the second floor`, cpu: 97 }))
+    const tight = view([own, ...crowd], { others: false, now: 2 * MINUTE }).tooltip
+    assert.ok(tight.includes('workstation-0') && !/97%/.test(tight), `nor where there is little room: ${tight}`)
+    const stale = lost(other(), { how: 'stale' })
+    assert.deepEqual([MINUTE, 2 * MINUTE].map((now) => listed(view([own, { ...stale, online: true, status: 'online' }], { now }))[1]), ['studio-wsl: readings stopped · last reading: memory 91% of 16 GB · now CPU 64% · mem 48%', 'studio-wsl: readings stopped · last reading: memory 91% of 16 GB'])
+  })
+
+  test('nor does an old one, or an estimate, count for which works the most, nor one that is in the bar already', () => {
+    const MINUTE = 60_000
+    const all = (machines: MachineState[], now: number, hosts: BarHost[] = BUSY, options: Options = {}): string => {
+      const item = new StatusBar().see(machines, optionsOf({ hosts, now, ...options }))
       return item.visible ? item.text : ''
     }
     const busy = basic('env-b', 'plain-box', 40, { load1: 8 })
-    assert.deepEqual([all([own, other(), busy], MINUTE), all([own, other(), busy], 2 * MINUTE), all([busy], MINUTE)], ['3 hosts · studio-wsl CPU 64%', '3 hosts · desk CPU 34%', '1 host'])
+    assert.deepEqual([all([own, other(), busy], MINUTE), all([own, other(), busy], 2 * MINUTE), all([busy], MINUTE)], ['studio-wsl 64% · 48%', 'desk 34% · 61%', 'FleetStats'])
+    const third = machine('env-c', { cpu: 20 })
+    assert.equal(all([own, other(), third], 0, [there, ...BUSY]), 'studio-wsl 64% · 48% | desk 34% · 61%')
+    assert.equal(all([own, other(), third], 0, [here, ...BUSY]), '34% · 61% | studio-wsl 64% · 48%')
+    assert.equal(all([own], 0, [here, ...BUSY]), '34% · 61%')
+    // Nobody knows it while the others are not read.
+    assert.deepEqual([all([own, other()], 0, BUSY, { remotesPaused: true }), all([own], 0, BUSY, { remotesPaused: true })], ['FleetStats', 'desk 34% · 61%'])
   })
 
   test('one that is not in the fleet is left out until it comes back', () => {
@@ -172,20 +198,34 @@ describe('with the hosts that are chosen', () => {
     assert.equal(says([here, there]), '34% · 61% | studio-wsl 64% · 48%')
   })
 
-  test('with none there is no item, until a host is over a limit', () => {
-    const none = (...machines: MachineState[]): StatusBarView => statusBarView(machines, { shows: 'local', chosen: [], listed: true, now: 0 })
-    assert.deepEqual(none(own, other(), machine('env-c', { status: 'offline' })), { visible: false })
-    const item = none(own, other({ memory: 91 }))
+  test('with none there is no item, until a host is over a limit, or never for who wants nothing of the others', () => {
+    const none = (machines: MachineState[], others = true): StatusBarView => statusBarView(machines, optionsOf({ hosts: [], others }))
+    assert.deepEqual(none([own, other(), machine('env-c', { status: 'offline' })]), { visible: false })
+    const short = [own, other({ memory: 91 })]
+    const item = none(short)
     assert.deepEqual(item.visible && said(item), ['studio-wsl memory 91%', 'warning'])
-    const mine = none(machine('local', { name: 'desk', memory: 91 }), other())
+    assert.deepEqual(none(short, false), { visible: false })
+    const mine = none([machine('local', { name: 'desk', memory: 91 }), other()])
     assert.deepEqual(mine.visible && said(mine), ['desk memory 91%', 'warning'], 'this one has its name: nothing else says which it is')
+    assert.deepEqual(statusBarView(short, optionsOf({ on: false })), { visible: false })
+  })
+
+  test('for who wants nothing of the others only one that is in the bar takes its place, and the tooltip has them all', () => {
+    const hot = machine('env-b', { name: 'attic', cpu: 97 })
+    const worse = [own, other({ memory: 91 }), hot]
+    const only = (hosts: BarHost[], machines = worse, busiest: string | null = null): StatusBarItem => view(machines, { hosts, others: false, busiest })
+    assert.deepEqual(said(only([here])), ['34% · 61%', 'neutral'])
+    assert.deepEqual(listed(only([here])).map((line) => line.split(':')[0]), ['FleetStats · 3 hosts', 'attic', 'studio-wsl', 'desk'])
+    assert.deepEqual(said(only([here, there])), ['studio-wsl memory 91%', 'warning'], 'and it is not said how many more there are out of it')
+    assert.deepEqual(said(only([there, ...BUSY], worse, 'env-b')), ['attic CPU 97% · 1 more', 'danger'], 'the busiest is in the bar while it is that one')
+    assert.deepEqual(said(only([there, ...BUSY], worse, 'local')), ['studio-wsl memory 91%', 'warning'])
   })
 
   test('one over a limit takes their place, whether it is one of them or not', () => {
     const hot = machine('env-b', { name: 'attic.lan', cpu: 97 })
-    for (const chosen of [[here], [there], [here, there], [{ id: 'env-b' }]]) assert.deepEqual(said(view([own, other(), hot], { chosen })), ['attic CPU 97%', 'danger'])
+    for (const hosts of [[here], [there], [here, there], [{ id: 'env-b' }]]) assert.deepEqual(said(view([own, other(), hot], { hosts })), ['attic CPU 97%', 'danger'])
     const mine = machine('local', { name: 'desk', cpu: 97 })
-    assert.deepEqual([[here], [here, there], [there], [{ ...here, name: 'me' }]].map((chosen) => says(chosen, [mine, other()])), ['CPU 97%', 'desk CPU 97%', 'desk CPU 97%', 'me CPU 97%'], 'this computer needs no name only where the item is always of it')
+    assert.deepEqual([[here], [here, there], [there], [{ ...here, name: 'me' }]].map((hosts) => says(hosts, [mine, other()])), ['CPU 97%', 'desk CPU 97%', 'desk CPU 97%', 'me CPU 97%'], 'this computer needs no name only where the item is always of it')
     assert.equal(says([{ ...there, name: 'box' }], [own, other({ memory: 91 })]), 'box memory 91%')
   })
 })
@@ -201,20 +241,20 @@ describe('the names of the hosts that are chosen', () => {
     const before = ['db-02.lan', 'db-02.eu.example.com', 'git@nas.lan', 'nas.lan:2222', 'nas', '192.0.2.30', '192.0.2.30:22', 'git@192.0.2.30', '2001:db8::1', '[2001:db8::1]:22', 'Mac mini 2.0', '.lan']
     assert.deepEqual(before.map(withoutDomain), ['db-02', 'db-02', 'git@nas', 'nas:2222', ...before.slice(4)])
     const [one, other] = [machine('env-a', { name: 'web.eu.example.com' }), machine('env-b', { name: 'web.us.example.com' })]
-    assert.equal(view([one, other], { chosen: [{ id: 'env-a' }, { id: 'env-b' }] }).text, 'web.eu.example.com 10% · 40% | web.us.example.com 10% · 40%', 'where that is what tells them apart, it stays')
+    assert.equal(view([one, other], { hosts: [{ id: 'env-a' }, { id: 'env-b' }] }).text, 'web.eu.example.com 10% · 40% | web.us.example.com 10% · 40%', 'where that is what tells them apart, it stays')
     assert.deepEqual(barNameOf({ ...one, called: 'web.eu' }), { short: 'web.eu', whole: 'web.eu' }, 'nor is what a person writes a name of the network')
   })
 
   test('are cut in the middle, and the same with each reading', () => {
-    const says = (over: Over): string => view([machine('env-a', { name: LONG, ...over })], { chosen: [{ id: 'env-a', gpu: true }] }).text
+    const says = (over: Over): string => view([machine('env-a', { name: LONG, ...over })], { hosts: [{ id: 'env-a', gpu: true }] }).text
     assert.equal(says({}), 'render-farm…d-floor-02 10% · 40%')
     for (const over of [{ cpu: 3 }, { cpu: 80, memory: 80 }, { gpus: [4] }, { gpus: [100] }, { status: 'offline' as const }]) assert.ok(says(over).startsWith('render-farm…d-floor-02 '), says(over))
-    const two = (cpu: number, gpu: number): string => view([machine('env-a', { name: LONG, cpu, gpus: [gpu] }), machine('env-b', { name: 'studio-of-the-attic-01' })], { chosen: [{ id: 'env-a', gpu: true }, { id: 'env-b', gpu: true }] }).text
+    const two = (cpu: number, gpu: number): string => view([machine('env-a', { name: LONG, cpu, gpus: [gpu] }), machine('env-b', { name: 'studio-of-the-attic-01' })], { hosts: [{ id: 'env-a', gpu: true }, { id: 'env-b', gpu: true }] }).text
     assert.equal(new Set([two(3, 4), two(80, 99), two(12, 100)].map((text) => text.replaceAll(/\d+%/g, ''))).size, 1)
   })
 
   test('are told apart also when they only differ in what is cut, or in nothing', () => {
-    const names = (one: string, other: string): string[] => view([machine('env-a', { name: one }), machine('env-b', { name: other })], { chosen: [{ id: 'env-a' }, { id: 'env-b' }] }).text.split(' | ').map((text) => text.replace(' 10% · 40%', ''))
+    const names = (one: string, other: string): string[] => view([machine('env-a', { name: one }), machine('env-b', { name: other })], { hosts: [{ id: 'env-a' }, { id: 'env-b' }] }).text.split(' | ').map((text) => text.replace(' 10% · 40%', ''))
     assert.deepEqual(names(LONG, 'render-farm-second-floor-03'), ['render-far…-floor-02', 'render-far…-floor-03'])
     assert.deepEqual(names('render-farm-the-attic-floor-02', 'render-farm-the-first-floor-02'), ['render-fa…c-floor-02', 'render-fa…t-floor-02'])
     assert.deepEqual(names('nas', 'nas'), ['nas #1', 'nas #2'], 'by their place, which is that of the settings')
@@ -222,7 +262,7 @@ describe('the names of the hosts that are chosen', () => {
   })
 
   test('from right to left leave the figures in their order, with a word that Orca does not take out', () => {
-    const says = (name: string, over: Over = {}): string => view([machine('env-a', { name, ...over })], { chosen: [{ id: 'env-a' }] }).text
+    const says = (name: string, over: Over = {}): string => view([machine('env-a', { name, ...over })], { hosts: [{ id: 'env-a' }] }).text
     assert.equal(says('خادم'), 'خادم CPU 10% · 40%')
     assert.equal(says('שרת'), 'שרת CPU 10% · 40%')
     assert.equal(says('خادم', { status: 'offline' }), 'خادم offline')
@@ -236,11 +276,11 @@ describe('the names of the hosts that are chosen', () => {
         setLanguage(id)
         for (const gpu of [false, true]) {
           for (const [one, other] of pairs) {
-            const chosen = [{ id: 'env-a', ...(gpu && { gpu }) }, { id: 'env-b', ...(gpu && { gpu }) }]
-            const item = view([full('local', 'desk', gpu), full('env-a', one, gpu), full('env-b', other, gpu)], { chosen })
+            const hosts = [{ id: 'env-a', ...(gpu && { gpu }) }, { id: 'env-b', ...(gpu && { gpu }) }]
+            const item = view([full('local', 'desk', gpu), full('env-a', one, gpu), full('env-b', other, gpu)], { hosts })
             const what = `${id}: ${item.text} / ${item.tooltip}`
             assert.ok(item.text.length <= TEXT_MAX && item.tooltip.length <= TOOLTIP_MAX, what)
-            const figures = `100% · 100%${gpu ? ' · GPU 100%' : ''}`
+            const figures = `100% · 100%${gpu ? ' · 100%' : ''}`
             const shown = item.text.split(' | ').map((text) => (assert.ok(text.endsWith(` ${figures}`), what), text.slice(0, -figures.length - 1).replace(/ CPU$/, '')))
             assert.equal(new Set(shown).size, 2, what)
             assert.ok(shown.every((name) => name.length > 0 && name.length <= BAR_NAME_MAX), what)
@@ -260,16 +300,16 @@ describe('the names of the hosts that are chosen', () => {
 
 describe('with a host over a limit', () => {
   test('its name and what it is short of take the place of the rest, whatever is chosen', () => {
-    for (const shows of ['local', 'all'] as const) {
-      assert.deepEqual(said(view([machine('local'), machine('env-a', { name: 'studio', memory: 91 })], { shows })), ['studio memory 91%', 'warning'])
-      assert.deepEqual(said(view([machine('local'), machine('env-a', { name: 'studio', cpu: 97 })], { shows })), ['studio CPU 97%', 'danger'])
+    for (const hosts of [THIS, BUSY]) {
+      assert.deepEqual(said(view([machine('local'), machine('env-a', { name: 'studio', memory: 91 })], { hosts })), ['studio memory 91%', 'warning'])
+      assert.deepEqual(said(view([machine('local'), machine('env-a', { name: 'studio', cpu: 97 })], { hosts })), ['studio CPU 97%', 'danger'])
     }
     assert.equal(view([machine('env-a', { name: 'A name that is much longer than there is room for', cpu: 99 })]).text, 'A name that…s room for CPU 99%')
     const two = [machine('local'), machine('env-a', { name: 'studio', memory: 91 }), machine('env-b', { status: 'offline' })]
-    for (const shows of ['local', 'all'] as const) {
-      assert.equal(view(two, { shows }).text, 'studio memory 91%', 'one that is off is not another')
+    for (const hosts of [THIS, BUSY]) {
+      assert.equal(view(two, { hosts }).text, 'studio memory 91%', 'one that is off is not another')
       const more = [...two, machine('env-c', { cpu: 90 }), machine('env-d', { memory: 97 })]
-      assert.deepEqual(said(view(more, { shows, busiest: 'env-c' })), ['env-d memory 97% · 2 more', 'danger'])
+      assert.deepEqual(said(view(more, { hosts, busiest: 'env-c' })), ['env-d memory 97% · 2 more', 'danger'])
     }
     assert.equal(view([machine('local', { cpu: 97 }), machine('env-c', { cpu: 90 })]).text, 'CPU 97% · 1 more')
   })
@@ -278,8 +318,8 @@ describe('with a host over a limit', () => {
     const own = { name: 'ABC0123456789', platform: 'win32' }
     assert.deepEqual(said(view([machine('local', { ...own, cpu: 100 }), machine('env-a')])), ['CPU 100%', 'danger'])
     assert.deepEqual(said(view([machine('local', { ...own, memory: 91 }), machine('env-a')])), ['memory 91%', 'warning'])
-    assert.deepEqual(said(view([machine('local', { ...own, memory: 91 }), machine('env-a')], { shows: 'all' })), ['Windows memory 91%', 'warning'])
-    assert.equal(view([machine('local', { name: 'studio', cpu: 90 })], { shows: 'all' }).text, 'studio CPU 90%', 'one that is not Windows goes by its own')
+    assert.deepEqual(said(view([machine('local', { ...own, memory: 91 }), machine('env-a')], { hosts: BUSY })), ['Windows memory 91%', 'warning'])
+    assert.equal(view([machine('local', { name: 'studio', cpu: 90 })], { hosts: BUSY }).text, 'studio CPU 90%', 'one that is not Windows goes by its own')
     assert.equal(view([machine('env-a', { ...own, cpu: 90 })]).text, 'ABC0123456789 CPU 90%', 'and so does another Windows')
     const crowd = [machine('local', { ...own, cpu: 100, memory: 97 }), ...Array.from({ length: 9 }, (_, i) => machine(`workstation-${i + 1}`, { cpu: 97, memory: 97 }))]
     for (const machines of [crowd.slice(0, 1), crowd]) assert.match(listed(view(machines))[1]!, /^Windows(: critical .*)? CPU 100%/)
@@ -289,7 +329,7 @@ describe('with a host over a limit', () => {
     const [calm, busy, hot, short] = [machine('local', { name: 'desk' }), machine('env-a', { cpu: 80 }), machine('env-b', { cpu: 90 }), machine('env-c', { memory: 96 })]
     const item = view([calm!, busy!, hot!, short!])
     assert.equal(item.text, 'env-c memory 96% · 1 more')
-    assert.deepEqual(listed(item).map((line) => line.split(':')[0]), ['FleetStats', 'env-c', 'env-b', 'desk', 'env-a'])
+    assert.deepEqual(listed(item).map((line) => line.split(':')[0]), ['FleetStats · 4 hosts', 'env-c', 'env-b', 'desk', 'env-a'])
     assert.equal(view([machine('env-a', { cpu: 86 }), machine('env-b', { cpu: 92 })]).text, 'env-b CPU 92% · 1 more', 'of two alike, the busiest')
   })
 
@@ -323,9 +363,9 @@ describe('with a host over a limit', () => {
     const [strained, critical] = [machine('env-b', { memory: 90 }), machine('env-c', { memory: 97 })]
     assert.deepEqual(said(view([machine('local'), strained!, gone])), ['studio stopped answering · 1 more', 'danger'])
     assert.deepEqual(said(view([machine('local'), critical!, gone])), ['env-c memory 97% · 1 more', 'danger'])
-    assert.match(view([machine('local'), gone]).tooltip, /^FleetStats \| studio: stopped answering · last reading: memory 91% of 16 GB \| local/)
+    assert.match(view([machine('local'), gone]).tooltip, /^FleetStats · 1 of 2 hosts \| studio: stopped answering · last reading: memory 91% of 16 GB \| local/)
     assert.equal(view([gone, lost(machine('env-d'), { how: 'stale', since: 2 })]).text, 'env-d readings stopped · 1 more', 'of two, the last one')
-    assert.equal(view([gone], { shows: 'all' }).text, 'studio stopped answering')
+    assert.equal(view([gone], { hosts: BUSY }).text, 'studio stopped answering')
   })
 })
 
@@ -374,7 +414,7 @@ describe('Orca takes all that is said', () => {
   })
 
   test('a name that the person gives, whatever it has', () => {
-    const called = (name: string) => view(Array.from({ length: 4 }, (_, i) => ({ ...machine(`env-${i}`, { cpu: 99 }), called: givenName(name) })), { shows: 'all' })
+    const called = (name: string) => view(Array.from({ length: 4 }, (_, i) => ({ ...machine(`env-${i}`, { cpu: 99 }), called: givenName(name) })), { hosts: BUSY })
     assert.match(called('Attic').text, /^Attic/)
     assert.ok(/Attic/.test(called('Attic').tooltip) && !/env-/.test(called('Attic').tooltip), called('Attic').tooltip)
     assert.match(called('{name}{what}').text, /^\{name\}\{what\}/, 'and what it has is not filled in')
@@ -395,9 +435,9 @@ describe('Orca takes all that is said', () => {
         for (const id of Object.keys(LOCALES)) {
           setLanguage(id)
           for (const machines of all) {
-            for (const shows of ['local', 'all'] as const) {
+            for (const hosts of [THIS, BUSY]) {
               for (const remotesPaused of [false, true]) {
-                const item = view(machines, { shows, remotesPaused })
+                const item = view(machines, { hosts, remotesPaused, busiest: 'workstation-1' })
                 assert.ok(item.text.length <= TEXT_MAX && item.tooltip.length <= TOOLTIP_MAX, `${id}: ${item.text} / ${item.tooltip}`)
                 assert.ok(!/[\n{}]|undefined|NaN/.test(item.text + item.tooltip), `${id}: ${item.tooltip}`)
                 const paused = remotesPaused && machines.some(({ kind }) => kind === 'remote')

@@ -10,7 +10,7 @@ A plugin for [Orca](https://github.com/stablyai/orca) that shows how this comput
 - **Overview**: a card for each host, in the order you drag them into. A WSL host is under its Windows, unless you move it.
 - **A host's page**: a card for each component, with what it is at now and how it has been. **Rename**, in its options, calls the host something else in FleetStats on this computer, and nowhere else.
 - **A component's panel**: its history, which processes use it and its details, such as each core of the CPU, the health of a battery or what the network has moved each day. Drag over a graph for the figures of that stretch alone.
-- **Status bar**: how busy the CPU and the memory are of this computer, or of the one or two hosts you choose, with the GPU if you want; or how many hosts there are, and which one works the most. A host that is over a limit takes their place, with what is wrong.
+- **Status bar**: how busy the CPU and the memory are of this computer, or of the one or two hosts you choose, with the GPU if you want. One of them can be the busiest, whichever that is. A host that is over a limit takes their place, with what is wrong, unless you turn that off.
 - **Alerts**: a desktop notification when a host runs short of memory, or a disk of it is nearly full.
 
 What a host does not report is left out. The hosts in the pictures, and all their data, are invented.

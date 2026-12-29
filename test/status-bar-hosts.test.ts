@@ -1,108 +1,13 @@
-// The hosts of the status bar from end to end: the real wiring (src/monitor.ts) under Orca's mountWorker, with this
-// computer, two paired hosts with the plugin, one without it and one over SSH, on a clock that is moved by hand. What is
-// kept, how often each is read, and what the item says when one does not answer, goes or comes back. Every host is
-// invented.
+// What there is in the status bar from end to end, on the fleet of test/fleet.ts: what is kept, how often each host is read,
+// and what the item says when one does not answer, goes or comes back. Every host is invented.
 import { readFileSync } from 'node:fs'
-import { assert, describe, mockHost, mountWorker, test } from 'orca/testing'
-import { encodeBeacon } from '../src/beacon.ts'
-import type { FleetSnapshot, LocalSample } from '../src/model.ts'
-import { startMonitor, type Monitor, type WorkerOrca } from '../src/monitor.ts'
-import { barHosts, BAR_HOSTS_MAX, STATUS_BAR_HOSTS, type BarHost } from '../src/status-bar-shows.ts'
-import { diagnosticsFor, envelope, errorResult, FakeCli, FakeTime, flush, gaps, isDiag, isLogs, localSample, machineOf, okResult, timeoutResult } from './helpers.ts'
+import { assert, describe, test } from 'orca/testing'
+import type { FleetSnapshot } from '../src/model.ts'
+import { BAR_KEYS, barHosts, BAR_HOSTS_MAX, barOf, barWrites, BUSIEST, saysNothing, STATUS_BAR_HOSTS, STATUS_BAR_OTHERS, type BarHost } from '../src/status-bar-shows.ts'
+import { fleet, MIN, OVER_SSH, SEC, type Item } from './fleet.ts'
+import { gaps, isDiag, isEnvList, isLogs } from './helpers.ts'
 
-const SEC = 1_000
-const MIN = 60 * SEC
-const NAMES = { 'env-a': 'studio', 'env-b': 'render-box', 'env-c': 'plain-box' } as const
-type Id = 'local' | keyof typeof NAMES | 'ssh-1'
-type Item = { visible: boolean; text?: string; tooltip?: string; tone?: string }
-
-async function fleet({ settings = {}, storage = {}, time = new FakeTime(), overSshIs = 'ssh-1', silent }: { settings?: Record<string, unknown>; storage?: Record<string, unknown>; time?: FakeTime; /** What the one over SSH calls itself. */ overSshIs?: string; /** One whose plugin writes nothing in its log. */ silent?: Id } = {}) {
-  /** How busy each is, null while it is off, and how they do not answer then. */
-  const cpu: Record<Id, number | null> = { local: 10, 'env-a': 20, 'env-b': 30, 'env-c': 40, 'ssh-1': 50 }
-  const memory: Record<Id, number> = { local: 50, 'env-a': 50, 'env-b': 50, 'env-c': 50, 'ssh-1': 50 }
-  const world = { hangs: false, /** Those that Orca has. */ paired: Object.keys(NAMES) as (keyof typeof NAMES)[] }
-  const sample = (id: Id): LocalSample =>
-    localSample({ t: time.now(), hostname: id === 'ssh-1' ? overSshIs : id, platform: 'linux', cpu: { total: cpu[id] ?? 0, perCore: [cpu[id] ?? 0] }, memory: { total: 32 * 2 ** 30, free: 32 * 2 ** 30 * (1 - memory[id] / 100) }, system: { net: null, disk: null, battery: null, gpu: { percent: 77 } } })
-  const logs = { 'env-a': [] as unknown[], 'env-b': [] as unknown[] }
-  let seq = 0
-  const write = (): void => {
-    seq += 1
-    for (const id of ['env-a', 'env-b'] as const) if (cpu[id] !== null && id !== silent) logs[id].push({ ts: time.now(), level: 'info', line: encodeBeacon(sample(id), { run: `run-${id}`, seq, intervalMs: 5_000 }) })
-  }
-  time.setInterval(write, 5_000)
-  write()
-  const cli = new FakeCli(time, (args) => {
-    if (args[0] === 'environment') return okResult(envelope({ environments: world.paired.map((id) => ({ id, name: NAMES[id] })) }))
-    const id = machineOf(args) as Id
-    if (cpu[id] === null) {
-      if (!world.hangs) return errorResult('unreachable', 'no answer')
-      return new Promise((resolve) => time.setTimeout(() => resolve(timeoutResult()), 15 * SEC))
-    }
-    if (args[0] === 'diagnostics') return okResult(diagnosticsFor({ collectedAt: time.now(), cores: 4, load1: 1, memoryPercent: memory[id] }))
-    if (args[1] === 'list') return okResult(envelope({ plugins: id in logs ? [{ pluginKey: 'example.fleetstats', status: 'running', isDev: false }] : [] }))
-    if (args[1] === 'logs') return okResult(envelope({ lines: logs[id as keyof typeof logs].slice(-200) }))
-    return okResult(envelope(null))
-  })
-  const overSsh: number[] = []
-  const reader = () => ({
-    read: async () => {
-      if (cpu['ssh-1'] === null) throw new Error('no answer')
-      overSsh.push(time.now())
-      return [{ line: encodeBeacon(sample('ssh-1'), { run: 'run-s', seq: overSsh.length, intervalMs: 5_000 })! }]
-    },
-    adapters: async () => [],
-    close: () => undefined
-  })
-  let last: LocalSample | null = null
-  let monitor!: Monitor
-  let own!: WorkerOrca
-  const host = mockHost({ settings: settings as never, storage: storage as never, results: { 'notifications.show': { delivered: true } } })
-  const mounted = await mountWorker({
-    default: async (orca) => {
-      own = orca
-      monitor = await startMonitor(orca, {
-        now: time.now, setInterval: time.setInterval, clearInterval: time.clearInterval, setTimeout: time.setTimeout, clearTimeout: time.clearTimeout,
-        ssh: { reader, aliases: async () => ['db'], before: () => null },
-        sampler: { sample: () => (last = sample('local')), latest: () => last },
-        resolveCli: () => ({ path: '/fake/orca', source: 'bundled', tried: [], error: null }), createRunner: () => ({ run: cli.run, stop: () => undefined }),
-        localName: () => 'desk', runId: () => 'cafe01', platform: 'linux'
-      })
-    },
-    deactivate: async () => monitor?.stop()
-  }, { host })
-  const settle = async (): Promise<void> => {
-    for (let i = 0; i < 10; i += 1) await flush()
-  }
-  await settle()
-  const items = (): Item[] => host.callsOf('statusBar.update') as Item[]
-  return {
-    time, cpu, memory, world, cli, host, mounted, overSsh, settle, items,
-    monitor: () => monitor,
-    /** Lets time pass; `see` is told what the item says each second. */
-    pass: async (ms: number, see: (item: Item) => void = () => undefined): Promise<void> => {
-      for (let left = ms; left > 0; left -= SEC) {
-        time.advance(SEC)
-        await settle()
-        see(items().at(-1) ?? { visible: true })
-      }
-    },
-    item: (): Item => items().at(-1)!,
-    says: (): string | undefined => items().at(-1)?.text,
-    /** What the panel does with what is chosen. */
-    choose: async (hosts: BarHost[]): Promise<void> => {
-      await own.settings.set(STATUS_BAR_HOSTS, hosts as never)
-      await settle()
-    },
-    set: async (key: string, value: string | boolean): Promise<void> => {
-      await own.settings.set(key, value)
-      await settle()
-    },
-    kept: (): unknown => host.data().settings[STATUS_BAR_HOSTS],
-    ask: (name: string, input?: unknown): Promise<unknown> => mounted.request(name as 'fleet.snapshot', input as never),
-    /** The times of what was asked of a host since `from`. */
-    reads: (what: (args: string[]) => boolean, from = 0): number[] => cli.calls.filter(({ args, at }) => at >= from && what(args)).map(({ at }) => at)
-  }
-}
+const busy: BarHost = { id: BUSIEST }
 const here: BarHost = { id: 'local' }
 const studio: BarHost = { id: 'env-a' }
 
@@ -114,27 +19,55 @@ describe('what is chosen for the status bar', () => {
     const all = [{ id: 'env-a', gpu: true, name: ' My\nbox\u202e ', was: 'studio', more: 1 }, { id: '--env' }, null, 'local', { id: 'env-a', name: 'again' }, { id: 'local', gpu: 'yes', name: 7 }, { id: 'env-b' }]
     assert.deepEqual(barHosts(all), [{ id: 'env-a', gpu: true, name: 'My box', was: 'studio' }, here])
     assert.equal(barHosts(all).length, BAR_HOSTS_MAX)
+    assert.deepEqual(barHosts([{ id: BUSIEST, gpu: true, name: 'x', was: 'y' }, here, busy]), [busy, here], 'the busiest is now one and then another, so it has nothing of its own')
+  })
+
+  test('is all of it on, with the others that are over a limit too, unless the person says something else', () => {
+    assert.deepEqual(barOf({}), { on: true, hosts: [here], others: true })
+    for (const [statusBar, on] of [['off', false], ['local', true], ['all', true], ['everything', true], [7, true]] as const) assert.equal(barOf({ statusBar }).on, on, String(statusBar))
+    assert.deepEqual(barOf({ statusBar: 'all', [STATUS_BAR_HOSTS]: [studio] }).hosts, [busy], 'all of them is a list with the busiest, whatever else is kept')
+    assert.deepEqual([false, true, null, 'no'].map((others) => barOf({ [STATUS_BAR_OTHERS]: others }).others), [false, true, true, true])
+    assert.deepEqual([barOf({ statusBar: 'off' }), barOf({ [STATUS_BAR_HOSTS]: [], [STATUS_BAR_OTHERS]: false }), barOf({ [STATUS_BAR_HOSTS]: [] }), barOf({ [STATUS_BAR_OTHERS]: false })].map(saysNothing), [true, true, false, false])
+  })
+
+  test('is written in such an order that the bar is never as nobody has chosen, and comes back as it was', () => {
+    const all = { statusBar: 'all', [STATUS_BAR_HOSTS]: [studio] }
+    const next = { on: true, hosts: [here, busy], others: true }
+    const steps = (from: Record<string, unknown>, to: typeof next): unknown[] => {
+      let kept = from
+      return barWrites(from, to).map(([key, value]) => barOf((kept = { ...kept, [key]: value })))
+    }
+    const before = barOf(all)
+    for (const to of [next, { ...before, others: false }, { ...before, hosts: [] }, { ...before, on: false }]) {
+      const seen = steps(all, to)
+      assert.deepEqual(seen.at(-1), to)
+      assert.ok(seen.every((one) => [before, to].some((as) => JSON.stringify(as) === JSON.stringify(one))), JSON.stringify(seen))
+    }
+    const off = Object.fromEntries(barWrites(all, { ...before, on: false }))
+    assert.deepEqual(off, { [STATUS_BAR_HOSTS]: [busy], statusBar: 'off' })
+    assert.deepEqual(barWrites(off, { ...before, on: true }), [['statusBar', 'local']], 'so that it is the busiest again')
+    assert.deepEqual(barWrites({ [STATUS_BAR_HOSTS]: [studio] }, { on: true, hosts: [studio], others: true }), [])
   })
 
   test('is said at once, and as it was after starting again', async () => {
     const sim = await fleet()
     await sim.pass(30 * SEC)
     assert.equal(sim.says(), '10% · 50%', 'this computer, with nothing kept')
-    assert.equal(sim.kept(), undefined)
-    await sim.choose([{ id: 'env-a', gpu: true }, { id: 'local', name: 'me' }])
-    assert.equal(sim.says(), 'studio 20% · 50% · GPU 77% | me 10% · 50%')
+    assert.equal(sim.kept()[STATUS_BAR_HOSTS], undefined)
+    await sim.set(STATUS_BAR_HOSTS, [{ id: 'env-a', gpu: true }, { id: 'local', name: 'me' }])
+    assert.equal(sim.says(), 'studio 20% · 50% · 77% | me 10% · 50%')
     const { settings, storage } = sim.host.data()
     await sim.mounted.deactivate()
     const again = await fleet({ settings, storage })
     await again.pass(30 * SEC)
-    assert.equal(again.says(), 'studio 20% · 50% · GPU 77% | me 10% · 50%')
+    assert.equal(again.says(), 'studio 20% · 50% · 77% | me 10% · 50%')
     await again.mounted.deactivate()
   })
 
   test('can be nothing: there is no item then, not even after starting again, until a host is over a limit', async () => {
     const sim = await fleet()
     await sim.pass(30 * SEC)
-    await sim.choose([])
+    await sim.set(STATUS_BAR_HOSTS, [])
     assert.deepEqual(sim.item(), { id: 'fleet', visible: false })
     const { settings, storage } = sim.host.data()
     assert.deepEqual(settings[STATUS_BAR_HOSTS], [])
@@ -156,7 +89,7 @@ describe('what is chosen for the status bar', () => {
   })
 
   test('is not known to an earlier version, which goes on with this computer, and what somebody had is as it was', async () => {
-    for (const [statusBar, text] of [['local', '10% · 50%'], ['all', '4 hosts · render-box CPU 30%'], [undefined, '10% · 50%']] as const) {
+    for (const [statusBar, text] of [['local', '10% · 50%'], ['all', 'render-box 30% · 50%'], [undefined, '10% · 50%']] as const) {
       const sim = await fleet({ settings: statusBar ? { statusBar } : {} })
       await sim.pass(2 * MIN)
       assert.equal(sim.says(), text, String(statusBar))
@@ -164,6 +97,38 @@ describe('what is chosen for the status bar', () => {
     }
     const sim = await fleet({ settings: { [STATUS_BAR_HOSTS]: [studio] } })
     assert.deepEqual(sim.host.data().settings, { [STATUS_BAR_HOSTS]: [studio] }, 'nothing else is written, and the setting that the other knows is as it was')
+    await sim.mounted.deactivate()
+  })
+
+  test('goes from all the hosts to the list as the panel does it, and off and on again, with nothing else in between', async () => {
+    const sim = await fleet({ settings: { statusBar: 'all', [STATUS_BAR_HOSTS]: [studio] } })
+    await sim.pass(2 * MIN)
+    const change = async (next: Partial<ReturnType<typeof barOf>>): Promise<(string | undefined)[]> => {
+      const from = sim.items().length
+      for (const [key, value] of barWrites(sim.kept(), { ...barOf(sim.kept()), ...next })) await sim.set(key, value)
+      return [...new Set(sim.items().slice(from).map(({ text }) => text))]
+    }
+    assert.deepEqual(await change({ hosts: [busy, here] }), ['render-box 30% · 50% | 10% · 50%'])
+    assert.equal(sim.kept().statusBar, 'local')
+    assert.deepEqual([await change({ on: false }), sim.item().visible], [[undefined], false])
+    assert.deepEqual(await change({ on: true }), ['render-box 30% · 50% | 10% · 50%'])
+    await sim.mounted.deactivate()
+  })
+
+  test('can be of the others too or not: one over a limit that is not there takes its place, or is only in the tooltip', async () => {
+    const sim = await fleet({ settings: { [STATUS_BAR_HOSTS]: [here, busy], [STATUS_BAR_OTHERS]: false } })
+    await sim.pass(2 * MIN)
+    assert.equal(sim.says(), '10% · 50% | render-box 30% · 50%')
+    sim.memory['env-a'] = 97
+    await sim.pass(2 * MIN)
+    assert.deepEqual([sim.says(), sim.item().tone], ['10% · 50% | render-box 30% · 50%', 'neutral'])
+    assert.match(sim.item().tooltip!, /^FleetStats · 4 hosts \| studio: critical \(memory 97% ≥ 95%\)/)
+    assert.equal(sim.host.callsOf('notifications.show').length, 1, 'and the alert is the same')
+    sim.cpu['env-b'] = 97
+    await sim.pass(30 * SEC)
+    assert.deepEqual([sim.says(), sim.item().tone], ['render-box CPU 97%', 'danger'], 'the busiest is there, and nobody counts who is not')
+    await sim.set(STATUS_BAR_OTHERS, true)
+    assert.equal(sim.says(), 'render-box CPU 97% · 1 more')
     await sim.mounted.deactivate()
   })
 })
@@ -175,7 +140,7 @@ describe('a chosen host', () => {
     assert.equal(sim.says(), '10% · 50% | studio 20% · 50%')
     sim.world.paired = ['env-b']
     await sim.pass(2 * MIN)
-    assert.deepEqual([sim.says(), sim.kept()], ['10% · 50%', [here, studio]])
+    assert.deepEqual([sim.says(), sim.kept()[STATUS_BAR_HOSTS]], ['10% · 50%', [here, studio]])
     sim.world.paired = ['env-a', 'env-b']
     await sim.pass(2 * MIN)
     assert.equal(sim.says(), '10% · 50% | studio 20% · 50%')
@@ -183,28 +148,28 @@ describe('a chosen host', () => {
   })
 
   test('that the person takes out of the hosts over SSH is not chosen any more, and one that is another from now on still is', async () => {
-    const storage = { sshHosts: { rev: 1, hosts: { 'ssh-1': { alias: 'db', only: true, name: 'ssh-1' } } } }
+    const storage = OVER_SSH
     const chosen = [{ id: 'ssh-1', gpu: true, name: 'db' }, here]
     const sim = await fleet({ storage, settings: { [STATUS_BAR_HOSTS]: chosen } })
     await sim.pass(30 * SEC)
-    assert.equal(sim.says(), 'db 50% · 50% · GPU 77% | 10% · 50%')
+    assert.equal(sim.says(), 'db 50% · 50% · 77% | 10% · 50%')
     assert.deepEqual(await sim.ask('fleet.removeSsh', { id: 'ssh-1' }), { ok: true })
     await sim.settle()
-    assert.deepEqual([sim.kept(), sim.says()], [[here], '10% · 50%'])
+    assert.deepEqual([sim.kept()[STATUS_BAR_HOSTS], sim.says()], [[here], '10% · 50%'])
     await sim.mounted.deactivate()
     // One that Orca has too is still there, read in another way.
     const paired = await fleet({ storage: { sshHosts: { rev: 1, hosts: { 'env-a': { alias: 'db', only: false, name: null } } } }, settings: { [STATUS_BAR_HOSTS]: [studio] } })
     await paired.pass(30 * SEC)
     assert.deepEqual(await paired.ask('fleet.removeSsh', { id: 'env-a' }), { ok: true })
     await paired.settle()
-    assert.deepEqual(paired.kept(), [studio])
+    assert.deepEqual(paired.kept()[STATUS_BAR_HOSTS], [studio])
     // Once it does not, it is taken out as any other.
     await paired.mounted.deactivate()
     const gone = await fleet({ storage: { sshHosts: { rev: 1, hosts: { 'env-z': { alias: 'db', only: false, name: null } } } }, settings: { [STATUS_BAR_HOSTS]: [{ id: 'env-z' }, here] } })
     await gone.pass(30 * SEC)
     assert.deepEqual(await gone.ask('fleet.removeSsh', { id: 'env-z' }), { ok: true })
     await gone.settle()
-    assert.deepEqual(gone.kept(), [here])
+    assert.deepEqual(gone.kept()[STATUS_BAR_HOSTS], [here])
     await gone.mounted.deactivate()
     // The same computer is there twice, and the person says that it is.
     for (const [before, after] of [[[here, { id: 'ssh-1', gpu: true, name: 'db' }], [here, { id: 'env-a', gpu: true, name: 'db' }]], [[studio, { id: 'ssh-1' }], [studio]]]) {
@@ -212,7 +177,7 @@ describe('a chosen host', () => {
       await twice.pass(MIN)
       assert.deepEqual(await twice.ask('fleet.joinSsh', { id: 'ssh-1' }), { ok: true, id: 'env-a' })
       await twice.settle()
-      assert.deepEqual(twice.kept(), after)
+      assert.deepEqual(twice.kept()[STATUS_BAR_HOSTS], after)
       await twice.mounted.deactivate()
     }
   })
@@ -237,6 +202,68 @@ describe('a chosen host', () => {
         assert.match(sim.says()!, /%/, 'and comes back by itself')
         await sim.mounted.deactivate()
       }
+    }
+  })
+
+  test('is not taken for off sooner for being read more often: half a minute without an answer is nothing', async () => {
+    for (const id of ['env-a', 'env-c', 'ssh-1'] as const) {
+      for (const after of [0, 5, 10, 14]) {
+        const sim = await fleet({ storage: OVER_SSH, settings: { [STATUS_BAR_HOSTS]: [{ id }] } })
+        await sim.pass(3 * MIN + after * SEC)
+        const was = sim.cpu[id]!
+        sim.cpu[id] = null
+        await sim.pass(30 * SEC, ({ text }) => assert.ok(!text!.includes('offline'), `${id}: ${text}`))
+        sim.cpu[id] = was
+        await sim.pass(90 * SEC, ({ text }) => assert.ok(!text!.includes('offline'), `${id}, back: ${text}`))
+        assert.match(sim.says()!, /%/)
+        await sim.mounted.deactivate()
+      }
+    }
+  })
+
+  test('is said to be off a minute or two after it stops answering, and never sooner than one that nobody has chosen', async () => {
+    /** When it is known to be off, whether or not it is in the bar. */
+    const takes = async (chosen: boolean, after: number, hangs: boolean): Promise<number> => {
+      const sim = await fleet({ settings: { [STATUS_BAR_HOSTS]: [chosen ? { id: 'env-c' } : here] } })
+      sim.world.hangs = hangs
+      await sim.pass(3 * MIN + after * SEC)
+      sim.cpu['env-c'] = null
+      const from = sim.time.now()
+      while (sim.monitor().poller.stateOf('env-c')!.status !== 'offline' && sim.time.now() - from < 10 * MIN) await sim.pass(SEC)
+      await sim.mounted.deactivate()
+      return (sim.time.now() - from) / SEC
+    }
+    for (const hangs of [false, true]) {
+      const [own, chosen] = [[], []] as [number[], number[]]
+      for (const after of [0, 14, 29, 44, 59]) for (const [is, all] of [[false, own], [true, chosen]] as const) all.push(await takes(is, after, hangs))
+      assert.ok(Math.min(...chosen) >= Math.min(...own) - 1, `${chosen.join()}, and ${own.join()}`)
+      assert.ok(Math.max(...chosen) <= 2 * 60, chosen.join())
+    }
+  })
+
+  test('that has failed once is tried again in 15 s, and comes back as soon as it answers', async () => {
+    const sim = await fleet({ settings: { [STATUS_BAR_HOSTS]: [{ id: 'env-c' }] } })
+    await sim.pass(5 * MIN)
+    sim.cpu['env-c'] = null
+    const from = sim.time.now()
+    await sim.pass(50 * SEC)
+    const tries = sim.reads(isDiag('env-c'), from)
+    assert.ok(tries.length >= 3 && gaps(tries).every((gap) => gap <= 16 * SEC), gaps(tries).join())
+    await sim.mounted.deactivate()
+  })
+
+  test('over SSH that does not let this computer in is off at once, as nobody tries it for minutes', async () => {
+    for (const problem of ['key-changed', 'denied'] as const) {
+      const sim = await fleet({ storage: OVER_SSH, settings: { [STATUS_BAR_HOSTS]: [{ id: 'ssh-1', name: 'db' }] } })
+      await sim.pass(2 * MIN)
+      assert.equal(sim.says(), 'db 50% · 50%')
+      Object.assign(sim.world, { problem })
+      sim.cpu['ssh-1'] = null
+      await sim.pass(20 * SEC)
+      assert.deepEqual([sim.says(), sim.item().tone], ['db offline', 'neutral'], problem)
+      assert.match(sim.item().tooltip!, /^FleetStats · 4 of 5 hosts \| db: offline \|/)
+      await sim.pass(5 * MIN, ({ text }) => assert.equal(text, 'db offline'))
+      await sim.mounted.deactivate()
     }
   })
 
@@ -307,8 +334,19 @@ describe('how often a host in the status bar is read with no panel open', () => 
     }
   })
 
+  test('is only that of its log for a Mac that says its own memory there', async () => {
+    const sim = await fleet({ macs: ['env-a'], settings: { [STATUS_BAR_HOSTS]: [studio] } })
+    await sim.pass(20 * MIN)
+    assert.match(sim.says()!, /^studio 20% · \d+%$/)
+    assert.ok(between(sim, isLogs('env-a')).every((gap) => gap <= 16) && between(sim, isDiag('env-a')).every((gap) => gap >= 59), between(sim, isDiag('env-a')).join())
+    sim.cpu['env-a'] = null
+    await sim.pass(2 * MIN)
+    assert.equal(sim.says(), 'studio offline', 'and it is known as soon that it is off')
+    await sim.mounted.deactivate()
+  })
+
   test('is that too over SSH, and no more for who has it read more often', async () => {
-    const storage = { sshHosts: { rev: 1, hosts: { 'ssh-1': { alias: 'db', only: true, name: 'ssh-1' } } } }
+    const storage = OVER_SSH
     for (const chosen of [true, false]) {
       const sim = await fleet({ storage, settings: { [STATUS_BAR_HOSTS]: chosen ? [{ id: 'ssh-1' }] : [here] } })
       await sim.pass(10 * MIN)
@@ -327,13 +365,13 @@ describe('how often a host in the status bar is read with no panel open', () => 
     await sim.pass(20 * MIN)
     sim.cpu['env-a'] = 60
     const at = sim.time.now()
-    await sim.choose([studio])
+    await sim.set(STATUS_BAR_HOSTS, [studio])
     assert.equal(sim.says(), 'studio connecting', 'what is known of it is from long ago')
     await sim.pass(2 * SEC)
     assert.deepEqual([sim.reads(isLogs('env-a'), at).length, sim.says()], [1, 'studio 20% · 50%'], 'it is asked at once, and says the last that it wrote')
     await sim.pass(20 * SEC)
     assert.equal(sim.says(), 'studio 60% · 50%')
-    await sim.choose([here])
+    await sim.set(STATUS_BAR_HOSTS, [here])
     await sim.pass(MIN)
     const later = sim.time.now()
     await sim.pass(30 * MIN)
@@ -342,11 +380,14 @@ describe('how often a host in the status bar is read with no panel open', () => 
   })
 
   test('is that of what tells its figures: the log of one whose plugin writes nothing is read as ever', async () => {
-    const sim = await fleet({ silent: 'env-a', settings: { [STATUS_BAR_HOSTS]: [studio] } })
-    await sim.pass(20 * MIN)
-    assert.equal(sim.says(), 'studio ~25% · 50%')
-    assert.ok(between(sim, isDiag('env-a')).every((gap) => gap <= 16) && between(sim, isLogs('env-a')).every((gap) => gap >= 59))
-    await sim.mounted.deactivate()
+    // Also with several copies of the plugin, which are looked at in turn.
+    for (const copies of [1, 2]) {
+      const sim = await fleet({ silent: 'env-a', copies, settings: { [STATUS_BAR_HOSTS]: [studio] } })
+      await sim.pass(20 * MIN)
+      assert.equal(sim.says(), 'studio ~25% · 50%')
+      assert.ok(between(sim, isDiag('env-a')).every((gap) => gap <= 16) && between(sim, isLogs('env-a')).every((gap) => gap >= 59), `${copies}: ${between(sim, isLogs('env-a'))}`)
+      await sim.mounted.deactivate()
+    }
   })
 
   test('is not of anybody once there is no item', async () => {
@@ -361,42 +402,97 @@ describe('how often a host in the status bar is read with no panel open', () => 
     }
   })
 
-  test('is that of one that is over a limit too, while it takes the place of the rest', async () => {
+  test('is that of each one that is over a limit too, while it takes the place of the rest or is counted there', async () => {
     const sim = await fleet({ settings: { slowIntervalSeconds: 600 } })
     await sim.pass(5 * MIN)
-    sim.cpu['env-b'] = 97
+    Object.assign(sim.cpu, { 'env-a': 97, 'env-b': 99 })
     await sim.pass(11 * MIN)
-    assert.equal(sim.says(), 'render-box CPU 97%')
+    assert.equal(sim.says(), 'render-box CPU 99% · 1 more')
+    sim.cpu['env-a'] = 20
+    await sim.pass(21 * SEC)
+    assert.equal(sim.says(), 'render-box CPU 99%', 'it does not go on being counted until the next one of the background')
     sim.cpu['env-b'] = 30
     await sim.pass(21 * SEC)
-    assert.equal(sim.says(), '10% · 50%', 'it does not go on saying it until the next one of the background')
+    assert.equal(sim.says(), '10% · 50%')
     await sim.mounted.deactivate()
+    // It is nothing of the bar for who wants nothing of the others.
+    const only = await fleet({ settings: { slowIntervalSeconds: 600, [STATUS_BAR_OTHERS]: false } })
+    only.cpu['env-b'] = 99
+    await only.pass(31 * MIN)
+    assert.ok(between(only, isLogs('env-b')).every((gap) => gap >= 599))
+    await only.mounted.deactivate()
   })
 
-  test('with all of them, is that of the one that works the most, and of who may take its place', async () => {
-    const sim = await fleet({ settings: { statusBar: 'all' } })
+  test('with the busiest there, is that of whichever it is, and of who may take its place', async () => {
+    const sim = await fleet({ settings: { [STATUS_BAR_HOSTS]: [here, busy] } })
     await sim.pass(10 * MIN)
-    assert.equal(sim.says(), '4 hosts · render-box CPU 30%', 'one with only an estimate does not count')
+    assert.equal(sim.says(), '10% · 50% | render-box 30% · 50%', 'one with only an estimate does not count')
     assert.ok(between(sim, isLogs('env-b')).every((gap) => gap <= 16) && between(sim, isLogs('env-a')).every((gap) => gap >= 59))
     sim.cpu['env-a'] = 80
     const from = sim.time.now()
     let took = 0
     await sim.pass(4 * MIN, ({ text }) => {
-      if (!took && text === '4 hosts · studio CPU 80%') took = sim.time.now() - from
+      if (!took && text === '10% · 50% | studio 80% · 50%') took = sim.time.now() - from
     })
     assert.ok(took >= MIN && took <= 2.5 * MIN, `${took / SEC} s`)
-    // It goes: the next one is said as soon as that is known, and that it is off.
+    // It goes: the next one is said once that is known, and that it is off, on pointing.
     sim.cpu['env-a'] = null
     await sim.pass(2 * MIN)
-    assert.deepEqual([sim.says(), sim.item().tone], ['3 of 4 hosts · render-box CPU 30%', 'neutral'])
-    assert.match(sim.item().tooltip!, /^FleetStats \| studio: offline \| /)
+    assert.deepEqual([sim.says(), sim.item().tone], ['10% · 50% | render-box 30% · 50%', 'neutral'])
+    assert.match(sim.item().tooltip!, /^FleetStats · 3 of 4 hosts \| .* \| studio: offline \| /)
+    await sim.mounted.deactivate()
+  })
+
+  test('is that of the busiest, and of who may take its place, and not of ten hosts to know which it is', async () => {
+    const more = Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`host-${i}`, 10 + i]))
+    const sim = await fleet({ more, settings: { [STATUS_BAR_HOSTS]: [here, busy] } })
+    await sim.pass(20 * MIN)
+    const often = [...Object.keys(more), 'env-a', 'env-b'].filter((id) => between(sim, isLogs(id)).some((gap) => gap < 59))
+    assert.deepEqual(often, ['env-b'])
+    await sim.mounted.deactivate()
+  })
+
+  test('is a minute at most for the others that it is compared with, however seldom the person has them read, and as they say with no busiest', async () => {
+    for (const slow of [600, 3_600]) {
+      const sim = await fleet({ storage: OVER_SSH, loads: { 'ssh-1': 5 }, settings: { slowIntervalSeconds: slow, [STATUS_BAR_HOSTS]: [busy] } })
+      await sim.pass(3 * MIN)
+      const from = sim.time.now()
+      await sim.pass(20 * MIN)
+      for (const every of [between(sim, isLogs('env-a')), gaps(sim.overSsh.slice(-9)).map((ms) => ms / SEC)]) assert.ok(every.length > 0 && every.every((gap) => gap >= 59 && gap <= 61), every.join())
+      for (const what of [isDiag('env-a'), isDiag('env-c'), isDiag('local'), isEnvList]) assert.ok(sim.reads(what, from).length <= 2 + (20 * 60) / slow, 'and only what says their CPU')
+      sim.cpu['env-a'] = 80
+      await sim.pass(2.5 * MIN)
+      assert.match(sim.says()!, /^studio 80%/, 'so another is seen as soon as with any other interval')
+      await sim.set(STATUS_BAR_HOSTS, [here])
+      await sim.pass(2 * MIN)
+      const later = sim.time.now()
+      await sim.pass(9 * MIN)
+      assert.ok(sim.reads(isLogs('env-a'), later).length <= 1)
+      await sim.mounted.deactivate()
+    }
+  })
+
+  test('keeps the busiest for a reading of its log that goes wrong, and one that is busier by less is not left out for ever', async () => {
+    const sim = await fleet({ settings: { [STATUS_BAR_HOSTS]: [busy] }, loads: { 'env-a': 28, 'env-b': 30 } })
+    await sim.pass(5 * MIN)
+    sim.world.noLog['env-b'] = 1
+    await sim.pass(3 * MIN, ({ text }) => assert.match(text!, /^render-box /))
+    sim.world.noLog['env-b'] = Infinity
+    await sim.pass(3 * MIN)
+    assert.match(sim.says()!, /^studio 28%/, 'and not for ones that do not end')
+    sim.world.noLog['env-b'] = 0
+    Object.assign(sim.cpu, { 'env-a': 12, 'env-b': 26 })
+    await sim.pass(9 * MIN)
+    assert.match(sim.says()!, /^render-box 26%/)
     await sim.mounted.deactivate()
   })
 })
 
-test('the manifest has no setting for them, so Orca holds no update until somebody approves it', () => {
-  const { contributes } = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8')) as { contributes: { settings: { key: string }[] } }
-  assert.ok(!contributes.settings.some(({ key }) => key === STATUS_BAR_HOSTS))
+test('the manifest has no setting for them, and what the one it has accepts is the same, so Orca holds no update until somebody approves it', () => {
+  const { contributes } = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8')) as { contributes: { settings: { key: string; type: string; enum?: string[]; default: unknown }[] } }
+  const { type, enum: values, default: first } = contributes.settings.find(({ key }) => key === 'statusBar')!
+  assert.deepEqual([type, values, first], ['string', ['off', 'local', 'all'], 'local'])
+  assert.deepEqual(contributes.settings.map(({ key }) => key).filter((key) => (BAR_KEYS as readonly string[]).includes(key)), ['statusBar'])
 })
 
 test('the state of the panel does not say which hosts the status bar has', async () => {

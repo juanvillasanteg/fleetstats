@@ -22,7 +22,7 @@ import type { Watched } from './sampler.ts'
 import { SshHosts, type SshDeps } from './ssh-hosts.ts'
 import { sshToHere } from './ssh.ts'
 import { WorkerLanguage } from './language.ts'
-import { barHosts, joinedHost, STATUS_BAR_HOSTS, withoutHost, type BarHost } from './status-bar-shows.ts'
+import { barHosts, joinedHost, saysNothing, STATUS_BAR_HOSTS, withoutHost, type BarHost } from './status-bar-shows.ts'
 import { StatusBar, STATUS_BAR_ID, type StatusBarView } from './status-bar.ts'
 // src/protocol.ts types `fleet.*` requests and posts; tsconfig includes it, nothing imports it.
 
@@ -190,10 +190,9 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     if (statusTimer !== null) deps.clearTimeout(statusTimer)
     statusTimer = null
     if (!poller || (headless() && deps.now() < nextStatusRetryAt)) return
-    const { statusBar: shows, barHosts: chosen, backgroundMonitoring } = settings
     // With a list that cannot be had, the hosts there are here are all that can be counted.
     const listed = poller.listed || poller.environmentError() !== null
-    const view = bar.see(shown().map((e) => e.state), { shows, chosen, listed, now: deps.now(), remotesPaused: !backgroundMonitoring && poller.mode() === 'slow' })
+    const view = bar.see(shown().map((e) => e.state), { bar: settings.bar, listed, now: deps.now(), remotesPaused: !settings.backgroundMonitoring && poller.mode() === 'slow' })
     if (lastStatus && JSON.stringify(lastStatus) === JSON.stringify(view)) return
     try {
       await orca.host.call('statusBar.update', { id: STATUS_BAR_ID, ...view })
@@ -227,7 +226,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   }
   const scheduleStatus = (): void => {
     // Once it is hidden there is nothing to say of any reading.
-    if (settings.statusBar === 'off' && lastStatus?.visible === false) return
+    if (saysNothing(settings.bar) && lastStatus?.visible === false) return
     if (statusTimer === null) statusTimer = deps.setTimeout(() => void pushStatus(), STATUS_BAR_DEBOUNCE_MS)
   }
 
@@ -541,7 +540,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     activePoller.updateSettings(next)
     syncPublishing()
     // Somebody is looking at what comes of it.
-    if (next.statusBar !== before.statusBar || JSON.stringify(next.barHosts) !== JSON.stringify(before.barHosts)) {
+    if (JSON.stringify(next.bar) !== JSON.stringify(before.bar)) {
       lastStatus = null
       void pushStatus()
     }
@@ -669,7 +668,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   }
   activePoller.tick()
   // The item is there from Orca's start, as the manifest has it.
-  if (settings.statusBar === 'off' || (settings.statusBar === 'local' && !settings.barHosts.length)) void pushStatus()
+  if (!settings.bar.on || !settings.bar.hosts.length) void pushStatus()
   else scheduleStatus()
 
   return {

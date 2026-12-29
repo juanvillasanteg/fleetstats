@@ -47,6 +47,7 @@ export default {
 
     // --- status bar (src/status-bar.ts) ---------------------------------------------------------
     'status.cpu': 'CPU {pct}',
+    'status.gpu': 'GPU {pct}',
     'status.cpuEstimate': 'CPU ~{pct}（估算）',
     'status.memUnavailable': '内存不可用',
     'status.mem': '内存 {pct}',
@@ -61,10 +62,9 @@ export default {
     'status.more': { other: '另有 {count} 台机器' },
     'status.moreInTrouble': '（其中 {count} 台有问题）',
     'status.moreWrong': ' · 另有 {count} 台',
-    'status.lineNow': ' · 当前 {cpu} · {mem}',
+    'status.lineNow': ' · 当前 {figures}',
     'status.lineLost': '{name}：{what} · 最后读数：{summary}{now}',
     'status.lineState': '{name}：{state}',
-    'status.line': '{name}：{level} · {cpu} · {mem}',
     'status.paused': '仅在 FleetStats 打开时读取已配对的机器（后台监控已关闭）。',
 
     // --- memory alerts (src/alerts.ts) ----------------------------------------------------------

@@ -19,32 +19,30 @@ export const BAR_NAME_MAX = 22
 /** A name without its domain, and with it. */
 export type BarName = { short: string; whole: string }
 export type InBar = {
-  /** Null for this computer, unless the person has given it one for the bar. */
+  /** Null for this computer where it goes without saying. */
   name: BarName | null
   /** Its figures, or a word in their place. */
   says: string
-  /** Whether its GPU is one of them when it is known. */
+  /** Whether its GPU is the third of them, when all are known. */
   gpu: boolean
 }
 
 /** A name of the network without its domain. An address has none, and is as it was. */
 export const withoutDomain = (name: string): string => name.replace(/^((?:[^@\s]+@)?[A-Za-z0-9][A-Za-z0-9_-]*)(?:\.[A-Za-z0-9_-]+)*\.(?=[^.:]*[A-Za-z])[A-Za-z0-9_-]+(:\d+)?$/, '$1$2')
 
-/** What a host goes by in the bar: `given`, the name that the person gave it only for that, the one it has in the panel or,
- *  for this computer, none. */
-export function barNameOf(machine: Named, given = ''): BarName | null {
-  if (given) return { short: given, whole: given }
-  if (machine.kind === 'local') return null
-  const whole = label(machine)
-  return { whole, short: machine.called === undefined ? withoutDomain(whole) : whole }
+/** What a host goes by where it needs a name: `given`, the one that the person gave it only for the bar, or the one it has
+ *  in the panel. */
+export function barNameOf(machine: Named, given = ''): BarName {
+  const whole = given || label(machine)
+  return { whole, short: given || machine.called !== undefined ? whole : withoutDomain(whole) }
 }
 
-/** The same where each has to have one: this computer too. */
-export const barNameIn = (machine: Named & { id: string }, chosen: readonly BarHost[]): string => barNameOf(machine, chosen.find(({ id }) => id === machine.id)?.name)?.short ?? label(machine)
+/** And in the bar, as what the person has put there: this computer needs none, and has it if they give it one, but as the
+ *  busiest, when nobody would know whose figures those are. */
+export const nameInBar = (machine: Named, { id, name }: BarHost): BarName | null => (id === 'local' && !name ? null : barNameOf(machine, name))
 
 /** Figures as one text, without those that are not known. */
 export const joined = (figures: readonly (string | null | undefined | false)[]): string => figures.filter(Boolean).join(' · ')
-export const gpuText = (percent: string): string => `GPU ${percent}`
 
 const characters = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 
@@ -91,7 +89,7 @@ function fitted(names: readonly BarName[], room: number): string[] {
 
 /** The room of the figures as they usually are, for a name not to change with each reading. A CPU or a memory that is at
  *  100% is over its limit, which takes the place of all this. A GPU has no limit. */
-const usualOf = (gpu: boolean): number => joined(['99%', '99%', gpu && gpuText('100%')]).length
+const usualOf = (gpu: boolean): number => joined(['99%', '99%', gpu && '100%']).length
 
 /** Scripts that are written from right to left. */
 const FROM_THE_RIGHT = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u

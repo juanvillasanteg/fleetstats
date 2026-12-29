@@ -47,6 +47,7 @@ export default {
 
     // --- status bar (src/status-bar.ts) ---------------------------------------------------------
     'status.cpu': 'CPU {pct}',
+    'status.gpu': 'GPU {pct}',
     'status.cpuEstimate': 'CPU ~{pct} (tahmini)',
     'status.memUnavailable': 'bellek kullanılamıyor',
     'status.mem': 'bellek {pct}',
@@ -61,10 +62,9 @@ export default {
     'status.more': { one: '{count} makine daha', other: '{count} makine daha' },
     'status.moreInTrouble': ' ({count} tanesi sorunlu)',
     'status.moreWrong': ' · {count} makine daha',
-    'status.lineNow': ' · şu an {cpu} · {mem}',
+    'status.lineNow': ' · şu an {figures}',
     'status.lineLost': '{name}: {what} · son ölçüm: {summary}{now}',
     'status.lineState': '{name}: {state}',
-    'status.line': '{name}: {level} · {cpu} · {mem}',
     'status.paused': 'Eşleştirilmiş makineler yalnızca FleetStats açıkken okunur (arka planda izleme kapalı).',
 
     // --- memory alerts (src/alerts.ts) ----------------------------------------------------------

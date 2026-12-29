@@ -2,8 +2,8 @@
 // is, whoever changed it and in whatever order its answers come. Tried with the unit of the temperatures.
 import { assert, describe, test } from 'orca/testing'
 import { fakeSettings } from '../dashboard/dev/settings.ts'
-import { orcaSetting, type FrameSettings } from '../dashboard/src/data/setting.ts'
-import { statusBarShows } from '../src/status-bar-shows.ts'
+import { orcaSetting, orcaSettings, type FrameSettings } from '../dashboard/src/data/setting.ts'
+import { BAR_KEYS, barOf, barWrites, BUSIEST, type Bar } from '../src/status-bar-shows.ts'
 import { flush } from './helpers.ts'
 
 const kept = (fahrenheit: unknown) => fakeSettings({ fahrenheit })
@@ -105,62 +105,85 @@ test('while Orca does not say it, it is not known; but what it has just kept is'
   assert.equal(now(), true)
 })
 
-test('one that is not a yes or a no is as the worker takes it, and each hears only of its own', async () => {
-  for (const [value, shows] of [['off', 'off'], ['all', 'all'], ['local', 'local'], [undefined, 'local'], ['everything', 'local']] as const) {
-    const told: (string | null)[] = []
-    const orca = fakeSettings({ statusBar: value })
-    const { choose, check } = orcaSetting(orca, 'statusBar', statusBarShows, (shows) => told.push(shows))
-    const unit = panel(orca)
-    await flush()
-    assert.deepEqual(told, [shows], String(value))
-    assert.equal(await choose('all'), true)
-    await flush()
-    assert.deepEqual([told.at(-1), orca.values.statusBar, unit.told], ['all', 'all', [false]])
-    // Orca does not tell of this one.
-    orca.values.statusBar = 'off'
-    await flush()
-    assert.equal(told.at(-1), 'all')
-    check()
-    await flush()
-    assert.equal(told.at(-1), 'off')
-  }
-})
-
-describe('one that is told at once', () => {
-  /** A setting whose changes Orca answers one by one, when it is told to: whether it keeps each. */
-  function slow() {
-    const orca = kept(1)
-    const answers: ((keeps: boolean) => void)[] = []
-    const told: (number | null)[] = []
-    const line = orcaSetting({ ...orca, set: (key, value) => new Promise<void>((resolve, reject) => answers.push((keeps) => (keeps ? void orca.set(key, value).then(resolve) : reject(new Error('no'))))) }, 'fahrenheit', Number, (value) => told.push(value), { atOnce: true })
-    return { orca, answers, told, ...line, now: () => told.at(-1) }
+describe('what there is in the status bar, which is several of them', () => {
+  const here = { id: 'local' }
+  const busy = { id: BUSIEST }
+  /** Orca keeps what it is told to only when it is let: each of `answers`, in the order that they were asked for, which
+   *  says whether it is kept. Without `isSlow`, at once. */
+  function bar(values: Record<string, unknown>, isSlow = false) {
+    const orca = fakeSettings(values)
+    const answers: ((keeps?: boolean) => void)[] = []
+    const written: [string, unknown][] = []
+    const told: (Bar | null)[] = []
+    const set: FrameSettings['set'] = (key, value) => {
+      written.push([key, value])
+      return isSlow ? new Promise<void>((resolve, reject) => answers.push((keeps = true) => (keeps ? void orca.set(key, value).then(resolve) : reject(new Error('no'))))) : orca.set(key, value)
+    }
+    const line = orcaSettings({ ...orca, set }, { keys: BAR_KEYS, known: barOf, writes: barWrites }, (bar) => told.push(bar), { atOnce: true })
+    return { orca, answers, written, told, now: () => told.at(-1)!, ...line }
   }
 
-  test('is as it was pressed before Orca has kept it, and nothing brings back what there was meanwhile', async () => {
-    const { orca, answers, told, choose, check, now } = slow()
-    await flush()
-    const first = choose(2)
-    const second = choose(3)
-    assert.deepEqual(told, [1, 2, 3])
-    check()
-    answers[0]!(true)
-    assert.equal(await first, true)
-    await flush()
-    assert.deepEqual([now(), orca.values.fahrenheit], [3, 2], 'the first one that is kept is not the last one that was pressed')
-    answers[1]!(true)
-    assert.equal(await second, true)
-    assert.deepEqual([now(), orca.values.fahrenheit], [3, 3])
-    await orca.set('fahrenheit', 5)
-    await flush()
-    assert.equal(now(), 5, 'and then Orca has the last word again')
+  test('is as the worker takes it, and is told once for all of them', async () => {
+    for (const values of [{}, { statusBar: 'off' }, { statusBar: 'all' }, { statusBarHosts: [busy, here], statusBarOthers: false }]) {
+      const { told, orca } = bar(values)
+      await flush()
+      assert.deepEqual(told, [barOf(values)])
+      await orca.set('fahrenheit', true)
+      await flush()
+      assert.equal(told.length, 1, 'and hears of no other')
+      await orca.set('statusBar', 'off')
+      await flush()
+      assert.equal(told.at(-1)!.on, false)
+    }
   })
 
-  test('is as it was when Orca does not keep it', async () => {
-    const { answers, choose, now } = slow()
+  test('writes only what changes, and the list first for who had all the hosts', async () => {
+    const one = bar({ statusBarHosts: [here] })
     await flush()
-    const pressed = choose(2)
-    assert.equal(now(), 2)
-    answers[0]!(false)
-    assert.deepEqual([await pressed, now()], [false, 1])
+    await one.choose({ ...one.now(), others: false })
+    await one.choose({ ...one.now(), hosts: [] })
+    await one.choose({ ...one.now(), on: false })
+    assert.deepEqual(one.written, [['statusBarOthers', false], ['statusBarHosts', []], ['statusBar', 'off']])
+    const all = bar({ statusBar: 'all' })
+    await flush()
+    await all.choose({ ...all.now(), hosts: [busy, here] })
+    await all.choose({ ...all.now(), on: false })
+    assert.deepEqual(all.written, [['statusBarHosts', [busy, here]], ['statusBar', 'local'], ['statusBar', 'off']])
+  })
+
+  test('is as it was pressed before Orca has kept it, and what is pressed next is written after that', async () => {
+    const { answers, written, choose, check, now, orca } = bar({ statusBar: 'all' }, true)
+    await flush()
+    const before = now()
+    const first = choose({ ...before, hosts: [busy, here] })
+    const second = choose({ ...before, hosts: [busy, here], on: false })
+    assert.equal(now().on, false)
+    check()
+    await flush()
+    assert.deepEqual([now().on, written.length], [false, 1], 'nothing brings back what there was, and the first is not done yet')
+    for (let i = 0; i < 3; i += 1) {
+      answers[i]!()
+      await flush()
+    }
+    assert.deepEqual([await first, await second, now()], [true, true, { on: false, hosts: [busy, here], others: true }])
+    assert.deepEqual(written.map(([key, value]) => (key === 'statusBar' ? value : key)), ['statusBarHosts', 'local', 'off'])
+    await orca.set('statusBar', 'local')
+    await flush()
+    assert.equal(now().on, true, 'and then Orca has the last word again')
+  })
+
+  test('is as it was when Orca does not keep it, whichever of them that is', async () => {
+    for (const keeps of [0, 1]) {
+      const { answers, written, choose, now } = bar({ statusBar: 'all', statusBarHosts: [{ id: 'env-a' }] }, true)
+      await flush()
+      const before = now()
+      const pressed = choose({ ...before, hosts: [here] })
+      assert.deepEqual(now().hosts, [here])
+      await flush()
+      if (keeps) answers[0]!()
+      await flush()
+      answers[keeps]!(false)
+      assert.deepEqual([await pressed, now(), written.length], [false, before, keeps + 1], 'and nothing else is written')
+    }
   })
 })

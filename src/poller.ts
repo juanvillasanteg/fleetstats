@@ -27,7 +27,8 @@
 // has not been judged yet (a read returns every beacon since the last), and each diagnostics answer
 // that a machine's memory comes from. A machine whose memory is elevated is read about every 15 s
 // with no panel open (watch mode); one that stops answering while it is elevated is marked `lost`.
-// So is one that the status bar tells of (`inBar`), for its figures there to be of now.
+// So is one that the status bar tells of (`inBar`), for its figures there to be of now, which does not make it be taken for
+// off any sooner (`missed`); and one that it only compares with that, every minute.
 import type { LostEvent, MemoryReading } from './alerts.ts'
 import {
   assessBeacon,
@@ -39,6 +40,7 @@ import {
   type BeaconTracker
 } from './beacon.ts'
 import { clipText, isPluginKey, TEXT_LIMITS } from './bounds.ts'
+import { PACES, type Pace } from './busiest.ts'
 import type { CommandResult, CommandRunner } from './cli.ts'
 import type { DailyTraffic } from './daily-traffic.ts'
 import type { DisksRead } from './disk-alerts.ts'
@@ -108,6 +110,7 @@ export const SSH_RETRY = {
   itself: { first: 10_000, most: MAX_BACKOFF_MS },
   somebody: { first: 5 * 60_000, most: 60 * 60_000 }
 }
+/** The ones that may go away by themselves. With any other nobody tries it for minutes. */
 const BY_ITSELF: ReadonlySet<SshProblem> = new Set<SshProblem>(['no-answer', 'refused', 'no-alias', 'broken', 'unclear'])
 export const PLUGIN_LIST_INTERVAL_MS = 5 * 60_000
 /** While a panel is open, a machine without a live beacon has its plugin list re-read this often,
@@ -150,6 +153,9 @@ const CLOCK_STEP_MS = BEACON_INTERVAL_MS * BEACON_STALE_INTERVALS
  *  failed one retried from this often, so an alert, or "stopped answering", comes without waiting
  *  for the slow interval (watch mode). So is one that the status bar tells of (`hurryBar`). */
 export const ALERT_READ_MS = 15_000
+/** A machine that has failed is not taken for off sooner than this, however often it is tried, unless a panel shows it or it
+ *  is short of memory: a cut of half a minute is nothing. */
+const OFF_AFTER_MS = 60_000
 /** On the first read of a machine's log, only beacons this recent are judged for alerts; the rest
  *  are older than anything this desktop could have told. */
 export const FIRST_JUDGE_MS = 30_000
@@ -193,8 +199,8 @@ export type PollerDeps = {
   /** True while slow-mode results would go unused (background monitoring off, or no status bar):
    *  no CLI calls then until a panel heartbeats. */
   idleWhenSlow?: () => boolean
-  /** Whether the status bar tells of machine `id`, or may soon. */
-  inBar?: (id: string) => boolean
+  /** How soon the status bar needs machine `id` read; null when it does not. */
+  inBar?: (id: string) => Pace | null
   onChange?: () => void
   /** One new reading of a machine's memory: a sample of this computer, a beacon not judged
    *  before, or a diagnostics answer that its memory comes from. Each is handed on once; re-merges
@@ -242,6 +248,8 @@ type Slot = {
   callFailed: boolean
   due: Record<Feed, number>
   failures: number
+  /** When the first of them was. */
+  failingSince: number | null
   status: MachineState['status']
   lastSeenAt: number | null
   latencyMs: number | null
@@ -259,7 +267,7 @@ type Slot = {
   /** Plugin list reads in a row that failed, for their back-off. */
   keyFailures: number
   keyIndex: number
-  /** Beacon reads in a row without a fresh beacon. */
+  /** Beacon reads in a row without a fresh beacon, of all the copies there are. */
   quietReads: number
   /** `plugin logs` reads in a row that failed or timed out, for their back-off. */
   logFailures: number
@@ -876,7 +884,7 @@ export class FleetPoller {
    *  while short of memory is tried again soon, and so is one that the status bar tells of. */
   private backoff(failures: number, now: number, slot?: Slot): number {
     const interval = slot ? this.cliIntervalOf(slot, now) : this.intervalMs(now)
-    const isSoon = slot?.kind === 'remote' && (slot.watch || this.isInBar(slot)) && !this.watches(slot.id, now)
+    const isSoon = slot?.kind === 'remote' && (slot.watch || this.inBar(slot) === 'said') && !this.watches(slot.id, now)
     const base = isSoon ? Math.min(interval, ALERT_READ_MS) : interval
     return Math.min(MAX_BACKOFF_MS, base * 2 ** Math.max(0, failures - 1))
   }
@@ -1059,6 +1067,7 @@ export class FleetPoller {
     }
     const wasOffline = slot.status !== 'online'
     slot.failures = 0
+    slot.failingSince = null
     slot.callFailed = false
     slot.error = null
     slot.status = 'online'
@@ -1107,10 +1116,13 @@ export class FleetPoller {
   /** The read that says whether a machine is there has failed. */
   private missed(slot: Slot, now: number): void {
     const before = slot.state
-    slot.failures += 1
+    slot.failingSince ??= now
+    if (!this.isTooSoon(slot, now)) slot.failures += 1
     if (slot.kind !== 'remote') return
-    // One missed read keeps the last data; a second, or never having connected, is offline.
-    if (slot.failures >= 2 || slot.status !== 'online') {
+    // One missed read keeps the last data; a second, or never having connected, is offline. So is one that does not let this
+    // computer in over SSH, which is all there is: nobody tries it again for minutes.
+    const isShut = this.isOnly(slot) && slot.ssh !== null && !BY_ITSELF.has(slot.ssh.problem)
+    if (slot.failures >= 2 || slot.status !== 'online' || isShut) {
       slot.status = 'offline'
       slot.beaconFresh = false
       this.forgetNoPlugin(slot)
@@ -1120,6 +1132,13 @@ export class FleetPoller {
       if (this.resuming(now)) slot.lostPending ??= before
       else this.noteLost(slot, 'unanswered', before, now)
     }
+  }
+
+  /** Whether a machine that has failed already may only have been tried again too soon to be off. Counted to when this
+   *  try began, as it may have hung. */
+  private isTooSoon(slot: Slot, now: number): boolean {
+    if (slot.failures !== 1 || slot.watch || this.watches(slot.id, now)) return false
+    return (slot.callStartedAt ?? now) - slot.failingSince! < Math.min(this.cliIntervalOf(slot, now), OFF_AFTER_MS)
   }
 
   private async readPluginKeys(slot: Slot): Promise<void> {
@@ -1226,6 +1245,7 @@ export class FleetPoller {
       slot.status = 'online'
       slot.error = null
       slot.failures = 0
+      slot.failingSince = null
       slot.diag = null
     }
     const remoteNow = slot.offsetMs === null ? null : now + slot.offsetMs
@@ -1248,10 +1268,9 @@ export class FleetPoller {
       slot.quietReads = 0
     } else {
       slot.quietReads += 1
-      if (slot.quietReads >= QUIET_READS_BEFORE_NEXT_COPY && keys.length > 1) {
+      if (slot.quietReads % QUIET_READS_BEFORE_NEXT_COPY === 0 && keys.length > 1) {
         // Several copies (a development folder and an install, say), and this one has nothing
         // current to say: its beacon may be off or its worker stopped. Try the next one.
-        slot.quietReads = 0
         slot.keyIndex = (index + 1) % keys.length
         slot.tracker = emptyTracker()
         slot.beaconSeen = false
@@ -1587,6 +1606,7 @@ export class FleetPoller {
       callFailed: false,
       due: { diag: now, keys: now, beacon: now },
       failures: 0,
+      failingSince: null,
       status: kind === 'local' ? 'online' : 'connecting',
       lastSeenAt: null,
       latencyMs: null,
@@ -1774,18 +1794,20 @@ export class FleetPoller {
     if (feed) this.keepWithin(slot, feed, ALERT_READ_MS, now)
   }
 
-  /** This computer reads itself often enough. */
-  private isInBar(slot: Slot): boolean {
-    return slot.kind === 'remote' && this.deps.inBar?.(slot.id) === true
+  /** How soon the status bar needs it read. This computer reads itself often enough. */
+  private inBar(slot: Slot): Pace | null {
+    return slot.kind === 'remote' ? (this.deps.inBar?.(slot.id) ?? null) : null
   }
 
   /** The same of a machine that the status bar tells of, whenever it came there. Each read that is not over SSH starts a
-   *  process here, so its diagnostics, which beside a live beacon only say its memory, come less often; and its log, no
-   *  more than any other once nothing is written in it. */
+   *  process here, so its diagnostics, which beside a live beacon say only its memory, if that, come less often; and its
+   *  log, no more than any other once nothing is written there, by any copy of the plugin. Of one that is only compared
+   *  with others, its CPU is all that matters. */
   private hurryBar(slot: Slot, now: number): void {
-    if (!this.isInBar(slot)) return
-    this.keepWithin(slot, 'diag', (slot.beaconFresh ? 3 : 1) * ALERT_READ_MS, now)
-    if (slot.quietReads < QUIET_READS_BEFORE_NEXT_COPY) this.keepWithin(slot, 'beacon', ALERT_READ_MS, now)
+    const pace = this.inBar(slot)
+    if (!pace) return
+    if (slot.quietReads < QUIET_READS_BEFORE_NEXT_COPY * Math.max(1, slot.plugin?.keys.length ?? 1)) this.keepWithin(slot, 'beacon', PACES[pace], now)
+    if (pace === 'said' && !(slot.beaconFresh && slot.state.memory?.source === 'beacon')) this.keepWithin(slot, 'diag', (slot.beaconFresh ? 3 : 1) * PACES.said, now)
   }
 
   /** This computer read its process list. */

@@ -226,16 +226,18 @@ export const en = {
   'settings.scale.core': 'Of one core',
   'settings.scale.core.label': 'Share of one core',
   'settings.statusBar': 'Status bar',
-  'settings.statusBar.off': 'Off',
-  'settings.statusBar.local': 'Chosen',
-  'settings.statusBar.all': 'All hosts',
   // For whoever points at what it says there, which has invented figures (model/bar.ts), and for a screen reader
-  'settings.statusBar.local.why': 'A sample: how busy the CPU and the memory of each one are. A host that is over a limit takes their place.',
-  'settings.statusBar.all.why': 'A sample: how many there are, and which one works the most. One that is over a limit takes that place.',
-  // As in src/locales (`status.hosts`)
-  'settings.statusBar.hosts': { one: '{count} host', other: '{count} hosts' },
-  // With none chosen, in its place
+  'settings.statusBar.why': 'A sample: how busy the CPU and the memory of each one are, and its GPU if you want.',
+  // With none there, in its place
   'settings.statusBar.none': 'Only when a host is over a limit',
+  'settings.statusBar.nothing': 'Nothing',
+  // In the place of a host, and beside it when there is another one there
+  'settings.statusBar.busiest': 'The busiest',
+  'settings.statusBar.busiest.others': 'of the others',
+  // The last of them, which goes on and off
+  'settings.statusBar.others': 'Others over a limit',
+  'settings.statusBar.others.on': 'Any host that is over a limit takes the place of these.',
+  'settings.statusBar.others.off': 'Only a host that is in the bar says there that it is over a limit. The alerts are the same.',
   'settings.statusBar.add': 'Add a host',
   'settings.statusBar.move': 'Move {host}',
   'settings.statusBar.gpu': 'GPU of {host}',

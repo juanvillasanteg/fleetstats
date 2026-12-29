@@ -47,6 +47,7 @@ export default {
 
     // --- status bar (src/status-bar.ts) ---------------------------------------------------------
     'status.cpu': 'CPU {pct}',
+    'status.gpu': 'GPU {pct}',
     'status.cpuEstimate': 'CPU ~{pct} (оценка)',
     'status.memUnavailable': 'память недоступна',
     'status.mem': 'память {pct}',
@@ -61,10 +62,9 @@ export default {
     'status.more': { one: 'ещё {count} машина', few: 'ещё {count} машины', many: 'ещё {count} машин', other: 'ещё {count} машины' },
     'status.moreInTrouble': ' (с проблемами: {count})',
     'status.moreWrong': ' · ещё {count}',
-    'status.lineNow': ' · сейчас {cpu} · {mem}',
+    'status.lineNow': ' · сейчас {figures}',
     'status.lineLost': '{name}: {what} · последние показания: {summary}{now}',
     'status.lineState': '{name}: {state}',
-    'status.line': '{name}: {level} · {cpu} · {mem}',
     'status.paused': 'Сопряжённые машины опрашиваются, только пока открыт FleetStats (фоновый мониторинг выключен).',
 
     // --- memory alerts (src/alerts.ts) ----------------------------------------------------------

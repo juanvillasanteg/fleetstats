@@ -4,7 +4,7 @@
 import type { FrameOrca } from '../src/data/feed.ts'
 import type { FrameShell } from '../src/data/links.ts'
 import type { Answer, Ask, Post } from './real-readings.ts'
-import { fakeSettings } from './settings.ts'
+import { fakeSettings, type FakeSettings } from './settings.ts'
 
 /** Opens a page as Orca would, which never says no. */
 export const shell: FrameShell = {
@@ -15,7 +15,7 @@ export const shell: FrameShell = {
 }
 
 /** The settings are of the page alone: the worker outside Orca has none (tools/local-worker.ts). */
-export function realOrca(settings: Record<string, unknown>): FrameOrca {
+export function realOrca(settings: Record<string, unknown>): FrameOrca & { settings: FakeSettings } {
   const hot = import.meta.hot!
   const waiting = new Map<number, (answer: Answer) => void>()
   let last = 0

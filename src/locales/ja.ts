@@ -47,6 +47,7 @@ export default {
 
     // --- status bar (src/status-bar.ts) ---------------------------------------------------------
     'status.cpu': 'CPU {pct}',
+    'status.gpu': 'GPU {pct}',
     'status.cpuEstimate': 'CPU ~{pct}（推定）',
     'status.memUnavailable': 'メモリ取得不可',
     'status.mem': 'メモリ {pct}',
@@ -61,10 +62,9 @@ export default {
     'status.more': { other: 'ほか {count} 台' },
     'status.moreInTrouble': '（うち {count} 台に問題あり）',
     'status.moreWrong': ' · ほか {count} 台',
-    'status.lineNow': ' · 現在 {cpu} · {mem}',
+    'status.lineNow': ' · 現在 {figures}',
     'status.lineLost': '{name}: {what} · 最終測定値: {summary}{now}',
     'status.lineState': '{name}: {state}',
-    'status.line': '{name}: {level} · {cpu} · {mem}',
     'status.paused': 'ペアリング済みのマシンは FleetStats を開いている間だけ読み取ります（バックグラウンド監視はオフです）。',
 
     // --- memory alerts (src/alerts.ts) ----------------------------------------------------------

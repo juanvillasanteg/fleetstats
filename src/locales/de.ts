@@ -47,6 +47,7 @@ export default {
 
     // --- status bar (src/status-bar.ts) ---------------------------------------------------------
     'status.cpu': 'CPU {pct}',
+    'status.gpu': 'GPU {pct}',
     'status.cpuEstimate': 'CPU ~{pct} (geschätzt)',
     'status.memUnavailable': 'Speicher nicht verfügbar',
     'status.mem': 'Speicher {pct}',
@@ -61,10 +62,9 @@ export default {
     'status.more': { one: '{count} weiterer Rechner', other: '{count} weitere Rechner' },
     'status.moreInTrouble': ' ({count} mit Problemen)',
     'status.moreWrong': { one: ' · {count} weiterer', other: ' · {count} weitere' },
-    'status.lineNow': ' · jetzt {cpu} · {mem}',
+    'status.lineNow': ' · jetzt {figures}',
     'status.lineLost': '{name}: {what} · letzter Messwert: {summary}{now}',
     'status.lineState': '{name}: {state}',
-    'status.line': '{name}: {level} · {cpu} · {mem}',
     'status.paused': 'Gekoppelte Rechner werden nur gelesen, solange FleetStats geöffnet ist (die Überwachung im Hintergrund ist aus).',
 
     // --- memory alerts (src/alerts.ts) ----------------------------------------------------------

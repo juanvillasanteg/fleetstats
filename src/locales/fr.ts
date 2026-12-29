@@ -47,6 +47,7 @@ export default {
 
     // --- status bar (src/status-bar.ts) ---------------------------------------------------------
     'status.cpu': 'CPU {pct}',
+    'status.gpu': 'GPU {pct}',
     'status.cpuEstimate': 'CPU ~{pct} (estimation)',
     'status.memUnavailable': 'mémoire indisponible',
     'status.mem': 'mém. {pct}',
@@ -61,10 +62,9 @@ export default {
     'status.more': { one: '{count} machine de plus', many: '{count} machines de plus', other: '{count} machines de plus' },
     'status.moreInTrouble': ' (dont {count} en difficulté)',
     'status.moreWrong': ' · {count} de plus',
-    'status.lineNow': ' · maintenant {cpu} · {mem}',
+    'status.lineNow': ' · maintenant {figures}',
     'status.lineLost': '{name} : {what} · dernier relevé : {summary}{now}',
     'status.lineState': '{name} : {state}',
-    'status.line': '{name} : {level} · {cpu} · {mem}',
     'status.paused': 'Les machines appairées ne sont lues que lorsque FleetStats est ouvert (la surveillance en arrière-plan est désactivée).',
 
     // --- memory alerts (src/alerts.ts) ----------------------------------------------------------

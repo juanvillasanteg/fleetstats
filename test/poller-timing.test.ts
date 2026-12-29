@@ -10,6 +10,7 @@ import { toColumns } from '../src/history.ts'
 import type { MachineView, MacMemory, MacSystem } from '../src/model.ts'
 import { FleetPoller, LOCAL_ID, type PollerDeps } from '../src/poller.ts'
 import { readSettings } from '../src/settings.ts'
+import { barOf } from '../src/status-bar-shows.ts'
 import { statusBarView } from '../src/status-bar.ts'
 import { FOUND_OUT_MS, moreOf } from '../dashboard/src/model/add.ts'
 import { seriesOf } from '../dashboard/src/model/fleet.ts'
@@ -1136,7 +1137,7 @@ test("this computer's memory stays measured between slow reads, whatever the slo
   assert.equal(misses.length, 0, `memory unknown at ${misses.slice(0, 5).join(', ')} s …`)
   const reads = gaps(sim.times(isDiag('local')))
   assert.ok(Math.min(...reads) >= 590_000, 'diagnostics are read every 10 minutes')
-  const item = statusBarView(sim.poller.entries().map((e) => e.state), { shows: 'local', chosen: [{ id: LOCAL_ID }], listed: true, now: sim.time.now() })
+  const item = statusBarView(sim.poller.entries().map((e) => e.state), { bar: barOf({}), listed: true, now: sim.time.now() })
   assert.match(item.visible ? item.tooltip : '', /mem 40%/)
 })
 

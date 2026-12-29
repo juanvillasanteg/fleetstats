@@ -48,6 +48,7 @@ export default {
 
     // --- status bar (src/status-bar.ts) ---------------------------------------------------------
     'status.cpu': 'CPU {pct}',
+    'status.gpu': 'GPU {pct}',
     'status.cpuEstimate': 'CPU ~{pct} (estimate)',
     'status.memUnavailable': 'memory unavailable',
     'status.mem': 'mem {pct}',
@@ -62,10 +63,9 @@ export default {
     'status.more': { one: '{count} more host', other: '{count} more hosts' },
     'status.moreInTrouble': ' ({count} in trouble)',
     'status.moreWrong': ' · {count} more',
-    'status.lineNow': ' · now {cpu} · {mem}',
+    'status.lineNow': ' · now {figures}',
     'status.lineLost': '{name}: {what} · last reading: {summary}{now}',
     'status.lineState': '{name}: {state}',
-    'status.line': '{name}: {level} · {cpu} · {mem}',
     'status.paused': 'Paired machines are read only while FleetStats is open (background monitoring is off).',
 
     // --- memory alerts (src/alerts.ts) ----------------------------------------------------------

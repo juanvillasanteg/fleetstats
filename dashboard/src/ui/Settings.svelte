@@ -4,9 +4,8 @@
   import { tick } from 'svelte'
   import { SvelteSet } from 'svelte/reactivity'
   import { BETWEEN } from '../../../src/bar-text.ts'
-  import { STATUS_BAR_SHOWS } from '../../../src/status-bar-shows.ts'
   import { COLORS, RATES, STYLES } from '../data/prefs.ts'
-  import { sampleOf, sampleOfAll } from '../model/bar.ts'
+  import { sampleOf } from '../model/bar.ts'
   import { SAVING_MS, SAVINGS } from '../model/energy.ts'
   import { ordered } from '../model/fleet.ts'
   import { rowsOf } from '../model/hosts.ts'
@@ -30,10 +29,9 @@
   const scales = SCALES.map((value) => ({ value, text: say(`settings.scale.${value}`), label: say(`settings.scale.${value}.label`) }))
   const units = [{ value: false, text: say('unit.celsius.short'), label: say('settings.unit.celsius') }, { value: true, text: say('unit.fahrenheit.short'), label: say('settings.unit.fahrenheit') }]
   const onOff = [{ value: false, text: say('settings.off') }, { value: true, text: say('settings.on') }]
-  const bars = STATUS_BAR_SHOWS.map((value) => ({ value, text: say(`settings.statusBar.${value}`) }))
-  const { inBar, machines } = $derived(panel)
-  /** What the status bar says, each host apart; null while that is not known, or it says nothing. */
-  const sample = $derived(!inBar || !panel.statusBar || panel.statusBar === 'off' ? null : panel.statusBar === 'all' ? sampleOfAll(inBar, machines) : sampleOf(inBar, machines))
+  const { bar } = $derived(panel)
+  /** What the status bar says, each host apart. */
+  const sample = $derived(bar?.on ? sampleOf(bar.hosts, panel.machines) : [])
   /** Those whose name is being written: one that was not kept stays there while another is. */
   const naming = new SvelteSet<string>()
   let order: string[] = []
@@ -91,15 +89,15 @@
   <Choice title={say('settings.saving')} options={savings} value={saving} onpick={(value) => panel.choose({ saving: value })} />
   <Choice title={say('settings.unit')} options={units} value={panel.fahrenheit} onpick={panel.unit.choose} />
   <Choice title={say('settings.scale')} options={scales} value={scale} onpick={(value) => panel.choose({ scale: value })} />
-  <Choice title={say('settings.statusBar')} options={bars} value={panel.statusBar} onpick={panel.bar.choose}>
+  <Choice title={say('settings.statusBar')} options={onOff} value={bar && bar.on} onpick={(on) => panel.changeBar({ on })}>
     <div class="bar">
-      {#if sample?.length}
-        <Hint class="sample" icon="gauge" note={{ text: sample.join(BETWEEN), why: say(panel.statusBar === 'all' ? 'settings.statusBar.all.why' : 'settings.statusBar.local.why') }}>
-          <span>{#each sample as text, i (i)}<span class="one">{text.replaceAll('GPU ', 'GPU\u00a0')}{i < sample.length - 1 ? BETWEEN.trimEnd() : ''}</span>{' '}{/each}</span>
+      {#if sample.length}
+        <Hint class="sample" icon="gauge" note={{ text: sample.join(BETWEEN), why: say('settings.statusBar.why') }}>
+          <span>{#each sample as text, i (i)}<span class="one">{text}{i < sample.length - 1 ? BETWEEN.trimEnd() : ''}</span>{' '}{/each}</span>
         </Hint>
-      {:else if sample}<p class="muted">{say('settings.statusBar.none')}</p>{/if}
+      {:else if bar?.on}<p class="muted">{say(bar.others ? 'settings.statusBar.none' : 'settings.statusBar.nothing')}</p>{/if}
     </div>
-    {#if panel.statusBar === 'local' && inBar}<BarHosts {panel} chosen={inBar} />{/if}
+    {#if bar?.on}<BarHosts {panel} {bar} />{/if}
   </Choice>
   <Choice title={say('settings.diskAlerts')} options={onOff} value={panel.diskAlerts} onpick={panel.alerts.choose} />
   <section class="card">
