@@ -1,9 +1,9 @@
 // The room on each disk, and what is read and written on all of them.
 import { disksOf, lowOf, type Disk } from '../../../../src/disk-room.ts'
-import { diskSize, percent, split } from '../../text/figures.ts'
+import { diskSize, LONGEST, percent, split } from '../../text/figures.ts'
 import { say } from '../../text/index.ts'
 import { label, parentOf, seriesOf } from '../fleet.ts'
-import { chartOf, noteOf, notNow, oldOf, pairGraph, pairOf, table, type Block, type Host, type Note, type Pair, type PartView, type Tube } from '../view.ts'
+import { chartOf, noteOf, notNow, oldOf, pairGraph, pairOf, table, type Block, type Figure, type Host, type Note, type Pair, type PartView, type Tube } from '../view.ts'
 import { RATE } from './network.ts'
 
 const fullness = ({ free, total }: Disk): number => (1 - free / total) * 100
@@ -30,6 +30,8 @@ function otherOf(disks: readonly Disk[]): Disk | null {
 
 const tubeOf = (disk: Disk): Tube => ({ name: nameOf(disk), full: fullness(disk), value: say('note.freeOf', { free: diskSize(disk.free), total: diskSize(disk.total) }), red: disk.low })
 
+const roomOf = (bytes: number): Figure => ({ ...split(diskSize(bytes)), most: LONGEST })
+
 export const disk: PartView = {
   name: () => say('part.disk'),
   has: ({ machine }) => Boolean(machine.system?.disk) || seriesOf(machine, 'dr') !== null,
@@ -45,11 +47,11 @@ export const disk: PartView = {
     if (!own) return { figure: null, note: disk ? noteOf(say('note.noRoom')) : notNow(), blocks: [...(other?.low ? [{ kind: 'tubes' as const, tubes: [tubeOf(other)] }] : []), ...moves()] }
     const old = oldOf(disk?.spaceAgeMs)
     // A WSL's disk is a file on its computer's: how much room it has says nothing, until there is hardly any.
-    if (guest && !own.low) return { figure: split(diskSize(own.total - own.free)), note: noteOf([say('note.usedRoom'), virtual(host)], old), blocks: moves() }
+    if (guest && !own.low) return { figure: roomOf(own.total - own.free), note: noteOf([say('note.usedRoom'), virtual(host)], old), blocks: moves() }
     const full = fullness(own)
     const also = other && { name: nameOf(other), value: say('note.free', { size: diskSize(other.free) }), red: other.low }
     return {
-      figure: { ...split(diskSize(own.free)), red: own.low },
+      figure: { ...roomOf(own.free), red: own.low },
       note: noteOf([say('note.freeRoom'), virtual(host)], old),
       blocks: [{ kind: 'fill', full, left: say('note.fullness', { value: percent(full) }), right: diskSize(own.total), also, red: own.low }, ...moves(34)]
     }

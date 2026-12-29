@@ -79,6 +79,16 @@ export function split(text: string): { value: string; unit: string } {
   return { value: value!, unit: unit! }
 }
 
+/** As long as a figure of those that are written with three digits at most can be. */
+export const LONGEST = '888'
+/** The same words with every figure that changes as long as it can be. Of a size, only what is in use changes. */
+export const longest = (text: string): string =>
+  text
+    .replace(/[\d.]+(?= of (\d+))/g, '$1.8')
+    .replace(/[\d.]+(?=\s(?:W|°))/g, LONGEST)
+    .replace(/\d+(?=%)/g, '100')
+    .replace(/\d+\s(?:min|s)\b|\d+[dh]\s\d+[hm]\b/g, '88h\u00a088m')
+
 export const watts = (value: number): string => say('unit.watts', { value: brief(value) })
 /** With its sign, for what goes in and out: "+42 W", "−8.1 W", "0 W". */
 export const wattsChange = (value: number): string => (Math.abs(value) < 0.05 ? say('unit.watts', { value: 0 }) : signed(value, watts))

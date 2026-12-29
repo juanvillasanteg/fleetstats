@@ -7,7 +7,7 @@ import { isIn, known, NOTHING, type Series, type Span } from '../charts/slots.ts
 import type { Cores } from '../data/cores.ts'
 import type { GpuPast } from '../data/gpus.ts'
 import type { CoresView } from '../data/prefs.ts'
-import { clock, covered, lasting, percent, split } from '../text/figures.ts'
+import { clock, covered, lasting, LONGEST, percent, split } from '../text/figures.ts'
 import { say } from '../text/index.ts'
 import type { Age } from './coming.ts'
 import type { Days } from './days.ts'
@@ -37,7 +37,8 @@ export type Host = {
   traffic: DayTotals | null
 }
 
-export type Figure = { value: string; unit: string; red?: boolean }
+/** `most`: the longest that `value` can be, where it is known. */
+export type Figure = { value: string; unit: string; red?: boolean; most?: string }
 export type Row = { name: string; value: string }
 /** `quiet`: it says why there is no figure. */
 export type OtherRow = { name: string; value: Note; quiet?: true }
@@ -297,7 +298,7 @@ export function chart(id: string, read: Series, { period, now }: Fleet, options:
   const mean = summary && told ? show(summary.mean) : null
   return {
     id, title: noteOf([title, why || '']), note, series, top, limit, alarm, fills, boundless, bothWays, show, short: axis, marks, next, now: current, over: { from: now - period, to: now }, ...(charging && { charging }), ...(sum && { sum }), ...(change && { change }),
-    figure: current === null ? null : { ...split(show(current)), red: alarm },
+    figure: current === null ? null : { ...split(show(current)), red: alarm, most: boundless ? LONGEST : split(show(100)).value },
     range: summary && { low: show(low), mean, high: show(high) },
     extremes: summary ? knownOf([...extremesOf({ show, bothWays }, summary, mean), [say('block.inTime', { time: covered(told) }), !bothWays && total]]) : [],
     told, total

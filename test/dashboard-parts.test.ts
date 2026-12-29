@@ -18,7 +18,7 @@ import { cardsOf, hostOf, panelOf, partsOf, type PageCard } from '../dashboard/s
 import { aboutList, heaviest, listed, processesOf, type Processes, type Scale } from '../dashboard/src/model/processes.ts'
 import { chartOf, highOf, leadOf, legendOf, readOff, roundUp, sumsOf, valueOf, type Host, type PanelBlock, type PanelView } from '../dashboard/src/model/view.ts'
 import { en } from '../dashboard/src/text/en.ts'
-import { percent, watts } from '../dashboard/src/text/figures.ts'
+import { degrees, inUse, lasting, longest, percent, watts, wattsChange } from '../dashboard/src/text/figures.ts'
 import { BEACON_PREFIX, decodeBeacon, encodeBeacon } from '../src/beacon.ts'
 import { CoreRing } from '../src/core-history.ts'
 import { macMemoryOf, parseSysctl } from '../src/mac-memory.ts'
@@ -304,6 +304,16 @@ describe('what the memory is', () => {
   test('is not there when the host does not say it', () => {
     for (const [scene, id] of [['three', 'wsl'], ['linux', 'server'], ['macs', 'basic-mac'], ['sparse', 'basic']] as const) assert.equal(blockOf(panelOf('memory', named(scene, id).host).blocks, 'slots'), undefined, id)
   })
+})
+
+test('a note is as long as it can be with every figure that changes, and no longer for what there is in all', () => {
+  const long = (...words: string[]): string => longest(words.join(' · ')).replaceAll('\u00a0', ' ')
+  for (const drawn of [0.4, 9.4, 45, 300]) assert.equal(long(`up to ${watts(drawn)}`, 'CPU only'), 'up to 888 W · CPU only')
+  assert.equal(long(wattsChange(1.1)), '+888 W')
+  for (const isFahrenheit of [false, true]) assert.equal(long(degrees(58, isFahrenheit)), `888 °${isFahrenheit ? 'F' : 'C'}`)
+  assert.equal(long(inUse({ used: 9.4 * GIB, total: 16 * GIB }), `pressure ${percent(8)}`), '16.8 of 16 GB · pressure 100%')
+  for (const minutes of [0.5, 45, 185, 1_600]) assert.equal(long(`about ${lasting(minutes * 60_000)} left`), 'about 88h 88m left')
+  for (const same of ['of 7.9 GB', 'charged', 'CPU only']) assert.equal(long(same), same)
 })
 
 test('a GPU that is asleep is at 0, and says why there is nothing else', () => {
@@ -981,7 +991,7 @@ describe('the watts', () => {
     assert.match(blockOf(panelOf('power', host).blocks, 'graph')!.chart.total!, /^1\d Wh$/, 'and what it comes to')
     const asleep = ready(withSystem(both.machine, { power: { cpuW: 40, gpuW: null } }))
     assert.equal(pairOf(asleep), undefined, 'nor is it half of a sum while the other one is not read')
-    assert.deepEqual(cardOf(asleep, 'power')!.figure, { value: '40', unit: 'W', red: false })
+    assert.deepEqual(cardOf(asleep, 'power')!.figure, { value: '40', unit: 'W', red: false, most: '888' })
     assert.equal(cardOf(ready(withSystem(both.machine, { power: { cpuW: null, gpuW: 90 } })), 'power')!.note.text, 'up to 215 W · GPU only')
     assert.equal(cardOf(ready(withSystem(both.machine, { power: null })), 'power'), undefined)
   })
