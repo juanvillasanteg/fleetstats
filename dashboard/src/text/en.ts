@@ -173,6 +173,7 @@ export const en = {
   'menu.host': 'Host',
   'menu.allHosts': 'All hosts',
   'nav.back': 'Back to all hosts',
+  'nav.return': 'Back',
   'nav.close': 'Close',
 
   // The name of a host, written where it is
@@ -183,21 +184,26 @@ export const en = {
   'name.refused': 'Orca did not save it',
 
   'settings.title': 'Settings',
-  'settings.about': 'For every host',
+  'settings.back': 'Back to the settings',
   'settings.off': 'Off',
   'settings.on': 'On',
+  // A row, for a screen reader, and what goes after one of the things that are chosen when there is another
+  'settings.now': '{title}: {value}',
+  'settings.now.next': ',',
+  'settings.appearance': 'Appearance',
   'settings.style': 'Graph style',
   'settings.style.lines': 'Lines',
   'settings.style.bars': 'Bars',
   'settings.style.pixels': 'Pixels',
   'settings.peaks': 'Show highest',
   'settings.colors': 'Colours',
-  'settings.colors.blue': 'Blue',
-  'settings.colors.vivid': 'Vivid',
-  'settings.colors.cool': 'Cool',
-  'settings.colors.grey': 'Grey',
-  'settings.colors.traffic': 'Traffic light',
-  'settings.colors.heatmap': 'Heatmap',
+  // As in the middle of a sentence: "Bars, blue". By itself each has a capital
+  'settings.colors.blue': 'blue',
+  'settings.colors.vivid': 'vivid',
+  'settings.colors.cool': 'cool',
+  'settings.colors.grey': 'grey',
+  'settings.colors.traffic': 'traffic light',
+  'settings.colors.heatmap': 'heatmap',
   // For a screen reader: whoever sees them has the samples
   'settings.colors.blue.about': 'Orange is for the second of two.',
   'settings.colors.vivid.about': 'A bright colour for each component.',
@@ -205,11 +211,11 @@ export const en = {
   'settings.colors.grey.about': 'No colour but that of a warning.',
   'settings.colors.traffic.about': 'From green to orange as it rises.',
   'settings.colors.heatmap.about': 'From blue to orange as it rises.',
-  'settings.rate': 'Refresh rate',
+  'settings.rate': 'Refresh every',
   'settings.rate.every': 'Every {time}',
   'settings.rate.fast': 'More CPU',
   'settings.rate.fast.why': 'Under a second it uses more CPU, here and on the hosts over SSH. A paired host with FleetStats has something new every 5 s, whatever you choose.',
-  'settings.rate.saving': 'every {time}',
+  'settings.rate.saving': 'Now every {time}',
   'settings.rate.saving.why': 'Saving energy. The averages are the same.',
   'settings.saving': 'Save energy',
   'settings.saving.never': 'Never',
@@ -221,9 +227,9 @@ export const en = {
   'settings.unit.celsius': 'Celsius, °C',
   'settings.unit.fahrenheit': 'Fahrenheit, °F',
   'settings.scale': 'CPU of each process',
-  'settings.scale.machine': 'Of the whole CPU',
+  'settings.scale.machine': 'Whole CPU',
   'settings.scale.machine.label': 'Share of the whole CPU',
-  'settings.scale.core': 'Of one core',
+  'settings.scale.core': 'One core',
   'settings.scale.core.label': 'Share of one core',
   'settings.statusBar': 'Status bar',
   // For whoever points at what it says there, which has invented figures (model/bar.ts), and for a screen reader
@@ -231,8 +237,10 @@ export const en = {
   // With none there, in its place
   'settings.statusBar.none': 'Only when a host is over a limit',
   'settings.statusBar.nothing': 'Nothing',
-  // In the place of a host, and beside it when there is another one there
-  'settings.statusBar.busiest': 'The busiest',
+  // The first of these two in a word or two
+  'settings.statusBar.warnings': 'Only warnings',
+  // In the place of a host, as in the middle of a sentence, and beside it when there is another one there
+  'settings.statusBar.busiest': 'the busiest',
   'settings.statusBar.busiest.others': 'of the others',
   // The last of them, which goes on and off
   'settings.statusBar.others': 'Others over a limit',
@@ -245,6 +253,7 @@ export const en = {
   'settings.statusBar.noName': 'No name',
   'settings.statusBar.remove': 'Take {host} out of the status bar',
   'settings.diskAlerts': 'Alert when a disk is nearly full',
+  'settings.inOrca': 'The memory alert, limits and more are in Orca, under Settings\u00a0>\u00a0Plugins.',
   'settings.refused': 'Orca did not save it. Try again in a moment.',
   'settings.about.name': 'FleetStats',
   'settings.version': 'Version {version}',

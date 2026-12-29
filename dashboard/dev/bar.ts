@@ -57,6 +57,23 @@ describe('the development page', () => {
       assert.deepEqual(await inFrame(page, () => [innerWidth, document.documentElement.className]), [406, 'light'])
     }))
 
+  test('the settings and each of their sections are over what the address has open, a component too, and go back to it as it was', () =>
+    on('?scene=three&page=linux-amd&part=cpu&over=statusBar&live=0', async ({ page, panel, query }) => {
+      await panel.locator('[data-layer="section"] h1', { hasText: 'Status bar' }).waitFor()
+      assert.equal((await chosen(page))[3], 'Settings: Status bar')
+      const list = panel.locator('[data-layer="part"] .scroll')
+      const down = await list.evaluate((list) => ((list.scrollTop = list.scrollHeight), list.scrollTop))
+      assert.ok(down > 50, String(down))
+      for (const behind of ['settings', 'part']) {
+        await panel.locator('[data-layer]:not([inert]) .head .round').click()
+        await panel.locator(`[data-layer="${behind}"]:not([inert])`).waitFor()
+      }
+      assert.deepEqual([await list.evaluate((list) => list.scrollTop), query().over], [down, 'statusBar'])
+      await page.getByLabel('Over it').selectOption('Settings: Appearance')
+      await panel.locator('[data-layer="section"] h1', { hasText: 'Appearance' }).waitFor()
+      assert.equal(query().over, 'appearance')
+    }))
+
   test('the bar changes the panel without starting it again, and the address says it all', () =>
     on('?scene=three', async ({ page, panel, query }) => {
       await panel.locator('.host').first().waitFor()
@@ -80,7 +97,7 @@ describe('the development page', () => {
       // Another host with the same component keeps it open, and other hosts start from the overview.
       await page.getByLabel('Page').selectOption('Windows')
       await panel.locator('[data-layer="part"] p', { hasText: 'Windows' }).waitFor()
-      await page.getByLabel('Hosts').selectOption('One Mac')
+      await page.getByLabel(/^\s*Hosts/).selectOption('One Mac')
       await panel.locator('[data-id="local"]').waitFor()
       assert.deepEqual(query(), { scene: 'one', theme: 'light', width: '300', height: '700', style: 'lines', colors: 'heatmap' })
     }))

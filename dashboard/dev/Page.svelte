@@ -5,10 +5,11 @@
 <script lang="ts">
   import { COLORS, STYLES, type Prefs } from '../src/data/prefs.ts'
   import type { Part } from '../src/model/host.ts'
-  import { say } from '../src/text/index.ts'
+  import { SECTIONS } from '../src/model/settings.ts'
+  import { capital, say } from '../src/text/index.ts'
   import Segments from '../src/ui/Segments.svelte'
   import { TRIES } from './fake-orca.ts'
-  import { HEIGHTS, readAddress, WIDTHS, writeAddress, type Address } from './address.ts'
+  import { HEIGHTS, OVER, readAddress, WIDTHS, writeAddress, type Address } from './address.ts'
   import type { StatusBarView } from '../../src/status-bar.ts'
   import Icon from '../src/ui/Icon.svelte'
   import type { Asked, InBar, Told } from './frame.svelte.ts'
@@ -97,10 +98,10 @@
     shown.wait = how === 'always' ? how : Number(how) || undefined
     restart()
   }
-  /** What is over the page: the settings, how to add a computer with Orca or see more of it with the plugin, or
+  /** What is over the page: the settings or one of their sections, how to add a computer with Orca or see more of it with the plugin, or
    *  connecting over SSH, with what comes of it. */
   function lay(what: string): void {
-    shown.over = what === 'settings' || what === 'add' ? what : what ? 'ssh' : null
+    shown.over = OVER.find((one) => one === what) ?? (what ? 'ssh' : null)
     shown.try = TRIES.find((one) => one === what) ?? null
     if (shown.over !== 'ssh') shown.write = null
     // How the host that is open is connected to; this computer has nothing to connect to.
@@ -137,6 +138,7 @@
     <select value={shown.try ?? shown.over ?? ''} disabled={shown.scene === 'real'} onchange={(event) => lay(event.currentTarget.value)}>
       <option value="">Nothing</option>
       <option value="settings">Settings</option>
+      {#each SECTIONS as section (section)}<option value={section}>Settings: {say(`settings.${section}`)}</option>{/each}
       <option value="add">With Orca, or the plugin</option>
       <option value="ssh">SSH: choosing</option>
       {#each TRIES as one (one)}<option value={one}>SSH: {one}</option>{/each}
@@ -157,7 +159,7 @@
   <Segments name={say('settings.style')} options={styles} value={shown.prefs.style} onpick={(style) => ask({ style })} />
   <label>{say('settings.colors')}
     <select value={shown.prefs.colors} onchange={(event) => ask({ colors: event.currentTarget.value as Prefs['colors'] })}>
-      {#each COLORS as value (value)}<option {value}>{say(`settings.colors.${value}`)}</option>{/each}
+      {#each COLORS as value (value)}<option {value}>{capital(say(`settings.colors.${value}`))}</option>{/each}
     </select>
   </label>
 </header>

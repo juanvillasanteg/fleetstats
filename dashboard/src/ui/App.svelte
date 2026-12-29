@@ -1,6 +1,6 @@
-<!-- What is over what: the overview, the page of a host (it comes in from the side) and a panel (it
-     comes up from below): that of a component, the settings, how to add a computer or to see more of one, or how a
-     host is connected to. These two are never open at once, though the last can take the place of the other, and are as
+<!-- What is over what: the overview, a page (it comes in from the side): that of a host, the settings or a section of
+     them; and a panel (it comes up from below): that of a component, how to add a computer or to see more of one, or how
+     a host is connected to. These two are never open at once, though the last can take the place of the other, and are as
      tall as what they have. Escape closes what is in front. -->
 <script lang="ts">
   import { untrack } from 'svelte'
@@ -20,15 +20,16 @@
   import type { Panel } from './panel.svelte.ts'
   import PartPanel from './PartPanel.svelte'
   import Settings from './Settings.svelte'
+  import SettingsSection from './SettingsSection.svelte'
   import SetupPanel from './SetupPanel.svelte'
 
   let { panel }: { panel: Panel } = $props()
 
   const look = $derived(lookOf(panel.prefs))
-  const { page, comingPage, place, settings, adding, setup } = $derived(panel)
+  const { page, comingPage, place, settings, section, adding, setup } = $derived(panel)
   /** What is open, from the back to the front: only the last one can be used. As text, so that a
    *  reading, which makes every host anew, does not count as opening something. */
-  const open = $derived(['overview', (page || comingPage) && 'page', place && 'part', settings && 'settings', adding && 'add', setup && 'setup'].filter(Boolean).join(' '))
+  const open = $derived(['overview', (page || comingPage) && 'page', place && 'part', settings && 'settings', section && 'section', adding && 'add', setup && 'setup'].filter(Boolean).join(' '))
   const front = $derived(open.split(' ').at(-1)!)
 
   $effect(() => (panel.naming === null ? undefined : panel.nameProcesses(panel.naming)))
@@ -107,9 +108,9 @@
 <svelte:document bind:visibilityState={visibility} {onclickcapture} onpointerdowncapture={() => byMouse(true)} onkeydowncapture={() => byMouse(false)} />
 
 <div class={['panel', (visibility === 'hidden' || panel.paused) && 'away']} bind:this={root} data-colors={panel.prefs.colors} data-peaks={look.peaks || undefined}>
-  <div class={['layer', open.includes('page') && 'aside']} data-layer="overview" inert={front !== 'overview'}><Overview {panel} {look} /></div>
+  <div class={['layer', (open.includes(' page') || settings) && 'aside']} data-layer="overview" inert={front !== 'overview'}><Overview {panel} {look} /></div>
   {#if page || comingPage}
-    <div class="layer page" data-layer="page" role="region" aria-label={page ? label(page) : say('menu.host')} inert={front !== 'page'} transition:fly={aside()}>
+    <div class={['layer page', settings && 'aside']} data-layer="page" role="region" aria-label={page ? label(page) : say('menu.host')} inert={front !== 'page'} transition:fly={aside()}>
       {#if page}<HostPage {panel} machine={page} {look} />{:else}<ComingPage {panel} />{/if}
     </div>
   {/if}
@@ -117,12 +118,13 @@
     <!-- The keyboard closes it with Escape, and with its button. -->
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="shade" onclick={() => panel.back()} transition:fade={shade()}></div>
-    <div class="layer sheet" data-layer="part" role="dialog" aria-modal="true" aria-label={[say(`part.${place.part}`), label(place.machine), wrongOf(place.machine, panel.fleet)?.text].filter(Boolean).join(', ')} inert={front !== 'part'} transition:fly={below()}><PartPanel {panel} machine={place.machine} part={place.part} {look} /></div>
+    <div class={['layer sheet', settings && 'aside']} data-layer="part" role="dialog" aria-modal="true" aria-label={[say(`part.${place.part}`), label(place.machine), wrongOf(place.machine, panel.fleet)?.text].filter(Boolean).join(', ')} inert={front !== 'part'} transition:fly={below()}><PartPanel {panel} machine={place.machine} part={place.part} {look} /></div>
   {/if}
   {#if settings}
-    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-    <div class="shade light-shade" onclick={() => panel.back()} transition:fade={shade()}></div>
-    <div class="layer sheet low" data-layer="settings" role="dialog" aria-modal="true" aria-label={say('settings.title')} inert={front !== 'settings'} transition:fly={below()}><Settings {panel} /></div>
+    <div class={['layer page', section && 'aside']} data-layer="settings" role="region" aria-label={say('settings.title')} inert={front !== 'settings'} transition:fly={aside()}><Settings {panel} /></div>
+  {/if}
+  {#if section}
+    <div class="layer page" data-layer="section" role="region" aria-label={say(`settings.${section}`)} inert={front !== 'section'} transition:fly={aside()}><SettingsSection {panel} {section} /></div>
   {/if}
   {#if adding}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
@@ -138,20 +140,17 @@
 
 <style>
   .panel { height: 100%; }
-  /* The overview steps aside for a page, and once it is covered it is not painted at all. */
+  /* What a page covers steps aside for it, and once it is covered it is not painted at all. */
   .layer { transition: transform .28s cubic-bezier(.22, .8, .3, 1), opacity .28s, visibility 0s; }
   .aside { transform: translateX(-24%); opacity: .4; visibility: hidden; transition-delay: 0s, 0s, .28s; }
   .page { box-shadow: -14px 0 34px rgb(0 0 0 / .34); }
   /* A component covers the header behind it, which says the same as its own, all but an edge. The others leave
      it in sight, however much they have. */
   .sheet { --top: 9px; top: var(--top); border-radius: 20px 20px 0 0; }
-  .low, .fitted { --top: 58px; }
-  .fitted { top: auto; max-height: calc(100% - var(--top)); }
-  @media (max-height: 420px) { .low, .fitted { --top: 10px; } }
+  .fitted { --top: 58px; top: auto; max-height: calc(100% - var(--top)); }
+  @media (max-height: 420px) { .fitted { --top: 10px; } }
   /* One that another has taken the place of while it was still coming up goes on to its end, but is not seen. */
   .sheet[data-layer="add"][inert]:has(~ [data-layer="setup"]), .shade:has(+ [data-layer="add"][inert] ~ [data-layer="setup"]) { visibility: hidden; }
   .shade { position: absolute; inset: 0; background: rgb(0 0 0 / .55); }
-  .light-shade { background: rgb(0 0 0 / .28); }
   :global(.light) .shade { background: rgb(0 0 0 / .3); }
-  :global(.light) .light-shade { background: rgb(0 0 0 / .14); }
 </style>

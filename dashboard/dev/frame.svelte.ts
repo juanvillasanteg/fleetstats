@@ -44,7 +44,6 @@ const { scene, live, power, broken, wait, over, aliases, fahrenheit, bar: settin
 const orca = scene === 'real' ? realOrca({ fahrenheit, ...settings }) : { ...fakeOrca({ scene, live, broken, wait, fahrenheit, settings, refuses, ssh: address.try ?? 'same', ...(power && { power }), ...(aliases && { aliases: [] }) }).orca, shell: links ? shell : undefined }
 const panel = new Panel(orca)
 mount(App, { target: document.getElementById('app')!, props: { panel } })
-if (over === 'settings') panel.openSettings()
 /** Opens how a host is connected to, or how to add one with a null `id`, and does there what the address says, as
  *  a person would. */
 function connect(id: string | null): void {
@@ -66,13 +65,21 @@ function connect(id: string | null): void {
 
 let told = ''
 $effect.root(() => {
-  // Once the host it is about has come, if it is about one, or it is known not to be there.
-  let isDue = over === 'add' || over === 'ssh'
+  // Once the host that is open under it has come, if there is one, or it is known not to be there.
+  let isDue = over !== null
   $effect(() => {
-    const id = address.prefs.page
-    if (!isDue || (id !== null && !panel.listed && !panel.machines.some((machine) => machine.id === id))) return
+    const { page: id, panel: part } = address.prefs
+    const under = id ?? part?.host ?? null
+    if (!isDue || (under !== null && !panel.listed && !panel.machines.some((machine) => machine.id === under))) return
     isDue = false
-    untrack(() => (over === 'add' ? panel.add(id) : connect(id)))
+    untrack(() => {
+      if (over === 'add') panel.add(id)
+      else if (over === 'ssh') connect(id)
+      else {
+        panel.openSettings()
+        if (over && over !== 'settings') panel.openSection(over)
+      }
+    })
   })
   $effect(() => {
     const hosts = panel.machines.map((machine) => ({ id: machine.id, name: label(machine), parts: partsOf(panel.hostOf(machine)).map(({ part, name }) => ({ part, name })) }))

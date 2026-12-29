@@ -21,8 +21,9 @@
 //   others  off: the ones that are not there do not come when they are over a limit
 //   save    refused: Orca does not let them be changed
 //   links   none: Orca cannot open a page in the browser
-//   over    settings; add: how to see more of the host of `page` with the plugin, or with no page how to add
-//           another with Orca; or ssh: how the host of `page` is connected to, or how to add one with no page
+//   over    settings, or the one of their sections that is open: hosts, statusBar or appearance; add: how to see
+//           more of the host of `page` with the plugin, or with no page how to add another with Orca; or ssh: how
+//           the host of `page` is connected to, or how to add one with no page
 //   write   with `over=ssh`, what is pasted in the address of a new host as it opens
 //   try     what comes of trying to connect to it: one of TRIES (fake-orca.ts); with `over=ssh`, that
 //           or a name is tried as it opens
@@ -33,6 +34,7 @@
 //           many hosts as there are
 import { barHosts, barOf, STATUS_BAR, STATUS_BAR_HOSTS, STATUS_BAR_OTHERS, type BarHost } from '../../src/status-bar-shows.ts'
 import { DEFAULTS, loadPrefs, type Prefs } from '../src/data/prefs.ts'
+import { SECTIONS } from '../src/model/settings.ts'
 import { POWERS, TRIES, type FakeOptions, type Power, type Try } from './fake-orca.ts'
 import { SCENES, type Scene } from './samples.ts'
 import type { Theme } from './themes.ts'
@@ -42,6 +44,10 @@ const WIDTH: number = 406
 /** What Orca leaves for the panel in its smallest window, of 400 px, and in one of 800: on Windows
  *  and Linux 100 px are for the header, the tabs and the status bar. */
 export const HEIGHTS = [300, 700] as const
+
+/** What may be open over the rest, but for how a host is connected to. */
+export const OVER = ['settings', ...SECTIONS, 'add'] as const
+type Over = (typeof OVER)[number] | 'ssh'
 
 export type Address = {
   scene: Scene | 'real'
@@ -53,7 +59,7 @@ export type Address = {
   power: Power | null
   broken: FakeOptions['broken']
   wait: FakeOptions['wait']
-  over: 'settings' | 'add' | 'ssh' | null
+  over: Over | null
   write: string | null
   /** Null until it is tried by hand, which then goes well. */
   try: Try | null
@@ -103,7 +109,7 @@ export function readAddress(search: string): Address {
     power: (scene !== 'real' && POWERS.find((one) => one === query.get('power'))) || null,
     broken: scene !== 'real' && (broken === 'error' || broken === 'silent') ? broken : undefined,
     wait: scene === 'real' || wait === null ? undefined : wait === 'always' ? wait : Number(wait) || 0,
-    over: over === 'settings' || over === 'add' || (over === 'ssh' && scene !== 'real') ? over : null,
+    over: OVER.find((one) => one === over) ?? (over === 'ssh' && scene !== 'real' ? over : null),
     write: query.get('write') || null,
     try: TRIES.find((one) => one === tried) ?? null,
     aliases: query.get('aliases') === 'none' ? 'none' : null,

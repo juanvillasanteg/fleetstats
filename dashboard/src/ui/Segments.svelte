@@ -1,6 +1,10 @@
 <!-- A choice between a few short options, all in sight. -->
+<script lang="ts" module>
+  export type Option<T> = { value: T; text: string; /** The same for a screen reader, where the text says too little by itself. */ label?: string; /** For whoever points at it, and for a screen reader. */ why?: string | undefined }
+</script>
+
 <script lang="ts" generics="T extends string | number | boolean">
-  type Props = { name: string; options: readonly { value: T; text: string; label?: string; /** For whoever points at it, and for a screen reader. */ why?: string }[]; /** Null while it is not known. */ value: T | null; onpick: (value: T) => void; /** In the title of a card. */ small?: boolean; disabled?: boolean }
+  type Props = { name: string; options: readonly Option<T>[]; /** Null while it is not known. */ value: T | null; onpick: (value: T) => void; /** In the title of a card. */ small?: boolean; disabled?: boolean }
   let { name, options, value, onpick, small = false, disabled = false }: Props = $props()
 </script>
 

@@ -8,6 +8,7 @@ import { BAR_KEYS } from '../../src/status-bar-shows.ts'
 import { AT_ONCE, launch, ORIGIN, resize, serve, show, type Shown } from './browser.ts'
 import { BY_HEIGHT, COLORS, DEFAULTS, STYLES } from '../src/data/prefs.ts'
 import { PARTS } from '../src/model/host.ts'
+import type { Section as SectionOf } from '../src/model/settings.ts'
 import { clock } from '../src/text/figures.ts'
 import { TRIES, type FakeOrca, type Power } from './fake-orca.ts'
 import { COVER, FONT, open as openMedia, pixelsOf } from './media.ts'
@@ -74,12 +75,12 @@ const setup = (page: Page) => page.locator('[data-layer="setup"]')
 /** How to add a computer with Orca or to see more of one with the plugin, and what opens the ways to add it, after the
  *  hosts and in the settings. */
 const adding = (page: Page) => page.locator('[data-layer="add"]')
-const adder = (page: Page, layer: 'overview' | 'settings' = 'overview') => page.locator(`[data-layer="${layer}"]`).getByRole('button', { name: 'Add a computer', exact: true })
+const adder = (page: Page, layer: 'overview' | 'section' = 'overview') => page.locator(`[data-layer="${layer}"]`).getByRole('button', { name: 'Add a computer', exact: true })
 /** The texts of these that are not whole. */
 const cut = (page: Page, what: string): Promise<string[]> => page.locator(what).evaluateAll((all) => all.filter((one) => one.scrollWidth > one.clientWidth).map((one) => one.textContent!))
 /** The sheets that are of words, and what may end in dots there: only a name or an address, as long as it may be. A page
  *  and its panels have names everywhere, of programs, disks and chips. */
-const NAMES: Record<string, string> = { settings: '', setup: 'h1, .over .cut, .names-list .cut', add: 'h1' }
+const NAMES: Record<string, string> = { settings: '', section: '', setup: 'h1, .over .cut, .names-list .cut', add: 'h1' }
 /** What sticks out of a layer, or is cut short without saying so or with what is lost nowhere else. */
 const spilt = (page: Page, layer: string): Promise<string[]> =>
   page.locator(`[data-layer="${layer}"]`).evaluate((layer, names) => {
@@ -90,7 +91,7 @@ const spilt = (page: Page, layer: string): Promise<string[]> =>
       return box.width && !el.closest('svg, .hours, .tube') && !el.parentElement!.closest('.cut') && (box.right > right + 1 || box.left < left - 1)
     })
     // Text cut short without saying so: its box is smaller than it and has no ellipsis.
-    const cut = [...layer.querySelectorAll<HTMLElement>('b, dd, p, h1, h2, td, th, small, [data-part="gpu"] li > span')].filter((el) => el.scrollWidth > el.clientWidth + 1 && el.clientWidth && getComputedStyle(el).display !== 'inline' && getComputedStyle(el).textOverflow !== 'ellipsis' && !el.querySelector('.cut, button'))
+    const cut = [...layer.querySelectorAll<HTMLElement>('b, dd, p, h1, h2, td, th, small, .samples button, .segments button, .pick, [data-part="gpu"] li > span')].filter((el) => el.scrollWidth > el.clientWidth + 1 && el.clientWidth && getComputedStyle(el).display !== 'inline' && getComputedStyle(el).textOverflow !== 'ellipsis' && !el.querySelector('.cut, button'))
     // What ends in dots has to be whole for whoever points at it.
     const dotted = names === undefined ? [] : [...layer.querySelectorAll<HTMLElement>('*')].filter((el) => !(names && el.matches(names)) && getComputedStyle(el).textOverflow === 'ellipsis' && el.scrollWidth > el.clientWidth && !el.closest<HTMLElement>('[title]')?.title.includes(el.textContent!))
     return [...past, ...cut, ...dotted].map((el) => `${el.tagName}.${el.className}: ${el.textContent!.slice(0, 40)}`)
@@ -184,16 +185,25 @@ const tab = (page: Page): Promise<string> => setup(page).getByRole('group', { na
 const asksName = (page: Page): Promise<number> => setup(page).locator('input').count()
 /** Whether the focus is where the first thing is written, and what is there. */
 const nameField = (page: Page): Promise<[boolean, string]> => setup(page).getByRole('textbox').first().evaluate((field) => [field === document.activeElement, (field as HTMLInputElement).value])
-/** Opens the settings with the keyboard. */
 const press = (page: Page | Frame, name: string): Promise<void> => page.getByRole('button', { name, exact: true }).press('Enter')
-const pressSettings = async (page: Page | Frame): Promise<void> => {
+/** What has a page of its own in the settings, by its name there, and the row that opens each. */
+const SECTIONS = Object.values({ hosts: 'Hosts', statusBar: 'Status bar', appearance: 'Appearance' } as const satisfies Record<SectionOf, string>)
+type Section = (typeof SECTIONS)[number]
+const sectionRow = (page: Page | Frame, name: Section): Locator => page.locator('[data-layer="settings"]').getByRole('button', { name: new RegExp(`^${name}`) })
+const openSection = async (page: Page | Frame, name: Section): Promise<void> => {
+  await sectionRow(page, name).press('Enter')
+  await page.locator('[data-layer="section"]').waitFor()
+}
+/** Opens the settings with the keyboard, and one of their sections. */
+const pressSettings = async (page: Page | Frame, section?: Section): Promise<void> => {
   await press(page, 'Options')
   await page.getByRole('menuitem', { name: 'Settings' }).press('Enter')
+  if (section) await openSection(page, section)
 }
 /** One of the ways to add a computer or to see more of one, in the menu that is open. */
 const way = (page: Page, name: 'Over SSH' | 'With Orca' | 'With FleetStats'): Locator => page.getByRole('menuitem', { name: new RegExp(`^${name}`) })
 /** Goes to add one by one of them, with the keyboard. */
-async function add(page: Page, name: 'Over SSH' | 'With Orca' = 'Over SSH', from?: 'settings'): Promise<void> {
+async function add(page: Page, name: 'Over SSH' | 'With Orca' = 'Over SSH', from?: 'section'): Promise<void> {
   await adder(page, from).press('Enter')
   await way(page, name).press('Enter')
 }
@@ -261,7 +271,7 @@ function hueOf([r, g, b]: number[]): { hue: number; chroma: number } {
 const asked = (page: Page): Promise<number> => page.evaluate(() => window.fake.requests.filter(({ name }) => name === 'fleet.processes').length)
 const settled = (page: Page): Promise<void> => page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== 'running')).then(() => undefined)
 /** What there is to choose in one of the settings, and whether it is what is chosen. */
-const choices = (page: Page, setting: string): Promise<string[]> => page.locator('[data-layer="settings"]').getByRole('group', { name: setting }).getByRole('button').evaluateAll((all) => all.map((one) => `${one.textContent} ${one.getAttribute('aria-pressed')}`))
+const choices = (page: Page, setting: string): Promise<string[]> => page.locator('[data-layer]:not([inert])').getByRole('group', { name: setting }).getByRole('button').evaluateAll((all) => all.map((one) => `${one.textContent} ${one.getAttribute('aria-pressed')}`))
 /** Until all that has been done so far is on screen: the frame after the next one. For what should not
  *  happen it is too soon: `later` gives that a second. */
 const drawn = (page: Page): Promise<void> => page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
@@ -697,20 +707,148 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.equal(await focused(page), 'Host')
     }))
 
+  /** What is in front, how far down it is and what has the focus there. */
+  const whereabouts = (page: Page): Promise<unknown[]> => Promise.all([layers(page), page.locator('[data-layer]:not([inert]) .scroll').evaluate((list) => list.scrollTop), focused(page)])
+
+  for (const [from, shown] of [['the overview', at(null)], ['a page', at('linux-amd')]] as const) for (const by of ['the arrow', 'Enter', 'Escape']) {
+    test(`the settings are a page over ${from}, and ${by} goes back to it, as far down and with the focus there; and from each section to them`, () =>
+      on({ ...shown, clock: true, height: 420 }, async (page) => {
+        if (from === 'a page') await card(page, 'processes').locator('li').first().waitFor()
+        // As far down as it goes: with anything shorter there it would go up.
+        const down = await page.locator('[data-layer]:not([inert]) .scroll').evaluate((list) => ((list.scrollTop = list.scrollHeight), list.scrollTop))
+        assert.ok(down > 100, String(down))
+        await press(page, 'Options')
+        await page.keyboard.press('Escape')
+        const before = await whereabouts(page)
+        assert.deepEqual(before.slice(1), [down, 'Options'])
+        const back = async (): Promise<void> => (by === 'the arrow' ? page.locator('[data-layer]:not([inert]) .head .round').click() : page.keyboard.press(by))
+        await pressSettings(page)
+        assert.deepEqual([await whereabouts(page), await page.locator('.shade').count(), await placesOf(page, '[data-layer="settings"]')], [[['settings'], 0, 'Back'], 0, [[0, 0, 406, 420]]], 'they cover it all, and begin with the way back')
+        for (const name of SECTIONS) {
+          await openSection(page, name)
+          assert.deepEqual([await layers(page), await focused(page), await page.locator('[data-layer="section"] h1').innerText()], [['section'], 'Back to the settings', name])
+          await back()
+          await page.locator('[data-layer="section"]').waitFor({ state: 'detached' })
+          assert.deepEqual([await layers(page), await hasFocus(sectionRow(page, name))], [['settings'], true], name)
+        }
+        await page.locator('[data-layer="settings"] .head .round').focus()
+        // For longer than a list of processes is good for.
+        await page.clock.runFor(20_000)
+        await back()
+        await page.locator('[data-layer="settings"]').waitFor({ state: 'detached' })
+        assert.deepEqual(await whereabouts(page), before)
+        await read(page)
+        assert.deepEqual(await whereabouts(page), before, 'and stays there')
+      }))
+  }
+
+  test('each section says at its end what is chosen now, which a screen reader hears after its name', () =>
+    on({ live: false, settings: { statusBarHosts: [{ id: 'local' }, { id: 'busiest' }] } }, async (page) => {
+      await pressSettings(page)
+      const says = (): Promise<string[]> => Promise.all(SECTIONS.map(async (name) => (await sectionRow(page, name).ariaSnapshot()).replace(/^- button "(.*)".*$/s, '$1')))
+      assert.deepEqual(await says(), ['Hosts 3', 'Status bar This computer, the busiest', 'Appearance Bars, blue'])
+      await page.evaluate(() => window.fake.change((all) => all.slice(0, 2)))
+      await openSection(page, 'Appearance')
+      for (const name of ['Pixels', 'Traffic light']) await page.getByRole('button', { name }).click()
+      await page.keyboard.press('Escape')
+      const bar = (key: string, value: unknown): Promise<void> => page.evaluate(([key, value]) => window.fake.orca.settings.set(key as string, value as string), [key, value] as const)
+      await bar('statusBarHosts', [{ id: 'busiest' }, { id: 'wsl', name: 'Penguin' }])
+      await sectionRow(page, 'Status bar').getByText('Penguin').waitFor()
+      assert.deepEqual(await says(), ['Hosts 2', 'Status bar The busiest, Penguin', 'Appearance Pixels, traffic light'])
+      for (const [key, value, said] of [['statusBarHosts', [], 'Only warnings'], ['statusBarOthers', false, 'Nothing'], ['statusBar', 'off', 'Off']] as const) {
+        await bar(key, value)
+        await sectionRow(page, 'Status bar').getByText(said, { exact: true }).waitFor()
+      }
+    }))
+
+  test('what is quick to change is changed in its own row, which says its name and what there is now', () =>
+    on({ live: false }, async (page) => {
+      await pressSettings(page)
+      const settings = page.locator('[data-layer="settings"]')
+      const { rate, saving, scale } = DEFAULTS
+      assert.deepEqual([rate, saving, scale], [2_000, 'never', 'machine'])
+      for (const [title, now, next, pref, value] of [['Refresh every', '2\u00a0s', '5\u00a0s', 'rate', 5_000], ['Save energy', 'Never', 'On battery', 'saving', 'battery'], ['CPU of each process', 'Whole CPU', 'One core', 'scale', 'core']] as const) {
+        const button = settings.getByRole('button', { name: `${title}: ${now}`, exact: true })
+        assert.equal(await button.innerText(), now)
+        await button.press('Enter')
+        assert.deepEqual([await page.getByRole('menuitemcheckbox', { checked: true }).innerText(), await page.getByRole('combobox').count()], [now, 0], `${title}: a menu as the others`)
+        await page.getByRole('menuitemcheckbox').filter({ hasText: next }).last().press('Enter')
+        const after = settings.getByRole('button', { name: `${title}: ${next}`, exact: true })
+        assert.deepEqual([await hasFocus(after), (await saved(page))[pref], await layers(page)], [true, value, ['settings']], title)
+      }
+      const alert = settings.getByRole('switch', { name: 'Alert when a disk is nearly full' })
+      assert.equal(await alert.getAttribute('aria-checked'), 'true')
+      await alert.press('Space')
+      await settings.locator('[role="switch"][aria-checked="false"]').waitFor()
+      assert.equal(await page.evaluate(() => window.fake.orca.settings.get('diskAlerts')), false)
+      await settings.getByRole('group', { name: 'Temperatures' }).getByRole('button', { name: 'Fahrenheit' }).press('Enter')
+      await settings.locator('[aria-pressed="true"]', { hasText: '°F' }).waitFor()
+    }))
+
+  test('what is only in the settings of Orca is said beside the alert of the disks, where it would be looked for', () =>
+    on({ live: false }, async (page) => {
+      await pressSettings(page)
+      const card = page.locator('[data-layer="settings"] .card', { has: page.getByRole('switch', { name: /^Alert when a disk/ }) })
+      assert.equal(plain(await card.locator('p').last().innerText()), 'The memory alert, limits and more are in Orca, under Settings > Plugins.')
+    }))
+
+  /** Has every word of what is in front, and what is said on pointing at it, some 40 % longer, as in another language:
+   *  longer words are worse than more of them. */
+  const lengthen = (page: Page): Promise<void> =>
+    page.locator('[data-layer]:not([inert])').evaluate((layer) => {
+      const longer = (text: string): string => text.replace(/\p{L}{3,}/gu, (word) => word + word.slice(-Math.round(word.length * 0.4)))
+      const texts = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT)
+      while (texts.nextNode()) (texts.currentNode as Text).data = longer((texts.currentNode as Text).data)
+      for (const name of ['title', 'data-text']) for (const one of layer.querySelectorAll(`[${name}]`)) one.setAttribute(name, longer(one.getAttribute(name)!))
+    })
+
+  /** What makes the settings longer or shorter, and which of the sections it changes. */
+  const STATES: Record<string, [shown: Shown, changes: readonly Section[]]> = {
+    'as they come': [{}, SECTIONS],
+    'with two hosts in the bar, and a rate that uses more': [having({ settings: { statusBarHosts: [{ id: 'linux-amd' }, { id: 'busiest' }] } }, { rate: 100, colors: 'traffic', scale: 'core' }), ['Status bar', 'Appearance']],
+    'saving energy': [having({}, { saving: 'always' }), []],
+    'with none in the bar': [{ settings: { statusBarHosts: [] } }, ['Status bar']]
+  }
+  for (const [what, [shown, changes]] of Object.entries(STATES)) for (const isLong of [false, true]) {
+    test(`the settings ${what}${isLong ? ', in longer words,' : ''} have nothing to scroll in a panel of 420 by 700, with room for one more, and nothing is cut at any width`, () =>
+      // In the font that Orca has.
+      on({ ...shown, live: false, css: FONT }, async (page) => {
+        await pressSettings(page)
+        if (isLong) await lengthen(page)
+        await fits(page, 'settings')
+        await resize(page, 420, 700)
+        const [last, height, tall] = await page.locator('[data-layer="settings"]').evaluate((layer) => [layer.querySelector('.scroll > :last-child')!.getBoundingClientRect().bottom, layer.clientHeight, layer.querySelector('.card button')!.getBoundingClientRect().height])
+        assert.ok(last! + tall! <= height!, `${last} and ${tall} of ${height}`)
+        for (const name of changes) {
+          await page.locator('[data-layer="settings"] .card button').nth(SECTIONS.indexOf(name)).press('Enter')
+          await page.locator('[data-layer="section"]').waitFor()
+          if (isLong) await lengthen(page)
+          await fits(page, 'section', name)
+          await page.keyboard.press('Escape')
+          await page.locator('[data-layer="section"]').waitFor({ state: 'detached' })
+        }
+      }))
+  }
+
   test('the settings change every graph at once and are kept', () =>
     on({ live: false, calm: false }, async (page) => {
       await page.getByRole('button', { name: 'Options' }).click()
       await page.getByRole('menuitem', { name: 'Settings' }).click()
       const settings = page.locator('[data-layer="settings"]')
+      await sectionRow(page, 'Appearance').click()
+      const appearance = page.locator('[data-layer="section"]')
       const behind = page.locator('[data-layer="overview"] .plot').first()
       assert.equal(await behind.locator('.mean').count() > 0, true, 'bars to begin with')
-      await settings.getByRole('button', { name: 'Lines' }).click()
+      await appearance.getByRole('button', { name: 'Lines' }).click()
       assert.equal(await behind.locator('path.line').count(), 2, 'of the processor, one on the other')
-      await settings.getByRole('button', { name: 'Heatmap' }).click()
+      await appearance.getByRole('button', { name: 'Heatmap' }).click()
       assert.equal(await behind.locator('stop.h4').count() > 0, true)
-      await settings.getByRole('button', { name: 'Pixels' }).click()
+      await appearance.getByRole('button', { name: 'Pixels' }).click()
       assert.equal(await behind.locator('path.pixels').count(), 2)
-      await settings.getByRole('button', { name: 'Every 0.5 s' }).click()
+      await appearance.getByRole('button', { name: 'Back to the settings' }).click()
+      await appearance.waitFor({ state: 'detached' })
+      await settings.getByRole('button', { name: /^Refresh every/ }).click()
+      await page.getByRole('menuitemcheckbox', { name: 'Every 0.5 s' }).click()
       assert.deepEqual(await watched(page), { id: null, intervalMs: 500 })
       assert.match(await settings.innerText(), /uses more CPU/)
       await page.keyboard.press('Escape')
@@ -724,7 +862,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }))
 
   const says = (page: Page): Promise<string[]> => choices(page, 'Status bar')
-  const choice = (page: Page, setting: string): Locator => page.locator('[data-layer="settings"]').getByRole('group', { name: setting })
+  const choice = (page: Page, setting: string): Locator => page.locator('[data-layer]:not([inert])').getByRole('group', { name: setting })
   /** Until that is what is chosen, and not only pressed. */
   const isChosen = (page: Page, setting: string, name: string): Promise<void> => choice(page, setting).locator('[aria-pressed="true"]', { hasText: name }).waitFor()
   const barIs = (page: Page, name: 'Off' | 'On'): Promise<void> => isChosen(page, 'Status bar', name)
@@ -736,7 +874,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('the status bar goes off and on in the settings too, which are those of Orca and no copy of them', () =>
     on({ live: false }, async (page) => {
-      await pressSettings(page)
+      await pressSettings(page, 'Status bar')
       assert.deepEqual([await says(page), await barKept(page)], [['Off false', 'On true'], {}])
       for (const [name, value] of [['Off', 'off'], ['On', 'local']] as const) {
         await turnBar(page, name)
@@ -751,7 +889,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('who had all the hosts has the busiest, which comes back after being off, or is what they change', () =>
     on({ live: false, settings: { statusBar: 'all', statusBarHosts: [{ id: 'wsl' }] } }, async (page) => {
-      await pressSettings(page)
+      await pressSettings(page, 'Status bar')
       assert.deepEqual([await says(page), await barRows(page), await sample(page)], [['Off false', 'On true'], ['busiest'], 'desk-wsl 34% · 61%'])
       assert.deepEqual(await barKept(page), { statusBar: 'all', statusBarHosts: [{ id: 'wsl' }] }, 'and nothing is written for looking at it')
       await turnBar(page, 'Off')
@@ -769,13 +907,13 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('this computer is said to be it before the first reading too', () =>
     on({ wait: 'always', prefs: { [PREFS]: { hosts: 3 } } }, async (page) => {
-      await pressSettings(page)
+      await pressSettings(page, 'Status bar')
       assert.equal(await seen(barRow(page, 'local').locator('.who')), 'This computer')
     }))
 
   test('and what Orca does not keep is not chosen, which is said there and not beside another', () =>
     on({ live: false, refuses: true, settings: { statusBar: 'all' } }, async (page) => {
-      await pressSettings(page)
+      await pressSettings(page, 'Status bar')
       await turnBar(page, 'Off')
       const said = page.getByText('Orca did not save it')
       await said.waitFor()
@@ -784,7 +922,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }))
 
   /** The hosts of the status bar in the settings: their rows, what the sample says and what Orca has kept of them. */
-  const barCard = (page: Page): Locator => page.locator('[data-layer="settings"] .card', { has: page.getByRole('group', { name: 'Status bar' }) })
+  const barCard = (page: Page): Locator => page.locator('[data-layer="section"] .card', { has: page.getByRole('group', { name: 'Status bar' }) })
   const barRow = (page: Page, id: string): Locator => barCard(page).locator(`li[data-id="${id}"]`)
   const barRows = (page: Page): Promise<string[]> => barCard(page).locator('li').evaluateAll((all) => all.map((one) => (one as HTMLElement).dataset.id!))
   const sample = async (page: Page): Promise<string> => seen(barCard(page).locator('.bar'))
@@ -804,7 +942,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('a host is added to the status bar from a menu with the busiest and all of them, each with its logo, and is seen in the sample at once', () =>
     on({ live: false, scene: 'ten' }, async (page) => {
-      await pressSettings(page)
+      await pressSettings(page, 'Status bar')
       assert.deepEqual([await barRows(page), await sample(page), await inBar(page) ?? null], [['local'], '34% · 61%', null], 'this computer, for who has chosen nothing')
       await addHost(page).click()
       const items = page.getByRole('menu').getByRole('menuitem')
@@ -834,7 +972,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('the busiest is a row as the others, with nothing to write nor a GPU, and says which ones it is of', () =>
     on({ live: false }, async (page) => {
-      await pressSettings(page)
+      await pressSettings(page, 'Status bar')
       await addHost(page).click()
       await page.getByRole('menuitem', { name: 'The busiest' }).click()
       const row = barRow(page, 'busiest')
@@ -852,12 +990,12 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   test('with only one host more there is a menu, for the busiest too, and with only this computer neither', async () => {
     await on({ live: false, scene: 'three' }, async (page) => {
       await page.evaluate(() => window.fake.change((all) => all.slice(0, 2)))
-      await pressSettings(page)
+      await pressSettings(page, 'Status bar')
       await addHost(page).click()
       assert.deepEqual((await page.getByRole('menuitem').allInnerTexts()).map((text) => text.trim().split(/\s{2,}|\n/)[0]), ['The busiest', 'desk-wsl'])
     })
     await on({ live: false, scene: 'one' }, async (page) => {
-      await pressSettings(page)
+      await pressSettings(page, 'Status bar')
       assert.deepEqual([await barRows(page), await addHost(page).count()], [['local'], 0])
       await barRow(page, 'local').getByRole('button', { name: /^Take/ }).click()
       await addHost(page).click()
@@ -868,7 +1006,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   test('a double click on a cross takes out only that one: what comes to its place does not hear the second press', async () => {
     for (const calm of [true, false]) {
       await on(two({ calm, clock: true }), async (page) => {
-        await pressSettings(page)
+        await pressSettings(page, 'Status bar')
         await settled(page)
         await barRow(page, 'local').locator('.out').dblclick()
         await read(page)
@@ -882,7 +1020,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       })
     }
     await on({ live: false, scene: 'one', clock: true }, async (page) => {
-      await pressSettings(page)
+      await pressSettings(page, 'Status bar')
       await barRow(page, 'local').locator('.out').dblclick()
       await read(page)
       assert.deepEqual(await inBar(page), [])
@@ -899,7 +1037,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('any can be taken out, also the last one, which is kept as a choice; the keyboard is then on what adds one', () =>
     on(two(), async (page) => {
-      await pressSettings(page)
+      await pressSettings(page, 'Status bar')
       for (const [name, left, says] of [['This computer', ['wsl'], 'desk-wsl 34% · 61%'], ['desk-wsl', [], 'Only when a host is over a limit']] as const) {
         await barCard(page).getByRole('button', { name: `Take ${name} out of the status bar` }).press('Enter')
         await drawn(page)
@@ -916,7 +1054,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('whether the others come when they are over a limit is the last row, and it says what there is with none', () =>
     on({ live: false, settings: { statusBarHosts: [] } }, async (page) => {
-      await pressSettings(page)
+      await pressSettings(page, 'Status bar')
       const others = barCard(page).getByRole('button', { name: 'Others over a limit' })
       const row = barCard(page).locator('.rows > :last-child')
       const state = async (): Promise<unknown[]> => [await others.getAttribute('aria-pressed'), await others.innerText(), await sample(page), (await barKept(page)).statusBarOthers ?? null]
@@ -932,7 +1070,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('the GPU goes on and off where the host tells how busy it is, and is not there where it does not', () =>
     on({ live: false, settings: { statusBarHosts: [{ id: 'wsl' }, { id: 'linux-amd' }] } }, async (page) => {
-      await pressSettings(page)
+      await pressSettings(page, 'Status bar')
       const gpu = (id: string): Locator => barRow(page, id).getByRole('button', { name: /^GPU of/ })
       assert.deepEqual([await gpu('wsl').count(), await gpu('linux-amd').getAttribute('aria-pressed'), await gpu('linux-amd').getAttribute('aria-label')], [0, 'false', 'GPU of render-box'])
       await gpu('linux-amd').click()
@@ -943,7 +1081,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('each can have a name only for the bar, this computer too, which has none until it is written', () =>
     on(two(), async (page) => {
-      await pressSettings(page)
+      await pressSettings(page, 'Status bar')
       const pen = (name: string): Locator => barCard(page).getByRole('button', { name: `Name of ${name} in the status bar` })
       const field = barCard(page).getByRole('textbox', { name: 'Name', exact: true })
       await pen('This computer').press('Enter')
@@ -964,7 +1102,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await pen('x'.repeat(22)).click()
       await field.fill('Pen')
       await page.keyboard.press('Escape')
-      assert.deepEqual([await layers(page), await inBar(page)], [['settings'], [{ id: 'local', name: 'me' }, { id: 'wsl', name: 'x'.repeat(22) }]])
+      assert.deepEqual([await layers(page), await inBar(page)], [['section'], [{ id: 'local', name: 'me' }, { id: 'wsl', name: 'x'.repeat(22) }]])
       for (const name of ['me', 'x'.repeat(22)]) {
         await pen(name).click()
         await field.fill('')
@@ -977,7 +1115,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('a row is dragged to the place of the other, and Escape puts it back; what is pressed in it does not move it', () =>
     on(two({ calm: false }), async (page) => {
-      await pressSettings(page)
+      await pressSettings(page, 'Status bar')
       await settled(page)
       assert.equal(await barCard(page).locator('button.grip').count(), 2)
       for (const [from, by, order] of [[barRow(page, 'local').locator('b'), 34, ['wsl', 'local']], [barRow(page, 'local').locator('button.grip'), -34, ['local', 'wsl']]] as const) {
@@ -991,7 +1129,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await page.keyboard.press('Escape')
       await page.waitForFunction(() => !document.querySelector('.lifted'))
       await page.mouse.up()
-      assert.deepEqual([await barRows(page), await layers(page)], [['local', 'wsl'], ['settings']], 'and the settings are still open')
+      assert.deepEqual([await barRows(page), await layers(page)], [['local', 'wsl'], ['section']], 'and the settings are still open')
       for (const what of ['.tick', '.pen', '.out']) {
         await dragRow(page, barRow(page, 'local').locator(what), 34)
         assert.equal(await page.locator('.lifted').count(), 0, what)
@@ -1009,7 +1147,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('a finger moves a row by its grip, and anywhere else it scrolls', () =>
     on(two({ height: 500 }), async (page) => {
-      await pressSettings(page)
+      await pressSettings(page, 'Status bar')
       await barCard(page).scrollIntoViewIfNeeded()
       const touch = await page.context().newCDPSession(page)
       const swipe = async (what: Locator, by: number): Promise<void> => {
@@ -1020,7 +1158,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
         await page.waitForFunction(() => !document.querySelector('.lifted'))
       }
-      const scrolled = (): Promise<number> => page.locator('[data-layer="settings"] .scroll').evaluate((one) => one.scrollTop)
+      const scrolled = (): Promise<number> => page.locator('[data-layer="section"] .scroll').evaluate((one) => one.scrollTop)
       const before = await scrolled()
       await swipe(barRow(page, 'local').locator('button.grip'), 34)
       assert.deepEqual([await barRows(page), await scrolled()], [['wsl', 'local'], before])
@@ -1030,7 +1168,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('Alt and the arrows move a row from any of its buttons, and so does pressing its grip; it is said where it is', () =>
     on(two({ calm: false }), async (page) => {
-      await pressSettings(page)
+      await pressSettings(page, 'Status bar')
       const where = (host: string, position: number): Promise<void> => barCard(page).getByRole('status').getByText(`${host}, position ${position} of 2`, { exact: true }).waitFor({ state: 'attached' })
       const pen = barRow(page, 'local').locator('.pen')
       await pen.press('Alt+ArrowDown')
@@ -1054,7 +1192,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('what Orca does not keep is as it was, and that is said; what changes in Orca or in another panel is seen', () =>
     on(two({ refuses: true }), async (page) => {
-      await pressSettings(page)
+      await pressSettings(page, 'Status bar')
       const before = [await barRows(page), await sample(page)]
       const refused = barCard(page).getByRole('status').getByText('Orca did not save it. Try again in a moment.')
       for (const act of [() => barRow(page, 'wsl').locator('.out').click(), () => barRow(page, 'local').locator('.tick').click(), () => barRow(page, 'wsl').locator('.pen').press('Alt+ArrowUp')]) {
@@ -1078,7 +1216,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('one that Orca does not have now keeps its row, which says so, and is as it was when it comes back', () =>
     on({ live: false, settings: { statusBarHosts: [{ id: 'local' }, { id: 'linux-amd', gpu: true, was: 'render-box' }] } }, async (page) => {
-      await pressSettings(page)
+      await pressSettings(page, 'Status bar')
       const leave = (gone: boolean): Promise<void> => page.evaluate((gone) => {
         const all = (window as unknown as { all?: MachineView[] })
         window.fake.change((machines) => (gone ? (all.all = machines).filter(({ id }) => id !== 'linux-amd') : all.all!))
@@ -1113,9 +1251,9 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       for (const [what, shown, act] of states) {
         await on({ live: false, theme, ...shown }, async (page) => {
           await page.evaluate((name) => window.fake.change((all) => all.map((one) => (one.id === 'linux-amd' ? { ...one, name } : one))), LONG)
-          await pressSettings(page)
+          await pressSettings(page, 'Status bar')
           await act?.(page)
-          await fits(page, 'settings', `${what}, ${theme}`)
+          await fits(page, 'section', `${what}, ${theme}`)
           for (const width of [240, 264, 406]) {
             await resize(page, width)
             // Every button is as big as a finger or a tired hand needs, but for the GPU, which is wide.
@@ -1133,30 +1271,55 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     on({ live: false }, async (page) => {
       const title = 'Alert when a disk is nearly full'
       const kept = (): Promise<unknown> => page.evaluate(() => window.fake.orca.settings.get('diskAlerts'))
-      const press = (name: string): Promise<void> => choice(page, title).getByRole('button', { name, exact: true }).click()
+      const alert = page.getByRole('switch', { name: title, exact: true })
+      const is = (on: boolean): Promise<void> => page.locator(`[role="switch"][aria-checked="${on}"]`).waitFor()
       await pressSettings(page)
-      assert.deepEqual([await kept() ?? null, await choices(page, title)], [null, ['Off false', 'On true']])
-      await press('Off')
-      await isChosen(page, title, 'Off')
-      assert.deepEqual([await kept(), await choices(page, title)], [false, ['Off true', 'On false']])
-      assert.equal('diskAlerts' in (await saved(page)), false)
-      await press('On')
-      await isChosen(page, title, 'On')
+      assert.deepEqual([await kept() ?? null, await alert.getAttribute('aria-checked')], [null, 'true'])
+      await alert.click()
+      await is(false)
+      assert.deepEqual([await kept(), 'diskAlerts' in (await saved(page))], [false, false])
+      await alert.click()
+      await is(true)
       assert.equal(await kept(), true)
       await page.evaluate(() => void (window.fake.settings.refuses = true))
-      await press('Off')
-      const said = page.getByText('Orca did not save it')
+      await alert.click()
+      const said = page.getByRole('status').getByText('Orca did not save it')
       await said.waitFor()
-      assert.deepEqual([await kept(), await choices(page, title), await page.locator('section', { has: said }).locator('h2').innerText()], [true, ['Off false', 'On true'], title], 'it is still on')
+      assert.deepEqual([await kept(), await alert.getAttribute('aria-checked')], [true, 'true'], 'it is still on')
+      assert.equal(await page.locator('.choice', { has: said }).locator('.what b').innerText(), title, 'and that is said under it')
+      await page.evaluate(() => window.fake.orca.settings.set('diskAlerts', false).catch(() => {}))
+      await page.evaluate(() => void (window.fake.settings.refuses = false))
+      await alert.click()
+      await is(false)
+      assert.equal(await said.count(), 0)
+    }))
+
+  test('what Orca does not say is not said to be on nor off, and comes as soon as it does', () =>
+    on({ live: false, clock: true }, async (page) => {
+      await page.evaluate(() => {
+        const { settings } = window.fake.orca
+        const get = settings.get
+        settings.get = (key) => (key === 'diskAlerts' ? Promise.reject(new Error('no answer')) : get(key))
+        window.answer = () => void (settings.get = get)
+      })
+      await pressSettings(page)
+      await later(page)
+      const row = page.locator('[data-layer="settings"] .choice', { hasText: 'Alert when a disk is nearly full' })
+      assert.deepEqual([await row.count(), await row.getByRole('switch').count()], [1, 0])
+      await page.evaluate(() => {
+        window.answer()
+        return window.fake.orca.settings.set('diskAlerts', true)
+      })
+      await row.getByRole('switch', { checked: true }).waitFor()
     }))
 
   test('choosing in the settings changes no button of width, and leaves room beside the longest', () =>
     on({ live: false }, async (page) => {
-      await pressSettings(page)
-      for (const width of [264, 240]) {
-        await resize(page, width)
-        for (const [setting, least] of [['Refresh rate', 2], ['Save energy', 5], ['Status bar', 5], ['CPU of each process', 5], ['Alert when a disk is nearly full', 5]] as const) {
-          const group = page.locator('[data-layer="settings"]').getByRole('group', { name: setting })
+      for (const [setting, section] of [['Temperatures', null], ['Status bar', 'Status bar'], ['Show highest', 'Appearance']] as const) {
+        await pressSettings(page, section ?? undefined)
+        for (const width of [264, 240]) {
+          await resize(page, width)
+          const group = choice(page, setting)
           const seen: string[] = []
           for (const button of await group.getByRole('button').all()) {
             await button.click()
@@ -1169,34 +1332,69 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
                 return { width: box.width, room: (box.width - words.width) / 2 }
               })
             )
-            assert.ok(all.every(({ room }) => room > least), `${setting} at ${width}: ${all.map(({ room }) => room).join(' ')}`)
+            assert.ok(all.every(({ room }) => room > 5), `${setting} at ${width}: ${all.map(({ room }) => room).join(' ')}`)
             seen.push(all.map((one) => one.width.toFixed(2)).join(' '))
           }
           assert.equal(new Set(seen).size, 1, `${setting} at ${width}: ${seen.join(' / ')}`)
-          // Always saving energy, there would be no rate to choose.
-          await group.getByRole('button').first().click()
         }
+        for (let i = section ? 2 : 1; i; i -= 1) await page.keyboard.press('Escape')
       }
-      assert.equal(await page.getByRole('button', { name: 'On battery', exact: true }).count(), 1, 'and is not read twice')
     }))
 
-  const rateCard = (page: Page): Locator => page.locator('[data-layer="settings"] .card', { has: page.getByRole('group', { name: 'Refresh rate' }) })
+  /** The button of a row that has a menu, and what there is to choose from in it, with a tick in the one that is. */
+  const picker = (page: Page, title: string): Locator => page.locator('[data-layer="settings"]').getByRole('button', { name: new RegExp(`^${title}: `) })
+  const pick = async (page: Page, title: string, name: string): Promise<void> => {
+    await picker(page, title).click()
+    await page.getByRole('menuitemcheckbox', { name, exact: true }).click()
+  }
+  const offered = async (page: Page, title: string): Promise<string[]> => {
+    await picker(page, title).click()
+    const all = await page.getByRole('menuitemcheckbox').evaluateAll((all) => all.map((one) => `${(one as HTMLElement).innerText.trim()}${one.getAttribute('aria-checked') === 'true' ? ', chosen' : ''}`))
+    await page.keyboard.press('Escape')
+    return all.map(plain)
+  }
+
+  test('a menu in a row says what is chosen, is as wide whatever that is, and nothing moves with another', () =>
+    on({ live: false }, async (page) => {
+      await pressSettings(page)
+      for (const width of [420, 240]) {
+        await resize(page, width)
+        // Where there is little room, what is said of the rate goes under its name, which moves up in its row.
+        const all = (): Promise<number[][]> => placesOf(page, `[data-layer="settings"] :is(.card, .row, .pick, .switch, .segments${width === 420 ? ', .row b' : ''})`)
+        const before = await all()
+        assert.ok(before.length > 15)
+        // Each ends as it was: with energy always saved there would be no rate to choose.
+        for (const [title, options, last] of [['Refresh every', ['0.1 s', '0.2 s', '0.5 s', '1 s', '2 s', '5 s', '10 s'], 4], ['CPU of each process', ['Whole CPU', 'One core'], 0], ['Save energy', ['Never', 'On battery', 'Always'], 0]] as const) {
+          for (const i of [...options.keys(), last]) {
+            await picker(page, title).click()
+            await page.getByRole('menuitemcheckbox').nth(i).click()
+            const [name, text] = [await picker(page, title).getAttribute('aria-label'), await picker(page, title).innerText()].map((said) => plain(said!))
+            assert.deepEqual([name, text], [`${title}: ${options[i]}`, options[i]])
+            assert.deepEqual(await all(), before, `${title}: ${options[i]} at ${width}`)
+          }
+        }
+      }
+    }))
+
+  const rateRow = (page: Page): Locator => page.locator('[data-layer="settings"] .choice', { has: page.getByRole('button', { name: /^Refresh every: / }) })
+  /** What the row of the rate says under its name. */
+  const ofRate = (page: Page): Promise<string> => seen(rateRow(page).locator('.what'))
 
   test('each rate has its unit, and one under a second a mark that it uses more CPU, which moves nothing', () =>
     on({ live: false, width: 264 }, async (page) => {
       await pressSettings(page)
-      const card = rateCard(page)
-      assert.deepEqual((await choices(page, 'Refresh rate')).map(plain), ['0.1 s false', '0.2 s false', '0.5 s false', '1 s false', '2 s true', '5 s false', '10 s false'])
-      assert.equal(await seen(card.locator('h2')), 'Refresh rate', 'which the button that is chosen says')
+      assert.deepEqual(await offered(page, 'Refresh every'), ['0.1 s', '0.2 s', '0.5 s', '1 s', '2 s, chosen', '5 s', '10 s'])
+      assert.deepEqual([await ofRate(page), await picker(page, 'Refresh every').getAttribute('title')], ['Refresh every', null])
       const why = 'Under a second it uses more CPU, here and on the hosts over SSH. A paired host with FleetStats has something new every 5 s, whatever you choose.'
       const before = await placesOf(page, '[data-layer="settings"] .card')
-      for (const [rate, mark] of [['0.5 s', 'Refresh rate More CPU'], ['0.1 s', 'Refresh rate More CPU'], ['1 s', 'Refresh rate']] as const) {
-        const button = card.getByRole('button', { name: `Every ${rate}`, exact: true })
-        await button.click()
-        await card.locator('[aria-pressed="true"]', { hasText: rate }).waitFor()
-        assert.equal(await seen(card.locator('h2')), mark)
-        const isFast = mark !== 'Refresh rate'
-        assert.deepEqual([await button.getAttribute('title'), await card.locator('h2').getByTitle(why).count()], [isFast ? why : null, isFast ? 1 : 0], 'what it means is there to be pointed at')
+      for (const [rate, mark] of [['0.5 s', 'Refresh every More CPU'], ['0.1 s', 'Refresh every More CPU'], ['1 s', 'Refresh every']] as const) {
+        const isFast = mark !== 'Refresh every'
+        await picker(page, 'Refresh every').click()
+        const item = page.getByRole('menuitemcheckbox', { name: `Every ${rate}`, exact: true })
+        assert.equal(await item.getAttribute('title'), isFast ? why : null, 'what it means is there to be pointed at before it is chosen')
+        await item.click()
+        assert.equal(await ofRate(page), mark)
+        assert.deepEqual([await picker(page, 'Refresh every').getAttribute('title'), await rateRow(page).locator('.what').getByTitle(why).count()], [isFast ? why : null, isFast ? 1 : 0], 'and after')
         assert.deepEqual(await placesOf(page, '[data-layer="settings"] .card'), before, rate)
       }
     }))
@@ -1210,7 +1408,6 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   const onBattery = (shown: Shown = {}): Shown => having({ live: false, clock: true, power: 'battery', ...shown }, { saving: 'battery' })
   const pace = async (page: Page): Promise<number> => ((await watched(page)) as { intervalMs: number }).intervalMs
   const SAVES = 'Saving energy: every 10\u00a0s'
-  const saveBy = (page: Page, name: string): Locator => page.getByRole('group', { name: 'Save energy' }).getByRole('button', { name, exact: true })
 
   test('on its battery all goes every 10 s, with a leaf beside the time of the graphs, and plugged in again as was chosen', () =>
     on(having(onBattery(), { rate: 500 }), async (page) => {
@@ -1264,21 +1461,22 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   test('the rate is off while it saves energy, as it was left, and says the one there is; nothing moves as that begins or ends', () =>
     on(onBattery({ width: 264 }), async (page) => {
       await pressSettings(page)
-      const cards = (): Promise<number[][]> => placesOf(page, '[data-layer="settings"] :is(.card, .segments, .segments button)')
+      const cards = (): Promise<number[][]> => placesOf(page, '[data-layer="settings"] :is(.card, .row, .pick)')
       const before = await cards()
-      const group = rateCard(page).getByRole('group')
+      const rate = picker(page, 'Refresh every')
+      const why = 'Saving energy. The averages are the same.'
       for (let i = 0; i < 2; i += 1) {
-        assert.equal(await seen(rateCard(page).locator('h2')), 'Refresh rate every 10 s')
-        assert.equal(await rateCard(page).locator('h2 .icon.leaf').count(), 1)
-        // A heading is read with all that is in it.
-        assert.equal(await page.getByRole('heading', { name: /^Refresh rate every 10\s?s ?\. Saving energy\./ }).count(), 1)
-        assert.equal(await rateCard(page).getByTitle(/^Saving energy\. The averages are the same\./).count(), 1)
-        assert.equal(await group.locator('button:disabled').count(), 7)
-        assert.deepEqual((await choices(page, 'Refresh rate')).filter((text) => text.endsWith('true')).map(plain), ['2 s true'])
-        assert.deepEqual((await choices(page, 'Save energy')), ['Never false', 'On battery true', 'Always false'])
+        assert.equal(await ofRate(page), 'Refresh every Now every 10 s')
+        assert.equal(await rateRow(page).locator('.what .icon.leaf').count(), 1)
+        // To who points at any of the two, and to a screen reader with each.
+        assert.deepEqual([await rate.getAttribute('title'), await rateRow(page).locator('.what').getByTitle(why).locator('.spoken').innerText()], [why, `. ${why}`])
+        assert.deepEqual([plain((await rate.getAttribute('aria-label'))!), await rate.getAttribute('aria-disabled'), Number(await rate.evaluate((button) => getComputedStyle(button).opacity)) < 0.7], ['Refresh every: 2 s', 'true', true])
+        await rate.click({ force: true })
+        await rate.press('Enter')
+        assert.equal(await page.getByRole('menu').count(), 0, 'there is nothing to choose')
+        assert.deepEqual(await offered(page, 'Save energy'), ['Never', 'On battery, chosen', 'Always'])
         await power(page, 'ac')
-        assert.equal(await seen(rateCard(page).locator('h2')), 'Refresh rate')
-        assert.equal(await group.locator('button:disabled').count(), 0)
+        assert.deepEqual([await ofRate(page), await rate.getAttribute('aria-disabled')], ['Refresh every', null])
         assert.deepEqual(await cards(), before)
         await power(page, 'battery')
         assert.deepEqual(await cards(), before)
@@ -1290,21 +1488,24 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     on(onBattery({ power: 'ac' }), async (page) => {
       await pressSettings(page)
       for (const [name, value, ms] of [['Always', 'always', 10_000], ['Never', 'never', 2_000], ['On battery', 'battery', 2_000]] as const) {
-        await saveBy(page, name).focus()
+        await picker(page, 'Save energy').press('Space')
+        await page.getByRole('menuitemcheckbox', { name, exact: true }).focus()
         await page.keyboard.press('Space')
-        assert.equal(await saveBy(page, name).getAttribute('aria-pressed'), 'true')
-        assert.equal(await hasFocus(saveBy(page, name)), true)
+        assert.deepEqual([await picker(page, 'Save energy').getAttribute('aria-label'), await hasFocus(picker(page, 'Save energy'))], [`Save energy: ${name}`, true])
         assert.deepEqual([await watched(page), (await saved(page)).saving], [{ id: null, intervalMs: ms, ...(value === 'battery' && { power: true }) }, value])
       }
-      assert.deepEqual(await Promise.all(['Never', 'On battery', 'Always'].map((name) => saveBy(page, name).getAttribute('title').then((title) => title && plain(title)))), [null, 'Every 10 s while this computer is not plugged in', 'Every 10 s'])
-      // Whoever was at the rate as it goes off goes on from there.
-      await rateCard(page).getByRole('button', { name: 'Every 5 s' }).focus()
+      assert.equal(plain((await picker(page, 'Save energy').getAttribute('title'))!), 'Every 10 s while this computer is not plugged in')
+      await picker(page, 'Save energy').click()
+      assert.deepEqual(await page.getByRole('menuitemcheckbox').evaluateAll((all) => all.map((one) => one.getAttribute('title')?.replaceAll('\u00a0', ' ') ?? null)), [null, 'Every 10 s while this computer is not plugged in', 'Every 10 s'])
+      await page.keyboard.press('Escape')
+      // Whoever was choosing the rate as it goes off goes on from there.
+      const rate = picker(page, 'Refresh every')
+      await rate.press('Enter')
       await power(page, 'battery')
+      assert.deepEqual([await page.getByRole('menu').count(), await hasFocus(rate)], [0, true])
       await page.keyboard.press('Tab')
-      assert.equal(await hasFocus(saveBy(page, 'Never')), true)
-      await page.keyboard.press('Shift+Tab')
-      assert.equal(await page.evaluate(() => document.activeElement!.closest('.segments')?.getAttribute('aria-label') === 'Refresh rate'), false, 'what is off is passed over')
-      await saveBy(page, 'Always').press('Enter')
+      assert.equal(await hasFocus(picker(page, 'Save energy')), true)
+      await pick(page, 'Save energy', 'Always')
       await page.keyboard.press('Escape')
       await page.reload()
       await power(page, 'ac')
@@ -1332,7 +1533,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     for (const theme of ['dark', 'light'] as const) for (const colors of COLORS) {
       await on(having(onBattery({ theme }), { colors }), async (page) => {
         await pressSettings(page)
-        for (const where of ['.periods', '[data-layer="settings"] h2']) {
+        for (const where of ['.periods', '[data-layer="settings"] .what']) {
           const leaf = page.locator(`${where} .icon.leaf`)
           assert.equal(await ink(leaf), await ink(leaf.locator('..')), `${where}, ${colors}, ${theme}`)
         }
@@ -1342,12 +1543,12 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('the settings have a sample of what the status bar says, in a label of its size, and nothing before it moves with another or with none', () =>
     on({ scene: 'three', live: false, width: 264 }, async (page) => {
-      await pressSettings(page)
-      const card = '[data-layer="settings"] .card:has([aria-label="Status bar"])'
+      await pressSettings(page, 'Status bar')
+      const card = '[data-layer="section"] .card:has([aria-label="Status bar"])'
       const sample = page.locator(`${card} .sample`)
-      const above = (): Promise<number[][]> => placesOf(page, `[data-layer="settings"] :is(.card:has(~ .card [aria-label="Status bar"]), [aria-label="Status bar"] button)`)
+      const above = (): Promise<number[][]> => placesOf(page, '[data-layer="section"] :is(.head, h1, h2, [role="group"] button)')
       const before = await above()
-      assert.ok(before.length > 8)
+      assert.equal(before.length, 5)
       for (const [shows, text] of [['local', '34% · 61%'], ['all', 'desk-wsl 34% · 61%']] as const) {
         await page.evaluate((shows) => window.fake.orca.settings.set('statusBar', shows), shows)
         await sample.getByText(text, { exact: true }).waitFor()
@@ -1365,7 +1566,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.deepEqual([await sample.count(), await above()], [0, before], 'nor with none')
     }))
 
-  /** Every temperature in what is open, but for the settings: each figure with its unit, if it has one. */
+  /** Every temperature in what is open, but for the settings, which leave it as it was while they cover it: each figure with
+   *  its unit, if it has one. */
   const temperatures = (page: Page): Promise<string[]> =>
     page.locator('[data-layer]:not([data-layer="settings"])').evaluateAll((layers) => layers.flatMap((layer) => (layer as HTMLElement).textContent!.match(/\d+\s*°[CF]?/g) ?? []).map((text) => text.replace(/\s/g, '')))
   const chooseUnit = (page: Page, name: string): Promise<void> => page.locator('[data-layer="settings"]').getByRole('button', { name }).click()
@@ -1386,7 +1588,10 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         assert.deepEqual(await units(page), ['°C true', '°F false'])
         await chooseUnit(page, 'Fahrenheit')
         await page.locator('[aria-pressed="true"]', { hasText: '°F' }).waitFor()
-        assert.deepEqual([await temperatures(page), await units(page)], [inFahrenheit(before), ['°C false', '°F true']])
+        assert.deepEqual(await units(page), ['°C false', '°F true'])
+        await page.keyboard.press('Escape')
+        await drawn(page)
+        assert.deepEqual(await temperatures(page), inFahrenheit(before))
         assert.equal(await page.evaluate(() => window.fake.orca.settings.get('fahrenheit')), true, 'it is the setting of Orca')
         assert.equal('fahrenheit' in (await saved(page)), false, 'and the panel keeps none')
         await read(page, 2)
@@ -1412,7 +1617,10 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.deepEqual(await units(page), ['°C true', '°F false'])
       await changeInOrca(page, true)
       await drawn(page)
-      assert.deepEqual([await units(page), await all('F')], [['°C false', '°F true'], true])
+      assert.deepEqual(await units(page), ['°C false', '°F true'])
+      await page.keyboard.press('Escape')
+      await drawn(page)
+      assert.ok(await all('F'))
     }))
 
   test('a unit that Orca does not keep is not chosen, and that is said until it is', () =>
@@ -1431,7 +1639,10 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await page.evaluate(() => void (window.fake.settings.refuses = false))
       await chooseUnit(page, 'Fahrenheit')
       await said.waitFor({ state: 'detached' })
-      assert.deepEqual([await units(page), await temperatures(page)], [['°C false', '°F true'], inFahrenheit(before)])
+      assert.deepEqual(await units(page), ['°C false', '°F true'])
+      await page.keyboard.press('Escape')
+      await drawn(page)
+      assert.deepEqual(await temperatures(page), inFahrenheit(before))
     }))
 
   test('a unit that was kept although its answer was lost is not said to have been refused', () =>
@@ -1474,6 +1685,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await page.evaluate(() => void (window.fake.settings.values.fahrenheit = true))
       await read(page)
       assert.deepEqual(await units(page), ['°C false', '°F true'])
+      await page.keyboard.press('Escape')
+      await drawn(page)
       assert.ok((await temperatures(page)).every((text) => !text.endsWith('C')))
     }))
 
@@ -1491,7 +1704,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         const outside: string[] = []
         page.on('request', (request) => outside.push(request.url()))
         const about = await openAbout(page)
-        assert.equal(await about.locator('h2').innerText().then((text) => text.replace(/\s+/g, ' ')), `FleetStats Version ${version}`)
+        assert.equal(await seen(about), `Report a problem Star on GitHub Version ${version}`)
         await later(page)
         assert.deepEqual(await openedPages(page), [], 'nothing until it is pressed')
         await about.getByRole('button', { name: 'Report a problem' }).click()
@@ -2096,9 +2309,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('with the keyboard alone, from the settings, and Escape goes back to them', () =>
     on({ scene: 'ssh', live: false }, async (page) => {
-      await page.getByRole('button', { name: 'Options' }).press('Enter')
-      await page.getByRole('menuitem', { name: 'Settings' }).press('Enter')
-      const row = page.locator('[data-layer="settings"]').getByRole('button', { name: /^ci-runner-07/ })
+      await pressSettings(page, 'Hosts')
+      const row = page.locator('[data-layer="section"]').getByRole('button', { name: /^ci-runner-07/ })
       await row.press('Enter')
       // One with only what Orca tells opens the ways to see more of it, and SSH is the first of them.
       assert.equal(await hasFocus(way(page, 'Over SSH')), true)
@@ -2123,7 +2335,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.deepEqual(await nameField(page), [true, 'gitea'])
       await page.keyboard.press('Escape')
       await setup(page).waitFor({ state: 'detached' })
-      assert.deepEqual(await layers(page), ['settings'])
+      assert.deepEqual(await layers(page), ['section'])
       assert.equal(await row.evaluate((button) => button === document.activeElement), true, 'the focus is where it was')
     }))
 
@@ -2317,15 +2529,15 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }))
 
   test('the two ways to add a computer are a menu, from the hosts and from the settings, with the keyboard, and each goes to its sheet and back there', async () => {
-    for (const from of ['overview', 'settings'] as const) {
+    for (const from of ['overview', 'section'] as const) {
       await on({ scene: 'three', clock: true }, async (page) => {
-        if (from === 'settings') await pressSettings(page)
+        if (from === 'section') await pressSettings(page, 'Hosts')
         const before = (await sshAsked(page)).length
         const opener = adder(page, from)
         assert.deepEqual([await opener.getAttribute('aria-haspopup'), await opener.getAttribute('aria-expanded')], ['menu', 'false'])
         await opener.press('Enter')
         assert.deepEqual(await Promise.all((await page.getByRole('menuitem').all()).map(seen)), ['Over SSH Linux, WSL or Mac', 'With Orca Needs the Orca app there'])
-        assert.deepEqual([await page.getByRole('menu', { name: 'Add a computer' }).count(), await opener.getAttribute('aria-expanded'), await layers(page), await page.locator('.shade').count()], [1, 'true', [from], from === 'settings' ? 1 : 0], 'and nothing comes up for that')
+        assert.deepEqual([await page.getByRole('menu', { name: 'Add a computer' }).count(), await opener.getAttribute('aria-expanded'), await layers(page), await page.locator('.shade').count()], [1, 'true', [from], 0], 'and nothing comes up for that')
         // It is gone through as the others, and Escape closes it before what it is on.
         assert.equal(await hasFocus(way(page, 'Over SSH')), true)
         await page.keyboard.press('ArrowDown')
@@ -2336,7 +2548,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         assert.deepEqual([await page.getByRole('menu').count(), await layers(page), await hasFocus(opener)], [0, [from], true])
         for (const [name, sheet, title, dialog] of [['Over SSH', setup(page), 'New SSH host', 'SSH connection'], ['With Orca', adding(page), 'With Orca', 'Add a computer, With Orca']] as const) {
           for (const close of ['Escape', 'Enter']) {
-            await add(page, name, from === 'settings' ? from : undefined)
+            await add(page, name, from === 'section' ? from : undefined)
             await sheet.getByRole('heading', { name: title }).waitFor()
             assert.deepEqual([await page.getByRole('menu').count(), await page.getByRole('dialog', { name: dialog, exact: true }).count(), (await layers(page)).length, await focused(page)], [0, 1, 1, 'Close'], 'what is behind cannot be used')
             await page.keyboard.press(close)
@@ -2351,22 +2563,21 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   })
 
   test('from how to add one with Orca, the way for a server goes to SSH in its place: never two sheets, and closing it goes back to what opened the first', async () => {
-    for (const from of ['overview', 'settings'] as const) {
+    for (const from of ['overview', 'section'] as const) {
       await on({ scene: 'three', live: false, height: 900 }, async (page) => {
-        if (from === 'settings') await pressSettings(page)
-        const shades = await page.locator('.shade').count()
+        if (from === 'section') await pressSettings(page, 'Hosts')
         for (const close of ['Escape', 'Enter', 'the shade']) {
-          await add(page, 'With Orca', from === 'settings' ? from : undefined)
+          await add(page, 'With Orca', from === 'section' ? from : undefined)
           // It is the last thing there is, and says by itself what it is for.
           for (const _ of ['Copy', 'Use SSH']) await page.keyboard.press('Tab')
           assert.equal(await hasFocus(adding(page).getByRole('button', { name: 'Use SSH', exact: true, description: 'Only a server there, without the app?' })), true)
           await page.keyboard.press('Enter')
           await setup(page).getByRole('heading', { name: 'New SSH host' }).waitFor()
-          assert.deepEqual([await adding(page).count(), await page.getByRole('dialog', { name: 'SSH connection', exact: true }).count(), await page.locator('.shade').count(), await layers(page), await focused(page)], [0, 1, shades + 1, ['setup'], 'Close'])
+          assert.deepEqual([await adding(page).count(), await page.getByRole('dialog', { name: 'SSH connection', exact: true }).count(), await page.locator('.shade').count(), await layers(page), await focused(page)], [0, 1, 1, ['setup'], 'Close'])
           if (close === 'the shade') await page.mouse.click(200, 70)
           else await page.keyboard.press(close)
           await setup(page).waitFor({ state: 'detached' })
-          assert.deepEqual([await layers(page), await page.locator('.shade').count(), await hasFocus(adder(page, from))], [[from], shades, true], `${from}, ${close}`)
+          assert.deepEqual([await layers(page), await page.locator('.shade').count(), await hasFocus(adder(page, from))], [[from], 0, true], `${from}, ${close}`)
         }
       })
     }
@@ -2439,7 +2650,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('one that is added over SSH is there, before the button to add another, and the sheet closes', async () => {
     await on({ scene: 'one', live: false }, async (page) => {
-      const byMouse = async (from: 'overview' | 'settings', name: string): Promise<void> => {
+      const byMouse = async (from: 'overview' | 'section', name: string): Promise<void> => {
         await adder(page, from).click()
         await way(page, 'Over SSH').click()
         await showTab(page, 'From SSH config')
@@ -2451,9 +2662,9 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await byMouse('overview', 'nas')
       await page.getByRole('button', { name: 'Open nas', exact: true }).waitFor()
       assert.equal(await adder(page).evaluate((row) => row.closest('main > *')!.previousElementSibling!.getAttribute('aria-label')), 'nas')
-      await pressSettings(page)
-      await byMouse('settings', 'gitea')
-      await page.locator('[data-layer="settings"]').getByRole('button', { name: /^gitea/ }).waitFor()
+      await pressSettings(page, 'Hosts')
+      await byMouse('section', 'gitea')
+      await page.locator('[data-layer="section"]').getByRole('button', { name: /^gitea/ }).waitFor()
     })
   })
 
@@ -2688,10 +2899,10 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   const OPENERS: Record<string, { shown: Shown; first?: (page: Page) => Promise<unknown>; button: (page: Page) => Locator }> = {
     'under the hosts': { shown: { scene: 'three' }, button: adder },
     'under the only one': { shown: { scene: 'one' }, button: adder },
-    'in the settings': { shown: { scene: 'three' }, first: pressSettings, button: (page) => adder(page, 'settings') },
+    'in the settings': { shown: { scene: 'three' }, first: (page) => pressSettings(page, 'Hosts'), button: (page) => adder(page, 'section') },
     'on the card of a host': { shown: { scene: 'basic' }, button: (page) => more(page, 'basic') },
     'on its page': { shown: { ...at('basic'), scene: 'basic' }, button: (page) => page.locator('[data-layer="page"]').getByRole('button', { name: 'More stats' }) },
-    'on its row in the settings': { shown: { scene: 'basic' }, first: pressSettings, button: (page) => page.locator('[data-layer="settings"]').getByRole('button', { name: /^ci-runner-07/ }) }
+    'on its row in the settings': { shown: { scene: 'basic' }, first: (page) => pressSettings(page, 'Hosts'), button: (page) => page.locator('[data-layer="section"]').getByRole('button', { name: /^ci-runner-07/ }) }
   }
 
   test('the menu of the ways goes under its button or, where it does not fit, over it: always whole, and nothing makes room for it', async () => {
@@ -2720,7 +2931,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
           await page.keyboard.press('Escape')
           assert.equal(await page.getByRole('menu').count(), 0, what)
         }
-        assert.ok(sides.has('over') || where === 'under the only one', `${where}: ${[...sides]}`)
+        assert.ok(sides.has('over') || ['under the only one', 'on its row in the settings'].includes(where), `${where}: ${[...sides]}`)
       })
     }
   })
@@ -2773,9 +2984,9 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       ['on the card of a host', 'it is read in full', 'overview', 'Open ci-runner-07'],
       ['on its page', 'it leaves', 'overview', FIRST],
       ['on its page', 'it is read in full', 'page', 'Back to all hosts'],
-      ['on its row in the settings', 'it leaves', 'settings', 'Close'],
+      ['on its row in the settings', 'it leaves', 'section', 'Back to the settings'],
       // Its row is still there, with something else to open.
-      ['on its row in the settings', 'it is read in full', 'settings', null]
+      ['on its row in the settings', 'it is read in full', 'section', null]
     ]
     for (const [where, what, front, focus] of after) for (const byMouse of [false, true]) {
       const { shown, first, button } = OPENERS[where]!
@@ -2791,8 +3002,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         // Nothing waits for it to close: what comes afterwards is there, also if the host is back.
         await page.evaluate(() => window.fake.change((all) => [...all, { ...all[0]!, id: 'other', name: 'other', kind: 'remote' }]))
         if (front === 'overview') await page.locator('.host[data-id="other"]').waitFor()
-        await page.locator('[data-layer]:not([inert])').getByRole('button', { name: front === 'settings' ? 'Close' : 'Options' }).click()
-        assert.equal(await (front === 'settings' ? page.locator('[data-layer="overview"]:not([inert])') : page.getByRole('menu')).count(), 1)
+        await page.locator('[data-layer]:not([inert])').getByRole('button', { name: front === 'section' ? 'Back to the settings' : 'Options' }).click()
+        assert.equal(await (front === 'section' ? page.locator('[data-layer="settings"]:not([inert])') : page.getByRole('menu')).count(), 1)
       })
     }
   })
@@ -2881,7 +3092,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('one that is set up from the settings keeps the focus on its row, which goes then straight to how it is connected to', () =>
     on({ scene: 'basic', live: false }, async (page) => {
-      await pressSettings(page)
+      await pressSettings(page, 'Hosts')
       const row = OPENERS['on its row in the settings']!.button(page)
       await row.press('Enter')
       await way(page, 'Over SSH').press('Enter')
@@ -2889,7 +3100,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await pressSetup(page, 'Save')
       await setup(page).waitFor({ state: 'detached' })
       await row.filter({ hasText: 'Connecting' }).waitFor()
-      assert.deepEqual([await layers(page), await hasFocus(row), await row.getAttribute('aria-haspopup')], [['settings'], true, null])
+      assert.deepEqual([await layers(page), await hasFocus(row), await row.getAttribute('aria-haspopup')], [['section'], true, null])
       await row.press('Enter')
       await setup(page).getByRole('heading', { name: 'Connecting over SSH' }).waitFor()
     }))
@@ -3168,17 +3379,17 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.deepEqual([await written(page), await page.evaluate(() => document.activeElement!.id), await list.evaluate((list) => list.scrollTop)], [['server%', ...texts.slice(1)], 'ssh-user', 40])
     }))
 
-  test('the processes of a page are not asked for while how to add a computer covers it', () =>
+  test('the processes of a page are not asked for while the settings, or how to add a computer, cover it', () =>
     on({ ...at('linux-amd'), scene: 'three', live: false, clock: true }, async (page) => {
       await card(page, 'processes').locator('.cut').first().waitFor()
-      await pressSettings(page)
-      await add(page, 'With Orca', 'settings')
-      await adding(page).waitFor()
+      await pressSettings(page, 'Hosts')
       const before = await asked(page)
       await page.clock.runFor(20_000)
+      await add(page, 'With Orca', 'section')
+      await adding(page).waitFor()
+      await page.clock.runFor(20_000)
       assert.equal(await asked(page), before)
-      await page.keyboard.press('Escape')
-      await page.keyboard.press('Escape')
+      for (let i = 0; i < 3; i += 1) await page.keyboard.press('Escape')
       await page.clock.runFor(5_000)
       assert.ok((await asked(page)) > before)
     }))
@@ -3235,9 +3446,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await pressSetup(page, 'Close')
       // Its page is on its way until it takes too long.
       await page.clock.runFor(10_000)
-      await page.getByRole('button', { name: 'Options' }).click()
-      await page.getByRole('menuitem', { name: 'Settings' }).click()
-      const settings = page.locator('[data-layer="settings"]')
+      await pressSettings(page, 'Hosts')
+      const settings = page.locator('[data-layer="section"]')
       await settings.getByRole('button', { name: /gitea.*Read over SSH/ }).waitFor()
       await later(page)
       assert.equal(await settings.getByText('Not in Orca any more').count(), 0)
@@ -3295,13 +3505,13 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.deepEqual(await layers(page), ['page'])
     })
     await on({ scene: 'ssh', live: false, clock: true }, async (page) => {
-      await pressSettings(page)
-      const row = page.locator('[data-layer="settings"]').getByRole('button', { name: /^old-nas/ })
+      await pressSettings(page, 'Hosts')
+      const row = page.locator('[data-layer="section"]').getByRole('button', { name: /^old-nas/ })
       await row.click()
       await answers(page, 'fleet.removeSsh', 'late')
       await pressSetup(page, 'Remove this host')
       await leave(page)
-      assert.deepEqual([await layers(page), await row.count()], [['settings'], 0], 'which have what came of it')
+      assert.deepEqual([await layers(page), await row.count()], [['section'], 0], 'which have what came of it')
     })
   })
 
@@ -3392,12 +3602,12 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         await panel.evaluate(([problems, name]) => window.fake.change((all) => problems.map((problem, i) => ({ ...all[1]!, id: `${name}-${i}`, name, ssh: { problem, retryAt: null } }))), [PROBLEMS, name] as const)
         await panel.locator('.hosts li b', { hasText: name }).nth(PROBLEMS.length - 1).waitFor()
       }
-      await pressSettings(page)
+      await pressSettings(page, 'Hosts')
       await giveAll(page, 'ci-runner-07')
-      await fits(page, 'settings')
+      await fits(page, 'section')
       // The width of a frame can be changed and looked at with nothing in between.
       const frame = await framed(page)
-      await pressSettings(frame)
+      await pressSettings(frame, 'Hosts')
       for (const name of ['ci-runner-07', 'M'.repeat(64)]) {
         await giveAll(frame, name)
         const wrong = await page.locator('iframe').evaluate((iframe: HTMLIFrameElement) => {
@@ -3422,8 +3632,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('each host of the settings has an icon and a word for how it is read, and all of it for whoever points at them or cannot see them', () =>
     on({ scene: 'ssh', live: false, width: 264 }, async (page) => {
-      await pressSettings(page)
-      const list = page.locator('[data-layer="settings"] .hosts')
+      await pressSettings(page, 'Hosts')
+      const list = page.locator('[data-layer="section"] .hosts')
       await list.getByText('old-nas').waitFor()
       const rows = await list.locator('li').evaluateAll((all) => all.map((row) => {
         const how = row.querySelector('small')!
@@ -3450,9 +3660,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('a host that Orca does not have any more is in the settings, and can be removed', () =>
     on({ scene: 'ssh', live: false }, async (page) => {
-      await page.getByRole('button', { name: 'Options' }).click()
-      await page.getByRole('menuitem', { name: 'Settings' }).click()
-      const row = page.locator('[data-layer="settings"]').getByRole('button', { name: /^old-nas/ })
+      await pressSettings(page, 'Hosts')
+      const row = page.locator('[data-layer="section"]').getByRole('button', { name: /^old-nas/ })
       await row.click()
       await setup(page).getByRole('heading', { name: 'Not in Orca any more' }).waitFor()
       assert.equal(await setup(page).getByRole('button', { name: /name|Test/ }).count(), 0, 'nothing else can be done with it')
@@ -3587,7 +3796,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }))
 
   /** The name of a host while it is written, on its page or in the settings. */
-  const naming = (page: Page | Frame, layer: 'page' | 'settings' = 'page'): Locator => page.locator(`[data-layer="${layer}"]`).getByRole('textbox', { name: 'Name', exact: true })
+  const naming = (page: Page | Frame, layer: 'page' | 'section' = 'page'): Locator => page.locator(`[data-layer="${layer}"]`).getByRole('textbox', { name: 'Name', exact: true })
   const title = (page: Page): Promise<string> => page.locator('[data-layer="page"] h1').innerText()
   /** Has the name of a host written: with its option, or in the settings with its pencil. */
   async function startNaming(page: Page | Frame): Promise<void> {
@@ -3606,11 +3815,11 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   }
   /** Changes something of a host as the worker says it. */
   const alter = (page: Page, over: Partial<MachineView>, id = 'linux-amd'): Promise<void> => page.evaluate(([over, id]) => window.fake.change((all) => all.map((one) => (one.id === id ? { ...one, ...over } : one))), [over, id] as const)
-  const pencil = (page: Page | Frame, name: string): Locator => page.locator('[data-layer="settings"]').getByRole('button', { name: `Rename ${name}`, exact: true })
+  const pencil = (page: Page | Frame, name: string): Locator => page.locator('[data-layer="section"]').getByRole('button', { name: `Rename ${name}`, exact: true })
   /** What the worker has been asked to call each host. */
   const renames = (page: Page | Frame): Promise<unknown[]> => page.evaluate(() => window.fake.requests.filter(({ name }) => name === 'fleet.rename').map(({ input }) => input))
   /** The names in the list of hosts of the settings. */
-  const listed = (page: Page): Promise<string[]> => page.locator('[data-layer="settings"] .hosts b').allInnerTexts()
+  const listed = (page: Page): Promise<string[]> => page.locator('[data-layer="section"] .hosts b').allInnerTexts()
   /** All that a screen reader hears of the hosts, in sight or not, but for the name of the logo of each system. */
   const heard = (page: Page): Promise<string> => page.evaluate(() => {
     const labels = [...document.querySelectorAll('[aria-label]:not(.system-icon)')].map((one) => one.getAttribute('aria-label'))
@@ -3716,31 +3925,33 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('every host has a pencil in the settings, on or off, this computer and one that Orca does not have any more too', () =>
     on({ ...at('linux-amd'), scene: 'ssh', clock: true }, async (page) => {
-      await pressSettings(page)
-      const old = page.locator('[data-layer="settings"]').getByRole('button', { name: /^old-nas/ })
+      await pressSettings(page, 'Hosts')
+      const old = page.locator('[data-layer="section"]').getByRole('button', { name: /^old-nas/ })
       await old.waitFor()
       const names = await listed(page)
       assert.deepEqual([names[0], names.at(-1), names.length], ['Windows', 'old-nas', 10])
-      const grey = await ink(page.locator('[data-layer="settings"] small'))
-      assert.deepEqual(new Set(await page.locator('[data-layer="settings"] .pen').evaluateAll((all) => all.map((one) => getComputedStyle(one).color))), new Set([grey]))
+      const grey = await ink(page.locator('[data-layer="section"] small'))
+      assert.deepEqual(new Set(await page.locator('[data-layer="section"] .pen').evaluateAll((all) => all.map((one) => getComputedStyle(one).color))), new Set([grey]))
       for (const [i, name] of names.entries()) {
         await pencil(page, name).press('Enter')
-        assert.deepEqual(await naming(page, 'settings').evaluate((input: HTMLInputElement) => [input === document.activeElement, input.value]), [true, name])
+        assert.deepEqual(await naming(page, 'section').evaluate((input: HTMLInputElement) => [input === document.activeElement, input.value]), [true, name])
         await page.keyboard.type(`Host ${i}`)
         await page.keyboard.press('Enter')
         await pencil(page, `Host ${i}`).waitFor()
         await drawn(page)
         assert.equal(await focused(page), `Rename Host ${i}`, 'the focus is where it was')
       }
-      assert.deepEqual([await listed(page), await title(page)], [names.map((_, i) => `Host ${i}`), 'Host 1'], 'and the page behind has it too')
-      // Escape is of the field first, and then of the settings.
+      assert.deepEqual(await listed(page), names.map((_, i) => `Host ${i}`))
+      // Escape is of the field first, and then of where it is.
       await pencil(page, 'Host 3').press('Enter')
       await page.keyboard.type('x')
       await page.keyboard.press('Escape')
       await pencil(page, 'Host 3').waitFor()
-      assert.deepEqual(await layers(page), ['settings'])
-      await page.keyboard.press('Escape')
-      await page.locator('[data-layer="settings"]').waitFor({ state: 'detached' })
+      for (const behind of ['section', 'settings', 'page']) {
+        assert.deepEqual(await layers(page), [behind])
+        if (behind !== 'page') await page.keyboard.press('Escape')
+      }
+      await isCalled(page, 'Host 1')
       assert.deepEqual((await sshAsked(page)).map(({ name }) => name), ['fleet.ssh'], 'and nothing is connected to')
     }))
 
@@ -3766,22 +3977,22 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         await page.keyboard.press('Escape')
         assert.equal(await title(page), 'render-box')
         // In the settings each says it of itself, and stays while another is written.
-        await pressSettings(page)
+        await pressSettings(page, 'Hosts')
         for (const name of ['render-box', 'desk-wsl']) await pencil(page, name).click()
-        await naming(page, 'settings').fill('Penguin')
+        await naming(page, 'section').fill('Penguin')
         await pencil(page, 'render-box').click()
-        await page.locator('[data-layer="settings"] li', { has: page.getByText('Orca did not save it') }).waitFor()
-        assert.deepEqual(await naming(page, 'settings').evaluateAll((all) => all.map((input) => (input as HTMLInputElement).value)), ['Penguin', 'render-box'])
+        await page.locator('[data-layer="section"] li', { has: page.getByText('Orca did not save it') }).waitFor()
+        assert.deepEqual(await naming(page, 'section').evaluateAll((all) => all.map((input) => (input as HTMLInputElement).value)), ['Penguin', 'render-box'])
       })
     }
   })
 
   test('a name that was not kept, and is written again after pressing something else, is kept on going out of it', () =>
     on({ ...at('linux-amd'), scene: 'three', live: false }, async (page) => {
-      const row = (id: string): Locator => page.locator(`[data-layer="settings"] .hosts li[data-id="${id}"]`)
+      const row = (id: string): Locator => page.locator(`[data-layer="section"] .hosts li[data-id="${id}"]`)
       const refused = (id: string): Promise<void> => row(id).getByText('Orca did not save it').waitFor()
       await answers(page, 'fleet.rename', { ok: false })
-      await pressSettings(page)
+      await pressSettings(page, 'Hosts')
       await pencil(page, 'desk-wsl').click()
       await page.keyboard.type('Peng')
       await pencil(page, 'render-box').click()
@@ -3793,7 +4004,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await page.keyboard.type('ic')
       assert.deepEqual(await typed(page), [['Peng', 'Attic'], true])
       await answers(page, 'fleet.rename', { ok: true })
-      await page.locator('[data-layer="settings"] .head p').click()
+      await page.locator('[data-layer="section"] h1').click()
       await pencil(page, 'Attic').waitFor()
       // And with the other one kept by its tick, the focus is not taken back to where nobody is any more.
       await answers(page, 'fleet.rename', { ok: false })
@@ -3847,7 +4058,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }))
 
   /** The hosts of the settings, by their ids. */
-  const rowIds = (page: Page): Promise<string[]> => order(page, '[data-layer="settings"] .hosts li')
+  const rowIds = (page: Page): Promise<string[]> => order(page, '[data-layer="section"] .hosts li')
   /** What is written in the fields that are open, wherever they are, and whether one has the focus. */
   const typed = (page: Page | Frame): Promise<[texts: string[], hasFocus: boolean]> => page.locator('.naming input').evaluateAll((all) => [all.map((input) => (input as HTMLInputElement).value), all.some((input) => input === document.activeElement)])
 
@@ -3880,7 +4091,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     on({ ...at('linux-amd'), scene: 'three', clock: true }, async (page) => {
       // Until its first reading nobody knows that it is the WSL of the first one.
       await page.evaluate(() => window.fake.change(([own, wsl, other]) => [own!, other!, { ...wsl!, host: { ...wsl!.host, hostname: null, platform: null } }]))
-      await pressSettings(page)
+      await pressSettings(page, 'Hosts')
       assert.deepEqual(await rowIds(page), ['local', 'linux-amd', 'wsl'])
       await pencil(page, 'desk-wsl').click()
       await page.keyboard.type('Peng')
@@ -3901,13 +4112,13 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }))
 
   test('what the person does out of the panel, or the plugin starting again, neither keeps half a name nor closes it', async () => {
-    for (const layer of ['page', 'settings'] as const) {
+    for (const layer of ['page', 'section'] as const) {
       await on({ ...at('local'), scene: 'three', clock: true }, async (page) => {
         const frame = await framed(page)
         await frame.locator('[data-layer="page"] h1').waitFor()
         if (layer === 'page') await startNaming(frame)
         else {
-          await pressSettings(frame)
+          await pressSettings(frame, 'Hosts')
           await pencil(frame, 'Windows').click()
         }
         await page.keyboard.type('My')
@@ -3921,8 +4132,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
           assert.deepEqual([(await typed(frame))[0], await renames(frame)], [['My'], []], `${layer}, ${what}`)
         }
         // Back in the panel, a press anywhere but there is of the person.
-        await frame.locator(`[data-layer="${layer}"] .head > .names`).click({ position: { x: 5, y: 34 } })
-        await isCalled(frame, 'My')
+        await (layer === 'page' ? frame.locator('[data-layer="page"] .head > .names').click({ position: { x: 5, y: 34 } }) : frame.locator('[data-layer="section"] h1').click())
+        await (layer === 'page' ? isCalled(frame, 'My') : pencil(frame, 'My').waitFor())
         assert.deepEqual([(await typed(frame))[0], await renames(frame)], [[], [{ id: 'local', name: 'My' }]])
       })
     }
@@ -3931,11 +4142,11 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   test('a field that has gone does not open by itself, and what comes of it late closes no other', async () => {
     // In the settings, as the plugin starts again.
     await on({ scene: 'three', clock: true }, async (page) => {
-      await pressSettings(page)
+      await pressSettings(page, 'Hosts')
       await pencil(page, 'desk-wsl').click()
       await page.keyboard.type('Peng')
       await page.evaluate(() => window.fake.startOver())
-      await naming(page, 'settings').waitFor({ state: 'detached' })
+      await naming(page, 'section').waitFor({ state: 'detached' })
       await page.evaluate(() => window.fake.list())
       await pencil(page, 'desk-wsl').waitFor()
       await later(page)
@@ -4001,18 +4212,18 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('a name goes with a host that is taken out', () =>
     on({ scene: 'ssh', live: false }, async (page) => {
-      await pressSettings(page)
+      await pressSettings(page, 'Hosts')
       await pencil(page, 'old-nas').click()
       await page.keyboard.type('Old one')
       await page.keyboard.press('Enter')
-      await page.locator('[data-layer="settings"]').getByRole('button', { name: /^Old one/ }).click()
+      await page.locator('[data-layer="section"]').getByRole('button', { name: /^Old one/ }).click()
       await pressSetup(page, 'Remove this host')
       await setup(page).waitFor({ state: 'detached' })
       await pencil(page, 'Old one').waitFor({ state: 'detached' })
     }))
 
   test('writing a name moves nothing at any width a sidebar may have, on the page or in the settings, and it fits', async () => {
-    for (const layer of ['page', 'settings'] as const) {
+    for (const layer of ['page', 'section'] as const) {
       await on({ ...at('linux-amd'), scene: 'ssh', live: false }, async (page) => {
         // In a frame, whose width can be changed and looked at with nothing in between.
         await page.setContent(`<iframe src="${ORIGIN}/" style="border:0;width:406px;height:900px"></iframe>`)
@@ -4021,7 +4232,10 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         await frame.locator('[data-layer="page"]').getByRole('button', { name: 'Options' }).click()
         await frame.getByRole('menuitem', { name: layer === 'page' ? 'Rename' : 'Settings', exact: true }).click()
         if (layer === 'page') await frame.getByRole('textbox', { name: 'Name' }).press('Escape')
-        else await frame.locator('[data-id="gone"]').waitFor()
+        else {
+          await frame.getByRole('button', { name: /^Hosts/ }).click()
+          await frame.locator('[data-id="gone"]').waitFor()
+        }
         /** At each width: where all that is not the field begins and how tall it is, and what sticks out or has no room. */
         const look = (): Promise<{ places: string[]; wrong: string[] }> => page.locator('iframe').evaluate((iframe: HTMLIFrameElement, layer) => {
           const [places, wrong]: [string[], string[]] = [[], []]
@@ -4030,7 +4244,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
             iframe.style.width = `${width}px`
             // What is pressed has been brought into sight before that.
             within.querySelector(`[data-layer=${layer}] .scroll`)!.scrollTop = 0
-            const all = [...within.querySelectorAll<HTMLElement>(layer === 'page' ? '.page > .head, .page .names > p, .page main, .page [data-part=cpu], .page > .head > .round' : '[data-layer=settings], [data-layer=settings] .hosts li, [data-layer=settings] .card')]
+            const all = [...within.querySelectorAll<HTMLElement>(layer === 'page' ? '.page > .head, .page .names > p, .page main, .page [data-part=cpu], .page > .head > .round' : '[data-layer=section], [data-layer=section] .hosts li, [data-layer=section] .card')]
             places.push(`${width}: ${all.map((one) => { const box = one.getBoundingClientRect(); return `${box.top},${box.height}` }).join(' ')}`)
             for (const how of within.querySelectorAll('.hosts small .cut')) if (how.scrollWidth > how.clientWidth) wrong.push(`${width}: ${how.textContent}`)
             const field = within.querySelector('.naming')
@@ -4060,14 +4274,14 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     on({ ...at('linux-amd'), scene: 'ssh', live: false }, async (page) => {
       for (const name of ['M'.repeat(64), 'سرور البيانات '.repeat(4).trim(), '👩‍💻'.repeat(12), 'e\u0301'.repeat(32)]) {
         await renameTo(page, name)
-        await pressSettings(page)
+        await pressSettings(page, 'Hosts')
         await pencil(page, name).waitFor()
         for (const width of [406, 300, 264, 240]) {
           await resize(page, width)
-          assert.deepEqual([await spilt(page, 'page'), await spilt(page, 'settings')], [[], []], `${name.slice(0, 4)} at ${width}`)
-          assert.deepEqual(await cut(page, '[data-layer="settings"] .hosts small .cut'), [], `how each is read is whole at ${width}`)
+          assert.deepEqual([await spilt(page, 'page'), await spilt(page, 'section')], [[], []], `${name.slice(0, 4)} at ${width}`)
+          assert.deepEqual(await cut(page, '[data-layer="section"] .hosts small .cut'), [], `how each is read is whole at ${width}`)
         }
-        await page.keyboard.press('Escape')
+        for (let i = 0; i < 2; i += 1) await page.keyboard.press('Escape')
         await page.locator('[data-layer="settings"]').waitFor({ state: 'detached' })
       }
     }))
@@ -4773,9 +4987,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('the sample of a palette is the same whichever one is chosen, and no two are alike', () =>
     on({ live: false }, async (page) => {
-      await page.getByRole('button', { name: 'Options' }).click()
-      await page.getByRole('menuitem', { name: 'Settings' }).click()
-      const group = page.locator('[data-layer="settings"]').getByRole('group', { name: 'Colours' })
+      await pressSettings(page, 'Appearance')
+      const group = page.locator('[data-layer="section"]').getByRole('group', { name: 'Colours' })
       const samples = (): Promise<string[]> => group.locator('[data-colors]').evaluateAll((all) => all.map((sample) => [...sample.querySelectorAll('path')].map((path) => getComputedStyle(path).fill).join()))
       const first = await samples()
       assert.equal(new Set(first).size, COLORS.length)
@@ -4790,8 +5003,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   for (const style of STYLES) for (const width of [406, 264]) {
     test(`the sample of a palette is one graph, the same as that of ${style}, at ${width} px`, () =>
       on({ live: false, width, prefs: { [PREFS]: { style, colors: 'blue' } } }, async (page) => {
-        await page.getByRole('button', { name: 'Options' }).click()
-        await page.getByRole('menuitem', { name: 'Settings' }).click()
+        await pressSettings(page, 'Appearance')
         /** What a sample draws in each colour it goes through, with its inks, and from where to where that is seen. */
         const drawn = (name: string, id: number) => page.getByRole('group', { name }).locator('.sample').nth(id).evaluate((sample) => ({
           size: [sample.clientWidth, sample.clientHeight],
@@ -4807,7 +5019,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         }))
         for (const [i, palette] of COLORS.entries()) {
           await page.getByRole('group', { name: 'Colours' }).getByRole('button').nth(i).click()
-          await page.locator(`[data-layer="settings"] [aria-pressed="true"] .sample[data-colors="${palette}"]`).nth(1).waitFor()
+          await page.locator(`[data-layer="section"] [aria-pressed="true"] .sample[data-colors="${palette}"]`).nth(1).waitFor()
           const [of, { size, layers }] = await Promise.all([drawn('Graph style', STYLES.indexOf(style)), drawn('Colours', i)])
           const [{ shape, inks }] = of.layers as [(typeof layers)[number]]
           assert.ok(shape.length > 20)
@@ -4825,8 +5037,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('nothing is said in sight under the palettes, and each one says for a screen reader what it is like', () =>
     on({ live: false }, async (page) => {
-      await page.getByRole('button', { name: 'Options' }).click()
-      await page.getByRole('menuitem', { name: 'Settings' }).click()
+      await pressSettings(page, 'Appearance')
       const group = page.getByRole('group', { name: 'Colours' })
       assert.equal(await group.locator('xpath=..').locator('.about').count(), 0)
       const names = await group.getByRole('button').evaluateAll((all) => all.map((one) => one.textContent!.trim()))
@@ -4950,9 +5161,9 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       const peaked = (): Promise<number[]> => Promise.all(['cpu', 'gpu', 'memory'].map((part) => peaksIn(graph(page, 'linux-amd', part))))
       const before = await rest()
       assert.deepEqual(await peaked(), [0, 0, 0])
-      await pressSettings(page)
+      await pressSettings(page, 'Appearance')
       assert.deepEqual(await choices(page, 'Show highest'), ['Off true', 'On false'])
-      const settings = page.locator('[data-layer="settings"]')
+      const settings = page.locator('[data-layer="section"]')
       const samples = settings.locator('.samples button')
       const [style, colours] = [samples.filter({ hasText: 'Bars' }), samples.filter({ hasText: 'Heatmap' })]
       assert.equal(await peaksIn(settings), 0)
@@ -4960,11 +5171,11 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       // What they are is seen here, and not told.
       assert.deepEqual([await peaksIn(style), await peaksIn(colours), await peaksIn(samples.filter({ hasText: 'Lines' }))], [2, 6, 0])
       assert.equal(await settings.locator('.card', { has: page.getByRole('heading', { name: 'Show highest' }) }).innerText().then((text) => text.replace(/\s+/g, ' ').trim()), 'Show highest Off On')
+      for (let i = 0; i < 2; i += 1) await page.keyboard.press('Escape')
       await later(page)
       assert.deepEqual(await rest(), before)
       const [cpu, gpu, memory] = await peaked()
       assert.ok(cpu! > 0 && gpu! > 0 && memory === 0, `${cpu}, ${gpu} and ${memory}`)
-      await page.keyboard.press('Escape')
       await page.reload()
       await graph(page, 'linux-amd', 'cpu').locator('.mean').first().waitFor({ state: 'attached' })
       await later(page)
@@ -4986,16 +5197,16 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
           await later(page)
           drawing = await page.locator('[data-layer="page"] :is(path, .card, li)').evaluateAll((all) => all.map((one) => `${one.getAttribute('d')} ${getComputedStyle(one).stroke} ${one.getBoundingClientRect().height}`))
           assert.equal(await page.getByText('Highest').count(), 0)
-          await pressSettings(page)
-          const settings = page.locator('[data-layer="settings"]')
+          await pressSettings(page, 'Appearance')
+          const settings = page.locator('[data-layer="section"]')
           const looks = (): Promise<[off: boolean[], through: number]> => settings.getByRole('group', { name: 'Show highest' }).evaluate((group) => [[...group.querySelectorAll('button')].map(({ disabled }) => disabled), Number(getComputedStyle(group).opacity)])
           const [off, through] = await looks()
           assert.deepEqual([await choices(page, 'Show highest'), off], [[`Off ${!peaks}`, `On ${peaks}`], [true, true]])
           assert.ok(through < 0.7, String(through))
-          const places = await placesOf(page, '[data-layer="settings"] .card')
+          const places = await placesOf(page, '[data-layer="section"] .card')
           await settings.getByRole('button', { name: 'Bars', exact: true }).click()
           await card(page, 'cpu').locator(peaks ? 'path.peak' : '.mean').first().waitFor({ state: 'attached' })
-          assert.deepEqual([await looks(), await placesOf(page, '[data-layer="settings"] .card')], [[[false, false], 1], places])
+          assert.deepEqual([await looks(), await placesOf(page, '[data-layer="section"] .card')], [[[false, false], 1], places])
         })
         return drawing
       }))
@@ -6570,7 +6781,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   test('whoever chose the share of one core before it was in the settings still has it', () =>
     on({ live: false, prefs: { [PREFS]: { scale: 'core' } } }, async (page) => {
       await pressSettings(page)
-      assert.equal(await page.getByRole('button', { name: 'Share of one core' }).getAttribute('aria-pressed'), 'true')
+      assert.deepEqual(await offered(page, 'CPU of each process'), ['Whole CPU', 'One core, chosen'])
     }))
 
   test('the CPU of a process can be its share of one core, in every place it is said', () =>
@@ -6580,7 +6791,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await stop(page)
       const machine = await share()
       await pressSettings(page)
-      await page.locator('[data-layer="settings"]').getByRole('button', { name: 'Share of one core' }).click()
+      await pick(page, 'CPU of each process', 'Share of one core')
+      await page.keyboard.press('Escape')
       assert.ok(Math.abs((await share()) / machine - 32) < 2, 'it has 32 cores')
       assert.equal((await saved(page)).scale, 'core')
     }))
@@ -6782,16 +6994,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.equal(await seen(line), 'field-laptop · AMD Ryzen 7 PRO 7840U w/ Radeon 780M Graphics')
     }))
 
-  test('the settings leave the header in sight, but in the lowest windows', () =>
-    on(at('linux-amd'), async (page) => {
-      await pressSettings(page)
-      for (const [height, top] of [[500, 58], [300, 10]] as const) {
-        await resize(page, 300, height)
-        assert.deepEqual(await tops(page, '[data-layer="settings"]'), [top])
-      }
-    }))
-
-  test('a page goes on behind the settings, where it can still be seen, and not behind a panel', () =>
+  test('a page is left as it was behind a panel and behind the settings, and is up to date as soon as it can be seen', () =>
     on({ ...at('linux-amd'), clock: true }, async (page) => {
       const [behind, header] = [page.locator('[data-layer="page"]'), page.locator('[data-layer="page"] .names')]
       const answer = (online: boolean): Promise<void> =>
@@ -6808,12 +7011,13 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await behind.getByText('Last reading').waitFor()
       await pressSettings(page)
       await page.locator('[data-layer="settings"]').waitFor()
+      await count(page, '[data-layer="page"] main')
       await answer(true)
+      await read(page)
+      assert.equal(await changes(page), 0)
+      await page.keyboard.press('Escape')
       await header.getByText('Strained').waitFor()
       await behind.getByText('Last reading').waitFor({ state: 'detached' })
-      await count(page, '[data-layer="page"] main')
-      await read(page)
-      assert.ok((await changes(page)) > 5)
     }))
 
   test('graphs do not move on as they are uncovered, but only as they are looked at', async () => {
@@ -6909,11 +7113,17 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.ok(written > 10 && written < nodes / 4, `${written} changes in ${nodes} nodes`)
     }))
 
-  test('the overview is not touched while a host or a panel covers it, and is up to date when it is back', async () => {
-    for (const what of ['.who', '.tap[data-part="cpu"]']) {
-      await on({ live: false, clock: true }, async (page) => {
-        await page.locator('[data-id="wsl"]').locator(what).click()
-        await leftAlone(page, '[data-layer="overview"]')
+  test('the overview is not touched while a host, a panel or the settings cover it, nor a page while the settings do, and is up to date when it is back', async () => {
+    const covers: [Shown, covered: string, (page: Page) => Promise<void>][] = [
+      [{}, 'overview', (page) => page.locator('[data-id="wsl"] .who').click()],
+      [{}, 'overview', (page) => page.locator('[data-id="wsl"] .tap[data-part="cpu"]').click()],
+      [{}, 'overview', pressSettings],
+      [at('linux-amd'), 'page', pressSettings]
+    ]
+    for (const [shown, covered, cover] of covers) {
+      await on({ ...shown, live: false, clock: true }, async (page) => {
+        await cover(page)
+        await leftAlone(page, `[data-layer="${covered}"]`)
       })
     }
   })
@@ -7056,16 +7266,33 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       act: (page) => press(page, 'Memory'),
       moves: ['part main.scroll ended']
     },
-    'the settings come up': {
+    'the settings come in': {
       first: (page) => press(page, 'Options'),
       act: (page) => page.getByRole('menuitem', { name: 'Settings' }).press('Enter'),
-      moves: ['panel div.shade ended', 'settings div.layer ended']
+      moves: ['overview div.layer opacity ended', 'overview div.layer transform ended', 'overview div.layer visibility ended', 'settings div.layer ended']
     },
     'the settings go': {
-      first: pressSettings,
+      shown: at('wsl'),
+      first: (page) => pressSettings(page),
       act: (page) => page.keyboard.press('Escape'),
-      moves: ['panel div.shade ended', 'settings div.layer ended'],
-      gone: '[data-layer="settings"], .shade'
+      moves: ['page div.layer opacity ended', 'page div.layer transform ended', 'settings div.layer ended'],
+      gone: '[data-layer="settings"]'
+    },
+    'a section of the settings comes in': {
+      first: (page) => pressSettings(page),
+      act: (page) => sectionRow(page, 'Appearance').press('Enter'),
+      moves: ['section div.layer ended', 'settings div.layer opacity ended', 'settings div.layer transform ended', 'settings div.layer visibility ended']
+    },
+    'a section of the settings goes': {
+      first: (page) => pressSettings(page, 'Appearance'),
+      act: (page) => page.keyboard.press('Escape'),
+      moves: ['section div.layer ended', 'settings div.layer opacity ended', 'settings div.layer transform ended'],
+      gone: '[data-layer="section"]'
+    },
+    'a switch of the settings goes to its other side': {
+      first: (page) => pressSettings(page),
+      act: (page) => page.getByRole('switch').press('Space'),
+      moves: ['settings button.switch background-color ended', 'settings i.knob transform ended']
     },
     'the ways to add a computer open under the hosts': {
       act: (page) => adder(page).press('Enter'),
@@ -7124,29 +7351,30 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     },
     'the other row of the status bar makes room for one': {
       shown: two(),
-      first: pressSettings,
+      first: (page) => pressSettings(page, 'Status bar'),
       act: liftRow,
-      moves: ['settings li.row transform ended']
+      moves: ['section li.row transform ended']
     },
     'a row of the status bar settles where it is put down': {
       shown: two({ clock: true }),
       first: async (page) => {
-        await pressSettings(page)
+        await pressSettings(page, 'Status bar')
+        await settled(page)
         await liftRow(page)
       },
       act: async (page) => {
         await stop(page)
         await page.mouse.up()
       },
-      moves: ['settings li.row transform ended'],
+      moves: ['section li.row transform ended'],
       last: later,
       gone: '.lifted'
     },
     'the rows of the status bar change places with the keyboard': {
       shown: two(),
-      first: pressSettings,
-      act: (page) => page.locator('[data-layer="settings"] li[data-id="local"] .out').press('Alt+ArrowDown'),
-      moves: ['settings li.row ended']
+      first: (page) => pressSettings(page, 'Status bar'),
+      act: (page) => page.locator('[data-layer="section"] li[data-id="local"] .out').press('Alt+ArrowDown'),
+      moves: ['section li.row ended']
     },
     'cards change places with the keyboard': {
       act: (page) => page.locator('[data-id="local"] .who').press('Alt+ArrowDown'),
@@ -7432,7 +7660,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await page.clock.runFor(1_900)
       await noteMoves(page)
       await pressSettings(page)
-      await after(page, 'settings', 'Close')
+      await after(page, 'settings', 'Back')
     })
     // Orca takes so long to say which hosts it has that the page is not on its way any more.
     await on({ ...starting(1, { page: 'linux-amd' }), step: 13_000 }, async (page) => {
@@ -7460,11 +7688,12 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await page.locator('[data-id="linux-amd"] .who').click()
       await page.locator('[data-layer="page"]').getByRole('button', { name: 'Options' }).focus()
       assert.deepEqual(await through(), ['Back to all hosts', 'Back to all hosts'])
-      await pressSettings(page)
-      await page.locator('[data-layer="settings"]').getByRole('button', { name: 'Lines' }).focus()
+      await pressSettings(page, 'Appearance')
+      const lines = page.locator('[data-layer="section"]').getByRole('button', { name: 'Lines' })
+      await lines.focus()
       const before = await focused(page)
       assert.deepEqual(await through(), [before, before])
-      assert.ok(await page.locator('[data-layer="settings"]').getByRole('button', { name: 'Lines' }).evaluate((node) => node === document.activeElement))
+      assert.ok(await hasFocus(lines))
     }))
 
   test('the cards cannot be put in another order until all of them have come', () =>

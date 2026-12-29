@@ -1,0 +1,67 @@
+<!-- A row with something quick to choose, there and then: what goes on and off, two short options side by side, or a menu
+     whose button says the one that is chosen. -->
+<script lang="ts" generics="T extends string | number | boolean">
+  import { say } from '../../text/index.ts'
+  import Icon from '../Icon.svelte'
+  import Menu from '../Menu.svelte'
+  import Segments, { type Option } from '../Segments.svelte'
+  import Kept from './Kept.svelte'
+  import Row, { type Aside } from './Row.svelte'
+  import Switch from './Switch.svelte'
+
+  type Props = {
+    title: string
+    /** Without them it goes on and off. */
+    options?: readonly Option<T>[]
+    /** Two that are too long to be side by side. */
+    long?: boolean
+    /** These two, as in Kept.svelte. */
+    value: T | null
+    onpick: (value: T) => void | Promise<boolean>
+    /** As in Row.svelte. */
+    aside?: Aside | null
+    /** It stays as it was left, and `aside` says why. */
+    disabled?: boolean
+  }
+  let { title, options, long = false, value, onpick, aside = null, disabled = false }: Props = $props()
+
+  const chosen = $derived(options?.find((option) => option.value === value))
+</script>
+
+<div class="choice">
+  <Kept {value} {onpick}>
+    {#snippet children(pick)}
+      <Row {title} {aside}>
+        {#if !options}
+          <Switch name={title} value={value as boolean | null} onpick={(on) => pick(on as T)} />
+        {:else if options.length === 2 && !long}
+          <Segments name={title} {options} {value} {disabled} onpick={pick} />
+        {:else}
+          <Menu
+            name={say('settings.now', { title, value: chosen?.text ?? '' })}
+            title={aside?.why || chosen?.why}
+            items={options.map((option) => ({ text: option.text, ...(option.label && { spoken: option.label }), why: option.why, on: option.value === value, act: () => pick(option.value) }))}
+            look="pick"
+            {disabled}
+          >
+            <!-- As wide as the longest of them, for nothing to move with another. -->
+            <span class="longest">{#each options as option (option.value)}<span class={[option !== chosen && 'other']}>{option.text}</span>{/each}</span><Icon name="down" size={12} />
+          </Menu>
+        {/if}
+      </Row>
+    {/snippet}
+  </Kept>
+</div>
+
+<style>
+  .choice :global(.about) { padding: 0 var(--side) 11px; }
+  .choice :global(.segments) { background: var(--track); }
+  .choice :global(.segments button) { padding: 2px 9px; }
+  .choice :global(.pick) { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 9px 0 11px; border-radius: 9px; background: var(--track); white-space: nowrap; }
+  .choice :global(.pick:is(:hover, [aria-expanded='true']):not([aria-disabled])) { background: color-mix(in srgb, var(--fg) 20%, var(--card)); }
+  .choice :global(.pick[aria-disabled]) { opacity: .55; cursor: default; }
+  .choice :global(.menu) { width: max-content; min-width: 124px; max-width: min(226px, 100% - 7px); }
+  .longest { display: grid; }
+  .longest > * { grid-area: 1 / 1; }
+  .other { visibility: hidden; }
+</style>

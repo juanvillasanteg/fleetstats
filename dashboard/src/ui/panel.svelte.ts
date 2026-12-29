@@ -23,8 +23,10 @@ import { arrange, reordered, type Fleet, type Machine } from '../model/fleet.ts'
 import { cardOf, type Card, type Part } from '../model/host.ts'
 import { moreOf, type More } from '../model/add.ts'
 import { awaitedOf, isKnown, isListed, isWaiting, noticeOf, type Notice } from '../model/notice.ts'
+import { rowsOf, type HostRow } from '../model/hosts.ts'
 import { hostOf } from '../model/page.ts'
 import { reportAddress } from '../model/report.ts'
+import type { Section } from '../model/settings.ts'
 import { onWindows } from '../model/ssh.ts'
 import { processesOf, type ProcessAnswer } from '../model/processes.ts'
 import type { Host } from '../model/view.ts'
@@ -64,6 +66,8 @@ export class Panel {
   view: FleetView | null = $state.raw(null)
   now = $state(0)
   settings = $state(false)
+  /** The one of their sections that is open over them. */
+  section: Section | null = $state(null)
   /** The hosts that were chosen over SSH, as the settings ask for them. */
   chosen: SshSetup['chosen'] = $state.raw([])
   /** That of FleetStats, which the build takes from the manifest, and that of Orca, asked for as the settings open. */
@@ -124,6 +128,8 @@ export class Panel {
   })
   /** Whether Orca has said which hosts it has: until then, none is said to be missing. */
   listed = $derived(isListed(this.view))
+  /** Every host as the settings list it. */
+  hosts: HostRow[] = $derived(rowsOf(this.machines, this.now, this.listed ? this.chosen : []))
   /** Whether it has ever said it, also when it cannot say it again just now. */
   known = $derived(isKnown(this.view))
   /** For Orca to say which hosts it has. A worker of an earlier version never does. */
@@ -162,7 +168,7 @@ export class Panel {
   #list = new Wait()
   /** The host whose processes something on screen names, if any: only then are they asked for. */
   naming: string | null = $derived.by(() => {
-    let machine = this.setup || this.adding ? null : this.page
+    let machine = this.settings || this.setup || this.adding ? null : this.page
     if (this.place) machine = NAMING.has(this.place.part) ? this.place.machine : null
     const { state, reason } = machine?.processes ?? {}
     // There is no list to ask for: what is said instead is known already.
@@ -258,9 +264,9 @@ export class Panel {
     const host = this.#find(id)
     return id === null || (host !== null && moreOf(host, this.now) !== null)
   })
-  /** The overview is left as it was while a page or the panel of a component covers it, a card is in the air or a menu
-   *  of ways is open on it, for nothing to move from under the pointer. */
-  still = $derived(Boolean(this.page || this.comingPage || this.place || this.held || this.#isChoosing))
+  /** The overview is left as it was while a page, the settings or the panel of a component cover it, a card is in the air
+   *  or a menu of ways is open on it, for nothing to move from under the pointer. */
+  still = $derived(Boolean(this.page || this.comingPage || this.settings || this.place || this.held || this.#isChoosing))
   #drawn: Overview = { cards: [], list: [], adds: null, notice: null, said: '', now: 0, period: 0 }
   overview: Overview = $derived.by(() => {
     if (this.still) return this.#drawn
@@ -397,6 +403,11 @@ export class Panel {
     this.#ssh.setup().then(({ chosen }) => (this.chosen = chosen), () => (this.chosen = []))
     if (this.#orcaVersion === null) void this.#feed.orcaVersion().then((version) => (this.#orcaVersion = version))
   }
+  /** Opens one of the sections of the settings, over them. */
+  openSection(section: Section): void {
+    this.#use()
+    this.section = section
+  }
   /** Changes something of what there is in the status bar; false when it is not kept. */
   readonly changeBar = async (change: Partial<Bar>): Promise<boolean> => (this.bar ? this.#bar.choose({ ...this.bar, ...change }) : false)
   /** Opens a page in the browser; false when it cannot be. */
@@ -432,6 +443,7 @@ export class Panel {
     this.#use()
     if (this.setup) this.finish(this.setup)
     else if (this.adding) this.#adding = null
+    else if (this.section) this.section = null
     else if (this.settings) this.settings = false
     else if (this.place) this.choose({ panel: null })
     else if (this.page || this.comingPage) this.choose({ page: null })
