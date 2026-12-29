@@ -172,5 +172,6 @@ test('nothing else in the worker reads them or is given them', () => {
   assert.deepEqual(having(/networkInterfaces|UnicastAddresses/), ['addresses.ts'])
   // The sample, its line in the log, the state of a machine and the alerts are made by the others.
   assert.deepEqual(having(/addresses\.ts/), ['monitor.ts', 'ssh-host.ts', 'worker.ts'])
-  assert.deepEqual(having(/^import type \{[^}]*\bAdapter\b/m), ['addresses.ts', 'monitor.ts', 'protocol.ts', 'ssh-host.ts', 'ssh.ts'])
+  assert.deepEqual(having(/^import type \{[^}]*\bAdapter\b/m), ['addresses.ts', 'monitor.ts', 'protocol.ts', 'ssh-host.ts', 'ssh-windows.ts', 'ssh.ts'])
+  assert.match(read('ssh-windows.ts'), /async adapters\(\): Promise<Adapter\[\]> \{\s+return \[\]/, 'and one of them has none')
 })

@@ -13,6 +13,7 @@ import {
   HOST_GIVE_UP_STARTS,
   HOST_STALL_LIMIT,
   HOST_LINE_MAX,
+  HOST_ODD_LINES_MAX,
   HOST_QUEUE_MAX,
   HOST_RESTART_MAX_MS,
   HOST_SCRIPT,
@@ -976,6 +977,34 @@ describe('the PowerShell host', () => {
     ps.children[1]!.say(`2 "${'x'.repeat(HOST_LINE_MAX)}"\n`)
     assert.equal(ps.children[1]!.killed, 'SIGKILL')
     assert.equal(await second, null)
+    host.stop()
+  })
+
+  test('one that keeps saying what nobody asked ends, and waits as any that fails', async () => {
+    const { time, ps, host } = setup()
+    // Something that PowerShell prints by itself is only left out, with each question.
+    for (let id = 1; id <= 5; id += 1) {
+      const said = host.request('net', 2_000)
+      ps.children[0]!.say(`${'a warning\r\n'.repeat(HOST_ODD_LINES_MAX)}${id} {"n":${id}}\n`)
+      assert.deepEqual(await said, { n: id })
+    }
+    const last = host.request('net', 2_000)
+    // All at once, or a few at a time; also what was asked before, said again.
+    for (let i = 0; i < HOST_ODD_LINES_MAX; i += 10) ps.children[0]!.say('5 {"n":5}\n'.repeat(10))
+    assert.equal(ps.children[0]!.killed, null)
+    ps.children[0]!.say('x\n'.repeat(100_000))
+    assert.equal(ps.children[0]!.killed, 'SIGKILL')
+    assert.equal(await last, null)
+    assert.equal(await host.request('net', 2_000), null)
+    assert.equal(ps.children.length, 1, 'not again during the pause')
+    // With nobody waiting for an answer either.
+    time.advance(5_000)
+    const more = host.request('net', 2_000)
+    ps.children[1]!.say('6 {"n":6}\n')
+    ps.children[1]!.say('7 {"n":7}\n')
+    await more
+    ps.children[1]!.say('x\n'.repeat(HOST_ODD_LINES_MAX + 1))
+    assert.equal(ps.children[1]!.killed, 'SIGKILL')
     host.stop()
   })
 

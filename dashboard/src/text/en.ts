@@ -458,6 +458,11 @@ export const en = {
   'ssh.broken.busy': 'Is the host too busy?',
   'ssh.broken.report': 'If it goes on, report a problem in Settings',
   'ssh.broken.more': 'Its answers stop, or are not what was asked for.',
+  'ssh.no-windows': 'Its WSL cannot start Windows programs',
+  'ssh.no-windows.interop': 'Is [interop] turned off in its /etc/wsl.conf?',
+  'ssh.no-windows.mount': 'Is drive C: at /mnt/c?',
+  'ssh.no-powershell': 'PowerShell does not run there',
+  'ssh.no-powershell.allowed': 'Is it restricted on that computer?',
   'ssh.unclear': 'ssh could not connect',
   'ssh.unclear.says': 'ssh says there what is wrong',
 

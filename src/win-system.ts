@@ -105,7 +105,7 @@ function record(value: unknown): Record<string, unknown> | null {
 }
 
 /** A count as JSON carries it: a whole number from 0 up that a double holds exactly. */
-function isCount(value: unknown): value is number {
+export function isCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
 
@@ -200,9 +200,12 @@ export function nvidiaAt<T extends NvidiaGpu>(gpus: readonly T[], place: number 
 }
 
 /** `temp`'s answer, `{ z }`: the hottest thermal zone, in kelvin, as a zone's figure (`cpuZone`);
- *  null when out of range, or too cold to be a CPU's (HOST_ZONE_MIN_C). */
+ *  null when out of range, or too cold to be a CPU's (HOST_ZONE_MIN_C). Or `{ c }`: what the board's own sensor of the
+ *  CPU says, in °C, which only the Windows of a WSL is asked for (src/ssh-windows.ts). */
 export function parseTempAnswer(answer: unknown): CpuTemp | null {
   const a = record(answer)
+  const own = a && typeof a.c === 'number' ? plausibleTemp(a.c) : null
+  if (own !== null) return { cpuC: own }
   const zone = a && typeof a.z === 'number' ? plausibleTemp(a.z - 273.15, HOST_ZONE_MIN_C) : null
   return zone === null ? null : { cpuC: zone, cpuZone: true }
 }
@@ -395,7 +398,8 @@ export function systemDriveRoot(env: NodeJS.ProcessEnv): string {
 export class WindowsSystemReader {
   private readonly host: Pick<PowerShellHost, 'request'>
   private readonly mono: () => number
-  private readonly statfs: StatFs
+  /** Null for another computer, whose disks are only read with `vol`. */
+  private readonly statfs: StatFs | null
   private readonly platform: string
   private readonly spacePath: string
   /** False while optional work should wait: disk traffic, the GPU and the thermal zone are not
@@ -430,6 +434,7 @@ export class WindowsSystemReader {
   /** The one that stays while a panel shows this computer; and whether nvidia-smi has ever said something of a GPU here, as
    *  it has to for one to stay. */
   private readonly staying: StayingSmi | null
+  private readonly heard: () => readonly Held<NvidiaGpu>[]
   private nvidiaAnswers = false
   /** The CPU's energy counts, the watts worked out from them, and `pow`'s answers in a row that
    *  had no count. */
@@ -462,7 +467,7 @@ export class WindowsSystemReader {
     options: {
       host?: Pick<PowerShellHost, 'request'>
       mono?: () => number
-      statfs?: StatFs
+      statfs?: StatFs | null
       platform?: string
       env?: NodeJS.ProcessEnv
       heavyAllowed?: () => boolean
@@ -470,16 +475,19 @@ export class WindowsSystemReader {
       exec?: ExecFile
       /** The one that stays; without it, it is only started for each answer. */
       staying?: StayingSmi
+      /** What `nvidia-smi` has said to another that asks it: the WSL of a Windows that is read through it. */
+      heard?: () => readonly Held<NvidiaGpu>[]
     } = {}
   ) {
     this.platform = options.platform ?? process.platform
     this.host = options.host ?? new PowerShellHost({ platform: this.platform })
     this.mono = options.mono ?? (() => performance.now())
-    this.statfs = options.statfs ?? realStatfs
+    this.statfs = options.statfs === undefined ? realStatfs : options.statfs
     this.spacePath = systemDriveRoot(options.env ?? process.env)
     this.heavyAllowed = options.heavyAllowed ?? (() => true)
     this.exec = options.exec ?? nvidiaRunBounded
     this.staying = options.staying ?? null
+    this.heard = options.heard ?? (() => this.staying?.lines ?? [])
     const env = options.env ?? process.env
     this.nvidiaPaths = nvidiaSmiPaths(env)
     this.childEnv = nvidiaSmiEnv(env)
@@ -538,7 +546,7 @@ export class WindowsSystemReader {
     if (heavy && isDiskDue(now, this.diskCounters ? watched : {}, this.diskIo, this.diskIoTriedAt)) jobs.push(this.readDiskIo(now))
     if (heavy && due(this.gpuTriedAt, now, cadenceOf(SYSTEM_CADENCE.gpuMs, watched))) jobs.push(this.readGpu(now))
     if (due(this.batteryTriedAt, now, batteryCadenceOf(this.batteryQuick ? watched : {}))) jobs.push(this.readBattery(now))
-    if (due(this.spaceTriedAt, now, SYSTEM_CADENCE.spaceMs)) this.readSpace(now)
+    if (this.statfs && due(this.spaceTriedAt, now, SYSTEM_CADENCE.spaceMs)) this.readSpace(this.statfs, now)
     if (due(this.volumesTriedAt, now, SYSTEM_CADENCE.spaceMs)) jobs.push(this.readVolumes(now))
     // Asked last, so no other reading waits behind a thermal zone that is slow to answer.
     if (heavy && due(this.tempTriedAt, now, (this.temp ? cheapCadenceOf : cadenceOf)(SYSTEM_CADENCE.tempMs, watched))) jobs.push(this.readTemp(now))
@@ -561,14 +569,13 @@ export class WindowsSystemReader {
   /** While a panel shows this computer one stays running, and what it has said is told; or nothing, if it has failed, until
    *  one that is started now for that answers. */
   private keepNvidia(watched: Watched): void {
-    if (!this.staying) return
     const every = this.nvidiaAnswers && this.mayAskNvidia ? paceOf(watched) : undefined
     // One that is started for an answer runs only while something is being read.
-    if (this.staying.keep(every ? { file: this.nvidiaPaths[0]!, every, env: this.childEnv } : null, this.running !== null)) {
+    if (this.staying?.keep(every ? { file: this.nvidiaPaths[0]!, every, env: this.childEnv } : null, this.running !== null)) {
       for (const { id } of this.mayBeNvidia) this.gpus.unsay(id, 'temp', 'watts')
       this.nvidiaTriedAt = Number.NEGATIVE_INFINITY
     }
-    const { lines } = this.staying
+    const lines = this.heard()
     if (lines.length === 0) return
     this.tellNvidia(lines)
     this.nvidiaTriedAt = this.mono()
@@ -581,6 +588,8 @@ export class WindowsSystemReader {
     const answer = await this.ask('vol')
     if (!Array.isArray(answer)) return
     this.volumes = { value: parseVolAnswer(answer, this.spacePath), at: now }
+    const main = this.statfs === null && this.volumes.value.find((volume) => volume.main)
+    if (main) this.space = { value: { total: main.totalBytes, used: main.usedBytes }, at: now }
   }
 
   private async ask(command: string, ahead = false): Promise<unknown> {
@@ -758,11 +767,11 @@ export class WindowsSystemReader {
     this.battery = { value: this.batteryMeter.read({ ...battery, minutesRemaining: estimate?.value ?? null }, now, (state) => minutesAtRate(answer, state)), at: this.mono() }
   }
 
-  private readSpace(now: number): void {
+  private readSpace(statfs: StatFs, now: number): void {
     this.spaceTriedAt = now
     let space: { total: number; used: number } | null = null
     try {
-      space = diskSpaceOf(this.statfs(this.spacePath))
+      space = diskSpaceOf(statfs(this.spacePath))
     } catch {
       space = null
     }

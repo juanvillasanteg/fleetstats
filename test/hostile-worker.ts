@@ -5,6 +5,8 @@ import { isDeepStrictEqual } from 'node:util'
 import { parentPort, workerData } from 'node:worker_threads'
 import { coreHistory } from '../dashboard/src/data/cores.ts'
 import { BEACON_PREFIX, encodeBeacon } from '../src/beacon.ts'
+import { speedCountOf } from '../src/cpu-speed.ts'
+import { record } from '../src/parse.ts'
 import { modelOf, saidOf, makerOf, memoryTypeOf, isBuiltIn } from '../src/about.ts'
 import { parseIpAddr, parseNwi } from '../src/addresses.ts'
 import { coreGroupsFrom } from '../src/core-groups.ts'
@@ -24,11 +26,16 @@ import { encodeProcessLine } from '../src/process-line.ts'
 import { oneLineName, parseCpuTime, parsePs, parseTopMem, parseTopSample, processName } from '../src/processes.ts'
 import { readSettings } from '../src/settings.ts'
 import * as host from '../src/ssh-host.ts'
-import { PATIENCE, SshConnection } from '../src/ssh.ts'
-import { FakeSsh, INTEL_MAC, intelMacHost, LINUX, LINUX_MODULES, linuxHost, type Answers, linuxNow, MAC, MAC_MEMORY, macHost, macModules, pieceOf, reading, WSL } from './fake-hosts.ts'
+import { PATIENCE, SshConnection, sshReader } from '../src/ssh.ts'
+import { parseOnce as parseWindowsOnce, parseOs, windowsReader } from '../src/ssh-windows.ts'
+import { parseWindowsAbout } from '../src/win-about.ts'
+import { HOST_START_MS, PowerShellHost } from '../src/win-host.ts'
+import { parseProcAnswer, windowsProcessName } from '../src/win-processes.ts'
+import * as win from '../src/win-system.ts'
+import { computer, FakeSsh, INTEL_MAC, intelMacHost, LINUX, LINUX_MODULES, linuxHost, type Answers, linuxNow, MAC, MAC_MEMORY, macHost, macModules, pieceOf, reading, windowsHost, WSL } from './fake-hosts.ts'
 import { diagnosticsFor, envelope, FakeCli, FakeTime, fixtureText, growsTooFast, inStoppedTime, isEnvList, localSample, macMemory, machineOf, okResult, onScreen } from './helpers.ts'
 
-type Part = 'parsers' | 'more parsers' | 'connection' | 'times' | 'linux' | 'wsl' | 'mac' | 'intel mac'
+type Part = 'parsers' | 'more parsers' | 'connection' | 'times' | 'linux' | 'wsl' | 'windows' | 'mac' | 'intel mac'
 const part = workerData as Part
 /** What it is on now; and at the end, or in the middle, what is wrong with it if something is. */
 const tell = (what: string, wrong?: string): void => parentPort!.postMessage({ what, wrong })
@@ -38,6 +45,18 @@ const M2 = mac.smcKeysFor('Apple M2')!
 const macSays = (question: string): string => macHost().answers(question)!.replace(/^\u0001/, '')
 const linuxSays = (question: string): string => linuxHost({ up: 1_000 }).answers(question)!.replace(/^\u0001/, '')
 const files = (text: string): host.HostFiles => new host.HostFiles(text)
+const windowsSays = (question: string): string => String(windowsHost({ up: 9_000 }).answers(question))
+/** What is read of an answer of the Windows of a WSL, which is JSON: with the text as it is, and in the place of what it says
+ *  of each thing. */
+const inJson = (question: string, read: (answer: unknown) => unknown): [sample: string, read: (text: string) => unknown] => {
+  const usual: unknown = JSON.parse(windowsSays(question))
+  const withText = (value: unknown, text: string): unknown => {
+    if (Array.isArray(value)) return value.map((one) => withText(one, text))
+    if (value !== null && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, one]) => [key, withText(one, text)]))
+    return typeof value === 'string' ? text : value
+  }
+  return ['Example 12:3 (C:\\one)', (text) => [read(text), read(withText(usual, text)), read(Array.from({ length: text.length / 10 }, () => usual)), read(Object.fromEntries(Object.keys(record(usual)).map((key) => [key, text])))]]
+}
 
 /** Everything that reads what a host says, with something it understands. */
 const PARSERS: Record<string, [sample: string, read: (text: string) => unknown]> = {
@@ -99,6 +118,18 @@ const PARSERS: Record<string, [sample: string, read: (text: string) => unknown]>
   parseMacIs: ['27.2\nMac14,2\n17179869184\n', parseMacIs],
   parseMacMemory: [MAC_MEMORY, (text) => parseMacMemory(text, 2 ** 34)],
   parseMacModules: [macModules(), (text) => parseMacModules(text, 2 ** 35)],
+  parseOs: inJson('os', parseOs),
+  'parseOnce, of a Windows': inJson('once', parseWindowsOnce),
+  parseNetAnswer: inJson('net', (answer) => [win.parseNetAnswer(answer), win.parseDiskAnswer(answer)]),
+  parseGpuAnswer: inJson('gpu', win.parseGpuAnswer),
+  parseTempAnswer: inJson('temp', (answer) => [win.parseTempAnswer(answer), win.parsePowAnswer(answer), win.parseVmsAnswer(answer), speedCountOf(answer)]),
+  parseMemAnswer: inJson('mem', win.parseMemAnswer),
+  parseBatteryAnswer: inJson('bat', (answer) => [win.parseBatteryAnswer(answer), win.minutesAtRate(answer, 'charging')]),
+  parseVolAnswer: inJson('vol', (answer) => win.parseVolAnswer(answer, 'C:\\')),
+  parseProcAnswer: inJson('proc', parseProcAnswer),
+  windowsProcessName: ['example#1', (text) => [windowsProcessName(text, 42), windowsProcessName(`example_${text}`, 42)]],
+  parseWindowsAbout: [windowsSays('pc'), parseWindowsAbout],
+  'parseWindowsAbout, once it has been taken apart': inJson('pc', (answer) => parseWindowsAbout(JSON.stringify(answer))),
   modelOf: ['Example Technology Co., Ltd. 0x80CE', (text) => modelOf({ maker: text, product: text, version: text, boardMaker: text, board: text, enclosure: text })],
   saidOf: ['To be filled by O.E.M.', (text) => [saidOf(text, 64), makerOf(text), memoryTypeOf(text), isBuiltIn(null, text)]],
   parseIpAddr: [linuxSays('addresses'), parseIpAddr],
@@ -156,12 +187,20 @@ async function connection(): Promise<void> {
     'frames that never begin': [AT_ONCE, (_, size) => ['\u0002'.repeat(size)]],
     'closing lines that are not': [AT_ONCE, (mark, size) => [`\n${mark} `.repeat(size / 20)]],
     'an answer in small pieces': [800_000, (_, size) => Array.from({ length: size / 25 }, () => 'x'.repeat(25))],
+    'a line of PowerShell that never ends': [800_000, (_, size) => Array.from({ length: size / 25 }, () => 'x'.repeat(25))],
+    'lines of PowerShell that are no answers': [AT_ONCE, (_, size) => ['1 {}\n'.repeat(size / 5)]],
     'a greeting that does not come': [40_000, (_, size) => Array.from({ length: size }, () => '\n')]
   }
   for (const [name, [size, bytes]] of Object.entries(cases)) {
     tell(name)
     done(name, await growsTooFast(async (size) => {
       const ssh = new FakeSsh()
+      if (name.includes('PowerShell')) {
+        const host = new PowerShellHost({ platform: 'win32', timers: new FakeTime(), spawn: () => ssh.child })
+        void host.request('mem', HOST_START_MS)
+        for (const piece of bytes('', size)) ssh.stdout.emit('data', piece)
+        return host.stop()
+      }
       const talk = new SshConnection(ssh.child, () => undefined, () => undefined)
       if (!name.startsWith('a greeting')) await ssh.greet(talk.mark)
       void talk.ask('now', 2 * size).catch(() => undefined)
@@ -216,6 +255,42 @@ async function hostile(kind: string, about: string, make: (over: Record<string, 
         await pass(PATIENCE.readMs + 1_000, 500)
         if (left > 0) tell(what, `${left} readings do not end`)
         for (const reader of [...readers, well]) reader.close()
+      }, 200_000, 500))
+    }
+  })
+}
+
+/** The same of each thing that the Windows of a WSL is asked, and of its WSL. Neither the readings of the WSL nor those of
+ *  another host wait for it, and a reading of the Windows ends too. */
+async function hostileWindows(): Promise<void> {
+  await inStoppedTime(async ({ pass }) => {
+    const read = (windows: Answers) => {
+      const wsl = sshReader({ alias: 'build-box' }, null, { start: computer({ windows, starts: 50 }).start })
+      return { wsl, windows: windowsReader(wsl) }
+    }
+    const usual = windowsHost({ up: 9_000 })
+    const once = read(usual.answers)
+    for (const one of [once.wsl, once.windows]) void one.read(true, onScreen()).catch(() => undefined)
+    await pass(3_000)
+    for (const one of [once.wsl, once.windows]) one.close()
+    const asked = new Set(usual.asked)
+    if (asked.size < 13) tell('the Windows of a WSL', `it is only asked ${[...asked].join()}`)
+    for (const question of asked) {
+      const what = `the Windows of a WSL, ${question}`
+      tell(what)
+      done(what, await growsTooFast(async (size) => {
+        const readers = Object.values(ANSWERS).map((answer) => read(windowsHost({ up: 9_000 }, { [question]: answer(size)?.replaceAll('\n', '\r\n') ?? null }).answers))
+        let [left, waits] = [readers.length, readers.length]
+        for (const { wsl, windows } of readers) {
+          void windows.read(true, onScreen()).catch(() => undefined).then(() => (left -= 1))
+          void wsl.read(true, onScreen()).then(() => (waits -= 1), () => undefined)
+        }
+        await pass(1_000)
+        if (waits > 0) tell(what, `${waits} readings of its WSL wait for it, or fail`)
+        // What is asked of it for the first time has 20 s, and there are several.
+        await pass(60_000, 500)
+        if (left > 0) tell(what, `${left} readings do not end`)
+        for (const { wsl, windows } of readers) for (const one of [wsl, windows]) one.close()
       }, 200_000, 500))
     }
   })
@@ -371,6 +446,7 @@ const parts: Record<Part, () => Promise<void>> = {
   linux: () => hostile('a Linux host', LINUX, (over) => linuxHost({ up: 1_000 }, over)),
   // With no sensor of its own, so that its Windows is asked for the temperature.
   wsl: () => hostile('WSL', WSL, (over) => linuxHost({ up: 1_000 }, { temp: '', ...over })),
+  windows: hostileWindows,
   mac: () => hostile('a Mac', MAC, (over) => macHost(undefined, over)),
   'intel mac': () => hostile('a Mac with Intel', INTEL_MAC, (over) => intelMacHost(undefined, over))
 }

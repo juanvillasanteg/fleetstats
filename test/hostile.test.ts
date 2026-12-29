@@ -61,8 +61,10 @@ function faults(part: string): Promise<{ wrong: string[]; done: string[] }> {
   }).then(() => ({ wrong, done }))
 }
 
+// What each thread writes is handed on here, and there are more of them than Node takes for normal.
+for (const out of [process.stdout, process.stderr]) out.setMaxListeners(20)
 // All at once: each is in a thread of its own.
-const hosts = ['linux', 'wsl', 'mac', 'intel mac'].map(faults)
+const hosts = ['linux', 'wsl', 'windows', 'mac', 'intel mac'].map(faults)
 const parsers = ['parsers', 'more parsers'].map(faults)
 const connection = faults('connection')
 const times = faults('times')
@@ -76,7 +78,7 @@ test('no answer takes long to understand, by any of its readers', async () => {
 test('nor the bytes of a connection, however they come', async () => {
   const found = await connection
   assert.deepEqual(found.wrong, [])
-  assert.equal(found.done.length, 5)
+  assert.equal(found.done.length, 7)
 })
 
 test('nor a time that is none, wherever it is said, and the good readings stay', async () => {
@@ -94,8 +96,8 @@ test('and with any answer to any question a reading ends, and one of another hos
 test('every reader of an answer is on the list', () => {
   const list = readFileSync(new URL('./hostile-worker.ts', import.meta.url), 'utf8')
   const read = new URL('../src/', import.meta.url)
-  const readers = readdirSync(read).filter((file) => /^(ssh|mac|linux|processes|core-groups|about|addresses)[\w-]*\.ts$/.test(file))
+  const readers = readdirSync(read).filter((file) => /^(ssh|mac|linux|win|processes|core-groups|about|addresses)[\w-]*\.ts$/.test(file))
   const names = readers.flatMap((file) => [...readFileSync(new URL(file, read), 'utf8').matchAll(/^export function (parse\w+|\w+(?:From|Name|Places|Temps|Bytes))\(/gm)].map((found) => found[1]!))
-  // Not what a host over SSH says: read from this computer's own memory.
-  assert.deepEqual(names.filter((name) => name !== 'parseAuxvPageSize' && !new RegExp(`\\b${name}\\b`).test(list)), [])
+  // Not what a host over SSH says: read from this computer's own memory, or asked only of it.
+  assert.deepEqual(names.filter((name) => !['parseAuxvPageSize', 'parseQprocess', 'ownerName'].includes(name) && !new RegExp(`\\b${name}\\b`).test(list)), [])
 })

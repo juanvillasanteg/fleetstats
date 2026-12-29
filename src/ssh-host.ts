@@ -45,6 +45,7 @@ import { isAppleChip, readMacAbout } from './mac-about.ts'
 import { MacMemoryReader, SYSCTL_PATH, type ExecFile } from './mac-memory.ts'
 import { MacSystemReader, withDeadline, type StatFsAsync } from './mac-system.ts'
 import type { Adapter, LocalSample } from './model.ts'
+import type { NvidiaGpu } from './nvidia-smi.ts'
 import { MAX_PROCESSES, ProcessSampler, selectTop, type ProcessTable, type SpawnTop, type TopChild } from './processes.ts'
 import { LocalSampler, type OsSource, type Watched } from './sampler.ts'
 import { linuxScript, MAC_SCRIPT, type MAC_ONCE } from './ssh-scripts.ts'
@@ -61,9 +62,22 @@ export interface HostLink {
    *  and so are those of the same `topic` (itself, if it does not say); but not one that is
    *  `needed` for any reading. */
   ask(question: string, options?: AskOptions): Promise<Answer | null>
+  /** The Windows of a WSL answers it instead, while that is read too and is well. */
   askHelper(question: string, deadlineMs: number): Promise<string | null>
+  /** The Windows of a WSL, when that is read too. */
+  readonly windows: Pick<WindowsBeside, 'hear'> | null
   /** Hands on what `top` says from now on, a line at a time. */
   listenTop(listener: ((line: string) => void) | null): void
+}
+
+/** The Windows of a WSL that is read too, over a connection of its own (src/ssh-windows.ts), as the reader of that WSL
+ *  knows it. */
+export interface WindowsBeside {
+  /** Its PowerShell has answered, and has not failed since. Then it is the only one that the two need. */
+  readonly isWell: boolean
+  tell(question: string): Promise<string | null>
+  /** What the WSL's own `nvidia-smi` has said, which is of the GPUs of that Windows. */
+  hear(gpus: NvidiaGpu[]): void
 }
 
 export interface Host {
@@ -78,20 +92,21 @@ export interface Host {
 }
 
 /** How to read a host that says it is `about` (`uname -snrm`); null for a system nothing reads. */
-export function hostFor(about: string): { script: string; host: (link: HostLink) => Host } | null {
+export function hostFor(about: string): { script: string; host: (link: HostLink) => Host; isWsl: boolean } | null {
   const [system, name = '', release = '', machine = ''] = about.split(' ')
   const is = { name, release, arch: ARCH.get(machine) ?? machine }
-  if (system === 'Linux') return { script: linuxScript(isWslRelease(release)), host: (link) => new LinuxHost(link, is) }
-  if (system === 'Darwin') return { script: MAC_SCRIPT, host: (link) => new MacHost(link, is) }
+  const isWsl = system === 'Linux' && isWslRelease(release)
+  if (system === 'Linux') return { script: linuxScript(isWsl), host: (link) => new LinuxHost(link, is), isWsl }
+  if (system === 'Darwin') return { script: MAC_SCRIPT, host: (link) => new MacHost(link, is), isWsl }
   return null
 }
 
-const newRun = (): string => randomBytes(4).toString('hex')
+export const newRun = (): string => randomBytes(4).toString('hex')
 
 type Is = { name: string; release: string; arch: string }
 
-/** The processors `uname` names otherwise than Node does. */
-const ARCH = new Map([['x86_64', 'x64'], ['amd64', 'x64'], ['i686', 'ia32'], ['i386', 'ia32'], ['aarch64', 'arm64'], ['armv7l', 'arm'], ['armv6l', 'arm'], ['ppc64le', 'ppc64']])
+/** The processors that `uname`, or Windows, names otherwise than Node does. */
+export const ARCH = new Map([['x86_64', 'x64'], ['amd64', 'x64'], ['i686', 'ia32'], ['i386', 'ia32'], ['x86', 'ia32'], ['aarch64', 'arm64'], ['armv7l', 'arm'], ['armv6l', 'arm'], ['ppc64le', 'ppc64']])
 
 /** A program's answer, network included, is waited for at least this long. */
 const PROGRAM_DEADLINE_MS = 5_000
@@ -258,6 +273,7 @@ class LinuxHost implements Host {
       readFile,
       readDir,
       exec: programsOf(this.link),
+      onNvidia: (gpus) => this.link.windows?.hear(gpus),
       hostTemp: askWindows,
       mono: () => this.stamp,
       timer: () => performance.now(),

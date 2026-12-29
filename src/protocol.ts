@@ -49,8 +49,12 @@ declare module 'orca' {
      *  have, and says what is there. */
     'fleet.testSsh': { input: { id: string | null } & SshTo; output: SshTest }
     /** Keeps how a host was tried and answered, and reads it so from now on. `anyway`: the person knows that
-     *  it is not, or may not be, the same computer. `called`: the name they give it; as it is when absent. */
-    'fleet.saveSsh': { input: { id: string | null; anyway?: boolean; called?: string } & SshTo; output: { ok: boolean; why?: 'untested' | 'full' } }
+     *  it is not, or may not be, the same computer. `called`: the name they give it; `windows`: whether the Windows of
+     *  a WSL is read too. Each is as it is when absent. */
+    'fleet.saveSsh': { input: { id: string | null; anyway?: boolean; called?: string; windows?: boolean } & SshTo; output: { ok: boolean; why?: 'untested' | 'full' } }
+    /** Reads the Windows of a WSL that is read over SSH too from now on, as another host, or no more: then all that was
+     *  kept of it goes. False when that host is not a WSL, or has not been read yet, or it was not kept. */
+    'fleet.sshWindows': { input: { id: string; on: boolean }; output: { ok: boolean } }
     /** The person says that a host added over SSH is the paired one it looks the same as (`like`): it
      *  is there once from now on, as `id`. */
     'fleet.joinSsh': { input: { id: string }; output: { ok: boolean; id?: string } }

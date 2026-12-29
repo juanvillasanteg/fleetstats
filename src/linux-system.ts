@@ -179,7 +179,10 @@ const MAX_SUPPLIES = 32
 export const PROC_OSRELEASE_PATH = '/proc/sys/kernel/osrelease'
 export const WSL_POWERSHELL_PATH = '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe'
 /** How much of an answer to `about` goes in a line: over SSH each is in a frame (src/ssh-scripts.ts). */
-const ABOUT_PIECE = 400
+export const ABOUT_PIECE = 400
+/** Asks for `cpu <C>`: it leaves in `$r` whether the board said it, and how much. On another board it fails. */
+export const readBoard = (options = ''): string =>
+  `$i = Get-CimInstance -Namespace root/wmi -ClassName GSA1_ACPIMethod -ErrorAction Stop${options}; $r = Invoke-CimMethod -InputObject $i -MethodName ZFCGetCurrentTemp -Arguments @{ id = [uint32]2 } -ErrorAction Stop${options};`
 export const WSL_HOST_TEMP_ARGS = [
   '-NoProfile',
   '-NonInteractive',
@@ -194,7 +197,7 @@ export const WSL_HOST_TEMP_ARGS = [
     "$t = ''; $w = ''; $v = '';",
     "if ($q -ne 'power') {",
     '$t = $null;',
-    "if ($g) { try { $i = Get-CimInstance -Namespace root/wmi -ClassName GSA1_ACPIMethod -ErrorAction Stop; $r = Invoke-CimMethod -InputObject $i -MethodName ZFCGetCurrentTemp -Arguments @{ id = [uint32]2 } -ErrorAction Stop; if ($r.ReturnValue -and $r.value -gt 0) { $t = 'cpu ' + $r.value } } catch { $g = $false } }",
+    `if ($g) { try { ${readBoard()} if ($r.ReturnValue -and $r.value -gt 0) { $t = 'cpu ' + $r.value } } catch { $g = $false } }`,
     "if ($null -eq $t) { $z = 0; try { if ([System.Diagnostics.PerformanceCounterCategory]::Exists('Thermal Zone Information')) { $c = (New-Object System.Diagnostics.PerformanceCounterCategory('Thermal Zone Information')).ReadCategory()['temperature']; if ($null -ne $c) { foreach ($e in $c.GetEnumerator()) { if ($e.Value.RawValue -gt $z) { $z = $e.Value.RawValue } } } } } catch { }; $t = 'zone ' + $z }",
     '}',
     "try { if ([System.Diagnostics.PerformanceCounterCategory]::Exists('Energy Meter')) { $d = (New-Object System.Diagnostics.PerformanceCounterCategory('Energy Meter')).ReadCategory(); $e = [long]0; $m = $null; foreach ($x in $d['energy'].GetEnumerator()) { if ($x.Value.InstanceName -match '_pkg$') { $e = $e + $x.Value.RawValue; if ($null -eq $m) { $m = $d['time'][$x.Key].RawValue } } }; if ($null -ne $m) { $w = ' energy ' + [long][Math]::Floor($e / 1000000) + ' ' + $m } } } catch { }",
@@ -940,6 +943,8 @@ export type LinuxSystemOptions = {
   quickMs?: number
   /** The `nvidia-smi` that stays; without it, it is only started for each answer. */
   staying?: StayingSmi
+  /** Is told what `nvidia-smi` has said, each time that it is asked. */
+  onNvidia?: (gpus: NvidiaGpu[]) => void
   /** It is another computer: its disk is read no more often while a panel shows it. */
   isRemote?: boolean
 }
@@ -982,6 +987,7 @@ export class LinuxSystemReader {
   /** The one that stays while a panel shows this computer; the file of it, while it keeps no GPU from its sleep; when it
    *  last failed; and whether the GPUs are to be read for that as soon as it has gone. */
   private readonly staying: StayingSmi | null
+  private readonly onNvidia: ((gpus: NvidiaGpu[]) => void) | undefined
   private stayingFile: string | null = null
   private stayingFailedAt = Number.NEGATIVE_INFINITY
   private isGpuOwed = false
@@ -1046,6 +1052,7 @@ export class LinuxSystemReader {
     this.heavyAllowed = options.heavyAllowed ?? (() => true)
     this.quickMs = options.quickMs ?? QUICK_MS
     this.staying = options.staying ?? null
+    this.onNvidia = options.onNvidia
     this.isRemote = options.isRemote ?? false
   }
 
@@ -1507,7 +1514,9 @@ export class LinuxSystemReader {
   /** What `nvidia-smi` says of each of NVIDIA's GPUs. It asks every one, and wakes those that
    *  sleep: only for when none does. */
   private async askNvidia(smi: string): Promise<FoundGpu[]> {
-    return parseNvidiaSmi(await this.run(smi, NVIDIA_SMI_ARGS, NVIDIA_SMI_MAX_BYTES)).map((gpu) => this.noteNvidia(gpu))
+    const gpus = parseNvidiaSmi(await this.run(smi, NVIDIA_SMI_ARGS, NVIDIA_SMI_MAX_BYTES))
+    this.onNvidia?.(gpus)
+    return gpus.map((gpu) => this.noteNvidia(gpu))
   }
 
   /** One of them as it says it is. What a line does not say of what does not change is what an earlier one said. */
