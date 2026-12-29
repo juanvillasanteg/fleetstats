@@ -14,6 +14,7 @@
 
   let { panel, host, more }: { panel: Panel; host: Machine | null; more: More | null } = $props()
 
+  const id = $props.id()
   /** Its name in Orca, when it goes by another here. */
   const known = $derived(host && inOrca(host, panel.known))
   /** What was to be done has been, while this was open. */
@@ -52,10 +53,16 @@
           <p class="about">{say('add.approve')}</p>
         {/if}
       </section>
+      {#if !host}
+        <p class="about server"><span {id}>{say('add.server')}</span> <button type="button" aria-describedby={id} onclick={() => panel.connect(null)}>{say('add.server.do')}</button></p>
+      {/if}
     {/if}
   </Fit>
 </main>
 
 <style>
   .card { display: grid; gap: 9px; }
+  .server { padding: 0 14px; }
+  @media (max-width: 350px) { .server { padding: 0 11px; } }
+  .server button { white-space: nowrap; color: var(--fg); text-decoration: underline; text-underline-offset: 2px; }
 </style>

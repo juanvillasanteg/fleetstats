@@ -8,8 +8,9 @@ const FIT_MS = 240
 const LEAST_PX = 1
 
 /** Has the parts of a sheet go to their new height when what is in them changes, but not when it is the panel that is
- *  given another size. Returns what undoes it. */
-export function fitted(sheet: HTMLElement): () => void {
+ *  given another size. `stead`: how tall the sheet was that this one takes the place of, for it to go on from there.
+ *  Returns what undoes it. */
+export function fitted(sheet: HTMLElement, stead?: number): () => void {
   /** How tall each part was the last time it was drawn, on its way or not. */
   const drawn = new WeakMap<Element, number>()
   /** Those on their way, and to what height. */
@@ -45,6 +46,13 @@ export function fitted(sheet: HTMLElement): () => void {
         look()
       }
     }
+  }
+  if (stead !== undefined) {
+    // All of the difference is of what is under its header, also of what there is no room for and has to be scrolled.
+    const list = sheet.querySelector('.scroll')!
+    const all = list.querySelector('.fit')!
+    const whole = sheet.clientHeight + list.scrollHeight - list.clientHeight
+    drawn.set(all, all.clientHeight - (whole - stead))
   }
   const changes = new MutationObserver(look)
   changes.observe(sheet, { subtree: true, childList: true, characterData: true, attributeFilter: ['hidden'] })

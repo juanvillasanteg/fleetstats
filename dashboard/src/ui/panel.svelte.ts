@@ -362,9 +362,11 @@ export class Panel {
     this.#use()
     this.#adding = id === null || more ? { id, more } : null
   }
-  /** Opens how a host is connected to over SSH, or with null how to add one. */
+  /** Opens how a host is connected to over SSH, or with null how to add one: in the place of how to add it with Orca, if
+   *  that is where it is asked for. */
   connect(id: string | null): void {
     this.#use()
+    this.#adding = null
     this.setup = new Setup(this.#ssh, id, { machine: () => this.#find(id), windows: () => this.windows }, this.#drafts.get(id))
   }
   /** With the hosts that were chosen over SSH: some may not be in Orca any more, and no reading has them. */

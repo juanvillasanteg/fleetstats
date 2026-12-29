@@ -207,7 +207,7 @@ export const en = {
   'settings.rate': 'Refresh rate',
   'settings.rate.every': 'Every {time}',
   'settings.rate.fast': 'More CPU',
-  'settings.rate.fast.why': 'Under a second it uses more CPU, here and on each host.',
+  'settings.rate.fast.why': 'Under a second it uses more CPU, here and on the hosts over SSH. A paired host with FleetStats has something new every 5 s, whatever you choose.',
   'settings.unit': 'Temperatures',
   'settings.unit.celsius': 'Celsius, °C',
   'settings.unit.fahrenheit': 'Fahrenheit, °F',
@@ -237,14 +237,17 @@ export const en = {
   // Adding another computer. Which of the two each step is done on is always said
   'add.title': 'Add a computer',
   'add.ssh': 'Over SSH',
-  'add.ssh.about': 'Linux or Mac',
+  'add.ssh.about': 'Linux, WSL or Mac',
   'add.orca': 'With Orca',
-  'add.orca.about': 'Windows, Linux or Mac',
+  'add.orca.about': 'Needs the Orca app there',
   'add.share': 'On the other computer, share it in its Orca, under Settings > Remote Orca Servers',
   'add.pair': 'On this computer, add it in that same place',
   'add.install': 'On this computer, write in a terminal:',
   'add.name': '<its name in Orca>',
   'add.approve': 'Then approve it with the command that Orca gives you.',
+  // The Orca of a server usually has no plugins yet
+  'add.server': 'Only a server there, without the app?',
+  'add.server.do': 'Use SSH',
 
   // The same for a host that has only what Orca tells of it: what that is, how to see the rest and, when the
   // plugin cannot be installed there or already is, why
@@ -282,7 +285,7 @@ export const en = {
   'ssh.how.basic': 'Only what Orca tells of it',
   'ssh.how.gone': 'Not in Orca any more',
   'ssh.title.new': 'New SSH host',
-  'ssh.about': 'Linux or Mac · nothing to install',
+  'ssh.about': 'Linux, WSL or Mac · nothing to install',
   'ssh.now': 'Connected over SSH',
   'ssh.now.gone': 'Paired it again? For Orca it is another one: set that one up, and remove this.',
   'ssh.remove': 'Stop reading it over SSH',
