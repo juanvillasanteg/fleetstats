@@ -117,7 +117,8 @@ export type DiskReading = {
   /** Bytes per second read and written, over the time since the previous traffic reading. */
   readBytesPerSec: number | null
   writeBytesPerSec: number | null
-  /** How old the traffic figures are, in ms; they are read about every 20 s. */
+  /** How old the traffic figures are, in ms; they are read about every 20 s, or up to once a second while a panel shows
+   *  this computer. */
   ioAgeMs?: number
   /** Every local volume, the main one first; absent where they are not read. Traffic above
    *  is over every disk together. */
@@ -345,6 +346,10 @@ export type LocalSample = {
   system?: MacSystem | null
   /** Absent while there is no adapter with a way out. */
   netCount?: NetCount
+  /** For how long the disk's traffic was measured, ms, in the first reading that has it: those until it is read again have
+   *  the same. With this each measure counts once and for its own time, in what is told to the paired hosts and in the
+   *  history. Not on a Mac. */
+  diskOverMs?: number
   /** Absent until it has been read, and where nothing of it can be. */
   about?: About
 }

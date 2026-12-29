@@ -28,7 +28,7 @@ export const HISTORY_MAX_POINTS = 3_600
 export class HistoryRing {
   private points: HistoryPoint[] = []
   /** When the oldest reading that is not what it was since the last one came is of: that one, or one that it has
-   *  filled in (fillBefore). */
+   *  filled in (fillBefore, measured). */
   changedFrom = Number.POSITIVE_INFINITY
   /** What has left the half hour. Nothing older than it is ever added, so each goes there in its turn. */
   private readonly past = new MinuteRing()
@@ -92,9 +92,19 @@ export class HistoryRing {
     const before = this.points[index - 1]?.gpus
     const shares = point.gpus && before && isSameUse(point.gpus, before)
     this.points.splice(index, 0, shares ? { ...point, gpus: before } : point)
-    const first = this.fillBefore(index)
-    this.changedFrom = isAnother ? Number.NEGATIVE_INFINITY : this.points[first]!.t
-    this.told.changed(startOf(this.points[first]!, this.points[first - 1]?.t ?? this.past.last))
+    this.changedSince(this.fillBefore(index))
+    if (isAnother) this.changedFrom = Number.NEGATIVE_INFINITY
+  }
+
+  /** From when on a reading says what there was. */
+  private startAt(index: number): number {
+    return startOf(this.points[index]!, this.points[index - 1]?.t ?? this.past.last)
+  }
+
+  /** This reading, and maybe those after it, are not what they were. */
+  private changedSince(index: number): void {
+    this.changedFrom = this.points[index]!.t
+    this.told.changed(this.startAt(index))
   }
 
   /** Tells every reading with the first GPU of the newest one. Whether that is another. */
@@ -155,6 +165,23 @@ export class HistoryRing {
       first = Math.min(first, last + 1)
     }
     return first
+  }
+
+  /** What this says of the disk was measured since `from`: it is of all the readings since then, and not what they had from
+   *  before. One that stands for some time before that too has its part of each. */
+  measured(read: Pick<HistoryPoint, 'dr' | 'dw'>, from: number): void {
+    let first: number | null = null
+    for (let i = this.points.length - 1; i >= 0 && this.points[i]!.t > from; i -= 1) {
+      const point = this.points[i]!
+      const start = this.startAt(i)
+      const before = Math.max(0, from - start) / (point.t - start)
+      const both = (was: number | null | undefined, is: number | null | undefined) => (isRead(was) && isRead(is) ? was * before + is * (1 - before) : (is ?? was))
+      const [dr, dw] = [both(point.dr, read.dr), both(point.dw, read.dw)]
+      if (dr === point.dr && dw === point.dw) continue
+      this.points[i] = { ...point, dr, dw }
+      first = i
+    }
+    if (first !== null) this.changedSince(first)
   }
 
   trim(now: number): void {

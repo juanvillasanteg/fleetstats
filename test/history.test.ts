@@ -104,6 +104,27 @@ describe('what a counter says is of all the time since it was last read', () => 
     assert.deepEqual([systemPointOf(system, 'darwin'), systemPointOf({ ...system, power: null }, 'darwin')], [{ cw: 9, begins: ['rx', 'tx', 'cw'] }, { begins: ['rx', 'tx'] }])
   })
 
+  test('nor what the readings on the way had from before, once it is known since when it was measured', () => {
+    const measured = (from: number, points: HistoryPoint[], said: Partial<HistoryPoint> = { dr: 90, dw: 30 }) => {
+      const ring = new HistoryRing()
+      for (const point of points) ring.add(point, 200_000)
+      ring.measured(said, from * 1_000)
+      return { dr: ring.all().map(({ dr }) => dr), dw: ring.all().map(({ dw }) => dw), changedFrom: ring.changedFrom }
+    }
+    const was = { dr: 10, dw: 10, rx: 7 }
+    assert.deepEqual(measured(5, [at(0, was), at(5, was), at(10, was), at(15, was)]), { dr: [10, 10, 90, 90], dw: [10, 10, 30, 30], changedFrom: 10_000 })
+    // One of 5 s that began one second before: a fifth of what was known, and the rest of what was measured.
+    assert.deepEqual(measured(6, [at(0, was), at(5, was), at(10, was), at(15, was)]).dr, [10, 10, 10 * 0.2 + 90 * 0.8, 90])
+    assert.deepEqual(measured(5, [at(0), at(5), at(10), at(15, was)], { dr: 90 }), { dr: [undefined, undefined, 90, 90], dw: [undefined, undefined, undefined, 10], changedFrom: 10_000 }, 'only what is said')
+    assert.deepEqual(measured(20, [at(0, was), at(15, was)]).dr, [10, 10])
+    // A minute that had been told is told again.
+    const ring = new HistoryRing()
+    for (const seconds of [0, 30, 59, 61]) ring.add(at(seconds, was), 200_000)
+    const { rev } = ring.minutes(61_000, 0)!
+    ring.measured({ dr: 90 }, 60_500)
+    assert.ok(ring.minutes(61_000, 0)!.rev > rev)
+  })
+
   test('and a minute that had been told is told again, with who asked for the readings told how far back that goes', () => {
     const ring = new HistoryRing()
     const now = 200_000

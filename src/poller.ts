@@ -133,6 +133,9 @@ const LOG_RETRY_MAX_MS = 60_000
 const BEACON_POINT_SPACING_MS = 2_500
 /** Points older than this are outside what each post repeats; adding one needs a re-fetch. */
 const POSTED_WINDOW_MS = 20_000
+/** The disk of this computer is read every 20 s while a panel shows only others, and at times after 25. That goes with the
+ *  next post, a second later, which repeats 30. */
+const DISK_POSTED_WINDOW_MS = 26_000
 /** This computer's diagnostics older than this, or than about two slow intervals when that is
  *  longer, no longer stand for its memory. They stop when nobody is looking and background
  *  monitoring is off. */
@@ -348,6 +351,8 @@ export class FleetPoller {
   private nameBusy = false
   private nameDue = 0
   private historyRev = 0
+  /** When the last reading was that had a new read of this computer's disk. */
+  private diskReadAt: number | null = null
   private heartbeatAt = Number.NEGATIVE_INFINITY
   /** What an open panel says it is showing; null when no panel says. */
   private view: Showing | null = null
@@ -1696,6 +1701,7 @@ export class FleetPoller {
       const point = historyPointOf(slot.state, pointAt)
       const gap = this.gapOf(slot)
       if (point) this.keepPoint(slot, gap > GAP_MS ? { ...point, gap } : point, now)
+      if (point && local?.diskOverMs) this.keepDisk(slot, point, now)
       this.keepCores(slot, slot.state.cpu.perCore, pointAt)
       slot.gapMs = this.gapAfter(slot, now)
       // This computer's memory reading arrives with each sample (a remote's, with each beacon and
@@ -1716,12 +1722,21 @@ export class FleetPoller {
   }
 
   /** Adds a reading to a machine's history. One read faster than HISTORY_MIN_STEP_MS after the
-   *  newest kept is left out, so the history holds its 30 minutes at any pace. */
+   *  newest kept is left out, so the history holds its 30 minutes at any pace. This computer's others are all
+   *  kept, also the one for its beacon, which comes 0.9 s after another at some paces: each is told of the time
+   *  since the one before, and a panel that was sent it has it for good. */
   private keepPoint(slot: Slot, point: HistoryPoint, now: number): void {
-    const spacing = Math.min(1_000, this.intervalOf(slot, now) / 2)
+    const spacing = Math.min(slot.kind === 'local' ? HISTORY_MIN_STEP_MS : 1_000, this.intervalOf(slot, now) / 2)
     const newest = slot.history.last()
     if (spacing < HISTORY_MIN_STEP_MS && newest && point.t >= newest.t && point.t - newest.t < HISTORY_MIN_STEP_MS) return
     if (slot.history.add(point, now, spacing) && slot.history.changedFrom < now - POSTED_WINDOW_MS) this.historyRev += 1
+  }
+
+  /** What a new read of the disk says is of the time since the last reading that had one, whether those two are kept or not. */
+  private keepDisk(slot: Slot, point: HistoryPoint, now: number): void {
+    if (this.diskReadAt !== null) slot.history.measured(point, this.diskReadAt)
+    this.diskReadAt = point.t
+    if (slot.history.changedFrom < now - DISK_POSTED_WINDOW_MS) this.historyRev += 1
   }
 
   /** How long after a reading taken now the next may come with nothing missing between them: GAP_MS,

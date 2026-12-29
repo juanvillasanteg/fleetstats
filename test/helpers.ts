@@ -1,6 +1,7 @@
 // Shared test doubles: a fake clock with timers, a scriptable fake Orca CLI and sample builders. And
 // what waits for a real process.
 // Every value here is invented.
+import { EventEmitter } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { performance } from 'node:perf_hooks'
 import { mock } from 'node:test'
@@ -9,6 +10,7 @@ import { runInNewContext } from 'node:vm'
 import { encodeBeacon } from '../src/beacon.ts'
 import type { CommandResult, CommandRunner } from '../src/cli.ts'
 import type { LocalSample, MacMemory } from '../src/model.ts'
+import type { SmiChild, StartSmi } from '../src/nvidia-smi.ts'
 import type { Watched } from '../src/sampler.ts'
 import { isListed } from '../src/start.ts'
 
@@ -16,6 +18,21 @@ const GIB = 2 ** 30
 
 /** What a reader is told while a panel shows its computer, at the usual pace, and while none does. */
 export const onScreen = (is = true): Watched => (is ? { every: 2_000 } : {})
+
+/** When this computer is read from one moment to another, as src/monitor.ts does: every 5 s for the paired hosts and, with
+ *  a panel at a faster pace (`every`), that long after the last one too. No timer is on time: each comes up to 30 ms late, or
+ *  a few early, and the one for the paired hosts at a pace of a second comes 0.9 s after the last. */
+export function readingTimes(from: number, to: number, every = Infinity): number[] {
+  const chance = dice(5)
+  const times: number[] = []
+  let line = from
+  for (let t = from; t < to; ) {
+    times.push(t)
+    if (t === line) line = from + Math.round((line - from) / 5_000 + 1) * 5_000 + chance(30)
+    t = Math.min(line, t + every - 5 + chance(35))
+  }
+  return times
+}
 
 /** An invented Mac's memory reading: 16 GB, 12.5 GB of it in use, 1 GB of swap, pressure normal. */
 export function macMemory(overrides: Partial<MacMemory> = {}): MacMemory {
@@ -489,4 +506,45 @@ export function inOsascript(functions: Record<string, unknown>) {
     ...functions
   })
   return (script: string, ...args: unknown[]): string => runInNewContext(`${script}\nrun`, { $, ObjC: { import: () => undefined, bindFunction: () => undefined, unwrap: (value: unknown) => value } })(...args) as string
+}
+
+/** An invented nvidia-smi that stays, and says and does what it is told to. */
+export class FakeSmi extends EventEmitter {
+  pid: number | undefined = 4242
+  readonly stdout = Object.assign(new EventEmitter(), { setEncoding() {} })
+  isAlive = true
+  /** What it was told to end with. It does so a moment later, unless it is `deaf`. */
+  signals: unknown[] = []
+  deaf = false
+
+  says(text: string): void {
+    this.stdout.emit('data', text)
+  }
+
+  ends(): void {
+    if (!this.isAlive) return
+    this.isAlive = false
+    this.emit('exit', 0, null)
+  }
+
+  kill(signal: unknown): boolean {
+    this.signals.push(signal)
+    if (!this.deaf) process.nextTick(() => this.ends())
+    return true
+  }
+}
+
+/** Those that have been started, when `now` was that, and how. Never two at once: with one still there, it fails. */
+export function smiStarter(now: () => number) {
+  const made: { smi: FakeSmi; at: number; file: string; every: number; args: readonly string[]; env: Record<string, string> }[] = []
+  const start: StartSmi = (file, args, env) => {
+    if (made.some(({ smi }) => smi.isAlive)) throw new Error('two at once')
+    if (!isListed(file, args)) throw new Error(`src/programs.ts does not list: ${file} ${args.join(' ')}`)
+    const smi = new FakeSmi()
+    made.push({ smi, at: now(), file, every: Number(args.at(-1)), args, env })
+    return smi as unknown as SmiChild
+  }
+  /** The one there is now, if any. */
+  const running = (): FakeSmi | undefined => made.find(({ smi }) => smi.isAlive)?.smi
+  return { made, start, running }
 }
