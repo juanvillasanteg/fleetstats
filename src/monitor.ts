@@ -609,7 +609,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   let viewTimer: unknown = null
   const show = (view: Showing | null): void => {
     activePoller.setView(view)
-    if (view) viewTimer ??= deps.setInterval(onView, VIEW_TICK_MS)
+    if (activePoller.paced()) viewTimer ??= deps.setInterval(onView, VIEW_TICK_MS)
   }
   const onView = (): void => {
     const every = activePoller.viewIntervalOf(LOCAL_ID)

@@ -8,17 +8,17 @@ function store(saved: Record<string, unknown> = {}) {
 }
 const KEY = 'fleetstats:panel'
 
-test('bars and blue to begin with, and what was chosen afterwards', () => {
+test('bars and blue to begin with and energy never saved, and what was chosen afterwards', () => {
   assert.deepEqual(loadPrefs(store()), DEFAULTS)
-  assert.deepEqual([DEFAULTS.style, DEFAULTS.colors], ['bars', 'blue'])
+  assert.deepEqual([DEFAULTS.style, DEFAULTS.colors, DEFAULTS.saving], ['bars', 'blue', 'never'])
   const s = store()
-  const chosen = { ...DEFAULTS, style: 'pixels', peaks: true, rate: 500, cores: 'map', order: ['b', 'a'], hosts: 3, page: 'b', panel: { host: 'b', part: 'gpu' } } as const
+  const chosen = { ...DEFAULTS, style: 'pixels', peaks: true, rate: 500, saving: 'always', cores: 'map', order: ['b', 'a'], hosts: 3, page: 'b', panel: { host: 'b', part: 'gpu' } } as const
   savePrefs(s, { ...chosen, order: [...chosen.order] })
   assert.deepEqual(loadPrefs(s), chosen)
 })
 
 test('what is not understood is the default, one by one', () => {
-  const prefs = loadPrefs(store({ [KEY]: { style: 'pie', colors: 'vivid', rate: 3, minutes: '30', cores: 'list', order: [1, 'a'], page: 7, panel: { host: 'a', part: 'fan' } } }))
+  const prefs = loadPrefs(store({ [KEY]: { style: 'pie', colors: 'vivid', rate: 3, saving: 'sometimes', minutes: '30', cores: 'list', order: [1, 'a'], page: 7, panel: { host: 'a', part: 'fan' } } }))
   assert.deepEqual(prefs, { ...DEFAULTS, colors: 'vivid', order: ['a'] })
   assert.deepEqual(loadPrefs(store({ [KEY]: 'not json' })), DEFAULTS)
   assert.deepEqual(loadPrefs(store({ [KEY]: 'null' })), DEFAULTS)

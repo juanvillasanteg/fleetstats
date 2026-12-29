@@ -256,8 +256,8 @@ function hueOf([r, g, b]: number[]): { hue: number; chroma: number } {
   const [x, y] = [1.978 * l - 2.4286 * m + 0.4506 * s, 0.0259 * l + 0.7828 * m - 0.8087 * s]
   return { hue: (Math.atan2(y, x) * 180) / Math.PI, chroma: Math.hypot(x, y) }
 }
-/** How many times something was asked for: the processes of a host, if it is not said. */
-const asked = (page: Page, what = 'fleet.processes'): Promise<number> => page.evaluate((what) => window.fake.requests.filter(({ name }) => name === what).length, what)
+/** How many times the processes of a host were asked for. */
+const asked = (page: Page): Promise<number> => page.evaluate(() => window.fake.requests.filter(({ name }) => name === 'fleet.processes').length)
 const settled = (page: Page): Promise<void> => page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== 'running')).then(() => undefined)
 /** What there is to choose in one of the settings, and whether it is what is chosen. */
 const choices = (page: Page, setting: string): Promise<string[]> => page.locator('[data-layer="settings"]').getByRole('group', { name: setting }).getByRole('button').evaluateAll((all) => all.map((one) => `${one.textContent} ${one.getAttribute('aria-pressed')}`))
@@ -784,11 +784,12 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.equal(await page.getByRole('button', { name: 'This computer', exact: true }).count(), 1, 'and is not read twice')
     }))
 
+  const rateCard = (page: Page): Locator => page.locator('[data-layer="settings"] .card', { has: page.getByRole('group', { name: 'Refresh rate' }) })
+
   test('each rate has its unit, and one under a second a mark that it uses more CPU, which moves nothing', () =>
     on({ live: false, width: 264 }, async (page) => {
       await pressSettings(page)
-      const settings = page.locator('[data-layer="settings"]')
-      const card = settings.locator('.card', { has: page.getByRole('group', { name: 'Refresh rate' }) })
+      const card = rateCard(page)
       assert.deepEqual((await choices(page, 'Refresh rate')).map(plain), ['0.1 s false', '0.2 s false', '0.5 s false', '1 s false', '2 s true', '5 s false', '10 s false'])
       assert.equal(await seen(card.locator('h2')), 'Refresh rate', 'which the button that is chosen says')
       const why = 'Under a second it uses more CPU, here and on the hosts over SSH. A paired host with FleetStats has something new every 5 s, whatever you choose.'
@@ -813,7 +814,6 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   const onBattery = (shown: Shown = {}): Shown => having({ live: false, clock: true, power: 'battery', ...shown }, { saving: 'battery' })
   const pace = async (page: Page): Promise<number> => ((await watched(page)) as { intervalMs: number }).intervalMs
   const SAVES = 'Saving energy: every 10\u00a0s'
-  const rateCard = (page: Page): Locator => page.locator('[data-layer="settings"] .card', { has: page.getByRole('group', { name: 'Refresh rate' }) })
   const saveBy = (page: Page, name: string): Locator => page.getByRole('group', { name: 'Save energy' }).getByRole('button', { name, exact: true })
 
   test('on its battery all goes every 10 s, with a leaf beside the time of the graphs, and plugged in again as was chosen', () =>
@@ -851,17 +851,17 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.equal(await sheet(page).locator('.icon.leaf').count(), 0)
       // What the cores did between two readings is not in them.
       await later(page)
-      const cores = await asked(page, 'fleet.cores')
+      const cores = (await askedCores(page)).length
       await read(page)
       await read(page)
-      assert.equal((await asked(page, 'fleet.cores')) - cores, 2)
+      assert.equal((await askedCores(page)).length - cores, 2)
     })
     await on(having(onBattery({ power: 'ac', clock: 'stopped' }), { page: 'local', panel: { host: 'local', part: 'cpu' } }), async (page) => {
       await later(page)
-      const before = await asked(page, 'fleet.cores')
+      const before = (await askedCores(page)).length
       await read(page)
       await read(page)
-      assert.equal(await asked(page, 'fleet.cores'), before, 'once, at a rate at which each reading has them')
+      assert.equal((await askedCores(page)).length, before, 'once, at a rate at which each reading has them')
     })
   })
 
@@ -898,7 +898,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         await page.keyboard.press('Space')
         assert.equal(await saveBy(page, name).getAttribute('aria-pressed'), 'true')
         assert.equal(await hasFocus(saveBy(page, name)), true)
-        assert.deepEqual([await pace(page), (await saved(page)).saving], [ms, value])
+        assert.deepEqual([await watched(page), (await saved(page)).saving], [{ id: null, intervalMs: ms, ...(value === 'battery' && { power: true }) }, value])
       }
       assert.deepEqual(await Promise.all(['Never', 'On battery', 'Always'].map((name) => saveBy(page, name).getAttribute('title').then((title) => title && plain(title)))), [null, 'Every 10 s while this computer is not plugged in', 'Every 10 s'])
       // Whoever was at the rate as it goes off goes on from there.

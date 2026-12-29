@@ -664,7 +664,7 @@ export class FleetPoller {
     const slot = this.slots.get(id)
     if (!slot) return
     const now = this.deps.now()
-    const isNew = now - slot.processesWantedAt > PROCESSES_WANTED_MS
+    const isNew = !this.isWanted(slot, now)
     slot.processesWantedAt = now
     // At a slow pace the next read of a host over SSH would be long in coming. One on its way is followed by another
     // (readBeacon).
@@ -679,8 +679,11 @@ export class FleetPoller {
    *  otherwise every PROCESS_INTERVAL_MS, as a machine running the plugin publishes them (the
    *  process using the most memory, for the alerts). */
   private readsProcesses(slot: Slot, now: number): boolean {
-    const since = (at: number): number => (now < at ? Number.POSITIVE_INFINITY : now - at)
-    return since(slot.processesWantedAt) <= PROCESSES_WANTED_MS || since(slot.processesAskedAt) >= PROCESS_INTERVAL_MS
+    return this.isWanted(slot, now) || now < slot.processesAskedAt || now - slot.processesAskedAt >= PROCESS_INTERVAL_MS
+  }
+
+  private isWanted(slot: Slot, now: number): boolean {
+    return now >= slot.processesWantedAt && now - slot.processesWantedAt <= PROCESSES_WANTED_MS
   }
 
 
@@ -902,7 +905,8 @@ export class FleetPoller {
         if (changed) this.changed()
         return
       }
-      const isFirst = !this.listed || this.envError !== null
+      const said = (): string => JSON.stringify([this.listed, this.envError, [...this.paired]])
+      const last = said()
       this.envError = null
       this.listed = true
       const before = this.paired
@@ -914,7 +918,7 @@ export class FleetPoller {
       // Those over SSH say whether Orca has them.
       for (const slot of this.slots.values()) if (this.deps.ssh?.has(slot.id)) this.remerge(slot, false)
       this.envDue = done + (this.mode(done) === 'fast' ? 30_000 : Math.max(60_000, this.settings.slowIntervalMs))
-      this.changed(!isFirst && JSON.stringify([...before]) === JSON.stringify([...this.paired]))
+      this.changed(said() === last)
     } finally {
       this.envBusy = false
       this.finishJob('main')

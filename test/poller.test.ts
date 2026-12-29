@@ -359,7 +359,6 @@ describe('cadence', () => {
     const t = setup({ envs: [{ id: 'env-a', name: 'A', runtimeId: 'rt-a' }] })
     t.poller.heartbeat()
     await t.drain()
-    const calls = t.cli.calls.length
     const told = (view: Parameters<typeof t.poller.setView>[0]): unknown[] => {
       t.poller.setView(view)
       return ['local', 'env-a'].map((id) => t.poller.watchedAs(id))
@@ -370,7 +369,6 @@ describe('cadence', () => {
     const read = t.cli.calls.length
     assert.deepEqual(told({ id: null, intervalMs: 2_000, power: true }), [{ every: 2_000, power: true }, { every: 2_000, power: false }])
     await t.drain()
-    assert.ok(read >= calls)
     assert.equal(t.cli.calls.length, read, 'which is no reason to read any of them again')
     assert.deepEqual(told({ id: 'env-a', intervalMs: 10_000, power: true }), [{ every: undefined, power: true }, { every: 10_000, power: false }])
     t.time.advance(FAST_LINGER_MS + 1_000)

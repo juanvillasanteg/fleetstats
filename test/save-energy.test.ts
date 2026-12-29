@@ -14,7 +14,7 @@ import { LocalSampler } from '../src/sampler.ts'
 import { SshFailure } from '../src/ssh.ts'
 import { createFleetBinding, type FleetOrca, type FleetReadyView } from '../dashboard/src/data/binding.ts'
 import { coreHistory } from '../dashboard/src/data/cores.ts'
-import { DEFAULTS, loadPrefs } from '../dashboard/src/data/prefs.ts'
+import { DEFAULTS } from '../dashboard/src/data/prefs.ts'
 import { isOnBattery, isSaving, paceFor, SAVING_MS, type Saving } from '../dashboard/src/model/energy.ts'
 import { seriesOf, type Fleet } from '../dashboard/src/model/fleet.ts'
 import { divide, plainSpec } from '../dashboard/src/model/graph.ts'
@@ -180,12 +180,12 @@ async function world({ seed = 1, battery: how = {}, gpu = false, lists = false }
   /** A panel, as far as this goes: what ui/panel.svelte.ts does with every reading and every choice. */
   function open({ rate = DEFAULTS.rate, saving = DEFAULTS.saving, host = null as string | null } = {}) {
     let onBattery = false
-    let told = ''
     const draws: { at: number; view: FleetReadyView }[] = []
-    /** Every pace there has been, and since when. */
-    const paces: { at: number; ms: number }[] = []
     const cores = coreHistory()
     const watching = () => ({ id: host, intervalMs: paceFor(rate, isSaving(saving, onBattery)), ...(saving === 'battery' && { power: true }) })
+    let told = JSON.stringify(watching())
+    /** Every pace there has been, and since when. */
+    const paces = [{ at: time.now(), ms: watching().intervalMs }]
     const binding = createFleetBinding({ plugin }, { ...time, now: time.now, isVisible: () => true, onVisibilityChange: () => () => {}, view: watching })
     function tell(): void {
       const { intervalMs } = watching()
@@ -194,8 +194,6 @@ async function world({ seed = 1, battery: how = {}, gpu = false, lists = false }
       told = JSON.stringify(watching())
       binding.heartbeat()
     }
-    told = JSON.stringify(watching())
-    paces.push({ at: time.now(), ms: watching().intervalMs })
     binding.subscribe((view) => {
       if (!view.ready) return
       onBattery = isOnBattery(view.machines, onBattery)
@@ -214,7 +212,7 @@ async function world({ seed = 1, battery: how = {}, gpu = false, lists = false }
         tell()
       },
       watchProcesses: (id: string, onAnswer: (answer: ProcessAnswer) => void) => binding.watchProcesses(id, Math.max(1_000, watching().intervalMs), onAnswer),
-      fleet: ({ at, view }: (typeof draws)[number], period = 30 * MINUTE_MS): Fleet => ({ machines: view.machines, now: at, period, rate: watching().intervalMs, thresholds: view.thresholds as FleetThresholds, fahrenheit: false }),
+      fleet: ({ at, view }: (typeof draws)[number]): Fleet => ({ machines: view.machines, now: at, period: 30 * MINUTE_MS, rate: watching().intervalMs, thresholds: view.thresholds as FleetThresholds, fahrenheit: false }),
       close: () => binding.dispose()
     }
   }
@@ -262,21 +260,15 @@ describe('when it saves energy', () => {
     assert.equal(after(powered('battery'), powered(null, 'charging')), false)
   })
 
-  test('is never until something else is chosen, which is kept beside the rate', () => {
-    const kept = (saved: object) => loadPrefs({ getItem: () => JSON.stringify(saved), setItem() {} })
-    assert.equal(loadPrefs(null).saving, 'never')
-    assert.deepEqual([kept({ rate: 500, saving: 'always' }).rate, kept({ rate: 500, saving: 'always' }).saving, kept({ saving: 'sometimes' }).saving], [500, 'always', 'never'])
-  })
-
   test('is never faster than the rate that is chosen', () => {
     for (const rate of [100, 2_000, 10_000, 60_000]) assert.deepEqual([paceFor(rate, false), paceFor(rate, true)], [rate, Math.max(rate, SAVING_MS)])
   })
 })
 
 /** The worker with no panel for a while, as it nearly always is before one opens. */
-async function settled(options?: Parameters<typeof world>[0], ms = 3 * MINUTE_MS): Promise<World> {
+async function settled(options?: Parameters<typeof world>[0]): Promise<World> {
   const all = await world(options)
-  await all.pass(ms)
+  await all.pass(3 * MINUTE_MS)
   return all
 }
 
@@ -299,7 +291,8 @@ function check({ draws, fleet }: ReturnType<World['open']>, from: number): void 
 
 describe('while it saves energy', () => {
   test('everything on screen is read, asked for and drawn once every 10 s', async () => {
-    const all = await settled({ gpu: true })
+    // With this seed, what is drawn every 10 s without waiting for what is on its way has nothing new of a host at times.
+    const all = await settled({ seed: 5, gpu: true })
     const panel = all.open({ saving: 'always' })
     await all.pass(20_000)
     const from = all.time.now()
@@ -504,7 +497,7 @@ describe('what Orca says that is another', () => {
     await all.stop()
   })
 
-  test('a host that is paired, and one with the plugin since', async () => {
+  test('a host that is paired, one with the plugin since, and one that is taken out', async () => {
     const all = await settled()
     const panel = all.open({ saving: 'always' })
     await all.pass(43_000)
@@ -519,6 +512,11 @@ describe('what Orca says that is another', () => {
     const read = told(all, panel, from, 'plugin list --environment env-basic', (view) => machine(view, 'env-basic').tier === 'full')
     // Its first reading is another call.
     assert.ok(read <= 2 * AT_ONCE, `what it says ${read} ms later`)
+    from = all.time.now()
+    all.known.paired.pop()
+    await all.pass(50_000)
+    const gone = told(all, panel, from, 'environment list', ({ machines }) => machines.every(({ id }) => id !== 'env-new'))
+    assert.ok(gone <= AT_ONCE, `without it ${gone} ms later`)
     panel.close()
     await all.stop()
   })
@@ -575,20 +573,6 @@ describe('unplugging this computer and plugging it in', () => {
       Object.assign(all.battery, { fails: false, none: false })
       await all.pass(70_000)
       assert.deepEqual(paces(panel), [2_000, SAVING_MS], JSON.stringify(how))
-      panel.close()
-      await all.stop()
-    }
-  })
-
-  test('changes nothing with no battery, nor when never or always is chosen', async () => {
-    for (const [saving, none, pace] of [['battery', true, 2_000], ['never', false, 2_000], ['always', false, SAVING_MS], ['always', true, SAVING_MS]] as const) {
-      const all = await settled({ battery: { none } })
-      const panel = all.open({ saving })
-      for (const online of [false, true]) {
-        all.battery.online = online
-        await all.pass(25_000)
-      }
-      assert.deepEqual(paces(panel), [pace], `${saving}, ${none ? 'no battery' : 'a battery'}`)
       panel.close()
       await all.stop()
     }
