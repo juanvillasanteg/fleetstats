@@ -26,6 +26,7 @@ import { osLocales } from './language.ts'
 import { sshReader } from './ssh.ts'
 import { sshAliases } from './ssh-aliases.ts'
 import { readBefore, type SshDeps } from './ssh-hosts.ts'
+import { windowsReader } from './ssh-windows.ts'
 import { readWindowsAbout } from './win-about.ts'
 import { PowerShellHost } from './win-host.ts'
 import { WindowsOwners } from './win-owners.ts'
@@ -71,6 +72,7 @@ export function steadyClock(wall: () => number = Date.now, mono: () => number = 
 
 const realSsh: SshDeps = {
   reader: (to) => sshReader(to, pluginVersion()),
+  windowsReader,
   aliases: () => sshAliases(),
   before: () => readBefore()
 }

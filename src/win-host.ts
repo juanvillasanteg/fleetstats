@@ -140,7 +140,11 @@ export const OWN_MODULES = String.raw`$env:PSModulePath = $PSHOME + '\Modules'`
  * category's instances are walked with GetEnumerator, never `.Values`, which PowerShell may read
  * as the entry of that name (a process called `values`, say).
  */
-export const HOST_SCRIPT = String.raw`
+export const HOST_SCRIPT = hostScript()
+
+/** The same script, with `more` questions: a function for each and the line that asks it (src/ssh-windows.ts). */
+export function hostScript(more: { functions: string; answers: string } = { functions: '', answers: '' }): string {
+  return String.raw`
 ${OWN_MODULES}
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -466,7 +470,7 @@ function FmProc {
   }
   '{' + $q + 't' + $q + ':' + $t + ',' + $q + 'p' + $q + ':[' + ($rows -join ',') + ']}'
 }
-
+${more.functions}
 $out.WriteLine('ready')
 $out.Flush()
 while ($true) {
@@ -491,7 +495,7 @@ while ($true) {
       'pow' { $r = FmPow }
       'speed' { $r = FmSpeed }
       'vms' { $r = FmVms }
-      'find' { $r = FmFind }
+      'find' { $r = FmFind }${more.answers}
     }
   } catch {
     $r = $null
@@ -507,6 +511,7 @@ while ($true) {
   $out.Flush()
 }
 `.trim()
+}
 
 /** Before the script: no banner, no profile (a person's own could print or take seconds), no
  *  prompt ever, and `-Command` with the script as plain text. Never `-EncodedCommand`, which
@@ -616,6 +621,9 @@ export function stallLimitOf(command: string): number {
 export const HOST_LINE_MAX = 4 * 1024 * 1024
 /** Requests that may wait at once; each reader asks for one thing at a time, so a handful do. */
 export const HOST_QUEUE_MAX = 32
+/** Lines that are no answer, since it was last asked something: PowerShell may print some by itself, and one of another
+ *  computer (src/ssh-windows.ts) could go on for ever, where each costs as much as an answer. */
+export const HOST_ODD_LINES_MAX = 50
 /** No request may wait longer than this, whatever it asks for. */
 const TIMEOUT_MAX_MS = 10 * 60_000
 /** A command is one plain word, so a request can never carry a second line. */
@@ -632,7 +640,7 @@ type Waiting = { command: string; timeoutMs: number; resolve: (answer: HostAnswe
 /**
  * One resident powershell.exe running HOST_SCRIPT, started with the first request. Requests are
  * answered one at a time, in order but for those that go `ahead`. The process is killed when an
- * answer does not come in time or a line runs past HOST_LINE_MAX, and on `stop()`; whenever it goes,
+ * answer does not come in time, a line runs past HOST_LINE_MAX or too many are no answer, and on `stop()`; whenever it goes,
  * by itself or not, everything waiting is answered null, and requests are answered null without
  * starting anything until a growing pause is over. `request` never rejects and never throws. On any
  * other platform nothing is started and every answer is null.
@@ -643,9 +651,18 @@ export class PowerShellHost {
   private readonly platform: string
   private readonly file: string
   private readonly env: NodeJS.ProcessEnv
+  /** Where there is one, it is who asks that says when another may be started, and there is no pause here. */
+  private readonly mayStart: (() => boolean) | undefined
+  /** The questions that are never left alone. */
+  private readonly needed: readonly string[]
+  private readonly startMaxMs: number
   private child: HostChild | null = null
   private decoder = new StringDecoder('utf8')
-  private buffer = ''
+  /** What has come of a line, and how long that is. */
+  private parts: string[] = []
+  private size = 0
+  /** How many have come that are no answer (HOST_ODD_LINES_MAX). */
+  private odd = 0
   /** Whether this process has started: it has said so, or answered. */
   private ready = false
   /** Whether it has answered anything. */
@@ -670,7 +687,10 @@ export class PowerShellHost {
   private stopped = false
   private readonly mono: () => number
 
-  constructor(deps: { spawn?: SpawnHost; timers?: Timers; platform?: string; env?: NodeJS.ProcessEnv; mono?: () => number } = {}) {
+  constructor(deps: { spawn?: SpawnHost; timers?: Timers; platform?: string; env?: NodeJS.ProcessEnv; mono?: () => number; mayStart?: () => boolean; needed?: readonly string[]; startMaxMs?: number } = {}) {
+    this.mayStart = deps.mayStart
+    this.needed = deps.needed ?? []
+    this.startMaxMs = deps.startMaxMs ?? HOST_START_MAX_MS
     this.mono = deps.mono ?? (() => performance.now())
     this.spawnHost = deps.spawn ?? realSpawnHost
     this.timers = deps.timers ?? realTimers
@@ -683,6 +703,11 @@ export class PowerShellHost {
   /** Whether a PowerShell process is running now. */
   get running(): boolean {
     return this.child !== null
+  }
+
+  /** Whether it runs, and PowerShell has said that it started. */
+  get isReady(): boolean {
+    return this.child !== null && this.ready
   }
 
   /**
@@ -742,6 +767,7 @@ export class PowerShellHost {
   /** Writes the next waiting request, starting PowerShell first when none runs. */
   private send(): void {
     if (this.active || this.queue.length === 0) return
+    if (!this.child && this.mayStart?.() === false) return this.release()
     if (!this.child && !this.start()) {
       // Nothing started at all: as barren as a process that never answered.
       this.ready = this.answered = false
@@ -752,6 +778,7 @@ export class PowerShellHost {
     const next = this.queue.shift()
     if (!child || !next) return
     const id = this.nextId++
+    this.odd = 0
     this.active = { ...next, id, timer: null, sentAt: this.mono() }
     this.limit(next.timeoutMs + (this.ready ? this.firstRunMs(next.command) : this.startMs))
     try {
@@ -777,7 +804,7 @@ export class PowerShellHost {
       if (this.ready) {
         const stalls = (this.stalls.get(active.command) ?? 0) + 1
         this.stalls.set(active.command, stalls)
-        if (stalls >= stallLimitOf(active.command)) {
+        if (stalls >= stallLimitOf(active.command) && !this.needed.includes(active.command)) {
           // Ten minutes the first time (it may have been a bad moment), an hour after that.
           const before = this.refusals.get(active.command) ?? 0
           this.refusals.set(active.command, before + 1)
@@ -814,7 +841,6 @@ export class PowerShellHost {
     child.stdout.on('data', (chunk) => this.take(child, chunk))
     this.child = child
     this.decoder = new StringDecoder('utf8')
-    this.buffer = ''
     this.ready = false
     this.answered = false
     this.warm.clear()
@@ -822,23 +848,22 @@ export class PowerShellHost {
     return true
   }
 
-  /** Output arrives in pieces that need not end where a line, or even a character, does. */
+  /** Output arrives in pieces that need not end where a line, or even a character, does. Each is looked at once,
+   *  however small: over SSH the host chooses them. */
   private take(child: HostChild, chunk: Buffer | string): void {
     if (this.child !== child) return
-    this.buffer += typeof chunk === 'string' ? chunk : this.decoder.write(chunk)
-    for (;;) {
-      const end = this.buffer.indexOf('\n')
-      if (end === -1) break
-      const line = this.buffer.slice(0, end)
-      this.buffer = this.buffer.slice(end + 1)
-      if (line.length > HOST_LINE_MAX) {
-        this.failed()
-        return
-      }
+    const lines = (typeof chunk === 'string' ? chunk : this.decoder.write(chunk)).split('\n')
+    for (const [i, text] of lines.entries()) {
+      this.parts.push(text)
+      this.size += text.length
+      if (this.size > HOST_LINE_MAX) return this.failed()
+      if (i === lines.length - 1) return
+      const line = this.parts.join('')
+      this.parts = []
+      this.size = 0
       this.answer(line)
       if (this.child !== child) return
     }
-    if (this.buffer.length > HOST_LINE_MAX) this.failed()
   }
 
   private started(): void {
@@ -861,7 +886,11 @@ export class PowerShellHost {
     const space = text.indexOf(' ')
     // Any line but the answer waited for is dropped: one for a request already given up on, or
     // something PowerShell printed by itself.
-    if (!active || space < 1 || text.slice(0, space) !== String(active.id)) return
+    if (!active || space < 1 || text.slice(0, space) !== String(active.id)) {
+      this.odd += 1
+      if (this.odd > HOST_ODD_LINES_MAX) this.failed()
+      return
+    }
     this.timers.clearTimeout(active.timer)
     this.active = null
     if (!this.ready) this.started()
@@ -896,10 +925,10 @@ export class PowerShellHost {
     // A process that was only slow (a disk busy after sign-in) is not one that cannot run: only
     // one that ended, or never started, without a word counts towards giving up.
     if (!this.answered && !timedOut) this.barren += 1
-    if (!this.ready && timedOut) this.startMs = Math.min(HOST_START_MAX_MS, this.startMs * 2)
+    if (!this.ready && timedOut) this.startMs = Math.min(this.startMaxMs, this.startMs * 2)
     this.kill()
     this.release()
-    if (this.stopped || this.pause !== null) return
+    if (this.stopped || this.pause !== null || this.mayStart) return
     if (lasted) this.restartDelay = HOST_RESTART_MIN_MS
     const delay = this.barren >= HOST_GIVE_UP_STARTS ? HOST_GIVE_UP_MS : this.restartDelay
     this.restartDelay = Math.min(HOST_RESTART_MAX_MS, this.restartDelay * 2)
@@ -919,7 +948,8 @@ export class PowerShellHost {
   private kill(): void {
     const child = this.child
     this.child = null
-    this.buffer = ''
+    this.parts = []
+    this.size = 0
     if (!child) return
     try {
       child.kill('SIGKILL')

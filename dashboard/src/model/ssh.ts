@@ -134,6 +134,8 @@ function problemsOn(windows: boolean): Record<SshProblem, Problem> {
     'bad-key': { icon: 'key', terminal: true, look: [['files', 'ssh.bad-key.there'], ['security', 'ssh.bad-key.others'], ['key', 'ssh.bad-key.private']] },
     'not-supported': { icon: 'terminal', look: [['plug', 'ssh.not-supported.windows', 'ssh.not-supported.windows.do'], ['terminal', 'ssh.not-supported.unix', 'ssh.not-supported.unix.do']], more: ['ssh.not-supported.more'] },
     broken: { icon: 'network', look: [['network', 'ssh.broken.network'], ['cpu', 'ssh.broken.busy'], ['bug', 'ssh.broken.report']], more: ['ssh.broken.more'] },
+    'no-windows': { icon: 'terminal', look: [['terminal', 'ssh.no-windows.interop'], ['files', 'ssh.no-windows.mount']] },
+    'no-powershell': { icon: 'terminal', look: [['security', 'ssh.no-powershell.allowed']] },
     unclear: { icon: 'terminal', terminal: true, look: [['terminal', 'ssh.unclear.says']] }
   }
 }

@@ -4,7 +4,8 @@
 // comes, compares it with what this computer reads of itself without SSH, and exits 1 when
 // something is missing or wrong. Then it connects as to a host that is written in the panel, with its port and
 // its key, and makes the connection fail in each way it can, for what that `ssh` writes to be told apart
-// (problemIn, src/ssh.ts). On a busy computer it goes on until all
+// (problemIn, src/ssh.ts). In a WSL that can start the programs of its Windows, that Windows is read through it too, and
+// compared with what the same PowerShell says without SSH. On a busy computer it goes on until all
 // has come: a figure that is late is not a wrong one.
 //
 //   node tools/smoke-ssh.ts
@@ -25,12 +26,15 @@ import { decodeBeacon } from '../src/beacon.ts'
 import { readCpuName } from '../src/cpu-name.ts'
 import { readLinuxAbout } from '../src/linux-about.ts'
 import { parseProcStat, pidsOf } from '../src/linux-processes.ts'
-import { createWslHostTemp, LinuxSystemReader, linuxSystemRunBounded } from '../src/linux-system.ts'
+import { createWslHostTemp, isWslRelease, LinuxSystemReader, linuxSystemRunBounded, WSL_POWERSHELL_PATH } from '../src/linux-system.ts'
 import { isAppleChip, readMacAbout } from '../src/mac-about.ts'
 import { MacSystemReader, SYSTEM_CADENCE, systemRunBounded } from '../src/mac-system.ts'
 import type { Adapter, MacSystem, NetCount, SshTo } from '../src/model.ts'
 import { decodeProcessLine } from '../src/process-line.ts'
+import { NOT_THERE, parseOnce, parseOs, WINDOWS_HOST_SCRIPT, windowsReader } from '../src/ssh-windows.ts'
 import { problemOf, sshReader, startSsh, type StartSsh } from '../src/ssh.ts'
+import { HOST_FLAGS, PowerShellHost } from '../src/win-host.ts'
+import { WindowsSystemReader } from '../src/win-system.ts'
 import { alive, onScreen, until } from '../test/helpers.ts'
 import { check, checkAll, LastTwo, ownCpu, ownMemory, patient, run, settled, sleep, startChild, startOf, used, within, work, type Verdict } from './smoke.ts'
 
@@ -365,6 +369,7 @@ async function main(): Promise<void> {
     one.close()
     check(came === os.hostname(), `one that is written, with its port and its key, at ${address}${came === os.hostname() ? '' : `: it says ${came}`}`)
   }
+  if (!mac) await windowsOfThis()
   if (!own.includes('::1')) console.log('     this computer has no IPv6, so nothing has been read over it')
 
   // Its port is chosen only now: one that was free at the start may be of another program by this time.
@@ -386,6 +391,72 @@ async function main(): Promise<void> {
   const more = await left()
   check(more === 0, `and nothing of those either (${more})`)
   if (mistold) console.log(`     what sshd wrote:\n${unnamed(said).trim()}`)
+}
+
+/** How many PowerShells the connections have here. */
+const powershells = (): number => onHost().filter((pid) => {
+  try {
+    return readFileSync(`/proc/${pid}/comm`, 'utf8').startsWith('powershell')
+  } catch {
+    return false
+  }
+}).length
+
+/** The Windows of this WSL, read through it as that of another would be. What is true is said by the same PowerShell,
+ *  started here without SSH. */
+async function windowsOfThis(): Promise<void> {
+  if (!isWslRelease(os.release()) || !existsSync(WSL_POWERSHELL_PATH)) return console.log('     this is not a WSL with its Windows at hand, so no Windows has been read through one')
+  const direct = new PowerShellHost({ platform: 'win32', env: {}, spawn: () => spawn(WSL_POWERSHELL_PATH, [...HOST_FLAGS, WINDOWS_HOST_SCRIPT], { stdio: ['pipe', 'pipe', 'ignore'] }) })
+  const wsl = connect()
+  const windows = windowsReader(wsl)
+  let running: number[] = []
+  try {
+    // Each starts a PowerShell, all at once.
+    const [said] = await Promise.all([direct.request('once', 60_000), wsl.read(false, onScreen()), windows.read(false, onScreen())])
+    const once = parseOnce(said)!
+    const system = new WindowsSystemReader({ platform: 'win32', host: direct, statfs: null, env: { SystemDrive: once.drive }, exec: NOT_THERE })
+    const asked = here.at(-1)!.system
+    let verdicts: Verdict[] = []
+    for (let i = 0; i < 4 || !settled(verdicts); i += 1) {
+      if (i > 0) await sleep(1_500)
+      const before = parseOs(await direct.request('os', 60_000))!
+      const [linux, lines] = await Promise.all([wsl.read(false, onScreen()), windows.read(true, onScreen())])
+      await system.refresh(onScreen())
+      const after = parseOs(await direct.request('os', 60_000))!
+      const [beacon, itsWsl, now] = [decodeBeacon(lines.at(-1)!.line)!, decodeBeacon(linux.at(-1)!.line)!.system ?? NOTHING, system.snapshot()!]
+      const rows = lines.length > 1 ? decodeProcessLine(lines[0]!.line, null, true)?.rows : undefined
+      const { net, disk, gpu, battery, temp, power, speed } = beacon.system ?? NOTHING
+      const alike = (a: unknown, b: unknown): true | null => isDeepStrictEqual(a ?? null, b ?? null) || null
+      const alikeThere = (a: unknown, b: unknown): true | null => alike(isNumber(a), isNumber(b))
+      const disks = (one: typeof disk) => one?.volumes?.map(({ name, totalBytes, main }) => [name, totalBytes, main])
+      verdicts = [
+        { ok: beacon.platform === 'win32' && beacon.hostname === once.name && beacon.release === once.release && beacon.arch === once.arch, what: 'its Windows: which one it is' },
+        { ok: beacon.about ? beacon.about.system !== undefined : null, what: 'its Windows: what computer it is' },
+        { ok: beacon.perCore ? beacon.perCore.length === once.processors && isNumber(beacon.cpu) && isNumber(beacon.cpuSystem) : null, what: `its Windows: the processor, with ${beacon.cores} cores` },
+        { ok: within(beacon.uptimeSec, [before.upMs / 1_000, after.upMs / 1_000], 0, 2), what: 'its Windows: for how long it has been on' },
+        { ok: beacon.memTotal === after.total && within(beacon.memFree, [before.free, after.free], 0.1), what: 'its Windows: the memory' },
+        { ok: isNumber(net?.rxBytesPerSec) ? alike(net?.iface, now.net?.iface) : null, what: 'its Windows: the network' },
+        { ok: isNumber(disk?.readBytesPerSec) ? alike(disks(disk), disks(now.disk)) : null, what: `its Windows: the disks (${disk?.volumes?.length})` },
+        { ok: alike(gpu?.name, now.gpu?.name) && alike(battery?.present, now.battery?.present), what: 'its Windows: the GPU and the battery' },
+        // This WSL has asked its Windows for them too, above, in the way there is without all this.
+        { ok: alikeThere(temp?.cpuC, asked.temp?.cpuC) && alikeThere(power?.cpuW, asked.power?.cpuW) && alike(speed?.baseMhz, asked.speed?.baseMhz), what: 'its Windows: temperature, power and speed' },
+        { ok: rows ? rows.length > 20 && rows.every(({ name }) => name !== '' && !/[\\/]/.test(name)) : null, what: `its Windows: the processes (${rows?.length})` },
+        { ok: alikeThere(itsWsl.temp?.cpuC, temp?.cpuC) && alikeThere(itsWsl.power?.cpuW, power?.cpuW) && alike(itsWsl.speed?.baseMhz, speed?.baseMhz), what: 'its Windows: it tells the WSL the same' },
+        // What `nvidia-smi` says in the WSL, which can be of a reading later.
+        { ok: alikeThere(temp?.gpuC, itsWsl.temp?.gpuC) && alikeThere(power?.gpuW, itsWsl.power?.gpuW) && (temp?.gpuC == null || within(temp.gpuC, [itsWsl.temp!.gpuC!], 0, 10)), what: `its Windows: it is told by the WSL of an NVIDIA GPU${temp?.gpuC == null ? ', and there is none' : ''}` }
+      ]
+    }
+    checkAll(verdicts)
+    const count = powershells()
+    check(count === 1, `its Windows: one PowerShell for both, once it has answered (${count})`)
+  } finally {
+    running = onHost()
+    wsl.close()
+    windows.close()
+    direct.stop()
+  }
+  const remain = await left(running)
+  check(remain === 0, `its Windows: nothing is left on the host (${remain} of ${running.length})`)
 }
 
 /** Without the name of who runs this, which `ssh` and `sshd` write: it may end up in a log that others read. */

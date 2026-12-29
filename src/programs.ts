@@ -339,12 +339,12 @@ export const PROGRAMS: readonly Program[] = [
 /** What the script for a host over SSH can run there (src/ssh-scripts.ts). None of it is copied to
  *  the host or changes anything on it. */
 type HostScript = {
-  on: 'Linux' | 'Mac'
+  on: 'Linux' | 'Mac' | 'the Windows of a WSL'
   /** The commands in the script, from the system's own folders. Those of the shell itself, such as
    *  `read` and `printf`, start nothing and are not here. */
   uses: readonly string[]
   /** The frameworks and functions in the scripts that `osascript` is given (MAC_HELPER_SCRIPT and, once, those
-   *  of MAC_ONCE). */
+   *  of MAC_ONCE), or what is in the one of PowerShell (WINDOWS_HOST_SCRIPT, src/ssh-windows.ts). */
   helper?: readonly string[]
   why: string
 }
@@ -354,6 +354,21 @@ export const OVER_SSH: readonly HostScript[] = [
     on: 'Linux',
     uses: ['/bin/sh', '/usr/bin/env', '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe', 'awk', 'df', 'grep', 'ip', 'ls', 'lscpu', 'readlink', 'sleep', 'uname'],
     why: "The same figures as on this computer when it runs Linux, from the same files: `grep` and `awk` read them, `ip` says its local addresses, only while the panel shows them, `ls` says whose a process is and the name of what it runs (`readlink` that name, with BusyBox), `df` how full a disk is, `lscpu` the name of an ARM processor, and `sleep` counts the time after which the script ends by itself. PowerShell only in WSL. It can also be asked for the programs of Linux and WSL above, and for no other."
+  },
+  {
+    on: 'the Windows of a WSL',
+    // In a connection of its own, and only once you have asked for the Windows of that WSL too.
+    uses: ['/bin/sh', '/usr/bin/env', '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe', 'grep', 'sleep', 'uname'],
+    helper: [
+      'New-Object', 'Where-Object', 'ForEach-Object', 'ConvertTo-Json', 'Add-Type', 'Get-CimInstance', 'New-CimInstance', 'Invoke-CimMethod', 'Win32_Volume', 'Win32_VideoController', 'Win32_PnPEntity', 'GetDeviceProperties',
+      'System.Diagnostics.PerformanceCounter', 'System.Diagnostics.PerformanceCounterCategory', 'System.Diagnostics.CounterSampleCalculator', 'System.Diagnostics.Process',
+      'System.Net.NetworkInformation.NetworkInterface', 'System.Net.NetworkInformation.IPGlobalProperties', 'System.Net.IPAddress', 'System.IO.DriveInfo', 'System.IO.DriveType',
+      'Microsoft.Win32.Registry', 'System.Windows.Forms.SystemInformation', 'Windows.Devices.Power.Battery', 'BatteryCycleCount',
+      'System.IO.StreamWriter', 'System.Text.UTF8Encoding', 'System.Collections.ArrayList', 'System.Collections.Generic.List',
+      // What Node says of a Windows by itself, and what that computer is.
+      'Microsoft.VisualBasic.Devices.ComputerInfo', 'System.Diagnostics.Stopwatch', 'Environment', 'GSA1_ACPIMethod', 'ZFCGetCurrentTemp', 'Win32_OperatingSystem', 'Win32_PhysicalMemory', 'Win32_PhysicalMemoryArray'
+    ],
+    why: "The same PowerShell as on this computer when it runs Windows, started by the WSL, with the same questions and some more: its memory, how long it has been on and how busy its processors are, its name, and what computer it is. `grep` looks whether the WSL can start the programs of its Windows. That PowerShell starts nothing and writes nothing there, and ends with the connection. It is asked for no other program."
   },
   {
     on: 'Mac',
