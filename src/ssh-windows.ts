@@ -55,9 +55,11 @@ import { WindowsSystemReader } from './win-system.ts'
 
 /**
  * What it is asked besides what this computer asks its own:
- *   os      what Node says of a computer that changes: for how long it has been on in ms (`t`), its memory, in all and
+ *   os      what Node says of a computer that changes: for how long it has been on in ms (`u`), its memory, in all and
  *           free (`m`), and how long each processor has worked for the programs, for the system and not at all, and how much
- *           of that of the system was for interrupts, in units of 100 ns, after its group and its number (`c`)
+ *           of that of the system was for interrupts, in units of 100 ns, after its group and its number (`c`). And when that
+ *           was, by its finest clock, in ms (`t`): the two are seconds apart after some days, and only the first is sure to
+ *           go on while the computer hibernates. Of that one there are only the last 32 bits here
  *   once    what does not: its name (`n`), its version (`v`), its architecture (`a`), its processor (`c`) and how many
  *           there are (`p`), and the drive that Windows is on (`d`)
  *   board   what the board's own sensor of the CPU says (`c`), as WSL_HOST_TEMP_ARGS has it (src/linux-system.ts)
@@ -80,7 +82,9 @@ function FmOs {
     }
   } catch { $rows.Clear() }
   $t = [long][Math]::Floor([System.Diagnostics.Stopwatch]::GetTimestamp() / ([System.Diagnostics.Stopwatch]::Frequency / 1000))
-  '{' + $q + 't' + $q + ':' + $t + ',' + $q + 'm' + $q + ':[' + $global:fmInfo.TotalPhysicalMemory + ',' + $global:fmInfo.AvailablePhysicalMemory + '],' + $q + 'c' + $q + ':[' + ($rows -join ',') + ']}'
+  $u = [long][Environment]::TickCount
+  $u += 4294967296 * [long][Math]::Max([int]($u -lt 0), [Math]::Round(($t - $u) / 4294967296))
+  '{' + $q + 't' + $q + ':' + $t + ',' + $q + 'u' + $q + ':' + $u + ',' + $q + 'm' + $q + ':[' + $global:fmInfo.TotalPhysicalMemory + ',' + $global:fmInfo.AvailablePhysicalMemory + '],' + $q + 'c' + $q + ':[' + ($rows -join ',') + ']}'
 }
 
 function FmOnce {
@@ -124,16 +128,16 @@ const ABOUT_PIECE = 400
 const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 const textIn = (value: unknown): string => (typeof value === 'string' ? value : '')
 
-type Os = { upMs: number; total: number; free: number; cores: CpuInfo['times'][] }
+type Os = { at: number; upMs: number; total: number; free: number; cores: CpuInfo['times'][] }
 
 /** The answer to `os`; null when it is none. Each processor has its group and its number, and they come in any order. */
 export function parseOs(answer: unknown): Os | null {
-  const { t, m, c } = record(answer)
+  const { t, u, m, c } = record(answer)
   const [total, free] = Array.isArray(m) ? m : []
-  if (!isCount(t) || !isCount(total) || total === 0 || !isCount(free) || free > total || !Array.isArray(c)) return null
+  if (!isCount(t) || !isCount(u) || !isCount(total) || total === 0 || !isCount(free) || free > total || !Array.isArray(c)) return null
   const rows = c.slice(0, MAX_CORES_KEPT).filter((row): row is number[] => Array.isArray(row) && row.length === 6 && row.every((n) => typeof n === 'number' && n >= 0 && n <= Number.MAX_VALUE))
   rows.sort(([group, number], [other, another]) => group! - other! || number! - another!)
-  return { upMs: t, total, free, cores: rows.map(([, , user, sys, idle, irq]) => ({ user: user! / 10_000, nice: 0, sys: sys! / 10_000, idle: idle! / 10_000, irq: irq! / 10_000 })) }
+  return { at: t, upMs: u, total, free, cores: rows.map(([, , user, sys, idle, irq]) => ({ user: user! / 10_000, nice: 0, sys: sys! / 10_000, idle: idle! / 10_000, irq: irq! / 10_000 })) }
 }
 
 type Known = { name: string; release: string; arch: string; cpu: string; processors: number; drive: string }
@@ -176,7 +180,7 @@ class WindowsReader implements RemoteReader, WindowsBeside {
   private stayedAt = 0
   /** What it said last of itself, and its own time then. */
   private os: Os | null = null
-  private upMs = 0
+  private at = 0
   private known: Known | null = null
   private readers: Readers | null = null
   /** What the Windows itself has been told of what its WSL asks for too, until that takes it. */
@@ -327,9 +331,9 @@ class WindowsReader implements RemoteReader, WindowsBeside {
       this.known ??= os && parseOnce(await this.host.request('once', ASK_MS))
       if (!os || !this.known) throw new SshFailure(this.problem ?? 'broken', 'its Windows gave no reading')
       this.problem = null
-      const { run, sampler, list } = this.readersOf(this.known, os.upMs)
+      const { run, sampler, list } = this.readersOf(this.known, os.at)
       this.os = os
-      this.upMs = os.upMs
+      this.at = os.at
       const [table] = await Promise.all([processes ? list.publishTable() : null, sampler.prepare(watched)])
       return this.lines.of(run, { sample: sampler.sample(), table }, processes, `${placeOf(this.to)} windows`)
     } catch (error) {
@@ -341,8 +345,8 @@ class WindowsReader implements RemoteReader, WindowsBeside {
   }
 
   /** The same for as long as it is on and is the same computer. They work out rates by its own time. */
-  private readersOf(known: Known, upMs: number): Readers {
-    if (this.readers?.name === known.name && upMs >= this.upMs) return this.readers
+  private readersOf(known: Known, at: number): Readers {
+    if (this.readers?.name === known.name && at >= this.at) return this.readers
     if (this.readers) this.pc = null
     // Nothing has been read yet for the first reading to be compared with.
     this.os = null
@@ -352,7 +356,7 @@ class WindowsReader implements RemoteReader, WindowsBeside {
       totalmem: () => this.os?.total ?? 0,
       freemem: () => this.os?.free ?? 0,
       loadavg: () => [0, 0, 0],
-      uptime: () => this.upMs / 1_000,
+      uptime: () => (this.os?.upMs ?? 0) / 1_000,
       hostname: () => known.name,
       platform: () => 'win32',
       arch: () => known.arch,
@@ -365,12 +369,12 @@ class WindowsReader implements RemoteReader, WindowsBeside {
       ask: (command, timeoutMs, ahead) => this.host.ask(command, timeoutMs, ahead),
       refusing: (command) => this.host.refusing(command)
     }
-    const system = new WindowsSystemReader({ platform: 'win32', host, mono: () => this.upMs, statfs: null, env: { SystemDrive: known.drive }, exec: NOT_THERE })
+    const system = new WindowsSystemReader({ platform: 'win32', host, mono: () => this.at, statfs: null, env: { SystemDrive: known.drive }, exec: NOT_THERE })
     const about = new AboutReader(async () => windowsAboutIn(await this.askPc()))
     this.readers = {
       run: randomBytes(4).toString('hex'),
       name: known.name,
-      sampler: new LocalSampler(source, null, () => this.upMs, {}, system, about),
+      sampler: new LocalSampler(source, null, () => this.at, {}, system, about),
       list: new WindowsProcessSampler({ platform: 'win32', host, cores: () => known.processors })
     }
     return this.readers

@@ -170,12 +170,14 @@ export function linuxHost(clock: { up: number; boot?: string }, over: Record<str
 }
 
 /** What the Windows of a WSL answers to its PowerShell, `up` seconds after it was turned on: two processors, the first
- *  busy all the time, a fifth of it for the system, and the other half of it. */
-export function windowsHost(clock: { up: number; name?: string }, over: Record<string, string | null> = {}) {
+ *  busy all the time, a fifth of it for the system, and the other half of it. `slept`: for how many of those it was
+ *  hibernating, when its finest clock and its counters do not go on. */
+export function windowsHost(clock: { up: number; slept?: number; name?: string }, over: Record<string, string | null> = {}) {
   return answering((command) => {
-    const { up, name = 'example-pc' } = clock
+    const { slept = 0, name = 'example-pc' } = clock
+    const up = clock.up - slept
     const ticks = (seconds: number): number => Math.round(seconds * 1e7)
-    if (command === 'os') return JSON.stringify({ t: Math.round(up * 1_000), m: [64 * 2 ** 30, 40 * 2 ** 30], c: [[0, 1, ticks(up / 2), 0, ticks(up / 2), 0], [0, 0, ticks(up * 0.8), ticks(up * 0.2), 0, 0]] })
+    if (command === 'os') return JSON.stringify({ t: Math.round(up * 1_000), u: Math.round(clock.up * 1_000), m: [64 * 2 ** 30, 40 * 2 ** 30], c: [[0, 1, ticks(up / 2), 0, ticks(up / 2), 0], [0, 0, ticks(up * 0.8), ticks(up * 0.2), 0, 0]] })
     if (command === 'once') return JSON.stringify({ n: name, v: '10.0.26100.0', a: 'AMD64', c: 'Example CPU 2-Core Processor   ', p: 2, d: 'C:' })
     if (command === 'pc') return JSON.stringify({ ...WINDOWS_PC, s: 'Microsoft Windows 11 Pro', v: '25H2' })
     if (command === 'net' || command === 'nic') return JSON.stringify({ n: 'Ethernet 3', rx: Math.round(up * 5_000), tx: Math.round(up * 500), k: '1 2 3 4 5 6' })

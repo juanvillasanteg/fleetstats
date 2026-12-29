@@ -93,6 +93,17 @@ describe('what is read of it', () => {
     it.close()
   }))
 
+  test('says for how long it has been on as Windows does, and its rates by a clock that does not jump', () => inStoppedTime(async (time) => {
+    const clock = { up: 9_000, slept: 0 }
+    const it = both(computer({ windows: windowsHost(clock).answers }))
+    const { run, uptimeSec } = figures((await it.read(time, 4, [clock])).windows)
+    clock.up += 3_600
+    clock.slept = 3_600
+    const later = figures((await it.read(time, 1, [clock])).windows)
+    assert.deepEqual([later.run, later.uptimeSec - uptimeSec, later.system?.net?.rxBytesPerSec], [run, 3_605, 5_000])
+    it.close()
+  }))
+
   test('begins again when it has started again or is another computer, and goes on after a cut', () => inStoppedTime(async (time) => {
     const clock: { up: number; name?: string } = { up: 9_000 }
     const from = computer({ windows: windowsHost(clock).answers })
@@ -114,9 +125,9 @@ describe('what is read of it', () => {
   }))
 
   test('an answer that is not one says nothing', () => {
-    const good = { t: 5, m: [10, 5], c: [[0, 0, 1, 1, 1, 1]] }
+    const good = { t: 5, u: 5, m: [10, 5], c: [[0, 0, 1, 1, 1, 1]] }
     assert.equal(parseOs(good)?.cores.length, 1)
-    for (const wrong of [null, 'x', [], {}, { ...good, t: -1 }, { ...good, t: '5' }, { ...good, m: [10] }, { ...good, m: [5, 10] }, { ...good, m: [0, 0] }, { ...good, c: 'x' }]) assert.equal(parseOs(wrong), null, JSON.stringify(wrong))
+    for (const wrong of [null, 'x', [], {}, { ...good, t: -1 }, { ...good, t: '5' }, { ...good, u: -1 }, { ...good, u: undefined }, { ...good, m: [10] }, { ...good, m: [5, 10] }, { ...good, m: [0, 0] }, { ...good, c: 'x' }]) assert.equal(parseOs(wrong), null, JSON.stringify(wrong))
     assert.deepEqual(parseOs({ ...good, c: [[0, 0, 1], 'x', null, [0, 0, 1, 1, 1, '1'], [0, 0, -1, 1, 1, 1]] })?.cores, [], 'without the figures of its cores')
     const once = { n: 'pc', v: '10.0.1.0', a: 'ARM64', c: 'x', p: 4, d: 'C:' }
     assert.deepEqual([parseOnce(once)?.release, parseOnce(once)?.arch], ['10.0.1', 'arm64'])
