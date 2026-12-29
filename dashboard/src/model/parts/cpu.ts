@@ -67,7 +67,7 @@ export const cpu: PartView = {
     return {
       figure: chart?.figure ?? null,
       note: chart?.note ?? noteOf(),
-      blocks: [...(pair ? pairGraph(pair, { height: HEIGHT, axes: true, leads: true, under: 'now' }) : graph(chart, HEIGHT)), ...(loads?.length ? [{ kind: 'coresNow', loads, groups: groupsOf(machine) } as const] : [])]
+      blocks: [...(pair ? pairGraph(pair, { height: HEIGHT, axes: true, leads: true, under: 'now', highest: true }) : graph(chart, HEIGHT, { highest: true })), ...(loads?.length ? [{ kind: 'coresNow', loads, groups: groupsOf(machine) } as const] : [])]
     }
   },
 

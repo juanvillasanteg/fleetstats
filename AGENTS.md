@@ -29,7 +29,7 @@ These are settled. Do not reopen them while working on something else.
 - Bars and blue come first. Lines, pixels and the other palettes are a choice in Settings, and change every graph at once. Each palette is the same in the overview and inside a host.
 - What the network has moved each day is the exception: it is bars in every style, because a day is an amount and there is nothing between it and the next one.
 - Two tones in a bar are two parts of a whole, as User and System of the CPU. Only what fills up, as the memory, has an edge stronger than what is under it.
-- How high something got in the time of a bar is drawn only for who asks for it in Settings: over the bar, in the same grey in every palette. It has its name on the page and in the panels, and none in the overview, where whoever asked for it knows what it is. That grey is as light as System in most palettes, so a pixel of the card is left between them; in the palette of the greys the tones move, only while it is on. What is said on pointing at a bar is the same without it.
+- How high something got in the time of a bar is drawn only for who asks for it in Settings: over the bar, in the same grey in every palette. It has its name once on the page, beside User and System, and once in each panel, under the first graph that has it, and none in the overview, where whoever asked for it knows what it is. That grey is as light as System in most palettes, so a pixel of the card is left between them; in the palette of the greys the tones move, only while it is on. What is said on pointing at a bar is the same without it.
 - The CPU of the overview is drawn as on the page of its host, and which part is which is told only there.
 - What touches in a graph can be told apart by how light it is, in every palette, style and theme: `interactions.ts` measures it.
 - Red is only a warning: something is over its limit, or the key of a host over SSH has changed. Temperatures have no limit, because each chip has its own.
@@ -58,6 +58,7 @@ These are settled. Do not reopen them while working on something else.
 - `on()` in that file opens the panel with no animations, unless a test is about something that moves, with `calm: false`. Everything that moves is in its list `motions`, whose tests fail if it does not get to its end. What is new goes there.
 - **In what Orca runs it in:** `node tools/in-orca.ts <script>` runs a script in the program of the `orca` on the PATH, and fails if that is not Bun. It has no test runner: `npm run test:bun` runs the unit tests in the public Bun, which has to be installed, in the version that `.github/bun.sh` names.
 - **One file or one test:** `npm run test:one -- --test-name-pattern="a timeout" test/cli.test.ts`. In the browser, once the panel is built: `node --test --test-name-pattern="keeps its order" dashboard/dev/interactions.ts`.
+- **Part of the browser tests:** `PART=2/4 npm run test:panel` runs the second of every four. So does the CI, each part on a machine of its own. A new file of them takes `test` from `dashboard/dev/parts.ts` and goes in `test:panel`.
 
 Before calling something done:
 
@@ -72,12 +73,14 @@ Before calling something done:
 
 `.github/workflows/ci.yml` runs on GitHub's machines, with the release of Orca that `.github/orca.sh` names:
 
-- **On Linux**: what is published, which has to work by itself, with its manifest and what it takes, the types, the unit tests, with every shell a host may have as its `sh`, the browser tests, that `dashboard/dist` is what its source builds, `tools/smoke-system.ts`, and `tools/smoke-ssh.ts` there and in a container with BusyBox.
+- **On Linux**: what is published, which has to work by itself, with its manifest and what it takes, the types, the unit tests, with every shell a host may have as its `sh`, the browser tests, in parts on several machines, that `dashboard/dist` is what its source builds, `tools/smoke-system.ts`, and `tools/smoke-ssh.ts` there and in a container with BusyBox.
 - **In the oldest Orca that the manifest asks for**, on Linux, and not in that of `.github/orca.sh`: `.github/try-oldest.sh` installs what is published there and opens its panel.
 - **On Windows, on Windows and Linux with ARM processors, and on Macs with Apple and Intel ones**: the unit tests and `tools/smoke-system.ts`, and on all but Windows `tools/smoke-ssh.ts`.
 - **In what Orca runs the plugin in, too**: each of those two tools wherever it runs in Node, but for the container, and the unit tests in Bun on Linux, Windows and an Intel Mac. `.github/bun.sh` stops if that Bun is not the one inside Orca.
 
 It runs on each pull request, on `main` and by hand on any branch: `gh workflow run ci.yml --ref <branch>`. Only a release and its rehearsal have the Mac with Apple silicon: GitHub does not always have one to give, and a run that does not get it ends as failed. Before a change to what is read on a Mac is merged, ask for it by hand, with `-f without=none`. The machines with ARM are in every run, because GitHub has them as soon as the others.
+
+A pull request can be merged only once some of these jobs, by their names, have gone well. "Linux, and the panel" is one of them, and stands for the job of Linux and every part of the panel.
 
 It does not check the panel inside Orca, but for that it opens in the oldest one, a paired host, SSH over a network or from Windows, or what a virtual machine does not have: a GPU, a battery and most sensors. Those need a real computer.
 
