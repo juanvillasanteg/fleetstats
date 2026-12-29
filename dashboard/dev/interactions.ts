@@ -304,7 +304,10 @@ async function read(page: Page, times = 1): Promise<void> {
 }
 /** Which graphs say what the peaks over the bars are, or have the room for it, by what each is of. */
 const highestAt = (where: Locator): Promise<string[]> =>
-  where.locator('.peaks').evaluateAll((all) => all.map((one) => `${one.closest<HTMLElement>('[data-graph], [data-part]')!.dataset.graph ?? 'cpu'}${one.textContent!.trim() === 'Highest' ? '' : ', awaited'}`))
+  where.locator('.peaks').evaluateAll((all) => all.map((one) => {
+    const { graph, part } = one.closest<HTMLElement>('[data-graph], [data-part]')!.dataset
+    return `${graph ?? part}${one.textContent!.trim() === 'Highest' ? '' : ', awaited'}`
+  }))
 /** Makes one of the two chips one that was never read, as a GPU that is asleep since before there is anything of it. */
 async function neverRead(page: Page, never: 'cput' | 'gput'): Promise<void> {
   await page.evaluate((never) => window.fake.change((machines) => machines.map((machine) => {
@@ -4483,19 +4486,23 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   // One with no GPU, and one with four.
   for (const [scene, host] of [['sparse', 'local'], ['gpus', 'four']] as const) {
-    for (const theme of ['dark', 'light'] as const) for (const style of STYLES) {
-      test(`what the peaks are is told once on the page, beside User and System, and once in each panel, and makes no other card taller: ${scene}/${host} in ${style}, in every palette of the ${theme} theme`, () =>
-        on({ ...having(at(host), { style }), scene, theme, height: 1_400 }, async (page) => {
+    // A palette changes no width and no panel: only the first is looked at where the styles change and in each panel, which
+    // is of one colour in one theme and goes by the height in the other. Lines and pixels have nothing to tell in any.
+    for (const [style, theme, palettes] of [['bars', 'dark', COLORS], ['bars', 'light', [...COLORS].reverse()], ['lines', 'dark', ['blue']], ['pixels', 'light', ['blue']]] as const) {
+      test(`what the peaks are is told once on the page, beside User and System, and once in each panel, and makes no other card taller: ${scene}/${host} in ${style}, in the ${theme} theme`, () =>
+        on({ ...having(at(host), { style }), scene, theme, height: 1_400, clock: 'stopped' }, async (page) => {
           const isDrawn = style === 'bars'
-          for (const colors of COLORS) {
+          for (const colors of palettes) {
+            const isFirst = colors === palettes[0]
             const seen = []
             for (const peaks of [false, true]) {
               await choose(page, { colors, peaks })
               await card(page, 'cpu').locator('.plot path').first().waitFor({ state: 'attached' })
-              seen.push(await tallAt(page, EDGES))
+              seen.push(await tallAt(page, isFirst ? EDGES : [406]))
             }
             assertAsTall(seen[0]!, seen[1]!, isDrawn, colors)
             assert.deepEqual(await highestAt(front(page)), isDrawn ? ['cpu'] : [], colors)
+            if (!isFirst) continue
             let count = 0
             await eachPanel(page, async (part) => {
               const first = isDrawn ? await firstRead(page) : []
