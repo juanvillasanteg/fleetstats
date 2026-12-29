@@ -24,8 +24,9 @@ import type { Theme } from './themes.ts'
 
 const root = (path: string): string => fileURLToPath(new URL(`../../${path}`, import.meta.url))
 /** What of the panel is on screen. The page of a host is higher than a picture, so it
- *  is in two parts: the cards that fit in it, as in any other, and the `rest`. */
-type View = { scene: Scene; host?: string; part?: string; rest?: true }
+ *  is in two parts: the cards that fit in it, as in any other, and the `rest`. Of a component's panel, a stretch may be
+ *  chosen: from where to where in its first graph, as parts of its width. */
+type View = { scene: Scene; host?: string; part?: string; rest?: true; stretch?: readonly [number, number] }
 /** That of the cover, which stands for FleetStats and has nobody else's logo, and the hosts of it that are there. */
 export const COVER = { view: { scene: 'desk' } satisfies View, hosts: ['Windows', 'render-box'] }
 const FLEET: View[] = [{ scene: 'desk' }, { scene: 'desk', host: 'linux-amd' }, { scene: 'desk', host: 'linux-amd', rest: true }]
@@ -33,7 +34,7 @@ const FLEET: View[] = [{ scene: 'desk' }, { scene: 'desk', host: 'linux-amd' }, 
 const SHOTS: { name: string; theme: Theme; views: View[] }[] = [
   { name: 'fleet-dark', theme: 'dark', views: FLEET },
   { name: 'fleet-light', theme: 'light', views: FLEET },
-  { name: 'details-dark', theme: 'dark', views: [{ scene: 'desk', host: 'local', part: 'cpu' }, { scene: 'desk', host: 'local', part: 'battery' }, { scene: 'desk', host: 'local', part: 'network' }] }
+  { name: 'details-dark', theme: 'dark', views: [{ scene: 'desk', host: 'local', part: 'cpu', stretch: [0.28, 0.54] }, { scene: 'desk', host: 'local', part: 'battery' }, { scene: 'desk', host: 'local', part: 'network' }] }
 ]
 
 /** A picture is 1280×800, and a panel as high as three hosts need, without the half of the button that is under them. */
@@ -62,11 +63,23 @@ export async function open(browser: Browser, { scene, host, part }: View, theme:
   return page
 }
 
+/** Chooses a stretch as a person does, and takes the mouse away. */
+async function choose(page: Page, [from, to]: readonly [number, number]): Promise<void> {
+  const { x, y, width, height } = (await page.locator('[data-layer="part"] .plot').first().boundingBox())!
+  await page.mouse.move(x + from * width, y + height / 2)
+  await page.mouse.down()
+  await page.mouse.move(x + to * width, y + height / 2, { steps: 8 })
+  await page.mouse.up()
+  await page.mouse.move(0, 0)
+  await page.clock.runFor(1_000)
+}
+
 const imageOf = (png: Buffer): string => `data:image/png;base64,${png.toString('base64')}`
 
 /** The same as an image for a page to show, with as many pixels as there will be in the picture. */
 async function panel(browser: Browser, view: View, theme: Theme, scale: number): Promise<string> {
   const page = await open(browser, view, theme, scale)
+  if (view.stretch) await choose(page, view.stretch)
   if (view.rest) await page.setViewportSize({ width: PANEL.width, height: 3 * PANEL.height })
   // A card that does not fit whole is left out, for nothing to be cut.
   const { over, end } = await page.locator(`[data-layer="${layerOf(view)}"] .card`).evaluateAll((all, [height, rest]) => {

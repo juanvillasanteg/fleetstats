@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Checks that the version in orca-plugin.json can be the next one published, and prints the text of
 # its release, which is its section of CHANGELOG.md. It changes nothing, so it can be run anywhere.
-# WITHOUT is the machine it was not checked on, if whoever publishes has decided to do without one.
+# WITHOUT is the machine it was not checked on, if whoever publishes has decided to do without one. The text does not say
+# so: what has been tried is in the README.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -10,13 +11,8 @@ stop() {
   exit 1
 }
 
-unchecked=
 case ${WITHOUT:-none} in
-  none) ;;
-  macos-latest) unchecked='a Mac with Apple silicon' ;;
-  macos-26-intel) unchecked='a Mac with an Intel processor' ;;
-  windows-11-arm) unchecked='Windows on ARM' ;;
-  ubuntu-26.04-arm) unchecked='Linux on ARM' ;;
+  none | macos-latest | macos-26-intel | windows-11-arm | ubuntu-26.04-arm) ;;
   *) stop "\"$WITHOUT\" is not a machine that can be left out" ;;
 esac
 
@@ -56,4 +52,3 @@ text=${section#"$first"}
 [[ $text =~ [^[:space:]] ]] || stop "CHANGELOG.md says nothing about $version"
 
 echo "$text"
-[ -z "$unchecked" ] || printf '\nThis version was not checked on %s before it was published, because GitHub had none available.\n' "$unchecked"
