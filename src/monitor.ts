@@ -22,7 +22,7 @@ import type { Watched } from './sampler.ts'
 import { SshHosts, type SshDeps } from './ssh-hosts.ts'
 import { sshToHere } from './ssh.ts'
 import { WorkerLanguage } from './language.ts'
-import { barHosts, joinedHost, saysNothing, STATUS_BAR_HOSTS, withoutHost, type BarHost } from './status-bar-shows.ts'
+import { barOf, barWrites, joinedHost, saysNothing, STATUS_BAR, withoutHost, type BarHost } from './status-bar-shows.ts'
 import { StatusBar, STATUS_BAR_ID, type StatusBarView } from './status-bar.ts'
 // src/protocol.ts types `fleet.*` requests and posts; tsconfig includes it, nothing imports it.
 
@@ -212,9 +212,11 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
    *  taken it out. What the panel has just kept is read first. */
   const editBar = async (edit: (hosts: BarHost[]) => BarHost[]): Promise<void> => {
     try {
-      const before = barHosts(await orca.settings.get(STATUS_BAR_HOSTS))
-      const after = edit(before)
-      if (JSON.stringify(after) !== JSON.stringify(before)) await orca.settings.set(STATUS_BAR_HOSTS, after)
+      const said = await orca.settings.get()
+      // The list as it is kept, also while it does not count because there is only the busiest.
+      const kept = barOf(said).on ? { ...said, [STATUS_BAR]: 'local' } : said
+      const before = barOf(kept)
+      for (const [key, value] of barWrites(kept, { ...before, hosts: edit(before.hosts) })) await orca.settings.set(key, value)
     } catch {
       logOnce('bar', 'the hosts of the status bar could not be written')
     }

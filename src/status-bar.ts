@@ -209,23 +209,24 @@ function countOf(all: readonly MachineState[]): string {
 
 export const statusBarView = (all: readonly MachineState[], options: StatusBarOptions): StatusBarView => sayOf(all, options).view
 
-/** What the item says, and the hosts that it tells of: those in the bar, and each one that is over a limit and takes their
- *  place or is counted there. */
-function sayOf(all: readonly MachineState[], { bar: { on, hosts, others }, busiest = null, listed, now, remotesPaused = false }: StatusBarOptions): { view: StatusBarView; told: MachineState[] } {
-  if (!on) return { view: { visible: false }, told: [] }
+/** What the item says, and how soon it needs each host read: those in the bar and the one that takes their place, and those
+ *  that are only counted there. */
+function sayOf(all: readonly MachineState[], { bar: { on, hosts, others }, busiest = null, listed, now, remotesPaused = false }: StatusBarOptions): { view: StatusBarView; paces: ReadonlyMap<string, Pace> } {
+  if (!on) return { view: { visible: false }, paces: new Map() }
   const read = remotesPaused ? all.filter((m) => m.kind === 'local') : all
   const there = thereIn(hosts, all, busiest, now, (machine) => !read.includes(machine))
   const isThere = (m: MachineState): boolean => there.some(({ machine }) => machine === m)
   const wrong = inTroubleOf(read)
   const first = wrong.filter((m) => others || isThere(m))
-  const told = [...there.map(({ machine }) => machine), ...first]
-  const [worst] = first
-  if (!worst && !hosts.length) return { view: { visible: false }, told }
+  const [worst, ...counted] = first
+  const paces = new Map<string, Pace>(counted.map(({ id }) => [id, 'compared']))
+  for (const { id } of [...there.map(({ machine }) => machine), ...(worst ? [worst] : [])]) paces.set(id, 'said')
+  if (!worst && !hosts.length) return { view: { visible: false }, paces }
   let text = barParts(there.flatMap(({ says }) => says ?? [])).join(BETWEEN) || 'FleetStats'
   if (worst) {
     // With no name, what the item says is of this computer.
     const isAll = hosts.length === 1 && hosts[0]!.id === worst.id && !nameInBar(worst, hosts[0]!)
-    const more = first.length > 1 ? t('status.moreWrong', { count: first.length - 1 }) : ''
+    const more = counted.length ? t('status.moreWrong', { count: counted.length }) : ''
     text = isAll ? whatIsWrong(worst) + more : withName(barNameOf(worst, hosts.find(({ id }) => id === worst.id)?.name).short, (name) => inTrouble(worst, name) + more)
   }
   const calm = there.filter(({ machine }) => !wrong.includes(machine))
@@ -238,27 +239,28 @@ function sayOf(all: readonly MachineState[], { bar: { on, hosts, others }, busie
   const isAllRead = read.length === all.length
   const count = listed && all.length > 1 && (isAllRead ? countOf(all) : t('status.hosts', { count: all.length }))
   const tone = !worst ? 'neutral' : worst.lost || worst.health.level === 'critical' ? 'danger' : 'warning'
-  return { view: { visible: true, text, icon: 'gauge', tone, tooltip: tooltipOf(joined(['FleetStats', count]), lines, wrong.length, isAllRead ? [] : [t('status.paused')]) }, told }
+  return { view: { visible: true, text, icon: 'gauge', tone, tooltip: tooltipOf(joined(['FleetStats', count]), lines, wrong.length, isAllRead ? [] : [t('status.paused')]) }, paces }
 }
 
 /** The item from one reading to the next. */
 export class StatusBar {
   private readonly busiest = new Busiest()
-  private told: ReadonlySet<string> = new Set()
+  private paces: ReadonlyMap<string, Pace> = new Map()
 
   see(machines: readonly MachineState[], options: Omit<StatusBarOptions, 'busiest'>): StatusBarView {
     const { bar: { on, hosts }, now, remotesPaused } = options
     // Of hosts that are not being read nobody knows which one works the most.
     const isAsked = on && hosts.some(({ id }) => id === BUSIEST) && !(remotesPaused && machines.length > 1)
     const running = isAsked ? machines.filter((m) => m.online && !hosts.some(({ id }) => id === m.id)) : []
-    const { view, told } = sayOf(machines, { ...options, busiest: this.busiest.see(running.map((m) => runningOf(m, now)), now) })
-    this.told = new Set(told.map(({ id }) => id))
+    const { view, paces } = sayOf(machines, { ...options, busiest: this.busiest.see(running.map((m) => runningOf(m, now)), now) })
+    this.paces = paces
     return view
   }
 
   /** How soon host `id` has to be read, for what the item says to be of now; null when it does not matter to it. */
   follows(id: string): Pace | null {
-    return this.told.has(id) ? 'said' : this.busiest.follows(id)
+    const [own, compared] = [this.paces.get(id), this.busiest.follows(id)]
+    return own === 'said' ? own : (compared ?? own ?? null)
   }
 }
 

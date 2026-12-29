@@ -61,16 +61,17 @@ export const barOf = (settings: Readonly<Record<string, unknown>>): Bar => ({
 /** Whether there is no item, however the hosts are. */
 export const saysNothing = ({ on, hosts, others }: Bar): boolean => !on || (!hosts.length && !others)
 
-/** What to write for the bar to be as in `next`, in this order: with all the hosts chosen in Orca's own settings the list
- *  does not count, so it is written first, and the bar is never as nobody has chosen. It is written as they turn it off too,
- *  for it to be what comes back. */
+/** What to write for the bar to be as in `next`, in this order: while the first setting is `all` the list does not count, so
+ *  that is written before it is another, and the bar is never as nobody has chosen. It is written as they turn it off too, for
+ *  it to be what comes back. The busiest alone is `all`, for an earlier version not to show this computer in its place. */
 export function barWrites(settings: Readonly<Record<string, unknown>>, next: Bar): [key: string, value: string | boolean | BarHost[]][] {
   const before = barOf(settings)
-  const isAll = settings[STATUS_BAR] === 'all'
+  if (JSON.stringify(next) === JSON.stringify(before)) return []
   const writes: ReturnType<typeof barWrites> = []
-  if (isAll || JSON.stringify(next.hosts) !== JSON.stringify(before.hosts)) writes.push([STATUS_BAR_HOSTS, next.hosts])
+  if (JSON.stringify(next.hosts) !== JSON.stringify(barHosts(settings[STATUS_BAR_HOSTS]))) writes.push([STATUS_BAR_HOSTS, next.hosts])
   if (next.others !== before.others) writes.push([STATUS_BAR_OTHERS, next.others])
-  if (isAll || next.on !== before.on) writes.push([STATUS_BAR, next.on ? 'local' : 'off'])
+  const shows = !next.on ? 'off' : next.hosts.length === 1 && next.hosts[0]!.id === BUSIEST ? 'all' : 'local'
+  if (shows !== (settings[STATUS_BAR] ?? 'local')) writes.push([STATUS_BAR, shows])
   return writes
 }
 

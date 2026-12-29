@@ -45,8 +45,30 @@ describe('what is chosen for the status bar', () => {
     }
     const off = Object.fromEntries(barWrites(all, { ...before, on: false }))
     assert.deepEqual(off, { [STATUS_BAR_HOSTS]: [busy], statusBar: 'off' })
-    assert.deepEqual(barWrites(off, { ...before, on: true }), [['statusBar', 'local']], 'so that it is the busiest again')
+    assert.deepEqual(barWrites(off, { ...before, on: true }), [['statusBar', 'all']], 'so that it is the busiest again')
     assert.deepEqual(barWrites({ [STATUS_BAR_HOSTS]: [studio] }, { on: true, hosts: [studio], others: true }), [])
+  })
+
+  test('is kept as all the hosts when it is the busiest alone, which is what an earlier version has nearest to it', () => {
+    const kept = (from: Record<string, unknown>, next: Partial<ReturnType<typeof barOf>>): Record<string, unknown> => ({ ...from, ...Object.fromEntries(barWrites(from, { ...barOf(from), ...next })) })
+    const both = { [STATUS_BAR_HOSTS]: [here, busy] }
+    const alone = kept(both, { hosts: [busy] })
+    assert.deepEqual(alone, { statusBar: 'all', [STATUS_BAR_HOSTS]: [busy] })
+    assert.equal(kept(alone, { others: false }).statusBar, 'all')
+    const off = kept(alone, { on: false })
+    assert.deepEqual([off.statusBar, kept(off, { on: true })], ['off', alone])
+    for (const hosts of [[busy, here], [here], []]) assert.deepEqual(kept(alone, { hosts }), { statusBar: 'local', [STATUS_BAR_HOSTS]: hosts })
+  })
+
+  test('is kept so too when the other one is taken out of the hosts over SSH, and only while it is on', async () => {
+    for (const [statusBar, after] of [['local', 'all'], ['off', 'off'], ['all', 'all']] as const) {
+      const sim = await fleet({ storage: OVER_SSH, settings: { statusBar, [STATUS_BAR_HOSTS]: [busy, { id: 'ssh-1' }] } })
+      await sim.pass(30 * SEC)
+      assert.deepEqual(await sim.ask('fleet.removeSsh', { id: 'ssh-1' }), { ok: true })
+      await sim.settle()
+      assert.deepEqual([sim.kept().statusBar, sim.kept()[STATUS_BAR_HOSTS]], [after, [busy]])
+      await sim.mounted.deactivate()
+    }
   })
 
   test('is said at once, and as it was after starting again', async () => {
@@ -402,14 +424,16 @@ describe('how often a host in the status bar is read with no panel open', () => 
     }
   })
 
-  test('is that of each one that is over a limit too, while it takes the place of the rest or is counted there', async () => {
+  test('is that of the one over a limit that takes the place of the rest too, and a minute at most for those that are only counted there', async () => {
     const sim = await fleet({ settings: { slowIntervalSeconds: 600 } })
     await sim.pass(5 * MIN)
     Object.assign(sim.cpu, { 'env-a': 97, 'env-b': 99 })
-    await sim.pass(11 * MIN)
+    await sim.pass(22 * MIN)
     assert.equal(sim.says(), 'render-box CPU 99% · 1 more')
+    assert.ok(between(sim, isLogs('env-b')).every((gap) => gap <= 16), between(sim, isLogs('env-b')).join())
+    assert.ok(between(sim, isLogs('env-a')).every((gap) => gap >= 59 && gap <= 61), between(sim, isLogs('env-a')).join())
     sim.cpu['env-a'] = 20
-    await sim.pass(21 * SEC)
+    await sim.pass(66 * SEC)
     assert.equal(sim.says(), 'render-box CPU 99%', 'it does not go on being counted until the next one of the background')
     sim.cpu['env-b'] = 30
     await sim.pass(21 * SEC)
@@ -421,6 +445,21 @@ describe('how often a host in the status bar is read with no panel open', () => 
     await only.pass(31 * MIN)
     assert.ok(between(only, isLogs('env-b')).every((gap) => gap >= 599))
     await only.mounted.deactivate()
+  })
+
+  test('costs nothing to who has chosen nothing while no host is over a limit, and one host when one or more are', async () => {
+    /** How many times Orca's command is started in ten minutes with so many over their limit. */
+    const calls = async (hot: string[], statusBar?: string): Promise<number> => {
+      const sim = await fleet({ loads: Object.fromEntries(hot.map((id, i) => [id, 99 - i])), settings: statusBar ? { statusBar } : {} })
+      await sim.pass(10 * MIN)
+      const from = sim.time.now()
+      await sim.pass(10 * MIN)
+      await sim.mounted.deactivate()
+      return sim.cli.calls.filter(({ at }) => at >= from).length
+    }
+    const [off, none, one, two] = [await calls([], 'off'), await calls([]), await calls(['env-a']), await calls(['env-a', 'env-b'])]
+    assert.deepEqual([none, two], [off, one], `${off} ${none} ${one} ${two}`)
+    assert.ok(one > none)
   })
 
   test('with the busiest there, is that of whichever it is, and of who may take its place', async () => {
@@ -488,7 +527,8 @@ describe('how often a host in the status bar is read with no panel open', () => 
   })
 })
 
-test('the manifest has no setting for them, and what the one it has accepts is the same, so Orca holds no update until somebody approves it', () => {
+// Up to 1.4.286 Orca holds one for the texts of a setting too, which are others now.
+test('the manifest has no setting for them, and what the one it has accepts is the same, so from 1.4.287 on Orca holds no update for them', () => {
   const { contributes } = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8')) as { contributes: { settings: { key: string; type: string; enum?: string[]; default: unknown }[] } }
   const { type, enum: values, default: first } = contributes.settings.find(({ key }) => key === 'statusBar')!
   assert.deepEqual([type, values, first], ['string', ['off', 'local', 'all'], 'local'])

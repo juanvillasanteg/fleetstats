@@ -4,8 +4,8 @@
 // or for longer (LEADS). Nor with one that goes wrong: the last figure of a host stands for it as long as it can be said to
 // be of now, and only one that is off, or not in the running any more, is left out at once.
 
-/** How far apart the reads of a paired host are at most, for the status bar to say figures of now: of one that it tells of,
- *  or may in a minute, and of one that is only compared with that one. */
+/** How far apart the reads of a paired host are at most, for the status bar to say figures of now: of one that it names, or
+ *  may in a minute, and of one that is only compared with that one, or counted. */
 export const PACES = { said: 15_000, compared: 60_000 } as const
 export type Pace = keyof typeof PACES
 /** For how long a figure is of now: one of the slowest of those reads can go a bit wrong. */
