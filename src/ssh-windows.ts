@@ -16,12 +16,13 @@
 //
 // The two readers never have more than one PowerShell there between them. There can be others: of a connection that the
 // person tests, of another WSL on the same Windows, or that of before the network was cut, which goes on for STAY_SECONDS.
-// While this one answers, the WSL gets from it what it asks of its Windows
-// (`tell`): its temperature, what the processor uses and how fast it goes, and what computer it is. Those are the same
-// counters, so nothing jumps when they come from the other. If this one fails or stops answering, the WSL starts its own
-// again: at most 20 s until it is given up on, POWERSHELL_OUT_MS until it has gone for sure, the next reading, and a second
-// or two to start. That is some 30 s, and what a WSL was told is carried for 70 (SYSTEM_MAX_AGE), of a temperature that
-// may have been 30 s old already: nothing of it goes missing. The same each time that this one is tried again.
+//
+// While this one answers, the WSL gets from it what it asks of its Windows (`tell`): its temperature, what the processor
+// uses and how fast it goes, and what computer it is. Those are the same counters, so nothing jumps when they come from
+// the other. If this one fails, stops answering or says nothing of use, the WSL starts its own again: at most 20 s until
+// it is given up on, POWERSHELL_OUT_MS until it has gone for sure, the next reading, and a second or two to start. That is
+// some 30 s, and what a WSL was told is carried for 70 (SYSTEM_MAX_AGE), of a temperature that may have been 30 s old
+// already: nothing of it goes missing. The same each time that this one is tried again.
 //
 // The other way round, `nvidia-smi` is run only by the WSL, and what it says of each GPU is for its Windows too (`hear`).
 // When the WSL cannot ask, or does not because it is on battery, its Windows has no such figures.
