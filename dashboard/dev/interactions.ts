@@ -8,7 +8,7 @@ import { AT_ONCE, launch, ORIGIN, resize, serve, show, type Shown } from './brow
 import { BY_HEIGHT, COLORS, DEFAULTS, STYLES } from '../src/data/prefs.ts'
 import { PARTS } from '../src/model/host.ts'
 import { clock } from '../src/text/figures.ts'
-import { TRIES, type FakeOrca } from './fake-orca.ts'
+import { TRIES, type FakeOrca, type Power } from './fake-orca.ts'
 import { COVER, FONT, open as openMedia, pixelsOf } from './media.ts'
 import { after, before, describe, test } from './parts.ts'
 import { ALIASES, PROBLEMS, SCENES, type Scene } from './samples.ts'
@@ -759,7 +759,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await pressSettings(page)
       for (const width of [264, 240]) {
         await resize(page, width)
-        for (const [setting, least] of [['Refresh rate', 2], ['Status bar', 5], ['CPU of each process', 5]] as const) {
+        for (const [setting, least] of [['Refresh rate', 2], ['Save energy', 5], ['Status bar', 5], ['CPU of each process', 5]] as const) {
           const group = page.locator('[data-layer="settings"]').getByRole('group', { name: setting })
           const seen: string[] = []
           for (const button of await group.getByRole('button').all()) {
@@ -777,16 +777,19 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
             seen.push(all.map((one) => one.width.toFixed(2)).join(' '))
           }
           assert.equal(new Set(seen).size, 1, `${setting} at ${width}: ${seen.join(' / ')}`)
+          // Always saving energy, there would be no rate to choose.
+          await group.getByRole('button').first().click()
         }
       }
       assert.equal(await page.getByRole('button', { name: 'This computer', exact: true }).count(), 1, 'and is not read twice')
     }))
 
+  const rateCard = (page: Page): Locator => page.locator('[data-layer="settings"] .card', { has: page.getByRole('group', { name: 'Refresh rate' }) })
+
   test('each rate has its unit, and one under a second a mark that it uses more CPU, which moves nothing', () =>
     on({ live: false, width: 264 }, async (page) => {
       await pressSettings(page)
-      const settings = page.locator('[data-layer="settings"]')
-      const card = settings.locator('.card', { has: page.getByRole('group', { name: 'Refresh rate' }) })
+      const card = rateCard(page)
       assert.deepEqual((await choices(page, 'Refresh rate')).map(plain), ['0.1 s false', '0.2 s false', '0.5 s false', '1 s false', '2 s true', '5 s false', '10 s false'])
       assert.equal(await seen(card.locator('h2')), 'Refresh rate', 'which the button that is chosen says')
       const why = 'Under a second it uses more CPU, here and on the hosts over SSH. A paired host with FleetStats has something new every 5 s, whatever you choose.'
@@ -801,6 +804,145 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         assert.deepEqual(await placesOf(page, '[data-layer="settings"] .card'), before, rate)
       }
     }))
+
+  /** This computer is unplugged or plugged in, with time for what should not happen. */
+  const power = async (page: Page, by: Power): Promise<void> => {
+    await page.evaluate((by) => window.fake.power(by), by)
+    await later(page)
+  }
+  /** One that saves energy on its battery, and is on it. */
+  const onBattery = (shown: Shown = {}): Shown => having({ live: false, clock: true, power: 'battery', ...shown }, { saving: 'battery' })
+  const pace = async (page: Page): Promise<number> => ((await watched(page)) as { intervalMs: number }).intervalMs
+  const SAVES = 'Saving energy: every 10\u00a0s'
+  const saveBy = (page: Page, name: string): Locator => page.getByRole('group', { name: 'Save energy' }).getByRole('button', { name, exact: true })
+
+  test('on its battery all goes every 10 s, with a leaf beside the time of the graphs, and plugged in again as was chosen', () =>
+    on(having(onBattery(), { rate: 500 }), async (page) => {
+      for (let i = 0; i < 2; i += 1) {
+        assert.equal(await pace(page), 10_000)
+        assert.equal(await periods(page).locator('.icon.leaf').count(), 1)
+        assert.deepEqual([await periods(page).getAttribute('aria-label'), await periods(page).getAttribute('title')], [`${FIRST}. ${SAVES}`, SAVES], 'to who cannot see it, and on pointing')
+        assert.equal(await covered(page), '30m')
+        await power(page, 'ac')
+        assert.equal(await pace(page), 500)
+        assert.equal(await page.locator('.icon.leaf').count(), 0)
+        assert.deepEqual([await periods(page).getAttribute('aria-label'), await periods(page).getAttribute('title')], [FIRST, null])
+        await power(page, 'battery')
+      }
+      assert.equal((await saved(page)).rate, 500)
+      // Another host on its battery is not this one.
+      await power(page, 'ac')
+      await page.evaluate(() => window.fake.change((machines) => machines.map((machine, i) => (i === 2 ? { ...machine, system: { ...machine.system!, battery: { present: true, percent: 40, state: 'discharging', source: 'battery', minutesRemaining: null } } } : machine))))
+      await later(page)
+      assert.equal(await pace(page), 500)
+    }))
+
+  test('a page and a panel go as slowly, with no leaf of their own, and ask for the processes as seldom', async () => {
+    await on(onBattery({ clock: 'stopped' }), async (page) => {
+      await page.locator('.host[data-id="local"] button').first().click()
+      await page.locator('[data-layer="page"]').waitFor()
+      assert.deepEqual(await watched(page), { id: 'local', intervalMs: 10_000, power: true })
+      assert.equal(await page.locator('[data-layer="page"] .icon.leaf').count(), 0)
+      const before = await asked(page)
+      await page.clock.runFor(30_000)
+      assert.equal((await asked(page)) - before, 3)
+      await card(page, 'cpu').first().click()
+      await sheet(page).waitFor()
+      assert.equal(await sheet(page).locator('.icon.leaf').count(), 0)
+      // What the cores did between two readings is not in them.
+      await later(page)
+      const cores = (await askedCores(page)).length
+      await read(page)
+      await read(page)
+      assert.equal((await askedCores(page)).length - cores, 2)
+    })
+    await on(having(onBattery({ power: 'ac', clock: 'stopped' }), { page: 'local', panel: { host: 'local', part: 'cpu' } }), async (page) => {
+      await later(page)
+      const before = (await askedCores(page)).length
+      await read(page)
+      await read(page)
+      assert.equal((await askedCores(page)).length, before, 'once, at a rate at which each reading has them')
+    })
+  })
+
+  test('the rate is off while it saves energy, as it was left, and says the one there is; nothing moves as that begins or ends', () =>
+    on(onBattery({ width: 264 }), async (page) => {
+      await pressSettings(page)
+      const cards = (): Promise<number[][]> => placesOf(page, '[data-layer="settings"] :is(.card, .segments, .segments button)')
+      const before = await cards()
+      const group = rateCard(page).getByRole('group')
+      for (let i = 0; i < 2; i += 1) {
+        assert.equal(await seen(rateCard(page).locator('h2')), 'Refresh rate every 10 s')
+        assert.equal(await rateCard(page).locator('h2 .icon.leaf').count(), 1)
+        // A heading is read with all that is in it.
+        assert.equal(await page.getByRole('heading', { name: /^Refresh rate every 10\s?s ?\. Saving energy\./ }).count(), 1)
+        assert.equal(await rateCard(page).getByTitle(/^Saving energy\. The averages are the same\./).count(), 1)
+        assert.equal(await group.locator('button:disabled').count(), 7)
+        assert.deepEqual((await choices(page, 'Refresh rate')).filter((text) => text.endsWith('true')).map(plain), ['2 s true'])
+        assert.deepEqual((await choices(page, 'Save energy')), ['Never false', 'On battery true', 'Always false'])
+        await power(page, 'ac')
+        assert.equal(await seen(rateCard(page).locator('h2')), 'Refresh rate')
+        assert.equal(await group.locator('button:disabled').count(), 0)
+        assert.deepEqual(await cards(), before)
+        await power(page, 'battery')
+        assert.deepEqual(await cards(), before)
+      }
+      assert.deepEqual(await spilt(page, 'settings'), [])
+    }))
+
+  test('when to save energy is chosen with the keyboard too, at once, and is kept', () =>
+    on(onBattery({ power: 'ac' }), async (page) => {
+      await pressSettings(page)
+      for (const [name, value, ms] of [['Always', 'always', 10_000], ['Never', 'never', 2_000], ['On battery', 'battery', 2_000]] as const) {
+        await saveBy(page, name).focus()
+        await page.keyboard.press('Space')
+        assert.equal(await saveBy(page, name).getAttribute('aria-pressed'), 'true')
+        assert.equal(await hasFocus(saveBy(page, name)), true)
+        assert.deepEqual([await watched(page), (await saved(page)).saving], [{ id: null, intervalMs: ms, ...(value === 'battery' && { power: true }) }, value])
+      }
+      assert.deepEqual(await Promise.all(['Never', 'On battery', 'Always'].map((name) => saveBy(page, name).getAttribute('title').then((title) => title && plain(title)))), [null, 'Every 10 s while this computer is not plugged in', 'Every 10 s'])
+      // Whoever was at the rate as it goes off goes on from there.
+      await rateCard(page).getByRole('button', { name: 'Every 5 s' }).focus()
+      await power(page, 'battery')
+      await page.keyboard.press('Tab')
+      assert.equal(await hasFocus(saveBy(page, 'Never')), true)
+      await page.keyboard.press('Shift+Tab')
+      assert.equal(await page.evaluate(() => document.activeElement!.closest('.segments')?.getAttribute('aria-label') === 'Refresh rate'), false, 'what is off is passed over')
+      await saveBy(page, 'Always').press('Enter')
+      await page.keyboard.press('Escape')
+      await page.reload()
+      await power(page, 'ac')
+      await page.locator('.icon.leaf').waitFor()
+      assert.equal(await pace(page), 10_000)
+    }))
+
+  test('the leaf takes no room from the time, from the title or from what is said beside it, at any width', () =>
+    on(onBattery(), async (page) => {
+      await pause(page)
+      await page.getByText('Paused', { exact: true }).waitFor()
+      const head = '[data-layer="overview"] .head'
+      for (const width of WIDTHS) {
+        await resize(page, width)
+        assert.deepEqual(await spilt(page, 'overview'), [], `${width}`)
+        assert.deepEqual(await cut(page, `${head} :is(h1, .muted, button)`), [], `${width}`)
+        const row = await placesOf(page, `${head} > :is(h1, .muted, .periods, .pop)`)
+        for (const [i, [x]] of row.entries()) if (i) assert.ok(x! >= row[i - 1]![0]! + row[i - 1]![2]!, `${width}`)
+        const [[, top, , tall], [, leafTop, leafWide, leafTall]] = (await placesOf(page, `${head} .periods button, ${head} .leaf`)) as [number[], number[]]
+        assert.deepEqual([leafWide, leafTall, Math.abs(top! + tall! / 2 - leafTop! - leafTall! / 2) < 1], [13, 13, true], 'whole, and in the middle')
+      }
+    }))
+
+  test('the leaf is as the text beside it in every palette and theme', async () => {
+    for (const theme of ['dark', 'light'] as const) for (const colors of COLORS) {
+      await on(having(onBattery({ theme }), { colors }), async (page) => {
+        await pressSettings(page)
+        for (const where of ['.periods', '[data-layer="settings"] h2']) {
+          const leaf = page.locator(`${where} .icon.leaf`)
+          assert.equal(await ink(leaf), await ink(leaf.locator('..')), `${where}, ${colors}, ${theme}`)
+        }
+      })
+    }
+  })
 
   test('the settings have a sample of what the status bar says, in a label of its size, and nothing moves with another or with none', () =>
     on({ scene: 'three', live: false, width: 264 }, async (page) => {

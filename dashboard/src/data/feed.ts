@@ -83,7 +83,7 @@ export function openFeed(orca: FrameOrca, showing: Showing, onView: (view: Fleet
   binding.subscribe(() => show())
   return {
     watch(next) {
-      if (next.id === wanted.id && next.intervalMs === wanted.intervalMs) return
+      if (next.id === wanted.id && next.intervalMs === wanted.intervalMs && next.power === wanted.power) return
       wanted = next
       binding.heartbeat()
     },

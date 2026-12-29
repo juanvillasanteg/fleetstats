@@ -3,6 +3,7 @@ import { FAST_LINGER_MS, FleetPoller, LOCAL_ID, type PollerDeps } from '../src/p
 import { readSettings } from '../src/settings.ts'
 import { encodeBeacon } from '../src/beacon.ts'
 import type { About, LocalSample, MacSystem } from '../src/model.ts'
+import type { Watched } from '../src/sampler.ts'
 import { sshReader } from '../src/ssh.ts'
 import {
   beaconLogs,
@@ -330,15 +331,17 @@ describe('cadence', () => {
     const t = setup({ envs: [{ id: 'env-a', name: 'A', runtimeId: 'rt-a' }] })
     t.poller.heartbeat()
     await t.drain()
+    /** How long a post waits after another. */
+    const wait = (): number => t.poller.postAt(t.time.now()) - t.time.now()
     assert.equal(t.poller.paced(), false)
-    assert.equal(t.poller.postGapMs(), 1_000)
+    assert.equal(wait(), 1_000)
     t.poller.setView({ id: 'env-a', intervalMs: 10 })
     assert.equal(t.poller.viewIntervalOf('env-a'), 100)
-    assert.equal(t.poller.postGapMs(), 100, 'posts follow a pace under a second')
+    assert.equal(wait(), 100, 'posts follow a pace under a second')
     assert.equal(t.poller.paced(), true)
     t.poller.setView({ id: 'env-a', intervalMs: 3_600_000 })
     assert.equal(t.poller.viewIntervalOf('env-a'), 60_000)
-    assert.equal(t.poller.postGapMs(), 1_000)
+    assert.equal(wait(), 1_000)
     t.poller.setView({ id: 'no-such-machine', intervalMs: 2_000 })
     assert.equal(t.poller.viewIntervalOf('env-a'), 2_000, 'an unknown machine is the overview')
     t.poller.setView(null)
@@ -350,6 +353,26 @@ describe('cadence', () => {
     t.poller.heartbeat()
     assert.equal(t.poller.viewIntervalOf('env-a'), null)
     assert.equal(t.poller.paced(), false)
+  })
+
+  test('what powers this computer is watched while a panel goes by it, whatever machine it shows', async () => {
+    const t = setup({ envs: [{ id: 'env-a', name: 'A', runtimeId: 'rt-a' }] })
+    t.poller.heartbeat()
+    await t.drain()
+    const told = (view: Parameters<typeof t.poller.setView>[0]): unknown[] => {
+      t.poller.setView(view)
+      return ['local', 'env-a'].map((id) => t.poller.watchedAs(id))
+    }
+    assert.deepEqual(told(null), [{ every: 5_000, power: false }, { every: 5_000, power: false }])
+    assert.deepEqual(told({ id: null, intervalMs: 2_000 }), [{ every: 2_000, power: false }, { every: 2_000, power: false }])
+    await t.drain()
+    const read = t.cli.calls.length
+    assert.deepEqual(told({ id: null, intervalMs: 2_000, power: true }), [{ every: 2_000, power: true }, { every: 2_000, power: false }])
+    await t.drain()
+    assert.equal(t.cli.calls.length, read, 'which is no reason to read any of them again')
+    assert.deepEqual(told({ id: 'env-a', intervalMs: 10_000, power: true }), [{ every: undefined, power: true }, { every: 10_000, power: false }])
+    t.time.advance(FAST_LINGER_MS + 1_000)
+    assert.deepEqual(t.poller.watchedAs('local'), { every: undefined, power: false }, 'no panel is open')
   })
 
   test('a machine read through the CLI is never read faster than every 2 s, whatever a panel asks', async () => {
@@ -425,8 +448,8 @@ describe('tiers and the beacon', () => {
   test('an SSH machine is told while a panel shows it, and not while another machine is open alone', async () => {
     const watched: boolean[] = []
     const ssh = new Map([['env-a', {
-      read: async (_processes?: boolean, on?: boolean) => {
-        watched.push(on === true)
+      read: async (_processes?: boolean, on?: Watched) => {
+        watched.push(on?.every !== undefined)
         const line = encodeBeacon(localSample({ t: t.time.now() + SKEW, platform: 'linux' }), { run: 'linux', seq: watched.length, intervalMs: 5000 })
         if (!line) throw new Error('missing beacon')
         return [{ line }]

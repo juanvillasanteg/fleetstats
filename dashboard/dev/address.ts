@@ -9,7 +9,8 @@
 //   page    the id of the host whose page is open
 //   part    the component whose panel is open over that page; over the overview when its host is
 //           said with `host` instead
-//   style, colors, rate, minutes, cores, scale, sort, order
+//   power   ac or battery: what powers this computer, when it is not as its scene has it
+//   style, colors, rate, saving, minutes, cores, scale, sort, order
 //           what a person chooses in the panel, when it is not what it starts with (prefs.ts)
 //   peaks=1 how high each bar got is drawn over it
 //   unit    fahrenheit: the plugin's settings in Orca say so
@@ -28,7 +29,7 @@
 //           many hosts as there are
 import { statusBarShows, type StatusBarShows } from '../../src/status-bar-shows.ts'
 import { DEFAULTS, loadPrefs, type Prefs } from '../src/data/prefs.ts'
-import { TRIES, type FakeOptions, type Try } from './fake-orca.ts'
+import { POWERS, TRIES, type FakeOptions, type Power, type Try } from './fake-orca.ts'
 import { SCENES, type Scene } from './samples.ts'
 import type { Theme } from './themes.ts'
 
@@ -45,6 +46,7 @@ export type Address = {
   /** Null for all the height of the window. */
   height: number | null
   live: boolean
+  power: Power | null
   broken: FakeOptions['broken']
   wait: FakeOptions['wait']
   over: 'settings' | 'add' | 'ssh' | null
@@ -83,6 +85,7 @@ export function readAddress(search: string): Address {
     width: WIDTHS.some((one) => one === width) ? width : WIDTH,
     height: HEIGHTS.some((one) => one === height) ? height : null,
     live: query.get('live') !== '0',
+    power: (scene !== 'real' && POWERS.find((one) => one === query.get('power'))) || null,
     broken: scene !== 'real' && (broken === 'error' || broken === 'silent') ? broken : undefined,
     wait: scene === 'real' || wait === null ? undefined : wait === 'always' ? wait : Number(wait) || 0,
     over: over === 'settings' || over === 'add' || (over === 'ssh' && scene !== 'real') ? over : null,
@@ -99,7 +102,7 @@ export function readAddress(search: string): Address {
 }
 
 /** The address that says this. What is as it starts is left out, but for the scene. */
-export function writeAddress({ scene, theme, width, height, live, broken, wait, over, write, try: tried, aliases, fahrenheit, statusBar, refuses, links, prefs }: Address): string {
+export function writeAddress({ scene, theme, width, height, live, power, broken, wait, over, write, try: tried, aliases, fahrenheit, statusBar, refuses, links, prefs }: Address): string {
   const query = new URLSearchParams({ scene })
   if (theme !== 'dark') query.set('theme', theme)
   if (width !== WIDTH) query.set('width', String(width))
@@ -109,7 +112,7 @@ export function writeAddress({ scene, theme, width, height, live, broken, wait, 
     if (prefs.panel.host !== prefs.page) query.set('host', prefs.panel.host)
     query.set('part', prefs.panel.part)
   }
-  for (const key of ['style', 'colors', 'rate', 'minutes', 'cores', 'scale', 'sort'] as const) if (prefs[key] !== DEFAULTS[key]) query.set(key, String(prefs[key]))
+  for (const key of ['style', 'colors', 'rate', 'saving', 'minutes', 'cores', 'scale', 'sort'] as const) if (prefs[key] !== DEFAULTS[key]) query.set(key, String(prefs[key]))
   if (prefs.peaks) query.set('peaks', '1')
   for (const id of prefs.order) query.append('order', id)
   if (fahrenheit) query.set('unit', 'fahrenheit')
@@ -117,6 +120,7 @@ export function writeAddress({ scene, theme, width, height, live, broken, wait, 
   if (refuses) query.set('save', 'refused')
   if (!links) query.set('links', 'none')
   if (!live) query.set('live', '0')
+  if (power) query.set('power', power)
   if (broken) query.set('broken', broken)
   if (wait !== undefined) query.set('wait', String(wait))
   if (over) query.set('over', over)

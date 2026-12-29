@@ -5,7 +5,7 @@
 // a structured clone, not as JSON (`estimateCloneBytes` below follows the same counting), and
 // refuses one with more than 10,000 objects in it. History travels as columns of numbers, not as
 // one object per point, to stay far below that. Posts are
-// coalesced to at most one per `minPostGapMs` and only sent while a panel is heartbeating.
+// coalesced to one a second, or as often as the panel wants (`postAt`), and only sent while one is heartbeating.
 // Each post repeats the last `recentWindowMs` of history, so a panel merges points by time and a
 // missed post costs nothing; a gap in `seq` longer than that window means it should re-fetch.
 //
@@ -152,8 +152,8 @@ export type BridgeSource = {
   intervalMs(): number
   /** See FleetPoller.historyRevision; 0 when the source never rewrites older history. */
   historyRevision?(): number
-  /** See FleetPoller.postGapMs: how long a post waits after the last one; a second when absent. */
-  postGapMs?(): number
+  /** See FleetPoller.postAt: when a post may go, after one at `last`; a second later when absent. */
+  postAt?(last: number): number
 }
 
 export type BridgeDeps = {
@@ -169,7 +169,6 @@ export type BridgeDeps = {
   run?: string
   setTimeout: (fn: () => void, ms: number) => unknown
   clearTimeout: (handle: unknown) => void
-  minPostGapMs?: number
   snapshotMaxBytes?: number
   postMaxBytes?: number
   recentWindowMs?: number
@@ -180,6 +179,8 @@ export class PanelBridge {
   private seq = 0
   private lastPostAt = Number.NEGATIVE_INFINITY
   private timer: unknown = null
+  /** When that is for. */
+  private timerAt = 0
 
   constructor(deps: BridgeDeps) {
     this.deps = deps
@@ -248,15 +249,20 @@ export class PanelBridge {
     return fits(last) ? last : build([], lean.length, true)
   }
 
-  /** Something changed: post soon, at most once per `minPostGapMs`, while a panel is open. */
+  /** Something changed: post it as soon as `postAt` says, while a panel is open. */
   notify(): void {
-    if (this.deps.source.mode() !== 'fast' || this.timer !== null) return
-    const gap = this.deps.minPostGapMs ?? this.deps.source.postGapMs?.() ?? 1_000
-    const wait = Math.max(0, this.lastPostAt + gap - this.deps.now())
+    if (this.deps.source.mode() !== 'fast') return
+    const now = this.deps.now()
+    const at = Math.max(now, this.deps.source.postAt?.(this.lastPostAt) ?? this.lastPostAt + 1_000)
+    if (this.timer !== null) {
+      if (this.timerAt <= at) return
+      this.deps.clearTimeout(this.timer)
+    }
+    this.timerAt = at
     this.timer = this.deps.setTimeout(() => {
       this.timer = null
       this.flush()
-    }, wait)
+    }, at - now)
   }
 
   flush(): FleetUpdate | null {

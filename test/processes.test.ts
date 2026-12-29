@@ -276,6 +276,36 @@ describe('the process sampler', () => {
     assert.equal(t.top.running().length, 0, 'and no top is left running')
   })
 
+  test('the fast stream goes as slowly as the panel, and what it said last stands until it says the energy again', async () => {
+    const t = setup()
+    const said = async (every: number): Promise<unknown[]> => {
+      t.time.advance(2_000)
+      const row = (await t.sampler.localTable(every))!.rows.find(({ pid }) => pid === 4242)!
+      return [row.mem! / 2 ** 20, row.energy]
+    }
+    /** A sample of the newest top. */
+    const says = (memory: number, energy: string): void => {
+      t.top.children.at(-1)!.write(topText(`4242   ${memory}M    ${energy}`))
+      t.time.advance(200)
+    }
+    const first = t.sampler.localTable(2_000)
+    says(12, '0.0')
+    await first
+    says(13, '7.5')
+    assert.deepEqual(await said(2_000), [13, 7.5])
+    assert.deepEqual(await said(10_000), [13, 7.5])
+    assert.deepEqual([t.streamArgs('5')[0]!.killed, t.streamArgs('10').length], ['SIGKILL', 1])
+    says(14, '0.0')
+    assert.deepEqual(await said(10_000), [13, 7.5], 'the first of a stream has none')
+    says(15, '6.5')
+    assert.deepEqual(await said(10_000), [15, 6.5])
+    assert.equal(t.top.children.length, 2, 'and it goes on')
+    await said(500)
+    assert.deepEqual([t.streamArgs('5').length, t.top.running().length], [2, 1])
+    t.sampler.stop()
+    assert.equal(t.top.running().length, 0)
+  })
+
   test('the first request is answered without footprints if top never answers', async () => {
     const t = setup()
     const asked = t.sampler.localTable()

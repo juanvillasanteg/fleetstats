@@ -30,11 +30,12 @@
 //             driver. Both are what the chip counts for itself, and not what goes into its supply,
 //             which the SMC has too and is more. Of an Apple chip there are none
 //
-// While a panel shows a Mac that is plugged in, what gives watts is read every 5 s, for them to go with the
-// graph: the SMC, the GPU or both. On the one Mac with Intel where it was measured, that of the SMC takes
+// While a panel shows a Mac that is plugged in, what gives watts is read at its pace, from 5 s up, for them to go with
+// the graph: the SMC, the GPU or both. On the one Mac with Intel where it was measured, that of the SMC takes
 // 0.18 s, 0.15 of them of processor, and that of the GPU 0.03 s: some 3% of one core. Not if it takes longer
 // than QUICK_MS, nor on battery, which `pmset` is asked as often: it is not known whether asking its driver
-// keeps the GPU awake.
+// keeps the GPU awake. It is asked every 5 s, whatever host is shown, for a panel that has to know when it is
+// unplugged (Showing). Once what powers it is another, the battery is read again.
 //
 // What is read less often than every reading is carried until the next read, with its age; a
 // read that fails carries the last value for a while longer, then the value is dropped. Every
@@ -53,6 +54,7 @@ import { aged, SYSTEM_MAX_AGE, young, type CpuTemp, type GpuTemp, type Held } fr
 import { createRunBounded, type ExecFile } from './mac-memory.ts'
 import { readdir, readlink, statfs as statfsAsync } from 'node:fs/promises'
 import type { BatteryReading, BatteryWear, DiskReading, GpuMemory, GpuReading, MacSystem, NetCount, NetReading, OtherGpu, PowerReading, SpeedReading, TempReading, VolumeReading } from './model.ts'
+import type { Watched } from './sampler.ts'
 
 export const NETSTAT_PATH = '/usr/sbin/netstat'
 export const ROUTE_PATH = '/sbin/route'
@@ -84,14 +86,22 @@ export const SYSTEM_CADENCE = {
   batteryMs: 60_000,
   spaceMs: 60_000
 } as const
-/** While a panel shows the machine, its GPU, its temperatures and its battery are read this often instead
+/** While a panel shows the machine, its GPU, its temperatures and its battery are read this often at most instead
  *  of every SYSTEM_CADENCE.gpuMs, tempMs and batteryMs: figures half a minute old look stuck beside a graph
  *  that moves every second. Of a Mac, only what gives watts: the rest was not measured at this pace. */
 export const WATCHED_CADENCE_MS = 5_000
-/** A part's cadence: its own, or WATCHED_CADENCE_MS while the machine is `watched`. */
-export function cadenceOf(ms: number, watched: boolean): number {
-  return watched ? Math.min(ms, WATCHED_CADENCE_MS) : ms
+/** How much sooner than the pace of a panel a part may be read again: a reading starts up to a second late, and the
+ *  next one is not too soon for that. */
+const EARLY_MS = 1_500
+/** A part's cadence: its own or, while a panel shows the machine, that of the panel from WATCHED_CADENCE_MS up. */
+export function cadenceOf(ms: number, { every }: Watched): number {
+  return every === undefined ? ms : Math.min(ms, Math.max(WATCHED_CADENCE_MS, every - EARLY_MS))
 }
+/** What powers this computer is read again with the next reading there is anyway, for saving energy to begin and to
+ *  end in some seconds. */
+const POWER_CADENCE_MS = 4_500
+/** The cadence of a battery that is quick to answer. */
+export const batteryCadenceOf = (watched: Watched): number => (watched.power ? POWER_CADENCE_MS : cadenceOf(SYSTEM_CADENCE.batteryMs, watched))
 /** A read of the GPU, of the battery or of a Mac's SMC slower than this is not made more often while a panel
  *  shows the machine. On a desktop, WSL included, nvidia-smi answers in 30 ms; some laptops take long to ask
  *  their battery, and hold the keyboard meanwhile. */
@@ -1005,10 +1015,10 @@ export class MacSystemReader {
   /** What the SMC says of a GPU, of a Mac whose GPUs are not known. */
   private sensor: Held<GpuTemp> | null = null
   private gpuTriedAt = Number.NEGATIVE_INFINITY
-  /** When each last took long, and when it was last asked whether the Mac is plugged in. */
+  /** When each last took long, and when it was last asked what powers the Mac. */
   private gpuSlowAt = Number.NEGATIVE_INFINITY
   private smcSlowAt = Number.NEGATIVE_INFINITY
-  private pluggedAskedAt = Number.NEGATIVE_INFINITY
+  private sourceAskedAt = Number.NEGATIVE_INFINITY
   /** What each GPU is called, by its id, or null for one that has no name, as last answered; when they may be
    *  asked for again; and how many times in a row that was in vain. */
   private gpuNames: ReadonlyMap<string, string | null> = new Map()
@@ -1083,7 +1093,7 @@ export class MacSystemReader {
   }
 
   /** Reads what is due. A refresh still running is joined, not started again. */
-  refresh(watched = false): Promise<void> {
+  refresh(watched: Watched = {}): Promise<void> {
     if (this.platform !== 'darwin') return Promise.resolve()
     this.running ??= this.readDue(watched).finally(() => {
       this.running = null
@@ -1104,7 +1114,7 @@ export class MacSystemReader {
     return last && { of: last.iface, rx: last.rx, tx: last.tx, at: last.at }
   }
 
-  private async readDue(watched: boolean): Promise<void> {
+  private async readDue(watched: Watched): Promise<void> {
     const now = this.mono()
     const heavy = this.heavyAllowed()
     const jobs: Promise<void>[] = []
@@ -1116,30 +1126,33 @@ export class MacSystemReader {
     if (heavy && due(this.diskIoTriedAt, now, SYSTEM_CADENCE.diskIoMs)) jobs.push(this.readDiskIo(now))
     // What gave watts the last time, so one that fails goes back to its own cadence.
     const soon = (watts: Held<number> | null, triedAt: number, slowAt: number): boolean =>
-      watched && watts !== null && watts.at >= triedAt && due(slowAt, now, SLOW_FOR_MS) && due(triedAt, now, WATCHED_CADENCE_MS)
+      watched.every !== undefined && watts !== null && watts.at >= triedAt && due(slowAt, now, SLOW_FOR_MS) && due(triedAt, now, cadenceOf(SYSTEM_CADENCE.gpuMs, watched))
     const gpuSoon = soon(this.gpus.told(now).watts, this.gpuTriedAt, this.gpuSlowAt)
     const smcSoon = soon(this.cpuWatts, this.tempTriedAt, this.smcSlowAt)
-    const plugged = heavy && (gpuSoon || smcSoon) ? this.isPluggedIn(now) : null
+    const batteryDue = due(this.batteryTriedAt, now, SYSTEM_CADENCE.batteryMs)
+    const source = (watched.power && !batteryDue) || (heavy && (gpuSoon || smcSoon)) ? this.sourceNow(now) : null
     const when = (isDue: boolean, isSoon: boolean, read: () => Promise<void>): Promise<void> =>
-      heavy && isDue ? read() : isSoon && plugged ? plugged.then((yes) => (yes ? read() : undefined)) : Promise.resolve()
+      heavy && isDue ? read() : heavy && isSoon && source ? source.then((by) => (by === 'ac' ? read() : undefined)) : Promise.resolve()
     const gpu = when(due(this.gpuTriedAt, now, SYSTEM_CADENCE.gpuMs), gpuSoon, () => this.readGpu(now))
     const tempEvery = this.tempFailures >= TEMP_TRIES ? TEMP_RETRY_MS : SYSTEM_CADENCE.tempMs
     const { smcKeys } = this
     jobs.push(gpu)
     if (smcKeys) jobs.push(when(due(this.tempTriedAt, now, tempEvery), smcSoon, () => this.readTemp(now, smcKeys, gpu)))
-    if (due(this.batteryTriedAt, now, SYSTEM_CADENCE.batteryMs)) jobs.push(this.readBattery(now, heavy))
+    if (batteryDue) jobs.push(this.readBattery(now, heavy))
+    // Unplugged or plugged in since: its watts and its time are others too.
+    else if (watched.power && source && this.battery?.value.present !== false) jobs.push(source.then((by) => (by && by !== this.battery?.value.source ? this.readBattery(now, heavy) : undefined)))
     if (due(this.spaceTriedAt, now, SYSTEM_CADENCE.spaceMs)) jobs.push(this.readSpace(now))
     if (due(this.volumesTriedAt, now, SYSTEM_CADENCE.spaceMs)) jobs.push(this.readVolumes(now))
     await Promise.all(jobs)
   }
 
-  /** Whether it is plugged in, as far as is known: asked again, some 5 ms, because its battery is read only once a
+  /** What powers it, or null when that is not known: asked again, some 5 ms, because its battery is read only once a
    *  minute; but not with every reading, nor of a Mac that has none. */
-  private async isPluggedIn(now: number): Promise<boolean> {
-    if (this.battery?.value.present === false) return true
-    if (!due(this.pluggedAskedAt, now, WATCHED_CADENCE_MS)) return false
-    this.pluggedAskedAt = now
-    return (await this.askPower())?.source === 'ac'
+  private async sourceNow(now: number): Promise<BatteryReading['source']> {
+    if (this.battery?.value.present === false) return 'ac'
+    if (!due(this.sourceAskedAt, now, POWER_CADENCE_MS)) return null
+    this.sourceAskedAt = now
+    return (await this.askPower())?.source ?? null
   }
 
   private async askPower(): Promise<BatteryReading | null> {

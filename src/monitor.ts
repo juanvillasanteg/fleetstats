@@ -17,6 +17,7 @@ import { record } from './parse.ts'
 import { FleetPoller, LOCAL_ID, type MachineEntry } from './poller.ts'
 import { readSettings, type FleetSettings } from './settings.ts'
 import { isTime, oneLine } from './bounds.ts'
+import type { Watched } from './sampler.ts'
 import { SshHosts, type SshDeps } from './ssh-hosts.ts'
 import { sshToHere } from './ssh.ts'
 import { WorkerLanguage } from './language.ts'
@@ -63,7 +64,7 @@ export type MonitorDeps = {
   clearTimeout: (handle: unknown) => void
   /** `prepare`, when there is one, reads what a sample needs that takes a child process (a Mac's
    *  memory) and is awaited before each `sample()`. */
-  sampler: { sample(): LocalSample; latest(): LocalSample | null; prepare?(watched?: boolean): Promise<void> }
+  sampler: { sample(): LocalSample; latest(): LocalSample | null; prepare?(watched?: Watched): Promise<void> }
   resolveCli: (override: string | null) => CliResolution
   createRunner: (cliPath: () => string | null) => { run: CommandRunner; stop(): void }
   localName: () => string
@@ -96,7 +97,8 @@ export type MonitorDeps = {
 export type ProcessSource = {
   readonly supported: boolean
   setPublishing(on: boolean): void
-  localTable(): Promise<ProcessTable | null>
+  /** `every`: how often a panel wants this computer read, ms. */
+  localTable(every?: number): Promise<ProcessTable | null>
   publishTable(): Promise<ProcessTable | null>
   stop(): void
   /** True while the list cannot be read on this computer at all (Windows, when PowerShell cannot
@@ -317,7 +319,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   )
   poller = activePoller
   bridge = new PanelBridge({
-    source: { entries: shown, mode: () => activePoller.mode(), intervalMs: () => activePoller.intervalMs(), historyRevision: () => activePoller.historyRevision(), postGapMs: () => activePoller.postGapMs() },
+    source: { entries: shown, mode: () => activePoller.mode(), intervalMs: () => activePoller.intervalMs(), historyRevision: () => activePoller.historyRevision(), postAt: (last) => activePoller.postAt(last) },
     post: (payload) => orca.panels.post('fleet.update', payload),
     now: deps.now,
     cli: cliInfo,
@@ -346,8 +348,8 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   /** What the panel says it is showing, with its first request and each heartbeat; null when it does
    *  not say. */
   const viewIn = (input: unknown): Showing | null => {
-    const { id, intervalMs } = record(record(input).view)
-    return typeof intervalMs === 'number' && (typeof id === 'string' || id === null) ? { id, intervalMs } : null
+    const { id, intervalMs, power } = record(record(input).view)
+    return typeof intervalMs === 'number' && (typeof id === 'string' || id === null) ? { id, intervalMs, power: power === true } : null
   }
   /** The machine a panel asks about. */
   const idAsked = (input: unknown): string => {
@@ -399,7 +401,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       if (id !== LOCAL_ID) return remoteAnswer(id, activePoller.stateOf(id), activePoller.processLineOf(id), deps.now())
       if (!processes) return unavailableAnswer(id, 'not-mac', 'full')
       if (processes.unavailable?.()) return unavailableAnswer(id, 'no-reader', 'full')
-      const table = await processes.localTable()
+      const table = await processes.localTable(activePoller.watchedAs(LOCAL_ID).every)
       noteTable(table)
       activePoller.onLocalProcesses()
       return localAnswer(id, table, deps.now(), wall())
@@ -591,7 +593,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
         resolve()
       }
       const timer = deps.setTimeout(finish, PREPARE_WAIT_MS)
-      prepare.call(deps.sampler, activePoller.watches(LOCAL_ID)).then(finish, finish)
+      prepare.call(deps.sampler, activePoller.watchedAs(LOCAL_ID)).then(finish, finish)
     })
   }
   const sampleTimer = deps.setInterval(() => void sampleNow(), BEACON_INTERVAL_MS)
@@ -607,7 +609,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   let viewTimer: unknown = null
   const show = (view: Showing | null): void => {
     activePoller.setView(view)
-    if (view) viewTimer ??= deps.setInterval(onView, VIEW_TICK_MS)
+    if (activePoller.paced()) viewTimer ??= deps.setInterval(onView, VIEW_TICK_MS)
   }
   const onView = (): void => {
     const every = activePoller.viewIntervalOf(LOCAL_ID)

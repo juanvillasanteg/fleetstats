@@ -31,7 +31,7 @@ import { MacSystemReader, SYSTEM_CADENCE, systemRunBounded } from '../src/mac-sy
 import type { Adapter, MacSystem, NetCount, SshTo } from '../src/model.ts'
 import { decodeProcessLine } from '../src/process-line.ts'
 import { problemOf, sshReader, startSsh, type StartSsh } from '../src/ssh.ts'
-import { alive, until } from '../test/helpers.ts'
+import { alive, onScreen, until } from '../test/helpers.ts'
 import { check, checkAll, LastTwo, ownCpu, ownMemory, patient, run, settled, sleep, startChild, startOf, used, within, work, type Verdict } from './smoke.ts'
 
 const mac = process.platform === 'darwin'
@@ -170,7 +170,7 @@ const NOTHING: MacSystem = { net: null, disk: null, gpu: null, battery: null }
 /** What they have said, and when. */
 const here: { at: number; system: MacSystem; count: NetCount | null }[] = []
 async function readHere(): Promise<void> {
-  await direct.refresh(true)
+  await direct.refresh(onScreen())
   here.push({ at: performance.now(), system: direct.snapshot() ?? NOTHING, count: direct.netCount() })
 }
 /** What a figure was here just before and just after it was read over SSH, which is `ageMs` before
@@ -203,7 +203,7 @@ const LATE = new Set(['no-answer', 'waiting', 'broken'])
 
 async function read(processes: boolean, asked: Mark): Promise<Reading | null> {
   try {
-    const read = await reader.read(processes, true)
+    const read = await reader.read(processes, onScreen())
     const lines = read.map(({ line }) => line)
     return { asked, come: mark(), beacon: decodeBeacon(lines.at(-1))!, list: lines.length > 1 ? decodeProcessLine(lines[0], null, true) : null, counted: read.at(-1)!.counted?.netCount }
   } catch (error) {

@@ -36,8 +36,8 @@ dress(address.theme)
 // The panel remembers what the address says, and the browser nothing: two tabs do not mix.
 if (address.scene !== 'real') address.prefs.hosts = SCENES[address.scene](Date.now()).length
 Object.defineProperty(window, 'localStorage', { value: { getItem: () => JSON.stringify(address.prefs), setItem() {} } })
-const { scene, live, broken, wait, over, aliases, fahrenheit, statusBar, refuses, links } = address
-const panel = new Panel(scene === 'real' ? realOrca({ fahrenheit, statusBar }) : { ...fakeOrca({ scene, live, broken, wait, fahrenheit, statusBar, refuses, ssh: address.try ?? 'same', ...(aliases && { aliases: [] }) }).orca, shell: links ? shell : undefined })
+const { scene, live, power, broken, wait, over, aliases, fahrenheit, statusBar, refuses, links } = address
+const panel = new Panel(scene === 'real' ? realOrca({ fahrenheit, statusBar }) : { ...fakeOrca({ scene, live, broken, wait, fahrenheit, statusBar, refuses, ssh: address.try ?? 'same', ...(power && { power }), ...(aliases && { aliases: [] }) }).orca, shell: links ? shell : undefined })
 mount(App, { target: document.getElementById('app')!, props: { panel } })
 if (over === 'settings') panel.openSettings()
 /** Opens how a host is connected to, or how to add one with a null `id`, and does there what the address says, as

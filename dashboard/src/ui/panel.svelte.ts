@@ -3,6 +3,7 @@
 import { untrack } from 'svelte'
 import { SvelteMap } from 'svelte/reactivity'
 import { repository, version } from '../../../orca-plugin.json'
+import { CORE_STEP_MS } from '../../../src/core-history.ts'
 import { HISTORY_WINDOW_MS } from '../../../src/history.ts'
 import type { Adapter, DayTotals, SshSetup } from '../../../src/model.ts'
 import { statusBarShows, type StatusBarShows } from '../../../src/status-bar-shows.ts'
@@ -16,6 +17,7 @@ import { loadPrefs, savePrefs, storeOf, type Place, type Prefs } from '../data/p
 import { orcaSetting, type SettingLine } from '../data/setting.ts'
 import { sshLine, type SshLine } from '../data/ssh.ts'
 import { comingOf, withRoom, type Room } from '../model/coming.ts'
+import { isOnBattery, isSaving, paceFor } from '../model/energy.ts'
 import { arrange, reordered, type Fleet, type Machine } from '../model/fleet.ts'
 import { cardOf, type Card, type Part } from '../model/host.ts'
 import { moreOf, type More } from '../model/add.ts'
@@ -85,6 +87,12 @@ export class Panel {
   /** Orca's own word goes before that of a reading, which can be from before it was changed. Null while neither
    *  has come. */
   fahrenheit: boolean | null = $derived(this.#unit ?? this.#ready?.fahrenheit ?? null)
+  #onBattery = $state(false)
+  saving = $derived(isSaving(this.prefs.saving, this.#onBattery))
+  /** How often what is on screen is read, asked for and drawn, ms. */
+  pace = $derived(paceFor(this.prefs.rate, this.saving))
+  /** Whether that is slower than this computer and its paired hosts are read: each time there is more than one reading. */
+  #slow = $derived(this.pace > CORE_STEP_MS)
   #period = $derived(this.prefs.minutes * MINUTE)
   /** Whether more is looked at than what every reading comes with. */
   #long = $derived(this.#period > HISTORY_WINDOW_MS)
@@ -106,7 +114,7 @@ export class Panel {
     machines: this.machines,
     now: this.now,
     period: this.#period,
-    rate: this.prefs.rate,
+    rate: this.pace,
     thresholds: this.#ready!.thresholds,
     fahrenheit: this.fahrenheit === true
   })
@@ -169,8 +177,9 @@ export class Panel {
   /** What the host whose network is on screen has moved each day, and whose it is. */
   #traffic: { id: string; days: DayTotals | null } | null = $state.raw(null)
   counting: string | null = $derived(this.place?.part === 'network' ? this.place.machine.id : null)
-  /** Which history the worker has: another one, or one filled in further back, is asked for anew. */
-  history = $derived(`${this.#ready?.run} ${this.#ready?.historyRev}`)
+  /** Which history the worker has of the cores and the GPUs: another one, or one filled in further back, is asked for
+   *  anew. So is it each time that there are readings which came in no post. A host over SSH is read with each. */
+  history = $derived(`${this.#ready?.run} ${this.#ready?.historyRev} ${this.#slow && !this.place?.machine.ssh ? this.now : ''}`)
 
   /** A host with all that its page and its panels are worked out from. */
   hostOf(machine: Machine, by: Host['by'] = 'cpu'): Host {
@@ -199,7 +208,7 @@ export class Panel {
 
   /** Keeps a host's processes coming; returns what stops it. */
   nameProcesses(id: string): () => void {
-    const every = Math.max(PROCESSES_MS, this.prefs.rate)
+    const every = Math.max(PROCESSES_MS, this.pace)
     untrack(() => this.#awaitProcesses())
     const stop = this.#feed.watchProcesses(id, every, (answer) => {
       this.#answer = answer
@@ -273,6 +282,10 @@ export class Panel {
       this.now = now
       this.#gpus.record(view.machines, this.drawing)
       this.#look()
+      if (view.ready) {
+        this.#onBattery = isOnBattery(view.machines, this.#onBattery)
+        this.#feed.watch(this.#watching())
+      }
       if (isListed(view)) this.#forget()
       if (back && this.naming !== null) this.#awaitProcesses()
     })
@@ -323,7 +336,7 @@ export class Panel {
   }
   /** One host at a time is read at the pace asked for; on the overview, all of them. */
   #watching() {
-    return { id: this.host, intervalMs: this.prefs.rate }
+    return { id: this.host, intervalMs: this.pace, ...(this.prefs.saving === 'battery' && { power: true }) }
   }
 
   /** Asks for what a longer time needs of the hosts on screen, when it is not here or not up to date. The

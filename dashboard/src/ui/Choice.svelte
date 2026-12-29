@@ -15,7 +15,7 @@
     value: T | null
     /** False when it was not kept. */
     onpick: (value: T) => void | Promise<boolean>
-    /** It is for something that is not chosen now: it stays as it was left. */
+    /** It is for something that is not chosen now: it stays as it was left. What is beside the title can say why. */
     disabled?: boolean
   }
   let { title, aside, children, options, value, onpick, disabled = false }: Props = $props()
@@ -42,5 +42,5 @@
   .card > :global(.segments) { margin-top: 8px; background: var(--track); }
   .card > :global(.segments button) { padding-top: 3px; padding-bottom: 3px; }
   .about { margin-top: 7px; }
-  .off > :global(*) { opacity: .55; }
+  .off > :global(.segments), .off > h2:not(:has(:global(small))) { opacity: .55; }
 </style>

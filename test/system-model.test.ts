@@ -7,8 +7,8 @@ import { DEFAULT_HEALTH } from '../src/health.ts'
 import { coreColumns, downsample, EXTRA_HISTORY_KEYS, HISTORY_WINDOW_MS, HistoryRing, toColumns } from '../src/history.ts'
 import { beaconPoint, historyPointOf, mergeMachine, processAvailability, systemPointOf } from '../src/merge.ts'
 import type { MacSystem, MachineState } from '../src/model.ts'
-import { LocalSampler, type CpuInfo, type OsSource } from '../src/sampler.ts'
-import { localSample } from './helpers.ts'
+import { LocalSampler, type CpuInfo, type OsSource, type Watched } from '../src/sampler.ts'
+import { localSample, onScreen } from './helpers.ts'
 
 const SYSTEM: MacSystem = {
   net: { iface: 'en0', rxBytesPerSec: 1_234.6, txBytesPerSec: 99 },
@@ -120,13 +120,13 @@ describe('the sampler', () => {
   const os: OsSource = { cpus: () => cpus, totalmem: () => 2 ** 34, freemem: () => 2 ** 33, loadavg: () => [1, 1, 1], uptime: () => 9, hostname: () => 'h', platform: () => 'darwin', arch: () => 'arm64', release: () => '25', now: () => 1 }
 
   test('a system reader is refreshed by prepare, and its snapshot rides on the sample', async () => {
-    const refreshed: (boolean | undefined)[] = []
+    const refreshed: (Watched | undefined)[] = []
     const sampler = new LocalSampler(os, null, () => 0, {}, { refresh: async (watched) => void refreshed.push(watched), snapshot: () => SYSTEM })
     await sampler.prepare()
-    assert.deepEqual(refreshed, [false])
+    assert.deepEqual(refreshed, [{}])
     assert.deepEqual(sampler.sample().system, SYSTEM)
-    await sampler.prepare(true)
-    assert.deepEqual(refreshed, [false, true], 'told when a panel is showing the machine')
+    await sampler.prepare(onScreen())
+    assert.deepEqual(refreshed, [{}, onScreen()], 'told when a panel is showing the machine')
   })
 
   test('one that fails, or throws, costs the sample nothing', async () => {

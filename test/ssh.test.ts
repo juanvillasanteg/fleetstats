@@ -17,7 +17,7 @@ import { readSettings } from '../src/settings.ts'
 import type { SshProblem, SshTo } from '../src/model.ts'
 import { findSsh, PATIENCE, problemIn, problemOf, SshConnection, sshReader, type RemoteReader } from '../src/ssh.ts'
 import { STAY_SECONDS } from '../src/ssh-scripts.ts'
-import { alive, answered, envelope, FakeTime, flush, gone, growsTooFast, inStoppedTime, localSample, okResult, signal, until } from './helpers.ts'
+import { alive, answered, envelope, FakeTime, flush, gone, growsTooFast, inStoppedTime, localSample, okResult, onScreen, signal, until } from './helpers.ts'
 import { startedBy } from './started.ts'
 import { sleep } from '../tools/smoke.ts'
 import { AMD_SAYS, INTEL_SAYS, FakeSsh, INTEL_MAC, intelMacHost, LINUX, linuxHost, linuxNow, MAC, macHost, reading, VRAM, WSL } from './fake-hosts.ts'
@@ -787,7 +787,7 @@ describe('of each host there is one ssh at most, and none once it is closed', ()
         }
       }
       for (let i = 0; i < 6; i += 1) {
-        const reading = reader.read(chance(2) === 0, chance(2) === 0).catch(() => undefined)
+        const reading = reader.read(chance(2) === 0, onScreen(chance(2) === 0)).catch(() => undefined)
         // Now and then it is closed in the middle of a reading.
         if (chance(5) === 0) {
           await look(500 + chance(12_000))
@@ -893,7 +893,7 @@ describe('what a host says is not believed as it is', () => {
         return { text: question.startsWith('/sbin/route') ? '  interface: en0;reboot\n' : question === '/sbin/mount' ? '/dev/disk9s1 on /Volumes/a b (hfs, local)\n' : '', status: 0 }
       }
     })
-    await host.read(false, false).catch(() => undefined)
+    await host.read(false, {}).catch(() => undefined)
     assert.ok(asked.every((question) => !question.includes('reboot')))
     // A path is the rest of the line, and the script quotes it.
     assert.ok(asked.includes('df /Volumes/a b'))

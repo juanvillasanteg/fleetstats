@@ -46,7 +46,7 @@ import { MacMemoryReader, SYSCTL_PATH, type ExecFile } from './mac-memory.ts'
 import { MacSystemReader, withDeadline, type StatFsAsync } from './mac-system.ts'
 import type { Adapter, LocalSample } from './model.ts'
 import { MAX_PROCESSES, ProcessSampler, selectTop, type ProcessTable, type SpawnTop, type TopChild } from './processes.ts'
-import { LocalSampler, type OsSource } from './sampler.ts'
+import { LocalSampler, type OsSource, type Watched } from './sampler.ts'
 import { linuxScript, MAC_SCRIPT, type MAC_ONCE } from './ssh-scripts.ts'
 import { isListed } from './start.ts'
 
@@ -70,7 +70,7 @@ export interface Host {
   /** Another each time that its readers begin with nothing, as when the host has started again. They count its
    *  GPUs anew then, as a worker that starts again does. */
   readonly run: string
-  read(processes: boolean, watched: boolean): Promise<{ sample: LocalSample; table: ProcessTable | null }>
+  read(processes: boolean, watched: Watched): Promise<{ sample: LocalSample; table: ProcessTable | null }>
   /** Its addresses now, which are in no sample; none when it does not say. */
   adapters(): Promise<Adapter[]>
   /** The connection has ended: nothing of it is running on the host. */
@@ -293,7 +293,7 @@ class LinuxHost implements Host {
     })
   }
 
-  async read(processes: boolean, watched: boolean): Promise<{ sample: LocalSample; table: ProcessTable | null }> {
+  async read(processes: boolean, watched: Watched): Promise<{ sample: LocalSample; table: ProcessTable | null }> {
     this.answers.clear()
     const once = this.pageBytes === null ? this.link.ask('once', { needed: true }) : null
     const now = await this.link.ask('now', { needed: true })
@@ -505,7 +505,7 @@ class MacHost implements Host {
     return { sampler, list }
   }
 
-  async read(processes: boolean, watched: boolean): Promise<{ sample: LocalSample; table: ProcessTable | null }> {
+  async read(processes: boolean, watched: Watched): Promise<{ sample: LocalSample; table: ProcessTable | null }> {
     const once = this.known ? null : programsOf(this.link, true)(SYSCTL_PATH, MAC_ONCE_ARGS, { timeout: 0, maxBuffer: 4_096 })
     const now = parseMacNow(await this.link.askHelper('now', MAC_HELPER_DEADLINE_MS))
     this.stamp = now?.at ?? Date.now()
@@ -536,10 +536,10 @@ class MacHost implements Host {
 
   /** The memory and the energy of each process are what `top` says. One runs at a time: slowly for
    *  the list that is only kept, and faster while a panel shows it. */
-  private listWith(list: ProcessSampler, watched: boolean): Promise<ProcessTable | null> {
-    if (watched) list.setPublishing(false)
+  private listWith(list: ProcessSampler, { every }: Watched): Promise<ProcessTable | null> {
+    if (every !== undefined) list.setPublishing(false)
     else if (!list.fast.active) list.setPublishing(true)
-    return watched ? list.localTable() : list.publishTable()
+    return every !== undefined ? list.localTable(every) : list.publishTable()
   }
 
   /** `ps`, and the time beside it: how long the network takes is not the host's. */
