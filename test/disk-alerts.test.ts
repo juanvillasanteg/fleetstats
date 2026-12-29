@@ -285,7 +285,7 @@ describe('a host over SSH', () => {
 
   test('that is a WSL is told of its own disk, beside that of its Windows, and of none that it sees of that', async () => {
     const release = '6.6.87.2-microsoft-standard-WSL2'
-    const sim = await fleet(all(WELL), { are: { 'ssh-1': { hostname: 'DESK', release } } })
+    const sim = await fleet(all(WELL), { are: { 'ssh-1': { hostname: NAMES.local, release } } })
     await sim.pass(MIN)
     sim.disks.local = { free: 9 }
     sim.disks['ssh-1'] = { free: 500, others: [['/mnt/c', 9, 1_000]] }
@@ -293,7 +293,8 @@ describe('a host over SSH', () => {
     assert.deepEqual([sim.shown.map(({ title }) => title), await sim.red()], [['desk'], ['local']])
     sim.disks['ssh-1'] = { free: 5, others: [['/mnt/c', 9, 1_000]] }
     await sim.pass(MIN)
-    assert.deepEqual([sim.shown.map(({ title, body }) => [title, body]).at(-1), sim.shown.length, await sim.red()], [['DESK', 'Its disk is nearly full: 5 GB free of 1.0 TB'], 2, ['local', 'ssh-1']])
+    assert.deepEqual([sim.shown.map(({ title }) => title), await sim.red()], [['desk', 'desk (WSL)'], ['local', 'ssh-1']], 'both have the same name, and one says that it is the WSL')
+    assert.equal(sim.shown[1]!.body, 'Its disk is nearly full: 5 GB free of 1.0 TB')
     await sim.mounted.deactivate()
   })
 

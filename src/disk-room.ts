@@ -22,6 +22,9 @@ const LEAST = 2 ** 30
  *  back. */
 const WINDOWS_LEAST = 32e9
 
+/** Two figures of what is used of a disk can be of the same one with less than this part of it between them. */
+const SAME = 0.01
+
 /** A disk of a host with how much room it has. */
 export type Disk = {
   /** Null for the one it runs from when it is not known. */
@@ -54,11 +57,12 @@ function isJudged({ name, totalBytes, main, readOnly }: VolumeReading, { platfor
   return false
 }
 
-/** The one of these that a host runs from. In a container none says so, because its root is over one of them: that is as
- *  large as the host says that its own is, to the byte. Of several it is the one as full, which changes meanwhile. */
+/** The one of these that a host runs from, if it is among them. In a container none says so, because its root is over one
+ *  of them: that is as large as the host says that its own is, to the byte, and as full, but for what is written between
+ *  one figure and the other. */
 function ownOf(volumes: readonly VolumeReading[], { totalBytes, usedBytes }: DiskReading): VolumeReading | undefined {
-  const apart = (volume: VolumeReading): number => Math.abs(volume.usedBytes - (usedBytes ?? 0))
-  return volumes.find(({ main }) => main) ?? volumes.filter((volume) => volume.totalBytes === totalBytes).sort((a, b) => apart(a) - apart(b))[0]
+  const isAlike = (volume: VolumeReading): boolean => volume.totalBytes === totalBytes && Math.abs(volume.usedBytes - (usedBytes ?? 0)) < totalBytes * SAME
+  return volumes.find(({ main }) => main) ?? volumes.find(isAlike)
 }
 
 /** The disks of a host that could be read, the one that it runs from first. */

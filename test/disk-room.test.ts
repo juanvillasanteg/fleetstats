@@ -116,16 +116,16 @@ describe('a container, whose own disk is in no list of mounts', () => {
     '1002 515 0:94 / / rw,relatime - overlay overlay rw,lowerdir=/var/lib/images/2/fs:/var/lib/images/1/fs,upperdir=/var/lib/images/3/fs,workdir=/var/lib/images/3/work',
     '1004 1002 0:143 / /proc rw,nosuid,nodev,noexec,relatime - proc proc rw',
     '1005 1002 0:144 / /dev rw,nosuid - tmpfs tmpfs rw,size=65536k,mode=755',
+    '1010 1002 8:64 / /archive rw,relatime - ext4 /dev/sde rw',
     '1011 1002 8:48 /srv/files /data rw,relatime - ext4 /dev/sdd rw,discard,errors=remount-ro,data=ordered',
-    ...['hostname', 'hosts', 'resolv.conf'].map((file, i) => `${1012 + i} 1002 8:48 /var/lib/docker/containers/c1/${file} /etc/${file} rw,relatime - ext4 /dev/sdd rw,discard,errors=remount-ro,data=ordered`),
-    '1016 1002 8:64 / /archive rw,relatime - ext4 /dev/sde rw'
+    ...['hostname', 'hosts', 'resolv.conf'].map((file, i) => `${1012 + i} 1002 8:48 /var/lib/docker/containers/c1/${file} /etc/${file} rw,relatime - ext4 /dev/sdd rw,discard,errors=remount-ro,data=ordered`)
   ].join('\n')
   const TOTAL = 1_081_101_176_832
   const statfs = (free: number, total = TOTAL) => ({ bsize: 4096, blocks: total / 4096, bavail: Math.floor(free / 4096) })
   /** Its disks, as its reader gives them: a block of its own disk was written between one figure and the other. */
-  async function read(free: number, archive: [free: number, total: number]): Promise<Host> {
+  async function read(free: number, archive: [free: number, total: number], mounts = MOUNTS): Promise<Host> {
     const reader = new LinuxSystemReader({
-      readFile: async (path) => (path === PROC_MOUNTINFO_PATH ? MOUNTS : null), readDir: async () => null, exec: async () => ({ error: new Error('no'), stdout: '' }), mono: () => 0, platform: 'linux',
+      readFile: async (path) => (path === PROC_MOUNTINFO_PATH ? mounts : null), readDir: async () => null, exec: async () => ({ error: new Error('no'), stdout: '' }), mono: () => 0, platform: 'linux',
       statfs: () => statfs(free), statfsAsync: async (path) => (path === '/data' ? statfs(free - 4096) : statfs(...archive))
     })
     await reader.refresh()
@@ -134,7 +134,7 @@ describe('a container, whose own disk is in no list of mounts', () => {
 
   test('has that disk once, by the size that both say, and the others as they are', async () => {
     const host = await read(9 * GB, [500 * GB, 512e9])
-    assert.deepEqual(host.system!.disk!.volumes!.map(({ name, main }) => [name, main]), [['/data', undefined], ['/archive', undefined]], 'which its reader does not know')
+    assert.deepEqual(host.system!.disk!.volumes!.map(({ name, main }) => [name, main]), [['/archive', undefined], ['/data', undefined]], 'which its reader does not know')
     assert.deepEqual(disksOf(host).map(({ name, isMain, low }) => [name, isMain, low]), [['/data', true, true], ['/archive', false, false]])
     const alerts = new DiskAlerts({ now: () => 0, storage: { get: async () => null, set: async () => {} }, enabled: () => true, log: () => {} })
     await alerts.load()
@@ -144,6 +144,15 @@ describe('a container, whose own disk is in no list of mounts', () => {
   test('and with another as large it is the one that is as full, for the other not to go unseen', async () => {
     const [own, archive] = disksOf(await read(400 * GB, [2 * GB, TOTAL]))
     assert.deepEqual([own!.name, own!.low, archive!.name, archive!.low], ['/data', false, '/archive', true])
+  })
+
+  test('and with only another as large, and not as full, both are told, each with its own figures', async () => {
+    const without = MOUNTS.split('\n').filter((line) => !line.includes(' /data ')).join('\n')
+    const disks = disksOf(await read(400 * GB, [2 * GB, TOTAL], without))
+    assert.deepEqual(disks.map(({ name, isMain, free, low }) => [name, isMain, Math.round(free / GB), low]), [[null, true, 400, false], ['/archive', false, 2, true]])
+    // What is written between one figure and the other is less than one part in a hundred of it.
+    const names = (apart: number) => disksOf(machine('linux', disk(100 * GB, 500 * GB, [volume('/archive', 100 * GB - apart, 500 * GB)]))).map(({ name }) => name)
+    assert.deepEqual([names(5 * GB - 1), names(5 * GB)], [['/archive'], [null, '/archive']])
   })
 
   test('which is so only there: two disks of a size are two where one of them is its own', () => {

@@ -29,8 +29,8 @@ const WAIT_MS = 60_000
 const HOUR_MS = 60 * 60_000
 const HOUR_MAX = 2
 
-/** The disks of a host in a reading of it (disksOf). */
-export type DisksRead = { id: string; name: string; disks: readonly Disk[] }
+/** The disks of a host in a reading of it (disksOf). `wsl`: it is one, which can have the name of its Windows. */
+export type DisksRead = { id: string; name: string; wsl?: boolean; disks: readonly Disk[] }
 
 export type DiskNotice = { id: string; kind: 'disk'; title: string; body: string }
 
@@ -75,7 +75,7 @@ export class DiskAlerts {
 
   /** A new reading of a host's disks. Gives the notifications to show, the one with the least room first. With these
    *  alerts turned off there is none, and none counts as told. */
-  see({ id, name, disks }: DisksRead): DiskNotice[] {
+  see({ id, name, wsl, disks }: DisksRead): DiskNotice[] {
     if (!this.told.has(id) && !disks.some(({ low }) => low)) return []
     if (!this.kept.isRead && (this.failedAt === null || this.deps.now() - this.failedAt < WAIT_MS)) {
       void this.load()
@@ -93,7 +93,7 @@ export class DiskAlerts {
       this.add(id, mark)
       this.keep()
       const body = t(disk.isMain ? 'alert.disk' : 'alert.otherDisk', { free: sizeOf(disk.free), total: sizeOf(disk.total) })
-      return [{ id, kind: 'disk', title: plainName(name, id), body }]
+      return [{ id, kind: 'disk', title: plainName(name, id) + (wsl ? ' (WSL)' : ''), body }]
     })
   }
 

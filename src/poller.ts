@@ -1642,7 +1642,7 @@ export class FleetPoller {
   private disksRead(slot: Slot): void {
     const { state } = slot
     if (!state.online || !state.system?.disk) return
-    this.deps.onDisksRead?.({ id: slot.id, name: this.alertName(slot), disks: disksOf(state) })
+    this.deps.onDisksRead?.({ id: slot.id, name: this.alertName(slot), wsl: state.host.wsl, disks: disksOf(state) })
   }
 
   /** Adds a reading to a machine's history. One read faster than HISTORY_MIN_STEP_MS after the
