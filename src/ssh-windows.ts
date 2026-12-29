@@ -36,8 +36,9 @@
 // Cost, on a desktop with 16 logical processors and Windows 11: that PowerShell holds 150 MB, where the one for the
 // temperature holds 80, and takes 0.2 s of processor in a minute with nobody looking (0.02 the other), and 0.75
 // while a panel shows it every 2 s. The WSL has 3 MB more, and this computer another `ssh`, of 9 MB. With more than
-// `idleMs` between two readings, 90 s, each of them connects and starts all of that again. A WSL whose Windows nobody has
-// asked for has a `sh` more waiting, of 0.2 MB, for its PowerShell to be started and ended when it is told.
+// `idleMs` between two readings, 90 s, each of them connects and starts all of that again, with both PowerShells. A WSL
+// whose Windows nobody has asked for has a `sh` more waiting, of 0.2 MB, for its PowerShell to be started and ended when it
+// is told.
 import { EventEmitter } from 'node:events'
 import { performance } from 'node:perf_hooks'
 import { AboutReader } from './about.ts'
@@ -46,14 +47,14 @@ import { speedCountOf } from './cpu-speed.ts'
 import { young, type Held } from './held.ts'
 import { ABOUT_PIECE, readBoard } from './linux-system.ts'
 import type { ExecFile } from './mac-memory.ts'
-import type { Adapter, SshProblem } from './model.ts'
+import type { Adapter } from './model.ts'
 import type { NvidiaGpu } from './nvidia-smi.ts'
 import { record } from './parse.ts'
 import { LocalSampler, type CpuInfo, type OsSource, type Watched } from './sampler.ts'
 import { ARCH, hostFor, newRun, type WindowsBeside } from './ssh-host.ts'
 import { windowsScript } from './ssh-scripts.ts'
 import { placeOf } from './ssh-to.ts'
-import { Lines, problemOf, SshFailure, SshReader, type ReadLine, type RemoteReader, type SshConnection } from './ssh.ts'
+import { Lines, SshFailure, SshReader, type ReadLine, type RemoteReader, type SshConnection } from './ssh.ts'
 import { READ_PC, READ_SYSTEM, windowsAboutIn } from './win-about.ts'
 import { HOST_FLAGS, hostScript, PowerShellHost, type HostChild } from './win-host.ts'
 import { WindowsProcessSampler } from './win-processes.ts'
@@ -124,8 +125,7 @@ const WINDOWS_SCRIPT = windowsScript([...HOST_FLAGS, WINDOWS_HOST_SCRIPT])
 
 /** How long a question has. What takes long the first time has more (HOST_FIRST_RUN_MS). */
 const ASK_MS = 10_000
-/** The longest that PowerShell is waited for to start, also where the ones before were too slow: the WSL is without its
- *  temperature meanwhile. */
+/** The longest that PowerShell is waited for to start, also where the ones before were too slow: there are two meanwhile. */
 const START_MAX_MS = 20_000
 /** What the WSL and its Windows both ask for in each reading. What one of them has asked is good for the other for this
  *  long, once. */
@@ -169,11 +169,10 @@ class WindowsReader implements RemoteReader, WindowsBeside {
   private readonly wsl: SshReader
   private readonly lines: Lines
   private readonly host: PowerShellHost
+  /** The last one, which may have ended. */
   private connection: SshConnection | null = null
   /** The next question may connect: one try for each reading, whose pace is that of any host over SSH. */
   private mayStart = false
-  /** Why its last connection ended. */
-  private endedBy: SshProblem | null = null
   private idle?: ReturnType<typeof setTimeout>
   private stayedAt = 0
   /** What it said last of itself. */
@@ -263,10 +262,7 @@ class WindowsReader implements RemoteReader, WindowsBeside {
         if (frame === 'none') connection.end(new SshFailure('no-windows', 'the WSL cannot start the programs of its Windows'))
         if (frame === 'ended') connection.end(new SshFailure(this.host.isReady ? 'broken' : 'no-powershell', 'PowerShell ended'))
       },
-      (why) => {
-        if (this.connection !== connection) return
-        this.connection = null
-        this.endedBy = problemOf(why)
+      () => {
         // The next one can be to another computer.
         this.known = null
         this.hasBoard = true
@@ -300,7 +296,7 @@ class WindowsReader implements RemoteReader, WindowsBeside {
       const os = parseOs(await this.host.request('os', ASK_MS))
       this.known ??= os && parseOnce(await this.host.request('once', ASK_MS))
       // One that has ended has said why; or this one goes on, and what it says is of no use.
-      if (!os || !this.known) throw new SshFailure((!this.connection && this.endedBy) || 'broken', 'its Windows gave no reading')
+      if (!os || !this.known) throw this.connection?.ended ?? new SshFailure('broken', 'its Windows gave no reading')
       this.wsl.handOver()
       const { run, sampler, list } = this.readersOf(this.known, os.at)
       this.os = os
@@ -311,8 +307,6 @@ class WindowsReader implements RemoteReader, WindowsBeside {
       // One that says nothing of use gives its place to the PowerShell of the WSL, too.
       this.connection?.end(error instanceof Error ? error : new Error(String(error)))
       throw error
-    } finally {
-      this.mayStart = false
     }
   }
 

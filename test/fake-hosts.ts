@@ -199,20 +199,19 @@ export function windowsHost(clock: { up: number; slept?: number; name?: string }
  * A computer with a WSL that can be reached over SSH, and what is running on its Windows. The `helper` questions of the WSL
  * are answered by a PowerShell of its own, and those of the connection that is only for the Windows by `windows`: null is
  * one that hangs. `starts`: how long a PowerShell takes to say that it is ready, in ms, and `ends`: how long the shell of the
- * WSL to end one that it is told to, when it hears nothing else. `refuses`: what `ssh` says of the connection for the
+ * WSL to end one that it is told to, when it hears nothing else. `clocks`: how long each has been on. `refuses`: what `ssh` says of the connection for the
  * Windows, if it does not let it in. `cannot`: the WSL starts no programs of Windows. `dies`: PowerShell ends without a word.
  */
 export function computer(options: { wsl?: Answers; windows?: Answers; starts?: number; ends?: number; refuses?: string; cannot?: boolean; dies?: boolean } = {}) {
-  const pc = { wsl: linuxHost({ up: 1_000 }, { temp: '' }).answers, windows: windowsHost({ up: 9_000 }).answers, starts: 300, ends: 50, ...options }
+  const [up, clock] = [{ up: 1_000 }, { up: 9_000 }]
+  const pc = { wsl: linuxHost(up, { temp: '' }).answers, windows: windowsHost(clock).answers, starts: 300, ends: 50, ...options }
   const connections: ('wsl' | 'windows')[] = []
-  /** Whose each PowerShell is that is running there, the most there have been at once, for how long there have been two, and
-   *  what each kind has been asked. */
+  /** Whose each PowerShell is that is running there, for how long at most there have been two, and what each kind has been
+   *  asked. */
   const running: ('wsl' | 'windows')[] = []
-  let most = 0
   let together = 0
   let twoSince: number | null = null
   const counted = (): void => {
-    most = Math.max(most, running.length)
     if (twoSince !== null) together = Math.max(together, performance.now() - twoSince)
     twoSince = running.length > 1 ? (twoSince ?? performance.now()) : null
   }
@@ -236,17 +235,15 @@ export function computer(options: { wsl?: Answers; windows?: Answers; starts?: n
     const end = (): void => {
       if (!powershell) return
       powershell = null
-      // It has gone some time after the WSL has ended it.
       setTimeout(() => {
         running.splice(running.indexOf(whose), 1)
         counted()
-      }, 100)
+      }, pc.ends)
     }
     ssh.onKill = end
-    /** What the shell has yet to hear, while it is busy; and for good, once something it does never ends. */
-    let waiting: string[] | null = null
-    ssh.host(WSL, function hearing(question, mark, script) {
-      if (waiting) return void waiting.push(question)
+    /** The shell hears one question after another, and none once something that it does never ends. */
+    let turn: Promise<unknown> = Promise.resolve()
+    ssh.host(WSL, (question, mark, script) => void (turn = turn.then(() => {
       // Never before whoever asks has done asking.
       const say = (text: string): void => process.nextTick(() => ssh.stdout.write(text))
       const frame = (text: string): void => say(`\u0001${mark} ${text}\u0002`)
@@ -281,14 +278,10 @@ export function computer(options: { wsl?: Answers; windows?: Answers; starts?: n
       } else if (question === 'windows off') {
         if (!powershell) return answer('')
         end()
-        waiting = []
-        setTimeout(() => {
+        return new Promise<void>((resolve) => setTimeout(resolve, pc.ends)).then(() => {
           frame('ended')
           answer('')
-          const heard = waiting!
-          waiting = null
-          for (const one of heard) hearing(one, mark, script)
-        }, pc.ends)
+        })
       } else if (question.startsWith('helper ')) {
         answer('')
         if (powershell?.held) powershell.held.push(question)
@@ -297,12 +290,12 @@ export function computer(options: { wsl?: Answers; windows?: Answers; starts?: n
         const text = question === 'stay' ? '' : pc.wsl(question)
         if (whose === 'wsl' && question !== 'stay') asked.wsl.push(question)
         if (typeof text === 'string') answer(text)
-        else if (text === null) waiting = []
+        else if (text === null) return new Promise(() => undefined)
       }
-    })
+    })))
     return ssh.child
   }
-  return { pc, start, opened, connections, running, asked, most: () => most, together: () => (counted(), together) }
+  return { pc, clocks: [clock, up], start, opened, connections, running, asked, together: () => (counted(), together) }
 }
 
 /** What `scutil --nwi` says with a Wi-Fi and a VPN. */

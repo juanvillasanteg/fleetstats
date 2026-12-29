@@ -66,8 +66,8 @@ export type SshEvents = {
   /** What host `id` is read with has been tried by the person: it answers, and is the same computer as far
    *  as is known or the person says so, or else why it does not. */
   onTried?: (id: string, problem: SshProblem | null) => void
-  /** Host `id` was the Windows of a WSL, and is not read any more: nothing is to be kept of it. */
-  onWindowsGone?: (id: string) => void
+  /** Host `id` is not read over SSH any more, by itself or as the Windows of a WSL. */
+  onGone?: (id: string) => void
   /** Host `from` is `to` from now on (`join`): it is kept so, and neither has been read since. */
   onJoined?: (from: string, to: string) => void
   log?: (message: string) => void
@@ -181,7 +181,7 @@ export class SshHosts {
   private readonly onCalled: (id: string) => void
   private readonly onTried: (id: string, problem: SshProblem | null) => void
   private readonly onJoined: (from: string, to: string) => void
-  private readonly onWindowsGone: (id: string) => void
+  private readonly onGone: (id: string) => void
   private readonly log: (message: string) => void
   private kept: Copy = NOTHING
   /** One change after another, each from what the last one left. */
@@ -193,7 +193,7 @@ export class SshHosts {
   private readonly answered = new Map<string, { sure: boolean; name: string | null; isWsl: boolean }>()
   private stopped = false
 
-  constructor(deps: SshDeps, store: SshStore, { isThere = () => true, onChange = () => undefined, onCalled = () => undefined, onTried = () => undefined, onJoined = () => undefined, onWindowsGone = () => undefined, log = () => undefined }: SshEvents = {}) {
+  constructor(deps: SshDeps, store: SshStore, { isThere = () => true, onChange = () => undefined, onCalled = () => undefined, onTried = () => undefined, onJoined = () => undefined, onGone = () => undefined, log = () => undefined }: SshEvents = {}) {
     this.deps = deps
     this.store = store
     this.isThere = isThere
@@ -201,7 +201,7 @@ export class SshHosts {
     this.onCalled = onCalled
     this.onTried = onTried
     this.onJoined = onJoined
-    this.onWindowsGone = onWindowsGone
+    this.onGone = onGone
     this.log = log
   }
 
@@ -440,7 +440,7 @@ export class SshHosts {
     }
     for (const id of changed) {
       this.onChange(id)
-      if (was.get(id)?.wsl !== undefined && !now.has(id)) this.onWindowsGone(id)
+      if (!now.has(id)) this.onGone(id)
     }
     for (const id of new Set([...before.names.keys(), ...next.names.keys()])) if (before.names.get(id) !== next.names.get(id)) this.onCalled(id)
   }

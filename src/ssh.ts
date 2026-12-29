@@ -220,7 +220,6 @@ export const PATIENCE = {
 }
 export type Patience = typeof PATIENCE
 
-
 /** A helper that has ended, or does not answer, is started again with a new connection after this
  *  long. */
 const HELPER_RETRY_MS = 10 * 60_000
@@ -268,7 +267,7 @@ export class SshConnection {
   private readonly closing = new RegExp(`\\n${this.mark} (\\d{1,3})\\n`)
   private readonly closingMax = this.mark.length + 6
   /** Why it ended, once it has. */
-  private ended: Error | null = null
+  ended: Error | null = null
   private readonly child: SshProcess
   private readonly onFrame: (text: string) => void
   private readonly onEnd: (why: Error) => void
@@ -607,34 +606,32 @@ export class SshReader implements RemoteReader, HostLink {
   async askHelper(question: string, deadlineMs: number): Promise<string | null> {
     const connection = this.connection
     if (!connection?.started) return null
+    if (this.windows?.isWell) return this.windows.tell(question)
     if (this.helperLostAt !== null) return null
-    if (this.isWsl) this.startPowerShell()
+    if (this.isWsl && !this.hasPowerShell) {
+      this.hasPowerShell = true
+      void this.ask('windows on')
+    }
     const answer = new Promise<string | null>((resolve) => this.helperAsked.push(resolve))
     void this.ask(`helper ${question}`).then((sent) => {
       if (sent?.status !== 0 && this.connection === connection) this.helperLost()
     })
     const got = await withDeadline(answer, deadlineMs)
-    if (got.done) return got.value
-    if (this.connection === connection) this.helperLost()
-    return null
+    if (!got.done && this.connection === connection) this.helperLost()
+    if (got.done && got.value !== null) return got.value
+    // That of its Windows may have taken its place meanwhile.
+    return this.windows?.isWell ? this.windows.tell(question) : null
   }
 
-  /** Has the PowerShell of a WSL's own started, if it is not. */
-  private startPowerShell(): void {
-    if (this.hasPowerShell) return
-    this.hasPowerShell = true
-    void this.ask('windows on')
-  }
-
-  /** That of its Windows answers, so a WSL does not need its own: it is ended, once it has answered what it was asked. If
-   *  that one fails there is another at once, whatever was wrong with this. */
+  /** The PowerShell of its Windows answers, so a WSL does not need its own: it is ended, and what it was asked is asked
+   *  there. If that one fails there is another at once, whatever was wrong with this. */
   handOver(): void {
-    if (!this.windows?.isWell) return
+    this.helperLost()
     this.helperLostAt = null
-    if (!this.hasPowerShell || this.helperAsked.length > 0) return
+    if (!this.hasPowerShell) return
     this.hasPowerShell = false
     this.isEnding = true
-    // It is answered after that has said that it ended (src/ssh-scripts.ts), and another is started after both.
+    // It is answered after all that this one has said (src/ssh-scripts.ts), and another is started after that.
     void this.ask('windows off', { needed: true }).then(() => (this.isEnding = false))
   }
 
@@ -645,21 +642,18 @@ export class SshReader implements RemoteReader, HostLink {
   private takeFrame(text: string): void {
     if (text.startsWith('top ')) this.onTop?.(text.slice(4))
     else if (text === 'gone') this.helperLost()
+    // Of one that nobody asks any more.
+    else if (this.isEnding) return
     else if (text === 'ended' || text === 'none') {
-      // One that was told to is no news: this is by itself, or it could not be started.
-      if (this.isEnding || !this.hasPowerShell) return
+      // By itself, or it could not be started.
       this.hasPowerShell = false
       this.helperLost()
       void this.ask('windows off')
-    } else {
-      this.helperAsked.shift()?.(text)
-      this.handOver()
-    }
+    } else this.helperAsked.shift()?.(text)
   }
 
   private helperLost(): void {
     this.helperLostAt ??= performance.now()
     for (const resolve of this.helperAsked.splice(0)) resolve(null)
-    this.handOver()
   }
 }

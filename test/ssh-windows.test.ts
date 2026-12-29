@@ -176,10 +176,9 @@ const together = (starts = 300): number => starts + 500
 
 describe('there is one PowerShell there, once it has answered', () => {
   for (const every of [5_000, 60_000]) test(`from the first reading on, every ${every / 1_000} s, and the WSL is told by it what it asks of its Windows`, () => inStoppedTime(async (time) => {
-    const [clock, up] = [{ up: 9_000 }, { up: 1_000 }]
-    const from = computer({ wsl: linuxHost(up, { temp: '' }).answers, windows: windowsHost(clock).answers })
+    const from = computer()
     const it = both(from)
-    const { wsl, windows } = await it.read(time, 6, [clock, up], every)
+    const { wsl, windows } = await it.read(time, 6, from.clocks, every)
     const [linux, own] = [figures(wsl), figures(windows)]
     assert.deepEqual([linux.system?.temp?.cpuC, linux.system?.temp?.cpuZone, linux.system?.power?.cpuW], [61, true, 60])
     assert.deepEqual([linux.system?.speed?.baseMhz, own.system?.speed?.baseMhz], [4_300, 4_300])
@@ -242,7 +241,7 @@ describe('there is one PowerShell there, once it has answered', () => {
         const { temp, power } = figures(wsl).system!
         assert.deepEqual([temp?.cpuC, power?.cpuW], [61, 60])
       }
-      assert.deepEqual([from.most(), from.running], [2, ['windows']])
+      assert.deepEqual(from.running, ['windows'])
       // One that never answers is only waited for as long as one may take to start.
       if (what !== 'that hangs') assert.ok(from.together() <= together(), `${from.together()} ms`)
       it.close()
@@ -252,10 +251,9 @@ describe('there is one PowerShell there, once it has answered', () => {
   }
 
   test('one that hangs is not waited for longer than what the WSL was told is carried for', () => inStoppedTime(async (time) => {
-    const [clock, up] = [{ up: 9_000 }, { up: 1_000 }]
-    const from = computer({ wsl: linuxHost(up, { temp: '' }).answers, windows: windowsHost(clock).answers })
+    const from = computer()
     const it = both(from)
-    await it.read(time, 3, [clock, up])
+    await it.read(time, 3, from.clocks)
     from.pc.windows = () => null
     let waited = 0
     // The WSL is read as ever: nothing of this holds its readings.
@@ -263,35 +261,44 @@ describe('there is one PowerShell there, once it has answered', () => {
     for (; !from.running.includes('wsl') && waited < 60_000; waited += 1_000) {
       await time.through(it.wsl.read(false, onScreen()))
       await time.pass(1_000, 100)
-      up.up += 1
+      from.clocks[1]!.up += 1
     }
     assert.ok(waited <= 25_000, `${waited} ms`)
     it.close()
   }))
 
   test('the WSL has its own until that of its Windows answers, however long that takes', () => inStoppedTime(async (time) => {
-    const [clock, up] = [{ up: 9_000 }, { up: 1_000 }]
-    const from = computer({ wsl: linuxHost(up, { temp: '' }).answers, windows: windowsHost(clock).answers, refuses: 'Connection closed by 192.0.2.7 port 22' })
+    const from = computer({ refuses: 'Connection closed by 192.0.2.7 port 22' })
     const it = both(from)
-    await it.read(time, 4, [clock, up])
+    await it.read(time, 4, from.clocks)
     assert.deepEqual(from.running, ['wsl'])
     Object.assign(from.pc, { refuses: undefined, starts: 8_000 })
-    const asked = (): number => from.asked.wsl.filter((question) => question === 'temp' || question === 'power').length
-    for (let i = 0; i < 100 && from.running.length < 2; i += 1) await it.read(time, 1, [clock, up], 1_000)
+    const asked = (): number => from.asked.wsl.filter((question) => question.startsWith('helper ')).length
+    for (let i = 0; i < 100 && from.running.length < 2; i += 1) await it.read(time, 1, from.clocks, 1_000)
     const before = asked()
-    await it.read(time, 6, [clock, up], 1_000)
+    await it.read(time, 6, from.clocks, 1_000)
     assert.deepEqual([from.running, asked() > before], [['wsl', 'windows'], true], 'and it is asked meanwhile')
-    await it.read(time, 5, [clock, up], 1_000)
+    await it.read(time, 5, from.clocks, 1_000)
     assert.deepEqual(from.running, ['windows'])
     assert.ok(from.together() <= together(8_000), `${from.together()} ms`)
     it.close()
   }))
 
-  test('one that never answers does not take the place of that of the WSL, and is given up on', () => inStoppedTime(async (time) => {
-    const [clock, up] = [{ up: 9_000 }, { up: 1_000 }]
-    const from = computer({ wsl: linuxHost(up, { temp: '' }).answers, windows: () => null })
+  test('that of the WSL is not waited for once the other answers, also if it hangs: what it was asked is asked there', () => inStoppedTime(async (time) => {
+    const from = computer()
+    const usual = from.pc.wsl
+    from.pc.wsl = (question) => (question.startsWith('helper ') ? null : usual(question))
     const it = both(from)
-    await it.read(time, 40, [clock, up])
+    const { wsl } = await it.read(time, 2, from.clocks)
+    assert.deepEqual([from.running, figures(wsl).system?.temp?.cpuC], [['windows'], 61])
+    assert.ok(from.together() <= together(), `${from.together()} ms`)
+    it.close()
+  }))
+
+  test('one that never answers does not take the place of that of the WSL, and is given up on', () => inStoppedTime(async (time) => {
+    const from = computer({ windows: () => null })
+    const it = both(from)
+    await it.read(time, 40, from.clocks)
     // The longest that one is waited for: its question, with what the first of them may take.
     assert.ok(from.running.includes('wsl') && from.together() <= 21_000, `${from.running.join()}, ${from.together()} ms`)
     assert.equal(from.connections.filter((one) => one === 'wsl').length, 1)
@@ -301,9 +308,8 @@ describe('there is one PowerShell there, once it has answered', () => {
   }))
 
   test('one that the WSL has again at once is not taken for the one that it has just ended', () => inStoppedTime(async (time) => {
-    const [clock, up] = [{ up: 9_000 }, { up: 1_000 }]
     // Its shell takes a while to end it, as with a disk that is busy.
-    const from = computer({ wsl: linuxHost(up, { temp: '' }).answers, windows: windowsHost(clock).answers, ends: 3_000 })
+    const from = computer({ ends: 3_000 })
     const it = both(from)
     void it.wsl.read(true, onScreen())
     await time.pass(1_000)
@@ -312,23 +318,21 @@ describe('there is one PowerShell there, once it has answered', () => {
     // That of the Windows has answered, and then goes.
     from.pc.refuses = 'Connection closed by 192.0.2.7 port 22'
     cut(from)
-    up.up += 60
+    from.clocks[1]!.up += 60
     await time.through(it.wsl.read(true, onScreen()))
     await time.pass(5_000)
     assert.deepEqual(from.running, ['wsl'])
     const before = from.asked.wsl.length
-    up.up += 60
+    from.clocks[1]!.up += 60
     await time.through(it.wsl.read(true, onScreen()))
-    assert.ok(from.asked.wsl.slice(before).some((question) => question === 'temp' || question === 'power'), 'it is asked')
+    assert.ok(from.asked.wsl.slice(before).some((question) => question.startsWith('helper ')), 'it is asked')
     it.close()
   }))
 
   test('one that the WSL cannot be told to end goes with its connection', () => inStoppedTime(async (time) => {
-    const [clock, up] = [{ up: 9_000 }, { up: 1_000 }]
-    const usual = linuxHost(up, { temp: '' }).answers
-    const from = computer({ wsl: usual, windows: windowsHost(clock).answers, refuses: 'Connection closed by 192.0.2.7 port 22' })
+    const from = computer({ refuses: 'Connection closed by 192.0.2.7 port 22' })
     const it = both(from)
-    await it.read(time, 4, [clock, up])
+    await it.read(time, 4, from.clocks)
     assert.deepEqual(from.running, ['wsl'])
     // The shell of the WSL waits for a disk, and hears nothing else.
     from.pc.refuses = undefined
@@ -401,20 +405,19 @@ describe('nothing of it is of the WSL', () => {
 
   test('the connection of the WSL is not made again for a PowerShell that it does without', () => inStoppedTime(async (time) => {
     // That of the Windows ends by itself, and then the one of the WSL.
-    const up = { up: 1_000 }
-    const from = computer({ dies: true, wsl: linuxHost(up, { temp: '' }).answers })
+    const from = computer({ dies: true })
     const it = both(from)
-    await it.read(time, 4, [up])
+    await it.read(time, 4, from.clocks)
     assert.deepEqual([from.connections.slice(0, 2), from.running, it.readings.at(-1)!.windows], [['wsl', 'windows'], [], 'no-powershell'])
     from.pc.dies = false
     await time.through(it.windows.read())
     const alone = from.asked.windows.length
-    await it.read(time, 13, [up], 60_000)
+    await it.read(time, 13, from.clocks, 60_000)
     assert.ok(from.asked.windows.length > alone && typeof it.readings.at(-1)!.windows === 'object')
     // Nor does it wait for one of its own as long as for one that ended by itself, now that they work there.
     from.pc.refuses = 'Connection closed by 192.0.2.7 port 22'
     cut(from)
-    await it.read(time, 2, [up])
+    await it.read(time, 2, from.clocks)
     assert.deepEqual(from.running, ['wsl'])
     assert.equal(from.connections.filter((one) => one === 'wsl').length, 1)
     it.close()
@@ -452,15 +455,14 @@ describe('nothing is left there', () => {
   }))
 
   test('and one that nobody reads any more gives its place to that of the WSL', () => inStoppedTime(async (time) => {
-    const up = { up: 1_000 }
-    const from = computer({ wsl: linuxHost(up, { temp: '' }).answers })
+    const from = computer()
     const it = both(from)
-    await it.read(time, 2, [up])
+    await it.read(time, 2, from.clocks)
     it.windows.close()
     for (let i = 0; i < 3; i += 1) {
       await time.through(it.wsl.read())
       await time.pass(2_000)
-      up.up += 5
+      from.clocks[1]!.up += 5
     }
     assert.deepEqual(from.running, ['wsl'])
     it.close()

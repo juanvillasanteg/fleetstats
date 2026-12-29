@@ -150,7 +150,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   }
 
   let settings = readSettings(await orca.settings.get().catch(() => ({})))
-  const ssh = deps.ssh ? new SshHosts(deps.ssh, orca, { isThere: (id) => id === LOCAL_ID || (poller?.isPaired(id) ?? true), onChange: (id) => poller?.sshChanged(id), onCalled: () => renamed(), onTried: (id, problem) => poller?.sshTried(id, problem), onJoined: (from, to) => { traffic.move(from, to); diskAlerts.move(from, to); void editBar((hosts) => joinedHost(hosts, from, to)) }, onWindowsGone: (id) => { void traffic.forget(id); void diskAlerts.forget(id); void editBar((hosts) => withoutHost(hosts, id)) }, log: (message) => logOnce(message, message) }) : null
+  const ssh = deps.ssh ? new SshHosts(deps.ssh, orca, { isThere: (id) => id === LOCAL_ID || (poller?.isPaired(id) ?? true), onChange: (id) => poller?.sshChanged(id), onCalled: () => renamed(), onTried: (id, problem) => poller?.sshTried(id, problem), onJoined: (from, to) => { traffic.move(from, to); diskAlerts.move(from, to); editBar((hosts) => joinedHost(hosts, from, to)) }, onGone: (id) => gone(id), log: (message) => logOnce(message, message) }) : null
   // The status bar, alerts and health reasons are said in the panel's language: the setting, else
   // Orca's own language as a panel last reported it, else the operating system's.
   const language = new WorkerLanguage(deps.osLocales ?? (() => []))
@@ -211,17 +211,27 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   /** Changes which hosts the person has chosen for the status bar, when one of them is another from now on or they have
    *  taken it out. What the panel has just kept is read first, and one change after another: a WSL goes with its Windows. */
   let barEdited = Promise.resolve()
-  const editBar = (edit: (hosts: BarHost[]) => BarHost[]): Promise<void> => (barEdited = barEdited.then(async () => {
-    try {
-      const said = await orca.settings.get()
-      // The list as it is kept, also while it does not count because there is only the busiest.
-      const kept = barOf(said).on ? { ...said, [STATUS_BAR]: 'local' } : said
-      const before = barOf(kept)
-      for (const [key, value] of barWrites(kept, { ...before, hosts: edit(before.hosts) })) await orca.settings.set(key, value)
-    } catch {
-      logOnce('bar', 'the hosts of the status bar could not be written')
-    }
-  }))
+  const editBar = (edit: (hosts: BarHost[]) => BarHost[]): void => {
+    barEdited = barEdited.then(async () => {
+      try {
+        const said = await orca.settings.get()
+        // The list as it is kept, also while it does not count because there is only the busiest.
+        const kept = barOf(said).on ? { ...said, [STATUS_BAR]: 'local' } : said
+        const before = barOf(kept)
+        for (const [key, value] of barWrites(kept, { ...before, hosts: edit(before.hosts) })) await orca.settings.set(key, value)
+      } catch {
+        logOnce('bar', 'the hosts of the status bar could not be written')
+      }
+    })
+  }
+  /** Forgets a host that is not read over SSH any more. One that Orca has paired is still there, with the same disks, and in
+   *  the status bar. */
+  const gone = (id: string): void => {
+    void traffic.forget(id)
+    if (poller?.isPaired(id)) return
+    void diskAlerts.forget(id)
+    editBar((hosts) => withoutHost(hosts, id))
+  }
   /** Somebody is looking at what comes of it. */
   const renamed = (): void => {
     bridge?.notify()
@@ -339,7 +349,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       localProcessesAt: () => localListAt,
       idleWhenSlow,
       inBar: (id) => bar.follows(id),
-      onTwin: (id, twin) => void editBar((hosts) => joinedHost(hosts, id, twin)),
+      onTwin: (id, twin) => editBar((hosts) => joinedHost(hosts, id, twin)),
       onChange: () => {
         bridge?.notify()
         scheduleStatus()
@@ -521,13 +531,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     }),
     orca.panels.handle('fleet.removeSsh', async (input) => {
       const id = idAsked(input)
-      const isOnly = activePoller.stateOf(id)?.ssh?.only
-      const ok = (await ssh?.remove(id)) ?? false
-      if (ok) void traffic.forget(id)
-      // One that Orca has paired is still there, with the same disks, and in the status bar.
-      if (ok && isOnly) void diskAlerts.forget(id)
-      if (ok && !activePoller.isPaired(id)) void editBar((hosts) => withoutHost(hosts, id))
-      return { ok }
+      return { ok: (await ssh?.remove(id)) ?? false }
     }),
     // Of any host there is, on or off, and of one that Orca does not have any more: only what it is called changes.
     orca.panels.handle('fleet.rename', async (input) => {

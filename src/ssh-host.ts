@@ -62,9 +62,10 @@ export interface HostLink {
    *  and so are those of the same `topic` (itself, if it does not say); but not one that is
    *  `needed` for any reading. */
   ask(question: string, options?: AskOptions): Promise<Answer | null>
+  /** The Windows of a WSL answers it instead, while that is read too and is well. */
   askHelper(question: string, deadlineMs: number): Promise<string | null>
-  /** The Windows of a WSL, when that is read too: while it is well, it is asked there what `helper` would be. */
-  readonly windows: WindowsBeside | null
+  /** The Windows of a WSL, when that is read too. */
+  readonly windows: Pick<WindowsBeside, 'hear'> | null
   /** Hands on what `top` says from now on, a line at a time. */
   listenTop(listener: ((line: string) => void) | null): void
 }
@@ -266,10 +267,7 @@ class LinuxHost implements Host {
     this.who.clear()
     const readFile = (path: string): Promise<string | null> => this.readFile(path)
     const readDir = (path: string): Promise<string[] | null> => this.readDir(path)
-    const askWindows: AskWindows = (question = 'temp') => {
-      const { windows } = this.link
-      return windows?.isWell ? windows.tell(question) : this.link.askHelper(question, WSL_HOST_TEMP_TIMEOUT_MS)
-    }
+    const askWindows: AskWindows = (question = 'temp') => this.link.askHelper(question, WSL_HOST_TEMP_TIMEOUT_MS)
     const system = new LinuxSystemReader({
       platform: 'linux',
       readFile,

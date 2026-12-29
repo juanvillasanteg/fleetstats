@@ -417,12 +417,10 @@ async function windowsOfThis(): Promise<void> {
     const system = new WindowsSystemReader({ platform: 'win32', host: direct, statfs: null, env: { SystemDrive: once.drive }, exec: NOT_THERE })
     const asked = here.at(-1)!.system
     let verdicts: Verdict[] = []
-    let most = 0
     for (let i = 0; i < 4 || !settled(verdicts); i += 1) {
       if (i > 0) await sleep(1_500)
       const before = parseOs(await direct.request('os', 60_000))!
       const [linux, lines] = await Promise.all([wsl.read(false, onScreen()), windows.read(true, onScreen())])
-      most = Math.max(most, powershells())
       await system.refresh(onScreen())
       const after = parseOs(await direct.request('os', 60_000))!
       const [beacon, itsWsl, now] = [decodeBeacon(lines.at(-1)!.line)!, decodeBeacon(linux.at(-1)!.line)!.system ?? NOTHING, system.snapshot()!]
@@ -449,7 +447,8 @@ async function windowsOfThis(): Promise<void> {
       ]
     }
     checkAll(verdicts)
-    check(powershells() === 1, `its Windows: one PowerShell for both once it has answered (${most} at first)`)
+    const count = powershells()
+    check(count === 1, `its Windows: one PowerShell for both, once it has answered (${count})`)
   } finally {
     running = onHost()
     wsl.close()

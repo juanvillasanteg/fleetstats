@@ -8,6 +8,7 @@ import { startMonitor, type Monitor } from '../src/monitor.ts'
 import { TWIN_HOLD_MS, TWIN_LOOK_MS } from '../src/poller.ts'
 import { SshFailure, type RemoteReader } from '../src/ssh.ts'
 import { SshHosts } from '../src/ssh-hosts.ts'
+import { STATUS_BAR, STATUS_BAR_HOSTS, type BarHost } from '../src/status-bar-shows.ts'
 import { diagnosticsFor, envelope, errorResult, FakeCli, fakeStore, FakeTime, flush, isEnvList, localSample, machineOf, okResult } from './helpers.ts'
 
 const GB = 1e9
@@ -329,22 +330,22 @@ describe('it goes with its WSL', () => {
       return { read: async () => [], adapters: async () => [], close: () => void open.delete(own) }
     }
     const gone: string[] = []
-    const hosts = new SshHosts({ reader, windowsReader: reader, aliases: async () => [], before: () => null }, store, { onWindowsGone: (id) => gone.push(id) })
+    const hosts = new SshHosts({ reader, windowsReader: reader, aliases: async () => [], before: () => null }, store, { onGone: (id) => gone.push(id) })
     await hosts.load()
     // One that had none has it from now on; and one that had its own keeps that.
     assert.deepEqual([await hosts.join('ssh-1', 'env-a'), await hosts.join('ssh-2', 'env-b')], [true, true])
     assert.deepEqual([hosts.keptAs('env-a')?.windows, hosts.keptAs('env-b')?.windows, hosts.keptAs('ssh-w1')?.wsl], ['ssh-w1', 'ssh-w2', 'env-a'])
-    assert.deepEqual([[...hosts.readers.keys()].sort(), open.size, gone], [['env-a', 'env-b', 'ssh-w1', 'ssh-w2'], 4, ['ssh-w3']])
+    assert.deepEqual([[...hosts.readers.keys()].sort(), open.size, gone], [['env-a', 'env-b', 'ssh-w1', 'ssh-w2'], 4, ['ssh-1', 'ssh-2', 'ssh-w3']])
     assert.deepEqual(['ssh-w1', 'ssh-w2', 'ssh-w3'].map((id) => hosts.calledAs(id)), ['One', 'Two', undefined])
   })
 })
 
 describe('in the status bar', () => {
   /** The hosts that the person has chosen for it, as they are kept. */
-  const inBar = (sim: Awaited<ReturnType<typeof fleet>>) => (sim.host.data().settings as Record<string, unknown>).statusBarHosts
-  const chosen = (...statusBarHosts: { id: string; name?: string; gpu?: true }[]) => ({ statusBar: 'local', statusBarHosts })
-  const own = { id: 'local' }
-  const windows = { id: 'ssh-win', name: 'big', gpu: true } as const
+  const inBar = (sim: Awaited<ReturnType<typeof fleet>>) => sim.host.data().settings[STATUS_BAR_HOSTS]
+  const chosen = (...hosts: BarHost[]) => ({ [STATUS_BAR]: 'local', [STATUS_BAR_HOSTS]: hosts })
+  const own: BarHost = { id: 'local' }
+  const windows: BarHost = { id: 'ssh-win', name: 'big', gpu: true }
 
   test('it stays while it only does not answer, and goes when it goes for good', async () => {
     const sim = await fleet({ settings: chosen(windows, own) })
