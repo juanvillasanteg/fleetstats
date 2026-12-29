@@ -491,9 +491,9 @@ export class SshReader implements RemoteReader, HostLink {
   private onTop: ((line: string) => void) | null = null
   /** It is a WSL: its helper is a PowerShell of its Windows, that comes and goes. */
   private isWsl = false
-  /** It has been told to start, and not to end; and one before it has been told to, and may not have yet. */
+  /** It has been told to start, and not to end; and how many before it have been told to, and have not said that they have. */
   private hasPowerShell = false
-  private isEnding = false
+  private ending = 0
 
   constructor(to: SshTo, version: string | null, start: StartSsh, patience: Patience) {
     this.to = to
@@ -585,6 +585,7 @@ export class SshReader implements RemoteReader, HostLink {
     connection?.end(why)
     this.helperLost()
     this.hasPowerShell = false
+    this.ending = 0
     this.helperLostAt = null
     this.host?.disconnected()
   }
@@ -630,9 +631,8 @@ export class SshReader implements RemoteReader, HostLink {
     this.helperLostAt = null
     if (!this.hasPowerShell) return
     this.hasPowerShell = false
-    this.isEnding = true
-    // It is answered after all that this one has said (src/ssh-scripts.ts), and another is started after that.
-    void this.ask('windows off', { needed: true }).then(() => (this.isEnding = false))
+    this.ending += 1
+    void this.ask('windows off', { needed: true })
   }
 
   listenTop(listener: ((line: string) => void) | null): void {
@@ -642,9 +642,10 @@ export class SshReader implements RemoteReader, HostLink {
   private takeFrame(text: string): void {
     if (text.startsWith('top ')) this.onTop?.(text.slice(4))
     else if (text === 'gone') this.helperLost()
-    // Of one that nobody asks any more.
-    else if (this.isEnding) return
-    else if (text === 'ended' || text === 'none') {
+    else if (this.ending > 0) {
+      // Of one that nobody asks any more: it ends before another is started (src/ssh-scripts.ts).
+      if (text === 'ended' || text === 'none') this.ending -= 1
+    } else if (text === 'ended' || text === 'none') {
       // By itself, or it could not be started.
       this.hasPowerShell = false
       this.helperLost()

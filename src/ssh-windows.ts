@@ -16,14 +16,15 @@
 //
 // From then on the WSL gets from this one what it asks of its Windows (`tell`): its temperature, what the processor uses
 // and how fast it goes, and what computer it is. Those are the same counters, so nothing jumps when they come from the
-// other. If this one fails, stops answering or says nothing of use, the WSL starts its own again: at most 20 s until it is
-// given up on, the next reading, and a second or two to start. What a WSL was told is carried for 70 s (SYSTEM_MAX_AGE), and
-// its temperature may have been 30 s old by then: nothing of it goes missing. The same each time that this one is tried
-// again.
+// other. If this one fails, stops answering or says nothing of use, the WSL starts its own again: at most 20 s until the
+// question that it does not answer is given up on, the next reading, and a second or two to start. What a WSL was told is
+// carried for 70 s (SYSTEM_MAX_AGE), and its temperature may have been 30 s old by then: nothing of it goes missing. The
+// same each time that this one is tried again.
 //
-// So the two readers have two PowerShells there only for as long as one takes to give its first answer, or to be given up
-// on: some 1 s each time that this connects. There can be others: of a connection that the person tests, of another WSL on
-// the same Windows, or that of before the network was cut, which goes on for STAY_SECONDS.
+// So the two readers have two PowerShells there only for as long as one takes to give its first answer: some 1 s each time
+// that this connects. One that never starts is given up on after 20 s, or 30 where one before it did not start either; and
+// one that starts and then says nothing, 20 s after that. There can be others: of a connection that the person tests, of
+// another WSL on the same Windows, or that of before the network was cut, which goes on for STAY_SECONDS.
 //
 // The other way round, `nvidia-smi` is run only by the WSL, and what it says of each GPU is for its Windows too (`hear`).
 // When the WSL cannot ask, or does not because it is on battery, its Windows has no such figures.
@@ -125,7 +126,8 @@ const WINDOWS_SCRIPT = windowsScript([...HOST_FLAGS, WINDOWS_HOST_SCRIPT])
 
 /** How long a question has. What takes long the first time has more (HOST_FIRST_RUN_MS). */
 const ASK_MS = 10_000
-/** The longest that PowerShell is waited for to start, also where the ones before were too slow: there are two meanwhile. */
+/** The longest that PowerShell is waited for to start, besides what the first question has, also where the ones before were
+ *  too slow: there are two meanwhile. */
 const START_MAX_MS = 20_000
 /** What the WSL and its Windows both ask for in each reading. What one of them has asked is good for the other for this
  *  long, once. */

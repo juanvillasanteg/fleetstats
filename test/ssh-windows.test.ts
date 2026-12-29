@@ -7,7 +7,7 @@ import { decodeBeacon } from '../src/beacon.ts'
 import type { SshProblem, SshTo } from '../src/model.ts'
 import { SSH_RETRY } from '../src/poller.ts'
 import { decodeProcessLine } from '../src/process-line.ts'
-import { PATIENCE, problemOf, sshReader, type ReadLine } from '../src/ssh.ts'
+import { PATIENCE, problemOf, sshReader, type ReadLine, type SshReader } from '../src/ssh.ts'
 import { parseOnce, parseOs, windowsReader, WINDOWS_HOST_SCRIPT } from '../src/ssh-windows.ts'
 import { HOST_SCRIPT } from '../src/win-host.ts'
 import { computer, FakeSsh, linuxHost, windowsHost, type Answers } from './fake-hosts.ts'
@@ -295,17 +295,22 @@ describe('there is one PowerShell there, once it has answered', () => {
     it.close()
   }))
 
-  test('one that never answers does not take the place of that of the WSL, and is given up on', () => inStoppedTime(async (time) => {
-    const from = computer({ windows: () => null })
-    const it = both(from)
-    await it.read(time, 40, from.clocks)
-    // The longest that one is waited for: its question, with what the first of them may take.
-    assert.ok(from.running.includes('wsl') && from.together() <= 21_000, `${from.running.join()}, ${from.together()} ms`)
-    assert.equal(from.connections.filter((one) => one === 'wsl').length, 1)
-    it.close()
-    await time.pass(1_000)
-    assert.deepEqual(from.running, [])
-  }))
+  // Each question has 10 s, and 10 more what may be slow the first time. One that does not even start has twice as long to
+  // do it once another has not.
+  for (const [what, pc, least, most] of [['answers', { windows: () => null }, 20_000, 21_000], ['starts', { starts: 1e9 }, 29_000, 30_500]] as const) {
+    test(`one that never ${what} does not take the place of that of the WSL, and is given up on`, () => inStoppedTime(async (time) => {
+      const from = computer({ refuses: 'Connection closed by 192.0.2.7 port 22' })
+      const it = both(from)
+      await it.read(time, 2, from.clocks)
+      Object.assign(from.pc, { refuses: undefined, ...pc })
+      await it.read(time, 40, from.clocks)
+      assert.ok(from.running.includes('wsl') && from.together() >= least && from.together() <= most, `${from.running.join()}, ${from.together()} ms`)
+      assert.equal(from.connections.filter((one) => one === 'wsl').length, 1)
+      it.close()
+      await time.pass(1_000)
+      assert.deepEqual(from.running, [])
+    }))
+  }
 
   test('one that the WSL has again at once is not taken for the one that it has just ended', () => inStoppedTime(async (time) => {
     // Its shell takes a while to end it, as with a disk that is busy.
@@ -327,6 +332,27 @@ describe('there is one PowerShell there, once it has answered', () => {
     await time.through(it.wsl.read(true, onScreen()))
     assert.ok(from.asked.wsl.slice(before).some((question) => question.startsWith('helper ')), 'it is asked')
     it.close()
+  }))
+
+  test('nor is what it says lost when the network brings all that the two have said at once', () => inStoppedTime(async (time) => {
+    const from = computer({ ends: 1_000 })
+    const wsl = sshReader(TO, null, { start: from.start }) as SshReader
+    const windows = windowsReader(wsl)
+    await time.through(wsl.read(true, onScreen()))
+    await time.through(windows.read(true, onScreen()))
+    // The one of the WSL has been told to end, and that of the Windows goes.
+    cut(from)
+    const { stdout } = from.opened[0]!
+    const write = stdout.write.bind(stdout)
+    const held: string[] = []
+    stdout.write = ((text: string) => held.push(text) > 0) as typeof stdout.write
+    const answer = wsl.askHelper('temp', 25_000)
+    await time.pass(3_000)
+    assert.ok(held.join('').includes(' ended\u0002') && held.join('').includes(' cpu 61'), 'it has all been said')
+    stdout.write = write
+    write(held.join(''))
+    assert.match(String(await time.through(answer)), /^cpu 61/)
+    wsl.close()
   }))
 
   test('one that the WSL cannot be told to end goes with its connection', () => inStoppedTime(async (time) => {

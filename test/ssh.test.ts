@@ -23,6 +23,25 @@ import { sleep } from '../tools/smoke.ts'
 import { AMD_SAYS, INTEL_SAYS, FakeSsh, INTEL_MAC, intelMacHost, LINUX, linuxHost, linuxNow, MAC, macHost, reading, VRAM, WSL } from './fake-hosts.ts'
 
 describe('the conversation', () => {
+  test('nothing is told before the script, which would be a part of it', async () => {
+    const ssh = new FakeSsh()
+    const heard: string[] = []
+    let script = ''
+    ssh.host(LINUX, (question, _mark, text) => {
+      heard.push(question)
+      script = text
+    })
+    const connection = new SshConnection(ssh.child, () => undefined, () => undefined)
+    connection.tell('stay')
+    await connection.greeted
+    connection.tell('stay')
+    connection.start('the script')
+    connection.tell('windows on')
+    await flush()
+    assert.deepEqual([script, heard], ['the script\n', ['windows on']])
+    connection.end(new Error('over'))
+  })
+
   function open() {
     const ssh = new FakeSsh()
     const frames: string[] = []
