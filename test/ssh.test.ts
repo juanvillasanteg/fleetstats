@@ -895,7 +895,7 @@ describe('what a host says is not believed as it is', () => {
     const asked: string[] = []
     const host = hostFor(MAC)!.host({
       askHelper: async () => null,
-      beside: null,
+      windows: null,
       listenTop: () => undefined,
       ask: async (question) => {
         asked.push(question)

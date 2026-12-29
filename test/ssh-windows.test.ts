@@ -1,5 +1,5 @@
-// The Windows of a WSL that is read over SSH (src/ssh-windows.ts): what is read of it; that there is never more than one
-// PowerShell on it, and that the WSL loses nothing for that; what goes wrong, and that none of it is of the WSL. The
+// The Windows of a WSL that is read over SSH (src/ssh-windows.ts): what is read of it; that there are two PowerShells on
+// it only until one has answered, and that the WSL loses nothing for that; what goes wrong, and that none of it is of the WSL. The
 // computers are invented (fake-hosts.ts). What each shell does with the script is in ssh-scripts.test.ts, and
 // tools/smoke-ssh.ts reads a real one.
 import { assert, describe, test } from 'orca/testing'
@@ -7,7 +7,7 @@ import { decodeBeacon } from '../src/beacon.ts'
 import type { SshProblem, SshTo } from '../src/model.ts'
 import { SSH_RETRY } from '../src/poller.ts'
 import { decodeProcessLine } from '../src/process-line.ts'
-import { PATIENCE, POWERSHELL_OUT_MS, problemOf, sshReader, type ReadLine } from '../src/ssh.ts'
+import { PATIENCE, problemOf, sshReader, type ReadLine } from '../src/ssh.ts'
 import { parseOnce, parseOs, windowsReader, WINDOWS_HOST_SCRIPT } from '../src/ssh-windows.ts'
 import { HOST_SCRIPT } from '../src/win-host.ts'
 import { computer, FakeSsh, linuxHost, windowsHost, type Answers } from './fake-hosts.ts'
@@ -170,7 +170,11 @@ describe('what is read of it', () => {
   })
 })
 
-describe('there is one PowerShell there', () => {
+/** For how long there may be two PowerShells there: what one takes to start, as long as `starts` says, and to answer, and what
+ *  the other takes to end. */
+const together = (starts = 300): number => starts + 500
+
+describe('there is one PowerShell there, once it has answered', () => {
   for (const every of [5_000, 60_000]) test(`from the first reading on, every ${every / 1_000} s, and the WSL is told by it what it asks of its Windows`, () => inStoppedTime(async (time) => {
     const [clock, up] = [{ up: 9_000 }, { up: 1_000 }]
     const from = computer({ wsl: linuxHost(up, { temp: '' }).answers, windows: windowsHost(clock).answers })
@@ -181,7 +185,8 @@ describe('there is one PowerShell there', () => {
     assert.deepEqual([linux.system?.speed?.baseMhz, own.system?.speed?.baseMhz], [4_300, 4_300])
     const { system, ...computerOf } = own.about!
     assert.deepEqual([system, linux.about?.windows], ['Windows 11 Pro 25H2', computerOf])
-    assert.deepEqual([from.most(), from.running], [1, ['windows']])
+    assert.deepEqual(from.running, ['windows'])
+    assert.ok(from.together() <= together(), `${from.together()} ms`)
     assert.deepEqual(from.connections, ['wsl', 'windows'])
     // Nothing twice: what computer it is once, and the counters no more often than there are readings.
     const times = (command: string): number => from.asked.windows.filter((one) => one === command).length
@@ -237,7 +242,9 @@ describe('there is one PowerShell there', () => {
         const { temp, power } = figures(wsl).system!
         assert.deepEqual([temp?.cpuC, power?.cpuW], [61, 60])
       }
-      assert.deepEqual([from.most(), from.running], [1, ['windows']], 'and there were never two')
+      assert.deepEqual([from.most(), from.running], [2, ['windows']])
+      // One that never answers is only waited for as long as one may take to start.
+      if (what !== 'that hangs') assert.ok(from.together() <= together(), `${from.together()} ms`)
       it.close()
       await time.pass(1_000)
       assert.deepEqual(from.running, [])
@@ -258,21 +265,79 @@ describe('there is one PowerShell there', () => {
       await time.pass(1_000, 100)
       up.up += 1
     }
-    assert.ok(waited <= 30_000, `${waited} ms`)
-    assert.equal(from.most(), 1)
+    assert.ok(waited <= 25_000, `${waited} ms`)
     it.close()
   }))
 
-  test('one that cannot be ended by the WSL is not joined by another', () => inStoppedTime(async (time) => {
-    const from = computer({ refuses: 'Connection closed by 192.0.2.7 port 22' })
+  test('the WSL has its own until that of its Windows answers, however long that takes', () => inStoppedTime(async (time) => {
+    const [clock, up] = [{ up: 9_000 }, { up: 1_000 }]
+    const from = computer({ wsl: linuxHost(up, { temp: '' }).answers, windows: windowsHost(clock).answers, refuses: 'Connection closed by 192.0.2.7 port 22' })
     const it = both(from)
-    await it.read(time, 4)
+    await it.read(time, 4, [clock, up])
+    assert.deepEqual(from.running, ['wsl'])
+    Object.assign(from.pc, { refuses: undefined, starts: 8_000 })
+    const asked = (): number => from.asked.wsl.filter((question) => question === 'temp' || question === 'power').length
+    for (let i = 0; i < 100 && from.running.length < 2; i += 1) await it.read(time, 1, [clock, up], 1_000)
+    const before = asked()
+    await it.read(time, 6, [clock, up], 1_000)
+    assert.deepEqual([from.running, asked() > before], [['wsl', 'windows'], true], 'and it is asked meanwhile')
+    await it.read(time, 5, [clock, up], 1_000)
+    assert.deepEqual(from.running, ['windows'])
+    assert.ok(from.together() <= together(8_000), `${from.together()} ms`)
+    it.close()
+  }))
+
+  test('one that never answers does not take the place of that of the WSL, and is given up on', () => inStoppedTime(async (time) => {
+    const [clock, up] = [{ up: 9_000 }, { up: 1_000 }]
+    const from = computer({ wsl: linuxHost(up, { temp: '' }).answers, windows: () => null })
+    const it = both(from)
+    await it.read(time, 40, [clock, up])
+    // The longest that one is waited for: its question, with what the first of them may take.
+    assert.ok(from.running.includes('wsl') && from.together() <= 21_000, `${from.running.join()}, ${from.together()} ms`)
+    assert.equal(from.connections.filter((one) => one === 'wsl').length, 1)
+    it.close()
+    await time.pass(1_000)
+    assert.deepEqual(from.running, [])
+  }))
+
+  test('one that the WSL has again at once is not taken for the one that it has just ended', () => inStoppedTime(async (time) => {
+    const [clock, up] = [{ up: 9_000 }, { up: 1_000 }]
+    // Its shell takes a while to end it, as with a disk that is busy.
+    const from = computer({ wsl: linuxHost(up, { temp: '' }).answers, windows: windowsHost(clock).answers, ends: 3_000 })
+    const it = both(from)
+    void it.wsl.read(true, onScreen())
+    await time.pass(1_000)
+    void it.windows.read(true, onScreen()).catch(() => undefined)
+    await time.pass(1_000)
+    // That of the Windows has answered, and then goes.
+    from.pc.refuses = 'Connection closed by 192.0.2.7 port 22'
+    cut(from)
+    up.up += 60
+    await time.through(it.wsl.read(true, onScreen()))
+    await time.pass(5_000)
+    assert.deepEqual(from.running, ['wsl'])
+    const before = from.asked.wsl.length
+    up.up += 60
+    await time.through(it.wsl.read(true, onScreen()))
+    assert.ok(from.asked.wsl.slice(before).some((question) => question === 'temp' || question === 'power'), 'it is asked')
+    it.close()
+  }))
+
+  test('one that the WSL cannot be told to end goes with its connection', () => inStoppedTime(async (time) => {
+    const [clock, up] = [{ up: 9_000 }, { up: 1_000 }]
+    const usual = linuxHost(up, { temp: '' }).answers
+    const from = computer({ wsl: usual, windows: windowsHost(clock).answers, refuses: 'Connection closed by 192.0.2.7 port 22' })
+    const it = both(from)
+    await it.read(time, 4, [clock, up])
     assert.deepEqual(from.running, ['wsl'])
     // The shell of the WSL waits for a disk, and hears nothing else.
     from.pc.refuses = undefined
     from.pc.wsl = () => null
-    await it.read(time, 3)
-    assert.equal(from.most(), 1)
+    const reading = it.wsl.read(true, onScreen()).catch(() => undefined)
+    await time.through(it.windows.read(true, onScreen()))
+    await time.through(reading)
+    await time.pass(1_000)
+    assert.deepEqual(from.running, ['windows'])
     it.close()
   }))
 })
@@ -346,6 +411,11 @@ describe('nothing of it is of the WSL', () => {
     const alone = from.asked.windows.length
     await it.read(time, 13, [up], 60_000)
     assert.ok(from.asked.windows.length > alone && typeof it.readings.at(-1)!.windows === 'object')
+    // Nor does it wait for one of its own as long as for one that ended by itself, now that they work there.
+    from.pc.refuses = 'Connection closed by 192.0.2.7 port 22'
+    cut(from)
+    await it.read(time, 2, [up])
+    assert.deepEqual(from.running, ['wsl'])
     assert.equal(from.connections.filter((one) => one === 'wsl').length, 1)
     it.close()
   }))
@@ -379,7 +449,6 @@ describe('nothing is left there', () => {
       await time.pass(1_000)
       assert.deepEqual([from.running, from.opened.filter(({ killed }) => !killed).length], [[], 0], `${after} ms`)
     }
-    assert.equal(from.most(), 1)
   }))
 
   test('and one that nobody reads any more gives its place to that of the WSL', () => inStoppedTime(async (time) => {
@@ -390,10 +459,10 @@ describe('nothing is left there', () => {
     it.windows.close()
     for (let i = 0; i < 3; i += 1) {
       await time.through(it.wsl.read())
-      await time.pass(POWERSHELL_OUT_MS)
+      await time.pass(2_000)
       up.up += 5
     }
-    assert.deepEqual([from.running, from.most()], [['wsl'], 1])
+    assert.deepEqual(from.running, ['wsl'])
     it.close()
   }))
 })
@@ -414,31 +483,14 @@ describe('what it is sent', () => {
   }
 
   test('is the script and then the questions: nothing before the script, which would be a part of it', () => inStoppedTime(async (time) => {
-    const up = { up: 1_000 }
-    const from = computer({ wsl: linuxHost(up, { temp: '' }).answers })
+    const from = computer()
     const { sent, start } = tapped(from)
-    let slow = 0
-    const it = both({ start: (args) => {
-      const child = start(args)
-      const ssh = from.opened.at(-1)!
-      const greet = ssh.greet.bind(ssh)
-      ssh.greet = async (mark, about) => {
-        if (slow > 0) await new Promise((resolve) => setTimeout(resolve, slow))
-        return greet(mark, about)
-      }
-      return child
-    } })
-    await time.pass(PATIENCE.stayMs, 1_000)
+    const it = both({ start })
     await it.read(time, 1)
-    // It connects again, slowly, while it is time for it to be told to stay: what the WSL asks of it says so.
-    await time.pass(PATIENCE.stayMs - 8_000)
+    // Once it is time for it to be told to stay, too.
+    await time.pass(PATIENCE.stayMs)
     it.windows.close()
-    slow = 5_000
-    void it.windows.read().catch(() => undefined)
-    await time.pass(4_000)
-    up.up += 60
-    void it.wsl.read()
-    await time.pass(4_000)
+    await it.read(time, 2)
     assert.deepEqual(from.connections, ['wsl', 'windows', 'windows'])
     for (const [greeting, script] of sent) assert.deepEqual([greeting!.startsWith('N='), script!.includes('serve() {')], [true, true], script!.slice(0, 40))
     it.close()

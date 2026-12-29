@@ -449,7 +449,7 @@ async function windowsOfThis(): Promise<void> {
       ]
     }
     checkAll(verdicts)
-    check(most === 1, `its Windows: one PowerShell for both (${most})`)
+    check(powershells() === 1, `its Windows: one PowerShell for both once it has answered (${most} at first)`)
   } finally {
     running = onHost()
     wsl.close()

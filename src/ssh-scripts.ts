@@ -22,7 +22,7 @@
 //
 // That PowerShell comes and goes as it is told (`windows on`, `windows off`), and says when it has ended: a WSL
 // whose Windows is read too gets that from another, on a connection that is only for it (windowsScript,
-// src/ssh-windows.ts), and there are never two at once. When the program of WSL that stands for it here is
+// src/ssh-windows.ts), and ends its own once that one answers. When the program of WSL that stands for it here is
 // killed, Windows ends the PowerShell in some 0.1 s, also one that hangs. One whose input is only closed goes on
 // for as long as it hangs.
 //

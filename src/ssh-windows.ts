@@ -11,18 +11,19 @@
 // of a list of 300 processes that is five times the processor time in the WSL, and nine while a panel shows it.
 //
 //   1. `ssh` runs FIRST_COMMAND, and is sent WINDOWS_SCRIPT, as for any host (src/ssh-scripts.ts)
-//   2. the reader of the WSL ends the PowerShell that it has for its temperature (`letGo`)
-//   3. `windows on` starts this one, and each question is `helper <id> <question>`
+//   2. `windows on` starts its PowerShell, and each question is `helper <id> <question>`
+//   3. with its first answer the reader of the WSL ends the one that it has for its temperature (`handOver`)
 //
-// The two readers never have more than one PowerShell there between them. There can be others: of a connection that the
-// person tests, of another WSL on the same Windows, or that of before the network was cut, which goes on for STAY_SECONDS.
+// From then on the WSL gets from this one what it asks of its Windows (`tell`): its temperature, what the processor uses
+// and how fast it goes, and what computer it is. Those are the same counters, so nothing jumps when they come from the
+// other. If this one fails, stops answering or says nothing of use, the WSL starts its own again: at most 20 s until it is
+// given up on, the next reading, and a second or two to start. What a WSL was told is carried for 70 s (SYSTEM_MAX_AGE), and
+// its temperature may have been 30 s old by then: nothing of it goes missing. The same each time that this one is tried
+// again.
 //
-// While this one answers, the WSL gets from it what it asks of its Windows (`tell`): its temperature, what the processor
-// uses and how fast it goes, and what computer it is. Those are the same counters, so nothing jumps when they come from
-// the other. If this one fails, stops answering or says nothing of use, the WSL starts its own again: at most 20 s until
-// it is given up on, POWERSHELL_OUT_MS until it has gone for sure, the next reading, and a second or two to start. That is
-// some 30 s, and what a WSL was told is carried for 70 (SYSTEM_MAX_AGE), of a temperature that may have been 30 s old
-// already: nothing of it goes missing. The same each time that this one is tried again.
+// So the two readers have two PowerShells there only for as long as one takes to give its first answer, or to be given up
+// on: some 1 s each time that this connects. There can be others: of a connection that the person tests, of another WSL on
+// the same Windows, or that of before the network was cut, which goes on for STAY_SECONDS.
 //
 // The other way round, `nvidia-smi` is run only by the WSL, and what it says of each GPU is for its Windows too (`hear`).
 // When the WSL cannot ask, or does not because it is on battery, its Windows has no such figures.
@@ -36,7 +37,7 @@
 // temperature holds 80, and takes 0.2 s of processor in a minute with nobody looking (0.02 the other), and 0.75
 // while a panel shows it every 2 s. The WSL has 3 MB more, and this computer another `ssh`, of 9 MB. With more than
 // `idleMs` between two readings, 90 s, each of them connects and starts all of that again. A WSL whose Windows nobody has
-// asked for has a `sh` more waiting, of 0.2 MB, for the one PowerShell to be started and ended when it is told.
+// asked for has a `sh` more waiting, of 0.2 MB, for its PowerShell to be started and ended when it is told.
 import { EventEmitter } from 'node:events'
 import { performance } from 'node:perf_hooks'
 import { AboutReader } from './about.ts'
@@ -171,15 +172,13 @@ class WindowsReader implements RemoteReader, WindowsBeside {
   private connection: SshConnection | null = null
   /** The next question may connect: one try for each reading, whose pace is that of any host over SSH. */
   private mayStart = false
-  /** Somebody reads it, or has only just begun to be told of it. */
-  private isWanted = true
-  private problem: SshProblem | null = null
-  /** Another each time that it is closed. */
-  private closed = 0
+  /** Why its last connection ended. */
+  private endedBy: SshProblem | null = null
   private idle?: ReturnType<typeof setTimeout>
   private stayedAt = 0
   /** What it said last of itself. */
   private os: Os | null = null
+  /** What does not change, asked once with each connection: null until that has answered. */
   private known: Known | null = null
   private readers: Readers | null = null
   /** What one of the two has asked, until the other takes it. */
@@ -203,17 +202,11 @@ class WindowsReader implements RemoteReader, WindowsBeside {
   // --- for its WSL ------------------------------------------------------------------------------
 
   get isWell(): boolean {
-    return this.isWanted && this.problem === null
-  }
-
-  get isIn(): boolean {
-    return this.connection?.started === true
+    return this.known !== null
   }
 
   /** What WSL_HOST_TEMP_ARGS answers to the same question. */
   async tell(question: string): Promise<string | null> {
-    this.touch()
-    this.mayStart ||= !this.host.running
     const piece = /^about (\d{1,2})$/.exec(question)?.[1]
     if (piece !== undefined) {
       if (piece === '0') this.pcText = Buffer.from(JSON.stringify(await this.askPc())).toString('base64')
@@ -273,12 +266,11 @@ class WindowsReader implements RemoteReader, WindowsBeside {
       (why) => {
         if (this.connection !== connection) return
         this.connection = null
-        if (connection.started) this.wsl.powerShellAt = performance.now()
+        this.endedBy = problemOf(why)
         // The next one can be to another computer.
         this.known = null
         this.hasBoard = true
         this.shared.clear()
-        if (!(why instanceof Rested)) this.problem = problemOf(why)
         events.emit('exit', null, null)
       },
       (text) => stdout.emit('data', Buffer.from(text, 'latin1'))
@@ -287,7 +279,6 @@ class WindowsReader implements RemoteReader, WindowsBeside {
     const isOn = (async () => {
       if (!hostFor(await connection.greeted)?.isWsl) throw new SshFailure('no-windows', 'it is not a WSL')
       connection.start(WINDOWS_SCRIPT)
-      if (!(await this.wsl.letGo())) throw new SshFailure('broken', 'the WSL did not end its own PowerShell')
       connection.tell('windows on')
     })().catch((error: unknown) => connection.end(error instanceof Error ? error : new Error(String(error))))
     return Object.assign(events, {
@@ -303,23 +294,20 @@ class WindowsReader implements RemoteReader, WindowsBeside {
   // --- reading ----------------------------------------------------------------------------------
 
   async read(processes = true, watched: Watched = {}): Promise<ReadLine[]> {
-    const { closed } = this
-    this.isWanted = true
     this.touch()
-    this.mayStart ||= !this.host.running
+    this.mayStart = !this.host.running
     try {
       const os = parseOs(await this.host.request('os', ASK_MS))
       this.known ??= os && parseOnce(await this.host.request('once', ASK_MS))
       // One that has ended has said why; or this one goes on, and what it says is of no use.
-      if (!os || !this.known) throw new SshFailure((!this.connection && this.problem) || 'broken', 'its Windows gave no reading')
-      this.problem = null
+      if (!os || !this.known) throw new SshFailure((!this.connection && this.endedBy) || 'broken', 'its Windows gave no reading')
+      this.wsl.handOver()
       const { run, sampler, list } = this.readersOf(this.known, os.at)
       this.os = os
       // The list last: it is what takes the longest, and the others are waited for only so long.
       const [, table] = await Promise.all([sampler.prepare(watched), processes ? list.publishTable() : null])
       return this.lines.of(run, { sample: sampler.sample(), table }, processes, `${placeOf(this.wsl.to)} windows`)
     } catch (error) {
-      if (this.closed === closed) this.problem = problemOf(error)
       // One that says nothing of use gives its place to the PowerShell of the WSL, too.
       this.connection?.end(error instanceof Error ? error : new Error(String(error)))
       throw error
@@ -374,29 +362,20 @@ class WindowsReader implements RemoteReader, WindowsBeside {
   }
 
   close(): void {
-    this.closed += 1
-    this.isWanted = false
-    this.rest()
-  }
-
-  private rest(): void {
     clearTimeout(this.idle)
-    this.connection?.end(new Rested('SSH reading stopped'))
+    this.connection?.end(new Error('SSH reading stopped'))
   }
 
-  /** Somebody wants something of it. */
+  /** It is being read. */
   private touch(): void {
     clearTimeout(this.idle)
-    this.idle = setTimeout(() => this.rest(), this.wsl.patience.idleMs)
+    this.idle = setTimeout(() => this.close(), this.wsl.patience.idleMs)
     this.idle.unref?.()
     if (performance.now() - this.stayedAt < this.wsl.patience.stayMs) return
     this.stayedAt = performance.now()
     this.connection?.tell('stay')
   }
 }
-
-/** It was closed here, and nothing is wrong with it. */
-class Rested extends Error {}
 
 /** Reads the Windows of the WSL that `wsl` reads. Making it connects to nothing. */
 export function windowsReader(wsl: RemoteReader): RemoteReader {

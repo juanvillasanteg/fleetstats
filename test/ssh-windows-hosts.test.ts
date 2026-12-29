@@ -27,7 +27,7 @@ const WINDOWS: Is = { hostname: 'desk', platform: 'win32', release: '10.0.26100'
  * `clock`: how far the clock of the paired one is from this one's. `wrong`: why the WSL cannot be read, and `down`: that the
  * paired one does not answer, from the start.
  */
-async function fleet({ on = true, local = {}, paired = null, plugin = true, clock = 0, storage = {}, wrong = null, down = false }: { on?: boolean; local?: Partial<Is>; paired?: Partial<Is> | null; plugin?: boolean; clock?: number; storage?: Record<string, unknown>; wrong?: SshProblem | null; down?: boolean } = {}) {
+async function fleet({ on = true, local = {}, paired = null, plugin = true, clock = 0, storage = {}, settings = {}, wrong = null, down = false }: { on?: boolean; local?: Partial<Is>; paired?: Partial<Is> | null; plugin?: boolean; clock?: number; storage?: Record<string, unknown>; settings?: Record<string, unknown>; wrong?: SshProblem | null; down?: boolean } = {}) {
   const time = new FakeTime()
   const start = time.now()
   const is = { wsl: { ...WSL }, windows: { ...WINDOWS }, local: { ...WINDOWS, hostname: 'laptop', cores: 4, ...local }, paired: paired && { ...WINDOWS, ...paired } }
@@ -74,6 +74,7 @@ async function fleet({ on = true, local = {}, paired = null, plugin = true, cloc
   let last: LocalSample | null = null
   let monitor!: Monitor
   const host = mockHost({
+    settings: settings as never,
     storage: { sshHosts: { rev: 1, hosts: { 'ssh-wsl': { alias: 'build-box', only: true, name: 'desk', ...(on && { windows: 'ssh-win' }) } } }, ...storage } as never,
     results: { 'notifications.show': ({ title, body }: { title: string; body: string }) => (shown.push({ title, body }), { delivered: true }) }
   })
@@ -335,6 +336,46 @@ describe('it goes with its WSL', () => {
     assert.deepEqual([hosts.keptAs('env-a')?.windows, hosts.keptAs('env-b')?.windows, hosts.keptAs('ssh-w1')?.wsl], ['ssh-w1', 'ssh-w2', 'env-a'])
     assert.deepEqual([[...hosts.readers.keys()].sort(), open.size, gone], [['env-a', 'env-b', 'ssh-w1', 'ssh-w2'], 4, ['ssh-w3']])
     assert.deepEqual(['ssh-w1', 'ssh-w2', 'ssh-w3'].map((id) => hosts.calledAs(id)), ['One', 'Two', undefined])
+  })
+})
+
+describe('in the status bar', () => {
+  /** The hosts that the person has chosen for it, as they are kept. */
+  const inBar = (sim: Awaited<ReturnType<typeof fleet>>) => (sim.host.data().settings as Record<string, unknown>).statusBarHosts
+  const chosen = (...statusBarHosts: { id: string; name?: string; gpu?: true }[]) => ({ statusBar: 'local', statusBarHosts })
+  const own = { id: 'local' }
+  const windows = { id: 'ssh-win', name: 'big', gpu: true } as const
+
+  test('it stays while it only does not answer, and goes when it goes for good', async () => {
+    const sim = await fleet({ settings: chosen(windows, own) })
+    await sim.look(10 * SEC)
+    sim.problem.wsl = sim.problem.windows = 'no-answer'
+    await sim.look(10 * MIN)
+    assert.deepEqual([sim.state('ssh-win')?.online, inBar(sim)], [false, [windows, own]])
+    await sim.ask('fleet.sshWindows', { id: 'ssh-wsl', on: false })
+    assert.deepEqual(inBar(sim), [own])
+    await sim.end()
+  })
+
+  test('it goes with its WSL, both at once', async () => {
+    const sim = await fleet({ settings: chosen({ id: 'ssh-wsl' }, windows) })
+    await sim.look(10 * SEC)
+    await sim.ask('fleet.removeSsh', { id: 'ssh-wsl' })
+    assert.deepEqual(inBar(sim), [])
+    await sim.end()
+  })
+
+  test('once it is known to be a host that was there already, it is that one that is there, once', async () => {
+    const twin = { local: { hostname: 'DESK', cores: 16 } }
+    for (const [settings, after] of [[chosen(windows), [{ ...windows, id: 'local' }]], [chosen(own, windows), [own]]] as const) {
+      const sim = await fleet({ ...twin, settings })
+      await sim.look(TWIN_LOOK_MS)
+      assert.deepEqual([sim.state('ssh-wsl')?.ssh?.windows, inBar(sim)], ['local', after])
+      // Without its Windows it is as it was.
+      await sim.ask('fleet.sshWindows', { id: 'ssh-wsl', on: false })
+      assert.deepEqual(inBar(sim), after)
+      await sim.end()
+    }
   })
 })
 

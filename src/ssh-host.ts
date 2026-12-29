@@ -63,19 +63,17 @@ export interface HostLink {
    *  `needed` for any reading. */
   ask(question: string, options?: AskOptions): Promise<Answer | null>
   askHelper(question: string, deadlineMs: number): Promise<string | null>
-  /** The Windows of a WSL, while that is read too and answers: it is asked there what `helper` would be. */
-  readonly beside: Pick<WindowsBeside, 'tell' | 'hear'> | null
+  /** The Windows of a WSL, when that is read too: while it is well, it is asked there what `helper` would be. */
+  readonly windows: WindowsBeside | null
   /** Hands on what `top` says from now on, a line at a time. */
   listenTop(listener: ((line: string) => void) | null): void
 }
 
 /** The Windows of a WSL that is read too, over a connection of its own (src/ssh-windows.ts), as the reader of that WSL
- *  knows it: they have one PowerShell there between them, and either of the two may be the one that has it. */
+ *  knows it. */
 export interface WindowsBeside {
-  /** It answers, or will as far as is known. */
+  /** Its PowerShell has answered, and has not failed since. Then it is the only one that the two need. */
   readonly isWell: boolean
-  /** It has a PowerShell there, or is starting one. */
-  readonly isIn: boolean
   tell(question: string): Promise<string | null>
   /** What the WSL's own `nvidia-smi` has said, which is of the GPUs of that Windows. */
   hear(gpus: NvidiaGpu[]): void
@@ -268,13 +266,16 @@ class LinuxHost implements Host {
     this.who.clear()
     const readFile = (path: string): Promise<string | null> => this.readFile(path)
     const readDir = (path: string): Promise<string[] | null> => this.readDir(path)
-    const askWindows: AskWindows = (question = 'temp') => this.link.beside?.tell(question) ?? this.link.askHelper(question, WSL_HOST_TEMP_TIMEOUT_MS)
+    const askWindows: AskWindows = (question = 'temp') => {
+      const { windows } = this.link
+      return windows?.isWell ? windows.tell(question) : this.link.askHelper(question, WSL_HOST_TEMP_TIMEOUT_MS)
+    }
     const system = new LinuxSystemReader({
       platform: 'linux',
       readFile,
       readDir,
       exec: programsOf(this.link),
-      onNvidia: (gpus) => this.link.beside?.hear(gpus),
+      onNvidia: (gpus) => this.link.windows?.hear(gpus),
       hostTemp: askWindows,
       mono: () => this.stamp,
       timer: () => performance.now(),

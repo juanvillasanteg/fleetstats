@@ -208,6 +208,8 @@ export type PollerDeps = {
   /** True while slow-mode results would go unused (background monitoring off, or no status bar):
    *  no CLI calls then until a panel heartbeats. */
   idleWhenSlow?: () => boolean
+  /** The Windows of a WSL, `id`, turns out to be `twin`, which is there by itself too. */
+  onTwin?: (id: string, twin: string) => void
   /** How soon the status bar needs machine `id` read; null when it does not. */
   inBar?: (id: string) => Pace | null
   onChange?: () => void
@@ -1937,6 +1939,7 @@ export class FleetPoller {
     if (twin === null) slot.due.beacon = now
     else {
       this.deps.ssh?.get(slot.id)?.close()
+      this.deps.onTwin?.(slot.id, twin)
       for (const other of this.slots.values()) if (other.twin === slot.id) other.twin = twin
     }
     // Its WSL says which it is.

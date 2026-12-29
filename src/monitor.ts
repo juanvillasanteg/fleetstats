@@ -150,7 +150,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   }
 
   let settings = readSettings(await orca.settings.get().catch(() => ({})))
-  const ssh = deps.ssh ? new SshHosts(deps.ssh, orca, { isThere: (id) => id === LOCAL_ID || (poller?.isPaired(id) ?? true), onChange: (id) => poller?.sshChanged(id), onCalled: () => renamed(), onTried: (id, problem) => poller?.sshTried(id, problem), onJoined: (from, to) => { traffic.move(from, to); diskAlerts.move(from, to); void editBar((hosts) => joinedHost(hosts, from, to)) }, onWindowsGone: (id) => { void traffic.forget(id); void diskAlerts.forget(id) }, log: (message) => logOnce(message, message) }) : null
+  const ssh = deps.ssh ? new SshHosts(deps.ssh, orca, { isThere: (id) => id === LOCAL_ID || (poller?.isPaired(id) ?? true), onChange: (id) => poller?.sshChanged(id), onCalled: () => renamed(), onTried: (id, problem) => poller?.sshTried(id, problem), onJoined: (from, to) => { traffic.move(from, to); diskAlerts.move(from, to); void editBar((hosts) => joinedHost(hosts, from, to)) }, onWindowsGone: (id) => { void traffic.forget(id); void diskAlerts.forget(id); void editBar((hosts) => withoutHost(hosts, id)) }, log: (message) => logOnce(message, message) }) : null
   // The status bar, alerts and health reasons are said in the panel's language: the setting, else
   // Orca's own language as a panel last reported it, else the operating system's.
   const language = new WorkerLanguage(deps.osLocales ?? (() => []))
@@ -209,8 +209,9 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     }
   }
   /** Changes which hosts the person has chosen for the status bar, when one of them is another from now on or they have
-   *  taken it out. What the panel has just kept is read first. */
-  const editBar = async (edit: (hosts: BarHost[]) => BarHost[]): Promise<void> => {
+   *  taken it out. What the panel has just kept is read first, and one change after another: a WSL goes with its Windows. */
+  let barEdited = Promise.resolve()
+  const editBar = (edit: (hosts: BarHost[]) => BarHost[]): Promise<void> => (barEdited = barEdited.then(async () => {
     try {
       const said = await orca.settings.get()
       // The list as it is kept, also while it does not count because there is only the busiest.
@@ -220,7 +221,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     } catch {
       logOnce('bar', 'the hosts of the status bar could not be written')
     }
-  }
+  }))
   /** Somebody is looking at what comes of it. */
   const renamed = (): void => {
     bridge?.notify()
@@ -338,6 +339,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       localProcessesAt: () => localListAt,
       idleWhenSlow,
       inBar: (id) => bar.follows(id),
+      onTwin: (id, twin) => void editBar((hosts) => joinedHost(hosts, id, twin)),
       onChange: () => {
         bridge?.notify()
         scheduleStatus()
