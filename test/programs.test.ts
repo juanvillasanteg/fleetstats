@@ -78,7 +78,8 @@ async function linux(files: Record<string, string>, wslLib: string[] | null = nu
   const readDir = async (dir: string) => dirs[dir] ?? null
   const readFile = async (file: string) => (file.endsWith('/power/control') ? 'on' : (files[file] ?? null))
   const staying = new StayingSmi()
-  const reader = new LinuxSystemReader({ ...nothing, platform: 'linux', readFile, readDir, staying })
+  // An nvidia-smi is left running only if the first reading was quick: with the clock stopped it is, however slow this computer.
+  const reader = new LinuxSystemReader({ ...nothing, platform: 'linux', readFile, readDir, staying, mono: () => 0 })
   await Promise.all([reader.refresh(), readLinuxAbout({ readFile })])
   await reader.refresh({ every: 1_000 })
   staying.stop()
