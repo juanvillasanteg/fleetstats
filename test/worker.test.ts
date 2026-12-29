@@ -10,7 +10,7 @@ import { startMonitor, type Monitor, type MonitorDeps } from '../src/monitor.ts'
 import * as worker from '../src/worker.ts'
 import type { JsonValue, OrcaWorkerApi } from 'orca/worker'
 import type { CommandResult } from '../src/cli.ts'
-import { diagnosticsFor, envelope, FakeCli, FakeTime, flush, isDiag, localSample, okResult } from './helpers.ts'
+import { diagnosticsFor, envelope, FakeCli, FakeTime, flush, gaps, isDiag, localSample, okResult } from './helpers.ts'
 
 function fakeDeps(time: FakeTime, cli: FakeCli, override: { cliPath?: string | null; platform?: string; more?: Partial<MonitorDeps> } = {}): MonitorDeps {
   let reading = 0
@@ -255,6 +255,112 @@ test('writes a beacon line every 5 s that decodes back', async () => {
   assert.deepEqual(decoded.map((b) => [b?.run, b?.seq]), [['cafe01', 1], ['cafe01', 2]])
   assert.ok(beacons.every((line) => line.length < 4_096))
   await t.mounted.deactivate()
+})
+
+describe('the line that paired hosts read, every 5 s', () => {
+  const TURN = 5_000
+  /** A worker whose own readings take `takes()` ms, fail or never end. `pass` lets time go by with a panel open at
+   *  `rate`, or with none. */
+  async function writing(takes: () => number | 'fails' | 'never') {
+    const lines: { at: number; t: number; seq: number }[] = []
+    /** When each reading began, and when each ended. */
+    const began: number[] = []
+    const ended: number[] = []
+    let last: LocalSample | null = null
+    let slept = 0
+    const more = (time: FakeTime): Partial<MonitorDeps> => ({
+      now: () => time.now() + slept,
+      sampler: {
+        prepare: () => {
+          began.push(time.now())
+          const ms = takes()
+          if (ms === 'fails') return Promise.reject(new Error('no reading'))
+          return new Promise((resolve) => void (ms !== 'never' && time.setTimeout(resolve, ms)))
+        },
+        sample: () => {
+          ended.push(time.now())
+          return (last = localSample({ t: time.now() + slept }))
+        },
+        latest: () => last
+      }
+    })
+    const t = await mount({}, undefined, { more })
+    const start = t.time.now()
+    let read = 0
+    const pass = async (ms: number, rate: number | null = null): Promise<void> => {
+      for (let gone = 0; gone < ms; gone += 10) {
+        if (rate !== null && gone % TURN === 0) await t.mounted.request('fleet.heartbeat', { view: { id: null, intervalMs: rate } })
+        t.time.advance(10)
+        await flush()
+        for (const line of t.mounted.logs.slice(read)) {
+          const beacon = decodeBeacon(line)
+          if (beacon) lines.push({ at: t.time.now(), t: beacon.t, seq: beacon.seq })
+        }
+        read = t.mounted.logs.length
+      }
+    }
+    /** The turn of each line. One that is written up to 3 s late is still of its own. */
+    const turns = (): number[] => lines.map(({ at }) => Math.floor((at - start) / TURN))
+    return { ...t, start, lines, began, ended, pass, turns, sleep: (ms: number) => void (slept += ms) }
+  }
+  const upTo = (last: number): number[] => Array.from({ length: last }, (_, i) => i + 1)
+
+  test('is written at each turn with the panel open at any pace, with a reading that there is anyway', async () => {
+    for (const rate of [null, 100, 500, 2_000]) {
+      const t = await writing(() => 60)
+      await t.pass(120_000, rate)
+      await t.pass(1_000)
+      assert.deepEqual(t.turns(), upTo(24), `a panel at ${rate} ms`)
+      assert.deepEqual(t.lines.map(({ seq }) => seq), upTo(24))
+      assert.ok(t.lines.every((line) => t.ended.includes(line.t) && line.at - line.t < 80), 'with the time of its reading')
+      const readFor = t.lines.filter(({ at }, i) => t.began.some((began) => began > t.start + (i + 1) * TURN && began < at))
+      assert.deepEqual(readFor, [], 'no reading begins between a turn and its line')
+      await t.mounted.deactivate()
+    }
+  })
+
+  test('is one for each turn too with readings that are slow, fail or never end', async () => {
+    for (const takes of [900, 2_900, 7_000, 'fails', 'never'] as const) {
+      for (const rate of [null, 100, 500]) {
+        const t = await writing(() => takes)
+        await t.pass(60_000, rate)
+        await t.pass(4_000)
+        assert.deepEqual(t.turns(), upTo(12), `${takes}, a panel at ${rate} ms`)
+        await t.mounted.deactivate()
+      }
+    }
+  })
+
+  test('is one for each turn while the panel opens, closes and changes its pace', async () => {
+    let i = 0
+    const t = await writing(() => [60, 700, 10, 1_900, 'fails' as const][i++ % 5]!)
+    for (const [ms, rate] of [[4_930, null], [7_110, 100], [13_050, 500], [21_340, null], [3_570, 100], [4_990, 2_000], [30_010, 100], [35_000, null]] as const) await t.pass(ms, rate)
+    assert.deepEqual(t.turns(), upTo(23))
+    await t.mounted.deactivate()
+  })
+
+  test('is not made up for after a sleep, in which the timers stand still', async () => {
+    const t = await writing(() => 60)
+    await t.pass(14_500, 100)
+    // With a reading for the panel under way.
+    while (t.began.length === t.ended.length) await t.pass(10)
+    t.sleep(3_600_000)
+    await t.pass(20_000, 100)
+    assert.deepEqual(t.turns(), upTo(6))
+    assert.deepEqual(gaps(t.lines.map(({ t }) => t)).map((ms) => Math.round(ms / TURN)), [1, 721, 1, 1, 1])
+    await t.mounted.deactivate()
+  })
+
+  test('is not written while the setting is off, nor made up for once it is on', async () => {
+    const t = await writing(() => 60)
+    await t.pass(11_000, 100)
+    await t.orca().settings.set('beacon', false)
+    await t.pass(20_000, 100)
+    await t.orca().settings.set('beacon', true)
+    await t.pass(11_000, 100)
+    assert.deepEqual(t.turns(), [1, 2, 7, 8])
+    await t.mounted.deactivate()
+  })
 })
 
 test('how worn the battery is goes in a beacon as soon as it is known or is another, and once a minute', async () => {
