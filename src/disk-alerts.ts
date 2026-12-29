@@ -6,10 +6,10 @@
 // - Which disks have been told of is kept, for a worker that starts again, as with each update of the plugin, not to tell
 //   of them once more. A disk that was nearly full before anything was read is told of once. Orca writes all of a
 //   plugin's store each time, so this is written only when it changes.
-// - They go in the same limit an hour as those of the memory (src/alert-cap.ts). One that does not fit waits.
+// - There are at most two an hour for a host, apart from those of its memory (src/alerts.ts). One that does not fit waits.
 // - It says how much room is left and of how much, and never the name of the disk: that is what a person wrote or a
 //   path, and Orca hands alerts on to the phones paired with it. Nor is the name kept, but only a mark of it.
-import { plainName, type Notice } from './alerts.ts'
+import { plainName } from './alerts.ts'
 import { COUNT_LIMITS, lastEntries } from './bounds.ts'
 import { diskAmount, lowOf, type Disk } from './disk-room.ts'
 import { t } from './i18n.ts'
@@ -22,18 +22,23 @@ const MAIN = 'main'
 /** Hosts and disks of each that are kept: more than there can be at once, the oldest going first. */
 const HOSTS_MAX = 3 * COUNT_LIMITS.environments
 const DISKS_MAX = 3 * MAX_VOLUMES
-/** What was told before is read at the start. After this many times that Orca could not, a disk is told of anyway: twice
- *  is better than never. */
-const TRIES = 3
+/** What was told before is read at the start. Once this long has gone by since the first time that Orca could not, a disk
+ *  is told of anyway: twice is better than never. */
+const WAIT_MS = 60_000
+/** How many there can be of a host in any hour. */
+const HOUR_MS = 60 * 60_000
+const HOUR_MAX = 2
 
 /** The disks of a host in a reading of it (disksOf). */
 export type DisksRead = { id: string; name: string; disks: readonly Disk[] }
 
+export type DiskNotice = { id: string; kind: 'disk'; title: string; body: string }
+
 export type DiskAlertsDeps = {
+  /** The worker's steady clock. */
+  now: () => number
   storage: Store
   enabled: () => boolean
-  /** Whether one more of this host fits in the hour, which then counts as sent (src/alert-cap.ts). */
-  take: (id: string) => boolean
   log: (message: string) => void
 }
 
@@ -47,7 +52,10 @@ export class DiskAlerts {
   /** The marks of the disks of each host that have been told of, and have had no room to spare since. */
   private readonly told = new Map<string, Set<string>>()
   private readonly kept: Kept
-  private failures = 0
+  /** When it could not be read for the first time. */
+  private failedAt: number | null = null
+  /** When each was sent in the last hour, by host. */
+  private readonly sent = new Map<string, number[]>()
 
   constructor(deps: DiskAlertsDeps) {
     this.deps = deps
@@ -59,7 +67,7 @@ export class DiskAlerts {
       },
       give: () => [...this.told].map(([id, marks]) => [id, [...marks]]),
       failed: () => {
-        this.failures += 1
+        this.failedAt ??= deps.now()
         deps.log('the disks that were told of could not be read or written')
       }
     })
@@ -67,9 +75,9 @@ export class DiskAlerts {
 
   /** A new reading of a host's disks. Gives the notifications to show, the one with the least room first. With these
    *  alerts turned off there is none, and none counts as told. */
-  see({ id, name, disks }: DisksRead): Notice[] {
+  see({ id, name, disks }: DisksRead): DiskNotice[] {
     if (!this.told.has(id) && !disks.some(({ low }) => low)) return []
-    if (!this.kept.isRead && this.failures < TRIES) {
+    if (!this.kept.isRead && (this.failedAt === null || this.deps.now() - this.failedAt < WAIT_MS)) {
       void this.load()
       return []
     }
@@ -79,9 +87,9 @@ export class DiskAlerts {
       const those = disks.filter((disk) => marks.get(disk) === mark)
       if (those.length > 0 && those.every(({ clear }) => clear)) this.remove(id, mark)
     }
-    return lowOf(disks).flatMap((disk): Notice[] => {
+    return lowOf(disks).flatMap((disk): DiskNotice[] => {
       const mark = marks.get(disk)!
-      if (this.told.get(id)?.has(mark) || !this.deps.enabled() || !this.deps.take(id)) return []
+      if (this.told.get(id)?.has(mark) || !this.deps.enabled() || !this.fits(id)) return []
       this.add(id, mark)
       this.keep()
       const body = t(disk.isMain ? 'alert.disk' : 'alert.otherDisk', { free: sizeOf(disk.free), total: sizeOf(disk.total) })
@@ -110,6 +118,15 @@ export class DiskAlerts {
 
   save(): Promise<void> {
     return this.kept.save()
+  }
+
+  /** Whether there is room for one more of this host in the hour, which then counts as sent. */
+  private fits(id: string): boolean {
+    const now = this.deps.now()
+    const sent = (this.sent.get(id) ?? []).filter((at) => now - at < HOUR_MS)
+    if (sent.length >= HOUR_MAX) return false
+    this.sent.set(id, [...sent, now])
+    return true
   }
 
   private keep(): void {

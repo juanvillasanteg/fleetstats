@@ -900,7 +900,9 @@ describe('the rest of the components', () => {
     assert.deepEqual(drawn('top'), {
       overview: ['Disk', '685 GB free', false], card: ['685 GB', false, false], also: ['Copies', '10 GB free', false], all: [['Macintosh HD', '685 GB free of 2.0 TB', false], ['Copies', '10 GB free of 8.0 TB', false]]
     }, 'the copies of a Mac are always so')
-    assert.deepEqual(drawn('wsl-alone').overview, ['Disk', '5 GB free', false], 'that of a WSL says nothing')
+    assert.deepEqual(drawn('wsl'), { overview: ['Disk', '5 GB free', true], card: ['5 GB', true, true], also: null, all: [['/', '5 GB free of 1.1 TB', true]] }, 'and that of a WSL, which says how much it has used while it has room')
+    const { note } = cardOf(named('disks', 'wsl').host, 'disk')!
+    assert.deepEqual([note.text, /takes its room from Windows's/.test(note.why)], ['free', true])
     assert.deepEqual(drawn('laptop'), { overview: undefined, card: null, also: undefined, all: undefined }, 'one that could not be read is neither')
     // How the host is stays as it was.
     for (const id of ['linux-amd', 'local']) {

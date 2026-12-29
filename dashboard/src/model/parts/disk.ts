@@ -37,32 +37,33 @@ export const disk: PartView = {
   card(host) {
     const { machine, guest } = host
     const disk = machine.system?.disk
-    const disks = disksOf(machine, guest)
+    const disks = disksOf(machine)
     const own = disk?.totalBytes && disk.usedBytes !== null ? disks[0] : null
     const moves = (height?: number): Block[] => pairGraph(flow(host), { height, under: 'now' })
     const other = otherOf(disks)
     // Its traffic is read more often than its room. Another disk can have been read, and be nearly full.
     if (!own) return { figure: null, note: disk ? noteOf(say('note.noRoom')) : notNow(), blocks: [...(other?.low ? [{ kind: 'tubes' as const, tubes: [tubeOf(other)] }] : []), ...moves()] }
     const old = oldOf(disk?.spaceAgeMs)
-    // A WSL's disk is a file on its computer's: how much room it has says nothing.
-    if (guest) return { figure: split(diskSize(own.total - own.free)), note: noteOf([say('note.usedRoom'), virtual(host)], old), blocks: moves() }
+    // A WSL's disk is a file on its computer's: how much room it has says nothing, until there is hardly any.
+    if (guest && !own.low) return { figure: split(diskSize(own.total - own.free)), note: noteOf([say('note.usedRoom'), virtual(host)], old), blocks: moves() }
     const full = fullness(own)
     const also = other && { name: nameOf(other), value: say('note.free', { size: diskSize(other.free) }), red: other.low }
     return {
       figure: { ...split(diskSize(own.free)), red: own.low },
-      note: noteOf(say('note.freeRoom'), old),
+      note: noteOf([say('note.freeRoom'), virtual(host)], old),
       blocks: [{ kind: 'fill', full, left: say('note.fullness', { value: percent(full) }), right: diskSize(own.total), also, red: own.low }, ...moves(34)]
     }
   },
 
   panel(host) {
     const { machine, guest } = host
-    const disks = disksOf(machine, guest)
-    const title: Note = noteOf([say('block.disks'), guest ? virtual(host) : ''])
+    const disks = disksOf(machine)
+    const title: Note = noteOf([say('block.disks'), virtual(host)])
+    const isUsed = guest && !disks.some(({ low }) => low)
     const blocks: Block[] = [
       ...pairGraph(flow(host), { height: 150 }),
-      ...(disks.length && !guest ? [{ kind: 'tubes' as const, title, note: noteOf(oldOf(machine.system?.disk?.spaceAgeMs)), tubes: disks.map(tubeOf) }] : []),
-      ...(guest ? table(disks.map((disk) => [nameOf(disk), say('note.used', { size: diskSize(disk.total - disk.free) })]), title) : [])
+      ...(disks.length && !isUsed ? [{ kind: 'tubes' as const, title, note: noteOf(oldOf(machine.system?.disk?.spaceAgeMs)), tubes: disks.map(tubeOf) }] : []),
+      ...(isUsed ? table(disks.map((disk) => [nameOf(disk), say('note.used', { size: diskSize(disk.total - disk.free) })]), title) : [])
     ]
     return blocks.length ? { blocks } : null
   }

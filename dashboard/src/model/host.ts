@@ -136,12 +136,12 @@ function graphsOf(machine: Machine, guest: boolean, fleet: Fleet): Graph[] {
 
 /** The disk that it runs from or, by its name, the one with the least room of those that are nearly full. */
 function diskOf(machine: MachineView, guest: boolean): Fact | null {
-  const [low] = lowOf(disksOf(machine, guest))
+  const [low] = lowOf(disksOf(machine))
   if (low) return { id: 'disk', part: 'disk', name: low.isMain ? say('part.disk') : low.name!, value: say('note.free', { size: diskSize(low.free) }), full: (1 - low.free / low.total) * 100, red: true }
   const disk = machine.system?.disk
   if (!disk?.totalBytes || disk.usedBytes === null) return null
   const name = say('part.disk')
-  // A WSL's disk is a file on its computer's: how full it is says nothing.
+  // A WSL's disk is a file on its computer's: how full it is says nothing, until it is nearly full.
   if (guest) return { id: 'disk', part: 'disk', name, value: say('note.used', { size: diskSize(disk.usedBytes) }), full: null }
   return { id: 'disk', part: 'disk', name, value: say('note.free', { size: diskSize(disk.totalBytes - disk.usedBytes) }), full: (disk.usedBytes / disk.totalBytes) * 100 }
 }

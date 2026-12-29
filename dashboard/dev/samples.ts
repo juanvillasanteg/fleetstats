@@ -474,15 +474,15 @@ export const SCENES = {
   batteries: (now: number, every?: number) => [{ ...KINDS.plugged, local: true, id: 'local' }, KINDS.roaming, KINDS.topped, KINDS.docked, KINDS.untold, KINDS.twoBatteries, KINDS.weak].map((kind) => host(kind, now, every)),
   /** At their limit: one that tells its programs from its system, and one that does not. */
   limit: (now: number, every?: number) => [host({ ...KINDS.limit, local: true, id: 'local' }, now, every), host({ ...KINDS.server, cpu: flat(96, 4) }, now, every)],
-  /** Disks that are nearly full: another one than the one it runs from, and that one. Then one just over the limit; one
-   *  that could not be read; and two that are always so, or say nothing: the copies of a Mac, and the disk of a WSL. */
+  /** Disks that are nearly full: another one than the one it runs from; that of its WSL; and the one it runs from. Then one
+   *  just over the limit, one that could not be read, and one that is always so: the copies of a Mac. */
   disks: (now: number, every?: number) => [
     host({ ...DESK[0]!, disks: [['Data (D:)', 991, 1_000], ['RECOVERY (E:)', 15, 16]] }, now, every),
+    host({ ...KINDS.wsl, disk: [1_076, 1_081] }, now, every),
     host({ ...DESK[2]!, disk: [982, 1_000] }, now, every),
     host({ ...KINDS.server, disk: [974, 1_000] }, now, every),
     withoutRoom(host({ ...KINDS.laptop, disk: [500, 512] }, now, every)),
-    host({ ...KINDS.top, disk: [1_310, 1_995], disks: [['Copies', 7_990, 8_000]] }, now, every),
-    host({ ...KINDS.wslAlone, disk: [1_076, 1_081] }, now, every)
+    host({ ...KINDS.top, disk: [1_310, 1_995], disks: [['Copies', 7_990, 8_000]] }, now, every)
   ],
   /** Every way of reading a host, and what can go wrong with SSH. */
   ssh: (now: number, every?: number) => [

@@ -1,8 +1,7 @@
 // Wires the pieces together inside a worker. Everything that touches the outside world comes in
 // through `MonitorDeps`, so tests run the real wiring with a fake CLI and a fake clock.
 import type { OrcaWorkerApi } from 'orca/worker'
-import { AlertCap } from './alert-cap.ts'
-import { MemoryAlerts, type Notice } from './alerts.ts'
+import { MemoryAlerts, type AlertNotice } from './alerts.ts'
 import { BEACON_INTERVAL_MS, encodeBeacon } from './beacon.ts'
 import { gpusWithin, PanelBridge } from './bridge.ts'
 import { localAnswer, remoteAnswer, unavailableAnswer } from './process-answer.ts'
@@ -11,7 +10,7 @@ import type { ProcessTable } from './processes.ts'
 import type { CliResolution, CommandRunner } from './cli.ts'
 import { DailyTraffic, SAVE_MS } from './daily-traffic.ts'
 import type { Adapter, CliInfo, LocalSample, Showing, SshTo } from './model.ts'
-import { DiskAlerts } from './disk-alerts.ts'
+import { DiskAlerts, type DiskNotice } from './disk-alerts.ts'
 import { openOwnPanel, SHOW_COMMAND_ID } from './open-panel.ts'
 import { adaptersToShow } from './addresses.ts'
 import { readOrcaVersion } from './orca-version.ts'
@@ -202,26 +201,25 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     if (statusTimer === null) statusTimer = deps.setTimeout(() => void pushStatus(), STATUS_BAR_DEBOUNCE_MS)
   }
 
-  const cap = new AlertCap(deps.now, (line) => orca.log(`fleetstats: ${oneLine(line)}`))
   // Memory alerts, on every new memory reading of a machine.
   const alerts = new MemoryAlerts({
     now: deps.now,
     enabled: () => settings.memoryAlerts,
     health: () => settings.health,
     memoryRules: () => settings.memoryRules,
-    cap
+    log: (line) => orca.log(`fleetstats: ${oneLine(line)}`)
   })
   const diskAlerts = new DiskAlerts({
+    now: deps.now,
     storage: orca.storage,
     enabled: () => settings.diskAlerts,
-    take: (id) => cap.take(id, 'disk'),
     log: (message) => logOnce(message, message)
   })
   /** Shows one alert, and writes one line for it to the plugin log with what Orca answered, so
    *  delivery can be checked (`delivered: true` means Orca handed it to the system; Focus or
    *  macOS's notification settings can still hide it). The line never starts like a beacon: the
    *  machine's name in it is on one line, after "fleetstats:". */
-  const showAlert = async (notice: Notice): Promise<void> => {
+  const showAlert = async (notice: AlertNotice | DiskNotice): Promise<void> => {
     // What a host that Orca does not have calls itself can be its SSH alias or its address too, which are not
     // for the log.
     const about = !ssh?.keptAs(notice.id)?.only ? `"${notice.title}"` : `about ${notice.id}`

@@ -74,7 +74,14 @@ What the [table of the README](../README.md#what-is-read-on-each-system) does no
 ## Disks
 
 - **A disk is nearly full with less than 10% of it free, and less than 25 GB too.** It is red from then on, and there is an alert, once each time: the next one only comes after it has had half as much again as that free. A GB is 1,000 MB, as disks are sold.
-- **Some are never judged, because they are always full or it says nothing**: the disk of a WSL, one that cannot be written to, those of a Mac but the one it starts from, as those of Time Machine, on Linux the ones that the desktop mounts as you plug them in, and on Windows any other drive of less than 32 GB, where makers leave the recovery. How much room they have is told all the same. On Windows a disk connected by USB looks the same as one inside, and is judged.
+- **Some are never judged, because they are full by design or too little is known of them.** How much room they have is told all the same:
+  - one that cannot be written to, or of less than 1 GB
+  - on a Mac, all but the one it starts from, as those of Time Machine
+  - on Linux, those that the desktop mounts as you plug them in, and in a WSL all but its own
+  - on Windows, any other drive of less than 32 GB, where makers leave the recovery. One connected by USB looks the same as one inside, and is judged
+  - the other disks of a host that does not say which system it has, and its own if that was read more than 3 minutes ago
+- **The disk of a WSL is a file on one of its Windows**, so much room in it says nothing: with that Windows among your hosts, it tells how much it has used. When it is nearly full it is told as any other, because soon nothing can be written in it. That of its Windows is another disk, with an alert of its own.
+- **On a Mac, what macOS could throw away is not counted as free**, as in `df`. Finder counts it, so it can say that there is more.
 
 ## Network
 

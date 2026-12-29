@@ -41,7 +41,7 @@ import type { DailyTraffic } from './daily-traffic.ts'
 import type { DisksRead } from './disk-alerts.ts'
 import { disksOf } from './disk-room.ts'
 import { problemOf, type RemoteReader } from './ssh.ts'
-import { hasNoPlugin, isSameHost, isSameName, parentOf, type Known } from './same-host.ts'
+import { hasNoPlugin, isSameHost, isSameName, type Known } from './same-host.ts'
 import { isAdded, type Chosen } from './ssh-hosts.ts'
 import { MAC_FIGURES_MAX_AGE_MS, memoryElevated, memoryReasons, memorySummary, type HealthSettings, type MemoryRules } from './health.ts'
 import { LongCoreRing, MAX_CORES_KEPT } from './core-history.ts'
@@ -1642,8 +1642,7 @@ export class FleetPoller {
   private disksRead(slot: Slot): void {
     const { state } = slot
     if (!state.online || !state.system?.disk) return
-    const isGuest = parentOf(state, [...this.slots.values()].map((one) => one.state)) !== null
-    this.deps.onDisksRead?.({ id: slot.id, name: this.alertName(slot), disks: disksOf(state, isGuest) })
+    this.deps.onDisksRead?.({ id: slot.id, name: this.alertName(slot), disks: disksOf(state) })
   }
 
   /** Adds a reading to a machine's history. One read faster than HISTORY_MIN_STEP_MS after the

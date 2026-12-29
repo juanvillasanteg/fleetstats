@@ -4324,8 +4324,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
           await fact('linux-amd').locator('.full').waitFor()
           await fact('linux-amd').evaluate((node) => node.append(Object.assign(document.createElement('s'), { className: 'warning', style: 'color: var(--red)' })))
           const [red] = await colours(fact('linux-amd').locator('.warning'), 'color')
-          // That of the host, and another one, but none that has room, is not judged or is of a WSL.
-          for (const [id, isRed] of [['linux-amd', true], ['local', true], ['server', false], ['top', false], ['wsl-alone', false]] as const) {
+          // That of the host, another one and that of a WSL, but none that has room or is not judged.
+          for (const [id, isRed] of [['linux-amd', true], ['local', true], ['wsl', true], ['server', false], ['top', false]] as const) {
             assert.deepEqual([await reds(fact(id).locator('b'), 'color', red!), await reds(fact(id).locator('.full'), 'stroke', red!)], [[isRed], [isRed]], `${colors}, ${id}`)
           }
           assert.equal(await fact('laptop').count(), 0, 'one that could not be read')

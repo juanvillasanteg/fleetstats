@@ -4,12 +4,9 @@
 import { assert, describe, mockHost, mountWorker, test } from 'orca/testing'
 import { cardOf } from '../dashboard/src/model/host.ts'
 import { diskSize } from '../dashboard/src/text/figures.ts'
-import { AlertCap } from '../src/alert-cap.ts'
-import { MemoryAlerts, type AlertNotice, type MemoryReading } from '../src/alerts.ts'
 import { BEACON_PREFIX, encodeBeacon } from '../src/beacon.ts'
 import { DiskAlerts } from '../src/disk-alerts.ts'
 import { disksOf, type Disk } from '../src/disk-room.ts'
-import { DEFAULT_HEALTH, DEFAULT_MEMORY_RULES } from '../src/health.ts'
 import { language, setLanguage } from '../src/i18n.ts'
 import { LOCALES } from '../src/locales/index.ts'
 import type { FleetSnapshot, LocalSample, MacSystem, VolumeReading } from '../src/model.ts'
@@ -22,7 +19,7 @@ const MIN = 60 * SEC
 const HOUR = 60 * MIN
 
 /** The alerts of the disks over this store, or an empty one. */
-const alertsOver = (store: unknown = fakeStore().store, take: (id: string) => boolean = () => true): DiskAlerts => new DiskAlerts({ storage: (store as { storage: never }).storage, enabled: () => true, take, log: () => {} })
+const alertsOver = (store: unknown = fakeStore().store, now: () => number = () => 0): DiskAlerts => new DiskAlerts({ now, storage: (store as { storage: never }).storage, enabled: () => true, log: () => {} })
 
 type Disks = { free: number | null; total?: number; others?: [name: string, free: number, total: number][] }
 const systemOf = ({ free, total = 1_000, others = [] }: Disks): MacSystem => {
@@ -186,7 +183,7 @@ describe('an alert', () => {
     const alerts = alertsOver()
     await alerts.load()
     for (const [i, [free, total]] of ([[18.4, 1_000], [2.6, 31.9], [0.75, 64], [24.99, 1_960], [0, 256]] as const).entries()) {
-      const disks = disksOf({ host: { platform: 'linux' } as never, system: systemOf({ free, total }) }, false)
+      const disks = disksOf({ host: { platform: 'linux' } as never, system: systemOf({ free, total }) })
       const [notice] = alerts.see({ id: `env-${i}`, name: 'box', disks })
       assert.equal(notice!.body, `Its disk is nearly full: ${diskSize(free * GB)} free of ${diskSize(total * GB)}`.replaceAll('\u00a0', ' '))
     }
@@ -286,15 +283,25 @@ describe('a host over SSH', () => {
   const told = (sim: Awaited<ReturnType<typeof fleet>>): string[] => Object.keys(sim.host.data().storage.disksTold as object).sort()
   const ask = (sim: Awaited<ReturnType<typeof fleet>>, name: string, id: string): Promise<unknown> => sim.mounted.request(name as never, { id } as never)
 
-  test('that is the WSL of a Windows that is there has none, with nothing but its name to tell', async () => {
-    for (const [hostname, alerts] of [['DESK', 0], ['other', 1]] as const) {
-      const sim = await fleet(all(WELL), { are: { 'ssh-1': { hostname } } })
-      await sim.pass(MIN)
-      sim.disks['ssh-1'] = { free: 1 }
-      await sim.pass(2 * MIN)
-      assert.deepEqual([sim.shown.length, await sim.red()], [alerts, alerts ? ['ssh-1'] : []], hostname)
-      await sim.mounted.deactivate()
-    }
+  test('that is a WSL is told of its own disk, beside that of its Windows, and of none that it sees of that', async () => {
+    const release = '6.6.87.2-microsoft-standard-WSL2'
+    const sim = await fleet(all(WELL), { are: { 'ssh-1': { hostname: 'DESK', release } } })
+    await sim.pass(MIN)
+    sim.disks.local = { free: 9 }
+    sim.disks['ssh-1'] = { free: 500, others: [['/mnt/c', 9, 1_000]] }
+    await sim.pass(MIN)
+    assert.deepEqual([sim.shown.map(({ title }) => title), await sim.red()], [['desk'], ['local']])
+    sim.disks['ssh-1'] = { free: 5, others: [['/mnt/c', 9, 1_000]] }
+    await sim.pass(MIN)
+    assert.deepEqual([sim.shown.map(({ title, body }) => [title, body]).at(-1), sim.shown.length, await sim.red()], [['DESK', 'Its disk is nearly full: 5 GB free of 1.0 TB'], 2, ['local', 'ssh-1']])
+    await sim.mounted.deactivate()
+  })
+
+  test('that is a Linux with the name of a Windows that is there is told of as any other', async () => {
+    const sim = await fleet({ ...all(WELL), 'ssh-1': { free: 500, others: [['/home', 9, 1_000]] } }, { are: { 'ssh-1': { hostname: 'DESK' } } })
+    await sim.pass(MIN)
+    assert.deepEqual([sim.shown.map(({ body }) => body), await sim.red()], [['One of its disks is nearly full: 9 GB free of 1.0 TB'], ['ssh-1']])
+    await sim.mounted.deactivate()
   })
 
   test('takes what was told of it as it is taken out, and gives it to the paired one that it is', async () => {
@@ -418,25 +425,38 @@ describe('what is kept', () => {
     assert.deepEqual([await see(alerts, 'local', clear, clear), await see(alerts, 'local', low, clear)], [0, 1])
   })
 
-  test('that Orca cannot read for a moment is waited for, and if it never can the disk is told of all the same', async () => {
-    const one = kept({ disksTold: { 'env-a': ['main'] } })
-    one.refuses.storage = 'reading'
-    const alerts = one.make()
+  /** A store of which the first `failures` readings fail, and one with what was told of three hosts. */
+  const IDS = ['local', 'env-a', 'ssh-1']
+  function failing(failures: number, disksTold: object = Object.fromEntries(IDS.map((id) => [id, ['main']]))) {
+    let reads = 0
+    const { files, store } = fakeStore({ disksTold })
+    const { get, set } = (store as { storage: { get: (key: string) => Promise<unknown>; set: (key: string, value: unknown) => Promise<void> } }).storage
+    return { files, reads: () => reads, store: { storage: { set, get: async (key: string) => ((reads += 1) <= failures ? Promise.reject(new Error('busy')) : get(key)) } } }
+  }
+
+  test('that Orca cannot read is waited for, however many hosts there are and however often it fails in that time', async () => {
+    for (const failures of [1, 4, 11]) {
+      let now = 0
+      const { store, reads } = failing(failures)
+      const alerts = alertsOver(store, () => now)
+      await alerts.load()
+      for (; now < 5 * MIN; now += 5 * SEC) {
+        const before = reads()
+        assert.deepEqual(IDS.map((id) => alerts.see({ id, name: id, disks: [LOW] }).length), [0, 0, 0], `${failures} failures, ${now / SEC} s`)
+        await flush()
+        assert.ok(reads() - before <= 1, 'it is asked for once at a time')
+      }
+    }
+  })
+
+  test('and if it never can, a disk is told of after a minute, and only once', async () => {
+    let now = 7 * MIN
+    const { store } = failing(Infinity)
+    const alerts = alertsOver(store, () => now)
     await alerts.load()
-    assert.equal(await see(alerts, 'env-a', LOW), 0)
-    one.refuses.storage = false
-    for (let i = 0; i < 5; i += 1) assert.equal(await see(alerts, 'env-a', LOW), 0, 'it had been')
-    const other = kept()
-    other.refuses.storage = 'both'
-    const never = other.make()
-    await never.load()
-    const told = []
-    for (let i = 0; i < 6; i += 1) told.push(await see(never, 'env-a', LOW))
-    assert.deepEqual(told, [0, 0, 1, 0, 0, 0])
-    // What could not be written is, as soon as it can be.
-    other.refuses.storage = false
-    await never.save()
-    assert.deepEqual(other.files.storage, { disksTold: { 'env-a': ['main'] } })
+    const at: number[] = []
+    for (; now < 12 * MIN; now += 5 * SEC) if (await see(alerts, 'env-a', LOW)) at.push(now / SEC - 7 * 60)
+    assert.deepEqual(at, [60])
   })
 
   test('that is not understood is none, and there is a most of hosts and of disks of each', async () => {
@@ -445,11 +465,12 @@ describe('what is kept', () => {
       await alerts.load()
       assert.equal(await see(alerts, 'env-a', LOW), 1, JSON.stringify(disksTold))
     }
-    const { files, make } = kept()
-    const alerts = make()
+    const { files, store } = fakeStore()
+    let now = 0
+    const alerts = alertsOver(store, () => now)
     await alerts.load()
     for (let i = 0; i < 300; i += 1) await see(alerts, `env-${i}`, LOW)
-    for (let i = 0; i < 40; i += 1) await see(alerts, 'env-many', { ...LOW, name: `/disk-${i}`, isMain: false })
+    for (let i = 0; i < 40; i += 1, now += HOUR) await see(alerts, 'env-many', { ...LOW, name: `/disk-${i}`, isMain: false })
     const all = files.storage.disksTold as Record<string, string[]>
     assert.deepEqual([Object.keys(all).length, all['env-many']!.length, all['env-0'], all['env-299']], [192, 24, undefined, ['main']])
   })
@@ -479,55 +500,41 @@ describe('what is kept', () => {
 })
 
 describe('the limit an hour', () => {
-  let now = 0
-  /** Alerts of the memory and of the disks of one host, as the worker has them. */
-  function both() {
-    now = 0
-    const logs: string[] = []
-    const cap = new AlertCap(() => now, (line) => logs.push(line))
-    const memory = new MemoryAlerts({ now: () => now, enabled: () => true, health: () => DEFAULT_HEALTH, memoryRules: () => DEFAULT_MEMORY_RULES, cap })
-    const disks = alertsOver(undefined, (id) => cap.take(id, 'disk'))
-    const read = (level: MemoryReading['level']): AlertNotice | null => memory.observe({ id: 'env-a', name: 'box', level, at: now, memory: null })
-    const again = (): number => disks.see({ id: 'env-a', name: 'box', disks: [CLEAR] }).length + disks.see({ id: 'env-a', name: 'box', disks: [LOW] }).length
-    const lost = () => memory.stopped({ id: 'env-a', name: 'box', how: 'unanswered', since: now, lastReadingAt: now, level: 'critical', summary: 'memory 97%' })
-    return { memory, disks, read, again, lost, logs }
-  }
-
-  test('has room for two of the disks of a host, and one that does not fit comes later', async () => {
-    const { disks, again, logs } = both()
-    await disks.load()
-    const at: number[] = []
-    for (; now < 3 * HOUR; now += 5 * MIN) if (again()) at.push(now / MIN)
-    assert.deepEqual(at, [0, 5, 60, 65, 120, 125])
-    assert.match(logs[0]!, /^disk alert for env-a held back: 2 sent in the last hour$/)
-  })
-
-  test('never keeps one of memory that is critical from being shown, nor its reminders, nor that it stopped answering', async () => {
-    const plays = async (withDisks: boolean): Promise<string[]> => {
-      const { disks, again, read, lost } = both()
-      await disks.load()
-      const sent: string[] = []
-      for (; now < 65 * MIN; now += MIN) {
-        if (withDisks) again()
-        const notice = read('critical')
-        if (notice) sent.push(`${notice.kind} ${now / MIN}`)
-        if (now === 55 * MIN && lost()) sent.push('lost 55')
-      }
-      return sent
+  test('is of two for the disks of a host, and one that does not fit comes later', async () => {
+    let now = 0
+    const alerts = alertsOver(undefined, () => now)
+    await alerts.load()
+    const at: Record<string, number[]> = { 'env-a': [], 'env-b': [] }
+    for (; now < 3 * HOUR; now += 5 * MIN) for (const id of ['env-a', 'env-b']) {
+      alerts.see({ id, name: id, disks: [CLEAR] })
+      if (alerts.see({ id, name: id, disks: [LOW] }).length) at[id]!.push(now / MIN)
     }
-    const alone = await plays(false)
-    assert.deepEqual(alone.slice(0, 6), ['critical 0', 'reminder 10', 'reminder 20', 'reminder 30', 'reminder 40', 'lost 55'])
-    assert.deepEqual(await plays(true), alone)
+    assert.deepEqual(at, { 'env-a': [0, 5, 60, 65, 120, 125], 'env-b': [0, 5, 60, 65, 120, 125] })
   })
 
-  test('and gives none to the disks once the memory has taken it all, until it has passed', async () => {
-    const { disks, read, again, lost } = both()
-    await disks.load()
-    for (; now <= 40 * MIN; now += 10 * MIN) assert.ok(read('critical'))
-    assert.ok(lost())
-    assert.equal(again(), 0)
-    now = 61 * MIN
-    assert.equal(again(), 1)
+  test('is apart from that of the memory, which has as many as with no disks, strained ones too', async () => {
+    const memory = (percent: number) => ({ total: 100 * 2 ** 30, free: (100 - percent) * 2 ** 30 })
+    const play = async (withDisks: boolean): Promise<{ disks: number; memory: number[] }> => {
+      const are = { 'ssh-1': { memory: memory(20) } }
+      const sim = await fleet(all(WELL), { are })
+      const start = sim.time.now()
+      for (let round = 0; round < 6; round += 1) {
+        sim.disks['ssh-1'] = { free: withDisks ? 9 : 500 }
+        // Strained at first, and critical from the third time on.
+        are['ssh-1'].memory = memory(round < 3 ? 90 : 97)
+        await sim.look(20 * SEC, 5_000)
+        sim.disks['ssh-1'] = WELL
+        are['ssh-1'].memory = memory(20)
+        await sim.look(3 * MIN, 5_000)
+      }
+      const isOfDisk = ({ body }: { body: string }): boolean => body.includes('disk')
+      const own = sim.shown.filter(({ title }) => title.startsWith('db-host'))
+      await sim.mounted.deactivate()
+      return { disks: own.filter(isOfDisk).length, memory: own.filter((one) => !isOfDisk(one)).map(({ at }) => (at - start) / SEC) }
+    }
+    const [alone, both] = [await play(false), await play(true)]
+    assert.deepEqual([alone.disks, both.disks, alone.memory.length], [0, 2, 5])
+    assert.deepEqual(both.memory, alone.memory)
   })
 })
 

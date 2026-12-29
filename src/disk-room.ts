@@ -7,7 +7,7 @@
 // Not every disk is judged, because some are always full and nothing is wrong. One that is not still says how much
 // room it has.
 import { SYSTEM_MAX_AGE } from './held.ts'
-import type { MachineState, VolumeReading } from './model.ts'
+import type { DiskReading, MachineState, VolumeReading } from './model.ts'
 
 /** It is nearly full with less than one part of this many free... */
 const PARTS = 10
@@ -38,10 +38,13 @@ export type Disk = {
 
 /** Whether a disk is one to fill up little by little, by what is known of it. A host with an earlier version says no more
  *  than its name and its size. */
-function isJudged({ name, totalBytes, main, readOnly }: VolumeReading, platform: string | null): boolean {
+function isJudged({ name, totalBytes, main, readOnly }: VolumeReading, { platform, wsl }: MachineState['host']): boolean {
   // Nothing can be written to it, so it is as full as it was made.
   if (readOnly || totalBytes < LEAST) return false
+  // That of a WSL is a file on a disk of its Windows, so much room says nothing. But with none, nothing is written in it.
   if (main) return true
+  // What else a WSL has is of its Windows.
+  if (wsl) return false
   // Nearly always one that is plugged in, and one with the copies of Time Machine is full by design.
   if (platform === 'darwin') return false
   // By where it is, as "/home". What the desktop mounts as it is plugged in goes by its own name (src/linux-system.ts).
@@ -51,21 +54,27 @@ function isJudged({ name, totalBytes, main, readOnly }: VolumeReading, platform:
   return false
 }
 
-/** The disks of a host that could be read, the one that it runs from first. `guest`: it is a WSL whose Windows is one of
- *  the hosts (src/same-host.ts). The disk of a WSL is a file on that of its Windows: how much room it has says nothing. */
-export function disksOf({ host, system }: Pick<MachineState, 'host' | 'system'>, guest: boolean): Disk[] {
+/** The one of these that a host runs from. In a container none says so, because its root is over one of them: that is as
+ *  large as the host says that its own is, to the byte. Of several it is the one as full, which changes meanwhile. */
+function ownOf(volumes: readonly VolumeReading[], { totalBytes, usedBytes }: DiskReading): VolumeReading | undefined {
+  const apart = (volume: VolumeReading): number => Math.abs(volume.usedBytes - (usedBytes ?? 0))
+  return volumes.find(({ main }) => main) ?? volumes.filter((volume) => volume.totalBytes === totalBytes).sort((a, b) => apart(a) - apart(b))[0]
+}
+
+/** The disks of a host that could be read, the one that it runs from first. */
+export function disksOf({ host, system }: Pick<MachineState, 'host' | 'system'>): Disk[] {
   if (!system?.disk) return []
   const { totalBytes, usedBytes, spaceAgeMs = 0, volumes = [] } = system.disk
-  const listed = volumes.find(({ main }) => main)
+  const listed = ownOf(volumes, system.disk)
   const isKnown = totalBytes !== null && usedBytes !== null
-  const main = isKnown ? { name: '', ...listed, main: true, totalBytes, usedBytes } : listed
+  const own = isKnown ? { name: '', ...listed, main: true, totalBytes, usedBytes } : listed
   // A paired host can go on saying for longer than this one what it read last.
   const isNow = isKnown && spaceAgeMs <= SYSTEM_MAX_AGE.spaceMs
-  return [...(main ? [main] : []), ...volumes.filter((volume) => !volume.main)].filter((volume) => volume.totalBytes > 0).map((volume) => {
+  return [...(own ? [own] : []), ...volumes.filter((volume) => volume !== listed)].filter((volume) => volume.totalBytes > 0).map((volume) => {
     const { name, totalBytes: total, usedBytes: used, main: isMain = false } = volume
     const free = Math.max(0, total - used)
     const limit = Math.min(total / PARTS, LITTLE)
-    const judged = !guest && !host.wsl && (!isMain || isNow) && isJudged(volume, host.platform)
+    const judged = (!isMain || isNow) && isJudged(volume, host)
     return { name: name || null, isMain, free, total, low: judged && free < limit, clear: judged && free >= OUT_OF_DANGER * limit }
   })
 }

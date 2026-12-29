@@ -1,8 +1,9 @@
 // Which disks are nearly full: the one rule there is for it, for the panel and for the alerts. Every disk is invented.
 import { assert, describe, test } from 'orca/testing'
 import { diskAmount, disksOf, lowOf } from '../src/disk-room.ts'
-import { linuxVolumePlaces } from '../src/linux-system.ts'
+import { LinuxSystemReader, linuxVolumePlaces, PROC_MOUNTINFO_PATH } from '../src/linux-system.ts'
 import { decodeBeacon, encodeBeacon } from '../src/beacon.ts'
+import { DiskAlerts } from '../src/disk-alerts.ts'
 import type { DiskReading, MachineState, VolumeReading } from '../src/model.ts'
 import { localSample } from './helpers.ts'
 
@@ -18,9 +19,9 @@ const volume = (name: string, free: number, total: number, more: Partial<VolumeR
 const OWN = 'its own'
 const named = ({ name, isMain }: { name: string | null; isMain: boolean }): string | null => (isMain ? OWN : name)
 /** The names of those that are nearly full, the one with the least room first. */
-const low = (host: Host, guest = false): (string | null)[] => lowOf(disksOf(host, guest)).map(named)
+const low = (host: Host): (string | null)[] => lowOf(disksOf(host)).map(named)
 /** The names of all that are judged: they are nearly full, or have room to spare. */
-const judged = (host: Host, guest = false): (string | null)[] => disksOf(host, guest).filter((one) => one.low || one.clear).map(named)
+const judged = (host: Host): (string | null)[] => disksOf(host).filter((one) => one.low || one.clear).map(named)
 const roomy = disk(500 * GB, 1_000 * GB)
 
 describe('the limit', () => {
@@ -31,7 +32,7 @@ describe('the limit', () => {
         assert.deepEqual(low(machine(platform, disk(limit - 1, total))), [OWN], `${platform}: just under it`)
         assert.deepEqual(low(machine(platform, disk(limit, total))), [], `${platform}: at it`)
       }
-      const at = (free: number) => disksOf(machine('linux', disk(free, total)), false)[0]!
+      const at = (free: number) => disksOf(machine('linux', disk(free, total)))[0]!
       assert.deepEqual([at(0).low, at(total).low], [true, false], 'full, and empty')
       assert.deepEqual([at(limit * 1.5 - 1).clear, at(limit * 1.5).clear], [false, true], 'it has room to spare with half as much again')
       assert.deepEqual([at(limit * 1.2).low, at(limit * 1.2).clear], [false, false], 'and between the two it is neither')
@@ -44,7 +45,7 @@ describe('the limit', () => {
   })
 
   test('is of each disk, also of two with the same name, as long ones that are cut', () => {
-    const disks = disksOf(machine('linux', { ...roomy, volumes: [volume('/srv/one', 1 * GB, 500 * GB), volume('/srv/one', 400 * GB, 500 * GB)] }), false)
+    const disks = disksOf(machine('linux', { ...roomy, volumes: [volume('/srv/one', 1 * GB, 500 * GB), volume('/srv/one', 400 * GB, 500 * GB)] }))
     assert.deepEqual(disks.map((one) => one.low), [false, true, false])
   })
 })
@@ -65,12 +66,12 @@ describe('what is not known is not said', () => {
 describe('what is full by design is not judged, and says how much it has as ever', () => {
   const others = (platform: string | null, ...volumes: VolumeReading[]) => judged(machine(platform, { ...roomy, volumes: [volume('main', 500 * GB, 1_000 * GB, { main: true }), ...volumes] }))
 
-  test('the disk of a WSL, whether its Windows is a host too or not, nor what else it has', () => {
-    const wsl = machine('linux', disk(1 * GB, 1_081 * GB, [volume('/', 1 * GB, 1_081 * GB, { main: true }), volume('/mnt/work', 1 * GB, 500 * GB)]))
-    assert.deepEqual(judged(wsl, true), [], 'under its Windows')
-    assert.deepEqual(judged({ ...wsl, host: { ...wsl.host, wsl: true } }), [], 'by its kernel')
-    assert.deepEqual(judged(wsl), [OWN, '/mnt/work'], 'any other Linux')
-    assert.deepEqual(disksOf(wsl, true).map(({ free }) => free / GB), [1, 1], 'and how much room each has is told')
+  test('of a WSL, all but its own, which runs out as any other: the rest are of its Windows, or as good as', () => {
+    const disks = (free: number): DiskReading => disk(free, 1_081 * GB, [volume('/', free, 1_081 * GB, { main: true }), volume('/mnt/c', 1 * GB, 500 * GB)])
+    assert.deepEqual(low(machine('linux', disks(1 * GB), { wsl: true })), [OWN])
+    assert.deepEqual(judged(machine('linux', disks(900 * GB), { wsl: true })), [OWN], 'by its kernel')
+    assert.deepEqual(judged(machine('linux', disks(1 * GB))), [OWN, '/mnt/c'], 'any other Linux')
+    assert.deepEqual(disksOf(machine('linux', disks(1 * GB), { wsl: true })).map(({ free }) => free / GB), [1, 1], 'and how much room each has is told')
   })
 
   test('of a Mac, only the one it starts from: the others are plugged in, and that of Time Machine is always full', () => {
@@ -106,6 +107,48 @@ describe('what is full by design is not judged, and says how much it has as ever
 
   test('nor another one of a host that does not say what system it has', () => {
     assert.deepEqual(others(null, volume('/home', 1 * GB, 500 * GB)), [OWN])
+  })
+})
+
+describe('a container, whose own disk is in no list of mounts', () => {
+  // As that of `docker run -v <folder>:/data`, with other names: its root is an overlay on the same disk as that folder.
+  const MOUNTS = [
+    '1002 515 0:94 / / rw,relatime - overlay overlay rw,lowerdir=/var/lib/images/2/fs:/var/lib/images/1/fs,upperdir=/var/lib/images/3/fs,workdir=/var/lib/images/3/work',
+    '1004 1002 0:143 / /proc rw,nosuid,nodev,noexec,relatime - proc proc rw',
+    '1005 1002 0:144 / /dev rw,nosuid - tmpfs tmpfs rw,size=65536k,mode=755',
+    '1011 1002 8:48 /srv/files /data rw,relatime - ext4 /dev/sdd rw,discard,errors=remount-ro,data=ordered',
+    ...['hostname', 'hosts', 'resolv.conf'].map((file, i) => `${1012 + i} 1002 8:48 /var/lib/docker/containers/c1/${file} /etc/${file} rw,relatime - ext4 /dev/sdd rw,discard,errors=remount-ro,data=ordered`),
+    '1016 1002 8:64 / /archive rw,relatime - ext4 /dev/sde rw'
+  ].join('\n')
+  const TOTAL = 1_081_101_176_832
+  const statfs = (free: number, total = TOTAL) => ({ bsize: 4096, blocks: total / 4096, bavail: Math.floor(free / 4096) })
+  /** Its disks, as its reader gives them: a block of its own disk was written between one figure and the other. */
+  async function read(free: number, archive: [free: number, total: number]): Promise<Host> {
+    const reader = new LinuxSystemReader({
+      readFile: async (path) => (path === PROC_MOUNTINFO_PATH ? MOUNTS : null), readDir: async () => null, exec: async () => ({ error: new Error('no'), stdout: '' }), mono: () => 0, platform: 'linux',
+      statfs: () => statfs(free), statfsAsync: async (path) => (path === '/data' ? statfs(free - 4096) : statfs(...archive))
+    })
+    await reader.refresh()
+    return machine('linux', reader.snapshot()!.disk)
+  }
+
+  test('has that disk once, by the size that both say, and the others as they are', async () => {
+    const host = await read(9 * GB, [500 * GB, 512e9])
+    assert.deepEqual(host.system!.disk!.volumes!.map(({ name, main }) => [name, main]), [['/data', undefined], ['/archive', undefined]], 'which its reader does not know')
+    assert.deepEqual(disksOf(host).map(({ name, isMain, low }) => [name, isMain, low]), [['/data', true, true], ['/archive', false, false]])
+    const alerts = new DiskAlerts({ now: () => 0, storage: { get: async () => null, set: async () => {} }, enabled: () => true, log: () => {} })
+    await alerts.load()
+    assert.deepEqual(alerts.see({ id: 'env-a', name: 'box', disks: disksOf(host) }).map(({ body }) => body), ['Its disk is nearly full: 9 GB free of 1.1 TB'])
+  })
+
+  test('and with another as large it is the one that is as full, for the other not to go unseen', async () => {
+    const [own, archive] = disksOf(await read(400 * GB, [2 * GB, TOTAL]))
+    assert.deepEqual([own!.name, own!.low, archive!.name, archive!.low], ['/data', false, '/archive', true])
+  })
+
+  test('which is so only there: two disks of a size are two where one of them is its own', () => {
+    const twins = [volume('/', 1 * GB, 500 * GB, { main: true }), volume('/home', 1 * GB, 500 * GB)]
+    assert.deepEqual(low(machine('linux', disk(1 * GB, 500 * GB, twins))), [OWN, '/home'])
   })
 })
 

@@ -30,6 +30,8 @@ export class Kept {
   private changed = false
   /** The hosts that were forgotten, for what was kept of them not to come back if it is only read later. */
   private readonly gone = new Set<string>()
+  /** It is being read. */
+  private loading: Promise<void> | null = null
   /** One thing after another. */
   private turn: Promise<void> = Promise.resolve()
 
@@ -42,9 +44,9 @@ export class Kept {
     this.changed = true
   }
 
-  /** Reads what was kept. */
+  /** Reads what was kept, once at a time. */
   load(): Promise<void> {
-    return this.next(() => this.resume())
+    return (this.loading ??= this.next(() => this.resume()).finally(() => (this.loading = null)))
   }
 
   save(): Promise<void> {

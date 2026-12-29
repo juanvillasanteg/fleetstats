@@ -3,7 +3,6 @@
 // notification the worker shows. A fake CLI and a fake clock; every value is invented.
 import { assert, describe, mockHost, mountWorker, test } from 'orca/testing'
 import type { JsonValue } from 'orca/worker'
-import { AlertCap } from '../src/alert-cap.ts'
 import { MemoryAlerts, type LostEvent, type MemoryReading } from '../src/alerts.ts'
 import { BEACON_PREFIX, decodeBeacon, encodeBeacon } from '../src/beacon.ts'
 import type { CommandResult, CommandRunner } from '../src/cli.ts'
@@ -57,7 +56,7 @@ function readingOf(state: MachineState, atMs: number): MemoryReading {
 function alerts(enabled: () => boolean = () => true) {
   let now = 0
   const logs: string[] = []
-  const a = new MemoryAlerts({ now: () => now, enabled, health: () => DEFAULT_HEALTH, memoryRules: () => undefined, cap: new AlertCap(() => now, (line) => logs.push(line)) })
+  const a = new MemoryAlerts({ now: () => now, enabled, health: () => DEFAULT_HEALTH, memoryRules: () => undefined, log: (line) => logs.push(line) })
   /** A reading at `s` seconds. */
   const at = (s: number, state: MachineState) => {
     now = s * 1_000
