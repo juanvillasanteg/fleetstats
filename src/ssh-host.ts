@@ -275,7 +275,8 @@ class LinuxHost implements Host {
       mono: () => this.stamp,
       timer: () => performance.now(),
       statfs: spaceOf(this.link),
-      quickMs: QUICK_OVER_SSH_MS
+      quickMs: QUICK_OVER_SSH_MS,
+      isRemote: true
     })
     const memory = (key: string): number => meminfoBytes(this.now.file('/proc/meminfo'), key)
     const source: OsSource = {

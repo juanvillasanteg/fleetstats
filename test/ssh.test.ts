@@ -244,6 +244,15 @@ describe('a Linux host', () => {
     reader.close()
   })
 
+  test("is not asked for the disk's traffic more often while a panel shows it: it is a program each time", async () => {
+    const clock = { up: 1_000 }
+    const host = linuxHost(clock)
+    const { reader } = reading(host.answers)
+    for (const until = clock.up + 40; clock.up < until; clock.up += 1) await reader.read(false, { every: 1_000 })
+    assert.equal(host.asked.filter((question) => question.startsWith('disk')).length, 2)
+    reader.close()
+  })
+
   test('says when it has no list of processes', async () => {
     const { reader } = reading(linuxHost({ up: 1_000 }, { processes: '' }).answers)
     const lines = await reader.read(true)

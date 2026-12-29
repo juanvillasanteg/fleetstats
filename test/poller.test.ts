@@ -1066,6 +1066,24 @@ describe('discovery', () => {
     assert.ok(t.machine('local')!.history.all().every(({ rx }) => rx === 5 || rx === undefined))
   })
 
+  test('when the disk is read again too, but not for the 20 or 25 s there are between two reads: every reading has those', async () => {
+    const t = setup()
+    const revs: number[] = []
+    let rate = 0
+    for (const seconds of [0, 20, 45, 65, 125, 145]) {
+      for (const until = 1_800_000_000_000 + seconds * 1_000 + 5_000; t.time.now() < until; ) {
+        t.time.advance(5_003)
+        const isRead = t.time.now() >= until
+        if (isRead) rate += 1_000
+        t.setSample(localSample({ t: t.time.now(), ...(isRead && { diskOverMs: 20_000 }), system: { net: null, disk: { totalBytes: null, usedBytes: null, readBytesPerSec: rate, writeBytesPerSec: 0 }, gpu: null, battery: null } }))
+        t.poller.onLocalSample()
+      }
+      revs.push(t.poller.historyRevision())
+      assert.equal(t.machine('local')!.history.all().at(-2)?.dr ?? rate, rate, 'the ones before it are of the same time')
+    }
+    assert.deepEqual(revs, [0, 0, 0, 0, 1, 1])
+  })
+
   test('the local machine adds a history point per sampler reading', async () => {
     const t = setup()
     await t.poller.runOnce()

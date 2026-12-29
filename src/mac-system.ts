@@ -87,16 +87,33 @@ export const SYSTEM_CADENCE = {
   spaceMs: 60_000
 } as const
 /** While a panel shows the machine, its GPU, its temperatures and its battery are read this often at most instead
- *  of every SYSTEM_CADENCE.gpuMs, tempMs and batteryMs: figures half a minute old look stuck beside a graph
- *  that moves every second. Of a Mac, only what gives watts: the rest was not measured at this pace. */
+ *  of every SYSTEM_CADENCE.gpuMs, tempMs and batteryMs, but for what is cheaper: figures half a minute old look stuck
+ *  beside a graph that moves every second. Of a Mac, only what gives watts: the rest was not measured at this pace. */
 export const WATCHED_CADENCE_MS = 5_000
+/** The same of what costs next to nothing to read: the disk's traffic, but on a Mac, and the thermal zone of Windows. Half a
+ *  millisecond or so for each, where a sensor of Linux takes from 2 to 10, and that of a WSL's Windows 8. */
+const CHEAP_CADENCE_MS = 1_000
 /** How much sooner than the pace of a panel a part may be read again: a reading starts up to a second late, and the
- *  next one is not too soon for that. */
+ *  next one is not too soon for that. Of a fast pace, no more than a part of it: the reading for the paired hosts comes
+ *  0.9 s after the last one of a panel at a second. */
 const EARLY_MS = 1_500
-/** A part's cadence: its own or, while a panel shows the machine, that of the panel from WATCHED_CADENCE_MS up. */
-export function cadenceOf(ms: number, { every }: Watched): number {
-  return every === undefined ? ms : Math.min(ms, Math.max(WATCHED_CADENCE_MS, every - EARLY_MS))
+/** A part's cadence: its own or, while a panel shows the machine, `least`; or that of the panel, a little sooner, from there up. */
+export function cadenceOf(ms: number, { every }: Watched, least = WATCHED_CADENCE_MS): number {
+  return every === undefined ? ms : Math.min(ms, every < least ? least : every - Math.min(EARLY_MS, every / 4))
 }
+export const cheapCadenceOf = (ms: number, watched: Watched): number => cadenceOf(ms, watched, CHEAP_CADENCE_MS)
+/** What the disk moves, and for how long it was measured, ms. */
+export type HeldDiskIo = NonNullable<HeldSystem['diskIo']> & { over: number }
+/** Whether the disk's traffic, which was `last` and was tried at `triedAt`, is due again. A rate is told of what comes until
+ *  it is read again, and one of a second or two says little of the next twenty: once no panel shows the machine it is read
+ *  again after twice as long each time, up to its own cadence. Not one that did not answer the last time. */
+export function isDiskDue(now: number, watched: Watched, last: HeldDiskIo | null, triedAt: number): boolean {
+  const answered = last !== null && last.at >= triedAt
+  return due(triedAt, now, Math.min(cheapCadenceOf(SYSTEM_CADENCE.diskIoMs, watched), answered ? 2 * last.over : Number.POSITIVE_INFINITY))
+}
+/** How often a program that is kept running has to say something, ms: at the pace of the panel, or never while none
+ *  shows the machine. */
+export const paceOf = ({ every }: Watched): number | undefined => (every === undefined ? undefined : Math.round(Math.max(CHEAP_CADENCE_MS, every)))
 /** What powers this computer is read again with the next reading there is anyway, for saving energy to begin and to
  *  end in some seconds. */
 const POWER_CADENCE_MS = 4_500

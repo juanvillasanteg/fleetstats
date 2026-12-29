@@ -158,8 +158,10 @@ export const PROGRAMS: readonly Program[] = [
   {
     on: 'Windows',
     files: ['%SystemRoot%\\System32\\nvidia-smi.exe', '%ProgramFiles%\\NVIDIA Corporation\\NVSMI\\nvidia-smi.exe'],
-    asks: [['--query-gpu=utilization.gpu,temperature.gpu,power.draw,memory.used,memory.total,name,pci.bus_id', '--format=csv,noheader,nounits']],
-    why: "An NVIDIA GPU's temperature and power. Not on a laptop, where asking would wake the GPU."
+    asks: [['--query-gpu=utilization.gpu,temperature.gpu,power.draw,memory.used,memory.total,name,pci.bus_id', '--format=csv,noheader,nounits', ['-lms', '<how often, in ms>']]],
+    // `-lms` keeps it running, with an answer every so often: only while the panel shows this computer, and it ends with
+    // that or with the plugin (src/nvidia-smi.ts).
+    why: "An NVIDIA GPU's temperature and power. Not on a laptop, where asking would wake the GPU. One is kept running while the panel shows this computer, because starting it is what costs."
   },
   {
     on: 'Windows',
@@ -178,8 +180,8 @@ export const PROGRAMS: readonly Program[] = [
   {
     on: 'Linux',
     files: ['/usr/bin/nvidia-smi'],
-    asks: [['--query-gpu=utilization.gpu,temperature.gpu,power.draw,memory.used,memory.total,name,pci.bus_id', '--format=csv,noheader,nounits']],
-    why: "An NVIDIA GPU's load, temperature, power, memory and name. Only where NVIDIA's driver is loaded and the GPU is awake."
+    asks: [['--query-gpu=utilization.gpu,temperature.gpu,power.draw,memory.used,memory.total,name,pci.bus_id', '--format=csv,noheader,nounits', ['-lms', '<how often, in ms>']]],
+    why: "An NVIDIA GPU's load, temperature, power, memory and name. Only where NVIDIA's driver is loaded and the GPU is awake. As on Windows, one is kept running while the panel shows this computer, but not where the system may put the GPU to sleep, nor with a battery."
   },
   {
     on: 'Linux',
@@ -202,7 +204,7 @@ export const PROGRAMS: readonly Program[] = [
   {
     on: 'WSL',
     files: ['/usr/lib/wsl/lib/nvidia-smi'],
-    asks: [['--query-gpu=utilization.gpu,temperature.gpu,power.draw,memory.used,memory.total,name,pci.bus_id', '--format=csv,noheader,nounits']],
+    asks: [['--query-gpu=utilization.gpu,temperature.gpu,power.draw,memory.used,memory.total,name,pci.bus_id', '--format=csv,noheader,nounits', ['-lms', '<how often, in ms>']]],
     why: "The same as on Linux, from where WSL has it. Not on battery, because WSL does not say whether the GPU is awake."
   },
   {

@@ -10,7 +10,8 @@
 //             bytes read and written per second, summed over every whole physical disk (the
 //             devices listed in /sys/block, less those that only pass traffic on to another:
 //             loop, device mapper, md and the like, so traffic through LVM, LUKS or RAID is
-//             counted once)
+//             counted once). While a panel shows this computer, at its pace from 1 s up; not over SSH, where it
+//             costs the host a program each time
 //   GPU       about every 30 s, each by itself. The first is that with the most memory of its own that
 //             gives any figure (src/gpus.ts):
 //             /sys/class/drm/card<N>/device/gpu_busy_percent (AMD's driver) or, only where
@@ -31,7 +32,11 @@
 //             not known there (src/ssh-scripts.ts). Each AMD one after the first costs five small files and
 //             those of its sensor; each of NVIDIA's, nothing
 //             WSL has `nvidia-smi`, but nothing there says whether the GPU sleeps: while the
-//             computer is on battery it is not run, and there is no GPU
+//             computer is on battery it is not run, and there is no GPU.
+//             While a panel shows this computer, not over SSH, one `nvidia-smi` stays running and says all of that at
+//             its pace, from 1 s up (StayingSmi). It holds the GPU open, which would never go to sleep: so only on a computer
+//             known to have no battery, and where the kernel may put none of NVIDIA's to sleep (`power/control` is
+//             `on`; WSL does not say). Anywhere else it is started every 5 s, as above
 //   battery   /sys/class/power_supply about once a minute or, if it is quick, at the pace of a panel
 //             that shows the machine, from 5 s up, and every 5 s for one that has to know when it is
 //             unplugged (Showing): power source, charge, state, the watts that go in or out,
@@ -55,8 +60,9 @@
 //
 // Cost: file reads only. Each is a small text the kernel writes on the spot (nothing waits for a
 // disk), read to its end and refused past 1 MiB. A reading is one read of /proc/net/dev; the
-// other parts are a handful of reads each on their cadence. The one child process is
-// `nvidia-smi`, with a 2 s timeout, and only on a computer that has NVIDIA's driver. In a Linux
+// other parts are a handful of reads each on their cadence: 0.4 ms of processor for the disk's traffic, and from 2 to 10
+// for the sensors, by how many there are. The one child process is
+// `nvidia-smi`, and only on a computer that has NVIDIA's driver. In a Linux
 // virtual machine on an Apple M1 Max (kernel 7.0, Node 24) a reading took about 1 ms of CPU, and
 // about 4 ms when every part was due; no GPU or battery was there to be read. In WSL, how fast the processor goes
 // takes its Windows a quarter of a millisecond of each reading, in an answer that comes anyway.
@@ -67,6 +73,7 @@ import { performance } from 'node:perf_hooks'
 import { BatteryMeter, HELD_W, wearOf, withWatts } from './battery.ts'
 import { createRunBounded, type ExecFile } from './mac-memory.ts'
 import { GPUS_MAX } from './bounds.ts'
+import { NVIDIA_SMI_ARGS, NVIDIA_SMI_MAX_BYTES, parseNvidiaSmi, pciPlace, StayingSmi, type NvidiaGpu } from './nvidia-smi.ts'
 import { plausibleMhz, READ_SPEED, SPEED_RETRY_MS, speedCountOf, SpeedMeter, type SpeedCount } from './cpu-speed.ts'
 import { biggestGpu, HeldGpus } from './gpus.ts'
 import { SYSTEM_MAX_AGE, young, type CpuTemp, type GpuTemp, type Held } from './held.ts'
@@ -78,14 +85,14 @@ import {
   diskSpaceOf,
   due,
   EnergyMeter,
-  GPU_NAME_MAX,
   heldPower,
   heldTemp,
   heldVolumes,
   interfaceLabel,
+  isDiskDue,
   MAX_VOLUMES,
+  paceOf,
   plausibleTemp,
-  plausibleWatts,
   readVolumes,
   realStatfs,
   realStatfsAsync,
@@ -93,6 +100,7 @@ import {
   systemSnapshot,
   tooSoonForRate,
   type EnergyCount,
+  type HeldDiskIo,
   type HeldSystem,
   type StatFs,
   type StatFsAsync,
@@ -131,7 +139,6 @@ export const ZFS_PATHS = ['/usr/sbin/zfs', '/sbin/zfs', '/usr/local/sbin/zfs'] a
 const ZFS_MAX_BYTES = 16 * 1024
 /** A ZFS pool's name: a letter, then letters, digits, spaces and _ - . : (never an option to zfs). */
 const ZFS_POOL = /^[A-Za-z][A-Za-z0-9_.: -]{0,254}$/
-export const NVIDIA_SMI_ARGS = ['--query-gpu=utilization.gpu,temperature.gpu,power.draw,memory.used,memory.total,name,pci.bus_id', '--format=csv,noheader,nounits'] as const
 /** The main volume: `/`, except where `/` is a small read-only image (Fedora Atomic and CoreOS
  *  mount a composefs of a few MB there, always full) and the real disk is under `/sysroot` and
  *  `/var`. The first of these with at least SPACE_MIN_BYTES is taken, else the first readable. */
@@ -142,8 +149,6 @@ export const SPACE_MIN_BYTES = 2 ** 30
 export const REFRESH_DEADLINE_MS = 5_000
 /** `nvidia-smi` wakes the driver first on a server without persistence mode, which takes seconds. */
 const TIMEOUT_MS = 5_000
-/** `nvidia-smi` prints one short line for each GPU. */
-export const NVIDIA_SMI_MAX_BYTES = 4 * 1024
 /** This reader's own bounded runner, apart from the memory reads' (src/mac-memory.ts). */
 export const linuxSystemRunBounded: ExecFile = createRunBounded()
 /** The most a file read here may hold. The kernel's own are a few KB; /etc/passwd
@@ -512,50 +517,6 @@ export function parseGpuBusyPercent(text: unknown): number | null {
 
 /** The whole number that a file of /sys has, or null for anything else. */
 const numberIn = (text: string | null): number | null => (text !== null && /^\d{1,15}\s*$/.test(text) ? Number(text) : null)
-
-const MIB = 2 ** 20
-/** The columns NVIDIA_SMI_ARGS asks for, one line a GPU: `<percent>, <°C>, <W>, <MiB used>,
- *  <MiB in all>, <name>, <PCI address>`. */
-const SMI_COLUMNS = { percent: 0, temp: 1, watts: 2, used: 3, total: 4, name: 5, address: 6 } as const
-
-/** One GPU as nvidia-smi has it: what it does not report is null. `place` is pciPlace's. */
-export type NvidiaGpu = { place: number | null; percent: number | null; tempC: number | null; watts: number | null; vram: MemoryPair | null; name: string | null }
-
-/** Where a PCI address (`0000:01:00.0`, or with a longer domain as nvidia-smi writes it) is, as one
- *  number, which Windows gives too (src/win-host.ts); null for anything else. */
-export function pciPlace(address: string): number | null {
-  const found = /^([0-9a-f]{4,8}):([0-9a-f]{2}):([0-9a-f]{2})\.[0-7]$/i.exec(address)
-  if (!found) return null
-  const [domain, bus, device] = found.slice(1).map((part) => Number.parseInt(part, 16)) as [number, number, number]
-  return (domain * 256 + bus) * 32 + device
-}
-
-/** Each GPU in nvidia-smi's answer. Every figure is read on its own: a GPU that does not report one
- *  prints `[N/A]` or `[Not Supported]` there, which leaves the others as they are. */
-export function parseNvidiaSmi(text: unknown): NvidiaGpu[] {
-  if (typeof text !== 'string' || text.length > NVIDIA_SMI_MAX_BYTES) return []
-  return text
-    .split('\n')
-    .slice(0, GPUS_MAX)
-    .map((line) => line.split(',').map((cell) => cell.trim()))
-    .filter((cells) => cells.length <= Object.keys(SMI_COLUMNS).length)
-    .map((cells) => {
-      const figure = (column: keyof typeof SMI_COLUMNS): number | null => {
-        const cell = cells[SMI_COLUMNS[column]]
-        return cell && /^\d{1,7}(?:\.\d+)?$/.test(cell) ? Number(cell) : null
-      }
-      const [percent, used, total, name] = [figure('percent'), figure('used'), figure('total'), cells[SMI_COLUMNS.name]]
-      return {
-        place: pciPlace(cells[SMI_COLUMNS.address] ?? ''),
-        percent: percent !== null && percent <= 100 ? Math.round(percent) : null,
-        tempC: plausibleTemp(figure('temp')),
-        watts: plausibleWatts(figure('watts')),
-        vram: used !== null && total !== null && total > 0 && used <= total ? { used: used * MIB, total: total * MIB } : null,
-        name: name && !name.startsWith('[') ? name.slice(0, GPU_NAME_MAX) : null
-      }
-    })
-    .filter((gpu) => Object.values(gpu).some((value) => value !== null))
-}
 
 // --- temperature -----------------------------------------------------------------------------
 
@@ -959,6 +920,9 @@ export function parseZfsList(text: unknown): Map<string, { used: number; availab
  *  far as it matters to choose one; its folder in /sys, null for NVIDIA's, whose driver has no
  *  figures there; and what nvidia-smi says of it, or said of what does not change. */
 type FoundGpu = { id: string; own: number; asleep: boolean; device: string | null; says: Partial<NvidiaGpu> }
+/** What tells one of NVIDIA's from the others. Those that are in /sys begin with `card`. */
+const idOf = (place: number | null): string => `nvidia ${place}`
+const isNvidia = (id: string | null): boolean => id?.startsWith('nvidia ') ?? false
 
 export type LinuxSystemOptions = {
   readFile?: ReadFile
@@ -977,6 +941,10 @@ export type LinuxSystemOptions = {
   heavyAllowed?: () => boolean
   /** QUICK_MS, or more where the answer comes from another computer. */
   quickMs?: number
+  /** The `nvidia-smi` that stays; without it, it is only started for each answer. */
+  staying?: StayingSmi
+  /** It is another computer: its disk is read no more often while a panel shows it. */
+  isRemote?: boolean
 }
 
 /**
@@ -1004,7 +972,7 @@ export class LinuxSystemReader {
   private netCounters: { iface: string; rx: number; tx: number; at: number } | null = null
   private net: Held<NetReading> | null = null
   private diskCounters: { byName: Map<string, { read: number; write: number }>; at: number } | null = null
-  private diskIo: Held<{ read: number; write: number }> | null = null
+  private diskIo: HeldDiskIo | null = null
   private diskIoTriedAt = Number.NEGATIVE_INFINITY
   /** What is held of each GPU; and which of `chips` are its own: null for all of them, when there is no
    *  other GPU. None for NVIDIA's, whose temperature nvidia-smi gives. */
@@ -1014,6 +982,13 @@ export class LinuxSystemReader {
    *  last run. */
   private readonly askedAt = new Map<string, number>()
   private nvidiaAskedAt = Number.NEGATIVE_INFINITY
+  /** The one that stays while a panel shows this computer; the file of it, while it keeps no GPU from its sleep; when it
+   *  last failed; and whether the GPUs are to be read for that as soon as it has gone. */
+  private readonly staying: StayingSmi | null
+  private stayingFile: string | null = null
+  private stayingFailedAt = Number.NEGATIVE_INFINITY
+  private isGpuOwed = false
+  private readonly isRemote: boolean
   /** The memory and the name of each NVIDIA GPU, by its place, as nvidia-smi last said them: while
    *  one sleeps it is not asked. */
   private readonly nvidiaKnown = new Map<number | null, { own?: number; name: string | null }>()
@@ -1073,6 +1048,8 @@ export class LinuxSystemReader {
     this.platform = options.platform ?? process.platform
     this.heavyAllowed = options.heavyAllowed ?? (() => true)
     this.quickMs = options.quickMs ?? QUICK_MS
+    this.staying = options.staying ?? null
+    this.isRemote = options.isRemote ?? false
   }
 
   /** Reads what is due. A refresh still running is joined, not started again, until
@@ -1081,6 +1058,7 @@ export class LinuxSystemReader {
   refresh(watched: Watched = {}): Promise<void> {
     if (this.platform !== 'linux') return Promise.resolve()
     const now = this.mono()
+    this.keepNvidia(watched, now)
     if (this.running && (now - this.runningSince >= REFRESH_DEADLINE_MS || now < this.runningSince)) this.running = null
     if (!this.running) {
       this.runningSince = now
@@ -1122,12 +1100,38 @@ export class LinuxSystemReader {
     return last && { of: last.iface, rx: last.rx, tx: last.tx, at: last.at }
   }
 
+  diskRead(): HeldDiskIo | null {
+    return this.diskIo
+  }
+
+  /** While a panel shows this computer one `nvidia-smi` stays running, where it can keep no GPU from its sleep, and what it
+   *  has said is told; or nothing, if it has failed, until one that is started now for that answers. */
+  private keepNvidia(watched: Watched, now: number): void {
+    if (!this.staying) return
+    // One that takes long to start is not started more often than without a panel; one that stays has started already.
+    const may = isNvidia(this.gpus.first) && this.battery?.value.present === false && (this.gpuQuick || this.staying.isThere) && this.heavy()
+    const [file, every] = [may && this.stayingFile, paceOf(watched)]
+    if (this.staying.keep(file && every ? { file, every } : null, this.busy.has('gpu'))) {
+      for (const place of this.nvidiaKnown.keys()) this.gpus.unsay(idOf(place), 'gpu', 'temp', 'watts')
+      this.stayingFailedAt = now
+      this.isGpuOwed = true
+    }
+    if (this.isGpuOwed && !this.staying.isThere) {
+      this.isGpuOwed = false
+      this.gpuTriedAt = Number.NEGATIVE_INFINITY
+    }
+    for (const { value, at } of this.staying.lines) {
+      const { id, says } = this.noteNvidia(value)
+      if (this.gpus.has(id)) this.gpus.says({ ...says, id }, at)
+    }
+  }
+
   private async readDue(watched: Watched): Promise<void> {
     const now = this.mono()
     const jobs: (Promise<void> | null)[] = [this.part('swap', () => this.readSwap())]
     const route = !this.iface || now - this.iface.at >= SYSTEM_CADENCE.routeMs || now < this.iface.at
     jobs.push(this.part('net', () => (route ? this.readRoute().then(() => this.readNet()) : this.readNet())))
-    if (due(this.diskIoTriedAt, now, SYSTEM_CADENCE.diskIoMs)) jobs.push(this.part('disk', () => this.readDiskIo(now)))
+    if (isDiskDue(now, this.diskCounters && !this.isRemote ? watched : {}, this.diskIo, this.diskIoTriedAt)) jobs.push(this.part('disk', () => this.readDiskIo(now)))
     if (this.speed.base === null && due(this.baseTriedAt, now, SPEED_RETRY_MS)) jobs.push(this.part('base', () => this.readBase(now)))
     // On WSL the GPU waits for this one, which says whether it is to be asked.
     const battery = due(this.batteryTriedAt, now, batteryCadenceOf(this.batteryQuick ? watched : {})) ? this.part('battery', () => this.readBattery(now)) : null
@@ -1264,7 +1268,7 @@ export class LinuxSystemReader {
       read += now.read - before.read
       write += now.write - before.write
     }
-    this.diskIo = { value: { read: Math.round(read / seconds), write: Math.round(write / seconds) }, at }
+    this.diskIo = { value: { read: Math.round(read / seconds), write: Math.round(write / seconds) }, at, over: at - last.at }
   }
 
   /** The base speed, until it is known: over SSH there may be no answer. In WSL it is askHost that brings it. */
@@ -1288,6 +1292,7 @@ export class LinuxSystemReader {
     const started = this.timer()
     // One after the other, as every read of a driver's file here is: see `readSupply`.
     const nvidia = await this.findNvidia(battery)
+    this.stayingFile = nvidia?.stayAwake ? nvidia.smi : null
     if (this.sparesGpu()) return
     const { cards, only } = await this.findCards(nvidia === null)
     // They could not be listed, which is not that there are none.
@@ -1296,7 +1301,7 @@ export class LinuxSystemReader {
     // It answers for all of NVIDIA's at once, says how big each is, and wakes those that sleep. None of them the
     // first, it is not worth a program every few seconds, nor would they be still for long enough to go to sleep.
     const isUnasked = gpus.some(({ asleep }) => asleep)
-    if (nvidia && !isUnasked && (gpus.some(({ id }) => id === this.gpus.first) || due(this.nvidiaAskedAt, now, SYSTEM_CADENCE.gpuMs))) {
+    if (nvidia && !isUnasked && !this.staying?.isThere && (gpus.some(({ id }) => id === this.gpus.first) || due(this.nvidiaAskedAt, now, SYSTEM_CADENCE.gpuMs))) {
       this.nvidiaAskedAt = now
       const asked = new Map((await this.askNvidia(nvidia.smi)).map((gpu) => [gpu.id, gpu]))
       // One that it says nothing of this time is still there. Where it does not say which is which, there is one.
@@ -1308,8 +1313,10 @@ export class LinuxSystemReader {
     for (const id of this.chipsOf.keys()) if (!found.some((gpu) => gpu.id === id)) this.chipsOf.delete(id)
     for (const gpu of found) if (gpu.asleep || !(await this.isSpared(gpu.id, gpu.device, gpu.id, now))) await this.hear(gpu, only, now)
     const { first } = this.gpus
-    // The first is not another because one that sleeps keeps it from being asked.
-    const told = found.filter(({ id, asleep, device }) => this.gpus.isKnown(id, this.mono()) || (id === first && device === null && !asleep && isUnasked))
+    // The first is not another because one that sleeps keeps it from being asked, nor because what it said was dropped: it
+    // may still answer for as long as that would have been carried.
+    const isAwaited = isUnasked || !due(this.stayingFailedAt, now, SYSTEM_MAX_AGE.gpuMs)
+    const told = found.filter(({ id, asleep, device }) => this.gpus.isKnown(id, this.mono()) || (id === first && device === null && !asleep && isAwaited))
     this.gpus.first = biggestGpu(told, first)?.id ?? null
     this.gpuQuick = isQuick(this.timer() - started, this.quickMs)
   }
@@ -1464,10 +1471,12 @@ export class LinuxSystemReader {
   }
 
   /** NVIDIA's GPUs, as far as is known without waking them, and where `nvidia-smi` is; null where
-   *  its driver is not loaded (the driver makes this /proc file), or the GPU is left alone. */
-  private async findNvidia(battery: Promise<void> | null): Promise<{ smi: string; gpus: FoundGpu[] } | null> {
+   *  its driver is not loaded (the driver makes this /proc file), or the GPU is left alone. `stayAwake`: the
+   *  kernel says of every one that it does not put it to sleep. */
+  private async findNvidia(battery: Promise<void> | null): Promise<{ smi: string; gpus: FoundGpu[]; stayAwake: boolean } | null> {
     const asleep = new Map<number | null, boolean>()
     let smi: string = NVIDIA_SMI_PATH
+    let stayAwake = true
     if ((await this.file(NVIDIA_VERSION_PATH)) === null) {
       // WSL exposes NVIDIA through /dev/dxg, not the native Linux driver.
       if (!(await this.dir(WSL_LIB_PATH))?.includes('nvidia-smi')) return null
@@ -1478,8 +1487,12 @@ export class LinuxSystemReader {
     } else {
       for (const address of ((await this.dir(NVIDIA_GPUS_PATH)) ?? []).slice(0, GPUS_MAX)) {
         const place = pciPlace(address)
-        if (place !== null) asleep.set(place, isRuntimeSuspended(await this.file(`${SYS_PCI_DEVICES_PATH}/${address}/power/runtime_status`)))
+        const power = `${SYS_PCI_DEVICES_PATH}/${address}/power`
+        const sleeps = isRuntimeSuspended(await this.file(`${power}/runtime_status`))
+        if (place !== null) asleep.set(place, sleeps)
+        if (this.staying) stayAwake &&= !sleeps && (await this.file(`${power}/control`))?.trim() === 'on'
       }
+      stayAwake &&= asleep.size > 0
     }
     // Where they are not listed, those that nvidia-smi has told of; until it has, one is supposed.
     if (asleep.size === 0) for (const place of this.nvidiaKnown.size > 0 ? this.nvidiaKnown.keys() : [null]) asleep.set(place, false)
@@ -1489,28 +1502,30 @@ export class LinuxSystemReader {
     const unknown = new Set(asleep.values()).size > 1 ? -1 : Number.POSITIVE_INFINITY
     const gpus = [...asleep].map(([place, sleeps]): FoundGpu => {
       const { own = unknown, name = null } = this.nvidiaKnown.get(place) ?? {}
-      return { id: `nvidia ${place}`, own, asleep: sleeps, device: null, says: { name, ...(sleeps && { watts: null }) } }
+      return { id: idOf(place), own, asleep: sleeps, device: null, says: { name, ...(sleeps && { watts: null }) } }
     })
-    return { smi, gpus }
+    return { smi, gpus, stayAwake }
   }
 
   /** What `nvidia-smi` says of each of NVIDIA's GPUs. It asks every one, and wakes those that
    *  sleep: only for when none does. */
   private async askNvidia(smi: string): Promise<FoundGpu[]> {
-    return parseNvidiaSmi(await this.run(smi, NVIDIA_SMI_ARGS, NVIDIA_SMI_MAX_BYTES)).map((gpu) => {
-      const id = `nvidia ${gpu.place}`
-      // What a line does not say of what does not change is what an earlier one said.
-      let before = this.nvidiaKnown.get(gpu.place)
-      if (before?.name && gpu.name && before.name !== gpu.name) {
-        // Another in its place.
-        this.gpus.forget(id)
-        before = undefined
-      }
-      const own = gpu.vram?.total ?? before?.own
-      const name = gpu.name ?? before?.name ?? null
-      this.nvidiaKnown.set(gpu.place, { ...(own === undefined ? {} : { own }), name })
-      return { id, own: own ?? 0, asleep: false, device: null, says: { ...gpu, name } }
-    })
+    return parseNvidiaSmi(await this.run(smi, NVIDIA_SMI_ARGS, NVIDIA_SMI_MAX_BYTES)).map((gpu) => this.noteNvidia(gpu))
+  }
+
+  /** One of them as it says it is. What a line does not say of what does not change is what an earlier one said. */
+  private noteNvidia(gpu: NvidiaGpu): FoundGpu {
+    const id = idOf(gpu.place)
+    let before = this.nvidiaKnown.get(gpu.place)
+    if (before?.name && gpu.name && before.name !== gpu.name) {
+      // Another in its place.
+      this.gpus.forget(id)
+      before = undefined
+    }
+    const own = gpu.vram?.total ?? before?.own
+    const name = gpu.name ?? before?.name ?? null
+    this.nvidiaKnown.set(gpu.place, { ...(own === undefined ? {} : { own }), name })
+    return { id, own: own ?? 0, asleep: false, device: null, says: { ...gpu, name } }
   }
 
   private async readBattery(now: number): Promise<void> {

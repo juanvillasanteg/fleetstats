@@ -16,18 +16,15 @@ import {
   LINUX_SPACE_PATHS,
   LinuxSystemReader,
   listDir,
-  NVIDIA_SMI_ARGS,
   NVIDIA_SMI_PATH,
   parseDiskstats,
   parseGpuBusyPercent,
   parseMilliC,
   parseHostEnergy,
-  parseNvidiaSmi,
   parsePowerSupplies,
   parseProcNetDev,
   parseProcNetIpv6Route,
   parseProcNetRoute,
-  pciPlace,
   physicalDisks,
   type PowerSupply,
   readBytesBounded,
@@ -39,13 +36,14 @@ import {
   PROC_OSRELEASE_PATH,
   createWslHostTemp
 } from '../src/linux-system.ts'
+import { NVIDIA_SMI_ARGS, parseNvidiaSmi, pciPlace, StayingSmi } from '../src/nvidia-smi.ts'
 import { FIXED_MS } from '../src/battery.ts'
 import type { ExecFile } from '../src/mac-memory.ts'
 import { biggestGpu } from '../src/gpus.ts'
 import { SYSTEM_MAX_AGE } from '../src/held.ts'
 import { heldTemp, QUICK_MS, SYSTEM_CADENCE, WATCHED_CADENCE_MS } from '../src/mac-system.ts'
 import type { SystemReader, Watched } from '../src/sampler.ts'
-import { answered, fixtureText, flush, gpuFiles, onScreen } from './helpers.ts'
+import { answered, fixtureText, flush, gpuFiles, onScreen, readingTimes, smiStarter } from './helpers.ts'
 
 const ROUTE_HEAD = 'Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT'
 const routeRow = (iface: string, destination = '00000000', flags = '0003', metric = 100, mask = '00000000'): string =>
@@ -418,10 +416,10 @@ class FakeChild extends EventEmitter {
   }
 }
 
-function fakeLinux(options: { platform?: string; heavyAllowed?: () => boolean } = {}) {
+function fakeLinux({ stays = false, ...options }: { platform?: string; heavyAllowed?: () => boolean; isRemote?: boolean; stays?: boolean } = {}) {
   const files = new Map<string, string>()
   const dirs = new Map<string, string[]>()
-  const state = { t: 0, smi: '55\n' as string | null, host: null as string | null, hostAsks: 0, hostQuestions: [] as string[], smiTakesMs: 0, batteryTakesMs: 0, reads: [] as string[], lists: [] as string[], runs: [] as string[][], space: { bsize: 4096, blocks: 250_000_000, bavail: 100_000_000 } as { bsize: number; blocks: number; bavail: number } | null }
+  const state = { t: 0, smi: '55\n' as string | null, host: null as string | null, hostAsks: 0, hostQuestions: [] as string[], smiTakesMs: 0, batteryTakesMs: 0, /** Those of nvidia-smi started for an answer with one that stays still there. */ both: 0, /** One that is started does not answer until then. */ slow: null as Promise<void> | null, reads: [] as string[], lists: [] as string[], runs: [] as string[][], space: { bsize: 4096, blocks: 250_000_000, bavail: 100_000_000 } as { bsize: number; blocks: number; bavail: number } | null }
   const readFile = async (path: string): Promise<string | null> => {
     state.reads.push(path)
     if (path === '/sys/class/power_supply/BAT0/status') state.t += state.batteryTakesMs
@@ -435,9 +433,13 @@ function fakeLinux(options: { platform?: string; heavyAllowed?: () => boolean } 
     for (const file of files.keys()) if (file.startsWith(`${path}/`)) names.add(file.slice(path.length + 1).split('/')[0]!)
     return names.size > 0 ? [...names] : null
   }
+  const program = smiStarter(() => state.t)
+  const staying = new StayingSmi({ start: program.start, mono: () => state.t })
   const exec: ExecFile = async (file, args) => {
+    if (program.running()) state.both += 1
     state.runs.push([file, ...args])
     state.t += state.smiTakesMs
+    await state.slow
     return state.smi === null ? { error: Object.assign(new Error('failed'), { code: 9 }), stdout: '' } : { error: null, stdout: state.smi }
   }
   const hostTemp = async (question?: string): Promise<string | null> => {
@@ -445,7 +447,7 @@ function fakeLinux(options: { platform?: string; heavyAllowed?: () => boolean } 
     state.hostQuestions.push(question ?? 'temp')
     return state.host
   }
-  const reader = new LinuxSystemReader({ readFile, readDir, exec, hostTemp, mono: () => state.t, statfs: () => state.space, platform: options.platform ?? 'linux', ...(options.heavyAllowed ? { heavyAllowed: options.heavyAllowed } : {}) })
+  const reader = new LinuxSystemReader({ readFile, readDir, exec, hostTemp, mono: () => state.t, statfs: () => state.space, platform: 'linux', ...options, ...(stays && { staying }) })
   const supply = (name: string, attributes: PowerSupply): void => {
     for (const [file, text] of Object.entries(attributes)) {
       if (typeof text === 'string') files.set(`/sys/class/power_supply/${name}/${file}`, text)
@@ -453,7 +455,7 @@ function fakeLinux(options: { platform?: string; heavyAllowed?: () => boolean } 
     }
   }
   const readsOf = (path: string): number => state.reads.filter((p) => p === path).length
-  return { state, files, dirs, reader, supply, readsOf }
+  return { ...program, staying, state, files, dirs, reader, supply, readsOf }
 }
 
 /** A laptop: wired default route, one NVMe disk under an LVM volume, an AMD GPU, on its charger. */
@@ -1056,6 +1058,47 @@ describe('LinuxSystemReader', () => {
     assert.deepEqual(await inMinute({}), [2, 2, 1])
   })
 
+  test("the disk's traffic goes at the pace of a panel, no more than once a second; but not over SSH, where it is a program each time", async () => {
+    const inMinute = async (every: number | undefined, isRemote = false): Promise<number> => {
+      const pc = fakeLinux({ isRemote })
+      pc.dirs.set('/sys/block', ['nvme0n1'])
+      let sectors = 0
+      let before = 0
+      for (const t of readingTimes(0, 100_000, every)) {
+        if (t >= 40_000) before ||= pc.readsOf('/proc/diskstats')
+        pc.state.t = t
+        pc.files.set('/proc/diskstats', diskRow('nvme0n1', (sectors = t * 2), 0, 259))
+        await pc.reader.refresh({ every })
+      }
+      assert.ok(sectors > 0)
+      assert.equal(pc.reader.snapshot()!.disk?.readBytesPerSec, 1_024_000)
+      return pc.readsOf('/proc/diskstats') - before
+    }
+    for (const [every, most, least] of [[100, 60, 54], [1_000, 61, 59], [2_000, 30, 24], [5_000, 12, 12], [10_000, 6, 6], [undefined, 3, 3]] as const) {
+      const times = await inMinute(every)
+      assert.ok(times <= most && times >= least, `every ${every}: ${times} times a minute`)
+      assert.equal(await inMinute(every, true), 3, `over SSH, every ${every}`)
+    }
+  })
+
+  test('a disk that stops answering is asked as little as ever once the panel is closed', async () => {
+    const pc = fakeLinux()
+    pc.dirs.set('/sys/block', ['nvme0n1'])
+    for (const t of readingTimes(0, 60_000, 1_000)) {
+      pc.state.t = t
+      pc.files.set('/proc/diskstats', diskRow('nvme0n1', t * 2, 0, 259))
+      await pc.reader.refresh({ every: 1_000 })
+    }
+    pc.files.delete('/proc/diskstats')
+    const before = pc.readsOf('/proc/diskstats')
+    for (const t of readingTimes(60_000, 360_000)) {
+      pc.state.t = t
+      await pc.reader.refresh()
+    }
+    const times = pc.readsOf('/proc/diskstats') - before
+    assert.ok(times <= 16, `${times} times in five minutes`)
+  })
+
   test('a GPU read that is slow is not made more often for a panel', async () => {
     // nvidia-smi on a server whose driver has to wake first: seconds each run.
     const pc = fakeLinux()
@@ -1526,8 +1569,8 @@ describe('reading files', () => {
 })
 
 /** A Linux computer with several GPUs, each of which can be made to work or to sleep. */
-function manyGpus() {
-  const pc = fakeLinux()
+function manyGpus(options: Parameters<typeof fakeLinux>[0] = {}) {
+  const pc = fakeLinux(options)
   const GIB = 2 ** 30
   const files = gpuFiles((path, text) => pc.files.set(path, text))
   pc.files.set('/sys/class/hwmon/hwmon0/name', 'k10temp\n')
@@ -1548,6 +1591,182 @@ function manyGpus() {
   }
   return { ...pc, amd: files.amd, nvidia, shown }
 }
+
+describe('with a panel open, one nvidia-smi stays and says it at its pace', () => {
+  const says = (percent: number, celsius: number, bus = '01'): string => `${percent}, ${celsius}, 80, 2048, 16384, NVIDIA GeForce RTX 4080, 00000000:${bus}:00.0\n`
+  const controlOf = (bus: string): string => `/sys/bus/pci/devices/0000:${bus}:00.0/power/control`
+  /** A desktop: of its own Linux, whose kernel puts no GPU to sleep, or a WSL. */
+  function desktop({ wsl = false } = {}) {
+    const pc = manyGpus({ stays: true })
+    pc.dirs.set('/sys/class/power_supply', [])
+    if (wsl) {
+      pc.files.set(PROC_OSRELEASE_PATH, '6.6.87.2-microsoft-standard-WSL2\n')
+      pc.dirs.set('/usr/lib/wsl/lib', ['nvidia-smi'])
+    } else {
+      pc.nvidia('01', says(17, 40).split(', 00000000')[0]!)
+      pc.files.set(controlOf('01'), 'on\n')
+    }
+    pc.state.smi = says(17, 40)
+    /** What is told of the GPU after a reading at `t`, and how old how busy it is is. */
+    const at = async (t: number, every: number | null = 1_000): Promise<unknown[]> => {
+      pc.state.t = t
+      await pc.reader.refresh(every ? { every } : {})
+      await flush()
+      assert.equal(pc.state.both, 0, 'never two at once')
+      const { gpu, temp } = pc.reader.snapshot()!
+      return [gpu?.percent ?? null, temp?.gpuC ?? null, ...(gpu?.ageMs ? [gpu.ageMs] : [])]
+    }
+    /** Readings of every second up to `to`, with a line before each. */
+    const goOn = async (to: number, text: string | null = says(50, 60)): Promise<void> => {
+      while (pc.state.t < to) {
+        if (text) pc.running()?.says(text)
+        await at(pc.state.t + 1_000)
+      }
+    }
+    return { ...pc, at, goOn }
+  }
+
+  for (const wsl of [false, true]) {
+    test(`${wsl ? 'WSL' : 'Linux'}: it is started once it is known what there is, no other is while it is there, and it ends with the panel`, async () => {
+      const pc = desktop({ wsl })
+      const file = wsl ? '/usr/lib/wsl/lib/nvidia-smi' : '/usr/bin/nvidia-smi'
+      assert.deepEqual([await pc.at(0), pc.state.runs, pc.made.length], [[17, 40], [[file, ...NVIDIA_SMI_ARGS]], 0])
+      await pc.at(1_000)
+      assert.deepEqual(pc.made.map(({ at, file, every, env }) => [at, file, every, env]), [[1_000, file, 1_000, {}]])
+      for (let t = 2_000; t <= 60_000; t += 1_000) {
+        pc.running()!.says(says(t % 97, 40 + (t % 7)))
+        assert.deepEqual(await pc.at(t), [t % 97, 40 + (t % 7), 1_000], 'as it was when its line came')
+      }
+      assert.deepEqual([pc.state.runs.length, pc.made.length, pc.reader.snapshot()!.power?.gpuW, pc.reader.snapshot()!.gpu?.vram], [1, 1, 80, { used: 2 ** 31, total: 2 ** 34 }])
+      await pc.at(65_000, null)
+      assert.deepEqual([pc.staying.isThere, pc.made[0]!.smi.signals], [false, ['SIGKILL']])
+      for (let t = 70_000; t <= 125_000; t += 5_000) assert.notEqual((await pc.at(t, null))[0], null)
+      assert.equal(pc.state.runs.length, 3, 'every half a minute again')
+      // As the plugin is turned off, at once.
+      await pc.goOn(130_000)
+      assert.ok(pc.staying.isThere)
+      pc.staying.stop()
+      await flush()
+      await pc.goOn(200_000)
+      assert.deepEqual([pc.staying.isThere, pc.made.length], [false, 2])
+    })
+  }
+
+  test('none is started while one that is to answer is running', async () => {
+    const pc = desktop()
+    await pc.at(0, null)
+    let answers = (): void => undefined
+    pc.state.slow = new Promise<void>((resolve) => (answers = resolve))
+    pc.state.t = 30_000
+    const asked = pc.reader.refresh()
+    await flush()
+    assert.equal(pc.state.runs.length, 2)
+    // The panel is opened just then.
+    pc.state.t = 30_100
+    void pc.reader.refresh({ every: 1_000 })
+    await flush()
+    assert.equal(pc.made.length, 0)
+    answers()
+    await asked
+    await pc.at(32_000)
+    assert.equal(pc.made.length, 1)
+  })
+
+  test('never with a battery, plugged in or not, whenever it is known; nor where that is not known', async () => {
+    for (const wsl of [false, true]) {
+      const pc = desktop({ wsl })
+      await pc.goOn(30_000)
+      assert.ok(pc.staying.isThere)
+      pc.dirs.delete('/sys/class/power_supply')
+      pc.supply('AC', AC(1))
+      pc.supply('BAT0', bat('Charging', 70, 35_000_000, 15_000_000))
+      await pc.goOn(62_000)
+      assert.equal(pc.staying.isThere, false, 'it is read once a minute')
+      await pc.goOn(180_000)
+      assert.equal(pc.made.length, 1)
+      const unknown = desktop({ wsl })
+      unknown.dirs.delete('/sys/class/power_supply')
+      await unknown.goOn(60_000)
+      assert.deepEqual([unknown.made.length, unknown.state.runs.length], [0, 12], 'asked every 5 s, as ever')
+    }
+  })
+
+  test('never where the kernel may put one of NVIDIA to sleep, which it would not let: nor while that is not known', async () => {
+    for (const control of ['auto\n', '', null]) {
+      const pc = desktop()
+      if (control === null) pc.files.delete(controlOf('01'))
+      else pc.files.set(controlOf('01'), control)
+      await pc.goOn(60_000)
+      assert.deepEqual([pc.made.length, pc.state.runs.length], [0, 12], `asked every 5 s, as ever: ${JSON.stringify(control)}`)
+    }
+    // Those there are cannot be listed: nobody knows whether one may.
+    const unlisted = desktop()
+    for (const path of [...unlisted.files.keys()]) if (path.startsWith('/proc/driver/nvidia/gpus/')) unlisted.files.delete(path)
+    await unlisted.goOn(60_000)
+    assert.deepEqual([unlisted.made.length, unlisted.state.runs.length], [0, 12])
+    // Another that may, though it is not the first.
+    const two = desktop()
+    two.nvidia('41', '0, 30, 5, 10, 4096, NVIDIA T400')
+    two.files.set(controlOf('41'), 'auto\n')
+    await two.goOn(60_000)
+    assert.equal(two.made.length, 0)
+    // From now on it may: it ends, and one that sleeps is not woken.
+    const pc = desktop()
+    await pc.goOn(30_000)
+    assert.ok(pc.staying.isThere)
+    pc.files.set(controlOf('01'), 'auto\n')
+    pc.nvidia('01', '0, 30, 5, 10, 16384, NVIDIA GeForce RTX 4080', 'suspended')
+    await pc.goOn(37_000)
+    assert.equal(pc.staying.isThere, false)
+    const runs = pc.state.runs.length
+    await pc.goOn(120_000)
+    assert.deepEqual([pc.made.length, pc.state.runs.length], [1, runs])
+  })
+
+  test("nor when the first is another maker's, or its driver has gone", async () => {
+    const other = desktop()
+    other.amd(0, 24, 30, 50)
+    await other.goOn(60_000)
+    assert.equal(other.made.length, 0)
+    const pc = desktop()
+    await pc.goOn(30_000)
+    for (const path of [...pc.files.keys()]) if (path.startsWith('/proc/driver/nvidia')) pc.files.delete(path)
+    await pc.goOn(37_000)
+    assert.deepEqual([pc.staying.isThere, pc.made.length], [false, 1])
+  })
+
+  test('silent, it is ended; nothing old is told as if it were of now, and one that is started for an answer gives it', async () => {
+    for (const wsl of [false, true]) {
+      const pc = desktop({ wsl })
+      await pc.goOn(10_000, says(97, 90))
+      const told: unknown[][] = []
+      while (pc.state.t < 20_000) told.push([pc.state.t + 1_000, ...(await pc.at(pc.state.t + 1_000))])
+      assert.deepEqual(told.map(([, percent]) => percent), [97, 97, 97, 97, 97, 97, 97, null, 17, 17], String(told))
+      // It does not answer either: it is still the first one, for when it does.
+      while (pc.made.length < 2) await pc.at(pc.state.t + 1_000)
+      pc.running()!.ends()
+      pc.state.smi = null
+      for (let i = 0; i < 10; i += 1) assert.deepEqual(await pc.at(pc.state.t + 1_000), [null, null])
+      pc.state.smi = says(33, 44)
+      while ((await pc.at(pc.state.t + 1_000))[0] === null) assert.ok(pc.state.t < 60_000)
+      assert.deepEqual((await pc.at(pc.state.t + 500)).slice(0, 2), [33, 44])
+    }
+  })
+
+  test('each of several has its own, whatever order they come in; and one that is taken out goes', async () => {
+    const pc = desktop()
+    pc.nvidia('41', '5, 70, 250, 512, 16384, NVIDIA GeForce RTX 4080')
+    pc.files.set(controlOf('41'), 'on\n')
+    const others = (): unknown => pc.reader.snapshot()!.gpus?.map(({ percent, celsius }) => [percent, celsius])
+    await pc.goOn(10_000, says(66, 77, '41') + says(50, 60))
+    assert.deepEqual([(await pc.at(10_500)).slice(0, 2), others()], [[50, 60], [[66, 77]]])
+    pc.running()!.says(says(67, 78, '41'))
+    assert.deepEqual([(await pc.at(11_000)).slice(0, 2), others()], [[50, 60], [[67, 78]]])
+    for (const path of [...pc.files.keys()]) if (path.includes('0000:41')) pc.files.delete(path)
+    await pc.goOn(20_000)
+    assert.deepEqual([others(), pc.staying.isThere], [undefined, true])
+  })
+})
 
 /** WSL on a laptop with an NVIDIA GPU, as it is on battery. */
 function wslLaptop() {

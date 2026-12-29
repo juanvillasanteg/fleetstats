@@ -102,6 +102,16 @@ export class HeldGpus {
     if (watts != null) held.watts = { value: watts, at }
   }
 
+  /** Who said this of one of them has failed: it is not to be told as if it were of now. */
+  unsay(id: string, ...parts: ('gpu' | 'temp' | 'watts')[]): void {
+    const held = this.all.get(id)
+    if (held) for (const part of parts) held[part] = null
+  }
+
+  has(id: string): boolean {
+    return this.all.has(id)
+  }
+
   /** A sensor that is known to be of this one, or null when it gives nothing. */
   senses(id: string, sensor: Held<GpuTemp> | null): void {
     const held = this.all.get(id)

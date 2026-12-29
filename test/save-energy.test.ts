@@ -3,11 +3,12 @@
 // clock that is moved by hand. The hosts are invented, and what they do is known at every moment.
 import { assert, describe, test } from 'orca/testing'
 import type { WorkerOrca } from '../src/monitor.ts'
-import { BEACON_PREFIX, encodeBeacon } from '../src/beacon.ts'
+import { BEACON_PREFIX, decodeBeacon, encodeBeacon } from '../src/beacon.ts'
 import { MINUTE_MS } from '../src/history.ts'
-import { LinuxSystemReader, SYS_POWER_SUPPLY_PATH } from '../src/linux-system.ts'
+import { LinuxSystemReader, PROC_DISKSTATS_PATH, SYS_BLOCK_PATH, SYS_POWER_SUPPLY_PATH } from '../src/linux-system.ts'
 import type { FleetThresholds, FleetUpdate, LocalSample, MachineView, SshProblem } from '../src/model.ts'
 import { startMonitor } from '../src/monitor.ts'
+import { StayingSmi } from '../src/nvidia-smi.ts'
 import { encodeProcessLine } from '../src/process-line.ts'
 import type { ProcessTable } from '../src/processes.ts'
 import { LocalSampler } from '../src/sampler.ts'
@@ -21,7 +22,7 @@ import { divide, plainSpec } from '../dashboard/src/model/graph.ts'
 import { summaryOf } from '../dashboard/src/model/history.ts'
 import { asideOf } from '../dashboard/src/model/story.ts'
 import type { ProcessAnswer } from '../dashboard/src/model/processes.ts'
-import { dice, diagnosticsFor, envelope, errorResult, FakeCli, FakeTime, flush, gaps, localSample, machineOf, okResult, timeoutResult } from './helpers.ts'
+import { dice, diagnosticsFor, envelope, errorResult, FakeCli, FakeTime, flush, gaps, localSample, machineOf, okResult, smiStarter, timeoutResult } from './helpers.ts'
 
 const START = Date.UTC(2027, 0, 15, 8, 0, 3)
 const KEY = 'example-owner.fleetstats'
@@ -33,6 +34,13 @@ const GIB = 2 ** 30
 const worked = (at: number): number => 45 * (at - START) - 30 * 47_000 * Math.cos((at - START) / 47_000)
 const busy = (from: number, to: number): number => (worked(to) - worked(from)) / (to - from)
 
+/** What the disk of this computer has read since the start, in bytes: 1 MB a second, and 50 more in some of them. */
+const readBy = (at: number): number => {
+  let bytes = 0
+  for (let second = 0; START + second * 1_000 < at; second += 1) bytes += (second % 7 === 3 || second % 11 === 5 ? 51e6 : 1e6) * Math.min(1, (at - START) / 1_000 - second)
+  return bytes
+}
+
 /** One with the plugin, one without it, and one over SSH, with this computer. */
 const PAIRED = [{ id: 'env-full', name: 'Full', runtimeId: 'rt-full' }, { id: 'env-other', name: 'Other', runtimeId: 'rt-other' }, { id: 'env-basic', name: 'Basic', runtimeId: 'rt-basic' }]
 const OVER_SSH = 'env-ssh'
@@ -40,9 +48,19 @@ const OVER_SSH = 'env-ssh'
 /** How this computer is powered, and how that is told: at once, late, or not at all. */
 type Battery = { online: boolean; takesMs: number; fails: boolean; none: boolean }
 
-async function world({ seed = 1, battery: how = {}, gpu = false, lists = false }: { seed?: number; battery?: Partial<Battery>; gpu?: boolean; /** The paired hosts say their processes too, every 30 s. */ lists?: boolean } = {}) {
+async function world({ seed = 1, battery: how = {}, gpu = false, lists = false, isLate = false, reads = readBy }: { seed?: number; battery?: Partial<Battery>; gpu?: boolean; /** The paired hosts say their processes too, every 30 s. */ lists?: boolean; /** What is done every so often is up to 30 ms late each time, and the next is that long after it. */ isLate?: boolean; /** What the disk of this computer has read by then. */ reads?: typeof readBy } = {}) {
   const time = new FakeTime(START)
   const chance = dice(seed)
+  const late = dice(9)
+  const lateIntervals = {
+    setInterval(fn: () => void, ms: number): unknown {
+      const handle = { timer: null as unknown }
+      const next = (): void => void (handle.timer = time.setTimeout(() => (next(), fn()), ms + late(30)))
+      next()
+      return handle
+    },
+    clearInterval: (handle: unknown): void => time.clearTimeout((handle as { timer: unknown } | null)?.timer)
+  }
   const later = (ms: number): Promise<void> => new Promise((resolve) => time.setTimeout(resolve, ms))
   const battery: Battery = { online: true, takesMs: 0, fails: false, none: false, ...how }
   /** What was asked of each, and when. */
@@ -52,7 +70,26 @@ async function world({ seed = 1, battery: how = {}, gpu = false, lists = false }
   /** What Orca knows: its hosts, unless it cannot say them just now, and which are without the plugin. */
   const known = { paired: [...PAIRED, { id: OVER_SSH, name: 'Over SSH', runtimeId: 'rt-ssh' }], fails: false, without: new Set(['env-basic']) }
 
+  // As nvidia-smi says it, one that stays or one that is started for an answer.
+  const SAYS = '17, 40, 61.25, 2100, 16376, Example GPU, 00000000:01:00.0\n'
+  const program = smiStarter(time.now)
+  const staying = new StayingSmi({
+    mono: time.now,
+    start: (file, args, env) => {
+      const child = program.start(file, args, env)
+      const { smi, every } = program.made.at(-1)!
+      const says = (): void => {
+        if (!smi.isAlive) return
+        smi.says(SAYS)
+        time.setTimeout(says, every)
+      }
+      time.setTimeout(says, 100)
+      return child
+    }
+  })
+
   const files = (path: string): string | null => {
+    if (path === PROC_DISKSTATS_PATH) return `   8       0 sda 1 0 ${Math.round(reads(time.now()) / 512)} 0 1 0 0 0 0 0 0\n`
     const name = path.slice(SYS_POWER_SUPPLY_PATH.length + 1)
     if (path === '/proc/sys/kernel/osrelease') return '6.6.0-microsoft-standard-WSL2\n'
     if (name === 'AC1/type') return 'Mains\n'
@@ -70,11 +107,12 @@ async function world({ seed = 1, battery: how = {}, gpu = false, lists = false }
       }
       return battery.fails && path.startsWith(SYS_POWER_SUPPLY_PATH) ? null : files(path)
     },
-    readDir: async (path) => (path === SYS_POWER_SUPPLY_PATH ? (battery.none ? [] : ['AC1', 'BAT1']) : path === '/usr/lib/wsl/lib' && gpu ? ['nvidia-smi'] : null),
+    readDir: async (path) => (path === SYS_BLOCK_PATH && gpu ? ['sda'] : path === SYS_POWER_SUPPLY_PATH ? (battery.none ? [] : ['AC1', 'BAT1']) : path === '/usr/lib/wsl/lib' && gpu ? ['nvidia-smi'] : null),
     exec: async () => {
       asked.gpu.push(time.now())
-      return { error: null, stdout: '17, 40, 61.25, 2100, 16376, Example GPU, 00000000:01:00.0\n' }
+      return { error: null, stdout: SAYS }
     },
+    staying,
     hostTemp: async () => null,
     mono: time.now,
     statfs: () => null,
@@ -140,13 +178,14 @@ async function world({ seed = 1, battery: how = {}, gpu = false, lists = false }
   let sshSeq = 0
   let sshAt = START - 5_000
   const monitor = await startMonitor(orca, {
-    ...time, now: time.now, wall: time.now, setTimeout: time.setTimeout, clearTimeout: time.clearTimeout, setInterval: time.setInterval, clearInterval: time.clearInterval,
+    ...time, now: time.now, wall: time.now, setTimeout: time.setTimeout, clearTimeout: time.clearTimeout, setInterval: time.setInterval, clearInterval: time.clearInterval, ...(isLate && lateIntervals),
     sampler,
     resolveCli: () => ({ path: '/fake/orca', source: 'bundled', tried: [], error: null }),
     createRunner: () => ({ run: cli.run, stop() {} }),
     localName: () => 'here',
     runId: () => 'cafe01',
     platform: 'linux',
+    dispose: () => staying.stop(),
     processes: { supported: true, setPublishing() {}, stop() {}, localTable: async () => (asked.list.push(time.now()), table()), publishTable: async () => (asked.list.push(time.now()), table()) },
     ssh: {
       aliases: async () => ['build'],
@@ -220,7 +259,7 @@ async function world({ seed = 1, battery: how = {}, gpu = false, lists = false }
   await pass(20_000)
 
   return {
-    time, battery, asked, calls: cli.calls, lost, known, logs, monitor, pass, open, request,
+    time, battery, asked, program, calls: cli.calls, lost, known, logs, monitor, pass, open, request,
     set(key: string, value: unknown): void {
       settings[key] = value
       settingsChanged()
@@ -662,5 +701,150 @@ describe('nothing else changes', () => {
     assert.deepEqual([panel.paces.at(-1)!.ms, all.asked.gpu], [SAVING_MS, []])
     panel.close()
     await all.stop()
+  })
+})
+
+describe('what is read more often while a panel is open', () => {
+  /** With a GPU of NVIDIA and no battery. */
+  const desktop = (more: Parameters<typeof world>[0] = {}): Promise<World> => settled({ gpu: true, battery: { none: true }, ...more })
+
+  test('one nvidia-smi stays, at the pace of what is on screen, and goes with the panel or with the plugin', async () => {
+    const all = await desktop()
+    const { made, running } = all.program
+    assert.equal(made.length, 0, 'without a panel, as ever')
+    const panel = all.open({ rate: 2_000 })
+    await all.pass(5_000)
+    const from = all.time.now()
+    await all.pass(MINUTE_MS)
+    assert.deepEqual([made.map(({ every }) => every), since(all.asked.gpu, from)], [[2_000], []])
+    for (const { view } of panel.draws.filter(({ at }) => at > from)) {
+      const { gpu, temp, power } = machine(view, 'local').system!
+      assert.deepEqual([gpu?.percent, temp?.gpuC, power?.gpuW], [17, 40, 61.3])
+      assert.ok((gpu!.ageMs ?? 0) <= 4_000, `${gpu!.ageMs} ms old`)
+    }
+    // Saving energy it goes as all the rest does.
+    panel.choose({ saving: 'always' })
+    await all.pass(MINUTE_MS)
+    assert.deepEqual(made.map(({ every }) => every), [2_000, 10_000])
+    panel.choose({ saving: 'never', rate: 100 })
+    await all.pass(MINUTE_MS)
+    assert.equal(made.at(-1)!.every, 1_000)
+    // Of another host, this computer is read as without a panel.
+    panel.choose({ host: OVER_SSH })
+    await all.pass(6_000)
+    assert.equal(running(), undefined)
+    panel.choose({ host: 'local' })
+    await all.pass(6_000)
+    assert.ok(running())
+    panel.close()
+    await all.pass(21_000)
+    assert.equal(running(), undefined, 'some seconds after it is closed')
+    const last = all.open()
+    await all.pass(20_000)
+    assert.ok(running())
+    await all.stop()
+    await all.pass(1_000)
+    assert.equal(running(), undefined, 'at once')
+    last.close()
+  })
+
+  test('the computer sleeps with the panel open: there is never more than one, and there is one again', async () => {
+    const all = await desktop()
+    const panel = all.open()
+    await all.pass(20_000)
+    // Nothing runs here for eight hours.
+    all.time.t += 8 * 60 * MINUTE_MS
+    await all.pass(MINUTE_MS)
+    assert.ok(all.program.running())
+    assert.ok(all.program.made.length <= 2, String(all.program.made.length))
+    panel.close()
+    await all.pass(21_000)
+    assert.equal(all.program.running(), undefined)
+    await all.stop()
+  })
+
+  /** The paces that a panel may have. */
+  const PACES = [[100, 'never'], [500, 'never'], [1_000, 'never'], [2_000, 'never'], [5_000, 'never'], [2_000, 'always']] as const
+  /** What the lines for the paired hosts say that the disk read, each of the time since the one before. */
+  const linesOf = (all: World, from: number) => {
+    const lines = all.beacons(from).map(({ line, at }) => ({ at, read: decodeBeacon(line)!.system!.disk!.readBytesPerSec! }))
+    return lines.slice(1).map(({ at, read }, i) => ({ from: lines[i]!.at, at, read, bytes: (read * (at - lines[i]!.at)) / 1_000 }))
+  }
+
+  test('each thing the disk has read is told once and when it was, at any pace', async () => {
+    for (const [rate, saving] of PACES) {
+      const all = await desktop({ isLate: true })
+      // Not at the same moment as what is done every 5 s.
+      await all.pass(1_310)
+      const panel = all.open({ rate, saving })
+      await all.pass(20_000)
+      const from = all.time.now()
+      await all.pass(3 * MINUTE_MS)
+      const here = machine(panel.draws.at(-1)!.view, 'local')
+      const about = `every ${rate}, ${saving}`
+      assert.ok(here.history.t.length <= 3_600)
+      const { t, v } = seriesOf(here, 'dr')!
+      // The last ones may be of what is not known yet: it is as it was the last time.
+      const [first, last] = [t.findIndex((at) => at > from), t.findIndex((at) => at >= panel.draws.at(-1)!.at - 10_000)]
+      // It does at most 51 MB in a second, and is read at most once in one: no more than that is out of its place.
+      const most = 1.1 * 51e6 * Math.max(1, panel.paces.at(-1)!.ms / 1_000)
+      let told = 0
+      for (let i = first + 1; i <= last; i += 1) {
+        told += (v[i]! * (t[i]! - t[i - 1]!)) / 1_000
+        assert.ok(Math.abs(told - (readBy(t[i]!) - readBy(t[first]!))) <= most, `${about}, ${i}`)
+      }
+      const { sum } = summaryOf(seriesOf(here, 'dr')!, 3 * MINUTE_MS, t.at(-1)!)!
+      assert.ok(Math.abs(sum - (readBy(t.at(-1)!) - readBy(t.at(-1)! - 3 * MINUTE_MS))) <= most, `${about}: ${sum}`)
+      // At the pace at which it is read with each reading, each line says all that there was since the last one.
+      if (rate === 1_000) for (const line of linesOf(all, from)) assert.ok(Math.abs(line.bytes - (readBy(line.at) - readBy(line.from))) <= 3e6, `to a paired host: ${line.bytes} of ${readBy(line.at) - readBy(line.from)}`)
+      panel.close()
+      await all.stop()
+    }
+  })
+
+  test('with another host on screen, what the disk of this one does is put in its place without all of the history being sent again', async () => {
+    const all = await desktop({ isLate: true })
+    const panel = all.open({ host: 'env-full' })
+    await all.pass(30_000)
+    const from = panel.draws.length
+    await all.pass(4 * MINUTE_MS)
+    // Once a minute, as ever, for what the hosts that are not on screen had in their logs.
+    const times = new Set(panel.draws.slice(from).map(({ view }) => view.historyRev)).size
+    assert.ok(times <= 5, `${times} times in four minutes`)
+    panel.close()
+    await all.stop()
+  })
+
+  test('without a panel a paired host is told one rate for every 20 s, as ever', async () => {
+    const all = await desktop()
+    await all.pass(2 * MINUTE_MS)
+    const rates = linesOf(all, all.time.now() - 2 * MINUTE_MS).map(({ read }) => read)
+    for (let i = 3; i < rates.length; i += 1) assert.ok(new Set(rates.slice(i - 3, i + 1)).size <= 2, String(rates))
+    await all.stop()
+  })
+
+  test('what the disk does in one second is told once, whichever it is: here, and to a paired host', async () => {
+    const BURSTS = Array.from({ length: 5 }, (_, i) => START + 4 * MINUTE_MS + i * 51_000)
+    const reads = (at: number): number => BURSTS.reduce((sum, from) => sum + 100e6 * Math.min(1, Math.max(0, (at - from) / 1_000)), 0)
+    // One of 100 ms is as one of 500, and takes longer to try than all the others.
+    for (const [rate, saving] of [[null, 'never'], ...PACES.slice(1)] as const) {
+      const all = await desktop({ isLate: true, reads })
+      await all.pass(1_310)
+      const panel = rate && all.open({ rate, saving })
+      await all.pass(BURSTS.at(-1)! + 50_000 - all.time.now())
+      const lines = linesOf(all, BURSTS[0]! - 10_000)
+      const { t, v } = seriesOf(machine(panel ? panel.draws.at(-1)!.view : await all.request('fleet.snapshot'), 'local'), 'dr')!
+      if (panel) panel.close()
+      for (const [i, from] of BURSTS.entries()) {
+        // It can have been read with what there was 20 s before or after.
+        const here = t.reduce((sum, at, n) => sum + (at > from - 25_000 && at <= from + 26_000 ? (v[n]! * (at - t[n - 1]!)) / 1_000 : 0), 0)
+        assert.ok(Math.abs(here - 100e6) < 1e6, `${i}, every ${rate}, ${saving}: ${here}`)
+        const told = lines.reduce((sum, { at, bytes }) => sum + (at > from && at <= from + 51_000 ? bytes : 0), 0)
+        // A line has what was measured, which at a pace faster than the disk's is of 4 to 6 s, and without a panel of 20,
+        // and is told until it is read again: after 25 at times, as ever.
+        assert.ok(Math.abs(told - 100e6) < (!rate || rate < 1_000 ? 26e6 : 3e6), `${i}, every ${rate}, ${saving}, to a paired host: ${told}`)
+      }
+      await all.stop()
+    }
   })
 })
