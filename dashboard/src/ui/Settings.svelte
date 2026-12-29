@@ -12,6 +12,7 @@
   import Copyable from './Copyable.svelte'
   import type { IconName } from './icons.ts'
   import type { Panel } from './panel.svelte.ts'
+  import Group from './settings/Group.svelte'
   import Row, { type Aside } from './settings/Row.svelte'
   import RowChoice from './settings/RowChoice.svelte'
 
@@ -44,22 +45,24 @@
   <h1>{say('settings.title')}</h1>
 </header>
 <main class="scroll">
-  <section class="card rows">
+  <Group>
     {#each SECTIONS as section (section)}
       <Row icon={ICONS[section]} title={say(`settings.${section}`)} now={chosen[section]} opens onclick={() => panel.openSection(section)} />
     {/each}
-  </section>
-  <section class="card rows">
-    <RowChoice title={say('settings.rate')} options={rates} value={rate} onpick={(rate) => panel.choose({ rate })} aside={ofRate} disabled={panel.saving} />
-    <RowChoice title={say('settings.saving')} options={savings} value={saving} onpick={(saving) => panel.choose({ saving })} />
-    <RowChoice title={say('settings.diskAlerts')} value={panel.diskAlerts} onpick={panel.alerts.choose} />
+  </Group>
+  <Group title={say('settings.readings')}>
+    <RowChoice icon="uptime" title={say('settings.rate')} options={rates} value={rate} onpick={(rate) => panel.choose({ rate })} aside={ofRate} disabled={panel.saving} />
+    <RowChoice icon="leaf" title={say('settings.saving')} options={savings} value={saving} onpick={(saving) => panel.choose({ saving })} />
+  </Group>
+  <Group title={say('settings.alerts')}>
+    <RowChoice icon="disk" title={say('settings.diskAlerts')} name={say('settings.diskAlerts.name')} value={panel.diskAlerts} onpick={panel.alerts.choose} />
     <p class="about">{say('settings.inOrca')}</p>
-  </section>
-  <section class="card rows">
-    <RowChoice title={say('settings.unit')} options={units} value={panel.fahrenheit} onpick={panel.unit.choose} />
-    <RowChoice title={say('settings.scale')} options={scales} long value={scale} onpick={(scale) => panel.choose({ scale })} />
-  </section>
-  <section class="card rows">
+  </Group>
+  <Group title={say('settings.units')}>
+    <RowChoice icon="temperature" title={say('settings.unit')} options={units} value={panel.fahrenheit} onpick={panel.unit.choose} />
+    <RowChoice icon="processes" title={say('settings.scale')} options={scales} long value={scale} onpick={(scale) => panel.choose({ scale })} />
+  </Group>
+  <Group title={say('settings.about')}>
     <Row icon="bug" title={say('settings.report')} onclick={() => visit(panel.report)} />
     <Row icon="star" title={say('settings.star')} now={[say('settings.version', { version: panel.version })]} onclick={() => visit(panel.repository)} />
     <div role="status">
@@ -70,13 +73,9 @@
         </div>
       {/if}
     </div>
-  </section>
+  </Group>
 </main>
 
 <style>
-  .rows { padding: 0; overflow: hidden; }
-  .rows > :global(* + :is(.row, .choice)) { border-top: 1px solid var(--hair); }
-  /* With the row before each of these, as what is said under one. */
-  .rows > .about, .unopened { padding: 0 var(--side) 11px; }
-  .unopened { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; }
+  .unopened { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; padding: 0 var(--side) 11px; }
 </style>

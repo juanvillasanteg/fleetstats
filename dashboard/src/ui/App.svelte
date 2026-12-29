@@ -86,16 +86,20 @@
     focusIn(layer, from?.closest('.host') ? null : layer.querySelector(`.host[data-id="${CSS.escape(opener?.host ?? '')}"] button`), from)
   })
 
-  /** What was open at the first press of several in a row. */
+  /** What was open at the first press of several in a row, and whether that was in a menu, which goes with it. */
   let before: string[] = []
-  /** Whatever has come over that since, or has taken its place, does not hear the others: what is now under the pointer
-   *  has not been chosen by who pressed twice, nor takes the focus. What was there already does, for who goes back twice. */
+  let inMenu = false
+  /** The others are for nobody when something has come over that since, or has taken its place, nor are they for what was
+   *  under a menu: what is now under the pointer has not been chosen by who pressed twice, nor takes the focus. What was
+   *  there already does hear them, for who goes back twice. */
   function onpress(event: MouseEvent): void {
-    const layer = (event.target as Element).closest<HTMLElement>('[data-layer]')?.dataset.layer
-    if (event.detail < 2) before = open.split(' ')
-    else if (layer && !before.includes(layer)) {
+    if (event.detail < 2) {
+      before = open.split(' ')
+      inMenu = (event.target as Element).closest('[role=menu]') !== null
+    } else if (inMenu || !before.includes(front)) {
       event.preventDefault()
-      event.stopPropagation()
+      // Nor for who listens to the whole window, as the name that is being written: this one was there before.
+      event.stopImmediatePropagation()
     }
   }
   const byMouse = (on: boolean): void => void document.documentElement.classList.toggle('mouse', on)
@@ -104,8 +108,8 @@
   }
 </script>
 
-<svelte:window {onkeydown} />
-<svelte:document bind:visibilityState={visibility} onmousedowncapture={onpress} onclickcapture={onpress} onpointerdowncapture={() => byMouse(true)} onkeydowncapture={() => byMouse(false)} />
+<svelte:window {onkeydown} onmousedowncapture={onpress} onclickcapture={onpress} />
+<svelte:document bind:visibilityState={visibility} onpointerdowncapture={() => byMouse(true)} onkeydowncapture={() => byMouse(false)} />
 
 <div class={['panel', (visibility === 'hidden' || panel.paused) && 'away']} bind:this={root} data-colors={panel.prefs.colors} data-peaks={look.peaks || undefined}>
   <div class={['layer', (open.includes(' page') || settings) && 'aside']} data-layer="overview" inert={front !== 'overview'}><Overview {panel} {look} /></div>

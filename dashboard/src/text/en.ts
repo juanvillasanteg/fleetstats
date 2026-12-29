@@ -191,6 +191,11 @@ export const en = {
   'settings.now': '{title}: {value}',
   'settings.now.next': ',',
   'settings.appearance': 'Appearance',
+  // Over the rows that go together
+  'settings.readings': 'Readings',
+  'settings.alerts': 'Alerts',
+  'settings.units': 'Units',
+  'settings.about': 'About',
   'settings.style': 'Graph style',
   'settings.style.lines': 'Lines',
   'settings.style.bars': 'Bars',
@@ -252,7 +257,9 @@ export const en = {
   'settings.statusBar.name': 'Name of {host} in the status bar',
   'settings.statusBar.noName': 'No name',
   'settings.statusBar.remove': 'Take {host} out of the status bar',
-  'settings.diskAlerts': 'Alert when a disk is nearly full',
+  // Under "Alerts", and by itself for a screen reader, with the same words in it
+  'settings.diskAlerts': 'Disk nearly full',
+  'settings.diskAlerts.name': 'Alert: disk nearly full',
   'settings.inOrca': 'More in Orca\'s Settings\u00a0>\u00a0Plugins: memory alert, limits and language.',
   'settings.refused': 'Orca did not save it. Try again in a moment.',
   'settings.about.name': 'FleetStats',

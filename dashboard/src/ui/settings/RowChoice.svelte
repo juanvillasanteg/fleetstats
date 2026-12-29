@@ -3,6 +3,7 @@
 <script lang="ts" generics="T extends string | number | boolean">
   import { say } from '../../text/index.ts'
   import Icon from '../Icon.svelte'
+  import type { IconName } from '../icons.ts'
   import Menu from '../Menu.svelte'
   import Segments, { type Option } from '../Segments.svelte'
   import Kept from './Kept.svelte'
@@ -10,7 +11,10 @@
   import Switch from './Switch.svelte'
 
   type Props = {
+    icon: IconName
     title: string
+    /** What it is called by itself, for a screen reader, where its title goes with that of its group. */
+    name?: string
     /** Without them it goes on and off. */
     options?: readonly Option<T>[]
     /** Two that are too long to be side by side. */
@@ -23,7 +27,7 @@
     /** It stays as it was left, and `aside` says why. */
     disabled?: boolean
   }
-  let { title, options, long = false, value, onpick, aside = null, disabled = false }: Props = $props()
+  let { icon, title, name = title, options, long = false, value, onpick, aside = null, disabled = false }: Props = $props()
 
   const chosen = $derived(options?.find((option) => option.value === value))
 </script>
@@ -31,14 +35,14 @@
 <div class="choice">
   <Kept {value} {onpick}>
     {#snippet children(pick)}
-      <Row {title} {aside}>
+      <Row {icon} {title} {aside}>
         {#if !options}
-          <Switch name={title} value={value as boolean | null} onpick={(on) => pick(on as T)} />
+          <Switch {name} value={value as boolean | null} onpick={(on) => pick(on as T)} />
         {:else if options.length === 2 && !long}
-          <Segments name={title} {options} {value} {disabled} onpick={pick} />
+          <Segments {name} {options} {value} {disabled} onpick={pick} />
         {:else}
           <Menu
-            name={say('settings.now', { title, value: chosen?.text ?? '' })}
+            name={say('settings.now', { title: name, value: chosen?.text ?? '' })}
             title={aside?.why || chosen?.why}
             items={options.map((option) => ({ text: option.text, ...(option.label && { spoken: option.label }), why: option.why, on: option.value === value, act: () => pick(option.value) }))}
             look="pick"

@@ -14,7 +14,7 @@
   import Icon from '../Icon.svelte'
 
   type Props = {
-    icon?: IconName
+    icon: IconName
     title: string
     /** Beside its name, in small, or under it where it does not fit. */
     aside?: Aside | null
@@ -31,7 +31,7 @@
 </script>
 
 {#snippet row()}
-  {#if icon}<Icon name={icon} size={16} />{/if}
+  <Icon name={icon} size={16} />
   <span class="both">
     <span class="what"><b>{title}</b>{#if aside}<small><Hint icon={aside.icon} note={aside} /></small>{/if}</span>
     <!-- The name of a host is cut only where it does not fit in a line of its own. -->
@@ -44,12 +44,12 @@
 {#if onclick}<button type="button" class="row link" {onclick}>{@render row()}</button>{:else}<div class="row">{@render row()}</div>{/if}
 
 <style>
-  .row { width: 100%; min-height: 46px; padding: 5px var(--side); display: flex; align-items: center; gap: 12px; }
+  .row { width: 100%; min-height: 43px; padding: 4px var(--side); display: flex; align-items: center; gap: 12px; }
   .row > :global(.icon) { color: var(--muted); }
   button.row:focus-visible { outline-offset: -3px; border-radius: 15px; }
   .both { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 1px 12px; }
   /* Its words go to more lines before what is at the end goes under it. */
-  .what { flex: 1 1 80px; display: flex; flex-wrap: wrap; align-items: center; column-gap: 9px; }
+  .what { flex: 1 1 74px; display: flex; flex-wrap: wrap; align-items: center; column-gap: 9px; }
   .what b { font-size: 14px; line-height: 18px; font-weight: 500; text-wrap: balance; }
   .what small { display: flex; }
   .now { max-width: 100%; display: flex; flex-wrap: wrap; column-gap: 4px; color: var(--muted); }
