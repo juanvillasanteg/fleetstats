@@ -107,12 +107,12 @@ describe('what it says', () => {
     await pc.at(0)
     const other = ['\n', '\r\n', '17, 50\n', 'Unable to determine the device handle for GPU0000:01:00.0: Unknown Error\n', ', , , , , , \n', '1, 2, 3, 4, 5, 6, 7, 8\n', '\u0000\ufffd\n']
     const failed: number[] = []
-    for (let t = 1_000; t <= 9_000; t += 1_000) {
+    for (let t = 1_000; t <= 10_000; t += 1_000) {
       pc.running()?.says(other.join(''))
       assert.deepEqual(pc.told(), [])
       if (await pc.at(t)) failed.push(t)
     }
-    assert.deepEqual(failed, [8_000])
+    assert.deepEqual(failed, [9_000])
   })
 
   test('has a limit while it is not a line, and so have the GPUs there can be', async () => {
@@ -152,20 +152,20 @@ describe('one that fails', () => {
       await pc.at(0)
       pc.running()!.says(text)
       const failed: number[] = []
-      for (let t = 1_000; t <= 9_000; t += 1_000) if (await pc.at(t)) failed.push(t)
-      assert.deepEqual([failed, pc.told(), pc.made[0]!.smi.signals], [[8_000], [], ['SIGKILL']])
+      for (let t = 1_000; t <= 10_000; t += 1_000) if (await pc.at(t)) failed.push(t)
+      assert.deepEqual([failed, pc.told(), pc.made[0]!.smi.signals], [[9_000], [], ['SIGKILL']])
     })
   }
 
   test('at a slow pace it is given that much more', async () => {
     const pc = kept()
     const failed: number[] = []
-    for (let t = 0; t <= 30_000; t += 5_000) {
+    for (let t = 0; t <= 40_000; t += 5_000) {
       if (await pc.at(t, { every: 10_000 })) failed.push(t)
       if (t === 10_000) pc.running()!.says(line(50))
     }
-    assert.deepEqual(failed, [], 'fifteen seconds after its line is not too late yet')
-    assert.equal(await pc.at(35_000, { every: 10_000 }), true)
+    assert.deepEqual(failed, [], 'it is late after fifteen seconds, and has ten more')
+    assert.equal(await pc.at(45_000, { every: 10_000 }), true)
   })
 
   test('it is started again with longer and longer waits, by the clock and not by the readings, and with short ones once it has lasted', async () => {
@@ -208,6 +208,13 @@ describe('one that fails', () => {
     assert.deepEqual([refused.keep({ file: '/tmp/nvidia-smi', every: 1_000 }), refused.isThere], [true, false])
   })
 
+  test('what it says cannot be read: it is as any that is silent', async () => {
+    const pc = kept()
+    await pc.at(0)
+    pc.running()!.stdout.emit('error', new Error('read EIO'))
+    assert.deepEqual([await pc.at(7_000), await pc.at(9_000), pc.staying.isThere], [false, true, false])
+  })
+
   test('one that cannot be ended is still there, and no other is started', async () => {
     const pc = kept()
     await pc.at(0)
@@ -228,8 +235,38 @@ describe('one that fails', () => {
     assert.equal(await pc.at(3_601_000), false)
     assert.deepEqual([pc.told(), pc.made.length], [[[32, 41, 3_600_000]], 1])
     // One that did not come out of it.
-    const failed = [await pc.at(7_200_000), await pc.at(7_201_000)]
+    const failed = [await pc.at(7_200_000), await pc.at(7_201_300)]
     assert.deepEqual([failed, pc.staying.isThere], [[false, true], false])
+  })
+})
+
+describe('the computer sleeps with one that is well', () => {
+  const SLEEP_MS = 3_600_000
+  /** How long after the computer wakes it is ended, ms; null if it is not. It is read every `step`. All of the time to its next
+   *  line was still to go, and one that `hangs` writes no more. */
+  async function wakes(every: number, step: number, hangs = false): Promise<number | null> {
+    const pc = kept()
+    let next = 20
+    let t = 0
+    for (; t < 60_000; t += step) {
+      await pc.at(t, { every })
+      for (; next <= t; next += every) pc.running()!.says(line(50))
+    }
+    next = t + SLEEP_MS + every
+    for (const from = (t += SLEEP_MS); t < from + 60_000; t += step) {
+      for (; !hangs && next <= t; next += every + 30) pc.running()!.says(line(50))
+      if (await pc.at(t, { every })) return t - from
+    }
+    assert.equal(pc.made.length, 1)
+    return null
+  }
+
+  test('it is given the time of a line to say something, however close the readings are', async () => {
+    for (const [every, step] of [[1_000, 250], [1_000, 1_000], [2_000, 900], [10_000, 5_000], [10_000, 2_500]] as const) {
+      assert.equal(await wakes(every, step), null, `every ${every}, read every ${step}`)
+      const endedAt = (await wakes(every, step, true))!
+      assert.ok(endedAt >= every && endedAt <= every + 2 * step + 250, `one that does not come out of it, every ${every}, read every ${step}: ${endedAt}`)
+    }
   })
 })
 

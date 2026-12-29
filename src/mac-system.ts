@@ -94,17 +94,23 @@ export const WATCHED_CADENCE_MS = 5_000
  *  millisecond or so for each, where a sensor of Linux takes from 2 to 10, and that of a WSL's Windows 8. */
 const CHEAP_CADENCE_MS = 1_000
 /** How much sooner than the pace of a panel a part may be read again: a reading starts up to a second late, and the
- *  next one is not too soon for that. Of a fast pace, no more than a part of it. */
+ *  next one is not too soon for that. Of a fast pace, no more than a part of it: the reading for the paired hosts comes
+ *  0.9 s after the last one of a panel at a second. */
 const EARLY_MS = 1_500
-/** A part's cadence: its own or, while a panel shows the machine, that of the panel from `least` up. */
+/** A part's cadence: its own or, while a panel shows the machine, `least`; or that of the panel, a little sooner, from there up. */
 export function cadenceOf(ms: number, { every }: Watched, least = WATCHED_CADENCE_MS): number {
-  return every === undefined ? ms : Math.min(ms, Math.max(least, every - Math.min(EARLY_MS, every / 4)))
+  return every === undefined ? ms : Math.min(ms, every < least ? least : every - Math.min(EARLY_MS, every / 4))
 }
 export const cheapCadenceOf = (ms: number, watched: Watched): number => cadenceOf(ms, watched, CHEAP_CADENCE_MS)
-/** That of the disk's traffic. `over`: how long its last rate was measured for, ms. It is told of what comes until it is read
- *  again, and one of a second or two says little of the next twenty: once no panel shows the machine it is read
- *  again after twice as long each time, up to its own cadence. */
-export const diskCadenceOf = (watched: Watched, over = Number.POSITIVE_INFINITY): number => Math.min(cheapCadenceOf(SYSTEM_CADENCE.diskIoMs, watched), 2 * over)
+/** What the disk moves, and for how long it was measured, ms. */
+export type HeldDiskIo = NonNullable<HeldSystem['diskIo']> & { over: number }
+/** Whether the disk's traffic, which was `last` and was tried at `triedAt`, is due again. A rate is told of what comes until
+ *  it is read again, and one of a second or two says little of the next twenty: once no panel shows the machine it is read
+ *  again after twice as long each time, up to its own cadence. Not one that did not answer the last time. */
+export function isDiskDue(now: number, watched: Watched, last: HeldDiskIo | null, triedAt: number): boolean {
+  const answered = last !== null && last.at >= triedAt
+  return due(triedAt, now, Math.min(cheapCadenceOf(SYSTEM_CADENCE.diskIoMs, watched), answered ? 2 * last.over : Number.POSITIVE_INFINITY))
+}
 /** How often a program that is kept running has to say something, ms: at the pace of the panel, or never while none
  *  shows the machine. */
 export const paceOf = ({ every }: Watched): number | undefined => (every === undefined ? undefined : Math.round(Math.max(CHEAP_CADENCE_MS, every)))

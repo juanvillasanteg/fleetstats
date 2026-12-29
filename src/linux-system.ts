@@ -82,7 +82,6 @@ import {
   cadenceOf,
   isQuick,
   QUICK_MS,
-  diskCadenceOf,
   diskSpaceOf,
   due,
   EnergyMeter,
@@ -90,6 +89,7 @@ import {
   heldTemp,
   heldVolumes,
   interfaceLabel,
+  isDiskDue,
   MAX_VOLUMES,
   paceOf,
   plausibleTemp,
@@ -100,6 +100,7 @@ import {
   systemSnapshot,
   tooSoonForRate,
   type EnergyCount,
+  type HeldDiskIo,
   type HeldSystem,
   type StatFs,
   type StatFsAsync,
@@ -968,8 +969,7 @@ export class LinuxSystemReader {
   private netCounters: { iface: string; rx: number; tx: number; at: number } | null = null
   private net: Held<NetReading> | null = null
   private diskCounters: { byName: Map<string, { read: number; write: number }>; at: number } | null = null
-  /** With how long it was measured for (diskCadenceOf). */
-  private diskIo: (Held<{ read: number; write: number }> & { over: number }) | null = null
+  private diskIo: HeldDiskIo | null = null
   private diskIoTriedAt = Number.NEGATIVE_INFINITY
   /** What is held of each GPU; and which of `chips` are its own: null for all of them, when there is no
    *  other GPU. None for NVIDIA's, whose temperature nvidia-smi gives. */
@@ -1097,6 +1097,10 @@ export class LinuxSystemReader {
     return last && { of: last.iface, rx: last.rx, tx: last.tx, at: last.at }
   }
 
+  diskRead(): HeldDiskIo | null {
+    return this.diskIo
+  }
+
   /** While a panel shows this computer one `nvidia-smi` stays running, where it can keep no GPU from its sleep, and what it
    *  has said is told; or nothing, if it has failed, until one that is started now for that answers. */
   private keepNvidia(watched: Watched, now: number): void {
@@ -1124,7 +1128,7 @@ export class LinuxSystemReader {
     const jobs: (Promise<void> | null)[] = [this.part('swap', () => this.readSwap())]
     const route = !this.iface || now - this.iface.at >= SYSTEM_CADENCE.routeMs || now < this.iface.at
     jobs.push(this.part('net', () => (route ? this.readRoute().then(() => this.readNet()) : this.readNet())))
-    if (due(this.diskIoTriedAt, now, diskCadenceOf(this.diskCounters && !this.isRemote ? watched : {}, this.diskIo?.over))) jobs.push(this.part('disk', () => this.readDiskIo(now)))
+    if (isDiskDue(now, this.diskCounters && !this.isRemote ? watched : {}, this.diskIo, this.diskIoTriedAt)) jobs.push(this.part('disk', () => this.readDiskIo(now)))
     if (this.speed.base === null && due(this.baseTriedAt, now, SPEED_RETRY_MS)) jobs.push(this.part('base', () => this.readBase(now)))
     // On WSL the GPU waits for this one, which says whether it is to be asked.
     const battery = due(this.batteryTriedAt, now, batteryCadenceOf(this.batteryQuick ? watched : {})) ? this.part('battery', () => this.readBattery(now)) : null

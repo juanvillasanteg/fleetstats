@@ -419,7 +419,7 @@ class FakeChild extends EventEmitter {
 function fakeLinux({ stays = false, ...options }: { platform?: string; heavyAllowed?: () => boolean; isRemote?: boolean; stays?: boolean } = {}) {
   const files = new Map<string, string>()
   const dirs = new Map<string, string[]>()
-  const state = { t: 0, smi: '55\n' as string | null, host: null as string | null, hostAsks: 0, hostQuestions: [] as string[], smiTakesMs: 0, batteryTakesMs: 0, /** Those of nvidia-smi started for an answer with one that stays still there. */ both: 0, reads: [] as string[], lists: [] as string[], runs: [] as string[][], space: { bsize: 4096, blocks: 250_000_000, bavail: 100_000_000 } as { bsize: number; blocks: number; bavail: number } | null }
+  const state = { t: 0, smi: '55\n' as string | null, host: null as string | null, hostAsks: 0, hostQuestions: [] as string[], smiTakesMs: 0, batteryTakesMs: 0, /** Those of nvidia-smi started for an answer with one that stays still there. */ both: 0, /** One that is started does not answer until then. */ slow: null as Promise<void> | null, reads: [] as string[], lists: [] as string[], runs: [] as string[][], space: { bsize: 4096, blocks: 250_000_000, bavail: 100_000_000 } as { bsize: number; blocks: number; bavail: number } | null }
   const readFile = async (path: string): Promise<string | null> => {
     state.reads.push(path)
     if (path === '/sys/class/power_supply/BAT0/status') state.t += state.batteryTakesMs
@@ -439,6 +439,7 @@ function fakeLinux({ stays = false, ...options }: { platform?: string; heavyAllo
     if (program.running()) state.both += 1
     state.runs.push([file, ...args])
     state.t += state.smiTakesMs
+    await state.slow
     return state.smi === null ? { error: Object.assign(new Error('failed'), { code: 9 }), stdout: '' } : { error: null, stdout: state.smi }
   }
   const hostTemp = async (question?: string): Promise<string | null> => {
@@ -1073,11 +1074,29 @@ describe('LinuxSystemReader', () => {
       assert.equal(pc.reader.snapshot()!.disk?.readBytesPerSec, 1_024_000)
       return pc.readsOf('/proc/diskstats') - before
     }
-    for (const [every, most, least] of [[100, 60, 54], [1_000, 60, 48], [2_000, 30, 24], [5_000, 12, 12], [10_000, 6, 6], [undefined, 3, 3]] as const) {
+    for (const [every, most, least] of [[100, 60, 54], [1_000, 61, 59], [2_000, 30, 24], [5_000, 12, 12], [10_000, 6, 6], [undefined, 3, 3]] as const) {
       const times = await inMinute(every)
       assert.ok(times <= most && times >= least, `every ${every}: ${times} times a minute`)
       assert.equal(await inMinute(every, true), 3, `over SSH, every ${every}`)
     }
+  })
+
+  test('a disk that stops answering is asked as little as ever once the panel is closed', async () => {
+    const pc = fakeLinux()
+    pc.dirs.set('/sys/block', ['nvme0n1'])
+    for (const t of readingTimes(0, 60_000, 1_000)) {
+      pc.state.t = t
+      pc.files.set('/proc/diskstats', diskRow('nvme0n1', t * 2, 0, 259))
+      await pc.reader.refresh({ every: 1_000 })
+    }
+    pc.files.delete('/proc/diskstats')
+    const before = pc.readsOf('/proc/diskstats')
+    for (const t of readingTimes(60_000, 360_000)) {
+      pc.state.t = t
+      await pc.reader.refresh()
+    }
+    const times = pc.readsOf('/proc/diskstats') - before
+    assert.ok(times <= 16, `${times} times in five minutes`)
   })
 
   test('a GPU read that is slow is not made more often for a panel', async () => {
@@ -1633,6 +1652,26 @@ describe('with a panel open, one nvidia-smi stays and says it at its pace', () =
     })
   }
 
+  test('none is started while one that is to answer is running', async () => {
+    const pc = desktop()
+    await pc.at(0, null)
+    let answers = (): void => undefined
+    pc.state.slow = new Promise<void>((resolve) => (answers = resolve))
+    pc.state.t = 30_000
+    const asked = pc.reader.refresh()
+    await flush()
+    assert.equal(pc.state.runs.length, 2)
+    // The panel is opened just then.
+    pc.state.t = 30_100
+    void pc.reader.refresh({ every: 1_000 })
+    await flush()
+    assert.equal(pc.made.length, 0)
+    answers()
+    await asked
+    await pc.at(32_000)
+    assert.equal(pc.made.length, 1)
+  })
+
   test('never with a battery, plugged in or not, whenever it is known; nor where that is not known', async () => {
     for (const wsl of [false, true]) {
       const pc = desktop({ wsl })
@@ -1660,6 +1699,11 @@ describe('with a panel open, one nvidia-smi stays and says it at its pace', () =
       await pc.goOn(60_000)
       assert.deepEqual([pc.made.length, pc.state.runs.length], [0, 12], `asked every 5 s, as ever: ${JSON.stringify(control)}`)
     }
+    // Those there are cannot be listed: nobody knows whether one may.
+    const unlisted = desktop()
+    for (const path of [...unlisted.files.keys()]) if (path.startsWith('/proc/driver/nvidia/gpus/')) unlisted.files.delete(path)
+    await unlisted.goOn(60_000)
+    assert.deepEqual([unlisted.made.length, unlisted.state.runs.length], [0, 12])
     // Another that may, though it is not the first.
     const two = desktop()
     two.nvidia('41', '0, 30, 5, 10, 4096, NVIDIA T400')
@@ -1697,7 +1741,7 @@ describe('with a panel open, one nvidia-smi stays and says it at its pace', () =
       await pc.goOn(10_000, says(97, 90))
       const told: unknown[][] = []
       while (pc.state.t < 20_000) told.push([pc.state.t + 1_000, ...(await pc.at(pc.state.t + 1_000))])
-      assert.deepEqual(told.map(([, percent]) => percent), [97, 97, 97, 97, 97, 97, null, 17, 17, 17], String(told))
+      assert.deepEqual(told.map(([, percent]) => percent), [97, 97, 97, 97, 97, 97, 97, null, 17, 17], String(told))
       // It does not answer either: it is still the first one, for when it does.
       while (pc.made.length < 2) await pc.at(pc.state.t + 1_000)
       pc.running()!.ends()

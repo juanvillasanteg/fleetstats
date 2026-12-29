@@ -124,12 +124,12 @@ export type Monitor = {
   stop: () => Promise<void>
 }
 
-/** The disk in one of the readings since the last beacon, and how long it stands for. */
-type DiskRead = { disk: DiskReading; ms: number }
+/** What the disk moved, and for how long that was measured, ms. */
+type MeasuredDisk = { disk: DiskReading; ms: number }
 
-/** What a beacon says of a reading. With a panel open there are others before it, each with what the disk moved in a
- *  moment: it says what they all come to, or a paired host would take the last one for what there was in 5 s. */
-function sinceLast(sample: LocalSample, disks: readonly DiskRead[]): LocalSample {
+/** What a beacon says of a reading. With a panel open the disk has been read more than once since the last one, each time
+ *  of a moment: it says what they all come to, or a paired host would take the last one for what there was in 5 s. */
+function sinceLast(sample: LocalSample, disks: readonly MeasuredDisk[]): LocalSample {
   const { system } = sample
   if (!system?.disk || disks.length < 2) return sample
   const mean = (way: 'readBytesPerSec' | 'writeBytesPerSec'): number | null => {
@@ -563,7 +563,8 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   let told: LocalSample | null = null
   /** The last day that a beacon said what was moved on. */
   let toldDay: number | null = null
-  let disks: DiskRead[] = []
+  /** The disk each time that it has been read since the last beacon. */
+  let disks: MeasuredDisk[] = []
   /** With no beacon due it is for the panel only: a reading between two beacons, at the pace that a
    *  panel showing this computer asks for. A beacon due within SAMPLE_MIN_GAP_MS of such a reading
    *  carries it: CPU measured over a few milliseconds is no reading. */
@@ -574,7 +575,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     const reuse = lastSample !== null && deps.now() - sampledAt < SAMPLE_MIN_GAP_MS && deps.now() >= sampledAt
     const sample = reuse ? lastSample! : deps.sampler.sample()
     if (!reuse) {
-      if (sample.system?.disk) disks.push({ disk: sample.system.disk, ms: Math.min(BEACON_INTERVAL_MS, deps.now() - sampledAt) })
+      if (sample.diskOverMs && sample.system?.disk) disks.push({ disk: sample.system.disk, ms: sample.diskOverMs })
       lastSample = sample
       sampledAt = deps.now()
       traffic.see(LOCAL_ID, sample)

@@ -7,7 +7,8 @@
 // rests as if nobody asked: as slow as it goes, and with the same watts, asked every second or never.
 //
 // It never outlives the worker, however that ends:
-//   the panel is closed          the next reading ends it (`keep`), within some seconds
+//   the panel is closed          the next reading ends it (`keep`): within 20 s, for a panel that says no more counts as
+//                                open for 15, and then there is a reading every 5
 //   the plugin is turned off     `stop`, at once
 //   the worker dies              on Windows it goes with it, because Node and Bun put what they start in a job that ends
 //                                when they do. Anywhere else nobody reads its next line, and writing it ends it: that is
@@ -27,6 +28,8 @@ export const NVIDIA_SMI_ARGS = ['--query-gpu=utilization.gpu,temperature.gpu,pow
 export const NVIDIA_SMI_MAX_BYTES = 4 * 1024
 /** It starts its driver library each run: a few hundred ms, more the first time. One that stays may be this late with a line. */
 export const NVIDIA_SMI_TIMEOUT_MS = 5_000
+/** How much later than its time a line may come when nothing is wrong. */
+const LINE_LATE_MS = 250
 
 const MIB = 2 ** 20
 /** The columns NVIDIA_SMI_ARGS asks for, one line a GPU: `<percent>, <°C>, <W>, <MiB used>,
@@ -97,9 +100,9 @@ export class StayingSmi {
   private isEnding = false
   private every = 0
   private startedAt = 0
-  /** When it last said something of a GPU, or was started; and whether that was too long ago in the last reading. */
+  /** When it last said something of a GPU, or was started; and since when that is known to be too long ago, if it is. */
   private heardAt = 0
-  private isLate = false
+  private lateSince: number | null = null
   /** What has come of a line that is not whole yet. */
   private rest = ''
   /** What it said last of each GPU, by its place. */
@@ -135,10 +138,10 @@ export class StayingSmi {
     if (this.child && !this.isEnding) {
       if (wanted?.every !== this.every) this.end()
       else {
-        // Twice in a row: after a time in which nothing ran here, as when the computer slept, what it wrote is yet to come.
-        const wasLate = this.isLate
-        this.isLate = now - this.heardAt > this.every + NVIDIA_SMI_TIMEOUT_MS
-        if (wasLate && this.isLate) this.fail()
+        // It is given the time of another line since that is known: after one in which nothing ran here, as when the
+        // computer slept, what it wrote is yet to come, or it is yet to write.
+        const isLate = now - this.heardAt > this.every + NVIDIA_SMI_TIMEOUT_MS
+        if (isLate && now - (this.lateSince ??= now) >= this.every + LINE_LATE_MS) this.fail()
       }
     }
     if (wanted && !isBusy && !this.child && !this.isStopped && now >= this.notBefore) this.start(wanted, now)
@@ -157,7 +160,8 @@ export class StayingSmi {
     this.every = every
     this.startedAt = this.heardAt = now
     this.notBefore = now + SMI_RESTART_MIN_MS
-    this.isEnding = this.isLate = false
+    this.isEnding = false
+    this.lateSince = null
     let child: SmiChild
     try {
       child = this.startChild(file, [...NVIDIA_SMI_ARGS, '-lms', String(every)], env)
@@ -176,6 +180,8 @@ export class StayingSmi {
     child.on('error', () => {
       if (child.pid === undefined) gone()
     })
+    // Its end says it.
+    child.stdout?.on('error', () => undefined)
     child.stdout?.setEncoding('utf8')
     child.stdout?.on('data', (text: string) => {
       if (this.child === child && !this.isEnding) this.take(text)
@@ -195,6 +201,7 @@ export class StayingSmi {
       const [gpu] = line.split(',').length === COLUMNS ? parseNvidiaSmi(line) : []
       if (!gpu || (this.gpus.size >= GPUS_MAX && !this.gpus.has(gpu.place))) continue
       this.heardAt = this.mono()
+      this.lateSince = null
       this.gpus.set(gpu.place, { value: gpu, at: this.heardAt })
     }
   }

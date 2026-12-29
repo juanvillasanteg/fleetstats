@@ -20,12 +20,16 @@ const GIB = 2 ** 30
 export const onScreen = (is = true): Watched => (is ? { every: 2_000 } : {})
 
 /** When this computer is read from one moment to another, as src/monitor.ts does: every 5 s for the paired hosts and, with
- *  a panel at a faster pace (`every`), that long after the last one too. */
+ *  a panel at a faster pace (`every`), that long after the last one too. No timer is on time: each comes up to 30 ms late, or
+ *  a few early, and the one for the paired hosts at a pace of a second comes 0.9 s after the last. */
 export function readingTimes(from: number, to: number, every = Infinity): number[] {
+  const chance = dice(5)
   const times: number[] = []
-  for (let t = from, line = from; t < to; t = Math.min(line, t + every)) {
+  let line = from
+  for (let t = from; t < to; ) {
     times.push(t)
-    if (t === line) line += 5_000
+    if (t === line) line = from + Math.round((line - from) / 5_000 + 1) * 5_000 + chance(30)
+    t = Math.min(line, t + every - 5 + chance(35))
   }
   return times
 }

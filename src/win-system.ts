@@ -69,7 +69,7 @@ import { HOST_ZONE_MIN_C } from './linux-system.ts'
 import { biggestGpu, HeldGpus } from './gpus.ts'
 import { aged, SYSTEM_MAX_AGE, young, type CpuTemp, type Held } from './held.ts'
 import { createRunBounded, type ExecFile, type ExecResult } from './mac-memory.ts'
-import { batteryCadenceOf, cadenceOf, cheapCadenceOf, diskCadenceOf, diskSpaceOf, due, GPU_NAME_MAX, heldPower, heldTemp, interfaceLabel, MAX_VOLUMES, paceOf, plausibleTemp, QUICK_MS, realStatfs, SYSTEM_CADENCE, systemSnapshot, tooSoonForRate, VOLUME_NAME_MAX, EnergyMeter, type EnergyCount, type HeldSystem, type StatFs } from './mac-system.ts'
+import { batteryCadenceOf, cadenceOf, cheapCadenceOf, diskSpaceOf, due, GPU_NAME_MAX, heldPower, heldTemp, interfaceLabel, isDiskDue, MAX_VOLUMES, paceOf, plausibleTemp, QUICK_MS, realStatfs, SYSTEM_CADENCE, systemSnapshot, tooSoonForRate, VOLUME_NAME_MAX, EnergyMeter, type EnergyCount, type HeldDiskIo, type HeldSystem, type StatFs } from './mac-system.ts'
 
 export { interfaceLabel }
 import type { BatteryReading, GpuMemory, GpuReading, MacSystem, MemoryPair, NetCount, NetReading, TempReading, WinMemory, VolumeReading } from './model.ts'
@@ -410,8 +410,7 @@ export class WindowsSystemReader {
   private movedAt = Number.NEGATIVE_INFINITY
   private net: Held<NetReading> | null = null
   private diskCounters: { read: number; write: number; at: number } | null = null
-  /** With how long it was measured for (diskCadenceOf). */
-  private diskIo: (Held<{ read: number | null; write: number | null }> & { over: number }) | null = null
+  private diskIo: HeldDiskIo | null = null
   private diskIoTriedAt = Number.NEGATIVE_INFINITY
   /** What is held of each GPU: from `gpu`, and of those of NVIDIA from nvidia-smi, unless the computer has a
    *  battery. And how Windows told of them last. */
@@ -525,6 +524,10 @@ export class WindowsSystemReader {
     return last && { of: last.name, rx: last.rx, tx: last.tx, at: last.at }
   }
 
+  diskRead(): HeldDiskIo | null {
+    return this.diskIo
+  }
+
   private async readDue(watched: Watched): Promise<void> {
     const now = this.mono()
     const heavy = this.heavyAllowed()
@@ -532,7 +535,7 @@ export class WindowsSystemReader {
     const jobs: Promise<void>[] = [this.readNet(), this.readMemory()]
     // While a panel shows this computer, the disk's traffic, the GPU, the thermal zone and a battery that is quick to
     // answer are read more often: not every second those of a computer that does not have them.
-    if (heavy && due(this.diskIoTriedAt, now, diskCadenceOf(this.diskCounters ? watched : {}, this.diskIo?.over))) jobs.push(this.readDiskIo(now))
+    if (heavy && isDiskDue(now, this.diskCounters ? watched : {}, this.diskIo, this.diskIoTriedAt)) jobs.push(this.readDiskIo(now))
     if (heavy && due(this.gpuTriedAt, now, cadenceOf(SYSTEM_CADENCE.gpuMs, watched))) jobs.push(this.readGpu(now))
     if (due(this.batteryTriedAt, now, batteryCadenceOf(this.batteryQuick ? watched : {}))) jobs.push(this.readBattery(now))
     if (due(this.spaceTriedAt, now, SYSTEM_CADENCE.spaceMs)) this.readSpace(now)

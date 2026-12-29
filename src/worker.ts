@@ -102,7 +102,7 @@ export function realDeps(): MonitorDeps {
   // Windows: one PowerShell process answers both readers (src/win-host.ts); nothing starts until
   // the first reading is asked for.
   const host = platform === 'win32' ? new PowerShellHost() : null
-  // Not on a Mac, whose reader never asks for it.
+  // On a Mac nobody asks it for anything, and it starts nothing.
   const staying = new StayingSmi()
   let system: SystemReader | null = null
   let processes: ProcessSource | null = null

@@ -829,11 +829,11 @@ describe('WindowsSystemReader', () => {
 
   /** A desktop (no battery) whose nvidia-smi answers `answers` in turn, the last one ever after;
    *  null is a run that fails, 'missing' one that cannot start. */
-  function nvidiaDesktop(answers: (string | null | 'missing')[], options: { battery?: unknown; stays?: boolean } = {}) {
+  function nvidiaDesktop(answers: (string | null | 'missing' | Promise<string>)[], options: { battery?: unknown; stays?: boolean } = {}) {
     const runs: { file: string; args: readonly string[]; env: Record<string, string> | undefined }[] = []
     const exec: ExecFile = async (file, args, opts) => {
       runs.push({ file, args, env: opts.env })
-      const answer = answers.length > 1 ? answers.shift()! : answers[0]!
+      const answer = await (answers.length > 1 ? answers.shift()! : answers[0]!)
       if (answer === 'missing') return { error: Object.assign(new Error('spawn ENOENT'), { code: 'ENOENT' }), stdout: '' }
       return answer === null ? { error: Object.assign(new Error('failed'), { code: 9 }), stdout: '' } : { error: null, stdout: answer }
     }
@@ -1156,20 +1156,23 @@ describe('WindowsSystemReader', () => {
   })
 
   test("the disk's traffic and the thermal zone go at the pace of a panel, never faster nor more than once a second; without one, as ever", async () => {
-    for (const [every, most, least] of [[100, 60, 54], [500, 60, 54], [1_000, 60, 48], [2_000, 30, 24], [5_000, 12, 12], [10_000, 6, 6], [60_000, 3, 3], [undefined, 3, 3]] as const) {
+    for (const [every, most, least] of [[100, 60, 54], [500, 60, 48], [1_000, 61, 59], [2_000, 30, 24], [5_000, 12, 12], [10_000, 6, 6], [60_000, 3, 3], [undefined, 3, 3]] as const) {
       const win = fakeWindows()
       win.state.temp = { z: 330 }
-      const times: Record<'disk' | 'temp', number[]> = { disk: [], temp: [] }
+      const times: Record<'disk' | 'temp' | 'gpu', number[]> = { disk: [], temp: [], gpu: [] }
       for (const t of readingTimes(0, 90_000, every)) {
-        const before = [win.count('disk'), win.count('temp')]
+        const before = [win.count('disk'), win.count('temp'), win.count('gpu')]
         win.state.t = t
         await win.reader.refresh({ every })
         if (win.count('disk') > before[0]!) times.disk.push(t)
         if (win.count('temp') > before[1]!) times.temp.push(t)
+        if (win.count('gpu') > before[2]!) times.gpu.push(t)
       }
       const inMinute = times.disk.filter((t) => t >= 20_000 && t < 80_000).length
       assert.ok(inMinute <= most && inMinute >= least, `every ${every}: ${inMinute} times a minute`)
-      if (every) assert.ok(Math.min(...gaps(times.disk), ...gaps(times.temp)) >= Math.min(20_000, Math.max(1_000, every * 0.75)), `every ${every}: ${gaps(times.disk).slice(0, 8)}`)
+      if (every) assert.ok(Math.min(...gaps(times.disk), ...gaps(times.temp)) >= Math.min(20_000, every < 1_000 ? 1_000 : every * 0.75), `every ${every}: ${gaps(times.disk).slice(0, 8)}`)
+      // The rest is read with the first reading there is after 5 s, and with each one when that is the pace.
+      if (every && every <= 5_000) assert.ok(Math.max(...gaps(times.gpu)) < 5_100 + (every < 5_000 ? every : 0), `every ${every}: ${gaps(times.gpu)}`)
       // How full it is goes on at its own pace: an alert is sent by it.
       assert.equal(win.paths.length, 2, `every ${every}`)
     }
@@ -1186,6 +1189,21 @@ describe('WindowsSystemReader', () => {
       assert.ok(win.count('temp') <= 12, `${win.count('temp')} times a minute`)
       assert.equal(win.count('disk'), 3)
     }
+  })
+
+  test('a disk that stops answering is asked as little as ever once the panel is closed', async () => {
+    const win = fakeWindows()
+    const read = async (times: readonly number[], every?: number): Promise<void> => {
+      for (const t of times) {
+        win.state.t = t
+        await win.reader.refresh({ every })
+      }
+    }
+    await read(readingTimes(0, 60_000, 1_000), 1_000)
+    win.state.fail.add('disk')
+    const before = win.count('disk')
+    await read(readingTimes(60_000, 360_000))
+    assert.ok(win.count('disk') - before <= 16, `${win.count('disk') - before} times in five minutes`)
   })
 
   test('what the disk moved in a moment is not told for long once the panel is closed', async () => {
@@ -1209,12 +1227,12 @@ describe('WindowsSystemReader', () => {
       win.state.t = t
       await win.reader.refresh()
     }
-    assert.equal(win.count('disk') - before, 3)
+    assert.ok(win.count('disk') - before <= 3)
   })
 
   describe('with a panel open, one nvidia-smi stays and says it at its pace', () => {
     const says = (celsius: number, watts = 200, bus = '01'): string => `31, ${celsius}, ${watts}, 2048, 16384, NVIDIA GeForce RTX 4080, 00000000:${bus}:00.0\r\n`
-    function shownDesktop(answers: (string | null | 'missing')[] = [says(40)], options: { battery?: unknown } = {}) {
+    function shownDesktop(answers: Parameters<typeof nvidiaDesktop>[0] = [says(40)], options: { battery?: unknown } = {}) {
       const win = nvidiaDesktop(answers, { ...options, stays: true })
       /** What is told of the GPU after a reading at `t`, and how old it is. */
       const at = async (t: number, every: number | null = 1_000): Promise<unknown[]> => {
@@ -1276,6 +1294,25 @@ describe('WindowsSystemReader', () => {
       await slow
     })
 
+    test('none is started while one that is to answer is running', async () => {
+      let answers = (_text: string): void => undefined
+      const pc = shownDesktop([says(40), new Promise<string>((resolve) => (answers = resolve))])
+      for (const t of [0, 5_000]) await pc.at(t, null)
+      pc.state.t = 35_000
+      const asked = pc.reader.refresh()
+      await flush()
+      assert.equal(pc.runs.length, 2)
+      // The panel is opened just then.
+      pc.state.t = 36_000
+      void pc.reader.refresh({ every: 1_000 })
+      await flush()
+      assert.equal(pc.made.length, 0)
+      answers(says(41))
+      await asked
+      await pc.at(37_000)
+      assert.equal(pc.made.length, 1)
+    })
+
     test('never with a battery, whenever it is known: late, or one that comes', async () => {
       const [NONE, SOME] = [{ line: 1, flag: 128, pct: 100, secs: -1 }, { line: 1, flag: 8, pct: 70, secs: -1 }]
       for (const battery of [SOME, null, { line: 255, flag: 255, pct: 100, secs: -1 }]) {
@@ -1310,9 +1347,9 @@ describe('WindowsSystemReader', () => {
       for (const t of [0, 1_000, 2_000]) await pc.at(t)
       pc.running()!.says(says(90, 400))
       const told: unknown[][] = []
-      for (let t = 3_000; t <= 12_000; t += 1_000) told.push([t, ...(await pc.at(t))])
-      assert.deepEqual(told.slice(0, 7).map(([t, celsius, , age]) => [t, celsius, age]), [3, 4, 5, 6, 7, 8, 9].map((s) => [s * 1_000, 90, (s - 2) * 1_000]), 'until it is known to be late')
-      assert.deepEqual(told.slice(7), [[10_000, null, null], [11_000, 45, 200], [12_000, 45, 200, 1_000]])
+      for (let t = 3_000; t <= 13_000; t += 1_000) told.push([t, ...(await pc.at(t))])
+      assert.deepEqual(told.slice(0, 8).map(([t, celsius, , age]) => [t, celsius, age]), [3, 4, 5, 6, 7, 8, 9, 10].map((s) => [s * 1_000, 90, (s - 2) * 1_000]), 'until it is known not to come')
+      assert.deepEqual(told.slice(8), [[11_000, null, null], [12_000, 45, 200], [13_000, 45, 200, 1_000]])
       // The next one dies at once each time, and nvidia-smi does not answer either.
       while (pc.made.length < 2) await pc.at((pc.state.t += 1_000))
       pc.running()!.ends()
