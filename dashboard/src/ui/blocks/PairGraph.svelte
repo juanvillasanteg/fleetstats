@@ -6,8 +6,8 @@
   import ChartArea from './ChartArea.svelte'
   import Parts from './Parts.svelte'
 
-  type Props = { pair: Pair; height: number; leads?: boolean; under?: 'now' | 'moved'; axes?: boolean; whose: Whose; look: Look; period: number; now: number; onout: (out: Out | null) => void }
-  let { pair, height, leads, under, axes = false, whose, look, period, now, onout }: Props = $props()
+  type Props = { pair: Pair; height: number; leads?: boolean; under?: 'now' | 'moved'; axes?: boolean; /** What the peaks over its bars are goes under it too. */ highest?: boolean; whose: Whose; look: Look; period: number; now: number; onout: (out: Out | null) => void }
+  let { pair, height, leads, under, axes = false, highest = false, whose, look, period, now, onout }: Props = $props()
 
   let reads = $state.raw<Read[] | null>(null)
   function read(next: Read[] | null): void {
@@ -16,5 +16,5 @@
   }
 </script>
 
-<ChartArea drawn={pair} {axes} {height} {whose} {look} {period} {now} keyed={under !== undefined} onread={read} />
-{#if under}<Parts {pair} reads={under === 'now' ? reads : null} {look} timed={!leads} moved={under === 'moved'} />{/if}
+<ChartArea drawn={pair} {axes} {height} {whose} {look} {period} {now} onread={read} />
+{#if under}<Parts {pair} reads={under === 'now' ? reads : null} {look} {highest} timed={!leads} moved={under === 'moved'} />{/if}

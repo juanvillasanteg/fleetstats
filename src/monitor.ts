@@ -116,7 +116,7 @@ export type Monitor = {
   /** True while slow-mode polling is off: background monitoring turned off, or no status bar. */
   idleWhenSlow: () => boolean
   /** Runs the sampler and beacon once, as the 5 s timer does; with a sampler that prepares, the
-   *  promise settles once the beacon is written. */
+   *  promise settles once the beacon is written, or at once if a reading is under way, which carries it. */
   sampleNow: () => void | Promise<void>
   alerts: MemoryAlerts
   stop: () => Promise<void>
@@ -538,17 +538,21 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   let seq = 0
   let stopped = false
   let preparing = false
+  /** A beacon is due: the next reading that ends carries it, whichever it was taken for. */
+  let due = false
   let sampledAt = Number.NEGATIVE_INFINITY
   let lastSample: LocalSample | null = null
   /** The sample that the last beacon had. */
   let told: LocalSample | null = null
   /** The last day that a beacon said what was moved on. */
   let toldDay: number | null = null
-  /** `beacon`: false for a reading between two beacons, taken at the pace a panel showing this
-   *  computer asks for, which is for the panel only. A beacon due within SAMPLE_MIN_GAP_MS of
-   *  such a reading carries it: CPU measured over a few milliseconds is no reading. */
-  const takeSample = (beacon = true): void => {
+  /** With no beacon due it is for the panel only: a reading between two beacons, at the pace that a
+   *  panel showing this computer asks for. A beacon due within SAMPLE_MIN_GAP_MS of such a reading
+   *  carries it: CPU measured over a few milliseconds is no reading. */
+  const takeSample = (): void => {
     if (stopped) return
+    const beacon = due
+    due = false
     const reuse = lastSample !== null && deps.now() - sampledAt < SAMPLE_MIN_GAP_MS && deps.now() >= sampledAt
     const sample = reuse ? lastSample! : deps.sampler.sample()
     if (!reuse) {
@@ -578,9 +582,10 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     activePoller.onLocalSample()
   }
   const sampleNow = (beacon = true): void | Promise<void> => {
+    if (beacon) due = true
     const prepare = deps.sampler.prepare
     if (!prepare) {
-      takeSample(beacon)
+      takeSample()
       return
     }
     // One sample per read. A read still running (each command has a 2 s timeout) takes this
@@ -595,7 +600,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
         done = true
         preparing = false
         deps.clearTimeout(timer)
-        takeSample(beacon)
+        takeSample()
         resolve()
       }
       const timer = deps.setTimeout(finish, PREPARE_WAIT_MS)

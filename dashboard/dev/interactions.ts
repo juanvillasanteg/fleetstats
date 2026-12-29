@@ -2,7 +2,6 @@
 // *.test.ts file, so that `orca plugin test`, which has no browser, leaves it alone.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { after, before, describe, test } from 'node:test'
 import type { Browser, Frame, Locator, Page } from 'playwright-core'
 import type { BatteryReading, MachineView } from '../../src/model.ts'
 import { AT_ONCE, launch, ORIGIN, resize, serve, show, type Shown } from './browser.ts'
@@ -11,6 +10,7 @@ import { PARTS } from '../src/model/host.ts'
 import { clock } from '../src/text/figures.ts'
 import { TRIES, type FakeOrca } from './fake-orca.ts'
 import { COVER, FONT, open as openMedia, pixelsOf } from './media.ts'
+import { after, before, describe, test } from './parts.ts'
 import { ALIASES, PROBLEMS, SCENES, type Scene } from './samples.ts'
 
 declare global {
@@ -300,6 +300,24 @@ const starting = (wait: number | 'always', open: object = {}): Shown => ({ live:
 /** New readings of every host, one after another, and all that the panel does with them. */
 async function read(page: Page, times = 1): Promise<void> {
   await page.evaluate((times) => { for (let i = 0; i < times; i += 1) window.fake.read() }, times)
+  await later(page)
+}
+/** Which graphs say what the peaks over the bars are, or have the room for it, by what each is of. */
+const highestAt = (where: Locator): Promise<string[]> =>
+  where.locator('.peaks').evaluateAll((all) => all.map((one) => {
+    const { graph, part } = one.closest<HTMLElement>('[data-graph], [data-part]')!.dataset
+    return `${graph ?? part}${one.textContent!.trim() === 'Highest' ? '' : ', awaited'}`
+  }))
+/** Makes one of the two chips one that was never read, as a GPU that is asleep since before there is anything of it. */
+async function neverRead(page: Page, never: 'cput' | 'gput'): Promise<void> {
+  await page.evaluate((never) => window.fake.change((machines) => machines.map((machine) => {
+    const { history, system } = machine
+    const [column, chip] = never === 'gput' ? (['gt', 'gpuC'] as const) : (['ct', 'cpuC'] as const)
+    return { ...machine, system: system && { ...system, temp: system.temp && { ...system.temp, [chip]: null, gpuOff: true } }, history: { ...history, ...(history[column] && { [column]: history[column].map(() => null) }) } }
+  })), never)
+  await become(page, 'hidden')
+  await become(page, 'visible')
+  await sheet(page).locator(`[data-graph="${never}"] .plot path`).first().waitFor({ state: 'detached' })
   await later(page)
 }
 /** What the graph in `where` says to a screen reader, and the texts of each of these there. They are read at once:
@@ -4416,15 +4434,15 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       const before = await rest()
       assert.deepEqual(await peaked(), [0, 0, 0])
       await pressSettings(page)
-      assert.deepEqual(await choices(page, 'Show peaks'), ['Off true', 'On false'])
+      assert.deepEqual(await choices(page, 'Show highest'), ['Off true', 'On false'])
       const settings = page.locator('[data-layer="settings"]')
       const samples = settings.locator('.samples button')
       const [style, colours] = [samples.filter({ hasText: 'Bars' }), samples.filter({ hasText: 'Heatmap' })]
       assert.equal(await peaksIn(settings), 0)
-      await settings.getByRole('group', { name: 'Show peaks' }).getByRole('button', { name: 'On' }).click()
+      await settings.getByRole('group', { name: 'Show highest' }).getByRole('button', { name: 'On' }).click()
       // What they are is seen here, and not told.
       assert.deepEqual([await peaksIn(style), await peaksIn(colours), await peaksIn(samples.filter({ hasText: 'Lines' }))], [2, 6, 0])
-      assert.equal(await settings.locator('.card', { has: page.getByRole('heading', { name: 'Show peaks' }) }).innerText().then((text) => text.replace(/\s+/g, ' ').trim()), 'Show peaks Off On')
+      assert.equal(await settings.locator('.card', { has: page.getByRole('heading', { name: 'Show highest' }) }).innerText().then((text) => text.replace(/\s+/g, ' ').trim()), 'Show highest Off On')
       await later(page)
       assert.deepEqual(await rest(), before)
       const [cpu, gpu, memory] = await peaked()
@@ -4453,9 +4471,9 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
           assert.equal(await page.getByText('Highest').count(), 0)
           await pressSettings(page)
           const settings = page.locator('[data-layer="settings"]')
-          const looks = (): Promise<[off: boolean[], through: number]> => settings.getByRole('group', { name: 'Show peaks' }).evaluate((group) => [[...group.querySelectorAll('button')].map(({ disabled }) => disabled), Number(getComputedStyle(group).opacity)])
+          const looks = (): Promise<[off: boolean[], through: number]> => settings.getByRole('group', { name: 'Show highest' }).evaluate((group) => [[...group.querySelectorAll('button')].map(({ disabled }) => disabled), Number(getComputedStyle(group).opacity)])
           const [off, through] = await looks()
-          assert.deepEqual([await choices(page, 'Show peaks'), off], [[`Off ${!peaks}`, `On ${peaks}`], [true, true]])
+          assert.deepEqual([await choices(page, 'Show highest'), off], [[`Off ${!peaks}`, `On ${peaks}`], [true, true]])
           assert.ok(through < 0.7, String(through))
           const places = await placesOf(page, '[data-layer="settings"] .card')
           await settings.getByRole('button', { name: 'Bars', exact: true }).click()
@@ -4500,58 +4518,133 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     })
   }
 
-  test('what the peaks are is told once for each graph that has them, and for no other', async () => {
-    for (const [scene, host] of [['three', 'linux-amd'], ['three', 'local'], ['linux', 'local'], ['linux', 'server'], ['macs', 'local']] as const) {
-      await on(peaked({ ...at(host), scene }, { minutes: 360 }), async (page) => {
-        /** In each card: whether it has peaks, how many times that is said, and how many graphs side by side it is of. */
-        const cards = (): Promise<{ name: string; has: boolean; said: number; beside: number }[]> =>
-          front(page).evaluate((layer) => [...layer.querySelectorAll('.card')].map((card) => {
-            const isSeen = (one: Element): boolean => one.textContent === 'Highest' && one.getBoundingClientRect().width > 20
-            return { name: card.querySelector('h2')?.textContent ?? '', has: card.querySelector('.plot path.peak') !== null, said: [...card.querySelectorAll('span')].filter(isSeen).length, beside: Math.max(1, card.querySelectorAll('.beside > .one').length) }
-          }))
-        const check = async (where: string): Promise<void> => {
-          await front(page).locator('.card').first().waitFor()
-          await page.waitForFunction(() => !document.querySelector('[data-layer]:not([inert]) .plot') || document.querySelector('[data-layer]:not([inert]) .plot path'))
-          for (const { name, has, said, beside } of await cards()) assert.equal(said, has ? beside : 0, `${scene}/${host} ${where}, ${name}`)
-        }
-        await card(page, 'cpu').locator('path.peak').first().waitFor({ state: 'attached' })
-        await check('page')
-        for (const part of await page.locator('[data-layer="page"] [data-part]').evaluateAll((all) => all.map((card) => (card as HTMLElement).dataset.part!))) {
-          await card(page, part).locator('h2 button').first().click()
-          await sheet(page).locator(`main.tone-${part}`).waitFor()
-          await check(part)
-          await page.keyboard.press('Escape')
-          await sheet(page).waitFor({ state: 'detached' })
-        }
-      })
+  /** Opens the panel of each component of the page that is open, one after another. */
+  async function eachPanel(page: Page, look: (part: string) => Promise<void>): Promise<void> {
+    await card(page, 'cpu').locator('h2 button').first().click()
+    const parts = await sheet(page).locator('nav button').evaluateAll((all) => all.map((one) => one.getAttribute('aria-label')!))
+    for (const part of parts) {
+      await sheet(page).locator('nav').getByRole('button', { name: part, exact: true }).click()
+      await sheet(page).locator('h1', { hasText: part }).waitFor()
+      await page.waitForFunction(() => [...document.querySelectorAll('[data-layer="part"] .plot')].every((plot) => plot.querySelector('path')))
+      await look(part)
     }
-  })
+    await page.keyboard.press('Escape')
+    await sheet(page).waitFor({ state: 'detached' })
+  }
+  /** What fills up and a battery have no peaks. */
+  const NEVER = ['mem', 'pressure', 'bat', 'flow']
+  /** The first graph of a panel that was read and can have peaks, if there is one. A steady one has none for now, and says
+   *  what they are too: that would come and go. */
+  const firstRead = async (page: Page): Promise<string[]> =>
+    (await sheet(page).locator('[data-graph]:not(:has([data-graph])):has(.plot path)').evaluateAll((all) => all.map((one) => (one as HTMLElement).dataset.graph!))).filter((id) => id !== 'days' && !NEVER.includes(id)).slice(0, 1)
+
+  /** With both sides of each width at which something of a page changes. */
+  const EDGES = [...WIDTHS, 255, 261, 262, 280, 281]
+  /** From this width on, what the peaks are has room beside User and System. */
+  const ONE_LINE = 262
+  /** How tall each card of the page is at each width, and what goes under the graph of its processor. */
+  const tallAt = async (page: Page, widths: readonly number[]): Promise<{ width: number; cpu: number; others: string; words: string[]; apart: number[] }[]> => {
+    const all = []
+    for (const width of widths) {
+      await resize(page, width, 1_400)
+      all.push(await page.evaluate((width) => {
+        const cards = [...document.querySelectorAll<HTMLElement>('[data-layer="page"] [data-part]')]
+        const cpu = cards.find((card) => card.dataset.part === 'cpu')!
+        const said = [...cpu.querySelectorAll('.zone > ul > li')]
+        const boxes = said.map((one) => one.getBoundingClientRect())
+        return {
+          width,
+          cpu: cpu.getBoundingClientRect().height,
+          others: cards.filter((card) => card !== cpu).map((card) => `${card.dataset.part} ${card.getBoundingClientRect().height}`).join(),
+          words: said.map((one) => /User|System|Highest/.exec(one.textContent!)![0]),
+          // How far each is from the one before it, or -1 if it is in another line.
+          apart: boxes.slice(1).map((box, i) => (box.top === boxes[i]!.top ? Math.round(box.left - boxes[i]!.right) : -1))
+        }
+      }, width))
+    }
+    return all
+  }
+  /** What `tallAt` gives with the peaks and without them, compared. */
+  function assertAsTall(without: Awaited<ReturnType<typeof tallAt>>, all: Awaited<ReturnType<typeof tallAt>>, isDrawn: boolean, what: string): void {
+    for (const [i, { width, cpu, others, words, apart }] of all.entries()) {
+      const where = `${what}, ${width} px`
+      const isBeside = width >= ONE_LINE
+      assert.ok(others.split(',').length >= 4, others)
+      assert.equal(others, without[i]!.others, where)
+      assert.deepEqual([without[i]!.words, words], [['User', 'System'], isDrawn ? ['User', 'System', 'Highest'] : ['User', 'System']], where)
+      if (isDrawn) assert.deepEqual(apart, [16, isBeside ? 16 : -1], where)
+      if (isBeside || !isDrawn) assert.equal(cpu, without[i]!.cpu, where)
+    }
+  }
+
+  // One with no GPU, and one with four.
+  for (const [scene, host] of [['sparse', 'local'], ['gpus', 'four']] as const) {
+    // A palette changes no width and no panel: only the first is looked at where the styles change and in each panel, which
+    // is of one colour in one theme and goes by the height in the other. Lines and pixels have nothing to tell in any.
+    for (const [style, theme, palettes] of [['bars', 'dark', COLORS], ['bars', 'light', [...COLORS].reverse()], ['lines', 'dark', ['blue']], ['pixels', 'light', ['blue']]] as const) {
+      test(`what the peaks are is told once on the page, beside User and System, and once in each panel, and makes no other card taller: ${scene}/${host} in ${style}, in the ${theme} theme`, () =>
+        on({ ...having(at(host), { style }), scene, theme, height: 1_400, clock: 'stopped' }, async (page) => {
+          const isDrawn = style === 'bars'
+          for (const colors of palettes) {
+            const isFirst = colors === palettes[0]
+            const seen = []
+            for (const peaks of [false, true]) {
+              await choose(page, { colors, peaks })
+              await card(page, 'cpu').locator('.plot path').first().waitFor({ state: 'attached' })
+              seen.push(await tallAt(page, isFirst ? EDGES : [406]))
+            }
+            assertAsTall(seen[0]!, seen[1]!, isDrawn, colors)
+            assert.deepEqual(await highestAt(front(page)), isDrawn ? ['cpu'] : [], colors)
+            if (!isFirst) continue
+            let count = 0
+            await eachPanel(page, async (part) => {
+              const first = isDrawn ? await firstRead(page) : []
+              count += first.length
+              assert.deepEqual([await highestAt(front(page)), await named(front(page))], [first, first.length], `${part}, ${colors}`)
+            })
+            assert.ok(isDrawn ? count >= 3 : count === 0, String(count))
+          }
+        }))
+    }
+
+    for (const [minutes, widths, where] of [[30, Array.from({ length: 321 }, (_, i) => 240 + i), 'at any width'], [360, EDGES, 'where the styles change']] as const) test(`nor does it ${where}: ${scene}/${host} in ${minutes} minutes`, async () => {
+      const [without, all] = await Promise.all([false, true].map(async (peaks) => {
+        let seen: Awaited<ReturnType<typeof tallAt>> = []
+        await on(having({ ...at(host), scene, height: 1_400, clock: 'stopped' }, { peaks, minutes }), async (page) => {
+          await card(page, 'cpu').locator(peaks ? 'path.peak' : '.mean').first().waitFor({ state: 'attached' })
+          await later(page)
+          seen = await tallAt(page, widths)
+        })
+        return seen
+      }))
+      assertAsTall(without!, all!, true, `${minutes} minutes`)
+    })
+  }
+
+  for (const [scene, host] of [['three', 'linux-amd'], ['three', 'local'], ['linux', 'local'], ['linux', 'server'], ['macs', 'local'], ['sparse', 'basic']] as const) {
+    test(`what the peaks are is told once on the page and in each panel, also where User and System are not told apart: ${scene}/${host} in six hours`, () =>
+      on(peaked({ ...at(host), scene }, { minutes: 360 }), async (page) => {
+        await card(page, 'cpu').locator('path.peak').first().waitFor({ state: 'attached' })
+        assert.deepEqual([await highestAt(front(page)), await named(front(page))], [['cpu'], 1])
+        await eachPanel(page, async (part) => {
+          const first = await firstRead(page)
+          assert.deepEqual([await highestAt(front(page)), await named(front(page))], [first, first.length], part)
+        })
+      }))
+  }
 
   /** How many times it is said what the peaks are: not how high they got, "Highest, 12:03". */
   const named = (where: Locator): Promise<number> => where.getByText('Highest', { exact: true }).count()
 
-  test('what the peaks are is not told of what was never read, but by the others of its card, whichever they are', async () =>
-    void (await Promise.all(([['gput', 'cput'], ['cput', 'gput']] as const).map(([never, other]) => on(peaked({ ...at('local', 'temperature'), scene: 'linux', clock: 'stopped' }), async (page) => {
-      const graphOf = (id: string): Locator => sheet(page).locator(`[data-graph="${id}"]`)
-      await graphOf(never).locator('path.peak').first().waitFor({ state: 'attached' })
-      // As a GPU that is asleep since before there is anything of it.
-      await page.evaluate((never) => window.fake.change((machines) => machines.map((machine) => {
-        const { history, system } = machine
-        const [column, chip] = never === 'gput' ? (['gt', 'gpuC'] as const) : (['ct', 'cpuC'] as const)
-        return { ...machine, system: system && { ...system, temp: system.temp && { ...system.temp, [chip]: null, gpuOff: true } }, history: { ...history, ...(history[column] && { [column]: history[column].map(() => null) }) } }
-      })), never)
-      await become(page, 'hidden')
-      await become(page, 'visible')
-      await graphOf(never).locator('.plot path').first().waitFor({ state: 'detached' })
-      await later(page)
-      assert.deepEqual([await named(graphOf(never)), await named(graphOf(other))], [0, 1], never)
-      await page.keyboard.press('Escape')
-      await sheet(page).waitFor({ state: 'detached' })
-      await later(page)
-      assert.equal(await named(card(page, 'temperature')), 1, never)
+  test('what the peaks are is told by the next graph of a panel when the first was never read', async () =>
+    void (await Promise.all((['gput', 'cput'] as const).map((never) => on(peaked({ ...at('local', 'temperature'), scene: 'linux', clock: 'stopped' }), async (page) => {
+      await sheet(page).locator('[data-graph="gput"] path.peak').first().waitFor({ state: 'attached' })
+      assert.deepEqual(await highestAt(sheet(page)), ['cput'])
+      await neverRead(page, never)
+      assert.deepEqual([await highestAt(sheet(page)), await named(sheet(page))], [[never === 'cput' ? 'gput' : 'cput'], 1], never)
     })))))
 
-  test('nor while the six hours are on their way, and nothing moves as they come', () =>
+  test('nor is it told while the six hours are on their way, and nothing moves as they come', () =>
     on({ ...peaked({ ...at('linux-amd'), clock: 'stopped' }), height: 2_600 }, async (page) => {
       await card(page, 'cpu').locator('path.peak').first().waitFor({ state: 'attached' })
       await answers(page, 'fleet.minutes', 'late')
@@ -4561,22 +4654,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       const before = await placesOf(page, '[data-layer="page"] :is([data-part], .plot)')
       await page.evaluate(() => window.answer())
       await card(page, 'cpu').locator('path.peak').first().waitFor({ state: 'attached' })
-      assert.ok((await named(front(page))) >= 6)
+      assert.equal(await named(front(page)), 1)
       assert.deepEqual(await placesOf(page, '[data-layer="page"] :is([data-part], .plot)'), before)
-    }))
-
-  test('nor beside the cores while theirs are', () =>
-    on(peaked({ ...at('linux-amd', 'cpu'), clock: 'stopped' }), async (page) => {
-      const cores = page.locator(coresCard)
-      await cores.locator('path.peak').first().waitFor({ state: 'attached' })
-      assert.equal(await named(cores), 1)
-      await answers(page, 'fleet.coreMinutes', 'late')
-      await cover(page, '6 hours')
-      await later(page)
-      assert.deepEqual([await named(cores), await peaksIn(cores)], [0, 0])
-      await page.evaluate(() => window.answer())
-      await cores.locator('path.peak').first().waitFor({ state: 'attached' })
-      assert.equal(await named(cores), 1)
     }))
 
   for (const [how, peaks] of [['with the peaks', true], ['without them', false]] as const) for (const [scene, host, minutes, time] of [['linux', 'local', 30, /^30\smin$/], ['laptops', 'laptop', 360, /^\dh\s\d+m$/], ['three', 'linux-amd', 5, /^5\smin$/]] as const) {
@@ -4590,8 +4669,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
           await resize(page, width, 1_400)
           wrong.push(...(await page.evaluate(async (width) => {
             const cards = [...document.querySelectorAll<HTMLElement>('[data-layer="page"] [data-part]')].filter((card) => ['cpu', 'power', 'network', 'disk'].includes(card.dataset.part!))
-            /** How tall each card is, and where its graph is and it says what the peaks are. */
-            const tall = (): string => cards.map((card) => [card.getBoundingClientRect().height, ...[...card.querySelectorAll('.plot, .zone > ul .swatch.peak')].map((one) => { const { x, y } = one.getBoundingClientRect(); return [x, y].map(Math.round) })].join('/')).join()
+            /** How tall each card is, where its graph is and in which line it says what the peaks are: along it, that goes after two figures. */
+            const tall = (): string => cards.map((card) => [card.getBoundingClientRect().height, ...[...card.querySelectorAll('.plot, .zone > ul .swatch.peak')].map((one) => { const { x, y } = one.getBoundingClientRect(); return (one.matches('.plot') ? [x, y] : [y]).map(Math.round) })].join('/')).join()
             const textsOf = (all: Iterable<Element>): Text[] => [...all].flatMap((one) => {
               const [walk, texts] = [document.createTreeWalker(one, NodeFilter.SHOW_TEXT), [] as Text[]]
               while (walk.nextNode()) texts.push(walk.currentNode as Text)
@@ -4687,7 +4766,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
           await card(page, 'network').locator('.down path.peak').first().waitFor({ state: 'attached' })
           assert.ok((await card(page, 'cpu').locator('.mean.over').count()) > 1)
           const [drawn, marks] = [await colours(page.locator('[data-layer="page"] path.peak'), 'fill'), await colours(page.locator('[data-layer="page"] .swatch.peak'), 'backgroundColor')]
-          assert.ok(drawn.length > 5 && marks.length > 4, `${drawn.length} and ${marks.length}`)
+          assert.ok(drawn.length > 5 && marks.length === 1, `${drawn.length} and ${marks.length}`)
           greys.push(...drawn, ...marks)
         }
         // What is see-through twice can be a hair from what is so once.
@@ -7417,6 +7496,40 @@ describe('a stretch of a graph', { concurrency: AT_ONCE }, () => {
           await page.mouse.move(2, 2)
           assert.deepEqual([await saidBy(one), await said(one.locator('.plot')), await card(one), await others(id)], [before, heard, shape, rest])
         }
+      }))
+  }
+
+  for (const [scene, host, part, id, never] of [['three', 'linux-amd', 'cpu', 'tot'], ['gpus', 'four', 'gpu', 'gpu'], ['sparse', 'local', 'network', 'network'], ['linux', 'local', 'temperature', 'cput'], ['linux', 'local', 'temperature', 'gput', 'cput']] as const) {
+    test(`what the peaks are stays under the same graph with another period, a stretch or a new reading: ${scene}/${host} ${part}${never ? `, with no ${never}` : ''}`, () =>
+      on(having({ ...at(host, part), scene, clock: 'stopped' }, { peaks: true }), async (page) => {
+        await graphOf(page, id).locator('path.peak').first().waitFor({ state: 'attached' })
+        if (never) await neverRead(page, never)
+        const check = async (when: string, how = ''): Promise<void> => assert.deepEqual(await highestAt(sheet(page)), [id + how], when)
+        await check('at first')
+        const seenIn = async (time: string): Promise<void> => {
+          await check(time)
+          await drag(page, graphOf(page, id), 0.32, 0.62)
+          await check(`${time}, with a stretch`)
+          await cross(graphOf(page, id)).click()
+          await check(`${time}, with all of it again`)
+          // What was never read would be there with the next reading.
+          if (!never) await read(page, 3)
+          await check(`${time}, with new readings`)
+        }
+        for (const time of ['5 min', '15 min', '30 min']) {
+          await cover(page, time)
+          await later(page)
+          await seenIn(time)
+        }
+        await answers(page, 'fleet.minutes', 'late')
+        await cover(page, '6 hours')
+        await later(page)
+        await check('6 hours, on their way', ', awaited')
+        // The minutes before have what this one never had in the half hour.
+        if (never) return
+        await page.evaluate(() => window.answer())
+        await graphOf(page, id).locator('path.peak').first().waitFor({ state: 'attached' })
+        await seenIn('6 hours')
       }))
   }
 

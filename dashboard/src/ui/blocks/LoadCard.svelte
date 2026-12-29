@@ -13,8 +13,8 @@
   import Extremes from './Extremes.svelte'
   import Title from './Title.svelte'
 
-  type Props = { block: LoadBlock; stretches: Stretches; whose: Whose; look: Look; period: number; now: number }
-  let { block, stretches, whose, look, period, now }: Props = $props()
+  type Props = { block: LoadBlock; stretches: Stretches; /** It says what the peaks over its bars are. */ highest: boolean; whose: Whose; look: Look; period: number; now: number }
+  let { block, stretches, highest, whose, look, period, now }: Props = $props()
 
   const { chart, pair, height, loads, groups } = $derived(block)
   let reads = $state.raw<Read[] | null>(null)
@@ -31,8 +31,8 @@
 
 <section class="card" data-graph={chart.id}>
   <Title title={chart.title} {note} {figure} chosen={toldOver(chosen, chooser.isHere)} read={read !== null} onclear={() => chooser.choose(null)} />
-  <ChartArea drawn={pair ?? chart} axes {height} {whose} {look} {period} {now} keyed={pair !== null} onread={(next) => (reads = next)} {chooser} {heard} />
-  {#if pair}<div class="parts"><Parts {pair} reads={reads ?? means} {look} /></div>{/if}
+  <ChartArea drawn={pair ?? chart} axes {height} {whose} {look} {period} {now} highest={highest && !pair} onread={(next) => (reads = next)} {chooser} {heard} />
+  {#if pair}<div class="parts"><Parts {pair} reads={reads ?? means} {look} {highest} /></div>{/if}
   {#if loads.length}<div class="cores"><CoresNow {loads} {groups} {look} numbered onout={(out) => (core = out)} /></div>{/if}
   <Extremes {chart} {been} />
 </section>

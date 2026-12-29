@@ -7,7 +7,7 @@
   import type { Part } from '../model/host.ts'
   import { panelOf, partsOf } from '../model/page.ts'
   import { wrongOf } from '../model/story.ts'
-  import { graphsIn } from '../model/view.ts'
+  import { graphsIn, highestIn } from '../model/view.ts'
   import { say } from '../text/index.ts'
   import Block from './blocks/Block.svelte'
   import Cores from './blocks/Cores.svelte'
@@ -40,6 +40,7 @@
   const whose = $derived({ part: title, host: name })
   /** Whether there is a graph of a time that can be chosen. */
   const timed = $derived(view.blocks.some(({ kind }) => kind === 'graph' || kind === 'pair' || kind === 'load'))
+  const highest = $derived(highestIn(look, view.blocks))
   const key = $derived(`${machine.id} ${part}`)
   /** What is chosen in its graphs goes with them. */
   const stretches = $derived.by(() => {
@@ -81,11 +82,11 @@
     {#if host.coming}<Coming card height={300} age={host.coming} />{/if}
     {#each view.blocks as block, i (`${i} ${block.kind}`)}
       {#if block.kind === 'graph'}
-        <GraphCard {block} {stretches} {whose} {look} {period} {now} />
+        <GraphCard {block} {stretches} {highest} {whose} {look} {period} {now} />
       {:else if block.kind === 'pair'}
-        <PairCard pair={block.pair} height={block.height} {stretches} {whose} {look} {period} {now} />
+        <PairCard pair={block.pair} height={block.height} {stretches} highest={block.pair.id === highest} {whose} {look} {period} {now} />
       {:else if block.kind === 'load'}
-        <LoadCard {block} {stretches} {whose} {look} {period} {now} />
+        <LoadCard {block} {stretches} highest={block.chart.id === highest} {whose} {look} {period} {now} />
       {:else if block.kind === 'cores'}
         <Cores {block} {panel} {look} {period} {now} />
       {:else if block.kind === 'days'}

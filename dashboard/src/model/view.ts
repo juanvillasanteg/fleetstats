@@ -121,10 +121,11 @@ type Titled = { title?: Note; note?: Note; figure?: Figure }
 export type Block =
   /** In a panel, `also` is another of the same thing, under it in its card, and `rows` is what more there is to tell
    *  of that. `brief`: only what it is at, and not what it has been. */
-  | { kind: 'graph'; chart: Chart; /** With its hours and its scale. */ axes: boolean; height: number; also?: Chart; rows?: Row[]; brief?: true }
+  | { kind: 'graph'; chart: Chart; /** With its hours and its scale. */ axes: boolean; height: number; /** On a card: it says what the peaks over its bars are. */ highest?: true; also?: Chart; rows?: Row[]; brief?: true }
   /** On a card: whether its figure is this graph's, what is told of each series under it, which is what
-   *  it is at or how much it has moved, and whether it has its hours and its scale. */
-  | { kind: 'pair'; pair: Pair; height: number; leads?: true; under?: 'now' | 'moved'; axes?: true }
+   *  it is at or how much it has moved, and whether it has its hours and its scale, and says
+   *  what the peaks over its bars are. */
+  | { kind: 'pair'; pair: Pair; height: number; leads?: true; under?: 'now' | 'moved'; axes?: true; highest?: true }
   /** Two graphs side by side, each with its figure. */
   | { kind: 'beside'; charts: Chart[] }
   /** One under another, each in a row with its name and its figure. */
@@ -148,13 +149,15 @@ export type Block =
 
 /** What the graph of each day goes by. */
 export const BY_DAY = 'days'
-/** What each graph with hours or days in a panel goes by. */
-export const graphsIn = (blocks: readonly PanelBlock[]): string[] =>
-  blocks.flatMap((block) => {
-    if (block.kind === 'graph') return [block.chart.id, ...(block.also ? [block.also.id] : [])]
-    if (block.kind === 'pair') return [block.pair.id]
-    return block.kind === 'load' ? [block.chart.id] : block.kind === 'days' ? [BY_DAY] : []
+/** Each graph with hours in a panel, from its top. */
+const drawnIn = (blocks: readonly PanelBlock[]): (Chart | Pair)[] =>
+  blocks.flatMap((block): (Chart | Pair)[] => {
+    if (block.kind === 'graph') return [block.chart, ...(block.also ? [block.also] : [])]
+    if (block.kind === 'pair') return [block.pair]
+    return block.kind === 'load' ? [block.chart] : []
   })
+/** What each graph with hours or days in a panel goes by. */
+export const graphsIn = (blocks: readonly PanelBlock[]): string[] => [...drawnIn(blocks).map(({ id }) => id), ...(blocks.some(({ kind }) => kind === 'days') ? [BY_DAY] : [])]
 
 /** What only a panel has: the processor, the cores over time, seen in one of two ways, what the network has
  *  moved each day, and every process, in a list. */
@@ -327,9 +330,9 @@ export type Whose = { part: string; host: string }
 
 /** How high a small graph is, on a card. */
 const SMALL = 54
-export const graph = (chart: Chart | null, height: number): Block[] => (chart ? [{ kind: 'graph', chart, axes: true, height }] : [])
+export const graph = (chart: Chart | null, height: number, onCard: { highest?: true } = {}): Block[] => (chart ? [{ kind: 'graph', chart, axes: true, height, ...onCard }] : [])
 export const smallGraph = (chart: Chart | null): Block[] => (chart ? [{ kind: 'graph', chart, axes: false, height: SMALL }] : [])
-export const pairGraph = (pair: Pair | null, { height = SMALL, ...onCard }: { height?: number; leads?: true; under?: 'now' | 'moved'; axes?: true } = {}): Block[] => (pair ? [{ kind: 'pair', pair, height, ...onCard }] : [])
+export const pairGraph = (pair: Pair | null, { height = SMALL, ...onCard }: { height?: number; leads?: true; under?: 'now' | 'moved'; axes?: true; highest?: true } = {}): Block[] => (pair ? [{ kind: 'pair', pair, height, ...onCard }] : [])
 
 /** What is being read off a drawing, in place of what is now: a figure and what goes beside it. */
 export type Out = { figure: Figure; note: Note; battery?: Cell }
@@ -362,6 +365,8 @@ export function peaksOf({ peaks }: Look, charts: readonly Chart[]): Peaks | null
   if (all.some(({ range }) => range)) return 'named'
   return all.some(({ series }) => series.awaited) ? 'awaited' : null
 }
+/** Which graph of a panel says it: the first that has something to say, or will have it when what is on its way comes. */
+export const highestIn = (look: Look, blocks: readonly PanelBlock[]): string | null => drawnIn(blocks).find((drawn) => peaksOf(look, chartsOf(drawn)))?.id ?? null
 
 /** What a series is at as text: now, or in the stretch being read. */
 export function valueOf(chart: Chart, read?: Read, how: 'show' | 'short' = 'show'): string {

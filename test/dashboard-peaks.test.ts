@@ -5,7 +5,7 @@ import { shapesOf, type Shape, type Spec } from '../dashboard/src/charts/plan.ts
 import { NOTHING, type Series } from '../dashboard/src/charts/slots.ts'
 import type { Fleet } from '../dashboard/src/model/fleet.ts'
 import { divideAll, layersOf, plainSpec, withPeaks, type Divided } from '../dashboard/src/model/graph.ts'
-import { chart, peaksOf } from '../dashboard/src/model/view.ts'
+import { chart, graph, highestIn, peaksOf, type Chart } from '../dashboard/src/model/view.ts'
 import { MINUTE_MS } from '../src/history.ts'
 
 const SEC = 1_000
@@ -107,15 +107,31 @@ describe('how high two parts got', () => {
   })
 })
 
+const steady = readings(() => 20)
+/** Not in the last 10 minutes. */
+const before = readings((i) => (i < 120 ? null : 20))
+const of = (id: string, series: Series, minutes = 30, fills = false): Chart => chart(id, series, { period: minutes * MIN, now: HOUR } as Fleet, { title: '', now: null, fills })
+
 test('what the peaks are is told where any of some graphs was read in this time, though it has none, and has its room while that is on its way', () => {
   const told = (all: readonly Series[], { peaks = true, minutes = 30, fills = false } = {}) =>
-    peaksOf({ style: 'bars', heat: false, peaks }, all.map((series, i) => chart(`${i}`, series, { period: minutes * MIN, now: HOUR } as Fleet, { title: '', now: null, fills })))
-  const steady = readings(() => 20)
+    peaksOf({ style: 'bars', heat: false, peaks }, all.map((series, i) => of(`${i}`, series, minutes, fills)))
   assert.deepEqual([told([steady]), told([NOTHING]), told([NOTHING, steady]), told([steady, NOTHING]), told([])], ['named', null, 'named', 'named', null])
   assert.deepEqual([told([{ ...steady, awaited: true }]), told([{ ...steady, awaited: true }, NOTHING])], ['awaited', 'awaited'])
   // It was read, but longer ago than what is looked at.
-  assert.equal(told([readings((i) => (i < 120 ? null : 20))], { minutes: 5 }), null)
+  assert.equal(told([before], { minutes: 5 }), null)
   assert.deepEqual([told([steady], { peaks: false }), told([steady], { fills: true })], [null, null])
+})
+
+test('what the peaks are is told by the first graph of a panel that was read in this time, and stays there while more is on its way', () => {
+  const at = (all: readonly Chart[], look = { peaks: true }) => highestIn({ style: 'bars', heat: false, ...look }, all.flatMap((one) => graph(one, 100)))
+  const second = of('b', steady)
+  assert.deepEqual([at([of('a', steady), second]), at([of('a', NOTHING), second]), at([of('a', steady, 30, true), second]), at([of('a', NOTHING)]), at([])], ['a', 'b', 'b', null, null])
+  assert.equal(at([of('a', steady), second], { peaks: false }), null)
+  // From half an hour to six, and once they are here.
+  assert.deepEqual([at([of('a', before), second]), at([of('a', { ...before, awaited: true }, 360), of('b', { ...steady, awaited: true }, 360)]), at([of('a', before, 360), of('b', steady, 360)])], ['a', 'a', 'a'])
+  assert.equal(at([of('a', before, 5), of('b', steady, 5)]), 'b', 'there is nothing under which to say it')
+  const [first, also] = [of('a', NOTHING), of('b', steady)]
+  assert.equal(highestIn({ style: 'bars', heat: false, peaks: true }, [{ kind: 'graph', chart: first, axes: true, height: 100, also }]), 'b')
 })
 
 describe('the peak over a bar', () => {
