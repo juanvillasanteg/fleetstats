@@ -355,6 +355,28 @@ describe('cadence', () => {
     assert.equal(t.poller.paced(), false)
   })
 
+  test('what powers this computer is watched while a panel goes by it, whatever machine it shows', async () => {
+    const t = setup({ envs: [{ id: 'env-a', name: 'A', runtimeId: 'rt-a' }] })
+    t.poller.heartbeat()
+    await t.drain()
+    const calls = t.cli.calls.length
+    const told = (view: Parameters<typeof t.poller.setView>[0]): unknown[] => {
+      t.poller.setView(view)
+      return ['local', 'env-a'].map((id) => t.poller.watchedAs(id))
+    }
+    assert.deepEqual(told(null), [{ every: 5_000, power: false }, { every: 5_000, power: false }])
+    assert.deepEqual(told({ id: null, intervalMs: 2_000 }), [{ every: 2_000, power: false }, { every: 2_000, power: false }])
+    await t.drain()
+    const read = t.cli.calls.length
+    assert.deepEqual(told({ id: null, intervalMs: 2_000, power: true }), [{ every: 2_000, power: true }, { every: 2_000, power: false }])
+    await t.drain()
+    assert.ok(read >= calls)
+    assert.equal(t.cli.calls.length, read, 'which is no reason to read any of them again')
+    assert.deepEqual(told({ id: 'env-a', intervalMs: 10_000, power: true }), [{ every: undefined, power: true }, { every: 10_000, power: false }])
+    t.time.advance(FAST_LINGER_MS + 1_000)
+    assert.deepEqual(t.poller.watchedAs('local'), { every: undefined, power: false }, 'no panel is open')
+  })
+
   test('a machine read through the CLI is never read faster than every 2 s, whatever a panel asks', async () => {
     const t = setup({ envs: [{ id: 'env-a', name: 'A', runtimeId: 'rt-a' }] })
     t.poller.heartbeat()

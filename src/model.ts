@@ -847,8 +847,8 @@ export type CliInfo = {
 export type FleetThresholds = { cpu: HealthThresholds; memory: HealthThresholds; ramUsedBusy?: number }
 
 /** What a panel is showing (one machine, or with a null `id` every machine) and how often it wants
- *  it read. */
-export type Showing = { id: string | null; intervalMs: number }
+ *  it read. `power`: it goes by what powers this computer too, and has to know in some seconds that it is another. */
+export type Showing = { id: string | null; intervalMs: number; power?: boolean }
 
 export type FleetSnapshot = {
   v: 1

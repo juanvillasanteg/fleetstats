@@ -48,7 +48,7 @@ export const MAX_PROCESSES = 8_000
  *  every 2 minutes keeps an unattended Mac's whole sampling under about 1% of one core. */
 export const SLOW_TOP_SECONDS = 120
 /** The fast stream, while a panel keeps asking for this computer's list: Activity Monitor's own
- *  default update interval. */
+ *  default update interval, or the pace of the panel when that is slower. */
 export const FAST_TOP_SECONDS = 5
 /** The fast stream stops this long after the last request. */
 export const FAST_TOP_LINGER_MS = 20_000
@@ -217,7 +217,7 @@ const realTimers: Timers = {
  * ends by itself. Should the worker die, `top` ends at its next write, on the broken pipe.
  */
 export class TopStream {
-  readonly intervalMs: number
+  private intervalMs: number
   private readonly quietMs: number
   private readonly spawnTop: SpawnTop
   private readonly timers: Timers
@@ -233,6 +233,7 @@ export class TopStream {
   private latestSample: TopSample | null = null
   private waiters: (() => void)[] = []
   private running = false
+  private passesFirst = false
 
   constructor(seconds: number, deps: { spawnTop?: SpawnTop; timers?: Timers; mono?: () => number; wall?: () => number; quietMs?: number } = {}) {
     this.intervalMs = Math.max(1, Math.round(seconds)) * 1000
@@ -251,8 +252,15 @@ export class TopStream {
     return this.latestSample
   }
 
-  start(): void {
-    if (this.running) return
+  /** `seconds`: another time between its samples from now on. */
+  start(seconds = this.intervalMs / 1_000): void {
+    const isAsBefore = seconds * 1_000 === this.intervalMs
+    this.intervalMs = seconds * 1_000
+    // One that is about to start again has it then.
+    if (this.running && (isAsBefore || this.restart !== null)) return
+    if (this.running) this.kill()
+    // The first sample says nothing of the energy: until the second one, what there was stands.
+    this.passesFirst = this.latestSample !== null
     this.running = true
     this.spawn()
   }
@@ -336,7 +344,8 @@ export class TopStream {
       this.scheduleRestart()
       return
     }
-    this.latestSample = { at: this.mono(), wallAt: this.wall(), index: this.index, intervalMs: this.intervalMs, rows }
+    if (!this.passesFirst) this.latestSample = { at: this.mono(), wallAt: this.wall(), index: this.index, intervalMs: this.intervalMs, rows }
+    this.passesFirst = false
     this.index += 1
     this.restartDelay = TOP_RESTART_MIN_MS
     this.armStall()
@@ -540,10 +549,11 @@ export class ProcessSampler {
 
   /** Every process on this computer, for a panel: `ps` at most every LIST_CACHE_MS, with the fast
    *  stream's footprints. On the first request the fast stream's first sample (about 2 s) is
-   *  waited for unless the slow stream already has one. Null when `ps` cannot be read. */
-  async localTable(): Promise<ProcessTable | null> {
+   *  waited for unless the slow stream already has one. Null when `ps` cannot be read. `every`: the
+   *  pace of that panel, ms. */
+  async localTable(every = 0): Promise<ProcessTable | null> {
     if (!this.supported) return null
-    this.keepFastRunning()
+    this.keepFastRunning(Math.max(FAST_TOP_SECONDS, Math.round(every / 1_000)))
     if (!this.fast.latest() && !this.slow.latest()) await this.fast.nextSample(this.firstSampleWaitMs)
     return this.tableNow()
   }
@@ -566,8 +576,8 @@ export class ProcessSampler {
     this.fast.stop()
   }
 
-  private keepFastRunning(): void {
-    this.fast.start()
+  private keepFastRunning(seconds: number): void {
+    this.fast.start(seconds)
     this.timers.clearTimeout(this.fastTimer)
     this.fastTimer = this.timers.setTimeout(() => {
       this.fastTimer = null

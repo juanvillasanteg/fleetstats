@@ -1111,7 +1111,7 @@ export class LinuxSystemReader {
     if (due(this.diskIoTriedAt, now, SYSTEM_CADENCE.diskIoMs)) jobs.push(this.part('disk', () => this.readDiskIo(now)))
     if (this.speed.base === null && due(this.baseTriedAt, now, SPEED_RETRY_MS)) jobs.push(this.part('base', () => this.readBase(now)))
     // On WSL the GPU waits for this one, which says whether it is to be asked.
-    const battery = due(this.batteryTriedAt, now, this.batteryQuick ? batteryCadenceOf(watched) : SYSTEM_CADENCE.batteryMs) ? this.part('battery', () => this.readBattery(now)) : null
+    const battery = due(this.batteryTriedAt, now, batteryCadenceOf(this.batteryQuick ? watched : {})) ? this.part('battery', () => this.readBattery(now)) : null
     jobs.push(battery)
     // While a panel shows this machine, the battery, the GPU and the temperatures are read more often:
     // the first two only if their last read was quick (nvidia-smi takes seconds where it has to wake the

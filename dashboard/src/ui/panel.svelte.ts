@@ -17,7 +17,7 @@ import { loadPrefs, savePrefs, storeOf, type Place, type Prefs } from '../data/p
 import { orcaSetting, type SettingLine } from '../data/setting.ts'
 import { sshLine, type SshLine } from '../data/ssh.ts'
 import { comingOf, withRoom, type Room } from '../model/coming.ts'
-import { isSaving, paceOf, powerOf, UNKNOWN, type Power } from '../model/energy.ts'
+import { isSaving, paceFor, powerNow, type Power } from '../model/energy.ts'
 import { arrange, reordered, type Fleet, type Machine } from '../model/fleet.ts'
 import { cardOf, type Card, type Part } from '../model/host.ts'
 import { moreOf, type More } from '../model/add.ts'
@@ -87,11 +87,12 @@ export class Panel {
   /** Orca's own word goes before that of a reading, which can be from before it was changed. Null while neither
    *  has come. */
   fahrenheit: boolean | null = $derived(this.#unit ?? this.#ready?.fahrenheit ?? null)
-  #power: Power = $state.raw(UNKNOWN)
-  hasBattery = $derived(this.#power.battery)
-  saving = $derived(isSaving(this.prefs.saving, this.#power))
+  power: Power = $state('none')
+  saving = $derived(isSaving(this.prefs.saving, this.power))
   /** How often what is on screen is read, asked for and drawn, ms. */
-  pace = $derived(paceOf(this.prefs.rate, this.saving))
+  pace = $derived(paceFor(this.prefs.rate, this.saving))
+  /** Whether that is slower than this computer and its paired hosts are read: each time there is more than one reading. */
+  #slow = $derived(this.pace > CORE_STEP_MS)
   #period = $derived(this.prefs.minutes * MINUTE)
   /** Whether more is looked at than what every reading comes with. */
   #long = $derived(this.#period > HISTORY_WINDOW_MS)
@@ -150,6 +151,8 @@ export class Panel {
 
   /** The newest list of processes, and whose it is. */
   #answer: ProcessAnswer | null = $state.raw(null)
+  /** One that has come since at a slow pace, for when all the rest is drawn. */
+  #next: ProcessAnswer | null = null
   /** Until when it says how the host is, in the time of what is on screen: while the readings are paused, that
    *  does not go on. */
   #recent = 0
@@ -177,8 +180,8 @@ export class Panel {
   #traffic: { id: string; days: DayTotals | null } | null = $state.raw(null)
   counting: string | null = $derived(this.place?.part === 'network' ? this.place.machine.id : null)
   /** Which history the worker has of the cores and the GPUs: another one, or one filled in further back, is asked for
-   *  anew. So it is each time when what is on screen goes slower than it is read: there is more than the last reading. */
-  history = $derived(`${this.#ready?.run} ${this.#ready?.historyRev} ${this.pace > CORE_STEP_MS ? this.now : ''}`)
+   *  anew. So is it each time that there are readings which came in no post. A host over SSH is read with each. */
+  history = $derived(`${this.#ready?.run} ${this.#ready?.historyRev} ${this.#slow && !this.place?.machine.ssh ? this.now : ''}`)
 
   /** A host with all that its page and its panels are worked out from. */
   hostOf(machine: Machine, by: Host['by'] = 'cpu'): Host {
@@ -209,8 +212,13 @@ export class Panel {
   nameProcesses(id: string): () => void {
     const every = Math.max(PROCESSES_MS, this.pace)
     untrack(() => this.#awaitProcesses())
+    this.#next = null
+    const since = untrack(() => this.now)
     const stop = this.#feed.watchProcesses(id, every, (answer) => {
-      this.#answer = answer
+      const shown = this.#answer
+      const isNew = shown?.machineId === id && shown.state === 'ok' && (shown.takenAt ?? 0) >= since
+      if (this.#slow && isNew && answer.state === 'ok') this.#next = answer
+      else this.#answer = answer
       this.#recent = this.now + LIST_TIMES * every
       if (answer.state === 'ok') this.#list.end()
       else this.#list.begin()
@@ -279,10 +287,11 @@ export class Panel {
       if (view.ready && this.#ready && view.fahrenheit !== this.#ready.fahrenheit) this.unit.check()
       this.view = view
       this.now = now
+      if (this.#next) [this.#answer, this.#next] = [this.#next, null]
       this.#gpus.record(view.machines, this.drawing)
       this.#look()
       if (view.ready) {
-        this.#power = powerOf(view.machines, this.#power)
+        this.power = powerNow(view.machines, this.power)
         this.#feed.watch(this.#watching())
       }
       if (isListed(view)) this.#forget()
@@ -335,7 +344,7 @@ export class Panel {
   }
   /** One host at a time is read at the pace asked for; on the overview, all of them. */
   #watching() {
-    return { id: this.host, intervalMs: this.pace }
+    return { id: this.host, intervalMs: this.pace, ...(this.prefs.saving === 'battery' && { power: true }) }
   }
 
   /** Asks for what a longer time needs of the hosts on screen, when it is not here or not up to date. The

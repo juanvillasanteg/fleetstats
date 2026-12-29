@@ -16,8 +16,8 @@
 // - Reads keep their own beat: a 10 s interval reads every 10 s, however long each call takes.
 // - A paired host with the plugin writes a line every 5 s. Where a panel wants it that often or more,
 //   it is asked when its next line should be there, and not in between (`nextLineAt`).
-// - Where a panel wants what it shows more seldom, as it does to save energy, all of it is read at the
-//   same time and posted once (`postAt`), but for what somebody is waiting for (`hurry`).
+// - Where a panel wants what it shows more seldom, as it does to save energy, all that is read of it is
+//   posted once each time (`postAt`), but for what somebody is waiting for (`hurry`).
 // - A beacon is judged as each read of its log comes back. Between reads it stays as current as
 //   this desktop's own schedule allows (`beaconAllowance`), and no longer once a call fails.
 // - `now` is the worker's steady clock (src/worker.ts), which a wall-clock step never moves back.
@@ -92,9 +92,8 @@ const LINE_DRIFT_MS = 10
  *  read takes that is not slow. */
 const HURRY_MS = 5_000
 /** How much sooner than a slow pace a post may go, if everything on screen has been read again, and how much later it
- *  goes without what has not. Sooner than this computer reads itself again, it would go with that alone. */
-const ROUND_EARLY_MS = 4_000
-const ROUND_LATE_MS = 2_000
+ *  goes without what has not. With more than this, this computer's own readings would each have one. */
+const ROUND_SLACK_MS = 4_000
 /** History keeps at most one reading per this long, so its 30 minutes fit at any pace
  *  (HISTORY_MAX_POINTS). A panel's figures still follow every reading. */
 export const HISTORY_MIN_STEP_MS = 500
@@ -308,9 +307,7 @@ type Slot = {
   diagFed: number | null
   /** The newest process line from the worker run its beacons come from. */
   processes: RemoteProcessLine | null
-  /** Since when a panel has been asking for its processes, when it last did, and when an SSH read last asked the
-   *  machine. */
-  processesWantedSince: number
+  /** When a panel last asked for its processes, and when an SSH read last asked the machine. */
   processesWantedAt: number
   processesAskedAt: number
 }
@@ -385,26 +382,26 @@ export class FleetPoller {
    * VIEW_INTERVAL_MIN_MS and VIEW_INTERVAL_MAX_MS. While one machine is shown alone, the others,
    * which nobody is looking at, are read as while no panel is open: at the slow interval, their
    * memory still watched. A null view is a panel that does not say: every machine at the fast
-   * interval. What just came on screen is read at once, and so is all of it as the pace becomes a slow one,
-   * for it to be read at the same time from then on.
+   * interval. What just came on screen is read at once.
    */
   setView(view: Showing | null): void {
     const before = this.view
     const slot = view && view.id !== null ? this.slots.get(view.id) : undefined
     const next =
       view && Number.isFinite(view.intervalMs)
-        ? { id: slot ? slot.id : null, intervalMs: Math.min(VIEW_INTERVAL_MAX_MS, Math.max(VIEW_INTERVAL_MIN_MS, view.intervalMs)) }
+        ? { ...view, id: slot ? slot.id : null, intervalMs: Math.min(VIEW_INTERVAL_MAX_MS, Math.max(VIEW_INTERVAL_MIN_MS, view.intervalMs)) }
         : null
-    if (next?.id === before?.id && next?.intervalMs === before?.intervalMs && (next === null) === (before === null)) return
     this.view = next
+    if (next?.id === before?.id && next?.intervalMs === before?.intervalMs && (next === null) === (before === null)) return
     const now = this.deps.now()
     this.hurry(now)
-    const atOnce = (next?.id ?? null) !== (before?.id ?? null) || this.isSlow(now)
+    const opened = (next?.id ?? null) !== (before?.id ?? null)
     for (const shown of this.slots.values()) {
       if (shown.failures > 0 || !this.watches(shown.id, now)) continue // keep the back-off
       // Another pace: no read waits longer than one interval of the new one.
-      this.sooner(shown, 'diag', atOnce ? now : now + this.cliIntervalOf(shown, now))
-      this.sooner(shown, 'beacon', atOnce ? now : now + this.intervalOf(shown, now))
+      const ceiling = opened ? now : now + this.cliIntervalOf(shown, now)
+      this.sooner(shown, 'diag', ceiling)
+      this.sooner(shown, 'beacon', opened ? now : now + this.intervalOf(shown, now))
     }
     this.tick()
   }
@@ -412,7 +409,7 @@ export class FleetPoller {
   /** How often a panel wants machine `id` read, while it shows it; null when none says, or it is
    *  showing another machine alone. */
   viewIntervalOf(id: string, now = this.deps.now()): number | null {
-    return this.view && this.watches(id, now) ? this.view.intervalMs : null
+    return this.watches(id, now) ? this.paceNow(now) : null
   }
 
   /** Whether a panel is showing machine `id`: one is open, on the overview or on that machine. */
@@ -422,8 +419,7 @@ export class FleetPoller {
 
   /** The same for who reads machine `id`: as the fast interval has it when the panel does not say. */
   watchedAs(id: string, now = this.deps.now()): Watched {
-    const every = this.watches(id, now) ? (this.view?.intervalMs ?? this.settings.fastIntervalMs) : undefined
-    return { ...(every !== undefined && { every }), ...(id === LOCAL_ID && this.mode(now) === 'fast' && { power: true }) }
+    return { every: this.watches(id, now) ? (this.paceNow(now) ?? this.settings.fastIntervalMs) : undefined, power: id === LOCAL_ID && this.mode(now) === 'fast' && this.view?.power === true }
   }
 
   /** The pace that a panel sets; null when none does. */
@@ -438,10 +434,10 @@ export class FleetPoller {
 
   /** Whether a panel sets a pace that takes a finer beat than that of the ticks. */
   paced(now = this.deps.now()): boolean {
-    return this.paceNow(now) !== null && !this.isSlow(now)
+    return (this.paceNow(now) ?? Infinity) <= BEACON_INTERVAL_MS
   }
 
-  /** Somebody is waiting for what comes now. */
+  /** Somebody is waiting for what comes now (HURRY_MS). */
   private hurry(now: number): void {
     this.hurriedUntil = now + HURRY_MS
   }
@@ -459,7 +455,7 @@ export class FleetPoller {
       const readAt = slot.beaconFresh ? slot.logReadAt : slot.lastSeenAt
       return !this.watches(slot.id, now) || slot.callFailed || slot.failures > 0 || (readAt !== null && readAt > last)
     })
-    return isRead && now >= last + pace - ROUND_EARLY_MS ? now : last + pace + ROUND_LATE_MS
+    return isRead && now >= last + pace - ROUND_SLACK_MS ? now : last + pace + ROUND_SLACK_MS
   }
 
   /** How often this machine is read: while a panel shows it, at the pace the panel asks for, or
@@ -482,7 +478,6 @@ export class FleetPoller {
     if (!wasFast) {
       // What the last panel was showing says nothing about this one, until it says so itself.
       this.view = null
-      this.hurry(now)
       this.envDue = Math.min(this.envDue, now)
       for (const slot of this.slots.values()) {
         // Until now it was read seldom: a read that failed may not have been tried again yet.
@@ -503,7 +498,6 @@ export class FleetPoller {
     const slot = this.slots.get(id)
     if (!slot || slot.kind !== 'remote') return false
     const now = this.deps.now()
-    this.hurry(now)
     slot.due.diag = Math.min(slot.due.diag, now)
     slot.due.keys = Math.min(slot.due.keys, now)
     slot.due.beacon = Math.min(slot.due.beacon, now)
@@ -525,7 +519,6 @@ export class FleetPoller {
     }
     if (!slot.ssh) return
     slot.ssh = { ...slot.ssh, problem }
-    this.hurry(this.deps.now())
     this.remerge(slot, false)
     this.changed()
   }
@@ -533,7 +526,6 @@ export class FleetPoller {
   /** Machine `id` is read in another way from now on: over SSH, by another address, or not over SSH
    *  any more. */
   sshChanged(id: string): void {
-    this.hurry(this.deps.now())
     this.settle(id, true)
     this.changed()
     this.tick()
@@ -582,7 +574,6 @@ export class FleetPoller {
   updateSettings(settings: PollerSettings): void {
     this.settings = settings
     const now = this.deps.now()
-    this.hurry(now)
     const ceiling = now + this.intervalMs(now)
     for (const slot of this.slots.values()) {
       if (slot.failures === 0) {
@@ -599,7 +590,7 @@ export class FleetPoller {
     const slot = this.slots.get(LOCAL_ID)
     if (slot) {
       this.remerge(slot, true)
-      this.changed()
+      this.changed(true)
     }
   }
 
@@ -674,15 +665,14 @@ export class FleetPoller {
     const slot = this.slots.get(id)
     if (!slot) return
     const now = this.deps.now()
-    if (now - slot.processesWantedAt > PROCESSES_WANTED_MS) slot.processesWantedSince = now
+    const isNew = now - slot.processesWantedAt > PROCESSES_WANTED_MS
     slot.processesWantedAt = now
-    if (this.lacksProcesses(slot, now)) this.tick()
-  }
-
-  /** A panel has begun to ask for the processes of a host over SSH, and none of its reads has brought them since: at a
-   *  slow pace the next one would be long in coming. */
-  private lacksProcesses(slot: Slot, now: number): boolean {
-    return this.isSlow(now) && this.watches(slot.id, now) && !slot.ssh && now - slot.processesWantedAt <= PROCESSES_WANTED_MS && slot.processesAskedAt < slot.processesWantedSince
+    // At a slow pace the next read of a host over SSH would be long in coming. One on its way is followed by another
+    // (readBeacon).
+    if (!isNew || !this.isSlow(now) || !this.watches(id, now) || !this.deps.ssh?.has(id)) return
+    this.hurry(now)
+    this.sooner(slot, 'beacon', now)
+    this.tick()
   }
 
   /** Whether an SSH read brings the machine's processes too. Listing them costs the machine far
@@ -740,7 +730,7 @@ export class FleetPoller {
     for (const slot of this.slots.values()) {
       if (slot.busy) continue
       const feed = this.nextFeed(slot, now)
-      if (feed) due.push({ slot, feed, at: Math.min(now, this.dueOf(slot, feed, now)) })
+      if (feed) due.push({ slot, feed, at: this.dueOf(slot, feed, now) })
     }
     // The one that has waited longest first.
     due.sort((a, b) => a.at - b.at)
@@ -805,7 +795,7 @@ export class FleetPoller {
     // A host over SSH is independent of the paired Orca runtime. Only fall back to
     // diagnostics if SSH fails; otherwise a slow CLI call can outlive the reading itself.
     if (slot.kind === 'remote' && this.deps.ssh?.has(slot.id)) {
-      if (slot.due.beacon <= now || this.lacksProcesses(slot, now)) return 'beacon'
+      if (slot.due.beacon <= now) return 'beacon'
       return !this.isOnly(slot) && slot.logFailures && slot.due.diag <= now ? 'diag' : null
     }
     const candidates: Feed[] = ['diag']
@@ -924,7 +914,7 @@ export class FleetPoller {
       // Those over SSH say whether Orca has them.
       for (const slot of this.slots.values()) if (this.deps.ssh?.has(slot.id)) this.remerge(slot, false)
       this.envDue = done + (this.mode(done) === 'fast' ? 30_000 : Math.max(60_000, this.settings.slowIntervalMs))
-      this.changed()
+      this.changed(JSON.stringify([...before]) === JSON.stringify([...this.paired]))
     } finally {
       this.envBusy = false
       this.finishJob('main')
@@ -1091,7 +1081,7 @@ export class FleetPoller {
     this.remerge(slot, slot.kind === 'remote' && !slot.beaconFresh)
     if (slot.kind === 'remote') this.diagReading(slot)
     this.findSame()
-    this.changed()
+    this.changed(true)
   }
 
   /** The read that says whether a machine is there has failed. */
@@ -1152,7 +1142,7 @@ export class FleetPoller {
     }
     slot.due.keys = now + PLUGIN_LIST_INTERVAL_MS
     this.remerge(slot, false)
-    this.changed()
+    this.changed(!changed)
   }
 
   private async readBeacon(slot: Slot, dueAt: number): Promise<void> {
@@ -1189,6 +1179,8 @@ export class FleetPoller {
     slot.due.beacon = nextDue(dueAt, this.beaconInterval(slot, now), now)
     if (problem) return this.sshFailed(slot, problem, now, started)
     slot.ssh = null
+    // Its processes were asked for after it began, and it did not bring them (wantProcesses).
+    if (ssh && this.isSlow(now) && slot.processesAskedAt < started && slot.processesWantedAt >= started) slot.due.beacon = now
     if (counted) this.deps.traffic?.see(slot.id, counted)
     if (!lines) {
       // The log cannot be read just now: the last beacon must be within three intervals again
@@ -1273,7 +1265,7 @@ export class FleetPoller {
     this.remerge(slot, assessed.fresh && assessed.advanced)
     if (latest) this.judgeBeacons(slot, records, latest, now)
     this.findSame()
-    this.changed()
+    this.changed(true)
   }
 
   /**
@@ -1620,7 +1612,6 @@ export class FleetPoller {
       watch: false,
       diagFed: null,
       processes: null,
-      processesWantedSince: Number.NEGATIVE_INFINITY,
       processesWantedAt: Number.NEGATIVE_INFINITY,
       processesAskedAt: Number.NEGATIVE_INFINITY
     }
@@ -1746,7 +1737,7 @@ export class FleetPoller {
     const slot = this.slots.get(LOCAL_ID)
     if (!slot) return
     this.remerge(slot, false)
-    this.changed()
+    this.changed(true)
   }
 
   private sshStateOf(slot: Slot): SshState {
@@ -1779,7 +1770,9 @@ export class FleetPoller {
     }
   }
 
-  private changed(): void {
+  /** `isRoutine`: it is one more reading, as the ones before. At a slow pace only that waits to go to the panel. */
+  private changed(isRoutine = false): void {
+    if (!isRoutine) this.hurry(this.deps.now())
     this.deps.onChange?.()
   }
 }

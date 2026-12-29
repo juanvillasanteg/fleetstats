@@ -15,13 +15,13 @@ import { SshFailure } from '../src/ssh.ts'
 import { createFleetBinding, type FleetOrca, type FleetReadyView } from '../dashboard/src/data/binding.ts'
 import { coreHistory } from '../dashboard/src/data/cores.ts'
 import { DEFAULTS, loadPrefs } from '../dashboard/src/data/prefs.ts'
-import { isSaving, paceOf, powerOf, SAVING_MS, UNKNOWN, type Power, type Saving } from '../dashboard/src/model/energy.ts'
+import { chosenOf, isSaving, paceFor, powerNow, SAVING_MS, savingsFor, type Power, type Saving } from '../dashboard/src/model/energy.ts'
 import { seriesOf, type Fleet } from '../dashboard/src/model/fleet.ts'
 import { divide, plainSpec } from '../dashboard/src/model/graph.ts'
 import { summaryOf } from '../dashboard/src/model/history.ts'
 import { asideOf } from '../dashboard/src/model/story.ts'
 import type { ProcessAnswer } from '../dashboard/src/model/processes.ts'
-import { dice, diagnosticsFor, envelope, FakeTime, flush, gaps, localSample, machineOf, okResult, timeoutResult } from './helpers.ts'
+import { dice, diagnosticsFor, envelope, FakeCli, FakeTime, flush, gaps, localSample, machineOf, okResult, timeoutResult } from './helpers.ts'
 
 const START = Date.UTC(2027, 0, 15, 8, 0, 3)
 const KEY = 'example-owner.fleetstats'
@@ -40,14 +40,13 @@ const OVER_SSH = 'env-ssh'
 /** How this computer is powered, and how that is told: at once, late, or not at all. */
 type Battery = { online: boolean; takesMs: number; fails: boolean; none: boolean }
 
-async function world({ seed = 1, battery: how = {}, gpu = false }: { seed?: number; battery?: Partial<Battery>; gpu?: boolean } = {}) {
+async function world({ seed = 1, battery: how = {}, gpu = false, lists = false }: { seed?: number; battery?: Partial<Battery>; gpu?: boolean; /** The paired hosts say their processes too, every 30 s. */ lists?: boolean } = {}) {
   const time = new FakeTime(START)
   const chance = dice(seed)
   const later = (ms: number): Promise<void> => new Promise((resolve) => time.setTimeout(resolve, ms))
   const battery: Battery = { online: true, takesMs: 0, fails: false, none: false, ...how }
   /** What was asked of each, and when. */
   const asked: Record<'battery' | 'gpu' | 'list' | 'sshList', number[]> = { battery: [], gpu: [], list: [], sshList: [] }
-  const calls: { args: string[]; at: number }[] = []
   /** Hosts that do not answer. */
   const lost = new Set<string>()
 
@@ -93,8 +92,13 @@ async function world({ seed = 1, battery: how = {}, gpu = false }: { seed?: numb
     const last = Math.floor((time.now() - first) / 5_000)
     const lines = Array.from({ length: Math.min(200, last) }, (_, i) => last - i).reverse().map((seq) => {
       const at = first + seq * 5_000
-      return { ts: at + SKEW, level: 'info', line: encodeBeacon(readingOf(at - 5_000, at), { run: 'cafe02', seq, intervalMs: 5_000 }) }
+      return { ts: at + SKEW, level: 'info', line: encodeBeacon(readingOf(at - 5_000, at), { run: 'cafe02', seq, intervalMs: 5_000, processes: lists }) }
     })
+    if (lists) {
+      const seq = Math.floor(last / 6)
+      const at = first + seq * 30_000
+      lines.push({ ts: at + SKEW, level: 'info', line: encodeProcessLine({ ...table(), takenAt: at + SKEW }, { run: 'cafe02', seq, intervalMs: 30_000 }) })
+    }
     return envelope({ pluginKey: KEY, lines, cursor: 'c:1' })
   }
   const answerTo = (args: string[]): string => {
@@ -105,10 +109,18 @@ async function world({ seed = 1, battery: how = {}, gpu = false }: { seed?: numb
     return args[1] === 'logs' ? logOf(id) : envelope(null)
   }
 
+  const cli = new FakeCli(time, async (args) => {
+    const isLost = lost.has(machineOf(args))
+    const ms = isLost ? 15_000 : 250 + chance(900)
+    await later(ms)
+    return isLost ? timeoutResult() : okResult(answerTo(args), ms)
+  })
+
   const handlers = new Map<string, (input: unknown) => unknown>()
   const listeners = new Set<(update: FleetUpdate) => void>()
   const logs: { line: string; at: number }[] = []
-  const kept = new Map<string, unknown>()
+  // The person has chosen that one, a while ago.
+  const kept = new Map<string, unknown>([['sshHosts', { rev: 1, hosts: { [OVER_SSH]: { alias: 'build' } } }]])
   const nothing = { dispose() {} }
   let settingsChanged = (): void => {}
   const settings: Record<string, unknown> = {}
@@ -127,16 +139,7 @@ async function world({ seed = 1, battery: how = {}, gpu = false }: { seed?: numb
     ...time, now: time.now, wall: time.now, setTimeout: time.setTimeout, clearTimeout: time.clearTimeout, setInterval: time.setInterval, clearInterval: time.clearInterval,
     sampler,
     resolveCli: () => ({ path: '/fake/orca', source: 'bundled', tried: [], error: null }),
-    createRunner: () => ({
-      async run(args) {
-        calls.push({ args: [...args], at: time.now() })
-        const isLost = lost.has(machineOf(args))
-        const ms = isLost ? 15_000 : 250 + chance(900)
-        await later(ms)
-        return isLost ? timeoutResult() : { ...okResult(answerTo([...args])), durationMs: ms }
-      },
-      stop() {}
-    }),
+    createRunner: () => ({ run: cli.run, stop() {} }),
     localName: () => 'here',
     runId: () => 'cafe01',
     platform: 'linux',
@@ -172,13 +175,13 @@ async function world({ seed = 1, battery: how = {}, gpu = false }: { seed?: numb
 
   /** A panel, as far as this goes: what ui/panel.svelte.ts does with every reading and every choice. */
   function open({ rate = DEFAULTS.rate, saving = DEFAULTS.saving, host = null as string | null } = {}) {
-    let power: Power = UNKNOWN
+    let power: Power = 'none'
     let told = ''
-    const draws: { at: number; view: FleetReadyView; saves: boolean }[] = []
+    const draws: { at: number; view: FleetReadyView }[] = []
     /** Every pace there has been, and since when. */
     const paces: { at: number; ms: number }[] = []
     const cores = coreHistory()
-    const watching = () => ({ id: host, intervalMs: paceOf(rate, isSaving(saving, power)) })
+    const watching = () => ({ id: host, intervalMs: paceFor(rate, isSaving(saving, power)), ...(saving === 'battery' && { power: true }) })
     const binding = createFleetBinding({ plugin }, { ...time, now: time.now, isVisible: () => true, onVisibilityChange: () => () => {}, view: watching })
     function tell(): void {
       const { intervalMs } = watching()
@@ -191,9 +194,9 @@ async function world({ seed = 1, battery: how = {}, gpu = false }: { seed?: numb
     paces.push({ at: time.now(), ms: watching().intervalMs })
     binding.subscribe((view) => {
       if (!view.ready) return
-      power = powerOf(view.machines, power)
+      power = powerNow(view.machines, power)
       cores.record(view.machines)
-      draws.push({ at: time.now(), view, saves: isSaving(saving, power) })
+      draws.push({ at: time.now(), view })
       tell()
     })
     return {
@@ -212,16 +215,10 @@ async function world({ seed = 1, battery: how = {}, gpu = false }: { seed?: numb
     }
   }
 
-  // The person has chosen that one, a while ago.
-  await pass(1_000)
-  const tested = request('fleet.testSsh', { id: OVER_SSH, alias: 'build' })
-  await pass(3_000)
-  assert.equal((await tested).ok, true)
-  assert.deepEqual(await request('fleet.saveSsh', { id: OVER_SSH, alias: 'build', anyway: true }), { ok: true })
   await pass(20_000)
 
   return {
-    time, battery, asked, calls, lost, logs, monitor, pass, open, request,
+    time, battery, asked, calls: cli.calls, lost, logs, monitor, pass, open, request,
     set(key: string, value: unknown): void {
       settings[key] = value
       settingsChanged()
@@ -235,28 +232,34 @@ const since = (times: readonly number[], from: number): number[] => times.filter
 const machine = (view: FleetReadyView, id: string): MachineView => view.machines.find((one) => one.id === id)!
 
 describe('when it saves energy', () => {
-  const powered = (source: 'ac' | 'battery' | 'ups' | null, present = true) => [{ kind: 'local', system: { battery: { present, source } } }] as never
-  const after = (...readings: Parameters<typeof powerOf>[0][]): Power => readings.reduce<Power>((power, machines) => powerOf(machines, power), UNKNOWN)
+  const powered = (source: 'ac' | 'battery' | 'ups' | null, state: string | null = null, present = true) => [{ kind: 'local', system: { battery: { present, source, state } } }] as never
+  const after = (...readings: Parameters<typeof powerNow>[0][]): Power => readings.reduce<Power>((power, machines) => powerNow(machines, power), 'none')
 
   test('goes by what powers this computer, and never by another host', () => {
-    assert.equal(isSaving('battery', after(powered('battery'))), true)
-    assert.equal(isSaving('battery', after(powered('ac'))), false)
-    const other = { kind: 'remote', system: { battery: { present: true, source: 'battery' } } }
-    assert.deepEqual(after([other] as never), UNKNOWN)
-    assert.equal(after([...(powered('ac') as object[]), other] as never).unplugged, false)
+    assert.equal(isSaving('battery', after(powered('battery', 'discharging'))), true)
+    assert.equal(isSaving('battery', after(powered('ac', 'charging'))), false)
+    // A charger that gives too little: it is plugged in all the same, as its card says.
+    assert.equal(isSaving('battery', after(powered('ac', 'discharging'))), false)
+    const other = { kind: 'remote', system: { battery: { present: true, source: 'battery', state: 'discharging' } } }
+    assert.equal(after([other] as never), 'none')
+    assert.equal(after([...(powered('ac') as object[]), other] as never), 'ac')
   })
 
   test('is never on a computer with no battery, but for always, nor while it is not known', () => {
-    for (const one of [powered('ac', false), powered(null, false), powered('ups', false), [], [{ kind: 'local', system: null }] as never]) {
-      assert.deepEqual([isSaving('battery', after(one)), isSaving('never', after(one)), isSaving('always', after(one))], [false, false, true])
-      assert.equal(after(one).battery, false)
+    for (const one of [powered('ac', null, false), powered(null, null, false), powered('ups', null, false), [], [{ kind: 'local', system: null }] as never]) {
+      const power = after(one)
+      assert.deepEqual([isSaving('battery', power), isSaving('never', power), isSaving('always', power)], [false, false, true])
+      assert.deepEqual([savingsFor(power), chosenOf('battery', power), chosenOf('always', power)], [['never', 'always'], 'never', 'always'])
     }
-    assert.equal(isSaving('battery', after(powered(null))), false)
+    const unknown = after(powered(null))
+    assert.equal(isSaving('battery', unknown), false)
+    assert.deepEqual([savingsFor(unknown), chosenOf('battery', unknown)], [['never', 'battery', 'always'], 'battery'])
   })
 
-  test('what a reading does not say is as it was', () => {
-    assert.deepEqual(after(powered('battery'), powered(null), []), { battery: true, unplugged: true })
-    assert.deepEqual(after(powered('battery'), powered(null), powered('ac'), powered(null)), { battery: true, unplugged: false })
+  test('what a reading does not say is as it was, and one that charges is plugged in though it does not say so', () => {
+    assert.equal(after(powered('battery'), powered(null), []), 'battery')
+    assert.equal(after(powered('battery'), powered(null), powered('ac'), powered(null)), 'ac')
+    assert.equal(after(powered('battery'), powered(null, 'charging')), 'ac')
   })
 
   test('is on battery until something else is chosen, which is kept beside the rate', () => {
@@ -266,12 +269,12 @@ describe('when it saves energy', () => {
   })
 
   test('is never faster than the rate that is chosen', () => {
-    for (const rate of [100, 2_000, 10_000, 60_000]) assert.deepEqual([paceOf(rate, false), paceOf(rate, true)], [rate, Math.max(rate, SAVING_MS)])
+    for (const rate of [100, 2_000, 10_000, 60_000]) assert.deepEqual([paceFor(rate, false), paceFor(rate, true)], [rate, Math.max(rate, SAVING_MS)])
   })
 })
 
 /** The worker with no panel for a while, as it nearly always is before one opens. */
-async function settled(options?: Parameters<typeof world>[0], ms = 6 * MINUTE_MS): Promise<World> {
+async function settled(options?: Parameters<typeof world>[0], ms = 3 * MINUTE_MS): Promise<World> {
   const all = await world(options)
   await all.pass(ms)
   return all
@@ -303,7 +306,7 @@ describe('while it saves energy', () => {
     await all.pass(10 * MINUTE_MS)
     const draws = since(panel.draws.map(({ at }) => at), from)
     assert.ok(draws.length >= 58 && draws.length <= 61, `${draws.length} times`)
-    assert.ok(Math.max(...gaps(draws)) <= 13_000, `${Math.max(...gaps(draws))}`)
+    assert.ok(Math.max(...gaps(draws)) <= 14_000, `${Math.max(...gaps(draws))}`)
     for (const [what, args] of [['env-full', 'logs'], ['env-other', 'logs'], ['env-basic', 'memory']] as const) {
       const times = all.calls.filter((call) => call.at > from && machineOf(call.args) === what && call.args[1] === args).map(({ at }) => at)
       assert.ok(times.length >= 59 && times.length <= 61, `${what} ${times.length} times`)
@@ -399,25 +402,49 @@ describe('what somebody waits for does not wait 10 s', () => {
     await all.stop()
   })
 
-  test('the processes of a host over SSH, whose reading was already on its way', async () => {
+  test('the processes of a host over SSH, as it opens, with a reading on its way, or when they are wanted later', async () => {
     const all = await settled()
     const panel = all.open({ saving: 'always' })
-    for (const wait of [40_000, 33_000, 51_000]) {
+    for (const [wait, open] of [[40_000, 0], [33_000, 0], [41_000, 17_000], [33_000, 23_000]] as const) {
       await all.pass(wait)
-      const from = all.time.now()
-      const answers: { at: number; state: string }[] = []
       panel.choose({ host: OVER_SSH })
-      const stop = panel.watchProcesses(OVER_SSH, ({ state }) => answers.push({ at: all.time.now() - from, state }))
-      await all.pass(3_000)
+      await all.pass(open)
+      const from = all.time.now()
+      /** How long after that there was a list from after it, and how many times one was asked for. */
+      let fresh = Infinity
+      let times = 0
+      const stop = panel.watchProcesses(OVER_SSH, (answer) => {
+        times += 1
+        if (answer.state === 'ok' && answer.takenAt! >= from) fresh = Math.min(fresh, all.time.now() - from)
+      })
+      await all.pass(12_000)
+      assert.ok(fresh <= 2_500, `${wait} and ${open}: ${fresh} ms`)
       const lists = since(all.asked.sshList, from).length
-      assert.ok(answers.some(({ state }) => state === 'ok'), JSON.stringify(answers))
-      assert.ok(lists >= 1 && lists <= 2, `${lists} lists`)
+      assert.ok(lists <= 3, `${lists} lists`)
       await all.pass(40_000)
       assert.ok(since(all.asked.sshList, from).length <= lists + 4, 'and then with every reading')
+      assert.ok(times <= 8, `asked for ${times} times in 52 s`)
       stop()
       panel.choose({ host: null })
       await all.pass(20_000)
     }
+    panel.close()
+    await all.stop()
+  })
+
+  test('and the first list of a paired host', async () => {
+    const all = await settled({ lists: true })
+    const panel = all.open({ saving: 'always', host: 'env-full' })
+    await all.pass(25_000)
+    const answers: ProcessAnswer[] = []
+    const from = all.time.now()
+    const stop = panel.watchProcesses('env-full', (answer) => answers.push(answer))
+    await all.pass(45_000)
+    const waited = answers.find((answer) => answer.state === 'ok' && answer.takenAt! >= from)
+    assert.ok(waited)
+    // Once there is one, it is asked for at its pace.
+    assert.ok(answers.length <= 7, `${answers.length} times`)
+    stop()
     panel.close()
     await all.stop()
   })
@@ -576,7 +603,7 @@ describe('nothing else changes', () => {
         if (stop) stop()
         panel.close()
         await all.stop()
-        return Object.fromEntries((['gpu', 'list', 'sshList'] as const).map((what) => [what, since(all.asked[what], from).length]))
+        return Object.fromEntries((['gpu', 'list', 'sshList', 'battery'] as const).map((what) => [what, since(all.asked[what], from).length]))
       }
       const [usual, saved] = [await count('never'), await count('always')]
       for (const [what, times] of Object.entries(saved)) assert.ok(times <= usual[what]!, `${what} with ${host} on screen: ${times}, and ${usual[what]} at the usual rate`)

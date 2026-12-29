@@ -1114,7 +1114,7 @@ export class MacSystemReader {
     return last && { of: last.iface, rx: last.rx, tx: last.tx, at: last.at }
   }
 
-  private async readDue({ every, power }: Watched): Promise<void> {
+  private async readDue(watched: Watched): Promise<void> {
     const now = this.mono()
     const heavy = this.heavyAllowed()
     const jobs: Promise<void>[] = []
@@ -1126,11 +1126,11 @@ export class MacSystemReader {
     if (heavy && due(this.diskIoTriedAt, now, SYSTEM_CADENCE.diskIoMs)) jobs.push(this.readDiskIo(now))
     // What gave watts the last time, so one that fails goes back to its own cadence.
     const soon = (watts: Held<number> | null, triedAt: number, slowAt: number): boolean =>
-      every !== undefined && watts !== null && watts.at >= triedAt && due(slowAt, now, SLOW_FOR_MS) && due(triedAt, now, cadenceOf(SYSTEM_CADENCE.gpuMs, { every }))
+      watched.every !== undefined && watts !== null && watts.at >= triedAt && due(slowAt, now, SLOW_FOR_MS) && due(triedAt, now, cadenceOf(SYSTEM_CADENCE.gpuMs, watched))
     const gpuSoon = soon(this.gpus.told(now).watts, this.gpuTriedAt, this.gpuSlowAt)
     const smcSoon = soon(this.cpuWatts, this.tempTriedAt, this.smcSlowAt)
     const batteryDue = due(this.batteryTriedAt, now, SYSTEM_CADENCE.batteryMs)
-    const source = (power && !batteryDue) || (heavy && (gpuSoon || smcSoon)) ? this.sourceNow(now) : null
+    const source = (watched.power && !batteryDue) || (heavy && (gpuSoon || smcSoon)) ? this.sourceNow(now) : null
     const when = (isDue: boolean, isSoon: boolean, read: () => Promise<void>): Promise<void> =>
       heavy && isDue ? read() : heavy && isSoon && source ? source.then((by) => (by === 'ac' ? read() : undefined)) : Promise.resolve()
     const gpu = when(due(this.gpuTriedAt, now, SYSTEM_CADENCE.gpuMs), gpuSoon, () => this.readGpu(now))
@@ -1140,7 +1140,7 @@ export class MacSystemReader {
     if (smcKeys) jobs.push(when(due(this.tempTriedAt, now, tempEvery), smcSoon, () => this.readTemp(now, smcKeys, gpu)))
     if (batteryDue) jobs.push(this.readBattery(now, heavy))
     // Unplugged or plugged in since: its watts and its time are others too.
-    else if (power && source && this.battery?.value.present !== false) jobs.push(source.then((by) => (by && by !== this.battery?.value.source ? this.readBattery(now, heavy) : undefined)))
+    else if (watched.power && source && this.battery?.value.present !== false) jobs.push(source.then((by) => (by && by !== this.battery?.value.source ? this.readBattery(now, heavy) : undefined)))
     if (due(this.spaceTriedAt, now, SYSTEM_CADENCE.spaceMs)) jobs.push(this.readSpace(now))
     if (due(this.volumesTriedAt, now, SYSTEM_CADENCE.spaceMs)) jobs.push(this.readVolumes(now))
     await Promise.all(jobs)

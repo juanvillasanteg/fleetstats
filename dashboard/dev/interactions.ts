@@ -257,8 +257,8 @@ function hueOf([r, g, b]: number[]): { hue: number; chroma: number } {
   const [x, y] = [1.978 * l - 2.4286 * m + 0.4506 * s, 0.0259 * l + 0.7828 * m - 0.8087 * s]
   return { hue: (Math.atan2(y, x) * 180) / Math.PI, chroma: Math.hypot(x, y) }
 }
-/** How many times the processes of a host were asked for. */
-const asked = (page: Page): Promise<number> => page.evaluate(() => window.fake.requests.filter(({ name }) => name === 'fleet.processes').length)
+/** How many times something was asked for: the processes of a host, if it is not said. */
+const asked = (page: Page, what = 'fleet.processes'): Promise<number> => page.evaluate((what) => window.fake.requests.filter(({ name }) => name === what).length, what)
 const settled = (page: Page): Promise<void> => page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== 'running')).then(() => undefined)
 /** What there is to choose in one of the settings, and whether it is what is chosen. */
 const choices = (page: Page, setting: string): Promise<string[]> => page.locator('[data-layer="settings"]').getByRole('group', { name: setting }).getByRole('button').evaluateAll((all) => all.map((one) => `${one.textContent} ${one.getAttribute('aria-pressed')}`))
@@ -824,29 +824,33 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     await on({ ...onBattery(), clock: 'stopped' }, async (page) => {
       await page.locator('.host[data-id="local"] button').first().click()
       await page.locator('[data-layer="page"]').waitFor()
-      assert.deepEqual(await watched(page), { id: 'local', intervalMs: 10_000 })
+      assert.deepEqual(await watched(page), { id: 'local', intervalMs: 10_000, power: true })
       assert.equal(await page.locator('[data-layer="page"] .icon.leaf').count(), 0)
-      const asked = (name: string): Promise<number> => page.evaluate((name) => window.fake.requests.filter((one) => one.name === name).length, name)
-      const before = await asked('fleet.processes')
+      const before = await asked(page)
       await page.clock.runFor(30_000)
-      assert.equal((await asked('fleet.processes')) - before, 3)
+      assert.equal((await asked(page)) - before, 3)
+      // Another list waits to be drawn with all the rest.
+      await count(page, '[data-layer="page"]')
+      await page.clock.runFor(10_000)
+      assert.deepEqual([(await asked(page)) - before, await page.evaluate(() => window.changes)], [4, 0])
+      await read(page)
+      assert.notEqual(await page.evaluate(() => window.changes), 0)
       await card(page, 'cpu').first().click()
       await sheet(page).waitFor()
       assert.equal(await sheet(page).locator('.icon.leaf').count(), 0)
       // What the cores did between two readings is not in them.
       await later(page)
-      const cores = await asked('fleet.cores')
+      const cores = await asked(page, 'fleet.cores')
       await read(page)
       await read(page)
-      assert.equal((await asked('fleet.cores')) - cores, 2)
+      assert.equal((await asked(page, 'fleet.cores')) - cores, 2)
     })
     await on(having({ live: false, power: 'ac', clock: 'stopped' }, { saving: 'battery', page: 'local', panel: { host: 'local', part: 'cpu' } }), async (page) => {
       await later(page)
-      const asked = (): Promise<number> => page.evaluate(() => window.fake.requests.filter(({ name }) => name === 'fleet.cores').length)
-      const before = await asked()
+      const before = await asked(page, 'fleet.cores')
       await read(page)
       await read(page)
-      assert.equal(await asked(), before, 'once, at a rate at which each reading has them')
+      assert.equal(await asked(page, 'fleet.cores'), before, 'once, at a rate at which each reading has them')
     })
   })
 

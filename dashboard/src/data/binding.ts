@@ -57,8 +57,8 @@ export type FleetBinding = {
   rename(id: string, name: string): Promise<boolean>
   /** Null when it cannot be told, as with a worker of an earlier version. */
   orcaVersion(): Promise<string | null>
-  /** Asks for one machine's processes now and every `intervalMs` while the panel is visible, and with each
-   *  reading while they are still to come; returns what stops it. */
+  /** Asks for one machine's processes now and every `intervalMs` while the panel is visible, and as soon as
+   *  another machine has its first list from after that; returns what stops it. */
   watchProcesses(id: string, intervalMs: number, listener: (answer: ProcessAnswer) => void): () => void
   /** The same with what it has moved each day; null where that is not known. */
   watchTraffic(id: string, intervalMs: number, listener: (traffic: DayTotals | null) => void): () => void
@@ -320,22 +320,20 @@ export function createFleetBinding(orca: FleetOrca, options: FleetBindingOptions
 
   /** Asks for something now and every so often. Never two at once, and not while hidden: it asks again as
    *  the panel comes back. Returns what stops it. */
-  function again<T>(ask: () => Promise<T>, intervalMs: number, listener: (answer: T) => void, isComing = (_answer: T): boolean => false): () => void {
+  function again<T>(ask: () => Promise<T>, intervalMs: number, listener: (answer: T) => void, isDue = (): boolean => false): () => void {
     let stopped = false
-    let awaited = false
     let inFlight = false
     function next(): void {
       if (stopped || disposed || inFlight || !isVisible()) return
       inFlight = true
       void ask().then((answer) => {
         inFlight = false
-        awaited = isComing(answer)
         if (!stopped && !disposed) listener(answer)
       })
     }
     const handle = startTimer(next, intervalMs)
     const stopWatching = onVisibilityChange(next)
-    const onReading = (): void => void (awaited && next())
+    const onReading = (): void => void (isDue() && next())
     listeners.add(onReading)
     next()
     return () => {
@@ -370,7 +368,19 @@ export function createFleetBinding(orca: FleetOrca, options: FleetBindingOptions
     minutes: (id, asked) => ask('fleet.minutes', { id, ...asked }).then((answer) => answer?.minutes ?? null, noneIfUnknown),
     coreMinutes: (id, asked) => ask('fleet.coreMinutes', { id, ...asked }).then((answer) => answer?.minutes ?? null, noneIfUnknown),
     gpuMinutes: (id, asked) => ask('fleet.gpuMinutes', { id, ...asked }).then((answer) => answer?.minutes ?? null, noneIfUnknown),
-    watchProcesses: (id, intervalMs, listener) => again(() => processes(id), intervalMs, listener, ({ state }) => state === 'waiting'),
+    watchProcesses(id, intervalMs, listener) {
+      const since = now() + clockOffsetMs
+      /** When the last list that came was taken, on the worker's clock. */
+      let last = Number.NEGATIVE_INFINITY
+      const isDue = (): boolean => {
+        const { kind, processes: has } = kept?.machines.get(id) ?? {}
+        return kind === 'remote' && last < since && (has?.takenAt ?? Number.NEGATIVE_INFINITY) > last
+      }
+      return again(() => processes(id), intervalMs, (answer) => {
+        if (answer.state === 'ok') last = answer.takenAt ?? now() + clockOffsetMs
+        listener(answer)
+      }, isDue)
+    },
     // What was known is not left there when this time there is no answer: it may not be so any more.
     watchAdapters: (id, intervalMs, listener) =>
       again(

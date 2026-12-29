@@ -523,7 +523,7 @@ export class WindowsSystemReader {
     // While a panel shows this computer, the GPU, the thermal zone and a battery that is quick to answer
     // are read more often.
     if (heavy && due(this.gpuTriedAt, now, cadenceOf(SYSTEM_CADENCE.gpuMs, watched))) jobs.push(this.readGpu(now))
-    if (due(this.batteryTriedAt, now, this.batteryQuick ? batteryCadenceOf(watched) : SYSTEM_CADENCE.batteryMs)) jobs.push(this.readBattery(now))
+    if (due(this.batteryTriedAt, now, batteryCadenceOf(this.batteryQuick ? watched : {}))) jobs.push(this.readBattery(now))
     if (due(this.spaceTriedAt, now, SYSTEM_CADENCE.spaceMs)) this.readSpace(now)
     if (due(this.volumesTriedAt, now, SYSTEM_CADENCE.spaceMs)) jobs.push(this.readVolumes(now))
     // Asked last, so no other reading waits behind a thermal zone that is slow to answer.

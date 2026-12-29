@@ -7,6 +7,7 @@ import { isSure } from '../../src/same-host.ts'
 import { givenName } from '../../src/host-label.ts'
 import { addressOf, isSameTo, sshToIn } from '../../src/ssh-to.ts'
 import { renamed } from '../src/data/binding.ts'
+import type { Power } from '../src/model/energy.ts'
 import { onWindows } from '../src/model/ssh.ts'
 import type { StatusBarShows } from '../../src/status-bar-shows.ts'
 import { loadsAt, SixHours } from './six-hours.ts'
@@ -18,14 +19,12 @@ import { adaptersOf, ALIASES, gpusOf, healthOf, host, KINDS, PROBLEMS, processes
 export const TRIES = ['same', 'other', 'unsure', 'trying', ...PROBLEMS] as const
 export type Try = (typeof TRIES)[number]
 
-/** What powers this computer, if its battery says so, or that it has none. */
-export const POWERS = ['ac', 'battery', 'none'] as const
-export type Powered = (typeof POWERS)[number]
+export const POWERS = ['ac', 'battery', 'none'] as const satisfies readonly Power[]
 
 export type FakeOptions = {
   scene?: Scene
   /** What powers this computer; as its scene has it when absent. */
-  power?: Powered
+  power?: Power
   /** Time between readings in the half hour there already is, ms. */
   every?: number
   /** False: no new readings. */
@@ -58,7 +57,7 @@ export type FakeOptions = {
 export type FakeOrca = ReturnType<typeof fakeOrca>
 
 /** The hosts with this computer powered so. */
-function poweredBy(machines: readonly MachineView[], by: Powered): MachineView[] {
+function poweredBy(machines: readonly MachineView[], by: Power): MachineView[] {
   const batteryOf = (now: BatteryReading | null): BatteryReading => {
     if (by === 'none') return { present: false, percent: null, state: null, source: 'ac', minutesRemaining: null }
     return { ...(now?.present ? now : { percent: 61 }), present: true, source: by, state: by === 'ac' ? 'charging' : 'discharging', minutesRemaining: null } as BatteryReading
@@ -369,7 +368,7 @@ export function fakeOrca({ scene = 'three', power, every, live = true, old = fal
       read()
     },
     /** This computer is unplugged or plugged in, which is said at once. */
-    power(by: Powered): void {
+    power(by: Power): void {
       machines = poweredBy(machines, by)
       read()
     },

@@ -29,7 +29,8 @@
 //           many hosts as there are
 import { statusBarShows, type StatusBarShows } from '../../src/status-bar-shows.ts'
 import { DEFAULTS, loadPrefs, type Prefs } from '../src/data/prefs.ts'
-import { POWERS, TRIES, type FakeOptions, type Powered, type Try } from './fake-orca.ts'
+import type { Power } from '../src/model/energy.ts'
+import { POWERS, TRIES, type FakeOptions, type Try } from './fake-orca.ts'
 import { SCENES, type Scene } from './samples.ts'
 import type { Theme } from './themes.ts'
 
@@ -46,7 +47,7 @@ export type Address = {
   /** Null for all the height of the window. */
   height: number | null
   live: boolean
-  power: Powered | null
+  power: Power | null
   broken: FakeOptions['broken']
   wait: FakeOptions['wait']
   over: 'settings' | 'add' | 'ssh' | null

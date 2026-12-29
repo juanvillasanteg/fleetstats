@@ -29,7 +29,7 @@ export type MemoryReader = { read(): Promise<MacMemory | null> }
  *  of them has gone: then how long they ran between two readings is not known. */
 export type Guests = { ms: number; set: number }
 /** How a panel is looking at a computer as it is read. `every`: how often it wants it, ms; absent while it does not
- *  show it. `power`: it goes by what powers this computer, whichever host it shows, to save energy on battery. */
+ *  show it. `power`: it goes by what powers this computer (Showing), whichever host it shows. */
 export type Watched = { every?: number; power?: boolean }
 /** Reads network, disk, GPU, battery and temperatures: src/mac-system.ts's MacSystemReader,
  *  src/linux-system.ts's LinuxSystemReader or src/win-system.ts's WindowsSystemReader. `refresh`

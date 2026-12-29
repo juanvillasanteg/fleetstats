@@ -97,7 +97,8 @@ export type MonitorDeps = {
 export type ProcessSource = {
   readonly supported: boolean
   setPublishing(on: boolean): void
-  localTable(): Promise<ProcessTable | null>
+  /** `every`: how often a panel wants this computer read, ms. */
+  localTable(every?: number): Promise<ProcessTable | null>
   publishTable(): Promise<ProcessTable | null>
   stop(): void
   /** True while the list cannot be read on this computer at all (Windows, when PowerShell cannot
@@ -347,8 +348,8 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   /** What the panel says it is showing, with its first request and each heartbeat; null when it does
    *  not say. */
   const viewIn = (input: unknown): Showing | null => {
-    const { id, intervalMs } = record(record(input).view)
-    return typeof intervalMs === 'number' && (typeof id === 'string' || id === null) ? { id, intervalMs } : null
+    const { id, intervalMs, power } = record(record(input).view)
+    return typeof intervalMs === 'number' && (typeof id === 'string' || id === null) ? { id, intervalMs, power: power === true } : null
   }
   /** The machine a panel asks about. */
   const idAsked = (input: unknown): string => {
@@ -400,7 +401,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       if (id !== LOCAL_ID) return remoteAnswer(id, activePoller.stateOf(id), activePoller.processLineOf(id), deps.now())
       if (!processes) return unavailableAnswer(id, 'not-mac', 'full')
       if (processes.unavailable?.()) return unavailableAnswer(id, 'no-reader', 'full')
-      const table = await processes.localTable()
+      const table = await processes.localTable(activePoller.watchedAs(LOCAL_ID).every)
       noteTable(table)
       activePoller.onLocalProcesses()
       return localAnswer(id, table, deps.now(), wall())
@@ -598,12 +599,12 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   }, SAVE_MS)
   syncPublishing()
   const tickTimer = deps.setInterval(() => activePoller.tick(), TICK_MS)
-  // While a panel wants what it shows as often as a beacon or more, reads are started on a finer beat than
-  // TICK_MS, and this computer is also read between its beacons when that is asked for.
+  // While a panel says how often it wants what it shows read, reads are started on a finer beat
+  // than TICK_MS, and this computer is also read between its beacons when that is asked for.
   let viewTimer: unknown = null
   const show = (view: Showing | null): void => {
     activePoller.setView(view)
-    if (activePoller.paced()) viewTimer ??= deps.setInterval(onView, VIEW_TICK_MS)
+    if (view) viewTimer ??= deps.setInterval(onView, VIEW_TICK_MS)
   }
   const onView = (): void => {
     const every = activePoller.viewIntervalOf(LOCAL_ID)

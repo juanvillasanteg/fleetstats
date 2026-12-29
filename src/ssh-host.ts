@@ -527,7 +527,7 @@ class MacHost implements Host {
     }
     this.now = now
     const { sampler, list } = this.readers
-    const [table] = await Promise.all([processes ? this.listWith(list, watched.every !== undefined) : null, sampler.prepare(watched)])
+    const [table] = await Promise.all([processes ? this.listWith(list, watched) : null, sampler.prepare(watched)])
     const sample = sampler.sample()
     // Nothing at all answered: the connection is as good as gone.
     if (!this.now && !sample.macMemory) throw new Error('the host gave no reading')
@@ -536,10 +536,10 @@ class MacHost implements Host {
 
   /** The memory and the energy of each process are what `top` says. One runs at a time: slowly for
    *  the list that is only kept, and faster while a panel shows it. */
-  private listWith(list: ProcessSampler, watched: boolean): Promise<ProcessTable | null> {
-    if (watched) list.setPublishing(false)
+  private listWith(list: ProcessSampler, { every }: Watched): Promise<ProcessTable | null> {
+    if (every !== undefined) list.setPublishing(false)
     else if (!list.fast.active) list.setPublishing(true)
-    return watched ? list.localTable() : list.publishTable()
+    return every !== undefined ? list.localTable(every) : list.publishTable()
   }
 
   /** `ps`, and the time beside it: how long the network takes is not the host's. */
