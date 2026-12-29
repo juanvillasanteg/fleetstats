@@ -3,7 +3,7 @@
 import type { DayTotals } from '../../../src/model.ts'
 import type { Look, Spec, Style } from '../charts/plan.ts'
 import type { Adapter } from '../../../src/model.ts'
-import { isIn, known, NOTHING, type Series } from '../charts/slots.ts'
+import { isIn, known, NOTHING, type Series, type Span } from '../charts/slots.ts'
 import type { Cores } from '../data/cores.ts'
 import type { GpuPast } from '../data/gpus.ts'
 import type { CoresView } from '../data/prefs.ts'
@@ -13,7 +13,7 @@ import type { Age } from './coming.ts'
 import type { Days } from './days.ts'
 import { seriesOf, type Fleet, type Machine, type SeriesName } from './fleet.ts'
 import { divide, hasPeaks, whenOf, type Estimate, type Read } from './graph.ts'
-import { coveredOf, summaryOf } from './history.ts'
+import { coveredOf, summaryOf, type Summary } from './history.ts'
 import type { Part } from './host.ts'
 import type { Processes, Weight } from './processes.ts'
 
@@ -50,8 +50,24 @@ export type Mark = 'check' | 'warning' | 'terminal' | 'key' | 'lock' | 'fingerpr
  *  `text` is a question for the person to find which one is theirs. */
 export type Line = { icon: Mark | null; text: string; answer?: string | undefined }
 
-/** A graph with what is read off it. */
-export type Chart = Spec & {
+/** What a series has been in some time: all that is looked at, or a stretch of it that somebody has chosen (stretch.ts). */
+export type Been = {
+  /** No average until enough has been read. */
+  range: { low: string; mean: string | null; high: string } | null
+  /** The same with its names, to go under the graph: when it was the highest and the lowest, or when the most
+   *  went each way; its average, which of what has gone both ways says nothing; and what it comes to. */
+  extremes: Extreme[]
+  /** How much of that time there is enough read of to speak of, ms; zero for none. */
+  told: number
+  /** What it comes to in all in that time, for a rate. */
+  total: string | null
+}
+/** `more` goes after its value, smaller. `spare`: of more than there is room for beside each other, it is one of those
+ *  that go. */
+export type Extreme = Row & { more?: string; spare?: boolean }
+
+/** A graph with what is read off it, and what it has been over the period. */
+export type Chart = Spec & Been & {
   id: string
   /** Its name, and what it needs explained, if anything. */
   title: Note
@@ -69,15 +85,12 @@ export type Chart = Spec & {
   short(value: number): string
   /** The figures beside the graph: where, in % of its height, and what. */
   marks: { at: number; text: string; strong?: boolean }[]
-  /** What it has been over the period; no average until enough has been read. */
-  range: { low: string; mean: string | null; high: string } | null
-  /** The same with its names, to go under the graph: when it was the highest and the lowest, or when the most
-   *  went each way; its average, which of what has gone both ways says nothing; and what it comes to. */
-  extremes: Row[]
-  /** How much of the period there is enough read of to speak of, ms; zero for none. */
-  told: number
-  /** What it comes to in all in that time, for a rate. */
-  total: string | null
+  /** The time that is looked at. */
+  over: Span
+  /** What a rate comes to over a time, as text. */
+  sum?: (total: number) => string
+  /** For what is there and not what goes by, as the memory in use: how much more or less of it there is, as text. */
+  change?: (by: number) => string
   /** What a battery will hold until it is empty or full, drawn as more of the same graph. */
   next: Estimate | null
 }
@@ -131,6 +144,16 @@ export type Block =
   /** `dense`: there are so many that each has room for its size alone. */
   | (Titled & { kind: 'slots'; slots: Slot[]; dense: boolean; rows: Row[] })
   | { kind: 'note'; text: string }
+
+/** What the graph of each day goes by. */
+export const BY_DAY = 'days'
+/** What each graph with hours or days in a panel goes by. */
+export const graphsIn = (blocks: readonly PanelBlock[]): string[] =>
+  blocks.flatMap((block) => {
+    if (block.kind === 'graph') return [block.chart.id, ...(block.also ? [block.also.id] : [])]
+    if (block.kind === 'pair') return [block.pair.id]
+    return block.kind === 'load' ? [block.chart.id] : block.kind === 'days' ? [BY_DAY] : []
+  })
 
 /** What only a panel has: the processor, the cores over time, seen in one of two ways, what the network has
  *  moved each day, and every process, in a list. */
@@ -192,7 +215,7 @@ export function noteOf(...words: readonly (string | readonly [text: string, why:
   const known = words.flatMap((word) => (word ? [typeof word === 'string' ? ([word, ''] as const) : word] : []))
   return { text: joined(known.map(([text]) => text)), why: sentences(...known.map(([, why]) => why)) }
 }
-type MaybeRow = readonly [name: string, value: string | null | undefined | false]
+export type MaybeRow = readonly [name: string, value: string | null | undefined | false]
 /** The rows whose value is known. */
 export const knownOf = (rows: readonly MaybeRow[]): Row[] => rows.flatMap(([name, value]) => (value ? [{ name, value }] : []))
 /** Them as a table, if there is any. */
@@ -232,8 +255,8 @@ type ChartOptions = Heading & {
   charging?: Chart['charging']
   boundless?: boolean
   bothWays?: boolean
-  /** What a rate comes to over a time, as text. */
-  sum?: (total: number) => string
+  sum?: Chart['sum']
+  change?: Chart['change']
 }
 
 /** A series of a host with everything drawn around it, or null where it was never read. */
@@ -249,7 +272,7 @@ function lowered(series: Series, by: number): Series {
 }
 
 export function chart(id: string, read: Series, { period, now }: Fleet, options: ChartOptions): Chart {
-  const { title, why, note = noteOf(), show: said = percent, axis: short = said, foot = 0, least, limit = null, alarm = false, fills = false, boundless = false, bothWays = false, next = null, charging, now: latest, sum } = options
+  const { title, why, note = noteOf(), show: said = percent, axis: short = said, foot = 0, least, limit = null, alarm = false, fills = false, boundless = false, bothWays = false, next = null, charging, now: latest, sum, change } = options
   // It is drawn by how much each reading is over the foot, and says what it is.
   const series = foot ? lowered(read, foot) : read
   const current = latest === null ? null : latest - foot
@@ -268,25 +291,25 @@ export function chart(id: string, read: Series, { period, now }: Fleet, options:
   // Nothing is known of what a single reading comes to.
   const total = told && sum ? some(summaryOf(series, told, now), (all) => sum(all.sum)) : null
   const mean = summary && told ? show(summary.mean) : null
-  const extremes: MaybeRow[] = !summary ? [] : bothWays
-    ? [
-        [say('block.mostIn', { at: clock(summary.highAt) }), high > 0 && show(high)],
-        [say('block.mostOut', { at: clock(summary.lowAt) }), low < 0 && show(low)],
-        [say('block.average'), !(high > 0 && low < 0) && mean]
-      ]
-    : [
-        [say('block.highest', { at: clock(summary.highAt) }), show(high)],
-        [say('block.lowest', { at: clock(summary.lowAt) }), show(low)],
-        [say('block.average'), mean],
-        [say('block.inTime', { time: covered(told) }), total]
-      ]
   return {
-    id, title: noteOf([title, why || '']), note, series, top, limit, alarm, fills, boundless, bothWays, show, short: axis, marks, next, now: current, told, ...(charging && { charging }),
+    id, title: noteOf([title, why || '']), note, series, top, limit, alarm, fills, boundless, bothWays, show, short: axis, marks, next, now: current, over: { from: now - period, to: now }, ...(charging && { charging }), ...(sum && { sum }), ...(change && { change }),
     figure: current === null ? null : { ...split(show(current)), red: alarm },
     range: summary && { low: show(low), mean, high: show(high) },
-    extremes: knownOf(extremes),
-    total
+    extremes: summary ? knownOf([...extremesOf({ show, bothWays }, summary, mean), [say('block.inTime', { time: covered(told) }), !bothWays && total]]) : [],
+    told, total
   }
+}
+
+/** The figures under a graph with their names: how far it got and when, and its average. */
+export function extremesOf({ show, bothWays }: Pick<Chart, 'show' | 'bothWays'>, { high, highAt, low, lowAt }: Summary, mean: string | null): MaybeRow[] {
+  if (bothWays) {
+    return [
+      [say('block.mostIn', { at: clock(highAt) }), high > 0 && show(high)],
+      [say('block.mostOut', { at: clock(lowAt) }), low < 0 && show(low)],
+      [say('block.average'), !(high > 0 && low < 0) && mean]
+    ]
+  }
+  return [[say('block.highest', { at: clock(highAt) }), show(high)], [say('block.lowest', { at: clock(lowAt) }), show(low)], [say('block.average'), mean]]
 }
 
 /** Two series in one graph, and what tells each one; null without both, which would be half of one.
@@ -353,11 +376,11 @@ export function leadOf({ halves, whole }: Pair, reads: readonly Read[] | null): 
   return { figure: { ...figure, value: first.mark + figure.value }, note: noteOf(second.mark + valueOf(second, reads?.[1], 'short'), reads?.[0]!.when) }
 }
 
-/** For how long, in ms, a pair has been read: as long as the one that has been for longest. */
-export const longestOf = (pair: Pair): number => Math.max(...chartsOf(pair).map(({ told }) => told))
+/** For how long, in ms, the series of a graph have been read: as long as the one that has been for longest. */
+export const longestOf = (been: readonly Pick<Been, 'told'>[]): number => Math.max(...been.map(({ told }) => told))
 /** What time the totals of a pair are of, as text. */
 export const timeOf = (pair: Pair): string | null => {
-  const told = longestOf(pair)
+  const told = longestOf(chartsOf(pair))
   return told ? covered(told) : null
 }
 
@@ -375,23 +398,32 @@ export function legendOf(chart: Chart, style: Style, width: number, period: numb
 }
 
 /** The table under a graph of two series: a row for each and for their whole, with what it is at (now,
- *  or in the stretch being read) and what it has been. A column of which nothing is known is left out. */
+ *  or in the stretch being read) and what it has been, in all the time that is looked at or in the stretch that is
+ *  `chosen`. A column of which nothing is known is left out, but not for a stretch alone: nothing moves for that. */
 export type Sums = { heads: Column[]; rows: { chart: Chart; cells: string[] }[] }
 type Column = { id: 'now' | 'low' | 'mean' | 'high' | 'total'; text: string }
-export function sumsOf(pair: Pair, reads: readonly Read[] | null): Sums {
+type Cells = Column & { cells: (string | null | undefined)[] }
+export function sumsOf(pair: Pair, reads: readonly Read[] | null, chosen: { been: readonly Been[]; counted: string } | null = null): Sums {
   const charts = chartsOf(pair)
-  const longest = longestOf(pair)
-  /** What each has been. Not of a whole that is known for less time than its parts: one of them can have been
-   *  over all that is known of it. */
-  const ranges = charts.map((chart) => (chart === pair.whole && chart.told !== longest ? null : chart.range))
-  const all: (Column & { cells: (string | null | undefined)[] })[] = [
-    { id: 'now', text: reads ? whenOf(reads) : say('block.nowTitle'), cells: charts.map((chart, i) => valueOf(chart, reads?.[i])) },
+  const always = columnsOf(charts, timeOf(pair) ?? '')
+  const all = chosen ? columnsOf(chosen.been, chosen.counted) : always
+  const known = all.filter(({ cells }, i) => cells.some(Boolean) || always[i]!.cells.some(Boolean))
+  return {
+    heads: [{ id: 'now', text: reads ? whenOf(reads) : say('block.nowTitle') }, ...known.map(({ id, text }) => ({ id, text }))],
+    rows: charts.map((chart, i) => ({ chart, cells: [valueOf(chart, reads?.[i]), ...known.map(({ cells }) => cells[i] ?? '–')] }))
+  }
+}
+
+/** What each of two series has been, and their whole where there is one, and what they have come to in this `time`. */
+function columnsOf(been: readonly Been[], time: string): Cells[] {
+  const longest = longestOf(been)
+  /** Not of a whole that is known for less time than its parts: one of them can have been over all that is known of it. */
+  const ranges = been.map(({ range, told }, i) => (i === 2 && told !== longest ? null : range))
+  return [
     { id: 'low', text: say('block.low'), cells: ranges.map((range) => range?.low) },
     { id: 'mean', text: say('block.average'), cells: ranges.map((range) => range?.mean) },
     { id: 'high', text: say('block.high'), cells: ranges.map((range) => range?.high) },
     // What one came to in less time than another would not be of the time that is over it.
-    { id: 'total', text: timeOf(pair) ?? '', cells: charts.map(({ total, told }) => (told === longest ? total : null)) }
+    { id: 'total', text: time, cells: been.map(({ total, told }) => (told === longest ? total : null)) }
   ]
-  const known = all.filter(({ cells }) => cells.some(Boolean))
-  return { heads: known.map(({ id, text }) => ({ id, text })), rows: charts.map((chart, i) => ({ chart, cells: known.map(({ cells }) => cells[i] ?? '–') })) }
 }

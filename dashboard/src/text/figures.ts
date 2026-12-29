@@ -21,6 +21,8 @@ export function percentFine(value: number): string {
 const signed = (value: number, show: (value: number) => string): string => `${value > 0 ? '+' : '−'}${show(Math.abs(value))}`
 /** With its sign: "+16%", "−34%". */
 export const percentChange = (value: number): string => (value === 0 ? percent(0) : signed(value, percent))
+/** The same of what may be less than one: "0%", and never "−0%". */
+export const pointsChange = (value: number): string => percentChange(Math.round(value))
 
 /** Memory is counted in units of 1024, as every system's own tools do. */
 export const gib = (bytes: number): string => figure(bytes / GIB, 1)
@@ -37,6 +39,8 @@ export const memoryTotal = (bytes: number): string => say('unit.gb', { value: gi
 const isLittle = (bytes: number): boolean => gib(bytes) === gib(0)
 /** "6.8 GB", or "3 MB". */
 export const memoryUsed = (bytes: number): string => (isLittle(bytes) ? memorySize(bytes) : say('unit.gb', { value: gib(bytes) }))
+/** How much more there is, or less: "+1.9 GB", "−38 MB". */
+export const memoryChange = (bytes: number): string => (Math.abs(bytes) < MIB / 2 ? memorySize(0) : signed(bytes, memoryUsed))
 /** "6.8 of 16 GB", or "3 MB of 2.0 GB". */
 export const inUse = ({ used, total }: { used: number; total: number }): string => say('note.ofTotal', { used: isLittle(used) ? memorySize(used) : gib(used), total: memoryTotal(total) })
 export const memoryOf = (used: number, total: number): string => say('note.of', { used: gib(used), total: gibTotal(total) })
@@ -104,6 +108,19 @@ export function lasting(ms: number): string {
   if (ms < HOUR) return say('time.minutes', { count: Math.floor(ms / MINUTE) })
   if (ms < DAY) return say('time.hours', { hours: Math.floor(ms / HOUR), minutes: Math.floor((ms % HOUR) / MINUTE) })
   return say('time.days', { days: Math.floor(ms / DAY), hours: Math.floor((ms % DAY) / HOUR) })
+}
+
+/** The same to the second: "2m 50s", and "3 min" where that is all. */
+export function exactly(ms: number): string {
+  const seconds = Math.round(ms / SECOND)
+  if (seconds < 60 || seconds % 60 === 0) return covered(seconds * SECOND)
+  return say('time.exact', { minutes: Math.floor(seconds / 60), seconds: seconds % 60 })
+}
+
+/** How much of a time, both as text: "8 of 12 min". What both are counted in is said once. */
+export function partOf(part: string, all: string): string {
+  const [one, other] = [split(part), split(all)]
+  return say('note.ofTotal', { used: one.unit === other.unit && !/\d/.test(one.unit) ? one.value : part, total: all })
 }
 
 /** The same inside a sentence: "a minute", "3 minutes". Never less than a minute. */

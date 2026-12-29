@@ -4,7 +4,7 @@ import { wattHours, watts } from '../../text/figures.ts'
 import { say } from '../../text/index.ts'
 import { powerOf } from '../host.ts'
 import { seriesOf } from '../fleet.ts'
-import { chart, chartOf, graph, longestOf, noteOf, oldOf, pairGraph, pairOf, sentences, smallGraph, type Chart, type Host, type Pair, type PartView } from '../view.ts'
+import { chart, chartOf, chartsOf, graph, longestOf, noteOf, oldOf, pairGraph, pairOf, sentences, smallGraph, type Chart, type Host, type Pair, type PartView } from '../view.ts'
 import { wattsOfEach } from './gpu.ts'
 import { spendersOf } from './processes.ts'
 
@@ -54,7 +54,7 @@ export const power: PartView = {
     if (!main) return null
     const { figure, note, told, range } = main
     // As in the table of the panel (sumsOf).
-    const high = told && range && (!pair || told === longestOf(pair)) ? say('note.upTo', { value: range.high }) : ''
+    const high = told && range && (!pair || told === longestOf(chartsOf(pair))) ? say('note.upTo', { value: range.high }) : ''
     const old = oldOf(host.machine.system?.power?.ageMs)
     return pair
       ? { figure, note: noteOf([high, whyOf(host)], old), blocks: pairGraph(pair, { leads: true, under: 'now' }) }

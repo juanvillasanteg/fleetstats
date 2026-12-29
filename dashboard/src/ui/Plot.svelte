@@ -1,12 +1,12 @@
 <!-- The part of a graph that is drawn and read: with the pointer over it or the arrow keys on it, it
-     says what there was at one moment. -->
+     says what there was at one moment. In a panel a stretch of it can be chosen. -->
 <script lang="ts">
   import type { Look } from '../charts/plan.ts'
-  import { slotAt } from '../charts/slots.ts'
   import { divideAll, labelOf, readAt, whenOf, withPeaks, type Read, type Toned } from '../model/graph.ts'
   import { say } from '../text/index.ts'
-  import { stepTo } from './keys.ts'
   import Layers from './Layers.svelte'
+  import type { Chooser } from './stretches.svelte.ts'
+  import Track, { type Choice } from './Track.svelte'
 
   type Props = {
     specs: readonly Toned[]
@@ -18,10 +18,12 @@
     words: (reads: Read[] | null) => string
     onread: (reads: Read[] | null) => void
     onopen?: () => void
-    /** It is one of several that the arrow keys go through, and the Tab key is for another. */
+    /** Only with this can a stretch be chosen; and what there is to say of the one that is, in words. */
+    chooser?: Chooser | undefined
+    heard?: string | undefined
     skipped?: boolean
   }
-  let { specs, look, period, now, label, words, onread, onopen, skipped = false }: Props = $props()
+  let { specs, look, period, now, label, words, onread, onopen, chooser, heard, skipped }: Props = $props()
 
   let box = $state.raw<DOMRectReadOnly>()
   let lit = $state<number | null>(null)
@@ -30,45 +32,15 @@
   const divided = $derived(divideAll(specs, look.style, width, period, now))
   /** What is said is the same with the peaks. */
   const shown = $derived(look.peaks ? withPeaks(specs, divided) : divided)
-  const count = $derived(divided[0]!.slots.length)
-  const at = $derived(lit === null ? null : Math.min(lit, count - 1))
+  const { frame } = $derived(divided[0]!)
+  const at = $derived(lit === null ? null : Math.min(lit, frame.n - 1))
   const reads = $derived(at === null ? null : divided.map((one) => readAt(one, look.style, at)))
   $effect(() => onread(reads))
   const since = $derived(specs.find(({ series }) => series.t.length)?.series.since)
-
-  function point(event: PointerEvent & { currentTarget: HTMLElement }): void {
-    const { left, width } = event.currentTarget.getBoundingClientRect()
-    lit = slotAt(event.clientX - left, width, count)
-  }
-  function onkeydown(event: KeyboardEvent): void {
-    const next = stepTo(event.key, at, count)
-    if (next !== undefined) lit = next
-    else if (event.key === 'Enter' && onopen) onopen()
-    else return
-    event.preventDefault()
-    event.stopPropagation()
-  }
+  const value = $derived(reads ? say('graph.then', { span: whenOf(reads), value: words(reads) }) : (heard ?? say('graph.now', { value: words(null) })))
+  const choice = $derived<Choice | null>(chooser ? { chooser, over: { from: now - period, to: now } } : null)
 </script>
 
-<div
-  class="plot"
-  role="slider"
-  tabindex={skipped ? -1 : 0}
-  aria-label={labelOf(label, since, period, now)}
-  aria-valuemin={1}
-  aria-valuemax={count}
-  aria-valuenow={(at ?? count - 1) + 1}
-  aria-valuetext={reads ? say('graph.then', { span: whenOf(reads), value: words(reads) }) : say('graph.now', { value: words(null) })}
-  bind:contentRect={box}
-  onpointermove={point}
-  onpointerleave={() => (lit = null)}
-  onblur={() => (lit = null)}
-  {onkeydown}
->
-  <Layers {specs} {look} divided={shown} size={{ width, height }} lit={at} />
-</div>
-
-<style>
-  .plot { position: relative; height: 100%; touch-action: pan-y; overflow: clip; overflow-clip-margin: 6px; }
-  .plot:focus-visible { outline-offset: 3px; border-radius: 3px; }
-</style>
+<Track {frame} bind:lit bind:box label={labelOf(label, since, period, now)} {value} {choice} {onopen} {skipped}>
+  <Layers {specs} {look} divided={shown} size={{ width, height }} lit={at} stretch={chooser?.stretch} {now} />
+</Track>
