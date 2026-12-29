@@ -276,10 +276,11 @@ type Slot = {
   answeredAt: number | null
   /** The paired host that it looks the same as, when Orca does not have it. */
   like: string | null
-  /** Of the Windows of a WSL: the host that it is too, and when that was last seen to be there; or, with none, since when
-   *  it is being read: null while it is not. */
+  /** Of the Windows of a WSL: the host that it is too, and when that was last seen to be there. */
   twin: string | null
-  twinAt: number | null
+  twinSeenAt: number
+  /** Since when it is being read over SSH; null while it is not. */
+  readSince: number | null
   /** When the last good `plugin logs` read finished, and when the next one was then due by the interval. */
   logReadAt: number | null
   logPlannedAt: number | null
@@ -1127,6 +1128,7 @@ export class FleetPoller {
     // One missed read keeps the last data; a second, or never having connected, is offline.
     if (slot.failures >= 2 || slot.status !== 'online') {
       slot.status = 'offline'
+      slot.readSince = null
       slot.beaconFresh = false
       this.forgetNoPlugin(slot)
     }
@@ -1245,7 +1247,7 @@ export class FleetPoller {
       slot.error = null
       slot.failures = 0
       slot.diag = null
-      slot.twinAt ??= now
+      slot.readSince ??= now
     }
     const remoteNow = slot.offsetMs === null ? null : now + slot.offsetMs
     // Judged strictly, as read: within three intervals on the remote clock, and still moving.
@@ -1348,7 +1350,6 @@ export class FleetPoller {
     slot.callFailed = true
     if (this.isOnly(slot)) this.missed(slot, now)
     else if (slot.logFailures === 1) slot.due.diag = now
-    if (slot.twin === null && slot.status === 'offline') slot.twinAt = null
     this.reassessBeacon(slot, now)
     this.remerge(slot, false)
   }
@@ -1632,7 +1633,8 @@ export class FleetPoller {
       answeredAt: null,
       like: null,
       twin: null,
-      twinAt: null,
+      twinSeenAt: 0,
+      readSince: null,
       logReadAt: null,
       logPlannedAt: null,
       awaited: null,
@@ -1842,7 +1844,7 @@ export class FleetPoller {
 
   /** Whether another host may still turn out to be this one, and tell the same. */
   private mayBeTold(slot: Slot): boolean {
-    return this.deps.kept?.(slot.id)?.wsl !== undefined && (slot.twinAt === null || this.deps.now() - slot.twinAt < TWIN_LOOK_MS)
+    return this.deps.kept?.(slot.id)?.wsl !== undefined && (slot.readSince === null || this.deps.now() - slot.readSince < TWIN_LOOK_MS)
   }
 
   /** Looks for the hosts over SSH that Orca did not have and now may. It is only said: two computers can
@@ -1878,13 +1880,14 @@ export class FleetPoller {
     const now = this.deps.now()
     const isRead = (other: Slot | undefined): boolean => other?.twin === null && other.state.online && other.state.tier === 'full'
     const had = slot.twin === null ? undefined : this.slots.get(slot.twin)
-    if (isRead(had)) slot.twinAt = now
-    if (had && now - (slot.twinAt ?? 0) < TWIN_HOLD_MS) return
+    if (isRead(had)) slot.twinSeenAt = now
+    if (had && now - slot.twinSeenAt < TWIN_HOLD_MS) return
     const own = this.known(slot)
     const twin = [...this.slots.values()].find((other) => other !== slot && isRead(other) && isSureHost(own, this.known(other)))?.id ?? null
     if (twin === slot.twin) return
     slot.twin = twin
-    slot.twinAt = twin === null ? null : now
+    slot.twinSeenAt = now
+    slot.readSince = null
     if (twin === null) slot.due.beacon = now
     else {
       this.deps.ssh?.get(slot.id)?.close()

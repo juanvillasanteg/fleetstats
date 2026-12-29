@@ -100,29 +100,18 @@ describe('what is read of it', () => {
   }))
 
   test('has the temperature and the watts of its NVIDIA GPU from what the WSL asks, while it does', () => inStoppedTime(async (time) => {
-    const smi: { says: string | null } = { says: '33, 47, 61.5, 512, 8192, Example GPU 9000, 00000000:01:00.0' }
+    const NVIDIA_SMI = '/usr/lib/wsl/lib/nvidia-smi '
+    const over = { temp: '', battery: '=/sys/class/power_supply\t', gpu: '=/usr/lib/wsl/lib/nvidia-smi\t', [NVIDIA_SMI]: '33, 47, 61.5, 512, 8192, Example GPU 9000, 00000000:01:00.0' }
     const clock = { up: 9_000 }
-    const from = computer({ windows: windowsHost(clock).answers })
-    const usual = linuxHost(clock, { temp: '', battery: '=/sys/class/power_supply\t', gpu: '=/usr/lib/wsl/lib/nvidia-smi\t' }).answers
-    from.pc.wsl = (question) => (question.startsWith('/usr/lib/wsl/lib/nvidia-smi ') ? smi.says : usual(question))
+    const from = computer({ wsl: linuxHost(clock, over).answers, windows: windowsHost(clock).answers })
     const it = both(from)
     const ofGpu = ({ system }: { system?: { temp?: { gpuC: number | null } | null; power?: { gpuW?: number | null } | null } | null }) => [system?.temp?.gpuC ?? null, system?.power?.gpuW ?? null]
     const { wsl, windows } = await it.read(time, 4, [clock])
     assert.deepEqual([ofGpu(figures(wsl)), ofGpu(figures(windows))], [[47, 61.5], [47, 61.5]])
+    assert.equal(from.asked.wsl.filter((question) => question.startsWith(NVIDIA_SMI)).length, 4, 'once with each reading of the WSL, as without its Windows')
     assert.equal(from.asked.windows.some((command) => command.includes('nvidia')), false)
-    const asked = from.asked.wsl.filter((question) => question.includes('nvidia-smi ')).length
-    const alone = computer()
-    alone.pc.wsl = from.pc.wsl
-    const reader = sshReader(TO, null, { start: alone.start })
-    for (let i = 0; i < 4; i += 1) {
-      await time.through(reader.read(true, onScreen()))
-      await time.pass(5_000, 100)
-      clock.up += 5
-    }
-    reader.close()
-    assert.equal(asked, alone.asked.wsl.filter((question) => question.includes('nvidia-smi ')).length, 'asked as often as without its Windows')
     // From now on it says nothing: what it said is carried for a while, and then there is no figure.
-    smi.says = ''
+    over[NVIDIA_SMI] = ''
     assert.deepEqual(ofGpu(figures((await it.read(time, 2, [clock])).windows)), [47, 61.5])
     const later = figures((await it.read(time, 16, [clock])).windows)
     assert.deepEqual([...ofGpu(later), later.system?.gpu?.name], [null, null, 'Example GPU 9000'])
@@ -131,9 +120,7 @@ describe('what is read of it', () => {
 
   test('has nothing of an NVIDIA GPU that the WSL does not ask for: on battery, it could be asleep', () => inStoppedTime(async (time) => {
     const [clock, up] = [{ up: 9_000 }, { up: 1_000 }]
-    const from = computer({ windows: windowsHost(clock, { bat: JSON.stringify({ line: 0, flag: 0, pct: 80, secs: 7_200 }) }).answers })
-    const battery = '=/sys/class/power_supply\t\n=/sys/class/power_supply/BAT1/type\tBattery\n=/sys/class/power_supply/BAT1/status\tDischarging\n=/sys/class/power_supply/BAT1/capacity\t80'
-    from.pc.wsl = linuxHost(up, { temp: '', battery, gpu: '=/usr/lib/wsl/lib/nvidia-smi\t' }).answers
+    const from = computer({ wsl: linuxHost(up, { temp: '', gpu: '=/usr/lib/wsl/lib/nvidia-smi\t' }).answers, windows: windowsHost(clock, { bat: JSON.stringify({ line: 0, flag: 0, pct: 80, secs: 7_200 }) }).answers })
     const it = both(from)
     const { system } = figures((await it.read(time, 8, [clock, up])).windows)
     assert.deepEqual([system?.battery?.source, system?.gpu?.name, system?.temp?.gpuC ?? null, system?.power?.gpuW ?? null], ['battery', 'Example GPU 9000', null, null])
@@ -412,25 +399,36 @@ describe('nothing is left there', () => {
 })
 
 describe('what it is sent', () => {
-  test('is the script and then the questions: nothing before the script, which would be a part of it', () => inStoppedTime(async (time) => {
-    const up = { up: 1_000 }
-    const from = computer({ wsl: linuxHost(up, { temp: '' }).answers })
+  /** `from`, with what is written to each of its connections. */
+  const tapped = (from: Computer): { sent: string[][]; start: Computer['start'] } => {
     const sent: string[][] = []
-    let slow = 0
-    const it = both({ start: (args) => {
-      from.start(args)
-      const ssh = from.opened.at(-1)!
+    const start: Computer['start'] = (args) => {
+      const ssh = from.start(args)
       const texts: string[] = []
       sent.push(texts)
       const write = ssh.stdin.write.bind(ssh.stdin)
       ssh.stdin.write = ((text: string) => (texts.push(text), write(text))) as typeof ssh.stdin.write
+      return ssh
+    }
+    return { sent, start }
+  }
+
+  test('is the script and then the questions: nothing before the script, which would be a part of it', () => inStoppedTime(async (time) => {
+    const up = { up: 1_000 }
+    const from = computer({ wsl: linuxHost(up, { temp: '' }).answers })
+    const { sent, start } = tapped(from)
+    let slow = 0
+    const it = both({ start: (args) => {
+      const child = start(args)
+      const ssh = from.opened.at(-1)!
       const greet = ssh.greet.bind(ssh)
       ssh.greet = async (mark, about) => {
         if (slow > 0) await new Promise((resolve) => setTimeout(resolve, slow))
         return greet(mark, about)
       }
-      return ssh.child
+      return child
     } })
+    await time.pass(PATIENCE.stayMs, 1_000)
     await it.read(time, 1)
     // It connects again, slowly, while it is time for it to be told to stay: what the WSL asks of it says so.
     await time.pass(PATIENCE.stayMs - 8_000)
@@ -450,14 +448,10 @@ describe('what it is sent', () => {
     const sent: string[] = []
     for (const name of ['example-pc', "'; Remove-Item C:\\ #", '$(calc)']) {
       const from = computer({ windows: windowsHost({ up: 9_000, name }).answers })
-      const texts: string[] = []
-      const it = both({ start: (args) => {
-        const ssh = from.start(args)
-        const write = ssh.stdin.write.bind(ssh.stdin)
-        ssh.stdin.write = ((text: string) => (texts.push(text), write(text))) as typeof ssh.stdin.write
-        return ssh
-      } })
+      const tap = tapped(from)
+      const it = both(tap)
       await it.read(time, 4)
+      const texts = tap.sent.flat()
       // The mark of each connection is its own.
       sent.push(texts.filter((text) => text.includes('function FmOs')).join().replace(/\b[0-9a-f]{18}\b/g, 'MARK'))
       const questions = texts.filter((text) => /^helper \d/.test(text))

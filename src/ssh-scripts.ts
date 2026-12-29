@@ -155,7 +155,8 @@ const GONE = `${FRAME} gone >&3`
  * off`. It hears its questions through a pipe that the script holds both ends of (Linux lets the end that is missing be
  * opened through /proc), and the script knows which process it is, so it can end one that hangs. What it says comes in
  * frames, through another such pipe, or as it is when the connection is only for it (`alone`): a shell would read it one
- * letter at a time. Then that pipe only tells that it has ended, because nobody else has the end that is written to.
+ * letter at a time. Then that pipe only tells that it has ended, because nobody else has the end that is written to: it is
+ * given it as another number, for some shells do not hand on what they have opened for themselves (mksh).
  *
  * It says `ended` in a frame, once it has; or `none`, where WSL cannot start it: Windows' disk is not at /mnt/c, or the
  * programs of Windows are turned off. The kernel has a list of what starts those of each kind, where one that is on has to
@@ -166,15 +167,13 @@ ear=
 starts() {
   [ -x ${WSL_POWERSHELL_PATH} ] || return 1
   [ -e /proc/sys/fs/binfmt_misc/register ] || return 0
-  grep -q '^disabled' /proc/sys/fs/binfmt_misc/status && return 1
-  for f in /proc/sys/fs/binfmt_misc/*; do grep -q '^magic 4d5a' "$f" && grep -q '^enabled' "$f" && return 0; done
-  return 1
+  ! grep -q '^disabled' /proc/sys/fs/binfmt_misc/status && grep -q '^enabled' /dev/null $(grep -l '^magic 4d5a' /proc/sys/fs/binfmt_misc/*)
 }
 start() {
   finish
   starts || { ${FRAME} none; return; }
   exec 4>/proc/self/fd/5 7>/proc/self/fd/8
-  ${[WSL_POWERSHELL_PATH, ...args.map(quoted)].join(' ')} <&5 ${alone ? '>&3' : '>&7 7>&-'} 3>&- 4>&- 5<&- 6<&- 8<&- & ps=$!
+  ${[WSL_POWERSHELL_PATH, ...args.map(quoted)].join(' ')} <&5 ${alone ? '>&3 9>&7' : '>&7'} 7>&- 3>&- 4>&- 5<&- 6<&- 8<&- & ps=$!
   { exec 4>&- 5<&- 6<&- 7>&-; ${alone ? 'read -r l <&8' : `while IFS= read -r l <&8; do ${FRAME} "$l"; done`}; ${FRAME} ended; } & ear=$!
   exec 7>&-
   stay

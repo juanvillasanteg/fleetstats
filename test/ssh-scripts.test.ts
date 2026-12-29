@@ -94,11 +94,11 @@ function left(...talks: Talk[]): string[] {
 }
 
 /** Something in the place of PowerShell, where WSL has it. It says what it is asked and with how many arguments it was
- *  started, until it is told to end; and to hang, it only waits. Like the real one, it stays when its input is closed then. */
+ *  started, until it is told to end; to be long, it says 200,000 letters before; and to hang, it only waits. Like the real one, it stays when its input is closed then. */
 const folder = mkdtempSync(path.join(os.tmpdir(), 'fleetstats-powershell-'))
 after(() => rmSync(folder, { recursive: true, force: true }))
 const POWERSHELL = path.join(folder, 'powershell.exe')
-if (SHELLS.length > 0) writeFileSync(POWERSHELL, '#!/bin/sh\nwhile read -r q; do\ncase $q in end) exit ;; hang) exec sleep 600 ;; esac\nprintf "%s of $#\\r\\n" "$q"\ndone\n', { mode: 0o755 })
+if (SHELLS.length > 0) writeFileSync(POWERSHELL, '#!/bin/sh\nwhile read -r q; do\ncase $q in end) exit ;; hang) exec sleep 600 ;; long) head -c 200000 /dev/zero | tr "\\0" x ;; esac\nprintf "%s of $#\\r\\n" "$q"\ndone\n', { mode: 0o755 })
 /** With it there, in a WSL that starts the programs of Windows. */
 const withPowerShell = () => (all: string): string => all.replaceAll(WSL_POWERSHELL_PATH, POWERSHELL).replaceAll('/proc/sys/fs/binfmt_misc/register', '/nowhere')
 /** How many times it has been said that it ended; and those that are running. */
@@ -133,10 +133,9 @@ for (const { file, sh } of SHELLS) {
     if (!mac) test('and in the connection that is only for it, what it says comes as it is', async () => {
       const talk = new Talk(sh, windowsScript(['-Command', "it's"]), withPowerShell())
       try {
-        const long = 'x'.repeat(200_000)
-        talk.child.stdin!.write(`windows on\nhelper 1 one\nstay\nhelper 2 ${long}\nhelper end\n`)
+        talk.child.stdin!.write('windows on\nhelper 1 one\nstay\nhelper long\nhelper end\n')
         assert.ok(await until(() => endings(talk) === 1), talk.said.slice(-200))
-        assert.equal(talk.said.slice(talk.said.lastIndexOf(`${MARK} 0\n`) + `${MARK} 0\n`.length), `1 one of 2\r\n2 ${long} of 2\r\n\u0001${MARK} ended\u0002`)
+        assert.equal(talk.said.slice(talk.said.lastIndexOf(`${MARK} 0\n`) + `${MARK} 0\n`.length), `1 one of 2\r\n${'x'.repeat(200_000)}long of 2\r\n\u0001${MARK} ended\u0002`)
       } finally {
         talk.end()
       }
@@ -326,7 +325,7 @@ if (SHELLS.length > 0) {
     const limit = (times: number): string => `-lt ${times} `
     const checks = STAY_SECONDS / CHECK_SECONDS
     assert.ok(scripts.every((text) => text.includes(limit(checks))), 'how many times it looks is said in another way')
-    const each = (seconds: number, times = checks) => SHELLS.flatMap(({ sh }) => scripts.map((text) => new Talk(sh, text, (all) =>
+    const each = (seconds: number, times = checks, some = scripts) => SHELLS.flatMap(({ sh }) => some.map((text) => new Talk(sh, text, (all) =>
       withPowerShell()(all).replaceAll(`sleep ${CHECK_SECONDS}`, `sleep ${seconds}`).replace(limit(checks), limit(times)))))
     // Told to stay twice at once, what counted the time before can miss that it is over. It looks
     // for itself soon after. These have too long left to end by themselves.
@@ -335,20 +334,19 @@ if (SHELLS.length > 0) {
     // Something that never answers when the time comes.
     const busy = each(0.1)
     // The script is ended with no chance to do anything itself.
-    const dead = each(0.1, 1_000)
+    const dead = each(0.1, 1_000, scripts.slice(1))
     const talks = [...cut, ...alone, ...busy, ...dead]
     try {
       for (const { child } of talks) child.stdin!.write('windows on\nhelper hang\n')
       for (const { child } of busy) child.stdin!.write('/bin/sleep 600\n')
       for (const { child } of cut) child.stdin!.write('stay\nstay\n')
       if (mac) await Promise.all([...cut, ...alone].map((talk) => talk.ask('top 1', 'stay')))
-      else assert.ok(await until(() => [cut, dead].every((some) => powershells(...some).length >= some.length - SHELLS.length)), 'PowerShell hangs in those that have one')
-      /** Those that have a PowerShell which hangs: the shell that started it. */
+      else assert.ok(await until(() => powershells(...cut).length >= cut.length - SHELLS.length), 'PowerShell hangs in those that have one')
+      /** The shell of each that has started a PowerShell, once that hangs: it does not end by itself. */
+      let found: number[] = []
       const starters = (): number[] => execFileSync('ps', ['-axo', 'pgid=,ppid=,args='], { encoding: 'utf8' }).split('\n').map((line) => line.trim().split(/\s+/)).flatMap(([group, parent, ...args]) => (args.join(' ') === 'sleep 600' && dead.some(({ child }) => child.pid === Number(group)) ? Number(parent) : []))
-      assert.ok(await until(() => starters().length >= (mac ? 0 : dead.length - SHELLS.length)), 'and does not end by itself')
-      for (const pid of starters()) signal(pid, 'SIGKILL')
-      // The one that has none, by itself.
-      for (const { child } of dead) child.stdin!.end()
+      assert.ok(dead.length === 0 || (await until(() => (found = starters()).length === dead.length)))
+      for (const pid of found) signal(pid, 'SIGKILL')
       const running = left(...cut)
       for (const { child } of cut) {
         assert.ok(running.filter((line) => Number.parseInt(line) === child.pid).length > 1, 'what counts the time is there')

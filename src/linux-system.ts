@@ -943,6 +943,8 @@ export type LinuxSystemOptions = {
   quickMs?: number
   /** The `nvidia-smi` that stays; without it, it is only started for each answer. */
   staying?: StayingSmi
+  /** Is told what `nvidia-smi` has said, each time that it is asked. */
+  onNvidia?: (gpus: NvidiaGpu[]) => void
   /** It is another computer: its disk is read no more often while a panel shows it. */
   isRemote?: boolean
 }
@@ -985,6 +987,7 @@ export class LinuxSystemReader {
   /** The one that stays while a panel shows this computer; the file of it, while it keeps no GPU from its sleep; when it
    *  last failed; and whether the GPUs are to be read for that as soon as it has gone. */
   private readonly staying: StayingSmi | null
+  private readonly onNvidia: ((gpus: NvidiaGpu[]) => void) | undefined
   private stayingFile: string | null = null
   private stayingFailedAt = Number.NEGATIVE_INFINITY
   private isGpuOwed = false
@@ -1049,6 +1052,7 @@ export class LinuxSystemReader {
     this.heavyAllowed = options.heavyAllowed ?? (() => true)
     this.quickMs = options.quickMs ?? QUICK_MS
     this.staying = options.staying ?? null
+    this.onNvidia = options.onNvidia
     this.isRemote = options.isRemote ?? false
   }
 
@@ -1510,7 +1514,9 @@ export class LinuxSystemReader {
   /** What `nvidia-smi` says of each of NVIDIA's GPUs. It asks every one, and wakes those that
    *  sleep: only for when none does. */
   private async askNvidia(smi: string): Promise<FoundGpu[]> {
-    return parseNvidiaSmi(await this.run(smi, NVIDIA_SMI_ARGS, NVIDIA_SMI_MAX_BYTES)).map((gpu) => this.noteNvidia(gpu))
+    const gpus = parseNvidiaSmi(await this.run(smi, NVIDIA_SMI_ARGS, NVIDIA_SMI_MAX_BYTES))
+    this.onNvidia?.(gpus)
+    return gpus.map((gpu) => this.noteNvidia(gpu))
   }
 
   /** One of them as it says it is. What a line does not say of what does not change is what an earlier one said. */

@@ -45,7 +45,7 @@ import { young, type Held } from './held.ts'
 import { ABOUT_PIECE, readBoard } from './linux-system.ts'
 import type { ExecFile } from './mac-memory.ts'
 import type { Adapter, SshProblem } from './model.ts'
-import { parseNvidiaSmi, type NvidiaGpu } from './nvidia-smi.ts'
+import type { NvidiaGpu } from './nvidia-smi.ts'
 import { record } from './parse.ts'
 import { LocalSampler, type CpuInfo, type OsSource, type Watched } from './sampler.ts'
 import { ARCH, hostFor, newRun, type WindowsBeside } from './ssh-host.ts'
@@ -55,7 +55,7 @@ import { Lines, problemOf, SshFailure, SshReader, type ReadLine, type RemoteRead
 import { READ_PC, READ_SYSTEM, windowsAboutIn } from './win-about.ts'
 import { HOST_FLAGS, hostScript, PowerShellHost, type HostChild } from './win-host.ts'
 import { WindowsProcessSampler } from './win-processes.ts'
-import { isCount, parsePowAnswer, WindowsSystemReader, type Staying } from './win-system.ts'
+import { isCount, parsePowAnswer, WindowsSystemReader } from './win-system.ts'
 
 /**
  * What it is asked besides what this computer asks its own:
@@ -173,8 +173,6 @@ class WindowsReader implements RemoteReader, WindowsBeside {
   /** Somebody reads it, or has only just begun to be told of it. */
   private isWanted = true
   private problem: SshProblem | null = null
-  /** Why its connection ended, when it did since it was last read. */
-  private endedBy: SshProblem | null = null
   /** Another each time that it is closed. */
   private closed = 0
   private idle?: ReturnType<typeof setTimeout>
@@ -186,7 +184,7 @@ class WindowsReader implements RemoteReader, WindowsBeside {
   /** What one of the two has asked, until the other takes it. */
   private readonly shared = new Map<string, Shared>()
   /** What the `nvidia-smi` of the WSL said last. */
-  private nvidia: Held<NvidiaGpu[]> | null = null
+  private nvidia: Held<NvidiaGpu>[] = []
   /** Whether the board's own sensor can be read, once that is known. */
   private hasBoard = true
   /** What computer it is, once it has been asked and unless something of it could not be read; and that, as the WSL takes
@@ -228,8 +226,9 @@ class WindowsReader implements RemoteReader, WindowsBeside {
     return said.length > 0 ? said.join(' ') : null
   }
 
-  hear(text: string): void {
-    this.nvidia = { value: parseNvidiaSmi(text), at: performance.now() }
+  hear(gpus: NvidiaGpu[]): void {
+    const at = performance.now()
+    this.nvidia = gpus.map((value) => ({ value, at }))
   }
 
   // --- its PowerShell ---------------------------------------------------------------------------
@@ -278,7 +277,7 @@ class WindowsReader implements RemoteReader, WindowsBeside {
         this.known = null
         this.hasBoard = true
         this.shared.clear()
-        if (!(why instanceof Rested)) this.problem = this.endedBy = problemOf(why)
+        if (!(why instanceof Rested)) this.problem = problemOf(why)
         events.emit('exit', null, null)
       },
       (text) => stdout.emit('data', Buffer.from(text, 'latin1'))
@@ -305,13 +304,13 @@ class WindowsReader implements RemoteReader, WindowsBeside {
   async read(processes = true, watched: Watched = {}): Promise<ReadLine[]> {
     const { closed } = this
     this.isWanted = true
-    this.endedBy = null
     this.touch()
     this.mayStart ||= !this.host.running
     try {
       const os = parseOs(await this.host.request('os', ASK_MS))
       this.known ??= os && parseOnce(await this.host.request('once', ASK_MS))
-      if (!os || !this.known) throw new SshFailure(this.endedBy ?? 'broken', 'its Windows gave no reading')
+      // One that has ended has said why; or this one goes on, and what it says is of no use.
+      if (!os || !this.known) throw new SshFailure((!this.connection && this.problem) || 'broken', 'its Windows gave no reading')
       this.problem = null
       const { run, sampler, list } = this.readersOf(this.known, os.at)
       this.os = os
@@ -331,7 +330,10 @@ class WindowsReader implements RemoteReader, WindowsBeside {
   /** The same for as long as it is on and is the same computer. They work out rates by its own time. */
   private readersOf(known: Known, at: number): Readers {
     if (this.readers?.name === known.name && at >= (this.os?.at ?? 0)) return this.readers
-    if (this.readers) this.pc = this.nvidia = null
+    if (this.readers) {
+      this.pc = null
+      this.nvidia = []
+    }
     // Nothing has been read yet for the first reading to be compared with.
     this.os = null
     const source: OsSource = {
@@ -352,13 +354,9 @@ class WindowsReader implements RemoteReader, WindowsBeside {
       ask: (command, timeoutMs, ahead) => this.host.ask(command, timeoutMs, ahead)
     }
     const mono = (): number => this.os?.at ?? 0
-    // The one that stays is that of the WSL, as far as the reader is concerned, which goes by the time there.
-    const lines = (): Held<NvidiaGpu>[] => {
-      const { value, at } = this.nvidia ?? { value: [], at: 0 }
-      return value.map((gpu) => ({ value: gpu, at: mono() - (performance.now() - at) }))
-    }
-    const staying: Staying = { isThere: true, keep: () => false, get lines() { return lines() } }
-    const system = new WindowsSystemReader({ platform: 'win32', host, staying, mono, statfs: null, env: { SystemDrive: known.drive }, exec: NOT_THERE })
+    // By the time there, which the readers go by.
+    const heard = (): Held<NvidiaGpu>[] => this.nvidia.map(({ value, at }) => ({ value, at: mono() - (performance.now() - at) }))
+    const system = new WindowsSystemReader({ platform: 'win32', host, heard, mono, statfs: null, env: { SystemDrive: known.drive }, exec: NOT_THERE })
     const about = new AboutReader(async () => windowsAboutIn(await this.askPc()))
     this.readers = {
       run: newRun(),
@@ -390,8 +388,7 @@ class WindowsReader implements RemoteReader, WindowsBeside {
     clearTimeout(this.idle)
     this.idle = setTimeout(() => this.rest(), this.wsl.patience.idleMs)
     this.idle.unref?.()
-    // Before it has its script, that would be a part of it.
-    if (!this.isIn || performance.now() - this.stayedAt < this.wsl.patience.stayMs) return
+    if (performance.now() - this.stayedAt < this.wsl.patience.stayMs) return
     this.stayedAt = performance.now()
     this.connection?.tell('stay')
   }

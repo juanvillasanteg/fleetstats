@@ -237,8 +237,6 @@ export function nvidiaSmiEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   for (const key of Object.keys(own)) if (key.toUpperCase() === 'PROGRAMFILES') delete own[key]
   return { ...own, ProgramFiles: programFiles(env) }
 }
-/** What is needed of the `nvidia-smi` that stays: where the computer is read through its WSL, that is what the WSL is told. */
-export type Staying = Pick<StayingSmi, 'isThere' | 'keep' | 'lines'>
 /** nvidia-smi's own runner, apart from every other reader's. */
 export const nvidiaRunBounded: ExecFile = createRunBounded()
 /** Runs in a row that gave no temperature before nvidia-smi is asked only every
@@ -435,7 +433,8 @@ export class WindowsSystemReader {
   private nvidiaFailures = 0
   /** The one that stays while a panel shows this computer; and whether nvidia-smi has ever said something of a GPU here, as
    *  it has to for one to stay. */
-  private readonly staying: Staying | null
+  private readonly staying: StayingSmi | null
+  private readonly heard: () => readonly Held<NvidiaGpu>[]
   private nvidiaAnswers = false
   /** The CPU's energy counts, the watts worked out from them, and `pow`'s answers in a row that
    *  had no count. */
@@ -475,7 +474,9 @@ export class WindowsSystemReader {
       /** Runs nvidia-smi (a test seam). */
       exec?: ExecFile
       /** The one that stays; without it, it is only started for each answer. */
-      staying?: Staying
+      staying?: StayingSmi
+      /** What `nvidia-smi` has said to another that asks it: the WSL of a Windows that is read through it. */
+      heard?: () => readonly Held<NvidiaGpu>[]
     } = {}
   ) {
     this.platform = options.platform ?? process.platform
@@ -486,6 +487,7 @@ export class WindowsSystemReader {
     this.heavyAllowed = options.heavyAllowed ?? (() => true)
     this.exec = options.exec ?? nvidiaRunBounded
     this.staying = options.staying ?? null
+    this.heard = options.heard ?? (() => this.staying?.lines ?? [])
     const env = options.env ?? process.env
     this.nvidiaPaths = nvidiaSmiPaths(env)
     this.childEnv = nvidiaSmiEnv(env)
@@ -567,14 +569,13 @@ export class WindowsSystemReader {
   /** While a panel shows this computer one stays running, and what it has said is told; or nothing, if it has failed, until
    *  one that is started now for that answers. */
   private keepNvidia(watched: Watched): void {
-    if (!this.staying) return
     const every = this.nvidiaAnswers && this.mayAskNvidia ? paceOf(watched) : undefined
     // One that is started for an answer runs only while something is being read.
-    if (this.staying.keep(every ? { file: this.nvidiaPaths[0]!, every, env: this.childEnv } : null, this.running !== null)) {
+    if (this.staying?.keep(every ? { file: this.nvidiaPaths[0]!, every, env: this.childEnv } : null, this.running !== null)) {
       for (const { id } of this.mayBeNvidia) this.gpus.unsay(id, 'temp', 'watts')
       this.nvidiaTriedAt = Number.NEGATIVE_INFINITY
     }
-    const { lines } = this.staying
+    const lines = this.heard()
     if (lines.length === 0) return
     this.tellNvidia(lines)
     this.nvidiaTriedAt = this.mono()

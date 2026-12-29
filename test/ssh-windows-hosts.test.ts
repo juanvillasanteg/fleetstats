@@ -339,6 +339,8 @@ describe('it goes with its WSL', () => {
 })
 
 describe('it is never there twice', () => {
+  /** Of which hosts something was told. */
+  const told = (sim: Awaited<ReturnType<typeof fleet>>) => sim.shown.map(({ title }) => title)
   const twins: [what: string, options: Parameters<typeof fleet>[0], id: string][] = [
     ['this computer', { local: { hostname: 'DESK', cores: 16 } }, 'local'],
     ['a paired host with the plugin', { paired: {} }, 'env-a'],
@@ -363,7 +365,6 @@ describe('it is never there twice', () => {
   }
 
   test('and it is told of its disk once, however late its WSL answers or the other one turns up', async () => {
-    const told = (sim: Awaited<ReturnType<typeof fleet>>) => sim.shown.map(({ title }) => title)
     const own = { hostname: 'DESK', cores: 16, free: 18 }
     // The WSL is still starting; and it goes, and comes back to a paired host that was not there before.
     const late = await fleet({ wrong: 'no-answer', local: own })
@@ -396,13 +397,13 @@ describe('it is never there twice', () => {
     sim.down(false)
     await sim.ask('fleet.retry', { id: 'env-a' })
     await sim.look(2 * MIN)
-    assert.deepEqual([(await sim.ids()).includes('ssh-win'), sim.shown.map(({ title }) => title)], [false, ['desk']])
+    assert.deepEqual([(await sim.ids()).includes('ssh-win'), told(sim)], [false, ['desk']])
     await sim.end()
     // With no other, it does.
     const alone = await fleet()
     alone.is.windows.free = 18
     await alone.look(TWIN_LOOK_MS + 10 * SEC)
-    assert.deepEqual(alone.shown.map(({ title }) => title), ['desk'])
+    assert.deepEqual(told(alone), ['desk'])
     await alone.end()
   })
 

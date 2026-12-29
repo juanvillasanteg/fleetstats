@@ -45,6 +45,7 @@ import { isAppleChip, readMacAbout } from './mac-about.ts'
 import { MacMemoryReader, SYSCTL_PATH, type ExecFile } from './mac-memory.ts'
 import { MacSystemReader, withDeadline, type StatFsAsync } from './mac-system.ts'
 import type { Adapter, LocalSample } from './model.ts'
+import type { NvidiaGpu } from './nvidia-smi.ts'
 import { MAX_PROCESSES, ProcessSampler, selectTop, type ProcessTable, type SpawnTop, type TopChild } from './processes.ts'
 import { LocalSampler, type OsSource, type Watched } from './sampler.ts'
 import { linuxScript, MAC_SCRIPT, type MAC_ONCE } from './ssh-scripts.ts'
@@ -77,7 +78,7 @@ export interface WindowsBeside {
   readonly isIn: boolean
   tell(question: string): Promise<string | null>
   /** What the WSL's own `nvidia-smi` has said, which is of the GPUs of that Windows. */
-  hear(text: string): void
+  hear(gpus: NvidiaGpu[]): void
 }
 
 export interface Host {
@@ -268,17 +269,12 @@ class LinuxHost implements Host {
     const readFile = (path: string): Promise<string | null> => this.readFile(path)
     const readDir = (path: string): Promise<string[] | null> => this.readDir(path)
     const askWindows: AskWindows = (question = 'temp') => this.link.beside?.tell(question) ?? this.link.askHelper(question, WSL_HOST_TEMP_TIMEOUT_MS)
-    const programs = programsOf(this.link)
-    const exec: ExecFile = async (file, args, options) => {
-      const got = await programs(file, args, options)
-      if (!got.error && file === `${WSL_LIB_PATH}/nvidia-smi`) this.link.beside?.hear(got.stdout)
-      return got
-    }
     const system = new LinuxSystemReader({
       platform: 'linux',
       readFile,
       readDir,
-      exec,
+      exec: programsOf(this.link),
+      onNvidia: (gpus) => this.link.beside?.hear(gpus),
       hostTemp: askWindows,
       mono: () => this.stamp,
       timer: () => performance.now(),

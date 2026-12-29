@@ -357,7 +357,7 @@ export class SshConnection {
 
   /** Sends a line that has no answer of its own. */
   tell(text: string): void {
-    if (this.ended || /[\r\n\0]/.test(text)) return
+    if (this.ended || !this.started || /[\r\n\0]/.test(text)) return
     this.unasked = 0
     this.child.stdin.write(`${text}\n`)
   }
