@@ -197,9 +197,12 @@ export function nvidiaAt(gpus: readonly NvidiaGpu[], place: number | null, alone
 }
 
 /** `temp`'s answer, `{ z }`: the hottest thermal zone, in kelvin, as a zone's figure (`cpuZone`);
- *  null when out of range, or too cold to be a CPU's (HOST_ZONE_MIN_C). */
+ *  null when out of range, or too cold to be a CPU's (HOST_ZONE_MIN_C). Or `{ c }`: what the board's own sensor of the
+ *  CPU says, in °C, which only the Windows of a WSL is asked for (src/ssh-windows.ts). */
 export function parseTempAnswer(answer: unknown): CpuTemp | null {
   const a = record(answer)
+  const own = a && typeof a.c === 'number' ? plausibleTemp(a.c) : null
+  if (own !== null) return { cpuC: own }
   const zone = a && typeof a.z === 'number' ? plausibleTemp(a.z - 273.15, HOST_ZONE_MIN_C) : null
   return zone === null ? null : { cpuC: zone, cpuZone: true }
 }
@@ -394,7 +397,8 @@ export function systemDriveRoot(env: NodeJS.ProcessEnv): string {
 export class WindowsSystemReader {
   private readonly host: Pick<PowerShellHost, 'request'>
   private readonly mono: () => number
-  private readonly statfs: StatFs
+  /** Null for another computer, whose disks are only read with `vol`. */
+  private readonly statfs: StatFs | null
   private readonly platform: string
   private readonly spacePath: string
   /** False while optional work should wait: disk traffic, the GPU and the thermal zone are not
@@ -457,7 +461,7 @@ export class WindowsSystemReader {
     options: {
       host?: Pick<PowerShellHost, 'request'>
       mono?: () => number
-      statfs?: StatFs
+      statfs?: StatFs | null
       platform?: string
       env?: NodeJS.ProcessEnv
       heavyAllowed?: () => boolean
@@ -468,7 +472,7 @@ export class WindowsSystemReader {
     this.platform = options.platform ?? process.platform
     this.host = options.host ?? new PowerShellHost({ platform: this.platform })
     this.mono = options.mono ?? (() => performance.now())
-    this.statfs = options.statfs ?? realStatfs
+    this.statfs = options.statfs === undefined ? realStatfs : options.statfs
     this.spacePath = systemDriveRoot(options.env ?? process.env)
     this.heavyAllowed = options.heavyAllowed ?? (() => true)
     this.exec = options.exec ?? nvidiaRunBounded
@@ -524,7 +528,7 @@ export class WindowsSystemReader {
     // are read more often.
     if (heavy && due(this.gpuTriedAt, now, cadenceOf(SYSTEM_CADENCE.gpuMs, watched))) jobs.push(this.readGpu(now))
     if (due(this.batteryTriedAt, now, batteryCadenceOf(this.batteryQuick ? watched : {}))) jobs.push(this.readBattery(now))
-    if (due(this.spaceTriedAt, now, SYSTEM_CADENCE.spaceMs)) this.readSpace(now)
+    if (this.statfs && due(this.spaceTriedAt, now, SYSTEM_CADENCE.spaceMs)) this.readSpace(this.statfs, now)
     if (due(this.volumesTriedAt, now, SYSTEM_CADENCE.spaceMs)) jobs.push(this.readVolumes(now))
     // Asked last, so no other reading waits behind a thermal zone that is slow to answer.
     if (heavy && due(this.tempTriedAt, now, cadenceOf(SYSTEM_CADENCE.tempMs, watched))) jobs.push(this.readTemp(now))
@@ -547,6 +551,8 @@ export class WindowsSystemReader {
     const answer = await this.ask('vol')
     if (!Array.isArray(answer)) return
     this.volumes = { value: parseVolAnswer(answer, this.spacePath), at: now }
+    const main = this.statfs === null && this.volumes.value.find((volume) => volume.main)
+    if (main) this.space = { value: { total: main.totalBytes, used: main.usedBytes }, at: now }
   }
 
   private async ask(command: string, ahead = false): Promise<unknown> {
@@ -714,11 +720,11 @@ export class WindowsSystemReader {
     this.battery = { value: this.batteryMeter.read({ ...battery, minutesRemaining: estimate?.value ?? null }, now, (state) => minutesAtRate(answer, state)), at: this.mono() }
   }
 
-  private readSpace(now: number): void {
+  private readSpace(statfs: StatFs, now: number): void {
     this.spaceTriedAt = now
     let space: { total: number; used: number } | null = null
     try {
-      space = diskSpaceOf(this.statfs(this.spacePath))
+      space = diskSpaceOf(statfs(this.spacePath))
     } catch {
       space = null
     }

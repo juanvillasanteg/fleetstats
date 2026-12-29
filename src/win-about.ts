@@ -41,6 +41,15 @@ try {
 } catch { $r.x++ };
 `.trim()
 
+/** Adds which Windows it is (`s`) and its version (`v`). */
+export const READ_SYSTEM = String.raw`
+try {
+  $r.s = (Get-CimInstance -ClassName Win32_OperatingSystem -Property Caption -OperationTimeoutSec 10).Caption
+  $k = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\Microsoft\Windows NT\CurrentVersion')
+  $r.v = $k.GetValue('DisplayVersion')
+} catch { $r.x++ }
+`.trim()
+
 /** Its answer is one line of JSON: what READ_PC has, and `s` and `v` (system). As in src/win-host.ts, it
  *  holds no double quote. */
 export const WIN_ABOUT_SCRIPT = String.raw`
@@ -49,11 +58,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { }
 ${READ_PC}
-try {
-  $r.s = (Get-CimInstance -ClassName Win32_OperatingSystem -Property Caption -OperationTimeoutSec 10).Caption
-  $k = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\Microsoft\Windows NT\CurrentVersion')
-  $r.v = $k.GetValue('DisplayVersion')
-} catch { $r.x++ }
+${READ_SYSTEM}
 ConvertTo-Json -InputObject $r -Compress -Depth 4
 `.trim()
 
@@ -79,12 +84,15 @@ function moduleOf(row: unknown): Module {
 
 /** The script's answer; null when it is none. */
 export function parseWindowsAbout(text: unknown): Read | null {
-  let raw: unknown
   try {
-    raw = typeof text === 'string' && text.length <= MAX_BYTES ? JSON.parse(text) : null
+    return typeof text === 'string' && text.length <= MAX_BYTES ? windowsAboutIn(JSON.parse(text)) : null
   } catch {
     return null
   }
+}
+
+/** The same once it has been taken apart. */
+export function windowsAboutIn(raw: unknown): Read | null {
   const { s, v, f, m, n, x } = record(raw)
   if (x === undefined) return null
   // Without its maker, whose name goes in the letters of each language.

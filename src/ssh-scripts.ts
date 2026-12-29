@@ -20,6 +20,12 @@
 // anything else, and so does `top` on a Mac, so what they say comes in a frame:
 // \001<mark> <text>\002. A frame is short enough (512 bytes) for the system to write it whole.
 //
+// That PowerShell comes and goes as it is told (`windows on`, `windows off`), and says when it has ended: a WSL
+// whose Windows is read too gets that from another, on a connection that is only for it (windowsScript,
+// src/ssh-windows.ts), and there are never two at once. When the program of WSL that stands for it here is
+// killed, Windows ends the PowerShell in some 0.1 s, also one that hangs. One whose input is only closed goes on
+// for as long as it hangs.
+//
 // It ends when the connection does. A connection that is cut can leave the host waiting for good,
 // so it also ends by itself STAY_SECONDS after it was last told to `stay`.
 //
@@ -81,20 +87,24 @@ export function quoted(text: string): string {
  * What is given to `kill` is a process this script started, or itself, in quotes and emptied at
  * the start: with nothing in it `kill` does nothing, and never reads anything else as a number.
  *
- * What counts the time (`stay`) ends `top` too: the bash of a Mac does not hear that it has to end
+ * What counts the time (`stay`) ends `top` too, and PowerShell: the bash of a Mac does not hear that it has to end
  * while it waits for a question, and is then ended without a chance to do it.
+ *
+ * What is to be done at the end is only for the script itself (`over`): bash does it too in what counts the time, when
+ * that is ended just as it starts, and there would go what the script has running.
  */
 function script(before: string, answers: string, around: string): string {
   return `
 exec 2>/dev/null 3>&1 6<&0 </dev/null
 unset IFS
-s= me= job= dog= top=
+s= me= job= dog= top= ps=
 ${before.trim()}
 answered() { printf '\\n%s %s\\n' "$N" $?; }
-run() { "$@" 3>&- 4>&- 5>&- 6<&- & job=$!; wait "$job"; set -- $?; job=; return $1; }
+run() { "$@" 3>&- 4>&- 5>&- 6<&- 8<&- & job=$!; wait "$job"; set -- $?; job=; return $1; }
 stay() {
   [ "$dog" ] && kill "$dog"
   (
+    exec >/dev/null 3>&- 4>&- 5>&- 6<&- 7>&- 8<&-
     nap=
     trap 'kill "$nap"; exit' TERM
     i=0
@@ -105,13 +115,16 @@ stay() {
       i=$((i + 1))
     done
     kill "$top"
-  ) >/dev/null 3>&- 4>&- 5>&- 6<&- &
+    kill -9 "$ps"
+  ) &
   dog=$!
 }
+own() { exec /bin/sh -c 'echo $PPID'; }
+over() { [ "$(own)" = "$me" ] && { kill "$dog"; kill "$top"; kill -9 "$job"; kill -9 "$ps"; }; }
 serve() {
-  me=$(exec /bin/sh -c 'echo $PPID')
+  me=$(own)
   trap '' PIPE
-  trap 'kill "$dog"; kill "$top"; kill -9 "$job"' EXIT
+  trap over EXIT
   trap 'exit 1' TERM HUP
   stay
   while IFS= read -r q <&6; do
@@ -134,6 +147,43 @@ ${around.trim()}
 const FRAME = `printf '\\001%s %s\\002' "$N"`
 const GONE = `${FRAME} gone >&3`
 
+/**
+ * Has a script start the PowerShell of a WSL's Windows and end it, with what it is given: `windows on` and `windows
+ * off`. It hears its questions through a pipe that the script holds both ends of (Linux lets the end that is missing be
+ * opened through /proc), and the script knows which process it is, so it can end one that hangs. What it says comes in
+ * frames, through another such pipe, or as it is when the connection is only for it (`alone`): a shell would read it one
+ * letter at a time. Then that pipe only tells that it has ended, because nobody else has the end that is written to.
+ *
+ * It says `ended` in a frame, once it has; or `none`, where WSL cannot start it: Windows' disk is not at /mnt/c, or the
+ * programs of Windows are turned off, of which the kernel has a list when they are not.
+ */
+const lent = (args: readonly string[], alone: boolean): string => `
+ear=
+start() {
+  finish
+  [ -x ${WSL_POWERSHELL_PATH} ] && { grep -q '^interpreter /init$' /proc/sys/fs/binfmt_misc/* || [ ! -e /proc/sys/fs/binfmt_misc/register ]; } || { ${FRAME} none; return; }
+  exec 4>/proc/self/fd/5 7>/proc/self/fd/8
+  ${[WSL_POWERSHELL_PATH, ...args.map(quoted)].join(' ')} <&5 ${alone ? '>&3' : '>&7 7>&-'} 3>&- 4>&- 5<&- 6<&- 8<&- & ps=$!
+  { exec 4>&- 5<&- 6<&- 7>&-; ${alone ? 'read -r l <&8' : `while IFS= read -r l <&8; do ${FRAME} "$l"; done`}; ${FRAME} ended; } & ear=$!
+  exec 7>&-
+  stay
+}
+finish() {
+  [ "$ps" ] || return 0
+  exec 4>&-
+  kill -9 "$ps"
+  wait "$ear"
+  # What it was asked and did not hear is not for the next one.
+  while read -r l <&5; do :; done
+  ps=
+  stay
+}
+: | { exec 5<&0 </dev/null; : | { exec 8<&0 </dev/null >&3; serve; }; }
+`
+const LENT_ANSWERS = `
+      'windows on') start ;;
+      'windows off') finish ;;`
+
 const either = (names: Iterable<string>): string => [...names].join('|')
 
 /**
@@ -145,7 +195,6 @@ const either = (names: Iterable<string>): string => [...names].join('|')
  * because which one is the first is decided on this side.
  */
 export function linuxScript(wsl: boolean): string {
-  const powershell = [WSL_POWERSHELL_PATH, ...WSL_HOST_TEMP_ARGS.map(quoted)].join(' ')
   return script(
     `
 export LC_ALL=C PATH=${PROGRAMS_PATH}
@@ -250,12 +299,15 @@ awake() { show "$1/power/runtime_status"; case $v in suspend*) false ;; esac; }
         ;;
       # The file has a serial number for each module, which stays here.
       modules) grep ${UDEV_MEMORY_ARGS.map(quoted).join(' ')} ;;
-      addresses) ip -o -4 addr; for d in /sys/class/net/*; do show "$d/operstate"; done ;;
+      addresses) ip -o -4 addr; for d in /sys/class/net/*; do show "$d/operstate"; done ;;${wsl ? LENT_ANSWERS : ''}
 `,
-    // ksh goes on as soon as the last part of a pipe ends, and PowerShell can end before the rest.
-    wsl ? `serve 4>&1 >&3 | ${powershell} | { while IFS= read -r l; do ${FRAME} "$l" >&3; done; ${GONE}; }; wait` : 'serve'
+    wsl ? lent(WSL_HOST_TEMP_ARGS, false) : 'serve'
   )
 }
+
+/** The script of the connection that is only for the Windows of a WSL: its PowerShell, started with `args`, answers
+ *  each `helper <id> <question>` with a line of its own (src/win-host.ts), and nothing else is said but in frames. */
+export const windowsScript = (args: readonly string[]): string => script('', LENT_ANSWERS, `answered() { :; }\n${lent(args, true).trim()}`)
 
 /** How many questions the Mac's helper answers before another takes its place: each leaves about
  *  1 KB behind in it, on a Mac with macOS 26. */

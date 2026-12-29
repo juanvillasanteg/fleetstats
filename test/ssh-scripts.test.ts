@@ -19,7 +19,7 @@ import { LinuxProcessSampler } from '../src/linux-processes.ts'
 import { realOs, type CpuInfo } from '../src/sampler.ts'
 import { sshReader, type RemoteReader } from '../src/ssh.ts'
 import { HostFiles, parseDf, parseMacNow, parseOnce, parseProcessLine, parseWho } from '../src/ssh-host.ts'
-import { CHECK_SECONDS, FIRST_COMMAND, greeting, linuxScript, MAC_HELPER_SCRIPT, MAC_SCRIPT, quoted, STAY_SECONDS } from '../src/ssh-scripts.ts'
+import { CHECK_SECONDS, FIRST_COMMAND, greeting, linuxScript, MAC_HELPER_SCRIPT, MAC_SCRIPT, quoted, STAY_SECONDS, windowsScript } from '../src/ssh-scripts.ts'
 import { within as between } from '../tools/smoke.ts'
 import { LINUX_MODULES } from './fake-hosts.ts'
 import { come, gpuFiles, inStoppedTime, signal, until } from './helpers.ts'
@@ -93,21 +93,75 @@ function left(...talks: Talk[]): string[] {
   return execFileSync('ps', ['-axo', 'pgid=,stat=,args='], { encoding: 'utf8' }).split('\n').filter((line) => groups.test(line))
 }
 
+/** Something in the place of PowerShell, where WSL has it. It says what it is asked and with how many arguments it was
+ *  started, until it is told to end; and to hang, it only waits. Like the real one, it stays when its input is closed then. */
+const folder = mkdtempSync(path.join(os.tmpdir(), 'fleetstats-powershell-'))
+after(() => rmSync(folder, { recursive: true, force: true }))
+const POWERSHELL = path.join(folder, 'powershell.exe')
+if (SHELLS.length > 0) writeFileSync(POWERSHELL, '#!/bin/sh\nwhile read -r q; do\ncase $q in end) exit ;; hang) exec sleep 600 ;; esac\nprintf "%s of $#\\r\\n" "$q"\ndone\n', { mode: 0o755 })
+/** With it there, in a WSL that starts the programs of Windows. */
+const withPowerShell = () => (all: string): string => all.replaceAll(WSL_POWERSHELL_PATH, POWERSHELL).replaceAll('/proc/sys/fs/binfmt_misc/register', '/nowhere')
+/** How many times it has been said that it ended; and those that are running. */
+const endings = ({ said }: Talk): number => said.split(`\u0001${MARK} ended\u0002`).length - 1
+const powershells = (...talks: Talk[]): string[] => left(...talks).filter((line) => /^\s*\d+\s+\S+\s+(?:\/bin\/sh \S*powershell\.exe|sleep 600)/.test(line))
+
 for (const { file, sh } of SHELLS) {
   describe(`the script, in ${file}`, () => {
-    if (!mac) test('asks PowerShell in WSL, which answers when it can, and goes on without it', async () => {
-      const powershell = `/bin/sh -c 'while read -r q && [ "$q" != end ]; do printf "%s of $#\\r\\n" "$q"; done' sh`
-      const talk = new Talk(sh, linuxScript(true), (all) => all.replace(WSL_POWERSHELL_PATH, () => powershell))
+    if (!mac) test('starts PowerShell in WSL when it is told, which answers when it can, and goes on without it', async () => {
+      const talk = new Talk(sh, linuxScript(true), withPowerShell())
       try {
         const words = String(WSL_HOST_TEMP_ARGS.length)
-        assert.deepEqual((await talk.ask('helper temp', 'helper power', 'nonsense')).map(({ status }) => status), [0, 0, 1])
+        assert.deepEqual((await talk.ask('nonsense', 'windows on', 'helper temp', 'helper power')).map(({ status }) => status), [1, 0, 0, 0])
         assert.ok(await until(() => ['temp', 'power'].every((what) => talk.said.includes(`\u0001${MARK} ${what} of ${words}\r\u0002`))), talk.said)
+        // One that ends by itself says so, and so does one that is ended, also while it hangs.
         await talk.ask('helper end')
-        assert.ok(await until(() => talk.said.includes(`\u0001${MARK} gone\u0002`)), talk.said)
+        assert.ok(await until(() => endings(talk) === 1), talk.said)
+        await talk.ask('windows off', 'windows on', 'helper hang', 'windows off')
+        assert.ok(await until(() => endings(talk) === 2), talk.said)
+        assert.deepEqual(powershells(talk), [])
+        // Told to start twice, there is one.
+        await talk.ask('windows on', 'windows on', 'stay', 'stay', 'stay', 'helper again')
+        assert.ok(await until(() => talk.said.includes(`\u0001${MARK} again of ${words}\r\u0002`)), talk.said)
+        assert.ok(await until(() => powershells(talk).length === 1), powershells(talk).join('\n'))
         const [stay, now] = await talk.ask('stay', 'now')
         assert.deepEqual([stay!.status, now!.status], [0, 0])
       } finally {
         talk.end()
+      }
+    })
+
+    if (!mac) test('and in the connection that is only for it, what it says comes as it is', async () => {
+      const talk = new Talk(sh, windowsScript(['-Command', "it's"]), withPowerShell())
+      try {
+        const long = 'x'.repeat(200_000)
+        talk.child.stdin!.write(`windows on\nhelper 1 one\nstay\nhelper 2 ${long}\nhelper end\n`)
+        assert.ok(await until(() => endings(talk) === 1), talk.said.slice(-200))
+        assert.equal(talk.said.slice(talk.said.lastIndexOf(`${MARK} 0\n`) + `${MARK} 0\n`.length), `1 one of 2\r\n2 ${long} of 2\r\n\u0001${MARK} ended\u0002`)
+      } finally {
+        talk.end()
+      }
+    })
+
+    if (!mac) test('and says when it cannot be started', async () => {
+      const formats = mkdtempSync(path.join(os.tmpdir(), 'fleetstats-formats-'))
+      const put = (name: string, text: string): void => writeFileSync(path.join(formats, name), text)
+      put('register', '')
+      put('python3', 'enabled\ninterpreter /usr/bin/python3\n')
+      const there = (all: string): string => all.replaceAll('/proc/sys/fs/binfmt_misc', formats)
+      // Windows' disk is somewhere else; and the kernel does not know what to do with a program of Windows.
+      const talks = [new Talk(sh, windowsScript([]), (all) => all.replaceAll('/mnt/c/', '/nowhere/')), new Talk(sh, linuxScript(true), (all) => there(all.replaceAll(WSL_POWERSHELL_PATH, POWERSHELL)))]
+      try {
+        await Promise.all(talks.map(async (talk) => {
+          talk.child.stdin!.write('windows on\n')
+          assert.ok(await until(() => talk.said.includes(`\u0001${MARK} none\u0002`)), talk.said)
+          assert.deepEqual([endings(talk), powershells(talk)], [0, []])
+        }))
+        put('WSLInterop', 'enabled\ninterpreter /init\nflags: P\noffset 0\nmagic 4d5a\n')
+        await talks[1]!.ask('windows on', 'helper temp')
+        assert.ok(await until(() => talks[1]!.said.includes('temp of')), talks[1]!.said)
+      } finally {
+        for (const talk of talks) talk.end()
+        rmSync(formats, { recursive: true })
       }
     })
 
@@ -246,13 +300,13 @@ if (SHELLS.length > 0) {
   })
 
   test('it ends with the connection, or by itself, and leaves nothing', async () => {
-    // The one of WSL has PowerShell beside it: here, something else that listens until there is no more.
-    const scripts = mac ? [script] : [script, linuxScript(true)]
+    // The ones of WSL have PowerShell beside them: here, something else that hangs.
+    const scripts = mac ? [script] : [script, linuxScript(true), windowsScript([])]
     const limit = (times: number): string => `-lt ${times} `
     const checks = STAY_SECONDS / CHECK_SECONDS
     assert.ok(scripts.every((text) => text.includes(limit(checks))), 'how many times it looks is said in another way')
     const each = (seconds: number, times = checks) => SHELLS.flatMap(({ sh }) => scripts.map((text) => new Talk(sh, text, (all) =>
-      all.replaceAll(`sleep ${CHECK_SECONDS}`, `sleep ${seconds}`).replace(limit(checks), limit(times)).replace(WSL_POWERSHELL_PATH, "/bin/sh -c 'exec cat' sh"))))
+      withPowerShell()(all).replaceAll(`sleep ${CHECK_SECONDS}`, `sleep ${seconds}`).replace(limit(checks), limit(times)))))
     // Told to stay twice at once, what counted the time before can miss that it is over. It looks
     // for itself soon after. These have too long left to end by themselves.
     const cut = each(1, 1_000)
@@ -261,8 +315,11 @@ if (SHELLS.length > 0) {
     const busy = each(0.1)
     const talks = [...cut, ...alone, ...busy]
     try {
+      for (const { child } of talks) child.stdin!.write('windows on\nhelper hang\n')
       for (const { child } of busy) child.stdin!.write('/bin/sleep 600\n')
-      await Promise.all([...cut, ...alone].map((talk) => talk.ask(mac ? 'top 1' : 'nonsense', 'stay')))
+      for (const { child } of cut) child.stdin!.write('stay\nstay\n')
+      if (mac) await Promise.all([...cut, ...alone].map((talk) => talk.ask('top 1', 'stay')))
+      else assert.ok(await until(() => powershells(...cut).length >= cut.length - SHELLS.length), 'PowerShell hangs in those that have one')
       const running = left(...cut)
       for (const { child } of cut) {
         assert.ok(running.filter((line) => Number.parseInt(line) === child.pid).length > 1, 'what counts the time is there')
@@ -314,11 +371,11 @@ if (SHELLS.length > 0) {
 
   // The one thing here that could do harm: with nothing to end, nothing is ended.
   test('what is ended is only what the script started', () => {
-    for (const text of [linuxScript(true), MAC_SCRIPT]) {
+    for (const text of [linuxScript(true), windowsScript([]), MAC_SCRIPT]) {
       const kills = [...text.matchAll(/\bkill\b(.*?)(?:;|'|$)/gm)].map((found) => found[1]!.trim())
       assert.ok(kills.length > 5)
-      for (const what of kills) assert.match(what, /^(-9 |-0 )?"\$(dog|job|top|nap|me)"$/)
-      assert.ok(text.includes('\ns= me= job= dog= top=\n'))
+      for (const what of kills) assert.match(what, /^(-9 |-0 )?"\$(dog|job|top|nap|me|ps)"$/)
+      assert.ok(text.includes('\ns= me= job= dog= top= ps=\n'))
     }
   })
 }

@@ -78,11 +78,12 @@ export interface Host {
 }
 
 /** How to read a host that says it is `about` (`uname -snrm`); null for a system nothing reads. */
-export function hostFor(about: string): { script: string; host: (link: HostLink) => Host } | null {
+export function hostFor(about: string): { script: string; host: (link: HostLink) => Host; isWsl: boolean } | null {
   const [system, name = '', release = '', machine = ''] = about.split(' ')
   const is = { name, release, arch: ARCH.get(machine) ?? machine }
-  if (system === 'Linux') return { script: linuxScript(isWslRelease(release)), host: (link) => new LinuxHost(link, is) }
-  if (system === 'Darwin') return { script: MAC_SCRIPT, host: (link) => new MacHost(link, is) }
+  const isWsl = system === 'Linux' && isWslRelease(release)
+  if (system === 'Linux') return { script: linuxScript(isWsl), host: (link) => new LinuxHost(link, is), isWsl }
+  if (system === 'Darwin') return { script: MAC_SCRIPT, host: (link) => new MacHost(link, is), isWsl }
   return null
 }
 

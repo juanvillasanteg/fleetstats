@@ -134,7 +134,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   }
 
   let settings = readSettings(await orca.settings.get().catch(() => ({})))
-  const ssh = deps.ssh ? new SshHosts(deps.ssh, orca, { isThere: (id) => id === LOCAL_ID || (poller?.isPaired(id) ?? true), onChange: (id) => poller?.sshChanged(id), onCalled: () => renamed(), onTried: (id, problem) => poller?.sshTried(id, problem), onJoined: (from, to) => { traffic.move(from, to); diskAlerts.move(from, to) }, log: (message) => logOnce(message, message) }) : null
+  const ssh = deps.ssh ? new SshHosts(deps.ssh, orca, { isThere: (id) => id === LOCAL_ID || (poller?.isPaired(id) ?? true), onChange: (id) => poller?.sshChanged(id), onCalled: () => renamed(), onTried: (id, problem) => poller?.sshTried(id, problem), onJoined: (from, to) => { traffic.move(from, to); diskAlerts.move(from, to) }, onWindowsGone: (id) => { void traffic.forget(id); void diskAlerts.forget(id) }, log: (message) => logOnce(message, message) }) : null
   // The status bar, alerts and health reasons are said in the panel's language: the setting, else
   // Orca's own language as a panel last reported it, else the operating system's.
   const language = new WorkerLanguage(deps.osLocales ?? (() => []))
@@ -379,7 +379,8 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   const sshAsked = (input: unknown): { id: string | null; to: SshTo } => {
     const { id } = record(input)
     const to = sshToHere(input)
-    const known = id === null || (typeof id === 'string' && activePoller.stateOf(id)?.kind === 'remote')
+    // The Windows of a WSL is read through that one, and in no other way.
+    const known = id === null || (typeof id === 'string' && activePoller.stateOf(id)?.kind === 'remote' && ssh?.keptAs(id)?.wsl === undefined)
     if (!ssh || !known || !to) throw Object.assign(new Error('needs { id, alias } of a host that can be read over SSH'), { code: 'invalid_params' })
     return { id, to }
   }
@@ -471,9 +472,15 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     }),
     orca.panels.handle('fleet.saveSsh', async (input) => {
       const { id, to } = sshAsked(input)
-      const saved = await ssh!.save(id, to, input.anyway === true, typeof input.called === 'string' ? input.called : undefined)
+      const saved = await ssh!.save(id, to, input.anyway === true, typeof input.called === 'string' ? input.called : undefined, typeof input.windows === 'boolean' ? input.windows : undefined)
       if (saved === 'kept') return { ok: true }
       return saved === 'failed' ? { ok: false } : { ok: false, why: saved }
+    }),
+    orca.panels.handle('fleet.sshWindows', async (input) => {
+      const id = idAsked(input)
+      const on = record(input).on === true
+      const isWsl = activePoller.stateOf(id)?.host.wsl === true
+      return { ok: (!on || isWsl) && ((await ssh?.setWindows(id, on)) ?? false) }
     }),
     orca.panels.handle('fleet.joinSsh', async (input) => {
       const id = idAsked(input)

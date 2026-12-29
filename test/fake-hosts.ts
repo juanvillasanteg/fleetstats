@@ -13,8 +13,11 @@ export class FakeSsh extends EventEmitter {
   readonly stdout = new PassThrough()
   readonly stderr = new PassThrough()
   killed = false
+  /** What becomes of the host's end of it then. */
+  onKill = (): void => undefined
 
   kill(): boolean {
+    if (!this.killed) this.onKill()
     this.killed = true
     return true
   }
@@ -35,9 +38,10 @@ export class FakeSsh extends EventEmitter {
   }
 
   /** Does what a host would: says that it is `about`, takes the script, and hands on each question. */
-  host(about: string, asked: (question: string, mark: string) => void): void {
+  host(about: string, asked: (question: string, mark: string, script: string) => void): void {
     let mark = ''
     let script = false
+    let text = ''
     let held = ''
     this.stdin.on('data', (chunk) => {
       const lines = (held + String(chunk)).split('\n')
@@ -46,8 +50,10 @@ export class FakeSsh extends EventEmitter {
         if (!mark) {
           mark = /^N=(\w+)/.exec(line)![1]!
           process.nextTick(() => void this.greet(mark, about))
-        } else if (!script) script = line === mark
-        else asked(line, mark)
+        } else if (!script) {
+          script = line === mark
+          if (!script) text += `${line}\n`
+        } else asked(line, mark, text)
       }
     })
   }
@@ -161,6 +167,119 @@ export function linuxHost(clock: { up: number; boot?: string }, over: Record<str
     if (question.startsWith('helper about ')) return `\u0001${pieceOf(question.replace('helper ', ''))}`
     return ''
   }, over)
+}
+
+/** What the Windows of a WSL answers to its PowerShell, `up` seconds after it was turned on: two processors, the first
+ *  busy all the time, a fifth of it for the system, and the other half of it. */
+export function windowsHost(clock: { up: number; name?: string }, over: Record<string, string | null> = {}) {
+  return answering((command) => {
+    const { up, name = 'example-pc' } = clock
+    const ticks = (seconds: number): number => Math.round(seconds * 1e7)
+    if (command === 'os') return JSON.stringify({ t: Math.round(up * 1_000), m: [64 * 2 ** 30, 40 * 2 ** 30], c: [[0, 1, ticks(up / 2), 0, ticks(up / 2), 0], [0, 0, ticks(up * 0.8), ticks(up * 0.2), 0, 0]] })
+    if (command === 'once') return JSON.stringify({ n: name, v: '10.0.26100.0', a: 'AMD64', c: 'Example CPU 2-Core Processor   ', p: 2, d: 'C:' })
+    if (command === 'pc') return JSON.stringify({ ...WINDOWS_PC, s: 'Microsoft Windows 11 Pro', v: '25H2' })
+    if (command === 'net' || command === 'nic') return JSON.stringify({ n: 'Ethernet 3', rx: Math.round(up * 5_000), tx: Math.round(up * 500), k: '1 2 3 4 5 6' })
+    if (command === 'mem') return JSON.stringify({ a: 40 * 2 ** 30, c: 30 * 2 ** 30, cl: 80 * 2 ** 30, pp: 2 ** 30, np: 2 ** 29, k: 8 * 2 ** 30 })
+    if (command === 'disk') return JSON.stringify({ r: Math.round(up * 1_000), w: Math.round(up * 2_000) })
+    if (command === 'vol') return JSON.stringify([{ n: 'C:\\', l: 'System', s: 1e12, f: 2e11 }, { n: 'D:\\', l: 'Data', s: 2e12, f: 1e12 }])
+    if (command === 'gpu') return JSON.stringify([{ i: '0x1', v: 0x10de, b: 32, t: 0, n: 'Example GPU 9000', d: [2 ** 30, 8 * 2 ** 30], s: [0, 2 ** 34], p: 33 }])
+    if (command === 'bat') return JSON.stringify({ line: 1, flag: 128, pct: 100, secs: -1 })
+    if (command === 'temp') return JSON.stringify({ z: 334 })
+    if (command === 'pow') return JSON.stringify({ e: Math.round((up * 60 * 1e6) / 3_600), t: Math.round(up * 1_000) })
+    if (command === 'speed') return JSON.stringify([Math.round(up * 4_000 + 50 * Math.sin(up)), Math.round(up * 1_000), 4_300])
+    if (command === 'vms') return JSON.stringify({ t: 0, s: 1 })
+    if (command === 'proc') return JSON.stringify({ t: 134_000_000_000_000_000 + ticks(up), p: [[4, 0, 'System', ticks(up / 10), 2 ** 20, 133_999_000_000_000_000], [100, 4, 'example#1', ticks(up / 2), 2 ** 28, 133_999_100_000_000_000]] })
+    return 'null'
+  }, over)
+}
+
+/**
+ * A computer with a WSL that can be reached over SSH, and what is running on its Windows. The `helper` questions of the WSL
+ * are answered by a PowerShell of its own, and those of the connection that is only for the Windows by `windows`: null is
+ * one that hangs. `starts` and `ends`: how long a PowerShell takes to say that it is ready, and to have gone once
+ * the WSL has ended it, in ms. `refuses`: what `ssh` says of the connection for the Windows, if it does not let it in. `cannot`: the WSL
+ * starts no programs of Windows. `dies`: PowerShell ends without a word.
+ */
+export function computer(options: { wsl?: Answers; windows?: Answers; starts?: number; ends?: number; refuses?: string; cannot?: boolean; dies?: boolean } = {}) {
+  const pc = { wsl: linuxHost({ up: 1_000 }, { temp: '' }).answers, windows: windowsHost({ up: 9_000 }).answers, starts: 300, ends: 400, ...options }
+  const connections: ('wsl' | 'windows')[] = []
+  /** Whose each PowerShell is that is running there, how many there have been at once, and what each kind has been asked. */
+  const running: ('wsl' | 'windows')[] = []
+  let most = 0
+  const asked = { wsl: [] as string[], windows: [] as string[] }
+  const opened: FakeSsh[] = []
+  const start: StartSsh = () => {
+    const ssh = new FakeSsh()
+    opened.push(ssh)
+    /** `held`: what it is asked before it has started. */
+    let powershell: { stuck: boolean; held: string[] | null } | null = null
+    let whose: 'wsl' | 'windows' = 'wsl'
+    // The second one while the first is open is the one for the Windows.
+    const isSecond = opened.some((one) => one !== ssh && !one.killed)
+    if (isSecond && pc.refuses !== undefined) {
+      process.nextTick(() => {
+        ssh.stderr.write(pc.refuses!)
+        process.nextTick(() => process.nextTick(() => ssh.emit('close', 255)))
+      })
+      return ssh.child
+    }
+    const end = (): void => {
+      if (!powershell) return
+      powershell = null
+      setTimeout(() => running.splice(running.indexOf(whose), 1), pc.ends)
+    }
+    ssh.onKill = end
+    ssh.host(WSL, (question, mark, script) => {
+      // Never before whoever asks has done asking.
+      const say = (text: string): void => process.nextTick(() => ssh.stdout.write(text))
+      const frame = (text: string): void => say(`\u0001${mark} ${text}\u0002`)
+      const answer = (text: string): void => (whose === 'wsl' ? say(`${text}\n${mark} 0\n`) : undefined)
+      const hear = (question: string): void => {
+        const own = powershell
+        if (!own || own.stuck) return
+        const [id, command] = whose === 'windows' ? question.split(' ').slice(1) : ['', question]
+        asked[whose].push(command!)
+        const text = pc[whose](command!)
+        if (text === null) own.stuck = true
+        else void Promise.resolve(text).then((said) => typeof said === 'string' && powershell === own && (whose === 'windows' ? say(`${id} ${said}\r\n`) : frame(said.replace(/^\u0001/, ''))))
+      }
+      if (connections[opened.indexOf(ssh)] === undefined) connections[opened.indexOf(ssh)] = whose = script.includes('function FmOs') ? 'windows' : 'wsl'
+      if (question === 'windows on') {
+        answer('')
+        if (pc.cannot) return frame('none')
+        const own = (powershell = { stuck: false, held: [] as string[] | null })
+        running.push(whose)
+        most = Math.max(most, running.length)
+        setTimeout(() => {
+          if (powershell !== own) return
+          if (pc.dies) {
+            end()
+            return frame('ended')
+          }
+          if (whose === 'windows') say('ready\r\n')
+          const { held } = own
+          own.held = null
+          for (const one of held!) hear(one)
+        }, pc.starts)
+      } else if (question === 'windows off') {
+        answer('')
+        if (powershell) {
+          end()
+          frame('ended')
+        }
+      } else if (question.startsWith('helper ')) {
+        answer('')
+        if (powershell?.held) powershell.held.push(question)
+        else hear(question)
+      } else {
+        const text = question === 'stay' ? '' : pc.wsl(question)
+        if (whose === 'wsl' && question !== 'stay') asked.wsl.push(question)
+        if (typeof text === 'string') answer(text)
+      }
+    })
+    return ssh.child
+  }
+  return { pc, start, opened, connections, running, asked, most: () => most }
 }
 
 /** What `scutil --nwi` says with a Wi-Fi and a VPN. */

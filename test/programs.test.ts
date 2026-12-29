@@ -26,12 +26,13 @@ import { FleetPoller } from '../src/poller.ts'
 import { ProcessSampler, PS_ARGS, PS_PATH } from '../src/processes.ts'
 import { OVER_SSH, PROGRAMS, type Program } from '../src/programs.ts'
 import { readSettings } from '../src/settings.ts'
-import { FIRST_COMMAND, greeting, linuxScript, MAC_HELPER_SCRIPT, MAC_ONCE, MAC_SCRIPT, quoted } from '../src/ssh-scripts.ts'
+import { FIRST_COMMAND, greeting, linuxScript, MAC_HELPER_SCRIPT, MAC_ONCE, MAC_SCRIPT, quoted, windowsScript } from '../src/ssh-scripts.ts'
+import { WINDOWS_HOST_SCRIPT } from '../src/ssh-windows.ts'
 import { sshReader, type RemoteReader } from '../src/ssh.ts'
 import { readBefore } from '../src/ssh-hosts.ts'
 import { allows, isListed, killTree, spawn, waysOf } from '../src/start.ts'
 import { readWindowsAbout } from '../src/win-about.ts'
-import { OWN_MODULES, PowerShellHost, powershellPath } from '../src/win-host.ts'
+import { HOST_FLAGS, OWN_MODULES, PowerShellHost, powershellPath } from '../src/win-host.ts'
 import { WindowsOwners } from '../src/win-owners.ts'
 import { WindowsSystemReader } from '../src/win-system.ts'
 import { diagnosticsFor, envelope, errorResult, FakeTime, flush, localSample, okResult } from './helpers.ts'
@@ -191,15 +192,17 @@ if (process.platform === 'win32') {
 
 for (const { on, uses, helper } of OVER_SSH) {
   test(`the script for a host with ${on} uses what the list says, and nothing else`, () => {
-    const scripts = on === 'Mac' ? [MAC_SCRIPT] : [linuxScript(false), linuxScript(true)]
+    const scripts = on === 'Mac' ? [MAC_SCRIPT] : on === 'Linux' ? [linuxScript(false), linuxScript(true)] : [windowsScript([...HOST_FLAGS, WINDOWS_HOST_SCRIPT])]
     const found = scripts.map((script) => inShell(`${FIRST_COMMAND}\n${greeting('m')}\n${script}`))
     assert.deepEqual(sorted(found.flatMap((one) => one.uses)), [...uses].sort())
     // A PowerShell in there too. It is between quotes, where its own are doubled.
-    for (const script of scripts) for (const rest of script.split('powershell.exe ').slice(1)) assert.ok(rest.startsWith(`${WSL_HOST_TEMP_ARGS.slice(0, -1).map(quoted).join(' ')} ${quoted(OWN_MODULES).slice(0, -1)}`), 'starts with OWN_MODULES (src/win-host.ts)')
+    const flags = on === 'Linux' ? WSL_HOST_TEMP_ARGS.slice(0, -1) : HOST_FLAGS
+    for (const script of scripts) for (const rest of script.split("powershell.exe '").slice(1)) assert.ok(rest.startsWith(`${flags.map(quoted).join(' ')} ${quoted(OWN_MODULES).slice(0, -1)}`.slice(1)), 'starts with OWN_MODULES (src/win-host.ts)')
     // The script itself, and what it is asked to run: only what src/start.ts lets this side ask for.
     for (const { odd } of found) assert.deepEqual(odd, ['eval "$s"', 'eval "$s"', '"$@"', '"$@"'])
     // The other scripts of a Mac are in quotes in the first, where that does not look.
     if (on === 'Mac') assert.deepEqual(inJavaScript([MAC_HELPER_SCRIPT, ...Object.values(MAC_ONCE)].join('\n')), { uses: sorted(helper!), odd: [] })
+    if (on === 'the Windows of a WSL') assert.deepEqual(inPowerShell(WINDOWS_HOST_SCRIPT), { uses: sorted(helper!), odd: [] })
   })
 }
 

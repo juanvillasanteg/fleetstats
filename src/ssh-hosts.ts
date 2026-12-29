@@ -10,6 +10,10 @@
 // in Orca. The one there was is still of the old one, which Orca may only not have said just now: it goes when there
 // are too many. That of a host that is there never does.
 //
+// A WSL can have its Windows with it, when the person asks for that one too: that they chose the WSL does not mean that
+// they did. It is another host, with an id of its own that is kept with the WSL (`windows`), so what is known of one is
+// never of the other, and it goes when the WSL does, with its name. A version that does not know of it leaves only that out.
+//
 // Where all of it is kept: in the store Orca gives each plugin (`storage:own`). An update leaves it
 // alone, only this computer has it, Orca writes it whole or not at all, and it goes when the plugin
 // is uninstalled. The folder of the plugin, where `ssh-hosts.json` was, is another one with each
@@ -27,6 +31,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { decodeBeacon } from './beacon.ts'
 import { COUNT_LIMITS, isEnvironmentId } from './bounds.ts'
 import { givenName } from './host-label.ts'
+import { isWslRelease } from './linux-system.ts'
 import type { SshProblem, SshSetup, SshSize, SshTest, SshTo } from './model.ts'
 import { record } from './parse.ts'
 import { isSameSize, isSure } from './same-host.ts'
@@ -35,10 +40,10 @@ import { addressOf, isSameTo, placeOf } from './ssh-to.ts'
 
 /** `only`: it is there whether Orca has it or not. The person added it without Orca, and may have said
  *  since which of Orca's own it is (`join`): `isAdded` tells one from the other. */
-type Kept = { to: SshTo; only: boolean; /** What it called itself when it was chosen; null when that is not known. */ name: string | null }
+type Kept = { to: SshTo; only: boolean; /** What it called itself when it was chosen; null when that is not known. */ name: string | null; /** The id of its Windows, when that is read too. */ windows?: string }
 /** What the rest of the worker knows of a host that was chosen. `address`: what it is connected to, which is as
- *  private as how. */
-export type Chosen = Pick<Kept, 'only' | 'name'> & { address: string }
+ *  private as how; that of a Windows is through its WSL (`wsl`, its id), and says only what it is. */
+export type Chosen = Pick<Kept, 'only' | 'name' | 'windows'> & { address: string; wsl?: string }
 type Hosts = Map<string, Kept>
 /** By the id of each host, the one that was given the longest ago first. */
 type Names = Map<string, string>
@@ -61,6 +66,8 @@ export type SshEvents = {
   /** What host `id` is read with has been tried by the person: it answers, and is the same computer as far
    *  as is known or the person says so, or else why it does not. */
   onTried?: (id: string, problem: SshProblem | null) => void
+  /** Host `id` was the Windows of a WSL, and is not read any more: nothing is to be kept of it. */
+  onWindowsGone?: (id: string) => void
   /** Host `from` is `to` from now on (`join`): it is kept so, and neither has been read since. */
   onJoined?: (from: string, to: string) => void
   log?: (message: string) => void
@@ -69,6 +76,8 @@ export type SshEvents = {
 export type SshDeps = {
   /** Makes what reads the host the person connects to so. */
   reader: (to: SshTo) => RemoteReader
+  /** Makes what reads the Windows of the WSL that `wsl` reads; absent where none can be. */
+  windowsReader?: (wsl: RemoteReader) => RemoteReader
   /** The names in the person's SSH configuration. */
   aliases: () => Promise<string[]>
   /** What `ssh-hosts.json` has, from before the choice was made in the panel. */
@@ -80,7 +89,7 @@ const COPY_KEY = 'sshHostsCopy'
 /** Hosts there can be, as many as Orca's own that are read. */
 export const SSH_HOSTS_MAX = COUNT_LIMITS.environments
 /** Names that are kept: more than there can be hosts at once, so that there is always one of a host that has left. */
-export const NAMES_MAX = 3 * COUNT_LIMITS.environments
+export const NAMES_MAX = 4 * COUNT_LIMITS.environments
 /** Tests there can be at once, of as many windows; and the answers of theirs that are remembered. */
 const TESTS_MAX = 4
 const ANSWERS_MAX = 16
@@ -91,10 +100,17 @@ function hostsIn(value: unknown): Hosts {
     // As it was in ssh-hosts.json, or as it is kept now (keptOf).
     const kept = typeof one === 'string' ? { alias: one } : record(one)
     const to = sshToHere(kept.to ?? kept)
-    if (hosts.size < SSH_HOSTS_MAX && isEnvironmentId(id) && to) hosts.set(id, { to, only: kept.only === true, name: nameIn(kept.name) })
+    const { windows } = kept
+    if (hosts.size < SSH_HOSTS_MAX && isEnvironmentId(id) && to) hosts.set(id, { to, only: kept.only === true, name: nameIn(kept.name), ...(isEnvironmentId(windows) && isAdded(windows) && { windows }) })
   }
+  // Two that are the same one would be read in turns.
+  const ids = new Set(hosts.keys())
+  for (const kept of hosts.values()) if (kept.windows !== undefined && ids.size === ids.add(kept.windows).size) delete kept.windows
   return hosts
 }
+
+/** The WSL whose Windows is host `id`, if it is one. */
+const wslOf = (id: string, hosts: Hosts): string | undefined => [...hosts].find(([, { windows }]) => windows === id)?.[0]
 
 /** The names in what was kept. Between 0.1.0, which had none, and the version after it, that of a host over SSH was
  *  beside how it is connected to. None goes for being read, however many there are. */
@@ -137,8 +153,17 @@ export function readBefore(file: string | URL = new URL('../ssh-hosts.json', imp
 
 /** What the id of a host begins with when the person added it without Orca having it. */
 const ADDED = 'ssh-'
-/** Whether a host is one of those, going by its id alone: Orca's own are UUIDs. */
+/** Whether a host is one of those, going by its id alone: Orca's own are UUIDs. The Windows of a WSL is, too. */
 export const isAdded = (id: string): boolean => id.startsWith(ADDED)
+const newId = (): string => `${ADDED}${randomBytes(6).toString('hex')}`
+
+/** A host with its Windows, or without it. That of one that is not read any more is no more, nor what it was called. */
+function withWindows(kept: Kept, on: boolean, names: Names): Kept {
+  const { windows, ...rest } = kept
+  if (on) return { ...rest, windows: windows ?? newId() }
+  if (windows !== undefined) names.delete(windows)
+  return rest
+}
 
 /** The host that was added before and is the same one, if any. */
 const addedAs = (to: SshTo, hosts: Hosts): string | null => [...hosts].find(([, kept]) => kept.only && placeOf(kept.to) === placeOf(to))?.[0] ?? null
@@ -156,6 +181,7 @@ export class SshHosts {
   private readonly onCalled: (id: string) => void
   private readonly onTried: (id: string, problem: SshProblem | null) => void
   private readonly onJoined: (from: string, to: string) => void
+  private readonly onWindowsGone: (id: string) => void
   private readonly log: (message: string) => void
   private kept: Copy = NOTHING
   /** One change after another, each from what the last one left. */
@@ -164,10 +190,10 @@ export class SshHosts {
   private readonly testing = new Set<RemoteReader>()
   /** What answered its last test, by the host each was for (`testOf`). `sure`: it is as
    *  the one Orca has, as far as there is anything to compare. */
-  private readonly answered = new Map<string, { sure: boolean; name: string | null }>()
+  private readonly answered = new Map<string, { sure: boolean; name: string | null; isWsl: boolean }>()
   private stopped = false
 
-  constructor(deps: SshDeps, store: SshStore, { isThere = () => true, onChange = () => undefined, onCalled = () => undefined, onTried = () => undefined, onJoined = () => undefined, log = () => undefined }: SshEvents = {}) {
+  constructor(deps: SshDeps, store: SshStore, { isThere = () => true, onChange = () => undefined, onCalled = () => undefined, onTried = () => undefined, onJoined = () => undefined, onWindowsGone = () => undefined, log = () => undefined }: SshEvents = {}) {
     this.deps = deps
     this.store = store
     this.isThere = isThere
@@ -175,13 +201,16 @@ export class SshHosts {
     this.onCalled = onCalled
     this.onTried = onTried
     this.onJoined = onJoined
+    this.onWindowsGone = onWindowsGone
     this.log = log
   }
 
   /** Host `id` as it was chosen; undefined when it was not. */
   keptAs(id: string): Chosen | undefined {
     const kept = this.kept.hosts.get(id)
-    return kept && { only: kept.only, name: kept.name, address: addressOf(kept.to) }
+    if (kept) return { only: kept.only, name: kept.name, address: addressOf(kept.to), ...(kept.windows !== undefined && { windows: kept.windows }) }
+    const wsl = wslOf(id, this.kept.hosts)
+    return wsl === undefined ? undefined : { only: true, name: null, address: 'Windows', wsl }
   }
 
   /** What the person calls host `id`, read over SSH or not; undefined when they have not given it a name. */
@@ -199,9 +228,9 @@ export class SshHosts {
   async setup(): Promise<SshSetup> {
     const [aliases] = await Promise.all([this.deps.aliases().catch(() => []), this.load()])
     return {
-      chosen: [...this.kept.hosts].map(([id, { to }]) => {
+      chosen: [...this.kept.hosts].map(([id, { to, windows }]) => {
         const called = this.calledAs(id)
-        return { id, ...to, ...(called !== undefined && { called }) }
+        return { id, ...to, ...(called !== undefined && { called }), ...(windows !== undefined && { windows }) }
       }),
       aliases
     }
@@ -239,9 +268,10 @@ export class SshHosts {
       const found = { cores: beacon.cores, memory: beacon.memTotal }
       const same = !known ? null : own === null ? 'unknown' : isSameSize(found, own) ? 'yes' : 'no'
       const name = nameIn(beacon.hostname)
-      this.answered.set(test, { sure: isSure(same), name })
+      const isWsl = isWslRelease(beacon.release)
+      this.answered.set(test, { sure: isSure(same), name, isWsl })
       if (this.answered.size > ANSWERS_MAX) this.answered.delete(this.answered.keys().next().value!)
-      return { ok: true, same, found, known: own, name }
+      return { ok: true, same, found, known: own, name, ...(isWsl && { wsl: true as const }) }
     } catch (error) {
       return { ok: false, problem: problemOf(error) }
     } finally {
@@ -252,17 +282,18 @@ export class SshHosts {
 
   /** Connects to a host so from now on: only as it has just answered a test, and to the same computer
    *  unless the person says that it does not matter. `called` is the name they give it; without one, it keeps
-   *  the one it has. */
-  async save(id: string | null, to: SshTo, anyway: boolean, called = ''): Promise<SshSaved> {
+   *  the one it has. `windows`: whether its Windows is read too, when it is a WSL; as it is when they do not say. */
+  async save(id: string | null, to: SshTo, anyway: boolean, called = '', windows?: boolean): Promise<SshSaved> {
     const answered = this.answered.get(testOf(id, to))
     if (!answered || (!answered.sure && !anyway)) return 'untested'
     let [own, again, full] = ['', false, false]
     const done = await this.change(({ hosts, names }) => {
       // One that was added before is the same one.
-      own = id ?? addedAs(to, hosts) ?? `${ADDED}${randomBytes(6).toString('hex')}`
+      own = id ?? addedAs(to, hosts) ?? newId()
       const before = hosts.get(own)
       again = isSameTo(before?.to, to)
-      hosts.set(own, { to, only: id === null || before?.only === true, name: answered.name })
+      const kept = { ...before, to, only: id === null || before?.only === true, name: answered.name }
+      hosts.set(own, withWindows(kept, answered.isWsl && (windows ?? kept.windows !== undefined), names))
       full = hosts.size > SSH_HOSTS_MAX
       return !full && (!givenName(called) || nameHost(names, own, called, this.among(hosts)))
     })
@@ -280,7 +311,9 @@ export class SshHosts {
       const added = hosts.get(from)
       if (!added?.only) return false
       hosts.delete(from)
-      hosts.set(to, { ...(hosts.get(to) ?? added), only: true })
+      const before = hosts.get(to)
+      if (before?.windows !== undefined) withWindows(added, false, names)
+      hosts.set(to, { ...added, ...before, only: true })
       const called = names.get(to) ?? names.get(from)
       names.delete(from)
       if (called !== undefined) names.set(to, called)
@@ -293,7 +326,18 @@ export class SshHosts {
   remove(id: string): Promise<boolean> {
     return this.change(({ hosts, names }) => {
       if (!this.isThere(id)) names.delete(id)
+      const kept = hosts.get(id)
+      if (kept) withWindows(kept, false, names)
       return hosts.delete(id)
+    })
+  }
+
+  /** Reads the Windows of WSL `id` too from now on, or no more, and then forgets all there is of it. */
+  setWindows(id: string, on: boolean): Promise<boolean> {
+    return this.change(({ hosts, names }) => {
+      const wsl = hosts.get(id)
+      if (wsl) hosts.set(id, withWindows(wsl, on, names))
+      return wsl !== undefined
     })
   }
 
@@ -309,7 +353,7 @@ export class SshHosts {
 
   /** Whether a host is there, read over SSH, as `hosts` are, or not. */
   private among(hosts: Hosts): (id: string) => boolean {
-    return (id) => hosts.has(id) || this.isThere(id)
+    return (id) => hosts.has(id) || wslOf(id, hosts) !== undefined || this.isThere(id)
   }
 
   /** Ends every connection there is. */
@@ -378,18 +422,31 @@ export class SshHosts {
     return done || copied
   }
 
+  private unread(id: string): void {
+    this.readers.get(id)?.close()
+    this.readers.delete(id)
+  }
+
   /** Has a reader for each host and closes those of the others. */
   private take(next: Copy): void {
     const before = this.kept
     this.kept = next
     if (this.stopped) return
-    for (const id of new Set([...before.hosts.keys(), ...next.hosts.keys()])) {
-      const now = next.hosts.get(id)
-      if (isSameTo(before.hosts.get(id)?.to, now?.to)) continue
-      this.readers.get(id)?.close()
-      this.readers.delete(id)
-      if (now) this.readers.set(id, this.deps.reader(now.to))
+    const changed = [...new Set([...before.hosts.keys(), ...next.hosts.keys()])].flatMap((id) => {
+      const [was, now] = [before.hosts.get(id), next.hosts.get(id)]
+      const isSame = isSameTo(was?.to, now?.to)
+      return isSame && was?.windows === now?.windows ? [] : [{ id, was, now, isSame }]
+    })
+    // All that are not read so any more first: a Windows can go with its WSL from one host to another (`join`).
+    for (const { id, was, isSame } of changed) for (const own of [isSame ? undefined : id, was?.windows]) if (own !== undefined) this.unread(own)
+    for (const { id, now, isSame } of changed) {
+      if (now && !isSame) this.readers.set(id, this.deps.reader(now.to))
+      if (now?.windows !== undefined && this.deps.windowsReader) this.readers.set(now.windows, this.deps.windowsReader(this.readers.get(id)!))
+    }
+    for (const { id, isSame } of changed) if (!isSame) this.onChange(id)
+    for (const id of new Set(changed.flatMap(({ was, now }) => [was?.windows ?? [], now?.windows ?? []].flat()))) {
       this.onChange(id)
+      if (wslOf(id, next.hosts) === undefined) this.onWindowsGone(id)
     }
     for (const id of new Set([...before.names.keys(), ...next.names.keys()])) if (before.names.get(id) !== next.names.get(id)) this.onCalled(id)
   }

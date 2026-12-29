@@ -764,6 +764,11 @@ export type SshProblem =
   | 'not-supported'
   /** It connects, and what comes then is cut short, too long or not what was asked for. */
   | 'broken'
+  /** The WSL is read, but it cannot start the programs of its Windows: they are turned off there, or Windows' disk is
+   *  not at /mnt/c. */
+  | 'no-windows'
+  /** It starts PowerShell, which ends without a word: it is not allowed there, or not to run what it is given. */
+  | 'no-powershell'
   /** None of these: `ssh` says why, and only the person can read it. */
   | 'unclear'
 
@@ -778,6 +783,11 @@ export type SshState = {
   like?: string
   /** What it called itself when it was chosen, when it calls itself something else now. */
   was?: string
+  /** Of a WSL: the id of its Windows, when that is read too; or that of the same computer, when it is in the fleet by
+   *  itself. */
+  windows?: string
+  /** Of such a Windows: the id of its WSL. */
+  wsl?: string
 }
 
 /** How the person connects to a host (src/ssh-to.ts). Private to this computer, as all of SshSetup. */
@@ -794,7 +804,7 @@ export type SshTo = {
  *  computer: it goes only to its own panel, when that asks for it. */
 export type SshSetup = {
   /** `called`: the name that the person gave it. */
-  chosen: (SshTo & { id: string; called?: string })[]
+  chosen: (SshTo & { id: string; called?: string; /** The id of its Windows, when that is read too. */ windows?: string })[]
   /** The names in `~/.ssh/config`, and nothing else of it. */
   aliases: string[]
 }
@@ -811,7 +821,7 @@ export type SshSize = { cores: number; memory: number }
  *  cores and its memory; `unknown` when Orca does not say them, and null for one it does not have. */
 export type SshTest =
   | { ok: false; problem: SshProblem }
-  | { ok: true; same: 'yes' | 'no' | 'unknown' | null; found: SshSize; known: SshSize | null; /** What it calls itself. */ name: string | null }
+  | { ok: true; same: 'yes' | 'no' | 'unknown' | null; found: SshSize; known: SshSize | null; /** What it calls itself. */ name: string | null; /** Its Windows can be read too. */ wsl?: true }
 
 /** A machine that stopped answering, or whose own readings stopped arriving, while its memory was
  *  elevated. Times are on the worker's clock. */

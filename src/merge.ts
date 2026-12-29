@@ -275,7 +275,7 @@ function withLost(health: MachineState['health'], lost: LostReading, online: boo
 
 /** A beacon's own Mac reading as a machine's memory, for judging that one beacon; null without one. */
 export function beaconMemoryOf(r: BeaconRecord, diag: DiagnosticsSample | null | undefined, ssh = false): NonNullable<MachineState['memory']> | null {
-  if (ssh && r.platform === 'linux' && r.memTotal > 0) {
+  if (ssh && r.platform !== 'darwin' && r.memTotal > 0) {
     const used = r.memTotal - r.memFree
     return { total: r.memTotal, available: r.memFree, used, percent: clampPercent(100 * used / r.memTotal), source: 'beacon', reliable: true }
   }

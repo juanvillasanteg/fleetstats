@@ -14,8 +14,10 @@ import type { Readable, Writable } from 'node:stream'
 import { BEACON_INTERVAL_MS, encodeBeacon } from './beacon.ts'
 import { isRunnable, pathFolders } from './cli.ts'
 import { withDeadline } from './mac-system.ts'
-import type { Adapter, Counted, SshProblem, SshTo } from './model.ts'
+import { WSL_LIB_PATH } from './linux-system.ts'
+import type { Adapter, Counted, LocalSample, SshProblem, SshTo } from './model.ts'
 import { encodeProcessLine } from './process-line.ts'
+import type { ProcessTable } from './processes.ts'
 import type { Watched } from './sampler.ts'
 import { hostFor, type Answer, type AskOptions, type Host, type HostLink } from './ssh-host.ts'
 import { FIRST_COMMAND, greeting } from './ssh-scripts.ts'
@@ -34,6 +36,18 @@ export interface RemoteReader {
    *  say. They are not in what `read` gives. */
   adapters(): Promise<Adapter[]>
   close(): void
+}
+
+/** The Windows of a WSL that is read too, over a connection of its own (src/ssh-windows.ts), as the reader of that WSL
+ *  knows it: there is never more than one PowerShell on it, and either of the two may have it. */
+export interface WindowsBeside {
+  /** It answers, or will as far as is known: what the WSL asks of its Windows is asked there. */
+  readonly isWell: boolean
+  /** It has no PowerShell there now, nor is it starting one. */
+  readonly isOut: boolean
+  tell(question: string): Promise<string | null>
+  /** What the WSL's own `nvidia-smi` has said, which is of the GPUs of that Windows. */
+  hear(text: string): void
 }
 
 /** Why a host could not be read. Its message can end up in the log, which paired computers read, so
@@ -217,7 +231,11 @@ export const PATIENCE = {
   /** The host is told to stay this often: well within STAY_SECONDS (src/ssh-scripts.ts). */
   stayMs: 60_000
 }
-type Patience = typeof PATIENCE
+export type Patience = typeof PATIENCE
+
+/** How long after it has ended, or its connection has here, a PowerShell of a WSL's Windows may still be there. Seen: less
+ *  than half a second. */
+export const POWERSHELL_OUT_MS = 2_000
 
 /** A helper that has ended, or does not answer, is started again with a new connection after this
  *  long. */
@@ -270,6 +288,7 @@ export class SshConnection {
   private readonly child: SshProcess
   private readonly onFrame: (text: string) => void
   private readonly onEnd: (why: Error) => void
+  private readonly onText: ((text: string) => void) | undefined
   private readonly stuckMs: number
   private readonly key: string | undefined
   private readonly questions: Question[] = []
@@ -287,10 +306,12 @@ export class SshConnection {
   private errors = ''
   private errorsSize = 0
 
-  /** `key`: the one that `ssh` was given, if any: what is wrong can be that. */
-  constructor(child: SshProcess, onFrame: (text: string) => void, onEnd: (why: Error) => void, stuckMs = PATIENCE.stuckMs, key?: string) {
+  /** `key`: the one that `ssh` was given, if any: what is wrong can be that. `onText`: takes what comes without
+   *  being asked for with `ask`, and is in no frame. */
+  constructor(child: SshProcess, onFrame: (text: string) => void, onEnd: (why: Error) => void, stuckMs = PATIENCE.stuckMs, key?: string, onText?: (text: string) => void) {
     this.onFrame = onFrame
     this.onEnd = onEnd
+    this.onText = onText
     this.stuckMs = stuckMs
     this.key = key
     this.child = child
@@ -345,6 +366,13 @@ export class SshConnection {
     this.unasked = 0
     this.child.stdin.write(`${text}\n`)
     return this.await(text, topic, max)
+  }
+
+  /** Sends a line that has no answer of its own. */
+  tell(text: string): void {
+    if (this.ended || /[\r\n\0]/.test(text)) return
+    this.unasked = 0
+    this.child.stdin.write(`${text}\n`)
   }
 
   /** What the host is busy with, as a question it is not going to answer. */
@@ -404,6 +432,7 @@ export class SshConnection {
     // Nobody asked for what is left: something else that the host's own files start.
     this.unasked += text.length
     if (this.unasked > UNASKED_MAX) this.end(new SshFailure('broken', 'the host keeps talking and nobody asked'))
+    else if (text !== '') this.onText?.(text)
   }
 
   /** `text` with its frames taken out and handed on; one that is not whole yet waits in `cut`. */
@@ -430,14 +459,43 @@ export class SshConnection {
 
 const utf8 = (bytes: string): string => Buffer.from(bytes, 'latin1').toString('utf8')
 
+/** Puts what is read of a host in the lines that a paired one writes in its log. */
+export class Lines {
+  private readonly version: string | null
+  private seq = 0
+  /** Whether the last list of processes asked for came: what a reading without one says. */
+  private listable = true
+
+  constructor(version: string | null) {
+    this.version = version
+  }
+
+  /** `run`: another each time that its readers begin with nothing. `processes`: a list was asked for. `who`: what it was
+   *  reached as. */
+  of(run: string, { sample, table }: { sample: LocalSample; table: ProcessTable | null }, processes: boolean, who: string): ReadLine[] {
+    const meta = { run, seq: ++this.seq, intervalMs: BEACON_INTERVAL_MS }
+    const list = table && encodeProcessLine(table, { ...meta, full: true })
+    if (processes) this.listable = !!list
+    const beacon = encodeBeacon(sample, { ...meta, version: this.version, processes: this.listable ? true : 'unavailable' })
+    if (!beacon) throw new Error('the reading does not fit')
+    return [...(list ? [{ line: list }] : []), { line: beacon, counted: { who: `${who} ${sample.hostname}`, netCount: sample.netCount, uptimeSec: sample.uptimeSec } }]
+  }
+}
+
 /** Reads one host, for as long as it is asked to. What it knows of the host (the last counters,
  *  which rates are worked out from) outlives each connection. */
-class SshReader implements RemoteReader, HostLink {
-  private readonly to: SshTo
-  private readonly version: string | null
-  private readonly startSsh: StartSsh
-  private readonly patience: Patience
-  private seq = 0
+export class SshReader implements RemoteReader, HostLink {
+  /** That of a WSL, when the person has asked for it too. */
+  windows: WindowsBeside | null = null
+  /** Why it could not be read the last time that it was tried; and when the first of all is over. */
+  problem: SshProblem | null = null
+  readonly tried: Promise<void>
+  private hasTried!: () => void
+  readonly to: SshTo
+  readonly version: string | null
+  readonly startSsh: StartSsh
+  readonly patience: Patience
+  private readonly lines: Lines
   private connection: SshConnection | null = null
   private host: Host | null = null
   /** What `host` said it was, to know another by. */
@@ -452,12 +510,19 @@ class SshReader implements RemoteReader, HostLink {
   /** Why the last connection ended, when it did while reading. */
   private lastEnd: Error | null = null
   private onTop: ((line: string) => void) | null = null
-  /** Whether the last list of processes asked for came: what a reading without one says. */
-  private listable = true
+  /** It is a WSL: its helper is a PowerShell of its Windows, that comes and goes. */
+  private isWsl = false
+  /** It has been told to start, and not to end. */
+  private hasPowerShell = false
+  /** When there was last one there, its own or that of the reader of its Windows. */
+  powerShellAt = Number.NEGATIVE_INFINITY
+  private onPowerShellEnded: (() => void) | null = null
 
   constructor(to: SshTo, version: string | null, start: StartSsh, patience: Patience) {
     this.to = to
     this.version = version
+    this.lines = new Lines(version)
+    this.tried = new Promise((resolve) => (this.hasTried = resolve))
     this.startSsh = start
     this.patience = patience
   }
@@ -477,13 +542,16 @@ class SshReader implements RemoteReader, HostLink {
       })
       const got = await withDeadline(reading, this.patience.readMs)
       if (!got.done) throw this.connection?.unanswered() ?? (this.connection?.started ? new SshFailure('broken', 'the reading did not end in time') : new SshFailure('waiting', 'ssh was still connecting'))
+      this.problem = null
       return got.value
     } catch (error) {
+      this.problem = problemOf(error)
       this.disconnect(error instanceof Error ? error : new Error(String(error)))
       throw error
     } finally {
       over = true
       this.reading = false
+      this.hasTried()
       this.idle = setTimeout(() => this.close(), this.patience.idleMs)
       this.idle.unref?.()
     }
@@ -499,20 +567,15 @@ class SshReader implements RemoteReader, HostLink {
   }
 
   private async readNow(processes: boolean, watched: Watched): Promise<ReadLine[]> {
-    if (this.helperLostAt !== null && performance.now() - this.helperLostAt >= HELPER_RETRY_MS) this.disconnect(new Error('starting again'))
+    if (this.helperLostAt !== null && !this.windows?.isWell && performance.now() - this.helperLostAt >= HELPER_RETRY_MS) this.disconnect(new Error('starting again'))
     this.lastEnd = null
     const host = this.connection?.started && this.host ? this.host : await this.connect()
     if (performance.now() - this.stayedAt >= this.patience.stayMs) {
       this.stayedAt = performance.now()
       void this.ask('stay')
     }
-    const { sample, table } = await host.read(processes, watched)
-    const meta = { run: host.run, seq: ++this.seq, intervalMs: BEACON_INTERVAL_MS }
-    const list = table && encodeProcessLine(table, { ...meta, full: true })
-    if (processes) this.listable = !!list
-    const beacon = encodeBeacon(sample, { ...meta, version: this.version, processes: this.listable ? true : 'unavailable' })
-    if (!beacon) throw new Error('the reading does not fit')
-    return [...(list ? [{ line: list }] : []), { line: beacon, counted: { who: `${placeOf(this.to)} ${sample.hostname}`, netCount: sample.netCount, uptimeSec: sample.uptimeSec } }]
+    const read = await host.read(processes, watched)
+    return this.lines.of(host.run, read, processes, placeOf(this.to))
   }
 
   private async connect(): Promise<Host> {
@@ -524,6 +587,7 @@ class SshReader implements RemoteReader, HostLink {
     const kind = hostFor(about)
     if (!kind) throw new SshFailure('not-supported', 'only Linux and Macs can be read over SSH')
     connection.start(kind.script)
+    this.isWsl = kind.isWsl
     this.stayedAt = performance.now()
     if (!this.host || this.about !== about) this.host = kind.host(this)
     this.about = about
@@ -542,6 +606,7 @@ class SshReader implements RemoteReader, HostLink {
     }
     connection?.end(why)
     this.helperLost()
+    if (this.hasPowerShell || this.onPowerShellEnded) this.powerShellEnded()
     this.helperLostAt = null
     this.host?.disconnected()
   }
@@ -554,6 +619,7 @@ class SshReader implements RemoteReader, HostLink {
     try {
       const answer = await this.connection.ask(question, max, topic)
       this.held.delete(topic)
+      if (answer.status === 0 && question.startsWith(`${WSL_LIB_PATH}/nvidia-smi `)) this.windows?.hear(answer.text)
       return answer
     } catch {
       return null
@@ -562,7 +628,9 @@ class SshReader implements RemoteReader, HostLink {
 
   async askHelper(question: string, deadlineMs: number): Promise<string | null> {
     const connection = this.connection
-    if (!connection?.started || this.helperLostAt !== null) return null
+    if (!connection?.started) return null
+    if (this.windows?.isWell) return this.windows.tell(question)
+    if (this.helperLostAt !== null || (this.isWsl && !this.startPowerShell())) return null
     const answer = new Promise<string | null>((resolve) => this.helperAsked.push(resolve))
     void this.ask(`helper ${question}`).then((sent) => {
       if (sent?.status !== 0 && this.connection === connection) this.helperLost()
@@ -573,6 +641,43 @@ class SshReader implements RemoteReader, HostLink {
     return null
   }
 
+  /** Has the PowerShell of a WSL's own started, if it is not. False while the reader of its Windows has one, or one that
+   *  is only about to go. */
+  private startPowerShell(): boolean {
+    if (this.hasPowerShell) return true
+    if (this.windows && !this.windows.isOut) return false
+    this.hasPowerShell = true
+    void this.ask('windows on')
+    return true
+  }
+
+  /** Whatever PowerShell there was has gone. */
+  get hasNoPowerShell(): boolean {
+    return !this.hasPowerShell && performance.now() - this.powerShellAt >= POWERSHELL_OUT_MS
+  }
+
+  /** Ends the PowerShell of a WSL's own, for its Windows to have another, and waits until it has gone. What was asked of it
+   *  is not answered. False when it has not said that it ended. */
+  async letGo(): Promise<boolean> {
+    if (this.hasPowerShell) {
+      this.hasPowerShell = false
+      for (const resolve of this.helperAsked.splice(0)) resolve(null)
+      const ended = new Promise<void>((resolve) => (this.onPowerShellEnded = resolve))
+      void this.ask('windows off')
+      if (!(await withDeadline(ended, this.patience.stuckMs)).done) return false
+    }
+    const left = this.powerShellAt + POWERSHELL_OUT_MS - performance.now()
+    if (left > 0) await new Promise((resolve) => setTimeout(resolve, left).unref?.())
+    return true
+  }
+
+  private powerShellEnded(): void {
+    this.hasPowerShell = false
+    this.powerShellAt = performance.now()
+    this.onPowerShellEnded?.()
+    this.onPowerShellEnded = null
+  }
+
   listenTop(listener: ((line: string) => void) | null): void {
     this.onTop = listener
   }
@@ -580,6 +685,13 @@ class SshReader implements RemoteReader, HostLink {
   private takeFrame(text: string): void {
     if (text.startsWith('top ')) this.onTop?.(text.slice(4))
     else if (text === 'gone') this.helperLost()
+    else if (text === 'ended' && this.onPowerShellEnded) this.powerShellEnded()
+    else if (text === 'ended' || text === 'none') {
+      // By itself, or it could not be started.
+      this.powerShellEnded()
+      this.helperLost()
+      void this.ask('windows off')
+    }
     else this.helperAsked.shift()?.(text)
   }
 
