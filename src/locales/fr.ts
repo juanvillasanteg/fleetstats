@@ -85,6 +85,10 @@ export default {
     'alert.sentence': '{text}.',
     'alert.why': 'État mémoire {level} : {why}.',
 
+    // --- an alert of a disk (src/disk-alerts.ts) -------------------------------------------------
+    'alert.disk': 'Son disque est presque plein : {free} libres sur {total}',
+    'alert.otherDisk': 'L’un de ses disques est presque plein : {free} libres sur {total}',
+
     // --- the Orca CLI (src/cli.ts, src/poller.ts) -------------------------------------------------
     'cli.notExe': 'Sous Windows, le chemin de la CLI dans les paramètres doit être un .exe, pas un script : {path}',
     'cli.cannotRun': 'Le chemin de la CLI dans les paramètres ne peut pas être exécuté : {path}',

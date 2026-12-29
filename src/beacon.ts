@@ -89,8 +89,10 @@ type Wire = {
 type WireNet = { i: string; r?: number; t?: number; a?: number }
 /** `dk`: the main volume's size (`s`) and used bytes (`u`), with their age (`sa`, ms); bytes per
  *  second read (`r`) and written (`w`) over every disk, with their age (`ia`, ms); and every
- *  local volume (`v`): [name, size, used, 1 for the main one else 0], the main one first. */
-type WireDisk = { s?: number; u?: number; sa?: number; r?: number; w?: number; ia?: number; v?: [string, number, number, 0 | 1][] }
+ *  local volume (`v`): [name, size, used, 1 for the main one else 0], the main one first, with one 1
+ *  more for one that nothing can be written to. */
+type WireDisk = { s?: number; u?: number; sa?: number; r?: number; w?: number; ia?: number; v?: WireVolume[] }
+type WireVolume = [name: string, size: number, used: number, main: 0 | 1, readOnly?: 1]
 /** `gp`: GPU utilisation % (`u`) and its age (`a`, ms); its name (`n`); its memory in use and in
  *  all, in bytes (`mem`), with `sh` 1 when that is the computer's own, and `rs` 1 when the computer keeps it for
  *  this one, which is in its processor; and the number it goes by while its
@@ -147,12 +149,14 @@ function opt<K extends string>(key: K, value: number | null | undefined, round =
 
 /** The volumes for `dk.v`: at most MAX_VOLUMES, each named in at most VOLUME_NAME_MAX characters. */
 function encodeVolumes(volumes: readonly VolumeReading[] | undefined): Pick<WireDisk, 'v'> {
-  const v: [string, number, number, 0 | 1][] = []
+  const v: WireVolume[] = []
   for (const vol of volumes ?? []) {
     if (v.length >= MAX_VOLUMES) break
     const name = clipText(vol.name, VOLUME_NAME_MAX)
     if (!name || !Number.isSafeInteger(vol.totalBytes) || !Number.isSafeInteger(vol.usedBytes)) continue
-    v.push([name, vol.totalBytes, vol.usedBytes, vol.main ? 1 : 0])
+    const row: WireVolume = [name, vol.totalBytes, vol.usedBytes, vol.main ? 1 : 0]
+    if (vol.readOnly) row[4] = 1
+    v.push(row)
   }
   return v.length > 0 ? { v } : {}
 }
@@ -166,7 +170,7 @@ function decodeVolumes(raw: unknown): VolumeReading[] | null {
     const total = within(row[1], 1, MAX_VOLUME_BYTES)
     const used = total === null ? null : within(row[2], 0, total)
     if (!name || total === null || used === null) continue
-    out.push({ name, totalBytes: total, usedBytes: used, ...(row[3] === 1 ? { main: true } : {}) })
+    out.push({ name, totalBytes: total, usedBytes: used, ...(row[3] === 1 ? { main: true } : {}), ...(row[4] === 1 && { readOnly: true as const }) })
   }
   return out.length > 0 ? out : null
 }

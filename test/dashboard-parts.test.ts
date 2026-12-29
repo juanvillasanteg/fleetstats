@@ -873,13 +873,59 @@ describe('the rest of the components', () => {
   })
   test('another disk with hardly any room left is said on the card, and only the fullest', () => {
     const also = (host: Host) => blockOf(cardOf(host, 'disk')!.blocks, 'fill')!.also
-    assert.deepEqual(also(named('three', 'local').host), { name: 'Data (D:)', value: '93% used' })
-    assert.deepEqual(also(named('odd', 'local').host), { name: '/scratch', value: '92% used' }, 'of four')
+    assert.deepEqual(also(named('three', 'local').host), { name: 'Data (D:)', value: '149 GB free', red: false })
+    assert.deepEqual(also(named('odd', 'local').host), { name: '/scratch', value: '580 GB free', red: false }, 'of four')
     assert.equal(also(named('odd', 'top').host), null, 'one with room is in the panel')
     const { machine } = named('three', 'linux-amd')
     const main = { name: '/', totalBytes: 100e9, usedBytes: 99e9, main: true }
     const disk = { ...machine.system!.disk!, totalBytes: 100e9, usedBytes: 99e9 }
     for (const volumes of [undefined, [], [main], [main, { name: '/empty', totalBytes: 0, usedBytes: 0 }]]) assert.equal(also(ready(withSystem(machine, { disk: { ...disk, volumes } }))), null, 'nor the one the card is of')
+  })
+  test('a disk that is nearly full is red wherever it is: on the overview, on its card and among all of them', () => {
+    const drawn = (id: string, { machine, host } = named('disks', id)) => {
+      const fact = overview(machine, host.fleet).facts.find((one) => one?.id === 'disk')
+      const { figure, blocks } = cardOf(host, 'disk')!
+      const fill = blockOf(blocks, 'fill')
+      return {
+        overview: fact && [fact.name, fact.value, fact.red ?? false], card: figure && [`${figure.value} ${figure.unit}`, figure.red ?? false, fill?.red ?? false],
+        also: fill?.also && [fill.also.name, fill.also.value, fill.also.red], all: blockOf(panelOf('disk', host).blocks, 'tubes')?.tubes.map(({ name, value, red }) => [name, value, red])
+      }
+    }
+    assert.deepEqual(drawn('linux-amd'), { overview: ['Disk', '18 GB free', true], card: ['18 GB', true, true], also: null, all: [['/', '18 GB free of 1.0 TB', true]] })
+    assert.deepEqual(drawn('local'), {
+      overview: ['Data (D:)', '9 GB free', true], card: ['497 GB', false, false], also: ['Data (D:)', '9 GB free', true],
+      all: [['Windows (C:)', '497 GB free of 1.0 TB', false], ['Data (D:)', '9 GB free of 1.0 TB', true], ['RECOVERY (E:)', '1 GB free of 16 GB', false]]
+    }, 'by its name, and not what brings the computer back, which is fuller')
+    assert.deepEqual(drawn('server'), { overview: ['Disk', '26 GB free', false], card: ['26 GB', false, false], also: null, all: [['/', '26 GB free of 1.0 TB', false]] }, 'just over the limit')
+    assert.deepEqual(drawn('top'), {
+      overview: ['Disk', '685 GB free', false], card: ['685 GB', false, false], also: ['Copies', '10 GB free', false], all: [['Macintosh HD', '685 GB free of 2.0 TB', false], ['Copies', '10 GB free of 8.0 TB', false]]
+    }, 'the copies of a Mac are always so')
+    assert.deepEqual(drawn('wsl'), { overview: ['Disk', '5 GB free', true], card: ['5 GB', true, true], also: null, all: [['/', '5 GB free of 1.1 TB', true]] }, 'and that of a WSL, which says how much it has used while it has room')
+    const { note } = cardOf(named('disks', 'wsl').host, 'disk')!
+    assert.deepEqual([note.text, /takes its room from Windows's/.test(note.why)], ['free', true])
+    assert.deepEqual(drawn('laptop'), { overview: undefined, card: null, also: undefined, all: undefined }, 'one that could not be read is neither')
+    // How the host is stays as it was.
+    for (const id of ['linux-amd', 'local']) {
+      const { machine, host } = named('disks', id)
+      assert.deepEqual([overview(machine, host.fleet).level, overview(machine, host.fleet).alarm], ['ok', false], id)
+    }
+  })
+  test('of several that are nearly full, the overview and the card have the one with the least room', () => {
+    const { machine, host } = named('disks', 'linux-amd')
+    const [root] = machine.system!.disk!.volumes!
+    const volume = (name: string, free: number) => ({ name, totalBytes: 1_000e9, usedBytes: 1_000e9 - free })
+    const withThose = (...volumes: ReturnType<typeof volume>[]) => ready(withSystem(machine, { disk: { ...machine.system!.disk!, volumes: [root!, ...volumes] } }))
+    const said = (one: Host) => [overview(one.machine, host.fleet).facts[0]!.name, blockOf(cardOf(one, 'disk')!.blocks, 'fill')!.also?.name]
+    assert.deepEqual(said(withThose(volume('/home', 20e9), volume('/data', 19e9))), ['Disk', '/data'])
+    assert.deepEqual(said(withThose(volume('/home', 17e9), volume('/data', 19e9), volume('PHOTOS', 0))), ['/home', '/home'], 'before one that is fuller and is not judged')
+  })
+  test('one that is nearly full is told of where that of the host could not be read', () => {
+    const { machine, host } = named('disks', 'laptop')
+    const home = { name: '/home', totalBytes: 500e9, usedBytes: 499e9 }
+    const one = ready(withSystem(machine, { disk: { ...machine.system!.disk!, volumes: [home] } }))
+    assert.deepEqual(overview(one.machine, host.fleet).facts.map((fact) => fact && [fact.name, fact.value, fact.red])[0], ['/home', '1 GB free', true])
+    const { figure, note, blocks } = cardOf(one, 'disk')!
+    assert.deepEqual([figure, note.text, blocks.map(({ kind }) => kind), blockOf(blocks, 'tubes')!.tubes[0]!.red], [null, 'Size not read', ['tubes', 'pair'], true])
   })
   test('a disk has its bar, and what is read and written in one graph', () => {
     assert.deepEqual(cardOf(named('three', 'linux-amd').host, 'disk')!.blocks.map(({ kind }) => kind), ['fill', 'pair'])

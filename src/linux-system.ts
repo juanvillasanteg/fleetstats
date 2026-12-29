@@ -856,23 +856,25 @@ function spaceRank(path: string): number {
 }
 
 /** One mount: its source, where it is mounted, its filesystem type, and (from mountinfo) the
- *  folder or file of that filesystem it shows, `/` for the whole of it. */
-type MountEntry = { source: string; path: string; type: string; root: string }
+ *  folder or file of that filesystem it shows, `/` for the whole of it. `readOnly`: nothing can be
+ *  written to it or, from mountinfo, to its filesystem, whatever this mount of it says. */
+type MountEntry = { source: string; path: string; type: string; root: string; readOnly: boolean }
 
 /** /proc/self/mountinfo's lines, or /proc/self/mounts' (`<source> <path> <type> <options> 0 0`),
  *  with their octal escapes undone; at most 4,096. */
 export function mountEntries(text: unknown): MountEntry[] {
   if (typeof text !== 'string') return []
   const out: MountEntry[] = []
+  const isReadOnly = (options: string | undefined): boolean => options?.split(',').includes('ro') === true
   for (const line of text.split('\n').slice(0, 4096)) {
     const f = line.split(' ')
     if (/^\d+$/.test(f[0] ?? '') && /^\d+:\d+$/.test(f[2] ?? '')) {
       // mountinfo: <id> <parent> <major:minor> <root> <path> <options> [<optional>…] - <type> <source> <super options>
       const sep = f.indexOf('-', 6)
       if (sep < 0 || !f[3] || !f[4] || !f[sep + 1] || !f[sep + 2]) continue
-      out.push({ source: unescapeMount(f[sep + 2]!), path: unescapeMount(f[4]), type: f[sep + 1]!, root: unescapeMount(f[3]) })
+      out.push({ source: unescapeMount(f[sep + 2]!), path: unescapeMount(f[4]), type: f[sep + 1]!, root: unescapeMount(f[3]), readOnly: isReadOnly(f[sep + 3]) })
     } else if (f[0] && f[1] && f[2]) {
-      out.push({ source: unescapeMount(f[0]), path: unescapeMount(f[1]), type: f[2], root: '/' })
+      out.push({ source: unescapeMount(f[0]), path: unescapeMount(f[1]), type: f[2], root: '/', readOnly: isReadOnly(f[3]) })
     }
   }
   return out
@@ -923,9 +925,11 @@ export function linuxVolumePlaces(text: unknown, mainPath: string | null = null)
     if (pool !== undefined && !ZFS_POOL.test(pool)) continue
     const key = pool !== undefined ? `zfs:${pool}` : source
     const held = disks.get(key)
-    if (held === undefined || namesBetter(entry, held, mainPath)) disks.set(key, { ...entry, ...(pool !== undefined ? { pool } : {}) })
+    const named = held === undefined || namesBetter(entry, held, mainPath) ? { ...entry, ...(pool !== undefined ? { pool } : {}) } : held
+    // It can be written to if it can at any of its mounts.
+    disks.set(key, { ...named, readOnly: entry.readOnly && held?.readOnly !== false })
   }
-  const places: VolumePlace[] = [...disks.values()].map(({ path, pool }) => ({ path, name: mountName(path), ...(pool !== undefined ? { pool } : {}) }))
+  const places: VolumePlace[] = [...disks.values()].map(({ path, pool, readOnly }) => ({ path, name: mountName(path), ...(pool !== undefined ? { pool } : {}), ...(readOnly && { readOnly }) }))
   const main = mainPath === null ? undefined : places.find((v) => v.path === mainPath)
   if (main) main.main = true
   return [...(main ? [main] : []), ...places.filter((v) => v !== main)]

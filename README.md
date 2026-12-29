@@ -11,7 +11,7 @@ A plugin for [Orca](https://github.com/stablyai/orca) that shows how this comput
 - **A host's page**: a card for each component, with what it is at now and how it has been. **Rename**, in its options, calls the host something else in FleetStats on this computer, and nowhere else.
 - **A component's panel**: its history, which processes use it and its details, such as each core of the CPU, the health of a battery or what the network has moved each day. Drag over a graph for the figures of that stretch alone.
 - **Status bar**: how busy the CPU and the memory of this computer are, or which host is over a limit and why.
-- **Alerts**: a desktop notification when a host runs short of memory.
+- **Alerts**: a desktop notification when a host runs short of memory, or a disk of it is nearly full.
 
 What a host does not report is left out. The hosts in the pictures, and all their data, are invented.
 
@@ -51,7 +51,7 @@ Installed like this, it updates by itself. Installed from this repository, as `j
 
 The graphs cover the last 5, 15 or 30 minutes, or the last hour or six. Under **Settings**, in the panel, they can be bars, lines or pixels, in six sets of colours. Bars can also show how high each one got, with **Show highest**. Red is only a warning, as when something is over its limit.
 
-There you also choose how often the hosts are read (a paired one with the plugin has something new every 5 seconds), whether to save energy, always or on battery (what is on screen is then drawn every 10 seconds), °C or °F, what the CPU of a process is a share of, what the status bar says and which hosts are read over SSH. The limits, the alerts and what this computer publishes are among the plugin's settings in Orca.
+There you also choose how often the hosts are read (a paired one with the plugin has something new every 5 seconds), whether to save energy, always or on battery (what is on screen is then drawn every 10 seconds), °C or °F, what the CPU of a process is a share of, what the status bar says, whether there is an alert when a disk is nearly full and which hosts are read over SSH. The limits, the alerts of the memory and what this computer publishes are among the plugin's settings in Orca.
 
 The panel is in English. The status bar and the alerts follow Orca's language. Corrections to the translations are welcome.
 
@@ -108,7 +108,7 @@ FleetStats connects only to the hosts you have chosen, with your own `ssh`, and 
 - **It reads** the figures above, which computer it is, its local addresses, and the name, id, owner, start time and use of its processes. It also reads the names in your `~/.ssh/config`, to offer them when you add a host. Never the arguments or the environment of a process, nor a serial number.
 - **It sends nothing** to its author or to anyone else, and makes no network requests of its own.
 - **It writes its readings to its own log in Orca**, for paired computers to show this one, with its busiest processes, but never its local addresses or how you connect to a host. Any Orca paired with this computer can read that log, and so can anyone who can run Orca's command line on it. Turn off **Publish this computer's readings**, in the plugin's settings, to stop it.
-- **It keeps** on this computer the hosts you read over SSH, with where the key is if you write it, the names you give to any host, and how much was received and sent each day. The history is only in memory, until Orca closes. Uninstalling the plugin deletes it all.
+- **It keeps** on this computer the hosts you read over SSH, with where the key is if you write it, the names you give to any host, how much was received and sent each day, and which disks an alert has told of, without their names. The history is only in memory, until Orca closes. Uninstalling the plugin deletes it all.
 - **It opens GitHub** only when you press **Report a problem** or **Star on GitHub**. The address of a report says your versions of FleetStats and Orca and which system and processor you have, and nothing else.
 
 [More about privacy](docs/privacy.md) has the detail, and [src/programs.ts](src/programs.ts) lists every program it runs and what it asks of each.

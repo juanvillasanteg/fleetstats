@@ -106,7 +106,8 @@ export type Pair = { id: string; title: Note; note: Note; halves: readonly [Half
 type Told = { tone: Part; mark?: string }
 
 export type Share = { name: string; value: number; text: string; kind: 'part' | 'rest' | 'free' }
-export type Tube = { name: string; full: number; value: string }
+/** `red`: it is over a limit, as a disk that is nearly full. */
+export type Tube = { name: string; full: number; value: string; red?: boolean }
 /** Something that is worth a figure and no graph. */
 export type Stat = { icon: 'uptime' | 'processes' | 'latency'; value: string; name: string }
 /** A place for a module of memory, and what is in it; `mark` is its number, when something is said of it by
@@ -137,8 +138,8 @@ export type Block =
   | (Titled & { kind: 'heaviest'; by: Weight; processes: Processes })
   | (Titled & { kind: 'tubes'; tubes: Tube[] })
   /** `also` is something else of the same kind that is worth telling: its name, and how it is. `even`: it has
-   *  the same colour however full it is. */
-  | (Titled & { kind: 'fill'; full: number; left: string; right: string; also?: Row | null; even?: true })
+   *  the same colour however full it is. `red`: it is over a limit. */
+  | (Titled & { kind: 'fill'; full: number; left: string; right: string; also?: (Row & { red: boolean }) | null; even?: true; red?: boolean })
   /** `long`: one under another in a card too, because their values take most of a line. */
   | (Titled & { kind: 'table'; rows: Row[]; long?: boolean })
   | { kind: 'stats'; stats: Stat[] }

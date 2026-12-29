@@ -85,6 +85,10 @@ export default {
     'alert.sentence': '{text}。',
     'alert.why': '記憶體{level}：{why}。',
 
+    // --- an alert of a disk (src/disk-alerts.ts) -------------------------------------------------
+    'alert.disk': '磁碟空間即將用盡：剩餘 {free}，共 {total}',
+    'alert.otherDisk': '其中一個磁碟的空間即將用盡：剩餘 {free}，共 {total}',
+
     // --- the Orca CLI (src/cli.ts, src/poller.ts) -------------------------------------------------
     'cli.notExe': '在 Windows 上，設定中的 CLI 路徑必須是 .exe 檔，而不是指令碼：{path}',
     'cli.cannotRun': '無法執行設定中的 CLI 路徑：{path}',

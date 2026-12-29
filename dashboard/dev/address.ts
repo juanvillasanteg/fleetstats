@@ -2,7 +2,8 @@
 // a link opens the same for anyone, and nothing is kept in the browser.
 //
 //   scene   real (this computer), or the invented hosts of samples.ts: one, three, desk, macs, linux,
-//           sparse, laptops, gpus, batteries, limit, ten, odd, ssh, restarted, full, none; three when absent
+//           sparse, laptops, gpus, batteries, limit, disks, ten, odd, ssh, restarted, full, none; three when
+//           absent
 //   theme   dark (when absent) or light
 //   width   264, 300, 406 (when absent) or 540
 //   height  300 or 700; all there is when absent

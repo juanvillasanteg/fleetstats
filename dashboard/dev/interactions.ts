@@ -723,10 +723,11 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }))
 
   const says = (page: Page): Promise<string[]> => choices(page, 'Status bar')
-  const barChoice = (page: Page): Locator => page.locator('[data-layer="settings"]').getByRole('group', { name: 'Status bar' })
+  const choice = (page: Page, setting: string): Locator => page.locator('[data-layer="settings"]').getByRole('group', { name: setting })
   /** Until that is what is chosen, and not only pressed. */
-  const barIs = (page: Page, name: string): Promise<void> => barChoice(page).locator('[aria-pressed="true"]', { hasText: name }).waitFor()
-  const sayInBar = (page: Page, name: string): Promise<void> => barChoice(page).getByRole('button', { name }).click()
+  const isChosen = (page: Page, setting: string, name: string): Promise<void> => choice(page, setting).locator('[aria-pressed="true"]', { hasText: name }).waitFor()
+  const barIs = (page: Page, name: string): Promise<void> => isChosen(page, 'Status bar', name)
+  const sayInBar = (page: Page, name: string): Promise<void> => choice(page, 'Status bar').getByRole('button', { name }).click()
 
   test('what the status bar says is chosen in the settings too, which is the setting of Orca and no copy of it', () =>
     on({ live: false }, async (page) => {
@@ -754,12 +755,33 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.deepEqual([await said.count(), await page.locator('section', { has: said }).locator('h2').innerText()], [1, 'Status bar'])
     }))
 
+  test('the alert of a disk is on until it is turned off there, which Orca keeps and the panel does not', () =>
+    on({ live: false }, async (page) => {
+      const title = 'Alert when a disk is nearly full'
+      const kept = (): Promise<unknown> => page.evaluate(() => window.fake.orca.settings.get('diskAlerts'))
+      const press = (name: string): Promise<void> => choice(page, title).getByRole('button', { name, exact: true }).click()
+      await pressSettings(page)
+      assert.deepEqual([await kept() ?? null, await choices(page, title)], [null, ['Off false', 'On true']])
+      await press('Off')
+      await isChosen(page, title, 'Off')
+      assert.deepEqual([await kept(), await choices(page, title)], [false, ['Off true', 'On false']])
+      assert.equal('diskAlerts' in (await saved(page)), false)
+      await press('On')
+      await isChosen(page, title, 'On')
+      assert.equal(await kept(), true)
+      await page.evaluate(() => void (window.fake.settings.refuses = true))
+      await press('Off')
+      const said = page.getByText('Orca did not save it')
+      await said.waitFor()
+      assert.deepEqual([await kept(), await choices(page, title), await page.locator('section', { has: said }).locator('h2').innerText()], [true, ['Off false', 'On true'], title], 'it is still on')
+    }))
+
   test('choosing in the settings changes no button of width, and leaves room beside the longest', () =>
     on({ live: false }, async (page) => {
       await pressSettings(page)
       for (const width of [264, 240]) {
         await resize(page, width)
-        for (const [setting, least] of [['Refresh rate', 2], ['Save energy', 5], ['Status bar', 5], ['CPU of each process', 5]] as const) {
+        for (const [setting, least] of [['Refresh rate', 2], ['Save energy', 5], ['Status bar', 5], ['CPU of each process', 5], ['Alert when a disk is nearly full', 5]] as const) {
           const group = page.locator('[data-layer="settings"]').getByRole('group', { name: setting })
           const seen: string[] = []
           for (const button of await group.getByRole('button').all()) {
@@ -4451,6 +4473,77 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }))
 
   for (const theme of ['dark', 'light'] as const) {
+    test(`a disk that is nearly full is as red as any warning, and told from what is free of it, in every palette of the ${theme} theme`, () =>
+      on({ live: false, scene: 'disks', theme }, async (page) => {
+        const overview = page.locator('[data-layer="overview"]')
+        const fact = (id: string): Locator => overview.locator(`[data-id="${id}"] [data-part="disk"]`)
+        /** What is red of these: the figure of a disk on the overview and its ring. */
+        const reds = async (what: Locator, as: Drawn, red: number[]): Promise<boolean[]> => (await colours(what, as)).map((one) => one.join() === red.join())
+        for (const colors of COLORS) {
+          await choose(page, { colors, page: null, panel: null })
+          await fact('linux-amd').locator('.full').waitFor()
+          await fact('linux-amd').evaluate((node) => node.append(Object.assign(document.createElement('s'), { className: 'warning', style: 'color: var(--red)' })))
+          const [red] = await colours(fact('linux-amd').locator('.warning'), 'color')
+          // That of the host, another one and that of a WSL, but none that has room or is not judged.
+          for (const [id, isRed] of [['linux-amd', true], ['local', true], ['wsl', true], ['server', false], ['top', false]] as const) {
+            assert.deepEqual([await reds(fact(id).locator('b'), 'color', red!), await reds(fact(id).locator('.full'), 'stroke', red!)], [[isRed], [isRed]], `${colors}, ${id}`)
+          }
+          assert.equal(await fact('laptop').count(), 0, 'one that could not be read')
+          for (const id of ['linux-amd', 'local'] as const) {
+            const isOwn = id === 'linux-amd'
+            // The page is there under the panel.
+            await choose(page, { colors, page: id, panel: { host: id, part: 'disk' } })
+            const disk = card(page, 'disk')
+            await disk.locator('.tube').waitFor()
+            await sheet(page).locator('.tube').first().waitFor()
+            assert.deepEqual([await reds(disk.locator('.big'), 'color', red!), await reds(disk.locator('.tube i'), 'backgroundColor', red!), await reds(disk.locator('.ends span:last-child'), 'color', red!)], [[isOwn], [isOwn], isOwn ? [false] : [false, true]], `${colors}, on the page of ${id}`)
+            const own = isOwn ? [true] : [false, true, false]
+            assert.deepEqual([await reds(sheet(page).locator('li b'), 'color', red!), await reds(sheet(page).locator('.tube i'), 'backgroundColor', red!)], [own, own], `${colors}, in the panel of ${id}`)
+            const [full] = await lightness(sheet(page).locator('.tube.over i'), 'backgroundColor')
+            const [free] = await lightness(sheet(page).locator('.tube.over'), 'backgroundColor')
+            assert.ok(Math.abs(full! - free!) >= 10, `${colors}: ${Math.round(full!)} and ${Math.round(free!)}`)
+          }
+        }
+      }))
+  }
+
+  test('a disk turns red as it gets nearly full and not before, with nothing else moving, and how the host is stays', () =>
+    on({ live: false, scene: 'disks' }, async (page) => {
+      const host = page.locator('[data-id="server"]')
+      const fact = host.locator('[data-part="disk"]')
+      const leave = (free: number): Promise<void> => page.evaluate((free) => window.fake.change((all) => all.map((one) => (one.id === 'server' ? { ...one, system: { ...one.system!, disk: { ...one.system!.disk!, totalBytes: 1e12, usedBytes: 1e12 - free } } } : one))), free)
+      const isRed = async (): Promise<boolean> => (await fact.locator('b.red').count()) === 1
+      const before = await placesOf(page, '[data-id="server"] :is(header, .how, .plot, .fact)')
+      const how = await host.locator('.how').innerText()
+      for (const [free, text, red] of [[25e9, '25 GB free', false], [25e9 - 1, '25 GB free', true], [7e9, '7 GB free', true], [31e9, '31 GB free', false]] as const) {
+        await leave(free)
+        await fact.locator(red ? 'b.red' : 'b:not(.red)', { hasText: text }).waitFor()
+        assert.deepEqual([await isRed(), await host.locator('.how').innerText(), await placesOf(page, '[data-id="server"] :is(header, .how, .plot, .fact)')], [red, how, before], text)
+      }
+    }))
+
+  test('another disk that is nearly full has its name where the disk of the host was, whole on both sides of each width at which something changes', () =>
+    on({ live: false, scene: 'disks' }, async (page) => {
+      const fact = page.locator('[data-id="local"] [data-part="disk"]')
+      const wide: Record<number, boolean> = {}
+      for (const width of WIDTHS) {
+        await resize(page, width)
+        assert.equal(await seen(fact), 'Data (D:) 9 GB free', String(width))
+        // The arrow that is there on pointing goes out of its box, and takes no room.
+        assert.ok(await fact.locator('.name').evaluate((name) => {
+          const text = document.createRange()
+          text.selectNodeContents(name.firstChild!)
+          return text.getBoundingClientRect().right <= name.closest('.cut')!.getBoundingClientRect().right
+        }), String(width))
+        wide[width] = await fact.locator('svg').first().isVisible()
+      }
+      assert.deepEqual([wide[350], wide[351]], [false, true], 'the ring is there where it always is')
+      assert.equal(plain((await fact.getAttribute('aria-label'))!), 'Data (D:) of Windows, 9 GB free, details')
+      await fact.click()
+      assert.match(await seen(sheet(page).locator('main')), /Data \(D:\) 9 GB free of 1\.0 TB RECOVERY \(E:\) 1 GB free of 16 GB/)
+    }))
+
+  for (const theme of ['dark', 'light'] as const) {
     test(`the squares under the graph of the watts have the colours of what is drawn, in every palette of the ${theme} theme`, () =>
       on({ ...at('local'), scene: 'linux', theme }, async (page) => {
         for (const { colors, peaks } of tonesOf('bars')) {
@@ -7234,6 +7327,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     ['laptops', 'dozing', ['power', 'memory', 'temperature']],
     ['sparse', 'basic', ['cpu']],
     ['wsl', 'wsl-alone', ['memory', 'system']],
+    ['disks', 'local', ['disk']],
+    ['disks', 'linux-amd', ['disk']],
     ['gpus', 'laptop', ['gpu']],
     ['gpus', 'two', ['gpu', 'power']],
     ['gpus', 'four', ['gpu', 'power']],
@@ -7349,11 +7444,11 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
           window.fake.change((machines) => machines.map((machine) => {
             const { system } = machine
             const disk = system!.disk!
-            const volumes = [{ name: volume!, usedBytes: 5e11, totalBytes: 1e12, main: true }, { name: `${volume!.slice(0, -1)}E`, usedBytes: 9.3e11, totalBytes: 1e12 }]
+            const volumes = [{ name: volume!, usedBytes: 5e11, totalBytes: 1e12, main: true }, { name: `/${volume!.slice(0, -2)}E`, usedBytes: 9.95e11, totalBytes: 1e12 }]
             return { ...machine, name: name!, host: { ...machine.host, cpuModel: gpu!, about: { system: gpu!, model: gpu!.repeat(2).slice(0, 96), memory: { slots: 2, kinds: [0, 1].map((at) => ({ at: [at], bytes: 2 ** 40, type: 'LPDDR5X', speed: 10_667, top: 12_800, maker: `${volume!.slice(0, 31)}${at}`, part: volume!.slice(0, 32) })) } } }, system: { ...system!, disk: { ...disk, volumes }, gpu: system!.gpu && { ...system!.gpu, name: gpu! }, net: { ...system!.net!, iface: volume! } } }
           }))
         }, [long(128), long(40), long(64)])
-        await card(page, 'disk').getByText('93% used').waitFor()
+        await card(page, 'disk').getByText('5\u00a0GB free').waitFor()
         await card(page, 'processes').locator('.cut', { hasText: long(20) }).first().waitFor()
         /** What sticks out of its card, on its right or on its left. */
         const out = (layer: string): Promise<string[]> => page.locator(`[data-layer="${layer}"] .card`).evaluateAll((cards) => cards.flatMap((card) => {

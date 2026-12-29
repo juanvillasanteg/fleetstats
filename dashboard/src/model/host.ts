@@ -1,5 +1,6 @@
 // A host as its card on the overview shows it. Whatever is not read is left out: a card with no
 // GPU, no temperature or no battery is a card with fewer things, never one with holes.
+import { disksOf, lowOf } from '../../../src/disk-room.ts'
 import type { BatteryReading, MachineView } from '../../../src/model.ts'
 import type { Spec } from '../charts/plan.ts'
 import { NOTHING } from '../charts/slots.ts'
@@ -33,8 +34,8 @@ export type Graph = Spec & {
   parts?: readonly Pick<Spec, 'series' | 'now'>[]
 }
 /** One figure with its name, and how full it is where it is something that fills up. `part` is the
- *  component it belongs to: a GPU has its memory in its own panel. */
-export type Fact = { id: 'disk' | 'vram' | 'network'; part: Part; name: string; value: string; full: number | null }
+ *  component it belongs to: a GPU has its memory in its own panel. `red`: it is over a limit. */
+export type Fact = { id: 'disk' | 'vram' | 'network'; part: Part; name: string; value: string; full: number | null; red?: true }
 export type Battery = { percent: number; plugged: boolean; low: boolean; words: string }
 
 export type Card = {
@@ -136,11 +137,14 @@ function graphsOf(machine: Machine, guest: boolean, fleet: Fleet): Graph[] {
   return graphs
 }
 
+/** The disk that it runs from or, by its name, the one with the least room of those that are nearly full. */
 function diskOf(machine: MachineView, guest: boolean): Fact | null {
+  const [low] = lowOf(disksOf(machine))
+  if (low) return { id: 'disk', part: 'disk', name: low.isMain ? say('part.disk') : low.name!, value: say('note.free', { size: diskSize(low.free) }), full: (1 - low.free / low.total) * 100, red: true }
   const disk = machine.system?.disk
   if (!disk?.totalBytes || disk.usedBytes === null) return null
   const name = say('part.disk')
-  // A WSL's disk is a file on its computer's: how full it is says nothing.
+  // A WSL's disk is a file on its computer's: how full it is says nothing, until it is nearly full.
   if (guest) return { id: 'disk', part: 'disk', name, value: say('note.used', { size: diskSize(disk.usedBytes) }), full: null }
   return { id: 'disk', part: 'disk', name, value: say('note.free', { size: diskSize(disk.totalBytes - disk.usedBytes) }), full: (disk.usedBytes / disk.totalBytes) * 100 }
 }

@@ -1,4 +1,5 @@
 // Readings as text: percentages, sizes, speeds, watts, temperatures and lengths of time.
+import { diskAmount } from '../../../src/disk-room.ts'
 import { figure, LOCALE, say } from './index.ts'
 
 const GIB = 2 ** 30
@@ -45,10 +46,11 @@ export const memoryChange = (bytes: number): string => (Math.abs(bytes) < MIB / 
 export const inUse = ({ used, total }: { used: number; total: number }): string => say('note.ofTotal', { used: isLittle(used) ? memorySize(used) : gib(used), total: memoryTotal(total) })
 export const memoryOf = (used: number, total: number): string => say('note.of', { used: gib(used), total: gibTotal(total) })
 
-/** Disks are counted in units of 1000, as they are sold. */
+const DISK_UNITS = { TB: 'unit.tb', GB: 'unit.gb', MB: 'unit.mb' } as const
+/** "18 GB", "1.0 TB", as an alert says it too. */
 export function diskSize(bytes: number): string {
-  if (bytes >= 1e12) return say('unit.tb', { value: figure(bytes / 1e12, 1) })
-  return bytes >= 1e9 ? say('unit.gb', { value: figure(bytes / 1e9) }) : say('unit.mb', { value: figure(bytes / 1e6) })
+  const { value, digits, unit } = diskAmount(bytes)
+  return say(DISK_UNITS[unit], { value: figure(value, digits) })
 }
 
 const SPEEDS = [[1e9, 'G'], [1e6, 'M'], [1e3, 'K']] as const

@@ -72,6 +72,18 @@ What the [table of the README](../README.md#what-is-read-on-each-system) does no
 - **In WSL and in other virtual machines** the battery is made up: it has the charge of the real one and the time that is left, but neither its watts nor its health.
 - **Two batteries** of a laptop are told as one. That of a mouse or a headset is not told. A UPS connected by USB is counted by Windows with the computer's own battery, so then there are neither watts nor health. On Linux a UPS is not told.
 
+## Disks
+
+- **A disk is nearly full with less than 10% of it free, and less than 25 GB too.** It is red from then on, and there is an alert, once each time: the next one only comes after it has had half as much again as that free. A GB is 1,000 MB, as disks are sold.
+- **Some are never judged, because they are full by design or too little is known of them.** How much room they have is told all the same:
+  - one that cannot be written to, or of less than 1 GB
+  - on a Mac, all but the one it starts from, as those of Time Machine
+  - on Linux, those that the desktop mounts as you plug them in, and in a WSL all but its own
+  - on Windows, any other drive of less than 32 GB, where makers leave the recovery. One connected by USB looks the same as one inside, and is judged
+  - the other disks of a host that does not say which system it has, and its own if that was read more than 3 minutes ago
+- **The disk of a WSL is a file on one of its Windows**, so much room in it says nothing: with that Windows among your hosts, it tells how much it has used. When it is nearly full it is told as any other, because soon nothing can be written in it. That of its Windows is another disk, with an alert of its own.
+- **On a Mac, what macOS could throw away is not counted as free**, as in `df`. Finder counts it, so it can say that there is more.
+
 ## Network
 
 What it moves each day is in its panel: today, yesterday, the last 7 and 30 days, and a bar for each day. It is what the adapter in use counts. With a VPN that is its own adapter or the one under it, as the system says, and never both.
@@ -100,6 +112,7 @@ Fleet Monitor 1.6.1 does not tell User and System, nor how fast the processor go
   - the model and the memory modules of a computer with Linux or a Mac with an Apple chip, but for what WSL asks of its Windows
   - of a Mac with an Intel processor, a GPU that macOS has turned off, and slots that are empty
   - over SSH, a login in a browser and a security key
+  - a disk that is nearly full, and its alert
   - more than three hosts
 
 So nobody has seen yet how FleetStats reads a real Mac with an Apple chip or a computer with only Linux. Most of that code comes from Fleet Monitor, whose author measured it on Macs with an M1 Max and an M2 Max and on a Windows 11 desktop.

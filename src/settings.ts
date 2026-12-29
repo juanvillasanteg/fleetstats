@@ -1,6 +1,7 @@
 // The person's settings (contributes.settings), read defensively: Orca checks types against the
 // manifest, but values can still be out of range or in the wrong order.
 import { DEFAULT_HEALTH, DEFAULT_MEMORY_RULES, orderedThresholds, type HealthSettings, type MemoryRules } from './health.ts'
+import { areDiskAlertsOn, DISK_ALERTS } from './disk-alerts-setting.ts'
 import { statusBarShows, type StatusBarShows } from './status-bar-shows.ts'
 
 export type FleetSettings = {
@@ -19,6 +20,8 @@ export type FleetSettings = {
   backgroundMonitoring: boolean
   /** A desktop notification when a machine's memory reaches strained or critical. */
   memoryAlerts: boolean
+  /** A desktop notification when a disk is nearly full (src/disk-alerts-setting.ts). */
+  diskAlerts: boolean
   /** Temperatures in °F in the panel, instead of °C. */
   fahrenheit: boolean
   /** The language of the status bar item and the alerts: 'auto' follows Orca's, else a language's
@@ -36,6 +39,7 @@ export const DEFAULT_SETTINGS: FleetSettings = {
   statusBar: 'local',
   backgroundMonitoring: true,
   memoryAlerts: true,
+  diskAlerts: true,
   fahrenheit: false,
   language: 'auto'
 }
@@ -74,6 +78,7 @@ export function readSettings(raw: Record<string, unknown> | null | undefined): F
     statusBar: statusBarShows(r.statusBar),
     backgroundMonitoring: r.backgroundMonitoring !== false,
     memoryAlerts: r.memoryAlerts !== false,
+    diskAlerts: areDiskAlertsOn(r[DISK_ALERTS]),
     fahrenheit: r.fahrenheit === true,
     language: typeof r.language === 'string' && r.language.trim() ? r.language.trim() : 'auto'
   }

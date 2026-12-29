@@ -96,7 +96,7 @@ export type AlertDeps = {
   log?: (line: string) => void
 }
 
-const plainName = (name: string, id: string): string => shorten(oneLine(name) || oneLine(id) || t('alert.someMachine'), NAME_MAX)
+export const plainName = (name: string, id: string): string => shorten(oneLine(name) || oneLine(id) || t('alert.someMachine'), NAME_MAX)
 
 export class MemoryAlerts {
   private readonly deps: AlertDeps

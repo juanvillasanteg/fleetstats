@@ -85,6 +85,10 @@ export default {
     'alert.sentence': '{text}.',
     'alert.why': '메모리 {level}: {why}.',
 
+    // --- an alert of a disk (src/disk-alerts.ts) -------------------------------------------------
+    'alert.disk': '디스크가 거의 가득 찼습니다: 전체 {total} 중 {free} 남음',
+    'alert.otherDisk': '디스크 중 하나가 거의 가득 찼습니다: 전체 {total} 중 {free} 남음',
+
     // --- the Orca CLI (src/cli.ts, src/poller.ts) -------------------------------------------------
     'cli.notExe': 'Windows에서는 설정의 CLI 경로가 스크립트가 아닌 .exe 파일이어야 합니다: {path}',
     'cli.cannotRun': '설정의 CLI 경로를 실행할 수 없습니다: {path}',
