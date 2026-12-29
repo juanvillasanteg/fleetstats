@@ -53,7 +53,8 @@ type Wire = {
   cg?: [string, number, number][]
   mt: number
   mf: number
-  l: [number, number, number]
+  /** Absent when the writer does not know it. */
+  l?: [number, number, number]
   /** A Mac's memory as Activity Monitor counts it. See WireMac. */
   mm?: WireMac
   /** Network, disk, GPU and battery. See WireNet and the rest. */
@@ -695,7 +696,7 @@ export function encodeBeacon(
     ...(sample.cpu ? { cg: encodeGroups(sample.coreGroups, sample.cpu.perCore.length) } : {}),
     mt: sample.memory.total,
     mf: sample.memory.free,
-    l: [round2(sample.load[0]), round2(sample.load[1]), round2(sample.load[2])],
+    ...(!sample.load.some(Number.isNaN) && { l: [round2(sample.load[0]), round2(sample.load[1]), round2(sample.load[2])] }),
     ...(sample.macMemory ? { mm: encodeMac(sample.macMemory) } : {}),
     ...encodeSystem(sample.system, meta.told?.system),
     ...(sample.about && sample.about !== meta.told?.about && { ab: encodeAbout(sample.about) }),
@@ -776,7 +777,7 @@ export function decodeBeacon(line: unknown, loggedAt: number | null = null): Bea
     return null
   }
   const clamp = (value: number, max: number): number => Math.min(max, Math.max(0, value))
-  const load = Array.isArray(w.l) ? w.l.slice(0, 3).map((value) => clamp(num(value) ?? 0, MAX_LOAD)) : []
+  const load = Array.isArray(w.l) ? w.l.slice(0, 3).map((value) => clamp(num(value) ?? 0, MAX_LOAD)) : null
   const cpu = w.c === null ? null : num(w.c)
   const cpuSystem = cpu === null ? null : within(w.cs, 0, Math.min(100, cpu))
   const perCore =
@@ -805,7 +806,7 @@ export function decodeBeacon(line: unknown, loggedAt: number | null = null): Bea
     perCore,
     memTotal: total,
     memFree: Math.min(total, Math.max(0, memFree)),
-    load: [load[0] ?? 0, load[1] ?? 0, load[2] ?? 0],
+    load: load && [load[0] ?? 0, load[1] ?? 0, load[2] ?? 0],
     coreGroups: perCore ? decodeGroups(w.cg, perCore.length) : null,
     macMemory: decodeMac(w.mm),
     // Only where the beacon has them.

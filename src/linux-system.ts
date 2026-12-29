@@ -941,6 +941,8 @@ export type LinuxSystemOptions = {
   heavyAllowed?: () => boolean
   /** QUICK_MS, or more where the answer comes from another computer. */
   quickMs?: number
+  /** VOLUME_DEADLINE_MS, or more where it waits behind others. */
+  volumeMs?: number
   /** The `nvidia-smi` that stays; without it, it is only started for each answer. */
   staying?: StayingSmi
   /** Is told what `nvidia-smi` has said, each time that it is asked. */
@@ -970,6 +972,7 @@ export class LinuxSystemReader {
    *  is too old. */
   private readonly heavyAllowed: () => boolean
   private readonly quickMs: number
+  private readonly volumeMs: number
   private iface: { name: string; at: number } | null = null
   private netCounters: { iface: string; rx: number; tx: number; at: number } | null = null
   private net: Held<NetReading> | null = null
@@ -1051,6 +1054,7 @@ export class LinuxSystemReader {
     this.platform = options.platform ?? process.platform
     this.heavyAllowed = options.heavyAllowed ?? (() => true)
     this.quickMs = options.quickMs ?? QUICK_MS
+    this.volumeMs = options.volumeMs ?? VOLUME_DEADLINE_MS
     this.staying = options.staying ?? null
     this.onNvidia = options.onNvidia
     this.isRemote = options.isRemote ?? false
@@ -1173,7 +1177,7 @@ export class LinuxSystemReader {
       const size = sizes.get(place.pool)
       return Promise.resolve(size ? { bsize: 1, blocks: size.used + size.available, bavail: size.available } : null)
     }
-    const volumes = await readVolumes(places, statfs, this.volumesPending, VOLUME_DEADLINE_MS, VOLUME_READS_MAX, this.volumesSlow)
+    const volumes = await readVolumes(places, statfs, this.volumesPending, this.volumeMs, VOLUME_READS_MAX, this.volumesSlow)
     this.volumes = heldVolumes(places, volumes, this.volumes, now)
   }
 

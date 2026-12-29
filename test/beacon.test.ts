@@ -39,6 +39,12 @@ describe('encode and decode', () => {
     assert.equal(back.loggedAt, 1_800_000_000_123)
   })
 
+  test('a load that is not known is told as none, which an earlier version takes for a zero', () => {
+    const line = encodeBeacon(localSample({ load: [NaN, NaN, NaN] }), meta)!
+    assert.equal(decodeBeacon(line)!.load, null)
+    assert.deepEqual([released, released110].map((earlier) => earlier.decodeBeacon(line)!.load), [[0, 0, 0], [0, 0, 0]])
+  })
+
   test('a first sample without CPU still encodes, with cpu null', () => {
     const back = decodeBeacon(encodeBeacon(localSample({ cpu: null }), meta))
     assert.ok(back)

@@ -10,7 +10,8 @@ import { decodeProcessLine } from '../src/process-line.ts'
 import { PATIENCE, problemOf, sshReader, type ReadLine, type SshReader } from '../src/ssh.ts'
 import { parseOnce, parseOs, windowsReader, WINDOWS_HOST_SCRIPT } from '../src/ssh-windows.ts'
 import { HOST_SCRIPT } from '../src/win-host.ts'
-import { computer, FakeSsh, linuxHost, windowsHost, type Answers } from './fake-hosts.ts'
+import { computer, decoded, FakeSsh, inTurn, linuxHost, windowsHost, type Answers } from './fake-hosts.ts'
+import { sleep } from '../tools/smoke.ts'
 import { inStoppedTime, onScreen } from './helpers.ts'
 
 const TO: SshTo = { alias: 'build-box' }
@@ -97,6 +98,38 @@ describe('what is read of it', () => {
     const list = decodeProcessLine(lines[0]!.line, null, true)!
     assert.deepEqual(list.rows.map(({ pid, name, user, cpu }) => [pid, name, user, cpu]), [[4, 'System', null, 10], [100, 'example', null, 50]])
     it.close()
+  }))
+
+  test('that is slow is asked first for what a reading cannot do without, and its traffic is counted over the time between the two that it was read at', () => inStoppedTime(async (time) => {
+    const from = performance.now()
+    const host = windowsHost({ get up() { return 9_000 + (performance.now() - from) / 1_000 } })
+    const pc = computer({ windows: inTurn(host.answers, 700) })
+    const windows = windowsReader(sshReader(TO, null, { start: pc.start }))
+    const net: unknown[] = []
+    for (let i = 0; i < 6; i += 1) {
+      const before = pc.asked.windows.length
+      const at = performance.now()
+      const { system } = figures(beaconIn(await time.through(windows.read(false))))
+      net.push(system?.net?.rxBytesPerSec)
+      // One can have been asked already.
+      assert.ok(pc.asked.windows.indexOf('os', before) <= before + 1, pc.asked.windows.slice(before).join())
+      assert.ok(i === 0 || performance.now() - at < 2_500, `${performance.now() - at} ms`)
+      await time.pass(3_000)
+    }
+    windows.close()
+    assert.ok(net.includes(5_000) && net.every((rate) => rate == null || rate === 5_000), net.join())
+  }))
+
+  test('does not wait for a list of processes that takes long, which comes with another reading', () => inStoppedTime(async (time) => {
+    const { answers } = windowsHost({ up: 9_000 })
+    const pc = computer({ windows: (question) => (question === 'proc' ? sleep(15_000).then(() => answers(question)!) : answers(question)) })
+    const windows = windowsReader(sshReader(TO, null, { start: pc.start }))
+    const from = performance.now()
+    const first = decoded(await time.through(windows.read(true)))
+    assert.ok(performance.now() - from <= PATIENCE.readMs)
+    assert.deepEqual([first.beacon.cores, first.list, first.beacon.cannotListProcesses], [2, null, undefined])
+    assert.equal(decoded(await time.through(windows.read(true))).list!.rows.length, 2)
+    windows.close()
   }))
 
   test('has the temperature and the watts of its NVIDIA GPU from what the WSL asks, while it does', () => inStoppedTime(async (time) => {

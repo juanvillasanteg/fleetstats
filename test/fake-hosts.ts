@@ -2,9 +2,12 @@
 // answer through it. Every name and figure is invented.
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
+import { decodeBeacon } from '../src/beacon.ts'
 import type { SshTo } from '../src/model.ts'
+import { decodeProcessLine } from '../src/process-line.ts'
 import type { Answer } from '../src/ssh-host.ts'
 import { sshReader, type SshProcess, type StartSsh } from '../src/ssh.ts'
+import { sleep } from '../tools/smoke.ts'
 import { fixtureText, flush } from './helpers.ts'
 
 /** What it is sent, and a way to say what the host would. */
@@ -100,6 +103,15 @@ export function reading(answers: Answers, about = LINUX, options: Options = {}, 
   }
   return { opened, reader: sshReader(to, '1.2.3', { start, patience: options }) }
 }
+
+/** Its answers one after another, each of which takes `ms`. */
+export function inTurn(answers: (question: string) => string | null, ms: number): Answers {
+  let turn = Promise.resolve('')
+  return (question) => (turn = turn.then(() => sleep(ms)).then(() => answers(question)!))
+}
+
+/** What there is in the lines of a reading. */
+export const decoded = (lines: readonly { line: string }[]) => ({ beacon: decodeBeacon(lines.at(-1)!.line)!, list: lines.length > 1 ? decodeProcessLine(lines[0]!.line, null, true) : null })
 
 /** A Linux host with two cores, up for `up` seconds since the start `boot`: one core busy all the
  *  time and the other half of it. */
