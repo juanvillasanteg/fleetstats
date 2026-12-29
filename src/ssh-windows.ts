@@ -21,15 +21,13 @@
 // or two to start. That is some 30 s, and what a WSL was told is carried for 70 (SYSTEM_MAX_AGE), of a temperature that
 // may have been 30 s old already: nothing of it goes missing. The same each time that this one is tried again.
 //
-// The other way round, `nvidia-smi` is run only by the WSL, and what it says of each GPU is for its Windows too (`hear`).
-// When the WSL cannot ask, or does not because it is on battery, its Windows has no such figures.
-//
 // It ends with the connection, whatever ends that: the script in the WSL ends the PowerShell, also one that hangs, in
 // less than half a second. If the network is cut, within STAY_SECONDS.
 //
 // It is not connected to while the WSL cannot be read, so that a host that refuses is not tried twice each time.
 //
 // Not read: whose each process is. It takes another program there (`qprocess`), which would go on if this one were ended.
+// Nor the temperature and the watts of an NVIDIA GPU: `nvidia-smi` says them, and only the WSL runs it.
 //
 // Cost, on a desktop with 16 logical processors and Windows 11: that PowerShell holds 150 MB, where the one for the
 // temperature holds 80, and takes 0.2 s of processor in a minute with nobody looking (0.02 the other), and 0.75
@@ -153,8 +151,8 @@ export function parseOnce(answer: unknown): Known | null {
   return { name: n.slice(0, 255), release, arch: ARCH.get(textIn(a)) ?? textIn(a).toLowerCase().slice(0, 16), cpu: textIn(c).slice(0, 256).trim(), processors: p, drive: textIn(d) }
 }
 
-/** Its `nvidia-smi` is never run: the WSL has one. */
-const NOT_THERE: ExecFile = async () => ({ error: Object.assign(new Error('its WSL asks'), { code: 'ENOENT' }), stdout: '' })
+/** Its `nvidia-smi` is never run: the WSL runs one. */
+const NOT_THERE: ExecFile = async () => ({ error: Object.assign(new Error('only its WSL runs it'), { code: 'ENOENT' }), stdout: '' })
 
 type Readers = { run: string; name: string; sampler: LocalSampler; list: WindowsProcessSampler }
 
@@ -228,8 +226,6 @@ class WindowsReader implements RemoteReader, WindowsBeside {
     const said = [own, isCount(e) && isCount(t) ? `energy ${e} ${t}` : '', Array.isArray(speed) ? `speed ${speed.join(' ')}` : ''].filter((part) => part !== '')
     return said.length > 0 ? said.join(' ') : null
   }
-
-  hear(_text: string): void {}
 
   /** What the Windows has been told since the WSL last asked, or else a new answer. */
   private async lend(command: string): Promise<unknown> {

@@ -14,7 +14,6 @@ import type { Readable, Writable } from 'node:stream'
 import { BEACON_INTERVAL_MS, encodeBeacon } from './beacon.ts'
 import { isRunnable, pathFolders } from './cli.ts'
 import { withDeadline } from './mac-system.ts'
-import { WSL_LIB_PATH } from './linux-system.ts'
 import type { Adapter, Counted, LocalSample, SshProblem, SshTo } from './model.ts'
 import { encodeProcessLine } from './process-line.ts'
 import type { ProcessTable } from './processes.ts'
@@ -46,8 +45,6 @@ export interface WindowsBeside {
   /** It has no PowerShell there now, nor is it starting one. */
   readonly isOut: boolean
   tell(question: string): Promise<string | null>
-  /** What the WSL's own `nvidia-smi` has said, which is of the GPUs of that Windows. */
-  hear(text: string): void
 }
 
 /** Why a host could not be read. Its message can end up in the log, which paired computers read, so
@@ -619,7 +616,6 @@ export class SshReader implements RemoteReader, HostLink {
     try {
       const answer = await this.connection.ask(question, max, topic)
       this.held.delete(topic)
-      if (answer.status === 0 && question.startsWith(`${WSL_LIB_PATH}/nvidia-smi `)) this.windows?.hear(answer.text)
       return answer
     } catch {
       return null
