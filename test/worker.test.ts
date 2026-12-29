@@ -7,6 +7,7 @@ import { BEACON_PREFIX, decodeBeacon } from '../src/beacon.ts'
 import type { About, BatteryWear, FleetSnapshot, LocalSample } from '../src/model.ts'
 import { readOrcaVersion } from '../src/orca-version.ts'
 import { startMonitor, type Monitor, type MonitorDeps } from '../src/monitor.ts'
+import { StayingSmi } from '../src/nvidia-smi.ts'
 import * as worker from '../src/worker.ts'
 import type { JsonValue, OrcaWorkerApi } from 'orca/worker'
 import type { CommandResult } from '../src/cli.ts'
@@ -154,6 +155,13 @@ test('what this computer is goes in the log as soon as it is known, and then onc
   // Nothing else is left out with it.
   assert.ok(beacons().every((one) => one.cpu !== null && one.perCore?.length === 4))
   await mounted.deactivate()
+})
+
+test('the real worker, as it is turned off, ends the nvidia-smi that stays', () => {
+  const stop = mock.method(StayingSmi.prototype, 'stop')
+  worker.realDeps().dispose!()
+  stop.mock.restore()
+  assert.equal(stop.mock.callCount(), 1)
 })
 
 describe('the pace a panel asks for', () => {

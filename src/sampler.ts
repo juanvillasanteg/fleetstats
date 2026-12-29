@@ -8,6 +8,7 @@ import type { AboutReader } from './about.ts'
 import { groupsFit } from './core-groups.ts'
 import { cpuNameOf } from './cpu-name.ts'
 import { linuxCpus } from './linux-cpus.ts'
+import type { HeldDiskIo } from './mac-system.ts'
 import type { CoreGroup, LocalSample, MacMemory, MacSystem, NetCount } from './model.ts'
 
 /** A Mac memory reading older than this (two sample intervals and a bit) is not attached. Until
@@ -37,8 +38,9 @@ export type Watched = { every?: number; power?: boolean }
  *  `snapshot` gives what is known now with its ages. On Windows a refresh calls `guests` as soon as it
  *  knows how long this computer's virtual machines have run, or with null if that is not known: with
  *  the answer of an earlier one, if that is still on its way. `netCount`: what the counters that the network's
- *  speed is worked out from said last. */
-export type SystemReader = { refresh(watched?: Watched, guests?: (guests: Guests | null) => void): Promise<void>; snapshot(): MacSystem | null; netCount?(): NetCount | null }
+ *  speed is worked out from said last. `diskRead`: the last read of the disk's traffic, another
+ *  object each time. */
+export type SystemReader = { refresh(watched?: Watched, guests?: (guests: Guests | null) => void): Promise<void>; snapshot(): MacSystem | null; netCount?(): NetCount | null; diskRead?(): HeldDiskIo | null }
 
 /** In ms. `irq` is what it takes to serve interrupts; on Linux, those of software too (src/linux-cpus.ts). */
 export type CpuTimes = { user: number; nice: number; sys: number; idle: number; irq: number }
@@ -174,6 +176,8 @@ export class LocalSampler {
   private readonly system: SystemReader | null
   private readonly about: AboutReader | null
   private readonly mono: () => number
+  /** That of the last sample. */
+  private diskRead: HeldDiskIo | null = null
   private readonly later: (fn: () => void, ms: number) => unknown
   private readonly cancel: (handle: unknown) => void
   private previous: Times
@@ -357,6 +361,9 @@ export class LocalSampler {
       if (system) sample.system = system
       const netCount = this.system.netCount?.()
       if (netCount) sample.netCount = netCount
+      const diskRead = this.system.diskRead?.() ?? null
+      if (diskRead && diskRead !== this.diskRead) sample.diskOverMs = diskRead.over
+      this.diskRead = diskRead
     }
     if (this.about?.value) sample.about = this.about.value
     this.about?.look()
