@@ -4,8 +4,9 @@
 </script>
 
 <script lang="ts" generics="T extends string | number | boolean">
-  type Props = { name: string; options: readonly Option<T>[]; /** Null while it is not known. */ value: T | null; onpick: (value: T) => void; /** In the title of a card. */ small?: boolean; disabled?: boolean }
-  let { name, options, value, onpick, small = false, disabled = false }: Props = $props()
+  import { say } from '../text/index.ts'
+  type Props = { name: string; /** Without them it goes on and off. */ options?: readonly Option<T>[] | undefined; /** Null while it is not known. */ value: T | null; onpick: (value: T) => void; /** In the title of a card. */ small?: boolean; disabled?: boolean }
+  let { name, options = [{ value: false as T, text: say('settings.off') }, { value: true as T, text: say('settings.on') }], value, onpick, small = false, disabled = false }: Props = $props()
 </script>
 
 <div class={['segments', small && 'small']} role="group" aria-label={name}>

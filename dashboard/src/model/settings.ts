@@ -16,11 +16,11 @@ function inBar(bar: Bar | null, machines: readonly MachineView[], listed: boolea
   return rowsIn(bar.hosts, machines, listed).map(({ id, name }, i) => (id === BUSIEST && i ? say('settings.statusBar.busiest') : name))
 }
 
-type Known = { hosts: readonly unknown[]; bar: Bar | null; machines: readonly MachineView[]; listed: boolean; prefs: Pick<Prefs, 'style' | 'colors'> }
+type From = { hosts: readonly unknown[]; /** Orca has said which ones it has. */ known: boolean; bar: Bar | null; machines: readonly MachineView[]; listed: boolean; prefs: Pick<Prefs, 'style' | 'colors'> }
 /** What is chosen in each of them, a few words for each thing, as they go one after another. Of the `hosts` that are listed
- *  there, how many, once there is any. */
-export const chosenIn = ({ hosts, bar, machines, listed, prefs: { style, colors } }: Known): Record<Section, string[]> => ({
-  hosts: hosts.length ? [figure(hosts.length)] : [],
+ *  there, how many: while they are on their way there are fewer, and nothing is said. */
+export const chosenIn = ({ hosts, known, bar, machines, listed, prefs: { style, colors } }: From): Record<Section, string[]> => ({
+  hosts: known ? [figure(hosts.length)] : [],
   statusBar: inBar(bar, machines, listed),
   appearance: [say(`settings.style.${style}`), say(`settings.colors.${colors}`)]
 })

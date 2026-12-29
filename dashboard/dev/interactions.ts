@@ -761,6 +761,28 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       }
     }))
 
+  test('how many hosts there are is not said until Orca has said which it has, nor while the plugin starts again', () =>
+    on(starting(1), async (page) => {
+      await pressSettings(page)
+      const says = async (): Promise<string> => seen(sectionRow(page, 'Hosts'))
+      const hosts = (): Promise<number> => page.evaluate(() => document.querySelectorAll('[data-layer="overview"] .host').length)
+      assert.equal(await says(), 'Hosts')
+      // This computer is there before the others.
+      await page.clock.runFor(1_500)
+      assert.equal(await says(), 'Hosts')
+      await page.clock.runFor(3_000)
+      assert.equal(await says(), 'Hosts 3')
+      await restart(page)
+      await page.clock.runFor(500)
+      assert.equal(await says(), 'Hosts')
+      await page.clock.runFor(3_000)
+      assert.equal(await says(), 'Hosts 3')
+      // Known, although it cannot be asked again just now.
+      await page.evaluate(() => window.fake.failList('it timed out'))
+      await later(page)
+      assert.deepEqual([await says(), await hosts()], ['Hosts 3', 0])
+    }))
+
   test('what is quick to change is changed in its own row, which says its name and what there is now', () =>
     on({ live: false }, async (page) => {
       await pressSettings(page)
@@ -785,11 +807,17 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await settings.locator('[aria-pressed="true"]', { hasText: '°F' }).waitFor()
     }))
 
-  test('what is only in the settings of Orca is said beside the alert of the disks, where it would be looked for', () =>
-    on({ live: false }, async (page) => {
+  test('what is only in the settings of Orca is said beside the alert of the disks, where it would be looked for, in a line', () =>
+    on({ live: false, width: 420, css: FONT }, async (page) => {
       await pressSettings(page)
       const card = page.locator('[data-layer="settings"] .card', { has: page.getByRole('switch', { name: /^Alert when a disk/ }) })
-      assert.equal(plain(await card.locator('p').last().innerText()), 'The memory alert, limits and more are in Orca, under Settings > Plugins.')
+      const line = card.locator('p').last()
+      assert.equal(plain(await line.innerText()), 'More in Orca\'s Settings > Plugins: memory alert, limits and language.')
+      assert.equal(await line.evaluate((line) => {
+        const text = document.createRange()
+        text.selectNodeContents(line)
+        return text.getClientRects().length
+      }), 1)
     }))
 
   /** Has every word of what is in front, and what is said on pointing at it, some 40 % longer, as in another language:
@@ -801,6 +829,76 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       while (texts.nextNode()) (texts.currentNode as Text).data = longer((texts.currentNode as Text).data)
       for (const name of ['title', 'data-text']) for (const one of layer.querySelectorAll(`[${name}]`)) one.setAttribute(name, longer(one.getAttribute(name)!))
     })
+
+  /** All that a press can change: what is open, what is kept here and in Orca, what is being chosen or written, and what has
+   *  the focus. */
+  type Left = { front: string; kept: string; menus: number; focus: string }
+  const left = (page: Page): Promise<Left> =>
+    page.evaluate((key) => ({
+      front: document.querySelector<HTMLElement>('[data-layer]:not([inert])')!.dataset.layer!,
+      kept: localStorage.getItem(key) + JSON.stringify(window.fake.settings.values),
+      menus: document.querySelectorAll('[role=menu], input').length,
+      focus: document.activeElement!.getAttribute('aria-label') ?? document.activeElement!.outerHTML
+    }), PREFS)
+
+  for (const name of SECTIONS) {
+    test(`a double click on ${name} opens it and changes nothing in it, wherever it is pressed and at any width`, () =>
+      on({ live: false, settings: { statusBarHosts: [{ id: 'local' }, { id: 'wsl' }] } }, async (page) => {
+        await pressSettings(page)
+        await openSection(page, name)
+        const once = await left(page)
+        assert.equal(once.front, 'section')
+        await page.keyboard.press('Escape')
+        for (const width of WIDTHS) {
+          await resize(page, width)
+          const { x, y, width: wide, height } = (await sectionRow(page, name).boundingBox())!
+          for (const [i, part] of [0.05, 0.2, 0.35, 0.5, 0.65, 0.8, 0.95].entries()) {
+            await page.mouse.dblclick(x + wide * part, y + height * (i % 2 ? 0.2 : 0.8))
+            await drawn(page)
+            assert.deepEqual(await left(page), once, `${width} px, ${part}`)
+            await page.keyboard.press('Escape')
+          }
+        }
+      }))
+  }
+
+  test('nor does the second press of a double click do anything in whatever else comes over what was pressed, but going back twice does', async () => {
+    const covers: [what: string, shown: Shown, first: ((page: Page) => Promise<unknown>) | null, opener: (page: Page) => Locator, over: string][] = [
+      ['a host', {}, null, (page) => page.locator('[data-id="linux-amd"] .who'), 'page'],
+      ['a component, from the overview', {}, null, (page) => graph(page, 'wsl', 'cpu'), 'part'],
+      ['a component, from the page of its host', at('linux-amd'), null, (page) => card(page, 'cpu'), 'part'],
+      ['the settings', {}, (page) => press(page, 'Options'), (page) => page.getByRole('menuitem', { name: 'Settings' }), 'settings'],
+      ['a new host over SSH', {}, (page) => adder(page).click(), (page) => way(page, 'Over SSH'), 'setup'],
+      ['how to add one with Orca', {}, (page) => adder(page).click(), (page) => way(page, 'With Orca'), 'add']
+    ]
+    // With what moves too: by the second press it is all there.
+    await Promise.all(covers.flatMap((cover) => [true, false].map((calm) => [cover, calm] as const)).map(([[what, shown, first, opener, over], calm]) => on({ live: false, height: 700, ...shown, calm }, async (page) => {
+      for (const part of [0.1, 0.5, 0.9]) {
+        await first?.(page)
+        await opener(page).scrollIntoViewIfNeeded()
+        await settled(page)
+        const { x, y, width, height } = (await opener(page).boundingBox())!
+        const after: Left[] = []
+        for (const clickCount of [1, 2]) {
+          await page.mouse.move(x + width * part, y + height / 2)
+          await page.mouse.down({ clickCount })
+          await page.mouse.up({ clickCount })
+          await page.locator(`[data-layer="${over}"]`).waitFor()
+          await settled(page)
+          await drawn(page)
+          after.push(await left(page))
+        }
+        assert.deepEqual([after[0]!.front, after[1]], [over, after[0]], `${what}, ${part}`)
+        await page.keyboard.press('Escape')
+        await page.locator(`[data-layer="${over}"]`).waitFor({ state: 'detached' })
+      }
+    })))
+    await on({ live: false }, async (page) => {
+      await pressSettings(page, 'Hosts')
+      await page.locator('[data-layer="section"] .head .round').dblclick()
+      assert.deepEqual(await layers(page), ['overview'])
+    })
+  })
 
   /** What makes the settings longer or shorter, and which of the sections it changes. */
   const STATES: Record<string, [shown: Shown, changes: readonly Section[]]> = {
@@ -1294,24 +1392,72 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.equal(await said.count(), 0)
     }))
 
-  test('what Orca does not say is not said to be on nor off, and comes as soon as it does', () =>
-    on({ live: false, clock: true }, async (page) => {
-      await page.evaluate(() => {
-        const { settings } = window.fake.orca
-        const get = settings.get
-        settings.get = (key) => (key === 'diskAlerts' ? Promise.reject(new Error('no answer')) : get(key))
-        window.answer = () => void (settings.get = get)
+  const alertRow = (page: Page): Locator => page.locator('[data-layer="settings"] .choice', { hasText: 'Alert when a disk is nearly full' })
+
+  test('a switch goes at once where it is pressed, so twice leaves it as it was however long Orca takes, and back if Orca does not keep it, which is said', async () => {
+    for (const refuses of [false, true]) for (const presses of [1, 2]) {
+      await on({ live: false, refuses }, async (page) => {
+        await page.evaluate(() => {
+          const { settings } = window.fake.orca
+          const set = settings.set
+          const wait = new Promise<void>((resolve) => (window.answer = resolve))
+          settings.set = (key, value) => wait.then(() => set(key, value))
+        })
+        await pressSettings(page)
+        const alert = alertRow(page).getByRole('switch')
+        const seen: (string | null)[] = []
+        for (let i = 0; i < presses; i += 1) {
+          await alert.click()
+          await drawn(page)
+          seen.push(await alert.getAttribute('aria-checked'))
+        }
+        const what = `${presses}, ${refuses ? 'refused' : 'kept'}`
+        assert.deepEqual([seen, await page.getByText('Orca did not save it').count()], [['false', 'true'].slice(0, presses), 0], `${what}: before Orca answers`)
+        await page.evaluate(() => window.answer())
+        const isBack = refuses || presses === 2
+        await alertRow(page).locator(`[role="switch"][aria-checked="${isBack}"]`).waitFor()
+        if (refuses && presses === 1) await alertRow(page).getByRole('status').getByText('Orca did not save it').waitFor()
+        await page.waitForFunction((kept) => window.fake.settings.values.diskAlerts === kept, refuses ? undefined : isBack)
+        await drawn(page)
+        assert.deepEqual([await alert.getAttribute('aria-checked'), await alertRow(page).getByRole('status').innerText()], [String(isBack), refuses && presses === 1 ? 'Orca did not save it. Try again in a moment.' : ''], what)
       })
-      await pressSettings(page)
-      await later(page)
-      const row = page.locator('[data-layer="settings"] .choice', { hasText: 'Alert when a disk is nearly full' })
-      assert.deepEqual([await row.count(), await row.getByRole('switch').count()], [1, 0])
-      await page.evaluate(() => {
-        window.answer()
-        return window.fake.orca.settings.set('diskAlerts', true)
+    }
+  })
+
+  test('while Orca does not say whether there is that alert neither is chosen, and any of them can be, with the focus where it was', async () => {
+    for (const refuses of [false, true]) {
+      await on({ live: false, refuses }, async (page) => {
+        await page.evaluate(() => {
+          const { settings } = window.fake.orca
+          const get = settings.get
+          settings.get = (key) => (key === 'diskAlerts' ? Promise.reject(new Error('no answer')) : get(key))
+          window.answer = () => void (settings.get = get)
+        })
+        await pressSettings(page)
+        const row = alertRow(page)
+        const both = row.getByRole('group', { name: 'Alert when a disk is nearly full' }).getByRole('button')
+        await both.first().waitFor()
+        const none = ['Off false', 'On false']
+        assert.deepEqual([await choices(page, 'Alert when a disk is nearly full'), await row.getByRole('switch').count()], [none, 0])
+        await fits(page, 'settings')
+        await both.first().press('Enter')
+        if (refuses) {
+          await row.getByRole('status').getByText('Orca did not save it').waitFor()
+          assert.deepEqual([await choices(page, 'Alert when a disk is nearly full'), await hasFocus(both.first())], [none, true])
+          return
+        }
+        await row.locator('[role="switch"][aria-checked="false"]').waitFor()
+        await page.waitForFunction(() => window.fake.settings.values.diskAlerts === false)
+        assert.equal(await hasFocus(row.getByRole('switch')), true)
+        // And what Orca says as soon as it does.
+        await page.evaluate(() => {
+          window.answer()
+          return window.fake.orca.settings.set('diskAlerts', true)
+        })
+        await row.getByRole('switch', { checked: true }).waitFor()
       })
-      await row.getByRole('switch', { checked: true }).waitFor()
-    }))
+    }
+  })
 
   test('choosing in the settings changes no button of width, and leaves room beside the longest', () =>
     on({ live: false }, async (page) => {
@@ -1471,9 +1617,12 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         // To who points at any of the two, and to a screen reader with each.
         assert.deepEqual([await rate.getAttribute('title'), await rateRow(page).locator('.what').getByTitle(why).locator('.spoken').innerText()], [why, `. ${why}`])
         assert.deepEqual([plain((await rate.getAttribute('aria-label'))!), await rate.getAttribute('aria-disabled'), Number(await rate.evaluate((button) => getComputedStyle(button).opacity)) < 0.7], ['Refresh every: 2 s', 'true', true])
-        await rate.click({ force: true })
-        await rate.press('Enter')
-        assert.equal(await page.getByRole('menu').count(), 0, 'there is nothing to choose')
+        // After each: the second one would close what the first had opened.
+        for (const pressed of [() => rate.click({ force: true }), () => rate.press('Enter')]) {
+          await pressed()
+          await drawn(page)
+          assert.deepEqual([await page.getByRole('menu').count(), await rate.getAttribute('aria-expanded')], [0, 'false'], 'there is nothing to choose')
+        }
         assert.deepEqual(await offered(page, 'Save energy'), ['Never', 'On battery, chosen', 'Always'])
         await power(page, 'ac')
         assert.deepEqual([await ofRate(page), await rate.getAttribute('aria-disabled')], ['Refresh every', null])

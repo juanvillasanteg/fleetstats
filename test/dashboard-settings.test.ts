@@ -8,12 +8,12 @@ import { capital } from '../dashboard/src/text/index.ts'
 import { barOf, BUSIEST, STATUS_BAR, STATUS_BAR_HOSTS, STATUS_BAR_OTHERS } from '../src/status-bar-shows.ts'
 
 const machines = ['local', 'nas'].map((id) => host({ ...KINDS.gamer, id, name: id, ...(id === 'local' && { local: true }) }, 1_800_000_000_000))
-const said = (over: Partial<Parameters<typeof chosenIn>[0]> = {}) => chosenIn({ hosts: machines, bar: barOf({}), machines, listed: true, prefs: DEFAULTS, ...over })
+const said = (over: Partial<Parameters<typeof chosenIn>[0]> = {}) => chosenIn({ hosts: machines, known: true, bar: barOf({}), machines, listed: true, prefs: DEFAULTS, ...over })
 
 test('each section says something as the panel starts, and nothing of what is not known yet', () => {
   assert.deepEqual(said(), { hosts: ['2'], statusBar: ['This computer'], appearance: ['Bars', 'blue'] })
   assert.deepEqual(Object.keys(said()), [...SECTIONS])
-  const { hosts, statusBar } = said({ hosts: [], bar: null, machines: [], listed: false })
+  const { hosts, statusBar } = said({ known: false, bar: null, listed: false })
   assert.deepEqual([hosts, statusBar], [[], []])
 })
 

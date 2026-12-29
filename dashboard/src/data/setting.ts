@@ -25,10 +25,13 @@ type Of<T> = {
   writes(values: Values, next: T): (readonly [key: string, value: JsonValue])[]
 }
 
+/** `atOnce`: see orcaSettings. */
+type How = { atOnce?: boolean }
+
 /** Tells what some settings say as one, now and after every change; null when Orca does not say. `atOnce`: what is chosen is
  *  told before Orca has kept it, and nothing else until it has answered to all of it, for what is moved on screen to stay
- *  where it is put; and it is written once Orca has answered to what was chosen before. Refused, it is as it was. */
-export function orcaSettings<T>(settings: FrameSettings, { keys, known, writes }: Of<T>, tell: (value: T | null) => void, { atOnce = false } = {}): SettingLine<T> {
+ *  where it is put, and a switch that is pressed twice to be as it was; and it is written once Orca has answered to what was chosen before. Refused, it is as it was. */
+export function orcaSettings<T>(settings: FrameSettings, { keys, known, writes }: Of<T>, tell: (value: T | null) => void, { atOnce = false }: How = {}): SettingLine<T> {
   let reads = 0
   let presses = 0
   /** How many of them Orca has not answered. */
@@ -76,5 +79,5 @@ export function orcaSettings<T>(settings: FrameSettings, { keys, known, writes }
 }
 
 /** The same of the setting `key`, as `known` understands it. */
-export const orcaSetting = <T extends JsonValue>(settings: FrameSettings, key: string, known: (value: unknown) => T, tell: (value: T | null) => void): SettingLine<T> =>
-  orcaSettings(settings, { keys: [key], known: (values) => known(values[key]), writes: (_, next) => [[key, next]] }, tell)
+export const orcaSetting = <T extends JsonValue>(settings: FrameSettings, key: string, known: (value: unknown) => T, tell: (value: T | null) => void, how?: How): SettingLine<T> =>
+  orcaSettings(settings, { keys: [key], known: (values) => known(values[key]), writes: (_, next) => [[key, next]] }, tell, how)

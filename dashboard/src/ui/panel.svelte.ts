@@ -283,7 +283,7 @@ export class Panel {
     this.#ssh = sshLine(orca)
     this.unit = orcaSetting(orca.settings, 'fahrenheit', (value) => value === true, (fahrenheit) => (this.#unit = fahrenheit))
     this.#bar = orcaSettings(orca.settings, { keys: BAR_KEYS, known: barOf, writes: barWrites }, (bar) => (this.bar = bar), { atOnce: true })
-    this.alerts = orcaSetting(orca.settings, DISK_ALERTS, areDiskAlertsOn, (on) => (this.diskAlerts = on))
+    this.alerts = orcaSetting(orca.settings, DISK_ALERTS, areDiskAlertsOn, (on) => (this.diskAlerts = on), { atOnce: true })
     this.#feed = openFeed(orca, this.#watching(), (view, now, back) => {
       this.#cores.record(view.machines)
       this.#expect(view)

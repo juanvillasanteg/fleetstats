@@ -1,7 +1,6 @@
 <!-- A card of the settings with a choice between a few, side by side. -->
 <script lang="ts" generics="T extends string | number | boolean">
   import type { Snippet } from 'svelte'
-  import { say } from '../../text/index.ts'
   import Segments, { type Option } from '../Segments.svelte'
   import Kept from './Kept.svelte'
 
@@ -9,7 +8,7 @@
     title: string
     /** Under what there is to choose. */
     children?: Snippet
-    /** Without them it goes on and off. */
+    /** These, as in Segments.svelte. */
     options?: readonly Option<T>[]
     /** These two, as in Kept.svelte. */
     value: T | null
@@ -17,7 +16,7 @@
     /** It is for something that is not chosen now: it stays as it was left. */
     disabled?: boolean
   }
-  let { title, children: more, options = [{ value: false as T, text: say('settings.off') }, { value: true as T, text: say('settings.on') }], value, onpick, disabled = false }: Props = $props()
+  let { title, children: more, options, value, onpick, disabled = false }: Props = $props()
 </script>
 
 <section class={['card', disabled && 'off']}>

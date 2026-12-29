@@ -253,7 +253,7 @@ export const en = {
   'settings.statusBar.noName': 'No name',
   'settings.statusBar.remove': 'Take {host} out of the status bar',
   'settings.diskAlerts': 'Alert when a disk is nearly full',
-  'settings.inOrca': 'The memory alert, limits and more are in Orca, under Settings\u00a0>\u00a0Plugins.',
+  'settings.inOrca': 'More in Orca\'s Settings\u00a0>\u00a0Plugins: memory alert, limits and language.',
   'settings.refused': 'Orca did not save it. Try again in a moment.',
   'settings.about.name': 'FleetStats',
   'settings.version': 'Version {version}',

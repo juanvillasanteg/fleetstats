@@ -86,14 +86,14 @@
     focusIn(layer, from?.closest('.host') ? null : layer.querySelector(`.host[data-id="${CSS.escape(opener?.host ?? '')}"] button`), from)
   })
 
-  /** What the first press of several in a row was in. */
-  let pressed: Element | null = null
-  /** Of a sheet that has taken the place of another, what is now under the pointer has not been chosen by who pressed
-   *  twice in the one before. */
-  function onclickcapture(event: MouseEvent): void {
-    const layer = (event.target as Element).closest('[data-layer]')
-    if (event.detail < 2) pressed = layer
-    else if (stead !== undefined && layer !== pressed) {
+  /** What was open at the first press of several in a row. */
+  let before: string[] = []
+  /** Whatever has come over that since, or has taken its place, does not hear the others: what is now under the pointer
+   *  has not been chosen by who pressed twice, nor takes the focus. What was there already does, for who goes back twice. */
+  function onpress(event: MouseEvent): void {
+    const layer = (event.target as Element).closest<HTMLElement>('[data-layer]')?.dataset.layer
+    if (event.detail < 2) before = open.split(' ')
+    else if (layer && !before.includes(layer)) {
       event.preventDefault()
       event.stopPropagation()
     }
@@ -105,7 +105,7 @@
 </script>
 
 <svelte:window {onkeydown} />
-<svelte:document bind:visibilityState={visibility} {onclickcapture} onpointerdowncapture={() => byMouse(true)} onkeydowncapture={() => byMouse(false)} />
+<svelte:document bind:visibilityState={visibility} onmousedowncapture={onpress} onclickcapture={onpress} onpointerdowncapture={() => byMouse(true)} onkeydowncapture={() => byMouse(false)} />
 
 <div class={['panel', (visibility === 'hidden' || panel.paused) && 'away']} bind:this={root} data-colors={panel.prefs.colors} data-peaks={look.peaks || undefined}>
   <div class={['layer', (open.includes(' page') || settings) && 'aside']} data-layer="overview" inert={front !== 'overview'}><Overview {panel} {look} /></div>
