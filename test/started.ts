@@ -7,7 +7,11 @@ import { PassThrough } from 'node:stream'
 
 export type Start = { file: string; args: readonly string[]; argv0?: string; env?: NodeJS.ProcessEnv; detached?: boolean; stdio?: childProcess.StdioOptions }
 
-const SAYS = { '/route': '  interface: en0\n', '/ioreg': '+-o IntelAccelerator  <class IntelAccelerator, id 0x1, registered>\n    {\n      "PerformanceStatistics" = {"Device Utilization %"=3}\n    }\n', '/pmset': "Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t70%; charging; 0:40 remaining present: true\n" }
+const SAYS = {
+  // The first place it can be in on Windows does not have it.
+  ...Object.fromEntries(['/nvidia-smi', 'NVSMI\\nvidia-smi.exe'].map((file) => [file, '1, 40, 9, 100, 8192, Example GPU, 00000000:01:00.0\n'])),
+  '/route': '  interface: en0\n', '/ioreg': '+-o IntelAccelerator  <class IntelAccelerator, id 0x1, registered>\n    {\n      "PerformanceStatistics" = {"Device Utilization %"=3}\n    }\n', '/pmset': "Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t70%; charging; 0:40 remaining present: true\n"
+}
 
 /** A program that says nothing and ends at once. */
 function silent(): childProcess.ChildProcess {

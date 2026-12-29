@@ -9,7 +9,7 @@ import { encodeProcessLine, PROCESS_INTERVAL_MS } from './process-line.ts'
 import type { ProcessTable } from './processes.ts'
 import type { CliResolution, CommandRunner } from './cli.ts'
 import { DailyTraffic, SAVE_MS } from './daily-traffic.ts'
-import type { Adapter, CliInfo, LocalSample, Showing, SshTo } from './model.ts'
+import type { Adapter, CliInfo, DiskReading, LocalSample, Showing, SshTo } from './model.ts'
 import { DiskAlerts, type DiskNotice } from './disk-alerts.ts'
 import { openOwnPanel, SHOW_COMMAND_ID } from './open-panel.ts'
 import { adaptersToShow } from './addresses.ts'
@@ -548,6 +548,19 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   let told: LocalSample | null = null
   /** The last day that a beacon said what was moved on. */
   let toldDay: number | null = null
+  /** The disk in each reading since the last beacon, and how long each stands for. */
+  let disks: { disk: DiskReading; ms: number }[] = []
+  /** What a beacon says of a reading. With a panel open there are others before it, each with what the disk moved in a
+   *  moment: it says what they come to, or a paired host would take the last of them for what there was in 5 s. */
+  const toTell = (sample: LocalSample): LocalSample => {
+    const { system } = sample
+    if (!system?.disk || disks.length < 2) return sample
+    const mean = (way: 'readBytesPerSec' | 'writeBytesPerSec'): number | null => {
+      const known = disks.filter(({ disk }) => disk[way] !== null)
+      return known.length > 0 ? known.reduce((sum, { disk, ms }) => sum + disk[way]! * ms, 0) / known.reduce((sum, { ms }) => sum + ms, 0) : null
+    }
+    return { ...sample, system: { ...system, disk: { ...system.disk, readBytesPerSec: mean('readBytesPerSec'), writeBytesPerSec: mean('writeBytesPerSec') } } }
+  }
   /** With no beacon due it is for the panel only: a reading between two beacons, at the pace that a
    *  panel showing this computer asks for. A beacon due within SAMPLE_MIN_GAP_MS of such a reading
    *  carries it: CPU measured over a few milliseconds is no reading. */
@@ -558,6 +571,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     const reuse = lastSample !== null && deps.now() - sampledAt < SAMPLE_MIN_GAP_MS && deps.now() >= sampledAt
     const sample = reuse ? lastSample! : deps.sampler.sample()
     if (!reuse) {
+      if (sample.system?.disk) disks.push({ disk: sample.system.disk, ms: Math.min(BEACON_INTERVAL_MS, deps.now() - sampledAt) })
       lastSample = sample
       sampledAt = deps.now()
       traffic.see(LOCAL_ID, sample)
@@ -569,7 +583,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       // A new day is told at once: until then, whoever reads this takes the one before for today.
       const totals = saysAll || traffic.today() !== toldDay ? traffic.of(LOCAL_ID) : null
       if (totals) toldDay = totals.today
-      const line = encodeBeacon(sample, {
+      const line = encodeBeacon(toTell(sample), {
         run: runId,
         seq,
         intervalMs: BEACON_INTERVAL_MS,
@@ -581,6 +595,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       told = sample
       if (line) orca.log(line)
     }
+    if (beacon) disks = []
     activePoller.onLocalSample()
   }
   const sampleNow = (beacon = true): void | Promise<void> => {

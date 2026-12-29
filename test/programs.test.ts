@@ -70,11 +70,16 @@ async function mac(): Promise<void> {
   processes.stop()
 }
 
-/** A Linux computer with these `files`, and `wslLib` where WSL keeps its own. */
+/** A Linux computer with these `files`, and `wslLib` where WSL keeps its own; with a GPU of NVIDIA that never sleeps and no
+ *  battery, and a panel that shows it. */
 async function linux(files: Record<string, string>, wslLib: string[] | null = null): Promise<void> {
-  const readDir = async (dir: string) => (dir === '/usr/lib/wsl/lib' ? wslLib : null)
-  const readFile = async (file: string) => files[file] ?? null
-  await Promise.all([new LinuxSystemReader({ ...nothing, platform: 'linux', readFile, readDir }).refresh(), readLinuxAbout({ readFile })])
+  const dirs: Record<string, string[] | null> = { '/usr/lib/wsl/lib': wslLib, '/sys/class/power_supply': [], '/proc/driver/nvidia/gpus': ['0000:01:00.0'] }
+  const readDir = async (dir: string) => dirs[dir] ?? null
+  const readFile = async (file: string) => (file.endsWith('/power/control') ? 'on' : (files[file] ?? null))
+  const reader = new LinuxSystemReader({ ...nothing, platform: 'linux', readFile, readDir })
+  await Promise.all([reader.refresh(), readLinuxAbout({ readFile })])
+  await reader.refresh({ every: 1_000 })
+  reader.stop()
 }
 
 async function windows(): Promise<void> {
@@ -85,6 +90,9 @@ async function windows(): Promise<void> {
   const reader = new WindowsSystemReader({ ...nothing, host, platform: 'win32', env })
   await Promise.all([powershell.request('mem', 50), new WindowsOwners({ env, me: null }).lookup(null), reader.refresh(), readWindowsAbout(env)])
   await reader.refresh()
+  // And one stays once it has answered, with a panel that shows this computer.
+  await reader.refresh({ every: 1_000 })
+  reader.stop()
   powershell.stop()
   killTree({ pid: 4242, kill: () => true }, 'win32', { systemRoot: 'D:\\Windows' })
 }

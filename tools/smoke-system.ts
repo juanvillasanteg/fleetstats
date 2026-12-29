@@ -22,6 +22,7 @@ import { isAppleChip, readMacAbout } from '../src/mac-about.ts'
 import { MacSystemReader, systemRunBounded } from '../src/mac-system.ts'
 import type { LocalSample, MacSystem, NetCount } from '../src/model.ts'
 import type { ProcessSource } from '../src/monitor.ts'
+import { StayingSmi } from '../src/nvidia-smi.ts'
 import { processRunBounded, ProcessSampler, type ProcessTable } from '../src/processes.ts'
 import { LocalSampler, realOs, type SystemReader } from '../src/sampler.ts'
 import { readWindowsAbout } from '../src/win-about.ts'
@@ -35,6 +36,8 @@ const platform = process.platform
 const cores = (): number => os.cpus().length
 const isCount = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0
 
+/** The nvidia-smi that stays while a panel is open. */
+const staying = new StayingSmi()
 let host: PowerShellHost | null = null
 let system: SystemReader
 let processes: ProcessSource
@@ -42,12 +45,12 @@ let processes: ProcessSource
 let readAbout: () => Promise<Read | null>
 if (platform === 'linux') {
   const askWindows = createWslHostTemp()
-  system = new LinuxSystemReader({ exec: patient(linuxSystemRunBounded), hostTemp: askWindows })
+  system = new LinuxSystemReader({ exec: patient(linuxSystemRunBounded), staying, hostTemp: askWindows })
   processes = new LinuxProcessSampler({ cores, deadlineMs: 60_000 })
   readAbout = () => readLinuxAbout({ exec: patient(aboutRunBounded), askWindows })
 } else if (platform === 'win32') {
   host = new PowerShellHost()
-  system = new WindowsSystemReader({ host })
+  system = new WindowsSystemReader({ host, staying })
   processes = new WindowsProcessSampler({ host, cores, owners: new WindowsOwners() })
   readAbout = () => readWindowsAbout(process.env, patient(aboutRunBounded))
 } else if (platform === 'darwin') {
@@ -141,12 +144,31 @@ async function main(): Promise<void> {
     console.log(`     this process: ${self ? show(self) : 'not found'}`)
   }
   checkAll(verdicts)
+  if (platform !== 'darwin') await withPanel()
   const said = await timed('what the computer is', readAbout)
   console.log('about:', JSON.stringify(said?.about, null, 1))
   check(said?.whole === true && !!said.about.system, `about: all of it could be read, and its system says which it is (${said?.about.system})`)
   // How many, and not which: this may end up in a log that others read.
   const adapters = await timed('its addresses', async () => ownAdapters())
   check(adapters.length > 0 || !snapshot?.net, `addresses: ${adapters.length} adapters have one`)
+}
+
+/** What is read more often with a panel open, for some seconds, and that nothing of it goes on once that is closed. */
+async function withPanel(): Promise<void> {
+  const [lines, traffic] = [new Set<number>(), new Set<string>()]
+  for (let i = 0; i < 6; i += 1) {
+    await system.refresh({ every: 1_000 })
+    const { disk } = system.snapshot()!
+    if ((disk?.ioAgeMs ?? 0) < 1_000) traffic.add(`${i}: ${disk?.readBytesPerSec}, ${disk?.writeBytesPerSec}`)
+    for (const { at } of staying.lines) lines.add(at)
+    await sleep(1_000)
+  }
+  check(traffic.size > 2, `with a panel: what the disk moves, ${traffic.size} times in 6 s`)
+  // Not where there is no GPU of NVIDIA, there is a battery or the GPU may sleep.
+  console.log(`     with a panel: ${lines.size ? `nvidia-smi stays, and has said ${lines.size} times how the GPU is` : 'no nvidia-smi stays'}`)
+  await system.refresh()
+  while (staying.isThere) await sleep(50)
+  check(true, 'with it closed, no nvidia-smi is left')
 }
 
 /** Every system works a little for itself in some seconds, and this process does for its own. `whole`: this
@@ -202,5 +224,6 @@ function ofProcesses({ both }: Lists): Verdict[] {
 await run(main, () => {
   other.child.kill()
   processes.stop()
+  system.stop?.()
   host?.stop()
 })

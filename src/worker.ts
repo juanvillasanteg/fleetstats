@@ -144,7 +144,10 @@ export function realDeps(): MonitorDeps {
     version: pluginVersion(),
     processes,
     adapters: () => ownAdapters(),
-    dispose: () => host?.stop(),
+    dispose: () => {
+      host?.stop()
+      system?.stop?.()
+    },
     wall: Date.now,
     followZone,
     osLocales

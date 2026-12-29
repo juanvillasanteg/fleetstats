@@ -5,9 +5,10 @@ import { assert, describe, test } from 'orca/testing'
 import type { WorkerOrca } from '../src/monitor.ts'
 import { BEACON_PREFIX, encodeBeacon } from '../src/beacon.ts'
 import { MINUTE_MS } from '../src/history.ts'
-import { LinuxSystemReader, SYS_POWER_SUPPLY_PATH } from '../src/linux-system.ts'
+import { LinuxSystemReader, PROC_DISKSTATS_PATH, SYS_BLOCK_PATH, SYS_POWER_SUPPLY_PATH } from '../src/linux-system.ts'
 import type { FleetThresholds, FleetUpdate, LocalSample, MachineView, SshProblem } from '../src/model.ts'
 import { startMonitor } from '../src/monitor.ts'
+import { StayingSmi } from '../src/nvidia-smi.ts'
 import { encodeProcessLine } from '../src/process-line.ts'
 import type { ProcessTable } from '../src/processes.ts'
 import { LocalSampler } from '../src/sampler.ts'
@@ -21,7 +22,7 @@ import { divide, plainSpec } from '../dashboard/src/model/graph.ts'
 import { summaryOf } from '../dashboard/src/model/history.ts'
 import { asideOf } from '../dashboard/src/model/story.ts'
 import type { ProcessAnswer } from '../dashboard/src/model/processes.ts'
-import { dice, diagnosticsFor, envelope, errorResult, FakeCli, FakeTime, flush, gaps, localSample, machineOf, okResult, timeoutResult } from './helpers.ts'
+import { dice, diagnosticsFor, envelope, errorResult, FakeCli, FakeTime, flush, gaps, localSample, machineOf, okResult, smiStarter, timeoutResult } from './helpers.ts'
 
 const START = Date.UTC(2027, 0, 15, 8, 0, 3)
 const KEY = 'example-owner.fleetstats'
@@ -32,6 +33,13 @@ const GIB = 2 ** 30
 /** How much every host has worked since the start, in % and ms: how busy they are goes up and down all the time. */
 const worked = (at: number): number => 45 * (at - START) - 30 * 47_000 * Math.cos((at - START) / 47_000)
 const busy = (from: number, to: number): number => (worked(to) - worked(from)) / (to - from)
+
+/** What the disk of this computer has read since the start, in bytes: 1 MB a second, and 50 more in some of them. */
+const readBy = (at: number): number => {
+  let bytes = 0
+  for (let second = 0; START + second * 1_000 < at; second += 1) bytes += (second % 7 === 3 || second % 11 === 5 ? 51e6 : 1e6) * Math.min(1, (at - START) / 1_000 - second)
+  return bytes
+}
 
 /** One with the plugin, one without it, and one over SSH, with this computer. */
 const PAIRED = [{ id: 'env-full', name: 'Full', runtimeId: 'rt-full' }, { id: 'env-other', name: 'Other', runtimeId: 'rt-other' }, { id: 'env-basic', name: 'Basic', runtimeId: 'rt-basic' }]
@@ -52,7 +60,26 @@ async function world({ seed = 1, battery: how = {}, gpu = false, lists = false }
   /** What Orca knows: its hosts, unless it cannot say them just now, and which are without the plugin. */
   const known = { paired: [...PAIRED, { id: OVER_SSH, name: 'Over SSH', runtimeId: 'rt-ssh' }], fails: false, without: new Set(['env-basic']) }
 
+  // As nvidia-smi says it, one that stays or one that is started for an answer.
+  const SAYS = '17, 40, 61.25, 2100, 16376, Example GPU, 00000000:01:00.0\n'
+  const program = smiStarter(time.now)
+  const staying = new StayingSmi({
+    mono: time.now,
+    start: (file, args, env) => {
+      const child = program.start(file, args, env)
+      const { smi, every } = program.made.at(-1)!
+      const says = (): void => {
+        if (!smi.isAlive) return
+        smi.says(SAYS)
+        time.setTimeout(says, every)
+      }
+      time.setTimeout(says, 100)
+      return child
+    }
+  })
+
   const files = (path: string): string | null => {
+    if (path === PROC_DISKSTATS_PATH) return `   8       0 sda 1 0 ${Math.round(readBy(time.now()) / 512)} 0 1 0 0 0 0 0 0\n`
     const name = path.slice(SYS_POWER_SUPPLY_PATH.length + 1)
     if (path === '/proc/sys/kernel/osrelease') return '6.6.0-microsoft-standard-WSL2\n'
     if (name === 'AC1/type') return 'Mains\n'
@@ -70,11 +97,12 @@ async function world({ seed = 1, battery: how = {}, gpu = false, lists = false }
       }
       return battery.fails && path.startsWith(SYS_POWER_SUPPLY_PATH) ? null : files(path)
     },
-    readDir: async (path) => (path === SYS_POWER_SUPPLY_PATH ? (battery.none ? [] : ['AC1', 'BAT1']) : path === '/usr/lib/wsl/lib' && gpu ? ['nvidia-smi'] : null),
+    readDir: async (path) => (path === SYS_BLOCK_PATH && gpu ? ['sda'] : path === SYS_POWER_SUPPLY_PATH ? (battery.none ? [] : ['AC1', 'BAT1']) : path === '/usr/lib/wsl/lib' && gpu ? ['nvidia-smi'] : null),
     exec: async () => {
       asked.gpu.push(time.now())
-      return { error: null, stdout: '17, 40, 61.25, 2100, 16376, Example GPU, 00000000:01:00.0\n' }
+      return { error: null, stdout: SAYS }
     },
+    staying,
     hostTemp: async () => null,
     mono: time.now,
     statfs: () => null,
@@ -147,6 +175,7 @@ async function world({ seed = 1, battery: how = {}, gpu = false, lists = false }
     localName: () => 'here',
     runId: () => 'cafe01',
     platform: 'linux',
+    dispose: () => system.stop(),
     processes: { supported: true, setPublishing() {}, stop() {}, localTable: async () => (asked.list.push(time.now()), table()), publishTable: async () => (asked.list.push(time.now()), table()) },
     ssh: {
       aliases: async () => ['build'],
@@ -220,7 +249,7 @@ async function world({ seed = 1, battery: how = {}, gpu = false, lists = false }
   await pass(20_000)
 
   return {
-    time, battery, asked, calls: cli.calls, lost, known, logs, monitor, pass, open, request,
+    time, battery, asked, program, calls: cli.calls, lost, known, logs, monitor, pass, open, request,
     set(key: string, value: unknown): void {
       settings[key] = value
       settingsChanged()
@@ -662,5 +691,103 @@ describe('nothing else changes', () => {
     assert.deepEqual([panel.paces.at(-1)!.ms, all.asked.gpu], [SAVING_MS, []])
     panel.close()
     await all.stop()
+  })
+})
+
+describe('what is read more often while a panel is open', () => {
+  /** With a GPU of NVIDIA and no battery. */
+  const desktop = (): Promise<World> => settled({ gpu: true, battery: { none: true } })
+
+  test('one nvidia-smi stays, at the pace of what is on screen, and goes with the panel or with the plugin', async () => {
+    const all = await desktop()
+    const { made, running } = all.program
+    assert.equal(made.length, 0, 'without a panel, as ever')
+    const panel = all.open({ rate: 2_000 })
+    await all.pass(5_000)
+    const from = all.time.now()
+    await all.pass(MINUTE_MS)
+    assert.deepEqual([made.map(({ every }) => every), since(all.asked.gpu, from)], [[2_000], []])
+    for (const { view } of panel.draws.filter(({ at }) => at > from)) {
+      const { gpu, temp, power } = machine(view, 'local').system!
+      assert.deepEqual([gpu?.percent, temp?.gpuC, power?.gpuW], [17, 40, 61.3])
+      assert.ok((gpu!.ageMs ?? 0) <= 4_000, `${gpu!.ageMs} ms old`)
+    }
+    // Saving energy it goes as all the rest does.
+    panel.choose({ saving: 'always' })
+    await all.pass(MINUTE_MS)
+    assert.deepEqual(made.map(({ every }) => every), [2_000, 10_000])
+    panel.choose({ saving: 'never', rate: 100 })
+    await all.pass(MINUTE_MS)
+    assert.equal(made.at(-1)!.every, 1_000)
+    // Of another host, this computer is read as without a panel.
+    panel.choose({ host: OVER_SSH })
+    await all.pass(6_000)
+    assert.equal(running(), undefined)
+    panel.choose({ host: 'local' })
+    await all.pass(6_000)
+    assert.ok(running())
+    panel.close()
+    await all.pass(21_000)
+    assert.equal(running(), undefined, 'some seconds after it is closed')
+    const last = all.open()
+    await all.pass(20_000)
+    assert.ok(running())
+    await all.stop()
+    await all.pass(1_000)
+    assert.equal(running(), undefined, 'at once')
+    last.close()
+  })
+
+  test('the computer sleeps with the panel open: there is never more than one, and there is one again', async () => {
+    const all = await desktop()
+    const panel = all.open()
+    await all.pass(20_000)
+    // Nothing runs here for eight hours.
+    all.time.t += 8 * 60 * MINUTE_MS
+    await all.pass(MINUTE_MS)
+    assert.ok(all.program.running())
+    assert.ok(all.program.made.length <= 2, String(all.program.made.length))
+    panel.close()
+    await all.pass(21_000)
+    assert.equal(all.program.running(), undefined)
+    await all.stop()
+  })
+
+  test('what the disk has read comes to what it was, at any pace', async () => {
+    for (const [rate, saving] of [[100, 'never'], [1_000, 'never'], [2_000, 'never'], [5_000, 'never'], [2_000, 'always']] as const) {
+      const all = await desktop()
+      const panel = all.open({ rate, saving })
+      await all.pass(20_000)
+      const from = all.time.now()
+      await all.pass(5 * MINUTE_MS)
+      const draw = panel.draws.at(-1)!
+      const here = machine(draw.view, 'local')
+      const { sum } = summaryOf(seriesOf(here, 'dr')!, 5 * MINUTE_MS, draw.at)!
+      const share = sum / (readBy(draw.at) - readBy(from))
+      assert.ok(share > 0.93 && share < 1.07, `every ${rate}, ${saving}: ${share}`)
+      assert.ok(here.history.t.length <= 3_600)
+      panel.close()
+      await all.stop()
+    }
+  })
+
+  test('nor does a paired host take what the disk did in a moment for what it did in 5 s', async () => {
+    for (const rate of [null, 100, 1_000, 2_000, 5_000]) {
+      const all = await desktop()
+      const panel = rate && all.open({ rate })
+      await all.pass(20_000)
+      const from = all.time.now()
+      await all.pass(5 * MINUTE_MS)
+      const lines = all.beacons(from).map(({ line, at }) => ({ at, read: JSON.parse(line.slice(line.indexOf('{'))).dk.r as number }))
+      if (!rate) assert.ok(lines.every(({ read }, i) => i < 3 || new Set(lines.slice(i - 3, i + 1).map(({ read }) => read)).size <= 2), 'without a panel, one rate for every 20 s')
+      // In 20 s together they say what there was, and not only in all of the time.
+      for (let i = 8; i < lines.length; i += 1) {
+        const told = lines.slice(i - 7, i + 1).reduce((sum, { read }) => sum + read * 5, 0)
+        const share = told / (readBy(lines[i]!.at) - readBy(lines[i - 8]!.at))
+        assert.ok(share > 0.75 && share < 1.35, `every ${rate}: ${share}`)
+      }
+      if (panel) panel.close()
+      await all.stop()
+    }
   })
 })

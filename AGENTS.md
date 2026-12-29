@@ -18,7 +18,7 @@ Everyone who uses Orca, with nothing to set up: any mix of Windows, Mac and Linu
 - **Hosts talk through lines in the plugin's log**, and other versions have to understand them: add optional keys, never change what one means. The prefixes are Fleet Monitor's, so that hosts with that plugin are read too. `test/fixtures/beacon-1.*.ts` are its first releases, frozen to check it.
 - **What is moved each day**, `src/daily-traffic.ts`, is the only thing that is kept on disk but the hosts over SSH and the names that the person gives to hosts, which are together, and which disks an alert has told of. A day belongs to the calendar of whoever counts it, goes by its number (`src/days.ts`) and is never worked out again. What nobody knows is left out: no zero, and nothing shared out between two days. When in doubt it counts less, never more. The days of a host over SSH go when the person takes it out, and never because it is not known just now. Orca writes all of a plugin's store each time, so nothing may be written there with every reading.
 - **Which disks are nearly full**, `src/disk-room.ts`, is said there and nowhere else, for the panel and for the alerts to say the same of each reading. It has which ones are not judged too, and why.
-- **A reading must stay cheap**: it happens every few seconds on every host. Never wake a GPU that is asleep.
+- **A reading must stay cheap**: it happens every few seconds on every host. Never wake a GPU that is asleep, nor keep one from going to sleep: the `nvidia-smi` that stays running while a panel shows this computer (`src/nvidia-smi.ts`) holds it open, so there is none with a battery, nor where Linux may put the GPU to sleep.
 
 ## Design decisions
 
