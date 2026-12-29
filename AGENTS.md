@@ -7,7 +7,7 @@ An Orca plugin that shows how this computer and every host paired with Orca are 
 Everyone who uses Orca, with nothing to set up: any mix of Windows, Mac and Linux, one host or many, with or without a GPU or a battery.
 
 - **Any figure may be missing.** What a host does not report is left out: no empty box, no zero, no guess. An average or a length of time is said only once enough has been read.
-- **Used on real computers only with Windows and WSL 2**, one of them with an ARM processor, **and on one Mac with an Intel processor**. Macs with Apple silicon, Linux on its own hardware or on ARM, and AMD and Intel GPUs on Linux have been tried only with invented data, unit tests and the virtual machines of the CI. Do not say that something works there because its tests pass, and keep true what is said of it in three places: "What has been tried" in the README, which is three lines, the same part of `docs/figures.md`, which has all of it, and the version in `CHANGELOG.md`.
+- **Used on real computers only with Windows and WSL 2**, one of them with an ARM processor, **and on one Mac with an Intel processor**. Macs with Apple silicon, Linux on its own hardware or on ARM, and AMD and Intel GPUs on Linux have been tried only with invented data, unit tests and the virtual machines of the CI. Do not say that something works there because its tests pass, and keep true what is said of it in two places: "What has been tried" in the README, which is three lines, and the same part of `docs/figures.md`, which has all of it. The text of a version does not say it.
 
 ## How it is built
 
@@ -110,7 +110,7 @@ Only when the maintainer asks. Orca lists the newest `vX.Y.Z` tag within the hou
 
 **When the job of a Mac, or of a machine with ARM, ends up `cancelled`**, nothing is published, and `gh run view <run>` says why:
 
-- "Was not acquired by Runner": GitHub had none to give, and it never started. The maintainer decides whether to try later or to do without it, with `-f without=macos-latest`, or the name of the one that is missing, in both commands. The text of the release then says that it was not checked there.
+- "Was not acquired by Runner": GitHub had none to give, and it never started. The maintainer decides whether to try later or to do without it, with `-f without=macos-latest`, or the name of the one that is missing, in both commands.
 - "Has exceeded the maximum execution time": it started and hung. Try again. One that hangs or fails is never left out.
 
 **If a version is bad, publish another one.** GitHub does not let a published tag be moved, nor its number be used again even if the release is deleted. Only the title and the text of a release can be corrected. Copies installed from Orca's directory update by themselves, but only after twelve hours, so a quick fix spares most people the bad one. Those installed from the repository wait for `orca plugin update`.
