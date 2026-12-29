@@ -12,7 +12,7 @@ const SCROLL_PX = 7
 export const isCalm = (): boolean => matchMedia('(prefers-reduced-motion: reduce)').matches
 
 /** `ids` with the one at `from` moved to `to`. */
-export function movedTo(ids: readonly string[], from: number, to: number): string[] {
+function movedTo(ids: readonly string[], from: number, to: number): string[] {
   const out = ids.slice()
   out.splice(to, 0, ...out.splice(from, 1))
   return out
@@ -21,7 +21,7 @@ export function movedTo(ids: readonly string[], from: number, to: number): strin
 const cardsOf = (list: HTMLElement): HTMLElement[] => [...list.querySelectorAll<HTMLElement>(':scope > [data-id]')]
 
 /** Runs `change`, which puts the cards in another order at once, and glides each to its place. */
-export function glide(list: HTMLElement, change: () => void): void {
+function glide(list: HTMLElement, change: () => void): void {
   const before = new Map(cardsOf(list).map((card) => [card, card.getBoundingClientRect().top]))
   change()
   if (isCalm()) return
@@ -29,6 +29,21 @@ export function glide(list: HTMLElement, change: () => void): void {
     const by = top - card.getBoundingClientRect().top
     if (by) card.animate([{ transform: `translateY(${by}px)` }, { transform: 'none' }], { duration: 220, easing: EASE })
   }
+}
+
+/** Which way Alt and an arrow move what has the focus: up, down, or null when the key is for something else. */
+export const wayOf = ({ altKey, key }: KeyboardEvent): -1 | 1 | null => (!altKey ? null : key === 'ArrowUp' ? -1 : key === 'ArrowDown' ? 1 : null)
+
+/** Moves the card `id` by one place, if there is one, as `onmove` puts it. */
+export function moveBy(list: HTMLElement, id: string, by: -1 | 1, onmove: DragOptions['onmove']): void {
+  const ids = cardsOf(list).map((card) => card.dataset.id!)
+  const from = ids.indexOf(id)
+  if (from < 0 || !ids[from + by]) return
+  const focused = document.activeElement as HTMLElement
+  glide(list, () => onmove(ids, movedTo(ids, from, from + by), id))
+  // Moving a card in the page takes the focus from what is in it.
+  focused.focus({ preventScroll: true })
+  focused.closest('[data-id]')?.scrollIntoView({ block: 'nearest' })
 }
 
 type Drag = {
@@ -44,12 +59,15 @@ type Drag = {
 export type DragOptions = {
   /** A card was picked up (true) or put down (false): nothing else should move meanwhile. */
   onhold(held: boolean): void
-  /** The cards that were as in `before` (their ids) are as in `after`: put them so at once. There may be others by now. */
-  onmove(before: string[], after: string[]): void
+  /** The cards that were as in `before` (their ids) are as in `after`, because `id` was moved: put them so at once. There
+   *  may be others by now. */
+  onmove(before: string[], after: string[], id: string): void
+  /** Whether a press there may pick up its card: anywhere when absent, but not with a finger, which scrolls the list. */
+  starts?(pressed: Element, byFinger: boolean): boolean
 }
 
 /** Lets the cards of `list` (its children with a `data-id`) be dragged. Returns what undoes it. */
-export function draggable(list: HTMLElement, { onhold, onmove }: DragOptions): () => void {
+export function draggable(list: HTMLElement, { onhold, onmove, starts = (_, byFinger) => !byFinger }: DragOptions): () => void {
   let drag: Drag | null = null
   let settling = false
   /** The click that ends a drag opens nothing. */
@@ -125,16 +143,16 @@ export function draggable(list: HTMLElement, { onhold, onmove }: DragOptions): (
         settling = false
         onhold(false)
         const ids = cards.map(({ el }) => el.dataset.id!)
-        if (to !== from) onmove(ids, movedTo(ids, from, to))
+        if (to !== from) onmove(ids, movedTo(ids, from, to), ids[from]!)
       },
       isCalm() ? 0 : SETTLE_MS
     )
   }
 
   const onDown = (event: PointerEvent): void => {
-    const card = (event.target as Element).closest<HTMLElement>('[data-id]')
-    // A finger scrolls the list.
-    if (!card || card.parentElement !== list || event.button !== 0 || event.pointerType === 'touch' || drag || settling) return
+    const pressed = event.target as Element
+    const card = pressed.closest<HTMLElement>('[data-id]')
+    if (!card || card.parentElement !== list || event.button !== 0 || !starts(pressed, event.pointerType === 'touch') || drag || settling) return
     drag = { card, pointer: event.pointerId, x: event.clientX, y: event.clientY, now: event.clientY, lifted: null }
   }
   const onPointerMove = (event: PointerEvent): void => {

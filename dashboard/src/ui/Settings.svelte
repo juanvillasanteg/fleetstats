@@ -3,8 +3,9 @@
 <script lang="ts">
   import { tick } from 'svelte'
   import { SvelteSet } from 'svelte/reactivity'
-  import { STATUS_BAR_SHOWS } from '../../../src/status-bar-shows.ts'
+  import { BETWEEN } from '../../../src/bar-text.ts'
   import { COLORS, RATES, STYLES } from '../data/prefs.ts'
+  import { sampleOf } from '../model/bar.ts'
   import { SAVING_MS, SAVINGS } from '../model/energy.ts'
   import { ordered } from '../model/fleet.ts'
   import { rowsOf } from '../model/hosts.ts'
@@ -12,6 +13,7 @@
   import type { Reading } from '../model/ssh.ts'
   import { say } from '../text/index.ts'
   import { pace } from '../text/figures.ts'
+  import BarHosts from './BarHosts.svelte'
   import Copyable from './Copyable.svelte'
   import Choice from './Choice.svelte'
   import Hint from './Hint.svelte'
@@ -27,7 +29,9 @@
   const scales = SCALES.map((value) => ({ value, text: say(`settings.scale.${value}`), label: say(`settings.scale.${value}.label`) }))
   const units = [{ value: false, text: say('unit.celsius.short'), label: say('settings.unit.celsius') }, { value: true, text: say('unit.fahrenheit.short'), label: say('settings.unit.fahrenheit') }]
   const onOff = [{ value: false, text: say('settings.off') }, { value: true, text: say('settings.on') }]
-  const bars = STATUS_BAR_SHOWS.map((value) => ({ value, text: say(`settings.statusBar.${value}`) }))
+  const { bar } = $derived(panel)
+  /** What the status bar says, each host apart. */
+  const sample = $derived(bar?.on ? sampleOf(bar.hosts, panel.machines) : [])
   /** Those whose name is being written: one that was not kept stays there while another is. */
   const naming = new SvelteSet<string>()
   let order: string[] = []
@@ -85,8 +89,15 @@
   <Choice title={say('settings.saving')} options={savings} value={saving} onpick={(value) => panel.choose({ saving: value })} />
   <Choice title={say('settings.unit')} options={units} value={panel.fahrenheit} onpick={panel.unit.choose} />
   <Choice title={say('settings.scale')} options={scales} value={scale} onpick={(value) => panel.choose({ scale: value })} />
-  <Choice title={say('settings.statusBar')} options={bars} value={panel.statusBar} onpick={panel.bar.choose}>
-    <p class="bar">{#if panel.statusBar && panel.statusBar !== 'off'}<Hint class="sample" icon="gauge" note={{ text: say(`settings.statusBar.${panel.statusBar}.sample`), why: say(`settings.statusBar.${panel.statusBar}.why`) }} />{/if}</p>
+  <Choice title={say('settings.statusBar')} options={onOff} value={bar && bar.on} onpick={(on) => panel.changeBar({ on })}>
+    <div class="bar">
+      {#if sample.length}
+        <Hint class="sample" icon="gauge" note={{ text: sample.join(BETWEEN), why: say('settings.statusBar.why') }}>
+          <span>{#each sample as text, i (i)}<span class="one">{text}{i < sample.length - 1 ? BETWEEN.trimEnd() : ''}</span>{' '}{/each}</span>
+        </Hint>
+      {:else if bar?.on}<p class="muted">{say(bar.others ? 'settings.statusBar.none' : 'settings.statusBar.nothing')}</p>{/if}
+    </div>
+    {#if bar?.on}<BarHosts {panel} {bar} />{/if}
   </Choice>
   <Choice title={say('settings.diskAlerts')} options={onOff} value={panel.diskAlerts} onpick={panel.alerts.choose} />
   <section class="card">
@@ -135,9 +146,10 @@
   .samples button[aria-pressed='true'] { border-color: var(--fg); color: var(--hi); font-weight: 600; }
   .samples span { display: block; margin-top: 5px; }
   .about { margin-top: 7px; }
-  /* As wide as what it says, and as high with nothing in it. */
-  .bar { display: flex; height: 23px; margin-top: 9px; font-size: 11px; }
-  .bar :global(.sample) { padding: 0 9px; border-radius: 6px; background: var(--page); }
+  /* As wide as what it says, and as high with nothing in it. Two hosts that do not fit in a line have one each. */
+  .bar { display: flex; align-items: center; min-height: 23px; margin: 9px 0 4px; font-size: 11px; line-height: 15px; }
+  .bar :global(.sample) { padding: 4px 9px; border-radius: 6px; background: var(--page); }
+  .one { display: inline-block; max-width: 100%; }
   .hosts { margin: 4px -7px 0; list-style: none; }
   .hosts li { --side: 7px; min-height: 32px; display: flex; align-items: center; }
   .hosts :is(div.one, :global(.pop)) { flex: 1; }

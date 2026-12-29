@@ -1,7 +1,7 @@
 // Merges what we know about one machine (local sample, Orca diagnostics, remote beacon) into
 // the single model the panel and status bar read.
 import { isWslRelease } from './linux-system.ts'
-import { assessHealth, macFiguresFresh, rank, type HealthSettings, type MemoryRules } from './health.ts'
+import { assessHealth, lostLevel, macFiguresFresh, rank, type HealthSettings, type MemoryRules } from './health.ts'
 import type {
   BeaconRecord,
   BeaconState,
@@ -254,12 +254,6 @@ function windowsHost(input: MergeInput, diag: DiagnosticsSample): boolean {
  *  share. */
 export function lostReason(lost: LostReading): string {
   return t('reason.lost', { what: t(lost.how === 'stale' ? 'lost.stale' : 'lost.gone'), summary: lost.summary })
-}
-
-/** The level a machine that stopped answering while its memory was elevated is ranked at: its last
- *  memory level, and never below strained. */
-export function lostLevel(lost: LostReading): MachineState['health']['level'] {
-  return rank(lost.level) >= rank('strained') ? lost.level : 'strained'
 }
 
 /** Health with a lost reading said in it. Offline, it stays unknown, with the reason after

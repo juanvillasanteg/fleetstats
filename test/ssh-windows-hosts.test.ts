@@ -231,7 +231,7 @@ describe('it is another host', () => {
     await sim.look(10 * SEC)
     sim.problem.windows = 'no-powershell'
     await sim.look(20 * SEC)
-    assert.deepEqual([sim.state('ssh-win')?.ssh?.problem, sim.state('ssh-win')?.online, sim.state('ssh-wsl')?.ssh?.problem, sim.state('ssh-wsl')?.tier], ['no-powershell', true, null, 'full'])
+    assert.deepEqual([sim.state('ssh-win')?.ssh?.problem, sim.state('ssh-win')?.online, sim.state('ssh-wsl')?.ssh?.problem, sim.state('ssh-wsl')?.tier], ['no-powershell', false, null, 'full'])
     // Tried as seldom as any host that needs somebody to do something.
     const tries = sim.count('read windows')
     await sim.look(4 * MIN)

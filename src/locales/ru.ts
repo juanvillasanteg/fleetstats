@@ -18,6 +18,7 @@ export default {
     'state.connecting': 'подключение',
     'state.online': 'в сети',
     'state.offline': 'не в сети',
+    'state.paused': 'на паузе',
     'lost.stale': 'показания не поступают',
     'lost.gone': 'не отвечает',
     'unit.seconds': '{n} с',
@@ -46,6 +47,7 @@ export default {
 
     // --- status bar (src/status-bar.ts) ---------------------------------------------------------
     'status.cpu': 'CPU {pct}',
+    'status.gpu': 'GPU {pct}',
     'status.cpuEstimate': 'CPU ~{pct} (оценка)',
     'status.memUnavailable': 'память недоступна',
     'status.mem': 'память {pct}',
@@ -56,14 +58,13 @@ export default {
     'status.levelWhy': '{level} ({why})',
     'status.named': '{name}: {what}',
     'status.hosts': { one: '{count} машина', few: '{count} машины', many: '{count} машин', other: '{count} машины' },
+    'status.hostsOf': { one: '{on} из {count} машины', few: '{on} из {count} машин', many: '{on} из {count} машин', other: '{on} из {count} машин' },
     'status.more': { one: 'ещё {count} машина', few: 'ещё {count} машины', many: 'ещё {count} машин', other: 'ещё {count} машины' },
     'status.moreInTrouble': ' (с проблемами: {count})',
-    'status.moreOffline': ' · ещё {count} не в сети',
-    'status.offline': ' · {count} не в сети',
-    'status.lineNow': ' · сейчас {cpu} · {mem}',
+    'status.moreWrong': ' · ещё {count}',
+    'status.lineNow': ' · сейчас {figures}',
     'status.lineLost': '{name}: {what} · последние показания: {summary}{now}',
     'status.lineState': '{name}: {state}',
-    'status.line': '{name}: {level} · {cpu} · {mem}',
     'status.paused': 'Сопряжённые машины опрашиваются, только пока открыт FleetStats (фоновый мониторинг выключен).',
 
     // --- memory alerts (src/alerts.ts) ----------------------------------------------------------

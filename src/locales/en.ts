@@ -19,6 +19,7 @@ export default {
     'state.connecting': 'connecting',
     'state.online': 'online',
     'state.offline': 'offline',
+    'state.paused': 'paused',
     'lost.stale': 'readings stopped',
     'lost.gone': 'stopped answering',
     'unit.seconds': '{n} s',
@@ -47,6 +48,7 @@ export default {
 
     // --- status bar (src/status-bar.ts) ---------------------------------------------------------
     'status.cpu': 'CPU {pct}',
+    'status.gpu': 'GPU {pct}',
     'status.cpuEstimate': 'CPU ~{pct} (estimate)',
     'status.memUnavailable': 'memory unavailable',
     'status.mem': 'mem {pct}',
@@ -57,14 +59,13 @@ export default {
     'status.levelWhy': '{level} ({why})',
     'status.named': '{name} {what}',
     'status.hosts': { one: '{count} host', other: '{count} hosts' },
+    'status.hostsOf': { one: '{on} of {count} host', other: '{on} of {count} hosts' },
     'status.more': { one: '{count} more host', other: '{count} more hosts' },
     'status.moreInTrouble': ' ({count} in trouble)',
-    'status.moreOffline': ' · {count} more offline',
-    'status.offline': ' · {count} offline',
-    'status.lineNow': ' · now {cpu} · {mem}',
+    'status.moreWrong': ' · {count} more',
+    'status.lineNow': ' · now {figures}',
     'status.lineLost': '{name}: {what} · last reading: {summary}{now}',
     'status.lineState': '{name}: {state}',
-    'status.line': '{name}: {level} · {cpu} · {mem}',
     'status.paused': 'Paired machines are read only while FleetStats is open (background monitoring is off).',
 
     // --- memory alerts (src/alerts.ts) ----------------------------------------------------------

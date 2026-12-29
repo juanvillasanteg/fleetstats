@@ -11,7 +11,7 @@
 import { clipText, oneLine, TEXT_LIMITS } from './bounds.ts'
 import type { MachineState } from './model.ts'
 
-type Named = Pick<MachineState, 'kind' | 'host' | 'name' | 'called'>
+export type Named = Pick<MachineState, 'kind' | 'host' | 'name' | 'called'>
 
 /** What it goes by when the person gives it no name. This computer's own says less than that it is this one's
  *  Windows. */

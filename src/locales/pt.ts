@@ -18,6 +18,7 @@ export default {
     'state.connecting': 'conectando',
     'state.online': 'online',
     'state.offline': 'offline',
+    'state.paused': 'em pausa',
     'lost.stale': 'leituras interrompidas',
     'lost.gone': 'parou de responder',
     'unit.seconds': '{n} s',
@@ -46,6 +47,7 @@ export default {
 
     // --- status bar (src/status-bar.ts) ---------------------------------------------------------
     'status.cpu': 'CPU {pct}',
+    'status.gpu': 'GPU {pct}',
     'status.cpuEstimate': 'CPU ~{pct} (estimativa)',
     'status.memUnavailable': 'memória indisponível',
     'status.mem': 'mem {pct}',
@@ -56,14 +58,13 @@ export default {
     'status.levelWhy': '{level} ({why})',
     'status.named': '{name}: {what}',
     'status.hosts': { one: '{count} máquina', many: '{count} máquinas', other: '{count} máquinas' },
+    'status.hostsOf': { one: '{on} de {count} máquina', many: '{on} de {count} máquinas', other: '{on} de {count} máquinas' },
     'status.more': { one: 'mais {count} máquina', many: 'mais {count} máquinas', other: 'mais {count} máquinas' },
     'status.moreInTrouble': ' ({count} com problemas)',
-    'status.moreOffline': ' · mais {count} offline',
-    'status.offline': ' · {count} offline',
-    'status.lineNow': ' · agora {cpu} · {mem}',
+    'status.moreWrong': ' · mais {count}',
+    'status.lineNow': ' · agora {figures}',
     'status.lineLost': '{name}: {what} · última leitura: {summary}{now}',
     'status.lineState': '{name}: {state}',
-    'status.line': '{name}: {level} · {cpu} · {mem}',
     'status.paused': 'As máquinas pareadas só são lidas enquanto o FleetStats está aberto (o monitoramento em segundo plano está desativado).',
 
     // --- memory alerts (src/alerts.ts) ----------------------------------------------------------
