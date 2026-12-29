@@ -24,32 +24,31 @@
 // It ends with the connection, whatever ends that: the script in the WSL ends the PowerShell, also one that hangs, in
 // less than half a second. If the network is cut, within STAY_SECONDS.
 //
-// It is not connected to while the WSL cannot be read, so that a host that refuses is not tried twice each time.
-//
 // Not read: whose each process is. It takes another program there (`qprocess`), which would go on if this one were ended.
 // Nor the temperature and the watts of an NVIDIA GPU: `nvidia-smi` says them, and only the WSL runs it.
 //
 // Cost, on a desktop with 16 logical processors and Windows 11: that PowerShell holds 150 MB, where the one for the
 // temperature holds 80, and takes 0.2 s of processor in a minute with nobody looking (0.02 the other), and 0.75
 // while a panel shows it every 2 s. The WSL has 3 MB more, and this computer another `ssh`, of 9 MB.
-import { randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { performance } from 'node:perf_hooks'
 import { AboutReader } from './about.ts'
 import { MAX_CORES_KEPT } from './core-history.ts'
-import type { Held } from './held.ts'
+import { speedCountOf } from './cpu-speed.ts'
+import { young, type Held } from './held.ts'
+import { ABOUT_PIECE, readBoard } from './linux-system.ts'
 import type { ExecFile } from './mac-memory.ts'
-import type { Adapter, SshProblem, SshTo } from './model.ts'
+import type { Adapter, SshProblem } from './model.ts'
 import { record } from './parse.ts'
 import { LocalSampler, type CpuInfo, type OsSource, type Watched } from './sampler.ts'
-import { hostFor } from './ssh-host.ts'
-import { FIRST_COMMAND, windowsScript } from './ssh-scripts.ts'
-import { argsOf, placeOf } from './ssh-to.ts'
-import { Lines, problemOf, SSH_ARGS, SshConnection, SshFailure, SshReader, type Patience, type ReadLine, type RemoteReader, type StartSsh, type WindowsBeside } from './ssh.ts'
+import { ARCH, hostFor, newRun, type WindowsBeside } from './ssh-host.ts'
+import { windowsScript } from './ssh-scripts.ts'
+import { placeOf } from './ssh-to.ts'
+import { Lines, problemOf, SshFailure, SshReader, type ReadLine, type RemoteReader, type SshConnection } from './ssh.ts'
 import { READ_PC, READ_SYSTEM, windowsAboutIn } from './win-about.ts'
 import { HOST_FLAGS, hostScript, PowerShellHost, type HostChild } from './win-host.ts'
 import { WindowsProcessSampler } from './win-processes.ts'
-import { WindowsSystemReader } from './win-system.ts'
+import { isCount, parsePowAnswer, WindowsSystemReader } from './win-system.ts'
 
 /**
  * What it is asked besides what this computer asks its own:
@@ -60,7 +59,7 @@ import { WindowsSystemReader } from './win-system.ts'
  *           go on while the computer hibernates. Of that one there are only the last 32 bits here
  *   once    what does not: its name (`n`), its version (`v`), its architecture (`a`), its processor (`c`) and how many
  *           there are (`p`), and the drive that Windows is on (`d`)
- *   board   what the board's own sensor of the CPU says (`c`), as WSL_HOST_TEMP_ARGS has it (src/linux-system.ts)
+ *   board   what the board's own sensor of the CPU says (`c`), as the WSL asks for it (`readBoard`)
  *   pc      which Windows it is, which computer and what memory that has (src/win-about.ts)
  */
 const MORE = {
@@ -91,9 +90,11 @@ function FmOnce {
 }
 
 function FmBoard {
-  $i = Get-CimInstance -Namespace root/wmi -ClassName GSA1_ACPIMethod -OperationTimeoutSec 5
-  $r = Invoke-CimMethod -InputObject $i -MethodName ZFCGetCurrentTemp -Arguments @{ id = [uint32]2 } -OperationTimeoutSec 5
-  if ($r.ReturnValue -and $r.value -gt 0) { FmJson @{ c = $r.value } }
+  # Most boards do not have it. If that got out of here, the counters that are loaded would be let go of.
+  try {
+    ${readBoard(' -OperationTimeoutSec 5')}
+    if ($r.ReturnValue -and $r.value -gt 0) { FmJson @{ c = $r.value } }
+  } catch { }
 }
 
 function FmPc {
@@ -117,13 +118,11 @@ const ASK_MS = 10_000
 /** The longest that PowerShell is waited for to start, also where the ones before were too slow: the WSL is without its
  *  temperature meanwhile. */
 const START_MAX_MS = 20_000
-/** What the WSL asks for too. What was read of it for the Windows itself is good for the WSL for this long, once. */
+/** What the WSL and its Windows both ask for in each reading. What one of them has asked is good for the other for this
+ *  long, once. */
 const SHARED: readonly string[] = ['temp', 'pow', 'speed']
 const SHARED_MS = 10_000
-/** How much of an answer to `about` goes in a piece, as from WSL_HOST_TEMP_ARGS. */
-const ABOUT_PIECE = 400
 
-const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 const textIn = (value: unknown): string => (typeof value === 'string' ? value : '')
 
 type Os = { at: number; upMs: number; total: number; free: number; cores: CpuInfo['times'][] }
@@ -140,35 +139,30 @@ export function parseOs(answer: unknown): Os | null {
 
 type Known = { name: string; release: string; arch: string; cpu: string; processors: number; drive: string }
 
-/** The architectures as Node names them. */
-const ARCH = new Map([['AMD64', 'x64'], ['ARM64', 'arm64'], ['x86', 'ia32']])
-
 /** The answer to `once`; null when it is none. */
 export function parseOnce(answer: unknown): Known | null {
   const { n, v, a, c, p, d } = record(answer)
   const release = /^\d{1,3}\.\d{1,3}\.\d{1,6}/.exec(textIn(v))?.[0]
   if (typeof n !== 'string' || n === '' || release === undefined || !isCount(p)) return null
-  return { name: n.slice(0, 255), release, arch: ARCH.get(textIn(a)) ?? textIn(a).toLowerCase().slice(0, 16), cpu: textIn(c).slice(0, 256).trim(), processors: p, drive: textIn(d) }
+  const arch = textIn(a).toLowerCase().slice(0, 16)
+  return { name: n.slice(0, 255), release, arch: ARCH.get(arch) ?? arch, cpu: textIn(c).slice(0, 256), processors: p, drive: textIn(d) }
 }
 
 /** Its `nvidia-smi` is never run: the WSL runs one. */
-const NOT_THERE: ExecFile = async () => ({ error: Object.assign(new Error('only its WSL runs it'), { code: 'ENOENT' }), stdout: '' })
+export const NOT_THERE: ExecFile = async () => ({ error: Object.assign(new Error('only its WSL runs it'), { code: 'ENOENT' }), stdout: '' })
 
+/** An answer that was asked for by the WSL (`isOfWsl`) or by the Windows itself. */
+type Shared = Held<Promise<unknown>> & { isOfWsl: boolean }
 type Readers = { run: string; name: string; sampler: LocalSampler; list: WindowsProcessSampler }
 
 /** Reads the Windows of the WSL that `wsl` reads. */
 class WindowsReader implements RemoteReader, WindowsBeside {
-  private readonly to: SshTo
   private readonly wsl: SshReader
-  private readonly startSsh: StartSsh
-  private readonly patience: Patience
   private readonly lines: Lines
   private readonly host: PowerShellHost
   private connection: SshConnection | null = null
   /** The next question may connect: one try for each reading, whose pace is that of any host over SSH. */
   private mayStart = false
-  /** It may have a PowerShell there. */
-  private isIn = false
   /** Somebody reads it, or has only just begun to be told of it. */
   private isWanted = true
   private problem: SshProblem | null = null
@@ -176,29 +170,24 @@ class WindowsReader implements RemoteReader, WindowsBeside {
   private closed = 0
   private idle?: ReturnType<typeof setTimeout>
   private stayedAt = 0
-  /** What it said last of itself, and its own time then. */
+  /** What it said last of itself. */
   private os: Os | null = null
-  private at = 0
   private known: Known | null = null
   private readers: Readers | null = null
-  /** What the Windows itself has been told of what its WSL asks for too, until that takes it. */
-  private readonly shared = new Map<string, Held<unknown>>()
+  /** What one of the two has asked, until the other takes it. */
+  private readonly shared = new Map<string, Shared>()
   /** Whether the board's own sensor can be read, once that is known. */
   private hasBoard = true
   /** What computer it is, once it has been asked and unless something of it could not be read; and that, as the WSL takes
    *  it. */
   private pc: Promise<unknown> | null = null
-  private pieces: string[] = []
+  private pcText = ''
 
   constructor(wsl: SshReader) {
-    const { to, version, startSsh, patience } = wsl
     this.wsl = wsl
-    this.to = to
-    this.startSsh = startSsh
-    this.patience = patience
-    this.lines = new Lines(version)
+    this.lines = new Lines(wsl.version)
     wsl.windows = this
-    this.host = new PowerShellHost({ platform: 'win32', isPaced: true, startMaxMs: START_MAX_MS, env: {}, spawn: () => this.connect() })
+    this.host = new PowerShellHost({ platform: 'win32', mayStart: () => this.mayStart, needed: ['os', 'once'], startMaxMs: START_MAX_MS, env: {}, spawn: () => this.connect() })
   }
 
   // --- for its WSL ------------------------------------------------------------------------------
@@ -207,8 +196,8 @@ class WindowsReader implements RemoteReader, WindowsBeside {
     return this.isWanted && this.problem === null
   }
 
-  get isOut(): boolean {
-    return !this.isIn && this.wsl.hasNoPowerShell
+  get isIn(): boolean {
+    return this.connection?.started === true
   }
 
   /** What WSL_HOST_TEMP_ARGS answers to the same question. */
@@ -217,21 +206,15 @@ class WindowsReader implements RemoteReader, WindowsBeside {
     this.mayStart ||= !this.host.running
     const piece = /^about (\d{1,2})$/.exec(question)?.[1]
     if (piece !== undefined) {
-      if (piece === '0') this.pieces = Buffer.from(JSON.stringify(await this.askPc())).toString('base64').match(new RegExp(`.{1,${ABOUT_PIECE}}`, 'g')) ?? []
-      return `about ${this.pieces.length} ${this.pieces[Number(piece)] ?? ''}`
+      if (piece === '0') this.pcText = Buffer.from(JSON.stringify(await this.askPc())).toString('base64')
+      const at = Number(piece) * ABOUT_PIECE
+      return `about ${Math.ceil(this.pcText.length / ABOUT_PIECE)} ${this.pcText.slice(at, at + ABOUT_PIECE)}`
     }
-    const [temp, power, speed] = await Promise.all([question === 'power' ? null : this.lend('temp'), this.lend('pow'), this.lend('speed')])
-    const [{ c, z }, { e, t }] = [record(temp), record(power)]
+    const [temp, pow, speeds] = await Promise.all([question === 'power' ? null : this.share('temp', true), this.share('pow', true), this.share('speed', true)])
+    const [{ c, z }, power, speed] = [record(temp), parsePowAnswer(pow), speedCountOf(speeds)]
     const own = isCount(c) ? `cpu ${c}` : isCount(z) ? `zone ${z}` : ''
-    const said = [own, isCount(e) && isCount(t) ? `energy ${e} ${t}` : '', Array.isArray(speed) ? `speed ${speed.join(' ')}` : ''].filter((part) => part !== '')
+    const said = [own, power ? `energy ${power.e} ${power.t}` : '', speed ? `speed ${speed.sum} ${speed.ran} ${speed.base}` : ''].filter((part) => part !== '')
     return said.length > 0 ? said.join(' ') : null
-  }
-
-  /** What the Windows has been told since the WSL last asked, or else a new answer. */
-  private async lend(command: string): Promise<unknown> {
-    const had = this.shared.get(command)
-    this.shared.delete(command)
-    return had && performance.now() - had.at < SHARED_MS ? had.value : this.request(command, ASK_MS)
   }
 
   // --- its PowerShell ---------------------------------------------------------------------------
@@ -246,10 +229,13 @@ class WindowsReader implements RemoteReader, WindowsBeside {
     return this.host.request(command, timeoutMs, ahead)
   }
 
-  /** The same for the readers of the Windows. */
-  private async ownRequest(command: string, timeoutMs: number, ahead?: boolean): Promise<unknown> {
-    const value = await this.request(command, timeoutMs, ahead)
-    if (value !== null && SHARED.includes(command)) this.shared.set(command, { value, at: performance.now() })
+  /** What the other of the two has asked since this one did, or else a new answer, which is for the other too. */
+  private share(command: string, isOfWsl: boolean, timeoutMs = ASK_MS): Promise<unknown> {
+    const had = this.shared.get(command) ?? null
+    this.shared.delete(command)
+    if (had?.isOfWsl === !isOfWsl && young(had, SHARED_MS, performance.now())) return had.value
+    const value = this.request(command, timeoutMs)
+    this.shared.set(command, { value, at: performance.now(), isOfWsl })
     return value
   }
 
@@ -262,13 +248,9 @@ class WindowsReader implements RemoteReader, WindowsBeside {
 
   /** What `ssh` is to PowerShellHost: the program that answers it. */
   private connect(): HostChild {
-    if (!this.mayStart) throw new Error('not until it is read again')
     this.mayStart = false
-    const events = new EventEmitter()
-    /** What it is asked before PowerShell is told to start. */
-    let held: string[] | null = []
-    const connection: SshConnection = new SshConnection(
-      this.startSsh([...SSH_ARGS, ...argsOf(this.to), FIRST_COMMAND]),
+    const [events, stdout] = [new EventEmitter(), new EventEmitter()]
+    const connection: SshConnection = this.wsl.open(
       (frame) => {
         if (frame === 'none') connection.end(new SshFailure('no-windows', 'the WSL cannot start the programs of its Windows'))
         if (frame === 'ended') connection.end(new SshFailure(this.host.isReady ? 'broken' : 'no-powershell', 'PowerShell ended'))
@@ -276,39 +258,31 @@ class WindowsReader implements RemoteReader, WindowsBeside {
       (why) => {
         if (this.connection !== connection) return
         this.connection = null
-        if (this.isIn) this.wsl.powerShellAt = performance.now()
-        this.isIn = false
+        if (connection.started) this.wsl.powerShellAt = performance.now()
         // The next one can be to another computer.
         this.known = null
         this.hasBoard = true
+        this.shared.clear()
         if (!(why instanceof Rested)) this.problem = problemOf(why)
         events.emit('exit', null, null)
       },
-      this.patience.stuckMs,
-      this.to.key,
-      (text) => events.emit('data', Buffer.from(text, 'latin1'))
+      (text) => stdout.emit('data', Buffer.from(text, 'latin1'))
     )
     this.connection = connection
-    const send = (text: string): void => connection.tell(`helper ${text.trimEnd()}`)
-    void (async () => {
+    const isOn = (async () => {
       if (!hostFor(await connection.greeted)?.isWsl) throw new SshFailure('no-windows', 'it is not a WSL')
       connection.start(WINDOWS_SCRIPT)
-      if (this.connection !== connection) return
-      this.isIn = true
       if (!(await this.wsl.letGo())) throw new SshFailure('broken', 'the WSL did not end its own PowerShell')
       connection.tell('windows on')
-      for (const text of held!) send(text)
-      held = null
     })().catch((error: unknown) => connection.end(error instanceof Error ? error : new Error(String(error))))
-    return {
-      stdin: { write: (text) => (held ? held.push(text) : send(text)), on: () => undefined },
-      stdout: { on: (_event, listener) => events.on('data', listener) },
-      on: (event: string, listener: (...args: never[]) => void) => events.on(event, listener as (...args: unknown[]) => void),
+    return Object.assign(events, {
+      stdout,
+      stdin: { write: (text: string) => void isOn.then(() => connection.tell(`helper ${text.trimEnd()}`)), on: () => undefined },
       kill: () => {
         connection.end(connection.started ? new SshFailure('broken', 'PowerShell did not answer') : new SshFailure('waiting', 'ssh was still connecting'))
         return true
       }
-    }
+    })
   }
 
   // --- reading ----------------------------------------------------------------------------------
@@ -316,10 +290,6 @@ class WindowsReader implements RemoteReader, WindowsBeside {
   async read(processes = true, watched: Watched = {}): Promise<ReadLine[]> {
     const { closed } = this
     this.isWanted = true
-    await this.wsl.tried
-    if (this.closed !== closed) throw new Error('SSH reading stopped')
-    // One that is connected goes on by itself.
-    if (!this.host.running && this.wsl.problem) throw new SshFailure(this.wsl.problem, 'its WSL cannot be read')
     this.touch()
     this.mayStart ||= !this.host.running
     try {
@@ -329,9 +299,9 @@ class WindowsReader implements RemoteReader, WindowsBeside {
       this.problem = null
       const { run, sampler, list } = this.readersOf(this.known, os.at)
       this.os = os
-      this.at = os.at
-      const [table] = await Promise.all([processes ? list.publishTable() : null, sampler.prepare(watched)])
-      return this.lines.of(run, { sample: sampler.sample(), table }, processes, `${placeOf(this.to)} windows`)
+      // The list last: it is what takes the longest, and the others are waited for only so long.
+      const [, table] = await Promise.all([sampler.prepare(watched), processes ? list.publishTable() : null])
+      return this.lines.of(run, { sample: sampler.sample(), table }, processes, `${placeOf(this.wsl.to)} windows`)
     } catch (error) {
       if (this.closed === closed) this.problem = problemOf(error)
       throw error
@@ -342,11 +312,10 @@ class WindowsReader implements RemoteReader, WindowsBeside {
 
   /** The same for as long as it is on and is the same computer. They work out rates by its own time. */
   private readersOf(known: Known, at: number): Readers {
-    if (this.readers?.name === known.name && at >= this.at) return this.readers
+    if (this.readers?.name === known.name && at >= (this.os?.at ?? 0)) return this.readers
     if (this.readers) this.pc = null
     // Nothing has been read yet for the first reading to be compared with.
     this.os = null
-    this.shared.clear()
     const source: OsSource = {
       cpus: () => (this.os?.cores ?? []).map((times) => ({ model: known.cpu, times })),
       totalmem: () => this.os?.total ?? 0,
@@ -360,17 +329,17 @@ class WindowsReader implements RemoteReader, WindowsBeside {
       availableParallelism: () => known.processors,
       now: Date.now
     }
-    const host: Pick<PowerShellHost, 'request' | 'ask' | 'refusing'> = {
-      request: (command, timeoutMs, ahead) => this.ownRequest(command, timeoutMs, ahead),
-      ask: (command, timeoutMs, ahead) => this.host.ask(command, timeoutMs, ahead),
-      refusing: (command) => this.host.refusing(command)
+    const host: Pick<PowerShellHost, 'request' | 'ask'> = {
+      request: (command, timeoutMs, ahead) => (SHARED.includes(command) ? this.share(command, false, timeoutMs) : this.request(command, timeoutMs, ahead)),
+      ask: (command, timeoutMs, ahead) => this.host.ask(command, timeoutMs, ahead)
     }
-    const system = new WindowsSystemReader({ platform: 'win32', host, mono: () => this.at, statfs: null, env: { SystemDrive: known.drive }, exec: NOT_THERE })
+    const mono = (): number => this.os?.at ?? 0
+    const system = new WindowsSystemReader({ platform: 'win32', host, mono, statfs: null, env: { SystemDrive: known.drive }, exec: NOT_THERE })
     const about = new AboutReader(async () => windowsAboutIn(await this.askPc()))
     this.readers = {
-      run: randomBytes(4).toString('hex'),
+      run: newRun(),
       name: known.name,
-      sampler: new LocalSampler(source, null, () => this.at, {}, system, about),
+      sampler: new LocalSampler(source, null, mono, {}, system, about),
       list: new WindowsProcessSampler({ platform: 'win32', host, cores: () => known.processors })
     }
     return this.readers
@@ -390,15 +359,14 @@ class WindowsReader implements RemoteReader, WindowsBeside {
   private rest(): void {
     clearTimeout(this.idle)
     this.connection?.end(new Rested('SSH reading stopped'))
-    this.host.rest()
   }
 
   /** Somebody wants something of it. */
   private touch(): void {
     clearTimeout(this.idle)
-    this.idle = setTimeout(() => this.rest(), this.patience.idleMs)
+    this.idle = setTimeout(() => this.rest(), this.wsl.patience.idleMs)
     this.idle.unref?.()
-    if (performance.now() - this.stayedAt < this.patience.stayMs) return
+    if (performance.now() - this.stayedAt < this.wsl.patience.stayMs) return
     this.stayedAt = performance.now()
     this.connection?.tell('stay')
   }

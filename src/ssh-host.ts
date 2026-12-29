@@ -62,8 +62,20 @@ export interface HostLink {
    *  `needed` for any reading. */
   ask(question: string, options?: AskOptions): Promise<Answer | null>
   askHelper(question: string, deadlineMs: number): Promise<string | null>
+  /** The Windows of a WSL, while that is read too and answers: it is asked there what `helper` would be. */
+  readonly beside: Pick<WindowsBeside, 'tell'> | null
   /** Hands on what `top` says from now on, a line at a time. */
   listenTop(listener: ((line: string) => void) | null): void
+}
+
+/** The Windows of a WSL that is read too, over a connection of its own (src/ssh-windows.ts), as the reader of that WSL
+ *  knows it: there is never more than one PowerShell on it, and either of the two may have it. */
+export interface WindowsBeside {
+  /** It answers, or will as far as is known. */
+  readonly isWell: boolean
+  /** It has a PowerShell there, or is starting one. */
+  readonly isIn: boolean
+  tell(question: string): Promise<string | null>
 }
 
 export interface Host {
@@ -87,12 +99,12 @@ export function hostFor(about: string): { script: string; host: (link: HostLink)
   return null
 }
 
-const newRun = (): string => randomBytes(4).toString('hex')
+export const newRun = (): string => randomBytes(4).toString('hex')
 
 type Is = { name: string; release: string; arch: string }
 
-/** The processors `uname` names otherwise than Node does. */
-const ARCH = new Map([['x86_64', 'x64'], ['amd64', 'x64'], ['i686', 'ia32'], ['i386', 'ia32'], ['aarch64', 'arm64'], ['armv7l', 'arm'], ['armv6l', 'arm'], ['ppc64le', 'ppc64']])
+/** The processors that `uname`, or Windows, names otherwise than Node does. */
+export const ARCH = new Map([['x86_64', 'x64'], ['amd64', 'x64'], ['i686', 'ia32'], ['i386', 'ia32'], ['x86', 'ia32'], ['aarch64', 'arm64'], ['armv7l', 'arm'], ['armv6l', 'arm'], ['ppc64le', 'ppc64']])
 
 /** A program's answer, network included, is waited for at least this long. */
 const PROGRAM_DEADLINE_MS = 5_000
@@ -253,7 +265,7 @@ class LinuxHost implements Host {
     this.who.clear()
     const readFile = (path: string): Promise<string | null> => this.readFile(path)
     const readDir = (path: string): Promise<string[] | null> => this.readDir(path)
-    const askWindows: AskWindows = (question = 'temp') => this.link.askHelper(question, WSL_HOST_TEMP_TIMEOUT_MS)
+    const askWindows: AskWindows = (question = 'temp') => this.link.beside?.tell(question) ?? this.link.askHelper(question, WSL_HOST_TEMP_TIMEOUT_MS)
     const system = new LinuxSystemReader({
       platform: 'linux',
       readFile,

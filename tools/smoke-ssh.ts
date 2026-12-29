@@ -31,7 +31,7 @@ import { isAppleChip, readMacAbout } from '../src/mac-about.ts'
 import { MacSystemReader, SYSTEM_CADENCE, systemRunBounded } from '../src/mac-system.ts'
 import type { Adapter, MacSystem, NetCount, SshTo } from '../src/model.ts'
 import { decodeProcessLine } from '../src/process-line.ts'
-import { parseOnce, parseOs, WINDOWS_HOST_SCRIPT, windowsReader } from '../src/ssh-windows.ts'
+import { NOT_THERE, parseOnce, parseOs, WINDOWS_HOST_SCRIPT, windowsReader } from '../src/ssh-windows.ts'
 import { problemOf, sshReader, startSsh, type StartSsh } from '../src/ssh.ts'
 import { HOST_FLAGS, PowerShellHost } from '../src/win-host.ts'
 import { WindowsSystemReader } from '../src/win-system.ts'
@@ -411,8 +411,10 @@ async function windowsOfThis(): Promise<void> {
   const windows = windowsReader(wsl)
   let running: number[] = []
   try {
-    const once = parseOnce(await direct.request('once', 60_000))!
-    const system = new WindowsSystemReader({ platform: 'win32', host: direct, statfs: null, env: { SystemDrive: once.drive }, exec: async () => ({ error: Object.assign(new Error('not asked'), { code: 'ENOENT' }), stdout: '' }) })
+    // Each starts a PowerShell, all at once.
+    const [said] = await Promise.all([direct.request('once', 60_000), wsl.read(false, onScreen()), windows.read(false, onScreen())])
+    const once = parseOnce(said)!
+    const system = new WindowsSystemReader({ platform: 'win32', host: direct, statfs: null, env: { SystemDrive: once.drive }, exec: NOT_THERE })
     const asked = here.at(-1)!.system
     let verdicts: Verdict[] = []
     let most = 0

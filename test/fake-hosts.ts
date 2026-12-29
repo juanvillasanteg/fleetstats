@@ -198,12 +198,11 @@ export function windowsHost(clock: { up: number; slept?: number; name?: string }
 /**
  * A computer with a WSL that can be reached over SSH, and what is running on its Windows. The `helper` questions of the WSL
  * are answered by a PowerShell of its own, and those of the connection that is only for the Windows by `windows`: null is
- * one that hangs. `starts` and `ends`: how long a PowerShell takes to say that it is ready, and to have gone once
- * the WSL has ended it, in ms. `refuses`: what `ssh` says of the connection for the Windows, if it does not let it in. `cannot`: the WSL
+ * one that hangs. `starts`: how long a PowerShell takes to say that it is ready, in ms. `refuses`: what `ssh` says of the connection for the Windows, if it does not let it in. `cannot`: the WSL
  * starts no programs of Windows. `dies`: PowerShell ends without a word.
  */
-export function computer(options: { wsl?: Answers; windows?: Answers; starts?: number; ends?: number; refuses?: string; cannot?: boolean; dies?: boolean } = {}) {
-  const pc = { wsl: linuxHost({ up: 1_000 }, { temp: '' }).answers, windows: windowsHost({ up: 9_000 }).answers, starts: 300, ends: 400, ...options }
+export function computer(options: { wsl?: Answers; windows?: Answers; starts?: number; refuses?: string; cannot?: boolean; dies?: boolean } = {}) {
+  const pc = { wsl: linuxHost({ up: 1_000 }, { temp: '' }).answers, windows: windowsHost({ up: 9_000 }).answers, starts: 300, ...options }
   const connections: ('wsl' | 'windows')[] = []
   /** Whose each PowerShell is that is running there, how many there have been at once, and what each kind has been asked. */
   const running: ('wsl' | 'windows')[] = []
@@ -228,7 +227,8 @@ export function computer(options: { wsl?: Answers; windows?: Answers; starts?: n
     const end = (): void => {
       if (!powershell) return
       powershell = null
-      setTimeout(() => running.splice(running.indexOf(whose), 1), pc.ends)
+      // It has gone some time after the WSL has ended it.
+      setTimeout(() => running.splice(running.indexOf(whose), 1), 400)
     }
     ssh.onKill = end
     ssh.host(WSL, (question, mark, script) => {

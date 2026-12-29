@@ -20,18 +20,20 @@ type Time = Parameters<Parameters<typeof inStoppedTime>[0]>[0]
 
 type Said = ReturnType<typeof beaconIn> | SshProblem
 
-/** The two readers of a computer, read as the poller does: neither waits for the other, and one that fails is left alone
- *  for longer each time. */
+/** The two readers of a computer, read as the poller does: the Windows once its WSL has been, then neither waits for the
+ *  other, and one that fails is left alone for longer each time. */
 function both(from: Pick<Computer, 'start'>, patience: Partial<typeof PATIENCE> = {}) {
   const wsl = sshReader(TO, '1.2.3', { start: from.start, patience })
   const windows = windowsReader(wsl)
   /** What each reading of the WSL said, and what its Windows had said last by then. */
   const readings: { wsl: Said; windows: Said | null }[] = []
   let last: Said | null = null
+  let isThere = false
   let isReading = false
   let due = Number.NEGATIVE_INFINITY
   let failures = 0
   const read = async (): Promise<void> => {
+    if (!isThere || isReading || performance.now() < due) return
     isReading = true
     last = await windows.read(true, onScreen()).then(beaconIn, problemOf)
     failures = typeof last === 'string' ? failures + 1 : 0
@@ -46,8 +48,12 @@ function both(from: Pick<Computer, 'start'>, patience: Partial<typeof PATIENCE> 
     async read(time: Time, times = 1, clocks: { up: number }[] = [], every = 5_000): Promise<(typeof readings)[number]> {
       for (let i = 0; i < times; i += 1) {
         const at = performance.now()
-        if (!isReading && at >= due) void read()
+        void read()
         const said = await time.through(wsl.read(true, onScreen()).then(beaconIn, problemOf))
+        if (!isThere && typeof said === 'object') {
+          isThere = true
+          void read()
+        }
         for (let left = at + every - performance.now(); left > 0; left -= 100) await time.pass(100, 100)
         for (const clock of clocks) clock.up += (performance.now() - at) / 1_000
         readings.push({ wsl: said, windows: last })
@@ -136,12 +142,11 @@ describe('what is read of it', () => {
 })
 
 describe('there is one PowerShell there', () => {
-  test('from the first reading on, and the WSL is told by it what it asks of its Windows', () => inStoppedTime(async (time) => {
+  for (const every of [5_000, 60_000]) test(`from the first reading on, every ${every / 1_000} s, and the WSL is told by it what it asks of its Windows`, () => inStoppedTime(async (time) => {
     const [clock, up] = [{ up: 9_000 }, { up: 1_000 }]
     const from = computer({ wsl: linuxHost(up, { temp: '' }).answers, windows: windowsHost(clock).answers })
     const it = both(from)
-    await it.read(time, 6, [clock, up])
-    const { wsl, windows } = it.readings.at(-1)!
+    const { wsl, windows } = await it.read(time, 6, [clock, up], every)
     const [linux, own] = [figures(wsl), figures(windows)]
     assert.deepEqual([linux.system?.temp?.cpuC, linux.system?.temp?.cpuZone, linux.system?.power?.cpuW], [61, true, 60])
     assert.deepEqual([linux.system?.speed?.baseMhz, own.system?.speed?.baseMhz], [4_300, 4_300])
@@ -160,7 +165,7 @@ describe('there is one PowerShell there', () => {
   }))
 
   /** Reads both until the Windows is well, has it go wrong, and goes on. What the WSL said meanwhile. */
-  async function through(time: Time, goWrong: (from: Computer) => void, readings: number, mend: (from: Computer, usual: Answers) => void) {
+  async function through(time: Time, goWrong: (from: Computer) => void, mend: (from: Computer, usual: Answers) => void) {
     const [clock, up] = [{ up: 9_000 }, { up: 1_000 }]
     // Its own PowerShell reads the same counters.
     const usual = windowsHost(clock).answers
@@ -173,7 +178,7 @@ describe('there is one PowerShell there', () => {
     assert.deepEqual(from.running, ['windows'])
     goWrong(from)
     const before = it.readings.length
-    await it.read(time, readings, [clock, up])
+    await it.read(time, 12, [clock, up])
     const wrong = [...from.running]
     mend(from, usual)
     // Its next try can be five minutes away.
@@ -194,7 +199,7 @@ describe('there is one PowerShell there', () => {
   }
   for (const [what, { how, mend, problem }] of Object.entries(WRONG)) {
     test(`with a Windows ${what}, the WSL has its own again, loses no figure, and gives it back`, () => inStoppedTime(async (time) => {
-      const { from, it, wrong, after } = await through(time, how, 12, mend)
+      const { from, it, wrong, after } = await through(time, how, mend)
       assert.deepEqual(wrong, ['wsl'], 'the WSL had its own')
       assert.ok(after.some(({ windows }) => windows === problem), after.map(({ windows }) => (typeof windows === 'object' ? 'read' : windows)).join())
       // Every one of its readings has them, and they do not jump.
@@ -251,9 +256,10 @@ describe('nothing of it is of the WSL', () => {
       const windows = isBeside ? windowsReader(wsl) : null
       const took: number[] = []
       for (let i = 0; i < 4; i += 1) {
-        void windows?.read(true, onScreen()).catch(() => undefined)
         const at = performance.now()
-        await time.through(wsl.read(true, onScreen()))
+        const reading = wsl.read(true, onScreen())
+        void windows?.read(true, onScreen()).catch(() => undefined)
+        await time.through(reading)
         took.push(performance.now() - at)
         await time.pass(5_000, 500)
       }
@@ -297,22 +303,6 @@ describe('nothing of it is of the WSL', () => {
     assert.equal(said, 'nothing yet')
     await time.pass(4_000)
     assert.equal(said, 'read')
-    it.close()
-  }))
-
-  test('it is not connected to while the WSL cannot be read, for the same reason', () => inStoppedTime(async (time) => {
-    let tries = 0
-    const it = both({ start: () => {
-      tries += 1
-      const ssh = new FakeSsh()
-      process.nextTick(() => {
-        ssh.stderr.write('Permission denied (publickey).')
-        process.nextTick(() => process.nextTick(() => ssh.emit('close', 255)))
-      })
-      return ssh.child
-    } })
-    const { wsl, windows } = await it.read(time, 2)
-    assert.deepEqual([wsl, windows, tries], ['denied', 'denied', 2])
     it.close()
   }))
 })

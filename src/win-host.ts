@@ -611,9 +611,8 @@ export const HOST_STALL_LIMIT = 3
 export const HOST_FIRST_REFUSAL_MS = 10 * 60_000
 /** Commands left alone after their first stall instead: asked with every reading, so each stall
  *  would cost every other reading its PowerShell every few seconds, and they are only detail (the
- *  memory rows, what part of the CPU's time is the system's, and how fast it goes). And two that never are: without
- *  them there is no reading of the Windows of a WSL, and who reads it says when it is tried again. */
-const STALL_LIMIT_OF: Readonly<Record<string, number>> = Object.freeze({ mem: 1, vms: 1, speed: 1, os: Number.POSITIVE_INFINITY, once: Number.POSITIVE_INFINITY })
+ *  memory rows, what part of the CPU's time is the system's, and how fast it goes). */
+const STALL_LIMIT_OF: Readonly<Record<string, number>> = Object.freeze({ mem: 1, vms: 1, speed: 1 })
 /** How many stalls in a row leave `command` alone. */
 export function stallLimitOf(command: string): number {
   return Object.hasOwn(STALL_LIMIT_OF, command) ? STALL_LIMIT_OF[command]! : HOST_STALL_LIMIT
@@ -649,8 +648,10 @@ export class PowerShellHost {
   private readonly platform: string
   private readonly file: string
   private readonly env: NodeJS.ProcessEnv
-  /** Who asks says when another may be started (`spawn` throws until then), so there is no pause here. */
-  private readonly isPaced: boolean
+  /** Where there is one, it is who asks that says when another may be started, and there is no pause here. */
+  private readonly mayStart: (() => boolean) | undefined
+  /** The questions that are never left alone. */
+  private readonly needed: readonly string[]
   private readonly startMaxMs: number
   private child: HostChild | null = null
   private decoder = new StringDecoder('utf8')
@@ -681,8 +682,9 @@ export class PowerShellHost {
   private stopped = false
   private readonly mono: () => number
 
-  constructor(deps: { spawn?: SpawnHost; timers?: Timers; platform?: string; env?: NodeJS.ProcessEnv; mono?: () => number; isPaced?: boolean; startMaxMs?: number } = {}) {
-    this.isPaced = deps.isPaced ?? false
+  constructor(deps: { spawn?: SpawnHost; timers?: Timers; platform?: string; env?: NodeJS.ProcessEnv; mono?: () => number; mayStart?: () => boolean; needed?: readonly string[]; startMaxMs?: number } = {}) {
+    this.mayStart = deps.mayStart
+    this.needed = deps.needed ?? []
     this.startMaxMs = deps.startMaxMs ?? HOST_START_MAX_MS
     this.mono = deps.mono ?? (() => performance.now())
     this.spawnHost = deps.spawn ?? realSpawnHost
@@ -757,15 +759,10 @@ export class PowerShellHost {
     this.release()
   }
 
-  /** Ends the process there is, if any. The next request starts another. */
-  rest(): void {
-    this.kill()
-    this.release()
-  }
-
   /** Writes the next waiting request, starting PowerShell first when none runs. */
   private send(): void {
     if (this.active || this.queue.length === 0) return
+    if (!this.child && this.mayStart?.() === false) return this.release()
     if (!this.child && !this.start()) {
       // Nothing started at all: as barren as a process that never answered.
       this.ready = this.answered = false
@@ -801,7 +798,7 @@ export class PowerShellHost {
       if (this.ready) {
         const stalls = (this.stalls.get(active.command) ?? 0) + 1
         this.stalls.set(active.command, stalls)
-        if (stalls >= stallLimitOf(active.command)) {
+        if (stalls >= stallLimitOf(active.command) && !this.needed.includes(active.command)) {
           // Ten minutes the first time (it may have been a bad moment), an hour after that.
           const before = this.refusals.get(active.command) ?? 0
           this.refusals.set(active.command, before + 1)
@@ -917,11 +914,11 @@ export class PowerShellHost {
     const lasted = this.child !== null && this.mono() - this.startedAt >= HOST_RESTART_MAX_MS
     // A process that was only slow (a disk busy after sign-in) is not one that cannot run: only
     // one that ended, or never started, without a word counts towards giving up.
-    if (!this.answered && !timedOut && !this.isPaced) this.barren += 1
+    if (!this.answered && !timedOut) this.barren += 1
     if (!this.ready && timedOut) this.startMs = Math.min(this.startMaxMs, this.startMs * 2)
     this.kill()
     this.release()
-    if (this.stopped || this.pause !== null || this.isPaced) return
+    if (this.stopped || this.pause !== null || this.mayStart) return
     if (lasted) this.restartDelay = HOST_RESTART_MIN_MS
     const delay = this.barren >= HOST_GIVE_UP_STARTS ? HOST_GIVE_UP_MS : this.restartDelay
     this.restartDelay = Math.min(HOST_RESTART_MAX_MS, this.restartDelay * 2)

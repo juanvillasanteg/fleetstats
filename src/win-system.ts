@@ -102,7 +102,7 @@ function record(value: unknown): Record<string, unknown> | null {
 }
 
 /** A count as JSON carries it: a whole number from 0 up that a double holds exactly. */
-function isCount(value: unknown): value is number {
+export function isCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
 

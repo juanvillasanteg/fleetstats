@@ -20,18 +20,17 @@ const WSL_RELEASE = '6.6.0-microsoft-standard-WSL2'
 type Is = { hostname: string; platform: string; release: string; cores: number; memory: number; since: number; free: number }
 const WSL: Is = { hostname: 'desk', platform: 'linux', release: WSL_RELEASE, cores: 8, memory: 16, since: 5 * MIN, free: 500 }
 const WINDOWS: Is = { hostname: 'desk', platform: 'win32', release: '10.0.26100', cores: 16, memory: 64, since: 60 * MIN, free: 500 }
-type Changes<T> = { [K in keyof T]?: T[K] }
 
 /**
  * A worker with a WSL over SSH, `ssh-wsl`, whose Windows is `ssh-win` when `on`. `is` is what each host says, and
  * changes as the test wants: the WSL, its Windows, this computer, and `env-a`, which is paired, with the plugin or without it.
- * `clock`: how far the clock of the paired one is from this one's.
+ * `clock`: how far the clock of the paired one is from this one's. `wrong`: why the WSL cannot be read, from the start.
  */
-async function fleet({ on = true, local = {}, paired = null, plugin = true, clock = 0, storage = {}, windowsReader = true }: { on?: boolean; local?: Changes<Is>; paired?: Changes<Is> | null; plugin?: boolean; clock?: number; storage?: Record<string, unknown>; windowsReader?: boolean } = {}) {
+async function fleet({ on = true, local = {}, paired = null, plugin = true, clock = 0, storage = {}, wrong = null }: { on?: boolean; local?: Partial<Is>; paired?: Partial<Is> | null; plugin?: boolean; clock?: number; storage?: Record<string, unknown>; wrong?: SshProblem | null } = {}) {
   const time = new FakeTime()
   const start = time.now()
   const is = { wsl: { ...WSL }, windows: { ...WINDOWS }, local: { ...WINDOWS, hostname: 'laptop', cores: 4, ...local }, paired: paired && { ...WINDOWS, ...paired } }
-  const problem: { wsl: SshProblem | null; windows: SshProblem | null } = { wsl: null, windows: null }
+  const problem: { wsl: SshProblem | null; windows: SshProblem | null } = { wsl: wrong, windows: null }
   const net = { wsl: 0, windows: 0 }
   const done: string[] = []
   const shown: { title: string; body: string }[] = []
@@ -80,7 +79,7 @@ async function fleet({ on = true, local = {}, paired = null, plugin = true, cloc
   const mounted = await mountWorker({
     default: async (orca) => void (monitor = await startMonitor(orca, {
       now: time.now, setInterval: time.setInterval, clearInterval: time.clearInterval, setTimeout: time.setTimeout, clearTimeout: time.clearTimeout, wall: time.now,
-      ssh: { reader: () => reader('wsl'), aliases: async () => ['build-box'], before: () => null, ...(windowsReader && { windowsReader: () => reader('windows') }) },
+      ssh: { reader: () => reader('wsl'), aliases: async () => ['build-box'], before: () => null, windowsReader: () => reader('windows') },
       sampler: { sample: () => (last = sampleOf(is.local)), latest: () => last },
       resolveCli: () => ({ path: '/fake/orca', source: 'bundled', tried: [], error: null }), createRunner: () => ({ run: cli.run, stop: () => undefined }),
       localName: () => 'this one', runId: () => 'cafe01', platform: is.local.platform
@@ -244,6 +243,40 @@ describe('it is another host', () => {
     await sim.ask('fleet.retry', { id: 'ssh-wsl' })
     await sim.look(3 * SEC)
     assert.deepEqual([sim.state('ssh-wsl')?.ssh?.problem, sim.state('ssh-win')?.ssh?.problem, sim.state('ssh-win')?.tier], [null, null, 'full'])
+    await sim.end()
+  })
+})
+
+describe('while its WSL cannot be read', () => {
+  test('it is not tried, says the same, and is read as soon as the WSL is', async () => {
+    const sim = await fleet({ wrong: 'denied' })
+    await sim.look(3 * MIN)
+    const [wsl, windows] = [sim.state('ssh-wsl')!, sim.state('ssh-win')!]
+    assert.deepEqual([windows.online, windows.ssh?.problem, windows.ssh?.retryAt, windows.ssh?.wsl], [false, 'denied', wsl.ssh?.retryAt, 'ssh-wsl'])
+    assert.equal(sim.count('read windows'), 0)
+    assert.equal(JSON.stringify(sim.logs()).split(': denied').length - 1, sim.count('read wsl'), 'and it is in the log once each time')
+    // Whichever of the two the person tries again.
+    sim.problem.wsl = null
+    await sim.ask('fleet.retry', { id: 'ssh-win' })
+    await sim.look(3 * SEC)
+    assert.deepEqual([sim.state('ssh-wsl')?.tier, sim.state('ssh-win')?.tier], ['full', 'full'])
+    await sim.end()
+  })
+
+  test('that is no failure of its own: it is left alone for no longer later on', async () => {
+    const sim = await fleet()
+    await sim.look(10 * SEC)
+    sim.problem.wsl = sim.problem.windows = 'no-answer'
+    const tries = sim.count('read windows')
+    await sim.look(60 * MIN)
+    assert.equal(sim.count('read windows'), tries + 1)
+    sim.problem.wsl = null
+    await sim.ask('fleet.retry', { id: 'ssh-wsl' })
+    await sim.look(3 * SEC)
+    assert.equal(sim.count('read windows'), tries + 2)
+    sim.problem.windows = null
+    await sim.look(MIN)
+    assert.equal(sim.state('ssh-win')?.tier, 'full')
     await sim.end()
   })
 })

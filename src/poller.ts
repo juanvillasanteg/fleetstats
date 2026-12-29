@@ -273,10 +273,10 @@ type Slot = {
   answeredAt: number | null
   /** The paired host that it looks the same as, when Orca does not have it. */
   like: string | null
-  /** Of the Windows of a WSL: the host that it is too, and when that was last seen to be there. And since when this one is. */
+  /** Of the Windows of a WSL: the host that it is too, and when that was last seen to be there, or since when there is
+   *  none. */
   twin: string | null
   twinAt: number
-  since: number
   /** When the last good `plugin logs` read finished, and when the next one was then due by the interval. */
   logReadAt: number | null
   logPlannedAt: number | null
@@ -513,6 +513,8 @@ export class FleetPoller {
   retry(id: string): boolean {
     const slot = this.slots.get(id)
     if (!slot || slot.kind !== 'remote') return false
+    const wsl = this.waitsFor(slot)
+    if (wsl) return this.retry(wsl.id)
     const now = this.deps.now()
     slot.due.diag = Math.min(slot.due.diag, now)
     slot.due.keys = Math.min(slot.due.keys, now)
@@ -815,7 +817,7 @@ export class FleetPoller {
   }
 
   private nextFeed(slot: Slot, now: number): Feed | null {
-    if (slot.twin !== null) return null
+    if (slot.twin !== null || this.waitsFor(slot)) return null
     // A host over SSH is independent of the paired Orca runtime. Only fall back to
     // diagnostics if SSH fails; otherwise a slow CLI call can outlive the reading itself.
     if (slot.kind === 'remote' && this.deps.ssh?.has(slot.id)) {
@@ -1329,6 +1331,16 @@ export class FleetPoller {
     return Math.max(expected, isNew ? now + interval / 2 : Math.min(slot.due.beacon, now + Math.max(LINE_RETRY_MS, now - expected)))
   }
 
+  /** A host over SSH gave no reading. */
+  private notRead(slot: Slot, now: number): void {
+    slot.logFailures += 1
+    slot.callFailed = true
+    if (this.isOnly(slot)) this.missed(slot, now)
+    else if (slot.logFailures === 1) slot.due.diag = now
+    this.reassessBeacon(slot, now)
+    this.remerge(slot, false)
+  }
+
   /** A host could not be read over SSH: Orca's own figures stand in for a paired one, and the next try
    *  waits longer each time. Its id is what is logged: paired computers can read that, and the name
    *  of one that Orca has not paired can be how it is connected to. */
@@ -1340,15 +1352,12 @@ export class FleetPoller {
     const times = { itself: 0, somebody: 0, ...slot.ssh?.times }
     times[kind] += 1
     slot.ssh = { problem, times }
-    slot.logFailures += 1
-    slot.callFailed = true
     // It has answered since this began, so another will find it well.
     const answers = slot.answeredAt !== null && slot.answeredAt > started
     slot.due.beacon = answers ? now : now + Math.min(most, first * 2 ** Math.min(20, times[kind] - 1))
-    if (this.isOnly(slot)) this.missed(slot, now)
-    else if (slot.logFailures === 1) slot.due.diag = now
-    this.reassessBeacon(slot, now)
-    this.remerge(slot, false)
+    this.notRead(slot, now)
+    const windows = this.windowsOf(slot)
+    if (windows && this.waitsFor(windows)) this.notRead(windows, now)
     this.changed()
   }
 
@@ -1612,7 +1621,6 @@ export class FleetPoller {
       like: null,
       twin: null,
       twinAt: now,
-      since: now,
       logReadAt: null,
       logPlannedAt: null,
       awaited: null,
@@ -1779,7 +1787,8 @@ export class FleetPoller {
   }
 
   private sshStateOf(slot: Slot): SshState {
-    const { ssh, like, state, due } = slot
+    const { like, state } = slot
+    const { ssh, due } = this.waitsFor(slot) ?? slot
     const { name: was, wsl } = this.deps.kept?.(slot.id) ?? {}
     const now = state.host.hostname
     const windows = this.windowsOf(slot)
@@ -1800,9 +1809,18 @@ export class FleetPoller {
     return id === undefined ? undefined : this.slots.get(id)
   }
 
+  /** The WSL of a Windows that waits for it: neither of the two can be read, or has been yet, and what does not let the
+   *  person in is not tried twice each time. A Windows that is being read goes on, whatever its WSL does. */
+  private waitsFor(slot: Slot): Slot | undefined {
+    const id = this.deps.kept?.(slot.id)?.wsl
+    const wsl = id === undefined ? undefined : this.slots.get(id)
+    const isRead = (one: Slot): boolean => one.ssh === null && one.logReadAt !== null
+    return wsl && !isRead(wsl) && !isRead(slot) ? wsl : undefined
+  }
+
   /** Whether another host may still turn out to be this one, and tell the same. */
   private mayBeTold(slot: Slot): boolean {
-    return this.deps.now() - slot.since < TWIN_LOOK_MS && this.deps.kept?.(slot.id)?.wsl !== undefined
+    return this.deps.now() - slot.twinAt < TWIN_LOOK_MS && this.deps.kept?.(slot.id)?.wsl !== undefined
   }
 
   /** Looks for the hosts over SSH that Orca did not have and now may. It is only said: two computers can

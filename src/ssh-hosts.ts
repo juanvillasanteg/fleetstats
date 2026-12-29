@@ -157,13 +157,13 @@ const ADDED = 'ssh-'
 export const isAdded = (id: string): boolean => id.startsWith(ADDED)
 const newId = (): string => `${ADDED}${randomBytes(6).toString('hex')}`
 
-/** A host with its Windows, or without it. That of one that is not read any more is no more, nor what it was called. */
-function withWindows(kept: Kept, on: boolean, names: Names): Kept {
-  const { windows, ...rest } = kept
-  if (on) return { ...rest, windows: windows ?? newId() }
-  if (windows !== undefined) names.delete(windows)
-  return rest
-}
+/** A host with its Windows, or without it. */
+const withWindows = ({ windows, ...rest }: Kept, on: boolean): Kept => (on ? { ...rest, windows: windows ?? newId() } : rest)
+
+/** All that is read for those hosts, by its id: each and, after it, its Windows. `wsl`: whose Windows it is. */
+type Read = { to: SshTo; wsl?: string }
+const readOf = (hosts: Hosts): Map<string, Read> =>
+  new Map([...hosts].flatMap(([id, { to, windows }]): [string, Read][] => [[id, { to }], ...(windows === undefined ? [] : [[windows, { to, wsl: id }] satisfies [string, Read]])]))
 
 /** The host that was added before and is the same one, if any. */
 const addedAs = (to: SshTo, hosts: Hosts): string | null => [...hosts].find(([, kept]) => kept.only && placeOf(kept.to) === placeOf(to))?.[0] ?? null
@@ -293,7 +293,7 @@ export class SshHosts {
       const before = hosts.get(own)
       again = isSameTo(before?.to, to)
       const kept = { ...before, to, only: id === null || before?.only === true, name: answered.name }
-      hosts.set(own, withWindows(kept, answered.isWsl && (windows ?? kept.windows !== undefined), names))
+      hosts.set(own, withWindows(kept, answered.isWsl && (windows ?? kept.windows !== undefined)))
       full = hosts.size > SSH_HOSTS_MAX
       return !full && (!givenName(called) || nameHost(names, own, called, this.among(hosts)))
     })
@@ -311,9 +311,7 @@ export class SshHosts {
       const added = hosts.get(from)
       if (!added?.only) return false
       hosts.delete(from)
-      const before = hosts.get(to)
-      if (before?.windows !== undefined) withWindows(added, false, names)
-      hosts.set(to, { ...added, ...before, only: true })
+      hosts.set(to, { ...added, ...hosts.get(to), only: true })
       const called = names.get(to) ?? names.get(from)
       names.delete(from)
       if (called !== undefined) names.set(to, called)
@@ -326,17 +324,15 @@ export class SshHosts {
   remove(id: string): Promise<boolean> {
     return this.change(({ hosts, names }) => {
       if (!this.isThere(id)) names.delete(id)
-      const kept = hosts.get(id)
-      if (kept) withWindows(kept, false, names)
       return hosts.delete(id)
     })
   }
 
   /** Reads the Windows of WSL `id` too from now on, or no more, and then forgets all there is of it. */
   setWindows(id: string, on: boolean): Promise<boolean> {
-    return this.change(({ hosts, names }) => {
+    return this.change(({ hosts }) => {
       const wsl = hosts.get(id)
-      if (wsl) hosts.set(id, withWindows(wsl, on, names))
+      if (wsl) hosts.set(id, withWindows(wsl, on))
       return wsl !== undefined
     })
   }
@@ -374,7 +370,11 @@ export class SshHosts {
     return this.next(async () => {
       await this.refresh()
       const next = { rev: this.kept.rev + 1, hosts: new Map(this.kept.hosts), names: new Map(this.kept.names) }
-      return edit(next) && this.write(next, onKept)
+      if (!edit(next)) return false
+      // The Windows of a WSL that is not read any more is no more, nor what it was called.
+      const now = readOf(next.hosts)
+      for (const { windows } of this.kept.hosts.values()) if (windows !== undefined && !now.has(windows)) next.names.delete(windows)
+      return this.write(next, onKept)
     }).catch(() => false)
   }
 
@@ -422,31 +422,25 @@ export class SshHosts {
     return done || copied
   }
 
-  private unread(id: string): void {
-    this.readers.get(id)?.close()
-    this.readers.delete(id)
-  }
-
   /** Has a reader for each host and closes those of the others. */
   private take(next: Copy): void {
     const before = this.kept
     this.kept = next
     if (this.stopped) return
-    const changed = [...new Set([...before.hosts.keys(), ...next.hosts.keys()])].flatMap((id) => {
-      const [was, now] = [before.hosts.get(id), next.hosts.get(id)]
-      const isSame = isSameTo(was?.to, now?.to)
-      return isSame && was?.windows === now?.windows ? [] : [{ id, was, now, isSame }]
-    })
-    // All that are not read so any more first: a Windows can go with its WSL from one host to another (`join`).
-    for (const { id, was, isSame } of changed) for (const own of [isSame ? undefined : id, was?.windows]) if (own !== undefined) this.unread(own)
-    for (const { id, now, isSame } of changed) {
-      if (now && !isSame) this.readers.set(id, this.deps.reader(now.to))
-      if (now?.windows !== undefined && this.deps.windowsReader) this.readers.set(now.windows, this.deps.windowsReader(this.readers.get(id)!))
+    const [was, now] = [readOf(before.hosts), readOf(next.hosts)]
+    const changed = [...new Set([...was.keys(), ...now.keys()])].filter((id) => !isSameTo(was.get(id)?.to, now.get(id)?.to) || was.get(id)?.wsl !== now.get(id)?.wsl)
+    for (const id of changed) {
+      this.readers.get(id)?.close()
+      this.readers.delete(id)
     }
-    for (const { id, isSame } of changed) if (!isSame) this.onChange(id)
-    for (const id of new Set(changed.flatMap(({ was, now }) => [was?.windows ?? [], now?.windows ?? []].flat()))) {
+    // A Windows is read with what reads its WSL, which goes before it.
+    for (const [id, { to, wsl }] of now) {
+      const reader = this.readers.get(id) ?? (wsl === undefined ? this.deps.reader(to) : this.deps.windowsReader?.(this.readers.get(wsl)!))
+      if (reader) this.readers.set(id, reader)
+    }
+    for (const id of changed) {
       this.onChange(id)
-      if (wslOf(id, next.hosts) === undefined) this.onWindowsGone(id)
+      if (was.get(id)?.wsl !== undefined && !now.has(id)) this.onWindowsGone(id)
     }
     for (const id of new Set([...before.names.keys(), ...next.names.keys()])) if (before.names.get(id) !== next.names.get(id)) this.onCalled(id)
   }
