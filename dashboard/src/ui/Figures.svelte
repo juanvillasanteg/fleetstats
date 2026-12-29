@@ -2,7 +2,6 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import type { Cell, Figure, Note } from '../model/view.ts'
-  import { longest } from '../text/figures.ts'
   import BatteryCell from './BatteryCell.svelte'
   import Hint from './Hint.svelte'
   type Props = { figure: Figure | null; note: Note; /** What goes after the note, for as much as there is room. */ more?: readonly string[]; /** They go under the figure before any of that is left out. */ under?: boolean; /** What they say is being read off a drawing, and is not what there is now. */ reading: boolean; /** What it holds, to draw it after the figure. */ battery?: Cell | undefined }
@@ -13,17 +12,18 @@
    *  what there is now: the card is as tall with any reading. One of two lines has a rule of its own. */
   let longestHigh = $state(0)
   const most = $derived(note.text && lines.length === 1 ? figure?.most : undefined)
-  let row: HTMLElement
+  let row: HTMLElement | undefined
   /** How high it was when it began to be read: what is drawn under it stays where it is. It is not observed, as the
-   *  longest is: that one changes it, and the browser says so as an error when what holds it is observed too. */
+   *  longest is: that one changes it, and the browser says so as an error when what holds it is observed too. With
+   *  nothing said of now there was none. */
   let kept = $state(0)
-  $effect.pre(() => void (kept = reading ? untrack(() => kept || row.clientHeight) : 0))
+  $effect.pre(() => void (kept = reading ? untrack(() => kept || (row?.clientHeight ?? 0)) : 0))
 </script>
 
 <div class={['figures', reading && 'reading', most && longestHigh > 30 && 'below']} style:min-height={reading ? `${kept}px` : undefined} bind:this={row}>
   {#if figure && most}
     <span class="longest" aria-hidden="true" bind:clientHeight={longestHigh}>
-      <b data-text={most}><small data-text={figure.unit}></small></b>{#if battery}<i></i>{/if}<span data-text={longest([note.text, ...(under ? more : [])].join(' · '))}></span>
+      <b data-text={most}><small data-text={figure.unit}></small></b>{#if battery}<i></i>{/if}<span data-text={note.most ?? note.text}></span>
     </span>
   {/if}
   {#if figure}<b class={['big', figure.red && 'red']}>{figure.value}<small>{figure.unit}</small></b>{/if}

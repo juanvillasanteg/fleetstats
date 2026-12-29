@@ -16,9 +16,9 @@ import { kindOf as kindOfProgram, NAMES, type Kind } from '../dashboard/src/mode
 import { CARDS, fillRows } from '../dashboard/src/model/layout.ts'
 import { cardsOf, hostOf, panelOf, partsOf, type PageCard } from '../dashboard/src/model/page.ts'
 import { aboutList, heaviest, listed, processesOf, type Processes, type Scale } from '../dashboard/src/model/processes.ts'
-import { chartOf, highOf, leadOf, legendOf, readOff, roundUp, sumsOf, valueOf, type Host, type PanelBlock, type PanelView } from '../dashboard/src/model/view.ts'
+import { chartOf, highOf, leadOf, legendOf, readOff, roundUp, sumsOf, valueOf, type Host, type Note, type PanelBlock, type PanelView } from '../dashboard/src/model/view.ts'
 import { en } from '../dashboard/src/text/en.ts'
-import { degrees, inUse, lasting, longest, percent, watts, wattsChange } from '../dashboard/src/text/figures.ts'
+import { percent, watts } from '../dashboard/src/text/figures.ts'
 import { BEACON_PREFIX, decodeBeacon, encodeBeacon } from '../src/beacon.ts'
 import { CoreRing } from '../src/core-history.ts'
 import { macMemoryOf, parseSysctl } from '../src/mac-memory.ts'
@@ -49,6 +49,8 @@ function named(scene: keyof typeof SCENES, id: string): { machine: MachineView; 
   return { machine, host: ready(machine, machines.filter((one) => one !== machine)) }
 }
 const cardOf = (host: Host, part: Part): PageCard | undefined => cardsOf(host).find((card) => card.part === part)
+/** What it says, without how long that can be. */
+const wordsOf = ({ text, why }: Note): Pick<Note, 'text' | 'why'> => ({ text, why })
 const kinds = (view: PanelView): string => view.blocks.map((block) => (block.kind === 'graph' ? `graph:${block.chart.id}` : block.kind === 'pair' ? `pair:${block.pair.id}` : block.kind)).join(' ')
 const rows = (view: PanelView): Record<string, string> => Object.fromEntries(view.blocks.flatMap((block) => (block.kind === 'table' ? block.rows.map(({ name, value }) => [name, value]) : [])))
 const blockOf = <K extends PanelBlock['kind']>(blocks: readonly PanelBlock[], kind: K): Extract<PanelBlock, { kind: K }> | undefined => blocks.find((block) => block.kind === kind) as never
@@ -122,7 +124,7 @@ describe('the cards of a page', () => {
   test('tell a reading that is old, and a GPU that is asleep, in a word or two', () => {
     const { host } = named('odd', 'old')
     const said = (part: Part) => cardOf(host, part)!.note
-    assert.deepEqual(said('temperature'), { text: '7 min ago', why: 'Read 7 min ago.' })
+    assert.deepEqual(wordsOf(said('temperature')), { text: '7 min ago', why: 'Read 7 min ago.' })
     assert.match(said('disk').text, /^free · 7 min ago$/)
     assert.equal(blockOf(cardOf(host, 'gpu')!.blocks, 'beside')!.charts[0]!.note.text, '7 min ago')
   })
@@ -306,14 +308,55 @@ describe('what the memory is', () => {
   })
 })
 
-test('a note is as long as it can be with every figure that changes, and no longer for what there is in all', () => {
-  const long = (...words: string[]): string => longest(words.join(' · ')).replaceAll('\u00a0', ' ')
-  for (const drawn of [0.4, 9.4, 45, 300]) assert.equal(long(`up to ${watts(drawn)}`, 'CPU only'), 'up to 888 W · CPU only')
-  assert.equal(long(wattsChange(1.1)), '+888 W')
-  for (const isFahrenheit of [false, true]) assert.equal(long(degrees(58, isFahrenheit)), `888 °${isFahrenheit ? 'F' : 'C'}`)
-  assert.equal(long(inUse({ used: 9.4 * GIB, total: 16 * GIB }), `pressure ${percent(8)}`), '16.8 of 16 GB · pressure 100%')
-  for (const minutes of [0.5, 45, 185, 1_600]) assert.equal(long(`about ${lasting(minutes * 60_000)} left`), 'about 88h 88m left')
-  for (const same of ['of 7.9 GB', 'charged', 'CPU only']) assert.equal(long(same), same)
+test('what is said beside a figure has the longest it can be, which is the same with any reading, however old', () => {
+  /** The same host with other readings: as low, usual or high as these. */
+  const reading = (machine: MachineView, { watts, celsius, share, minutes, ageMs }: { watts: number; celsius: number; share: number; minutes: number; ageMs?: number }): MachineView => {
+    const { system, history, memory } = machine
+    const age = ageMs === undefined ? {} : { ageMs }
+    const drawn = <T>(was: T | null | undefined): T | number | null | undefined => (was === null || was === undefined ? was : watts)
+    const all = (column: (number | null)[] | undefined, value: number) => column?.map(() => value)
+    return {
+      ...machine,
+      history: { ...history, ...(history.cw && { cw: all(history.cw, watts) }), ...(history.gw && { gw: all(history.gw, watts) }) } as MachineView['history'],
+      memory: memory && { ...memory, percent: share, used: (share / 100) * memory.total, ...(typeof memory.pressurePercent === 'number' && { pressurePercent: share }) },
+      system: system && {
+        ...system,
+        temp: system.temp && { ...system.temp, cpuC: system.temp.cpuC === null ? null : celsius, gpuC: system.temp.gpuC === null ? null : celsius, ...age },
+        power: system.power && ({ ...system.power, cpuW: drawn(system.power.cpuW), gpuW: drawn(system.power.gpuW), ...('gpusW' in system.power && { gpusW: drawn(system.power.gpusW) }), ...age } as typeof system.power),
+        battery: system.battery && { ...system.battery, ...(typeof system.battery.minutesRemaining === 'number' && { minutesRemaining: minutes }), ...(system.battery.watts && { watts: Math.sign(system.battery.watts) * watts }), ...age }
+      }
+    }
+  }
+  const SAID = [{ watts: 1.1, celsius: 9, share: 6, minutes: 0.5 }, { watts: 42, celsius: 58, share: 47, minutes: 45 }, { watts: 320, celsius: 104, share: 100, minutes: 23 * 60 + 58 }, { watts: 42, celsius: 58, share: 47, minutes: 185, ageMs: 5 * MIN }]
+  const changing = new Set<string>()
+  for (const [scene, machines] of Object.entries(SCENES)) for (const fahrenheit of [false, true]) for (const machine of machines(NOW)) {
+    const cards = SAID.map((said) => {
+      const one = reading(machine, said)
+      return cardsOf(hostOf(one, fleetOf([one], { fahrenheit }), null, processesOf(one, null, 'machine')))
+    })
+    for (const { part } of cards[0]!) {
+      const all = cards.map((cards) => cards.find((card) => card.part === part)!)
+      if (all.some(({ figure, note }) => !figure?.most || note.text.includes('\n'))) continue
+      const name = `${scene}/${machine.id} ${part}: ${all.map(({ note }) => note.text)}`
+      const longest = all.map(({ note }) => note.most ?? note.text)
+      assert.deepEqual(longest, longest.map(() => longest[0]), name)
+      // How old it is does not count.
+      for (const { note, more = [], under } of all) if (!note.text.includes(' ago')) assert.ok([note.text, ...(under ? more : [])].join(' · ').length <= longest[0]!.length, name)
+      if (new Set(all.map(({ note }) => note.text)).size > 1) changing.add(part)
+    }
+  }
+  assert.deepEqual([...changing].sort(), ['battery', 'cpu', 'gpu', 'memory', 'power', 'temperature'])
+})
+
+test('a figure of the watts has room for thousands as soon as its graph goes that high', () => {
+  const { machine } = named('three', 'local')
+  const mostAt = (watts: number): (string | undefined)[] => {
+    const one = { ...machine, history: { ...machine.history, cw: machine.history.t.map(() => watts) }, system: { ...machine.system!, power: { ...machine.system!.power!, cpuW: watts } } }
+    const { figure, note } = cardOf(hostOf(one, fleetOf([one]), null, processesOf(one, null, 'machine')), 'power')!
+    return [figure!.most, note.most!.replaceAll('\u00a0', ' ')]
+  }
+  for (const watts of [5, 120, 700]) assert.deepEqual(mostAt(watts), ['888', 'up to 888 W · CPU only'])
+  for (const watts of [950, 1_100, 4_000]) assert.deepEqual(mostAt(watts), ['8,888', 'up to 8,888 W · CPU only'])
 })
 
 test('a GPU that is asleep is at 0, and says why there is nothing else', () => {
@@ -1121,7 +1164,7 @@ describe('a battery', () => {
   test('that is nearly full says that it is only about, because it charges more slowly there, unless a Mac has counted on that', () => {
     const note = (percent: number, platform: string, reading: object = { state: 'charging', ...PLUGGED }) => {
       const { machine } = battery(() => percent, { ...reading, minutesRemaining: 23 })
-      return cardOf(ready({ ...machine, host: { ...machine.host, platform } }), 'battery')!.note
+      return wordsOf(cardOf(ready({ ...machine, host: { ...machine.host, platform } }), 'battery')!.note)
     }
     const why = 'An estimate from how fast it charges now. A battery takes longer near the end, so it can be more.'
     for (const platform of ['win32', 'linux']) assert.deepEqual([note(79, platform), note(80, platform), note(97, platform)], [{ text: '23 min to go', why: '' }, ...Array(2).fill({ text: 'about 23 min to go', why })], platform)
@@ -1142,14 +1185,14 @@ describe('a battery', () => {
     test('goes on as it is going, and it is said to be an estimate', () => {
       const why = 'An estimate from how fast it has been going: the system does not say.'
       const charging = battery((minute) => 60 + (minute * 2) / 3, { state: 'charging', ...PLUGGED })
-      assert.deepEqual(cardOf(charging, 'battery')!.note, { text: 'about 1h 0m to go', why })
+      assert.deepEqual(wordsOf(cardOf(charging, 'battery')!.note), { text: 'about 1h 0m to go', why })
       assert.deepEqual(drawnOf(charging), ['Charging Estimated', 15])
       const { level, to, at, charging: green } = levelOf(charging).next!
       assert.deepEqual([level, to, Math.round((at - NOW) / MIN), green], [60, 100, 60, true])
       assert.equal(rows(panelOf('battery', charging))['Pace'], '+40% an hour')
       for (const minutesRemaining of [null, 0]) {
         const emptying = battery((minute) => 40 - minute / 2, { minutesRemaining })
-        assert.deepEqual(cardOf(emptying, 'battery')!.note, { text: 'about 1h 20m left', why })
+        assert.deepEqual(wordsOf(cardOf(emptying, 'battery')!.note), { text: 'about 1h 20m left', why })
         assert.equal(levelOf(emptying).next!.to, 0)
       }
     })
@@ -1165,7 +1208,7 @@ describe('a battery', () => {
     })
     test('but the system knows better when it does', () => {
       const host = battery((minute) => 60 + (minute * 2) / 3, { state: 'charging', ...PLUGGED, minutesRemaining: 95 })
-      assert.deepEqual(cardOf(host, 'battery')!.note, { text: '1h 35m to go', why: '' })
+      assert.deepEqual(wordsOf(cardOf(host, 'battery')!.note), { text: '1h 35m to go', why: '' })
     })
     test('and has nothing after now while it is not clear', () => {
       const charging = { state: 'charging', ...PLUGGED }

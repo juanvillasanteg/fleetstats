@@ -79,15 +79,8 @@ export function split(text: string): { value: string; unit: string } {
   return { value: value!, unit: unit! }
 }
 
-/** As long as a figure of those that are written with three digits at most can be. */
-export const LONGEST = '888'
-/** The same words with every figure that changes as long as it can be. Of a size, only what is in use changes. */
-export const longest = (text: string): string =>
-  text
-    .replace(/[\d.]+(?= of (\d+))/g, '$1.8')
-    .replace(/[\d.]+(?=\s(?:W|°))/g, LONGEST)
-    .replace(/\d+(?=%)/g, '100')
-    .replace(/\d+\s(?:min|s)\b|\d+[dh]\s\d+[hm]\b/g, '88h\u00a088m')
+/** The longest number that there can be up to `top`, and never of less than three digits: 888, or 8,888. */
+export const longestTo = (top = 0): number => Number('8'.repeat(Math.max(3, String(Math.floor(top)).length)))
 
 export const watts = (value: number): string => say('unit.watts', { value: brief(value) })
 /** With its sign, for what goes in and out: "+42 W", "−8.1 W", "0 W". */
@@ -121,6 +114,9 @@ export function lasting(ms: number): string {
   if (ms < DAY) return say('time.hours', { hours: Math.floor(ms / HOUR), minutes: Math.floor((ms % HOUR) / MINUTE) })
   return say('time.days', { days: Math.floor(ms / DAY), hours: Math.floor((ms % DAY) / HOUR) })
 }
+
+/** The longest that a length of time can be, as it is written: "23h 59m". */
+export const longestTime = (): string => [59 * SECOND, 59 * MINUTE, DAY - MINUTE, 11 * DAY - HOUR].map(lasting).reduce((most, one) => (one.length > most.length ? one : most))
 
 /** The same to the second: "2m 50s", and "3 min" where that is all. */
 export function exactly(ms: number): string {

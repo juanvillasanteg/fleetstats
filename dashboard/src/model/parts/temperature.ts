@@ -47,7 +47,7 @@ const chipsOf = (host: Host, temp: TempReading): Chart[] => (['cpu', 'gpu'] as c
 
 /** What goes beside the figure of a chip that has a card for itself: how old it is, that there is no other one,
  *  and what is not as it seems. */
-const aside = (host: Host, temp: TempReading, chips: readonly Chart[], { note }: Chart): Note => noteOf(oldOf(temp.ageMs), chips.length < 2 && onlyOf(host, temp), [note.text, note.why])
+const aside = (host: Host, temp: TempReading, chips: readonly Chart[], { note }: Chart): Note => noteOf(oldOf(temp.ageMs), chips.length < 2 && onlyOf(host, temp), [note.text, note.why, note.most])
 
 export const temperature: PartView = {
   name: () => say('part.temperature'),
@@ -59,8 +59,9 @@ export const temperature: PartView = {
     const chips = chipsOf(host, temp)
     const [first, second] = chips
     if (second) return { figure: null, note: noteOf(oldOf(temp.ageMs)), blocks: [{ kind: 'rows', charts: chips }] }
-    const note = aside(host, temp, chips, first!)
-    return { figure: first!.figure, note: note.text ? note : noteOf(first!.title.text), blocks: smallGraph(first!) }
+    const [{ text, why, most = text }, { figure, title }] = [aside(host, temp, chips, first!), first!]
+    // With nothing else to say, which chip it is.
+    return { figure, note: noteOf([text || title.text, why, most || title.text]), blocks: smallGraph(first!) }
   },
 
   panel(host) {

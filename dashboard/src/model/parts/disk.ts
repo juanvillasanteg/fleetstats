@@ -1,7 +1,7 @@
 // The room on each disk, and what is read and written on all of them.
 import { disksOf, lowOf, type Disk } from '../../../../src/disk-room.ts'
-import { diskSize, LONGEST, percent, split } from '../../text/figures.ts'
-import { say } from '../../text/index.ts'
+import { diskSize, longestTo, percent, split } from '../../text/figures.ts'
+import { figure, say } from '../../text/index.ts'
 import { label, parentOf, seriesOf } from '../fleet.ts'
 import { chartOf, noteOf, notNow, oldOf, pairGraph, pairOf, table, type Block, type Figure, type Host, type Note, type Pair, type PartView, type Tube } from '../view.ts'
 import { RATE } from './network.ts'
@@ -30,7 +30,7 @@ function otherOf(disks: readonly Disk[]): Disk | null {
 
 const tubeOf = (disk: Disk): Tube => ({ name: nameOf(disk), full: fullness(disk), value: say('note.freeOf', { free: diskSize(disk.free), total: diskSize(disk.total) }), red: disk.low })
 
-const roomOf = (bytes: number): Figure => ({ ...split(diskSize(bytes)), most: LONGEST })
+const roomOf = (bytes: number): Figure => ({ ...split(diskSize(bytes)), most: figure(longestTo()) })
 
 export const disk: PartView = {
   name: () => say('part.disk'),
