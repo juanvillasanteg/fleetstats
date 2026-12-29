@@ -50,18 +50,20 @@
 // own, and nobody would look for them here.
 //
 // Cost: two small reads, one `stat` and one link read for each process, never more than 64
-// processes at once. With 520 processes, in WSL 2 on a desktop and in the Node that Orca has, one
-// reading takes about 90 ms of CPU (user + system, the threads that read the files included) and 50 ms
-// from start to end. With 1,000, in a Linux virtual machine on an Apple M1 Max, it never held the
-// event loop for more than about 5 ms. The reads are asynchronous although the same pass with
-// synchronous ones takes about 11 ms of CPU: a read that stalls in the kernel (a computer out of
-// memory) then stalls one reading, which is given up on after 5 s, and not the worker and its
-// beacon. Nothing runs between requests: no child process, no stream, no timer but the deadline
-// of a reading under way.
+// processes at once. With 250 processes, in WSL 2 on a desktop, one reading takes about 17 ms of CPU
+// (user + system, the threads that read the files included) and 7 ms from start to end in Orca's own
+// program, and 86 and 57 ms in Node. It never held the event loop for more than about 3 ms, and 10 in
+// Node, with 5,000 processes either. Nothing runs between requests: no child process, no stream, no
+// timer but the deadline of a reading under way.
+//
+// The same pass with synchronous reads takes about 9 ms, and is not done: one that stalls would stop
+// the worker, its beacon and its alerts, and not only this list. Any can, on a computer out of memory,
+// and `stat` and `statm` also if the process ends meanwhile: whoever reads may then be left to take its
+// memory apart (`mmput` in the kernel).
 import { readlink, stat as statPath } from 'node:fs/promises'
 import os from 'node:os'
 import { performance } from 'node:perf_hooks'
-import { listDir, MAX_FILE_BYTES, readBytesBounded, readTextBounded, type ReadDir, type ReadFile } from './linux-system.ts'
+import { listDir, MAX_FILE_BYTES, readBytesBounded, readKernelLine, readTextBounded, type ReadDir, type ReadFile } from './linux-system.ts'
 import type { ProcessRow } from './model.ts'
 import { LIST_CACHE_MS, MAX_PROCESSES, NAME_MAX, oneLineName, USER_MAX, type ProcessTable, type Timers } from './processes.ts'
 
@@ -429,6 +431,8 @@ export type FoundProcess = { stat: ProcStat; pages: Pages | null; uid: number | 
  */
 export class LinuxProcessSampler {
   private readonly readFile: ReadFile
+  /** For the two files of each process. */
+  private readonly readLine: ReadFile
   private readonly readProcesses: () => Promise<{ found: FoundProcess[]; total?: number } | null>
   private readonly readPageBytes: () => Promise<number | null>
   private readonly readDir: ReadDir
@@ -450,7 +454,8 @@ export class LinuxProcessSampler {
   private boot: { seconds: number | null; at: number } | null = null
 
   constructor(deps: LinuxProcessSamplerDeps = {}) {
-    this.readFile = deps.readFile ?? ((path, oneLine) => readTextBounded(path, MAX_FILE_BYTES, oneLine))
+    this.readFile = deps.readFile ?? ((path) => readTextBounded(path))
+    this.readLine = deps.readFile ?? readKernelLine
     this.readProcesses = deps.readProcesses ?? (async () => ({ found: await this.processesInProc() }))
     const readBytes = deps.readBytes ?? ((path) => readBytesBounded(path, AUXV_MAX_BYTES))
     this.readPageBytes = deps.readPageBytes ?? (async () => parseAuxvPageSize(await readBytes(AUXV_PATH)))
@@ -583,9 +588,9 @@ export class LinuxProcessSampler {
    *  owner and its executable's name are asked for side by side, in this same step, so a process
    *  takes one place in its batch from start to end. */
   private async readProcess(pid: number): Promise<FoundProcess | null> {
-    const stat = parseProcStat(await this.file(`${PROC_PATH}/${pid}/stat`, true))
+    const stat = parseProcStat(await this.file(`${PROC_PATH}/${pid}/stat`, this.readLine))
     if (!stat || stat.pid !== pid || isKernelThread(stat)) return null
-    const [statm, uid, exe] = await Promise.all([this.file(`${PROC_PATH}/${pid}/statm`, true), this.ownerOf(pid), this.exeNameOf(pid)])
+    const [statm, uid, exe] = await Promise.all([this.file(`${PROC_PATH}/${pid}/statm`, this.readLine), this.ownerOf(pid), this.exeNameOf(pid)])
     return { stat, pages: parseStatm(statm), uid, exe }
   }
 
@@ -609,9 +614,9 @@ export class LinuxProcessSampler {
     }
   }
 
-  private async file(path: string, oneLine = false): Promise<string | null> {
+  private async file(path: string, read = this.readFile): Promise<string | null> {
     try {
-      const text = await this.readFile(path, oneLine)
+      const text = await read(path)
       return typeof text === 'string' ? text : null
     } catch {
       return null
