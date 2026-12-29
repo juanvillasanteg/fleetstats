@@ -4,7 +4,7 @@
   "execution": "trusted-worker",
   "id": "fleetstats",
   "name": "FleetStats",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "System monitor for this computer and every host in Orca: CPU, memory, GPU, temperatures, power, network, disks, battery and processes, with up to six hours of history.",
   "author": { "name": "juanvillasanteg" },
   "repository": "https://github.com/juanvillasanteg/fleetstats",

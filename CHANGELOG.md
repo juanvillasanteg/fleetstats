@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0
+
+See what happened in a graph, and know in time when a disk fills up. Orca does not ask to approve this update.
+
+- **Choose a stretch of a graph**: in the panel of a component, drag over a graph, and its figures become those of that time: the highest, the lowest, the average and the totals. With the keyboard, Shift and the arrows.
+- **A disk that is nearly full** is in red, and there is an alert, once each time: with less than 10% free, and less than 25 GB too. **Settings** has a switch for the alert.
+- **Save energy**, in **Settings**: everything on screen is drawn every 10 seconds, always or only on battery. With three other hosts on Windows it takes half the processor time. It is off at first.
+- **Figures that keep up**: on Windows and Linux, with the panel open, what the disk of this computer moves goes at the refresh rate, and not every 20 seconds. So do the temperature of the processor on Windows, and that of an NVIDIA GPU and its watts in a computer without a battery.
+
 ## 0.2.0
 
 More computers, added from the panel, and more of each. It needs Orca 1.4.277 or newer: 0.1.0 said 1.4.274, but that one does not install it. Orca does not ask to approve this update.
