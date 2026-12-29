@@ -21,7 +21,7 @@
 
 {#if block.kind === 'graph'}
   {const { chart } = $derived(block)}
-  <ChartArea drawn={chart} axes={block.axes} height={block.height} {whose} {look} {period} {now} onread={(reads) => onout(reads && readOff(chart, reads[0]!))} />
+  <ChartArea drawn={chart} axes={block.axes} height={block.height} highest={block.highest} {whose} {look} {period} {now} onread={(reads) => onout(reads && readOff(chart, reads[0]!))} />
 {:else if block.kind === 'pair'}
   <PairGraph {...block} {whose} {look} {period} {now} {onout} />
 {:else if block.kind === 'beside'}

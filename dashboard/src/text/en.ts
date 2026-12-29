@@ -187,7 +187,7 @@ export const en = {
   'settings.style.lines': 'Lines',
   'settings.style.bars': 'Bars',
   'settings.style.pixels': 'Pixels',
-  'settings.peaks': 'Show peaks',
+  'settings.peaks': 'Show highest',
   'settings.peaks.off': 'Off',
   'settings.peaks.on': 'On',
   'settings.colors': 'Colours',
