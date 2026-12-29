@@ -6,8 +6,8 @@ See what happened in a graph, and know in time when a disk fills up. Orca does n
 
 - **Choose a stretch of a graph**: in the panel of a component, drag over a graph, and its figures become those of that time: the highest, the lowest, the average and the totals. With the keyboard, Shift and the arrows.
 - **A disk that is nearly full** is in red, and there is an alert, once each time: with less than 10% free, and less than 25 GB too. **Settings** has a switch for the alert.
-- **Save energy**, in **Settings**: everything on screen is drawn every 10 seconds, always or only on battery. With three other hosts on Windows it takes half the processor time. It is off at first.
-- **Figures that keep up**: on Windows and Linux, with the panel open, what the disk of this computer moves goes at the refresh rate, and not every 20 seconds. So do the temperature of the processor on Windows, and that of an NVIDIA GPU and its watts in a computer without a battery.
+- **Save energy**, in **Settings**: everything on screen is drawn every 10 seconds, always or only on battery. It takes half the processor time of the usual refresh rate, measured on Windows with three other hosts. It is off at first.
+- **Figures that keep up**: on Windows and Linux, with the panel open, what the disk of this computer moves goes at the refresh rate, up to once a second, and not every 20 seconds. So do the temperature of the processor on Windows, and that of an NVIDIA GPU and its watts in a computer without a battery.
 
 ## 0.2.0
 
