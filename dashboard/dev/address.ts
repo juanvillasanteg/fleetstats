@@ -15,7 +15,9 @@
 //           what a person chooses in the panel, when it is not what it starts with (prefs.ts)
 //   peaks=1 how high each bar got is drawn over it
 //   unit    fahrenheit: the plugin's settings in Orca say so
-//   bar     off, or all: what they say of the status bar, when it is not this computer
+//   bar     off, or all: what they say of the status bar, when it is not the hosts that are chosen
+//   in      each of those, in their order, by its id; and after it `gpu`, for that too, and its name there:
+//           `in=local&in=wsl+gpu+Penguin`. none: none is. This computer when absent
 //   save    refused: Orca does not let them be changed
 //   links   none: Orca cannot open a page in the browser
 //   over    settings; add: how to see more of the host of `page` with the plugin, or with no page how to add
@@ -28,7 +30,7 @@
 //   broken  error or silent: the worker fails, or never answers; never the one of this computer
 //   wait    always, or how many seconds the worker takes to answer as it starts: the panel waits for as
 //           many hosts as there are
-import { statusBarShows, type StatusBarShows } from '../../src/status-bar-shows.ts'
+import { barHosts, statusBarShows, type BarHost, type StatusBarShows } from '../../src/status-bar-shows.ts'
 import { DEFAULTS, loadPrefs, type Prefs } from '../src/data/prefs.ts'
 import { POWERS, TRIES, type FakeOptions, type Power, type Try } from './fake-orca.ts'
 import { SCENES, type Scene } from './samples.ts'
@@ -57,10 +59,19 @@ export type Address = {
   aliases: 'none' | null
   fahrenheit: boolean
   statusBar: StatusBarShows
+  barHosts: BarHost[]
   refuses: boolean
   links: boolean
   prefs: Prefs
 }
+
+/** `wsl gpu Penguin`: the id of a host in the status bar and, if they are there, its GPU and its name. */
+function hostIn(text: string): unknown {
+  const [id, ...rest] = text.split(' ')
+  const gpu = rest[0] === 'gpu'
+  return { id, gpu, name: rest.slice(gpu ? 1 : 0).join(' ') }
+}
+const written = ({ id, gpu, name }: BarHost): string => [id, gpu && 'gpu', name].filter(Boolean).join(' ')
 
 export function readAddress(search: string): Address {
   const query = new URLSearchParams(search)
@@ -95,6 +106,7 @@ export function readAddress(search: string): Address {
     aliases: query.get('aliases') === 'none' ? 'none' : null,
     fahrenheit: query.get('unit') === 'fahrenheit',
     statusBar: statusBarShows(query.get('bar')),
+    barHosts: barHosts(query.has('in') ? query.getAll('in').filter((one) => one !== 'none').map(hostIn) : null),
     refuses: scene !== 'real' && query.get('save') === 'refused',
     links: scene === 'real' || query.get('links') !== 'none',
     // The panel's own rules say what of it is understood.
@@ -103,7 +115,7 @@ export function readAddress(search: string): Address {
 }
 
 /** The address that says this. What is as it starts is left out, but for the scene. */
-export function writeAddress({ scene, theme, width, height, live, power, broken, wait, over, write, try: tried, aliases, fahrenheit, statusBar, refuses, links, prefs }: Address): string {
+export function writeAddress({ scene, theme, width, height, live, power, broken, wait, over, write, try: tried, aliases, fahrenheit, statusBar, barHosts, refuses, links, prefs }: Address): string {
   const query = new URLSearchParams({ scene })
   if (theme !== 'dark') query.set('theme', theme)
   if (width !== WIDTH) query.set('width', String(width))
@@ -118,6 +130,8 @@ export function writeAddress({ scene, theme, width, height, live, power, broken,
   for (const id of prefs.order) query.append('order', id)
   if (fahrenheit) query.set('unit', 'fahrenheit')
   if (statusBar !== 'local') query.set('bar', statusBar)
+  const chosen = barHosts.length ? barHosts.map(written) : ['none']
+  if (chosen.join('&') !== 'local') for (const one of chosen) query.append('in', one)
   if (refuses) query.set('save', 'refused')
   if (!links) query.set('links', 'none')
   if (!live) query.set('live', '0')

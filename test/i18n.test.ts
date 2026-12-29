@@ -4,7 +4,7 @@ import { DEFAULT_HEALTH, assessHealth, memorySummary } from '../src/health.ts'
 import { WorkerLanguage, osLocales } from '../src/language.ts'
 import { mergeMachine } from '../src/merge.ts'
 import { readSettings } from '../src/settings.ts'
-import { statusBarView } from '../src/status-bar.ts'
+import { statusBarView, type StatusBarItem } from '../src/status-bar.ts'
 import type { MachineState } from '../src/model.ts'
 import { AUTO, chooseLanguage, language, matchLocale, setLanguage, SOURCE, t } from '../src/i18n.ts'
 import { LOCALES } from '../src/locales/index.ts'
@@ -233,7 +233,7 @@ describe('the worker in Chinese', () => {
   }
 
   test('the status bar says it in Chinese, and in English again after', () => {
-    const view = (...machines: MachineState[]) => statusBarView(machines, { shows: 'all', listed: true })
+    const view = (...machines: MachineState[]) => statusBarView(machines, { shows: 'all', chosen: [], listed: true, now: 0 }) as StatusBarItem
     const zh = inLanguage('zh-CN', () => view(machine('a', 10), machine('b', 99, 'Build Box')))
     assert.equal(zh.text, 'Build Box CPU 99%')
     assert.ok(zh.tooltip.includes('Build Box：严重（CPU 99% ≥ 95%）'), zh.tooltip)

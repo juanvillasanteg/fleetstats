@@ -27,6 +27,7 @@
 // has not been judged yet (a read returns every beacon since the last), and each diagnostics answer
 // that a machine's memory comes from. A machine whose memory is elevated is read about every 15 s
 // with no panel open (watch mode); one that stops answering while it is elevated is marked `lost`.
+// So is one that the status bar tells of (`inBar`), for its figures there to be of now.
 import type { LostEvent, MemoryReading } from './alerts.ts'
 import {
   assessBeacon,
@@ -144,7 +145,7 @@ const CLOCK_STEP_MS = BEACON_INTERVAL_MS * BEACON_STALE_INTERVALS
 /** While no panel is open, a machine whose memory is elevated (src/health.ts `memoryElevated`) has
  *  the read that carries its memory (its beacon, or its diagnostics) made about this often, and a
  *  failed one retried from this often, so an alert, or "stopped answering", comes without waiting
- *  for the slow interval (watch mode). */
+ *  for the slow interval (watch mode). So is one that the status bar tells of (`hurryBar`). */
 export const ALERT_READ_MS = 15_000
 /** On the first read of a machine's log, only beacons this recent are judged for alerts; the rest
  *  are older than anything this desktop could have told. */
@@ -189,6 +190,8 @@ export type PollerDeps = {
   /** True while slow-mode results would go unused (background monitoring off, or no status bar):
    *  no CLI calls then until a panel heartbeats. */
   idleWhenSlow?: () => boolean
+  /** Whether the status bar tells of machine `id`, or may soon. */
+  inBar?: (id: string) => boolean
   onChange?: () => void
   /** One new reading of a machine's memory: a sample of this computer, a beacon not judged
    *  before, or a diagnostics answer that its memory comes from. Each is handed on once; re-merges
@@ -724,7 +727,10 @@ export class FleetPoller {
     const now = this.deps.now()
     if (this.lastTickAt !== null && now - this.lastTickAt > TICK_GAP_MS) this.resumedAt = now
     this.lastTickAt = now
-    for (const slot of [...this.slots.values()]) this.reassessBeacon(slot, now)
+    for (const slot of [...this.slots.values()]) {
+      this.reassessBeacon(slot, now)
+      this.hurryBar(slot, now)
+    }
     const fast = this.mode(now) === 'fast'
     if (!fast && this.deps.idleWhenSlow?.()) return
     if (this.readingAt !== null && now - this.readingAt > TICK_GAP_MS) this.startOver(now)
@@ -862,10 +868,11 @@ export class FleetPoller {
 
   /** The wait before retrying a failing read: the interval, doubling with each failure. In watch
    *  mode with no panel open it starts from ALERT_READ_MS, so a machine that stopped answering
-   *  while short of memory is tried again soon. */
+   *  while short of memory is tried again soon, and so is one that the status bar tells of. */
   private backoff(failures: number, now: number, slot?: Slot): number {
     const interval = slot ? this.cliIntervalOf(slot, now) : this.intervalMs(now)
-    const base = slot?.watch && slot.kind === 'remote' && !this.watches(slot.id, now) ? Math.min(interval, ALERT_READ_MS) : interval
+    const isSoon = slot?.kind === 'remote' && (slot.watch || this.isInBar(slot)) && !this.watches(slot.id, now)
+    const base = isSoon ? Math.min(interval, ALERT_READ_MS) : interval
     return Math.min(MAX_BACKOFF_MS, base * 2 ** Math.max(0, failures - 1))
   }
 
@@ -1739,14 +1746,31 @@ export class FleetPoller {
     slot.cores.add(loads, at, this.gapOf(slot))
   }
 
-  /** Memory just became elevated: with no panel showing the machine, the read that carries it
-   *  comes about every ALERT_READ_MS from its last one, starting now rather than at the slow
-   *  interval. */
+  /** With no panel showing the machine, and while it answers, `feed` comes no later than `every` from its last read. */
+  private keepWithin(slot: Slot, feed: 'diag' | 'beacon', every: number, now: number): void {
+    if (this.watches(slot.id, now) || slot.failures > 0 || (feed === 'beacon' && slot.logFailures > 0)) return
+    this.sooner(slot, feed, ((feed === 'diag' ? slot.diagAt : slot.logReadAt) ?? now) + every)
+  }
+
+  /** Memory just became elevated: the read that carries it comes about every ALERT_READ_MS from its last one, starting now
+   *  rather than at the slow interval. */
   private hurryAlertFeed(slot: Slot, now: number): void {
-    if (this.watches(slot.id, now) || slot.failures > 0) return
     const feed = this.alertFeed(slot)
-    if (feed === 'diag') this.sooner(slot, 'diag', (slot.diagAt ?? now) + ALERT_READ_MS)
-    else if (feed === 'beacon' && slot.logFailures === 0) this.sooner(slot, 'beacon', (slot.logReadAt ?? now) + ALERT_READ_MS)
+    if (feed) this.keepWithin(slot, feed, ALERT_READ_MS, now)
+  }
+
+  /** This computer reads itself often enough. */
+  private isInBar(slot: Slot): boolean {
+    return slot.kind === 'remote' && this.deps.inBar?.(slot.id) === true
+  }
+
+  /** The same of a machine that the status bar tells of, whenever it came there. Each read that is not over SSH starts a
+   *  process here, so its diagnostics, which beside a live beacon only say its memory, come less often; and its log, no
+   *  more than any other once nothing is written in it. */
+  private hurryBar(slot: Slot, now: number): void {
+    if (!this.isInBar(slot)) return
+    this.keepWithin(slot, 'diag', (slot.beaconFresh ? 3 : 1) * ALERT_READ_MS, now)
+    if (slot.quietReads < QUIET_READS_BEFORE_NEXT_COPY) this.keepWithin(slot, 'beacon', ALERT_READ_MS, now)
   }
 
   /** This computer read its process list. */

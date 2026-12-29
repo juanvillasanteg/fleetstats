@@ -733,8 +733,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     on({ live: false }, async (page) => {
       const kept = (): Promise<unknown> => page.evaluate(() => window.fake.orca.settings.get('statusBar'))
       await pressSettings(page)
-      assert.deepEqual(await says(page), ['Off false', 'This computer true', 'All hosts false'])
-      for (const [name, value] of [['All hosts', 'all'], ['Off', 'off'], ['This computer', 'local']] as const) {
+      assert.deepEqual(await says(page), ['Off false', 'Chosen true', 'All hosts false'])
+      for (const [name, value] of [['All hosts', 'all'], ['Off', 'off'], ['Chosen', 'local']] as const) {
         await sayInBar(page, name)
         await barIs(page, name)
         assert.deepEqual([await kept(), (await says(page)).filter((text) => text.endsWith('true'))], [value, [`${name} true`]])
@@ -742,7 +742,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.equal('statusBar' in (await saved(page)), false)
       await page.evaluate(() => window.fake.orca.settings.set('statusBar', 'off'))
       await barIs(page, 'Off')
-      assert.deepEqual(await says(page), ['Off true', 'This computer false', 'All hosts false'], 'changed in Orca, or in another panel')
+      assert.deepEqual(await says(page), ['Off true', 'Chosen false', 'All hosts false'], 'changed in Orca, or in another panel')
     }))
 
   test('and what Orca does not keep is not chosen, which is said there and not beside another', () =>
@@ -751,9 +751,277 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await sayInBar(page, 'Off')
       const said = page.getByText('Orca did not save it')
       await said.waitFor()
-      assert.deepEqual(await says(page), ['Off false', 'This computer false', 'All hosts true'])
+      assert.deepEqual(await says(page), ['Off false', 'Chosen false', 'All hosts true'])
       assert.deepEqual([await said.count(), await page.locator('section', { has: said }).locator('h2').innerText()], [1, 'Status bar'])
     }))
+
+  /** The hosts of the status bar in the settings: their rows, what the sample says and what Orca has kept of them. */
+  const barCard = (page: Page): Locator => page.locator('[data-layer="settings"] .card', { has: page.getByRole('group', { name: 'Status bar' }) })
+  const barRow = (page: Page, id: string): Locator => barCard(page).locator(`li[data-id="${id}"]`)
+  const barRows = (page: Page): Promise<string[]> => barCard(page).locator('li').evaluateAll((all) => all.map((one) => (one as HTMLElement).dataset.id!))
+  const sample = async (page: Page): Promise<string> => seen(barCard(page).locator('.bar'))
+  const inBar = (page: Page): Promise<unknown> => page.evaluate(() => window.fake.orca.settings.get('statusBarHosts'))
+  const addHost = (page: Page): Locator => barCard(page).getByRole('button', { name: 'Add a host', exact: true })
+  const BAR = '[{"id":"local"},{"id":"wsl"}]'
+  /** With this computer and another in it. */
+  const two = (shown: Shown = {}): Shown => ({ live: false, barHosts: JSON.parse(BAR), ...shown })
+  /** From the middle of a row, or of something in it, down past the other one, or up. */
+  async function dragRow(page: Page, what: Locator, by: number): Promise<void> {
+    await what.scrollIntoViewIfNeeded()
+    const box = (await what.boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + by, { steps: 8 })
+  }
+
+  test('a host is added to the status bar from a menu with all of them, each with its logo, and is seen in the sample at once', () =>
+    on({ live: false, scene: 'ten' }, async (page) => {
+      await pressSettings(page)
+      assert.deepEqual([await barRows(page), await sample(page), await inBar(page) ?? null], [['local'], '34% · 61%', null], 'this computer, for who has chosen nothing')
+      await addHost(page).click()
+      const items = page.getByRole('menu').getByRole('menuitem')
+      const names = await items.allInnerTexts()
+      assert.deepEqual([names.length, await items.locator('.system-icon').count(), names.some((name) => name.includes('This computer'))], [9, 9, false])
+      assert.match(names[0]!, /^\S+\s+WSL$/)
+      await items.nth(1).click()
+      await barCard(page).locator('li').nth(1).waitFor()
+      assert.match(await sample(page), /^34% · 61% \| \S+ 64% · 48%$/)
+      const [, id] = await barRows(page)
+      assert.deepEqual(await inBar(page), [{ id: 'local' }, { id, was: names[1]!.trim() }])
+      assert.equal(await addHost(page).count(), 0, 'two are the most there can be')
+      assert.ok(await hasFocus(barRow(page, id!).locator('.pen')), 'and the focus is in what has come')
+      assert.equal('statusBarHosts' in (await saved(page)), false, 'Orca keeps it, and the panel no copy of it')
+    }))
+
+  test('with only one host more there is no menu, and with none nothing to add', async () => {
+    await on({ live: false, scene: 'three' }, async (page) => {
+      await page.evaluate(() => window.fake.change((all) => all.slice(0, 2)))
+      await pressSettings(page)
+      await addHost(page).click()
+      await barRow(page, 'wsl').waitFor()
+      assert.equal(await page.getByRole('menu').count(), 0)
+    })
+    await on({ live: false, scene: 'one' }, async (page) => {
+      await pressSettings(page)
+      assert.deepEqual([await barRows(page), await addHost(page).count()], [['local'], 0])
+      await barRow(page, 'local').getByRole('button', { name: /^Take/ }).click()
+      await addHost(page).click()
+      assert.deepEqual(await barRows(page), ['local'])
+    })
+  })
+
+  test('any can be taken out, also the last one, which is kept as a choice; the keyboard is then on what adds one', () =>
+    on(two(), async (page) => {
+      await pressSettings(page)
+      for (const [name, left, says] of [['This computer', ['wsl'], 'desk-wsl 34% · 61%'], ['desk-wsl', [], 'Only when a host is over a limit']] as const) {
+        await barCard(page).getByRole('button', { name: `Take ${name} out of the status bar` }).press('Enter')
+        await drawn(page)
+        assert.deepEqual([await barRows(page), await sample(page), await focused(page) === 'BUTTON' && await hasFocus(addHost(page))], [left, says, true], name)
+      }
+      assert.deepEqual(await inBar(page), [])
+      await page.keyboard.press('Enter')
+      await page.keyboard.press('ArrowDown')
+      await page.keyboard.press('Enter')
+      await barRow(page, 'wsl').waitFor()
+      assert.deepEqual(await barRows(page), ['wsl'], 'in the order that they are added')
+      assert.ok(await hasFocus(addHost(page)), 'one more can be')
+    }))
+
+  test('the GPU goes on and off where the host tells how busy it is, and is not there where it does not', () =>
+    on({ live: false, barHosts: [{ id: 'wsl' }, { id: 'linux-amd' }] }, async (page) => {
+      await pressSettings(page)
+      const gpu = (id: string): Locator => barRow(page, id).getByRole('button', { name: /^GPU of/ })
+      assert.deepEqual([await gpu('wsl').count(), await gpu('linux-amd').getAttribute('aria-pressed'), await gpu('linux-amd').getAttribute('aria-label')], [0, 'false', 'GPU of render-box'])
+      await gpu('linux-amd').click()
+      assert.deepEqual([await gpu('linux-amd').getAttribute('aria-pressed'), await sample(page), await inBar(page)], ['true', 'desk-wsl 34% · 61% | render-box 64% · 48% · GPU 97%', [{ id: 'wsl' }, { id: 'linux-amd', gpu: true }]])
+      await gpu('linux-amd').press('Space')
+      assert.deepEqual([await sample(page), await inBar(page)], ['desk-wsl 34% · 61% | render-box 64% · 48%', [{ id: 'wsl' }, { id: 'linux-amd' }]])
+    }))
+
+  test('each can have a name only for the bar, this computer too, which has none until it is written', () =>
+    on(two(), async (page) => {
+      await pressSettings(page)
+      const pen = (name: string): Locator => barCard(page).getByRole('button', { name: `Name of ${name} in the status bar` })
+      const field = barCard(page).getByRole('textbox', { name: 'Name', exact: true })
+      await pen('This computer').press('Enter')
+      assert.deepEqual(await field.evaluate((input: HTMLInputElement) => [input.value, input.placeholder, input === document.activeElement]), ['', 'No name', true])
+      await page.keyboard.type('me')
+      await page.keyboard.press('Enter')
+      await field.waitFor({ state: 'detached' })
+      await drawn(page)
+      assert.ok(await hasFocus(pen('This computer')))
+      assert.deepEqual([await sample(page), await barRow(page, 'local').locator('b').innerText()], ['me 34% · 61% | desk-wsl 64% · 48%', 'This computer'])
+      await pen('desk-wsl').click()
+      assert.deepEqual(await field.evaluate((input: HTMLInputElement) => [input.value, input.placeholder]), ['desk-wsl', 'desk-wsl'])
+      await field.fill('x'.repeat(60))
+      await page.keyboard.press('Enter')
+      await field.waitFor({ state: 'detached' })
+      assert.match(await sample(page), /^me 34% · 61% \| x{22} 64% · 48%$/, 'no longer than it can be there')
+      await pen('desk-wsl').click()
+      await field.fill('Pen')
+      await page.keyboard.press('Escape')
+      assert.deepEqual([await layers(page), await inBar(page)], [['settings'], [{ id: 'local', name: 'me' }, { id: 'wsl', name: 'x'.repeat(22) }]])
+      for (const name of ['This computer', 'desk-wsl']) {
+        await pen(name).click()
+        await field.fill('')
+        await page.keyboard.press('Enter')
+        await field.waitFor({ state: 'detached' })
+      }
+      assert.deepEqual([await sample(page), await inBar(page)], ['34% · 61% | desk-wsl 64% · 48%', JSON.parse(BAR)])
+      assert.equal(await page.evaluate(() => window.fake.requests.filter(({ name }) => name === 'fleet.rename').length), 0, 'in the panel each is called as it was')
+    }))
+
+  test('a row is dragged to the place of the other, and Escape puts it back; what is pressed in it does not move it', () =>
+    on(two({ calm: false }), async (page) => {
+      await pressSettings(page)
+      await settled(page)
+      assert.equal(await barCard(page).locator('button.grip').count(), 2)
+      for (const [from, by, order] of [[barRow(page, 'local').locator('b'), 34, ['wsl', 'local']], [barRow(page, 'local').locator('button.grip'), -34, ['local', 'wsl']]] as const) {
+        await dragRow(page, from, by)
+        assert.match((await barRow(page, 'wsl').getAttribute('style'))!, /translateY\(-?\d/)
+        await page.mouse.up()
+        await page.waitForFunction(() => !document.querySelector('.lifted'))
+        assert.deepEqual([await barRows(page), ((await inBar(page)) as { id: string }[]).map(({ id }) => id)], [order, order])
+      }
+      await dragRow(page, barRow(page, 'local').locator('b'), 34)
+      await page.keyboard.press('Escape')
+      await page.waitForFunction(() => !document.querySelector('.lifted'))
+      await page.mouse.up()
+      assert.deepEqual([await barRows(page), await layers(page)], [['local', 'wsl'], ['settings']], 'and the settings are still open')
+      for (const what of ['.gpu', '.pen', '.out']) {
+        await dragRow(page, barRow(page, 'local').locator(what), 34)
+        assert.equal(await page.locator('.lifted').count(), 0, what)
+        await page.mouse.up()
+      }
+      await barRow(page, 'local').locator('.pen').click()
+      await dragRow(page, barRow(page, 'local').locator('input'), 34)
+      assert.equal(await page.locator('.lifted').count(), 0, 'nor writing its name')
+      await page.mouse.up()
+      assert.deepEqual(await barRows(page), ['local', 'wsl'])
+      await page.keyboard.press('Escape')
+      await barRow(page, 'wsl').locator('.out').click()
+      assert.equal(await barCard(page).locator('button.grip').count(), 0, 'one alone has nowhere to go')
+    }))
+
+  test('a finger moves a row by its grip, and anywhere else it scrolls', () =>
+    on(two({ height: 500 }), async (page) => {
+      await pressSettings(page)
+      await barCard(page).scrollIntoViewIfNeeded()
+      const touch = await page.context().newCDPSession(page)
+      const swipe = async (what: Locator, by: number): Promise<void> => {
+        const box = (await what.boundingBox())!
+        const at = (y: number) => [{ x: box.x + box.width / 2, y: box.y + box.height / 2 + y }]
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(0) })
+        for (let step = 1; step <= 8; step += 1) await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at((by * step) / 8) })
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+        await page.waitForFunction(() => !document.querySelector('.lifted'))
+      }
+      const scrolled = (): Promise<number> => page.locator('[data-layer="settings"] .scroll').evaluate((one) => one.scrollTop)
+      const before = await scrolled()
+      await swipe(barRow(page, 'local').locator('button.grip'), 34)
+      assert.deepEqual([await barRows(page), await scrolled()], [['wsl', 'local'], before])
+      await swipe(barRow(page, 'wsl').locator('b'), 34)
+      assert.deepEqual(await barRows(page), ['wsl', 'local'])
+    }))
+
+  test('Alt and the arrows move a row from any of its buttons, and so does pressing its grip; it is said where it is', () =>
+    on(two({ calm: false }), async (page) => {
+      await pressSettings(page)
+      const where = (host: string, position: number): Promise<void> => barCard(page).getByRole('status').getByText(`${host}, position ${position} of 2`, { exact: true }).waitFor({ state: 'attached' })
+      const pen = barRow(page, 'local').locator('.pen')
+      await pen.press('Alt+ArrowDown')
+      await where('This computer', 2)
+      assert.deepEqual([await barRows(page), await hasFocus(pen)], [['wsl', 'local'], true])
+      await pen.press('Alt+ArrowDown')
+      assert.deepEqual(await barRows(page), ['wsl', 'local'], 'the last one stays the last')
+      const grip = barCard(page).getByRole('button', { name: 'Move desk-wsl' })
+      assert.deepEqual([await grip.getAttribute('aria-keyshortcuts'), await grip.getAttribute('title')], ['Alt+ArrowUp Alt+ArrowDown', 'Alt and the up or down arrow move it'])
+      await grip.press('Enter')
+      await where('desk-wsl', 2)
+      assert.deepEqual([await barRows(page), await hasFocus(grip), await sample(page)], [['local', 'wsl'], true, '34% · 61% | desk-wsl 64% · 48%'])
+      await settled(page)
+      await grip.click()
+      assert.deepEqual(await barRows(page), ['local', 'wsl'], 'a mouse that only presses it moves nothing')
+      // In the field of its name they are of who writes.
+      await pen.click()
+      await page.keyboard.press('Alt+ArrowDown')
+      assert.deepEqual(await barRows(page), ['local', 'wsl'])
+    }))
+
+  test('what Orca does not keep is as it was, and that is said; what changes in Orca or in another panel is seen', () =>
+    on(two({ refuses: true }), async (page) => {
+      await pressSettings(page)
+      const before = [await barRows(page), await sample(page)]
+      const refused = barCard(page).getByRole('status').getByText('Orca did not save it. Try again in a moment.')
+      for (const act of [() => barRow(page, 'wsl').locator('.out').click(), () => barRow(page, 'local').locator('.gpu').click(), () => barRow(page, 'wsl').locator('.pen').press('Alt+ArrowUp')]) {
+        await act()
+        await refused.waitFor()
+        assert.deepEqual([await barRows(page), await sample(page)], before)
+      }
+      await barRow(page, 'wsl').locator('.pen').click()
+      await page.keyboard.type('Pen')
+      await page.keyboard.press('Enter')
+      await barRow(page, 'wsl').getByText('Orca did not save it', { exact: true }).waitFor()
+      assert.equal(await barCard(page).getByRole('textbox').inputValue(), 'Pen')
+      await page.keyboard.press('Escape')
+      await page.evaluate(() => void (window.fake.settings.refuses = false))
+      await barRow(page, 'local').locator('.gpu').click()
+      await refused.waitFor({ state: 'detached' })
+      await page.evaluate(() => window.fake.orca.settings.set('statusBarHosts', [{ id: 'linux-amd' }]))
+      await barRow(page, 'linux-amd').waitFor()
+      assert.deepEqual([await barRows(page), await sample(page)], [['linux-amd'], 'render-box 34% · 61%'])
+    }))
+
+  test('one that Orca does not have now keeps its row, which says so, and is as it was when it comes back', () =>
+    on({ live: false, barHosts: [{ id: 'local' }, { id: 'linux-amd', gpu: true, was: 'render-box' }] }, async (page) => {
+      await pressSettings(page)
+      const leave = (gone: boolean): Promise<void> => page.evaluate((gone) => {
+        const all = (window as unknown as { all?: MachineView[] })
+        window.fake.change((machines) => (gone ? (all.all = machines).filter(({ id }) => id !== 'linux-amd') : all.all!))
+      }, gone)
+      const row = async (): Promise<string> => seen(barRow(page, 'linux-amd'))
+      assert.deepEqual([await row(), await sample(page)], ['Linux render-box GPU', '34% · 61% | render-box 64% · 48% · GPU 97%'])
+      await leave(true)
+      await barRow(page, 'linux-amd').getByText('Not in Orca').waitFor()
+      assert.deepEqual([await row(), await sample(page), await barRow(page, 'linux-amd').locator('.system-icon').count()], ['render-box Not in Orca', '34% · 61%', 0])
+      await leave(false)
+      await barRow(page, 'linux-amd').getByText('Not in Orca').waitFor({ state: 'detached' })
+      assert.equal(await sample(page), '34% · 61% | render-box 64% · 48% · GPU 97%')
+    }))
+
+  test('and nothing of it is cut or sticks out at any width, in either theme, with the longest names', async () => {
+    const LONG = 'render-farm-second-floor-02'
+    const states: [string, Shown, ((page: Page) => Promise<unknown>)?][] = [
+      ['two with their GPU', { barHosts: [{ id: 'local', gpu: true, name: LONG }, { id: 'linux-amd', gpu: true, name: LONG.replace('02', '03') }] }],
+      ['one that is missing', { barHosts: [{ id: 'gone', gpu: true, was: LONG }, { id: 'wsl' }] }],
+      ['none', { barHosts: [] }],
+      ['all of them', { statusBar: 'all' }],
+      ['a name that is refused', two({ refuses: true }), async (page) => {
+        await barRow(page, 'wsl').locator('.pen').click()
+        await page.keyboard.type('x')
+        await page.keyboard.press('Enter')
+        await barRow(page, 'wsl').getByText('Orca did not save it').waitFor()
+      }]
+    ]
+    for (const theme of ['dark', 'light'] as const) {
+      for (const [what, shown, act] of states) {
+        await on({ live: false, theme, ...shown }, async (page) => {
+          await page.evaluate((name) => window.fake.change((all) => all.map((one) => (one.id === 'linux-amd' ? { ...one, name } : one))), LONG)
+          await pressSettings(page)
+          await act?.(page)
+          await fits(page, 'settings', `${what}, ${theme}`)
+          for (const width of [240, 264, 406]) {
+            await resize(page, width)
+            // Every button is as big as a finger or a tired hand needs, but for the GPU, which is wide.
+            const sizes = await barCard(page).locator('li button').evaluateAll((all) => all.map((one) => one.getBoundingClientRect()).map(({ width, height }) => [width, height]))
+            assert.ok(sizes.every(([w, h]) => w! >= 16 && h! >= 20), `${what} at ${width}: ${sizes.join(' / ')}`)
+            const names = await barCard(page).locator('li b').evaluateAll((all) => all.map((one) => one.getBoundingClientRect().width))
+            assert.ok(names.every((w) => w >= 40), `${what} at ${width}: ${names.join(' ')}`)
+          }
+        })
+      }
+    }
+  })
 
   test('the alert of a disk is on until it is turned off there, which Orca keeps and the panel does not', () =>
     on({ live: false }, async (page) => {
@@ -803,7 +1071,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
           await group.getByRole('button').first().click()
         }
       }
-      assert.equal(await page.getByRole('button', { name: 'This computer', exact: true }).count(), 1, 'and is not read twice')
+      assert.equal(await page.getByRole('button', { name: 'Chosen', exact: true }).count(), 1, 'and is not read twice')
     }))
 
   const rateCard = (page: Page): Locator => page.locator('[data-layer="settings"] .card', { has: page.getByRole('group', { name: 'Refresh rate' }) })
@@ -966,28 +1234,30 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }
   })
 
-  test('the settings have a sample of what the status bar says, in a label of its size, and nothing moves with another or with none', () =>
+  test('the settings have a sample of what the status bar says, in a label of its size, and nothing before it moves with another or with none', () =>
     on({ scene: 'three', live: false, width: 264 }, async (page) => {
       await pressSettings(page)
       const card = '[data-layer="settings"] .card:has([aria-label="Status bar"])'
       const sample = page.locator(`${card} .sample`)
-      const before = await placesOf(page, '[data-layer="settings"] .card')
-      for (const [name, text, why] of [['All hosts', '3 hosts', /^A sample: how many there are/], ['This computer', '34% · 61%', /^A sample: how busy/]] as const) {
+      const above = (): Promise<number[][]> => placesOf(page, `[data-layer="settings"] :is(.card:has(~ .card [aria-label="Status bar"]), [aria-label="Status bar"] button)`)
+      const before = await above()
+      assert.ok(before.length > 8)
+      for (const [name, text, why] of [['All hosts', '3 hosts · desk-wsl CPU 64%', /^A sample: how many there are/], ['Chosen', '34% · 61%', /^A sample: how busy/]] as const) {
         await sayInBar(page, name)
         await barIs(page, name)
-        assert.deepEqual(await placesOf(page, '[data-layer="settings"] .card'), before, `${name}: nothing moves`)
+        assert.deepEqual(await above(), before, `${name}: nothing moves`)
         // The figures are of nobody: it says so to whoever points at it, and to a screen reader.
         assert.equal(await seen(sample), text)
         assert.equal(await page.locator(card).getByTitle(why).locator('.spoken', { hasText: new RegExp(why.source.slice(1)) }).count(), 1, name)
         const [buttons, label] = (await placesOf(page, `${card} :is(.segments, .sample)`)) as [number[], number[]]
-        assert.deepEqual([label[0], label[1]! > buttons[1]! + buttons[3]!, label[2]! < buttons[2]! / 2], [buttons[0], true, true], `${name}: at the left, under the buttons`)
+        assert.deepEqual([label[0], label[1]! > buttons[1]! + buttons[3]!, label[2]! < buttons[2]! * 0.8], [buttons[0], true, true], `${name}: at the left, under the buttons`)
         // It is no field to write in: no edge, and the ground of the page behind.
         const [ground, page_, edge] = await sample.evaluate((one) => [getComputedStyle(one).backgroundColor, getComputedStyle(one.closest('[data-layer]')!).backgroundColor, getComputedStyle(one).borderTopWidth])
         assert.deepEqual([ground, edge], [page_, '0px'])
       }
       await sayInBar(page, 'Off')
       await barIs(page, 'Off')
-      assert.deepEqual([await sample.count(), await placesOf(page, '[data-layer="settings"] .card')], [0, before], 'nor with none')
+      assert.deepEqual([await sample.count(), await above()], [0, before], 'nor with none')
     }))
 
   /** Every temperature in what is open, but for the settings: each figure with its unit, if it has one. */
@@ -3403,7 +3673,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('a name that was not kept, and is written again after pressing something else, is kept on going out of it', () =>
     on({ ...at('linux-amd'), scene: 'three', live: false }, async (page) => {
-      const row = (id: string): Locator => page.locator(`[data-layer="settings"] li[data-id="${id}"]`)
+      const row = (id: string): Locator => page.locator(`[data-layer="settings"] .hosts li[data-id="${id}"]`)
       const refused = (id: string): Promise<void> => row(id).getByText('Orca did not save it').waitFor()
       await answers(page, 'fleet.rename', { ok: false })
       await pressSettings(page)
@@ -6745,6 +7015,12 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       moves: ['overview section.card transform ended'],
       last: later,
       gone: '.lifted'
+    },
+    'the rows of the status bar change places with the keyboard': {
+      shown: { barHosts: [{ id: 'local' }, { id: 'wsl' }] },
+      first: pressSettings,
+      act: (page) => page.locator('[data-layer="settings"] li[data-id="local"] .out').press('Alt+ArrowDown'),
+      moves: ['settings li.row ended']
     },
     'cards change places with the keyboard': {
       act: (page) => page.locator('[data-id="local"] .who').press('Alt+ArrowDown'),

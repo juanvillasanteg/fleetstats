@@ -690,7 +690,7 @@ describe('what the status bar says', () => {
     await runFor(t, 10_000)
     assert.match(last(t).text!, /^\d+% · \d+%$/, 'this computer, when nobody has chosen')
     await choose(t, 'all')
-    assert.equal(last(t).text, '2 hosts')
+    assert.match(last(t).text!, /^2 hosts · this-desktop CPU \d+%$/)
     await choose(t, 'off')
     assert.deepEqual(last(t), { id: 'fleet', visible: false })
     await choose(t, 'local')
@@ -741,10 +741,10 @@ describe('what the status bar says', () => {
     t.cli.hold = false
     t.cli.release()
     await runFor(t, 5_000)
-    assert.equal(last(t).text, '1 host')
+    assert.match(last(t).text!, /^1 host · /)
     failing = false
     await runFor(t, 65_000)
-    assert.equal(last(t).text, '2 hosts')
+    assert.match(last(t).text!, /^2 hosts · /)
     await t.mounted.deactivate()
   })
 })

@@ -8,7 +8,7 @@ import { givenName } from '../../src/host-label.ts'
 import { addressOf, isSameTo, sshToIn } from '../../src/ssh-to.ts'
 import { renamed } from '../src/data/binding.ts'
 import { onWindows } from '../src/model/ssh.ts'
-import type { StatusBarShows } from '../../src/status-bar-shows.ts'
+import { STATUS_BAR_HOSTS, type BarHost, type StatusBarShows } from '../../src/status-bar-shows.ts'
 import { loadsAt, SixHours } from './six-hours.ts'
 import { fakeSettings } from './settings.ts'
 import { adaptersOf, ALIASES, gpusOf, healthOf, host, KINDS, PROBLEMS, processesFor, SCENES, THRESHOLDS, trafficFor, unread, type Scene } from './samples.ts'
@@ -47,6 +47,8 @@ export type FakeOptions = {
    *  be changed. */
   fahrenheit?: boolean
   statusBar?: StatusBarShows
+  /** The hosts that are chosen for it; nobody has chosen when absent. */
+  barHosts?: readonly BarHost[]
   refuses?: boolean
   /** The worker has not heard yet that a setting has changed: its readings say what there was. */
   behind?: boolean
@@ -71,7 +73,7 @@ function coresOf({ cpu, history }: MachineView): PackedCores | null {
   return ring.pack()
 }
 
-export function fakeOrca({ scene = 'three', power, every, live = true, old = false, broken, wait, step = 700, ssh = 'same', aliases = ALIASES, fahrenheit = false, statusBar = 'local', refuses, behind = false, opens }: FakeOptions = {}) {
+export function fakeOrca({ scene = 'three', power, every, live = true, old = false, broken, wait, step = 700, ssh = 'same', aliases = ALIASES, fahrenheit = false, statusBar = 'local', barHosts, refuses, behind = false, opens }: FakeOptions = {}) {
   const listeners = new Map<string, Set<(payload: unknown) => void>>()
   /** What the panel asked for, for the tests to look at. */
   const requests: { name: string; input: unknown }[] = []
@@ -87,7 +89,7 @@ export function fakeOrca({ scene = 'three', power, every, live = true, old = fal
   let before: MachineView[] = []
   let seq = 1
   let beat = 0
-  const settings = fakeSettings({ fahrenheit, statusBar }, refuses)
+  const settings = fakeSettings({ fahrenheit, statusBar, ...(barHosts && { [STATUS_BAR_HOSTS]: barHosts }) }, refuses)
   let timer: ReturnType<typeof setInterval> | undefined
 
   const chosen = new Map<string, SshTo>(machines.filter((machine) => machine.ssh).map(({ id, name }) => [id, { alias: aliases.find((alias) => name.replaceAll('-', '').startsWith(alias)) ?? name }]))

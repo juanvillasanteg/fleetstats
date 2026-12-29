@@ -1,6 +1,6 @@
 // The plugin's settings that the panel has too (dashboard/src/data/setting.ts): each is what Orca says that there
 // is, whoever changed it and in whatever order its answers come. Tried with the unit of the temperatures.
-import { assert, test } from 'orca/testing'
+import { assert, describe, test } from 'orca/testing'
 import { fakeSettings } from '../dashboard/dev/settings.ts'
 import { orcaSetting, type FrameSettings } from '../dashboard/src/data/setting.ts'
 import { statusBarShows } from '../src/status-bar-shows.ts'
@@ -124,4 +124,43 @@ test('one that is not a yes or a no is as the worker takes it, and each hears on
     await flush()
     assert.equal(told.at(-1), 'off')
   }
+})
+
+describe('one that is told at once', () => {
+  /** A setting whose changes Orca answers one by one, when it is told to: whether it keeps each. */
+  function slow() {
+    const orca = kept(1)
+    const answers: ((keeps: boolean) => void)[] = []
+    const told: (number | null)[] = []
+    const line = orcaSetting({ ...orca, set: (key, value) => new Promise<void>((resolve, reject) => answers.push((keeps) => (keeps ? void orca.set(key, value).then(resolve) : reject(new Error('no'))))) }, 'fahrenheit', Number, (value) => told.push(value), { atOnce: true })
+    return { orca, answers, told, ...line, now: () => told.at(-1) }
+  }
+
+  test('is as it was pressed before Orca has kept it, and nothing brings back what there was meanwhile', async () => {
+    const { orca, answers, told, choose, check, now } = slow()
+    await flush()
+    const first = choose(2)
+    const second = choose(3)
+    assert.deepEqual(told, [1, 2, 3])
+    check()
+    answers[0]!(true)
+    assert.equal(await first, true)
+    await flush()
+    assert.deepEqual([now(), orca.values.fahrenheit], [3, 2], 'the first one that is kept is not the last one that was pressed')
+    answers[1]!(true)
+    assert.equal(await second, true)
+    assert.deepEqual([now(), orca.values.fahrenheit], [3, 3])
+    await orca.set('fahrenheit', 5)
+    await flush()
+    assert.equal(now(), 5, 'and then Orca has the last word again')
+  })
+
+  test('is as it was when Orca does not keep it', async () => {
+    const { answers, choose, now } = slow()
+    await flush()
+    const pressed = choose(2)
+    assert.equal(now(), 2)
+    answers[0]!(false)
+    assert.deepEqual([await pressed, now()], [false, 1])
+  })
 })

@@ -227,14 +227,21 @@ export const en = {
   'settings.scale.core.label': 'Share of one core',
   'settings.statusBar': 'Status bar',
   'settings.statusBar.off': 'Off',
-  'settings.statusBar.local': 'This computer',
+  'settings.statusBar.local': 'Chosen',
   'settings.statusBar.all': 'All hosts',
-  // What it says there, in the words of src/locales (`status.hosts`) but with invented figures; and, for whoever points
-  // at it and for a screen reader, that it is a sample
-  'settings.statusBar.local.sample': '34% · 61%',
-  'settings.statusBar.local.why': 'A sample: how busy its CPU and memory are. A host that is over a limit takes their place.',
-  'settings.statusBar.all.sample': '3 hosts',
-  'settings.statusBar.all.why': 'A sample: how many there are. One that is over a limit takes that place.',
+  // For whoever points at what it says there, which has invented figures (model/bar.ts), and for a screen reader
+  'settings.statusBar.local.why': 'A sample: how busy the CPU and the memory of each one are. A host that is over a limit takes their place.',
+  'settings.statusBar.all.why': 'A sample: how many there are, and which one works the most. One that is over a limit takes that place.',
+  // As in src/locales (`status.hosts`)
+  'settings.statusBar.hosts': { one: '{count} host', other: '{count} hosts' },
+  // With none chosen, in its place
+  'settings.statusBar.none': 'Only when a host is over a limit',
+  'settings.statusBar.add': 'Add a host',
+  'settings.statusBar.move': 'Move {host}',
+  'settings.statusBar.gpu': 'GPU of {host}',
+  'settings.statusBar.name': 'Name of {host} in the status bar',
+  'settings.statusBar.noName': 'No name',
+  'settings.statusBar.remove': 'Take {host} out of the status bar',
   'settings.diskAlerts': 'Alert when a disk is nearly full',
   'settings.refused': 'Orca did not save it. Try again in a moment.',
   'settings.about.name': 'FleetStats',

@@ -4,7 +4,7 @@ import { readAddress, writeAddress } from '../dashboard/dev/address.ts'
 import { DEFAULTS } from '../dashboard/src/data/prefs.ts'
 
 test('an address that says nothing shows three invented hosts as the panel starts', () => {
-  const start = { scene: 'three', theme: 'dark', width: 406, height: null, live: true, power: null, broken: undefined, wait: undefined, over: null, write: null, try: null, aliases: null, fahrenheit: false, statusBar: 'local', refuses: false, links: true, prefs: DEFAULTS }
+  const start = { scene: 'three', theme: 'dark', width: 406, height: null, live: true, power: null, broken: undefined, wait: undefined, over: null, write: null, try: null, aliases: null, fahrenheit: false, statusBar: 'local', barHosts: [{ id: 'local' }], refuses: false, links: true, prefs: DEFAULTS }
   assert.deepEqual(readAddress(''), start)
   assert.deepEqual(readAddress('?scene=toString&theme=blue&width=9999&height=0&broken=yes&style=pie&rate=3&peaks=yes&part=cpu&over=all&try=toString&aliases=many&unit=kelvin&bar=some&power=wind&saving=now&save=maybe&links=all'), start, 'nor does one that makes no sense')
   assert.equal(writeAddress(readAddress('')), '?scene=three')
@@ -19,6 +19,9 @@ test('everything it says is written back', () => {
     '?scene=three&width=264&over=add',
     '?scene=three&over=settings&unit=fahrenheit&bar=off&save=refused&links=none',
     '?scene=ten&bar=all',
+    '?scene=three&over=settings&in=local&in=wsl+gpu+My+box&live=0',
+    '?scene=three&in=wsl+My+box',
+    '?scene=three&in=none',
     '?scene=three&power=battery&saving=battery',
     '?scene=three&power=ac&saving=always&rate=500',
     '?scene=ssh&page=basic&over=ssh&try=key-changed&aliases=none',

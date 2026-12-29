@@ -7,7 +7,7 @@
 // compiler is hammer, container is box, terminal is square-terminal, chat is message-circle, media is
 // circle-play, security is shield-check, machine is layers, files is folder, desktop is app-window,
 // service is settings, assistant is bot, vpn is waypoints, program is shapes, key is key-round, silent is
-// wifi-off, on is power, address is map-pin, waiting is hourglass.
+// wifi-off, on is power, address is map-pin, waiting is hourglass, grip is grip-vertical.
 import type { System } from '../model/fleet.ts'
 
 const MONITOR = '<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8m-4-4v4"/>'
@@ -40,6 +40,7 @@ export const ICONS = {
   play: '<path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/>',
   more: '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
   copy: '<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+  grip: '<circle cx="9" cy="12" r="1"/><circle cx="9" cy="5" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="19" r="1"/>',
   gauge: '<path d="m12 14l4-4M3.34 19a10 10 0 1 1 17.32 0"/>',
   leaf: '<path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8c0 5.5-4.78 10-10 10"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/>',
 

@@ -11,13 +11,16 @@
     /** The name that the host was given, if any, and what it goes by without that. */
     called: string | undefined
     own: string
+    /** What there is while nothing is written, where that is not `own`; and how long it can be. */
+    placeholder?: string
+    max?: number
     /** Keeps another, or an empty one for its own; false when it was not kept. */
     keep: (name: string) => Promise<boolean>
     /** The field is done with, or gone with its host or its page: it is said once, so what comes late closes no other.
      *  `focused`: it had the focus, which has nowhere to go. */
     onclose: (focused: boolean) => void
   }
-  let { called, own, keep, onclose }: Props = $props()
+  let { called, own, placeholder = own, max = TEXT_LIMITS.label, keep, onclose }: Props = $props()
 
   const before = untrack(() => called ?? own)
   let text = $state(before)
@@ -92,7 +95,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class={['naming', refused && 'refused']} bind:this={root} {onkeydown} onfocusin={() => (inside = true)} {onfocusout}>
   <div class="row">
-    <input type="text" aria-label={say('name.field')} autocomplete="off" autocapitalize="off" spellcheck="false" maxlength={TEXT_LIMITS.label} placeholder={own} readonly={busy} bind:value={text} {oninput} {@attach begin} />
+    <input type="text" aria-label={say('name.field')} autocomplete="off" autocapitalize="off" spellcheck="false" maxlength={max} {placeholder} readonly={busy} bind:value={text} {oninput} {@attach begin} />
     <button type="button" class="round keep" aria-label={say('name.keep')} onclick={save}><Icon name="check" /></button>
     <button type="button" class="round" aria-label={say('name.leave')} onclick={leave}><Icon name="close" /></button>
   </div>

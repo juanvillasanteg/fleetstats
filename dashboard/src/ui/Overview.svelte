@@ -4,7 +4,7 @@
   import type { Look } from '../charts/plan.ts'
   import type { Card, Part } from '../model/host.ts'
   import { say } from '../text/index.ts'
-  import { draggable, glide, movedTo } from './drag.ts'
+  import { draggable, moveBy, wayOf } from './drag.ts'
   import HostCard from './HostCard.svelte'
   import Icon from './Icon.svelte'
   import Menu from './Menu.svelte'
@@ -26,23 +26,17 @@
   const place = (before: string[], after: string[]): void => flushSync(() => panel.reorder(before, after))
 
   function onkeydown(event: KeyboardEvent): void {
-    const by = { ArrowUp: -1, ArrowDown: 1 }[event.key]
+    const by = wayOf(event)
     const id = (event.target as Element).closest<HTMLElement>('[data-id]')?.dataset.id
-    if (!event.altKey || !by || !id || panel.held) return
+    if (!by || !id || panel.held) return
     // The browser would scroll, even when nothing can be moved.
     event.preventDefault()
     if (!movable) return
-    const from = cards.findIndex((card) => card.id === id)
-    const to = from + by
-    const card = cards[from]
-    if (!card || !cards[to]) return
-    const focused = document.activeElement as HTMLElement
-    const ids = cards.map(({ id }) => id)
-    glide(list!, () => place(ids, movedTo(ids, from, to)))
-    // Moving a card in the page takes the focus from what is in it.
-    focused.focus({ preventScroll: true })
-    focused.closest('[data-id]')?.scrollIntoView({ block: 'nearest' })
-    spoken = say('fleet.moved', { host: card.name, position: to + 1, count: cards.length })
+    moveBy(list!, id, by, (before, after) => {
+      place(before, after)
+      const at = cards.findIndex((card) => card.id === id)
+      spoken = say('fleet.moved', { host: cards[at]!.name, position: at + 1, count: cards.length })
+    })
   }
 
   /** Whether the menu of the ways of a host is open or, with null, that of the button under them all. */

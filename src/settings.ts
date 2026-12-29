@@ -2,7 +2,7 @@
 // manifest, but values can still be out of range or in the wrong order.
 import { DEFAULT_HEALTH, DEFAULT_MEMORY_RULES, orderedThresholds, type HealthSettings, type MemoryRules } from './health.ts'
 import { areDiskAlertsOn, DISK_ALERTS } from './disk-alerts-setting.ts'
-import { statusBarShows, type StatusBarShows } from './status-bar-shows.ts'
+import { barHosts, STATUS_BAR_HOSTS, statusBarShows, type BarHost, type StatusBarShows } from './status-bar-shows.ts'
 
 export type FleetSettings = {
   /** How often hosts are read while a panel is open that has not said yet how often it wants them. */
@@ -15,6 +15,8 @@ export type FleetSettings = {
   cliPath: string | null
   beacon: boolean
   statusBar: StatusBarShows
+  /** The hosts that it says, when it says those. */
+  barHosts: BarHost[]
   /** Read machines on the slow interval while no panel is open (for the status bar, the history and the alerts). Off, they
    *  are read only while a panel is open here; the beacon is not affected. */
   backgroundMonitoring: boolean
@@ -37,6 +39,7 @@ export const DEFAULT_SETTINGS: FleetSettings = {
   cliPath: null,
   beacon: true,
   statusBar: 'local',
+  barHosts: barHosts(undefined),
   backgroundMonitoring: true,
   memoryAlerts: true,
   diskAlerts: true,
@@ -76,6 +79,7 @@ export function readSettings(raw: Record<string, unknown> | null | undefined): F
     cliPath,
     beacon: r.beacon !== false,
     statusBar: statusBarShows(r.statusBar),
+    barHosts: barHosts(r[STATUS_BAR_HOSTS]),
     backgroundMonitoring: r.backgroundMonitoring !== false,
     memoryAlerts: r.memoryAlerts !== false,
     diskAlerts: areDiskAlertsOn(r[DISK_ALERTS]),
