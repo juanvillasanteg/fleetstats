@@ -147,8 +147,9 @@ describe('a container, whose own disk is in no list of mounts', () => {
   })
 
   test('which is so only there: two disks of a size are two where one of them is its own', () => {
-    const twins = [volume('/', 1 * GB, 500 * GB, { main: true }), volume('/home', 1 * GB, 500 * GB)]
-    assert.deepEqual(low(machine('linux', disk(1 * GB, 500 * GB, twins))), [OWN, '/home'])
+    // Its own is as full as the other when it is read again.
+    const twins = [volume('/', 2 * GB, 500 * GB, { main: true }), volume('/home', 1 * GB, 500 * GB)]
+    assert.deepEqual(disksOf(machine('linux', disk(1 * GB, 500 * GB, twins))).map(({ name, isMain, low }) => [name, isMain, low]), [['/', true, true], ['/home', false, true]])
   })
 })
 
