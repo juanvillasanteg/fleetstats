@@ -22,7 +22,8 @@ import type { Watched } from './sampler.ts'
 import { SshHosts, type SshDeps } from './ssh-hosts.ts'
 import { sshToHere } from './ssh.ts'
 import { WorkerLanguage } from './language.ts'
-import { STATUS_BAR_ID, statusBarView, type StatusBarView } from './status-bar.ts'
+import { barOf, barWrites, joinedHost, saysNothing, STATUS_BAR, withoutHost, type BarHost } from './status-bar-shows.ts'
+import { StatusBar, STATUS_BAR_ID, type StatusBarView } from './status-bar.ts'
 // src/protocol.ts types `fleet.*` requests and posts; tsconfig includes it, nothing imports it.
 
 export const PLUGIN_ID = 'fleetstats'
@@ -149,7 +150,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   }
 
   let settings = readSettings(await orca.settings.get().catch(() => ({})))
-  const ssh = deps.ssh ? new SshHosts(deps.ssh, orca, { isThere: (id) => id === LOCAL_ID || (poller?.isPaired(id) ?? true), onChange: (id) => poller?.sshChanged(id), onCalled: () => renamed(), onTried: (id, problem) => poller?.sshTried(id, problem), onJoined: (from, to) => { traffic.move(from, to); diskAlerts.move(from, to) }, log: (message) => logOnce(message, message) }) : null
+  const ssh = deps.ssh ? new SshHosts(deps.ssh, orca, { isThere: (id) => id === LOCAL_ID || (poller?.isPaired(id) ?? true), onChange: (id) => poller?.sshChanged(id), onCalled: () => renamed(), onTried: (id, problem) => poller?.sshTried(id, problem), onJoined: (from, to) => { traffic.move(from, to); diskAlerts.move(from, to); void editBar((hosts) => joinedHost(hosts, from, to)) }, log: (message) => logOnce(message, message) }) : null
   // The status bar, alerts and health reasons are said in the panel's language: the setting, else
   // Orca's own language as a panel last reported it, else the operating system's.
   const language = new WorkerLanguage(deps.osLocales ?? (() => []))
@@ -172,6 +173,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   let lastStatus: StatusBarView | null = null
   let unavailableSince: number | null = null
   let nextStatusRetryAt = 0
+  const bar = new StatusBar()
   const headless = (): boolean => unavailableSince !== null && deps.now() - unavailableSince >= HEADLESS_AFTER_MS
   // Slow-mode reads feed the status bar, the alerts and the history of paired hosts: they go on with the item
   // turned off. With background monitoring off, or on a server with no status bar and nobody to alert, they
@@ -188,10 +190,9 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     if (statusTimer !== null) deps.clearTimeout(statusTimer)
     statusTimer = null
     if (!poller || (headless() && deps.now() < nextStatusRetryAt)) return
-    const { statusBar: shows, backgroundMonitoring } = settings
     // With a list that cannot be had, the hosts there are here are all that can be counted.
     const listed = poller.listed || poller.environmentError() !== null
-    const view: StatusBarView = shows === 'off' ? { visible: false } : statusBarView(shown().map((e) => e.state), { shows, listed, remotesPaused: !backgroundMonitoring && poller.mode() === 'slow' })
+    const view = bar.see(shown().map((e) => e.state), { bar: settings.bar, listed, now: deps.now(), remotesPaused: !settings.backgroundMonitoring && poller.mode() === 'slow' })
     if (lastStatus && JSON.stringify(lastStatus) === JSON.stringify(view)) return
     try {
       await orca.host.call('statusBar.update', { id: STATUS_BAR_ID, ...view })
@@ -207,6 +208,19 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       }
     }
   }
+  /** Changes which hosts the person has chosen for the status bar, when one of them is another from now on or they have
+   *  taken it out. What the panel has just kept is read first. */
+  const editBar = async (edit: (hosts: BarHost[]) => BarHost[]): Promise<void> => {
+    try {
+      const said = await orca.settings.get()
+      // The list as it is kept, also while it does not count because there is only the busiest.
+      const kept = barOf(said).on ? { ...said, [STATUS_BAR]: 'local' } : said
+      const before = barOf(kept)
+      for (const [key, value] of barWrites(kept, { ...before, hosts: edit(before.hosts) })) await orca.settings.set(key, value)
+    } catch {
+      logOnce('bar', 'the hosts of the status bar could not be written')
+    }
+  }
   /** Somebody is looking at what comes of it. */
   const renamed = (): void => {
     bridge?.notify()
@@ -214,7 +228,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   }
   const scheduleStatus = (): void => {
     // Once it is hidden there is nothing to say of any reading.
-    if (settings.statusBar === 'off' && lastStatus?.visible === false) return
+    if (saysNothing(settings.bar) && lastStatus?.visible === false) return
     if (statusTimer === null) statusTimer = deps.setTimeout(() => void pushStatus(), STATUS_BAR_DEBOUNCE_MS)
   }
 
@@ -323,6 +337,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       pluginIds: READ_PLUGIN_IDS,
       localProcessesAt: () => localListAt,
       idleWhenSlow,
+      inBar: (id) => bar.follows(id),
       onChange: () => {
         bridge?.notify()
         scheduleStatus()
@@ -500,8 +515,9 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       const isOnly = activePoller.stateOf(id)?.ssh?.only
       const ok = (await ssh?.remove(id)) ?? false
       if (ok) void traffic.forget(id)
-      // One that Orca has paired is still there, with the same disks.
+      // One that Orca has paired is still there, with the same disks, and in the status bar.
       if (ok && isOnly) void diskAlerts.forget(id)
+      if (ok && !activePoller.isPaired(id)) void editBar((hosts) => withoutHost(hosts, id))
       return { ok }
     }),
     // Of any host there is, on or off, and of one that Orca does not have any more: only what it is called changes.
@@ -520,13 +536,13 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       if (cli.error) logOnce('cli', cli.error)
       orcaVersion = null
     }
-    const { statusBar } = settings
+    const before = settings
     settings = next
     if (language.apply(next.language)) languageChanged()
     activePoller.updateSettings(next)
     syncPublishing()
     // Somebody is looking at what comes of it.
-    if (next.statusBar !== statusBar) {
+    if (JSON.stringify(next.bar) !== JSON.stringify(before.bar)) {
       lastStatus = null
       void pushStatus()
     }
@@ -654,7 +670,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   }
   activePoller.tick()
   // The item is there from Orca's start, as the manifest has it.
-  if (settings.statusBar === 'off') void pushStatus()
+  if (!settings.bar.on || !settings.bar.hosts.length) void pushStatus()
   else scheduleStatus()
 
   return {

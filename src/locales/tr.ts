@@ -18,6 +18,7 @@ export default {
     'state.connecting': 'bağlanıyor',
     'state.online': 'çevrimiçi',
     'state.offline': 'çevrimdışı',
+    'state.paused': 'duraklatıldı',
     'lost.stale': 'ölçümler kesildi',
     'lost.gone': 'yanıt vermiyor',
     'unit.seconds': '{n} sn',
@@ -46,6 +47,7 @@ export default {
 
     // --- status bar (src/status-bar.ts) ---------------------------------------------------------
     'status.cpu': 'CPU {pct}',
+    'status.gpu': 'GPU {pct}',
     'status.cpuEstimate': 'CPU ~{pct} (tahmini)',
     'status.memUnavailable': 'bellek kullanılamıyor',
     'status.mem': 'bellek {pct}',
@@ -56,14 +58,13 @@ export default {
     'status.levelWhy': '{level} ({why})',
     'status.named': '{name}: {what}',
     'status.hosts': { one: '{count} makine', other: '{count} makine' },
+    'status.hostsOf': { one: '{on}/{count} makine', other: '{on}/{count} makine' },
     'status.more': { one: '{count} makine daha', other: '{count} makine daha' },
     'status.moreInTrouble': ' ({count} tanesi sorunlu)',
-    'status.moreOffline': ' · {count} makine daha çevrimdışı',
-    'status.offline': ' · {count} çevrimdışı',
-    'status.lineNow': ' · şu an {cpu} · {mem}',
+    'status.moreWrong': ' · {count} makine daha',
+    'status.lineNow': ' · şu an {figures}',
     'status.lineLost': '{name}: {what} · son ölçüm: {summary}{now}',
     'status.lineState': '{name}: {state}',
-    'status.line': '{name}: {level} · {cpu} · {mem}',
     'status.paused': 'Eşleştirilmiş makineler yalnızca FleetStats açıkken okunur (arka planda izleme kapalı).',
 
     // --- memory alerts (src/alerts.ts) ----------------------------------------------------------

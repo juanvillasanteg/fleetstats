@@ -18,6 +18,7 @@ export default {
     'state.connecting': '連線中',
     'state.online': '線上',
     'state.offline': '離線',
+    'state.paused': '已暫停',
     'lost.stale': '讀數中斷',
     'lost.gone': '已無回應',
     'unit.seconds': '{n} 秒',
@@ -46,6 +47,7 @@ export default {
 
     // --- status bar (src/status-bar.ts) ---------------------------------------------------------
     'status.cpu': 'CPU {pct}',
+    'status.gpu': 'GPU {pct}',
     'status.cpuEstimate': 'CPU ~{pct}（估計）',
     'status.memUnavailable': '無法取得記憶體',
     'status.mem': '記憶體 {pct}',
@@ -56,14 +58,13 @@ export default {
     'status.levelWhy': '{level}（{why}）',
     'status.named': '{name} {what}',
     'status.hosts': { other: '{count} 台機器' },
+    'status.hostsOf': { other: '{on}/{count} 台機器' },
     'status.more': { other: '另有 {count} 台機器' },
     'status.moreInTrouble': '（其中 {count} 台有問題）',
-    'status.moreOffline': ' · 另有 {count} 台離線',
-    'status.offline': ' · {count} 台離線',
-    'status.lineNow': ' · 目前 {cpu} · {mem}',
+    'status.moreWrong': ' · 另有 {count} 台',
+    'status.lineNow': ' · 目前 {figures}',
     'status.lineLost': '{name}：{what} · 最後讀數：{summary}{now}',
     'status.lineState': '{name}：{state}',
-    'status.line': '{name}：{level} · {cpu} · {mem}',
     'status.paused': '只有在 FleetStats 開啟時才會讀取已配對的機器（背景監控已關閉）。',
 
     // --- memory alerts (src/alerts.ts) ----------------------------------------------------------

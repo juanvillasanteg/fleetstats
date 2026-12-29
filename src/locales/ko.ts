@@ -18,6 +18,7 @@ export default {
     'state.connecting': '연결 중',
     'state.online': '온라인',
     'state.offline': '오프라인',
+    'state.paused': '일시 중지됨',
     'lost.stale': '측정값 끊김',
     'lost.gone': '응답 없음',
     'unit.seconds': '{n}초',
@@ -46,6 +47,7 @@ export default {
 
     // --- status bar (src/status-bar.ts) ---------------------------------------------------------
     'status.cpu': 'CPU {pct}',
+    'status.gpu': 'GPU {pct}',
     'status.cpuEstimate': 'CPU ~{pct} (추정)',
     'status.memUnavailable': '메모리 정보 없음',
     'status.mem': '메모리 {pct}',
@@ -56,14 +58,13 @@ export default {
     'status.levelWhy': '{level} ({why})',
     'status.named': '{name} {what}',
     'status.hosts': { other: '머신 {count}대' },
+    'status.hostsOf': { other: '머신 {on}/{count}대' },
     'status.more': { other: '그 외 머신 {count}대' },
     'status.moreInTrouble': ' (그중 {count}대에 문제 있음)',
-    'status.moreOffline': ' · 그 외 {count}대 오프라인',
-    'status.offline': ' · {count}대 오프라인',
-    'status.lineNow': ' · 현재 {cpu} · {mem}',
+    'status.moreWrong': ' · 그 외 {count}대',
+    'status.lineNow': ' · 현재 {figures}',
     'status.lineLost': '{name}: {what} · 마지막 측정값: {summary}{now}',
     'status.lineState': '{name}: {state}',
-    'status.line': '{name}: {level} · {cpu} · {mem}',
     'status.paused': '페어링된 머신은 FleetStats가 열려 있을 때만 읽습니다(백그라운드 모니터링 꺼짐).',
 
     // --- memory alerts (src/alerts.ts) ----------------------------------------------------------

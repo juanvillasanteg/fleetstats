@@ -8,7 +8,6 @@ import { givenName } from '../../src/host-label.ts'
 import { addressOf, isSameTo, sshToIn } from '../../src/ssh-to.ts'
 import { renamed } from '../src/data/binding.ts'
 import { onWindows } from '../src/model/ssh.ts'
-import type { StatusBarShows } from '../../src/status-bar-shows.ts'
 import { loadsAt, SixHours } from './six-hours.ts'
 import { fakeSettings } from './settings.ts'
 import { adaptersOf, ALIASES, gpusOf, healthOf, host, KINDS, PROBLEMS, processesFor, SCENES, THRESHOLDS, trafficFor, unread, type Scene } from './samples.ts'
@@ -43,10 +42,10 @@ export type FakeOptions = {
   /** What comes of trying to connect, and the names there are in the SSH configuration. */
   ssh?: Try
   aliases?: string[]
-  /** What the plugin's settings in Orca say of the temperatures and of the status bar, and whether Orca lets them
+  /** What the plugin's settings in Orca say of the temperatures, and what else is in them; and whether Orca lets them
    *  be changed. */
   fahrenheit?: boolean
-  statusBar?: StatusBarShows
+  settings?: Record<string, unknown>
   refuses?: boolean
   /** The worker has not heard yet that a setting has changed: its readings say what there was. */
   behind?: boolean
@@ -71,7 +70,7 @@ function coresOf({ cpu, history }: MachineView): PackedCores | null {
   return ring.pack()
 }
 
-export function fakeOrca({ scene = 'three', power, every, live = true, old = false, broken, wait, step = 700, ssh = 'same', aliases = ALIASES, fahrenheit = false, statusBar = 'local', refuses, behind = false, opens }: FakeOptions = {}) {
+export function fakeOrca({ scene = 'three', power, every, live = true, old = false, broken, wait, step = 700, ssh = 'same', aliases = ALIASES, fahrenheit = false, settings: kept, refuses, behind = false, opens }: FakeOptions = {}) {
   const listeners = new Map<string, Set<(payload: unknown) => void>>()
   /** What the panel asked for, for the tests to look at. */
   const requests: { name: string; input: unknown }[] = []
@@ -87,7 +86,7 @@ export function fakeOrca({ scene = 'three', power, every, live = true, old = fal
   let before: MachineView[] = []
   let seq = 1
   let beat = 0
-  const settings = fakeSettings({ fahrenheit, statusBar }, refuses)
+  const settings = fakeSettings({ fahrenheit, ...kept }, refuses)
   let timer: ReturnType<typeof setInterval> | undefined
 
   const chosen = new Map<string, SshTo>(machines.filter((machine) => machine.ssh).map(({ id, name }) => [id, { alias: aliases.find((alias) => name.replaceAll('-', '').startsWith(alias)) ?? name }]))

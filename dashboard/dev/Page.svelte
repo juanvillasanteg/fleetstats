@@ -9,7 +9,9 @@
   import Segments from '../src/ui/Segments.svelte'
   import { TRIES } from './fake-orca.ts'
   import { HEIGHTS, readAddress, WIDTHS, writeAddress, type Address } from './address.ts'
-  import type { Asked, Told } from './frame.svelte.ts'
+  import type { StatusBarView } from '../../src/status-bar.ts'
+  import Icon from '../src/ui/Icon.svelte'
+  import type { Asked, InBar, Told } from './frame.svelte.ts'
 
   const SCENES: Record<Address['scene'], string> = {
     real: 'This computer, for real',
@@ -43,6 +45,7 @@
   let start = $state(writeAddress(readAddress(location.search)))
   let frame: HTMLIFrameElement | undefined = $state()
   let hosts: Told['hosts'] = $state.raw([])
+  let item: StatusBarView = $state.raw({ visible: false })
   /** The host that is open, once it is there: with no readings there is none. */
   const open = $derived(hosts.find(({ id }) => id === (shown.prefs.page ?? shown.prefs.panel?.host)))
   const host = $derived(open?.id ?? '')
@@ -69,11 +72,12 @@
     waiting = null
     ask(prefs)
   }
-  function onmessage({ origin, source, data }: MessageEvent<Told>): void {
+  function onmessage({ origin, source, data }: MessageEvent<Told | InBar>): void {
     if (origin !== location.origin || source !== frame?.contentWindow) return
+    if ('item' in data) return void (item = data.item)
     shown.prefs = { ...data.prefs, ...waiting }
     shown.fahrenheit = data.fahrenheit
-    shown.statusBar = data.statusBar
+    shown.bar = data.bar
     hosts = data.hosts
   }
 
@@ -162,6 +166,8 @@
     <iframe bind:this={frame} title="FleetStats" src="./frame.html{start}" style:width="{shown.width}px" style:height={shown.height && `${shown.height}px`} {onload}></iframe>
   {/key}
 </main>
+<!-- As in Orca, which has its own things there too. -->
+<footer>{#if item.visible}<span class={item.tone} title={item.tooltip}><Icon name="gauge" />{item.text}</span>{/if}</footer>
 
 <style>
   :global(:root) { color-scheme: dark; --bg: #1b1d21; --page: #26292e; --fg: #d6d9de; --muted: #9aa0a8; --hi: #fff; }
@@ -173,5 +179,9 @@
   select:disabled { opacity: .5; }
   header :global(button) { border: 0; background: none; font: inherit; cursor: pointer; }
   main { flex: 1; min-height: 0; display: flex; overflow: auto; padding: 1px 14px 14px; }
+  footer { flex: none; height: 26px; display: flex; justify-content: flex-end; padding: 0 14px; border-top: 1px solid color-mix(in srgb, var(--fg) 14%, var(--page)); font-size: 12px; line-height: 25px; }
+  footer span { display: flex; align-items: center; gap: 6px; }
+  .warning { color: #e08c00; }
+  .danger { color: #e5484d; }
   iframe { flex: none; height: 100%; margin: 0 auto; border: 0; border-radius: 10px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--fg) 18%, var(--page)); }
 </style>

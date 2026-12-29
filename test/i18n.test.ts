@@ -4,7 +4,8 @@ import { DEFAULT_HEALTH, assessHealth, memorySummary } from '../src/health.ts'
 import { WorkerLanguage, osLocales } from '../src/language.ts'
 import { mergeMachine } from '../src/merge.ts'
 import { readSettings } from '../src/settings.ts'
-import { statusBarView } from '../src/status-bar.ts'
+import { barOf } from '../src/status-bar-shows.ts'
+import { statusBarView, type StatusBarItem } from '../src/status-bar.ts'
 import type { MachineState } from '../src/model.ts'
 import { AUTO, chooseLanguage, language, matchLocale, setLanguage, SOURCE, t } from '../src/i18n.ts'
 import { LOCALES } from '../src/locales/index.ts'
@@ -233,13 +234,14 @@ describe('the worker in Chinese', () => {
   }
 
   test('the status bar says it in Chinese, and in English again after', () => {
-    const view = (...machines: MachineState[]) => statusBarView(machines, { shows: 'all', listed: true })
+    const view = (...machines: MachineState[]) => statusBarView(machines, { bar: barOf({ statusBar: 'all' }), busiest: 'a', listed: true, now: 0 }) as StatusBarItem
     const zh = inLanguage('zh-CN', () => view(machine('a', 10), machine('b', 99, 'Build Box')))
     assert.equal(zh.text, 'Build Box CPU 99%')
     assert.ok(zh.tooltip.includes('Build Box：严重（CPU 99% ≥ 95%）'), zh.tooltip)
     const ok = inLanguage('zh-CN', () => view(machine('a', 10), machine('b', 10)))
-    assert.equal(ok.text, '2 台机器')
-    assert.equal(view(machine('a', 10), machine('b', 10)).text, '2 hosts')
+    const said = ({ tooltip }: StatusBarItem): string => tooltip.split(' | ')[0]!
+    assert.equal(said(ok), 'FleetStats · 2 台机器')
+    assert.equal(said(view(machine('a', 10), machine('b', 10))), 'FleetStats · 2 hosts')
   })
 
   test('health reasons and memory summaries are said in the language in use', () => {

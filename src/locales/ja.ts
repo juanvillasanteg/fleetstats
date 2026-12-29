@@ -18,6 +18,7 @@ export default {
     'state.connecting': '接続中',
     'state.online': 'オンライン',
     'state.offline': 'オフライン',
+    'state.paused': '一時停止中',
     'lost.stale': '測定値が途絶',
     'lost.gone': '応答なし',
     'unit.seconds': '{n}秒',
@@ -46,6 +47,7 @@ export default {
 
     // --- status bar (src/status-bar.ts) ---------------------------------------------------------
     'status.cpu': 'CPU {pct}',
+    'status.gpu': 'GPU {pct}',
     'status.cpuEstimate': 'CPU ~{pct}（推定）',
     'status.memUnavailable': 'メモリ取得不可',
     'status.mem': 'メモリ {pct}',
@@ -56,14 +58,13 @@ export default {
     'status.levelWhy': '{level}（{why}）',
     'status.named': '{name} {what}',
     'status.hosts': { other: '{count} 台のマシン' },
+    'status.hostsOf': { other: '{on}/{count} 台のマシン' },
     'status.more': { other: 'ほか {count} 台' },
     'status.moreInTrouble': '（うち {count} 台に問題あり）',
-    'status.moreOffline': ' · ほか {count} 台がオフライン',
-    'status.offline': ' · {count} 台がオフライン',
-    'status.lineNow': ' · 現在 {cpu} · {mem}',
+    'status.moreWrong': ' · ほか {count} 台',
+    'status.lineNow': ' · 現在 {figures}',
     'status.lineLost': '{name}: {what} · 最終測定値: {summary}{now}',
     'status.lineState': '{name}: {state}',
-    'status.line': '{name}: {level} · {cpu} · {mem}',
     'status.paused': 'ペアリング済みのマシンは FleetStats を開いている間だけ読み取ります（バックグラウンド監視はオフです）。',
 
     // --- memory alerts (src/alerts.ts) ----------------------------------------------------------

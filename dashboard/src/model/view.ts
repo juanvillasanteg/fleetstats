@@ -1,5 +1,6 @@
 // What a host's page and the panels of its components are made of: cards and blocks, as data. The
 // functions of parts/ choose them for each host, and ui/blocks/Block.svelte draws each kind.
+import { joined } from '../../../src/bar-text.ts'
 import type { DayTotals } from '../../../src/model.ts'
 import type { Look, Spec, Style } from '../charts/plan.ts'
 import type { Adapter } from '../../../src/model.ts'
@@ -214,7 +215,7 @@ export type PartView = {
 
 /** What `show` makes of a reading, or null where there is none. */
 export const some = <T, R>(value: T | null | undefined, show: (value: T) => R): R | null => (value === null || value === undefined ? null : show(value))
-export const joined = (parts: readonly (string | null | undefined)[]): string => parts.filter(Boolean).join(' · ')
+export { joined }
 export const sentences = (...parts: readonly (string | null | undefined | false)[]): string => parts.filter(Boolean).join(' ')
 export type Word = readonly [text: string, why: string, most?: string]
 /** The words of a note one after another, each with what explains it if anything does, and the longest it can be if it changes. */

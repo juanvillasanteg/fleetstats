@@ -653,10 +653,10 @@ test('the manifest declares the background monitoring setting, on by default', (
   assert.deepEqual(setting && [setting.type, setting.default], ['boolean', true])
 })
 
-test('the manifest offers what the status bar can say, and this computer when nobody chooses', () => {
+test('the manifest offers what there is in the status bar without its hosts, and is on when nobody chooses', () => {
   const { contributes } = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8')) as { contributes: { settings: { key: string; enum?: string[]; enumLabels?: string[]; default: unknown }[] } }
   const setting = contributes.settings.find(({ key }) => key === 'statusBar')!
-  assert.deepEqual([setting.enum, setting.enumLabels, setting.default], [['off', 'local', 'all'], ['Off', 'This computer', 'All hosts'], 'local'])
+  assert.deepEqual([setting.enum, setting.enumLabels, setting.default], [['off', 'local', 'all'], ['Off', 'Chosen in the panel', 'The busiest host'], 'local'])
 })
 
 test('the snapshot says why paired machines cannot be listed', async () => {
@@ -698,7 +698,7 @@ describe('what the status bar says', () => {
     await runFor(t, 10_000)
     assert.match(last(t).text!, /^\d+% · \d+%$/, 'this computer, when nobody has chosen')
     await choose(t, 'all')
-    assert.equal(last(t).text, '2 hosts')
+    assert.match(last(t).text!, /^this-desktop \d+% · \d+%$/)
     await choose(t, 'off')
     assert.deepEqual(last(t), { id: 'fleet', visible: false })
     await choose(t, 'local')
@@ -741,25 +741,26 @@ describe('what the status bar says', () => {
     await server.mounted.deactivate()
   })
 
-  test('does not count the hosts before Orca has said which it has, but does when it cannot', async () => {
+  test('does not count the hosts before Orca has said which it has, but does once it has', async () => {
     let failing = true
-    const t = await mount({ statusBar: 'all' }, undefined, { failList: () => failing, hold: true })
+    const t = await mount({}, undefined, { failList: () => failing, hold: true })
+    const first = (): string => (last(t) as { tooltip?: string }).tooltip!.split(' | ')[0]!
     await runFor(t, 10_000)
-    assert.equal(last(t).text, 'FleetStats')
+    assert.equal(first(), 'FleetStats')
     t.cli.hold = false
     t.cli.release()
     await runFor(t, 5_000)
-    assert.equal(last(t).text, '1 host')
+    assert.equal(first(), 'FleetStats', 'one alone needs no count')
     failing = false
     await runFor(t, 65_000)
-    assert.equal(last(t).text, '2 hosts')
+    assert.equal(first(), 'FleetStats · 2 hosts')
     await t.mounted.deactivate()
   })
 })
 
 test("the status bar follows Orca's language as a panel reports it, and the language setting over it", async () => {
   const { setLanguage } = await import('../src/i18n.ts')
-  const t = await mount({ statusBar: 'all' })
+  const t = await mount()
   try {
     const lastText = () => {
       const calls = t.host.callsOf('statusBar.update') as { text: string; tooltip: string }[]
@@ -769,17 +770,17 @@ test("the status bar follows Orca's language as a panel reports it, and the lang
     await t.settle()
     t.time.advance(1_000)
     await t.settle()
-    assert.match(lastText().text, /^2 台机器$/)
+    assert.match(lastText().tooltip, /^FleetStats · 2 台机器 \|/)
     await t.orca().settings.set('language', 'en')
     await t.settle()
     t.time.advance(1_000)
     await t.settle()
-    assert.match(lastText().text, /^2 hosts$/)
+    assert.match(lastText().tooltip, /^FleetStats · 2 hosts \|/)
     await t.orca().settings.set('language', 'auto')
     await t.settle()
     t.time.advance(1_000)
     await t.settle()
-    assert.match(lastText().text, /^2 台机器$/, 'back to following Orca')
+    assert.match(lastText().tooltip, /^FleetStats · 2 台机器 \|/, 'back to following Orca')
     assert.deepEqual(t.mounted.refusals, [])
   } finally {
     await t.mounted.deactivate()

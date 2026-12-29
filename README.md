@@ -10,7 +10,7 @@ A plugin for [Orca](https://github.com/stablyai/orca) that shows how this comput
 - **Overview**: a card for each host, in the order you drag them into. A WSL host is under its Windows, unless you move it.
 - **A host's page**: a card for each component, with what it is at now and how it has been. **Rename**, in its options, calls the host something else in FleetStats on this computer, and nowhere else.
 - **A component's panel**: its history, which processes use it and its details, such as each core of the CPU, the health of a battery or what the network has moved each day. Drag over a graph for the figures of that stretch alone.
-- **Status bar**: how busy the CPU and the memory of this computer are, or which host is over a limit and why.
+- **Status bar**: how busy the CPU and the memory are of this computer, or of the one or two hosts you choose, with the GPU if you want. One of them can be the busiest, whichever that is. A host that is over a limit takes their place, with what is wrong, unless you turn that off.
 - **Alerts**: a desktop notification when a host runs short of memory, or a disk of it is nearly full.
 
 What a host does not report is left out. The hosts in the pictures, and all their data, are invented.
@@ -51,7 +51,7 @@ Installed like this, it updates by itself. Installed from this repository, as `j
 
 The graphs cover the last 5, 15 or 30 minutes, or the last hour or six. Under **Settings**, in the panel, they can be bars, lines or pixels, in six sets of colours. Bars can also show how high each one got, with **Show highest**. Red is only a warning, as when something is over its limit.
 
-There you also choose how often the hosts are read (a paired one with the plugin has something new every 5 seconds), whether to save energy, always or on battery (what is on screen is then drawn every 10 seconds), °C or °F, what the CPU of a process is a share of, what the status bar says, whether there is an alert when a disk is nearly full and which hosts are read over SSH. The limits, the alerts of the memory and what this computer publishes are among the plugin's settings in Orca.
+There you also choose how often the hosts are read (a paired one with the plugin has something new every 5 seconds), whether to save energy, always or on battery (what is on screen is then drawn every 10 seconds), °C or °F, what the CPU of a process is a share of, what the status bar says and of which hosts, whether there is an alert when a disk is nearly full and which hosts are read over SSH. The limits, the alerts of the memory and what this computer publishes are among the plugin's settings in Orca.
 
 The panel is in English. The status bar and the alerts follow Orca's language. Corrections to the translations are welcome.
 

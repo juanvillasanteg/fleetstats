@@ -8,8 +8,9 @@
     text: string
     /** The same for a screen reader, where the text says too little by itself. */
     spoken?: string
-    /** Before it, for a host. */
+    /** Before it, for a host; or for what is among them and is not one. */
     system?: System | null
+    sign?: IconName
     /** Under the text, and at the end of the line. */
     detail?: string
     note?: string
@@ -46,6 +47,8 @@
   const id = $props.id()
   let root: HTMLElement
   const only = $derived(items.length === 1 && items[0] !== 'line' ? items[0] : null)
+  /** Some have an icon or a tick, so the text of all of them begins after that. */
+  const hasMarks = $derived(items.some((item) => item !== 'line' && (item.icon || item.on !== undefined)))
   const buttons = (): HTMLElement[] => [...root.querySelectorAll<HTMLElement>('[role^=menuitem]')]
 
   async function toggle(event: MouseEvent): Promise<void> {
@@ -130,8 +133,8 @@
           <hr />
         {:else}
           <button type="button" role={item.on === undefined ? 'menuitem' : 'menuitemcheckbox'} aria-checked={item.on} aria-label={item.spoken} onclick={() => pick(item)}>
-            <span class={['mark', item.icon && 'muted']}>{#if item.icon}<Icon name={item.icon} />{:else if item.on}<Icon name="check" />{/if}</span>
-            <span class="text"><span class="name">{#if item.system}<SystemIcon system={item.system} size={15} />{/if}<span class="cut">{item.text}</span></span>{#if item.detail}<small class="cut">{item.detail}</small>{/if}</span>
+            {#if hasMarks}<span class={['mark', item.icon && 'muted']}>{#if item.icon}<Icon name={item.icon} />{:else if item.on}<Icon name="check" />{/if}</span>{/if}
+            <span class="text"><span class="name">{#if item.system}<SystemIcon system={item.system} size={15} />{:else if item.sign}<Icon name={item.sign} size={15} />{/if}<span class="cut">{item.text}</span></span>{#if item.detail}<small class="cut">{item.detail}</small>{/if}</span>
             {#if item.note}<small class={[item.red && 'red']}>{item.note}</small>{/if}
           </button>
         {/if}
@@ -157,7 +160,8 @@
   }
   :global(.light) .menu { background: var(--orca-popover, var(--bg)); }
   @keyframes pop { from { opacity: 0; transform: translateY(-5px); } }
-  .menu button { width: 100%; min-height: 32px; display: flex; align-items: center; gap: 7px; padding: 4px 9px 4px 6px; border-radius: 8px; }
+  .menu button { width: 100%; min-height: 32px; display: flex; align-items: center; gap: 7px; padding: 4px 9px; border-radius: 8px; }
+  .menu button:has(> .mark) { padding-left: 6px; }
   .menu button:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--fg) 12%, transparent); outline: none; }
   hr { margin: 5px 9px; border: 0; border-top: 1px solid color-mix(in srgb, var(--fg) 14%, transparent); }
   .mark { width: 14px; flex: none; }

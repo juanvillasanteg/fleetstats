@@ -18,6 +18,7 @@ export default {
     'state.connecting': '连接中',
     'state.online': '在线',
     'state.offline': '离线',
+    'state.paused': '已暂停',
     'lost.stale': '读数中断',
     'lost.gone': '已无响应',
     'unit.seconds': '{n} 秒',
@@ -46,6 +47,7 @@ export default {
 
     // --- status bar (src/status-bar.ts) ---------------------------------------------------------
     'status.cpu': 'CPU {pct}',
+    'status.gpu': 'GPU {pct}',
     'status.cpuEstimate': 'CPU ~{pct}（估算）',
     'status.memUnavailable': '内存不可用',
     'status.mem': '内存 {pct}',
@@ -56,14 +58,13 @@ export default {
     'status.levelWhy': '{level}（{why}）',
     'status.named': '{name} {what}',
     'status.hosts': { other: '{count} 台机器' },
+    'status.hostsOf': { other: '{on}/{count} 台机器' },
     'status.more': { other: '另有 {count} 台机器' },
     'status.moreInTrouble': '（其中 {count} 台有问题）',
-    'status.moreOffline': ' · 另有 {count} 台离线',
-    'status.offline': ' · {count} 台离线',
-    'status.lineNow': ' · 当前 {cpu} · {mem}',
+    'status.moreWrong': ' · 另有 {count} 台',
+    'status.lineNow': ' · 当前 {figures}',
     'status.lineLost': '{name}：{what} · 最后读数：{summary}{now}',
     'status.lineState': '{name}：{state}',
-    'status.line': '{name}：{level} · {cpu} · {mem}',
     'status.paused': '仅在 FleetStats 打开时读取已配对的机器（后台监控已关闭）。',
 
     // --- memory alerts (src/alerts.ts) ----------------------------------------------------------

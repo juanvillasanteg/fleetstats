@@ -1,5 +1,5 @@
 // Health levels from CPU and memory thresholds, and for a Mac from its own memory reading.
-import type { Health, HealthLevel, HealthThresholds, MacMemory } from './model.ts'
+import type { Health, HealthLevel, HealthThresholds, LostReading, MacMemory } from './model.ts'
 import { t } from './i18n.ts'
 
 export const HEALTH_ORDER: readonly HealthLevel[] = ['ok', 'busy', 'strained', 'critical']
@@ -30,6 +30,12 @@ export const ELEVATED = { ramUsedPercent: 80, availablePercent: 30 } as const
 
 export function rank(level: HealthLevel | 'unknown'): number {
   return level === 'unknown' ? -1 : HEALTH_ORDER.indexOf(level)
+}
+
+/** The level a machine that stopped answering while its memory was elevated is ranked at: its last
+ *  memory level, and never below strained. */
+export function lostLevel(lost: LostReading): HealthLevel {
+  return rank(lost.level) >= rank('strained') ? lost.level : 'strained'
 }
 
 /** Thresholds in rising order whatever order the person typed them in. */
