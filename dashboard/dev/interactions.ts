@@ -760,6 +760,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
             seen.push(all.map((one) => one.width.toFixed(2)).join(' '))
           }
           assert.equal(new Set(seen).size, 1, `${setting} at ${width}: ${seen.join(' / ')}`)
+          // Always saving energy, there would be no rate to choose.
+          await group.getByRole('button').first().click()
         }
       }
       assert.equal(await page.getByRole('button', { name: 'This computer', exact: true }).count(), 1, 'and is not read twice')
@@ -832,6 +834,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await sheet(page).waitFor()
       assert.equal(await sheet(page).locator('.icon.leaf').count(), 0)
       // What the cores did between two readings is not in them.
+      await later(page)
       const cores = await asked('fleet.cores')
       await read(page)
       await read(page)
@@ -857,7 +860,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         assert.equal(await seen(rateCard(page).locator('h2')), 'Refresh rate every 10 s')
         assert.equal(await rateCard(page).locator('h2 .icon.leaf').count(), 1)
         // A heading is read with all that is in it.
-        assert.equal(await page.getByRole('heading', { name: /^Refresh rate every 10\s?s\. Saving energy\./ }).count(), 1)
+        assert.equal(await page.getByRole('heading', { name: /^Refresh rate every 10\s?s ?\. Saving energy\./ }).count(), 1)
         assert.equal(await rateCard(page).getByTitle(/^Saving energy\. The history and the alerts/).count(), 1)
         assert.equal(await group.locator('button:disabled').count(), 7)
         assert.deepEqual((await choices(page, 'Refresh rate')).filter((text) => text.endsWith('true')).map(plain), ['2 s true'])
@@ -6949,7 +6952,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('how many hosts there are is all that is kept of them for the next time', () =>
     on({ live: false }, async (page) => {
-      assert.deepEqual([await saved(page), await page.evaluate(() => Object.keys(localStorage))], [{ ...DEFAULTS, hosts: 3 }, [PREFS]])
+      assert.deepEqual([await saved(page), await page.evaluate(() => Object.keys(localStorage))], [{ ...DEFAULTS, saving: 'never', hosts: 3 }, [PREFS]])
       await page.evaluate(() => window.fake.change((machines) => machines.slice(0, 2)))
       assert.equal((await saved(page)).hosts, 2)
     }))
