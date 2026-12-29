@@ -2,7 +2,6 @@
 // *.test.ts file, so that `orca plugin test`, which has no browser, leaves it alone.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { after, before, describe, test } from 'node:test'
 import type { Browser, Frame, Locator, Page } from 'playwright-core'
 import type { BatteryReading, MachineView } from '../../src/model.ts'
 import { AT_ONCE, launch, ORIGIN, resize, serve, show, type Shown } from './browser.ts'
@@ -11,6 +10,7 @@ import { PARTS } from '../src/model/host.ts'
 import { clock } from '../src/text/figures.ts'
 import { TRIES, type FakeOrca } from './fake-orca.ts'
 import { COVER, FONT, open as openMedia, pixelsOf } from './media.ts'
+import { after, before, describe, test } from './parts.ts'
 import { ALIASES, PROBLEMS, SCENES, type Scene } from './samples.ts'
 
 declare global {
