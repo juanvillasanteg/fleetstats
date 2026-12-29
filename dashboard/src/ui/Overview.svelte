@@ -55,7 +55,7 @@
   <h1>{say('fleet.title')}</h1>
   {#if panel.paused}<span class="muted cut">{say('fleet.paused')}</span>{/if}
   <span class="push"></span>
-  <Periods {panel} />
+  <Periods {panel} leaf />
   <Menu name={say('menu.options')} items={[pauseItem(panel), settingsItem(panel)]}><Icon name="more" /></Menu>
 </header>
 <!-- The keys are for the cards in it, which are focused themselves. -->

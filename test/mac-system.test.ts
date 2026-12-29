@@ -33,7 +33,8 @@ import {
 import { ABOUT_RETRY_MS } from '../src/about.ts'
 import { FIXED_MS } from '../src/battery.ts'
 import { accelerator, AMD, AMD_SAYS, AMD_SUM, INTEL_CPU, INTEL_SAYS, VRAM } from './fake-hosts.ts'
-import { flush, inOsascript } from './helpers.ts'
+import type { Watched } from '../src/sampler.ts'
+import { flush, inOsascript, onScreen } from './helpers.ts'
 
 const NETSTAT_HEAD = 'Name       Mtu   Network       Address            Ipkts Ierrs     Ibytes    Opkts Oerrs     Obytes  Coll'
 const netstat = (iface: string, rx: number, tx: number, address = '02:00:00:00:00:01'): string =>
@@ -681,7 +682,7 @@ describe('temperatures (the SMC)', () => {
     }
     // Of another computer the clock stands still while it answers, and what times its answers is this one's.
     const reader = new MacSystemReader({ exec, mono: () => (state.remote ? state.now : state.t), timer: () => state.t, statfs: () => null, platform: 'darwin', volumeName: () => null, cpuModel: INTEL_CPU })
-    const read = async (over: Partial<typeof state> = {}, watched = false) => {
+    const read = async (over: Partial<typeof state> = {}, watched: Watched = {}) => {
       Object.assign(state, over)
       state.now = state.t
       await reader.refresh(watched)
@@ -698,11 +699,11 @@ describe('temperatures (the SMC)', () => {
     return mac
   }
   /** How many times each was read from `from` to `to`, with a panel that asks for a reading `every` so long. */
-  async function readsIn({ state, asked, read }: ReturnType<typeof intelMac>, from: number, to: number, { watched = true, every = WATCHED_CADENCE_MS } = {}) {
+  async function readsIn({ state, asked, read }: ReturnType<typeof intelMac>, from: number, to: number, { watched = true, every = WATCHED_CADENCE_MS, pace = 2_000 } = {}) {
     const before = { ...asked }
     for (let t = from; t < to; t += every) {
       state.t = t
-      await read({}, watched)
+      await read({}, watched ? { every: pace } : {})
     }
     return [asked.gpu - before.gpu, asked.smc - before.smc]
   }
@@ -825,7 +826,7 @@ describe('temperatures (the SMC)', () => {
     assert.deepEqual(await first({ agc: '      "AGCInfo" = {"poweredOffByAGC"=Yes}\n' }), [1, 6])
     // One with an Apple chip is read as ever.
     const apple = smcMac([JSON.stringify(M2_REST)])
-    for (; apple.state.t < SYSTEM_CADENCE.tempMs; apple.state.t += WATCHED_CADENCE_MS) await apple.reader.refresh(true)
+    for (; apple.state.t < SYSTEM_CADENCE.tempMs; apple.state.t += WATCHED_CADENCE_MS) await apple.reader.refresh(onScreen())
     assert.equal(apple.runs.length, 1)
   })
 
@@ -855,6 +856,45 @@ describe('temperatures (the SMC)', () => {
     assert.deepEqual(await readsIn(desktop, 15_000, 45_000), [6, 6], 'it has none either when it does not say')
   })
 
+  test('at the pace of a panel that is slower than that', async () => {
+    const mac = withWatts()
+    assert.deepEqual(await readsIn(mac, 0, 60_000, { pace: 10_000 }), [6, 6])
+    assert.deepEqual(await readsIn(withWatts(), 0, 60_000, { pace: 10_000, every: 4_998 }), [7, 7], 'with a reading that begins a little sooner than the one before did')
+  })
+
+  test('while a panel shows another host, what powers it is asked as often, and the battery is read again once that is another', async () => {
+    const mac = withWatts()
+    const source = async (t: number): Promise<unknown[]> => {
+      const { battery } = await mac.read({ t }, { power: true })
+      return [battery?.source, battery?.state]
+    }
+    for (let t = 0; t < 30_000; t += WATCHED_CADENCE_MS) assert.deepEqual(await source(t), ['ac', 'charging'])
+    assert.deepEqual([mac.asked.gpu, mac.asked.smc], [1, 1], 'and nothing else is')
+    mac.state.battery = ON_BATTERY
+    assert.deepEqual(await source(30_000), ['battery', 'discharging'])
+    mac.state.battery = null
+    assert.deepEqual(await source(35_000), ['battery', 'discharging'], 'as it was while it does not say')
+    mac.state.battery = PLUGGED
+    assert.deepEqual(await source(40_000), ['ac', 'charging'])
+    const asked = mac.asked.power
+    for (let t = 41_000; t < 45_000; t += 1_000) await source(t)
+    assert.equal(mac.asked.power, asked, 'not with every reading')
+    // One with no battery is asked once a minute, as ever.
+    const desktop = withWatts({ battery: NO_BATTERY })
+    for (let t = 0; t < 55_000; t += WATCHED_CADENCE_MS) await desktop.read({ t }, { power: true })
+    assert.equal(desktop.asked.power, 1)
+  })
+
+  test('it is known with the first reading after it is unplugged, though that begins a little sooner than the one before did', async () => {
+    const mac = withWatts()
+    const step = WATCHED_CADENCE_MS - 2
+    for (let i = 0; i < 4; i += 1) {
+      mac.state.battery = i % 2 ? ON_BATTERY : PLUGGED
+      const { battery } = await mac.read({ t: i * step }, { power: true })
+      assert.equal(battery?.source, i % 2 ? 'battery' : 'ac', `reading ${i}`)
+    }
+  })
+
   test('the rest does not wait to know whether it is plugged in', async () => {
     let answer = (_said: ExecResult): void => undefined
     let t = 0
@@ -866,10 +906,10 @@ describe('temperatures (the SMC)', () => {
       return { error: null, stdout: name === 'pmset' ? PLUGGED : name === 'route' ? '  interface: en0\n' : name === 'netstat' ? netstat('en0', 5, 6) : args.includes('IOAccelerator') ? accelerator(AMD, '0x1', AMD_SAYS) : '' }
     }
     const reader = new MacSystemReader({ exec, mono: () => t, statfs: () => null, platform: 'darwin', volumeName: () => null, cpuModel: INTEL_CPU })
-    await reader.refresh(true)
+    await reader.refresh(onScreen())
     done.length = 0
     t = WATCHED_CADENCE_MS
-    const read = reader.refresh(true)
+    const read = reader.refresh(onScreen())
     await flush()
     assert.deepEqual(done, ['netstat'])
     answer({ error: null, stdout: PLUGGED })

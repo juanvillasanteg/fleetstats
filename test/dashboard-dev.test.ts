@@ -4,9 +4,9 @@ import { readAddress, writeAddress } from '../dashboard/dev/address.ts'
 import { DEFAULTS } from '../dashboard/src/data/prefs.ts'
 
 test('an address that says nothing shows three invented hosts as the panel starts', () => {
-  const start = { scene: 'three', theme: 'dark', width: 406, height: null, live: true, broken: undefined, wait: undefined, over: null, write: null, try: null, aliases: null, fahrenheit: false, statusBar: 'local', refuses: false, links: true, prefs: DEFAULTS }
+  const start = { scene: 'three', theme: 'dark', width: 406, height: null, live: true, power: null, broken: undefined, wait: undefined, over: null, write: null, try: null, aliases: null, fahrenheit: false, statusBar: 'local', refuses: false, links: true, prefs: DEFAULTS }
   assert.deepEqual(readAddress(''), start)
-  assert.deepEqual(readAddress('?scene=toString&theme=blue&width=9999&height=0&broken=yes&style=pie&rate=3&peaks=yes&part=cpu&over=all&try=toString&aliases=many&unit=kelvin&bar=some&save=maybe&links=all'), start, 'nor does one that makes no sense')
+  assert.deepEqual(readAddress('?scene=toString&theme=blue&width=9999&height=0&broken=yes&style=pie&rate=3&peaks=yes&part=cpu&over=all&try=toString&aliases=many&unit=kelvin&bar=some&power=wind&saving=now&save=maybe&links=all'), start, 'nor does one that makes no sense')
   assert.equal(writeAddress(readAddress('')), '?scene=three')
 })
 
@@ -19,6 +19,8 @@ test('everything it says is written back', () => {
     '?scene=three&width=264&over=add',
     '?scene=three&over=settings&unit=fahrenheit&bar=off&save=refused&links=none',
     '?scene=ten&bar=all',
+    '?scene=three&power=battery&saving=battery',
+    '?scene=three&power=ac&saving=always&rate=500',
     '?scene=ssh&page=basic&over=ssh&try=key-changed&aliases=none',
     '?scene=three&over=ssh&write=ssh+-p+2222+me%40server&try=denied',
     '?scene=real&width=540&height=300&page=a+b%26c&part=cpu',
@@ -29,6 +31,7 @@ test('everything it says is written back', () => {
 test('the reader of this computer is the real one, which nothing makes fail', () => {
   assert.equal(readAddress('?scene=real&broken=error').broken, undefined)
   assert.equal(readAddress('?scene=real&wait=2').wait, undefined)
+  assert.equal(readAddress('?scene=real&power=battery').power, null)
   assert.equal(readAddress('?scene=real&over=ssh').over, null, 'nor connects to anything')
 })
 

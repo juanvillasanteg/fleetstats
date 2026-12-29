@@ -81,9 +81,12 @@ export function powerOf(machine: MachineView): { cpu: number | null; gpu: number
   return cpuW === null && gpu === null ? null : { cpu: cpuW, gpu, total: (cpuW ?? 0) + (gpu ?? 0), gpus: areSeveral ? 'part.gpus' : 'part.gpu' }
 }
 
+/** One that takes from outside is plugged in, also where its host does not say so. */
+export const isPlugged = ({ source, state }: BatteryReading): boolean => source === 'ac' || state === 'charging' || state === 'charged'
+
 export function batteryOf(reading: BatteryReading | null | undefined): Battery | null {
   if (!reading?.present || reading.percent === null) return null
-  const plugged = reading.source === 'ac' || reading.state === 'charging' || reading.state === 'charged'
+  const plugged = isPlugged(reading)
   return { percent: Math.round(reading.percent), plugged, low: !plugged && reading.percent <= LOW_BATTERY, words: say(batteryState(reading.state, plugged)) }
 }
 

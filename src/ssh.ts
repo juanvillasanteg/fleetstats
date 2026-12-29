@@ -16,6 +16,7 @@ import { isRunnable, pathFolders } from './cli.ts'
 import { withDeadline } from './mac-system.ts'
 import type { Adapter, Counted, SshProblem, SshTo } from './model.ts'
 import { encodeProcessLine } from './process-line.ts'
+import type { Watched } from './sampler.ts'
 import { hostFor, type Answer, type AskOptions, type Host, type HostLink } from './ssh-host.ts'
 import { FIRST_COMMAND, greeting } from './ssh-scripts.ts'
 import { argsOf, placeOf, sshToIn } from './ssh-to.ts'
@@ -28,7 +29,7 @@ export type ReadLine = { line: string; counted?: Counted }
 export interface RemoteReader {
   /** One reading: its beacon, and before it the machine's process list unless `processes` is
    *  false (listing every process costs the machine far more than the rest of a reading). */
-  read(processes?: boolean, watched?: boolean): Promise<ReadLine[]>
+  read(processes?: boolean, watched?: Watched): Promise<ReadLine[]>
   /** The addresses it has now, asked over the connection there is; none without one, or when it does not
    *  say. They are not in what `read` gives. */
   adapters(): Promise<Adapter[]>
@@ -461,7 +462,7 @@ class SshReader implements RemoteReader, HostLink {
     this.patience = patience
   }
 
-  async read(processes = true, watched = false): Promise<ReadLine[]> {
+  async read(processes = true, watched: Watched = {}): Promise<ReadLine[]> {
     if (this.reading) throw new Error('SSH reading already in progress')
     this.reading = true
     clearTimeout(this.idle)
@@ -497,7 +498,7 @@ class SshReader implements RemoteReader, HostLink {
     this.disconnect(new Error('SSH reading stopped'))
   }
 
-  private async readNow(processes: boolean, watched: boolean): Promise<ReadLine[]> {
+  private async readNow(processes: boolean, watched: Watched): Promise<ReadLine[]> {
     if (this.helperLostAt !== null && performance.now() - this.helperLostAt >= HELPER_RETRY_MS) this.disconnect(new Error('starting again'))
     this.lastEnd = null
     const host = this.connection?.started && this.host ? this.host : await this.connect()

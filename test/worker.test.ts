@@ -219,6 +219,14 @@ describe('the pace a panel asks for', () => {
       assert.ok((await beats()) <= 2, 'it has closed')
       assert.ok(t.time.pending <= least)
     }
+    // One slower than this computer reads itself has none, also when it comes after a faster one.
+    for (const ms of [10_000, 500, 10_000]) {
+      await t.mounted.request('fleet.heartbeat', everyHost(ms))
+      // Each read that ends, of those that it begins with, looks for another.
+      await runFor(t, 3_000)
+      const times = await beats()
+      assert.ok(ms === 500 ? times >= 20 : times <= 2, `${ms}: ${times}`)
+    }
     await t.mounted.request('fleet.heartbeat', everyHost(500))
     await t.mounted.deactivate()
     assert.equal(t.time.pending, 0)
