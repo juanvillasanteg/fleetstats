@@ -358,7 +358,7 @@ export const OVER_SSH: readonly HostScript[] = [
   {
     on: 'the Windows of a WSL',
     // In a connection of its own, and only once you have asked for the Windows of that WSL too.
-    uses: ['/bin/sh', '/usr/bin/env', '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe', 'df', 'grep', 'sleep', 'uname'],
+    uses: ['/bin/sh', '/usr/bin/env', '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe', 'grep', 'sleep', 'uname'],
     helper: [
       'New-Object', 'Where-Object', 'ForEach-Object', 'ConvertTo-Json', 'Add-Type', 'Get-CimInstance', 'New-CimInstance', 'Invoke-CimMethod', 'Win32_Volume', 'Win32_VideoController', 'Win32_PnPEntity', 'GetDeviceProperties',
       'System.Diagnostics.PerformanceCounter', 'System.Diagnostics.PerformanceCounterCategory', 'System.Diagnostics.CounterSampleCalculator', 'System.Diagnostics.Process',
@@ -368,7 +368,7 @@ export const OVER_SSH: readonly HostScript[] = [
       // What Node says of a Windows by itself, and what that computer is.
       'Microsoft.VisualBasic.Devices.ComputerInfo', 'System.Diagnostics.Stopwatch', 'Environment', 'GSA1_ACPIMethod', 'ZFCGetCurrentTemp', 'Win32_OperatingSystem', 'Win32_PhysicalMemory', 'Win32_PhysicalMemoryArray'
     ],
-    why: "The same PowerShell as on this computer when it runs Windows, started by the WSL, with the same questions and some more: its memory, how long it has been on and how busy its processors are, its name, and what computer it is. `grep` looks whether the WSL can start the programs of its Windows. That PowerShell starts nothing and writes nothing there, and ends with the connection."
+    why: "The same PowerShell as on this computer when it runs Windows, started by the WSL, with the same questions and some more: its memory, how long it has been on and how busy its processors are, its name, and what computer it is. `grep` looks whether the WSL can start the programs of its Windows. That PowerShell starts nothing and writes nothing there, and ends with the connection. It is asked for no other program."
   },
   {
     on: 'Mac',

@@ -99,6 +99,48 @@ describe('what is read of it', () => {
     it.close()
   }))
 
+  test('has the temperature and the watts of its NVIDIA GPU from what the WSL asks, while it does', () => inStoppedTime(async (time) => {
+    const smi: { says: string | null } = { says: '33, 47, 61.5, 512, 8192, Example GPU 9000, 00000000:01:00.0' }
+    const clock = { up: 9_000 }
+    const from = computer({ windows: windowsHost(clock).answers })
+    const usual = linuxHost(clock, { temp: '', battery: '=/sys/class/power_supply\t', gpu: '=/usr/lib/wsl/lib/nvidia-smi\t' }).answers
+    from.pc.wsl = (question) => (question.startsWith('/usr/lib/wsl/lib/nvidia-smi ') ? smi.says : usual(question))
+    const it = both(from)
+    const ofGpu = ({ system }: { system?: { temp?: { gpuC: number | null } | null; power?: { gpuW?: number | null } | null } | null }) => [system?.temp?.gpuC ?? null, system?.power?.gpuW ?? null]
+    const { wsl, windows } = await it.read(time, 4, [clock])
+    assert.deepEqual([ofGpu(figures(wsl)), ofGpu(figures(windows))], [[47, 61.5], [47, 61.5]])
+    assert.equal(from.asked.windows.some((command) => command.includes('nvidia')), false)
+    const asked = from.asked.wsl.filter((question) => question.includes('nvidia-smi ')).length
+    const alone = computer()
+    alone.pc.wsl = from.pc.wsl
+    const reader = sshReader(TO, null, { start: alone.start })
+    for (let i = 0; i < 4; i += 1) {
+      await time.through(reader.read(true, onScreen()))
+      await time.pass(5_000, 100)
+      clock.up += 5
+    }
+    reader.close()
+    assert.equal(asked, alone.asked.wsl.filter((question) => question.includes('nvidia-smi ')).length, 'asked as often as without its Windows')
+    // From now on it says nothing: what it said is carried for a while, and then there is no figure.
+    smi.says = ''
+    assert.deepEqual(ofGpu(figures((await it.read(time, 2, [clock])).windows)), [47, 61.5])
+    const later = figures((await it.read(time, 16, [clock])).windows)
+    assert.deepEqual([...ofGpu(later), later.system?.gpu?.name], [null, null, 'Example GPU 9000'])
+    it.close()
+  }))
+
+  test('has nothing of an NVIDIA GPU that the WSL does not ask for: on battery, it could be asleep', () => inStoppedTime(async (time) => {
+    const [clock, up] = [{ up: 9_000 }, { up: 1_000 }]
+    const from = computer({ windows: windowsHost(clock, { bat: JSON.stringify({ line: 0, flag: 0, pct: 80, secs: 7_200 }) }).answers })
+    const battery = '=/sys/class/power_supply\t\n=/sys/class/power_supply/BAT1/type\tBattery\n=/sys/class/power_supply/BAT1/status\tDischarging\n=/sys/class/power_supply/BAT1/capacity\t80'
+    from.pc.wsl = linuxHost(up, { temp: '', battery, gpu: '=/usr/lib/wsl/lib/nvidia-smi\t' }).answers
+    const it = both(from)
+    const { system } = figures((await it.read(time, 8, [clock, up])).windows)
+    assert.deepEqual([system?.battery?.source, system?.gpu?.name, system?.temp?.gpuC ?? null, system?.power?.gpuW ?? null], ['battery', 'Example GPU 9000', null, null])
+    assert.deepEqual([...from.asked.wsl, ...from.asked.windows].filter((question) => question.includes('nvidia')), [])
+    it.close()
+  }))
+
   test('says for how long it has been on as Windows does, and its rates by a clock that does not jump', () => inStoppedTime(async (time) => {
     const clock = { up: 9_000, slept: 0 }
     const it = both(computer({ windows: windowsHost(clock).answers }))
@@ -188,6 +230,7 @@ describe('there is one PowerShell there', () => {
 
   const WRONG: Record<string, { how: (from: Computer) => void; mend: (from: Computer, usual: Answers) => void; problem: SshProblem }> = {
     'that hangs': { how: ({ pc }) => (pc.windows = () => null), mend: ({ pc }, usual) => (pc.windows = usual), problem: 'broken' },
+    'that says nothing of use': { how: ({ pc }) => (pc.windows = () => '"x"'), mend: ({ pc }, usual) => (pc.windows = usual), problem: 'broken' },
     'whose connection is cut, and is let in no more': {
       how: (from) => {
         from.pc.refuses = 'Permission denied (publickey).'
@@ -293,6 +336,33 @@ describe('nothing of it is of the WSL', () => {
     }))
   }
 
+  test('it says why it cannot be read now, and not why it could not before', () => inStoppedTime(async (time) => {
+    const from = computer({ refuses: 'Permission denied (publickey).' })
+    const it = both(from)
+    assert.equal((await it.read(time, 2)).windows, 'denied')
+    from.pc.refuses = undefined
+    from.pc.windows = () => '"x"'
+    const said = await time.through(it.windows.read(true, onScreen()).then(beaconIn, problemOf))
+    assert.equal(said, 'broken')
+    it.close()
+  }))
+
+  test('the connection of the WSL is not made again for a PowerShell that it does without', () => inStoppedTime(async (time) => {
+    // That of the Windows ends by itself, and then the one of the WSL.
+    const up = { up: 1_000 }
+    const from = computer({ dies: true, wsl: linuxHost(up, { temp: '' }).answers })
+    const it = both(from)
+    await it.read(time, 4, [up])
+    assert.deepEqual([from.connections.slice(0, 2), from.running, it.readings.at(-1)!.windows], [['wsl', 'windows'], [], 'no-powershell'])
+    from.pc.dies = false
+    await time.through(it.windows.read())
+    const alone = from.asked.windows.length
+    await it.read(time, 13, [up], 60_000)
+    assert.ok(from.asked.windows.length > alone && typeof it.readings.at(-1)!.windows === 'object')
+    assert.equal(from.connections.filter((one) => one === 'wsl').length, 1)
+    it.close()
+  }))
+
   test('while it is starting it is not said that it cannot be read', () => inStoppedTime(async (time) => {
     const from = computer({ starts: 8_000 })
     const it = both(from)
@@ -342,6 +412,40 @@ describe('nothing is left there', () => {
 })
 
 describe('what it is sent', () => {
+  test('is the script and then the questions: nothing before the script, which would be a part of it', () => inStoppedTime(async (time) => {
+    const up = { up: 1_000 }
+    const from = computer({ wsl: linuxHost(up, { temp: '' }).answers })
+    const sent: string[][] = []
+    let slow = 0
+    const it = both({ start: (args) => {
+      from.start(args)
+      const ssh = from.opened.at(-1)!
+      const texts: string[] = []
+      sent.push(texts)
+      const write = ssh.stdin.write.bind(ssh.stdin)
+      ssh.stdin.write = ((text: string) => (texts.push(text), write(text))) as typeof ssh.stdin.write
+      const greet = ssh.greet.bind(ssh)
+      ssh.greet = async (mark, about) => {
+        if (slow > 0) await new Promise((resolve) => setTimeout(resolve, slow))
+        return greet(mark, about)
+      }
+      return ssh.child
+    } })
+    await it.read(time, 1)
+    // It connects again, slowly, while it is time for it to be told to stay: what the WSL asks of it says so.
+    await time.pass(PATIENCE.stayMs - 8_000)
+    it.windows.close()
+    slow = 5_000
+    void it.windows.read().catch(() => undefined)
+    await time.pass(4_000)
+    up.up += 60
+    void it.wsl.read()
+    await time.pass(4_000)
+    assert.deepEqual(from.connections, ['wsl', 'windows', 'windows'])
+    for (const [greeting, script] of sent) assert.deepEqual([greeting!.startsWith('N='), script!.includes('serve() {')], [true, true], script!.slice(0, 40))
+    it.close()
+  }))
+
   test('is always the same, whatever comes from there, and writes nothing', () => inStoppedTime(async (time) => {
     const sent: string[] = []
     for (const name of ['example-pc', "'; Remove-Item C:\\ #", '$(calc)']) {

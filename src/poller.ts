@@ -276,10 +276,10 @@ type Slot = {
   answeredAt: number | null
   /** The paired host that it looks the same as, when Orca does not have it. */
   like: string | null
-  /** Of the Windows of a WSL: the host that it is too, and when that was last seen to be there, or since when there is
-   *  none. */
+  /** Of the Windows of a WSL: the host that it is too, and when that was last seen to be there; or, with none, since when
+   *  it is being read: null while it is not. */
   twin: string | null
-  twinAt: number
+  twinAt: number | null
   /** When the last good `plugin logs` read finished, and when the next one was then due by the interval. */
   logReadAt: number | null
   logPlannedAt: number | null
@@ -550,8 +550,14 @@ export class FleetPoller {
    *  any more. */
   sshChanged(id: string): void {
     this.settle(id, true)
+    this.remergeSsh()
     this.changed()
     this.tick()
+  }
+
+  /** Those over SSH say whether Orca has them, and a WSL which is its Windows. */
+  private remergeSsh(): void {
+    for (const slot of this.slots.values()) if (this.deps.ssh?.has(slot.id)) this.remerge(slot, false)
   }
 
   /** Whether Orca has machine `id`, as far as is known: until it has said which it has, any that the person did not
@@ -941,8 +947,7 @@ export class FleetPoller {
       const before = this.paired
       this.paired = new Map(parseEnvironments(envelope, this.localRuntimeId).map((entry) => [entry.id, entry]))
       for (const id of new Set([...before.keys(), ...this.paired.keys()])) this.settle(id)
-      // Those over SSH say whether Orca has them.
-      for (const slot of this.slots.values()) if (this.deps.ssh?.has(slot.id)) this.remerge(slot, false)
+      this.remergeSsh()
       this.envDue = done + (this.mode(done) === 'fast' ? 30_000 : Math.max(60_000, this.settings.slowIntervalMs))
       this.changed(said() === last)
     } finally {
@@ -1240,6 +1245,7 @@ export class FleetPoller {
       slot.error = null
       slot.failures = 0
       slot.diag = null
+      slot.twinAt ??= now
     }
     const remoteNow = slot.offsetMs === null ? null : now + slot.offsetMs
     // Judged strictly, as read: within three intervals on the remote clock, and still moving.
@@ -1342,6 +1348,7 @@ export class FleetPoller {
     slot.callFailed = true
     if (this.isOnly(slot)) this.missed(slot, now)
     else if (slot.logFailures === 1) slot.due.diag = now
+    if (slot.twin === null && slot.status === 'offline') slot.twinAt = null
     this.reassessBeacon(slot, now)
     this.remerge(slot, false)
   }
@@ -1625,7 +1632,7 @@ export class FleetPoller {
       answeredAt: null,
       like: null,
       twin: null,
-      twinAt: now,
+      twinAt: null,
       logReadAt: null,
       logPlannedAt: null,
       awaited: null,
@@ -1835,7 +1842,7 @@ export class FleetPoller {
 
   /** Whether another host may still turn out to be this one, and tell the same. */
   private mayBeTold(slot: Slot): boolean {
-    return this.deps.now() - slot.twinAt < TWIN_LOOK_MS && this.deps.kept?.(slot.id)?.wsl !== undefined
+    return this.deps.kept?.(slot.id)?.wsl !== undefined && (slot.twinAt === null || this.deps.now() - slot.twinAt < TWIN_LOOK_MS)
   }
 
   /** Looks for the hosts over SSH that Orca did not have and now may. It is only said: two computers can
@@ -1844,8 +1851,13 @@ export class FleetPoller {
     const there = [...this.slots.values()].filter((slot) => slot.kind === 'remote' && slot.state.online)
     for (const added of there) {
       if (!this.isOnly(added)) continue
-      this.findTwin(added)
-      const like = added.twin === null ? (there.find((slot) => !this.isOnly(slot) && isSameHost(this.known(added), this.known(slot)))?.id ?? null) : null
+      const wsl = this.deps.kept?.(added.id)?.wsl
+      if (wsl !== undefined) {
+        // With a doubt nothing is said: nobody added it by itself, so it is not one that can be made another (`join`).
+        this.findTwin(added, wsl)
+        continue
+      }
+      const like = there.find((slot) => !this.isOnly(slot) && isSameHost(this.known(added), this.known(slot)))?.id ?? null
       if (like === added.like) continue
       added.like = like
       this.remerge(added, false)
@@ -1862,19 +1874,17 @@ export class FleetPoller {
   /** Whether the Windows of a WSL is in the fleet by itself too: this computer, a paired host that says all of itself, or
    *  the Windows of another WSL. Once it is found it goes on being that one while it is there, whatever a reading
    *  does not say, and for TWIN_HOLD_MS more. */
-  private findTwin(slot: Slot): void {
-    const wsl = this.deps.kept?.(slot.id)?.wsl
-    if (wsl === undefined) return
+  private findTwin(slot: Slot, wsl: string): void {
     const now = this.deps.now()
     const isRead = (other: Slot | undefined): boolean => other?.twin === null && other.state.online && other.state.tier === 'full'
     const had = slot.twin === null ? undefined : this.slots.get(slot.twin)
     if (isRead(had)) slot.twinAt = now
-    if (had && now - slot.twinAt < TWIN_HOLD_MS) return
+    if (had && now - (slot.twinAt ?? 0) < TWIN_HOLD_MS) return
     const own = this.known(slot)
     const twin = [...this.slots.values()].find((other) => other !== slot && isRead(other) && isSureHost(own, this.known(other)))?.id ?? null
     if (twin === slot.twin) return
     slot.twin = twin
-    slot.twinAt = now
+    slot.twinAt = twin === null ? null : now
     if (twin === null) slot.due.beacon = now
     else {
       this.deps.ssh?.get(slot.id)?.close()

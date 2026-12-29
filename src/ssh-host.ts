@@ -63,19 +63,21 @@ export interface HostLink {
   ask(question: string, options?: AskOptions): Promise<Answer | null>
   askHelper(question: string, deadlineMs: number): Promise<string | null>
   /** The Windows of a WSL, while that is read too and answers: it is asked there what `helper` would be. */
-  readonly beside: Pick<WindowsBeside, 'tell'> | null
+  readonly beside: Pick<WindowsBeside, 'tell' | 'hear'> | null
   /** Hands on what `top` says from now on, a line at a time. */
   listenTop(listener: ((line: string) => void) | null): void
 }
 
 /** The Windows of a WSL that is read too, over a connection of its own (src/ssh-windows.ts), as the reader of that WSL
- *  knows it: there is never more than one PowerShell on it, and either of the two may have it. */
+ *  knows it: they have one PowerShell there between them, and either of the two may be the one that has it. */
 export interface WindowsBeside {
   /** It answers, or will as far as is known. */
   readonly isWell: boolean
   /** It has a PowerShell there, or is starting one. */
   readonly isIn: boolean
   tell(question: string): Promise<string | null>
+  /** What the WSL's own `nvidia-smi` has said, which is of the GPUs of that Windows. */
+  hear(text: string): void
 }
 
 export interface Host {
@@ -266,11 +268,17 @@ class LinuxHost implements Host {
     const readFile = (path: string): Promise<string | null> => this.readFile(path)
     const readDir = (path: string): Promise<string[] | null> => this.readDir(path)
     const askWindows: AskWindows = (question = 'temp') => this.link.beside?.tell(question) ?? this.link.askHelper(question, WSL_HOST_TEMP_TIMEOUT_MS)
+    const programs = programsOf(this.link)
+    const exec: ExecFile = async (file, args, options) => {
+      const got = await programs(file, args, options)
+      if (!got.error && file === `${WSL_LIB_PATH}/nvidia-smi`) this.link.beside?.hear(got.stdout)
+      return got
+    }
     const system = new LinuxSystemReader({
       platform: 'linux',
       readFile,
       readDir,
-      exec: programsOf(this.link),
+      exec,
       hostTemp: askWindows,
       mono: () => this.stamp,
       timer: () => performance.now(),

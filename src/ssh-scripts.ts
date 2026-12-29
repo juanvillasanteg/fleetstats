@@ -80,9 +80,8 @@ export function quoted(text: string): string {
 }
 
 /**
- * What both scripts share: `before` makes ready, `answers` are the questions each system has, and
- * `around` starts it. `run` is for what can hang: it starts it apart, so that it can be ended with
- * the script.
+ * What all the scripts share: `before` makes ready, `answers` are the questions each system has, and
+ * `around` starts it.
  *
  * What is given to `kill` is a process this script started, or itself, in quotes and emptied at
  * the start: with nothing in it `kill` does nothing, and never reads anything else as a number.
@@ -100,7 +99,6 @@ unset IFS
 s= me= job= dog= top= ps=
 ${before.trim()}
 answered() { printf '\\n%s %s\\n' "$N" $?; }
-run() { "$@" 3>&- 4>&- 5>&- 6<&- 8<&- & job=$!; wait "$job"; set -- $?; job=; return $1; }
 stay() {
   [ "$dog" ] && kill "$dog"
   (
@@ -130,9 +128,7 @@ serve() {
   while IFS= read -r q <&6; do
     case $q in
       stay) stay ;;
-      'df '*) run df -Pk "\${q#df }" ;;
       'helper '*) printf '%s\\n' "\${q#helper }" >&4 ;;
-      /*) set -f; set -- $q; set +f; run "$@" ;;
 ${answers.trimEnd()}
       *) false ;;
     esac
@@ -142,6 +138,13 @@ ${answers.trimEnd()}
 ${around.trim()}
 `
 }
+
+/** For a script that is asked to run programs, which the one for the Windows of a WSL is not. `run` is for what can hang: it
+ *  starts it apart, so that it can be ended with the script. */
+const RUN = 'run() { "$@" 3>&- 4>&- 5>&- 6<&- 8<&- & job=$!; wait "$job"; set -- $?; job=; return $1; }'
+const RUN_ANSWERS = `
+      'df '*) run df -Pk "\${q#df }" ;;
+      /*) set -f; set -- $q; set +f; run "$@" ;;`
 
 /** What a helper or `top` says, a line of it in each frame, and when there will be no more. */
 const FRAME = `printf '\\001%s %s\\002' "$N"`
@@ -155,13 +158,21 @@ const GONE = `${FRAME} gone >&3`
  * letter at a time. Then that pipe only tells that it has ended, because nobody else has the end that is written to.
  *
  * It says `ended` in a frame, once it has; or `none`, where WSL cannot start it: Windows' disk is not at /mnt/c, or the
- * programs of Windows are turned off, of which the kernel has a list when they are not.
+ * programs of Windows are turned off. The kernel has a list of what starts those of each kind, where one that is on has to
+ * be for what begins as they do (`4d5a`). What it is called and what it runs is of each WSL: it is /tools/init in an old one.
  */
 const lent = (args: readonly string[], alone: boolean): string => `
 ear=
+starts() {
+  [ -x ${WSL_POWERSHELL_PATH} ] || return 1
+  [ -e /proc/sys/fs/binfmt_misc/register ] || return 0
+  grep -q '^disabled' /proc/sys/fs/binfmt_misc/status && return 1
+  for f in /proc/sys/fs/binfmt_misc/*; do grep -q '^magic 4d5a' "$f" && grep -q '^enabled' "$f" && return 0; done
+  return 1
+}
 start() {
   finish
-  [ -x ${WSL_POWERSHELL_PATH} ] && { grep -q '^interpreter /init$' /proc/sys/fs/binfmt_misc/* || [ ! -e /proc/sys/fs/binfmt_misc/register ]; } || { ${FRAME} none; return; }
+  starts || { ${FRAME} none; return; }
   exec 4>/proc/self/fd/5 7>/proc/self/fd/8
   ${[WSL_POWERSHELL_PATH, ...args.map(quoted)].join(' ')} <&5 ${alone ? '>&3' : '>&7 7>&-'} 3>&- 4>&- 5<&- 6<&- 8<&- & ps=$!
   { exec 4>&- 5<&- 6<&- 7>&-; ${alone ? 'read -r l <&8' : `while IFS= read -r l <&8; do ${FRAME} "$l"; done`}; ${FRAME} ended; } & ear=$!
@@ -197,6 +208,7 @@ const either = (names: Iterable<string>): string => [...names].join('|')
 export function linuxScript(wsl: boolean): string {
   return script(
     `
+${RUN}
 export LC_ALL=C PATH=${PROGRAMS_PATH}
 cd /proc
 escaped=
@@ -205,7 +217,7 @@ show() { for f; do v=; read -r v <"$f"; [ "$v" ] && printf '=%s\\t%s\\n' "$f" "$
 there() { for f; do [ -e "$f" ] && printf '=%s\\t\\n' "$f"; done; }
 awake() { show "$1/power/runtime_status"; case $v in suspend*) false ;; esac; }
 `,
-    `
+    `${RUN_ANSWERS}
       now)
         grep -Ev '^(intr|softirq) ' /proc/stat /proc/meminfo /proc/loadavg /proc/uptime /proc/net/dev /proc/sys/kernel/random/boot_id
         ;;
@@ -378,12 +390,13 @@ export const MAC_ONCE = { name: MAC_NAME_SCRIPT, modules: MAC_MODULES_SCRIPT, gp
  *  `top` says is put in frames by `awk`: a shell would read it one letter at a time. */
 export const MAC_SCRIPT = script(
     `
+${RUN}
 unset LC_ALL LANG
 export N LC_CTYPE=UTF-8 TZ=UTC PATH=${PROGRAMS_PATH}
 cd /
 ${Object.entries(MAC_ONCE).map(([question, text]) => `J_${question}=${quoted(text)}`).join('\n')}
 `,
-    `
+    `${RUN_ANSWERS}
 ${Object.keys(MAC_ONCE).map((question) => `      ${question}) run ${OSASCRIPT_PATH} -l JavaScript -e "$J_${question}" ;;`).join('\n')}
       volume) for v in /Volumes/*; do [ -L "$v" ] && [ "$v" -ef / ] && printf '%s\\n' "\${v##*/}"; done ;;
       'top '*)

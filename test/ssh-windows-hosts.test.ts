@@ -24,9 +24,10 @@ const WINDOWS: Is = { hostname: 'desk', platform: 'win32', release: '10.0.26100'
 /**
  * A worker with a WSL over SSH, `ssh-wsl`, whose Windows is `ssh-win` when `on`. `is` is what each host says, and
  * changes as the test wants: the WSL, its Windows, this computer, and `env-a`, which is paired, with the plugin or without it.
- * `clock`: how far the clock of the paired one is from this one's. `wrong`: why the WSL cannot be read, from the start.
+ * `clock`: how far the clock of the paired one is from this one's. `wrong`: why the WSL cannot be read, and `down`: that the
+ * paired one does not answer, from the start.
  */
-async function fleet({ on = true, local = {}, paired = null, plugin = true, clock = 0, storage = {}, wrong = null }: { on?: boolean; local?: Partial<Is>; paired?: Partial<Is> | null; plugin?: boolean; clock?: number; storage?: Record<string, unknown>; wrong?: SshProblem | null } = {}) {
+async function fleet({ on = true, local = {}, paired = null, plugin = true, clock = 0, storage = {}, wrong = null, down = false }: { on?: boolean; local?: Partial<Is>; paired?: Partial<Is> | null; plugin?: boolean; clock?: number; storage?: Record<string, unknown>; wrong?: SshProblem | null; down?: boolean } = {}) {
   const time = new FakeTime()
   const start = time.now()
   const is = { wsl: { ...WSL }, windows: { ...WINDOWS }, local: { ...WINDOWS, hostname: 'laptop', cores: 4, ...local }, paired: paired && { ...WINDOWS, ...paired } }
@@ -54,7 +55,7 @@ async function fleet({ on = true, local = {}, paired = null, plugin = true, cloc
       close: () => void done.push(`closed ${of}`)
     }
   }
-  let isDown = false
+  let isDown = down
   const lines: { ts: string; line: string }[] = []
   let logged = 0
   const cli = new FakeCli(time, (args) => {
@@ -124,6 +125,7 @@ describe('it is read only for who asks for it', () => {
     assert.deepEqual((await sim.ask<SshSetup>('fleet.ssh')).chosen, [{ id: 'ssh-wsl', alias: 'build-box' }])
 
     assert.deepEqual(await sim.ask('fleet.sshWindows', { id: 'ssh-wsl', on: true }), { ok: true })
+    assert.notEqual(sim.state('ssh-wsl')?.ssh?.windows, undefined, 'at once')
     await sim.look(10 * SEC)
     const { windows } = sim.state('ssh-wsl')!.ssh!
     assert.match(windows!, /^ssh-[0-9a-f]{12}$/)
@@ -290,7 +292,7 @@ describe('it goes with its WSL', () => {
     await sim.ask('fleet.rename', { id: 'ssh-win', name: 'Big one' })
     await sim.ask('fleet.rename', { id: 'ssh-wsl', name: 'Small one' })
     assert.deepEqual(await sim.ask('fleet.sshWindows', { id: 'ssh-wsl', on: false }), { ok: true })
-    assert.equal(sim.count('closed windows'), 1)
+    assert.deepEqual([sim.count('closed windows'), sim.state('ssh-wsl')?.ssh?.windows], [1, undefined], 'and its WSL says so at once')
     await sim.look(6 * MIN)
     assert.deepEqual([await sim.ids(), sim.count('made wsl'), sim.count('closed wsl')], [['local', 'ssh-wsl'], 1, 0])
     const { sshHosts, traffic, disksTold } = sim.kept()
@@ -360,6 +362,50 @@ describe('it is never there twice', () => {
     })
   }
 
+  test('and it is told of its disk once, however late its WSL answers or the other one turns up', async () => {
+    const told = (sim: Awaited<ReturnType<typeof fleet>>) => sim.shown.map(({ title }) => title)
+    const own = { hostname: 'DESK', cores: 16, free: 18 }
+    // The WSL is still starting; and it goes, and comes back to a paired host that was not there before.
+    const late = await fleet({ wrong: 'no-answer', local: own })
+    late.is.windows.free = 18
+    await late.look(2 * MIN)
+    late.problem.wsl = null
+    await late.look(6 * MIN)
+    assert.deepEqual([(await late.ids()).includes('ssh-win'), told(late)], [false, ['this one']])
+    await late.end()
+
+    const sim = await fleet({ paired: { free: 18 }, down: true })
+    await sim.look(MIN)
+    assert.equal((await sim.ids()).includes('ssh-win'), true)
+    sim.problem.wsl = sim.problem.windows = 'no-answer'
+    await sim.look(MIN)
+    sim.is.windows.free = 18
+    sim.down(false)
+    await sim.look(6 * MIN)
+    sim.problem.wsl = sim.problem.windows = null
+    await sim.look(6 * MIN)
+    assert.deepEqual([(await sim.ids()).includes('ssh-win'), told(sim)], [false, ['desk']])
+    await sim.end()
+  })
+
+  test('nor does it tell of anything for a while, for the other one to say what it is', async () => {
+    const sim = await fleet({ paired: { free: 18 }, down: true })
+    sim.is.windows.free = 18
+    await sim.look(TWIN_LOOK_MS - 10 * SEC)
+    assert.deepEqual([sim.state('ssh-win')?.tier, sim.shown], ['full', []])
+    sim.down(false)
+    await sim.ask('fleet.retry', { id: 'env-a' })
+    await sim.look(2 * MIN)
+    assert.deepEqual([(await sim.ids()).includes('ssh-win'), sim.shown.map(({ title }) => title)], [false, ['desk']])
+    await sim.end()
+    // With no other, it does.
+    const alone = await fleet()
+    alone.is.windows.free = 18
+    await alone.look(TWIN_LOOK_MS + 10 * SEC)
+    assert.deepEqual(alone.shown.map(({ title }) => title), ['desk'])
+    await alone.end()
+  })
+
   test('one that is not the same in anything is there', async () => {
     for (const other of [{ hostname: 'other' }, { cores: 12 }, { memory: 32 }, { platform: 'linux', release: '6.8.0' }, { since: 65 * MIN }]) {
       const sim = await fleet({ paired: other })
@@ -369,10 +415,11 @@ describe('it is never there twice', () => {
     }
   })
 
-  test('and with a doubt it is there, and it is said which it looks like', async () => {
+  test('and with a doubt it is there, and it is not said that it may be another: they cannot be made one', async () => {
     const sim = await fleet({ paired: {}, plugin: false })
     await sim.look(TWIN_LOOK_MS)
-    assert.deepEqual([(await sim.ids()).includes('ssh-win'), sim.state('ssh-win')?.ssh?.like], [true, 'env-a'])
+    assert.deepEqual([(await sim.ids()).includes('ssh-win'), sim.state('ssh-win')?.ssh?.like], [true, undefined])
+    assert.deepEqual(await sim.ask('fleet.joinSsh', { id: 'ssh-win' }), { ok: false })
     await sim.end()
   })
 

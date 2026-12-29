@@ -443,7 +443,9 @@ async function windowsOfThis(): Promise<void> {
         // This WSL has asked its Windows for them too, above, in the way there is without all this.
         { ok: alikeThere(temp?.cpuC, asked.temp?.cpuC) && alikeThere(power?.cpuW, asked.power?.cpuW) && alike(speed?.baseMhz, asked.speed?.baseMhz), what: 'its Windows: temperature, power and speed' },
         { ok: rows ? rows.length > 20 && rows.every(({ name }) => name !== '' && !/[\\/]/.test(name)) : null, what: `its Windows: the processes (${rows?.length})` },
-        { ok: alikeThere(itsWsl.temp?.cpuC, temp?.cpuC) && alikeThere(itsWsl.power?.cpuW, power?.cpuW) && alike(itsWsl.speed?.baseMhz, speed?.baseMhz), what: 'its Windows: it tells the WSL the same' }
+        { ok: alikeThere(itsWsl.temp?.cpuC, temp?.cpuC) && alikeThere(itsWsl.power?.cpuW, power?.cpuW) && alike(itsWsl.speed?.baseMhz, speed?.baseMhz), what: 'its Windows: it tells the WSL the same' },
+        // What `nvidia-smi` says in the WSL, which can be of a reading later.
+        { ok: alikeThere(temp?.gpuC, itsWsl.temp?.gpuC) && alikeThere(power?.gpuW, itsWsl.power?.gpuW) && (temp?.gpuC == null || within(temp.gpuC, [itsWsl.temp!.gpuC!], 0, 10)), what: `its Windows: it is told by the WSL of an NVIDIA GPU${temp?.gpuC == null ? ', and there is none' : ''}` }
       ]
     }
     checkAll(verdicts)

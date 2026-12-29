@@ -210,7 +210,8 @@ for (const { on, uses, helper } of OVER_SSH) {
     const flags = on === 'Linux' ? WSL_HOST_TEMP_ARGS.slice(0, -1) : HOST_FLAGS
     for (const script of scripts) for (const rest of script.split("powershell.exe '").slice(1)) assert.ok(rest.startsWith(`${flags.map(quoted).join(' ')} ${quoted(OWN_MODULES).slice(0, -1)}`.slice(1)), 'starts with OWN_MODULES (src/win-host.ts)')
     // The script itself, and what it is asked to run: only what src/start.ts lets this side ask for.
-    for (const { odd } of found) assert.deepEqual(odd, ['eval "$s"', 'eval "$s"', '"$@"', '"$@"'])
+    // The Windows of a WSL is asked for none.
+    for (const { odd } of found) assert.deepEqual(odd, ['eval "$s"', 'eval "$s"', ...(on === 'the Windows of a WSL' ? [] : ['"$@"', '"$@"'])])
     // The other scripts of a Mac are in quotes in the first, where that does not look.
     if (on === 'Mac') assert.deepEqual(inJavaScript([MAC_HELPER_SCRIPT, ...Object.values(MAC_ONCE)].join('\n')), { uses: sorted(helper!), odd: [] })
     if (on === 'the Windows of a WSL') assert.deepEqual(inPowerShell(WINDOWS_HOST_SCRIPT), { uses: sorted(helper!), odd: [] })

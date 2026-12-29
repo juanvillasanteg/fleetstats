@@ -145,22 +145,43 @@ for (const { file, sh } of SHELLS) {
     if (!mac) test('and says when it cannot be started', async () => {
       const formats = mkdtempSync(path.join(os.tmpdir(), 'fleetstats-formats-'))
       const put = (name: string, text: string): void => writeFileSync(path.join(formats, name), text)
+      const windows = (state: string, interpreter: string): string => `${state}\ninterpreter ${interpreter}\nflags: P\noffset 0\nmagic 4d5a\n`
       put('register', '')
-      put('python3', 'enabled\ninterpreter /usr/bin/python3\n')
+      put('status', 'enabled\n')
+      put('python3', 'enabled\ninterpreter /usr/bin/python3\nflags: \noffset 0\nmagic 6f0d0d0a\n')
       const there = (all: string): string => all.replaceAll('/proc/sys/fs/binfmt_misc', formats)
       // Windows' disk is somewhere else; and the kernel does not know what to do with a program of Windows.
       const talks = [new Talk(sh, windowsScript([]), (all) => all.replaceAll('/mnt/c/', '/nowhere/')), new Talk(sh, linuxScript(true), (all) => there(all.replaceAll(WSL_POWERSHELL_PATH, POWERSHELL)))]
       try {
-        await Promise.all(talks.map(async (talk) => {
-          talk.child.stdin!.write('windows on\n')
-          assert.ok(await until(() => talk.said.includes(`\u0001${MARK} none\u0002`)), talk.said)
-          assert.deepEqual([endings(talk), powershells(talk)], [0, []])
-        }))
-        put('WSLInterop', 'enabled\ninterpreter /init\nflags: P\noffset 0\nmagic 4d5a\n')
-        await talks[1]!.ask('windows on', 'helper temp')
-        assert.ok(await until(() => talks[1]!.said.includes('temp of')), talks[1]!.said)
+        const [far, talk] = talks as [Talk, Talk]
+        // That of the Windows answers nothing else.
+        far.child.stdin!.write('windows on\n')
+        await talk.ask('windows on')
+        for (const one of talks) {
+          assert.ok(await until(() => one.said.includes(`\u0001${MARK} none\u0002`)), one.said)
+          assert.deepEqual([endings(one), powershells(one)], [0, []])
+        }
+        const started = (): number => talk.said.split('temp of').length - 1
+        const refusals = (): number => talk.said.split(`\u0001${MARK} none\u0002`).length - 1
+        // They are turned off: those of Windows, or all there are.
+        put('WSLInterop', windows('disabled', '/init'))
+        await talk.ask('windows on')
+        put('WSLInterop', windows('enabled', '/init'))
+        put('status', 'disabled\n')
+        await talk.ask('windows on')
+        assert.deepEqual([refusals(), started()], [3, 0])
+        put('status', 'enabled\n')
+        // Whatever starts them: WSL has not always called it the same, nor has what registers it.
+        for (const [i, [name, interpreter]] of [['WSLInterop', '/init'], ['WSLInterop', '/tools/init'], ['WSLInterop-late', '/init']].entries()) {
+          for (const file of ['WSLInterop', 'WSLInterop-late']) rmSync(path.join(formats, file), { force: true })
+          put(name!, windows('enabled', interpreter!))
+          await talk.ask('windows on', 'helper temp')
+          assert.ok(await until(() => started() === i + 1), `${name} ${interpreter}: ${talk.said}`)
+          await talk.ask('windows off')
+        }
+        assert.equal(refusals(), 3)
       } finally {
-        for (const talk of talks) talk.end()
+        for (const one of talks) one.end()
         rmSync(formats, { recursive: true })
       }
     })
@@ -313,13 +334,21 @@ if (SHELLS.length > 0) {
     const alone = each(0.1)
     // Something that never answers when the time comes.
     const busy = each(0.1)
-    const talks = [...cut, ...alone, ...busy]
+    // The script is ended with no chance to do anything itself.
+    const dead = each(0.1, 1_000)
+    const talks = [...cut, ...alone, ...busy, ...dead]
     try {
       for (const { child } of talks) child.stdin!.write('windows on\nhelper hang\n')
       for (const { child } of busy) child.stdin!.write('/bin/sleep 600\n')
       for (const { child } of cut) child.stdin!.write('stay\nstay\n')
       if (mac) await Promise.all([...cut, ...alone].map((talk) => talk.ask('top 1', 'stay')))
-      else assert.ok(await until(() => powershells(...cut).length >= cut.length - SHELLS.length), 'PowerShell hangs in those that have one')
+      else assert.ok(await until(() => [cut, dead].every((some) => powershells(...some).length >= some.length - SHELLS.length)), 'PowerShell hangs in those that have one')
+      /** Those that have a PowerShell which hangs: the shell that started it. */
+      const starters = (): number[] => execFileSync('ps', ['-axo', 'pgid=,ppid=,args='], { encoding: 'utf8' }).split('\n').map((line) => line.trim().split(/\s+/)).flatMap(([group, parent, ...args]) => (args.join(' ') === 'sleep 600' && dead.some(({ child }) => child.pid === Number(group)) ? Number(parent) : []))
+      assert.ok(await until(() => starters().length >= (mac ? 0 : dead.length - SHELLS.length)), 'and does not end by itself')
+      for (const pid of starters()) signal(pid, 'SIGKILL')
+      // The one that has none, by itself.
+      for (const { child } of dead) child.stdin!.end()
       const running = left(...cut)
       for (const { child } of cut) {
         assert.ok(running.filter((line) => Number.parseInt(line) === child.pid).length > 1, 'what counts the time is there')
