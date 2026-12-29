@@ -1,9 +1,10 @@
 // A Linux computer's network, disk, GPU and battery (src/linux-system.ts), with invented files: a
 // map of paths stands in for /proc and /sys, and the clock only moves when told. No test reads
 // this computer's own /proc or /sys.
-import type { ChildProcessWithoutNullStreams } from 'node:child_process'
+import { execFileSync, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { closeSync, openSync } from 'node:fs'
+import { closeSync, mkdtempSync, openSync, rmSync } from 'node:fs'
+import os from 'node:os'
 import { mock } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { afterEach, assert, describe, test } from 'orca/testing'
@@ -30,6 +31,7 @@ import {
   physicalDisks,
   type PowerSupply,
   readBytesBounded,
+  readKernelLine,
   readTextBounded,
   REFRESH_DEADLINE_MS,
   HOST_ZONE_MIN_C,
@@ -1446,10 +1448,12 @@ describe('reading files', () => {
     assert.equal(await readTextBounded(path('beacon-1.1.0.ts'), Buffer.byteLength(long) - 1), null, 'one byte over')
     assert.equal(await readTextBounded(path('linux-net-dev.txt'), 100), null)
     assert.equal((await readBytesBounded(path('linux-stat-systemd.txt')))?.length, Buffer.byteLength(fixtureText('linux-stat-systemd.txt')))
-    assert.equal(await readTextBounded(path('linux-stat-systemd.txt'), undefined, true), fixtureText('linux-stat-systemd.txt'))
-    assert.equal(await readTextBounded(path('beacon-1.1.0.ts'), undefined, true), long, 'more than fits in one read')
-    assert.equal(await readTextBounded(path('linux-no-such-file.txt')), null)
-    assert.equal(await readTextBounded(path('')), null, 'a directory')
+    assert.equal(await readKernelLine(path('linux-stat-systemd.txt')), fixtureText('linux-stat-systemd.txt'))
+    assert.equal(await readKernelLine(path('beacon-1.1.0.ts')), long, 'more than fits in one read')
+    for (const read of [readTextBounded, readKernelLine]) {
+      assert.equal(await read(path('linux-no-such-file.txt')), null)
+      assert.equal(await read(path('')), null, 'a directory')
+    }
   })
 
   test('every file is closed, also one that is given up on', async () => {
@@ -1473,6 +1477,27 @@ describe('reading files', () => {
     assert.deepEqual(names, [...names!].sort())
     assert.equal(await listDir(path('linux-no-such-directory')), null)
     assert.equal(await listDir(path('linux-net-dev.txt')), null, 'a file')
+  })
+
+  // The last one: Bun closes what it had with a program a little after it ends, and one above counts what is open.
+  test('a file that does not answer stops nothing else', () => {
+    if (process.platform === 'win32') return
+    const folder = mkdtempSync(`${os.tmpdir()}/fleetstats-silent-`)
+    try {
+      // A pipe says nothing until somebody writes in it. In a process of its own: if what reads it stopped
+      // everything, no limit here would come either.
+      execFileSync('mkfifo', [`${folder}/silent`])
+      const reads = `const [reader, silent] = process.argv.slice(-2)
+      import(reader).then(async ({ readKernelLine }) => {
+        const line = readKernelLine(silent)
+        require('node:fs').writeFileSync(silent, 'at last')
+        console.log(await line)
+      })`
+      const said = execFileSync(process.execPath, ['-e', reads, new URL('../src/linux-system.ts', import.meta.url).href, `${folder}/silent`], { encoding: 'utf8', timeout: 60_000 })
+      assert.equal(said.trim(), 'at last')
+    } finally {
+      rmSync(folder, { recursive: true })
+    }
   })
 })
 

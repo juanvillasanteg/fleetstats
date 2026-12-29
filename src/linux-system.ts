@@ -61,7 +61,7 @@
 // takes its Windows a quarter of a millisecond of each reading, in an answer that comes anyway.
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { close, open, read } from 'node:fs'
-import { readdir } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import { performance } from 'node:perf_hooks'
 import { BatteryMeter, HELD_W, wearOf, withWatts } from './battery.ts'
 import { createRunBounded, type ExecFile } from './mac-memory.ts'
@@ -276,7 +276,7 @@ const MAX_HWMON_INPUTS = 16
 
 // --- reading files ---------------------------------------------------------------------------
 
-export type ReadFile = (path: string, oneLine?: boolean) => Promise<string | null>
+export type ReadFile = (path: string) => Promise<string | null>
 export type ReadDir = (path: string) => Promise<string[] | null>
 
 /** Small enough to come out of Node's buffer pool: nearly every file read here fits in it. */
@@ -326,8 +326,19 @@ export async function readBytesBounded(path: string, maxBytes = MAX_FILE_BYTES, 
 }
 
 /** A file's text (UTF-8), or null: readBytesBounded. */
-export async function readTextBounded(path: string, maxBytes = MAX_FILE_BYTES, oneLine = false): Promise<string | null> {
-  const bytes = await readBytesBounded(path, maxBytes, oneLine)
+export async function readTextBounded(path: string, maxBytes = MAX_FILE_BYTES): Promise<string | null> {
+  const bytes = await readBytesBounded(path, maxBytes)
+  return bytes ? bytes.toString('utf8') : null
+}
+
+/**
+ * The text of a file that is one short line of the kernel's own, or null. There are two for each process, and what
+ * costs is not to read them but each trip to the threads that do. Bun reads a whole file in one; Node takes more
+ * for that than to open, read and close it. For no other file: in Bun nothing limits its size.
+ */
+export async function readKernelLine(path: string): Promise<string | null> {
+  if (process.versions.bun) return readFile(path, 'utf8').catch(() => null)
+  const bytes = await readBytesBounded(path, MAX_FILE_BYTES, true)
   return bytes ? bytes.toString('utf8') : null
 }
 
