@@ -35,13 +35,14 @@ const fakeScript = (): Promise<string> =>
 
 export type Shown = FakeOptions & { theme?: Theme; width?: number; height?: number; /** Pixels of the screen for each of the page's. */ scale?: number; calm?: boolean; /** The page's clock can be moved on: `page.clock`. Stopped, it only goes on so, from before the page opens. */ clock?: boolean | 'stopped'; /** The time zone it is in, when it is not that of this computer. */ zone?: string; /** Styles that it has from the start. */ css?: string; prefs?: Record<string, unknown> }
 
-/** Serves the panel as an Orca frame would in `context`: its page, with the theme and `window.orca`. */
-export async function serve(context: BrowserContext, { theme = 'dark', prefs, width: _w, height: _h, scale: _s, calm: _c, clock: _k, zone: _z, css = '', ...options }: Shown): Promise<void> {
+/** Serves the panel as an Orca frame would in `context`: its page, with the theme and `window.orca`. With another
+ *  `origin`, for there to be several in a page, each with its own hosts and settings. */
+export async function serve(context: BrowserContext, { theme = 'dark', prefs, width: _w, height: _h, scale: _s, calm: _c, clock: _k, zone: _z, css = '', ...options }: Shown, origin = ORIGIN): Promise<void> {
   const tokens = Object.entries(THEMES[theme]).map(([name, value]) => `--orca-${name}:${value}`).join(';')
   const script = `${await fakeScript()};window.fake=fakeOrca(${JSON.stringify(options)});window.orca=window.fake.orca;${prefs ? `if(!localStorage.length)for(const [k,v] of Object.entries(${JSON.stringify(prefs)}))localStorage.setItem(k,JSON.stringify(v))` : ''}`
   const shell = `<style>${css}:root{${tokens}}</style><script>document.documentElement.classList.add('${theme}');${script}</script>`
   const panel = readFileSync(here('../dist/index.html'), 'utf8').replace('<head>', (head) => head + shell)
-  await context.route(`${ORIGIN}/**`, (route) => (new URL(route.request().url()).pathname === '/' ? route.fulfill({ contentType: 'text/html', body: panel }) : route.fulfill({ status: 404 })))
+  await context.route(`${origin}/**`, (route) => (new URL(route.request().url()).pathname === '/' ? route.fulfill({ contentType: 'text/html', body: panel }) : route.fulfill({ status: 404 })))
 }
 
 /** When a page whose clock can be moved on starts, whatever the time is: just after the start of an even

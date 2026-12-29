@@ -1,6 +1,6 @@
 // The watts the chips say they draw, and what makes them.
 import { NOTHING } from '../../charts/slots.ts'
-import { wattHours, watts } from '../../text/figures.ts'
+import { longestTo, wattHours, watts } from '../../text/figures.ts'
 import { say } from '../../text/index.ts'
 import { powerOf } from '../host.ts'
 import { seriesOf } from '../fleet.ts'
@@ -52,13 +52,13 @@ export const power: PartView = {
     const pair = both(host)
     const main = pair?.whole ?? one(host)
     if (!main) return null
-    const { figure, note, told, range } = main
+    const { figure, note, told, range, top } = main
     // As in the table of the panel (sumsOf).
-    const high = told && range && (!pair || told === longestOf(chartsOf(pair))) ? say('note.upTo', { value: range.high }) : ''
+    const high = told && range && (!pair || told === longestOf(chartsOf(pair))) ? ([say('note.upTo', { value: range.high }), pair ? whyOf(host) : '', say('note.upTo', { value: watts(longestTo(top)) })] as const) : null
     const old = oldOf(host.machine.system?.power?.ageMs)
     return pair
-      ? { figure, note: noteOf([high, whyOf(host)], old), blocks: pairGraph(pair, { leads: true, under: 'now' }) }
-      : { figure, note: noteOf(high, [note.text, note.why]), blocks: smallGraph(main) }
+      ? { figure, note: noteOf(high ?? ['', whyOf(host)], old), blocks: pairGraph(pair, { leads: true, under: 'now' }) }
+      : { figure, note: noteOf(high, [note.text, note.why, note.most]), blocks: smallGraph(main) }
   },
 
   panel(host) {

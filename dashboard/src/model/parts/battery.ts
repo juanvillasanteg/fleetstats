@@ -1,12 +1,12 @@
 // The battery: what it holds, when it was charging, and what it will hold if it goes on as the system
 // says or, where it says nothing, as it has been going. What goes in and out of it, and how worn it is.
 import type { BatteryReading } from '../../../../src/model.ts'
-import { batterySize, lasting, percent, percentChange, pointsChange, split, watts, wattsChange } from '../../text/figures.ts'
+import { batterySize, lasting, longestTime, longestTo, percent, percentChange, pointsChange, split, watts, wattsChange } from '../../text/figures.ts'
 import { figure, say } from '../../text/index.ts'
 import { recentOf, seriesOf, type Machine } from '../fleet.ts'
 import { chargesOf, paceOf } from '../history.ts'
 import { batteryOf, type Battery } from '../host.ts'
-import { chartOf, graph, noteOf, oldOf, smallGraph, some, table, type Block, type Chart, type Host, type PartView } from '../view.ts'
+import { chartOf, graph, joined, noteOf, oldOf, smallGraph, some, table, type Block, type Chart, type Host, type PartView, type Word } from '../view.ts'
 import { WATTS } from './power.ts'
 import { spendersOf } from './processes.ts'
 
@@ -39,10 +39,9 @@ function leftOf({ host }: Machine, { state, percent, minutesRemaining: minutes }
 }
 
 /** "41 min left", or "about 41 min left" and why it is only about. */
-function sayLeft({ ms, about }: Left, charging: boolean): string | readonly [string, string] {
-  const time = lasting(ms)
-  if (about) return [say(charging ? 'note.toGo.about' : 'note.left.about', { time }), about]
-  return say(charging ? 'note.toGo' : 'note.left', { time })
+function sayLeft({ ms, about }: Left, charging: boolean): Word {
+  const told = (time: string): string => say(about ? (charging ? 'note.toGo.about' : 'note.left.about') : charging ? 'note.toGo' : 'note.left', { time })
+  return [told(lasting(ms)), about ?? '', told(longestTime())]
 }
 
 /** It is in use though it is plugged in: its charger gives too little, or it is let down to a limit. */
@@ -67,14 +66,17 @@ function levelOf(host: Host, reading: BatteryReading, { low, words }: Battery): 
 }
 
 /** The watts of now as text, and what they are. Only on battery are they those of the whole laptop, and then
- *  they have no sign: with one, they are what the battery takes or gives. */
-function flowNow(reading: BatteryReading): { text: string; of: readonly [text: string, why: string] } | null {
+ *  they have no sign: with one, they are what the battery takes or gives. `most`: the longest that they can be. */
+function flowNow(reading: BatteryReading): { text: string; most: string; of: readonly [text: string, why: string] } | null {
   const { watts: now, state, source } = reading
   if (now === undefined) return null
-  if (now === 0) return { text: wattsChange(0), of: [say('note.neither'), ''] }
-  if (state === 'discharging' && source === 'battery') return { text: watts(-now), of: [say('note.whole'), say('why.whole')] }
-  if (now > 0) return { text: wattsChange(now), of: [say('note.into'), say('why.into')] }
-  return { text: wattsChange(now), of: [say('note.outOf'), isPluggedInUse(reading) ? say('why.pluggedInUse') : ''] }
+  const isWhole = state === 'discharging' && source === 'battery'
+  const told = isWhole ? (value: number): string => watts(-value) : wattsChange
+  const both = { text: told(now), most: told(Math.sign(now) * longestTo()) }
+  if (now === 0) return { ...both, of: [say('note.neither'), ''] }
+  if (isWhole) return { ...both, of: [say('note.whole'), say('why.whole')] }
+  if (now > 0) return { ...both, of: [say('note.into'), say('why.into')] }
+  return { ...both, of: [say('note.outOf'), isPluggedInUse(reading) ? say('why.pluggedInUse') : ''] }
 }
 
 /** What has gone in and out of it, up and down from the middle: also of one that has always been
@@ -110,7 +112,10 @@ export const battery: PartView = {
     const battery = batteryOf(reading)
     const level = reading && battery && levelOf(host, reading, battery)
     const flow = reading?.watts ? flowNow(reading) : null
-    return level ? { figure: level.figure, note: level.note, ...(flow && { more: [flow.text], under: true }), battery, blocks: smallGraph(level) } : null
+    if (!level) return null
+    const { figure, note } = level
+    // The watts go under the figure with the time, so they count for how long that can be.
+    return { figure, note: flow ? { ...note, most: joined([note.most ?? note.text, flow.most]) } : note, ...(flow && { more: [flow.text], under: true }), battery, blocks: smallGraph(level) }
   },
 
   panel(host) {

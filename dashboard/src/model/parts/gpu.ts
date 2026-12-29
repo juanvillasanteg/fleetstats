@@ -5,7 +5,7 @@ import { degrees, gib, inUse, memoryChange, memoryTotal, memoryUsed, percent, wa
 import { say } from '../../text/index.ts'
 import { modelName, seriesOf } from '../fleet.ts'
 import { gpuName } from '../host.ts'
-import { asleep, chartOf, graph, knownOf, noteOf, notNow, oldOf, smallGraph, some, table, type Block, type CardView, type Chart, type Host, type OtherRow, type PanelView, type PartView, type Row } from '../view.ts'
+import { asleep, chartOf, graph, heatOf, knownOf, noteOf, notNow, oldOf, smallGraph, some, table, type Block, type CardView, type Chart, type Host, type OtherRow, type PanelView, type PartView, type Row } from '../view.ts'
 
 const HEIGHT = 110
 /** Of each of several. */
@@ -19,7 +19,7 @@ function usage({ machine, guest, fleet }: Host, laptop = false, hot = true): Cha
   const { gpu, temp } = machine.system ?? {}
   // Beside no figure there is only why there is none.
   const note = gpu
-    ? noteOf(oldOf(gpu.ageMs), gpu.percent === 0 && temp?.gpuOff && asleep(), guest || !hot ? null : some(temp?.gpuC, (value) => degrees(value, fleet.fahrenheit)), laptop && [say('note.noHeat'), say('why.laptopGpu')])
+    ? noteOf(oldOf(gpu.ageMs), gpu.percent === 0 && temp?.gpuOff && asleep(), guest || !hot ? null : some(temp?.gpuC, heatOf(fleet)), laptop && [say('note.noHeat'), say('why.laptopGpu')])
     : notNow()
   return chartOf({ machine, fleet }, 'gpu', { title: say('block.usage'), note, now: gpu?.percent ?? null })
 }

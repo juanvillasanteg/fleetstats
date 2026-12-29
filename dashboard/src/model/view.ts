@@ -7,8 +7,8 @@ import { isIn, known, NOTHING, type Series, type Span } from '../charts/slots.ts
 import type { Cores } from '../data/cores.ts'
 import type { GpuPast } from '../data/gpus.ts'
 import type { CoresView } from '../data/prefs.ts'
-import { clock, covered, lasting, percent, split } from '../text/figures.ts'
-import { say } from '../text/index.ts'
+import { clock, covered, degrees, lasting, longestTo, percent, split } from '../text/figures.ts'
+import { figure, say } from '../text/index.ts'
 import type { Age } from './coming.ts'
 import type { Days } from './days.ts'
 import { seriesOf, type Fleet, type Machine, type SeriesName } from './fleet.ts'
@@ -37,13 +37,15 @@ export type Host = {
   traffic: DayTotals | null
 }
 
-export type Figure = { value: string; unit: string; red?: boolean }
+/** `most`: the longest that `value` can be, where it is known. */
+export type Figure = { value: string; unit: string; red?: boolean; most?: string }
 export type Row = { name: string; value: string }
 /** `quiet`: it says why there is no figure. */
 export type OtherRow = { name: string; value: Note; quiet?: true }
 /** What goes beside a figure or a title: a word or two in sight, and all that they stand for (`why`)
- *  for whoever points at them and for a screen reader. Nothing is explained in sight. */
-export type Note = { text: string; why: string }
+ *  for whoever points at them and for a screen reader. Nothing is explained in sight. `most`: the longest that
+ *  they can be with any reading, where that changes them. How old a reading is does not count: it is seldom said. */
+export type Note = { text: string; why: string; most?: string }
 /** What is drawn beside words that say the same: some of the icons of the panel (ui/icons.ts). */
 export type Mark = 'check' | 'warning' | 'terminal' | 'key' | 'lock' | 'fingerprint' | 'silent' | 'on' | 'address' | 'vpn' | 'route' | 'server' | 'browser' | 'files' | 'security' | 'plug' | 'network' | 'cpu' | 'bug' | 'search' | 'waiting' | 'host' | 'eye'
 /** A line to look at, with its icon, or one of several steps, with none: it has its number. With an `answer`,
@@ -214,11 +216,15 @@ export type PartView = {
 export const some = <T, R>(value: T | null | undefined, show: (value: T) => R): R | null => (value === null || value === undefined ? null : show(value))
 export const joined = (parts: readonly (string | null | undefined)[]): string => parts.filter(Boolean).join(' · ')
 export const sentences = (...parts: readonly (string | null | undefined | false)[]): string => parts.filter(Boolean).join(' ')
-/** The words of a note one after another, each with what explains it if anything does. */
-export function noteOf(...words: readonly (string | readonly [text: string, why: string] | null | undefined | false)[]): Note {
-  const known = words.flatMap((word) => (word ? [typeof word === 'string' ? ([word, ''] as const) : word] : []))
-  return { text: joined(known.map(([text]) => text)), why: sentences(...known.map(([, why]) => why)) }
+export type Word = readonly [text: string, why: string, most?: string]
+/** The words of a note one after another, each with what explains it if anything does, and the longest it can be if it changes. */
+export function noteOf(...words: readonly (string | Word | null | undefined | false)[]): Note {
+  const known = words.flatMap((word): Word[] => (word ? [typeof word === 'string' ? [word, ''] : word] : []))
+  const [text, most] = [joined(known.map(([text]) => text)), joined(known.map(([text, , most]) => most ?? text))]
+  return { text, why: sentences(...known.map(([, why]) => why)), ...(most !== text && { most }) }
 }
+/** How hot it is, as a word of a note. */
+export const heatOf = ({ fahrenheit }: Fleet) => (celsius: number): Word => [degrees(celsius, fahrenheit), '', degrees(100, fahrenheit)]
 export type MaybeRow = readonly [name: string, value: string | null | undefined | false]
 /** The rows whose value is known. */
 export const knownOf = (rows: readonly MaybeRow[]): Row[] => rows.flatMap(([name, value]) => (value ? [{ name, value }] : []))
@@ -230,8 +236,8 @@ export function table(rows: readonly MaybeRow[], title?: Note, long = false): Bl
 
 /** Readings are refreshed every minute at most: one older than this is told as old. */
 const OLD_MS = 3 * 60_000
-export const oldOf = (ageMs: number | null | undefined): readonly [string, string] | null =>
-  ageMs && ageMs > OLD_MS ? [say('note.ago', { ago: lasting(ageMs) }), say('why.old', { ago: lasting(ageMs) })] : null
+export const oldOf = (ageMs: number | null | undefined): Word | null =>
+  ageMs && ageMs > OLD_MS ? [say('note.ago', { ago: lasting(ageMs) }), say('why.old', { ago: lasting(ageMs) }), ''] : null
 /** Beside a GPU that is at rest. */
 export const asleep = (): readonly [string, string] => [say('note.asleep'), say('why.asleep')]
 /** In the place of a figure that a host gives, and has not given this time. */
@@ -297,7 +303,7 @@ export function chart(id: string, read: Series, { period, now }: Fleet, options:
   const mean = summary && told ? show(summary.mean) : null
   return {
     id, title: noteOf([title, why || '']), note, series, top, limit, alarm, fills, boundless, bothWays, show, short: axis, marks, next, now: current, over: { from: now - period, to: now }, ...(charging && { charging }), ...(sum && { sum }), ...(change && { change }),
-    figure: current === null ? null : { ...split(show(current)), red: alarm },
+    figure: current === null ? null : { ...split(show(current)), red: alarm, most: boundless ? figure(longestTo(top)) : split(show(100)).value },
     range: summary && { low: show(low), mean, high: show(high) },
     extremes: summary ? knownOf([...extremesOf({ show, bothWays }, summary, mean), [say('block.inTime', { time: covered(told) }), !bothWays && total]]) : [],
     told, total

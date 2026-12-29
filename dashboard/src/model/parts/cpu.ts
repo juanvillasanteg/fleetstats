@@ -1,10 +1,10 @@
 // The processor: its load, each core's, and what uses it.
 import type { MachineView } from '../../../../src/model.ts'
-import { degrees, ghz } from '../../text/figures.ts'
+import { ghz } from '../../text/figures.ts'
 import { say } from '../../text/index.ts'
 import { baseSpeedOf, modelName, seriesOf, userAndSystemOf } from '../fleet.ts'
 import { isAlarming, limitOf } from '../status.ts'
-import { chart, chartOf, graph, noteOf, pairGraph, pairOf, sentences, some, type Chart, type CoreGroup, type Host, type Pair, type PanelBlock, type PartView } from '../view.ts'
+import { chart, chartOf, graph, heatOf, noteOf, pairGraph, pairOf, sentences, some, type Chart, type CoreGroup, type Host, type Pair, type PanelBlock, type PartView } from '../view.ts'
 import { limitsOf } from './limits.ts'
 import { heaviestOf } from './processes.ts'
 import { sensorOf } from './temperature.ts'
@@ -18,12 +18,12 @@ const MOST_GRAPHS = 32
 function usage({ machine, guest, fleet }: Host): Chart | null {
   const estimated = machine.cpu.source === 'load'
   const { temp, speed } = (guest ? null : machine.system) ?? {}
-  const heat = estimated ? noteOf([say('note.estimated'), say('why.estimated')]) : noteOf(some(temp?.cpuC, (value) => degrees(value, fleet.fahrenheit)), sensorOf(temp))
+  const heat = estimated ? noteOf([say('note.estimated'), say('why.estimated')]) : noteOf(some(temp?.cpuC, heatOf(fleet)), sensorOf(temp))
   const pace = noteOf(some(speed?.mhz, (mhz) => [ghz(mhz), say('why.speed')] as const))
   return chartOf({ machine, fleet }, 'tot', {
     title: say('block.usage'),
     why: !estimated && limitsOf(fleet.thresholds.cpu),
-    note: { text: [heat.text, pace.text].filter(Boolean).join('\n'), why: sentences(heat.why, pace.why) },
+    note: pace.text ? { text: [heat.text, pace.text].filter(Boolean).join('\n'), why: sentences(heat.why, pace.why) } : heat,
     now: machine.cpu.percent,
     limit: limitOf(machine, 'cpu', fleet.thresholds),
     alarm: isAlarming(machine.health.cpu)
