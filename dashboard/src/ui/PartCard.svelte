@@ -5,7 +5,6 @@
   import type { PageCard } from '../model/page.ts'
   import type { Out } from '../model/view.ts'
   import { say } from '../text/index.ts'
-  import BatteryCell from './BatteryCell.svelte'
   import Block from './blocks/Block.svelte'
   import Figures from './Figures.svelte'
   import Icon from './Icon.svelte'
@@ -34,7 +33,7 @@
     {/if}
     <Icon name="right" size={12} />
   </h2>
-  {#if figure || note.text}<Figures {figure} {note} more={out ? undefined : card.more} under={card.under} reading={out !== null}>{#if card.battery}<BatteryCell {...out?.battery ?? card.battery} />{/if}</Figures>{/if}
+  {#if figure || note.text}<Figures {figure} {note} more={out ? undefined : card.more} under={card.under} reading={out !== null} battery={card.battery && (out?.battery ?? card.battery)} />{/if}
   {#if card.blocks.length}
     <div class="zone">
       {#each card.blocks as block, i (i)}<Block {block} {whose} {look} {period} {now} onout={(read) => (out = read)} />{/each}

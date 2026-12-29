@@ -4800,7 +4800,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.deepEqual(await placesOf(page, '[data-layer="page"] :is([data-part], .plot)'), before)
     }))
 
-  for (const [how, peaks] of [['with the peaks', true], ['without them', false]] as const) for (const [scene, host, minutes, time] of [['linux', 'local', 30, /^30\smin$/], ['laptops', 'laptop', 360, /^\dh\s\d+m$/], ['three', 'linux-amd', 5, /^5\smin$/]] as const) {
+  for (const [how, peaks] of [['with the peaks', true], ['without them', false]] as const) for (const [scene, host, minutes, time] of [['linux', 'local', 30, /^30\smin$/], ['laptops', 'laptop', 360, /^\dh\s\d+m$/], ['three', 'linux-amd', 5, /^5\smin$/], ['three', 'wsl', 30, /^30\smin$/]] as const) {
     test(`a graph that is pointed at says when, and no card changes its height for that nor with the longest figures, at any width, ${how}: ${scene}/${host} in ${minutes} minutes`, () =>
       on(having({ ...at(host), scene, height: 1_400, css: FONT }, { peaks, minutes }), async (page) => {
         await card(page, 'cpu').locator('.mean').first().waitFor({ state: 'attached' })
@@ -5307,6 +5307,135 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.equal(await note.getAttribute('title'), 'The average of its cores, each counted by how long it has worked.')
       assert.match(plain((await note.textContent())!), /^239 °F · 0\.\d\d GHz\. The average of its cores, each counted by how long it has worked\.$/, 'for a screen reader too')
     })))))
+
+  test('a card is as tall, and its note in the same place, with any reading at any width', () =>
+    on({ width: 4_700, height: 1_500 }, async (page) => {
+      // All of them side by side, for each width to be of all at once: what takes long is to change it. And all in sight,
+      // because a frame that is not does not hear of its size.
+      const hosts = ([['three', 'local'], ['laptops', 'unplugged'], ['batteries', 'roaming'], ['gpus', 'four'], ['macs', 'mac-intel'], ['odd', 'local'], ['disks', 'local'], ['disks', 'linux-amd']] as const).map(([scene, host]) => ({ scene, host, origin: `http://${scene}-${host}.panel.test` }))
+      for (const { scene, host, origin } of hosts) await serve(page.context(), { ...at(host), scene, css: FONT }, origin)
+      await page.setContent(hosts.map(({ origin }) => `<iframe src="${origin}/" style="height:1400px"></iframe>`).join(''))
+      const frames = await Promise.all((await page.locator('iframe').elementHandles()).map(async (one) => (await one.contentFrame())!))
+      for (const frame of frames) {
+        await frame.locator('[data-layer="page"] .figures').first().waitFor()
+        await frame.evaluate(() => document.fonts.load('11px Geist'))
+      }
+      /** What is not in the same place with the shortest and with the longest readings, at this width. */
+      const moving = async (width: number): Promise<string[]> => {
+        // Once all that goes by its size has heard of it, as in `resize`.
+        if (innerWidth !== width) await new Promise((resolve) => addEventListener('resize', resolve, { once: true }))
+        await new Promise<void>((resolve) => new ResizeObserver((_, own) => (own.disconnect(), resolve())).observe(document.body))
+        const all = [...document.querySelectorAll<HTMLElement>('[data-layer="page"] .card .figures')].flatMap((figures) => {
+          const [note, unit] = [figures.querySelector<HTMLElement>('.note'), figures.querySelector('.big small')?.textContent ?? '']
+          const total = /of ([\d,]+)/.exec(note?.textContent ?? '')?.[1]
+          const watts = /[\d,.]{5}\sW/.test(note?.textContent ?? '') ? '8,888' : '888'
+          /** The shortest that the large figure can be, a usual one and the longest. */
+          const large: Record<string, string[]> = { '%': ['1', '88', '100'], '°C': ['8', '58', '108'], W: ['1.1', '28', watts], GB: total ? ['0.1', '1.1', `${total}.0`] : ['1', '28', '888'] }
+          // Nothing changes where there is no figure, and that of the network has a line for what goes with it.
+          if (!unit || unit.endsWith('B/s')) return []
+          if (!large[unit]) throw new Error(`${unit}: how long can it be?`)
+          /** The shortest and the longest of each that a note has. */
+          const small: [RegExp, string, string][] = [[/[\d.,]+(?= of \d)/, '0.1', `${total}.0`], [/[\d.,]+(?=\s(?:W|°C))/, '1.1', watts], [/\d+(?=%)/, '1', '100'], [/\d+h\s\d+m/, '1h\u00a01m', '23h\u00a058m']]
+          const walk = document.createTreeWalker(figures, NodeFilter.SHOW_TEXT)
+          const texts: { text: Text; was: string }[] = []
+          while (walk.nextNode()) if (!walk.currentNode.parentElement!.closest('.spoken')) texts.push({ text: walk.currentNode as Text, was: walk.currentNode.nodeValue! })
+          return [{ figures, note, large: large[unit], small, texts, seen: [] as { said: string; at: string }[] }]
+        })
+        // All of them at once, for the page to be laid out only once for each.
+        for (const step of [0, 1, 2]) for (const isLong of [false, true]) {
+          for (const { large, small, texts } of all) for (const { text, was } of texts) text.data = text.parentElement!.matches('.big') ? large[step]! : small.reduce((said, [what, least, most]) => said.replace(what, isLong ? most : least), was)
+          for (const { figures, note, texts, seen } of all) seen.push({ said: texts.map(({ text }) => text.data).join(''), at: `${figures.clientHeight}, ${note?.offsetTop}` })
+        }
+        for (const { texts } of all) for (const { text, was } of texts) text.data = was
+        return all.flatMap(({ figures, seen: [first, ...rest] }) => {
+          const other = rest.find(({ at }) => at !== first!.at)
+          return other ? [`${width}, ${figures.closest<HTMLElement>('.card')!.dataset.part}: ${first!.said} at ${first!.at}, ${other.said} at ${other.at}`] : []
+        })
+      }
+      const wrong: string[] = []
+      for (let width = 240; width <= 560; width += 1) {
+        await page.locator('iframe').evaluateAll((all, width) => all.forEach((one) => (one.style.width = `${width}px`)), width)
+        const found = await Promise.all(frames.map((frame) => frame.evaluate(moving, width)))
+        wrong.push(...found.flatMap((all, i) => all.map((one) => `${hosts[i]!.scene}/${hosts[i]!.host}, ${one}`)))
+      }
+      assert.deepEqual(wrong.slice(0, 12), [], `${wrong.length}`)
+    }))
+
+  test('the cards of the watts and of how hot it is do not move when a reading has a longer figure, nor back, nor while one is read', () =>
+    on({ ...at('local'), css: FONT }, async (page) => {
+      const watts = card(page, 'power').locator('.big')
+      const where = async (): Promise<number[][]> =>
+        (await placesOf(page, '[data-layer="page"] .card, [data-layer="page"] :is([data-part="power"], [data-part="temperature"]) :is(.zone, .note)')).map(([, y, , height]) => [y!, height!])
+      /** Its next reading is as near to these as any is to the one before. */
+      const draws = (watts: number, celsius: number): Promise<void> => page.evaluate(([watts, cpuC]) => window.fake.change((machines) => machines.map((machine) => {
+        machine.history.cw?.splice(-1, 1, watts)
+        return { ...machine, system: machine.system && { ...machine.system, temp: { cpuC, gpuC: null } } }
+      })), [watts, celsius] as const)
+      for (const width of [264, 280, 290, 406, 412, 420, 440, 480]) {
+        await resize(page, width, 2_000)
+        await draws(5, 9)
+        await watts.getByText(/^\d\.\d/).waitFor()
+        await drawn(page)
+        const before = await where()
+        for (const [drew, celsius, text] of [[30, 58, /^[23]\d/], [500, 108, /^\d{3}/], [5, 9, /^\d\.\d/]] as const) {
+          await draws(drew, celsius)
+          await watts.getByText(text).waitFor()
+          await drawn(page)
+          assert.deepEqual(await where(), before, `${drew} W and ${celsius} °C at ${width}`)
+        }
+        const drawings = (): Promise<number[][]> => placesOf(page, '[data-layer="page"] .card, [data-layer="page"] .plot')
+        const still = await drawings()
+        await card(page, 'power').locator('.plot').hover()
+        await card(page, 'power').locator('.figures.reading').waitFor()
+        assert.deepEqual(await drawings(), still, `while it is read, at ${width}`)
+        await page.mouse.move(2, 2)
+        await card(page, 'power').locator('.figures.reading').waitFor({ state: 'detached' })
+        assert.deepEqual(await where(), before, `and once it is not, at ${width}`)
+      }
+    }))
+
+  test('nor when the watts come to a thousand', () =>
+    on({ ...at('local'), scene: 'odd', css: FONT }, async (page) => {
+      const draws = (watts: number): Promise<void> => page.evaluate((watts) => window.fake.change((machines) => machines.map((machine) => (machine.history.gw?.splice(-1, 1, watts), machine))), watts)
+      for (const width of [242, 480]) {
+        await resize(page, width, 2_000)
+        await draws(950)
+        await card(page, 'power').locator('.big', { hasText: /^9\d\d/ }).waitFor()
+        await drawn(page)
+        const before = await placesOf(page, '[data-layer="page"] .card')
+        await draws(1_100)
+        await card(page, 'power').locator('.big', { hasText: /^1,\d{3}/ }).waitFor()
+        await drawn(page)
+        assert.deepEqual(await placesOf(page, '[data-layer="page"] .card'), before, `at ${width}`)
+      }
+    }))
+
+  test('nor when a reading gets old, where what says so has room or would have it without the longest figure', () =>
+    on({ ...at('local'), css: FONT }, async (page) => {
+      const read = (ageMs: number): Promise<void> => page.evaluate((ageMs) => window.fake.change((machines) => machines.map((machine) => ({ ...machine, system: machine.system && { ...machine.system, temp: { cpuC: 58, gpuC: null, ageMs } } }))), ageMs)
+      /** The card beside it can be the taller one, and hide that this one grows. */
+      const where = (): Promise<number[][]> => placesOf(page, '[data-layer="page"] .card, [data-part="temperature"] .figures')
+      // Between 300 and 400 px it has none in any case, and then it goes under the figure.
+      for (const width of [264, 280, 406, 440, 480]) {
+        await resize(page, width, 2_000)
+        await read(0)
+        await card(page, 'temperature').getByText('ago').waitFor({ state: 'detached' })
+        await drawn(page)
+        const before = await where()
+        await read(5 * 60_000)
+        await card(page, 'temperature').getByText('5 min ago').waitFor()
+        await drawn(page)
+        assert.deepEqual(await where(), before, `at ${width}`)
+      }
+    }))
+
+  test('what is read off the graph of a card is told where the card has nothing to say of now', () =>
+    on({ ...at('wsl'), css: FONT }, async (page) => {
+      await page.evaluate(() => window.fake.change((machines) => machines.map((machine) => (machine.id === 'wsl' ? { ...machine, cpu: { ...machine.cpu, percent: null }, system: machine.system && { ...machine.system, temp: null, speed: null } } : machine))))
+      await card(page, 'cpu').locator('.figures').waitFor({ state: 'detached' })
+      await card(page, 'cpu').locator('.plot').first().hover()
+      assert.match(await seen(card(page, 'cpu').locator('.figures')), /^\d+ % \d\d:\d\d/)
+    }))
 
   test('the bars of the processor are the programs\' part under the system\'s, with what each one is, now or when it is pointed at', () =>
     on({ ...at('linux-amd'), clock: true }, async (page) => {

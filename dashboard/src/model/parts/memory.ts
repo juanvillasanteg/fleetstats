@@ -15,7 +15,7 @@ const HEIGHT = 108
 /** What is in use, and of how much. What Orca reads of a Mac is its pressure, which is not an amount, and is
  *  said to be that unless the graph it is beside is `named` so. */
 function amountOf(memory: Memory, named = false): Note {
-  return memory.kind === 'pressure' ? noteOf(!named && say('note.pressure'), [say('note.total', { total: memoryTotal(memory.total) }), say('why.pressure')]) : noteOf(inUse(memory))
+  return memory.kind === 'pressure' ? noteOf(!named && say('note.pressure'), [say('note.total', { total: memoryTotal(memory.total) }), say('why.pressure')]) : noteOf([inUse(memory), '', inUse({ ...memory, used: memory.total })])
 }
 
 function usage(host: Host, memory: Memory): Chart | null {
@@ -185,13 +185,13 @@ export const memory: PartView = {
     const memory = readable(machine)
     if (!memory) return null
     const chart = usage(host, memory)
-    const { text, why } = amountOf(memory)
+    const { text, why, most } = amountOf(memory)
     // What a Mac is judged by, which its figure is not.
-    const pressure = memory.kind === 'used' && typeof memory.pressurePercent === 'number' ? ([say('note.pressureAt', { value: percent(memory.pressurePercent) }), say('why.macMemory')] as const) : null
+    const pressure = memory.kind === 'used' && typeof memory.pressurePercent === 'number' ? ([say('note.pressureAt', { value: percent(memory.pressurePercent) }), say('why.macMemory'), say('note.pressureAt', { value: percent(100) })] as const) : null
     const kit = kitOf(machine)
     return {
       figure: chart?.figure ?? null,
-      note: noteOf([text, why], pressure),
+      note: noteOf([text, why, most], pressure),
       ...(kit && { more: [typeOf(kit), speedOf(kit)].filter((word) => word !== null) }),
       // Pressure cannot be shared out: it is not an amount.
       blocks: memory.kind === 'pressure' ? graph(chart, 90) : [sharesBlock(host, memory, 4)]

@@ -16,7 +16,7 @@ import { kindOf as kindOfProgram, NAMES, type Kind } from '../dashboard/src/mode
 import { CARDS, fillRows } from '../dashboard/src/model/layout.ts'
 import { cardsOf, hostOf, panelOf, partsOf, type PageCard } from '../dashboard/src/model/page.ts'
 import { aboutList, heaviest, listed, processesOf, type Processes, type Scale } from '../dashboard/src/model/processes.ts'
-import { chartOf, highOf, leadOf, legendOf, readOff, roundUp, sumsOf, valueOf, type Host, type PanelBlock, type PanelView } from '../dashboard/src/model/view.ts'
+import { chartOf, highOf, leadOf, legendOf, readOff, roundUp, sumsOf, valueOf, type Host, type Note, type PanelBlock, type PanelView } from '../dashboard/src/model/view.ts'
 import { en } from '../dashboard/src/text/en.ts'
 import { percent, watts } from '../dashboard/src/text/figures.ts'
 import { BEACON_PREFIX, decodeBeacon, encodeBeacon } from '../src/beacon.ts'
@@ -49,6 +49,8 @@ function named(scene: keyof typeof SCENES, id: string): { machine: MachineView; 
   return { machine, host: ready(machine, machines.filter((one) => one !== machine)) }
 }
 const cardOf = (host: Host, part: Part): PageCard | undefined => cardsOf(host).find((card) => card.part === part)
+/** What it says, without how long that can be. */
+const wordsOf = ({ text, why }: Note): Pick<Note, 'text' | 'why'> => ({ text, why })
 const kinds = (view: PanelView): string => view.blocks.map((block) => (block.kind === 'graph' ? `graph:${block.chart.id}` : block.kind === 'pair' ? `pair:${block.pair.id}` : block.kind)).join(' ')
 const rows = (view: PanelView): Record<string, string> => Object.fromEntries(view.blocks.flatMap((block) => (block.kind === 'table' ? block.rows.map(({ name, value }) => [name, value]) : [])))
 const blockOf = <K extends PanelBlock['kind']>(blocks: readonly PanelBlock[], kind: K): Extract<PanelBlock, { kind: K }> | undefined => blocks.find((block) => block.kind === kind) as never
@@ -122,7 +124,7 @@ describe('the cards of a page', () => {
   test('tell a reading that is old, and a GPU that is asleep, in a word or two', () => {
     const { host } = named('odd', 'old')
     const said = (part: Part) => cardOf(host, part)!.note
-    assert.deepEqual(said('temperature'), { text: '7 min ago', why: 'Read 7 min ago.' })
+    assert.deepEqual(wordsOf(said('temperature')), { text: '7 min ago', why: 'Read 7 min ago.' })
     assert.match(said('disk').text, /^free · 7 min ago$/)
     assert.equal(blockOf(cardOf(host, 'gpu')!.blocks, 'beside')!.charts[0]!.note.text, '7 min ago')
   })
@@ -304,6 +306,83 @@ describe('what the memory is', () => {
   test('is not there when the host does not say it', () => {
     for (const [scene, id] of [['three', 'wsl'], ['linux', 'server'], ['macs', 'basic-mac'], ['sparse', 'basic']] as const) assert.equal(blockOf(panelOf('memory', named(scene, id).host).blocks, 'slots'), undefined, id)
   })
+})
+
+test('what is said beside a figure has the longest it can be, which is the same with any reading, however old', () => {
+  /** The same host with other readings: as low, usual or high as these. */
+  const reading = (machine: MachineView, { watts, celsius, share, minutes, ageMs }: { watts: number; celsius: number; share: number; minutes: number; ageMs?: number }): MachineView => {
+    const { system, history, memory } = machine
+    const age = ageMs === undefined ? {} : { ageMs }
+    const drawn = <T>(was: T | null | undefined): T | number | null | undefined => (was === null || was === undefined ? was : watts)
+    const all = (column: (number | null)[] | undefined, value: number) => column?.map(() => value)
+    return {
+      ...machine,
+      history: { ...history, ...(history.cw && { cw: all(history.cw, watts) }), ...(history.gw && { gw: all(history.gw, watts) }) } as MachineView['history'],
+      memory: memory && { ...memory, percent: share, used: (share / 100) * memory.total, ...(typeof memory.pressurePercent === 'number' && { pressurePercent: share }) },
+      system: system && {
+        ...system,
+        temp: system.temp && { ...system.temp, cpuC: system.temp.cpuC === null ? null : celsius, gpuC: system.temp.gpuC === null ? null : celsius, ...age },
+        power: system.power && ({ ...system.power, cpuW: drawn(system.power.cpuW), gpuW: drawn(system.power.gpuW), ...('gpusW' in system.power && { gpusW: drawn(system.power.gpusW) }), ...age } as typeof system.power),
+        battery: system.battery && { ...system.battery, ...(typeof system.battery.minutesRemaining === 'number' && { minutesRemaining: minutes }), ...(system.battery.watts && { watts: Math.sign(system.battery.watts) * watts }), ...age }
+      }
+    }
+  }
+  const SAID = [{ watts: 1.1, celsius: 9, share: 6, minutes: 0.5 }, { watts: 42, celsius: 58, share: 47, minutes: 45 }, { watts: 320, celsius: 104, share: 100, minutes: 23 * 60 + 58 }, { watts: 42, celsius: 58, share: 47, minutes: 185, ageMs: 5 * MIN }]
+  const changing = new Set<string>()
+  for (const [scene, machines] of Object.entries(SCENES)) for (const fahrenheit of [false, true]) for (const machine of machines(NOW)) {
+    const cards = SAID.map((said) => {
+      const one = reading(machine, said)
+      return cardsOf(hostOf(one, fleetOf([one], { fahrenheit }), null, processesOf(one, null, 'machine')))
+    })
+    for (const { part } of cards[0]!) {
+      const all = cards.map((cards) => cards.find((card) => card.part === part)!)
+      if (all.some(({ figure, note }) => !figure?.most || note.text.includes('\n'))) continue
+      const name = `${scene}/${machine.id} ${part}: ${all.map(({ note }) => note.text)}`
+      const longest = all.map(({ note }) => note.most ?? note.text)
+      assert.deepEqual(longest, longest.map(() => longest[0]), name)
+      // How old it is does not count.
+      for (const { note, more = [], under } of all) if (!note.text.includes(' ago')) assert.ok([note.text, ...(under ? more : [])].join(' · ').length <= longest[0]!.length, name)
+      if (new Set(all.map(({ note }) => note.text)).size > 1) changing.add(part)
+    }
+  }
+  assert.deepEqual([...changing].sort(), ['battery', 'cpu', 'gpu', 'memory', 'power', 'temperature'])
+})
+
+test('no figure of a card, nor anything with a digit beside it, is left without the longest it can be, but for a few', () => {
+  /** What needs none, by what it is in, and why. Whatever is not here would make its card jump, and no other test would say so. */
+  const NONE: [where: string, what: RegExp, why: string][] = [
+    ['network', /^[↓↑]/, 'its card has a line kept for what does not fit beside the figure (PartCard.svelte)'],
+    ['cpu', /(^|\n)\d+\.\d\d GHz$/, 'always as long under 10 GHz, and with how hot it is they are two lines, which have a rule of their own (Figures.svelte)'],
+    ['vram', /^of [\d.,]+ GB$/, 'all there is, which does not change'],
+    ['memory', /^pressure · [\d.,]+ GB in all$/, 'the same, of a Mac that Orca reads']
+  ]
+  // How old a reading is has one, which is empty: it does not count.
+  const used = new Set<string>()
+  const missing = new Set<string>()
+  for (const machines of Object.values(SCENES)) for (const machine of machines(NOW)) for (const card of cardsOf(hostOf(machine, fleetOf([machine]), null, processesOf(machine, null, 'machine')))) {
+    for (const { figure, note, where } of [{ ...card, where: card.part }, ...card.blocks.flatMap((block) => (block.kind === 'beside' ? block.charts.map((chart) => ({ ...chart, where: chart.id })) : []))]) {
+      const said = [figure && figure.most === undefined && `${figure.value} ${figure.unit}`, /\d/.test(note.text) && note.most === undefined && note.text]
+      for (const text of said) {
+        if (!text) continue
+        const none = NONE.find(([part, what]) => part === where && what.test(text.replaceAll('\u00a0', ' ')))
+        if (none) used.add(none[2])
+        else missing.add(`${where}: ${text}`)
+      }
+    }
+  }
+  assert.deepEqual([...missing], [])
+  assert.deepEqual([...used].sort(), NONE.map(([, , why]) => why).sort(), 'there is one of each still')
+})
+
+test('a figure of the watts has room for thousands as soon as its graph goes that high', () => {
+  const { machine } = named('three', 'local')
+  const mostAt = (watts: number): (string | undefined)[] => {
+    const one = { ...machine, history: { ...machine.history, cw: machine.history.t.map(() => watts) }, system: { ...machine.system!, power: { ...machine.system!.power!, cpuW: watts } } }
+    const { figure, note } = cardOf(hostOf(one, fleetOf([one]), null, processesOf(one, null, 'machine')), 'power')!
+    return [figure!.most, note.most!.replaceAll('\u00a0', ' ')]
+  }
+  for (const watts of [5, 120, 700]) assert.deepEqual(mostAt(watts), ['888', 'up to 888 W · CPU only'])
+  for (const watts of [950, 1_100, 4_000]) assert.deepEqual(mostAt(watts), ['8,888', 'up to 8,888 W · CPU only'])
 })
 
 test('a GPU that is asleep is at 0, and says why there is nothing else', () => {
@@ -981,7 +1060,7 @@ describe('the watts', () => {
     assert.match(blockOf(panelOf('power', host).blocks, 'graph')!.chart.total!, /^1\d Wh$/, 'and what it comes to')
     const asleep = ready(withSystem(both.machine, { power: { cpuW: 40, gpuW: null } }))
     assert.equal(pairOf(asleep), undefined, 'nor is it half of a sum while the other one is not read')
-    assert.deepEqual(cardOf(asleep, 'power')!.figure, { value: '40', unit: 'W', red: false })
+    assert.deepEqual(cardOf(asleep, 'power')!.figure, { value: '40', unit: 'W', red: false, most: '888' })
     assert.equal(cardOf(ready(withSystem(both.machine, { power: { cpuW: null, gpuW: 90 } })), 'power')!.note.text, 'up to 215 W · GPU only')
     assert.equal(cardOf(ready(withSystem(both.machine, { power: null })), 'power'), undefined)
   })
@@ -1111,7 +1190,7 @@ describe('a battery', () => {
   test('that is nearly full says that it is only about, because it charges more slowly there, unless a Mac has counted on that', () => {
     const note = (percent: number, platform: string, reading: object = { state: 'charging', ...PLUGGED }) => {
       const { machine } = battery(() => percent, { ...reading, minutesRemaining: 23 })
-      return cardOf(ready({ ...machine, host: { ...machine.host, platform } }), 'battery')!.note
+      return wordsOf(cardOf(ready({ ...machine, host: { ...machine.host, platform } }), 'battery')!.note)
     }
     const why = 'An estimate from how fast it charges now. A battery takes longer near the end, so it can be more.'
     for (const platform of ['win32', 'linux']) assert.deepEqual([note(79, platform), note(80, platform), note(97, platform)], [{ text: '23 min to go', why: '' }, ...Array(2).fill({ text: 'about 23 min to go', why })], platform)
@@ -1132,14 +1211,14 @@ describe('a battery', () => {
     test('goes on as it is going, and it is said to be an estimate', () => {
       const why = 'An estimate from how fast it has been going: the system does not say.'
       const charging = battery((minute) => 60 + (minute * 2) / 3, { state: 'charging', ...PLUGGED })
-      assert.deepEqual(cardOf(charging, 'battery')!.note, { text: 'about 1h 0m to go', why })
+      assert.deepEqual(wordsOf(cardOf(charging, 'battery')!.note), { text: 'about 1h 0m to go', why })
       assert.deepEqual(drawnOf(charging), ['Charging Estimated', 15])
       const { level, to, at, charging: green } = levelOf(charging).next!
       assert.deepEqual([level, to, Math.round((at - NOW) / MIN), green], [60, 100, 60, true])
       assert.equal(rows(panelOf('battery', charging))['Pace'], '+40% an hour')
       for (const minutesRemaining of [null, 0]) {
         const emptying = battery((minute) => 40 - minute / 2, { minutesRemaining })
-        assert.deepEqual(cardOf(emptying, 'battery')!.note, { text: 'about 1h 20m left', why })
+        assert.deepEqual(wordsOf(cardOf(emptying, 'battery')!.note), { text: 'about 1h 20m left', why })
         assert.equal(levelOf(emptying).next!.to, 0)
       }
     })
@@ -1155,7 +1234,7 @@ describe('a battery', () => {
     })
     test('but the system knows better when it does', () => {
       const host = battery((minute) => 60 + (minute * 2) / 3, { state: 'charging', ...PLUGGED, minutesRemaining: 95 })
-      assert.deepEqual(cardOf(host, 'battery')!.note, { text: '1h 35m to go', why: '' })
+      assert.deepEqual(wordsOf(cardOf(host, 'battery')!.note), { text: '1h 35m to go', why: '' })
     })
     test('and has nothing after now while it is not clear', () => {
       const charging = { state: 'charging', ...PLUGGED }
