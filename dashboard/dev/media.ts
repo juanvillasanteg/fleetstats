@@ -82,8 +82,8 @@ async function panel(browser: Browser, view: View, theme: Theme, scale: number):
   return `<img class="panel" src="${imageOf(image)}" alt="">`
 }
 
-/** A PNG as lossless WebP. The browser reads its pixels, which have nothing see-through, and none changes. */
-async function webp(page: Page, png: Buffer): Promise<Buffer> {
+/** What a PNG has in each pixel, as the browser reads it. */
+export async function pixelsOf(page: Page, png: Buffer): Promise<{ width: number; height: number; data: Uint8ClampedArray }> {
   const { width, height, pixels } = await page.evaluate(async (source) => {
     const image = await createImageBitmap(await (await fetch(source)).blob())
     const canvas = new OffscreenCanvas(image.width, image.height).getContext('2d')!
@@ -94,8 +94,12 @@ async function webp(page: Page, png: Buffer): Promise<Buffer> {
     await new Promise((done) => (text.onload = done))
     return { width, height, pixels: String(text.result).split(',')[1]! }
   }, `data:image/png;base64,${png.toString('base64')}`)
-  const data = new Uint8ClampedArray(Buffer.from(pixels, 'base64'))
-  return Buffer.from(await encode({ width, height, data, colorSpace: 'srgb' } as ImageData, { lossless: 1, quality: 100, method: 6 }))
+  return { width, height, data: new Uint8ClampedArray(Buffer.from(pixels, 'base64')) }
+}
+
+/** A PNG as lossless WebP. Its pixels have nothing see-through, and none changes. */
+async function webp(page: Page, png: Buffer): Promise<Buffer> {
+  return Buffer.from(await encode({ ...(await pixelsOf(page, png)), colorSpace: 'srgb' } as ImageData, { lossless: 1, quality: 100, method: 6 }))
 }
 
 /** A page as a picture of so many pixels for each of its own. */

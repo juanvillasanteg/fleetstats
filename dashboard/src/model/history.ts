@@ -1,6 +1,6 @@
 // What a stretch of a host's readings says: its average, since when it is over a limit, and
 // whether it jumped. Pure functions over columns of readings (charts/slots.ts).
-import { GAP_MS } from '../../../src/history.ts'
+import { GAP_MS, HISTORY_WINDOW_MS, LONG_WINDOW_MS } from '../../../src/history.ts'
 import { endsAt, frameOf, isIn, known, lastsOf, newestIn, slotsOf, type Series, type Span } from '../charts/slots.ts'
 
 const MINUTE = 60_000
@@ -13,7 +13,7 @@ const mean = (values: readonly number[]): number => values.reduce((a, b) => a + 
 export type Summary = { mean: number; sum: number; high: number; highAt: number; low: number; lowAt: number }
 
 /** What counts of a series since `from`: nothing of what is only estimated, if there is some that was measured. */
-function counted(series: Series, from = Number.NEGATIVE_INFINITY): Series {
+export function counted(series: Series, from = Number.NEGATIVE_INFINITY): Series {
   const { v, estimated } = series
   if (!estimated || !v.some((value, i) => known(value) && !estimated[i] && endsAt(series, i) > from)) return series
   return { ...series, v: v.map((value, i) => (estimated[i] ? null : value)) }
@@ -44,7 +44,67 @@ export function summaryOf(read: Series, period: number, now: number): Summary | 
   return out.highAt ? { ...out, mean: sum / ms, sum: sum / 1_000 } : null
 }
 
-const PACE_MS = 5 * MINUTE
+/** The same readings with nothing in them but those of a stretch, for `summaryOf` over the same time. One is of the
+ *  stretch in which it was taken, as of a bar, with all the time that it counts for: so two stretches that touch come to
+ *  what they do together. Only a minute is of both where it begins in one and ends in the other, each with its part of
+ *  it: there is nothing to tell then of how high it got, but its average. */
+export function within(series: Series, span: Span): Series {
+  const { t, v, minutes = 0, high = v, low = v } = series
+  const parts = t.slice(0, minutes).map((_, i) => {
+    const end = endsAt(series, i)
+    return Math.max(0, Math.min(end, span.to) - Math.max(end - lastsOf(series, i), span.from))
+  })
+  const has = (i: number): boolean => (i < minutes ? parts[i]! > 0 : isIn([span], t[i]!))
+  const hasAll = (i: number): boolean => i < minutes && endsAt(series, i) - MINUTE >= span.from && endsAt(series, i) <= span.to
+  const extreme = (values: Series['v']): Series['v'] => values.map((value, i) => (hasAll(i) ? value : v[i]))
+  return { ...series, v: v.map((value, i) => (has(i) ? value : null)), ...(minutes && { high: extreme(high), low: extreme(low), read: parts }) }
+}
+
+/** For how much of a stretch there are readings, ms, out of the time that is looked at (`over`): from one to the next, and
+ *  from the last one to now, where they are as near each other as for the graphs to join them. */
+export function readIn(series: Series, { from, to }: Span, over: Span): number {
+  const { t, v } = series
+  let ms = 0
+  let next = over.to
+  let first = -1
+  const join = (at: number): void => {
+    if (next - at <= GAP_MS) ms += Math.max(0, Math.min(next, to) - Math.max(at, from))
+    next = at
+  }
+  for (let i = t.length - 1; i >= 0 && next > from; i -= 1) {
+    if (!known(v[i])) continue
+    join(t[i]!)
+    first = i
+  }
+  if (first >= 0 && next > over.from && reachesBack(series, first, over)) join(over.from)
+  return ms
+}
+
+/** Whether the first reading that there is also says what there was as the time that is looked at began. A minute does, if
+ *  that is in it. One from before would be here too, but where that time is all that is kept, of readings or of minutes:
+ *  then nobody knows, for as long as one of them, whether there was any. */
+function reachesBack(series: Series, first: number, { from, to }: Span): boolean {
+  const began = endsAt(series, first) - lastsOf(series, first)
+  if (first < (series.minutes ?? 0)) return began <= (to - from < LONG_WINDOW_MS ? from : from + MINUTE)
+  return to - from >= HISTORY_WINDOW_MS && began <= from
+}
+
+/** How much something has gone up or down in a stretch: from what it was at as it began, or in the first reading there is
+ *  of it, to the last one; in how long; and whether it was all the way in one direction, but for a point. Null for a
+ *  stretch with no reading. */
+export function changeIn({ t, v }: Series, { from, to }: Span): { by: number; ms: number; oneWay: boolean } | null {
+  const read = t.flatMap((at, i) => (known(v[i]) && at <= to ? [{ at, value: v[i]! }] : []))
+  const first = read.findIndex(({ at }) => at > from)
+  if (first < 0) return null
+  // What it was at long before it began is not what it was at then.
+  const isNear = first > 0 && read[first]!.at - read[first - 1]!.at <= GAP_MS
+  const points = read.slice(isNear ? first - 1 : first)
+  const [began, ended] = [points[0]!, points.at(-1)!]
+  const wentBy = (way: 1 | -1): number => points.reduce((all, { value }, i) => all + Math.max(0, (value - (points[i - 1]?.value ?? value)) * way), 0)
+  return { by: ended.value - began.value, ms: ended.at - began.at, oneWay: Math.min(wentBy(1), wentBy(-1)) <= 1 }
+}
+
+export const PACE_MS = 5 * MINUTE
 
 /** How fast a battery's charge moves, in % an hour (negative while it empties), from when it got to one
  *  point to when it got to another: since it last turned round, was not read for a while or began to move,
@@ -152,7 +212,7 @@ export function chargesOf(level: Series, flow: Series | null, still: boolean): S
 }
 
 /** With readings of less than this part of a period, nothing is said of it as a whole. */
-const ENOUGH = 0.5
+export const ENOUGH = 0.5
 
 /** How much of the last `period` ms was read without a break, up to now. Zero when it is too little
  *  to speak of the period: a host found a moment ago has no half hour to tell of. So it is while what there

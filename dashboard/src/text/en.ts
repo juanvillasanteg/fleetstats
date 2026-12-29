@@ -523,6 +523,16 @@ export const en = {
   'block.high': 'High',
   'block.upTo': '{span}, up to {value}',
 
+  // A stretch of a graph that somebody has chosen
+  'stretch.how': 'Shift and an arrow choose a stretch',
+  'stretch.all': 'Show all of it',
+  'stretch.part': 'The rest of it was not read.',
+  'stretch.change': 'Change',
+  'stretch.used': 'Used',
+  'stretch.charged': 'Charged',
+  'stretch.in': 'Went in',
+  'stretch.out': 'Went out',
+
   'days.today': 'Today',
   'days.yesterday': 'Yesterday',
   'days.last': { one: '{count} day', other: '{count} days' },
@@ -649,6 +659,7 @@ export const en = {
   'unit.ms': '{value}\u00a0ms',
   'unit.seconds': '{value}\u00a0s',
   'unit.perSecond': '{value}/s',
+  'unit.perHour': '{value}/h',
   'unit.transfers': '{value}\u00a0MT/s',
   'unit.degrees': '{value}°',
   'unit.wattHours': '{value}\u00a0Wh',
@@ -658,6 +669,7 @@ export const en = {
   'unit.mb.tiny': '<1\u00a0MB',
   'time.seconds': '{count}\u00a0s',
   'time.minutes': '{count}\u00a0min',
+  'time.exact': '{minutes}m\u00a0{seconds}s',
   'time.hours': '{hours}h\u00a0{minutes}m',
   'time.hours.whole': { one: '{count}\u00a0hour', other: '{count}\u00a0hours' },
   'time.minutes.short': '{count}m',

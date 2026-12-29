@@ -166,5 +166,25 @@ function fill(slots: (Slot | null)[], frame: Frame, before: { at: number; value:
   }
 }
 
+/** Which stretches of `frame` a span has, the first and the last one: those with their middle in it or, where it is
+ *  shorter than that, the one that it is in. Of the last one there is only what goes up to `now`. Null for a span that is
+ *  all from before them. */
+export function placesOf({ from, to }: Span, frame: Frame, now = frame.end): readonly [first: number, last: number] | null {
+  const { n, start, step, end } = frame
+  if (to <= start) return null
+  const first = Math.max(0, Math.floor((from - start) / step + 0.5))
+  const last = to >= (end - step + Math.min(end, now)) / 2 ? n - 1 : Math.min(n - 2, Math.floor((to - start) / step - 0.5))
+  if (first <= last) return [first, last]
+  const only = Math.max(0, placeIn(frame, (Math.max(from, start) + to) / 2))
+  return [only, only]
+}
+
+/** The span from one of the stretches of `frame` to another. The first one there is begins where what is looked at
+ *  (`over`) does, and the last one ends there. */
+export const spanOfPlaces = ({ n, start, step }: Frame, first: number, last: number, over: Span): Span => ({
+  from: first === 0 ? over.from : start + first * step,
+  to: last === n - 1 ? over.to : start + (last + 1) * step
+})
+
 /** The stretch that holds the horizontal position `x` of a graph `width` wide. */
 export const slotAt = (x: number, width: number, n: number): number => Math.max(0, Math.min(n - 1, Math.floor((x / width) * n)))

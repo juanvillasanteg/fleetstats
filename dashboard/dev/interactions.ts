@@ -10,7 +10,7 @@ import { BY_HEIGHT, COLORS, DEFAULTS, STYLES } from '../src/data/prefs.ts'
 import { PARTS } from '../src/model/host.ts'
 import { clock } from '../src/text/figures.ts'
 import { TRIES, type FakeOrca } from './fake-orca.ts'
-import { COVER, FONT, open as openMedia } from './media.ts'
+import { COVER, FONT, open as openMedia, pixelsOf } from './media.ts'
 import { ALIASES, PROBLEMS, SCENES, type Scene } from './samples.ts'
 
 declare global {
@@ -199,12 +199,14 @@ async function add(page: Page, name: 'Over SSH' | 'With Orca' = 'Over SSH', from
 }
 const pressSetup = (page: Page, name: string): Promise<void> => setup(page).getByRole('button', { name, exact: true }).click()
 /** How light each of these is drawn, as L* of CIELAB: the same for whoever does not tell colours apart. */
-const lightness = async (all: Locator, what: Drawn): Promise<number[]> =>
-  (await colours(all, what)).map(([r, g, b]) => 116 * Math.cbrt(0.2126 * r! + 0.7152 * g! + 0.0722 * b!) - 16)
+const lightness = async (all: Locator, what: Drawn): Promise<number[]> => (await colours(all, what)).map(lightOf)
+const lightOf = ([r, g, b]: number[]): number => 116 * Math.cbrt(0.2126 * r! + 0.7152 * g! + 0.0722 * b!) - 16
+/** One of the three parts of a colour, of 255, from 0 to 1 and linear. */
+const linear = (value: number): number => (value <= 10 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4)
 type Drawn = 'backgroundColor' | 'color' | 'fill' | 'stroke' | 'stopColor'
 /** What each of these is seen as, on its card: red, green and blue, from 0 to 1 and linear. */
-const colours = (all: Locator, what: Drawn): Promise<number[][]> =>
-  all.evaluateAll((all, what) => {
+const colours = async (all: Locator, what: Drawn): Promise<number[][]> =>
+  (await all.evaluateAll((all, what) => {
     const paper = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true })!
     return all.map((one) => {
       let through = 1
@@ -215,9 +217,9 @@ const colours = (all: Locator, what: Drawn): Promise<number[][]> =>
       paper.globalAlpha = through
       paper.fillStyle = getComputedStyle(one)[what]
       paper.fillRect(0, 0, 1, 1)
-      return [...paper.getImageData(0, 0, 1, 1).data].slice(0, 3).map((value) => (value <= 10 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4))
+      return [...paper.getImageData(0, 0, 1, 1).data].slice(0, 3)
     })
-  }, what)
+  }, what)).map((colour) => colour.map(linear))
 /** What a line and a column of pixels take their colour from, by height from the bottom, in one of the
  *  drawings of a graph. A bar is of one colour, or of the five there are. */
 const inkOf = (style: string): { what: string; as: Drawn } => (style === 'bars' ? { what: '.mean:not(.now)', as: 'fill' } : { what: '.graph defs linearGradient:first-of-type stop', as: 'stopColor' })
@@ -6150,7 +6152,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }))
 
   test('graphs do not move on as they are uncovered, but only as they are looked at', async () => {
-    const rolled = (page: Page): Promise<number> => page.evaluate(() => window.moves.filter(({ what }) => what.includes('svg.graph')).length)
+    const rolled = (page: Page): Promise<number> => page.evaluate(() => window.moves.filter(({ what }) => what.includes('div.layers')).length)
     const covers: [Shown, string | null][] = [
       [at('linux-amd'), '[data-layer="page"] [data-part="disk"]'],
       // Covered from the start.
@@ -6475,7 +6477,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
           await page.evaluate(() => window.fake.read())
         }
       },
-      moves: ['overview svg.graph ended']
+      moves: ['overview div.layers ended']
     }
   }
   for (const [what, { shown, first, act, moves, last, gone }] of Object.entries(motions)) {
@@ -7378,4 +7380,775 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     assert.deepEqual(errors, [])
     await context.close()
   })
+})
+
+describe('a stretch of a graph', { concurrency: AT_ONCE }, () => {
+  /** The graphs of a panel with hours, or days, each by what it is of. */
+  const timed = (page: Page): Locator => sheet(page).locator('[data-graph]:not(:has([data-graph]))')
+  const graphOf = (page: Page, id: string): Locator => sheet(page).locator(`[data-graph="${id}"]`)
+  /** Drags over a graph, from one part of its width to another, and leaves the pointer there. */
+  async function drag(page: Page, where: Locator, from: number, to: number, { drops = true, steps = 6 } = {}): Promise<void> {
+    const plot = where.locator('.plot')
+    await plot.scrollIntoViewIfNeeded()
+    const { x, y, width, height } = (await plot.boundingBox())!
+    await page.mouse.move(x + width * from, y + height / 3)
+    await page.mouse.down()
+    await page.mouse.move(x + width * to, y + height / 2, { steps })
+    if (drops) await page.mouse.up()
+  }
+  /** Presses a point of a graph, by its part of the width. */
+  async function pressAt(page: Page, where: Locator, at: number): Promise<void> {
+    const { x, y, width } = (await where.locator('.plot').boundingBox())!
+    await page.mouse.click(x + width * at, y + 20)
+  }
+  const pill = (where: Locator): Locator => where.locator('.pill')
+  const cross = (where: Locator): Locator => pill(where).getByRole('button', { name: 'Show all of it' })
+  /** What is in sight of its heading: the figure whose room it keeps is not. */
+  const headingOf = async (where: Locator): Promise<string> =>
+    plain(await where.locator('h2').evaluate((node) => {
+      const [walk, texts] = [document.createTreeWalker(node, NodeFilter.SHOW_TEXT), [] as string[]]
+      while (walk.nextNode()) if (walk.currentNode.parentElement!.checkVisibility({ visibilityProperty: true }) && !walk.currentNode.parentElement!.closest('.spoken')) texts.push(walk.currentNode.textContent!)
+      return texts.join(' ').replace(/\s+/g, ' ').trim()
+    }))
+  /** What there is in sight of all that a graph says, but its scale. */
+  const saidBy = async (where: Locator): Promise<string> => (await headingOf(where)) + (await where.locator('dl:not([aria-hidden]), table').evaluateAll((all) => all.map((one) => ` | ${(one as HTMLElement).innerText.replace(/\s+/g, ' ')}`).join('')))
+  /** How many bars, from the left, there are before what is chosen and how many in it, by where it is not dimmed. */
+  const barsOf = (where: Locator): Promise<[before: number, chosen: number]> =>
+    where.locator('.plot').evaluate((plot) => {
+      const drawing = plot.querySelector<HTMLElement>('.layers')!
+      const [from, to] = ['--from', '--to'].map((name) => parseFloat(drawing.style.getPropertyValue(name)))
+      const wide = plot.clientWidth / Number(plot.getAttribute('aria-valuemax'))
+      return [Math.round(from! / wide), Math.round((to! - from!) / wide)]
+    })
+  const HOURS = /^\d\d:\d\d(:\d\d)?-\d\d:\d\d(:\d\d)?$/
+  const hoursOf = (where: Locator): Promise<string> => pill(where).locator('b').innerText()
+  /** Every graph with hours that a panel has, and some of what each says of a stretch. */
+  const GRAPHS: [scene: Scene, host: string, part: string, graphs: [id: string, says: RegExp][]][] = [
+    ['three', 'linux-amd', 'cpu', [['tot', /Highest, .* Lowest, .* Average/]]],
+    ['sparse', 'basic', 'cpu', [['tot', /Highest, .* Lowest, .* Average/]]],
+    ['three', 'linux-amd', 'memory', [['mem', /Highest, .* Lowest, .* Average .* Change [+−][\d.]+ GB/]]],
+    ['macs', 'mac-intel', 'memory', [['mem', /Change/], ['pressure', /Change ([+−]\d+|0)%/]]],
+    ['three', 'linux-amd', 'gpu', [['gpu', /Average/], ['vram', /Change/]]],
+    ['gpus', 'two', 'gpu', [['gpu', /Average/], ['vram', /Change/], ['gpu-1', /^RTX 3060 .*High \d+% Low \d+% Average \d+%/], ['vram-1', /Change .* High .* Low .* Average/]]],
+    ['three', 'linux-amd', 'temperature', [['cput', /Highest, .* °C .* Average/], ['gput', /Highest, .* °C .* Average/]]],
+    ['linux', 'local', 'power', [['power', /Low Average High \d+ min .* Total/]]],
+    ['three', 'local', 'power', [['cpuw', /Highest, .* Average .* In \d+ min [\d.]+ Wh/]]],
+    ['batteries', 'roaming', 'battery', [['bat', /Highest, .* Used \d+%/], ['flow', /Went out [\d.]+ Wh/]]],
+    ['three', 'linux-amd', 'network', [['network', /Received .* [KMG]B ↑ Sent .* [KMG]B$/], ['days', /^By day \w{3} \d+-\w{3} \d+ \d+ days \| \d+ days /]]],
+    ['three', 'linux-amd', 'disk', [['disk', /Read .* [KMG]B W Written .* [KMG]B$/]]]
+  ]
+
+  for (const [scene, host, part, graphs] of GRAPHS) {
+    test(`of every graph with hours in the panel of ${scene}/${host} ${part} is told in the place of all of it, with no more in the card nor taller, and back again`, () =>
+      on({ ...at(host, part), scene, clock: 'stopped' }, async (page) => {
+        await timed(page).first().waitFor()
+        await later(page)
+        assert.deepEqual(await timed(page).locator('.plot').evaluateAll((all) => all.map((plot) => plot.closest<HTMLElement>('[data-graph]')!.dataset.graph)), graphs.map(([id]) => id), 'and there is no other')
+        const card = (one: Locator): Promise<number[]> => one.evaluate((one) => [one.getBoundingClientRect().height, one.querySelector('h2')!.getBoundingClientRect().height, one.closest('main')!.scrollHeight, one.closest('main')!.querySelectorAll('.card').length])
+        /** The heading of each of the others, what is under it and what is heard of it. Those of the days are apart. */
+        const others = (id: string): Promise<string[][]> => Promise.all(graphs.filter(([other]) => other !== id).map(async ([other]) => {
+          const [one, heading] = [graphOf(page, other), await headingOf(graphOf(page, other))]
+          return [other, heading, (await saidBy(one)).slice(heading.length), await said(one.locator('.plot'))]
+        }))
+        for (const [id, says] of graphs) {
+          const one = graphOf(page, id)
+          await page.mouse.move(2, 2)
+          const [before, shape, heard, rest] = [await saidBy(one), await card(one), await said(one.locator('.plot')), await others(id)]
+          await drag(page, one, 0.32, 0.62)
+          const chosen = await saidBy(one)
+          assert.match(chosen, says)
+          assert.notEqual(chosen, before)
+          assert.deepEqual(await card(one), shape, id)
+          if (id !== 'days') assert.match(await hoursOf(one), HOURS)
+          assert.equal(await sheet(page).locator('.pill').count(), 1, 'its hours are told once')
+          // The others with hours have the same ones, and go on saying over them what there is now.
+          for (const [i, [other, heading, under, hears]] of (await others(id)).entries()) {
+            const isApart = other === 'days' || id === 'days'
+            const [, was, had, heardOf] = rest[i]!
+            assert.deepEqual([heading, under === had, hears === heardOf, await graphOf(page, other!).locator('.chosen').count()], [was, isApart, isApart, isApart ? 0 : 1], `${other}, with ${id}`)
+            if (!isApart) assert.ok(hears!.startsWith(`${await hoursOf(one)}, `), hears)
+          }
+          // Who does not see it hears the same, once it is over it no more.
+          await page.mouse.move(2, 2)
+          assert.ok((await said(one.locator('.plot'))).startsWith(`${await hoursOf(one)}, `), await said(one.locator('.plot')))
+          await cross(one).click()
+          await page.mouse.move(2, 2)
+          assert.deepEqual([await saidBy(one), await said(one.locator('.plot')), await card(one), await others(id)], [before, heard, shape, rest])
+        }
+      }))
+  }
+
+  test('is not chosen in the overview nor on the page of a host, where pressing opens something, nor in the graph of a core', async () => {
+    await on({ live: false }, async (page) => {
+      const usage = graph(page, 'linux-amd', 'cpu')
+      // That takes the card to another place, as from anywhere in it.
+      await drag(page, usage, 0.3, 0.6)
+      await page.locator('.lifted, .settling').waitFor({ state: 'detached' })
+      assert.deepEqual([await page.locator('.pill, .chosen, .chooses').count(), await layers(page)], [0, ['overview']])
+      await pressAt(page, usage, 0.4)
+      await sheet(page).waitFor()
+    })
+    await on(at('linux-amd'), async (page) => {
+      await drag(page, card(page, 'cpu'), 0.3, 0.6)
+      assert.equal(await page.locator('[data-layer="page"]').locator('.pill, .chosen, .chooses').count(), 0)
+    })
+    await on(at('linux-amd', 'cpu'), async (page) => {
+      const core = sheet(page).locator('.cell, li').filter({ has: page.locator('.plot') }).first()
+      await drag(page, core, 0.2, 0.8)
+      assert.equal(await sheet(page).locator('.pill, .chosen').count(), 0)
+      assert.equal(await sheet(page).locator('.chooses').count(), 1, 'only the first graph has any to choose')
+    })
+  })
+
+  test('goes with a press out of it, with its cross or with Escape, which then closes the panel; and not with a press in it', () =>
+    on({ ...at('linux-amd', 'gpu'), clock: 'stopped' }, async (page) => {
+      const [usage, vram] = [graphOf(page, 'gpu'), graphOf(page, 'vram')]
+      const isChosen = async (): Promise<boolean> => (await pill(usage).count()) === 1
+      await usage.locator('.plot').waitFor()
+      await drag(page, usage, 0.3, 0.6)
+      await pressAt(page, usage, 0.45)
+      assert.equal(await isChosen(), true)
+      await pressAt(page, usage, 0.8)
+      assert.equal(await isChosen(), false)
+      await drag(page, usage, 0.6, 0.3)
+      assert.equal(await isChosen(), true, 'from the end to the beginning too')
+      await page.keyboard.press('Escape')
+      assert.deepEqual([await isChosen(), await layers(page)], [false, ['part']])
+      // Wherever the focus is.
+      await drag(page, usage, 0.3, 0.6)
+      await sheet(page).getByRole('button', { name: 'Close' }).focus()
+      await page.keyboard.press('Escape')
+      assert.deepEqual([await isChosen(), await layers(page)], [false, ['part']])
+      await page.keyboard.press('Escape')
+      assert.deepEqual(await layers(page), ['page'])
+      // From any other graph, which has it too.
+      await card(page, 'gpu').locator('h2 button').first().click()
+      await drag(page, usage, 0.3, 0.6)
+      await pressAt(page, vram, 0.45)
+      assert.equal(await isChosen(), true)
+      await pressAt(page, vram, 0.8)
+      assert.deepEqual([await isChosen(), await sheet(page).locator('.chosen').count()], [false, 0])
+      // One that is chosen there takes its place, and another component has none of it.
+      await drag(page, usage, 0.3, 0.6)
+      await drag(page, vram, 0.4, 0.7)
+      assert.deepEqual([await isChosen(), await pill(vram).count(), await barsOf(usage)], [false, 1, await barsOf(vram)])
+      for (const [name, id] of [['Memory', 'mem'], ['GPU', 'vram']] as const) {
+        await sheet(page).locator('nav').getByRole('button', { name }).click()
+        await graphOf(page, id).locator('.plot').waitFor()
+      }
+      await vram.locator('.plot').waitFor()
+      assert.equal(await sheet(page).locator('.pill').count(), 0)
+    }))
+
+  test('that is being dragged goes back to what there was with Escape, and a press that hardly moves is no drag', () =>
+    on({ ...at('linux-amd', 'gpu'), clock: 'stopped' }, async (page) => {
+      const usage = graphOf(page, 'gpu')
+      await usage.locator('.plot').waitFor()
+      await drag(page, usage, 0.5, 0.51, { steps: 2 })
+      assert.equal(await pill(usage).count(), 0)
+      await drag(page, usage, 0.3, 0.6)
+      const first = await hoursOf(usage)
+      await drag(page, usage, 0.7, 0.9, { drops: false })
+      assert.notEqual(await hoursOf(usage), first)
+      await page.keyboard.press('Escape')
+      await page.mouse.up()
+      assert.deepEqual([await hoursOf(usage), await layers(page)], [first, ['part']])
+      // Out of the graph it goes on, up to its ends.
+      const { x, y, width } = (await usage.locator('.plot').boundingBox())!
+      await page.mouse.move(x + width / 2, y + 20)
+      await page.mouse.down()
+      await page.mouse.move(x + width + 200, y - 80, { steps: 4 })
+      await page.mouse.up()
+      assert.deepEqual(await barsOf(usage), [15, 15])
+    }))
+
+  test('with one of another graph chosen, Escape while dragging leaves that one as it was, with the end that moves', () =>
+    on({ ...at('linux-amd', 'gpu'), clock: 'stopped' }, async (page) => {
+      const [usage, vram] = [graphOf(page, 'gpu'), graphOf(page, 'vram')]
+      await usage.locator('.plot').waitFor()
+      await drag(page, usage, 9.5 / 30, 14.5 / 30)
+      const first = await hoursOf(usage)
+      await drag(page, vram, 0.7, 0.9, { drops: false })
+      assert.deepEqual([await pill(usage).count(), await pill(vram).count(), await barsOf(usage)], [0, 1, await barsOf(vram)])
+      await page.keyboard.press('Escape')
+      await page.mouse.up()
+      assert.deepEqual([await pill(vram).count(), await hoursOf(usage), await barsOf(vram), await layers(page)], [0, first, [9, 6], ['part']])
+      // Dragged back from its end, and left: the end that moved before is still the one that does.
+      await drag(page, usage, 25.5 / 30, 20.5 / 30, { drops: false })
+      await page.keyboard.press('Escape')
+      await page.mouse.up()
+      assert.deepEqual([await hoursOf(usage), await barsOf(usage)], [first, [9, 6]])
+      await usage.locator('.plot').press('Shift+ArrowRight')
+      assert.deepEqual(await barsOf(usage), [9, 7])
+    }))
+
+  test('is over when nobody says that the button was let go, as with a menu of the system in between', () =>
+    on({ ...at('linux-amd', 'gpu'), clock: 'stopped' }, async (page) => {
+      const usage = graphOf(page, 'gpu')
+      const plot = usage.locator('.plot')
+      await plot.waitFor()
+      const { x, y, width } = (await plot.boundingBox())!
+      /** The pointer goes over it with no button pressed. */
+      const goOver = (at: number): Promise<void> => plot.evaluate((plot, clientX) => void plot.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, pointerType: 'mouse', buttons: 0, clientX, clientY: plot.getBoundingClientRect().top + 20, bubbles: true })), x + width * at)
+      await page.mouse.move(x + width * 0.3, y + 20)
+      await page.mouse.down()
+      await goOver(0.6)
+      assert.equal(await pill(usage).count(), 0, 'a press that nobody ended is no drag')
+      await page.mouse.up()
+      await drag(page, usage, 0.3, 0.5, { drops: false })
+      const hours = await hoursOf(usage)
+      for (const at of [0.6, 0.8]) await goOver(at)
+      assert.deepEqual([await hoursOf(usage), await usage.locator('.reading').count()], [hours, 1])
+      await page.mouse.up()
+      assert.equal(await hoursOf(usage), hours)
+    }))
+
+  test('goes on in another graph when its own goes, as with a chip that does not say its watts any more, and with the only one it goes', () =>
+    on({ ...at('local', 'power'), scene: 'linux', clock: 'stopped' }, async (page) => {
+      /** Without these readings, now nor before. */
+      const without = async (...columns: string[]): Promise<void> => {
+        await page.evaluate((columns) => window.fake.change((machines) => machines.map((machine) => {
+          const { system } = machine
+          return {
+            ...machine,
+            history: Object.fromEntries(Object.entries(machine.history).filter(([name]) => !columns.includes(name))) as typeof machine.history,
+            system: system && { ...system, power: system.power && { ...system.power, gpuW: null, ...(columns.includes('cw') && { cpuW: null }) } }
+          }
+        })), columns)
+        await later(page)
+      }
+      const [both, alone] = [graphOf(page, 'power'), graphOf(page, 'cpuw')]
+      await both.locator('.plot').waitFor()
+      await drag(page, both, 0.3, 0.6)
+      const hours = await hoursOf(both)
+      await without('gw')
+      await alone.locator('.plot').waitFor()
+      assert.equal(await hoursOf(alone), hours)
+      await page.keyboard.press('Escape')
+      assert.deepEqual([await sheet(page).locator('.pill, .chosen').count(), await layers(page)], [0, ['part']])
+      await drag(page, alone, 0.3, 0.6)
+      assert.equal(await pill(alone).count(), 1)
+      await without('cw')
+      await alone.waitFor({ state: 'detached' })
+      assert.deepEqual(await layers(page), ['part'])
+      await page.keyboard.press('Escape')
+      await sheet(page).waitFor({ state: 'detached' })
+    }))
+
+  test('is of the same hours in every graph, whatever its bars, and stays where one of them does not draw any of it', () =>
+    on({ ...at('roaming', 'battery'), scene: 'batteries', clock: 'stopped' }, async (page) => {
+      // What it will hold takes a part of the graph, and there a bar is of two minutes.
+      const [level, watts] = [graphOf(page, 'bat'), graphOf(page, 'flow')]
+      await watts.locator('.plot').waitFor()
+      const many = async (one: Locator): Promise<number> => Number(await one.locator('.plot').getAttribute('aria-valuemax'))
+      assert.deepEqual([await many(level), await many(watts)], [15, 30])
+      const hoursIn = async (one: Locator): Promise<string> => (await said(one.locator('.plot'))).split(':').slice(0, 3).join(':')
+      await drag(page, watts, 9.5 / 30, 13.5 / 30)
+      await page.mouse.move(2, 2)
+      assert.match(await hoursIn(level), /^\d\d:\d\d-\d\d:\d\d, 5 min/)
+      assert.equal(await hoursIn(level), await hoursIn(watts))
+      assert.ok([2, 3].includes((await barsOf(level))[1]))
+      // The first of the others may be before all of these, as the clock goes on.
+      const drawnIn: number[] = []
+      for (let minutes = 0; minutes < 2; minutes += 1) {
+        await drag(page, watts, 0.2 / 30, 0.8 / 30)
+        await page.mouse.move(2, 2)
+        assert.deepEqual([await pill(watts).count(), await level.locator('.chosen').count(), await hoursIn(level)], [1, 1, await hoursIn(watts)])
+        drawnIn.push((await barsOf(level))[1])
+        // And it can be taken out from there.
+        await pressAt(page, level, 0.4)
+        assert.equal(await sheet(page).locator('.pill, .chosen').count(), 0)
+        await page.clock.runFor(60_000)
+        await read(page)
+      }
+      assert.deepEqual(drawnIn.sort(), [0, 1])
+    }))
+
+  test('says where nothing was read of it in one graph, though it was in another, and goes from all of them with either cross', () =>
+    on({ ...at('dozing', 'temperature'), scene: 'laptops', clock: 'stopped' }, async (page) => {
+      // Nobody asks a GPU for it while it sleeps.
+      const [cpu, gpu] = [graphOf(page, 'cput'), graphOf(page, 'gput')]
+      await gpu.locator('.plot').waitFor()
+      const now = [await headingOf(cpu), await headingOf(gpu)]
+      await drag(page, cpu, 0.4, 0.6)
+      await page.mouse.move(2, 2)
+      assert.match(await saidBy(cpu), /^CPU \d\d:\d\d-\d\d:\d\d \d+ min \| Highest, .* \d+ °C/)
+      assert.match(await saidBy(gpu), /^GPU \d\d:\d\d-\d\d:\d\d no reading \| High – Low – Average –$/)
+      assert.equal(await hoursOf(gpu), await hoursOf(cpu))
+      assert.match(await said(gpu.locator('.plot')), /, no reading: High: –\. Low: –\. Average: –$/)
+      await cross(gpu).click()
+      await page.mouse.move(2, 2)
+      assert.deepEqual([await headingOf(cpu), await headingOf(gpu), await sheet(page).locator('.chosen').count()], [...now, 0])
+      // Of a part, as much as there was; and it is chosen where there was least too.
+      await drag(page, gpu, 0.05, 0.95)
+      await page.mouse.move(2, 2)
+      assert.match(await headingOf(gpu), /\d+ of \d+ min$/)
+      assert.equal(await headingOf(cpu), now[0])
+      await cross(gpu).click()
+      assert.equal(await sheet(page).locator('.pill, .chosen').count(), 0)
+    }))
+
+  test('is not said to have no reading in a bar that is drawn between two of them, as when they come once a minute', () =>
+    on(having({ ...at('two', 'gpu'), scene: 'gpus', every: 60_000, live: false, clock: 'stopped' }, { minutes: 15 }), async (page) => {
+      const usage = graphOf(page, 'gpu')
+      await usage.locator('.plot').waitFor()
+      for (const bar of [14, 15]) {
+        await drag(page, usage, (bar + 0.2) / 30, (bar + 0.8) / 30)
+        await page.mouse.move(2, 2)
+        assert.deepEqual([await barsOf(usage), await sheet(page).locator('.pill').count(), await sheet(page).locator('.chosen').count()], [[bar, 1], 1, 4])
+        assert.match(await seen(pill(usage)), /^\d\d:\d\d:\d\d-\d\d:\d\d:\d\d 30 s$/)
+      }
+    }))
+
+  test('keeps the end that stays at its moment when the other one is moved from a graph with wider bars', () =>
+    on({ ...at('roaming', 'battery'), scene: 'batteries', clock: 'stopped' }, async (page) => {
+      const [level, watts] = [graphOf(page, 'bat'), graphOf(page, 'flow')]
+      await watts.locator('.plot').waitFor()
+      // One of each two begins inside a bar of the level.
+      for (const bar of [9, 10]) for (const isBack of [false, true]) {
+        const ends = [(bar + 0.5) / 30, (bar + 5.5) / 30] as const
+        await drag(page, watts, ends[isBack ? 1 : 0], ends[isBack ? 0 : 1])
+        await page.mouse.move(2, 2)
+        const stays = isBack ? 1 : 0
+        const first = (await hoursOf(watts)).split('-')
+        await level.locator('.plot').focus()
+        for (const key of isBack ? ['ArrowLeft', 'ArrowLeft', 'ArrowRight'] : ['ArrowRight', 'ArrowRight', 'ArrowLeft']) {
+          await page.keyboard.press(`Shift+${key}`)
+          const hours = (await hoursOf(level)).split('-')
+          assert.equal(hours[stays], first[stays], `${first} to ${hours}`)
+          assert.notEqual(hours[1 - stays], first[1 - stays])
+        }
+        await page.keyboard.press('Escape')
+      }
+    }))
+
+  test('is moved in every graph from the one with the focus, and only that one is heard', () =>
+    on({ ...at('linux-amd', 'gpu'), clock: 'stopped' }, async (page) => {
+      const [usage, vram] = [graphOf(page, 'gpu'), graphOf(page, 'vram')]
+      await usage.locator('.plot').waitFor()
+      await drag(page, usage, 9.5 / 30, 14.5 / 30)
+      await page.mouse.move(2, 2)
+      await vram.locator('.plot').focus()
+      assert.match(await said(vram.locator('.plot')), /^\d\d:\d\d-\d\d:\d\d, 6 min: .*Change: /)
+      // Whatever speaks by itself, wherever it is, has nothing new to say.
+      await page.evaluate(() => {
+        window.moves = []
+        for (const one of document.querySelectorAll('[role=status], [role=alert], [aria-live]')) new MutationObserver(() => window.moves.push({ what: one.textContent ?? '', how: 'ended' })).observe(one, { subtree: true, childList: true, characterData: true, attributes: true })
+      })
+      await page.keyboard.press('Shift+ArrowRight')
+      await page.keyboard.press('Shift+ArrowRight')
+      assert.deepEqual([await barsOf(usage), await barsOf(vram), await pill(usage).count(), await pill(vram).count()], [[9, 8], [9, 8], 0, 1], 'its hours are told where it was moved')
+      assert.deepEqual([await focused(page), await page.evaluate(() => window.moves)], [await vram.locator('.plot').getAttribute('aria-label'), []])
+      assert.equal(await sheet(page).locator('.pill, [data-graph] :is([role=status], [role=alert], [aria-live])').count(), 1)
+      await page.keyboard.press('Escape')
+      assert.deepEqual([await sheet(page).locator('.pill, .chosen').count(), await layers(page)], [0, ['part']])
+    }))
+
+  test('has whole bars, from the one pressed to the one it ends on, and says the hours of those', () =>
+    on({ ...at('linux-amd', 'gpu'), clock: 'stopped' }, async (page) => {
+      const usage = graphOf(page, 'gpu')
+      const plot = usage.locator('.plot')
+      await plot.waitFor()
+      await later(page)
+      const when = async (at: number): Promise<string> => {
+        const { x, y, width } = (await plot.boundingBox())!
+        await page.mouse.move(x + width * at, y + 20)
+        return usage.locator('h2 small').first().innerText()
+      }
+      const [first, last] = [await when(9.5 / 30), await when(17.5 / 30)].map((text) => /^(\S+)-(\d\d:\d\d)/.exec(text)!.slice(1)) as [string[], string[]]
+      await drag(page, usage, 9.9 / 30, 17.1 / 30)
+      assert.deepEqual([await hoursOf(usage), await barsOf(usage)], [`${first[0]}-${last[1]}`, [9, 9]])
+      assert.equal(await seen(pill(usage)), `${first[0]}-${last[1]} 9 min`)
+      // One alone says as an average what it says when it is pointed at.
+      const figure = async (at: number): Promise<string> => (await when(at), seen(usage.locator('h2 > b')))
+      const bar = plain(await figure(12.5 / 30)).replace(' ', '')
+      await page.keyboard.press('Escape')
+      await drag(page, usage, 12.1 / 30, 12.9 / 30)
+      assert.deepEqual(await barsOf(usage), [12, 1])
+      assert.match(await saidBy(usage), new RegExp(`Average ${bar}$`))
+    }))
+
+  test('stays at its hours as readings come and the graph moves on, and is gone once they are all out of it', () =>
+    on({ ...at('linux-amd', 'network'), clock: 'stopped' }, async (page) => {
+      const traffic = graphOf(page, 'network')
+      await traffic.locator('.plot').waitFor()
+      await drag(page, traffic, 0.05, 0.25)
+      await page.mouse.move(2, 2)
+      const [hours, [before, many], figures] = [await hoursOf(traffic), await barsOf(traffic), async () => (await traffic.locator('tbody tr').allInnerTexts()).map((row) => row.split('\t').slice(2).join(' '))]
+      const said = await figures()
+      assert.ok(before >= 1 && many >= 5, `${before} and ${many}`)
+      await page.clock.runFor(60_000)
+      await read(page)
+      assert.deepEqual([await hoursOf(traffic), await barsOf(traffic), await figures()], [hours, [before - 1, many], said])
+      // Going out, it is what is left of it; and then the graph is as with none, with nothing said of that.
+      const [start, end] = hours.split('-')
+      await page.clock.runFor((before + 2) * 60_000)
+      await read(page)
+      const [from, to] = (await hoursOf(traffic)).split('-')
+      assert.ok(from! > start! && to === end, `${from}-${to} of ${hours}`)
+      assert.equal((await barsOf(traffic))[0], 0)
+      await page.clock.runFor(many * 60_000)
+      await read(page)
+      assert.deepEqual([await sheet(page).locator('.pill, .chosen').count(), await layers(page)], [0, ['part']])
+      await page.keyboard.press('Escape')
+      await sheet(page).waitFor({ state: 'detached' })
+    }))
+
+  test('of the days stays at its days when it is another day', () =>
+    on({ ...at('linux-amd', 'network'), clock: true }, async (page) => {
+      const days = graphOf(page, 'days')
+      await days.locator('.plot').waitFor()
+      await drag(page, days, 10.5 / 30, 14.5 / 30)
+      await page.mouse.move(2, 2)
+      const nameOf = async (): Promise<string> => plain(await days.locator('dl dt').first().innerText())
+      const hours = await hoursOf(days)
+      assert.deepEqual([await barsOf(days), await nameOf()], [[10, 5], '5 days'])
+      await page.clock.fastForward('24:00:00')
+      await page.clock.runFor(11_000)
+      await page.waitForFunction(() => parseFloat(document.querySelector<HTMLElement>('[data-graph="days"] .layers')!.style.getPropertyValue('--from')) > 0)
+      assert.deepEqual([await hoursOf(days), await barsOf(days), await nameOf()], [hours, [9, 5], '5 days'])
+    }))
+
+  test('says how many of its days were counted', () =>
+    on(at('local', 'network'), async (page) => {
+      const days = graphOf(page, 'days')
+      await days.locator('.plot').waitFor()
+      await drag(page, days, 0.5 / 30, 13.5 / 30)
+      assert.match(await saidBy(days), /^By day \w{3} \d+-\w{3} \d+ 10 of 14 days \| 10 of 14 days /)
+    }))
+
+  test('is the same one with another period, style or width, or goes if it is not in the graph any more', () =>
+    on({ ...at('linux-amd', 'memory'), clock: 'stopped' }, async (page) => {
+      const memory = graphOf(page, 'mem')
+      await memory.locator('.plot').waitFor()
+      await drag(page, memory, 0.42, 0.68)
+      await page.mouse.move(2, 2)
+      const hours = await hoursOf(memory)
+      const figures = async (): Promise<string> => (await saidBy(memory)).replace(/ Average \d+%/, '')
+      const said = await figures()
+      const [, chosen] = await barsOf(memory)
+      for (const width of [560, 300, 240, 406]) {
+        await resize(page, width)
+        assert.deepEqual([await hoursOf(memory), await figures()], [hours, said], `at ${width}`)
+      }
+      await cover(page, '1 hour')
+      await later(page)
+      assert.equal(await hoursOf(memory), hours)
+      assert.ok(Math.abs((await barsOf(memory))[1] - chosen / 2) <= 1)
+      await cover(page, '5 min')
+      await later(page)
+      assert.equal(await sheet(page).locator('.pill').count(), 0)
+      await cover(page, '30 min')
+      await later(page)
+      assert.equal(await sheet(page).locator('.pill').count(), 0, 'and it does not come back')
+    }))
+
+  test('leaves the pill in sight until the pointer goes on, and then pointing says what it always does, in it and out of it', () =>
+    on({ ...at('linux-amd', 'cpu'), clock: 'stopped' }, async (page) => {
+      const usage = graphOf(page, 'tot')
+      const plot = usage.locator('.plot')
+      await plot.waitFor()
+      const { x, y, width } = (await plot.boundingBox())!
+      const point = async (at: number): Promise<[string, string, string]> => {
+        await page.mouse.move(x + width * at, y + 30)
+        return [await headingOf(usage), await said(plot), await seen(usage.locator('.parts'))]
+      }
+      const always = [await point(0.45), await point(0.85)]
+      await drag(page, usage, 0.32, 0.6)
+      const [heading, figures] = [await headingOf(usage), await usage.locator('dl').innerText()]
+      assert.match(heading, /^Usage \d\d:\d\d-\d\d:\d\d \d+ min$/)
+      await page.mouse.move(x + width * 0.6 + 4, y + 30)
+      assert.deepEqual([await headingOf(usage), await plot.locator('.reading').count()], [heading, 0])
+      assert.deepEqual([await point(0.45), await point(0.85)], always)
+      assert.equal(await usage.locator('dl').innerText(), figures, 'what is under it is still of what is chosen')
+      // What is read is as light as ever out of what is chosen.
+      assert.match(await usage.locator('.layers').evaluate((layers) => getComputedStyle(layers).maskImage), /linear-gradient.*linear-gradient/)
+      await page.mouse.move(2, 2)
+      assert.equal(await headingOf(usage), heading)
+    }))
+
+  test('leaves the heading of what has a total to say that of the moment that is pointed at, and of what has none its pill', () =>
+    on({ ...at('local', 'power'), scene: 'linux', clock: 'stopped' }, async (page) => {
+      for (const [part, id] of [['Power', 'power'], ['Network', 'network']] as const) {
+        await sheet(page).locator('nav').getByRole('button', { name: part }).click()
+        const one = graphOf(page, id)
+        const plot = one.locator('.plot')
+        await plot.waitFor()
+        await settled(page)
+        const { x, y, width } = (await plot.boundingBox())!
+        const point = async (): Promise<string> => (await page.mouse.move(x + width * 0.45, y + 30), headingOf(one))
+        const always = await point()
+        await drag(page, one, 0.32, 0.6)
+        await page.mouse.move(2, 2)
+        const chosen = await headingOf(one)
+        assert.match(chosen, /\d\d:\d\d-\d\d:\d\d \d+ min$/)
+        assert.equal(await point(), id === 'power' ? always : chosen, id)
+        await page.mouse.move(2, 2)
+        assert.equal(await headingOf(one), chosen)
+      }
+    }))
+
+  test('with a finger is chosen by holding it, and going over the graph scrolls the panel or reads, as always', () =>
+    on({ ...at('linux-amd', 'gpu'), height: 420, clock: 'stopped' }, async (page) => {
+      const usage = graphOf(page, 'gpu')
+      await usage.locator('.plot').waitFor()
+      const touch = await page.context().newCDPSession(page)
+      await touch.send('Emulation.setTouchEmulationEnabled', { enabled: true })
+      const { x, y, width, height } = (await usage.locator('.plot').boundingBox())!
+      const finger = (type: 'touchStart' | 'touchMove' | 'touchEnd', at = 0, down = 0): Promise<unknown> => touch.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: x + width * at, y: y + height - 10 + down }] })
+      const list = sheet(page).locator('main')
+      const scrolled = (): Promise<number> => list.evaluate((main) => main.scrollTop)
+      /** Up from this part of it, until the panel has stopped, which goes on for a while by itself; and back to its top. */
+      const scroll = async (at: number): Promise<void> => {
+        await list.evaluate((main) => {
+          window.changes = 0
+          main.addEventListener('scrollend', () => void (window.changes += 1), { once: true })
+        })
+        await finger('touchStart', at)
+        for (const down of [-10, -30, -50, -70]) await finger('touchMove', at, down)
+        await finger('touchEnd')
+        await page.waitForFunction(() => window.changes > 0)
+        assert.ok((await scrolled()) > 0)
+        await list.evaluate((main) => (main.scrollTop = 0))
+      }
+      await scroll(0.5)
+      assert.equal(await pill(usage).count(), 0)
+      // Along it, at once.
+      await finger('touchStart', 0.3)
+      for (const at of [0.35, 0.4, 0.5]) await finger('touchMove', at)
+      assert.deepEqual([await usage.locator('.reading').count(), await pill(usage).count()], [1, 0])
+      await finger('touchEnd')
+      // Holding it, and then anywhere.
+      await finger('touchStart', 0.3)
+      await page.clock.runFor(200)
+      assert.equal(await pill(usage).count(), 0)
+      await page.clock.runFor(200)
+      assert.deepEqual(await barsOf(usage), [9, 1], 'the one that is under it')
+      for (const [at, down] of [[0.35, -20], [0.45, -50], [0.55, -60]] as const) await finger('touchMove', at, down)
+      await finger('touchEnd')
+      assert.deepEqual([await barsOf(usage), await scrolled()], [[9, 8], 0])
+      // A touch out of it, and a scroll that begins there, which leaves it.
+      await scroll(0.8)
+      assert.equal(await pill(usage).count(), 1)
+      await finger('touchStart', 0.8)
+      await finger('touchEnd')
+      assert.equal(await pill(usage).count(), 0)
+    }))
+
+  test('with the keyboard is chosen, changed and taken out, and is heard with its figures', () =>
+    on({ ...at('linux-amd', 'gpu'), clock: 'stopped' }, async (page) => {
+      const usage = graphOf(page, 'gpu')
+      const plot = usage.locator('.plot')
+      await plot.focus()
+      assert.deepEqual([await plot.getAttribute('aria-keyshortcuts'), await page.locator(`#${await plot.getAttribute('aria-describedby')}`).textContent()], ['Shift+ArrowLeft Shift+ArrowRight', 'Shift and an arrow choose a stretch'])
+      const heard: string[] = []
+      const type = async (...keys: string[]): Promise<[number, number]> => {
+        for (const key of keys) {
+          await page.keyboard.press(key)
+          heard.push(await said(plot))
+        }
+        return barsOf(usage)
+      }
+      const left = (count: number): string[] => Array(count).fill('ArrowLeft')
+      // From the bar that is read.
+      assert.deepEqual(await type(...left(10), 'Shift+ArrowLeft', 'Shift+ArrowLeft'), [17, 3])
+      assert.match(heard.at(-1)!, /^\d\d:\d\d-\d\d:\d\d, 3 min: Highest, \d\d:\d\d: \d+%\. Lowest, \d\d:\d\d: \d+%\. Average: \d+%$/)
+      assert.equal(new Set(heard).size, heard.length, 'each says something else')
+      assert.equal(await plot.getAttribute('aria-valuenow'), '18', 'the end that moves')
+      // Back, past where it began, and to the ends.
+      assert.deepEqual([await type('Shift+ArrowRight', 'Shift+ArrowRight'), await type('Shift+ArrowRight', 'Shift+ArrowRight'), await type('Shift+End'), await type('Shift+Home')], [[19, 1], [19, 3], [19, 11], [0, 20]])
+      // Reading goes on from there, and does not change it.
+      await type('ArrowRight', 'ArrowRight')
+      assert.match(heard.at(-1)!, /^\d\d:\d\d-\d\d:\d\d: \d+%/)
+      assert.deepEqual([await barsOf(usage), await plot.getAttribute('aria-valuenow')], [[0, 20], '3'])
+      // The cross is there for the keyboard while something else is said in its place, and leaves the focus in the graph.
+      await page.keyboard.press('Shift+Tab')
+      assert.equal(await focused(page), 'Show all of it')
+      await page.keyboard.press('Enter')
+      assert.deepEqual([await pill(usage).count(), await focused(page)], [0, await plot.getAttribute('aria-label')])
+      assert.match(await said(plot), /^Now: /)
+      await type('Shift+ArrowLeft')
+      await page.keyboard.press('Escape')
+      assert.deepEqual([await pill(usage).count(), await said(plot), await layers(page)], [0, await said(plot), ['part']])
+      // And in the days.
+      await press(page, 'Network')
+      const days = graphOf(page, 'days')
+      await days.locator('.plot').focus()
+      await page.keyboard.press('Shift+ArrowLeft')
+      await page.keyboard.press('Shift+ArrowLeft')
+      assert.match(await said(days.locator('.plot')), /^\w{3} \d+-\w{3} \d+, 3 days: Received [\d.]+ [KMGT]B, Sent [\d.]+ [KMGT]B$/)
+    }))
+
+  test('dragging draws nothing again: only what is dimmed changes, and what is said', () =>
+    on({ ...at('linux-amd', 'cpu'), clock: 'stopped' }, async (page) => {
+      const usage = graphOf(page, 'tot')
+      await usage.locator('.plot path').first().waitFor({ state: 'attached' })
+      await drag(page, usage, 0.3, 12.5 / 30, { drops: false })
+      await page.evaluate(() => {
+        window.moves = []
+        const layer = document.querySelector('[data-layer="part"]')!
+        new MutationObserver((all) => all.forEach(({ type, target, attributeName }) => window.moves.push({ what: `${type} ${attributeName ?? ''} ${target.nodeName.toLowerCase()}${target instanceof SVGElement ? ' drawn' : ''}`, how: 'ended' }))).observe(layer, { subtree: true, childList: true, characterData: true, attributes: true })
+      })
+      const { x, y, width } = (await usage.locator('.plot').boundingBox())!
+      // Inside a bar there is nothing new.
+      await page.mouse.move(x + (width * 12.4) / 30, y + 40)
+      await page.mouse.move(x + (width * 12.6) / 30, y + 44)
+      assert.deepEqual(await page.evaluate(() => window.moves), [])
+      await page.mouse.move(x + width * 0.7, y + 40, { steps: 12 })
+      const kinds = await page.evaluate(() => [...new Set(window.moves.map(({ what }) => what))].sort())
+      assert.ok(kinds.includes('attributes style div') && kinds.includes('characterData  #text'), String(kinds))
+      assert.deepEqual(kinds.filter((what) => !/^(characterData  #text|attributes (style|aria-value\w+) div)$/.test(what)), [])
+      await page.mouse.up()
+    }))
+
+  test('costs nothing while there is none: a graph is drawn, moves on and is read as always', () =>
+    on({ ...at('linux-amd', 'gpu'), clock: 'stopped' }, async (page) => {
+      const layersIn = graphOf(page, 'gpu').locator('.layers')
+      await layersIn.waitFor()
+      const style = (): Promise<string[]> => layersIn.evaluate((layers) => [getComputedStyle(layers).maskImage, getComputedStyle(layers).backgroundImage, layers.getAttribute('style') ?? ''])
+      assert.deepEqual(await style(), ['none', 'none', ''])
+      await drag(page, graphOf(page, 'gpu'), 0.3, 0.6)
+      assert.ok((await style()).every((one) => one !== 'none' && one !== ''))
+      await page.keyboard.press('Escape')
+      assert.deepEqual(await style(), ['none', 'none', ''])
+    }))
+
+  test('that was not read all of it says how much was, at any width, and has its pill whole', () =>
+    on({ ...at('dozing', 'temperature'), scene: 'laptops', clock: 'stopped', css: FONT }, async (page) => {
+      // Nobody asks a GPU for it while it sleeps.
+      const heat = graphOf(page, 'gput')
+      await heat.locator('.plot').waitFor()
+      await page.evaluate(() => document.fonts.load('11px Geist'))
+      for (const width of [406, ...WIDTHS]) {
+        await resize(page, width)
+        await drag(page, heat, 0.02, 0.98)
+        await page.mouse.move(2, 2)
+        const text = await seen(pill(heat))
+        assert.match(text, /^\d\d:\d\d-\d\d:\d\d \d+ of \d+ min$/, `at ${width}`)
+        const [, read, all] = /(\d+) of (\d+)/.exec(text)!.map(Number)
+        assert.ok(read! < all! - 3, text)
+        assert.match(await pill(heat).locator('span').first().getAttribute('title') ?? '', /not read/)
+        const [box, card] = await Promise.all([pill(heat), heat].map(async (one) => (await one.boundingBox())!))
+        assert.ok(box!.x >= card!.x + 8 && box!.x + box!.width <= card!.x + card!.width - 8, `at ${width}`)
+        await page.keyboard.press('Escape')
+      }
+    }))
+
+  /** Nothing sticks out of its card, and its heading and every card of the panel are as tall as with none chosen. */
+  const LONGEST: [scene: Scene, host: string, part: string, id: string, prefs: object][] = [
+    ['three', 'linux-amd', 'cpu', 'tot', { minutes: 5 }],
+    ['three', 'linux-amd', 'memory', 'mem', { minutes: 30 }],
+    ['macs', 'mac-intel', 'memory', 'pressure', { minutes: 360 }],
+    ['three', 'local', 'power', 'cpuw', { minutes: 360 }],
+    ['restarted', 'local', 'power', 'cpuw', { minutes: 30 }],
+    ['linux', 'local', 'power', 'power', { minutes: 5 }],
+    ['batteries', 'roaming', 'battery', 'bat', { minutes: 30 }],
+    ['batteries', 'weak', 'battery', 'flow', { minutes: 30 }],
+    ['gpus', 'two', 'gpu', 'gpu-1', { minutes: 5 }],
+    ['gpus', 'eight', 'gpu', 'vram-1', { minutes: 360 }],
+    ['three', 'linux-amd', 'network', 'network', { minutes: 5 }],
+    ['three', 'linux-amd', 'network', 'days', {}]
+  ]
+  for (const [scene, host, part, id, prefs] of LONGEST) for (const theme of ['dark', 'light'] as const) {
+    test(`fits in the card of ${scene}/${host} ${id} from 240 to 560 px, with the longest hours, and nothing moves, in the ${theme} theme`, () =>
+      on(having({ ...at(host, part), scene, theme, clock: 'stopped', css: FONT, height: 900 }, prefs), async (page) => {
+        const one = graphOf(page, id)
+        await one.locator('.plot').waitFor()
+        await later(page)
+        await page.evaluate(() => document.fonts.load('11px Geist'))
+        const shape = (): Promise<string> => one.evaluate((one) => JSON.stringify([one, one.querySelector('h2')!, one.querySelector('.plot')!, ...one.closest('main')!.querySelectorAll('.card, [data-graph]')].map((node) => { const { y, height } = node.getBoundingClientRect(); return [y, height].map((side) => Math.round(side * 10)) })))
+        for (const style of STYLES) {
+          if (style !== 'bars') {
+            await choose(page, { style })
+            await one.locator('.plot').waitFor()
+            await later(page)
+          }
+          for (const width of WIDTHS) {
+            await resize(page, width, 900)
+            await one.locator('.plot').scrollIntoViewIfNeeded()
+            const before = await shape()
+            await drag(page, one, 0.34, 0.66)
+            await page.mouse.move(2, 2)
+            assert.equal(await shape(), before, `${style} at ${width}`)
+            // Nor does the name of a figure touch the next one.
+            const gaps = await one.locator('dl:not(.chart dl)').evaluateAll((all) => all.flatMap((list) => {
+              const names = [...list.querySelectorAll('dt')].filter((name) => name.checkVisibility()).map((name) => {
+                const range = document.createRange()
+                range.selectNodeContents(name)
+                return range.getBoundingClientRect()
+              })
+              return names.slice(1).flatMap((name, i) => (name.top === names[i]!.top ? [name.left - names[i]!.right] : []))
+            }))
+            assert.ok(gaps.every((gap) => gap >= 1), `${style} at ${width}: ${gaps.map((gap) => gap.toFixed(1))}`)
+            // With the longest hours and time there can be.
+            await pill(one).evaluate((pill, isDays) => {
+              pill.querySelector('b')!.textContent = isDays ? 'Nov 28-Dec 28' : '20:48:50-20:58:50'
+              pill.querySelector('span')!.textContent = isDays ? '28 of 30 days' : '2m\u00a050s of 4m\u00a050s'
+            }, id === 'days')
+            assert.equal(await shape(), before, `${style} at ${width}, the longest`)
+            const out = await one.evaluate((one) => {
+              const { left, right } = one.closest('.card')!.getBoundingClientRect()
+              const [pill, title] = [one.querySelector('.pill')!, one.querySelector('h2 > span')!].map((node) => node.getBoundingClientRect())
+              const past = [...one.querySelectorAll<HTMLElement>('.pill, .pill *, dt, dd, table')].filter((node) => { const box = node.getBoundingClientRect(); return box.width && (box.right > right - 6 || box.left < left) && getComputedStyle(node.parentElement!).position !== 'absolute' })
+              return [...past.map((node) => `${node.localName}: ${node.textContent}`), ...(title!.right > pill!.left ? ['over the title'] : [])]
+            })
+            // What is under a graph with none of its own goes to a line that is not seen.
+            assert.deepEqual(out, [], `${style} at ${width}`)
+            await page.keyboard.press('Escape')
+            assert.equal(await shape(), before, `${style} at ${width}, and back`)
+          }
+        }
+      }))
+  }
+
+  /** How light something is that is painted, and how light it is once it is dimmed. */
+  type Light = { was: number; is: number }
+  /** How light the bars, the line or the pixels of a graph are, as they are painted, before any of it is chosen and once a
+   *  stretch at its right is: each ink there is on its left, and what stands out most from the card, which of a line is
+   *  only some points of it. */
+  async function dimmed(page: Page, one: Locator): Promise<{ inks: Light[]; strongest: Light; card: number }> {
+    const { x, y, width, height } = (await one.locator('.plot').boundingBox())!
+    const clip = { x: Math.round(x), y: Math.round(y), width: Math.floor(width * 0.55), height: Math.floor(height) }
+    const paint = async (): Promise<Uint8ClampedArray> => (await drawn(page), (await pixelsOf(page, await page.screenshot({ clip }))).data)
+    await page.mouse.move(2, 2)
+    const before = await paint()
+    await drag(page, one, 0.6, 0.72)
+    await page.mouse.move(2, 2)
+    const after = await paint()
+    const light = (data: Uint8ClampedArray, i: number): number => lightOf([...data.subarray(i, i + 3)].map(linear))
+    const points = new Map<string, Light[]>()
+    for (let i = 0; i < before.length; i += 4) {
+      const ink = before.subarray(i, i + 3).join()
+      const point = { was: light(before, i), is: light(after, i) }
+      if (!points.get(ink)?.push(point)) points.set(ink, [point])
+    }
+    const average = (all: Light[]): Light => ({ was: all.reduce((sum, { was }) => sum + was, 0) / all.length, is: all.reduce((sum, { is }) => sum + is, 0) / all.length })
+    const all = [...points.values()].sort((one, other) => other.length - one.length)
+    const card = all[0]![0]!.was
+    const far = ({ was }: Light): number => Math.abs(was - card)
+    return {
+      // Not the edges, where an ink is mixed with what is beside it.
+      inks: all.filter((ink) => ink.length > 40 && far(ink[0]!) > 12).map(average),
+      strongest: average(all.flat().sort((one, other) => far(other) - far(one)).slice(0, 40)),
+      card
+    }
+  }
+  /** Without the lines of its scale and of a limit, which stay as they are. */
+  const BARE = '.lines { background: none !important } .limit { display: none }'
+  for (const theme of ['dark', 'light'] as const) for (const style of STYLES) {
+    test(`stands out from the rest by how light it is, as ${style}, in every palette of the ${theme} theme`, () =>
+      on(having({ ...at('linux-amd', 'cpu'), theme, clock: true, css: BARE }, { style }), async (page) => {
+        for (const [part, id] of [['cpu', 'tot'], ['memory', 'mem'], ['network', 'network']] as const) for (const colors of COLORS) {
+          await choose(page, { colors, panel: { host: 'linux-amd', part } })
+          const one = graphOf(page, id)
+          await one.locator('.plot path').first().waitFor({ state: 'attached' })
+          const { inks, strongest, card } = await dimmed(page, one)
+          const name = `${colors} ${id}, on ${Math.round(card)}: ${[strongest, ...inks].map(({ was, is }) => `${Math.round(was)} to ${Math.round(is)}`)}`
+          assert.ok(inks.length > 0, name)
+          // Each goes most of the way to the card, and what is strongest is still there.
+          for (const { was, is } of inks) assert.ok(Math.abs(was - is) >= Math.min(12, Math.abs(was - card) * 0.6) && Math.abs(is - card) < Math.abs(was - card), name)
+          assert.ok(Math.abs(strongest.was - strongest.is) >= 15 && Math.abs(strongest.is - card) >= 5, name)
+        }
+      }))
+  }
 })
