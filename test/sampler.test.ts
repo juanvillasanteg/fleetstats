@@ -127,7 +127,8 @@ test('LocalSampler reports CPU since its previous reading', () => {
     release: () => '6.1.0-test',
     now: () => 1_000 + i
   }
-  const sampler = new LocalSampler(source)
+  // On Linux a core's total is never less than the time that passed. Here none does, or on a slow computer it would be more than these add up to.
+  const sampler = new LocalSampler(source, null, () => 0)
   assert.equal(sampler.latest(), null)
   i = 1
   const first = sampler.sample()
