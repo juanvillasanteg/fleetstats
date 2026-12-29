@@ -19,6 +19,7 @@ import { isAppleChip, readMacAbout } from './mac-about.ts'
 import { MacMemoryReader } from './mac-memory.ts'
 import { MacSystemReader } from './mac-system.ts'
 import { ProcessSampler } from './processes.ts'
+import { StayingSmi } from './nvidia-smi.ts'
 import { startMonitor, type Monitor, type MonitorDeps, type ProcessSource } from './monitor.ts'
 import { LocalSampler, realOs, type SystemReader } from './sampler.ts'
 import { osLocales } from './language.ts'
@@ -101,6 +102,8 @@ export function realDeps(): MonitorDeps {
   // Windows: one PowerShell process answers both readers (src/win-host.ts); nothing starts until
   // the first reading is asked for.
   const host = platform === 'win32' ? new PowerShellHost() : null
+  // Not on a Mac, whose reader never asks for it.
+  const staying = new StayingSmi()
   let system: SystemReader | null = null
   let processes: ProcessSource | null = null
   let about: AboutReader | null = null
@@ -112,11 +115,11 @@ export function realDeps(): MonitorDeps {
   } else if (platform === 'linux') {
     // One PowerShell for both, where this is a WSL.
     const askWindows = createWslHostTemp()
-    system = new LinuxSystemReader({ hostTemp: askWindows })
+    system = new LinuxSystemReader({ hostTemp: askWindows, staying })
     processes = new LinuxProcessSampler({ cores })
     about = new AboutReader((tell) => readLinuxAbout({ askWindows, tell }))
   } else if (host) {
-    system = new WindowsSystemReader({ host })
+    system = new WindowsSystemReader({ host, staying })
     processes = new WindowsProcessSampler({ host, cores, owners: new WindowsOwners() })
     about = new AboutReader(() => readWindowsAbout())
   }
@@ -146,7 +149,7 @@ export function realDeps(): MonitorDeps {
     adapters: () => ownAdapters(),
     dispose: () => {
       host?.stop()
-      system?.stop?.()
+      staying.stop()
     },
     wall: Date.now,
     followZone,

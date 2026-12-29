@@ -262,7 +262,7 @@ const answer = (card: object, percent: number): unknown => [{ ...card, p: percen
 
 /** A scripted Windows computer: what PowerShell answers to each command now, and a clock that
  *  only moves when told. */
-function fakeWindows(options: { heavyAllowed?: () => boolean; exec?: ExecFile; staying?: StayingSmi } = {}) {
+function fakeWindows({ stays = false, ...options }: { heavyAllowed?: () => boolean; exec?: ExecFile; stays?: boolean } = {}) {
   const state = {
     t: 0,
     /** `{}` with no network. */
@@ -308,9 +308,11 @@ function fakeWindows(options: { heavyAllowed?: () => boolean; exec?: ExecFile; s
   }
   // No nvidia-smi unless a test gives one.
   const missing: ExecFile = async () => ({ error: Object.assign(new Error('spawn ENOENT'), { code: 'ENOENT' }), stdout: '' })
-  const reader = new WindowsSystemReader({ host, mono: () => state.t, statfs, platform: 'win32', env: { SystemDrive: 'D:' }, exec: missing, ...options })
+  const program = smiStarter(() => state.t)
+  const staying = new StayingSmi({ start: program.start, mono: () => state.t })
+  const reader = new WindowsSystemReader({ host, mono: () => state.t, statfs, platform: 'win32', env: { SystemDrive: 'D:' }, exec: missing, ...options, ...(stays && { staying }) })
   const count = (command: string) => calls.filter((c) => c === command).length
-  return { state, calls, timeouts, paths, reader, count }
+  return { ...program, staying, state, calls, timeouts, paths, reader, count }
 }
 
 describe('WindowsSystemReader', () => {
@@ -827,7 +829,7 @@ describe('WindowsSystemReader', () => {
 
   /** A desktop (no battery) whose nvidia-smi answers `answers` in turn, the last one ever after;
    *  null is a run that fails, 'missing' one that cannot start. */
-  function nvidiaDesktop(answers: (string | null | 'missing')[], options: { battery?: unknown; staying?: StayingSmi } = {}) {
+  function nvidiaDesktop(answers: (string | null | 'missing')[], options: { battery?: unknown; stays?: boolean } = {}) {
     const runs: { file: string; args: readonly string[]; env: Record<string, string> | undefined }[] = []
     const exec: ExecFile = async (file, args, opts) => {
       runs.push({ file, args, env: opts.env })
@@ -835,7 +837,7 @@ describe('WindowsSystemReader', () => {
       if (answer === 'missing') return { error: Object.assign(new Error('spawn ENOENT'), { code: 'ENOENT' }), stdout: '' }
       return answer === null ? { error: Object.assign(new Error('failed'), { code: 9 }), stdout: '' } : { error: null, stdout: answer }
     }
-    const win = fakeWindows({ exec, staying: options.staying })
+    const win = fakeWindows({ exec, stays: options.stays })
     win.state.gpu = answer(RTX, 20)
     win.state.bat = 'battery' in options ? options.battery : { line: 1, flag: 128, pct: 100, secs: -1 }
     return { ...win, runs }
@@ -1173,6 +1175,19 @@ describe('WindowsSystemReader', () => {
     }
   })
 
+  test('what this computer does not have is not asked for every second', async () => {
+    for (const temp of [null, { z: 290 }]) {
+      const win = fakeWindows()
+      Object.assign(win.state, { temp, disk: null })
+      for (const t of readingTimes(0, 60_000, 1_000)) {
+        win.state.t = t
+        await win.reader.refresh({ every: 1_000 })
+      }
+      assert.ok(win.count('temp') <= 12, `${win.count('temp')} times a minute`)
+      assert.equal(win.count('disk'), 3)
+    }
+  })
+
   test('what the disk moved in a moment is not told for long once the panel is closed', async () => {
     const win = fakeWindows()
     /** 200 MB in two seconds, just before the panel is closed, and nothing else. */
@@ -1200,22 +1215,18 @@ describe('WindowsSystemReader', () => {
   describe('with a panel open, one nvidia-smi stays and says it at its pace', () => {
     const says = (celsius: number, watts = 200, bus = '01'): string => `31, ${celsius}, ${watts}, 2048, 16384, NVIDIA GeForce RTX 4080, 00000000:${bus}:00.0\r\n`
     function shownDesktop(answers: (string | null | 'missing')[] = [says(40)], options: { battery?: unknown } = {}) {
-      let now = (): number => 0
-      const program = smiStarter(() => now())
-      const staying = new StayingSmi({ start: program.start, mono: () => now() })
-      const win = nvidiaDesktop(answers, { ...options, staying })
-      now = () => win.state.t
+      const win = nvidiaDesktop(answers, { ...options, stays: true })
       /** What is told of the GPU after a reading at `t`, and how old it is. */
       const at = async (t: number, every: number | null = 1_000): Promise<unknown[]> => {
         win.state.t = t
-        const [runs, isThere] = [win.runs.length, program.running() !== undefined]
+        const [runs, isThere] = [win.runs.length, win.running() !== undefined]
         await win.reader.refresh(every ? { every } : {})
         await flush()
         if (win.runs.length > runs) assert.ok(!isThere, 'never two at once')
         const { temp, power } = win.reader.snapshot()!
         return [temp?.gpuC ?? null, power?.gpuW ?? null, ...(temp?.ageMs ? [temp.ageMs] : [])]
       }
-      return { ...win, ...program, staying, at }
+      return { ...win, at }
     }
 
     test('it is started once it is known that there is no battery and that nvidia-smi answers, and then no other is', async () => {
@@ -1244,7 +1255,7 @@ describe('WindowsSystemReader', () => {
       // As the plugin is turned off, at once.
       for (const t of [36_000, 37_000]) await pc.at(t)
       assert.ok(pc.staying.isThere)
-      pc.reader.stop()
+      pc.staying.stop()
       await flush()
       for (const t of [50_000, 90_000]) await pc.at(t)
       assert.deepEqual([pc.staying.isThere, pc.made.length], [false, 2])

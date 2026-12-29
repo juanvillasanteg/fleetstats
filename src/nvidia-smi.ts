@@ -2,9 +2,9 @@
 // running while a panel shows this computer. When it may be asked at all is for the readers to say (src/win-system.ts,
 // src/linux-system.ts), because asking wakes a GPU that is asleep.
 //
-// Starting it is what costs: in WSL 28 ms of processor each time, and from 63 to 110 on Windows. One that stays, and
-// writes a line of each GPU every so often, takes 0.2 ms for each time in WSL, and on Windows too little to be measured
-// in 150. It holds some 30 MB.
+// Starting it is what costs: some 25 ms of processor each time in WSL, and from 50 to 110 on Windows. One that stays, and
+// writes a line of each GPU every so often, takes less than half a millisecond for each time. It holds some 30 MB. The GPU
+// rests as if nobody asked: as slow as it goes, and with the same watts, asked every second or never.
 //
 // It never outlives the worker, however that ends:
 //   the panel is closed          the next reading ends it (`keep`), within some seconds
@@ -17,7 +17,7 @@
 import { performance } from 'node:perf_hooks'
 import type { ChildProcess } from 'node:child_process'
 import { GPUS_MAX } from './bounds.ts'
-import type { Held } from './held.ts'
+import { young, type Held } from './held.ts'
 import { GPU_NAME_MAX, plausibleTemp, plausibleWatts } from './mac-system.ts'
 import type { MemoryPair } from './model.ts'
 import { spawn } from './start.ts'
@@ -25,6 +25,8 @@ import { spawn } from './start.ts'
 export const NVIDIA_SMI_ARGS = ['--query-gpu=utilization.gpu,temperature.gpu,power.draw,memory.used,memory.total,name,pci.bus_id', '--format=csv,noheader,nounits'] as const
 /** It prints one short line for each GPU. */
 export const NVIDIA_SMI_MAX_BYTES = 4 * 1024
+/** It starts its driver library each run: a few hundred ms, more the first time. One that stays may be this late with a line. */
+export const NVIDIA_SMI_TIMEOUT_MS = 5_000
 
 const MIB = 2 ** 20
 /** The columns NVIDIA_SMI_ARGS asks for, one line a GPU: `<percent>, <°C>, <W>, <MiB used>,
@@ -73,8 +75,6 @@ export function parseNvidiaSmi(text: unknown): NvidiaGpu[] {
 
 // --- the one that stays ----------------------------------------------------------------------
 
-/** How much later than its pace a line may come: as long as one that is started for an answer has to give it. */
-const LATE_MS = 5_000
 /** From the start of one to that of the next there is this at least. After one that ended by itself or went silent the
  *  wait is twice as long each time, up to the most, and as short as at first once one has lasted for that most. */
 export const SMI_RESTART_MIN_MS = 5_000
@@ -121,7 +121,8 @@ export class StayingSmi {
 
   /** What it says now, each GPU with when it did. What it says no more of is left out. */
   get lines(): Held<NvidiaGpu>[] {
-    return [...this.gpus.values()].filter(({ at }) => this.mono() - at <= this.every + LATE_MS)
+    const now = this.mono()
+    return [...this.gpus.values()].filter((held) => young(held, this.every + NVIDIA_SMI_TIMEOUT_MS, now))
   }
 
   /**
@@ -136,7 +137,7 @@ export class StayingSmi {
       else {
         // Twice in a row: after a time in which nothing ran here, as when the computer slept, what it wrote is yet to come.
         const wasLate = this.isLate
-        this.isLate = now - this.heardAt > this.every + LATE_MS
+        this.isLate = now - this.heardAt > this.every + NVIDIA_SMI_TIMEOUT_MS
         if (wasLate && this.isLate) this.fail()
       }
     }
@@ -157,8 +158,6 @@ export class StayingSmi {
     this.startedAt = this.heardAt = now
     this.notBefore = now + SMI_RESTART_MIN_MS
     this.isEnding = this.isLate = false
-    this.rest = ''
-    this.gpus.clear()
     let child: SmiChild
     try {
       child = this.startChild(file, [...NVIDIA_SMI_ARGS, '-lms', String(every)], env)
@@ -211,6 +210,7 @@ export class StayingSmi {
   }
 
   private end(): void {
+    this.rest = ''
     this.gpus.clear()
     if (!this.child) return
     this.isEnding = true

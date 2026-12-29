@@ -916,8 +916,9 @@ export function parseZfsList(text: unknown): Map<string, { used: number; availab
  *  far as it matters to choose one; its folder in /sys, null for NVIDIA's, whose driver has no
  *  figures there; and what nvidia-smi says of it, or said of what does not change. */
 type FoundGpu = { id: string; own: number; asleep: boolean; device: string | null; says: Partial<NvidiaGpu> }
-/** What tells one of NVIDIA's from the others. */
+/** What tells one of NVIDIA's from the others. Those that are in /sys begin with `card`. */
 const idOf = (place: number | null): string => `nvidia ${place}`
+const isNvidia = (id: string | null): boolean => id?.startsWith('nvidia ') ?? false
 
 export type LinuxSystemOptions = {
   readFile?: ReadFile
@@ -936,7 +937,7 @@ export type LinuxSystemOptions = {
   heavyAllowed?: () => boolean
   /** QUICK_MS, or more where the answer comes from another computer. */
   quickMs?: number
-  /** The `nvidia-smi` that stays: none when only `exec` is given. */
+  /** The `nvidia-smi` that stays; without it, it is only started for each answer. */
   staying?: StayingSmi
   /** It is another computer: its disk is read no more often while a panel shows it. */
   isRemote?: boolean
@@ -967,10 +968,9 @@ export class LinuxSystemReader {
   private netCounters: { iface: string; rx: number; tx: number; at: number } | null = null
   private net: Held<NetReading> | null = null
   private diskCounters: { byName: Map<string, { read: number; write: number }>; at: number } | null = null
-  private diskIo: Held<{ read: number; write: number }> | null = null
+  /** With how long it was measured for (diskCadenceOf). */
+  private diskIo: (Held<{ read: number; write: number }> & { over: number }) | null = null
   private diskIoTriedAt = Number.NEGATIVE_INFINITY
-  /** How long that rate was measured for (diskCadenceOf). */
-  private diskIoOver = Number.POSITIVE_INFINITY
   /** What is held of each GPU; and which of `chips` are its own: null for all of them, when there is no
    *  other GPU. None for NVIDIA's, whose temperature nvidia-smi gives. */
   private readonly gpus = new HeldGpus({ reused: true })
@@ -979,12 +979,12 @@ export class LinuxSystemReader {
    *  last run. */
   private readonly askedAt = new Map<string, number>()
   private nvidiaAskedAt = Number.NEGATIVE_INFINITY
-  /** The one that stays while a panel shows this computer; the file of it while it may, as far as its GPUs go; whether one
-   *  that was started for a single answer is running; and when the one that stays last failed. */
+  /** The one that stays while a panel shows this computer; the file of it, while it keeps no GPU from its sleep; when it
+   *  last failed; and whether the GPUs are to be read for that as soon as it has gone. */
   private readonly staying: StayingSmi | null
   private stayingFile: string | null = null
-  private isAskingNvidia = false
   private stayingFailedAt = Number.NEGATIVE_INFINITY
+  private isGpuOwed = false
   private readonly isRemote: boolean
   /** The memory and the name of each NVIDIA GPU, by its place, as nvidia-smi last said them: while
    *  one sleeps it is not asked. */
@@ -1045,7 +1045,7 @@ export class LinuxSystemReader {
     this.platform = options.platform ?? process.platform
     this.heavyAllowed = options.heavyAllowed ?? (() => true)
     this.quickMs = options.quickMs ?? QUICK_MS
-    this.staying = options.staying ?? (options.exec ? null : new StayingSmi({ mono: this.mono }))
+    this.staying = options.staying ?? null
     this.isRemote = options.isRemote ?? false
   }
 
@@ -1097,20 +1097,20 @@ export class LinuxSystemReader {
     return last && { of: last.iface, rx: last.rx, tx: last.tx, at: last.at }
   }
 
-  stop(): void {
-    this.staying?.stop()
-  }
-
   /** While a panel shows this computer one `nvidia-smi` stays running, where it can keep no GPU from its sleep, and what it
    *  has said is told; or nothing, if it has failed, until one that is started now for that answers. */
   private keepNvidia(watched: Watched, now: number): void {
     if (!this.staying) return
     // One that takes long to start is not started more often than without a panel; one that stays has started already.
-    const isQuick = this.gpuQuick || this.staying.isThere
-    const every = isQuick && this.battery?.value.present === false && this.heavy() ? paceOf(watched) : undefined
-    if (this.staying.keep(every === undefined || !this.stayingFile ? null : { file: this.stayingFile, every }, this.isAskingNvidia)) {
+    const may = isNvidia(this.gpus.first) && this.battery?.value.present === false && (this.gpuQuick || this.staying.isThere) && this.heavy()
+    const [file, every] = [may && this.stayingFile, paceOf(watched)]
+    if (this.staying.keep(file && every ? { file, every } : null, this.busy.has('gpu'))) {
       for (const place of this.nvidiaKnown.keys()) this.gpus.unsay(idOf(place), 'gpu', 'temp', 'watts')
       this.stayingFailedAt = now
+      this.isGpuOwed = true
+    }
+    if (this.isGpuOwed && !this.staying.isThere) {
+      this.isGpuOwed = false
       this.gpuTriedAt = Number.NEGATIVE_INFINITY
     }
     for (const { value, at } of this.staying.lines) {
@@ -1124,7 +1124,7 @@ export class LinuxSystemReader {
     const jobs: (Promise<void> | null)[] = [this.part('swap', () => this.readSwap())]
     const route = !this.iface || now - this.iface.at >= SYSTEM_CADENCE.routeMs || now < this.iface.at
     jobs.push(this.part('net', () => (route ? this.readRoute().then(() => this.readNet()) : this.readNet())))
-    if (due(this.diskIoTriedAt, now, diskCadenceOf(this.isRemote ? {} : watched, this.diskIoOver))) jobs.push(this.part('disk', () => this.readDiskIo(now)))
+    if (due(this.diskIoTriedAt, now, diskCadenceOf(this.diskCounters && !this.isRemote ? watched : {}, this.diskIo?.over))) jobs.push(this.part('disk', () => this.readDiskIo(now)))
     if (this.speed.base === null && due(this.baseTriedAt, now, SPEED_RETRY_MS)) jobs.push(this.part('base', () => this.readBase(now)))
     // On WSL the GPU waits for this one, which says whether it is to be asked.
     const battery = due(this.batteryTriedAt, now, batteryCadenceOf(this.batteryQuick ? watched : {})) ? this.part('battery', () => this.readBattery(now)) : null
@@ -1252,7 +1252,6 @@ export class LinuxSystemReader {
     if (!last) return
     const seconds = (at - last.at) / 1000
     if (!(seconds >= 0.5)) return
-    this.diskIoOver = at - last.at
     // Per disk, so a disk that appears, goes or resets its counters costs only its own share.
     let read = 0
     let write = 0
@@ -1262,7 +1261,7 @@ export class LinuxSystemReader {
       read += now.read - before.read
       write += now.write - before.write
     }
-    this.diskIo = { value: { read: Math.round(read / seconds), write: Math.round(write / seconds) }, at }
+    this.diskIo = { value: { read: Math.round(read / seconds), write: Math.round(write / seconds) }, at, over: at - last.at }
   }
 
   /** The base speed, until it is known: over SSH there may be no answer. In WSL it is askHost that brings it. */
@@ -1286,7 +1285,7 @@ export class LinuxSystemReader {
     const started = this.timer()
     // One after the other, as every read of a driver's file here is: see `readSupply`.
     const nvidia = await this.findNvidia(battery)
-    if (!nvidia?.stayAwake) this.stayingFile = null
+    this.stayingFile = nvidia?.stayAwake ? nvidia.smi : null
     if (this.sparesGpu()) return
     const { cards, only } = await this.findCards(nvidia === null)
     // They could not be listed, which is not that there are none.
@@ -1302,8 +1301,6 @@ export class LinuxSystemReader {
       if (gpus.some(({ id }) => asked.has(id))) for (const gpu of gpus) if (!asked.has(gpu.id)) asked.set(gpu.id, gpu)
       if (asked.size > 0) gpus = [...asked.values()]
     }
-    // One that has just started, or has been told to end and has not gone yet, says nothing: again with the next reading.
-    if (this.staying?.isThere && this.staying.lines.length === 0) this.gpuTriedAt = Number.NEGATIVE_INFINITY
     const found = [...gpus, ...(cards ?? [])].slice(0, GPUS_MAX)
     this.gpus.there(found.map(({ id }) => id))
     for (const id of this.chipsOf.keys()) if (!found.some((gpu) => gpu.id === id)) this.chipsOf.delete(id)
@@ -1314,7 +1311,6 @@ export class LinuxSystemReader {
     const isAwaited = isUnasked || !due(this.stayingFailedAt, now, SYSTEM_MAX_AGE.gpuMs)
     const told = found.filter(({ id, asleep, device }) => this.gpus.isKnown(id, this.mono()) || (id === first && device === null && !asleep && isAwaited))
     this.gpus.first = biggestGpu(told, first)?.id ?? null
-    this.stayingFile = nvidia?.stayAwake && gpus.some(({ id }) => id === this.gpus.first) ? nvidia.smi : null
     this.gpuQuick = isQuick(this.timer() - started, this.quickMs)
   }
 
@@ -1507,10 +1503,7 @@ export class LinuxSystemReader {
   /** What `nvidia-smi` says of each of NVIDIA's GPUs. It asks every one, and wakes those that
    *  sleep: only for when none does. */
   private async askNvidia(smi: string): Promise<FoundGpu[]> {
-    this.isAskingNvidia = true
-    const answer = await this.run(smi, NVIDIA_SMI_ARGS, NVIDIA_SMI_MAX_BYTES)
-    this.isAskingNvidia = false
-    return parseNvidiaSmi(answer).map((gpu) => this.noteNvidia(gpu))
+    return parseNvidiaSmi(await this.run(smi, NVIDIA_SMI_ARGS, NVIDIA_SMI_MAX_BYTES)).map((gpu) => this.noteNvidia(gpu))
   }
 
   /** One of them as it says it is. What a line does not say of what does not change is what an earlier one said. */

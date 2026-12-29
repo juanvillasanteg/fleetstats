@@ -416,10 +416,10 @@ class FakeChild extends EventEmitter {
   }
 }
 
-function fakeLinux(options: { platform?: string; heavyAllowed?: () => boolean; staying?: StayingSmi; isRemote?: boolean } = {}) {
+function fakeLinux({ stays = false, ...options }: { platform?: string; heavyAllowed?: () => boolean; isRemote?: boolean; stays?: boolean } = {}) {
   const files = new Map<string, string>()
   const dirs = new Map<string, string[]>()
-  const state = { t: 0, smi: '55\n' as string | null, host: null as string | null, hostAsks: 0, hostQuestions: [] as string[], smiTakesMs: 0, batteryTakesMs: 0, reads: [] as string[], lists: [] as string[], runs: [] as string[][], space: { bsize: 4096, blocks: 250_000_000, bavail: 100_000_000 } as { bsize: number; blocks: number; bavail: number } | null }
+  const state = { t: 0, smi: '55\n' as string | null, host: null as string | null, hostAsks: 0, hostQuestions: [] as string[], smiTakesMs: 0, batteryTakesMs: 0, /** Those of nvidia-smi started for an answer with one that stays still there. */ both: 0, reads: [] as string[], lists: [] as string[], runs: [] as string[][], space: { bsize: 4096, blocks: 250_000_000, bavail: 100_000_000 } as { bsize: number; blocks: number; bavail: number } | null }
   const readFile = async (path: string): Promise<string | null> => {
     state.reads.push(path)
     if (path === '/sys/class/power_supply/BAT0/status') state.t += state.batteryTakesMs
@@ -433,7 +433,10 @@ function fakeLinux(options: { platform?: string; heavyAllowed?: () => boolean; s
     for (const file of files.keys()) if (file.startsWith(`${path}/`)) names.add(file.slice(path.length + 1).split('/')[0]!)
     return names.size > 0 ? [...names] : null
   }
+  const program = smiStarter(() => state.t)
+  const staying = new StayingSmi({ start: program.start, mono: () => state.t })
   const exec: ExecFile = async (file, args) => {
+    if (program.running()) state.both += 1
     state.runs.push([file, ...args])
     state.t += state.smiTakesMs
     return state.smi === null ? { error: Object.assign(new Error('failed'), { code: 9 }), stdout: '' } : { error: null, stdout: state.smi }
@@ -443,7 +446,7 @@ function fakeLinux(options: { platform?: string; heavyAllowed?: () => boolean; s
     state.hostQuestions.push(question ?? 'temp')
     return state.host
   }
-  const reader = new LinuxSystemReader({ readFile, readDir, exec, hostTemp, mono: () => state.t, statfs: () => state.space, platform: 'linux', ...options })
+  const reader = new LinuxSystemReader({ readFile, readDir, exec, hostTemp, mono: () => state.t, statfs: () => state.space, platform: 'linux', ...options, ...(stays && { staying }) })
   const supply = (name: string, attributes: PowerSupply): void => {
     for (const [file, text] of Object.entries(attributes)) {
       if (typeof text === 'string') files.set(`/sys/class/power_supply/${name}/${file}`, text)
@@ -451,7 +454,7 @@ function fakeLinux(options: { platform?: string; heavyAllowed?: () => boolean; s
     }
   }
   const readsOf = (path: string): number => state.reads.filter((p) => p === path).length
-  return { state, files, dirs, reader, supply, readsOf }
+  return { ...program, staying, state, files, dirs, reader, supply, readsOf }
 }
 
 /** A laptop: wired default route, one NVMe disk under an LVM volume, an AMD GPU, on its charger. */
@@ -1575,17 +1578,7 @@ describe('with a panel open, one nvidia-smi stays and says it at its pace', () =
   const controlOf = (bus: string): string => `/sys/bus/pci/devices/0000:${bus}:00.0/power/control`
   /** A desktop: of its own Linux, whose kernel puts no GPU to sleep, or a WSL. */
   function desktop({ wsl = false } = {}) {
-    let now = (): number => 0
-    const program = smiStarter(() => now())
-    const staying = new StayingSmi({ start: program.start, mono: () => now() })
-    const pc = manyGpus({ staying })
-    now = () => pc.state.t
-    /** Those that were started for an answer with this one still there. */
-    let both = 0
-    pc.state.runs.push = (run) => {
-      if (program.running()) both += 1
-      return (pc.state.runs[pc.state.runs.length] = run) && pc.state.runs.length
-    }
+    const pc = manyGpus({ stays: true })
     pc.dirs.set('/sys/class/power_supply', [])
     if (wsl) {
       pc.files.set(PROC_OSRELEASE_PATH, '6.6.87.2-microsoft-standard-WSL2\n')
@@ -1600,25 +1593,25 @@ describe('with a panel open, one nvidia-smi stays and says it at its pace', () =
       pc.state.t = t
       await pc.reader.refresh(every ? { every } : {})
       await flush()
-      assert.equal(both, 0, 'never two at once')
+      assert.equal(pc.state.both, 0, 'never two at once')
       const { gpu, temp } = pc.reader.snapshot()!
       return [gpu?.percent ?? null, temp?.gpuC ?? null, ...(gpu?.ageMs ? [gpu.ageMs] : [])]
     }
     /** Readings of every second up to `to`, with a line before each. */
     const goOn = async (to: number, text: string | null = says(50, 60)): Promise<void> => {
       while (pc.state.t < to) {
-        if (text) program.running()?.says(text)
+        if (text) pc.running()?.says(text)
         await at(pc.state.t + 1_000)
       }
     }
-    return { ...pc, ...program, staying, at, goOn }
+    return { ...pc, at, goOn }
   }
 
   for (const wsl of [false, true]) {
     test(`${wsl ? 'WSL' : 'Linux'}: it is started once it is known what there is, no other is while it is there, and it ends with the panel`, async () => {
       const pc = desktop({ wsl })
       const file = wsl ? '/usr/lib/wsl/lib/nvidia-smi' : '/usr/bin/nvidia-smi'
-      assert.deepEqual([await pc.at(0), [...pc.state.runs], pc.made.length], [[17, 40], [[file, ...NVIDIA_SMI_ARGS]], 0])
+      assert.deepEqual([await pc.at(0), pc.state.runs, pc.made.length], [[17, 40], [[file, ...NVIDIA_SMI_ARGS]], 0])
       await pc.at(1_000)
       assert.deepEqual(pc.made.map(({ at, file, every, env }) => [at, file, every, env]), [[1_000, file, 1_000, {}]])
       for (let t = 2_000; t <= 60_000; t += 1_000) {
@@ -1633,7 +1626,7 @@ describe('with a panel open, one nvidia-smi stays and says it at its pace', () =
       // As the plugin is turned off, at once.
       await pc.goOn(130_000)
       assert.ok(pc.staying.isThere)
-      pc.reader.stop()
+      pc.staying.stop()
       await flush()
       await pc.goOn(200_000)
       assert.deepEqual([pc.staying.isThere, pc.made.length], [false, 2])

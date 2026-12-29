@@ -30,6 +30,7 @@ import { OWN_MODULES, PowerShellHost } from '../src/win-host.ts'
 import { WindowsOwners } from '../src/win-owners.ts'
 import { WindowsProcessSampler } from '../src/win-processes.ts'
 import { WindowsSystemReader } from '../src/win-system.ts'
+import { until } from '../test/helpers.ts'
 import { check, checkAll, LastTwo, ownCpu, ownMemory, patient, run, RUNTIME, settled, sleep, startChild, startOf, used, within, work, type Verdict } from './smoke.ts'
 
 const platform = process.platform
@@ -167,8 +168,7 @@ async function withPanel(): Promise<void> {
   // Not where there is no GPU of NVIDIA, there is a battery or the GPU may sleep.
   console.log(`     with a panel: ${lines.size ? `nvidia-smi stays, and has said ${lines.size} times how the GPU is` : 'no nvidia-smi stays'}`)
   await system.refresh()
-  while (staying.isThere) await sleep(50)
-  check(true, 'with it closed, no nvidia-smi is left')
+  check(await until(() => !staying.isThere), 'with it closed, no nvidia-smi is left')
 }
 
 /** Every system works a little for itself in some seconds, and this process does for its own. `whole`: this
@@ -224,6 +224,6 @@ function ofProcesses({ both }: Lists): Verdict[] {
 await run(main, () => {
   other.child.kill()
   processes.stop()
-  system.stop?.()
+  staying.stop()
   host?.stop()
 })

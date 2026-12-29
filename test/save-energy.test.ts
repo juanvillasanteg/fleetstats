@@ -175,7 +175,7 @@ async function world({ seed = 1, battery: how = {}, gpu = false, lists = false }
     localName: () => 'here',
     runId: () => 'cafe01',
     platform: 'linux',
-    dispose: () => system.stop(),
+    dispose: () => staying.stop(),
     processes: { supported: true, setPublishing() {}, stop() {}, localTable: async () => (asked.list.push(time.now()), table()), publishTable: async () => (asked.list.push(time.now()), table()) },
     ssh: {
       aliases: async () => ['build'],

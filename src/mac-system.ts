@@ -104,7 +104,7 @@ export const cheapCadenceOf = (ms: number, watched: Watched): number => cadenceO
 /** That of the disk's traffic. `over`: how long its last rate was measured for, ms. It is told of what comes until it is read
  *  again, and one of a second or two says little of the next twenty: once no panel shows the machine it is read
  *  again after twice as long each time, up to its own cadence. */
-export const diskCadenceOf = (watched: Watched, over: number): number => Math.min(cheapCadenceOf(SYSTEM_CADENCE.diskIoMs, watched), 2 * over)
+export const diskCadenceOf = (watched: Watched, over = Number.POSITIVE_INFINITY): number => Math.min(cheapCadenceOf(SYSTEM_CADENCE.diskIoMs, watched), 2 * over)
 /** How often a program that is kept running has to say something, ms: at the pace of the panel, or never while none
  *  shows the machine. */
 export const paceOf = ({ every }: Watched): number | undefined => (every === undefined ? undefined : Math.round(Math.max(CHEAP_CADENCE_MS, every)))

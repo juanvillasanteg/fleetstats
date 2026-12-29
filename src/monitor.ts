@@ -124,6 +124,21 @@ export type Monitor = {
   stop: () => Promise<void>
 }
 
+/** The disk in one of the readings since the last beacon, and how long it stands for. */
+type DiskRead = { disk: DiskReading; ms: number }
+
+/** What a beacon says of a reading. With a panel open there are others before it, each with what the disk moved in a
+ *  moment: it says what they all come to, or a paired host would take the last one for what there was in 5 s. */
+function sinceLast(sample: LocalSample, disks: readonly DiskRead[]): LocalSample {
+  const { system } = sample
+  if (!system?.disk || disks.length < 2) return sample
+  const mean = (way: 'readBytesPerSec' | 'writeBytesPerSec'): number | null => {
+    const known = disks.flatMap(({ disk: { [way]: rate }, ms }) => (rate === null ? [] : [{ rate, ms }]))
+    return known.length > 0 ? known.reduce((sum, { rate, ms }) => sum + rate * ms, 0) / known.reduce((sum, { ms }) => sum + ms, 0) : null
+  }
+  return { ...sample, system: { ...system, disk: { ...system.disk, readBytesPerSec: mean('readBytesPerSec'), writeBytesPerSec: mean('writeBytesPerSec') } } }
+}
+
 export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise<Monitor> {
   const lastLogged = new Map<string, number>()
   const logOnce = (key: string, message: string): void => {
@@ -548,19 +563,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   let told: LocalSample | null = null
   /** The last day that a beacon said what was moved on. */
   let toldDay: number | null = null
-  /** The disk in each reading since the last beacon, and how long each stands for. */
-  let disks: { disk: DiskReading; ms: number }[] = []
-  /** What a beacon says of a reading. With a panel open there are others before it, each with what the disk moved in a
-   *  moment: it says what they come to, or a paired host would take the last of them for what there was in 5 s. */
-  const toTell = (sample: LocalSample): LocalSample => {
-    const { system } = sample
-    if (!system?.disk || disks.length < 2) return sample
-    const mean = (way: 'readBytesPerSec' | 'writeBytesPerSec'): number | null => {
-      const known = disks.filter(({ disk }) => disk[way] !== null)
-      return known.length > 0 ? known.reduce((sum, { disk, ms }) => sum + disk[way]! * ms, 0) / known.reduce((sum, { ms }) => sum + ms, 0) : null
-    }
-    return { ...sample, system: { ...system, disk: { ...system.disk, readBytesPerSec: mean('readBytesPerSec'), writeBytesPerSec: mean('writeBytesPerSec') } } }
-  }
+  let disks: DiskRead[] = []
   /** With no beacon due it is for the panel only: a reading between two beacons, at the pace that a
    *  panel showing this computer asks for. A beacon due within SAMPLE_MIN_GAP_MS of such a reading
    *  carries it: CPU measured over a few milliseconds is no reading. */
@@ -583,7 +586,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       // A new day is told at once: until then, whoever reads this takes the one before for today.
       const totals = saysAll || traffic.today() !== toldDay ? traffic.of(LOCAL_ID) : null
       if (totals) toldDay = totals.today
-      const line = encodeBeacon(toTell(sample), {
+      const line = encodeBeacon(sinceLast(sample, disks), {
         run: runId,
         seq,
         intervalMs: BEACON_INTERVAL_MS,

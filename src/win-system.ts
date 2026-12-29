@@ -73,7 +73,7 @@ import { batteryCadenceOf, cadenceOf, cheapCadenceOf, diskCadenceOf, diskSpaceOf
 
 export { interfaceLabel }
 import type { BatteryReading, GpuMemory, GpuReading, MacSystem, MemoryPair, NetCount, NetReading, TempReading, WinMemory, VolumeReading } from './model.ts'
-import { NVIDIA_SMI_ARGS, NVIDIA_SMI_MAX_BYTES, parseNvidiaSmi, StayingSmi, type NvidiaGpu } from './nvidia-smi.ts'
+import { NVIDIA_SMI_ARGS, NVIDIA_SMI_MAX_BYTES, NVIDIA_SMI_TIMEOUT_MS, parseNvidiaSmi, StayingSmi, type NvidiaGpu } from './nvidia-smi.ts'
 import type { Guests, Watched } from './sampler.ts'
 import { NVIDIA_VENDOR, PowerShellHost, programFiles, readEnv, systemRoot } from './win-host.ts'
 
@@ -194,7 +194,7 @@ export function parseGpuAnswer(answer: unknown): WindowsGpu[] {
 /** The line of nvidia-smi about the NVIDIA GPU that is at `place`. Where either of them does not
  *  say where it is, the only line there is; never one of several, nor when Windows has several that it
  *  could be of (`alone` false). */
-export function nvidiaAt(gpus: readonly NvidiaGpu[], place: number | null, alone = true): NvidiaGpu | null {
+export function nvidiaAt<T extends NvidiaGpu>(gpus: readonly T[], place: number | null, alone = true): T | null {
   const may = gpus.filter((gpu) => (alone && (place === null || gpu.place === null)) || (place !== null && gpu.place === place))
   return may.length === 1 ? may[0]! : null
 }
@@ -236,8 +236,6 @@ export function nvidiaSmiEnv(env: NodeJS.ProcessEnv): Record<string, string> {
 }
 /** nvidia-smi's own runner, apart from every other reader's. */
 export const nvidiaRunBounded: ExecFile = createRunBounded()
-/** nvidia-smi starts its driver library each run: a few hundred ms, more the first time. */
-const NVIDIA_SMI_TIMEOUT_MS = 5_000
 /** Runs in a row that gave no temperature before nvidia-smi is asked only every
  *  NVIDIA_RETRY_MS (a driver that cannot reach its GPU, or a run that times out). */
 export const NVIDIA_TRIES = 3
@@ -412,10 +410,9 @@ export class WindowsSystemReader {
   private movedAt = Number.NEGATIVE_INFINITY
   private net: Held<NetReading> | null = null
   private diskCounters: { read: number; write: number; at: number } | null = null
-  private diskIo: Held<{ read: number | null; write: number | null }> | null = null
+  /** With how long it was measured for (diskCadenceOf). */
+  private diskIo: (Held<{ read: number | null; write: number | null }> & { over: number }) | null = null
   private diskIoTriedAt = Number.NEGATIVE_INFINITY
-  /** How long that rate was measured for (diskCadenceOf). */
-  private diskIoOver = Number.POSITIVE_INFINITY
   /** What is held of each GPU: from `gpu`, and of those of NVIDIA from nvidia-smi, unless the computer has a
    *  battery. And how Windows told of them last. */
   private readonly gpus = new HeldGpus()
@@ -431,11 +428,10 @@ export class WindowsSystemReader {
   private nvidiaTriedAt = Number.NEGATIVE_INFINITY
   private nvidiaPaths: string[]
   private nvidiaFailures = 0
-  /** The one that stays while a panel shows this computer; whether nvidia-smi has ever said something of a GPU here, as it
-   *  has to for one to stay; and whether one that was started for a single answer is running. */
+  /** The one that stays while a panel shows this computer; and whether nvidia-smi has ever said something of a GPU here, as
+   *  it has to for one to stay. */
   private readonly staying: StayingSmi | null
   private nvidiaAnswers = false
-  private isAskingNvidia = false
   /** The CPU's energy counts, the watts worked out from them, and `pow`'s answers in a row that
    *  had no count. */
   private readonly energy = new EnergyMeter()
@@ -473,7 +469,7 @@ export class WindowsSystemReader {
       heavyAllowed?: () => boolean
       /** Runs nvidia-smi (a test seam). */
       exec?: ExecFile
-      /** The one that stays: none when only `exec` is given. */
+      /** The one that stays; without it, it is only started for each answer. */
       staying?: StayingSmi
     } = {}
   ) {
@@ -484,7 +480,7 @@ export class WindowsSystemReader {
     this.spacePath = systemDriveRoot(options.env ?? process.env)
     this.heavyAllowed = options.heavyAllowed ?? (() => true)
     this.exec = options.exec ?? nvidiaRunBounded
-    this.staying = options.staying ?? (options.exec ? null : new StayingSmi({ mono: this.mono }))
+    this.staying = options.staying ?? null
     const env = options.env ?? process.env
     this.nvidiaPaths = nvidiaSmiPaths(env)
     this.childEnv = nvidiaSmiEnv(env)
@@ -529,24 +525,20 @@ export class WindowsSystemReader {
     return last && { of: last.name, rx: last.rx, tx: last.tx, at: last.at }
   }
 
-  stop(): void {
-    this.staying?.stop()
-  }
-
   private async readDue(watched: Watched): Promise<void> {
     const now = this.mono()
     const heavy = this.heavyAllowed()
     // PowerShell answers one request at a time, in the order asked: first what is read every time.
     const jobs: Promise<void>[] = [this.readNet(), this.readMemory()]
     // While a panel shows this computer, the disk's traffic, the GPU, the thermal zone and a battery that is quick to
-    // answer are read more often.
-    if (heavy && due(this.diskIoTriedAt, now, diskCadenceOf(watched, this.diskIoOver))) jobs.push(this.readDiskIo(now))
+    // answer are read more often: not every second those of a computer that does not have them.
+    if (heavy && due(this.diskIoTriedAt, now, diskCadenceOf(this.diskCounters ? watched : {}, this.diskIo?.over))) jobs.push(this.readDiskIo(now))
     if (heavy && due(this.gpuTriedAt, now, cadenceOf(SYSTEM_CADENCE.gpuMs, watched))) jobs.push(this.readGpu(now))
     if (due(this.batteryTriedAt, now, batteryCadenceOf(this.batteryQuick ? watched : {}))) jobs.push(this.readBattery(now))
     if (due(this.spaceTriedAt, now, SYSTEM_CADENCE.spaceMs)) this.readSpace(now)
     if (due(this.volumesTriedAt, now, SYSTEM_CADENCE.spaceMs)) jobs.push(this.readVolumes(now))
     // Asked last, so no other reading waits behind a thermal zone that is slow to answer.
-    if (heavy && due(this.tempTriedAt, now, cheapCadenceOf(SYSTEM_CADENCE.tempMs, watched))) jobs.push(this.readTemp(now))
+    if (heavy && due(this.tempTriedAt, now, (this.temp ? cheapCadenceOf : cadenceOf)(SYSTEM_CADENCE.tempMs, watched))) jobs.push(this.readTemp(now))
     // After the thermal zone, for the same reason: the first look for its counters can be slow.
     if (heavy && due(this.powerTriedAt, now, this.powerFailures >= POWER_TRIES ? POWER_RETRY_MS : SYSTEM_CADENCE.powerMs)) jobs.push(this.readPower(now))
     if (heavy && due(this.speedTriedAt, now, this.speedFailures >= SPEED_TRIES ? SPEED_RETRY_MS : SYSTEM_CADENCE.speedMs)) jobs.push(this.readSpeed(now))
@@ -568,7 +560,8 @@ export class WindowsSystemReader {
   private keepNvidia(watched: Watched): void {
     if (!this.staying) return
     const every = this.nvidiaAnswers && this.mayAskNvidia ? paceOf(watched) : undefined
-    if (this.staying.keep(every === undefined ? null : { file: this.nvidiaPaths[0]!, every, env: this.childEnv }, this.isAskingNvidia)) {
+    // One that is started for an answer runs only while something is being read.
+    if (this.staying.keep(every ? { file: this.nvidiaPaths[0]!, every, env: this.childEnv } : null, this.running !== null)) {
       for (const { id } of this.mayBeNvidia) this.gpus.unsay(id, 'temp', 'watts')
       this.nvidiaTriedAt = Number.NEGATIVE_INFINITY
     }
@@ -645,13 +638,12 @@ export class WindowsSystemReader {
     if (!last) return
     const seconds = (at - last.at) / 1000
     if (!(seconds >= 0.5)) return
-    this.diskIoOver = at - last.at
     // The totals are over the disks there are now, so one falls when a disk is taken out: no
     // rate from a total that went back.
     const rate = (before: number, after: number): number | null => (after >= before ? Math.round((after - before) / seconds) : null)
     const read = rate(last.read, counters.read)
     const write = rate(last.write, counters.write)
-    this.diskIo = read === null && write === null ? null : { value: { read, write }, at }
+    this.diskIo = read === null && write === null ? null : { value: { read, write }, at, over: at - last.at }
   }
 
   private async readGpu(now: number): Promise<void> {
@@ -716,8 +708,7 @@ export class WindowsSystemReader {
   private async readNvidia(now: number): Promise<void> {
     this.nvidiaTriedAt = now
     while (this.nvidiaPaths.length > 0) {
-      this.isAskingNvidia = true
-      const out = await this.exec(this.nvidiaPaths[0]!, NVIDIA_SMI_ARGS, { timeout: NVIDIA_SMI_TIMEOUT_MS, maxBuffer: NVIDIA_SMI_MAX_BYTES, env: this.childEnv }).finally(() => (this.isAskingNvidia = false))
+      const out = await this.exec(this.nvidiaPaths[0]!, NVIDIA_SMI_ARGS, { timeout: NVIDIA_SMI_TIMEOUT_MS, maxBuffer: NVIDIA_SMI_MAX_BYTES, env: this.childEnv })
       if (isMissing(out.error)) {
         this.nvidiaPaths.shift()
         continue
@@ -738,9 +729,13 @@ export class WindowsSystemReader {
       this.gpus.first = NAMELESS
     }
     const nvidia = this.mayBeNvidia
-    const told = nvidia.map(({ id, place }) => ({ id, line: nvidiaAt(lines.map(({ value }) => value), place, nvidia.length === 1) }))
-    for (const { id, line } of told) if (line) this.gpus.says({ id, tempC: line.tempC, watts: line.watts }, lines.find(({ value }) => value === line)!.at)
-    return told.some(({ line }) => line?.tempC != null)
+    const said = lines.map(({ value, at }) => ({ ...value, at }))
+    const told = nvidia.flatMap(({ id, place }) => {
+      const line = nvidiaAt(said, place, nvidia.length === 1)
+      return line ? [{ ...line, id }] : []
+    })
+    for (const { id, tempC, watts, at } of told) this.gpus.says({ id, tempC, watts }, at)
+    return told.some(({ tempC }) => tempC !== null)
   }
 
   private async readBattery(now: number): Promise<void> {

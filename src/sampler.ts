@@ -37,8 +37,8 @@ export type Watched = { every?: number; power?: boolean }
  *  `snapshot` gives what is known now with its ages. On Windows a refresh calls `guests` as soon as it
  *  knows how long this computer's virtual machines have run, or with null if that is not known: with
  *  the answer of an earlier one, if that is still on its way. `netCount`: what the counters that the network's
- *  speed is worked out from said last. `stop` ends for good what it keeps running. */
-export type SystemReader = { refresh(watched?: Watched, guests?: (guests: Guests | null) => void): Promise<void>; snapshot(): MacSystem | null; netCount?(): NetCount | null; stop?(): void }
+ *  speed is worked out from said last. */
+export type SystemReader = { refresh(watched?: Watched, guests?: (guests: Guests | null) => void): Promise<void>; snapshot(): MacSystem | null; netCount?(): NetCount | null }
 
 /** In ms. `irq` is what it takes to serve interrupts; on Linux, those of software too (src/linux-cpus.ts). */
 export type CpuTimes = { user: number; nice: number; sys: number; idle: number; irq: number }

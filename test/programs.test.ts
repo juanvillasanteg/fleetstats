@@ -20,6 +20,7 @@ import { LinuxSystemReader, NVIDIA_VERSION_PATH, PROC_MOUNTINFO_PATH, PROC_OSREL
 import { readMacAbout } from '../src/mac-about.ts'
 import { MacMemoryReader } from '../src/mac-memory.ts'
 import { MacSystemReader } from '../src/mac-system.ts'
+import { StayingSmi } from '../src/nvidia-smi.ts'
 import { readOrcaVersion } from '../src/orca-version.ts'
 import { openOwnPanel } from '../src/open-panel.ts'
 import { FleetPoller } from '../src/poller.ts'
@@ -76,10 +77,11 @@ async function linux(files: Record<string, string>, wslLib: string[] | null = nu
   const dirs: Record<string, string[] | null> = { '/usr/lib/wsl/lib': wslLib, '/sys/class/power_supply': [], '/proc/driver/nvidia/gpus': ['0000:01:00.0'] }
   const readDir = async (dir: string) => dirs[dir] ?? null
   const readFile = async (file: string) => (file.endsWith('/power/control') ? 'on' : (files[file] ?? null))
-  const reader = new LinuxSystemReader({ ...nothing, platform: 'linux', readFile, readDir })
+  const staying = new StayingSmi()
+  const reader = new LinuxSystemReader({ ...nothing, platform: 'linux', readFile, readDir, staying })
   await Promise.all([reader.refresh(), readLinuxAbout({ readFile })])
   await reader.refresh({ every: 1_000 })
-  reader.stop()
+  staying.stop()
 }
 
 async function windows(): Promise<void> {
@@ -87,12 +89,13 @@ async function windows(): Promise<void> {
   const powershell = new PowerShellHost({ platform: 'win32', env })
   // nvidia-smi is asked once it is known that there is no battery.
   const host = { request: async (command: string) => (command === 'bat' ? { line: 1, flag: 128, pct: 100, secs: -1 } : null) }
-  const reader = new WindowsSystemReader({ ...nothing, host, platform: 'win32', env })
+  const staying = new StayingSmi()
+  const reader = new WindowsSystemReader({ ...nothing, host, platform: 'win32', env, staying })
   await Promise.all([powershell.request('mem', 50), new WindowsOwners({ env, me: null }).lookup(null), reader.refresh(), readWindowsAbout(env)])
   await reader.refresh()
   // And one stays once it has answered, with a panel that shows this computer.
   await reader.refresh({ every: 1_000 })
-  reader.stop()
+  staying.stop()
   powershell.stop()
   killTree({ pid: 4242, kill: () => true }, 'win32', { systemRoot: 'D:\\Windows' })
 }
