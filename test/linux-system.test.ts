@@ -42,8 +42,8 @@ import type { ExecFile } from '../src/mac-memory.ts'
 import { biggestGpu } from '../src/gpus.ts'
 import { SYSTEM_MAX_AGE } from '../src/held.ts'
 import { heldTemp, QUICK_MS, SYSTEM_CADENCE, WATCHED_CADENCE_MS } from '../src/mac-system.ts'
-import type { SystemReader } from '../src/sampler.ts'
-import { answered, fixtureText, flush, gpuFiles } from './helpers.ts'
+import type { SystemReader, Watched } from '../src/sampler.ts'
+import { answered, fixtureText, flush, gpuFiles, onScreen } from './helpers.ts'
 
 const ROUTE_HEAD = 'Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT'
 const routeRow = (iface: string, destination = '00000000', flags = '0003', metric = 100, mask = '00000000'): string =>
@@ -1011,7 +1011,7 @@ describe('LinuxSystemReader', () => {
     const tempReads = (): number => pc.readsOf('/sys/class/hwmon/hwmon0/temp1_input')
     const at = async (t: number, watched: boolean): Promise<void> => {
       pc.state.t = t
-      await pc.reader.refresh(watched)
+      await pc.reader.refresh(onScreen(watched))
     }
     await at(0, true)
     await at(2_000, true)
@@ -1030,24 +1030,48 @@ describe('LinuxSystemReader', () => {
     assert.deepEqual([pc.state.runs.length, tempReads()], [3, 3])
   })
 
+  test('at the pace of a panel that is slower than that, and what powers it as often while one shows another host', async () => {
+    const pc = laptop()
+    pc.dirs.set('/usr/lib/wsl/lib', ['nvidia-smi'])
+    pc.files.set('/sys/class/hwmon/hwmon0/name', 'k10temp\n')
+    pc.files.set('/sys/class/hwmon/hwmon0/temp1_input', '51000\n')
+    pc.state.smi = '17, 40, 61.25, 2100, 16376, NVIDIA GeForce RTX 4080\n'
+    pc.supply('AC', AC(1))
+    /** How many times each is read in a minute, a reading every 5 s: the GPU, the temperatures and the battery. */
+    let from = 0
+    const inMinute = async (watched: Watched): Promise<number[]> => {
+      const read = () => [pc.state.runs.length, pc.readsOf('/sys/class/hwmon/hwmon0/temp1_input'), pc.readsOf('/sys/class/power_supply/BAT0/status')]
+      for (pc.state.t = from += SYSTEM_CADENCE.batteryMs; pc.state.t < from + 5_000; pc.state.t += 5_000) await pc.reader.refresh(watched)
+      const before = read()
+      for (; pc.state.t < from + 65_000; pc.state.t += 5_000) await pc.reader.refresh(watched)
+      from = pc.state.t
+      return read().map((times, i) => times - before[i]!)
+    }
+    assert.deepEqual(await inMinute({ every: 2_000, power: true }), [12, 12, 12])
+    assert.deepEqual(await inMinute({ every: 10_000, power: true }), [6, 6, 12])
+    assert.deepEqual(await inMinute({ power: true }), [2, 2, 12])
+    assert.deepEqual(await inMinute({ every: 10_000 }), [6, 6, 6], 'a host over SSH')
+    assert.deepEqual(await inMinute({}), [2, 2, 1])
+  })
+
   test('a GPU read that is slow is not made more often for a panel', async () => {
     // nvidia-smi on a server whose driver has to wake first: seconds each run.
     const pc = fakeLinux()
     pc.dirs.set('/usr/lib/wsl/lib', ['nvidia-smi'])
     pc.state.smi = '17, 40, 61.25, 2100, 16376, NVIDIA GeForce RTX 4080\n'
     pc.state.smiTakesMs = 2_000
-    await pc.reader.refresh(true)
+    await pc.reader.refresh(onScreen())
     for (const t of [WATCHED_CADENCE_MS + 2_000, 2 * WATCHED_CADENCE_MS + 2_000, 3 * WATCHED_CADENCE_MS + 2_000]) {
       pc.state.t = t
-      await pc.reader.refresh(true)
+      await pc.reader.refresh(onScreen())
     }
     assert.equal(pc.state.runs.length, 1)
     pc.state.t = 2_000 + SYSTEM_CADENCE.gpuMs
     pc.state.smiTakesMs = 30
-    await pc.reader.refresh(true)
+    await pc.reader.refresh(onScreen())
     assert.equal(pc.state.runs.length, 2, 'on its own cadence')
     pc.state.t += WATCHED_CADENCE_MS
-    await pc.reader.refresh(true)
+    await pc.reader.refresh(onScreen())
     assert.equal(pc.state.runs.length, 3, 'quick again: read for the panel')
   })
 
@@ -1215,7 +1239,7 @@ describe('LinuxSystemReader', () => {
     const wattsAt = async (t: number, watched: boolean, watts: number): Promise<number | undefined> => {
       pc.state.t = t
       pc.supply('BAT0', bat('Discharging', 71, 35_500_000, watts * 1e6))
-      await pc.reader.refresh(watched)
+      await pc.reader.refresh(onScreen(watched))
       return pc.reader.snapshot()!.battery?.watts
     }
     const every = WATCHED_CADENCE_MS
@@ -1255,7 +1279,7 @@ describe('LinuxSystemReader', () => {
     const asked = pc.state.reads.filter((p) => p.startsWith('/sys/class/power_supply/')).sort()
     assert.deepEqual(asked, ['/sys/class/power_supply/hidpp_battery_0/scope', '/sys/class/power_supply/hidpp_battery_0/type'], 'its charge would be asked of the mouse itself')
     pc.state.t = WATCHED_CADENCE_MS
-    await pc.reader.refresh(true)
+    await pc.reader.refresh(onScreen())
     assert.equal(pc.state.reads.filter((p) => p.startsWith('/sys/class/power_supply/')).length, asked.length, 'nor is it asked more often while a panel shows it: there is nothing to see')
     // With nothing listed at all, the same.
     const bare = laptop()
@@ -1515,7 +1539,7 @@ function wslLaptop() {
   /** What is said of the GPU after a reading at `t`, and how many times it has been asked. */
   const read = async (t: number, watched = false) => {
     pc.state.t = t
-    await pc.reader.refresh(watched)
+    await pc.reader.refresh(onScreen(watched))
     const { gpu, temp, power } = pc.reader.snapshot()!
     return { asked: pc.state.runs.length, percent: gpu?.percent ?? null, celsius: temp?.gpuC ?? null, watts: power?.gpuW ?? null }
   }
@@ -1776,7 +1800,7 @@ describe('a computer with more than one GPU', () => {
   /** What is said of the others after a reading at `t`. */
   const others = async (pc: ReturnType<typeof manyGpus>, t: number, watched = false) => {
     pc.state.t = t
-    await pc.reader.refresh(watched)
+    await pc.reader.refresh(onScreen(watched))
     return pc.reader.snapshot()!.gpus
   }
   const T400 = '3, 40, 9, 512, 4096, NVIDIA T400'

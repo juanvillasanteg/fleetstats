@@ -17,6 +17,7 @@ import { record } from './parse.ts'
 import { FleetPoller, LOCAL_ID, type MachineEntry } from './poller.ts'
 import { readSettings, type FleetSettings } from './settings.ts'
 import { isTime, oneLine } from './bounds.ts'
+import type { Watched } from './sampler.ts'
 import { SshHosts, type SshDeps } from './ssh-hosts.ts'
 import { sshToHere } from './ssh.ts'
 import { WorkerLanguage } from './language.ts'
@@ -63,7 +64,7 @@ export type MonitorDeps = {
   clearTimeout: (handle: unknown) => void
   /** `prepare`, when there is one, reads what a sample needs that takes a child process (a Mac's
    *  memory) and is awaited before each `sample()`. */
-  sampler: { sample(): LocalSample; latest(): LocalSample | null; prepare?(watched?: boolean): Promise<void> }
+  sampler: { sample(): LocalSample; latest(): LocalSample | null; prepare?(watched?: Watched): Promise<void> }
   resolveCli: (override: string | null) => CliResolution
   createRunner: (cliPath: () => string | null) => { run: CommandRunner; stop(): void }
   localName: () => string
@@ -317,7 +318,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   )
   poller = activePoller
   bridge = new PanelBridge({
-    source: { entries: shown, mode: () => activePoller.mode(), intervalMs: () => activePoller.intervalMs(), historyRevision: () => activePoller.historyRevision(), postGapMs: () => activePoller.postGapMs() },
+    source: { entries: shown, mode: () => activePoller.mode(), intervalMs: () => activePoller.intervalMs(), historyRevision: () => activePoller.historyRevision(), postAt: (last) => activePoller.postAt(last) },
     post: (payload) => orca.panels.post('fleet.update', payload),
     now: deps.now,
     cli: cliInfo,
@@ -586,7 +587,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
         resolve()
       }
       const timer = deps.setTimeout(finish, PREPARE_WAIT_MS)
-      prepare.call(deps.sampler, activePoller.watches(LOCAL_ID)).then(finish, finish)
+      prepare.call(deps.sampler, activePoller.watchedAs(LOCAL_ID)).then(finish, finish)
     })
   }
   const sampleTimer = deps.setInterval(() => void sampleNow(), BEACON_INTERVAL_MS)
@@ -597,12 +598,12 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   }, SAVE_MS)
   syncPublishing()
   const tickTimer = deps.setInterval(() => activePoller.tick(), TICK_MS)
-  // While a panel says how often it wants what it shows read, reads are started on a finer beat
-  // than TICK_MS, and this computer is also read between its beacons when that is asked for.
+  // While a panel wants what it shows as often as a beacon or more, reads are started on a finer beat than
+  // TICK_MS, and this computer is also read between its beacons when that is asked for.
   let viewTimer: unknown = null
   const show = (view: Showing | null): void => {
     activePoller.setView(view)
-    if (view) viewTimer ??= deps.setInterval(onView, VIEW_TICK_MS)
+    if (activePoller.paced()) viewTimer ??= deps.setInterval(onView, VIEW_TICK_MS)
   }
   const onView = (): void => {
     const every = activePoller.viewIntervalOf(LOCAL_ID)

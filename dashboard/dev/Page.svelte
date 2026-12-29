@@ -7,7 +7,7 @@
   import type { Part } from '../src/model/host.ts'
   import { say } from '../src/text/index.ts'
   import Segments from '../src/ui/Segments.svelte'
-  import { TRIES } from './fake-orca.ts'
+  import { POWERS, TRIES } from './fake-orca.ts'
   import { HEIGHTS, readAddress, WIDTHS, writeAddress, type Address } from './address.ts'
   import type { Asked, Told } from './frame.svelte.ts'
 
@@ -83,13 +83,20 @@
   }
   function gather(scene: Address['scene']): void {
     shown.scene = scene
-    if (scene === 'real') shown.broken = shown.wait = undefined
+    if (scene === 'real') {
+      shown.broken = shown.wait = undefined
+      shown.power = null
+    }
     Object.assign(shown.prefs, { page: null, panel: null, order: [] } satisfies Partial<Prefs>)
     restart()
   }
   function fail(how: string): void {
     shown.broken = how === 'error' || how === 'silent' ? how : undefined
     shown.wait = how === 'always' ? how : Number(how) || undefined
+    restart()
+  }
+  function plug(power: string): void {
+    shown.power = POWERS.find((one) => one === power) ?? null
     restart()
   }
   /** What is over the page: the settings, how to add a computer with Orca or see more of it with the plugin, or
@@ -135,6 +142,14 @@
       <option value="add">With Orca, or the plugin</option>
       <option value="ssh">SSH: choosing</option>
       {#each TRIES as one (one)}<option value={one}>SSH: {one}</option>{/each}
+    </select>
+  </label>
+  <label>Power
+    <select value={shown.power ?? ''} disabled={shown.scene === 'real'} onchange={(event) => plug(event.currentTarget.value)}>
+      <option value="">As it is there</option>
+      <option value="ac">Plugged in</option>
+      <option value="battery">On battery</option>
+      <option value="none">No battery</option>
     </select>
   </label>
   <label>Reader

@@ -33,7 +33,7 @@
 //             WSL has `nvidia-smi`, but nothing there says whether the GPU sleeps: while the
 //             computer is on battery it is not run, and there is no GPU
 //   battery   /sys/class/power_supply about once a minute, or every 5 s while a panel shows the
-//             machine if it is quick: power source, charge, state, the watts that go in or out,
+//             machine if it is quick, and this computer's while one shows any: power source, charge, state, the watts that go in or out,
 //             the time remaining worked out from them, what it holds when full, now and when it was
 //             new, and how many times it has been charged. That of a virtual machine, WSL among
 //             them, is made up: it has the charge and the state of the real one, and so the time,
@@ -70,6 +70,7 @@ import { plausibleMhz, READ_SPEED, SPEED_RETRY_MS, speedCountOf, SpeedMeter, typ
 import { biggestGpu, HeldGpus } from './gpus.ts'
 import { SYSTEM_MAX_AGE, young, type CpuTemp, type GpuTemp, type Held } from './held.ts'
 import {
+  batteryCadenceOf,
   cadenceOf,
   isQuick,
   QUICK_MS,
@@ -99,6 +100,7 @@ import {
   VOLUME_READS_MAX
 } from './mac-system.ts'
 import type { BatteryReading, BatteryWear, MacSystem, MemoryPair, NetCount, NetReading, TempReading, VolumeReading } from './model.ts'
+import type { Watched } from './sampler.ts'
 import { spawn } from './start.ts'
 import { READ_PC } from './win-about.ts'
 import { OWN_MODULES } from './win-host.ts'
@@ -1057,7 +1059,7 @@ export class LinuxSystemReader {
   /** Reads what is due. A refresh still running is joined, not started again, until
    *  REFRESH_DEADLINE_MS: one stuck on a file that never answers is then left behind, so the
    *  parts that do answer are read again. */
-  refresh(watched = false): Promise<void> {
+  refresh(watched: Watched = {}): Promise<void> {
     if (this.platform !== 'linux') return Promise.resolve()
     const now = this.mono()
     if (this.running && (now - this.runningSince >= REFRESH_DEADLINE_MS || now < this.runningSince)) this.running = null
@@ -1101,7 +1103,7 @@ export class LinuxSystemReader {
     return last && { of: last.iface, rx: last.rx, tx: last.tx, at: last.at }
   }
 
-  private async readDue(watched: boolean): Promise<void> {
+  private async readDue(watched: Watched): Promise<void> {
     const now = this.mono()
     const jobs: (Promise<void> | null)[] = [this.part('swap', () => this.readSwap())]
     const route = !this.iface || now - this.iface.at >= SYSTEM_CADENCE.routeMs || now < this.iface.at
@@ -1109,12 +1111,12 @@ export class LinuxSystemReader {
     if (due(this.diskIoTriedAt, now, SYSTEM_CADENCE.diskIoMs)) jobs.push(this.part('disk', () => this.readDiskIo(now)))
     if (this.speed.base === null && due(this.baseTriedAt, now, SPEED_RETRY_MS)) jobs.push(this.part('base', () => this.readBase(now)))
     // On WSL the GPU waits for this one, which says whether it is to be asked.
-    const battery = due(this.batteryTriedAt, now, cadenceOf(SYSTEM_CADENCE.batteryMs, watched && this.batteryQuick)) ? this.part('battery', () => this.readBattery(now)) : null
+    const battery = due(this.batteryTriedAt, now, this.batteryQuick ? batteryCadenceOf(watched) : SYSTEM_CADENCE.batteryMs) ? this.part('battery', () => this.readBattery(now)) : null
     jobs.push(battery)
     // While a panel shows this machine, the battery, the GPU and the temperatures are read more often:
     // the first two only if their last read was quick (nvidia-smi takes seconds where it has to wake the
     // driver).
-    if (due(this.gpuTriedAt, now, cadenceOf(SYSTEM_CADENCE.gpuMs, watched && this.gpuQuick)) && this.heavy()) jobs.push(this.part('gpu', () => this.readGpu(now, battery)))
+    if (due(this.gpuTriedAt, now, cadenceOf(SYSTEM_CADENCE.gpuMs, this.gpuQuick ? watched : {})) && this.heavy()) jobs.push(this.part('gpu', () => this.readGpu(now, battery)))
     // Its own part, so a sensor that never answers holds up no other reading, and no other holds
     // it up: nvidia-smi's figure comes from the GPU part, and the two meet in snapshot().
     if (due(this.tempTriedAt, now, cadenceOf(SYSTEM_CADENCE.tempMs, watched)) && this.heavy()) jobs.push(this.part('temp', () => this.readTemp(now)))

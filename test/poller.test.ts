@@ -3,6 +3,7 @@ import { FAST_LINGER_MS, FleetPoller, LOCAL_ID, type PollerDeps } from '../src/p
 import { readSettings } from '../src/settings.ts'
 import { encodeBeacon } from '../src/beacon.ts'
 import type { About, LocalSample, MacSystem } from '../src/model.ts'
+import type { Watched } from '../src/sampler.ts'
 import { sshReader } from '../src/ssh.ts'
 import {
   beaconLogs,
@@ -330,15 +331,17 @@ describe('cadence', () => {
     const t = setup({ envs: [{ id: 'env-a', name: 'A', runtimeId: 'rt-a' }] })
     t.poller.heartbeat()
     await t.drain()
+    /** How long a post waits after another. */
+    const wait = (): number => t.poller.postAt(t.time.now()) - t.time.now()
     assert.equal(t.poller.paced(), false)
-    assert.equal(t.poller.postGapMs(), 1_000)
+    assert.equal(wait(), 1_000)
     t.poller.setView({ id: 'env-a', intervalMs: 10 })
     assert.equal(t.poller.viewIntervalOf('env-a'), 100)
-    assert.equal(t.poller.postGapMs(), 100, 'posts follow a pace under a second')
+    assert.equal(wait(), 100, 'posts follow a pace under a second')
     assert.equal(t.poller.paced(), true)
     t.poller.setView({ id: 'env-a', intervalMs: 3_600_000 })
     assert.equal(t.poller.viewIntervalOf('env-a'), 60_000)
-    assert.equal(t.poller.postGapMs(), 1_000)
+    assert.equal(wait(), 1_000)
     t.poller.setView({ id: 'no-such-machine', intervalMs: 2_000 })
     assert.equal(t.poller.viewIntervalOf('env-a'), 2_000, 'an unknown machine is the overview')
     t.poller.setView(null)
@@ -425,8 +428,8 @@ describe('tiers and the beacon', () => {
   test('an SSH machine is told while a panel shows it, and not while another machine is open alone', async () => {
     const watched: boolean[] = []
     const ssh = new Map([['env-a', {
-      read: async (_processes?: boolean, on?: boolean) => {
-        watched.push(on === true)
+      read: async (_processes?: boolean, on?: Watched) => {
+        watched.push(on?.every !== undefined)
         const line = encodeBeacon(localSample({ t: t.time.now() + SKEW, platform: 'linux' }), { run: 'linux', seq: watched.length, intervalMs: 5000 })
         if (!line) throw new Error('missing beacon')
         return [{ line }]

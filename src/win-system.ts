@@ -13,7 +13,7 @@
 //             `disk` about every 20 s: bytes read and written per second over every physical
 //             disk, from the PhysicalDisk counters' cumulative totals
 //   (the battery, the GPU and the thermal zone about every 5 s instead while a panel shows this
-//   computer)
+//   computer, and the battery while it shows any)
 //   GPU       `gpu` about every 30 s, which tells of all there are in one answer: the first is the one
 //             with the most memory of its own. What is kept for one in the processor counts only when no
 //             other has any. Its utilisation between two requests, from the "GPU Engine" counters (none before
@@ -67,11 +67,11 @@ import { HOST_ZONE_MIN_C, NVIDIA_SMI_ARGS, NVIDIA_SMI_MAX_BYTES, parseNvidiaSmi,
 import { biggestGpu, HeldGpus } from './gpus.ts'
 import { aged, SYSTEM_MAX_AGE, young, type CpuTemp, type Held } from './held.ts'
 import { createRunBounded, type ExecFile, type ExecResult } from './mac-memory.ts'
-import { cadenceOf, diskSpaceOf, due, GPU_NAME_MAX, heldPower, heldTemp, interfaceLabel, MAX_VOLUMES, plausibleTemp, QUICK_MS, realStatfs, SYSTEM_CADENCE, systemSnapshot, tooSoonForRate, VOLUME_NAME_MAX, EnergyMeter, type EnergyCount, type HeldSystem, type StatFs } from './mac-system.ts'
+import { batteryCadenceOf, cadenceOf, diskSpaceOf, due, GPU_NAME_MAX, heldPower, heldTemp, interfaceLabel, MAX_VOLUMES, plausibleTemp, QUICK_MS, realStatfs, SYSTEM_CADENCE, systemSnapshot, tooSoonForRate, VOLUME_NAME_MAX, EnergyMeter, type EnergyCount, type HeldSystem, type StatFs } from './mac-system.ts'
 
 export { interfaceLabel }
 import type { BatteryReading, GpuMemory, GpuReading, MacSystem, MemoryPair, NetCount, NetReading, TempReading, WinMemory, VolumeReading } from './model.ts'
-import type { Guests } from './sampler.ts'
+import type { Guests, Watched } from './sampler.ts'
 import { NVIDIA_VENDOR, PowerShellHost, programFiles, readEnv, systemRoot } from './win-host.ts'
 
 /** How long PowerShell has to answer one request. Long, because a slow answer costs nothing
@@ -479,7 +479,7 @@ export class WindowsSystemReader {
 
   /** Reads what is due. A refresh still running is joined, not started again; but how long the virtual
    *  machines have run is asked for each time that somebody wants to know (`guests`), unless that is on its way. */
-  refresh(watched = false, guests?: (guests: Guests | null) => void): Promise<void> {
+  refresh(watched: Watched = {}, guests?: (guests: Guests | null) => void): Promise<void> {
     if (this.platform !== 'win32') return Promise.resolve()
     // PowerShell answers one request at a time. This one, which the sampler waits for, takes 3 ms and goes
     // before all the rest: with the processor at its limit, finding the network adapter can take over a second.
@@ -514,7 +514,7 @@ export class WindowsSystemReader {
     return last && { of: last.name, rx: last.rx, tx: last.tx, at: last.at }
   }
 
-  private async readDue(watched: boolean): Promise<void> {
+  private async readDue(watched: Watched): Promise<void> {
     const now = this.mono()
     const heavy = this.heavyAllowed()
     // PowerShell answers one request at a time, in the order asked: first what is read every time.
@@ -523,7 +523,7 @@ export class WindowsSystemReader {
     // While a panel shows this computer, the GPU, the thermal zone and a battery that is quick to answer
     // are read more often.
     if (heavy && due(this.gpuTriedAt, now, cadenceOf(SYSTEM_CADENCE.gpuMs, watched))) jobs.push(this.readGpu(now))
-    if (due(this.batteryTriedAt, now, cadenceOf(SYSTEM_CADENCE.batteryMs, watched && this.batteryQuick))) jobs.push(this.readBattery(now))
+    if (due(this.batteryTriedAt, now, this.batteryQuick ? batteryCadenceOf(watched) : SYSTEM_CADENCE.batteryMs)) jobs.push(this.readBattery(now))
     if (due(this.spaceTriedAt, now, SYSTEM_CADENCE.spaceMs)) this.readSpace(now)
     if (due(this.volumesTriedAt, now, SYSTEM_CADENCE.spaceMs)) jobs.push(this.readVolumes(now))
     // Asked last, so no other reading waits behind a thermal zone that is slow to answer.

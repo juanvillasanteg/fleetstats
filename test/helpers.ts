@@ -9,9 +9,13 @@ import { runInNewContext } from 'node:vm'
 import { encodeBeacon } from '../src/beacon.ts'
 import type { CommandResult, CommandRunner } from '../src/cli.ts'
 import type { LocalSample, MacMemory } from '../src/model.ts'
+import type { Watched } from '../src/sampler.ts'
 import { isListed } from '../src/start.ts'
 
 const GIB = 2 ** 30
+
+/** What a reader is told while a panel shows its computer, at the usual pace, and while none does. */
+export const onScreen = (is = true): Watched => (is ? { every: 2_000 } : {})
 
 /** An invented Mac's memory reading: 16 GB, 12.5 GB of it in use, 1 GB of swap, pressure normal. */
 export function macMemory(overrides: Partial<MacMemory> = {}): MacMemory {

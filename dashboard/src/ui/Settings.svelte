@@ -5,6 +5,7 @@
   import { SvelteSet } from 'svelte/reactivity'
   import { STATUS_BAR_SHOWS } from '../../../src/status-bar-shows.ts'
   import { COLORS, RATES, STYLES } from '../data/prefs.ts'
+  import { SAVING_MS, SAVINGS } from '../model/energy.ts'
   import { ordered } from '../model/fleet.ts'
   import { rowsOf } from '../model/hosts.ts'
   import { SCALES } from '../model/processes.ts'
@@ -22,7 +23,7 @@
   import Sample from './Sample.svelte'
 
   let { panel }: { panel: Panel } = $props()
-  const { style, colors, peaks, rate, scale } = $derived(panel.prefs)
+  const { style, colors, peaks, rate, saving, scale } = $derived(panel.prefs)
   const scales = SCALES.map((value) => ({ value, text: say(`settings.scale.${value}`), label: say(`settings.scale.${value}.label`) }))
   const units = [{ value: false, text: say('unit.celsius.short'), label: say('settings.unit.celsius') }, { value: true, text: say('unit.fahrenheit.short'), label: say('settings.unit.fahrenheit') }]
   const shows = [{ value: false, text: say('settings.peaks.off') }, { value: true, text: say('settings.peaks.on') }]
@@ -44,6 +45,9 @@
   }
   const isFast = (rate: number): boolean => rate < 1_000
   const rates = RATES.map((value) => ({ value: value as number, text: pace(value), label: say('settings.rate.every', { time: pace(value) }), why: isFast(value) ? say('settings.rate.fast.why') : undefined }))
+  /** With no battery there is none to go on, and that is as never. */
+  const savings = $derived(SAVINGS.filter((value) => value !== 'battery' || panel.hasBattery).map((value) => ({ value, text: say(`settings.saving.${value}`), why: value === 'never' ? undefined : say(`settings.saving.${value}.why`, { time: pace(SAVING_MS) }) })))
+  const saves = $derived(saving === 'battery' && !panel.hasBattery ? 'never' : saving)
 
   /** The page that could not be opened, for the person to open it. */
   let unopened = $state<string | null>(null)
@@ -77,9 +81,10 @@
       {/each}
     </div>
   </section>
-  <Choice title={say('settings.rate')} options={rates} value={rate} onpick={(value) => panel.choose({ rate: value })}>
-    {#snippet aside()}{#if isFast(rate)}<small><Hint icon="cpu" note={{ text: say('settings.rate.fast'), why: say('settings.rate.fast.why') }} /></small>{/if}{/snippet}
+  <Choice title={say('settings.rate')} options={rates} value={rate} onpick={(value) => panel.choose({ rate: value })} disabled={panel.saving}>
+    {#snippet aside()}{#if panel.saving}<small><Hint icon="leaf" note={{ text: say('settings.rate.saving', { time: pace(panel.pace) }), why: say('settings.rate.saving.why') }} /></small>{:else if isFast(rate)}<small><Hint icon="cpu" note={{ text: say('settings.rate.fast'), why: say('settings.rate.fast.why') }} /></small>{/if}{/snippet}
   </Choice>
+  <Choice title={say('settings.saving')} options={savings} value={saves} onpick={(value) => panel.choose({ saving: value })} />
   <Choice title={say('settings.unit')} options={units} value={panel.fahrenheit} onpick={panel.unit.choose} />
   <Choice title={say('settings.scale')} options={scales} value={scale} onpick={(value) => panel.choose({ scale: value })} />
   <Choice title={say('settings.statusBar')} options={bars} value={panel.statusBar} onpick={panel.bar.choose}>

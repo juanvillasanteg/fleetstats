@@ -1,6 +1,7 @@
 // What the panel remembers: the settings, the order of the hosts and what was open. Orca closes
 // the panel's page whenever another tab is picked, so all of it is saved as it changes.
 import type { Look, Style } from '../charts/plan.ts'
+import { SAVINGS, type Saving } from '../model/energy.ts'
 import { PARTS, type Part } from '../model/host.ts'
 import { SCALES, SORTS, type Scale, type Sort } from '../model/processes.ts'
 
@@ -20,8 +21,9 @@ export type Prefs = {
   /** Over each bar, how high it got. */
   peaks: boolean
   colors: Colors
-  /** How often what is on screen is read, ms. */
+  /** How often what is on screen is read, ms, while it does not save energy. */
   rate: number
+  saving: Saving
   /** How much time every graph covers. */
   minutes: number
   cores: CoresView
@@ -42,7 +44,7 @@ export type Place = { host: string; part: Part }
 
 export const lookOf = ({ style, colors, peaks }: Pick<Prefs, 'style' | 'colors' | 'peaks'>): Look => ({ style, heat: BY_HEIGHT.has(colors), peaks: peaks && style === 'bars' })
 
-export const DEFAULTS: Prefs = { style: 'bars', peaks: false, colors: 'blue', rate: 2_000, minutes: 30, cores: 'graphs', scale: 'machine', sort: 'cpu', order: [], hosts: 1, page: null, panel: null }
+export const DEFAULTS: Prefs = { style: 'bars', peaks: false, colors: 'blue', rate: 2_000, saving: 'battery', minutes: 30, cores: 'graphs', scale: 'machine', sort: 'cpu', order: [], hosts: 1, page: null, panel: null }
 
 const KEY = 'fleetstats:panel'
 
@@ -86,6 +88,7 @@ export function loadPrefs(store: Store | null): Prefs {
     peaks: saved.peaks === true,
     colors: one(COLORS, RENAMED.get(saved.colors) ?? saved.colors, DEFAULTS.colors),
     rate: one<number>(RATES, saved.rate, DEFAULTS.rate),
+    saving: one(SAVINGS, saved.saving, DEFAULTS.saving),
     minutes: one<number>(MINUTES, saved.minutes, DEFAULTS.minutes),
     cores: one(CORES, saved.cores, DEFAULTS.cores),
     scale: one(SCALES, saved.scale, DEFAULTS.scale),

@@ -1,0 +1,594 @@
+// Saving energy: all that is on screen goes every 10 s, and nothing else changes for that. The worker as it is wired
+// (src/monitor.ts), with this computer's own readers over invented files, and the panel's end of the line to it, with a
+// clock that is moved by hand. The hosts are invented, and what they do is known at every moment.
+import { assert, describe, test } from 'orca/testing'
+import type { WorkerOrca } from '../src/monitor.ts'
+import { BEACON_PREFIX, encodeBeacon } from '../src/beacon.ts'
+import { MINUTE_MS } from '../src/history.ts'
+import { LinuxSystemReader, SYS_POWER_SUPPLY_PATH } from '../src/linux-system.ts'
+import type { FleetThresholds, FleetUpdate, LocalSample, MachineView, SshProblem } from '../src/model.ts'
+import { startMonitor } from '../src/monitor.ts'
+import { encodeProcessLine } from '../src/process-line.ts'
+import type { ProcessTable } from '../src/processes.ts'
+import { LocalSampler } from '../src/sampler.ts'
+import { SshFailure } from '../src/ssh.ts'
+import { createFleetBinding, type FleetOrca, type FleetReadyView } from '../dashboard/src/data/binding.ts'
+import { coreHistory } from '../dashboard/src/data/cores.ts'
+import { DEFAULTS, loadPrefs } from '../dashboard/src/data/prefs.ts'
+import { isSaving, paceOf, powerOf, SAVING_MS, UNKNOWN, type Power, type Saving } from '../dashboard/src/model/energy.ts'
+import { seriesOf, type Fleet } from '../dashboard/src/model/fleet.ts'
+import { divide, plainSpec } from '../dashboard/src/model/graph.ts'
+import { summaryOf } from '../dashboard/src/model/history.ts'
+import { asideOf } from '../dashboard/src/model/story.ts'
+import type { ProcessAnswer } from '../dashboard/src/model/processes.ts'
+import { dice, diagnosticsFor, envelope, FakeTime, flush, gaps, localSample, machineOf, okResult, timeoutResult } from './helpers.ts'
+
+const START = Date.UTC(2027, 0, 15, 8, 0, 3)
+const KEY = 'example-owner.fleetstats'
+/** The clocks of the other hosts are an hour ahead. */
+const SKEW = 3_600_000
+const GIB = 2 ** 30
+
+/** How much every host has worked since the start, in % and ms: how busy they are goes up and down all the time. */
+const worked = (at: number): number => 45 * (at - START) - 30 * 47_000 * Math.cos((at - START) / 47_000)
+const busy = (from: number, to: number): number => (worked(to) - worked(from)) / (to - from)
+
+/** One with the plugin, one without it, and one over SSH, with this computer. */
+const PAIRED = [{ id: 'env-full', name: 'Full', runtimeId: 'rt-full' }, { id: 'env-other', name: 'Other', runtimeId: 'rt-other' }, { id: 'env-basic', name: 'Basic', runtimeId: 'rt-basic' }]
+const OVER_SSH = 'env-ssh'
+
+/** How this computer is powered, and how that is told: at once, late, or not at all. */
+type Battery = { online: boolean; takesMs: number; fails: boolean; none: boolean }
+
+async function world({ seed = 1, battery: how = {}, gpu = false }: { seed?: number; battery?: Partial<Battery>; gpu?: boolean } = {}) {
+  const time = new FakeTime(START)
+  const chance = dice(seed)
+  const later = (ms: number): Promise<void> => new Promise((resolve) => time.setTimeout(resolve, ms))
+  const battery: Battery = { online: true, takesMs: 0, fails: false, none: false, ...how }
+  /** What was asked of each, and when. */
+  const asked: Record<'battery' | 'gpu' | 'list' | 'sshList', number[]> = { battery: [], gpu: [], list: [], sshList: [] }
+  const calls: { args: string[]; at: number }[] = []
+  /** Hosts that do not answer. */
+  const lost = new Set<string>()
+
+  const files = (path: string): string | null => {
+    const name = path.slice(SYS_POWER_SUPPLY_PATH.length + 1)
+    if (path === '/proc/sys/kernel/osrelease') return '6.6.0-microsoft-standard-WSL2\n'
+    if (name === 'AC1/type') return 'Mains\n'
+    if (name === 'AC1/online') return battery.online ? '1\n' : '0\n'
+    if (name === 'BAT1/type') return 'Battery\n'
+    if (name === 'BAT1/status') return battery.online ? 'Charging\n' : 'Discharging\n'
+    return name === 'BAT1/capacity' ? '61\n' : null
+  }
+  const system = new LinuxSystemReader({
+    readFile: async (path) => {
+      if (path === `${SYS_POWER_SUPPLY_PATH}/AC1/type`) {
+        asked.battery.push(time.now())
+        if (battery.takesMs) await later(battery.takesMs)
+      }
+      return battery.fails && path.startsWith(SYS_POWER_SUPPLY_PATH) ? null : files(path)
+    },
+    readDir: async (path) => (path === SYS_POWER_SUPPLY_PATH ? (battery.none ? [] : ['AC1', 'BAT1']) : path === '/usr/lib/wsl/lib' && gpu ? ['nvidia-smi'] : null),
+    exec: async () => {
+      asked.gpu.push(time.now())
+      return { error: null, stdout: '17, 40, 61.25, 2100, 16376, Example GPU, 00000000:01:00.0\n' }
+    },
+    hostTemp: async () => null,
+    mono: time.now,
+    statfs: () => null,
+    platform: 'linux'
+  })
+  const cpus = () => [1, 1].map(() => ({ model: 'Example', times: { user: worked(time.now()) / 100, nice: 0, sys: 0, idle: time.now() - START - worked(time.now()) / 100, irq: 0 } }))
+  const sampler = new LocalSampler({ cpus, totalmem: () => 16 * GIB, freemem: () => 8 * GIB, loadavg: () => [1, 1, 1], uptime: () => 9_000, hostname: () => 'here', platform: () => 'linux', arch: () => 'x64', release: () => '6', now: time.now }, null, time.now, time, system)
+
+  /** A reading of another host, of the time between those two moments. */
+  const readingOf = (from: number, to: number): LocalSample => {
+    const load = busy(from, to)
+    return localSample({ t: to + SKEW, hostname: 'there', cpu: { total: load, perCore: [load, load] }, cores: 2 })
+  }
+  const table = (): ProcessTable => ({ takenAt: time.now(), total: 1, cpuWindowMs: 5_000, memAgeMs: null, energyWindowMs: null, rows: [{ pid: 1, ppid: 0, name: 'example', user: 'me', cpu: 10, mem: GIB, energy: null, start: 1 }] })
+  /** The log of a host that writes a line every 5 s, at a moment of its own. */
+  const logOf = (id: string): string => {
+    const first = START - 40 * MINUTE_MS + (id === 'env-full' ? 1_700 : 3_300)
+    const last = Math.floor((time.now() - first) / 5_000)
+    const lines = Array.from({ length: Math.min(200, last) }, (_, i) => last - i).reverse().map((seq) => {
+      const at = first + seq * 5_000
+      return { ts: at + SKEW, level: 'info', line: encodeBeacon(readingOf(at - 5_000, at), { run: 'cafe02', seq, intervalMs: 5_000 }) }
+    })
+    return envelope({ pluginKey: KEY, lines, cursor: 'c:1' })
+  }
+  const answerTo = (args: string[]): string => {
+    const id = machineOf(args)
+    if (args[0] === 'environment') return envelope({ environments: [...PAIRED, { id: OVER_SSH, name: 'Over SSH', runtimeId: 'rt-ssh' }] }, { runtimeId: 'rt-here' })
+    if (args[0] === 'diagnostics') return diagnosticsFor({ collectedAt: time.now() + (id === 'local' ? 0 : SKEW), runtimeId: id === 'local' ? 'rt-here' : id })
+    if (args[1] === 'list') return envelope({ plugins: id === 'env-basic' ? [] : [{ pluginKey: KEY, status: 'running', isDev: false }] })
+    return args[1] === 'logs' ? logOf(id) : envelope(null)
+  }
+
+  const handlers = new Map<string, (input: unknown) => unknown>()
+  const listeners = new Set<(update: FleetUpdate) => void>()
+  const logs: { line: string; at: number }[] = []
+  const kept = new Map<string, unknown>()
+  const nothing = { dispose() {} }
+  let settingsChanged = (): void => {}
+  const settings: Record<string, unknown> = {}
+  const orca = {
+    settings: { get: async (key?: string) => (key ? (settings[key] ?? null) : settings), set: async (key: string, value: unknown) => void (settings[key] = value), onDidChange: (listener: () => void) => ((settingsChanged = listener), nothing) },
+    storage: { get: async (key: string) => kept.get(key) ?? null, set: async (key: string, value: unknown) => void kept.set(key, value) },
+    panels: { handle: (name: string, handler: (input: unknown) => unknown) => (handlers.set(name, handler), nothing), post: async (_event: string, update: FleetUpdate) => listeners.forEach((listener) => listener(structuredClone(update))) },
+    host: { call: async () => ({}) },
+    commands: { register: () => nothing },
+    log: (line: string) => void logs.push({ line, at: time.now() })
+  } as unknown as WorkerOrca
+
+  let sshSeq = 0
+  let sshAt = START - 5_000
+  const monitor = await startMonitor(orca, {
+    ...time, now: time.now, wall: time.now, setTimeout: time.setTimeout, clearTimeout: time.clearTimeout, setInterval: time.setInterval, clearInterval: time.clearInterval,
+    sampler,
+    resolveCli: () => ({ path: '/fake/orca', source: 'bundled', tried: [], error: null }),
+    createRunner: () => ({
+      async run(args) {
+        calls.push({ args: [...args], at: time.now() })
+        const isLost = lost.has(machineOf(args))
+        const ms = isLost ? 15_000 : 250 + chance(900)
+        await later(ms)
+        return isLost ? timeoutResult() : { ...okResult(answerTo([...args])), durationMs: ms }
+      },
+      stop() {}
+    }),
+    localName: () => 'here',
+    runId: () => 'cafe01',
+    platform: 'linux',
+    processes: { supported: true, setPublishing() {}, stop() {}, localTable: async () => (asked.list.push(time.now()), table()), publishTable: async () => (asked.list.push(time.now()), table()) },
+    ssh: {
+      aliases: async () => ['build'],
+      before: () => null,
+      reader: () => ({
+        async read(processes = true) {
+          await later(150 + chance(300))
+          if (lost.has(OVER_SSH)) throw new SshFailure('no-answer' satisfies SshProblem, 'nothing')
+          const from = sshAt
+          sshAt = time.now()
+          const meta = { run: 'cafe03', seq: (sshSeq += 1), intervalMs: 5_000 }
+          if (processes) asked.sshList.push(time.now())
+          return [...(processes ? [{ line: encodeProcessLine({ ...table(), takenAt: time.now() + SKEW }, { ...meta, full: true })! }] : []), { line: encodeBeacon(readingOf(from, sshAt), { ...meta, processes: true })! }]
+        },
+        adapters: async () => [],
+        close() {}
+      })
+    }
+  })
+
+  /** Moves the clock on, a little at a time for what waits for something to go on. */
+  async function pass(ms: number): Promise<void> {
+    for (const end = time.now() + ms; time.now() < end; ) {
+      time.advance(Math.min(50, end - time.now()))
+      await flush()
+    }
+  }
+  const request = async (name: string, input?: unknown): Promise<any> => structuredClone(await handlers.get(name)!(structuredClone(input)))
+  const plugin: FleetOrca['plugin'] = { request, on: (_event, listener) => (listeners.add(listener), { dispose: () => void listeners.delete(listener) }) }
+
+  /** A panel, as far as this goes: what ui/panel.svelte.ts does with every reading and every choice. */
+  function open({ rate = DEFAULTS.rate, saving = DEFAULTS.saving, host = null as string | null } = {}) {
+    let power: Power = UNKNOWN
+    let told = ''
+    const draws: { at: number; view: FleetReadyView; saves: boolean }[] = []
+    /** Every pace there has been, and since when. */
+    const paces: { at: number; ms: number }[] = []
+    const cores = coreHistory()
+    const watching = () => ({ id: host, intervalMs: paceOf(rate, isSaving(saving, power)) })
+    const binding = createFleetBinding({ plugin }, { ...time, now: time.now, isVisible: () => true, onVisibilityChange: () => () => {}, view: watching })
+    function tell(): void {
+      const { intervalMs } = watching()
+      if (paces.at(-1)?.ms !== intervalMs) paces.push({ at: time.now(), ms: intervalMs })
+      if (told === JSON.stringify(watching())) return
+      told = JSON.stringify(watching())
+      binding.heartbeat()
+    }
+    told = JSON.stringify(watching())
+    paces.push({ at: time.now(), ms: watching().intervalMs })
+    binding.subscribe((view) => {
+      if (!view.ready) return
+      power = powerOf(view.machines, power)
+      cores.record(view.machines)
+      draws.push({ at: time.now(), view, saves: isSaving(saving, power) })
+      tell()
+    })
+    return {
+      draws,
+      paces,
+      cores,
+      choose(next: { rate?: number; saving?: Saving; host?: string | null }): void {
+        rate = next.rate ?? rate
+        saving = next.saving ?? saving
+        if (next.host !== undefined) host = next.host
+        tell()
+      },
+      watchProcesses: (id: string, onAnswer: (answer: ProcessAnswer) => void) => binding.watchProcesses(id, Math.max(1_000, watching().intervalMs), onAnswer),
+      fleet: ({ at, view }: (typeof draws)[number], period = 30 * MINUTE_MS): Fleet => ({ machines: view.machines, now: at, period, rate: watching().intervalMs, thresholds: view.thresholds as FleetThresholds, fahrenheit: false }),
+      close: () => binding.dispose()
+    }
+  }
+
+  // The person has chosen that one, a while ago.
+  await pass(1_000)
+  const tested = request('fleet.testSsh', { id: OVER_SSH, alias: 'build' })
+  await pass(3_000)
+  assert.equal((await tested).ok, true)
+  assert.deepEqual(await request('fleet.saveSsh', { id: OVER_SSH, alias: 'build', anyway: true }), { ok: true })
+  await pass(20_000)
+
+  return {
+    time, battery, asked, calls, lost, logs, monitor, pass, open, request,
+    set(key: string, value: unknown): void {
+      settings[key] = value
+      settingsChanged()
+    },
+    beacons: (from = START) => logs.filter(({ line, at }) => at >= from && line.startsWith(BEACON_PREFIX)),
+    stop: () => monitor.stop()
+  }
+}
+type World = Awaited<ReturnType<typeof world>>
+const since = (times: readonly number[], from: number): number[] => times.filter((at) => at > from)
+const machine = (view: FleetReadyView, id: string): MachineView => view.machines.find((one) => one.id === id)!
+
+describe('when it saves energy', () => {
+  const powered = (source: 'ac' | 'battery' | 'ups' | null, present = true) => [{ kind: 'local', system: { battery: { present, source } } }] as never
+  const after = (...readings: Parameters<typeof powerOf>[0][]): Power => readings.reduce<Power>((power, machines) => powerOf(machines, power), UNKNOWN)
+
+  test('goes by what powers this computer, and never by another host', () => {
+    assert.equal(isSaving('battery', after(powered('battery'))), true)
+    assert.equal(isSaving('battery', after(powered('ac'))), false)
+    const other = { kind: 'remote', system: { battery: { present: true, source: 'battery' } } }
+    assert.deepEqual(after([other] as never), UNKNOWN)
+    assert.equal(after([...(powered('ac') as object[]), other] as never).unplugged, false)
+  })
+
+  test('is never on a computer with no battery, but for always, nor while it is not known', () => {
+    for (const one of [powered('ac', false), powered(null, false), powered('ups', false), [], [{ kind: 'local', system: null }] as never]) {
+      assert.deepEqual([isSaving('battery', after(one)), isSaving('never', after(one)), isSaving('always', after(one))], [false, false, true])
+      assert.equal(after(one).battery, false)
+    }
+    assert.equal(isSaving('battery', after(powered(null))), false)
+  })
+
+  test('what a reading does not say is as it was', () => {
+    assert.deepEqual(after(powered('battery'), powered(null), []), { battery: true, unplugged: true })
+    assert.deepEqual(after(powered('battery'), powered(null), powered('ac'), powered(null)), { battery: true, unplugged: false })
+  })
+
+  test('is on battery until something else is chosen, which is kept beside the rate', () => {
+    const kept = (saved: object) => loadPrefs({ getItem: () => JSON.stringify(saved), setItem() {} })
+    assert.equal(loadPrefs(null).saving, 'battery')
+    assert.deepEqual([kept({ rate: 500, saving: 'always' }).rate, kept({ rate: 500, saving: 'always' }).saving, kept({ saving: 'sometimes' }).saving], [500, 'always', 'battery'])
+  })
+
+  test('is never faster than the rate that is chosen', () => {
+    for (const rate of [100, 2_000, 10_000, 60_000]) assert.deepEqual([paceOf(rate, false), paceOf(rate, true)], [rate, Math.max(rate, SAVING_MS)])
+  })
+})
+
+/** The worker with no panel for a while, as it nearly always is before one opens. */
+async function settled(options?: Parameters<typeof world>[0], ms = 6 * MINUTE_MS): Promise<World> {
+  const all = await world(options)
+  await all.pass(ms)
+  return all
+}
+
+/** What is on screen of a host at one moment: how it is, what is said beside that, and its graphs. */
+function check({ draws, fleet }: ReturnType<World['open']>, from: number): void {
+  for (const draw of draws.filter(({ at }) => at >= from)) {
+    const now = fleet(draw)
+    for (const one of draw.view.machines) {
+      const about = `${one.id}, ${(draw.at - from) / 1_000} s on`
+      assert.deepEqual([one.online, one.status, one.tier], [true, 'online', one.id === 'env-basic' ? 'basic' : 'full'], about)
+      assert.equal(asideOf(one, now), '', about)
+      assert.notEqual(one.beacon.state, 'stale', about)
+      for (const [style, width] of [['bars', 406], ['bars', 80], ['lines', 406], ['pixels', 406]] as const) for (const minutes of [5, 30]) {
+        const { slots } = divide(plainSpec(seriesOf(one, 'tot')!), style, width, minutes * MINUTE_MS, draw.at)
+        assert.ok(slots.slice(slots.findIndex(Boolean)).every(Boolean), `no hole in the ${minutes} minutes of ${about}`)
+      }
+    }
+  }
+}
+
+describe('while it saves energy', () => {
+  test('everything on screen is read, asked for and drawn once every 10 s', async () => {
+    const all = await settled({ gpu: true })
+    const panel = all.open({ saving: 'always' })
+    await all.pass(20_000)
+    const from = all.time.now()
+    await all.pass(10 * MINUTE_MS)
+    const draws = since(panel.draws.map(({ at }) => at), from)
+    assert.ok(draws.length >= 58 && draws.length <= 61, `${draws.length} times`)
+    assert.ok(Math.max(...gaps(draws)) <= 13_000, `${Math.max(...gaps(draws))}`)
+    for (const [what, args] of [['env-full', 'logs'], ['env-other', 'logs'], ['env-basic', 'memory']] as const) {
+      const times = all.calls.filter((call) => call.at > from && machineOf(call.args) === what && call.args[1] === args).map(({ at }) => at)
+      assert.ok(times.length >= 59 && times.length <= 61, `${what} ${times.length} times`)
+    }
+    assert.ok(since(all.asked.gpu, from).length <= 61)
+    // Each time there is something new of all of them.
+    const newest = (view: FleetReadyView): number[] => view.machines.map(({ history }) => history.t.at(-1)!)
+    panel.draws.filter(({ at }) => at > from).slice(1).forEach((draw, i, all) => i && newest(draw.view).forEach((at, k) => assert.ok(at > newest(all[i - 1]!.view)[k]!)))
+    panel.close()
+    await all.stop()
+  })
+
+  test('no host looks old or lost, and no graph has a hole', async () => {
+    // Every line of the ones with the plugin is there, though two come at once.
+    const longest = { local: 6_000, 'env-full': 6_000, 'env-other': 6_000, 'env-basic': 14_000, [OVER_SSH]: 14_000 }
+    for (const seed of [1, 2]) {
+      const all = await settled({ seed })
+      const panel = all.open({ saving: 'always' })
+      const opened = all.time.now()
+      await all.pass(6 * MINUTE_MS)
+      const from = all.time.now()
+      await all.pass(12 * MINUTE_MS)
+      check(panel, from)
+      const { view } = panel.draws.at(-1)!
+      for (const [id, most] of Object.entries(longest)) assert.ok(Math.max(...gaps(since(machine(view, id).history.t, opened + 15_000))) <= most, id)
+      panel.close()
+      await all.stop()
+    }
+  })
+
+  test('the averages are those there would be at any rate', async () => {
+    const means: Record<string, number[]> = {}
+    for (const saving of ['never', 'always'] as const) {
+      const all = await settled()
+      const panel = all.open({ saving })
+      await all.pass(32 * MINUTE_MS)
+      const last = panel.draws.at(-1)!
+      for (const one of last.view.machines) {
+        if (one.id === 'env-basic') continue
+        for (const minutes of [5, 15, 30]) {
+          const series = seriesOf(one, 'tot')!
+          const said = summaryOf(series, minutes * MINUTE_MS, last.at)!.mean
+          const real = busy(Math.max(last.at - minutes * MINUTE_MS, series.t[0]!), series.t.at(-1)!)
+          assert.ok(Math.abs(said - real) < 0.6, `${saving}, ${one.id}, ${minutes} min: ${said}, and it was ${real}`)
+        }
+        for (const [k, load] of panel.cores.of(one.id)!.each().entries()) (means[`${one.id} ${k}`] ??= []).push(summaryOf(load, 25 * MINUTE_MS, last.at)!.mean)
+      }
+      panel.close()
+      await all.stop()
+    }
+    for (const [what, [usual, saved]] of Object.entries(means)) assert.ok(Math.abs(usual! - saved!) < 1, `${what}: ${usual} and ${saved}`)
+  })
+})
+
+describe('what somebody waits for does not wait 10 s', () => {
+  /** How long after `from` each host that the panel shows has a newer reading on screen than any from before that. */
+  const seenAfter = ({ draws }: ReturnType<World['open']>, from: number, ids: readonly string[]): number[] => {
+    const before = draws.filter(({ at }) => at < from).at(-1)
+    return ids.map((id) => {
+      const newest = (view: FleetReadyView): number => machine(view, id).lastSeenAt!
+      return draws.find(({ at, view }) => at >= from && newest(view) >= Math.max(from, before ? newest(before.view) + 1 : 0))!.at - from
+    })
+  }
+  /** A call to one of these takes up to 1.2 s here, and two are made at a time. */
+  const SOON = 5_000
+  const FAR = ['env-basic', OVER_SSH]
+
+  test('the panel as it opens', async () => {
+    const all = await settled()
+    const panel = all.open({ saving: 'always' })
+    const from = all.time.now()
+    await all.pass(15_000)
+    assert.ok(panel.draws[0]!.at - from <= 100, 'with what was known')
+    const waits = seenAfter(panel, from, FAR)
+    assert.ok(Math.max(...waits) <= SOON, `${waits}`)
+    panel.close()
+    await all.stop()
+  })
+
+  test('a host that is opened, the overview after it, and another rate or way to save', async () => {
+    const all = await settled()
+    const panel = all.open({ saving: 'always' })
+    await all.pass(47_000)
+    for (const [change, ids] of [[{ host: OVER_SSH }, [OVER_SSH]], [{ host: 'env-basic' }, ['env-basic']], [{ host: null }, FAR], [{ saving: 'never' }, FAR], [{ saving: 'always' }, FAR]] as const) {
+      const from = all.time.now()
+      panel.choose(change)
+      await all.pass(20_000)
+      const waits = seenAfter(panel, from, ids)
+      assert.ok(Math.max(...waits) <= SOON, `${JSON.stringify(change)}: ${waits}`)
+      await all.pass(17_000)
+    }
+    panel.close()
+    await all.stop()
+  })
+
+  test('the processes of a host over SSH, whose reading was already on its way', async () => {
+    const all = await settled()
+    const panel = all.open({ saving: 'always' })
+    for (const wait of [40_000, 33_000, 51_000]) {
+      await all.pass(wait)
+      const from = all.time.now()
+      const answers: { at: number; state: string }[] = []
+      panel.choose({ host: OVER_SSH })
+      const stop = panel.watchProcesses(OVER_SSH, ({ state }) => answers.push({ at: all.time.now() - from, state }))
+      await all.pass(3_000)
+      const lists = since(all.asked.sshList, from).length
+      assert.ok(answers.some(({ state }) => state === 'ok'), JSON.stringify(answers))
+      assert.ok(lists >= 1 && lists <= 2, `${lists} lists`)
+      await all.pass(40_000)
+      assert.ok(since(all.asked.sshList, from).length <= lists + 4, 'and then with every reading')
+      stop()
+      panel.choose({ host: null })
+      await all.pass(20_000)
+    }
+    panel.close()
+    await all.stop()
+  })
+
+  test('what is tried again, a limit that is another, and a host that goes or comes back', async () => {
+    const all = await settled()
+    const panel = all.open({ saving: 'always' })
+    await all.pass(43_000)
+    const shows = async (what: (view: FleetReadyView) => boolean, within: number): Promise<number> => {
+      const from = all.time.now()
+      await all.pass(within)
+      const seen = panel.draws.find(({ at, view }) => at >= from && what(view))
+      return seen ? seen.at - from : Infinity
+    }
+    all.set('cpuBusyPercent', 61)
+    assert.ok(await shows((view) => view.thresholds.cpu.busy === 61, 15_000) <= 1_500)
+    // It is known to be gone when it does not answer twice, and is on screen as soon as that is known.
+    all.lost.add('env-basic')
+    assert.ok(await shows((view) => !machine(view, 'env-basic').online, 90_000) <= 50_000)
+    const goneAt = panel.draws.find(({ view }) => !machine(view, 'env-basic').online)!.at
+    const isOffline = all.monitor.poller.stateOf('env-basic')!.online
+    assert.equal(isOffline, false)
+    assert.ok(all.calls.some(({ args, at }) => machineOf(args) === 'env-basic' && Math.abs(at + 15_000 - goneAt) <= 1_500), 'with no wait after the call that says it')
+    all.lost.clear()
+    void all.request('fleet.retry', { id: 'env-basic' })
+    // A call that is out has to end first.
+    assert.ok(await shows((view) => machine(view, 'env-basic').online, 40_000) <= 18_000)
+    panel.close()
+    await all.stop()
+  })
+})
+
+describe('unplugging this computer and plugging it in', () => {
+  const paces = (panel: ReturnType<World['open']>): number[] => panel.paces.map(({ ms }) => ms)
+
+  test('is noticed in some seconds, whatever host is on screen, and the rate is the one that was chosen', async () => {
+    for (const host of [null, 'local', 'env-full', OVER_SSH]) for (const rate of [500, 2_000, 5_000]) {
+      const all = await settled()
+      const panel = all.open({ rate, host })
+      await all.pass(31_000)
+      for (const [online, ms] of [[false, SAVING_MS], [true, rate], [false, SAVING_MS]] as const) {
+        const from = all.time.now()
+        all.battery.online = online
+        await all.pass(20_000 + 1_700)
+        const { at, ms: pace } = panel.paces.at(-1)!
+        assert.equal(pace, ms)
+        assert.ok(at - from <= 7_000, `${host}, ${rate}: ${at - from} ms`)
+      }
+      assert.deepEqual(paces(panel), [rate, SAVING_MS, rate, SAVING_MS])
+      panel.close()
+      await all.stop()
+    }
+  })
+
+  test('is noticed once, though the battery takes long to answer, or does not', async () => {
+    for (const how of [{ takesMs: 400 }, { takesMs: 3_000 }, { fails: true }]) {
+      const all = await settled()
+      const panel = all.open()
+      await all.pass(20_000)
+      all.battery.online = false
+      await all.pass(70_000)
+      assert.deepEqual(paces(panel), [2_000, SAVING_MS])
+      Object.assign(all.battery, how)
+      // For longer than what is read of it is kept.
+      await all.pass(5 * MINUTE_MS)
+      assert.deepEqual(paces(panel), [2_000, SAVING_MS], JSON.stringify(how))
+      Object.assign(all.battery, { takesMs: 0, fails: false, online: true })
+      await all.pass(70_000)
+      assert.deepEqual(paces(panel), [2_000, SAVING_MS, 2_000], JSON.stringify(how))
+      panel.close()
+      await all.stop()
+    }
+  })
+
+  test('changes nothing with no battery, nor when never or always is chosen', async () => {
+    for (const [saving, none, pace] of [['battery', true, 2_000], ['never', false, 2_000], ['always', false, SAVING_MS], ['always', true, SAVING_MS]] as const) {
+      const all = await settled({ battery: { none } })
+      const panel = all.open({ saving })
+      for (const online of [false, true]) {
+        all.battery.online = online
+        await all.pass(25_000)
+      }
+      assert.deepEqual(paces(panel), [pace], `${saving}, ${none ? 'no battery' : 'a battery'}`)
+      panel.close()
+      await all.stop()
+    }
+  })
+
+  test('leaves no hole, and no host looks old meanwhile', async () => {
+    const all = await settled()
+    const panel = all.open()
+    await all.pass(6 * MINUTE_MS)
+    const from = all.time.now()
+    for (let i = 0; i < 12; i += 1) {
+      all.battery.online = !all.battery.online
+      await all.pass(13_000 + i * 1_900)
+    }
+    check(panel, from)
+    panel.close()
+    await all.stop()
+  })
+})
+
+describe('nothing else changes', () => {
+  test('with no panel open: neither what is read, nor what is written for the other hosts', async () => {
+    const minutes = 12
+    const [never, after] = [await settled(), await settled()]
+    for (const all of [never, after]) all.battery.online = false
+    const panel = after.open()
+    await after.pass(3 * MINUTE_MS)
+    assert.equal(panel.paces.at(-1)!.ms, SAVING_MS)
+    panel.close()
+    // For as long as a panel that has closed is still taken to be there, and a turn of the slowest.
+    await after.pass(2 * MINUTE_MS)
+    await never.pass(5 * MINUTE_MS)
+    const from = never.time.now()
+    for (const all of [never, after]) await all.pass(minutes * MINUTE_MS)
+    const count = ({ asked, logs, calls }: World): Record<string, number> => {
+      const times = { ...asked, lines: logs.map(({ at }) => at), calls: calls.map(({ at }) => at) }
+      return Object.fromEntries(Object.entries(times).map(([what, all]) => [what, since(all, from).length]))
+    }
+    const [usual, saved] = [count(never), count(after)]
+    for (const [what, times] of Object.entries(usual)) assert.ok(Math.abs(times - saved[what]!) <= 2, `${what}: ${times} and ${saved[what]}`)
+    assert.equal(usual.battery, minutes)
+    for (const all of [never, after]) await all.stop()
+  })
+
+  test('the lines for other hosts go on every 5 s while it saves, and say the same', async () => {
+    const lines: string[][] = []
+    for (const saving of [null, 'always'] as const) {
+      const all = await settled()
+      const from = all.time.now()
+      const panel = saving && all.open({ saving })
+      await all.pass(5 * MINUTE_MS)
+      const beacons = all.beacons(from)
+      assert.ok(gaps(beacons.map(({ at }) => at)).every((ms) => ms === 5_000))
+      // But for how old what is read more seldom is, which is less with a panel open.
+      lines.push(beacons.map(({ line }) => line.replace(/"a":\d+,?|,"a":\d+/g, '')))
+      panel?.close()
+      await all.stop()
+    }
+    const [none, saved] = lines
+    assert.ok(none!.length >= 59)
+    assert.equal(saved!.find((line, i) => line !== none![i]), undefined)
+  })
+
+  test('the processes and the dedicated GPU are never asked for more often than at the rate that was chosen', async () => {
+    for (const host of [null, 'local', 'env-full', OVER_SSH]) {
+      const count = async (saving: Saving, rate = 2_000): Promise<Record<string, number>> => {
+        const all = await settled({ gpu: true })
+        const panel = all.open({ saving, rate, host })
+        const stop = host && panel.watchProcesses(host, () => {})
+        await all.pass(20_000)
+        const from = all.time.now()
+        await all.pass(5 * MINUTE_MS)
+        if (stop) stop()
+        panel.close()
+        await all.stop()
+        return Object.fromEntries((['gpu', 'list', 'sshList'] as const).map((what) => [what, since(all.asked[what], from).length]))
+      }
+      const [usual, saved] = [await count('never'), await count('always')]
+      for (const [what, times] of Object.entries(saved)) assert.ok(times <= usual[what]!, `${what} with ${host} on screen: ${times}, and ${usual[what]} at the usual rate`)
+    }
+  })
+
+  test('nor is the GPU of a laptop asked in WSL while it is on battery', async () => {
+    const all = await settled({ gpu: true, battery: { online: false } })
+    const panel = all.open()
+    await all.pass(3 * MINUTE_MS)
+    assert.deepEqual([panel.paces.at(-1)!.ms, all.asked.gpu], [SAVING_MS, []])
+    panel.close()
+    await all.stop()
+  })
+})

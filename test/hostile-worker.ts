@@ -25,7 +25,7 @@ import { readSettings } from '../src/settings.ts'
 import * as host from '../src/ssh-host.ts'
 import { PATIENCE, SshConnection } from '../src/ssh.ts'
 import { FakeSsh, INTEL_MAC, intelMacHost, LINUX, LINUX_MODULES, linuxHost, type Answers, linuxNow, MAC, MAC_MEMORY, macHost, macModules, pieceOf, reading, WSL } from './fake-hosts.ts'
-import { diagnosticsFor, envelope, FakeCli, FakeTime, fixtureText, growsTooFast, inStoppedTime, isEnvList, localSample, macMemory, machineOf, okResult } from './helpers.ts'
+import { diagnosticsFor, envelope, FakeCli, FakeTime, fixtureText, growsTooFast, inStoppedTime, isEnvList, localSample, macMemory, machineOf, okResult, onScreen } from './helpers.ts'
 
 type Part = 'parsers' | 'more parsers' | 'connection' | 'times' | 'linux' | 'wsl' | 'mac' | 'intel mac'
 const part = workerData as Part
@@ -190,7 +190,7 @@ async function hostile(kind: string, about: string, make: (over: Record<string, 
   await inStoppedTime(async ({ pass }) => {
     const usual = make({})
     const once = reading(usual.answers, about)
-    await Promise.all([once.reader.read(true, true).then(() => once.reader.adapters()), pass(1_000)])
+    await Promise.all([once.reader.read(true, onScreen()).then(() => once.reader.adapters()), pass(1_000)])
     once.reader.close()
     // A program with what it is asked, and of anything else its first word.
     const asked = new Set(usual.asked.map((question) => (question.startsWith('/') ? question : question.split(' ').slice(0, question.startsWith('helper') ? 2 : 1).join(' '))))
@@ -206,7 +206,7 @@ async function hostile(kind: string, about: string, make: (over: Record<string, 
         })
         const well = reading(linuxHost({ up: 1_000 }).answers).reader
         let left = readers.length
-        for (const reader of readers) void reader.read(true, true).catch(() => undefined).then(() => reader.adapters()).then(() => (left -= 1))
+        for (const reader of readers) void reader.read(true, onScreen()).catch(() => undefined).then(() => reader.adapters()).then(() => (left -= 1))
         let waits = true
         void well.read(false).then(() => (waits = false))
         await pass(100)

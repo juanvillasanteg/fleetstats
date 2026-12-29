@@ -6,8 +6,8 @@ import type { ExecFile } from '../src/mac-memory.ts'
 import { SYSTEM_MAX_AGE } from '../src/held.ts'
 import { EnergyMeter, heldPower, isInterfaceName, QUICK_MS, SYSTEM_CADENCE, WATCHED_CADENCE_MS, wattsBetween } from '../src/mac-system.ts'
 import type { BatteryReading, MacSystem } from '../src/model.ts'
-import type { SystemReader } from '../src/sampler.ts'
-import { flush } from './helpers.ts'
+import type { SystemReader, Watched } from '../src/sampler.ts'
+import { flush, onScreen } from './helpers.ts'
 import { HOST_ZONE_MIN_C, NVIDIA_SMI_ARGS, parseNvidiaSmi } from '../src/linux-system.ts'
 import { GPU_FIND_MS, interfaceLabel, minutesAtRate, NVIDIA_RETRY_MS, NVIDIA_TRIES, nvidiaAt, nvidiaSmiEnv, nvidiaSmiPaths, parseBatteryAnswer, parseDiskAnswer, parseGpuAnswer, parseMemAnswer, parseNetAnswer, parsePowAnswer, parseTempAnswer, parseVmsAnswer, POWER_RETRY_MS, POWER_TRIES, systemDriveRoot, WindowsSystemReader } from '../src/win-system.ts'
 
@@ -347,12 +347,12 @@ describe('WindowsSystemReader', () => {
     const win = fakeWindows()
     const said: unknown[] = []
     const heard = (guests: unknown): void => void said.push(guests)
-    await win.reader.refresh(true, heard)
+    await win.reader.refresh(onScreen(), heard)
     assert.deepEqual(win.calls.slice(0, 2), ['vms', 'net'])
     win.state.vms = null
-    await win.reader.refresh(true, heard)
+    await win.reader.refresh(onScreen(), heard)
     assert.deepEqual(said, [{ ms: 70_000, set: 9 }, null])
-    await win.reader.refresh(true)
+    await win.reader.refresh(onScreen())
     assert.equal(win.count('vms'), 2, 'nor is it asked when nobody wants to know')
     assert.deepEqual([{ t: 0, s: 0 }, { t: -1, s: 0 }, { t: '5', s: 0 }, { t: 5 }, { s: 5 }, null, 5].map(parseVmsAnswer), [{ ms: 0, set: 0 }, null, null, null, null, null, null])
   })
@@ -363,7 +363,7 @@ describe('WindowsSystemReader', () => {
     const reader = new WindowsSystemReader({ host, mono: () => 0, statfs: () => null, platform: 'win32', env: {}, heavyAllowed: () => false })
     const commands = (): string[] => asked.splice(0).map(({ command, ahead }) => (ahead ? `${command} first` : command))
     const told: [string, number | null][] = []
-    const refresh = (name: string): Promise<void> => reader.refresh(false, (guests) => void told.push([name, guests?.ms ?? null]))
+    const refresh = (name: string): Promise<void> => reader.refresh({}, (guests) => void told.push([name, guests?.ms ?? null]))
     const first = refresh('first')
     const answers = [...asked]
     assert.deepEqual(commands(), ['vms first', 'net', 'mem', 'bat', 'vol'])
@@ -767,7 +767,7 @@ describe('WindowsSystemReader', () => {
     const readAt = async (t: number, watched: boolean, rate: number): Promise<unknown[]> => {
       win.state.t = t
       win.state.bat = { ...inUse(-1), rate, ms: QUICK_MS }
-      await win.reader.refresh(watched)
+      await win.reader.refresh(onScreen(watched))
       const { watts, minutesRemaining } = win.reader.snapshot()!.battery!
       return [watts, minutesRemaining]
     }
@@ -781,7 +781,7 @@ describe('WindowsSystemReader', () => {
       const asked: number[] = []
       for (const t of [0, every, SYSTEM_CADENCE.batteryMs]) {
         other.state.t = t
-        await other.reader.refresh(true)
+        await other.reader.refresh(onScreen())
         asked.push(other.count('bat'))
       }
       assert.deepEqual(asked, [1, 1, 2], JSON.stringify(bat))
@@ -1136,7 +1136,7 @@ describe('WindowsSystemReader', () => {
     win.state.temp = { z: 330 }
     const at = async (t: number, watched: boolean): Promise<void> => {
       win.state.t = t
-      await win.reader.refresh(watched)
+      await win.reader.refresh(onScreen(watched))
     }
     await at(0, true)
     await at(2_000, true)
@@ -1148,6 +1148,29 @@ describe('WindowsSystemReader', () => {
     assert.deepEqual([win.count('gpu'), win.count('temp')], [3, 3], 'nobody is looking: back to their own cadence')
     await at(2 * WATCHED_CADENCE_MS + SYSTEM_CADENCE.gpuMs, false)
     assert.deepEqual([win.count('gpu'), win.count('temp'), win.runs.length], [4, 4, 2])
+  })
+
+  test('at the pace of a panel that is slower than that, and what powers it as often while one shows another host', async () => {
+    const win = fakeWindows()
+    Object.assign(win.state, { temp: { z: 330 }, bat: { ...inUse(-1), rate: -9_000, ms: QUICK_MS } })
+    const parts = ['gpu', 'temp', 'bat'] as const
+    /** How many times each is read in a minute, a reading every 5 s. */
+    const inMinute = async (watched: Watched): Promise<number[]> => {
+      win.state.t += SYSTEM_CADENCE.batteryMs
+      await win.reader.refresh(watched)
+      const before = parts.map(win.count)
+      for (let i = 0; i < 12; i += 1) {
+        win.state.t += 5_000
+        await win.reader.refresh(watched)
+      }
+      return parts.map((part, i) => win.count(part) - before[i]!)
+    }
+    assert.deepEqual(await inMinute({ every: 2_000, power: true }), [12, 12, 12])
+    assert.deepEqual(await inMinute({ every: 10_000, power: true }), [6, 6, 12])
+    assert.deepEqual(await inMinute({ power: true }), [2, 2, 12])
+    assert.deepEqual(await inMinute({}), [2, 2, 1])
+    win.state.bat = { ...inUse(-1), rate: -9_000, ms: QUICK_MS + 1 }
+    assert.deepEqual((await inMinute({ every: 10_000, power: true }))[2], 1, 'one that is slow is asked as ever')
   })
 
   test('disk traffic and the GPU wait while optional work should', async () => {

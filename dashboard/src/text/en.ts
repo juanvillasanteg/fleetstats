@@ -161,6 +161,7 @@ export const en = {
 
   // Controls
   'period.name': 'Period of every graph: {time}',
+  'period.saving': 'Saving energy: every {time}',
   'menu.options': 'Options',
   'menu.pause': 'Pause',
   'menu.pause.spoken': 'Pause the readings',
@@ -208,6 +209,14 @@ export const en = {
   'settings.rate.every': 'Every {time}',
   'settings.rate.fast': 'More CPU',
   'settings.rate.fast.why': 'Under a second it uses more CPU, here and on the hosts over SSH. A paired host with FleetStats has something new every 5 s, whatever you choose.',
+  'settings.rate.saving': 'every {time}',
+  'settings.rate.saving.why': 'Saving energy. The history and the alerts are the same.',
+  'settings.saving': 'Save energy',
+  'settings.saving.never': 'Never',
+  'settings.saving.battery': 'On battery',
+  'settings.saving.battery.why': 'Every {time} while this computer is not plugged in',
+  'settings.saving.always': 'Always',
+  'settings.saving.always.why': 'Every {time}',
   'settings.unit': 'Temperatures',
   'settings.unit.celsius': 'Celsius, °C',
   'settings.unit.fahrenheit': 'Fahrenheit, °F',

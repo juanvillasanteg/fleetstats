@@ -2,7 +2,7 @@
 // of samples.ts, and posts new readings at the pace the panel asks for.
 import { CoreRing } from '../../src/core-history.ts'
 import { useOf } from '../../src/history.ts'
-import type { FleetSnapshot, FleetUpdate, HistoryColumns, MachineView, PackedCores, PowerReading, SshSetup, SshTest, SshTo } from '../../src/model.ts'
+import type { BatteryReading, FleetSnapshot, FleetUpdate, HistoryColumns, MachineView, PackedCores, PowerReading, SshSetup, SshTest, SshTo } from '../../src/model.ts'
 import { isSure } from '../../src/same-host.ts'
 import { givenName } from '../../src/host-label.ts'
 import { addressOf, isSameTo, sshToIn } from '../../src/ssh-to.ts'
@@ -18,8 +18,14 @@ import { adaptersOf, ALIASES, gpusOf, healthOf, host, KINDS, PROBLEMS, processes
 export const TRIES = ['same', 'other', 'unsure', 'trying', ...PROBLEMS] as const
 export type Try = (typeof TRIES)[number]
 
+/** What powers this computer, if its battery says so, or that it has none. */
+export const POWERS = ['ac', 'battery', 'none'] as const
+export type Powered = (typeof POWERS)[number]
+
 export type FakeOptions = {
   scene?: Scene
+  /** What powers this computer; as its scene has it when absent. */
+  power?: Powered
   /** Time between readings in the half hour there already is, ms. */
   every?: number
   /** False: no new readings. */
@@ -51,6 +57,15 @@ export type FakeOptions = {
 
 export type FakeOrca = ReturnType<typeof fakeOrca>
 
+/** The hosts with this computer powered so. */
+function poweredBy(machines: readonly MachineView[], by: Powered): MachineView[] {
+  const batteryOf = (now: BatteryReading | null): BatteryReading => {
+    if (by === 'none') return { present: false, percent: null, state: null, source: 'ac', minutesRemaining: null }
+    return { ...(now?.present ? now : { percent: 61 }), present: true, source: by, state: by === 'ac' ? 'charging' : 'discharging', minutesRemaining: null } as BatteryReading
+  }
+  return machines.map((machine) => (machine.kind === 'local' && machine.system ? { ...machine, system: { ...machine.system, battery: batteryOf(machine.system.battery) } } : machine))
+}
+
 /** What each core of a host has done in its half hour. */
 function coresOf({ cpu, history }: MachineView): PackedCores | null {
   if (!cpu.perCore || !cpu.percent) return null
@@ -59,13 +74,14 @@ function coresOf({ cpu, history }: MachineView): PackedCores | null {
   return ring.pack()
 }
 
-export function fakeOrca({ scene = 'three', every, live = true, old = false, broken, wait, step = 700, ssh = 'same', aliases = ALIASES, fahrenheit = false, statusBar = 'local', refuses, behind = false, opens }: FakeOptions = {}) {
+export function fakeOrca({ scene = 'three', power, every, live = true, old = false, broken, wait, step = 700, ssh = 'same', aliases = ALIASES, fahrenheit = false, statusBar = 'local', refuses, behind = false, opens }: FakeOptions = {}) {
   const listeners = new Map<string, Set<(payload: unknown) => void>>()
   /** What the panel asked for, for the tests to look at. */
   const requests: { name: string; input: unknown }[] = []
   /** The pages that Orca was asked to open. */
   const opened: string[] = []
   let machines: MachineView[] = SCENES[scene](Date.now(), every)
+  if (power) machines = poweredBy(machines, power)
   const sixHours = new SixHours()
   let listed = true
   /** Why Orca does not say its hosts just now. */
@@ -350,6 +366,11 @@ export function fakeOrca({ scene = 'three', every, live = true, old = false, bro
     /** Changes the hosts from now on: for the tests, a GPU that arrives late or a host that leaves. */
     change(edit: (machines: MachineView[]) => MachineView[]): void {
       machines = edit(machines)
+      read()
+    },
+    /** This computer is unplugged or plugged in, which is said at once. */
+    power(by: Powered): void {
+      machines = poweredBy(machines, by)
       read()
     },
     /** The worker answers from the next request on, or fails in this way. */

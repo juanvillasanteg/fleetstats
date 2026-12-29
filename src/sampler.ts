@@ -28,14 +28,17 @@ export type MemoryReader = { read(): Promise<MacMemory | null> }
 /** How long this computer's virtual machines have run, in ms, all added up. `set` is another number once one
  *  of them has gone: then how long they ran between two readings is not known. */
 export type Guests = { ms: number; set: number }
+/** How a panel is looking at a computer as it is read. `every`: how often it wants it, ms; absent while it does not
+ *  show it. `power`: it goes by what powers this computer, whichever host it shows, to save energy on battery. */
+export type Watched = { every?: number; power?: boolean }
 /** Reads network, disk, GPU, battery and temperatures: src/mac-system.ts's MacSystemReader,
  *  src/linux-system.ts's LinuxSystemReader or src/win-system.ts's WindowsSystemReader. `refresh`
- *  runs what is due, more often for some parts while a panel shows the machine (`watched`);
+ *  runs what is due, more often for some parts while a panel is looking (`watched`);
  *  `snapshot` gives what is known now with its ages. On Windows a refresh calls `guests` as soon as it
  *  knows how long this computer's virtual machines have run, or with null if that is not known: with
  *  the answer of an earlier one, if that is still on its way. `netCount`: what the counters that the network's
  *  speed is worked out from said last. */
-export type SystemReader = { refresh(watched?: boolean, guests?: (guests: Guests | null) => void): Promise<void>; snapshot(): MacSystem | null; netCount?(): NetCount | null }
+export type SystemReader = { refresh(watched?: Watched, guests?: (guests: Guests | null) => void): Promise<void>; snapshot(): MacSystem | null; netCount?(): NetCount | null }
 
 /** In ms. `irq` is what it takes to serve interrupts; on Linux, those of software too (src/linux-cpus.ts). */
 export type CpuTimes = { user: number; nice: number; sys: number; idle: number; irq: number }
@@ -216,9 +219,8 @@ export class LocalSampler {
   /** Reads the Mac's memory for the next `sample()`; resolves once it has (at once without a
    *  reader). A read still running is joined, not started again, until PREPARE_DEADLINE_MS: then
    *  it is given up on (what it answers later is dropped) and the next call starts a fresh one. A
-   *  failed read keeps the last good reading for `sample()` to carry. Never rejects. `watched`:
-   *  a panel is showing this machine (SystemReader). */
-  prepare(watched = false): Promise<void> {
+   *  failed read keeps the last good reading for `sample()` to carry. Never rejects. */
+  prepare(watched: Watched = {}): Promise<void> {
     const system = this.systemRead(watched)
     const memory = this.memoryRead()
     return memory === null ? system : Promise.all([memory, system]).then(() => undefined)
@@ -227,7 +229,7 @@ export class LocalSampler {
   /** Starts the optional reads (network, disk, GPU, battery) and waits for them at most
    *  SYSTEM_WAIT_MS: the memory reading, and so the beacon and this computer's alerts, are never
    *  held up longer than that by a slow one. sample() takes what they last read, with its age. */
-  private systemRead(watched: boolean): Promise<void> {
+  private systemRead(watched: Watched): Promise<void> {
     this.taken = null
     if (!this.system) return Promise.resolve()
     let waiting = true
