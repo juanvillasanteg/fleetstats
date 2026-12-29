@@ -525,7 +525,7 @@ export class FakeSmi extends EventEmitter {
 
   kill(signal: unknown): boolean {
     this.signals.push(signal)
-    if (!this.deaf) queueMicrotask(() => this.ends())
+    if (!this.deaf) process.nextTick(() => this.ends())
     return true
   }
 }

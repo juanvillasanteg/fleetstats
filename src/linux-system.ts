@@ -1302,6 +1302,8 @@ export class LinuxSystemReader {
       if (gpus.some(({ id }) => asked.has(id))) for (const gpu of gpus) if (!asked.has(gpu.id)) asked.set(gpu.id, gpu)
       if (asked.size > 0) gpus = [...asked.values()]
     }
+    // One that has just started, or has been told to end and has not gone yet, says nothing: again with the next reading.
+    if (this.staying?.isThere && this.staying.lines.length === 0) this.gpuTriedAt = Number.NEGATIVE_INFINITY
     const found = [...gpus, ...(cards ?? [])].slice(0, GPUS_MAX)
     this.gpus.there(found.map(({ id }) => id))
     for (const id of this.chipsOf.keys()) if (!found.some((gpu) => gpu.id === id)) this.chipsOf.delete(id)

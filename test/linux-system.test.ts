@@ -1704,7 +1704,7 @@ describe('with a panel open, one nvidia-smi stays and says it at its pace', () =
       await pc.goOn(10_000, says(97, 90))
       const told: unknown[][] = []
       while (pc.state.t < 20_000) told.push([pc.state.t + 1_000, ...(await pc.at(pc.state.t + 1_000))])
-      assert.deepEqual(told.map(([, percent]) => percent), [97, 97, 97, 97, 97, 97, 17, 17, 17, 17], String(told))
+      assert.deepEqual(told.map(([, percent]) => percent), [97, 97, 97, 97, 97, 97, null, 17, 17, 17], String(told))
       // It does not answer either: it is still the first one, for when it does.
       while (pc.made.length < 2) await pc.at(pc.state.t + 1_000)
       pc.running()!.ends()
