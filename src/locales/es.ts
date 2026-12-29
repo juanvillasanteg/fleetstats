@@ -85,6 +85,10 @@ export default {
     'alert.sentence': '{text}.',
     'alert.why': 'Memoria ({level}): {why}.',
 
+    // --- an alert of a disk (src/disk-alerts.ts) -------------------------------------------------
+    'alert.disk': 'Su disco está casi lleno: quedan {free} de {total}',
+    'alert.otherDisk': 'Uno de sus discos está casi lleno: quedan {free} de {total}',
+
     // --- the Orca CLI (src/cli.ts, src/poller.ts) -------------------------------------------------
     'cli.notExe': 'En Windows, la ruta de la CLI en los ajustes debe ser un .exe, no un script: {path}',
     'cli.cannotRun': 'La ruta de la CLI en los ajustes no se puede ejecutar: {path}',

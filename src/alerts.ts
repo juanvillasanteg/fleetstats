@@ -9,7 +9,8 @@
 //   reminder every 10 minutes. After two minutes back below strained, the next episode alerts again.
 // - A machine that stops answering while its memory is elevated says so, with its last reading.
 // - At most 6 notifications an hour per machine, with room always kept for a critical alert and for
-//   "stopped answering".
+//   "stopped answering" (src/alert-cap.ts).
+import { AlertCap, type AlertKind } from './alert-cap.ts'
 import { oneLine, shorten } from './bounds.ts'
 import { gbText, memoryReasons, pressureWords, rank, type HealthSettings, type MemoryRules } from './health.ts'
 import type { HealthLevel, LostReading, MachineState } from './model.ts'
@@ -26,14 +27,6 @@ export const CRITICAL_REMIND_MS = 10 * 60_000
 /** Two strained readings further apart than this, with only silent ones between, are not "in a
  *  row": the second starts a new run. */
 export const RUN_GAP_MS = 2 * 60_000
-/**
- * Notifications per machine in any hour. A hostile or flapping machine cannot flood: strained
- * alerts stop at 3, and critical alerts and reminders at 5, of everything but "stopped
- * answering", which has up to 2 of its own; so one is always left for it, and a critical alert
- * always has room after strained ones. A machine that stays critical is reminded every 10 minutes,
- * five times an hour.
- */
-export const ALERT_CAP = { windowMs: 60 * 60_000, total: 6, strained: 3, reminder: 5, critical: 5, lost: 2 } as const
 /** A second "stopped answering" for one machine within this long is not shown unless its memory
  *  was worse. */
 export const LOST_REPEAT_MS = 10 * 60_000
@@ -44,10 +37,9 @@ const BODY_MAX = 1_000
 const NAME_MAX = 60
 
 export type AlertLevel = 'strained' | 'critical'
-/** What a notification is: the first at a level, a reminder, "stopped answering", or a test. */
-export type AlertKind = 'strained' | 'critical' | 'reminder' | 'lost' | 'test'
-
-export type AlertNotice = { id: string; name: string; level: AlertLevel; kind: AlertKind; title: string; body: string }
+/** What is shown of any alert, and which machine it is of. */
+export type Notice = { id: string; kind: AlertKind | 'test'; title: string; body: string }
+export type AlertNotice = Notice & { name: string; level: AlertLevel }
 
 /** One new reading of a machine's memory. */
 export type MemoryReading = {
@@ -78,10 +70,6 @@ type Track = {
   lastAt: number | null
   /** When the last critical alert or reminder was sent. */
   lastCriticalAt: number | null
-  /** What was sent in the last hour, for the cap. */
-  sent: { at: number; kind: AlertKind }[]
-  /** When the cap last held one back, so that is logged once an hour. */
-  heldBackAt: number | null
   /** The last "stopped answering" notice: when, and at what level. */
   lastLost: { at: number; level: AlertLevel } | null
 }
@@ -92,18 +80,20 @@ export type AlertDeps = {
   enabled: () => boolean
   health: () => HealthSettings
   memoryRules: () => MemoryRules | undefined
-  /** A line for the plugin log (the cap holding a notification back). */
-  log?: (line: string) => void
+  /** How many there can be, with those of the disks; one of its own when not given. */
+  cap?: AlertCap
 }
 
-const plainName = (name: string, id: string): string => shorten(oneLine(name) || oneLine(id) || t('alert.someMachine'), NAME_MAX)
+export const plainName = (name: string, id: string): string => shorten(oneLine(name) || oneLine(id) || t('alert.someMachine'), NAME_MAX)
 
 export class MemoryAlerts {
   private readonly deps: AlertDeps
+  private readonly cap: AlertCap
   private readonly tracks = new Map<string, Track>()
 
   constructor(deps: AlertDeps) {
     this.deps = deps
+    this.cap = deps.cap ?? new AlertCap(deps.now)
   }
 
   /** A new reading of a machine's memory. Returns the notification to show, if this reading calls
@@ -144,10 +134,9 @@ export class MemoryAlerts {
     else if (held === 'critical' && track.lastCriticalAt !== null && now - track.lastCriticalAt >= CRITICAL_REMIND_MS) kind = 'reminder'
     else return null
     if (!this.deps.enabled()) return null
-    if (!this.allowed(track, kind, now, reading.id)) return null
+    if (!this.cap.take(reading.id, kind)) return null
     track.alerted = held
     if (held === 'critical') track.lastCriticalAt = now
-    track.sent.push({ at: now, kind })
     return this.notice(reading, held, kind, now)
   }
 
@@ -161,8 +150,7 @@ export class MemoryAlerts {
     // unless its memory was worse this time.
     const level: AlertLevel = rank(event.level) >= rank('critical') ? 'critical' : 'strained'
     if (track.lastLost && now - track.lastLost.at < LOST_REPEAT_MS && rank(level) <= rank(track.lastLost.level)) return null
-    if (!this.allowed(track, 'lost', now, event.id)) return null
-    track.sent.push({ at: now, kind: 'lost' })
+    if (!this.cap.take(event.id, 'lost')) return null
     track.lastLost = { at: now, level }
     const name = plainName(event.name, event.id)
     const title = t(event.how === 'stale' ? 'alert.staleTitle' : 'alert.goneTitle', { name })
@@ -204,32 +192,10 @@ export class MemoryAlerts {
   private track(id: string): Track {
     let track = this.tracks.get(id)
     if (!track) {
-      track = { strainedRun: 0, criticalRun: 0, lastStrainedAt: null, alerted: null, calmSince: null, lastAt: null, lastCriticalAt: null, sent: [], heldBackAt: null, lastLost: null }
+      track = { strainedRun: 0, criticalRun: 0, lastStrainedAt: null, alerted: null, calmSince: null, lastAt: null, lastCriticalAt: null, lastLost: null }
       this.tracks.set(id, track)
     }
     return track
-  }
-
-  /** Whether the cap leaves room for one more of this kind; logs, once an hour, when it does not. */
-  private allowed(track: Track, kind: AlertKind, now: number, id: string): boolean {
-    track.sent = track.sent.filter((s) => now - s.at < ALERT_CAP.windowMs)
-    const all = track.sent.length
-    const lost = track.sent.filter((s) => s.kind === 'lost').length
-    const others = all - lost
-    const room =
-      all < ALERT_CAP.total &&
-      (kind === 'lost'
-        ? lost < ALERT_CAP.lost
-        : kind === 'strained'
-          ? others < ALERT_CAP.strained
-          : kind === 'reminder'
-            ? others < ALERT_CAP.reminder
-            : others < ALERT_CAP.critical)
-    if (!room && (track.heldBackAt === null || now - track.heldBackAt >= ALERT_CAP.windowMs)) {
-      track.heldBackAt = now
-      this.deps.log?.(`memory alert for ${id} held back: ${all} sent in the last hour`)
-    }
-    return room
   }
 
   private notice(reading: MemoryReading, level: AlertLevel, kind: AlertKind, now: number): AlertNotice {

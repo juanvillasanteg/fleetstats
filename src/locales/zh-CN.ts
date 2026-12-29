@@ -85,6 +85,10 @@ export default {
     'alert.sentence': '{text}。',
     'alert.why': '内存{level}：{why}。',
 
+    // --- an alert of a disk (src/disk-alerts.ts) -------------------------------------------------
+    'alert.disk': '磁盘空间即将用尽：剩余 {free}，共 {total}',
+    'alert.otherDisk': '其中一个磁盘的空间即将用尽：剩余 {free}，共 {total}',
+
     // --- the Orca CLI (src/cli.ts, src/poller.ts) -------------------------------------------------
     'cli.notExe': '在 Windows 上，设置中的 CLI 路径必须是 .exe 文件，而不是脚本：{path}',
     'cli.cannotRun': '无法运行设置中的 CLI 路径：{path}',

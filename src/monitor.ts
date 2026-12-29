@@ -1,7 +1,8 @@
 // Wires the pieces together inside a worker. Everything that touches the outside world comes in
 // through `MonitorDeps`, so tests run the real wiring with a fake CLI and a fake clock.
 import type { OrcaWorkerApi } from 'orca/worker'
-import { MemoryAlerts, type AlertNotice } from './alerts.ts'
+import { AlertCap } from './alert-cap.ts'
+import { MemoryAlerts, type Notice } from './alerts.ts'
 import { BEACON_INTERVAL_MS, encodeBeacon } from './beacon.ts'
 import { gpusWithin, PanelBridge } from './bridge.ts'
 import { localAnswer, remoteAnswer, unavailableAnswer } from './process-answer.ts'
@@ -10,6 +11,7 @@ import type { ProcessTable } from './processes.ts'
 import type { CliResolution, CommandRunner } from './cli.ts'
 import { DailyTraffic, SAVE_MS } from './daily-traffic.ts'
 import type { Adapter, CliInfo, LocalSample, Showing, SshTo } from './model.ts'
+import { DiskAlerts } from './disk-alerts.ts'
 import { openOwnPanel, SHOW_COMMAND_ID } from './open-panel.ts'
 import { adaptersToShow } from './addresses.ts'
 import { readOrcaVersion } from './orca-version.ts'
@@ -131,7 +133,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   }
 
   let settings = readSettings(await orca.settings.get().catch(() => ({})))
-  const ssh = deps.ssh ? new SshHosts(deps.ssh, orca, { isThere: (id) => id === LOCAL_ID || (poller?.isPaired(id) ?? true), onChange: (id) => poller?.sshChanged(id), onCalled: () => renamed(), onTried: (id, problem) => poller?.sshTried(id, problem), onJoined: (from, to) => traffic.move(from, to), log: (message) => logOnce(message, message) }) : null
+  const ssh = deps.ssh ? new SshHosts(deps.ssh, orca, { isThere: (id) => id === LOCAL_ID || (poller?.isPaired(id) ?? true), onChange: (id) => poller?.sshChanged(id), onCalled: () => renamed(), onTried: (id, problem) => poller?.sshTried(id, problem), onJoined: (from, to) => { traffic.move(from, to); diskAlerts.move(from, to) }, log: (message) => logOnce(message, message) }) : null
   // The status bar, alerts and health reasons are said in the panel's language: the setting, else
   // Orca's own language as a panel last reported it, else the operating system's.
   const language = new WorkerLanguage(deps.osLocales ?? (() => []))
@@ -200,19 +202,26 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     if (statusTimer === null) statusTimer = deps.setTimeout(() => void pushStatus(), STATUS_BAR_DEBOUNCE_MS)
   }
 
+  const cap = new AlertCap(deps.now, (line) => orca.log(`fleetstats: ${oneLine(line)}`))
   // Memory alerts, on every new memory reading of a machine.
   const alerts = new MemoryAlerts({
     now: deps.now,
     enabled: () => settings.memoryAlerts,
     health: () => settings.health,
     memoryRules: () => settings.memoryRules,
-    log: (line) => orca.log(`fleetstats: ${oneLine(line)}`)
+    cap
+  })
+  const diskAlerts = new DiskAlerts({
+    storage: orca.storage,
+    enabled: () => settings.diskAlerts,
+    take: (id) => cap.take(id, 'disk'),
+    log: (message) => logOnce(message, message)
   })
   /** Shows one alert, and writes one line for it to the plugin log with what Orca answered, so
    *  delivery can be checked (`delivered: true` means Orca handed it to the system; Focus or
    *  macOS's notification settings can still hide it). The line never starts like a beacon: the
    *  machine's name in it is on one line, after "fleetstats:". */
-  const showAlert = async (notice: AlertNotice): Promise<void> => {
+  const showAlert = async (notice: Notice): Promise<void> => {
     // What a host that Orca does not have calls itself can be its SSH alias or its address too, which are not
     // for the log.
     const about = !ssh?.keptAs(notice.id)?.only ? `"${notice.title}"` : `about ${notice.id}`
@@ -285,7 +294,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     now: wall,
     log: (message) => logOnce(message, message)
   })
-  await Promise.all([ssh?.load(), traffic.load()])
+  await Promise.all([ssh?.load(), traffic.load(), diskAlerts.load()])
   const activePoller = new FleetPoller(
     {
       run: runner.run,
@@ -310,6 +319,9 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       onMemoryLost: (event) => {
         const notice = alerts.stopped(event)
         if (notice) void showAlert(notice)
+      },
+      onDisksRead: (reading) => {
+        for (const notice of diskAlerts.see(reading)) void showAlert(notice)
       },
       log: (message) => logOnce(message.split(':')[0] ?? message, message)
     },
@@ -470,8 +482,11 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     }),
     orca.panels.handle('fleet.removeSsh', async (input) => {
       const id = idAsked(input)
+      const isOnly = activePoller.stateOf(id)?.ssh?.only
       const ok = (await ssh?.remove(id)) ?? false
       if (ok) void traffic.forget(id)
+      // One that Orca has paired is still there, with the same disks.
+      if (ok && isOnly) void diskAlerts.forget(id)
       return { ok }
     }),
     // Of any host there is, on or off, and of one that Orca does not have any more: only what it is called changes.
@@ -594,6 +609,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   const saveTimer = deps.setInterval(() => {
     deps.followZone?.()
     void traffic.save()
+    void diskAlerts.save()
   }, SAVE_MS)
   syncPublishing()
   const tickTimer = deps.setInterval(() => activePoller.tick(), TICK_MS)
@@ -642,7 +658,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       activePoller.stop()
       runner.stop()
       for (const d of disposables) d.dispose()
-      await traffic.save()
+      await Promise.all([traffic.save(), diskAlerts.save()])
     }
   }
 }

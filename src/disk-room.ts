@@ -1,0 +1,80 @@
+// Which disks of a host are nearly full. It is the only place that says so: the panel draws them in red by it, and
+// an alert is sent by it (src/disk-alerts.ts), each time from the same reading, so that both say the same at once.
+//
+// A disk is nearly full when it has less than a tenth of its room free, and less than 25 GB too. A tenth alone is a
+// lot of a large disk, and 25 GB are nearly all of a small one.
+//
+// Not every disk is judged, because some are always full and nothing is wrong. One that is not still says how much
+// room it has.
+import { SYSTEM_MAX_AGE } from './held.ts'
+import type { MachineState, VolumeReading } from './model.ts'
+
+/** It is nearly full with less than one part of this many free... */
+const PARTS = 10
+/** ...and with less than this free, in bytes. Disks are counted in units of 1000, as they are sold. */
+const LITTLE = 25e9
+/** It is out of danger with this many times that much, and not before: the room of a disk goes up and down all the
+ *  time, and around the limit it would be nearly full again and again. */
+const OUT_OF_DANGER = 1.5
+/** What is smaller than this is a partition to start from, or an image that is always full. */
+const LEAST = 2 ** 30
+/** A drive of Windows smaller than this, and that Windows is not on, is where makers leave what brings the computer
+ *  back. */
+const WINDOWS_LEAST = 32e9
+
+/** A disk of a host with how much room it has. */
+export type Disk = {
+  /** Null for the one it runs from when it is not known. */
+  name: string | null
+  /** The host runs from it. */
+  isMain: boolean
+  free: number
+  total: number
+  /** It is nearly full. */
+  low: boolean
+  /** It has room to spare. One between the two is neither, and so is one that is not judged. */
+  clear: boolean
+}
+
+/** Whether a disk is one to fill up little by little, by what is known of it. A host with an earlier version says no more
+ *  than its name and its size. */
+function isJudged({ name, totalBytes, main, readOnly }: VolumeReading, platform: string | null): boolean {
+  // Nothing can be written to it, so it is as full as it was made.
+  if (readOnly || totalBytes < LEAST) return false
+  if (main) return true
+  // Nearly always one that is plugged in, and one with the copies of Time Machine is full by design.
+  if (platform === 'darwin') return false
+  // By where it is, as "/home". What the desktop mounts as it is plugged in goes by its own name (src/linux-system.ts).
+  if (platform === 'linux') return name.startsWith('/')
+  // A large one that is plugged in by USB looks the same as one that is inside.
+  if (platform === 'win32') return totalBytes >= WINDOWS_LEAST
+  return false
+}
+
+/** The disks of a host that could be read, the one that it runs from first. `guest`: it is a WSL whose Windows is one of
+ *  the hosts (src/same-host.ts). The disk of a WSL is a file on that of its Windows: how much room it has says nothing. */
+export function disksOf({ host, system }: Pick<MachineState, 'host' | 'system'>, guest: boolean): Disk[] {
+  if (!system?.disk) return []
+  const { totalBytes, usedBytes, spaceAgeMs = 0, volumes = [] } = system.disk
+  const listed = volumes.find(({ main }) => main)
+  const isKnown = totalBytes !== null && usedBytes !== null
+  const main = isKnown ? { name: '', ...listed, main: true, totalBytes, usedBytes } : listed
+  // A paired host can go on saying for longer than this one what it read last.
+  const isNow = isKnown && spaceAgeMs <= SYSTEM_MAX_AGE.spaceMs
+  return [...(main ? [main] : []), ...volumes.filter((volume) => !volume.main)].filter((volume) => volume.totalBytes > 0).map((volume) => {
+    const { name, totalBytes: total, usedBytes: used, main: isMain = false } = volume
+    const free = Math.max(0, total - used)
+    const limit = Math.min(total / PARTS, LITTLE)
+    const judged = !guest && !host.wsl && (!isMain || isNow) && isJudged(volume, host.platform)
+    return { name: name || null, isMain, free, total, low: judged && free < limit, clear: judged && free >= OUT_OF_DANGER * limit }
+  })
+}
+
+/** Those that are nearly full, the one with the least room first. */
+export const lowOf = (disks: readonly Disk[]): Disk[] => disks.filter(({ low }) => low).sort((a, b) => a.free - b.free)
+
+/** The size of a disk, or of its room, as it is said: how many of which unit, and with how many decimals. */
+export function diskAmount(bytes: number): { value: number; digits: 0 | 1; unit: 'TB' | 'GB' | 'MB' } {
+  if (bytes >= 1e12) return { value: bytes / 1e12, digits: 1, unit: 'TB' }
+  return bytes >= 1e9 ? { value: bytes / 1e9, digits: 0, unit: 'GB' } : { value: bytes / 1e6, digits: 0, unit: 'MB' }
+}

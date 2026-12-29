@@ -381,6 +381,12 @@ export function unread(machine: MachineView, connecting = false): MachineView {
   return { ...machine, ...(connecting && { status: 'connecting' as const, online: false }), cpu: { percent: null, source: null, perCore: null, groups: null }, memory: null, system: null, health: { level: 'unknown', reasons: ['no data yet'], cpu: null, memory: null }, history: { t: [], cpu: [], mem: [] } }
 }
 
+/** How much room its disks have could not be read, and what they read and write could. */
+function withoutRoom(machine: MachineView): MachineView {
+  const { volumes, ...disk } = machine.system!.disk!
+  return { ...machine, system: { ...machine.system!, disk: { ...disk, totalBytes: null, usedBytes: null } } }
+}
+
 /** It has only been read for the last `ms`: nothing before that, as after the worker starts. */
 export function young(kind: Kind, now: number, ms: number): MachineView {
   const machine = host(kind, now)
@@ -468,6 +474,16 @@ export const SCENES = {
   batteries: (now: number, every?: number) => [{ ...KINDS.plugged, local: true, id: 'local' }, KINDS.roaming, KINDS.topped, KINDS.docked, KINDS.untold, KINDS.twoBatteries, KINDS.weak].map((kind) => host(kind, now, every)),
   /** At their limit: one that tells its programs from its system, and one that does not. */
   limit: (now: number, every?: number) => [host({ ...KINDS.limit, local: true, id: 'local' }, now, every), host({ ...KINDS.server, cpu: flat(96, 4) }, now, every)],
+  /** Disks that are nearly full: another one than the one it runs from, and that one. Then one just over the limit; one
+   *  that could not be read; and two that are always so, or say nothing: the copies of a Mac, and the disk of a WSL. */
+  disks: (now: number, every?: number) => [
+    host({ ...DESK[0]!, disks: [['Data (D:)', 991, 1_000], ['RECOVERY (E:)', 15, 16]] }, now, every),
+    host({ ...DESK[2]!, disk: [982, 1_000] }, now, every),
+    host({ ...KINDS.server, disk: [974, 1_000] }, now, every),
+    withoutRoom(host({ ...KINDS.laptop, disk: [500, 512] }, now, every)),
+    host({ ...KINDS.top, disk: [1_310, 1_995], disks: [['Copies', 7_990, 8_000]] }, now, every),
+    host({ ...KINDS.wslAlone, disk: [1_076, 1_081] }, now, every)
+  ],
   /** Every way of reading a host, and what can go wrong with SSH. */
   ssh: (now: number, every?: number) => [
     host(KINDS.windows, now, every),

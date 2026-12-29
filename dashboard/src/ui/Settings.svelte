@@ -25,7 +25,7 @@
   const { style, colors, peaks, rate, scale } = $derived(panel.prefs)
   const scales = SCALES.map((value) => ({ value, text: say(`settings.scale.${value}`), label: say(`settings.scale.${value}.label`) }))
   const units = [{ value: false, text: say('unit.celsius.short'), label: say('settings.unit.celsius') }, { value: true, text: say('unit.fahrenheit.short'), label: say('settings.unit.fahrenheit') }]
-  const shows = [{ value: false, text: say('settings.peaks.off') }, { value: true, text: say('settings.peaks.on') }]
+  const onOff = [{ value: false, text: say('settings.off') }, { value: true, text: say('settings.on') }]
   const bars = STATUS_BAR_SHOWS.map((value) => ({ value, text: say(`settings.statusBar.${value}`) }))
   /** Those whose name is being written: one that was not kept stays there while another is. */
   const naming = new SvelteSet<string>()
@@ -68,7 +68,7 @@
       {/each}
     </div>
   </section>
-  <Choice title={say('settings.peaks')} options={shows} value={peaks} onpick={(value) => panel.choose({ peaks: value })} disabled={style !== 'bars'} />
+  <Choice title={say('settings.peaks')} options={onOff} value={peaks} onpick={(value) => panel.choose({ peaks: value })} disabled={style !== 'bars'} />
   <section class="card">
     <h2>{say('settings.colors')}</h2>
     <div class="samples" role="group" aria-label={say('settings.colors')}>
@@ -85,6 +85,7 @@
   <Choice title={say('settings.statusBar')} options={bars} value={panel.statusBar} onpick={panel.bar.choose}>
     <p class="bar">{#if panel.statusBar && panel.statusBar !== 'off'}<Hint class="sample" icon="gauge" note={{ text: say(`settings.statusBar.${panel.statusBar}.sample`), why: say(`settings.statusBar.${panel.statusBar}.why`) }} />{/if}</p>
   </Choice>
+  <Choice title={say('settings.diskAlerts')} options={onOff} value={panel.diskAlerts} onpick={panel.alerts.choose} />
   <section class="card">
     <h2>{say('settings.hosts')}</h2>
     {#if hosts.length}

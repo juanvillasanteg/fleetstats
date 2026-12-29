@@ -85,6 +85,10 @@ export default {
     'alert.sentence': '{text}。',
     'alert.why': 'メモリ{level}: {why}。',
 
+    // --- an alert of a disk (src/disk-alerts.ts) -------------------------------------------------
+    'alert.disk': 'ディスクがほぼいっぱいです: 空き {free} / 全 {total}',
+    'alert.otherDisk': 'ディスクの 1 つがほぼいっぱいです: 空き {free} / 全 {total}',
+
     // --- the Orca CLI (src/cli.ts, src/poller.ts) -------------------------------------------------
     'cli.notExe': 'Windows では、設定の CLI パスはスクリプトではなく .exe である必要があります: {path}',
     'cli.cannotRun': '設定の CLI パスを実行できません: {path}',

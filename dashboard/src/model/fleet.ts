@@ -2,6 +2,7 @@
 import type { FleetThresholds, MachineView, MinuteFigure, Minutes } from '../../../src/model.ts'
 import { GAP_MS, MINUTE_MS } from '../../../src/history.ts'
 import { givenName, label, ownName } from '../../../src/host-label.ts'
+import { parentOf, type Placed } from '../../../src/same-host.ts'
 import { endsAt, known, newestIn, NOTHING, type Series } from '../charts/slots.ts'
 import { cutAt, endOf, type Past } from '../data/past.ts'
 import { say } from '../text/index.ts'
@@ -22,7 +23,7 @@ export type Fleet = {
   fahrenheit: boolean
 }
 
-export { label, ownName }
+export { label, ownName, parentOf }
 
 /** What to keep of what is written in the place of a host's name; null when that changes nothing. `called`: the one it
  *  was given, if any. Its own name, or nothing, takes that out, and it goes by its own again. */
@@ -36,17 +37,6 @@ export function nameToKeep(written: string, called: string | undefined, own: str
  *  said which hosts it has. Until then one that was added over SSH, and is a paired one now, goes by its address. */
 export const inOrca = (machine: MachineView, known: boolean): string | null =>
   known && machine.kind === 'remote' && !machine.ssh?.only && label(machine) !== machine.name ? say('host.inOrca', { name: machine.name }) : null
-
-type Placed = Pick<MachineView, 'id' | 'host'>
-
-/** The Windows computer in the fleet that `machine` is the WSL of, or null: a Linux machine with
- *  the name of a Windows one, since WSL takes Windows' name. What it reads of the hardware is
- *  that computer's, which shows it already. */
-export function parentOf<M extends Placed>(machine: Placed, machines: readonly M[]): M | null {
-  const name = machine.host.hostname?.toLowerCase()
-  if (!name || machine.host.platform !== 'linux') return null
-  return machines.find((other) => other.id !== machine.id && other.host.platform === 'win32' && other.host.hostname?.toLowerCase() === name) ?? null
-}
 
 /** The machines as they are listed: in the person's `order` (ids), and one it does not name after
  *  the machine it follows by default, which for a WSL is its Windows computer. */

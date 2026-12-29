@@ -85,6 +85,10 @@ export default {
     'alert.sentence': '{text}.',
     'alert.why': 'Память: {level} ({why}).',
 
+    // --- an alert of a disk (src/disk-alerts.ts) -------------------------------------------------
+    'alert.disk': 'Диск почти заполнен: свободно {free} из {total}',
+    'alert.otherDisk': 'Один из дисков почти заполнен: свободно {free} из {total}',
+
     // --- the Orca CLI (src/cli.ts, src/poller.ts) -------------------------------------------------
     'cli.notExe': 'В Windows путь к CLI в настройках должен указывать на файл .exe, а не на скрипт: {path}',
     'cli.cannotRun': 'Не удаётся запустить CLI по пути из настроек: {path}',

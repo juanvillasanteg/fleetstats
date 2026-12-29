@@ -85,6 +85,10 @@ export default {
     'alert.sentence': '{text}.',
     'alert.why': 'Bellek {level}: {why}.',
 
+    // --- an alert of a disk (src/disk-alerts.ts) -------------------------------------------------
+    'alert.disk': 'Diski neredeyse dolu: {free} boş, toplam {total}',
+    'alert.otherDisk': 'Disklerinden biri neredeyse dolu: {free} boş, toplam {total}',
+
     // --- the Orca CLI (src/cli.ts, src/poller.ts) -------------------------------------------------
     'cli.notExe': 'Windows’ta ayarlardaki CLI yolu bir betik değil, .exe dosyası olmalıdır: {path}',
     'cli.cannotRun': 'Ayarlardaki CLI yolu çalıştırılamıyor: {path}',

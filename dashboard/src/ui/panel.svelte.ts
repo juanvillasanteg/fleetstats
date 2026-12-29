@@ -5,6 +5,7 @@ import { SvelteMap } from 'svelte/reactivity'
 import { repository, version } from '../../../orca-plugin.json'
 import { HISTORY_WINDOW_MS } from '../../../src/history.ts'
 import type { Adapter, DayTotals, SshSetup } from '../../../src/model.ts'
+import { areDiskAlertsOn, DISK_ALERTS } from '../../../src/disk-alerts-setting.ts'
 import { statusBarShows, type StatusBarShows } from '../../../src/status-bar-shows.ts'
 import { renamed, type FleetReadyView, type FleetView } from '../data/binding.ts'
 import { coreHistory } from '../data/cores.ts'
@@ -54,6 +55,9 @@ export class Panel {
   /** What the status bar item says, in Orca too; null while it does not say. */
   readonly bar: SettingLine<StatusBarShows>
   statusBar: StatusBarShows | null = $state(null)
+  /** Whether there is an alert when a disk is nearly full, in Orca too; null while it does not say. */
+  readonly alerts: SettingLine<boolean>
+  diskAlerts: boolean | null = $state(null)
   prefs: Prefs = $state(loadPrefs(this.#store))
   view: FleetView | null = $state.raw(null)
   now = $state(0)
@@ -264,6 +268,7 @@ export class Panel {
     this.#ssh = sshLine(orca)
     this.unit = orcaSetting(orca.settings, 'fahrenheit', (value) => value === true, (fahrenheit) => (this.#unit = fahrenheit))
     this.bar = orcaSetting(orca.settings, 'statusBar', statusBarShows, (shows) => (this.statusBar = shows))
+    this.alerts = orcaSetting(orca.settings, DISK_ALERTS, areDiskAlertsOn, (on) => (this.diskAlerts = on))
     this.#feed = openFeed(orca, this.#watching(), (view, now, back) => {
       this.#cores.record(view.machines)
       this.#expect(view)
@@ -375,6 +380,7 @@ export class Panel {
     this.settings = true
     // Nothing else says so when it has changed and Orca has not told.
     this.bar.check()
+    this.alerts.check()
     this.#ssh.setup().then(({ chosen }) => (this.chosen = chosen), () => (this.chosen = []))
     if (this.#orcaVersion === null) void this.#feed.orcaVersion().then((version) => (this.#orcaVersion = version))
   }

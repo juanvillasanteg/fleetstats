@@ -38,8 +38,10 @@ import {
 import { clipText, isPluginKey, TEXT_LIMITS } from './bounds.ts'
 import type { CommandResult, CommandRunner } from './cli.ts'
 import type { DailyTraffic } from './daily-traffic.ts'
+import type { DisksRead } from './disk-alerts.ts'
+import { disksOf } from './disk-room.ts'
 import { problemOf, type RemoteReader } from './ssh.ts'
-import { hasNoPlugin, isSameHost, isSameName, type Known } from './same-host.ts'
+import { hasNoPlugin, isSameHost, isSameName, parentOf, type Known } from './same-host.ts'
 import { isAdded, type Chosen } from './ssh-hosts.ts'
 import { MAC_FIGURES_MAX_AGE_MS, memoryElevated, memoryReasons, memorySummary, type HealthSettings, type MemoryRules } from './health.ts'
 import { LongCoreRing, MAX_CORES_KEPT } from './core-history.ts'
@@ -185,6 +187,8 @@ export type PollerDeps = {
   onMemoryReading?: (reading: MemoryReading) => void
   /** The reading that carries a machine's memory stopped arriving while that memory was elevated. */
   onMemoryLost?: (event: LostEvent) => void
+  /** The disks of a machine in each new reading of it that has any. */
+  onDisksRead?: (reading: DisksRead) => void
   /** When this computer's newest process list was taken (worker clock); null before the first. */
   localProcessesAt?: () => number | null
   log?: (message: string) => void
@@ -1627,9 +1631,19 @@ export class FleetPoller {
       // This computer's memory reading arrives with each sample (a remote's, with each beacon and
       // diagnostics read: judgeBeacons, diagReading).
       if (slot.kind === 'local') this.localReading(slot, now)
+      this.disksRead(slot)
     }
     if (!wasWatched && slot.watch) this.hurryAlertFeed(slot, now)
     slot.history.trim(now)
+  }
+
+  /** Hands on the disks of a machine as they are in a new reading of it, which is what the panel gets too: never of
+   *  one that is old, nor of the lines that a paired one wrote before its newest. */
+  private disksRead(slot: Slot): void {
+    const { state } = slot
+    if (!state.online || !state.system?.disk) return
+    const isGuest = parentOf(state, [...this.slots.values()].map((one) => one.state)) !== null
+    this.deps.onDisksRead?.({ id: slot.id, name: this.alertName(slot), disks: disksOf(state, isGuest) })
   }
 
   /** Adds a reading to a machine's history. One read faster than HISTORY_MIN_STEP_MS after the

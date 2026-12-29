@@ -714,15 +714,15 @@ export const VOLUME_NAME_MAX = 40
 export const GPU_NAME_MAX = 64
 
 /** One volume's reading from its statfs figures, or null for figures out of shape. */
-export function volumeOf(name: string, s: { bsize: number; blocks: number; bavail: number } | null, main = false): VolumeReading | null {
+export function volumeOf({ name, main, readOnly }: Omit<VolumePlace, 'path'>, s: { bsize: number; blocks: number; bavail: number } | null): VolumeReading | null {
   const space = diskSpaceOf(s)
   if (!space || !name) return null
-  return { name: name.slice(0, VOLUME_NAME_MAX), totalBytes: space.total, usedBytes: space.used, ...(main ? { main: true } : {}) }
+  return { name: name.slice(0, VOLUME_NAME_MAX), totalBytes: space.total, usedBytes: space.used, ...(main && { main }), ...(readOnly && { readOnly }) }
 }
 
 /** A place to read a disk's space at: where it is mounted, and its name; on Linux, the ZFS pool
- *  it is (whose space `zfs list` gives). */
-export type VolumePlace = { path: string; name: string; main?: boolean; pool?: string }
+ *  it is (whose space `zfs list` gives), and whether nothing can be written to it. */
+export type VolumePlace = { path: string; name: string; main?: boolean; pool?: string; readOnly?: true }
 /** statfs that does not hold the worker while a disk answers (fs.promises.statfs). */
 export type StatFsAsync = (path: string) => Promise<{ bsize: number; blocks: number; bavail: number } | null>
 
@@ -791,7 +791,7 @@ export async function readVolumes(
       slow.delete(place.path)
       if (!got.done) slow.add(place.path)
       try {
-        const v = got.done ? volumeOf(place.name, got.value, place.main === true) : null
+        const v = got.done ? volumeOf(place, got.value) : null
         if (v) out.push(v)
       } catch {
         // Figures out of shape: left out.

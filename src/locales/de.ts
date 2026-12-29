@@ -85,6 +85,10 @@ export default {
     'alert.sentence': '{text}.',
     'alert.why': 'Speicher {level}: {why}.',
 
+    // --- an alert of a disk (src/disk-alerts.ts) -------------------------------------------------
+    'alert.disk': 'Das Laufwerk ist fast voll: {free} von {total} frei',
+    'alert.otherDisk': 'Eines der Laufwerke ist fast voll: {free} von {total} frei',
+
     // --- the Orca CLI (src/cli.ts, src/poller.ts) -------------------------------------------------
     'cli.notExe': 'Der CLI-Pfad in den Einstellungen muss unter Windows eine .exe sein, kein Skript: {path}',
     'cli.cannotRun': 'Der CLI-Pfad in den Einstellungen lässt sich nicht ausführen: {path}',

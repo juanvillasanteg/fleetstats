@@ -101,8 +101,9 @@ export type DayTotals = {
  *  disks; on Windows the PhysicalDisk counters' total. */
 /** One of a machine's local volumes: a mounted filesystem (a Mac's volumes, Linux's mounts) or a
  *  fixed drive (Windows), named as the machine shows it, with its size and what is used of it as
- *  `df` counts. `main` marks the one the machine runs from (DiskReading's own figures). */
-export type VolumeReading = { name: string; totalBytes: number; usedBytes: number; main?: boolean }
+ *  `df` counts. `main` marks the one the machine runs from (DiskReading's own figures), and `readOnly`
+ *  one that nothing can be written to, which only Linux lists. */
+export type VolumeReading = { name: string; totalBytes: number; usedBytes: number; main?: boolean; readOnly?: true }
 
 export type DiskReading = {
   /** The volume's size, and what is used of it: size minus what is available to this user, as

@@ -40,3 +40,14 @@ export function isSameHost(added: Known, paired: Known): boolean {
   const alike = isSameName(own.hostname, theirs.hostname) && own.platform === theirs.platform
   return alike && added.startedAt !== null && paired.startedAt !== null && Math.abs(added.startedAt - paired.startedAt) <= SAME_START_MS
 }
+
+export type Placed = Pick<MachineState, 'id' | 'host'>
+
+/** The Windows computer in the fleet that `machine` is the WSL of, or null: a Linux machine with
+ *  the name of a Windows one, since WSL takes Windows' name. What it reads of the hardware is
+ *  that computer's, which shows it already. */
+export function parentOf<M extends Placed>(machine: Placed, machines: readonly M[]): M | null {
+  const name = machine.host.hostname?.toLowerCase()
+  if (!name || machine.host.platform !== 'linux') return null
+  return machines.find((other) => other.id !== machine.id && other.host.platform === 'win32' && other.host.hostname?.toLowerCase() === name) ?? null
+}

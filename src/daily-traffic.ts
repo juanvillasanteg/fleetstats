@@ -31,11 +31,10 @@
 // only Orca is, nothing, because the counters have it. Orca writes it whole or not at all. If it cannot
 // understand it any more it is empty, and the days begin again; if it only does not answer, nothing is written
 // until it has. A host is taken out when the person takes it out, and never for not being known just now.
-import { createHash } from 'node:crypto'
-import type { OrcaWorkerApi } from 'orca/worker'
-import { isEnvironmentId, lastEntries } from './bounds.ts'
+import { lastEntries } from './bounds.ts'
 import { DAYS_TOLD, dayOf } from './days.ts'
 import { GAP_MS } from './history.ts'
+import { Kept, markOf, type Store } from './kept.ts'
 import type { Counted, DayTotals } from './model.ts'
 import { record } from './parse.ts'
 
@@ -74,9 +73,6 @@ function between(from: Seen, to: Seen): Moved | null {
   // Of some seconds around midnight it is not worth asking.
   return dayOf(since) === day || lasted <= GAP_MS ? { day, rx, tx } : null
 }
-
-/** What tells a name from another, without having it. */
-const markOf = (name: string): string => createHash('sha256').update(name).digest('hex').slice(0, 8)
 
 const isAmount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0
 
@@ -141,7 +137,7 @@ class Count {
 }
 
 export type DailyTrafficDeps = {
-  storage: Pick<OrcaWorkerApi['storage'], 'get' | 'set'>
+  storage: Store
   /** The clock of this computer, whose days they are. */
   now: () => number
   log: (message: string) => void
@@ -150,17 +146,20 @@ export type DailyTrafficDeps = {
 export class DailyTraffic {
   private readonly deps: DailyTrafficDeps
   private readonly counts = new Map<string, Count>()
-  /** What was kept has been read. Until then nothing is written, which would take its place. */
-  private read = false
-  /** The hosts that were forgotten, for what was kept of them not to come back if it is only read later. */
-  private readonly gone = new Set<string>()
-  /** There is something that is not written. */
-  private changed = false
-  /** One thing after another. */
-  private turn: Promise<void> = Promise.resolve()
+  private readonly kept: Kept
 
   constructor(deps: DailyTrafficDeps) {
     this.deps = deps
+    this.kept = new Kept({
+      storage: deps.storage,
+      key: KEY,
+      take: (id, count) => {
+        const { days, from } = record(count)
+        this.countOf(id).resume(daysIn(days), seenIn(from))
+      },
+      give: () => [...this.counts].map(([id, { days, from }]) => [id, { days: [...days].map(([day, [rx, tx]]) => [day, rx, tx]), from }]),
+      failed: () => deps.log('the traffic of each day could not be read or written')
+    })
   }
 
   today(): number {
@@ -172,7 +171,7 @@ export class DailyTraffic {
     if (!netCount) return
     const { of, rx, tx, at } = netCount
     this.countOf(id).see({ who: who && markOf(who), of: markOf(of), rx, tx, when: this.deps.now(), up: uptimeSec }, at)
-    this.changed = true
+    this.kept.touch()
   }
 
   /** What it has moved each day; null while nothing has been counted. */
@@ -187,56 +186,26 @@ export class DailyTraffic {
     if (!count) return
     this.counts.delete(id)
     if (!this.counts.has(to)) this.counts.set(to, count)
-    this.changed = true
+    this.kept.touch()
   }
 
   /** The person does not want host `id` read any more: what it had goes, here and in the store. */
   forget(id: string): Promise<void> {
-    this.gone.add(id)
     this.counts.delete(id)
-    this.changed = true
-    return this.save()
+    return this.kept.forget(id)
   }
 
-  /** Reads what was kept. What cannot be read now is read before anything is written. */
   load(): Promise<void> {
-    return this.next(() => this.resume())
+    return this.kept.load()
   }
 
   save(): Promise<void> {
-    return this.next(() => this.write())
-  }
-
-  private next(job: () => Promise<void>): Promise<void> {
-    this.turn = this.turn.then(job).catch(() => {
-      this.changed = true
-      this.deps.log('the traffic of each day could not be read or written')
-    })
-    return this.turn
+    return this.kept.save()
   }
 
   private countOf(id: string): Count {
     let count = this.counts.get(id)
     if (!count) this.counts.set(id, (count = new Count()))
     return count
-  }
-
-  private async resume(): Promise<void> {
-    if (this.read) return
-    const kept = record(await this.deps.storage.get(KEY))
-    this.read = true
-    for (const [id, count] of Object.entries(kept)) {
-      if (!isEnvironmentId(id) || this.gone.has(id)) continue
-      const { days, from } = record(count)
-      this.countOf(id).resume(daysIn(days), seenIn(from))
-    }
-  }
-
-  private async write(): Promise<void> {
-    await this.resume()
-    if (!this.changed) return
-    // Before it is written: a reading can come meanwhile.
-    this.changed = false
-    await this.deps.storage.set(KEY, Object.fromEntries([...this.counts].map(([id, { days, from }]) => [id, { days: [...days].map(([day, [rx, tx]]) => [day, rx, tx]), from }])))
   }
 }
