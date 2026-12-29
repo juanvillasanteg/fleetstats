@@ -12,8 +12,8 @@
 //             and used = size − what is free to this user;
 //             `disk` about every 20 s: bytes read and written per second over every physical
 //             disk, from the PhysicalDisk counters' cumulative totals
-//   (the battery, the GPU and the thermal zone about every 5 s instead while a panel shows this
-//   computer, and the battery while it shows any)
+//   (the battery, the GPU and the thermal zone at the pace of a panel that shows this computer instead,
+//   from 5 s up, and the battery every 5 s for one that has to know when it is unplugged: Showing)
 //   GPU       `gpu` about every 30 s, which tells of all there are in one answer: the first is the one
 //             with the most memory of its own. What is kept for one in the processor counts only when no
 //             other has any. Its utilisation between two requests, from the "GPU Engine" counters (none before
@@ -319,7 +319,7 @@ export function parseBatteryAnswer(answer: unknown): BatteryReading | null {
     source: line === 1 ? 'ac' : line === 0 ? 'battery' : null,
     minutesRemaining: minutes !== null && minutes <= MAX_MINUTES ? minutes : null
   }
-  if (own === false) return { ...battery, own }
+  if (own === false) return battery
   const wear = wearOf(isCount(full) && isCount(design) ? { now: full / 1_000, new: design / 1_000, unit: 'Wh' } : null, Array.isArray(cycles) ? cycles : [])
   return withWatts({ ...battery, ...(wear && { wear }) }, typeof rate === 'number' ? rate / 1_000 : null)
 }

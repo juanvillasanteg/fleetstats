@@ -859,6 +859,7 @@ describe('temperatures (the SMC)', () => {
   test('at the pace of a panel that is slower than that', async () => {
     const mac = withWatts()
     assert.deepEqual(await readsIn(mac, 0, 60_000, { pace: 10_000 }), [6, 6])
+    assert.deepEqual(await readsIn(withWatts(), 0, 60_000, { pace: 10_000, every: 4_998 }), [7, 7], 'with a reading that begins a little sooner than the one before did')
   })
 
   test('while a panel shows another host, what powers it is asked as often, and the battery is read again once that is another', async () => {
@@ -878,11 +879,19 @@ describe('temperatures (the SMC)', () => {
     const asked = mac.asked.power
     for (let t = 41_000; t < 45_000; t += 1_000) await source(t)
     assert.equal(mac.asked.power, asked, 'not with every reading')
-    // One with no battery is asked once a minute, as ever, whatever it says.
-    for (const battery of [NO_BATTERY, null]) {
-      const desktop = withWatts({ battery })
-      for (let t = 0; t < 55_000; t += WATCHED_CADENCE_MS) await desktop.read({ t }, { power: true })
-      if (battery) assert.equal(desktop.asked.power, 1)
+    // One with no battery is asked once a minute, as ever.
+    const desktop = withWatts({ battery: NO_BATTERY })
+    for (let t = 0; t < 55_000; t += WATCHED_CADENCE_MS) await desktop.read({ t }, { power: true })
+    assert.equal(desktop.asked.power, 1)
+  })
+
+  test('it is known with the first reading after it is unplugged, though that begins a little sooner than the one before did', async () => {
+    const mac = withWatts()
+    const step = WATCHED_CADENCE_MS - 2
+    for (let i = 0; i < 4; i += 1) {
+      mac.state.battery = i % 2 ? ON_BATTERY : PLUGGED
+      const { battery } = await mac.read({ t: i * step }, { power: true })
+      assert.equal(battery?.source, i % 2 ? 'battery' : 'ac', `reading ${i}`)
     }
   })
 

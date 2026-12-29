@@ -7,7 +7,6 @@ import { isSure } from '../../src/same-host.ts'
 import { givenName } from '../../src/host-label.ts'
 import { addressOf, isSameTo, sshToIn } from '../../src/ssh-to.ts'
 import { renamed } from '../src/data/binding.ts'
-import type { Power } from '../src/model/energy.ts'
 import { onWindows } from '../src/model/ssh.ts'
 import type { StatusBarShows } from '../../src/status-bar-shows.ts'
 import { loadsAt, SixHours } from './six-hours.ts'
@@ -19,7 +18,9 @@ import { adaptersOf, ALIASES, gpusOf, healthOf, host, KINDS, PROBLEMS, processes
 export const TRIES = ['same', 'other', 'unsure', 'trying', ...PROBLEMS] as const
 export type Try = (typeof TRIES)[number]
 
-export const POWERS = ['ac', 'battery', 'none'] as const satisfies readonly Power[]
+/** What can power this computer. */
+export const POWERS = ['ac', 'battery'] as const
+export type Power = (typeof POWERS)[number]
 
 export type FakeOptions = {
   scene?: Scene
@@ -58,11 +59,7 @@ export type FakeOrca = ReturnType<typeof fakeOrca>
 
 /** The hosts with this computer powered so. */
 function poweredBy(machines: readonly MachineView[], by: Power): MachineView[] {
-  const batteryOf = (now: BatteryReading | null): BatteryReading | null => {
-    if (by === 'unknown') return null
-    if (by === 'none') return { present: false, percent: null, state: null, source: 'ac', minutesRemaining: null }
-    return { ...(now?.present ? now : { percent: 61 }), present: true, source: by, state: by === 'ac' ? 'charging' : 'discharging', minutesRemaining: null } as BatteryReading
-  }
+  const batteryOf = (now: BatteryReading | null): BatteryReading => ({ ...(now?.present ? now : { percent: 61 }), present: true, source: by, state: by === 'ac' ? 'charging' : 'discharging', minutesRemaining: null })
   return machines.map((machine) => (machine.kind === 'local' && machine.system ? { ...machine, system: { ...machine.system, battery: batteryOf(machine.system.battery) } } : machine))
 }
 

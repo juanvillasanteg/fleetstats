@@ -209,9 +209,6 @@ export type SpeedReading = {
 export type BatteryReading = {
   /** False on a machine without a battery (a desktop): the other battery fields are then null. */
   present: boolean
-  /** False where it is not a battery of the computer's own, or not only: a UPS, or one that a virtual machine makes
-   *  up. That of WSL is as its own, because it is as that of its Windows. Never in a beacon. */
-  own?: false
   percent: number | null
   state: 'charging' | 'discharging' | 'charged' | 'not-charging' | null
   /** `ac` (AC power), `battery`, or `ups`; null when pmset did not say. */

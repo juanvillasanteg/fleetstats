@@ -44,7 +44,7 @@ export type Place = { host: string; part: Part }
 
 export const lookOf = ({ style, colors, peaks }: Pick<Prefs, 'style' | 'colors' | 'peaks'>): Look => ({ style, heat: BY_HEIGHT.has(colors), peaks: peaks && style === 'bars' })
 
-export const DEFAULTS: Prefs = { style: 'bars', peaks: false, colors: 'blue', rate: 2_000, saving: 'battery', minutes: 30, cores: 'graphs', scale: 'machine', sort: 'cpu', order: [], hosts: 1, page: null, panel: null }
+export const DEFAULTS: Prefs = { style: 'bars', peaks: false, colors: 'blue', rate: 2_000, saving: 'never', minutes: 30, cores: 'graphs', scale: 'machine', sort: 'cpu', order: [], hosts: 1, page: null, panel: null }
 
 const KEY = 'fleetstats:panel'
 

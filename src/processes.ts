@@ -14,7 +14,8 @@
 //       every user's processes, which `footprint` and `vmmap` cannot without root. Its first
 //       sample costs about 2 s of CPU, each later one about 0.3 s (1,000 processes), whatever is
 //       asked of it; so it runs as a stream, slowly (every 120 s) for the published list, and fast
-//       (every 5 s) only while a panel keeps asking for this computer's list.
+//       (every 5 s, or at the pace of the panel when that is slower) only while one keeps asking for
+//       this computer's list.
 //
 // Both are joined on pid. A footprint from a `top` sample taken before the process started (a
 // pid reused since) is not used. No path, argument or process title is read at all, so none can

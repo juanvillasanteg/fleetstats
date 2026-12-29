@@ -6,10 +6,9 @@ import type { Browser, Frame, Locator, Page } from 'playwright-core'
 import type { BatteryReading, MachineView } from '../../src/model.ts'
 import { AT_ONCE, launch, ORIGIN, resize, serve, show, type Shown } from './browser.ts'
 import { BY_HEIGHT, COLORS, DEFAULTS, STYLES } from '../src/data/prefs.ts'
-import type { Power } from '../src/model/energy.ts'
 import { PARTS } from '../src/model/host.ts'
 import { clock } from '../src/text/figures.ts'
-import { TRIES, type FakeOrca } from './fake-orca.ts'
+import { TRIES, type FakeOrca, type Power } from './fake-orca.ts'
 import { COVER, FONT, open as openMedia, pixelsOf } from './media.ts'
 import { after, before, describe, test } from './parts.ts'
 import { ALIASES, PROBLEMS, SCENES, type Scene } from './samples.ts'
@@ -30,10 +29,9 @@ after(() => browser.close())
 const PREFS = 'fleetstats:panel'
 /** Every palette, and in bars that of the greys with the peaks over them too, which has other tones then. */
 const tonesOf = (style: string): { colors: (typeof COLORS)[number]; peaks: boolean }[] => [...COLORS.map((colors) => ({ colors, peaks: false })), ...(style === 'bars' ? [{ colors: 'grey' as const, peaks: true }] : [])]
-/** Runs `use` on a panel of its own, with no animations unless `calm` is false. It does not save energy unless a test is
- *  of that: this computer is a laptop on its battery, and there would be a reading every 10 s. */
+/** Runs `use` on a panel of its own, with no animations unless `calm` is false. */
 async function on(shown: Shown, use: (page: Page) => Promise<void>, from = browser): Promise<void> {
-  const page = await show(from, { calm: true, ...shown, prefs: { ...shown.prefs, [PREFS]: { saving: 'never', ...(shown.prefs?.[PREFS] as object | undefined) } } })
+  const page = await show(from, { calm: true, ...shown })
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(String(error)))
   try {
@@ -806,13 +804,13 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       }
     }))
 
-  /** This computer is unplugged or plugged in, has no battery, or does not say. */
+  /** This computer is unplugged or plugged in, with time for what should not happen. */
   const power = async (page: Page, by: Power): Promise<void> => {
     await page.evaluate((by) => window.fake.power(by), by)
-    await drawn(page)
+    await later(page)
   }
-  /** One that saves energy on its battery, as it does until something else is chosen. */
-  const onBattery = (shown: Shown = {}): Shown => having({ live: false, power: 'battery', ...shown }, { saving: 'battery' })
+  /** One that saves energy on its battery, and is on it. */
+  const onBattery = (shown: Shown = {}): Shown => having({ live: false, clock: true, power: 'battery', ...shown }, { saving: 'battery' })
   const pace = async (page: Page): Promise<number> => ((await watched(page)) as { intervalMs: number }).intervalMs
   const SAVES = 'Saving energy: every 10\u00a0s'
   const rateCard = (page: Page): Locator => page.locator('[data-layer="settings"] .card', { has: page.getByRole('group', { name: 'Refresh rate' }) })
@@ -833,14 +831,14 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       }
       assert.equal((await saved(page)).rate, 500)
       // Another host on its battery is not this one.
-      await power(page, 'none')
+      await power(page, 'ac')
       await page.evaluate(() => window.fake.change((machines) => machines.map((machine, i) => (i === 2 ? { ...machine, system: { ...machine.system!, battery: { present: true, percent: 40, state: 'discharging', source: 'battery', minutesRemaining: null } } } : machine))))
-      await drawn(page)
+      await later(page)
       assert.equal(await pace(page), 500)
     }))
 
   test('a page and a panel go as slowly, with no leaf of their own, and ask for the processes as seldom', async () => {
-    await on({ ...onBattery(), clock: 'stopped' }, async (page) => {
+    await on(onBattery({ clock: 'stopped' }), async (page) => {
       await page.locator('.host[data-id="local"] button').first().click()
       await page.locator('[data-layer="page"]').waitFor()
       assert.deepEqual(await watched(page), { id: 'local', intervalMs: 10_000, power: true })
@@ -848,12 +846,6 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       const before = await asked(page)
       await page.clock.runFor(30_000)
       assert.equal((await asked(page)) - before, 3)
-      // Another list waits to be drawn with all the rest.
-      await count(page, '[data-layer="page"]')
-      await page.clock.runFor(10_000)
-      assert.deepEqual([(await asked(page)) - before, await page.evaluate(() => window.changes)], [4, 0])
-      await read(page)
-      assert.notEqual(await page.evaluate(() => window.changes), 0)
       await card(page, 'cpu').first().click()
       await sheet(page).waitFor()
       assert.equal(await sheet(page).locator('.icon.leaf').count(), 0)
@@ -864,7 +856,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await read(page)
       assert.equal((await asked(page, 'fleet.cores')) - cores, 2)
     })
-    await on(having({ live: false, power: 'ac', clock: 'stopped' }, { saving: 'battery', page: 'local', panel: { host: 'local', part: 'cpu' } }), async (page) => {
+    await on(having(onBattery({ power: 'ac', clock: 'stopped' }), { page: 'local', panel: { host: 'local', part: 'cpu' } }), async (page) => {
       await later(page)
       const before = await asked(page, 'fleet.cores')
       await read(page)
@@ -884,7 +876,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         assert.equal(await rateCard(page).locator('h2 .icon.leaf').count(), 1)
         // A heading is read with all that is in it.
         assert.equal(await page.getByRole('heading', { name: /^Refresh rate every 10\s?s ?\. Saving energy\./ }).count(), 1)
-        assert.equal(await rateCard(page).getByTitle(/^Saving energy\. The history and the alerts/).count(), 1)
+        assert.equal(await rateCard(page).getByTitle(/^Saving energy\. The averages are the same\./).count(), 1)
         assert.equal(await group.locator('button:disabled').count(), 7)
         assert.deepEqual((await choices(page, 'Refresh rate')).filter((text) => text.endsWith('true')).map(plain), ['2 s true'])
         assert.deepEqual((await choices(page, 'Save energy')), ['Never false', 'On battery true', 'Always false'])
@@ -923,57 +915,6 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await page.locator('.icon.leaf').waitFor()
       assert.equal(await pace(page), 10_000)
     }))
-
-  test('with no battery there is nothing to choose of one, and it is as never', () =>
-    on(onBattery({ power: 'none' }), async (page) => {
-      await pressSettings(page)
-      assert.deepEqual(await choices(page, 'Save energy'), ['Never true', 'Always false'])
-      assert.equal(await pace(page), 2_000)
-      await saveBy(page, 'Always').click()
-      assert.deepEqual([await choices(page, 'Save energy'), await pace(page)], [['Never false', 'Always true'], 10_000])
-      await saveBy(page, 'Never').click()
-      assert.equal(await pace(page), 2_000)
-    }))
-
-  test('what is kept does not change because there is no battery: with one, it saves energy by itself', () =>
-    // Nothing has been chosen yet.
-    on(having({ live: false, power: 'none' }, { saving: undefined }), async (page) => {
-      await pressSettings(page)
-      assert.deepEqual(await choices(page, 'Save energy'), ['Never true', 'Always false'])
-      await page.getByRole('button', { name: 'Lines', exact: true }).click()
-      assert.deepEqual([(await saved(page)).style, (await saved(page)).saving], ['lines', 'battery'])
-      const before = await placesOf(page, '[data-layer="settings"] .card')
-      await power(page, 'battery')
-      assert.equal(await pace(page), 10_000)
-      assert.deepEqual(await choices(page, 'Save energy'), ['Never false', 'On battery true', 'Always false'])
-      // Then it does not say for a while, which is not to have none.
-      await power(page, 'unknown')
-      assert.equal(await pace(page), 10_000)
-      assert.deepEqual(await choices(page, 'Save energy'), ['Never false', 'On battery true', 'Always false'])
-      assert.deepEqual(await placesOf(page, '[data-layer="settings"] .card'), before)
-    }))
-
-  test('until it is known whether there is a battery there is all to choose from, and nothing comes, goes or moves as it is', async () => {
-    for (const by of ['none', 'ac', 'battery'] as const) {
-      await on(onBattery({ power: 'unknown', width: 264 }), async (page) => {
-        await pressSettings(page)
-        const shown = async (): Promise<unknown> => [await choices(page, 'Save energy'), await placesOf(page, '[data-layer="settings"] :is(.card, .segments, .segments button)')]
-        const before = await shown()
-        assert.deepEqual(await choices(page, 'Save energy'), ['Never false', 'On battery true', 'Always false'])
-        assert.equal(await pace(page), 2_000)
-        await power(page, by)
-        assert.deepEqual(await shown(), before, by)
-        assert.equal(await pace(page), by === 'battery' ? 10_000 : 2_000)
-        if (by !== 'none') return
-        const cards = await placesOf(page, '[data-layer="settings"] .card')
-        await page.keyboard.press('Escape')
-        await page.locator('[data-layer="settings"]').waitFor({ state: 'detached' })
-        await pressSettings(page)
-        assert.deepEqual(await choices(page, 'Save energy'), ['Never true', 'Always false'], 'and the next time, what there is')
-        assert.deepEqual(await placesOf(page, '[data-layer="settings"] .card'), cards)
-      })
-    }
-  })
 
   test('the leaf takes no room from the time, from the title or from what is said beside it, at any width', () =>
     on(onBattery(), async (page) => {
@@ -7076,7 +7017,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('how many hosts there are is all that is kept of them for the next time', () =>
     on({ live: false }, async (page) => {
-      assert.deepEqual([await saved(page), await page.evaluate(() => Object.keys(localStorage))], [{ ...DEFAULTS, saving: 'never', hosts: 3 }, [PREFS]])
+      assert.deepEqual([await saved(page), await page.evaluate(() => Object.keys(localStorage))], [{ ...DEFAULTS, hosts: 3 }, [PREFS]])
       await page.evaluate(() => window.fake.change((machines) => machines.slice(0, 2)))
       assert.equal((await saved(page)).hosts, 2)
     }))

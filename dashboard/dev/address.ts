@@ -9,7 +9,7 @@
 //   page    the id of the host whose page is open
 //   part    the component whose panel is open over that page; over the overview when its host is
 //           said with `host` instead
-//   power   ac, battery or none: what powers this computer, when it is not as its scene has it
+//   power   ac or battery: what powers this computer, when it is not as its scene has it
 //   style, colors, rate, saving, minutes, cores, scale, sort, order
 //           what a person chooses in the panel, when it is not what it starts with (prefs.ts)
 //   peaks=1 how high each bar got is drawn over it
@@ -29,8 +29,7 @@
 //           many hosts as there are
 import { statusBarShows, type StatusBarShows } from '../../src/status-bar-shows.ts'
 import { DEFAULTS, loadPrefs, type Prefs } from '../src/data/prefs.ts'
-import type { Power } from '../src/model/energy.ts'
-import { POWERS, TRIES, type FakeOptions, type Try } from './fake-orca.ts'
+import { POWERS, TRIES, type FakeOptions, type Power, type Try } from './fake-orca.ts'
 import { SCENES, type Scene } from './samples.ts'
 import type { Theme } from './themes.ts'
 

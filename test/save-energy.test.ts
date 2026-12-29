@@ -15,13 +15,13 @@ import { SshFailure } from '../src/ssh.ts'
 import { createFleetBinding, type FleetOrca, type FleetReadyView } from '../dashboard/src/data/binding.ts'
 import { coreHistory } from '../dashboard/src/data/cores.ts'
 import { DEFAULTS, loadPrefs } from '../dashboard/src/data/prefs.ts'
-import { chosenOf, isSaving, paceFor, powerNow, SAVING_MS, savingsFor, type Power, type Saving } from '../dashboard/src/model/energy.ts'
+import { isOnBattery, isSaving, paceFor, SAVING_MS, type Saving } from '../dashboard/src/model/energy.ts'
 import { seriesOf, type Fleet } from '../dashboard/src/model/fleet.ts'
 import { divide, plainSpec } from '../dashboard/src/model/graph.ts'
 import { summaryOf } from '../dashboard/src/model/history.ts'
 import { asideOf } from '../dashboard/src/model/story.ts'
 import type { ProcessAnswer } from '../dashboard/src/model/processes.ts'
-import { dice, diagnosticsFor, envelope, FakeCli, FakeTime, flush, gaps, localSample, machineOf, okResult, timeoutResult } from './helpers.ts'
+import { dice, diagnosticsFor, envelope, errorResult, FakeCli, FakeTime, flush, gaps, localSample, machineOf, okResult, timeoutResult } from './helpers.ts'
 
 const START = Date.UTC(2027, 0, 15, 8, 0, 3)
 const KEY = 'example-owner.fleetstats'
@@ -49,6 +49,8 @@ async function world({ seed = 1, battery: how = {}, gpu = false, lists = false }
   const asked: Record<'battery' | 'gpu' | 'list' | 'sshList', number[]> = { battery: [], gpu: [], list: [], sshList: [] }
   /** Hosts that do not answer. */
   const lost = new Set<string>()
+  /** What Orca knows: its hosts, unless it cannot say them just now, and which are without the plugin. */
+  const known = { paired: [...PAIRED, { id: OVER_SSH, name: 'Over SSH', runtimeId: 'rt-ssh' }], fails: false, without: new Set(['env-basic']) }
 
   const files = (path: string): string | null => {
     const name = path.slice(SYS_POWER_SUPPLY_PATH.length + 1)
@@ -104,9 +106,9 @@ async function world({ seed = 1, battery: how = {}, gpu = false, lists = false }
   }
   const answerTo = (args: string[]): string => {
     const id = machineOf(args)
-    if (args[0] === 'environment') return envelope({ environments: [...PAIRED, { id: OVER_SSH, name: 'Over SSH', runtimeId: 'rt-ssh' }] }, { runtimeId: 'rt-here' })
+    if (args[0] === 'environment') return envelope({ environments: known.paired }, { runtimeId: 'rt-here' })
     if (args[0] === 'diagnostics') return diagnosticsFor({ collectedAt: time.now() + (id === 'local' ? 0 : SKEW), runtimeId: id === 'local' ? 'rt-here' : id })
-    if (args[1] === 'list') return envelope({ plugins: id === 'env-basic' ? [] : [{ pluginKey: KEY, status: 'running', isDev: false }] })
+    if (args[1] === 'list') return envelope({ plugins: known.without.has(id) ? [] : [{ pluginKey: KEY, status: 'running', isDev: false }] })
     return args[1] === 'logs' ? logOf(id) : envelope(null)
   }
 
@@ -114,6 +116,7 @@ async function world({ seed = 1, battery: how = {}, gpu = false, lists = false }
     const isLost = lost.has(machineOf(args))
     const ms = isLost ? 15_000 : 250 + chance(900)
     await later(ms)
+    if (known.fails && args[0] === 'environment') return errorResult('unavailable', 'not just now')
     return isLost ? timeoutResult() : okResult(answerTo(args), ms)
   })
 
@@ -176,13 +179,13 @@ async function world({ seed = 1, battery: how = {}, gpu = false, lists = false }
 
   /** A panel, as far as this goes: what ui/panel.svelte.ts does with every reading and every choice. */
   function open({ rate = DEFAULTS.rate, saving = DEFAULTS.saving, host = null as string | null } = {}) {
-    let power: Power = 'unknown'
+    let onBattery = false
     let told = ''
     const draws: { at: number; view: FleetReadyView }[] = []
     /** Every pace there has been, and since when. */
     const paces: { at: number; ms: number }[] = []
     const cores = coreHistory()
-    const watching = () => ({ id: host, intervalMs: paceFor(rate, isSaving(saving, power)), ...(saving === 'battery' && { power: true }) })
+    const watching = () => ({ id: host, intervalMs: paceFor(rate, isSaving(saving, onBattery)), ...(saving === 'battery' && { power: true }) })
     const binding = createFleetBinding({ plugin }, { ...time, now: time.now, isVisible: () => true, onVisibilityChange: () => () => {}, view: watching })
     function tell(): void {
       const { intervalMs } = watching()
@@ -195,7 +198,7 @@ async function world({ seed = 1, battery: how = {}, gpu = false, lists = false }
     paces.push({ at: time.now(), ms: watching().intervalMs })
     binding.subscribe((view) => {
       if (!view.ready) return
-      power = powerNow(view.machines, power)
+      onBattery = isOnBattery(view.machines, onBattery)
       cores.record(view.machines)
       draws.push({ at: time.now(), view })
       tell()
@@ -219,7 +222,7 @@ async function world({ seed = 1, battery: how = {}, gpu = false, lists = false }
   await pass(20_000)
 
   return {
-    time, battery, asked, calls: cli.calls, lost, logs, monitor, pass, open, request,
+    time, battery, asked, calls: cli.calls, lost, known, logs, monitor, pass, open, request,
     set(key: string, value: unknown): void {
       settings[key] = value
       settingsChanged()
@@ -234,45 +237,35 @@ const machine = (view: FleetReadyView, id: string): MachineView => view.machines
 
 describe('when it saves energy', () => {
   const powered = (source: 'ac' | 'battery' | 'ups' | null, state: string | null = null, present = true) => [{ kind: 'local', system: { battery: { present, source, state } } }] as never
-  const after = (...readings: Parameters<typeof powerNow>[0][]): Power => readings.reduce<Power>((power, machines) => powerNow(machines, power), 'unknown')
+  const after = (...readings: Parameters<typeof isOnBattery>[0][]): boolean => readings.reduce((onBattery, machines) => isOnBattery(machines, onBattery), false)
 
-  test('goes by what powers this computer, and never by another host', () => {
-    assert.equal(isSaving('battery', after(powered('battery', 'discharging'))), true)
-    assert.equal(isSaving('battery', after(powered('ac', 'charging'))), false)
+  test('goes by whether this computer is on battery, and never by another host', () => {
+    assert.equal(after(powered('battery', 'discharging')), true)
+    assert.equal(after(powered('ac', 'charging')), false)
     // A charger that gives too little: it is plugged in all the same, as its card says.
-    assert.equal(isSaving('battery', after(powered('ac', 'discharging'))), false)
+    assert.equal(after(powered('ac', 'discharging')), false)
     const other = { kind: 'remote', system: { battery: { present: true, source: 'battery', state: 'discharging' } } }
-    assert.equal(after([other] as never), 'unknown')
-    assert.equal(after([...(powered('ac') as object[]), other] as never), 'ac')
+    assert.equal(after([other] as never), false)
+    assert.equal(after([...(powered('ac') as object[]), other] as never), false)
+    for (const onBattery of [false, true]) assert.deepEqual([isSaving('never', onBattery), isSaving('battery', onBattery), isSaving('always', onBattery)], [false, onBattery, true])
   })
 
-  test('is never on a computer with no battery of its own, but for always', () => {
-    const ups = [{ kind: 'local', system: { battery: { present: true, own: false, source: 'battery', state: 'discharging' } } }] as never
-    for (const one of [powered('ac', null, false), powered(null, null, false), powered('ups', null, false), ups]) {
-      const power = after(one)
-      assert.deepEqual([isSaving('battery', power), isSaving('never', power), isSaving('always', power)], [false, false, true])
-      assert.deepEqual([savingsFor(power), chosenOf('battery', power), chosenOf('always', power)], [['never', 'always'], 'never', 'always'])
-    }
-  })
-
-  test('nor while it is not known, and until then there is all to choose from', () => {
-    for (const one of [powered(null), [], [{ kind: 'local', system: null }] as never, [{ kind: 'local', system: { battery: null } }] as never]) {
-      const power = after(one)
-      assert.equal(isSaving('battery', power), false)
-      assert.deepEqual([savingsFor(power), chosenOf('battery', power)], [['never', 'battery', 'always'], 'battery'])
-    }
+  test('a computer with no battery is not on it, nor one that has not said yet, but one whose UPS gives is', () => {
+    for (const one of [powered('ac', null, false), powered(null, null, false), powered(null), [], [{ kind: 'local', system: null }] as never, [{ kind: 'local', system: { battery: null } }] as never]) assert.equal(after(one), false)
+    // As a Mac says it, and as Windows does.
+    for (const one of [powered('ups', null, false), powered('battery', 'discharging')]) assert.equal(after(one), true)
   })
 
   test('what a reading does not say is as it was, and one that charges is plugged in though it does not say so', () => {
-    assert.equal(after(powered('battery'), powered(null), []), 'battery')
-    assert.equal(after(powered('battery'), powered(null), powered('ac'), powered(null)), 'ac')
-    assert.equal(after(powered('battery'), powered(null, 'charging')), 'ac')
+    assert.equal(after(powered('battery'), powered(null), []), true)
+    assert.equal(after(powered('battery'), powered(null), powered('ac'), powered(null)), false)
+    assert.equal(after(powered('battery'), powered(null, 'charging')), false)
   })
 
-  test('is on battery until something else is chosen, which is kept beside the rate', () => {
+  test('is never until something else is chosen, which is kept beside the rate', () => {
     const kept = (saved: object) => loadPrefs({ getItem: () => JSON.stringify(saved), setItem() {} })
-    assert.equal(loadPrefs(null).saving, 'battery')
-    assert.deepEqual([kept({ rate: 500, saving: 'always' }).rate, kept({ rate: 500, saving: 'always' }).saving, kept({ saving: 'sometimes' }).saving], [500, 'always', 'battery'])
+    assert.equal(loadPrefs(null).saving, 'never')
+    assert.deepEqual([kept({ rate: 500, saving: 'always' }).rate, kept({ rate: 500, saving: 'always' }).saving, kept({ saving: 'sometimes' }).saving], [500, 'always', 'never'])
   })
 
   test('is never faster than the rate that is chosen', () => {
@@ -484,13 +477,60 @@ describe('what somebody waits for does not wait 10 s', () => {
   })
 })
 
+describe('what Orca says that is another', () => {
+  /** How long after it was asked, first since `from`, it was on screen. */
+  const told = ({ calls }: World, { draws }: ReturnType<World['open']>, from: number, command: string, shows: (view: FleetReadyView) => boolean): number => {
+    const { at } = calls.find(({ args, at }) => at >= from && args.join(' ').startsWith(command))!
+    return (draws.find((draw) => draw.at >= at && shows(draw.view))?.at ?? Infinity) - at
+  }
+  /** For the call and what goes a second after the one before. */
+  const AT_ONCE = 2_500
+
+  test('a warning goes as soon as it is over, which is asked as often as ever', async () => {
+    const all = await settled()
+    const panel = all.open({ saving: 'always' })
+    await all.pass(43_000)
+    all.known.fails = true
+    await all.pass(40_000)
+    assert.equal(panel.draws.at(-1)!.view.cli?.runError, 'not just now')
+    const from = all.time.now()
+    const tries = all.calls.filter(({ args, at }) => at > from - 25_000 && args[0] === 'environment').map(({ at }) => at)
+    assert.ok(Math.max(...gaps(tries)) <= 8_000, `${gaps(tries)}`)
+    all.known.fails = false
+    await all.pass(25_000)
+    const waited = told(all, panel, from, 'environment list', ({ cli }) => !cli?.runError)
+    assert.ok(waited <= AT_ONCE, `on screen ${waited} ms later`)
+    panel.close()
+    await all.stop()
+  })
+
+  test('a host that is paired, and one with the plugin since', async () => {
+    const all = await settled()
+    const panel = all.open({ saving: 'always' })
+    await all.pass(43_000)
+    let from = all.time.now()
+    all.known.paired.push({ id: 'env-new', name: 'New', runtimeId: 'rt-new' })
+    await all.pass(50_000)
+    const waited = told(all, panel, from, 'environment list', ({ machines }) => machines.some(({ id }) => id === 'env-new'))
+    assert.ok(waited <= AT_ONCE, `the host ${waited} ms later`)
+    from = all.time.now()
+    all.known.without.clear()
+    await all.pass(6 * MINUTE_MS)
+    const read = told(all, panel, from, 'plugin list --environment env-basic', (view) => machine(view, 'env-basic').tier === 'full')
+    // Its first reading is another call.
+    assert.ok(read <= 2 * AT_ONCE, `what it says ${read} ms later`)
+    panel.close()
+    await all.stop()
+  })
+})
+
 describe('unplugging this computer and plugging it in', () => {
   const paces = (panel: ReturnType<World['open']>): number[] => panel.paces.map(({ ms }) => ms)
 
   test('is noticed in some seconds, whatever host is on screen, and the rate is the one that was chosen', async () => {
     for (const host of [null, 'local', 'env-full', OVER_SSH]) for (const rate of [500, 2_000, 5_000]) {
       const all = await settled()
-      const panel = all.open({ rate, host })
+      const panel = all.open({ saving: 'battery', rate, host })
       await all.pass(31_000)
       for (const [online, ms] of [[false, SAVING_MS], [true, rate], [false, SAVING_MS]] as const) {
         const from = all.time.now()
@@ -509,7 +549,7 @@ describe('unplugging this computer and plugging it in', () => {
   test('is noticed once, though the battery takes long to answer, or does not', async () => {
     for (const how of [{ takesMs: 400 }, { takesMs: 3_000 }, { fails: true }]) {
       const all = await settled()
-      const panel = all.open()
+      const panel = all.open({ saving: 'battery' })
       await all.pass(20_000)
       all.battery.online = false
       await all.pass(70_000)
@@ -529,7 +569,7 @@ describe('unplugging this computer and plugging it in', () => {
   test('begins by itself with a battery that is read late, or that was not there', async () => {
     for (const how of [{ fails: true }, { none: true }]) {
       const all = await settled({ battery: { online: false, ...how } })
-      const panel = all.open()
+      const panel = all.open({ saving: 'battery' })
       await all.pass(70_000)
       assert.deepEqual(paces(panel), [2_000])
       Object.assign(all.battery, { fails: false, none: false })
@@ -556,7 +596,7 @@ describe('unplugging this computer and plugging it in', () => {
 
   test('leaves no hole, and no host looks old meanwhile', async () => {
     const all = await settled()
-    const panel = all.open()
+    const panel = all.open({ saving: 'battery' })
     await all.pass(6 * MINUTE_MS)
     const from = all.time.now()
     for (let i = 0; i < 12; i += 1) {
@@ -574,7 +614,7 @@ describe('nothing else changes', () => {
     const minutes = 12
     const [never, after] = [await settled(), await settled()]
     for (const all of [never, after]) all.battery.online = false
-    const panel = after.open()
+    const panel = after.open({ saving: 'battery' })
     await after.pass(3 * MINUTE_MS)
     assert.equal(panel.paces.at(-1)!.ms, SAVING_MS)
     panel.close()
@@ -633,7 +673,7 @@ describe('nothing else changes', () => {
 
   test('nor is the GPU of a laptop asked in WSL while it is on battery', async () => {
     const all = await settled({ gpu: true, battery: { online: false } })
-    const panel = all.open()
+    const panel = all.open({ saving: 'battery' })
     await all.pass(3 * MINUTE_MS)
     assert.deepEqual([panel.paces.at(-1)!.ms, all.asked.gpu], [SAVING_MS, []])
     panel.close()

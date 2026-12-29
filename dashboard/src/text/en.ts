@@ -210,7 +210,7 @@ export const en = {
   'settings.rate.fast': 'More CPU',
   'settings.rate.fast.why': 'Under a second it uses more CPU, here and on the hosts over SSH. A paired host with FleetStats has something new every 5 s, whatever you choose.',
   'settings.rate.saving': 'every {time}',
-  'settings.rate.saving.why': 'Saving energy. The history and the alerts are the same.',
+  'settings.rate.saving.why': 'Saving energy. The averages are the same.',
   'settings.saving': 'Save energy',
   'settings.saving.never': 'Never',
   'settings.saving.battery': 'On battery',

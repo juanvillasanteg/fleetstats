@@ -17,7 +17,7 @@ import { loadPrefs, savePrefs, storeOf, type Place, type Prefs } from '../data/p
 import { orcaSetting, type SettingLine } from '../data/setting.ts'
 import { sshLine, type SshLine } from '../data/ssh.ts'
 import { comingOf, withRoom, type Room } from '../model/coming.ts'
-import { isSaving, paceFor, powerNow, type Power } from '../model/energy.ts'
+import { isOnBattery, isSaving, paceFor } from '../model/energy.ts'
 import { arrange, reordered, type Fleet, type Machine } from '../model/fleet.ts'
 import { cardOf, type Card, type Part } from '../model/host.ts'
 import { moreOf, type More } from '../model/add.ts'
@@ -87,8 +87,8 @@ export class Panel {
   /** Orca's own word goes before that of a reading, which can be from before it was changed. Null while neither
    *  has come. */
   fahrenheit: boolean | null = $derived(this.#unit ?? this.#ready?.fahrenheit ?? null)
-  power: Power = $state('unknown')
-  saving = $derived(isSaving(this.prefs.saving, this.power))
+  #onBattery = $state(false)
+  saving = $derived(isSaving(this.prefs.saving, this.#onBattery))
   /** How often what is on screen is read, asked for and drawn, ms. */
   pace = $derived(paceFor(this.prefs.rate, this.saving))
   /** Whether that is slower than this computer and its paired hosts are read: each time there is more than one reading. */
@@ -151,8 +151,6 @@ export class Panel {
 
   /** The newest list of processes, and whose it is. */
   #answer: ProcessAnswer | null = $state.raw(null)
-  /** One that has come since at a slow pace, for when all the rest is drawn. */
-  #next: ProcessAnswer | null = null
   /** Until when it says how the host is, in the time of what is on screen: while the readings are paused, that
    *  does not go on. */
   #recent = 0
@@ -212,13 +210,8 @@ export class Panel {
   nameProcesses(id: string): () => void {
     const every = Math.max(PROCESSES_MS, this.pace)
     untrack(() => this.#awaitProcesses())
-    this.#next = null
-    const since = untrack(() => this.now)
     const stop = this.#feed.watchProcesses(id, every, (answer) => {
-      const shown = this.#answer
-      const isNew = shown?.machineId === id && shown.state === 'ok' && (shown.takenAt ?? 0) >= since
-      if (this.#slow && isNew && answer.state === 'ok') this.#next = answer
-      else this.#answer = answer
+      this.#answer = answer
       this.#recent = this.now + LIST_TIMES * every
       if (answer.state === 'ok') this.#list.end()
       else this.#list.begin()
@@ -287,11 +280,10 @@ export class Panel {
       if (view.ready && this.#ready && view.fahrenheit !== this.#ready.fahrenheit) this.unit.check()
       this.view = view
       this.now = now
-      if (this.#next) [this.#answer, this.#next] = [this.#next, null]
       this.#gpus.record(view.machines, this.drawing)
       this.#look()
       if (view.ready) {
-        this.power = powerNow(view.machines, this.power)
+        this.#onBattery = isOnBattery(view.machines, this.#onBattery)
         this.#feed.watch(this.#watching())
       }
       if (isListed(view)) this.#forget()

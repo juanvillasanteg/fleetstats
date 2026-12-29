@@ -30,12 +30,12 @@
 //             driver. Both are what the chip counts for itself, and not what goes into its supply,
 //             which the SMC has too and is more. Of an Apple chip there are none
 //
-// While a panel shows a Mac that is plugged in, what gives watts is read every 5 s, for them to go with the
-// graph: the SMC, the GPU or both. On the one Mac with Intel where it was measured, that of the SMC takes
+// While a panel shows a Mac that is plugged in, what gives watts is read at its pace, from 5 s up, for them to go with
+// the graph: the SMC, the GPU or both. On the one Mac with Intel where it was measured, that of the SMC takes
 // 0.18 s, 0.15 of them of processor, and that of the GPU 0.03 s: some 3% of one core. Not if it takes longer
 // than QUICK_MS, nor on battery, which `pmset` is asked as often: it is not known whether asking its driver
-// keeps the GPU awake. So it is while a panel shows another host, for it to save energy on battery. Once what
-// powers it is another, the battery is read again.
+// keeps the GPU awake. It is asked every 5 s, whatever host is shown, for a panel that has to know when it is
+// unplugged (Showing). Once what powers it is another, the battery is read again.
 //
 // What is read less often than every reading is carried until the next read, with its age; a
 // read that fails carries the last value for a while longer, then the value is dropped. Every
@@ -86,7 +86,7 @@ export const SYSTEM_CADENCE = {
   batteryMs: 60_000,
   spaceMs: 60_000
 } as const
-/** While a panel shows the machine, its GPU, its temperatures and its battery are read this often instead
+/** While a panel shows the machine, its GPU, its temperatures and its battery are read this often at most instead
  *  of every SYSTEM_CADENCE.gpuMs, tempMs and batteryMs: figures half a minute old look stuck beside a graph
  *  that moves every second. Of a Mac, only what gives watts: the rest was not measured at this pace. */
 export const WATCHED_CADENCE_MS = 5_000
@@ -1150,7 +1150,7 @@ export class MacSystemReader {
    *  minute; but not with every reading, nor of a Mac that has none. */
   private async sourceNow(now: number): Promise<BatteryReading['source']> {
     if (this.battery?.value.present === false) return 'ac'
-    if (!due(this.sourceAskedAt, now, WATCHED_CADENCE_MS)) return null
+    if (!due(this.sourceAskedAt, now, POWER_CADENCE_MS)) return null
     this.sourceAskedAt = now
     return (await this.askPower())?.source ?? null
   }

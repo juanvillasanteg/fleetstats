@@ -371,9 +371,8 @@ export class FleetPoller {
     return now - this.heartbeatAt <= FAST_LINGER_MS ? 'fast' : 'slow'
   }
 
-  /** How often what is of no machine in particular is read: the pace of a panel makes that slower, and not faster. */
   intervalMs(now = this.deps.now()): number {
-    return this.mode(now) === 'fast' ? Math.max(this.settings.fastIntervalMs, this.paceNow(now) ?? 0) : this.settings.slowIntervalMs
+    return this.mode(now) === 'fast' ? this.settings.fastIntervalMs : this.settings.slowIntervalMs
   }
 
   /**
@@ -903,6 +902,7 @@ export class FleetPoller {
         if (changed) this.changed()
         return
       }
+      const isFirst = !this.listed || this.envError !== null
       this.envError = null
       this.listed = true
       const before = this.paired
@@ -914,7 +914,7 @@ export class FleetPoller {
       // Those over SSH say whether Orca has them.
       for (const slot of this.slots.values()) if (this.deps.ssh?.has(slot.id)) this.remerge(slot, false)
       this.envDue = done + (this.mode(done) === 'fast' ? 30_000 : Math.max(60_000, this.settings.slowIntervalMs))
-      this.changed(JSON.stringify([...before]) === JSON.stringify([...this.paired]))
+      this.changed(!isFirst && JSON.stringify([...before]) === JSON.stringify([...this.paired]))
     } finally {
       this.envBusy = false
       this.finishJob('main')
@@ -1142,7 +1142,7 @@ export class FleetPoller {
     }
     slot.due.keys = now + PLUGIN_LIST_INTERVAL_MS
     this.remerge(slot, false)
-    this.changed(!changed)
+    this.changed(true)
   }
 
   private async readBeacon(slot: Slot, dueAt: number): Promise<void> {

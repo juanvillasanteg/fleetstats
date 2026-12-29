@@ -26,14 +26,15 @@
 //             one of NVIDIA's, so while one sleeps none is asked. An AMD one that is awake, is not
 //             the first and may be put to sleep (`power/control` is `auto`) is not asked more than every
 //             30 s, or it would not be still for long enough (`isSpared`); nor are NVIDIA's when none of
-//             them is the first, but when one is, they are asked with it, every 5 s while a panel shows
-//             the machine. So is every AMD one of a host over SSH that is awake: which GPU is the first is
+//             them is the first, but when one is, they are asked with it, at the pace of a panel that shows
+//             the machine, from 5 s up. So is every AMD one of a host over SSH that is awake: which GPU is the first is
 //             not known there (src/ssh-scripts.ts). Each AMD one after the first costs five small files and
 //             those of its sensor; each of NVIDIA's, nothing
 //             WSL has `nvidia-smi`, but nothing there says whether the GPU sleeps: while the
 //             computer is on battery it is not run, and there is no GPU
-//   battery   /sys/class/power_supply about once a minute, or every 5 s while a panel shows the
-//             machine if it is quick, and this computer's while one shows any: power source, charge, state, the watts that go in or out,
+//   battery   /sys/class/power_supply about once a minute or, if it is quick, at the pace of a panel
+//             that shows the machine, from 5 s up, and every 5 s for one that has to know when it is
+//             unplugged (Showing): power source, charge, state, the watts that go in or out,
 //             the time remaining worked out from them, what it holds when full, now and when it was
 //             new, and how many times it has been charged. That of a virtual machine, WSL among
 //             them, is made up: it has the charge and the state of the real one, and so the time,
@@ -789,7 +790,7 @@ function wearIn(batteries: readonly PowerSupply[]): BatteryWear | undefined {
  * given as one. On external power when a charger socket, USB port or charging pad says it is
  * `online`; on battery when a battery is discharging and none does; otherwise not known.
  */
-export function parsePowerSupplies(supplies: readonly PowerSupply[], isWsl = false): BatteryReading {
+export function parsePowerSupplies(supplies: readonly PowerSupply[]): BatteryReading {
   const batteries: PowerSupply[] = []
   let external = false
   for (const supply of supplies) {
@@ -816,7 +817,7 @@ export function parsePowerSupplies(supplies: readonly PowerSupply[], isWsl = fal
           ? 'not-charging'
           : null
   const reading: BatteryReading = { present: true, percent: percentOf(batteries), state, source, minutesRemaining: minutesOf(batteries, state) }
-  if (batteries.some(isVirtual)) return isWsl ? reading : { ...reading, own: false }
+  if (batteries.some(isVirtual)) return reading
   const wear = wearIn(batteries)
   return withWatts({ ...reading, ...(wear && { wear }) }, sumOver(batteries, wattsOf))
 }
@@ -1374,14 +1375,6 @@ export class LinuxSystemReader {
     await this.askHost()
   }
 
-  private async isWsl(): Promise<boolean> {
-    if (this.wsl === null) {
-      const release = await this.file(PROC_OSRELEASE_PATH)
-      if (release !== null) this.wsl = isWslRelease(release)
-    }
-    return this.wsl === true
-  }
-
   /** On WSL, asks the Windows host for the CPU's energy count and its speed, and for its temperature when
    *  readTemp wants it. One question at a time: a temperature wanted while one is out goes with
    *  the next. The answers are the CPU's watts, speed and temperature from then on. Waited for only
@@ -1391,7 +1384,11 @@ export class LinuxSystemReader {
     this.hostBusy = true
     this.hostAskedAt = this.mono()
     const answered = (async () => {
-      if (!(await this.isWsl())) return
+      if (this.wsl === null) {
+        const release = await this.file(PROC_OSRELEASE_PATH)
+        if (release !== null) this.wsl = isWslRelease(release)
+      }
+      if (!this.wsl) return
       const withTemp = this.hostTempWanted
       this.hostTempWanted = false
       const answer = await this.askHostTemp(withTemp ? 'temp' : 'power')
@@ -1518,9 +1515,9 @@ export class LinuxSystemReader {
     if (!names) return
     const supplies: PowerSupply[] = []
     for (const name of names.sort().slice(0, MAX_SUPPLIES)) supplies.push(await this.readSupply(name))
-    const reading = parsePowerSupplies(supplies, supplies.some(isVirtual) && (await this.isWsl()))
-    // One whose type could not be read may be the battery: the read failed; it says nothing.
-    if (!reading.present && supplies.some((supply) => attribute(supply, 'type') === null)) return
+    // Entries, but not one whose type could be read: the read failed; it says nothing.
+    if (supplies.length > 0 && supplies.every((supply) => attribute(supply, 'type') === null)) return
+    const reading = parsePowerSupplies(supplies)
     this.batteryQuick = reading.present && isQuick(this.timer() - started, this.quickMs)
     const at = this.mono()
     // Linux has no estimate of its own: all there is comes from the watts.
