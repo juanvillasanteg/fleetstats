@@ -115,7 +115,7 @@ export type Monitor = {
   /** True while slow-mode polling is off: background monitoring turned off, or no status bar. */
   idleWhenSlow: () => boolean
   /** Runs the sampler and beacon once, as the 5 s timer does; with a sampler that prepares, the
-   *  promise settles once the beacon is written. */
+   *  promise settles once the beacon is written, or at once if a reading is under way, which carries it. */
   sampleNow: () => void | Promise<void>
   alerts: MemoryAlerts
   stop: () => Promise<void>

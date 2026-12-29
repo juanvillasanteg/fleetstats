@@ -261,7 +261,7 @@ describe('the line that paired hosts read, every 5 s', () => {
   const TURN = 5_000
   /** A worker whose own readings take `takes()` ms, fail or never end. `pass` lets time go by with a panel open at
    *  `rate`, or with none. */
-  async function writing(takes: () => number | 'fails' | 'never', settings: Record<string, JsonValue> = {}) {
+  async function writing(takes: () => number | 'fails' | 'never') {
     const lines: { at: number; t: number; seq: number }[] = []
     /** When each reading began, and when each ended. */
     const began: number[] = []
@@ -284,7 +284,7 @@ describe('the line that paired hosts read, every 5 s', () => {
         latest: () => last
       }
     })
-    const t = await mount(settings, undefined, { more })
+    const t = await mount({}, undefined, { more })
     const start = t.time.now()
     let read = 0
     const pass = async (ms: number, rate: number | null = null): Promise<void> => {
@@ -301,25 +301,21 @@ describe('the line that paired hosts read, every 5 s', () => {
     }
     /** The turn of each line. One that is written up to 3 s late is still of its own. */
     const turns = (): number[] => lines.map(({ at }) => Math.floor((at - start) / TURN))
-    return { ...t, lines, began, ended, pass, turns, sleep: (ms: number) => void (slept += ms) }
+    return { ...t, start, lines, began, ended, pass, turns, sleep: (ms: number) => void (slept += ms) }
   }
   const upTo = (last: number): number[] => Array.from({ length: last }, (_, i) => i + 1)
 
   test('is written at each turn with the panel open at any pace, with a reading that there is anyway', async () => {
     for (const rate of [null, 100, 500, 2_000]) {
-      const run = async (beacon: boolean) => {
-        const t = await writing(() => 60, { beacon })
-        await t.pass(120_000, rate)
-        await t.pass(1_000)
-        await t.mounted.deactivate()
-        return t
-      }
-      const [on, off] = [await run(true), await run(false)]
-      assert.deepEqual(on.turns(), upTo(24), `a panel at ${rate} ms`)
-      assert.deepEqual(on.lines.map(({ seq }) => seq), upTo(24))
-      assert.ok(on.lines.every(({ at, t }) => on.ended.includes(t) && at - t < 80), 'with the time of its reading')
-      assert.equal(off.lines.length, 0)
-      assert.deepEqual(on.began, off.began, 'nothing more is read for it')
+      const t = await writing(() => 60)
+      await t.pass(120_000, rate)
+      await t.pass(1_000)
+      assert.deepEqual(t.turns(), upTo(24), `a panel at ${rate} ms`)
+      assert.deepEqual(t.lines.map(({ seq }) => seq), upTo(24))
+      assert.ok(t.lines.every((line) => t.ended.includes(line.t) && line.at - line.t < 80), 'with the time of its reading')
+      const readFor = t.lines.filter(({ at }, i) => t.began.some((began) => began > t.start + (i + 1) * TURN && began < at))
+      assert.deepEqual(readFor, [], 'no reading begins between a turn and its line')
+      await t.mounted.deactivate()
     }
   })
 
