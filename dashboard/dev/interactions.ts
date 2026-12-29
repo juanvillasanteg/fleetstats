@@ -5309,10 +5309,10 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     })))))
 
   test('a card is as tall, and its note in the same place, with any reading at any width', () =>
-    on({ width: 3_600, height: 1_500 }, async (page) => {
+    on({ width: 4_700, height: 1_500 }, async (page) => {
       // All of them side by side, for each width to be of all at once: what takes long is to change it. And all in sight,
       // because a frame that is not does not hear of its size.
-      const hosts = ([['three', 'local'], ['laptops', 'unplugged'], ['batteries', 'roaming'], ['gpus', 'four'], ['macs', 'mac-intel'], ['odd', 'local']] as const).map(([scene, host]) => ({ scene, host, origin: `http://${scene}.panel.test` }))
+      const hosts = ([['three', 'local'], ['laptops', 'unplugged'], ['batteries', 'roaming'], ['gpus', 'four'], ['macs', 'mac-intel'], ['odd', 'local'], ['disks', 'local'], ['disks', 'linux-amd']] as const).map(([scene, host]) => ({ scene, host, origin: `http://${scene}-${host}.panel.test` }))
       for (const { scene, host, origin } of hosts) await serve(page.context(), { ...at(host), scene, css: FONT }, origin)
       await page.setContent(hosts.map(({ origin }) => `<iframe src="${origin}/" style="height:1400px"></iframe>`).join(''))
       const frames = await Promise.all((await page.locator('iframe').elementHandles()).map(async (one) => (await one.contentFrame())!))

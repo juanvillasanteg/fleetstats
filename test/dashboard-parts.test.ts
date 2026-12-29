@@ -348,6 +348,32 @@ test('what is said beside a figure has the longest it can be, which is the same 
   assert.deepEqual([...changing].sort(), ['battery', 'cpu', 'gpu', 'memory', 'power', 'temperature'])
 })
 
+test('no figure of a card, nor anything with a digit beside it, is left without the longest it can be, but for a few', () => {
+  /** What needs none, by what it is in, and why. Whatever is not here would make its card jump, and no other test would say so. */
+  const NONE: [where: string, what: RegExp, why: string][] = [
+    ['network', /^[↓↑]/, 'its card has a line kept for what does not fit beside the figure (PartCard.svelte)'],
+    ['cpu', /(^|\n)\d+\.\d\d GHz$/, 'always as long under 10 GHz, and with how hot it is they are two lines, which have a rule of their own (Figures.svelte)'],
+    ['vram', /^of [\d.,]+ GB$/, 'all there is, which does not change'],
+    ['memory', /^pressure · [\d.,]+ GB in all$/, 'the same, of a Mac that Orca reads']
+  ]
+  // How old a reading is has one, which is empty: it does not count.
+  const used = new Set<string>()
+  const missing = new Set<string>()
+  for (const machines of Object.values(SCENES)) for (const machine of machines(NOW)) for (const card of cardsOf(hostOf(machine, fleetOf([machine]), null, processesOf(machine, null, 'machine')))) {
+    for (const { figure, note, where } of [{ ...card, where: card.part }, ...card.blocks.flatMap((block) => (block.kind === 'beside' ? block.charts.map((chart) => ({ ...chart, where: chart.id })) : []))]) {
+      const said = [figure && figure.most === undefined && `${figure.value} ${figure.unit}`, /\d/.test(note.text) && note.most === undefined && note.text]
+      for (const text of said) {
+        if (!text) continue
+        const none = NONE.find(([part, what]) => part === where && what.test(text.replaceAll('\u00a0', ' ')))
+        if (none) used.add(none[2])
+        else missing.add(`${where}: ${text}`)
+      }
+    }
+  }
+  assert.deepEqual([...missing], [])
+  assert.deepEqual([...used].sort(), NONE.map(([, , why]) => why).sort(), 'there is one of each still')
+})
+
 test('a figure of the watts has room for thousands as soon as its graph goes that high', () => {
   const { machine } = named('three', 'local')
   const mostAt = (watts: number): (string | undefined)[] => {
