@@ -319,7 +319,7 @@ export function parseBatteryAnswer(answer: unknown): BatteryReading | null {
     source: line === 1 ? 'ac' : line === 0 ? 'battery' : null,
     minutesRemaining: minutes !== null && minutes <= MAX_MINUTES ? minutes : null
   }
-  if (own === false) return battery
+  if (own === false) return { ...battery, own }
   const wear = wearOf(isCount(full) && isCount(design) ? { now: full / 1_000, new: design / 1_000, unit: 'Wh' } : null, Array.isArray(cycles) ? cycles : [])
   return withWatts({ ...battery, ...(wear && { wear }) }, typeof rate === 'number' ? rate / 1_000 : null)
 }

@@ -39,7 +39,6 @@ Object.defineProperty(window, 'localStorage', { value: { getItem: () => JSON.str
 const { scene, live, power, broken, wait, over, aliases, fahrenheit, statusBar, refuses, links } = address
 const panel = new Panel(scene === 'real' ? realOrca({ fahrenheit, statusBar }) : { ...fakeOrca({ scene, live, broken, wait, fahrenheit, statusBar, refuses, ssh: address.try ?? 'same', ...(power && { power }), ...(aliases && { aliases: [] }) }).orca, shell: links ? shell : undefined })
 mount(App, { target: document.getElementById('app')!, props: { panel } })
-if (over === 'settings') panel.openSettings()
 /** Opens how a host is connected to, or how to add one with a null `id`, and does there what the address says, as
  *  a person would. */
 function connect(id: string | null): void {
@@ -63,6 +62,13 @@ let told = ''
 $effect.root(() => {
   // Once the host it is about has come, if it is about one, or it is known not to be there.
   let isDue = over === 'add' || over === 'ssh'
+  // What there is to choose from goes by what powers this computer: after the first reading, where one comes.
+  let isEarly = over === 'settings'
+  $effect(() => {
+    if (!isEarly || !(panel.view?.ready || wait || broken)) return
+    isEarly = false
+    untrack(() => panel.openSettings())
+  })
   $effect(() => {
     const id = address.prefs.page
     if (!isDue || (id !== null && !panel.listed && !panel.machines.some((machine) => machine.id === id))) return

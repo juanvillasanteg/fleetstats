@@ -316,8 +316,9 @@ describe('power supplies', () => {
     const real = bat('Discharging', 75, 3_000_000, 1_200_000, { energy_full: '4000000\n', energy_full_design: '4000000\n', cycle_count: '3\n' })
     const told = { present: true, percent: 75, state: 'discharging', source: 'battery', minutesRemaining: 150 }
     for (const [manufacturer, model_name] of [['Microsoft', 'Hyper-V Virtual Battery'], [null, 'VMware Virtual Battery'], ['Virtual Battery 0', 'VB0000'], ['innotek', '1']]) {
-      assert.deepEqual(parsePowerSupplies([AC(0), { ...real, manufacturer, model_name }]), told, `${manufacturer} ${model_name}`)
+      assert.deepEqual(parsePowerSupplies([AC(0), { ...real, manufacturer, model_name }]), { ...told, own: false }, `${manufacturer} ${model_name}`)
     }
+    assert.deepEqual(parsePowerSupplies([AC(0), { ...real, manufacturer: 'Microsoft', model_name: 'Hyper-V Virtual Battery' }], true), told, 'that of WSL is as its own')
     for (const [manufacturer, model_name] of [['Microsoft', 'M1287768'], ['EXAMPLE', 'DELL 0VIRTUALX'], [null, null]]) {
       assert.deepEqual(parsePowerSupplies([AC(0), { ...real, manufacturer, model_name }]), { ...told, watts: -1.2, wear: { capacity: { now: 4, new: 4, unit: 'Wh' }, cycles: [3] } }, `${manufacturer} ${model_name}`)
     }
@@ -1301,6 +1302,10 @@ describe('LinuxSystemReader', () => {
     blind.dirs.set('/sys/class/power_supply', ['AC', 'BAT0'])
     await blind.reader.refresh()
     assert.equal(blind.reader.snapshot()!.battery, null, 'entries, but no type could be read')
+    blind.supply('AC', AC(1))
+    blind.state.t = SYSTEM_CADENCE.batteryMs
+    await blind.reader.refresh()
+    assert.equal(blind.reader.snapshot()!.battery, null, 'nor could that of what may be the battery')
   })
 
   test('a listing cannot lead a read out of its directory', async () => {

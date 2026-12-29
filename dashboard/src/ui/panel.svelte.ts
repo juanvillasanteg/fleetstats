@@ -87,7 +87,7 @@ export class Panel {
   /** Orca's own word goes before that of a reading, which can be from before it was changed. Null while neither
    *  has come. */
   fahrenheit: boolean | null = $derived(this.#unit ?? this.#ready?.fahrenheit ?? null)
-  power: Power = $state('none')
+  power: Power = $state('unknown')
   saving = $derived(isSaving(this.prefs.saving, this.power))
   /** How often what is on screen is read, asked for and drawn, ms. */
   pace = $derived(paceFor(this.prefs.rate, this.saving))

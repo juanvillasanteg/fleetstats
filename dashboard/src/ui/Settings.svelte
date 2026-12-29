@@ -1,7 +1,7 @@
 <!-- The settings, over whatever is open: it stays in sight, and changes as they are chosen. Every
      sample of a graph is the real drawing, with what is chosen in the other row. -->
 <script lang="ts">
-  import { tick } from 'svelte'
+  import { tick, untrack } from 'svelte'
   import { SvelteSet } from 'svelte/reactivity'
   import { STATUS_BAR_SHOWS } from '../../../src/status-bar-shows.ts'
   import { COLORS, RATES, STYLES } from '../data/prefs.ts'
@@ -45,7 +45,10 @@
   }
   const isFast = (rate: number): boolean => rate < 1_000
   const rates = RATES.map((value) => ({ value: value as number, text: pace(value), label: say('settings.rate.every', { time: pace(value) }), why: isFast(value) ? say('settings.rate.fast.why') : undefined }))
-  const savings = $derived(savingsFor(panel.power).map((value) => ({ value, text: say(`settings.saving.${value}`), why: value === 'never' ? undefined : say(`settings.saving.${value}.why`, { time: pace(SAVING_MS) }) })))
+  /** What there was to choose from as this opened does not go from under whoever is choosing. */
+  const opened = untrack(() => panel.power)
+  const power = $derived(opened === 'none' ? panel.power : opened)
+  const savings = $derived(savingsFor(power).map((value) => ({ value, text: say(`settings.saving.${value}`), why: value === 'never' ? undefined : say(`settings.saving.${value}.why`, { time: pace(SAVING_MS) }) })))
 
   /** The page that could not be opened, for the person to open it. */
   let unopened = $state<string | null>(null)
@@ -82,7 +85,7 @@
   <Choice title={say('settings.rate')} options={rates} value={rate} onpick={(value) => panel.choose({ rate: value })} disabled={panel.saving}>
     {#snippet aside()}{#if panel.saving}<small><Hint icon="leaf" note={{ text: say('settings.rate.saving', { time: pace(panel.pace) }), why: say('settings.rate.saving.why') }} /></small>{:else if isFast(rate)}<small><Hint icon="cpu" note={{ text: say('settings.rate.fast'), why: say('settings.rate.fast.why') }} /></small>{/if}{/snippet}
   </Choice>
-  <Choice title={say('settings.saving')} options={savings} value={chosenOf(saving, panel.power)} onpick={(value) => panel.choose({ saving: value })} />
+  <Choice title={say('settings.saving')} options={savings} value={chosenOf(saving, power)} onpick={(value) => panel.choose({ saving: value })} />
   <Choice title={say('settings.unit')} options={units} value={panel.fahrenheit} onpick={panel.unit.choose} />
   <Choice title={say('settings.scale')} options={scales} value={scale} onpick={(value) => panel.choose({ scale: value })} />
   <Choice title={say('settings.statusBar')} options={bars} value={panel.statusBar} onpick={panel.bar.choose}>

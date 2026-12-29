@@ -7,6 +7,7 @@ import type { Browser, Frame, Locator, Page } from 'playwright-core'
 import type { BatteryReading, MachineView } from '../../src/model.ts'
 import { AT_ONCE, launch, ORIGIN, resize, serve, show, type Shown } from './browser.ts'
 import { BY_HEIGHT, COLORS, DEFAULTS, STYLES } from '../src/data/prefs.ts'
+import type { Power } from '../src/model/energy.ts'
 import { PARTS } from '../src/model/host.ts'
 import { clock } from '../src/text/figures.ts'
 import { TRIES, type FakeOrca } from './fake-orca.ts'
@@ -787,8 +788,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       }
     }))
 
-  /** This computer is unplugged or plugged in, or has no battery. */
-  const power = async (page: Page, by: 'ac' | 'battery' | 'none'): Promise<void> => {
+  /** This computer is unplugged or plugged in, has no battery, or does not say. */
+  const power = async (page: Page, by: Power): Promise<void> => {
     await page.evaluate((by) => window.fake.power(by), by)
     await drawn(page)
   }
@@ -915,6 +916,46 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await saveBy(page, 'Never').click()
       assert.equal(await pace(page), 2_000)
     }))
+
+  test('what is kept does not change because there is no battery: with one, it saves energy by itself', () =>
+    // Nothing has been chosen yet.
+    on(having({ live: false, power: 'none' }, { saving: undefined }), async (page) => {
+      await pressSettings(page)
+      assert.deepEqual(await choices(page, 'Save energy'), ['Never true', 'Always false'])
+      await page.getByRole('button', { name: 'Lines', exact: true }).click()
+      assert.deepEqual([(await saved(page)).style, (await saved(page)).saving], ['lines', 'battery'])
+      const before = await placesOf(page, '[data-layer="settings"] .card')
+      await power(page, 'battery')
+      assert.equal(await pace(page), 10_000)
+      assert.deepEqual(await choices(page, 'Save energy'), ['Never false', 'On battery true', 'Always false'])
+      // Then it does not say for a while, which is not to have none.
+      await power(page, 'unknown')
+      assert.equal(await pace(page), 10_000)
+      assert.deepEqual(await choices(page, 'Save energy'), ['Never false', 'On battery true', 'Always false'])
+      assert.deepEqual(await placesOf(page, '[data-layer="settings"] .card'), before)
+    }))
+
+  test('until it is known whether there is a battery there is all to choose from, and nothing comes, goes or moves as it is', async () => {
+    for (const by of ['none', 'ac', 'battery'] as const) {
+      await on(onBattery({ power: 'unknown', width: 264 }), async (page) => {
+        await pressSettings(page)
+        const shown = async (): Promise<unknown> => [await choices(page, 'Save energy'), await placesOf(page, '[data-layer="settings"] :is(.card, .segments, .segments button)')]
+        const before = await shown()
+        assert.deepEqual(await choices(page, 'Save energy'), ['Never false', 'On battery true', 'Always false'])
+        assert.equal(await pace(page), 2_000)
+        await power(page, by)
+        assert.deepEqual(await shown(), before, by)
+        assert.equal(await pace(page), by === 'battery' ? 10_000 : 2_000)
+        if (by !== 'none') return
+        const cards = await placesOf(page, '[data-layer="settings"] .card')
+        await page.keyboard.press('Escape')
+        await page.locator('[data-layer="settings"]').waitFor({ state: 'detached' })
+        await pressSettings(page)
+        assert.deepEqual(await choices(page, 'Save energy'), ['Never true', 'Always false'], 'and the next time, what there is')
+        assert.deepEqual(await placesOf(page, '[data-layer="settings"] .card'), cards)
+      })
+    }
+  })
 
   test('the leaf takes no room from the time, from the title or from what is said beside it, at any width', () =>
     on(onBattery(), async (page) => {

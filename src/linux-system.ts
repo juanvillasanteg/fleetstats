@@ -789,7 +789,7 @@ function wearIn(batteries: readonly PowerSupply[]): BatteryWear | undefined {
  * given as one. On external power when a charger socket, USB port or charging pad says it is
  * `online`; on battery when a battery is discharging and none does; otherwise not known.
  */
-export function parsePowerSupplies(supplies: readonly PowerSupply[]): BatteryReading {
+export function parsePowerSupplies(supplies: readonly PowerSupply[], isWsl = false): BatteryReading {
   const batteries: PowerSupply[] = []
   let external = false
   for (const supply of supplies) {
@@ -816,7 +816,7 @@ export function parsePowerSupplies(supplies: readonly PowerSupply[]): BatteryRea
           ? 'not-charging'
           : null
   const reading: BatteryReading = { present: true, percent: percentOf(batteries), state, source, minutesRemaining: minutesOf(batteries, state) }
-  if (batteries.some(isVirtual)) return reading
+  if (batteries.some(isVirtual)) return isWsl ? reading : { ...reading, own: false }
   const wear = wearIn(batteries)
   return withWatts({ ...reading, ...(wear && { wear }) }, sumOver(batteries, wattsOf))
 }
@@ -1374,6 +1374,14 @@ export class LinuxSystemReader {
     await this.askHost()
   }
 
+  private async isWsl(): Promise<boolean> {
+    if (this.wsl === null) {
+      const release = await this.file(PROC_OSRELEASE_PATH)
+      if (release !== null) this.wsl = isWslRelease(release)
+    }
+    return this.wsl === true
+  }
+
   /** On WSL, asks the Windows host for the CPU's energy count and its speed, and for its temperature when
    *  readTemp wants it. One question at a time: a temperature wanted while one is out goes with
    *  the next. The answers are the CPU's watts, speed and temperature from then on. Waited for only
@@ -1383,11 +1391,7 @@ export class LinuxSystemReader {
     this.hostBusy = true
     this.hostAskedAt = this.mono()
     const answered = (async () => {
-      if (this.wsl === null) {
-        const release = await this.file(PROC_OSRELEASE_PATH)
-        if (release !== null) this.wsl = isWslRelease(release)
-      }
-      if (!this.wsl) return
+      if (!(await this.isWsl())) return
       const withTemp = this.hostTempWanted
       this.hostTempWanted = false
       const answer = await this.askHostTemp(withTemp ? 'temp' : 'power')
@@ -1514,9 +1518,9 @@ export class LinuxSystemReader {
     if (!names) return
     const supplies: PowerSupply[] = []
     for (const name of names.sort().slice(0, MAX_SUPPLIES)) supplies.push(await this.readSupply(name))
-    // Entries, but not one whose type could be read: the read failed; it says nothing.
-    if (supplies.length > 0 && supplies.every((supply) => attribute(supply, 'type') === null)) return
-    const reading = parsePowerSupplies(supplies)
+    const reading = parsePowerSupplies(supplies, supplies.some(isVirtual) && (await this.isWsl()))
+    // One whose type could not be read may be the battery: the read failed; it says nothing.
+    if (!reading.present && supplies.some((supply) => attribute(supply, 'type') === null)) return
     this.batteryQuick = reading.present && isQuick(this.timer() - started, this.quickMs)
     const at = this.mono()
     // Linux has no estimate of its own: all there is comes from the watts.

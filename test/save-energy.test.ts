@@ -56,6 +56,7 @@ async function world({ seed = 1, battery: how = {}, gpu = false, lists = false }
     if (name === 'AC1/type') return 'Mains\n'
     if (name === 'AC1/online') return battery.online ? '1\n' : '0\n'
     if (name === 'BAT1/type') return 'Battery\n'
+    if (name === 'BAT1/model_name') return 'Hyper-V Virtual Battery\n'
     if (name === 'BAT1/status') return battery.online ? 'Charging\n' : 'Discharging\n'
     return name === 'BAT1/capacity' ? '61\n' : null
   }
@@ -175,7 +176,7 @@ async function world({ seed = 1, battery: how = {}, gpu = false, lists = false }
 
   /** A panel, as far as this goes: what ui/panel.svelte.ts does with every reading and every choice. */
   function open({ rate = DEFAULTS.rate, saving = DEFAULTS.saving, host = null as string | null } = {}) {
-    let power: Power = 'none'
+    let power: Power = 'unknown'
     let told = ''
     const draws: { at: number; view: FleetReadyView }[] = []
     /** Every pace there has been, and since when. */
@@ -233,7 +234,7 @@ const machine = (view: FleetReadyView, id: string): MachineView => view.machines
 
 describe('when it saves energy', () => {
   const powered = (source: 'ac' | 'battery' | 'ups' | null, state: string | null = null, present = true) => [{ kind: 'local', system: { battery: { present, source, state } } }] as never
-  const after = (...readings: Parameters<typeof powerNow>[0][]): Power => readings.reduce<Power>((power, machines) => powerNow(machines, power), 'none')
+  const after = (...readings: Parameters<typeof powerNow>[0][]): Power => readings.reduce<Power>((power, machines) => powerNow(machines, power), 'unknown')
 
   test('goes by what powers this computer, and never by another host', () => {
     assert.equal(isSaving('battery', after(powered('battery', 'discharging'))), true)
@@ -241,19 +242,25 @@ describe('when it saves energy', () => {
     // A charger that gives too little: it is plugged in all the same, as its card says.
     assert.equal(isSaving('battery', after(powered('ac', 'discharging'))), false)
     const other = { kind: 'remote', system: { battery: { present: true, source: 'battery', state: 'discharging' } } }
-    assert.equal(after([other] as never), 'none')
+    assert.equal(after([other] as never), 'unknown')
     assert.equal(after([...(powered('ac') as object[]), other] as never), 'ac')
   })
 
-  test('is never on a computer with no battery, but for always, nor while it is not known', () => {
-    for (const one of [powered('ac', null, false), powered(null, null, false), powered('ups', null, false), [], [{ kind: 'local', system: null }] as never]) {
+  test('is never on a computer with no battery of its own, but for always', () => {
+    const ups = [{ kind: 'local', system: { battery: { present: true, own: false, source: 'battery', state: 'discharging' } } }] as never
+    for (const one of [powered('ac', null, false), powered(null, null, false), powered('ups', null, false), ups]) {
       const power = after(one)
       assert.deepEqual([isSaving('battery', power), isSaving('never', power), isSaving('always', power)], [false, false, true])
       assert.deepEqual([savingsFor(power), chosenOf('battery', power), chosenOf('always', power)], [['never', 'always'], 'never', 'always'])
     }
-    const unknown = after(powered(null))
-    assert.equal(isSaving('battery', unknown), false)
-    assert.deepEqual([savingsFor(unknown), chosenOf('battery', unknown)], [['never', 'battery', 'always'], 'battery'])
+  })
+
+  test('nor while it is not known, and until then there is all to choose from', () => {
+    for (const one of [powered(null), [], [{ kind: 'local', system: null }] as never, [{ kind: 'local', system: { battery: null } }] as never]) {
+      const power = after(one)
+      assert.equal(isSaving('battery', power), false)
+      assert.deepEqual([savingsFor(power), chosenOf('battery', power)], [['never', 'battery', 'always'], 'battery'])
+    }
   })
 
   test('what a reading does not say is as it was, and one that charges is plugged in though it does not say so', () => {
@@ -514,6 +521,20 @@ describe('unplugging this computer and plugging it in', () => {
       Object.assign(all.battery, { takesMs: 0, fails: false, online: true })
       await all.pass(70_000)
       assert.deepEqual(paces(panel), [2_000, SAVING_MS, 2_000], JSON.stringify(how))
+      panel.close()
+      await all.stop()
+    }
+  })
+
+  test('begins by itself with a battery that is read late, or that was not there', async () => {
+    for (const how of [{ fails: true }, { none: true }]) {
+      const all = await settled({ battery: { online: false, ...how } })
+      const panel = all.open()
+      await all.pass(70_000)
+      assert.deepEqual(paces(panel), [2_000])
+      Object.assign(all.battery, { fails: false, none: false })
+      await all.pass(70_000)
+      assert.deepEqual(paces(panel), [2_000, SAVING_MS], JSON.stringify(how))
       panel.close()
       await all.stop()
     }

@@ -200,7 +200,7 @@ describe('answers', () => {
 
   test('battery: with a UPS or in a virtual machine, the level, the state and the time alone', async () => {
     const report = { rate: -12_000, left: 30_000, full: 60_000, design: 57_000, cycles: [193], ms: 1, own: false }
-    assert.deepEqual(parseBatteryAnswer({ line: 0, flag: 0, pct: 90, secs: 1_800, ...report }), { present: true, percent: 90, state: 'discharging', source: 'battery', minutesRemaining: 30 })
+    assert.deepEqual(parseBatteryAnswer({ line: 0, flag: 0, pct: 90, secs: 1_800, ...report }), { present: true, own: false, percent: 90, state: 'discharging', source: 'battery', minutesRemaining: 30 })
     // The time is that of all of them together, or is a proportion, which is the same of a made up one.
     const win = fakeWindows()
     const said = async (bat: object): Promise<unknown> => {
@@ -209,7 +209,7 @@ describe('answers', () => {
       await win.reader.refresh()
       return win.reader.snapshot()!.battery
     }
-    const told = { present: true, percent: 50, state: 'discharging', source: 'battery', minutesRemaining: 150 }
+    const told = { present: true, own: false, percent: 50, state: 'discharging', source: 'battery', minutesRemaining: 150 }
     for (let i = 0; i < 2 + FIXED_MS / SYSTEM_CADENCE.batteryMs; i += 1) assert.deepEqual(await said({ line: 0, flag: 0, pct: 50, secs: -1, ...report }), told)
     assert.deepEqual(await said({ line: 1, flag: 0, pct: 50, secs: -1, ...report }), { ...told, state: 'not-charging', source: 'ac', minutesRemaining: null }, 'and it does what Windows says')
   })

@@ -10,15 +10,16 @@ export type Saving = (typeof SAVINGS)[number]
 /** While it saves energy, what is on screen goes this often, ms. */
 export const SAVING_MS = 10_000
 
-/** What powers this computer: its battery, or not. With none there is nothing to save, nor while it is not known. */
-export type Power = 'none' | 'ac' | 'battery'
+/** What powers this computer: its battery, or not. With none there is nothing to save, and while it is not known none is
+ *  saved. */
+export type Power = 'unknown' | 'none' | 'ac' | 'battery'
 
 /** The same after a reading of the hosts. What it does not say is as it was `before`: a battery can be slow to answer,
- *  or not know for a moment as it is unplugged. */
+ *  or not know for a moment as it is unplugged. A UPS is not a battery of its own. */
 export function powerNow(machines: readonly Pick<MachineView, 'kind' | 'system'>[], before: Power): Power {
   const reading = machines.find(({ kind }) => kind === 'local')?.system?.battery
   if (!reading) return before
-  if (!reading.present) return 'none'
+  if (!reading.present || reading.own === false) return 'none'
   if (isPlugged(reading)) return 'ac'
   return reading.source !== null || before === 'battery' ? 'battery' : 'ac'
 }

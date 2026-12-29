@@ -58,7 +58,8 @@ export type FakeOrca = ReturnType<typeof fakeOrca>
 
 /** The hosts with this computer powered so. */
 function poweredBy(machines: readonly MachineView[], by: Power): MachineView[] {
-  const batteryOf = (now: BatteryReading | null): BatteryReading => {
+  const batteryOf = (now: BatteryReading | null): BatteryReading | null => {
+    if (by === 'unknown') return null
     if (by === 'none') return { present: false, percent: null, state: null, source: 'ac', minutesRemaining: null }
     return { ...(now?.present ? now : { percent: 61 }), present: true, source: by, state: by === 'ac' ? 'charging' : 'discharging', minutesRemaining: null } as BatteryReading
   }
