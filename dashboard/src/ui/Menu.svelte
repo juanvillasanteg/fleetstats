@@ -102,7 +102,7 @@
     if (!open) return
     open = false
     void tick().then(() => {
-      if (document.hasFocus() && document.activeElement === document.body) focusIn(document.querySelector('[data-layer]:not([inert])')!, host?.querySelector('button'))
+      if (document.hasFocus() && document.activeElement === document.body) focusIn(document.querySelector('[data-layer]:not([inert])')!, host?.querySelector('[data-main]'))
     })
   }
   onDestroy(leave)

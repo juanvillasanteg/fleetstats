@@ -8,10 +8,13 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core'
 import type { FakeOptions } from './fake-orca.ts'
+import { turnedIn } from './samples.ts'
 import { THEMES, type Theme } from './themes.ts'
 
 const here = (path: string): string => fileURLToPath(new URL(path, import.meta.url))
 export const ORIGIN = 'http://panel.test'
+/** What the panel keeps its choices as. */
+export const PREFS = 'fleetstats:panel'
 
 function chromiumPath(): string {
   if (process.env.CHROMIUM) return process.env.CHROMIUM
@@ -39,7 +42,9 @@ export type Shown = FakeOptions & { theme?: Theme; width?: number; height?: numb
  *  `origin`, for there to be several in a page, each with its own hosts and settings. */
 export async function serve(context: BrowserContext, { theme = 'dark', prefs, width: _w, height: _h, scale: _s, calm: _c, clock: _k, zone: _z, css = '', ...options }: Shown, origin = ORIGIN): Promise<void> {
   const tokens = Object.entries(THEMES[theme]).map(([name, value]) => `--orca-${name}:${value}`).join(';')
-  const script = `${await fakeScript()};window.fake=fakeOrca(${JSON.stringify(options)});window.orca=window.fake.orca;${prefs ? `if(!localStorage.length)for(const [k,v] of Object.entries(${JSON.stringify(prefs)}))localStorage.setItem(k,JSON.stringify(v))` : ''}`
+  const turned = turnedIn(options.scene ?? 'three')
+  const kept = turned.length ? { ...prefs, [PREFS]: { turned, ...(prefs?.[PREFS] as object | undefined) } } : prefs
+  const script = `${await fakeScript()};window.fake=fakeOrca(${JSON.stringify(options)});window.orca=window.fake.orca;${kept ? `if(!localStorage.length)for(const [k,v] of Object.entries(${JSON.stringify(kept)}))localStorage.setItem(k,JSON.stringify(v))` : ''}`
   const shell = `<style>${css}:root{${tokens}}</style><script>document.documentElement.classList.add('${theme}');${script}</script>`
   const panel = readFileSync(here('../dist/index.html'), 'utf8').replace('<head>', (head) => head + shell)
   await context.route(`${origin}/**`, (route) => (new URL(route.request().url()).pathname === '/' ? route.fulfill({ contentType: 'text/html', body: panel }) : route.fulfill({ status: 404 })))

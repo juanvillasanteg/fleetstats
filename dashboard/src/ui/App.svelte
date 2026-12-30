@@ -82,7 +82,7 @@
     const from = opener?.from && layer.contains(opener.from) ? opener.from : null
     // What is in no card did not open a host: it only had the focus while the plugin started again, without the
     // cards, and what was open came back by itself.
-    focusIn(layer, from?.closest('.host') ? null : layer.querySelector(`.host[data-id="${CSS.escape(opener?.host ?? '')}"] button`), from)
+    focusIn(layer, from?.closest('.host') ? null : layer.querySelector(`.host[data-id="${CSS.escape(opener?.host ?? '')}"] [data-main]`), from)
   })
 
   /** What the first press of several in a row was in. */

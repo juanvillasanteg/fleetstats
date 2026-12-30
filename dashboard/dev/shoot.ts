@@ -18,7 +18,7 @@ type Job = { name: string; scene: Scene; host?: string; part?: string; theme: Th
 
 const every = (job: Omit<Job, 'theme' | 'width' | 'height'>): Job[] => SIZES.flatMap((size) => THEMES.map((theme) => ({ ...job, ...size, theme })))
 const scenes = (Object.keys(SCENES) as Scene[]).filter((scene) => scene !== 'full')
-const hosts = scenes.flatMap((scene) => (scene === 'ten' ? [] : SCENES[scene](Date.now()).map(({ id }) => ({ scene, host: id })))).filter(({ scene, host }) => !only.length || only.includes(`${scene}/${host}`))
+const hosts = scenes.flatMap((scene) => (['ten', 'lines'].includes(scene) ? [] : SCENES[scene](Date.now()).map(({ id }) => ({ scene, host: id })))).filter(({ scene, host }) => !only.length || only.includes(`${scene}/${host}`))
 let jobs: Job[] = scenes.filter((scene) => !only.length || only.includes(scene)).flatMap((scene) => every({ name: scene, scene }))
 if (what === 'hosts') jobs = hosts.flatMap(({ scene, host }) => every({ name: `${scene}-${host}`, scene, host }))
 if (what === 'parts') jobs = hosts.flatMap(({ scene, host }) => PARTS.flatMap((part) => every({ name: `${scene}-${host}-${part}`, scene, host, part })))

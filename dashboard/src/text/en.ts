@@ -21,6 +21,7 @@ export const en = {
   'host.tag.local': 'This computer',
   'host.tag.wsl': 'WSL on {host}',
   'host.tag.wsl.alone': 'WSL',
+  'host.tag.throughWsl': 'Read from its WSL',
   'host.tag.remote': 'Remote',
   'host.inOrca': '{name} in Orca',
   'system.linux': 'Linux',
@@ -39,6 +40,19 @@ export const en = {
   'state.waiting': 'Waiting',
   'state.connecting': 'Connecting',
   'state.offline': 'Offline',
+
+  // A host in one line
+  'line.figure': '{part} {value}',
+  'line.why': '{what}. {why}',
+  'line.over': 'It is over its limit.',
+  'line.disk': '{disk}: {room}',
+  // For a screen reader, which then says whether it is open or not
+  'line.host': '{host}: {what}',
+  // What the arrow of a host does, and the button for all of them
+  'fold.open': 'Show its graphs',
+  'fold.close': 'Show it in one line',
+  'fold.open.all': 'Open all',
+  'fold.close.all': 'Fold all',
 
   // Beside the word, when there is nothing new of the host
   'aside.stale': 'read {ago} ago',
@@ -77,6 +91,8 @@ export const en = {
   'part.gpu': 'GPU',
   'part.gpus': 'GPUs',
   'part.memory': 'Memory',
+  // In a column of 25 px, and beside its figure in one of 60
+  'part.memory.short': 'Mem',
   'part.pressure': 'Memory pressure',
   'part.vram': 'VRAM',
   'part.shared': 'Shared',

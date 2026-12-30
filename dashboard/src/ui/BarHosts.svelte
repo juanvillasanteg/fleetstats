@@ -88,7 +88,7 @@
 <div class="rows" {onclickcapture}>
   <ul bind:this={list} {onkeydown} {@attach movable && ((node) => draggable(node, { onhold: (held) => (panel.held = held), onmove: place, starts }))}>
     {#each rows as { id, name, aside, system, gone, gpu, naming: names }, i (id)}
-      <li class="row" data-id={id}>
+      <li class="row" data-id={id} data-moves={id}>
         {#if movable}
           <!-- With a screen reader, or the keyboard, pressing it moves the row to the other place. -->
           <button type="button" class="grip" aria-label={say('settings.statusBar.move', { host: name })} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" title={say('host.keys')} onclick={(event) => event.detail === 0 && moveBy(list!, id, i ? -1 : 1, place)}><Icon name="grip" /></button>

@@ -86,6 +86,9 @@ export function disksOf({ host, system }: Pick<MachineState, 'host' | 'system'>)
 /** Those that are nearly full, the one with the least room first. */
 export const lowOf = (disks: readonly Disk[]): Disk[] => disks.filter(({ low }) => low).sort((a, b) => a.free - b.free)
 
+/** How full it is, in %. */
+export const fullnessOf = ({ free, total }: Pick<Disk, 'free' | 'total'>): number => (1 - free / total) * 100
+
 /** The size of a disk, or of its room, as it is said: how many of which unit, and with how many decimals. */
 export function diskAmount(bytes: number): { value: number; digits: 0 | 1; unit: 'TB' | 'GB' | 'MB' } {
   if (bytes >= 1e12) return { value: bytes / 1e12, digits: 1, unit: 'TB' }

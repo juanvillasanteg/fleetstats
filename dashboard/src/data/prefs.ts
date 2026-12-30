@@ -11,6 +11,9 @@ export const COLORS = ['blue', 'vivid', 'cool', 'grey', 'traffic', 'heatmap'] as
 export const BY_HEIGHT: ReadonlySet<Colors> = new Set(['traffic', 'heatmap'])
 export const RATES = [100, 200, 500, 1_000, 2_000, 5_000, 10_000] as const
 export const MINUTES = [5, 15, 30, 60, 360] as const
+/** What a host in one line has of each component: a bar, its figure or both; and what says which one it is. */
+export const LINES = ['bars', 'figures', 'both'] as const
+export const SIGNS = ['icons', 'words'] as const
 /** How the cores are seen in the panel of the processor: a small graph for each, or a map of them all. */
 const CORES = ['graphs', 'map'] as const
 export type CoresView = (typeof CORES)[number]
@@ -33,18 +36,27 @@ export type Prefs = {
   sort: Sort
   /** The hosts' ids as the person put them. */
   order: string[]
-  /** How many hosts there were the last time, for that many to be on their way: only the number. */
-  hosts: number
+  /** Those that the person has turned from how they begin: in one line, one that they added, and open, one that only
+   *  comes with another. */
+  turned: string[]
+  line: (typeof LINES)[number]
+  signs: (typeof SIGNS)[number]
+  /** The hosts of the last time, for those to be on their way. */
+  last: Last
   /** The host whose page is open. */
   page: string | null
   /** The component whose panel is open, over the overview or over its host's page. */
   panel: Place | null
 }
 export type Place = { host: string; part: Part }
+/** The hosts by the computer that they are of, as they went on the overview, and which were in one line. */
+export type Last = { id: string; line?: true }[][]
 
 export const lookOf = ({ style, colors, peaks }: Pick<Prefs, 'style' | 'colors' | 'peaks'>): Look => ({ style, heat: BY_HEIGHT.has(colors), peaks: peaks && style === 'bars' })
 
-export const DEFAULTS: Prefs = { style: 'bars', peaks: false, colors: 'blue', rate: 2_000, saving: 'never', minutes: 30, cores: 'graphs', scale: 'machine', sort: 'cpu', order: [], hosts: 1, page: null, panel: null }
+/** Of this computer there is always something. */
+const HERE: Last = [[{ id: 'local' }]]
+export const DEFAULTS: Prefs = { style: 'bars', peaks: false, colors: 'blue', rate: 2_000, saving: 'never', minutes: 30, cores: 'graphs', scale: 'machine', sort: 'cpu', order: [], turned: [], line: 'bars', signs: 'icons', last: HERE, page: null, panel: null }
 
 const KEY = 'fleetstats:panel'
 
@@ -71,6 +83,12 @@ function read(store: Store | null): Record<string, unknown> {
 const one = <T>(choices: readonly T[], value: unknown, fallback: T): T => (choices.includes(value as T) ? (value as T) : fallback)
 /** More than anybody has would only be a mistake. */
 const HOSTS_MAX = 50
+const isHost = (value: unknown): value is { id: string; line?: unknown } => typeof (value as { id?: unknown } | null)?.id === 'string'
+function lastOf(value: unknown): Last {
+  const computers = (Array.isArray(value) ? value : []).slice(0, HOSTS_MAX).map((hosts) => (Array.isArray(hosts) ? hosts.filter(isHost).map(({ id, line }) => ({ id, ...(line === true && { line: true as const }) })) : []))
+  const known = computers.filter((hosts) => hosts.length)
+  return known.length ? known : HERE
+}
 const ids = (value: unknown): string[] => (Array.isArray(value) ? value.filter((id) => typeof id === 'string') : [])
 
 /** Panels that are now in another one: a GPU's memory had its own. */
@@ -94,7 +112,10 @@ export function loadPrefs(store: Store | null): Prefs {
     scale: one(SCALES, saved.scale, DEFAULTS.scale),
     sort: one(SORTS, saved.sort, DEFAULTS.sort),
     order: ids(saved.order),
-    hosts: Number.isInteger(saved.hosts) ? Math.max(1, Math.min(HOSTS_MAX, saved.hosts as number)) : DEFAULTS.hosts,
+    turned: ids(saved.turned),
+    line: one(LINES, saved.line, DEFAULTS.line),
+    signs: one(SIGNS, saved.signs, DEFAULTS.signs),
+    last: lastOf(saved.last),
     page: typeof saved.page === 'string' ? saved.page : null,
     panel: typeof panel.host === 'string' && PARTS.includes(part as Part) ? { host: panel.host, part: part as Part } : null
   }

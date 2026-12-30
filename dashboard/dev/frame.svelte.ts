@@ -5,7 +5,8 @@ import { mount, untrack } from 'svelte'
 import { BAR_KEYS } from '../../src/status-bar-shows.ts'
 import { StatusBar, type StatusBarView } from '../../src/status-bar.ts'
 import type { Prefs } from '../src/data/prefs.ts'
-import { label } from '../src/model/fleet.ts'
+import { lastOf } from '../src/model/coming.ts'
+import { computersOf, label } from '../src/model/fleet.ts'
 import type { Part } from '../src/model/host.ts'
 import { partsOf } from '../src/model/page.ts'
 import App from '../src/ui/App.svelte'
@@ -38,7 +39,7 @@ function dress(theme: Theme): void {
 dress(address.theme)
 
 // The panel remembers what the address says, and the browser nothing: two tabs do not mix.
-if (address.scene !== 'real') address.prefs.hosts = SCENES[address.scene](Date.now()).length
+if (address.scene !== 'real') address.prefs.last = lastOf(computersOf(SCENES[address.scene](Date.now()), address.prefs.order), address.prefs.turned)
 Object.defineProperty(window, 'localStorage', { value: { getItem: () => JSON.stringify(address.prefs), setItem() {} } })
 const { scene, live, power, broken, wait, over, aliases, fahrenheit, bar: settings, refuses, links } = address
 const orca = scene === 'real' ? realOrca({ fahrenheit, ...settings }) : { ...fakeOrca({ scene, live, broken, wait, fahrenheit, settings, refuses, ssh: address.try ?? 'same', ...(power && { power }), ...(aliases && { aliases: [] }) }).orca, shell: links ? shell : undefined }

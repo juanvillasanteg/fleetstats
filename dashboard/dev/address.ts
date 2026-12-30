@@ -2,8 +2,8 @@
 // a link opens the same for anyone, and nothing is kept in the browser.
 //
 //   scene   real (this computer), or the invented hosts of samples.ts: one, three, desk, macs, linux,
-//           sparse, laptops, gpus, batteries, limit, disks, ten, odd, ssh, restarted, full, none; three when
-//           absent
+//           sparse, computers, lines, laptops, gpus, batteries, limit, disks, ten, odd, ssh, restarted, full,
+//           none; three when absent
 //   theme   dark (when absent) or light
 //   width   264, 300, 406 (when absent) or 540
 //   height  300 or 700; all there is when absent
@@ -11,8 +11,10 @@
 //   part    the component whose panel is open over that page; over the overview when its host is
 //           said with `host` instead
 //   power   ac or battery: what powers this computer, when it is not as its scene has it
-//   style, colors, rate, saving, minutes, cores, scale, sort, order
+//   style, colors, rate, saving, minutes, cores, scale, sort, order, line, signs
 //           what a person chooses in the panel, when it is not what it starts with (prefs.ts)
+//   turned  the id of each host that is not as it begins: in one line, or open if it only comes with another. When
+//           absent, those of the scene (turnedIn in samples.ts); none: none is
 //   peaks=1 how high each bar got is drawn over it
 //   unit    fahrenheit: the plugin's settings in Orca say so
 //   bar     off: they say that there is nothing in the status bar; or all: what somebody has who chose all the hosts
@@ -34,7 +36,7 @@
 import { barHosts, barOf, STATUS_BAR, STATUS_BAR_HOSTS, STATUS_BAR_OTHERS, type BarHost } from '../../src/status-bar-shows.ts'
 import { DEFAULTS, loadPrefs, type Prefs } from '../src/data/prefs.ts'
 import { POWERS, TRIES, type FakeOptions, type Power, type Try } from './fake-orca.ts'
-import { SCENES, type Scene } from './samples.ts'
+import { SCENES, turnedIn, type Scene } from './samples.ts'
 import type { Theme } from './themes.ts'
 
 export const WIDTHS = [264, 300, 406, 540] as const
@@ -91,6 +93,7 @@ export function readAddress(search: string): Address {
     minutes: Number(query.get('minutes')),
     peaks: query.get('peaks') === '1',
     order: query.getAll('order'),
+    turned: query.has('turned') ? query.getAll('turned').filter((id) => id !== 'none') : turnedIn(scene as Scene),
     page,
     panel: { host: query.get('host') ?? page, part: query.get('part') }
   }
@@ -131,9 +134,10 @@ export function writeAddress({ scene, theme, width, height, live, power, broken,
     if (prefs.panel.host !== prefs.page) query.set('host', prefs.panel.host)
     query.set('part', prefs.panel.part)
   }
-  for (const key of ['style', 'colors', 'rate', 'saving', 'minutes', 'cores', 'scale', 'sort'] as const) if (prefs[key] !== DEFAULTS[key]) query.set(key, String(prefs[key]))
+  for (const key of ['style', 'colors', 'rate', 'saving', 'minutes', 'cores', 'scale', 'sort', 'line', 'signs'] as const) if (prefs[key] !== DEFAULTS[key]) query.set(key, String(prefs[key]))
   if (prefs.peaks) query.set('peaks', '1')
   for (const id of prefs.order) query.append('order', id)
+  if (prefs.turned.join() !== turnedIn(scene).join()) for (const id of prefs.turned.length ? prefs.turned : ['none']) query.append('turned', id)
   if (fahrenheit) query.set('unit', 'fahrenheit')
   if (isBar(bar[STATUS_BAR])) query.set('bar', bar[STATUS_BAR])
   const hosts = barHosts(bar[STATUS_BAR_HOSTS]).map(written)

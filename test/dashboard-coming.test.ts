@@ -11,33 +11,41 @@ const NOW = 1_800_000_000_000
 const [desk, box] = [host(KINDS.windows, NOW), host(KINDS.linuxAmd, NOW)]
 const seen = (machines: number, cli: object = {}, error: string | null = null): FleetView => ({ ready: true, error, cli: { path: '', source: null, error: null, ...cli }, machines: [desk, box].slice(0, machines) }) as unknown as FleetView
 
-test('as many hosts as the last time are on their way, until Orca says which ones it has', () => {
-  assert.equal(comingOf(null, 3), 3, 'before anything is known')
-  assert.equal(comingOf({ ready: false, error: null, machines: [] }, 3), 3)
-  assert.equal(comingOf(seen(1), 3), 2, 'this computer is there first')
-  assert.equal(comingOf(seen(2), 1), 0, 'there are more than the last time')
-  assert.equal(comingOf(seen(1, { listed: true }), 3), 0, 'some are not there any more')
+/** How the hosts were the last time: `ab c` is two computers, the first one with two. In capitals, those in a line. */
+const lastOf = (text: string) => text.split(' ').filter(Boolean).map((ids) => [...ids].map((id) => ({ id: id.toLowerCase(), ...(id !== id.toLowerCase() && { line: true as const }) })))
+const ids = (machines: number) => [desk, box].slice(0, machines).map(({ id }) => id)
+const were = [...ids(2), 'c'].map((id) => [{ id }])
+
+test('the hosts of the last time are on their way, until Orca says which ones it has', () => {
+  assert.equal(comingOf(null, were), 3, 'before anything is known')
+  assert.equal(comingOf({ ready: false, error: null, machines: [] }, were), 3)
+  assert.equal(comingOf(seen(1), were), 2, 'this computer is there first')
+  assert.equal(comingOf(seen(2), were.slice(0, 1)), 0, 'there are more than the last time')
+  assert.equal(comingOf(seen(1, { listed: true }), were), 0, 'some are not there any more')
 })
 
 test('and none is when Orca does not answer, or cannot say which ones it has', () => {
-  assert.equal(comingOf({ ready: false, error: 'timeout', machines: [] }, 3), 0)
-  assert.equal(comingOf(seen(1, {}, 'timeout'), 3), 0)
-  assert.equal(comingOf(seen(1, { error: 'no CLI' }), 3), 0)
-  assert.equal(comingOf(seen(1, { runError: 'spawn EACCES' }), 3), 0)
+  assert.equal(comingOf({ ready: false, error: 'timeout', machines: [] }, were), 0)
+  assert.equal(comingOf(seen(1, {}, 'timeout'), were), 0)
+  assert.equal(comingOf(seen(1, { error: 'no CLI' }), were), 0)
+  assert.equal(comingOf(seen(1, { runError: 'spawn EACCES' }), were), 0)
 })
 
-test('there is room for each where the order of the person says that one is missing, or after all of them', () => {
-  const places = (ids: string[], order: string[], count: number): string =>
-    withRoom(ids.map((id) => ({ id })), order, count, 'late').map((card) => ('room' in card ? '_' : card.id)).join('')
-  assert.equal(places([], [], 3), '___')
-  assert.equal(places(['a'], [], 2), 'a__')
-  assert.equal(places(['c'], ['a', 'b', 'c', 'd'], 3), '__c_', 'this computer keeps its place while the others come')
-  assert.equal(places(['c'], ['a', 'b', 'c'], 0), 'c')
-  assert.equal(places(['c'], ['b', 'c'], 3), '_c__', 'more than those it names')
-  assert.equal(places(['b', 'c'], ['x', 'b', 'c'], 0), 'bc', 'one that left has none')
-  const rooms = withRoom([{ id: 'a' }], [], 2, 'late').slice(1).map(({ id }) => id)
-  assert.deepEqual(rooms, withRoom([], [], 3, 'late').slice(1).map(({ id }) => id), 'the same ones as the first of them comes')
-  assert.equal(new Set(rooms).size, 2)
+test('there is room for each one where it was, in the card of its computer too, as tall as it was', () => {
+  /** What there is and what it was, as above: `_` is room for a host, and `-` for one in a line. */
+  const places = (there: string, last: string): string =>
+    withRoom(lastOf(there).map((hosts) => ({ id: hosts[0]!.id, hosts })), lastOf(last), 'late').map(({ hosts }) => hosts.map((one) => ('room' in one ? (one.line ? '-' : '_') : one.id)).join('')).join(' ')
+  assert.equal(places('', 'a b c'), '_ _ _')
+  assert.equal(places('', 'aB C d'), '_- - _')
+  assert.equal(places('a', 'ab C'), 'a_ -', 'its WSL is still to come')
+  assert.equal(places('c', 'a b cD e'), '_ _ c- _', 'this computer keeps its place while the others come')
+  assert.equal(places('b', 'ab c'), '_b _', 'the first one of a computer comes after the other')
+  assert.equal(places('c', 'c'), 'c')
+  assert.equal(places('n c', 'c d'), 'n c _', 'with a new one')
+  assert.equal(places('a cn', 'a b cd'), 'a _ c_n', 'also in the card of one that was there')
+  assert.equal(places('b', ''), 'b')
+  const rooms = (there: string) => withRoom(lastOf(there).map((hosts) => ({ id: hosts[0]!.id, hosts })), lastOf('a bc'), 'late').at(-1)!
+  assert.deepEqual(rooms('a'), rooms(''), 'the same ones as another of them comes')
 })
 
 test('the first readings of a host are on their way until something says otherwise', () => {

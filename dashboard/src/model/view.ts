@@ -22,7 +22,7 @@ import type { Processes, Weight } from './processes.ts'
 export type Host = {
   machine: Machine
   fleet: Fleet
-  /** A WSL whose Windows is in the fleet: the hardware is that computer's. */
+  /** A WSL whose Windows the person has added too: the hardware is that computer's. */
   guest: boolean
   cores: Cores | null
   /** What its other GPUs have done, by their ids, while its GPU is on screen. */

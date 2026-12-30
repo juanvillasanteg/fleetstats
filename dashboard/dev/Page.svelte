@@ -7,6 +7,7 @@
   import type { Part } from '../src/model/host.ts'
   import { say } from '../src/text/index.ts'
   import Segments from '../src/ui/Segments.svelte'
+  import { turnedIn } from './samples.ts'
   import { TRIES } from './fake-orca.ts'
   import { HEIGHTS, readAddress, WIDTHS, writeAddress, type Address } from './address.ts'
   import type { StatusBarView } from '../../src/status-bar.ts'
@@ -25,6 +26,8 @@
     limit: 'At their limit',
     disks: 'With disks nearly full',
     wsl: 'WSL, with its Windows and without',
+    computers: 'Computers with two systems',
+    lines: 'Ten, each in one line',
     linux: 'Windows and two Linux',
     sparse: 'With little to show',
     ten: 'Ten, of every kind',
@@ -89,7 +92,7 @@
   function gather(scene: Address['scene']): void {
     shown.scene = scene
     if (scene === 'real') shown.broken = shown.wait = undefined
-    Object.assign(shown.prefs, { page: null, panel: null, order: [] } satisfies Partial<Prefs>)
+    Object.assign(shown.prefs, { page: null, panel: null, order: [], turned: turnedIn(scene) } satisfies Partial<Prefs>)
     restart()
   }
   function fail(how: string): void {

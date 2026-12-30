@@ -11,13 +11,15 @@
     /** In %, and in pixels. */
     width?: number
     height?: number
+    /** Which rows of a grid it takes. */
+    rows?: string
     age: Age | null
   }
-  let { words, card = false, width, height, age }: Props = $props()
+  let { words, card = false, width, height, rows, age }: Props = $props()
 </script>
 
 {#if age}
-  <div class={['coming', card && 'card', age === 'new' && 'new']} style:width={width && `${width}%`} style:height={height && `${height}px`} aria-hidden="true"></div>
+  <div class={['coming', card && 'card', age === 'new' && 'new']} style:width={width && `${width}%`} style:height={height && `${height}px`} style:grid-row={rows} aria-hidden="true"></div>
 {/if}
 {#if words}<p class="spoken" role="status">{age === 'late' ? words : ''}</p>{/if}
 

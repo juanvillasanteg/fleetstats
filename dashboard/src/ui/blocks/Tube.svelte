@@ -1,11 +1,11 @@
 <!-- A tube filled up to `full` (0 to 100), in red when it is over a limit. -->
 <script lang="ts">
-  let { full, heat = '', tall = false, red = false }: { full: number; heat?: string; tall?: boolean; red?: boolean } = $props()
+  let { full, heat = '', tall = false, red = false, least = 0 }: { full: number; heat?: string; tall?: boolean; red?: boolean; /** What is always seen of it, in px. */ least?: number } = $props()
   const within = $derived(Math.max(0, Math.min(100, full)))
 </script>
 
 <span class={['tube', heat, tall && 'tall', red && 'over']} aria-hidden="true">
-  <i style:transform="translateX({(within - 100).toFixed(1)}%)"></i>
+  <i style:transform="translateX(max({least}px - 100%, {(within - 100).toFixed(1)}%))"></i>
 </span>
 
 <style>
