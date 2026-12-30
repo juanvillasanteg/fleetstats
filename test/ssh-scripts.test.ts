@@ -531,7 +531,7 @@ if (SHELLS.length > 0) {
       assert.ok(kills.length > 5)
       for (const what of kills) assert.match(what, /^(-9 |-0 )?"\$(dog|old|job|top|!|me|ps|ear)"$/)
       assert.ok(text.includes('\ns= me= job= dog= top= told= busy=1\n'))
-      assert.equal(text.includes('\nps= ear= end=\n'), text !== MAC_SCRIPT)
+      assert.equal(text.includes('\nps= ear= end=\n'), text.includes('powershell.exe'))
     }
   })
 }
