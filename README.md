@@ -7,7 +7,7 @@ A plugin for [Orca](https://github.com/stablyai/orca) that shows how this comput
   <img src="media/fleet-dark.webp" alt="The overview of a laptop, a Mac and a workstation, and the whole page of the workstation, with invented data.">
 </picture>
 
-- **Overview**: a card for each computer, in the order you drag them into. A Windows and its WSL share one. Each host is whole, with its graphs, or in one line, with a bar for its GPU, its CPU and its memory: the arrow before its name folds and opens it, and a button at the top folds them all, or opens all that you have added.
+- **Overview**: a card for each computer, in the order you drag them into. A Windows and its WSL share one. Each host is whole, with its graphs, or in one line, with a bar for its GPU, its CPU and its memory: the arrow at its end folds and opens it, and a button at the top folds them all, or opens all that you have added.
 - **A host's page**: a card for each component, with what it is at now and how it has been. **Rename**, in its options, calls the host something else in FleetStats on this computer, and nowhere else.
 - **A component's panel**: its history, which processes use it and its details, such as each core of the CPU, the health of a battery or what the network has moved each day. Drag over a graph for the figures of that stretch alone.
 - **Status bar**: how busy the CPU and the memory are of this computer, or of the one or two hosts you choose, with the GPU if you want. One of them can be the busiest, whichever that is. A host that is over a limit takes their place, with what is wrong, unless you turn that off.

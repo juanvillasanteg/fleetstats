@@ -31,6 +31,8 @@ export const en = {
   'system.mac': 'Mac',
   'system.windows': 'Windows',
   'host.open': 'Open {host}',
+  // For a screen reader, of one that goes under another in its card
+  'host.under': '{host}, same computer as {main}',
   'host.keys': 'Alt and the up or down arrow move it',
 
   // How a host is, in one word
@@ -364,7 +366,6 @@ export const en = {
 
   // How a host is read, in a word beside its icon, and in full for whoever points at it
   'how.ssh': 'SSH',
-  'how.wsl': 'Its WSL',
   'how.plugin': 'Plugin',
   'how.orca': 'Orca',
   'how.gone': 'Not in Orca',
@@ -534,6 +535,8 @@ export const en = {
   // that Windows
   'windows.show.too': 'Show its Windows too',
   'windows.show': 'Show its Windows',
+  // The same in the list of the hosts, by itself, for a screen reader
+  'windows.of': 'Show the Windows of {host}',
   'windows.cost': 'About 150 MB of its RAM',
   // Which host of the fleet it is, so that it is shown once
   'windows.twin': 'It is {host}',

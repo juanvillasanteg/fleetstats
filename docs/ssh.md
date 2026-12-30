@@ -33,7 +33,7 @@ It has to connect without asking for anything: with a key, and with the host alr
 
 ## The Windows of a WSL
 
-When the test says that the host is a WSL, **Show its Windows too** is under what it found. It is off until you turn it on. Afterwards it is **Show its Windows**, in the options of the WSL's page, and you take it out there too.
+When the test says that the host is a WSL, **Show its Windows too** is under what it found. It is off until you turn it on. Afterwards it is **Show its Windows**, in the options of the WSL's page, and **Its Windows**, under the WSL in **Settings > Hosts**: you take it out in either.
 
 - **It is one more host**, under its WSL in the same card. It is called Windows until you rename it, and has the whole computer: all of its memory, its disks, its battery and the processes of Windows. A GPU that both can see is shown by the WSL.
 - **Nothing is installed or changed on it.** The WSL starts the PowerShell that Windows already has, over a second connection of your own `ssh`, and it ends with that connection.

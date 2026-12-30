@@ -73,7 +73,7 @@
     naming = null
     if (focused) more?.focus({ preventScroll: true })
   }
-  const windows = $derived(windowsChoice(machine, panel.machines))
+  const windows = $derived(windowsChoice(machine, panel.machines, panel.asked))
   /** What was asked the last time of the Windows of a host, and why it was not done, until its options are opened again. */
   let asked = $state.raw<{ host: string; on: boolean; why?: Exclude<Done, 'done'> } | null>(null)
   let choosing = $state(false)

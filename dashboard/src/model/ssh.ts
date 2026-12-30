@@ -34,7 +34,7 @@ export function readingOf(machine: MachineView): Reading {
     return { icon: 'warning', text: title, why: '', red: tone === 'red' }
   }
   if (ssh && !isReadOver(machine)) return { icon: 'terminal', text: say('state.connecting'), why: say('ssh.how.connecting') }
-  if (ssh) return { icon: 'terminal', ...(isAdded(machine) ? { text: say('how.ssh'), why: say('ssh.how.ssh') } : { text: say('how.wsl'), why: say('host.tag.throughWsl') }) }
+  if (ssh) return { icon: 'terminal', text: say('how.ssh'), why: say('ssh.how.ssh') }
   if (!online) return status === 'connecting' ? { icon: 'waiting', text: say('state.connecting'), why: '' } : { icon: 'silent', text: say('state.offline'), why: '' }
   return tier === 'basic' ? { icon: 'eye', text: say('how.orca'), why: say('ssh.how.basic') } : { icon: 'plug', text: say('how.plugin'), why: say('ssh.how.plugin') }
 }

@@ -4,16 +4,19 @@ import type { MachineView, SshProblem, SshTest, SshTo } from '../../../src/model
 import { say } from '../text/index.ts'
 import { isAdded, label, parentOf, systemOf, throughOf, windowsNamed, type System } from './fleet.ts'
 
+export type WindowsChoice = { on: boolean; note?: string; why?: string }
 /** Whether the Windows of a WSL is shown too, and what to know of that where it is chosen: what it costs, on pointing at it
  *  (`why`), or, of one that is in the fleet by itself and so is shown once, which it is (`note`). Null where there is nothing to choose: only a WSL over SSH
  *  brings its Windows, and one that is there without being asked for needs no more. What is on can always be taken out,
- *  also before its host has said that it is a WSL. */
-export function windowsChoice(machine: MachineView, machines: readonly MachineView[]): { on: boolean; note?: string; why?: string } | null {
-  const on = machine.ssh?.windows !== undefined
-  if (!on && !(machine.ssh && machine.host.wsl)) return null
+ *  also before its host has said that it is a WSL. `asked`: what has been chosen and is still on its way, by the WSL that it
+ *  is of, which is already so for who looks. */
+export function windowsChoice(machine: MachineView, machines: readonly MachineView[], asked: ReadonlyMap<string, boolean> = new Map()): WindowsChoice | null {
+  const is = machine.ssh?.windows !== undefined
+  const on = asked.get(machine.id) ?? is
+  if (!is && !(machine.ssh && machine.host.wsl)) return null
   const windows = parentOf(machine, machines)
   if (!windows || windows.ssh?.wsl === machine.id) return { on, why: say('windows.cost') }
-  if (!on) return null
+  if (!is) return null
   if (windows.kind === 'local') return { on, note: say('windows.twin.local') }
   const through = throughOf(windows, machines)
   return { on, note: through ? say('host.tag.through', { host: label(through) }) : say('windows.twin', { host: label(windows) }) }

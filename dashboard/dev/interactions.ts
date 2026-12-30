@@ -704,11 +704,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         await page.evaluate(() => window.fake.change((machines) => machines.map((machine) => ({ ...machine, name: 'a-name-that-is-longer-than-there-is-room-for', host: { ...machine.host, platform: null } }))))
         await page.locator('.host .system-icon').first().waitFor({ state: 'detached' })
         const text = await page.locator('.host .how').first().evaluate((node) => Math.round(node.getBoundingClientRect().left))
-        // After the arrow, and what the second one of a computer hangs from. Now each is a computer.
-        const [first, second] = known
-        assert.ok(first! > text + 21 && second! > first!, `${text}: ${known}`)
-        assert.deepEqual(await lefts(), known.map(() => first! - 21))
-        assert.equal(await page.locator('.host header').evaluateAll((all) => all.flatMap((one) => [...one.children].filter((child) => child.getBoundingClientRect().right > one.getBoundingClientRect().right + 1)).length), 0)
+        assert.deepEqual([new Set(known), new Set(await lefts())], [new Set([text + 21]), new Set([text])])
+        assert.equal(await page.locator('.host header').evaluateAll((all) => all.flatMap((one) => [...one.children].filter((child) => child.getBoundingClientRect().right > one.closest('.host')!.getBoundingClientRect().right)).length), 0)
         await page.locator('[data-id="wsl"] .who').click()
         assert.equal(await page.locator('[data-layer="page"] .names .system-icon').count(), 0)
       })
@@ -1158,7 +1155,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await pressSettings(page)
       await resize(page, 420, 300)
       const button = picker(page, 'Refresh every')
-      await button.scrollIntoViewIfNeeded()
+      await button.evaluate((button) => button.scrollIntoView({ block: 'center' }))
       const box = (await button.boundingBox())!
       for (const clickCount of [1, 2]) {
         await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
@@ -1177,6 +1174,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     'as they come': [{}, SECTIONS],
     'with two hosts in the bar, and a rate that uses more': [having({ settings: { statusBarHosts: [{ id: 'linux-amd' }, { id: 'busiest' }] } }, { rate: 100, colors: 'traffic', scale: 'core' }), ['Status bar', 'Appearance']],
     'saving energy': [having({}, { saving: 'always' }), []],
+    'with the Windows of some WSLs': [{ scene: 'windows' }, ['Hosts']],
     'with none in the bar': [{ settings: { statusBarHosts: [] } }, ['Status bar']],
     'with a limit changed, and its readings not shared': [{ settings: { beacon: false, cpuCriticalPercent: 100 } }, ['Limits']]
   }
@@ -1911,7 +1909,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await power(page, 'battery')
       assert.deepEqual([await page.getByRole('menu').count(), await hasFocus(rate)], [0, true])
       await page.keyboard.press('Tab')
-      assert.equal(await hasFocus(picker(page, 'Save energy')), true)
+      assert.equal(await hasFocus(picker(page, 'With the panel closed, read every')), true)
       await pick(page, 'Save energy', 'Always')
       await page.keyboard.press('Escape')
       await page.reload()
@@ -7703,7 +7701,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     'a switch of the settings goes to its other side': {
       first: (page) => pressSettings(page),
       act: (page) => page.getByRole('switch').first().press('Space'),
-      moves: ['settings button.switch background-color ended', 'settings i.knob transform ended']
+      moves: ['settings i.knob transform ended', 'settings span.switch background-color ended']
     },
     'the ways to add a computer open under the hosts': {
       act: (page) => adder(page).press('Enter'),
@@ -7959,7 +7957,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     await on(starting('always', { page: 'linux-amd' }), async (page) => {
       await page.clock.runFor(500)
       await page.keyboard.press('Escape')
-      assert.deepEqual([await layers(page), await focused(page)], [['overview'], FIRST], 'its card has not come')
+      assert.deepEqual([await layers(page), await focused(page)], [['overview'], OF_SEVERAL], 'its card has not come')
     })
   })
 
@@ -7978,7 +7976,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       for (const [goes, focus] of [[null, 'Open render-box'], ['local', 'Open Windows']] as const) {
         await opener.press('Enter')
         await restart(page)
-        assert.deepEqual([await layers(page), await focused(page)], [['overview'], FIRST])
+        assert.deepEqual([await layers(page), await focused(page)], [['overview'], OF_SEVERAL])
         // Where the person may go meanwhile.
         if (goes) await page.locator(`[data-id="${goes}"] .who`).focus()
         await page.clock.runFor(1_500)
@@ -8073,7 +8071,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await page.clock.runFor(600)
       await noteMoves(page)
       await page.getByRole('button', { name: 'Back to all hosts' }).click()
-      await after(page, 'overview', FIRST, 'page')
+      await after(page, 'overview', OF_SEVERAL, 'page')
     })
     await on({ ...starting(1, { panel }), calm: false }, async (page) => {
       await page.clock.runFor(1_900)
@@ -9565,9 +9563,58 @@ describe('the overview, a card for each computer', { concurrency: AT_ONCE }, () 
       assert.deepEqual(await cards(page), ['local wsl', 'workstation ITS-WINDOWS', 'mac-intel', 'nas'])
       const rules = await page.locator('.host').evaluateAll((all) => all.map((host) => getComputedStyle(host, '::after').content !== 'none'))
       assert.deepEqual(rules, [false, true, false, true, false, false])
-      assert.deepEqual(await page.locator('.hook').evaluateAll((all) => all.map((hook) => hook.closest<HTMLElement>('.host')!.dataset.id)), ['wsl', 'its-windows'])
       const [[, top, , tall], [, under]] = (await placesOf(page, '.computer:first-of-type > .host')) as [number[], number[]]
       assert.equal(top! + tall!, under, 'one right under the other')
+    }))
+
+  test('the second one of a computer has a band from one edge of the card to the other, which is seen in every theme and palette, whichever is open', async () => {
+    await Promise.all((['dark', 'light'] as const).flatMap((theme) => [260, 406].map((width) => on(of('computers', {}, { theme, width, css: FONT }), async (page) => {
+      const bands = page.locator('.host.band')
+      assert.deepEqual(await bands.evaluateAll((all) => all.map((one) => (one as HTMLElement).dataset.id)), ['wsl', 'its-windows'])
+      const look = (): Promise<{ edges: number; names: number[]; weights: string[] }[]> => bands.evaluateAll((all) => all.map((band) => {
+        const [card, main] = [band.closest('.card')!, band.previousElementSibling!]
+        const [own, its] = [band.getBoundingClientRect(), card.getBoundingClientRect()]
+        const names = [main, band].map((host) => host.querySelector('header b')!)
+        const icons = [main, band].map((host) => host.querySelector('.system-icon')!.getBoundingClientRect().left)
+        return {
+          edges: Math.abs(own.left - its.left) + Math.abs(own.right - its.right) + Math.abs(own.bottom - its.bottom) + Math.abs(icons[0]! - icons[1]!),
+          names: names.map((name) => name.getBoundingClientRect().left),
+          weights: names.map((name) => getComputedStyle(name).fontWeight)
+        }
+      }))
+      for (const colors of COLORS) for (const isOpen of [false, true]) {
+        await choose(page, { colors, turned: isOpen ? ['its-windows'] : ['wsl', 'local'] })
+        await page.locator(`.host[data-id="${isOpen ? 'its-windows' : 'local'}"].${isOpen ? 'open' : 'line'}`).waitFor()
+        const where = `${colors}, ${theme} at ${width}${isOpen ? ', open' : ''}`
+        for (const { edges, names, weights } of await look()) {
+          assert.deepEqual([edges, weights], [0, ['600', '400']], where)
+          assert.ok(Math.abs(names[0]! - names[1]!) <= 2, `${where}: ${names}`)
+        }
+        const [card, band] = [(await lightness(page.locator('.card:has(> .band)').first(), 'backgroundColor'))[0]!, (await lightness(bands.first(), 'backgroundColor'))[0]!]
+        assert.ok(Math.abs(card - band) >= 2.5, `${where}: ${card} and ${band}`)
+        const lights = await Promise.all([bands.first(), bands.locator(':is(.muted, .sign)').first()].map(async (one, i) => (await colours(one, i ? 'color' : 'backgroundColor'))[0]!).map(async (one) => { const [r, g, b] = await one; return 0.2126 * r! + 0.7152 * g! + 0.0722 * b! + 0.05 }))
+        assert.ok(Math.max(...lights) / Math.min(...lights) >= 4.5, `${where}: ${Math.max(...lights) / Math.min(...lights)}`)
+      }
+    }))))
+  })
+
+  test('each host has one arrow, at its end and in the same place in all of them, and says which one it goes with to who hears it', () =>
+    on(of('computers', { turned: ['workstation'] }), async (page) => {
+      const arrows = (): Promise<number[][]> => page.locator('.host').evaluateAll((all) => all.map((host) => [...host.querySelectorAll('header .icon')].filter((icon) => icon.classList.contains('right')).map((icon) => Math.round(host.getBoundingClientRect().right - icon.getBoundingClientRect().right))))
+      for (const width of WIDTHS) {
+        await resize(page, width)
+        const all = await arrows()
+        assert.ok(all.every((one) => one.length === 1 && one[0] === all[0]![0]), `${width}: ${JSON.stringify(all)}`)
+      }
+      assert.deepEqual(await page.locator('.host').evaluateAll((all) => all.map((one) => one.getAttribute('aria-label'))), ['Windows', 'desk-wsl, same computer as Windows', 'render-wsl', 'Windows, same computer as render-wsl', 'editing-imac', 'nas'])
+      assert.match((await foldOf(page, 'its-windows').getAttribute('aria-label'))!, /^Windows, same computer as render-wsl: CPU /)
+      // From the keyboard: its name goes in, and the arrow folds it.
+      await hostOf(page, 'local').locator('.who').press('Enter')
+      await page.locator('[data-layer="page"]').waitFor()
+      await page.keyboard.press('Escape')
+      await foldOf(page, 'local').press('Enter')
+      await page.locator('.host[data-id="local"].line').waitFor()
+      assert.equal(await hasFocus(foldOf(page, 'local')), true)
     }))
 
   test('nobody who comes from an earlier version finds one in a line, and a WSL that was apart is back with its Windows, with the others as they were', () =>
@@ -9686,14 +9733,15 @@ describe('the overview, a card for each computer', { concurrency: AT_ONCE }, () 
       assert.equal(await hostOf(page, 'mac-intel').locator('button').count(), 1, 'there is one thing to press in a line')
       await arrow.press('Enter')
       assert.deepEqual([await told(), await hasFocus(arrow)], [['editing-imac', 'true'], true])
-      await page.keyboard.press('Tab')
+      // Its watts are between its name and the arrow.
+      for (let i = 0; i < 2; i += 1) await page.keyboard.press('Shift+Tab')
       assert.equal(await focused(page), 'Open editing-imac')
       await page.keyboard.press('Enter')
       await page.locator('[data-layer="page"]').waitFor()
       await page.keyboard.press('Escape')
       await page.locator('[data-layer="page"]').waitFor({ state: 'detached' })
       assert.equal(await focused(page), 'Open editing-imac')
-      await page.keyboard.press('Shift+Tab')
+      for (let i = 0; i < 2; i += 1) await page.keyboard.press('Tab')
       await page.keyboard.press('Enter')
       assert.deepEqual([(await told())[1], await hasFocus(arrow)], ['false', true])
     }))
@@ -10217,15 +10265,15 @@ describe('the Windows of a WSL that is read over SSH', { concurrency: AT_ONCE },
   test('what comes of one press is not said once another has done it', () =>
     on(windowsOf('wsl-alone', { clock: true }), async (page) => {
       await holds(page, 'refused')
-      // Asked for twice, and then taken out: the first of them is what fails, after the others.
-      for (const on of [false, false, true]) {
+      // Asked for, taken out and asked for again, each once the one before is answered to: the first of them is what fails.
+      for (const on of [false, true, false]) {
         assert.equal((await options(page))[3], `Show its Windows | (${COST}) | ${on}`)
         await item(page).click()
         await drawn(page)
       }
       await page.evaluate(() => window.answer())
       await later(page)
-      assert.deepEqual([await alerts(page), (await options(page))[3]], [[], `Show its Windows | (${COST}) | false`])
+      assert.deepEqual([await alerts(page), (await options(page))[3]], [[], `Show its Windows | (${COST}) | true`])
     }))
 
   test('one that fails while its options are open again is said too', () =>
@@ -10237,6 +10285,87 @@ describe('the Windows of a WSL that is read over SSH', { concurrency: AT_ONCE },
       await page.evaluate(() => window.answer())
       await page.getByRole('alert').waitFor()
       assert.deepEqual(await alerts(page), ['Orca did not save it'])
+    }))
+
+  /** The line under a WSL in the settings, and what each host has there. */
+  const line = (page: Page, id: string): Locator => page.locator(`[data-layer="section"] .hosts li[data-id="${id}"]`).getByRole('switch')
+  const linesOf = (page: Page): Promise<[string, ...string[]][]> =>
+    page.locator('[data-layer="section"] .hosts li').evaluateAll((all) => all.map((one) => [(one as HTMLElement).dataset.id!, ...[...one.querySelectorAll('[role=switch]')].map((line) => `${(line as HTMLElement).innerText.replace(/\s+/g, ' ').trim()} ${line.getAttribute('aria-checked')}`)]))
+
+  test('is turned on and taken out in the settings too, in a line under its WSL that says the same as the option of its page', () =>
+    on({ scene: 'windows', live: false }, async (page) => {
+      await pressSettings(page, 'Hosts')
+      assert.deepEqual(await linesOf(page), [
+        ['local'], ['wsl', 'Its Windows It is this computer true'], ['workstation', 'Its Windows true'], ['closed', 'Its Windows WSL cannot start it true'], ['locked', 'Its Windows Access denied true'], ['wsl-alone', 'Its Windows false']
+      ], 'and none is one more host there')
+      const own = line(page, 'wsl-alone')
+      assert.deepEqual([await own.getAttribute('aria-label'), await own.getAttribute('title')], ['Show the Windows of build-wsl', COST])
+      const before = await placesOf(page, '[data-layer="section"] .hosts :is(li, b, .pen, [role=switch])')
+      // Pressed anywhere in it, and with the keyboard.
+      await own.click({ position: { x: 90, y: 16 } })
+      await page.waitForFunction(() => window.fake.requests.some(({ name }) => name === 'fleet.sshWindows'))
+      assert.deepEqual([await own.getAttribute('aria-checked'), await hasFocus(own), await placesOf(page, '[data-layer="section"] .hosts :is(li, b, .pen, [role=switch])')], ['true', true, before])
+      for (let i = 0; i < 2; i += 1) await page.keyboard.press('Escape')
+      assert.ok((await cards(page)).includes('wsl-alone WSL-ALONE-WINDOWS'), String(await cards(page)))
+      await page.locator('.host[data-id="wsl-alone"] .who').click()
+      assert.equal((await options(page))[3], `Show its Windows | (${COST}) | true`)
+      // And from there it is the same in the settings.
+      await item(page).click()
+      await page.locator('[data-layer="page"] .link').waitFor({ state: 'detached' })
+      await page.keyboard.press('Escape')
+      await pressSettings(page, 'Hosts')
+      assert.equal(await own.getAttribute('aria-checked'), 'false')
+      await own.press('Space')
+      await own.press('Space')
+      assert.equal(await own.getAttribute('aria-checked'), 'false')
+      await page.waitForFunction(() => window.fake.requests.filter(({ name }) => name === 'fleet.sshWindows').length === 4)
+      assert.deepEqual(await changed(page), [true, false, true, false].map((on) => ({ id: 'wsl-alone', on })))
+    }))
+
+  test('there is no line where there is nothing to choose: under a Mac, a Linux that is no WSL, or a host with the plugin', async () => {
+    for (const scene of ['ssh', 'three'] as const) {
+      await on({ scene, live: false }, async (page) => {
+        await pressSettings(page, 'Hosts')
+        assert.deepEqual((await linesOf(page)).filter(([, ...lines]) => lines.length), [], scene)
+      })
+    }
+  })
+
+  test('that line is so at once and, when Orca does not save it, as it was, which is said under it, without losing the focus', () =>
+    on({ scene: 'windows', live: false, clock: true }, async (page) => {
+      await pressSettings(page, 'Hosts')
+      await holds(page, 'refused')
+      const own = line(page, 'wsl-alone')
+      await own.press('Space')
+      await drawn(page)
+      const refused = page.locator('[data-layer="section"] .hosts li[data-id="wsl-alone"]').getByText('Orca did not save it. Try again in a moment.')
+      assert.deepEqual([await own.getAttribute('aria-checked'), await refused.count()], ['true', 0])
+      await page.evaluate(() => window.answer())
+      await refused.waitFor()
+      assert.deepEqual([await own.getAttribute('aria-checked'), await hasFocus(own)], ['false', true])
+      await own.press('Space')
+      await refused.waitFor({ state: 'detached' })
+      await later(page)
+      assert.deepEqual([await own.getAttribute('aria-checked'), await hasFocus(own)], ['true', true])
+      // Of one that is there by itself too there is no more to choose once it is taken out: its host has the focus.
+      await line(page, 'wsl').press('Space')
+      await line(page, 'wsl').waitFor({ state: 'detached' })
+      assert.equal(await focused(page), 'Rename desk-wsl')
+    }))
+
+  test('that line fits at any width, and takes no room from the name of its host', () =>
+    on({ scene: 'windows', live: false, css: FONT }, async (page) => {
+      await pressSettings(page, 'Hosts')
+      const names = (): Promise<number[]> => page.locator('[data-layer="section"] .hosts b').evaluateAll((all) => all.map((one) => one.clientWidth))
+      for (const width of [...WIDTHS, 260]) {
+        await resize(page, width)
+        assert.deepEqual(await cut(page, '[data-layer="section"] .hosts [role=switch] > .text'), [], String(width))
+        assert.equal(await page.locator('[data-layer="section"] .hosts [role=switch]').evaluateAll((all) => all.some((one) => one.scrollWidth > one.clientWidth)), false, String(width))
+        const with_ = await names()
+        await page.addStyleTag({ content: '.companion { display: none }' }).then((tag) => tag.evaluate(() => undefined))
+        assert.deepEqual(await names(), with_, String(width))
+        await page.evaluate(() => [...document.querySelectorAll('style')].at(-1)!.remove())
+      }
     }))
 
   test('while the readings are paused the option says how it is too, and what is taken out is not there', () =>

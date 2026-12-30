@@ -133,8 +133,12 @@ export class Panel {
   })
   /** Whether Orca has said which hosts it has: until then, none is said to be missing. */
   listed = $derived(isListed(this.view))
+  /** What has been chosen for the Windows of each WSL and is still on its way. */
+  #showing: ReadonlyMap<string, { on: boolean; done: Promise<Done> }> = $state.raw(new Map())
+  /** The same, for all that says whether it is shown to be so at once. */
+  asked: ReadonlyMap<string, boolean> = $derived(new Map([...this.#showing].map(([id, { on }]) => [id, on])))
   /** Every host as the settings list it. */
-  hosts: HostRow[] = $derived(rowsOf(this.machines, this.now, this.listed ? this.chosen : []))
+  hosts: HostRow[] = $derived(rowsOf(this.machines, this.now, this.listed ? this.chosen : [], this.asked))
   /** Whether it has ever said it, also when it cannot say it again just now. */
   known = $derived(isKnown(this.view))
   /** For Orca to say which hosts it has. A worker of an earlier version never does. */
@@ -460,8 +464,16 @@ export class Panel {
     if ((await this.#ssh.join(id)) === null && this.prefs.page === paired) this.open({ page: id })
   }
 
-  /** Shows the Windows of a WSL too, or no more. */
+  /** Shows the Windows of a WSL too, or no more, once what was chosen before for it has been answered to. */
   async showWindows(id: string, on: boolean): Promise<Done> {
+    const before = this.#showing.get(id)?.done
+    const own = { on, done: (async () => { await before; return this.#showWindows(id, on) })() }
+    this.#showing = new Map(this.#showing).set(id, own)
+    const done = await own.done
+    if (this.#showing.get(id) === own) this.#showing = new Map([...this.#showing].filter(([other]) => other !== id))
+    return done
+  }
+  async #showWindows(id: string, on: boolean): Promise<Done> {
     const done = await this.#ssh.showWindows(id, on)
     if (done === 'done') {
       const change: Amend = (machines) => withWindows(machines, id, on)

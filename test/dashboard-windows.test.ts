@@ -83,13 +83,20 @@ describe('the Windows that is read through its WSL', () => {
     assert.deepEqual(addableTo([], machines).filter(({ id }) => id.endsWith('-windows')).map(({ name, aside }) => [name, aside]), told.map((aside) => ['Windows', aside]))
     assert.equal(tagOf(its, [its]), 'Read from its WSL', 'while Orca has not said that it has that one')
   })
-  test('is said in the settings to be read from there, and why when it is not', () => {
-    const rows = rowsOf(machines, NOW).filter(({ id }) => id.endsWith('-windows')).map(({ name, how, opens }) => [name, how.icon, how.text, how.why, opens])
-    assert.deepEqual(rows, [
-      ['Windows', 'terminal', 'Its WSL', 'Read from its WSL', []],
-      ['Windows', 'warning', 'WSL cannot start it', '', []],
-      ['Windows', 'warning', 'Access denied', '', []]
+  test('is under its WSL in the settings, and not a host more there, with what is wrong when it is not read', () => {
+    const rows = (asked?: ReadonlyMap<string, boolean>) => rowsOf(machines, NOW, [], asked).map(({ id, windows }) => [id, windows && [windows.on, windows.note ?? windows.why, windows.wrong?.text]])
+    assert.deepEqual(rows(), [
+      ['local', undefined],
+      ['wsl', [true, 'It is this computer', undefined]],
+      ['workstation', [true, COST, undefined]],
+      ['closed', [true, COST, 'WSL cannot start it']],
+      ['locked', [true, COST, 'Access denied']],
+      ['wsl-alone', [false, COST, undefined]]
     ])
+    // What has just been chosen is so before Orca has answered, there and among the options of its page.
+    const asked = new Map([['workstation', false], ['wsl-alone', true], ['wsl', false]])
+    assert.deepEqual(rows(asked).flatMap(([id, windows]) => (asked.has(id as string) ? [windows![0]] : [])), [false, false, true])
+    assert.deepEqual([windowsChoice(one('wsl-alone'), machines, asked)?.on, windowsChoice(one('wsl-alone'), machines)?.on], [true, false])
   })
   test('is known to be a Windows before anything of it has been read', () => {
     const before = { ...its, host: { ...its.host, platform: null } }

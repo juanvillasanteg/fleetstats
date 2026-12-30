@@ -42,10 +42,9 @@
     })
   }
 
-  /** The height of a host in the grid of them all: what it takes or, while it is on its way, what it will. In one line that
-   *  goes by those beside it in its card. */
-  function heightOf(host: Shown | Room, i: number, all: readonly (Shown | Room)[]): string {
-    if (host.line) return 'card' in host ? 'auto' : `calc(var(--row) + ${[all[i - 1], all[i + 1]].filter((beside) => !beside?.line).length} * var(--edge))`
+  /** The height of a host in the grid of them all: what it takes or, while it is on its way, what it will. */
+  function heightOf(host: Shown | Room): string {
+    if (host.line) return 'card' in host ? 'auto' : 'var(--row)'
     const isComing = 'room' in host || (host.card.coming !== null && !host.card.live)
     return isComing ? `var(--${host.shape})` : 'auto'
   }
@@ -62,6 +61,7 @@
     return { rows: rows.join(' '), starts }
   })
 
+  const nameOf = (host: Shown | Room): string => ('card' in host ? host.card.name : '')
   const turn = (change: () => void): void => turnRows(list!, () => flushSync(change))
 
   /** Whether the menu of the ways of a host is open or, with null, that of the button under them all. */
@@ -97,9 +97,9 @@
         {#if movable}<i class="grip"></i>{/if}
         {#each hosts as host, i (host.id)}
           {#if 'room' in host}
-            <div class={['room', host.line && 'line']}><Coming age={host.coming} /></div>
+            <div class={['room', host.line && 'line', i && 'band']}><Coming age={host.coming} /></div>
           {:else}
-            <HostCard shown={host} hangs={i > 0} {look} has={panel.prefs.line} signs={panel.prefs.signs} {period} {now} {movable} onopen={(part) => open(host.id, part)} onturn={() => turn(() => panel.turn(host.id))} ways={waysOf(panel, host.id, host.card.ways)} bind:choosing={() => isChoosing(host.id), (open) => choose(host.id, open)} />
+            <HostCard shown={host} under={i ? nameOf(hosts[0]!) : null} {look} has={panel.prefs.line} signs={panel.prefs.signs} {period} {now} {movable} onopen={(part) => open(host.id, part)} onturn={() => turn(() => panel.turn(host.id))} ways={waysOf(panel, host.id, host.card.ways)} bind:choosing={() => isChoosing(host.id), (open) => choose(host.id, open)} />
           {/if}
         {/each}
       </section>
@@ -120,12 +120,12 @@
   /* That it is paused is whole with the leaf there too. */
   @media (max-width: 255px) { .head { gap: 4px; } .head :global(.period) { padding: 0 5px; } }
   /* How high every graph is, whatever room there is. What a host takes whole, by what there is of it (SHAPES), for the room of
-     one that is on its way. And what one takes in a line, and what is over the first of a card and under the last. */
-  main { --graph: 90px; --graphs: calc(var(--graph) + 154px); --short: calc(var(--graph) + 115px); --offered: calc(var(--graph) + 139px); --words: 63px; --row: 30px; --edge: 4px; --gap: 10px; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 0; }
-  main[data-line=both] { --row: 34px; }
+     one that is on its way. And what one takes in a line. */
+  main { --graph: 90px; --graphs: calc(var(--graph) + 154px); --short: calc(var(--graph) + 115px); --offered: calc(var(--graph) + 139px); --words: 63px; --row: 38px; --gap: 10px; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 0; }
+  main[data-line=both] { --row: 42px; }
   @media (max-width: 350px) {
-    main { --graphs: calc(var(--graph) + 152px); --short: calc(var(--graph) + 114px); --offered: calc(var(--graph) + 138px); --row: 36px; --gap: 8px; }
-    main[data-line=both] { --row: 44px; }
+    main { --graphs: calc(var(--graph) + 152px); --short: calc(var(--graph) + 114px); --offered: calc(var(--graph) + 138px); --row: 44px; --gap: 8px; }
+    main[data-line=both] { --row: 52px; }
   }
   .computer { display: grid; grid-template: subgrid / minmax(0, 1fr); padding: 0; }
   .computer.low { border-radius: 15px; }
@@ -138,8 +138,8 @@
   .grip { position: absolute; z-index: 1; left: 50%; top: 4px; width: 26px; height: 3px; margin-left: -13px; border-radius: 2px; background: var(--muted); opacity: 0; transition: opacity .12s; pointer-events: none; }
   .computer:hover .grip { opacity: .6; }
   .computer:global(.lifted) .grip { opacity: 1; }
-  /* What a host that opens has not made room for yet is not seen. What hangs from another begins a little over it. */
-  main:global(.turning) :global(.host.open) { clip-path: inset(-9px 0 0); }
+  /* What a host that opens has not made room for yet is not seen. */
+  main:global(.turning) :global(.host.open) { clip-path: inset(0); }
   .notice { grid-row: 1; padding: 2px 6px; font-size: 11px; line-height: 15px; color: var(--muted); overflow-wrap: anywhere; }
   .notice b { font-weight: 400; }
   .notice.alone { margin: auto; padding: 24px; display: grid; gap: 4px; text-align: center; font-size: 13px; line-height: 18px; }
@@ -156,7 +156,7 @@
 
   main:global(.dragging), main:global(.dragging) :global(*) { cursor: grabbing !important; }
   main:global(.dragging) > :global(.card) { transition: transform .2s cubic-bezier(.22, .8, .3, 1); }
-  main:global(.dragging) :global(.host) { background: none; }
+  main:global(.dragging) :global(.host:not(.band)) { background: none; }
   main:global(.dragging) :global(.tap) { pointer-events: none; }
   main > :global(.lifted) { z-index: 5; box-shadow: var(--lift); background: color-mix(in srgb, var(--fg) 7%, var(--card)); }
   main:global(.dragging) > :global(.lifted:not(.settling)) { transition: none; }

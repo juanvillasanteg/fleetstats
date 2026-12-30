@@ -1,5 +1,5 @@
 <!-- A host on the overview, whole or in one line. Pressing the line opens it whole; then pressing a component opens its
-     panel and, anywhere else, its page. The arrow before its name does the first, and puts it back in one line. -->
+     panel and, anywhere else, its page. The arrow at its end does the first, and puts it back in one line. -->
 <script lang="ts">
   import type { Look } from '../charts/plan.ts'
   import type { Prefs } from '../data/prefs.ts'
@@ -18,8 +18,8 @@
 
   type Props = {
     shown: Shown
-    /** It goes under another one of the same computer. */
-    hangs: boolean
+    /** The one that it goes under, of the same computer: its name, or nothing while that one is on its way. */
+    under: string | null
     look: Look
     /** What it has of each component in one line, and what says which one that is. */
     has: Prefs['line']
@@ -33,7 +33,7 @@
     onopen: (part: Part | null) => void
     onturn: () => void
   }
-  let { shown, hangs, look, has, signs, period, now, movable, ways, choosing = $bindable(), onopen, onturn }: Props = $props()
+  let { shown, under, look, has, signs, period, now, movable, ways, choosing = $bindable(), onopen, onturn }: Props = $props()
   const { card, line } = $derived(shown)
 
   /** What is a target of its own in the card. */
@@ -45,16 +45,16 @@
     event.stopPropagation()
     onturn()
   }
+  /** Which goes with which is seen by the band that it is in, and heard with its name. */
+  const heard = $derived(!under ? card.name : say('host.under', { host: card.name, main: under }))
   const keys = $derived(movable ? 'Alt+ArrowUp Alt+ArrowDown' : undefined)
 </script>
 
 <!-- All of it is one big target for the mouse. For the keyboard the same is its main button: its arrow, in one line, or
      its name. The arrow is the same button in both, so it keeps the focus. -->
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-<section class={['host', line ? 'line' : 'open']} data-id={card.id} aria-label={card.name} onclick={() => (line ? onturn() : onopen(null))}>
+<section class={['host', line ? 'line' : 'open', under !== null && 'band']} data-id={card.id} aria-label={heard} onclick={() => (line ? onturn() : onopen(null))}>
   <header>
-    {#if hangs}<i class="hook"></i>{/if}
-    <button type="button" class="fold" aria-expanded={!line} aria-label={line ? say('line.host', { host: card.name, what: line.spoken }) : card.name} aria-keyshortcuts={keys} title={say(line ? 'fold.open' : 'fold.close')} data-main={line ? '' : undefined} onclick={turn}><Icon name="right" size={11} /></button>
     <SystemIcon system={card.system} size={line ? 14 : 15} />
     {#if line}
       <HostLine name={card.name} {line} {look} {has} {signs} />
@@ -71,8 +71,8 @@
           <BatteryCell {percent} {plugged} {low} /><span class={[low && 'red']}>{percent}%</span>
         </button>
       {/if}
-      <Icon name="right" size={12} />
     {/if}
+    <button type="button" class="fold" aria-expanded={!line} aria-label={line ? say('line.host', { host: heard, what: line.spoken }) : card.name} aria-keyshortcuts={keys} title={say(line ? 'fold.open' : 'fold.close')} data-main={line ? '' : undefined} onclick={turn}><Icon name="right" size={12} /></button>
   </header>
   {#if !line}
     <p class="how cut"><Hint note={card.how} class={card.alarm ? 'red' : 'muted'} />{#if card.aside}<span class="muted">{` · ${card.aside}`}</span>{/if}</p>
@@ -101,30 +101,21 @@
   /* While its readings are on their way it is as tall as it will be (Overview.svelte). */
   .host > :global(.coming) { flex: 1; margin-top: 7px; }
 
-  /* Two lines of the same computer go together. Beside one that is whole there is a rule, which takes no room. */
-  .line { padding: 0 14px 0 8px; }
-  .line:not(:global(.line) + .line) { padding-top: var(--edge); }
-  .line:not(:has(+ :global(.line))) { padding-bottom: var(--edge); }
+  .line { padding-block: 0; }
   .line > header { height: var(--row); gap: 7px; }
-  .host + :global(.open.host)::after, .open + :global(.line.host)::after { content: ''; position: absolute; inset: 0 0 auto; height: 1px; background: var(--hair); }
+  /* What goes under another of the same computer has a rule over it, which takes no room, and a lighter name. */
+  .band::after { content: ''; position: absolute; inset: 0 0 auto; height: 1px; background: var(--hair); }
+  .band .who b, .band :global(.told > b) { font-weight: 400; }
 
-  /* The arrow is always in the same place, and what comes with another host hangs from that of the one before. */
-  .fold { flex: none; width: 20px; height: 21px; margin: 0 -9px 0 -6px; display: grid; place-items: center; border-radius: 7px; }
-  .line .fold { margin: 0 -3px 0 0; }
+  /* The arrow is in the same place in all of them, and takes no height. */
+  .fold { flex: none; width: 28px; height: 30px; margin: -5px -11px -5px -7px; display: grid; place-items: center; border-radius: 9px; }
   .fold:hover { background: var(--hair); }
   .fold:hover > :global(.icon) { color: var(--fg); }
   .fold > :global(.icon) { transition: transform .16s; }
   .fold[aria-expanded=true] > :global(.icon) { transform: rotate(90deg); }
-  .hook { flex: none; position: relative; width: 11px; height: 21px; margin: 0 -11px 0 -6px; }
-  .line .hook { margin: 0 -5px 0 0; }
-  .open .hook + .fold { margin-left: 0; }
-  .hook::before { content: ''; position: absolute; left: 9px; top: -9px; width: 7px; height: 20px; border: solid color-mix(in srgb, var(--fg) 26%, var(--card)); border-width: 0 0 1.5px 1.5px; border-bottom-left-radius: 6px; }
-  /* After another line that hangs, it goes on from that one. */
-  :global(.line:has(.hook)) + .line .hook::before { top: calc(5px - var(--row)); height: calc(var(--row) + 6px); }
 
   /* What would open lights up: a component, or the whole card. */
   .line:hover, .open:hover:not(:has(:is(:global(.tap), .fold):hover)) { background: var(--press); }
-  .open:hover:not(:has(:is(:global(.tap), .fold):hover)) > header > :global(.right) { color: var(--fg); }
   .host :global(.tap) { position: relative; }
   .host :global(.tap)::before { content: ''; position: absolute; z-index: -1; inset: -4px -6px; border-radius: 10px; background: var(--ground); opacity: 0; }
   .host :global(.tap:hover) { --ground: color-mix(in srgb, var(--fg) 8%, var(--card)); }
@@ -159,13 +150,11 @@
   @media (max-width: 350px) {
     .open { padding-left: 11px; padding-right: 11px; }
     .host:has(.battery) .tag { display: none; }
-    .line { padding-left: 4px; padding-right: 10px; }
+    .line { padding-inline: 11px; }
     .line > header { gap: 6px; }
     .open > header { gap: 8px; }
     .open > header > :global(.system-icon) { margin-right: -2px; }
-    .fold { width: 17px; }
-    .open .fold { margin: 0 -4px 0 -7px; }
-    .open .hook { margin: 0 -6px 0 -7px; }
+    .fold { width: 24px; margin-inline: -9px -9px; }
     .parts { gap: 8px 10px; }
     .host :global(.tap)::before { inset: -3px -5px; }
   }
