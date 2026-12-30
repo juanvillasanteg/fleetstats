@@ -40,7 +40,7 @@ async function main(): Promise<void> {
   }
 
   // It finds no Orca, for the one that may be open here to be asked nothing.
-  Object.assign(process.env, { HOME: path.resolve('nowhere'), PATH: '' })
+  Object.assign(process.env, { HOME: path.resolve('nowhere'), PATH: '', ORCA_APP_RESOURCES_PATH: '' })
   const { mockHost, mountWorker } = await import('orca/testing')
   const module = await import(pathToFileURL(path.resolve('src/worker.ts')).href)
   worker = await mountWorker(module, { host: mockHost() })

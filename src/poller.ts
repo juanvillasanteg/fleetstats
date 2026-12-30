@@ -1575,7 +1575,7 @@ export class FleetPoller {
   private demote(slot: Slot, now: number): void {
     // `slot.state` is still merged from the fresh beacon: it holds the last own reading. Whether
     // the machine stopped answering, only its readings stopped, or this desktop merely has not
-    // asked (it slept, or reads nothing with no panel open and background monitoring off) is
+    // asked (it slept, or reads nothing with no panel open and no status bar) is
     // known once the next call to it ends: decided then (settleLost).
     if (slot.state.memory?.source === 'beacon' && !slot.lost) slot.lostPending ??= slot.state
     slot.beaconFresh = false

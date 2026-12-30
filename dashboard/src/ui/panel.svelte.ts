@@ -144,7 +144,7 @@ export class Panel {
   /** For Orca to say which hosts it has. A worker of an earlier version never does. */
   wait = new Wait().begin({ limited: false })
   #waiting = $derived(this.wait.age !== null && isWaiting(this.view))
-  /** How many hosts are still on their way. */
+  /** The hosts that are still on their way, and how many. */
   #toCome = $derived(this.#waiting ? comingOf(this.view, this.prefs.last) : [])
   coming = $derived(this.#toCome.length)
   /** What is said of them to who cannot see their empty cards. */
@@ -291,7 +291,7 @@ export class Panel {
 
   #shown(machine: Machine): Shown {
     const card = cardOf(machine, this.fleet, this.#waits.get(machine.id)?.age)
-    const shape = card.coming && !card.live ? awaitedShape(this.prefs.last, machine.id) : shapeOf(card)
+    const shape = card.coming ? awaitedShape(this.prefs.last, machine.id) : shapeOf(card)
     return { id: machine.id, card, shape, line: isInLine(beginsOf(machine), this.#turned) ? lineOf(card) : null }
   }
 
@@ -299,21 +299,17 @@ export class Panel {
   #hosts = $derived([...this.machines.map(beginsOf), ...this.#toCome])
   /** Opens a host that is in one line, or puts it in one. */
   turn(id: string): void {
-    this.#keepTurned(turnedOne(this.#turned, id))
+    this.choose({ turned: turnedOne(this.#turned, id) })
   }
   /** Does what the button for all of them says. */
   turnAll(): void {
-    this.#keepTurned(turnedAll(this.#hosts, this.#turned))
-  }
-  #keepTurned(turned: string[]): void {
-    this.choose({ turned })
-    if (this.listed) this.#remember()
+    this.choose({ turned: turnedAll(this.#hosts, this.#turned) })
   }
   /** Keeps how the hosts are, for as many to be waited for the next time, each where it is and as tall as it is. */
   #remember(): void {
     // By what is drawn, which is as it was while something covers it: that is not worked out again for this.
-    const shapes = new Map([...this.prefs.last.flat(), ...this.overview.computers.flatMap(({ hosts }) => hosts)].map(({ id, shape }) => [id, shape ?? 'graphs']))
-    const last = lastOf(this.#computers, shapes)
+    const drawn = new Map(this.overview.computers.flatMap(({ hosts }) => hosts.map(({ id, shape }) => [id, shape])))
+    const last = lastOf(this.#computers, (id) => drawn.get(id) ?? awaitedShape(this.prefs.last, id))
     if (JSON.stringify(last) !== JSON.stringify(this.prefs.last)) this.choose({ last })
   }
 
@@ -470,7 +466,9 @@ export class Panel {
     const own = { on, done: (async () => { await before; return this.#showWindows(id, on) })() }
     this.#showing = new Map(this.#showing).set(id, own)
     const done = await own.done
-    if (this.#showing.get(id) === own) this.#showing = new Map([...this.#showing].filter(([other]) => other !== id))
+    // Something else has been chosen in its place since: what came of this one is nothing to anybody.
+    if (this.#showing.get(id) !== own) return 'done'
+    this.#showing = new Map([...this.#showing].filter(([other]) => other !== id))
     return done
   }
   async #showWindows(id: string, on: boolean): Promise<Done> {

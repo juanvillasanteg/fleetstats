@@ -103,8 +103,7 @@
 
   .line { padding-block: 0; }
   .line > header { height: var(--row); gap: 7px; }
-  /* What goes under another of the same computer has a rule over it, which takes no room, and a lighter name. */
-  .band::after { content: ''; position: absolute; inset: 0 0 auto; height: 1px; background: var(--hair); }
+  /* What goes under another of the same computer has a lighter name. */
   .band .who b, .band :global(.told > b) { font-weight: 400; }
 
   /* The arrow is in the same place in all of them, and takes no height. */

@@ -1,6 +1,6 @@
 <!-- The page of a host: how it is now, a card for each of its components. -->
 <script lang="ts">
-  import { setContext, untrack } from 'svelte'
+  import { setContext } from 'svelte'
   import { fly } from 'svelte/transition'
   import type { MachineView } from '../../../src/model.ts'
   import type { Look } from '../charts/plan.ts'
@@ -74,21 +74,19 @@
     if (focused) more?.focus({ preventScroll: true })
   }
   const windows = $derived(windowsChoice(machine, panel.machines, panel.asked))
-  /** What was asked the last time of the Windows of a host, and why it was not done, until its options are opened again. */
-  let asked = $state.raw<{ host: string; on: boolean; why?: Exclude<Done, 'done'> } | null>(null)
+  /** What was chosen the last time for the Windows of a host, if it was not done, and why, until its options are opened again. */
+  let undone = $state.raw<{ host: string; on: boolean; why: Exclude<Done, 'done'> } | null>(null)
   let choosing = $state(false)
   $effect(() => {
-    // What is still on its way may fail while they are open.
-    if (choosing && untrack(() => asked?.why)) asked = null
+    if (choosing) undone = null
   })
   async function showWindows(on: boolean): Promise<void> {
-    const own = { host: machine.id, on }
-    asked = own
-    const done = await panel.showWindows(own.host, on)
-    if (asked === own) asked = done === 'done' ? null : { ...own, why: done }
+    const host = machine.id
+    const why = await panel.showWindows(host, on)
+    if (why !== 'done') undone = { host, on, why }
   }
   /** Nothing of what is so by now, however long that took to be said. */
-  const refused = $derived(asked?.host === machine.id && asked.on !== (windows?.on ?? false) ? asked.why : undefined)
+  const refused = $derived(undone?.host === machine.id && undone.on !== (windows?.on ?? false) ? undone.why : undefined)
   const options: Item[] = $derived([
     { text: say('menu.rename'), icon: 'pencil', act: () => void (naming = machine.id) },
     pauseItem(panel),

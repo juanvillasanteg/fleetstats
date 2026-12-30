@@ -45,7 +45,7 @@
   /** The height of a host in the grid of them all: what it takes or, while it is on its way, what it will. */
   function heightOf(host: Shown | Room): string {
     if (host.line) return 'card' in host ? 'auto' : 'var(--row)'
-    const isComing = 'room' in host || (host.card.coming !== null && !host.card.live)
+    const isComing = 'room' in host || host.card.coming !== null
     return isComing ? `var(--${host.shape})` : 'auto'
   }
   /** The heights of all that is in the list, with what is left between two cards, and in which row each one begins. */
@@ -130,9 +130,9 @@
   .computer { display: grid; grid-template: subgrid / minmax(0, 1fr); padding: 0; }
   .computer.low { border-radius: 15px; }
   /* What touches an edge of the card is as round. */
-  .computer > :global(.host:nth-child(1 of .host)) { border-top-left-radius: inherit; border-top-right-radius: inherit; }
-  .computer > :global(.host:nth-last-child(1 of .host)) { border-bottom-left-radius: inherit; border-bottom-right-radius: inherit; }
-  .room { display: grid; padding: 12px 14px; }
+  .computer > :global(:is(.host, .room):nth-child(1 of .host, .room)) { border-top-left-radius: inherit; border-top-right-radius: inherit; }
+  .computer > :global(:is(.host, .room):nth-last-child(1 of .host, .room)) { border-bottom-left-radius: inherit; border-bottom-right-radius: inherit; }
+  .room { position: relative; display: grid; padding: 12px 14px; }
   .room.line { padding: 8px 14px; }
   /* It can be dragged from anywhere: this only says so. */
   .grip { position: absolute; z-index: 1; left: 50%; top: 4px; width: 26px; height: 3px; margin-left: -13px; border-radius: 2px; background: var(--muted); opacity: 0; transition: opacity .12s; pointer-events: none; }

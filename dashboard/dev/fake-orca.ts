@@ -133,11 +133,13 @@ export function fakeOrca({ scene = 'three', power, every, live = true, old = fal
     read()
     return { ok: true }
   }
+  const hadWindows = new Set<string>()
   /** As the worker does: the Windows of a WSL is one more host while it is wanted, unless it is there by itself. */
   function showWindows(id: string, on: boolean): boolean {
     const wsl = machines.find((machine) => machine.id === id)
-    if (refuses || !wsl?.ssh || (on && !wsl.host.wsl)) return false
+    if (refuses || !wsl?.ssh || (on && !wsl.host.wsl && !hadWindows.has(id))) return false
     const { windows, ...ssh } = wsl.ssh
+    if (windows !== undefined) hadWindows.add(id)
     if (on && windows === undefined) {
       const its = windowsNamed(wsl.host.hostname, machines) ?? windowsOf(wsl, Date.now(), every)
       if (!machines.includes(its)) machines = [...machines, its]

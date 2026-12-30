@@ -335,7 +335,7 @@ function fleet(
     writingUntil?: () => number
     /** Its `plugin logs` answers an error. */
     logsFail?: () => boolean
-    /** Background monitoring is off: nothing is read with no panel open. */
+    /** There is no status bar: nothing is read with no panel open. */
     idle?: () => boolean
     /** How long its `plugin logs` takes to answer (350 ms when not given). */
     logLatency?: number
@@ -615,7 +615,7 @@ describe('memory readings in the poller', () => {
     assert.equal(sim.machine('env-mini').state.health.level, 'strained', 'ranked at its last level while only Orca answers')
   })
 
-  test('with background monitoring off, a panel that closes is no reason to call an elevated Mac lost', async () => {
+  test('with no status bar, a panel that closes is no reason to call an elevated Mac lost', async () => {
     const sim = fleet({ beacon: () => warning, idle: () => true })
     for (let i = 0; i < 6; i += 1) {
       sim.poller.heartbeat()

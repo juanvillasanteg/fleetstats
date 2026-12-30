@@ -13,7 +13,7 @@ export type WindowsChoice = { on: boolean; note?: string; why?: string }
 export function windowsChoice(machine: MachineView, machines: readonly MachineView[], asked: ReadonlyMap<string, boolean> = new Map()): WindowsChoice | null {
   const is = machine.ssh?.windows !== undefined
   const on = asked.get(machine.id) ?? is
-  if (!is && !(machine.ssh && machine.host.wsl)) return null
+  if (!is && !asked.has(machine.id) && !(machine.ssh && machine.host.wsl)) return null
   const windows = parentOf(machine, machines)
   if (!windows || windows.ssh?.wsl === machine.id) return { on, why: say('windows.cost') }
   if (!is) return null

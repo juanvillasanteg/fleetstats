@@ -7,7 +7,7 @@ const TURN_MS = 240
 let move: Animation | undefined
 
 /** Runs `change`, which gives the rows of a grid other heights at once, and takes each of them there little by little: so
- *  all that is in the list gives way, or makes the most of the room there is, as in any moment between the two. */
+ *  all that is under it gives way, or comes up, as in any moment between the two. */
 export function turnRows(list: HTMLElement, change: () => void): void {
   const heights = (): string => getComputedStyle(list).gridTemplateRows
   const from = heights()

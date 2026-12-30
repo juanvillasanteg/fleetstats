@@ -29,13 +29,13 @@
     if (focused) void tick().then(() => focusOn(id))
   }
   const focusOn = (id: string): void => list?.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"] .pen`)?.focus({ preventScroll: true })
-  async function showWindows(id: string, on: boolean): Promise<boolean> {
+  async function showWindows(id: string, on: boolean): Promise<boolean | string> {
     const pressed = document.activeElement
     const done = await panel.showWindows(id, on)
     await tick()
     // Where that Windows is there by itself too, there is nothing to choose any more, and the line goes.
     if (pressed && !pressed.isConnected && document.activeElement === document.body) focusOn(id)
-    return done === 'done'
+    return done === 'lost' ? say('ssh.test.failed') : done === 'done'
   }
 </script>
 

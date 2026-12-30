@@ -161,7 +161,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   // Orca's own language as a panel last reported it, else the operating system's.
   const language = new WorkerLanguage(deps.osLocales ?? (() => []))
   language.apply(settings.language)
-  let cli = deps.resolveCli()
+  const cli = deps.resolveCli()
   if (cli.error) logOnce('cli', cli.error)
   const platform = deps.platform ?? process.platform
   let poller: FleetPoller | null = null
@@ -390,8 +390,6 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   /** A language change says the status bar again at once; health reasons follow on the next
    *  reading of each machine. */
   const languageChanged = (): void => {
-    // The CLI's problem, if any, is said in the new language too.
-    cli = deps.resolveCli()
     // Every machine judged again, so its health reasons are in the new language at once.
     activePoller.updateSettings(settings)
     scheduleStatus()
@@ -433,6 +431,8 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   /** The question on its way, and then its answer: an Orca that is updated starts the worker again. One that
    *  failed is not kept, and the next panel that wants it asks again. */
   let orcaVersion: Promise<string | null> | null = null
+  /** The WSLs whose Windows was shown when that was last chosen, for who takes it out and wants it back. */
+  const hadWindows = new Set<string>()
   const disposables: { dispose(): void }[] = []
   disposables.push(
     orca.panels.handle('fleet.snapshot', (input) => {
@@ -525,7 +525,9 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     orca.panels.handle('fleet.sshWindows', async (input) => {
       const id = idAsked(input)
       const on = record(input).on === true
-      const isWsl = activePoller.stateOf(id)?.host.wsl === true
+      // One that has not been read since Orca started has not said that it is a WSL, but had to be one for this.
+      if (ssh?.keptAs(id)?.windows !== undefined) hadWindows.add(id)
+      const isWsl = hadWindows.has(id) || activePoller.stateOf(id)?.host.wsl === true
       return { ok: (!on || isWsl) && ((await ssh?.setWindows(id, on)) ?? false) }
     }),
     orca.panels.handle('fleet.joinSsh', async (input) => {

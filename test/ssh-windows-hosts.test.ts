@@ -306,6 +306,14 @@ describe('it goes with its WSL', () => {
     await sim.end()
   })
 
+  test('and it can be asked for again at once, also of a WSL that has not been read since Orca started', async () => {
+    const sim = await fleet({ storage: kept, wrong: 'denied' })
+    assert.equal(sim.state('ssh-wsl')?.host.wsl, undefined)
+    for (const on of [false, true, false, true]) assert.deepEqual(await sim.ask('fleet.sshWindows', { id: 'ssh-wsl', on }), { ok: true }, String(on))
+    assert.equal(typeof (await sim.ask<SshSetup>('fleet.ssh')).chosen[0]!.windows, 'string')
+    await sim.end()
+  })
+
   test('also when that one is taken out', async () => {
     const sim = await fleet({ storage: kept })
     await sim.look(10 * SEC)

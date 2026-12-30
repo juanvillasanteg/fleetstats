@@ -21,10 +21,10 @@ export type Room = { id: string; room: true; line: boolean; shape: Shape; coming
 /** Those of a computer, which share a card. */
 export type Computer<H> = { id: string; hosts: H[] }
 
-/** How these computers are now, for each host to have its room the next time. `shapes`: what there is of each one, once known. */
-export const lastOf = (computers: readonly (readonly MachineView[])[], shapes: ReadonlyMap<string, Shape>): Last =>
+/** How these computers are now, for each host to have its room the next time. `shapeOf`: what there is of each one. */
+export const lastOf = (computers: readonly (readonly MachineView[])[], shapeOf: (id: string) => Shape): Last =>
   computers.map((machines) => machines.map((machine) => {
-    const shape = shapes.get(machine.id) ?? 'graphs'
+    const shape = shapeOf(machine.id)
     return { id: machine.id, ...(!isAdded(machine) && { hangs: true as const }), ...(shape !== 'graphs' && { shape }) }
   }))
 

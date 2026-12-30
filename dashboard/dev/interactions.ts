@@ -9617,6 +9617,16 @@ describe('the overview, a card for each computer', { concurrency: AT_ONCE }, () 
       assert.equal(await hasFocus(foldOf(page, 'local')), true)
     }))
 
+  test('the room of a second one that is on its way has its band too, as round as the card at its end and nowhere else', () =>
+    on(of('computers', { last: [[{ id: 'local' }, { id: 'wsl' }], [{ id: 'workstation' }, { id: 'its-windows', hangs: true }]], turned: ['wsl'] }, { clock: 'stopped', wait: 1 }), async (page) => {
+      await page.clock.runFor(1_500)
+      const looks = await page.locator('.computer').evaluateAll((all) => all.map((card) => [...card.querySelectorAll(':scope > :is(.host, .room)')].map((one) => {
+        const { borderTopLeftRadius: top, borderBottomLeftRadius: bottom } = getComputedStyle(one)
+        return `${one.classList[0]}${one.classList.contains('band') ? ' in a band' : ''}: ${top} ${bottom} ${getComputedStyle(one, '::after').content !== 'none'}`
+      })))
+      assert.deepEqual(looks, [['host: 18px 0px false', 'room in a band: 0px 18px true'], ['room: 18px 0px false', 'host in a band: 0px 18px true']])
+    }))
+
   test('nobody who comes from an earlier version finds one in a line, and a WSL that was apart is back with its Windows, with the others as they were', () =>
     on(of('computers', { hosts: 6, order: ['wsl', 'mac-intel', 'nas', 'local', 'workstation', 'its-windows'] }), async (page) => {
       assert.deepEqual(await cards(page), ['mac-intel', 'nas', 'local wsl', 'workstation ITS-WINDOWS'])
@@ -10351,6 +10361,29 @@ describe('the Windows of a WSL that is read over SSH', { concurrency: AT_ONCE },
       await line(page, 'wsl').press('Space')
       await line(page, 'wsl').waitFor({ state: 'detached' })
       assert.equal(await focused(page), 'Rename desk-wsl')
+    }))
+
+  test('what comes of one press of that line is not said once it is as was chosen after it, and one that is not answered in time is not said to be lost', () =>
+    on({ scene: 'windows', live: false, clock: true }, async (page) => {
+      await pressSettings(page, 'Hosts')
+      const [own, about] = [line(page, 'wsl-alone'), page.locator('[data-layer="section"] .hosts li[data-id="wsl-alone"] .about')]
+      await holds(page, 'refused')
+      for (let i = 0; i < 2; i += 1) await own.press('Space')
+      await page.evaluate(() => window.answer())
+      await later(page)
+      assert.deepEqual([await own.getAttribute('aria-checked'), await about.count()], ['false', 0])
+      await holds(page, 'silent')
+      await own.press('Space')
+      await page.evaluate(() => window.answer())
+      await about.waitFor()
+      assert.deepEqual([await own.getAttribute('aria-checked'), await about.innerText()], ['false', 'Orca did not answer'])
+      // One can be wanted back at once also if its WSL has not been read since Orca started.
+      const unread = line(page, 'locked')
+      await holds(page, 'late')
+      for (let i = 0; i < 2; i += 1) await unread.press('Space')
+      await page.evaluate(() => window.answer())
+      await later(page)
+      assert.equal(await unread.getAttribute('aria-checked'), 'true')
     }))
 
   test('that line fits at any width, and takes no room from the name of its host', () =>

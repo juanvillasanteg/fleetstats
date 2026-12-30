@@ -18,7 +18,8 @@
     note?: string | undefined
     why?: string | undefined
     wrong?: Reading | undefined
-    onpick: (on: boolean) => Promise<boolean>
+    /** As in Kept.svelte. */
+    onpick: (on: boolean) => Promise<boolean | string>
   }
   let { system, text, name, on, note, why, wrong, onpick }: Props = $props()
 </script>
