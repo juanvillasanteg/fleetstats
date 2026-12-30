@@ -51,6 +51,7 @@ export type OsSource = {
   cpus(): CpuInfo[]
   totalmem(): number
   freemem(): number
+  /** Empty while it is not known. */
   loadavg(): number[]
   uptime(): number
   hostname(): string
@@ -314,7 +315,8 @@ export class LocalSampler {
     const { previous, late } = this
     // Not if that leaves out most of the time.
     const before = late && guests !== null && at - late.at >= (at - previous.at) / 2 ? late : previous
-    this.previous = times
+    // Without cores there is nothing to compare the next ones with: they are, with those of before.
+    if (cpus.length > 0) this.previous = times
     this.taken = this.late = null
     const platform = String(src.platform() ?? '')
     const ran = guests && guests.set === before.guests?.set ? guests.ms - before.guests.ms : null
@@ -334,7 +336,7 @@ export class LocalSampler {
       uptimeSec: Math.max(0, Math.round(finite(src.uptime()))),
       cpu: delta,
       memory: { total, free: Math.min(total, Math.max(0, finite(src.freemem()))) },
-      load: [finite(load[0]), finite(load[1]), finite(load[2])],
+      load: load.length > 0 ? [finite(load[0]), finite(load[1]), finite(load[2])] : [NaN, NaN, NaN],
       coreGroups: delta && groupsFit(this.coreGroups, delta.perCore.length) ? this.coreGroups : null
     }
     const mac = this.mac

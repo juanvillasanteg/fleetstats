@@ -160,6 +160,20 @@ export const aboutRunBounded: ExecFile = createRunBounded()
 /** What one try gave, and whether that was all: a part that could not be read may be the next time. */
 export type Read = { about: About; whole: boolean }
 
+/** What is said of `word` where an answer has to be short: in pieces, each `<word> <how many> <base64>`, asked for by its
+ *  number. Null when one of them does not come: what fails there gives the question back, and no number is that of how
+ *  many there are. */
+export async function inPieces<Word extends string>(word: Word, ask: (question: `${Word} ${number}`) => Promise<string | null>): Promise<string | null> {
+  let text = ''
+  for (let i = 0, count = 1; i < count; i += 1) {
+    const [said, many = '', piece = ''] = ((await ask(`${word} ${i}`)) ?? '').replace(/\r$/, '').split(' ')
+    if (said !== word || !/^[1-9]\d?$/.test(many) || !/^[\w+/=]{0,512}$/.test(piece) || (i > 0 && Number(many) !== count)) return null
+    count = Number(many)
+    text += piece
+  }
+  return Buffer.from(text, 'base64').toString('utf8')
+}
+
 /** How long after a try that did not give all the next one is. After those there are no more. */
 export const ABOUT_RETRY_MS = [60_000, 10 * 60_000] as const
 

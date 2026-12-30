@@ -417,7 +417,7 @@ describe('over SSH', () => {
     let fails = true
     const { reader } = reading((question) => {
       const text = mac.answers(question)
-      return fails && question === 'modules' ? { text: '', status: 1 } : text
+      return fails && question === 'helper modules 0' ? '\u0001modules 0' : text
     }, INTEL_MAC)
     const memoryAfter = async (ms: number) => {
       await pass(ms, 1_000)
@@ -426,7 +426,7 @@ describe('over SSH', () => {
     assert.deepEqual([await memoryAfter(0), await memoryAfter(1_000)], [undefined, undefined])
     fails = false
     await memoryAfter(ABOUT_RETRY_MS[0])
-    assert.deepEqual([await memoryAfter(1_000), mac.asked.filter((question) => question === 'modules').length], [1, 2])
+    assert.deepEqual([await memoryAfter(1_000), mac.asked.filter((question) => question === 'helper modules 0').length], [1, 2])
     reader.close()
   }))
 
@@ -449,7 +449,7 @@ describe('over SSH', () => {
       clock.up += 5
       await beacon()
       assert.equal(host.asked.filter((question) => question === first).length, 1)
-      assert.equal(host.asked.includes('modules'), about === LINUX || about === INTEL_MAC)
+      assert.equal(host.asked.some((question) => /^(helper )?modules/.test(question)), about === LINUX || about === INTEL_MAC)
       assert.deepEqual(host.asked.filter((question) => question.startsWith('helper about ')), about === WSL ? ['helper about 0', 'helper about 1'] : [])
       reader.close()
     }

@@ -210,6 +210,18 @@ test('LocalSampler survives os.cpus() returning nothing', () => {
   const s = new LocalSampler(source).sample()
   assert.equal(s.cpu, null)
   assert.equal(s.cores, 3)
+  assert.deepEqual(s.load, [NaN, NaN, NaN], 'and what is not known is no zero')
+})
+
+test('a reading that comes without its cores says nothing of them, and the next one is of all the time since they were last read', () => {
+  let cpus = [cpu(0, 0, 0)]
+  const sampler = new LocalSampler({ ...macSource(() => 1), cpus: () => cpus })
+  cpus = [cpu(50, 0, 50)]
+  assert.equal(sampler.sample().cpu!.total, 50)
+  cpus = []
+  assert.equal(sampler.sample().cpu, null)
+  cpus = [cpu(60, 0, 240)]
+  assert.equal(sampler.sample().cpu!.total, 5)
 })
 
 /** A Windows with one core, whose virtual machines the test tells of when it likes. */

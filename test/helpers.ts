@@ -245,26 +245,27 @@ type StoppedTime = {
 
 /** Runs `use` with the time of this computer stopped, for what cannot be given a FakeTime. One at a
  *  time: it replaces what the whole process shares. Real programs go on meanwhile, so with no time
- *  passed none can be late, however slow this computer is: what they answer is waited for with `come`. */
-export async function inStoppedTime(use: (time: StoppedTime) => Promise<void>): Promise<void> {
+ *  passed none can be late, however slow this computer is: what they answer is waited for with `come`, or
+ *  before each step of the time where `settled` waits for them. */
+export async function inStoppedTime(use: (time: StoppedTime) => Promise<void>, settled: () => Promise<void> = flush): Promise<void> {
   // Whole, or what is added to it is rounded, and a minute can come out as a little less.
   let now = Math.ceil(performance.now())
   const clock = mock.method(performance, 'now', () => now)
   mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
   // What is under way goes as far as it can before each step: what comes at once takes no time.
   const pass = async (ms: number, step = 50): Promise<void> => {
-    await flush()
+    await settled()
     for (let left = ms; left > 0; left -= step) {
       now += step
       mock.timers.tick(step)
-      await flush()
+      await settled()
     }
   }
   const through = async <T>(promise: Promise<T>): Promise<T> => {
     let over = false
     const end = (): void => void (over = true)
     promise.then(end, end)
-    await flush()
+    await settled()
     for (let i = 0; i < 600 && !over; i += 1) await pass(100, 100)
     if (!over) throw new Error('it has not ended in a minute')
     return promise
@@ -272,6 +273,8 @@ export async function inStoppedTime(use: (time: StoppedTime) => Promise<void>): 
   try {
     await use({ pass, through })
   } finally {
+    // What it has closed ends in this time: Node takes a timer of the next one away when one of this is cleared there.
+    await flush()
     mock.timers.reset()
     clock.mock.restore()
   }

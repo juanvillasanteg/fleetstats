@@ -7,12 +7,19 @@
 // reading waits for the network a few times and not once for each file: for the figures that come
 // with every one, for what else is due, and for whose the new processes are.
 //
+// A host can be so busy that each program takes a second there. So what a reading cannot do without, the
+// processor and the memory, is asked first, and each question has its time from when its turn comes. The
+// rest is asked one at a time there, for the next reading not to wait behind it all. A reading is told
+// with what has come, and the rest comes with another. What may take long and nobody waits for is asked
+// between two readings.
+//
 // Rates are worked out on the host's own clock, read beside its counters: over a network, the time
-// between two answers is not the time between two readings.
+// between two answers is not the time between two readings. A Mac says its time with its cores and with its
+// processes: anything else is dated by the last time it said, and what has passed here since.
 import { randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { performance } from 'node:perf_hooks'
-import { AboutReader } from './about.ts'
+import { AboutReader, inPieces } from './about.ts'
 import { parseIpAddr, parseNwi } from './addresses.ts'
 import { readCoreGroups } from './core-groups.ts'
 import { DEVICE_TREE_MODEL_PATH, OS_RELEASE_PATHS, readLinuxAbout, SYS_DMI_PATH } from './linux-about.ts'
@@ -44,17 +51,22 @@ import {
 import { isAppleChip, readMacAbout } from './mac-about.ts'
 import { MacMemoryReader, SYSCTL_PATH, type ExecFile } from './mac-memory.ts'
 import { MacSystemReader, withDeadline, type StatFsAsync } from './mac-system.ts'
-import type { Adapter, LocalSample } from './model.ts'
+import type { Adapter, LocalSample, MacMemory } from './model.ts'
 import type { NvidiaGpu } from './nvidia-smi.ts'
 import { MAX_PROCESSES, ProcessSampler, selectTop, type ProcessTable, type SpawnTop, type TopChild } from './processes.ts'
-import { LocalSampler, type OsSource, type Watched } from './sampler.ts'
-import { linuxScript, MAC_SCRIPT, type MAC_ONCE } from './ssh-scripts.ts'
+import { LocalSampler, PREPARE_DEADLINE_MS, type OsSource, type Watched } from './sampler.ts'
+import { linuxScript, MAC_SCRIPT, type MacOnce } from './ssh-scripts.ts'
 import { isListed } from './start.ts'
 
 /** What a host prints for a question, and how what printed it ended. */
 export type Answer = { text: string; status: number }
 
-export type AskOptions = { max?: number; needed?: boolean; topic?: string }
+/** `ms`: how long the answer is waited for, from when its turn comes. `when`: it is asked after what a reading needs, and
+ *  one at a time where the host is slow, for the next reading not to wait behind all of them. But
+ *    'first'    is what a reading needs: how long those take says whether the host is slow
+ *    'at once'  is what costs the host nothing, or somebody has asked for
+ *    'idle'     waits until there is nothing else to answer, between two readings: nobody waits for it */
+export type AskOptions = { max?: number; needed?: boolean; topic?: string; ms?: number; when?: 'first' | 'at once' | 'idle' }
 
 /** What a host is asked through, whichever connection is open. Null: there is no answer. */
 export interface HostLink {
@@ -62,8 +74,11 @@ export interface HostLink {
    *  and so are those of the same `topic` (itself, if it does not say); but not one that is
    *  `needed` for any reading. */
   ask(question: string, options?: AskOptions): Promise<Answer | null>
-  /** The Windows of a WSL answers it instead, while that is read too and is well. */
-  askHelper(question: string, deadlineMs: number): Promise<string | null>
+  /** Whether any of its programs has answered after `since`, on the clock of this process. */
+  hasSpoken(since: number): boolean
+  /** `deadlineMs` is from when its turn comes too, and `when` as in `ask`. The Windows of a WSL answers it instead, while that
+   *  is read too and is well. */
+  askHelper(question: string, deadlineMs: number, when?: 'idle'): Promise<string | null>
   /** The Windows of a WSL, when that is read too. */
   readonly windows: Pick<WindowsBeside, 'hear'> | null
   /** Hands on what `top` says from now on, a line at a time. */
@@ -84,7 +99,9 @@ export interface Host {
   /** Another each time that its readers begin with nothing, as when the host has started again. They count its
    *  GPUs anew then, as a worker that starts again does. */
   readonly run: string
-  read(processes: boolean, watched: Watched): Promise<{ sample: LocalSample; table: ProcessTable | null }>
+  /** Tells by `by`, on the clock of this process, what has come by then if that is enough for a reading: the rest comes with
+   *  another. The table is undefined when that is why it is not there, and null when there is none to be had. */
+  read(processes: boolean, watched: Watched, by: number): Promise<{ sample: LocalSample; table: ProcessTable | null | undefined }>
   /** Its addresses now, which are in no sample; none when it does not say. */
   adapters(): Promise<Adapter[]>
   /** The connection has ended: nothing of it is running on the host. */
@@ -108,12 +125,17 @@ type Is = { name: string; release: string; arch: string }
 /** The processors that `uname`, or Windows, names otherwise than Node does. */
 export const ARCH = new Map([['x86_64', 'x64'], ['amd64', 'x64'], ['i686', 'ia32'], ['i386', 'ia32'], ['x86', 'ia32'], ['aarch64', 'arm64'], ['armv7l', 'arm'], ['armv6l', 'arm'], ['ppc64le', 'ppc64']])
 
-/** A program's answer, network included, is waited for at least this long. */
+/** A program's answer, network included, is waited for at least this long once its turn has come. */
 const PROGRAM_DEADLINE_MS = 5_000
 /** nvidia-smi, the battery and a Mac's GPU and sensors answer a question asked over a network within this, or it is
  *  not a quick one. */
 const QUICK_OVER_SSH_MS = 1_000
 const MAC_HELPER_DEADLINE_MS = 5_000
+/** A Mac none of whose programs has answered for this long is as good as gone: the wait for its helper, and for the rest. */
+const GONE_MS = MAC_HELPER_DEADLINE_MS + PREPARE_DEADLINE_MS
+/** So long that a reader's own limit never comes first: it would count the wait for a turn too, and each question or its
+ *  connection, and the whole reading, have a limit already. */
+const LIMITED_ALREADY_MS = 60_000
 /** A Mac works out when it started from its clock, which is set right now and then. */
 const BOOT_MARGIN_MS = 60_000
 /** How long `top` has to be quiet for its sample to be whole: one cut in two by the network would
@@ -122,22 +144,19 @@ const TOP_QUIET_OVER_SSH_MS = 1_000
 /** The most a list of processes may hold, at some 100 bytes each: far more of them than are kept,
  *  so that nobody can hide one behind many. */
 const LIST_MAX = 8 * 1024 * 1024
-/** A list of processes is long, and a slow network brings it little by little. Less than a whole
- *  reading is waited for (src/ssh.ts), so that the rest still comes without it. */
-const LIST_DEADLINE_MS = 10_000
 /** Whose a process is and what it runs are asked once. Its owner can change, so that is asked again of
  *  all of them after this long: it is one `ls`. What it runs can cost a program for each, and is not:
  *  when that changes, so does the name the kernel has for it, and it is taken for a new one. */
 const OWNERS_MAX_AGE_MS = 5 * 60_000
 
 /** The programs src/programs.ts lists, run on the host. One of its words cannot have a space. */
-function programsOf(link: HostLink, needed = false): ExecFile {
-  return async (file, args, options) => {
+function programsOf(link: HostLink, options: Pick<AskOptions, 'needed' | 'when'> = {}): ExecFile {
+  return async (file, args, { timeout, maxBuffer }) => {
     const words = [file, ...args]
     if (!isListed(file, args) || words.some((word) => word === '' || /\s/.test(word))) return { error: new Error(`${file} was not asked for`), stdout: '' }
-    const got = await withDeadline(link.ask(words.join(' '), { max: options.maxBuffer, needed }), Math.max(options.timeout, PROGRAM_DEADLINE_MS))
-    if (!got.done || !got.value) return { error: Object.assign(new Error(`${file} did not answer`), { killed: true }), stdout: '' }
-    const { text, status } = got.value
+    const got = await link.ask(words.join(' '), { max: maxBuffer, ms: Math.max(timeout, PROGRAM_DEADLINE_MS), ...options })
+    if (!got) return { error: Object.assign(new Error(`${file} did not answer`), { killed: true }), stdout: '' }
+    const { text, status } = got
     return { error: status === 0 ? null : Object.assign(new Error(`${file} ended with ${status}`), { code: status }), stdout: text }
   }
 }
@@ -150,6 +169,12 @@ export function parseDf(text: string): { bsize: number; blocks: number; bavail: 
 }
 
 const spaceOf = (link: HostLink): StatFsAsync => async (path) => parseDf((await link.ask(`df ${path}`))?.text ?? '')
+
+/** What comes of `promise` by then; undefined if nothing has. */
+async function inTime<T>(promise: Promise<T>, by: number): Promise<T | undefined> {
+  const got = await withDeadline(promise, Math.max(0, by - performance.now()))
+  return got.done ? got.value : undefined
+}
 
 // --- Linux ---------------------------------------------------------------------------------------
 
@@ -278,6 +303,7 @@ class LinuxHost implements Host {
       mono: () => this.stamp,
       timer: () => performance.now(),
       statfs: spaceOf(this.link),
+      volumeMs: LIMITED_ALREADY_MS,
       quickMs: QUICK_OVER_SSH_MS,
       isRemote: true
     })
@@ -286,7 +312,7 @@ class LinuxHost implements Host {
       cpus: () => parseCpus(this.now.file('/proc/stat'), this.model),
       totalmem: () => memory('MemTotal'),
       freemem: () => memory('MemAvailable') || memory('MemFree'),
-      loadavg: () => (this.now.file('/proc/loadavg') ?? '').split(' ').slice(0, 3).map(Number),
+      loadavg: () => this.now.file('/proc/loadavg')?.split(' ').slice(0, 3).map(Number) ?? [],
       uptime: () => this.stamp / 1000,
       hostname: () => this.is.name,
       platform: () => 'linux',
@@ -306,14 +332,14 @@ class LinuxHost implements Host {
       // A list is as old as the uptime that comes after it, however long the rest takes to come.
       mono: () => uptimeMs(this.uptime) ?? this.stamp,
       cores: () => source.cpus().length,
-      deadlineMs: LIST_DEADLINE_MS
+      deadlineMs: LIMITED_ALREADY_MS
     })
   }
 
-  async read(processes: boolean, watched: Watched): Promise<{ sample: LocalSample; table: ProcessTable | null }> {
+  async read(processes: boolean, watched: Watched, by: number): ReturnType<Host['read']> {
     this.answers.clear()
-    const once = this.pageBytes === null ? this.link.ask('once', { needed: true }) : null
-    const now = await this.link.ask('now', { needed: true })
+    const once = this.pageBytes === null ? this.link.ask('once', { needed: true, when: 'first' }) : null
+    const now = await this.link.ask('now', { needed: true, when: 'first' })
     const files = new HostFiles(now?.text)
     this.uptime = files.file(PROC_UPTIME_PATH)
     const uptime = uptimeMs(this.uptime)
@@ -329,12 +355,12 @@ class LinuxHost implements Host {
       this.model = model
       this.pageBytes = pageBytes
     }
-    const [table] = await Promise.all([processes ? this.list.publishTable() : null, this.sampler.prepare(watched)])
+    const [table] = await Promise.all([processes ? inTime(this.list.publishTable(), by) : null, this.sampler.prepare(watched)])
     return { sample: this.sampler.sample(), table }
   }
 
   async adapters(): Promise<Adapter[]> {
-    return parseIpAddr((await this.link.ask('addresses'))?.text ?? '')
+    return parseIpAddr((await this.link.ask('addresses', { when: 'at once' }))?.text ?? '')
   }
 
   disconnected(): void {
@@ -429,7 +455,7 @@ const MAC_ONCE_ARGS = ['-n', 'hw.logicalcpu', 'hw.memsize', 'kern.boottime', 'ma
 
 /** What MAC_HELPER_SCRIPT answers to `now`: when, the load, how long all the cores together have worked
  *  for the system, and each core's time busy and idle. */
-export function parseMacNow(text: string | null): { at: number; load: number[]; system: number; cores: { busy: number; idle: number }[] } | null {
+export function parseMacNow(text: string | null | undefined): { at: number; load: number[]; system: number; cores: { busy: number; idle: number }[] } | null {
   const [word, at = '', one, five, fifteen, system = '', ...cores] = (text ?? '').split(' ')
   if (word !== 'now' || !/^[0-9a-z]{8}$/.test(at) || !/^[0-9a-z]{1,9}$/.test(system) || cores.length === 0 || !cores.every((core) => /^[0-9a-z]{1,8}\.[0-9a-z]{1,8}$/.test(core))) return null
   const timeOf = (ticks: string): number => Number.parseInt(ticks, 36) * MS_PER_TICK
@@ -449,14 +475,21 @@ class MacHost implements Host {
   private readonly link: HostLink
   private readonly is: Is
   private readonly programs: ExecFile
-  /** What the helper said last. */
+  /** The same, for what nobody waits for. */
+  private readonly unhurried: ExecFile
+  /** What the helper said in this reading; null if it has not. */
   private now: ReturnType<typeof parseMacNow> = null
-  /** The host's clock when it gave `now` (this computer's without one). */
+  /** Its clock when it said how busy its cores are, or when that was given up on. */
   private stamp = 0
-  /** The same, or when it last listed its processes if that is later, and when that came here. */
-  private latest = { at: 0, here: 0 }
+  /** How far its clock is from that of this process. Until it has said its time, that of this computer is taken for it. */
+  private offset = Date.now() - performance.now()
+  /** The same when it first said it: its readers count from there, for their time not to jump. */
+  private firstOffset: number | null = null
   private known: { cores: number; memory: number; model: string } | null = null
-  private readers: { sampler: LocalSampler; list: ProcessSampler } | null = null
+  private readers: { sampler: LocalSampler; system: MacSystemReader; list: ProcessSampler; groupsAsked: boolean } | null = null
+  private memoryReader: MacMemoryReader
+  /** What that said in this reading. */
+  private memory: MacMemory | null = null
   /** When it started, as last known. */
   private bootedAt = 0
 
@@ -464,13 +497,28 @@ class MacHost implements Host {
     this.link = link
     this.is = is
     this.programs = programsOf(link)
+    this.unhurried = programsOf(link, { when: 'idle' })
+    this.memoryReader = this.newMemoryReader()
   }
 
   private begin(known: NonNullable<MacHost['known']>): NonNullable<MacHost['readers']> {
-    const script = async (which: keyof typeof MAC_ONCE): Promise<string | null> => {
-      const answer = await this.link.ask(which)
-      return answer?.status === 0 ? answer.text : null
-    }
+    const script = (which: MacOnce): Promise<string | null> => inPieces(which, (question) => this.link.askHelper(question, MAC_HELPER_DEADLINE_MS, 'idle'))
+    const system = new MacSystemReader({
+      platform: 'darwin',
+      exec: this.programs,
+      mono: () => this.time() - (this.firstOffset ?? this.offset),
+      timer: () => performance.now(),
+      quickMs: QUICK_OVER_SSH_MS,
+      statfs: spaceOf(this.link),
+      volumeMs: LIMITED_ALREADY_MS,
+      cpuModel: known.model,
+      // Starting `osascript` for each would cost far more: the helper is one already.
+      temps: async (keys) => (await this.link.askHelper(`temps ${keys}`, MAC_HELPER_DEADLINE_MS))?.replace(/^temps /, '') ?? null,
+      battery: async () => (await this.link.askHelper('battery', MAC_HELPER_DEADLINE_MS))?.replace(/^battery /, '') ?? null,
+      gpuNames: () => script('gpus'),
+      volumeName: async () => (await this.link.ask('volume'))?.text.split('\n')[0] || null,
+      heavyAllowed: () => sampler.latest()?.macMemory?.pressure !== 'critical'
+    })
     const sampler: LocalSampler = new LocalSampler(
       {
         cpus: () => (this.now?.cores ?? []).map(({ busy, idle }) => ({ model: known.model, times: { user: busy, nice: 0, sys: 0, idle, irq: 0 } })),
@@ -487,68 +535,101 @@ class MacHost implements Host {
         availableParallelism: () => known.cores,
         now: () => this.stamp
       },
-      new MacMemoryReader({ platform: 'darwin', exec: this.programs, osTotal: () => known.memory }),
+      { read: async () => this.memory },
       undefined,
       {},
-      new MacSystemReader({
-        platform: 'darwin',
-        exec: this.programs,
-        mono: () => this.stamp,
-        timer: () => performance.now(),
-        quickMs: QUICK_OVER_SSH_MS,
-        statfs: spaceOf(this.link),
-        cpuModel: known.model,
-        // Starting `osascript` for each would cost far more: the helper is one already.
-        temps: async (keys) => (await this.link.askHelper(`temps ${keys}`, MAC_HELPER_DEADLINE_MS))?.replace(/^temps /, '') ?? null,
-        battery: async () => (await this.link.askHelper('battery', MAC_HELPER_DEADLINE_MS))?.replace(/^battery /, '') ?? null,
-        gpuNames: () => script('gpus'),
-        volumeName: async () => (await this.link.ask('volume'))?.text.split('\n')[0] || null,
-        heavyAllowed: () => sampler.latest()?.macMemory?.pressure !== 'critical'
-      }),
-      new AboutReader(() => readMacAbout({ exec: this.programs, apple: isAppleChip(known.model), script }))
+      system,
+      new AboutReader(() => readMacAbout({ exec: this.unhurried, apple: isAppleChip(known.model), script }))
     )
+    // For a reading without its cores, which say it too.
+    sampler.setCpuName(known.model)
     const list = new ProcessSampler({
       platform: 'darwin',
       exec: this.listed,
       spawnTop: this.top,
-      wall: () => Math.round(this.latest.at + (performance.now() - this.latest.here)),
+      wall: () => Math.round(this.time()),
       cores: () => known.cores,
       firstSampleWaitMs: 0,
       topQuietMs: TOP_QUIET_OVER_SSH_MS
     })
-    void readCoreGroups('darwin', known.cores, (file, args, options, done) => {
-      void this.programs(file, args, { ...options, maxBuffer: 1024 }).then(({ error, stdout }) => done(error, stdout))
-    }).then((groups) => sampler.setCoreGroups(groups))
-    return { sampler, list }
+    return { sampler, system, list, groupsAsked: false }
   }
 
-  async read(processes: boolean, watched: Watched): Promise<{ sample: LocalSample; table: ProcessTable | null }> {
-    const once = this.known ? null : programsOf(this.link, true)(SYSCTL_PATH, MAC_ONCE_ARGS, { timeout: 0, maxBuffer: 4_096 })
+  /** How its cores split by kind, which goes with how busy each one is. Asked once, and again where it had no answer. */
+  private askGroups(readers: NonNullable<MacHost['readers']>, cores: number): void {
+    if (readers.groupsAsked) return
+    readers.groupsAsked = true
+    void readCoreGroups('darwin', cores, (file, args, options, done) => {
+      void this.unhurried(file, args, { ...options, maxBuffer: 1024 }).then(({ error, stdout }) => {
+        if (error?.killed) readers.groupsAsked = false
+        done(error, stdout)
+      })
+    }).then((groups) => readers.sampler.setCoreGroups(groups))
+  }
+
+  /** Apart from the others: it is asked before it is known how much there is. */
+  private newMemoryReader(): MacMemoryReader {
+    return new MacMemoryReader({ platform: 'darwin', exec: programsOf(this.link, { needed: true, when: 'first' }), osTotal: () => this.known?.memory ?? 0 })
+  }
+
+  private time(): number {
+    return performance.now() + this.offset
+  }
+
+  /** What its helper says of now, and with that what time it is there: that has to be taken as it comes. */
+  private async askNow(): Promise<ReturnType<typeof parseMacNow>> {
     const now = parseMacNow(await this.link.askHelper('now', MAC_HELPER_DEADLINE_MS))
-    this.stamp = now?.at ?? Date.now()
-    this.latest = { at: this.stamp, here: performance.now() }
+    if (!now) return null
+    const before = this.offset
+    this.offset = now.at - performance.now()
+    if (this.firstOffset === null) {
+      this.firstOffset = this.offset
+      this.readers?.list.wasBehind(this.offset - before)
+    }
+    return now
+  }
+
+  async read(processes: boolean, watched: Watched, by: number): ReturnType<Host['read']> {
+    const began = performance.now()
+    // First what a reading cannot do without: what it is, how long its cores have worked, and its memory.
+    const once = this.known ? null : programsOf(this.link, { needed: true, when: 'first' })(SYSCTL_PATH, MAC_ONCE_ARGS, { timeout: 0, maxBuffer: 4_096 })
+    const asked = this.askNow()
+    let reading = this.memoryReader.read()
     if (once) {
       const [cores, memory, booted, model] = (await once).stdout.split('\n')
       const bootedAt = Number(/\bsec = (\d{1,12})/.exec(booted ?? '')?.[1]) * 1000
       if (!(Number(cores) > 0) || !(Number(memory) > 0) || !(bootedAt > 0)) throw new Error('the host gave no reading')
       // Started again, or another clock: the readers begin with nothing.
-      if (Math.abs(bootedAt - this.bootedAt) > BOOT_MARGIN_MS) this.readers = null
+      if (this.readers && Math.abs(bootedAt - this.bootedAt) > BOOT_MARGIN_MS) {
+        this.readers = null
+        this.memoryReader = this.newMemoryReader()
+        reading = this.memoryReader.read()
+      }
       this.bootedAt = bootedAt
       this.known = { cores: Number(cores), memory: Number(memory), model: model?.trim() ?? '' }
     }
-    if (!this.readers) {
+    const isNew = !this.readers
+    if (isNew) {
       // They take what there is as the reading before, and there is none.
       this.now = null
       this.run = newRun()
-      this.readers = this.begin(this.known!)
     }
-    this.now = now
-    const { sampler, list } = this.readers
-    const [table] = await Promise.all([processes ? this.listWith(list, watched) : null, sampler.prepare(watched)])
-    const sample = sampler.sample()
-    // Nothing at all answered: the connection is as good as gone.
-    if (!this.now && !sample.macMemory) throw new Error('the host gave no reading')
-    return { sample, table }
+    const { sampler, system, list } = (this.readers ??= this.begin(this.known!))
+    this.askGroups(this.readers, this.known!.cores)
+    this.now = (await inTime(asked, by)) ?? null
+    this.stamp = this.now?.at ?? Math.round(this.time())
+    // Where any program answers it is only slow, and waited for.
+    const memory = await inTime(reading, Math.min(by, began + GONE_MS))
+    this.memory = memory ?? (this.link.hasSpoken(began) ? await inTime(reading, by) : null) ?? null
+    if (!this.now && !this.memory && !this.link.hasSpoken(began)) throw new Error('the host gave no reading')
+    const [table] = await Promise.all([
+      processes ? inTime(this.listWith(list, watched), by) : null,
+      sampler.prepare(watched),
+      // The first one waits for more: it has nothing of before to tell in the place of what does not come. It is the same
+      // read that has just begun.
+      isNew ? inTime(system.refresh(watched), Math.min(by, began + PREPARE_DEADLINE_MS)) : null
+    ])
+    return { sample: sampler.sample(), table }
   }
 
   /** The memory and the energy of each process are what `top` says. One runs at a time: slowly for
@@ -559,16 +640,18 @@ class MacHost implements Host {
     return every !== undefined ? list.localTable(every) : list.publishTable()
   }
 
-  /** `ps`, and the time beside it: how long the network takes is not the host's. */
+  /** `ps`, and the time beside it: how long the network takes is not the host's. Where it is slow one of the two may come
+   *  long before the other. */
   private readonly listed: ExecFile = async (file, args, options) => {
-    const [out, now] = await Promise.all([this.programs(file, args, { ...options, timeout: LIST_DEADLINE_MS }), this.link.askHelper('now', LIST_DEADLINE_MS + MAC_HELPER_DEADLINE_MS)])
-    const at = parseMacNow(now)?.at
-    if (at !== undefined) this.latest = { at, here: performance.now() }
-    return out
+    const said = this.programs(file, args, { ...options, timeout: LIMITED_ALREADY_MS }).then((out) => ({ ...out, came: performance.now() }))
+    // Not where that has just been waited for in vain.
+    if (this.now) await this.askNow()
+    const { came, ...out } = await said
+    return { ...out, wallAt: Math.round(came + this.offset) }
   }
 
   async adapters(): Promise<Adapter[]> {
-    const { error, stdout } = await this.programs(SCUTIL_PATH, SCUTIL_ARGS, { timeout: 0, maxBuffer: 64 * 1024 })
+    const { error, stdout } = await programsOf(this.link, { when: 'at once' })(SCUTIL_PATH, SCUTIL_ARGS, { timeout: 0, maxBuffer: 64 * 1024 })
     return error ? [] : parseNwi(stdout)
   }
 
@@ -583,12 +666,12 @@ class MacHost implements Host {
     const stdout = new EventEmitter()
     const kill = (): boolean => {
       this.link.listenTop(null)
-      void this.link.ask('top off')
+      void this.link.ask('top off', { when: 'at once' })
       return true
     }
     const child = Object.assign(new EventEmitter(), { stdout, kill })
     this.link.listenTop((line) => stdout.emit('data', `${line}\n`))
-    void this.link.ask(`top ${args[args.indexOf('-s') + 1]}`).then((answer) => {
+    void this.link.ask(`top ${args[args.indexOf('-s') + 1]}`, { when: 'at once' }).then((answer) => {
       if (!answer) child.emit('exit', 1, null)
     })
     return child as unknown as TopChild

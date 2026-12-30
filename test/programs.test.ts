@@ -27,7 +27,7 @@ import { FleetPoller } from '../src/poller.ts'
 import { ProcessSampler, PS_ARGS, PS_PATH } from '../src/processes.ts'
 import { OVER_SSH, PROGRAMS, type Program } from '../src/programs.ts'
 import { readSettings } from '../src/settings.ts'
-import { FIRST_COMMAND, greeting, linuxScript, MAC_HELPER_SCRIPT, MAC_ONCE, MAC_SCRIPT, quoted, windowsScript } from '../src/ssh-scripts.ts'
+import { FIRST_COMMAND, greeting, linuxScript, MAC_HELPER_SCRIPT, MAC_SCRIPT, quoted, windowsScript } from '../src/ssh-scripts.ts'
 import { WINDOWS_HOST_SCRIPT } from '../src/ssh-windows.ts'
 import { sshReader, type RemoteReader } from '../src/ssh.ts'
 import { readBefore } from '../src/ssh-hosts.ts'
@@ -213,8 +213,8 @@ for (const { on, uses, helper } of OVER_SSH) {
     // The script itself, and what it is asked to run: only what src/start.ts lets this side ask for.
     // The Windows of a WSL is asked for none.
     for (const { odd } of found) assert.deepEqual(odd, ['eval "$s"', 'eval "$s"', ...(on === 'the Windows of a WSL' ? [] : ['"$@"', '"$@"'])])
-    // The other scripts of a Mac are in quotes in the first, where that does not look.
-    if (on === 'Mac') assert.deepEqual(inJavaScript([MAC_HELPER_SCRIPT, ...Object.values(MAC_ONCE)].join('\n')), { uses: sorted(helper!), odd: [] })
+    // The other script of a Mac is in quotes in the first, where that does not look.
+    if (on === 'Mac') assert.deepEqual(inJavaScript(MAC_HELPER_SCRIPT), { uses: sorted(helper!), odd: [] })
     if (on === 'the Windows of a WSL') assert.deepEqual(inPowerShell(WINDOWS_HOST_SCRIPT), { uses: sorted(helper!), odd: [] })
   })
 }

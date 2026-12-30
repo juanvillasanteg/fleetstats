@@ -584,12 +584,12 @@ function view(d) { var s = ObjC.unwrap(d.base64EncodedStringWithOptions(0)).repl
 function room(size) { return $.NSMutableData.dataWithLength(size); }`
 
 /**
- * What each GPU of an Intel Mac is called, by the id that `ioreg` gives its driver: `{ "0x…": <name> }`. It
+ * JavaScript for Automation: a function `name` that says what each GPU of an Intel Mac is called, by the id that `ioreg` gives its driver: `{ "0x…": <name> }`. It
  * is the `model` of the PCI card that the driver is on, which is over it in the I/O registry. It asks for
  * that property by its name and looks at no other: `ioreg` would write all there is of every card, the
  * network's too. One that is on no card has none: over them all is the Mac, which has a `model` of its own.
  */
-export const MAC_GPU_SCRIPT = `function run() {
+export const macGpuFunction = (name: string): string => `function ${name}() {
 ${IOKIT}
 ObjC.bindFunction('IOServiceGetMatchingServices', ['int', ['unsigned int', 'id', 'void *']]);
 ObjC.bindFunction('IOIteratorNext', ['unsigned int', ['unsigned int']]);
@@ -618,6 +618,8 @@ for (var at = $.IOIteratorNext(all); at; at = $.IOIteratorNext(all)) {
 $.IOObjectRelease(all);
 return JSON.stringify(out);
 }`
+/** The script by itself, for `osascript`. */
+export const MAC_GPU_SCRIPT = macGpuFunction('run')
 
 /** What MAC_GPU_SCRIPT gives; null when it has not answered. */
 export function parseGpuNames(text: unknown): ReadonlyMap<string, string> | null {
@@ -1013,6 +1015,7 @@ export class MacSystemReader {
   /** Times the reads: `mono`, unless that is another computer's, which stands still meanwhile. */
   private readonly timer: () => number
   private readonly quickMs: number
+  private readonly volumeMs: number
   /** At once for this Mac's own; a promise for a host's over SSH. */
   private readonly statfs: StatFs | StatFsAsync
   private readonly platform: string
@@ -1078,6 +1081,8 @@ export class MacSystemReader {
       timer?: () => number
       /** QUICK_MS, or more where the answer comes from another computer. */
       quickMs?: number
+      /** VOLUME_DEADLINE_MS, or more where it waits behind others. */
+      volumeMs?: number
       statfs?: StatFs | StatFsAsync
       statfsAsync?: StatFsAsync
       platform?: string
@@ -1096,6 +1101,7 @@ export class MacSystemReader {
     this.mono = options.mono ?? (() => performance.now())
     this.timer = options.timer ?? this.mono
     this.quickMs = options.quickMs ?? QUICK_MS
+    this.volumeMs = options.volumeMs ?? VOLUME_DEADLINE_MS
     this.statfs = options.statfs ?? realStatfs
     const sync = options.statfs
     this.statfsVolume = options.statfsAsync ?? (sync ? async (path) => sync(path) : realStatfsAsync)
@@ -1215,11 +1221,11 @@ export class MacSystemReader {
     // Kept as it was only when the list could not be read: a disk taken out goes at once.
     if (listed === null) return
     const places = macVolumePlaces(parseMacMounts(listed), name)
-    const volumes = await readVolumes(places, this.statfsVolume, this.volumesPending, VOLUME_DEADLINE_MS, VOLUME_READS_MAX, this.volumesSlow)
+    const volumes = await readVolumes(places, this.statfsVolume, this.volumesPending, this.volumeMs, VOLUME_READS_MAX, this.volumesSlow)
     this.volumes = heldVolumes(places, volumes, this.volumes, now)
   }
 
-  /** The start-up disk's name, off the worker's thread and within VOLUME_DEADLINE_MS; the last
+  /** The start-up disk's name, off the worker's thread and within `volumeMs`; the last
    *  one found while a lookup is slow. One lookup at a time: a slow one is waited on, not repeated. */
   private async mainVolumeName(): Promise<string | null> {
     if (!this.nameLookup) {
@@ -1242,7 +1248,7 @@ export class MacSystemReader {
           this.nameLookup = null
         })
     }
-    const got = await withDeadline(this.nameLookup, VOLUME_DEADLINE_MS)
+    const got = await withDeadline(this.nameLookup, this.volumeMs)
     return got.done ? got.value : this.lastName
   }
 
