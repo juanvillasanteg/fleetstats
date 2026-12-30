@@ -672,7 +672,7 @@ describe('one that cannot be read', () => {
     })
     const logs: string[] = []
     const ssh = new Map(ids.map((id) => [id, reader(id)]))
-    const poller = new FleetPoller({ ssh, kept: (id) => (ssh.has(id) ? { address: 'pi', only: id === 'ssh-1', name: null } : undefined), run: cli.run, now: time.now, localSample: () => localSample({ t: time.now() }), localName: () => 'desk', pluginIds: ['fleetstats'], log: (line) => logs.push(line) }, readSettings({}))
+    const poller = new FleetPoller({ ssh, kept: (id) => (ssh.has(id) ? { by: 'ssh', address: 'pi', only: id === 'ssh-1', name: null } : undefined), run: cli.run, now: time.now, localSample: () => localSample({ t: time.now() }), localName: () => 'desk', pluginIds: ['fleetstats'], log: (line) => logs.push(line) }, readSettings({}))
     /** Lets time go by with a panel that is closed and opened again now and then. */
     const pass = async (ms: number, step = 5_000): Promise<void> => {
       for (let gone = 0; gone < ms; gone += step) {

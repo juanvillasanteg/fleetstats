@@ -2,7 +2,8 @@
 // developed, tested and measured with. Nothing here is a real machine.
 import { dayOf } from '../../src/days.ts'
 import { DEFAULT_HEALTH, DEFAULT_MEMORY_RULES, thresholdsOf } from '../../src/limits.ts'
-import type { About, Adapter, BatteryWear, BeaconState, DayTotals, GpuMemory, GpusUse, HealthLevel, HistoryColumns, MachineView, MacMemory, MemoryKind, MacSystem, Minutes, OtherGpu, ProcessAvailability, ProcessList, SshProblem, SshState, WinMemory } from '../../src/model.ts'
+import { restBy } from '../../src/wsl-rest.ts'
+import type { About, Adapter, BatteryWear, BeaconState, DayTotals, GpuMemory, GpusUse, HealthLevel, HistoryColumns, MachineView, MacMemory, MemoryKind, MacSystem, Minutes, OtherGpu, ProcessAvailability, ProcessList, SshProblem, SshState, WinMemory, WslProblem, WslSetup, WslState } from '../../src/model.ts'
 
 const GIB = 2 ** 30
 const MIN = 60_000
@@ -464,6 +465,53 @@ function unreadWindows(wsl: MachineView, problem: SshProblem, retryAt: number, n
 }
 /** That WSL over SSH and the Windows that is read through it. */
 const pair = (now: number, every?: number): MachineView[] => [overSsh(host(WORKSTATION, now, every), { windows: ITS_WINDOWS.id }), overSsh(host(ITS_WINDOWS, now, every), { only: true, wsl: WORKSTATION.id })]
+
+/** What each of the two WSLs of this Windows can be in the scene `wsls`: chosen, and read (`read`), at rest or with
+ *  something wrong; or not chosen, and on or not (`free`, `closed`). `paired`: it is not chosen, and is paired with the
+ *  plugin. `twin`: the same, and chosen, so it is there once. `like`: chosen, and paired with no plugin, which cannot say
+ *  that it is the same. */
+export const WSL_STATES = ['read', 'off', 'unused', 'gone', 'forbidden', 'no-interop', 'broken', 'free', 'closed', 'paired', 'twin', 'like'] as const
+export type WslIs = (typeof WSL_STATES)[number]
+/** How they are until somebody says so. */
+export const AS_THEY_COME: readonly WslIs[] = ['read', 'free']
+const WSL_WRONG: Partial<Record<WslIs, WslProblem>> = { off: 'wsl-off', unused: 'wsl-idle', gone: 'wsl-gone', forbidden: 'wsl-forbidden', 'no-interop': 'wsl-no-interop', broken: 'broken' }
+/** They say the same of the computer that they are on, and each has its own system. */
+const WSLS = [
+  { ...KINDS.wsl, id: 'ubuntu', name: 'Ubuntu', temp: undefined, watts: undefined, speed: undefined, about: { system: 'Ubuntu 24.04.3 LTS' } },
+  { ...KINDS.wsl, id: 'debian', name: 'Debian', temp: undefined, watts: undefined, speed: undefined, memory: [15.5, flat(34, 0.5)], cpu: flat(12, 6, 18), disk: [41, 1_081], about: { system: 'Debian GNU/Linux 13 (trixie)' } }
+] satisfies Kind[]
+/** What Windows calls each of them by itself. */
+export const DISTROS = ['6f0f4e8a-0000-4000-8000-000000000001', '6f0f4e8a-0000-4000-8000-000000000002'] as const
+/** Which of them a host is. */
+const isWsl = (which: number): WslState => ({ windows: 'local', distro: DISTROS[which]!, name: WSLS[which]!.name })
+/** One of the two, chosen, as a host: read, or not read since a while ago. */
+export function wslHere(which: number, is: WslIs, now: number, every?: number): MachineView {
+  const problem = WSL_WRONG[is] ?? null
+  const machine = problem ? offline(WSLS[which]!, now) : host(WSLS[which]!, now, every)
+  return { ...machine, error: null, wsl: { ...isWsl(which), only: true, problem, retryAt: problem && !restBy(problem) ? now + 9 * MIN : null } }
+}
+/** This Windows with its two WSLs, each as it is said, and what Orca has of them. */
+export function withWsls(states: readonly WslIs[], now: number, every?: number): MachineView[] {
+  const own = states.flatMap((is, which): MachineView[] => {
+    const kind = WSLS[which]!
+    const paired = { ...kind, id: `${kind.id}-paired`, name: `desk-${kind.id}` }
+    if (is === 'free' || is === 'closed') return []
+    if (is === 'paired') return [host(paired, now, every)]
+    if (is === 'twin') return [{ ...host(paired, now, every), wsl: isWsl(which) }]
+    if (is !== 'like') return [wslHere(which, is, now, every)]
+    const machine = wslHere(which, 'read', now, every)
+    return [host({ ...KINDS.basic, id: paired.id, name: paired.name, cores: kind.cores, memory: kind.memory }, now, every), { ...machine, wsl: { ...machine.wsl!, like: paired.id } }]
+  })
+  return [host(KINDS.windows, now, every), ...own]
+}
+/** What that Windows says of them, where they are chosen. */
+export const wslsTold = (states: readonly WslIs[]): WslSetup => ({
+  distros: states.map((is, i) => {
+    const { id, name } = WSLS[i]!
+    return { distro: DISTROS[i]!, name, running: !['off', 'closed', 'gone'].includes(is), ...(!['free', 'closed', 'paired'].includes(is) && { host: id }), ...(is === 'gone' && { gone: true as const }) }
+  })
+})
+
 const lab: Kind = { ...KINDS.server, id: 'lab', name: 'lab-gpu-3' }
 const fresh: Kind = { ...KINDS.server, id: 'new', name: 'new-host' }
 
@@ -508,6 +556,8 @@ export const SCENES = {
     ...unreadWindows(overSsh(never(host({ ...KINDS.wslAlone, id: 'locked', name: 'lab-wsl', hostname: 'lab-5' }, now)), { only: true }), 'denied', now + 40 * MIN, now),
     overSsh(host(KINDS.wslAlone, now, every))
   ],
+  /** This Windows and its two WSLs: one that is read from here, and one that is on and could be (withWsls). */
+  wsls: (now: number, every?: number) => withWsls(AS_THEY_COME, now, every),
   /** The same ten as in the next one, each in one line until somebody opens it (turnedIn). */
   lines: (now: number, every?: number): MachineView[] => SCENES.ten(now, every),
   /** What comes and goes in a laptop: its power, and a GPU that sleeps. */

@@ -1,7 +1,8 @@
 // How a host is, in one level, and which of its components says so.
 import type { FleetThresholds, HealthLevel, MachineView } from '../../../src/model.ts'
+import { restOf, type Rest } from '../../../src/wsl-rest.ts'
 
-export type Level = 'idle' | HealthLevel | 'unknown' | 'waiting' | 'connecting' | 'offline'
+export type Level = 'idle' | HealthLevel | 'unknown' | 'waiting' | 'connecting' | 'offline' | Rest
 export type Status = {
   level: Level
   /** Worth a warning: strained, critical, or gone while its memory was short. */
@@ -24,7 +25,7 @@ export const isRead = (machine: MachineView): boolean => machine.online && (mach
 
 export function statusOf(machine: MachineView): Status {
   const quiet = { alarm: false, metric: null }
-  if (!machine.online) return { ...quiet, level: machine.status === 'connecting' ? 'connecting' : 'offline', alarm: Boolean(machine.lost) }
+  if (!machine.online) return { ...quiet, level: machine.status === 'connecting' ? 'connecting' : (restOf(machine) ?? 'offline'), alarm: Boolean(machine.lost) }
   if (!isRead(machine)) return { ...quiet, level: 'waiting' }
   const { level, cpu, memory } = machine.health
   if (level === 'unknown') return { ...quiet, level }
@@ -34,7 +35,7 @@ export function statusOf(machine: MachineView): Status {
 }
 
 /** Whether its first readings are on their way: nothing says that they will not come. */
-export const isComing = (machine: MachineView): boolean => ['connecting', 'waiting'].includes(statusOf(machine).level) && !machine.ssh?.problem
+export const isComing = (machine: MachineView): boolean => ['connecting', 'waiting'].includes(statusOf(machine).level) && !machine.ssh?.problem && !machine.wsl?.problem
 
 /** The percentage from which a component is drawn as a warning, or null where it has none: an
  *  estimated CPU is never judged, and neither is a Mac's memory in use, which is nearly full by

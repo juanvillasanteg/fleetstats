@@ -36,7 +36,7 @@ import { problemOf, sshReader, startSsh, type StartSsh } from '../src/ssh.ts'
 import { HOST_FLAGS, PowerShellHost } from '../src/win-host.ts'
 import { WindowsSystemReader } from '../src/win-system.ts'
 import { alive, onScreen, until } from '../test/helpers.ts'
-import { check, checkAll, LastTwo, ownCpu, ownMemory, patient, run, settled, sleep, startChild, startOf, used, within, work, type Verdict } from './smoke.ts'
+import { check, checkAll, familyOf, LastTwo, ownCpu, ownMemory, patient, run, settled, sleep, startChild, startOf, used, within, work, type Verdict } from './smoke.ts'
 
 const mac = process.platform === 'darwin'
 
@@ -138,13 +138,8 @@ function onHost(): number[] {
           return [pid, 0]
         }
       })
-  const inside = new Set([sshd.pid!])
-  for (let grew = true; grew; ) {
-    grew = false
-    for (const [pid, ...from] of rows) if (from.some((one) => inside.has(one)) && !inside.has(pid!)) grew = !!inside.add(pid!)
-  }
-  inside.delete(sshd.pid!)
-  return [...inside]
+  // Each with who started it, and with its group.
+  return [...familyOf(rows.flatMap(([pid, ...from]) => from.map((one): [number, number] => [pid!, one])), sshd.pid!)].filter((pid) => pid !== sshd.pid)
 }
 
 /** How many are left of those and of `were`, once they have had time to end. One whose parent has ended

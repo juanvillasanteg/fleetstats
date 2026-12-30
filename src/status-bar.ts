@@ -4,7 +4,8 @@
 // more are. It can be only of those in the bar, for who wants it so. With nothing to say there is no item. How many hosts
 // there are, and which are off, is in the tooltip.
 //
-// A host that is off is no warning, as there are many reasons for it: it is only said. And a figure is never said as if it
+// A host that is off is no warning, as there are many reasons for it: it is only said. A WSL of this Windows that is off, or
+// that nobody is using, is as it should be: it is not even counted among those. And a figure is never said as if it
 // were of now when it is not, in the tooltip neither: of a host in the bar there is a word in its place.
 import { barNameOf, barParts, BETWEEN, cutName, joined, nameInBar, withName, type InBar } from './bar-text.ts'
 import { shorten, TEXT_LIMITS } from './bounds.ts'
@@ -13,7 +14,8 @@ import { gbText, isMeasuredCpu, lostLevel, pressureWords, rank } from './health.
 import { label } from './host-label.ts'
 import type { MachineState } from './model.ts'
 import { joinReasons, t } from './i18n.ts'
-import { BUSIEST, type Bar, type BarHost } from './status-bar-shows.ts'
+import { BUSIEST, hostsNow, type Bar, type BarHost } from './status-bar-shows.ts'
+import { restOf } from './wsl-rest.ts'
 
 export const STATUS_BAR_ID = 'fleet'
 /** As TEXT_MAX (src/bar-text.ts), of the tooltip. Orca puts it in one line, whatever line breaks it has. */
@@ -102,6 +104,9 @@ const isAllOfNow = (m: MachineState, now: number): boolean => cpuOf(m, now) === 
 /** What is known now of a machine: its CPU, its memory and, for who wants it, how busy its first GPU is. */
 const figuresOf = (m: MachineState, now: number, withGpu: boolean) => [cpuOf(m, now), memoryOf(m, now), withGpu && !isOld(m, now, 'plugin') ? (m.system?.gpu?.percent ?? null) : null] as const
 
+/** In what way a machine is not read now. */
+const stateText = (m: MachineState): string => t(`state.${restOf(m) ?? m.status}`)
+
 /** "stopped answering" or "readings stopped", for a lost machine. */
 const lostWords = (lost: NonNullable<MachineState['lost']>): string => (lost.how === 'stale' ? t('lost.stale') : t('lost.gone'))
 
@@ -139,7 +144,7 @@ const thereIn = (hosts: readonly BarHost[], all: readonly MachineState[], busies
     const { gpu = false } = one
     const figures = busyText(machine, now, gpu)
     // One that Orca reaches and tells nothing of now is on its way.
-    const word = figures === null && machine.kind === 'remote' ? t(`state.${machine.online ? 'connecting' : machine.status}`) : null
+    const word = figures === null && machine.kind === 'remote' ? (machine.online ? t('state.connecting') : stateText(machine)) : null
     const text = figures ?? word
     return [{ machine, gpu, word, says: text === null ? null : { name: nameInBar(machine, one), says: text, gpu } }]
   })
@@ -158,7 +163,7 @@ function lineOf(m: MachineState, name: string, now: number, withGpu = false): st
   const figures = [percent !== null && cpuText(m, percent), memory ? memoryText(memory) : m.memory?.kind === 'unavailable' && t('status.memUnavailable'), gpu !== null && t('status.gpu', { pct: pct(gpu) })]
   if (m.lost) return t('status.lineLost', { name, what: lostWords(m.lost), summary: m.lost.summary, now: m.online && figures.some(Boolean) ? t('status.lineNow', { figures: joined(figures) }) : '' })
   const state = (state: string): string => t('status.lineState', { name, state })
-  if (!m.online) return state(t(`state.${m.status}`))
+  if (!m.online) return state(stateText(m))
   return isAllOfNow(m, now) ? joined([state(levelText(m)), ...figures]) : state(joined(figures) || t('state.online'))
 }
 
@@ -194,14 +199,17 @@ function tooltipOf(start: string, lines: readonly Line[], wrong: number): string
   return saying()
 }
 
-const isOff = (m: MachineState): boolean => m.status === 'offline'
+const isOff = (m: MachineState): boolean => m.status === 'offline' && !restOf(m)
 /** How many hosts there are, and first how many of them are on when some are not. */
 function countOf(all: readonly MachineState[]): string {
   const off = all.filter(isOff).length
   return t(off ? 'status.hostsOf' : 'status.hosts', { count: all.length, on: all.length - off })
 }
 
-export const statusBarView = (all: readonly MachineState[], options: StatusBarOptions): StatusBarView => sayOf(all, options).view
+export const statusBarView = (all: readonly MachineState[], options: StatusBarOptions): StatusBarView => sayOf(all, asNow(options, all)).view
+
+/** The same, with each host in the bar as the one it is there as. */
+const asNow = <T extends Pick<StatusBarOptions, 'bar'>>(options: T, all: readonly MachineState[]): T => ({ ...options, bar: { ...options.bar, hosts: hostsNow(options.bar.hosts, all) } })
 
 /** What the item says, and how soon it needs each host read: those in the bar and the one that takes their place, and those
  *  that are only counted there. */
@@ -227,7 +235,7 @@ function sayOf(all: readonly MachineState[], { bar: { on, hosts, others }, busie
   const ofCalm = calm.map((one) => (worst ? { full: thereLine(one, now).full } : thereLine(one, now)))
   // Those that are off are only said here.
   const rest = all.filter((m) => !wrong.includes(m) && !isThere(m))
-  const lines = [...wrong.map((m) => wrongLine(m, now)), ...ofCalm, ...[...rest.filter(isOff), ...rest.filter((m) => !isOff(m))].map((m) => plainLine(m, now))]
+  const lines = [...wrong.map((m) => wrongLine(m, now)), ...ofCalm, ...[...rest.filter(isOff), ...rest.filter((m) => !isOff(m) && !restOf(m)), ...rest.filter(restOf)].map((m) => plainLine(m, now))]
   const count = listed && all.length > 1 && countOf(all)
   const tone = !worst ? 'neutral' : worst.lost || worst.health.level === 'critical' ? 'danger' : 'warning'
   return { view: { visible: true, text, icon: 'gauge', tone, tooltip: tooltipOf(joined(['FleetStats', count]), lines, wrong.length) }, paces }
@@ -238,7 +246,8 @@ export class StatusBar {
   private readonly busiest = new Busiest()
   private paces: ReadonlyMap<string, Pace> = new Map()
 
-  see(machines: readonly MachineState[], options: Omit<StatusBarOptions, 'busiest'>): StatusBarView {
+  see(machines: readonly MachineState[], kept: Omit<StatusBarOptions, 'busiest'>): StatusBarView {
+    const options = asNow(kept, machines)
     const { bar: { on, hosts }, now } = options
     const isAsked = on && hosts.some(({ id }) => id === BUSIEST)
     const running = isAsked ? machines.filter((m) => m.online && !hosts.some(({ id }) => id === m.id)) : []

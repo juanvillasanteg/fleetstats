@@ -354,6 +354,8 @@ export type LocalSample = {
   diskOverMs?: number
   /** Absent until it has been read, and where nothing of it can be. */
   about?: About
+  /** Of a WSL: what tells it from any other (src/wsl-id.ts). */
+  wslId?: string
 }
 
 /** What src/daily-traffic.ts takes of a reading. `who`: of a host over SSH, what it was reached as and what it
@@ -393,6 +395,8 @@ export type BeaconRecord = {
   traffic?: DayTotals
   /** Only from a writer that reads it, and that has done so. */
   about?: About
+  /** Only from a WSL whose writer says it. */
+  wslId?: string
   /** The beacon says its writer also publishes process lines (publishing on; from Fleet Monitor
    *  1.2 on a Mac, 1.3 on
    *  Linux and Windows). */
@@ -738,6 +742,10 @@ export type MachineState = {
   /** Set on a machine the person chose to read over SSH. How it is connected to is not here: only the
    *  answers about SSH have it (SshSetup). */
   ssh?: SshState
+  /** Set on a WSL of this Windows: one that the person chose here, or a host that has turned out to be it. */
+  wsl?: WslState
+  /** The hosts that have turned out to be this one: they are not there by themselves for as long as they are. */
+  also?: string[]
   updatedAt: number
   /** Set by the panel bridge on a machine it sent without its per-core values, to fit
    *  Orca's size caps; a panel keeps the ones it already holds for it. */
@@ -796,6 +804,56 @@ export type SshState = {
   windows?: string
   /** Of such a Windows: the id of its WSL. */
   wsl?: string
+}
+
+/** Why a WSL of this Windows is not read. With the first two nothing is wrong: it is read again by itself. */
+export type WslProblem =
+  /** It is off, and FleetStats never turns it on. */
+  | 'wsl-off'
+  /** It is on and nobody is using it: whoever reads it would keep it on. */
+  | 'wsl-idle'
+  /** It is not among the ones that can be read any more: it was taken out of Windows, or made a WSL 1. */
+  | 'wsl-gone'
+  /** Whoever manages this computer does not allow WSL. */
+  | 'wsl-forbidden'
+  /** The programs of Windows are turned off in it, and without that it cannot be known whether anybody is using it. */
+  | 'wsl-no-interop'
+  /** Any other thing: it does not answer, or not what it was asked for. */
+  | 'broken'
+
+export type WslState = {
+  /** The id of its Windows: this computer. */
+  windows: string
+  /** What Windows calls it by itself, and its name there. */
+  distro: string
+  name: string
+  /** Orca does not have it: it is there because it was chosen here. */
+  only?: true
+  /** Of one that is read from here, why the last try failed, or null; and when the next one is, on the worker's clock,
+   *  where that is not at once. Neither is there of a host that is read in another way. */
+  problem?: WslProblem | null
+  retryAt?: number | null
+  /** The id of a paired host that this one looks the same as, which does not say its mark: it has no plugin, or
+   *  an earlier version. */
+  like?: string
+}
+
+/** The WSLs of this Windows that there are to choose from, and those that were chosen. Private to this computer: it goes
+ *  only to its own panel, when that asks for it. */
+export type WslSetup = {
+  /** Why they cannot be read, or not be told of. Without it and without any there is nothing to offer. */
+  problem?: Extract<WslProblem, 'wsl-forbidden' | 'broken'>
+  distros: {
+    /** What Windows calls it by itself: another each time that it is installed. */
+    distro: string
+    name: string
+    /** Whether it is on. Absent when that is not known. */
+    running?: boolean
+    /** The id of the host that it is read as, once it has been chosen. */
+    host?: string
+    /** It was chosen, and is not in this Windows any more. */
+    gone?: true
+  }[]
 }
 
 /** How the person connects to a host (src/ssh-to.ts). Private to this computer, as all of SshSetup. */

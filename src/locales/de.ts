@@ -17,6 +17,8 @@ export default {
     'state.connecting': 'verbindet',
     'state.online': 'online',
     'state.offline': 'offline',
+    'state.off': 'aus',
+    'state.unused': 'nicht benutzt',
     'lost.stale': 'keine Messwerte mehr',
     'lost.gone': 'antwortet nicht mehr',
     'unit.seconds': '{n} s',

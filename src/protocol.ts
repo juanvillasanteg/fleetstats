@@ -1,6 +1,6 @@
 // The panel <-> worker contract, declared once so the worker type-checks against it.
 // The panel (dashboard/src/data/binding.ts) follows the same names by hand.
-import type { Adapter, DayTotals, FleetSnapshot, FleetUpdate, GpuMinutes, GpusUse, Minutes, PackedCoreMinutes, PackedCores, ProcessList, Showing, SshSetup, SshTest, SshTo } from './model.ts'
+import type { Adapter, DayTotals, FleetSnapshot, FleetUpdate, GpuMinutes, GpusUse, Minutes, PackedCoreMinutes, PackedCores, ProcessList, Showing, SshSetup, SshTest, SshTo, WslSetup } from './model.ts'
 
 export {}
 
@@ -60,6 +60,12 @@ declare module 'orca' {
     'fleet.joinSsh': { input: { id: string }; output: { ok: boolean; id?: string } }
     /** Forgets how a host is read over SSH, and ends its connection. */
     'fleet.removeSsh': { input: { id: string }; output: { ok: boolean } }
+    /** The WSLs of this Windows that can be read, and which of them are. To answer it turns none on. With no `distros` and
+     *  no `problem` there is nothing to offer: there is no WSL here, or this is no Windows. */
+    'fleet.wsls': { input: undefined; output: WslSetup }
+    /** Reads one of them from now on, as another host whose id is `id`, or no more: then all that was kept of it goes.
+     *  `gone`: there is no such one in this Windows. `full`: there are as many hosts as can be. */
+    'fleet.setWsl': { input: { distro: string; on: boolean }; output: { ok: boolean; id?: string; why?: 'gone' | 'full' } }
     /** Calls a host, of any kind, something else in the panel and the status bar of this computer (`called` of its
      *  state, src/host-label.ts). With nothing in `name`, or only what cannot be seen, it goes by its own again.
      *  False when there is no such host any more or Orca did not keep it. */

@@ -216,7 +216,7 @@ test('the page of a host, which does not know how it is connected to, sends nobo
       const [page, whole] = [troubleOnPage(machine(problem), { now: NOW, windows })!, troubleOf(machine(problem), { now: NOW, windows, to: RENDER })!]
       assert.deepEqual([page.title, page.icon, page.tone, page.next], [whole.title, whole.icon, whole.tone, whole.next])
       if (whole.command) assert.deepEqual([page.command, page.note, page.look, page.more], [null, 'See SSH connection', [], []], problem)
-      else assert.deepEqual(page, whole, problem)
+      else assert.deepEqual(page, { ...whole, act: 'retry' }, problem)
     }
   }
   assert.equal(troubleOnPage({ online: true } as MachineView, { now: NOW, windows: false }), null)

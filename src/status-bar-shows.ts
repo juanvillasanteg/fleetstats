@@ -72,6 +72,26 @@ export function barWrites(settings: Readonly<Record<string, unknown>>, next: Bar
   return writes
 }
 
+/** A host of the fleet, as far as the list goes (`also` in src/model.ts). */
+type There = { id: string; also?: readonly string[] }
+/** What host `id` is there as: itself, or the one that it has turned out to be. */
+export const thereAs = <T extends There>(machines: readonly T[], id: string): T | undefined => machines.find((one) => one.id === id) ?? machines.find(({ also }) => also?.includes(id))
+
+/** The list by what each host in it is there as now, and those that are there as the same one once. What is kept does not
+ *  change for that: a host that is itself again is in the bar as it was, and nobody has to do anything. */
+function byNow(hosts: readonly BarHost[], machines: readonly There[]): Map<string, BarHost> {
+  const all = new Map<string, BarHost>()
+  for (const one of hosts) {
+    const id = thereAs(machines, one.id)?.id ?? one.id
+    if (!all.has(id)) all.set(id, one)
+  }
+  return all
+}
+/** The list with the ids that are in the fleet now. */
+export const hostsNow = (hosts: readonly BarHost[], machines: readonly There[]): BarHost[] => [...byNow(hosts, machines)].map(([id, one]) => ({ ...one, id }))
+/** The list as it is kept, without those that are there already. */
+export const onceEach = (hosts: readonly BarHost[], machines: readonly There[]): BarHost[] => [...byNow(hosts, machines).values()]
+
 export const withoutHost = (hosts: readonly BarHost[], id: string): BarHost[] => hosts.filter((one) => one.id !== id)
 /** Host `from` is `to` from now on, which may have been chosen too. */
 export const joinedHost = (hosts: readonly BarHost[], from: string, to: string): BarHost[] =>

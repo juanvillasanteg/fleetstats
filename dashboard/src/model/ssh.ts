@@ -1,12 +1,13 @@
-// Reading a host over SSH, as the person sees it: how each host is read, the names there are to
+// Reading a host over SSH, as the person sees it: how each host is read, also a WSL of this Windows, the names there are to
 // connect with, and what came of trying one, in words. Only what the worker says it is: what `ssh`
 // or a host wrote never gets here.
-import type { MachineView, SshProblem, SshSize, SshTest, SshTo } from '../../../src/model.ts'
-import { isSure } from '../../../src/same-host.ts'
+import type { MachineView, SshProblem, SshSize, SshTest, SshTo, WslProblem } from '../../../src/model.ts'
+import { isSure, likeOf } from '../../../src/same-host.ts'
 import { addressOf, commandOf, hostAndUser, isSameTo } from '../../../src/ssh-to.ts'
+import { restOf, type Resting } from '../../../src/wsl-rest.ts'
 import { lasting, memorySize } from '../text/figures.ts'
 import { compare, say, type Key } from '../text/index.ts'
-import { isAdded, label, localSystem } from './fleet.ts'
+import { isAdded, isWslHere, label, localSystem } from './fleet.ts'
 import type { Line, Mark, Note } from './view.ts'
 
 type Named = Pick<MachineView, 'name' | 'host'>
@@ -15,9 +16,9 @@ type Named = Pick<MachineView, 'name' | 'host'>
  *  only Windows has no load to tell of. */
 const isWindows = ({ host, cpu, online }: MachineView): boolean => host.platform === 'win32' || (host.platform === null && online && cpu.source === 'load' && cpu.percent === null)
 
-/** Whether a host can be read over SSH, as far as is known: Windows cannot, and one that is read through its WSL has no
- *  connection of its own to choose. */
-export const canSsh = (machine: MachineView): boolean => machine.kind === 'remote' && isAdded(machine) && (machine.ssh !== undefined || !isWindows(machine))
+/** Whether a host can be read over SSH, as far as is known: Windows cannot, one that is read through its WSL has no
+ *  connection of its own to choose, and a WSL of this Windows needs none. */
+export const canSsh = (machine: MachineView): boolean => machine.kind === 'remote' && isAdded(machine) && !isWslHere(machine) && (machine.ssh !== undefined || !isWindows(machine))
 
 /** Whether the readings of a host that was chosen are coming. What Orca tells of it is not one. */
 export const isReadOver = ({ online, tier }: MachineView): boolean => online && tier === 'full'
@@ -26,12 +27,20 @@ export const isReadOver = ({ online, tier }: MachineView): boolean => online && 
  *  warning. */
 export type Reading = Note & { icon: Mark; red?: boolean }
 
+/** What is wrong with how it is read from here; null when nothing is. */
+export function wrongReading(machine: MachineView): Reading | null {
+  const wrong = wrongWith(machine, null, false)
+  return wrong && { icon: 'warning', text: wrong.title, why: '', red: wrong.tone === 'red' }
+}
+
 /** How it is read now, or what is wrong with that. */
 export function readingOf(machine: MachineView): Reading {
   const { online, status, tier, ssh } = machine
-  if (ssh?.problem) {
-    const { title, tone } = problemSaid(ssh.problem, null, false)
-    return { icon: 'warning', text: title, why: '', red: tone === 'red' }
+  const wrong = wrongReading(machine)
+  if (wrong) return wrong
+  if (isWslHere(machine)) {
+    const rest = restOf(machine)
+    return { icon: 'terminal', text: rest ? say(`state.${rest}`) : say('host.tag.wsl.alone'), why: say('wsl.how') }
   }
   if (ssh && !isReadOver(machine)) return { icon: 'terminal', text: say('state.connecting'), why: say('ssh.how.connecting') }
   if (ssh) return { icon: 'terminal', text: say('how.ssh'), why: say('ssh.how.ssh') }
@@ -144,14 +153,31 @@ function problemsOn(windows: boolean): Record<SshProblem, Problem> {
   }
 }
 
+/** The same of a WSL of this Windows. One that rests has none. */
+type WslTrouble = Exclude<WslProblem, Resting>
+const WSL_PROBLEMS: Record<WslTrouble, Problem & { title: Key }> = {
+  'wsl-gone': { title: 'wsl.gone', icon: 'search', text: ['wsl.gone.why'] },
+  'wsl-forbidden': { title: 'wsl.forbidden', icon: 'lock', text: ['wsl.forbidden.why'] },
+  'wsl-no-interop': { title: 'wsl.noPrograms', icon: 'plug', text: ['wsl.noPrograms.why'], look: [['files', 'wsl.noPrograms.file', 'wsl.noPrograms.file.do'], ['terminal', 'wsl.noPrograms.old', 'wsl.noPrograms.old.do']] },
+  broken: { title: 'wsl.broken', icon: 'terminal', look: [['cpu', 'wsl.broken.busy'], ['bug', 'ssh.broken.report']] }
+}
+
 /** Why a host cannot be read over SSH. `to` is how it is connected to, null where that is not known: then nobody is sent
  *  to a terminal, because there is nothing to write in it. `windows`: this computer has it. */
-export function problemSaid(problem: SshProblem, to: SshTo | null, windows: boolean): Said {
-  const { icon, terminal, text = [], look = [], more = [], warning } = problemsOn(windows)[problem]
+export const problemSaid = (problem: SshProblem, to: SshTo | null, windows: boolean): Said => saidOf({ title: `ssh.${problem}`, ...problemsOn(windows)[problem] }, to, windows)
+
+/** What is wrong with how a host is read, over SSH or as a WSL of this Windows; null when that is well, or it rests. */
+function wrongWith(machine: MachineView, to: SshTo | null, windows: boolean): Said | null {
+  const { ssh, wsl } = machine
+  if (wsl?.problem) return restOf(machine) ? null : saidOf(WSL_PROBLEMS[wsl.problem as WslTrouble], null, windows)
+  return ssh?.problem ? problemSaid(ssh.problem, to, windows) : null
+}
+
+function saidOf({ title, icon, terminal, text = [], look = [], more = [], warning }: Problem & { title: Key }, to: SshTo | null, windows: boolean): Said {
   return {
     ...PLAIN,
     icon,
-    title: say(`ssh.${problem}`),
+    title: say(title),
     note: terminal && to ? say(windows ? 'ssh.try.windows' : 'ssh.try') : null,
     text: text.map((key) => say(key)),
     command: terminal && to ? commandOf(to) : null,
@@ -217,20 +243,24 @@ function asked(name: string, machine: MachineView | null, to: Called): string[] 
   return names.some((one) => isAlike(name, one)) ? [] : [say('ssh.answers.called', { host: machine ? label(machine) : chosenName(to) })]
 }
 
-/** What is wrong with how a host is read over SSH now, and when it will be tried again; null when it
+/** What is wrong with how a host is read from here now, and when it will be tried again; null when it
  *  is well. */
-export function troubleOf({ ssh }: MachineView, { now, windows, to = null }: { now: number; windows: boolean; to?: SshTo | null }): Said | null {
-  if (!ssh?.problem) return null
-  const wait = ssh.retryAt === null ? null : ssh.retryAt - now
+export function troubleOf(machine: MachineView, { now, windows, to = null }: { now: number; windows: boolean; to?: SshTo | null }): Said | null {
+  const said = wrongWith(machine, to, windows)
+  if (!said) return null
+  const retryAt = machine.wsl?.retryAt ?? machine.ssh?.retryAt ?? null
+  const wait = retryAt === null ? null : retryAt - now
   const next = wait === null ? null : wait < 1_000 ? say('ssh.next.now') : say('ssh.next', { time: lasting(wait) })
-  return { ...problemSaid(ssh.problem, to, windows), next }
+  return { ...said, next }
 }
 
 /** The same on the page of the host, which does not know how it is connected to: where that is missing, it leads to where
- *  it is known. */
-export function troubleOnPage(machine: MachineView, at: { now: number; windows: boolean }): Said | null {
+ *  it is known. `act`: what can be done with it there. A WSL that is not in Windows any more can only be taken out. */
+export function troubleOnPage(machine: MachineView, at: { now: number; windows: boolean }): (Said & { act: 'retry' | 'remove' }) | null {
   const said = troubleOf(machine, at)
-  return said && said.missing !== null ? { ...said, note: say('ssh.try.there'), missing: null, look: [], more: [] } : said
+  if (!said) return null
+  const act = machine.wsl?.problem === 'wsl-gone' ? 'remove' : 'retry'
+  return { ...said, act, ...(said.missing !== null && { note: say('ssh.try.there'), missing: null, look: [], more: [] }) }
 }
 
 /** That a host has another hostname than when it was chosen. */
@@ -239,7 +269,7 @@ const renamed = ({ ssh, host }: MachineView): Said | null => (ssh?.was && host.h
 /** What the person should know of a host that is read well: that it may be one that Orca has, or that
  *  its hostname is another one now. */
 export function doubtOf(machine: MachineView, machines: readonly MachineView[]): (Said & { act: 'join' | 'check' }) | null {
-  const like = machines.find(({ id }) => id === machine.ssh?.like)
+  const like = machines.find(({ id }) => id === likeOf(machine))
   // It is its name in Orca that is like that of this one.
   if (like) return { ...PLAIN, icon: 'host', title: say('ssh.like', { host: label(like) }), text: [say('ssh.like.why', { host: like.name })], act: 'join' }
   const said = renamed(machine)
@@ -267,8 +297,8 @@ export function nowOf(machine: MachineView | null, { listed, asking, ...at }: { 
   }
 }
 
-/** What is wrong with the connection of a host, in a few words. */
-export const troubleTitle = ({ ssh }: MachineView): string | null => (ssh?.problem ? say(`ssh.${ssh.problem}`) : null)
+/** What is wrong with how a host is read from here, in a few words. */
+export const troubleTitle = (machine: MachineView): string | null => wrongReading(machine)?.text ?? null
 
 /** The same in a sentence, for whoever points at how it is. */
 export function troubleStory(machine: MachineView): string | null {

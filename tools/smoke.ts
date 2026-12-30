@@ -44,6 +44,16 @@ export function checkAll(verdicts: readonly Verdict[]): void {
   for (const { ok, what } of verdicts) check(ok === true, what)
 }
 
+/** `root` and all that came of it, among those running: each with who started it. */
+export function familyOf(rows: readonly (readonly [pid: number, parent: number | null])[], root: number): Set<number> {
+  const all = new Set([root])
+  for (let grew = true; grew; ) {
+    grew = false
+    for (const [pid, parent] of rows) if (parent !== null && all.has(parent) && !all.has(pid)) grew = !!all.add(pid)
+  }
+  return all
+}
+
 /** Whether `value` is one of `ends` or between them, give or take a `share` of each and `least`. */
 export function within(value: number | null | undefined, ends: readonly number[], share: number, least = 0): boolean {
   const margin = (end: number): number => Math.max(least, Math.abs(end) * share)

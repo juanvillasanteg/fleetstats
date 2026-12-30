@@ -14,6 +14,10 @@
 // they did. It is another host, with an id of its own that is kept with the WSL (`windows`), so what is known of one is
 // never of the other, and it goes when the WSL does, with its name. A version that does not know of it leaves only that out.
 //
+// A WSL of this Windows is one more of them, though no SSH is used for it (src/wsl-reader.ts): the person chooses it here
+// too, and the rest is the same. In the place of how it is connected to there is the id that Windows gave it (`distro`), and
+// the name that it had then, to call it something. A version that does not know of it leaves it out.
+//
 // Where all of it is kept: in the store Orca gives each plugin (`storage:own`). An update leaves it
 // alone, only this computer has it, Orca writes it whole or not at all, and it goes when the plugin
 // is uninstalled. The folder of the plugin, where `ssh-hosts.json` was, is another one with each
@@ -29,21 +33,25 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { decodeBeacon } from './beacon.ts'
-import { COUNT_LIMITS, isEnvironmentId } from './bounds.ts'
+import { COUNT_LIMITS, isEnvironmentId, isUuid } from './bounds.ts'
 import { givenName } from './host-label.ts'
 import { isWslRelease } from './linux-system.ts'
-import type { SshProblem, SshSetup, SshSize, SshTest, SshTo } from './model.ts'
+import type { SshProblem, SshSetup, SshSize, SshTest, SshTo, WslSetup } from './model.ts'
 import { record } from './parse.ts'
 import { isSameSize, isSure } from './same-host.ts'
 import { problemOf, sshToHere, type RemoteReader } from './ssh.ts'
 import { addressOf, isSameTo, placeOf } from './ssh-to.ts'
+import { isDistroName, type Distro, type Wsls } from './wsl.ts'
 
+/** What reads a host: `ssh`, connected so, or a session in this WSL of this Windows. */
+type To = SshTo | { distro: Distro }
 /** `only`: it is there whether Orca has it or not. The person added it without Orca, and may have said
  *  since which of Orca's own it is (`join`): `isAdded` tells one from the other. */
-type Kept = { to: SshTo; only: boolean; /** What it called itself when it was chosen; null when that is not known. */ name: string | null; /** The id of its Windows, when that is read too. */ windows?: string }
+type Kept = { to: To; only: boolean; /** What it called itself when it was chosen; null when that is not known. */ name: string | null; /** The id of its Windows, when that is read too. */ windows?: string }
 /** What the rest of the worker knows of a host that was chosen. `address`: what it is connected to, which is as
- *  private as how; that of a Windows is through its WSL (`wsl`, its id), and says only what it is. */
-export type Chosen = Pick<Kept, 'only' | 'name' | 'windows'> & { address: string; wsl?: string }
+ *  private as how; that of a Windows is through its WSL (`wsl`, its id), and says only what it is. `by`: what reads it is
+ *  `ssh`, that WSL or, of a WSL of this Windows, a session in it: that one has its `distro`, as Windows calls it by itself. */
+export type Chosen = Pick<Kept, 'only' | 'name' | 'windows'> & { by: 'ssh' | 'windows' | 'wsl'; address: string; wsl?: string; distro?: string }
 type Hosts = Map<string, Kept>
 /** By the id of each host, the one that was given the longest ago first. */
 type Names = Map<string, string>
@@ -66,7 +74,8 @@ export type SshEvents = {
   /** What host `id` is read with has been tried by the person: it answers, and is the same computer as far
    *  as is known or the person says so, or else why it does not. */
   onTried?: (id: string, problem: SshProblem | null) => void
-  /** Host `id` is not read over SSH any more, by itself or as the Windows of a WSL. */
+  /** Host `id` is not read over SSH any more, by itself or as the Windows of a WSL. It is told before `onChange`, while what
+   *  is known of it is still there. */
   onGone?: (id: string) => void
   /** Host `from` is `to` from now on (`join`): it is kept so, and neither has been read since. */
   onJoined?: (from: string, to: string) => void
@@ -78,6 +87,8 @@ export type SshDeps = {
   reader: (to: SshTo) => RemoteReader
   /** Makes what reads the Windows of the WSL that `wsl` reads; absent where none can be. */
   windowsReader?: (wsl: RemoteReader) => RemoteReader
+  /** The WSLs of this computer, and what makes the reader of the one with that id; absent where it is no Windows. */
+  wsls?: Pick<Wsls, 'list' | 'distros' | 'stop'> & { reader: (id: string) => RemoteReader }
   /** The names in the person's SSH configuration. */
   aliases: () => Promise<string[]>
   /** What `ssh-hosts.json` has, from before the choice was made in the panel. */
@@ -93,15 +104,28 @@ export const NAMES_MAX = 4 * COUNT_LIMITS.environments
 /** Tests there can be at once, of as many windows; and the answers of theirs that are remembered. */
 const TESTS_MAX = 4
 const ANSWERS_MAX = 16
+/** What tells which it reads from another. Of two ways to connect with the same it is with another key. */
+const isSame = (one: To | undefined, other: To | undefined): boolean => {
+  const [own, theirs] = [one, other].map((to) => (to && 'distro' in to ? to.distro.id : undefined))
+  return own === theirs && isSameTo(one as SshTo, other as SshTo)
+}
+
+/** The WSL of this Windows in what was kept, if it is one. */
+function distroIn(value: unknown): Distro | null {
+  const { id, name } = record(value)
+  return isUuid(id) && isDistroName(name) ? { id, name } : null
+}
+
 /** The hosts in what was kept, leaving out only what is not one. */
 function hostsIn(value: unknown): Hosts {
   const hosts: Hosts = new Map()
   for (const [id, one] of Object.entries(record(value))) {
     // As it was in ssh-hosts.json, or as it is kept now (keptOf).
     const kept = typeof one === 'string' ? { alias: one } : record(one)
-    const to = sshToHere(kept.to ?? kept)
+    const distro = distroIn(kept.distro)
+    const to = distro ? { distro } : sshToHere(kept.to ?? kept)
     const { windows } = kept
-    if (hosts.size < SSH_HOSTS_MAX && isEnvironmentId(id) && to) hosts.set(id, { to, only: kept.only === true, name: nameIn(kept.name), ...(isEnvironmentId(windows) && isAdded(windows) && { windows }) })
+    if (hosts.size < SSH_HOSTS_MAX && isEnvironmentId(id) && to) hosts.set(id, sound({ to, only: kept.only === true, name: nameIn(kept.name), ...(isEnvironmentId(windows) && isAdded(windows) && { windows }) }))
   }
   // Two that are the same one would be read in turns.
   const ids = new Set(hosts.keys())
@@ -136,7 +160,7 @@ function nameHost(names: Names, id: string, name: unknown, isThere: (id: string)
 /** How a host is kept. One with only an alias, as all were at first. One with a port or a key has them in
  *  another place, `to`: a FleetStats that does not know of it finds no alias and leaves the host out, where
  *  with one it would connect to the same address by another port. */
-const keptOf = ({ to, ...rest }: Kept): Omit<Kept, 'to'> & (SshTo | { to: SshTo }) => (to.port === undefined && to.key === undefined ? { ...to, ...rest } : { to, ...rest })
+const keptOf = ({ to, ...rest }: Kept): Omit<Kept, 'to'> & (To | { to: SshTo }) => ('distro' in to || (to.port === undefined && to.key === undefined) ? { ...to, ...rest } : { to, ...rest })
 
 /** What a host calls itself, when it is a name: it can answer anything. */
 const nameIn = (name: unknown): string | null => (typeof name === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name) ? name : null)
@@ -159,14 +183,16 @@ const newId = (): string => `${ADDED}${randomBytes(6).toString('hex')}`
 
 /** A host with its Windows, or without it. */
 const withWindows = ({ windows, ...rest }: Kept, on: boolean): Kept => (on ? { ...rest, windows: windows ?? newId() } : rest)
+/** The same, with no Windows for a WSL of this one: that is this computer, and nothing could read it through that WSL. */
+const sound = (kept: Kept): Kept => ('distro' in kept.to ? withWindows(kept, false) : kept)
 
 /** All that is read for those hosts, by its id: each and, after it, its Windows. `wsl`: whose Windows it is. */
-type Read = { to: SshTo; wsl?: string }
+type Read = { to: To; wsl?: string }
 const readOf = (hosts: Hosts): Map<string, Read> =>
   new Map([...hosts].flatMap(([id, { to, windows }]): [string, Read][] => [[id, { to }], ...(windows === undefined ? [] : [[windows, { to, wsl: id }] satisfies [string, Read]])]))
 
 /** The host that was added before and is the same one, if any. */
-const addedAs = (to: SshTo, hosts: Hosts): string | null => [...hosts].find(([, kept]) => kept.only && placeOf(kept.to) === placeOf(to))?.[0] ?? null
+const addedAs = (to: SshTo, hosts: Hosts): string | null => [...hosts].find(([, kept]) => kept.only && !('distro' in kept.to) && placeOf(kept.to) === placeOf(to))?.[0] ?? null
 
 /** What a test was of: a way to connect, for one host. */
 const testOf = (id: string | null, { alias, port, key }: SshTo): string => JSON.stringify([id, alias, port, key])
@@ -208,9 +234,12 @@ export class SshHosts {
   /** Host `id` as it was chosen; undefined when it was not. */
   keptAs(id: string): Chosen | undefined {
     const kept = this.kept.hosts.get(id)
-    if (kept) return { only: kept.only, name: kept.name, address: addressOf(kept.to), ...(kept.windows !== undefined && { windows: kept.windows }) }
+    if (kept) {
+      const { to, only, name, windows } = kept
+      return { only, name, ...('distro' in to ? { by: 'wsl', address: to.distro.name, distro: to.distro.id } : { by: 'ssh', address: addressOf(to) }), ...(windows !== undefined && { windows }) }
+    }
     const wsl = wslOf(id, this.kept.hosts)
-    return wsl === undefined ? undefined : { only: true, name: null, address: 'Windows', wsl }
+    return wsl === undefined ? undefined : { only: true, name: null, by: 'windows', address: 'Windows', wsl }
   }
 
   /** What the person calls host `id`, read over SSH or not; undefined when they have not given it a name. */
@@ -228,12 +257,51 @@ export class SshHosts {
   async setup(): Promise<SshSetup> {
     const [aliases] = await Promise.all([this.deps.aliases().catch(() => []), this.load()])
     return {
-      chosen: [...this.kept.hosts].map(([id, { to, windows }]) => {
+      chosen: [...this.kept.hosts].flatMap(([id, { to, windows }]) => {
+        if ('distro' in to) return []
         const called = this.calledAs(id)
         return { id, ...to, ...(called !== undefined && { called }), ...(windows !== undefined && { windows }) }
       }),
       aliases
     }
+  }
+
+  /** The WSLs of this Windows that there are, and those that were chosen and are not there any more. */
+  async wsls(): Promise<WslSetup> {
+    const [{ problem, distros } = { distros: [] }] = await Promise.all([this.deps.wsls?.list(), this.load()])
+    const chosen = [...this.kept.hosts].flatMap(([host, { to }]) => ('distro' in to ? { ...to.distro, host } : []))
+    // Nobody knows which are not there while Windows does not say which are.
+    const gone = problem === 'broken' && distros.length === 0 ? [] : chosen.filter(({ id }) => !distros.some((one) => one.id === id)).map((one) => ({ ...one, gone: true as const }))
+    return {
+      ...(problem && { problem }),
+      distros: [...distros, ...gone].map(({ id, ...rest }) => {
+        const host = chosen.find((one) => one.id === id)?.host
+        return { distro: id, ...rest, ...(host !== undefined && { host }) }
+      })
+    }
+  }
+
+  /** Reads the WSL of this Windows with that id from now on, or no more. The name is what Windows says of it, and not what
+   *  is sent. When Windows does not say which there are, that one may still be there: it was only not done. */
+  async setWsl(id: unknown, on: boolean): Promise<{ ok: boolean; id?: string; why?: 'gone' | 'full' }> {
+    const hostIn = (hosts: Hosts): string | undefined => [...hosts].find(([, { to }]) => 'distro' in to && to.distro.id === id)?.[0]
+    if (!on) {
+      await this.load()
+      const host = hostIn(this.kept.hosts)
+      return { ok: host === undefined || (await this.remove(host)) }
+    }
+    const distros = await this.deps.wsls?.distros()
+    if (distros === null) return { ok: false }
+    const distro = distros?.find((one) => one.id === id)
+    if (!distro) return { ok: false, why: 'gone' }
+    let [own, full] = ['', false]
+    const ok = await this.change(({ hosts }) => {
+      own = hostIn(hosts) ?? newId()
+      if (!hosts.has(own)) hosts.set(own, { to: { distro }, only: true, name: null })
+      full = hosts.size > SSH_HOSTS_MAX
+      return !full
+    })
+    return { ok, ...(ok ? { id: own } : full && { why: 'full' as const }) }
   }
 
   /** Connects to a host once, reads it and closes it. `known` asks Orca how much there is of the host
@@ -242,7 +310,7 @@ export class SshHosts {
   async test(id: string | null, to: SshTo, known: (() => Promise<SshSize | null>) | null): Promise<SshTest> {
     const came = await this.attempt(id, to, known)
     const own = id ?? addedAs(to, this.kept.hosts)
-    if (own !== null && isSameTo(this.kept.hosts.get(own)?.to, to)) {
+    if (own !== null && isSame(this.kept.hosts.get(own)?.to, to)) {
       // Another computer in its place is not read until the person says that it is the same one.
       if (!came.ok) this.onTried(own, came.problem)
       else if (isSure(came.same)) this.onTried(own, null)
@@ -291,7 +359,7 @@ export class SshHosts {
       // One that was added before is the same one.
       own = id ?? addedAs(to, hosts) ?? newId()
       const before = hosts.get(own)
-      again = isSameTo(before?.to, to)
+      again = isSame(before?.to, to)
       const kept = { ...before, to, only: id === null || before?.only === true, name: answered.name }
       hosts.set(own, withWindows(kept, answered.isWsl && (windows ?? kept.windows !== undefined)))
       full = hosts.size > SSH_HOSTS_MAX
@@ -311,7 +379,7 @@ export class SshHosts {
       const added = hosts.get(from)
       if (!added?.only) return false
       hosts.delete(from)
-      hosts.set(to, { ...added, ...hosts.get(to), only: true })
+      hosts.set(to, sound({ ...added, ...hosts.get(to), only: true }))
       const called = names.get(to) ?? names.get(from)
       names.delete(from)
       if (called !== undefined) names.set(to, called)
@@ -332,8 +400,10 @@ export class SshHosts {
   setWindows(id: string, on: boolean): Promise<boolean> {
     return this.change(({ hosts }) => {
       const wsl = hosts.get(id)
-      if (wsl) hosts.set(id, withWindows(wsl, on))
-      return wsl !== undefined
+      // That of a WSL of this Windows is this computer.
+      if (!wsl || 'distro' in wsl.to) return false
+      hosts.set(id, withWindows(wsl, on))
+      return true
     })
   }
 
@@ -356,6 +426,7 @@ export class SshHosts {
   stop(): void {
     this.stopped = true
     for (const reader of [...this.testing, ...this.readers.values()]) reader.close()
+    this.deps.wsls?.stop()
   }
 
   private next<T>(change: () => Promise<T>): Promise<T> {
@@ -408,7 +479,7 @@ export class SshHosts {
    *  be lost with the next start. */
   private async write(next: Copy, onKept?: () => void): Promise<boolean> {
     if (!(await this.put(next))) return false
-    onKept?.()
+    if (onKept) this.apart(onKept)
     this.take(next)
     return true
   }
@@ -428,20 +499,40 @@ export class SshHosts {
     this.kept = next
     if (this.stopped) return
     const [was, now] = [readOf(before.hosts), readOf(next.hosts)]
-    const changed = [...new Set([...was.keys(), ...now.keys()])].filter((id) => !isSameTo(was.get(id)?.to, now.get(id)?.to) || was.get(id)?.wsl !== now.get(id)?.wsl)
+    const changed = [...new Set([...was.keys(), ...now.keys()])].filter((id) => !isSame(was.get(id)?.to, now.get(id)?.to) || was.get(id)?.wsl !== now.get(id)?.wsl)
     for (const id of changed) {
-      this.readers.get(id)?.close()
+      const reader = this.readers.get(id)
       this.readers.delete(id)
+      this.apart(() => reader?.close())
     }
     // A Windows is read with what reads its WSL, which goes before it.
-    for (const [id, { to, wsl }] of now) {
-      const reader = this.readers.get(id) ?? (wsl === undefined ? this.deps.reader(to) : this.deps.windowsReader?.(this.readers.get(wsl)!))
+    for (const [id, one] of now) {
+      if (this.readers.has(id)) continue
+      const reader = this.apart(() => this.readerOf(one))
       if (reader) this.readers.set(id, reader)
     }
     for (const id of changed) {
-      this.onChange(id)
-      if (!now.has(id)) this.onGone(id)
+      if (!now.has(id)) this.apart(() => this.onGone(id))
+      this.apart(() => this.onChange(id))
     }
-    for (const id of new Set([...before.names.keys(), ...next.names.keys()])) if (before.names.get(id) !== next.names.get(id)) this.onCalled(id)
+    for (const id of new Set([...before.names.keys(), ...next.names.keys()])) if (before.names.get(id) !== next.names.get(id)) this.apart(() => this.onCalled(id))
+  }
+
+  /** What reads one, where it can be read: the Windows of a WSL that nothing reads cannot. */
+  private readerOf({ to, wsl }: Read): RemoteReader | undefined {
+    if (wsl === undefined) return 'distro' in to ? this.deps.wsls?.reader(to.distro.id) : this.deps.reader(to)
+    const reader = this.readers.get(wsl)
+    return reader && this.deps.windowsReader?.(reader)
+  }
+
+  /** Does one thing for one host. If it fails that host is left without it, and nothing else is: what has been kept is
+   *  kept, and one that cannot be read, whatever there is of it in the store, must not stop the others nor any change. */
+  private apart<T>(act: () => T): T | undefined {
+    try {
+      return act()
+    } catch {
+      this.log('one of the hosts that were chosen could not be read or changed')
+      return undefined
+    }
   }
 }

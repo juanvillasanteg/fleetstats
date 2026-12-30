@@ -311,6 +311,33 @@ test('five readings in a row without a list: the counters cannot be read here, s
   assert.equal(sampler.unavailable(), false)
 })
 
+test('who only wants to know which there are has the last list while it is young, and one of their own then, which changes no table', async () => {
+  const t = setup()
+  t.at(0, [row(4242, 'example-tool', 1_000, 1_000)])
+  await t.sampler.localTable()
+  t.time.advance(4_000)
+  assert.deepEqual([(await t.sampler.recent(4_000))?.rows.map(({ pid }) => pid), t.asked.length], [[4242], 1])
+  t.time.advance(1_000)
+  t.at(5_000, [row(4242, 'example-tool', 1_500, 1_000), row(7, 'wsl', 0, 1_000)])
+  const own = (await t.sampler.recent(4_000))!
+  assert.deepEqual([own.rows.map(({ pid }) => pid), own.at, t.asked.length], [[4242, 7], t.time.now(), 2])
+  // CPU % goes on being that between one table and the next: a second of ten, and not of the last five.
+  t.time.advance(5_000)
+  t.at(10_000, [row(4242, 'example-tool', 2_000, 1_000)])
+  const table = (await t.sampler.localTable())!
+  assert.deepEqual([table.cpuWindowMs, table.rows[0]!.cpu], [10_000, 10])
+})
+
+test('and nothing is asked for them either while the list cannot be read here', async () => {
+  const t = setup()
+  for (let i = 0; i < EMPTY_LIMIT + 3; i += 1) {
+    assert.equal(await t.sampler.recent(4_000), null)
+    t.time.advance(5_000)
+  }
+  assert.deepEqual([t.asked.length, t.sampler.unavailable()], [EMPTY_LIMIT, true])
+  assert.equal(await setup('linux').sampler.recent(4_000), null)
+})
+
 test('a request PowerShell never answered is not a reading without a list', async () => {
   const time = new FakeTime()
   let asked = 0

@@ -8,6 +8,8 @@ import type { SshTo } from '../src/model.ts'
 import { decodeProcessLine } from '../src/process-line.ts'
 import type { Answer } from '../src/ssh-host.ts'
 import { sshReader, type SshProcess, type StartSsh } from '../src/ssh.ts'
+import { Wsls, type WslAccess } from '../src/wsl.ts'
+import { WslReader } from '../src/wsl-reader.ts'
 import { sleep } from '../tools/smoke.ts'
 import { fixtureText, flush } from './helpers.ts'
 
@@ -79,9 +81,9 @@ export const INTEL_MAC = 'Darwin mac.local 24.6.0 x86_64'
 
 type Options = NonNullable<Parameters<typeof sshReader>[2]>['patience']
 
-/** A reader over fake connections to a host that says it is `about` and answers `answers`. What
- *  starts with \u0001 is said by a helper or by `top`, a line in each frame. */
-export function reading(answers: Answers, about = LINUX, options: Options = {}, to: SshTo = { alias: 'build-box' }) {
+/** Fake connections to a host that says it is `about` and answers `answers`. What starts with \u0001 is said by a helper or
+ *  by `top`, a line in each frame. */
+export function connections(answers: Answers, about: string) {
   const opened: FakeSsh[] = []
   const start: StartSsh = () => {
     const ssh = new FakeSsh()
@@ -102,7 +104,21 @@ export function reading(answers: Answers, about = LINUX, options: Options = {}, 
     })
     return ssh.child
   }
+  return { opened, start }
+}
+
+/** A reader over those. */
+export function reading(answers: Answers, about = LINUX, options: Options = {}, to: SshTo = { alias: 'build-box' }) {
+  const { opened, start } = connections(answers, about)
   return { opened, reader: sshReader(to, '1.2.3', { start, patience: options }) }
+}
+
+/** A reader of a WSL of this Windows that is on, with somebody in it. */
+export function guestReading(answers: Answers, about = WSL) {
+  const { start } = connections(answers, about)
+  const id = '6f0f4e8a-0000-4000-8000-00000000000f'
+  const access: WslAccess = { distros: async () => [{ id, name: 'Example' }], running: async () => ['Example'], sessions: async () => null, enter: () => start([]), stop: () => undefined }
+  return { reader: new WslReader(id, new Wsls(access), '1.2.3') }
 }
 
 /** Its answers one after another, each of which takes `ms`. */
@@ -161,11 +177,12 @@ function inPiece(question: string, text: string): string {
   return `${word} ${pieces.length} ${pieces[Number(n)] ?? ''}`
 }
 
-export function linuxHost(clock: { up: number; boot?: string }, over: Record<string, string | null> = {}) {
+/** `space`: of a WSL, the number of the space that its processes are in. */
+export function linuxHost(clock: { up: number; boot?: string; space?: number }, over: Record<string, string | null> = {}) {
   return answering((question) => {
     const [word, ...rest] = question.split(' ')
     if (word === 'now') return linuxNow(clock.up, clock.boot)
-    if (word === 'once') return '/proc/cpuinfo:model name\t: Example CPU\n/proc/self/smaps:KernelPageSize:       16 kB'
+    if (word === 'once') return `/proc/cpuinfo:model name\t: Example CPU\n/proc/self/smaps:KernelPageSize:       16 kB${clock.space === undefined ? '' : `\n=/proc/self/ns/pid\tpid:[${clock.space}]`}`
     if (word === 'route') return '/proc/net/route:eth0\t00000000\t0100000A\t0003\t0\t0\t0\t00000000\t0\t0\t0'
     if (word === 'users') return 'root::0:\nexample::1000:'
     if (word === 'df') return 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda2 100000000 30000000 70000000 30% /'
@@ -178,6 +195,8 @@ export function linuxHost(clock: { up: number; boot?: string }, over: Record<str
     if (word === 'who' || word === 'owners') return rest.flatMap((pid) => [`${pid} ${pid === '1' ? 0 : 1000}`, ...(word === 'who' && pid === '77' ? [`${pid}/firefox (deleted)`] : [])]).join('\n')
     if (word === 'about') return LINUX_ABOUT
     if (word === 'modules') return LINUX_MODULES
+    if (word === 'born') return `=/proc/uptime\t${clock.up}.00 1.00\n=/proc/1/stat\t1 (init(Example)) S 0 1 1 0 -1 0 0 0 0 0 1 1 0 0 20 0 1 0 200 1000 100 0`
+    if (word === 'others') return '1'
     if (word === 'addresses') return '1: lo    inet 127.0.0.1/8 scope host lo\\       valid_lft forever\n2: eth0    inet 192.0.2.7/24 brd 192.0.2.255 scope global eth0\\       valid_lft forever'
     if (question === 'helper temp') return '\u0001cpu 61 energy 100000 5000\r'
     if (question.startsWith('helper about ')) return `\u0001${pieceOf(question.replace('helper ', ''))}`

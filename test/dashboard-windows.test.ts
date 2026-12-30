@@ -84,7 +84,7 @@ describe('the Windows that is read through its WSL', () => {
     assert.equal(tagOf(its, [its]), 'Read from its WSL', 'while Orca has not said that it has that one')
   })
   test('is under its WSL in the settings, and not a host more there, with what is wrong when it is not read', () => {
-    const rows = (asked?: ReadonlyMap<string, boolean>) => rowsOf(machines, NOW, [], asked).map(({ id, windows }) => [id, windows && [windows.on, windows.note ?? windows.why, windows.wrong?.text]])
+    const rows = (asked?: ReadonlyMap<string, boolean>) => rowsOf(machines, NOW, [], { asked }).map(({ id, companions: [windows] }) => [id, windows && [windows.on, windows.note ?? windows.why, windows.wrong?.text]])
     assert.deepEqual(rows(), [
       ['local', undefined],
       ['wsl', [true, 'It is this computer', undefined]],

@@ -2,7 +2,7 @@
 // way from the page of each of the two to the other.
 import type { MachineView, SshProblem, SshTest, SshTo } from '../../../src/model.ts'
 import { say } from '../text/index.ts'
-import { isAdded, label, parentOf, systemOf, throughOf, windowsNamed, type System } from './fleet.ts'
+import { isAdded, isWslHere, label, parentOf, systemOf, throughOf, windowsNamed, type System } from './fleet.ts'
 
 export type WindowsChoice = { on: boolean; note?: string; why?: string }
 /** Whether the Windows of a WSL is shown too, and what to know of that where it is chosen: what it costs, on pointing at it
@@ -32,6 +32,7 @@ const WITHIN: ReadonlySet<SshProblem | null | undefined> = new Set(['no-windows'
 /** The host whose connection there is to look at when `machine` cannot be read over SSH: itself or, of a Windows, its WSL.
  *  Null where how that connects has nothing to do with it. */
 export function connectionOf(machine: MachineView, machines: readonly MachineView[]): string | null {
+  if (isWslHere(machine)) return null
   if (isAdded(machine)) return machine.id
   return WITHIN.has(machine.ssh?.problem) ? null : (throughOf(machine, machines)?.id ?? null)
 }

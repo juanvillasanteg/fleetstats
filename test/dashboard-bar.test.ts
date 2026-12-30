@@ -6,7 +6,7 @@ import { addableTo, changed, rowsIn, sampleOf, withHost } from '../dashboard/src
 import { BETWEEN } from '../src/bar-text.ts'
 import type { MachineView } from '../src/model.ts'
 import { BUSIEST, type BarHost } from '../src/status-bar-shows.ts'
-import { statusBarView } from '../src/status-bar.ts'
+import { StatusBar, statusBarView } from '../src/status-bar.ts'
 
 const NOW = 1_800_000_000_000
 /** One that is at this, and well. */
@@ -133,5 +133,37 @@ describe('the rows', () => {
     const all = changed(changed(added, 'env-a', { gpu: true }), 'env-a', { name: 'box' })
     assert.deepEqual(all, [{ id: 'env-a', was: 'Attic', gpu: true, name: 'box' }, here])
     assert.deepEqual(changed(changed(all, 'env-a', { gpu: false }), 'env-a', { name: '' }), added)
+  })
+})
+
+describe('a host that has turned out to be another', () => {
+  const machines = [at('local', FIRST, { also: ['ssh-win'] }), at('env-a', SECOND, { name: 'attic', also: ['ssh-u'] }), at('env-b', SECOND)]
+  const [wsl, windows]: [BarHost, BarHost] = [{ id: 'ssh-u', was: 'Ubuntu' }, { id: 'ssh-win', gpu: true }]
+
+  test('is there as that one, and goes on being kept by its own id', () => {
+    assert.deepEqual(rowsIn([wsl, windows], machines, true).map(({ id, name, gone, naming }) => [id, name, gone, naming]), [
+      ['ssh-u', 'attic', false, { called: undefined, own: 'attic' }],
+      ['ssh-win', 'This computer', false, { called: undefined, own: '' }]
+    ])
+    assert.deepEqual(changed([wsl], 'ssh-u', { gpu: true }), [{ ...wsl, gpu: true }])
+    // While it is not, it is itself, or missing. For a moment the other one can go on saying that it was that.
+    assert.deepEqual(rowsIn([wsl], [...machines, at('ssh-u', SECOND, { name: 'Ubuntu' })], true).map(({ name }) => name), ['Ubuntu'])
+    assert.deepEqual(rowsIn([wsl], [at('local', FIRST), at('ssh-u', SECOND, { name: 'Ubuntu' })], true).map(({ id, name, gone }) => [id, name, gone]), [['ssh-u', 'Ubuntu', false]])
+    assert.deepEqual(rowsIn([wsl], [at('local', FIRST)], true).map(({ name, gone }) => [name, gone]), [['Ubuntu', true]])
+  })
+
+  test('is there once with that one, whichever goes first, and leaves room for one more; that one cannot be added again', () => {
+    for (const both of [[wsl, { id: 'env-a' }], [{ id: 'env-a' }, wsl]]) {
+      assert.deepEqual([rowsIn(both, machines, true).map(({ id }) => id), addableTo(both, machines).map(({ id }) => id)], [[both[0]!.id], [BUSIEST, 'local', 'env-b']])
+      assert.deepEqual(sampleOf(both, machines), ['attic 34% · 61%'])
+    }
+  })
+
+  test('and the sample is what the item says of it, which is not the busiest of the others either', () => {
+    const is = [at('local', FIRST, { also: ['ssh-win'] }), at('env-a', SECOND, { name: 'attic', also: ['ssh-u'] })]
+    for (const chosen of [[windows, wsl], [windows], [{ ...windows, name: 'big' }, wsl], [here, windows, wsl]]) assert.equal(sampleOf(chosen, is).join(BETWEEN), saysOf(chosen, is))
+    const bar = new StatusBar()
+    const item = bar.see(is, { bar: { on: true, hosts: [wsl, busy], others: true }, listed: true, now: NOW })
+    assert.equal(item.visible && item.text, `attic 64% · 48%${BETWEEN}Windows 34% · 61%`)
   })
 })

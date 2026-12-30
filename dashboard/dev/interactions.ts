@@ -12,7 +12,7 @@ import { clock } from '../src/text/figures.ts'
 import { TRIES, type FakeOrca, type Power } from './fake-orca.ts'
 import { COVER, FONT, open as openMedia, pixelsOf } from './media.ts'
 import { after, before, describe, test } from './parts.ts'
-import { ALIASES, PROBLEMS, SCENES, type Scene } from './samples.ts'
+import { ALIASES, DISTROS, PROBLEMS, SCENES, type Scene } from './samples.ts'
 import { BACKGROUNDS } from './themes.ts'
 
 declare global {
@@ -1182,6 +1182,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     'with two hosts in the bar, and a rate that uses more': [having({ settings: { statusBarHosts: [{ id: 'linux-amd' }, { id: 'busiest' }] } }, { rate: 100, colors: 'traffic', scale: 'core' }), ['Status bar', 'Appearance']],
     'saving energy': [having({}, { saving: 'always' }), []],
     'with the Windows of some WSLs': [{ scene: 'windows' }, ['Hosts']],
+    'with the WSLs of this Windows': [{ scene: 'wsls', wsls: ['unused', 'no-interop'] }, ['Hosts']],
     'with none in the bar': [{ settings: { statusBarHosts: [] } }, ['Status bar']],
     'with a limit changed, and its readings not shared': [{ settings: { beacon: false, cpuCriticalPercent: 100 } }, ['Limits']]
   }
@@ -10176,14 +10177,39 @@ describe('the overview, a card for each computer', { concurrency: AT_ONCE }, () 
     }))
 })
 
+/** The options of the page that is open, as they are read, and whether each one that can be on is. */
+const optionsOf = async (page: Page): Promise<string[]> => {
+  await page.locator('[data-layer="page"]').getByRole('button', { name: 'Options' }).click()
+  return page.locator('.menu button').evaluateAll((all) => all.map((item) => [item.querySelector('.name')!.textContent, item.querySelector('small')?.textContent, item.getAttribute('title') && `(${item.getAttribute('title')})`, item.getAttribute('aria-checked')].filter(Boolean).join(' | ')))
+}
+/** Has the next request called `name` end so once `window.answer` is called: done, although nobody hears of it in time, or
+ *  not; or answered with what there was as it was asked (`old`). */
+const holds = (page: Page, how: 'late' | 'silent' | 'refused' | 'old', name = 'fleet.sshWindows'): Promise<void> =>
+  page.evaluate(([how, held]) => {
+    const { plugin } = window.fake.orca
+    const usual = plugin.request
+    plugin.request = (name, input, ...rest) => {
+      if (name !== held) return usual(name, input, ...rest)
+      plugin.request = usual
+      const old = how === 'old' && usual(name, input, ...rest)
+      return new Promise((resolve, reject) => {
+        window.answer = () => {
+          if (old) return resolve(old)
+          if (how === 'refused') return resolve({ ok: false })
+          if (how === 'late') void usual(name, input, ...rest)
+          reject(Object.assign(new Error(`${held} timed out after 15000ms`), { code: 'timeout' }))
+        }
+      })
+    }
+  }, [how, name] as const)
+const alerts = (page: Page): Promise<string[]> => page.getByRole('alert').allInnerTexts()
+/** The lines under each host in the settings, and whether each is on. */
+const linesOf = (page: Page): Promise<[string, ...string[]][]> =>
+  page.locator('[data-layer="section"] .hosts li').evaluateAll((all) => all.map((one) => [(one as HTMLElement).dataset.id!, ...[...one.querySelectorAll('[role=switch]')].map((line) => `${(line as HTMLElement).innerText.replace(/\s+/g, ' ').trim()} ${line.getAttribute('aria-checked')}`)]))
+
 describe('the Windows of a WSL that is read over SSH', { concurrency: AT_ONCE }, () => {
   const COST = 'About 150 MB of its RAM'
   const windowsOf = (id: string | null, more: Shown = {}): Shown => ({ ...at(id), scene: 'windows', ...more })
-  /** The options of the page that is open, as they are read, and whether each one that can be on is. */
-  const options = async (page: Page): Promise<string[]> => {
-    await page.locator('[data-layer="page"]').getByRole('button', { name: 'Options' }).click()
-    return page.locator('.menu button').evaluateAll((all) => all.map((item) => [item.querySelector('.name')!.textContent, item.querySelector('small')?.textContent, item.getAttribute('title') && `(${item.getAttribute('title')})`, item.getAttribute('aria-checked')].filter(Boolean).join(' | ')))
-  }
   const item = (page: Page): Locator => page.getByRole('menuitemcheckbox', { name: /^Show its Windows/ })
   /** What was asked to change, and not what was only tried or looked at. */
   const changed = async (page: Page): Promise<unknown[]> => (await sshAsked(page)).filter(({ name }) => /Windows|save/.test(name)).map(({ input }) => input)
@@ -10263,23 +10289,23 @@ describe('the Windows of a WSL that is read over SSH', { concurrency: AT_ONCE },
   test('is turned on among the options of its WSL, where it is taken out too', () =>
     on(windowsOf('wsl-alone'), async (page) => {
       const wanted = (on: boolean): string[] => ['Rename', 'Pause', 'SSH connection', `Show its Windows | (${COST}) | ${on}`, 'Settings']
-      assert.deepEqual(await options(page), wanted(false))
+      assert.deepEqual(await optionsOf(page), wanted(false))
       assert.equal(await item(page).locator('.icon.check').count(), 0)
       await item(page).click()
       const link = page.locator('[data-layer="page"] .link', { hasText: 'Its Windows' })
       await link.waitFor()
-      assert.deepEqual(await options(page), wanted(true))
+      assert.deepEqual(await optionsOf(page), wanted(true))
       assert.equal(await item(page).locator('.icon.check').count(), 1, 'its tick, beside what it is')
       await page.keyboard.press('Escape')
       // The way there, and back.
       await link.click()
       await page.locator('h1', { hasText: 'Windows' }).waitFor()
-      assert.deepEqual(await options(page), ['Rename', 'Pause', 'Settings'], 'it has no connection of its own')
+      assert.deepEqual(await optionsOf(page), ['Rename', 'Pause', 'Settings'], 'it has no connection of its own')
       await page.keyboard.press('Escape')
       assert.match(await page.locator('[data-layer="page"] header p').innerText(), /Read from build-wsl/)
       await page.locator('[data-layer="page"] .link', { hasText: 'Its WSL' }).click()
       await page.locator('h1', { hasText: 'build-wsl' }).waitFor()
-      await options(page)
+      await optionsOf(page)
       await item(page).click()
       await link.waitFor({ state: 'detached' })
       assert.deepEqual(await changed(page), [{ id: 'wsl-alone', on: true }, { id: 'wsl-alone', on: false }])
@@ -10289,40 +10315,22 @@ describe('the Windows of a WSL that is read over SSH', { concurrency: AT_ONCE },
 
   test('one that is not kept says so where the state of its WSL is, until its options are opened again', () =>
     on(windowsOf('wsl-alone', { refuses: true }), async (page) => {
-      await options(page)
+      await optionsOf(page)
       const says = page.locator('[data-layer="page"] .names p')
       const before = await placesOf(page, '[data-layer="page"] :is(h1, .card)')
       await item(page).click()
       await page.getByRole('alert').waitFor()
       assert.equal(await says.innerText(), 'Orca did not save it')
       assert.deepEqual(await placesOf(page, '[data-layer="page"] :is(h1, .card)'), before, 'and nothing moves')
-      assert.deepEqual((await options(page))[3], `Show its Windows | (${COST}) | false`)
+      assert.deepEqual((await optionsOf(page))[3], `Show its Windows | (${COST}) | false`)
       assert.doesNotMatch(await says.innerText(), /Orca/)
     }))
 
-  /** Has the next request about it end so once `window.answer` is called: done, although nobody hears of it in time, or not. */
-  const holds = (page: Page, how: 'late' | 'silent' | 'refused'): Promise<void> =>
-    page.evaluate((how) => {
-      const { plugin } = window.fake.orca
-      const usual = plugin.request
-      plugin.request = (name, input, ...rest) => {
-        if (name !== 'fleet.sshWindows') return usual(name, input, ...rest)
-        plugin.request = usual
-        return new Promise((resolve, reject) => {
-          window.answer = () => {
-            if (how === 'refused') return resolve({ ok: false })
-            if (how === 'late') void usual(name, input, ...rest)
-            reject(Object.assign(new Error('fleet.sshWindows timed out after 15000ms'), { code: 'timeout' }))
-          }
-        })
-      }
-    }, how)
-  const alerts = (page: Page): Promise<string[]> => page.getByRole('alert').allInnerTexts()
 
   test('one whose answer does not come in time is not said to be lost: only that Orca has not answered, until it is seen to be there', () =>
     on(windowsOf('wsl-alone', { clock: true }), async (page) => {
       await holds(page, 'silent')
-      await options(page)
+      await optionsOf(page)
       await item(page).click()
       await page.evaluate(() => window.answer())
       await page.getByRole('alert').waitFor()
@@ -10330,11 +10338,11 @@ describe('the Windows of a WSL that is read over SSH', { concurrency: AT_ONCE },
       await page.evaluate(() => window.fake.change((all) => all.map((one) => (one.id === 'wsl-alone' ? { ...one, ssh: { ...one.ssh!, windows: 'its' } } : one))))
       await page.getByRole('alert').waitFor({ state: 'detached' })
       await holds(page, 'late')
-      await options(page)
+      await optionsOf(page)
       await item(page).click()
       await page.evaluate(() => window.answer())
       await later(page)
-      assert.deepEqual([await alerts(page), (await options(page))[3]], [[], `Show its Windows | (${COST}) | false`])
+      assert.deepEqual([await alerts(page), (await optionsOf(page))[3]], [[], `Show its Windows | (${COST}) | false`])
     }))
 
   test('what comes of one press is not said once another has done it', () =>
@@ -10342,30 +10350,28 @@ describe('the Windows of a WSL that is read over SSH', { concurrency: AT_ONCE },
       await holds(page, 'refused')
       // Asked for, taken out and asked for again, each once the one before is answered to: the first of them is what fails.
       for (const on of [false, true, false]) {
-        assert.equal((await options(page))[3], `Show its Windows | (${COST}) | ${on}`)
+        assert.equal((await optionsOf(page))[3], `Show its Windows | (${COST}) | ${on}`)
         await item(page).click()
         await drawn(page)
       }
       await page.evaluate(() => window.answer())
       await later(page)
-      assert.deepEqual([await alerts(page), (await options(page))[3]], [[], `Show its Windows | (${COST}) | true`])
+      assert.deepEqual([await alerts(page), (await optionsOf(page))[3]], [[], `Show its Windows | (${COST}) | true`])
     }))
 
   test('one that fails while its options are open again is said too', () =>
     on(windowsOf('wsl-alone', { clock: true }), async (page) => {
       await holds(page, 'refused')
-      await options(page)
+      await optionsOf(page)
       await item(page).click()
-      await options(page)
+      await optionsOf(page)
       await page.evaluate(() => window.answer())
       await page.getByRole('alert').waitFor()
       assert.deepEqual(await alerts(page), ['Orca did not save it'])
     }))
 
-  /** The line under a WSL in the settings, and what each host has there. */
+  /** The line under a WSL in the settings. */
   const line = (page: Page, id: string): Locator => page.locator(`[data-layer="section"] .hosts li[data-id="${id}"]`).getByRole('switch')
-  const linesOf = (page: Page): Promise<[string, ...string[]][]> =>
-    page.locator('[data-layer="section"] .hosts li').evaluateAll((all) => all.map((one) => [(one as HTMLElement).dataset.id!, ...[...one.querySelectorAll('[role=switch]')].map((line) => `${(line as HTMLElement).innerText.replace(/\s+/g, ' ').trim()} ${line.getAttribute('aria-checked')}`)]))
 
   test('is turned on and taken out in the settings too, in a line under its WSL that says the same as the option of its page', () =>
     on({ scene: 'windows', live: false }, async (page) => {
@@ -10383,7 +10389,7 @@ describe('the Windows of a WSL that is read over SSH', { concurrency: AT_ONCE },
       for (let i = 0; i < 2; i += 1) await page.keyboard.press('Escape')
       assert.ok((await cards(page)).includes('wsl-alone WSL-ALONE-WINDOWS'), String(await cards(page)))
       await page.locator('.host[data-id="wsl-alone"] .who').click()
-      assert.equal((await options(page))[3], `Show its Windows | (${COST}) | true`)
+      assert.equal((await optionsOf(page))[3], `Show its Windows | (${COST}) | true`)
       // And from there it is the same in the settings.
       await item(page).click()
       await page.locator('[data-layer="page"] .link').waitFor({ state: 'detached' })
@@ -10457,7 +10463,7 @@ describe('the Windows of a WSL that is read over SSH', { concurrency: AT_ONCE },
       const names = (): Promise<number[]> => page.locator('[data-layer="section"] .hosts b').evaluateAll((all) => all.map((one) => one.clientWidth))
       for (const width of [...WIDTHS, 260]) {
         await resize(page, width)
-        assert.deepEqual(await cut(page, '[data-layer="section"] .hosts [role=switch] > .text'), [], String(width))
+        assert.deepEqual(await cut(page, '[data-layer="section"] .hosts [role=switch] .cut'), [], String(width))
         assert.equal(await page.locator('[data-layer="section"] .hosts [role=switch]').evaluateAll((all) => all.some((one) => one.scrollWidth > one.clientWidth)), false, String(width))
         const with_ = await names()
         await page.addStyleTag({ content: '.companion { display: none }' }).then((tag) => tag.evaluate(() => undefined))
@@ -10470,10 +10476,10 @@ describe('the Windows of a WSL that is read over SSH', { concurrency: AT_ONCE },
     on(windowsOf('workstation'), async (page) => {
       await pause(page)
       const press = async (on: boolean): Promise<void> => {
-        await options(page)
+        await optionsOf(page)
         await item(page).click()
         await drawn(page)
-        assert.equal((await options(page))[3], `Show its Windows | (${COST}) | ${on}`)
+        assert.equal((await optionsOf(page))[3], `Show its Windows | (${COST}) | ${on}`)
         await page.keyboard.press('Escape')
       }
       await press(false)
@@ -10486,7 +10492,7 @@ describe('the Windows of a WSL that is read over SSH', { concurrency: AT_ONCE },
       await page.locator('[data-layer="page"]').getByRole('button', { name: 'Options' }).click()
       await page.getByRole('menuitem', { name: 'Resume' }).click()
       await drawn(page)
-      assert.equal((await options(page))[3], `Show its Windows | (${COST}) | false`)
+      assert.equal((await optionsOf(page))[3], `Show its Windows | (${COST}) | false`)
       await page.keyboard.press('Escape')
       await page.keyboard.press('Escape')
       assert.ok(!(await cards(page)).some((card) => /its-windows/i.test(card)))
@@ -10494,7 +10500,7 @@ describe('the Windows of a WSL that is read over SSH', { concurrency: AT_ONCE },
 
   test('it can be taken out though its WSL has not been read since Orca started', () =>
     on(windowsOf('locked'), async (page) => {
-      assert.deepEqual((await options(page)).at(-2), `Show its Windows | (${COST}) | true`)
+      assert.deepEqual((await optionsOf(page)).at(-2), `Show its Windows | Access denied | (${COST}) | true`)
       await item(page).click()
       await page.locator('[data-layer="page"] .link').waitFor({ state: 'detached' })
       await page.keyboard.press('Escape')
@@ -10505,7 +10511,7 @@ describe('the Windows of a WSL that is read over SSH', { concurrency: AT_ONCE },
     on(windowsOf(null), async (page) => {
       assert.deepEqual(await cards(page), ['local wsl', 'workstation ITS-WINDOWS', 'closed CLOSED-WINDOWS', 'locked LOCKED-WINDOWS', 'wsl-alone'])
       await press(page, 'Open desk-wsl')
-      assert.equal((await options(page))[3], 'Show its Windows | It is this computer | true')
+      assert.equal((await optionsOf(page))[3], 'Show its Windows | It is this computer | true')
     }))
 
   test('why it cannot be read is said in its line and on its page, and its WSL goes on as it was', () =>
@@ -10534,11 +10540,437 @@ describe('the Windows of a WSL that is read over SSH', { concurrency: AT_ONCE },
   for (const id of ['workstation', 'its-windows'])
     test(`nothing is cut on the page of ${id}, nor in its options, at any width`, () =>
       on(windowsOf(id, { css: FONT }), async (page) => {
-        await options(page)
+        await optionsOf(page)
         for (const width of WIDTHS) {
           await resize(page, width)
           assert.equal(await page.locator('.menu').evaluate((menu) => menu.getBoundingClientRect().left < 0 || menu.getBoundingClientRect().right > innerWidth), false, `at ${width}`)
           assert.deepEqual([await cut(page, '.menu .cut'), await cut(page, '[data-layer="page"] .link .cut')], [[], []], `at ${width}`)
         }
       }))
+})
+
+describe('the WSLs of this Windows', { concurrency: AT_ONCE }, () => {
+  const WHY = 'FleetStats never turns it on, and it can still turn itself off'
+  const OFF = 'FleetStats never turns it on. It is read again once you use it.'
+  const wslsOf = (wsls: Shown['wsls'], more: Shown = {}): Shown => ({ scene: 'wsls', wsls, live: false, ...more })
+  /** The same with the page of a host open. */
+  const pageOf = (id: string, wsls: Shown['wsls'], more: Shown = {}): Shown => ({ ...at(id), ...wslsOf(wsls), ...more })
+  /** Its line under this computer in the settings. */
+  const line = (page: Page, name: string): Locator => page.locator('[data-layer="section"]').getByRole('switch', { name: `Show ${name}, a WSL of Windows` })
+  const isOn = (one: Locator): Promise<string | null> => one.getAttribute('aria-checked')
+  /** Among the options of the page of this computer. */
+  const item = (page: Page, name: string): Locator => page.getByRole('menuitemcheckbox', { name: `Show its WSL: ${name}` })
+  const own = async (page: Page): Promise<string[]> => (await linesOf(page)).find(([id]) => id === 'local')!.slice(1)
+  /** How many times something was asked, and what was asked to change. */
+  const asks = (page: Page): Promise<number> => page.evaluate(() => window.fake.requests.filter(({ name }) => name === 'fleet.wsls').length)
+  /** Once that has been asked so many times. */
+  const requested = (page: Page, name: 'fleet.wsls' | 'fleet.setWsl', times = 1): Promise<unknown> =>
+    page.waitForFunction(([name, times]) => window.fake.requests.filter((one) => one.name === name).length >= times, [name, times] as const)
+  const changed = (page: Page): Promise<unknown[]> => page.evaluate(() => window.fake.requests.filter(({ name }) => name === 'fleet.setWsl').map(({ input }) => input))
+  /** Once Windows has said which there are: each is a line as soon as it does. */
+  const come = (page: Page, count: number): Promise<unknown> => page.waitForFunction((count) => document.querySelectorAll('[data-layer="section"] .companion').length === count, count)
+  const [UBUNTU, DEBIAN] = DISTROS
+
+  test('each is a line under this computer: the ones that are on, off until somebody chooses them, and those chosen, on', async () => {
+    const seenIn = (wsls: Shown['wsls'], ...wanted: string[]) => on(wslsOf(wsls), async (page) => {
+      await pressSettings(page, 'Hosts')
+      await come(page, wanted.length)
+      assert.deepEqual(await own(page), wanted, String(wsls))
+    })
+    await seenIn(['read', 'free'], 'Its WSL: Ubuntu true', 'Its WSL: Debian false')
+    await seenIn(['twin', 'broken'], 'Its WSL: Debian It does not answer true', 'Its WSL: Ubuntu It is desk-ubuntu true')
+  })
+
+  test('one that is in the list by itself is not there twice, and none is one more host of the list', () =>
+    on(wslsOf(['paired', 'read']), async (page) => {
+      await pressSettings(page, 'Hosts')
+      await requested(page, 'fleet.wsls')
+      await drawn(page)
+      assert.deepEqual(await linesOf(page), [['local', 'Its WSL: Debian true'], ['ubuntu-paired']])
+    }))
+
+  test('it is turned on and off there and in the menu of the page of this computer, and each says what the other did', () =>
+    on(wslsOf(['closed', 'free']), async (page) => {
+      await pressSettings(page, 'Hosts')
+      const debian = line(page, 'Debian')
+      assert.deepEqual([await isOn(debian), await debian.getAttribute('title')], ['false', WHY])
+      const before = await placesOf(page, '[data-layer="section"] :is(li, .pen, [role=switch], .act)')
+      await debian.press('Space')
+      await requested(page, 'fleet.setWsl')
+      assert.deepEqual([await isOn(debian), await hasFocus(debian), await placesOf(page, '[data-layer="section"] :is(li, .pen, [role=switch], .act)')], ['true', true, before])
+      for (let i = 0; i < 2; i += 1) await page.keyboard.press('Escape')
+      await page.locator('.host[data-id="debian"]').waitFor()
+      await press(page, 'Open Windows')
+      assert.deepEqual(await optionsOf(page), ['Rename', 'Pause', 'Settings', `Show its WSL: Debian | (${WHY}) | true`], 'after the rest, for nothing to move when they come')
+      await item(page, 'Debian').click()
+      await requested(page, 'fleet.setWsl', 2)
+      assert.equal((await optionsOf(page)).at(-1), `Show its WSL: Debian | (${WHY}) | false`)
+      await page.keyboard.press('Escape')
+      await page.keyboard.press('Escape')
+      assert.deepEqual(await cards(page), ['local'])
+      await pressSettings(page, 'Hosts')
+      assert.equal(await isOn(debian), 'false')
+      assert.deepEqual(await changed(page), [{ distro: DEBIAN, on: true }, { distro: DEBIAN, on: false }])
+    }))
+
+  test('those that were chosen are there before Windows has said anything, and can be taken out though it never does', () =>
+    on(wslsOf(['off', 'free']), async (page) => {
+      await answers(page, 'fleet.wsls', 'never')
+      await pressSettings(page, 'Hosts')
+      assert.deepEqual(await own(page), ['Its WSL: Ubuntu Off true'])
+      await line(page, 'Ubuntu').click()
+      await line(page, 'Ubuntu').waitFor({ state: 'detached' })
+      assert.deepEqual([await changed(page), await focused(page)], [[{ distro: UBUNTU, on: false }], 'Rename Windows'])
+      for (let i = 0; i < 2; i += 1) await page.keyboard.press('Escape')
+      assert.deepEqual(await cards(page), ['local'])
+    }))
+
+  test('one that is off can be taken out and, while that is on screen, put back; after that it is not offered until it is on', () =>
+    on(wslsOf(['off', 'closed'], { clock: true }), async (page) => {
+      await pressSettings(page, 'Hosts')
+      const ubuntu = line(page, 'Ubuntu')
+      await requested(page, 'fleet.wsls')
+      await ubuntu.press('Space')
+      // Asked again meanwhile, Windows says that it is off.
+      for (let i = 0; i < 6; i += 1) await later(page)
+      assert.deepEqual([await isOn(ubuntu), await hasFocus(ubuntu)], ['false', true])
+      await ubuntu.press('Space')
+      await later(page)
+      assert.deepEqual(await own(page), ['Its WSL: Ubuntu Off true'])
+      await ubuntu.press('Space')
+      await later(page)
+      await page.keyboard.press('Escape')
+      await openSection(page, 'Hosts')
+      await later(page)
+      assert.deepEqual(await own(page), [])
+      await page.evaluate(() => window.fake.tell((told) => ({ distros: told.distros.map((one) => ({ ...one, running: true })) })))
+      for (let i = 0; i < 6; i += 1) await later(page)
+      assert.deepEqual(await own(page), ['Its WSL: Debian false', 'Its WSL: Ubuntu false'], 'as it is opened')
+    }))
+
+  test('one that is not in Windows any more is taken out for good, there and on its page', async () => {
+    await on(wslsOf(['gone', 'closed']), async (page) => {
+      await pressSettings(page, 'Hosts')
+      await line(page, 'Ubuntu').press('Space')
+      await line(page, 'Ubuntu').waitFor({ state: 'detached' })
+      assert.equal(await focused(page), 'Rename Windows')
+    })
+    await on(pageOf('ubuntu', ['gone', 'closed']), async (page) => {
+      const problem = page.locator('[data-layer="page"] .said')
+      assert.deepEqual([await problem.getByRole('heading').innerText(), await problem.getByRole('button').allInnerTexts()], ['No longer in Windows', ['Take it out']])
+      // When that could not be done it says so, each time, and is there to be tried again.
+      for (const [how, says] of [['refused', 'It could not be done. Try again in a moment.'], ['silent', 'Orca did not answer']] as const) {
+        await holds(page, how, 'fleet.setWsl')
+        await problem.getByRole('button').click()
+        await drawn(page)
+        assert.deepEqual([await problem.getByRole('button').isDisabled(), await alerts(page)], [true, []], how)
+        await page.evaluate(() => window.answer())
+        await page.getByRole('alert').waitFor()
+        assert.deepEqual([await alerts(page), await problem.getByRole('button').isDisabled()], [[says], false], how)
+      }
+      await problem.getByRole('button').click()
+      await page.locator('[data-layer="page"]').waitFor({ state: 'detached' })
+      assert.deepEqual(await cards(page), ['local'])
+    })
+  })
+
+  test('that line is so at once and, when it could not be done, as it was, which is said under it without losing the focus', () =>
+    on(wslsOf(['closed', 'free'], { clock: true }), async (page) => {
+      await pressSettings(page, 'Hosts')
+      const debian = line(page, 'Debian')
+      const about = page.locator('[data-layer="section"] .companion .about')
+      for (const [how, says] of [['refused', 'It could not be done. Try again in a moment.'], ['silent', 'Orca did not answer']] as const) {
+        await holds(page, how, 'fleet.setWsl')
+        await debian.press('Space')
+        await drawn(page)
+        assert.deepEqual([await isOn(debian), await about.count()], ['true', 0], how)
+        await page.evaluate(() => window.answer())
+        await about.waitFor()
+        assert.deepEqual([await isOn(debian), await about.innerText(), await hasFocus(debian)], ['false', says, true], how)
+      }
+      for (const on of ['true', 'false']) {
+        await debian.press('Space')
+        await later(page)
+        assert.deepEqual([await isOn(debian), await about.count()], [on, 0])
+      }
+      await answers(page, 'fleet.setWsl', { ok: false, why: 'full' })
+      await debian.press('Space')
+      await page.getByText('No room for more hosts. Remove one first.').waitFor()
+      assert.equal(await isOn(debian), 'false')
+      // There is nothing to try again.
+      await answers(page, 'fleet.setWsl', { ok: false, why: 'gone' })
+      await debian.press('Space')
+      await page.waitForFunction(() => document.querySelector('[data-layer="section"] .companion .about')?.textContent === 'No longer in Windows')
+      assert.equal(await isOn(debian), 'false')
+    }))
+
+  test('and what Windows had said before does not undo it', () =>
+    on(wslsOf(['closed', 'free'], { clock: true }), async (page) => {
+      await pressSettings(page, 'Hosts')
+      const debian = line(page, 'Debian')
+      await debian.waitFor()
+      // No host comes of it for now.
+      await answers(page, 'fleet.setWsl', { ok: true, id: 'ssh-7' })
+      // It is asked again, and answers with what there was once Debian has been chosen.
+      await holds(page, 'old', 'fleet.wsls')
+      const before = await asks(page)
+      while ((await asks(page)) === before) await later(page)
+      await debian.press('Space')
+      await later(page)
+      await page.evaluate(() => window.answer())
+      await later(page)
+      assert.equal(await isOn(debian), 'true')
+    }))
+
+  test('in the menu, one that is not kept says so where the state of this computer is, until it is opened again', () =>
+    on(pageOf('local', ['off', 'free'], { refuses: true }), async (page) => {
+      assert.deepEqual((await optionsOf(page)).slice(3), [`Show its WSL: Ubuntu | Off | (${OFF}) | true`, `Show its WSL: Debian | (${WHY}) | false`])
+      await item(page, 'Ubuntu').click()
+      await page.getByRole('alert').waitFor()
+      assert.deepEqual(await alerts(page), ['It could not be done. Try again in a moment.'])
+      await item(page, 'Debian').waitFor({ state: 'detached' })
+      assert.equal((await optionsOf(page))[3], `Show its WSL: Ubuntu | Off | (${OFF}) | true`)
+      assert.deepEqual(await alerts(page), [])
+    }))
+
+  test('in the menu nothing moves for one that comes, and a key does what is seen', () =>
+    on(pageOf('local', ['read', 'free']), async (page) => {
+      await answers(page, 'fleet.wsls', 'late')
+      await optionsOf(page)
+      const names = (): Promise<string[]> => page.locator('.menu .name').allInnerTexts()
+      assert.equal((await names()).at(-1), 'Show its WSL: Ubuntu')
+      await page.keyboard.press('ArrowUp')
+      assert.ok(await hasFocus(item(page, 'Ubuntu')))
+      const before = await placesOf(page, '.menu button')
+      await page.evaluate(() => window.answer())
+      await item(page, 'Debian').waitFor()
+      assert.deepEqual([(await names()).slice(-2), await hasFocus(item(page, 'Ubuntu')), (await placesOf(page, '.menu button')).slice(0, before.length)], [['Show its WSL: Ubuntu', 'Show its WSL: Debian'], true, before])
+      await page.keyboard.press('Enter')
+      await requested(page, 'fleet.setWsl')
+      assert.deepEqual(await changed(page), [{ distro: UBUNTU, on: false }])
+    }))
+
+  test('nor for one that goes: the focus stays on what it was on or, when it was on that one, in the menu', () =>
+    on(pageOf('local', ['free', 'free'], { clock: true }), async (page) => {
+      const isOnNow = (...on: string[]): Promise<void> => page.evaluate((on) => window.fake.tell((told) => ({ distros: told.distros.map((one) => ({ ...one, running: on.includes(one.name) })) })), on)
+      await optionsOf(page)
+      await item(page, 'Ubuntu').focus()
+      await isOnNow('Ubuntu')
+      while (await item(page, 'Debian').count()) await later(page)
+      assert.ok(await hasFocus(item(page, 'Ubuntu')))
+      await isOnNow()
+      while (await item(page, 'Ubuntu').count()) await later(page)
+      assert.equal(await focused(page), 'Options')
+      // The keys go on being for the menu, and Escape closes that and not the page.
+      await page.keyboard.press('ArrowDown')
+      assert.equal(await page.locator('.menu button').first().evaluate((one) => one === document.activeElement), true)
+      await page.keyboard.press('Escape')
+      assert.deepEqual([await page.locator('.menu').count(), await layers(page)], [0, ['page']])
+    }))
+
+  test('in the settings none moves for being turned on or off either', () =>
+    on(wslsOf(['read', 'free'], { clock: true }), async (page) => {
+      await pressSettings(page, 'Hosts')
+      await come(page, 2)
+      for (const [name, states] of [['Debian', ['true', 'true']], ['Ubuntu', ['false', 'true']], ['Debian', ['false', 'false']], ['Ubuntu', ['true', 'false']]] as const) {
+        await line(page, name).press('Space')
+        for (let i = 0; i < 6; i += 1) await later(page)
+        assert.deepEqual([await own(page), await hasFocus(line(page, name))], [[`Its WSL: Ubuntu ${states[0]}`, `Its WSL: Debian ${states[1]}`], true], name)
+      }
+    }))
+
+  test('those that were offered stay while Windows does not say which are on, and so does the focus', async () => {
+    const without = { distros: DISTROS.map((distro, i) => ({ distro, name: ['Ubuntu', 'Debian'][i]! })) }
+    for (const how of ['never', { problem: 'broken', distros: [] }, { problem: 'broken', ...without }, { problem: 'wsl-forbidden', ...without }] as const) {
+      await on(wslsOf(['read', 'free'], { clock: true }), async (page) => {
+        await pressSettings(page, 'Hosts')
+        await come(page, 2)
+        // One that has just been taken out, which is there for that to be undone.
+        await line(page, 'Ubuntu').press('Space')
+        await answers(page, 'fleet.wsls', how)
+        for (let i = 0; i < 12; i += 1) await later(page)
+        assert.deepEqual([await own(page), await hasFocus(line(page, 'Ubuntu'))], [['Its WSL: Ubuntu false', 'Its WSL: Debian false'], true], JSON.stringify(how))
+      })
+    }
+  })
+
+  test('they are asked for with the readings paused too, but not while the panel is hidden', () =>
+    on(wslsOf(['closed', 'free'], { clock: true }), async (page) => {
+      await pause(page)
+      assert.equal(await asks(page), 0)
+      await pressSettings(page, 'Hosts')
+      await line(page, 'Debian').waitFor()
+      const first = await asks(page)
+      for (let i = 0; i < 6; i += 1) await later(page)
+      assert.ok((await asks(page)) > first, 'now and again')
+      await line(page, 'Debian').press('Space')
+      await requested(page, 'fleet.setWsl')
+      for (let i = 0; i < 6; i += 1) await later(page)
+      assert.equal(await isOn(line(page, 'Debian')), 'true')
+      await become(page, 'hidden')
+      const hidden = await asks(page)
+      for (let i = 0; i < 12; i += 1) await later(page)
+      assert.equal(await asks(page), hidden)
+    }))
+
+  test('a screen reader hears how each one is, and what there is to know of it', async () => {
+    const said = (one: Locator): Promise<string | undefined> => one.evaluate((one) => document.getElementById(one.getAttribute('aria-describedby') ?? '')?.textContent ?? undefined)
+    for (const [is, words] of [
+      ['read', WHY], ['off', `Off. ${OFF}`], ['unused', 'Not in use. Nobody is using it, so FleetStats leaves it alone, for it to turn itself off.'], ['twin', 'It is desk-ubuntu'],
+      ['gone', 'No longer in Windows'], ['forbidden', 'WSL is not allowed here'], ['no-interop', 'No Windows programs'], ['broken', 'It does not answer']
+    ] as const) {
+      await on(wslsOf([is, 'closed']), async (page) => {
+        await pressSettings(page, 'Hosts')
+        assert.equal(await said(line(page, 'Ubuntu')), words, is)
+      })
+    }
+  })
+
+  test('it is asked which there are only while that is on screen, and never on a computer without Windows', async () => {
+    await on({ scene: 'three', live: false, clock: true }, async (page) => {
+      const wait = async (seconds: number): Promise<number> => {
+        for (let i = 0; i < seconds; i += 1) await later(page)
+        return asks(page)
+      }
+      assert.equal(await wait(6), 0)
+      await pressSettings(page)
+      assert.equal(await wait(6), 0, 'nor with the settings open')
+      await openSection(page, 'Hosts')
+      const first = await wait(6)
+      assert.ok(first >= 2, `now and again: ${first}`)
+      assert.deepEqual(await own(page), [], 'there is no WSL')
+      for (let i = 0; i < 2; i += 1) await page.keyboard.press('Escape')
+      const closed = await wait(0)
+      assert.equal(await wait(7), closed)
+      await press(page, 'Open Windows')
+      assert.equal(await wait(6), closed)
+      assert.deepEqual(await optionsOf(page), ['Rename', 'Pause', 'Settings'])
+      assert.ok((await wait(6)) > closed)
+      await page.keyboard.press('Escape')
+      const after = await wait(0)
+      await page.keyboard.press('Escape')
+      await press(page, 'Open render-box')
+      await optionsOf(page)
+      assert.equal(await wait(6), after, 'nor for another host')
+    })
+    for (const scene of ['one', 'linux'] as const) await on({ scene, live: false, clock: true }, async (page) => {
+      const isWindows = scene === 'linux'
+      await pressSettings(page, 'Hosts')
+      await later(page)
+      assert.equal((await asks(page)) > 0, isWindows, scene)
+      assert.deepEqual((await linesOf(page)).filter(([, ...lines]) => lines.length), [])
+    })
+  })
+
+  test('it hangs from this Windows in one line, and the GPU is only of that one', () =>
+    on(wslsOf(['read', 'off'], { clock: 'stopped' }), async (page) => {
+      assert.deepEqual(await cards(page), ['local UBUNTU DEBIAN'])
+      const parts = (id: string): Promise<(string | null)[]> => page.locator(`.host[data-id="${id}"] [data-part]`).evaluateAll((all) => [...new Set(all.map((one) => (one as HTMLElement).dataset.part!))])
+      assert.ok((await parts('local')).includes('gpu'))
+      assert.ok(!(await parts('ubuntu')).includes('gpu'))
+      const before = await parts('local')
+      await page.locator('.host[data-id="ubuntu"] .fold').click()
+      assert.deepEqual([await cards(page), (await parts('ubuntu')).includes('gpu'), await parts('local')], [['local ubuntu DEBIAN'], false, before])
+      assert.equal(await page.locator('.host[data-id="ubuntu"] .tag').innerText(), 'WSL on Windows')
+      assert.equal(await page.getByRole('region', { name: 'Debian, same computer as Windows' }).count(), 1)
+    }))
+
+  test('one that is off, or that nobody is using, says so in its line and on its page, with nothing red', async () => {
+    for (const [is, word, why, buttons] of [['off', 'Off', OFF, 0], ['unused', 'Not in use', 'Nobody is using it, so FleetStats leaves it alone, for it to turn itself off.', 1]] as const) {
+      await on(wslsOf([is, 'closed']), async (page) => {
+        const ubuntu = page.locator('.host[data-id="ubuntu"]')
+        assert.deepEqual([await ubuntu.locator('.said').innerText(), await ubuntu.locator('.said > span').getAttribute('title'), await ubuntu.locator('.red').count()], [word, `${word}. ${why}`, 0])
+        assert.match((await ubuntu.locator('.fold').getAttribute('aria-label'))!, new RegExp(`: ${word}$`))
+        await ubuntu.locator('.fold').click()
+        await ubuntu.locator('.how').click()
+        const open = page.locator('[data-layer="page"]')
+        assert.match(await open.locator('.names p').innerText(), new RegExp(`^${word}`))
+        assert.deepEqual([await open.getByText(why).count() > 0, await open.locator('.said').count(), await open.getByRole('button', { name: 'Try again now' }).count(), await open.locator('.red').count()], [true, 0, buttons, 0])
+        await fits(page, 'page')
+      })
+    }
+  })
+
+  test('what is wrong with one is said on its page, with what to do, and nothing of it is cut at any width', async () => {
+    for (const [is, title, says] of [['forbidden', 'WSL is not allowed here', /Whoever manages this computer/], ['no-interop', 'No Windows programs', /write enabled=true/], ['broken', 'It does not answer', /too busy/]] as const) {
+      await on(pageOf('ubuntu', [is, 'closed'], { css: FONT }), async (page) => {
+        const problem = page.locator('[data-layer="page"] .said')
+        assert.deepEqual([await problem.getByRole('heading').innerText(), await problem.getByRole('button').allInnerTexts()], [title, ['Try again now']])
+        assert.match(await seen(problem), says)
+        await fits(page, 'page')
+      })
+    }
+  })
+
+  test('one that looks the same as a paired one is asked about, and once said is that one, read from here', () =>
+    on(pageOf('ubuntu', ['like', 'closed']), async (page) => {
+      const doubt = page.locator('[data-layer="page"] .said')
+      assert.equal(await doubt.getByRole('heading').innerText(), 'It may be desk-ubuntu')
+      await doubt.getByRole('button', { name: 'They are the same one' }).click()
+      await page.locator('[data-layer="page"] h1', { hasText: 'desk-ubuntu' }).waitFor()
+      await doubt.waitFor({ state: 'detached' })
+      assert.ok(!(await optionsOf(page)).includes('SSH connection'), 'it needs none')
+      await page.keyboard.press('Escape')
+      await page.keyboard.press('Escape')
+      assert.deepEqual(await cards(page), ['local ubuntu-paired'])
+      await pressSettings(page, 'Hosts')
+      assert.deepEqual(await linesOf(page), [['local', 'Its WSL: Ubuntu It is desk-ubuntu true'], ['ubuntu-paired']])
+    }))
+
+  test('while the readings are paused one that is taken out goes from the overview too', () =>
+    on(pageOf('local', ['read', 'closed']), async (page) => {
+      await pause(page)
+      await optionsOf(page)
+      await item(page, 'Ubuntu').click()
+      await requested(page, 'fleet.setWsl')
+      await drawn(page)
+      await page.keyboard.press('Escape')
+      assert.deepEqual(await cards(page), ['local'])
+    }))
+
+  test('nothing is cut in those lines nor in that menu at any width, and what does not fit beside a name goes under it', async () => {
+    for (const wsls of [['unused', 'gone'], ['no-interop', 'forbidden'], ['twin', 'broken']] as const) {
+      await on(pageOf('local', wsls, { css: FONT }), async (page) => {
+        await optionsOf(page)
+        for (const width of WIDTHS) {
+          await resize(page, width)
+          assert.deepEqual(await cut(page, '.menu .cut'), [], `${wsls} at ${width}`)
+        }
+        await page.keyboard.press('Escape')
+        await page.keyboard.press('Escape')
+        await pressSettings(page, 'Hosts')
+        for (const width of [...WIDTHS, 260]) {
+          await resize(page, width)
+          assert.deepEqual(await cut(page, '[data-layer="section"] .hosts [role=switch] .cut'), [], `${wsls} at ${width}`)
+        }
+      })
+    }
+  })
+
+  test('a name as long as Windows lets it be takes no more room than there is', () =>
+    on(wslsOf(['closed', 'free'], { css: FONT }), async (page) => {
+      await page.evaluate(() => window.fake.tell((told) => ({ distros: told.distros.map((one) => ({ ...one, name: `${one.name}-${'long-name-'.repeat(20)}` })) })))
+      await pressSettings(page, 'Hosts')
+      await come(page, 1)
+      await page.keyboard.press('Escape')
+      await page.keyboard.press('Escape')
+      await press(page, 'Open Windows')
+      await optionsOf(page)
+      for (const width of [240, 264, 406]) {
+        await resize(page, width)
+        const menu = (await page.locator('.menu').boundingBox())!
+        assert.ok(menu.x >= 0 && menu.x + menu.width <= width, String(width))
+        assert.equal(await page.locator('.menu').evaluate((menu) => menu.scrollWidth > menu.clientWidth), false)
+      }
+      await page.keyboard.press('Escape')
+      await page.keyboard.press('Escape')
+      await pressSettings(page, 'Hosts')
+      const own = page.locator('[data-layer="section"] .companion [role=switch]')
+      for (const width of [240, 264, 406]) {
+        await resize(page, width)
+        assert.equal(await own.evaluate((one) => one.scrollWidth > one.clientWidth), false, String(width))
+        const { x, width: wide } = (await own.locator('.switch').boundingBox())!
+        assert.ok(x + wide <= width, `the switch is in sight at ${width}`)
+      }
+    }))
 })

@@ -32,6 +32,8 @@ import { PowerShellHost } from './win-host.ts'
 import { WindowsOwners } from './win-owners.ts'
 import { WindowsProcessSampler } from './win-processes.ts'
 import { WindowsSystemReader } from './win-system.ts'
+import { ownWsls, Wsls } from './wsl.ts'
+import { WslReader } from './wsl-reader.ts'
 
 /** What to call this computer until Orca's own name for it arrives (`orca host list`): the
  *  hostname up to its first dot (`build-box.local` and `desk.localdomain` lose their suffix). */
@@ -70,12 +72,14 @@ export function steadyClock(wall: () => number = Date.now, mono: () => number = 
   }
 }
 
-const realSsh: SshDeps = {
+/** `wsls`: those of this computer, when it is a Windows. */
+export const realSsh = (wsls: Wsls | undefined): SshDeps => ({
   reader: (to) => sshReader(to, pluginVersion()),
   windowsReader,
+  ...(wsls && { wsls: { list: () => wsls.list(), distros: () => wsls.distros(), stop: () => wsls.stop(), reader: (id) => new WslReader(id, wsls, pluginVersion()) } }),
   aliases: () => sshAliases(),
   before: () => readBefore()
-}
+})
 
 /** Node, and the Bun that Orca runs this in, keep the time zone there was when they started, and only ask for it
  *  again when this variable changes: taking it out counts, also where it was not (seen on Linux, in both). It
@@ -109,6 +113,7 @@ export function realDeps(): MonitorDeps {
   let system: SystemReader | null = null
   let processes: ProcessSource | null = null
   let about: AboutReader | null = null
+  let wsls: Wsls | undefined
   if (mac) {
     // The I/O Kit reads wait while macOS memory pressure is critical.
     system = new MacSystemReader({ heavyAllowed: () => own.sampler?.latest()?.macMemory?.pressure !== 'critical' })
@@ -122,7 +127,9 @@ export function realDeps(): MonitorDeps {
     about = new AboutReader((tell) => readLinuxAbout({ askWindows, tell }))
   } else if (host) {
     system = new WindowsSystemReader({ host, staying })
-    processes = new WindowsProcessSampler({ host, cores, owners: new WindowsOwners() })
+    const all = new WindowsProcessSampler({ host, cores, owners: new WindowsOwners() })
+    processes = all
+    wsls = new Wsls(ownWsls(host, all))
     about = new AboutReader(() => readWindowsAbout())
   }
   const sampler = new LocalSampler(realOs, memory, undefined, {}, system, about)
@@ -134,7 +141,7 @@ export function realDeps(): MonitorDeps {
   const ownFile = workerFile()
   return {
     now: steadyClock(),
-    ssh: realSsh,
+    ssh: realSsh(wsls),
     setInterval: (fn, ms) => unref(setInterval(fn, ms)),
     clearInterval: (handle) => clearInterval(handle as ReturnType<typeof setInterval>),
     setTimeout: (fn, ms) => unref(setTimeout(fn, ms)),

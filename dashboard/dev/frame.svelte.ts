@@ -15,7 +15,7 @@ import '../src/charts/charts.css'
 import { readAddress, writeAddress, type Address } from './address.ts'
 import { fakeOrca } from './fake-orca.ts'
 import { realOrca, shell } from './real-orca.ts'
-import { SCENES } from './samples.ts'
+import { SCENES, withWsls } from './samples.ts'
 import { BACKGROUNDS, THEMES } from './themes.ts'
 
 /** What the bar can ask of the frame. */
@@ -38,10 +38,10 @@ function dress({ theme, background }: Pick<Address, 'theme' | 'background'>): vo
 dress(address)
 
 // The panel remembers what the address says, and the browser nothing: two tabs do not mix.
-if (address.scene !== 'real') address.prefs.last = lastOf(computersOf(SCENES[address.scene](Date.now()), address.prefs.order), () => 'graphs')
+if (address.scene !== 'real') address.prefs.last = lastOf(computersOf(address.wsls ? withWsls(address.wsls, Date.now()) : SCENES[address.scene](Date.now()), address.prefs.order), () => 'graphs')
 Object.defineProperty(window, 'localStorage', { value: { getItem: () => JSON.stringify(address.prefs), setItem() {} } })
-const { scene, live, power, broken, wait, over, aliases, settings, refuses, links } = address
-const orca = scene === 'real' ? realOrca({ ...settings }) : { ...fakeOrca({ scene, live, broken, wait, settings, refuses, ssh: address.try ?? 'same', ...(power && { power }), ...(aliases && { aliases: [] }) }).orca, shell: links ? shell : undefined }
+const { scene, live, power, broken, wait, over, aliases, wsls, settings, refuses, links } = address
+const orca = scene === 'real' ? realOrca({ ...settings }) : { ...fakeOrca({ scene, live, broken, wait, settings, refuses, ssh: address.try ?? 'same', ...(power && { power }), ...(aliases && { aliases: [] }), ...(wsls && { wsls }) }).orca, shell: links ? shell : undefined }
 const panel = new Panel(orca)
 mount(App, { target: document.getElementById('app')!, props: { panel } })
 /** Opens how a host is connected to, or how to add one with a null `id`, and does there what the address says, as

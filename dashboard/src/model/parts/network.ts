@@ -2,7 +2,7 @@
 import { speed, speedFull, traffic } from '../../text/figures.ts'
 import { say } from '../../text/index.ts'
 import { daysOf } from '../days.ts'
-import { seriesOf } from '../fleet.ts'
+import { isReadFromHere, seriesOf } from '../fleet.ts'
 import { chartOf, leadOf, noteOf, notNow, oldOf, pairGraph, pairOf, type Host, type Note, type Pair, type PanelBlock, type PartView } from '../view.ts'
 
 /** Traffic under this is background noise, bytes per second. */
@@ -46,7 +46,7 @@ export const network: PartView = {
     const pair = flow(host)
     if (!pair) return { blocks: [], none: notYet() }
     const blocks: PanelBlock[] = pairGraph(pair, { height: 150 })
-    if (host.traffic) blocks.push({ kind: 'days', days: daysOf(host.traffic, pair, host.machine.ssh !== undefined) })
+    if (host.traffic) blocks.push({ kind: 'days', days: daysOf(host.traffic, pair, isReadFromHere(host.machine)) })
     return { blocks }
   }
 }
