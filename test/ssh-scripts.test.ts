@@ -492,7 +492,8 @@ if (SHELLS.length > 0) {
   // As in NixOS, where they are in none of the usual places.
   if (!mac) test('what it starts finds its programs where the script does', async () => {
     const place = mkdtempSync(path.join(folder, 'programs-'))
-    symlinkSync('/bin/cat', path.join(place, 'its-cat'))
+    // Not a link: where all of them are one program, as in Ubuntu 26.04 and BusyBox, it goes by the name that it is called by.
+    writeFileSync(path.join(place, 'its-cat'), '#!/bin/sh\nexec /bin/cat "$@"\n', { mode: 0o755 })
     const tried = toEnd('its-cat /dev/null && echo itself >>"$0.said"', { change: (all) => all.replaceAll('/run/current-system/sw/bin', place) })
     try {
       await started(tried)
