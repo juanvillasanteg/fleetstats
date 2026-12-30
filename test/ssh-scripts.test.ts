@@ -404,6 +404,30 @@ if (SHELLS.length > 0) {
     }
   })
 
+  // Until then the last thing that was started is of the script, or a program that ended long ago, whose number can be
+  // anybody's by now. Here it stays there until it is told.
+  test('what counts the time, told to end before its first sleep, ends nobody else', async () => {
+    const first = '      i=0\n'
+    const over = "exit' TERM"
+    const talks = SHELLS.map(({ sh }, i) => {
+      const file = path.join(folder, `told-${i}`)
+      writeFileSync(file, '')
+      const talk = new Talk(sh, script, (all) => {
+        for (const place of [first, over]) assert.ok(all.includes(place), place)
+        return all.replace('unset IFS\n', () => `unset IFS\nkill() { echo "kill $*" >>${file}; command kill "$@"; }\n`).replace(first, 'while :; do sleep 0.1; done\n').replace(over, () => `echo "ended $!" >>${file}; ${over}`)
+      })
+      return { talk, lines: () => readFileSync(file, 'utf8').split('\n') }
+    })
+    try {
+      // The one that starts once `df` has ended is told by the last question.
+      await Promise.all(talks.map(({ talk }) => talk.ask('df /', 'stay', 'stay')))
+      assert.ok(await until(() => talks.every(({ lines }) => lines().some((line) => /^ended [1-9]|^kill -9/.test(line)))))
+      assert.deepEqual(talks.flatMap(({ lines }, i) => lines().filter((line) => line.startsWith('kill -9')).map((line) => `${here[i]}: ${line}`)), [])
+    } finally {
+      for (const { talk } of talks) talk.end()
+    }
+  })
+
   test('told to stay on a host where no process can be started any more, it ends, and leaves nothing', async () => {
     // What is to start the second one ends with nothing said, as it does there.
     const starts = 'ulimit -c 0\n'

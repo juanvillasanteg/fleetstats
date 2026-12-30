@@ -85,8 +85,9 @@ export function quoted(text: string): string {
  * What all the scripts share: `before` makes ready, `answers` are the questions each system has, and
  * `around` starts it.
  *
- * What is given to `kill` is a process this script started, or itself, in quotes and emptied at
- * the start: with nothing in it `kill` does nothing, and never reads anything else as a number.
+ * What is given to `kill` is a process this script started, or itself, always in quotes: with nothing in it `kill` does
+ * nothing, and never reads anything else as a number. Each name is emptied at the start, but `old`, which is what `dog`
+ * was. `$!` is nobody's name: it is ended only where it is known to be a `sleep` of what counts the time.
  *
  * What counts the time (`stay`) ends `top` too, and PowerShell: the bash of a Mac does not hear that it has to end
  * while it waits for a question, and is then ended without a chance to do it.
@@ -113,9 +114,10 @@ stay() {
   dog=$(
     ulimit -c 0
     (
-      # Until it has a \`sleep\`, that is something of the script.
+      # Until it has a \`sleep\`, that is something of the script or, in zsh, 0, which is all of them. The \`sleep\` is waited
+      # for, or it would be left as a dead process in a container where nobody takes care of those.
       was=$!
-      trap '[ "$!" = "$was" ] || kill -9 "$!"; exit' TERM
+      trap '[ "$!" = "$was" ] || { kill -9 "$!"; wait "$!"; }; exit' TERM
       exec >/dev/null 3>&- 4>&- 5>&- 6<&- 7>&- 8<&-
       i=0
       while kill -0 "$me"; do
