@@ -20,7 +20,7 @@
   import Icon from './Icon.svelte'
   import Menu from './Menu.svelte'
   import NameField from './NameField.svelte'
-  import { waysOf } from './options.ts'
+  import { onOff, waysOf } from './options.ts'
   import type { Panel } from './panel.svelte.ts'
   import Sample from './Sample.svelte'
 
@@ -28,7 +28,6 @@
   const { style, colors, peaks, rate, saving, scale } = $derived(panel.prefs)
   const scales = SCALES.map((value) => ({ value, text: say(`settings.scale.${value}`), label: say(`settings.scale.${value}.label`) }))
   const units = [{ value: false, text: say('unit.celsius.short'), label: say('settings.unit.celsius') }, { value: true, text: say('unit.fahrenheit.short'), label: say('settings.unit.fahrenheit') }]
-  const onOff = [{ value: false, text: say('settings.off') }, { value: true, text: say('settings.on') }]
   const { bar } = $derived(panel)
   /** What the status bar says, each host apart. */
   const sample = $derived(bar?.on ? sampleOf(bar.hosts, panel.machines) : [])
@@ -74,7 +73,7 @@
       {/each}
     </div>
   </section>
-  <Choice title={say('settings.peaks')} options={onOff} value={peaks} onpick={(value) => panel.choose({ peaks: value })} disabled={style !== 'bars'} />
+  <Choice title={say('settings.peaks')} options={onOff()} value={peaks} onpick={(value) => panel.choose({ peaks: value })} disabled={style !== 'bars'} />
   <section class="card">
     <h2>{say('settings.colors')}</h2>
     <div class="samples" role="group" aria-label={say('settings.colors')}>
@@ -89,7 +88,7 @@
   <Choice title={say('settings.saving')} options={savings} value={saving} onpick={(value) => panel.choose({ saving: value })} />
   <Choice title={say('settings.unit')} options={units} value={panel.fahrenheit} onpick={panel.unit.choose} />
   <Choice title={say('settings.scale')} options={scales} value={scale} onpick={(value) => panel.choose({ scale: value })} />
-  <Choice title={say('settings.statusBar')} options={onOff} value={bar && bar.on} onpick={(on) => panel.changeBar({ on })}>
+  <Choice title={say('settings.statusBar')} options={onOff()} value={bar && bar.on} onpick={(on) => panel.changeBar({ on })}>
     <div class="bar">
       {#if sample.length}
         <Hint class="sample" icon="gauge" note={{ text: sample.join(BETWEEN), why: say('settings.statusBar.why') }}>
@@ -99,7 +98,7 @@
     </div>
     {#if bar?.on}<BarHosts {panel} {bar} />{/if}
   </Choice>
-  <Choice title={say('settings.diskAlerts')} options={onOff} value={panel.diskAlerts} onpick={panel.alerts.choose} />
+  <Choice title={say('settings.diskAlerts')} options={onOff()} value={panel.diskAlerts} onpick={panel.alerts.choose} />
   <section class="card">
     <h2>{say('settings.hosts')}</h2>
     {#if hosts.length}

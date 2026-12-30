@@ -27,6 +27,7 @@
     disks: 'With disks nearly full',
     wsl: 'WSL, with its Windows and without',
     computers: 'Computers with two systems',
+    windows: 'The Windows of a WSL over SSH',
     lines: 'Ten, each in one line',
     linux: 'Windows and two Linux',
     sparse: 'With little to show',

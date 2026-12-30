@@ -31,7 +31,7 @@
 </script>
 
 <section class="card said">
-  <Lead icon={said.icon} title={said.title} spoken={said.spoken} tone={said.tone}>
+  <Lead icon={said.icon} title={said.title} spoken={said.spoken} aside={said.aside} tone={said.tone}>
     {#if said.size}<SizeOf size={said.size} />{/if}
     {#if said.note}<span class="muted">{said.note}</span>{:else if missing}<span aria-hidden="true">&nbsp;</span>{/if}
   </Lead>

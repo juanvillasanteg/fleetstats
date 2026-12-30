@@ -148,7 +148,7 @@ const answers = (page: Page, name: string, how: 'late' | 'never' | object): Prom
     }
   }, [name, how] as const)
 /** What the panel has asked the worker to do about SSH, in order. */
-const sshAsked = (page: Page): Promise<{ name: string; input: unknown }[]> => page.evaluate(() => window.fake.requests.filter(({ name }) => /ssh$/i.test(name)))
+const sshAsked = (page: Page): Promise<{ name: string; input: unknown }[]> => page.evaluate(() => window.fake.requests.filter(({ name }) => /ssh/i.test(name)))
 /** Picks a name and tries it, as the person does. */
 async function tryName(page: Page, name = 'render'): Promise<void> {
   await setup(page).getByRole('radio', { name }).click()
@@ -2133,7 +2133,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }))
 
   test('what comes of a try is said, and is kept only when it answers; a doubt has to be accepted', async () => {
-    for (const ssh of TRIES.filter((one) => one !== 'same' && one !== 'trying')) {
+    for (const ssh of TRIES.filter((one) => one !== 'same' && one !== 'wsl' && one !== 'trying')) {
       await on({ ...at('linux-amd'), scene: 'three', ssh }, async (page) => {
         await connect(page)
         await tryName(page)
@@ -2914,7 +2914,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     'no names': { shown: { aliases: [] }, open: async (page) => (await add(page), await showTab(page, 'From SSH config')) },
     'one that is connected': { shown: { ...at('linux-amd'), scene: 'ssh' }, open: openSetup },
     'one that fails': { shown: { ...at('server'), scene: 'ssh' }, open: openSetup },
-    ...Object.fromEntries((['same', 'other', 'trying', 'denied', 'no-answer'] as const).map((ssh) => [`a test that is ${ssh}`, {
+    ...Object.fromEntries((['same', 'wsl', 'other', 'trying', 'denied', 'no-answer'] as const).map((ssh) => [`a test that is ${ssh}`, {
       shown: { ...at('linux-amd'), ssh },
       open: async (page: Page) => {
         await connect(page)
@@ -4578,6 +4578,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     void (await Promise.all((['dark', 'light'] as const).map((theme) => on({ live: false, theme, prefs: { [PREFS]: { style: 'lines' } } }, async (page) => {
       const cpu = graph(page, 'linux-amd', 'cpu')
       const grounds = (): Promise<string[]> => cpu.evaluate((tap) => [getComputedStyle(tap.querySelector('.under')!).fill, getComputedStyle(tap, '::before').backgroundColor, getComputedStyle(tap.closest('.card')!).backgroundColor])
+      await cpu.locator('.under').first().waitFor({ state: 'attached' })
       const [before, , card] = await grounds()
       assert.equal(before, card)
       await cpu.locator('.plot').hover()
@@ -8904,12 +8905,14 @@ describe('a stretch of a graph', { concurrency: AT_ONCE }, () => {
   }
 })
 
+/** The hosts of each card by their ids, in capitals the ones in one line. */
+const cards = (page: Page): Promise<string[]> => page.locator('.computer').evaluateAll((all) => all.map((card) => [...card.querySelectorAll<HTMLElement>('.host')].map((host) => (host.classList.contains('line') ? host.dataset.id!.toUpperCase() : host.dataset.id!)).join(' ')))
+
 describe('the overview, a card for each computer', { concurrency: AT_ONCE }, () => {
   /** With the hosts of a scene, and what was chosen before. */
   const of = (scene: Scene, prefs: object = {}, more: Shown = {}): Shown => having({ live: false, scene, ...more }, prefs)
   /** All of them turned from how they begin. */
   const idsOf = (scene: Scene): string[] => SCENES[scene](0).map(({ id }) => id)
-  const cards = (page: Page): Promise<string[]> => page.locator('.computer').evaluateAll((all) => all.map((card) => [...card.querySelectorAll<HTMLElement>('.host')].map((host) => (host.classList.contains('line') ? host.dataset.id!.toUpperCase() : host.dataset.id!)).join(' ')))
   const hostOf = (page: Page, id: string): Locator => page.locator(`.host[data-id="${id}"]`)
   const foldOf = (page: Page, id: string): Locator => hostOf(page, id).locator('.fold')
   const cell = (page: Page, id: string, part: string): Locator => hostOf(page, id).locator(`.cells > .cell[data-part="${part}"]`)
@@ -9219,4 +9222,170 @@ describe('the overview, a card for each computer', { concurrency: AT_ONCE }, () 
         assert.deepEqual(past.filter((px) => px > 0), [], `at ${width}: ${past}`)
       }
     }))
+})
+
+describe('the Windows of a WSL that is read over SSH', { concurrency: AT_ONCE }, () => {
+  const COST = 'About 150 MB of its RAM'
+  const windowsOf = (id: string | null, more: Shown = {}): Shown => ({ ...at(id), scene: 'windows', ...more })
+  /** The options of the page that is open, as they are read, and whether each one that can be on is. */
+  const options = async (page: Page): Promise<string[]> => {
+    await page.locator('[data-layer="page"]').getByRole('button', { name: 'Options' }).click()
+    return page.locator('.menu button').evaluateAll((all) => all.map((item) => [item.querySelector('.name')!.textContent, item.querySelector('small')?.textContent, item.getAttribute('aria-checked')].filter(Boolean).join(' | ')))
+  }
+  const item = (page: Page): Locator => page.getByRole('menuitemcheckbox', { name: /^Show its Windows/ })
+  /** What was asked to change, and not what was only tried or looked at. */
+  const changed = async (page: Page): Promise<unknown[]> => (await sshAsked(page)).filter(({ name }) => /Windows|save/.test(name)).map(({ input }) => input)
+  const row = (page: Page): Locator => setup(page).getByRole('group', { name: 'Show its Windows too' })
+  const chosen = (page: Page): Promise<string> => row(page).locator('[aria-pressed=true]').innerText()
+
+  test('is offered with a new host that turns out to be a WSL, off and with what it costs, and comes with it', () =>
+    on({ scene: 'three', live: false, ssh: 'wsl' }, async (page) => {
+      await add(page)
+      await fieldOf(page, 'Address').fill('box.example.org')
+      await tryNew(page)
+      await setup(page).getByRole('heading', { name: 'It works: box WSL' }).waitFor()
+      assert.equal(await seen(setup(page).locator('.said')), `box WSL 4 cores 3.8 GB Windows Show its Windows too ${COST} Off On Add this host`)
+      assert.equal(await chosen(page), 'Off')
+      const before = await placesOf(page, '[data-layer="setup"] :is(.card, .too, .act)')
+      await row(page).getByRole('button', { name: 'On' }).click()
+      assert.equal(await chosen(page), 'On')
+      assert.deepEqual(await placesOf(page, '[data-layer="setup"] :is(.card, .too, .act)'), before, 'and nothing moves')
+      await pressSetup(page, 'Add this host')
+      await setup(page).waitFor({ state: 'detached' })
+      assert.deepEqual(await changed(page), [{ id: null, alias: 'box.example.org', anyway: false, windows: true }])
+      await page.locator('.host.line').waitFor()
+      const [added] = (await cards(page)).slice(-1)
+      assert.match(added!, /^(ssh-\d+) \1-windows$/i)
+      assert.equal(await page.locator('.host.line b').first().innerText(), 'Windows')
+    }))
+
+  test('is not asked for unless it is chosen, nor of another one that is written after it', () =>
+    on({ scene: 'three', live: false, ssh: 'wsl' }, async (page) => {
+      await add(page)
+      await fieldOf(page, 'Address').fill('box.example.org')
+      await tryNew(page)
+      await row(page).getByRole('button', { name: 'On' }).click()
+      await setup(page).getByRole('button', { name: 'Change how it connects' }).click()
+      await fieldOf(page, 'Address').fill('other.example.org')
+      await tryNew(page)
+      await row(page).waitFor()
+      assert.equal(await chosen(page), 'Off')
+      await pressSetup(page, 'Add this host')
+      await setup(page).waitFor({ state: 'detached' })
+      assert.deepEqual(await changed(page), [{ id: null, alias: 'other.example.org', anyway: false }])
+    }))
+
+  test('stays chosen when the same one has to be tested again, and is offered of a paired one too', () =>
+    on({ ...at('linux-amd'), scene: 'three', ssh: 'wsl' }, async (page) => {
+      await connect(page)
+      await tryName(page)
+      await row(page).getByRole('button', { name: 'On' }).click()
+      await answers(page, 'fleet.saveSsh', { ok: false, why: 'untested' })
+      await pressSetup(page, 'Save')
+      await setup(page).getByText('Test it again before saving it.').waitFor()
+      await pressSetup(page, 'Test it again')
+      await row(page).waitFor()
+      assert.equal(await chosen(page), 'On')
+    }))
+
+  test('is not offered of one that is read already, nor when it is there by itself', async () => {
+    const offered = async (page: Page): Promise<number> => {
+      await setup(page).getByRole('heading', { name: /^It works/ }).waitFor()
+      return row(page).count()
+    }
+    await on(windowsOf('wsl-alone'), async (page) => {
+      await openSetup(page)
+      await pressSetup(page, 'Change how it connects')
+      await showTab(page, 'From SSH config')
+      await tryName(page)
+      assert.equal(await offered(page), 0, 'its page has it')
+    })
+    await on({ ...at('wsl'), scene: 'three' }, async (page) => {
+      await openSetup(page)
+      await fieldOf(page, 'Address').fill('box.example.org')
+      await tryNew(page)
+      assert.equal(await offered(page), 0, 'this computer is that Windows')
+    })
+  })
+
+  test('is turned on among the options of its WSL, where it is taken out too', () =>
+    on(windowsOf('wsl-alone'), async (page) => {
+      const wanted = (on: boolean): string[] => ['Rename', 'Pause', 'SSH connection', `Show its Windows | ${COST} | ${on}`, 'Settings']
+      assert.deepEqual(await options(page), wanted(false))
+      assert.equal(await item(page).locator('.icon.check').count(), 0)
+      await item(page).click()
+      const link = page.locator('[data-layer="page"] .link', { hasText: 'Its Windows' })
+      await link.waitFor()
+      assert.deepEqual(await options(page), wanted(true))
+      assert.equal(await item(page).locator('.icon.check').count(), 1, 'its tick, beside what it is')
+      await page.keyboard.press('Escape')
+      // The way there, and back.
+      await link.click()
+      await page.locator('h1', { hasText: 'Windows' }).waitFor()
+      assert.deepEqual(await options(page), ['Rename', 'Pause', 'Settings'], 'it has no connection of its own')
+      await page.keyboard.press('Escape')
+      assert.match(await page.locator('[data-layer="page"] header p').innerText(), /Read from build-wsl/)
+      await page.locator('[data-layer="page"] .link', { hasText: 'Its WSL' }).click()
+      await page.locator('h1', { hasText: 'build-wsl' }).waitFor()
+      await options(page)
+      await item(page).click()
+      await link.waitFor({ state: 'detached' })
+      assert.deepEqual(await changed(page), [{ id: 'wsl-alone', on: true }, { id: 'wsl-alone', on: false }])
+      await page.keyboard.press('Escape')
+      assert.equal((await cards(page)).at(-1), 'wsl-alone')
+    }))
+
+  test('one that is not kept says so where the state of its WSL is, until its options are opened again', () =>
+    on(windowsOf('wsl-alone', { refuses: true }), async (page) => {
+      await options(page)
+      const says = page.locator('[data-layer="page"] .names p')
+      const before = await placesOf(page, '[data-layer="page"] :is(h1, .card)')
+      await item(page).click()
+      await page.getByRole('alert').waitFor()
+      assert.equal(await says.innerText(), 'Orca did not save it')
+      assert.deepEqual(await placesOf(page, '[data-layer="page"] :is(h1, .card)'), before, 'and nothing moves')
+      assert.deepEqual((await options(page))[3], `Show its Windows | ${COST} | false`)
+      assert.doesNotMatch(await says.innerText(), /Orca/)
+    }))
+
+  test('one that is in the fleet by itself is shown once, and the option of its WSL says which it is', () =>
+    on(windowsOf(null), async (page) => {
+      assert.deepEqual(await cards(page), ['local wsl', 'workstation ITS-WINDOWS', 'closed CLOSED-WINDOWS', 'locked LOCKED-WINDOWS', 'wsl-alone'])
+      await press(page, 'Open desk-wsl')
+      assert.equal((await options(page))[3], 'Show its Windows | It is this computer | true')
+    }))
+
+  test('why it cannot be read is said in its line and on its page, and its WSL goes on as it was', () =>
+    on(windowsOf(null, { clock: 'stopped' }), async (page) => {
+      const its = page.locator('.host[data-id="closed-windows"]')
+      assert.equal(await its.locator('.said').innerText(), 'WSL cannot start it')
+      assert.equal(await its.getByRole('img', { name: 'Windows' }).count(), 1, 'what it is, though nothing of it has been read')
+      assert.equal(await graph(page, 'closed', 'cpu').count(), 1)
+      assert.equal(await page.locator('.host[data-id="closed"] .red').count(), 0)
+      await its.locator('.fold').click()
+      await its.locator('.how').click()
+      const problem = page.locator('[data-layer="page"] .said')
+      assert.deepEqual([await problem.getByRole('heading').innerText(), await problem.getByRole('button').allInnerTexts()], ['WSL cannot start it', ['Try again now']], 'how its WSL connects has nothing to do with it')
+      assert.match(await seen(problem), /\[interop\]/)
+      await fits(page, 'page')
+    }))
+
+  test('one that waits for its WSL says what is wrong with that, and leads to it', () =>
+    on(windowsOf('locked-windows'), async (page) => {
+      const problem = page.locator('[data-layer="page"] .said')
+      assert.equal(await problem.getByRole('heading').innerText(), 'Access denied')
+      await problem.getByRole('button', { name: 'SSH connection' }).click()
+      await setup(page).getByRole('heading', { level: 1, name: 'lab-wsl' }).waitFor()
+    }))
+
+  for (const id of ['workstation', 'its-windows'])
+    test(`nothing is cut on the page of ${id}, nor in its options, at any width`, () =>
+      on(windowsOf(id, { css: FONT }), async (page) => {
+        await options(page)
+        for (const width of WIDTHS) {
+          await resize(page, width)
+          assert.equal(await page.locator('.menu').evaluate((menu) => menu.getBoundingClientRect().left < 0 || menu.getBoundingClientRect().right > innerWidth), false, `at ${width}`)
+          assert.deepEqual([await cut(page, '.menu .cut'), await cut(page, '[data-layer="page"] .link .cut')], [[], []], `at ${width}`)
+        }
+      }))
 })

@@ -443,6 +443,11 @@ export class Panel {
     if ((await this.#ssh.join(id)) === null && this.prefs.page === paired) this.open({ page: id })
   }
 
+  /** Shows the Windows of a WSL too, or no more; false when that was not kept. */
+  async showWindows(id: string, on: boolean): Promise<boolean> {
+    return (await this.#ssh.showWindows(id, on)) === 'done'
+  }
+
   /** Calls a host something else here, or with an empty `name` by its own; false when that was not kept. */
   async rename(id: string, name: string): Promise<boolean> {
     if (!(await this.#feed.rename(id, name))) return false

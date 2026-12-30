@@ -6,7 +6,7 @@ import { isSure } from '../../../src/same-host.ts'
 import { addressOf, commandOf, hostAndUser, isSameTo } from '../../../src/ssh-to.ts'
 import { lasting, memorySize } from '../text/figures.ts'
 import { compare, say, type Key } from '../text/index.ts'
-import { label, localSystem } from './fleet.ts'
+import { isAdded, label, localSystem } from './fleet.ts'
 import type { Line, Mark, Note } from './view.ts'
 
 type Named = Pick<MachineView, 'name' | 'host'>
@@ -15,8 +15,9 @@ type Named = Pick<MachineView, 'name' | 'host'>
  *  only Windows has no load to tell of. */
 const isWindows = ({ host, cpu, online }: MachineView): boolean => host.platform === 'win32' || (host.platform === null && online && cpu.source === 'load' && cpu.percent === null)
 
-/** Whether a host can be read over SSH, as far as is known: Windows cannot. */
-export const canSsh = (machine: MachineView): boolean => machine.kind === 'remote' && (machine.ssh !== undefined || !isWindows(machine))
+/** Whether a host can be read over SSH, as far as is known: Windows cannot, and one that is read through its WSL has no
+ *  connection of its own to choose. */
+export const canSsh = (machine: MachineView): boolean => machine.kind === 'remote' && isAdded(machine) && (machine.ssh !== undefined || !isWindows(machine))
 
 /** Whether the readings of a host that was chosen are coming. What Orca tells of it is not one. */
 export const isReadOver = ({ online, tier }: MachineView): boolean => online && tier === 'full'
@@ -32,7 +33,8 @@ export function readingOf(machine: MachineView): Reading {
     const { title, tone } = problemSaid(ssh.problem, null, false)
     return { icon: 'warning', text: title, why: '', red: tone === 'red' }
   }
-  if (ssh) return { icon: 'terminal', ...(isReadOver(machine) ? { text: say('how.ssh'), why: say('ssh.how.ssh') } : { text: say('state.connecting'), why: say('ssh.how.connecting') }) }
+  if (ssh && !isReadOver(machine)) return { icon: 'terminal', text: say('state.connecting'), why: say('ssh.how.connecting') }
+  if (ssh) return { icon: 'terminal', ...(isAdded(machine) ? { text: say('how.ssh'), why: say('ssh.how.ssh') } : { text: say('how.wsl'), why: say('host.tag.throughWsl') }) }
   if (!online) return status === 'connecting' ? { icon: 'waiting', text: say('state.connecting'), why: '' } : { icon: 'silent', text: say('state.offline'), why: '' }
   return tier === 'basic' ? { icon: 'eye', text: say('how.orca'), why: say('ssh.how.basic') } : { icon: 'plug', text: say('how.plugin'), why: say('ssh.how.plugin') }
 }
@@ -81,6 +83,8 @@ export type Said = {
   title: string
   /** The title for a screen reader, where the icon says something that it does not. */
   spoken?: string | undefined
+  /** After the title, smaller: that it is a WSL. */
+  aside: string | null
   /** Under the title: what the computer has, or a few words more. */
   size: Size | null
   note: string | null
@@ -102,7 +106,7 @@ export type Said = {
   /** When it will be tried again. */
   next: string | null
 }
-const PLAIN: Omit<Said, 'icon' | 'title'> = { size: null, note: null, both: [], text: [], command: null, missing: null, look: [], more: [], tone: 'plain', save: null, anyway: false, next: null }
+const PLAIN: Omit<Said, 'icon' | 'title'> = { aside: null, size: null, note: null, both: [], text: [], command: null, missing: null, look: [], more: [], tone: 'plain', save: null, anyway: false, next: null }
 
 /** Whether this computer has Windows, where the terminal to use has to be said: WSL is another one. */
 export const onWindows = (machines: readonly MachineView[]): boolean => localSystem(machines) === 'windows'
@@ -186,6 +190,7 @@ export function testSaid(test: SshTest | 'trying' | 'lost', { to, machine, isNew
     icon: 'check',
     title: name ?? say('ssh.answers'),
     spoken: name === null ? undefined : say('ssh.answers.name', { name }),
+    aside: test.wsl ? say('host.tag.wsl.alone') : null,
     size: found,
     text: name === null ? [say('ssh.answers.nameless')] : isNew ? [] : asked(name, machine, chosen ?? to),
     tone: 'good',

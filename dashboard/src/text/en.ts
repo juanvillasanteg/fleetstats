@@ -21,6 +21,8 @@ export const en = {
   'host.tag.local': 'This computer',
   'host.tag.wsl': 'WSL on {host}',
   'host.tag.wsl.alone': 'WSL',
+  // Of a Windows that is read through its WSL. All of them are called so, and this tells one from another
+  'host.tag.through': 'Read from {host}',
   'host.tag.throughWsl': 'Read from its WSL',
   'host.tag.remote': 'Remote',
   'host.inOrca': '{name} in Orca',
@@ -309,6 +311,7 @@ export const en = {
 
   // How a host is read, in a word beside its icon, and in full for whoever points at it
   'how.ssh': 'SSH',
+  'how.wsl': 'Its WSL',
   'how.plugin': 'Plugin',
   'how.orca': 'Orca',
   'how.gone': 'Not in Orca',
@@ -465,13 +468,22 @@ export const en = {
   'ssh.broken.busy': 'Is the host too busy?',
   'ssh.broken.report': 'If it goes on, report a problem in Settings',
   'ssh.broken.more': 'Its answers stop, or are not what was asked for.',
-  'ssh.no-windows': 'Its WSL cannot start Windows programs',
-  'ssh.no-windows.interop': 'Is [interop] turned off in its /etc/wsl.conf?',
+  'ssh.no-windows': 'WSL cannot start it',
+  'ssh.no-windows.interop': 'Is [interop] off in the /etc/wsl.conf of the WSL?',
   'ssh.no-windows.mount': 'Is drive C: at /mnt/c?',
-  'ssh.no-powershell': 'PowerShell does not run there',
+  'ssh.no-powershell': 'No PowerShell there',
   'ssh.no-powershell.allowed': 'Is it restricted on that computer?',
   'ssh.unclear': 'ssh could not connect',
   'ssh.unclear.says': 'ssh says there what is wrong',
+
+  // Showing the Windows of a WSL that is read over SSH: as that is added, and in the options of its page. The memory is of
+  // that Windows
+  'windows.show.too': 'Show its Windows too',
+  'windows.show': 'Show its Windows',
+  'windows.cost': 'About 150 MB of its RAM',
+  // Which host of the fleet it is, so that it is shown once
+  'windows.twin': 'It is {host}',
+  'windows.twin.local': 'It is this computer',
 
   // The page of a host
   'page.retry': 'Try again now',
@@ -480,6 +492,8 @@ export const en = {
   // With an icon for each in the place of the first three, which a screen reader has in words
   'page.parent': 'Temperature, power and battery, in {host}',
   'page.parent.short': 'In {host}',
+  'page.windows': 'Its Windows',
+  'page.wsl': 'Its WSL',
 
   // What explains a figure or a title, for whoever points at it and for a screen reader: what is in
   // sight is a word or two

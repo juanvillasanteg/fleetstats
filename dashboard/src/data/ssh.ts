@@ -11,9 +11,12 @@ export type SshLine = {
   setup(): Promise<SshSetup>
   /** Connects so: only for the person who has just asked for it. */
   test(id: string | null, to: SshTo): Promise<SshTest>
-  /** `called`: the name for the host; as it is without one. */
-  save(id: string | null, to: SshTo, anyway: boolean, called?: string): Promise<Done>
+  /** `called`: the name for the host; as it is without one. `windows`: its Windows is shown too, when it is a WSL; as it
+   *  is without that. */
+  save(id: string | null, to: SshTo, anyway: boolean, more?: { called?: string; windows?: boolean }): Promise<Done>
   remove(id: string): Promise<Done>
+  /** Shows the Windows of a WSL too from now on, or no more. */
+  showWindows(id: string, on: boolean): Promise<Done>
   /** Says that a host is the paired one it looks the same as; gives the id of that one, or null. */
   join(id: string): Promise<string | null>
 }
@@ -30,8 +33,9 @@ export function sshLine({ plugin }: FleetOrca): SshLine {
   return {
     setup: () => plugin.request('fleet.ssh', undefined, { timeoutMs: ANSWER_MS }),
     test: (id, to) => plugin.request('fleet.testSsh', { id, ...to }, { timeoutMs: TEST_MS }),
-    save: (id, to, anyway, called) => done('fleet.saveSsh', { id, ...to, anyway, ...(called && { called }) }),
+    save: (id, to, anyway, { called, windows } = {}) => done('fleet.saveSsh', { id, ...to, anyway, ...(called && { called }), ...(windows && { windows }) }),
     remove: (id) => done('fleet.removeSsh', { id }),
+    showWindows: (id, on) => done('fleet.sshWindows', { id, on }),
     join: async (id) => (await ask('fleet.joinSsh', { id }))?.id ?? null
   }
 }

@@ -84,7 +84,7 @@ The power in all is that of the processor and of every GPU that says its own, an
 
 ### What has been tried, and what has not
 
-- **On real computers**: only Windows and WSL 2, on four of them, one a laptop with a battery and one with an ARM processor, and one Mac with an Intel processor and an AMD GPU. Over SSH, only WSL 2.
+- **On real computers**: only Windows and WSL 2, on four of them, one a laptop with a battery and one with an ARM processor, and one Mac with an Intel processor and an AMD GPU. Over SSH, only WSL 2 and, through it, its Windows.
 - **On GitHub's virtual machines**: Macs with Apple silicon, and Linux without WSL, on ARM too. They have no battery, and hardly any has a GPU or a sensor.
 - **With invented data only**: the battery of a Mac or of a laptop with Linux, AMD GPUs on Linux, the base speed of the processor on Linux without WSL, laptops with two GPUs but for the AMD one of that Mac, more than two GPUs, more than three hosts, and [some more](docs/figures.md#what-has-been-tried-and-what-has-not).
 
@@ -96,7 +96,7 @@ A host with Linux or macOS can be read over SSH, with its full list of processes
 
 1. Press the **+** after the last host, or **Add a computer** in **Settings > Hosts**, and then **Over SSH**. If it is paired already, press its name there instead and, if that opens a menu, **Over SSH**.
 2. Write its address and, if it needs them, your username there, the port and where the key is. Pasting `deploy@server:2222`, or a whole `ssh` command, fills in the rest. Or choose one of the names in your `~/.ssh/config`.
-3. **Test the connection**, check that it is the computer you expect, and save it.
+3. **Test the connection**, check that it is the computer you expect, and save it. If it is a WSL, **Show its Windows too** adds that Windows, with [nothing to install there either](docs/ssh.md#the-windows-of-a-wsl).
 
 It has to connect without asking for anything: with a key, and with the host already in `known_hosts`. A Mac needs **Remote Login**, in System Settings > General > Sharing. On Windows, try it first in PowerShell: WSL has another `ssh`, with keys of its own.
 

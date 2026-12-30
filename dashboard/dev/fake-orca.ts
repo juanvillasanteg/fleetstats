@@ -7,14 +7,15 @@ import { isSure } from '../../src/same-host.ts'
 import { givenName } from '../../src/host-label.ts'
 import { addressOf, isSameTo, sshToIn } from '../../src/ssh-to.ts'
 import { renamed } from '../src/data/binding.ts'
+import { isAdded, windowsNamed } from '../src/model/fleet.ts'
 import { onWindows } from '../src/model/ssh.ts'
 import { loadsAt, SixHours } from './six-hours.ts'
 import { fakeSettings } from './settings.ts'
-import { adaptersOf, ALIASES, gpusOf, healthOf, host, KINDS, PROBLEMS, processesFor, SCENES, THRESHOLDS, trafficFor, unread, type Scene } from './samples.ts'
+import { adaptersOf, ALIASES, gpusOf, healthOf, host, KINDS, PROBLEMS, processesFor, SCENES, THRESHOLDS, trafficFor, unread, windowsOf, type Scene } from './samples.ts'
 
-/** What comes of trying to connect to a host: it is the one that Orca has, it is another, that
+/** What comes of trying to connect to a host: it is the one that Orca has, that one and a WSL, it is another, that
  *  cannot be told, nothing yet, or why it cannot be read. */
-export const TRIES = ['same', 'other', 'unsure', 'trying', ...PROBLEMS] as const
+export const TRIES = ['same', 'wsl', 'other', 'unsure', 'trying', ...PROBLEMS] as const
 export type Try = (typeof TRIES)[number]
 
 /** What can power this computer. */
@@ -89,7 +90,7 @@ export function fakeOrca({ scene = 'three', power, every, live = true, old = fal
   const settings = fakeSettings({ fahrenheit, ...kept }, refuses)
   let timer: ReturnType<typeof setInterval> | undefined
 
-  const chosen = new Map<string, SshTo>(machines.filter((machine) => machine.ssh).map(({ id, name }) => [id, { alias: aliases.find((alias) => name.replaceAll('-', '').startsWith(alias)) ?? name }]))
+  const chosen = new Map<string, SshTo>(machines.filter((machine) => machine.ssh && isAdded(machine)).map(({ id, name }) => [id, { alias: aliases.find((alias) => name.replaceAll('-', '').startsWith(alias)) ?? name }]))
   if (scene === 'ssh') {
     // One that was written, with all there can be of it.
     chosen.set('ssh-1', { alias: 'git@192.0.2.30', port: 2222, key: '~/.ssh/deploy key' })
@@ -98,13 +99,14 @@ export function fakeOrca({ scene = 'three', power, every, live = true, old = fal
   }
   function connect(id: string | null): Promise<SshTest> {
     if (ssh === 'trying') return new Promise(() => {})
-    if (ssh !== 'same' && ssh !== 'other' && ssh !== 'unsure') return Promise.resolve({ ok: false, problem: ssh })
+    if (ssh !== 'same' && ssh !== 'wsl' && ssh !== 'other' && ssh !== 'unsure') return Promise.resolve({ ok: false, problem: ssh })
     const machine = machines.find((one) => one.id === id)
     const name = machine?.host.hostname ?? 'box'
     const own = { cores: machine?.host.cores ?? 4, memory: machine?.memory?.total ?? 3.8 * 2 ** 30 }
-    if (!machine) return Promise.resolve({ ok: true, same: null, found: own, known: null, name })
+    const wsl = (ssh === 'wsl' || machine?.host.wsl) && { wsl: true as const }
+    if (!machine) return Promise.resolve({ ok: true, same: null, found: own, known: null, name, ...wsl })
     if (ssh === 'other') return Promise.resolve({ ok: true, same: 'no', found: { cores: 4, memory: 3.8 * 2 ** 30 }, known: own, name: 'pi-garage' })
-    return Promise.resolve({ ok: true, same: ssh === 'same' ? 'yes' : 'unknown', found: own, known: ssh === 'same' ? own : null, name })
+    return Promise.resolve({ ok: true, same: ssh === 'unsure' ? 'unknown' : 'yes', found: own, known: ssh === 'unsure' ? null : own, name, ...wsl })
   }
   const setSsh = (id: string, ssh: MachineView['ssh']): void => void (machines = machines.map((machine) => (machine.id === id ? { ...machine, ssh } : machine)))
   const sshOf = (id: string): MachineView['ssh'] => machines.find((machine) => machine.id === id)?.ssh
@@ -121,9 +123,26 @@ export function fakeOrca({ scene = 'three', power, every, live = true, old = fal
     read()
     return { ok: true }
   }
+  /** As the worker does: the Windows of a WSL is one more host while it is wanted, unless it is there by itself. */
+  function showWindows(id: string, on: boolean): boolean {
+    const wsl = machines.find((machine) => machine.id === id)
+    if (refuses || !wsl?.ssh || (on && !wsl.host.wsl)) return false
+    const { windows, ...ssh } = wsl.ssh
+    if (on && windows === undefined) {
+      const its = windowsNamed(wsl.host.hostname, machines) ?? windowsOf(wsl, Date.now(), every)
+      if (!machines.includes(its)) machines = [...machines, its]
+      setSsh(id, { ...ssh, windows: its.id })
+    } else if (!on) {
+      for (const its of machines.filter((machine) => machine.ssh?.wsl === id)) names.delete(its.id)
+      machines = machines.filter((machine) => machine.ssh?.wsl !== id)
+      setSsh(id, ssh)
+    }
+    return true
+  }
   /** As the worker does: from now on it is connected to so, or not any more. */
-  function keep(id: string | null, to: SshTo | null, called = ''): { ok: boolean } {
+  function keep(id: string | null, to: SshTo | null, called = '', windows = false): { ok: boolean } {
     if (to === null) {
+      showWindows(id!, false)
       chosen.delete(id!)
       if (sshOf(id!)?.only) machines = machines.filter((machine) => machine.id !== id)
       if (!machines.some((machine) => machine.id === id)) names.delete(id!)
@@ -131,12 +150,16 @@ export function fakeOrca({ scene = 'three', power, every, live = true, old = fal
     } else if (id === null) {
       const added = `ssh-${chosen.size}`
       chosen.set(added, to)
-      machines = [...machines, { ...host({ ...KINDS.small, id: added, name: addressOf(to) }, Date.now(), every), ssh: { only: true, problem: null, retryAt: null } }]
+      const kind = ssh === 'wsl' ? { ...KINDS.wslAlone, hostname: 'box' } : KINDS.small
+      machines = [...machines, { ...host({ ...kind, id: added, name: addressOf(to) }, Date.now(), every), ssh: { only: true, problem: null, retryAt: null } }]
       call(added, called)
+      if (windows) showWindows(added, true)
     } else {
       chosen.set(id, to)
       setSsh(id, { ...sshOf(id), was: undefined, problem: null, retryAt: null })
       if (sshOf(id)?.only) machines = machines.map((machine) => (machine.id === id ? { ...machine, name: addressOf(to) } : machine))
+      if (ssh === 'wsl') machines = machines.map((machine) => (machine.id === id ? { ...machine, host: { ...machine.host, wsl: true as const } } : machine))
+      if (windows) showWindows(id, true)
     }
     read()
     return { ok: true }
@@ -330,17 +353,22 @@ export function fakeOrca({ scene = 'three', power, every, live = true, old = fal
           return Promise.resolve({ machineId: id, traffic: machine?.online ? trafficFor(machine, Date.now(), sixHours.of(machine).ring.minutes(Date.now())) : null })
         }
         if (name === 'fleet.ssh') return Promise.resolve({ chosen: [...chosen].map(([id, to]) => ({ id, ...to, ...(names.has(id) && { called: names.get(id)! }) })), aliases } satisfies SshSetup)
-        const { id = null, called, name: next } = (input ?? {}) as { id?: string | null; called?: string; name?: string }
+        const { id = null, called, name: next, windows, on } = (input ?? {}) as { id?: string | null; called?: string; name?: string; windows?: boolean; on?: boolean }
         if (name === 'fleet.rename' && !old) return Promise.resolve(rename(id!, next!))
         if (name === 'fleet.testSsh' || name === 'fleet.saveSsh') {
           const to = sshToIn(input, onWindows(machines))
           if (!to) return Promise.reject(Object.assign(new Error('needs { id, alias }'), { code: 'invalid_params' }))
-          return name === 'fleet.testSsh' ? test(id, to) : Promise.resolve(keep(id, to, called))
+          return name === 'fleet.testSsh' ? test(id, to) : Promise.resolve(keep(id, to, called, windows))
         }
         if (name === 'fleet.joinSsh') {
           const like = sshOf(id!)?.like
           if (like && !names.has(like)) call(like, names.get(id!))
           return Promise.resolve(like ? { ...keep(id, null), id: like } : { ok: false })
+        }
+        if (name === 'fleet.sshWindows' && !old) {
+          const ok = showWindows(id!, on === true)
+          if (ok) read()
+          return Promise.resolve({ ok })
         }
         if (name === 'fleet.removeSsh') return Promise.resolve(keep(id, null))
         if (name === 'fleet.retry') return Promise.resolve({ ok: true })

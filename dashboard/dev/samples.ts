@@ -443,8 +443,22 @@ const SEVERAL: Kind[] = [
   several(KINDS.many, alike('NVIDIA H200', 141, [97, 91, 12, 95, 0, 88, 93]), { id: 'eight', disks: [] })
 ]
 /** A WSL and its Windows, with one GPU that both see. */
-const WORKSTATION: Kind = { ...KINDS.wslAlone, id: 'workstation', name: 'render-wsl', gpu: { load: { at: [[0, 61], [8, 74], [12, 96], [30, 97]], noise: 4 }, name: 'NVIDIA GeForce RTX 5090', vram: [21.4, 32] }, temp: [71, 68], watts: [88, 412] }
+const WORKSTATION: Kind = { ...KINDS.wslAlone, id: 'workstation', name: 'render-wsl', hostname: 'tower-9', gpu: { load: { at: [[0, 61], [8, 74], [12, 96], [30, 97]], noise: 4 }, name: 'NVIDIA GeForce RTX 5090', vram: [21.4, 32] }, temp: [71, 68], watts: [88, 412] }
 const ITS_WINDOWS: Kind = { ...WORKSTATION, id: 'its-windows', name: 'Windows', platform: 'win32', memory: [63.7, flat(65, 0.4)], cpu: flat(41, 7, 12), net: busyNet, disk: [1_240, 1_999], wsl: undefined, about: { system: 'Windows 11 Pro 25H2' } }
+/** The Windows of a WSL that is read over SSH, read through it. */
+export const windowsOf = (wsl: Pick<MachineView, 'id' | 'host'>, now: number, every?: number): MachineView =>
+  overSsh(host({ ...ITS_WINDOWS, id: `${wsl.id}-windows`, hostname: wsl.host.hostname ?? undefined }, now, every), { only: true, wsl: wsl.id })
+/** One that has never been read, with its WSL: for a problem of its own, or for that of its WSL when neither can be. */
+function unreadWindows(wsl: MachineView, problem: SshProblem, retryAt: number, now: number): MachineView[] {
+  const its = windowsOf(wsl, now)
+  const isIts = problem === 'no-windows'
+  return [
+    { ...wsl, ssh: { ...wsl.ssh!, windows: its.id, ...(!isIts && { problem, retryAt }) } },
+    { ...unread(its), online: false, status: 'offline', lastSeenAt: null, host: { hostname: null, platform: null, arch: null, cpuModel: null, cores: null, uptimeSec: null }, ssh: { ...its.ssh!, problem, retryAt } }
+  ]
+}
+/** That WSL over SSH and the Windows that is read through it. */
+const pair = (now: number, every?: number): MachineView[] => [overSsh(host(WORKSTATION, now, every), { windows: ITS_WINDOWS.id }), overSsh(host(ITS_WINDOWS, now, every), { only: true, wsl: WORKSTATION.id })]
 const lab: Kind = { ...KINDS.server, id: 'lab', name: 'lab-gpu-3' }
 const fresh: Kind = { ...KINDS.server, id: 'new', name: 'new-host' }
 
@@ -475,10 +489,19 @@ export const SCENES = {
   computers: (now: number, every?: number) => [
     host(KINDS.windows, now, every),
     host(KINDS.wsl, now, every),
-    overSsh(host(WORKSTATION, now, every), { windows: 'its-windows' }),
-    overSsh(host(ITS_WINDOWS, now, every), { only: true, wsl: WORKSTATION.id }),
+    ...pair(now, every),
     host(KINDS.macIntel, now, every),
     offline({ ...KINDS.small, id: 'nas', name: 'nas' }, now)
+  ],
+  /** What there can be of the Windows of a WSL that is read over SSH: it is this computer, and so it is there once; it is
+   *  read; its WSL cannot start it; it waits for its WSL, which lets nobody in; and nobody has asked for it. */
+  windows: (now: number, every?: number) => [
+    host(KINDS.windows, now, every),
+    overSsh(host(KINDS.wsl, now, every), { windows: 'local' }),
+    ...pair(now, every),
+    ...unreadWindows(overSsh(host({ ...KINDS.wslAlone, id: 'closed', name: 'ci-wsl', hostname: 'ci-3' }, now, every)), 'no-windows', now + 9 * MIN, now),
+    ...unreadWindows(overSsh({ ...offline({ ...KINDS.wslAlone, id: 'locked', name: 'lab-wsl', hostname: 'lab-5' }, now), error: null }, { only: true }), 'denied', now + 40 * MIN, now),
+    overSsh(host(KINDS.wslAlone, now, every))
   ],
   /** The same ten as in the next one, each in one line until somebody opens it (turnedIn). */
   lines: (now: number, every?: number): MachineView[] => SCENES.ten(now, every),

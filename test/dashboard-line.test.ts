@@ -110,6 +110,6 @@ describe('what a Windows that is only read through its WSL shows', () => {
     assert.deepEqual(card, { ...shown(wsl!).card, tag: card!.tag })
     assert.deepEqual([card!.watts !== null, its!.watts], [true, null])
     assert.deepEqual([card, its].map((one) => plain(one!.graphs[0]!.note).replace(/\d+ W/, 'watts')), ['64 °C · watts', '16 cores'])
-    assert.equal(its!.tag, 'Read from its WSL')
+    assert.equal(its!.tag, 'Read from build-wsl')
   })
 })

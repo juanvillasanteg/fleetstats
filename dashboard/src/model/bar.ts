@@ -4,14 +4,15 @@ import { barParts, joined, nameInBar } from '../../../src/bar-text.ts'
 import type { MachineView } from '../../../src/model.ts'
 import { barHosts, BAR_HOSTS_MAX, BUSIEST, type BarHost } from '../../../src/status-bar-shows.ts'
 import { say } from '../text/index.ts'
-import { label, seriesOf, systemOf, type System } from './fleet.ts'
+import { isAdded, label, seriesOf, systemOf, tagOf, type System } from './fleet.ts'
 
 export type Listed = {
   /** BUSIEST, or a host's. */
   id: string
   name: string
-  /** Beside its name, smaller: that it is a WSL, whose name can be that of its Windows; what it goes by in the rest of the
-   *  panel, where it has another name in the bar; or which ones the busiest is of. */
+  /** Beside its name, smaller: that it is a WSL, whose name can be that of its Windows; for a Windows that is read through
+   *  one, which that is; what it goes by in the rest of the panel, where it has another name in the bar; or which ones the
+   *  busiest is of. */
   aside: string
   /** Null when it is not known, or it is not there. */
   system: System | null
@@ -26,9 +27,10 @@ export type BarRow = Listed & {
   naming: { called: string | undefined; own: string } | null
 }
 
-const listedAs = (machine: MachineView): Listed => {
+const listedAs = (machine: MachineView, machines: readonly MachineView[]): Listed => {
   const isThis = machine.kind === 'local'
-  return { id: machine.id, name: isThis ? say('host.tag.local') : label(machine), system: systemOf(machine), aside: !isThis && machine.host.wsl ? say('host.tag.wsl.alone') : '' }
+  const aside = !isAdded(machine) ? tagOf(machine, machines) : !isThis && machine.host.wsl ? say('host.tag.wsl.alone') : ''
+  return { id: machine.id, name: isThis ? say('host.tag.local') : label(machine), system: systemOf(machine), aside }
 }
 const busiest = (hasOthers: boolean): Listed => ({ id: BUSIEST, name: say('settings.statusBar.busiest'), aside: hasOthers ? say('settings.statusBar.busiest.others') : '', system: null })
 /** Whether a host tells how busy its GPU is, now or a moment ago: of several, the first, as in the overview. */
@@ -40,7 +42,7 @@ export const rowsIn = (chosen: readonly BarHost[], machines: readonly MachineVie
     if (id === BUSIEST) return { ...busiest(chosen.length > 1), gone: false, gpu: null, naming: null }
     const machine = machines.find((one) => one.id === id)
     // This computer is always there, but for a moment as the panel opens.
-    const as = machine ? listedAs(machine) : { id, name: id === 'local' ? say('host.tag.local') : was || name || say('host.tag.remote'), aside: '', system: null }
+    const as = machine ? listedAs(machine, machines) : { id, name: id === 'local' ? say('host.tag.local') : was || name || say('host.tag.remote'), aside: '', system: null }
     return {
       ...as,
       ...(name && name !== as.name && { name, aside: as.name }),
@@ -53,7 +55,7 @@ export const rowsIn = (chosen: readonly BarHost[], machines: readonly MachineVie
 /** What else there is for the bar, while there is room in it: the busiest first, where there is another host to tell it
  *  from. */
 export const addableTo = (chosen: readonly BarHost[], machines: readonly MachineView[]): Listed[] =>
-  chosen.length >= BAR_HOSTS_MAX ? [] : [...(machines.length > 1 ? [busiest(false)] : []), ...machines.map(listedAs)].filter(({ id }) => !chosen.some((one) => one.id === id))
+  chosen.length >= BAR_HOSTS_MAX ? [] : [...(machines.length > 1 ? [busiest(false)] : []), ...machines.map((machine) => listedAs(machine, machines))].filter(({ id }) => !chosen.some((one) => one.id === id))
 
 /** `chosen` and one more. Its name is kept too, to say which one it is while it is not there. */
 export const withHost = (chosen: readonly BarHost[], { id, name }: Listed): BarHost[] => barHosts([...chosen, { id, was: id === 'local' ? '' : name }])

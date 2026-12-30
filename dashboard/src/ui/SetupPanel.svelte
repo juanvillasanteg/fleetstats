@@ -9,15 +9,18 @@
   import type { Fields } from '../model/connect.ts'
   import { chosenName, likeliest, nowOf, offered, testSaid } from '../model/ssh.ts'
   import { label } from '../model/fleet.ts'
+  import { offersWindows } from '../model/windows.ts'
   import { say } from '../text/index.ts'
   import Fit from './Fit.svelte'
   import Hint from './Hint.svelte'
   import Icon from './Icon.svelte'
   import Lead from './Lead.svelte'
+  import { onOff } from './options.ts'
   import type { Panel } from './panel.svelte.ts'
   import SaidCard from './SaidCard.svelte'
   import Segments from './Segments.svelte'
   import type { Setup } from './setup.svelte.ts'
+  import SystemIcon from './SystemIcon.svelte'
 
   let { panel, setup }: { panel: Panel; setup: Setup } = $props()
 
@@ -34,6 +37,7 @@
   const picked = $derived(setup.searched.trim())
   const names = $derived(offered(aliases, picked, first))
   const said = $derived(setup.to && setup.tried ? testSaid(setup.tried, { to: setup.to, machine, isNew: setup.id === null, chosen: setup.chosen, windows: panel.windows }) : null)
+  const offers = $derived(offersWindows(setup.tried, setup.chosen, panel.machines))
   /** What to say of the names there are, when there is nothing to choose. */
   const without = $derived.by(() => {
     if (setup.lost) return say('ssh.name.failed')
@@ -101,6 +105,13 @@
     <div class="came" role="status" tabindex="-1" bind:this={came}>
       {#if said}
         <SaidCard {said}>
+          {#if offers}
+            <div class="too">
+              <span aria-hidden="true"><SystemIcon system="windows" size={17} /></span>
+              <span class="what"><b>{say('windows.show.too')}</b><small class="muted">{say('windows.cost')}</small></span>
+              <Segments small name={say('windows.show.too')} options={onOff()} value={setup.windowsToo} onpick={(on) => (setup.windowsToo = on)} />
+            </div>
+          {/if}
           {#if said.save}<button type="button" class={['act', !said.anyway && 'main']} aria-disabled={setup.keeping === 'busy'} onclick={() => finish(setup.save(said.anyway))}>{said.save}</button>{/if}
         </SaidCard>
       {/if}
@@ -187,6 +198,10 @@
   .over > :global(.icon) { margin-top: 1.5px; }
   .came > .about { margin-top: 3px; padding: 0 6px; }
   .again { background: var(--card); }
+  /* Under a rule from side to side of the card: it is another host, that comes with this one. */
+  .too { display: flex; align-items: center; gap: 10px; margin: 2px calc(-1 * var(--side)) 0; padding: 11px var(--side) 0; border-top: 1px solid var(--hair); }
+  .what { flex: 1; min-width: 0; display: grid; gap: 1px; }
+  .what > * { line-height: 16px; text-wrap: pretty; }
   .change { padding: 4px 11px; font-weight: 400; }
   /* All of what came, in the smallest window Orca has. */
   @media (max-height: 420px) { h1 { font-size: 15px; line-height: 19px; } .head { padding-top: 8px; padding-bottom: 6px; } }

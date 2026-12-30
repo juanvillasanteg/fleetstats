@@ -44,10 +44,11 @@ type Placed = Pick<MachineView, 'id' | 'host' | 'ssh'>
 export function parentOf<M extends Placed>(machine: Placed, machines: readonly M[]): M | null {
   const linked = machines.find(({ id, ssh }) => id === machine.ssh?.windows || (ssh?.wsl !== undefined && ssh.wsl === machine.id))
   if (linked) return linked
-  const name = machine.host.hostname?.toLowerCase()
-  if (!name || machine.host.platform !== 'linux') return null
-  return machines.find((other) => other.id !== machine.id && other.host.platform === 'win32' && other.host.hostname?.toLowerCase() === name) ?? null
+  return machine.host.platform === 'linux' ? windowsNamed(machine.host.hostname, machines) : null
 }
+/** The Windows that calls itself so, or null. */
+export const windowsNamed = <M extends Placed>(name: string | null, machines: readonly M[]): M | null =>
+  (name && machines.find(({ host }) => host.platform === 'win32' && host.hostname?.toLowerCase() === name.toLowerCase())) || null
 
 /** The WSL that a Windows is read through, or null for any other host. */
 export const throughOf = <M extends Placed>(machine: Placed, machines: readonly M[]): M | null => machines.find(({ id }) => id === machine.ssh?.wsl) ?? null
@@ -260,8 +261,9 @@ export function userAndSystemOf(machine: Machine, { period, now }: Pick<Fleet, '
 
 export type System = 'mac' | 'windows' | 'linux'
 const SYSTEMS: ReadonlyMap<unknown, System> = new Map([['darwin', 'mac'], ['win32', 'windows'], ['linux', 'linux']])
-/** The system of a host, which goes before its name as an icon; null where it is not known. */
-export const systemOf = ({ host }: Pick<MachineView, 'host'>): System | null => SYSTEMS.get(host.platform) ?? null
+/** The system of a host, which goes before its name as an icon; null where it is not known. What is read through a WSL is
+ *  its Windows, before anything of it has been read too. */
+export const systemOf = ({ host, ssh }: Pick<MachineView, 'host' | 'ssh'>): System | null => (isAdded({ ssh }) ? (SYSTEMS.get(host.platform) ?? null) : 'windows')
 
 /** That of this computer. */
 export function localSystem(machines: readonly Pick<MachineView, 'kind' | 'host'>[]): System | null {
@@ -272,7 +274,11 @@ export function localSystem(machines: readonly Pick<MachineView, 'kind' | 'host'
 /** What kind of host it is, for beside its name. Of one with nothing else to say, its icon is enough. */
 export function tagOf(machine: MachineView, machines: readonly MachineView[]): string {
   const parent = parentOf(machine, machines)
-  if (!isAdded(machine)) return say('host.tag.throughWsl')
+  if (!isAdded(machine)) {
+    // Orca may not have said yet that it has that one.
+    const through = throughOf(machine, machines)
+    return through ? say('host.tag.through', { host: label(through) }) : say('host.tag.throughWsl')
+  }
   // One that is only read through it is called by nothing that says which it is.
   const wsl = parent && isAdded(parent) ? say('host.tag.wsl', { host: label(parent) }) : (parent || machine.host.wsl) && say('host.tag.wsl.alone')
   if (machine.kind === 'local') return [say('host.tag.local'), wsl].filter(Boolean).join(', ')
