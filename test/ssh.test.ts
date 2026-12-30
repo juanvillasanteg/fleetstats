@@ -15,7 +15,7 @@ import { HostFiles, hostFor, parseDf, parseMacNow, parseProcessLine, parseWho } 
 import { FleetPoller } from '../src/poller.ts'
 import { readSettings } from '../src/settings.ts'
 import type { SshProblem, SshTo } from '../src/model.ts'
-import { findSsh, PATIENCE, problemIn, problemOf, SshConnection, sshReader, type RemoteReader } from '../src/ssh.ts'
+import { findSsh, PATIENCE, problemIn, problemOf, SshConnection, sshReader, type RemoteReader, type SshReader } from '../src/ssh.ts'
 import { STAY_SECONDS } from '../src/ssh-scripts.ts'
 import { alive, answered, envelope, FakeTime, flush, gone, growsTooFast, inStoppedTime, localSample, okResult, onScreen, signal, until } from './helpers.ts'
 import { startedBy } from './started.ts'
@@ -460,6 +460,63 @@ describe('a host that does not go well', () => {
     assert.deepEqual([first!.beacon.load, first!.beacon.memFree, first!.list, first!.beacon.cannotListProcesses], [[0.5, 0.4, 0.3], 12e6 * 1024, null, undefined])
     assert.deepEqual([second!.beacon.cpu, second!.list!.rows.length, second!.beacon.system?.disk?.volumes?.map(({ name }) => name)], [75, 3, ['/']])
     assert.equal(opened.length, 1)
+  }))
+
+  test('has its list of processes with another reading when that takes longer than one, and never says that it has none', () => inStoppedTime(async ({ through, pass }) => {
+    const clock = { up: 1_000 }
+    const host = linuxHost(clock)
+    // A little at a time: it is not stuck.
+    const { reader, opened } = reading((question) => (question === 'processes' ? (async () => {
+      for (let i = 0; i < 15; i += 1) {
+        await sleep(1_000)
+        opened[0]!.stdout.write('\n')
+      }
+      return host.answers(question)!
+    })() : host.answers(question)))
+    const first = decoded(await through(reader.read(true)))
+    await pass(1_000)
+    clock.up += 13
+    const second = decoded(await through(reader.read(true)))
+    reader.close()
+    assert.deepEqual([first.list, first.beacon.cannotListProcesses, second.list?.rows.length, opened.length], [null, undefined, 3, 1])
+  }))
+
+  test('whose connection takes nearly all the time of a reading is told with what has come by then', () => inStoppedTime(async ({ through }) => {
+    // Four tenths of a second for each program, one after another.
+    const { reader, opened } = reading(inTurn(intelMacHost().answers, 400), INTEL_MAC)
+    const first = reader.read(false)
+    const { greet } = opened[0]!
+    opened[0]!.greet = (...said) => sleep(9_500).then(() => greet.apply(opened[0], said))
+    const { beacon } = decoded(await through(first))
+    reader.close()
+    assert.deepEqual([beacon.load, beacon.macMemory?.pressure], [[1.5, 1.25, 1], 'normal'])
+  }))
+
+  test('has what waits for it to be idle asked one after another, also when one of them is not asked after all', () => inStoppedTime(async ({ through }) => {
+    const host = linuxHost({ up: 1_000 }, { bad: null })
+    const { reader } = reading((question) => (question === 'slow' ? sleep(500).then(() => '') : host.answers(question)), LINUX, { stuckMs: 1_000 })
+    const link = reader as SshReader
+    // Not asked again for a while.
+    for (let i = 0; i < 2; i += 1) {
+      await through(reader.read(false))
+      await through(link.ask('bad'))
+    }
+    await through(reader.read(false))
+    void link.ask('slow', { ms: 1 })
+    const last = through(Promise.all(['bad', 'df /'].map((question) => link.ask(question, { when: 'idle' }))))
+    assert.deepEqual((await last).map((answer) => answer?.status ?? null), [null, 0])
+    reader.close()
+  }))
+
+  test('answers nothing to what was still waiting to be asked when its connection ends', () => inStoppedTime(async ({ through }) => {
+    const host = linuxHost({ up: 1_000 })
+    const { reader } = reading((question) => (question === 'slow' ? sleep(500).then(() => '') : host.answers(question)))
+    const link = reader as SshReader
+    await through(reader.read(false))
+    void link.ask('slow')
+    const waiting = link.ask('df /', { when: 'idle' })
+    reader.close()
+    assert.equal(await through(waiting), null)
   }))
 
   test('that does not tell what its processes share gives all that each has, and does not say otherwise', async () => {
@@ -912,7 +969,7 @@ describe('a Mac', () => {
       clock.at += 30_000
     }
     reader.close()
-    assert.equal(host.asked.filter((question) => question === 'gpus').length, 1)
+    assert.equal(host.asked.filter((question) => question === 'helper gpus 0').length, 1)
     const keys = host.asked.find((question) => question.startsWith('helper temps '))!.replace('helper temps ', '')
     assert.ok(JSON.parse(keys).includes('PCPT'), 'with one question for the temperatures and the watts')
   }))
@@ -947,6 +1004,7 @@ describe('what a host says is not believed as it is', () => {
     const asked: string[] = []
     const host = hostFor(MAC)!.host({
       // Where nothing of a reading comes, no more is asked.
+      hasSpoken: () => true,
       askHelper: async () => `now ${(1_799_000_000_000).toString(36)} 1 1 1 5 a.b`,
       windows: null,
       listenTop: () => undefined,

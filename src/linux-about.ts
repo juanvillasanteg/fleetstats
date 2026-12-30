@@ -16,7 +16,7 @@
 // PowerShell that says the processor's temperature (src/linux-system.ts), where it can be run.
 //
 // Cost: some small files and one `grep`, once. In WSL, 3 ms, and 60 of that PowerShell, which nobody waits for.
-import { ABOUT_MAX, aboutRunBounded, isBuiltIn, kitOf, modelOf, saidOf, type Firmware, type Module, type Read } from './about.ts'
+import { ABOUT_MAX, aboutRunBounded, inPieces, isBuiltIn, kitOf, modelOf, saidOf, type Firmware, type Module, type Read } from './about.ts'
 import { isWslRelease, PROC_OSRELEASE_PATH, readTextBounded, type AskWindows, type ReadFile } from './linux-system.ts'
 import type { ExecFile } from './mac-memory.ts'
 import type { About } from './model.ts'
@@ -70,17 +70,10 @@ async function grepMemory(exec: ExecFile): Promise<string | null> {
   return null
 }
 
-/** What the Windows of a WSL says of the computer it is on: the same as by itself, in pieces, each
- *  `about <how many> <base64>`. Null when it does not answer. */
+/** What the Windows of a WSL says of the computer it is on: the same as by itself, in pieces. Null when it does not
+ *  answer. */
 export async function windowsOfWsl(ask: AskWindows): Promise<Read | null> {
-  let text = ''
-  for (let i = 0, count = 1; i < count; i += 1) {
-    const found = /^about (\d{1,2}) ([\w+/=]{1,512})\r?$/.exec((await ask(`about ${i}`)) ?? '')
-    if (!found || (i > 0 && Number(found[1]) !== count)) return null
-    count = Number(found[1])
-    text += found[2]
-  }
-  return parseWindowsAbout(Buffer.from(text, 'base64').toString('utf8'))
+  return parseWindowsAbout(await inPieces('about', ask))
 }
 
 type Options = {

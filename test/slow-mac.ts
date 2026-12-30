@@ -2,28 +2,29 @@
 // programs made up here. Each says that it has started and waits to be told what to print, which it is after as long
 // as `takes` says, by the clock of this process: with the time stopped (inStoppedTime) nothing depends on how fast
 // this computer is. Every figure is invented (fake-hosts.ts).
-import { spawn, type ChildProcess } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdtempSync, writeFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { PROGRAMS as LISTED } from '../src/programs.ts'
 import type { SshProcess, StartSsh } from '../src/ssh.ts'
 import { INTEL_MAC, intelMacHost } from './fake-hosts.ts'
-import { flush, signal, until } from './helpers.ts'
+import { come, flush, until } from './helpers.ts'
 
 /** All that a Mac may be asked to run, and what the script runs by its name alone. */
 const PROGRAMS = [...new Set(LISTED.filter(({ on }) => on === 'Mac').flatMap(({ files }) => files)), '/bin/df']
 
-/** What each does. `osascript` is told by its script which it is: the helper asks what to say to each question, and says it in a frame.
- *  A pipe with the number of each brings it what to print. */
+/** What each does. `osascript` is the helper: it asks what to say to each question, and says it in a frame. A pipe with
+ *  the number of each brings it what to print. */
 const program = (folder: string, name: string): string => `#!/bin/sh
 exec 2>/dev/null
 says() { printf '%s %s %s\\n' $$ "$N" "$1" >'${folder}/asked'; }
 mkfifo '${folder}/'$$
 q="${name}\${*:+ $*}"
 case $q in
-  */osascript*mach_host_self*)
+  */osascript*)
     says 'the helper'
     cat <'${folder}/'$$ >/dev/null
     while IFS= read -r q; do
@@ -31,9 +32,6 @@ case $q in
       printf '\\001%s %s\\002' "$N" "$(cat <'${folder}/'$$)"
     done
     exit 1 ;;
-  */osascript*IOAccelerator*) q=gpus ;;
-  */osascript*dimm-types*) q=modules ;;
-  */osascript*) q=name ;;
   */df*) q="df $2" ;;
   */top*) q="top $4" ;;
 esac
@@ -41,8 +39,21 @@ says "$q"
 exec cat <'${folder}/'$$
 `
 
+/** Says what each program asks, and is told the group of processes of each `ssh`. It ends those and takes the folder
+ *  away once nobody tells it anything: when the test has ended, or has been killed. */
+const EARS = `mkfifo "$1/asked"
+# Both ends, or it would end with the first of them.
+exec 3<>"$1/asked"
+cat <&3 &
+groups=
+echo
+while read -r group; do groups="$groups $group"; done
+for group in $groups; do kill -s KILL -- "-$group"; done
+kill "$!"
+rm -rf "$1"`
+
 /** One `ssh` to it: how many questions it has been sent and has answered, and the same of its helper, once that has begun to start. */
-type Line = { child: ChildProcess; mark: string; asked: number; answered: number; helped: boolean; handed: number; framed: number; over: boolean }
+type Line = { mark: string; asked: number; answered: number; helped: boolean; handed: number; framed: number; over: boolean }
 
 export function slowMac(takes: (question: string) => number) {
   const from = performance.now()
@@ -54,11 +65,10 @@ export function slowMac(takes: (question: string) => number) {
   /** The programs that wait for their time to come, by their number. */
   const waiting = new Map<number, { question: string; line: Line }>()
   const asked: string[] = []
-  // Holds both ends, or it would end with the first of them.
-  const ears = spawn('/bin/sh', ['-c', `mkfifo '${folder}/asked'; exec 3<>'${folder}/asked'; echo; exec cat <&3`], { stdio: ['ignore', 'pipe', 'ignore'] })
+  const ears = spawn('/bin/sh', ['-c', EARS, 'sh', folder], { stdio: ['pipe', 'pipe', 'ignore'], detached: true })
   let hears = false
   let held = ''
-  ears.stdout!.setEncoding('utf8').on('data', (text: string) => {
+  ears.stdout.setEncoding('utf8').on('data', (text: string) => {
     hears = true
     const all = (held + text).split('\n')
     held = all.pop()!
@@ -84,8 +94,9 @@ export function slowMac(takes: (question: string) => number) {
 
   const start: StartSsh = (args) => {
     const child = spawn('/bin/sh', ['-c', args.at(-1)!], { stdio: ['pipe', 'pipe', 'pipe'], detached: true })
-    const line: Line = { child, mark: '', asked: 0, answered: 0, helped: false, handed: 0, framed: 0, over: false }
+    const line: Line = { mark: '', asked: 0, answered: 0, helped: false, handed: 0, framed: 0, over: false }
     lines.push(line)
+    ears.stdin.write(`${child.pid}\n`)
     const write = child.stdin.write.bind(child.stdin)
     /** Whether each question that has been sent and not answered is for the helper. */
     const sent: boolean[] = []
@@ -142,13 +153,12 @@ export function slowMac(takes: (question: string) => number) {
   }
 
   return {
-    start, asked, settled,
+    start, asked, settled, folder,
     opened: () => lines.length,
     ready: () => until(() => hears),
-    end: () => {
-      for (const { child } of lines) signal(-child.pid!, 'SIGKILL')
-      ears.kill('SIGKILL')
-      rmSync(folder, { recursive: true, force: true })
+    end: async (): Promise<void> => {
+      ears.stdin.end()
+      await come(once(ears, 'exit'))
     }
   }
 }

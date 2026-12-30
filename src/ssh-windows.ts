@@ -46,7 +46,7 @@ import { AboutReader } from './about.ts'
 import { MAX_CORES_KEPT } from './core-history.ts'
 import { speedCountOf } from './cpu-speed.ts'
 import { young, type Held } from './held.ts'
-import { ABOUT_PIECE, readBoard } from './linux-system.ts'
+import { PIECE, readBoard } from './linux-system.ts'
 import type { ExecFile } from './mac-memory.ts'
 import type { Adapter } from './model.ts'
 import type { NvidiaGpu } from './nvidia-smi.ts'
@@ -211,8 +211,8 @@ class WindowsReader implements RemoteReader, WindowsBeside {
     const piece = /^about (\d{1,2})$/.exec(question)?.[1]
     if (piece !== undefined) {
       if (piece === '0') this.pcText = Buffer.from(JSON.stringify(await this.askPc())).toString('base64')
-      const at = Number(piece) * ABOUT_PIECE
-      return `about ${Math.ceil(this.pcText.length / ABOUT_PIECE)} ${this.pcText.slice(at, at + ABOUT_PIECE)}`
+      const at = Number(piece) * PIECE
+      return `about ${Math.ceil(this.pcText.length / PIECE)} ${this.pcText.slice(at, at + PIECE)}`
     }
     const [temp, pow, speeds] = await Promise.all([question === 'power' ? null : this.share('temp', true), this.share('pow', true), this.share('speed', true)])
     const [{ c, z }, power, speed] = [record(temp), parsePowAnswer(pow), speedCountOf(speeds)]
@@ -306,8 +306,7 @@ class WindowsReader implements RemoteReader, WindowsBeside {
       this.os = { ...os, here }
       // The list last: it is what takes the longest, and the others are waited for only so long.
       const [, table] = await Promise.all([sampler.prepare(watched), processes ? list.publishTable() : null])
-      // One that has not come in time is not one that cannot be had.
-      return this.lines.of(run, { sample: sampler.sample(), table: table ?? (list.unavailable() ? null : undefined) }, processes, `${placeOf(this.wsl.to)} windows`)
+      return this.lines.of(run, { sample: sampler.sample(), table: table ?? (list.isComing ? undefined : null) }, processes, `${placeOf(this.wsl.to)} windows`)
     } catch (error) {
       // One that says nothing of use gives its place to the PowerShell of the WSL, too.
       this.connection?.end(error instanceof Error ? error : new Error(String(error)))

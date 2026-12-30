@@ -227,7 +227,8 @@ export function swapRates(history: readonly Counters[], pageSize: number): Pick<
   }
 }
 
-export type ExecResult = { error: (Error & { code?: unknown; killed?: boolean }) | null; stdout: string }
+/** `wallAt`: when it was said, for what was run on another computer: it may have come later. */
+export type ExecResult = { error: (Error & { code?: unknown; killed?: boolean }) | null; stdout: string; wallAt?: number }
 /** `env` is the child's whole environment; empty (the C locale) when not given. */
 export type ExecFile = (file: string, args: readonly string[], options: { timeout: number; maxBuffer: number; env?: Record<string, string> }) => Promise<ExecResult>
 

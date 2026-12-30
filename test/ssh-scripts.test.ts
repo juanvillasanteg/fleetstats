@@ -1,19 +1,20 @@
 // The scripts a host over SSH is sent (src/ssh-scripts.ts), run for real by every shell there is
 // here: what they answer, what they leave alone, and that they end leaving nothing behind. Linux
 // and Macs; Windows has no shell to run them. tools/smoke-ssh.ts does it through `ssh` itself.
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { after } from 'node:test'
 import vm from 'node:vm'
 import { assert, describe, test } from 'orca/testing'
-import { saidOf } from '../src/about.ts'
+import { inPieces, saidOf } from '../src/about.ts'
 import { parseIpAddr } from '../src/addresses.ts'
 import { decodeBeacon } from '../src/beacon.ts'
 import { DEVICE_TREE_MODEL_PATH, OS_RELEASE_PATHS, parseOsRelease, SYS_DMI_PATH, UDEV_DMI_PATH } from '../src/linux-about.ts'
 import { BASE_PATHS, BATTERY_FILES, LinuxSystemReader, readTextBounded, WSL_HOST_TEMP_ARGS, WSL_POWERSHELL_PATH } from '../src/linux-system.ts'
-import { parseMacBattery, SMC_KEYS, smcKeyList } from '../src/mac-system.ts'
+import { MAC_MODULES_SCRIPT, MAC_NAME_SCRIPT } from '../src/mac-about.ts'
+import { MAC_GPU_SCRIPT, OSASCRIPT_PATH, parseMacBattery, SMC_KEYS, smcKeyList } from '../src/mac-system.ts'
 import { decodeProcessLine } from '../src/process-line.ts'
 import { LinuxProcessSampler } from '../src/linux-processes.ts'
 import { realOs, type CpuInfo } from '../src/sampler.ts'
@@ -664,17 +665,19 @@ if (SHELLS.length > 0 && !mac) {
   })
 }
 
-/** What the Mac's helper writes when it is asked `question`, with a kernel made up here: its memory is a
- *  buffer, and a pointer a place in it. `cores` are the ticks each has worked, as the kernel has them, and
- *  `battery` what the I/O registry has of one. */
-function helperSays({ cores = [], loads = [0, 0, 0], battery = {} }: { cores?: { user: number; system: number; idle: number; nice: number }[]; loads?: number[]; battery?: Record<string, unknown> }, mark: string, question = 'now'): string {
+/** What there is in the frames of `said`. */
+const framesOf = (said: string): string[] => [...said.matchAll(new RegExp(`\u0001${MARK} ([^\u0002]*)\u0002`, 'g'))].map((found) => found[1]!)
+
+/** What the Mac's helper writes when it is asked `questions`, with a kernel made up here: its memory is a
+ *  buffer, and a pointer a place in it. `cores` are the ticks each has worked, as the kernel has them,
+ *  `battery` what the I/O registry has of one, and `once` what is said once, instead of what this one has. */
+function helperSays({ cores = [], loads = [0, 0, 0], battery = {}, once = {} }: { cores?: { user: number; system: number; idle: number; nice: number }[]; loads?: number[]; battery?: Record<string, unknown>; once?: Record<string, () => string> }, mark: string, ...questions: string[]): string {
   const PLACE = 4_096
   const kernel = Buffer.concat(cores.map(({ user, system, idle, nice }) => Buffer.from(Uint32Array.of(user, system, idle, nice).buffer)))
   const data = (b: Buffer) => ({ mutableBytes: b, bytes: b, length: b.length, base64EncodedStringWithOptions: () => b.toString('base64'), subdataWithRange: (end: number) => data(b.subarray(0, end)) })
-  const questions = [`${question}\n`]
   let said = ''
   const OVER = new Error('the helper has ended')
-  const $ = Object.assign((text: string) => ({ text, dataUsingEncoding: () => data(Buffer.from(text, 'latin1')) }), {
+  const $ = Object.assign((text: string) => ({ text, dataUsingEncoding: () => data(Buffer.from(text)) }), {
     NSMutableData: { dataWithLength: (size: number) => data(Buffer.alloc(size)) },
     NSProcessInfo: { processInfo: { environment: { objectForKey: () => mark } } },
     NSMakeRange: (_from: number, length: number) => length,
@@ -691,12 +694,12 @@ function helperSays({ cores = [], loads = [0, 0, 0], battery = {} }: { cores?: {
     },
     memcpy: (to: Buffer, from: number, size: number) => void kernel.copy(to, 0, from - PLACE, from - PLACE + size),
     getloadavg: (to: Buffer) => loads.forEach((load, i) => to.writeDoubleLE(load, i * 8)),
-    read: (_file: number, to: Buffer) => to.write(questions.shift() ?? ''),
+    read: (_file: number, to: Buffer) => to.write(questions.splice(0).map((question) => `${question}\n`).join('')),
     write: (_file: number, bytes: Buffer, size: number) => void (said += bytes.toString('latin1', 0, size)),
     exit: () => { throw OVER }
   })
   try {
-    vm.runInNewContext(`${MAC_HELPER_SCRIPT}\nrun()`, { $, ObjC: { import: () => {}, bindFunction: () => {}, unwrap: (value: unknown) => value } })
+    vm.runInNewContext(`${MAC_HELPER_SCRIPT}\nObject.assign(once, given)\nrun()`, { $, given: once, ObjC: { import: () => {}, bindFunction: () => {}, unwrap: (value: unknown) => value } })
   } catch (error) {
     if (error !== OVER) throw error
   }
@@ -708,7 +711,7 @@ test("what the Mac's helper says of its cores is what the kernel does, and fits 
   const cores = Array.from({ length: 32 }, (_, i) => ({ user: 300_000_000 + i, system: 100_000_000 + 7 * i, idle: 1_400_000_000 - i, nice: 5_000_000 + i }))
   const mark = 'f'.repeat(18)
   const before = Date.now()
-  const frame = helperSays({ cores, loads: [31.256, 24.5, 18] }, mark)
+  const frame = helperSays({ cores, loads: [31.256, 24.5, 18] }, mark, 'now')
   assert.ok(frame.startsWith(`\u0001${mark} now `) && frame.endsWith('\u0002') && frame.length <= 512, `${frame.length} characters`)
   const now = parseMacNow(frame.slice(mark.length + 2, -1))!
   assert.ok(now.at >= before && now.at <= Date.now())
@@ -724,6 +727,24 @@ test("what the Mac's helper says of its battery is what the script of a Mac with
   assert.deepEqual(parseMacBattery(said), { watts: -14, wear: { capacity: { now: 4_100, new: 5_000, unit: 'mAh' }, cycles: [193] } })
 })
 
+/** More of them than what is said once takes. */
+const PIECES = Array.from({ length: 9 }, (_, i) => i)
+
+test("what the Mac's helper says once comes whole, in frames, however long it is; and not at all when it could not be read", async () => {
+  const ask = (modules: () => string) => {
+    const said = helperSays({ once: { modules } }, MARK, ...PIECES.map((i) => `modules ${i}`))
+    assert.ok(said.split('\u0002').every((frame) => frame.length < 512))
+    return inPieces('modules', async (question) => framesOf(said)[Number(question.split(' ')[1])]!)
+  }
+  for (const text of ['{"reg":"ÑÜ 9"}', 'x'.repeat(300), 'x'.repeat(301), 'long '.repeat(400), '']) assert.equal(await ask(() => text), text)
+  assert.equal(await ask(() => { throw new Error('not there') }), null)
+  // Two of them asked at the same time.
+  const both = framesOf(helperSays({ once: { modules: () => 'x'.repeat(400), gpus: () => 'y'.repeat(400) } }, MARK, 'modules 0', 'gpus 0', 'modules 1'))
+  assert.deepEqual([both.length, await inPieces('modules', async (question) => both[Number(question.split(' ')[1]) * 2]!)], [3, 'x'.repeat(400)])
+  // The second one could not be read: half a name is none.
+  assert.equal(await inPieces('name', async (question) => (question === 'name 0' ? 'name 2 RXhhbXBs' : question)), null)
+})
+
 test('the temperatures and the watts of any Mac fit in a frame, with every sensor there is and the longest figures', () => {
   for (const [kind, keys] of Object.entries(SMC_KEYS)) {
     const said = JSON.stringify(Object.fromEntries(smcKeyList(keys).map((key) => [key, 124.5])))
@@ -732,16 +753,30 @@ test('the temperatures and the watts of any Mac fit in a frame, with every senso
 })
 
 if (mac) {
+  /** What the real one says to these questions, and how it ends once there are no more. */
+  const helperOfThisMac = async (...questions: string[]): Promise<{ frames: string[]; code: unknown }> => {
+    const helper = spawn(OSASCRIPT_PATH, ['-l', 'JavaScript', '-e', MAC_HELPER_SCRIPT], { stdio: ['pipe', 'pipe', 'inherit'], env: { N: MARK } })
+    let said = ''
+    helper.stdout.setEncoding('latin1').on('data', (text: string) => (said += text))
+    helper.stdin.end(questions.map((question) => `${question}\n`).join(''))
+    const code = await come(new Promise((resolve) => helper.on('close', resolve))).finally(() => helper.kill())
+    return { frames: framesOf(said), code }
+  }
+
+  test('the Mac\'s helper says once what each of those scripts does by itself, or nothing where that fails', async () => {
+    for (const [which, script] of Object.entries({ name: MAC_NAME_SCRIPT, modules: MAC_MODULES_SCRIPT, gpus: MAC_GPU_SCRIPT })) {
+      const { frames } = await helperOfThisMac(...PIECES.map((i) => `${which} ${i}`))
+      const { status, stdout } = spawnSync(OSASCRIPT_PATH, ['-l', 'JavaScript', '-e', script], { encoding: 'utf8' })
+      const alone = status === 0 ? stdout.replace(/\n$/, '') : null
+      assert.equal(await inPieces(which, async (question) => frames[Number(question.split(' ')[1])]!), alone, which)
+    }
+  })
+
   test('the Mac\'s helper says how busy each core is, and so does Node', async () => {
     // Node reads them before and after: however long it takes, what the helper reads is between the two.
     const [before, since] = [realOs.cpus(), Date.now()]
     const system = (cores: CpuInfo[]): number => cores.reduce((sum, { times }) => sum + times.sys, 0)
-    const helper = spawn('/usr/bin/osascript', ['-l', 'JavaScript', '-e', MAC_HELPER_SCRIPT], { stdio: ['pipe', 'pipe', 'inherit'], env: { N: MARK } })
-    let said = ''
-    helper.stdout.setEncoding('latin1').on('data', (text: string) => (said += text))
-    helper.stdin.end('now\ntemps ["TC0C","Tp01"]\nnow\n')
-    const code = await come(new Promise((resolve) => helper.on('close', resolve))).finally(() => helper.kill())
-    const frames = [...said.matchAll(new RegExp(`\u0001${MARK} ([^\u0002]*)\u0002`, 'g'))].map((found) => found[1]!)
+    const { frames, code } = await helperOfThisMac('now', 'temps ["TC0C","Tp01"]', 'now')
     assert.equal(frames.length, 3)
     assert.notEqual(code, 0, 'it is not started again once the script has ended')
     const now = parseMacNow(frames[2]!)!

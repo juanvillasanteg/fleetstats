@@ -263,7 +263,7 @@ function ofComputer(before: Reading, last: Reading): Verdict[] {
     { ok: within(beacon.uptimeSec, [asked.uptime, come.uptime], 0, 2), what: `up for ${beacon.uptimeSec} s; here ${Math.round(come.uptime)}` },
     { ok: within(beacon.memTotal, [os.totalmem()], 0.001), what: `memory: how much there is (${both(beacon.memTotal, os.totalmem())})` },
     mac ? { ok: pressure || null, what: 'memory: in use, and its pressure' } : { ok: within(beacon.memFree, [asked.free, come.free], 0.2), what: `memory: how much is free (${both(beacon.memFree, come.free)})` },
-    // It comes with the figures of the cores, and is 0 without them.
+    // It comes with the figures of the cores, and is not there without them.
     { ok: beacon.perCore ? within(beacon.load?.[0], [asked.load, come.load], 0.3, 2) : null, what: `load: ${beacon.load?.join(' ')}; here ${come.load.toFixed(2)}` },
     { ok: now.net && isNumber(net?.rxBytesPerSec) && isNumber(net?.txBytesPerSec) ? net?.iface === now.net.iface : null, what: `network: in and out (${both(net, now.net)})` },
     // It was read between the last two of here, and each of those can be of a moment before.

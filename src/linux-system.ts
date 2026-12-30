@@ -178,8 +178,9 @@ const MAX_SUPPLIES = 32
  *                 src/cpu-speed.ts); the first two are 0 where it only has the base one. */
 export const PROC_OSRELEASE_PATH = '/proc/sys/kernel/osrelease'
 export const WSL_POWERSHELL_PATH = '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe'
-/** How much of an answer to `about` goes in a line: over SSH each is in a frame (src/ssh-scripts.ts). */
-export const ABOUT_PIECE = 400
+/** How much there is in each piece of what is asked in pieces (inPieces, src/about.ts): over SSH one has to fit in a
+ *  frame, with its mark and what it is of (src/ssh-scripts.ts). */
+export const PIECE = 400
 /** Asks for `cpu <C>`: it leaves in `$r` whether the board said it, and how much. On another board it fails. */
 export const readBoard = (options = ''): string =>
   `$i = Get-CimInstance -Namespace root/wmi -ClassName GSA1_ACPIMethod -ErrorAction Stop${options}; $r = Invoke-CimMethod -InputObject $i -MethodName ZFCGetCurrentTemp -Arguments @{ id = [uint32]2 } -ErrorAction Stop${options};`
@@ -192,7 +193,7 @@ export const WSL_HOST_TEMP_ARGS = [
     '$g = $true;',
     'while ($null -ne ($q = [Console]::In.ReadLine())) {',
     // It is read with the first piece. As base64, because what makers write can have any letter.
-    `if ($q.StartsWith('about ')) { try { $b = [int]$q.Substring(6); if ($b -eq 0) { ${READ_PC.replace(/\n\s*/g, ' ')} $a = @([System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $r -Compress -Depth 4))) -split '(.{${ABOUT_PIECE}})' -ne '') };`,
+    `if ($q.StartsWith('about ')) { try { $b = [int]$q.Substring(6); if ($b -eq 0) { ${READ_PC.replace(/\n\s*/g, ' ')} $a = @([System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $r -Compress -Depth 4))) -split '(.{${PIECE}})' -ne '') };`,
     "[Console]::Out.WriteLine('about ' + $a.Count + ' ' + $a[$b]) } catch { [Console]::Out.WriteLine('about 0') }; continue };",
     "$t = ''; $w = ''; $v = '';",
     "if ($q -ne 'power') {",

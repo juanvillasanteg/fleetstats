@@ -584,12 +584,12 @@ function view(d) { var s = ObjC.unwrap(d.base64EncodedStringWithOptions(0)).repl
 function room(size) { return $.NSMutableData.dataWithLength(size); }`
 
 /**
- * What each GPU of an Intel Mac is called, by the id that `ioreg` gives its driver: `{ "0x…": <name> }`. It
+ * JavaScript for Automation: a function `name` that says what each GPU of an Intel Mac is called, by the id that `ioreg` gives its driver: `{ "0x…": <name> }`. It
  * is the `model` of the PCI card that the driver is on, which is over it in the I/O registry. It asks for
  * that property by its name and looks at no other: `ioreg` would write all there is of every card, the
  * network's too. One that is on no card has none: over them all is the Mac, which has a `model` of its own.
  */
-export const MAC_GPU_SCRIPT = `function run() {
+export const macGpuFunction = (name: string): string => `function ${name}() {
 ${IOKIT}
 ObjC.bindFunction('IOServiceGetMatchingServices', ['int', ['unsigned int', 'id', 'void *']]);
 ObjC.bindFunction('IOIteratorNext', ['unsigned int', ['unsigned int']]);
@@ -618,6 +618,8 @@ for (var at = $.IOIteratorNext(all); at; at = $.IOIteratorNext(all)) {
 $.IOObjectRelease(all);
 return JSON.stringify(out);
 }`
+/** The script by itself, for `osascript`. */
+export const MAC_GPU_SCRIPT = macGpuFunction('run')
 
 /** What MAC_GPU_SCRIPT gives; null when it has not answered. */
 export function parseGpuNames(text: unknown): ReadonlyMap<string, string> | null {

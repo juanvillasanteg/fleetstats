@@ -132,6 +132,43 @@ describe('what is read of it', () => {
     windows.close()
   }))
 
+  for (const [what, answer] of [['is empty', '{"t":134000000000000000,"p":[]}'], ['is none', 'null']] as const) test(`says at once that its processes cannot be listed when the list ${what}`, () => inStoppedTime(async (time) => {
+    const pc = computer({ windows: windowsHost({ up: 9_000 }, { proc: answer }).answers })
+    const windows = windowsReader(sshReader(TO, null, { start: pc.start }))
+    for (let i = 0; i < 5; i += 1) {
+      const { beacon } = decoded(await time.through(windows.read(true)))
+      assert.deepEqual([beacon.cannotListProcesses, beacon.publishesProcesses], [true, undefined], `reading ${i}`)
+      await time.pass(5_000)
+    }
+    windows.close()
+  }))
+
+  test('waits for a list that takes long also after one that could not be had, once another has come', () => inStoppedTime(async (time) => {
+    const { answers } = windowsHost({ up: 9_000 })
+    let lists = 0
+    const pc = computer({ windows: (question) => (question !== 'proc' ? answers(question) : ++lists === 1 ? 'null' : lists === 2 ? answers(question) : sleep(9_000).then(() => answers(question)!)) })
+    const windows = windowsReader(sshReader(TO, null, { start: pc.start }))
+    const said: unknown[] = []
+    for (let i = 0; i < 3; i += 1) {
+      const { list, beacon } = decoded(await time.through(windows.read(true)))
+      said.push([list?.rows.length, beacon.cannotListProcesses])
+      await time.pass(5_000)
+    }
+    windows.close()
+    assert.deepEqual(said, [[undefined, true], [2, undefined], [undefined, undefined]])
+  }))
+
+  test('says that they cannot be listed once the list has been given up on, and goes on saying it', () => inStoppedTime(async (time) => {
+    const pc = computer({ windows: windowsHost({ up: 9_000 }, { proc: null }).answers })
+    const computers = both(pc)
+    await computers.read(time, 24)
+    computers.close()
+    const says = computers.readings.map(({ windows }) => (windows === null || typeof windows === 'string' ? windows : windows.cannotListProcesses === true))
+    // Its PowerShell does one thing at a time, so it is started again a few times on account of the list.
+    const told = says.slice(says.indexOf('broken')).filter((one) => typeof one === 'boolean')
+    assert.ok(told.length > 6 && told.every(Boolean), says.join())
+  }))
+
   test('has the temperature and the watts of its NVIDIA GPU from what the WSL asks, while it does', () => inStoppedTime(async (time) => {
     const NVIDIA_SMI = '/usr/lib/wsl/lib/nvidia-smi '
     const over = { temp: '', battery: '=/sys/class/power_supply\t', gpu: '=/usr/lib/wsl/lib/nvidia-smi\t', [NVIDIA_SMI]: '33, 47, 61.5, 512, 8192, Example GPU 9000, 00000000:01:00.0' }

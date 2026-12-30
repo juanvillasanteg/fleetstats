@@ -234,6 +234,9 @@ const FRAME_MAX = 4_096
 const SAID_MAX = 16 * 1024
 const ERRORS_MAX = 1024 * 1024
 
+/** A host that takes this long to say what a reading needs is slow: some hundredths of a second is what it takes, and the
+ *  network. */
+const SLOW_MS = 1_000
 /** How much before its limit a reading is told with what has come, for what that takes. */
 const MARGIN_MS = 500
 
@@ -281,6 +284,10 @@ export class SshConnection {
   private patience?: ReturnType<typeof setTimeout>
   /** The same, for one that has its own. */
   private limit?: ReturnType<typeof setTimeout>
+  /** When the last of any answer came. */
+  private heardAt = Number.NEGATIVE_INFINITY
+  /** It has answered all that it was asked. */
+  onIdle = (): void => undefined
   /** What has come of the answer under way, and its last letters, where its closing line can have
    *  begun; and of a frame whose end has not come. Bytes, a character each: a frame can fall in the
    *  middle of a letter. */
@@ -369,6 +376,11 @@ export class SshConnection {
     return this.questions.length === 0
   }
 
+  /** Whether anything of an answer has come after `since`. */
+  hasSpoken(since: number): boolean {
+    return this.heardAt > since
+  }
+
   /** What the host is busy with, as a question it is not going to answer. */
   unanswered(): Error | null {
     const first = this.questions[0]
@@ -398,6 +410,7 @@ export class SshConnection {
     clearTimeout(this.limit)
     const first = this.questions[0]
     if (first?.ms !== undefined) this.limit = setTimeout(() => first.resolve(null), first.ms)
+    if (!first) this.onIdle()
   }
 
   /** For the first of the questions, from now. What it takes to connect has its own limit. */
@@ -410,7 +423,10 @@ export class SshConnection {
   private take(chunk: string): void {
     let text = this.withoutFrames(this.cut + chunk)
     this.unasked += chunk.length - text.length
-    if (text !== '') this.wait()
+    if (text !== '') {
+      this.wait()
+      this.heardAt = performance.now()
+    }
     for (let question = this.questions[0]; question && text !== ''; question = this.questions[0]) {
       const seen = this.tail + text
       const found = this.closing.exec(seen)
@@ -504,8 +520,12 @@ export class SshReader implements RemoteReader, HostLink {
   private stayedAt = 0
   /** Questions with no answer: how many times in a row, and until when they are not asked. */
   private readonly held = new Map<string, { times: number; until: number }>()
-  /** What is asked once the host has nothing else to answer. */
-  private readonly waitingForIdle: (() => void)[] = []
+  /** What waits to be asked, by when it may be (AskOptions). */
+  private readonly waiting: Record<'after' | 'idle', (() => void)[]> = { after: [], idle: [] }
+  /** What a reading needs took SLOW_MS the last time. */
+  private isSlow = false
+  /** How many of those questions have not been answered yet. */
+  private firsts = 0
   /** What takes each answer that the helper has not given yet, also those that nobody waits for any more. */
   private readonly helperAsked: ((answer: string | null) => void)[] = []
   /** The last thing it was asked: another waits for that to be over. */
@@ -572,7 +592,7 @@ export class SshReader implements RemoteReader, HostLink {
     const host = this.connection?.started && this.host ? this.host : await this.connect()
     if (performance.now() - this.stayedAt >= this.patience.stayMs) {
       this.stayedAt = performance.now()
-      void this.ask('stay')
+      void this.askNow('stay')
     }
     const read = await host.read(processes, watched, by)
     return this.lines.of(host.run, read, processes, placeOf(this.to))
@@ -588,6 +608,7 @@ export class SshReader implements RemoteReader, HostLink {
       if (this.connection === connection) this.disconnect(why)
     })
     this.connection = connection
+    connection.onIdle = () => this.askWaiting()
     const about = await connection.greeted
     const kind = hostFor(about)
     if (!kind) throw new SshFailure('not-supported', 'only Linux and Macs can be read over SSH')
@@ -614,17 +635,42 @@ export class SshReader implements RemoteReader, HostLink {
     this.hasPowerShell = false
     this.ending = 0
     this.helperLostAt = null
+    this.askWaiting()
     this.host?.disconnected()
   }
 
   // --- what the host is asked through (HostLink) ------------------------------------------------
 
-  async ask(question: string, { needed = false, topic = question, whenIdle = false, ...options }: AskOptions = {}): Promise<Answer | null> {
-    if (whenIdle) {
-      const turn = new Promise<void>((resolve) => this.waitingForIdle.push(resolve))
+  ask(question: string, { when, ...options }: AskOptions = {}): Promise<Answer | null> {
+    if (when === 'at once') return this.askNow(question, options)
+    return when === 'first' ? this.askFirst(question, options) : this.inItsTime(when, () => this.askNow(question, options))
+  }
+
+  /** What a reading needs. All of it is asked at the same time, so the last of them has taken what they all do. */
+  private async askFirst(question: string, options: AskOptions): Promise<Answer | null> {
+    const from = performance.now()
+    this.firsts += 1
+    const answer = await this.askNow(question, options)
+    this.firsts -= 1
+    // One is enough to know that it is, and it takes them all to know that it is not.
+    const isSlow = performance.now() - from >= SLOW_MS
+    if (isSlow || this.firsts === 0) this.isSlow = isSlow
+    this.askWaiting()
+    return answer
+  }
+
+  private inItsTime<T>(when: 'idle' | undefined, ask: () => Promise<T>): Promise<T> {
+    return new Promise((resolve) => {
+      this.waiting[when ?? 'after'].push(() => resolve(ask()))
       this.askWaiting()
-      await turn
-    }
+    })
+  }
+
+  hasSpoken(since: number): boolean {
+    return this.connection?.hasSpoken(since) === true
+  }
+
+  private async askNow(question: string, { needed = false, topic = question, ...options }: Omit<AskOptions, 'when'> = {}): Promise<Answer | null> {
     const held = this.held.get(topic)
     if (!this.connection?.started || (!needed && held && performance.now() < held.until)) return null
     try {
@@ -633,30 +679,42 @@ export class SshReader implements RemoteReader, HostLink {
       return answer
     } catch {
       return null
-    } finally {
-      this.askWaiting()
     }
   }
 
-  /** Has one of them asked, if it is its time: never in the middle of a reading, or the rest of it would wait behind. */
+  /** Asks what is waiting, for as long as it is its time. One that is not asked after all gives its turn to the next; and
+   *  with no connection there is none that is. */
   private askWaiting(): void {
-    if (!this.reading && this.connection?.isIdle !== false) this.waitingForIdle.shift()?.()
+    const { after, idle } = this.waiting
+    for (;;) {
+      const { connection } = this
+      const isIdle = !connection || connection.isIdle
+      const go = after.length > 0 ? (isIdle || !this.isSlow) && after.shift() : isIdle && (!connection || !this.reading) && idle.shift()
+      if (!go) return
+      go()
+    }
   }
 
-  async askHelper(question: string, deadlineMs: number): Promise<string | null> {
+  askHelper(question: string, deadlineMs: number, when?: 'idle'): Promise<string | null> {
+    const ask = (): Promise<string | null> => this.askHelperNow(question, deadlineMs)
+    // The shell is idle as soon as it has handed a question on, and the helper only once it has answered it.
+    return when ? this.helperTurn.then(() => this.inItsTime(when, ask)) : ask()
+  }
+
+  private async askHelperNow(question: string, deadlineMs: number): Promise<string | null> {
     const connection = this.connection
     if (!connection?.started) return null
     if (this.windows?.isWell) return this.windows.tell(question)
     if (this.helperLostAt !== null) return null
     if (this.isWsl && !this.hasPowerShell) {
       this.hasPowerShell = true
-      void this.ask('windows on')
+      void this.askNow('windows on')
     }
     const before = this.helperTurn
     const answer = new Promise<string | null>((resolve) => this.helperAsked.push(resolve))
     this.helperTurn = answer
     // The shell only hands it on: when that has no answer, it is not for what is asked.
-    const handed = await this.ask(`helper ${question}`, { ms: deadlineMs, needed: true })
+    const handed = await this.askNow(`helper ${question}`, { ms: deadlineMs, needed: true })
     if (handed?.status !== 0 && this.connection === connection) this.helperLost(!!handed)
     // Its time begins when its turn comes: it has been handed on, and those before it have been answered.
     await before
@@ -678,7 +736,7 @@ export class SshReader implements RemoteReader, HostLink {
     if (!this.hasPowerShell) return
     this.hasPowerShell = false
     this.ending += 1
-    void this.ask('windows off', { needed: true })
+    void this.askNow('windows off', { needed: true })
   }
 
   listenTop(listener: ((line: string) => void) | null): void {
@@ -695,7 +753,7 @@ export class SshReader implements RemoteReader, HostLink {
       // By itself, or it could not be started.
       this.hasPowerShell = false
       this.helperLost()
-      void this.ask('windows off')
+      void this.askNow('windows off')
     } else {
       const asked = this.helperAsked.shift()
       asked?.(text)

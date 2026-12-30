@@ -273,6 +273,8 @@ export async function inStoppedTime(use: (time: StoppedTime) => Promise<void>, s
   try {
     await use({ pass, through })
   } finally {
+    // What it has closed ends in this time: Node takes a timer of the next one away when one of this is cleared there.
+    await flush()
     mock.timers.reset()
     clock.mock.restore()
   }
