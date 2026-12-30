@@ -6,16 +6,16 @@ import { repository, version } from '../../../orca-plugin.json'
 import { CORE_STEP_MS } from '../../../src/core-history.ts'
 import { HISTORY_WINDOW_MS } from '../../../src/history.ts'
 import type { Adapter, DayTotals, SshSetup } from '../../../src/model.ts'
-import { areDiskAlertsOn, DISK_ALERTS } from '../../../src/disk-alerts-setting.ts'
-import { BAR_KEYS, barOf, barWrites, type Bar } from '../../../src/status-bar-shows.ts'
+import { changesIn, leftOut, settingsIn, type Settings } from '../../../src/settings.ts'
+import { barOf, barWrites, type Bar } from '../../../src/status-bar-shows.ts'
 import { renamed, type FleetReadyView, type FleetView } from '../data/binding.ts'
 import { coreHistory } from '../data/cores.ts'
 import { gpuHistory } from '../data/gpus.ts'
 import { openFeed, type Feed, type FrameOrca } from '../data/feed.ts'
+import { keptLine, type Kept, type KeptLine } from '../data/kept.ts'
 import { CORE_MINUTES, GPU_MINUTES, MINUTES, pastKeeper, type Past, type PastKeeper } from '../data/past.ts'
 import { openLink } from '../data/links.ts'
 import { loadPrefs, savePrefs, storeOf, type Place, type Prefs } from '../data/prefs.ts'
-import { orcaSetting, orcaSettings, type SettingLine } from '../data/setting.ts'
 import { sshLine, type SshLine } from '../data/ssh.ts'
 import { comingOf, withRoom, type Room } from '../model/coming.ts'
 import { isOnBattery, isSaving, paceFor } from '../model/energy.ts'
@@ -23,8 +23,10 @@ import { arrange, reordered, type Fleet, type Machine } from '../model/fleet.ts'
 import { cardOf, type Card, type Part } from '../model/host.ts'
 import { moreOf, type More } from '../model/add.ts'
 import { awaitedOf, isKnown, isListed, isWaiting, noticeOf, type Notice } from '../model/notice.ts'
+import { rowsOf, type HostRow } from '../model/hosts.ts'
 import { hostOf } from '../model/page.ts'
 import { reportAddress } from '../model/report.ts'
+import type { Section } from '../model/settings.ts'
 import { onWindows } from '../model/ssh.ts'
 import { processesOf, type ProcessAnswer } from '../model/processes.ts'
 import type { Host } from '../model/view.ts'
@@ -51,19 +53,20 @@ export class Panel {
   #orca: FrameOrca
   #feed: Feed
   #ssh: SshLine
-  /** The unit of the temperatures, in Orca. */
-  readonly unit: SettingLine<boolean>
-  #unit: boolean | null = $state(null)
-  /** What there is in the status bar, in Orca too; null while it does not say. */
-  readonly #bar: SettingLine<Bar>
-  bar: Bar | null = $state.raw(null)
-  /** Whether there is an alert when a disk is nearly full, in Orca too; null while it does not say. */
-  readonly alerts: SettingLine<boolean>
-  diskAlerts: boolean | null = $state(null)
+  /** The settings that the worker goes by too, which are kept in Orca; and those of them that are known. */
+  readonly #line: KeptLine
+  #kept: Kept = $state.raw({ values: {}, all: false })
+  kept: Partial<Settings> = $derived(settingsIn(this.#kept.values, this.#kept.all))
+  /** Where the command of Orca is said to be, when that is not accepted. */
+  leftOut: string | null = $derived(leftOut(this.#kept.values))
+  /** What there is in the status bar, which is several of them; null while Orca does not say. */
+  bar: Bar | null = $derived(this.#kept.all ? barOf(this.#kept.values) : null)
   prefs: Prefs = $state(loadPrefs(this.#store))
   view: FleetView | null = $state.raw(null)
   now = $state(0)
   settings = $state(false)
+  /** The one of their sections that is open over them. */
+  section: Section | null = $state(null)
   /** The hosts that were chosen over SSH, as the settings ask for them. */
   chosen: SshSetup['chosen'] = $state.raw([])
   /** That of FleetStats, which the build takes from the manifest, and that of Orca, asked for as the settings open. */
@@ -90,7 +93,7 @@ export class Panel {
   #ready: FleetReadyView | null = $derived(this.view?.ready ? this.view : null)
   /** Orca's own word goes before that of a reading, which can be from before it was changed. Null while neither
    *  has come. */
-  fahrenheit: boolean | null = $derived(this.#unit ?? this.#ready?.fahrenheit ?? null)
+  fahrenheit: boolean | null = $derived(this.kept.fahrenheit ?? this.#ready?.fahrenheit ?? null)
   #onBattery = $state(false)
   saving = $derived(isSaving(this.prefs.saving, this.#onBattery))
   /** How often what is on screen is read, asked for and drawn, ms. */
@@ -124,6 +127,8 @@ export class Panel {
   })
   /** Whether Orca has said which hosts it has: until then, none is said to be missing. */
   listed = $derived(isListed(this.view))
+  /** Every host as the settings list it. */
+  hosts: HostRow[] = $derived(rowsOf(this.machines, this.now, this.listed ? this.chosen : []))
   /** Whether it has ever said it, also when it cannot say it again just now. */
   known = $derived(isKnown(this.view))
   /** For Orca to say which hosts it has. A worker of an earlier version never does. */
@@ -162,7 +167,7 @@ export class Panel {
   #list = new Wait()
   /** The host whose processes something on screen names, if any: only then are they asked for. */
   naming: string | null = $derived.by(() => {
-    let machine = this.setup || this.adding ? null : this.page
+    let machine = this.settings || this.setup || this.adding ? null : this.page
     if (this.place) machine = NAMING.has(this.place.part) ? this.place.machine : null
     const { state, reason } = machine?.processes ?? {}
     // There is no list to ask for: what is said instead is known already.
@@ -258,9 +263,9 @@ export class Panel {
     const host = this.#find(id)
     return id === null || (host !== null && moreOf(host, this.now) !== null)
   })
-  /** The overview is left as it was while a page or the panel of a component covers it, a card is in the air or a menu
-   *  of ways is open on it, for nothing to move from under the pointer. */
-  still = $derived(Boolean(this.page || this.comingPage || this.place || this.held || this.#isChoosing))
+  /** The overview is left as it was while a page, the settings or the panel of a component cover it, a card is in the air
+   *  or a menu of ways is open on it, for nothing to move from under the pointer. */
+  still = $derived(Boolean(this.page || this.comingPage || this.settings || this.place || this.held || this.#isChoosing))
   #drawn: Overview = { cards: [], list: [], adds: null, notice: null, said: '', now: 0, period: 0 }
   overview: Overview = $derived.by(() => {
     if (this.still) return this.#drawn
@@ -275,14 +280,12 @@ export class Panel {
   constructor(orca: FrameOrca) {
     this.#orca = orca
     this.#ssh = sshLine(orca)
-    this.unit = orcaSetting(orca.settings, 'fahrenheit', (value) => value === true, (fahrenheit) => (this.#unit = fahrenheit))
-    this.#bar = orcaSettings(orca.settings, { keys: BAR_KEYS, known: barOf, writes: barWrites }, (bar) => (this.bar = bar), { atOnce: true })
-    this.alerts = orcaSetting(orca.settings, DISK_ALERTS, areDiskAlertsOn, (on) => (this.diskAlerts = on))
+    this.#line = keptLine(orca.settings, (kept) => (this.#kept = kept))
     this.#feed = openFeed(orca, this.#watching(), (view, now, back) => {
       this.#cores.record(view.machines)
       this.#expect(view)
       // It may be an old one, so what it says is only a reason to ask.
-      if (view.ready && this.#ready && view.fahrenheit !== this.#ready.fahrenheit) this.unit.check()
+      if (view.ready && this.#ready && view.fahrenheit !== this.#ready.fahrenheit) this.#line.check()
       this.view = view
       this.now = now
       this.#gpus.record(view.machines, this.drawing)
@@ -392,13 +395,19 @@ export class Panel {
     this.#use()
     this.settings = true
     // Nothing else says so when it has changed and Orca has not told.
-    this.#bar.check()
-    this.alerts.check()
+    this.#line.check()
     this.#ssh.setup().then(({ chosen }) => (this.chosen = chosen), () => (this.chosen = []))
     if (this.#orcaVersion === null) void this.#feed.orcaVersion().then((version) => (this.#orcaVersion = version))
   }
-  /** Changes something of what there is in the status bar; false when it is not kept. */
-  readonly changeBar = async (change: Partial<Bar>): Promise<boolean> => (this.bar ? this.#bar.choose({ ...this.bar, ...change }) : false)
+  /** Opens one of the sections of the settings, over them. */
+  openSection(section: Section): void {
+    this.#use()
+    this.section = section
+  }
+  /** Changes some of the settings that Orca keeps, or something of what there is in the status bar; false when it is not
+   *  kept. */
+  readonly keep = (change: Partial<Settings>): Promise<boolean> => this.#line.change(({ values, all }) => changesIn(values, change, all))
+  readonly changeBar = async (change: Partial<Bar>): Promise<boolean> => (this.bar ? this.#line.change(({ values }) => barWrites(values, { ...barOf(values), ...change })) : false)
   /** Opens a page in the browser; false when it cannot be. */
   readonly visit = (url: string): Promise<boolean> => openLink(this.#orca.shell, url)
   /** The person says that a host is the paired one it looks the same as: that one opens in its place. */
@@ -432,6 +441,7 @@ export class Panel {
     this.#use()
     if (this.setup) this.finish(this.setup)
     else if (this.adding) this.#adding = null
+    else if (this.section) this.section = null
     else if (this.settings) this.settings = false
     else if (this.place) this.choose({ panel: null })
     else if (this.page || this.comingPage) this.choose({ page: null })

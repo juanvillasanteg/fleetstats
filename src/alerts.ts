@@ -11,7 +11,8 @@
 // - At most 6 notifications an hour per machine, with room always kept for a critical alert and for
 //   "stopped answering".
 import { oneLine, shorten } from './bounds.ts'
-import { gbText, memoryReasons, pressureWords, rank, type HealthSettings, type MemoryRules } from './health.ts'
+import { gbText, memoryReasons, pressureWords, rank } from './health.ts'
+import type { HealthSettings, MemoryRules } from './limits.ts'
 import type { HealthLevel, LostReading, MachineState } from './model.ts'
 import { joinReasons, t } from './i18n.ts'
 

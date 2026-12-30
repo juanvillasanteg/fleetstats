@@ -17,7 +17,7 @@ Only `ssh` opens the key. FleetStats keeps where it is, and does not even look w
 
 Tailscale SSH uses neither a key nor a password, but from time to time it may ask you to log in with a browser. FleetStats cannot do that for you: connect once in a terminal, open the address it shows, and test the connection again.
 
-**Test the connection** connects once and keeps nothing yet. It says the hostname, and how many cores and how much memory the host has. If it is paired and that is not what Orca says of it, it says so. Two computers can have the same: check that the hostname is the one you expect, and save it. Press the host again in **Settings** to test it, to change how it connects or to stop reading it.
+**Test the connection** connects once and keeps nothing yet. It says the hostname, and how many cores and how much memory the host has. If it is paired and that is not what Orca says of it, it says so. Two computers can have the same: check that the hostname is the one you expect, and save it. Press the host again in **Settings > Hosts** to test it, to change how it connects or to stop reading it.
 
 It has to connect without asking for anything: with a key, and with the host already in `known_hosts`, and so does any host on the way to it (`ProxyJump`). A Mac needs **Remote Login**, in System Settings > General > Sharing. On Windows, use PowerShell for what you do in a terminal: WSL has another `ssh`, with keys and a configuration of its own.
 

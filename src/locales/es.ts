@@ -1,7 +1,6 @@
 // Spanish. Keys as in en.ts; any key left out shows in English.
 export default {
   id: 'es',
-  name: 'Español',
   strings: {
     // --- shared ---------------------------------------------------------------------------------
     'punct.semicolon': '; ',

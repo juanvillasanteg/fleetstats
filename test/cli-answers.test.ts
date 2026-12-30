@@ -2,7 +2,7 @@
 // before the first sample, that is all there is to show of this computer. Every value is invented.
 import type os from 'node:os'
 import { assert, test } from 'orca/testing'
-import { DEFAULT_HEALTH } from '../src/health.ts'
+import { DEFAULT_HEALTH } from '../src/limits.ts'
 import { mergeMachine } from '../src/merge.ts'
 import type { MachineState } from '../src/model.ts'
 import { parseDiagnostics, parseEnvelope, parseEnvironments } from '../src/parse.ts'

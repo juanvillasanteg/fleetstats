@@ -2,15 +2,17 @@
 // of samples.ts, and posts new readings at the pace the panel asks for.
 import { CoreRing } from '../../src/core-history.ts'
 import { useOf } from '../../src/history.ts'
-import type { BatteryReading, FleetSnapshot, FleetUpdate, HistoryColumns, MachineView, PackedCores, PowerReading, SshSetup, SshTest, SshTo } from '../../src/model.ts'
+import type { BatteryReading, CliInfo, FleetSnapshot, FleetUpdate, HistoryColumns, MachineView, PackedCores, PowerReading, SshSetup, SshTest, SshTo } from '../../src/model.ts'
+import { thresholdsOf } from '../../src/limits.ts'
 import { isSure } from '../../src/same-host.ts'
+import { readSettings } from '../../src/settings.ts'
 import { givenName } from '../../src/host-label.ts'
 import { addressOf, isSameTo, sshToIn } from '../../src/ssh-to.ts'
 import { renamed } from '../src/data/binding.ts'
 import { onWindows } from '../src/model/ssh.ts'
 import { loadsAt, SixHours } from './six-hours.ts'
 import { fakeSettings } from './settings.ts'
-import { adaptersOf, ALIASES, gpusOf, healthOf, host, KINDS, PROBLEMS, processesFor, SCENES, THRESHOLDS, trafficFor, unread, type Scene } from './samples.ts'
+import { adaptersOf, ALIASES, gpusOf, healthOf, host, KINDS, PROBLEMS, processesFor, SCENES, trafficFor, unread, type Scene } from './samples.ts'
 
 /** What comes of trying to connect to a host: it is the one that Orca has, it is another, that
  *  cannot be told, nothing yet, or why it cannot be read. */
@@ -42,11 +44,13 @@ export type FakeOptions = {
   /** What comes of trying to connect, and the names there are in the SSH configuration. */
   ssh?: Try
   aliases?: string[]
-  /** What the plugin's settings in Orca say of the temperatures, and what else is in them; and whether Orca lets them
-   *  be changed. */
+  /** What the settings that Orca keeps say of the temperatures, and what else is in them; and whether it lets them be
+   *  changed. */
   fahrenheit?: boolean
   settings?: Record<string, unknown>
   refuses?: boolean
+  /** Orca does not say them. */
+  silent?: boolean
   /** The worker has not heard yet that a setting has changed: its readings say what there was. */
   behind?: boolean
   /** What comes of asking Orca to open a page, which the person can refuse; `nowhere` is an Orca without that,
@@ -70,7 +74,7 @@ function coresOf({ cpu, history }: MachineView): PackedCores | null {
   return ring.pack()
 }
 
-export function fakeOrca({ scene = 'three', power, every, live = true, old = false, broken, wait, step = 700, ssh = 'same', aliases = ALIASES, fahrenheit = false, settings: kept, refuses, behind = false, opens }: FakeOptions = {}) {
+export function fakeOrca({ scene = 'three', power, every, live = true, old = false, broken, wait, step = 700, ssh = 'same', aliases = ALIASES, fahrenheit = false, settings: kept, refuses, silent, behind = false, opens }: FakeOptions = {}) {
   const listeners = new Map<string, Set<(payload: unknown) => void>>()
   /** What the panel asked for, for the tests to look at. */
   const requests: { name: string; input: unknown }[] = []
@@ -86,7 +90,15 @@ export function fakeOrca({ scene = 'three', power, every, live = true, old = fal
   let before: MachineView[] = []
   let seq = 1
   let beat = 0
-  const settings = fakeSettings({ fahrenheit, ...kept }, refuses)
+  const settings = fakeSettings({ fahrenheit, ...kept }, refuses, silent)
+  const first = { ...settings.values }
+  /** What the worker goes by. There is no command of Orca where somebody says that it is. */
+  function heard(): Pick<FleetSnapshot, 'thresholds' | 'fahrenheit'> & { cli: Pick<CliInfo, 'path' | 'source' | 'error'> } {
+    const now = readSettings(behind ? first : settings.values)
+    const { fahrenheit, cliPath } = now
+    const cli = cliPath ? { path: null, source: 'setting', error: `The CLI path in settings cannot be run: ${cliPath}` } : { path: '/usr/bin/orca', source: null, error: null }
+    return { thresholds: thresholdsOf(now), fahrenheit, cli }
+  }
   let timer: ReturnType<typeof setInterval> | undefined
 
   const chosen = new Map<string, SshTo>(machines.filter((machine) => machine.ssh).map(({ id, name }) => [id, { alias: aliases.find((alias) => name.replaceAll('-', '').startsWith(alias)) ?? name }]))
@@ -153,7 +165,10 @@ export function fakeOrca({ scene = 'three', power, every, live = true, old = fal
     return came
   }
 
-  const common = () => ({ v: 1 as const, seq, generatedAt: Date.now(), mode: 'fast' as const, intervalMs: beat, cli: { path: '/usr/bin/orca', source: null, error: null, runError, ...(listed && !old ? { listed } : {}) }, thresholds: THRESHOLDS, fahrenheit: behind ? fahrenheit : settings.values.fahrenheit === true, historyRev: 0, run: 'sample' })
+  const common = () => {
+    const { cli, ...said } = heard()
+    return { v: 1 as const, seq, generatedAt: Date.now(), mode: 'fast' as const, intervalMs: beat, cli: { ...cli, runError, ...(listed && !old ? { listed } : {}) }, ...said, historyRev: 0, run: 'sample' }
+  }
   const emit = (event: string, payload: unknown): void => listeners.get(event)?.forEach((handler) => handler(payload))
 
   /** What the chips draw in this reading. `gw` is of all the GPUs, and the first one draws its part of that. */

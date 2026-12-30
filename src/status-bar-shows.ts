@@ -1,17 +1,14 @@
-// What the person has chosen for the status bar item, which the worker and the panel read from Orca's settings in the same
-// way. It is not with the rest of the settings because what these need brings in every language.
+// What the person has chosen for the status bar item, which the worker and the panel read from what Orca keeps in the same
+// way. It is several settings that go together, so it is not with the rest of them (src/settings.ts).
 import { isEnvironmentId } from './bounds.ts'
 import { givenName } from './host-label.ts'
 
-/** The setting that the manifest has, with the values that it had when there was no list: nothing; the list, which is this
- *  computer until there is one, as for an earlier version; and all the hosts, which is a list with only the busiest. Other
- *  values, or another setting there, would have Orca hold the update until the person approves it. */
+/** The setting that there was before the others, with the values that it had then: nothing; the list, which is this
+ *  computer until there is one, as for an earlier version; and all the hosts, which is a list with only the busiest. */
 export const STATUS_BAR = 'statusBar'
-/** What the manifest does not have, for the same reason as the setting of the alerts of the disks
- *  (src/disk-alerts-setting.ts). An earlier version does not know them, and leaves them as they are. */
+/** An earlier version does not know these, and leaves them as they are. */
 export const STATUS_BAR_HOSTS = 'statusBarHosts'
 export const STATUS_BAR_OTHERS = 'statusBarOthers'
-export const BAR_KEYS = [STATUS_BAR, STATUS_BAR_HOSTS, STATUS_BAR_OTHERS] as const
 export const BAR_HOSTS_MAX = 2
 
 /** In the place of a host: the one that works the most of those that are not in the list. No host has this id: Orca makes

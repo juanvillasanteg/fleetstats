@@ -41,7 +41,7 @@ async function main(): Promise<void> {
 
   const { mockHost, mountWorker } = await import('orca/testing')
   const module = await import(pathToFileURL(path.resolve('src/worker.ts')).href)
-  worker = await mountWorker(module, { host: mockHost({ settings: { cliPath: path.resolve('no-orca') } }) })
+  worker = await mountWorker(module, { host: mockHost({ settings: { cliPath: path.resolve('nowhere/orca') } }) })
   const { machines } = await worker.request('fleet.snapshot')
   check(machines.length === 1, `the worker: it starts, and has this computer alone (${machines.length} hosts)`)
   check(worker.refusals.length === 0, `the worker: Orca refuses nothing it asks for (${worker.refusals.map(({ method, code }) => `${method}: ${code}`).join(', ') || 'nothing'})`)

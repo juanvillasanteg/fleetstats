@@ -4,7 +4,7 @@ import type { Adapter, DayTotals, GpusUse, PackedCores, Showing } from '../../..
 import type { ProcessAnswer } from '../model/processes.ts'
 import { createFleetBinding, type FleetBinding, type FleetOrca, type FleetView } from './binding.ts'
 import type { FrameShell } from './links.ts'
-import type { FrameSettings } from './setting.ts'
+import type { FrameSettings } from './kept.ts'
 
 /** With no reading for this long the hosts are drawn again anyway: "last seen 5 min ago" goes on. */
 const IDLE_MS = 15_000

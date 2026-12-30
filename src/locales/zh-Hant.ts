@@ -1,7 +1,6 @@
 // Traditional Chinese (Taiwan). Keys as in en.ts; any key left out shows in English.
 export default {
   id: 'zh-Hant',
-  name: '繁體中文',
   strings: {
     // --- shared ---------------------------------------------------------------------------------
     'punct.semicolon': '；',

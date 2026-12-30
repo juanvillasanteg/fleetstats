@@ -1,12 +1,13 @@
 // Invented hosts of every kind, as the worker describes them (src/model.ts): what the panel is
 // developed, tested and measured with. Nothing here is a real machine.
 import { dayOf } from '../../src/days.ts'
+import { DEFAULT_HEALTH, DEFAULT_MEMORY_RULES, thresholdsOf } from '../../src/limits.ts'
 import type { About, Adapter, BatteryWear, BeaconState, DayTotals, GpuMemory, GpusUse, HealthLevel, HistoryColumns, MachineView, MacMemory, MemoryKind, MacSystem, Minutes, OtherGpu, ProcessAvailability, ProcessList, SshProblem, SshState, WinMemory } from '../../src/model.ts'
 
 const GIB = 2 ** 30
 const MIN = 60_000
 const HOUR = 60 * MIN
-export const THRESHOLDS = { cpu: { busy: 70, strained: 85, critical: 95 }, memory: { busy: 75, strained: 88, critical: 95 }, ramUsedBusy: 90 }
+export const THRESHOLDS = thresholdsOf({ health: DEFAULT_HEALTH, memoryRules: DEFAULT_MEMORY_RULES })
 
 /** Numbers that look random and are the same every time. */
 export const seedOf = (id: string): number => [...id].reduce((sum, letter) => sum * 31 + letter.charCodeAt(0), 7)

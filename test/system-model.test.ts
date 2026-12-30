@@ -3,7 +3,7 @@
 import { assert, describe, test } from 'orca/testing'
 import { decodeBeacon, encodeBeacon } from '../src/beacon.ts'
 import { PanelBridge, estimateCloneBytes } from '../src/bridge.ts'
-import { DEFAULT_HEALTH } from '../src/health.ts'
+import { DEFAULT_HEALTH } from '../src/limits.ts'
 import { coreColumns, downsample, EXTRA_HISTORY_KEYS, HISTORY_WINDOW_MS, HistoryRing, toColumns } from '../src/history.ts'
 import { beaconPoint, historyPointOf, mergeMachine, processAvailability, systemPointOf } from '../src/merge.ts'
 import type { MacSystem, MachineState } from '../src/model.ts'

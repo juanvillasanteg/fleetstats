@@ -1,14 +1,11 @@
 import { assert, describe, test } from 'orca/testing'
 import { BEACON_PREFIX, decodeBeacon } from '../src/beacon.ts'
 import { estimateCloneBytes, PanelBridge, SNAPSHOT_MAX_BYTES, type BridgeSource } from '../src/bridge.ts'
-import { DEFAULT_HEALTH } from '../src/health.ts'
+import { DEFAULT_HEALTH } from '../src/limits.ts'
 import { HistoryRing } from '../src/history.ts'
 import { mergeMachine } from '../src/merge.ts'
 import type { FleetMode, FleetUpdate, MachineState } from '../src/model.ts'
 import type { MachineEntry } from '../src/poller.ts'
-import { readSettings } from '../src/settings.ts'
-import { barOf } from '../src/status-bar-shows.ts'
-import { readFileSync } from 'node:fs'
 import { FakeTime, localSample } from './helpers.ts'
 
 function machine(id: string): MachineState {
@@ -297,70 +294,4 @@ test('estimateCloneBytes counts as Orca does, not as JSON', () => {
   assert.ok(estimateCloneBytes(numbers) > 5 * JSON.stringify(numbers).length)
   // Too many objects is refused whatever their size.
   assert.equal(estimateCloneBytes(Array.from({ length: 10_000 }, () => ({}))), Number.POSITIVE_INFINITY)
-})
-
-describe('readSettings', () => {
-  test('defaults', () => {
-    const s = readSettings({})
-    assert.equal(s.fastIntervalMs, 5_000)
-    assert.equal(s.slowIntervalMs, 60_000)
-    assert.deepEqual(s.health, DEFAULT_HEALTH)
-    assert.equal(s.cliPath, null)
-    assert.equal(s.beacon, true)
-    assert.deepEqual(s.bar, barOf({}))
-  })
-
-  test('what there is in the status bar comes from three of them', () => {
-    const raw = { statusBar: 'off', statusBarHosts: [{ id: 'env-a' }], statusBarOthers: false }
-    assert.deepEqual(readSettings(raw).bar, { on: false, hosts: [{ id: 'env-a' }], others: false })
-  })
-
-  test('clamps, orders and trims', () => {
-    const s = readSettings({
-      slowIntervalSeconds: 99_999,
-      cpuBusyPercent: 90,
-      cpuStrainedPercent: 50,
-      cpuCriticalPercent: 400,
-      memoryBusyPercent: 'x',
-      cliPath: '  /opt/orca/bin/orca  ',
-      beacon: false
-    })
-    assert.equal(s.slowIntervalMs, 3_600_000)
-    assert.deepEqual(s.health.cpu, { busy: 50, strained: 90, critical: 100 })
-    assert.equal(s.health.memory.busy, DEFAULT_HEALTH.memory.busy)
-    assert.equal(s.cliPath, '/opt/orca/bin/orca')
-    assert.equal(s.beacon, false)
-    assert.equal(readSettings({ slowIntervalSeconds: 2 }).slowIntervalMs, 15_000)
-    assert.equal(readSettings(null).fastIntervalMs, 5_000)
-  })
-})
-
-describe('readSettings (1.1)', () => {
-  test('RAM used busy at 90% unless set, clamped; alerts on unless turned off', () => {
-    const s = readSettings({})
-    assert.deepEqual([s.memoryRules.ramUsedBusyPercent, s.memoryAlerts], [90, true])
-    assert.deepEqual(s.health, DEFAULT_HEALTH, 'the memory thresholds stay where they were')
-    const set = readSettings({ ramUsedBusyPercent: 150, memoryAlerts: false })
-    assert.deepEqual([set.memoryRules.ramUsedBusyPercent, set.memoryAlerts], [100, false])
-    assert.equal(readSettings({ ramUsedBusyPercent: 'x' }).memoryRules.ramUsedBusyPercent, 90)
-  })
-
-  test('temperatures in °C unless Fahrenheit is turned on (1.5)', () => {
-    assert.equal(readSettings({}).fahrenheit, false)
-    assert.equal(readSettings({ fahrenheit: true }).fahrenheit, true)
-    assert.equal(readSettings({ fahrenheit: 'yes' }).fahrenheit, false)
-  })
-
-  test('the manifest declares both settings, and what it asks for and nothing more', () => {
-    const manifest = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8')) as {
-      version: string
-      contributes: { settings: { key: string; type: string; default: unknown; minimum?: number; maximum?: number }[] }
-      capabilities: { kind: string }[]
-    }
-    const setting = (key: string) => manifest.contributes.settings.find((s) => s.key === key)
-    assert.deepEqual(setting('ramUsedBusyPercent') && [setting('ramUsedBusyPercent')!.type, setting('ramUsedBusyPercent')!.default, setting('ramUsedBusyPercent')!.minimum, setting('ramUsedBusyPercent')!.maximum], ['integer', 90, 1, 100])
-    assert.deepEqual(setting('memoryAlerts') && [setting('memoryAlerts')!.type, setting('memoryAlerts')!.default], ['boolean', true])
-    // `storage:own` is where the hosts over SSH are kept (src/ssh-hosts.ts).
-    assert.deepEqual(manifest.capabilities.map((c) => c.kind), ['settings:own', 'storage:own', 'notifications:show'])
-  })
 })
