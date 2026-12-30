@@ -25,7 +25,7 @@ import { ownAdapters } from '../src/addresses.ts'
 import { decodeBeacon } from '../src/beacon.ts'
 import { readCpuName } from '../src/cpu-name.ts'
 import { readLinuxAbout } from '../src/linux-about.ts'
-import { parseProcStat, pidsOf } from '../src/linux-processes.ts'
+import { pidsOf } from '../src/linux-processes.ts'
 import { createWslHostTemp, isWslRelease, LinuxSystemReader, linuxSystemRunBounded, WSL_POWERSHELL_PATH } from '../src/linux-system.ts'
 import { isAppleChip, readMacAbout } from '../src/mac-about.ts'
 import { MacSystemReader, SYSTEM_CADENCE, systemRunBounded } from '../src/mac-system.ts'
@@ -126,13 +126,14 @@ await until(() => said.includes('Server listening'), 20)
 copyFileSync(process.versions.bun ? onPath('node') : process.execPath, at('mi\nner'))
 const { child: odd, started } = startChild(at('mi\nner'))
 
-/** The processes the connection has running here. */
+/** The processes the connection has running here: what `sshd` has started, and what is in a group of one of those, as what
+ *  counts the time of the script, which is nobody's child. */
 function onHost(): number[] {
   const rows = mac
-    ? execFileSync('ps', ['-axo', 'pid=,ppid='], { encoding: 'utf8' }).trim().split('\n').map((line) => line.trim().split(/\s+/).map(Number))
+    ? execFileSync('ps', ['-axo', 'pid=,ppid=,pgid='], { encoding: 'utf8' }).trim().split('\n').map((line) => line.trim().split(/\s+/).map(Number))
     : pidsOf(readdirSync('/proc')).map((pid) => {
         try {
-          return [pid, parseProcStat(readFileSync(`/proc/${pid}/stat`, 'utf8'))?.ppid]
+          return [pid, ...readFileSync(`/proc/${pid}/stat`, 'utf8').replace(/.*\) \S /s, '').split(' ', 2).map(Number)]
         } catch {
           return [pid, 0]
         }
@@ -140,7 +141,7 @@ function onHost(): number[] {
   const inside = new Set([sshd.pid!])
   for (let grew = true; grew; ) {
     grew = false
-    for (const [pid, ppid] of rows) if (inside.has(ppid!) && !inside.has(pid!)) grew = !!inside.add(pid!)
+    for (const [pid, ...from] of rows) if (from.some((one) => inside.has(one)) && !inside.has(pid!)) grew = !!inside.add(pid!)
   }
   inside.delete(sshd.pid!)
   return [...inside]
