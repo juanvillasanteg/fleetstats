@@ -1,5 +1,5 @@
-// Every language the worker speaks, by its id and what it calls itself, in Orca's order. It is all that the settings of the
-// panel need to know of them: the texts of each are in its file, which ./index.ts brings in.
+// Every language the worker speaks, by its id and what it calls itself, in Orca's order: what a setting to choose one needs
+// to know of them. The texts of each are in its file, which ./index.ts brings in.
 export const LANGUAGES = {
   en: 'English',
   'zh-CN': '简体中文',

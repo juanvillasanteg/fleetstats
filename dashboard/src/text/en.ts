@@ -13,6 +13,7 @@ export const en = {
   'fleet.requestFailed': 'the request failed',
   'fleet.outside': 'Open FleetStats in Orca.',
   'fleet.cli': 'Other hosts cannot be read: {error}',
+  'fleet.cli.missing': 'Other hosts cannot be read, because the orca command, which comes with Orca, was not found. Restart Orca and, if it goes on, install it again.',
   'fleet.error': 'The last update failed: {error}',
   'fleet.omitted': { one: '{count} more host does not fit here.', other: '{count} more hosts do not fit here.' },
   'fleet.moved': '{host}, position {position} of {count}',
@@ -21,12 +22,17 @@ export const en = {
   'host.tag.local': 'This computer',
   'host.tag.wsl': 'WSL on {host}',
   'host.tag.wsl.alone': 'WSL',
+  // Of a Windows that is read through its WSL. All of them are called so, and this tells one from another
+  'host.tag.through': 'Read from {host}',
+  'host.tag.throughWsl': 'Read from its WSL',
   'host.tag.remote': 'Remote',
   'host.inOrca': '{name} in Orca',
   'system.linux': 'Linux',
   'system.mac': 'Mac',
   'system.windows': 'Windows',
   'host.open': 'Open {host}',
+  // For a screen reader, of one that goes under another in its card
+  'host.under': '{host}, same computer as {main}',
   'host.keys': 'Alt and the up or down arrow move it',
 
   // How a host is, in one word
@@ -39,6 +45,21 @@ export const en = {
   'state.waiting': 'Waiting',
   'state.connecting': 'Connecting',
   'state.offline': 'Offline',
+
+  // A host in one line
+  'line.figure': '{part} {value}',
+  // Before its unit, of a figure that is not measured
+  'line.estimated': '~{value}',
+  'line.why': '{what}. {why}',
+  'line.over': 'It is over its limit.',
+  'line.disk': '{disk}: {room}',
+  // For a screen reader, which then says whether it is open or not
+  'line.host': '{host}: {what}',
+  // What the arrow of a host does, and the button for all of them
+  'fold.open': 'Show its graphs',
+  'fold.close': 'Show it in one line',
+  'fold.open.all': 'Open all',
+  'fold.close.all': 'Fold all',
 
   // Beside the word, when there is nothing new of the host
   'aside.stale': 'read {ago} ago',
@@ -77,6 +98,8 @@ export const en = {
   'part.gpu': 'GPU',
   'part.gpus': 'GPUs',
   'part.memory': 'Memory',
+  // In a column of 25 px, and beside its figure in one of 60
+  'part.memory.short': 'Mem',
   'part.pressure': 'Memory pressure',
   'part.vram': 'VRAM',
   'part.shared': 'Shared',
@@ -194,13 +217,21 @@ export const en = {
   // Over the rows that go together
   'settings.readings': 'Readings',
   'settings.alerts': 'Alerts',
-  'settings.units': 'Language and units',
+  'settings.units': 'Units',
   'settings.about': 'About',
   'settings.style': 'Graph style',
   'settings.style.lines': 'Lines',
   'settings.style.bars': 'Bars',
   'settings.style.pixels': 'Pixels',
   'settings.peaks': 'Show highest',
+  'settings.line': 'Hosts in one line',
+  'settings.line.bars': 'Bars',
+  'settings.line.figures': 'Figures',
+  'settings.line.both': 'Both',
+  // For a screen reader: what goes before each bar or figure
+  'settings.signs': 'What says which component it is',
+  'settings.signs.icons': 'Icons',
+  'settings.signs.words': 'Words',
   'settings.colors': 'Colours',
   // As in the middle of a sentence: "Bars, blue". By itself each has a capital
   'settings.colors.blue': 'blue',
@@ -228,6 +259,14 @@ export const en = {
   'settings.saving.battery.why': 'Every {time} while this computer is not plugged in',
   'settings.saving.always': 'Always',
   'settings.saving.always.why': 'Every {time}',
+  // Under "Refresh every", with how often beside it; and by itself for a screen reader
+  'settings.closed': 'With the panel closed',
+  'settings.closed.name': 'With the panel closed, read every',
+  'settings.closed.why': 'How often the hosts are read for the status bar, the alerts and the graphs. With the panel open, those that are not on screen are read this often too.',
+  'settings.share': 'Share this computer\'s readings',
+  // Beside it: who with, and all that it is
+  'settings.share.with': 'With paired computers',
+  'settings.share.why': 'They are written in Orca\'s log, with the names, owners and use of the busiest processes. Any computer paired with this one can read them, and so can anyone who can run the orca command here. With this off, paired computers still see its memory and, except on Windows, an estimate of its CPU.',
   'settings.unit': 'Temperatures',
   'settings.unit.celsius': 'Celsius, °C',
   'settings.unit.fahrenheit': 'Fahrenheit, °F',
@@ -260,12 +299,9 @@ export const en = {
   'settings.memoryAlerts.name': 'Alert: memory running low',
   'settings.diskAlerts': 'Disk nearly full',
   'settings.diskAlerts.name': 'Alert: disk nearly full',
-  'settings.language': 'Language',
-  'settings.language.auto': 'Same as Orca',
-  // Beside it, while the panel has only one
-  'settings.language.of': 'Status bar, alerts',
-  'settings.language.of.why': 'The panel is only in English for now.',
   'settings.limits': 'Limits',
+  // In the row that opens them, once one of them is not as it comes
+  'settings.limits.changed': 'Changed',
   'settings.limits.mac': 'Memory of a Mac',
   // From how much on
   'settings.limits.busy': 'Busy from',
@@ -281,30 +317,6 @@ export const en = {
   'step.less': 'Less',
   'step.more': 'More',
   'step.unknown': '–',
-  'settings.advanced': 'Advanced',
-  'settings.background': 'With the panel closed',
-  'settings.background.read': 'Keep reading the hosts',
-  'settings.background.every': 'Every',
-  'settings.background.every.name': 'Read them every',
-  'settings.background.every.why': 'While the panel is open, the hosts that are not on screen are read this often too.',
-  'settings.background.on': 'For the status bar, the alerts and the graphs.',
-  // `every` is the name of the one under it
-  'settings.background.off': 'With this off, other hosts alert you only while the panel is open. This computer always does. "{every}" is then only for the hosts that are not on screen while the panel is open.',
-  'settings.others': 'For your other computers',
-  'settings.others.share': 'Share this computer\'s readings',
-  // Who can read them, and what they are for whoever points at that; and what is seen without them
-  'settings.others.who': 'They are written in Orca\'s log. Any computer paired with this one can read them, and so can anyone who can run the orca command here.',
-  'settings.others.who.why': 'A short reading every 5 s, and every 30 s the names, owners and use of the busiest processes, in the log of FleetStats in Orca. It stays on this computer until it is read.',
-  'settings.others.without': 'With this off, paired computers still see what Orca tells them of this one: its memory and, except on Windows, an estimate of its CPU.',
-  'settings.orca': 'Orca',
-  'settings.command': 'Orca\'s command',
-  'settings.command.auto': 'Found automatically',
-  'settings.command.why': 'FleetStats uses it to read the hosts paired with this Orca. Write it only if it is not found.',
-  'settings.command.change': 'Write where it is',
-  'settings.command.field': 'Where the command of Orca is',
-  'settings.command.refused': 'It has to be the whole path of Orca\'s command on this computer, because FleetStats runs it: something called orca, orca-ide or orca-dev.',
-  // Before that, of one that was written in an earlier version
-  'settings.command.leftOut': 'This path is not accepted, so it is not used: {path}.',
   'settings.refused': 'Orca did not save it. Try again in a moment.',
   'settings.about.name': 'FleetStats',
   'settings.version': 'Version {version}',
@@ -347,7 +359,7 @@ export const en = {
   'more.plugin.installed.do': 'Turn it on there, in Orca, under Settings > Plugins',
   'more.plugin.running': 'It runs, but its readings do not arrive',
   // `share` is its name in the settings
-  'more.plugin.running.do': 'There, in FleetStats, turn on "{share}", under Settings > Advanced. Up to version 0.3.0 it is in Orca, under Settings > Plugins: "Publish this computer\'s readings".',
+  'more.plugin.running.do': 'There, in FleetStats, turn on "{share}", under Settings. Up to version 0.3.0 it is in Orca, under Settings > Plugins: "Publish this computer\'s readings".',
   'more.plugin.unsupported': 'Not possible: its Orca has no plugins',
   'more.plugin.unknown': 'Orca does not say whether it is there',
   'more.plugin.unknown.do': 'Look there, in Orca, under Settings > Plugins',
@@ -428,6 +440,7 @@ export const en = {
   'ssh.save.new': 'Add this host',
   'ssh.save.anyway': 'It is the same one, save it',
   'ssh.save.failed': 'Not saved. Try again in a moment.',
+  'ssh.save.lost': 'Orca did not answer, and it may be done. Look before you try again.',
   'ssh.save.untested': 'Test it again before saving it.',
   'ssh.save.full': 'No room for more hosts. Remove one first.',
   'ssh.next': 'Next try in {time}',
@@ -476,7 +489,7 @@ export const en = {
   'ssh.refused.port': 'Is it the right port?',
   'ssh.refused.mac': 'On a Mac, turn on Remote Login',
   'ssh.refused.linux': 'On Linux, install and start its SSH server',
-  'ssh.refused.more': 'The computer is on, but nothing takes SSH there. Remote Login is in System Settings > General > Sharing. A host with Windows cannot be read over SSH.',
+  'ssh.refused.more': 'The computer is on, but nothing takes SSH there. Remote Login is in System Settings > General > Sharing. Windows is read over SSH only through its WSL.',
   'ssh.no-alias': 'Name not found',
   'ssh.no-alias.network': 'Are you connected, and to your VPN?',
   'ssh.no-alias.written': 'Is it written right?',
@@ -510,13 +523,24 @@ export const en = {
   'ssh.broken.busy': 'Is the host too busy?',
   'ssh.broken.report': 'If it goes on, report a problem in Settings',
   'ssh.broken.more': 'Its answers stop, or are not what was asked for.',
-  'ssh.no-windows': 'Its WSL cannot start Windows programs',
-  'ssh.no-windows.interop': 'Is [interop] turned off in its /etc/wsl.conf?',
+  'ssh.no-windows': 'WSL cannot start it',
+  'ssh.no-windows.interop': 'Is [interop] off in the /etc/wsl.conf of the WSL?',
   'ssh.no-windows.mount': 'Is drive C: at /mnt/c?',
-  'ssh.no-powershell': 'PowerShell does not run there',
+  'ssh.no-powershell': 'No PowerShell there',
   'ssh.no-powershell.allowed': 'Is it restricted on that computer?',
   'ssh.unclear': 'ssh could not connect',
   'ssh.unclear.says': 'ssh says there what is wrong',
+
+  // Showing the Windows of a WSL that is read over SSH: as that is added, and in the options of its page. The memory is of
+  // that Windows
+  'windows.show.too': 'Show its Windows too',
+  'windows.show': 'Show its Windows',
+  // The same in the list of the hosts, by itself, for a screen reader
+  'windows.of': 'Show the Windows of {host}',
+  'windows.cost': 'About 150 MB of its RAM',
+  // Which host of the fleet it is, so that it is shown once
+  'windows.twin': 'It is {host}',
+  'windows.twin.local': 'It is this computer',
 
   // The page of a host
   'page.retry': 'Try again now',
@@ -525,6 +549,8 @@ export const en = {
   // With an icon for each in the place of the first three, which a screen reader has in words
   'page.parent': 'Temperature, power and battery, in {host}',
   'page.parent.short': 'In {host}',
+  'page.windows': 'Its Windows',
+  'page.wsl': 'Its WSL',
 
   // What explains a figure or a title, for whoever points at it and for a screen reader: what is in
   // sight is a word or two

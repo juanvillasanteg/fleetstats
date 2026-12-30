@@ -17,7 +17,6 @@ export default {
     'state.connecting': 'connexion',
     'state.online': 'en ligne',
     'state.offline': 'hors ligne',
-    'state.paused': 'en pause',
     'lost.stale': 'relevés interrompus',
     'lost.gone': 'ne répond plus',
     'unit.seconds': '{n} s',
@@ -64,7 +63,6 @@ export default {
     'status.lineNow': ' · maintenant {figures}',
     'status.lineLost': '{name} : {what} · dernier relevé : {summary}{now}',
     'status.lineState': '{name} : {state}',
-    'status.paused': 'Les machines appairées ne sont lues que lorsque FleetStats est ouvert (la surveillance en arrière-plan est désactivée).',
 
     // --- memory alerts (src/alerts.ts) ----------------------------------------------------------
     'alert.someMachine': 'Une machine appairée',
@@ -90,9 +88,6 @@ export default {
     'alert.otherDisk': 'L’un de ses disques est presque plein : {free} libres sur {total}',
 
     // --- the Orca CLI (src/cli.ts, src/poller.ts) -------------------------------------------------
-    'cli.notExe': 'Sous Windows, le chemin de la CLI dans les paramètres doit être un .exe, pas un script : {path}',
-    'cli.cannotRun': 'Le chemin de la CLI dans les paramètres ne peut pas être exécuté : {path}',
-    'cli.notFound': 'Orca CLI introuvable ; indiquez son chemin dans les paramètres de FleetStats',
     'cli.notSent': 'Ses relevés n’ont pas pu être envoyés à ce panneau',
     'cli.timedOut': '{command} a expiré',
     'cli.tooLarge': 'La sortie d’Orca CLI dépasse la limite',

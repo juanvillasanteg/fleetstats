@@ -119,7 +119,14 @@ small { font-size: 11px; font-weight: 400; color: var(--muted); }
 .layer.sheet { --page: color-mix(in srgb, var(--fg) 6%, var(--bg)); --card: color-mix(in srgb, var(--fg) 12%, var(--bg)); }
 /* In a light theme it is the other way round: the page is grey and the cards white. */
 .light .layer { --page: color-mix(in srgb, var(--fg) 6%, var(--bg)); --card: var(--bg); }
-.layer, .menu {
+/* What goes under another in the same card has a rule over it, which takes no room. In one line it is a little darker than
+   the card too, and all that is in it goes by that. How much is told by how light it is seen: the same share of the page is
+   plain over some backgrounds and nothing over others. A light card can be so near to its page that it is halfway there. */
+.layer { --band: lab(from var(--card) calc(l - 2.5) a b); }
+.light .layer { --band: color-mix(in lab, var(--page), var(--card)); }
+.beneath::after { content: ''; position: absolute; inset: 0 0 auto; height: 1px; background: var(--hair); }
+.beneath.line { --card: var(--band); background: var(--card); }
+.layer, .menu, .beneath {
   --hair: color-mix(in srgb, var(--fg) 12%, var(--card));
   --track: color-mix(in srgb, var(--fg) 11%, var(--card));
   --press: color-mix(in srgb, var(--fg) 4%, var(--card));

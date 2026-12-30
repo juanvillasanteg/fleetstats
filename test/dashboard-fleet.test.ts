@@ -1,7 +1,7 @@
 // Which machines there are, in what order and under what name, and their readings as series
 // (dashboard/src/model/fleet.ts and history.ts). Every value is invented.
 import { assert, describe, test } from 'orca/testing'
-import { arrange, label, modelName, parentOf, reordered, seriesOf } from '../dashboard/src/model/fleet.ts'
+import { beginsOf, computersOf, foldsOf, isGuest, isInLine, label, modelName, parentOf, reordered, seriesOf, turnedAll, turnedOne } from '../dashboard/src/model/fleet.ts'
 import { paceOf } from '../dashboard/src/model/history.ts'
 import type { HistoryColumns, MachineView } from '../src/model.ts'
 
@@ -12,6 +12,7 @@ const windows = machine('win', 'DESK-4', 'win32', { kind: 'local' })
 const wsl = machine('wsl', 'desk-4', 'linux')
 const box = machine('box', 'BOX', 'linux')
 const ids = (machines: MachineView[]): string => machines.map(({ id }) => id).join(' ')
+const arrange = (machines: MachineView[], order?: string[]): MachineView[] => computersOf(machines, order).flat()
 
 describe('a WSL and its Windows computer', () => {
   test('go by the same name, whatever its case', () => {
@@ -21,15 +22,98 @@ describe('a WSL and its Windows computer', () => {
     assert.equal(parentOf(wsl, [wsl, machine('b', 'desk-4', 'linux')]), null, 'another Linux machine of that name')
     assert.equal(parentOf(machine('c', null, 'linux'), [windows]), null, 'no name to go by')
   })
-  test('are listed together until the person puts them elsewhere', () => {
+  test('are one computer, whatever the order that the person gave them: the WSL goes where its Windows is', () => {
     assert.equal(ids(arrange([windows, box, wsl])), 'win wsl box')
-    assert.equal(ids(arrange([windows, box, wsl], ['wsl', 'box', 'win'])), 'wsl box win')
+    assert.equal(ids(arrange([windows, box, wsl], ['wsl', 'box', 'win'])), 'box win wsl')
+    assert.equal(ids(arrange([windows, box, wsl], ['wsl', 'win', 'box'])), 'win wsl box')
+    assert.deepEqual(computersOf([windows, box, wsl], ['box']).map(ids), ['win wsl', 'box'])
+  })
+  test('with several of them, they go under it as the person had them', () => {
+    const debian = machine('debian', 'desk-4', 'linux')
+    assert.deepEqual(computersOf([windows, wsl, box, debian]).map(ids), ['win wsl debian', 'box'])
+    assert.deepEqual(computersOf([windows, wsl, box, debian], ['debian', 'box', 'wsl', 'win']).map(ids), ['box', 'win debian wsl'])
+  })
+  test('a Windows that is only read through its WSL goes after it, and shows none of the hardware in its place', () => {
+    const own = machine('own', 'my-wsl', 'linux', { ssh: { problem: null, retryAt: null, windows: 'its' } })
+    const its = machine('its', 'TOWER', 'win32', { ssh: { problem: null, retryAt: null, only: true, wsl: 'own' } })
+    assert.equal(parentOf(own, [its, own]), its, 'whatever each of them calls itself')
+    assert.deepEqual(computersOf([box, its, own]).map(ids), ['box', 'own its'])
+    assert.deepEqual(computersOf([box, its, own], ['its', 'box', 'own']).map(ids), ['box', 'own its'])
+    assert.deepEqual([isGuest(own, [its, own]), isGuest(its, [its, own]), isGuest(wsl, [windows, wsl])], [false, false, true])
+  })
+  test('a WSL whose Windows turned out to be another host goes with that one', () => {
+    const own = machine('own', 'my-wsl', 'linux', { ssh: { problem: null, retryAt: null, windows: 'win' } })
+    assert.deepEqual(computersOf([own, windows, box]).map(ids), ['win own', 'box'])
+    assert.equal(isGuest(own, [own, windows]), true)
+  })
+})
+
+describe('a host that has not said yet what it calls itself', () => {
+  const last = (...computers: string[]) => computers.map((hosts) => hosts.split(' ').map((id) => ({ id })))
+  const nameless = (one: MachineView): MachineView => ({ ...one, host: { ...one.host, hostname: null, platform: null } }) as MachineView
+  const arranged = (machines: MachineView[], were: ReturnType<typeof last>, order: string[] = []): string[] => computersOf(machines, order, were).map(ids)
+  test('is where it was the last time: a WSL with its Windows, whichever of the two is still to say it', () => {
+    const were = last('win wsl', 'box')
+    assert.deepEqual(arranged([windows, box, nameless(wsl)], were), ['win wsl', 'box'])
+    const paired = { ...windows, kind: 'remote' } as MachineView
+    for (const there of [[nameless(paired), box, wsl], [paired, box, nameless(wsl)], [paired, box, wsl].map(nameless)]) assert.deepEqual(arranged(there, were, ['box', 'wsl', 'win']), ['box', 'win wsl'])
+  })
+  test('with several, all of them', () => {
+    const debian = machine('debian', 'desk-4', 'linux')
+    assert.deepEqual(arranged([windows, box, nameless(wsl), nameless(debian)], last('win debian wsl', 'box')), ['win wsl debian', 'box'])
+  })
+  test('goes by that name once it is known, and not by where it was', () => {
+    const renamed = machine('wsl', 'other', 'linux')
+    assert.deepEqual(arranged([windows, box, renamed], last('win wsl', 'box')), ['win', 'box', 'wsl'])
+    assert.deepEqual(arranged([windows, nameless(box), renamed], last('win wsl box')), ['win box', 'wsl'], 'though another there has not')
+  })
+  test('and by itself where it was so, or was not there', () => {
+    assert.deepEqual([arranged([windows, nameless(wsl)], last('win', 'wsl')), arranged([windows, nameless(wsl)], last('win')), arranged([windows, nameless(wsl)], [])], [['win', 'wsl'], ['win', 'wsl'], ['win', 'wsl']])
+    assert.deepEqual(arranged([nameless(wsl)], last('win wsl')), ['wsl'], 'its Windows is not there')
+  })
+  test('a WSL whose Windows turned out to be another host stays with that one until its own says that again, and there is no other', () => {
+    const own = nameless(machine('own', 'my-wsl', 'linux', { ssh: { problem: null, retryAt: null, windows: 'its' } }))
+    const its = nameless(machine('its', 'DESK-4', 'win32', { ssh: { problem: null, retryAt: null, only: true, wsl: 'own' } }))
+    assert.deepEqual(arranged([windows, box, own, its], last('win own', 'box')), ['win own', 'box'])
+    assert.deepEqual(arranged([windows, box, { ...own, host: { ...own.host, hostname: 'my-wsl' } }, its], last('win own', 'box')), ['win own', 'box'], 'also once the WSL has said it')
+    // It is another one after all, or the one that it was is not there.
+    const other = { ...its, host: { ...its.host, hostname: 'TOWER' } }
+    assert.deepEqual([arranged([windows, box, own, other], last('win own', 'box')), arranged([box, own, its], last('win own', 'box'))], [['win', 'box', 'own its'], ['box', 'own its']])
+  })
+  test('and one that is read through its WSL is with that one, wherever they were', () => {
+    const own = nameless(machine('own', 'my-wsl', 'linux', { ssh: { problem: null, retryAt: null, windows: 'its' } }))
+    const its = nameless(machine('its', 'TOWER', 'win32', { ssh: { problem: null, retryAt: null, only: true, wsl: 'own' } }))
+    assert.deepEqual([arranged([box, own, its], last('own its', 'box')), arranged([box, own, its], last('box own', 'its'))], [['box', 'own its'], ['box', 'own its']])
+  })
+})
+
+describe('which hosts are in one line', () => {
+  const own = machine('own', 'my-wsl', 'linux', { ssh: { problem: null, retryAt: null, windows: 'its' } })
+  const its = machine('its', 'TOWER', 'win32', { ssh: { problem: null, retryAt: null, only: true, wsl: 'own' } })
+  const all = [windows, wsl, own, its].map(beginsOf)
+  const inLine = (turned: string[]): string => all.filter((one) => isInLine(one, turned)).map(({ id }) => id).join(' ')
+  test('at first, only what comes with another; and each that the person has turned from that', () => {
+    assert.deepEqual([inLine([]), inLine(['its', 'wsl']), inLine(turnedOne([], 'win')), turnedOne(['a', 'win'], 'win')], ['its', 'wsl', 'win its', ['a']])
+    assert.equal(turnedOne(Array.from({ length: 200 }, (_, i) => `${i}`), 'win').length, 200, 'no more than there may be: some have left for good')
+  })
+  test('one button puts all of them so, and once there is none open it opens those that the person has added', () => {
+    const folded = ['win', 'wsl', 'own']
+    assert.deepEqual([[], ['win'], folded, [...folded, 'its']].map((turned) => foldsOf(all, turned)), ['close', 'close', 'open', 'close'])
+    // What only comes with another too, and it is not opened with them. Of one that is not there now nothing changes.
+    assert.deepEqual([turnedAll(all, ['gone', 'its', 'win']), turnedAll(all, [...folded, 'its']), turnedAll(all, ['gone', ...folded])], [['gone', ...folded], folded, ['gone']])
+    assert.equal(foldsOf([own, its].map(beginsOf), []), null, 'there is only one')
+    // Orca has up to 64, and as many can be read over SSH.
+    const many = Array.from({ length: 128 }, (_, i) => ({ id: `${i}` }))
+    const closed = turnedAll(many, [])
+    assert.deepEqual([many.filter((one) => isInLine(one, closed)).length, foldsOf(many, closed), turnedAll(many, closed)], [128, 'open', []])
   })
 })
 
 test('a saved order keeps working when machines come and go', () => {
   assert.equal(ids(arrange([windows, box], ['box', 'gone', 'win'])), 'box win', 'one that left')
   assert.equal(ids(arrange([windows, box, wsl], ['box', 'win'])), 'box win wsl', 'a new one, after the one it follows by default')
+  const more = machine('more', 'MORE', 'linux')
+  assert.equal(ids(arrange([windows, box, more, wsl], ['more', 'wsl', 'box', 'win'])), 'more box win wsl', 'the rest stay as they were')
   assert.equal(ids(arrange([windows, box], ['box'])), 'win box', 'a new first one')
   assert.equal(ids(arrange([windows, box], ['box', 'box', 'win'])), 'box win', 'an id written twice')
 })

@@ -4,7 +4,8 @@
 import { mount, untrack } from 'svelte'
 import { StatusBar, type StatusBarView } from '../../src/status-bar.ts'
 import type { Prefs } from '../src/data/prefs.ts'
-import { label } from '../src/model/fleet.ts'
+import { lastOf } from '../src/model/coming.ts'
+import { computersOf, label } from '../src/model/fleet.ts'
 import type { Part } from '../src/model/host.ts'
 import { partsOf } from '../src/model/page.ts'
 import App from '../src/ui/App.svelte'
@@ -15,10 +16,10 @@ import { readAddress, writeAddress, type Address } from './address.ts'
 import { fakeOrca } from './fake-orca.ts'
 import { realOrca, shell } from './real-orca.ts'
 import { SCENES } from './samples.ts'
-import { THEMES, type Theme } from './themes.ts'
+import { BACKGROUNDS, THEMES } from './themes.ts'
 
 /** What the bar can ask of the frame. */
-export type Asked = { theme: Theme; prefs: Partial<Prefs> }
+export type Asked = Pick<Address, 'theme' | 'background'> & { prefs: Partial<Prefs> }
 /** What the frame tells the bar: what is open and chosen, and what there is to open. */
 export type Told = { prefs: Prefs; settings: Address['settings']; hosts: { id: string; name: string; parts: { part: Part; name: string }[] }[] }
 
@@ -27,17 +28,17 @@ export type InBar = { item: StatusBarView }
 
 const address = readAddress(location.search)
 
-function dress(theme: Theme): void {
-  address.theme = theme
+function dress({ theme, background }: Pick<Address, 'theme' | 'background'>): void {
+  Object.assign(address, { theme, background })
   const root = document.documentElement
   root.classList.remove('dark', 'light')
   root.classList.add(theme)
-  for (const [name, value] of Object.entries(THEMES[theme])) root.style.setProperty(`--orca-${name}`, value)
+  for (const [name, value] of Object.entries(BACKGROUNDS.get(background ?? '')?.tokens ?? THEMES[theme])) root.style.setProperty(`--orca-${name}`, value)
 }
-dress(address.theme)
+dress(address)
 
 // The panel remembers what the address says, and the browser nothing: two tabs do not mix.
-if (address.scene !== 'real') address.prefs.hosts = SCENES[address.scene](Date.now()).length
+if (address.scene !== 'real') address.prefs.last = lastOf(computersOf(SCENES[address.scene](Date.now()), address.prefs.order), () => 'graphs')
 Object.defineProperty(window, 'localStorage', { value: { getItem: () => JSON.stringify(address.prefs), setItem() {} } })
 const { scene, live, power, broken, wait, over, aliases, settings, refuses, links } = address
 const orca = scene === 'real' ? realOrca({ ...settings }) : { ...fakeOrca({ scene, live, broken, wait, settings, refuses, ssh: address.try ?? 'same', ...(power && { power }), ...(aliases && { aliases: [] }) }).orca, shell: links ? shell : undefined }
@@ -105,6 +106,6 @@ $effect.root(() => {
 })
 addEventListener('message', ({ origin, source, data }: MessageEvent<Asked>) => {
   if (origin !== location.origin || source !== parent || parent === window) return
-  dress(data.theme)
+  dress(data)
   panel.choose(data.prefs)
 })

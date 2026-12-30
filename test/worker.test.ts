@@ -13,7 +13,7 @@ import type { JsonValue, OrcaWorkerApi } from 'orca/worker'
 import type { CommandResult } from '../src/cli.ts'
 import { diagnosticsFor, envelope, FakeCli, FakeTime, flush, gaps, isDiag, localSample, okResult } from './helpers.ts'
 
-function fakeDeps(time: FakeTime, cli: FakeCli, override: { cliPath?: string | null; platform?: string; more?: Partial<MonitorDeps> } = {}): MonitorDeps {
+function fakeDeps(time: FakeTime, cli: FakeCli, override: { platform?: string; more?: Partial<MonitorDeps> } = {}): MonitorDeps {
   let reading = 0
   let last: ReturnType<typeof localSample> | null = null
   return {
@@ -30,10 +30,7 @@ function fakeDeps(time: FakeTime, cli: FakeCli, override: { cliPath?: string | n
       },
       latest: () => last
     },
-    resolveCli: (cliPath) =>
-      cliPath === '/bad/orca'
-        ? { path: null, source: 'setting', tried: [cliPath], error: 'The CLI path in settings cannot be run: /bad/orca' }
-        : { path: override.cliPath ?? '/fake/orca', source: 'bundled', tried: [], error: null },
+    resolveCli: () => ({ path: '/fake/orca', source: 'bundled', tried: [], error: null }),
     createRunner: () => ({ run: cli.run, stop: () => {} }),
     localName: () => 'this-desktop',
     runId: () => 'cafe01',
@@ -435,10 +432,6 @@ test('reads settings, and follows a change', async () => {
   await t.settle()
   assert.equal(t.monitor().settings().slowIntervalMs, 45_000)
   assert.equal(t.monitor().poller.intervalMs(), 45_000)
-  await t.orca().settings.set('cliPath', '/bad/orca')
-  await t.settle()
-  const snap = (await t.mounted.request('fleet.snapshot')) as FleetSnapshot
-  assert.match(snap.cli.error ?? '', /cannot be run/)
   assert.deepEqual(t.mounted.refusals, [])
   await t.mounted.deactivate()
 })
@@ -523,7 +516,7 @@ describe('while Orca does not say the settings', () => {
 })
 
 test('a host that had its readings off before the manifest had no settings has them off', async () => {
-  const t = await mount({ language: 'auto', statusBar: 'local', slowIntervalSeconds: 60, cliPath: '', beacon: false, backgroundMonitoring: true, memoryAlerts: true })
+  const t = await mount({ language: 'auto', statusBar: 'local', slowIntervalSeconds: 60, beacon: false, memoryAlerts: true })
   await runFor(t, 31_000)
   assert.deepEqual(t.mounted.logs.filter((line) => line.startsWith(BEACON_PREFIX)), [])
   await t.mounted.deactivate()
@@ -538,27 +531,13 @@ test('a host whose setting for its readings makes no sense publishes none', asyn
   }
 })
 
-describe('where a person says that the command of Orca is', () => {
+describe('the command of Orca', () => {
   const written = '/home/ana/secret-project/bin/orca'
 
-  test('is said in the panel when it cannot be run, and never in the log, which paired computers read', async () => {
-    const cannot = (cliPath: string | null) => (cliPath ? { path: null, source: 'setting', tried: [cliPath], error: `The CLI path in settings cannot be run: ${cliPath}` } : { path: '/fake/orca', source: 'bundled', tried: [], error: null })
-    for (const isThere of [true, false]) {
-      const t = await mount(isThere ? { cliPath: written } : {}, undefined, { more: () => ({ resolveCli: cannot }) })
-      if (!isThere) await t.orca().settings.set('cliPath', written)
-      await runFor(t, 6_000)
-      const { cli } = (await t.mounted.request('fleet.snapshot')) as FleetSnapshot
-      assert.ok(cli.error?.includes(written))
-      const lines = t.mounted.logs.filter((line) => /command of Orca/.test(line))
-      assert.deepEqual([lines, t.mounted.logs.some((line) => line.includes('secret-project'))], [['fleetstats: the command of Orca that is written in the settings cannot be run'], false])
-      await t.mounted.deactivate()
-    }
-  })
-
-  test('nor is it there when it runs and fails, in what the system or the command say of that', async () => {
+  test('is never said to be where it is in the log, which paired computers read, when it fails', async () => {
     const failures: CommandResult[] = [{ ...okResult(''), spawnError: `spawn ${written} EACCES` }, { ...okResult(''), code: 1, stderr: `${written}: line 3: node: command not found` }]
     for (const [i, failure] of failures.entries()) {
-      const t = await mount({ cliPath: written })
+      const t = await mount()
       t.cli.respond = () => failure
       // For the hosts to be asked for again.
       await runFor(t, 61_000)
@@ -569,10 +548,11 @@ describe('where a person says that the command of Orca is', () => {
     }
   })
 
-  test('what is not found by itself is said in the log too, for it has nothing of the person', async () => {
-    const t = await mount({}, undefined, { more: () => ({ resolveCli: () => ({ path: null, source: null, tried: [], error: 'Could not find the Orca CLI' }) }) })
+  test('is said in the log when it is not found, and in what the panel is told', async () => {
+    const t = await mount({}, undefined, { more: () => ({ resolveCli: () => ({ path: null, source: null, tried: [], error: 'Orca CLI not found' }) }) })
     await t.settle()
-    assert.ok(t.mounted.logs.some((line) => line.includes('Could not find the Orca CLI')))
+    assert.ok(t.mounted.logs.some((line) => line.includes('Orca CLI not found')))
+    assert.equal(((await t.mounted.request('fleet.snapshot')) as FleetSnapshot).cli.error, 'Orca CLI not found')
     await t.mounted.deactivate()
   })
 })
@@ -593,10 +573,6 @@ test('says which Orca this is, asked of its command once and only when a panel w
   assert.deepEqual([await about(), asked()], [{ orca: null }, 2])
   says(version('1.4.300'))
   assert.deepEqual([await about(), await about(), asked()], [{ orca: '1.4.300' }, { orca: '1.4.300' }, 3])
-  says(version('1.4.301'))
-  await t.orca().settings.set('cliPath', '/another/orca')
-  await t.settle()
-  assert.deepEqual([await about(), asked()], [{ orca: '1.4.301' }, 4], 'that is of another command')
   await t.mounted.deactivate()
 })
 
@@ -756,27 +732,6 @@ test('a status bar unavailable for two minutes stops slow polling, but not the b
   await t.mounted.request('fleet.heartbeat')
   await t.settle()
   assert.ok(t.cli.calls.length > callsAtHeadless, 'an open panel still polls')
-  await t.mounted.deactivate()
-})
-
-test('with background monitoring off, a machine only publishes its beacon until a panel opens', async () => {
-  const t = await mount({ backgroundMonitoring: false })
-  assert.equal(t.monitor().settings().backgroundMonitoring, false)
-  await runFor(t, 300_000)
-  assert.equal(t.cli.calls.length, 0, 'no CLI calls with no panel open')
-  assert.ok(t.mounted.logs.filter((line) => line.startsWith(BEACON_PREFIX)).length >= 59, 'the beacon keeps going')
-  await t.mounted.request('fleet.heartbeat')
-  await t.settle()
-  assert.ok(t.cli.count((a) => a[0] === 'diagnostics' && a.includes('env-a')) >= 1, 'an open panel reads every machine')
-  await runFor(t, 30_000) // the panel closes: fast mode lingers 15 s, then nothing
-  const afterPanel = t.cli.calls.length
-  await runFor(t, 300_000)
-  assert.equal(t.cli.calls.length, afterPanel)
-  const status = t.host.callsOf('statusBar.update') as { text: string; tooltip: string }[]
-  const last = status[status.length - 1]!
-  // (The fake sampler's CPU climbs with every reading, so this computer's own level varies.)
-  assert.ok(!/Build Box/.test(last.text) && !/Build Box/.test(last.tooltip), 'paired machines are not summed up from stale readings')
-  assert.match(last.tooltip, /background monitoring is off/)
   await t.mounted.deactivate()
 })
 

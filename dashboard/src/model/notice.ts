@@ -30,8 +30,8 @@ export function awaitedOf(view: FleetView | null): string {
 
 /** What is wrong with a view that has hosts to show, the most serious first. */
 function missingFrom(view: FleetReadyView): string | null {
-  const cli = view.cli?.error ?? view.cli?.runError
   if (view.error) return say('fleet.error', { error: view.error })
-  if (cli) return say('fleet.cli', { error: cli })
+  if (view.cli?.error) return say('fleet.cli.missing')
+  if (view.cli?.runError) return say('fleet.cli', { error: view.cli.runError })
   return view.omitted ? say('fleet.omitted', { count: view.omitted }) : null
 }

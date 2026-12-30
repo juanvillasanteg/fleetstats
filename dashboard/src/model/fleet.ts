@@ -4,6 +4,7 @@ import { GAP_MS, MINUTE_MS } from '../../../src/history.ts'
 import { givenName, label, ownName } from '../../../src/host-label.ts'
 import { endsAt, known, newestIn, NOTHING, type Series } from '../charts/slots.ts'
 import { cutAt, endOf, type Past } from '../data/past.ts'
+import type { Last } from '../data/prefs.ts'
 import { say } from '../text/index.ts'
 
 /** A host as the worker tells of it and, while a longer time than its half hour is looked at, what there was
@@ -37,23 +38,95 @@ export function nameToKeep(written: string, called: string | undefined, own: str
 export const inOrca = (machine: MachineView, known: boolean): string | null =>
   known && machine.kind === 'remote' && !machine.ssh?.only && label(machine) !== machine.name ? say('host.inOrca', { name: machine.name }) : null
 
-type Placed = Pick<MachineView, 'id' | 'host'>
+type Placed = Pick<MachineView, 'id' | 'host' | 'ssh'>
 
-/** The Windows computer in the fleet that `machine` is the WSL of, or null: a Linux machine with
- *  the name of a Windows one, since WSL takes Windows' name. What it reads of the hardware is
- *  that computer's, which shows it already. */
+/** The Windows computer in the fleet that `machine` is the WSL of, or null: the one that is read through it, the one
+ *  that this turned out to be or, for a Linux machine, one of its name, since WSL takes Windows' name. */
 export function parentOf<M extends Placed>(machine: Placed, machines: readonly M[]): M | null {
-  const name = machine.host.hostname?.toLowerCase()
-  if (!name || machine.host.platform !== 'linux') return null
-  return machines.find((other) => other.id !== machine.id && other.host.platform === 'win32' && other.host.hostname?.toLowerCase() === name) ?? null
+  const linked = machines.find(({ id, ssh }) => id === machine.ssh?.windows || (ssh?.wsl !== undefined && ssh.wsl === machine.id))
+  if (linked) return linked
+  return machine.host.platform === 'linux' ? windowsNamed(machine.host.hostname, machines) : null
+}
+/** The Windows that calls itself so, or null. */
+export const windowsNamed = <M extends Placed>(name: string | null, machines: readonly M[]): M | null =>
+  (name && machines.find(({ host }) => host.platform === 'win32' && host.hostname?.toLowerCase() === name.toLowerCase())) || null
+
+/** The WSL that a Windows is read through, or null for any other host. */
+export const throughOf = <M extends Placed>(machine: Placed, machines: readonly M[]): M | null => machines.find(({ id }) => id === machine.ssh?.wsl) ?? null
+
+/** Whether the person has added it, and it does not only come with another one: that is a Windows read through its WSL. */
+export const isAdded = ({ ssh }: Pick<MachineView, 'ssh'>): boolean => ssh?.wsl === undefined
+
+/** A host as it begins on the overview: open, or in one line if it only comes with another (`hangs`). */
+export type Begins = { id: string; hangs?: boolean }
+export const beginsOf = (machine: Pick<MachineView, 'id' | 'ssh'>): Begins => ({ id: machine.id, hangs: !isAdded(machine) })
+/** Whether it is in one line there: as it begins, until the person turns it (`turned`: the ids of those). */
+export const isInLine = ({ id, hangs = false }: Begins, turned: readonly string[]): boolean => turned.includes(id) !== hangs
+
+/** Of how many hosts something is kept: Orca has up to 64, as many can be read over SSH and each may bring its Windows. */
+export const HOSTS_MAX = 200
+/** `turned` once this host is opened or put in one line. Those that left for good are among them, up to so many. */
+export const turnedOne = (turned: readonly string[], id: string): string[] => (turned.includes(id) ? turned.filter((one) => one !== id) : [...turned, id]).slice(-HOSTS_MAX)
+
+/** What one button does to all of them: it puts them in one line or, once there is none open, opens those that the person
+ *  has added. Null when there are not several of these. */
+export function foldsOf(hosts: readonly Begins[], turned: readonly string[]): 'close' | 'open' | null {
+  if (hosts.filter(({ hangs }) => !hangs).length < 2) return null
+  return hosts.every((host) => isInLine(host, turned)) ? 'open' : 'close'
+}
+/** `turned` once it has done that. What only comes with another is in one line after both, as it begins. */
+export function turnedAll(hosts: readonly Begins[], turned: readonly string[]): string[] {
+  const gone = turned.filter((id) => !hosts.some((host) => host.id === id))
+  const added = hosts.filter(({ hangs }) => !hangs).map(({ id }) => id)
+  return (foldsOf(hosts, turned) === 'open' ? gone : [...gone, ...added]).slice(-HOSTS_MAX)
 }
 
-/** The machines as they are listed: in the person's `order` (ids), and one it does not name after
- *  the machine it follows by default, which for a WSL is its Windows computer. */
-export function arrange<M extends Placed>(machines: readonly M[], order: readonly string[] = []): M[] {
-  const natural: M[] = []
-  for (const machine of machines) if (!parentOf(machine, machines)) natural.push(machine, ...machines.filter((guest) => parentOf(guest, machines) === machine))
-  return ordered(natural, order)
+/** Whether it is a WSL whose Windows the person has added too: what it reads of the hardware is that computer's, which
+ *  shows it already. */
+export function isGuest(machine: Placed, machines: readonly Placed[]): boolean {
+  const parent = parentOf(machine, machines)
+  return parent !== null && isAdded(parent)
+}
+
+/** Which one of them the computer of each machine goes by: its Windows, or itself. One that has not said yet what it calls
+ *  itself is with those that it was with the last time: until then nobody knows which its Windows is. So is a WSL whose
+ *  own Windows, read through it, was not there then: it had turned out to be another host, and until it says so again it is
+ *  left out. */
+function computerOfEach<M extends Placed>(machines: readonly M[], last: Last): Map<M, M> {
+  const computers = new Map(machines.map((machine) => [machine, parentOf(machine, machines) ?? machine]))
+  const isNameless = ({ host }: M): boolean => host.hostname === null
+  if (!machines.some(isNameless)) return computers
+  const byId = new Map(machines.map((machine) => [machine.id, machine]))
+  const were = new Set(last.flat().map(({ id }) => id))
+  for (const known of last) {
+    const [first, ...others] = known.flatMap(({ id }) => byId.get(id) ?? [])
+    if (!first) continue
+    for (const other of others) {
+      const own = computers.get(other)!
+      if (!(own === other ? isNameless(first) || isNameless(other) : isNameless(own) && !were.has(own.id))) continue
+      if (own !== other) computers.delete(own)
+      for (const [machine, computer] of computers) if (computer === own) computers.set(machine, computers.get(first)!)
+    }
+  }
+  return computers
+}
+
+/** The machines by the computer that they are of, a Windows with its WSLs. In each one, first those that the person has
+ *  added, the Windows before the others, and then what comes with them. The computers go in the person's `order` (ids) by
+ *  the first of theirs, and what that does not name goes after what it follows by default. `last`: how they were the last
+ *  time. A Windows that then was another of these is left out until it is told which. */
+export function computersOf<M extends Placed>(machines: readonly M[], order: readonly string[] = [], last: Last = []): M[][] {
+  const computerOf = computerOfEach(machines, last)
+  const isFirst = (machine: M): boolean => computerOf.get(machine) === machine
+  const natural = machines.filter(isFirst).flatMap((machine) => [machine, ...machines.filter((guest) => guest !== machine && computerOf.get(guest) === machine)])
+  const listed = ordered(natural, order)
+  const computers = new Map<M, M[]>()
+  for (const machine of listed) {
+    const computer = computerOf.get(machine)!
+    computers.set(computer, [...(computers.get(computer) ?? []), machine])
+  }
+  const rank = (machine: M): number => (!isAdded(machine) ? 2 : isFirst(machine) ? 0 : 1)
+  return [...computers.values()].map((own) => own.sort((a, b) => rank(a) - rank(b))).sort(([a], [b]) => listed.indexOf(a!) - listed.indexOf(b!))
 }
 
 /** `all` as in `order` (ids), and one that it does not name after the one it follows there. */
@@ -216,8 +289,9 @@ export function userAndSystemOf(machine: Machine, { period, now }: Pick<Fleet, '
 
 export type System = 'mac' | 'windows' | 'linux'
 const SYSTEMS: ReadonlyMap<unknown, System> = new Map([['darwin', 'mac'], ['win32', 'windows'], ['linux', 'linux']])
-/** The system of a host, which goes before its name as an icon; null where it is not known. */
-export const systemOf = ({ host }: Pick<MachineView, 'host'>): System | null => SYSTEMS.get(host.platform) ?? null
+/** The system of a host, which goes before its name as an icon; null where it is not known. What is read through a WSL is
+ *  its Windows, before anything of it has been read too. */
+export const systemOf = ({ host, ssh }: Pick<MachineView, 'host' | 'ssh'>): System | null => (isAdded({ ssh }) ? (SYSTEMS.get(host.platform) ?? null) : 'windows')
 
 /** That of this computer. */
 export function localSystem(machines: readonly Pick<MachineView, 'kind' | 'host'>[]): System | null {
@@ -228,7 +302,13 @@ export function localSystem(machines: readonly Pick<MachineView, 'kind' | 'host'
 /** What kind of host it is, for beside its name. Of one with nothing else to say, its icon is enough. */
 export function tagOf(machine: MachineView, machines: readonly MachineView[]): string {
   const parent = parentOf(machine, machines)
-  const wsl = parent ? say('host.tag.wsl', { host: label(parent) }) : machine.host.wsl && say('host.tag.wsl.alone')
+  if (!isAdded(machine)) {
+    // Orca may not have said yet that it has that one.
+    const through = throughOf(machine, machines)
+    return through ? say('host.tag.through', { host: label(through) }) : say('host.tag.throughWsl')
+  }
+  // One that is only read through it is called by nothing that says which it is.
+  const wsl = parent && isAdded(parent) ? say('host.tag.wsl', { host: label(parent) }) : (parent || machine.host.wsl) && say('host.tag.wsl.alone')
   if (machine.kind === 'local') return [say('host.tag.local'), wsl].filter(Boolean).join(', ')
   return wsl || (systemOf(machine) ? '' : say('host.tag.remote'))
 }

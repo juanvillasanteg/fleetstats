@@ -6,9 +6,9 @@ import { repository, version } from '../../../orca-plugin.json'
 import { CORE_STEP_MS } from '../../../src/core-history.ts'
 import { HISTORY_WINDOW_MS } from '../../../src/history.ts'
 import type { Adapter, DayTotals, SshSetup } from '../../../src/model.ts'
-import { changesIn, leftOut, settingsIn, type Settings } from '../../../src/settings.ts'
+import { changesIn, settingsIn, type Settings } from '../../../src/settings.ts'
 import { barOf, barWrites, type Bar } from '../../../src/status-bar-shows.ts'
-import { renamed, type FleetReadyView, type FleetView } from '../data/binding.ts'
+import { renamed, withWindows, type Amend, type FleetReadyView, type FleetView } from '../data/binding.ts'
 import { coreHistory } from '../data/cores.ts'
 import { gpuHistory } from '../data/gpus.ts'
 import { openFeed, type Feed, type FrameOrca } from '../data/feed.ts'
@@ -16,11 +16,12 @@ import { keptLine, type Kept, type KeptLine } from '../data/kept.ts'
 import { CORE_MINUTES, GPU_MINUTES, MINUTES, pastKeeper, type Past, type PastKeeper } from '../data/past.ts'
 import { openLink } from '../data/links.ts'
 import { loadPrefs, savePrefs, storeOf, type Place, type Prefs } from '../data/prefs.ts'
-import { sshLine, type SshLine } from '../data/ssh.ts'
-import { comingOf, withRoom, type Room } from '../model/coming.ts'
+import { sshLine, type Done, type SshLine } from '../data/ssh.ts'
+import { awaitedShape, comingOf, lastOf, withRoom, type Computer, type Room } from '../model/coming.ts'
 import { isOnBattery, isSaving, paceFor } from '../model/energy.ts'
-import { arrange, reordered, type Fleet, type Machine } from '../model/fleet.ts'
-import { cardOf, type Card, type Part } from '../model/host.ts'
+import { beginsOf, computersOf, foldsOf, isInLine, reordered, turnedAll, turnedOne, type Fleet, type Machine } from '../model/fleet.ts'
+import { cardOf, shapeOf, type Card, type Part, type Shape } from '../model/host.ts'
+import { lineOf, type Line } from '../model/line.ts'
 import { moreOf, type More } from '../model/add.ts'
 import { awaitedOf, isKnown, isListed, isWaiting, noticeOf, type Notice } from '../model/notice.ts'
 import { rowsOf, type HostRow } from '../model/hosts.ts'
@@ -43,10 +44,14 @@ const PROCESSES_MS = 1_000
 /** For how many times that it would have been asked for a list of processes is still taken for how the host is. */
 const LIST_TIMES = 3
 
-/** Every host's card, the same with room for those that are still to come, what is said over them and of
- *  these, and the time the graphs end at and cover. `adds`: another can be added after them. `soon`: only its room is
- *  there while they are on their way, for the cards not to move when it comes. `alone`: there is one host, however it is. */
-export type Overview = { cards: Card[]; list: (Card | Room)[]; adds: { alone: boolean; soon: boolean } | null; notice: Notice | null; said: string; now: number; period: number }
+/** A host as its card shows it and, while it is in one line, as that says it. `shape`: what there is of it or, on its way,
+ *  what there will be. */
+export type Shown = { id: string; card: Card; shape: Shape; line: Line | null }
+/** The hosts by their computers, with room for those that are still to come, what is said over them and of these, and the
+ *  time the graphs end at and cover. `whole`: all have come. `folds`: what the button for all of them does (foldsOf).
+ *  `adds`: another can be added after them. `soon`: only its room is there while they are on their way, for the cards not
+ *  to move when it comes. `alone`: there is one host, however it is. */
+export type Overview = { computers: Computer<Shown | Room>[]; whole: boolean; folds: 'close' | 'open' | null; adds: { alone: boolean; soon: boolean } | null; notice: Notice | null; said: string; now: number; period: number }
 
 export class Panel {
   #store = storeOf(window)
@@ -57,8 +62,6 @@ export class Panel {
   readonly #line: KeptLine
   #kept: Kept = $state.raw({ values: {}, all: false })
   kept: Partial<Settings> = $derived(settingsIn(this.#kept.values, this.#kept.all))
-  /** Where the command of Orca is said to be, when that is not accepted. */
-  leftOut: string | null = $derived(leftOut(this.#kept.values))
   /** What there is in the status bar, which is several of them; null while Orca does not say. */
   bar: Bar | null = $derived(this.#kept.all ? barOf(this.#kept.values) : null)
   prefs: Prefs = $state(loadPrefs(this.#store))
@@ -96,6 +99,8 @@ export class Panel {
   fahrenheit: boolean | null = $derived(this.kept.fahrenheit ?? this.#ready?.fahrenheit ?? null)
   #onBattery = $state(false)
   saving = $derived(isSaving(this.prefs.saving, this.#onBattery))
+  /** A plain copy, because it is looked through for each host with every reading. */
+  #turned: readonly string[] = $derived([...this.prefs.turned])
   /** How often what is on screen is read, asked for and drawn, ms. */
   pace = $derived(paceFor(this.prefs.rate, this.saving))
   /** Whether that is slower than this computer and its paired hosts are read: each time there is more than one reading. */
@@ -109,12 +114,13 @@ export class Panel {
   #minutes = pastKeeper({ ...MINUTES, ask: (id, asked) => this.#feed.minutes(id, asked) }, this.#recall)
   #coreMinutes = pastKeeper({ ...CORE_MINUTES, ask: (id, asked) => this.#feed.coreMinutes(id, asked) }, this.#recall)
   #gpuMinutes = pastKeeper({ ...GPU_MINUTES, ask: (id, asked) => this.#feed.gpuMinutes(id, asked) }, this.#recall)
-  machines: Machine[] = $derived.by(() => {
-    const machines = this.#ready ? arrange(this.#ready.machines, this.prefs.order) : []
-    if (!this.#long) return machines
+  #computers: Machine[][] = $derived.by(() => {
+    const computers = this.#ready ? computersOf(this.#ready.machines, this.prefs.order, this.prefs.last) : []
+    if (!this.#long) return computers
     void this.#recalled
-    return machines.map((machine) => ({ ...machine, past: this.#minutes.of(machine.id, this.now - this.#period, this.now) }))
+    return computers.map((machines) => machines.map((machine) => ({ ...machine, past: this.#minutes.of(machine.id, this.now - this.#period, this.now) })))
   })
+  machines: Machine[] = $derived(this.#computers.flat())
   /** Where a problem is reported. */
   report = $derived(reportAddress(repository, version, this.#orcaVersion, this.machines))
   fleet: Fleet = $derived({
@@ -127,15 +133,20 @@ export class Panel {
   })
   /** Whether Orca has said which hosts it has: until then, none is said to be missing. */
   listed = $derived(isListed(this.view))
+  /** What has been chosen for the Windows of each WSL and is still on its way. */
+  #showing: ReadonlyMap<string, { on: boolean; done: Promise<Done> }> = $state.raw(new Map())
+  /** The same, for all that says whether it is shown to be so at once. */
+  asked: ReadonlyMap<string, boolean> = $derived(new Map([...this.#showing].map(([id, { on }]) => [id, on])))
   /** Every host as the settings list it. */
-  hosts: HostRow[] = $derived(rowsOf(this.machines, this.now, this.listed ? this.chosen : []))
+  hosts: HostRow[] = $derived(rowsOf(this.machines, this.now, this.listed ? this.chosen : [], this.asked))
   /** Whether it has ever said it, also when it cannot say it again just now. */
   known = $derived(isKnown(this.view))
   /** For Orca to say which hosts it has. A worker of an earlier version never does. */
   wait = new Wait().begin({ limited: false })
   #waiting = $derived(this.wait.age !== null && isWaiting(this.view))
-  /** How many hosts are still on their way. */
-  coming = $derived(this.#waiting ? comingOf(this.view, this.prefs.hosts) : 0)
+  /** The hosts that are still on their way, and how many. */
+  #toCome = $derived(this.#waiting ? comingOf(this.view, this.prefs.last) : [])
+  coming = $derived(this.#toCome.length)
   /** What is said of them to who cannot see their empty cards. */
   awaited = $derived(awaitedOf(this.view))
   /** For the first readings of each host that has none. */
@@ -266,16 +277,41 @@ export class Panel {
   /** The overview is left as it was while a page, the settings or the panel of a component cover it, a card is in the air
    *  or a menu of ways is open on it, for nothing to move from under the pointer. */
   still = $derived(Boolean(this.page || this.comingPage || this.settings || this.place || this.held || this.#isChoosing))
-  #drawn: Overview = { cards: [], list: [], adds: null, notice: null, said: '', now: 0, period: 0 }
+  #drawn: Overview = { computers: [], whole: true, folds: null, adds: null, notice: null, said: '', now: 0, period: 0 }
   overview: Overview = $derived.by(() => {
     if (this.still) return this.#drawn
-    const cards = this.machines.map((machine) => cardOf(machine, this.fleet, this.#waits.get(machine.id)?.age))
+    const there = this.#computers.map((machines) => ({ id: machines[0]!.id, hosts: machines.map((machine) => this.#shown(machine)) }))
     const said = this.coming && this.wait.age === 'late' ? this.awaited : ''
-    const list = withRoom(cards, this.prefs.order, this.coming, this.wait.age)
-    const adds = this.known || (this.#waiting && list.length) ? { alone: list.length === 1 && !this.#ready?.omitted, soon: !this.known } : null
-    this.#drawn = { cards, list, adds, notice: this.coming ? null : noticeOf(this.view), said, now: this.now, period: this.#period }
+    const computers = this.coming ? withRoom(there, this.prefs.last, this.#turned, this.wait.age) : there
+    const count = computers.reduce((sum, { hosts }) => sum + hosts.length, 0)
+    const adds = this.known || (this.#waiting && count) ? { alone: count === 1 && !this.#ready?.omitted, soon: !this.known } : null
+    this.#drawn = { computers, whole: !this.coming, folds: foldsOf(this.#hosts, this.#turned), adds, notice: this.coming ? null : noticeOf(this.view), said, now: this.now, period: this.#period }
     return this.#drawn
   })
+
+  #shown(machine: Machine): Shown {
+    const card = cardOf(machine, this.fleet, this.#waits.get(machine.id)?.age)
+    const shape = card.coming ? awaitedShape(this.prefs.last, machine.id) : shapeOf(card)
+    return { id: machine.id, card, shape, line: isInLine(beginsOf(machine), this.#turned) ? lineOf(card) : null }
+  }
+
+  /** Those that are still to come too: the button for all of them does it to their rooms, and so to them. */
+  #hosts = $derived([...this.machines.map(beginsOf), ...this.#toCome])
+  /** Opens a host that is in one line, or puts it in one. */
+  turn(id: string): void {
+    this.choose({ turned: turnedOne(this.#turned, id) })
+  }
+  /** Does what the button for all of them says. */
+  turnAll(): void {
+    this.choose({ turned: turnedAll(this.#hosts, this.#turned) })
+  }
+  /** Keeps how the hosts are, for as many to be waited for the next time, each where it is and as tall as it is. */
+  #remember(): void {
+    // By what is drawn, which is as it was while something covers it: that is not worked out again for this.
+    const drawn = new Map(this.overview.computers.flatMap(({ hosts }) => hosts.map(({ id, shape }) => [id, shape])))
+    const last = lastOf(this.#computers, (id) => drawn.get(id) ?? awaitedShape(this.prefs.last, id))
+    if (JSON.stringify(last) !== JSON.stringify(this.prefs.last)) this.choose({ last })
+  }
 
   constructor(orca: FrameOrca) {
     this.#orca = orca
@@ -294,13 +330,16 @@ export class Panel {
         this.#onBattery = isOnBattery(view.machines, this.#onBattery)
         this.#feed.watch(this.#watching())
       }
-      if (isListed(view)) this.#forget()
+      if (isListed(view)) {
+        this.#forget()
+        this.#remember()
+      }
       if (back && this.naming !== null) this.#awaitProcesses()
     })
   }
 
   /** Before `view` is shown, waits for what it says that is still to come: which hosts there are, and
-   *  the first readings of each. How many there are is kept, for as many to be waited for the next time. */
+   *  the first readings of each. */
   #expect(view: FleetView): void {
     // The first ones take the place of the shapes that there were until Orca said that it has them.
     const late = this.wait.age === 'late'
@@ -318,12 +357,15 @@ export class Panel {
     }
     if (isWaiting(view)) this.wait.begin({ limited: view.ready })
     else this.wait.end()
-    if (isListed(view) && view.machines.length !== this.prefs.hosts) this.choose({ hosts: view.machines.length })
   }
 
-  /** Puts the hosts that were as in `before` as in `after`. */
+  /** Puts the computers that were as in `before` as in `after`, each by the id of one of its hosts: the first that it had
+   *  when its card was taken. Its Windows may have come since. */
   reorder(before: readonly string[], after: readonly string[]): void {
-    this.choose({ order: reordered(this.prefs.order, before, after) })
+    const computers = (ids: readonly string[]): Machine[][] => ids.flatMap((id) => this.#computers.filter((machines) => machines.some((machine) => machine.id === id)))
+    const hostsOf = (ids: readonly string[]): string[] => [...new Set(computers(ids))].flatMap((machines) => machines.map(({ id }) => id))
+    this.choose({ order: reordered(this.prefs.order, hostsOf(before), hostsOf(after)) })
+    if (this.listed) this.#remember()
   }
 
   /** What was open the last time and is not on screen will not open by itself any more: Orca does not
@@ -418,11 +460,36 @@ export class Panel {
     if ((await this.#ssh.join(id)) === null && this.prefs.page === paired) this.open({ page: id })
   }
 
+  /** Shows the Windows of a WSL too, or no more, once what was chosen before for it has been answered to. */
+  async showWindows(id: string, on: boolean): Promise<Done> {
+    const before = this.#showing.get(id)?.done
+    const own = { on, done: (async () => { await before; return this.#showWindows(id, on) })() }
+    this.#showing = new Map(this.#showing).set(id, own)
+    const done = await own.done
+    // Something else has been chosen in its place since: what came of this one is nothing to anybody.
+    if (this.#showing.get(id) !== own) return 'done'
+    this.#showing = new Map([...this.#showing].filter(([other]) => other !== id))
+    return done
+  }
+  async #showWindows(id: string, on: boolean): Promise<Done> {
+    const done = await this.#ssh.showWindows(id, on)
+    if (done === 'done') {
+      const change: Amend = (machines) => withWindows(machines, id, on)
+      this.#feed.amend(change)
+      this.#amend(change)
+    }
+    return done
+  }
+
+  /** While the readings are paused nothing comes from the feed, and what is on screen has only this to change. */
+  #amend(change: Amend): void {
+    if (this.paused && this.view?.ready) this.view = { ...this.view, machines: change(this.view.machines) }
+  }
+
   /** Calls a host something else here, or with an empty `name` by its own; false when that was not kept. */
   async rename(id: string, name: string): Promise<boolean> {
     if (!(await this.#feed.rename(id, name))) return false
-    // While the readings are paused nothing comes from there, and what is on screen has only another name.
-    if (this.paused && this.view?.ready) this.view = { ...this.view, machines: renamed(this.view.machines, id, name) }
+    this.#amend((machines) => renamed(machines, id, name))
     // Some of these have no readings.
     this.chosen = this.chosen.map((one) => (one.id === id ? { ...one, called: name || undefined } : one))
     return true

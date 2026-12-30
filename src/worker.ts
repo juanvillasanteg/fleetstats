@@ -140,7 +140,7 @@ export function realDeps(): MonitorDeps {
     setTimeout: (fn, ms) => unref(setTimeout(fn, ms)),
     clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
     sampler,
-    resolveCli: (override) => resolveCli(workerCliEnvironment(override)),
+    resolveCli: () => resolveCli(workerCliEnvironment()),
     createRunner: (cliPath) => createProcessRunner(cliPath, { pluginFile: ownFile }),
     localName: () => localMachineName(),
     runId: () => randomBytes(4).toString('hex'),

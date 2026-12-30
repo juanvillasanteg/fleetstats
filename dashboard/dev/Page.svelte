@@ -8,6 +8,7 @@
   import { SECTIONS } from '../src/model/settings.ts'
   import { capital, say } from '../src/text/index.ts'
   import Segments from '../src/ui/Segments.svelte'
+  import { turnedIn } from './samples.ts'
   import { TRIES } from './fake-orca.ts'
   import { HEIGHTS, OVER, readAddress, WIDTHS, writeAddress, type Address } from './address.ts'
   import type { StatusBarView } from '../../src/status-bar.ts'
@@ -26,6 +27,9 @@
     limit: 'At their limit',
     disks: 'With disks nearly full',
     wsl: 'WSL, with its Windows and without',
+    computers: 'Computers with two systems',
+    windows: 'The Windows of a WSL over SSH',
+    lines: 'Ten, each in one line',
     linux: 'Windows and two Linux',
     sparse: 'With little to show',
     ten: 'Ten, of every kind',
@@ -66,7 +70,7 @@
     if (waiting) {
       Object.assign(waiting, prefs)
       Object.assign(shown.prefs, prefs)
-    } else frame?.contentWindow?.postMessage({ theme: shown.theme, prefs } satisfies Asked, location.origin)
+    } else frame?.contentWindow?.postMessage({ theme: shown.theme, background: shown.background, prefs } satisfies Asked, location.origin)
   }
   function onload(): void {
     const prefs = waiting ?? {}
@@ -89,7 +93,7 @@
   function gather(scene: Address['scene']): void {
     shown.scene = scene
     if (scene === 'real') shown.broken = shown.wait = undefined
-    Object.assign(shown.prefs, { page: null, panel: null, order: [] } satisfies Partial<Prefs>)
+    Object.assign(shown.prefs, { page: null, panel: null, order: [], turned: turnedIn(scene) } satisfies Partial<Prefs>)
     restart()
   }
   function fail(how: string): void {
@@ -152,7 +156,7 @@
       <option value="always">Always starting</option>
     </select>
   </label>
-  <Segments name="Theme" options={themes} value={shown.theme} onpick={(theme) => (shown.theme = theme)} />
+  <Segments name="Theme" options={themes} value={shown.theme} onpick={(theme) => Object.assign(shown, { theme, background: null })} />
   <div>Width <Segments name="Width" options={widths} value={shown.width} onpick={(width) => (shown.width = width)} /></div>
   <div>Height <Segments name="Height" options={heights} value={shown.height ?? 0} onpick={(height) => (shown.height = height || null)} /></div>
   <Segments name={say('settings.style')} options={styles} value={shown.prefs.style} onpick={(style) => ask({ style })} />

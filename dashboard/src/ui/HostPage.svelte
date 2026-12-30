@@ -4,14 +4,16 @@
   import { fly } from 'svelte/transition'
   import type { MachineView } from '../../../src/model.ts'
   import type { Look } from '../charts/plan.ts'
+  import type { Done } from '../data/ssh.ts'
   import { moreOf } from '../model/add.ts'
   import { COMING } from '../model/coming.ts'
-  import { inOrca, label, ownName, parentOf, systemOf, tagOf } from '../model/fleet.ts'
+  import { inOrca, label, ownName, systemOf, tagOf } from '../model/fleet.ts'
   import { cardsOf, type PageCard } from '../model/page.ts'
   import { canSsh, doubtOf, onWindows, troubleOnPage } from '../model/ssh.ts'
   import { isRead, statusOf } from '../model/status.ts'
   import { asideOf, howOf, lastWords } from '../model/story.ts'
   import { joined, type Host } from '../model/view.ts'
+  import { besideOf, connectionOf, windowsChoice } from '../model/windows.ts'
   import { say } from '../text/index.ts'
   import { isCalm } from './drag.ts'
   import Back from './Back.svelte'
@@ -49,7 +51,8 @@
   const first = $derived(cards.filter(({ last }) => !last))
   const last = $derived(cards.filter(({ last }) => last))
   const live = $derived(isRead(seen))
-  const parent = $derived(live ? parentOf(seen, fleet.machines) : null)
+  const beside = $derived(besideOf(seen, fleet.machines, live))
+  const connection = $derived(connectionOf(seen, fleet.machines))
   let retrying = $state(false)
   const trouble = $derived(troubleOnPage(seen, { now, windows: onWindows(fleet.machines) }))
   const doubt = $derived(trouble ? null : doubtOf(seen, fleet.machines))
@@ -70,10 +73,25 @@
     naming = null
     if (focused) more?.focus({ preventScroll: true })
   }
+  const windows = $derived(windowsChoice(machine, panel.machines, panel.asked))
+  /** What was chosen the last time for the Windows of a host, if it was not done, and why, until its options are opened again. */
+  let undone = $state.raw<{ host: string; on: boolean; why: Exclude<Done, 'done'> } | null>(null)
+  let choosing = $state(false)
+  $effect(() => {
+    if (choosing) undone = null
+  })
+  async function showWindows(on: boolean): Promise<void> {
+    const host = machine.id
+    const why = await panel.showWindows(host, on)
+    if (why !== 'done') undone = { host, on, why }
+  }
+  /** Nothing of what is so by now, however long that took to be said. */
+  const refused = $derived(undone?.host === machine.id && undone.on !== (windows?.on ?? false) ? undone.why : undefined)
   const options: Item[] = $derived([
     { text: say('menu.rename'), icon: 'pencil', act: () => void (naming = machine.id) },
     pauseItem(panel),
     ...(canSsh(machine) ? [{ text: say('menu.ssh'), icon: 'terminal' as const, act: () => panel.connect(machine.id) }] : []),
+    ...(windows ? [{ text: say('windows.show'), detail: windows.note, why: windows.why, logo: 'windows' as const, on: windows.on, act: () => void showWindows(!windows.on) }] : []),
     settingsItem(panel)
   ])
   async function retry(): Promise<void> {
@@ -104,11 +122,12 @@
         <Menu name={say('menu.host')} items={hosts} at="start" look="pick"><h1 class="cut">{label(seen)}</h1><Icon name="down" /></Menu>
       {/if}
     </div>
-    <p class="muted cut">{#if panel.paused}{`${say('fleet.paused')} · `}{/if}<Hint note={how} class={[statusOf(seen).alarm && 'red']} />{#if aside}{` · ${aside}`}{/if}{#if tag}{` · ${tag}`}{/if}</p>
+    {#if refused}<p class="muted cut" role="alert">{say(refused === 'lost' ? 'ssh.test.failed' : 'name.refused')}</p>
+    {:else}<p class="muted cut">{#if panel.paused}{`${say('fleet.paused')} · `}{/if}<Hint note={how} class={[statusOf(seen).alarm && 'red']} />{#if aside}{` · ${aside}`}{/if}{#if tag}{` · ${tag}`}{/if}</p>{/if}
   </div>
   <!-- Its place is for the name while that is written. -->
   {#if (live || coming) && naming !== machine.id}<Periods {panel} />{/if}
-  <Menu name={say('menu.options')} items={options} bind:button={more}><Icon name="more" /></Menu>
+  <Menu name={say('menu.options')} items={options} bind:button={more} bind:open={choosing}><Icon name="more" /></Menu>
 </header>
 {#key machine.id}
   <main class="scroll" in:fly={step()}>
@@ -120,7 +139,7 @@
       <SaidCard said={trouble}>
         <div class="acts">
           <button type="button" class="act" disabled={retrying} onclick={retry}>{say(retrying ? 'page.retrying' : 'page.retry')}</button>
-          <button type="button" class="act" onclick={() => panel.connect(machine.id)}>{say('menu.ssh')}</button>
+          {#if connection !== null}<button type="button" class="act" onclick={() => panel.connect(connection)}>{say('menu.ssh')}</button>{/if}
         </div>
       </SaidCard>
     {/if}
@@ -137,8 +156,9 @@
     {#if ways}
       <Menu name={say('more.title', { host: label(seen) })} items={waysOf(panel, machine.id, ways)} at="start" look="card link"><span>{say('more.open')}</span><Icon name="right" size={12} /></Menu>
     {/if}
-    {#if parent}
-      <button type="button" class="card link" title={say('page.parent', { host: label(parent) })} aria-label={say('page.parent', { host: label(parent) })} onclick={() => panel.open({ page: parent.id })}><span class="there"><Icon name="temperature" size={15} /><Icon name="power" size={15} /><Icon name="battery" size={15} /><span class="cut">{say('page.parent.short', { host: label(parent) })}</span></span><Icon name="right" size={12} /></button>
+    {#if beside}
+      {const { id, system, text, why } = $derived(beside)}
+      <button type="button" class="card link" title={why ?? text} aria-label={why} onclick={() => panel.open({ page: id })}><span class="there">{#if system}<span aria-hidden="true"><SystemIcon {system} size={15} /></span>{:else}<Icon name="temperature" size={15} /><Icon name="power" size={15} /><Icon name="battery" size={15} />{/if}<span class="cut">{text}</span></span><Icon name="right" size={12} /></button>
     {/if}
     {#if seen.error}<section class="card"><h2>{say('page.error')}</h2><p class="mono">{seen.error}</p></section>{/if}
     {#if last.length}{@render cardsIn(last)}{/if}

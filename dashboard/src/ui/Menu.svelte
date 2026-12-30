@@ -18,7 +18,9 @@
     note?: string
     red?: boolean
     icon?: IconName
-    /** One that is on or off, or one of several: the item shows a tick when it is on. */
+    /** The logo of a system in the place of the icon. */
+    logo?: System
+    /** One that is on or off, or one of several: the item shows a tick when it is on, at its end if it has an icon. */
     on?: boolean
     act: () => void
   }
@@ -51,8 +53,9 @@
   const id = $props.id()
   let root: HTMLElement
   const only = $derived(items.length === 1 && items[0] !== 'line' ? items[0] : null)
+  const hasIcon = ({ icon, logo }: Item): boolean => Boolean(icon || logo)
   /** Some have an icon or a tick, so the text of all of them begins after that. */
-  const hasMarks = $derived(items.some((item) => item !== 'line' && (item.icon || item.on !== undefined)))
+  const hasMarks = $derived(items.some((item) => item !== 'line' && (hasIcon(item) || item.on !== undefined)))
   const buttons = (): HTMLElement[] => [...root.querySelectorAll<HTMLElement>('[role^=menuitem]')]
 
   async function toggle(event: MouseEvent): Promise<void> {
@@ -101,13 +104,13 @@
     covered.observe(menu.closest('[data-layer]')!, { attributeFilter: ['inert'] })
     return () => covered.disconnect()
   }
-  /** It goes and nobody has closed it, with the focus that it had: that goes to the name of its host or, without it, to
-   *  the first of what is in front. */
+  /** It goes and nobody has closed it, with the focus that it had: that goes to the name of its host, to what else there is
+   *  to press of it or, without it, to the first of what is in front. */
   function leave(): void {
     if (!open) return
     open = false
     void tick().then(() => {
-      if (document.hasFocus() && document.activeElement === document.body) focusIn(document.querySelector('[data-layer]:not([inert])')!, host?.querySelector('button'))
+      if (document.hasFocus() && document.activeElement === document.body) focusIn(document.querySelector('[data-layer]:not([inert])')!, host?.querySelector('[data-main]'), host?.querySelector('button'))
     })
   }
   onDestroy(leave)
@@ -138,9 +141,10 @@
           <hr />
         {:else}
           <button type="button" role={item.on === undefined ? 'menuitem' : 'menuitemcheckbox'} aria-checked={item.on} aria-label={item.spoken} title={item.why} onclick={() => pick(item)}>
-            {#if hasMarks}<span class={['mark', item.icon && 'muted']}>{#if item.icon}<Icon name={item.icon} />{:else if item.on}<Icon name="check" />{/if}</span>{/if}
+            {#if hasMarks}<span class={['mark', hasIcon(item) && 'muted']} aria-hidden="true">{#if item.icon}<Icon name={item.icon} />{:else if item.logo}<SystemIcon system={item.logo} size={14} />{:else if item.on}<Icon name="check" />{/if}</span>{/if}
             <span class="text"><span class="name">{#if item.system}<SystemIcon system={item.system} size={15} />{:else if item.sign}<Icon name={item.sign} size={15} />{/if}<span class="cut">{item.text}</span></span>{#if item.detail}<small class="cut">{item.detail}</small>{/if}</span>
             {#if item.note}<small class={[item.red && 'red']}>{item.note}</small>{/if}
+            {#if item.on && hasIcon(item)}<Icon name="check" />{/if}
           </button>
         {/if}
       {/each}

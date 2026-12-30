@@ -53,14 +53,6 @@
     void keep({ hosts: withoutHost(chosen, id) })
     focusOn(() => adder)
   }
-  /** The button of the first press of several in a row. What comes to its place, as when a row is taken out or added, has
-   *  not been chosen by who presses twice. */
-  let pressed: Element | null = null
-  function onclickcapture(event: MouseEvent): void {
-    const button = (event.target as Element).closest('button')
-    if (event.detail < 2) pressed = button
-    else if (button !== pressed) event.stopPropagation()
-  }
   function named(id: string, focused: boolean): void {
     naming.delete(id)
     if (focused) focusOn(buttonOf(id))
@@ -85,10 +77,10 @@
 
 <!-- The keys are for the rows in it, whose buttons have the focus. -->
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-<div class="rows" {onclickcapture}>
+<div class="rows">
   <ul bind:this={list} {onkeydown} {@attach movable && ((node) => draggable(node, { onhold: (held) => (panel.held = held), onmove: place, starts }))}>
     {#each rows as { id, name, aside, system, gone, gpu, naming: names }, i (id)}
-      <li class="row" data-id={id}>
+      <li class="row" data-id={id} data-moves={id}>
         {#if movable}
           <!-- With a screen reader, or the keyboard, pressing it moves the row to the other place. -->
           <button type="button" class="grip" aria-label={say('settings.statusBar.move', { host: name })} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" title={say('host.keys')} onclick={(event) => event.detail === 0 && moveBy(list!, id, i ? -1 : 1, place)}><Icon name="grip" /></button>

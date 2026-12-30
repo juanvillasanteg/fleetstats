@@ -10,7 +10,6 @@
 import type { ChildProcess } from 'node:child_process'
 import { accessSync, constants, statSync } from 'node:fs'
 import path from 'node:path'
-import { unquoted } from './bounds.ts'
 import { t } from './i18n.ts'
 import { killTree, spawn, type Spawner } from './start.ts'
 
@@ -24,7 +23,6 @@ export type CliEnvironment = {
   entryScript?: string | null
   home?: string | null
   pathEnv?: string | null
-  override?: string | null
 }
 
 /** Launcher names inside Orca's own folders (its resources), where `orca` can only be Orca's. */
@@ -75,13 +73,6 @@ export function cliCandidates(env: CliEnvironment): CliCandidate[] {
   const add = (file: string | null, source: string): void => {
     if (file && !out.some((c) => c.path === file)) out.push({ path: file, source })
   }
-  // As typed: Windows' "Copy as path" puts quotes around a path.
-  const override = unquoted(env.override ?? '')
-  // A setting that names Windows' `orca.cmd`, or `orca-dev.cmd`, means the .exe beside it: a .cmd cannot be run
-  // without a shell (spawn EINVAL), and it only passes its arguments on to that .exe anyway.
-  const cmdShim = env.platform === 'win32' && override ? /^(.*[\\/]orca(?:-ide|-dev)?)\.cmd$/i.exec(override) : null
-  if (override) add(cmdShim ? `${cmdShim[1]}.exe` : override, 'setting')
-
   const resourceDirs: { dir: string; source: string }[] = []
   if (env.resourcesPath) resourceDirs.push({ dir: env.resourcesPath, source: 'bundled' })
   if (env.entryScript) {
@@ -130,8 +121,7 @@ export function isRunnable(file: string, platform: string): boolean {
 
 export type CliResolution = { path: string | null; source: string | null; tried: string[]; error: string | null }
 
-/** The first candidate that exists and can run. A setting that does not point at one is an
- *  error rather than silently ignored. */
+/** The first candidate that exists and can run. */
 export function resolveCli(
   env: CliEnvironment,
   runnable: (file: string, platform: string) => boolean = isRunnable
@@ -141,24 +131,17 @@ export function resolveCli(
   const tried: string[] = []
   for (const candidate of candidates) {
     tried.push(candidate.path)
-    // Windows runs only an .exe without a shell; a script would fail every call with spawn EINVAL.
-    if (candidate.source === 'setting' && env.platform === 'win32' && /\.(cmd|bat)$/i.test(candidate.path)) {
-      return { path: null, source: 'setting', tried, error: t('cli.notExe', { path: candidate.path }) }
-    }
     // One of another system is not a whole path in this one: it would be wherever Orca was started from.
     if (isAbsolute(candidate.path) && runnable(candidate.path, env.platform)) {
       return { path: candidate.path, source: candidate.source, tried, error: null }
     }
-    if (candidate.source === 'setting') {
-      return { path: null, source: 'setting', tried, error: t('cli.cannotRun', { path: candidate.path }) }
-    }
   }
-  return { path: null, source: null, tried, error: t('cli.notFound') }
+  return { path: null, source: null, tried, error: t('cli.missing') }
 }
 
 /** The worker's own surroundings, for `resolveCli`. Electron says where the resources are; for Bun, Orca
  *  puts it in the environment, and there neither of the other two paths leads to them. */
-export function workerCliEnvironment(override: string | null, own: { resourcesPath?: unknown; env: NodeJS.ProcessEnv } = process): CliEnvironment {
+export function workerCliEnvironment(own: { resourcesPath?: unknown; env: NodeJS.ProcessEnv } = process): CliEnvironment {
   const resourcesPath = own.resourcesPath ?? own.env.ORCA_APP_RESOURCES_PATH
   return {
     platform: process.platform,
@@ -166,8 +149,7 @@ export function workerCliEnvironment(override: string | null, own: { resourcesPa
     execPath: process.execPath,
     entryScript: process.argv[1] ?? null,
     home: own.env.HOME ?? own.env.USERPROFILE ?? null,
-    pathEnv: own.env.PATH ?? own.env.Path ?? null,
-    override
+    pathEnv: own.env.PATH ?? own.env.Path ?? null
   }
 }
 
