@@ -377,7 +377,7 @@ export const OVER_SSH: readonly HostScript[] = [
       'IOServiceMatching', 'IOServiceGetMatchingService', 'IOServiceOpen', 'IOServiceClose', 'IOObjectRelease', 'IOConnectCallStructMethod',
       'IORegistryEntryFromPath', 'IORegistryEntryCreateCFProperty',
       'IOServiceGetMatchingServices', 'IOIteratorNext', 'IOObjectConformsTo', 'IORegistryEntryGetRegistryEntryID', 'IORegistryEntryGetParentEntry',
-      'host_processor_info', 'getloadavg', 'vm_deallocate', 'memcpy', 'read', 'write', 'exit'
+      'host_processor_info', 'getloadavg', 'vm_deallocate', 'memcpy', 'read', 'write', 'exit', 'alarm'
     ],
     why: "It is asked for the programs of Mac above, and for no other. `osascript` is kept running, for the temperatures and the watts, for the battery, for how busy each core is, which it asks the kernel, and, once, for its name, its memory modules and its GPUs; it reads the questions and writes the answers by itself. `top` is kept running too, for the memory of each process, and `awk` marks what it says."
   }

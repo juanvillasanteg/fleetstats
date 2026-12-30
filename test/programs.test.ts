@@ -346,7 +346,7 @@ function inJavaScript(script: string): { uses: string[]; odd: string[] } {
 }
 
 /** What the shell does by itself, starting nothing. */
-const BUILT_IN = ['[', ':', 'break', 'cd', 'continue', 'echo', 'eval', 'exec', 'exit', 'export', 'false', 'kill', 'printf', 'read', 'return', 'set', 'trap', 'true', 'unset', 'wait']
+const BUILT_IN = ['[', ':', 'break', 'cd', 'continue', 'echo', 'eval', 'exec', 'exit', 'export', 'false', 'kill', 'printf', 'read', 'return', 'set', 'trap', 'true', 'ulimit', 'unset', 'wait']
 const RESERVED = ['if', 'then', 'else', 'elif', 'fi', 'while', 'until', 'do', 'done', 'esac', '{', '}', '!']
 
 /** The programs in a script for `sh`: what comes where a command does, or after the script's own

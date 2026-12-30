@@ -262,7 +262,7 @@ for (const { file, sh } of SHELLS) {
         const [listed] = await talk.ask('processes')
         const ran = rowsOf(listed!.text).filter(({ startTicks }) => startTicks === talk.child.pid)
         assert.ok(ran.some(({ pid }) => pid === talk.child.pid), 'the script is')
-        assert.deepEqual(ran.filter(({ comm }) => /grep|awk/.test(comm)), [])
+        assert.deepEqual(ran.filter(({ pid }) => pid !== talk.child.pid), [], 'and neither is what counts its time')
       } finally {
         talk.end()
       }
@@ -360,6 +360,88 @@ if (SHELLS.length > 0) {
     }
   })
 
+  /** What each of `talks` has running, itself too. */
+  function running(talks: Talk[]): string[][] {
+    const lines = left(...talks)
+    return talks.map(({ child }) => lines.filter((line) => Number.parseInt(line) === child.pid))
+  }
+
+  // A signal comes only now and then between two commands that go together. Here it always does: the script sends it to itself.
+  test('told to end just as it starts something, or again once it is ending, it leaves nothing', async () => {
+    const hangs = path.join(folder, 'hangs.exe')
+    writeFileSync(hangs, '#!/bin/sh\nexec sleep 600\n', { mode: 0o755 })
+    const text = withPowerShell()(mac ? script : linuxScript(true)).replaceAll(POWERSHELL, hangs)
+    // Before it knows which process each thing that it has started is.
+    const starts = [...text.matchAll(/&\s+(\w+=\$!)/g)].map((found) => [found[1]!])
+    assert.deepEqual(starts.flat().sort(), mac ? ['job=$!', 'top=$!'] : ['ear=$!', 'job=$!', 'ps=$!'])
+    const told = (places: string[]) => places.reduce((all, place) => (assert.ok(all.includes(place), place), all.replace(place, () => `kill "$me"; ${place}`)), text)
+    const tried = SHELLS.flatMap(({ file, sh }) => [...starts, ['wait "$job"', 'kill -9 "$job"']].map((places) => ({ what: `${file}, before ${places.join(' and ')}`, talk: new Talk(sh, told(places), (all) => all.replaceAll(`sleep ${CHECK_SECONDS}`, 'sleep 1')) })))
+    const talks = tried.map(({ talk }) => talk)
+    try {
+      for (const { child } of talks) child.stdin!.write(`${mac ? 'top 1' : 'windows on'}\n/bin/sleep 600\n`)
+      const unended = (): string[] => running(talks).flatMap((own, i) => (talks[i]!.over === null || own.length > 0 ? [tried[i]!.what, ...own] : []))
+      assert.ok(await until(() => talks.every(({ over }) => over !== null) && unended().length === 0, 50), unended().join('\n'))
+    } finally {
+      for (const talk of talks) talk.end()
+    }
+  })
+
+  // One of before that went on would end the script when its own time came, however often it is told to stay.
+  test('told to stay many times at once, only one counts the time', async () => {
+    const every = (): Talk[] => SHELLS.map(({ sh }) => new Talk(sh, script, (all) => all.replaceAll(`sleep ${CHECK_SECONDS}`, 'sleep 1').replace(`-lt ${STAY_SECONDS / CHECK_SECONDS} `, '-lt 1000 ')))
+    const [once, often] = [every(), every()]
+    try {
+      await Promise.all([...once.map((talk) => talk.ask('ping')), ...often.map((talk) => talk.ask(...Array<string>(50).fill('stay')))])
+      // As many processes as one that was told nothing: itself, and what counts the time with its `sleep`.
+      let more: string[] = []
+      const extra = (): string[] => {
+        const own = running([...once, ...often])
+        return here.flatMap((file, i) => (own[i]!.length > 2 && own[i]!.length === own[here.length + i]!.length ? [] : [file, ...own[here.length + i]!]))
+      }
+      assert.ok(await until(() => (more = extra()).length === 0, 50), more.join('\n'))
+    } finally {
+      for (const talk of [...once, ...often]) talk.end()
+    }
+  })
+
+  // Until then the last thing that was started is of the script, or a program that ended long ago, whose number can be
+  // anybody's by now. Here it stays there until it is told.
+  test('what counts the time, told to end before its first sleep, ends nobody else', async () => {
+    const first = '      i=0\n'
+    const over = "exit' TERM"
+    const talks = SHELLS.map(({ sh }, i) => {
+      const file = path.join(folder, `told-${i}`)
+      writeFileSync(file, '')
+      const talk = new Talk(sh, script, (all) => {
+        for (const place of [first, over]) assert.ok(all.includes(place), place)
+        return all.replace('unset IFS\n', () => `unset IFS\nkill() { echo "kill $*" >>${file}; command kill "$@"; }\n`).replace(first, 'while :; do sleep 0.1; done\n').replace(over, () => `echo "ended $!" >>${file}; ${over}`)
+      })
+      return { talk, lines: () => readFileSync(file, 'utf8').split('\n') }
+    })
+    try {
+      // The one that starts once `df` has ended is told by the last question.
+      await Promise.all(talks.map(({ talk }) => talk.ask('df /', 'stay', 'stay')))
+      assert.ok(await until(() => talks.every(({ lines }) => lines().some((line) => /^ended [1-9]|^kill -9/.test(line)))))
+      assert.deepEqual(talks.flatMap(({ lines }, i) => lines().filter((line) => line.startsWith('kill -9')).map((line) => `${here[i]}: ${line}`)), [])
+    } finally {
+      for (const { talk } of talks) talk.end()
+    }
+  })
+
+  test('told to stay on a host where no process can be started any more, it ends, and leaves nothing', async () => {
+    // What is to start the second one ends with nothing said, as it does there.
+    const starts = 'ulimit -c 0\n'
+    assert.ok(script.includes(starts))
+    const talks = SHELLS.map(({ sh }) => new Talk(sh, script, (all) => all.replace(starts, () => `${starts}[ -z "$old" ] || exit\n`)))
+    try {
+      for (const { child } of talks) child.stdin!.write('stay\n')
+      const still = (): string[] => running(talks).flatMap((own, i) => (own.length > 0 ? [here[i]!, ...own] : []))
+      assert.ok(await until(() => talks.every(({ over }) => over !== null) && still().length === 0, 50), still().join('\n'))
+    } finally {
+      for (const talk of talks) talk.end()
+    }
+  })
+
   test('it finds its programs by itself, whatever the shell looks through', () => {
     // As in NixOS, whose shell has no place of its own to look in.
     const said = execFileSync('/bin/sh', ['-c', 'PATH=/nowhere; read -r s; eval "$s"'], { input: `${greeting(MARK)}\n`, encoding: 'utf8' })
@@ -402,8 +484,8 @@ if (SHELLS.length > 0) {
     for (const text of [linuxScript(true), windowsScript([]), MAC_SCRIPT]) {
       const kills = [...text.matchAll(/\bkill\b(.*?)(?:;|'|$)/gm)].map((found) => found[1]!.trim())
       assert.ok(kills.length > 5)
-      for (const what of kills) assert.match(what, /^(-9 |-0 )?"\$(dog|job|top|nap|me|ps)"$/)
-      assert.ok(text.includes('\ns= me= job= dog= top= ps=\n'))
+      for (const what of kills) assert.match(what, /^(-9 |-0 )?"\$(dog|old|job|top|!|me|ps)"$/)
+      assert.ok(text.includes('\ns= me= job= dog= top= ps= told= busy=1\n'))
     }
   })
 }
@@ -676,6 +758,7 @@ function helperSays({ cores = [], loads = [0, 0, 0], battery = {}, once = {} }: 
   const kernel = Buffer.concat(cores.map(({ user, system, idle, nice }) => Buffer.from(Uint32Array.of(user, system, idle, nice).buffer)))
   const data = (b: Buffer) => ({ mutableBytes: b, bytes: b, length: b.length, base64EncodedStringWithOptions: () => b.toString('base64'), subdataWithRange: (end: number) => data(b.subarray(0, end)) })
   let said = ''
+  let limit = 0
   const OVER = new Error('the helper has ended')
   const $ = Object.assign((text: string) => ({ text, dataUsingEncoding: () => data(Buffer.from(text)) }), {
     NSMutableData: { dataWithLength: (size: number) => data(Buffer.alloc(size)) },
@@ -687,14 +770,16 @@ function helperSays({ cores = [], loads = [0, 0, 0], battery = {}, once = {} }: 
     IORegistryEntryCreateCFProperty: (_service: number, { text }: { text: string }) => battery[text] ?? null,
     IOObjectRelease: () => 0,
     mach_host_self: () => 1, mach_task_self: () => 1, vm_deallocate: () => 0,
+    alarm: (seconds: number) => void (limit = seconds),
     host_processor_info: (_host: number, _what: number, _count: Buffer, where: Buffer, size: Buffer) => {
+      assert.equal(limit, STAY_SECONDS, 'it has a limit while it answers')
       where.writeBigUInt64LE(BigInt(PLACE))
       size.writeUInt32LE(kernel.length / 4)
       return 0
     },
     memcpy: (to: Buffer, from: number, size: number) => void kernel.copy(to, 0, from - PLACE, from - PLACE + size),
     getloadavg: (to: Buffer) => loads.forEach((load, i) => to.writeDoubleLE(load, i * 8)),
-    read: (_file: number, to: Buffer) => to.write(questions.splice(0).map((question) => `${question}\n`).join('')),
+    read: (_file: number, to: Buffer) => (assert.equal(limit, 0, 'and none while it waits'), to).write(questions.splice(0).map((question) => `${question}\n`).join('')),
     write: (_file: number, bytes: Buffer, size: number) => void (said += bytes.toString('latin1', 0, size)),
     exit: () => { throw OVER }
   })

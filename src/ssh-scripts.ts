@@ -57,6 +57,7 @@ export const FIRST_COMMAND = `exec /usr/bin/env -i /bin/sh -c 'read -r s; eval "
  *  counts that time looks whether the script is still there. */
 export const STAY_SECONDS = 300
 export const CHECK_SECONDS = 30
+const CHECKS = STAY_SECONDS / CHECK_SECONDS
 
 /** Where the programs are. The last is NixOS's. */
 const PROGRAMS_PATH = '/usr/bin:/bin:/usr/sbin:/sbin:/run/current-system/sw/bin'
@@ -84,49 +85,67 @@ export function quoted(text: string): string {
  * What all the scripts share: `before` makes ready, `answers` are the questions each system has, and
  * `around` starts it.
  *
- * What is given to `kill` is a process this script started, or itself, in quotes and emptied at
- * the start: with nothing in it `kill` does nothing, and never reads anything else as a number.
+ * What is given to `kill` is a process this script started, or itself, always in quotes: with nothing in it `kill` does
+ * nothing, and never reads anything else as a number. Each name is emptied at the start, but `old`, which is what `dog`
+ * was. `$!` is nobody's name: it is ended only where it is known to be a `sleep` of what counts the time.
  *
  * What counts the time (`stay`) ends `top` too, and PowerShell: the bash of a Mac does not hear that it has to end
  * while it waits for a question, and is then ended without a chance to do it.
  *
- * What is to be done at the end is only for the script itself (`over`): bash does it too in what counts the time, when
- * that is ended just as it starts, and there would go what the script has running.
+ * It can be told to end at any moment, and more than once, and leaves nothing even so:
+ *   - It hears that only while it waits, for a question or for a program (`hear`), when it knows what it has running.
+ *     Told while it is `busy`, it takes note and ends as soon as it waits.
+ *   - Once it is ending (`quit`) it hears no more, or it would stop there with the rest still to be ended.
+ *   - A process that has just started has no trap of its own yet, and what the script would hear is lost on it: in dash
+ *     and BusyBox, more often than not. So the script goes on only once what counts the time hears, and tells the rest
+ *     with -9. One that missed it would end the script when its own time came, however often that was told to stay.
  */
 function script(before: string, answers: string, around: string): string {
   return `
 exec 2>/dev/null 3>&1 6<&0 </dev/null
 unset IFS
-s= me= job= dog= top= ps=
+s= me= job= dog= top= ps= told= busy=1
 ${before.trim()}
 answered() { printf '\\n%s %s\\n' "$N" $?; }
 stay() {
-  [ "$dog" ] && kill "$dog"
-  (
-    exec >/dev/null 3>&- 4>&- 5>&- 6<&- 7>&- 8<&-
-    nap=
-    trap 'kill "$nap"; exit' TERM
-    i=0
-    while kill -0 "$me"; do
-      [ $i -lt ${STAY_SECONDS / CHECK_SECONDS} ] || { kill "$me"; sleep 2; kill -9 "$me"; break; }
-      sleep ${CHECK_SECONDS} & nap=$!
-      wait "$nap"
-      i=$((i + 1))
-    done
-    kill "$top"
-    kill -9 "$ps"
-  ) &
-  dog=$!
+  old=$dog
+  # The script waits here until that closes what it writes to, which it does once it hears. In ksh only if this is a process
+  # of its own, and a limit makes it be.
+  dog=$(
+    ulimit -c 0
+    (
+      # Until it has a \`sleep\`, that is something of the script or, in zsh, 0, which is all of them. The \`sleep\` is waited
+      # for, or it would be left as a dead process in a container where nobody takes care of those.
+      was=$!
+      trap '[ "$!" = "$was" ] || { kill -9 "$!"; wait "$!"; }; exit' TERM
+      exec >/dev/null 3>&- 4>&- 5>&- 6<&- 7>&- 8<&-
+      i=0
+      while kill -0 "$me"; do
+        # Some shells miss one that comes just as they begin to wait, so it is told more than once.
+        if [ $i -lt ${CHECKS} ]; then sleep ${CHECK_SECONDS} &
+        elif [ $i -lt ${CHECKS + 10} ]; then kill "$me"; sleep 1 &
+        else kill -9 "$me"; break; fi
+        wait "$!"
+        i=$((i + 1))
+      done
+      over
+    ) &
+    echo "$!"
+  )
+  # Where no other can be started it ends, or it would go on with nobody to count its time.
+  [ "$dog" ] || { dog=$old old= told=1; }
+  [ "$old" ] && kill "$old"
 }
-own() { exec /bin/sh -c 'echo $PPID'; }
-over() { [ "$(own)" = "$me" ] && { kill "$dog"; kill "$top"; kill -9 "$job"; kill -9 "$ps"; }; }
+hear() { busy=; [ -z "$told" ] || quit; }
+quit() { told=1; [ "$busy" ] || { trap '' TERM HUP; kill "$dog"; over; exit; }; }
+over() { kill -9 "$top"; kill -9 "$job"; kill -9 "$ps"; }
 serve() {
-  me=$(own)
+  me=$(exec /bin/sh -c 'echo $PPID')
   trap '' PIPE
-  trap over EXIT
-  trap 'exit 1' TERM HUP
+  trap quit TERM HUP
   stay
-  while IFS= read -r q <&6; do
+  while hear; IFS= read -r q <&6; do
+    busy=1
     case $q in
       stay) stay ;;
       ping) ;;
@@ -136,6 +155,7 @@ ${answers.trimEnd()}
     esac
     answered
   done
+  quit
 }
 ${around.trim()}
 `
@@ -143,7 +163,7 @@ ${around.trim()}
 
 /** For a script that is asked to run programs, which the one for the Windows of a WSL is not. `run` is for what can hang: it
  *  starts it apart, so that it can be ended with the script. */
-const RUN = 'run() { "$@" 3>&- 4>&- 5>&- 6<&- 8<&- & job=$!; wait "$job"; set -- $?; job=; return $1; }'
+const RUN = 'run() { "$@" 3>&- 4>&- 5>&- 6<&- 8<&- & job=$!; hear; wait "$job"; set -- $?; busy=1 job=; return $1; }'
 const RUN_ANSWERS = `
       'df '*) run df -Pk "\${q#df }" ;;
       /*) set -f; set -- $q; set +f; run "$@" ;;`
@@ -269,11 +289,11 @@ awake() { show "$1/power/runtime_status"; case $v in suspend*) false ;; esac; }
       # script itself is running. Two \`grep\`, because the names of both files of 50,000 processes do not
       # fit in one command; with \`exec\` the second is a child of this script, which is how it is left out.
       processes)
-        { grep '' /dev/null [0-9]*/statm; exec grep '' /dev/null [0-9]*/stat; } | awk -v me="$me" '
+        { grep '' /dev/null [0-9]*/statm; exec grep '' /dev/null [0-9]*/stat; } | awk -v me="$me" -v dog="$dog" '
           function tell() {
             if (!match(text, /.*\\)/)) return
             split(substr(text, RLENGTH + 2), f, " ")
-            if (f[2] == me || (!f[21] && (file + 0 == 2 || f[2] == 2))) return
+            if (f[2] == me || f[2] == dog || file + 0 == dog || (!f[21] && (file + 0 == 2 || f[2] == 2))) return
             print substr(text, 1, RLENGTH), f[1], f[2], f[12], f[13], f[20], f[21], f[22], own[file + 0]
           }
           { i = index($0, ":"); from = substr($0, 1, i - 1); line = substr($0, i + 1) }
@@ -343,6 +363,8 @@ export type MacOnce = keyof typeof MAC_ONCE
  *   battery         `battery <JSON>`: what macBatteryFunction gives
  *   gpus <n>        `gpus <how many pieces> <the one with that number>`: what MAC_ONCE gives, which does not fit in a
  *                   frame. It is read for the first piece; and so `name <n>` and `modules <n>`
+ * It ends with its input. The script does not know which process it is, so one that hangs in an answer is ended by the
+ * system (`alarm`), STAY_SECONDS after that.
  */
 export const MAC_HELPER_SCRIPT = `${macTempFunction('temps')}
 ${macBatteryFunction('battery')}
@@ -358,6 +380,7 @@ ObjC.bindFunction('getloadavg', ['int', ['void *', 'int']]);
 ObjC.bindFunction('read', ['long', ['int', 'void *', 'unsigned long']]);
 ObjC.bindFunction('write', ['long', ['int', 'void *', 'unsigned long']]);
 ObjC.bindFunction('exit', ['void', ['int']]);
+ObjC.bindFunction('alarm', ['unsigned int', ['unsigned int']]);
 ${VIEW}
 var mark = ObjC.unwrap($.NSProcessInfo.processInfo.environment.objectForKey('N')), host = $.mach_host_self(), task = $.mach_task_self(), count = room(4), where = room(8), size = room(4), loads = room(24), input = room(1024), held = '', whole = {};
 function now() {
@@ -380,8 +403,10 @@ function piece(which, n) {
   return [which, Math.ceil(whole[which].length / ${PIECE}) || 1, whole[which].substr(n * ${PIECE}, ${PIECE})].join(' ');
 }
 for (var left = ${MAC_HELPER_ANSWERS}; left > 0 || held !== ''; ) {
+  $.alarm(${STAY_SECONDS});
   var end = held.indexOf('\\n');
   if (end < 0) {
+    $.alarm(0);
     var got = $.read(0, input.mutableBytes, 1024);
     if (!(got > 0)) $.exit(1);
     held += ObjC.unwrap($.NSString.alloc.initWithDataEncoding(input.subdataWithRange($.NSMakeRange(0, got)), 4));
@@ -408,7 +433,7 @@ cd /
     `${RUN_ANSWERS}
       volume) for v in /Volumes/*; do [ -L "$v" ] && [ "$v" -ef / ] && printf '%s\\n' "\${v##*/}"; done ;;
       'top '*)
-        [ "$top" ] && kill "$top"
+        [ "$top" ] && kill -9 "$top"
         top=
         # Should the script be killed, writing to nobody is what ends it.
         [ "$q" = 'top off' ] || { (trap - PIPE; exec ${TOP_PATH} ${TOP_ARGS('"${q#top }"').join(' ')}) >&5 3>&- 4>&- 6<&- & top=$!; }
