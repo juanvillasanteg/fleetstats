@@ -2,15 +2,15 @@
 import { percent } from '../text/figures.ts'
 import { figure, say } from '../text/index.ts'
 import type { Battery, Card, Graph } from './host.ts'
-import type { Note } from './view.ts'
 
 type Part = Graph['part']
 /** What it is told in, and as they go across. */
 export const COLUMNS = ['gpu', 'cpu', 'memory'] as const satisfies readonly Part[]
 
-/** What one of them is at now, as its graph (`short` too). `words`: all that there is to say of it. */
-export type Cell = { part: Part; name: string; short: string; value: string; full: number; red: boolean; words: string }
-export type Said = Note & { red: boolean }
+/** What one of them is at now, as its graph (`short` and `estimated` too). `words`: all that there is to say of it. */
+export type Cell = { part: Part; name: string; short: string; value: string; full: number; red: boolean; estimated: boolean; words: string }
+/** `words`: the same with the reason, for whoever points at it. */
+export type Said = { text: string; words: string; red: boolean }
 
 export type Line = {
   /** Only what is known now. */
@@ -25,20 +25,25 @@ export type Line = {
   spoken: string
 }
 
-function cellOf({ part, name, short, kind, now, red }: Graph, { how, metric }: Card): Cell | null {
+const withReason = (what: string, why: string): string => (why ? say('line.why', { what, why }) : what)
+
+function cellOf({ part, name, short, kind, estimated, now, red }: Graph, { why: reason, metric }: Card): Cell | null {
   if (now === null) return null
   const what = [say('line.figure', { part: name, value: percent(now) }), kind].filter(Boolean).join(', ')
   // Of two over a limit, why it is so is told of the one that sets how the host is.
-  const why = red && (metric === part ? how.why : say('line.over'))
-  return { part, name, short, value: figure(Math.round(now)), full: now, red, words: why ? say('line.why', { what, why }) : what }
+  const why = red ? (metric === part ? reason : say('line.over')) : ''
+  const value = figure(Math.round(now))
+  return { part, name, short, value: estimated ? say('line.estimated', { value }) : value, full: now, red, estimated, words: withReason(what, why) }
 }
 
 /** Why there are no bars. With readings of now there still can be a reason: how it is read is what has to be looked at. */
 function saidOf({ live, how, aside, alarm, trouble }: Card, cells: readonly Cell[]): Said[] {
-  if (!live) return [{ text: trouble?.text ?? how.text, why: how.why, red: alarm || trouble?.red === true }]
+  // The reason of something wrong with how it is read says that too.
+  const saying = (text: string, red: boolean): Said => ({ text, words: trouble ? how.why : withReason(text, how.why), red })
+  if (!live) return [saying(trouble?.text ?? how.text, alarm || trouble?.red === true)]
   if (!aside) return []
-  const over = cells.filter(({ red }) => red).map(({ name, value, words }): Said => ({ text: say('line.figure', { part: name, value: say('unit.percent', { value }) }), why: words, red: true }))
-  return [{ text: aside, why: how.why, red: trouble?.red === true }, ...over]
+  const over = cells.filter(({ red }) => red).map(({ name, value, words }): Said => ({ text: say('line.figure', { part: name, value: say('unit.percent', { value }) }), words, red: true }))
+  return [saying(aside, trouble?.red === true), ...over]
 }
 
 export function lineOf(card: Card): Line {

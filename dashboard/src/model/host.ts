@@ -8,7 +8,7 @@ import { degrees, diskSize, memoryOf as usedOf, speed, watts } from '../text/fig
 import { figure, say, type Key } from '../text/index.ts'
 import { moreOf, type Way } from './add.ts'
 import type { Age } from './coming.ts'
-import { isGuest, label, modelName, seriesOf, systemOf, tagOf, throughOf, userAndSystemOf, type Fleet, type Machine, type System } from './fleet.ts'
+import { isGuest, label, modelName, parentOf, seriesOf, systemOf, tagOf, throughOf, userAndSystemOf, type Fleet, type Machine, type System } from './fleet.ts'
 import type { Read } from './graph.ts'
 import { readingOf, troubleStory } from './ssh.ts'
 import { isAlarming, isRead, limitOf, memoryOf, statusOf, type Level, type Status } from './status.ts'
@@ -27,6 +27,8 @@ export type Graph = Spec & {
   short: string
   /** What its figure is, where it is not what the name says. */
   kind: string | null
+  /** It is worked out and not measured, which `kind` says. */
+  estimated: boolean
   /** Null when only its history is known. */
   now: number | null
   /** Its figure is over a limit. */
@@ -55,8 +57,10 @@ export type Card = {
   /** For how long the first of them have been on their way, if they are. */
   coming: Age | null
   level: Level
-  /** How it is, in a word, and why. */
+  /** How it is, in a word, and why: first of all what is wrong with how it is read, if anything. */
   how: Note
+  /** Why its figures say so, whatever is wrong with how it is read. */
+  why: string
   alarm: boolean
   /** The component that says so. */
   metric: Status['metric']
@@ -137,11 +141,12 @@ function graphsOf(machine: Machine, { cpuC, cpuW, gpuC, gpuW, gpu: isOwn }: Hard
 
   const load = seriesOf(machine, 'tot')
   if (cpu.percent !== null || load) {
-    const kind = cpu.source === 'load' ? say('note.estimated') : null
+    const estimated = cpu.source === 'load'
+    const kind = estimated ? say('note.estimated') : null
     const cores = some(host.cores ?? cpu.perCore?.length, (count) => say('note.cores', { count }))
     const parts = userAndSystemOf(machine, fleet)
     graphs.push({
-      part: 'cpu', name: say('part.cpu'), short: say('part.cpu'), kind, now: cpu.percent, red: isAlarming(health.cpu), alarm: isAlarming(health.cpu), limit: limitOf(machine, 'cpu', fleet.thresholds),
+      part: 'cpu', name: say('part.cpu'), short: say('part.cpu'), kind, estimated, now: cpu.percent, red: isAlarming(health.cpu), alarm: isAlarming(health.cpu), limit: limitOf(machine, 'cpu', fleet.thresholds),
       series: load ?? NOTHING, top: 100, fills: false, ...(parts && { parts }),
       note: joined(kind ? [kind, cores] : [heat(cpuC), some(cpuW, watts)]) || (cores ?? '')
     })
@@ -151,7 +156,7 @@ function graphsOf(machine: Machine, { cpuC, cpuW, gpuC, gpuW, gpu: isOwn }: Hard
   const busy = seriesOf(machine, 'gpu')
   if (isOwn && (gpu || busy)) {
     graphs.push({
-      part: 'gpu', name: say('part.gpu'), short: say('part.gpu'), kind: null, now: gpu?.percent ?? null, red: false, alarm: false, limit: null,
+      part: 'gpu', name: say('part.gpu'), short: say('part.gpu'), kind: null, estimated: false, now: gpu?.percent ?? null, red: false, alarm: false, limit: null,
       series: busy ?? NOTHING, top: 100, fills: false,
       note: joined([heat(gpuC), some(gpuW, watts)]) || (gpuName(gpu?.name) ?? '')
     })
@@ -162,7 +167,7 @@ function graphsOf(machine: Machine, { cpuC, cpuW, gpuC, gpuW, gpu: isOwn }: Hard
     // What Orca reads of a Mac is its memory pressure, which is not memory in use.
     const kind = memory.kind === 'pressure' ? say('note.pressure') : null
     graphs.push({
-      part: 'memory', name: say('part.memory'), short: say('part.memory.short'), kind, now: memory.percent, red: isAlarming(health.memory), alarm: isAlarming(health.memory), limit: limitOf(machine, 'memory', fleet.thresholds),
+      part: 'memory', name: say('part.memory'), short: say('part.memory.short'), kind, estimated: false, now: memory.percent, red: isAlarming(health.memory), alarm: isAlarming(health.memory), limit: limitOf(machine, 'memory', fleet.thresholds),
       series: seriesOf(machine, 'mem') ?? NOTHING, top: 100, fills: true,
       note: kind ?? usedOf(memory.used, memory.total)
     })
@@ -170,13 +175,13 @@ function graphsOf(machine: Machine, { cpuC, cpuW, gpuC, gpuW, gpu: isOwn }: Hard
   return graphs
 }
 
-/** Whether the WSL that a Windows is read through gives the GPU that it would show: it is shown there and not twice,
- *  whichever of the two is open. While that one is not read, it is still the one that did. */
+/** Whether the WSL that a Windows is read through says how busy the GPU is that this one would show: it is told there and
+ *  not twice, whichever of the two is open. One that it does not say now, as on battery, is told by the Windows. */
 function hasItsGpu(through: Machine, { system }: MachineView): boolean {
   const nameOf = (gpu: { name?: string | null } | null | undefined): string | undefined => gpuName(gpu?.name)?.toLowerCase()
-  const [own, theirs] = [nameOf(system?.gpu), [through.system?.gpu, ...(through.system?.gpus ?? [])].filter((gpu) => gpu)]
-  if (!theirs.length) return seriesOf(through, 'gpu') !== null
-  return !own || theirs.some((gpu) => (nameOf(gpu) ?? own) === own)
+  const own = nameOf(system?.gpu)
+  const theirs = [through.system?.gpu, ...(through.system?.gpus ?? [])].filter((gpu) => gpu)
+  return theirs.some((gpu) => !own || (nameOf(gpu) ?? own) === own)
 }
 
 function lowDisk(disk: Disk): LowDisk {
@@ -184,14 +189,15 @@ function lowDisk(disk: Disk): LowDisk {
   return { id: 'disk', part: 'disk', name: disk.isMain ? say('part.disk') : disk.name!, size, value: say('note.free', { size }), full: fullnessOf(disk), red: true }
 }
 
-/** The disk that it runs from, or `low`, that of those that are nearly full with the least room. */
-function diskOf(machine: MachineView, guest: boolean, low: LowDisk | undefined): Fact | null {
+/** The disk that it runs from, or `low`, that of those that are nearly full with the least room. `isFile`: it is a file on
+ *  one of its Windows, which is there. */
+function diskOf(machine: MachineView, isFile: boolean, low: LowDisk | undefined): Fact | null {
   if (low) return low
   const disk = machine.system?.disk
   if (!disk?.totalBytes || disk.usedBytes === null) return null
   const name = say('part.disk')
   // A WSL's disk is a file on its computer's: how full it is says nothing, until it is nearly full.
-  if (guest) return { id: 'disk', part: 'disk', name, value: say('note.used', { size: diskSize(disk.usedBytes) }), full: null }
+  if (isFile) return { id: 'disk', part: 'disk', name, value: say('note.used', { size: diskSize(disk.usedBytes) }), full: null }
   return { id: 'disk', part: 'disk', name, value: say('note.free', { size: diskSize(disk.totalBytes - disk.usedBytes) }), full: (disk.usedBytes / disk.totalBytes) * 100 }
 }
 
@@ -218,7 +224,6 @@ function factsOf(machine: MachineView, disk: Fact | null, graphs: readonly Graph
 export function cardOf(machine: Machine, fleet: Fleet, coming: Age | null = null): Card {
   const status = statusOf(machine)
   const how = howOf(machine, fleet)
-  const troubled = troubleStory(machine)
   const trouble = machine.ssh?.problem ? readingOf(machine) : null
   const live = isRead(machine)
   const hardware = hardwareOf(machine, fleet.machines)
@@ -233,14 +238,15 @@ export function cardOf(machine: Machine, fleet: Fleet, coming: Age | null = null
     live,
     coming,
     level: status.level,
-    how: troubled ? { ...how, why: troubled } : how,
+    how: { ...how, why: troubleStory(machine) ?? how.why },
+    why: how.why,
     alarm: status.alarm,
     metric: status.metric,
     aside: trouble?.text ?? asideOf(machine, fleet),
     trouble: trouble && { text: trouble.text, red: trouble.red === true },
     last: live || machine.online ? null : lastWords(machine),
     graphs,
-    facts: live ? factsOf(machine, diskOf(machine, isGuest(machine, fleet.machines), low[0]), graphs) : [],
+    facts: live ? factsOf(machine, diskOf(machine, parentOf(machine, fleet.machines) !== null, low[0]), graphs) : [],
     low,
     watts: live && power ? {
       value: watts(power.total),

@@ -44,6 +44,7 @@ test('there is room for each one where it was, in the card of its computer too, 
   assert.equal(places('n c', 'c d'), 'n c _', 'with a new one')
   assert.equal(places('a cn', 'a b cd'), 'a _ c_n', 'also in the card of one that was there')
   assert.equal(places('b', ''), 'b')
+  assert.equal(places('a b', 'ab c'), 'a _ b', 'none for one that is in another card')
   const rooms = (there: string) => withRoom(lastOf(there).map((hosts) => ({ id: hosts[0]!.id, hosts })), lastOf('a bc'), 'late').at(-1)!
   assert.deepEqual(rooms('a'), rooms(''), 'the same ones as another of them comes')
 })

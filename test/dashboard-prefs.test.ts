@@ -48,7 +48,7 @@ test('how the hosts were is what they were called here and which were in a line,
   const kept = (last: unknown) => loadPrefs(store({ [KEY]: { last } })).last
   assert.deepEqual(kept([[{ id: 'a' }, { id: 'b', line: true, more: 1 }], [{ id: 'c', line: 'yes' }]]), [[{ id: 'a' }, { id: 'b', line: true }], [{ id: 'c' }]])
   assert.deepEqual([undefined, null, 'a', {}, [], [[]], [['a']], [[{ id: 3 }]], [null, { id: 'a' }]].map(kept), Array.from({ length: 9 }, () => DEFAULTS.last), 'and else there is this computer')
-  assert.equal(kept(Array.from({ length: 80 }, (_, i) => [{ id: `${i}` }])).length, 50)
+  assert.equal(kept(Array.from({ length: 300 }, (_, i) => [{ id: `${i}` }])).length, 200)
   assert.deepEqual(DEFAULTS.last, [[{ id: 'local' }]])
 })
 

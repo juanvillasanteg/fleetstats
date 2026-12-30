@@ -45,6 +45,8 @@ export const en = {
 
   // A host in one line
   'line.figure': '{part} {value}',
+  // Before its unit, of a figure that is not measured
+  'line.estimated': '~{value}',
   'line.why': '{what}. {why}',
   'line.over': 'It is over its limit.',
   'line.disk': '{disk}: {room}',

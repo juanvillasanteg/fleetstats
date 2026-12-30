@@ -4,6 +4,7 @@ import { GAP_MS, MINUTE_MS } from '../../../src/history.ts'
 import { givenName, label, ownName } from '../../../src/host-label.ts'
 import { endsAt, known, newestIn, NOTHING, type Series } from '../charts/slots.ts'
 import { cutAt, endOf, type Past } from '../data/past.ts'
+import type { Last } from '../data/prefs.ts'
 import { say } from '../text/index.ts'
 
 /** A host as the worker tells of it and, while a longer time than its half hour is looked at, what there was
@@ -60,10 +61,10 @@ export const isAdded = ({ ssh }: Pick<MachineView, 'ssh'>): boolean => ssh?.wsl 
  *  one line, until they turn it (`turned`: the ids of those). */
 export const isInLine = (machine: Pick<MachineView, 'id' | 'ssh'>, turned: readonly string[]): boolean => turned.includes(machine.id) === isAdded(machine)
 
-/** For how many hosts it is kept that they are not as they begin: those that left for good are among them. */
-const TURNED_MAX = 50
-/** `turned` once this host is opened or put in one line. */
-export const turnedOne = (turned: readonly string[], id: string): string[] => (turned.includes(id) ? turned.filter((one) => one !== id) : [...turned, id]).slice(-TURNED_MAX)
+/** Of how many hosts something is kept: Orca has up to 64, as many can be read over SSH and each may bring its Windows. */
+export const HOSTS_MAX = 200
+/** `turned` once this host is opened or put in one line. Those that left for good are among them, up to so many. */
+export const turnedOne = (turned: readonly string[], id: string): string[] => (turned.includes(id) ? turned.filter((one) => one !== id) : [...turned, id]).slice(-HOSTS_MAX)
 
 /** What one button does to all that the person has added: it puts them in one line or, if they all are, opens them. Null
  *  when there are not several. */
@@ -75,7 +76,7 @@ export function foldsOf(machines: readonly Pick<MachineView, 'id' | 'ssh'>[], tu
 export function turnedAll(machines: readonly Pick<MachineView, 'id' | 'ssh'>[], turned: readonly string[]): string[] {
   const added = machines.filter(isAdded).map(({ id }) => id)
   const others = turned.filter((id) => !added.includes(id))
-  return (foldsOf(machines, turned) === 'open' ? others : [...others, ...added]).slice(-TURNED_MAX)
+  return (foldsOf(machines, turned) === 'open' ? others : [...others, ...added]).slice(-HOSTS_MAX)
 }
 
 /** Whether it is a WSL whose Windows the person has added too: what it reads of the hardware is that computer's, which
@@ -85,19 +86,39 @@ export function isGuest(machine: Placed, machines: readonly Placed[]): boolean {
   return parent !== null && isAdded(parent)
 }
 
+/** Which one of them the computer of each machine goes by: its Windows, or itself. One that has not said yet what it calls
+ *  itself is with those that it was with the last time: until then nobody knows which its Windows is. */
+function computerOfEach<M extends Placed>(machines: readonly M[], last: Last): Map<M, M> {
+  const computers = new Map(machines.map((machine) => [machine, parentOf(machine, machines) ?? machine]))
+  const isNameless = ({ host }: M): boolean => host.hostname === null
+  if (!machines.some(isNameless)) return computers
+  const byId = new Map(machines.map((machine) => [machine.id, machine]))
+  for (const known of last) {
+    const [first, ...others] = known.flatMap(({ id }) => byId.get(id) ?? [])
+    if (!first) continue
+    for (const other of others) {
+      if (computers.get(other) !== other || !(isNameless(first) || isNameless(other))) continue
+      for (const [machine, computer] of computers) if (computer === other) computers.set(machine, computers.get(first)!)
+    }
+  }
+  return computers
+}
+
 /** The machines by the computer that they are of, a Windows with its WSLs. In each one, first those that the person has
  *  added, the Windows before the others, and then what comes with them. The computers go in the person's `order` (ids) by
- *  the first of theirs, and what that does not name goes after what it follows by default. */
-export function computersOf<M extends Placed>(machines: readonly M[], order: readonly string[] = []): M[][] {
-  const parents = new Map(machines.map((machine) => [machine, parentOf(machine, machines)]))
-  const natural = machines.filter((machine) => !parents.get(machine)).flatMap((machine) => [machine, ...machines.filter((guest) => parents.get(guest) === machine)])
+ *  the first of theirs, and what that does not name goes after what it follows by default. `last`: how they were the last
+ *  time. */
+export function computersOf<M extends Placed>(machines: readonly M[], order: readonly string[] = [], last: Last = []): M[][] {
+  const computerOf = computerOfEach(machines, last)
+  const isFirst = (machine: M): boolean => computerOf.get(machine) === machine
+  const natural = machines.filter(isFirst).flatMap((machine) => [machine, ...machines.filter((guest) => guest !== machine && computerOf.get(guest) === machine)])
   const listed = ordered(natural, order)
   const computers = new Map<M, M[]>()
   for (const machine of listed) {
-    const computer = parents.get(machine) ?? machine
+    const computer = computerOf.get(machine)!
     computers.set(computer, [...(computers.get(computer) ?? []), machine])
   }
-  const rank = (machine: M): number => (!isAdded(machine) ? 2 : parents.get(machine) ? 1 : 0)
+  const rank = (machine: M): number => (!isAdded(machine) ? 2 : isFirst(machine) ? 0 : 1)
   return [...computers.values()].map((own) => own.sort((a, b) => rank(a) - rank(b))).sort(([a], [b]) => listed.indexOf(a!) - listed.indexOf(b!))
 }
 

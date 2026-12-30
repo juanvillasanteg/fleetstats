@@ -2,6 +2,7 @@
 // the panel's page whenever another tab is picked, so all of it is saved as it changes.
 import type { Look, Style } from '../charts/plan.ts'
 import { SAVINGS, type Saving } from '../model/energy.ts'
+import { HOSTS_MAX } from '../model/fleet.ts'
 import { PARTS, type Part } from '../model/host.ts'
 import { SCALES, SORTS, type Scale, type Sort } from '../model/processes.ts'
 
@@ -81,8 +82,6 @@ function read(store: Store | null): Record<string, unknown> {
 }
 
 const one = <T>(choices: readonly T[], value: unknown, fallback: T): T => (choices.includes(value as T) ? (value as T) : fallback)
-/** More than anybody has would only be a mistake. */
-const HOSTS_MAX = 50
 const isHost = (value: unknown): value is { id: string; line?: unknown } => typeof (value as { id?: unknown } | null)?.id === 'string'
 function lastOf(value: unknown): Last {
   const computers = (Array.isArray(value) ? value : []).slice(0, HOSTS_MAX).map((hosts) => (Array.isArray(hosts) ? hosts.filter(isHost).map(({ id, line }) => ({ id, ...(line === true && { line: true as const }) })) : []))

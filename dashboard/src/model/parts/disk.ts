@@ -36,7 +36,7 @@ export const disk: PartView = {
   has: ({ machine }) => Boolean(machine.system?.disk) || seriesOf(machine, 'dr') !== null,
 
   card(host) {
-    const { machine, guest } = host
+    const { machine } = host
     const disk = machine.system?.disk
     const disks = disksOf(machine)
     const own = disk?.totalBytes && disk.usedBytes !== null ? disks[0] : null
@@ -46,21 +46,23 @@ export const disk: PartView = {
     if (!own) return { figure: null, note: disk ? noteOf(say('note.noRoom')) : notNow(), blocks: [...(other?.low ? [{ kind: 'tubes' as const, tubes: [tubeOf(other)] }] : []), ...moves()] }
     const old = oldOf(disk?.spaceAgeMs)
     // A WSL's disk is a file on its computer's: how much room it has says nothing, until there is hardly any.
-    if (guest && !own.low) return { figure: roomOf(own.total - own.free), note: noteOf([say('note.usedRoom'), virtual(host)], old), blocks: moves() }
+    const file = asFile(host)
+    if (file && !own.low) return { figure: roomOf(own.total - own.free), note: noteOf([say('note.usedRoom'), file], old), blocks: moves() }
     const full = fullnessOf(own)
     const also = other && { name: nameOf(other), value: say('note.free', { size: diskSize(other.free) }), red: other.low }
     return {
       figure: { ...roomOf(own.free), red: own.low },
-      note: noteOf([say('note.freeRoom'), virtual(host)], old),
+      note: noteOf([say('note.freeRoom'), file], old),
       blocks: [{ kind: 'fill', full, left: say('note.fullness', { value: percent(full) }), right: diskSize(own.total), also, red: own.low }, ...moves(34)]
     }
   },
 
   panel(host) {
-    const { machine, guest } = host
+    const { machine } = host
     const disks = disksOf(machine)
-    const title: Note = noteOf([say('block.disks'), virtual(host)])
-    const isUsed = guest && !disks.some(({ low }) => low)
+    const file = asFile(host)
+    const title: Note = noteOf([say('block.disks'), file])
+    const isUsed = file !== '' && !disks.some(({ low }) => low)
     const blocks: Block[] = [
       ...pairGraph(flow(host), { height: 150 }),
       ...(disks.length && !isUsed ? [{ kind: 'tubes' as const, title, note: noteOf(oldOf(machine.system?.disk?.spaceAgeMs)), tubes: disks.map(tubeOf) }] : []),
@@ -70,7 +72,8 @@ export const disk: PartView = {
   }
 }
 
-function virtual({ machine, fleet }: Host): string {
+/** What there is to know of the disk of a WSL whose Windows is there, a file on one of that; nothing of any other. */
+function asFile({ machine, fleet }: Host): string {
   const parent = parentOf(machine, fleet.machines)
   return parent ? say('why.wslDisk', { host: label(parent) }) : ''
 }

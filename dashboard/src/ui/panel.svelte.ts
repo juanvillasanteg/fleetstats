@@ -97,6 +97,8 @@ export class Panel {
   fahrenheit: boolean | null = $derived(this.#unit ?? this.#ready?.fahrenheit ?? null)
   #onBattery = $state(false)
   saving = $derived(isSaving(this.prefs.saving, this.#onBattery))
+  /** A plain copy, because it is looked through for each host with every reading. */
+  #turned: readonly string[] = $derived([...this.prefs.turned])
   /** How often what is on screen is read, asked for and drawn, ms. */
   pace = $derived(paceFor(this.prefs.rate, this.saving))
   /** Whether that is slower than this computer and its paired hosts are read: each time there is more than one reading. */
@@ -111,7 +113,7 @@ export class Panel {
   #coreMinutes = pastKeeper({ ...CORE_MINUTES, ask: (id, asked) => this.#feed.coreMinutes(id, asked) }, this.#recall)
   #gpuMinutes = pastKeeper({ ...GPU_MINUTES, ask: (id, asked) => this.#feed.gpuMinutes(id, asked) }, this.#recall)
   #computers: Machine[][] = $derived.by(() => {
-    const computers = this.#ready ? computersOf(this.#ready.machines, this.prefs.order) : []
+    const computers = this.#ready ? computersOf(this.#ready.machines, this.prefs.order, this.prefs.last) : []
     if (!this.#long) return computers
     void this.#recalled
     return computers.map((machines) => machines.map((machine) => ({ ...machine, past: this.#minutes.of(machine.id, this.now - this.#period, this.now) })))
@@ -274,22 +276,22 @@ export class Panel {
     const computers = this.coming ? withRoom(there, this.prefs.last, this.wait.age) : there
     const count = computers.reduce((sum, { hosts }) => sum + hosts.length, 0)
     const adds = this.known || (this.#waiting && count) ? { alone: count === 1 && !this.#ready?.omitted, soon: !this.known } : null
-    this.#drawn = { computers, whole: !this.coming, folds: foldsOf(this.machines, this.prefs.turned), adds, notice: this.coming ? null : noticeOf(this.view), said, now: this.now, period: this.#period }
+    this.#drawn = { computers, whole: !this.coming, folds: foldsOf(this.machines, this.#turned), adds, notice: this.coming ? null : noticeOf(this.view), said, now: this.now, period: this.#period }
     return this.#drawn
   })
 
   #shown(machine: Machine): Shown {
     const card = cardOf(machine, this.fleet, this.#waits.get(machine.id)?.age)
-    return { id: machine.id, card, line: isInLine(machine, this.prefs.turned) ? lineOf(card) : null }
+    return { id: machine.id, card, line: isInLine(machine, this.#turned) ? lineOf(card) : null }
   }
 
   /** Opens a host that is in one line, or puts it in one. */
   turn(id: string): void {
-    this.#keepTurned(turnedOne(this.prefs.turned, id))
+    this.#keepTurned(turnedOne(this.#turned, id))
   }
   /** Does what the button for all of them says. */
   turnAll(): void {
-    this.#keepTurned(turnedAll(this.machines, this.prefs.turned))
+    this.#keepTurned(turnedAll(this.machines, this.#turned))
   }
   #keepTurned(turned: string[]): void {
     this.choose({ turned })
@@ -297,7 +299,7 @@ export class Panel {
   }
   /** Keeps how the hosts are, for as many to be waited for the next time, each where it is and as tall as it is. */
   #remember(): void {
-    const last = lastOf(this.#computers, this.prefs.turned)
+    const last = lastOf(this.#computers, this.#turned)
     if (JSON.stringify(last) !== JSON.stringify(this.prefs.last)) this.choose({ last })
   }
 
@@ -349,10 +351,11 @@ export class Panel {
     else this.wait.end()
   }
 
-  /** Puts the computers that were as in `before` as in `after`, each by the id of its first host. */
+  /** Puts the computers that were as in `before` as in `after`, each by the id of one of its hosts: the first that it had
+   *  when its card was taken. Its Windows may have come since. */
   reorder(before: readonly string[], after: readonly string[]): void {
-    const computers = new Map(this.#computers.map((machines) => [machines[0]!.id, machines.map(({ id }) => id)]))
-    const hostsOf = (ids: readonly string[]): string[] => ids.flatMap((id) => computers.get(id) ?? [])
+    const computers = (ids: readonly string[]): Machine[][] => ids.flatMap((id) => this.#computers.filter((machines) => machines.some((machine) => machine.id === id)))
+    const hostsOf = (ids: readonly string[]): string[] => [...new Set(computers(ids))].flatMap((machines) => machines.map(({ id }) => id))
     this.choose({ order: reordered(this.prefs.order, hostsOf(before), hostsOf(after)) })
     if (this.listed) this.#remember()
   }

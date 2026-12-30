@@ -5,7 +5,6 @@
   import { heatOf, type Look } from '../charts/plan.ts'
   import type { Prefs } from '../data/prefs.ts'
   import { COLUMNS, type Line } from '../model/line.ts'
-  import { say } from '../text/index.ts'
   import BatteryCell from './BatteryCell.svelte'
   import Tube from './blocks/Tube.svelte'
   import Icon from './Icon.svelte'
@@ -29,18 +28,17 @@
   {#if battery}
     <span class="aside red" data-part="battery" title={battery.words}><BatteryCell {...battery} /><span class="amount">{battery.percent}%</span></span>
   {/if}
-  <span class="push"></span>
   {#if said.length}
     <span class={['said', said.length > 1 && 'several', said.some(({ red }) => red) && 'warns']}>
-      {#each said as { text, why, red }, i (i)}<span class={['cut', red ? 'red' : 'muted']} title={why ? say('line.why', { what: text, why }) : text}>{text}</span>{/each}
+      {#each said as { text, words, red }, i (i)}<span class={['cut', red ? 'red' : 'muted']} title={words}>{text}</span>{/each}
     </span>
   {:else}
     <span class="cells {has} {signs}" style:--columns={COLUMNS.length - first}>
-      {#each cells as { part, short, value, full, red, words } (part)}
-        <span class={['cell tone', `tone-${part}`]} data-part={part} title={words} style:grid-column={COLUMNS.indexOf(part) - first + 1}>
+      {#each cells as { part, short, value, full, red, estimated, words } (part)}
+        <span class={['cell tone', `tone-${part}`, estimated && 'estimated']} data-part={part} title={words} style:grid-column={COLUMNS.indexOf(part) - first + 1}>
           <span class="sign cut">{#if signs === 'icons'}<Icon name={part} size={12} />{:else}{short}{/if}</span>
           {#if has !== 'bars'}<b class={[red && 'red']}>{value}<small>%</small></b>{/if}
-          {#if has !== 'figures'}<span class="bar"><Tube {full} heat={heatOf(full, look)} {red} least={2} /></span>{/if}
+          {#if has !== 'figures'}<span class="bar"><Tube {full} heat={heatOf(full, look)} {red} {estimated} least={2} /></span>{/if}
         </span>
       {/each}
     </span>
@@ -54,6 +52,7 @@
   .told:has(> .said) > b { min-width: 42px; }
   .told:has(> .said:not(.warns)) > b { color: var(--muted); }
 
+  :is(.said, .cells) { margin-left: auto; }
   .aside { flex: none; display: flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; }
   /* In the middle of what is beside it, by how tall its figures are. */
   .amount { padding-top: 1.5px; }
@@ -74,11 +73,19 @@
   /* A bar goes beside what says which one it is or, with its figure there, under both. */
   @media (min-width: 351px) {
     .both > .cell { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 4px; }
-    .both b { text-align: right; }
+    .both b { justify-self: end; }
+    /* With its mark, three digits and a word it is just as wide as there is room for. */
+    .words > .estimated { column-gap: 1px; letter-spacing: -.03em; }
     .both .bar { grid-column: 1 / -1; }
     .words:not(.bars) { --width: 66px; }
+    /* A line is not as tall as three of these: after the first, two go together. */
+    .several { grid-template-columns: 1fr auto; column-gap: 8px; }
+    .several > :is(:first-child, :nth-child(2):last-child) { grid-column: 1 / -1; }
   }
-  /* Of the figures there goes what they can do without, for there to be something of the name. */
+  /* Of the figures there goes what they can do without, for there to be something of the name: sooner with two warnings
+     beside it. */
+  .aside + .aside { margin-left: -3px; }
+  @media (max-width: 460px) { :is(.aside:has(+ .aside), .aside + .aside) .amount { display: none; } }
   @media (max-width: 395px) { .amount, .cell small { display: none; } }
   @media (min-width: 351px) and (max-width: 395px) {
     .cells { --width: 48px; }

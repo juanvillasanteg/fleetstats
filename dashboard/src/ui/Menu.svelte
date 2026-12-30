@@ -99,13 +99,13 @@
     covered.observe(menu.closest('[data-layer]')!, { attributeFilter: ['inert'] })
     return () => covered.disconnect()
   }
-  /** It goes and nobody has closed it, with the focus that it had: that goes to the name of its host or, without it, to
-   *  the first of what is in front. */
+  /** It goes and nobody has closed it, with the focus that it had: that goes to the name of its host, to what else there is
+   *  to press of it or, without it, to the first of what is in front. */
   function leave(): void {
     if (!open) return
     open = false
     void tick().then(() => {
-      if (document.hasFocus() && document.activeElement === document.body) focusIn(document.querySelector('[data-layer]:not([inert])')!, host?.querySelector('[data-main]'))
+      if (document.hasFocus() && document.activeElement === document.body) focusIn(document.querySelector('[data-layer]:not([inert])')!, host?.querySelector('[data-main]'), host?.querySelector('button'))
     })
   }
   onDestroy(leave)

@@ -48,6 +48,36 @@ describe('a WSL and its Windows computer', () => {
   })
 })
 
+describe('a host that has not said yet what it calls itself', () => {
+  const last = (...computers: string[]) => computers.map((hosts) => hosts.split(' ').map((id) => ({ id })))
+  const nameless = (one: MachineView): MachineView => ({ ...one, host: { ...one.host, hostname: null, platform: null } }) as MachineView
+  const arranged = (machines: MachineView[], were: ReturnType<typeof last>, order: string[] = []): string[] => computersOf(machines, order, were).map(ids)
+  test('is where it was the last time: a WSL with its Windows, whichever of the two is still to say it', () => {
+    const were = last('win wsl', 'box')
+    assert.deepEqual(arranged([windows, box, nameless(wsl)], were), ['win wsl', 'box'])
+    const paired = { ...windows, kind: 'remote' } as MachineView
+    for (const there of [[nameless(paired), box, wsl], [paired, box, nameless(wsl)], [paired, box, wsl].map(nameless)]) assert.deepEqual(arranged(there, were, ['box', 'wsl', 'win']), ['box', 'win wsl'])
+  })
+  test('with several, all of them', () => {
+    const debian = machine('debian', 'desk-4', 'linux')
+    assert.deepEqual(arranged([windows, box, nameless(wsl), nameless(debian)], last('win debian wsl', 'box')), ['win wsl debian', 'box'])
+  })
+  test('goes by that name once it is known, and not by where it was', () => {
+    const renamed = machine('wsl', 'other', 'linux')
+    assert.deepEqual(arranged([windows, box, renamed], last('win wsl', 'box')), ['win', 'box', 'wsl'])
+    assert.deepEqual(arranged([windows, nameless(box), renamed], last('win wsl box')), ['win box', 'wsl'], 'though another there has not')
+  })
+  test('and by itself where it was so, or was not there', () => {
+    assert.deepEqual([arranged([windows, nameless(wsl)], last('win', 'wsl')), arranged([windows, nameless(wsl)], last('win')), arranged([windows, nameless(wsl)], [])], [['win', 'wsl'], ['win', 'wsl'], ['win', 'wsl']])
+    assert.deepEqual(arranged([nameless(wsl)], last('win wsl')), ['wsl'], 'its Windows is not there')
+  })
+  test('and one that is read through its WSL is with that one, wherever they were', () => {
+    const own = nameless(machine('own', 'my-wsl', 'linux', { ssh: { problem: null, retryAt: null, windows: 'its' } }))
+    const its = nameless(machine('its', 'TOWER', 'win32', { ssh: { problem: null, retryAt: null, only: true, wsl: 'own' } }))
+    assert.deepEqual([arranged([box, own, its], last('own its', 'box')), arranged([box, own, its], last('box own', 'its'))], [['box', 'own its'], ['box', 'own its']])
+  })
+})
+
 describe('which hosts are in one line', () => {
   const own = machine('own', 'my-wsl', 'linux', { ssh: { problem: null, retryAt: null, windows: 'its' } })
   const its = machine('its', 'TOWER', 'win32', { ssh: { problem: null, retryAt: null, only: true, wsl: 'own' } })
@@ -55,12 +85,16 @@ describe('which hosts are in one line', () => {
   const inLine = (turned: string[]): string => ids(all.filter((one) => isInLine(one, turned)))
   test('at first, only what comes with another; and each that the person has turned from that', () => {
     assert.deepEqual([inLine([]), inLine(['its', 'wsl']), inLine(turnedOne([], 'win')), turnedOne(['a', 'win'], 'win')], ['its', 'wsl', 'win its', ['a']])
-    assert.equal(turnedOne(Array.from({ length: 50 }, (_, i) => `${i}`), 'win').length, 50, 'no more than there may be: some have left for good')
+    assert.equal(turnedOne(Array.from({ length: 200 }, (_, i) => `${i}`), 'win').length, 200, 'no more than there may be: some have left for good')
   })
   test('one button does it to all that the person has added, and leaves the rest as it is', () => {
     assert.deepEqual([foldsOf(all, []), foldsOf(all, ['win']), foldsOf(all, ['win', 'wsl', 'own'])], ['close', 'close', 'open'])
     assert.deepEqual([turnedAll(all, ['gone', 'its', 'win']), turnedAll(all, ['win', 'wsl', 'own', 'its'])], [['gone', 'its', 'win', 'wsl', 'own'], ['its']])
     assert.equal(foldsOf([own, its], []), null, 'there is only one')
+    // Orca has up to 64, and as many can be read over SSH.
+    const many = Array.from({ length: 128 }, (_, i) => machine(`${i}`, `${i}`, 'linux'))
+    const folded = turnedAll(many, [])
+    assert.deepEqual([many.filter((one) => isInLine(one, folded)).length, foldsOf(many, folded), turnedAll(many, folded)], [128, 'open', []])
   })
 })
 

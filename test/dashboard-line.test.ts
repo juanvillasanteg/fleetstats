@@ -16,6 +16,7 @@ function shown(machine: MachineView, machines: MachineView[] = [machine]) {
 const at = (kind: Kind, cpu: number, memory: number, over: Partial<Kind> = {}): MachineView => host({ ...kind, cpu: { at: [[0, cpu], [30, cpu]], noise: 0 }, memory: [kind.memory[0], { at: [[0, memory], [30, memory]], noise: 0 }], ...over }, NOW)
 const cells = (machine: MachineView, machines?: MachineView[]): string[] => shown(machine, machines).line.cells.map(({ words, red }) => plain(`${words}${red ? ' !' : ''}`))
 const said = (machine: MachineView): string[] => shown(machine).line.said.map(({ text, red }) => `${text}${red ? ' !' : ''}`)
+const pointed = (machine: MachineView): string[] => shown(machine).line.said.map(({ words }) => plain(words))
 const DISK = { ...KINDS.server, disks: undefined }
 
 describe('a host in one line', () => {
@@ -37,6 +38,11 @@ describe('a host in one line', () => {
     assert.deepEqual(cells(at(KINDS.basic, 26, 47)), ['CPU 26%, estimated', 'Memory 47%'])
     assert.deepEqual(cells(at(KINDS.basicMac, 18, 44))[1], 'Memory 44%, pressure')
   })
+  test('and an estimate is marked as one, which the pressure of a Mac is not, nor what is measured', () => {
+    const marks = (kind: Kind) => shown(at(kind, 31, 47)).line.cells.map(({ part, value, estimated }) => [part, value, estimated])
+    assert.deepEqual([marks(KINDS.basic), marks(KINDS.basicMac), marks(KINDS.server)], [[['cpu', '~31', true], ['memory', '47', false]], [['cpu', '~31', true], ['memory', '47', false]], [['cpu', '31', false], ['memory', '47', false]]])
+    assert.equal(shown(at(KINDS.basic, 100, 47)).line.cells[0]!.red, false, 'it is never judged, as on its card')
+  })
   test('over a limit only that bar is red, and says why', () => {
     const machine = at(KINDS.server, 31, 96)
     const { line } = shown(machine)
@@ -56,7 +62,7 @@ describe('in the place of its bars', () => {
     assert.deepEqual([said(off), said(lost), said({ ...lost, ssh: { problem: 'no-answer', retryAt: null } })], [['Offline'], ['Offline !'], ['No answer !']])
     assert.deepEqual([said(unread(at(KINDS.server, 1, 1), true)), said(unread(at(KINDS.server, 1, 1)))], [['Connecting'], ['Waiting']])
     assert.deepEqual(shown(off).line.cells, [])
-    assert.match(plain(shown(off).line.said[0]!.why), /^Last seen 2 ?h 14 ?m(in)? ago/)
+    assert.match(pointed(off)[0]!, /^Offline\. Last seen 2 ?h 14 ?m(in)? ago/)
   })
   test('what is wrong with how it is read, which is only a warning when its key has changed', () => {
     assert.deepEqual([said(server!), said(pi!)], [['Its key has changed !'], ['No answer']])
@@ -70,6 +76,7 @@ describe('in the place of its bars', () => {
   test('and with that, what is over a limit is said too: no warning of its card is left out', () => {
     const machine = { ...at(KINDS.server, 31, 96), ssh: { problem: 'key-changed', retryAt: null } } as MachineView
     assert.deepEqual(said(machine), ['Its key has changed !', 'Memory 96% !'])
+    assert.deepEqual(pointed(machine), ['Its key has changed, so only what Orca tells is shown.', 'Memory 96%. Memory has been above 95% for at least 30 minutes.'], 'each with its own reason, and nothing twice')
   })
 })
 
@@ -104,10 +111,28 @@ describe('what a Windows that is only read through its WSL shows', () => {
     assert.deepEqual(parts(pair(null, rtx)), ['cpu memory', 'cpu gpu memory'])
     assert.deepEqual(cells(pair(rtx, rtx)[1]!, pair(rtx, rtx)), ['CPU 12%', 'Memory 42%'])
   })
+  test('and is that GPU while its WSL does not say how busy it is, as on battery, whatever it did before', () => {
+    const [wsl, windows] = pair(rtx, rtx) as [MachineView, MachineView]
+    const quiet: MachineView = { ...wsl, system: { ...wsl.system!, gpu: null } }
+    assert.deepEqual(cells(windows, [quiet, windows]).map((words) => words.split(' ')[0]), ['GPU', 'CPU', 'Memory'])
+  })
+  test('nor a battery that its WSL has too, which is of the same computer', () => {
+    const [wsl, windows] = pair(rtx, rtx) as [MachineView, MachineView]
+    const on = (machine: MachineView, percent: number): MachineView => ({ ...machine, system: { ...machine.system!, battery: { present: true, percent, state: 'discharging', source: 'battery', minutesRemaining: null } } }) as MachineView
+    const batteries = (machines: MachineView[]) => machines.map((machine) => shown(machine, machines).card.battery?.percent)
+    assert.deepEqual(batteries([on(wsl, 61), on(windows, 62)]), [61, undefined])
+    assert.deepEqual(batteries([wsl, on(windows, 62)]), [undefined, 62], 'which one that does not say it leaves to the Windows')
+  })
+  test('and the disk of its WSL is a file of it, so it says how much it has used, as with any other Windows', () => {
+    const [wsl, windows] = pair(rtx, rtx) as [MachineView, MachineView]
+    const disk = (machines: MachineView[]) => shown(wsl, machines).card.facts.find((fact) => fact?.id === 'disk')
+    assert.deepEqual([plain(disk([wsl, windows])!.value), disk([wsl, windows])!.full, plain(disk([wsl])!.value)], ['231 GB used', null, '850 GB free'])
+  })
   test('nor the watts of the computer, which its WSL has, and the card of the WSL is as without it', () => {
     const [wsl, windows] = pair(rtx, rtx)
     const [card, its] = [wsl!, windows!].map((machine) => shown(machine, [wsl!, windows!]).card)
-    assert.deepEqual(card, { ...shown(wsl!).card, tag: card!.tag })
+    // Only what is said of its disk is another thing.
+    assert.deepEqual(card, { ...shown(wsl!).card, tag: card!.tag, facts: card!.facts })
     assert.deepEqual([card!.watts !== null, its!.watts], [true, null])
     assert.deepEqual([card, its].map((one) => plain(one!.graphs[0]!.note).replace(/\d+ W/, 'watts')), ['64 °C · watts', '16 cores'])
     assert.equal(its!.tag, 'Read from build-wsl')

@@ -376,9 +376,11 @@ function offline(kind: Kind, now: number): MachineView {
   return { ...machine, status: 'offline', online: false, lastSeenAt: seen, error: 'ssh: connect to host lab-gpu-3 port 22: Connection timed out', cpu: { ...machine.cpu, percent: null }, memory: null, system: null, health: { level: 'unknown', reasons: ['offline'], cpu: null, memory: null }, updatedAt: now }
 }
 
-/** Nothing of it has been read yet: it answers, or is being reached for the first time. */
+/** Nothing of it has been read yet: it answers, or is being reached for the first time. Not even what it calls itself is
+ *  known, nor its system but of this computer. */
 export function unread(machine: MachineView, connecting = false): MachineView {
-  return { ...machine, ...(connecting && { status: 'connecting' as const, online: false }), cpu: { percent: null, source: null, perCore: null, groups: null }, memory: null, system: null, health: { level: 'unknown', reasons: ['no data yet'], cpu: null, memory: null }, history: { t: [], cpu: [], mem: [] } }
+  const host = { hostname: null, platform: machine.kind === 'local' ? machine.host.platform : null, arch: null, cpuModel: null, cores: null, uptimeSec: null }
+  return { ...machine, host, ...(connecting && { status: 'connecting' as const, online: false }), cpu: { percent: null, source: null, perCore: null, groups: null }, memory: null, system: null, health: { level: 'unknown', reasons: ['no data yet'], cpu: null, memory: null }, history: { t: [], cpu: [], mem: [] } }
 }
 
 /** How much room its disks have could not be read, and what they read and write could. */
@@ -454,7 +456,7 @@ function unreadWindows(wsl: MachineView, problem: SshProblem, retryAt: number, n
   const isIts = problem === 'no-windows'
   return [
     { ...wsl, ssh: { ...wsl.ssh!, windows: its.id, ...(!isIts && { problem, retryAt }) } },
-    { ...unread(its), online: false, status: 'offline', lastSeenAt: null, host: { hostname: null, platform: null, arch: null, cpuModel: null, cores: null, uptimeSec: null }, ssh: { ...its.ssh!, problem, retryAt } }
+    { ...unread(its), online: false, status: 'offline', lastSeenAt: null, ssh: { ...its.ssh!, problem, retryAt } }
   ]
 }
 /** That WSL over SSH and the Windows that is read through it. */
