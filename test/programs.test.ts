@@ -443,8 +443,8 @@ const HARMLESS = /^https?:\/\/(www\.w3\.org|svelte\.dev\/e)\//
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const read = (file: string): string => readFileSync(path.join(root, file), 'utf8')
-/** Every file of the worker. */
-const files = (): string[] => readdirSync(path.join(root, 'src'), { recursive: true, encoding: 'utf8' }).filter((file) => file.endsWith('.ts')).map((file) => `src/${file.replaceAll('\\', '/')}`)
+/** Every file of the worker, in order: Bun gives them as the disk has them. */
+const files = (): string[] => readdirSync(path.join(root, 'src'), { recursive: true, encoding: 'utf8' }).filter((file) => file.endsWith('.ts')).map((file) => `src/${file.replaceAll('\\', '/')}`).sort()
 
 describe('what the worker uses of this repository', () => {
   const published = /^FILES=\((.+)\)$/m.exec(read('.github/pack.sh'))![1]!.split(' ')
