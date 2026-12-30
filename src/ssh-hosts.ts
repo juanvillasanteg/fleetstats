@@ -18,9 +18,9 @@
 // alone, only this computer has it, Orca writes it whole or not at all, and it goes when the plugin
 // is uninstalled. The folder of the plugin, where `ssh-hosts.json` was, is another one with each
 // version. But Orca takes a store it cannot understand for an empty one, and the next thing written
-// takes its place. So there is a second copy in the plugin's settings, which are another file, under
-// a name the manifest does not have, so that no settings page shows it. The newer of the two is the
-// good one, and mends the other.
+// takes its place. So there is a second copy with the plugin's settings, which are another file, under
+// a name that no setting has (src/settings.ts). The newer of the two is the good one, and mends the
+// other.
 //
 // How a host is connected to is private to this computer, where its key is above all. It is given only to the
 // panel, when it asks for it, and to what reads the host: never to the log, which any paired computer can

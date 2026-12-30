@@ -11,6 +11,8 @@
     /** Before it, for a host; or for what is among them and is not one. */
     system?: System | null
     sign?: IconName
+    /** For whoever points at it, and for a screen reader. */
+    why?: string | undefined
     /** Under the text, and at the end of the line. */
     detail?: string
     note?: string
@@ -42,9 +44,11 @@
     /** The one that opens it. */
     button?: HTMLElement | undefined
     open?: boolean
+    /** There is nothing to choose for now. The button keeps the focus, and what it says. */
+    disabled?: boolean
     children: Snippet
   }
-  let { name, title, items, at = 'end', look = 'round', button = $bindable(), open = $bindable(false), children }: Props = $props()
+  let { name, title, items, at = 'end', look = 'round', button = $bindable(), open = $bindable(false), disabled = false, children }: Props = $props()
 
   const id = $props.id()
   let root: HTMLElement
@@ -55,6 +59,7 @@
   const buttons = (): HTMLElement[] => [...root.querySelectorAll<HTMLElement>('[role^=menuitem]')]
 
   async function toggle(event: MouseEvent): Promise<void> {
+    if (disabled) return
     if (only) return only.act()
     open = !open
     await tick()
@@ -87,7 +92,7 @@
   }
   $effect(() => {
     // There were several, and there is nothing to choose any more.
-    if (only && open) close()
+    if ((only || disabled) && open) close()
   })
   /** The host that it is of, where that is one of several. */
   let host: Element | null = null
@@ -128,14 +133,14 @@
      behind. -->
 <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
 <div class="pop" bind:this={root} style:--button="--{id}" {onkeydown} onclick={(event) => event.stopPropagation()}>
-  <button type="button" {id} class={look} bind:this={button} aria-haspopup={only ? undefined : 'menu'} aria-expanded={only ? undefined : open} aria-label={name} {title} onclick={toggle}>{@render children()}</button>
+  <button type="button" {id} class={look} bind:this={button} aria-haspopup={only ? undefined : 'menu'} aria-expanded={only ? undefined : open} aria-disabled={disabled || undefined} aria-label={name} {title} onclick={toggle}>{@render children()}</button>
   {#if open}
     <div class="menu {at}" role="menu" tabindex="-1" aria-labelledby={id} popover="manual" onpointerdowncapture={(event) => event.stopPropagation()} {@attach show}>
       {#each items as item, i (i)}
         {#if item === 'line'}
           <hr />
         {:else}
-          <button type="button" role={item.on === undefined ? 'menuitem' : 'menuitemcheckbox'} aria-checked={item.on} aria-label={item.spoken} onclick={() => pick(item)}>
+          <button type="button" role={item.on === undefined ? 'menuitem' : 'menuitemcheckbox'} aria-checked={item.on} aria-label={item.spoken} title={item.why} onclick={() => pick(item)}>
             {#if hasMarks}<span class={['mark', hasIcon(item) && 'muted']} aria-hidden="true">{#if item.icon}<Icon name={item.icon} />{:else if item.logo}<SystemIcon system={item.logo} size={14} />{:else if item.on}<Icon name="check" />{/if}</span>{/if}
             <span class="text"><span class="name">{#if item.system}<SystemIcon system={item.system} size={15} />{:else if item.sign}<Icon name={item.sign} size={15} />{/if}<span class="cut">{item.text}</span></span>{#if item.detail}<small class="cut">{item.detail}</small>{/if}</span>
             {#if item.note}<small class={[item.red && 'red']}>{item.note}</small>{/if}

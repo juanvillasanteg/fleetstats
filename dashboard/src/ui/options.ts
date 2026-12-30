@@ -1,11 +1,9 @@
-// What is chosen from in several places: in the menus of options of the overview and of the page of a host, in those of the
-// ways to add a computer or to see more of one, wherever they open from, and in what is on or off.
+// What several menus have in common: those of options of the overview and of the page of a host, and those of the ways
+// to add a computer or to see more of one, wherever they open from.
 import type { Way } from '../model/add.ts'
 import { say } from '../text/index.ts'
 import type { Item } from './Menu.svelte'
 import type { Panel } from './panel.svelte.ts'
-
-export const onOff = (): { value: boolean; text: string }[] => [{ value: false, text: say('settings.off') }, { value: true, text: say('settings.on') }]
 
 /** Stops the readings, or lets them go on. What it does says how they are too. */
 export function pauseItem(panel: Panel): Item {

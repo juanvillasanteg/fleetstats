@@ -4,19 +4,19 @@
 <script lang="ts">
   import { flushSync, tick } from 'svelte'
   import { SvelteSet } from 'svelte/reactivity'
-  import { BAR_NAME_MAX } from '../../../src/bar-text.ts'
-  import { BUSIEST, withoutHost, type Bar } from '../../../src/status-bar-shows.ts'
-  import { addableTo, changed, rowsIn, withHost, type Listed } from '../model/bar.ts'
-  import { ordered } from '../model/fleet.ts'
-  import { say } from '../text/index.ts'
-  import { draggable, moveBy, wayOf } from './drag.ts'
-  import { focusIn } from './focus.ts'
-  import Hint from './Hint.svelte'
-  import Icon from './Icon.svelte'
-  import Menu, { type Item } from './Menu.svelte'
-  import NameField from './NameField.svelte'
-  import type { Panel } from './panel.svelte.ts'
-  import SystemIcon from './SystemIcon.svelte'
+  import { BAR_NAME_MAX } from '../../../../src/bar-text.ts'
+  import { BUSIEST, withoutHost, type Bar } from '../../../../src/status-bar-shows.ts'
+  import { addableTo, changed, rowsIn, withHost, type Listed } from '../../model/bar.ts'
+  import { ordered } from '../../model/fleet.ts'
+  import { say } from '../../text/index.ts'
+  import { draggable, moveBy, wayOf } from '../drag.ts'
+  import { focusIn } from '../focus.ts'
+  import Hint from '../Hint.svelte'
+  import Icon from '../Icon.svelte'
+  import Menu, { type Item } from '../Menu.svelte'
+  import NameField from '../NameField.svelte'
+  import type { Panel } from '../panel.svelte.ts'
+  import SystemIcon from '../SystemIcon.svelte'
 
   let { panel, bar }: { panel: Panel; bar: Bar } = $props()
 
@@ -139,7 +139,6 @@
   /* A finger moves the row by it, and does not scroll. */
   .grip { width: 16px; margin: 0 -3px 0 -5px; cursor: grab; touch-action: none; }
   .rows > :global(.pop > .add) { width: 100%; min-height: 38px; display: flex; align-items: center; gap: 7px; }
-  .about { margin-top: 7px; }
 
   ul:global(.dragging), ul:global(.dragging) :global(*) { cursor: grabbing !important; }
   ul:global(.dragging) > .row { transition: transform .2s cubic-bezier(.22, .8, .3, 1); }

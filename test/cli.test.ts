@@ -73,7 +73,8 @@ describe('cliCandidates', () => {
 
   test('Windows: a setting that names orca.cmd means the orca.exe beside it', () => {
     const first = (override: string, platform = 'win32') => cliCandidates({ platform, override })[0]
-    assert.deepEqual(first('C:\\Programs\\Orca\\resources\\bin\\ORCA.CMD'), { path: 'C:\\Programs\\Orca\\resources\\bin\\orca.exe', source: 'setting' })
+    assert.deepEqual(first('C:\\Programs\\Orca\\resources\\bin\\ORCA.CMD'), { path: 'C:\\Programs\\Orca\\resources\\bin\\ORCA.exe', source: 'setting' })
+    assert.equal(first('C:\\Orca\\orca-dev.cmd')?.path, 'C:\\Orca\\orca-dev.exe')
     assert.equal(first('C:/Programs/Orca/resources/bin/orca.cmd')?.path, 'C:/Programs/Orca/resources/bin/orca.exe')
     assert.equal(first('C:\\Tools\\other.cmd')?.path, 'C:\\Tools\\other.cmd')
     assert.equal(first('/opt/bin/orca.cmd', 'linux')?.path, '/opt/bin/orca.cmd')
@@ -102,6 +103,15 @@ describe('resolveCli', () => {
     const r = resolveCli({ platform: 'darwin', override: '/nope/orca', resourcesPath: '/A/Resources' }, () => false)
     assert.equal(r.path, null)
     assert.match(r.error ?? '', /settings cannot be run/)
+  })
+
+  test('a setting that is no whole path in this system is not even looked for', () => {
+    for (const [platform, override] of [['linux', 'C:\\Orca\\orca.exe'], ['darwin', 'orca'], ['win32', 'orca.exe']] as const) {
+      const looked: string[] = []
+      const r = resolveCli({ platform, override }, (file) => looked.push(file) > 0)
+      assert.deepEqual([r.path, r.source, looked], [null, 'setting', []], override)
+      assert.match(r.error ?? '', /settings cannot be run/)
+    }
   })
 
   test('Windows: a setting that names a script is refused, since only an .exe runs without a shell', () => {

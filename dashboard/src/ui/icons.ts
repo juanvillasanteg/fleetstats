@@ -8,7 +8,7 @@
 // circle-play, security is shield-check, machine is layers, files is folder, desktop is app-window,
 // service is settings, assistant is bot, vpn is waypoints, program is shapes, key is key-round, silent is
 // wifi-off, on is power, address is map-pin, waiting is hourglass, grip is grip-vertical, lines is menu, cards is
-// stretch-horizontal.
+// stretch-horizontal, bars is chart-no-axes-column, sliders is settings-2.
 import type { System } from '../model/fleet.ts'
 
 const MONITOR = '<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8m-4-4v4"/>'
@@ -32,6 +32,7 @@ export const ICONS = {
   down: '<path d="m6 9l6 6l6-6"/>',
   close: '<path d="M18 6L6 18M6 6l12 12"/>',
   plus: '<path d="M5 12h14m-7-7v14"/>',
+  minus: '<path d="M5 12h14"/>',
   pencil: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497zM15 5l4 4"/>',
   check: '<path d="M20 6L9 17l-5-5"/>',
   bug: '<path d="M12 20v-9m2-4a4 4 0 0 1 4 4v3a6 6 0 0 1-12 0v-3a4 4 0 0 1 4-4zm.12-3.12L16 2m5 19a4 4 0 0 0-3.81-4M21 5a4 4 0 0 1-3.55 3.97M22 13h-4M3 21a4 4 0 0 1 3.81-4M3 5a4 4 0 0 0 3.55 3.97M6 13H2m6-11l1.88 1.88M9 7.13V6a3 3 0 1 1 6 0v1.13"/>',
@@ -44,7 +45,9 @@ export const ICONS = {
   grip: '<circle cx="9" cy="12" r="1"/><circle cx="9" cy="5" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="19" r="1"/>',
   lines: '<path d="M4 5h16M4 12h16M4 19h16"/>',
   cards: '<rect width="20" height="6" x="2" y="4" rx="2"/><rect width="20" height="6" x="2" y="14" rx="2"/>',
+  bars: '<path d="M5 21v-6m7 6V3m7 18V9"/>',
   gauge: '<path d="m12 14l4-4M3.34 19a10 10 0 1 1 17.32 0"/>',
+  sliders: '<path d="M14 17H5M19 7h-9"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/>',
   leaf: '<path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8c0 5.5-4.78 10-10 10"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/>',
 
   // How a host is read, and what to look at when it cannot be (model/ssh.ts). `key` is the person's, and

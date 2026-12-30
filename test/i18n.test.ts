@@ -1,14 +1,15 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { assert, describe, test } from 'orca/testing'
-import { DEFAULT_HEALTH, assessHealth, memorySummary } from '../src/health.ts'
+import { assessHealth, memorySummary } from '../src/health.ts'
+import { DEFAULT_HEALTH } from '../src/limits.ts'
 import { WorkerLanguage, osLocales } from '../src/language.ts'
 import { mergeMachine } from '../src/merge.ts'
-import { readSettings } from '../src/settings.ts'
 import { barOf } from '../src/status-bar-shows.ts'
 import { statusBarView, type StatusBarItem } from '../src/status-bar.ts'
 import type { MachineState } from '../src/model.ts'
 import { AUTO, chooseLanguage, language, matchLocale, setLanguage, SOURCE, t } from '../src/i18n.ts'
 import { LOCALES } from '../src/locales/index.ts'
+import { LANGUAGES } from '../src/locales/names.ts'
 import { localSample } from './helpers.ts'
 
 const root = new URL('../', import.meta.url)
@@ -43,11 +44,10 @@ function sources(): { file: string; text: string }[] {
 const KEY_PREFIXES = ['cli', 'punct', 'level', 'pressure', 'state', 'lost', 'unit', 'reason', 'summary', 'status', 'alert']
 
 describe('locale files', () => {
-  test('every language has an id, a name of its own and strings', () => {
+  test('every language has an id and strings', () => {
     assert.ok(languages.length >= 2)
-    for (const { id, name } of languages) {
+    for (const { id } of languages) {
       assert.equal(LOCALES[id]!.id, id)
-      assert.ok(name.length > 0)
       assert.equal(typeof LOCALES[id]!.strings, 'object')
     }
     assert.deepEqual(
@@ -192,21 +192,8 @@ describe('choosing the language', () => {
     assert.equal(chooseLanguage(), 'en')
   })
 
-  test('the setting is read as written, and defaults to following Orca', () => {
-    assert.equal(readSettings({}).language, 'auto')
-    assert.equal(readSettings({ language: ' zh-CN ' }).language, 'zh-CN')
-    assert.equal(readSettings({ language: 3 }).language, 'auto')
-  })
-
-  test('the manifest offers every language, Follow Orca first', () => {
-    const manifest = JSON.parse(readFileSync(new URL('orca-plugin.json', root), 'utf8')) as {
-      contributes: { settings: { key: string; enum?: string[]; enumLabels?: string[]; default?: unknown }[] }
-    }
-    const setting = manifest.contributes.settings.find((s) => s.key === 'language')!
-    assert.equal(setting.default, 'auto')
-    assert.deepEqual(setting.enum, ['auto', ...languages.map((l) => l.id)])
-    assert.equal(setting.enumLabels?.length, setting.enum?.length)
-    assert.deepEqual(setting.enumLabels!.slice(1), languages.map((l) => l.name))
+  test('the ones that a person can choose are these, in their order', () => {
+    assert.deepEqual(Object.keys(LANGUAGES), Object.keys(LOCALES))
   })
 })
 

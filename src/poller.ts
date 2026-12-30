@@ -52,7 +52,8 @@ import type { Watched } from './sampler.ts'
 import { problemOf, type RemoteReader } from './ssh.ts'
 import { hasNoPlugin, isSameHost, isSameName, isSureHost, type Known } from './same-host.ts'
 import { isAdded, type Chosen } from './ssh-hosts.ts'
-import { MAC_FIGURES_MAX_AGE_MS, memoryElevated, memoryReasons, memorySummary, type HealthSettings, type MemoryRules } from './health.ts'
+import { MAC_FIGURES_MAX_AGE_MS, memoryElevated, memoryReasons, memorySummary } from './health.ts'
+import type { HealthSettings, MemoryRules } from './limits.ts'
 import { LongCoreRing, MAX_CORES_KEPT } from './core-history.ts'
 import { GpuRuns } from './gpu-runs.ts'
 import { GAP_MS, HistoryRing, LONG_WINDOW_MS } from './history.ts'
@@ -951,7 +952,8 @@ export class FleetPoller {
       if (this.stopped) return
       const done = this.deps.now()
       if (!envelope.ok) {
-        this.deps.log?.(`environment list failed: ${envelope.code}: ${envelope.message}`)
+        // Not what the system or the command say of it, which can have where that is: the panel says it.
+        this.deps.log?.(`environment list failed: ${envelope.code}`)
         const changed = this.envError !== envelope.message
         this.envError = envelope.message
         this.envDue = done + this.intervalMs(done)

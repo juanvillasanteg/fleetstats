@@ -1,6 +1,6 @@
 import { assert, describe, test } from 'orca/testing'
 import { decodeBeacon, encodeBeacon } from '../src/beacon.ts'
-import { DEFAULT_HEALTH } from '../src/health.ts'
+import { DEFAULT_HEALTH } from '../src/limits.ts'
 import { toColumns } from '../src/history.ts'
 import { backfillPoints, historyPointOf, loadEstimate, mergeMachine, type MergeInput } from '../src/merge.ts'
 import { parseDiagnostics, parseEnvelope } from '../src/parse.ts'

@@ -1,7 +1,6 @@
 // German. Keys as in en.ts; any key left out shows in English.
 export default {
   id: 'de',
-  name: 'Deutsch',
   strings: {
     // --- shared ---------------------------------------------------------------------------------
     'punct.semicolon': '; ',

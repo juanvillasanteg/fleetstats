@@ -1,5 +1,6 @@
 import { assert, describe, test } from 'orca/testing'
-import { assessHealth, DEFAULT_HEALTH, DEFAULT_MEMORY_RULES, levelFor, memoryElevated, memoryReasons, memorySummary, orderedThresholds } from '../src/health.ts'
+import { assessHealth, levelFor, memoryElevated, memoryReasons, memorySummary } from '../src/health.ts'
+import { DEFAULT_HEALTH, DEFAULT_MEMORY_RULES, orderedThresholds } from '../src/limits.ts'
 import { mergeMachine } from '../src/merge.ts'
 import { localSample, macMemory } from './helpers.ts'
 

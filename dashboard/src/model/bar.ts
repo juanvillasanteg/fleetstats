@@ -3,7 +3,7 @@
 import { barParts, joined, nameInBar } from '../../../src/bar-text.ts'
 import type { MachineView } from '../../../src/model.ts'
 import { barHosts, BAR_HOSTS_MAX, BUSIEST, type BarHost } from '../../../src/status-bar-shows.ts'
-import { say } from '../text/index.ts'
+import { capital, say } from '../text/index.ts'
 import { isAdded, label, seriesOf, systemOf, tagOf, type System } from './fleet.ts'
 
 export type Listed = {
@@ -32,7 +32,7 @@ const listedAs = (machine: MachineView, machines: readonly MachineView[]): Liste
   const aside = !isAdded(machine) ? tagOf(machine, machines) : !isThis && machine.host.wsl ? say('host.tag.wsl.alone') : ''
   return { id: machine.id, name: isThis ? say('host.tag.local') : label(machine), system: systemOf(machine), aside }
 }
-const busiest = (hasOthers: boolean): Listed => ({ id: BUSIEST, name: say('settings.statusBar.busiest'), aside: hasOthers ? say('settings.statusBar.busiest.others') : '', system: null })
+const busiest = (hasOthers: boolean): Listed => ({ id: BUSIEST, name: capital(say('settings.statusBar.busiest')), aside: hasOthers ? say('settings.statusBar.busiest.others') : '', system: null })
 /** Whether a host tells how busy its GPU is, now or a moment ago: of several, the first, as in the overview. */
 const tellsGpu = (machine: MachineView): boolean => Boolean(machine.system?.gpu) || seriesOf(machine, 'gpu') !== null
 

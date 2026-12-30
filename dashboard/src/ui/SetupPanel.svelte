@@ -15,10 +15,10 @@
   import Hint from './Hint.svelte'
   import Icon from './Icon.svelte'
   import Lead from './Lead.svelte'
-  import { onOff } from './options.ts'
   import type { Panel } from './panel.svelte.ts'
   import SaidCard from './SaidCard.svelte'
   import Segments from './Segments.svelte'
+  import Switch from './settings/Switch.svelte'
   import type { Setup } from './setup.svelte.ts'
   import SystemIcon from './SystemIcon.svelte'
 
@@ -109,7 +109,7 @@
             <div class="too">
               <span aria-hidden="true"><SystemIcon system="windows" size={17} /></span>
               <span class="what"><b>{say('windows.show.too')}</b><small class="muted">{say('windows.cost')}</small></span>
-              <Segments small name={say('windows.show.too')} options={onOff()} value={setup.windowsToo} onpick={(on) => (setup.windowsToo = on)} />
+              <Switch name={say('windows.show.too')} value={setup.windowsToo} onpick={(on) => (setup.windowsToo = on)} />
             </div>
           {/if}
           {#if said.save}<button type="button" class={['act', !said.anyway && 'main']} aria-disabled={setup.keeping === 'busy'} onclick={() => finish(setup.save(said.anyway))}>{said.save}</button>{/if}

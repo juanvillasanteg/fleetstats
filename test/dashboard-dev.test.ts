@@ -4,9 +4,9 @@ import { readAddress, writeAddress } from '../dashboard/dev/address.ts'
 import { DEFAULTS } from '../dashboard/src/data/prefs.ts'
 
 test('an address that says nothing shows three invented hosts as the panel starts', () => {
-  const start = { scene: 'three', theme: 'dark', width: 406, height: null, live: true, power: null, broken: undefined, wait: undefined, over: null, write: null, try: null, aliases: null, fahrenheit: false, bar: {}, refuses: false, links: true, prefs: DEFAULTS }
+  const start = { scene: 'three', theme: 'dark', width: 406, height: null, live: true, power: null, broken: undefined, wait: undefined, over: null, write: null, try: null, aliases: null, settings: {}, refuses: false, links: true, prefs: DEFAULTS }
   assert.deepEqual(readAddress(''), start)
-  assert.deepEqual(readAddress('?scene=toString&theme=blue&width=9999&height=0&broken=yes&style=pie&rate=3&peaks=yes&part=cpu&over=all&try=toString&aliases=many&unit=kelvin&bar=some&others=some&power=wind&saving=now&save=maybe&links=all'), start, 'nor does one that makes no sense')
+  assert.deepEqual(readAddress('?scene=toString&theme=blue&width=9999&height=0&broken=yes&style=pie&rate=3&peaks=yes&part=cpu&over=all&try=toString&aliases=many&unit=kelvin&bar=some&others=some&power=wind&saving=now&save=maybe&links=all&set=memoryAlerts.no&set=cpuBusyPercent.0&set=nothing.1&set=language.auto&set=x'), start, 'nor does one that makes no sense')
   assert.equal(writeAddress(readAddress('')), '?scene=three')
 })
 
@@ -16,9 +16,14 @@ test('everything it says is written back', () => {
     '?scene=three&wait=always',
     '?scene=three&wait=2.5&page=wsl',
     '?scene=ssh&over=settings',
+    '?scene=three&over=hosts',
+    '?scene=three&over=statusBar&in=busiest',
+    '?scene=real&page=a&part=cpu&over=appearance',
     '?scene=three&width=264&over=add',
     '?scene=three&over=settings&unit=fahrenheit&bar=off&save=refused&links=none',
     '?scene=ten&bar=all',
+    '?scene=three&over=limits&set=cpuBusyPercent.60&set=ramUsedBusyPercent.81',
+    '?scene=three&over=advanced&set=beacon.false&set=language.zh-Hant&set=cliPath.%2Fopt%2Forca%2Forca-ide&unit=fahrenheit',
     '?scene=three&over=settings&in=local&in=wsl+gpu+My+box&live=0',
     '?scene=three&in=wsl+My+box',
     '?scene=three&in=none&others=off',

@@ -2,8 +2,8 @@
 <script lang="ts">
   import { COMING } from '../model/coming.ts'
   import { say } from '../text/index.ts'
+  import Back from './Back.svelte'
   import Coming from './Coming.svelte'
-  import Icon from './Icon.svelte'
   import type { Panel } from './panel.svelte.ts'
   import Periods from './Periods.svelte'
 
@@ -12,7 +12,7 @@
 </script>
 
 <header class="head">
-  <button type="button" class="round" data-first aria-label={say('nav.back')} onclick={() => panel.back()}><Icon name="left" size={17} /></button>
+  <Back {panel} name={say('nav.back')} />
   <div class="names"><Coming width={45} height={39} words={panel.awaited} {age} /></div>
   <Periods {panel} />
   <span class="menu-room"></span>

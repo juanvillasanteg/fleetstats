@@ -1,7 +1,8 @@
 // Merges what we know about one machine (local sample, Orca diagnostics, remote beacon) into
 // the single model the panel and status bar read.
 import { isWslRelease } from './linux-system.ts'
-import { assessHealth, lostLevel, macFiguresFresh, rank, type HealthSettings, type MemoryRules } from './health.ts'
+import { assessHealth, lostLevel, macFiguresFresh, rank } from './health.ts'
+import type { HealthSettings, MemoryRules } from './limits.ts'
 import type {
   BeaconRecord,
   BeaconState,

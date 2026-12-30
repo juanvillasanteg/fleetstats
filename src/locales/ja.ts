@@ -1,7 +1,6 @@
 // Japanese. Keys as in en.ts; any key left out shows in English.
 export default {
   id: 'ja',
-  name: '日本語',
   strings: {
     // --- shared ---------------------------------------------------------------------------------
     'punct.semicolon': '；',
