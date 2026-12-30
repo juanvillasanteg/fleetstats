@@ -68,7 +68,7 @@ export type MonitorDeps = {
   /** `prepare`, when there is one, reads what a sample needs that takes a child process (a Mac's
    *  memory) and is awaited before each `sample()`. */
   sampler: { sample(): LocalSample; latest(): LocalSample | null; prepare?(watched?: Watched): Promise<void> }
-  resolveCli: (override: string | null) => CliResolution
+  resolveCli: () => CliResolution
   createRunner: (cliPath: () => string | null) => { run: CommandRunner; stop(): void }
   localName: () => string
   runId: () => string
@@ -115,10 +115,8 @@ export type Monitor = {
   settings: () => FleetSettings
   /** The status bar fields last sent, or null. */
   statusBar: () => StatusBarView | null
-  /** True once the status bar has been unavailable for a while: slow polling then stops. */
+  /** True once the status bar has been unavailable for a while: with no panel open nothing is read then. */
   headless: () => boolean
-  /** True while slow-mode polling is off: background monitoring turned off, or no status bar. */
-  idleWhenSlow: () => boolean
   /** Runs the sampler and beacon once, as the 5 s timer does; with a sampler that prepares, the
    *  promise settles once the beacon is written, or at once if a reading is under way, which carries it. */
   sampleNow: () => void | Promise<void>
@@ -163,13 +161,8 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   // Orca's own language as a panel last reported it, else the operating system's.
   const language = new WorkerLanguage(deps.osLocales ?? (() => []))
   language.apply(settings.language)
-  let cli = deps.resolveCli(settings.cliPath)
-  /** What is wrong with the command of Orca, if anything is. Not where it is, when a person has written that: the computers
-   *  that are paired read the log. The panel says it. */
-  const noteCli = (): void => {
-    if (cli.error) logOnce('cli', cli.source === 'setting' ? 'the command of Orca that is written in the settings cannot be run' : cli.error)
-  }
-  noteCli()
+  let cli = deps.resolveCli()
+  if (cli.error) logOnce('cli', cli.error)
   const platform = deps.platform ?? process.platform
   let poller: FleetPoller | null = null
   const cliInfo = (): CliInfo => ({
@@ -187,11 +180,9 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   let unavailableSince: number | null = null
   let nextStatusRetryAt = 0
   const bar = new StatusBar()
-  const headless = (): boolean => unavailableSince !== null && deps.now() - unavailableSince >= HEADLESS_AFTER_MS
   // Slow-mode reads feed the status bar, the alerts and the history of paired hosts: they go on with the item
-  // turned off. With background monitoring off, or on a server with no status bar and nobody to alert, they
-  // would go unused.
-  const idleWhenSlow = (): boolean => !settings.backgroundMonitoring || headless()
+  // turned off, but on a server, with no status bar and nobody to alert, they would go unused.
+  const headless = (): boolean => unavailableSince !== null && deps.now() - unavailableSince >= HEADLESS_AFTER_MS
   /** Every host as a person sees it, here in the panel and in the status bar: with the name that they give it. The
    *  poller, which makes the alerts and writes in the log, does not know it (src/host-label.ts). */
   const shown = (): MachineEntry[] =>
@@ -205,7 +196,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     if (!poller || (headless() && deps.now() < nextStatusRetryAt)) return
     // With a list that cannot be had, the hosts there are here are all that can be counted.
     const listed = poller.listed || poller.environmentError() !== null
-    const view = bar.see(shown().map((e) => e.state), { bar: settings.bar, listed, now: deps.now(), remotesPaused: !settings.backgroundMonitoring && poller.mode() === 'slow' })
+    const view = bar.see(shown().map((e) => e.state), { bar: settings.bar, listed, now: deps.now() })
     if (lastStatus && JSON.stringify(lastStatus) === JSON.stringify(view)) return
     try {
       await orca.host.call('statusBar.update', { id: STATUS_BAR_ID, ...view })
@@ -360,7 +351,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       localPlatform: platform,
       pluginIds: READ_PLUGIN_IDS,
       localProcessesAt: () => localListAt,
-      idleWhenSlow,
+      idleWhenSlow: headless,
       inBar: (id) => bar.follows(id),
       onTwin: (id, twin) => editBar((hosts) => joinedHost(hosts, id, twin)),
       onChange: () => {
@@ -400,7 +391,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
    *  reading of each machine. */
   const languageChanged = (): void => {
     // The CLI's problem, if any, is said in the new language too.
-    cli = deps.resolveCli(settings.cliPath)
+    cli = deps.resolveCli()
     // Every machine judged again, so its health reasons are in the new language at once.
     activePoller.updateSettings(settings)
     scheduleStatus()
@@ -568,11 +559,6 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       syncPublishing()
       return logOnce('settings', 'Orca does not say the settings; they stay as they were, and nothing is published until it does')
     }
-    if (next.cliPath !== settings.cliPath) {
-      cli = deps.resolveCli(next.cliPath)
-      noteCli()
-      orcaVersion = null
-    }
     const before = settings
     settings = next
     if (language.apply(next.language)) languageChanged()
@@ -719,7 +705,6 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     settings: () => settings,
     statusBar: () => lastStatus,
     headless,
-    idleWhenSlow,
     sampleNow,
     alerts,
     stop: async () => {

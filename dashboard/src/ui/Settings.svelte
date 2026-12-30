@@ -5,8 +5,8 @@
   import { RATES } from '../data/prefs.ts'
   import { SAVING_MS, SAVINGS } from '../model/energy.ts'
   import { SCALES } from '../model/processes.ts'
-  import { chosenIn, SECTIONS, type Section } from '../model/settings.ts'
-  import { pace } from '../text/figures.ts'
+  import { chosenIn, everyWith, SECTIONS, type Section } from '../model/settings.ts'
+  import { exactly, pace } from '../text/figures.ts'
   import { say } from '../text/index.ts'
   import Back from './Back.svelte'
   import Copyable from './Copyable.svelte'
@@ -18,14 +18,15 @@
 
   let { panel }: { panel: Panel } = $props()
   const { rate, saving, scale } = $derived(panel.prefs)
-  const { memoryAlerts, diskAlerts } = $derived(panel.kept)
+  const { slowIntervalSeconds: closed, beacon, memoryAlerts, diskAlerts } = $derived(panel.kept)
 
-  const ICONS: Record<Section, IconName> = { hosts: 'host', statusBar: 'gauge', appearance: 'bars', limits: 'warning', advanced: 'sliders' }
+  const ICONS: Record<Section, IconName> = { hosts: 'host', statusBar: 'gauge', appearance: 'bars', limits: 'warning' }
   const chosen = $derived(chosenIn(panel))
 
   const isFast = (rate: number): boolean => rate < 1_000
   const rates = RATES.map((value) => ({ value: value as number, text: pace(value), label: say('settings.rate.every', { time: pace(value) }), why: isFast(value) ? say('settings.rate.fast.why') : undefined }))
   const savings = SAVINGS.map((value) => ({ value, text: say(`settings.saving.${value}`), why: value === 'never' ? undefined : say(`settings.saving.${value}.why`, { time: pace(SAVING_MS) }) }))
+  const closedRates = $derived(everyWith(closed).map((value) => ({ value, text: exactly(value * 1_000), why: say('settings.closed.why') })))
   const units = [{ value: false, text: say('unit.celsius.short'), label: say('settings.unit.celsius') }, { value: true, text: say('unit.fahrenheit.short'), label: say('settings.unit.fahrenheit') }]
   const scales = SCALES.map((value) => ({ value, text: say(`settings.scale.${value}`) }))
   /** What there is to know of the rate: that it is not the one there is now, or what it costs. */
@@ -53,7 +54,9 @@
   </Group>
   <Group title={say('settings.readings')}>
     <RowChoice icon="uptime" title={say('settings.rate')} options={rates} value={rate} onpick={(rate) => panel.choose({ rate })} aside={ofRate} disabled={panel.saving} />
+    <RowChoice icon="gauge" title={say('settings.closed')} name={say('settings.closed.name')} options={closedRates} value={closed ?? null} onpick={(slowIntervalSeconds) => panel.keep({ slowIntervalSeconds })} />
     <RowChoice icon="leaf" title={say('settings.saving')} options={savings} value={saving} onpick={(saving) => panel.choose({ saving })} />
+    <RowChoice icon="eye" title={say('settings.share')} value={beacon ?? null} onpick={(beacon) => panel.keep({ beacon })} aside={{ icon: 'host', text: say('settings.share.with'), why: say('settings.share.why') }} />
   </Group>
   <Group title={say('settings.alerts')}>
     <RowChoice icon="memory" title={say('settings.memoryAlerts')} name={say('settings.memoryAlerts.name')} value={memoryAlerts ?? null} onpick={(memoryAlerts) => panel.keep({ memoryAlerts })} />

@@ -149,12 +149,12 @@ describe('t()', () => {
 
   test('a key a language leaves out is said in English, never as the key or blank', () => {
     const zh = LOCALES['zh-CN']!.strings as Record<string, unknown>
-    const saved = zh['status.paused']
-    delete zh['status.paused']
+    const saved = zh['state.offline']
+    delete zh['state.offline']
     try {
-      assert.equal(t('status.paused', {}, 'zh-CN'), en['status.paused'])
+      assert.equal(t('state.offline', {}, 'zh-CN'), en['state.offline'])
     } finally {
-      zh['status.paused'] = saved
+      zh['state.offline'] = saved
     }
     assert.equal(t('reason.cpu', { pct: 1, at: 2 }, 'xx'), 'CPU 1% ≥ 2%', 'an unknown language is English')
   })

@@ -301,25 +301,6 @@ describe('a chosen host', () => {
     await sim.mounted.deactivate()
   })
 
-  test('is only read while the panel is open for who does not want them read in the background, and says so', async () => {
-    const sim = await fleet({ settings: { backgroundMonitoring: false, [STATUS_BAR_HOSTS]: [here, studio] } })
-    await sim.pass(10 * MIN)
-    assert.deepEqual([sim.cli.calls.length, sim.says()], [0, '10% · 50%'], 'nothing is read for it, not even to know which hosts there are')
-    for (let i = 0; i < 12; i += 1) {
-      await sim.ask('fleet.heartbeat')
-      await sim.pass(5 * SEC)
-    }
-    assert.equal(sim.says(), '10% · 50% | studio 20% · 50%')
-    await sim.pass(30 * SEC)
-    assert.equal(sim.says(), '10% · 50% | studio paused')
-    const calls = sim.cli.calls.length
-    sim.cpu['env-a'] = 60
-    await sim.pass(10 * MIN, ({ text }) => assert.equal(text, '10% · 50% | studio paused'))
-    assert.equal(sim.cli.calls.length, calls)
-    assert.match(sim.item().tooltip!, /studio: paused .*background monitoring is off/)
-    await sim.mounted.deactivate()
-  })
-
   test('has its name for the bar there and in nothing that leaves this computer', async () => {
     const NAME = /nickname|my own/i
     const sim = await fleet({ settings: { [STATUS_BAR_HOSTS]: [{ id: 'env-a', name: 'Nickname', was: 'Nickname' }, { id: 'local', name: 'My own' }] } })

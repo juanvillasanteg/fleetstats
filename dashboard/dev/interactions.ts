@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import type { Browser, Frame, Locator, Page } from 'playwright-core'
 import type { BatteryReading, MachineView } from '../../src/model.ts'
 import { AT_ONCE, launch, ORIGIN, PREFS, resize, serve, show, type Shown } from './browser.ts'
-import { BY_HEIGHT, COLORS, DEFAULTS, STYLES } from '../src/data/prefs.ts'
+import { BY_HEIGHT, COLORS, DEFAULTS, STYLES, type Prefs } from '../src/data/prefs.ts'
 import { PARTS } from '../src/model/host.ts'
 import type { Section as SectionOf } from '../src/model/settings.ts'
 import { clock } from '../src/text/figures.ts'
@@ -199,7 +199,7 @@ async function dragRow(page: Page, what: Locator, by: number): Promise<void> {
 }
 const press = (page: Page | Frame, name: string): Promise<void> => page.getByRole('button', { name, exact: true }).press('Enter')
 /** What has a page of its own in the settings, by its name there, and the row that opens each. */
-const SECTIONS = Object.values({ hosts: 'Hosts', statusBar: 'Status bar', appearance: 'Appearance', limits: 'Limits', advanced: 'Advanced' } as const satisfies Record<SectionOf, string>)
+const SECTIONS = Object.values({ hosts: 'Hosts', statusBar: 'Status bar', appearance: 'Appearance', limits: 'Limits' } as const satisfies Record<SectionOf, string>)
 type Section = (typeof SECTIONS)[number]
 const sectionRow = (page: Page | Frame, name: Section): Locator => page.locator('[data-layer="settings"]').getByRole('button', { name: new RegExp(`^${name}`) })
 const openSection = async (page: Page | Frame, name: Section): Promise<void> => {
@@ -769,7 +769,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     on({ live: false, settings: { statusBarHosts: [{ id: 'local' }, { id: 'busiest' }] } }, async (page) => {
       await pressSettings(page)
       const says = (): Promise<string[]> => Promise.all(SECTIONS.map(async (name) => (await sectionRow(page, name).ariaSnapshot()).replace(/^- button "(.*)".*$/s, '$1')))
-      assert.deepEqual(await says(), ['Hosts 3', 'Status bar This computer, the busiest', 'Appearance Bars, blue', 'Limits', 'Advanced'])
+      assert.deepEqual(await says(), ['Hosts 3', 'Status bar This computer, the busiest', 'Appearance Bars, blue', 'Limits'])
       await page.evaluate(() => window.fake.change((all) => all.slice(0, 2)))
       await openSection(page, 'Appearance')
       for (const name of ['Pixels', 'Traffic light']) await page.getByRole('button', { name }).click()
@@ -779,7 +779,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await sectionRow(page, 'Status bar').getByText('Penguin').waitFor()
       await bar('memoryStrainedPercent', 80)
       await sectionRow(page, 'Limits').getByText('Changed').waitFor()
-      assert.deepEqual(await says(), ['Hosts 2', 'Status bar The busiest, Penguin', 'Appearance Pixels, traffic light', 'Limits Changed', 'Advanced'])
+      assert.deepEqual(await says(), ['Hosts 2', 'Status bar The busiest, Penguin', 'Appearance Pixels, traffic light', 'Limits Changed'])
       for (const [key, value, said] of [['statusBarHosts', [], 'Only warnings'], ['statusBarOthers', false, 'Nothing'], ['statusBar', 'off', 'Off']] as const) {
         await bar(key, value)
         await sectionRow(page, 'Status bar').getByText(said, { exact: true }).waitFor()
@@ -796,8 +796,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         return [says && says === title ? says.textContent : null, ...[...card.querySelectorAll('.row')].map((row) => `${row.querySelector('.what b')!.textContent}: ${row.firstElementChild!.classList[1]}`)]
       }))
       assert.deepEqual(titled, [
-        [null, 'Hosts: host', 'Status bar: gauge', 'Appearance: bars', 'Limits: warning', 'Advanced: sliders'],
-        ['Readings', 'Refresh every: uptime', 'Save energy: leaf'],
+        [null, 'Hosts: host', 'Status bar: gauge', 'Appearance: bars', 'Limits: warning'],
+        ['Readings', 'Refresh every: uptime', 'With the panel closed: gauge', 'Save energy: leaf', 'Share this computer\'s readings: eye'],
         ['Alerts', 'Memory running low: memory', 'Disk nearly full: disk'],
         ['Units', 'Temperatures: temperature', 'CPU of each process: processes'],
         ['About', 'Report a problem: bug', 'Star on GitHub: star']
@@ -806,7 +806,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       const greys = await page.locator('[data-layer="settings"] :is(.row > .icon:first-child, [role=group] > h2)').evaluateAll((all) => [...new Set(all.map((one) => getComputedStyle(one).color))])
       assert.deepEqual(greys, [await ink(page.locator('[data-layer="settings"] .now').first())])
       // In sight it goes by the title over it, and by itself it says what it is.
-      assert.deepEqual(await page.getByRole('switch').evaluateAll((all) => all.map((one) => one.getAttribute('aria-label'))), ['Alert: memory running low', 'Alert: disk nearly full'])
+      assert.deepEqual(await page.getByRole('switch').evaluateAll((all) => all.map((one) => one.getAttribute('aria-label'))), ['Share this computer\'s readings', 'Alert: memory running low', 'Alert: disk nearly full'])
     }))
 
   test('how many hosts there are is not said until Orca has said which it has, nor while the plugin starts again', () =>
@@ -966,121 +966,43 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   /** What goes on and off in what is open, by its name. */
   const turn = (page: Page, name: string): Locator => page.locator('[data-layer]:not([inert])').getByRole('switch', { name, exact: true })
-  const sectionSays = (page: Page): Promise<string> => seen(page.locator('[data-layer="section"] main'))
 
-  test('with the panel closed the hosts are read or not, and as often as is chosen, which can be what it was before', () =>
+  test('with the panel closed the hosts are read as often as is chosen, which can be what it was before', () =>
     on({ live: false, settings: { slowIntervalSeconds: 45 } }, async (page) => {
-      await pressSettings(page, 'Advanced')
-      const every = picker(page, 'Read them every')
-      assert.equal(await every.getAttribute('title'), 'While the panel is open, the hosts that are not on screen are read this often too.')
-      assert.deepEqual(await offered(page, 'Read them every'), ['15 s', '30 s', '45 s, chosen', '1 min', '5 min', '10 min', '1 hour'])
-      await pick(page, 'Read them every', '5\u00a0min')
+      await pressSettings(page)
+      const name = 'With the panel closed, read every'
+      assert.match((await picker(page, name).getAttribute('title'))!, /^How often the hosts are read for the status bar, the alerts and the graphs\. With the panel open, those that are not on screen/)
+      assert.deepEqual(await offered(page, name), ['15 s', '30 s', '45 s, chosen', '1 min', '5 min', '10 min', '1 hour'])
+      await pick(page, name, '5\u00a0min')
       await isKept(page, 'slowIntervalSeconds', 300)
-      assert.match(await sectionSays(page), /For the status bar, the alerts and the graphs\./)
-      await turn(page, 'Keep reading the hosts').press('Space')
-      await isKept(page, 'backgroundMonitoring', false)
-      assert.match(await sectionSays(page), /With this off, other hosts alert you only while the panel is open\. This computer always does\. "Every" is then only for the hosts that are not on screen while the panel is open\./)
-      assert.deepEqual([plain((await every.getAttribute('aria-label'))!), await every.getAttribute('title')], ['Read them every: 5 min', null], 'it is still for those')
-      await pick(page, 'Read them every', '10\u00a0min')
-      await isKept(page, 'slowIntervalSeconds', 600)
+      assert.equal(plain((await picker(page, name).getAttribute('aria-label'))!), `${name}: 5 min`)
     }))
 
-  test('this computer shares its readings or not, beside who can read them and what is seen without them', () =>
+  test('this computer shares its readings or not, beside who with, and all that it is on pointing at that', () =>
     on({ live: false }, async (page) => {
-      await pressSettings(page, 'Advanced')
-      const group = page.getByRole('group', { name: 'For your other computers' })
-      assert.match(await seen(group), /They are written in Orca's log\. Any computer paired with this one can read them, and so can anyone who can run the orca command here\. With this off, paired computers still see what Orca tells them of this one: its memory and, except on Windows, an estimate of its CPU\./)
-      assert.equal(await group.getByTitle(/names, owners and use of the busiest processes/).count(), 1)
+      await pressSettings(page)
+      const share = turn(page, 'Share this computer\'s readings')
+      const row = page.locator('[data-layer="settings"] .choice', { has: page.getByRole('switch', { name: 'Share this computer\'s readings' }) })
+      assert.equal(await row.locator('.what > small .cut').innerText(), 'With paired computers')
+      const all = await row.locator('.what > small > [title]').getAttribute('title')
+      for (const part of [/names, owners and use of the busiest processes/, /Any computer paired with this one can read them, and so can anyone who can run the orca command here/, /With this off, paired computers still see its memory and, except on Windows, an estimate of its CPU/]) assert.match(all!, part)
       for (const on of [false, true]) {
-        await turn(page, 'Share this computer\'s readings').click()
+        await share.click()
         await isKept(page, 'beacon', on)
-        assert.equal(await turn(page, 'Share this computer\'s readings').getAttribute('aria-checked'), String(on))
+        assert.equal(await share.getAttribute('aria-checked'), String(on))
       }
     }))
 
-  test('the command of Orca is found by itself, or is where somebody says, which has to be a whole path to it', () =>
-    on({ live: false, clock: true }, async (page) => {
-      await pressSettings(page, 'Advanced')
-      const group = page.getByRole('group', { name: 'Orca', exact: true })
-      const pen = group.getByRole('button', { name: 'Write where it is' })
-      const field = group.getByRole('textbox', { name: 'Where the command of Orca is' })
-      const FOUND = "Orca's command Found automatically FleetStats uses it to read the hosts paired with this Orca. Write it only if it is not found."
-      assert.equal(await seen(group), `Orca ${FOUND}`)
-      await pen.press('Enter')
-      assert.deepEqual([await field.inputValue(), await field.getAttribute('placeholder'), await hasFocus(field)], ['', 'Found automatically', true])
-      for (const bad of ['orca', '\\\\server\\share\\orca.exe', '/bin/sh', 'x'.repeat(1_100)]) {
-        await field.fill(bad)
-        await field.press('Enter')
-        await group.getByText('It has to be the whole path of Orca\'s command').waitFor()
-        assert.deepEqual([await keptOf(page, 'cliPath') ?? null, await field.count()], [null, 1], bad)
-      }
-      await field.press('Escape')
-      assert.deepEqual([await seen(group.locator('.row')), await hasFocus(pen)], ["Orca's command Found automatically", true], 'Escape leaves it as it was')
-      await pen.press('Enter')
-      await field.fill(' "C:\\Program Files\\Orca\\orca.exe" ')
-      await field.press('Enter')
-      await pen.waitFor()
-      assert.deepEqual([await keptOf(page, 'cliPath'), await hasFocus(pen)], ['C:\\Program Files\\Orca\\orca.exe', true])
-      // There is none in the computer of these hosts: the worker says so, and it is said there.
-      await read(page)
-      const wrong = group.getByRole('status').getByText('cannot be run: C:\\Program Files\\Orca\\orca.exe')
-      await wrong.waitFor()
-      const [[left], [below]] = await Promise.all([wrong, group.getByText('FleetStats uses it')].map((text) => text.evaluate((text) => [text.getBoundingClientRect().left + Number.parseFloat(getComputedStyle(text).paddingLeft)]))) as [[number], [number]]
-      assert.equal(left, below, 'and begins where the rest does')
-      for (const width of [560, 240]) {
-        await resize(page, width)
-        assert.deepEqual(await spilt(page, 'section'), [], String(width))
-      }
-      await pen.press('Enter')
-      await field.fill('')
-      await page.locator('[data-layer="section"] h1').click()
-      await pen.waitFor()
-      await read(page)
-      assert.deepEqual([await keptOf(page, 'cliPath'), await seen(group)], ['', `Orca ${FOUND}`], 'and with nothing it is found by itself again')
-    }))
-
-  test('a path of the command that is kept and not accepted is said not to be used, and why, until it is another or none', () =>
-    on({ live: false, settings: { cliPath: '/opt/orca/Orca.AppImage' } }, async (page) => {
-      await pressSettings(page, 'Advanced')
-      const group = page.getByRole('group', { name: 'Orca', exact: true })
-      const said = group.getByRole('status').getByText('This path is not accepted, so it is not used: /opt/orca/Orca.AppImage. It has to be the whole path of Orca\'s command on this computer, because FleetStats runs it: something called orca, orca-ide or orca-dev.')
-      await said.waitFor()
-      assert.equal(await seen(group.locator('.row')), "Orca's command Found automatically")
-      await fits(page, 'section')
-      const field = group.getByRole('textbox')
-      await group.getByRole('button', { name: 'Write where it is' }).press('Enter')
-      assert.equal(await field.inputValue(), '/opt/orca/Orca.AppImage', 'for it to be put right')
-      await field.fill('')
-      await field.press('Enter')
-      await isKept(page, 'cliPath', '')
-      await said.waitFor({ state: 'detached' })
-    }))
-
-  test('while Orca does not say the settings nothing is said of where its command is, and it is said by itself as soon as it does', () =>
-    on({ live: false, clock: true, silent: true, settings: { cliPath: '/opt/orca/bin/orca-ide', beacon: false } }, async (page) => {
-      await pressSettings(page, 'Advanced')
-      const row = page.getByRole('group', { name: 'Orca', exact: true }).locator('.row')
-      assert.deepEqual([await seen(row), await turn(page, 'Share this computer\'s readings').count()], ["Orca's command", 0])
+  test('while Orca does not say the settings it is not said whether they are shared, and it is by itself as soon as it does', () =>
+    on({ live: false, clock: true, silent: true, settings: { beacon: false } }, async (page) => {
+      await pressSettings(page)
+      const share = turn(page, 'Share this computer\'s readings')
+      assert.equal(await share.count(), 0)
       await page.evaluate(() => void (window.fake.settings.silent = false))
       await page.clock.runFor(6_000)
-      await row.getByText('/opt/orca/bin/orca-ide').waitFor()
-      assert.equal(await turn(page, 'Share this computer\'s readings').getAttribute('aria-checked'), 'false')
+      await share.waitFor()
+      assert.equal(await share.getAttribute('aria-checked'), 'false')
     }))
-
-  test('where the command of Orca is is whole, also in longer words, with the pencil beside it however little room there is', async () => {
-    for (const cliPath of ['', '/opt/orca/bin/orca-ide', `/home/${'x'.repeat(90)}/bin/orca-ide`]) for (const isLong of [false, true]) {
-      await on({ live: false, settings: { cliPath } }, async (page) => {
-        await pressSettings(page, 'Advanced')
-        if (isLong) await lengthen(page)
-        for (const width of WIDTHS) {
-          await resize(page, width)
-          const [[, top, , tall], [, pen, , high]] = (await placesOf(page, '[data-layer="section"] :is(.row .now, .row .pen)')) as [number[], number[]]
-          assert.ok(Math.abs(top! + tall! / 2 - pen! - high! / 2) <= 2, `${cliPath.slice(0, 20)} at ${width}`)
-          assert.equal(await page.locator('[data-layer="section"] .row .now .cut').evaluate((text) => text.scrollWidth <= text.clientWidth), true, `${cliPath.slice(0, 20)} at ${width}`)
-        }
-      })
-    }
-  })
 
   /** Has every word of what is in front, and what is said on pointing at it, some 40 % longer, as in another language:
    *  longer words are worse than more of them. */
@@ -1203,7 +1125,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     'the rate': { open: fromSettings((page) => picker(page, 'Refresh every').click()), from: 'settings', count: 7 },
     'saving energy': { open: fromSettings((page) => picker(page, 'Save energy').click()), from: 'settings', count: 3 },
     'the CPU of each process': { open: fromSettings((page) => picker(page, 'CPU of each process').click()), from: 'settings', count: 2 },
-    'how often the others are read': { open: fromSettings((page) => picker(page, 'Read them every').click(), 'Advanced'), from: 'section', count: 6 },
+    'how often they are read with the panel closed': { open: fromSettings((page) => picker(page, 'With the panel closed, read every').click()), from: 'settings', count: 6 },
     'the ways to add a computer': { open: fromSettings((page) => adder(page, 'section').click(), 'Hosts'), from: 'section', count: 2 },
     'the title of a host': { open: onHost('Host'), from: 'page', count: 4 },
     'the options of a host': { open: onHost('Options'), from: 'page', count: 4 }
@@ -1256,7 +1178,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     'with two hosts in the bar, and a rate that uses more': [having({ settings: { statusBarHosts: [{ id: 'linux-amd' }, { id: 'busiest' }] } }, { rate: 100, colors: 'traffic', scale: 'core' }), ['Status bar', 'Appearance']],
     'saving energy': [having({}, { saving: 'always' }), []],
     'with none in the bar': [{ settings: { statusBarHosts: [] } }, ['Status bar']],
-    'with all that is advanced changed': [{ settings: { backgroundMonitoring: false, beacon: false, cliPath: `/home/${'x'.repeat(90)}/bin/orca-ide`, cpuCriticalPercent: 100 } }, ['Limits', 'Advanced']]
+    'with a limit changed, and its readings not shared': [{ settings: { beacon: false, cpuCriticalPercent: 100 } }, ['Limits']]
   }
   for (const [what, [shown, changes]] of Object.entries(STATES)) for (const isLong of [false, true]) {
     test(`the settings ${what}${isLong ? ', in longer words,' : ' have only what is about FleetStats to scroll to in a panel of 420 by 700, and'} have nothing cut at any width`, () =>
@@ -3234,7 +3156,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.deepEqual(await cards.evaluateAll((all) => all.map((card) => card.querySelector('.offer')?.textContent ?? '')), ['', ...Array(ids.length - 1).fill('More stats')])
       const estimate = 'Only memory and an estimate of its CPU'
       const install = ['Install it from this computer, in a terminal:']
-      const arrive = ['It runs, but its readings do not arrive', 'There, in FleetStats, turn on "Share this computer\'s readings", under Settings > Advanced. Up to version 0.3.0 it is in Orca, under Settings > Plugins: "Publish this computer\'s readings".']
+      const arrive = ['It runs, but its readings do not arrive', 'There, in FleetStats, turn on "Share this computer\'s readings", under Settings. Up to version 0.3.0 it is in Orca, under Settings > Plugins: "Publish this computer\'s readings".']
       /** `way`: what the menu says of the plugin on that host, and null of one that has no menu. */
       const shown: Record<string, [now: string, way: string | null, plugin: string[], command?: string]> = {
         'ci-runner-07': [estimate, 'With FleetStats Install it there', install, '"ci-runner-07"'],

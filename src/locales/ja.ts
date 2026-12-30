@@ -17,7 +17,6 @@ export default {
     'state.connecting': '接続中',
     'state.online': 'オンライン',
     'state.offline': 'オフライン',
-    'state.paused': '一時停止中',
     'lost.stale': '測定値が途絶',
     'lost.gone': '応答なし',
     'unit.seconds': '{n}秒',
@@ -64,7 +63,6 @@ export default {
     'status.lineNow': ' · 現在 {figures}',
     'status.lineLost': '{name}: {what} · 最終測定値: {summary}{now}',
     'status.lineState': '{name}: {state}',
-    'status.paused': 'ペアリング済みのマシンは FleetStats を開いている間だけ読み取ります（バックグラウンド監視はオフです）。',
 
     // --- memory alerts (src/alerts.ts) ----------------------------------------------------------
     'alert.someMachine': 'ペアリング済みのマシン',
@@ -90,9 +88,6 @@ export default {
     'alert.otherDisk': 'ディスクの 1 つがほぼいっぱいです: 空き {free} / 全 {total}',
 
     // --- the Orca CLI (src/cli.ts, src/poller.ts) -------------------------------------------------
-    'cli.notExe': 'Windows では、設定の CLI パスはスクリプトではなく .exe である必要があります: {path}',
-    'cli.cannotRun': '設定の CLI パスを実行できません: {path}',
-    'cli.notFound': 'Orca CLI が見つかりません。FleetStats の設定でパスを指定してください',
     'cli.notSent': '測定値をこのパネルに送信できませんでした',
     'cli.timedOut': '{command} がタイムアウトしました',
     'cli.tooLarge': 'Orca CLI の出力が上限を超えました',

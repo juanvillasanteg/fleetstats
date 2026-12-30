@@ -8,7 +8,7 @@
 // circle-play, security is shield-check, machine is layers, files is folder, desktop is app-window,
 // service is settings, assistant is bot, vpn is waypoints, program is shapes, key is key-round, silent is
 // wifi-off, on is power, address is map-pin, waiting is hourglass, grip is grip-vertical, lines is menu, cards is
-// stretch-horizontal, bars is chart-no-axes-column, sliders is settings-2.
+// stretch-horizontal, bars is chart-no-axes-column.
 import type { System } from '../model/fleet.ts'
 
 const MONITOR = '<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8m-4-4v4"/>'
@@ -47,7 +47,6 @@ export const ICONS = {
   cards: '<rect width="20" height="6" x="2" y="4" rx="2"/><rect width="20" height="6" x="2" y="14" rx="2"/>',
   bars: '<path d="M5 21v-6m7 6V3m7 18V9"/>',
   gauge: '<path d="m12 14l4-4M3.34 19a10 10 0 1 1 17.32 0"/>',
-  sliders: '<path d="M14 17H5M19 7h-9"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/>',
   leaf: '<path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8c0 5.5-4.78 10-10 10"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/>',
 
   // How a host is read, and what to look at when it cannot be (model/ssh.ts). `key` is the person's, and

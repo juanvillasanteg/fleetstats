@@ -23,7 +23,7 @@ test('everything it says is written back', () => {
     '?scene=three&over=settings&unit=fahrenheit&bar=off&save=refused&links=none',
     '?scene=ten&bar=all',
     '?scene=three&over=limits&set=cpuBusyPercent.60&set=ramUsedBusyPercent.81',
-    '?scene=three&over=advanced&set=beacon.false&set=language.zh-Hant&set=cliPath.%2Fopt%2Forca%2Forca-ide&unit=fahrenheit',
+    '?scene=three&over=limits&set=beacon.false&set=language.zh-Hant&unit=fahrenheit',
     '?scene=three&over=settings&in=local&in=wsl+gpu+My+box&live=0',
     '?scene=three&in=wsl+My+box',
     '?scene=three&in=none&others=off',

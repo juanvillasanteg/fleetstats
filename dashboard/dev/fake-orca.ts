@@ -93,12 +93,10 @@ export function fakeOrca({ scene = 'three', power, every, live = true, old = fal
   let beat = 0
   const settings = fakeSettings({ fahrenheit, ...kept }, refuses, silent)
   const first = { ...settings.values }
-  /** What the worker goes by. There is no command of Orca where somebody says that it is. */
+  /** What the worker goes by. */
   function heard(): Pick<FleetSnapshot, 'thresholds' | 'fahrenheit'> & { cli: Pick<CliInfo, 'path' | 'source' | 'error'> } {
     const now = readSettings(behind ? first : settings.values)
-    const { fahrenheit, cliPath } = now
-    const cli = cliPath ? { path: null, source: 'setting', error: `The CLI path in settings cannot be run: ${cliPath}` } : { path: '/usr/bin/orca', source: null, error: null }
-    return { thresholds: thresholdsOf(now), fahrenheit, cli }
+    return { thresholds: thresholdsOf(now), fahrenheit: now.fahrenheit, cli: { path: '/usr/bin/orca', source: null, error: null } }
   }
   let timer: ReturnType<typeof setInterval> | undefined
 

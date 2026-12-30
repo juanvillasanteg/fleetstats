@@ -24,7 +24,7 @@
 //   set     any other of them that is not as usual, by its name in src/settings.ts: `set=beacon.false&set=language.es`
 //   save    refused: Orca does not let them be changed
 //   links   none: Orca cannot open a page in the browser
-//   over    settings, or the one of their sections that is open: hosts, statusBar, appearance, limits or advanced;
+//   over    settings, or the one of their sections that is open: hosts, statusBar, appearance or limits;
 //           add: how to see more of the host of `page` with the plugin, or with no page how to add another with Orca;
 //           or ssh: how the host of `page` is connected to, or how to add one with no page
 //   write   with `over=ssh`, what is pasted in the address of a new host as it opens

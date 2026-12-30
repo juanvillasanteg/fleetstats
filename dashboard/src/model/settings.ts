@@ -7,7 +7,7 @@ import { figure, say } from '../text/index.ts'
 import { rowsIn } from './bar.ts'
 import { areUsual } from './limits.ts'
 
-export const SECTIONS = ['hosts', 'statusBar', 'appearance', 'limits', 'advanced'] as const
+export const SECTIONS = ['hosts', 'statusBar', 'appearance', 'limits'] as const
 export type Section = (typeof SECTIONS)[number]
 
 /** Nothing while Orca does not say. `listed`, as in the list of them (bar.ts). */
@@ -25,8 +25,7 @@ export const chosenIn = ({ hosts, known, bar, machines, listed, kept, prefs: { s
   hosts: known ? [figure(hosts.length)] : [],
   statusBar: inBar(bar, machines, listed),
   appearance: [say(`settings.style.${style}`), say(`settings.colors.${colors}`)],
-  limits: areUsual(kept) ? [] : [say('settings.limits.changed')],
-  advanced: []
+  limits: areUsual(kept) ? [] : [say('settings.limits.changed')]
 })
 
 /** How often the hosts that are not on screen can be read, seconds. */

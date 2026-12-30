@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { assert, describe, test } from 'orca/testing'
 import { DEFAULT_HEALTH } from '../src/limits.ts'
 import { LANGUAGES } from '../src/locales/names.ts'
-import { changesIn, commandPath, leftOut, readSettings, settingsIn, usual } from '../src/settings.ts'
+import { changesIn, readSettings, settingsIn, usual } from '../src/settings.ts'
 import { barOf } from '../src/status-bar-shows.ts'
 
 test('the manifest has no setting, and asks for the store where they are kept', () => {
@@ -17,22 +17,25 @@ test('the manifest has no setting, and asks for the store where they are kept', 
 test('who has touched none has the same as when the manifest said them', () => {
   const asBefore = {
     language: 'auto', slowIntervalSeconds: 60, cpuBusyPercent: 70, cpuStrainedPercent: 85, cpuCriticalPercent: 95, memoryBusyPercent: 75, memoryStrainedPercent: 88,
-    memoryCriticalPercent: 95, ramUsedBusyPercent: 90, fahrenheit: false, cliPath: '', beacon: true, backgroundMonitoring: true, memoryAlerts: true, diskAlerts: true
+    memoryCriticalPercent: 95, ramUsedBusyPercent: 90, fahrenheit: false, beacon: true, memoryAlerts: true, diskAlerts: true
   }
   assert.deepEqual(settingsIn({}), asBefore)
   for (const nothing of [{}, null, undefined]) {
-    const { fastIntervalMs, slowIntervalMs, health, memoryRules, cliPath, bar } = readSettings(nothing)
-    assert.deepEqual({ fastIntervalMs, slowIntervalMs, health, memoryRules, cliPath, bar }, { fastIntervalMs: 5_000, slowIntervalMs: 60_000, health: DEFAULT_HEALTH, memoryRules: { ramUsedBusyPercent: 90 }, cliPath: null, bar: barOf({}) })
+    const { fastIntervalMs, slowIntervalMs, health, memoryRules, bar } = readSettings(nothing)
+    assert.deepEqual({ fastIntervalMs, slowIntervalMs, health, memoryRules, bar }, { fastIntervalMs: 5_000, slowIntervalMs: 60_000, health: DEFAULT_HEALTH, memoryRules: { ramUsedBusyPercent: 90 }, bar: barOf({}) })
   }
   // One that updates has all of these kept by an earlier version, and nothing changes.
   assert.deepEqual(readSettings({ ...asBefore, statusBar: 'local' }), readSettings({}))
+  // Nor does anything go by two that there are no more, whatever is kept of them: the hosts are always read with the panel
+  // closed, and nobody says where the command of Orca is, which is run.
+  assert.deepEqual(readSettings({ backgroundMonitoring: false, cliPath: '/opt/other/orca' }), readSettings({}))
 })
 
 test('what a person has chosen is what there is', () => {
-  const chosen = { language: 'es', slowIntervalSeconds: 45, cpuBusyPercent: 1, cpuStrainedPercent: 72, cpuCriticalPercent: 100, fahrenheit: true, beacon: false, backgroundMonitoring: false, memoryAlerts: false, diskAlerts: false, ramUsedBusyPercent: 83 }
+  const chosen = { language: 'es', slowIntervalSeconds: 45, cpuBusyPercent: 1, cpuStrainedPercent: 72, cpuCriticalPercent: 100, fahrenheit: true, beacon: false, memoryAlerts: false, diskAlerts: false, ramUsedBusyPercent: 83 }
   const { slowIntervalMs, health, memoryRules, ...rest } = readSettings(chosen)
   assert.deepEqual([slowIntervalMs, health.cpu, memoryRules], [45_000, { busy: 1, strained: 72, critical: 100 }, { ramUsedBusyPercent: 83 }])
-  assert.deepEqual([rest.language, rest.fahrenheit, rest.beacon, rest.backgroundMonitoring, rest.memoryAlerts, rest.diskAlerts], ['es', true, false, false, false, false])
+  assert.deepEqual([rest.language, rest.fahrenheit, rest.beacon, rest.memoryAlerts, rest.diskAlerts], ['es', true, false, false, false])
   assert.deepEqual(readSettings({ statusBar: 'off', statusBarHosts: [{ id: 'env-a' }], statusBarOthers: false }).bar, { on: false, hosts: [{ id: 'env-a' }], others: false })
 })
 
@@ -81,46 +84,5 @@ test('only what is another is written', () => {
   // What Orca has not said may be anything.
   assert.deepEqual(changesIn({}, { beacon: true }, false), [['beacon', true]])
   // Nor does what makes no sense stay there once somebody chooses, though it was taken for the same.
-  assert.deepEqual(changesIn({ cpuBusyPercent: 'x', cliPath: '/opt/orca-nightly' }, { cpuBusyPercent: 70, cliPath: '' }), [['cpuBusyPercent', 70], ['cliPath', '']])
-})
-
-describe('the path of the command of Orca, which is run', () => {
-  const GOOD = [
-    'C:\\Users\\ana\\AppData\\Local\\Programs\\Orca\\resources\\bin\\orca.exe', 'D:/Orca/bin/orca.exe', 'C:\\Orca\\bin\\orca.cmd', 'C:\\Orca\\ORCA.EXE',
-    '/opt/Orca/resources/bin/orca-ide', '/Applications/Orca.app/Contents/Resources/bin/orca', '/home/ana/.local/bin/orca-dev', '/home/José/mis cosas/orca'
-  ]
-  test('is a whole one, of this computer, to something called as it is', () => {
-    for (const path of GOOD) {
-      assert.equal(commandPath(path), path)
-      assert.equal(settingsIn({ cliPath: path }).cliPath, path)
-    }
-    // As Windows copies it.
-    assert.equal(commandPath(`  "${GOOD[0]}" `), GOOD[0])
-    // With nothing written it is found by itself.
-    for (const nothing of ['', '  ', '""']) assert.equal(commandPath(nothing), '')
-  })
-
-  test('is told when there is one that is not accepted, as one of an earlier version', () => {
-    for (const path of ['/opt/orca/Orca.AppImage', '/usr/local/bin/orca-nightly', '\\\\nas\\apps\\orca.exe', 'orca']) {
-      assert.deepEqual([leftOut({ cliPath: path }), readSettings({ cliPath: path }).cliPath], [path, null], path)
-    }
-    for (const cliPath of [undefined, null, '', '  ', 7, GOOD[0], `"${GOOD[0]}"`]) assert.equal(leftOut({ cliPath }), null, String(cliPath))
-    // Whoever has written it can have written anything.
-    assert.equal(leftOut({ cliPath: `a\nb\u202e${'x'.repeat(5_000)}` }), `a b\ufffd${'x'.repeat(195)}…`)
-  })
-
-  test('is never on another computer, nor a device, nor from wherever Orca was started, nor another program', () => {
-    const bad = [
-      // The first look at one of these is already a connection to somebody's server, with who this person is.
-      '\\\\evil.example\\share\\orca.exe', '//evil.example/share/orca.exe', '/\\evil.example\\share\\orca.exe', '\\/evil.example/share/orca.exe',
-      '\\\\?\\UNC\\evil.example\\share\\orca.exe', '\\\\.\\pipe\\orca', '\\??\\UNC\\evil.example\\share\\orca.exe', '/??/UNC/evil.example/share/orca.exe', 'http://evil.example/orca', 'file:///opt/orca',
-      'orca', './orca', '../orca', 'bin/orca', 'C:orca.exe', '\\Orca\\orca.exe', '~/bin/orca', '$HOME/orca', '%APPDATA%\\orca.exe',
-      'C:\\Windows\\System32\\cmd.exe', '/bin/sh', '/usr/bin/env', '/opt/orca/', '/opt/orca/run', '/tmp/not-orca', '/tmp/orca.sh', '/tmp/orca.bat', 'C:\\x.exe:orca.exe', 'C:\\Orca\\orca.exe:x', 'C:\\Orca\\orca.exe ..\\x',
-      '/tmp/a\u0000/orca', '/tmp/a\n/orca', '/opt/orca --environment x', `/${'x'.repeat(1_024)}/orca`
-    ]
-    for (const path of bad) {
-      assert.equal(commandPath(path), null, path)
-      assert.equal(readSettings({ cliPath: path }).cliPath, null, path)
-    }
-  })
+  assert.deepEqual(changesIn({ cpuBusyPercent: 'x' }, { cpuBusyPercent: 70 }), [['cpuBusyPercent', 70]])
 })

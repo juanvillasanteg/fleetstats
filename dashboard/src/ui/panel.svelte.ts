@@ -6,7 +6,7 @@ import { repository, version } from '../../../orca-plugin.json'
 import { CORE_STEP_MS } from '../../../src/core-history.ts'
 import { HISTORY_WINDOW_MS } from '../../../src/history.ts'
 import type { Adapter, DayTotals, SshSetup } from '../../../src/model.ts'
-import { changesIn, leftOut, settingsIn, type Settings } from '../../../src/settings.ts'
+import { changesIn, settingsIn, type Settings } from '../../../src/settings.ts'
 import { barOf, barWrites, type Bar } from '../../../src/status-bar-shows.ts'
 import { renamed, withWindows, type Amend, type FleetReadyView, type FleetView } from '../data/binding.ts'
 import { coreHistory } from '../data/cores.ts'
@@ -62,8 +62,6 @@ export class Panel {
   readonly #line: KeptLine
   #kept: Kept = $state.raw({ values: {}, all: false })
   kept: Partial<Settings> = $derived(settingsIn(this.#kept.values, this.#kept.all))
-  /** Where the command of Orca is said to be, when that is not accepted. */
-  leftOut: string | null = $derived(leftOut(this.#kept.values))
   /** What there is in the status bar, which is several of them; null while Orca does not say. */
   bar: Bar | null = $derived(this.#kept.all ? barOf(this.#kept.values) : null)
   prefs: Prefs = $state(loadPrefs(this.#store))

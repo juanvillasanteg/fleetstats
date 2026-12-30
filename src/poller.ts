@@ -206,8 +206,7 @@ export type PollerDeps = {
   maxConcurrent?: number
   maxProbes?: number
   timeoutMs?: number
-  /** True while slow-mode results would go unused (background monitoring off, or no status bar):
-   *  no CLI calls then until a panel heartbeats. */
+  /** True while slow-mode results would go unused, with no status bar: no CLI calls then until a panel heartbeats. */
   idleWhenSlow?: () => boolean
   /** The Windows of a WSL, `id`, turns out to be `twin`, which is there by itself too. */
   onTwin?: (id: string, twin: string) => void
