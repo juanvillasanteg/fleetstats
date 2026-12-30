@@ -1,10 +1,10 @@
 <!-- A small graph in one style and one palette. In the colours of several components it is still one graph,
      drawn once in each and seen only where that one is. -->
 <script lang="ts">
-  import { lookOf, type Prefs } from '../data/prefs.ts'
-  import { DEMO, demoEdges, divideDemo } from '../model/graph.ts'
-  import type { Part } from '../model/host.ts'
-  import Graph from './Graph.svelte'
+  import { lookOf, type Prefs } from '../../data/prefs.ts'
+  import { DEMO, demoEdges, divideDemo } from '../../model/graph.ts'
+  import type { Part } from '../../model/host.ts'
+  import Graph from '../Graph.svelte'
 
   let { tones, style, colors, peaks }: { tones: readonly Part[] } & Pick<Prefs, 'style' | 'colors' | 'peaks'> = $props()
   const look = $derived(lookOf({ style, colors, peaks }))

@@ -64,14 +64,15 @@ function fakeCli(time: FakeTime, options: { failList?: () => boolean } = {}): Fa
 async function mount(
   settings: Record<string, JsonValue> = {},
   statusBar?: () => unknown,
-  options: { platform?: string; failList?: () => boolean; /** Orca's command does not answer yet. */ hold?: boolean; more?: (time: FakeTime) => Partial<MonitorDeps> } = {}
+  options: { time?: FakeTime; /** What Orca answers in another way. */ respond?: (host: ReturnType<typeof mockHost>) => void; platform?: string; failList?: () => boolean; /** Orca's command does not answer yet. */ hold?: boolean; more?: (time: FakeTime) => Partial<MonitorDeps> } = {}
 ) {
-  const time = new FakeTime()
+  const { time = new FakeTime() } = options
   const cli = fakeCli(time, { failList: options.failList })
   cli.hold = options.hold === true
   let monitor: Monitor | null = null
   let workerOrca: OrcaWorkerApi | null = null
   const host = mockHost(statusBar ? { settings, results: { 'statusBar.update': statusBar } } : { settings })
+  options.respond?.(host)
   const mounted = await mountWorker(
     {
       default: async (orca) => {
@@ -442,6 +443,140 @@ test('reads settings, and follows a change', async () => {
   await t.mounted.deactivate()
 })
 
+describe('while Orca does not say the settings', () => {
+  /** Whether it says them, and with what is kept there. */
+  async function unsaid(settings: Record<string, JsonValue>, says = false) {
+    let isSaid = says
+    let asked = 0
+    const time = new FakeTime()
+    const t = await mount(settings, undefined, {
+      time,
+      respond: (host) =>
+        host.respond('settings.get', () => {
+          asked += 1
+          if (!isSaid) throw hostError('unavailable')
+          return { settings: host.data().settings }
+        })
+    })
+    const beacons = (): number => t.mounted.logs.filter((line) => line.startsWith(BEACON_PREFIX)).length
+    return { ...t, beacons, asked: () => asked, say: (on: boolean) => void (isSaid = on) }
+  }
+
+  test('nothing of this computer is published, for one that has that off; and it is asked again until it does', async () => {
+    for (const beacon of [false, true]) {
+      const t = await unsaid({ beacon, cpuBusyPercent: 40 })
+      await runFor(t, 21_000)
+      assert.deepEqual([t.beacons(), t.monitor().settings().health.cpu.busy], [0, 70])
+      assert.ok(t.asked() >= 4, String(t.asked()))
+      t.say(true)
+      await runFor(t, 11_000)
+      const asked = t.asked()
+      assert.deepEqual([t.beacons() > 0, t.monitor().settings().beacon, t.monitor().settings().health.cpu.busy], [beacon, beacon, 40])
+      await runFor(t, 20_000)
+      assert.equal(t.asked(), asked, 'and no more, once it has')
+      await t.mounted.deactivate()
+    }
+  })
+
+  test('when it does not say what has changed they stay as they were, but nothing is published until it does', async () => {
+    for (const [before, after] of [[true, false], [false, false], [true, true]] as const) {
+      const t = await unsaid({ beacon: before, slowIntervalSeconds: 45 }, true)
+      await runFor(t, 11_000)
+      assert.equal(t.beacons() > 0, before)
+      t.say(false)
+      await t.orca().settings.set('beacon', after)
+      await t.settle()
+      const last = t.beacons()
+      await runFor(t, 60_000)
+      assert.deepEqual([t.monitor().settings().slowIntervalMs, t.beacons() - last], [45_000, 0], `${before}, ${after}`)
+      t.say(true)
+      await runFor(t, 11_000)
+      assert.deepEqual([t.monitor().settings().beacon, t.beacons() > last], [after, after])
+      await t.mounted.deactivate()
+    }
+  })
+
+  test('what it says of before a change does not count when it comes after what it says of that', async () => {
+    const answers: (() => void)[] = []
+    let isSlow = false
+    const t = await mount({ beacon: true }, undefined, {
+      respond: (host) =>
+        host.respond('settings.get', () => {
+          const said = { settings: { ...host.data().settings } }
+          return isSlow ? new Promise((resolve) => answers.push(() => resolve(said))) : said
+        })
+    })
+    await t.settle()
+    isSlow = true
+    await t.orca().settings.set('cpuBusyPercent', 40)
+    await t.orca().settings.set('beacon', false)
+    await t.settle()
+    assert.equal(answers.length, 2)
+    for (const answer of answers.reverse()) {
+      answer()
+      await t.settle()
+    }
+    const { beacon, health } = t.monitor().settings()
+    assert.deepEqual([beacon, health.cpu.busy], [false, 40])
+    await t.mounted.deactivate()
+  })
+})
+
+test('a host that had its readings off before the manifest had no settings has them off', async () => {
+  const t = await mount({ language: 'auto', statusBar: 'local', slowIntervalSeconds: 60, cliPath: '', beacon: false, backgroundMonitoring: true, memoryAlerts: true })
+  await runFor(t, 31_000)
+  assert.deepEqual(t.mounted.logs.filter((line) => line.startsWith(BEACON_PREFIX)), [])
+  await t.mounted.deactivate()
+})
+
+test('a host whose setting for its readings makes no sense publishes none', async () => {
+  for (const beacon of [null, 'true', 1, 0, 'off', {}]) {
+    const t = await mount({ beacon })
+    await runFor(t, 11_000)
+    assert.deepEqual([t.monitor().settings().beacon, t.mounted.logs.filter((line) => line.startsWith(BEACON_PREFIX))], [false, []], JSON.stringify(beacon))
+    await t.mounted.deactivate()
+  }
+})
+
+describe('where a person says that the command of Orca is', () => {
+  const written = '/home/ana/secret-project/bin/orca'
+
+  test('is said in the panel when it cannot be run, and never in the log, which paired computers read', async () => {
+    const cannot = (cliPath: string | null) => (cliPath ? { path: null, source: 'setting', tried: [cliPath], error: `The CLI path in settings cannot be run: ${cliPath}` } : { path: '/fake/orca', source: 'bundled', tried: [], error: null })
+    for (const isThere of [true, false]) {
+      const t = await mount(isThere ? { cliPath: written } : {}, undefined, { more: () => ({ resolveCli: cannot }) })
+      if (!isThere) await t.orca().settings.set('cliPath', written)
+      await runFor(t, 6_000)
+      const { cli } = (await t.mounted.request('fleet.snapshot')) as FleetSnapshot
+      assert.ok(cli.error?.includes(written))
+      const lines = t.mounted.logs.filter((line) => /command of Orca/.test(line))
+      assert.deepEqual([lines, t.mounted.logs.some((line) => line.includes('secret-project'))], [['fleetstats: the command of Orca that is written in the settings cannot be run'], false])
+      await t.mounted.deactivate()
+    }
+  })
+
+  test('nor is it there when it runs and fails, in what the system or the command say of that', async () => {
+    const failures: CommandResult[] = [{ ...okResult(''), spawnError: `spawn ${written} EACCES` }, { ...okResult(''), code: 1, stderr: `${written}: line 3: node: command not found` }]
+    for (const [i, failure] of failures.entries()) {
+      const t = await mount({ cliPath: written })
+      t.cli.respond = () => failure
+      // For the hosts to be asked for again.
+      await runFor(t, 61_000)
+      const { cli } = (await t.mounted.request('fleet.snapshot')) as FleetSnapshot
+      assert.ok(cli.runError?.includes(written), String(cli.runError))
+      assert.deepEqual([t.mounted.logs.filter((line) => /environment list/.test(line)), t.mounted.logs.some((line) => line.includes('secret-project'))], [[`fleetstats: environment list failed: ${['spawn_failed', 'bad_output'][i]}`], false])
+      await t.mounted.deactivate()
+    }
+  })
+
+  test('what is not found by itself is said in the log too, for it has nothing of the person', async () => {
+    const t = await mount({}, undefined, { more: () => ({ resolveCli: () => ({ path: null, source: null, tried: [], error: 'Could not find the Orca CLI' }) }) })
+    await t.settle()
+    assert.ok(t.mounted.logs.some((line) => line.includes('Could not find the Orca CLI')))
+    await t.mounted.deactivate()
+  })
+})
+
 test('says which Orca this is, asked of its command once and only when a panel wants to know', async () => {
   const t = await mount()
   const asked = () => t.cli.count((args) => args[0] === 'status')
@@ -643,20 +778,6 @@ test('with background monitoring off, a machine only publishes its beacon until 
   assert.ok(!/Build Box/.test(last.text) && !/Build Box/.test(last.tooltip), 'paired machines are not summed up from stale readings')
   assert.match(last.tooltip, /background monitoring is off/)
   await t.mounted.deactivate()
-})
-
-test('the manifest declares the background monitoring setting, on by default', () => {
-  const manifest = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8')) as {
-    contributes: { settings: { key: string; type: string; default: unknown }[] }
-  }
-  const setting = manifest.contributes.settings.find((s) => s.key === 'backgroundMonitoring')
-  assert.deepEqual(setting && [setting.type, setting.default], ['boolean', true])
-})
-
-test('the manifest offers what there is in the status bar without its hosts, and is on when nobody chooses', () => {
-  const { contributes } = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8')) as { contributes: { settings: { key: string; enum?: string[]; enumLabels?: string[]; default: unknown }[] } }
-  const setting = contributes.settings.find(({ key }) => key === 'statusBar')!
-  assert.deepEqual([setting.enum, setting.enumLabels, setting.default], [['off', 'local', 'all'], ['Off', 'Chosen in the panel', 'The busiest host'], 'local'])
 })
 
 test('the snapshot says why paired machines cannot be listed', async () => {

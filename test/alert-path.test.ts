@@ -337,14 +337,6 @@ describe('notifications', () => {
     assert.deepEqual(sim.mounted.refusals, [])
     await sim.stop()
   })
-
-  test('the background monitoring setting says that with it off, paired machines do not alert while no panel is open', () => {
-    const manifest = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8')) as {
-      contributes: { settings: { key: string; description?: string }[] }
-    }
-    const setting = manifest.contributes.settings.find((s) => s.key === 'backgroundMonitoring')!
-    assert.match(String(setting.description), /alert/i)
-  })
 })
 
 describe('the beacon never waits long on a Mac read', () => {

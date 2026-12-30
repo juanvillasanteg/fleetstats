@@ -1,6 +1,7 @@
 // Why a host is as it is, in one sentence: what its figures alone do not say.
 import type { HealthLevel } from '../../../src/model.ts'
 import { HISTORY_WINDOW_MS } from '../../../src/history.ts'
+import { DEFAULT_MEMORY_RULES } from '../../../src/limits.ts'
 import { lastsOf, newestIn, type Series } from '../charts/slots.ts'
 import { clock, inWords, lasting, percent } from '../text/figures.ts'
 import { say } from '../text/index.ts'
@@ -53,7 +54,7 @@ function memoryStory(machine: Machine, level: Exclude<HealthLevel, 'ok'>, fleet:
   const fresh = (memory.mac?.pressureAgeMs ?? 0) <= MAC_FIGURES_MAX_AGE_MS
   if (fresh && (memory.pressurePercent ?? 0) >= limit) return above(say('part.pressure'), machine, 'pressure', limit, fleet)
   if (level !== 'busy') return say('story.pressure')
-  const busy = thresholds.ramUsedBusy ?? 90
+  const busy = thresholds.ramUsedBusy ?? DEFAULT_MEMORY_RULES.ramUsedBusyPercent
   return memory.percent >= busy ? above(say('part.memory'), machine, 'mem', busy, fleet) : say('story.swap')
 }
 

@@ -1,7 +1,6 @@
 // Korean. Keys as in en.ts; any key left out shows in English.
 export default {
   id: 'ko',
-  name: '한국어',
   strings: {
     // --- shared ---------------------------------------------------------------------------------
     'punct.semicolon': '; ',

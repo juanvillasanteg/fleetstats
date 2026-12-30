@@ -1,9 +1,8 @@
 // What there is in the status bar from end to end, on the fleet of test/fleet.ts: what is kept, how often each host is read,
 // and what the item says when one does not answer, goes or comes back. Every host is invented.
-import { readFileSync } from 'node:fs'
 import { assert, describe, test } from 'orca/testing'
 import type { FleetSnapshot } from '../src/model.ts'
-import { BAR_KEYS, barHosts, BAR_HOSTS_MAX, barOf, barWrites, BUSIEST, saysNothing, STATUS_BAR_HOSTS, STATUS_BAR_OTHERS, type BarHost } from '../src/status-bar-shows.ts'
+import { barHosts, BAR_HOSTS_MAX, barOf, barWrites, BUSIEST, saysNothing, STATUS_BAR_HOSTS, STATUS_BAR_OTHERS, type BarHost } from '../src/status-bar-shows.ts'
 import { fleet, MIN, OVER_SSH, SEC, type Item } from './fleet.ts'
 import { gaps, isDiag, isEnvList, isLogs } from './helpers.ts'
 
@@ -525,14 +524,6 @@ describe('how often a host in the status bar is read with no panel open', () => 
     assert.match(sim.says()!, /^render-box 26%/)
     await sim.mounted.deactivate()
   })
-})
-
-// Up to 1.4.286 Orca holds one for the texts of a setting too, which are others now.
-test('the manifest has no setting for them, and what the one it has accepts is the same, so from 1.4.287 on Orca holds no update for them', () => {
-  const { contributes } = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8')) as { contributes: { settings: { key: string; type: string; enum?: string[]; default: unknown }[] } }
-  const { type, enum: values, default: first } = contributes.settings.find(({ key }) => key === 'statusBar')!
-  assert.deepEqual([type, values, first], ['string', ['off', 'local', 'all'], 'local'])
-  assert.deepEqual(contributes.settings.map(({ key }) => key).filter((key) => (BAR_KEYS as readonly string[]).includes(key)), ['statusBar'])
 })
 
 test('the state of the panel does not say which hosts the status bar has', async () => {

@@ -22,6 +22,9 @@ export function say(key: Key, values: Values = {}): string {
   })
 }
 
+/** What is written as it goes in the middle of a sentence, by itself or at its beginning. */
+export const capital = (text: string): string => text.replace(/^./u, (first) => first.toLocaleUpperCase(LOCALE))
+
 const formats = new Map<number, Intl.NumberFormat>()
 
 /** A number as the language writes it, with `digits` decimals. */

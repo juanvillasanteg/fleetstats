@@ -1,7 +1,6 @@
 // Turkish. Keys as in en.ts; any key left out shows in English.
 export default {
   id: 'tr',
-  name: 'Türkçe',
   strings: {
     // --- shared ---------------------------------------------------------------------------------
     'punct.semicolon': '; ',

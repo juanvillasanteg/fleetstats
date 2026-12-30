@@ -16,7 +16,7 @@
 // hour is asked for apart (`fleet.minutes`), one machine at a time.
 import { clipText, plainJson } from './bounds.ts'
 import { t } from './i18n.ts'
-import { DEFAULT_HEALTH } from './health.ts'
+import { DEFAULT_HEALTH } from './limits.ts'
 import { coreColumns, downsample, oneIn, only, toColumns, HISTORY_WINDOW_MS } from './history.ts'
 import type {
   CliInfo,

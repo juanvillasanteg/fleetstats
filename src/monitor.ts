@@ -18,6 +18,7 @@ import { record } from './parse.ts'
 import { FleetPoller, LOCAL_ID, type MachineEntry } from './poller.ts'
 import { readSettings, type FleetSettings } from './settings.ts'
 import { isTime, oneLine } from './bounds.ts'
+import { thresholdsOf } from './limits.ts'
 import type { Watched } from './sampler.ts'
 import { SshHosts, type SshDeps } from './ssh-hosts.ts'
 import { sshToHere } from './ssh.ts'
@@ -149,14 +150,26 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     orca.log(`fleetstats: ${message}`)
   }
 
-  let settings = readSettings(await orca.settings.get().catch(() => ({})))
+  /** The settings, or null when Orca does not say them. */
+  const settingsNow = (): Promise<FleetSettings | null> => orca.settings.get().then(readSettings, () => null)
+  const said = await settingsNow()
+  /** Those there are are the ones that Orca has. Else it is asked again until it says them, and meanwhile this computer
+   *  publishes nothing: that can be what somebody has turned off. */
+  let areSaid = said !== null
+  let settings = said ?? readSettings({})
+  const isPublishing = (): boolean => areSaid && settings.beacon
   const ssh = deps.ssh ? new SshHosts(deps.ssh, orca, { isThere: (id) => id === LOCAL_ID || (poller?.isPaired(id) ?? true), onChange: (id) => poller?.sshChanged(id), onCalled: () => renamed(), onTried: (id, problem) => poller?.sshTried(id, problem), onJoined: (from, to) => { traffic.move(from, to); diskAlerts.move(from, to); editBar((hosts) => joinedHost(hosts, from, to)) }, onGone: (id) => gone(id), log: (message) => logOnce(message, message) }) : null
   // The status bar, alerts and health reasons are said in the panel's language: the setting, else
   // Orca's own language as a panel last reported it, else the operating system's.
   const language = new WorkerLanguage(deps.osLocales ?? (() => []))
   language.apply(settings.language)
   let cli = deps.resolveCli(settings.cliPath)
-  if (cli.error) logOnce('cli', cli.error)
+  /** What is wrong with the command of Orca, if anything is. Not where it is, when a person has written that: the computers
+   *  that are paired read the log. The panel says it. */
+  const noteCli = (): void => {
+    if (cli.error) logOnce('cli', cli.source === 'setting' ? 'the command of Orca that is written in the settings cannot be run' : cli.error)
+  }
+  noteCli()
   const platform = deps.platform ?? process.platform
   let poller: FleetPoller | null = null
   const cliInfo = (): CliInfo => ({
@@ -290,7 +303,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   }
   /** This computer publishes its top processes along with its readings (the beacon setting),
    *  where it can read them. */
-  const publishingProcesses = (): boolean => processes !== null && settings.beacon && !processes.unavailable?.()
+  const publishingProcesses = (): boolean => processes !== null && isPublishing() && !processes.unavailable?.()
   /** The background process beat waits while macOS memory pressure is critical, and for
    *  CRITICAL_HOLD_MS after it was last seen critical: a Mac flipping between warning and critical
    *  would otherwise restart `top` (about 2 s of CPU each time) every few seconds, just when it
@@ -375,7 +388,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     post: (payload) => orca.panels.post('fleet.update', payload),
     now: deps.now,
     cli: cliInfo,
-    thresholds: () => ({ ...settings.health, ramUsedBusy: settings.memoryRules.ramUsedBusyPercent }),
+    thresholds: () => thresholdsOf(settings),
     fahrenheit: () => settings.fahrenheit,
     run: runId,
     setTimeout: deps.setTimeout,
@@ -542,11 +555,22 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     })
   )
 
+  let asked = 0
+  let answered = 0
   const reloadSettings = async (): Promise<void> => {
-    const next = readSettings(await orca.settings.get().catch(() => ({})))
+    const own = (asked += 1)
+    const next = await settingsNow()
+    // What it says of before the last change can come after what it says of that.
+    if (own < answered) return
+    answered = own
+    areSaid = next !== null
+    if (!next) {
+      syncPublishing()
+      return logOnce('settings', 'Orca does not say the settings; they stay as they were, and nothing is published until it does')
+    }
     if (next.cliPath !== settings.cliPath) {
       cli = deps.resolveCli(next.cliPath)
-      if (cli.error) logOnce('cli', cli.error)
+      noteCli()
       orcaVersion = null
     }
     const before = settings
@@ -610,7 +634,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       traffic.see(LOCAL_ID, sample)
     }
     syncPublishing()
-    if (settings.beacon && beacon) {
+    if (isPublishing() && beacon) {
       seq += 1
       const saysAll = seq % TOLD_EVERY === 0
       // A new day is told at once: until then, whoever reads this takes the one before for today.
@@ -657,7 +681,10 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       prepare.call(deps.sampler, activePoller.watchedAs(LOCAL_ID)).then(finish, finish)
     })
   }
-  const sampleTimer = deps.setInterval(() => void sampleNow(), BEACON_INTERVAL_MS)
+  const sampleTimer = deps.setInterval(() => {
+    if (!areSaid) void reloadSettings()
+    void sampleNow()
+  }, BEACON_INTERVAL_MS)
   const processTimer = deps.setInterval(() => void publishProcesses(), PROCESS_INTERVAL_MS)
   const saveTimer = deps.setInterval(() => {
     deps.followZone?.()

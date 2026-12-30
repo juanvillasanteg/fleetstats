@@ -1,8 +1,8 @@
 // Every language the worker speaks: each one Orca itself comes in, in Orca's order. To add one:
-//   1. Copy en.ts to <id>.ts (a BCP 47 tag, such as ja or pt-BR), set its id and name, and
-//      translate its strings. Any key left out shows in English.
+//   1. Copy en.ts to <id>.ts (a BCP 47 tag, such as ja or pt-BR), set its id, and translate its
+//      strings. Any key left out shows in English.
 //   2. Import it below and add it to LOCALES.
-//   3. Add its id to the `language` setting's enum, and its name to enumLabels, in orca-plugin.json.
+//   3. Add it to names.ts with what it calls itself, for the person to choose it.
 // `npm test` checks that each file's keys and {placeholders} match English.
 import en from './en.ts'
 import zhCN from './zh-CN.ts'
@@ -18,7 +18,7 @@ import de from './de.ts'
 
 /** A text, or its plural forms, picked by a count. */
 export type Text = string | { zero?: string; one?: string; two?: string; few?: string; many?: string; other: string }
-export type Locale = { id: string; name: string; strings: Record<string, Text> }
+export type Locale = { id: string; strings: Record<string, Text> }
 
 /** The language every other one falls back on, key by key. */
 export const SOURCE = 'en'

@@ -77,10 +77,10 @@ export function cliCandidates(env: CliEnvironment): CliCandidate[] {
   }
   // As typed: Windows' "Copy as path" puts quotes around a path.
   const override = unquoted(env.override ?? '')
-  // A setting that names Windows' `orca.cmd` means the `orca.exe` beside it: a .cmd cannot be run
+  // A setting that names Windows' `orca.cmd`, or `orca-dev.cmd`, means the .exe beside it: a .cmd cannot be run
   // without a shell (spawn EINVAL), and it only passes its arguments on to that .exe anyway.
-  const cmdShim = env.platform === 'win32' && override ? /^(.*[\\/])orca\.cmd$/i.exec(override) : null
-  if (override) add(cmdShim ? `${cmdShim[1]}orca.exe` : override, 'setting')
+  const cmdShim = env.platform === 'win32' && override ? /^(.*[\\/]orca(?:-ide|-dev)?)\.cmd$/i.exec(override) : null
+  if (override) add(cmdShim ? `${cmdShim[1]}.exe` : override, 'setting')
 
   const resourceDirs: { dir: string; source: string }[] = []
   if (env.resourcesPath) resourceDirs.push({ dir: env.resourcesPath, source: 'bundled' })
@@ -137,6 +137,7 @@ export function resolveCli(
   runnable: (file: string, platform: string) => boolean = isRunnable
 ): CliResolution {
   const candidates = cliCandidates(env)
+  const { isAbsolute } = env.platform === 'win32' ? path.win32 : path.posix
   const tried: string[] = []
   for (const candidate of candidates) {
     tried.push(candidate.path)
@@ -144,7 +145,8 @@ export function resolveCli(
     if (candidate.source === 'setting' && env.platform === 'win32' && /\.(cmd|bat)$/i.test(candidate.path)) {
       return { path: null, source: 'setting', tried, error: t('cli.notExe', { path: candidate.path }) }
     }
-    if (runnable(candidate.path, env.platform)) {
+    // One of another system is not a whole path in this one: it would be wherever Orca was started from.
+    if (isAbsolute(candidate.path) && runnable(candidate.path, env.platform)) {
       return { path: candidate.path, source: candidate.source, tried, error: null }
     }
     if (candidate.source === 'setting') {

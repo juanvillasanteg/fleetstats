@@ -14,6 +14,7 @@
   import { joined, type Host } from '../model/view.ts'
   import { say } from '../text/index.ts'
   import { isCalm } from './drag.ts'
+  import Back from './Back.svelte'
   import Coming from './Coming.svelte'
   import Hint from './Hint.svelte'
   import Icon from './Icon.svelte'
@@ -30,8 +31,8 @@
 
   /** What its processes go by: what was chosen for this host, or else what it is short of. */
   let chosen = $state<{ host: string; by: 'cpu' | 'memory' } | null>(null)
-  /** By a component's panel. */
-  const covered = $derived(panel.place !== null)
+  /** By a component's panel, or by the settings. */
+  const covered = $derived(panel.place !== null || panel.settings)
   setContext('covered', () => covered)
   let drawn: Host | null = null
   /** What is shown of it. While it is covered it is left as it was, with the time its graphs end at. */
@@ -93,7 +94,7 @@
 {/snippet}
 
 <header class="head">
-  <button type="button" class="round" data-first aria-label={say('nav.back')} onclick={() => panel.back()}><Icon name="left" size={17} /></button>
+  <Back {panel} name={say('nav.back')} />
   <div class="names">
     <div class="title">
       <SystemIcon system={systemOf(seen)} size={16} />
