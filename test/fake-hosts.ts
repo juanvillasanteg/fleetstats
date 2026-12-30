@@ -298,7 +298,7 @@ export function computer(options: { wsl?: Answers; windows?: Answers; starts?: n
         answer('')
         if (!powershell) return
         end()
-        ending = new Promise<void>((resolve) => setTimeout(resolve, pc.ends)).then(() => frame('ended'))
+        ending = sleep(pc.ends).then(() => frame('ended'))
       } else if (question.startsWith('helper ')) {
         answer('')
         if (powershell?.held) powershell.held.push(question)

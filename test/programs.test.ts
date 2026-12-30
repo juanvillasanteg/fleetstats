@@ -362,7 +362,7 @@ function inShell(script: string): { uses: string[]; odd: string[] } {
     .replace(/\$\(\(.*?\)\)/g, '0')
     .replace(/'(?:[^']|'\\'')*'/g, "''")
     .replace(/^[a-z]+\(\) \{/gm, '{')
-    // It runs what comes after how long it has.
+    // It runs what comes after how long it has. Said in any other way it is odd.
     .replace(/\btimeout -s KILL \d+ /g, 'timeout; ')
     .replace(/\bfor \w+(?: in [^;\n]*)?/g, '')
     .replace(/\bcase [^\n]*? in\b/g, ';')
@@ -376,7 +376,8 @@ function inShell(script: string): { uses: string[]; odd: string[] } {
     const [command = ''] = words
     // What is left of `"$(…)"` once it has been taken apart is a quote.
     if (command === '' || command === '"' || functions.includes(command)) continue
-    if (command === 'eval' || /["$`]/.test(command)) odd.push(command === 'eval' ? words.join(' ') : command)
+    if (command === 'eval' || (command === 'timeout' && words.length > 1)) odd.push(words.join(' '))
+    else if (/["$`]/.test(command)) odd.push(command)
     else if (!BUILT_IN.includes(command)) uses.push(command)
   }
   return { uses: sorted(uses), odd }
@@ -388,7 +389,7 @@ test('what a script uses is found', () => {
   assert.deepEqual(inPowerShell('start-process x; Invoke-CimMethod -ClassName Win32_Process -MethodName Create').uses, ['Create', 'Invoke-CimMethod', 'Win32_Process', 'start-process'])
   assert.deepEqual(inPowerShell('& $x; whoami.exe; iwr y').odd, ['&', '.exe', 'iwr'])
   assert.deepEqual(inJavaScript("ObjC.import('Cocoa'); $.NSTask.launch; Application('Finder')"), { uses: ['Cocoa', 'NSTask'], odd: ['Application'] })
-  assert.deepEqual(inShell(`x=1; ls -l | sort 2>/dev/null && { rm "$x"; }\nif [ "$x" ]; then curl y & fi\ncase $x in\n  a|b) nc z ;;\n  'c '*) $x ;;\nesac\ntrap 'reboot' EXIT\ny=$(whoami)\ntimeout -s KILL 5 dd`), { uses: ['curl', 'dd', 'ls', 'nc', 'reboot', 'rm', 'sort', 'timeout', 'whoami'], odd: ['$x'] })
+  assert.deepEqual(inShell(`x=1; ls -l | sort 2>/dev/null && { rm "$x"; }\nif [ "$x" ]; then curl y & fi\ncase $x in\n  a|b) nc z ;;\n  'c '*) $x ;;\nesac\ntrap 'reboot' EXIT\ny=$(whoami)\ntimeout -s KILL 5 dd\ntimeout 5 wget z`), { uses: ['curl', 'dd', 'ls', 'nc', 'reboot', 'rm', 'sort', 'timeout', 'whoami'], odd: ['$x', 'timeout 5 wget z'] })
 })
 
 // --- what the code could do some other way ------------------------------------------------------

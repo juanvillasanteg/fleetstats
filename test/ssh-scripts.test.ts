@@ -101,7 +101,13 @@ after(() => rmSync(folder, { recursive: true, force: true }))
 const POWERSHELL = path.join(folder, 'powershell.exe')
 if (SHELLS.length > 0) writeFileSync(POWERSHELL, '#!/bin/sh\nwhile read -r q; do\ncase $q in end) exit ;; hang) exec sleep 600 ;; long) head -c 200000 /dev/zero | tr "\\0" x ;; esac\nprintf "%s of $#\\r\\n" "$q"\ndone\n', { mode: 0o755 })
 /** With it there, in a WSL that starts the programs of Windows. It has `lasts` seconds to end. */
-const withPowerShell = (lasts = 0.2) => (all: string): string => all.replaceAll(WSL_POWERSHELL_PATH, POWERSHELL).replaceAll('/proc/sys/fs/binfmt_misc/register', '/nowhere').replace(`KILL ${LAST_SECONDS} `, `KILL ${lasts} `).replace(`sleep ${LAST_SECONDS};`, `sleep ${lasts};`)
+const withPowerShell = (lasts = 0.2) => (all: string): string => all.replaceAll(WSL_POWERSHELL_PATH, POWERSHELL).replaceAll('/proc/sys/fs/binfmt_misc/register', '/nowhere').replace(`KILL ${LAST_SECONDS} `, `KILL ${lasts} `)
+/** What counts its time looks at it every `seconds`, and ends it after `times`. */
+const paced = (seconds: number, times = STAY_SECONDS / CHECK_SECONDS) => (all: string): string => {
+  const limit = `-lt ${STAY_SECONDS / CHECK_SECONDS} `
+  assert.ok(all.includes(limit), 'how many times it looks is said in another way')
+  return all.replaceAll(`sleep ${CHECK_SECONDS}`, `sleep ${seconds}`).replace(limit, `-lt ${times} `)
+}
 /** How many times it has been said that it ended; and those that are running. */
 const endings = ({ said }: Talk): number => said.split(`\u0001${MARK} ended\u0002`).length - 1
 const powershells = (...talks: Talk[]): string[] => left(...talks).filter((line) => /^\s*\d+\s+\S+\s+(?:\/bin\/sh \S*powershell\.exe|sleep 600)/.test(line))
@@ -323,11 +329,7 @@ if (SHELLS.length > 0) {
   test('it ends with the connection, or by itself, and leaves nothing', async () => {
     // The ones of WSL have PowerShell beside them: here, something else that hangs.
     const scripts = mac ? [script] : [script, linuxScript(true), windowsScript([])]
-    const limit = (times: number): string => `-lt ${times} `
-    const checks = STAY_SECONDS / CHECK_SECONDS
-    assert.ok(scripts.every((text) => text.includes(limit(checks))), 'how many times it looks is said in another way')
-    const each = (seconds: number, times = checks, some = scripts) => SHELLS.flatMap(({ sh }) => some.map((text) => new Talk(sh, text, (all) =>
-      withPowerShell()(all).replaceAll(`sleep ${CHECK_SECONDS}`, `sleep ${seconds}`).replace(limit(checks), limit(times)))))
+    const each = (seconds: number, times?: number, some = scripts) => SHELLS.flatMap(({ sh }) => some.map((text) => new Talk(sh, text, (all) => paced(seconds, times)(withPowerShell()(all)))))
     // Told to stay twice at once, what counted the time before can miss that it is over. It looks
     // for itself soon after. These have too long left to end by themselves.
     const cut = each(1, 1_000)
@@ -360,39 +362,46 @@ if (SHELLS.length > 0) {
     }
   })
 
-  // Windows leaves a core busy when what stands for its program in the WSL is killed while it starts, and a thread waiting
-  // when nobody hears what it still says (AGENTS.md). So one is only killed after it has had time to end, however it is told to.
-  if (!mac) test('a PowerShell is told to end and has time to, whatever ends it', async () => {
-    const slow = path.join(folder, 'slow.exe')
-    // Not at once, and only after saying more than fits on the way.
-    writeFileSync(slow, `#!/bin/sh\nprintf "%s\\n" "$PPID" >"$0.$PPID"\nwhile read -r q; do [ "$q" != long ] || head -c 400000 /dev/zero | tr "\\0" x; done\nsleep 0.5\necho itself >>"$0.$PPID"\n`, { mode: 0o755 })
-    const said = (pid: number): string[] => (existsSync(`${slow}.${pid}`) ? readFileSync(`${slow}.${pid}`, 'utf8').split('\n').slice(1, -1) : [])
+  // Killing it is what leaves a core of its Windows busy (AGENTS.md).
+  if (!mac) test('PowerShell is told to end and has time to, whatever ends it, also when nobody reads what it says', async () => {
     const ways: Record<string, (talk: Talk, shell: number) => unknown> = {
       'its connection ends': ({ child }) => child.stdin!.end(),
       'told to': ({ child }) => child.stdin!.write('windows off\n'),
       'the script is told to end': (_, shell) => signal(shell, 'SIGTERM'),
       'the script is killed': (_, shell) => signal(shell, 'SIGKILL')
     }
-    const tried = SHELLS.flatMap(({ file, sh }) => [linuxScript(true), windowsScript([])].flatMap((text, i) => Object.entries(ways).flatMap(([way, tell]) => [false, true].map((jams) => {
-      const talk = new Talk(sh, text, (all) => withPowerShell(LAST_SECONDS)(all).replaceAll(POWERSHELL, slow).replaceAll(`sleep ${CHECK_SECONDS}`, 'sleep 0.1').replace(`-lt ${STAY_SECONDS / CHECK_SECONDS} `, '-lt 1000 '))
-      return { what: `${file}, ${i === 0 ? 'the WSL' : 'its Windows'}, ${way}${jams ? ', and nobody reads what it says' : ''}`, talk, tell, jams }
-    }))))
+    const kinds = Object.entries({ 'the WSL': linuxScript(true), 'its Windows': windowsScript([]) })
+    const tried = SHELLS.flatMap(({ file, sh }) => kinds.flatMap(([kind, text]) => Object.entries(ways).flatMap(([way, tell]) => [false, true].map((jams) => ({ file, sh, kind, text, way, tell, jams }))))).map(({ sh, text, tell, jams, ...what }, i) => {
+      // It is slow to end, and has more to say than fits on the way. In a file go who started it, how much it has said, and
+      // that it ended by itself.
+      const slow = path.join(folder, `${i}-powershell.exe`)
+      writeFileSync(slow, '#!/bin/sh\necho "$PPID" >"$0.said"\nwhile read -r q; do\nn=0\nwhile [ $n -lt 50 ]; do yes "$(printf %0100d 0)" | head -n 200; n=$((n + 1)); echo $n >>"$0.said"; done\ndone\nsleep 0.5\necho itself >>"$0.said"\n', { mode: 0o755 })
+      // Only what counts the time sees that the script has been killed.
+      const pace = what.way === 'the script is killed' ? paced(0.1, 1_000) : (all: string) => all
+      const talk = new Talk(sh, text, (all) => pace(withPowerShell(LAST_SECONDS)(all)).replaceAll(POWERSHELL, slow))
+      // Nor once it has ended, when Node would read the rest by itself.
+      if (jams) Object.assign(talk.child.stdout!.pause(), { resume: () => undefined })
+      return { what: `${Object.values(what).join(', ')}${jams ? ', and nobody reads' : ''}`, talk, tell, jams, said: () => (existsSync(`${slow}.said`) ? readFileSync(`${slow}.said`, 'utf8').trim().split('\n') : []) }
+    })
+    const talks = tried.map(({ talk }) => talk)
     try {
       for (const { talk, jams } of tried) talk.child.stdin!.write(`windows on\n${jams ? 'helper long\n' : ''}`)
-      /** The shell that has started each. */
-      const shells = (): Map<number, number> => new Map(execFileSync('ps', ['-axo', 'pgid=,pid='], { encoding: 'utf8' }).split('\n').map((line) => line.trim().split(/\s+/).map(Number)).filter(([, pid]) => existsSync(`${slow}.${pid}`)).map(([group, pid]) => [group!, pid!]))
-      let of = shells()
-      assert.ok(await until(() => (of = shells()).size === tried.length), `${of.size} of ${tried.length} have started`)
-      for (const { talk, tell, jams } of tried) {
-        if (jams) talk.child.stdout!.pause()
-        tell(talk, of.get(talk.child.pid!)!)
-      }
-      const silent = () => tried.filter(({ talk }) => said(of.get(talk.child.pid!)!).length === 0)
-      const still = (): string[] => left(...tried.map(({ talk }) => talk)).filter((line) => line.includes(slow))
-      await until(() => silent().length === 0 || still().length === 0, 50)
-      assert.deepEqual(silent().map(({ what }) => what), [], 'these were killed')
+      const unstarted = (): string[] => tried.filter(({ said }) => !said()[0]).map(({ what }) => what)
+      assert.ok(await until(() => unstarted().length === 0), unstarted().join('\n'))
+      // Nothing more fits once none says more than it had.
+      let before = ''
+      const far = (): string => tried.filter(({ jams }) => jams).map(({ said }) => said().length).join()
+      assert.ok(await until(() => before === (before = far()) && !/\b1\b/.test(before), 300))
+      for (const { talk, tell, said } of tried) tell(talk, Number(said()[0]))
+      const killed = (): string[] => tried.filter(({ said }) => said().at(-1) !== 'itself').map(({ what }) => what)
+      await until(() => killed().length === 0 || powershells(...talks).length === 0, 100)
+      assert.deepEqual(killed(), [])
+      const ended = tried.filter(({ what }) => !what.includes(', told to')).map(({ talk }) => talk)
+      let still: string[] = []
+      // In mksh `printf` is a program, and one that is stuck stays until the connection goes.
+      assert.ok(await until(() => (still = left(...ended).filter((line) => !/\sprintf /.test(line))).length === 0, 100), still.join('\n'))
     } finally {
-      for (const { talk } of tried) talk.end()
+      for (const talk of talks) talk.end()
     }
   })
 
@@ -424,7 +433,7 @@ if (SHELLS.length > 0) {
 
   // One of before that went on would end the script when its own time came, however often it is told to stay.
   test('told to stay many times at once, only one counts the time', async () => {
-    const every = (): Talk[] => SHELLS.map(({ sh }) => new Talk(sh, script, (all) => all.replaceAll(`sleep ${CHECK_SECONDS}`, 'sleep 1').replace(`-lt ${STAY_SECONDS / CHECK_SECONDS} `, '-lt 1000 ')))
+    const every = (): Talk[] => SHELLS.map(({ sh }) => new Talk(sh, script, paced(1, 1_000)))
     const [once, often] = [every(), every()]
     try {
       await Promise.all([...once.map((talk) => talk.ask('ping')), ...often.map((talk) => talk.ask(...Array<string>(50).fill('stay')))])
@@ -521,7 +530,8 @@ if (SHELLS.length > 0) {
       const kills = [...text.matchAll(/\bkill\b(.*?)(?:;|'| \|\||$)/gm)].map((found) => found[1]!.trim())
       assert.ok(kills.length > 5)
       for (const what of kills) assert.match(what, /^(-9 |-0 )?"\$(dog|old|job|top|!|me|ps|ear)"$/)
-      assert.ok(text.includes('\ns= me= job= dog= top= ps= ear= end= told= busy=1\n'))
+      assert.ok(text.includes('\ns= me= job= dog= top= told= busy=1\n'))
+      assert.equal(text.includes('\nps= ear= end=\n'), text !== MAC_SCRIPT)
     }
   })
 }

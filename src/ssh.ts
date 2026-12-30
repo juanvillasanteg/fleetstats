@@ -539,9 +539,9 @@ export class SshReader implements RemoteReader, HostLink {
   private onTop: ((line: string) => void) | null = null
   /** It is a WSL: its helper is a PowerShell of its Windows, that comes and goes. */
   private isWsl = false
-  /** It has been told to start, and not to end; and how many before it have been told to, and have not said that they have. */
+  /** It has been told to start, and not to end; and the one before it has been told to, and has not said that it has. */
   private hasPowerShell = false
-  private ending = 0
+  private ending = false
 
   constructor(to: SshTo, version: string | null, start: StartSsh, patience: Patience) {
     this.to = to
@@ -639,7 +639,7 @@ export class SshReader implements RemoteReader, HostLink {
     connection?.end(why)
     this.helperLost()
     this.hasPowerShell = false
-    this.ending = 0
+    this.ending = false
     this.helperLostAt = null
     this.askWaiting()
     this.host?.disconnected()
@@ -728,7 +728,7 @@ export class SshReader implements RemoteReader, HostLink {
     if (this.helperLostAt !== null) return null
     if (this.isWsl && !this.hasPowerShell) {
       // Its shell would wait for the one of before to end, with all that a reading asks behind.
-      if (this.ending > 0) return null
+      if (this.ending) return null
       this.hasPowerShell = true
       void this.askNow('windows on')
     }
@@ -757,7 +757,7 @@ export class SshReader implements RemoteReader, HostLink {
     this.helperLostAt = null
     if (!this.hasPowerShell) return
     this.hasPowerShell = false
-    this.ending += 1
+    this.ending = true
     void this.askNow('windows off', { needed: true })
   }
 
@@ -768,9 +768,9 @@ export class SshReader implements RemoteReader, HostLink {
   private takeFrame(text: string): void {
     if (text.startsWith('top ')) this.onTop?.(text.slice(4))
     else if (text === 'gone') this.helperLost()
-    else if (this.ending > 0) {
+    else if (this.ending) {
       // Of one that nobody asks any more: it ends before another is started (src/ssh-scripts.ts).
-      if (text === 'ended' || text === 'none') this.ending -= 1
+      if (text === 'ended' || text === 'none') this.ending = false
     } else if (text === 'ended' || text === 'none') {
       // By itself, or it could not be started.
       this.hasPowerShell = false
