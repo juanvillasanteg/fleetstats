@@ -121,6 +121,8 @@ function script(before: string, answers: string, around: string): string {
   return `
 exec 2>/dev/null 3>&1 6<&0 </dev/null
 unset IFS
+# For the programs that start others too, as \`timeout\`.
+export PATH=${PROGRAMS_PATH}
 s= me= job= dog= top= told= busy=1
 ${before.trim()}
 answered() { printf '\\n%s %s\\n' "$N" $?; }
@@ -207,8 +209,8 @@ const GONE = `${FRAME} gone >&3`
  * kernel has a list of what starts those of each kind, where one that is on has to be for what begins as they do (`4d5a`).
  * What it is called and what it runs is of each WSL: it is /tools/init in an old one.
  *
- * It is told to end by closing its input (`finish`), and nobody waits: another process hears what it still says to the end,
- * and kills it if that does not come (`last`). Only another PowerShell waits for that (`gone`), and the end of the script
+ * It is told to end by closing its input (`finish`), and nobody waits: another process hears what it still says until it
+ * is over, and kills it if it is not in time (`last`). Only another PowerShell waits for that (`gone`), and the end of the script
  * (`leave`), where who hands on what it says may be stuck with a connection that takes nothing more. Once it is over the
  * script forgets which processes they were (`look`).
  */
@@ -238,7 +240,10 @@ finish() {
   exec 4>&-
   last & end=$!
 }
-last() { timeout -s KILL ${LAST_SECONDS} cat <&8 >/dev/null || kill -9 "$ps"; }
+last() {
+  # It can close what it says and go on. That it is over is seen a moment after, once the script has heard it.
+  timeout -s KILL ${LAST_SECONDS} /bin/sh -c 'cat; while kill -0 "$0"; do sleep 0.1 || sleep 1; done' "$ps" <&8 >/dev/null || kill -9 "$ps"
+}
 leave() {
   [ "$ps" ] || return 0
   kill -9 "$ear"
@@ -313,7 +318,7 @@ function linux(wsl: boolean, answers: string, around: string): string {
   return script(
     `
 ${RUN}
-export LC_ALL=C PATH=${PROGRAMS_PATH}
+export LC_ALL=C
 cd /proc
 escaped=
 ls -db / >/dev/null && escaped=1
@@ -510,7 +515,7 @@ export const MAC_SCRIPT = script(
     `
 ${RUN}
 unset LC_ALL LANG
-export N LC_CTYPE=UTF-8 TZ=UTC PATH=${PROGRAMS_PATH}
+export N LC_CTYPE=UTF-8 TZ=UTC
 cd /
 `,
     `${RUN_ANSWERS}

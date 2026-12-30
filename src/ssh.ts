@@ -799,6 +799,8 @@ export class SshReader implements RemoteReader, HostLink {
       // Of one that nobody asks any more: it ends before another is started (src/ssh-scripts.ts).
       if (text === 'ended' || text === 'none') this.ending = false
     } else if (text === 'ended' || text === 'none') {
+      // One that is not there cannot end: a host that goes on saying so would have a question each time.
+      if (!this.hasPowerShell) return
       // By itself, or it could not be started.
       this.hasPowerShell = false
       this.helperLost()

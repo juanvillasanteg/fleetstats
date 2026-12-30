@@ -417,44 +417,88 @@ if (SHELLS.length > 0) {
     }
   })
 
-  // Killing it is what leaves a core of its Windows busy (AGENTS.md).
-  if (!mac) test('PowerShell is told to end and has time to, whatever ends it, also when nobody reads what it says', async () => {
+  /** Each script that starts a PowerShell, in every shell and for every way there is to end it, with one that does `body`.
+   *  `said`: what that one writes in its file, after which process started it. `jams`: nobody reads what the script says. */
+  function toEnd(body: string, { jams = false, change = (all: string): string => all, lasts = LAST_SECONDS } = {}) {
     const ways: Record<string, (talk: Talk, shell: number) => unknown> = {
       'its connection ends': ({ child }) => child.stdin!.end(),
       'told to': ({ child }) => child.stdin!.write('windows off\n'),
       'the script is told to end': (_, shell) => signal(shell, 'SIGTERM'),
       'the script is killed': (_, shell) => signal(shell, 'SIGKILL')
     }
-    const kinds = Object.entries({ 'the WSL': linuxScript(true), 'its Windows': windowsScript([]) })
-    const tried = SHELLS.flatMap(({ file, sh }) => kinds.flatMap(([kind, text]) => Object.entries(ways).flatMap(([way, tell]) => [false, true].map((jams) => ({ file, sh, kind, text, way, tell, jams }))))).map(({ sh, text, tell, jams, ...what }, i) => {
-      // It is slow to end, and has more to say than fits on the way. In a file go who started it, how much it has said, and
-      // that it ended by itself.
-      const slow = path.join(folder, `${i}-powershell.exe`)
-      writeFileSync(slow, '#!/bin/sh\necho "$PPID" >"$0.said"\nwhile read -r q; do\nn=0\nwhile [ $n -lt 50 ]; do yes "$(printf %0100d 0)" | head -n 200; n=$((n + 1)); echo $n >>"$0.said"; done\ndone\nsleep 0.5\necho itself >>"$0.said"\n', { mode: 0o755 })
+    return SHELLS.flatMap(({ file, sh }) => [linuxScript(true), windowsScript([])].flatMap((text, i) => Object.entries(ways).map(([way, tell]) => {
+      const program = path.join(mkdtempSync(path.join(folder, 'end-')), 'powershell.exe')
+      writeFileSync(program, `#!/bin/sh\necho "$PPID" >"$0.said"\n${body}\n`, { mode: 0o755 })
       // Only what counts the time sees that the script has been killed.
-      const pace = what.way === 'the script is killed' ? paced(0.1, 1_000) : (all: string) => all
-      const talk = new Talk(sh, text, (all) => pace(withPowerShell(LAST_SECONDS)(all)).replaceAll(POWERSHELL, slow))
+      const pace = way === 'the script is killed' ? paced(0.1, 1_000) : (all: string) => all
+      const talk = new Talk(sh, text, (all) => change(pace(withPowerShell(lasts)(all)).replaceAll(POWERSHELL, program)))
       // Nor once it has ended, when Node would read the rest by itself.
       if (jams) Object.assign(talk.child.stdout!.pause(), { resume: () => undefined })
-      return { what: `${Object.values(what).join(', ')}${jams ? ', and nobody reads' : ''}`, talk, tell, jams, said: () => (existsSync(`${slow}.said`) ? readFileSync(`${slow}.said`, 'utf8').trim().split('\n') : []) }
-    })
-    const talks = tried.map(({ talk }) => talk)
+      const said = (): string[] => (existsSync(`${program}.said`) ? readFileSync(`${program}.said`, 'utf8').trim().split('\n') : [])
+      return { what: `${file}, ${i === 0 ? 'the WSL' : 'its Windows'}, ${way}${jams ? ', and nobody reads' : ''}`, talk, said, jams, isOff: way === 'told to', tell: () => tell(talk, Number(said()[0])) }
+    })))
+  }
+  type ToEnd = ReturnType<typeof toEnd>
+
+  /** Starts them all. */
+  async function started(tried: ToEnd): Promise<void> {
+    for (const { talk, jams } of tried) talk.child.stdin!.write(`windows on\n${jams ? 'helper long\n' : ''}`)
+    const unstarted = (): string[] => tried.filter(({ said }) => !said()[0]).map(({ what }) => what)
+    assert.ok(await until(() => unstarted().length === 0), unstarted().join('\n'))
+  }
+
+  /** Those whose PowerShell was killed before it could end. */
+  async function killed(tried: ToEnd): Promise<string[]> {
+    const silent = (): string[] => tried.filter(({ said }) => said().at(-1) !== 'itself').map(({ what }) => what)
+    await until(() => silent().length === 0 || powershells(...tried.map(({ talk }) => talk)).length === 0, 100)
+    return silent()
+  }
+
+  // Killing it is what leaves a core of its Windows busy (AGENTS.md).
+  if (!mac) test('PowerShell is told to end and has time to, whatever ends it, also when nobody reads what it says', async () => {
+    // It is slow to end, has more to say than fits on the way, and writes how much it has said.
+    const slow = 'while read -r q; do\nn=0\nwhile [ $n -lt 50 ]; do yes "$(printf %0100d 0)" | head -n 200; n=$((n + 1)); echo $n >>"$0.said"; done\ndone\nsleep 0.5\necho itself >>"$0.said"'
+    const tried = [false, true].flatMap((jams) => toEnd(slow, { jams }))
     try {
-      for (const { talk, jams } of tried) talk.child.stdin!.write(`windows on\n${jams ? 'helper long\n' : ''}`)
-      const unstarted = (): string[] => tried.filter(({ said }) => !said()[0]).map(({ what }) => what)
-      assert.ok(await until(() => unstarted().length === 0), unstarted().join('\n'))
+      await started(tried)
       // Nothing more fits once none says more than it had.
       let before = ''
       const far = (): string => tried.filter(({ jams }) => jams).map(({ said }) => said().length).join()
       assert.ok(await until(() => before === (before = far()) && !/\b1\b/.test(before), 300))
-      for (const { talk, tell, said } of tried) tell(talk, Number(said()[0]))
-      const killed = (): string[] => tried.filter(({ said }) => said().at(-1) !== 'itself').map(({ what }) => what)
-      await until(() => killed().length === 0 || powershells(...talks).length === 0, 100)
-      assert.deepEqual(killed(), [])
-      const ended = tried.filter(({ what }) => !what.includes(', told to')).map(({ talk }) => talk)
+      for (const { tell } of tried) tell()
+      assert.deepEqual(await killed(tried), [])
+      const ended = tried.filter(({ isOff }) => !isOff).map(({ talk }) => talk)
       let still: string[] = []
       // In mksh `printf` is a program, and one that is stuck stays until the connection goes.
       assert.ok(await until(() => (still = left(...ended).filter((line) => !/\sprintf /.test(line))).length === 0, 100), still.join('\n'))
+    } finally {
+      for (const { talk } of tried) talk.end()
+    }
+  })
+
+  // As in NixOS. The shell finds them by itself, but not a program that has to start another.
+  if (!mac) test('and so it does where the programs are only in a place that the script knows', async () => {
+    const place = mkdtempSync(path.join(folder, 'programs-'))
+    symlinkSync('/bin/cat', path.join(place, 'its-cat'))
+    const change = (all: string): string => `PATH=$PATH:${place}\n${all.replaceAll('/run/current-system/sw/bin', place).replaceAll(/\bcat\b/g, 'its-cat')}`
+    const tried = toEnd('while read -r q; do :; done\nsleep 0.5\necho itself >>"$0.said"', { change })
+    try {
+      await started(tried)
+      for (const { tell } of tried) tell()
+      assert.deepEqual(await killed(tried), [])
+    } finally {
+      for (const { talk } of tried) talk.end()
+    }
+  })
+
+  if (!mac) test('one that goes on is killed once its time is over, also after closing what it says', async () => {
+    const tried = ['', 'exec >/dev/null\n'].flatMap((closes) => toEnd(`${closes}while :; do sleep 0.1; done`, { lasts: 1 }))
+    const talks = tried.map(({ talk }) => talk)
+    try {
+      await started(tried)
+      for (const { tell } of tried) tell()
+      let still: string[] = []
+      assert.ok(await until(() => (still = powershells(...talks)).length === 0, 100), `${still.length} of ${tried.length} go on`)
     } finally {
       for (const talk of talks) talk.end()
     }
@@ -600,7 +644,7 @@ if (SHELLS.length > 0) {
     for (const text of [linuxScript(true), guestScript(), windowsScript([]), MAC_SCRIPT]) {
       const kills = [...text.matchAll(/\bkill\b(.*?)(?:;|'| \|\||$)/gm)].map((found) => found[1]!.trim())
       assert.ok(kills.length > 5)
-      for (const what of kills) assert.match(what, /^(-9 |-0 )?"\$(dog|old|job|top|!|me|ps|ear)"$/)
+      for (const what of kills) assert.match(what, /^(-9 |-0 )?"\$(dog|old|job|top|!|me|ps|ear|0)"$/)
       assert.ok(text.includes('\ns= me= job= dog= top= told= busy=1\n'))
       assert.equal(text.includes('\nps= ear= end=\n'), text.includes('powershell.exe'))
     }

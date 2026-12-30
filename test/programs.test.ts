@@ -363,7 +363,7 @@ function inShell(script: string): { uses: string[]; odd: string[] } {
   const text = script
     .replace(/^\s*#.*$/gm, '')
     .replace(/\btrap '([^']*)'[^;\n]*/g, '; $1 ;')
-    .replace(/ -c '([^']*)'/g, '; $1 ;')
+    .replace(/ -c '([^']*)'(?: "\$\w+")*/g, '; $1 ;')
     .replace(/\$\(\(.*?\)\)/g, '0')
     .replace(/'(?:[^']|'\\'')*'/g, "''")
     .replace(/^[a-z]+\(\) \{/gm, '{')
