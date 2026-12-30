@@ -404,6 +404,20 @@ if (SHELLS.length > 0) {
     }
   })
 
+  test('told to stay on a host where no process can be started any more, it ends, and leaves nothing', async () => {
+    // What is to start the second one ends with nothing said, as it does there.
+    const starts = 'ulimit -c 0\n'
+    assert.ok(script.includes(starts))
+    const talks = SHELLS.map(({ sh }) => new Talk(sh, script, (all) => all.replace(starts, () => `${starts}[ -z "$old" ] || exit\n`)))
+    try {
+      for (const { child } of talks) child.stdin!.write('stay\n')
+      const still = (): string[] => running(talks).flatMap((own, i) => (own.length > 0 ? [here[i]!, ...own] : []))
+      assert.ok(await until(() => talks.every(({ over }) => over !== null) && still().length === 0, 50), still().join('\n'))
+    } finally {
+      for (const talk of talks) talk.end()
+    }
+  })
+
   test('it finds its programs by itself, whatever the shell looks through', () => {
     // As in NixOS, whose shell has no place of its own to look in.
     const said = execFileSync('/bin/sh', ['-c', 'PATH=/nowhere; read -r s; eval "$s"'], { input: `${greeting(MARK)}\n`, encoding: 'utf8' })

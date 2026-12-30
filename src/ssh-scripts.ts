@@ -130,6 +130,8 @@ stay() {
     ) &
     echo "$!"
   )
+  # Where no other can be started it ends, or it would go on with nobody to count its time.
+  [ "$dog" ] || { dog=$old old= told=1; }
   [ "$old" ] && kill "$old"
 }
 hear() { busy=; [ -z "$told" ] || quit; }
