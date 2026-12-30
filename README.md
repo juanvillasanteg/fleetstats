@@ -4,7 +4,7 @@ A plugin for [Orca](https://github.com/stablyai/orca) that shows how this comput
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="media/fleet-light.webp">
-  <img src="media/fleet-dark.webp" alt="The overview of a laptop, a Mac and a workstation, and the whole page of the workstation, with invented data.">
+  <img src="media/fleet-dark.webp" alt="The overview of a laptop with its WSL, a Mac and a workstation, and the whole page of the workstation, with invented data.">
 </picture>
 
 - **Overview**: a card for each computer, in the order you drag them into. A Windows and its WSL share one. Each host is whole, with its graphs, or in one line, with a bar for its GPU, its CPU and its memory: the arrow at its end folds and opens it, and a button at the top folds them all, or opens all that you have added.
@@ -51,7 +51,7 @@ Installed like this, it updates by itself. Installed from this repository, as `j
 
 The graphs cover the last 5, 15 or 30 minutes, or the last hour or six. Under **Settings > Appearance**, in the panel, they can be bars, lines or pixels, in six sets of colours. Bars can also show how high each one got, with **Show highest**. A host in one line has bars, figures or both there. Red is only a warning, as when something is over its limit.
 
-Under **Settings** you also choose how often the hosts are read, with the panel open and with it closed (a paired one with the plugin has something new every 5 seconds), whether this computer shares its readings with the ones paired with it, whether to save energy, always or on battery (what is on screen is then drawn every 10 seconds), °C or °F, what the CPU of a process is a share of, what the status bar says and of which hosts, whether there is an alert when the memory runs low or a disk is nearly full, and which hosts are read over SSH. **Limits** is from how much on the CPU and the memory are busy, in red and critical. All of them are in the panel: Orca's own settings have none.
+Under **Settings** you also choose which hosts are read and how often, what the status bar says, which alerts there are, whether to save energy, whether this computer shares its readings with the ones paired with it, °C or °F, and what the CPU of a process is a share of. **Limits** is from how much on the CPU and the memory are busy, in red and critical. All of them are in the panel: Orca's own settings have none.
 
 The panel is in English. The status bar and the alerts follow Orca's language. Corrections to the translations are welcome.
 
@@ -86,7 +86,7 @@ The power in all is that of the processor and of every GPU that says its own, an
 
 - **On real computers**: only Windows and WSL 2, on four of them, one a laptop with a battery and one with an ARM processor, and one Mac with an Intel processor and an AMD GPU. Over SSH, only WSL 2 and, through it, its Windows. From its own Windows, two WSLs, both with Ubuntu.
 - **On GitHub's virtual machines**: Macs with Apple silicon, and Linux without WSL, on ARM too. They have no battery, and hardly any has a GPU or a sensor.
-- **With invented data only**: the battery of a Mac or of a laptop with Linux, AMD GPUs on Linux, the base speed of the processor on Linux without WSL, laptops with two GPUs but for the AMD one of that Mac, more than two GPUs, more than three hosts, and [some more](docs/figures.md#what-has-been-tried-and-what-has-not).
+- **With invented data only**: the battery of a Mac or of a laptop with Linux, AMD GPUs on Linux, the base speed of the processor on Linux without WSL, laptops with two GPUs but for the AMD one of that Mac, more than two GPUs, more than four hosts, and [some more](docs/figures.md#what-has-been-tried-and-what-has-not).
 
 If something looks wrong on yours, please say so: **Report a problem**, at the end of **Settings**, begins an [issue](https://github.com/juanvillasanteg/fleetstats/issues) for you.
 
@@ -104,12 +104,12 @@ FleetStats connects only to the hosts you have chosen, with your own `ssh`, and 
 
 ## The WSLs of this computer
 
-On Windows, the WSLs of this computer can be read too, with nothing to install or set up in them. Open the one you want, and turn on **Its WSL** under this computer in **Settings > Hosts**, or **Show its WSL** in the options of its page. FleetStats never turns one on, and leaves it once nobody else is using it, for it to turn itself off as ever. One that is read over SSH already, or is paired and has the plugin up to date, is shown once. [More about it](docs/wsl.md).
+On Windows, the WSLs of this computer can be read too, with nothing to install or set up in them. Open the one you want, and turn on **Its WSL** under this computer in **Settings > Hosts**, or **Show its WSL** in the options of its page. FleetStats only reads one that is on, and leaves it once nobody else is using it, for it to turn itself off as ever. One that is read over SSH already, or is paired and has the plugin up to date, is shown once. [More about it](docs/wsl.md).
 
 ## Privacy
 
 - **It only looks.** It never changes anything on a host, nor closes a process that it did not start itself.
-- **It reads** the figures above, which computer it is, its local addresses, and the name, id, owner, start time and use of its processes. It also reads the names in your `~/.ssh/config`, to offer them when you add a host. Never the arguments or the environment of a process, nor a serial number.
+- **It reads** the figures above, which computer it is, its local addresses, and the name, id, owner, start time and use of its processes. It also reads the names in your `~/.ssh/config` and those of the WSLs of this computer, to offer them. Never the arguments or the environment of a process, nor a serial number.
 - **It sends nothing** to its author or to anyone else, and makes no network requests of its own.
 - **It writes its readings to its own log in Orca**, for paired computers to show this one, with its busiest processes, but never its local addresses or how you connect to a host. Any Orca paired with this computer can read that log, and so can anyone who can run Orca's command line on it. Turn off **Share this computer's readings**, in **Settings**, to stop it: paired computers then see only what Orca itself tells.
 - **It keeps** on this computer your settings, the hosts you read over SSH, with where the key is if you write it, the WSLs of this computer that you choose, the names you give to any host, how much was received and sent each day, and which disks an alert has told of, without their names. The history is only in memory, until Orca closes. Uninstalling the plugin deletes it all.

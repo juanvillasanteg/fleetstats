@@ -120,6 +120,6 @@ Fleet Monitor 1.6.1 does not tell User and System, nor how fast the processor go
   - of a Mac with an Intel processor, a GPU that macOS has turned off, and slots that are empty
   - over SSH, a login in a browser and a security key
   - a disk that is nearly full, and its alert
-  - more than three hosts
+  - more than four hosts
 
 So nobody has seen yet how FleetStats reads a real Mac with an Apple chip or a computer with only Linux. Most of that code comes from Fleet Monitor, whose author measured it on Macs with an M1 Max and an M2 Max and on a Windows 11 desktop.

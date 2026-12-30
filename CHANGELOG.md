@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0
+
+A card for each computer, with its Windows and its WSLs together. Orca does not ask to approve this update.
+
+- **One card for each computer**: its Windows and its WSLs share it. Each host is whole or in one line, with its GPU, its processor and its memory, and one button folds them all. **Settings > Appearance** has what a line shows.
+- **The WSLs of this computer**, with nothing to install in them: open one, and turn it on in **Settings > Hosts**. FleetStats only reads a WSL that is on, and lets it turn itself off.
+- **The Windows of a WSL that you read over SSH**, with its disks, its temperature and its processes: turn on **Its Windows** in **Settings > Hosts**. It takes about 150 MB of memory there.
+- **Choose what the status bar shows**: up to two hosts, each with its GPU and a short name if you like, or the busiest one. If it showed all your hosts, it now shows the busiest.
+- **Every setting is in the panel**, in one page with sections, and none is left in Orca's own. What you had chosen is kept. Three can no longer be changed: where Orca's command is, which is found by itself, **Monitor in the background**, which is now always on, and **Language**, which is Orca's unless you had chosen another.
+- **Steadier over SSH**: a Mac or a Linux host that is very busy is read, and a connection is no longer cut now and then after five minutes.
+
 ## 0.3.0
 
 See what happened in a graph, and know in time when a disk fills up. Orca does not ask to approve this update.

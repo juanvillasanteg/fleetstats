@@ -4,7 +4,7 @@
   "execution": "trusted-worker",
   "id": "fleetstats",
   "name": "FleetStats",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "System monitor for this computer and every host in Orca: CPU, memory, GPU, temperatures, power, network, disks, battery and processes, with up to six hours of history.",
   "author": { "name": "juanvillasanteg" },
   "repository": "https://github.com/juanvillasanteg/fleetstats",
@@ -12,17 +12,17 @@
   "icon": "media/icon.png",
   "cover": {
     "path": "media/cover.webp",
-    "alt": "FleetStats: every computer in your Orca, in one panel. Beside it, how a Windows laptop and a Linux workstation are doing, with invented data."
+    "alt": "FleetStats: every computer in your Orca, in one panel. Beside it, how a Windows laptop with its WSL and a Linux workstation are doing, with invented data."
   },
   "screenshots": [
     {
       "path": "media/fleet-dark.webp",
-      "alt": "Dark theme, invented data: the overview of a Windows laptop, a Mac and a Linux workstation, and the whole page of the workstation.",
+      "alt": "Dark theme, invented data: the overview of a Windows laptop with its WSL, a Mac and a Linux workstation, and the whole page of the workstation.",
       "caption": "Every host at a glance, and a page for each with all its components. Invented data."
     },
     {
       "path": "media/fleet-light.webp",
-      "alt": "Light theme, invented data: the overview of a Windows laptop, a Mac and a Linux workstation, and the whole page of the workstation.",
+      "alt": "Light theme, invented data: the overview of a Windows laptop with its WSL, a Mac and a Linux workstation, and the whole page of the workstation.",
       "caption": "The same with Orca's light theme. Invented data."
     },
     {
