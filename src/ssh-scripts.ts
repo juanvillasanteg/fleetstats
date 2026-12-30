@@ -359,6 +359,8 @@ export type MacOnce = keyof typeof MAC_ONCE
  *   battery         `battery <JSON>`: what macBatteryFunction gives
  *   gpus <n>        `gpus <how many pieces> <the one with that number>`: what MAC_ONCE gives, which does not fit in a
  *                   frame. It is read for the first piece; and so `name <n>` and `modules <n>`
+ * It ends with its input. The script does not know which process it is, so one that hangs in an answer is ended by the
+ * system (`alarm`), STAY_SECONDS after that.
  */
 export const MAC_HELPER_SCRIPT = `${macTempFunction('temps')}
 ${macBatteryFunction('battery')}
@@ -374,6 +376,7 @@ ObjC.bindFunction('getloadavg', ['int', ['void *', 'int']]);
 ObjC.bindFunction('read', ['long', ['int', 'void *', 'unsigned long']]);
 ObjC.bindFunction('write', ['long', ['int', 'void *', 'unsigned long']]);
 ObjC.bindFunction('exit', ['void', ['int']]);
+ObjC.bindFunction('alarm', ['unsigned int', ['unsigned int']]);
 ${VIEW}
 var mark = ObjC.unwrap($.NSProcessInfo.processInfo.environment.objectForKey('N')), host = $.mach_host_self(), task = $.mach_task_self(), count = room(4), where = room(8), size = room(4), loads = room(24), input = room(1024), held = '', whole = {};
 function now() {
@@ -396,8 +399,10 @@ function piece(which, n) {
   return [which, Math.ceil(whole[which].length / ${PIECE}) || 1, whole[which].substr(n * ${PIECE}, ${PIECE})].join(' ');
 }
 for (var left = ${MAC_HELPER_ANSWERS}; left > 0 || held !== ''; ) {
+  $.alarm(${STAY_SECONDS});
   var end = held.indexOf('\\n');
   if (end < 0) {
+    $.alarm(0);
     var got = $.read(0, input.mutableBytes, 1024);
     if (!(got > 0)) $.exit(1);
     held += ObjC.unwrap($.NSString.alloc.initWithDataEncoding(input.subdataWithRange($.NSMakeRange(0, got)), 4));

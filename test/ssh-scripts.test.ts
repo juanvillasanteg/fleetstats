@@ -720,6 +720,7 @@ function helperSays({ cores = [], loads = [0, 0, 0], battery = {}, once = {} }: 
   const kernel = Buffer.concat(cores.map(({ user, system, idle, nice }) => Buffer.from(Uint32Array.of(user, system, idle, nice).buffer)))
   const data = (b: Buffer) => ({ mutableBytes: b, bytes: b, length: b.length, base64EncodedStringWithOptions: () => b.toString('base64'), subdataWithRange: (end: number) => data(b.subarray(0, end)) })
   let said = ''
+  let limit = 0
   const OVER = new Error('the helper has ended')
   const $ = Object.assign((text: string) => ({ text, dataUsingEncoding: () => data(Buffer.from(text)) }), {
     NSMutableData: { dataWithLength: (size: number) => data(Buffer.alloc(size)) },
@@ -731,14 +732,16 @@ function helperSays({ cores = [], loads = [0, 0, 0], battery = {}, once = {} }: 
     IORegistryEntryCreateCFProperty: (_service: number, { text }: { text: string }) => battery[text] ?? null,
     IOObjectRelease: () => 0,
     mach_host_self: () => 1, mach_task_self: () => 1, vm_deallocate: () => 0,
+    alarm: (seconds: number) => void (limit = seconds),
     host_processor_info: (_host: number, _what: number, _count: Buffer, where: Buffer, size: Buffer) => {
+      assert.equal(limit, STAY_SECONDS, 'it has a limit while it answers')
       where.writeBigUInt64LE(BigInt(PLACE))
       size.writeUInt32LE(kernel.length / 4)
       return 0
     },
     memcpy: (to: Buffer, from: number, size: number) => void kernel.copy(to, 0, from - PLACE, from - PLACE + size),
     getloadavg: (to: Buffer) => loads.forEach((load, i) => to.writeDoubleLE(load, i * 8)),
-    read: (_file: number, to: Buffer) => to.write(questions.splice(0).map((question) => `${question}\n`).join('')),
+    read: (_file: number, to: Buffer) => (assert.equal(limit, 0, 'and none while it waits'), to).write(questions.splice(0).map((question) => `${question}\n`).join('')),
     write: (_file: number, bytes: Buffer, size: number) => void (said += bytes.toString('latin1', 0, size)),
     exit: () => { throw OVER }
   })
