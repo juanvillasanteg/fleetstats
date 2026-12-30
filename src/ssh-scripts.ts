@@ -30,6 +30,9 @@
 // It ends when the connection does. A connection that is cut can leave the host waiting for good,
 // so it also ends by itself STAY_SECONDS after it was last told to `stay`.
 //
+// A WSL of the computer that reads it has the same conversation, over `wsl.exe` (src/wsl.ts), and a script of its own
+// (guestScript): it starts no PowerShell, and says what it takes to know when to leave (src/wsl-reader.ts).
+//
 // Cost: a question and most files are read by the shell itself, which starts nothing. On Linux a
 // reading starts one `grep`, and a list of processes two and an `awk`, and an `ls` and an `awk`
 // more when there are new ones. BusyBox, whose `ls` cannot write every name in one line, starts a
@@ -44,6 +47,10 @@ import { BASE_PATHS, BATTERY_FILES, CPU_CHIPS, DISK_FS, GPU_CHIPS, PIECE, WSL_HO
 import { macModulesFunction, macNameFunction } from './mac-about.ts'
 import { macBatteryFunction, macGpuFunction, macTempFunction, OSASCRIPT_PATH, VIEW } from './mac-system.ts'
 import { TOP_ARGS, TOP_PATH } from './processes.ts'
+import { PID_SPACE_PATH } from './wsl-id.ts'
+
+/** Takes the first line that comes and runs it: greeting(). */
+const READ_FIRST = 'read -r s; eval "$s"'
 
 /** What `ssh` is asked to run. The host gives it to the person's own shell, whichever it is, so
  *  it has nothing that shells read in different ways.
@@ -51,7 +58,15 @@ import { TOP_ARGS, TOP_PATH } from './processes.ts'
  *  `env -i`: with nothing of the environment there. `ssh` sends the language of this computer, and
  *  `ps` would write its dates in it; and the person's own files may set options for `grep`, or
  *  have a function of theirs by the name of a program. */
-export const FIRST_COMMAND = `exec /usr/bin/env -i /bin/sh -c 'read -r s; eval "$s"'`
+export const FIRST_COMMAND = `exec /usr/bin/env -i /bin/sh -c '${READ_FIRST}'`
+
+/** What a session of `wsl.exe` does once nothing more can come. When this side ends all of a sudden, `wsl.exe` ends with
+ *  it. Had its program ended in that same moment, WSL could wait for good to be told that this was heard (seen in 2.7, one
+ *  time in some hundred), with a `wslhost.exe` that keeps the WSL on. A moment later it has seen that nobody is there, and ends
+ *  it all by itself. */
+const LINGER = 'sleep 1'
+/** The same as FIRST_COMMAND, for `wsl.exe`, which starts it with no shell before. */
+export const FIRST_ARGS = ['/usr/bin/env', '-i', '/bin/sh', '-c', `${READ_FIRST}; ${LINGER}`] as const
 
 /** How long a host waits without being told to stay before it ends by itself, and how often what
  *  counts that time looks whether the script is still there. */
@@ -216,17 +231,52 @@ const LENT_ANSWERS = `
       'windows on') start ;;
       'windows off') finish ;;`
 
-const either = (names: Iterable<string>): string => [...names].join('|')
+/** What our sessions in a WSL are called there, for them to know each other. */
+export const SESSION_NAME = 'fleetstats'
 
 /**
- * The script for Linux. What `grep` reads comes as `<path>:<line>`, and what the shell reads by
+ * What a WSL of the computer that reads it is asked besides the rest:
+ *   born     the first process of the WSL and for how long the computer has been on, which say since when it is on
+ *   others   how many sessions there are in it that are not of FleetStats, or nothing, and fails, where it cannot be known
+ *
+ * WSL has a process for each session that Windows opened there (`Relay(<the one that it started>)`), and a file for each
+ * of those by its number, where the programs of Windows can be started. That of this session is the parent of the script.
+ * One of FleetStats is known by its name, which each takes at the start: two of them would else keep the WSL on for each
+ * other for good. The shell itself reads it all, and starts nothing.
+ */
+const GUEST_ANSWERS = `
+      born) show /proc/uptime /proc/1/stat ;;
+      others)
+        others=0 own=
+        for f in /run/WSL/*_interop; do
+          p=\${f##*/}; p=\${p%_interop}; v=
+          read -r v <"/proc/$p/comm"
+          case $v in Relay*) ;; *) continue ;; esac
+          [ "$p" = "$PPID" ] && { own=1; continue; }
+          p=\${v#Relay?}; v=
+          read -r v <"/proc/\${p%?}/comm"
+          [ "$v" = ${SESSION_NAME} ] || others=$((others + 1))
+        done
+        [ "$own" ] && echo "$others"
+        ;;`
+
+const either = (names: Iterable<string>): string => [...names].join('|')
+
+/** The script for Linux, and for a WSL that starts the PowerShell of its Windows. */
+export const linuxScript = (wsl: boolean): string => (wsl ? linux(true, LENT_ANSWERS, lent(WSL_HOST_TEMP_ARGS, false)) : linux(false, '', 'serve'))
+/** The script for a WSL of the computer that reads it. Only the shell itself can give itself a name, and not all of them
+ *  have a `printf` of their own. LINGER goes in a trap, because `serve` ends the script by itself, wherever it is cut. */
+export const guestScript = (): string => linux(true, GUEST_ANSWERS, `echo -n ${SESSION_NAME} >"/proc/$$/comm"\ntrap '${LINGER}' EXIT\nserve`)
+
+/**
+ * What both have. What `grep` reads comes as `<path>:<line>`, and what the shell reads by
  * itself, the first line of each file, as `=<path><tab><text>`. Which of those may be read depends
  * on what others say: a GPU that is asleep is not asked for its load or its temperature, which
  * would wake it; nor a mouse for its battery, which may ask the mouse itself; nor a sensor that is
  * not the processor's or a GPU's, which may be a disk's. Every AMD GPU that is awake is asked each time,
  * because which one is the first is decided on this side.
  */
-export function linuxScript(wsl: boolean): string {
+function linux(wsl: boolean, answers: string, around: string): string {
   return script(
     `
 ${RUN}
@@ -324,7 +374,7 @@ awake() { show "$1/power/runtime_status"; case $v in suspend*) false ;; esac; }
         ;;
       'owners '*) ls -ldn \${q#owners } | awk '/^d/ { print $NF, $3 }' ;;
       # An ARM processor does not say its name there. Some versions of \`lscpu\` indent what they print.
-      once) grep -m 1 '^model name' /proc/cpuinfo /dev/null || lscpu | awk '/^ *Model name:/ { print "/proc/cpuinfo:" $0; exit }'; grep -m 1 '^KernelPageSize' /proc/self/smaps /dev/null ;;
+      once) grep -m 1 '^model name' /proc/cpuinfo /dev/null || lscpu | awk '/^ *Model name:/ { print "/proc/cpuinfo:" $0; exit }'; grep -m 1 '^KernelPageSize' /proc/self/smaps /dev/null${wsl ? `; printf '=%s\\t%s\\n' ${PID_SPACE_PATH} "$(readlink ${PID_SPACE_PATH})"` : ''} ;;
       users) awk -F : '{ print $1 "::" $3 ":" }' /etc/passwd ;;
       about)
         grep '^PRETTY_NAME=' ${OS_RELEASE_PATHS.join(' ')}
@@ -332,9 +382,9 @@ awake() { show "$1/power/runtime_status"; case $v in suspend*) false ;; esac; }
         ;;
       # The file has a serial number for each module, which stays here.
       modules) grep ${UDEV_MEMORY_ARGS.map(quoted).join(' ')} ;;
-      addresses) ip -o -4 addr; for d in /sys/class/net/*; do show "$d/operstate"; done ;;${wsl ? LENT_ANSWERS : ''}
+      addresses) ip -o -4 addr; for d in /sys/class/net/*; do show "$d/operstate"; done ;;${answers}
 `,
-    wsl ? lent(WSL_HOST_TEMP_ARGS, false) : 'serve'
+    around
   )
 }
 

@@ -121,7 +121,7 @@ describe('locale files', () => {
   test('keys built from a level, a pressure or a state cover every value', () => {
     for (const level of ['ok', 'busy', 'strained', 'critical', 'unknown']) assert.ok(hasKey(`level.${level}`), level)
     for (const pressure of ['normal', 'warning', 'critical']) assert.ok(hasKey(`pressure.${pressure}`), pressure)
-    for (const state of ['connecting', 'online', 'offline']) assert.ok(hasKey(`state.${state}`), state)
+    for (const state of ['connecting', 'online', 'offline', 'off', 'unused']) assert.ok(hasKey(`state.${state}`), state)
     // Every key built from a template in the code: each family it names has at least one key, and
     // each English family has the same members in Chinese.
     const built = new Set<string>()

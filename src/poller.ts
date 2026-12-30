@@ -23,6 +23,8 @@
 // - The Windows of a WSL that is read over SSH (src/ssh-windows.ts) is one more host, which is there while its WSL is. One
 //   that is in the fleet by itself too, or is this computer, is there once: it is not read through the WSL, nor
 //   shown, for as long as the other is (`twin`).
+// - So is a WSL of this Windows (src/wsl-reader.ts) that is paired too, or read over SSH. One that is off, or that nobody is
+//   using, has nothing wrong (`rests`): it is only said to be off, tells no alert, and is looked at as often as any other.
 // - `now` is the worker's steady clock (src/worker.ts), which a wall-clock step never moves back.
 //
 // Memory readings, for alerts (src/alerts.ts), are handed on one by one as they are taken, never
@@ -50,7 +52,7 @@ import type { DisksRead } from './disk-alerts.ts'
 import { disksOf } from './disk-room.ts'
 import type { Watched } from './sampler.ts'
 import { problemOf, type RemoteReader } from './ssh.ts'
-import { hasNoPlugin, isSameHost, isSameName, isSureHost, type Known } from './same-host.ts'
+import { hasNoPlugin, isSameHost, isSameName, isSameWsl, isSureHost, type Known } from './same-host.ts'
 import { isAdded, type Chosen } from './ssh-hosts.ts'
 import { MAC_FIGURES_MAX_AGE_MS, memoryElevated, memoryReasons, memorySummary } from './health.ts'
 import type { HealthSettings, MemoryRules } from './limits.ts'
@@ -60,7 +62,7 @@ import { GAP_MS, HistoryRing, LONG_WINDOW_MS } from './history.ts'
 import { beaconMemoryOf, beaconPoint, historyPointOf, mergeMachine } from './merge.ts'
 import { PROCESS_INTERVAL_MS, readProcessLog, type ProcessRecord } from './process-line.ts'
 import { t } from './i18n.ts'
-import type { BeaconRecord, Counted, DayTotals, DiagnosticsSample, FleetMode, GpuMinutes, GpusUse, HistoryPoint, LocalSample, LostReading, MacMemory, MachineState, Minutes, PackedCoreMinutes, PackedCores, Showing, SshProblem, SshSize, SshState } from './model.ts'
+import type { BeaconRecord, Counted, DayTotals, DiagnosticsSample, FleetMode, GpuMinutes, GpusUse, HistoryPoint, LocalSample, LostReading, MacMemory, MachineState, Minutes, PackedCoreMinutes, PackedCores, Showing, SshProblem, SshSize, SshState, WslProblem, WslState } from './model.ts'
 import {
   findPluginKeys,
   parseDiagnostics,
@@ -73,6 +75,8 @@ import {
   type Envelope,
   type RemotePluginInfo
 } from './parse.ts'
+import { WslFailure } from './wsl.ts'
+import { restBy } from './wsl-rest.ts'
 
 export const LOCAL_ID = 'local'
 /** Fast polling continues this long after the last panel heartbeat. */
@@ -114,8 +118,10 @@ export const SSH_RETRY = {
   itself: { first: 10_000, most: MAX_BACKOFF_MS },
   somebody: { first: 5 * 60_000, most: 60 * 60_000 }
 }
+/** Why a host with a reader here is not read. */
+type Problem = SshProblem | WslProblem
 /** The ones that may go away by themselves. With any other nobody tries it for minutes. */
-const BY_ITSELF: ReadonlySet<SshProblem> = new Set<SshProblem>(['no-answer', 'refused', 'no-alias', 'broken', 'unclear'])
+const BY_ITSELF: ReadonlySet<Problem> = new Set<Problem>(['no-answer', 'refused', 'no-alias', 'broken', 'unclear'])
 export const PLUGIN_LIST_INTERVAL_MS = 5 * 60_000
 /** While a panel is open, a machine without a live beacon has its plugin list re-read this often,
  *  so installing the plugin there shows up within about half a minute. */
@@ -188,7 +194,7 @@ export type PollerSettings = { fastIntervalMs: number; slowIntervalMs: number; h
 
 export type PollerDeps = {
   /** Without their addresses, which are for the panel alone. */
-  ssh?: ReadonlyMap<string, Pick<RemoteReader, 'read' | 'close'>>
+  ssh?: ReadonlyMap<string, Pick<RemoteReader, 'read' | 'close' | 'hurry'>>
   /** A host over SSH as it was chosen. One that the person added (`only`) is there whether Orca has it or
    *  not, and then goes by what it is connected to: that is shown here, and never logged. */
   kept?: (id: string) => Chosen | undefined
@@ -208,8 +214,6 @@ export type PollerDeps = {
   timeoutMs?: number
   /** True while slow-mode results would go unused, with no status bar: no CLI calls then until a panel heartbeats. */
   idleWhenSlow?: () => boolean
-  /** The Windows of a WSL, `id`, turns out to be `twin`, which is there by itself too. */
-  onTwin?: (id: string, twin: string) => void
   /** How soon the status bar needs machine `id` read; null when it does not. */
   inBar?: (id: string) => Pace | null
   onChange?: () => void
@@ -282,14 +286,14 @@ type Slot = {
   quietReads: number
   /** `plugin logs` reads in a row that failed or timed out, for their back-off. */
   logFailures: number
-  /** Why it cannot be read over SSH, and how many times that was for each of the two kinds there are
-   *  since it was last read. */
-  ssh: { problem: SshProblem; times: Record<keyof typeof SSH_RETRY, number> } | null
+  /** Why it cannot be read over SSH, or as a WSL of this Windows, and how many times that was for each of the two kinds
+   *  there are since it was last read. */
+  ssh: { problem: Problem; times: Record<keyof typeof SSH_RETRY, number> } | null
   /** When it last answered over SSH to the person (`sshTried`), who then expects to see it. */
   answeredAt: number | null
   /** The paired host that it looks the same as, when Orca does not have it. */
   like: string | null
-  /** Of the Windows of a WSL: the host that it is too, and when that was last seen to be there. */
+  /** Of the Windows of a WSL, or of a WSL of this one: the host that it is too, and when that was last seen to be there. */
   twin: string | null
   twinSeenAt: number
   /** Since when it is being read over SSH; null while it is not. */
@@ -488,7 +492,7 @@ export class FleetPoller {
     if (!this.isSlow(now) || now < this.hurriedUntil) return last + Math.min(1_000, pace)
     const isRead = [...this.slots.values()].every((slot) => {
       const readAt = slot.beaconFresh ? slot.logReadAt : slot.lastSeenAt
-      return !this.watches(slot.id, now) || slot.twin !== null || slot.callFailed || slot.failures > 0 || (readAt !== null && readAt > last)
+      return !this.watches(slot.id, now) || slot.twin !== null || this.rests(slot) || slot.callFailed || slot.failures > 0 || (readAt !== null && readAt > last)
     })
     return isRead && now >= last + pace - ROUND_SLACK_MS ? now : last + pace + ROUND_SLACK_MS
   }
@@ -535,6 +539,7 @@ export class FleetPoller {
     const wsl = this.waitsFor(slot)
     if (wsl) return this.retry(wsl.id)
     const now = this.deps.now()
+    this.deps.ssh?.get(id)?.hurry?.()
     slot.due.diag = Math.min(slot.due.diag, now)
     slot.due.keys = Math.min(slot.due.keys, now)
     slot.due.beacon = Math.min(slot.due.beacon, now)
@@ -592,8 +597,15 @@ export class FleetPoller {
     if (name === undefined) {
       this.slots.delete(id)
       this.deps.ssh?.get(id)?.close()
-    } else if (before && !anew) Object.assign(before, { name, runtimeId: paired?.runtimeId ?? null })
-    else {
+      const twin = before && before.twin !== null ? this.slots.get(before.twin) : undefined
+      if (twin) this.remerge(twin, false)
+      // What was this one too is itself again.
+      for (const other of this.slots.values()) if (other.twin === id) this.release(other)
+    } else if (before && !anew) {
+      Object.assign(before, { name, runtimeId: paired?.runtimeId ?? null })
+      // Only what Orca does not have is hidden as another (findSame).
+      if (paired && before.twin !== null) this.release(before)
+    } else {
       const slot = this.newSlot(id, name, 'remote', paired?.runtimeId ?? null)
       if (before) Object.assign(slot, { history: before.history, cores: before.cores, size: before.size })
       this.slots.set(id, slot)
@@ -845,7 +857,7 @@ export class FleetPoller {
   }
 
   private nextFeed(slot: Slot, now: number): Feed | null {
-    if (slot.twin !== null || this.waitsFor(slot)) return null
+    if ((slot.twin !== null && !this.looksAgain(slot, now)) || this.waitsFor(slot)) return null
     // A host over SSH is independent of the paired Orca runtime. Only fall back to
     // diagnostics if SSH fails; otherwise a slow CLI call can outlive the reading itself.
     if (slot.kind === 'remote' && this.deps.ssh?.has(slot.id)) {
@@ -904,7 +916,7 @@ export class FleetPoller {
   /** Has a read come no later than `at`. Not that of a host that cannot be read over SSH, which is left
    *  alone until its turn (SSH_RETRY): only the person can hurry it (`retry`). */
   private sooner(slot: Slot, feed: Feed, at: number): void {
-    if (feed === 'beacon' && slot.ssh) return
+    if (feed === 'beacon' && slot.ssh && !this.rests(slot)) return
     slot.due[feed] = Math.min(slot.due[feed], at)
   }
 
@@ -1149,16 +1161,20 @@ export class FleetPoller {
     // computer in over SSH, which is all there is: nobody tries it again for minutes.
     const isShut = this.isOnly(slot) && slot.ssh !== null && !BY_ITSELF.has(slot.ssh.problem)
     if (slot.failures >= 2 || slot.status !== 'online' || isShut) {
-      slot.status = 'offline'
-      slot.readSince = null
-      slot.beaconFresh = false
-      this.forgetNoPlugin(slot)
+      this.goOff(slot)
     }
     // Its memory came from Orca's diagnostics, or it is now offline: that reading stopped.
     if (before.memory?.source === 'orca' || slot.status === 'offline') {
       if (this.resuming(now)) slot.lostPending ??= before
       else this.noteLost(slot, 'unanswered', before, now)
     }
+  }
+
+  private goOff(slot: Slot): void {
+    slot.status = 'offline'
+    slot.readSince = null
+    slot.beaconFresh = false
+    this.forgetNoPlugin(slot)
   }
 
   /** Whether a machine that has failed already may only have been tried again too soon to be off. Counted to when this
@@ -1219,7 +1235,7 @@ export class FleetPoller {
     const started = this.deps.now()
     let lines: unknown[] | null = null
     let latencyMs: number
-    let problem: SshProblem | null = null
+    let problem: Problem | null = null
     let counted: Counted | undefined
     if (ssh) {
       try {
@@ -1229,7 +1245,7 @@ export class FleetPoller {
         lines = read
         counted = read.at(-1)?.counted
       } catch (error) {
-        problem = problemOf(error)
+        problem = error instanceof WslFailure ? error.problem : problemOf(error)
       }
       latencyMs = this.deps.now() - started
     } else if (isPluginKey(key, this.deps.pluginIds)) {
@@ -1243,6 +1259,7 @@ export class FleetPoller {
     if (this.stopped || this.slots.get(slot.id) !== slot) return
     const now = this.deps.now()
     slot.due.beacon = nextDue(dueAt, this.beaconInterval(slot, now), now)
+    if (problem && restBy(problem)) return this.atRest(slot, problem)
     if (problem) return this.sshFailed(slot, problem, now, started)
     // Its Windows was not even tried meanwhile.
     const windows = slot.ssh && this.windowsOf(slot)
@@ -1383,11 +1400,28 @@ export class FleetPoller {
     this.remerge(slot, false)
   }
 
+  /** A WSL of this Windows is off, or nobody is using it. It has not failed, nor lost what it said last: nothing is told of
+   *  it, and it is asked again when any other is. */
+  private atRest(slot: Slot, problem: Problem): void {
+    const isNew = slot.ssh?.problem !== problem || slot.status !== 'offline'
+    this.goOff(slot)
+    slot.ssh = { problem, times: { itself: 0, somebody: 0 } }
+    slot.failures = slot.logFailures = 0
+    slot.callFailed = slot.watch = false
+    slot.failingSince = slot.lost = slot.lostDiagSince = slot.lostPending = null
+    this.remerge(slot, false)
+    this.changed(!isNew)
+  }
+
+  private rests(slot: Slot): boolean {
+    return restBy(slot.ssh?.problem) !== null
+  }
+
   /** A host could not be read over SSH: Orca's own figures stand in for a paired one, and the next try
    *  waits longer each time. Its id is what is logged: paired computers can read that, and the name
    *  of one that Orca has not paired can be how it is connected to. */
-  private sshFailed(slot: Slot, problem: SshProblem, now: number, started: number): void {
-    this.deps.log?.(`SSH ${slot.id}: ${problem}`)
+  private sshFailed(slot: Slot, problem: Problem, now: number, started: number): void {
+    this.deps.log?.(`${this.isWslHere(slot) ? 'WSL' : 'SSH'} ${slot.id}: ${problem}`)
     const kind = BY_ITSELF.has(problem) ? 'itself' : 'somebody'
     const { first, most } = SSH_RETRY[kind]
     // Only a good reading forgets them: a host that refuses is no less strict for having been off.
@@ -1752,7 +1786,14 @@ export class FleetPoller {
       platform: slot.kind === 'local' ? (this.deps.localPlatform ?? null) : null,
       processesAt: (slot.kind === 'local' ? this.deps.localProcessesAt?.() : slot.processes?.takenAt) ?? null,
     })
-    if (this.deps.ssh?.has(slot.id)) slot.state.ssh = this.sshStateOf(slot)
+    const also = [...this.slots.values()].filter(({ twin }) => twin === slot.id)
+    if (this.isWslHere(slot)) slot.state.wsl = this.wslStateOf(slot)
+    else {
+      if (this.deps.ssh?.has(slot.id)) slot.state.ssh = this.sshStateOf(slot)
+      const wsl = also.find((other) => this.isWslHere(other))
+      if (wsl) slot.state.wsl = this.wslOf(wsl)
+    }
+    if (also.length > 0) slot.state.also = also.map((other) => other.id)
     if (this.paired.get(slot.id)?.idOnly) slot.state.idOnly = true
     if (slot.state.online && slot.state.tier === 'basic') slot.state.basicSince = before?.basicSince ?? now
     if (isNews(before, slot.state)) this.hurry(now)
@@ -1822,9 +1863,10 @@ export class FleetPoller {
     slot.cores.add(loads, at, this.gapOf(slot))
   }
 
-  /** With no panel showing the machine, and while it answers, `feed` comes no later than `every` from its last read. */
+  /** With no panel showing the machine, and while it answers, `feed` comes no later than `every` from its last read. One at
+   *  rest was read so long ago that it would never stop. */
   private keepWithin(slot: Slot, feed: 'diag' | 'beacon', every: number, now: number): void {
-    if (this.watches(slot.id, now) || slot.failures > 0 || (feed === 'beacon' && slot.logFailures > 0)) return
+    if (this.watches(slot.id, now) || this.rests(slot) || slot.failures > 0 || (feed === 'beacon' && slot.logFailures > 0)) return
     this.sooner(slot, feed, ((feed === 'diag' ? slot.diagAt : slot.logReadAt) ?? now) + every)
   }
 
@@ -1867,13 +1909,23 @@ export class FleetPoller {
     const windows = this.windowsOf(slot)
     return {
       ...(this.isPaired(slot.id) ? {} : { only: true }),
-      problem: ssh?.problem ?? null,
+      problem: (ssh?.problem ?? null) as SshProblem | null,
       retryAt: ssh ? due.beacon : null,
       ...(like !== null ? { like } : {}),
       ...(was && now && !isSameName(was, now) ? { was } : {}),
       ...(windows && { windows: windows.twin ?? windows.id }),
       ...(wsl !== undefined && { wsl })
     }
+  }
+
+  /** Which WSL of this Windows it was chosen as. */
+  private wslOf(slot: Slot): WslState {
+    const { distro = '', address = '' } = this.deps.kept?.(slot.id) ?? {}
+    return { windows: LOCAL_ID, distro, name: address }
+  }
+  private wslStateOf(slot: Slot): WslState {
+    const { ssh, like, due } = slot
+    return { ...this.wslOf(slot), ...(this.isPaired(slot.id) ? {} : { only: true }), problem: (ssh?.problem ?? null) as WslProblem | null, retryAt: ssh && !this.rests(slot) ? due.beacon : null, ...(like !== null && { like }) }
   }
 
   /** The Windows of a WSL, when that is read too. */
@@ -1893,7 +1945,7 @@ export class FleetPoller {
 
   /** Whether another host may still turn out to be this one, and tell the same. */
   private mayBeTold(slot: Slot): boolean {
-    return this.deps.kept?.(slot.id)?.wsl !== undefined && (slot.readSince === null || this.deps.now() - slot.readSince < TWIN_LOOK_MS)
+    return (this.deps.kept?.(slot.id)?.by ?? 'ssh') !== 'ssh' && (slot.readSince === null || this.deps.now() - slot.readSince < TWIN_LOOK_MS)
   }
 
   /** Looks for the hosts over SSH that Orca did not have and now may. It is only said: two computers can
@@ -1901,13 +1953,12 @@ export class FleetPoller {
   private findSame(): void {
     const there = [...this.slots.values()].filter((slot) => slot.kind === 'remote' && slot.state.online)
     for (const added of there) {
-      if (!this.isOnly(added)) continue
-      const wsl = this.deps.kept?.(added.id)?.wsl
-      if (wsl !== undefined) {
-        // With a doubt nothing is said: nobody added it by itself, so it is not one that can be made another (`join`).
-        this.findTwin(added, wsl)
-        continue
-      }
+      // Nor is one of Orca's own hidden as another, which it could be taken for until Orca has said its list.
+      if (this.isPaired(added.id)) continue
+      const { by = 'ssh', wsl } = this.deps.kept?.(added.id) ?? {}
+      if (by !== 'ssh') this.findTwin(added, wsl)
+      // With a doubt nothing is said of a Windows: nobody added it by itself, so it is not one that can be made another (`join`).
+      if (by === 'windows' || added.twin !== null) continue
       const like = there.find((slot) => !this.isOnly(slot) && isSameHost(this.known(added), this.known(slot)))?.id ?? null
       if (like === added.like) continue
       added.like = like
@@ -1915,37 +1966,66 @@ export class FleetPoller {
     }
   }
 
+  /** The id of the host that `id` turned out to be, which is shown in its place; null while it is shown itself. */
+  twinOf(id: string): string | null {
+    return this.slots.get(id)?.twin ?? null
+  }
+
+  /** Whether it is a WSL of this Windows, that is read from here. */
+  private isWslHere({ id }: Slot): boolean {
+    return this.deps.kept?.(id)?.by === 'wsl'
+  }
+
+  /** Whether a WSL of this Windows that is another host too is to be read: that one has not been for a while. When it is the
+   *  WSL that is off, it is off for both, and goes on being there once. */
+  private looksAgain(slot: Slot, now: number): boolean {
+    return this.isWslHere(slot) && now - slot.twinSeenAt >= TWIN_HOLD_MS
+  }
+
   private known({ kind, state, latest, offsetMs }: Slot): Known {
     const { uptimeSec } = state.host
     // By its own clock, once that is known, or by when it was read here.
     const at = kind === 'local' ? state.lastSeenAt : latest && offsetMs !== null ? latest.t - offsetMs : null
-    return { state, startedAt: at !== null && uptimeSec !== null ? at - uptimeSec * 1_000 : null }
+    return { state, startedAt: at !== null && uptimeSec !== null ? at - uptimeSec * 1_000 : null, ...(latest?.wslId && { wslId: latest.wslId }) }
   }
 
-  /** Whether the Windows of a WSL is in the fleet by itself too: this computer, a paired host that says all of itself, or
-   *  the Windows of another WSL. Once it is found it goes on being that one while it is there, whatever a reading
-   *  does not say, and for TWIN_HOLD_MS more. */
-  private findTwin(slot: Slot, wsl: string): void {
+  /** Whether the Windows of a WSL (`wsl`) is in the fleet by itself too: this computer, a paired host that says all of
+   *  itself, or the Windows of another WSL. Or whether a WSL of this Windows is, with no `wsl`: only by its mark, and never as
+   *  another that is read from here, whatever it says, for Windows has them as two. Once it is found it goes on being that one
+   *  while it is there, whatever a reading does not say, and for TWIN_HOLD_MS more. */
+  private findTwin(slot: Slot, wsl?: string): void {
     const now = this.deps.now()
     const isRead = (other: Slot | undefined): boolean => other?.twin === null && other.state.online && other.state.tier === 'full'
     const had = slot.twin === null ? undefined : this.slots.get(slot.twin)
     if (isRead(had)) slot.twinSeenAt = now
-    if (had && now - slot.twinSeenAt < TWIN_HOLD_MS) return
+    if (had && now - slot.twinSeenAt < TWIN_HOLD_MS) {
+      // It was looked at again (`looksAgain`).
+      if (slot.readSince !== null) this.deps.ssh?.get(slot.id)?.close()
+      slot.readSince = null
+      return
+    }
+    // Not before that has been done, and it was read.
+    if (had && slot.readSince === null && wsl === undefined) return
     const own = this.known(slot)
-    const twin = [...this.slots.values()].find((other) => other !== slot && isRead(other) && isSureHost(own, this.known(other)))?.id ?? null
+    const isSame = (other: Slot): boolean => (wsl === undefined ? !this.isWslHere(other) && isSameWsl(own, this.known(other)) === true : isSureHost(own, this.known(other)))
+    const twin = [...this.slots.values()].find((other) => other !== slot && isRead(other) && isSame(other))?.id ?? null
     if (twin === slot.twin) return
-    slot.twin = twin
-    slot.twinSeenAt = now
-    slot.readSince = null
-    if (twin === null) slot.due.beacon = now
-    else {
+    if (slot.twin !== null) this.release(slot)
+    if (twin !== null) {
+      Object.assign(slot, { twin, twinSeenAt: now, readSince: null })
       this.deps.ssh?.get(slot.id)?.close()
-      this.deps.onTwin?.(slot.id, twin)
       for (const other of this.slots.values()) if (other.twin === slot.id) other.twin = twin
     }
-    // Its WSL says which it is.
-    const beside = this.slots.get(wsl)
-    if (beside) this.remerge(beside, false)
+    // Its WSL says which it is, and the other one that it is this one too.
+    for (const other of this.slots.values()) if (other.id === wsl || other.id === twin) this.remerge(other, false)
+  }
+
+  /** It is itself again, and read at once. The other one, if it is still there, says so. */
+  private release(slot: Slot): void {
+    const twin = this.slots.get(slot.twin!)
+    Object.assign(slot, { twin: null, twinSeenAt: this.deps.now(), readSince: null })
+    slot.due.beacon = this.deps.now()
+    if (twin) this.remerge(twin, false)
   }
 
   /** `isRoutine`: it is one more reading, as the ones before. At a slow pace only that waits to go to the panel. */

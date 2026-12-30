@@ -17,6 +17,8 @@ export default {
     'state.connecting': 'conectando',
     'state.online': 'online',
     'state.offline': 'offline',
+    'state.off': 'desligado',
+    'state.unused': 'sem uso',
     'lost.stale': 'leituras interrompidas',
     'lost.gone': 'parou de responder',
     'unit.seconds': '{n} s',

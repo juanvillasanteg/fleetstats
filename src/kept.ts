@@ -9,7 +9,7 @@ import { record } from './parse.ts'
 export type Store = Pick<OrcaWorkerApi['storage'], 'get' | 'set'>
 
 /** What tells a name from another, without having it. */
-export const markOf = (name: string): string => createHash('sha256').update(name).digest('hex').slice(0, 8)
+export const markOf = (name: string, length = 8): string => createHash('sha256').update(name).digest('hex').slice(0, length)
 
 export type KeptDeps = {
   storage: Store

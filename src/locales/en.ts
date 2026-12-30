@@ -18,6 +18,8 @@ export default {
     'state.connecting': 'connecting',
     'state.online': 'online',
     'state.offline': 'offline',
+    'state.off': 'off',
+    'state.unused': 'not in use',
     'lost.stale': 'readings stopped',
     'lost.gone': 'stopped answering',
     'unit.seconds': '{n} s',

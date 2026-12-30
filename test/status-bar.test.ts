@@ -9,7 +9,7 @@ import { givenName } from '../src/host-label.ts'
 import { setLanguage, SOURCE, t } from '../src/i18n.ts'
 import { LOCALES } from '../src/locales/index.ts'
 import { mergeMachine } from '../src/merge.ts'
-import type { LostReading, MachineState, MacMemory } from '../src/model.ts'
+import type { LostReading, MachineState, MacMemory, WslProblem } from '../src/model.ts'
 import { BUSIEST, type Bar, type BarHost } from '../src/status-bar-shows.ts'
 import { StatusBar, STATUS_BAR_ID, statusBarView, TOOLTIP_MAX, type StatusBarItem, type StatusBarOptions, type StatusBarView } from '../src/status-bar.ts'
 import { localSample, macMemory } from './helpers.ts'
@@ -131,6 +131,19 @@ describe('with the hosts that are chosen', () => {
     assert.equal(says([there], [other({ name: 'studio.example.com' })]), 'studio 64% · 48%')
     assert.equal(says([{ ...here, name: 'me' }, there]), 'me 34% · 61% | studio-wsl 64% · 48%', 'this computer too, if it is given one')
     assert.match(view([called], { hosts: [{ ...there, name: 'box' }] }).tooltip, /Studio, 2\.0: ok/, 'the tooltip has the whole one')
+  })
+
+  test('a WSL of this Windows that is off, or that nobody is using, says which of the two, and is not one more that is off', () => {
+    const resting = (problem: WslProblem): MachineState => ({ ...machine('ssh-u', { name: 'Ubuntu', status: 'offline' }), wsl: { windows: 'local', distro: 'u', name: 'Ubuntu', only: true, problem, retryAt: null } })
+    for (const [problem, word] of [['wsl-off', 'off'], ['wsl-idle', 'not in use']] as const) {
+      const item = view([own, machine('env-c', { status: 'offline' }), resting(problem), machine('env-d')])
+      assert.deepEqual([item.tone, listed(item).map((line) => line.split(' · ')[0]!)], ['neutral', ['FleetStats', `${own.name}: ok`, 'env-c: offline', 'env-d: ok', `Ubuntu: ${word}`]], 'after the others')
+      assert.equal(listed(item)[0], 'FleetStats · 3 of 4 hosts')
+      assert.equal(listed(view([own, resting(problem)]))[0], 'FleetStats · 2 hosts')
+      assert.deepEqual(said(view([own, resting(problem)], { hosts: [here, { id: 'ssh-u' }] })), [`34% · 61% | Ubuntu ${word}`, 'neutral'])
+    }
+    // With anything else wrong it is as any other.
+    assert.equal(listed(view([own, resting('broken')]))[0], 'FleetStats · 1 of 2 hosts')
   })
 
   test('one that does not answer, or is on its way, has a word in the place of its figures, which is no warning', () => {

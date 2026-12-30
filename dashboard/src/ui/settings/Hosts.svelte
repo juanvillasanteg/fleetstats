@@ -2,6 +2,7 @@
 <script lang="ts">
   import { tick } from 'svelte'
   import { SvelteSet } from 'svelte/reactivity'
+  import type { Companion as Shown } from '../../model/companions.ts'
   import { ordered } from '../../model/fleet.ts'
   import type { Reading } from '../../model/ssh.ts'
   import { say } from '../../text/index.ts'
@@ -9,7 +10,7 @@
   import Icon from '../Icon.svelte'
   import Menu from '../Menu.svelte'
   import NameField from '../NameField.svelte'
-  import { waysOf } from '../options.ts'
+  import { undone, waysOf } from '../options.ts'
   import type { Panel } from '../panel.svelte.ts'
   import Companion from './Companion.svelte'
 
@@ -28,14 +29,18 @@
     naming.delete(id)
     if (focused) void tick().then(() => focusOn(id))
   }
+  /** Where there are none, or this is no Windows, nothing is asked. */
+  $effect(() => (panel.windows ? panel.listWsls() : undefined))
   const focusOn = (id: string): void => list?.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"] .pen`)?.focus({ preventScroll: true })
-  async function showWindows(id: string, on: boolean): Promise<boolean | string> {
+  /** What came of turning on or off something under the host with that id. */
+  async function show(id: string, one: Pick<Shown, 'key' | 'system'>, on: boolean): Promise<boolean | string> {
     const pressed = document.activeElement
-    const done = await panel.showWindows(id, on)
+    const done = await panel.show(one, on)
     await tick()
-    // Where that Windows is there by itself too, there is nothing to choose any more, and the line goes.
+    // Where that Windows is there by itself too, or that WSL is not in Windows any more, there is nothing to choose, and the
+    // line goes.
     if (pressed && !pressed.isConnected && document.activeElement === document.body) focusOn(id)
-    return done === 'lost' ? say('ssh.test.failed') : done === 'done'
+    return undone(done, one) ?? done === 'done'
   }
 </script>
 
@@ -43,7 +48,7 @@
   <h2>{say('settings.hosts')}</h2>
   {#if hosts.length}
     <ul class="hosts" bind:this={list}>
-      {#each hosts as { id, name, called, own, how, opens, windows } (id)}
+      {#each hosts as { id, name, called, own, how, opens, companions } (id)}
         <li data-id={id}>
           {#if naming.has(id)}
             <NameField {called} {own} keep={(next) => panel.rename(id, next)} onclose={(focused) => named(id, focused)} />
@@ -55,9 +60,9 @@
             {/if}
             <button type="button" class="pen" aria-label={say('name.rename', { host: name })} onclick={() => naming.add(id)}><Icon name="pencil" size={13} /></button>
           {/if}
-          {#if windows}
-            <Companion {...windows} system="windows" text={say('page.windows')} name={say('windows.of', { host: name })} onpick={(on) => showWindows(id, on)} />
-          {/if}
+          {#each companions as { key, option: _, ...one } (key)}
+            <Companion {...one} onpick={(on) => show(id, { key, system: one.system }, on)} />
+          {/each}
         </li>
       {/each}
     </ul>

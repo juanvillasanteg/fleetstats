@@ -90,6 +90,9 @@
 //          the hour, so that a PowerShell that starts again does not say one that was already said
 //   proc   every process from one read of the "Process" counters: pid, parent pid, name,
 //          cumulative CPU time, private working set and start time
+//   wsls   each WSL that Windows' registry has for this user, at most 64: its id, its name, and the flags and the state
+//          that say of which kind it is and whether it is installed (src/wsl.ts). Asked only for the panel that shows
+//          them, and for those that the person has chosen
 //
 // .NET keeps what it learns of the counters for the life of the process, a missing or broken
 // category included. So when a request fails, the script lets go of that (CloseSharedResources,
@@ -120,7 +123,7 @@ import { spawn } from './start.ts'
 export const NVIDIA_VENDOR = 0x10de
 
 /** What the script answers to; anything else is answered `null`. */
-export const HOST_COMMANDS = ['mem', 'net', 'nic', 'disk', 'vol', 'gpu', 'bat', 'proc', 'temp', 'pow', 'speed', 'vms', 'find'] as const
+export const HOST_COMMANDS = ['mem', 'net', 'nic', 'disk', 'vol', 'gpu', 'bat', 'proc', 'temp', 'pow', 'speed', 'vms', 'find', 'wsls'] as const
 
 /** The first line of whatever PowerShell is given: only its own modules. Before its first command it
  *  may look through every one that has been installed, for this user or for all, which where there are
@@ -247,6 +250,22 @@ function FmVol {
         [void]$rows.Add(@{ n = $d.Name; l = $d.VolumeLabel; s = $d.TotalSize; f = $d.AvailableFreeSpace })
       } catch { }
     }
+  }
+  FmJson @($rows)
+}
+
+function FmWsls {
+  $rows = New-Object System.Collections.ArrayList
+  $root = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Lxss')
+  if ($null -ne $root) {
+    foreach ($k in $root.GetSubKeyNames()) {
+      if ($rows.Count -ge 64) { break }
+      $d = $root.OpenSubKey($k)
+      if ($null -eq $d) { continue }
+      [void]$rows.Add(@{ i = $k; n = $d.GetValue('DistributionName'); f = $d.GetValue('Flags'); s = $d.GetValue('State') })
+      $d.Close()
+    }
+    $root.Close()
   }
   FmJson @($rows)
 }
@@ -495,7 +514,8 @@ while ($true) {
       'pow' { $r = FmPow }
       'speed' { $r = FmSpeed }
       'vms' { $r = FmVms }
-      'find' { $r = FmFind }${more.answers}
+      'find' { $r = FmFind }
+      'wsls' { $r = FmWsls }${more.answers}
     }
   } catch {
     $r = $null

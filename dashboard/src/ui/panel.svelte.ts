@@ -5,10 +5,11 @@ import { SvelteMap } from 'svelte/reactivity'
 import { repository, version } from '../../../orca-plugin.json'
 import { CORE_STEP_MS } from '../../../src/core-history.ts'
 import { HISTORY_WINDOW_MS } from '../../../src/history.ts'
-import type { Adapter, DayTotals, SshSetup } from '../../../src/model.ts'
+import type { Adapter, DayTotals, MachineView, SshSetup, WslSetup } from '../../../src/model.ts'
+import { likeOf } from '../../../src/same-host.ts'
 import { changesIn, settingsIn, type Settings } from '../../../src/settings.ts'
 import { barOf, barWrites, type Bar } from '../../../src/status-bar-shows.ts'
-import { renamed, withWindows, type Amend, type FleetReadyView, type FleetView } from '../data/binding.ts'
+import { renamed, withoutWsl, withWindows, type Amend, type FleetReadyView, type FleetView } from '../data/binding.ts'
 import { coreHistory } from '../data/cores.ts'
 import { gpuHistory } from '../data/gpus.ts'
 import { openFeed, type Feed, type FrameOrca } from '../data/feed.ts'
@@ -16,10 +17,11 @@ import { keptLine, type Kept, type KeptLine } from '../data/kept.ts'
 import { CORE_MINUTES, GPU_MINUTES, MINUTES, pastKeeper, type Past, type PastKeeper } from '../data/past.ts'
 import { openLink } from '../data/links.ts'
 import { loadPrefs, savePrefs, storeOf, type Place, type Prefs } from '../data/prefs.ts'
-import { sshLine, type Done, type SshLine } from '../data/ssh.ts'
+import { sshLine, type SshLine, type WslDone } from '../data/ssh.ts'
 import { awaitedShape, comingOf, lastOf, withRoom, type Computer, type Room } from '../model/coming.ts'
 import { isOnBattery, isSaving, paceFor } from '../model/energy.ts'
-import { beginsOf, computersOf, foldsOf, isInLine, reordered, turnedAll, turnedOne, type Fleet, type Machine } from '../model/fleet.ts'
+import { beginsOf, computersOf, foldsOf, isInLine, isReadFromHere, reordered, turnedAll, turnedOne, type Fleet, type Machine } from '../model/fleet.ts'
+import { companionsOf, type Companion } from '../model/companions.ts'
 import { cardOf, shapeOf, type Card, type Part, type Shape } from '../model/host.ts'
 import { lineOf, type Line } from '../model/line.ts'
 import { moreOf, type More } from '../model/add.ts'
@@ -32,6 +34,7 @@ import { onWindows } from '../model/ssh.ts'
 import { processesOf, type ProcessAnswer } from '../model/processes.ts'
 import type { Host } from '../model/view.ts'
 import { isComing, isRead } from '../model/status.ts'
+import { toldSince, withChosen, wslsOf, type Known } from '../model/wsls.ts'
 import { Setup, type Draft } from './setup.svelte.ts'
 import { Wait } from './wait.svelte.ts'
 
@@ -43,6 +46,8 @@ const NAMING: ReadonlySet<Part> = new Set<Part>(['cpu', 'memory', 'processes', '
 const PROCESSES_MS = 1_000
 /** For how many times that it would have been asked for a list of processes is still taken for how the host is. */
 const LIST_TIMES = 3
+/** Nor are the WSLs of this Windows, where they are chosen. One that is opened meanwhile is there soon. */
+const WSLS_MS = 5_000
 
 /** A host as its card shows it and, while it is in one line, as that says it. `shape`: what there is of it or, on its way,
  *  what there will be. */
@@ -133,12 +138,27 @@ export class Panel {
   })
   /** Whether Orca has said which hosts it has: until then, none is said to be missing. */
   listed = $derived(isListed(this.view))
-  /** What has been chosen for the Windows of each WSL and is still on its way. */
-  #showing: ReadonlyMap<string, { on: boolean; done: Promise<Done> }> = $state.raw(new Map())
+  /** What has been chosen and is still on its way: for the Windows of each WSL, by the id of that, and for each WSL of this
+   *  Windows, by what it is called there. */
+  #showing: ReadonlyMap<string, { on: boolean; done: Promise<WslDone> }> = $state.raw(new Map())
   /** The same, for all that says whether it is shown to be so at once. */
-  asked: ReadonlyMap<string, boolean> = $derived(new Map([...this.#showing].map(([id, { on }]) => [id, on])))
+  #asked: ReadonlyMap<string, boolean> = $derived(new Map([...this.#showing].map(([id, { on }]) => [id, on])))
+  windows = $derived(onWindows(this.machines))
+  /** The WSLs that this Windows had the last time that they were asked for, and those taken out since then. */
+  #told: WslSetup | null = $state.raw(null)
+  #left: ReadonlySet<string> = $state.raw(new Set())
+  /** How many times one of them has been turned on or off, or that has been answered to. */
+  #turns = 0
+  /** Whether they are on screen where they are chosen, and in which order. */
+  #listing = $state(false)
+  #order: readonly string[] = []
+  #known: Known = $derived.by(() => {
+    const known = { told: this.#told, asked: this.#asked, left: this.#left, order: this.#listing ? this.#order : [] }
+    this.#order = wslsOf(this.machines, known).map(({ distro }) => distro)
+    return known
+  })
   /** Every host as the settings list it. */
-  hosts: HostRow[] = $derived(rowsOf(this.machines, this.now, this.listed ? this.chosen : [], this.asked))
+  hosts: HostRow[] = $derived(rowsOf(this.machines, this.now, this.listed ? this.chosen : [], this.#known))
   /** Whether it has ever said it, also when it cannot say it again just now. */
   known = $derived(isKnown(this.view))
   /** For Orca to say which hosts it has. A worker of an earlier version never does. */
@@ -151,7 +171,6 @@ export class Panel {
   awaited = $derived(awaitedOf(this.view))
   /** For the first readings of each host that has none. */
   #waits = new SvelteMap<string, Wait>()
-  windows = $derived(onWindows(this.machines))
   /** The host whose page is open, and the one whose component is. They close while the worker starts
    *  over, and open again as their host comes. */
   page = $derived(this.#find(this.prefs.page))
@@ -191,15 +210,15 @@ export class Panel {
   /** The host with several GPUs whose graphs are on screen, if any. */
   drawing: string | null = $derived(this.place?.part === 'gpu' && this.place.machine.system?.gpus ? this.place.machine.id : null)
   /** The addresses of the host whose system is on screen: only those of this computer and of the hosts read
-   *  over SSH are known, and they are not in what is read of a host. */
+   *  from here are known, and they are not in what is read of a host. */
   #adapters: { host: string; list: Adapter[] } | null = $state.raw(null)
-  locating: string | null = $derived(this.place?.part === 'system' && this.place.machine.online && (this.place.machine.kind === 'local' || this.place.machine.ssh) ? this.place.machine.id : null)
+  locating: string | null = $derived(this.place?.part === 'system' && this.place.machine.online && (this.place.machine.kind === 'local' || isReadFromHere(this.place.machine)) ? this.place.machine.id : null)
   /** What the host whose network is on screen has moved each day, and whose it is. */
   #traffic: { id: string; days: DayTotals | null } | null = $state.raw(null)
   counting: string | null = $derived(this.place?.part === 'network' ? this.place.machine.id : null)
   /** Which history the worker has of the cores and the GPUs: another one, or one filled in further back, is asked for
-   *  anew. So is it each time that there are readings which came in no post. A host over SSH is read with each. */
-  history = $derived(`${this.#ready?.run} ${this.#ready?.historyRev} ${this.#slow && !this.place?.machine.ssh ? this.now : ''}`)
+   *  anew. So is it each time that there are readings which came in no post. A host that is read from here is with each. */
+  history = $derived(`${this.#ready?.run} ${this.#ready?.historyRev} ${this.#slow && !(this.place && isReadFromHere(this.place.machine)) ? this.now : ''}`)
 
   /** A host with all that its page and its panels are worked out from. */
   hostOf(machine: Machine, by: Host['by'] = 'cpu'): Host {
@@ -454,16 +473,17 @@ export class Panel {
   readonly visit = (url: string): Promise<boolean> => openLink(this.#orca.shell, url)
   /** The person says that a host is the paired one it looks the same as: that one opens in its place. */
   async join(id: string): Promise<void> {
-    const paired = this.#find(id)?.ssh?.like
-    if (paired === undefined) return
+    const machine = this.#find(id)
+    const paired = machine && likeOf(machine)
+    if (!paired) return
     this.open({ page: paired })
     if ((await this.#ssh.join(id)) === null && this.prefs.page === paired) this.open({ page: id })
   }
 
-  /** Shows the Windows of a WSL too, or no more, once what was chosen before for it has been answered to. */
-  async showWindows(id: string, on: boolean): Promise<Done> {
+  /** Has `change` turn something on or off, once what was chosen before for the same has been answered to. */
+  async #turn(id: string, on: boolean, change: () => Promise<WslDone>): Promise<WslDone> {
     const before = this.#showing.get(id)?.done
-    const own = { on, done: (async () => { await before; return this.#showWindows(id, on) })() }
+    const own = { on, done: (async () => { await before; return change() })() }
     this.#showing = new Map(this.#showing).set(id, own)
     const done = await own.done
     // Something else has been chosen in its place since: what came of this one is nothing to anybody.
@@ -471,14 +491,57 @@ export class Panel {
     this.#showing = new Map([...this.#showing].filter(([other]) => other !== id))
     return done
   }
-  async #showWindows(id: string, on: boolean): Promise<Done> {
-    const done = await this.#ssh.showWindows(id, on)
-    if (done === 'done') {
-      const change: Amend = (machines) => withWindows(machines, id, on)
-      this.#feed.amend(change)
-      this.#amend(change)
+  /** What can be shown under a host too, and whether it is. */
+  companionsOf(machine: MachineView): Companion[] {
+    return companionsOf(machine, this.machines, this.#known)
+  }
+  /** Shows one of them, or no more. */
+  show({ system, key }: Pick<Companion, 'system' | 'key'>, on: boolean): Promise<WslDone> {
+    return system === 'windows' ? this.#showWindows(key, on) : this.#showWsl(key, on)
+  }
+  #showWindows(id: string, on: boolean): Promise<WslDone> {
+    return this.#turn(id, on, async () => {
+      const done = await this.#ssh.showWindows(id, on)
+      if (done === 'done') this.#change((machines) => withWindows(machines, id, on))
+      return done
+    })
+  }
+  #showWsl(distro: string, on: boolean): Promise<WslDone> {
+    return this.#turn(distro, on, async () => {
+      this.#turns += 1
+      const { done, host } = await this.#ssh.showWsl(distro, on)
+      this.#turns += 1
+      if (done !== 'done') return done
+      this.#told = withChosen(this.#told, distro, on ? host : null)
+      if (!on) {
+        this.#left = new Set([...this.#left, distro])
+        this.#change((machines) => withoutWsl(machines, distro))
+      }
+      return done
+    })
+  }
+
+  /** Keeps coming which WSLs this Windows has, while they are chosen somewhere; returns what stops it. */
+  listWsls(): () => void {
+    // What was asked before one was turned on or off says how it was.
+    const ask = async (): Promise<WslSetup | null> => {
+      const since = this.#turns
+      const told = await this.#ssh.wsls()
+      return since === this.#turns ? toldSince(this.#told, told) : this.#told
     }
-    return done
+    this.#listing = true
+    const stop = this.#feed.watchWsls(ask, Math.max(WSLS_MS, this.pace), (told) => (this.#told = told))
+    return () => {
+      stop()
+      this.#listing = false
+      this.#left = new Set()
+    }
+  }
+
+  /** The worker has done something, which is so at once. */
+  #change(change: Amend): void {
+    this.#feed.amend(change)
+    this.#amend(change)
   }
 
   /** While the readings are paused nothing comes from the feed, and what is on screen has only this to change. */

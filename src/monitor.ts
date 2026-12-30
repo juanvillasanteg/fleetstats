@@ -16,6 +16,7 @@ import { adaptersToShow } from './addresses.ts'
 import { readOrcaVersion } from './orca-version.ts'
 import { record } from './parse.ts'
 import { FleetPoller, LOCAL_ID, type MachineEntry } from './poller.ts'
+import { likeOf } from './same-host.ts'
 import { readSettings, type FleetSettings } from './settings.ts'
 import { isTime, oneLine } from './bounds.ts'
 import { thresholdsOf } from './limits.ts'
@@ -229,12 +230,13 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     })
   }
   /** Forgets a host that is not read over SSH any more. One that Orca has paired is still there, with the same disks, and in
-   *  the status bar. */
+   *  the status bar. There it leaves its place to the one that it had turned out to be, if any. */
   const gone = (id: string): void => {
     void traffic.forget(id)
     if (poller?.isPaired(id)) return
     void diskAlerts.forget(id)
-    editBar((hosts) => withoutHost(hosts, id))
+    const twin = poller?.twinOf(id) ?? null
+    editBar((hosts) => (twin === null ? withoutHost(hosts, id) : joinedHost(hosts, id, twin)))
   }
   /** Somebody is looking at what comes of it. */
   const renamed = (): void => {
@@ -353,7 +355,6 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       localProcessesAt: () => localListAt,
       idleWhenSlow: headless,
       inBar: (id) => bar.follows(id),
-      onTwin: (id, twin) => editBar((hosts) => joinedHost(hosts, id, twin)),
       onChange: () => {
         bridge?.notify()
         scheduleStatus()
@@ -423,8 +424,8 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   const sshAsked = (input: unknown): { id: string | null; to: SshTo } => {
     const { id } = record(input)
     const to = sshToHere(input)
-    // The Windows of a WSL is read through that one, and in no other way.
-    const known = id === null || (typeof id === 'string' && activePoller.stateOf(id)?.kind === 'remote' && ssh?.keptAs(id)?.wsl === undefined)
+    // The Windows of a WSL is read through that one, and a WSL of this Windows from here, and in no other way.
+    const known = id === null || (typeof id === 'string' && activePoller.stateOf(id)?.kind === 'remote' && (ssh?.keptAs(id)?.by ?? 'ssh') === 'ssh')
     if (!ssh || !known || !to) throw Object.assign(new Error('needs { id, alias } of a host that can be read over SSH'), { code: 'invalid_params' })
     return { id, to }
   }
@@ -532,12 +533,18 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     }),
     orca.panels.handle('fleet.joinSsh', async (input) => {
       const id = idAsked(input)
-      const like = activePoller.stateOf(id)?.ssh?.like
+      const state = activePoller.stateOf(id)
+      const like = state ? likeOf(state) : undefined
       return like !== undefined && (await ssh?.join(id, like)) ? { ok: true, id: like } : { ok: false }
     }),
     orca.panels.handle('fleet.removeSsh', async (input) => {
       const id = idAsked(input)
       return { ok: (await ssh?.remove(id)) ?? false }
+    }),
+    orca.panels.handle('fleet.wsls', async () => (await ssh?.wsls()) ?? { distros: [] }),
+    orca.panels.handle('fleet.setWsl', async (input) => {
+      const { distro, on } = record(input)
+      return (await ssh?.setWsl(distro, on === true)) ?? { ok: false }
     }),
     // Of any host there is, on or off, and of one that Orca does not have any more: only what it is called changes.
     orca.panels.handle('fleet.rename', async (input) => {

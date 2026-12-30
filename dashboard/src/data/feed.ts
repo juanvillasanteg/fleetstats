@@ -1,6 +1,6 @@
 // The panel's line to the worker: binding.ts keeps the readings, this says when they
 // are worth drawing. Nothing arrives while the panel is hidden or paused, and nothing runs then.
-import type { Adapter, DayTotals, GpusUse, PackedCores, Showing } from '../../../src/model.ts'
+import type { Adapter, DayTotals, GpusUse, PackedCores, Showing, WslSetup } from '../../../src/model.ts'
 import type { ProcessAnswer } from '../model/processes.ts'
 import { createFleetBinding, type FleetBinding, type FleetOrca, type FleetView } from './binding.ts'
 import type { FrameShell } from './links.ts'
@@ -36,6 +36,9 @@ export type Feed = Pick<FleetBinding, 'retry' | 'rename' | 'amend' | 'minutes' |
   /** Asks for the local addresses of a host now and again while they are on screen, because another cable
    *  or Wi-Fi changes them. Returns what stops it. */
   watchAdapters(id: string, onAnswer: (adapters: Adapter[]) => void): () => void
+  /** Does `ask`, which says the WSLs of this Windows, now and again while they are chosen, also with the readings paused:
+   *  this is none, and there would be nothing to choose. Returns what stops it. */
+  watchWsls(ask: () => Promise<WslSetup | null>, intervalMs: number, onAnswer: (told: WslSetup | null) => void): () => void
 }
 
 /** `onView` gets every change with the worker's time, which its readings are dated by, and whether it is the
@@ -45,7 +48,8 @@ export function openFeed(orca: FrameOrca, showing: Showing, onView: (view: Fleet
   let paused = false
   let idle: ReturnType<typeof setTimeout> | undefined
   const awake = new Set<() => void>()
-  const isVisible = (): boolean => !paused && document.visibilityState !== 'hidden'
+  const isShown = (): boolean => document.visibilityState !== 'hidden'
+  const isVisible = (): boolean => !paused && isShown()
 
   const binding = createFleetBinding(orca, {
     locale: () => orca.locale,
@@ -96,6 +100,7 @@ export function openFeed(orca: FrameOrca, showing: Showing, onView: (view: Fleet
     watchGpus: whileShown(binding.gpus),
     watchTraffic: (id, onAnswer) => binding.watchTraffic(id, TRAFFIC_MS, onAnswer),
     watchAdapters: (id, onAnswer) => binding.watchAdapters(id, ADDRESSES_MS, onAnswer),
+    watchWsls: (ask, intervalMs, onAnswer) => binding.watch(ask, intervalMs, onAnswer, isShown),
     retry: binding.retry,
     rename: binding.rename,
     amend: binding.amend,

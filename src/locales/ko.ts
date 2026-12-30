@@ -17,6 +17,8 @@ export default {
     'state.connecting': '연결 중',
     'state.online': '온라인',
     'state.offline': '오프라인',
+    'state.off': '꺼짐',
+    'state.unused': '사용 안 함',
     'lost.stale': '측정값 끊김',
     'lost.gone': '응답 없음',
     'unit.seconds': '{n}초',

@@ -20,7 +20,9 @@ import { LinuxProcessSampler } from '../src/linux-processes.ts'
 import { realOs, type CpuInfo } from '../src/sampler.ts'
 import { sshReader, type RemoteReader } from '../src/ssh.ts'
 import { HostFiles, parseDf, parseMacNow, parseOnce, parseProcessLine, parseWho } from '../src/ssh-host.ts'
-import { CHECK_SECONDS, FIRST_COMMAND, greeting, linuxScript, MAC_HELPER_SCRIPT, MAC_SCRIPT, quoted, STAY_SECONDS, windowsScript } from '../src/ssh-scripts.ts'
+import { CHECK_SECONDS, FIRST_ARGS, FIRST_COMMAND, greeting, guestScript, linuxScript, MAC_HELPER_SCRIPT, MAC_SCRIPT, quoted, STAY_SECONDS, windowsScript } from '../src/ssh-scripts.ts'
+import { BOOT_ID_PATH, ownWslId, wslIdOf } from '../src/wsl-id.ts'
+import { ageIn } from '../src/wsl-reader.ts'
 import { within as between } from '../tools/smoke.ts'
 import { LINUX_MODULES } from './fake-hosts.ts'
 import { come, gpuFiles, inStoppedTime, signal, until } from './helpers.ts'
@@ -186,6 +188,58 @@ for (const { file, sh } of SHELLS) {
       }
     })
 
+    if (!mac) test('in a WSL of this Windows it says who else is in it, and since when that is on', async () => {
+      const files = mkdtempSync(path.join(os.tmpdir(), 'fleetstats-sessions-'))
+      const session = (id: number, comm: string): void => {
+        writeFileSync(path.join(files, `${id}_interop`), '')
+        called(id, comm)
+      }
+      const called = (id: number, comm: string): void => {
+        mkdirSync(path.join(files, String(id)), { recursive: true })
+        writeFileSync(path.join(files, String(id), 'comm'), `${comm}\n`)
+      }
+      const talk = new Talk(sh, guestScript(), (all) => {
+        for (const one of ['/run/WSL/', '"/proc/$p/comm"', '"/proc/${p%?}/comm"']) assert.ok(all.includes(one), one)
+        return all.replaceAll('/run/WSL/', `${files}/`).replaceAll('"/proc/$p/comm"', `"${files}/$p/comm"`).replaceAll('"/proc/${p%?}/comm"', `"${files}/\${p%?}/comm"`)
+      })
+      const others = async (): Promise<string | null> => {
+        const [answer] = await talk.ask('others')
+        return answer!.status === 0 ? answer!.text.trim() : null
+      }
+      try {
+        // With no file of this session it cannot be told; there may be some of others, and that of the WSL itself.
+        assert.equal(await others(), null)
+        session(1, 'systemd')
+        session(900_001, 'Relay(900002)')
+        assert.equal(await others(), null)
+        rmSync(path.join(files, '900001_interop'))
+        session(process.pid, `Relay(${talk.child.pid})`)
+        assert.equal(await others(), '0')
+        session(900_001, 'Relay(900002)')
+        called(900_002, 'zsh')
+        // One whose program has just ended, or that is not known to be of a FleetStats, is of somebody.
+        session(900_003, 'Relay(900004)')
+        assert.equal(await others(), '2')
+        called(900_004, 'fleetstats')
+        assert.equal(await others(), '1')
+        called(900_002, 'fleetstats')
+        assert.equal(await others(), '0')
+        // As this one is called, for the others.
+        assert.equal(readFileSync(`/proc/${talk.child.pid}/comm`, 'utf8'), 'fleetstats\n')
+
+        const [born, once] = await talk.ask('born', 'once')
+        const age = ageIn(born!)!
+        assert.ok(age > 0 && age <= os.uptime() * 1_000 + 1_000, `${age}`)
+        assert.equal(wslIdOf(readFileSync(BOOT_ID_PATH, 'utf8'), parseOnce(once!.text).space), ownWslId())
+        // Nothing of it can start a program of Windows.
+        assert.deepEqual((await talk.ask('windows on', 'helper temp')).map(({ status }) => status !== 0), [true, true])
+        assert.ok(!guestScript().includes('powershell'))
+      } finally {
+        talk.end()
+        rmSync(files, { recursive: true })
+      }
+    })
+
     if (!mac) test('says what an ARM processor is called, however its lscpu lays it out', async () => {
       const lscpu = "printf 'Vendor ID: ARM\\n  BIOS Model name: Not this one\\n  Model name:   Oryon\\n'"
       const talk = new Talk(sh, script, (all) => all.replace("'^model name' /proc/cpuinfo", "'^model name' /dev/null").replace('|| lscpu |', () => `|| ${lscpu} |`))
@@ -321,8 +375,9 @@ if (SHELLS.length > 0) {
   })
 
   test('it ends with the connection, or by itself, and leaves nothing', async () => {
-    // The ones of WSL have PowerShell beside them: here, something else that hangs.
-    const scripts = mac ? [script] : [script, linuxScript(true), windowsScript([])]
+    // The ones that a PowerShell is beside: here, something else that hangs.
+    const lent = mac ? [] : [linuxScript(true), windowsScript([])]
+    const scripts = mac ? [script] : [script, guestScript(), ...lent]
     const limit = (times: number): string => `-lt ${times} `
     const checks = STAY_SECONDS / CHECK_SECONDS
     assert.ok(scripts.every((text) => text.includes(limit(checks))), 'how many times it looks is said in another way')
@@ -335,14 +390,14 @@ if (SHELLS.length > 0) {
     // Something that never answers when the time comes.
     const busy = each(0.1)
     // The script is ended with no chance to do anything itself.
-    const dead = each(0.1, 1_000, scripts.slice(1))
+    const dead = each(0.1, 1_000, lent)
     const talks = [...cut, ...alone, ...busy, ...dead]
     try {
       for (const { child } of talks) child.stdin!.write('windows on\nhelper hang\n')
       for (const { child } of busy) child.stdin!.write('/bin/sleep 600\n')
       for (const { child } of cut) child.stdin!.write('stay\nstay\n')
       if (mac) await Promise.all([...cut, ...alone].map((talk) => talk.ask('top 1', 'stay')))
-      else assert.ok(await until(() => powershells(...cut).length >= cut.length - SHELLS.length), 'PowerShell hangs in those that have one')
+      else assert.ok(await until(() => powershells(...cut).length >= lent.length * SHELLS.length), 'PowerShell hangs in those that have one')
       /** The shell of each that has started a PowerShell, once that hangs: it does not end by itself. */
       let found: number[] = []
       const starters = (): number[] => execFileSync('ps', ['-axo', 'pgid=,ppid=,args='], { encoding: 'utf8' }).split('\n').map((line) => line.trim().split(/\s+/)).flatMap(([group, parent, ...args]) => (args.join(' ') === 'sleep 600' && dead.some(({ child }) => child.pid === Number(group)) ? Number(parent) : []))
@@ -479,9 +534,25 @@ if (SHELLS.length > 0) {
     assert.ok(!said.includes('it ran'))
   })
 
+  // `wsl.exe` may be ending too, and WSL would wait for good for what it did not say.
+  if (!mac) test('a session in a WSL stays a moment once nothing more can come, wherever it is cut', async () => {
+    const says = 'sleep() { [ "$1" = 1 ] || exec /bin/sleep "$1"; echo stays; }'
+    const all = `${says}; ${greeting(MARK)}\n${guestScript()}\n${MARK}\n`
+    await Promise.all(SHELLS.flatMap(({ file, sh }) => [all, `${all}ping\n`, all.slice(0, -MARK.length - 2)].map(async (sent) => {
+      const [env, ...args] = FIRST_ARGS.map((arg) => arg.replace('/bin/sh', sh))
+      const child = spawn(env!, args, { stdio: ['pipe', 'pipe', 'ignore'] })
+      let said = ''
+      child.stdout.on('data', (text) => (said += String(text)))
+      child.stdin.end(sent)
+      await new Promise((resolve) => child.on('close', resolve))
+      assert.equal(said.split('\n').filter((line) => line === 'stays').length, 1, `${file}: ${said}`)
+      assert.ok(said.endsWith('stays\n'), `${file}: ${said}`)
+    })))
+  })
+
   // The one thing here that could do harm: with nothing to end, nothing is ended.
   test('what is ended is only what the script started', () => {
-    for (const text of [linuxScript(true), windowsScript([]), MAC_SCRIPT]) {
+    for (const text of [linuxScript(true), guestScript(), windowsScript([]), MAC_SCRIPT]) {
       const kills = [...text.matchAll(/\bkill\b(.*?)(?:;|'|$)/gm)].map((found) => found[1]!.trim())
       assert.ok(kills.length > 5)
       for (const what of kills) assert.match(what, /^(-9 |-0 )?"\$(dog|old|job|top|!|me|ps)"$/)

@@ -27,10 +27,11 @@ import { FleetPoller } from '../src/poller.ts'
 import { ProcessSampler, PS_ARGS, PS_PATH } from '../src/processes.ts'
 import { OVER_SSH, PROGRAMS, type Program } from '../src/programs.ts'
 import { readSettings } from '../src/settings.ts'
-import { FIRST_COMMAND, greeting, linuxScript, MAC_HELPER_SCRIPT, MAC_SCRIPT, quoted, windowsScript } from '../src/ssh-scripts.ts'
+import { FIRST_COMMAND, greeting, guestScript, linuxScript, MAC_HELPER_SCRIPT, MAC_SCRIPT, quoted, windowsScript } from '../src/ssh-scripts.ts'
 import { WINDOWS_HOST_SCRIPT } from '../src/ssh-windows.ts'
 import { sshReader, type RemoteReader } from '../src/ssh.ts'
 import { readBefore } from '../src/ssh-hosts.ts'
+import { ownWsls } from '../src/wsl.ts'
 import { allows, isListed, killTree, spawn, waysOf } from '../src/start.ts'
 import { readWindowsAbout } from '../src/win-about.ts'
 import { HOST_FLAGS, OWN_MODULES, PowerShellHost, powershellPath } from '../src/win-host.ts'
@@ -99,6 +100,9 @@ async function windows(): Promise<void> {
   await reader.refresh({ every: 1_000 })
   staying.stop()
   powershell.stop()
+  const wsls = ownWsls({ request: async () => [] }, { recent: async () => null }, env)
+  await wsls.running()
+  wsls.enter('Ubuntu')
   killTree({ pid: 4242, kill: () => true }, 'win32', { systemRoot: 'D:\\Windows' })
 }
 
@@ -204,7 +208,7 @@ if (process.platform === 'win32') {
 
 for (const { on, uses, helper } of OVER_SSH) {
   test(`the script for a host with ${on} uses what the list says, and nothing else`, () => {
-    const scripts = on === 'Mac' ? [MAC_SCRIPT] : on === 'Linux' ? [linuxScript(false), linuxScript(true)] : [windowsScript([...HOST_FLAGS, WINDOWS_HOST_SCRIPT])]
+    const scripts = on === 'Mac' ? [MAC_SCRIPT] : on === 'a WSL of this Windows' ? [guestScript()] : on === 'Linux' ? [linuxScript(false), linuxScript(true)] : [windowsScript([...HOST_FLAGS, WINDOWS_HOST_SCRIPT])]
     const found = scripts.map((script) => inShell(`${FIRST_COMMAND}\n${greeting('m')}\n${script}`))
     assert.deepEqual(sorted(found.flatMap((one) => one.uses)), [...uses].sort())
     // A PowerShell in there too. It is between quotes, where its own are doubled.
@@ -269,6 +273,7 @@ describe('ssh is started only for a host the person has chosen', () => {
   test('what was chosen in the panel is the one place they come from', () => {
     const asks = (word: RegExp) => files().filter((file) => word.test(read(file)))
     assert.deepEqual(asks(/(?<!function )\bsshReader\(/), ['src/worker.ts'])
+    assert.deepEqual([asks(/\bnew SshReader\(/), asks(/\bnew WslReader\(/)], [['src/ssh.ts', 'src/wsl-reader.ts'], ['src/worker.ts']])
     // Which is what src/ssh-hosts.ts is given: once to test an alias, and once to read a host.
     assert.deepEqual(asks(/\bdeps\.reader\(/), ['src/ssh-hosts.ts'])
     assert.equal(all(read('src/ssh-hosts.ts'), /(deps\.reader\()/g).length, 2)
@@ -438,8 +443,8 @@ const HARMLESS = /^https?:\/\/(www\.w3\.org|svelte\.dev\/e)\//
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const read = (file: string): string => readFileSync(path.join(root, file), 'utf8')
-/** Every file of the worker. */
-const files = (): string[] => readdirSync(path.join(root, 'src'), { recursive: true, encoding: 'utf8' }).filter((file) => file.endsWith('.ts')).map((file) => `src/${file.replaceAll('\\', '/')}`)
+/** Every file of the worker, in order: Bun gives them as the disk has them. */
+const files = (): string[] => readdirSync(path.join(root, 'src'), { recursive: true, encoding: 'utf8' }).filter((file) => file.endsWith('.ts')).map((file) => `src/${file.replaceAll('\\', '/')}`).sort()
 
 describe('what the worker uses of this repository', () => {
   const published = /^FILES=\((.+)\)$/m.exec(read('.github/pack.sh'))![1]!.split(' ')
