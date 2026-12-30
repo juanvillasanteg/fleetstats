@@ -20,7 +20,7 @@ import { LinuxProcessSampler } from '../src/linux-processes.ts'
 import { realOs, type CpuInfo } from '../src/sampler.ts'
 import { sshReader, type RemoteReader } from '../src/ssh.ts'
 import { HostFiles, parseDf, parseMacNow, parseOnce, parseProcessLine, parseWho } from '../src/ssh-host.ts'
-import { CHECK_SECONDS, FIRST_COMMAND, greeting, linuxScript, MAC_HELPER_SCRIPT, MAC_SCRIPT, quoted, STAY_SECONDS, windowsScript } from '../src/ssh-scripts.ts'
+import { CHECK_SECONDS, FIRST_COMMAND, greeting, LAST_SECONDS, linuxScript, MAC_HELPER_SCRIPT, MAC_SCRIPT, quoted, STAY_SECONDS, windowsScript } from '../src/ssh-scripts.ts'
 import { within as between } from '../tools/smoke.ts'
 import { LINUX_MODULES } from './fake-hosts.ts'
 import { come, gpuFiles, inStoppedTime, signal, until } from './helpers.ts'
@@ -100,8 +100,8 @@ const folder = mkdtempSync(path.join(os.tmpdir(), 'fleetstats-powershell-'))
 after(() => rmSync(folder, { recursive: true, force: true }))
 const POWERSHELL = path.join(folder, 'powershell.exe')
 if (SHELLS.length > 0) writeFileSync(POWERSHELL, '#!/bin/sh\nwhile read -r q; do\ncase $q in end) exit ;; hang) exec sleep 600 ;; long) head -c 200000 /dev/zero | tr "\\0" x ;; esac\nprintf "%s of $#\\r\\n" "$q"\ndone\n', { mode: 0o755 })
-/** With it there, in a WSL that starts the programs of Windows. */
-const withPowerShell = () => (all: string): string => all.replaceAll(WSL_POWERSHELL_PATH, POWERSHELL).replaceAll('/proc/sys/fs/binfmt_misc/register', '/nowhere')
+/** With it there, in a WSL that starts the programs of Windows. It has `lasts` seconds to end. */
+const withPowerShell = (lasts = 0.2) => (all: string): string => all.replaceAll(WSL_POWERSHELL_PATH, POWERSHELL).replaceAll('/proc/sys/fs/binfmt_misc/register', '/nowhere').replace(`KILL ${LAST_SECONDS} `, `KILL ${lasts} `).replace(`sleep ${LAST_SECONDS};`, `sleep ${lasts};`)
 /** How many times it has been said that it ended; and those that are running. */
 const endings = ({ said }: Talk): number => said.split(`\u0001${MARK} ended\u0002`).length - 1
 const powershells = (...talks: Talk[]): string[] => left(...talks).filter((line) => /^\s*\d+\s+\S+\s+(?:\/bin\/sh \S*powershell\.exe|sleep 600)/.test(line))
@@ -360,6 +360,42 @@ if (SHELLS.length > 0) {
     }
   })
 
+  // Windows leaves a core busy when what stands for its program in the WSL is killed while it starts, and a thread waiting
+  // when nobody hears what it still says (AGENTS.md). So one is only killed after it has had time to end, however it is told to.
+  if (!mac) test('a PowerShell is told to end and has time to, whatever ends it', async () => {
+    const slow = path.join(folder, 'slow.exe')
+    // Not at once, and only after saying more than fits on the way.
+    writeFileSync(slow, `#!/bin/sh\nprintf "%s\\n" "$PPID" >"$0.$PPID"\nwhile read -r q; do [ "$q" != long ] || head -c 400000 /dev/zero | tr "\\0" x; done\nsleep 0.5\necho itself >>"$0.$PPID"\n`, { mode: 0o755 })
+    const said = (pid: number): string[] => (existsSync(`${slow}.${pid}`) ? readFileSync(`${slow}.${pid}`, 'utf8').split('\n').slice(1, -1) : [])
+    const ways: Record<string, (talk: Talk, shell: number) => unknown> = {
+      'its connection ends': ({ child }) => child.stdin!.end(),
+      'told to': ({ child }) => child.stdin!.write('windows off\n'),
+      'the script is told to end': (_, shell) => signal(shell, 'SIGTERM'),
+      'the script is killed': (_, shell) => signal(shell, 'SIGKILL')
+    }
+    const tried = SHELLS.flatMap(({ file, sh }) => [linuxScript(true), windowsScript([])].flatMap((text, i) => Object.entries(ways).flatMap(([way, tell]) => [false, true].map((jams) => {
+      const talk = new Talk(sh, text, (all) => withPowerShell(LAST_SECONDS)(all).replaceAll(POWERSHELL, slow).replaceAll(`sleep ${CHECK_SECONDS}`, 'sleep 0.1').replace(`-lt ${STAY_SECONDS / CHECK_SECONDS} `, '-lt 1000 '))
+      return { what: `${file}, ${i === 0 ? 'the WSL' : 'its Windows'}, ${way}${jams ? ', and nobody reads what it says' : ''}`, talk, tell, jams }
+    }))))
+    try {
+      for (const { talk, jams } of tried) talk.child.stdin!.write(`windows on\n${jams ? 'helper long\n' : ''}`)
+      /** The shell that has started each. */
+      const shells = (): Map<number, number> => new Map(execFileSync('ps', ['-axo', 'pgid=,pid='], { encoding: 'utf8' }).split('\n').map((line) => line.trim().split(/\s+/).map(Number)).filter(([, pid]) => existsSync(`${slow}.${pid}`)).map(([group, pid]) => [group!, pid!]))
+      let of = shells()
+      assert.ok(await until(() => (of = shells()).size === tried.length), `${of.size} of ${tried.length} have started`)
+      for (const { talk, tell, jams } of tried) {
+        if (jams) talk.child.stdout!.pause()
+        tell(talk, of.get(talk.child.pid!)!)
+      }
+      const silent = () => tried.filter(({ talk }) => said(of.get(talk.child.pid!)!).length === 0)
+      const still = (): string[] => left(...tried.map(({ talk }) => talk)).filter((line) => line.includes(slow))
+      await until(() => silent().length === 0 || still().length === 0, 50)
+      assert.deepEqual(silent().map(({ what }) => what), [], 'these were killed')
+    } finally {
+      for (const { talk } of tried) talk.end()
+    }
+  })
+
   /** What each of `talks` has running, itself too. */
   function running(talks: Talk[]): string[][] {
     const lines = left(...talks)
@@ -373,12 +409,12 @@ if (SHELLS.length > 0) {
     const text = withPowerShell()(mac ? script : linuxScript(true)).replaceAll(POWERSHELL, hangs)
     // Before it knows which process each thing that it has started is.
     const starts = [...text.matchAll(/&\s+(\w+=\$!)/g)].map((found) => [found[1]!])
-    assert.deepEqual(starts.flat().sort(), mac ? ['job=$!', 'top=$!'] : ['ear=$!', 'job=$!', 'ps=$!'])
+    assert.deepEqual(starts.flat().sort(), mac ? ['job=$!', 'top=$!'] : ['ear=$!', 'end=$!', 'job=$!', 'ps=$!'])
     const told = (places: string[]) => places.reduce((all, place) => (assert.ok(all.includes(place), place), all.replace(place, () => `kill "$me"; ${place}`)), text)
     const tried = SHELLS.flatMap(({ file, sh }) => [...starts, ['wait "$job"', 'kill -9 "$job"']].map((places) => ({ what: `${file}, before ${places.join(' and ')}`, talk: new Talk(sh, told(places), (all) => all.replaceAll(`sleep ${CHECK_SECONDS}`, 'sleep 1')) })))
     const talks = tried.map(({ talk }) => talk)
     try {
-      for (const { child } of talks) child.stdin!.write(`${mac ? 'top 1' : 'windows on'}\n/bin/sleep 600\n`)
+      for (const { child } of talks) child.stdin!.write(`${mac ? 'top 1' : 'windows on\nwindows off'}\n/bin/sleep 600\n`)
       const unended = (): string[] => running(talks).flatMap((own, i) => (talks[i]!.over === null || own.length > 0 ? [tried[i]!.what, ...own] : []))
       assert.ok(await until(() => talks.every(({ over }) => over !== null) && unended().length === 0, 50), unended().join('\n'))
     } finally {
@@ -482,10 +518,10 @@ if (SHELLS.length > 0) {
   // The one thing here that could do harm: with nothing to end, nothing is ended.
   test('what is ended is only what the script started', () => {
     for (const text of [linuxScript(true), windowsScript([]), MAC_SCRIPT]) {
-      const kills = [...text.matchAll(/\bkill\b(.*?)(?:;|'|$)/gm)].map((found) => found[1]!.trim())
+      const kills = [...text.matchAll(/\bkill\b(.*?)(?:;|'| \|\||$)/gm)].map((found) => found[1]!.trim())
       assert.ok(kills.length > 5)
-      for (const what of kills) assert.match(what, /^(-9 |-0 )?"\$(dog|old|job|top|!|me|ps)"$/)
-      assert.ok(text.includes('\ns= me= job= dog= top= ps= told= busy=1\n'))
+      for (const what of kills) assert.match(what, /^(-9 |-0 )?"\$(dog|old|job|top|!|me|ps|ear)"$/)
+      assert.ok(text.includes('\ns= me= job= dog= top= ps= ear= end= told= busy=1\n'))
     }
   })
 }

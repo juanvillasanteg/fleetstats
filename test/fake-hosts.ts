@@ -214,8 +214,8 @@ export function windowsHost(clock: { up: number; slept?: number; name?: string }
 /**
  * A computer with a WSL that can be reached over SSH, and what is running on its Windows. The `helper` questions of the WSL
  * are answered by a PowerShell of its own, and those of the connection that is only for the Windows by `windows`: null is
- * one that hangs. `starts`: how long a PowerShell takes to say that it is ready, in ms, and `ends`: how long the shell of the
- * WSL to end one that it is told to, when it hears nothing else. `clocks`: how long each has been on. `refuses`: what `ssh` says of the connection for the
+ * one that hangs. `starts`: how long a PowerShell takes to say that it is ready, in ms, and `ends`: how long to end once it is
+ * told to, when the shell of the WSL waits for it only to start another. `clocks`: how long each has been on. `refuses`: what `ssh` says of the connection for the
  * Windows, if it does not let it in. `cannot`: the WSL starts no programs of Windows. `dies`: PowerShell ends without a word.
  */
 export function computer(options: { wsl?: Answers; windows?: Answers; starts?: number; ends?: number; refuses?: string; cannot?: boolean; dies?: boolean } = {}) {
@@ -238,6 +238,7 @@ export function computer(options: { wsl?: Answers; windows?: Answers; starts?: n
     opened.push(ssh)
     /** `held`: what it is asked before it has started. */
     let powershell: { stuck: boolean; held: string[] | null } | null = null
+    let ending: Promise<unknown> = Promise.resolve()
     let whose: 'wsl' | 'windows' = 'wsl'
     // The second one while the first is open is the one for the Windows.
     const isSecond = opened.some((one) => one !== ssh && !one.killed)
@@ -275,29 +276,29 @@ export function computer(options: { wsl?: Answers; windows?: Answers; starts?: n
       }
       if (connections[opened.indexOf(ssh)] === undefined) connections[opened.indexOf(ssh)] = whose = script.includes('function FmOs') ? 'windows' : 'wsl'
       if (question === 'windows on') {
-        answer('')
-        if (pc.cannot) return frame('none')
-        const own = (powershell = { stuck: false, held: [] as string[] | null })
-        running.push(whose)
-        counted()
-        setTimeout(() => {
-          if (powershell !== own) return
-          if (pc.dies) {
-            end()
-            return frame('ended')
-          }
-          if (whose === 'windows') say('ready\r\n')
-          const { held } = own
-          own.held = null
-          for (const one of held!) hear(one)
-        }, pc.starts)
-      } else if (question === 'windows off') {
-        if (!powershell) return answer('')
-        end()
-        return new Promise<void>((resolve) => setTimeout(resolve, pc.ends)).then(() => {
-          frame('ended')
+        return ending.then(() => {
           answer('')
+          if (pc.cannot) return frame('none')
+          const own = (powershell = { stuck: false, held: [] as string[] | null })
+          running.push(whose)
+          counted()
+          setTimeout(() => {
+            if (powershell !== own) return
+            if (pc.dies) {
+              end()
+              return frame('ended')
+            }
+            if (whose === 'windows') say('ready\r\n')
+            const { held } = own
+            own.held = null
+            for (const one of held!) hear(one)
+          }, pc.starts)
         })
+      } else if (question === 'windows off') {
+        answer('')
+        if (!powershell) return
+        end()
+        ending = new Promise<void>((resolve) => setTimeout(resolve, pc.ends)).then(() => frame('ended'))
       } else if (question.startsWith('helper ')) {
         answer('')
         if (powershell?.held) powershell.held.push(question)

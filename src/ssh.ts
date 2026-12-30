@@ -727,6 +727,8 @@ export class SshReader implements RemoteReader, HostLink {
     if (this.windows?.isWell) return this.windows.tell(question)
     if (this.helperLostAt !== null) return null
     if (this.isWsl && !this.hasPowerShell) {
+      // Its shell would wait for the one of before to end, with all that a reading asks behind.
+      if (this.ending > 0) return null
       this.hasPowerShell = true
       void this.askNow('windows on')
     }
@@ -749,7 +751,7 @@ export class SshReader implements RemoteReader, HostLink {
   }
 
   /** The PowerShell of its Windows answers, so a WSL does not need its own: it is ended, and what it was asked is asked
-   *  there. If that one fails there is another at once, whatever was wrong with this. */
+   *  there. If that one fails there is another as soon as this has ended, whatever was wrong with it. */
   handOver(): void {
     this.helperLost()
     this.helperLostAt = null

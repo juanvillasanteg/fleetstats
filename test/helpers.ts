@@ -313,7 +313,7 @@ export async function growsTooFast(run: (size: number) => unknown, size: number,
 }
 
 /** False if the process is gone. Signal 0 only asks. */
-export function signal(pid: number, name: 'SIGKILL' | 0): boolean {
+export function signal(pid: number, name: NodeJS.Signals | 0): boolean {
   try {
     return process.kill(pid, name)
   } catch {

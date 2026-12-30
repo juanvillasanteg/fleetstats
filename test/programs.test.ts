@@ -362,6 +362,8 @@ function inShell(script: string): { uses: string[]; odd: string[] } {
     .replace(/\$\(\(.*?\)\)/g, '0')
     .replace(/'(?:[^']|'\\'')*'/g, "''")
     .replace(/^[a-z]+\(\) \{/gm, '{')
+    // It runs what comes after how long it has.
+    .replace(/\btimeout -s KILL \d+ /g, 'timeout; ')
     .replace(/\bfor \w+(?: in [^;\n]*)?/g, '')
     .replace(/\bcase [^\n]*? in\b/g, ';')
     // The patterns of a \`case\`, which end like a subshell does.
@@ -386,7 +388,7 @@ test('what a script uses is found', () => {
   assert.deepEqual(inPowerShell('start-process x; Invoke-CimMethod -ClassName Win32_Process -MethodName Create').uses, ['Create', 'Invoke-CimMethod', 'Win32_Process', 'start-process'])
   assert.deepEqual(inPowerShell('& $x; whoami.exe; iwr y').odd, ['&', '.exe', 'iwr'])
   assert.deepEqual(inJavaScript("ObjC.import('Cocoa'); $.NSTask.launch; Application('Finder')"), { uses: ['Cocoa', 'NSTask'], odd: ['Application'] })
-  assert.deepEqual(inShell(`x=1; ls -l | sort 2>/dev/null && { rm "$x"; }\nif [ "$x" ]; then curl y & fi\ncase $x in\n  a|b) nc z ;;\n  'c '*) $x ;;\nesac\ntrap 'reboot' EXIT\ny=$(whoami)`), { uses: ['curl', 'ls', 'nc', 'reboot', 'rm', 'sort', 'whoami'], odd: ['$x'] })
+  assert.deepEqual(inShell(`x=1; ls -l | sort 2>/dev/null && { rm "$x"; }\nif [ "$x" ]; then curl y & fi\ncase $x in\n  a|b) nc z ;;\n  'c '*) $x ;;\nesac\ntrap 'reboot' EXIT\ny=$(whoami)\ntimeout -s KILL 5 dd`), { uses: ['curl', 'dd', 'ls', 'nc', 'reboot', 'rm', 'sort', 'timeout', 'whoami'], odd: ['$x'] })
 })
 
 // --- what the code could do some other way ------------------------------------------------------
