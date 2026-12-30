@@ -23,9 +23,9 @@
 //
 // That PowerShell comes and goes as it is told (`windows on`, `windows off`), and says when it has ended: a WSL
 // whose Windows is read too gets that from another, on a connection that is only for it (windowsScript,
-// src/ssh-windows.ts), and ends its own once that one answers. When the program of WSL that stands for it here is
-// killed, Windows ends the PowerShell in some 0.1 s, also one that hangs. One whose input is only closed goes on
-// for as long as it hangs.
+// src/ssh-windows.ts), and ends its own once that one answers. It is told to end and has time to: killing the program of WSL
+// that stands for it here can leave a core of that Windows busy for good, when it was just starting (microsoft/WSL#41173, up
+// to 2.7.14), and two threads waiting, when nobody was hearing what it said.
 //
 // It ends when the connection does. A connection that is cut can leave the host waiting for good,
 // so it also ends by itself STAY_SECONDS after it was last told to `stay`.
@@ -73,6 +73,8 @@ export const FIRST_ARGS = ['/usr/bin/env', '-i', '/bin/sh', '-c', `${READ_FIRST}
 export const STAY_SECONDS = 300
 export const CHECK_SECONDS = 30
 const CHECKS = STAY_SECONDS / CHECK_SECONDS
+/** How long PowerShell has to end once it is told to, before it is killed. */
+export const LAST_SECONDS = 10
 
 /** Where the programs are. The last is NixOS's. */
 const PROGRAMS_PATH = '/usr/bin:/bin:/usr/sbin:/sbin:/run/current-system/sw/bin'
@@ -119,7 +121,9 @@ function script(before: string, answers: string, around: string): string {
   return `
 exec 2>/dev/null 3>&1 6<&0 </dev/null
 unset IFS
-s= me= job= dog= top= ps= told= busy=1
+# For what it starts too.
+export PATH=${PROGRAMS_PATH}
+s= me= job= dog= top= told= busy=1
 ${before.trim()}
 answered() { printf '\\n%s %s\\n' "$N" $?; }
 stay() {
@@ -133,7 +137,8 @@ stay() {
       # for, or it would be left as a dead process in a container where nobody takes care of those.
       was=$!
       trap '[ "$!" = "$was" ] || { kill -9 "$!"; wait "$!"; }; exit' TERM
-      exec >/dev/null 3>&- 4>&- 5>&- 6<&- 7>&- 8<&-
+      # But for 8, which is what PowerShell says.
+      exec >/dev/null 3>&- 4>&- 5>&- 6<&- 7>&-
       i=0
       while kill -0 "$me"; do
         # Some shells miss one that comes just as they begin to wait, so it is told more than once.
@@ -144,6 +149,7 @@ stay() {
         i=$((i + 1))
       done
       over
+      leave
     ) &
     echo "$!"
   )
@@ -152,8 +158,11 @@ stay() {
   [ "$old" ] && kill "$old"
 }
 hear() { busy=; [ -z "$told" ] || quit; }
-quit() { told=1; [ "$busy" ] || { trap '' TERM HUP; kill "$dog"; over; exit; }; }
-over() { kill -9 "$top"; kill -9 "$job"; kill -9 "$ps"; }
+quit() { told=1; [ "$busy" ] || { trap '' TERM HUP; kill "$dog"; over; leave; exit; }; }
+over() { kill -9 "$top"; kill -9 "$job"; }
+# What a script that starts PowerShell does with it at the end, and before each question.
+leave() { :; }
+look() { :; }
 serve() {
   me=$(exec /bin/sh -c 'echo $PPID')
   trap '' PIPE
@@ -161,6 +170,7 @@ serve() {
   stay
   while hear; IFS= read -r q <&6; do
     busy=1
+    look
     case $q in
       stay) stay ;;
       ping) ;;
@@ -190,17 +200,22 @@ const GONE = `${FRAME} gone >&3`
 /**
  * Has a script start the PowerShell of a WSL's Windows and end it, with what it is given: `windows on` and `windows
  * off`. It hears its questions through a pipe that the script holds both ends of (Linux lets the end that is missing be
- * opened through /proc), and the script knows which process it is, so it can end one that hangs. What it says comes in
- * frames, through another such pipe, or as it is when the connection is only for it (`alone`): a shell would read it one
- * letter at a time. Then that pipe only tells that it has ended, because nobody else has the end that is written to: it is
- * given it as another number, for some shells do not hand on what they have opened for themselves (mksh).
+ * opened through /proc), and what it says comes through another such pipe to who hands it on (`ear`): in frames, or as it
+ * is when the connection is only for it (`alone`), because a shell reads it one letter at a time. Nobody else has the end
+ * that is written to, so that one also knows when it has ended, and says so: `ended`, in a frame. Never PowerShell
+ * straight to the connection: with one that takes nothing more it could not end.
  *
- * It says `ended` in a frame, once it has; or `none`, where WSL cannot start it: Windows' disk is not at /mnt/c, or the
- * programs of Windows are turned off. The kernel has a list of what starts those of each kind, where one that is on has to
- * be for what begins as they do (`4d5a`). What it is called and what it runs is of each WSL: it is /tools/init in an old one.
+ * It says `none` where WSL cannot start it: Windows' disk is not at /mnt/c, or the programs of Windows are turned off. The
+ * kernel has a list of what starts those of each kind, where one that is on has to be for what begins as they do (`4d5a`).
+ * What it is called and what it runs is of each WSL: it is /tools/init in an old one.
+ *
+ * It is told to end by closing its input (`finish`), and nobody waits: another process hears what it still says until it
+ * is over, and kills it if it is not in time (`last`). Only another PowerShell waits for that (`gone`), and the end of the script
+ * (`leave`), where who hands on what it says may be stuck with a connection that takes nothing more. Once it is over the
+ * script forgets which processes they were (`look`).
  */
 const lent = (args: readonly string[], alone: boolean): string => `
-ear=
+ps= ear= end=
 starts() {
   [ -x ${WSL_POWERSHELL_PATH} ] || return 1
   [ -e /proc/sys/fs/binfmt_misc/register ] || return 0
@@ -208,21 +223,50 @@ starts() {
 }
 start() {
   finish
+  [ -z "$ps" ] || gone
   starts || { ${FRAME} none; return; }
   exec 4>/proc/self/fd/5 7>/proc/self/fd/8
-  ${[WSL_POWERSHELL_PATH, ...args.map(quoted)].join(' ')} <&5 ${alone ? '>&3 9>&7' : '>&7'} 7>&- 3>&- 4>&- 5<&- 6<&- 8<&- & ps=$!
-  { exec 4>&- 5<&- 6<&- 7>&-; ${alone ? 'read -r l <&8' : `while IFS= read -r l <&8; do ${FRAME} "$l"; done`}; ${FRAME} ended; } & ear=$!
+  ${[WSL_POWERSHELL_PATH, ...args.map(quoted)].join(' ')} <&5 >&7 7>&- 3>&- 4>&- 5<&- 6<&- 8<&- & ps=$!
+  ${alone
+    // By another number, because some shells do not hand on what they have opened for themselves (mksh).
+    ? `${FRAME} ended | cat /proc/self/fd/9 - 9<&8 >&3 3>&- 4>&- 5<&- 6<&- 7>&- 8<&-`
+    : `{ exec 4>&- 5<&- 6<&- 7>&-; while IFS= read -r l <&8; do ${FRAME} "$l"; done; ${FRAME} ended; }`} & ear=$!
   exec 7>&-
   stay
 }
 finish() {
   [ "$ps" ] || return 0
+  [ -z "$end" ] || return 0
   exec 4>&-
-  kill -9 "$ps"
+  last & end=$!
+}
+last() {
+  cat <&8 >/dev/null &
+  i=0
+  # Until it is over, and not what it says: it can close that and go on. Not every \`sleep\` knows of less than a second.
+  while kill -0 "$ps"; do
+    [ $i -lt ${LAST_SECONDS * 10} ] || { kill -9 "$ps"; break; }
+    if sleep 0.1; then i=$((i + 1)); else sleep 1; i=$((i + 10)); fi
+  done
+  wait "$!"
+}
+leave() {
+  [ "$ps" ] || return 0
+  kill -9 "$ear"
+  finish
+  wait "$end"
+}
+look() { [ -z "$ps" ] || kill -0 "$ear" || kill -0 "$ps" || gone; }
+gone() {
+  exec 4>&-
+  hear
+  # Either could hear what is of the next one.
+  [ -z "$end" ] || wait "$end"
   wait "$ear"
+  busy=1
   # What it was asked and did not hear is not for the next one.
   while read -r l <&5; do :; done
-  ps=
+  ps= ear= end=
   stay
 }
 : | { exec 5<&0 </dev/null; : | { exec 8<&0 </dev/null >&3; serve; }; }
@@ -280,7 +324,7 @@ function linux(wsl: boolean, answers: string, around: string): string {
   return script(
     `
 ${RUN}
-export LC_ALL=C PATH=${PROGRAMS_PATH}
+export LC_ALL=C
 cd /proc
 escaped=
 ls -db / >/dev/null && escaped=1
@@ -477,7 +521,7 @@ export const MAC_SCRIPT = script(
     `
 ${RUN}
 unset LC_ALL LANG
-export N LC_CTYPE=UTF-8 TZ=UTC PATH=${PROGRAMS_PATH}
+export N LC_CTYPE=UTF-8 TZ=UTC
 cd /
 `,
     `${RUN_ANSWERS}

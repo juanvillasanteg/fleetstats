@@ -560,9 +560,9 @@ export class SshReader implements RemoteReader, HostLink {
   private onTop: ((line: string) => void) | null = null
   /** Its helper is a PowerShell of its Windows, that comes and goes. */
   private lends = false
-  /** It has been told to start, and not to end; and how many before it have been told to, and have not said that they have. */
+  /** It has been told to start, and not to end; and the one before it has been told to, and has not said that it has. */
   private hasPowerShell = false
-  private ending = 0
+  private ending = false
 
   constructor(way: Way, version: string | null, patience: Partial<Patience> = {}) {
     this.way = way
@@ -665,7 +665,7 @@ export class SshReader implements RemoteReader, HostLink {
     connection?.end(why)
     this.helperLost()
     this.hasPowerShell = false
-    this.ending = 0
+    this.ending = false
     this.helperLostAt = null
     this.askWaiting()
     this.host?.disconnected()
@@ -717,9 +717,13 @@ export class SshReader implements RemoteReader, HostLink {
     return this.connection?.hasSpoken(since) === true
   }
 
+  /** It has been left unanswered twice, and is not asked for a while. */
+  private isHeld(topic: string): boolean {
+    return performance.now() < (this.held.get(topic)?.until ?? 0)
+  }
+
   private async askNow(question: string, { needed = false, topic = question, ...options }: Omit<AskOptions, 'when'> = {}): Promise<Answer | null> {
-    const held = this.held.get(topic)
-    if (!this.connection?.started || (!needed && held && performance.now() < held.until)) return null
+    if (!this.connection?.started || (!needed && this.isHeld(topic))) return null
     try {
       const answer = await this.connection.ask(question, { ...options, topic })
       if (answer) this.held.delete(topic)
@@ -754,6 +758,9 @@ export class SshReader implements RemoteReader, HostLink {
     if (this.windows?.isWell) return this.windows.tell(question)
     if (this.helperLostAt !== null) return null
     if (this.lends && !this.hasPowerShell) {
+      // Its shell would wait for the one of before to end, with all that a reading asks behind. And one that is not told to
+      // start would never say that it has ended.
+      if (this.ending || this.isHeld('windows on')) return null
       this.hasPowerShell = true
       void this.askNow('windows on')
     }
@@ -776,13 +783,13 @@ export class SshReader implements RemoteReader, HostLink {
   }
 
   /** The PowerShell of its Windows answers, so a WSL does not need its own: it is ended, and what it was asked is asked
-   *  there. If that one fails there is another at once, whatever was wrong with this. */
+   *  there. If that one fails there is another as soon as this has ended, whatever was wrong with it. */
   handOver(): void {
     this.helperLost()
     this.helperLostAt = null
     if (!this.hasPowerShell) return
     this.hasPowerShell = false
-    this.ending += 1
+    this.ending = true
     void this.askNow('windows off', { needed: true })
   }
 
@@ -793,10 +800,12 @@ export class SshReader implements RemoteReader, HostLink {
   private takeFrame(text: string): void {
     if (text.startsWith('top ')) this.onTop?.(text.slice(4))
     else if (text === 'gone') this.helperLost()
-    else if (this.ending > 0) {
+    else if (this.ending) {
       // Of one that nobody asks any more: it ends before another is started (src/ssh-scripts.ts).
-      if (text === 'ended' || text === 'none') this.ending -= 1
+      if (text === 'ended' || text === 'none') this.ending = false
     } else if (text === 'ended' || text === 'none') {
+      // One that is not there cannot end: a host that goes on saying so would have a question each time.
+      if (!this.hasPowerShell) return
       // By itself, or it could not be started.
       this.hasPowerShell = false
       this.helperLost()

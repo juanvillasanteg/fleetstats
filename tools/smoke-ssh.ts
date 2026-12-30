@@ -402,7 +402,11 @@ const powershells = (): number => onHost().filter((pid) => {
  *  started here without SSH. */
 async function windowsOfThis(): Promise<void> {
   if (!isWslRelease(os.release()) || !existsSync(WSL_POWERSHELL_PATH)) return console.log('     this is not a WSL with its Windows at hand, so no Windows has been read through one')
-  const direct = new PowerShellHost({ platform: 'win32', env: {}, spawn: () => spawn(WSL_POWERSHELL_PATH, [...HOST_FLAGS, WINDOWS_HOST_SCRIPT], { stdio: ['pipe', 'pipe', 'ignore'] }) })
+  const direct = new PowerShellHost({ platform: 'win32', env: {}, spawn: () => {
+    const child = spawn(WSL_POWERSHELL_PATH, [...HOST_FLAGS, WINDOWS_HOST_SCRIPT], { stdio: ['pipe', 'pipe', 'ignore'] })
+    // From a WSL it is told to end and not killed (AGENTS.md).
+    return Object.assign(child, { kill: () => !!child.stdin.end() })
+  } })
   const wsl = connect()
   const windows = windowsReader(wsl)
   let running: number[] = []

@@ -132,6 +132,27 @@ describe('the conversation', () => {
     await assert.rejects(connection.ask('now'), /nobody asked/)
   })
 
+  // What it says could be a reason to ask it something, which is written, kept until it answers, and lets it go on talking.
+  for (const [what, about] of [['Linux host', LINUX], ['WSL', WSL], ['Mac', MAC]] as const) test(`no word of a ${what} has it asked again and again, and one that repeats it is cut`, () => inStoppedTime(async ({ through }) => {
+    for (const word of ['ended', 'none', 'gone', 'ready', 'top Processes: 1', 'cpu 61', 'now 1', '']) {
+      const ssh = new FakeSsh()
+      const reader = sshReader({ alias: 'build-box' }, null, { start: () => ssh.child })
+      let [asked, mark] = [0, '']
+      ssh.host(about, (question, is) => {
+        asked += 1
+        mark = is
+      })
+      const reading = reader.read(true).catch(problemOf)
+      for (let i = 0; i < 100 && asked === 0; i += 1) await flush()
+      const before = asked
+      const many = `\u0001${mark} ${word}\u0002`.repeat(2_000)
+      for (let i = 0; i < 600 && !ssh.killed; i += 1) await ssh.say(many)
+      assert.deepEqual([ssh.killed, asked - before <= 2], [true, true], `${word}: asked ${asked - before} times`)
+      await through(reading)
+      reader.close()
+    }
+  }))
+
   test('ends when a host says too much before it answers', async () => {
     const { ssh, connection } = open()
     await ssh.say('x'.repeat(70_000))

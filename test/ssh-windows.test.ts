@@ -382,8 +382,7 @@ describe('there is one PowerShell there, once it has answered', () => {
     }))
   }
 
-  test('one that the WSL has again at once is not taken for the one that it has just ended', () => inStoppedTime(async (time) => {
-    // Its shell takes a while to end it, as with a disk that is busy.
+  test('while the one that the WSL has told to end is still there it has no other, and no reading waits for that', () => inStoppedTime(async (time) => {
     const from = computer({ ends: 3_000 })
     const it = both(from)
     void it.wsl.read(true, onScreen())
@@ -394,34 +393,44 @@ describe('there is one PowerShell there, once it has answered', () => {
     from.pc.refuses = 'Connection closed by 192.0.2.7 port 22'
     cut(from)
     from.clocks[1]!.up += 60
+    const [at, before] = [performance.now(), from.asked.wsl.length]
     await time.through(it.wsl.read(true, onScreen()))
+    assert.ok(performance.now() - at < 1_000, `${performance.now() - at} ms`)
     await time.pass(5_000)
-    assert.deepEqual(from.running, ['wsl'])
-    const before = from.asked.wsl.length
+    assert.deepEqual(from.running, [])
     from.clocks[1]!.up += 60
     await time.through(it.wsl.read(true, onScreen()))
+    assert.deepEqual(from.running, ['wsl'])
+    await time.pass(1_000)
     assert.ok(from.asked.wsl.slice(before).some((question) => question.startsWith('helper ')), 'it is asked')
     it.close()
   }))
 
-  test('nor is what it says lost when the network brings all that the two have said at once', () => inStoppedTime(async (time) => {
-    const from = computer({ ends: 1_000 })
+  test('one that the WSL is not told to start, because that was left unanswered, is not waited for to end', () => inStoppedTime(async (time) => {
+    const from = computer({ refuses: 'Connection closed by 192.0.2.7 port 22' })
+    const usual = from.pc.wsl
+    from.pc.wsl = (question) => (question === 'windows on' ? null : usual(question))
     const wsl = sshReader(TO, null, { start: from.start }) as SshReader
-    const windows = windowsReader(wsl)
-    await time.through(wsl.read(true, onScreen()))
-    await time.through(windows.read(true, onScreen()))
-    // The one of the WSL has been told to end, and that of the Windows goes.
-    cut(from)
-    const { stdout } = from.opened[0]!
-    const write = stdout.write.bind(stdout)
-    const held: string[] = []
-    stdout.write = ((text: string) => held.push(text) > 0) as typeof stdout.write
-    const answer = wsl.askHelper('temp', 25_000)
-    await time.pass(3_000)
-    assert.ok(held.join('').includes(' ended\u0002') && held.join('').includes(' cpu 61'), 'it has all been said')
-    stdout.write = write
-    write(held.join(''))
-    assert.match(String(await time.through(answer)), /^cpu 61/)
+    const read = (): Promise<unknown> => time.through(wsl.read(true, onScreen()).catch(() => undefined))
+    const ask = (): Promise<string | null> => time.through(wsl.askHelper('temp', 1_000))
+    // Twice, and then not for a while.
+    for (let i = 0; i < 2; i += 1) {
+      await read()
+      await ask()
+      await time.pass(PATIENCE.stuckMs)
+    }
+    from.pc.wsl = usual
+    await read()
+    assert.equal(await ask(), null)
+    // Its Windows answers, and goes.
+    wsl.handOver()
+    // It is read all the time, or the connection would end and all begin anew.
+    for (let passed = 0; passed <= PATIENCE.holdMs; passed += 30_000) {
+      await read()
+      await time.pass(30_000)
+    }
+    assert.equal(from.connections.length, 3)
+    assert.match(String(await ask()), /^cpu 61/)
     wsl.close()
   }))
 
