@@ -39,8 +39,7 @@ function faults(part: string): Promise<{ wrong: string[]; done: string[] }> {
   const own = { used: 0, said: Infinity, giveUp: (): void => undefined }
   return new Promise<void>((resolve, reject) => {
     own.giveUp = () => {
-      // It is also told of its end once it is over.
-      if (!running.has(own)) return
+      if (!running.delete(own)) return
       wrong.push(`${on}: never ends`)
       resolve()
     }
@@ -50,15 +49,16 @@ function faults(part: string): Promise<{ wrong: string[]; done: string[] }> {
     worker.on('exit', own.giveUp)
     worker.on('message', (said: { what: string; wrong?: string; done?: true; over?: true }) => {
       Object.assign(own, { used: 0, said: performance.now() })
-      if (said.over) return resolve()
+      if (said.over) {
+        // Now: where this thread is busy, it is told in the same turn that the other has ended.
+        running.delete(own)
+        return resolve()
+      }
       on = said.what
       if (said.done) done.push(on)
       if (said.wrong) wrong.push(`${on}: ${said.wrong}`)
     })
-  }).finally(() => {
-    running.delete(own)
-    return worker.terminate()
-  }).then(() => ({ wrong, done }))
+  }).finally(() => worker.terminate()).then(() => ({ wrong, done }))
 }
 
 // What each thread writes is handed on here, and there are more of them than Node takes for normal.
