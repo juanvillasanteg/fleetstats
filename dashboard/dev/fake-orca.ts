@@ -2,18 +2,19 @@
 // of samples.ts, and posts new readings at the pace the panel asks for.
 import { CoreRing } from '../../src/core-history.ts'
 import { useOf } from '../../src/history.ts'
-import type { BatteryReading, CliInfo, FleetSnapshot, FleetUpdate, HistoryColumns, MachineView, PackedCores, PowerReading, SshSetup, SshTest, SshTo } from '../../src/model.ts'
+import type { BatteryReading, CliInfo, FleetSnapshot, FleetUpdate, HistoryColumns, MachineView, PackedCores, PowerReading, SshSetup, SshTest, SshTo, WslSetup } from '../../src/model.ts'
 import { thresholdsOf } from '../../src/limits.ts'
 import { isSure } from '../../src/same-host.ts'
 import { readSettings } from '../../src/settings.ts'
 import { givenName } from '../../src/host-label.ts'
 import { addressOf, isSameTo, sshToIn } from '../../src/ssh-to.ts'
-import { renamed } from '../src/data/binding.ts'
+import { renamed, withoutWsl } from '../src/data/binding.ts'
 import { isAdded, windowsNamed } from '../src/model/fleet.ts'
 import { onWindows } from '../src/model/ssh.ts'
+import { withChosen } from '../src/model/wsls.ts'
 import { loadsAt, SixHours } from './six-hours.ts'
 import { fakeSettings } from './settings.ts'
-import { adaptersOf, ALIASES, gpusOf, healthOf, host, KINDS, PROBLEMS, processesFor, SCENES, trafficFor, unread, windowsOf, type Scene } from './samples.ts'
+import { adaptersOf, ALIASES, AS_THEY_COME, gpusOf, healthOf, host, KINDS, PROBLEMS, processesFor, SCENES, trafficFor, unread, windowsOf, withWsls, wslHere, wslsTold, type Scene, type WslIs } from './samples.ts'
 
 /** What comes of trying to connect to a host: it is the one that Orca has, that one and a WSL, it is another, that
  *  cannot be told, nothing yet, or why it cannot be read. */
@@ -45,6 +46,8 @@ export type FakeOptions = {
   /** What comes of trying to connect, and the names there are in the SSH configuration. */
   ssh?: Try
   aliases?: string[]
+  /** How each of the two WSLs of this Windows is, in the scene that has them. */
+  wsls?: readonly WslIs[]
   /** What the settings that Orca keeps say of the temperatures, and what else is in them; and whether it lets them be
    *  changed. */
   fahrenheit?: boolean
@@ -75,13 +78,14 @@ function coresOf({ cpu, history }: MachineView): PackedCores | null {
   return ring.pack()
 }
 
-export function fakeOrca({ scene = 'three', power, every, live = true, old = false, broken, wait, step = 700, ssh = 'same', aliases = ALIASES, fahrenheit = false, settings: kept, refuses, silent, behind = false, opens }: FakeOptions = {}) {
+export function fakeOrca({ scene = 'three', power, every, live = true, old = false, broken, wait, step = 700, ssh = 'same', aliases = ALIASES, wsls = AS_THEY_COME, fahrenheit = false, settings: kept, refuses, silent, behind = false, opens }: FakeOptions = {}) {
   const listeners = new Map<string, Set<(payload: unknown) => void>>()
   /** What the panel asked for, for the tests to look at. */
   const requests: { name: string; input: unknown }[] = []
   /** The pages that Orca was asked to open. */
   const opened: string[] = []
-  let machines: MachineView[] = SCENES[scene](Date.now(), every)
+  let machines: MachineView[] = scene === 'wsls' ? withWsls(wsls, Date.now(), every) : SCENES[scene](Date.now(), every)
+  let told: WslSetup = scene === 'wsls' ? wslsTold(wsls) : { distros: [] }
   if (power) machines = poweredBy(machines, power)
   const sixHours = new SixHours()
   let listed = true
@@ -150,6 +154,26 @@ export function fakeOrca({ scene = 'three', power, every, live = true, old = fal
       setSsh(id, ssh)
     }
     return true
+  }
+  /** As the worker does: one that is chosen is one more host, which is read if it is on. */
+  function setWsl(distro: string, on: boolean): { ok: boolean; id?: string; why?: string } {
+    const at = told.distros.findIndex((one) => one.distro === distro)
+    const { host: chosen, running, gone } = told.distros[at] ?? { gone: true }
+    if (refuses) return { ok: false }
+    if (on && gone) return { ok: false, why: 'gone' }
+    if (on && chosen) return { ok: true, id: chosen }
+    const own = on ? wslHere(at, running ? 'read' : 'off', Date.now(), every) : null
+    machines = own ? [...machines, own] : withoutWsl(machines, distro)
+    told = withChosen(told, distro, own && own.id)!
+    return { ok: true, ...(own && { id: own.id }) }
+  }
+  /** As the worker does: that WSL is the paired one from now on, which is read from here. */
+  function joinWsl({ id, name: _, called, kind: _kind, wsl, ...own }: MachineView, like: string): { ok: boolean; id: string } {
+    const { only: _only, like: _like, ...known } = wsl!
+    machines = machines.filter((machine) => machine.id !== id).map((machine) => (machine.id === like ? { ...machine, basicSince: undefined, ...own, ...(called && { called }), wsl: known } : machine))
+    told = { distros: told.distros.map((one) => (one.host === id ? { ...one, host: like } : one)) }
+    read()
+    return { ok: true, id: like }
   }
   /** As the worker does: from now on it is connected to so, or not any more. */
   function keep(id: string | null, to: SshTo | null, called = '', windows = false): { ok: boolean } {
@@ -277,7 +301,7 @@ export function fakeOrca({ scene = 'three', power, every, live = true, old = fal
   /** The first answer of something that takes as long as the worker is told to. */
   const slow = (): Promise<void> => (wait === 'always' ? new Promise(() => {}) : pass(wait! * 1_000))
   /** What there is before Orca has said which hosts it has. */
-  const own = ({ kind, ssh }: MachineView): boolean => kind === 'local' || ssh?.only === true
+  const own = ({ kind, ssh, wsl }: MachineView): boolean => kind === 'local' || ssh?.only === true || wsl?.only === true
   /** The worker as it starts: this computer first, then the others once Orca has said which it has,
    *  and the readings of each a moment later. */
   async function start(): Promise<void> {
@@ -376,6 +400,8 @@ export function fakeOrca({ scene = 'three', power, every, live = true, old = fal
           return name === 'fleet.testSsh' ? test(id, to) : Promise.resolve(keep(id, to, called, windows))
         }
         if (name === 'fleet.joinSsh') {
+          const its = machines.find((machine) => machine.id === id)
+          if (its?.wsl?.like && !refuses) return Promise.resolve(joinWsl(its, its.wsl.like))
           const like = sshOf(id!)?.like
           if (like && !names.has(like)) call(like, names.get(id!))
           return Promise.resolve(like ? { ...keep(id, null), id: like } : { ok: false })
@@ -384,6 +410,13 @@ export function fakeOrca({ scene = 'three', power, every, live = true, old = fal
           const ok = showWindows(id!, on === true)
           if (ok) read()
           return Promise.resolve({ ok })
+        }
+        if (name === 'fleet.wsls' && !old) return Promise.resolve(structuredClone(told))
+        if (name === 'fleet.setWsl' && !old) {
+          const { distro } = input as { distro: string }
+          const done = setWsl(distro, on === true)
+          if (done.ok) read()
+          return Promise.resolve(done)
         }
         if (name === 'fleet.removeSsh') return Promise.resolve(keep(id, null))
         if (name === 'fleet.retry') return Promise.resolve({ ok: true })
@@ -402,6 +435,10 @@ export function fakeOrca({ scene = 'three', power, every, live = true, old = fal
     opened,
     requests,
     read,
+    /** What this Windows says of its WSLs from now on, as when the person opens or closes one. */
+    tell(change: (told: WslSetup) => WslSetup): void {
+      told = change(told)
+    },
     /** Changes the hosts from now on: for the tests, a GPU that arrives late or a host that leaves. */
     change(edit: (machines: MachineView[]) => MachineView[]): void {
       machines = edit(machines)

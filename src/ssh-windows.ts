@@ -54,7 +54,6 @@ import { record } from './parse.ts'
 import { LocalSampler, type CpuInfo, type OsSource, type Watched } from './sampler.ts'
 import { ARCH, hostFor, newRun, type WindowsBeside } from './ssh-host.ts'
 import { windowsScript } from './ssh-scripts.ts'
-import { placeOf } from './ssh-to.ts'
 import { Lines, SshFailure, SshReader, type ReadLine, type RemoteReader, type SshConnection } from './ssh.ts'
 import { READ_PC, READ_SYSTEM, windowsAboutIn } from './win-about.ts'
 import { HOST_FLAGS, hostScript, PowerShellHost, type HostChild } from './win-host.ts'
@@ -275,7 +274,7 @@ class WindowsReader implements RemoteReader, WindowsBeside {
     )
     this.connection = connection
     const isOn = (async () => {
-      if (!hostFor(await connection.greeted)?.isWsl) throw new SshFailure('no-windows', 'it is not a WSL')
+      if (!hostFor(await connection.greeted)?.lends) throw new SshFailure('no-windows', 'it is not a WSL')
       connection.start(WINDOWS_SCRIPT)
       connection.tell('windows on')
     })().catch((error: unknown) => connection.end(error instanceof Error ? error : new Error(String(error))))
@@ -306,7 +305,7 @@ class WindowsReader implements RemoteReader, WindowsBeside {
       this.os = { ...os, here }
       // The list last: it is what takes the longest, and the others are waited for only so long.
       const [, table] = await Promise.all([sampler.prepare(watched), processes ? list.publishTable() : null])
-      return this.lines.of(run, { sample: sampler.sample(), table: table ?? (list.isComing ? undefined : null) }, processes, `${placeOf(this.wsl.to)} windows`)
+      return this.lines.of(run, { sample: sampler.sample(), table: table ?? (list.isComing ? undefined : null) }, processes, `${this.wsl.way.place} windows`)
     } catch (error) {
       // One that says nothing of use gives its place to the PowerShell of the WSL, too.
       this.connection?.end(error instanceof Error ? error : new Error(String(error)))

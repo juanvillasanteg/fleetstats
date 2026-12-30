@@ -5,6 +5,8 @@
   import type { System } from '../model/fleet.ts'
   import type { IconName } from './icons.ts'
   export type Item = {
+    /** What it is of, where they come and go while they are on screen: the focus goes with it, and not with its place. */
+    key?: string
     text: string
     /** The same for a screen reader, where the text says too little by itself. */
     spoken?: string
@@ -94,6 +96,14 @@
     // There were several, and there is nothing to choose any more.
     if ((only || disabled) && open) close()
   })
+  $effect.pre(() => {
+    void items
+    if (!open || !root?.contains(document.activeElement)) return
+    // One that goes with the focus leaves it to the button: without it the keys would be for what is behind.
+    void tick().then(() => {
+      if (open && document.activeElement === document.body) button?.focus({ preventScroll: true })
+    })
+  })
   /** The host that it is of, where that is one of several. */
   let host: Element | null = null
   /** It is over everything, so it closes when something comes up over what its button is in. */
@@ -136,7 +146,7 @@
   <button type="button" {id} class={look} bind:this={button} aria-haspopup={only ? undefined : 'menu'} aria-expanded={only ? undefined : open} aria-disabled={disabled || undefined} aria-label={name} {title} onclick={toggle}>{@render children()}</button>
   {#if open}
     <div class="menu {at}" role="menu" tabindex="-1" aria-labelledby={id} popover="manual" onpointerdowncapture={(event) => event.stopPropagation()} {@attach show}>
-      {#each items as item, i (i)}
+      {#each items as item, i (item === 'line' ? `line ${i}` : (item.key ?? i))}
         {#if item === 'line'}
           <hr />
         {:else}

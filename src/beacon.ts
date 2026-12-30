@@ -3,8 +3,8 @@
 //
 // Compatibility: the version stays 1 for as long as fields are only added. A reader ignores keys
 // it does not know, and every key added since Fleet Monitor's first release (`cg`; `mm` in its 1.1;
-// `nw`, `dk`, `gp`, `bt` and `pl` in 1.2; `wm` in 1.3; `fv` in 1.4; `sw`, `pw`, `sp`, `cs`, `ab`, `td`, `gx`, `k` and
-// `rs` in `gp`, `s` in `pw` and `f` in `mm` here) is optional, so a machine that runs any Fleet Monitor is read too.
+// `nw`, `dk`, `gp`, `bt` and `pl` in 1.2; `wm` in 1.3; `fv` in 1.4; `sw`, `pw`, `sp`, `cs`, `ab`, `td`, `gx`, `wi`, `k`
+// and `rs` in `gp`, `s` in `pw` and `f` in `mm` here) is optional, so a machine that runs any Fleet Monitor is read too.
 //
 // Any computer paired with this one reads it. What is private to this one is not in a sample, so that it
 // cannot get here: see src/addresses.ts.
@@ -19,6 +19,7 @@ import { DAY_MAX_BYTES } from './daily-traffic.ts'
 import { DAYS_TOLD } from './days.ts'
 import { GPU_NAME_MAX, isInterfaceName, MAX_VOLUMES, plausibleWatts, POWER_MAX_W, TEMP_MAX_C, TEMP_MIN_C, VOLUME_NAME_MAX } from './mac-system.ts'
 import type { About, BatteryReading, BatteryWear, BeaconRecord, CoreGroup, DayTotals, DiskReading, GpuReading, LocalSample, MacMemory, MacSystem, MemoryKind, MemoryKit, NetReading, OtherGpu, PowerReading, PressureLevel, SpeedReading, TempReading, VolumeReading, WinMemory } from './model.ts'
+import { isWslId } from './wsl-id.ts'
 
 /** Fleet Monitor's own, kept so that a machine that runs it is read as one that runs FleetStats. */
 export const BEACON_PREFIX = 'FLEETMON1 '
@@ -77,6 +78,8 @@ type Wire = {
   ab?: WireAbout
   /** How much it has received and sent each day. See WireTraffic. */
   td?: WireTraffic
+  /** Of a WSL, what tells it from any other (src/wsl-id.ts), in one line of every so many: some 25 characters. */
+  wi?: string
   /** 1 when this copy also writes process lines (publishing on). 2 when it cannot list its
    *  processes at all (a Windows machine whose PowerShell cannot run the reader). */
   pl?: 1 | 2
@@ -701,6 +704,7 @@ export function encodeBeacon(
     ...encodeSystem(sample.system, meta.told?.system),
     ...(sample.about && sample.about !== meta.told?.about && { ab: encodeAbout(sample.about) }),
     ...(meta.traffic ? { td: encodeTraffic(meta.traffic) } : {}),
+    ...(sample.wslId && sample.wslId !== meta.told?.wslId && { wi: sample.wslId }),
     ...(meta.processes === 'unavailable' ? { pl: 2 as const } : meta.processes ? { pl: 1 as const } : {}),
     // A writer that says nothing is a Fleet Monitor before 1.4; one that could not read its version
     // says so
@@ -813,6 +817,7 @@ export function decodeBeacon(line: unknown, loggedAt: number | null = null): Bea
     ...(system ? { system } : {}),
     ...(about ? { about } : {}),
     ...(traffic ? { traffic } : {}),
+    ...(isWslId(w.wi) && { wslId: w.wi }),
     ...(w.pl === 1 ? { publishesProcesses: true } : w.pl === 2 ? { cannotListProcesses: true } : {}),
     // An fv that is not a version comes from a writer that could not read its own.
     ...(isPluginVersion(w.fv) ? { version: w.fv } : w.fv !== undefined ? { versionUnknown: true as const } : {}),
@@ -859,8 +864,8 @@ export function withTold(latest: BeaconRecord | null, records: readonly BeaconRe
   if (!latest) return null
   const run = [before, ...records].filter((one) => one !== null && one.run === latest.run) as BeaconRecord[]
   const last = <T>(of: (one: BeaconRecord) => T | undefined): T | undefined => run.map(of).filter((said) => said !== undefined).at(-1)
-  const [about, traffic, wear] = [last((one) => one.about), last((one) => one.traffic), last((one) => one.system?.battery?.wear)]
-  const whole = { ...latest, ...(about && { about }), ...(traffic && { traffic }) }
+  const [about, traffic, wslId, wear] = [last((one) => one.about), last((one) => one.traffic), last((one) => one.wslId), last((one) => one.system?.battery?.wear)]
+  const whole = { ...latest, ...(about && { about }), ...(traffic && { traffic }), ...(wslId && { wslId }) }
   if (!whole.system?.battery?.present || wear === undefined) return whole
   const { wear: _, ...battery } = whole.system.battery
   return { ...whole, system: { ...whole.system, battery: { ...battery, ...(wear && { wear }) } } }

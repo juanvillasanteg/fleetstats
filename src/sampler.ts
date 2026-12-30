@@ -8,8 +8,10 @@ import type { AboutReader } from './about.ts'
 import { groupsFit } from './core-groups.ts'
 import { cpuNameOf } from './cpu-name.ts'
 import { linuxCpus } from './linux-cpus.ts'
+import { isWslRelease } from './linux-system.ts'
 import type { HeldDiskIo } from './mac-system.ts'
 import type { CoreGroup, LocalSample, MacMemory, MacSystem, NetCount } from './model.ts'
+import { ownWslId } from './wsl-id.ts'
 
 /** A Mac memory reading older than this (two sample intervals and a bit) is not attached. Until
  *  then, a sample whose own read failed carries the last one, marked with its age, so one failed
@@ -62,8 +64,12 @@ export type OsSource = {
   /** How long all the cores together have worked for the system, in ms, from one that does not say it of
    *  each: what `cpus` gives has it in `user` (a Mac over SSH, src/ssh-host.ts). */
   systemTime?(): number
+  /** Of a WSL (src/wsl-id.ts). */
+  wslId?(): string | null
   now(): number
 }
+
+let ownWsl: string | null = null
 
 export const realOs: OsSource = {
   // `os.cpus()` is copied, to be read now: Orca runs the worker in Bun, where it reads nothing until something of
@@ -80,6 +86,8 @@ export const realOs: OsSource = {
   release: () => os.release(),
   availableParallelism: () =>
     typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length,
+  // It is the same for as long as this runs.
+  wslId: () => (ownWsl ??= os.platform() === 'linux' && isWslRelease(os.release()) ? ownWslId() : null),
   now: () => Date.now()
 }
 
@@ -367,6 +375,8 @@ export class LocalSampler {
       if (diskRead && diskRead !== this.diskRead) sample.diskOverMs = diskRead.over
       this.diskRead = diskRead
     }
+    const wslId = src.wslId?.()
+    if (wslId) sample.wslId = wslId
     if (this.about?.value) sample.about = this.about.value
     this.about?.look()
     this.last = sample

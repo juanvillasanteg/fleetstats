@@ -45,6 +45,9 @@ export const en = {
   'state.waiting': 'Waiting',
   'state.connecting': 'Connecting',
   'state.offline': 'Offline',
+  // Of a WSL of this Windows, with which nothing is wrong: it is turned off, or on with nobody using it
+  'state.off': 'Off',
+  'state.unused': 'Not in use',
 
   // A host in one line
   'line.figure': '{part} {value}',
@@ -87,6 +90,8 @@ export const en = {
   'story.neverSeen': 'It has not answered yet.',
   'story.lost': 'It stopped answering {ago} ago, short of memory.',
   'story.stale': 'Its last reading is {ago} old.',
+  'story.off': 'FleetStats never turns it on. It is read again once you use it.',
+  'story.unused': 'Nobody is using it, so FleetStats leaves it alone, for it to turn itself off.',
   'story.ssh': '{problem}.',
   'story.ssh.less': '{problem}, so only what Orca tells is shown.',
   'story.last': 'Last reading: CPU {cpu}, memory {memory}',
@@ -541,6 +546,30 @@ export const en = {
   // Which host of the fleet it is, so that it is shown once
   'windows.twin': 'It is {host}',
   'windows.twin.local': 'It is this computer',
+
+  // The WSLs of this Windows: each in a line under this computer, and among the options of its page
+  'wsl.its': 'Its WSL: {name}',
+  'wsl.show': 'Show its WSL: {name}',
+  'wsl.refused': 'It could not be done. Try again in a moment.',
+  // The same in the list of the hosts, by itself, for a screen reader
+  'wsl.of': 'Show {name}, a WSL of {host}',
+  // What matters of it to who is going to choose it, in one line
+  'wsl.why': 'FleetStats never turns it on, and it can still turn itself off',
+  'wsl.how': 'A WSL of this computer, read from here',
+  // Why it is not read. What is off in it is what WSL calls "interop", which is how it is seen whether somebody is using it
+  'wsl.gone': 'No longer in Windows',
+  'wsl.gone.why': 'It was taken out of Windows, or made a WSL 1, which cannot be read. If you have installed it again, it is another one: choose that one.',
+  'wsl.gone.act': 'Take it out',
+  'wsl.forbidden': 'WSL is not allowed here',
+  'wsl.forbidden.why': 'Whoever manages this computer does not let WSL be used, and only they can change that.',
+  'wsl.noPrograms': 'No Windows programs',
+  'wsl.noPrograms.why': 'Without them FleetStats cannot know whether somebody is using it, and would keep it on for good. So it is not read.',
+  'wsl.noPrograms.file': 'Did you turn them off in it?',
+  'wsl.noPrograms.file.do': 'In its /etc/wsl.conf, under [interop], write enabled=true. Then close it, and open it again in a minute',
+  'wsl.noPrograms.old': 'Is your WSL an old one?',
+  'wsl.noPrograms.old.do': 'Run wsl --update in PowerShell. It closes every WSL',
+  'wsl.broken': 'It does not answer',
+  'wsl.broken.busy': 'Is this computer too busy?',
 
   // The page of a host
   'page.retry': 'Try again now',

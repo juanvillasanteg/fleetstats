@@ -17,6 +17,8 @@ export default {
     'state.connecting': 'подключение',
     'state.online': 'в сети',
     'state.offline': 'не в сети',
+    'state.off': 'выключен',
+    'state.unused': 'не используется',
     'lost.stale': 'показания не поступают',
     'lost.gone': 'не отвечает',
     'unit.seconds': '{n} с',

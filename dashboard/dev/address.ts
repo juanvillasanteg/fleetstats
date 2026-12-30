@@ -32,6 +32,7 @@
 //   try     what comes of trying to connect to it: one of TRIES (fake-orca.ts); with `over=ssh`, that
 //           or a name is tried as it opens
 //   aliases none: the SSH configuration has no names
+//   wsl     in the scene wsls, how each of its two WSLs is, in their order, as in WSL_STATES (samples.ts): `wsl=off&wsl=free`
 //   live=0  no new readings
 //   broken  error or silent: the worker fails, or never answers; never the one of this computer
 //   wait    always, or how many seconds the worker takes to answer as it starts: the panel waits for as
@@ -41,7 +42,7 @@ import { barHosts, barOf, STATUS_BAR, STATUS_BAR_HOSTS, STATUS_BAR_OTHERS, type 
 import { DEFAULTS, loadPrefs, type Prefs } from '../src/data/prefs.ts'
 import { SECTIONS } from '../src/model/settings.ts'
 import { POWERS, TRIES, type FakeOptions, type Power, type Try } from './fake-orca.ts'
-import { SCENES, turnedIn, type Scene } from './samples.ts'
+import { SCENES, turnedIn, WSL_STATES, type Scene, type WslIs } from './samples.ts'
 import { BACKGROUNDS, type Theme } from './themes.ts'
 
 export const WIDTHS = [264, 300, 406, 540] as const
@@ -71,6 +72,8 @@ export type Address = {
   /** Null until it is tried by hand, which then goes well. */
   try: Try | null
   aliases: 'none' | null
+  /** Null for those of the scene. */
+  wsls: WslIs[] | null
   /** The settings that are not as usual, as Orca keeps them. */
   settings: Record<string, unknown>
   refuses: boolean
@@ -105,6 +108,7 @@ export function readAddress(search: string): Address {
   const wait = query.get('wait')
   const background = query.get('background') ?? ''
   const terminal = BACKGROUNDS.get(background)
+  const wsls = query.getAll('wsl').flatMap((one) => WSL_STATES.find((is) => is === one) ?? [])
   const saved = {
     ...Object.fromEntries(query),
     rate: Number(query.get('rate')),
@@ -129,6 +133,7 @@ export function readAddress(search: string): Address {
     write: query.get('write') || null,
     try: TRIES.find((one) => one === tried) ?? null,
     aliases: query.get('aliases') === 'none' ? 'none' : null,
+    wsls: scene === 'wsls' && wsls.length === 2 ? wsls : null,
     settings: {
       ...settingsOf(query.getAll('set')),
       ...(query.get('unit') === 'fahrenheit' && { fahrenheit: true }),
@@ -144,7 +149,7 @@ export function readAddress(search: string): Address {
 }
 
 /** The address that says this. What is as it starts is left out, but for the scene. */
-export function writeAddress({ scene, theme, background, width, height, live, power, broken, wait, over, write, try: tried, aliases, settings, refuses, links, prefs }: Address): string {
+export function writeAddress({ scene, theme, background, width, height, live, power, broken, wait, over, write, try: tried, aliases, wsls, settings, refuses, links, prefs }: Address): string {
   const query = new URLSearchParams({ scene })
   if (background) query.set('background', background)
   else if (theme !== 'dark') query.set('theme', theme)
@@ -176,5 +181,6 @@ export function writeAddress({ scene, theme, background, width, height, live, po
   if (write) query.set('write', write)
   if (tried) query.set('try', tried)
   if (aliases) query.set('aliases', aliases)
+  for (const is of wsls ?? []) query.append('wsl', is)
   return `?${query}`
 }

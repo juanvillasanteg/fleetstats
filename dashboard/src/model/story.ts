@@ -2,6 +2,7 @@
 import type { HealthLevel } from '../../../src/model.ts'
 import { HISTORY_WINDOW_MS } from '../../../src/history.ts'
 import { DEFAULT_MEMORY_RULES } from '../../../src/limits.ts'
+import { restOf } from '../../../src/wsl-rest.ts'
 import { lastsOf, newestIn, type Series } from '../charts/slots.ts'
 import { clock, inWords, lasting, percent } from '../text/figures.ts'
 import { say } from '../text/index.ts'
@@ -89,7 +90,9 @@ export function asideOf(machine: Machine, fleet: Fleet): string {
   if (stale) return say('aside.stale', { ago: lasting(stale) })
   if (online || status === 'connecting') return ''
   if (lost) return say('aside.lost', { ago: lasting(fleet.now - lost.since) })
-  return seen === null ? say('aside.neverSeen') : say('note.ago', { ago: lasting(fleet.now - seen) })
+  // One that rests answers for nothing.
+  if (seen === null) return restOf(machine) ? '' : say('aside.neverSeen')
+  return say('note.ago', { ago: lasting(fleet.now - seen) })
 }
 
 /** How a host is, in a word, and why. */
@@ -109,6 +112,7 @@ function storyOf(machine: Machine, status: Status, fleet: Fleet): string {
   const { now } = fleet
   if (status.level === 'connecting') return say('story.connecting')
   if (status.level === 'waiting') return say('story.waiting')
+  if (status.level === 'off' || status.level === 'unused') return say(`story.${status.level}`)
   if (status.level === 'offline') {
     if (machine.lost) return say('story.lost', { ago: lasting(now - machine.lost.since) })
     const seen = machine.lastSeenAt

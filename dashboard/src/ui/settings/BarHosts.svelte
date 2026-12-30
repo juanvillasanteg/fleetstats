@@ -5,7 +5,7 @@
   import { flushSync, tick } from 'svelte'
   import { SvelteSet } from 'svelte/reactivity'
   import { BAR_NAME_MAX } from '../../../../src/bar-text.ts'
-  import { BUSIEST, withoutHost, type Bar } from '../../../../src/status-bar-shows.ts'
+  import { BUSIEST, onceEach, withoutHost, type Bar } from '../../../../src/status-bar-shows.ts'
   import { addableTo, changed, rowsIn, withHost, type Listed } from '../../model/bar.ts'
   import { ordered } from '../../model/fleet.ts'
   import { say } from '../../text/index.ts'
@@ -20,7 +20,8 @@
 
   let { panel, bar }: { panel: Panel; bar: Bar } = $props()
 
-  const chosen = $derived(bar.hosts)
+  /** What the person changes is what they see: of two that are the same host now, one. */
+  const chosen = $derived(onceEach(bar.hosts, panel.machines))
   const rows = $derived(rowsIn(chosen, panel.machines, panel.listed))
   const addable = $derived(addableTo(chosen, panel.machines))
   const movable = $derived(rows.length > 1)
@@ -48,7 +49,7 @@
     void keep({ hosts: withHost(chosen, one) })
     focusOn(buttonOf(one.id))
   }
-  const itemOf = (one: Listed): Item => ({ text: one.name, ...(one.id === BUSIEST ? { sign: 'gauge' } : { system: one.system }), ...(one.aside && { note: one.aside }), act: () => add(one) })
+  const itemOf = (one: Listed): Item => ({ key: one.id, text: one.name, ...(one.id === BUSIEST ? { sign: 'gauge' } : { system: one.system }), ...(one.aside && { note: one.aside }), act: () => add(one) })
   function remove(id: string): void {
     void keep({ hosts: withoutHost(chosen, id) })
     focusOn(() => adder)

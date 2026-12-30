@@ -17,6 +17,8 @@ export default {
     'state.connecting': 'bağlanıyor',
     'state.online': 'çevrimiçi',
     'state.offline': 'çevrimdışı',
+    'state.off': 'kapalı',
+    'state.unused': 'kullanılmıyor',
     'lost.stale': 'ölçümler kesildi',
     'lost.gone': 'yanıt vermiyor',
     'unit.seconds': '{n} sn',

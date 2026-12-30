@@ -137,6 +137,7 @@ export const PROGRAMS: readonly Program[] = [
       'New-Object', 'Where-Object', 'ForEach-Object', 'ConvertTo-Json', 'Add-Type', 'Get-CimInstance', 'New-CimInstance', 'Invoke-CimMethod', 'Win32_Volume', 'Win32_VideoController', 'Win32_PnPEntity', 'GetDeviceProperties',
       'System.Diagnostics.PerformanceCounter', 'System.Diagnostics.PerformanceCounterCategory', 'System.Diagnostics.CounterSampleCalculator', 'System.Diagnostics.Process',
       'System.Net.NetworkInformation.NetworkInterface', 'System.Net.NetworkInformation.IPGlobalProperties', 'System.Net.IPAddress', 'System.IO.DriveInfo', 'System.IO.DriveType',
+      // The GPUs, and which WSLs there are.
       'Microsoft.Win32.Registry', 'System.Windows.Forms.SystemInformation',
       // How fast the battery charges and what it holds, which the one above does not say, and how many times
       // it has been charged. They are part of Windows, as the rest is, and only that is read of them.
@@ -170,9 +171,21 @@ export const PROGRAMS: readonly Program[] = [
   },
   {
     on: 'Windows',
+    files: ['%SystemRoot%\\System32\\wsl.exe'],
+    asks: [
+      ['--list', '--running', '--quiet'],
+      ['-d', '<WSL>', '-e', '/usr/bin/env', '-i', '/bin/sh', '-c', 'read -r s; eval "$s"; sleep 1']
+    ],
+    // The first says which are on, and turns none on. The second would, so it is only for one that has just been said to be
+    // on, and ends at once if that is no longer so (src/wsl-reader.ts). `<WSL>` is a name that Windows itself has for one of
+    // its own, with no other letters than A to Z, digits, `.`, `_` and `-`.
+    why: 'Only for the WSLs of this computer that you have chosen in the panel, and the first one to show you which there are. The second line is what runs in one: its own shell, with nothing of your environment and with the script it is sent. OVER_SSH, below, says what is in that script. It ends as soon as nobody else is using that WSL, for it to turn itself off.'
+  },
+  {
+    on: 'Windows',
     files: ['%SystemRoot%\\System32\\taskkill.exe'],
     asks: [['/PID', '<process id>', '/T', '/F']],
-    why: "Ends Orca's command when it takes too long to answer, and a connection of `ssh`: the one FleetStats itself started and what that one started, never another process."
+    why: "Ends Orca's command when it takes too long to answer, a connection of `ssh` and a session of `wsl.exe`: the one FleetStats itself started and what that one started, never another process."
   },
 
   // --- Linux ---------------------------------------------------------------------------------
@@ -335,10 +348,10 @@ export const PROGRAMS: readonly Program[] = [
   }
 ]
 
-/** What the script for a host over SSH can run there (src/ssh-scripts.ts). None of it is copied to
+/** What the script for a host over SSH, or for a WSL of this Windows, can run there (src/ssh-scripts.ts). None of it is copied to
  *  the host or changes anything on it. */
 type HostScript = {
-  on: 'Linux' | 'Mac' | 'the Windows of a WSL'
+  on: 'Linux' | 'Mac' | 'the Windows of a WSL' | 'a WSL of this Windows'
   /** The commands in the script, from the system's own folders. Those of the shell itself, such as
    *  `read` and `printf`, start nothing and are not here. */
   uses: readonly string[]
@@ -353,6 +366,11 @@ export const OVER_SSH: readonly HostScript[] = [
     on: 'Linux',
     uses: ['/bin/sh', '/usr/bin/env', '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe', 'awk', 'df', 'grep', 'ip', 'ls', 'lscpu', 'readlink', 'sleep', 'uname'],
     why: "The same figures as on this computer when it runs Linux, from the same files: `grep` and `awk` read them, `ip` says its local addresses, only while the panel shows them, `ls` says whose a process is and the name of what it runs (`readlink` that name, with BusyBox), `df` how full a disk is, `lscpu` the name of an ARM processor, and `sleep` counts the time after which the script ends by itself. PowerShell only in WSL. It can also be asked for the programs of Linux and WSL above, and for no other."
+  },
+  {
+    on: 'a WSL of this Windows',
+    uses: ['/bin/sh', '/usr/bin/env', 'awk', 'df', 'grep', 'ip', 'ls', 'lscpu', 'readlink', 'sleep', 'uname'],
+    why: 'The same as on Linux, and no PowerShell: this Windows gives the figures of the computer itself. Its shell calls itself `fleetstats` while it runs, for another FleetStats not to take it for somebody who is using that WSL.'
   },
   {
     on: 'the Windows of a WSL',

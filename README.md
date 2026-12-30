@@ -84,7 +84,7 @@ The power in all is that of the processor and of every GPU that says its own, an
 
 ### What has been tried, and what has not
 
-- **On real computers**: only Windows and WSL 2, on four of them, one a laptop with a battery and one with an ARM processor, and one Mac with an Intel processor and an AMD GPU. Over SSH, only WSL 2 and, through it, its Windows.
+- **On real computers**: only Windows and WSL 2, on four of them, one a laptop with a battery and one with an ARM processor, and one Mac with an Intel processor and an AMD GPU. Over SSH, only WSL 2 and, through it, its Windows. From its own Windows, two WSLs, both with Ubuntu.
 - **On GitHub's virtual machines**: Macs with Apple silicon, and Linux without WSL, on ARM too. They have no battery, and hardly any has a GPU or a sensor.
 - **With invented data only**: the battery of a Mac or of a laptop with Linux, AMD GPUs on Linux, the base speed of the processor on Linux without WSL, laptops with two GPUs but for the AMD one of that Mac, more than two GPUs, more than three hosts, and [some more](docs/figures.md#what-has-been-tried-and-what-has-not).
 
@@ -102,13 +102,17 @@ It has to connect without asking for anything: with a key, and with the host alr
 
 FleetStats connects only to the hosts you have chosen, with your own `ssh`, and never sees your keys. It copies nothing to the host and changes nothing on it. [More about SSH](docs/ssh.md): what you can write, what it costs, what it does when it cannot connect, and what it runs there.
 
+## The WSLs of this computer
+
+On Windows, the WSLs of this computer can be read too, with nothing to install or set up in them. Open the one you want, and turn on **Its WSL** under this computer in **Settings > Hosts**, or **Show its WSL** in the options of its page. FleetStats never turns one on, and leaves it once nobody else is using it, for it to turn itself off as ever. One that is read over SSH already, or is paired and has the plugin up to date, is shown once. [More about it](docs/wsl.md).
+
 ## Privacy
 
 - **It only looks.** It never changes anything on a host, nor closes a process that it did not start itself.
 - **It reads** the figures above, which computer it is, its local addresses, and the name, id, owner, start time and use of its processes. It also reads the names in your `~/.ssh/config`, to offer them when you add a host. Never the arguments or the environment of a process, nor a serial number.
 - **It sends nothing** to its author or to anyone else, and makes no network requests of its own.
 - **It writes its readings to its own log in Orca**, for paired computers to show this one, with its busiest processes, but never its local addresses or how you connect to a host. Any Orca paired with this computer can read that log, and so can anyone who can run Orca's command line on it. Turn off **Share this computer's readings**, in **Settings**, to stop it: paired computers then see only what Orca itself tells.
-- **It keeps** on this computer your settings, the hosts you read over SSH, with where the key is if you write it, the names you give to any host, how much was received and sent each day, and which disks an alert has told of, without their names. The history is only in memory, until Orca closes. Uninstalling the plugin deletes it all.
+- **It keeps** on this computer your settings, the hosts you read over SSH, with where the key is if you write it, the WSLs of this computer that you choose, the names you give to any host, how much was received and sent each day, and which disks an alert has told of, without their names. The history is only in memory, until Orca closes. Uninstalling the plugin deletes it all.
 - **It opens GitHub** only when you press **Report a problem** or **Star on GitHub**. The address of a report says your versions of FleetStats and Orca and which system and processor you have, and nothing else.
 
 [More about privacy](docs/privacy.md) has the detail, and [src/programs.ts](src/programs.ts) lists every program it runs and what it asks of each.

@@ -66,6 +66,8 @@ export type FleetBinding = {
   watchTraffic(id: string, intervalMs: number, listener: (traffic: DayTotals | null) => void): () => void
   /** The same with its local addresses; none where they are not known. */
   watchAdapters(id: string, intervalMs: number, listener: (adapters: Adapter[]) => void): () => void
+  /** The same with what `ask` asks. `isWanted`: when, if it is not only while the panel is visible. */
+  watch<T>(ask: () => Promise<T>, intervalMs: number, listener: (answer: T) => void, isWanted?: () => boolean): () => void
   /** What each core of one machine has done in the last half hour; null where it is not kept. */
   cores(id: string): Promise<PackedCores | null>
   /** How busy each of its GPUs but the first has been in the same time; null where there is none. */
@@ -159,6 +161,14 @@ export const withWindows = (machines: readonly MachineView[], id: string, on: bo
     if (machine.id !== id || !machine.ssh) return machine
     const { windows = '', ...ssh } = machine.ssh
     return { ...machine, ssh: on ? { ...ssh, windows } : ssh }
+  })
+
+/** The machines once a WSL of this Windows is taken out. One that is in the fleet in another way too goes on there. */
+export const withoutWsl = (machines: readonly MachineView[], distro: string): MachineView[] =>
+  machines.filter(({ wsl }) => !(wsl?.only && wsl.distro === distro)).map((machine) => {
+    if (machine.wsl?.distro !== distro) return machine
+    const { wsl: _, ...rest } = machine
+    return rest
   })
 
 /** What the panel keeps between a snapshot and the posts after it. */
@@ -332,11 +342,11 @@ export function createFleetBinding(orca: FleetOrca, options: FleetBindingOptions
 
   /** Asks for something now and every so often. Never two at once, and not while hidden: it asks again as
    *  the panel comes back. Returns what stops it. */
-  function again<T>(ask: () => Promise<T>, intervalMs: number, listener: (answer: T) => void, isDue = (): boolean => false): () => void {
+  function again<T>(ask: () => Promise<T>, intervalMs: number, listener: (answer: T) => void, { isDue = () => false, isWanted = isVisible }: { isDue?: () => boolean; isWanted?: (() => boolean) | undefined } = {}): () => void {
     let stopped = false
     let inFlight = false
     function next(): void {
-      if (stopped || disposed || inFlight || !isVisible()) return
+      if (stopped || disposed || inFlight || !isWanted()) return
       inFlight = true
       void ask().then((answer) => {
         inFlight = false
@@ -395,7 +405,7 @@ export function createFleetBinding(orca: FleetOrca, options: FleetBindingOptions
       return again(() => processes(id), intervalMs, (answer) => {
         if (answer.state === 'ok') last = answer.takenAt ?? now() + clockOffsetMs
         listener(answer)
-      }, isDue)
+      }, { isDue })
     },
     // What was known is not left there when this time there is no answer: it may not be so any more.
     watchAdapters: (id, intervalMs, listener) =>
@@ -417,6 +427,7 @@ export function createFleetBinding(orca: FleetOrca, options: FleetBindingOptions
         intervalMs,
         listener
       ),
+    watch: (ask, intervalMs, listener, isWanted) => again(ask, intervalMs, listener, { isWanted }),
     subscribe(listener) {
       listeners.add(listener)
       listener(view())

@@ -17,6 +17,8 @@ export default {
     'state.connecting': 'connexion',
     'state.online': 'en ligne',
     'state.offline': 'hors ligne',
+    'state.off': 'éteint',
+    'state.unused': 'inutilisé',
     'lost.stale': 'relevés interrompus',
     'lost.gone': 'ne répond plus',
     'unit.seconds': '{n} s',

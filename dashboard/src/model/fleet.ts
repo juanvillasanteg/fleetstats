@@ -36,14 +36,14 @@ export function nameToKeep(written: string, called: string | undefined, own: str
 /** Which one it is in Orca, of a paired host that goes by another name here; null for any other. `known`: Orca has
  *  said which hosts it has. Until then one that was added over SSH, and is a paired one now, goes by its address. */
 export const inOrca = (machine: MachineView, known: boolean): string | null =>
-  known && machine.kind === 'remote' && !machine.ssh?.only && label(machine) !== machine.name ? say('host.inOrca', { name: machine.name }) : null
+  known && machine.kind === 'remote' && !machine.ssh?.only && !machine.wsl?.only && label(machine) !== machine.name ? say('host.inOrca', { name: machine.name }) : null
 
-type Placed = Pick<MachineView, 'id' | 'host' | 'ssh'>
+type Placed = Pick<MachineView, 'id' | 'host' | 'ssh' | 'wsl'>
 
 /** The Windows computer in the fleet that `machine` is the WSL of, or null: the one that is read through it, the one
- *  that this turned out to be or, for a Linux machine, one of its name, since WSL takes Windows' name. */
+ *  that this turned out to be, this computer if it is one of its own or, for a Linux machine, one of its name, since WSL takes Windows' name. */
 export function parentOf<M extends Placed>(machine: Placed, machines: readonly M[]): M | null {
-  const linked = machines.find(({ id, ssh }) => id === machine.ssh?.windows || (ssh?.wsl !== undefined && ssh.wsl === machine.id))
+  const linked = machines.find(({ id, ssh }) => id === machine.ssh?.windows || id === machine.wsl?.windows || (ssh?.wsl !== undefined && ssh.wsl === machine.id))
   if (linked) return linked
   return machine.host.platform === 'linux' ? windowsNamed(machine.host.hostname, machines) : null
 }
@@ -54,12 +54,22 @@ export const windowsNamed = <M extends Placed>(name: string | null, machines: re
 /** The WSL that a Windows is read through, or null for any other host. */
 export const throughOf = <M extends Placed>(machine: Placed, machines: readonly M[]): M | null => machines.find(({ id }) => id === machine.ssh?.wsl) ?? null
 
-/** Whether the person has added it, and it does not only come with another one: that is a Windows read through its WSL. */
-export const isAdded = ({ ssh }: Pick<MachineView, 'ssh'>): boolean => ssh?.wsl === undefined
+/** Whether it is a WSL of this Windows that is read from here, and not only one that turned out to be another host. */
+export const isWslHere = ({ wsl }: Pick<MachineView, 'wsl'>): boolean => wsl?.problem !== undefined
+
+/** Whether it is this computer that reads it, over SSH or as one of its own WSLs, and no plugin of its own. */
+export const isReadFromHere = (machine: Pick<MachineView, 'ssh' | 'wsl'>): boolean => machine.ssh !== undefined || isWslHere(machine)
+
+/** Whether it is a Windows that is read through its WSL. */
+export const isThrough = ({ ssh }: Pick<MachineView, 'ssh'>): boolean => ssh?.wsl !== undefined
+
+/** Whether the person has added it, and it does not only come with another one: that is a Windows read through its WSL, or
+ *  a WSL that is there for having been chosen under this Windows. */
+export const isAdded = (machine: Pick<MachineView, 'ssh' | 'wsl'>): boolean => !isThrough(machine) && !machine.wsl?.only
 
 /** A host as it begins on the overview: open, or in one line if it only comes with another (`hangs`). */
 export type Begins = { id: string; hangs?: boolean }
-export const beginsOf = (machine: Pick<MachineView, 'id' | 'ssh'>): Begins => ({ id: machine.id, hangs: !isAdded(machine) })
+export const beginsOf = (machine: Pick<MachineView, 'id' | 'ssh' | 'wsl'>): Begins => ({ id: machine.id, hangs: !isAdded(machine) })
 /** Whether it is in one line there: as it begins, until the person turns it (`turned`: the ids of those). */
 export const isInLine = ({ id, hangs = false }: Begins, turned: readonly string[]): boolean => turned.includes(id) !== hangs
 
@@ -290,8 +300,8 @@ export function userAndSystemOf(machine: Machine, { period, now }: Pick<Fleet, '
 export type System = 'mac' | 'windows' | 'linux'
 const SYSTEMS: ReadonlyMap<unknown, System> = new Map([['darwin', 'mac'], ['win32', 'windows'], ['linux', 'linux']])
 /** The system of a host, which goes before its name as an icon; null where it is not known. What is read through a WSL is
- *  its Windows, before anything of it has been read too. */
-export const systemOf = ({ host, ssh }: Pick<MachineView, 'host' | 'ssh'>): System | null => (isAdded({ ssh }) ? (SYSTEMS.get(host.platform) ?? null) : 'windows')
+ *  its Windows, and a WSL of this one has Linux, before anything of them has been read too. */
+export const systemOf = ({ host, ssh, wsl }: Pick<MachineView, 'host' | 'ssh' | 'wsl'>): System | null => (isThrough({ ssh }) ? 'windows' : (SYSTEMS.get(host.platform) ?? (wsl ? 'linux' : null)))
 
 /** That of this computer. */
 export function localSystem(machines: readonly Pick<MachineView, 'kind' | 'host'>[]): System | null {
@@ -302,7 +312,7 @@ export function localSystem(machines: readonly Pick<MachineView, 'kind' | 'host'
 /** What kind of host it is, for beside its name. Of one with nothing else to say, its icon is enough. */
 export function tagOf(machine: MachineView, machines: readonly MachineView[]): string {
   const parent = parentOf(machine, machines)
-  if (!isAdded(machine)) {
+  if (isThrough(machine)) {
     // Orca may not have said yet that it has that one.
     const through = throughOf(machine, machines)
     return through ? say('host.tag.through', { host: label(through) }) : say('host.tag.throughWsl')

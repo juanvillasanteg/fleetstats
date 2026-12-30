@@ -10,7 +10,7 @@ import { moreOf, type Way } from './add.ts'
 import type { Age } from './coming.ts'
 import { isGuest, label, modelName, parentOf, seriesOf, systemOf, tagOf, throughOf, userAndSystemOf, type Fleet, type Machine, type System } from './fleet.ts'
 import type { Read } from './graph.ts'
-import { readingOf, troubleStory } from './ssh.ts'
+import { troubleStory, wrongReading } from './ssh.ts'
 import { isAlarming, isRead, limitOf, memoryOf, statusOf, type Level, type Status } from './status.ts'
 import { asideOf, howOf, lastWords } from './story.ts'
 import { joined, some, type Note } from './view.ts'
@@ -224,7 +224,7 @@ function factsOf(machine: MachineView, disk: Fact | null, graphs: readonly Graph
 export function cardOf(machine: Machine, fleet: Fleet, coming: Age | null = null): Card {
   const status = statusOf(machine)
   const how = howOf(machine, fleet)
-  const trouble = machine.ssh?.problem ? readingOf(machine) : null
+  const trouble = wrongReading(machine)
   const live = isRead(machine)
   const hardware = hardwareOf(machine, fleet.machines)
   const graphs = live ? graphsOf(machine, hardware, fleet) : []

@@ -17,6 +17,8 @@ export default {
     'state.connecting': '連線中',
     'state.online': '線上',
     'state.offline': '離線',
+    'state.off': '已關閉',
+    'state.unused': '未使用',
     'lost.stale': '讀數中斷',
     'lost.gone': '已無回應',
     'unit.seconds': '{n} 秒',

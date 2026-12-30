@@ -2,7 +2,7 @@
 import type { BeaconState, MachineView } from '../../../src/model.ts'
 import { hasNoPlugin } from '../../../src/same-host.ts'
 import { say } from '../text/index.ts'
-import { localSystem } from './fleet.ts'
+import { isWslHere, localSystem } from './fleet.ts'
 import { canSsh, readingOf } from './ssh.ts'
 import { isRead } from './status.ts'
 import type { Line } from './view.ts'
@@ -21,10 +21,10 @@ export type More = { plugin: OnHost; ways: Way[] }
 export const FOUND_OUT_MS = 60_000
 
 /** That there is more to see of a paired host; null of any other, and until that is known: at once if its Orca says
- *  that it has no plugin. One that was set up over SSH says itself what is wrong. */
+ *  that it has no plugin. One that is read from here says itself what is wrong. */
 export function moreOf(machine: MachineView, now: number): More | null {
   const { ssh, basicSince, beacon: { remotePlugin: plugin } } = machine
-  if (ssh || basicSince === undefined || !isRead(machine)) return null
+  if (ssh || isWslHere(machine) || basicSince === undefined || !isRead(machine)) return null
   if (!hasNoPlugin(plugin) && now - basicSince < FOUND_OUT_MS) return null
   // Fleet Monitor is there and its readings do not arrive: FleetStats can be installed beside it.
   const there = plugin === 'other' ? 'absent' : plugin

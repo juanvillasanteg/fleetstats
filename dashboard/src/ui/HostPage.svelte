@@ -3,17 +3,19 @@
   import { setContext } from 'svelte'
   import { fly } from 'svelte/transition'
   import type { MachineView } from '../../../src/model.ts'
+  import { restOf } from '../../../src/wsl-rest.ts'
   import type { Look } from '../charts/plan.ts'
-  import type { Done } from '../data/ssh.ts'
+  import type { WslDone } from '../data/ssh.ts'
   import { moreOf } from '../model/add.ts'
   import { COMING } from '../model/coming.ts'
+  import type { Companion } from '../model/companions.ts'
   import { inOrca, label, ownName, systemOf, tagOf } from '../model/fleet.ts'
   import { cardsOf, type PageCard } from '../model/page.ts'
   import { canSsh, doubtOf, onWindows, troubleOnPage } from '../model/ssh.ts'
   import { isRead, statusOf } from '../model/status.ts'
   import { asideOf, howOf, lastWords } from '../model/story.ts'
   import { joined, type Host } from '../model/view.ts'
-  import { besideOf, connectionOf, windowsChoice } from '../model/windows.ts'
+  import { besideOf, connectionOf } from '../model/windows.ts'
   import { say } from '../text/index.ts'
   import { isCalm } from './drag.ts'
   import Back from './Back.svelte'
@@ -22,7 +24,7 @@
   import Icon from './Icon.svelte'
   import Menu, { type Item } from './Menu.svelte'
   import NameField from './NameField.svelte'
-  import { pauseItem, settingsItem, waysOf } from './options.ts'
+  import { pauseItem, settingsItem, undone, waysOf } from './options.ts'
   import type { Panel } from './panel.svelte.ts'
   import PartCard from './PartCard.svelte'
   import Periods from './Periods.svelte'
@@ -55,6 +57,8 @@
   const connection = $derived(connectionOf(seen, fleet.machines))
   let retrying = $state(false)
   const trouble = $derived(troubleOnPage(seen, { now, windows: onWindows(fleet.machines) }))
+  /** Nothing is wrong with it, and there is nothing of it to read. */
+  const rest = $derived(restOf(seen))
   const doubt = $derived(trouble ? null : doubtOf(seen, fleet.machines))
   const ways = $derived(moreOf(seen, now)?.ways)
 
@@ -63,7 +67,7 @@
     'line',
     ...panel.machines.map((other): Item => {
       const { level, alarm } = statusOf(other)
-      return { text: label(other), system: systemOf(other), detail: tagOf(other, panel.machines), note: say(`state.${level}`), red: alarm, on: other.id === machine.id, act: () => panel.open({ page: other.id }) }
+      return { key: other.id, text: label(other), system: systemOf(other), detail: tagOf(other, panel.machines), note: say(`state.${level}`), red: alarm, on: other.id === machine.id, act: () => panel.open({ page: other.id }) }
     })
   ])
   /** The host whose name is being written, in the place of its title. */
@@ -73,27 +77,48 @@
     naming = null
     if (focused) more?.focus({ preventScroll: true })
   }
-  const windows = $derived(windowsChoice(machine, panel.machines, panel.asked))
-  /** What was chosen the last time for the Windows of a host, if it was not done, and why, until its options are opened again. */
-  let undone = $state.raw<{ host: string; on: boolean; why: Exclude<Done, 'done'> } | null>(null)
+  const companions = $derived(panel.companionsOf(machine))
+  /** What is turned on or off by its own switch, or taken out on its page. */
+  type Shown = Pick<Companion, 'key' | 'system'>
+  /** Which of those of a host was turned on or off the last time, if that was not done, and why, until its options are opened
+   *  again or something else is. */
+  let failed = $state.raw<{ host: string; one: Shown; on: boolean; why: Exclude<WslDone, 'done'> } | null>(null)
   let choosing = $state(false)
   $effect(() => {
-    if (choosing) undone = null
+    if (choosing) failed = null
   })
-  async function showWindows(on: boolean): Promise<void> {
+  /** Only while they are on screen. */
+  const lists = $derived(choosing && machine.kind === 'local' && panel.windows)
+  $effect(() => (lists ? panel.listWsls() : undefined))
+  async function show(one: Shown, on: boolean): Promise<void> {
     const host = machine.id
-    const why = await panel.showWindows(host, on)
-    if (why !== 'done') undone = { host, on, why }
+    failed = null
+    const why = await panel.show(one, on)
+    if (why !== 'done') failed = { host, one, on, why }
   }
   /** Nothing of what is so by now, however long that took to be said. */
-  const refused = $derived(undone?.host === machine.id && undone.on !== (windows?.on ?? false) ? undone.why : undefined)
-  const options: Item[] = $derived([
+  const refused = $derived.by(() => {
+    if (failed?.host !== machine.id) return undefined
+    const { one, on, why } = failed
+    const isOn = machine.wsl?.distro === one.key || (companions.find(({ key }) => key === one.key)?.on ?? false)
+    return on === isOn ? undefined : (undone(why, one) ?? say('name.refused'))
+  })
+  const shows: Item[] = $derived(companions.map((one) => ({ key: one.key, text: one.option, detail: one.wrong?.text ?? one.note, why: one.why, logo: one.system, on: one.on, act: () => void show(one, !one.on) })))
+  const options: (Item | 'line')[] = $derived([
     { text: say('menu.rename'), icon: 'pencil', act: () => void (naming = machine.id) },
     pauseItem(panel),
     ...(canSsh(machine) ? [{ text: say('menu.ssh'), icon: 'terminal' as const, act: () => panel.connect(machine.id) }] : []),
-    ...(windows ? [{ text: say('windows.show'), detail: windows.note, why: windows.why, logo: 'windows' as const, on: windows.on, act: () => void showWindows(!windows.on) }] : []),
-    settingsItem(panel)
+    ...(machine.kind === 'local' ? [] : shows),
+    settingsItem(panel),
+    // The WSLs of this Windows come a moment after the others, which stay where they are.
+    ...(machine.kind === 'local' && shows.length ? ['line' as const, ...shows] : [])
   ])
+  let removing = $state(false)
+  async function takeOut(distro: string): Promise<void> {
+    removing = true
+    await show({ system: 'linux', key: distro }, false)
+    removing = false
+  }
   async function retry(): Promise<void> {
     retrying = true
     await panel.retry(machine.id)
@@ -122,7 +147,7 @@
         <Menu name={say('menu.host')} items={hosts} at="start" look="pick"><h1 class="cut">{label(seen)}</h1><Icon name="down" /></Menu>
       {/if}
     </div>
-    {#if refused}<p class="muted cut" role="alert">{say(refused === 'lost' ? 'ssh.test.failed' : 'name.refused')}</p>
+    {#if refused}<p class="muted cut" role="alert">{refused}</p>
     {:else}<p class="muted cut">{#if panel.paused}{`${say('fleet.paused')} · `}{/if}<Hint note={how} class={[statusOf(seen).alarm && 'red']} />{#if aside}{` · ${aside}`}{/if}{#if tag}{` · ${tag}`}{/if}</p>{/if}
   </div>
   <!-- Its place is for the name while that is written. -->
@@ -131,14 +156,16 @@
 </header>
 {#key machine.id}
   <main class="scroll" in:fly={step()}>
+    {#if rest}<p class="muted plain">{say(`story.${rest}`)}</p>{/if}
     {#if !live}
       {#if lastWords(seen)}<p class="muted plain">{lastWords(seen)}</p>{/if}
-      {#if !seen.online && !trouble && !coming}<button type="button" class="card retry" disabled={retrying} onclick={retry}>{say(retrying ? 'page.retrying' : 'page.retry')}</button>{/if}
+      {#if !seen.online && !trouble && !coming && rest !== 'off'}<button type="button" class="card retry" disabled={retrying} onclick={retry}>{say(retrying ? 'page.retrying' : 'page.retry')}</button>{/if}
     {/if}
     {#if trouble}
       <SaidCard said={trouble}>
         <div class="acts">
-          <button type="button" class="act" disabled={retrying} onclick={retry}>{say(retrying ? 'page.retrying' : 'page.retry')}</button>
+          {#if trouble.act === 'remove'}<button type="button" class="act" disabled={removing} onclick={() => takeOut(seen.wsl!.distro)}>{say('wsl.gone.act')}</button>
+          {:else}<button type="button" class="act" disabled={retrying} onclick={retry}>{say(retrying ? 'page.retrying' : 'page.retry')}</button>{/if}
           {#if connection !== null}<button type="button" class="act" onclick={() => panel.connect(connection)}>{say('menu.ssh')}</button>{/if}
         </div>
       </SaidCard>

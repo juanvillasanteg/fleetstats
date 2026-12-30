@@ -3,9 +3,11 @@
 // is invented.
 import { mockHost, mountWorker } from 'orca/testing'
 import { encodeBeacon } from '../src/beacon.ts'
-import type { LocalSample, SshProblem } from '../src/model.ts'
+import type { FleetSnapshot, LocalSample, SshProblem } from '../src/model.ts'
 import { startMonitor, type Monitor, type WorkerOrca } from '../src/monitor.ts'
 import { SshFailure } from '../src/ssh.ts'
+import type { SshDeps } from '../src/ssh-hosts.ts'
+import { STATUS_BAR, STATUS_BAR_HOSTS, type BarHost } from '../src/status-bar-shows.ts'
 import { diagnosticsFor, envelope, errorResult, FakeCli, FakeTime, flush, localSample, machineOf, macMemory, okResult, timeoutResult } from './helpers.ts'
 
 export const SEC = 1_000
@@ -13,6 +15,8 @@ export const MIN = 60 * SEC
 const NAMES = { 'env-a': 'studio', 'env-b': 'render-box', 'env-c': 'plain-box' } as const
 type Id = 'local' | keyof typeof NAMES | 'ssh-1'
 export type Item = { visible: boolean; text?: string; tooltip?: string; tone?: string }
+/** The settings with those hosts in the status bar. */
+export const inStatusBar = (...hosts: BarHost[]) => ({ [STATUS_BAR]: 'local', [STATUS_BAR_HOSTS]: hosts })
 /** What is kept of one that was chosen over SSH, which Orca does not have. */
 export const OVER_SSH = { sshHosts: { rev: 1, hosts: { 'ssh-1': { alias: 'db', only: true, name: 'ssh-1' } } } }
 
@@ -133,5 +137,58 @@ export async function fleet({ settings = {}, storage = {}, overSshIs = 'ssh-1', 
     ask: (name: string, input?: unknown): Promise<unknown> => mounted.request(name as 'fleet.snapshot', input as never),
     /** The times of what was asked of a host since `from`. */
     reads: (what: (args: string[]) => boolean, from = 0): number[] => cli.calls.filter(({ args, at }) => at >= from && what(args)).map(({ at }) => at)
+  }
+}
+
+/** A whole worker with a fleet that a test invents: what `cli` and `ssh` say, and `sample` of this computer, on a clock that
+ *  is moved by hand; and what its panel can do. `prepare`: this computer is asked for a reading. */
+export async function mountFleet({ time, cli, ssh, sample, prepare, platform, settings, storage }: Pick<Options, 'settings' | 'storage'> & { time: FakeTime; cli: FakeCli; ssh: SshDeps; sample: () => LocalSample; prepare?: () => void; platform: string }) {
+  let last: LocalSample | null = null
+  let monitor!: Monitor
+  /** The alerts that have been shown. */
+  const shown: { title: string; body: string }[] = []
+  const host = mockHost({
+    settings: settings as never,
+    storage: storage as never,
+    results: { 'notifications.show': ({ title, body }: { title: string; body: string }) => (shown.push({ title, body }), { delivered: true }) }
+  })
+  const mounted = await mountWorker({
+    default: async (orca) => void (monitor = await startMonitor(orca, {
+      now: time.now, setInterval: time.setInterval, clearInterval: time.clearInterval, setTimeout: time.setTimeout, clearTimeout: time.clearTimeout, wall: time.now,
+      ssh,
+      sampler: { ...(prepare && { prepare: async () => prepare() }), sample: () => (last = sample()), latest: () => last },
+      resolveCli: () => ({ path: '/fake/orca', source: 'bundled', tried: [], error: null }), createRunner: () => ({ run: cli.run, stop: () => undefined }),
+      localName: () => 'this one', runId: () => 'cafe01', platform
+    })),
+    deactivate: async () => monitor?.stop()
+  }, { host })
+  const settle = async (): Promise<void> => {
+    for (let i = 0; i < 10; i += 1) await flush()
+  }
+  await settle()
+  const ask = async <T>(what: string, input?: object): Promise<T> => {
+    const answer = (await mounted.request(what as never, input as never)) as T
+    await settle()
+    return answer
+  }
+  const pass = async (ms: number, isOpen: boolean): Promise<void> => {
+    for (let left = ms; left > 0; left -= SEC) {
+      if (isOpen) await ask('fleet.heartbeat')
+      time.advance(SEC)
+      await settle()
+    }
+  }
+  return {
+    host, shown, ask,
+    logs: () => mounted.logs,
+    /** Time passes with the panel open, or closed. */
+    look: (ms: number) => pass(ms, true),
+    wait: (ms: number) => pass(ms, false),
+    ids: async () => (await ask<FleetSnapshot>('fleet.snapshot')).machines.map(({ id }) => id).sort(),
+    state: (id: string) => monitor.poller.stateOf(id),
+    poller: () => monitor.poller,
+    /** What the status bar says. */
+    says: () => (host.callsOf('statusBar.update') as Item[]).at(-1)?.text,
+    end: () => mounted.deactivate()
   }
 }

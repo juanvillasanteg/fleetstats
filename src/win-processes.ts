@@ -36,7 +36,7 @@ import type { WindowsOwners } from './win-owners.ts'
  *  long before it is tried again. */
 export const EMPTY_LIMIT = 5
 export const RETRY_BLOCKED_MS = 60 * 60_000
-/** How long PowerShell has to answer once asked. To start, and the first time, it has longer
+/** How long PowerShell has to answer `proc` once asked. To start, and the first time, it has longer
  *  (HOST_START_MS and HOST_FIRST_RUN_MS in src/win-host.ts). A caller waits TABLE_DEADLINE_MS at most, whatever this comes to. */
 const PROC_TIMEOUT_MS = 10_000
 /** How long a caller waits in all, the time behind other requests included: under the panel's own
@@ -45,7 +45,7 @@ const PROC_TIMEOUT_MS = 10_000
  *  here, and read all the same for the next caller. */
 export const TABLE_DEADLINE_MS = 8_000
 /** The counters count in units of 100 ns. */
-const TICKS_PER_MS = 10_000
+export const TICKS_PER_MS = 10_000
 const TICKS_PER_SECOND = 10_000_000
 /** Two readings closer than this give no CPU %. */
 const MIN_CPU_WINDOW_MS = 500
@@ -247,6 +247,15 @@ export class WindowsProcessSampler {
     return this.tableNow()
   }
 
+  /** The processes as they were no longer than `maxMs` ago, for who needs no table: whose they are is not looked for, and
+   *  what each uses of the processor goes on being worked out between the readings that are for one. Null when there is no
+   *  list, and nothing is asked while it cannot be read here. */
+  async recent(maxMs: number): Promise<WindowsProcessReading | null> {
+    if (!this.supported || this.unavailable()) return null
+    const { current } = this
+    return current && this.mono() - current.at <= maxMs ? current : this.ask()
+  }
+
   /** The newest table read, without reading anything. */
   latestTable(): ProcessTable | null {
     return this.table?.table ?? null
@@ -325,33 +334,39 @@ export class WindowsProcessSampler {
     }
   }
 
-  /** One `proc` request, shared by every caller while it runs. */
+  /** What PowerShell answers to one `proc`; null when that is no list. */
+  private async ask(): Promise<WindowsProcessReading | null> {
+    let answer: ProcAnswer | null = null
+    let answered = false
+    try {
+      // `ask` where the host has it: only a reading PowerShell answered counts below.
+      const result = this.host.ask ? await this.host.ask('proc', PROC_TIMEOUT_MS) : { answered: true, value: await this.host.request('proc', PROC_TIMEOUT_MS) }
+      answered = result.answered
+      answer = parseProcAnswer(result.value)
+    } catch {
+      answer = null
+    }
+    if (!answer || answer.rows.length === 0) {
+      this.failed = true
+      // PowerShell answered, and had no list: that is the counters. A request that was never
+      // asked (PowerShell pausing before a restart) or went with a killed process says nothing.
+      if (answered) {
+        this.empty += 1
+        if (this.empty >= EMPTY_LIMIT) this.blockedUntil = this.mono() + RETRY_BLOCKED_MS
+      }
+      return null
+    }
+    this.failed = false
+    this.empty = 0
+    this.blockedUntil = Number.NEGATIVE_INFINITY
+    return { ...answer, at: this.mono(), wallAt: this.wall() }
+  }
+
+  /** One reading for a table, shared by every caller while it runs. */
   private read(): Promise<WindowsProcessReading | null> {
     this.reading ??= (async () => {
-      let answer: ProcAnswer | null = null
-      let answered = false
-      try {
-        // `ask` where the host has it: only a reading PowerShell answered counts below.
-        const result = this.host.ask ? await this.host.ask('proc', PROC_TIMEOUT_MS) : { answered: true, value: await this.host.request('proc', PROC_TIMEOUT_MS) }
-        answered = result.answered
-        answer = parseProcAnswer(result.value)
-      } catch {
-        answer = null
-      }
-      if (!answer || answer.rows.length === 0) {
-        this.failed = true
-        // PowerShell answered, and had no list: that is the counters. A request that was never
-        // asked (PowerShell pausing before a restart) or went with a killed process says nothing.
-        if (answered) {
-          this.empty += 1
-          if (this.empty >= EMPTY_LIMIT) this.blockedUntil = this.mono() + RETRY_BLOCKED_MS
-        }
-        return null
-      }
-      this.failed = false
-      this.empty = 0
-      this.blockedUntil = Number.NEGATIVE_INFINITY
-      const reading: WindowsProcessReading = { ...answer, at: this.mono(), wallAt: this.wall() }
+      const reading = await this.ask()
+      if (!reading) return null
       this.previous = this.current
       this.current = reading
       // The table, owners included, before the read is over: a caller that comes while the owners

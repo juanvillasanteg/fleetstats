@@ -8,7 +8,7 @@
   import { SECTIONS } from '../src/model/settings.ts'
   import { capital, say } from '../src/text/index.ts'
   import Segments from '../src/ui/Segments.svelte'
-  import { turnedIn } from './samples.ts'
+  import { AS_THEY_COME, turnedIn, WSL_STATES, type WslIs } from './samples.ts'
   import { TRIES } from './fake-orca.ts'
   import { HEIGHTS, OVER, readAddress, WIDTHS, writeAddress, type Address } from './address.ts'
   import type { StatusBarView } from '../../src/status-bar.ts'
@@ -29,6 +29,7 @@
     wsl: 'WSL, with its Windows and without',
     computers: 'Computers with two systems',
     windows: 'The Windows of a WSL over SSH',
+    wsls: 'This Windows and its two WSLs',
     lines: 'Ten, each in one line',
     linux: 'Windows and two Linux',
     sparse: 'With little to show',
@@ -92,8 +93,14 @@
   }
   function gather(scene: Address['scene']): void {
     shown.scene = scene
+    shown.wsls = null
     if (scene === 'real') shown.broken = shown.wait = undefined
     Object.assign(shown.prefs, { page: null, panel: null, order: [], turned: turnedIn(scene) } satisfies Partial<Prefs>)
+    restart()
+  }
+  const wsls = $derived(shown.wsls ?? AS_THEY_COME)
+  function rest(which: number, is: WslIs): void {
+    shown.wsls = wsls.map((one, i) => (i === which ? is : one))
     restart()
   }
   function fail(how: string): void {
@@ -125,6 +132,15 @@
       {#each Object.entries(SCENES) as [scene, name] (scene)}<option value={scene}>{name}</option>{/each}
     </select>
   </label>
+  {#if shown.scene === 'wsls'}
+    {#each ['Ubuntu', 'Debian'] as name, i (name)}
+      <label>{name}
+        <select value={wsls[i]} onchange={(event) => rest(i, event.currentTarget.value as WslIs)}>
+          {#each WSL_STATES as is (is)}<option value={is}>{is}</option>{/each}
+        </select>
+      </label>
+    {/each}
+  {/if}
   <label>Page
     <select value={host} disabled={!hosts.length} onchange={(event) => visit(event.currentTarget.value)}>
       <option value="">Overview</option>

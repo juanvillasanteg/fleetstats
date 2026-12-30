@@ -123,6 +123,9 @@ export function isEnvironmentId(id: unknown): id is string {
   return typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id)
 }
 
+/** An id of 128 bits as systems write them, in small letters. */
+export const isUuid = (id: unknown): id is string => typeof id === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)
+
 export type PlainJson = null | boolean | number | string | PlainJson[] | { [key: string]: PlainJson }
 
 const MAX_DEPTH = 32

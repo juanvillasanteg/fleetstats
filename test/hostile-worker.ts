@@ -26,16 +26,19 @@ import { encodeProcessLine } from '../src/process-line.ts'
 import { oneLineName, parseCpuTime, parsePs, parseTopMem, parseTopSample, processName } from '../src/processes.ts'
 import { readSettings } from '../src/settings.ts'
 import * as host from '../src/ssh-host.ts'
-import { PATIENCE, SshConnection, sshReader } from '../src/ssh.ts'
+import { PATIENCE, SshConnection, sshReader, type RemoteReader } from '../src/ssh.ts'
 import { parseOnce as parseWindowsOnce, parseOs, windowsReader } from '../src/ssh-windows.ts'
 import { parseWindowsAbout } from '../src/win-about.ts'
 import { HOST_START_MS, PowerShellHost } from '../src/win-host.ts'
 import { parseProcAnswer, windowsProcessName } from '../src/win-processes.ts'
 import * as win from '../src/win-system.ts'
-import { computer, FakeSsh, INTEL_MAC, intelMacHost, LINUX, LINUX_MODULES, linuxHost, type Answers, linuxNow, MAC, MAC_MEMORY, macHost, macModules, pieceOf, reading, windowsHost, WSL } from './fake-hosts.ts'
+import { parseDistros, parseRunning } from '../src/wsl.ts'
+import { wslIdOf } from '../src/wsl-id.ts'
+import { ageIn } from '../src/wsl-reader.ts'
+import { computer, FakeSsh, guestReading, INTEL_MAC, intelMacHost, LINUX, LINUX_MODULES, linuxHost, type Answers, linuxNow, MAC, MAC_MEMORY, macHost, macModules, pieceOf, reading, windowsHost, WSL } from './fake-hosts.ts'
 import { diagnosticsFor, envelope, FakeCli, FakeTime, fixtureText, growsTooFast, inStoppedTime, isEnvList, localSample, macMemory, machineOf, okResult, onScreen } from './helpers.ts'
 
-type Part = 'parsers' | 'more parsers' | 'connection' | 'times' | 'linux' | 'wsl' | 'windows' | 'mac' | 'intel mac'
+type Part = 'parsers' | 'more parsers' | 'connection' | 'times' | 'linux' | 'wsl' | 'windows' | 'guest' | 'mac' | 'intel mac'
 const part = workerData as Part
 /** What it is on now; and at the end, or in the middle, what is wrong with it if something is. */
 const tell = (what: string, wrong?: string): void => parentPort!.postMessage({ what, wrong })
@@ -133,7 +136,11 @@ const PARSERS: Record<string, [sample: string, read: (text: string) => unknown]>
   modelOf: ['Example Technology Co., Ltd. 0x80CE', (text) => modelOf({ maker: text, product: text, version: text, boardMaker: text, board: text, enclosure: text })],
   saidOf: ['To be filled by O.E.M.', (text) => [saidOf(text, 64), makerOf(text), memoryTypeOf(text), isBuiltIn(null, text)]],
   parseIpAddr: [linuxSays('addresses'), parseIpAddr],
-  parseNwi: [macSays('/usr/sbin/scutil --nwi'), parseNwi]
+  parseNwi: [macSays('/usr/sbin/scutil --nwi'), parseNwi],
+  parseRunning: ['Ubuntu\r\nDebian-12\r\n', parseRunning],
+  parseDistros: ['Ubuntu-24.04', (text) => parseDistros([{ i: text, n: 'x', f: 8, s: 1 }, { i: '{6f0f4e8a-0000-4000-8000-000000000001}', n: text, f: 8, s: 1 }])],
+  ageIn: [linuxSays('born'), (text) => ageIn({ text, status: 0 })],
+  wslIdOf: ['0b0f4e8a-0000-4000-8000-00000000b007', (text) => [wslIdOf(text, 'pid:[4000000007]'), wslIdOf('0b0f4e8a-0000-4000-8000-00000000b007', text)]]
 }
 
 /** `sample` with a long run of something at each place where one kind of letter gives way to
@@ -226,10 +233,10 @@ const ANSWERS: Record<string, (size: number) => string | null> = {
 
 /** Every question of a kind of host answered with each of those, and the rest as it should be:
  *  whatever comes, a reading ends, and its addresses, and one of another host does not wait for it. */
-async function hostile(kind: string, about: string, make: (over: Record<string, string | null>) => { asked: string[]; answers: Answers }): Promise<void> {
+async function hostile(kind: string, about: string, make: (over: Record<string, string | null>) => { asked: string[]; answers: Answers }, read: (answers: Answers, about: string) => { reader: RemoteReader } = reading): Promise<void> {
   await inStoppedTime(async ({ pass }) => {
     const usual = make({})
-    const once = reading(usual.answers, about)
+    const once = read(usual.answers, about)
     await Promise.all([once.reader.read(true, onScreen()).then(() => once.reader.adapters()), pass(1_000)])
     once.reader.close()
     // A program with what it is asked, and of anything else its first word.
@@ -242,7 +249,7 @@ async function hostile(kind: string, about: string, make: (over: Record<string, 
       done(what, await growsTooFast(async (size) => {
         const readers = Object.values(ANSWERS).map((answer) => {
           const text = answer(size)
-          return reading(make({ [question]: question.startsWith('helper') && text !== null ? `\u0001${text.replaceAll('\n', ' ')}` : text }).answers, about).reader
+          return read(make({ [question]: question.startsWith('helper') && text !== null ? `\u0001${text.replaceAll('\n', ' ')}` : text }).answers, about).reader
         })
         const well = reading(linuxHost({ up: 1_000 }).answers).reader
         let left = readers.length
@@ -447,6 +454,7 @@ const parts: Record<Part, () => Promise<void>> = {
   // With no sensor of its own, so that its Windows is asked for the temperature.
   wsl: () => hostile('WSL', WSL, (over) => linuxHost({ up: 1_000 }, { temp: '', ...over })),
   windows: hostileWindows,
+  guest: () => hostile('a WSL of this Windows', WSL, (over) => linuxHost({ up: 1_000 }, over), guestReading),
   mac: () => hostile('a Mac', MAC, (over) => macHost(undefined, over)),
   'intel mac': () => hostile('a Mac with Intel', INTEL_MAC, (over) => intelMacHost(undefined, over))
 }

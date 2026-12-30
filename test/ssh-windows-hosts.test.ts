@@ -1,20 +1,18 @@
 // The Windows of a WSL as one more host of the fleet (src/ssh-hosts.ts, src/poller.ts): only for who asks for it, with an
 // id and everything else of its own, gone when its WSL is, and never there twice. What is read of it is in
 // ssh-windows.test.ts. The whole worker runs here, with invented hosts, by a clock that is moved on.
-import { assert, describe, mockHost, mountWorker, test } from 'orca/testing'
+import { assert, describe, test } from 'orca/testing'
 import { encodeBeacon } from '../src/beacon.ts'
 import type { FleetSnapshot, LocalSample, SshProblem, SshSetup } from '../src/model.ts'
-import { startMonitor, type Monitor } from '../src/monitor.ts'
 import { TWIN_HOLD_MS, TWIN_LOOK_MS } from '../src/poller.ts'
 import { SshFailure, type RemoteReader } from '../src/ssh.ts'
 import { SshHosts } from '../src/ssh-hosts.ts'
-import { STATUS_BAR, STATUS_BAR_HOSTS, type BarHost } from '../src/status-bar-shows.ts'
-import { diagnosticsFor, envelope, errorResult, FakeCli, fakeStore, FakeTime, flush, isEnvList, localSample, machineOf, okResult } from './helpers.ts'
+import { STATUS_BAR_HOSTS, type BarHost } from '../src/status-bar-shows.ts'
+import { inStatusBar, MIN, mountFleet, SEC } from './fleet.ts'
+import { diagnosticsFor, envelope, errorResult, FakeCli, fakeStore, FakeTime, isEnvList, localSample, machineOf, okResult } from './helpers.ts'
 
 const GB = 1e9
 const GIB = 2 ** 30
-const SEC = 1_000
-const MIN = 60 * SEC
 const WSL_RELEASE = '6.6.0-microsoft-standard-WSL2'
 
 /** What a host says of itself. `since`: how long before the start of the test it was turned on. */
@@ -35,7 +33,6 @@ async function fleet({ on = true, local = {}, paired = null, plugin = true, cloc
   const problem: { wsl: SshProblem | null; windows: SshProblem | null } = { wsl: wrong, windows: null }
   const net = { wsl: 0, windows: 0 }
   const done: string[] = []
-  const shown: { title: string; body: string }[] = []
   const sampleOf = ({ hostname, platform, release, cores, memory, since, free }: Is): LocalSample => {
     const disk = { readBytesPerSec: 0, writeBytesPerSec: 0, totalBytes: 1_000 * GB, usedBytes: (1_000 - free) * GB }
     return localSample({ t: time.now(), hostname, platform, release, cores, uptimeSec: Math.round((time.now() - start + since) / 1_000), memory: { total: memory * GIB, free: memory * GIB / 2 }, cpu: { total: 10, perCore: Array.from({ length: cores }, () => 10) }, system: { net: null, disk, gpu: null, battery: null } })
@@ -72,49 +69,16 @@ async function fleet({ on = true, local = {}, paired = null, plugin = true, cloc
     }
     return okResult(envelope(null))
   })
-  let last: LocalSample | null = null
-  let monitor!: Monitor
-  const host = mockHost({
-    settings: settings as never,
-    storage: { sshHosts: { rev: 1, hosts: { 'ssh-wsl': { alias: 'build-box', only: true, name: 'desk', ...(on && { windows: 'ssh-win' }) } } }, ...storage } as never,
-    results: { 'notifications.show': ({ title, body }: { title: string; body: string }) => (shown.push({ title, body }), { delivered: true }) }
+  const mounted = await mountFleet({
+    time, cli, settings, platform: is.local.platform, sample: () => sampleOf(is.local),
+    storage: { sshHosts: { rev: 1, hosts: { 'ssh-wsl': { alias: 'build-box', only: true, name: 'desk', ...(on && { windows: 'ssh-win' }) } } }, ...storage },
+    ssh: { reader: () => reader('wsl'), aliases: async () => ['build-box'], before: () => null, windowsReader: () => reader('windows') }
   })
-  const mounted = await mountWorker({
-    default: async (orca) => void (monitor = await startMonitor(orca, {
-      now: time.now, setInterval: time.setInterval, clearInterval: time.clearInterval, setTimeout: time.setTimeout, clearTimeout: time.clearTimeout, wall: time.now,
-      ssh: { reader: () => reader('wsl'), aliases: async () => ['build-box'], before: () => null, windowsReader: () => reader('windows') },
-      sampler: { sample: () => (last = sampleOf(is.local)), latest: () => last },
-      resolveCli: () => ({ path: '/fake/orca', source: 'bundled', tried: [], error: null }), createRunner: () => ({ run: cli.run, stop: () => undefined }),
-      localName: () => 'this one', runId: () => 'cafe01', platform: is.local.platform
-    })),
-    deactivate: async () => monitor?.stop()
-  }, { host })
-  const settle = async (): Promise<void> => {
-    for (let i = 0; i < 10; i += 1) await flush()
-  }
-  await settle()
-  const ask = async <T>(what: string, input?: object): Promise<T> => {
-    const answer = (await mounted.request(what as never, input as never)) as T
-    await settle()
-    return answer
-  }
   return {
-    time, is, problem, done, shown, host, ask,
-    logs: () => mounted.logs,
-    /** The panel is open for this long. */
-    async look(ms: number): Promise<void> {
-      for (let left = ms; left > 0; left -= SEC) {
-        await ask('fleet.heartbeat')
-        time.advance(SEC)
-        await settle()
-      }
-    },
-    ids: async () => (await ask<FleetSnapshot>('fleet.snapshot')).machines.map(({ id }) => id).sort(),
-    state: (id: string) => monitor.poller.stateOf(id),
+    ...mounted, time, is, problem, done,
     down: (is: boolean) => (isDown = is),
     count: (what: string) => done.filter((one) => one === what).length,
-    kept: () => host.data().storage as { sshHosts: { hosts: Record<string, object>; names?: object }; traffic?: Record<string, unknown>; disksTold?: Record<string, unknown> },
-    end: () => mounted.deactivate()
+    kept: () => mounted.host.data().storage as { sshHosts: { hosts: Record<string, object>; names?: object }; traffic?: Record<string, unknown>; disksTold?: Record<string, unknown> }
   }
 }
 
@@ -351,12 +315,11 @@ describe('it goes with its WSL', () => {
 describe('in the status bar', () => {
   /** The hosts that the person has chosen for it, as they are kept. */
   const inBar = (sim: Awaited<ReturnType<typeof fleet>>) => sim.host.data().settings[STATUS_BAR_HOSTS]
-  const chosen = (...hosts: BarHost[]) => ({ [STATUS_BAR]: 'local', [STATUS_BAR_HOSTS]: hosts })
   const own: BarHost = { id: 'local' }
   const windows: BarHost = { id: 'ssh-win', name: 'big', gpu: true }
 
   test('it stays while it only does not answer, and goes when it goes for good', async () => {
-    const sim = await fleet({ settings: chosen(windows, own) })
+    const sim = await fleet({ settings: inStatusBar(windows, own) })
     await sim.look(10 * SEC)
     sim.problem.wsl = sim.problem.windows = 'no-answer'
     await sim.look(10 * MIN)
@@ -367,7 +330,7 @@ describe('in the status bar', () => {
   })
 
   test('it goes with its WSL, both at once', async () => {
-    const sim = await fleet({ settings: chosen({ id: 'ssh-wsl' }, windows) })
+    const sim = await fleet({ settings: inStatusBar({ id: 'ssh-wsl' }, windows) })
     await sim.look(10 * SEC)
     await sim.ask('fleet.removeSsh', { id: 'ssh-wsl' })
     assert.deepEqual(inBar(sim), [])
@@ -376,16 +339,35 @@ describe('in the status bar', () => {
 
   test('once it is known to be a host that was there already, it is that one that is there, once', async () => {
     const twin = { local: { hostname: 'DESK', cores: 16 } }
-    for (const [settings, after] of [[chosen(windows), [{ ...windows, id: 'local' }]], [chosen(own, windows), [own]]] as const) {
+    for (const [settings, says, after] of [[inStatusBar(windows), 'big 10% · 50%', [{ ...windows, id: 'local' }]], [inStatusBar(own, windows), '10% · 50%', [own]]] as const) {
       const sim = await fleet({ ...twin, settings })
       await sim.look(TWIN_LOOK_MS)
-      assert.deepEqual([sim.state('ssh-wsl')?.ssh?.windows, inBar(sim)], ['local', after])
-      // Without its Windows it is as it was.
+      assert.deepEqual([sim.state('ssh-wsl')?.ssh?.windows, sim.state('local')?.also, sim.says()], ['local', ['ssh-win'], says])
+      // What the person has chosen is kept as it was, for when it is itself again.
+      assert.deepEqual(inBar(sim), settings[STATUS_BAR_HOSTS])
+      // Taken out, it is not coming back: it is that other one from now on.
       await sim.ask('fleet.sshWindows', { id: 'ssh-wsl', on: false })
       assert.deepEqual(inBar(sim), after)
       await sim.end()
     }
   })
+})
+
+test('that Orca says nothing of its WSL for a moment takes nothing out of the status bar, whoever it is there as', async () => {
+  // A paired host that is read over SSH, with its Windows, which is this computer.
+  const hosts = { 'env-a': { alias: 'build-box', name: 'desk', windows: 'ssh-win' } }
+  const bar = [{ id: 'ssh-win', name: 'big' }]
+  const sim = await fleet({ local: { hostname: 'DESK', cores: 16 }, paired: { ...WSL }, plugin: false, storage: { sshHosts: { rev: 1, hosts } }, settings: inStatusBar(...bar) })
+  await sim.look(TWIN_LOOK_MS)
+  const paired = sim.is.paired
+  assert.deepEqual([await sim.ids(), sim.state('local')?.also, sim.says()], [['env-a', 'local'], ['ssh-win'], 'big 10% · 50%'])
+  sim.is.paired = null
+  await sim.look(2 * MIN)
+  assert.deepEqual(await sim.ids(), ['local'])
+  sim.is.paired = paired
+  await sim.look(2 * MIN)
+  assert.deepEqual([await sim.ids(), sim.says(), sim.host.data().settings[STATUS_BAR_HOSTS]], [['env-a', 'local'], 'big 10% · 50%', bar])
+  await sim.end()
 })
 
 describe('it is never there twice', () => {

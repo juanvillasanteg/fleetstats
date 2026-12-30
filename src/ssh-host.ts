@@ -55,8 +55,9 @@ import type { Adapter, LocalSample, MacMemory } from './model.ts'
 import type { NvidiaGpu } from './nvidia-smi.ts'
 import { MAX_PROCESSES, ProcessSampler, selectTop, type ProcessTable, type SpawnTop, type TopChild } from './processes.ts'
 import { LocalSampler, PREPARE_DEADLINE_MS, type OsSource, type Watched } from './sampler.ts'
-import { linuxScript, MAC_SCRIPT, type MacOnce } from './ssh-scripts.ts'
+import { guestScript, linuxScript, MAC_SCRIPT, type MacOnce } from './ssh-scripts.ts'
 import { isListed } from './start.ts'
+import { BOOT_ID_PATH, PID_SPACE_PATH, wslIdOf } from './wsl-id.ts'
 
 /** What a host prints for a question, and how what printed it ended. */
 export type Answer = { text: string; status: number }
@@ -108,13 +109,15 @@ export interface Host {
   disconnected(): void
 }
 
-/** How to read a host that says it is `about` (`uname -snrm`); null for a system nothing reads. */
-export function hostFor(about: string): { script: string; host: (link: HostLink) => Host; isWsl: boolean } | null {
+/** How to read a host that says it is `about` (`uname -snrm`); null for a system nothing reads. `isGuest`: it is a WSL of the
+ *  computer that reads it, which gives the rest of that computer by itself. `lends`: it can start a PowerShell of its
+ *  Windows, for what only that one knows. */
+export function hostFor(about: string, isGuest = false): { script: string; host: (link: HostLink) => Host; lends: boolean } | null {
   const [system, name = '', release = '', machine = ''] = about.split(' ')
   const is = { name, release, arch: ARCH.get(machine) ?? machine }
-  const isWsl = system === 'Linux' && isWslRelease(release)
-  if (system === 'Linux') return { script: linuxScript(isWsl), host: (link) => new LinuxHost(link, is), isWsl }
-  if (system === 'Darwin') return { script: MAC_SCRIPT, host: (link) => new MacHost(link, is), isWsl }
+  const lends = system === 'Linux' && isWslRelease(release) && !isGuest
+  if (system === 'Linux') return { script: isGuest ? guestScript() : linuxScript(lends), host: (link) => new LinuxHost(link, is, isGuest), lends }
+  if (system === 'Darwin') return { script: MAC_SCRIPT, host: (link) => new MacHost(link, is), lends }
   return null
 }
 
@@ -220,11 +223,10 @@ const FILES: readonly (readonly [question: string, ...paths: string[]])[] = [
   ['about', ...OS_RELEASE_PATHS, SYS_DMI_PATH, DEVICE_TREE_MODEL_PATH]
 ]
 
-/** Another with each start of the computer. How long it has been on says it too, unless that is
- *  longer now than when it was last read. */
-const BOOT_ID_PATH = '/proc/sys/kernel/random/boot_id'
+/** What a WSL has of the computer that its Windows is on: a WSL of the computer that reads it is not asked for it. */
+const OF_COMPUTER: ReadonlySet<string> = new Set(['gpu', 'temp', 'battery', 'base'])
 
-const MS_PER_TICK = 1000 / CLOCK_TICKS_PER_SECOND
+export const MS_PER_TICK = 1000 / CLOCK_TICKS_PER_SECOND
 
 type Listed = ProcStat & Pick<FoundProcess, 'pages'>
 
@@ -240,16 +242,16 @@ export function parseProcessLine(line: string): Listed | null {
   return { pid: Number(found[1]), comm: found[2]!, state: found[3]!, ppid, cpuTicks, startTicks, vsize, rssPages, pages: parseStatm(found[10]) }
 }
 
-/** The processor's name, and the size of a page of memory. */
-export function parseOnce(text: string): { model: string; pageBytes: number } {
+/** The processor's name, the size of a page of memory and, of a WSL, the space that its processes are in. */
+export function parseOnce(text: string): { model: string; pageBytes: number; space: string | null } {
   const files = new HostFiles(text)
   const kib = /^KernelPageSize:[ \t]*(\d{1,6}) kB/.exec(files.file('/proc/self/smaps') ?? '')?.[1]
   const name = files.file('/proc/cpuinfo') ?? ''
-  return { model: name.slice(name.indexOf(':') + 1).split('\n')[0]!.trim(), pageBytes: kib ? Number(kib) * 1024 : FALLBACK_PAGE_BYTES }
+  return { model: name.slice(name.indexOf(':') + 1).split('\n')[0]!.trim(), pageBytes: kib ? Number(kib) * 1024 : FALLBACK_PAGE_BYTES, space: files.file(PID_SPACE_PATH) }
 }
 
 /** /proc/uptime's first figure, in ms. */
-function uptimeMs(text: string | null): number | null {
+export function uptimeMs(text: string | null): number | null {
   const found = /^(\d{1,12}(?:\.\d{1,3})?) /.exec(text ?? '')
   return found && Number(found[1]) * 1000
 }
@@ -267,6 +269,9 @@ class LinuxHost implements Host {
   /** The host's uptime when it gave `now`, in ms, and what tells that start from another. */
   private stamp = 0
   private boot?: string | null
+  /** Of a WSL: the space that its processes are in. */
+  private space: string | null = null
+  private readonly isGuest: boolean
   private readonly answers = new Map<string, Promise<HostFiles>>()
   private model = ''
   private pageBytes: number | null = null
@@ -279,9 +284,10 @@ class LinuxHost implements Host {
   private sampler!: LocalSampler
   private list!: LinuxProcessSampler
 
-  constructor(link: HostLink, is: Is) {
+  constructor(link: HostLink, is: Is, isGuest: boolean) {
     this.link = link
     this.is = is
+    this.isGuest = isGuest
   }
 
   /** New readers, which know nothing yet: with the first reading, and when the host has started
@@ -292,14 +298,14 @@ class LinuxHost implements Host {
     this.who.clear()
     const readFile = (path: string): Promise<string | null> => this.readFile(path)
     const readDir = (path: string): Promise<string[] | null> => this.readDir(path)
-    const askWindows: AskWindows = (question = 'temp') => this.link.askHelper(question, WSL_HOST_TEMP_TIMEOUT_MS)
+    const askWindows: AskWindows | null = this.isGuest ? null : (question = 'temp') => this.link.askHelper(question, WSL_HOST_TEMP_TIMEOUT_MS)
     const system = new LinuxSystemReader({
       platform: 'linux',
       readFile,
       readDir,
       exec: programsOf(this.link),
       onNvidia: (gpus) => this.link.windows?.hear(gpus),
-      hostTemp: askWindows,
+      hostTemp: askWindows ?? (async () => null),
       mono: () => this.stamp,
       timer: () => performance.now(),
       statfs: spaceOf(this.link),
@@ -318,6 +324,7 @@ class LinuxHost implements Host {
       platform: () => 'linux',
       arch: () => this.is.arch,
       release: () => this.is.release,
+      wslId: () => wslIdOf(this.boot, this.space),
       now: Date.now
     }
     // Its cores are counted over the host's own time, exactly: the counters and the uptime are
@@ -351,9 +358,10 @@ class LinuxHost implements Host {
     this.boot = boot
     const known = await once
     if (known) {
-      const { model, pageBytes } = parseOnce(known.text)
+      const { model, pageBytes, space } = parseOnce(known.text)
       this.model = model
       this.pageBytes = pageBytes
+      this.space = space
     }
     const [table] = await Promise.all([processes ? inTime(this.list.publishTable(), by) : null, this.sampler.prepare(watched)])
     return { sample: this.sampler.sample(), table }
@@ -382,7 +390,7 @@ class LinuxHost implements Host {
   /** The answer that has `path` in it. */
   private answerWith(path: string): Promise<HostFiles> | undefined {
     const question = FILES.find(([, ...roots]) => roots.some((root) => path === root || path.startsWith(`${root}/`)))?.[0]
-    if (!question) return undefined
+    if (!question || (this.isGuest && OF_COMPUTER.has(question))) return undefined
     let answer = this.answers.get(question)
     if (!answer) this.answers.set(question, (answer = this.link.ask(question).then((got) => new HostFiles(got?.text))))
     return answer

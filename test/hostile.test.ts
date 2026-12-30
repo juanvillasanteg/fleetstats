@@ -64,7 +64,7 @@ function faults(part: string): Promise<{ wrong: string[]; done: string[] }> {
 // What each thread writes is handed on here, and there are more of them than Node takes for normal.
 for (const out of [process.stdout, process.stderr]) out.setMaxListeners(20)
 // All at once: each is in a thread of its own.
-const hosts = ['linux', 'wsl', 'windows', 'mac', 'intel mac'].map(faults)
+const hosts = ['linux', 'wsl', 'windows', 'guest', 'mac', 'intel mac'].map(faults)
 const parsers = ['parsers', 'more parsers'].map(faults)
 const connection = faults('connection')
 const times = faults('times')

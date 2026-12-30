@@ -81,8 +81,8 @@ type Options = {
   exec?: ExecFile
   /** The lines UDEV_MEMORY_ARGS takes, from somewhere else. */
   memory?: () => Promise<string | null>
-  /** Asks the Windows of a WSL. */
-  askWindows?: AskWindows
+  /** Asks the Windows of a WSL. Null: somebody else has asked it. */
+  askWindows?: AskWindows | null
   tell?: (about: About) => void
 }
 
@@ -93,6 +93,7 @@ export async function readLinuxAbout({ readFile = (path) => readTextBounded(path
   // Over SSH it is nothing at all when the connection is lost.
   const whole = system !== null
   if (isWslRelease(release ?? '')) {
+    if (askWindows === null) return { about, whole }
     // PowerShell may take seconds to start.
     tell?.(about)
     const windows = await windowsOfWsl(askWindows)
