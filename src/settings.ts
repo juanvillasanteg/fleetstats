@@ -4,7 +4,7 @@
 // Orca holds no update for a new one, nor for one that is no more, until somebody approves it on each host.
 //
 // The panel has this file too, so it brings in no language.
-import { unquoted } from './bounds.ts'
+import { oneLine, shorten, unquoted } from './bounds.ts'
 import { DEFAULT_HEALTH, DEFAULT_MEMORY_RULES, orderedThresholds, type HealthSettings, type MemoryRules } from './limits.ts'
 import { LANGUAGES, type LanguageId } from './locales/names.ts'
 import { barOf, type Bar } from './status-bar-shows.ts'
@@ -13,6 +13,8 @@ import { barOf, type Bar } from './status-bar-shows.ts'
 export type Values = Readonly<Record<string, unknown>>
 
 export const COMMAND_MAX = 1_024
+/** How much is said of one that is not accepted. */
+const SAID_MAX = 200
 /** From the root of a disk of this computer. Not `\\server\share\…` nor `//server/share/…`, which are of another one: to
  *  look for a file there is already to connect to it, and to tell it who this person is. Nor a device, a part of a file,
  *  or what is relative to wherever Orca was started, which somebody else can have filled. */
@@ -27,6 +29,11 @@ export function commandPath(written: unknown): string | null {
   if (typeof written !== 'string' || written.length > COMMAND_MAX) return null
   const path = unquoted(written)
   return path === '' || (WHOLE.test(path) && COMMAND.test(path)) ? path : null
+}
+
+/** The path that is kept and is not accepted, for the panel to say so: up to 0.3.0 any could be. Null when there is none. */
+export function leftOut({ cliPath }: Values): string | null {
+  return typeof cliPath === 'string' && commandPath(cliPath) === null ? shorten(oneLine(cliPath), SAID_MAX) : null
 }
 
 const on = (value: unknown): boolean => value !== false
@@ -78,9 +85,10 @@ export function settingsIn(values: Values, all = true): Partial<Settings> {
 /** What each is until somebody chooses. */
 export const usual: Settings = settingsIn({})
 
-/** What to write for what there is `now` to be as in `next`: only what is another. */
-export const changesIn = (now: Partial<Settings>, next: Partial<Settings>): [key: Setting, value: Settings[Setting]][] =>
-  (Object.entries(next) as [Setting, Settings[Setting]][]).filter(([key, value]) => now[key] !== value)
+/** What to write for `next` to be what there is: only what is another. What makes no sense is, whatever it is taken for. `all`: as
+ *  in settingsIn. */
+export const changesIn = (values: Values, next: Partial<Settings>, all = true): [key: Setting, value: Settings[Setting]][] =>
+  (Object.entries(next) as [Setting, Settings[Setting]][]).filter(([key, value]) => (Object.hasOwn(values, key) ? values[key] !== value : !all || usual[key] !== value))
 
 /** The same as the worker goes by them. */
 export type FleetSettings = Pick<Settings, 'language' | 'fahrenheit' | 'beacon' | 'backgroundMonitoring' | 'memoryAlerts' | 'diskAlerts'> & {

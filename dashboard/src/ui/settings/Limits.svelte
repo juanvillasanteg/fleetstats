@@ -9,8 +9,8 @@
   import Stepper from './Stepper.svelte'
 
   let { panel }: { panel: Panel } = $props()
-  const SAID: Record<Limited, { title: string; why?: string }> = {
-    cpu: { title: say('part.cpu') },
+  const SAID: Record<Limited, { title: string; why: string }> = {
+    cpu: { title: say('part.cpu'), why: say('settings.limits.cpu.why') },
     memory: { title: say('part.memory'), why: say('settings.limits.memory.why', { alert: say('settings.memoryAlerts') }) },
     mac: { title: say('settings.limits.mac'), why: say('settings.limits.mac.why') }
   }
@@ -27,7 +27,7 @@
         {/snippet}
       </RowChoice>
     {/each}
-    {#if why}<p class="about">{why}</p>{/if}
+    <p class="about">{why}</p>
   </Group>
 {/each}
 <Kept value={isUsual} onpick={() => panel.keep(usualLimits)}>

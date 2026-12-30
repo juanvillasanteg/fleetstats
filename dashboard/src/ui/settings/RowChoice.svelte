@@ -67,7 +67,7 @@
   .choice :global(.about) { padding: 0 var(--side) 11px; }
   .choice :global(.segments) { background: var(--track); }
   .choice :global(.segments button) { padding: 2px 9px; }
-  .choice :global(.pick) { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 9px 0 11px; border-radius: 9px; background: var(--track); white-space: nowrap; }
+  .choice :global(.pick) { display: flex; align-items: center; gap: 8px; max-width: 100%; min-height: 28px; padding: 3px 9px 3px 11px; border-radius: 9px; background: var(--track); }
   .choice :global(.pick:is(:hover, [aria-expanded='true']):not([aria-disabled])) { background: color-mix(in srgb, var(--fg) 20%, var(--card)); }
   .choice :global(.pick[aria-disabled]) { opacity: .55; cursor: default; }
   .choice :global(.menu) { width: max-content; min-width: 124px; max-width: min(226px, 100% - 7px); }

@@ -5,14 +5,14 @@ import { fakeSettings } from '../dashboard/dev/settings.ts'
 import { keptLine, type FrameSettings, type Kept } from '../dashboard/src/data/kept.ts'
 import { changesIn, settingsIn, type Settings } from '../src/settings.ts'
 import { barOf, barWrites, BUSIEST, type Bar } from '../src/status-bar-shows.ts'
-import { flush } from './helpers.ts'
+import { flush, inStoppedTime } from './helpers.ts'
 
 /** A panel over these settings, with all that it was told. */
 function panel(settings: FrameSettings) {
   const told: Kept[] = []
   const line = keptLine(settings, (kept) => told.push(kept))
   const now = (): Partial<Settings> => settingsIn(told.at(-1)?.values ?? {}, told.at(-1)?.all ?? false)
-  return { told, now, choose: (next: Partial<Settings>) => line.change(({ values, all }) => changesIn(settingsIn(values, all), next)), check: line.check }
+  return { told, now, choose: (next: Partial<Settings>) => line.change(({ values, all }) => changesIn(values, next, all)), check: line.check }
 }
 /** Orca, that answers to what it is told to keep only when it is let: each of `answers`, in the order that they were asked
  *  for, which says whether it is kept. */
@@ -131,7 +131,29 @@ test('an answer that comes after a newer one does not bring back what there was'
   assert.ok(told.every(({ values }) => values.fahrenheit === true))
 })
 
-test('while Orca does not say them they are not known; but what it has just kept is', async () => {
+test('it is asked again by itself until it says them, and no more after that', () => inStoppedTime(async ({ pass }) => {
+  const orca = fakeSettings({ beacon: false })
+  orca.silent = true
+  let asked = 0
+  const { now } = panel({ ...orca, get: () => ((asked += 1), orca.get()) })
+  await pass(15_000, 5_000)
+  assert.deepEqual([asked, now()], [4, {}])
+  orca.silent = false
+  await pass(5_000)
+  assert.deepEqual([asked, now()], [5, settingsIn({ beacon: false })])
+  await pass(60_000, 5_000)
+  assert.equal(asked, 5)
+  // The same when it cannot say what somebody else has changed.
+  orca.silent = true
+  await orca.set('beacon', true)
+  await flush()
+  assert.equal(now().beacon, false)
+  orca.silent = false
+  await pass(5_000)
+  assert.equal(now().beacon, true)
+}))
+
+test('while Orca does not say them they are not known; but what it has just kept is', () => inStoppedTime(async () => {
   const orca = fakeSettings({ beacon: false })
   let says = false
   const { now, choose, check } = panel({ ...orca, get: () => (says ? orca.get() : Promise.reject(new Error('no'))) })
@@ -149,7 +171,7 @@ test('while Orca does not say them they are not known; but what it has just kept
   check()
   await flush()
   assert.deepEqual(now(), settingsIn({}), 'and they are still those once it has')
-})
+}))
 
 describe('what there is in the status bar, which is several of them', () => {
   const here = { id: 'local' }
@@ -193,6 +215,25 @@ describe('what there is in the status bar, which is several of them', () => {
     }
     assert.deepEqual([await first, await second, now()], [true, true, { on: false, hosts: [busy, here], others: true }])
     assert.deepEqual(written.map(([key, value]) => (key === 'statusBar' ? value : key)), ['statusBarHosts', 'local', 'off'])
+  })
+
+  test('two changes of different things, one right after the other, are both kept, and each is as it was if only it is not', async () => {
+    const other = { id: 'env-a' }
+    for (const refused of [null, 'statusBarHosts', 'statusBarOthers']) {
+      const { orca, answers, written, settings } = slow({ statusBar: 'all' })
+      const { choose, now } = bar(settings)
+      await flush()
+      const [added, turned] = [choose({ hosts: [busy, other] }), choose({ others: false })]
+      assert.deepEqual(now(), { on: true, hosts: [busy, other], others: false })
+      for (let i = 0; i < 5; i += 1) {
+        await flush()
+        answers[i]?.(written[i]![0] !== refused)
+      }
+      const is = { on: true, hosts: refused === 'statusBarHosts' ? [busy] : [busy, other], others: refused === 'statusBarOthers' }
+      assert.deepEqual([await added, await turned], [refused !== 'statusBarHosts', refused !== 'statusBarOthers'], String(refused))
+      await flush()
+      assert.deepEqual([now(), barOf(orca.values)], [is, is], String(refused))
+    }
   })
 
   test('is as it was when Orca does not keep it, whichever of them that is', async () => {

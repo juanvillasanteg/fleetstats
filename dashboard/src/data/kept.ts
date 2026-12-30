@@ -26,22 +26,32 @@ export type KeptLine = {
   check(): void
 }
 
+/** What has been chosen: `isAnswered` once Orca has kept it, or not. */
+type Choice = { own: Values; isAnswered: boolean; done: Promise<boolean> }
+
+/** How long until it is asked again when it does not say what there is, ms. */
+const AGAIN = 5_000
+
 /** Tells what there is, now and after every change. */
 export function keptLine(settings: FrameSettings, tell: (kept: Kept) => void): KeptLine {
   let kept: Kept = { values: {}, all: false }
-  /** What has been chosen and Orca has not answered to, in order. */
-  let chosen: { own: Values; done: Promise<boolean> }[] = []
+  /** Until Orca has answered to it, in order. */
+  let chosen: Choice[] = []
   let reads = 0
+  let again: ReturnType<typeof setTimeout> | undefined
 
-  const withChosen = (): Kept => ({ ...kept, values: Object.assign({}, kept.values, ...chosen.map(({ own }) => own)) })
+  const withThese = (all: readonly Choice[]): Kept => ({ ...kept, values: Object.assign({}, kept.values, ...all.map(({ own }) => own)) })
+  const say = (): void => tell(withThese(chosen))
 
   /** Only the last one that was asked for counts, whichever comes first. */
   async function read(): Promise<void> {
     const own = (reads += 1)
+    clearTimeout(again)
     const values = await settings.get().catch(() => null)
-    if (own !== reads || !values) return
+    if (own !== reads) return
+    if (!values) return void (again = setTimeout(() => void read(), AGAIN))
     kept = { values, all: true }
-    tell(withChosen())
+    say()
   }
 
   async function write(writes: Writes): Promise<boolean> {
@@ -62,18 +72,26 @@ export function keptLine(settings: FrameSettings, tell: (kept: Kept) => void): K
 
   return {
     async change(writes) {
-      const own: Values = Object.fromEntries(writes(withChosen()))
-      const ofTheSame = (): typeof chosen => chosen.filter((one) => Object.keys(one.own).some((key) => Object.hasOwn(own, key)))
-      // Worked out again over what has been kept meanwhile: what was chosen before may not have been.
-      const done = Promise.all(ofTheSame().map(({ done }) => done)).then(() => write(writes(kept)))
-      chosen.push({ own, done })
-      tell(withChosen())
-      const isKept = await done
-      const isReplaced = (ofTheSame().at(-1)?.own ?? own) !== own
+      const own: Values = Object.fromEntries(writes(withThese(chosen)))
+      const isOfTheSame = (one: Choice): boolean => Object.keys(one.own).some((key) => Object.hasOwn(own, key))
+      const before = [...chosen]
+      const choice: Choice = { own, isAnswered: false, done: Promise.resolve(true) }
+      choice.done = (async () => {
+        await Promise.all(before.filter(isOfTheSame).map(({ done }) => done))
+        // Worked out again, as what was chosen before may not have been kept: over what there is, and what is on its way,
+        // which would be written back as it was otherwise.
+        const isKept = await write(writes(withThese(before.filter(({ isAnswered }) => !isAnswered))))
+        choice.isAnswered = true
+        return isKept
+      })()
+      chosen.push(choice)
+      say()
+      const isKept = await choice.done
+      const isReplaced = (chosen.filter(isOfTheSame).at(-1) ?? choice) !== choice
       // One whose answer was lost can have been kept all the same.
       if (!isKept) await read()
-      chosen = chosen.filter((one) => one.own !== own)
-      tell(withChosen())
+      chosen = chosen.filter((one) => one !== choice)
+      say()
       if (isKept) void read()
       return isKept || isReplaced
     },

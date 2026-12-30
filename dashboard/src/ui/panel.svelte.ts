@@ -6,7 +6,7 @@ import { repository, version } from '../../../orca-plugin.json'
 import { CORE_STEP_MS } from '../../../src/core-history.ts'
 import { HISTORY_WINDOW_MS } from '../../../src/history.ts'
 import type { Adapter, DayTotals, SshSetup } from '../../../src/model.ts'
-import { changesIn, settingsIn, type Settings } from '../../../src/settings.ts'
+import { changesIn, leftOut, settingsIn, type Settings } from '../../../src/settings.ts'
 import { barOf, barWrites, type Bar } from '../../../src/status-bar-shows.ts'
 import { renamed, type FleetReadyView, type FleetView } from '../data/binding.ts'
 import { coreHistory } from '../data/cores.ts'
@@ -57,6 +57,8 @@ export class Panel {
   readonly #line: KeptLine
   #kept: Kept = $state.raw({ values: {}, all: false })
   kept: Partial<Settings> = $derived(settingsIn(this.#kept.values, this.#kept.all))
+  /** Where the command of Orca is said to be, when that is not accepted. */
+  leftOut: string | null = $derived(leftOut(this.#kept.values))
   /** What there is in the status bar, which is several of them; null while Orca does not say. */
   bar: Bar | null = $derived(this.#kept.all ? barOf(this.#kept.values) : null)
   prefs: Prefs = $state(loadPrefs(this.#store))
@@ -404,7 +406,7 @@ export class Panel {
   }
   /** Changes some of the settings that Orca keeps, or something of what there is in the status bar; false when it is not
    *  kept. */
-  readonly keep = (change: Partial<Settings>): Promise<boolean> => this.#line.change(({ values, all }) => changesIn(settingsIn(values, all), change))
+  readonly keep = (change: Partial<Settings>): Promise<boolean> => this.#line.change(({ values, all }) => changesIn(values, change, all))
   readonly changeBar = async (change: Partial<Bar>): Promise<boolean> => (this.bar ? this.#line.change(({ values }) => barWrites(values, { ...barOf(values), ...change })) : false)
   /** Opens a page in the browser; false when it cannot be. */
   readonly visit = (url: string): Promise<boolean> => openLink(this.#orca.shell, url)

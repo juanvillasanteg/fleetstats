@@ -32,13 +32,13 @@
   const said = $derived(now.map((text, i) => (i < now.length - 1 ? `${text}${say('settings.now.next')}` : text)))
 </script>
 
+{#snippet chosen()}<span class="now" title={said.join(' ')}>{#each said as text, i (i)}{' '}<span class="cut">{text}</span>{/each}</span>{/snippet}
 {#snippet row()}
   {#if icon}<Icon name={icon} size={16} />{/if}
   <span class="both">
     {#if title}<span class="what"><b>{title}</b>{#if aside}<small><Hint icon={aside.icon} note={aside} /></small>{/if}</span>{/if}
     <!-- The name of a host is cut only where it does not fit in a line of its own. -->
-    {#if now.length}<span class="now" title={said.join(' ')}>{#each said as text, i (i)}{' '}<span class="cut">{text}</span>{/each}</span>{/if}
-    {@render children?.()}
+    {#if now.length && children}<span class="end">{@render chosen()}{@render children()}</span>{:else if now.length}{@render chosen()}{:else}{@render children?.()}{/if}
   </span>
   {#if opens}<Icon name="right" size={12} />{/if}
 {/snippet}
@@ -60,6 +60,11 @@
   .what small { display: flex; }
   .now { max-width: 100%; display: flex; flex-wrap: wrap; column-gap: 4px; color: var(--muted); }
   .now > .cut { max-width: 100%; }
-  .both > :global(:not(.what, .now)) { margin: 2px 0 2px auto; }
+  /* What changes it is beside it, wherever that goes. */
+  .end { max-width: 100%; display: flex; align-items: center; gap: 4px; }
+  .end > .now { min-width: 0; }
+  /* Nothing is under it, so it is whole in more lines. */
+  .end .cut { white-space: normal; overflow-wrap: anywhere; }
+  .both > :global(:not(.what, .now, .end)) { margin: 2px 0 2px auto; }
   @media (max-width: 350px) { .row { gap: 10px; } .both { column-gap: 10px; } }
 </style>

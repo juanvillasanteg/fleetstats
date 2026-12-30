@@ -43,7 +43,7 @@ export const stepsToAdd = (): Line[] => (['add.share', 'add.pair', 'add.install'
 /** What there is to do on a host that has the plugin, or may have it. */
 export function toDoOn(plugin: More['plugin']): Line[] {
   if (plugin === 'absent' || plugin === 'unsupported') return []
-  return [{ icon: plugin === 'unknown' ? 'plug' : 'on', text: say(`more.plugin.${plugin}.do`) }]
+  return [{ icon: plugin === 'unknown' ? 'plug' : 'on', text: say(`more.plugin.${plugin}.do`, { share: say('settings.others.share') }) }]
 }
 
 /** A name that every terminal takes as it is between double quotes: Bash, Zsh, PowerShell and cmd.exe among them. It

@@ -153,10 +153,11 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   /** The settings, or null when Orca does not say them. */
   const settingsNow = (): Promise<FleetSettings | null> => orca.settings.get().then(readSettings, () => null)
   const said = await settingsNow()
-  /** Those there are are the ones that Orca has. Else it is asked again until it says them: somebody can have turned off
-   *  what this computer publishes, so until they are known once it publishes nothing. */
+  /** Those there are are the ones that Orca has. Else it is asked again until it says them, and meanwhile this computer
+   *  publishes nothing: that can be what somebody has turned off. */
   let areSaid = said !== null
-  let settings = said ?? { ...readSettings({}), beacon: false }
+  let settings = said ?? readSettings({})
+  const isPublishing = (): boolean => areSaid && settings.beacon
   const ssh = deps.ssh ? new SshHosts(deps.ssh, orca, { isThere: (id) => id === LOCAL_ID || (poller?.isPaired(id) ?? true), onChange: (id) => poller?.sshChanged(id), onCalled: () => renamed(), onTried: (id, problem) => poller?.sshTried(id, problem), onJoined: (from, to) => { traffic.move(from, to); diskAlerts.move(from, to); editBar((hosts) => joinedHost(hosts, from, to)) }, onGone: (id) => gone(id), log: (message) => logOnce(message, message) }) : null
   // The status bar, alerts and health reasons are said in the panel's language: the setting, else
   // Orca's own language as a panel last reported it, else the operating system's.
@@ -302,7 +303,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   }
   /** This computer publishes its top processes along with its readings (the beacon setting),
    *  where it can read them. */
-  const publishingProcesses = (): boolean => processes !== null && settings.beacon && !processes.unavailable?.()
+  const publishingProcesses = (): boolean => processes !== null && isPublishing() && !processes.unavailable?.()
   /** The background process beat waits while macOS memory pressure is critical, and for
    *  CRITICAL_HOLD_MS after it was last seen critical: a Mac flipping between warning and critical
    *  would otherwise restart `top` (about 2 s of CPU each time) every few seconds, just when it
@@ -554,10 +555,19 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     })
   )
 
+  let asked = 0
+  let answered = 0
   const reloadSettings = async (): Promise<void> => {
+    const own = (asked += 1)
     const next = await settingsNow()
+    // What it says of before the last change can come after what it says of that.
+    if (own < answered) return
+    answered = own
     areSaid = next !== null
-    if (!next) return logOnce('settings', 'Orca does not say the settings; they stay as they were')
+    if (!next) {
+      syncPublishing()
+      return logOnce('settings', 'Orca does not say the settings; they stay as they were, and nothing is published until it does')
+    }
     if (next.cliPath !== settings.cliPath) {
       cli = deps.resolveCli(next.cliPath)
       noteCli()
@@ -624,7 +634,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       traffic.see(LOCAL_ID, sample)
     }
     syncPublishing()
-    if (settings.beacon && beacon) {
+    if (isPublishing() && beacon) {
       seq += 1
       const saysAll = seq % TOLD_EVERY === 0
       // A new day is told at once: until then, whoever reads this takes the one before for today.

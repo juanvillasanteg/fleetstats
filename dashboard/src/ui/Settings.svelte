@@ -29,7 +29,7 @@
   const rates = RATES.map((value) => ({ value: value as number, text: pace(value), label: say('settings.rate.every', { time: pace(value) }), why: isFast(value) ? say('settings.rate.fast.why') : undefined }))
   const savings = SAVINGS.map((value) => ({ value, text: say(`settings.saving.${value}`), why: value === 'never' ? undefined : say(`settings.saving.${value}.why`, { time: pace(SAVING_MS) }) }))
   const units = [{ value: false, text: say('unit.celsius.short'), label: say('settings.unit.celsius') }, { value: true, text: say('unit.fahrenheit.short'), label: say('settings.unit.fahrenheit') }]
-  const scales = SCALES.map((value) => ({ value, text: say(`settings.scale.${value}`), label: say(`settings.scale.${value}.label`) }))
+  const scales = SCALES.map((value) => ({ value, text: say(`settings.scale.${value}`) }))
   /** What there is to know of the rate: that it is not the one there is now, or what it costs. */
   const ofRate = $derived.by((): Aside | null => {
     if (panel.saving) return { icon: 'leaf', text: say('settings.rate.saving', { time: pace(panel.pace) }), why: say('settings.rate.saving.why') }

@@ -221,7 +221,7 @@ export const en = {
   'settings.rate.fast': 'More CPU',
   'settings.rate.fast.why': 'Under a second it uses more CPU, here and on the hosts over SSH. A paired host with FleetStats has something new every 5 s, whatever you choose.',
   'settings.rate.saving': 'Now every {time}',
-  'settings.rate.saving.why': 'Saving energy. The averages are the same.',
+  'settings.rate.saving.why': 'It is slower to save energy. The averages in the graphs do not change.',
   'settings.saving': 'Save energy',
   'settings.saving.never': 'Never',
   'settings.saving.battery': 'On battery',
@@ -232,10 +232,8 @@ export const en = {
   'settings.unit.celsius': 'Celsius, °C',
   'settings.unit.fahrenheit': 'Fahrenheit, °F',
   'settings.scale': 'CPU of each process',
-  'settings.scale.machine': 'Whole CPU',
-  'settings.scale.machine.label': 'Share of the whole CPU',
-  'settings.scale.core': 'One core',
-  'settings.scale.core.label': 'Share of one core',
+  'settings.scale.machine': '% of the whole CPU',
+  'settings.scale.core': '% of one core',
   'settings.statusBar': 'Status bar',
   // For whoever points at what it says there, which has invented figures (model/bar.ts), and for a screen reader
   'settings.statusBar.why': 'A sample: how busy the CPU and the memory of each one are, and its GPU if you want.',
@@ -248,9 +246,9 @@ export const en = {
   'settings.statusBar.busiest': 'the busiest',
   'settings.statusBar.busiest.others': 'of the others',
   // The last of them, which goes on and off
-  'settings.statusBar.others': 'Others over a limit',
-  'settings.statusBar.others.on': 'Any host that is over a limit takes the place of these.',
-  'settings.statusBar.others.off': 'Only a host that is in the bar says there that it is over a limit. The alerts are the same.',
+  'settings.statusBar.others': 'Show any host over a limit',
+  'settings.statusBar.others.on': 'A host over a limit is shown here instead of these.',
+  'settings.statusBar.others.off': 'Hosts that are not in the bar are not shown there when they are over a limit. Their alerts still come.',
   'settings.statusBar.add': 'Add a host',
   'settings.statusBar.move': 'Move {host}',
   'settings.statusBar.gpu': 'GPU of {host}',
@@ -263,7 +261,7 @@ export const en = {
   'settings.diskAlerts': 'Disk nearly full',
   'settings.diskAlerts.name': 'Alert: disk nearly full',
   'settings.language': 'Language',
-  'settings.language.auto': 'As Orca',
+  'settings.language.auto': 'Same as Orca',
   // Beside it, while the panel has only one
   'settings.language.of': 'Status bar, alerts',
   'settings.language.of.why': 'The panel is only in English for now.',
@@ -275,6 +273,7 @@ export const en = {
   'settings.limits.critical': 'Critical from',
   // By itself for a screen reader: "CPU: Red from"
   'settings.limits.name': '{what}: {limit}',
+  'settings.limits.cpu.why': 'Busy is only a word beside the host\'s name. From red on it is a warning, which the status bar can show too.',
   // `alert` is its name under "Alerts"
   'settings.limits.memory.why': 'When it is red you also get an alert, if "{alert}" is on.',
   'settings.limits.mac.why': 'macOS keeps its memory full on purpose, so a Mac turns red by its memory pressure, and not by how much is in use. This only marks it as busy.',
@@ -287,20 +286,25 @@ export const en = {
   'settings.background.read': 'Keep reading the hosts',
   'settings.background.every': 'Every',
   'settings.background.every.name': 'Read them every',
-  'settings.background.every.why': 'The hosts that are not on screen while the panel is open are read as often.',
+  'settings.background.every.why': 'While the panel is open, the hosts that are not on screen are read this often too.',
   'settings.background.on': 'For the status bar, the alerts and the graphs.',
-  'settings.background.off': 'This computer still sends its alerts, and those of the other hosts come only while the panel is open.',
+  // `every` is the name of the one under it
+  'settings.background.off': 'With this off, other hosts alert you only while the panel is open. This computer always does. "{every}" is then only for the hosts that are not on screen while the panel is open.',
   'settings.others': 'For your other computers',
-  'settings.others.see': 'Let them see this one',
-  // Who can read it, and what it is for whoever points at that
-  'settings.others.who': 'Any Orca that is paired with this computer can read it, and so can whoever runs its command here.',
+  'settings.others.share': 'Share this computer\'s readings',
+  // Who can read them, and what they are for whoever points at that; and what is seen without them
+  'settings.others.who': 'They are written in Orca\'s log. Any computer paired with this one can read them, and so can anyone who can run the orca command here.',
   'settings.others.who.why': 'A short reading every 5 s, and every 30 s the names, owners and use of the busiest processes, in the log of FleetStats in Orca. It stays on this computer until it is read.',
+  'settings.others.without': 'With this off, paired computers still see what Orca tells them of this one: its memory and, except on Windows, an estimate of its CPU.',
   'settings.orca': 'Orca',
-  'settings.command': 'Its command',
-  'settings.command.auto': 'Found by itself',
+  'settings.command': 'Orca\'s command',
+  'settings.command.auto': 'Found automatically',
+  'settings.command.why': 'FleetStats uses it to read the hosts paired with this Orca. Write it only if it is not found.',
   'settings.command.change': 'Write where it is',
   'settings.command.field': 'Where the command of Orca is',
-  'settings.command.refused': 'It has to be the whole path of Orca\'s command on this computer, which is called orca, orca-ide or orca.exe.',
+  'settings.command.refused': 'It has to be the whole path of Orca\'s command on this computer, because FleetStats runs it: something called orca, orca-ide or orca-dev.',
+  // Before that, of one that was written in an earlier version
+  'settings.command.leftOut': 'This path is not accepted, so it is not used: {path}.',
   'settings.refused': 'Orca did not save it. Try again in a moment.',
   'settings.about.name': 'FleetStats',
   'settings.version': 'Version {version}',
@@ -342,7 +346,8 @@ export const en = {
   'more.plugin.installed': 'It is there, but does not run',
   'more.plugin.installed.do': 'Turn it on there, in Orca, under Settings > Plugins',
   'more.plugin.running': 'It runs, but its readings do not arrive',
-  'more.plugin.running.do': 'There, in FleetStats, turn on "Let them see this one", under Settings > Advanced',
+  // `share` is its name in the settings
+  'more.plugin.running.do': 'There, in FleetStats, turn on "{share}", under Settings > Advanced. Up to version 0.3.0 it is in Orca, under Settings > Plugins: "Publish this computer\'s readings".',
   'more.plugin.unsupported': 'Not possible: its Orca has no plugins',
   'more.plugin.unknown': 'Orca does not say whether it is there',
   'more.plugin.unknown.do': 'Look there, in Orca, under Settings > Plugins',
@@ -523,7 +528,7 @@ export const en = {
 
   // What explains a figure or a title, for whoever points at it and for a screen reader: what is in
   // sight is a word or two
-  'why.limits': 'Busy from {busy}, strained from {strained}, critical from {critical}.',
+  'why.limits': 'Busy from {busy}, red from {strained}, critical from {critical}.',
   'why.estimated': 'An estimate from how many tasks are waiting for the processor, not a measure of its use. It is never judged.',
   'why.user': 'What the programs take, those in a virtual machine or in WSL among them.',
   'why.system': 'What the system itself takes.',

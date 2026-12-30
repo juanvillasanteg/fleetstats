@@ -14,7 +14,7 @@
   h2 { margin: 1px 0 5px; padding: 0 14px; font-size: 11px; line-height: 15px; color: var(--muted); }
   .card { padding: 0; overflow: hidden; }
   .card > :global(* + :is(.row, .choice)) { border-top: 1px solid var(--hair); }
-  /* What is said of a row is with it. */
-  .card > :global(.about) { padding: 0 var(--side) 11px; }
+  /* What is said of a row is with it, also what comes there later. */
+  .card > :global(.about), .card > :global([role='status'] > .about) { padding: 0 var(--side) 11px; }
   @media (max-width: 350px) { h2 { padding: 0 11px; } }
 </style>

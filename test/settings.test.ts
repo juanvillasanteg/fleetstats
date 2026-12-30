@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { assert, describe, test } from 'orca/testing'
 import { DEFAULT_HEALTH } from '../src/limits.ts'
 import { LANGUAGES } from '../src/locales/names.ts'
-import { changesIn, commandPath, readSettings, settingsIn, usual } from '../src/settings.ts'
+import { changesIn, commandPath, leftOut, readSettings, settingsIn, usual } from '../src/settings.ts'
 import { barOf } from '../src/status-bar-shows.ts'
 
 test('the manifest has no setting, and asks for the store where they are kept', () => {
@@ -77,9 +77,11 @@ test('while Orca does not say them, only what has been chosen here is known', ()
 })
 
 test('only what is another is written', () => {
-  assert.deepEqual(changesIn(settingsIn({ cpuBusyPercent: 60 }), { cpuBusyPercent: 60, cpuStrainedPercent: 85, cpuCriticalPercent: 96, beacon: true }), [['cpuCriticalPercent', 96]])
+  assert.deepEqual(changesIn({ cpuBusyPercent: 60 }, { cpuBusyPercent: 60, cpuStrainedPercent: 85, cpuCriticalPercent: 96, beacon: true }), [['cpuCriticalPercent', 96]])
   // What Orca has not said may be anything.
-  assert.deepEqual(changesIn(settingsIn({}, false), { beacon: true }), [['beacon', true]])
+  assert.deepEqual(changesIn({}, { beacon: true }, false), [['beacon', true]])
+  // Nor does what makes no sense stay there once somebody chooses, though it was taken for the same.
+  assert.deepEqual(changesIn({ cpuBusyPercent: 'x', cliPath: '/opt/orca-nightly' }, { cpuBusyPercent: 70, cliPath: '' }), [['cpuBusyPercent', 70], ['cliPath', '']])
 })
 
 describe('the path of the command of Orca, which is run', () => {
@@ -96,6 +98,15 @@ describe('the path of the command of Orca, which is run', () => {
     assert.equal(commandPath(`  "${GOOD[0]}" `), GOOD[0])
     // With nothing written it is found by itself.
     for (const nothing of ['', '  ', '""']) assert.equal(commandPath(nothing), '')
+  })
+
+  test('is told when there is one that is not accepted, as one of an earlier version', () => {
+    for (const path of ['/opt/orca/Orca.AppImage', '/usr/local/bin/orca-nightly', '\\\\nas\\apps\\orca.exe', 'orca']) {
+      assert.deepEqual([leftOut({ cliPath: path }), readSettings({ cliPath: path }).cliPath], [path, null], path)
+    }
+    for (const cliPath of [undefined, null, '', '  ', 7, GOOD[0], `"${GOOD[0]}"`]) assert.equal(leftOut({ cliPath }), null, String(cliPath))
+    // Whoever has written it can have written anything.
+    assert.equal(leftOut({ cliPath: `a\nb\u202e${'x'.repeat(5_000)}` }), `a b\ufffd${'x'.repeat(195)}…`)
   })
 
   test('is never on another computer, nor a device, nor from wherever Orca was started, nor another program', () => {

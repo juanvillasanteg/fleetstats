@@ -478,17 +478,46 @@ describe('while Orca does not say the settings', () => {
     }
   })
 
-  test('they stay as they were when it does not say what has changed, and what has comes later', async () => {
-    const t = await unsaid({ beacon: false, slowIntervalSeconds: 45 }, true)
+  test('when it does not say what has changed they stay as they were, but nothing is published until it does', async () => {
+    for (const [before, after] of [[true, false], [false, false], [true, true]] as const) {
+      const t = await unsaid({ beacon: before, slowIntervalSeconds: 45 }, true)
+      await runFor(t, 11_000)
+      assert.equal(t.beacons() > 0, before)
+      t.say(false)
+      await t.orca().settings.set('beacon', after)
+      await t.settle()
+      const last = t.beacons()
+      await runFor(t, 60_000)
+      assert.deepEqual([t.monitor().settings().slowIntervalMs, t.beacons() - last], [45_000, 0], `${before}, ${after}`)
+      t.say(true)
+      await runFor(t, 11_000)
+      assert.deepEqual([t.monitor().settings().beacon, t.beacons() > last], [after, after])
+      await t.mounted.deactivate()
+    }
+  })
+
+  test('what it says of before a change does not count when it comes after what it says of that', async () => {
+    const answers: (() => void)[] = []
+    let isSlow = false
+    const t = await mount({ beacon: true }, undefined, {
+      respond: (host) =>
+        host.respond('settings.get', () => {
+          const said = { settings: { ...host.data().settings } }
+          return isSlow ? new Promise((resolve) => answers.push(() => resolve(said))) : said
+        })
+    })
     await t.settle()
-    t.say(false)
+    isSlow = true
     await t.orca().settings.set('cpuBusyPercent', 40)
-    await runFor(t, 6_000)
-    const { beacon, slowIntervalMs, health } = t.monitor().settings()
-    assert.deepEqual([beacon, slowIntervalMs, health.cpu.busy, t.beacons()], [false, 45_000, 70, 0])
-    t.say(true)
-    await runFor(t, 6_000)
-    assert.deepEqual([t.monitor().settings().health.cpu.busy, t.beacons()], [40, 0])
+    await t.orca().settings.set('beacon', false)
+    await t.settle()
+    assert.equal(answers.length, 2)
+    for (const answer of answers.reverse()) {
+      answer()
+      await t.settle()
+    }
+    const { beacon, health } = t.monitor().settings()
+    assert.deepEqual([beacon, health.cpu.busy], [false, 40])
     await t.mounted.deactivate()
   })
 })

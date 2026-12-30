@@ -1,5 +1,5 @@
-<!-- What hardly anybody changes: what goes on with the panel closed, whether the paired computers see this one, and where the
-     command of Orca is. -->
+<!-- What hardly anybody changes: what goes on with the panel closed, whether this one shares its readings, and where
+     the command of Orca is. -->
 <script lang="ts">
   import { tick } from 'svelte'
   import { COMMAND_MAX, commandPath } from '../../../../src/settings.ts'
@@ -16,7 +16,7 @@
 
   let { panel }: { panel: Panel } = $props()
   const { backgroundMonitoring: reads, slowIntervalSeconds: seconds, beacon, cliPath: path } = $derived(panel.kept)
-  const every = $derived(everyWith(seconds).map((value) => ({ value, text: exactly(value * 1_000), why: say('settings.background.every.why') })))
+  const every = $derived(everyWith(seconds).map((value) => ({ value, text: exactly(value * 1_000), why: reads === false ? undefined : say('settings.background.every.why') })))
   /** What is wrong with the command that there is. */
   const problem = $derived(panel.view?.ready ? panel.view.cli?.error : null)
 
@@ -35,27 +35,31 @@
 
 <Group title={say('settings.background')}>
   <RowChoice icon="latency" title={say('settings.background.read')} value={reads ?? null} onpick={(backgroundMonitoring) => panel.keep({ backgroundMonitoring })} />
-  {#if reads !== false}
-    <RowChoice icon="uptime" title={say('settings.background.every')} name={say('settings.background.every.name')} options={every} value={seconds ?? null} onpick={(slowIntervalSeconds) => panel.keep({ slowIntervalSeconds })} />
-  {/if}
-  <p class="about">{say(reads === false ? 'settings.background.off' : 'settings.background.on')}</p>
+  <RowChoice icon="uptime" title={say('settings.background.every')} name={say('settings.background.every.name')} options={every} value={seconds ?? null} onpick={(slowIntervalSeconds) => panel.keep({ slowIntervalSeconds })} />
+  <p class="about">{reads === false ? say('settings.background.off', { every: say('settings.background.every') }) : say('settings.background.on')}</p>
 </Group>
 <Group title={say('settings.others')}>
-  <RowChoice icon="eye" title={say('settings.others.see')} value={beacon ?? null} onpick={(beacon) => panel.keep({ beacon })} />
+  <RowChoice icon="eye" title={say('settings.others.share')} value={beacon ?? null} onpick={(beacon) => panel.keep({ beacon })} />
   <p class="about"><Hint note={{ text: say('settings.others.who'), why: say('settings.others.who.why') }} /></p>
+  <p class="about">{say('settings.others.without')}</p>
 </Group>
 <Group title={say('settings.orca')}>
   {#if writing}
-    <Row icon="terminal"><Field value={path ?? ''} placeholder={say('settings.command.auto')} label={say('settings.command.field')} max={COMMAND_MAX} {keep} onclose={written} /></Row>
+    <Row icon="terminal"><Field value={path || (panel.leftOut ?? '')} placeholder={say('settings.command.auto')} label={say('settings.command.field')} max={COMMAND_MAX} {keep} onclose={written} /></Row>
   {:else}
-    <Row icon="terminal" title={say('settings.command')} now={[path || say('settings.command.auto')]}>
+    <Row icon="terminal" title={say('settings.command')} now={path === undefined ? [] : [path || say('settings.command.auto')]}>
       <button type="button" class="pen" bind:this={pen} aria-label={say('settings.command.change')} onclick={() => (writing = true)}><Icon name="pencil" size={13} /></button>
     </Row>
   {/if}
-  <div role="status">{#if problem && !writing}<p class="about red">{problem}</p>{/if}</div>
+  <div role="status">
+    {#if !writing}
+      {#if panel.leftOut}<p class="about path">{say('settings.command.leftOut', { path: panel.leftOut })} {say('settings.command.refused')}</p>{/if}
+      {#if problem}<p class="about path">{problem}</p>{/if}
+    {/if}
+  </div>
+  <p class="about">{say('settings.command.why')}</p>
 </Group>
 
 <style>
-  /* It has the path in it. */
-  .red { overflow-wrap: anywhere; }
+  .path { overflow-wrap: anywhere; }
 </style>

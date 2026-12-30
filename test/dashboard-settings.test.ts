@@ -4,8 +4,10 @@ import { assert, describe, test } from 'orca/testing'
 import { host, KINDS } from '../dashboard/dev/samples.ts'
 import { COLORS, DEFAULTS, STYLES } from '../dashboard/src/data/prefs.ts'
 import { areUsual, LIMITS, limitRows, usualLimits, withLimit, type Limited } from '../dashboard/src/model/limits.ts'
+import { limitsOf } from '../dashboard/src/model/parts/limits.ts'
 import { chosenIn, everyWith, SECTIONS } from '../dashboard/src/model/settings.ts'
-import { capital } from '../dashboard/src/text/index.ts'
+import { capital, say } from '../dashboard/src/text/index.ts'
+import { DEFAULT_HEALTH } from '../src/limits.ts'
 import { changesIn, readSettings, settingsIn } from '../src/settings.ts'
 import { barOf, BUSIEST, STATUS_BAR, STATUS_BAR_HOSTS, STATUS_BAR_OTHERS } from '../src/status-bar-shows.ts'
 
@@ -59,6 +61,12 @@ describe('the limits', () => {
     const values = { cpuBusyPercent: 60, ramUsedBusyPercent: 80, beacon: false }
     assert.deepEqual([areUsual(settingsIn(values)), areUsual(settingsIn({ beacon: false })), areUsual({})], [false, true, true])
     assert.deepEqual(changesIn(settingsIn(values), usualLimits), [['cpuBusyPercent', 70], ['ramUsedBusyPercent', 90]])
+  })
+
+  test('are told in their words wherever they are', () => {
+    const said = limitsOf(DEFAULT_HEALTH.cpu)
+    assert.equal(said, 'Busy from 70%, red from 85%, critical from 95%.')
+    for (const level of ['busy', 'strained', 'critical'] as const) assert.ok(said.toLowerCase().includes(say(`settings.limits.${level}`).toLowerCase()), level)
   })
 
   test('are not known while Orca does not say them, nor changed', () => {
