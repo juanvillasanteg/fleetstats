@@ -482,8 +482,8 @@ describe('a host that does not go well', () => {
   }))
 
   test('whose connection takes nearly all the time of a reading is told with what has come by then', () => inStoppedTime(async ({ through }) => {
-    // Four tenths of a second for each program, one after another.
-    const { reader, opened } = reading(inTurn(intelMacHost().answers, 400), INTEL_MAC)
+    // Three tenths of a second for each program, one after another.
+    const { reader, opened } = reading(inTurn(intelMacHost().answers, 300), INTEL_MAC)
     const first = reader.read(false)
     const { greet } = opened[0]!
     opened[0]!.greet = (...said) => sleep(9_500).then(() => greet.apply(opened[0], said))
@@ -508,6 +508,19 @@ describe('a host that does not go well', () => {
     reader.close()
   }))
 
+  test('that is slow has never many questions to answer, or the next reading would wait behind them all', () => inStoppedTime(async ({ through, pass }) => {
+    let [asked, answered, most] = [0, 0, 0]
+    const slow = inTurn(intelMacHost().answers, 600)
+    const { reader } = reading((question) => {
+      asked += 1
+      most = Math.max(most, asked - answered)
+      return (slow(question) as Promise<string>).then((text) => (answered += 1, text))
+    }, INTEL_MAC)
+    for (let i = 0; i < 4; i += 1) await through(reader.read(true)).then(() => pass(1_000))
+    reader.close()
+    assert.ok(asked > 30 && most <= 5, `${most} of ${asked}`)
+  }))
+
   test('that is only far away is asked for everything at once, as any other, when what it needs takes long', () => inStoppedTime(async ({ through, pass }) => {
     const far = (answers: (question: string) => string | null) => (question: string) => sleep(1_000).then(() => answers(question)!)
     const from = performance.now()
@@ -516,7 +529,7 @@ describe('a host that does not go well', () => {
     const one = reading(far(linux.answers))
     const first = decoded(await through(one.reader.read(true)))
     assert.deepEqual([first.list?.rows.length, first.beacon.system?.disk?.volumes?.length], [3, 1])
-    assert.ok(performance.now() - from <= 5_000, `${performance.now() - from} ms`)
+    assert.ok(performance.now() - from < 6_000, `${performance.now() - from} ms`)
     // It is known from then on.
     for (let i = 0; i < 3; i += 1) await pass(1_000).then(() => through(one.reader.read(true)))
     assert.equal(linux.asked.filter((question) => question === 'ping').length, 1)

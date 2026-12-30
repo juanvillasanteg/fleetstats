@@ -64,9 +64,7 @@ type Line = { coming: number; mark: string; asked: number; answered: number; hel
 
 /** `lag`: how long what it says takes to come, in ms. */
 export function slowMac(takes: (question: string) => number, lag = 0) {
-  const from = performance.now()
-  // In whole figures, and even: half of it is one too.
-  const { answers } = intelMacHost({ get at() { return 1_799_005_000_000 + 2 * Math.round((performance.now() - from) / 2) } })
+  const { answers } = intelMacHost({ get at() { return 1_799_005_000_000 + Math.round(performance.now()) } })
   const folder = mkdtempSync(path.join(os.tmpdir(), 'fleetstats-mac-'))
   for (const file of PROGRAMS) writeFileSync(path.join(folder, path.basename(file)), program(folder, file), { mode: 0o755 })
   const lines: Line[] = []

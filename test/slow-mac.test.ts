@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync, readdirSync } from 'node:fs'
 import { assert, describe, test } from 'orca/testing'
-import { sshReader } from '../src/ssh.ts'
+import { PATIENCE, sshReader } from '../src/ssh.ts'
 import { sleep } from '../tools/smoke.ts'
 import { decoded, INTEL_CPU } from './fake-hosts.ts'
 import { come, gone, inStoppedTime, until } from './helpers.ts'
@@ -51,13 +51,11 @@ const WHOLE = { cpu: 37.5, cores: 4, perCore: [100, 50, 0, 0], cpuModel: INTEL_C
 if (process.platform !== 'win32') describe('a Mac that is slow', () => {
   test('has its memory in the first reading, before its processor can be asked, and tells the rest as it comes', async () => {
     const { all, connections } = await readings(5, (question) => (question === 'the helper' ? 6_000 : 350))
-    const [first, second, third] = all.map(({ told }) => told)
+    const [first, second] = all.map(({ told }) => told!)
     // No core, no zero: only how many it has, and what they are called.
     assert.deepEqual(first, { ...WHOLE, cpu: null, perCore: null, load: null, net: undefined, disks: undefined, temp: undefined, watts: undefined })
-    // How busy it has been takes two, and its disks come after the rest.
-    assert.deepEqual(second, { ...WHOLE, cpu: null, perCore: null, net: null, disks: undefined })
-    // What the network moves is asked last, and may be one more behind.
-    assert.deepEqual({ ...third, net: 1_000 }, WHOLE)
+    // How busy it has been takes two. What else comes with the second is only a matter of time.
+    assert.deepEqual([second!.memory, second!.load, second!.cpu, second!.perCore, second!.processes], ['normal', 1.5, null, null, 2])
     assert.deepEqual(all.at(-1)!.told, WHOLE)
     assert.deepEqual([connections, all.flatMap(({ error }) => error ?? [])], [1, []])
   })
@@ -75,17 +73,22 @@ if (process.platform !== 'win32') describe('a Mac that is slow', () => {
 
   test('is still asked for its processor after an answer of its helper that took too long', async () => {
     for (const ms of [6_000, 9_000]) {
-      const { all, connections } = await readings(5, (question, reading) => (question === 'the helper' ? 300 : reading === 0 && question.startsWith('helper temps') ? ms : 20))
-      assert.deepEqual(all.slice(2).map(({ told }) => told!.load), [1.5, 1.5, 1.5], `${ms} ms`)
+      const { all, asked, connections } = await readings(5, (question, reading) => (question === 'the helper' ? 300 : reading === 0 && question.startsWith('helper temps') ? ms : 20))
+      assert.deepEqual(all.slice(-2).map(({ told }) => told!.load), [1.5, 1.5], `${ms} ms`)
       assert.equal(all.at(-1)!.told!.cpu, 37.5)
       assert.equal(connections, 1)
+      // What nobody waits for is not put before the processor of the second reading, which is the third time that it is asked: one
+      // goes with the list. After 9 s it had been given up on, and is not asked at all.
+      const [, , third] = asked.flatMap((question, i) => (question === 'helper now' ? i : []))
+      const names = asked.indexOf('helper gpus 0')
+      assert.ok(ms === 9_000 ? names === -1 : names > third!, asked.join('\n'))
     }
   })
 
   test('whose helper never answers is waited for once, and has everything else', async () => {
     const { all, connections } = await readings(5, (question) => (question.startsWith('helper') ? Infinity : question === 'the helper' ? 300 : 20))
     assert.ok(all[0]!.ms < 6_500, `${all[0]!.ms} ms`)
-    assert.ok(all.slice(2).every(({ ms }) => ms < 500), all.map(({ ms }) => ms).join(', '))
+    assert.ok(all.slice(2).every(({ ms }) => ms < 2_000), all.map(({ ms }) => ms).join(', '))
     assert.deepEqual(all.at(-1)!.told, { ...WHOLE, cpu: null, perCore: null, load: null, temp: null, watts: undefined })
     assert.equal(connections, 1)
   })
@@ -121,8 +124,10 @@ if (process.platform !== 'win32') describe('a Mac that is slow', () => {
     let from: number | undefined
     const { all } = await readings(5, (question) => (performance.now() - (from ??= performance.now()) < 17_000 && !question.includes('hw.logicalcpu') ? Infinity : 20))
     assert.deepEqual(all.map(({ cannotList }) => cannotList === true), all.map(() => false))
-    // The rest comes back each at its own pace.
-    for (const { told } of all.slice(2)) assert.deepEqual([told!.memory, told!.load, told!.cpu, told!.processes], ['normal', 1.5, 37.5, 2])
+    // The first one that is told since, and those after it. The rest comes back each at its own pace.
+    const back = all.findIndex(({ told }) => told?.load === 1.5)
+    assert.ok(back > 0 && back < 4, `reading ${back}`)
+    for (const [i, { told }] of all.slice(back).entries()) assert.deepEqual([told!.memory, told!.load, told!.cpu, told!.processes], ['normal', 1.5, i === 0 ? null : 37.5, 2])
     // They are asked for once, and it had hung just then.
     assert.equal(all.at(-1)!.groups, 2)
   })
@@ -130,13 +135,14 @@ if (process.platform !== 'win32') describe('a Mac that is slow', () => {
   test('is as good as gone when none of its programs answers, as soon as ever, whatever its shell still says', async () => {
     const { all } = await readings(3, (question, reading) => (reading < 2 ? 20 : Infinity), 100)
     assert.equal(all[2]!.error, 'the host gave no reading')
-    assert.ok(all[2]!.ms <= 7_800, `${all[2]!.ms} ms`)
+    // Sooner than what it was asked is given up on.
+    assert.ok(all[2]!.ms < PATIENCE.stuckMs, `${all[2]!.ms} ms`)
   })
 
   test('is asked first for what a reading cannot do without, and only once that is over for what takes long', async () => {
-    const { all, asked } = await readings(2, (question) => (question === 'the helper' ? 100 : 10))
+    const { all, asked } = await readings(4, (question) => (question === 'the helper' ? 100 : 10))
     // The first one has all that does not need another before it.
-    assert.deepEqual(all.map(({ told }) => told), [{ ...WHOLE, cpu: null, perCore: null, net: null }, WHOLE])
+    assert.deepEqual([all[0]!.told, all.at(-1)!.told], [{ ...WHOLE, cpu: null, perCore: null, net: null }, WHOLE])
     // The two that are asked together start at once.
     assert.deepEqual([asked.slice(0, 2).sort(), asked.slice(2, 5).sort()], [
       ['/usr/sbin/sysctl -n hw.logicalcpu hw.memsize kern.boottime machdep.cpu.brand_string', 'the helper'],

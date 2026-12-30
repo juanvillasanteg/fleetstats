@@ -353,8 +353,10 @@ export function macHost(clock = { at: (BOOTED + 5_000) * 1_000 }, over: Record<s
   return answering((question) => {
     const said = once[question.split(' ')[1]!]
     if (question.startsWith('helper ') && said !== undefined) return `\u0001${inPiece(question.replace('helper ', ''), said)}`
-    const up = clock.at / 1_000 - BOOTED
-    const ticks = (part: number): string => Math.round(up * 100 * part).toString(36)
+    const up = clock.at - BOOTED * 1_000
+    // In whole ticks of 10 ms, and one that works half of the time has exactly half of them, whenever it is asked.
+    const half = Math.floor(up / 20)
+    const ticks = (part: 0.5 | 1): string => (half * 2 * part).toString(36)
     if (question === 'helper now') return `\u0001now ${clock.at.toString(36)} 1.50 1.25 1.00 ${ticks(0.5)} ${ticks(1)}.0 ${ticks(0.5)}.${ticks(0.5)} 0.${ticks(1)} 0.${ticks(1)}`
     if (question.startsWith('helper temps')) return '\u0001temps {"Tp1h":61.5,"Tg0f":48}'
     if (question === 'helper battery') return `\u0001battery ${MAC_BATTERY}`
@@ -366,15 +368,15 @@ export function macHost(clock = { at: (BOOTED + 5_000) * 1_000 }, over: Record<s
     if (question === '/usr/sbin/scutil --nwi') return NWI
     if (question === '/usr/bin/vm_stat') return fixtureText('vm_stat-16k.txt')
     if (question.startsWith('/sbin/route')) return '   route to: default\ndestination: default\n  interface: en0\n      flags: <UP,GATEWAY>\n'
-    if (question.startsWith('/usr/sbin/netstat')) return `Name       Mtu   Network       Address            Ipkts Ierrs     Ibytes    Opkts Oerrs     Obytes  Coll\nen0        1500  <Link#5>    02:00:00:00:00:01     1000     0    ${clock.at}     1000     0     ${clock.at / 2}     0\n`
-    if (question.endsWith('IOBlockStorageDriver')) return `+-o IOBlockStorageDriver  <class IOBlockStorageDriver, id 0x100000abc, registered, matched, active, busy 0 (0 ms), retain 7>\n    {\n      "Statistics" = {"Bytes (Read)"=${up * 1_000},"Bytes (Write)"=${up * 2_000}}\n    }\n`
+    if (question.startsWith('/usr/sbin/netstat')) return `Name       Mtu   Network       Address            Ipkts Ierrs     Ibytes    Opkts Oerrs     Obytes  Coll\nen0        1500  <Link#5>    02:00:00:00:00:01     1000     0    ${clock.at}     1000     0     ${Math.floor(clock.at / 2)}     0\n`
+    if (question.endsWith('IOBlockStorageDriver')) return `+-o IOBlockStorageDriver  <class IOBlockStorageDriver, id 0x100000abc, registered, matched, active, busy 0 (0 ms), retain 7>\n    {\n      "Statistics" = {"Bytes (Read)"=${up},"Bytes (Write)"=${up * 2}}\n    }\n`
     if (question.endsWith('IOAccelerator')) return '+-o AGXAcceleratorG14G  <class AGXAcceleratorG14G, id 0x100000def, registered, matched, active, busy 0 (0 ms), retain 90>\n    {\n      "PerformanceStatistics" = {"Device Utilization %"=12,"Renderer Utilization %"=11}\n    }\n'
     if (question.startsWith('/usr/bin/pmset')) return "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1234567)\t81%; discharging; 1:05 remaining present: true\n"
     if (question === '/sbin/mount') return '/dev/disk1s5s1 on / (apfs, sealed, local, read-only, journaled)\n/dev/disk1s1 on /System/Volumes/Data (apfs, local, journaled, nobrowse)\n/dev/disk4s1 on /Volumes/Example Disk (apfs, local, journaled)\n'
     if (question === 'volume') return 'Example HD\n'
     if (question.startsWith('df ')) return `Filesystem     1024-blocks      Used Available Capacity  Mounted on\n/dev/disk1s1     200000000 120000000  80000000    60%    ${question.slice(3)}\n`
     if (question.startsWith('/bin/ps')) {
-      const used = Math.floor(up * 50) / 100
+      const used = half / 100
       return `    1     0     0 root             0:10.00 Sun Jan  3 18:13:25 2027     launchd\n  321     1   501 example          ${Math.floor(used / 60)}:${(used % 60).toFixed(2).padStart(5, '0')} Sun Jan  3 18:20:00 2027     Example App\n`
     }
     if (question === 'top 5' || question === 'top 120') return `\u0001${['top Processes: 2 total, 2 running', 'top ', 'top PID    MEM    POWER', 'top 321    300M   0.0', 'top 1      20M    0.0'].join('\n')}`
