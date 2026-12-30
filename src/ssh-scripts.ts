@@ -57,6 +57,7 @@ export const FIRST_COMMAND = `exec /usr/bin/env -i /bin/sh -c 'read -r s; eval "
  *  counts that time looks whether the script is still there. */
 export const STAY_SECONDS = 300
 export const CHECK_SECONDS = 30
+const CHECKS = STAY_SECONDS / CHECK_SECONDS
 
 /** Where the programs are. The last is NixOS's. */
 const PROGRAMS_PATH = '/usr/bin:/bin:/usr/sbin:/sbin:/run/current-system/sw/bin'
@@ -90,41 +91,54 @@ export function quoted(text: string): string {
  * What counts the time (`stay`) ends `top` too, and PowerShell: the bash of a Mac does not hear that it has to end
  * while it waits for a question, and is then ended without a chance to do it.
  *
- * What is to be done at the end is only for the script itself (`over`): bash does it too in what counts the time, when
- * that is ended just as it starts, and there would go what the script has running.
+ * It can be told to end at any moment, and more than once, and has to leave nothing even so:
+ *   - What a script hears is lost on a process that it has just started: for a moment that one still has the ways of the
+ *     script. In dash and BusyBox it is lost more often than not when it is told at once. So what counts the time is
+ *     told with a signal of its own, USR1, which the script does not hear, and the rest with the one that nobody can miss.
+ *     One that did not hear would end the script when its own time came, however often that is told to stay.
+ *   - While it starts something (`new`) it only takes note, and ends once it knows which process that is (`known`).
+ *   - Once it is ending (`over`) it hears no more, or it would stop there with the rest still to be ended.
+ * What is to be done at the end is only for the script itself: bash does it too in what counts the time, when that is
+ * ended just as it starts, but there `new` is still on.
  */
 function script(before: string, answers: string, around: string): string {
   return `
 exec 2>/dev/null 3>&1 6<&0 </dev/null
 unset IFS
-s= me= job= dog= top= ps=
+s= me= job= dog= top= ps= new= told=
 ${before.trim()}
 answered() { printf '\\n%s %s\\n' "$N" $?; }
 stay() {
-  [ "$dog" ] && kill "$dog"
+  new=1
+  [ "$dog" ] && kill -USR1 "$dog"
   (
     exec >/dev/null 3>&- 4>&- 5>&- 6<&- 7>&- 8<&-
-    nap=
-    trap 'kill "$nap"; exit' TERM
+    # Until it has a \`sleep\`, that is something of the script.
+    was=$!
+    trap '[ "$!" = "$was" ] || kill -9 "$!"; exit' USR1 TERM
     i=0
     while kill -0 "$me"; do
-      [ $i -lt ${STAY_SECONDS / CHECK_SECONDS} ] || { kill "$me"; sleep 2; kill -9 "$me"; break; }
-      sleep ${CHECK_SECONDS} & nap=$!
-      wait "$nap"
+      # Some shells miss one that comes just as they begin to wait, so it is told more than once.
+      if [ $i -lt ${CHECKS} ]; then sleep ${CHECK_SECONDS} &
+      elif [ $i -lt ${CHECKS + 10} ]; then kill "$me"; sleep 1 &
+      else kill -9 "$me"; break; fi
+      wait "$!"
       i=$((i + 1))
     done
-    kill "$top"
+    kill -9 "$top"
     kill -9 "$ps"
   ) &
   dog=$!
+  known
 }
-own() { exec /bin/sh -c 'echo $PPID'; }
-over() { [ "$(own)" = "$me" ] && { kill "$dog"; kill "$top"; kill -9 "$job"; kill -9 "$ps"; }; }
+known() { new=; [ -z "$told" ] || quit; }
+quit() { told=1; [ "$new" ] || { over; exit 1; }; }
+over() { [ "$new" ] || { trap '' TERM HUP; kill -USR1 "$dog"; kill -9 "$top"; kill -9 "$job"; kill -9 "$ps"; }; }
 serve() {
-  me=$(own)
+  me=$(exec /bin/sh -c 'echo $PPID')
   trap '' PIPE
   trap over EXIT
-  trap 'exit 1' TERM HUP
+  trap quit TERM HUP
   stay
   while IFS= read -r q <&6; do
     case $q in
@@ -143,7 +157,7 @@ ${around.trim()}
 
 /** For a script that is asked to run programs, which the one for the Windows of a WSL is not. `run` is for what can hang: it
  *  starts it apart, so that it can be ended with the script. */
-const RUN = 'run() { "$@" 3>&- 4>&- 5>&- 6<&- 8<&- & job=$!; wait "$job"; set -- $?; job=; return $1; }'
+const RUN = 'run() { new=1; "$@" 3>&- 4>&- 5>&- 6<&- 8<&- & job=$!; known; wait "$job"; set -- $?; job=; return $1; }'
 const RUN_ANSWERS = `
       'df '*) run df -Pk "\${q#df }" ;;
       /*) set -f; set -- $q; set +f; run "$@" ;;`
@@ -175,6 +189,7 @@ start() {
   finish
   starts || { ${FRAME} none; return; }
   exec 4>/proc/self/fd/5 7>/proc/self/fd/8
+  new=1
   ${[WSL_POWERSHELL_PATH, ...args.map(quoted)].join(' ')} <&5 ${alone ? '>&3 9>&7' : '>&7'} 7>&- 3>&- 4>&- 5<&- 6<&- 8<&- & ps=$!
   { exec 4>&- 5<&- 6<&- 7>&-; ${alone ? 'read -r l <&8' : `while IFS= read -r l <&8; do ${FRAME} "$l"; done`}; ${FRAME} ended; } & ear=$!
   exec 7>&-
@@ -408,8 +423,8 @@ cd /
     `${RUN_ANSWERS}
       volume) for v in /Volumes/*; do [ -L "$v" ] && [ "$v" -ef / ] && printf '%s\\n' "\${v##*/}"; done ;;
       'top '*)
-        [ "$top" ] && kill "$top"
-        top=
+        [ "$top" ] && kill -9 "$top"
+        top= new=1
         # Should the script be killed, writing to nobody is what ends it.
         [ "$q" = 'top off' ] || { (trap - PIPE; exec ${TOP_PATH} ${TOP_ARGS('"${q#top }"').join(' ')}) >&5 3>&- 4>&- 6<&- & top=$!; }
         # What counts the time has to know of it.
