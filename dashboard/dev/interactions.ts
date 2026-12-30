@@ -9214,6 +9214,10 @@ describe('the overview, a card for each computer', { concurrency: AT_ONCE }, () 
     test(`the bar of an estimate is told from that of a measure and from nothing at all, by how light it is, in the ${theme} theme`, () =>
       on(of('lines', {}, { theme }), async (page) => {
         const bar = cell(page, 'basic', 'cpu').locator('.tube')
+        // Of the least there is some of what is within its edge too.
+        await page.evaluate(() => window.fake.change((all) => all.map((one) => (one.id === 'basic' ? { ...one, cpu: { ...one.cpu, percent: -9 } } : one))))
+        await page.waitForFunction(() => document.querySelector<HTMLElement>('[data-id="basic"] .cell[data-part="cpu"]')!.title.startsWith('CPU 0%'))
+        assert.equal(await bar.evaluate((tube) => Math.round(tube.firstElementChild!.getBoundingClientRect().right - tube.getBoundingClientRect().left)), 4)
         for (const colors of COLORS) for (const cpu of BY_HEIGHT.has(colors) ? [5, 40, 60, 80, 100] : [40]) {
           await choose(page, { colors })
           await bar.waitFor()
@@ -9221,6 +9225,14 @@ describe('the overview, a card for each computer', { concurrency: AT_ONCE }, () 
           // Every reading is near the last one.
           await page.waitForFunction((cpu) => Math.abs(Number(/^CPU (\d+)%, estimated$/.exec(document.querySelector<HTMLElement>('[data-id="basic"] .cell[data-part="cpu"]')!.title)?.[1]) - cpu) <= 4, cpu)
           // Its edge has the ink of one that is measured, and what is within it a weaker one.
+          const [width, ink, measured] = await bar.evaluate((tube) => {
+            const { borderTopWidth, borderTopColor } = getComputedStyle(tube.firstElementChild!)
+            tube.classList.remove('estimated')
+            const { backgroundColor } = getComputedStyle(tube.firstElementChild!)
+            tube.classList.add('estimated')
+            return [borderTopWidth, borderTopColor, backgroundColor]
+          })
+          assert.deepEqual([width, ink], ['1px', measured], `${colors} at ${cpu}%`)
           const [left, edge, within] = [(await lightness(bar, 'backgroundColor'))[0]!, (await lightness(bar.locator('i'), 'borderTopColor'))[0]!, (await lightness(bar.locator('i'), 'backgroundColor'))[0]!]
           assert.ok(Math.abs(edge - left) >= 15 && Math.abs(edge - within) >= 15, `${colors} at ${cpu}%: ${[left, within, edge].map(Math.round)}`)
         }
@@ -9433,6 +9445,103 @@ describe('the Windows of a WSL that is read over SSH', { concurrency: AT_ONCE },
       assert.deepEqual(await placesOf(page, '[data-layer="page"] :is(h1, .card)'), before, 'and nothing moves')
       assert.deepEqual((await options(page))[3], `Show its Windows | ${COST} | false`)
       assert.doesNotMatch(await says.innerText(), /Orca/)
+    }))
+
+  /** Has the next request about it end so once `window.answer` is called: done, although nobody hears of it in time, or not. */
+  const holds = (page: Page, how: 'late' | 'silent' | 'refused'): Promise<void> =>
+    page.evaluate((how) => {
+      const { plugin } = window.fake.orca
+      const usual = plugin.request
+      plugin.request = (name, input, ...rest) => {
+        if (name !== 'fleet.sshWindows') return usual(name, input, ...rest)
+        plugin.request = usual
+        return new Promise((resolve, reject) => {
+          window.answer = () => {
+            if (how === 'refused') return resolve({ ok: false })
+            if (how === 'late') void usual(name, input, ...rest)
+            reject(Object.assign(new Error('fleet.sshWindows timed out after 15000ms'), { code: 'timeout' }))
+          }
+        })
+      }
+    }, how)
+  const alerts = (page: Page): Promise<string[]> => page.getByRole('alert').allInnerTexts()
+
+  test('one whose answer does not come in time is not said to be lost: only that Orca has not answered, until it is seen to be there', () =>
+    on(windowsOf('wsl-alone', { clock: true }), async (page) => {
+      await holds(page, 'silent')
+      await options(page)
+      await item(page).click()
+      await page.evaluate(() => window.answer())
+      await page.getByRole('alert').waitFor()
+      assert.deepEqual(await alerts(page), ['Orca did not answer'])
+      await page.evaluate(() => window.fake.change((all) => all.map((one) => (one.id === 'wsl-alone' ? { ...one, ssh: { ...one.ssh!, windows: 'its' } } : one))))
+      await page.getByRole('alert').waitFor({ state: 'detached' })
+      await holds(page, 'late')
+      await options(page)
+      await item(page).click()
+      await page.evaluate(() => window.answer())
+      await later(page)
+      assert.deepEqual([await alerts(page), (await options(page))[3]], [[], `Show its Windows | ${COST} | false`])
+    }))
+
+  test('what comes of one press is not said once another has done it', () =>
+    on(windowsOf('wsl-alone', { clock: true }), async (page) => {
+      await holds(page, 'refused')
+      // Asked for twice, and then taken out: the first of them is what fails, after the others.
+      for (const on of [false, false, true]) {
+        assert.equal((await options(page))[3], `Show its Windows | ${COST} | ${on}`)
+        await item(page).click()
+        await drawn(page)
+      }
+      await page.evaluate(() => window.answer())
+      await later(page)
+      assert.deepEqual([await alerts(page), (await options(page))[3]], [[], `Show its Windows | ${COST} | false`])
+    }))
+
+  test('one that fails while its options are open again is said too', () =>
+    on(windowsOf('wsl-alone', { clock: true }), async (page) => {
+      await holds(page, 'refused')
+      await options(page)
+      await item(page).click()
+      await options(page)
+      await page.evaluate(() => window.answer())
+      await page.getByRole('alert').waitFor()
+      assert.deepEqual(await alerts(page), ['Orca did not save it'])
+    }))
+
+  test('while the readings are paused the option says how it is too, and what is taken out is not there', () =>
+    on(windowsOf('workstation'), async (page) => {
+      await pause(page)
+      const press = async (on: boolean): Promise<void> => {
+        await options(page)
+        await item(page).click()
+        await drawn(page)
+        assert.equal((await options(page))[3], `Show its Windows | ${COST} | ${on}`)
+        await page.keyboard.press('Escape')
+      }
+      await press(false)
+      await press(true)
+      assert.deepEqual(await changed(page), [false, true].map((on) => ({ id: 'workstation', on })))
+      // And as they go on, before the worker has said anything of it.
+      await answers(page, 'fleet.sshWindows', { ok: true })
+      await press(false)
+      await answers(page, 'fleet.snapshot', 'never')
+      await page.locator('[data-layer="page"]').getByRole('button', { name: 'Options' }).click()
+      await page.getByRole('menuitem', { name: 'Resume' }).click()
+      await drawn(page)
+      assert.equal((await options(page))[3], `Show its Windows | ${COST} | false`)
+      await page.keyboard.press('Escape')
+      await page.keyboard.press('Escape')
+      assert.ok(!(await cards(page)).some((card) => /its-windows/i.test(card)))
+    }))
+
+  test('it can be taken out though its WSL has not been read since Orca started', () =>
+    on(windowsOf('locked'), async (page) => {
+      assert.deepEqual((await options(page)).at(-2), `Show its Windows | ${COST} | true`)
+      await item(page).click()
+      await page.locator('[data-layer="page"] .link').waitFor({ state: 'detached' })
+      await page.keyboard.press('Escape')
+      assert.ok((await cards(page)).includes('locked'))
     }))
 
   test('one that is in the fleet by itself is shown once, and the option of its WSL says which it is', () =>

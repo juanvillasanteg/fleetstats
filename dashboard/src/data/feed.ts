@@ -18,7 +18,7 @@ export type FrameOrca = FleetOrca & { readonly locale?: string; readonly setting
 
 /** What is asked for once and goes straight to the worker: the reads a host is due, what it is called, what it did
  *  before, and which Orca this is. */
-export type Feed = Pick<FleetBinding, 'retry' | 'rename' | 'minutes' | 'coreMinutes' | 'gpuMinutes' | 'orcaVersion'> & {
+export type Feed = Pick<FleetBinding, 'retry' | 'rename' | 'amend' | 'minutes' | 'coreMinutes' | 'gpuMinutes' | 'orcaVersion'> & {
   /** Tells the worker that something else is on screen, or that it is wanted at another pace. */
   watch(showing: Showing): void
   pause(paused: boolean): void
@@ -98,6 +98,7 @@ export function openFeed(orca: FrameOrca, showing: Showing, onView: (view: Fleet
     watchAdapters: (id, onAnswer) => binding.watchAdapters(id, ADDRESSES_MS, onAnswer),
     retry: binding.retry,
     rename: binding.rename,
+    amend: binding.amend,
     orcaVersion: binding.orcaVersion,
     minutes: binding.minutes,
     coreMinutes: binding.coreMinutes,

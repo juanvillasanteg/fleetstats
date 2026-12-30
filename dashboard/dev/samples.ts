@@ -450,13 +450,15 @@ const ITS_WINDOWS: Kind = { ...WORKSTATION, id: 'its-windows', name: 'Windows', 
 /** The Windows of a WSL that is read over SSH, read through it. */
 export const windowsOf = (wsl: Pick<MachineView, 'id' | 'host'>, now: number, every?: number): MachineView =>
   overSsh(host({ ...ITS_WINDOWS, id: `${wsl.id}-windows`, hostname: wsl.host.hostname ?? undefined }, now, every), { only: true, wsl: wsl.id })
+/** Nothing of it has been read since the worker started, and it does not answer. */
+const never = (machine: MachineView): MachineView => ({ ...unread(machine), online: false, status: 'offline', lastSeenAt: null, error: null })
 /** One that has never been read, with its WSL: for a problem of its own, or for that of its WSL when neither can be. */
 function unreadWindows(wsl: MachineView, problem: SshProblem, retryAt: number, now: number): MachineView[] {
   const its = windowsOf(wsl, now)
   const isIts = problem === 'no-windows'
   return [
     { ...wsl, ssh: { ...wsl.ssh!, windows: its.id, ...(!isIts && { problem, retryAt }) } },
-    { ...unread(its), online: false, status: 'offline', lastSeenAt: null, ssh: { ...its.ssh!, problem, retryAt } }
+    { ...never(its), ssh: { ...its.ssh!, problem, retryAt } }
   ]
 }
 /** That WSL over SSH and the Windows that is read through it. */
@@ -502,7 +504,7 @@ export const SCENES = {
     overSsh(host(KINDS.wsl, now, every), { windows: 'local' }),
     ...pair(now, every),
     ...unreadWindows(overSsh(host({ ...KINDS.wslAlone, id: 'closed', name: 'ci-wsl', hostname: 'ci-3' }, now, every)), 'no-windows', now + 9 * MIN, now),
-    ...unreadWindows(overSsh({ ...offline({ ...KINDS.wslAlone, id: 'locked', name: 'lab-wsl', hostname: 'lab-5' }, now), error: null }, { only: true }), 'denied', now + 40 * MIN, now),
+    ...unreadWindows(overSsh(never(host({ ...KINDS.wslAlone, id: 'locked', name: 'lab-wsl', hostname: 'lab-5' }, now)), { only: true }), 'denied', now + 40 * MIN, now),
     overSsh(host(KINDS.wslAlone, now, every))
   ],
   /** The same ten as in the next one, each in one line until somebody opens it (turnedIn). */

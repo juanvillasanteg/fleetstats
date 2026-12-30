@@ -71,6 +71,15 @@ describe('a host that has not said yet what it calls itself', () => {
     assert.deepEqual([arranged([windows, nameless(wsl)], last('win', 'wsl')), arranged([windows, nameless(wsl)], last('win')), arranged([windows, nameless(wsl)], [])], [['win', 'wsl'], ['win', 'wsl'], ['win', 'wsl']])
     assert.deepEqual(arranged([nameless(wsl)], last('win wsl')), ['wsl'], 'its Windows is not there')
   })
+  test('a WSL whose Windows turned out to be another host stays with that one until its own says that again, and there is no other', () => {
+    const own = nameless(machine('own', 'my-wsl', 'linux', { ssh: { problem: null, retryAt: null, windows: 'its' } }))
+    const its = nameless(machine('its', 'DESK-4', 'win32', { ssh: { problem: null, retryAt: null, only: true, wsl: 'own' } }))
+    assert.deepEqual(arranged([windows, box, own, its], last('win own', 'box')), ['win own', 'box'])
+    assert.deepEqual(arranged([windows, box, { ...own, host: { ...own.host, hostname: 'my-wsl' } }, its], last('win own', 'box')), ['win own', 'box'], 'also once the WSL has said it')
+    // It is another one after all, or the one that it was is not there.
+    const other = { ...its, host: { ...its.host, hostname: 'TOWER' } }
+    assert.deepEqual([arranged([windows, box, own, other], last('win own', 'box')), arranged([box, own, its], last('win own', 'box'))], [['win', 'box', 'own its'], ['box', 'own its']])
+  })
   test('and one that is read through its WSL is with that one, wherever they were', () => {
     const own = nameless(machine('own', 'my-wsl', 'linux', { ssh: { problem: null, retryAt: null, windows: 'its' } }))
     const its = nameless(machine('its', 'TOWER', 'win32', { ssh: { problem: null, retryAt: null, only: true, wsl: 'own' } }))

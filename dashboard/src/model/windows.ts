@@ -6,10 +6,11 @@ import { isAdded, label, parentOf, systemOf, throughOf, windowsNamed, type Syste
 
 /** Whether the Windows of a WSL is shown too, and what to know of that where it is chosen: what it costs or, of one that
  *  is in the fleet by itself and so is shown once, which it is. Null where there is nothing to choose: only a WSL over SSH
- *  brings its Windows, and one that is there without being asked for needs no more. */
+ *  brings its Windows, and one that is there without being asked for needs no more. What is on can always be taken out,
+ *  also before its host has said that it is a WSL. */
 export function windowsChoice(machine: MachineView, machines: readonly MachineView[]): { on: boolean; note: string } | null {
-  if (!machine.ssh || !machine.host.wsl) return null
-  const on = machine.ssh.windows !== undefined
+  const on = machine.ssh?.windows !== undefined
+  if (!on && !(machine.ssh && machine.host.wsl)) return null
   const windows = parentOf(machine, machines)
   if (!windows || windows.ssh?.wsl === machine.id) return { on, note: say('windows.cost') }
   if (!on) return null

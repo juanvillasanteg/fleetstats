@@ -87,18 +87,23 @@ export function isGuest(machine: Placed, machines: readonly Placed[]): boolean {
 }
 
 /** Which one of them the computer of each machine goes by: its Windows, or itself. One that has not said yet what it calls
- *  itself is with those that it was with the last time: until then nobody knows which its Windows is. */
+ *  itself is with those that it was with the last time: until then nobody knows which its Windows is. So is a WSL whose
+ *  own Windows, read through it, was not there then: it had turned out to be another host, and until it says so again it is
+ *  left out. */
 function computerOfEach<M extends Placed>(machines: readonly M[], last: Last): Map<M, M> {
   const computers = new Map(machines.map((machine) => [machine, parentOf(machine, machines) ?? machine]))
   const isNameless = ({ host }: M): boolean => host.hostname === null
   if (!machines.some(isNameless)) return computers
   const byId = new Map(machines.map((machine) => [machine.id, machine]))
+  const were = new Set(last.flat().map(({ id }) => id))
   for (const known of last) {
     const [first, ...others] = known.flatMap(({ id }) => byId.get(id) ?? [])
     if (!first) continue
     for (const other of others) {
-      if (computers.get(other) !== other || !(isNameless(first) || isNameless(other))) continue
-      for (const [machine, computer] of computers) if (computer === other) computers.set(machine, computers.get(first)!)
+      const own = computers.get(other)!
+      if (!(own === other ? isNameless(first) || isNameless(other) : isNameless(own) && !were.has(own.id))) continue
+      if (own !== other) computers.delete(own)
+      for (const [machine, computer] of computers) if (computer === own) computers.set(machine, computers.get(first)!)
     }
   }
   return computers
@@ -107,7 +112,7 @@ function computerOfEach<M extends Placed>(machines: readonly M[], last: Last): M
 /** The machines by the computer that they are of, a Windows with its WSLs. In each one, first those that the person has
  *  added, the Windows before the others, and then what comes with them. The computers go in the person's `order` (ids) by
  *  the first of theirs, and what that does not name goes after what it follows by default. `last`: how they were the last
- *  time. */
+ *  time. A Windows that then was another of these is left out until it is told which. */
 export function computersOf<M extends Placed>(machines: readonly M[], order: readonly string[] = [], last: Last = []): M[][] {
   const computerOf = computerOfEach(machines, last)
   const isFirst = (machine: M): boolean => computerOf.get(machine) === machine

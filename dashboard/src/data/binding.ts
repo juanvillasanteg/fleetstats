@@ -55,6 +55,8 @@ export type FleetBinding = {
   /** Calls a machine something else here, or with an empty `name` by its own; false when that was not kept. It is so
    *  at once, without waiting for the worker to say it with a reading. */
   rename(id: string, name: string): Promise<boolean>
+  /** Changes the machines there are by something that the worker has done, for it to be so before the worker says it. */
+  amend(change: Amend): void
   /** Null when it cannot be told, as with a worker of an earlier version. */
   orcaVersion(): Promise<string | null>
   /** Asks for one machine's processes now and every `intervalMs` while the panel is visible, and as soon as
@@ -146,8 +148,18 @@ export function keepDetail<S extends MachineState>(state: S, previous: MachineSt
   return { ...state, cpu: { ...state.cpu, perCore: previous.cpu.perCore, groups: previous.cpu.groups } }
 }
 
+export type Amend = (machines: readonly MachineView[]) => MachineView[]
 /** The machines with another name for one of them, as `rename` takes it. */
 export const renamed = (machines: readonly MachineView[], id: string, name: string): MachineView[] => machines.map((machine) => (machine.id === id ? { ...machine, called: name || undefined } : machine))
+
+/** The machines once the Windows of the WSL `id` is asked for, or taken out. Of one that has just been asked for there is
+ *  nothing yet, nor which it is. */
+export const withWindows = (machines: readonly MachineView[], id: string, on: boolean): MachineView[] =>
+  machines.filter(({ ssh }) => on || ssh?.wsl !== id).map((machine) => {
+    if (machine.id !== id || !machine.ssh) return machine
+    const { windows = '', ...ssh } = machine.ssh
+    return { ...machine, ssh: on ? { ...ssh, windows } : ssh }
+  })
 
 /** What the panel keeps between a snapshot and the posts after it. */
 type Kept = {
@@ -344,6 +356,12 @@ export function createFleetBinding(orca: FleetOrca, options: FleetBindingOptions
     }
   }
 
+  function amend(change: Amend): void {
+    if (!kept) return
+    kept = { ...kept, machines: new Map(change([...kept.machines.values()]).map((machine) => [machine.id, machine])) }
+    emit()
+  }
+
   return {
     ready: refresh(),
     current: view,
@@ -355,12 +373,10 @@ export function createFleetBinding(orca: FleetOrca, options: FleetBindingOptions
     async rename(id, name) {
       const answer = await ask('fleet.rename', { id, name }).catch(() => null)
       if (answer?.ok !== true) return false
-      if (kept) {
-        kept = { ...kept, machines: new Map(renamed([...kept.machines.values()], id, name).map((machine) => [machine.id, machine])) }
-        emit()
-      }
+      amend((machines) => renamed(machines, id, name))
       return true
     },
+    amend,
     orcaVersion: () => ask('fleet.about').then((answer) => answer?.orca ?? null, () => null),
     // A worker from before it kept them does not know the question.
     cores: (id) => ask('fleet.cores', { id }).then((answer) => answer?.cores ?? null, () => null),

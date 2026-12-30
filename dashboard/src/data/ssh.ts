@@ -20,15 +20,17 @@ export type SshLine = {
   /** Says that a host is the paired one it looks the same as; gives the id of that one, or null. */
   join(id: string): Promise<string | null>
 }
-/** Whether something was done, or why it was not. */
-export type Done = 'done' | 'untested' | 'full' | 'failed'
+/** Whether something was done, or why it was not. Of what is `lost` nobody knows: the answer did not come in time. */
+export type Done = 'done' | 'untested' | 'full' | 'failed' | 'lost'
+
+const WHYS = ['untested', 'full', 'lost'] as const
 
 export function sshLine({ plugin }: FleetOrca): SshLine {
-  const ask = (name: string, input: unknown): Promise<any> => plugin.request(name, input, { timeoutMs: ANSWER_MS }).catch(() => null)
+  const ask = (name: string, input: unknown): Promise<any> => plugin.request(name, input, { timeoutMs: ANSWER_MS }).catch((error: unknown) => ({ why: (error as { code?: unknown } | null)?.code === 'timeout' ? 'lost' : 'failed' }))
   const done = async (name: string, input: unknown): Promise<Done> => {
     const answer = await ask(name, input)
     if (answer?.ok === true) return 'done'
-    return answer?.why === 'untested' || answer?.why === 'full' ? answer.why : 'failed'
+    return WHYS.find((why) => why === answer?.why) ?? 'failed'
   }
   return {
     setup: () => plugin.request('fleet.ssh', undefined, { timeoutMs: ANSWER_MS }),

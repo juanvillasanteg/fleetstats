@@ -8,7 +8,7 @@ import { HISTORY_WINDOW_MS } from '../../../src/history.ts'
 import type { Adapter, DayTotals, SshSetup } from '../../../src/model.ts'
 import { areDiskAlertsOn, DISK_ALERTS } from '../../../src/disk-alerts-setting.ts'
 import { BAR_KEYS, barOf, barWrites, type Bar } from '../../../src/status-bar-shows.ts'
-import { renamed, type FleetReadyView, type FleetView } from '../data/binding.ts'
+import { renamed, withWindows, type Amend, type FleetReadyView, type FleetView } from '../data/binding.ts'
 import { coreHistory } from '../data/cores.ts'
 import { gpuHistory } from '../data/gpus.ts'
 import { openFeed, type Feed, type FrameOrca } from '../data/feed.ts'
@@ -16,7 +16,7 @@ import { CORE_MINUTES, GPU_MINUTES, MINUTES, pastKeeper, type Past, type PastKee
 import { openLink } from '../data/links.ts'
 import { loadPrefs, savePrefs, storeOf, type Place, type Prefs } from '../data/prefs.ts'
 import { orcaSetting, orcaSettings, type SettingLine } from '../data/setting.ts'
-import { sshLine, type SshLine } from '../data/ssh.ts'
+import { sshLine, type Done, type SshLine } from '../data/ssh.ts'
 import { comingOf, lastOf, withRoom, type Computer, type Room } from '../model/coming.ts'
 import { isOnBattery, isSaving, paceFor } from '../model/energy.ts'
 import { computersOf, foldsOf, isInLine, reordered, turnedAll, turnedOne, type Fleet, type Machine } from '../model/fleet.ts'
@@ -446,16 +446,26 @@ export class Panel {
     if ((await this.#ssh.join(id)) === null && this.prefs.page === paired) this.open({ page: id })
   }
 
-  /** Shows the Windows of a WSL too, or no more; false when that was not kept. */
-  async showWindows(id: string, on: boolean): Promise<boolean> {
-    return (await this.#ssh.showWindows(id, on)) === 'done'
+  /** Shows the Windows of a WSL too, or no more. */
+  async showWindows(id: string, on: boolean): Promise<Done> {
+    const done = await this.#ssh.showWindows(id, on)
+    if (done === 'done') {
+      const change: Amend = (machines) => withWindows(machines, id, on)
+      this.#feed.amend(change)
+      this.#amend(change)
+    }
+    return done
+  }
+
+  /** While the readings are paused nothing comes from the feed, and what is on screen has only this to change. */
+  #amend(change: Amend): void {
+    if (this.paused && this.view?.ready) this.view = { ...this.view, machines: change(this.view.machines) }
   }
 
   /** Calls a host something else here, or with an empty `name` by its own; false when that was not kept. */
   async rename(id: string, name: string): Promise<boolean> {
     if (!(await this.#feed.rename(id, name))) return false
-    // While the readings are paused nothing comes from there, and what is on screen has only another name.
-    if (this.paused && this.view?.ready) this.view = { ...this.view, machines: renamed(this.view.machines, id, name) }
+    this.#amend((machines) => renamed(machines, id, name))
     // Some of these have no readings.
     this.chosen = this.chosen.map((one) => (one.id === id ? { ...one, called: name || undefined } : one))
     return true

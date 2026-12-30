@@ -1,9 +1,10 @@
 <!-- The page of a host: how it is now, a card for each of its components. -->
 <script lang="ts">
-  import { setContext } from 'svelte'
+  import { setContext, untrack } from 'svelte'
   import { fly } from 'svelte/transition'
   import type { MachineView } from '../../../src/model.ts'
   import type { Look } from '../charts/plan.ts'
+  import type { Done } from '../data/ssh.ts'
   import { moreOf } from '../model/add.ts'
   import { COMING } from '../model/coming.ts'
   import { inOrca, label, ownName, systemOf, tagOf } from '../model/fleet.ts'
@@ -71,17 +72,22 @@
     naming = null
     if (focused) more?.focus({ preventScroll: true })
   }
-  /** The host whose Windows could not be shown, or taken out, until its options are opened again. */
-  let refused = $state<string | null>(null)
+  const windows = $derived(windowsChoice(machine, panel.machines))
+  /** What was asked the last time of the Windows of a host, and why it was not done, until its options are opened again. */
+  let asked = $state.raw<{ host: string; on: boolean; why?: Exclude<Done, 'done'> } | null>(null)
   let choosing = $state(false)
   $effect(() => {
-    if (choosing) refused = null
+    // What is still on its way may fail while they are open.
+    if (choosing && untrack(() => asked?.why)) asked = null
   })
   async function showWindows(on: boolean): Promise<void> {
-    const { id } = machine
-    if (!(await panel.showWindows(id, on))) refused = id
+    const own = { host: machine.id, on }
+    asked = own
+    const done = await panel.showWindows(own.host, on)
+    if (asked === own) asked = done === 'done' ? null : { ...own, why: done }
   }
-  const windows = $derived(windowsChoice(machine, panel.machines))
+  /** Nothing of what is so by now, however long that took to be said. */
+  const refused = $derived(asked?.host === machine.id && asked.on !== (windows?.on ?? false) ? asked.why : undefined)
   const options: Item[] = $derived([
     { text: say('menu.rename'), icon: 'pencil', act: () => void (naming = machine.id) },
     pauseItem(panel),
@@ -117,7 +123,7 @@
         <Menu name={say('menu.host')} items={hosts} at="start" look="pick"><h1 class="cut">{label(seen)}</h1><Icon name="down" /></Menu>
       {/if}
     </div>
-    {#if refused === machine.id}<p class="muted cut" role="alert">{say('name.refused')}</p>
+    {#if refused}<p class="muted cut" role="alert">{say(refused === 'lost' ? 'ssh.test.failed' : 'name.refused')}</p>
     {:else}<p class="muted cut">{#if panel.paused}{`${say('fleet.paused')} · `}{/if}<Hint note={how} class={[statusOf(seen).alarm && 'red']} />{#if aside}{` · ${aside}`}{/if}{#if tag}{` · ${tag}`}{/if}</p>{/if}
   </div>
   <!-- Its place is for the name while that is written. -->

@@ -4,6 +4,7 @@ import { assert, test } from 'orca/testing'
 import { ALIASES, PROBLEMS, SCENES } from '../dashboard/dev/samples.ts'
 import { canSsh, doubtOf, likeliest, nowOf, offered, onWindows, problemSaid, testSaid, troubleOf, troubleOnPage, troubleStory, type Said } from '../dashboard/src/model/ssh.ts'
 import { rowsOf } from '../dashboard/src/model/hosts.ts'
+import { sshLine } from '../dashboard/src/data/ssh.ts'
 import type { MachineView, SshProblem, SshSetup, SshState, SshTest, SshTo } from '../src/model.ts'
 
 const NOW = 1_800_000_000_000
@@ -102,7 +103,7 @@ test('what to do is what helps, on the computer it has to be done', () => {
   assert.match(said('waiting').more.join(' '), /Tailscale SSH.*neither a key nor a password.*log in/)
   assert.ok(!/do what it asks/.test(all('waiting')))
   assert.match(first('refused'), /port.*Remote Login.*Linux/)
-  assert.match(all('refused'), /System Settings > General > Sharing.*Windows cannot be read/)
+  assert.match(all('refused'), /System Settings > General > Sharing.*Windows is read over SSH only through its WSL/)
   assert.match(said('no-alias').look[0]!.text, /connected/, 'which is what it is most often')
   for (const problem of ['no-answer', 'no-alias', 'waiting'] as const) assert.match(first(problem), /VPN/, problem)
   for (const problem of ['no-answer', 'key-unknown', 'key-denied'] as const) assert.match(all(problem), /host on the way/, problem)
@@ -284,6 +285,14 @@ test('the settings say how each host is read, with an icon and a word, after thi
   // Each goes by the name that the person has given it, and knows the one it goes back to.
   const named = rowsOf(machines.slice(0, 2).map((machine) => ({ ...machine, called: `My ${machine.id}` })), NOW, [{ id: 'before', alias: 'nas', port: 2222, called: 'Old one' }])
   assert.deepEqual(named.map(({ name, own }) => [name, own]), [['My local', 'Windows'], ['My linux-amd', 'render-box'], ['Old one', 'nas:2222']])
+})
+
+test('what is asked is done, or why it is not; and of an answer that does not come in time that is all that is known', async () => {
+  const line = (request: () => Promise<unknown>) => sshLine({ plugin: { request, on: () => ({ dispose() {} }) } })
+  const fails = (code: string) => () => Promise.reject(Object.assign(new Error(code), { code }))
+  const said = await Promise.all([async () => ({ ok: true }), async () => ({ ok: false, why: 'full' }), async () => ({ ok: false }), async () => null, fails('unavailable'), fails('timeout')].map((request) => line(request).showWindows('a', true)))
+  assert.deepEqual(said, ['done', 'full', 'failed', 'failed', 'failed', 'lost'])
+  assert.equal(await line(fails('timeout')).join('a'), null)
 })
 
 test('what is wrong now, and when the next try is', () => {
