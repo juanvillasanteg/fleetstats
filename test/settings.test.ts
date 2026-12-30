@@ -46,10 +46,16 @@ describe('what cannot be a setting', () => {
       const others = { ...(key !== 'language' && { language: 'es' }), ...(key !== 'slowIntervalSeconds' && { slowIntervalSeconds: 45 }), ...(key !== 'fahrenheit' && { fahrenheit: true }), ...(key !== 'beacon' && { beacon: false }) }
       for (const odd of ODD) {
         if (key === 'slowIntervalSeconds' && odd === 101) continue
-        assert.deepEqual(settingsIn({ ...others, [key]: odd }), { ...usual, ...others }, `${key}: ${String(JSON.stringify(odd)).slice(0, 40)}`)
+        // What this computer publishes is the one that is not as usual: only who has never touched it, or has it on, publishes.
+        assert.deepEqual(settingsIn({ ...others, [key]: odd }), { ...usual, ...others, ...(key === 'beacon' && { beacon: false }) }, `${key}: ${String(JSON.stringify(odd)).slice(0, 40)}`)
       }
     }
     for (const nothing of ['settings', 7, true, [], [1]]) assert.deepEqual(readSettings(nothing as never), readSettings({}), String(nothing))
+  })
+
+  test('is off for the readings of this computer, for whoever can read them', () => {
+    assert.deepEqual([undefined, true, false, null, 'true', 'false', 1, 0].map((beacon) => settingsIn({ beacon }).beacon), [true, true, false, false, false, false, false, false])
+    assert.deepEqual(settingsIn({ beacon: 'x' }, false), { beacon: false }, 'also while that is all that is known')
   })
 
   test('is not only what Orca would have refused: a number between two, one more, or a language that there is not', () => {

@@ -6,7 +6,7 @@ import { DEFAULTS } from '../dashboard/src/data/prefs.ts'
 test('an address that says nothing shows three invented hosts as the panel starts', () => {
   const start = { scene: 'three', theme: 'dark', width: 406, height: null, live: true, power: null, broken: undefined, wait: undefined, over: null, write: null, try: null, aliases: null, settings: {}, refuses: false, links: true, prefs: DEFAULTS }
   assert.deepEqual(readAddress(''), start)
-  assert.deepEqual(readAddress('?scene=toString&theme=blue&width=9999&height=0&broken=yes&style=pie&rate=3&peaks=yes&part=cpu&over=all&try=toString&aliases=many&unit=kelvin&bar=some&others=some&power=wind&saving=now&save=maybe&links=all&set=beacon.no&set=cpuBusyPercent.0&set=nothing.1&set=language.auto&set=x'), start, 'nor does one that makes no sense')
+  assert.deepEqual(readAddress('?scene=toString&theme=blue&width=9999&height=0&broken=yes&style=pie&rate=3&peaks=yes&part=cpu&over=all&try=toString&aliases=many&unit=kelvin&bar=some&others=some&power=wind&saving=now&save=maybe&links=all&set=memoryAlerts.no&set=cpuBusyPercent.0&set=nothing.1&set=language.auto&set=x'), start, 'nor does one that makes no sense')
   assert.equal(writeAddress(readAddress('')), '?scene=three')
 })
 

@@ -35,9 +35,9 @@ const whole = (first: number, min: number, max: number) => (value: unknown): num
 export const PERCENT = { min: 1, max: 100 } as const
 const percent = (first: number) => whole(first, PERCENT.min, PERCENT.max)
 
-/** Each setting, by the name that Orca keeps it with: what it is, whatever there is there. One that is not there, or
- *  cannot be, has its usual value, and changes no other. What there is in the status bar, which is several of them, is
- *  apart (src/status-bar-shows.ts). */
+/** Each setting, by the name that Orca keeps it with: what it is, whatever there is there. One that is not there has its
+ *  usual value, and so has one that cannot be, but for `beacon`; and none changes another. What there is in the status bar,
+ *  which is several of them, is apart (src/status-bar-shows.ts). */
 const SETTINGS = {
   /** That of the status bar item and the alerts: 'auto' follows Orca's. */
   language: (value: unknown): LanguageId | 'auto' => (typeof value === 'string' && Object.hasOwn(LANGUAGES, value) ? (value as LanguageId) : 'auto'),
@@ -54,8 +54,9 @@ const SETTINGS = {
   fahrenheit: off,
   /** Where Orca's command is; empty while the worker finds it by itself. */
   cliPath: (value: unknown): string => commandPath(value) ?? '',
-  /** Whether this computer writes its readings in the log, for the ones that are paired with it. */
-  beacon: on,
+  /** Whether this computer writes its readings in the log, for the ones that are paired with it. Whoever has touched it
+   *  may have wanted them off, so what makes no sense is that. */
+  beacon: (value: unknown): boolean => value === undefined || value === true,
   /** Read machines on the slow interval while no panel is open (for the status bar, the history and the alerts). Off, they
    *  are read only while a panel is open here; the beacon is not affected. */
   backgroundMonitoring: on,

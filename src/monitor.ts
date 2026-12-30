@@ -163,7 +163,12 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   const language = new WorkerLanguage(deps.osLocales ?? (() => []))
   language.apply(settings.language)
   let cli = deps.resolveCli(settings.cliPath)
-  if (cli.error) logOnce('cli', cli.error)
+  /** What is wrong with the command of Orca, if anything is. Not where it is, when a person has written that: the computers
+   *  that are paired read the log. The panel says it. */
+  const noteCli = (): void => {
+    if (cli.error) logOnce('cli', cli.source === 'setting' ? 'the command of Orca that is written in the settings cannot be run' : cli.error)
+  }
+  noteCli()
   const platform = deps.platform ?? process.platform
   let poller: FleetPoller | null = null
   const cliInfo = (): CliInfo => ({
@@ -555,7 +560,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     if (!next) return logOnce('settings', 'Orca does not say the settings; they stay as they were')
     if (next.cliPath !== settings.cliPath) {
       cli = deps.resolveCli(next.cliPath)
-      if (cli.error) logOnce('cli', cli.error)
+      noteCli()
       orcaVersion = null
     }
     const before = settings

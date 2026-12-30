@@ -500,6 +500,54 @@ test('a host that had its readings off before the manifest had no settings has t
   await t.mounted.deactivate()
 })
 
+test('a host whose setting for its readings makes no sense publishes none', async () => {
+  for (const beacon of [null, 'true', 1, 0, 'off', {}]) {
+    const t = await mount({ beacon })
+    await runFor(t, 11_000)
+    assert.deepEqual([t.monitor().settings().beacon, t.mounted.logs.filter((line) => line.startsWith(BEACON_PREFIX))], [false, []], JSON.stringify(beacon))
+    await t.mounted.deactivate()
+  }
+})
+
+describe('where a person says that the command of Orca is', () => {
+  const written = '/home/ana/secret-project/bin/orca'
+
+  test('is said in the panel when it cannot be run, and never in the log, which paired computers read', async () => {
+    const cannot = (cliPath: string | null) => (cliPath ? { path: null, source: 'setting', tried: [cliPath], error: `The CLI path in settings cannot be run: ${cliPath}` } : { path: '/fake/orca', source: 'bundled', tried: [], error: null })
+    for (const isThere of [true, false]) {
+      const t = await mount(isThere ? { cliPath: written } : {}, undefined, { more: () => ({ resolveCli: cannot }) })
+      if (!isThere) await t.orca().settings.set('cliPath', written)
+      await runFor(t, 6_000)
+      const { cli } = (await t.mounted.request('fleet.snapshot')) as FleetSnapshot
+      assert.ok(cli.error?.includes(written))
+      const lines = t.mounted.logs.filter((line) => /command of Orca/.test(line))
+      assert.deepEqual([lines, t.mounted.logs.some((line) => line.includes('secret-project'))], [['fleetstats: the command of Orca that is written in the settings cannot be run'], false])
+      await t.mounted.deactivate()
+    }
+  })
+
+  test('nor is it there when it runs and fails, in what the system or the command say of that', async () => {
+    const failures: CommandResult[] = [{ ...okResult(''), spawnError: `spawn ${written} EACCES` }, { ...okResult(''), code: 1, stderr: `${written}: line 3: node: command not found` }]
+    for (const [i, failure] of failures.entries()) {
+      const t = await mount({ cliPath: written })
+      t.cli.respond = () => failure
+      // For the hosts to be asked for again.
+      await runFor(t, 61_000)
+      const { cli } = (await t.mounted.request('fleet.snapshot')) as FleetSnapshot
+      assert.ok(cli.runError?.includes(written), String(cli.runError))
+      assert.deepEqual([t.mounted.logs.filter((line) => /environment list/.test(line)), t.mounted.logs.some((line) => line.includes('secret-project'))], [[`fleetstats: environment list failed: ${['spawn_failed', 'bad_output'][i]}`], false])
+      await t.mounted.deactivate()
+    }
+  })
+
+  test('what is not found by itself is said in the log too, for it has nothing of the person', async () => {
+    const t = await mount({}, undefined, { more: () => ({ resolveCli: () => ({ path: null, source: null, tried: [], error: 'Could not find the Orca CLI' }) }) })
+    await t.settle()
+    assert.ok(t.mounted.logs.some((line) => line.includes('Could not find the Orca CLI')))
+    await t.mounted.deactivate()
+  })
+})
+
 test('says which Orca this is, asked of its command once and only when a panel wants to know', async () => {
   const t = await mount()
   const asked = () => t.cli.count((args) => args[0] === 'status')

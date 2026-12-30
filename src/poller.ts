@@ -952,7 +952,8 @@ export class FleetPoller {
       if (this.stopped) return
       const done = this.deps.now()
       if (!envelope.ok) {
-        this.deps.log?.(`environment list failed: ${envelope.code}: ${envelope.message}`)
+        // Not what the system or the command say of it, which can have where that is: the panel says it.
+        this.deps.log?.(`environment list failed: ${envelope.code}`)
         const changed = this.envError !== envelope.message
         this.envError = envelope.message
         this.envDue = done + this.intervalMs(done)
