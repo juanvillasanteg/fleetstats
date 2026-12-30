@@ -29,8 +29,8 @@
 // The other way round, `nvidia-smi` is run only by the WSL, and what it says of each GPU is for its Windows too (`hear`).
 // When the WSL cannot ask, or does not because it is on battery, its Windows has no such figures.
 //
-// It ends with the connection, whatever ends that: the script in the WSL ends the PowerShell, also one that hangs, in
-// less than half a second. If the network is cut, within STAY_SECONDS.
+// It ends with the connection, whatever ends that: the script in the WSL has the PowerShell end, which takes it less than
+// half a second, or ends one that hangs, after LAST_SECONDS. If the network is cut, within STAY_SECONDS.
 //
 // Not read: whose each process is. It takes another program there (`qprocess`), which would go on if this one were ended.
 //

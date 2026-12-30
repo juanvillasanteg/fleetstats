@@ -145,7 +145,7 @@ stay() {
 hear() { busy=; [ -z "$told" ] || quit; }
 quit() { told=1; [ "$busy" ] || { trap '' TERM HUP; kill "$dog"; over; [ -z "$ps" ] || { finish; wait "$end"; }; exit; }; }
 over() { kill -9 "$top"; kill -9 "$job"; kill -9 "$ear"; }
-# Only where there is a PowerShell do these do something.
+# Where there is a PowerShell these are others.
 finish() { :; }
 gone() { :; }
 serve() {
@@ -190,9 +190,9 @@ const GONE = `${FRAME} gone >&3`
  * that is written to, so that one also knows when it has ended, and says so: `ended`, in a frame. Never PowerShell
  * straight to the connection: with one that takes nothing more it could not end.
  *
- * It says `none` where WSL cannot start it: Windows' disk is not at /mnt/c, or the
- * programs of Windows are turned off. The kernel has a list of what starts those of each kind, where one that is on has to
- * be for what begins as they do (`4d5a`). What it is called and what it runs is of each WSL: it is /tools/init in an old one.
+ * It says `none` where WSL cannot start it: Windows' disk is not at /mnt/c, or the programs of Windows are turned off. The
+ * kernel has a list of what starts those of each kind, where one that is on has to be for what begins as they do (`4d5a`).
+ * What it is called and what it runs is of each WSL: it is /tools/init in an old one.
  *
  * To end it (`finish`) nobody waits: its input is closed, and another process (`last`) hears what it says to the end, and
  * kills it if that does not come. Only the end of the script waits for that, and another PowerShell. Once it is over the
@@ -226,6 +226,8 @@ finish() {
 last() { timeout -s KILL ${LAST_SECONDS} cat <&8 >/dev/null || kill -9 "$ps"; }
 gone() {
   exec 4>&-
+  # Or it could hear what is of the next one.
+  [ -z "$end" ] || wait "$end"
   # What it was asked and did not hear is not for the next one.
   while read -r l <&5; do :; done
   ps= ear= end=
