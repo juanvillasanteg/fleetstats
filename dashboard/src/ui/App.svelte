@@ -86,22 +86,23 @@
     focusIn(layer, from?.closest('.host') ? null : layer.querySelector(`.host[data-id="${CSS.escape(opener?.host ?? '')}"] [data-main]`), from)
   })
 
-  /** What was open at the first press of several in a row, and the menu that it was in, which goes with it. */
-  let before: string[] = []
-  let menu: Element | null = null
-  const menuOf = ({ target }: MouseEvent): Element | null => (target as Element).closest('[role=menu]')
-  /** The others are for nobody when something has come over that since, or has taken its place, nor are they for what was
-   *  under a menu, or for one that has come over its button: what is now under the pointer has not been chosen by who
-   *  pressed twice, nor takes the focus. What was there already does hear them, for who goes back twice. */
+  /** What the first press of several in a row was on, a button or the layer of anything else, and which hosts were turned
+   *  from how they begin: the arrow that opens one is the same button as the one that puts it in a line. */
+  let before: { what: Element | null; turned: readonly string[] } | null = null
+  /** The others are only for that same one: whatever has come over it since, or is in its place, has not been chosen by who
+   *  pressed twice, nor takes the focus. But who goes back twice means both, and those are the first button of each layer. */
   function onpress(event: MouseEvent): void {
+    const what = (event.target as Element).closest('button, [data-layer]')
+    const { turned } = panel.prefs
     if (event.detail < 2) {
-      before = open.split(' ')
-      menu = menuOf(event)
-    } else if (menuOf(event) !== menu || !before.includes(front)) {
-      event.preventDefault()
-      // Nor for who listens to the whole window, as the name that is being written: this one was there before.
-      event.stopImmediatePropagation()
+      before = { what, turned }
+      return
     }
+    const same = what === before?.what || [what, before?.what].every((one) => one?.matches('[data-first]'))
+    if (same && turned === before?.turned) return
+    event.preventDefault()
+    // Nor for who listens to the whole window, as the name that is being written: this one was there before.
+    event.stopImmediatePropagation()
   }
   const byMouse = (on: boolean): void => void document.documentElement.classList.toggle('mouse', on)
   function onkeydown(event: KeyboardEvent): void {

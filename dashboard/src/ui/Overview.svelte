@@ -63,16 +63,6 @@
     return { rows: rows.join(' '), starts }
   })
 
-  /** Which hosts were turned at the first press of several in a row. Once that has opened something or put it in one line,
-   *  what is under the pointer has not been chosen by who presses twice. */
-  let before: readonly string[] = []
-  function onclickcapture(event: MouseEvent): void {
-    if (event.detail < 2) before = panel.prefs.turned
-    else if (panel.prefs.turned !== before) {
-      event.preventDefault()
-      event.stopPropagation()
-    }
-  }
   const turn = (change: () => void): void => turnRows(list!, () => flushSync(change))
 
   /** Whether the menu of the ways of a host is open or, with null, that of the button under them all. */
@@ -80,8 +70,6 @@
   const choose = (id: string | null, open: boolean): void => void (panel.choosing = open ? { id } : null)
   const open = (id: string, part: Part | null): void => panel.open(part ? { panel: { host: id, part } } : { page: id })
 </script>
-
-<svelte:document {onclickcapture} />
 
 <header class="head">
   <h1>{say('fleet.title')}</h1>

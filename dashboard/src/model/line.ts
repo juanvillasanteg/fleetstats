@@ -27,7 +27,8 @@ export type Line = {
 
 const withReason = (what: string, why: string): string => (why ? say('line.why', { what, why }) : what)
 
-function cellOf({ part, name, short, kind, estimated, now, red }: Graph, { why: reason, metric }: Card): Cell | null {
+type Read = Pick<Graph, 'part' | 'name' | 'short' | 'kind' | 'estimated' | 'now' | 'red'>
+function cellOf({ part, name, short, kind, estimated, now, red }: Read, { why: reason, metric }: Pick<Card, 'why' | 'metric'>): Cell | null {
   if (now === null) return null
   const what = [say('line.figure', { part: name, value: percent(now) }), kind].filter(Boolean).join(', ')
   // Of two over a limit, why it is so is told of the one that sets how the host is.
@@ -45,6 +46,11 @@ function saidOf({ live, how, aside, alarm, trouble }: Card, cells: readonly Cell
   const over = cells.filter(({ red }) => red).map(({ name, value, words }): Said => ({ text: say('line.figure', { part: name, value: say('unit.percent', { value }) }), words, red: true }))
   return [saying(aside, trouble?.red === true), ...over]
 }
+
+/** What two of them would be at, for the samples of the settings. */
+export const demoCells = (): Cell[] =>
+  ([['cpu', say('part.cpu'), say('part.cpu'), 34], ['memory', say('part.memory'), say('part.memory.short'), 61]] as const)
+    .map(([part, name, short, now]) => cellOf({ part, name, short, now, kind: null, estimated: false, red: false }, { why: '', metric: null })!)
 
 export function lineOf(card: Card): Line {
   const known = COLUMNS.flatMap((part) => card.graphs.filter((graph) => graph.part === part)).map((graph) => cellOf(graph, card)).filter((cell) => cell !== null)

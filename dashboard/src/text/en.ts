@@ -221,6 +221,14 @@ export const en = {
   'settings.style.bars': 'Bars',
   'settings.style.pixels': 'Pixels',
   'settings.peaks': 'Show highest',
+  'settings.line': 'Hosts in one line',
+  'settings.line.bars': 'Bars',
+  'settings.line.figures': 'Figures',
+  'settings.line.both': 'Both',
+  // For a screen reader: what goes before each bar or figure
+  'settings.signs': 'What says which component it is',
+  'settings.signs.icons': 'Icons',
+  'settings.signs.words': 'Words',
   'settings.colors': 'Colours',
   // As in the middle of a sentence: "Bars, blue". By itself each has a capital
   'settings.colors.blue': 'blue',

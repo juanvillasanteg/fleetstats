@@ -79,9 +79,10 @@ const adding = (page: Page) => page.locator('[data-layer="add"]')
 const adder = (page: Page, layer: 'overview' | 'section' = 'overview') => page.locator(`[data-layer="${layer}"]`).getByRole('button', { name: 'Add a computer', exact: true })
 /** The texts of these that are not whole. */
 const cut = (page: Page, what: string): Promise<string[]> => page.locator(what).evaluateAll((all) => all.filter((one) => one.scrollWidth > one.clientWidth).map((one) => one.textContent!))
-/** The sheets that are of words, and what may end in dots there: only a name or an address, as long as it may be. A page
- *  and its panels have names everywhere, of programs, disks and chips. */
-const NAMES: Record<string, string> = { settings: '', section: '', setup: 'h1, .over .cut, .names-list .cut', add: 'h1' }
+/** The sheets that are of words, and what may end in dots there: only a name or an address, as long as it may be, and the
+ *  short word of a component, as pointing at it says the long one. A page and its panels have names everywhere, of programs,
+ *  disks and chips. */
+const NAMES: Record<string, string> = { settings: '', section: '.cell[title] > .sign', setup: 'h1, .over .cut, .names-list .cut', add: 'h1' }
 /** What sticks out of a layer, or is cut short without saying so or with what is lost nowhere else. */
 const spilt = (page: Page, layer: string): Promise<string[]> =>
   page.locator(`[data-layer="${layer}"]`).evaluate((layer, names) => {
@@ -1163,6 +1164,30 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await page.locator('[data-layer="section"] .head .round').dblclick()
       assert.deepEqual(await layers(page), ['overview'])
     })
+  })
+
+  test('nor in what was under what the first one closed, nor in what is in its place on another page', async () => {
+    const ends: [what: string, shown: Shown, first: (page: Page) => Promise<unknown>, pressed: (page: Page) => Locator, at: { x: number; y: number } | undefined, after: string][] = [
+      ['around how to add one', {}, (page) => adder(page).click().then(() => way(page, 'With Orca').click()), (page) => page.locator('.shade'), { x: 200, y: 120 }, 'overview'],
+      ['around a new host over SSH', {}, (page) => adder(page).click().then(() => way(page, 'Over SSH').click()), (page) => page.locator('.shade'), { x: 200, y: 30 }, 'overview'],
+      ['the cross of a component', at('linux-amd'), (page) => card(page, 'cpu').click(), (page) => sheet(page).getByRole('button', { name: 'Close' }), undefined, 'page'],
+      ['the other host of its computer', { ...at('its-windows'), scene: 'windows' }, async () => undefined, (page) => page.locator('[data-layer="page"] .link', { hasText: 'Its WSL' }), undefined, 'page']
+    ]
+    await Promise.all(ends.map(([what, shown, first, pressed, position, over]) => on({ live: false, height: 700, ...shown }, async (page) => {
+      await first(page)
+      const button = pressed(page)
+      await button.scrollIntoViewIfNeeded()
+      const { x, y, width, height } = (await button.boundingBox())!
+      await page.mouse.move(x + (position?.x ?? width / 2), y + (position?.y ?? height / 2))
+      const after: string[] = []
+      for (const clickCount of [1, 2]) {
+        await page.mouse.down({ clickCount })
+        await page.mouse.up({ clickCount })
+        await drawn(page)
+        after.push(JSON.stringify([await left(page), await page.locator('[data-layer="page"] h1').allInnerTexts()]))
+      }
+      assert.deepEqual([(await left(page)).front, after[1]], [over, after[0]], what)
+    })))
   })
 
   /** The menus where something is chosen, and how each is opened from wherever its last choice has left the panel. */
@@ -9779,6 +9804,9 @@ describe('the overview, a card for each computer', { concurrency: AT_ONCE }, () 
         await page.evaluate(() => document.fonts.ready)
         await page.evaluate(() => window.fake.change((machines) => machines.map((machine) => ({ ...machine, name: 'a-name-that-is-longer-than-any-line-has-room-for', host: { ...machine.host, hostname: `${machine.host.hostname}-${machine.id}` } }))))
         await drawn(page)
+        // One of them does not say what is in use of its memory.
+        await page.evaluate(() => window.fake.change((machines) => machines.map((machine) => (machine.id !== 'small' ? machine : { ...machine, memory: null }))))
+        await cell(page, 'small', 'memory').waitFor({ state: 'detached' })
         for (const width of WIDTHS) {
           await resize(page, width)
           const where = `${line} and ${signs} at ${width}`
@@ -9948,6 +9976,29 @@ describe('the overview, a card for each computer', { concurrency: AT_ONCE }, () 
       assert.equal(await cell(page, 'basic', 'memory').locator('b').innerText().then((text) => text.includes('~')), false)
     }))))
   })
+
+  test('what a line has, and what says which component each thing is, are chosen with a sample of both, and are kept', () =>
+    on(of('lines'), async (page) => {
+      const looksOf = (cells: Locator): Promise<string[]> =>
+        cells.evaluateAll((all) => all.map((cell) => [cell.querySelector('b') && 'figure', cell.querySelector('.tube') && 'bar', cell.querySelector('.icon') ? 'icon' : cell.querySelector('.sign')!.textContent].filter(Boolean).join(' ')))
+      const group = (name: 'Hosts in one line' | 'What says which component it is'): Locator => page.getByRole('group', { name })
+      const samples = async (): Promise<string[][]> => [await looksOf(group('Hosts in one line').locator('.cell')), await looksOf(group('What says which component it is').locator('.cell'))]
+      const pressed = (): Promise<string[]> => page.locator('[role=group]:has(.cell) [aria-pressed=true]').evaluateAll((all) => all.map((one) => one.lastElementChild!.textContent!))
+      assert.deepEqual(await looksOf(cell(page, 'server', 'cpu')), ['bar icon'])
+      await pressSettings(page, 'Appearance')
+      assert.deepEqual([await pressed(), await samples()], [['Bars', 'Icons'], [['bar icon', 'figure icon', 'figure bar icon'], ['bar icon', 'bar icon', 'bar CPU', 'bar Mem']]])
+      const places = (): Promise<number[][]> => placesOf(page, '[data-layer="section"] :is(.card, .samples button)')
+      const before = await places()
+      await group('Hosts in one line').getByRole('button', { name: 'Both' }).click()
+      await group('What says which component it is').getByRole('button', { name: 'Words' }).click()
+      assert.deepEqual([await pressed(), await samples()], [['Both', 'Words'], [['bar Mem', 'figure Mem', 'figure bar Mem'], ['figure bar icon', 'figure bar icon', 'figure bar CPU', 'figure bar Mem']]])
+      assert.deepEqual(await places(), before, 'and nothing moves')
+      const { line, signs } = await saved(page)
+      assert.deepEqual([line, signs], ['both', 'words'])
+      for (let i = 0; i < 2; i += 1) await page.keyboard.press('Escape')
+      await page.locator('[data-layer="settings"]').waitFor({ state: 'detached' })
+      assert.deepEqual(await looksOf(cell(page, 'server', 'cpu')), ['figure bar CPU'])
+    }))
 
   test('there is room for each host that is on its way where it was and as tall as it was, in one line or whole, and nothing moves as they come', async () => {
     const last = [[{ id: 'local' }, { id: 'wsl', line: true }], [{ id: 'workstation', line: true }, { id: 'its-windows', line: true }], [{ id: 'mac-intel' }], [{ id: 'nas', line: true }]]

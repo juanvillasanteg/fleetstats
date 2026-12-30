@@ -49,7 +49,7 @@ Installed like this, it updates by itself. Installed from this repository, as `j
 
 ## Settings
 
-The graphs cover the last 5, 15 or 30 minutes, or the last hour or six. Under **Settings > Appearance**, in the panel, they can be bars, lines or pixels, in six sets of colours. Bars can also show how high each one got, with **Show highest**. Red is only a warning, as when something is over its limit.
+The graphs cover the last 5, 15 or 30 minutes, or the last hour or six. Under **Settings > Appearance**, in the panel, they can be bars, lines or pixels, in six sets of colours. Bars can also show how high each one got, with **Show highest**. A host in one line has bars, figures or both there. Red is only a warning, as when something is over its limit.
 
 Under **Settings** you also choose how often the hosts are read (a paired one with the plugin has something new every 5 seconds), whether to save energy, always or on battery (what is on screen is then drawn every 10 seconds), °C or °F, what the CPU of a process is a share of, what the status bar says and of which hosts, whether there is an alert when the memory runs low or a disk is nearly full, and which hosts are read over SSH. **Limits** is from how much on the CPU and the memory are busy, in red and critical. **Advanced** is what goes on with the panel closed, whether this computer shares its readings with the ones paired with it, and where Orca's command is, if it is not found by itself. All of them are in the panel: Orca's own settings have none.
 
