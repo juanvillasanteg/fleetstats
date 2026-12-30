@@ -9,6 +9,7 @@
 //      MAC_SCRIPT.
 //   3. The script waits. Each line it is sent is one question, and each answer is raw text and a
 //      closing line, `<mark> <status>`. Questions can be sent ahead: they are answered in order.
+//      `ping` has nothing for an answer: how long that takes is what the network does.
 //
 // The mark is random for each connection, so that nothing a host reads (the name of a process,
 // say) can pass for the end of an answer. Nor is it ever an argument of a program, which every user
@@ -128,6 +129,7 @@ serve() {
   while IFS= read -r q <&6; do
     case $q in
       stay) stay ;;
+      ping) ;;
       'helper '*) printf '%s\\n' "\${q#helper }" >&4 ;;
 ${answers.trimEnd()}
       *) false ;;

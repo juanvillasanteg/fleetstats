@@ -234,8 +234,8 @@ const FRAME_MAX = 4_096
 const SAID_MAX = 16 * 1024
 const ERRORS_MAX = 1024 * 1024
 
-/** A host that takes this long to say what a reading needs is slow: some hundredths of a second is what it takes, and the
- *  network. */
+/** A host that takes this long to say what a reading needs is slow, without what the network takes: some hundredths of a
+ *  second is usual. */
 const SLOW_MS = 1_000
 /** How much before its limit a reading is told with what has come, for what that takes. */
 const MARGIN_MS = 500
@@ -244,6 +244,9 @@ const MARGIN_MS = 500
 const HELD_MAX = 64
 
 type Question = { text: string; topic: string; max: number; ms?: number; resolve: (answer: Answer | null) => void; reject: (error: Error) => void }
+
+/** What the script answers by itself (src/ssh-scripts.ts), at once also on a host where no program does any longer. */
+const OF_SHELL = /^(?:ping|stay|helper|top|windows)\b/
 
 /** The first question of a connection, which nobody writes: greeting() answers it. */
 const HELLO = 'hello'
@@ -284,8 +287,10 @@ export class SshConnection {
   private patience?: ReturnType<typeof setTimeout>
   /** The same, for one that has its own. */
   private limit?: ReturnType<typeof setTimeout>
-  /** When the last of any answer came. */
+  /** When the last of any answer came, but for those of the shell alone. */
   private heardAt = Number.NEGATIVE_INFINITY
+  /** How much of what an answer takes is the network's: 0 until that matters, and SshReader asks. */
+  lag = 0
   /** It has answered all that it was asked. */
   onIdle = (): void => undefined
   /** What has come of the answer under way, and its last letters, where its closing line can have
@@ -376,7 +381,7 @@ export class SshConnection {
     return this.questions.length === 0
   }
 
-  /** Whether anything of an answer has come after `since`. */
+  /** Whether anything of an answer has come after `since` that is not only of its shell. */
   hasSpoken(since: number): boolean {
     return this.heardAt > since
   }
@@ -423,11 +428,9 @@ export class SshConnection {
   private take(chunk: string): void {
     let text = this.withoutFrames(this.cut + chunk)
     this.unasked += chunk.length - text.length
-    if (text !== '') {
-      this.wait()
-      this.heardAt = performance.now()
-    }
+    if (text !== '') this.wait()
     for (let question = this.questions[0]; question && text !== ''; question = this.questions[0]) {
+      if (!OF_SHELL.test(question.text)) this.heardAt = performance.now()
       const seen = this.tail + text
       const found = this.closing.exec(seen)
       // Where the answer ends, as far as is known.
@@ -594,8 +597,11 @@ export class SshReader implements RemoteReader, HostLink {
       this.stayedAt = performance.now()
       void this.askNow('stay')
     }
+    const { connection } = this
     const read = await host.read(processes, watched, by)
-    return this.lines.of(host.run, read, processes, placeOf(this.to))
+    // One that went with its connection may come with the next: that is not to have none.
+    const table = read.table === null && this.connection !== connection ? undefined : read.table
+    return this.lines.of(host.run, { ...read, table }, processes, placeOf(this.to))
   }
 
   /** Connects to the host once more. */
@@ -652,11 +658,25 @@ export class SshReader implements RemoteReader, HostLink {
     this.firsts += 1
     const answer = await this.askNow(question, options)
     this.firsts -= 1
+    const took = performance.now() - from
     // One is enough to know that it is, and it takes them all to know that it is not.
-    const isSlow = performance.now() - from >= SLOW_MS
+    const isSlow = took - (this.connection?.lag ?? 0) >= SLOW_MS
     if (isSlow || this.firsts === 0) this.isSlow = isSlow
+    if (isSlow && this.firsts === 0) void this.askLag(took)
     this.askWaiting()
     return answer
+  }
+
+  /** One that is only far away seems slow too. What costs the host nothing tells how much of what it `took` is the network's. */
+  private async askLag(took: number): Promise<void> {
+    const { connection } = this
+    if (!connection?.isIdle) return
+    const from = performance.now()
+    const answer = await this.askNow('ping')
+    if (!answer || this.connection !== connection) return
+    connection.lag = performance.now() - from
+    this.isSlow = took - connection.lag >= SLOW_MS
+    this.askWaiting()
   }
 
   private inItsTime<T>(when: 'idle' | undefined, ask: () => Promise<T>): Promise<T> {

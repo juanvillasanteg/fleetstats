@@ -508,6 +508,39 @@ describe('a host that does not go well', () => {
     reader.close()
   }))
 
+  test('that is only far away is asked for everything at once, as any other, when what it needs takes long', () => inStoppedTime(async ({ through, pass }) => {
+    const far = (answers: (question: string) => string | null) => (question: string) => sleep(1_000).then(() => answers(question)!)
+    const from = performance.now()
+    const clock = { get up() { return 1_000 + Math.floor((performance.now() - from) / 1_000) }, get at() { return 1_799_005_000_000 + performance.now() - from } }
+    const linux = linuxHost(clock)
+    const one = reading(far(linux.answers))
+    const first = decoded(await through(one.reader.read(true)))
+    assert.deepEqual([first.list?.rows.length, first.beacon.system?.disk?.volumes?.length], [3, 1])
+    assert.ok(performance.now() - from <= 5_000, `${performance.now() - from} ms`)
+    // It is known from then on.
+    for (let i = 0; i < 3; i += 1) await pass(1_000).then(() => through(one.reader.read(true)))
+    assert.equal(linux.asked.filter((question) => question === 'ping').length, 1)
+    one.reader.close()
+    const mac = reading(far(intelMacHost(clock).answers), INTEL_MAC)
+    await through(mac.reader.read(true))
+    await pass(1_000)
+    assert.equal(decoded(await through(mac.reader.read(true))).beacon.system?.disk?.volumes?.length, 2)
+    mac.reader.close()
+  }))
+
+  test('whose list of processes hangs says that it cannot list them only once that is given up on', () => inStoppedTime(async ({ through, pass }) => {
+    for (const [host, about] of [[linuxHost({ up: 1_000 }, { processes: null }), LINUX], [intelMacHost(undefined, { '/bin/ps -axww -o pid=,ppid=,uid=,user=,time=,lstart=,ucomm=': null }), INTEL_MAC]] as const) {
+      const { reader } = reading(host.answers, about)
+      const cannot: unknown[] = []
+      for (let i = 0; i < 4; i += 1) {
+        cannot.push(decoded(await through(reader.read(true))).beacon.cannotListProcesses)
+        await pass(1_000)
+      }
+      reader.close()
+      assert.deepEqual(cannot, [undefined, undefined, true, true], about)
+    }
+  }))
+
   test('answers nothing to what was still waiting to be asked when its connection ends', () => inStoppedTime(async ({ through }) => {
     const host = linuxHost({ up: 1_000 })
     const { reader } = reading((question) => (question === 'slow' ? sleep(500).then(() => '') : host.answers(question)))

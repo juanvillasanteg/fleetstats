@@ -74,7 +74,7 @@ export interface HostLink {
    *  and so are those of the same `topic` (itself, if it does not say); but not one that is
    *  `needed` for any reading. */
   ask(question: string, options?: AskOptions): Promise<Answer | null>
-  /** Whether it has answered anything after `since`, on the clock of this process. */
+  /** Whether any of its programs has answered after `since`, on the clock of this process. */
   hasSpoken(since: number): boolean
   /** `deadlineMs` is from when its turn comes too, and `when` as in `ask`. The Windows of a WSL answers it instead, while that
    *  is read too and is well. */
@@ -131,7 +131,7 @@ const PROGRAM_DEADLINE_MS = 5_000
  *  not a quick one. */
 const QUICK_OVER_SSH_MS = 1_000
 const MAC_HELPER_DEADLINE_MS = 5_000
-/** A Mac that has answered nothing at all for this long is as good as gone: the wait for its helper, and for the rest. */
+/** A Mac none of whose programs has answered for this long is as good as gone: the wait for its helper, and for the rest. */
 const GONE_MS = MAC_HELPER_DEADLINE_MS + PREPARE_DEADLINE_MS
 /** So long that a reader's own limit never comes first: it would count the wait for a turn too, and each question or its
  *  connection, and the whole reading, have a limit already. */
@@ -475,6 +475,8 @@ class MacHost implements Host {
   private readonly link: HostLink
   private readonly is: Is
   private readonly programs: ExecFile
+  /** The same, for what nobody waits for. */
+  private readonly unhurried: ExecFile
   /** What the helper said in this reading; null if it has not. */
   private now: ReturnType<typeof parseMacNow> = null
   /** Its clock when it said how busy its cores are, or when that was given up on. */
@@ -484,7 +486,7 @@ class MacHost implements Host {
   /** The same when it first said it: its readers count from there, for their time not to jump. */
   private firstOffset: number | null = null
   private known: { cores: number; memory: number; model: string } | null = null
-  private readers: { sampler: LocalSampler; system: MacSystemReader; list: ProcessSampler } | null = null
+  private readers: { sampler: LocalSampler; system: MacSystemReader; list: ProcessSampler; groupsAsked: boolean } | null = null
   private memoryReader: MacMemoryReader
   /** What that said in this reading. */
   private memory: MacMemory | null = null
@@ -495,12 +497,12 @@ class MacHost implements Host {
     this.link = link
     this.is = is
     this.programs = programsOf(link)
+    this.unhurried = programsOf(link, { when: 'idle' })
     this.memoryReader = this.newMemoryReader()
   }
 
   private begin(known: NonNullable<MacHost['known']>): NonNullable<MacHost['readers']> {
     const script = (which: MacOnce): Promise<string | null> => inPieces(which, (question) => this.link.askHelper(question, MAC_HELPER_DEADLINE_MS, 'idle'))
-    const unhurried = programsOf(this.link, { when: 'idle' })
     const system = new MacSystemReader({
       platform: 'darwin',
       exec: this.programs,
@@ -537,7 +539,7 @@ class MacHost implements Host {
       undefined,
       {},
       system,
-      new AboutReader(() => readMacAbout({ exec: unhurried, apple: isAppleChip(known.model), script }))
+      new AboutReader(() => readMacAbout({ exec: this.unhurried, apple: isAppleChip(known.model), script }))
     )
     // For a reading without its cores, which say it too.
     sampler.setCpuName(known.model)
@@ -550,16 +552,24 @@ class MacHost implements Host {
       firstSampleWaitMs: 0,
       topQuietMs: TOP_QUIET_OVER_SSH_MS
     })
-    // They go with how busy each core is, which the first reading does not say.
-    void readCoreGroups('darwin', known.cores, (file, args, options, done) => {
-      void unhurried(file, args, { ...options, maxBuffer: 1024 }).then(({ error, stdout }) => done(error, stdout))
-    }).then((groups) => sampler.setCoreGroups(groups))
-    return { sampler, system, list }
+    return { sampler, system, list, groupsAsked: false }
+  }
+
+  /** How its cores split by kind, which goes with how busy each one is. Asked once, and again where it had no answer. */
+  private askGroups(readers: NonNullable<MacHost['readers']>, cores: number): void {
+    if (readers.groupsAsked) return
+    readers.groupsAsked = true
+    void readCoreGroups('darwin', cores, (file, args, options, done) => {
+      void this.unhurried(file, args, { ...options, maxBuffer: 1024 }).then(({ error, stdout }) => {
+        if (error?.killed) readers.groupsAsked = false
+        done(error, stdout)
+      })
+    }).then((groups) => readers.sampler.setCoreGroups(groups))
   }
 
   /** Apart from the others: it is asked before it is known how much there is. */
   private newMemoryReader(): MacMemoryReader {
-    return new MacMemoryReader({ platform: 'darwin', exec: programsOf(this.link, { when: 'first' }), osTotal: () => this.known?.memory ?? 0 })
+    return new MacMemoryReader({ platform: 'darwin', exec: programsOf(this.link, { needed: true, when: 'first' }), osTotal: () => this.known?.memory ?? 0 })
   }
 
   private time(): number {
@@ -605,9 +615,10 @@ class MacHost implements Host {
       this.run = newRun()
     }
     const { sampler, system, list } = (this.readers ??= this.begin(this.known!))
+    this.askGroups(this.readers, this.known!.cores)
     this.now = (await inTime(asked, by)) ?? null
     this.stamp = this.now?.at ?? Math.round(this.time())
-    // One that answers anything is only slow, and waited for.
+    // Where any program answers it is only slow, and waited for.
     const memory = await inTime(reading, Math.min(by, began + GONE_MS))
     this.memory = memory ?? (this.link.hasSpoken(began) ? await inTime(reading, by) : null) ?? null
     if (!this.now && !this.memory && !this.link.hasSpoken(began)) throw new Error('the host gave no reading')

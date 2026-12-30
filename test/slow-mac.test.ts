@@ -17,18 +17,23 @@ function told(lines: { line: string }[]) {
 }
 
 /** `count` readings of a Mac, each 5 s after the one before or as soon as that ends: how long it took and what it told, or why it
- *  did not; and how much of a processor a process that uses half of one is said to. `takes`: how long each of its programs does, in ms, while the reading with that number goes on. */
-async function readings(count: number, takes: (question: string, reading: number) => number) {
+ *  did not; and how much of a processor a process that uses half of one is said to, whether it says that it cannot list them, and how
+ *  its cores split. `takes`: how long each of its programs does, in ms, while the reading with that number goes on. `lag`: how long
+ *  what it says is on its way. */
+async function readings(count: number, takes: (question: string, reading: number) => number, lag = 0) {
   let nth = 0
-  const mac = slowMac((question) => takes(question, nth))
-  const all: { ms: number; error?: string; told?: ReturnType<typeof told>; works?: number | null }[] = []
+  const mac = slowMac((question) => takes(question, nth), lag)
+  const all: { ms: number; error?: string; told?: ReturnType<typeof told>; works?: number | null; cannotList?: boolean; groups?: number }[] = []
   try {
     await mac.ready()
     await inStoppedTime(async ({ through }) => {
       const reader = sshReader({ alias: 'mac' }, null, { start: mac.start })
       for (; nth < count; nth += 1) {
         const from = performance.now()
-        const one = await through(reader.read(true).then((lines) => ({ told: told(lines), works: decoded(lines).list?.rows.find(({ name }) => name === 'Example App')?.cpu }), (error: Error) => ({ error: error.message })))
+        const one = await through(reader.read(true).then((lines) => {
+          const { beacon, list } = decoded(lines)
+          return { told: told(lines), works: list?.rows.find(({ name }) => name === 'Example App')?.cpu, cannotList: beacon.cannotListProcesses === true, groups: beacon.coreGroups?.length }
+        }, (error: Error) => ({ error: error.message })))
         const ms = performance.now() - from
         all.push({ ms, ...one })
         await through(sleep(Math.max(0, 5_000 - ms)))
@@ -112,8 +117,18 @@ if (process.platform !== 'win32') describe('a Mac that is slow', () => {
     assert.deepEqual([all.at(-1)!.told!.temp, all.at(-1)!.told!.watts, connections], [62, -11.4, 1])
   })
 
-  test('is as good as gone when nothing of it answers, as soon as ever', async () => {
-    const { all } = await readings(3, (question, reading) => (reading < 2 ? 20 : Infinity))
+  test('has its processor and its memory again as soon as its programs answer, after 17 s, and never says that it cannot list its processes', async () => {
+    let from: number | undefined
+    const { all } = await readings(5, (question) => (performance.now() - (from ??= performance.now()) < 17_000 && !question.includes('hw.logicalcpu') ? Infinity : 20))
+    assert.deepEqual(all.map(({ cannotList }) => cannotList === true), all.map(() => false))
+    // The rest comes back each at its own pace.
+    for (const { told } of all.slice(2)) assert.deepEqual([told!.memory, told!.load, told!.cpu, told!.processes], ['normal', 1.5, 37.5, 2])
+    // They are asked for once, and it had hung just then.
+    assert.equal(all.at(-1)!.groups, 2)
+  })
+
+  test('is as good as gone when none of its programs answers, as soon as ever, whatever its shell still says', async () => {
+    const { all } = await readings(3, (question, reading) => (reading < 2 ? 20 : Infinity), 100)
     assert.equal(all[2]!.error, 'the host gave no reading')
     assert.ok(all[2]!.ms <= 7_800, `${all[2]!.ms} ms`)
   })

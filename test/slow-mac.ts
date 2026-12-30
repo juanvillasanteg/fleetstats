@@ -8,6 +8,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { PassThrough } from 'node:stream'
 import { PROGRAMS as LISTED } from '../src/programs.ts'
 import type { SshProcess, StartSsh } from '../src/ssh.ts'
 import { INTEL_MAC, intelMacHost } from './fake-hosts.ts'
@@ -57,10 +58,12 @@ for group in $groups; do kill -s KILL -- "-$group"; done
 kill "$!"
 rm -rf "$1"`
 
-/** One `ssh` to it: how many questions it has been sent and has answered, and the same of its helper, once that has begun to start. */
-type Line = { mark: string; asked: number; answered: number; helped: boolean; handed: number; framed: number; over: boolean }
+/** One `ssh` to it: how many questions it has been sent and has answered, and the same of its helper, once that has begun to start; and
+ *  how much of what it has said is on its way. */
+type Line = { coming: number; mark: string; asked: number; answered: number; helped: boolean; handed: number; framed: number; over: boolean }
 
-export function slowMac(takes: (question: string) => number) {
+/** `lag`: how long what it says takes to come, in ms. */
+export function slowMac(takes: (question: string) => number, lag = 0) {
   const from = performance.now()
   // In whole figures, and even: half of it is one too.
   const { answers } = intelMacHost({ get at() { return 1_799_005_000_000 + 2 * Math.round((performance.now() - from) / 2) } })
@@ -99,7 +102,7 @@ export function slowMac(takes: (question: string) => number) {
 
   const start: StartSsh = (args) => {
     const child = spawn('/bin/sh', ['-c', args.at(-1)!], { stdio: ['pipe', 'pipe', 'pipe'], detached: true })
-    const line: Line = { mark: '', asked: 0, answered: 0, helped: false, handed: 0, framed: 0, over: false }
+    const line: Line = { coming: 0, mark: '', asked: 0, answered: 0, helped: false, handed: 0, framed: 0, over: false }
     lines.push(line)
     ears.stdin.write(`${child.pid}\n`)
     const write = child.stdin.write.bind(child.stdin)
@@ -135,6 +138,17 @@ export function slowMac(takes: (question: string) => number) {
       }
       seen = seen.slice(last)
     })
+    if (lag > 0) {
+      const late = new PassThrough()
+      child.stdout.on('data', (chunk) => {
+        line.coming += 1
+        setTimeout(() => {
+          line.coming -= 1
+          late.write(chunk)
+        }, lag)
+      })
+      child.stdout = late
+    }
     child.on('exit', () => (line.over = true))
     // As when an `ssh` ends: what is on the host has no more to read.
     child.kill = () => {
@@ -148,11 +162,12 @@ export function slowMac(takes: (question: string) => number) {
   const waits = (): boolean => {
     const line = lines.at(-1)
     if (!hears || !line || line.over) return hears
+    // The helper starts with the script, which is not sent before its greeting has come.
+    if (!line.helped) return line.coming > 0
     const own = [...waiting.values()].filter((one) => one.line === line).map(({ question }) => question)
     const helper = own.some((question) => /^(the )?helper\b/.test(question))
     const shell = own.some((question) => !/^(the helper|helper .*|top .*)$/.test(question))
-    // The helper starts with the script.
-    return line.helped && (line.answered === line.asked || shell) && (helper || line.framed >= line.handed)
+    return (line.answered === line.asked || shell) && (helper || line.framed >= line.handed)
   }
 
   /** For `inStoppedTime`: until the time has to pass for it to go on. */

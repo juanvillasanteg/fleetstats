@@ -199,11 +199,11 @@ for (const { file, sh } of SHELLS) {
     test('says what the host is and answers in order', async () => {
       const talk = new Talk(sh)
       try {
-        const questions = mac ? ['/usr/bin/vm_stat', 'volume', 'df /', 'nonsense', 'stay'] : ['now', 'processes', 'once', 'users', 'route', 'mounts', 'disk', 'gpu', 'temp', 'battery', 'df /', 'nonsense', 'stay']
+        const questions = mac ? ['/usr/bin/vm_stat', 'volume', 'df /', 'nonsense', 'stay', 'ping'] : ['now', 'processes', 'once', 'users', 'route', 'mounts', 'disk', 'gpu', 'temp', 'battery', 'df /', 'nonsense', 'stay', 'ping']
         const answers = Object.fromEntries((await talk.ask(...questions)).map((answer, i) => [questions[i]!, answer]))
         assert.match(talk.said, new RegExp(`\\n${MARK} hello ${os.type()} \\S+ ${os.release().replaceAll('.', '\\.')} \\S+\\n`))
         assert.ok(parseDf(answers['df /']!.text)!.blocks > 0)
-        assert.deepEqual([answers.nonsense, answers.stay], [{ text: '', status: 1 }, { text: '', status: 0 }])
+        assert.deepEqual([answers.nonsense, answers.stay, answers.ping], [{ text: '', status: 1 }, { text: '', status: 0 }, { text: '', status: 0 }])
         if (mac) {
           assert.match(answers['/usr/bin/vm_stat']!.text, /page size of \d+ bytes/)
           return
