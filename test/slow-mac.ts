@@ -39,6 +39,11 @@ says "$q"
 exec cat <'${folder}/'$$
 `
 
+/** How the script ends an answer. The `sh` of a Mac is bash, which writes that in two times, a line in each; so here there
+ *  is always something else between the two, as there is now and then when the helper or `top` says something just then. */
+const ENDS = `printf '\\n%s %s\\n' "$N" $?;`
+const ENDS_IN_TWO = `set -- $?; printf '\\n'; printf '\\001%s top \\002' "$N"; printf '%s %s\\n' "$N" $1;`
+
 /** Says what each program asks, and is told the group of processes of each `ssh`. It ends those and takes the folder
  *  away once nobody tells it anything: when the test has ended, or has been killed. */
 const EARS = `mkfifo "$1/asked"
@@ -103,26 +108,30 @@ export function slowMac(takes: (question: string) => number) {
     let started = false
     child.stdin.write = ((text: string) => {
       if (!line.mark) line.mark = /^N=(\w+)/.exec(text)![1]!
-      else if (!started) started = true
-      else {
+      else if (!started) {
+        started = true
+        if (!text.includes(ENDS)) throw new Error('the script ends an answer in another way')
+      } else {
         line.asked += 1
         sent.push(text.startsWith('helper '))
       }
       const here = PROGRAMS.reduce((all, file) => all.replaceAll(file, path.join(folder, path.basename(file))), text)
-      return write(here.replaceAll('PATH=/usr/bin:', `PATH=${folder}:/usr/bin:`).replace('"$(uname -snrm)"', `'${INTEL_MAC}'`))
+      return write(here.replace(ENDS, () => ENDS_IN_TWO).replaceAll('PATH=/usr/bin:', `PATH=${folder}:/usr/bin:`).replace('"$(uname -snrm)"', `'${INTEL_MAC}'`))
     }) as typeof child.stdin.write
     let seen = ''
     child.stdout.on('data', (chunk) => {
-      seen += String(chunk)
-      const whole = new RegExp(`\u0001${line.mark} (?!top )[^\u0002]*\u0002|\\n${line.mark} \\d+\\n`, 'g')
+      // The frames first, as src/ssh.ts does: one can be in the middle of anything.
+      seen = (seen + String(chunk)).replace(new RegExp(`\u0001${line.mark} (top )?[^\u0002]*\u0002`, 'g'), (_, top?: string) => {
+        if (!top) line.framed += 1
+        return ''
+      })
+      const ends = new RegExp(`\\n${line.mark} \\d+\\n`, 'g')
       let last = 0
-      for (const found of seen.matchAll(whole)) {
-        last = found.index + found[0].length
-        if (found[0].startsWith('\u0001')) line.framed += 1
-        else if (started) {
-          line.answered += 1
-          if (sent.shift()) line.handed += 1
-        }
+      while (ends.test(seen)) {
+        last = ends.lastIndex
+        if (!started) continue
+        line.answered += 1
+        if (sent.shift()) line.handed += 1
       }
       seen = seen.slice(last)
     })
