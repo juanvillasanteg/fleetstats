@@ -418,7 +418,8 @@ if (SHELLS.length > 0) {
   })
 
   /** Each script that starts a PowerShell, in every shell and for every way there is to end it, with one that does `body`.
-   *  `said`: what that one writes in its file, after which process started it. `jams`: nobody reads what the script says. */
+   *  `said`: what that one writes in its file, after which process started it. `isOn`: whether the script is done with
+   *  starting it, and what counts its time knows of it. `jams`: nobody reads what the script says. */
   function toEnd(body: string, { jams = false, change = (all: string): string => all, lasts = LAST_SECONDS } = {}) {
     const ways: Record<string, (talk: Talk, shell: number) => unknown> = {
       'its connection ends': ({ child }) => child.stdin!.end(),
@@ -429,21 +430,26 @@ if (SHELLS.length > 0) {
     return SHELLS.flatMap(({ file, sh }) => [linuxScript(true), windowsScript([])].flatMap((text, i) => Object.entries(ways).map(([way, tell]) => {
       const program = path.join(mkdtempSync(path.join(folder, 'end-')), 'powershell.exe')
       writeFileSync(program, `#!/bin/sh\necho "$PPID" >"$0.said"\n${body}\n`, { mode: 0o755 })
-      // Only what counts the time sees that the script has been killed.
-      const pace = way === 'the script is killed' ? paced(0.1, 1_000) : (all: string) => all
-      const talk = new Talk(sh, text, (all) => change(pace(withPowerShell(lasts)(all)).replaceAll(POWERSHELL, program)))
+      // Only what counts the time sees that the script has been killed. It looks each whole second: with a `sleep` that does
+      // not know of less, all its times would be over at once, and it would end the script before it has started anything.
+      const pace = way === 'the script is killed' ? paced(1, 1_000) : (all: string) => all
+      // The one for its Windows answers nothing, so each writes in a file that it has done what it was asked.
+      const done = '    answered\n  done\n'
+      assert.ok(text.includes(done), 'how it goes on to the next question is said in another way')
+      const talk = new Talk(sh, text.replace(done, () => `    answered\n    echo >>"${program}.done"\n  done\n`), (all) => change(pace(withPowerShell(lasts)(all)).replaceAll(POWERSHELL, program)))
       // Nor once it has ended, when Node would read the rest by itself.
       if (jams) Object.assign(talk.child.stdout!.pause(), { resume: () => undefined })
       const said = (): string[] => (existsSync(`${program}.said`) ? readFileSync(`${program}.said`, 'utf8').trim().split('\n') : [])
-      return { what: `${file}, ${i === 0 ? 'the WSL' : 'its Windows'}, ${way}${jams ? ', and nobody reads' : ''}`, talk, said, jams, isOff: way === 'told to', tell: () => tell(talk, Number(said()[0])) }
+      return { what: `${file}, ${i === 0 ? 'the WSL' : 'its Windows'}, ${way}${jams ? ', and nobody reads' : ''}`, talk, said, isOn: () => existsSync(`${program}.done`) && Boolean(said()[0]), jams, isOff: way === 'told to', tell: () => tell(talk, Number(said()[0])) }
     })))
   }
   type ToEnd = ReturnType<typeof toEnd>
 
-  /** Starts them all. */
+  /** Starts them all. PowerShell runs a little before what counts the time knows of it: a script that is killed just then
+   *  leaves it to end by itself. */
   async function started(tried: ToEnd): Promise<void> {
     for (const { talk, jams } of tried) talk.child.stdin!.write(`windows on\n${jams ? 'helper long\n' : ''}`)
-    const unstarted = (): string[] => tried.filter(({ said }) => !said()[0]).map(({ what }) => what)
+    const unstarted = (): string[] => tried.filter(({ isOn }) => !isOn()).map(({ what }) => what)
     assert.ok(await until(() => unstarted().length === 0), unstarted().join('\n'))
   }
 
