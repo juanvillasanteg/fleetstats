@@ -268,16 +268,17 @@ export const en = {
   'settings.language.of': 'Status bar, alerts',
   'settings.language.of.why': 'The panel is only in English for now.',
   'settings.limits': 'Limits',
-  'settings.limits.mac': 'Mac memory in use',
+  'settings.limits.mac': 'Memory of a Mac',
   // From how much on
   'settings.limits.busy': 'Busy from',
   'settings.limits.strained': 'Red from',
   'settings.limits.critical': 'Critical from',
   // By itself for a screen reader: "CPU: Red from"
   'settings.limits.name': '{what}: {limit}',
-  'settings.limits.memory.why': 'From red on there is an alert, if you have it on. A Mac goes by its memory pressure.',
-  'settings.limits.mac.why': 'A Mac fills its memory on purpose. With this much in use it is busy anyway.',
-  'settings.limits.usual': 'Back to the usual ones',
+  // `alert` is its name under "Alerts"
+  'settings.limits.memory.why': 'When it is red you also get an alert, if "{alert}" is on.',
+  'settings.limits.mac.why': 'macOS keeps its memory full on purpose, so a Mac turns red by its memory pressure, and not by how much is in use. This only marks it as busy.',
+  'settings.limits.usual': 'Reset to defaults',
   'step.less': 'Less',
   'step.more': 'More',
   'step.unknown': '–',

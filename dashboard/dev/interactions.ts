@@ -856,12 +856,12 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   const limitsSay = (page: Page): Promise<string[]> => page.locator('[data-layer="section"] output').allInnerTexts()
   const limitsKept = (page: Page): Promise<Record<string, unknown>> => page.evaluate(() => Object.fromEntries(Object.entries(window.fake.settings.values).filter(([key]) => key.endsWith('Percent'))))
 
-  test('each limit goes up and down by one, none past the next, and all go back to the usual ones', () =>
+  test('each limit goes up and down by one, none past the next, and all are reset to the defaults', () =>
     on({ live: false, settings: { cpuStrainedPercent: 72 } }, async (page) => {
       await pressSettings(page, 'Limits')
       assert.deepEqual(await limitsSay(page), ['70%', '72%', '95%', '75%', '88%', '95%', '90%'])
       assert.deepEqual(await page.locator('[data-layer="section"] .stepper').evaluateAll((all) => all.map((one) => one.getAttribute('aria-label'))), [
-        'CPU: Busy from', 'CPU: Red from', 'CPU: Critical from', 'Memory: Busy from', 'Memory: Red from', 'Memory: Critical from', 'Mac memory in use: Busy from'
+        'CPU: Busy from', 'CPU: Red from', 'CPU: Critical from', 'Memory: Busy from', 'Memory: Red from', 'Memory: Critical from', 'Memory of a Mac: Busy from'
       ])
       const [more, less] = ['More', 'Less'].map((name) => limit(page, 'CPU: Busy from').getByRole('button', { name })) as [Locator, Locator]
       for (const press of [() => more.click(), () => more.press('Enter')]) await press()
@@ -873,7 +873,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       const most = limit(page, 'Memory: Critical from').getByRole('button', { name: 'More' })
       for (let i = 0; i < 6; i += 1) await most.press('Enter')
       assert.deepEqual([(await limitsSay(page))[5], await most.getAttribute('aria-disabled')], ['100%', 'true'])
-      const usual = page.getByRole('button', { name: 'Back to the usual ones' })
+      const usual = page.getByRole('button', { name: 'Reset to defaults' })
       assert.equal(await usual.getAttribute('aria-disabled'), 'false')
       await usual.press('Enter')
       await isKept(page, 'memoryCriticalPercent', 95)
@@ -881,6 +881,17 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await isKept(page, 'cpuStrainedPercent', 85)
       await page.keyboard.press('Escape')
       assert.equal(await seen(sectionRow(page, 'Limits')), 'Limits 85%, 88%')
+    }))
+
+  test('the limits say what else comes of the memory being in red, by the name that its alert has, and what a Mac goes by', () =>
+    on({ live: false }, async (page) => {
+      await pressSettings(page)
+      const alert = await page.locator('[data-layer="settings"]').getByText('Memory running low', { exact: true }).innerText()
+      await openSection(page, 'Limits')
+      const note = (name: string): Promise<string> => page.getByRole('group', { name, exact: true }).locator('p.about').innerText()
+      assert.equal(await page.getByRole('group', { name: 'CPU', exact: true }).locator('p.about').count(), 0)
+      assert.equal(await note('Memory'), `When it is red you also get an alert, if "${alert}" is on.`)
+      assert.equal(await note('Memory of a Mac'), 'macOS keeps its memory full on purpose, so a Mac turns red by its memory pressure, and not by how much is in use. This only marks it as busy.')
     }))
 
   test('a limit goes on while its button is held, wherever the pointer is, and is kept once it has stopped', () =>

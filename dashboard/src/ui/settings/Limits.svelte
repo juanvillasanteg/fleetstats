@@ -11,7 +11,7 @@
   let { panel }: { panel: Panel } = $props()
   const SAID: Record<Limited, { title: string; why?: string }> = {
     cpu: { title: say('part.cpu') },
-    memory: { title: say('part.memory'), why: say('settings.limits.memory.why') },
+    memory: { title: say('part.memory'), why: say('settings.limits.memory.why', { alert: say('settings.memoryAlerts') }) },
     mac: { title: say('settings.limits.mac'), why: say('settings.limits.mac.why') }
   }
   const groups = $derived((Object.keys(LIMITS) as Limited[]).map((what) => ({ what, ...SAID[what], limits: limitRows(panel.kept, what) })))
