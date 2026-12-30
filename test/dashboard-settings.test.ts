@@ -15,10 +15,12 @@ const machines = ['local', 'nas'].map((id) => host({ ...KINDS.gamer, id, name: i
 const said = (over: Partial<Parameters<typeof chosenIn>[0]> = {}) => chosenIn({ hosts: machines, known: true, bar: barOf({}), machines, listed: true, kept: settingsIn({}), prefs: DEFAULTS, ...over })
 
 test('each section says something as the panel starts, and nothing of what is not known yet', () => {
-  assert.deepEqual(said(), { hosts: ['2'], statusBar: ['This computer'], appearance: ['Bars', 'blue'], limits: ['85%', '88%'], advanced: [] })
+  assert.deepEqual(said(), { hosts: ['2'], statusBar: ['This computer'], appearance: ['Bars', 'blue'], limits: [], advanced: [] })
   assert.deepEqual(Object.keys(said()), [...SECTIONS])
   const { hosts, statusBar, limits } = said({ known: false, bar: null, listed: false, kept: {} })
   assert.deepEqual([hosts, statusBar, limits], [[], [], []])
+  // Any of them, and also the one of a Mac.
+  assert.deepEqual([{ cpuStrainedPercent: 80 }, { ramUsedBusyPercent: 80 }, { cpuStrainedPercent: 85 }].map((values) => said({ kept: settingsIn(values) }).limits), [['Changed'], ['Changed'], []])
 })
 
 test('the status bar says each host in its order, by the name it has there, or what there is with none', () => {

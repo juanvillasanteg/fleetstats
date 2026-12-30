@@ -766,7 +766,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     on({ live: false, settings: { statusBarHosts: [{ id: 'local' }, { id: 'busiest' }] } }, async (page) => {
       await pressSettings(page)
       const says = (): Promise<string[]> => Promise.all(SECTIONS.map(async (name) => (await sectionRow(page, name).ariaSnapshot()).replace(/^- button "(.*)".*$/s, '$1')))
-      assert.deepEqual(await says(), ['Hosts 3', 'Status bar This computer, the busiest', 'Appearance Bars, blue', 'Limits 85%, 88%', 'Advanced'])
+      assert.deepEqual(await says(), ['Hosts 3', 'Status bar This computer, the busiest', 'Appearance Bars, blue', 'Limits', 'Advanced'])
       await page.evaluate(() => window.fake.change((all) => all.slice(0, 2)))
       await openSection(page, 'Appearance')
       for (const name of ['Pixels', 'Traffic light']) await page.getByRole('button', { name }).click()
@@ -775,8 +775,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await bar('statusBarHosts', [{ id: 'busiest' }, { id: 'wsl', name: 'Penguin' }])
       await sectionRow(page, 'Status bar').getByText('Penguin').waitFor()
       await bar('memoryStrainedPercent', 80)
-      await sectionRow(page, 'Limits').getByText('80%').waitFor()
-      assert.deepEqual(await says(), ['Hosts 2', 'Status bar The busiest, Penguin', 'Appearance Pixels, traffic light', 'Limits 85%, 80%', 'Advanced'])
+      await sectionRow(page, 'Limits').getByText('Changed').waitFor()
+      assert.deepEqual(await says(), ['Hosts 2', 'Status bar The busiest, Penguin', 'Appearance Pixels, traffic light', 'Limits Changed', 'Advanced'])
       for (const [key, value, said] of [['statusBarHosts', [], 'Only warnings'], ['statusBarOthers', false, 'Nothing'], ['statusBar', 'off', 'Off']] as const) {
         await bar(key, value)
         await sectionRow(page, 'Status bar').getByText(said, { exact: true }).waitFor()
@@ -858,8 +858,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       const all = ['Same as Orca', 'English', '简体中文', '繁體中文', '한국어', '日本語', 'Español', 'Français', 'Português', 'Русский', 'Türkçe', 'Deutsch']
       assert.deepEqual(await offered(page, 'Language'), [`${all[0]}, chosen`, ...all.slice(1)])
       const row = page.locator('[data-layer="settings"] .choice', { has: page.getByRole('button', { name: /^Language: / }) })
-      assert.equal(await seen(row.locator('.what')), 'Language Status bar, alerts')
-      assert.equal(await row.locator('.what').getByTitle('The panel is only in English for now.').count(), 1)
+      assert.equal(await seen(row.locator('.what')), 'Language Only status bar and alerts, for now')
       for (const [name, id] of [['Español', 'es'], ['繁體中文', 'zh-Hant'], ['Same as Orca', 'auto']] as const) {
         await pick(page, 'Language', name)
         await isKept(page, 'language', id)
@@ -874,7 +873,9 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('each limit goes up and down by one, none past the next, and all are reset to the defaults', () =>
     on({ live: false, settings: { cpuStrainedPercent: 72 } }, async (page) => {
-      await pressSettings(page, 'Limits')
+      await pressSettings(page)
+      assert.equal(await seen(sectionRow(page, 'Limits')), 'Limits Changed')
+      await openSection(page, 'Limits')
       assert.deepEqual(await limitsSay(page), ['70%', '72%', '95%', '75%', '88%', '95%', '90%'])
       assert.deepEqual(await page.locator('[data-layer="section"] .stepper').evaluateAll((all) => all.map((one) => one.getAttribute('aria-label'))), [
         'CPU: Busy from', 'CPU: Red from', 'CPU: Critical from', 'Memory: Busy from', 'Memory: Red from', 'Memory: Critical from', 'Memory of a Mac: Busy from'
@@ -896,7 +897,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.deepEqual([await limitsSay(page), await usual.getAttribute('aria-disabled'), await hasFocus(usual)], [['70%', '85%', '95%', '75%', '88%', '95%', '90%'], 'true', true])
       await isKept(page, 'cpuStrainedPercent', 85)
       await page.keyboard.press('Escape')
-      assert.equal(await seen(sectionRow(page, 'Limits')), 'Limits 85%, 88%')
+      assert.equal(await seen(sectionRow(page, 'Limits')), 'Limits')
     }))
 
   test('the limits say what comes of being busy or in red, the alert of the memory by its name, and what a Mac goes by', () =>
@@ -9699,17 +9700,17 @@ describe('the overview, a card for each computer', { concurrency: AT_ONCE }, () 
       await page.locator('[data-layer="page"]').waitFor()
     }))
 
-  test('one button puts in a line all that the person has added, or opens it, and leaves alone what comes with it', async () => {
+  test('one button puts all of them in a line, and then opens all that the person has added, and not what comes with it', async () => {
     await on(of('computers'), async (page) => {
       const press = (name: string): Promise<void> => page.getByRole('button', { name, exact: true }).click()
       await press('Fold all')
       assert.deepEqual(await cards(page), ['LOCAL WSL', 'WORKSTATION ITS-WINDOWS', 'MAC-INTEL', 'NAS'])
       await hostOf(page, 'its-windows').click()
-      await press('Open all')
-      assert.deepEqual(await cards(page), ['local wsl', 'workstation its-windows', 'mac-intel', 'nas'])
-      await foldOf(page, 'nas').click()
-      await press('Fold all')
       assert.deepEqual(await cards(page), ['LOCAL WSL', 'WORKSTATION its-windows', 'MAC-INTEL', 'NAS'])
+      await press('Fold all')
+      assert.deepEqual(await cards(page), ['LOCAL WSL', 'WORKSTATION ITS-WINDOWS', 'MAC-INTEL', 'NAS'], 'as one of them was open')
+      await press('Open all')
+      assert.deepEqual(await cards(page), ['local wsl', 'workstation ITS-WINDOWS', 'mac-intel', 'nas'])
     })
     await on(of('one'), async (page) => assert.equal(await page.getByRole('button', { name: 'Fold all' }).count(), 0))
     // The other one only comes with it.
@@ -10068,7 +10069,7 @@ describe('the Windows of a WSL that is read over SSH', { concurrency: AT_ONCE },
   /** The options of the page that is open, as they are read, and whether each one that can be on is. */
   const options = async (page: Page): Promise<string[]> => {
     await page.locator('[data-layer="page"]').getByRole('button', { name: 'Options' }).click()
-    return page.locator('.menu button').evaluateAll((all) => all.map((item) => [item.querySelector('.name')!.textContent, item.querySelector('small')?.textContent, item.getAttribute('aria-checked')].filter(Boolean).join(' | ')))
+    return page.locator('.menu button').evaluateAll((all) => all.map((item) => [item.querySelector('.name')!.textContent, item.querySelector('small')?.textContent, item.getAttribute('title') && `(${item.getAttribute('title')})`, item.getAttribute('aria-checked')].filter(Boolean).join(' | ')))
   }
   const item = (page: Page): Locator => page.getByRole('menuitemcheckbox', { name: /^Show its Windows/ })
   /** What was asked to change, and not what was only tried or looked at. */
@@ -10148,7 +10149,7 @@ describe('the Windows of a WSL that is read over SSH', { concurrency: AT_ONCE },
 
   test('is turned on among the options of its WSL, where it is taken out too', () =>
     on(windowsOf('wsl-alone'), async (page) => {
-      const wanted = (on: boolean): string[] => ['Rename', 'Pause', 'SSH connection', `Show its Windows | ${COST} | ${on}`, 'Settings']
+      const wanted = (on: boolean): string[] => ['Rename', 'Pause', 'SSH connection', `Show its Windows | (${COST}) | ${on}`, 'Settings']
       assert.deepEqual(await options(page), wanted(false))
       assert.equal(await item(page).locator('.icon.check').count(), 0)
       await item(page).click()
@@ -10182,7 +10183,7 @@ describe('the Windows of a WSL that is read over SSH', { concurrency: AT_ONCE },
       await page.getByRole('alert').waitFor()
       assert.equal(await says.innerText(), 'Orca did not save it')
       assert.deepEqual(await placesOf(page, '[data-layer="page"] :is(h1, .card)'), before, 'and nothing moves')
-      assert.deepEqual((await options(page))[3], `Show its Windows | ${COST} | false`)
+      assert.deepEqual((await options(page))[3], `Show its Windows | (${COST}) | false`)
       assert.doesNotMatch(await says.innerText(), /Orca/)
     }))
 
@@ -10220,7 +10221,7 @@ describe('the Windows of a WSL that is read over SSH', { concurrency: AT_ONCE },
       await item(page).click()
       await page.evaluate(() => window.answer())
       await later(page)
-      assert.deepEqual([await alerts(page), (await options(page))[3]], [[], `Show its Windows | ${COST} | false`])
+      assert.deepEqual([await alerts(page), (await options(page))[3]], [[], `Show its Windows | (${COST}) | false`])
     }))
 
   test('what comes of one press is not said once another has done it', () =>
@@ -10228,13 +10229,13 @@ describe('the Windows of a WSL that is read over SSH', { concurrency: AT_ONCE },
       await holds(page, 'refused')
       // Asked for twice, and then taken out: the first of them is what fails, after the others.
       for (const on of [false, false, true]) {
-        assert.equal((await options(page))[3], `Show its Windows | ${COST} | ${on}`)
+        assert.equal((await options(page))[3], `Show its Windows | (${COST}) | ${on}`)
         await item(page).click()
         await drawn(page)
       }
       await page.evaluate(() => window.answer())
       await later(page)
-      assert.deepEqual([await alerts(page), (await options(page))[3]], [[], `Show its Windows | ${COST} | false`])
+      assert.deepEqual([await alerts(page), (await options(page))[3]], [[], `Show its Windows | (${COST}) | false`])
     }))
 
   test('one that fails while its options are open again is said too', () =>
@@ -10255,7 +10256,7 @@ describe('the Windows of a WSL that is read over SSH', { concurrency: AT_ONCE },
         await options(page)
         await item(page).click()
         await drawn(page)
-        assert.equal((await options(page))[3], `Show its Windows | ${COST} | ${on}`)
+        assert.equal((await options(page))[3], `Show its Windows | (${COST}) | ${on}`)
         await page.keyboard.press('Escape')
       }
       await press(false)
@@ -10268,7 +10269,7 @@ describe('the Windows of a WSL that is read over SSH', { concurrency: AT_ONCE },
       await page.locator('[data-layer="page"]').getByRole('button', { name: 'Options' }).click()
       await page.getByRole('menuitem', { name: 'Resume' }).click()
       await drawn(page)
-      assert.equal((await options(page))[3], `Show its Windows | ${COST} | false`)
+      assert.equal((await options(page))[3], `Show its Windows | (${COST}) | false`)
       await page.keyboard.press('Escape')
       await page.keyboard.press('Escape')
       assert.ok(!(await cards(page)).some((card) => /its-windows/i.test(card)))
@@ -10276,7 +10277,7 @@ describe('the Windows of a WSL that is read over SSH', { concurrency: AT_ONCE },
 
   test('it can be taken out though its WSL has not been read since Orca started', () =>
     on(windowsOf('locked'), async (page) => {
-      assert.deepEqual((await options(page)).at(-2), `Show its Windows | ${COST} | true`)
+      assert.deepEqual((await options(page)).at(-2), `Show its Windows | (${COST}) | true`)
       await item(page).click()
       await page.locator('[data-layer="page"] .link').waitFor({ state: 'detached' })
       await page.keyboard.press('Escape')

@@ -291,9 +291,10 @@ export const en = {
   'settings.language': 'Language',
   'settings.language.auto': 'Same as Orca',
   // Beside it, while the panel has only one
-  'settings.language.of': 'Status bar, alerts',
-  'settings.language.of.why': 'The panel is only in English for now.',
+  'settings.language.of': 'Only status bar and alerts, for now',
   'settings.limits': 'Limits',
+  // In the row that opens them, once one of them is not as it comes
+  'settings.limits.changed': 'Changed',
   'settings.limits.mac': 'Memory of a Mac',
   // From how much on
   'settings.limits.busy': 'Busy from',

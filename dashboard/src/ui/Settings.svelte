@@ -64,7 +64,7 @@
   <Group title={say('settings.units')}>
     <RowChoice icon="temperature" title={say('settings.unit')} options={units} value={panel.fahrenheit} onpick={(fahrenheit) => panel.keep({ fahrenheit })} />
     <RowChoice icon="processes" title={say('settings.scale')} options={scales} long value={scale} onpick={(scale) => panel.choose({ scale })} />
-    <RowChoice icon="browser" title={say('settings.language')} options={languages} value={language ?? null} onpick={(language) => panel.keep({ language })} aside={{ icon: 'gauge', text: say('settings.language.of'), why: say('settings.language.of.why') }} />
+    <RowChoice icon="browser" title={say('settings.language')} options={languages} value={language ?? null} onpick={(language) => panel.keep({ language })} aside={{ icon: 'gauge', text: say('settings.language.of'), why: '' }} />
   </Group>
   <Group title={say('settings.about')}>
     <Row icon="bug" title={say('settings.report')} onclick={() => visit(panel.report)} />

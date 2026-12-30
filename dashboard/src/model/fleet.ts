@@ -66,17 +66,17 @@ export const HOSTS_MAX = 200
 /** `turned` once this host is opened or put in one line. Those that left for good are among them, up to so many. */
 export const turnedOne = (turned: readonly string[], id: string): string[] => (turned.includes(id) ? turned.filter((one) => one !== id) : [...turned, id]).slice(-HOSTS_MAX)
 
-/** What one button does to all that the person has added: it puts them in one line or, if they all are, opens them. Null
- *  when there are not several. */
+/** What one button does to all of them: it puts them in one line or, once there is none open, opens those that the person
+ *  has added. Null when there are not several of these. */
 export function foldsOf(machines: readonly Pick<MachineView, 'id' | 'ssh'>[], turned: readonly string[]): 'close' | 'open' | null {
-  const added = machines.filter(isAdded)
-  return added.length < 2 ? null : added.every((machine) => isInLine(machine, turned)) ? 'open' : 'close'
+  if (machines.filter(isAdded).length < 2) return null
+  return machines.every((machine) => isInLine(machine, turned)) ? 'open' : 'close'
 }
-/** `turned` once it has done that. What only comes with another stays as it is. */
+/** `turned` once it has done that. What only comes with another is in one line after both, as it begins. */
 export function turnedAll(machines: readonly Pick<MachineView, 'id' | 'ssh'>[], turned: readonly string[]): string[] {
+  const gone = turned.filter((id) => !machines.some((machine) => machine.id === id))
   const added = machines.filter(isAdded).map(({ id }) => id)
-  const others = turned.filter((id) => !added.includes(id))
-  return (foldsOf(machines, turned) === 'open' ? others : [...others, ...added]).slice(-HOSTS_MAX)
+  return (foldsOf(machines, turned) === 'open' ? gone : [...gone, ...added]).slice(-HOSTS_MAX)
 }
 
 /** Whether it is a WSL whose Windows the person has added too: what it reads of the hardware is that computer's, which

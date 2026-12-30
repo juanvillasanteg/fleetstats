@@ -4,15 +4,15 @@ import type { MachineView, SshProblem, SshTest, SshTo } from '../../../src/model
 import { say } from '../text/index.ts'
 import { isAdded, label, parentOf, systemOf, throughOf, windowsNamed, type System } from './fleet.ts'
 
-/** Whether the Windows of a WSL is shown too, and what to know of that where it is chosen: what it costs or, of one that
- *  is in the fleet by itself and so is shown once, which it is. Null where there is nothing to choose: only a WSL over SSH
+/** Whether the Windows of a WSL is shown too, and what to know of that where it is chosen: what it costs, on pointing at it
+ *  (`why`), or, of one that is in the fleet by itself and so is shown once, which it is (`note`). Null where there is nothing to choose: only a WSL over SSH
  *  brings its Windows, and one that is there without being asked for needs no more. What is on can always be taken out,
  *  also before its host has said that it is a WSL. */
-export function windowsChoice(machine: MachineView, machines: readonly MachineView[]): { on: boolean; note: string } | null {
+export function windowsChoice(machine: MachineView, machines: readonly MachineView[]): { on: boolean; note?: string; why?: string } | null {
   const on = machine.ssh?.windows !== undefined
   if (!on && !(machine.ssh && machine.host.wsl)) return null
   const windows = parentOf(machine, machines)
-  if (!windows || windows.ssh?.wsl === machine.id) return { on, note: say('windows.cost') }
+  if (!windows || windows.ssh?.wsl === machine.id) return { on, why: say('windows.cost') }
   if (!on) return null
   if (windows.kind === 'local') return { on, note: say('windows.twin.local') }
   const through = throughOf(windows, machines)

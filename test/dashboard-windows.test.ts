@@ -17,11 +17,11 @@ const COST = 'About 150 MB of its RAM'
 describe('showing the Windows of a WSL', () => {
   const choice = (id: string, all = machines) => windowsChoice(one(id, all), all)
   test('is among the options of a WSL that is read over SSH, with what it costs', () => {
-    assert.deepEqual([choice('wsl-alone'), choice('workstation')], [{ on: false, note: COST }, { on: true, note: COST }])
+    assert.deepEqual([choice('wsl-alone'), choice('workstation')], [{ on: false, why: COST }, { on: true, why: COST }])
     // One that cannot be read just now, it or its Windows, has it too: that is where it is taken out. Of one that has not
     // been read since Orca started it is not even known that it is a WSL.
     assert.equal(one('locked').host.wsl, undefined)
-    assert.deepEqual([choice('closed'), choice('locked')], [{ on: true, note: COST }, { on: true, note: COST }])
+    assert.deepEqual([choice('closed'), choice('locked')], [{ on: true, why: COST }, { on: true, why: COST }])
   })
   test('and of no other host: not of its Windows, nor of one that is not a WSL or is not read over SSH', () => {
     assert.deepEqual(['its-windows', 'local'].map((id) => choice(id)), [null, null])

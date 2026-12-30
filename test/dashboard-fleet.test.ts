@@ -96,14 +96,16 @@ describe('which hosts are in one line', () => {
     assert.deepEqual([inLine([]), inLine(['its', 'wsl']), inLine(turnedOne([], 'win')), turnedOne(['a', 'win'], 'win')], ['its', 'wsl', 'win its', ['a']])
     assert.equal(turnedOne(Array.from({ length: 200 }, (_, i) => `${i}`), 'win').length, 200, 'no more than there may be: some have left for good')
   })
-  test('one button does it to all that the person has added, and leaves the rest as it is', () => {
-    assert.deepEqual([foldsOf(all, []), foldsOf(all, ['win']), foldsOf(all, ['win', 'wsl', 'own'])], ['close', 'close', 'open'])
-    assert.deepEqual([turnedAll(all, ['gone', 'its', 'win']), turnedAll(all, ['win', 'wsl', 'own', 'its'])], [['gone', 'its', 'win', 'wsl', 'own'], ['its']])
+  test('one button puts all of them so, and once there is none open it opens those that the person has added', () => {
+    const folded = ['win', 'wsl', 'own']
+    assert.deepEqual([[], ['win'], folded, [...folded, 'its']].map((turned) => foldsOf(all, turned)), ['close', 'close', 'open', 'close'])
+    // What only comes with another too, and it is not opened with them. Of one that is not there now nothing changes.
+    assert.deepEqual([turnedAll(all, ['gone', 'its', 'win']), turnedAll(all, [...folded, 'its']), turnedAll(all, ['gone', ...folded])], [['gone', ...folded], folded, ['gone']])
     assert.equal(foldsOf([own, its], []), null, 'there is only one')
     // Orca has up to 64, and as many can be read over SSH.
     const many = Array.from({ length: 128 }, (_, i) => machine(`${i}`, `${i}`, 'linux'))
-    const folded = turnedAll(many, [])
-    assert.deepEqual([many.filter((one) => isInLine(one, folded)).length, foldsOf(many, folded), turnedAll(many, folded)], [128, 'open', []])
+    const closed = turnedAll(many, [])
+    assert.deepEqual([many.filter((one) => isInLine(one, closed)).length, foldsOf(many, closed), turnedAll(many, closed)], [128, 'open', []])
   })
 })
 

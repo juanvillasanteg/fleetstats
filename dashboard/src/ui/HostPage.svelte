@@ -93,7 +93,7 @@
     { text: say('menu.rename'), icon: 'pencil', act: () => void (naming = machine.id) },
     pauseItem(panel),
     ...(canSsh(machine) ? [{ text: say('menu.ssh'), icon: 'terminal' as const, act: () => panel.connect(machine.id) }] : []),
-    ...(windows ? [{ text: say('windows.show'), detail: windows.note, logo: 'windows' as const, on: windows.on, act: () => void showWindows(!windows.on) }] : []),
+    ...(windows ? [{ text: say('windows.show'), detail: windows.note, why: windows.why, logo: 'windows' as const, on: windows.on, act: () => void showWindows(!windows.on) }] : []),
     settingsItem(panel)
   ])
   async function retry(): Promise<void> {
