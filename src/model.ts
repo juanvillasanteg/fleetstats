@@ -337,6 +337,8 @@ export type LocalSample = {
   cpu: { total: number; perCore: number[]; system?: number } | null
   /** `os.freemem()` is not "available" memory on macOS, so this is a fallback only. */
   memory: { total: number; free: number }
+  /** NaN when the host has not said it, and not null: what an earlier version wrote its lines with, which the tests keep
+   *  as it was, takes three numbers. */
   load: [number, number, number]
   /** How `cpu.perCore` splits into performance and efficiency cores; absent when unknown. */
   coreGroups?: CoreGroup[] | null
@@ -378,7 +380,8 @@ export type BeaconRecord = {
   perCore: number[] | null
   memTotal: number
   memFree: number
-  load: [number, number, number]
+  /** Null when the host has not said it. */
+  load: [number, number, number] | null
   /** Only from a writer that knows its core split. */
   coreGroups: CoreGroup[] | null
   /** Only from a Mac; absent or null otherwise. */

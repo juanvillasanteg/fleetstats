@@ -203,7 +203,7 @@ async function connection(): Promise<void> {
       }
       const talk = new SshConnection(ssh.child, () => undefined, () => undefined)
       if (!name.startsWith('a greeting')) await ssh.greet(talk.mark)
-      void talk.ask('now', 2 * size).catch(() => undefined)
+      void talk.ask('now', { max: 2 * size }).catch(() => undefined)
       for (const piece of bytes(talk.mark, size)) ssh.stdout.emit('data', piece)
       talk.end(new Error('done'))
     }, size))

@@ -206,6 +206,8 @@ export class WindowsProcessSampler {
   private readonly later: (fn: () => void, ms: number) => unknown
   private readonly cancel: (handle: unknown) => void
   private empty = 0
+  /** The last one that was asked for gave no list, whatever for. */
+  private failed = false
   private blockedUntil = Number.NEGATIVE_INFINITY
 
   constructor(deps: WindowsProcessSamplerDeps = {}) {
@@ -261,6 +263,11 @@ export class WindowsProcessSampler {
     // Also while PowerShell is leaving `proc` alone: the read hangs instead of failing, which
     // comes to the same for whoever is waiting for a list.
     return this.host.unavailable === true || this.host.refusing?.('proc') === true || this.mono() < this.blockedUntil
+  }
+
+  /** A list has been asked for and may still come: the one before it did not fail. */
+  get isComing(): boolean {
+    return this.reading !== null && !this.failed
   }
 
   private async tableNow(): Promise<ProcessTable | null> {
@@ -332,6 +339,7 @@ export class WindowsProcessSampler {
         answer = null
       }
       if (!answer || answer.rows.length === 0) {
+        this.failed = true
         // PowerShell answered, and had no list: that is the counters. A request that was never
         // asked (PowerShell pausing before a restart) or went with a killed process says nothing.
         if (answered) {
@@ -340,6 +348,7 @@ export class WindowsProcessSampler {
         }
         return null
       }
+      this.failed = false
       this.empty = 0
       this.blockedUntil = Number.NEGATIVE_INFINITY
       const reading: WindowsProcessReading = { ...answer, at: this.mono(), wallAt: this.wall() }

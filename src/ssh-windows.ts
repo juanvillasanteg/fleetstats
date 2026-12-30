@@ -46,7 +46,7 @@ import { AboutReader } from './about.ts'
 import { MAX_CORES_KEPT } from './core-history.ts'
 import { speedCountOf } from './cpu-speed.ts'
 import { young, type Held } from './held.ts'
-import { ABOUT_PIECE, readBoard } from './linux-system.ts'
+import { PIECE, readBoard } from './linux-system.ts'
 import type { ExecFile } from './mac-memory.ts'
 import type { Adapter } from './model.ts'
 import type { NvidiaGpu } from './nvidia-smi.ts'
@@ -177,8 +177,8 @@ class WindowsReader implements RemoteReader, WindowsBeside {
   private mayStart = false
   private idle?: ReturnType<typeof setTimeout>
   private stayedAt = 0
-  /** What it said last of itself. */
-  private os: Os | null = null
+  /** What it said last of itself, and when that came here. */
+  private os: (Os & { here: number }) | null = null
   /** What does not change, asked once with each connection: null until that has answered. */
   private known: Known | null = null
   private readers: Readers | null = null
@@ -211,8 +211,8 @@ class WindowsReader implements RemoteReader, WindowsBeside {
     const piece = /^about (\d{1,2})$/.exec(question)?.[1]
     if (piece !== undefined) {
       if (piece === '0') this.pcText = Buffer.from(JSON.stringify(await this.askPc())).toString('base64')
-      const at = Number(piece) * ABOUT_PIECE
-      return `about ${Math.ceil(this.pcText.length / ABOUT_PIECE)} ${this.pcText.slice(at, at + ABOUT_PIECE)}`
+      const at = Number(piece) * PIECE
+      return `about ${Math.ceil(this.pcText.length / PIECE)} ${this.pcText.slice(at, at + PIECE)}`
     }
     const [temp, pow, speeds] = await Promise.all([question === 'power' ? null : this.share('temp', true), this.share('pow', true), this.share('speed', true)])
     const [{ c, z }, power, speed] = [record(temp), parsePowAnswer(pow), speedCountOf(speeds)]
@@ -295,16 +295,18 @@ class WindowsReader implements RemoteReader, WindowsBeside {
     this.touch()
     this.mayStart = !this.host.running
     try {
-      const os = parseOs(await this.host.request('os', ASK_MS))
-      this.known ??= os && parseOnce(await this.host.request('once', ASK_MS))
+      // Ahead of what the last reading still waits for: without these two there is no reading.
+      const os = parseOs(await this.host.request('os', ASK_MS, true))
+      const here = performance.now()
+      this.known ??= os && parseOnce(await this.host.request('once', ASK_MS, true))
       // One that has ended has said why; or this one goes on, and what it says is of no use.
       if (!os || !this.known) throw this.connection?.ended ?? new SshFailure('broken', 'its Windows gave no reading')
       this.wsl.handOver()
       const { run, sampler, list } = this.readersOf(this.known, os.at)
-      this.os = os
+      this.os = { ...os, here }
       // The list last: it is what takes the longest, and the others are waited for only so long.
       const [, table] = await Promise.all([sampler.prepare(watched), processes ? list.publishTable() : null])
-      return this.lines.of(run, { sample: sampler.sample(), table }, processes, `${placeOf(this.wsl.to)} windows`)
+      return this.lines.of(run, { sample: sampler.sample(), table: table ?? (list.isComing ? undefined : null) }, processes, `${placeOf(this.wsl.to)} windows`)
     } catch (error) {
       // One that says nothing of use gives its place to the PowerShell of the WSL, too.
       this.connection?.end(error instanceof Error ? error : new Error(String(error)))
@@ -338,7 +340,8 @@ class WindowsReader implements RemoteReader, WindowsBeside {
       request: (command, timeoutMs, ahead) => (SHARED.includes(command) ? this.share(command, false, timeoutMs) : this.request(command, timeoutMs, ahead)),
       ask: (command, timeoutMs, ahead) => this.host.ask(command, timeoutMs, ahead)
     }
-    const mono = (): number => this.os?.at ?? 0
+    // Its time goes on here: where it is slow, a counter is read long after it has said it.
+    const mono = (): number => (this.os ? this.os.at + performance.now() - this.os.here : 0)
     // By the time there, which the readers go by.
     const heard = (): Held<NvidiaGpu>[] => this.nvidia.map(({ value, at }) => ({ value, at: mono() - (performance.now() - at) }))
     const system = new WindowsSystemReader({ platform: 'win32', host, heard, mono, statfs: null, env: { SystemDrive: known.drive }, exec: NOT_THERE })

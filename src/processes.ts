@@ -577,6 +577,13 @@ export class ProcessSampler {
     this.fast.stop()
   }
 
+  /** `wall` was `ms` behind until now, and so is what was dated by it: it is dated again, for what is read from now on
+   *  to be compared with it. */
+  wasBehind(ms: number): void {
+    for (const held of [this.current, this.previous, this.slow.latest(), this.fast.latest()]) if (held) held.wallAt += ms
+    this.table = null
+  }
+
   private keepFastRunning(seconds: number): void {
     this.fast.start(seconds)
     this.timers.clearTimeout(this.fastTimer)
@@ -610,14 +617,16 @@ export class ProcessSampler {
   private readPs(): Promise<PsReading | null> {
     this.reading ??= (async () => {
       let rows: PsRow[] | null = null
+      let wallAt: number | undefined
       try {
         const out = await this.exec(PS_PATH, PS_ARGS, { timeout: PS_TIMEOUT_MS, maxBuffer: PS_MAX_BYTES, env: { ...PS_ENV } })
         rows = out.error ? null : parsePs(out.stdout)
+        wallAt = out.wallAt
       } catch {
         rows = null
       }
       if (!rows || rows.length === 0) return null
-      const reading: PsReading = { at: this.mono(), wallAt: this.wall(), rows }
+      const reading: PsReading = { at: this.mono(), wallAt: wallAt ?? this.wall(), rows }
       this.previous = this.current
       this.current = reading
       return reading

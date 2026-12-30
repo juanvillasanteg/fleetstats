@@ -2,9 +2,13 @@
 // answer through it. Every name and figure is invented.
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
+import { decodeBeacon } from '../src/beacon.ts'
+import { PIECE } from '../src/linux-system.ts'
 import type { SshTo } from '../src/model.ts'
+import { decodeProcessLine } from '../src/process-line.ts'
 import type { Answer } from '../src/ssh-host.ts'
 import { sshReader, type SshProcess, type StartSsh } from '../src/ssh.ts'
+import { sleep } from '../tools/smoke.ts'
 import { fixtureText, flush } from './helpers.ts'
 
 /** What it is sent, and a way to say what the host would. */
@@ -101,6 +105,15 @@ export function reading(answers: Answers, about = LINUX, options: Options = {}, 
   return { opened, reader: sshReader(to, '1.2.3', { start, patience: options }) }
 }
 
+/** Its answers one after another, each of which takes `ms`. */
+export function inTurn(answers: (question: string) => string | null, ms: number): Answers {
+  let turn = Promise.resolve('')
+  return (question) => (turn = turn.then(() => sleep(ms)).then(() => answers(question)!))
+}
+
+/** What there is in the lines of a reading. */
+export const decoded = (lines: readonly { line: string }[]) => ({ beacon: decodeBeacon(lines.at(-1)!.line)!, list: lines.length > 1 ? decodeProcessLine(lines[0]!.line, null, true) : null })
+
 /** A Linux host with two cores, up for `up` seconds since the start `boot`: one core busy all the
  *  time and the other half of it. */
 export function linuxNow(up: number, boot = 'first'): string {
@@ -140,9 +153,12 @@ export const LINUX_MODULES = [...udevDevice(0), ...udevDevice(1), 'E:MEMORY_ARRA
 /** What the Windows of a WSL says of the computer it is on, as src/win-about.ts has it say it; and the answer
  *  to `about <n>`: a piece of that. */
 export const WINDOWS_PC = { x: 0, f: { maker: 'Example Inc.', product: 'System Product Name', enclosure: 3, boardMaker: 'Example Inc.', board: 'X670 CREATOR ÑÜ 9' }, n: 4, m: [1, 3].map((at) => ({ t: `Physical Memory ${at}`, l: `DIMM ${at}`, b: 32 * 2 ** 30, k: 34, s: 6_000, r: 4_800, m: 'Example', p: 'AB32G60C36' })) }
-export function pieceOf(question: string, pc: object = WINDOWS_PC): string {
-  const pieces = Buffer.from(JSON.stringify(pc)).toString('base64').match(/.{1,400}/g)!
-  return `about ${pieces.length} ${pieces[Number(question.split(' ')[1])]}\r`
+export const pieceOf = (question: string, pc: object = WINDOWS_PC): string => `${inPiece(question, JSON.stringify(pc))}\r`
+/** What is answered to `<word> <n>` where all of `text` does not fit in an answer. */
+function inPiece(question: string, text: string): string {
+  const [word, n] = question.split(' ')
+  const pieces = Buffer.from(text).toString('base64').match(new RegExp(`.{1,${PIECE}}`, 'g')) ?? ['']
+  return `${word} ${pieces.length} ${pieces[Number(n)] ?? ''}`
 }
 
 export function linuxHost(clock: { up: number; boot?: string }, over: Record<string, string | null> = {}) {
@@ -332,11 +348,15 @@ const BOOTED = 1_799_000_000
 export const MAC_BATTERY = '{"Amperage":-1000,"Voltage":11400,"AppleRawMaxCapacity":4100,"MaxCapacity":100,"DesignCapacity":5000,"CycleCount":193}'
 
 /** A Mac with four cores: one busy all the time, one half of it, and two not at all. A third of that is
- *  for the system. A program that uses half a core. `clock.at` is its time, in ms. */
-export function macHost(clock = { at: (BOOTED + 5_000) * 1_000 }, over: Record<string, string | null> = {}) {
+ *  for the system. A program that uses half a core. `clock.at` is its time, in ms, and `once` what its helper says once. */
+export function macHost(clock = { at: (BOOTED + 5_000) * 1_000 }, over: Record<string, string | null> = {}, once: Record<string, string> = { name: 'MacBook Air (13-inch, M2, 2022)\u0000', gpus: '{}', modules: '{}' }) {
   return answering((question) => {
-    const up = clock.at / 1_000 - BOOTED
-    const ticks = (part: number): string => Math.round(up * 100 * part).toString(36)
+    const said = once[question.split(' ')[1]!]
+    if (question.startsWith('helper ') && said !== undefined) return `\u0001${inPiece(question.replace('helper ', ''), said)}`
+    const up = clock.at - BOOTED * 1_000
+    // In whole ticks of 10 ms, and one that works half of the time has exactly half of them, whenever it is asked.
+    const half = Math.floor(up / 20)
+    const ticks = (part: 0.5 | 1): string => (half * 2 * part).toString(36)
     if (question === 'helper now') return `\u0001now ${clock.at.toString(36)} 1.50 1.25 1.00 ${ticks(0.5)} ${ticks(1)}.0 ${ticks(0.5)}.${ticks(0.5)} 0.${ticks(1)} 0.${ticks(1)}`
     if (question.startsWith('helper temps')) return '\u0001temps {"Tp1h":61.5,"Tg0f":48}'
     if (question === 'helper battery') return `\u0001battery ${MAC_BATTERY}`
@@ -344,21 +364,20 @@ export function macHost(clock = { at: (BOOTED + 5_000) * 1_000 }, over: Record<s
     if (question.startsWith('/usr/sbin/sysctl -n hw.memsize')) return '17179869184\ntotal = 1024.00M  used = 0.00M  free = 1024.00M  (encrypted)\n1\n80\n'
     if (question.startsWith('/usr/sbin/sysctl -n hw.perflevel0')) return '2\n2\n'
     if (question.startsWith('/usr/sbin/sysctl -n kern.osproductversion')) return '27.2\nMac14,2\n17179869184\n'
-    if (question === 'name') return 'MacBook Air (13-inch, M2, 2022)\u0000\n'
     if (question === '/usr/sbin/system_profiler SPMemoryDataType -json') return MAC_MEMORY
     if (question === '/usr/sbin/scutil --nwi') return NWI
     if (question === '/usr/bin/vm_stat') return fixtureText('vm_stat-16k.txt')
     if (question.startsWith('/sbin/route')) return '   route to: default\ndestination: default\n  interface: en0\n      flags: <UP,GATEWAY>\n'
-    if (question.startsWith('/usr/sbin/netstat')) return `Name       Mtu   Network       Address            Ipkts Ierrs     Ibytes    Opkts Oerrs     Obytes  Coll\nen0        1500  <Link#5>    02:00:00:00:00:01     1000     0    ${clock.at}     1000     0     ${clock.at / 2}     0\n`
-    if (question.endsWith('IOBlockStorageDriver')) return `+-o IOBlockStorageDriver  <class IOBlockStorageDriver, id 0x100000abc, registered, matched, active, busy 0 (0 ms), retain 7>\n    {\n      "Statistics" = {"Bytes (Read)"=${up * 1_000},"Bytes (Write)"=${up * 2_000}}\n    }\n`
+    if (question.startsWith('/usr/sbin/netstat')) return `Name       Mtu   Network       Address            Ipkts Ierrs     Ibytes    Opkts Oerrs     Obytes  Coll\nen0        1500  <Link#5>    02:00:00:00:00:01     1000     0    ${clock.at}     1000     0     ${Math.floor(clock.at / 2)}     0\n`
+    if (question.endsWith('IOBlockStorageDriver')) return `+-o IOBlockStorageDriver  <class IOBlockStorageDriver, id 0x100000abc, registered, matched, active, busy 0 (0 ms), retain 7>\n    {\n      "Statistics" = {"Bytes (Read)"=${up},"Bytes (Write)"=${up * 2}}\n    }\n`
     if (question.endsWith('IOAccelerator')) return '+-o AGXAcceleratorG14G  <class AGXAcceleratorG14G, id 0x100000def, registered, matched, active, busy 0 (0 ms), retain 90>\n    {\n      "PerformanceStatistics" = {"Device Utilization %"=12,"Renderer Utilization %"=11}\n    }\n'
     if (question.startsWith('/usr/bin/pmset')) return "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1234567)\t81%; discharging; 1:05 remaining present: true\n"
     if (question === '/sbin/mount') return '/dev/disk1s5s1 on / (apfs, sealed, local, read-only, journaled)\n/dev/disk1s1 on /System/Volumes/Data (apfs, local, journaled, nobrowse)\n/dev/disk4s1 on /Volumes/Example Disk (apfs, local, journaled)\n'
     if (question === 'volume') return 'Example HD\n'
     if (question.startsWith('df ')) return `Filesystem     1024-blocks      Used Available Capacity  Mounted on\n/dev/disk1s1     200000000 120000000  80000000    60%    ${question.slice(3)}\n`
     if (question.startsWith('/bin/ps')) {
-      const used = Math.round(up / 2)
-      return `    1     0     0 root             0:10.00 Sun Jan  3 18:13:25 2027     launchd\n  321     1   501 example          ${Math.floor(used / 60)}:${String(used % 60).padStart(2, '0')}.00 Sun Jan  3 18:20:00 2027     Example App\n`
+      const used = half / 100
+      return `    1     0     0 root             0:10.00 Sun Jan  3 18:13:25 2027     launchd\n  321     1   501 example          ${Math.floor(used / 60)}:${(used % 60).toFixed(2).padStart(5, '0')} Sun Jan  3 18:20:00 2027     Example App\n`
     }
     if (question === 'top 5' || question === 'top 120') return `\u0001${['top Processes: 2 total, 2 running', 'top ', 'top PID    MEM    POWER', 'top 321    300M   0.0', 'top 1      20M    0.0'].join('\n')}`
     return ''
@@ -372,8 +391,6 @@ export function intelMacHost(clock?: { at: number }, over: Record<string, string
     '/usr/sbin/sysctl -n hw.logicalcpu': `4\n34359738368\n{ sec = ${BOOTED}, usec = 0 } Sun Jan  3 18:13:20 2027\n${INTEL_CPU}\n`,
     '/usr/sbin/sysctl -n kern.osproductversion': '15.7.1\niMac99,1\n34359738368\n',
     '/usr/sbin/ioreg -r -d 1 -w 0 -c IOAccelerator': accelerator(AMD, '0x100000a01', AMD_SAYS) + accelerator(AMD, '0x100000a01', { ...AMD_SAYS, 'Device Utilization %': 30 }) + accelerator('IntelAccelerator', '0x100000a02', INTEL_SAYS),
-    gpus: '{"0x100000a01":"AMD Radeon Pro Example\\u0000","0x100000a02":"Intel Example Graphics\\u0000"}\n',
-    modules: macModules(),
     ...over
-  })
+  }, { name: '', gpus: '{"0x100000a01":"AMD Radeon Pro Example\\u0000","0x100000a02":"Intel Example Graphics\\u0000"}', modules: macModules() })
 }

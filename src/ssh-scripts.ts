@@ -9,6 +9,7 @@
 //      MAC_SCRIPT.
 //   3. The script waits. Each line it is sent is one question, and each answer is raw text and a
 //      closing line, `<mark> <status>`. Questions can be sent ahead: they are answered in order.
+//      `ping` has nothing for an answer: how long that takes is what the network does.
 //
 // The mark is random for each connection, so that nothing a host reads (the name of a process,
 // say) can pass for the end of an answer. Nor is it ever an argument of a program, which every user
@@ -16,8 +17,8 @@
 //
 // A helper is kept running beside the script where a question needs a program that is slow to
 // start: PowerShell in WSL, for what only its Windows knows, and `osascript` on a Mac, for the
-// processor's cores. It is asked with `helper <question>`. It answers when it can, in the middle of
-// anything else, and so does `top` on a Mac, so what they say comes in a frame:
+// processor's cores and what else no program of macOS says. It is asked with `helper <question>`. It answers when
+// it can, in the middle of anything else, and so does `top` on a Mac, so what they say comes in a frame:
 // \001<mark> <text>\002. A frame is short enough (512 bytes) for the system to write it whole.
 //
 // That PowerShell comes and goes as it is told (`windows on`, `windows off`), and says when it has ended: a WSL
@@ -39,9 +40,9 @@
 // It has to run in dash, bash (3.2 too), zsh, BusyBox and ksh, so it has only what they all do.
 // Questions are read from file 6, so that no program can take one for itself.
 import { DEVICE_TREE_MODEL_PATH, DMI_FILES, OS_RELEASE_PATHS, SYS_DMI_PATH, UDEV_MEMORY_ARGS } from './linux-about.ts'
-import { BASE_PATHS, BATTERY_FILES, CPU_CHIPS, DISK_FS, GPU_CHIPS, WSL_HOST_TEMP_ARGS, WSL_LIB_PATH, WSL_POWERSHELL_PATH } from './linux-system.ts'
-import { MAC_MODULES_SCRIPT, MAC_NAME_SCRIPT } from './mac-about.ts'
-import { MAC_GPU_SCRIPT, macBatteryFunction, macTempFunction, OSASCRIPT_PATH, VIEW } from './mac-system.ts'
+import { BASE_PATHS, BATTERY_FILES, CPU_CHIPS, DISK_FS, GPU_CHIPS, PIECE, WSL_HOST_TEMP_ARGS, WSL_LIB_PATH, WSL_POWERSHELL_PATH } from './linux-system.ts'
+import { macModulesFunction, macNameFunction } from './mac-about.ts'
+import { macBatteryFunction, macGpuFunction, macTempFunction, OSASCRIPT_PATH, VIEW } from './mac-system.ts'
 import { TOP_ARGS, TOP_PATH } from './processes.ts'
 
 /** What `ssh` is asked to run. The host gives it to the person's own shell, whichever it is, so
@@ -128,6 +129,7 @@ serve() {
   while IFS= read -r q <&6; do
     case $q in
       stay) stay ;;
+      ping) ;;
       'helper '*) printf '%s\\n' "\${q#helper }" >&4 ;;
 ${answers.trimEnd()}
       *) false ;;
@@ -324,6 +326,12 @@ export const windowsScript = (args: readonly string[]): string => script('', LEN
  *  1 KB behind in it, on a Mac with macOS 26. */
 const MAC_HELPER_ANSWERS = 5_000
 
+/** What the Mac's helper is asked once: the name of a Mac with an Apple chip, and the memory modules and the GPUs of one
+ *  with Intel. An `osascript` of its own for each would hold up everything else for as long as it takes to start, which
+ *  is many seconds on a Mac that is busy. */
+const MAC_ONCE = { name: macNameFunction, modules: macModulesFunction, gpus: macGpuFunction } as const
+export type MacOnce = keyof typeof MAC_ONCE
+
 /**
  * The Mac's helper, JavaScript for Automation (macOS 10.10 and later). No program that macOS has
  * says how busy each core is, so it asks the kernel, as Node does. It answers
@@ -333,9 +341,12 @@ const MAC_HELPER_ANSWERS = 5_000
  *                   32, would not fit in a frame
  *   temps <keys>    `temps <JSON>`: what macTempFunction gives for those keys, of temperatures and watts
  *   battery         `battery <JSON>`: what macBatteryFunction gives
+ *   gpus <n>        `gpus <how many pieces> <the one with that number>`: what MAC_ONCE gives, which does not fit in a
+ *                   frame. It is read for the first piece; and so `name <n>` and `modules <n>`
  */
 export const MAC_HELPER_SCRIPT = `${macTempFunction('temps')}
 ${macBatteryFunction('battery')}
+var once = { ${Object.entries(MAC_ONCE).map(([which, says]) => `${which}: ${says('')}`).join(',\n')} };
 function run() {
 ObjC.import('Foundation');
 ObjC.bindFunction('mach_task_self', ['unsigned int', []]);
@@ -348,7 +359,7 @@ ObjC.bindFunction('read', ['long', ['int', 'void *', 'unsigned long']]);
 ObjC.bindFunction('write', ['long', ['int', 'void *', 'unsigned long']]);
 ObjC.bindFunction('exit', ['void', ['int']]);
 ${VIEW}
-var mark = ObjC.unwrap($.NSProcessInfo.processInfo.environment.objectForKey('N')), host = $.mach_host_self(), task = $.mach_task_self(), count = room(4), where = room(8), size = room(4), loads = room(24), input = room(1024), held = '';
+var mark = ObjC.unwrap($.NSProcessInfo.processInfo.environment.objectForKey('N')), host = $.mach_host_self(), task = $.mach_task_self(), count = room(4), where = room(8), size = room(4), loads = room(24), input = room(1024), held = '', whole = {};
 function now() {
   if ($.host_processor_info(host, 2, count.mutableBytes, where.mutableBytes, size.mutableBytes) !== 0) return 'now';
   var at = Date.now().toString(36), w = view(where), from = w.getUint32(0, true) + w.getUint32(4, true) * 4294967296, long = view(size).getUint32(0, true) * 4, copy = room(long), out = ['now', at];
@@ -364,6 +375,10 @@ function now() {
   }
   return out.concat(system.toString(36), cores).join(' ');
 }
+function piece(which, n) {
+  if (n === 0) whole[which] = ObjC.unwrap($(once[which]()).dataUsingEncoding(4).base64EncodedStringWithOptions(0));
+  return [which, Math.ceil(whole[which].length / ${PIECE}) || 1, whole[which].substr(n * ${PIECE}, ${PIECE})].join(' ');
+}
 for (var left = ${MAC_HELPER_ANSWERS}; left > 0 || held !== ''; ) {
   var end = held.indexOf('\\n');
   if (end < 0) {
@@ -372,18 +387,14 @@ for (var left = ${MAC_HELPER_ANSWERS}; left > 0 || held !== ''; ) {
     held += ObjC.unwrap($.NSString.alloc.initWithDataEncoding(input.subdataWithRange($.NSMakeRange(0, got)), 4));
     continue;
   }
-  var asked = held.slice(0, end), said = asked;
+  var asked = held.slice(0, end), said = asked, words = asked.split(' ');
   held = held.slice(end + 1);
   left--;
-  try { said = asked === 'now' ? now() : asked === 'battery' ? 'battery ' + battery() : 'temps ' + temps([asked.replace('temps ', '')]); } catch (e) {}
+  try { said = asked === 'now' ? now() : asked === 'battery' ? 'battery ' + battery() : once[words[0]] ? piece(words[0], Number(words[1])) : 'temps ' + temps([asked.replace('temps ', '')]); } catch (e) {}
   var answer = $('\\u0001' + mark + ' ' + said + '\\u0002').dataUsingEncoding(4);
   $.write(1, answer.bytes, answer.length);
 }
 }`
-
-/** What `osascript` is asked once, by the question for each: the name of a Mac with an Apple chip, and the
- *  memory modules and the GPUs of one with Intel. */
-export const MAC_ONCE = { name: MAC_NAME_SCRIPT, modules: MAC_MODULES_SCRIPT, gpus: MAC_GPU_SCRIPT } as const
 
 /** The script for a Mac: its answers are what the programs of macOS print, as they print it. What
  *  `top` says is put in frames by `awk`: a shell would read it one letter at a time. */
@@ -393,10 +404,8 @@ ${RUN}
 unset LC_ALL LANG
 export N LC_CTYPE=UTF-8 TZ=UTC PATH=${PROGRAMS_PATH}
 cd /
-${Object.entries(MAC_ONCE).map(([question, text]) => `J_${question}=${quoted(text)}`).join('\n')}
 `,
     `${RUN_ANSWERS}
-${Object.keys(MAC_ONCE).map((question) => `      ${question}) run ${OSASCRIPT_PATH} -l JavaScript -e "$J_${question}" ;;`).join('\n')}
       volume) for v in /Volumes/*; do [ -L "$v" ] && [ "$v" -ef / ] && printf '%s\\n' "\${v##*/}"; done ;;
       'top '*)
         [ "$top" ] && kill "$top"

@@ -342,8 +342,8 @@ type HostScript = {
   /** The commands in the script, from the system's own folders. Those of the shell itself, such as
    *  `read` and `printf`, start nothing and are not here. */
   uses: readonly string[]
-  /** The frameworks and functions in the scripts that `osascript` is given (MAC_HELPER_SCRIPT and, once, those
-   *  of MAC_ONCE), or what is in the one of PowerShell (WINDOWS_HOST_SCRIPT, src/ssh-windows.ts). */
+  /** The frameworks and functions in the script that `osascript` is given (MAC_HELPER_SCRIPT), or what is in the
+   *  one of PowerShell (WINDOWS_HOST_SCRIPT, src/ssh-windows.ts). */
   helper?: readonly string[]
   why: string
 }
@@ -379,6 +379,6 @@ export const OVER_SSH: readonly HostScript[] = [
       'IOServiceGetMatchingServices', 'IOIteratorNext', 'IOObjectConformsTo', 'IORegistryEntryGetRegistryEntryID', 'IORegistryEntryGetParentEntry',
       'host_processor_info', 'getloadavg', 'vm_deallocate', 'memcpy', 'read', 'write', 'exit'
     ],
-    why: "It is asked for the programs of Mac above, and for no other. `osascript` is kept running, for the temperatures and the watts, for the battery and for how busy each core is, which it asks the kernel; it reads the questions and writes the answers by itself. `top` is kept running too, for the memory of each process, and `awk` marks what it says."
+    why: "It is asked for the programs of Mac above, and for no other. `osascript` is kept running, for the temperatures and the watts, for the battery, for how busy each core is, which it asks the kernel, and, once, for its name, its memory modules and its GPUs; it reads the questions and writes the answers by itself. `top` is kept running too, for the memory of each process, and `awk` marks what it says."
   }
 ]

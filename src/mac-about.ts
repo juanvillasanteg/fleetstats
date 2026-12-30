@@ -38,9 +38,9 @@ ObjC.bindFunction('IORegistryEntryFromPath', ['unsigned int', ['unsigned int', '
 ObjC.bindFunction('IORegistryEntryCreateCFProperty', ['id', ['unsigned int', 'id', 'void *', 'unsigned int']]);
 ObjC.bindFunction('IOObjectRelease', ['int', ['unsigned int']]);`
 
-/** JavaScript for Automation that says the name in the firmware, and nothing where there is none. It asks
- *  for that property by its name and looks at no other. */
-export const MAC_NAME_SCRIPT = `function run() {
+/** JavaScript for Automation: a function `name` that says the name in the firmware, and nothing where there is none.
+ *  It asks for that property by its name and looks at no other. */
+export const macNameFunction = (name: string): string => `function ${name}() {
 ${DEVICE_TREE}
 var at = $.IORegistryEntryFromPath(0, 'IODeviceTree:/product');
 if (!at) return '';
@@ -56,7 +56,7 @@ export const MAC_MODULE_KEYS = ['reg', 'dimm-types', 'dimm-speeds', 'dimm-manufa
 
 /** The same for those that are there, `{ <key>: <its bytes in base64> }`: they are lists, with a zero after each
  *  text, and may have nothing between two. */
-export const MAC_MODULES_SCRIPT = `function run() {
+export const macModulesFunction = (name: string): string => `function ${name}() {
 ${DEVICE_TREE}
 var at = $.IORegistryEntryFromPath(0, 'IODeviceTree:/memory');
 if (!at) return '{}';
@@ -67,6 +67,9 @@ for (var i = 0; i < keys.length; i++) {
 $.IOObjectRelease(at);
 return JSON.stringify(out);
 }`
+/** The scripts by themselves, for `osascript`. */
+export const MAC_NAME_SCRIPT = macNameFunction('run')
+export const MAC_MODULES_SCRIPT = macModulesFunction('run')
 const SCRIPTS = { name: MAC_NAME_SCRIPT, modules: MAC_MODULES_SCRIPT } as const
 
 /** `sysctl`'s answers. A name it does not know has none, and the others move up: they are told by what they

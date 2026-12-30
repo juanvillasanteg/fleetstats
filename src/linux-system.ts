@@ -178,8 +178,9 @@ const MAX_SUPPLIES = 32
  *                 src/cpu-speed.ts); the first two are 0 where it only has the base one. */
 export const PROC_OSRELEASE_PATH = '/proc/sys/kernel/osrelease'
 export const WSL_POWERSHELL_PATH = '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe'
-/** How much of an answer to `about` goes in a line: over SSH each is in a frame (src/ssh-scripts.ts). */
-export const ABOUT_PIECE = 400
+/** How much there is in each piece of what is asked in pieces (inPieces, src/about.ts): over SSH one has to fit in a
+ *  frame, with its mark and what it is of (src/ssh-scripts.ts). */
+export const PIECE = 400
 /** Asks for `cpu <C>`: it leaves in `$r` whether the board said it, and how much. On another board it fails. */
 export const readBoard = (options = ''): string =>
   `$i = Get-CimInstance -Namespace root/wmi -ClassName GSA1_ACPIMethod -ErrorAction Stop${options}; $r = Invoke-CimMethod -InputObject $i -MethodName ZFCGetCurrentTemp -Arguments @{ id = [uint32]2 } -ErrorAction Stop${options};`
@@ -192,7 +193,7 @@ export const WSL_HOST_TEMP_ARGS = [
     '$g = $true;',
     'while ($null -ne ($q = [Console]::In.ReadLine())) {',
     // It is read with the first piece. As base64, because what makers write can have any letter.
-    `if ($q.StartsWith('about ')) { try { $b = [int]$q.Substring(6); if ($b -eq 0) { ${READ_PC.replace(/\n\s*/g, ' ')} $a = @([System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $r -Compress -Depth 4))) -split '(.{${ABOUT_PIECE}})' -ne '') };`,
+    `if ($q.StartsWith('about ')) { try { $b = [int]$q.Substring(6); if ($b -eq 0) { ${READ_PC.replace(/\n\s*/g, ' ')} $a = @([System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $r -Compress -Depth 4))) -split '(.{${PIECE}})' -ne '') };`,
     "[Console]::Out.WriteLine('about ' + $a.Count + ' ' + $a[$b]) } catch { [Console]::Out.WriteLine('about 0') }; continue };",
     "$t = ''; $w = ''; $v = '';",
     "if ($q -ne 'power') {",
@@ -941,6 +942,8 @@ export type LinuxSystemOptions = {
   heavyAllowed?: () => boolean
   /** QUICK_MS, or more where the answer comes from another computer. */
   quickMs?: number
+  /** VOLUME_DEADLINE_MS, or more where it waits behind others. */
+  volumeMs?: number
   /** The `nvidia-smi` that stays; without it, it is only started for each answer. */
   staying?: StayingSmi
   /** Is told what `nvidia-smi` has said, each time that it is asked. */
@@ -970,6 +973,7 @@ export class LinuxSystemReader {
    *  is too old. */
   private readonly heavyAllowed: () => boolean
   private readonly quickMs: number
+  private readonly volumeMs: number
   private iface: { name: string; at: number } | null = null
   private netCounters: { iface: string; rx: number; tx: number; at: number } | null = null
   private net: Held<NetReading> | null = null
@@ -1051,6 +1055,7 @@ export class LinuxSystemReader {
     this.platform = options.platform ?? process.platform
     this.heavyAllowed = options.heavyAllowed ?? (() => true)
     this.quickMs = options.quickMs ?? QUICK_MS
+    this.volumeMs = options.volumeMs ?? VOLUME_DEADLINE_MS
     this.staying = options.staying ?? null
     this.onNvidia = options.onNvidia
     this.isRemote = options.isRemote ?? false
@@ -1173,7 +1178,7 @@ export class LinuxSystemReader {
       const size = sizes.get(place.pool)
       return Promise.resolve(size ? { bsize: 1, blocks: size.used + size.available, bavail: size.available } : null)
     }
-    const volumes = await readVolumes(places, statfs, this.volumesPending, VOLUME_DEADLINE_MS, VOLUME_READS_MAX, this.volumesSlow)
+    const volumes = await readVolumes(places, statfs, this.volumesPending, this.volumeMs, VOLUME_READS_MAX, this.volumesSlow)
     this.volumes = heldVolumes(places, volumes, this.volumes, now)
   }
 
