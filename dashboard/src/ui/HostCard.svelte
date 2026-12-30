@@ -45,7 +45,7 @@
     event.stopPropagation()
     onturn()
   }
-  /** Which goes with which is seen by the band that it is in, and heard with its name. */
+  /** Which goes with which is seen by the card that they are in, and heard with its name. */
   const heard = $derived(!under ? card.name : say('host.under', { host: card.name, main: under }))
   const keys = $derived(movable ? 'Alt+ArrowUp Alt+ArrowDown' : undefined)
 </script>
@@ -53,7 +53,7 @@
 <!-- All of it is one big target for the mouse. For the keyboard the same is its main button: its arrow, in one line, or
      its name. The arrow is the same button in both, so it keeps the focus. -->
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-<section class={['host', line ? 'line' : 'open', under !== null && 'band']} data-id={card.id} aria-label={heard} onclick={() => (line ? onturn() : onopen(null))}>
+<section class={['host', line ? 'line' : 'open', under !== null && 'beneath']} data-id={card.id} aria-label={heard} onclick={() => (line ? onturn() : onopen(null))}>
   <header>
     <SystemIcon system={card.system} size={line ? 14 : 15} />
     {#if line}
@@ -104,7 +104,7 @@
   .line { padding-block: 0; }
   .line > header { height: var(--row); gap: 7px; }
   /* What goes under another of the same computer has a lighter name. */
-  .band .who b, .band :global(.told > b) { font-weight: 400; }
+  .beneath .who b, .beneath :global(.told > b) { font-weight: 400; }
 
   /* The arrow is in the same place in all of them, and takes no height. */
   .fold { flex: none; width: 28px; height: 30px; margin: -5px -11px -5px -7px; display: grid; place-items: center; border-radius: 9px; }

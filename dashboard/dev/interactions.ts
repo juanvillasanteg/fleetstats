@@ -13,6 +13,7 @@ import { TRIES, type FakeOrca, type Power } from './fake-orca.ts'
 import { COVER, FONT, open as openMedia, pixelsOf } from './media.ts'
 import { after, before, describe, test } from './parts.ts'
 import { ALIASES, PROBLEMS, SCENES, type Scene } from './samples.ts'
+import { BACKGROUNDS } from './themes.ts'
 
 declare global {
   interface Window {
@@ -225,7 +226,13 @@ async function add(page: Page, name: 'Over SSH' | 'With Orca' = 'Over SSH', from
 const pressSetup = (page: Page, name: string): Promise<void> => setup(page).getByRole('button', { name, exact: true }).click()
 /** How light each of these is drawn, as L* of CIELAB: the same for whoever does not tell colours apart. */
 const lightness = async (all: Locator, what: Drawn): Promise<number[]> => (await colours(all, what)).map(lightOf)
-const lightOf = ([r, g, b]: number[]): number => 116 * Math.cbrt(0.2126 * r! + 0.7152 * g! + 0.0722 * b!) - 16
+const lightOf = (colour: number[]): number => {
+  const y = shine(colour)
+  // Near black it goes straight down to none.
+  return y > 216 / 24_389 ? 116 * Math.cbrt(y) - 16 : (y * 24_389) / 27
+}
+/** How much light it gives, from 0 to 1. */
+const shine = ([r, g, b]: number[]): number => 0.2126 * r! + 0.7152 * g! + 0.0722 * b!
 /** One of the three parts of a colour, of 255, from 0 to 1 and linear. */
 const linear = (value: number): number => (value <= 10 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4)
 type Drawn = 'backgroundColor' | 'borderTopColor' | 'color' | 'fill' | 'stroke' | 'stopColor'
@@ -7793,12 +7800,12 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     },
     'a host goes to one line': {
       act: (page) => page.locator('.host[data-id="wsl"] .fold').press('Enter'),
-      moves: ['overview main.scroll ended', 'overview svg.icon transform ended'],
+      moves: ['overview main.scroll ended', 'overview section.host ended', 'overview svg.icon transform ended'],
       gone: '.turning'
     },
     'all of them go to one line': {
       act: (page) => press(page, 'Fold all'),
-      moves: ['overview main.scroll ended', 'overview svg.icon transform ended'],
+      moves: ['overview main.scroll ended', 'overview section.host ended', 'overview svg.icon transform ended'],
       gone: '.turning'
     },
     'cards change places with the keyboard': {
@@ -9567,15 +9574,15 @@ describe('the overview, a card for each computer', { concurrency: AT_ONCE }, () 
       assert.equal(top! + tall!, under, 'one right under the other')
     }))
 
-  test('the second one of a computer has a band from one edge of the card to the other, which is seen in every theme and palette, whichever is open', async () => {
+  test('the second one of a computer goes from one edge of the card to the other, with a lighter name, and only in a line is it darker than the card, in every theme and palette', async () => {
     await Promise.all((['dark', 'light'] as const).flatMap((theme) => [260, 406].map((width) => on(of('computers', {}, { theme, width, css: FONT }), async (page) => {
-      const bands = page.locator('.host.band')
-      assert.deepEqual(await bands.evaluateAll((all) => all.map((one) => (one as HTMLElement).dataset.id)), ['wsl', 'its-windows'])
-      const look = (): Promise<{ edges: number; names: number[]; weights: string[] }[]> => bands.evaluateAll((all) => all.map((band) => {
-        const [card, main] = [band.closest('.card')!, band.previousElementSibling!]
-        const [own, its] = [band.getBoundingClientRect(), card.getBoundingClientRect()]
-        const names = [main, band].map((host) => host.querySelector('header b')!)
-        const icons = [main, band].map((host) => host.querySelector('.system-icon')!.getBoundingClientRect().left)
+      const seconds = page.locator('.host.beneath')
+      assert.deepEqual(await seconds.evaluateAll((all) => all.map((one) => (one as HTMLElement).dataset.id)), ['wsl', 'its-windows'])
+      const look = (): Promise<{ edges: number; names: number[]; weights: string[] }[]> => seconds.evaluateAll((all) => all.map((second) => {
+        const [card, main] = [second.closest('.card')!, second.previousElementSibling!]
+        const [own, its] = [second.getBoundingClientRect(), card.getBoundingClientRect()]
+        const names = [main, second].map((host) => host.querySelector('header b')!)
+        const icons = [main, second].map((host) => host.querySelector('.system-icon')!.getBoundingClientRect().left)
         return {
           edges: Math.abs(own.left - its.left) + Math.abs(own.right - its.right) + Math.abs(own.bottom - its.bottom) + Math.abs(icons[0]! - icons[1]!),
           names: names.map((name) => name.getBoundingClientRect().left),
@@ -9590,13 +9597,68 @@ describe('the overview, a card for each computer', { concurrency: AT_ONCE }, () 
           assert.deepEqual([edges, weights], [0, ['600', '400']], where)
           assert.ok(Math.abs(names[0]! - names[1]!) <= 2, `${where}: ${names}`)
         }
-        const [card, band] = [(await lightness(page.locator('.card:has(> .band)').first(), 'backgroundColor'))[0]!, (await lightness(bands.first(), 'backgroundColor'))[0]!]
-        assert.ok(Math.abs(card - band) >= 2.5, `${where}: ${card} and ${band}`)
-        const lights = await Promise.all([bands.first(), bands.locator(':is(.muted, .sign)').first()].map(async (one, i) => (await colours(one, i ? 'color' : 'backgroundColor'))[0]!).map(async (one) => { const [r, g, b] = await one; return 0.2126 * r! + 0.7152 * g! + 0.0722 * b! + 0.05 }))
-        assert.ok(Math.max(...lights) / Math.min(...lights) >= 4.5, `${where}: ${Math.max(...lights) / Math.min(...lights)}`)
+        const card = (await lightness(page.locator('.card:has(> .beneath)').first(), 'backgroundColor'))[0]!
+        const darker = (await lightness(seconds, 'backgroundColor')).map((one) => card - one)
+        assert.ok(darker.every((by) => (isOpen ? by === 0 : by > 2 && by < 3)), `${where}: ${darker}`)
       }
     }))))
   })
+
+  test('over whatever background Orca has, a second one in a line is a little darker than its card and not as the page, with what is in it as plain as in the rest', () =>
+    on(of('computers', { turned: ['wsl'] }), async (page) => {
+      for (const [name, { theme, tokens }] of BACKGROUNDS) {
+        const seen = await page.evaluate(({ theme, tokens }) => {
+          const root = document.documentElement
+          root.classList.remove('dark', 'light')
+          root.classList.add(theme)
+          for (const [name, value] of Object.entries(tokens)) root.style.setProperty(`--orca-${name}`, value)
+          const paper = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true })!
+          const of = (one: Element, what: 'backgroundColor' | 'color', part?: string): number[] => {
+            paper.fillStyle = getComputedStyle(one, part)[what]
+            paper.fillRect(0, 0, 1, 1)
+            return [...paper.getImageData(0, 0, 1, 1).data].slice(0, 3)
+          }
+          const line = document.querySelector('.beneath.line')!
+          return { page: of(line.closest('.layer')!, 'backgroundColor'), card: of(line.parentElement!, 'backgroundColor'), line: of(line, 'backgroundColor'), rule: of(line, 'backgroundColor', '::after'), bar: of(line.querySelector('.tube')!, 'backgroundColor'), text: of(line.querySelector('.sign')!, 'color') }
+        }, { theme, tokens })
+        const light = (what: keyof typeof seen): number => lightOf(seen[what].map(linear))
+        const [darker, left] = [light('card') - light('line'), light('line') - light('page')]
+        // A light card over grey, or over a light yellow, is only three from its page.
+        assert.ok(darker > 1.4 && darker < 3 && left > 1.4, `${name}: ${darker} from its card, and ${left} from the page`)
+        for (const what of ['rule', 'bar'] as const) assert.ok(Math.abs(light(what) - light('line')) > 5, `${name}, ${what}: ${light(what)} over ${light('line')}`)
+        const [line, card, page_] = (['line', 'card', 'page'] as const).map((under) => {
+          const [one, other] = [seen.text, seen[under]].map((colour) => shine(colour.map(linear)) + 0.05).sort((a, b) => b - a)
+          return one! / other!
+        })
+        assert.ok(line! >= Math.min(4.5, card!, page_!), `${name}: ${line}`)
+      }
+    }))
+
+  test('a second one gets the background of a line, or loses it, little by little as it folds or opens, and has it as its card is lifted', () =>
+    on(of('computers', {}, { calm: false }), async (page) => {
+      const beneath = hostOf(page, 'wsl')
+      const light = async (): Promise<number> => (await lightness(beneath, 'backgroundColor'))[0]!
+      /** Folds it or opens it, and says how light it is before, on the way and at the end. */
+      const turn = async (): Promise<number[]> => {
+        const before = await light()
+        await beneath.evaluate((one) => {
+          one.querySelector<HTMLElement>('.fold')!.click()
+          for (const move of document.getAnimations()) Object.assign(move, { currentTime: 40 }).pause()
+        })
+        const between = await light()
+        await page.evaluate(() => document.getAnimations().forEach((move) => move.finish()))
+        return [before, between, await light()]
+      }
+      const [open, folding, line] = await turn()
+      assert.ok(open! > folding! && folding! > line!, `folds: ${open} ${folding} ${line}`)
+      const [, opening, after] = await turn()
+      assert.ok(line! < opening! && opening! < open! && after === open, `opens: ${line} ${opening} ${after}`)
+      await turn()
+      await dragRow(page, hostOf(page, 'local').locator('.who'), 30)
+      const lifted = (await lightness(page.locator('.card.lifted'), 'backgroundColor'))[0]! - (await light())
+      assert.ok(lifted > 1.4 && lifted < 3.5, String(lifted))
+      await page.mouse.up()
+    }))
 
   test('each host has one arrow, at its end and in the same place in all of them, and says which one it goes with to who hears it', () =>
     on(of('computers', { turned: ['workstation'] }), async (page) => {
@@ -9617,15 +9679,18 @@ describe('the overview, a card for each computer', { concurrency: AT_ONCE }, () 
       assert.equal(await hasFocus(foldOf(page, 'local')), true)
     }))
 
-  test('the room of a second one that is on its way has its band too, as round as the card at its end and nowhere else', () =>
-    on(of('computers', { last: [[{ id: 'local' }, { id: 'wsl' }], [{ id: 'workstation' }, { id: 'its-windows', hangs: true }]], turned: ['wsl'] }, { clock: 'stopped', wait: 1 }), async (page) => {
+  test('the room of a second one that is on its way is as that one will be, with its rule and only in a line darker than the card, and as round as the card at its end and nowhere else', async () => {
+    for (const turned of [['wsl'], []]) await on(of('computers', { last: [[{ id: 'local' }, { id: 'wsl' }], [{ id: 'workstation' }, { id: 'its-windows', hangs: true }]], turned }, { clock: 'stopped', wait: 1 }), async (page) => {
       await page.clock.runFor(1_500)
       const looks = await page.locator('.computer').evaluateAll((all) => all.map((card) => [...card.querySelectorAll(':scope > :is(.host, .room)')].map((one) => {
         const { borderTopLeftRadius: top, borderBottomLeftRadius: bottom } = getComputedStyle(one)
-        return `${one.classList[0]}${one.classList.contains('band') ? ' in a band' : ''}: ${top} ${bottom} ${getComputedStyle(one, '::after').content !== 'none'}`
+        const { backgroundColor, content } = getComputedStyle(one, '::after')
+        const has = [content !== 'none' && backgroundColor !== 'rgba(0, 0, 0, 0)' && 'a rule', getComputedStyle(one).backgroundColor !== 'rgba(0, 0, 0, 0)' && 'darker']
+        return [one.classList[0], top, bottom, ...has.filter(Boolean)].join(' ')
       })))
-      assert.deepEqual(looks, [['host: 18px 0px false', 'room in a band: 0px 18px true'], ['room: 18px 0px false', 'host in a band: 0px 18px true']])
-    }))
+      assert.deepEqual(looks, [['host 18px 0px', `room 0px 18px a rule${turned.length ? ' darker' : ''}`], ['room 18px 0px', 'host 0px 18px a rule darker']])
+    })
+  })
 
   test('nobody who comes from an earlier version finds one in a line, and a WSL that was apart is back with its Windows, with the others as they were', () =>
     on(of('computers', { hosts: 6, order: ['wsl', 'mac-intel', 'nas', 'local', 'workstation', 'its-windows'] }), async (page) => {

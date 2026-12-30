@@ -70,7 +70,7 @@
     if (waiting) {
       Object.assign(waiting, prefs)
       Object.assign(shown.prefs, prefs)
-    } else frame?.contentWindow?.postMessage({ theme: shown.theme, prefs } satisfies Asked, location.origin)
+    } else frame?.contentWindow?.postMessage({ theme: shown.theme, background: shown.background, prefs } satisfies Asked, location.origin)
   }
   function onload(): void {
     const prefs = waiting ?? {}
@@ -156,7 +156,7 @@
       <option value="always">Always starting</option>
     </select>
   </label>
-  <Segments name="Theme" options={themes} value={shown.theme} onpick={(theme) => (shown.theme = theme)} />
+  <Segments name="Theme" options={themes} value={shown.theme} onpick={(theme) => Object.assign(shown, { theme, background: null })} />
   <div>Width <Segments name="Width" options={widths} value={shown.width} onpick={(width) => (shown.width = width)} /></div>
   <div>Height <Segments name="Height" options={heights} value={shown.height ?? 0} onpick={(height) => (shown.height = height || null)} /></div>
   <Segments name={say('settings.style')} options={styles} value={shown.prefs.style} onpick={(style) => ask({ style })} />

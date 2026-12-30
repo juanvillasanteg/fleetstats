@@ -57,6 +57,16 @@ describe('the development page', () => {
       assert.deepEqual(await inFrame(page, () => [innerWidth, document.documentElement.className]), [406, 'light'])
     }))
 
+  test('a background of a terminal is dark or light by itself, until one of the two themes is chosen', () =>
+    on('?scene=one&background=fdf6e3', async ({ page, panel, query }) => {
+      await panel.locator('.host').waitFor()
+      const look = (): Promise<string[]> => inFrame(page, () => [document.documentElement.className, getComputedStyle(document.body).backgroundColor])
+      assert.deepEqual(await look(), ['light', 'rgb(253, 246, 227)'])
+      await page.getByRole('button', { name: 'Dark' }).click()
+      await panel.locator('html.dark').waitFor()
+      assert.deepEqual([await look(), query()], [['dark', 'rgb(13, 13, 13)'], { scene: 'one' }])
+    }))
+
   test('the settings and each of their sections are over what the address has open, a component too, and go back to it as it was', () =>
     on('?scene=three&page=linux-amd&part=cpu&over=statusBar&live=0', async ({ page, panel, query }) => {
       await panel.locator('[data-layer="section"] h1', { hasText: 'Status bar' }).waitFor()

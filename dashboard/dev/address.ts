@@ -5,6 +5,7 @@
 //           sparse, computers, windows, lines, laptops, gpus, batteries, limit, disks, ten, odd, ssh, restarted,
 //           full, none; three when absent
 //   theme   dark (when absent) or light
+//   background  one of BACKGROUNDS (themes.ts), as 000000: what Orca has with the colours of a terminal, dark or light by itself
 //   width   264, 300, 406 (when absent) or 540
 //   height  300 or 700; all there is when absent
 //   page    the id of the host whose page is open
@@ -41,7 +42,7 @@ import { DEFAULTS, loadPrefs, type Prefs } from '../src/data/prefs.ts'
 import { SECTIONS } from '../src/model/settings.ts'
 import { POWERS, TRIES, type FakeOptions, type Power, type Try } from './fake-orca.ts'
 import { SCENES, turnedIn, type Scene } from './samples.ts'
-import type { Theme } from './themes.ts'
+import { BACKGROUNDS, type Theme } from './themes.ts'
 
 export const WIDTHS = [264, 300, 406, 540] as const
 const WIDTH: number = 406
@@ -56,6 +57,8 @@ type Over = (typeof OVER)[number] | 'ssh'
 export type Address = {
   scene: Scene | 'real'
   theme: Theme
+  /** Null for that of the theme. */
+  background: string | null
   width: number
   /** Null for all the height of the window. */
   height: number | null
@@ -100,6 +103,8 @@ export function readAddress(search: string): Address {
   const over = query.get('over')
   const tried = query.get('try')
   const wait = query.get('wait')
+  const background = query.get('background') ?? ''
+  const terminal = BACKGROUNDS.get(background)
   const saved = {
     ...Object.fromEntries(query),
     rate: Number(query.get('rate')),
@@ -112,7 +117,8 @@ export function readAddress(search: string): Address {
   }
   return {
     scene: scene === 'real' || Object.hasOwn(SCENES, scene) ? (scene as Address['scene']) : 'three',
-    theme: query.get('theme') === 'light' ? 'light' : 'dark',
+    theme: terminal?.theme ?? (query.get('theme') === 'light' ? 'light' : 'dark'),
+    background: terminal ? background : null,
     width: WIDTHS.some((one) => one === width) ? width : WIDTH,
     height: HEIGHTS.some((one) => one === height) ? height : null,
     live: query.get('live') !== '0',
@@ -138,9 +144,10 @@ export function readAddress(search: string): Address {
 }
 
 /** The address that says this. What is as it starts is left out, but for the scene. */
-export function writeAddress({ scene, theme, width, height, live, power, broken, wait, over, write, try: tried, aliases, settings, refuses, links, prefs }: Address): string {
+export function writeAddress({ scene, theme, background, width, height, live, power, broken, wait, over, write, try: tried, aliases, settings, refuses, links, prefs }: Address): string {
   const query = new URLSearchParams({ scene })
-  if (theme !== 'dark') query.set('theme', theme)
+  if (background) query.set('background', background)
+  else if (theme !== 'dark') query.set('theme', theme)
   if (width !== WIDTH) query.set('width', String(width))
   if (height !== null) query.set('height', String(height))
   if (prefs.page !== null) query.set('page', prefs.page)

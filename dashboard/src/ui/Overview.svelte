@@ -97,7 +97,7 @@
         {#if movable}<i class="grip"></i>{/if}
         {#each hosts as host, i (host.id)}
           {#if 'room' in host}
-            <div class={['room', host.line && 'line', i && 'band']}><Coming age={host.coming} /></div>
+            <div class={['room', host.line && 'line', i && 'beneath']}><Coming age={host.coming} /></div>
           {:else}
             <HostCard shown={host} under={i ? nameOf(hosts[0]!) : null} {look} has={panel.prefs.line} signs={panel.prefs.signs} {period} {now} {movable} onopen={(part) => open(host.id, part)} onturn={() => turn(() => panel.turn(host.id))} ways={waysOf(panel, host.id, host.card.ways)} bind:choosing={() => isChoosing(host.id), (open) => choose(host.id, open)} />
           {/if}
@@ -156,8 +156,9 @@
 
   main:global(.dragging), main:global(.dragging) :global(*) { cursor: grabbing !important; }
   main:global(.dragging) > :global(.card) { transition: transform .2s cubic-bezier(.22, .8, .3, 1); }
-  main:global(.dragging) :global(.host:not(.band)) { background: none; }
+  main:global(.dragging) :global(.host:not(.beneath.line)) { background: none; }
   main:global(.dragging) :global(.tap) { pointer-events: none; }
-  main > :global(.lifted) { z-index: 5; box-shadow: var(--lift); background: color-mix(in srgb, var(--fg) 7%, var(--card)); }
+  main > :global(.lifted) { z-index: 5; box-shadow: var(--lift); }
+  main > :global(.lifted), main > :global(.lifted > .beneath.line) { background: color-mix(in srgb, var(--fg) 7%, var(--card)); }
   main:global(.dragging) > :global(.lifted:not(.settling)) { transition: none; }
 </style>
