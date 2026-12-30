@@ -423,8 +423,8 @@ function silent(machine: MachineView): MachineView {
 /** Read over SSH, and how that goes. One that is not paired with Orca has nothing else. */
 const overSsh = (machine: MachineView, ssh: Partial<SshState> = {}): MachineView => ({ ...machine, ssh: { problem: null, retryAt: null, ...ssh } })
 
-/** What the pictures show (media.ts), and nothing of it over a limit: a laptop that builds something on its battery, a Mac
- *  that has exported a video and a workstation that has begun to train a model. */
+/** What the pictures show (media.ts), with a WSL of the first one, and nothing of it over a limit: a laptop that builds
+ *  something on its battery, a Mac that has exported a video and a workstation that has begun to train a model. */
 const DESK: Kind[] = [
   { ...KINDS.windows, disks: undefined, uptime: 2 * 86_400 + 7 * 3_600, memory: [31.7, { at: [[0, 54], [12, 56], [16, 63], [30, 61]], noise: 0.5 }], cpu: { at: [[0, 14], [8, 17], [9, 58], [17, 66], [18, 21], [24, 24], [25, 41], [30, 38]], noise: 9, spikes: 12 }, gpu: { load: { at: [[0, 9], [8, 12], [18, 22], [30, 15]], noise: 9, spikes: 22 }, name: 'Intel(R) Iris(R) Xe Graphics', vram: [1.1, 15.9, true] }, net: [flat(90 * K, 5e4, 3e6, 1e9), flat(30 * K, 2e4, 7e5, 1e9)], temp: [61, null], watts: [16, null], battery: [68, 'discharging', 103], charge: { at: [[0, 65], [10, 84], [30, 68]], noise: 0 }, flow: [[0, 61], [10, 56], [10.1, -29], [18, -30], [19, -19], [30, -21]] },
   { ...KINDS.top, uptime: 11 * 86_400 + 4 * 3_600, latency: 6, memory: [128, { at: [[0, 41], [5, 43], [7, 58], [19, 61], [21, 47], [30, 46]], noise: 0.5 }], cpu: { at: [[0, 11], [5, 13], [6, 47], [19, 52], [20, 16], [30, 14]], noise: 8, spikes: 14 }, gpu: { load: { at: [[0, 7], [5, 9], [6, 78], [19, 83], [20, 11], [30, 9]], noise: 9, spikes: 10 } }, temp: [48, 44] },
@@ -521,7 +521,7 @@ export const turnedIn = (scene: Scene | 'real'): string[] => (scene === 'lines' 
 export const SCENES = {
   /** A desk like many: a laptop with Windows, its WSL and a workstation. */
   three: (now: number, every?: number) => [KINDS.windows, KINDS.wsl, KINDS.linuxAmd].map((kind) => host(kind, now, every)),
-  desk: (now: number, every?: number) => DESK.map((kind) => host(kind, now, every)),
+  desk: (now: number, every?: number) => [...DESK.map((kind) => host(kind, now, every)), wslHere(0, 'read', now, every)],
   one: (now: number, every?: number) => [host(KINDS.macbook, now, every)],
   macs: (now: number, every?: number) => [KINDS.macbook, KINDS.macIntel, KINDS.basicMac].map((kind) => host(kind, now, every)),
   linux: (now: number, every?: number) => [host({ ...KINDS.gamer, local: true, id: 'local' }, now, every), host(KINDS.linuxAmd, now, every), host(KINDS.server, now, every)],
