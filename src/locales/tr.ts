@@ -17,7 +17,6 @@ export default {
     'state.connecting': 'bağlanıyor',
     'state.online': 'çevrimiçi',
     'state.offline': 'çevrimdışı',
-    'state.paused': 'duraklatıldı',
     'lost.stale': 'ölçümler kesildi',
     'lost.gone': 'yanıt vermiyor',
     'unit.seconds': '{n} sn',
@@ -64,7 +63,6 @@ export default {
     'status.lineNow': ' · şu an {figures}',
     'status.lineLost': '{name}: {what} · son ölçüm: {summary}{now}',
     'status.lineState': '{name}: {state}',
-    'status.paused': 'Eşleştirilmiş makineler yalnızca FleetStats açıkken okunur (arka planda izleme kapalı).',
 
     // --- memory alerts (src/alerts.ts) ----------------------------------------------------------
     'alert.someMachine': 'Eşleştirilmiş bir makine',
@@ -90,9 +88,6 @@ export default {
     'alert.otherDisk': 'Disklerinden biri neredeyse dolu: {free} boş, toplam {total}',
 
     // --- the Orca CLI (src/cli.ts, src/poller.ts) -------------------------------------------------
-    'cli.notExe': 'Windows’ta ayarlardaki CLI yolu bir betik değil, .exe dosyası olmalıdır: {path}',
-    'cli.cannotRun': 'Ayarlardaki CLI yolu çalıştırılamıyor: {path}',
-    'cli.notFound': 'Orca CLI bulunamadı; yolunu FleetStats ayarlarında belirtin',
     'cli.notSent': 'Ölçümleri bu panele gönderilemedi',
     'cli.timedOut': '{command} zaman aşımına uğradı',
     'cli.tooLarge': 'Orca CLI çıktısı sınırı aştı',

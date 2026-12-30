@@ -1016,6 +1016,9 @@ describe('the rest of the components', () => {
     assert.deepEqual([note.text, blocks.map(({ kind }) => kind)], ['used', ['pair']])
     assert.match(note.why, /takes its room from Windows's/)
     assert.equal(rows(panelOf('disk', host))['/'], '108 GB used')
+    // Also of one that is only read through it.
+    const through = named('computers', 'workstation').host
+    assert.deepEqual([cardOf(through, 'disk')!.note.text, rows(panelOf('disk', through))['/']], ['used', '231 GB used'])
   })
   test('traffic that is not read yet, and a disk of which only the traffic is', () => {
     const { machine } = named('three', 'linux-amd')

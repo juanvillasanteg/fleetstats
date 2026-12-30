@@ -25,11 +25,12 @@ import type { Theme } from './themes.ts'
 const root = (path: string): string => fileURLToPath(new URL(`../../${path}`, import.meta.url))
 /** What of the panel is on screen. The page of a host is higher than a picture, so it
  *  is in two parts: the cards that fit in it, as in any other, and the `rest`. Of a component's panel, a stretch may be
- *  chosen: from where to where in its first graph, as parts of its width. */
-type View = { scene: Scene; host?: string; part?: string; rest?: true; stretch?: readonly [number, number] }
+ *  chosen: from where to where in its first graph, as parts of its width. `line`: the host that is in one line. */
+type View = { scene: Scene; host?: string; part?: string; rest?: true; stretch?: readonly [number, number]; line?: string }
 /** That of the cover, which stands for FleetStats and has nobody else's logo, and the hosts of it that are there. */
 export const COVER = { view: { scene: 'desk' } satisfies View, hosts: ['Windows', 'render-box'] }
-const FLEET: View[] = [{ scene: 'desk' }, { scene: 'desk', host: 'linux-amd' }, { scene: 'desk', host: 'linux-amd', rest: true }]
+/** Three hosts that are whole do not fit, and one in a line shows that it can be so. */
+const FLEET: View[] = [{ scene: 'desk', line: 'top' }, { scene: 'desk', host: 'linux-amd' }, { scene: 'desk', host: 'linux-amd', rest: true }]
 /** They show the dark theme, and one of them the light one too. */
 const SHOTS: { name: string; theme: Theme; views: View[] }[] = [
   { name: 'fleet-dark', theme: 'dark', views: FLEET },
@@ -37,7 +38,7 @@ const SHOTS: { name: string; theme: Theme; views: View[] }[] = [
   { name: 'details-dark', theme: 'dark', views: [{ scene: 'desk', host: 'local', part: 'cpu', stretch: [0.28, 0.54] }, { scene: 'desk', host: 'local', part: 'battery' }, { scene: 'desk', host: 'local', part: 'network' }] }
 ]
 
-/** A picture is 1280×800, and a panel as high as three hosts need, without the half of the button that is under them. */
+/** A picture is 1280×800, and a panel as high as fits in it with a margin. */
 const [PAGE, PANEL] = [{ width: 1_280, height: 800 }, { width: 392, height: 732 }]
 /** Between two cards. */
 const GAP = 10
@@ -53,8 +54,8 @@ const PAGES: Record<Theme, { back: string; edge: string }> = {
 const layerOf = ({ host, part }: View): string => (part ? 'part' : host ? 'page' : 'overview')
 
 /** The panel as it is in Orca's sidebar, in the afternoon; on the cover, without the logos of the systems. */
-export async function open(browser: Browser, { scene, host, part }: View, theme: Theme, scale: number, isCover = false): Promise<Page> {
-  const page = await show(browser, { scene, theme, scale, ...PANEL, live: false, calm: true, clock: 'stopped', zone: 'Etc/GMT-8', css: FONT, prefs: { 'fleetstats:panel': { page: host ?? null, panel: part ? { host, part } : null } } })
+export async function open(browser: Browser, { scene, host, part, line }: View, theme: Theme, scale: number, isCover = false): Promise<Page> {
+  const page = await show(browser, { scene, theme, scale, ...PANEL, live: false, calm: true, clock: 'stopped', zone: 'Etc/GMT-8', css: FONT, prefs: { 'fleetstats:panel': { page: host ?? null, panel: part ? { host, part } : null, turned: line ? [line] : [] } } })
   // What the hosts say is all read at once: with the first graph, or program, the rest is there too.
   await page.locator(`[data-layer="${layerOf({ scene, host, part })}"]`).locator('.plot path, .program-icon').first().waitFor({ state: 'attached' })
   await page.clock.runFor(2_000)
@@ -153,7 +154,7 @@ async function cover(browser: Browser, icon: string): Promise<void> {
   // As many pixels as there will be in the picture, here too: a card is as wide as the panel but for its sides.
   const card = PANEL.width - 2 * GAP
   const page = await open(browser, COVER.view, 'dark', (scale * width) / card, true)
-  // With room, its graphs are as tall as they get.
+  // With room for all of them, for each card to be there whole.
   await page.setViewportSize({ width: PANEL.width, height: 3 * PANEL.height })
   await page.clock.runFor(1_000)
   const cards = await Promise.all(COVER.hosts.map((name) => page.locator('[data-layer="overview"] .card', { hasText: name }).screenshot({ type: 'png' })))

@@ -18,7 +18,8 @@ function movedTo(ids: readonly string[], from: number, to: number): string[] {
   return out
 }
 
-const cardsOf = (list: HTMLElement): HTMLElement[] => [...list.querySelectorAll<HTMLElement>(':scope > [data-id]')]
+/** What can be moved in a list says there what it goes by. */
+const cardsOf = (list: HTMLElement): HTMLElement[] => [...list.querySelectorAll<HTMLElement>(':scope > [data-moves]')]
 
 /** Runs `change`, which puts the cards in another order at once, and glides each to its place. */
 function glide(list: HTMLElement, change: () => void): void {
@@ -36,14 +37,14 @@ export const wayOf = ({ altKey, key }: KeyboardEvent): -1 | 1 | null => (!altKey
 
 /** Moves the card `id` by one place, if there is one, as `onmove` puts it. */
 export function moveBy(list: HTMLElement, id: string, by: -1 | 1, onmove: DragOptions['onmove']): void {
-  const ids = cardsOf(list).map((card) => card.dataset.id!)
+  const ids = cardsOf(list).map((card) => card.dataset.moves!)
   const from = ids.indexOf(id)
   if (from < 0 || !ids[from + by]) return
   const focused = document.activeElement as HTMLElement
   glide(list, () => onmove(ids, movedTo(ids, from, from + by), id))
   // Moving a card in the page takes the focus from what is in it.
   focused.focus({ preventScroll: true })
-  focused.closest('[data-id]')?.scrollIntoView({ block: 'nearest' })
+  focused.closest('[data-moves]')?.scrollIntoView({ block: 'nearest' })
 }
 
 type Drag = {
@@ -66,7 +67,7 @@ export type DragOptions = {
   starts?(pressed: Element, byFinger: boolean): boolean
 }
 
-/** Lets the cards of `list` (its children with a `data-id`) be dragged. Returns what undoes it. */
+/** Lets the cards of `list` (its children with a `data-moves`) be dragged. Returns what undoes it. */
 export function draggable(list: HTMLElement, { onhold, onmove, starts = (_, byFinger) => !byFinger }: DragOptions): () => void {
   let drag: Drag | null = null
   let settling = false
@@ -142,7 +143,7 @@ export function draggable(list: HTMLElement, { onhold, onmove, starts = (_, byFi
         for (const { el } of cards) el.style.transform = ''
         settling = false
         onhold(false)
-        const ids = cards.map(({ el }) => el.dataset.id!)
+        const ids = cards.map(({ el }) => el.dataset.moves!)
         if (to !== from) onmove(ids, movedTo(ids, from, to), ids[from]!)
       },
       isCalm() ? 0 : SETTLE_MS
@@ -151,7 +152,7 @@ export function draggable(list: HTMLElement, { onhold, onmove, starts = (_, byFi
 
   const onDown = (event: PointerEvent): void => {
     const pressed = event.target as Element
-    const card = pressed.closest<HTMLElement>('[data-id]')
+    const card = pressed.closest<HTMLElement>('[data-moves]')
     if (!card || card.parentElement !== list || event.button !== 0 || !starts(pressed, event.pointerType === 'touch') || drag || settling) return
     drag = { card, pointer: event.pointerId, x: event.clientX, y: event.clientY, now: event.clientY, lifted: null }
   }

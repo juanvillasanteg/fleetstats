@@ -8,18 +8,16 @@ import { answered, come, gone, signal } from './helpers.ts'
 
 // Invented install locations; nothing here is read from this machine.
 describe('cliCandidates', () => {
-  test('macOS: setting, then the launcher beside Orca\'s resources, then PATH and defaults', () => {
+  test('macOS: the launcher beside Orca\'s resources, then PATH and defaults', () => {
     const list = cliCandidates({
       platform: 'darwin',
-      override: ' /opt/custom/orca ',
       resourcesPath: '/Apps/Orca.app/Contents/Resources',
       execPath: '/Apps/Orca.app/Contents/MacOS/Orca',
       entryScript: '/Apps/Orca.app/Contents/Resources/app.asar.unpacked/out/main/plugin-host-entry.js',
       home: '/home/tester',
       pathEnv: '/usr/bin:relative/bin::/opt/bin'
     })
-    assert.deepEqual(list.slice(0, 5), [
-      { path: '/opt/custom/orca', source: 'setting' },
+    assert.deepEqual(list.slice(0, 4), [
       { path: '/Apps/Orca.app/Contents/Resources/bin/orca', source: 'bundled' },
       { path: '/home/tester/.orca/cli/bin/orca', source: 'server launcher' },
       { path: '/usr/bin/orca', source: 'PATH' },
@@ -70,22 +68,6 @@ describe('cliCandidates', () => {
     assert.ok(list.some((c) => c.path === 'C:\\Tools\\orca.exe'))
     assert.ok(list.some((c) => c.path === 'C:\\Users\\tester\\AppData\\Local\\Programs\\Orca\\resources\\bin\\orca.exe'))
   })
-
-  test('Windows: a setting that names orca.cmd means the orca.exe beside it', () => {
-    const first = (override: string, platform = 'win32') => cliCandidates({ platform, override })[0]
-    assert.deepEqual(first('C:\\Programs\\Orca\\resources\\bin\\ORCA.CMD'), { path: 'C:\\Programs\\Orca\\resources\\bin\\ORCA.exe', source: 'setting' })
-    assert.equal(first('C:\\Orca\\orca-dev.cmd')?.path, 'C:\\Orca\\orca-dev.exe')
-    assert.equal(first('C:/Programs/Orca/resources/bin/orca.cmd')?.path, 'C:/Programs/Orca/resources/bin/orca.exe')
-    assert.equal(first('C:\\Tools\\other.cmd')?.path, 'C:\\Tools\\other.cmd')
-    assert.equal(first('/opt/bin/orca.cmd', 'linux')?.path, '/opt/bin/orca.cmd')
-  })
-
-  test('a setting pasted with quotes round it is read without them', () => {
-    const first = (override: string, platform = 'win32') => cliCandidates({ platform, override })[0]?.path
-    assert.equal(first(' "C:\\Program Files\\Orca\\resources\\bin\\orca.cmd" '), 'C:\\Program Files\\Orca\\resources\\bin\\orca.exe')
-    assert.equal(first("'/opt/my tools/orca'", 'darwin'), '/opt/my tools/orca')
-    assert.equal(first('"', 'darwin'), '"', 'a lone quote is not a pair')
-  })
 })
 
 describe('resolveCli', () => {
@@ -99,36 +81,9 @@ describe('resolveCli', () => {
     assert.equal(r.tried[0], '/A/Resources/bin/orca')
   })
 
-  test('a setting that cannot run is an error, not silently skipped', () => {
-    const r = resolveCli({ platform: 'darwin', override: '/nope/orca', resourcesPath: '/A/Resources' }, () => false)
-    assert.equal(r.path, null)
-    assert.match(r.error ?? '', /settings cannot be run/)
-  })
-
-  test('a setting that is no whole path in this system is not even looked for', () => {
-    for (const [platform, override] of [['linux', 'C:\\Orca\\orca.exe'], ['darwin', 'orca'], ['win32', 'orca.exe']] as const) {
-      const looked: string[] = []
-      const r = resolveCli({ platform, override }, (file) => looked.push(file) > 0)
-      assert.deepEqual([r.path, r.source, looked], [null, 'setting', []], override)
-      assert.match(r.error ?? '', /settings cannot be run/)
-    }
-  })
-
-  test('Windows: a setting that names a script is refused, since only an .exe runs without a shell', () => {
-    for (const script of ['C:\\Tools\\run-orca.cmd', 'C:\\Tools\\ORCA.BAT']) {
-      const r = resolveCli({ platform: 'win32', override: script, resourcesPath: 'C:\\Orca\\resources' }, () => true)
-      assert.equal(r.path, null)
-      assert.match(r.error ?? '', /must be an \.exe on Windows/)
-      assert.ok(r.error?.includes(script))
-    }
-    // orca.cmd itself means the orca.exe beside it, and elsewhere a .cmd is only a name.
-    assert.equal(resolveCli({ platform: 'win32', override: 'C:\\Orca\\bin\\orca.cmd' }, () => true).path, 'C:\\Orca\\bin\\orca.exe')
-    assert.equal(resolveCli({ platform: 'linux', override: '/opt/orca.cmd' }, () => true).path, '/opt/orca.cmd')
-  })
-
   test('in Bun, where Orca says in the environment where its resources are, its own comes first', () => {
     const first = (ORCA_APP_RESOURCES_PATH: string, resourcesPath?: string) => {
-      const { path: file, source } = resolveCli(workerCliEnvironment(null, { resourcesPath, env: { ORCA_APP_RESOURCES_PATH } }), () => true)
+      const { path: file, source } = resolveCli(workerCliEnvironment({ resourcesPath, env: { ORCA_APP_RESOURCES_PATH } }), () => true)
       return [path.dirname(file!), source]
     }
     assert.deepEqual(first(path.resolve('/A/resources')), [path.resolve('/A/resources/bin'), 'bundled'])
@@ -138,10 +93,10 @@ describe('resolveCli', () => {
     assert.notEqual(first('resources')[1], 'bundled')
   })
 
-  test('nothing found says how to fix it', () => {
+  test('nothing found is said, and what to do is for the panel to say', () => {
     const r = resolveCli({ platform: 'linux' }, () => false)
     assert.equal(r.path, null)
-    assert.match(r.error ?? '', /set its path/)
+    assert.equal(r.error, 'Orca CLI not found')
   })
 })
 

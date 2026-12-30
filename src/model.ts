@@ -852,7 +852,7 @@ export type MachineView = MachineState & { history: HistoryColumns }
 export type CliInfo = {
   path: string | null
   source: string | null
-  /** The CLI could not be found, or the path in settings cannot run. */
+  /** The CLI could not be found. */
   error: string | null
   /** The CLI was found, but listing paired machines with it failed: why. */
   runError?: string | null

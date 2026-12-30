@@ -1,6 +1,6 @@
 // What the panel remembers (dashboard/src/data/prefs.ts). Every value is invented.
 import { assert, test } from 'orca/testing'
-import { COLORS, DEFAULTS, loadPrefs, lookOf, savePrefs, storeOf, STYLES } from '../dashboard/src/data/prefs.ts'
+import { COLORS, DEFAULTS, loadPrefs, lookOf, savePrefs, storeOf, STYLES, type Prefs } from '../dashboard/src/data/prefs.ts'
 
 function store(saved: Record<string, unknown> = {}) {
   const items = new Map(Object.entries(saved).map(([key, value]) => [key, typeof value === 'string' ? value : JSON.stringify(value)]))
@@ -12,8 +12,8 @@ test('bars and blue to begin with and energy never saved, and what was chosen af
   assert.deepEqual(loadPrefs(store()), DEFAULTS)
   assert.deepEqual([DEFAULTS.style, DEFAULTS.colors, DEFAULTS.saving], ['bars', 'blue', 'never'])
   const s = store()
-  const chosen = { ...DEFAULTS, style: 'pixels', peaks: true, rate: 500, saving: 'always', cores: 'map', order: ['b', 'a'], hosts: 3, page: 'b', panel: { host: 'b', part: 'gpu' } } as const
-  savePrefs(s, { ...chosen, order: [...chosen.order] })
+  const chosen = { ...DEFAULTS, style: 'pixels', peaks: true, rate: 500, saving: 'always', cores: 'map', order: ['b', 'a'], turned: ['a'], line: 'both', signs: 'words', last: [[{ id: 'b' }, { id: 'a', hangs: true, shape: 'words' }]], page: 'b', panel: { host: 'b', part: 'gpu' } } satisfies Prefs as Prefs
+  savePrefs(s, chosen)
   assert.deepEqual(loadPrefs(s), chosen)
 })
 
@@ -44,9 +44,18 @@ test('the panel that was open is still there after it has moved into another one
   assert.deepEqual([panelOf('toString'), panelOf(null), panelOf(undefined)], [null, null, null])
 })
 
-test('how many hosts there were is a whole number, of at least this computer, and not one that nobody has', () => {
-  const kept = [3, 1, 0, -2, 2.5, 1e9, '4', null, undefined].map((hosts) => loadPrefs(store({ [KEY]: { hosts } })).hosts)
-  assert.deepEqual(kept, [3, 1, 1, 1, 1, 50, 1, 1, 1])
+test('how the hosts were is what they were called here and which only came with another, and not more than anybody has', () => {
+  const kept = (last: unknown) => loadPrefs(store({ [KEY]: { last } })).last
+  assert.deepEqual(kept([[{ id: 'a', shape: 'short' }, { id: 'b', hangs: true, more: 1 }], [{ id: 'c', hangs: 'yes', shape: 'round' }]]), [[{ id: 'a', shape: 'short' }, { id: 'b', hangs: true }], [{ id: 'c' }]])
+  assert.deepEqual([undefined, null, 'a', {}, [], [[]], [['a']], [[{ id: 3 }]], [null, { id: 'a' }]].map(kept), Array.from({ length: 9 }, () => DEFAULTS.last), 'and else there is this computer')
+  assert.equal(kept(Array.from({ length: 300 }, (_, i) => [{ id: `${i}` }])).length, 200)
+  assert.deepEqual(DEFAULTS.last, [[{ id: 'local' }]])
+})
+
+test('nobody who comes from an earlier version finds a host in a line, and each has bars with icons', () => {
+  const before = loadPrefs(store({ [KEY]: { order: ['b', 'a'], hosts: 4 } }))
+  assert.deepEqual([before.turned, before.line, before.signs], [[], 'bars', 'icons'])
+  assert.deepEqual(loadPrefs(store({ [KEY]: { turned: ['a', 3, null, 'b'], line: 'pie', signs: 1 } })).turned, ['a', 'b'])
 })
 
 test('a frame with no storage works, and forgets', () => {

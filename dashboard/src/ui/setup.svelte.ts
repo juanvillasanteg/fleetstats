@@ -38,6 +38,8 @@ export class Setup {
   to: SshTo | null = $derived.by(() => (this.tab === 'config' ? this.#picked() : toOf(this.fields, this.#windows)))
   /** What came of trying it: null before, and 'lost' when the worker did not answer. */
   tried: SshTest | 'trying' | 'lost' | null = $state.raw(null)
+  /** The person wants the Windows of what has answered too. Trying the same one again leaves it so. */
+  windowsToo = $state(false)
   /** The person asked to change how it is connected to. */
   changing = $state(false)
   /** Being kept or forgotten; or why it was not. */
@@ -123,6 +125,7 @@ export class Setup {
    *  come. */
   change(): void {
     this.forget()
+    this.windowsToo = false
     this.changing = true
     this.#goBack()
     if (!this.tab) void this.#ask()
@@ -157,7 +160,7 @@ export class Setup {
     // One that is new can be there already with its own name, and without another it keeps it. A name that is picked
     // says nothing of what the person calls the host.
     const called = this.id === null && this.tab === 'new' ? this.fields.called : ''
-    const isDone = await this.#keep(() => this.#line.save(this.id, this.to!, anyway, called))
+    const isDone = await this.#keep(() => this.#line.save(this.id, this.to!, anyway, { called, windows: this.windowsToo }))
     if (isDone) this.#isWritten = false
     return isDone
   }

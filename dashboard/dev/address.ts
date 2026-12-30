@@ -2,17 +2,20 @@
 // a link opens the same for anyone, and nothing is kept in the browser.
 //
 //   scene   real (this computer), or the invented hosts of samples.ts: one, three, desk, macs, linux,
-//           sparse, laptops, gpus, batteries, limit, disks, ten, odd, ssh, restarted, full, none; three when
-//           absent
+//           sparse, computers, windows, lines, laptops, gpus, batteries, limit, disks, ten, odd, ssh, restarted,
+//           full, none; three when absent
 //   theme   dark (when absent) or light
+//   background  one of BACKGROUNDS (themes.ts), as 000000: what Orca has with the colours of a terminal, dark or light by itself
 //   width   264, 300, 406 (when absent) or 540
 //   height  300 or 700; all there is when absent
 //   page    the id of the host whose page is open
 //   part    the component whose panel is open over that page; over the overview when its host is
 //           said with `host` instead
 //   power   ac or battery: what powers this computer, when it is not as its scene has it
-//   style, colors, rate, saving, minutes, cores, scale, sort, order
+//   style, colors, rate, saving, minutes, cores, scale, sort, order, line, signs
 //           what a person chooses in the panel, when it is not what it starts with (prefs.ts)
+//   turned  the id of each host that is not as it begins: in one line, or open if it only comes with another. When
+//           absent, those of the scene (turnedIn in samples.ts); none: none is
 //   peaks=1 how high each bar got is drawn over it
 //   unit    fahrenheit: the settings that Orca keeps say so
 //   bar     off: they say that there is nothing in the status bar; or all: what somebody has who chose all the hosts
@@ -22,7 +25,7 @@
 //   set     any other of them that is not as usual, by its name in src/settings.ts: `set=beacon.false&set=language.es`
 //   save    refused: Orca does not let them be changed
 //   links   none: Orca cannot open a page in the browser
-//   over    settings, or the one of their sections that is open: hosts, statusBar, appearance, limits or advanced;
+//   over    settings, or the one of their sections that is open: hosts, statusBar, appearance or limits;
 //           add: how to see more of the host of `page` with the plugin, or with no page how to add another with Orca;
 //           or ssh: how the host of `page` is connected to, or how to add one with no page
 //   write   with `over=ssh`, what is pasted in the address of a new host as it opens
@@ -38,8 +41,8 @@ import { barHosts, barOf, STATUS_BAR, STATUS_BAR_HOSTS, STATUS_BAR_OTHERS, type 
 import { DEFAULTS, loadPrefs, type Prefs } from '../src/data/prefs.ts'
 import { SECTIONS } from '../src/model/settings.ts'
 import { POWERS, TRIES, type FakeOptions, type Power, type Try } from './fake-orca.ts'
-import { SCENES, type Scene } from './samples.ts'
-import type { Theme } from './themes.ts'
+import { SCENES, turnedIn, type Scene } from './samples.ts'
+import { BACKGROUNDS, type Theme } from './themes.ts'
 
 export const WIDTHS = [264, 300, 406, 540] as const
 const WIDTH: number = 406
@@ -54,6 +57,8 @@ type Over = (typeof OVER)[number] | 'ssh'
 export type Address = {
   scene: Scene | 'real'
   theme: Theme
+  /** Null for that of the theme. */
+  background: string | null
   width: number
   /** Null for all the height of the window. */
   height: number | null
@@ -98,18 +103,22 @@ export function readAddress(search: string): Address {
   const over = query.get('over')
   const tried = query.get('try')
   const wait = query.get('wait')
+  const background = query.get('background') ?? ''
+  const terminal = BACKGROUNDS.get(background)
   const saved = {
     ...Object.fromEntries(query),
     rate: Number(query.get('rate')),
     minutes: Number(query.get('minutes')),
     peaks: query.get('peaks') === '1',
     order: query.getAll('order'),
+    turned: query.has('turned') ? query.getAll('turned').filter((id) => id !== 'none') : turnedIn(scene as Scene),
     page,
     panel: { host: query.get('host') ?? page, part: query.get('part') }
   }
   return {
     scene: scene === 'real' || Object.hasOwn(SCENES, scene) ? (scene as Address['scene']) : 'three',
-    theme: query.get('theme') === 'light' ? 'light' : 'dark',
+    theme: terminal?.theme ?? (query.get('theme') === 'light' ? 'light' : 'dark'),
+    background: terminal ? background : null,
     width: WIDTHS.some((one) => one === width) ? width : WIDTH,
     height: HEIGHTS.some((one) => one === height) ? height : null,
     live: query.get('live') !== '0',
@@ -135,9 +144,10 @@ export function readAddress(search: string): Address {
 }
 
 /** The address that says this. What is as it starts is left out, but for the scene. */
-export function writeAddress({ scene, theme, width, height, live, power, broken, wait, over, write, try: tried, aliases, settings, refuses, links, prefs }: Address): string {
+export function writeAddress({ scene, theme, background, width, height, live, power, broken, wait, over, write, try: tried, aliases, settings, refuses, links, prefs }: Address): string {
   const query = new URLSearchParams({ scene })
-  if (theme !== 'dark') query.set('theme', theme)
+  if (background) query.set('background', background)
+  else if (theme !== 'dark') query.set('theme', theme)
   if (width !== WIDTH) query.set('width', String(width))
   if (height !== null) query.set('height', String(height))
   if (prefs.page !== null) query.set('page', prefs.page)
@@ -145,9 +155,10 @@ export function writeAddress({ scene, theme, width, height, live, power, broken,
     if (prefs.panel.host !== prefs.page) query.set('host', prefs.panel.host)
     query.set('part', prefs.panel.part)
   }
-  for (const key of ['style', 'colors', 'rate', 'saving', 'minutes', 'cores', 'scale', 'sort'] as const) if (prefs[key] !== DEFAULTS[key]) query.set(key, String(prefs[key]))
+  for (const key of ['style', 'colors', 'rate', 'saving', 'minutes', 'cores', 'scale', 'sort', 'line', 'signs'] as const) if (prefs[key] !== DEFAULTS[key]) query.set(key, String(prefs[key]))
   if (prefs.peaks) query.set('peaks', '1')
   for (const id of prefs.order) query.append('order', id)
+  if (prefs.turned.join() !== turnedIn(scene).join()) for (const id of prefs.turned.length ? prefs.turned : ['none']) query.append('turned', id)
   if (settings.fahrenheit === true) query.set('unit', 'fahrenheit')
   const shows = settings[STATUS_BAR]
   if (isBar(shows)) query.set('bar', shows)

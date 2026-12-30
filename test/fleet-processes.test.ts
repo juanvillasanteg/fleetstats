@@ -108,7 +108,7 @@ async function mount(settings: Record<string, JsonValue> = {}, options: { suppor
 }
 
 test('this computer: the whole list on request, which counts as a heartbeat', async () => {
-  const t = await mount({ backgroundMonitoring: false })
+  const t = await mount()
   assert.equal(t.monitor().poller.mode(), 'slow')
   const answer = (await t.mounted.request('fleet.processes', { id: 'local' })) as ProcessList
   assert.deepEqual([answer.state, answer.scope, answer.total, answer.ageMs, answer.cpuWindowMs], ['ok', 'full', 3, 1_000, 3_000])
@@ -121,14 +121,14 @@ test('this computer: the whole list on request, which counts as a heartbeat', as
 })
 
 test('the process line: every 30 s while publishing, flagged in the beacon; none with publishing off', async () => {
-  const t = await mount({ backgroundMonitoring: false })
+  const t = await mount()
   await t.run(PROCESS_INTERVAL_MS * 2)
   assert.equal(t.processLines().length, 2)
   assert.ok(t.beacons().every((b) => b.publishesProcesses === true))
   assert.equal(t.procs.calls.publishing.at(-1), true, 'the slow top stream runs')
   await t.mounted.deactivate()
 
-  const off = await mount({ beacon: false, backgroundMonitoring: false })
+  const off = await mount({ beacon: false })
   await off.run(PROCESS_INTERVAL_MS * 2)
   assert.equal(off.processLines().length, 0)
   assert.equal(off.procs.calls.publish, 0, 'nobody looking and nothing published: nothing read')
@@ -137,7 +137,7 @@ test('the process line: every 30 s while publishing, flagged in the beacon; none
 })
 
 test('with publishing off, an open panel reads no processes until it asks for them', async () => {
-  const t = await mount({ beacon: false, backgroundMonitoring: false })
+  const t = await mount({ beacon: false })
   // An open panel heartbeats every 5 s.
   for (let i = 0; i < PROCESS_INTERVAL_MS / 5_000; i += 1) {
     await t.mounted.request('fleet.heartbeat')
@@ -148,7 +148,7 @@ test('with publishing off, an open panel reads no processes until it asks for th
 })
 
 test('no process reads while macOS memory pressure is critical', async () => {
-  const t = await mount({ backgroundMonitoring: false }, { pressure: 'critical' })
+  const t = await mount({}, { pressure: 'critical' })
   await t.run(PROCESS_INTERVAL_MS * 2)
   assert.equal(t.procs.calls.publish, 0)
   assert.equal(t.procs.calls.publishing.at(-1), false)
@@ -166,7 +166,7 @@ test('stopping the worker stops the process sampler and its streams', async () =
 })
 
 test('anything but a Mac: no list, and no flag in the beacon', async () => {
-  const t = await mount({ backgroundMonitoring: false }, { supported: false })
+  const t = await mount({}, { supported: false })
   const answer = (await t.mounted.request('fleet.processes', { id: 'local' })) as ProcessList
   assert.deepEqual([answer.state, answer.reason], ['unavailable', 'not-mac'])
   await t.run(PROCESS_INTERVAL_MS)
@@ -207,7 +207,7 @@ test('a paired Mac on 1.1 says outdated; a process line from an older run of its
 
 test('pressure flipping between warning and critical does not restart top over and over', async () => {
   let n = 0
-  const t = await mount({ backgroundMonitoring: false }, { pressure: () => (n++ % 2 === 0 ? 'critical' : 'warning') })
+  const t = await mount({}, { pressure: () => (n++ % 2 === 0 ? 'critical' : 'warning') })
   await t.run(60_000)
   const switchedOn = t.procs.calls.publishing.filter((on, i, all) => on && all[i - 1] === false).length
   assert.equal(switchedOn, 0, 'held off for two minutes after the last critical reading')
@@ -217,7 +217,7 @@ test('pressure flipping between warning and critical does not restart top over a
 
 test('two minutes after the last critical reading, the process beat comes back', async () => {
   let critical = true
-  const t = await mount({ backgroundMonitoring: false }, { pressure: () => (critical ? 'critical' : 'normal') })
+  const t = await mount({}, { pressure: () => (critical ? 'critical' : 'normal') })
   await t.run(10_000)
   critical = false
   await t.run(100_000)
@@ -230,7 +230,7 @@ test('two minutes after the last critical reading, the process beat comes back',
 
 test('a memory reading that says nothing about pressure keeps a critical hold going', async () => {
   let n = 0
-  const t = await mount({ backgroundMonitoring: false }, { pressure: () => (n++ === 0 ? 'critical' : null) })
+  const t = await mount({}, { pressure: () => (n++ === 0 ? 'critical' : null) })
   await t.run(3 * 60_000)
   assert.equal(t.procs.calls.publish, 0, 'still held three minutes on')
   assert.equal(t.procs.calls.publishing.at(-1), false)

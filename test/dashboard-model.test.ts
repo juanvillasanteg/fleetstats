@@ -357,7 +357,9 @@ describe('what is said instead of the hosts, or above them', () => {
     assert.deepEqual([awaitedOf(null), awaitedOf(ready({}))], ['Connecting to Orca…', 'The first readings are on their way.'])
   })
   test('hosts that cannot be read are told above the ones that can', () => {
-    assert.deepEqual(noticeOf(ready({ cli: { error: 'no CLI' } })), { text: 'Other hosts cannot be read: no CLI', more: null, alone: false })
+    assert.deepEqual(noticeOf(ready({ cli: { error: null, runError: 'it timed out' } })), { text: 'Other hosts cannot be read: it timed out', more: null, alone: false })
+    // With what to do, and not in the words of the worker, which can be in another language.
+    assert.match(noticeOf(ready({ cli: { error: 'no CLI' } }))!.text, /^Other hosts cannot be read, because the orca command.* was not found\. Restart Orca and, if it goes on, install it again\.$/)
     assert.equal(noticeOf(ready({ omitted: 2 }))?.text, '2 more hosts do not fit here.')
   })
   test('another can be added once Orca has said which hosts it has, also while it fails to say them again', () => {

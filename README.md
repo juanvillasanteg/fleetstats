@@ -7,7 +7,7 @@ A plugin for [Orca](https://github.com/stablyai/orca) that shows how this comput
   <img src="media/fleet-dark.webp" alt="The overview of a laptop, a Mac and a workstation, and the whole page of the workstation, with invented data.">
 </picture>
 
-- **Overview**: a card for each host, in the order you drag them into. A WSL host is under its Windows, unless you move it.
+- **Overview**: a card for each computer, in the order you drag them into. A Windows and its WSL share one. Each host is whole, with its graphs, or in one line, with a bar for its GPU, its CPU and its memory: the arrow at its end folds and opens it, and a button at the top folds them all, or opens all that you have added.
 - **A host's page**: a card for each component, with what it is at now and how it has been. **Rename**, in its options, calls the host something else in FleetStats on this computer, and nowhere else.
 - **A component's panel**: its history, which processes use it and its details, such as each core of the CPU, the health of a battery or what the network has moved each day. Drag over a graph for the figures of that stretch alone.
 - **Status bar**: how busy the CPU and the memory are of this computer, or of the one or two hosts you choose, with the GPU if you want. One of them can be the busiest, whichever that is. A host that is over a limit takes their place, with what is wrong, unless you turn that off.
@@ -49,11 +49,11 @@ Installed like this, it updates by itself. Installed from this repository, as `j
 
 ## Settings
 
-The graphs cover the last 5, 15 or 30 minutes, or the last hour or six. Under **Settings > Appearance**, in the panel, they can be bars, lines or pixels, in six sets of colours. Bars can also show how high each one got, with **Show highest**. Red is only a warning, as when something is over its limit.
+The graphs cover the last 5, 15 or 30 minutes, or the last hour or six. Under **Settings > Appearance**, in the panel, they can be bars, lines or pixels, in six sets of colours. Bars can also show how high each one got, with **Show highest**. A host in one line has bars, figures or both there. Red is only a warning, as when something is over its limit.
 
-Under **Settings** you also choose how often the hosts are read (a paired one with the plugin has something new every 5 seconds), whether to save energy, always or on battery (what is on screen is then drawn every 10 seconds), °C or °F, what the CPU of a process is a share of, what the status bar says and of which hosts, whether there is an alert when the memory runs low or a disk is nearly full, and which hosts are read over SSH. **Limits** is from how much on the CPU and the memory are busy, in red and critical. **Advanced** is what goes on with the panel closed, whether this computer shares its readings with the ones paired with it, and where Orca's command is, if it is not found by itself. All of them are in the panel: Orca's own settings have none.
+Under **Settings** you also choose how often the hosts are read, with the panel open and with it closed (a paired one with the plugin has something new every 5 seconds), whether this computer shares its readings with the ones paired with it, whether to save energy, always or on battery (what is on screen is then drawn every 10 seconds), °C or °F, what the CPU of a process is a share of, what the status bar says and of which hosts, whether there is an alert when the memory runs low or a disk is nearly full, and which hosts are read over SSH. **Limits** is from how much on the CPU and the memory are busy, in red and critical. All of them are in the panel: Orca's own settings have none.
 
-The panel is in English. The status bar and the alerts follow Orca's language, or the one you choose in Settings. Corrections to the translations are welcome.
+The panel is in English. The status bar and the alerts follow Orca's language. Corrections to the translations are welcome.
 
 ## What is read on each system
 
@@ -84,7 +84,7 @@ The power in all is that of the processor and of every GPU that says its own, an
 
 ### What has been tried, and what has not
 
-- **On real computers**: only Windows and WSL 2, on four of them, one a laptop with a battery and one with an ARM processor, and one Mac with an Intel processor and an AMD GPU. Over SSH, only WSL 2.
+- **On real computers**: only Windows and WSL 2, on four of them, one a laptop with a battery and one with an ARM processor, and one Mac with an Intel processor and an AMD GPU. Over SSH, only WSL 2 and, through it, its Windows.
 - **On GitHub's virtual machines**: Macs with Apple silicon, and Linux without WSL, on ARM too. They have no battery, and hardly any has a GPU or a sensor.
 - **With invented data only**: the battery of a Mac or of a laptop with Linux, AMD GPUs on Linux, the base speed of the processor on Linux without WSL, laptops with two GPUs but for the AMD one of that Mac, more than two GPUs, more than three hosts, and [some more](docs/figures.md#what-has-been-tried-and-what-has-not).
 
@@ -96,7 +96,7 @@ A host with Linux or macOS can be read over SSH, with its full list of processes
 
 1. Press the **+** after the last host, or **Add a computer** in **Settings > Hosts**, and then **Over SSH**. If it is paired already, press its name there instead and, if that opens a menu, **Over SSH**.
 2. Write its address and, if it needs them, your username there, the port and where the key is. Pasting `deploy@server:2222`, or a whole `ssh` command, fills in the rest. Or choose one of the names in your `~/.ssh/config`.
-3. **Test the connection**, check that it is the computer you expect, and save it.
+3. **Test the connection**, check that it is the computer you expect, and save it. If it is a WSL, **Show its Windows too** adds that Windows, with [nothing to install there either](docs/ssh.md#the-windows-of-a-wsl).
 
 It has to connect without asking for anything: with a key, and with the host already in `known_hosts`. A Mac needs **Remote Login**, in System Settings > General > Sharing. On Windows, try it first in PowerShell: WSL has another `ssh`, with keys of its own.
 
@@ -107,7 +107,7 @@ FleetStats connects only to the hosts you have chosen, with your own `ssh`, and 
 - **It only looks.** It never changes anything on a host, nor closes a process that it did not start itself.
 - **It reads** the figures above, which computer it is, its local addresses, and the name, id, owner, start time and use of its processes. It also reads the names in your `~/.ssh/config`, to offer them when you add a host. Never the arguments or the environment of a process, nor a serial number.
 - **It sends nothing** to its author or to anyone else, and makes no network requests of its own.
-- **It writes its readings to its own log in Orca**, for paired computers to show this one, with its busiest processes, but never its local addresses or how you connect to a host. Any Orca paired with this computer can read that log, and so can anyone who can run Orca's command line on it. Turn off **Share this computer's readings**, in **Settings > Advanced**, to stop it: paired computers then see only what Orca itself tells.
+- **It writes its readings to its own log in Orca**, for paired computers to show this one, with its busiest processes, but never its local addresses or how you connect to a host. Any Orca paired with this computer can read that log, and so can anyone who can run Orca's command line on it. Turn off **Share this computer's readings**, in **Settings**, to stop it: paired computers then see only what Orca itself tells.
 - **It keeps** on this computer your settings, the hosts you read over SSH, with where the key is if you write it, the names you give to any host, how much was received and sent each day, and which disks an alert has told of, without their names. The history is only in memory, until Orca closes. Uninstalling the plugin deletes it all.
 - **It opens GitHub** only when you press **Report a problem** or **Star on GitHub**. The address of a report says your versions of FleetStats and Orca and which system and processor you have, and nothing else.
 

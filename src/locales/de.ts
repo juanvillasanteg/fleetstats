@@ -17,7 +17,6 @@ export default {
     'state.connecting': 'verbindet',
     'state.online': 'online',
     'state.offline': 'offline',
-    'state.paused': 'pausiert',
     'lost.stale': 'keine Messwerte mehr',
     'lost.gone': 'antwortet nicht mehr',
     'unit.seconds': '{n} s',
@@ -64,7 +63,6 @@ export default {
     'status.lineNow': ' · jetzt {figures}',
     'status.lineLost': '{name}: {what} · letzter Messwert: {summary}{now}',
     'status.lineState': '{name}: {state}',
-    'status.paused': 'Gekoppelte Rechner werden nur gelesen, solange FleetStats geöffnet ist (die Überwachung im Hintergrund ist aus).',
 
     // --- memory alerts (src/alerts.ts) ----------------------------------------------------------
     'alert.someMachine': 'Ein gekoppelter Rechner',
@@ -90,9 +88,6 @@ export default {
     'alert.otherDisk': 'Eines der Laufwerke ist fast voll: {free} von {total} frei',
 
     // --- the Orca CLI (src/cli.ts, src/poller.ts) -------------------------------------------------
-    'cli.notExe': 'Der CLI-Pfad in den Einstellungen muss unter Windows eine .exe sein, kein Skript: {path}',
-    'cli.cannotRun': 'Der CLI-Pfad in den Einstellungen lässt sich nicht ausführen: {path}',
-    'cli.notFound': 'Orca-CLI nicht gefunden; lege ihren Pfad in den Einstellungen von FleetStats fest',
     'cli.notSent': 'Die Messwerte konnten nicht an dieses Panel gesendet werden',
     'cli.timedOut': 'Zeitüberschreitung bei {command}',
     'cli.tooLarge': 'Die Ausgabe der Orca-CLI überschreitet die Grenze',

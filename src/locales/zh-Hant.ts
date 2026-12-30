@@ -17,7 +17,6 @@ export default {
     'state.connecting': '連線中',
     'state.online': '線上',
     'state.offline': '離線',
-    'state.paused': '已暫停',
     'lost.stale': '讀數中斷',
     'lost.gone': '已無回應',
     'unit.seconds': '{n} 秒',
@@ -64,7 +63,6 @@ export default {
     'status.lineNow': ' · 目前 {figures}',
     'status.lineLost': '{name}：{what} · 最後讀數：{summary}{now}',
     'status.lineState': '{name}：{state}',
-    'status.paused': '只有在 FleetStats 開啟時才會讀取已配對的機器（背景監控已關閉）。',
 
     // --- memory alerts (src/alerts.ts) ----------------------------------------------------------
     'alert.someMachine': '一台已配對的機器',
@@ -90,9 +88,6 @@ export default {
     'alert.otherDisk': '其中一個磁碟的空間即將用盡：剩餘 {free}，共 {total}',
 
     // --- the Orca CLI (src/cli.ts, src/poller.ts) -------------------------------------------------
-    'cli.notExe': '在 Windows 上，設定中的 CLI 路徑必須是 .exe 檔，而不是指令碼：{path}',
-    'cli.cannotRun': '無法執行設定中的 CLI 路徑：{path}',
-    'cli.notFound': '找不到 Orca CLI；請在 FleetStats 的設定中指定它的路徑',
     'cli.notSent': '無法將它的讀數傳送到此面板',
     'cli.timedOut': '{command} 逾時',
     'cli.tooLarge': 'Orca CLI 的輸出超過了上限',

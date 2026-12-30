@@ -99,12 +99,6 @@ describe('with nothing wrong', () => {
     assert.deepEqual(said(view([machine('local'), machine('env-a', { cpu: 80, memory: 80 })])), ['10% · 40%', 'neutral'])
   })
 
-  test('with background monitoring off and no panel, nothing is said of the hosts that are not read', () => {
-    const item = view([machine('local'), machine('env-a', { name: 'Hot Box', cpu: 99 })], { remotesPaused: true })
-    assert.deepEqual(said(item), ['10% · 40%', 'neutral'])
-    assert.ok(!/Hot Box/.test(item.tooltip))
-    assert.match(item.tooltip, /^FleetStats · 2 hosts \| .*background monitoring is off/)
-  })
 })
 
 describe('with the hosts that are chosen', () => {
@@ -139,14 +133,10 @@ describe('with the hosts that are chosen', () => {
     assert.match(view([called], { hosts: [{ ...there, name: 'box' }] }).tooltip, /Studio, 2\.0: ok/, 'the tooltip has the whole one')
   })
 
-  test('one that does not answer, or is not being read, has a word in the place of its figures, which is no warning', () => {
-    const word = (machine: MachineState, options: Options = {}): string[] => said(view([own, machine], { hosts: [here, { ...there, gpu: true }], ...options }))
+  test('one that does not answer, or is on its way, has a word in the place of its figures, which is no warning', () => {
+    const word = (machine: MachineState): string[] => said(view([own, machine], { hosts: [here, { ...there, gpu: true }] }))
     assert.deepEqual(word(other({ status: 'offline' })), ['34% · 61% | studio-wsl offline', 'neutral'])
     assert.deepEqual(word(other({ status: 'connecting' })), ['34% · 61% | studio-wsl connecting', 'neutral'])
-    assert.deepEqual(word(other(), { remotesPaused: true }), ['34% · 61% | studio-wsl paused', 'neutral'])
-    const paused = view([own, other({ cpu: 99 })], { hosts: [there], remotesPaused: true })
-    assert.deepEqual([paused.text, listed(paused).slice(1, 3)], ['studio-wsl paused', ['studio-wsl: paused', 'desk: ok · CPU 34% · mem 61%']])
-    assert.match(paused.tooltip, /background monitoring is off/)
   })
 
   test('an old figure is never said, in the bar nor in the tooltip', () => {
@@ -188,8 +178,6 @@ describe('with the hosts that are chosen', () => {
     assert.equal(all([own, other(), third], 0, [there, ...BUSY]), 'studio-wsl 64% · 48% | desk 34% · 61%')
     assert.equal(all([own, other(), third], 0, [here, ...BUSY]), '34% · 61% | studio-wsl 64% · 48%')
     assert.equal(all([own], 0, [here, ...BUSY]), '34% · 61%')
-    // Nobody knows it while the others are not read.
-    assert.deepEqual([all([own, other()], 0, BUSY, { remotesPaused: true }), all([own], 0, BUSY, { remotesPaused: true })], ['FleetStats', 'desk 34% · 61%'])
   })
 
   test('one that is not in the fleet is left out until it comes back', () => {
@@ -401,18 +389,6 @@ describe('Orca takes all that is said', () => {
     assert.equal(left, `${12 - shown.length} more hosts (${9 - shown.length} in trouble)`)
   })
 
-  test('the note about the paired hosts whole, whatever there is to say of this computer', () => {
-    const own = machine('local', { name: 'M'.repeat(60), cpu: 80, memory: 80, mac: { used: 15.9 * GIB, availablePercent: 25, swapUsed: 60.5 * GIB, swapTotal: 64 * GIB } })
-    try {
-      setLanguage('es')
-      const { text, tooltip } = view([own, machine('env-a')], { remotesPaused: true })
-      assert.equal(text, '80% · 99%')
-      assert.deepEqual([tooltip.length, tooltip.endsWith(`… | ${t('status.paused')}`)], [TOOLTIP_MAX, true], tooltip)
-    } finally {
-      setLanguage(SOURCE)
-    }
-  })
-
   test('a name that the person gives, whatever it has', () => {
     const called = (name: string) => view(Array.from({ length: 4 }, (_, i) => ({ ...machine(`env-${i}`, { cpu: 99 }), called: givenName(name) })), { hosts: BUSY })
     assert.match(called('Attic').text, /^Attic/)
@@ -436,15 +412,11 @@ describe('Orca takes all that is said', () => {
           setLanguage(id)
           for (const machines of all) {
             for (const hosts of [THIS, BUSY]) {
-              for (const remotesPaused of [false, true]) {
-                const item = view(machines, { hosts, remotesPaused, busiest: 'workstation-1' })
-                assert.ok(item.text.length <= TEXT_MAX && item.tooltip.length <= TOOLTIP_MAX, `${id}: ${item.text} / ${item.tooltip}`)
-                assert.ok(!/[\n{}]|undefined|NaN/.test(item.text + item.tooltip), `${id}: ${item.tooltip}`)
-                const paused = remotesPaused && machines.some(({ kind }) => kind === 'remote')
-                assert.ok(!paused || item.tooltip.endsWith(` | ${t('status.paused')}`), `${id}: ${item.tooltip}`)
-                await orca.host.call('statusBar.update', { id: STATUS_BAR_ID, ...item })
-                took.push(item.text)
-              }
+              const item = view(machines, { hosts, busiest: 'workstation-1' })
+              assert.ok(item.text.length <= TEXT_MAX && item.tooltip.length <= TOOLTIP_MAX, `${id}: ${item.text} / ${item.tooltip}`)
+              assert.ok(!/[\n{}]|undefined|NaN/.test(item.text + item.tooltip), `${id}: ${item.tooltip}`)
+              await orca.host.call('statusBar.update', { id: STATUS_BAR_ID, ...item })
+              took.push(item.text)
             }
           }
         }
@@ -453,7 +425,7 @@ describe('Orca takes all that is said', () => {
     }
     try {
       const mounted = await mountWorker(worker, { host: mockHost({ settings: {} }) })
-      assert.deepEqual([mounted.refusals, took.length], [[], Object.keys(LOCALES).length * all.length * 4])
+      assert.deepEqual([mounted.refusals, took.length], [[], Object.keys(LOCALES).length * all.length * 2])
       await mounted.deactivate()
     } finally {
       setLanguage(SOURCE)

@@ -1,6 +1,10 @@
-// The hosts that are on their way: until each one comes there is an empty card in its place, so that
-// nothing moves when it does.
+// The hosts that are on their way: until each one comes there is an empty card in its place, or an empty line, as tall
+// as it was, so that nothing moves when it does.
 import type { FleetView } from '../data/binding.ts'
+import type { Last } from '../data/prefs.ts'
+import type { MachineView } from '../../../src/model.ts'
+import { isAdded, isInLine } from './fleet.ts'
+import type { Shape } from './host.ts'
 import { isWaiting } from './notice.ts'
 
 /** How long something has been on its way: `new` while it is too soon to show anything. Once it has
@@ -12,25 +16,45 @@ export type Age = 'new' | 'late'
  *  processor and that of its processes. */
 export const COMING = [270, 178] as const
 
-/** An empty card, where a host will be. */
-export type Room = { id: string; room: true; coming: Age | null }
+/** Where a host will be: an empty card, or an empty line if it is in one. `shape`: what there will be of it. */
+export type Room = { id: string; room: true; line: boolean; shape: Shape; coming: Age | null }
+/** Those of a computer, which share a card. */
+export type Computer<H> = { id: string; hosts: H[] }
 
-/** How many hosts are still to come: as many as the last time, until Orca says which ones it has, or
+/** How these computers are now, for each host to have its room the next time. `shapeOf`: what there is of each one. */
+export const lastOf = (computers: readonly (readonly MachineView[])[], shapeOf: (id: string) => Shape): Last =>
+  computers.map((machines) => machines.map((machine) => {
+    const shape = shapeOf(machine.id)
+    return { id: machine.id, ...(!isAdded(machine) && { hangs: true as const }), ...(shape !== 'graphs' && { shape }) }
+  }))
+
+/** What there will be of a host that is there and has not been read yet: what there was. */
+export const awaitedShape = (last: Last, id: string): Shape => last.flat().find((one) => one.id === id)?.shape ?? 'graphs'
+
+/** The hosts that are still to come: those of the last time that are not there, until Orca says which ones it has, or
  *  that it cannot. */
-export const comingOf = (view: FleetView | null, last: number): number => (isWaiting(view) ? Math.max(0, last - (view?.machines.length ?? 0)) : 0)
+export function comingOf(view: FleetView | null, last: Last): Last[number] {
+  if (!isWaiting(view)) return []
+  const there = new Set(view?.machines.map(({ id }) => id))
+  return last.flat().filter(({ id }) => !there.has(id))
+}
 
-/** The hosts' cards with room for `count` more, which have been `coming` for so long: where the
- *  person's `order` says that one is missing, and else after all of them. */
-export function withRoom<C extends { id: string }>(cards: readonly C[], order: readonly string[], count: number, coming: Age | null): (C | Room)[] {
-  const out: (C | Room)[] = [...cards]
-  // Counting down, so that as a host comes the others keep theirs.
-  const room = (): Room => ({ id: `room ${count--}`, room: true, coming })
-  let next = out.length
-  for (const id of [...order].reverse()) {
-    const at = out.findIndex((card) => card.id === id)
-    if (at >= 0) next = at
-    else if (count > 0) out.splice(next, 0, room())
+/** The computers with room for the hosts of the last time that have not come, which have been `coming` for so long, each
+ *  where it was. One that has come and is of another computer now has its place there. */
+export function withRoom<H extends { id: string }>(computers: readonly Computer<H>[], last: Last, turned: readonly string[], coming: Age | null): Computer<H | Room>[] {
+  const roomFor = (host: Last[number][number]): Room => ({ id: `room ${host.id}`, room: true, line: isInLine(host, turned), shape: host.shape ?? 'graphs', coming })
+  const out: Computer<H | Room>[] = [...computers]
+  const there = new Set(computers.flatMap(({ hosts }) => hosts.map(({ id }) => id)))
+  /** After the one that was before it. */
+  let at = 0
+  for (const known of last) {
+    const found = out.findIndex(({ hosts }) => hosts.some(({ id }) => known.some((one) => one.id === id)))
+    const own = out[found]
+    if (own) {
+      const were = known.flatMap((one) => own.hosts.find(({ id }) => id === one.id) ?? (there.has(one.id) ? [] : roomFor(one)))
+      out[found] = { id: own.id, hosts: [...were, ...own.hosts.filter((host) => !were.includes(host))] }
+      at = found + 1
+    } else out.splice(at++, 0, { id: `room ${known[0]!.id}`, hosts: known.map(roomFor) })
   }
-  while (count > 0) out.push(room())
   return out
 }

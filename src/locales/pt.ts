@@ -17,7 +17,6 @@ export default {
     'state.connecting': 'conectando',
     'state.online': 'online',
     'state.offline': 'offline',
-    'state.paused': 'em pausa',
     'lost.stale': 'leituras interrompidas',
     'lost.gone': 'parou de responder',
     'unit.seconds': '{n} s',
@@ -64,7 +63,6 @@ export default {
     'status.lineNow': ' · agora {figures}',
     'status.lineLost': '{name}: {what} · última leitura: {summary}{now}',
     'status.lineState': '{name}: {state}',
-    'status.paused': 'As máquinas pareadas só são lidas enquanto o FleetStats está aberto (o monitoramento em segundo plano está desativado).',
 
     // --- memory alerts (src/alerts.ts) ----------------------------------------------------------
     'alert.someMachine': 'Uma máquina pareada',
@@ -90,9 +88,6 @@ export default {
     'alert.otherDisk': 'Um dos discos está quase cheio: {free} livres de {total}',
 
     // --- the Orca CLI (src/cli.ts, src/poller.ts) -------------------------------------------------
-    'cli.notExe': 'No Windows, o caminho da CLI nas configurações precisa ser um .exe, não um script: {path}',
-    'cli.cannotRun': 'Não é possível executar o caminho da CLI nas configurações: {path}',
-    'cli.notFound': 'Não foi possível encontrar a CLI do Orca; defina o caminho dela nas configurações do FleetStats',
     'cli.notSent': 'Não foi possível enviar as leituras desta máquina para este painel',
     'cli.timedOut': '{command} excedeu o tempo limite',
     'cli.tooLarge': 'A CLI do Orca ultrapassou o limite de saída',

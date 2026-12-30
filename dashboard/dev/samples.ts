@@ -377,9 +377,11 @@ function offline(kind: Kind, now: number): MachineView {
   return { ...machine, status: 'offline', online: false, lastSeenAt: seen, error: 'ssh: connect to host lab-gpu-3 port 22: Connection timed out', cpu: { ...machine.cpu, percent: null }, memory: null, system: null, health: { level: 'unknown', reasons: ['offline'], cpu: null, memory: null }, updatedAt: now }
 }
 
-/** Nothing of it has been read yet: it answers, or is being reached for the first time. */
+/** Nothing of it has been read yet: it answers, or is being reached for the first time. Not even what it calls itself is
+ *  known, nor its system but of this computer. */
 export function unread(machine: MachineView, connecting = false): MachineView {
-  return { ...machine, ...(connecting && { status: 'connecting' as const, online: false }), cpu: { percent: null, source: null, perCore: null, groups: null }, memory: null, system: null, health: { level: 'unknown', reasons: ['no data yet'], cpu: null, memory: null }, history: { t: [], cpu: [], mem: [] } }
+  const host = { hostname: null, platform: machine.kind === 'local' ? machine.host.platform : null, arch: null, cpuModel: null, cores: null, uptimeSec: null }
+  return { ...machine, host, ...(connecting && { status: 'connecting' as const, online: false }), cpu: { percent: null, source: null, perCore: null, groups: null }, memory: null, system: null, health: { level: 'unknown', reasons: ['no data yet'], cpu: null, memory: null }, history: { t: [], cpu: [], mem: [] } }
 }
 
 /** How much room its disks have could not be read, and what they read and write could. */
@@ -443,10 +445,31 @@ const SEVERAL: Kind[] = [
   several(KINDS.linuxAmd, alike('NVIDIA RTX 6000 Ada Generation', 48, [88, 0, 41]), { id: 'four', name: 'render-4', gpu: { load: flat(93, 4), name: 'NVIDIA RTX 6000 Ada Generation', vram: [39.2, 48] }, watts: [null, 271] }),
   several(KINDS.many, alike('NVIDIA H200', 141, [97, 91, 12, 95, 0, 88, 93]), { id: 'eight', disks: [] })
 ]
+/** A WSL and its Windows, with one GPU that both see. */
+const WORKSTATION: Kind = { ...KINDS.wslAlone, id: 'workstation', name: 'render-wsl', hostname: 'tower-9', gpu: { load: { at: [[0, 61], [8, 74], [12, 96], [30, 97]], noise: 4 }, name: 'NVIDIA GeForce RTX 5090', vram: [21.4, 32] }, temp: [71, 68], watts: [88, 412] }
+const ITS_WINDOWS: Kind = { ...WORKSTATION, id: 'its-windows', name: 'Windows', platform: 'win32', memory: [63.7, flat(65, 0.4)], cpu: flat(41, 7, 12), net: busyNet, disk: [1_240, 1_999], wsl: undefined, about: { system: 'Windows 11 Pro 25H2' } }
+/** The Windows of a WSL that is read over SSH, read through it. */
+export const windowsOf = (wsl: Pick<MachineView, 'id' | 'host'>, now: number, every?: number): MachineView =>
+  overSsh(host({ ...ITS_WINDOWS, id: `${wsl.id}-windows`, hostname: wsl.host.hostname ?? undefined }, now, every), { only: true, wsl: wsl.id })
+/** Nothing of it has been read since the worker started, and it does not answer. */
+const never = (machine: MachineView): MachineView => ({ ...unread(machine), online: false, status: 'offline', lastSeenAt: null, error: null })
+/** One that has never been read, with its WSL: for a problem of its own, or for that of its WSL when neither can be. */
+function unreadWindows(wsl: MachineView, problem: SshProblem, retryAt: number, now: number): MachineView[] {
+  const its = windowsOf(wsl, now)
+  const isIts = problem === 'no-windows'
+  return [
+    { ...wsl, ssh: { ...wsl.ssh!, windows: its.id, ...(!isIts && { problem, retryAt }) } },
+    { ...never(its), ssh: { ...its.ssh!, problem, retryAt } }
+  ]
+}
+/** That WSL over SSH and the Windows that is read through it. */
+const pair = (now: number, every?: number): MachineView[] => [overSsh(host(WORKSTATION, now, every), { windows: ITS_WINDOWS.id }), overSsh(host(ITS_WINDOWS, now, every), { only: true, wsl: WORKSTATION.id })]
 const lab: Kind = { ...KINDS.server, id: 'lab', name: 'lab-gpu-3' }
 const fresh: Kind = { ...KINDS.server, id: 'new', name: 'new-host' }
 
 export type Scene = keyof typeof SCENES
+/** The hosts that a scene begins with in one line: all those of one. */
+export const turnedIn = (scene: Scene | 'real'): string[] => (scene === 'lines' ? SCENES.lines(0).map(({ id }) => id) : [])
 export const SCENES = {
   /** A desk like many: a laptop with Windows, its WSL and a workstation. */
   three: (now: number, every?: number) => [KINDS.windows, KINDS.wsl, KINDS.linuxAmd].map((kind) => host(kind, now, every)),
@@ -466,6 +489,27 @@ export const SCENES = {
   odd: (now: number, every?: number) => [host({ ...KINDS.many, local: true, id: 'local' }, now, every), young({ ...KINDS.gamer, id: 'started', name: 'just-paired' }, now, 5_000), host(KINDS.blocked, now, every), host(KINDS.top, now, every), old({ ...KINDS.gamer, id: 'old', name: 'old-tower' }, now), host(KINDS.laptop, now, every)],
   /** A WSL under its Windows, one whose Windows is not there, and one with an earlier version. */
   wsl: (now: number, every?: number) => [host(KINDS.windows, now, every), host(KINDS.wsl, now, every), overSsh(host(KINDS.wslAlone, now, every)), host({ ...KINDS.wslAlone, id: 'wsl-earlier', name: 'old-wsl', hostname: 'tower-8', earlier: true }, now, every)],
+  /** Computers with their two systems: a Windows and its WSL, both paired, and a WSL over SSH with the Windows that is read
+   *  through it. With them, one of each other kind, and one that is off. */
+  computers: (now: number, every?: number) => [
+    host(KINDS.windows, now, every),
+    host(KINDS.wsl, now, every),
+    ...pair(now, every),
+    host(KINDS.macIntel, now, every),
+    offline({ ...KINDS.small, id: 'nas', name: 'nas' }, now)
+  ],
+  /** What there can be of the Windows of a WSL that is read over SSH: it is this computer, and so it is there once; it is
+   *  read; its WSL cannot start it; it waits for its WSL, which lets nobody in; and nobody has asked for it. */
+  windows: (now: number, every?: number) => [
+    host(KINDS.windows, now, every),
+    overSsh(host(KINDS.wsl, now, every), { windows: 'local' }),
+    ...pair(now, every),
+    ...unreadWindows(overSsh(host({ ...KINDS.wslAlone, id: 'closed', name: 'ci-wsl', hostname: 'ci-3' }, now, every)), 'no-windows', now + 9 * MIN, now),
+    ...unreadWindows(overSsh(never(host({ ...KINDS.wslAlone, id: 'locked', name: 'lab-wsl', hostname: 'lab-5' }, now)), { only: true }), 'denied', now + 40 * MIN, now),
+    overSsh(host(KINDS.wslAlone, now, every))
+  ],
+  /** The same ten as in the next one, each in one line until somebody opens it (turnedIn). */
+  lines: (now: number, every?: number): MachineView[] => SCENES.ten(now, every),
   /** What comes and goes in a laptop: its power, and a GPU that sleeps. */
   laptops: (now: number, every?: number) => [{ ...KINDS.charging, local: true, id: 'local' }, KINDS.dozing, KINDS.unplugged, KINDS.laptop].map((kind) => host(kind, now, every)),
   /** More than one GPU. */

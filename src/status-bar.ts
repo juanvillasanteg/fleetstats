@@ -44,9 +44,6 @@ export type StatusBarOptions = {
   now: number
   /** Whether these are all the hosts there are. Until Orca has said which it has, they are not counted. */
   listed: boolean
-  /** Background monitoring is off and no panel is open: paired machines are not being read, so
-   *  their last readings would be stale. Only this computer is summed up. */
-  remotesPaused?: boolean
 }
 
 /** How much a machine needs attention: 0 when it needs none, as when it is only busy. One that is lost goes
@@ -135,15 +132,14 @@ function busyText(m: MachineState, now: number, withGpu: boolean): string | null
 type There = { machine: MachineState; gpu: boolean; word: string | null; says: InBar | null }
 
 /** The ones in the bar, in their order. One that is not in the fleet now is left out, and goes on being chosen. */
-const thereIn = (hosts: readonly BarHost[], all: readonly MachineState[], busiest: string | null, now: number, isPaused: (m: MachineState) => boolean): There[] =>
+const thereIn = (hosts: readonly BarHost[], all: readonly MachineState[], busiest: string | null, now: number): There[] =>
   hosts.flatMap((one) => {
     const machine = all.find(({ id }) => id === (one.id === BUSIEST ? busiest : one.id))
     if (!machine) return []
     const { gpu = false } = one
-    const figures = isPaused(machine) ? null : busyText(machine, now, gpu)
+    const figures = busyText(machine, now, gpu)
     // One that Orca reaches and tells nothing of now is on its way.
-    const state = isPaused(machine) ? 'paused' : machine.online ? 'connecting' : machine.status
-    const word = figures === null && machine.kind === 'remote' ? t(`state.${state}`) : null
+    const word = figures === null && machine.kind === 'remote' ? t(`state.${machine.online ? 'connecting' : machine.status}`) : null
     const text = figures ?? word
     return [{ machine, gpu, word, says: text === null ? null : { name: nameInBar(machine, one), says: text, gpu } }]
   })
@@ -182,19 +178,17 @@ function thereLine({ machine, gpu, word }: There, now: number): Line {
 }
 
 /** What there is to say of the hosts, in as much as Orca takes. `lines`: those in trouble, `wrong` of them, before anybody
- *  else, then the ones in the bar and then the others; and how many are left. `start` and `end` are never cut, but the
- *  whole names of the ones in the bar go before the end. */
-function tooltipOf(start: string, lines: readonly Line[], wrong: number, end: readonly string[]): string {
+ *  else, then the ones in the bar and then the others; and how many are left. `start` is never cut. */
+function tooltipOf(start: string, lines: readonly Line[], wrong: number): string {
   const said = lines.map(({ full }) => shorten(full, LINE_MAX))
   const saying = (): string => {
     const [left, worse] = [lines.length - said.length, wrong - said.length]
     const more = left > 0 ? [t('status.more', { count: left }) + (worse > 0 ? t('status.moreInTrouble', { count: worse }) : '')] : []
-    return [start, ...said, ...more, ...end].join(BETWEEN)
+    return [start, ...said, ...more].join(BETWEEN)
   }
   const over = (): number => saying().length - TOOLTIP_MAX
   while (over() > 0 && said.length > 1 && !lines[said.length - 1]!.less) said.pop()
   for (let i = said.length - 1; over() > 0 && i >= 0; i -= 1) said[i] = lines[i]!.less?.(said[i]!.length - over()) ?? said[i]!
-  if (over() > 0 && !wrong) end = []
   while (over() > 0 && said.length > 1) said.pop()
   if (over() > 0) said[0] = shorten(said[0]!, said[0]!.length - over())
   return saying()
@@ -211,12 +205,11 @@ export const statusBarView = (all: readonly MachineState[], options: StatusBarOp
 
 /** What the item says, and how soon it needs each host read: those in the bar and the one that takes their place, and those
  *  that are only counted there. */
-function sayOf(all: readonly MachineState[], { bar: { on, hosts, others }, busiest = null, listed, now, remotesPaused = false }: StatusBarOptions): { view: StatusBarView; paces: ReadonlyMap<string, Pace> } {
+function sayOf(all: readonly MachineState[], { bar: { on, hosts, others }, busiest = null, listed, now }: StatusBarOptions): { view: StatusBarView; paces: ReadonlyMap<string, Pace> } {
   if (!on) return { view: { visible: false }, paces: new Map() }
-  const read = remotesPaused ? all.filter((m) => m.kind === 'local') : all
-  const there = thereIn(hosts, all, busiest, now, (machine) => !read.includes(machine))
+  const there = thereIn(hosts, all, busiest, now)
   const isThere = (m: MachineState): boolean => there.some(({ machine }) => machine === m)
-  const wrong = inTroubleOf(read)
+  const wrong = inTroubleOf(all)
   const first = wrong.filter((m) => others || isThere(m))
   const [worst, ...counted] = first
   const paces = new Map<string, Pace>(counted.map(({ id }) => [id, 'compared']))
@@ -233,13 +226,11 @@ function sayOf(all: readonly MachineState[], { bar: { on, hosts, others }, busie
   // While one is in trouble, that is what matters.
   const ofCalm = calm.map((one) => (worst ? { full: thereLine(one, now).full } : thereLine(one, now)))
   // Those that are off are only said here.
-  const rest = read.filter((m) => !wrong.includes(m) && !isThere(m))
+  const rest = all.filter((m) => !wrong.includes(m) && !isThere(m))
   const lines = [...wrong.map((m) => wrongLine(m, now)), ...ofCalm, ...[...rest.filter(isOff), ...rest.filter((m) => !isOff(m))].map((m) => plainLine(m, now))]
-  // Of hosts that are not being read nobody knows which are off.
-  const isAllRead = read.length === all.length
-  const count = listed && all.length > 1 && (isAllRead ? countOf(all) : t('status.hosts', { count: all.length }))
+  const count = listed && all.length > 1 && countOf(all)
   const tone = !worst ? 'neutral' : worst.lost || worst.health.level === 'critical' ? 'danger' : 'warning'
-  return { view: { visible: true, text, icon: 'gauge', tone, tooltip: tooltipOf(joined(['FleetStats', count]), lines, wrong.length, isAllRead ? [] : [t('status.paused')]) }, paces }
+  return { view: { visible: true, text, icon: 'gauge', tone, tooltip: tooltipOf(joined(['FleetStats', count]), lines, wrong.length) }, paces }
 }
 
 /** The item from one reading to the next. */
@@ -248,9 +239,8 @@ export class StatusBar {
   private paces: ReadonlyMap<string, Pace> = new Map()
 
   see(machines: readonly MachineState[], options: Omit<StatusBarOptions, 'busiest'>): StatusBarView {
-    const { bar: { on, hosts }, now, remotesPaused } = options
-    // Of hosts that are not being read nobody knows which one works the most.
-    const isAsked = on && hosts.some(({ id }) => id === BUSIEST) && !(remotesPaused && machines.length > 1)
+    const { bar: { on, hosts }, now } = options
+    const isAsked = on && hosts.some(({ id }) => id === BUSIEST)
     const running = isAsked ? machines.filter((m) => m.online && !hosts.some(({ id }) => id === m.id)) : []
     const { view, paces } = sayOf(machines, { ...options, busiest: this.busiest.see(running.map((m) => runningOf(m, now)), now) })
     this.paces = paces

@@ -18,9 +18,7 @@
 //     that is published could make a network request.
 //
 // What that cannot see
-//   - What a program does once it is running. `ssh` follows your own SSH configuration, and Orca's
-//     command is the file that the settings name, when they name one: any on this computer that is
-//     called as that command is (`commandPath` in src/settings.ts).
+//   - What a program does once it is running. `ssh` follows your own SSH configuration.
 //   - Everything a script could do. A script is read as text, not understood: a command written
 //     some unusual way, or put together as it runs, would get past.
 //   - Someone who means to get round it. It is there for what slips in unnoticed.
@@ -40,7 +38,7 @@ export const PROGRAMS: readonly Program[] = [
   // --- Every computer ------------------------------------------------------------------------
   {
     on: 'every computer',
-    files: ["<Orca's own command, or the one the settings name>"],
+    files: ["<Orca's own command>"],
     asks: [
       ['environment', 'list', '--json'],
       ['host', 'list', '--json'],

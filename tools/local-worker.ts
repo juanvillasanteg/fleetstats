@@ -14,7 +14,7 @@ const handlers = new Map<string, (input: unknown) => unknown>()
 const nothing = { dispose() {} }
 
 const orca = {
-  settings: { get: async (key?: string) => (key ? null : { beacon: false, backgroundMonitoring: false, memoryAlerts: false }), set: async () => {}, onDidChange: () => nothing },
+  settings: { get: async (key?: string) => (key ? null : { beacon: false, memoryAlerts: false }), set: async () => {}, onDidChange: () => nothing },
   storage: { get: async () => null, set: async () => {} },
   panels: {
     handle(name: string, handler: (input: unknown) => unknown) {

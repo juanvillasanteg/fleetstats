@@ -17,7 +17,6 @@ export default {
     'state.connecting': 'подключение',
     'state.online': 'в сети',
     'state.offline': 'не в сети',
-    'state.paused': 'на паузе',
     'lost.stale': 'показания не поступают',
     'lost.gone': 'не отвечает',
     'unit.seconds': '{n} с',
@@ -64,7 +63,6 @@ export default {
     'status.lineNow': ' · сейчас {figures}',
     'status.lineLost': '{name}: {what} · последние показания: {summary}{now}',
     'status.lineState': '{name}: {state}',
-    'status.paused': 'Сопряжённые машины опрашиваются, только пока открыт FleetStats (фоновый мониторинг выключен).',
 
     // --- memory alerts (src/alerts.ts) ----------------------------------------------------------
     'alert.someMachine': 'Сопряжённая машина',
@@ -90,9 +88,6 @@ export default {
     'alert.otherDisk': 'Один из дисков почти заполнен: свободно {free} из {total}',
 
     // --- the Orca CLI (src/cli.ts, src/poller.ts) -------------------------------------------------
-    'cli.notExe': 'В Windows путь к CLI в настройках должен указывать на файл .exe, а не на скрипт: {path}',
-    'cli.cannotRun': 'Не удаётся запустить CLI по пути из настроек: {path}',
-    'cli.notFound': 'Не удалось найти Orca CLI; укажите путь к нему в настройках FleetStats',
     'cli.notSent': 'Показания не удалось передать на эту панель',
     'cli.timedOut': 'Время ожидания {command} истекло',
     'cli.tooLarge': 'Вывод Orca CLI превысил лимит',

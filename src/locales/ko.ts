@@ -17,7 +17,6 @@ export default {
     'state.connecting': '연결 중',
     'state.online': '온라인',
     'state.offline': '오프라인',
-    'state.paused': '일시 중지됨',
     'lost.stale': '측정값 끊김',
     'lost.gone': '응답 없음',
     'unit.seconds': '{n}초',
@@ -64,7 +63,6 @@ export default {
     'status.lineNow': ' · 현재 {figures}',
     'status.lineLost': '{name}: {what} · 마지막 측정값: {summary}{now}',
     'status.lineState': '{name}: {state}',
-    'status.paused': '페어링된 머신은 FleetStats가 열려 있을 때만 읽습니다(백그라운드 모니터링 꺼짐).',
 
     // --- memory alerts (src/alerts.ts) ----------------------------------------------------------
     'alert.someMachine': '페어링된 머신',
@@ -90,9 +88,6 @@ export default {
     'alert.otherDisk': '디스크 중 하나가 거의 가득 찼습니다: 전체 {total} 중 {free} 남음',
 
     // --- the Orca CLI (src/cli.ts, src/poller.ts) -------------------------------------------------
-    'cli.notExe': 'Windows에서는 설정의 CLI 경로가 스크립트가 아닌 .exe 파일이어야 합니다: {path}',
-    'cli.cannotRun': '설정의 CLI 경로를 실행할 수 없습니다: {path}',
-    'cli.notFound': 'Orca CLI를 찾을 수 없습니다. FleetStats 설정에서 경로를 지정하세요',
     'cli.notSent': '측정값을 이 패널로 보낼 수 없습니다',
     'cli.timedOut': '{command} 시간 초과',
     'cli.tooLarge': 'Orca CLI 출력이 한도를 넘었습니다',

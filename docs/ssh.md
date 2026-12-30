@@ -1,6 +1,6 @@
 # Hosts over SSH
 
-The steps to add one are in the [README](../README.md#hosts-over-ssh). This is what happens in them, and afterwards. A host with Windows can only be read through the plugin.
+The steps to add one are in the [README](../README.md#hosts-over-ssh). This is what happens in them, and afterwards. A host with Windows can only be read through the plugin or, if it has a WSL that is read over SSH, [through that](#the-windows-of-a-wsl).
 
 ## To connect
 
@@ -31,5 +31,16 @@ It has to connect without asking for anything: with a key, and with the host alr
 - **When it cannot connect** it says why and what to do, and tries again less and less often: at the latest after 5 minutes when the host does not answer, and after an hour when somebody has to do something. You can try again at any moment, from the host's page.
 - **A host that you add here and pair afterwards** is there twice, until you say on its page that they are the same one. One that you pair again is another for Orca, and begins with its name there: remove the old one under **Settings > Hosts**.
 - **What you choose or write is kept by Orca** on this computer. An update leaves it alone, and uninstalling the plugin deletes it.
+
+## The Windows of a WSL
+
+When the test says that the host is a WSL, **Show its Windows too** is under what it found. It is off until you turn it on. Afterwards it is **Show its Windows**, in the options of the WSL's page, and **Its Windows**, under the WSL in **Settings > Hosts**: you take it out in either.
+
+- **It is one more host**, under its WSL in the same card. It is called Windows until you rename it, and has the whole computer: all of its memory, its disks, its battery and the processes of Windows. A GPU that both can see is shown by the WSL.
+- **Nothing is installed or changed on it.** The WSL starts the PowerShell that Windows already has, over a second connection of your own `ssh`, and it ends with that connection.
+- **It costs more than the WSL**, so it is only for who asks for it. On a desktop with 16 threads that PowerShell takes about 150 MB of memory. With no panel open it uses the processor for 0.2 seconds in every minute, and with one that reads every 2 seconds, for 0.8. On this computer there is one more `ssh`, of some 9 MB.
+- **If it cannot be read, its WSL goes on as it was**, and the line of that Windows says why: the WSL does not let Windows programs start (`[interop]` in its `/etc/wsl.conf`), the drive `C:` is not at `/mnt/c`, or PowerShell is not allowed there. When the WSL cannot be read either, the reason is that of the WSL.
+- **One computer is there only once.** If that Windows is this computer, or is paired and has the plugin, it goes on being that one, and the option of the WSL says so. One that is paired without the plugin is not recognised, and is there twice.
+- **Taking it out forgets it**, with the name you gave it and what it had moved each day. So does removing its WSL.
 
 [src/ssh-scripts.ts](../src/ssh-scripts.ts) is the script, and [src/programs.ts](../src/programs.ts) lists what it runs on the host.

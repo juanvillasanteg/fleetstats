@@ -206,8 +206,7 @@ export type PollerDeps = {
   maxConcurrent?: number
   maxProbes?: number
   timeoutMs?: number
-  /** True while slow-mode results would go unused (background monitoring off, or no status bar):
-   *  no CLI calls then until a panel heartbeats. */
+  /** True while slow-mode results would go unused, with no status bar: no CLI calls then until a panel heartbeats. */
   idleWhenSlow?: () => boolean
   /** The Windows of a WSL, `id`, turns out to be `twin`, which is there by itself too. */
   onTwin?: (id: string, twin: string) => void
@@ -1576,7 +1575,7 @@ export class FleetPoller {
   private demote(slot: Slot, now: number): void {
     // `slot.state` is still merged from the fresh beacon: it holds the last own reading. Whether
     // the machine stopped answering, only its readings stopped, or this desktop merely has not
-    // asked (it slept, or reads nothing with no panel open and background monitoring off) is
+    // asked (it slept, or reads nothing with no panel open and no status bar) is
     // known once the next call to it ends: decided then (settleLost).
     if (slot.state.memory?.source === 'beacon' && !slot.lost) slot.lostPending ??= slot.state
     slot.beaconFresh = false

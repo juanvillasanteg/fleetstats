@@ -39,9 +39,11 @@ async function main(): Promise<void> {
     check(missing.length === 0, `${text}: all it links to is there${missing.length ? `, but for ${missing.join(' and ')}` : ''}`)
   }
 
+  // It finds no Orca, for the one that may be open here to be asked nothing.
+  Object.assign(process.env, { HOME: path.resolve('nowhere'), PATH: '', ORCA_APP_RESOURCES_PATH: '' })
   const { mockHost, mountWorker } = await import('orca/testing')
   const module = await import(pathToFileURL(path.resolve('src/worker.ts')).href)
-  worker = await mountWorker(module, { host: mockHost({ settings: { cliPath: path.resolve('nowhere/orca') } }) })
+  worker = await mountWorker(module, { host: mockHost() })
   const { machines } = await worker.request('fleet.snapshot')
   check(machines.length === 1, `the worker: it starts, and has this computer alone (${machines.length} hosts)`)
   check(worker.refusals.length === 0, `the worker: Orca refuses nothing it asks for (${worker.refusals.map(({ method, code }) => `${method}: ${code}`).join(', ') || 'nothing'})`)
