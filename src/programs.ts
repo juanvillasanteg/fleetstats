@@ -364,8 +364,8 @@ type HostScript = {
 export const OVER_SSH: readonly HostScript[] = [
   {
     on: 'Linux',
-    uses: ['/bin/sh', '/usr/bin/env', '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe', 'awk', 'cat', 'df', 'grep', 'ip', 'ls', 'lscpu', 'readlink', 'sleep', 'timeout', 'uname'],
-    why: "The same figures as on this computer when it runs Linux, from the same files: `grep` and `awk` read them, `ip` says its local addresses, only while the panel shows them, `ls` says whose a process is and the name of what it runs (`readlink` that name, with BusyBox), `df` how full a disk is, `lscpu` the name of an ARM processor, and `sleep` counts the time after which the script ends by itself. PowerShell only in WSL, where `cat` hears what it still says once it is told to end, and `timeout` how long it takes. It can also be asked for the programs of Linux and WSL above, and for no other."
+    uses: ['/bin/sh', '/usr/bin/env', '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe', 'awk', 'cat', 'df', 'grep', 'ip', 'ls', 'lscpu', 'readlink', 'sleep', 'uname'],
+    why: "The same figures as on this computer when it runs Linux, from the same files: `grep` and `awk` read them, `ip` says its local addresses, only while the panel shows them, `ls` says whose a process is and the name of what it runs (`readlink` that name, with BusyBox), `df` how full a disk is, `lscpu` the name of an ARM processor, and `sleep` counts the time after which the script ends by itself. PowerShell only in WSL, where `cat` hears what it still says once it is told to end, and `sleep` counts how long it takes. It can also be asked for the programs of Linux and WSL above, and for no other."
   },
   {
     on: 'a WSL of this Windows',
@@ -375,7 +375,7 @@ export const OVER_SSH: readonly HostScript[] = [
   {
     on: 'the Windows of a WSL',
     // In a connection of its own, and only once you have asked for the Windows of that WSL too.
-    uses: ['/bin/sh', '/usr/bin/env', '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe', 'cat', 'grep', 'sleep', 'timeout', 'uname'],
+    uses: ['/bin/sh', '/usr/bin/env', '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe', 'cat', 'grep', 'sleep', 'uname'],
     helper: [
       'New-Object', 'Where-Object', 'ForEach-Object', 'ConvertTo-Json', 'Add-Type', 'Get-CimInstance', 'New-CimInstance', 'Invoke-CimMethod', 'Win32_Volume', 'Win32_VideoController', 'Win32_PnPEntity', 'GetDeviceProperties',
       'System.Diagnostics.PerformanceCounter', 'System.Diagnostics.PerformanceCounterCategory', 'System.Diagnostics.CounterSampleCalculator', 'System.Diagnostics.Process',
@@ -385,7 +385,7 @@ export const OVER_SSH: readonly HostScript[] = [
       // What Node says of a Windows by itself, and what that computer is.
       'Microsoft.VisualBasic.Devices.ComputerInfo', 'System.Diagnostics.Stopwatch', 'Environment', 'GSA1_ACPIMethod', 'ZFCGetCurrentTemp', 'Win32_OperatingSystem', 'Win32_PhysicalMemory', 'Win32_PhysicalMemoryArray'
     ],
-    why: "The same PowerShell as on this computer when it runs Windows, started by the WSL, with the same questions and some more: its memory, how long it has been on and how busy its processors are, its name, and what computer it is. `grep` looks whether the WSL can start the programs of its Windows, `cat` hands on what that PowerShell says and `timeout` counts how long it takes to end. That PowerShell starts nothing and writes nothing there, and ends with the connection. It is asked for no other program."
+    why: "The same PowerShell as on this computer when it runs Windows, started by the WSL, with the same questions and some more: its memory, how long it has been on and how busy its processors are, its name, and what computer it is. `grep` looks whether the WSL can start the programs of its Windows, `cat` hands on what that PowerShell says and `sleep` counts how long it takes to end. That PowerShell starts nothing and writes nothing there, and ends with the connection. It is asked for no other program."
   },
   {
     on: 'Mac',

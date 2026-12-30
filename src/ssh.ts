@@ -717,9 +717,13 @@ export class SshReader implements RemoteReader, HostLink {
     return this.connection?.hasSpoken(since) === true
   }
 
+  /** It has been left unanswered twice, and is not asked for a while. */
+  private isHeld(topic: string): boolean {
+    return performance.now() < (this.held.get(topic)?.until ?? 0)
+  }
+
   private async askNow(question: string, { needed = false, topic = question, ...options }: Omit<AskOptions, 'when'> = {}): Promise<Answer | null> {
-    const held = this.held.get(topic)
-    if (!this.connection?.started || (!needed && held && performance.now() < held.until)) return null
+    if (!this.connection?.started || (!needed && this.isHeld(topic))) return null
     try {
       const answer = await this.connection.ask(question, { ...options, topic })
       if (answer) this.held.delete(topic)
@@ -754,8 +758,9 @@ export class SshReader implements RemoteReader, HostLink {
     if (this.windows?.isWell) return this.windows.tell(question)
     if (this.helperLostAt !== null) return null
     if (this.lends && !this.hasPowerShell) {
-      // Its shell would wait for the one of before to end, with all that a reading asks behind.
-      if (this.ending) return null
+      // Its shell would wait for the one of before to end, with all that a reading asks behind. And one that is not told to
+      // start would never say that it has ended.
+      if (this.ending || this.isHeld('windows on')) return null
       this.hasPowerShell = true
       void this.askNow('windows on')
     }

@@ -406,6 +406,34 @@ describe('there is one PowerShell there, once it has answered', () => {
     it.close()
   }))
 
+  test('one that the WSL is not told to start, because that was left unanswered, is not waited for to end', () => inStoppedTime(async (time) => {
+    const from = computer({ refuses: 'Connection closed by 192.0.2.7 port 22' })
+    const usual = from.pc.wsl
+    from.pc.wsl = (question) => (question === 'windows on' ? null : usual(question))
+    const wsl = sshReader(TO, null, { start: from.start }) as SshReader
+    const read = (): Promise<unknown> => time.through(wsl.read(true, onScreen()).catch(() => undefined))
+    const ask = (): Promise<string | null> => time.through(wsl.askHelper('temp', 1_000))
+    // Twice, and then not for a while.
+    for (let i = 0; i < 2; i += 1) {
+      await read()
+      await ask()
+      await time.pass(PATIENCE.stuckMs)
+    }
+    from.pc.wsl = usual
+    await read()
+    assert.equal(await ask(), null)
+    // Its Windows answers, and goes.
+    wsl.handOver()
+    // It is read all the time, or the connection would end and all begin anew.
+    for (let passed = 0; passed <= PATIENCE.holdMs; passed += 30_000) {
+      await read()
+      await time.pass(30_000)
+    }
+    assert.equal(from.connections.length, 3)
+    assert.match(String(await ask()), /^cpu 61/)
+    wsl.close()
+  }))
+
   test('one that the WSL cannot be told to end goes with its connection', () => inStoppedTime(async (time) => {
     const from = computer({ refuses: 'Connection closed by 192.0.2.7 port 22' })
     const it = both(from)

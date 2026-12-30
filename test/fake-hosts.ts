@@ -295,6 +295,7 @@ export function computer(options: { wsl?: Answers; windows?: Answers; starts?: n
       }
       if (connections[opened.indexOf(ssh)] === undefined) connections[opened.indexOf(ssh)] = whose = script.includes('function FmOs') ? 'windows' : 'wsl'
       if (question === 'windows on') {
+        if (whose === 'wsl' && pc.wsl(question) === null) return new Promise(() => undefined)
         return ending.then(() => {
           answer('')
           if (pc.cannot) return frame('none')

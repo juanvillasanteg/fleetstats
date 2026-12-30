@@ -121,7 +121,7 @@ function script(before: string, answers: string, around: string): string {
   return `
 exec 2>/dev/null 3>&1 6<&0 </dev/null
 unset IFS
-# For the programs that start others too, as \`timeout\`.
+# For what it starts too.
 export PATH=${PROGRAMS_PATH}
 s= me= job= dog= top= told= busy=1
 ${before.trim()}
@@ -241,8 +241,14 @@ finish() {
   last & end=$!
 }
 last() {
-  # It can close what it says and go on. That it is over is seen a moment after, once the script has heard it.
-  timeout -s KILL ${LAST_SECONDS} /bin/sh -c 'cat; while kill -0 "$0"; do sleep 0.1 || sleep 1; done' "$ps" <&8 >/dev/null || kill -9 "$ps"
+  cat <&8 >/dev/null &
+  i=0
+  # Until it is over, and not what it says: it can close that and go on. Not every \`sleep\` knows of less than a second.
+  while kill -0 "$ps"; do
+    [ $i -lt ${LAST_SECONDS * 10} ] || { kill -9 "$ps"; break; }
+    if sleep 0.1; then i=$((i + 1)); else sleep 1; i=$((i + 10)); fi
+  done
+  wait "$!"
 }
 leave() {
   [ "$ps" ] || return 0

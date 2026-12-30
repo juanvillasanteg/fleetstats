@@ -103,7 +103,7 @@ after(() => rmSync(folder, { recursive: true, force: true }))
 const POWERSHELL = path.join(folder, 'powershell.exe')
 if (SHELLS.length > 0) writeFileSync(POWERSHELL, '#!/bin/sh\nwhile read -r q; do\ncase $q in end) exit ;; hang) exec sleep 600 ;; long) head -c 200000 /dev/zero | tr "\\0" x ;; esac\nprintf "%s of $#\\r\\n" "$q"\ndone\n', { mode: 0o755 })
 /** With it there, in a WSL that starts the programs of Windows. It has `lasts` seconds to end. */
-const withPowerShell = (lasts = 0.2) => (all: string): string => all.replaceAll(WSL_POWERSHELL_PATH, POWERSHELL).replaceAll('/proc/sys/fs/binfmt_misc/register', '/nowhere').replace(`KILL ${LAST_SECONDS} `, `KILL ${lasts} `)
+const withPowerShell = (lasts = 0.2) => (all: string): string => all.replaceAll(WSL_POWERSHELL_PATH, POWERSHELL).replaceAll('/proc/sys/fs/binfmt_misc/register', '/nowhere').replace(`-lt ${LAST_SECONDS * 10} `, `-lt ${lasts * 10} `)
 /** What counts its time looks at it every `seconds`, and ends it after `times`. */
 const paced = (seconds: number, times = STAY_SECONDS / CHECK_SECONDS) => (all: string): string => {
   const limit = `-lt ${STAY_SECONDS / CHECK_SECONDS} `
@@ -476,16 +476,52 @@ if (SHELLS.length > 0) {
     }
   })
 
-  // As in NixOS. The shell finds them by itself, but not a program that has to start another.
-  if (!mac) test('and so it does where the programs are only in a place that the script knows', async () => {
-    const place = mkdtempSync(path.join(folder, 'programs-'))
-    symlinkSync('/bin/cat', path.join(place, 'its-cat'))
-    const change = (all: string): string => `PATH=$PATH:${place}\n${all.replaceAll('/run/current-system/sw/bin', place).replaceAll(/\bcat\b/g, 'its-cat')}`
+  // `timeout` is not the same in every BusyBox, nor does every `sleep` know of less than a second.
+  if (!mac) test('and so it does whatever the programs of the host can do', async () => {
+    const change = (all: string): string => `timeout() { return 127; }\nsleep() { case $1 in *.*) return 1 ;; esac; command sleep "$1"; }\n${all}`
     const tried = toEnd('while read -r q; do :; done\nsleep 0.5\necho itself >>"$0.said"', { change })
     try {
       await started(tried)
       for (const { tell } of tried) tell()
       assert.deepEqual(await killed(tried), [])
+    } finally {
+      for (const { talk } of tried) talk.end()
+    }
+  })
+
+  // As in NixOS, where they are in none of the usual places.
+  if (!mac) test('what it starts finds its programs where the script does', async () => {
+    const place = mkdtempSync(path.join(folder, 'programs-'))
+    symlinkSync('/bin/cat', path.join(place, 'its-cat'))
+    const tried = toEnd('its-cat /dev/null && echo itself >>"$0.said"', { change: (all) => all.replaceAll('/run/current-system/sw/bin', place) })
+    try {
+      await started(tried)
+      assert.deepEqual(await killed(tried), [])
+    } finally {
+      for (const { talk } of tried) talk.end()
+    }
+  })
+
+  // By then their numbers can be anybody's.
+  if (!mac) test('once PowerShell has ended by itself, no signal goes to it nor to who handed on what it said', async () => {
+    const tried = SHELLS.map(({ file, sh }, i) => {
+      const log = path.join(folder, `signals-${i}`)
+      writeFileSync(log, '')
+      const talk = new Talk(sh, linuxScript(true), (all) => withPowerShell()(all).replace('unset IFS\n', () => `unset IFS\nkill() { echo "$ps $ear: $*" >>${log}; command kill "$@"; }\n`))
+      return { file, talk, signals: () => readFileSync(log, 'utf8').split('\n').slice(0, -1) }
+    })
+    try {
+      await Promise.all(tried.map(async ({ file, talk, signals }) => {
+        await talk.ask('windows on', 'helper end')
+        assert.ok(await until(() => endings(talk) === 1), talk.said)
+        const [numbers, before] = [signals().map((line) => /^(\d+) (\d+):/.exec(line)).find(Boolean)!.slice(1), signals().length]
+        // Some shells only know that one of theirs has ended once they have waited for another.
+        for (let i = 0; i < 50 && !signals().slice(before).some((line) => line.startsWith(' :')); i += 1) await talk.ask('df /')
+        const forgotten = signals().length
+        talk.child.stdin!.end()
+        assert.ok(await until(() => talk.over !== null))
+        assert.deepEqual(signals().slice(forgotten).filter((line) => numbers.some((number) => line.endsWith(` ${number}`))), [], file)
+      }))
     } finally {
       for (const { talk } of tried) talk.end()
     }
@@ -644,7 +680,7 @@ if (SHELLS.length > 0) {
     for (const text of [linuxScript(true), guestScript(), windowsScript([]), MAC_SCRIPT]) {
       const kills = [...text.matchAll(/\bkill\b(.*?)(?:;|'| \|\||$)/gm)].map((found) => found[1]!.trim())
       assert.ok(kills.length > 5)
-      for (const what of kills) assert.match(what, /^(-9 |-0 )?"\$(dog|old|job|top|!|me|ps|ear|0)"$/)
+      for (const what of kills) assert.match(what, /^(-9 |-0 )?"\$(dog|old|job|top|!|me|ps|ear)"$/)
       assert.ok(text.includes('\ns= me= job= dog= top= told= busy=1\n'))
       assert.equal(text.includes('\nps= ear= end=\n'), text.includes('powershell.exe'))
     }

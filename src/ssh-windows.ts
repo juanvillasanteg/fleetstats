@@ -21,10 +21,11 @@
 // carried for 70 s (SYSTEM_MAX_AGE), and its temperature may have been 30 s old by then: nothing of it goes missing. The
 // same each time that this one is tried again.
 //
-// So the two readers have two PowerShells there only for as long as one takes to give its first answer: some 1 s each time
-// that this connects. One that never starts is given up on after 20 s, or 30 where one before it did not start either; and
-// one that starts and then says nothing, 20 s after that. There can be others: of a connection that the person tests, of
-// another WSL on the same Windows, or that of before the network was cut, which goes on for STAY_SECONDS.
+// So the two readers have two PowerShells there only for as long as one takes to give its first answer and the other to
+// end: some 1 s each time that this connects, and LAST_SECONDS more if that other hangs. One that never starts is given up
+// on after 20 s, or 30 where one before it did not start either; and one that starts and then says nothing, 20 s after
+// that. There can be others: of a connection that the person tests, of another WSL on the same Windows, or that of before
+// the network was cut, which goes on for STAY_SECONDS.
 //
 // The other way round, `nvidia-smi` is run only by the WSL, and what it says of each GPU is for its Windows too (`hear`).
 // When the WSL cannot ask, or does not because it is on battery, its Windows has no such figures.
