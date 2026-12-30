@@ -17,10 +17,10 @@ import { CORE_MINUTES, GPU_MINUTES, MINUTES, pastKeeper, type Past, type PastKee
 import { openLink } from '../data/links.ts'
 import { loadPrefs, savePrefs, storeOf, type Place, type Prefs } from '../data/prefs.ts'
 import { sshLine, type Done, type SshLine } from '../data/ssh.ts'
-import { comingOf, lastOf, withRoom, type Computer, type Room } from '../model/coming.ts'
+import { awaitedShape, comingOf, lastOf, withRoom, type Computer, type Room } from '../model/coming.ts'
 import { isOnBattery, isSaving, paceFor } from '../model/energy.ts'
-import { computersOf, foldsOf, isInLine, reordered, turnedAll, turnedOne, type Fleet, type Machine } from '../model/fleet.ts'
-import { cardOf, type Card, type Part } from '../model/host.ts'
+import { beginsOf, computersOf, foldsOf, isInLine, reordered, turnedAll, turnedOne, type Fleet, type Machine } from '../model/fleet.ts'
+import { cardOf, shapeOf, type Card, type Part, type Shape } from '../model/host.ts'
 import { lineOf, type Line } from '../model/line.ts'
 import { moreOf, type More } from '../model/add.ts'
 import { awaitedOf, isKnown, isListed, isWaiting, noticeOf, type Notice } from '../model/notice.ts'
@@ -44,8 +44,9 @@ const PROCESSES_MS = 1_000
 /** For how many times that it would have been asked for a list of processes is still taken for how the host is. */
 const LIST_TIMES = 3
 
-/** A host as its card shows it and, while it is in one line, as that says it. */
-export type Shown = { id: string; card: Card; line: Line | null }
+/** A host as its card shows it and, while it is in one line, as that says it. `shape`: what there is of it or, on its way,
+ *  what there will be. */
+export type Shown = { id: string; card: Card; shape: Shape; line: Line | null }
 /** The hosts by their computers, with room for those that are still to come, what is said over them and of these, and the
  *  time the graphs end at and cover. `whole`: all have come. `folds`: what the button for all of them does (foldsOf).
  *  `adds`: another can be added after them. `soon`: only its room is there while they are on their way, for the cards not
@@ -142,7 +143,8 @@ export class Panel {
   wait = new Wait().begin({ limited: false })
   #waiting = $derived(this.wait.age !== null && isWaiting(this.view))
   /** How many hosts are still on their way. */
-  coming = $derived(this.#waiting ? comingOf(this.view, this.prefs.last) : 0)
+  #toCome = $derived(this.#waiting ? comingOf(this.view, this.prefs.last) : [])
+  coming = $derived(this.#toCome.length)
   /** What is said of them to who cannot see their empty cards. */
   awaited = $derived(awaitedOf(this.view))
   /** For the first readings of each host that has none. */
@@ -278,25 +280,28 @@ export class Panel {
     if (this.still) return this.#drawn
     const there = this.#computers.map((machines) => ({ id: machines[0]!.id, hosts: machines.map((machine) => this.#shown(machine)) }))
     const said = this.coming && this.wait.age === 'late' ? this.awaited : ''
-    const computers = this.coming ? withRoom(there, this.prefs.last, this.wait.age) : there
+    const computers = this.coming ? withRoom(there, this.prefs.last, this.#turned, this.wait.age) : there
     const count = computers.reduce((sum, { hosts }) => sum + hosts.length, 0)
     const adds = this.known || (this.#waiting && count) ? { alone: count === 1 && !this.#ready?.omitted, soon: !this.known } : null
-    this.#drawn = { computers, whole: !this.coming, folds: foldsOf(this.machines, this.#turned), adds, notice: this.coming ? null : noticeOf(this.view), said, now: this.now, period: this.#period }
+    this.#drawn = { computers, whole: !this.coming, folds: foldsOf(this.#hosts, this.#turned), adds, notice: this.coming ? null : noticeOf(this.view), said, now: this.now, period: this.#period }
     return this.#drawn
   })
 
   #shown(machine: Machine): Shown {
     const card = cardOf(machine, this.fleet, this.#waits.get(machine.id)?.age)
-    return { id: machine.id, card, line: isInLine(machine, this.#turned) ? lineOf(card) : null }
+    const shape = card.coming && !card.live ? awaitedShape(this.prefs.last, machine.id) : shapeOf(card)
+    return { id: machine.id, card, shape, line: isInLine(beginsOf(machine), this.#turned) ? lineOf(card) : null }
   }
 
+  /** Those that are still to come too: the button for all of them does it to their rooms, and so to them. */
+  #hosts = $derived([...this.machines.map(beginsOf), ...this.#toCome])
   /** Opens a host that is in one line, or puts it in one. */
   turn(id: string): void {
     this.#keepTurned(turnedOne(this.#turned, id))
   }
   /** Does what the button for all of them says. */
   turnAll(): void {
-    this.#keepTurned(turnedAll(this.machines, this.#turned))
+    this.#keepTurned(turnedAll(this.#hosts, this.#turned))
   }
   #keepTurned(turned: string[]): void {
     this.choose({ turned })
@@ -304,7 +309,9 @@ export class Panel {
   }
   /** Keeps how the hosts are, for as many to be waited for the next time, each where it is and as tall as it is. */
   #remember(): void {
-    const last = lastOf(this.#computers, this.#turned)
+    // By what is drawn, which is as it was while something covers it: that is not worked out again for this.
+    const shapes = new Map([...this.prefs.last.flat(), ...this.overview.computers.flatMap(({ hosts }) => hosts)].map(({ id, shape }) => [id, shape ?? 'graphs']))
+    const last = lastOf(this.#computers, shapes)
     if (JSON.stringify(last) !== JSON.stringify(this.prefs.last)) this.choose({ last })
   }
 

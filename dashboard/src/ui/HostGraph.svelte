@@ -43,7 +43,7 @@
   .short { display: none; }
   .figure { font-size: 17px; line-height: 21px; letter-spacing: -.02em; white-space: nowrap; }
   .figure small { font-weight: 500; letter-spacing: 0; margin-left: 2px; }
-  .area { flex: 1 1 64px; min-height: 64px; max-height: 120px; }
+  .area { flex: none; height: var(--graph); }
   .note { flex: none; margin-top: 3px; min-height: 15px; font-size: 11px; line-height: 15px; color: var(--muted); }
   @media (max-width: 350px) {
     .name { font-size: 11px; }

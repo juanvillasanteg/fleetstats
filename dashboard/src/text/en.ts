@@ -214,7 +214,7 @@ export const en = {
   // Over the rows that go together
   'settings.readings': 'Readings',
   'settings.alerts': 'Alerts',
-  'settings.units': 'Language and units',
+  'settings.units': 'Units',
   'settings.about': 'About',
   'settings.style': 'Graph style',
   'settings.style.lines': 'Lines',
@@ -288,10 +288,6 @@ export const en = {
   'settings.memoryAlerts.name': 'Alert: memory running low',
   'settings.diskAlerts': 'Disk nearly full',
   'settings.diskAlerts.name': 'Alert: disk nearly full',
-  'settings.language': 'Language',
-  'settings.language.auto': 'Same as Orca',
-  // Beside it, while the panel has only one
-  'settings.language.of': 'Only status bar and alerts, for now',
   'settings.limits': 'Limits',
   // In the row that opens them, once one of them is not as it comes
   'settings.limits.changed': 'Changed',

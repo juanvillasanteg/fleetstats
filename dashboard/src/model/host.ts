@@ -257,10 +257,13 @@ export function cardOf(machine: Machine, fleet: Fleet, coming: Age | null = null
   }
 }
 
-/** What there is of a host that is whole, which says how tall it can be: its graphs, or the room for them, with figures under
- *  them, with none or with how to see more of it; or only a few words. */
-export function shapeOf({ live, coming, facts, ways }: Card): 'graphs' | 'short' | 'offered' | 'words' {
-  if (!live) return coming ? 'graphs' : 'words'
+/** What there is of a host that is whole, which says how tall it is: its graphs with figures under them, with none or with how
+ *  to see more of it; or only how it is. What was last read of one that is off goes under that, and is not counted: it is not
+ *  known as the worker starts, which is when there is a room to see. */
+export const SHAPES = ['graphs', 'short', 'offered', 'words'] as const
+export type Shape = (typeof SHAPES)[number]
+export function shapeOf({ live, facts, ways }: Card): Shape {
+  if (!live) return 'words'
   return facts.length ? 'graphs' : ways.length ? 'offered' : 'short'
 }
 

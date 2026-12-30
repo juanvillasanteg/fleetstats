@@ -3,7 +3,7 @@
 import type { Look, Style } from '../charts/plan.ts'
 import { SAVINGS, type Saving } from '../model/energy.ts'
 import { HOSTS_MAX } from '../model/fleet.ts'
-import { PARTS, type Part } from '../model/host.ts'
+import { PARTS, SHAPES, type Part, type Shape } from '../model/host.ts'
 import { SCALES, SORTS, type Scale, type Sort } from '../model/processes.ts'
 
 export const STYLES = ['lines', 'bars', 'pixels'] as const satisfies readonly Style[]
@@ -50,8 +50,9 @@ export type Prefs = {
   panel: Place | null
 }
 export type Place = { host: string; part: Part }
-/** The hosts by the computer that they are of, as they went on the overview, and which were in one line. */
-export type Last = { id: string; line?: true }[][]
+/** The hosts by the computer that they are of, as they went on the overview, which only came with another and what there was of
+ *  each one, but for those that had all of it. */
+export type Last = { id: string; hangs?: true; shape?: Shape }[][]
 
 export const lookOf = ({ style, colors, peaks }: Pick<Prefs, 'style' | 'colors' | 'peaks'>): Look => ({ style, heat: BY_HEIGHT.has(colors), peaks: peaks && style === 'bars' })
 
@@ -82,9 +83,10 @@ function read(store: Store | null): Record<string, unknown> {
 }
 
 const one = <T>(choices: readonly T[], value: unknown, fallback: T): T => (choices.includes(value as T) ? (value as T) : fallback)
-const isHost = (value: unknown): value is { id: string; line?: unknown } => typeof (value as { id?: unknown } | null)?.id === 'string'
+const isHost = (value: unknown): value is { id: string; hangs?: unknown; shape?: unknown } => typeof (value as { id?: unknown } | null)?.id === 'string'
+const isShape = (value: unknown): value is Shape => SHAPES.includes(value as Shape)
 function lastOf(value: unknown): Last {
-  const computers = (Array.isArray(value) ? value : []).slice(0, HOSTS_MAX).map((hosts) => (Array.isArray(hosts) ? hosts.filter(isHost).map(({ id, line }) => ({ id, ...(line === true && { line: true as const }) })) : []))
+  const computers = (Array.isArray(value) ? value : []).slice(0, HOSTS_MAX).map((hosts) => (Array.isArray(hosts) ? hosts.filter(isHost).map(({ id, hangs, shape }) => ({ id, ...(hangs === true && { hangs: true as const }), ...(isShape(shape) && { shape }) })) : []))
   const known = computers.filter((hosts) => hosts.length)
   return known.length ? known : HERE
 }

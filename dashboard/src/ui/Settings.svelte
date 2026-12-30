@@ -2,7 +2,6 @@
      is a section with a page of its own (SettingsSection.svelte), whose row says what is chosen now. One more setting is
      one more row here, or one more card there. -->
 <script lang="ts">
-  import { LANGUAGES } from '../../../src/locales/names.ts'
   import { RATES } from '../data/prefs.ts'
   import { SAVING_MS, SAVINGS } from '../model/energy.ts'
   import { SCALES } from '../model/processes.ts'
@@ -19,12 +18,11 @@
 
   let { panel }: { panel: Panel } = $props()
   const { rate, saving, scale } = $derived(panel.prefs)
-  const { memoryAlerts, diskAlerts, language } = $derived(panel.kept)
+  const { memoryAlerts, diskAlerts } = $derived(panel.kept)
 
   const ICONS: Record<Section, IconName> = { hosts: 'host', statusBar: 'gauge', appearance: 'bars', limits: 'warning', advanced: 'sliders' }
   const chosen = $derived(chosenIn(panel))
 
-  const languages = [{ value: 'auto' as const, text: say('settings.language.auto') }, ...(Object.keys(LANGUAGES) as (keyof typeof LANGUAGES)[]).map((value) => ({ value, text: LANGUAGES[value] }))]
   const isFast = (rate: number): boolean => rate < 1_000
   const rates = RATES.map((value) => ({ value: value as number, text: pace(value), label: say('settings.rate.every', { time: pace(value) }), why: isFast(value) ? say('settings.rate.fast.why') : undefined }))
   const savings = SAVINGS.map((value) => ({ value, text: say(`settings.saving.${value}`), why: value === 'never' ? undefined : say(`settings.saving.${value}.why`, { time: pace(SAVING_MS) }) }))
@@ -64,7 +62,6 @@
   <Group title={say('settings.units')}>
     <RowChoice icon="temperature" title={say('settings.unit')} options={units} value={panel.fahrenheit} onpick={(fahrenheit) => panel.keep({ fahrenheit })} />
     <RowChoice icon="processes" title={say('settings.scale')} options={scales} long value={scale} onpick={(scale) => panel.choose({ scale })} />
-    <RowChoice icon="browser" title={say('settings.language')} options={languages} value={language ?? null} onpick={(language) => panel.keep({ language })} aside={{ icon: 'gauge', text: say('settings.language.of'), why: '' }} />
   </Group>
   <Group title={say('settings.about')}>
     <Row icon="bug" title={say('settings.report')} onclick={() => visit(panel.report)} />

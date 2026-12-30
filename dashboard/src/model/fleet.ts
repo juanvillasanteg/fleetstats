@@ -57,9 +57,11 @@ export const throughOf = <M extends Placed>(machine: Placed, machines: readonly 
 /** Whether the person has added it, and it does not only come with another one: that is a Windows read through its WSL. */
 export const isAdded = ({ ssh }: Pick<MachineView, 'ssh'>): boolean => ssh?.wsl === undefined
 
-/** Whether it is in one line on the overview. What the person has added begins open there, and what only comes with it in
- *  one line, until they turn it (`turned`: the ids of those). */
-export const isInLine = (machine: Pick<MachineView, 'id' | 'ssh'>, turned: readonly string[]): boolean => turned.includes(machine.id) === isAdded(machine)
+/** A host as it begins on the overview: open, or in one line if it only comes with another (`hangs`). */
+export type Begins = { id: string; hangs?: boolean }
+export const beginsOf = (machine: Pick<MachineView, 'id' | 'ssh'>): Begins => ({ id: machine.id, hangs: !isAdded(machine) })
+/** Whether it is in one line there: as it begins, until the person turns it (`turned`: the ids of those). */
+export const isInLine = ({ id, hangs = false }: Begins, turned: readonly string[]): boolean => turned.includes(id) !== hangs
 
 /** Of how many hosts something is kept: Orca has up to 64, as many can be read over SSH and each may bring its Windows. */
 export const HOSTS_MAX = 200
@@ -68,15 +70,15 @@ export const turnedOne = (turned: readonly string[], id: string): string[] => (t
 
 /** What one button does to all of them: it puts them in one line or, once there is none open, opens those that the person
  *  has added. Null when there are not several of these. */
-export function foldsOf(machines: readonly Pick<MachineView, 'id' | 'ssh'>[], turned: readonly string[]): 'close' | 'open' | null {
-  if (machines.filter(isAdded).length < 2) return null
-  return machines.every((machine) => isInLine(machine, turned)) ? 'open' : 'close'
+export function foldsOf(hosts: readonly Begins[], turned: readonly string[]): 'close' | 'open' | null {
+  if (hosts.filter(({ hangs }) => !hangs).length < 2) return null
+  return hosts.every((host) => isInLine(host, turned)) ? 'open' : 'close'
 }
 /** `turned` once it has done that. What only comes with another is in one line after both, as it begins. */
-export function turnedAll(machines: readonly Pick<MachineView, 'id' | 'ssh'>[], turned: readonly string[]): string[] {
-  const gone = turned.filter((id) => !machines.some((machine) => machine.id === id))
-  const added = machines.filter(isAdded).map(({ id }) => id)
-  return (foldsOf(machines, turned) === 'open' ? gone : [...gone, ...added]).slice(-HOSTS_MAX)
+export function turnedAll(hosts: readonly Begins[], turned: readonly string[]): string[] {
+  const gone = turned.filter((id) => !hosts.some((host) => host.id === id))
+  const added = hosts.filter(({ hangs }) => !hangs).map(({ id }) => id)
+  return (foldsOf(hosts, turned) === 'open' ? gone : [...gone, ...added]).slice(-HOSTS_MAX)
 }
 
 /** Whether it is a WSL whose Windows the person has added too: what it reads of the hardware is that computer's, which

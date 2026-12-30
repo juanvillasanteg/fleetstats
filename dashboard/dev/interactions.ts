@@ -322,6 +322,9 @@ const coming = (page: Page): Promise<[seen: number, moving: number]> =>
   })
 /** The hosts of the last time, whole, each computer with its own. */
 const were = (...computers: string[]): { id: string }[][] => computers.map((ids) => ids.split(' ').map((id) => ({ id })))
+/** How high a graph of the overview is, px, and how high those that are there are. */
+const GRAPH = 90
+const graphsOf = (page: Page): Promise<number[]> => page.locator('.host .area').evaluateAll((all) => all.map((area) => area.getBoundingClientRect().height))
 /** The panel with a worker that starts at `wait` seconds of a clock that is stopped, for as many hosts
  *  as there were the last time, with something open since then. */
 const starting = (wait: number | 'always', open: object = {}): Shown => ({ live: false, clock: 'stopped', wait, prefs: { [PREFS]: { last: were('local wsl', 'linux-amd'), ...open } } })
@@ -796,10 +799,10 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         [null, 'Hosts: host', 'Status bar: gauge', 'Appearance: bars', 'Limits: warning', 'Advanced: sliders'],
         ['Readings', 'Refresh every: uptime', 'Save energy: leaf'],
         ['Alerts', 'Memory running low: memory', 'Disk nearly full: disk'],
-        ['Language and units', 'Temperatures: temperature', 'CPU of each process: processes', 'Language: browser'],
+        ['Units', 'Temperatures: temperature', 'CPU of each process: processes'],
         ['About', 'Report a problem: bug', 'Star on GitHub: star']
       ])
-      for (const name of ['Readings', 'Alerts', 'Language and units', 'About']) assert.equal(await page.getByRole('group', { name, exact: true }).getByRole('heading', { name, exact: true }).count(), 1, name)
+      for (const name of ['Readings', 'Alerts', 'Units', 'About']) assert.equal(await page.getByRole('group', { name, exact: true }).getByRole('heading', { name, exact: true }).count(), 1, name)
       const greys = await page.locator('[data-layer="settings"] :is(.row > .icon:first-child, [role=group] > h2)').evaluateAll((all) => [...new Set(all.map((one) => getComputedStyle(one).color))])
       assert.deepEqual(greys, [await ink(page.locator('[data-layer="settings"] .now').first())])
       // In sight it goes by the title over it, and by itself it says what it is.
@@ -852,18 +855,13 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await settings.locator('[aria-pressed="true"]', { hasText: '°F' }).waitFor()
     }))
 
-  test('the language is one of those that the status bar and the alerts have, which it says that it is of, and is as Orca until it is chosen', () =>
-    on({ live: false }, async (page) => {
+  test('the language of the status bar and the alerts is not chosen here while the panel has only one, and what was chosen is kept', () =>
+    on({ live: false, settings: { language: 'es' } }, async (page) => {
       await pressSettings(page)
-      const all = ['Same as Orca', 'English', '简体中文', '繁體中文', '한국어', '日本語', 'Español', 'Français', 'Português', 'Русский', 'Türkçe', 'Deutsch']
-      assert.deepEqual(await offered(page, 'Language'), [`${all[0]}, chosen`, ...all.slice(1)])
-      const row = page.locator('[data-layer="settings"] .choice', { has: page.getByRole('button', { name: /^Language: / }) })
-      assert.equal(await seen(row.locator('.what')), 'Language Only status bar and alerts, for now')
-      for (const [name, id] of [['Español', 'es'], ['繁體中文', 'zh-Hant'], ['Same as Orca', 'auto']] as const) {
-        await pick(page, 'Language', name)
-        await isKept(page, 'language', id)
-        assert.deepEqual([await picker(page, 'Language').getAttribute('aria-label'), await page.locator('[data-layer="settings"] h1').innerText()], [`Language: ${name}`, 'Settings'])
-      }
+      assert.equal(await page.locator('[data-layer="settings"]').getByText(/language|Español/i).count(), 0)
+      await page.locator('[data-layer="settings"]').getByRole('group', { name: 'Temperatures' }).getByRole('button', { name: 'Fahrenheit' }).click()
+      await isKept(page, 'fahrenheit', true)
+      await isKept(page, 'language', 'es')
     }))
 
   /** One of the limits: its row, what it says and what Orca has kept of all of them. */
@@ -1205,7 +1203,6 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     'the rate': { open: fromSettings((page) => picker(page, 'Refresh every').click()), from: 'settings', count: 7 },
     'saving energy': { open: fromSettings((page) => picker(page, 'Save energy').click()), from: 'settings', count: 3 },
     'the CPU of each process': { open: fromSettings((page) => picker(page, 'CPU of each process').click()), from: 'settings', count: 2 },
-    'the language': { open: fromSettings((page) => picker(page, 'Language').click()), from: 'settings', count: 12 },
     'how often the others are read': { open: fromSettings((page) => picker(page, 'Read them every').click(), 'Advanced'), from: 'section', count: 6 },
     'the ways to add a computer': { open: fromSettings((page) => adder(page, 'section').click(), 'Hosts'), from: 'section', count: 2 },
     'the title of a host': { open: onHost('Host'), from: 'page', count: 4 },
@@ -1237,22 +1234,20 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   test('a second press of what opens a menu chooses nothing in it, where there is no room for it but over its button', () =>
     on({ live: false }, async (page) => {
       await pressSettings(page)
-      for (const [title, value, height] of [['Refresh every', '2\u00a0s', 300], ['Language', 'Same as Orca', 420]] as const) {
-        await resize(page, 420, height)
-        const button = picker(page, title)
-        await button.scrollIntoViewIfNeeded()
-        const box = (await button.boundingBox())!
-        for (const clickCount of [1, 2]) {
-          await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-          await page.mouse.down({ clickCount })
-          await page.mouse.up({ clickCount })
-          await drawn(page)
-        }
-        const menu = (await page.getByRole('menu').boundingBox())!
-        assert.ok(menu.y < box.y && menu.y + menu.height > box.y + box.height, 'it is over the button')
-        await page.keyboard.press('Escape')
-        assert.equal(await button.getAttribute('aria-label'), `${title}: ${value}`)
+      await resize(page, 420, 300)
+      const button = picker(page, 'Refresh every')
+      await button.scrollIntoViewIfNeeded()
+      const box = (await button.boundingBox())!
+      for (const clickCount of [1, 2]) {
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+        await page.mouse.down({ clickCount })
+        await page.mouse.up({ clickCount })
+        await drawn(page)
       }
+      const menu = (await page.getByRole('menu').boundingBox())!
+      assert.ok(menu.y < box.y && menu.y + menu.height > box.y + box.height, 'it is over the button')
+      await page.keyboard.press('Escape')
+      assert.equal(await button.getAttribute('aria-label'), 'Refresh every: 2\u00a0s')
     }))
 
   /** What makes the settings longer or shorter, and which of the sections it changes. */
@@ -1261,7 +1256,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     'with two hosts in the bar, and a rate that uses more': [having({ settings: { statusBarHosts: [{ id: 'linux-amd' }, { id: 'busiest' }] } }, { rate: 100, colors: 'traffic', scale: 'core' }), ['Status bar', 'Appearance']],
     'saving energy': [having({}, { saving: 'always' }), []],
     'with none in the bar': [{ settings: { statusBarHosts: [] } }, ['Status bar']],
-    'with all that is advanced changed': [{ settings: { backgroundMonitoring: false, beacon: false, cliPath: `/home/${'x'.repeat(90)}/bin/orca-ide`, language: 'zh-Hant', cpuCriticalPercent: 100 } }, ['Limits', 'Advanced']]
+    'with all that is advanced changed': [{ settings: { backgroundMonitoring: false, beacon: false, cliPath: `/home/${'x'.repeat(90)}/bin/orca-ide`, cpuCriticalPercent: 100 } }, ['Limits', 'Advanced']]
   }
   for (const [what, [shown, changes]] of Object.entries(STATES)) for (const isLong of [false, true]) {
     test(`the settings ${what}${isLong ? ', in longer words,' : ' have only what is about FleetStats to scroll to in a panel of 420 by 700, and'} have nothing cut at any width`, () =>
@@ -3324,14 +3319,12 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.deepEqual(await layers(page), ['page'])
     }))
 
-  test('the card with that line is as tall as it has to be: its graphs grow as those of the others, and no more', async () => {
+  test('the card with that line is as tall as it has to be, and its graphs are as high as those of the others', async () => {
     for (const width of [264, 406]) {
       await on({ scene: 'basic', live: false, width, height: 1_000 }, async (page) => {
         await page.evaluate(() => window.fake.change((all) => all.slice(0, 3)))
         await page.locator('.host').nth(3).waitFor({ state: 'detached' })
-        // There is more room than they take. The tallest that a graph may be is 120 px.
-        const plots = await page.locator('.host .plot').evaluateAll((all) => all.map((plot) => plot.clientHeight))
-        assert.ok(plots.length === 7 && plots.every((height) => height >= 118 && height <= 120), `${width}: ${plots}`)
+        assert.deepEqual(await graphsOf(page), Array.from({ length: 7 }, () => GRAPH), `${width}`)
         const [full, basic] = await page.locator('.host').evaluateAll((all) => all.map((card) => card.getBoundingClientRect().height)) as [number, number]
         assert.ok(basic < full, `${basic} and ${full}`)
       })
@@ -7960,7 +7953,6 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }))
 
   test('the hosts come to where their empty cards were, one after another, and nothing moves from its place', async () => {
-    // In 500 px they do not fit, and are as low as they can be. In 800 they share what there is.
     for (const [width, height] of [[406, 1_060], [300, 1_060], [406, 800], [300, 800], [406, 500], [300, 500]] as const) {
       await on({ ...starting(1), width, height }, async (page) => {
         const places = (): Promise<number[][]> => placesOf(page, '[data-layer="overview"] > .head, main > .card')
@@ -8386,7 +8378,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       await page.evaluate(() => window.fake.change((machines) => machines.slice(0, 2)))
       assert.deepEqual((await saved(page)).last, were('local wsl'))
       await page.locator('[data-id="wsl"] .fold').click()
-      assert.deepEqual((await saved(page)).last, [[{ id: 'local' }, { id: 'wsl', line: true }]])
+      assert.deepEqual((await saved(page)).last, [[{ id: 'local' }, { id: 'wsl' }]])
     }))
 
   test('a list of processes has its room before it comes, and says that it is on its way when it takes too long', async () => {
@@ -10001,8 +9993,69 @@ describe('the overview, a card for each computer', { concurrency: AT_ONCE }, () 
       assert.deepEqual(await looksOf(cell(page, 'server', 'cpu')), ['figure bar CPU'])
     }))
 
+  test('every graph is as high in any panel and with any hosts, and opening or folding one changes no other: what is left over is empty, and what does not fit scrolls', async () => {
+    await Promise.all((['one', 'three', 'computers', 'ten', 'basic'] as const).flatMap((scene) => [264, 406].map((width) => on(of(scene, {}, { width, height: 420 }), async (page) => {
+      const left = (): Promise<[under: number, past: number]> => page.locator('[data-layer="overview"] main').evaluate((main) => [main.getBoundingClientRect().bottom - main.lastElementChild!.getBoundingClientRect().bottom, main.scrollHeight - main.clientHeight])
+      const talls = (): Promise<Record<string, number>> => page.locator('.host').evaluateAll((all) => Object.fromEntries(all.map((one) => [(one as HTMLElement).dataset.id!, one.getBoundingClientRect().height])))
+      const before = await talls()
+      const fits = scene === 'one'
+      assert.equal((await left())[1] > 0, !fits, `${scene} in a low panel`)
+      for (const height of [420, 900, 4_000]) {
+        await resize(page, width, height)
+        assert.deepEqual([...new Set(await graphsOf(page))], [GRAPH], `${scene} at ${width} x ${height}`)
+        assert.deepEqual(await talls(), before, `${scene} at ${width} x ${height}`)
+      }
+      const [under, past] = await left()
+      assert.ok(under > 1_000 && past === 0, `${scene}: ${under}`)
+      if (fits) return
+      const [first] = Object.keys(before)
+      await foldOf(page, first!).click()
+      assert.deepEqual(await talls(), { ...before, [first!]: (await talls())[first!] }, `${scene}: with one folded`)
+      assert.ok((await talls())[first!]! < before[first!]!)
+      await foldOf(page, first!).click()
+      assert.deepEqual(await talls(), before)
+    }))))
+  })
+
+  test('the room of a host that is on its way is as tall as that host was: with its graphs, with less than others have, or off', async () => {
+    const shapes = { three: ['graphs'], basic: ['graphs', 'offered'], windows: ['graphs', 'words'], ssh: ['graphs', 'offered', 'short', 'words'] } as const
+    await Promise.all((Object.keys(shapes) as (keyof typeof shapes)[]).flatMap((scene) => [264, 406].map(async (width) => {
+      let last: Prefs['last'] = []
+      await on(of(scene, {}, { width }), async (page) => {
+        await page.locator('.host .plot').first().waitFor()
+        await drawn(page)
+        last = (await saved(page)).last as Prefs['last']
+        const were = new Map(last.flat().map(({ id, shape = 'graphs' }) => [id, shape]))
+        assert.deepEqual([...new Set(were.values())].sort(), shapes[scene], scene)
+        // How tall each is, but for what was last read of one that is off, and the room for one like it.
+        const talls = await page.locator('.host.open').evaluateAll((all, were) => all.map((host) => {
+          const room = document.createElement('div')
+          Object.assign(room.style, { position: 'absolute', height: `var(--${new Map(were).get((host as HTMLElement).dataset.id!)})` })
+          host.append(room)
+          const sizes = [host.getBoundingClientRect().height - (host.querySelector('.how + p')?.getBoundingClientRect().height ?? 0), room.getBoundingClientRect().height]
+          room.remove()
+          return sizes
+        }), [...were])
+        for (const [host, room] of talls) assert.equal(host, room, `${scene} at ${width}: ${talls.join(' ')}`)
+      })
+      // There one passes by being off before it is read.
+      if (scene === 'ssh') return
+      await on(of(scene, { last }, { clock: 'stopped', wait: 1, width, height: 1_060 }), async (page) => {
+        const places = (): Promise<number[][]> => placesOf(page, 'main > .card')
+        await page.clock.runFor(900)
+        const before = await places()
+        assert.equal(await page.locator('.host').count(), 0)
+        for (let ms = 0; ms < 8_000; ms += 500) {
+          await page.clock.runFor(500)
+          assert.deepEqual(await places(), before, `${scene} at ${width}, ${ms} ms, ${await page.locator('.host').count()} hosts`)
+        }
+        assert.deepEqual(await coming(page), [0, 0])
+      })
+    })))
+  })
+
   test('there is room for each host that is on its way where it was and as tall as it was, in one line or whole, and nothing moves as they come', async () => {
-    const last = [[{ id: 'local' }, { id: 'wsl', line: true }], [{ id: 'workstation', line: true }, { id: 'its-windows', line: true }], [{ id: 'mac-intel' }], [{ id: 'nas', line: true }]]
+    const last = [[{ id: 'local' }, { id: 'wsl' }], [{ id: 'workstation' }, { id: 'its-windows', hangs: true }], [{ id: 'mac-intel' }], [{ id: 'nas' }]]
     for (const [width, height, line] of [[406, 1_060, 'bars'], [264, 700, 'bars'], [264, 1_060, 'both'], [406, 500, 'both']] as const) {
       const shown = of('computers', { last, turned: ['wsl', 'workstation', 'nas'], line }, { clock: 'stopped', wait: 1, width, height })
       await on(shown, async (page) => {
@@ -10021,6 +10074,21 @@ describe('the overview, a card for each computer', { concurrency: AT_ONCE }, () 
       })
     }
   })
+
+  test('the button for all of them folds those that are still on their way too, and opens them', () =>
+    on(of('computers', { last: [[{ id: 'local' }, { id: 'wsl' }], [{ id: 'workstation' }, { id: 'its-windows', hangs: true }], [{ id: 'mac-intel' }], [{ id: 'nas' }]] }, { clock: 'stopped', wait: 1 }), async (page) => {
+      const rooms = (): Promise<number> => page.locator('.room.line').count()
+      await page.clock.runFor(900)
+      const press = (name: string): Promise<void> => page.getByRole('button', { name, exact: true }).click()
+      await press('Fold all')
+      assert.deepEqual([await page.locator('.host').count(), (await saved(page)).turned], [0, ['local', 'wsl', 'workstation', 'mac-intel', 'nas']])
+      const folded = await placesOf(page, 'main > .card')
+      await press('Open all')
+      await press('Fold all')
+      for (let ms = 0; ms < 6_000; ms += 500) await page.clock.runFor(500)
+      assert.deepEqual([await cards(page), await rooms()], [['LOCAL WSL', 'WORKSTATION ITS-WINDOWS', 'MAC-INTEL', 'NAS'], 0])
+      assert.deepEqual(await placesOf(page, 'main > .card'), folded, 'each was as tall as it is')
+    }))
 
   test('one that opens takes its room little by little, with the others where they have to be at each moment, and with less motion at once', async () => {
     for (const calm of [false, true]) {

@@ -3,7 +3,7 @@
 <script lang="ts">
   import type { Look } from '../charts/plan.ts'
   import type { Prefs } from '../data/prefs.ts'
-  import { shapeOf, type Part } from '../model/host.ts'
+  import type { Part } from '../model/host.ts'
   import { say } from '../text/index.ts'
   import BatteryCell from './BatteryCell.svelte'
   import Coming from './Coming.svelte'
@@ -51,7 +51,7 @@
 <!-- All of it is one big target for the mouse. For the keyboard the same is its main button: its arrow, in one line, or
      its name. The arrow is the same button in both, so it keeps the focus. -->
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-<section class={['host', line ? 'line' : ['open', shapeOf(card)]]} data-id={card.id} aria-label={card.name} onclick={() => (line ? onturn() : onopen(null))}>
+<section class={['host', line ? 'line' : 'open']} data-id={card.id} aria-label={card.name} onclick={() => (line ? onturn() : onopen(null))}>
   <header>
     {#if hangs}<i class="hook"></i>{/if}
     <button type="button" class="fold" aria-expanded={!line} aria-label={line ? say('line.host', { host: card.name, what: line.spoken }) : card.name} aria-keyshortcuts={keys} title={say(line ? 'fold.open' : 'fold.close')} data-main={line ? '' : undefined} onclick={turn}><Icon name="right" size={11} /></button>
@@ -97,9 +97,9 @@
 
 <style>
   .host { position: relative; isolation: isolate; min-width: 0; padding: 11px 14px 12px; cursor: pointer; }
-  /* All that it gains with the height it is given (Overview.svelte) is for its graphs. */
   .open { display: flex; flex-direction: column; }
-  .host > :global(.coming) { flex: 1; min-height: calc(var(--least) - 70px); margin-top: 7px; }
+  /* While its readings are on their way it is as tall as it will be (Overview.svelte). */
+  .host > :global(.coming) { flex: 1; margin-top: 7px; }
 
   /* Two lines of the same computer go together. Beside one that is whole there is a rule, which takes no room. */
   .line { padding: 0 14px 0 8px; }
@@ -150,8 +150,7 @@
   .battery { display: inline-flex; align-items: center; gap: 5px; }
 
   /* Three columns with a GPU; without one the CPU takes two. */
-  .parts { flex: 1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr) auto; gap: 9px 14px; margin-top: 7px; }
-  .open:is(.short, .offered) .parts { grid-template-rows: minmax(0, 1fr); }
+  .parts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px 14px; margin-top: 7px; }
   .n1 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .n1 > :global(:first-child) { grid-column: 1 / -1; }
   .n2 > :global(:nth-child(odd)) { grid-column: span 2; }

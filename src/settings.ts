@@ -46,7 +46,8 @@ const percent = (first: number) => whole(first, PERCENT.min, PERCENT.max)
  *  usual value, and so has one that cannot be, but for `beacon`; and none changes another. What there is in the status bar,
  *  which is several of them, is apart (src/status-bar-shows.ts). */
 const SETTINGS = {
-  /** That of the status bar item and the alerts: 'auto' follows Orca's. */
+  /** That of the status bar item and the alerts: 'auto' follows Orca's. The panel does not offer it while it has only one
+   *  itself, and who chose another before keeps it. */
   language: (value: unknown): LanguageId | 'auto' => (typeof value === 'string' && Object.hasOwn(LANGUAGES, value) ? (value as LanguageId) : 'auto'),
   /** How often the hosts that are not on screen are read. */
   slowIntervalSeconds: whole(60, 15, 3_600),

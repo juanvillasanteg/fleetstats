@@ -1,7 +1,7 @@
 // Which machines there are, in what order and under what name, and their readings as series
 // (dashboard/src/model/fleet.ts and history.ts). Every value is invented.
 import { assert, describe, test } from 'orca/testing'
-import { computersOf, foldsOf, isGuest, isInLine, label, modelName, parentOf, reordered, seriesOf, turnedAll, turnedOne } from '../dashboard/src/model/fleet.ts'
+import { beginsOf, computersOf, foldsOf, isGuest, isInLine, label, modelName, parentOf, reordered, seriesOf, turnedAll, turnedOne } from '../dashboard/src/model/fleet.ts'
 import { paceOf } from '../dashboard/src/model/history.ts'
 import type { HistoryColumns, MachineView } from '../src/model.ts'
 
@@ -90,8 +90,8 @@ describe('a host that has not said yet what it calls itself', () => {
 describe('which hosts are in one line', () => {
   const own = machine('own', 'my-wsl', 'linux', { ssh: { problem: null, retryAt: null, windows: 'its' } })
   const its = machine('its', 'TOWER', 'win32', { ssh: { problem: null, retryAt: null, only: true, wsl: 'own' } })
-  const all = [windows, wsl, own, its]
-  const inLine = (turned: string[]): string => ids(all.filter((one) => isInLine(one, turned)))
+  const all = [windows, wsl, own, its].map(beginsOf)
+  const inLine = (turned: string[]): string => all.filter((one) => isInLine(one, turned)).map(({ id }) => id).join(' ')
   test('at first, only what comes with another; and each that the person has turned from that', () => {
     assert.deepEqual([inLine([]), inLine(['its', 'wsl']), inLine(turnedOne([], 'win')), turnedOne(['a', 'win'], 'win')], ['its', 'wsl', 'win its', ['a']])
     assert.equal(turnedOne(Array.from({ length: 200 }, (_, i) => `${i}`), 'win').length, 200, 'no more than there may be: some have left for good')
@@ -101,9 +101,9 @@ describe('which hosts are in one line', () => {
     assert.deepEqual([[], ['win'], folded, [...folded, 'its']].map((turned) => foldsOf(all, turned)), ['close', 'close', 'open', 'close'])
     // What only comes with another too, and it is not opened with them. Of one that is not there now nothing changes.
     assert.deepEqual([turnedAll(all, ['gone', 'its', 'win']), turnedAll(all, [...folded, 'its']), turnedAll(all, ['gone', ...folded])], [['gone', ...folded], folded, ['gone']])
-    assert.equal(foldsOf([own, its], []), null, 'there is only one')
+    assert.equal(foldsOf([own, its].map(beginsOf), []), null, 'there is only one')
     // Orca has up to 64, and as many can be read over SSH.
-    const many = Array.from({ length: 128 }, (_, i) => machine(`${i}`, `${i}`, 'linux'))
+    const many = Array.from({ length: 128 }, (_, i) => ({ id: `${i}` }))
     const closed = turnedAll(many, [])
     assert.deepEqual([many.filter((one) => isInLine(one, closed)).length, foldsOf(many, closed), turnedAll(many, closed)], [128, 'open', []])
   })

@@ -12,7 +12,7 @@ test('bars and blue to begin with and energy never saved, and what was chosen af
   assert.deepEqual(loadPrefs(store()), DEFAULTS)
   assert.deepEqual([DEFAULTS.style, DEFAULTS.colors, DEFAULTS.saving], ['bars', 'blue', 'never'])
   const s = store()
-  const chosen = { ...DEFAULTS, style: 'pixels', peaks: true, rate: 500, saving: 'always', cores: 'map', order: ['b', 'a'], turned: ['a'], line: 'both', signs: 'words', last: [[{ id: 'b' }, { id: 'a', line: true }]], page: 'b', panel: { host: 'b', part: 'gpu' } } satisfies Prefs as Prefs
+  const chosen = { ...DEFAULTS, style: 'pixels', peaks: true, rate: 500, saving: 'always', cores: 'map', order: ['b', 'a'], turned: ['a'], line: 'both', signs: 'words', last: [[{ id: 'b' }, { id: 'a', hangs: true, shape: 'words' }]], page: 'b', panel: { host: 'b', part: 'gpu' } } satisfies Prefs as Prefs
   savePrefs(s, chosen)
   assert.deepEqual(loadPrefs(s), chosen)
 })
@@ -44,9 +44,9 @@ test('the panel that was open is still there after it has moved into another one
   assert.deepEqual([panelOf('toString'), panelOf(null), panelOf(undefined)], [null, null, null])
 })
 
-test('how the hosts were is what they were called here and which were in a line, and not more than anybody has', () => {
+test('how the hosts were is what they were called here and which only came with another, and not more than anybody has', () => {
   const kept = (last: unknown) => loadPrefs(store({ [KEY]: { last } })).last
-  assert.deepEqual(kept([[{ id: 'a' }, { id: 'b', line: true, more: 1 }], [{ id: 'c', line: 'yes' }]]), [[{ id: 'a' }, { id: 'b', line: true }], [{ id: 'c' }]])
+  assert.deepEqual(kept([[{ id: 'a', shape: 'short' }, { id: 'b', hangs: true, more: 1 }], [{ id: 'c', hangs: 'yes', shape: 'round' }]]), [[{ id: 'a', shape: 'short' }, { id: 'b', hangs: true }], [{ id: 'c' }]])
   assert.deepEqual([undefined, null, 'a', {}, [], [[]], [['a']], [[{ id: 3 }]], [null, { id: 'a' }]].map(kept), Array.from({ length: 9 }, () => DEFAULTS.last), 'and else there is this computer')
   assert.equal(kept(Array.from({ length: 300 }, (_, i) => [{ id: `${i}` }])).length, 200)
   assert.deepEqual(DEFAULTS.last, [[{ id: 'local' }]])

@@ -38,7 +38,7 @@ function dress(theme: Theme): void {
 dress(address.theme)
 
 // The panel remembers what the address says, and the browser nothing: two tabs do not mix.
-if (address.scene !== 'real') address.prefs.last = lastOf(computersOf(SCENES[address.scene](Date.now()), address.prefs.order), address.prefs.turned)
+if (address.scene !== 'real') address.prefs.last = lastOf(computersOf(SCENES[address.scene](Date.now()), address.prefs.order), new Map())
 Object.defineProperty(window, 'localStorage', { value: { getItem: () => JSON.stringify(address.prefs), setItem() {} } })
 const { scene, live, power, broken, wait, over, aliases, settings, refuses, links } = address
 const orca = scene === 'real' ? realOrca({ ...settings }) : { ...fakeOrca({ scene, live, broken, wait, settings, refuses, ssh: address.try ?? 'same', ...(power && { power }), ...(aliases && { aliases: [] }) }).orca, shell: links ? shell : undefined }

@@ -55,11 +55,9 @@
   .row :global(.refused .about) { margin-top: 5px; }
   .both { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 1px 12px; }
   /* Its words go to more lines before what is at the end goes under it. */
-  .what { flex: 1 1 74px; max-width: 100%; display: flex; flex-wrap: wrap; align-items: center; column-gap: 9px; }
+  .what { flex: 1 1 74px; display: flex; flex-wrap: wrap; align-items: center; column-gap: 9px; }
   .what b { font-size: 14px; line-height: 18px; font-weight: 500; text-wrap: balance; }
-  /* What is beside its name keeps to one line while it can, and what is at the end goes under it before that. */
-  .what small { display: flex; width: max-content; max-width: 100%; }
-  .what small :global(.cut) { white-space: normal; }
+  .what small { display: flex; }
   .now { max-width: 100%; display: flex; flex-wrap: wrap; column-gap: 4px; color: var(--muted); }
   .now > .cut { max-width: 100%; }
   /* What changes it is beside it, wherever that goes. */

@@ -3,7 +3,7 @@
   import { flushSync, setContext } from 'svelte'
   import type { Look } from '../charts/plan.ts'
   import type { Room } from '../model/coming.ts'
-  import { shapeOf, type Part } from '../model/host.ts'
+  import type { Part } from '../model/host.ts'
   import { say } from '../text/index.ts'
   import { draggable, moveBy, wayOf } from './drag.ts'
   import HostCard from './HostCard.svelte'
@@ -42,13 +42,12 @@
     })
   }
 
-  /** The height of a host in the grid of them all, by those beside it in its card: what it takes in one line and, whole, from
-   *  the least that it takes to the most that its graphs may. The hosts share the height there is. */
+  /** The height of a host in the grid of them all: what it takes or, while it is on its way, what it will. In one line that
+   *  goes by those beside it in its card. */
   function heightOf(host: Shown | Room, i: number, all: readonly (Shown | Room)[]): string {
     if (host.line) return 'card' in host ? 'auto' : `calc(var(--row) + ${[all[i - 1], all[i + 1]].filter((beside) => !beside?.line).length} * var(--edge))`
-    if ('room' in host) return 'minmax(var(--least), var(--graphs))'
-    const shape = shapeOf(host.card)
-    return shape === 'words' ? 'auto' : `minmax(auto, var(--${shape}))`
+    const isComing = 'room' in host || (host.card.coming !== null && !host.card.live)
+    return isComing ? `var(--${host.shape})` : 'auto'
   }
   /** The heights of all that is in the list, with what is left between two cards, and in which row each one begins. */
   const grid = $derived.by(() => {
@@ -120,12 +119,12 @@
   .head { padding-top: 9px; }
   /* That it is paused is whole with the leaf there too. */
   @media (max-width: 255px) { .head { gap: 4px; } .head :global(.period) { padding: 0 5px; } }
-  /* The most that a host takes, whole, by what there is of it (shapeOf): what its graphs may, and the text. The least, when
-     there is no room for them all. And what one takes in a line, and what is over the first of a card and under the last. */
-  main { --graphs: calc(120px + 152px); --short: calc(120px + 113px); --offered: calc(120px + 137px); --least: 218px; --row: 30px; --edge: 4px; --gap: 10px; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 0; }
+  /* How high every graph is, whatever room there is. What a host takes whole, by what there is of it (SHAPES), for the room of
+     one that is on its way. And what one takes in a line, and what is over the first of a card and under the last. */
+  main { --graph: 90px; --graphs: calc(var(--graph) + 154px); --short: calc(var(--graph) + 115px); --offered: calc(var(--graph) + 139px); --words: 63px; --row: 30px; --edge: 4px; --gap: 10px; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 0; }
   main[data-line=both] { --row: 34px; }
   @media (max-width: 350px) {
-    main { --least: 216px; --row: 36px; --gap: 8px; }
+    main { --graphs: calc(var(--graph) + 152px); --short: calc(var(--graph) + 114px); --offered: calc(var(--graph) + 138px); --row: 36px; --gap: 8px; }
     main[data-line=both] { --row: 44px; }
   }
   .computer { display: grid; grid-template: subgrid / minmax(0, 1fr); padding: 0; }
