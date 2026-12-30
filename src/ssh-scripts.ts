@@ -91,56 +91,57 @@ export function quoted(text: string): string {
  * What counts the time (`stay`) ends `top` too, and PowerShell: the bash of a Mac does not hear that it has to end
  * while it waits for a question, and is then ended without a chance to do it.
  *
- * It can be told to end at any moment, and more than once, and has to leave nothing even so:
- *   - What a script hears is lost on a process that it has just started: for a moment that one still has the ways of the
- *     script. In dash and BusyBox it is lost more often than not when it is told at once. So what counts the time is
- *     told with a signal of its own, USR1, which the script does not hear, and the rest with the one that nobody can miss.
- *     One that did not hear would end the script when its own time came, however often that is told to stay.
- *   - While it starts something (`new`) it only takes note, and ends once it knows which process that is (`known`).
- *   - Once it is ending (`over`) it hears no more, or it would stop there with the rest still to be ended.
- * What is to be done at the end is only for the script itself: bash does it too in what counts the time, when that is
- * ended just as it starts, but there `new` is still on.
+ * It can be told to end at any moment, and more than once, and leaves nothing even so:
+ *   - It hears that only while it waits, for a question or for a program (`hear`), when it knows what it has running.
+ *     Told while it is `busy`, it takes note and ends as soon as it waits.
+ *   - Once it is ending (`quit`) it hears no more, or it would stop there with the rest still to be ended.
+ *   - A process that has just started has no trap of its own yet, and what the script would hear is lost on it: in dash
+ *     and BusyBox, more often than not. So the script goes on only once what counts the time hears, and tells the rest
+ *     with -9. One that missed it would end the script when its own time came, however often that was told to stay.
  */
 function script(before: string, answers: string, around: string): string {
   return `
 exec 2>/dev/null 3>&1 6<&0 </dev/null
 unset IFS
-s= me= job= dog= top= ps= new= told=
+s= me= job= dog= top= ps= told= busy=1
 ${before.trim()}
 answered() { printf '\\n%s %s\\n' "$N" $?; }
 stay() {
-  new=1
-  [ "$dog" ] && kill -USR1 "$dog"
-  (
-    exec >/dev/null 3>&- 4>&- 5>&- 6<&- 7>&- 8<&-
-    # Until it has a \`sleep\`, that is something of the script.
-    was=$!
-    trap '[ "$!" = "$was" ] || kill -9 "$!"; exit' USR1 TERM
-    i=0
-    while kill -0 "$me"; do
-      # Some shells miss one that comes just as they begin to wait, so it is told more than once.
-      if [ $i -lt ${CHECKS} ]; then sleep ${CHECK_SECONDS} &
-      elif [ $i -lt ${CHECKS + 10} ]; then kill "$me"; sleep 1 &
-      else kill -9 "$me"; break; fi
-      wait "$!"
-      i=$((i + 1))
-    done
-    kill -9 "$top"
-    kill -9 "$ps"
-  ) &
-  dog=$!
-  known
+  old=$dog
+  # The script waits here until that closes what it writes to, which it does once it hears. In ksh only if this is a process
+  # of its own, and a limit makes it be.
+  dog=$(
+    ulimit -c 0
+    (
+      # Until it has a \`sleep\`, that is something of the script.
+      was=$!
+      trap '[ "$!" = "$was" ] || kill -9 "$!"; exit' TERM
+      exec >/dev/null 3>&- 4>&- 5>&- 6<&- 7>&- 8<&-
+      i=0
+      while kill -0 "$me"; do
+        # Some shells miss one that comes just as they begin to wait, so it is told more than once.
+        if [ $i -lt ${CHECKS} ]; then sleep ${CHECK_SECONDS} &
+        elif [ $i -lt ${CHECKS + 10} ]; then kill "$me"; sleep 1 &
+        else kill -9 "$me"; break; fi
+        wait "$!"
+        i=$((i + 1))
+      done
+      over
+    ) &
+    echo "$!"
+  )
+  [ "$old" ] && kill "$old"
 }
-known() { new=; [ -z "$told" ] || quit; }
-quit() { told=1; [ "$new" ] || { over; exit 1; }; }
-over() { [ "$new" ] || { trap '' TERM HUP; kill -USR1 "$dog"; kill -9 "$top"; kill -9 "$job"; kill -9 "$ps"; }; }
+hear() { busy=; [ -z "$told" ] || quit; }
+quit() { told=1; [ "$busy" ] || { trap '' TERM HUP; kill "$dog"; over; exit; }; }
+over() { kill -9 "$top"; kill -9 "$job"; kill -9 "$ps"; }
 serve() {
   me=$(exec /bin/sh -c 'echo $PPID')
   trap '' PIPE
-  trap over EXIT
   trap quit TERM HUP
   stay
-  while IFS= read -r q <&6; do
+  while hear; IFS= read -r q <&6; do
+    busy=1
     case $q in
       stay) stay ;;
       ping) ;;
@@ -150,6 +151,7 @@ ${answers.trimEnd()}
     esac
     answered
   done
+  quit
 }
 ${around.trim()}
 `
@@ -157,7 +159,7 @@ ${around.trim()}
 
 /** For a script that is asked to run programs, which the one for the Windows of a WSL is not. `run` is for what can hang: it
  *  starts it apart, so that it can be ended with the script. */
-const RUN = 'run() { new=1; "$@" 3>&- 4>&- 5>&- 6<&- 8<&- & job=$!; known; wait "$job"; set -- $?; job=; return $1; }'
+const RUN = 'run() { "$@" 3>&- 4>&- 5>&- 6<&- 8<&- & job=$!; hear; wait "$job"; set -- $?; busy=1 job=; return $1; }'
 const RUN_ANSWERS = `
       'df '*) run df -Pk "\${q#df }" ;;
       /*) set -f; set -- $q; set +f; run "$@" ;;`
@@ -189,7 +191,6 @@ start() {
   finish
   starts || { ${FRAME} none; return; }
   exec 4>/proc/self/fd/5 7>/proc/self/fd/8
-  new=1
   ${[WSL_POWERSHELL_PATH, ...args.map(quoted)].join(' ')} <&5 ${alone ? '>&3 9>&7' : '>&7'} 7>&- 3>&- 4>&- 5<&- 6<&- 8<&- & ps=$!
   { exec 4>&- 5<&- 6<&- 7>&-; ${alone ? 'read -r l <&8' : `while IFS= read -r l <&8; do ${FRAME} "$l"; done`}; ${FRAME} ended; } & ear=$!
   exec 7>&-
@@ -284,11 +285,11 @@ awake() { show "$1/power/runtime_status"; case $v in suspend*) false ;; esac; }
       # script itself is running. Two \`grep\`, because the names of both files of 50,000 processes do not
       # fit in one command; with \`exec\` the second is a child of this script, which is how it is left out.
       processes)
-        { grep '' /dev/null [0-9]*/statm; exec grep '' /dev/null [0-9]*/stat; } | awk -v me="$me" '
+        { grep '' /dev/null [0-9]*/statm; exec grep '' /dev/null [0-9]*/stat; } | awk -v me="$me" -v dog="$dog" '
           function tell() {
             if (!match(text, /.*\\)/)) return
             split(substr(text, RLENGTH + 2), f, " ")
-            if (f[2] == me || (!f[21] && (file + 0 == 2 || f[2] == 2))) return
+            if (f[2] == me || f[2] == dog || file + 0 == dog || (!f[21] && (file + 0 == 2 || f[2] == 2))) return
             print substr(text, 1, RLENGTH), f[1], f[2], f[12], f[13], f[20], f[21], f[22], own[file + 0]
           }
           { i = index($0, ":"); from = substr($0, 1, i - 1); line = substr($0, i + 1) }
@@ -424,7 +425,7 @@ cd /
       volume) for v in /Volumes/*; do [ -L "$v" ] && [ "$v" -ef / ] && printf '%s\\n' "\${v##*/}"; done ;;
       'top '*)
         [ "$top" ] && kill -9 "$top"
-        top= new=1
+        top=
         # Should the script be killed, writing to nobody is what ends it.
         [ "$q" = 'top off' ] || { (trap - PIPE; exec ${TOP_PATH} ${TOP_ARGS('"${q#top }"').join(' ')}) >&5 3>&- 4>&- 6<&- & top=$!; }
         # What counts the time has to know of it.

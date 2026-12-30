@@ -101,7 +101,7 @@ after(() => rmSync(folder, { recursive: true, force: true }))
 const POWERSHELL = path.join(folder, 'powershell.exe')
 if (SHELLS.length > 0) writeFileSync(POWERSHELL, '#!/bin/sh\nwhile read -r q; do\ncase $q in end) exit ;; hang) exec sleep 600 ;; long) head -c 200000 /dev/zero | tr "\\0" x ;; esac\nprintf "%s of $#\\r\\n" "$q"\ndone\n', { mode: 0o755 })
 /** With it there, in a WSL that starts the programs of Windows. */
-const withPowerShell = (file = POWERSHELL) => (all: string): string => all.replaceAll(WSL_POWERSHELL_PATH, file).replaceAll('/proc/sys/fs/binfmt_misc/register', '/nowhere')
+const withPowerShell = () => (all: string): string => all.replaceAll(WSL_POWERSHELL_PATH, POWERSHELL).replaceAll('/proc/sys/fs/binfmt_misc/register', '/nowhere')
 /** How many times it has been said that it ended; and those that are running. */
 const endings = ({ said }: Talk): number => said.split(`\u0001${MARK} ended\u0002`).length - 1
 const powershells = (...talks: Talk[]): string[] => left(...talks).filter((line) => /^\s*\d+\s+\S+\s+(?:\/bin\/sh \S*powershell\.exe|sleep 600)/.test(line))
@@ -262,7 +262,7 @@ for (const { file, sh } of SHELLS) {
         const [listed] = await talk.ask('processes')
         const ran = rowsOf(listed!.text).filter(({ startTicks }) => startTicks === talk.child.pid)
         assert.ok(ran.some(({ pid }) => pid === talk.child.pid), 'the script is')
-        assert.deepEqual(ran.filter(({ comm }) => /grep|awk/.test(comm)), [])
+        assert.deepEqual(ran.filter(({ pid }) => pid !== talk.child.pid), [], 'and neither is what counts its time')
       } finally {
         talk.end()
       }
@@ -370,17 +370,17 @@ if (SHELLS.length > 0) {
   test('told to end just as it starts something, or again once it is ending, it leaves nothing', async () => {
     const hangs = path.join(folder, 'hangs.exe')
     writeFileSync(hangs, '#!/bin/sh\nexec sleep 600\n', { mode: 0o755 })
-    const beside = mac ? 'top=$!' : 'ps=$!'
-    const moments = [['job=$!'], [beside], ['wait "$job"', 'kill -9 "$job"']]
-    const toldBefore = (places: string[]) => (all: string): string =>
-      places.reduce((text, place) => (assert.ok(text.includes(place), place), text.replace(place, () => `kill "$me"; ${place}`)), withPowerShell(hangs)(all))
-    const tried = SHELLS.flatMap(({ file, sh }) => moments.map((places) => ({ what: `${file}, before ${places.join(' and ')}`, talk: new Talk(sh, mac ? script : linuxScript(true), toldBefore(places)) })))
+    const text = withPowerShell()(mac ? script : linuxScript(true)).replaceAll(POWERSHELL, hangs)
+    // Before it knows which process each thing that it has started is.
+    const starts = [...text.matchAll(/&\s+(\w+=\$!)/g)].map((found) => [found[1]!])
+    assert.deepEqual(starts.flat().sort(), mac ? ['job=$!', 'top=$!'] : ['ear=$!', 'job=$!', 'ps=$!'])
+    const told = (places: string[]) => places.reduce((all, place) => (assert.ok(all.includes(place), place), all.replace(place, () => `kill "$me"; ${place}`)), text)
+    const tried = SHELLS.flatMap(({ file, sh }) => [...starts, ['wait "$job"', 'kill -9 "$job"']].map((places) => ({ what: `${file}, before ${places.join(' and ')}`, talk: new Talk(sh, told(places), (all) => all.replaceAll(`sleep ${CHECK_SECONDS}`, 'sleep 1')) })))
     const talks = tried.map(({ talk }) => talk)
     try {
       for (const { child } of talks) child.stdin!.write(`${mac ? 'top 1' : 'windows on'}\n/bin/sleep 600\n`)
-      let still: string[] = []
       const unended = (): string[] => running(talks).flatMap((own, i) => (talks[i]!.over === null || own.length > 0 ? [tried[i]!.what, ...own] : []))
-      assert.ok(await until(() => (still = unended()).length === 0, 50), still.join('\n'))
+      assert.ok(await until(() => talks.every(({ over }) => over !== null) && unended().length === 0, 50), unended().join('\n'))
     } finally {
       for (const talk of talks) talk.end()
     }
@@ -388,7 +388,7 @@ if (SHELLS.length > 0) {
 
   // One of before that went on would end the script when its own time came, however often it is told to stay.
   test('told to stay many times at once, only one counts the time', async () => {
-    const every = (): Talk[] => SHELLS.map(({ sh }) => new Talk(sh, script, (all) => all.replaceAll(`sleep ${CHECK_SECONDS}`, 'sleep 1')))
+    const every = (): Talk[] => SHELLS.map(({ sh }) => new Talk(sh, script, (all) => all.replaceAll(`sleep ${CHECK_SECONDS}`, 'sleep 1').replace(`-lt ${STAY_SECONDS / CHECK_SECONDS} `, '-lt 1000 ')))
     const [once, often] = [every(), every()]
     try {
       await Promise.all([...once.map((talk) => talk.ask('ping')), ...often.map((talk) => talk.ask(...Array<string>(50).fill('stay')))])
@@ -446,8 +446,8 @@ if (SHELLS.length > 0) {
     for (const text of [linuxScript(true), windowsScript([]), MAC_SCRIPT]) {
       const kills = [...text.matchAll(/\bkill\b(.*?)(?:;|'|$)/gm)].map((found) => found[1]!.trim())
       assert.ok(kills.length > 5)
-      for (const what of kills) assert.match(what, /^(-9 |-0 |-USR1 )?"\$(dog|job|top|!|me|ps)"$/)
-      assert.ok(text.includes('\ns= me= job= dog= top= ps= new= told=\n'))
+      for (const what of kills) assert.match(what, /^(-9 |-0 )?"\$(dog|old|job|top|!|me|ps)"$/)
+      assert.ok(text.includes('\ns= me= job= dog= top= ps= told= busy=1\n'))
     }
   })
 }
