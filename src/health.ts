@@ -1,22 +1,9 @@
 // Health levels from CPU and memory thresholds, and for a Mac from its own memory reading.
 import type { Health, HealthLevel, HealthThresholds, LostReading, MacMemory } from './model.ts'
 import { t } from './i18n.ts'
+import { DEFAULT_MEMORY_RULES, orderedThresholds, type HealthSettings, type MemoryRules } from './limits.ts'
 
 export const HEALTH_ORDER: readonly HealthLevel[] = ['ok', 'busy', 'strained', 'critical']
-
-export type HealthSettings = { cpu: HealthThresholds; memory: HealthThresholds }
-
-export const DEFAULT_HEALTH: HealthSettings = {
-  cpu: { busy: 70, strained: 85, critical: 95 },
-  memory: { busy: 75, strained: 88, critical: 95 }
-}
-
-/** RAM in use, as Activity Monitor counts it, at which a machine that reports it counts as busy. */
-export const DEFAULT_RAM_USED_BUSY = 90
-
-/** Rules that apply only to a machine that reports real RAM usage (a Mac that runs the plugin). */
-export type MemoryRules = { ramUsedBusyPercent: number }
-export const DEFAULT_MEMORY_RULES: MemoryRules = { ramUsedBusyPercent: DEFAULT_RAM_USED_BUSY }
 
 /** A Mac's figures carried over a failed read (`ageMs`, `pressureAgeMs`) are judged until they are
  *  this old, about two 5 s readings, and are unknown after that. */
@@ -36,14 +23,6 @@ export function rank(level: HealthLevel | 'unknown'): number {
  *  memory level, and never below strained. */
 export function lostLevel(lost: LostReading): HealthLevel {
   return rank(lost.level) >= rank('strained') ? lost.level : 'strained'
-}
-
-/** Thresholds in rising order whatever order the person typed them in. */
-export function orderedThresholds(raw: HealthThresholds): HealthThresholds {
-  const [busy, strained, critical] = [raw.busy, raw.strained, raw.critical]
-    .map((value) => Math.min(100, Math.max(0, value)))
-    .sort((a, b) => a - b) as [number, number, number]
-  return { busy, strained, critical }
 }
 
 export function levelFor(value: number, thresholds: HealthThresholds): HealthLevel {

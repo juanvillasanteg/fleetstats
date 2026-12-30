@@ -1,7 +1,6 @@
 // Portuguese (Brazilian, as Orca's own Portuguese is). Keys as in en.ts; any key left out shows in English.
 export default {
   id: 'pt',
-  name: 'Português',
   strings: {
     // --- shared ---------------------------------------------------------------------------------
     'punct.semicolon': '; ',

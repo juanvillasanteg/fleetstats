@@ -14,16 +14,17 @@
 //   style, colors, rate, saving, minutes, cores, scale, sort, order
 //           what a person chooses in the panel, when it is not what it starts with (prefs.ts)
 //   peaks=1 how high each bar got is drawn over it
-//   unit    fahrenheit: the plugin's settings in Orca say so
+//   unit    fahrenheit: the settings that Orca keeps say so
 //   bar     off: they say that there is nothing in the status bar; or all: what somebody has who chose all the hosts
 //   in      each host in it, in their order, by its id, or `busiest`; and after it `gpu`, for that too, and its name there:
 //           `in=local&in=wsl+gpu+Penguin`. none: none is. This computer when absent
 //   others  off: the ones that are not there do not come when they are over a limit
+//   set     any other of them that is not as usual, by its name in src/settings.ts: `set=beacon.false&set=language.es`
 //   save    refused: Orca does not let them be changed
 //   links   none: Orca cannot open a page in the browser
-//   over    settings, or the one of their sections that is open: hosts, statusBar or appearance; add: how to see
-//           more of the host of `page` with the plugin, or with no page how to add another with Orca; or ssh: how
-//           the host of `page` is connected to, or how to add one with no page
+//   over    settings, or the one of their sections that is open: hosts, statusBar, appearance, limits or advanced;
+//           add: how to see more of the host of `page` with the plugin, or with no page how to add another with Orca;
+//           or ssh: how the host of `page` is connected to, or how to add one with no page
 //   write   with `over=ssh`, what is pasted in the address of a new host as it opens
 //   try     what comes of trying to connect to it: one of TRIES (fake-orca.ts); with `over=ssh`, that
 //           or a name is tried as it opens
@@ -32,6 +33,7 @@
 //   broken  error or silent: the worker fails, or never answers; never the one of this computer
 //   wait    always, or how many seconds the worker takes to answer as it starts: the panel waits for as
 //           many hosts as there are
+import { changesIn, settingsIn, usual, type Values } from '../../src/settings.ts'
 import { barHosts, barOf, STATUS_BAR, STATUS_BAR_HOSTS, STATUS_BAR_OTHERS, type BarHost } from '../../src/status-bar-shows.ts'
 import { DEFAULTS, loadPrefs, type Prefs } from '../src/data/prefs.ts'
 import { SECTIONS } from '../src/model/settings.ts'
@@ -64,9 +66,8 @@ export type Address = {
   /** Null until it is tried by hand, which then goes well. */
   try: Try | null
   aliases: 'none' | null
-  fahrenheit: boolean
-  /** What they say of the status bar, as Orca keeps it. */
-  bar: Record<string, unknown>
+  /** The settings that are not as usual, as Orca keeps them. */
+  settings: Record<string, unknown>
   refuses: boolean
   links: boolean
   prefs: Prefs
@@ -81,6 +82,12 @@ function hostIn(text: string): unknown {
 /** What is said of the first of them, when it is not that there is a list. */
 const isBar = (value: unknown): value is 'off' | 'all' => value === 'off' || value === 'all'
 const written = ({ id, gpu, name }: BarHost): string => [id, gpu && 'gpu', name].filter(Boolean).join(' ')
+
+/** Those that `set` says, but for what cannot be. */
+function settingsOf(all: string[]): Record<string, unknown> {
+  const values = all.map((one) => /^(\w+)\.(.*)$/s.exec(one) ?? []).map(([, key = '', text = '']) => [key, /^(\d+|true|false)$/.test(text) ? (JSON.parse(text) as unknown) : text])
+  return Object.fromEntries(changesIn(usual, settingsIn(Object.fromEntries(values) as Values)))
+}
 
 export function readAddress(search: string): Address {
   const query = new URLSearchParams(search)
@@ -113,8 +120,9 @@ export function readAddress(search: string): Address {
     write: query.get('write') || null,
     try: TRIES.find((one) => one === tried) ?? null,
     aliases: query.get('aliases') === 'none' ? 'none' : null,
-    fahrenheit: query.get('unit') === 'fahrenheit',
-    bar: {
+    settings: {
+      ...settingsOf(query.getAll('set')),
+      ...(query.get('unit') === 'fahrenheit' && { fahrenheit: true }),
       ...(isBar(query.get('bar')) && { [STATUS_BAR]: query.get('bar') }),
       ...(query.has('in') && { [STATUS_BAR_HOSTS]: barHosts(query.getAll('in').filter((one) => one !== 'none').map(hostIn)) }),
       ...(query.get('others') === 'off' && { [STATUS_BAR_OTHERS]: false })
@@ -127,7 +135,7 @@ export function readAddress(search: string): Address {
 }
 
 /** The address that says this. What is as it starts is left out, but for the scene. */
-export function writeAddress({ scene, theme, width, height, live, power, broken, wait, over, write, try: tried, aliases, fahrenheit, bar, refuses, links, prefs }: Address): string {
+export function writeAddress({ scene, theme, width, height, live, power, broken, wait, over, write, try: tried, aliases, settings, refuses, links, prefs }: Address): string {
   const query = new URLSearchParams({ scene })
   if (theme !== 'dark') query.set('theme', theme)
   if (width !== WIDTH) query.set('width', String(width))
@@ -140,11 +148,13 @@ export function writeAddress({ scene, theme, width, height, live, power, broken,
   for (const key of ['style', 'colors', 'rate', 'saving', 'minutes', 'cores', 'scale', 'sort'] as const) if (prefs[key] !== DEFAULTS[key]) query.set(key, String(prefs[key]))
   if (prefs.peaks) query.set('peaks', '1')
   for (const id of prefs.order) query.append('order', id)
-  if (fahrenheit) query.set('unit', 'fahrenheit')
-  if (isBar(bar[STATUS_BAR])) query.set('bar', bar[STATUS_BAR])
-  const hosts = barHosts(bar[STATUS_BAR_HOSTS]).map(written)
+  if (settings.fahrenheit === true) query.set('unit', 'fahrenheit')
+  const shows = settings[STATUS_BAR]
+  if (isBar(shows)) query.set('bar', shows)
+  const hosts = barHosts(settings[STATUS_BAR_HOSTS]).map(written)
   if (hosts.join('&') !== 'local') for (const one of hosts.length ? hosts : ['none']) query.append('in', one)
-  if (!barOf(bar).others) query.set('others', 'off')
+  if (!barOf(settings).others) query.set('others', 'off')
+  for (const [key, value] of changesIn(usual, settingsIn(settings))) if (key !== 'fahrenheit') query.append('set', `${key}.${value}`)
   if (refuses) query.set('save', 'refused')
   if (!links) query.set('links', 'none')
   if (!live) query.set('live', '0')

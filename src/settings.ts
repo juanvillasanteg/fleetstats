@@ -1,10 +1,88 @@
-// The person's settings (contributes.settings), read defensively: Orca checks types against the
-// manifest, but values can still be out of range or in the wrong order.
-import { DEFAULT_HEALTH, DEFAULT_MEMORY_RULES, orderedThresholds, type HealthSettings, type MemoryRules } from './health.ts'
-import { areDiskAlertsOn, DISK_ALERTS } from './disk-alerts-setting.ts'
+// The person's settings: what each can be, what it is until they choose, and what the worker makes of them. The panel is
+// where they are changed (dashboard/src/ui/settings), and Orca keeps them with the plugin (`orca.settings`). The manifest
+// has none, so nothing has been checked before it is read here: it can be of an earlier version, or written by hand. And
+// Orca holds no update for a new one, nor for one that is no more, until somebody approves it on each host.
+//
+// The panel has this file too, so it brings in no language.
+import { unquoted } from './bounds.ts'
+import { DEFAULT_HEALTH, DEFAULT_MEMORY_RULES, orderedThresholds, type HealthSettings, type MemoryRules } from './limits.ts'
+import { LANGUAGES, type LanguageId } from './locales/names.ts'
 import { barOf, type Bar } from './status-bar-shows.ts'
 
-export type FleetSettings = {
+/** What Orca keeps, as it gives it. */
+export type Values = Readonly<Record<string, unknown>>
+
+export const COMMAND_MAX = 1_024
+/** From the root of a disk of this computer. Not `\\server\share\…` nor `//server/share/…`, which are of another one: to
+ *  look for a file there is already to connect to it, and to tell it who this person is. Nor a device, a part of a file,
+ *  or what is relative to wherever Orca was started, which somebody else can have filled. */
+const WHOLE = /^(?:[A-Za-z]:[\\/]|\/)(?![\\/])[^\u0000-\u001f\u007f<>:"|?*]*$/
+/** As Orca calls its command: in its app, on Linux, and in one that is built from its source. */
+const COMMAND = /[\\/]orca(?:-ide|-dev)?(?:\.exe|\.cmd)?$/i
+
+/** The path of Orca's command as a person writes it, empty for the worker to find it by itself, or null when it cannot be
+ *  one. It is run, and whoever can write in the settings writes it, so it leads to nothing but a command with that name on
+ *  this computer. */
+export function commandPath(written: unknown): string | null {
+  if (typeof written !== 'string' || written.length > COMMAND_MAX) return null
+  const path = unquoted(written)
+  return path === '' || (WHOLE.test(path) && COMMAND.test(path)) ? path : null
+}
+
+const on = (value: unknown): boolean => value !== false
+const off = (value: unknown): boolean => value === true
+const whole = (first: number, min: number, max: number) => (value: unknown): number => (Number.isInteger(value) && (value as number) >= min && (value as number) <= max ? (value as number) : first)
+export const PERCENT = { min: 1, max: 100 } as const
+const percent = (first: number) => whole(first, PERCENT.min, PERCENT.max)
+
+/** Each setting, by the name that Orca keeps it with: what it is, whatever there is there. One that is not there, or
+ *  cannot be, has its usual value, and changes no other. What there is in the status bar, which is several of them, is
+ *  apart (src/status-bar-shows.ts). */
+const SETTINGS = {
+  /** That of the status bar item and the alerts: 'auto' follows Orca's. */
+  language: (value: unknown): LanguageId | 'auto' => (typeof value === 'string' && Object.hasOwn(LANGUAGES, value) ? (value as LanguageId) : 'auto'),
+  /** How often the hosts that are not on screen are read. */
+  slowIntervalSeconds: whole(60, 15, 3_600),
+  cpuBusyPercent: percent(DEFAULT_HEALTH.cpu.busy),
+  cpuStrainedPercent: percent(DEFAULT_HEALTH.cpu.strained),
+  cpuCriticalPercent: percent(DEFAULT_HEALTH.cpu.critical),
+  memoryBusyPercent: percent(DEFAULT_HEALTH.memory.busy),
+  memoryStrainedPercent: percent(DEFAULT_HEALTH.memory.strained),
+  memoryCriticalPercent: percent(DEFAULT_HEALTH.memory.critical),
+  ramUsedBusyPercent: percent(DEFAULT_MEMORY_RULES.ramUsedBusyPercent),
+  /** Temperatures in °F in the panel, instead of °C. */
+  fahrenheit: off,
+  /** Where Orca's command is; empty while the worker finds it by itself. */
+  cliPath: (value: unknown): string => commandPath(value) ?? '',
+  /** Whether this computer writes its readings in the log, for the ones that are paired with it. */
+  beacon: on,
+  /** Read machines on the slow interval while no panel is open (for the status bar, the history and the alerts). Off, they
+   *  are read only while a panel is open here; the beacon is not affected. */
+  backgroundMonitoring: on,
+  /** A desktop notification when a machine's memory reaches strained or critical, or when a disk is nearly full. */
+  memoryAlerts: on,
+  diskAlerts: on
+}
+export type Setting = keyof typeof SETTINGS
+export type Settings = { [Key in Setting]: ReturnType<(typeof SETTINGS)[Key]> }
+const KEYS = Object.keys(SETTINGS) as Setting[]
+
+/** What they are. Without `all`, Orca has not said them, and only those that there are in `values` are known. */
+export function settingsIn(values: Values, all?: true): Settings
+export function settingsIn(values: Values, all: boolean): Partial<Settings>
+export function settingsIn(values: Values, all = true): Partial<Settings> {
+  return Object.fromEntries(KEYS.filter((key) => all || Object.hasOwn(values, key)).map((key) => [key, SETTINGS[key](values[key])]))
+}
+
+/** What each is until somebody chooses. */
+export const usual: Settings = settingsIn({})
+
+/** What to write for what there is `now` to be as in `next`: only what is another. */
+export const changesIn = (now: Partial<Settings>, next: Partial<Settings>): [key: Setting, value: Settings[Setting]][] =>
+  (Object.entries(next) as [Setting, Settings[Setting]][]).filter(([key, value]) => now[key] !== value)
+
+/** The same as the worker goes by them. */
+export type FleetSettings = Pick<Settings, 'language' | 'fahrenheit' | 'beacon' | 'backgroundMonitoring' | 'memoryAlerts' | 'diskAlerts'> & {
   /** How often hosts are read while a panel is open that has not said yet how often it wants them. */
   fastIntervalMs: number
   slowIntervalMs: number
@@ -13,74 +91,23 @@ export type FleetSettings = {
   /** For machines that report RAM in use (Macs that run the plugin): when that counts as busy. */
   memoryRules: MemoryRules
   cliPath: string | null
-  beacon: boolean
   /** What the status bar has, of the three settings that say so. */
   bar: Bar
-  /** Read machines on the slow interval while no panel is open (for the status bar, the history and the alerts). Off, they
-   *  are read only while a panel is open here; the beacon is not affected. */
-  backgroundMonitoring: boolean
-  /** A desktop notification when a machine's memory reaches strained or critical. */
-  memoryAlerts: boolean
-  /** A desktop notification when a disk is nearly full (src/disk-alerts-setting.ts). */
-  diskAlerts: boolean
-  /** Temperatures in °F in the panel, instead of °C. */
-  fahrenheit: boolean
-  /** The language of the status bar item and the alerts: 'auto' follows Orca's, else a language's
-   *  id (src/locales). */
-  language: string
 }
 
-export const DEFAULT_SETTINGS: FleetSettings = {
-  fastIntervalMs: 5_000,
-  slowIntervalMs: 60_000,
-  health: DEFAULT_HEALTH,
-  memoryRules: DEFAULT_MEMORY_RULES,
-  cliPath: null,
-  beacon: true,
-  bar: barOf({}),
-  backgroundMonitoring: true,
-  memoryAlerts: true,
-  diskAlerts: true,
-  fahrenheit: false,
-  language: 'auto'
-}
-
-const SLOW_SECONDS = { default: 60, min: 15, max: 3_600 }
-
-function numberSetting(raw: Record<string, unknown>, key: string, fallback: number, min: number, max: number): number {
-  const value = raw[key]
-  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback
-  return Math.min(max, Math.max(min, value))
-}
-
-export function readSettings(raw: Record<string, unknown> | null | undefined): FleetSettings {
-  const r = raw ?? {}
-  const slowSeconds = numberSetting(r, 'slowIntervalSeconds', SLOW_SECONDS.default, SLOW_SECONDS.min, SLOW_SECONDS.max)
-  const percent = (key: string, fallback: number): number => numberSetting(r, key, fallback, 1, 100)
-  const cliPath = typeof r.cliPath === 'string' && r.cliPath.trim() ? r.cliPath.trim() : null
+export function readSettings(raw: Values | null | undefined): FleetSettings {
+  const values = raw ?? {}
+  const { slowIntervalSeconds, cpuBusyPercent, cpuStrainedPercent, cpuCriticalPercent, memoryBusyPercent, memoryStrainedPercent, memoryCriticalPercent, ramUsedBusyPercent, cliPath, ...asTheyAre } = settingsIn(values)
   return {
-    fastIntervalMs: DEFAULT_SETTINGS.fastIntervalMs,
-    slowIntervalMs: Math.round(slowSeconds * 1000),
+    ...asTheyAre,
+    fastIntervalMs: 5_000,
+    slowIntervalMs: slowIntervalSeconds * 1_000,
     health: {
-      cpu: orderedThresholds({
-        busy: percent('cpuBusyPercent', DEFAULT_HEALTH.cpu.busy),
-        strained: percent('cpuStrainedPercent', DEFAULT_HEALTH.cpu.strained),
-        critical: percent('cpuCriticalPercent', DEFAULT_HEALTH.cpu.critical)
-      }),
-      memory: orderedThresholds({
-        busy: percent('memoryBusyPercent', DEFAULT_HEALTH.memory.busy),
-        strained: percent('memoryStrainedPercent', DEFAULT_HEALTH.memory.strained),
-        critical: percent('memoryCriticalPercent', DEFAULT_HEALTH.memory.critical)
-      })
+      cpu: orderedThresholds({ busy: cpuBusyPercent, strained: cpuStrainedPercent, critical: cpuCriticalPercent }),
+      memory: orderedThresholds({ busy: memoryBusyPercent, strained: memoryStrainedPercent, critical: memoryCriticalPercent })
     },
-    memoryRules: { ramUsedBusyPercent: percent('ramUsedBusyPercent', DEFAULT_MEMORY_RULES.ramUsedBusyPercent) },
-    cliPath,
-    beacon: r.beacon !== false,
-    bar: barOf(r),
-    backgroundMonitoring: r.backgroundMonitoring !== false,
-    memoryAlerts: r.memoryAlerts !== false,
-    diskAlerts: areDiskAlertsOn(r[DISK_ALERTS]),
-    fahrenheit: r.fahrenheit === true,
-    language: typeof r.language === 'string' && r.language.trim() ? r.language.trim() : 'auto'
+    memoryRules: { ramUsedBusyPercent },
+    cliPath: cliPath || null,
+    bar: barOf(values)
   }
 }

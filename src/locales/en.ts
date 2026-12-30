@@ -2,7 +2,6 @@
 // one out shows this text for it. {name} is filled in; an object picks a plural form on {count}.
 export default {
   id: 'en',
-  name: 'English',
   strings: {
     // --- shared ---------------------------------------------------------------------------------
     'punct.semicolon': '; ',

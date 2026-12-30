@@ -4,7 +4,6 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import type { Browser, Frame, Locator, Page } from 'playwright-core'
 import type { BatteryReading, MachineView } from '../../src/model.ts'
-import { BAR_KEYS } from '../../src/status-bar-shows.ts'
 import { AT_ONCE, launch, ORIGIN, resize, serve, show, type Shown } from './browser.ts'
 import { BY_HEIGHT, COLORS, DEFAULTS, STYLES } from '../src/data/prefs.ts'
 import { PARTS } from '../src/model/host.ts'
@@ -20,6 +19,8 @@ declare global {
     fake: FakeOrca
     changes: number
     answer: () => void
+    /** What Orca was told to keep, in order. */
+    written: unknown[]
     moves: { what: string; how: 'moving' | 'ended' | 'cut short' }[]
   }
 }
@@ -187,7 +188,7 @@ const asksName = (page: Page): Promise<number> => setup(page).locator('input').c
 const nameField = (page: Page): Promise<[boolean, string]> => setup(page).getByRole('textbox').first().evaluate((field) => [field === document.activeElement, (field as HTMLInputElement).value])
 const press = (page: Page | Frame, name: string): Promise<void> => page.getByRole('button', { name, exact: true }).press('Enter')
 /** What has a page of its own in the settings, by its name there, and the row that opens each. */
-const SECTIONS = Object.values({ hosts: 'Hosts', statusBar: 'Status bar', appearance: 'Appearance' } as const satisfies Record<SectionOf, string>)
+const SECTIONS = Object.values({ hosts: 'Hosts', statusBar: 'Status bar', appearance: 'Appearance', limits: 'Limits', advanced: 'Advanced' } as const satisfies Record<SectionOf, string>)
 type Section = (typeof SECTIONS)[number]
 const sectionRow = (page: Page | Frame, name: Section): Locator => page.locator('[data-layer="settings"]').getByRole('button', { name: new RegExp(`^${name}`) })
 const openSection = async (page: Page | Frame, name: Section): Promise<void> => {
@@ -200,6 +201,9 @@ const pressSettings = async (page: Page | Frame, section?: Section): Promise<voi
   await page.getByRole('menuitem', { name: 'Settings' }).press('Enter')
   if (section) await openSection(page, section)
 }
+/** What Orca has kept of one of the settings. */
+const keptOf = (page: Page, key: string): Promise<unknown> => page.evaluate((key) => window.fake.settings.values[key], key)
+const isKept = async (page: Page, key: string, value: unknown): Promise<void> => void (await page.waitForFunction(([key, value]) => window.fake.settings.values[key] === value, [key, value] as const))
 /** One of the ways to add a computer or to see more of one, in the menu that is open. */
 const way = (page: Page, name: 'Over SSH' | 'With Orca' | 'With FleetStats'): Locator => page.getByRole('menuitem', { name: new RegExp(`^${name}`) })
 /** Goes to add one by one of them, with the keyboard. */
@@ -746,7 +750,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     on({ live: false, settings: { statusBarHosts: [{ id: 'local' }, { id: 'busiest' }] } }, async (page) => {
       await pressSettings(page)
       const says = (): Promise<string[]> => Promise.all(SECTIONS.map(async (name) => (await sectionRow(page, name).ariaSnapshot()).replace(/^- button "(.*)".*$/s, '$1')))
-      assert.deepEqual(await says(), ['Hosts 3', 'Status bar This computer, the busiest', 'Appearance Bars, blue'])
+      assert.deepEqual(await says(), ['Hosts 3', 'Status bar This computer, the busiest', 'Appearance Bars, blue', 'Limits 85%, 88%', 'Advanced'])
       await page.evaluate(() => window.fake.change((all) => all.slice(0, 2)))
       await openSection(page, 'Appearance')
       for (const name of ['Pixels', 'Traffic light']) await page.getByRole('button', { name }).click()
@@ -754,7 +758,9 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       const bar = (key: string, value: unknown): Promise<void> => page.evaluate(([key, value]) => window.fake.orca.settings.set(key as string, value as string), [key, value] as const)
       await bar('statusBarHosts', [{ id: 'busiest' }, { id: 'wsl', name: 'Penguin' }])
       await sectionRow(page, 'Status bar').getByText('Penguin').waitFor()
-      assert.deepEqual(await says(), ['Hosts 2', 'Status bar The busiest, Penguin', 'Appearance Pixels, traffic light'])
+      await bar('memoryStrainedPercent', 80)
+      await sectionRow(page, 'Limits').getByText('80%').waitFor()
+      assert.deepEqual(await says(), ['Hosts 2', 'Status bar The busiest, Penguin', 'Appearance Pixels, traffic light', 'Limits 85%, 80%', 'Advanced'])
       for (const [key, value, said] of [['statusBarHosts', [], 'Only warnings'], ['statusBarOthers', false, 'Nothing'], ['statusBar', 'off', 'Off']] as const) {
         await bar(key, value)
         await sectionRow(page, 'Status bar').getByText(said, { exact: true }).waitFor()
@@ -771,17 +777,17 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         return [says && says === title ? says.textContent : null, ...[...card.querySelectorAll('.row')].map((row) => `${row.querySelector('.what b')!.textContent}: ${row.firstElementChild!.classList[1]}`)]
       }))
       assert.deepEqual(titled, [
-        [null, 'Hosts: host', 'Status bar: gauge', 'Appearance: bars'],
+        [null, 'Hosts: host', 'Status bar: gauge', 'Appearance: bars', 'Limits: warning', 'Advanced: sliders'],
         ['Readings', 'Refresh every: uptime', 'Save energy: leaf'],
-        ['Alerts', 'Disk nearly full: disk'],
-        ['Units', 'Temperatures: temperature', 'CPU of each process: processes'],
+        ['Alerts', 'Memory running low: memory', 'Disk nearly full: disk'],
+        ['Language and units', 'Temperatures: temperature', 'CPU of each process: processes', 'Language: browser'],
         ['About', 'Report a problem: bug', 'Star on GitHub: star']
       ])
-      for (const name of ['Readings', 'Alerts', 'Units', 'About']) assert.equal(await page.getByRole('group', { name, exact: true }).getByRole('heading', { name, exact: true }).count(), 1, name)
+      for (const name of ['Readings', 'Alerts', 'Language and units', 'About']) assert.equal(await page.getByRole('group', { name, exact: true }).getByRole('heading', { name, exact: true }).count(), 1, name)
       const greys = await page.locator('[data-layer="settings"] :is(.row > .icon:first-child, [role=group] > h2)').evaluateAll((all) => [...new Set(all.map((one) => getComputedStyle(one).color))])
-      assert.deepEqual(greys, [await ink(page.locator('[data-layer="settings"] .now'))])
+      assert.deepEqual(greys, [await ink(page.locator('[data-layer="settings"] .now').first())])
       // In sight it goes by the title over it, and by itself it says what it is.
-      assert.equal(await page.getByRole('switch').getAttribute('aria-label'), 'Alert: disk nearly full')
+      assert.deepEqual(await page.getByRole('switch').evaluateAll((all) => all.map((one) => one.getAttribute('aria-label'))), ['Alert: memory running low', 'Alert: disk nearly full'])
     }))
 
   test('how many hosts there are is not said until Orca has said which it has, nor while the plugin starts again', () =>
@@ -821,26 +827,186 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         const after = settings.getByRole('button', { name: `${title}: ${next}`, exact: true })
         assert.deepEqual([await hasFocus(after), (await saved(page))[pref], await layers(page)], [true, value, ['settings']], title)
       }
-      const alert = settings.getByRole('switch', { name: 'Alert: disk nearly full' })
-      assert.equal(await alert.getAttribute('aria-checked'), 'true')
-      await alert.press('Space')
-      await settings.locator('[role="switch"][aria-checked="false"]').waitFor()
-      assert.equal(await page.evaluate(() => window.fake.orca.settings.get('diskAlerts')), false)
+      for (const [name, key] of [['Alert: disk nearly full', 'diskAlerts'], ['Alert: memory running low', 'memoryAlerts']] as const) {
+        await settings.getByRole('switch', { name, checked: true }).press('Space')
+        await settings.getByRole('switch', { name, checked: false }).waitFor()
+        await isKept(page, key, false)
+      }
       await settings.getByRole('group', { name: 'Temperatures' }).getByRole('button', { name: 'Fahrenheit' }).press('Enter')
       await settings.locator('[aria-pressed="true"]', { hasText: '°F' }).waitFor()
     }))
 
-  test('what is only in the settings of Orca is said beside the alert of the disks, where it would be looked for, in a line', () =>
-    on({ live: false, width: 420, css: FONT }, async (page) => {
+  test('the language is one of those that the status bar and the alerts have, which it says that it is of, and is as Orca until it is chosen', () =>
+    on({ live: false }, async (page) => {
       await pressSettings(page)
-      const card = page.locator('[data-layer="settings"] .card', { has: page.getByRole('switch') })
-      const line = card.locator('p').last()
-      assert.equal(plain(await line.innerText()), 'More in Orca\'s Settings > Plugins: memory alert, limits and language.')
-      assert.equal(await line.evaluate((line) => {
-        const text = document.createRange()
-        text.selectNodeContents(line)
-        return text.getClientRects().length
-      }), 1)
+      const all = ['As Orca', 'English', '简体中文', '繁體中文', '한국어', '日本語', 'Español', 'Français', 'Português', 'Русский', 'Türkçe', 'Deutsch']
+      assert.deepEqual(await offered(page, 'Language'), [`${all[0]}, chosen`, ...all.slice(1)])
+      const row = page.locator('[data-layer="settings"] .choice', { has: page.getByRole('button', { name: /^Language: / }) })
+      assert.equal(await seen(row.locator('.what')), 'Language Status bar, alerts')
+      assert.equal(await row.locator('.what').getByTitle('The panel is only in English for now.').count(), 1)
+      for (const [name, id] of [['Español', 'es'], ['繁體中文', 'zh-Hant'], ['As Orca', 'auto']] as const) {
+        await pick(page, 'Language', name)
+        await isKept(page, 'language', id)
+        assert.deepEqual([await picker(page, 'Language').getAttribute('aria-label'), await page.locator('[data-layer="settings"] h1').innerText()], [`Language: ${name}`, 'Settings'])
+      }
+    }))
+
+  /** One of the limits: its row, what it says and what Orca has kept of all of them. */
+  const limit = (page: Page, name: string): Locator => page.locator('[data-layer="section"]').getByRole('group', { name, exact: true })
+  const limitsSay = (page: Page): Promise<string[]> => page.locator('[data-layer="section"] output').allInnerTexts()
+  const limitsKept = (page: Page): Promise<Record<string, unknown>> => page.evaluate(() => Object.fromEntries(Object.entries(window.fake.settings.values).filter(([key]) => key.endsWith('Percent'))))
+
+  test('each limit goes up and down by one, none past the next, and all go back to the usual ones', () =>
+    on({ live: false, settings: { cpuStrainedPercent: 72 } }, async (page) => {
+      await pressSettings(page, 'Limits')
+      assert.deepEqual(await limitsSay(page), ['70%', '72%', '95%', '75%', '88%', '95%', '90%'])
+      assert.deepEqual(await page.locator('[data-layer="section"] .stepper').evaluateAll((all) => all.map((one) => one.getAttribute('aria-label'))), [
+        'CPU: Busy from', 'CPU: Red from', 'CPU: Critical from', 'Memory: Busy from', 'Memory: Red from', 'Memory: Critical from', 'Mac memory in use: Busy from'
+      ])
+      const [more, less] = ['More', 'Less'].map((name) => limit(page, 'CPU: Busy from').getByRole('button', { name })) as [Locator, Locator]
+      for (const press of [() => more.click(), () => more.press('Enter')]) await press()
+      assert.deepEqual([(await limitsSay(page))[0], await more.getAttribute('aria-disabled'), await less.getAttribute('aria-disabled')], ['72%', 'true', 'false'], 'as far as the next one')
+      for (const press of [() => more.click({ force: true }), () => more.press('Enter')]) await press()
+      assert.deepEqual([(await limitsSay(page)).slice(0, 3), await hasFocus(more)], [['72%', '72%', '95%'], true])
+      await isKept(page, 'cpuBusyPercent', 72)
+      assert.deepEqual(await limitsKept(page), { cpuStrainedPercent: 72, cpuBusyPercent: 72 }, 'only what is another')
+      const most = limit(page, 'Memory: Critical from').getByRole('button', { name: 'More' })
+      for (let i = 0; i < 6; i += 1) await most.press('Enter')
+      assert.deepEqual([(await limitsSay(page))[5], await most.getAttribute('aria-disabled')], ['100%', 'true'])
+      const usual = page.getByRole('button', { name: 'Back to the usual ones' })
+      assert.equal(await usual.getAttribute('aria-disabled'), 'false')
+      await usual.press('Enter')
+      await isKept(page, 'memoryCriticalPercent', 95)
+      assert.deepEqual([await limitsSay(page), await usual.getAttribute('aria-disabled'), await hasFocus(usual)], [['70%', '85%', '95%', '75%', '88%', '95%', '90%'], 'true', true])
+      await isKept(page, 'cpuStrainedPercent', 85)
+      await page.keyboard.press('Escape')
+      assert.equal(await seen(sectionRow(page, 'Limits')), 'Limits 85%, 88%')
+    }))
+
+  test('a limit goes on while its button is held, wherever the pointer is, and is kept once it has stopped', () =>
+    on({ live: false, clock: 'stopped' }, async (page) => {
+      await pressSettings(page, 'Limits')
+      await page.evaluate(() => {
+        const { settings } = window.fake
+        const set = settings.set
+        window.written = []
+        settings.set = window.fake.orca.settings.set = (key, value) => (window.written.push([key, value]), set(key, value))
+      })
+      const box = (await limit(page, 'Memory: Red from').getByRole('button', { name: 'Less' }).boundingBox())!
+      await page.mouse.move(box.x + 5, box.y + 5)
+      await page.mouse.down()
+      const says = async (): Promise<string> => (await limitsSay(page))[4]!
+      assert.equal(await says(), '87%', 'at once')
+      await page.clock.runFor(300)
+      assert.equal(await says(), '87%')
+      await page.clock.runFor(400)
+      const far = Number.parseInt(await says())
+      assert.ok(far <= 84 && far > 75, String(far))
+      await page.mouse.move(5, 300)
+      await page.clock.runFor(5_000)
+      assert.deepEqual([await says(), await page.evaluate(() => window.written)], ['75%', []], 'as far as the one before')
+      await page.mouse.up()
+      await page.clock.runFor(1_000)
+      assert.deepEqual([await says(), await page.evaluate(() => window.written)], ['75%', [['memoryStrainedPercent', 75]]])
+      // So are several presses in a row, and at once when somebody goes to something else.
+      const more = limit(page, 'Memory: Red from').getByRole('button', { name: 'More' })
+      for (let i = 0; i < 3; i += 1) await more.click()
+      for (let i = 0; i < 2; i += 1) await more.press('Enter')
+      assert.deepEqual([await says(), await page.evaluate(() => window.written.length)], ['80%', 1])
+      await page.keyboard.press('Tab')
+      assert.deepEqual(await page.evaluate(() => window.written.slice(1)), [['memoryStrainedPercent', 80]])
+    }))
+
+  test('a limit that Orca does not keep is as it was, and that is said under it', () =>
+    on({ live: false, refuses: true }, async (page) => {
+      await pressSettings(page, 'Limits')
+      await limit(page, 'CPU: Red from').getByRole('button', { name: 'More' }).click()
+      const said = page.getByRole('status').getByText('Orca did not save it')
+      await said.waitFor()
+      assert.deepEqual([(await limitsSay(page))[1], await page.locator('.choice', { has: said }).locator('.what b').innerText()], ['85%', 'Red from'])
+      await fits(page, 'section')
+    }))
+
+  test('while Orca does not say the settings there is no limit to change, and nothing is said to be chosen', () =>
+    on({ live: false, silent: true }, async (page) => {
+      await pressSettings(page)
+      assert.deepEqual([await seen(sectionRow(page, 'Limits')), await seen(sectionRow(page, 'Status bar'))], ['Limits', 'Status bar'])
+      await openSection(page, 'Limits')
+      const buttons = page.locator('[data-layer="section"] :is(.stepper button, .act)')
+      assert.deepEqual([new Set(await limitsSay(page)), await buttons.evaluateAll((all) => all.every((one) => one.getAttribute('aria-disabled') === 'true'))], [new Set(['–']), true])
+      for (const one of [buttons.first(), buttons.last()]) await one.press('Enter')
+      assert.deepEqual(await limitsKept(page), {})
+    }))
+
+  /** What goes on and off in what is open, by its name. */
+  const turn = (page: Page, name: string): Locator => page.locator('[data-layer]:not([inert])').getByRole('switch', { name, exact: true })
+  const sectionSays = (page: Page): Promise<string> => seen(page.locator('[data-layer="section"] main'))
+
+  test('with the panel closed the hosts are read or not, and as often as is chosen, which can be what it was before', () =>
+    on({ live: false, settings: { slowIntervalSeconds: 45 } }, async (page) => {
+      await pressSettings(page, 'Advanced')
+      const every = picker(page, 'Read them every')
+      assert.deepEqual(await offered(page, 'Read them every'), ['15 s', '30 s', '45 s, chosen', '1 min', '5 min', '10 min', '1 hour'])
+      await pick(page, 'Read them every', '5\u00a0min')
+      await isKept(page, 'slowIntervalSeconds', 300)
+      assert.match(await sectionSays(page), /For the status bar, the alerts and the graphs\./)
+      await turn(page, 'Keep reading the hosts').press('Space')
+      await isKept(page, 'backgroundMonitoring', false)
+      assert.deepEqual([await every.count(), await hasFocus(turn(page, 'Keep reading the hosts'))], [0, true], 'there is nothing to do as often')
+      assert.match(await sectionSays(page), /This computer still sends its alerts/)
+      await turn(page, 'Keep reading the hosts').press('Space')
+      await every.waitFor()
+      assert.equal(plain((await every.getAttribute('aria-label'))!), 'Read them every: 5 min', 'as it was left')
+    }))
+
+  test('whether the others see this computer goes on and off, beside who can read it', () =>
+    on({ live: false }, async (page) => {
+      await pressSettings(page, 'Advanced')
+      const group = page.getByRole('group', { name: 'For your other computers' })
+      assert.match(await seen(group), /Any Orca that is paired with this computer can read it, and so can whoever runs its command here\./)
+      assert.equal(await group.getByTitle(/names, owners and use of the busiest processes/).count(), 1)
+      for (const on of [false, true]) {
+        await turn(page, 'Let them see this one').click()
+        await isKept(page, 'beacon', on)
+        assert.equal(await turn(page, 'Let them see this one').getAttribute('aria-checked'), String(on))
+      }
+    }))
+
+  test('the command of Orca is found by itself, or is where somebody says, which has to be a whole path to it', () =>
+    on({ live: false, clock: true }, async (page) => {
+      await pressSettings(page, 'Advanced')
+      const group = page.getByRole('group', { name: 'Orca', exact: true })
+      const pen = group.getByRole('button', { name: 'Write where it is' })
+      const field = group.getByRole('textbox', { name: 'Where the command of Orca is' })
+      assert.equal(await seen(group.locator('.row')), 'Its command Found by itself')
+      await pen.press('Enter')
+      assert.deepEqual([await field.inputValue(), await field.getAttribute('placeholder'), await hasFocus(field)], ['', 'Found by itself', true])
+      for (const bad of ['orca', '\\\\server\\share\\orca.exe', '/bin/sh', 'x'.repeat(1_100)]) {
+        await field.fill(bad)
+        await field.press('Enter')
+        await group.getByText('It has to be the whole path of Orca\'s command').waitFor()
+        assert.deepEqual([await keptOf(page, 'cliPath') ?? null, await field.count()], [null, 1], bad)
+      }
+      await field.press('Escape')
+      assert.deepEqual([await seen(group.locator('.row')), await hasFocus(pen)], ['Its command Found by itself', true], 'Escape leaves it as it was')
+      await pen.press('Enter')
+      await field.fill(' "C:\\Program Files\\Orca\\orca.exe" ')
+      await field.press('Enter')
+      await pen.waitFor()
+      assert.deepEqual([await keptOf(page, 'cliPath'), await hasFocus(pen)], ['C:\\Program Files\\Orca\\orca.exe', true])
+      // There is none in the computer of these hosts: the worker says so, and it is said there.
+      await read(page)
+      await group.getByRole('status').getByText('cannot be run: C:\\Program Files\\Orca\\orca.exe').waitFor()
+      for (const width of [560, 240]) {
+        await resize(page, width)
+        assert.deepEqual(await spilt(page, 'section'), [], String(width))
+      }
+      await pen.press('Enter')
+      await field.fill('')
+      await page.locator('[data-layer="section"] h1').click()
+      await pen.waitFor()
+      await read(page)
+      assert.deepEqual([await keptOf(page, 'cliPath'), await seen(group)], ['', 'Orca Its command Found by itself'], 'and with nothing it is found by itself again')
     }))
 
   /** Has every word of what is in front, and what is said on pointing at it, some 40 % longer, as in another language:
@@ -891,6 +1057,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       ['a component, from the overview', {}, null, (page) => graph(page, 'wsl', 'cpu'), 'part'],
       ['a component, from the page of its host', at('linux-amd'), null, (page) => card(page, 'cpu'), 'part'],
       ['the settings', {}, (page) => press(page, 'Options'), (page) => page.getByRole('menuitem', { name: 'Settings' }), 'settings'],
+      ['the limits, whose buttons act as they are pressed', {}, (page) => pressSettings(page), (page) => sectionRow(page, 'Limits'), 'section'],
       ['how a host is connected to, straight from its row', { scene: 'ssh' }, (page) => pressSettings(page, 'Hosts'), (page) => page.locator('[data-layer="section"]').getByRole('button', { name: /^render-box/ }), 'setup'],
       ['a new host over SSH', {}, (page) => adder(page).click(), (page) => way(page, 'Over SSH'), 'setup'],
       ['how to add one with Orca', {}, (page) => adder(page).click(), (page) => way(page, 'With Orca'), 'add']
@@ -939,6 +1106,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     'the rate': { open: fromSettings((page) => picker(page, 'Refresh every').click()), from: 'settings', count: 7 },
     'saving energy': { open: fromSettings((page) => picker(page, 'Save energy').click()), from: 'settings', count: 3 },
     'the CPU of each process': { open: fromSettings((page) => picker(page, 'CPU of each process').click()), from: 'settings', count: 2 },
+    'the language': { open: fromSettings((page) => picker(page, 'Language').click()), from: 'settings', count: 12 },
+    'how often the others are read': { open: fromSettings((page) => picker(page, 'Read them every').click(), 'Advanced'), from: 'section', count: 6 },
     'the ways to add a computer': { open: fromSettings((page) => adder(page, 'section').click(), 'Hosts'), from: 'section', count: 2 },
     'the title of a host': { open: onHost('Host'), from: 'page', count: 4 },
     'the options of a host': { open: onHost('Options'), from: 'page', count: 4 }
@@ -966,23 +1135,46 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       }))
   }
 
+  test('a second press of what opens a menu chooses nothing in it, where there is no room for it but over its button', () =>
+    on({ live: false }, async (page) => {
+      await pressSettings(page)
+      for (const [title, value, height] of [['Refresh every', '2\u00a0s', 300], ['Language', 'As Orca', 420]] as const) {
+        await resize(page, 420, height)
+        const button = picker(page, title)
+        await button.scrollIntoViewIfNeeded()
+        const box = (await button.boundingBox())!
+        for (const clickCount of [1, 2]) {
+          await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+          await page.mouse.down({ clickCount })
+          await page.mouse.up({ clickCount })
+          await drawn(page)
+        }
+        const menu = (await page.getByRole('menu').boundingBox())!
+        assert.ok(menu.y < box.y && menu.y + menu.height > box.y + box.height, 'it is over the button')
+        await page.keyboard.press('Escape')
+        assert.equal(await button.getAttribute('aria-label'), `${title}: ${value}`)
+      }
+    }))
+
   /** What makes the settings longer or shorter, and which of the sections it changes. */
   const STATES: Record<string, [shown: Shown, changes: readonly Section[]]> = {
     'as they come': [{}, SECTIONS],
     'with two hosts in the bar, and a rate that uses more': [having({ settings: { statusBarHosts: [{ id: 'linux-amd' }, { id: 'busiest' }] } }, { rate: 100, colors: 'traffic', scale: 'core' }), ['Status bar', 'Appearance']],
     'saving energy': [having({}, { saving: 'always' }), []],
-    'with none in the bar': [{ settings: { statusBarHosts: [] } }, ['Status bar']]
+    'with none in the bar': [{ settings: { statusBarHosts: [] } }, ['Status bar']],
+    'with all that is advanced changed': [{ settings: { backgroundMonitoring: false, beacon: false, cliPath: `/home/${'x'.repeat(90)}/bin/orca-ide`, language: 'zh-Hant', cpuCriticalPercent: 100 } }, ['Limits', 'Advanced']]
   }
   for (const [what, [shown, changes]] of Object.entries(STATES)) for (const isLong of [false, true]) {
-    test(`the settings ${what}${isLong ? ', in longer words,' : ''} have nothing to scroll in a panel of 420 by 700, with room for one more, and nothing is cut at any width`, () =>
+    test(`the settings ${what}${isLong ? ', in longer words,' : ''} have only what is about FleetStats to scroll to in a panel of 420 by 700, and nothing is cut at any width`, () =>
       // In the font that Orca has.
       on({ ...shown, live: false, css: FONT }, async (page) => {
         await pressSettings(page)
         if (isLong) await lengthen(page)
         await fits(page, 'settings')
         await resize(page, 420, 700)
-        const [last, height, tall] = await page.locator('[data-layer="settings"]').evaluate((layer) => [layer.querySelector('.scroll > :last-child')!.getBoundingClientRect().bottom, layer.clientHeight, layer.querySelector('.card button')!.getBoundingClientRect().height])
-        assert.ok(last! + tall! <= height!, `${last} and ${tall} of ${height}`)
+        // Longer words take more lines.
+        const [ends, height] = await page.locator('[data-layer="settings"]').evaluate((layer) => [[...layer.querySelectorAll('.card')].map((card) => card.getBoundingClientRect().bottom), layer.clientHeight] as const)
+        if (!isLong) assert.ok(ends.at(-2)! <= height, `${ends} of ${height}`)
         for (const name of changes) {
           await page.locator('[data-layer="settings"] .card button').nth(SECTIONS.indexOf(name)).press('Enter')
           await page.locator('[data-layer="section"]').waitFor()
@@ -1032,9 +1224,8 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   const barIs = (page: Page, name: 'Off' | 'On'): Promise<void> => isChosen(page, 'Status bar', name)
   const turnBar = (page: Page, name: 'Off' | 'On'): Promise<void> => choice(page, 'Status bar').getByRole('button', { name, exact: true }).click()
   /** What Orca has of the status bar. */
-  const barKept = (page: Page): Promise<Record<string, unknown>> => page.evaluate((keys) => Object.fromEntries(Object.entries(window.fake.settings.values).filter(([key]) => keys.includes(key))), BAR_KEYS as readonly string[])
+  const barKept = (page: Page): Promise<Record<string, unknown>> => page.evaluate(() => Object.fromEntries(Object.entries(window.fake.settings.values).filter(([key]) => key.startsWith('statusBar'))))
   /** It is written one thing after another, and this is the last one. */
-  const isKept = (page: Page, value: string): Promise<unknown> => page.waitForFunction((value) => window.fake.settings.values.statusBar === value, value)
 
   test('the status bar goes off and on in the settings too, which are those of Orca and no copy of them', () =>
     on({ live: false }, async (page) => {
@@ -1043,7 +1234,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       for (const [name, value] of [['Off', 'off'], ['On', 'local']] as const) {
         await turnBar(page, name)
         await barIs(page, name)
-        await isKept(page, value)
+        await isKept(page, 'statusBar', value)
         assert.deepEqual([await barKept(page), await barCard(page).locator('.rows').count()], [{ statusBar: value }, name === 'On' ? 1 : 0])
       }
       assert.ok(!Object.keys(await saved(page)).some((key) => key.startsWith('statusBar')))
@@ -1058,14 +1249,14 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.deepEqual(await barKept(page), { statusBar: 'all', statusBarHosts: [{ id: 'wsl' }] }, 'and nothing is written for looking at it')
       await turnBar(page, 'Off')
       await barIs(page, 'Off')
-      await isKept(page, 'off')
+      await isKept(page, 'statusBar', 'off')
       await turnBar(page, 'On')
       await barRow(page, 'busiest').waitFor()
-      await isKept(page, 'all')
+      await isKept(page, 'statusBar', 'all')
       assert.deepEqual([await barRows(page), await barKept(page)], [['busiest'], { statusBar: 'all', statusBarHosts: [{ id: 'busiest' }] }], 'which an earlier version understands')
       await addHost(page).click()
       await page.getByRole('menuitem', { name: 'This computer' }).click()
-      await isKept(page, 'local')
+      await isKept(page, 'statusBar', 'local')
       assert.deepEqual([await barRows(page), await barKept(page)], [['busiest', 'local'], { statusBar: 'local', statusBarHosts: [{ id: 'busiest' }, { id: 'local' }] }])
     }))
 
@@ -1433,11 +1624,12 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('the alert of a disk is on until it is turned off there, which Orca keeps and the panel does not', () =>
     on({ live: false }, async (page) => {
-      const kept = (): Promise<unknown> => page.evaluate(() => window.fake.orca.settings.get('diskAlerts'))
+      const kept = (): Promise<unknown> => keptOf(page, 'diskAlerts')
       const alert = page.getByRole('switch', { name: 'Alert: disk nearly full', exact: true })
-      const is = (on: boolean): Promise<void> => page.locator(`[role="switch"][aria-checked="${on}"]`).waitFor()
+      const is = (on: boolean): Promise<void> => page.getByRole('switch', { name: 'Alert: disk nearly full', exact: true, checked: on }).waitFor()
       await pressSettings(page)
-      assert.deepEqual([await kept() ?? null, await alert.getAttribute('aria-checked')], [null, 'true'])
+      await is(true)
+      assert.equal(await kept() ?? null, null)
       await alert.click()
       await is(false)
       assert.deepEqual([await kept(), 'diskAlerts' in (await saved(page))], [false, false])
@@ -1482,7 +1674,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         const isBack = refuses || presses === 2
         await alertRow(page).locator(`[role="switch"][aria-checked="${isBack}"]`).waitFor()
         if (refuses && presses === 1) await alertRow(page).getByRole('status').getByText('Orca did not save it').waitFor()
-        await page.waitForFunction((kept) => window.fake.settings.values.diskAlerts === kept, refuses ? undefined : isBack)
+        await isKept(page, 'diskAlerts', refuses ? undefined : isBack)
         await drawn(page)
         assert.deepEqual([await alert.getAttribute('aria-checked'), await alertRow(page).getByRole('status').innerText()], [String(isBack), refuses && presses === 1 ? 'Orca did not save it. Try again in a moment.' : ''], what)
       })
@@ -1491,13 +1683,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
 
   test('while Orca does not say whether there is that alert neither is chosen, and any of them can be, with the focus where it was', async () => {
     for (const refuses of [false, true]) {
-      await on({ live: false, refuses }, async (page) => {
-        await page.evaluate(() => {
-          const { settings } = window.fake.orca
-          const get = settings.get
-          settings.get = (key) => (key === 'diskAlerts' ? Promise.reject(new Error('no answer')) : get(key))
-          window.answer = () => void (settings.get = get)
-        })
+      await on({ live: false, refuses, silent: true }, async (page) => {
         await pressSettings(page)
         const row = alertRow(page)
         const both = row.getByRole('group', { name: 'Alert: disk nearly full' }).getByRole('button')
@@ -1512,11 +1698,11 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
           return
         }
         await row.locator('[role="switch"][aria-checked="false"]').waitFor()
-        await page.waitForFunction(() => window.fake.settings.values.diskAlerts === false)
+        await isKept(page, 'diskAlerts', false)
         assert.equal(await hasFocus(row.getByRole('switch')), true)
         // And what Orca says as soon as it does.
         await page.evaluate(() => {
-          window.answer()
+          window.fake.settings.silent = false
           return window.fake.orca.settings.set('diskAlerts', true)
         })
         await row.getByRole('switch', { checked: true }).waitFor()
@@ -1553,7 +1739,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }))
 
   /** The button of a row that has a menu, and what there is to choose from in it, with a tick in the one that is. */
-  const picker = (page: Page, title: string): Locator => page.locator('[data-layer="settings"]').getByRole('button', { name: new RegExp(`^${title}: `) })
+  const picker = (page: Page, title: string): Locator => page.locator('[data-layer]:not([inert])').getByRole('button', { name: new RegExp(`^${title}: `) })
   const pick = async (page: Page, title: string, name: string): Promise<void> => {
     await picker(page, title).click()
     await page.getByRole('menuitemcheckbox', { name, exact: true }).click()
@@ -1787,7 +1973,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
   const chooseUnit = (page: Page, name: string): Promise<void> => page.locator('[data-layer="settings"]').getByRole('button', { name }).click()
   const units = (page: Page): Promise<string[]> => choices(page, 'Temperatures')
   const inFahrenheit = (all: string[]): string[] => all.map((text) => text.replace(/\d+/, (value) => String(Math.round((Number(value) * 9) / 5 + 32))).replace('C', 'F'))
-  /** The unit as somebody else changes it: another panel, or the person in the settings of Orca. */
+  /** The unit as somebody else changes it: as another panel. */
   const changeInOrca = (page: Page, fahrenheit: boolean): Promise<void> => page.evaluate((fahrenheit) => window.fake.orca.settings.set('fahrenheit', fahrenheit), fahrenheit)
 
   test('every temperature on screen changes with its unit at once, and no reading that comes late brings the other back', async () => {
@@ -1806,7 +1992,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         await page.keyboard.press('Escape')
         await drawn(page)
         assert.deepEqual(await temperatures(page), inFahrenheit(before))
-        assert.equal(await page.evaluate(() => window.fake.orca.settings.get('fahrenheit')), true, 'it is the setting of Orca')
+        assert.equal(await keptOf(page, 'fahrenheit'), true, 'it is Orca who keeps it')
         assert.equal('fahrenheit' in (await saved(page)), false, 'and the panel keeps none')
         await read(page, 2)
         assert.ok((await temperatures(page)).every((text) => !text.endsWith('C')))
@@ -2963,7 +3149,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.deepEqual(await cards.evaluateAll((all) => all.map((card) => card.querySelector('.offer')?.textContent ?? '')), ['', ...Array(ids.length - 1).fill('More stats')])
       const estimate = 'Only memory and an estimate of its CPU'
       const install = ['Install it from this computer, in a terminal:']
-      const arrive = ['It runs, but its readings do not arrive', 'Turn on "Publish this computer\'s readings" there, in its settings in Orca']
+      const arrive = ['It runs, but its readings do not arrive', 'There, in FleetStats, turn on "Let them see this one", under Settings > Advanced']
       /** `way`: what the menu says of the plugin on that host, and null of one that has no menu. */
       const shown: Record<string, [now: string, way: string | null, plugin: string[], command?: string]> = {
         'ci-runner-07': [estimate, 'With FleetStats Install it there', install, '"ci-runner-07"'],
@@ -7505,7 +7691,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     },
     'a switch of the settings goes to its other side': {
       first: (page) => pressSettings(page),
-      act: (page) => page.getByRole('switch').press('Space'),
+      act: (page) => page.getByRole('switch').first().press('Space'),
       moves: ['settings button.switch background-color ended', 'settings i.knob transform ended']
     },
     'the ways to add a computer open under the hosts': {

@@ -63,9 +63,7 @@
   .hosts :global(.one:has(> .red)) { grid-template-columns: minmax(0, 1fr) auto; }
   .hosts div.one { padding-right: 28px; }
   .hosts :global(.refused .about) { margin: 3px 0 4px; }
-  .hosts .pen { flex: none; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 9px; color: var(--muted); }
-  .hosts :is(.pen, :global(button.one)):hover { background: var(--press); }
-  .hosts .pen:hover { color: var(--fg); }
+  .hosts :global(button.one):hover { background: var(--press); }
   .hosts b { font-weight: 500; }
   .hosts small { min-width: 0; display: flex; }
   .card > :global(.pop > .act) { width: 100%; margin-top: 6px; }

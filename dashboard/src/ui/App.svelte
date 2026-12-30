@@ -86,17 +86,18 @@
     focusIn(layer, from?.closest('.host') ? null : layer.querySelector(`.host[data-id="${CSS.escape(opener?.host ?? '')}"] button`), from)
   })
 
-  /** What was open at the first press of several in a row, and whether that was in a menu, which goes with it. */
+  /** What was open at the first press of several in a row, and the menu that it was in, which goes with it. */
   let before: string[] = []
-  let inMenu = false
+  let menu: Element | null = null
+  const menuOf = ({ target }: MouseEvent): Element | null => (target as Element).closest('[role=menu]')
   /** The others are for nobody when something has come over that since, or has taken its place, nor are they for what was
-   *  under a menu: what is now under the pointer has not been chosen by who pressed twice, nor takes the focus. What was
-   *  there already does hear them, for who goes back twice. */
+   *  under a menu, or for one that has come over its button: what is now under the pointer has not been chosen by who
+   *  pressed twice, nor takes the focus. What was there already does hear them, for who goes back twice. */
   function onpress(event: MouseEvent): void {
     if (event.detail < 2) {
       before = open.split(' ')
-      inMenu = (event.target as Element).closest('[role=menu]') !== null
-    } else if (inMenu || !before.includes(front)) {
+      menu = menuOf(event)
+    } else if (menuOf(event) !== menu || !before.includes(front)) {
       event.preventDefault()
       // Nor for who listens to the whole window, as the name that is being written: this one was there before.
       event.stopImmediatePropagation()

@@ -4,12 +4,14 @@
   import { say } from '../text/index.ts'
   import Back from './Back.svelte'
   import type { Panel } from './panel.svelte.ts'
+  import Advanced from './settings/Advanced.svelte'
   import Appearance from './settings/Appearance.svelte'
   import Hosts from './settings/Hosts.svelte'
+  import Limits from './settings/Limits.svelte'
   import StatusBar from './settings/StatusBar.svelte'
 
   let { panel, section }: { panel: Panel; section: Section } = $props()
-  const Cards = $derived({ hosts: Hosts, statusBar: StatusBar, appearance: Appearance }[section])
+  const Cards = $derived({ hosts: Hosts, statusBar: StatusBar, appearance: Appearance, limits: Limits, advanced: Advanced }[section])
 </script>
 
 <header class="head">

@@ -1,6 +1,7 @@
 <!-- A row with something quick to choose, there and then: what goes on and off, two short options side by side, or a menu
-     whose button says the one that is chosen. -->
+     whose button says the one that is chosen; or what is given for that. -->
 <script lang="ts" generics="T extends string | number | boolean">
+  import type { Snippet } from 'svelte'
   import { say } from '../../text/index.ts'
   import Icon from '../Icon.svelte'
   import type { IconName } from '../icons.ts'
@@ -11,7 +12,8 @@
   import Switch from './Switch.svelte'
 
   type Props = {
-    icon: IconName
+    /** As in Row.svelte. */
+    icon?: IconName
     title: string
     /** What it is called by itself, for a screen reader, where its title goes with that of its group. */
     name?: string
@@ -26,8 +28,10 @@
     aside?: Aside | null
     /** It stays as it was left, and `aside` says why. */
     disabled?: boolean
+    /** What chooses it with `pick`, in the place of all these. */
+    children?: Snippet<[pick: (value: T) => void]>
   }
-  let { icon, title, name = title, options, long = false, value, onpick, aside = null, disabled = false }: Props = $props()
+  let { icon, title, name = title, options, long = false, value, onpick, aside = null, disabled = false, children: own }: Props = $props()
 
   const chosen = $derived(options?.find((option) => option.value === value))
 </script>
@@ -36,7 +40,9 @@
   <Kept {value} {onpick}>
     {#snippet children(pick)}
       <Row {icon} {title} {aside}>
-        {#if !options}
+        {#if own}
+          {@render own(pick)}
+        {:else if !options}
           <Switch {name} value={value as boolean | null} onpick={(on) => pick(on as T)} />
         {:else if options.length === 2 && !long}
           <Segments {name} {options} {value} {disabled} onpick={pick} />

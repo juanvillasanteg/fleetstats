@@ -77,8 +77,7 @@
     if (origin !== location.origin || source !== frame?.contentWindow) return
     if ('item' in data) return void (item = data.item)
     shown.prefs = { ...data.prefs, ...waiting }
-    shown.fahrenheit = data.fahrenheit
-    shown.bar = data.bar
+    shown.settings = data.settings
     hosts = data.hosts
   }
 

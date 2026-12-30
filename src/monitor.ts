@@ -18,6 +18,7 @@ import { record } from './parse.ts'
 import { FleetPoller, LOCAL_ID, type MachineEntry } from './poller.ts'
 import { readSettings, type FleetSettings } from './settings.ts'
 import { isTime, oneLine } from './bounds.ts'
+import { thresholdsOf } from './limits.ts'
 import type { Watched } from './sampler.ts'
 import { SshHosts, type SshDeps } from './ssh-hosts.ts'
 import { sshToHere } from './ssh.ts'
@@ -149,7 +150,13 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     orca.log(`fleetstats: ${message}`)
   }
 
-  let settings = readSettings(await orca.settings.get().catch(() => ({})))
+  /** The settings, or null when Orca does not say them. */
+  const settingsNow = (): Promise<FleetSettings | null> => orca.settings.get().then(readSettings, () => null)
+  const said = await settingsNow()
+  /** Those there are are the ones that Orca has. Else it is asked again until it says them: somebody can have turned off
+   *  what this computer publishes, so until they are known once it publishes nothing. */
+  let areSaid = said !== null
+  let settings = said ?? { ...readSettings({}), beacon: false }
   const ssh = deps.ssh ? new SshHosts(deps.ssh, orca, { isThere: (id) => id === LOCAL_ID || (poller?.isPaired(id) ?? true), onChange: (id) => poller?.sshChanged(id), onCalled: () => renamed(), onTried: (id, problem) => poller?.sshTried(id, problem), onJoined: (from, to) => { traffic.move(from, to); diskAlerts.move(from, to); editBar((hosts) => joinedHost(hosts, from, to)) }, onGone: (id) => gone(id), log: (message) => logOnce(message, message) }) : null
   // The status bar, alerts and health reasons are said in the panel's language: the setting, else
   // Orca's own language as a panel last reported it, else the operating system's.
@@ -375,7 +382,7 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
     post: (payload) => orca.panels.post('fleet.update', payload),
     now: deps.now,
     cli: cliInfo,
-    thresholds: () => ({ ...settings.health, ramUsedBusy: settings.memoryRules.ramUsedBusyPercent }),
+    thresholds: () => thresholdsOf(settings),
     fahrenheit: () => settings.fahrenheit,
     run: runId,
     setTimeout: deps.setTimeout,
@@ -543,7 +550,9 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
   )
 
   const reloadSettings = async (): Promise<void> => {
-    const next = readSettings(await orca.settings.get().catch(() => ({})))
+    const next = await settingsNow()
+    areSaid = next !== null
+    if (!next) return logOnce('settings', 'Orca does not say the settings; they stay as they were')
     if (next.cliPath !== settings.cliPath) {
       cli = deps.resolveCli(next.cliPath)
       if (cli.error) logOnce('cli', cli.error)
@@ -657,7 +666,10 @@ export async function startMonitor(orca: WorkerOrca, deps: MonitorDeps): Promise
       prepare.call(deps.sampler, activePoller.watchedAs(LOCAL_ID)).then(finish, finish)
     })
   }
-  const sampleTimer = deps.setInterval(() => void sampleNow(), BEACON_INTERVAL_MS)
+  const sampleTimer = deps.setInterval(() => {
+    if (!areSaid) void reloadSettings()
+    void sampleNow()
+  }, BEACON_INTERVAL_MS)
   const processTimer = deps.setInterval(() => void publishProcesses(), PROCESS_INTERVAL_MS)
   const saveTimer = deps.setInterval(() => {
     deps.followZone?.()
