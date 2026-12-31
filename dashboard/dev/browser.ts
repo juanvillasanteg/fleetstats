@@ -6,7 +6,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { availableParallelism, homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core'
+import { chromium, type Browser, type BrowserContext, type Frame, type Page } from 'playwright-core'
 import type { FakeOptions } from './fake-orca.ts'
 import { turnedIn } from './samples.ts'
 import { THEMES, type Theme } from './themes.ts'
@@ -70,10 +70,13 @@ export async function show(browser: Browser, shown: Shown = {}): Promise<Page> {
   return page
 }
 
-/** Gives the page another size, and waits until all that goes by the size of something has heard of it. That is a frame
- *  later: what is under the pointer can still move away from it. */
+/** Until all that goes by the size of something has heard of it, as a graph, which is drawn then: a moment after what is
+ *  written around it. One that begins to look is told at once, with the others and after them. */
+export const measured = (page: Page | Frame): Promise<void> => page.evaluate(() => new Promise<void>((resolve) => new ResizeObserver((_, own) => (own.disconnect(), resolve())).observe(document.body)))
+
+/** Gives the page another size, and waits for that. It is a frame later: what is under the pointer can still move away
+ *  from it. */
 export async function resize(page: Page, width: number, height = 900): Promise<void> {
   await page.setViewportSize({ width, height })
-  // One that begins to look is told at once, with the others and after them.
-  await page.evaluate(() => new Promise<void>((resolve) => new ResizeObserver((_, own) => (own.disconnect(), resolve())).observe(document.body)))
+  await measured(page)
 }

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import type { Browser, Frame, Locator, Page } from 'playwright-core'
 import type { BatteryReading, MachineView } from '../../src/model.ts'
-import { AT_ONCE, launch, ORIGIN, PREFS, resize, serve, show, type Shown } from './browser.ts'
+import { AT_ONCE, launch, measured, ORIGIN, PREFS, resize, serve, show, type Shown } from './browser.ts'
 import { BY_HEIGHT, COLORS, DEFAULTS, STYLES, type Prefs } from '../src/data/prefs.ts'
 import { PARTS } from '../src/model/host.ts'
 import type { Section as SectionOf } from '../src/model/settings.ts'
@@ -45,9 +45,11 @@ async function on(shown: Shown, use: (page: Page) => Promise<void>, from = brows
     await page.context().close()
   }
 }
-/** Until there is a host on screen, if one is expected. */
-const opened = async (page: Page, { broken, wait, scene }: Shown): Promise<void> => {
-  if (!broken && wait === undefined && scene !== 'none') await page.locator('.host, [data-layer="page"], [data-layer="part"]').first().waitFor()
+/** Until there is a host on screen, if one is expected, with its graphs. */
+const opened = async (page: Page, { broken, wait, scene }: Shown = {}): Promise<void> => {
+  if (broken || wait !== undefined || scene === 'none') return
+  await page.locator('.host, [data-layer="page"], [data-layer="part"]').first().waitFor()
+  await measured(page)
 }
 const order = (page: Page, which = '.host'): Promise<string[]> => page.locator(which).evaluateAll((cards) => cards.map((card) => (card as HTMLElement).dataset.id!))
 const saved = (page: Page): Promise<Record<string, unknown>> => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? '{}'), PREFS)
@@ -55,6 +57,7 @@ const saved = (page: Page): Promise<Record<string, unknown>> => page.evaluate((k
 async function choose(page: Page, prefs: object): Promise<void> {
   await page.evaluate(([key, prefs]) => localStorage.setItem(key, prefs), [PREFS, JSON.stringify({ ...(await saved(page)), ...prefs })] as const)
   await page.reload()
+  await opened(page)
 }
 const ink = (what: Locator): Promise<string> => what.first().evaluate((node) => getComputedStyle(node).color)
 const focused = (page: Page | Frame): Promise<string> => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.tagName ?? '')
@@ -206,6 +209,7 @@ const sectionRow = (page: Page | Frame, name: Section): Locator => page.locator(
 const openSection = async (page: Page | Frame, name: Section): Promise<void> => {
   await sectionRow(page, name).press('Enter')
   await page.locator('[data-layer="section"]').waitFor()
+  await measured(page)
 }
 /** Opens the settings with the keyboard, and one of their sections. */
 const pressSettings = async (page: Page | Frame, section?: Section): Promise<void> => {
@@ -371,6 +375,8 @@ async function told(where: Locator, ...what: string[]): Promise<Told> {
 /** The same of every stretch of the graph, going over it with the arrow keys from the first one. */
 async function along(page: Page, where: Locator, ...what: string[]): Promise<Told[]> {
   const plot = where.locator('.plot')
+  // How many there are goes by its width.
+  await measured(page)
   await plot.focus()
   await page.keyboard.press('Home')
   const all: Told[] = []
@@ -1061,8 +1067,9 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       ['a new host over SSH', {}, (page) => adder(page).click(), (page) => way(page, 'Over SSH'), 'setup'],
       ['how to add one with Orca', {}, (page) => adder(page).click(), (page) => way(page, 'With Orca'), 'add']
     ]
-    // With what moves too: by the second press it is all there.
-    await Promise.all(covers.flatMap((cover) => [true, false].map((calm) => [cover, calm] as const)).map(([[what, shown, first, opener, over], calm]) => on({ live: false, height: 700, ...shown, calm }, async (page) => {
+    // With what moves too: by the second press it is all there. And with the clock stopped: a host that is waited for is kept
+    // in another way once that takes too long.
+    await Promise.all(covers.flatMap((cover) => [true, false].map((calm) => [cover, calm] as const)).map(([[what, shown, first, opener, over], calm]) => on({ live: false, clock: 'stopped', height: 700, ...shown, calm }, async (page) => {
       for (const part of [0.1, 0.5, 0.9]) {
         await first?.(page)
         await opener(page).scrollIntoViewIfNeeded()
@@ -1075,7 +1082,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
           await page.mouse.up({ clickCount })
           await page.locator(`[data-layer="${over}"]`).waitFor()
           await settled(page)
-          await drawn(page)
+          await later(page)
           after.push(await left(page))
         }
         assert.deepEqual([after[0]!.front, after[1]], [over, after[0]], `${what}, ${part}`)
@@ -3124,21 +3131,22 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       })
       const button = (name: string): Locator => page.locator(`[data-layer="${layer}"]`).getByRole('button', { name, exact: true })
       await button('Copy').click()
+      // With the clock stopped: it goes by itself in a moment.
       await button('Copied').waitFor()
       assert.deepEqual(await page.evaluate(() => (window as unknown as { told: string[] }).told), ['Copied'], `${layer}: only that, and not all that is around it again`)
     }
-    await on({ ...at('linux-amd'), scene: 'three', ssh: 'denied', live: false }, async (page) => {
+    await on({ ...at('linux-amd'), scene: 'three', ssh: 'denied', live: false, clock: 'stopped' }, async (page) => {
       await connect(page)
       await tryName(page)
       await isSaid(page, 'setup')
     })
     // The sheet of one that is read already says how that goes, and announces nothing by itself.
-    await on({ ...at('linux-amd'), scene: 'ssh', live: false }, async (page) => {
+    await on({ ...at('linux-amd'), scene: 'ssh', live: false, clock: 'stopped' }, async (page) => {
       await alter(page, { ssh: { problem: 'denied', retryAt: null } })
       await openSetup(page)
       await isSaid(page, 'setup')
     })
-    await on({ scene: 'three', live: false, opens: 'nowhere' }, async (page) => {
+    await on({ scene: 'three', live: false, opens: 'nowhere', clock: 'stopped' }, async (page) => {
       await pressSettings(page)
       await page.getByRole('button', { name: 'Report a problem' }).click()
       await isSaid(page, 'settings')
@@ -5612,7 +5620,11 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
         await on(having({ ...at('linux-amd'), clock: 'stopped' }, { style, peaks, colors: 'grey' }), async (page) => {
           await card(page, 'cpu').locator('.plot path').first().waitFor({ state: 'attached' })
           await later(page)
-          drawing = await page.locator('[data-layer="page"] :is(path, .card, li)').evaluateAll((all) => all.map((one) => `${one.getAttribute('d')} ${getComputedStyle(one).stroke} ${one.getBoundingClientRect().height}`))
+          // With their colours too: in the greys those of the bars are others while there are peaks.
+          drawing = await page.locator('[data-layer="page"] :is(path, stop, .swatch, .card, li)').evaluateAll((all) => all.map((one) => {
+            const { fill, stroke, stopColor, backgroundColor } = getComputedStyle(one)
+            return [one.getAttribute('d'), fill, stroke, stopColor, backgroundColor, one.getBoundingClientRect().height].join(' ')
+          }))
           assert.equal(await page.getByText('Highest').count(), 0)
           await pressSettings(page, 'Appearance')
           const settings = page.locator('[data-layer="section"]')
@@ -6715,6 +6727,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
       assert.match(await said(map), /: Core 14: /)
       await withCores(page, 8)
       await page.locator(`${coresCard} h2 small`, { hasText: 'Core 8: ' }).waitFor()
+      await measured(page)
       const [[, top, , tall], [, y, , height]] = [(await placesOf(page, `${coresCard} .drawn`))[0]!, (await placesOf(page, `${coresCard} i`))[0]!] as [number[], number[]]
       assert.ok(y! >= top! && y! + height! <= top! + tall! + 0.2, `${y} and ${height}, in ${top} and ${tall}`)
       await page.keyboard.press('ArrowUp')
@@ -7181,7 +7194,7 @@ describe('the panel', { concurrency: AT_ONCE }, () => {
     }))
 
   test('the list is walked with the arrows, and a process opens to be copied', () =>
-    on({ ...at('linux-amd', 'processes'), clock: true }, async (page) => {
+    on({ ...at('linux-amd', 'processes'), clock: 'stopped' }, async (page) => {
       const list = sheet(page)
       await list.locator('tr[data-pid="400"] .name').focus()
       await page.keyboard.press('ArrowDown')
